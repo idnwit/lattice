@@ -1,5 +1,7 @@
 //! An in-memory transport that hands out scripted worker connections.
 
+#![expect(clippy::disallowed_types, reason = "test fake")]
+
 use super::*;
 
 /// How a connection was closed, if it was.

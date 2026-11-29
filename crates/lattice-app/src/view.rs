@@ -15,8 +15,6 @@
 //! The same [`ViewerCore`] runs natively (tests) and inside a WASM guest
 //! (`lattice-app-guest`, `export_viewer!`); the deck holds it as a [`DynViewer`].
 
-use std::cell::RefCell;
-
 use lattice_state::Synced;
 use serde::{Deserialize, Serialize};
 
@@ -291,7 +289,11 @@ pub struct UiEvent {
 /// Collects the actions a viewer sends while it handles one event: a [`Caller`] for the
 /// app's generated client (`EchoApiClient::new(actions)`).
 #[derive(Debug, Default)]
-pub struct Actions(RefCell<Vec<Vec<u8>>>);
+#[expect(
+    clippy::disallowed_types,
+    reason = "lock exception: local to one sync `handle` call (architecture.md, Lock exceptions)"
+)]
+pub struct Actions(std::cell::RefCell<Vec<Vec<u8>>>);
 
 impl Actions {
     /// The encoded actions, in call order.

@@ -22,12 +22,11 @@ use lattice_deck_core::{
     RECONNECT_FIRST, WorkerList, random_secret, serve_pairings,
 };
 use nsh_core::prelude::*;
-use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::watch;
 
 use crate::data::host_name;
 use crate::invite::{InviteCommand, InviteDialog};
-use crate::link::Cmd;
+use crate::link::{Cmd, CmdTx};
 use crate::net::DeckNet;
 
 /// Saves a paired worker; `Err` is a code.
@@ -53,7 +52,7 @@ pub(crate) struct Pairing {
     /// `<data dir>/deck`; `None` when it cannot be made.
     pub(crate) files: Stored<Option<DeckFiles>>,
     /// The link's command queue, told about the new worker.
-    pub(crate) cmds: Stored<UnboundedSender<Cmd>>,
+    pub(crate) cmds: Stored<CmdTx>,
     /// The pairing endpoint, once bound.
     pub(crate) endpoint: Stored<watch::Receiver<Ready>>,
     /// The task of the current invite.

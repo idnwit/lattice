@@ -56,6 +56,10 @@ struct Slot {
     waker: Option<Waker>,
 }
 
+#[expect(
+    clippy::disallowed_types,
+    reason = "TBD: removed by M2.15 step 2 (architecture.md, Lock exceptions)"
+)]
 type Shared = Arc<Mutex<Slot>>;
 
 /// Locks the slot. A poisoned lock still holds a whole `Slot`: every write is one assignment.
@@ -191,6 +195,8 @@ fn typed<R: DeserializeOwned, E: DeserializeOwned>(
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::disallowed_types, reason = "test fake")]
+
     use super::*;
     use serde::{Deserialize, Serialize};
     use std::sync::atomic::{AtomicUsize, Ordering};

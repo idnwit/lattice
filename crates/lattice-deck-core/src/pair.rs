@@ -49,6 +49,10 @@ impl PairedWorker {
 ///
 /// `save` writes the worker list and returns an error code on failure; `on_paired` hears
 /// each pairing after its save.
+#[expect(
+    clippy::disallowed_types,
+    reason = "TBD: removed by M2.15 step 3 (architecture.md, Lock exceptions)"
+)]
 pub struct PairingServer<S, P> {
     invite: Mutex<Option<PendingInvite>>,
     deck_name: String,
@@ -70,6 +74,10 @@ where
     P: Fn(&PairedWorker),
 {
     /// A server with no invite: it refuses every connection until one is `Waiting`.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "TBD: removed by M2.15 step 3 (architecture.md, Lock exceptions)"
+    )]
     pub fn new(deck_name: String, save: S, on_paired: P) -> Self {
         Self {
             invite: Mutex::new(None),

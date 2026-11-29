@@ -91,6 +91,10 @@ impl QuicTransport {
     }
 
     /// Dials `peer` at `addr` and checks it presents the dialed key.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "TBD: removed by M2.15 step 1 (architecture.md, Lock exceptions)"
+    )]
     pub(super) async fn handshake(
         &self,
         peer: NodeId,

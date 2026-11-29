@@ -6,6 +6,8 @@
 //! a `deck/settings.toml` with `lattice.connectivity.relay`, serving pairings with
 //! `lattice-deck-core` as the GUI does. The binaries are built with `cargo build` first.
 
+#![expect(clippy::disallowed_types, reason = "test fake")]
+
 use super::*;
 use lattice_deck_core::{PairingServer, PendingInvite, random_secret, serve_pairings};
 use lattice_sync_proto::{Invite, PAIR_TIMEOUT};

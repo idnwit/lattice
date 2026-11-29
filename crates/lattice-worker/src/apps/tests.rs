@@ -1,5 +1,7 @@
 //! Contract tests of the apps runner.
 
+#![expect(clippy::disallowed_types, reason = "test fake")]
+
 use super::*;
 use crate::test_app::{echo_hash, echo_id, echo_installed};
 use lattice_app::AppError;

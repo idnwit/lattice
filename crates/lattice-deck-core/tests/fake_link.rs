@@ -1,5 +1,6 @@
 //! Contract: a deck link over an in-memory fake transport.
 
+#![expect(clippy::disallowed_types, reason = "test fake")]
 #![allow(
     clippy::unwrap_used,
     reason = "test harness helpers: a failure should abort the test"

@@ -45,6 +45,10 @@ const IDLE_WAIT: Duration = Duration::from_secs(3600);
 ///   peer's virtual address (rule 3). Anything else is dropped (rule 10).
 /// - Registrations and keepalives run in a task beside it (rule 4). The home
 ///   registration never stops, until a relay id error.
+#[expect(
+    clippy::disallowed_types,
+    reason = "TBD: removed by M2.14(c) (architecture.md, Lock exceptions)"
+)]
 #[derive(Debug)]
 pub(crate) struct MagicSocket {
     udp: tokio::net::UdpSocket,
@@ -64,6 +68,10 @@ pub(crate) struct MagicSocket {
 
 impl MagicSocket {
     /// Wraps a bound UDP socket that registers with `relay`.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "TBD: removed by M2.14(c) (architecture.md, Lock exceptions)"
+    )]
     pub(crate) fn new(udp: tokio::net::UdpSocket, relay: HomeRelay) -> Self {
         let v6 = udp.local_addr().is_ok_and(|a| a.is_ipv6());
         let relays = Relays::new(relay);
@@ -197,6 +205,10 @@ impl MagicSocket {
     }
 }
 
+#[expect(
+    clippy::disallowed_types,
+    reason = "TBD: removed by M2.14(c) (architecture.md, Lock exceptions)"
+)]
 async fn registrar(sock: Weak<MagicSocket>, wake: Arc<Notify>, key: Arc<NodeKey>) {
     loop {
         let (start, next) = {
@@ -231,7 +243,7 @@ impl AsyncUdpSocket for MagicSocket {
             // Not registered yet: quinn retransmits once the registration holds.
             return Ok(());
         };
-        self.udp.try_send_to(&out, relay_addr).map(drop)
+        send_outcome(self.udp.try_send_to(&out, relay_addr), relay_addr)
     }
 
     fn poll_recv(
@@ -308,6 +320,63 @@ pub(crate) fn unix_secs() -> u64 {
 }
 
 /// Locks `m`. Poisoning is ignored: every critical section is a short, panic-free call.
+#[expect(
+    clippy::disallowed_types,
+    reason = "TBD: removed by M2.14(c) (architecture.md, Lock exceptions)"
+)]
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What quinn hears of one UDP send (12-node.md rule 5; bug FR1). A send
+/// error is packet loss: quinn's connection driver ends on any error but `WouldBlock`, so
+/// only that one reaches it (quinn then waits for writability).
+fn send_outcome(sent: io::Result<usize>, to: SocketAddr) -> io::Result<()> {
+    match sent {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::WouldBlock => Err(e),
+        Err(e) => {
+            // Lost like any datagram; quinn retransmits. Never end the connection on it.
+            tracing::debug!(error = %e, relay = %to, "udp send failed: packet lost");
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// FR1: quinn's connection driver ends on any error `try_send` returns (quinn 0.11.12,
+    /// `connection.rs:1061`, `:266`). Only `WouldBlock` may reach it: quinn then waits for
+    /// writability. Every other error is a lost datagram.
+    #[test]
+    fn a_send_error_is_packet_loss() {
+        use io::ErrorKind as K;
+        let to: SocketAddr = "192.0.2.1:3478".parse().expect("literal address");
+        let lost = [
+            K::NetworkUnreachable,
+            K::HostUnreachable,
+            K::AddrNotAvailable,
+            K::NetworkDown,
+            K::ConnectionRefused,
+            K::PermissionDenied,
+            K::OutOfMemory,
+            K::Other,
+        ];
+        for kind in lost {
+            let got = send_outcome(Err(io::Error::from(kind)), to);
+            assert!(
+                got.is_ok(),
+                "case={kind:?}: a send error must be packet loss, got {got:?}"
+            );
+        }
+        let full = send_outcome(Err(io::Error::from(K::WouldBlock)), to);
+        assert_eq!(
+            full.map_err(|e| e.kind()),
+            Err(K::WouldBlock),
+            "case=WouldBlock"
+        );
+        assert!(send_outcome(Ok(1200), to).is_ok(), "case=sent");
+    }
 }

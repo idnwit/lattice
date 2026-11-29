@@ -10,6 +10,8 @@
 //!
 //! The daemons are built with `cargo build` first: a test only gets its own package's binaries.
 
+#![expect(clippy::disallowed_types, reason = "test fake")]
+
 // Inside a `cfg(test)` module so the helpers get the test lint allowances (clippy.toml).
 #[cfg(test)]
 mod restart {

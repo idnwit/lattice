@@ -32,6 +32,13 @@ pub(crate) enum Cmd {
     Worker(PairedWorker),
 }
 
+/// The link task's command queue, as the views hold it.
+#[expect(
+    clippy::disallowed_types,
+    reason = "TBD: removed by M2.15 step 5 (architecture.md, Lock exceptions)"
+)]
+pub(crate) type CmdTx = mpsc::UnboundedSender<Cmd>;
+
 /// Signals the link writes and the views read. `Copy`.
 #[derive(Clone, Copy)]
 pub(crate) struct Shared {
@@ -43,6 +50,11 @@ pub(crate) struct Shared {
 
 /// Starts the link task toward `worker` (none: wait for a pairing). Commands sent after
 /// the task ended are dropped.
+#[expect(
+    clippy::disallowed_types,
+    clippy::disallowed_methods,
+    reason = "TBD: removed by M2.15 step 5 (architecture.md, Lock exceptions)"
+)]
 pub(crate) fn start(
     shared: Shared,
     endpoint: watch::Receiver<Ready>,
@@ -75,6 +87,10 @@ enum Next {
     Quit,
 }
 
+#[expect(
+    clippy::disallowed_types,
+    reason = "TBD: removed by M2.15 step 5 (architecture.md, Lock exceptions)"
+)]
 async fn run(
     mut inst: Instances,
     endpoint: watch::Receiver<Ready>,
@@ -121,6 +137,10 @@ async fn run(
 }
 
 /// A link opened: resubscribe, then serve it until it ends.
+#[expect(
+    clippy::disallowed_types,
+    reason = "TBD: removed by M2.15 step 5 (architecture.md, Lock exceptions)"
+)]
 async fn session(
     inst: &mut Instances,
     cmds: &mut mpsc::UnboundedReceiver<Cmd>,
@@ -141,6 +161,10 @@ async fn session(
 }
 
 /// Waits `delay` before the next dial while serving commands offline. `Lost` when it is time.
+#[expect(
+    clippy::disallowed_types,
+    reason = "TBD: removed by M2.15 step 5 (architecture.md, Lock exceptions)"
+)]
 async fn pause(
     inst: &mut Instances,
     cmds: &mut mpsc::UnboundedReceiver<Cmd>,
@@ -153,6 +177,10 @@ async fn pause(
 }
 
 /// Without a link: serve commands offline until a new worker or the end.
+#[expect(
+    clippy::disallowed_types,
+    reason = "TBD: removed by M2.15 step 5 (architecture.md, Lock exceptions)"
+)]
 async fn wait(inst: &mut Instances, cmds: &mut mpsc::UnboundedReceiver<Cmd>) -> Next {
     loop {
         match cmds.recv().await {
@@ -165,6 +193,10 @@ async fn wait(inst: &mut Instances, cmds: &mut mpsc::UnboundedReceiver<Cmd>) -> 
 }
 
 /// Dials `worker` while serving commands offline.
+#[expect(
+    clippy::disallowed_types,
+    reason = "TBD: removed by M2.15 step 5 (architecture.md, Lock exceptions)"
+)]
 async fn dial(
     inst: &mut Instances,
     endpoint: watch::Receiver<Ready>,
@@ -190,6 +222,10 @@ async fn dial(
 }
 
 /// While linked: messages from the worker, commands from the views.
+#[expect(
+    clippy::disallowed_types,
+    reason = "TBD: removed by M2.15 step 5 (architecture.md, Lock exceptions)"
+)]
 async fn serve(inst: &mut Instances, cmds: &mut mpsc::UnboundedReceiver<Cmd>) -> Next {
     loop {
         let done = tokio::select! {

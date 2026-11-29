@@ -119,6 +119,10 @@ impl Identity {
 
     /// Client config that accepts only `expected`. Sets `mismatch` when the
     /// server shows another valid key.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "TBD: removed by M2.15 step 1 (architecture.md, Lock exceptions)"
+    )]
     pub(crate) fn client_config(
         &self,
         expected: NodeId,
@@ -204,6 +208,10 @@ fn tls12_refused() -> TlsError {
 }
 
 /// Server verifier on the dialing side: the key must equal the dialed NodeId.
+#[expect(
+    clippy::disallowed_types,
+    reason = "TBD: removed by M2.15 step 1 (architecture.md, Lock exceptions)"
+)]
 #[derive(Debug)]
 struct PinnedServer {
     expected: NodeId,

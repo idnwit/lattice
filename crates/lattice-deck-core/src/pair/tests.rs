@@ -1,5 +1,11 @@
 //! `serve_pairings` over an in-memory transport.
 
+#![expect(
+    clippy::disallowed_types,
+    clippy::disallowed_methods,
+    reason = "test fake"
+)]
+
 use super::*;
 use crate::invite::{InvitePhase, PendingInvite};
 use bytes::Bytes;

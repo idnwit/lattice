@@ -22,6 +22,10 @@ use tokio::time::{Instant, timeout_at};
 use crate::config::ConfigStore;
 
 /// What pairing needs from the running daemon; published once the transport is bound.
+#[expect(
+    clippy::disallowed_types,
+    reason = "TBD: removed by M2.14(c) (architecture.md, Lock exceptions)"
+)]
 pub(crate) struct Pairing {
     transport: Arc<QuicTransport>,
     store: Arc<ConfigStore>,
@@ -67,6 +71,10 @@ async fn run(
 
 impl Pairing {
     /// Pairing over the bound `transport`, writing the allowlist `decks`.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "TBD: removed by M2.14(c) (architecture.md, Lock exceptions)"
+    )]
     pub(crate) fn new(
         transport: Arc<QuicTransport>,
         store: Arc<ConfigStore>,

@@ -4,3 +4,64 @@ allow-expect-in-tests = true
 too-many-lines-threshold = 60
 allow-panic-in-tests = true
 allow-indexing-slicing-in-tests = true
+
+# No locks, no shared mutable memory in our code (.rules/architecture.md, Ownership: no locks).
+# Exceptions: one `#[expect(clippy::disallowed_types, reason = "…")]` at the site, listed in
+# architecture.md › Lock exceptions. `allow-invalid`: the crate is not in the graph (yet).
+disallowed-types = [
+    { path = "std::sync::Mutex", reason = "architecture.md, Ownership: one owner, messages" },
+    { path = "std::sync::RwLock", reason = "architecture.md, Ownership: one owner, messages" },
+    { path = "std::sync::Condvar", reason = "architecture.md, Ownership: one owner, messages" },
+    { path = "std::sync::Barrier", reason = "architecture.md, Ownership: one owner, messages" },
+    { path = "std::sync::OnceLock", reason = "architecture.md, Ownership: one owner, messages" },
+    { path = "std::sync::LazyLock", reason = "architecture.md, Ownership: one owner, messages" },
+    { path = "std::sync::atomic::AtomicBool", reason = "architecture.md, Ownership: one owner, messages" },
+    { path = "std::sync::atomic::AtomicI8", reason = "architecture.md, Ownership: one owner, messages" },
+    { path = "std::sync::atomic::AtomicI16", reason = "architecture.md, Ownership: one owner, messages" },
+    { path = "std::sync::atomic::AtomicI32", reason = "architecture.md, Ownership: one owner, messages" },
+    { path = "std::sync::atomic::AtomicI64", reason = "architecture.md, Ownership: one owner, messages" },
+    { path = "std::sync::atomic::AtomicIsize", reason = "architecture.md, Ownership: one owner, messages" },
+    { path = "std::sync::atomic::AtomicU8", reason = "architecture.md, Ownership: one owner, messages" },
+    { path = "std::sync::atomic::AtomicU16", reason = "architecture.md, Ownership: one owner, messages" },
+    { path = "std::sync::atomic::AtomicU32", reason = "architecture.md, Ownership: one owner, messages" },
+    { path = "std::sync::atomic::AtomicU64", reason = "architecture.md, Ownership: one owner, messages" },
+    { path = "std::sync::atomic::AtomicUsize", reason = "architecture.md, Ownership: one owner, messages" },
+    { path = "std::sync::atomic::AtomicPtr", reason = "architecture.md, Ownership: one owner, messages" },
+    { path = "std::cell::Cell", reason = "architecture.md, Ownership: one owner, messages" },
+    { path = "std::cell::RefCell", reason = "architecture.md, Ownership: one owner, messages" },
+    { path = "std::cell::OnceCell", reason = "architecture.md, Ownership: one owner, messages" },
+    { path = "tokio::sync::Mutex", reason = "architecture.md, Ownership: one owner, messages" },
+    { path = "tokio::sync::RwLock", reason = "architecture.md, Ownership: one owner, messages" },
+    { path = "tokio::sync::Semaphore", reason = "architecture.md, Ownership: one owner, messages" },
+    { path = "tokio::sync::Notify", reason = "architecture.md, Ownership: one owner, messages" },
+    { path = "tokio::sync::OnceCell", reason = "architecture.md, Ownership: one owner, messages" },
+    { path = "tokio::sync::Barrier", reason = "architecture.md, Ownership: one owner, messages" },
+    { path = "parking_lot::Mutex", reason = "architecture.md, Ownership: one owner, messages", allow-invalid = true },
+    { path = "parking_lot::RwLock", reason = "architecture.md, Ownership: one owner, messages", allow-invalid = true },
+    { path = "arc_swap::ArcSwap", reason = "architecture.md, Ownership: one owner, messages", allow-invalid = true },
+    { path = "dashmap::DashMap", reason = "architecture.md, Ownership: one owner, messages", allow-invalid = true },
+    { path = "once_cell::sync::OnceCell", reason = "architecture.md, Ownership: one owner, messages", allow-invalid = true },
+    { path = "once_cell::sync::Lazy", reason = "architecture.md, Ownership: one owner, messages", allow-invalid = true },
+    { path = "once_cell::unsync::OnceCell", reason = "architecture.md, Ownership: one owner, messages", allow-invalid = true },
+    { path = "std::sync::Once", reason = "architecture.md, Ownership: one owner, messages" },
+    { path = "std::cell::LazyCell", reason = "architecture.md, Ownership: one owner, messages" },
+    { path = "std::cell::UnsafeCell", reason = "architecture.md, Ownership: one owner, messages" },
+    { path = "futures::lock::Mutex", reason = "architecture.md, Ownership: one owner, messages", allow-invalid = true },
+    { path = "tokio::sync::mpsc::UnboundedSender", reason = "architecture.md, Ownership: bounded channels only" },
+    { path = "tokio::sync::mpsc::UnboundedReceiver", reason = "architecture.md, Ownership: bounded channels only" },
+    { path = "std::sync::mpsc::Sender", reason = "architecture.md, Ownership: bounded channels only" },
+    { path = "tokio::sync::SetOnce", reason = "architecture.md, Ownership: one owner, messages" },
+    { path = "tokio::sync::mpsc::WeakUnboundedSender", reason = "architecture.md, Ownership: bounded channels only" },
+    { path = "futures_channel::mpsc::UnboundedSender", reason = "architecture.md, Ownership: bounded channels only", allow-invalid = true },
+    { path = "futures_channel::mpsc::UnboundedReceiver", reason = "architecture.md, Ownership: bounded channels only", allow-invalid = true },
+]
+
+# Unbounded channels: `SyncSender` (`sync_channel`) and bounded tokio `mpsc` stay allowed.
+disallowed-methods = [
+    { path = "tokio::sync::mpsc::unbounded_channel", reason = "architecture.md, Ownership: bounded channels only" },
+    { path = "std::sync::mpsc::channel", reason = "architecture.md, Ownership: bounded channels only" },
+    { path = "futures_channel::mpsc::unbounded", reason = "architecture.md, Ownership: bounded channels only", allow-invalid = true },
+]
+
+# A `watch::Ref` never outlives one expression (architecture.md, Ownership rule 4).
+await-holding-invalid-types = ["tokio::sync::watch::Ref"]

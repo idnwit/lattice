@@ -14,6 +14,7 @@ Adapted from luvox `VERIFICATION.md` and `formal-verification.md`, scaled down.
 6. **Independent oracles.** Roundtrip, conservation, or recompute-from-scratch. Never restate the formula under test.
 7. **Named assumptions.** Every `kani::assume` names who enforces it. An `UNREACHABLE` assertion is a failed proof. `#[cfg(kani)]` may only shrink bounds.
 8. **Stub what we do not own.** Never model-check crypto, quinn, tokio, wasmtime, or Loro internals. Test our code around them.
+9. **Single owner.** A core is called only by its owner task (`architecture.md` › Ownership: no locks). Tests drive it the same way: events in, actions out.
 
 ## Scope
 
@@ -30,7 +31,8 @@ Adapted from luvox `VERIFICATION.md` and `formal-verification.md`, scaled down.
 | Worker control socket codec ([specs/11](../docs/specs/11-control-socket.md)) | No panic on frames. Unknown type gives `Failed{control.unsupported}`. Frame > 64 KiB closes | fuzz `control_decode`, proptest | proptest (M2.11). Fuzz: planned |
 | Pairing codec and invite code (specs/01) | No panic on bytes. Frame > 4 KiB refused. Invite and `Contact` roundtrip; non-canonical host rejected | fuzz `pair_request_decode`, proptest `invite_code_roundtrips` | proptest (M2.9). Fuzz: planned |
 | Path selection FSM (01) | Relay fallback after 2 s of direct silence. No flapping | deterministic simulation, logical clock | first code |
-| `latticed` shared state | Only if custom lock-free or atomic code appears | loom | if needed |
+| `NetCore`, `Node` and deck `Link` ([10](../docs/architecture/10-netcore.md), [12](../docs/architecture/12-node.md)) | A send error never ends a connection. A network change or wake re-registers every live registration at once. An open round retries after `REGISTER_FAST`, doubling per unanswered retry up to `REGISTER_RETRY`, reset on a nonce-matched answer. Stall exactly per its rule; an ACK-only send never stalls. Same events, same actions. Packets follow the core's latest route. A cancelled `read` loses no bytes. Scenarios S1–S8 and S10–S12 hold | event-sequence unit tests, proptest, two-`Node` harness | first code (M2.14) |
+| No shared state (`architecture.md` › Ownership: no locks) | No lock, atomic, shared cell or unbounded channel outside the Lock exceptions table | clippy `disallowed_types`, `disallowed_methods`, `await_holding_invalid_type` (deny, `clippy.toml`) | always |
 
 ## CI
 

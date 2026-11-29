@@ -345,6 +345,10 @@ fn cell_width(density: Density) -> f32 {
 /// Advance of one glyph at `size`, measured once per glyph and size.
 fn glyph_advance(c: char, size: f32) -> f32 {
     thread_local! {
+        #[expect(
+            clippy::disallowed_types,
+            reason = "lock exception: UI-thread glyph memo (architecture.md, Lock exceptions)"
+        )]
         static ADVANCES: std::cell::RefCell<std::collections::HashMap<(char, u32), f32>> =
             std::cell::RefCell::new(std::collections::HashMap::new());
     }

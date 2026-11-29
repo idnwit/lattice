@@ -1,5 +1,7 @@
 //! A tiny app for host tests: counts output bytes, finishes when its process exits.
 
+#![expect(clippy::disallowed_types, reason = "test fake")]
+
 use lattice_app::{App, Ctx, ExitStatus, ProcRef};
 use lattice_state::Value;
 

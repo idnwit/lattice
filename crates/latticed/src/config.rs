@@ -27,6 +27,10 @@ pub(crate) fn config_path(worker: &Path) -> PathBuf {
 }
 
 /// The config file, its resolution, and the dir lock that makes `latticed` its only writer.
+#[expect(
+    clippy::disallowed_types,
+    reason = "TBD: removed by M2.15 step 4 (architecture.md, Lock exceptions)"
+)]
 #[derive(Debug)]
 pub(crate) struct ConfigStore {
     path: PathBuf,
@@ -40,6 +44,10 @@ pub(crate) struct ConfigStore {
 impl ConfigStore {
     /// Reads and resolves the file. A file that fails to parse or validate fails the
     /// start with its code (rule 36).
+    #[expect(
+        clippy::disallowed_types,
+        reason = "TBD: removed by M2.15 step 4 (architecture.md, Lock exceptions)"
+    )]
     pub(crate) fn load(path: PathBuf, layers: Layers, lock: DirLock) -> anyhow::Result<Self> {
         let bytes = read_or_empty(&path).with_context(|| format!("read {}", path.display()))?;
         let file = parse(&bytes).map_err(|e| anyhow::anyhow!("{e}: {}", path.display()))?;
@@ -203,6 +211,10 @@ fn parse(bytes: &[u8]) -> Result<ConfigFile, ConfigError> {
 }
 
 /// Locks `m`. Poisoning is ignored: the guarded hash is always a whole value.
+#[expect(
+    clippy::disallowed_types,
+    reason = "TBD: removed by M2.15 step 4 (architecture.md, Lock exceptions)"
+)]
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }

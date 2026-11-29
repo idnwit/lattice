@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_types, reason = "test fake")]
+
 use std::cell::RefCell;
 
 use super::*;

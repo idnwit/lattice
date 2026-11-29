@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_types, reason = "test fake")]
+
 use super::*;
 use crate::model::{Attrs, Color, Run};
 use lattice_app::Effect;
