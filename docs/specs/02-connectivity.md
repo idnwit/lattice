@@ -15,7 +15,7 @@ The user's devices sync settings and layouts with each other directly. No server
 1. Connect = dial the worker's NodeId. Traffic flows over the relay immediately.
 2. In parallel, both sides probe for a direct path. When it works, traffic moves to it without interruption.
 3. Symmetric NAT or failed punch → stay on relay (`staying on relay (rtt 64ms)`).
-4. Path changes (NAT rebinding, wifi → cellular) migrate inside the same QUIC connection. Sessions do not restart.
+4. Path changes (NAT rebinding, wifi → cellular) migrate inside the same QUIC connection. Sessions do not restart. Timing: Fast recovery below.
 5. Lost connection (e.g. mobile app backgrounded) → reconnect and resume every stream from its cursor. Workers keep all state.
 6. Link type and RTT are always visible: worker card, pane header, status bar (`direct · 18ms`, `relay · 64ms`).
 
@@ -25,12 +25,16 @@ The user's devices sync settings and layouts with each other directly. No server
 8. Waits between dials: `RECONNECT_FIRST` = 500 ms, doubled after each failed dial, capped at `RECONNECT_MAX` = 8 s (proposed).
 9. A dial that does not open a link within `CONNECT_TIMEOUT` = 5 s (proposed) counts as failed. So does a dial whose race finds neither leg (rule 19a): the next dial waits, then races again.
 10. A link that opens resets the wait to `RECONNECT_FIRST`.
+10a. A network change or a wake also resets the wait. While the link is lost, the deck then dials at once (FR5; D55).
 11. After a link opens, the deck subscribes to `worker/apps` and to each viewer's stream at the version it holds. The worker sends only what is missing (architecture/06-apps.md, Sync to viewers).
-12. A pane action sent while the link is down fails: `create` with `deck.offline`; input is dropped.
+12. A pane action sent while the link is down (connecting or lost) fails: `create` with `deck.offline`; input is dropped. A `stalled` link is not down: actions and input go on the connection (FR8).
 13. The rail and the status bar show the active worker's link state (Link states below).
 
-TBD: detecting a dead link takes the QUIC idle timeout (30 s, lattice-quic). Add an application-level heartbeat?
-TBD: QUIC keep-alive must stay below NAT UDP mapping lifetimes. About 30 s was observed for one-off flows behind a VPN NAT. `lattice-quic` sends a keep-alive every 5 s now (`KEEP_ALIVE`). Is 5 s the spec value, and is it enough for every NAT we support?
+Loss detection (D55; decides the two earlier TBDs):
+
+- No application heartbeat. QUIC keep-alive is the heartbeat: `KEEP_ALIVE` = 5 s (proposed), below the ~30 s NAT UDP mapping lifetime seen behind a VPN NAT.
+- A silent link shows `stalled` within 3–10 s (FR7). It ends (`lost`) only when QUIC ends it: a close, a stateless reset from a restarted peer, or the idle timeout `SURVIVE_OUTAGE` = 120 s (proposed).
+- TBD: is 5 s enough for every NAT we support, given that `STALL_IDLE` counts 2 missed keep-alives?
 
 ### Link states (deck)
 
@@ -38,11 +42,36 @@ TBD: QUIC keep-alive must stay below NAT UDP mapping lifetimes. About 30 s was o
 |---|---|---|
 | connecting | ring (idle) | `build-01 · connecting` |
 | up | dot (direct) or ring (relay) | `build-01 · direct · 3ms` |
+| stalled | TBD: glyph (proposal: the `waiting` bar) | TBD: text (proposal: `build-01 · stalled · relay`) |
 | lost | square (error) | `build-01 · reconnecting · <error code>` |
 | no worker | dim ring (offline) | `no worker` |
 
 A paired worker that is not the active one shows offline (M1 links one worker).
-Canvas: "Desktop — Add worker · invite flow · no worker · link states".
+Canvas: "Desktop — Add worker · invite flow · no worker · link states". TBD: add `stalled` to that artboard and the simulator (design-change.md).
+
+Transitions: connecting → up when the link opens. up → stalled when the transport reports the peer not healthy; stalled → up when it reports it healthy again. up or stalled → lost when the connection ends. lost → connecting after the wait (rules 8–10a). FSM: [architecture/10-netcore.md](../architecture/10-netcore.md) › Link.
+
+### Fast recovery (D55)
+
+Mechanism: [architecture/10-netcore.md](../architecture/10-netcore.md). Scenarios and their TTR: [architecture/11-recovery-scenarios.md](../architecture/11-recovery-scenarios.md). All numbers are proposed.
+
+- **TTR** (time to recover): from the deck having a working network (an OS path event, or the first packet that gets through) until input reaches the worker and a screen update reaches the deck.
+- **No interruption**: no instance restart, no pane reload, no full resync while the QUIC connection survives. Input inside one connection is never lost or duplicated. The UI shows `stalled`, not an error.
+
+| Code | Requirement |
+|---|---|
+| FR1 | A send error is packet loss. It never ends a connection |
+| FR2 | An OS network-change or wake event starts recovery within 100 ms |
+| FR3 | Wi-Fi switch, or Wi-Fi ↔ cellular, with an OS event: the same QUIC connection survives on the relay path, with no interruption. TTR p50 ≤ 1 s, p95 ≤ 2 s |
+| FR4 | No OS event (NAT rebinding): detected within 5 s while traffic flows. TTR p95 ≤ 5 s. Deck side: NetCore. TBD: worker side may need relay hints (architecture/10-netcore.md › Later options)? |
+| FR5 | An outage up to `SURVIVE_OUTAGE` = 120 s keeps the connection. TTR after the network returns: ≤ 2 s with an OS event; without one, ≤ `REGISTER_RETRY` (5 s) + 0.2 s, the next suspect retry (architecture/11-recovery-scenarios.md, S10). A longer outage gets a new connection with cursor resume (architecture/02-sync.md, rule 1). With an OS event its TTR is ≤ 2 s: the event resets the backoff (rule 10a). Without one, the next dial waits at most `RECONNECT_MAX` |
+| FR6 | Sleep and wake: on wake the node re-registers at once. A wake is seen by the OS event, by the wall clock jumping past the monotonic clock, or by a late timer. After a sleep longer than `SURVIVE_OUTAGE` the worker's stateless reset ends the old connection, and the deck redials. TTR ≤ 2 s |
+| FR7 | The link shows `stalled` after 3 s with no packet while data is outstanding, or after 2 missed keep-alives (10 s). Path and RTT update live |
+| FR8 | Input while `stalled` stays on the same connection and arrives in order on recovery. Input while `lost` is dropped and shown (rule 12), never replayed late |
+
+Scope: relay mode. Direct-only (`none`) is best effort until M2.5. Out of scope: multipath, a TCP fallback, iOS background sockets, failover between relays, updating saved contacts (rule 31; follow-up). For M2.5: a probe-based path fallback, re-punch after a network change, DNS re-resolve and dual stack, 0-RTT.
+
+TBD: what does the deck show for input typed while `stalled` that a later `lost` never delivered?
 
 ## Relay (M2)
 
@@ -62,7 +91,7 @@ Mechanism: [architecture/01-transport.md](../architecture/01-transport.md) › C
    3. Race. Otherwise the dialer starts two legs toward that address at the same moment, t0:
       - Relay leg: the relay probe, a `REGISTER` with all-zero `node_id`, signature and cookie (01-transport.md, Relay rule 29). It goes out at t0, then 300 ms, 900 ms, 2.1 s and 4.5 s after t0 (gap 300 ms, doubled each time; proposed).
       - Direct leg: a QUIC Initial to the address, with TLS pinned to `<node>`.
-   4. The relay leg wins on a `COOKIE` from the probed `ip:port` that echoes the nonce of one of its probes. The probe runs on its own UDP socket and drops every other datagram, so Paths rule 10 never sees it (01-transport.md). The direct leg wins when the QUIC handshake completes and TLS verified `<node>`. The first win cancels the other leg.
+   4. The relay leg wins on a `COOKIE` from the probed `ip:port` that echoes the nonce of one of its probes. The probe runs on the node's one UDP socket; a `COOKIE` is admitted only from the probed `ip:port` with one of its nonces (01-transport.md, Paths rule 10; D56). Until M2.14(c) it runs on its own UDP socket. The direct leg wins when the QUIC handshake completes and TLS verified `<node>`. The first win cancels the other leg.
    5. Each endpoint drops the losing leg's datagrams by their first byte: a relay drops QUIC, and a QUIC endpoint drops `0x01` (01-transport.md, Relay wire format).
    6. Relay won: the dialer registers there with its pin for that `host:port`, else with the id from the `COOKIE` (rules 21 and 23). It then sends QUIC through `SEND`. A `COOKIE` without an id, with no pin, gives `relay.no_id` (rule 24).
    7. Direct won: the dialer keeps the direct connection. A relay id pin for that `host:port` is wrong, and the dialer removes it (rule 21a).

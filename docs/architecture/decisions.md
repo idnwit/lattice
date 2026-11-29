@@ -9,7 +9,7 @@ Research date: 2026-11. Re-check versions before implementation.
 |---|---|---|---|---|
 | D1 | Two node types: worker and **deck** (control center). No trusted server, no account server | accepted | E2E by construction | README |
 | D2 | L1 = our own UDP transport: relay first, then hole punch. Relay is a thin UDP forwarder | accepted | iroh relay path is TCP; we want UDP end to end and full control | 01 |
-| D3 | L2 = upstream `quinn` over our own `AsyncUdpSocket` ("magic socket" picks relay or direct under one virtual address). `noq` multipath is the later upgrade | accepted | Mature upstream; terminal traffic tolerates switch hiccups; trait keeps the swap cheap | 01 |
+| D3 | L2 = upstream `quinn` over our own `AsyncUdpSocket` ("magic socket" picks relay or direct under one virtual address). `noq` multipath is the later upgrade | accepted; driver amended by D56 (quinn-proto in an owner loop) | Mature upstream; terminal traffic tolerates switch hiccups; trait keeps the swap cheap | 01 |
 | D4 | One QUIC connection per peer pair; one stream per process | proposed | No cross-session head-of-line blocking | 01 |
 | D5 | Terminal output v1 = reliable stream; datagram screen-state mode later | proposed | Simple first | 01, 02 |
 | D6 | Platforms: worker macOS + Linux; deck macOS and iOS in v1 (iOS sideloaded), web later; no Windows | accepted | Native first removes WebTransport, JS trust, Safari limits. iOS shares the whole deck core; only views differ | 05 |
@@ -61,6 +61,8 @@ Research date: 2026-11. Re-check versions before implementation.
 | D52 | ~~A CLI never registers at a relay with a node key while a process with that key runs. `latticed add-deck` and `lattice invite` send the request over a control socket in the runtime dir (`latticed.sock`, `deck.sock`; postcard frames); the running process dials with its existing registration. With no process running, the CLI registers itself~~ | superseded by D53 | Owner. Two `REGISTER`s of one NodeId at one relay replace each other's binding (01, Relay rule 9) | specs/01, 01 |
 | D53 | Single-owner pairing: only the process that holds a node key pairs. Worker: `latticed`; `lattice add-deck` sends one `AddDeck` over `<data dir>/worker/latticed.sock` (same-uid peer check) and reads the code from stdin only. Deck: the GUI only, one in-memory invite; `New invite` replaces it. One round trip `PairRequest{secret, name, contact}` → `PairOk{name}`; a refusal is a transport close; the deck saves before `PairOk`. Invite = `{deck, Contact, secret}`, no expiry in the code (D54: `{contact, secret}`). `lattice` CLI is worker-only (`add-deck`, `config`); `lattice invite`, `latticed add-deck`, `lattice attach`, `lattice probe`, `deck.sock`, the lock files and `worker.addr` are removed. Supersedes D52 | accepted | Owner. One pairing path per side; one registration per NodeId by construction; fewer messages, states, timers and codes. Cost: a lost `PairOk` leaves a deck entry the worker refuses (availability only) | specs/01, 01, 03 |
 | D54 | One address form for every node: `udp://<node id>@<host>:<port>` (`Contact`). `<node id>` is always the node addressed. `host:port` is where to send: the node's home relay, or the node itself (relay `none`). The relay id leaves the address: a dialer pins it on first contact, keyed by relay `host:port` (D50). A relay URL `udp://[<relay id>@]host:port` has the same shape; there the target is the relay. Invite = `{contact, secret}`; `deck/workers` holds addresses. Relay first: a node with a home relay hands out its relay address. The deck reads `lattice.connectivity.relay` and registers there; one deck transport carries invites and links. Dial rule: a `host:port` that is not the own home relay gets a race. A relay probe (`REGISTER` with all-zero node id, signature and cookie) and a direct QUIC Initial go out at once. A `COOKIE` from the probed address means relay; a handshake verified against the node id means direct. No answer is remembered. A probe-learned relay id is kept only once the dial through it opened. Supersedes the address parts of D49, D50 and D53 | accepted | Owner. One shape for relay and direct, room for later schemes, no relay id to copy. Lifts the D47 limit for relay-backed decks. The race (owner, after the D54 design review) replaced probe-then-wait: no probe wait on direct dials, no answer cache. Cost: the first dial through a peer's relay is trust on first use (denial of service of that dial only; TLS still pins the node id; 03) | specs/01, specs/02, specs/10, 01 |
+| D55 | Fast recovery: one sans-IO `NetCore` per node owns every connection decision: relay registrations and peer routes. Events in: `Recv`, `Tick`, `NetworkChanged`, `SendFailed`. Actions out: `Send`, `Status`. A network change or wake re-registers at once. The node's owner loop (D56) runs it, never returns a send error to quinn-proto, and pings connections on a poke. Stable stateless-reset key. The deck `Link` (up, stalled, lost) is the only reconnect supervisor. Numbers proposed. Details below | accepted | Owner. Decks lose the network often; recovery must start at once, and every scenario must be testable as an event sequence | 10, 11, specs/02 |
+| D56 | Ownership, no locks: every piece of mutable state has exactly one owner. Others reach it only by bounded channel and oneshot reply. Locks, atomics, `Cell`, `RefCell` and `OnceLock` are forbidden in our code. Networking: drop the async `quinn` crate; one owner task per node drives `quinn-proto` 0.11.19 directly. Details below | accepted | Owner. No lock order, no lock on a hot path, and a deterministic whole-stack test | 10, .rules/architecture.md |
 
 ## Rejected options
 
@@ -75,6 +77,56 @@ Research date: 2026-11. Re-check versions before implementation.
 | VT state inside the PTY-owning daemon | Upgrades kill sessions |
 | NSH TSX plugins for apps | Brings JS into a Rust-only stack |
 | Account server | Not needed; identity is the device list |
+
+## D55 — Fast recovery
+
+Context. Decks (laptops, phones) switch networks, lose them, and sleep. Today a relay registration recovers only on `KEEPALIVE` (25 s) or `SILENCE_LIMIT` (60 s), and the deck sees a dead link only at the QUIC idle timeout (30 s). A send error from the magic socket ends the QUIC connection driver (`crates/lattice-quic/src/socket.rs:234`; quinn 0.11.12 `connection.rs:1061`). The decisions are spread over `Relays`, the registrar task and the deck's link loop, so no test can replay a scenario.
+
+Decision.
+
+1. `NetCore`: one per node, sans-IO, in `lattice-quic` (module `netcore`). `lattice-transport` would need `lattice-relay-proto`, a same-row edge that .rules/architecture.md rule 1 forbids. It owns the `RelayClient`s (home and peer relays) and the routes peer → relay. M2.5 adds a `PathSelector` per peer.
+2. Exactly four events (`Recv`, `Tick`, `NetworkChanged`, `SendFailed`) and two actions (`Send`, `Status{peer, path, healthy, poke}`). Config calls (`set_home`, `acquire`, `release`, `route`) stay. No `Resolve`: DNS re-resolve stays M2.5 work.
+3. A network change, a wake, a local send failure, or lost stall probes open a suspect round: the registration re-registers at once. Rounds are per registration; the owner's "network epoch" became this, since no rule needed a global counter.
+4. The node's sans-IO `Node` (D56) is `NetCore`'s only caller; it holds the quinn-proto endpoint and connections. A send error is packet loss, never fed into quinn-proto.
+5. When a round ends, a stall heals, or a stall-ending `PONG` shows an unchanged observed address, `Status{poke}` makes `Node` call `Connection::ping()` on each connection to the peer, so lost packets go out before a backed-off PTO. The async `quinn` crate exposes no `ping`; quinn-proto does (`connection/mod.rs:1302`).
+6. The endpoint's stateless reset key derives from the node key, so a restarted node ends its peers' old connections at once.
+7. The deck `Link` in `lattice-deck-core` (extends `reconnect.rs`): up, stalled, lost from `Status`; a network change resets the backoff. No second supervisor.
+8. QUIC idle timeout `SURVIVE_OUTAGE` = 120 s, keep-alive 5 s (proposed).
+
+Consequences.
+
+- Every recovery scenario is a pure event-sequence test (11-recovery-scenarios.md).
+- `RelayClient` gains suspect rounds and faster retries (01-transport.md, Relay rule 13).
+- `lattice-transport` gains `Transport::network_changed` and a runtime-agnostic `Conn::status_changed`; it stays free of tokio. The deck host feeds OS events.
+- `NetCore` owns every relay round and its one retry timer; `RelayClient` builds `REGISTER`s and checks answers, and its own retry and rebind timers stay idle during a round. So exactly one timer replaces the nonce.
+- A dead peer shows `stalled` within 3–10 s, but `lost` only after a close, a stateless reset, or 120 s.
+- A poke is congestion controlled: with bytes in flight at the congestion window, it waits for a PTO (12-node.md › Busy peer).
+- `stalled` is a new user-visible state: the canvas and simulator change first (design-change.md).
+- Direct-only mode (relay `none`) runs in the same `Node` and stays best effort until M2.5 adds direct routes.
+
+Supersedes nothing. It amends Relay rule 13; specs/02-connectivity.md Reconnect rules 8–10 (adds 10a) and rule 12 (a stalled link is not down); specs/03-sessions.md (adds rule 19); and the QUIC idle timeout in `lattice-quic` (30 s → 120 s). It resolves the two Reconnect TBDs in specs/02.
+
+## D56 — Ownership: no locks
+
+Context. The network stack shared state through `Mutex`es (`socket.rs`: `relays`, `vaddrs`), and quinn's endpoint mutex made a poke from the receive path deadlock (D55 review). Shared mutable state also blocks deterministic tests of the whole stack.
+
+Decision.
+
+1. Every piece of mutable state has exactly one owner: a task or thread that holds it by `&mut`. Others reach it only through a bounded channel, with a oneshot for the reply.
+2. A sans-IO core takes `&mut self` and has one caller.
+3. Forbidden in our code: `Mutex`, `RwLock`, atomics, `Cell`, `RefCell`, `OnceLock`. Dependencies may lock inside.
+4. Allowed: tokio `mpsc` (bounded), `oneshot`, `watch`, `broadcast`; std `sync_channel`; futures-channel `oneshot`; `Arc` of immutable data; `flock` between processes.
+5. Enforced by clippy `disallowed_types` at `deny`. Exceptions are per site, signed off by the owner, and listed in .rules/architecture.md › Lock exceptions. Permanent ones: the `thread_local` `RefCell` of `lattice-app-guest`, the `REVISIONS` `Cell` of `lattice-state`, the glyph cache of `lattice-deck-ui`, the `Actions` `RefCell` of `lattice-app`.
+6. Networking: the async `quinn` crate goes. Each node has one sans-IO `Node`: `Node::handle(now, wall, input) -> outputs`. It holds `NetCore`, the `quinn_proto::Endpoint` 0.11.19, every connection, stream buffers, routes, relay pins and connection reuse (D4). A thin tokio owner task runs it on one UDP socket, which carries both legs of the dial race; the per-dial transports of M2.13 go. Handles (`QuicTransport`, `QuicConn`, send and receive streams) hold a bounded `mpsc::Sender<Cmd>` and get oneshot replies. Callers' existing `Transport` and `Conn` methods do not change; `network_changed` and `status_changed` are added ([12-node.md](12-node.md)).
+
+Consequences.
+
+- quinn-proto gives what quinn hides: `Connection::ping()` (`connection/mod.rs:1302`) and `path_changed(now)` (`:1427`). Version 0.11.19 has no `handle_network_change`.
+- Lost: quinn-udp GSO, GRO and ECN. Acceptable at the 1200-byte relay MTU.
+- Gained: deterministic whole-stack tests. The harness drives two `Node`s directly over a fake datagram pipe, with injected `now`, a seeded quinn-proto RNG, a seeded connection-ID generator factory and a seeded rustls `CryptoProvider`. No tokio, no socket. TBD: quinn-proto's remaining `rand::rng()` calls (12-node.md › Harness and determinism).
+- `MagicSocket`, `socket/wait.rs` and the peer maps in `conn.rs` are deleted; `latticed`'s relay pins move into `Node` (ROADMAP M2.14).
+- Non-network state moves to owners too (ROADMAP M2.15).
+- Amends D3: quinn-proto in our own loop replaces quinn over our `AsyncUdpSocket`. quinn stays path-blind on virtual addresses.
 
 ## Open questions
 

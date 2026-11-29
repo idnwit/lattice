@@ -63,7 +63,11 @@ Details: [architecture/04-worker.md](../architecture/04-worker.md), [05-deck.md]
 | Journal | Per-instance history in `latticed-proc`: meta plus process output and exits. The only source for restore |
 | Clean point | Journal offset where older output no longer affects state. The runner trims there |
 | Layout | Data tree that places app widgets on screen |
-| Link | The P2P connection deck ⇄ worker. Type `direct` or `relay`, with RTT |
+| Link | The P2P connection deck ⇄ worker. Type `direct` or `relay`, with RTT. States: connecting, up, stalled, lost |
+| Stalled | Link state: the QUIC connection lives, but no packet came for 3 s while data was outstanding, or for 2 keep-alives. Input waits on the connection (specs/02, FR7, FR8) |
+| NetCore | The sans-IO connection core of a node: relay registrations and peer routes. Events in, actions out (D55; architecture/10-netcore.md) |
+| Suspect round | A relay registration re-registering at once after a network change, a wake, a send failure, or lost stall probes, until its `REG_OK` (D55) |
+| TTR | Time to recover: from a working network on the deck until input reaches the worker and a screen update reaches the deck (specs/02 › Fast recovery) |
 | Session | Named, persistent workspace on one worker (`api-server`). Holds tabs, port forwards, agents |
 | Tab | Ordered child of a session. Holds a split tree of panes |
 | Pane | One leaf in a tab. Shows the viewer of one app instance: shell, agent, browser, or file viewer. Id `tab.pane` (`1.2`) |
