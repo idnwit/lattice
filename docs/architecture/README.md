@@ -57,7 +57,7 @@ Product features are **apps** on top of a generic platform.
 
 | # | Doc | Owns |
 |---|---|---|
-| 01 | [transport.md](01-transport.md) | L1: own UDP relay + hole punch, QUIC (quinn, magic socket), channels |
+| 01 | [transport.md](01-transport.md) | L1: own UDP relay + hole punch, QUIC (quinn-proto, one socket per node), channels |
 | 02 | [sync.md](02-sync.md) | L2: stream model, messages, compaction |
 | 03 | [identity-security.md](03-identity-security.md) | Keys, device list, content keys, ACL, pairing crypto |
 | 04 | [worker.md](04-worker.md) | Process daemon, connectivity daemon, IPC, hooks |
@@ -66,6 +66,9 @@ Product features are **apps** on top of a generic platform.
 | 07 | [layouts.md](07-layouts.md) | Layout data model and generation |
 | 08 | [infrastructure.md](08-infrastructure.md) | Relay, discovery, optional ciphertext store |
 | 09 | [platform-l1.md](09-platform-l1.md) | Layer 1 crates, skeleton status, contract tests, open TBDs |
+| 10 | [netcore.md](10-netcore.md) | L1: `NetCore` (sans-IO connection core), events and actions, fast recovery, deck `Link` |
+| 11 | [recovery-scenarios.md](11-recovery-scenarios.md) | Timestamped recovery scenarios and their TTR |
+| 12 | [node.md](12-node.md) | L1: sans-IO `Node`, owner loop over quinn-proto, handles, test harness (D56) |
 | — | [decisions.md](decisions.md) | Decision log and open questions |
 
 ## Naming

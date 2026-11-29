@@ -1,0 +1,115 @@
+# 12 — Node and owner loop (L1)
+
+Status: draft
+Owns: the sans-IO `Node` (NetCore, quinn-proto endpoint and connections, tables), the tokio owner loop around it, the handle rules, the test harness. Decisions: D55, D56. NetCore rules: [10-netcore.md](10-netcore.md).
+
+## Summary
+
+Each node has one `Node`: a sans-IO struct that holds all network state. A thin tokio task, the owner loop, reads the one UDP socket, the handles' commands and the clock, feeds them to `Node`, and pulls datagrams from it while the socket is writable. Nothing takes a lock (D56).
+Tests drive `Node` directly: no tokio, no socket.
+
+## Node
+
+1. `Node::handle(now, wall, input) -> outputs`, `Node::poll_transmit(now) -> Option<Transmit>` and `Node::deadline()`. `Node` takes `&mut self` and has one caller: the owner loop, or a test.
+2. `Node` holds `NetCore`, the `quinn_proto::Endpoint`, every `quinn_proto::Connection`, stream buffers, routes (a plain map by virtual address), relay pins, dial races and the connection reuse table (D4). It replaces the async `quinn` crate, `MagicSocket`, `socket/wait.rs` and the maps in `conn.rs` (D56).
+3. Time: `now` is a `Duration` since the node started. `Node` keeps one `std::time::Instant` epoch, taken once at creation, and gives quinn-proto `epoch + now`. quinn-proto uses only differences of `Instant`s, so its behavior does not depend on the epoch's value. A test takes the epoch once and injects every `now`.
+
+| Input to `handle` | Meaning |
+|---|---|
+| `Datagram{from, bytes}` | One UDP datagram read |
+| `Command{id, cmd}` | A handle's request; `id` names its reply |
+| `Unclaimed{id, value}` | A reply whose handle was gone (rule 17) |
+| `Timer` | `deadline()` passed |
+| `NetworkChanged` | The per-node change counter moved (rule 19) |
+| `SendFailed{to, kind}` | A pulled `Transmit` failed to send, other than `WouldBlock` |
+
+| Output of `handle` | Meaning |
+|---|---|
+| `Reply{id, value}` | Answer to a `Command` |
+| `Publish{conn, status}` | New value for the connection's status (rule 12) |
+| `Exit` | The loop ends (rule 22) |
+
+Datagrams to send come only from `poll_transmit` (rule 5).
+
+## Owner loop
+
+4. The loop is one `select` over: a UDP receive, the command channel, the handles' close and drop signals (rules 18–19), the change counter, and `sleep_until(Node::deadline())`. The deadline is the earliest of every connection's `poll_timeout` and the `NetCore` deadline. The loop reads `now` and `wall` once per input and makes no decision.
+5. Pull: after each input, the loop calls `poll_transmit` and sends the datagram, while the socket is writable. On `WouldBlock` it keeps that one datagram, waits for writability, and pulls no more until it went out. Nothing is lost, and `Node` holds back everything else.
+6. Fairness: one iteration takes at most `LOOP_BUDGET` = 64 inputs (proposed): at most 32 datagrams and 32 commands while both have work. A source with no work leaves its share to the other. It then pulls at most `LOOP_BUDGET` datagrams.
+7. A failed send becomes `SendFailed`. Nothing goes back into quinn-proto: for it, the transmit is lost (FR1).
+
+FR1 is fixed in today's socket: `send_outcome` (`crates/lattice-quic/src/socket.rs:334`) turns every send error except `WouldBlock` into loss (`socket.rs:246`). Before, quinn's driver ended the connection on it (quinn 0.11.12, `connection.rs:1061`, `:266`).
+
+## One socket per node
+
+8. One UDP socket carries everything: the home registration, every peer relay's registration, direct QUIC, and both legs of the dial race (relay probe and direct QUIC Initial; specs/02-connectivity.md, rule 19a). The per-dial transports of M2.13 go (`conn/at.rs:157–170`). So `network_changed` and `status_changed` cover every link.
+9. A `COOKIE` that answers a relay probe is admitted only from the probed `ip:port`, with the nonce of one of its probes (01-transport.md, Paths rule 10).
+
+## Sends and routes
+
+10. `poll_transmit` wraps a quinn-proto transmit to a virtual address in `SEND` with the route's token. No route, or no token yet: it drops it, and quinn-proto retransmits it.
+11. Ack-eliciting sends: `poll_transmit` reads `Connection::stats().frame_tx` before and after the connection's `poll_transmit`. A transmit whose delta holds any frame other than ACK and PADDING is ack-eliciting. `Transmit` carries no ack-eliciting flag, so this delta is the only way to know. Only ack-eliciting transmits put the peer into `NetCore`'s `Tick.sent` (10-netcore.md, rule 10). The first one to a peer without `unanswered_since` feeds a `Tick` at once.
+
+## Status and poke
+
+12. Status: `Node` publishes `LinkStatus{path, healthy, rtt}` per connection on each `NetCore` `Status` for its peer. It also publishes after a `Datagram` that carried an ACK (a `frame_rx` ACK delta), when `Connection::rtt()` moved by 1 ms or more since the last publish. There is no fixed timer. Inside `lattice-quic` the loop writes it to a tokio `watch`; the contract exposes it runtime-agnostically (10-netcore.md › Contract).
+13. Poke: on `Status{poke: true}`, `Node` calls `Connection::ping()` (quinn-proto 0.11.19, `connection/mod.rs:1302`) on each connection to the peer. The PING's ACK lets quinn-proto declare lost packets lost and retransmit them, before a backed-off PTO.
+14. `Connection::path_changed(now)` (`:1427`) is for M2.5, on a direct ↔ relay switch. It resets RTT to `initial_rtt`, the congestion controller, the pacer and MTU discovery (`connection/paths.rs:142–155`). The shown RTT then drops to `initial_rtt` for a moment.
+15. Stateless reset key: `quinn_proto::EndpointConfig::new` with an HMAC key derived from the node key (blake3 `derive_key`, context `lattice/1 quic stateless reset`). Today it is random per process (`EndpointConfig::default()`, `conn.rs:139`). So a restarted node resets its peers' old connections at once.
+
+### Busy peer
+
+A busy sender's lost packets stay in flight, and a `ping()` waits while bytes in flight reach the congestion window (`connection/mod.rs:606–622`). The peer's packets free them: an ACK-only packet is not congestion controlled (`:605`). Its packet number is tracked (`packet_builder.rs:226–238`, `paths.rs:169`). An ACK of a newer packet number runs loss detection (`:1555`) and frees the bytes. So the busy worker recovers about 2.5 relay RTTs after the deck's poke or retransmission (11-recovery-scenarios.md, S11).
+
+Residual edge: the deck is not stalled and has nothing to send. Then nothing pokes it, and the busy worker waits for the deck's next keep-alive (at most `KEEP_ALIVE`) or its own PTO.
+
+## Handles
+
+`QuicTransport`, `QuicConn` and the send and receive streams are handles. Callers' existing `Transport` and `Conn` methods do not change; two are added (01-transport.md › Transport trait).
+
+16. A handle sends a `Command` on a bounded `mpsc::Sender<Cmd>` and gets its reply on a oneshot.
+17. Read: a `RecvStream` (`read(&mut self)`) keeps its pending reply receiver and any leftover bytes in the handle. A cancelled `read` leaves both there; the next `read` returns the leftover bytes first, else polls the same receiver. So each stream has at most one outstanding read in `Node`, and `read` is cancel-safe: `select!` cancels it on every command in `serve` (`lattice-deck/src/link.rs:231–233`).
+    - `accept` and `accept_bi` are cancel-safe through `Unclaimed` below: the accepted item goes back to the head of its queue. `lattice-deck-core/src/pair.rs:189` cancels `accept_bi` on the pairing deadline. `recv_datagram` is not cancel-safe; no caller cancels it today.
+    - When a reply finds its handle gone (`Unclaimed`), `Node` acts by kind. An accepted connection or stream waits for the next accept. A dialed connection (a cancelled `connect` or `dial_at`, an abandoned dial of `Link`) is closed with the generic code only when no other handle to it is live (rule 20 count is zero: a fresh dial). A reused connection (D4) or a dial another caller joined stays open; only the reply is dropped. An opened stream (`open_bi`) is reset. Read bytes are dropped with their stream.
+18. Close: `QuicConn` is `Clone` (`conn.rs:311`), so `close(&self)` writes the connection's `watch::Sender<Option<CloseReason>>` with `send_if_modified`, only while the value is `None`: the first close wins, and it never blocks. The connection's shared inner sends one oneshot on its last drop, carrying the current close value (`close_tx.borrow().clone()`). So a close always beats a later drop, whatever order the loop's `select` sees the two channels in (callers close then drop at once: `lattice-worker/src/host/conn.rs:56`, `lattice-deck-core/src/pair.rs:165,200`). A drop with no close leaves the connection open (D4). A stream's `finish` or drop sends its own oneshot; the first of them wins. A full command channel never loses them.
+19. Other sync methods: `Transport::network_changed(&self)` increments a per-node `watch` counter; the loop sees each new value once, so changes coalesce. `HomeRelayHandle::set` and `add_peer_relay` become `async` and wait for their command's reply (chosen over a coalescing channel: it is simpler). `relay_statuses` reads a `watch` of statuses the loop writes. `send_datagram` on a full command channel is a loss, like a lost UDP datagram.
+20. Live handles: each handle's close or drop signal is counted. `Node` knows the last handle is gone when every signal fired: every connection and stream dropped, and the transport's shared inner dropped.
+21. The owner never calls or awaits a handle. It only sends on oneshots and writes `watch`es, which never block.
+22. Exit: `shutdown()`, or the last handle gone (rule 20). `Node` closes every connection with the generic close code and runs until each peer was told, at most `SHUTDOWN_WAIT` = 1 s (01-transport.md, Transport rule 3). Then it outputs `Exit`.
+
+TBD: what single-thread throughput must one owner reach (AEAD, header protection, copies), and at what link speed does one core per node become the limit?
+
+## Harness and determinism
+
+23. The harness drives two `Node`s directly, joined by a fake datagram pipe with an in-process `RelayEngine` (`lattice-relay-proto`). The test injects `now` and `wall` and pulls transmits as the loop does (rule 5). The pipe can drop, delay, rewrite source addresses, fail sends, and report `WouldBlock`. No tokio and no socket run.
+24. Seeds. In tests, every random source is seeded:
+    - quinn-proto's endpoint RNG: `EndpointConfig::rng_seed` (`config/mod.rs:158`);
+    - connection IDs: a seeded `SeededCidGenerator` factory through `EndpointConfig::cid_generator` (`config/mod.rs:77`). quinn-proto's own generators call `rand::rng()` (`cid_generator.rs:80`, `:108`, `:138`);
+    - TLS: a rustls `CryptoProvider` whose `secure_random` is a seeded RNG;
+    - `NetCore` nonces (10-netcore.md › State).
+
+    In production each seed comes from OS entropy.
+
+TBD: byte-level determinism. Remaining sources: quinn-proto `rand::rng()` in `transport_parameters.rs:830` (a grease parameter), `token.rs:419`, `:487`, `:497` (address validation tokens) and `config/mod.rs:403`; rustls-ring key exchange ephemerals from ring `SystemRandom`; `ServerConfig::time_source`, which defaults to `SystemTime` (`token.rs:155`, `endpoint.rs:770`). A seeded `secure_random(&self)` and a fake `TimeSource` need "test fake" lock exceptions (.rules/architecture.md › Lock exceptions). Do harness tests compare behavior and timing only, or do we patch these?
+
+Lost with the `quinn` crate: quinn-udp GSO, GRO and ECN. Acceptable at the fixed 1200-byte relay MTU (01-transport.md, Paths rule 7).
+
+## Invariants
+
+Checks per [.rules/verification.md](../../.rules/verification.md). All are harness tests (rule 23), `lattice-quic`.
+
+1. A send error never ends a connection (rule 7). Check: `a_send_error_never_ends_the_connection`; proptest `a_send_error_never_yields_a_quinn_error`.
+2. An ACK-only send never makes a peer unanswered (rule 11). Check: `an_ack_only_send_never_stalls` (one side only receives a bulk stream for 60 s).
+3. Every datagram uses the route `NetCore` held when it was pulled (rule 10). Check: proptest `packets_follow_the_cores_latest_route`.
+4. A poke makes each connection to the peer send an ack-eliciting packet in the next pulls (rule 13). Check: `a_poke_pings_every_connection`.
+5. A busy sender recovers on the peer's ACK, not on its PTO (Busy peer). Check: `a_busy_sender_recovers_on_the_peers_ack`.
+6. A restarted node resets its peers' old connections (rule 15). Check: `a_restarted_node_resets_the_old_connection`.
+7. A cancelled `read` loses no bytes and leaves one outstanding request at most (rule 17). Check: `a_cancelled_read_keeps_its_bytes`, `repeated_cancelled_reads_leave_one_request`.
+8. An unclaimed dialed connection is closed, and an unclaimed opened stream is reset (rule 17). Check: `a_cancelled_dial_closes_its_connection`, `a_cancelled_open_resets_its_stream`.
+9. Close, finish and drop arrive with the command channel full, and the first one wins (rule 18). Check: `close_survives_a_full_command_channel`, `a_clone_close_then_drop_closes_once`.
+10. A held datagram goes out once writable, and nothing is lost (rule 5). Check: `a_held_transmit_goes_out_when_writable`.
+11. Both race legs run on the one socket (rules 8, 9). Check: `one_socket_carries_both_race_legs`, `a_cookie_from_an_unprobed_address_is_dropped`.
+12. Network changes coalesce (rule 19). Check: `many_network_changes_reach_the_node_as_one`.
+13. The last handle gone drains like `shutdown` (rules 20, 22). Check: `the_last_handle_drop_drains_like_shutdown`.
+14. Same inputs and seeds, same outputs (rule 24). Check: proptest `the_same_inputs_give_the_same_outputs` (behavior and timing; bytes per the TBD above).
+15. End to end on real quinn-proto: `a_relay_outage_recovers_on_the_same_connection` (the pipe drops the deck's datagrams for a while; covers S1 and S4).

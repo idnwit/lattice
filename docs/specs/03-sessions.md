@@ -37,6 +37,7 @@ Pane    *─1 AppInstance
 16. An instance whose phase is `failed` (for example, its spawn failed) keeps its pane. The deck never closes it by itself (06-apps.md, Instances rules 10, 11).
 17. The pane of a `failed` instance shows the error glyph and `instance.failed` in its header, and `<App> failed` in its body. Its tab shows the error glyph.
 18. Only the user closes the pane of a `failed` instance, as in rules 13 and 14.
+19. While the link is `stalled`, panes keep their viewers and accept input. The input arrives in order once the link recovers (02-connectivity.md, FR8). TBD: does the pane header show `stalled`, or only the rail and the status bar (design-change.md)?
 
 ## Mobile
 
