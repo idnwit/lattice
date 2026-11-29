@@ -140,8 +140,8 @@ Data dir: macOS `~/Library/Application Support/lattice`; Linux `$XDG_DATA_HOME/l
 | `worker/packages/` | `latticed` | cached app packages |
 | `worker/config.toml` | `latticed`; `lattice config` only with no daemon running (`install.sh` runs `lattice config set`) | worker config (10-settings.md › Worker config, rule 34) |
 | `deck/node.key` | deck | 32 secret bytes, mode 0600 |
-| `deck/workers` | deck only | worker list: one worker per line, `<contact> <name>`, contact in text form (D54). Migration: a line in the M2.9 form `<node id> <old contact> <name>` still reads; its relay id is dropped and pinned again on first contact. The next write uses the new form |
-| `deck/settings.toml` | deck; the user may edit it while the deck is closed | `[user]` and `[device]` settings scopes until the `user/meta` Doc exists (10-settings.md, rule 11; proposed). The deck reads it at start and writes only the relay id pin |
+| `deck/workers` | deck only | worker list: one worker per line, `<contact> <name>`, contact in text form (D54). Migration: a line in the M2.9 form `<node id> <old contact> <name>` still reads. Its relay id seeds the `lattice.connectivity.relay_id` entry of that `host:port`, unless one exists (10-settings.md, rule 31b). The next write uses the new form |
+| `deck/settings.toml` | deck; the user may edit it while the deck is closed | `[user]` and `[device]` settings scopes until the `user/meta` Doc exists (10-settings.md, rule 11; proposed). The deck reads it at start and writes only relay id pins |
 
 Lines starting with `#` and blank lines are ignored. The name is the rest of the line.
 Writers write a temporary file in the same dir, sync it to disk, then rename it over the old file. `worker/decks` and `deck/workers` each have one writing process. It serializes its writes, and holds the exclusive `flock` on its directory (`worker/`, `deck/`; 11-control-socket.md, rules 1–2).
@@ -206,7 +206,7 @@ Checks per [.rules/verification.md](../../.rules/verification.md). Implemented: 
 9. At most 8 pairing connections are served at once. Check: test `a_ninth_pairing_connection_is_refused`.
 10. A deleted allowlist line is refused within 2 s and never written back; open connections of that deck close. Check: tests `a_deleted_allowlist_line_is_refused_and_never_rewritten`, `a_deleted_allowlist_line_closes_open_connections`.
 11. A `PairRequest` whose contact names another NodeId than the TLS key is refused and saves nothing. Check: test `a_contact_for_another_node_is_refused`.
-12. A `deck/workers` line in the M2.9 form reads as the same worker and contact `host:port`. Check: test `an_m2_9_worker_line_still_reads`.
+12. A `deck/workers` line in the M2.9 form reads as the same worker and contact `host:port`, and its relay id seeds the pin. Check: tests `an_m2_9_worker_line_still_reads`, `an_m2_9_relay_id_seeds_the_pin`.
 
 ## UI
 

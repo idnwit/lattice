@@ -14,7 +14,7 @@ use lattice_deck_core::{DeckFiles, DeckRelay, PairedWorker, WorkerLink};
 use lattice_key::NodeId;
 use lattice_quic::{QuicConfig, QuicConn, QuicTransport};
 use lattice_sync_proto::{Contact, HostPort};
-use lattice_transport::{HomeRelay, Registration, RelayStatus, Transport};
+use lattice_transport::{HomeRelay, PathKind, Registration, RelayStatus, Transport};
 use tokio::sync::watch;
 
 /// The deck's transport and what it was bound with.
@@ -40,7 +40,7 @@ impl DeckNet {
         let (config, at) = match settings.relay() {
             DeckRelay::None => (QuicConfig::direct_lan(key, bind), None),
             DeckRelay::Relay { at, .. } => {
-                let addr = resolve(at).await?;
+                let addr = resolve(at, "relay.unresolved").await?;
                 let relay = match settings.home_id() {
                     Some(id) => HomeRelay::new(addr, id),
                     None => HomeRelay::unpinned(addr),
@@ -115,14 +115,15 @@ impl DeckNet {
     }
 
     /// Opens a link to `worker` at its saved contact by the dial rule (rule 19a), with the
-    /// pin of its `host:port`. A pin learned on first contact is saved (rule 21).
+    /// pin of its `host:port`. A pin learned through an opened dial is saved (rules 21 and
+    /// 21a); a direct win removes a pin for that `host:port` (rule 19a step 7).
     ///
     /// # Errors
     ///
-    /// A code: `relay.unresolved`, the transport's, or the link's.
+    /// A code: `transport.unresolved`, the transport's, or the link's.
     pub(crate) async fn dial(&self, worker: &PairedWorker) -> Result<WorkerLink<QuicConn>, String> {
         let at = worker.contact.at();
-        let addr = resolve(at).await?;
+        let addr = resolve(at, "transport.unresolved").await?;
         let pin = self.files.settings().pin(at);
         let dialed = self
             .transport
@@ -131,11 +132,26 @@ impl DeckNet {
             .map_err(|e| e.code().to_owned())?;
         if let Some(id) = dialed.learned() {
             self.save_pin(at, id);
+        } else if pin.is_some() && dialed.path() == PathKind::Direct {
+            self.drop_pin(at);
         }
         let local = self.transport.local_id();
         WorkerLink::open(dialed.into_conn(), local, worker.id())
             .await
             .map_err(|e| e.code().to_owned())
+    }
+
+    /// Removes the pin of a `host:port` where the node itself answered (rule 19a step 7;
+    /// specs/10-settings.md, rule 31a). Sync file I/O, as [`DeckNet::save_pin`].
+    fn drop_pin(&self, at: &HostPort) {
+        match self.files.remove_relay_pin(at) {
+            Ok(()) => {
+                tracing::info!(relay = %at, "relay id pin removed: the node answered directly")
+            }
+            Err(e) => {
+                tracing::warn!(relay = %at, kind = %e.kind(), code = "settings.write", "relay id pin not removed")
+            }
+        }
     }
 
     /// Sync file I/O on the caller's thread: one tiny write per first contact.
@@ -151,15 +167,16 @@ impl DeckNet {
     }
 }
 
-/// The first IPv4 address of `at` (the deck socket binds IPv4).
-async fn resolve(at: &HostPort) -> Result<SocketAddr, String> {
+/// The first IPv4 address of `at` in resolver order: the deck socket binds IPv4
+/// (specs/02-connectivity.md, rule 19a step 1). `code` names the failure.
+async fn resolve(at: &HostPort, code: &str) -> Result<SocketAddr, String> {
     let host = at.host().to_string();
     let mut addrs = tokio::net::lookup_host((host.as_str(), at.port()))
         .await
-        .map_err(|_| "relay.unresolved".to_owned())?;
+        .map_err(|_| code.to_owned())?;
     addrs
         .find(SocketAddr::is_ipv4)
-        .ok_or_else(|| "relay.unresolved".to_owned())
+        .ok_or_else(|| code.to_owned())
 }
 
 #[cfg(test)]

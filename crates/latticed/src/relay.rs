@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use anyhow::Context;
-use lattice_control::{RelayPlan, Resolved};
+use lattice_control::{RelayId, RelayPlan, Resolved};
 use lattice_key::{NodeId, NodeKey};
 use lattice_quic::{HomeRelayHandle, QuicConfig};
 use lattice_sync_proto::HostPort;
@@ -210,11 +210,23 @@ impl Follower {
         if self.failed.replace(e) == Some(e) {
             return;
         }
+        let explicit = matches!(
+            self.running.relay(),
+            RelayPlan::Relay {
+                id: RelayId::Explicit(_),
+                ..
+            }
+        );
         match e {
+            RelayError::IdChanged | RelayError::IdMismatch if explicit => tracing::warn!(
+                code = e.code(),
+                relay = %at,
+                "relay id changed: registration stopped; the id in relay.addr is not this relay's: is it a node address? a relay URL names the relay id"
+            ),
             RelayError::IdChanged | RelayError::IdMismatch => tracing::warn!(
                 code = e.code(),
                 relay = %at,
-                "relay id changed: registration stopped; re-pin with `lattice config reset relay.id`; paired decks must pair again after a re-pin"
+                "relay id changed: registration stopped; re-pin with `lattice config reset relay.id`; paired decks keep working"
             ),
             RelayError::NoId => tracing::warn!(
                 code = e.code(),
@@ -228,7 +240,7 @@ impl Follower {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lattice_control::{DirLock, Layers, RelayId};
+    use lattice_control::{DirLock, Layers};
 
     fn id(seed: u8) -> NodeId {
         NodeKey::from_secret(lattice_key::SecretKeyBytes::new([seed; 32])).node_id()

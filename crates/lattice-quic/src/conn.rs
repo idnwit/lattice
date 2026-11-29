@@ -16,8 +16,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 mod at;
 mod dial;
+mod race;
 pub use at::Dialed;
-use dial::PeerRelay;
+use dial::{PeerRelay, REGISTER_WAIT};
 
 /// Application close code for [`CloseReason::Refused`] (01-transport.md, Transport trait).
 /// Code 0 stays the generic close.
@@ -218,25 +219,6 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-impl QuicTransport {
-    /// Dials `peer` on a new connection, even when one is open, and keeps it out of the
-    /// reuse map. For an exchange that must reach the peer's accept loop, such as a pairing
-    /// dial while the peer's link connection is open (specs/01-pairing.md, rule 7).
-    ///
-    /// # Errors
-    ///
-    /// As [`Transport::connect`].
-    pub(crate) async fn connect_new(&self, peer: NodeId) -> Result<QuicConn, TransportError> {
-        let (addr, held) = self.dial_addr(peer).await?;
-        let inner = self
-            .handshake(peer, addr)
-            .await
-            .inspect_err(|_| self.release(held))?;
-        self.release_on_close(&inner, held);
-        Ok(self.conn(inner, peer))
-    }
-}
-
 impl Transport for QuicTransport {
     type Conn = QuicConn;
 
@@ -244,7 +226,7 @@ impl Transport for QuicTransport {
         if let Some(inner) = self.live_conn(peer) {
             return Ok(self.conn(inner, peer));
         }
-        let (addr, held) = self.dial_addr(peer).await?;
+        let (addr, held) = self.dial_addr(peer, REGISTER_WAIT).await?;
         let inner = self
             .handshake(peer, addr)
             .await

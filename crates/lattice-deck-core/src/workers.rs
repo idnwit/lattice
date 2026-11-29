@@ -5,8 +5,9 @@
 //! recently paired worker, the M1 active one.
 //!
 //! Migration: an M2.9 line `<node id> <old contact> <name>` still reads, with the old
-//! contact `udp://<relay id>@<host>:<port>` or `<ip>:<port>`. The relay id is dropped: the
-//! next dial pins it again on first contact. The next write uses the new form.
+//! contact `udp://<relay id>@<host>:<port>` or `<ip>:<port>`. The relay id seeds the pin of
+//! that `host:port` ([`legacy_pins`]; specs/10-settings.md, rule 31b). The next write uses
+//! the new form.
 
 use lattice_key::NodeId;
 use lattice_sync_proto::{Contact, HostPort, one_line_name};
@@ -100,6 +101,19 @@ fn parse_m2_9<'a>(id: &str, rest: &'a str) -> Option<(Contact, &'a str)> {
     };
     let at = at.parse::<HostPort>().ok()?;
     Some((Contact::new(node, at), name))
+}
+
+/// The relay ids of the M2.9 lines in `text`, keyed by their relay `host:port`
+/// (specs/10-settings.md, rule 31b).
+pub(crate) fn legacy_pins(text: &str) -> Vec<(HostPort, NodeId)> {
+    text.lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            words.next()?.parse::<NodeId>().ok()?;
+            let (relay, at) = words.next()?.strip_prefix("udp://")?.split_once('@')?;
+            Some((at.parse().ok()?, relay.parse().ok()?))
+        })
+        .collect()
 }
 
 /// Two-letter rail monogram: first and last character of the name, upper case

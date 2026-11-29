@@ -208,5 +208,46 @@ pub fn add_pin(text: &str, at: &HostPort, id: NodeId) -> Result<String, Settings
     kept.then_some(out).ok_or(SettingsError::Invalid)
 }
 
+/// `text` without the pin of `at` (specs/10-settings.md, rule 31a). Text without that pin
+/// stays as it is. The result must parse, lack the pin, and keep every other value.
+///
+/// # Errors
+///
+/// [`SettingsError::Parse`] when `text` is not TOML (it is never written, rule 29b);
+/// [`SettingsError::Invalid`] when the pin is not a line under the table the deck writes.
+pub fn remove_pin(text: &str, at: &HostPort) -> Result<String, SettingsError> {
+    let current = DeckSettings::parse(text)?;
+    if current.pin(at).is_none() {
+        return Ok(text.to_owned());
+    }
+    let mut in_pins = false;
+    let lines = text.lines().filter(|line| {
+        let l = line.trim();
+        if l.starts_with('[') {
+            in_pins = l == PIN_HEADER;
+            return true;
+        }
+        !(in_pins && pin_key(l).is_some_and(|k| &k == at))
+    });
+    let mut out = lines.collect::<Vec<_>>().join("\n");
+    out.push('\n');
+    let written = DeckSettings::parse(&out).map_err(|_| SettingsError::Invalid)?;
+    let mut want = current.pins.clone();
+    want.remove(at);
+    let kept = written.pins == want && written.relay == current.relay;
+    kept.then_some(out).ok_or(SettingsError::Invalid)
+}
+
+/// The `host:port` key of a pin line `"host:port" = "<id>"`.
+fn pin_key(line: &str) -> Option<HostPort> {
+    let (key, _) = line.split_once('=')?;
+    let key = key.trim();
+    let key = key
+        .strip_prefix('"')
+        .and_then(|k| k.strip_suffix('"'))
+        .unwrap_or(key);
+    key.parse().ok()
+}
+
 #[cfg(test)]
 mod tests;

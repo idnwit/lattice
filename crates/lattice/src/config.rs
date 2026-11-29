@@ -117,10 +117,22 @@ async fn set(paths: &Paths, key: String, value: String) -> anyhow::Result<()> {
         change,
     )
     .await?;
-    if parsed == Key::RelayAddr && before.as_deref() != after.first().map(Entry::value) {
+    if parsed == Key::RelayAddr && relay_changed(before.as_deref(), after.first().map(Entry::value))
+    {
         println!("relay changed: paired decks must pair again (lattice add-deck)");
     }
     Ok(())
+}
+
+/// Rule 43: the relay `host:port` changed, or a relay became `none` or the reverse. A new id
+/// on the same `host:port` is a re-pin, which changes no contact.
+fn relay_changed(before: Option<&str>, after: Option<&str>) -> bool {
+    /// `host:port` of a relay URL, or the value itself (`none`).
+    fn target(v: &str) -> &str {
+        v.strip_prefix("udp://")
+            .map_or(v, |rest| rest.rsplit_once('@').map_or(rest, |(_, at)| at))
+    }
+    before.map(target) != after.map(target)
 }
 
 /// The resolved value of `key` as the daemon or the file has it.
@@ -352,3 +364,6 @@ async fn blocking<T: Send + 'static>(
         .await
         .context("blocking task")?
 }
+
+#[cfg(test)]
+mod tests;

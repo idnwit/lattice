@@ -17,8 +17,8 @@ use lattice_key::NodeId;
 use lattice_sync_proto::HostPort;
 
 use crate::pair::PairedWorker;
-use crate::settings::{DeckSettings, add_pin};
-use crate::workers::WorkerList;
+use crate::settings::{DeckSettings, add_pin, remove_pin};
+use crate::workers::{WorkerList, legacy_pins};
 
 /// The deck's files: `<data dir>/deck/`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,17 +51,25 @@ impl DeckFiles {
         load_or_create_key(&self.dir.join("node.key"))
     }
 
-    /// The worker list; empty when the file does not exist yet.
+    /// The worker list; empty when the file does not exist yet. The relay id of an M2.9
+    /// line seeds the pin of its `host:port`, unless one exists (specs/10-settings.md,
+    /// rule 31b); a seed that cannot be written is logged.
     ///
     /// # Errors
     ///
     /// The file exists but cannot be read.
     pub fn workers(&self) -> std::io::Result<WorkerList> {
-        match std::fs::read_to_string(self.workers_path()) {
-            Ok(text) => Ok(WorkerList::parse(&text)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(WorkerList::default()),
-            Err(e) => Err(e),
+        let text = match std::fs::read_to_string(self.workers_path()) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(WorkerList::default()),
+            Err(e) => return Err(e),
+        };
+        for (at, id) in legacy_pins(&text) {
+            if let Err(e) = self.add_relay_pin(&at, id) {
+                tracing::warn!(relay = %at, kind = %e.kind(), "M2.9 relay id not seeded");
+            }
         }
+        Ok(WorkerList::parse(&text))
     }
 
     /// Writes the worker list durably: a unique temporary file, synced, renamed over the
@@ -117,6 +125,23 @@ impl DeckFiles {
     pub fn add_relay_pin(&self, at: &HostPort, id: NodeId) -> std::io::Result<()> {
         let text = self.settings_text()?;
         let out = add_pin(&text, at, id)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.code()))?;
+        if out == text {
+            return Ok(());
+        }
+        write_synced(&self.dir.join("settings.toml"), out.as_bytes())
+    }
+
+    /// Removes the relay id pin of `at` from `deck/settings.toml` (rule 31a), keeping every
+    /// other line. No pin for `at`: nothing is written.
+    ///
+    /// # Errors
+    ///
+    /// The file cannot be read or written, does not parse, or holds the pin in a form this
+    /// edit cannot remove (`InvalidData`): it is then left as it is.
+    pub fn remove_relay_pin(&self, at: &HostPort) -> std::io::Result<()> {
+        let text = self.settings_text()?;
+        let out = remove_pin(&text, at)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.code()))?;
         if out == text {
             return Ok(());
@@ -241,6 +266,33 @@ mod tests {
             std::fs::read_to_string(dir.join("settings.toml")).unwrap(),
             "x = = 1"
         );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// specs/01-pairing.md, Invariant 12; specs/10-settings.md, rule 31b: the relay id of an
+    /// M2.9 line seeds its pin, and never replaces an existing one.
+    #[test]
+    fn an_m2_9_relay_id_seeds_the_pin() {
+        let dir = scratch("seed");
+        let files = DeckFiles::at(dir.clone()).unwrap();
+        let id = |seed| NodeKey::from_secret(SecretKeyBytes::new([seed; 32])).node_id();
+        let (relay, kept): (HostPort, HostPort) = (
+            "relay.example.com:7400".parse().unwrap(),
+            "kept.example.com:7400".parse().unwrap(),
+        );
+        files.add_relay_pin(&kept, id(8)).unwrap();
+        let text = format!(
+            "{} udp://{}@{relay} gpu-02\n{} udp://{}@{kept} b\n",
+            id(2),
+            id(9),
+            id(3),
+            id(7)
+        );
+        std::fs::write(dir.join("workers"), text).unwrap();
+        assert_eq!(files.workers().unwrap().workers().len(), 2);
+        let settings = files.settings();
+        assert_eq!(settings.pin(&relay), Some(id(9)), "seeded");
+        assert_eq!(settings.pin(&kept), Some(id(8)), "an existing pin stays");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

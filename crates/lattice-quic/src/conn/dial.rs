@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Relay mode: how long `connect` waits for the relay registration before it fails
 /// with `transport.unreachable` or `relay.id_mismatch` (01-transport.md, Connect sequence
 /// step 3).
-const REGISTER_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+pub(super) const REGISTER_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// A peer's relay address (`Contact::Relay`, resolved): where the dialer registers to
 /// reach it (01-transport.md, Connect sequence step 3).
@@ -36,10 +36,11 @@ impl QuicTransport {
     }
 
     /// Where quinn dials `peer`, and the peer relay registration the dial holds. Relay
-    /// mode waits for the registration first (Connect sequence step 3).
+    /// mode waits for the registration first, at most `limit` (Connect sequence step 3).
     pub(super) async fn dial_addr(
         &self,
         peer: NodeId,
+        limit: std::time::Duration,
     ) -> Result<(SocketAddr, Option<SocketAddr>), TransportError> {
         let Some(socket) = &self.socket else {
             let addr = lock(&self.peers).get(&peer).copied();
@@ -48,10 +49,10 @@ impl QuicTransport {
         let via = lock(&self.peer_relays).get(&peer).copied();
         let held = match via {
             Some(v) => socket
-                .dial_via(peer, v.addr, v.relay_id, REGISTER_WAIT)
+                .dial_via(peer, v.addr, v.relay_id, limit)
                 .await
                 .map(|()| Some(v.addr)),
-            None => socket.wait_home(REGISTER_WAIT).await.map(|()| None),
+            None => socket.wait_home(limit).await.map(|()| None),
         };
         let held = held.inspect_err(|e| {
             tracing::debug!(

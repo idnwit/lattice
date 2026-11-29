@@ -131,3 +131,46 @@ fn a_deck_pin_write_keeps_the_other_keys() {
         "an inline table cannot be extended"
     );
 }
+
+/// specs/10-settings.md, Invariant 5 and rule 31a: a removal takes only the entry of its
+/// `host:port`, keeps every other key, entry and comment, and never touches a file it
+/// cannot parse.
+#[test]
+fn a_deck_pin_removal_keeps_the_other_keys() {
+    let text = format!(
+        "# mine\n[user]\nlattice.connectivity.relay = \"udp://relay.example.com:7400\"\n\
+         dev.lattice.terminal.font_size = 13\n\n{PIN_HEADER}\n\"a.example.com:1\" = \"{}\"\n\
+         \"[2001:db8::1]:7400\" = \"{}\"\n",
+        id(1),
+        id(2)
+    );
+    let out = remove_pin(&text, &at("[2001:db8::1]:7400")).unwrap();
+    assert!(out.starts_with("# mine\n"), "comment kept: {out}");
+    assert!(out.contains("font_size = 13"), "other key kept: {out}");
+    let s = DeckSettings::parse(&out).unwrap();
+    assert_eq!(s.pin(&at("[2001:db8::1]:7400")), None, "removed");
+    assert_eq!(
+        s.pin(&at("a.example.com:1")),
+        Some(id(1)),
+        "the other entry kept"
+    );
+    assert_eq!(s.relay(), DeckSettings::parse(&text).unwrap().relay());
+    assert_eq!(
+        remove_pin(&out, &at("[2001:db8::1]:7400")).unwrap(),
+        out,
+        "nothing to remove"
+    );
+    assert_eq!(
+        remove_pin("x = = 1", &at("a.example.com:1")),
+        Err(SettingsError::Parse)
+    );
+    let inline = format!(
+        "[device]\nlattice.connectivity.relay_id = {{ \"a.example.com:1\" = \"{}\" }}\n",
+        id(1)
+    );
+    assert_eq!(
+        remove_pin(&inline, &at("a.example.com:1")),
+        Err(SettingsError::Invalid),
+        "an inline table is left to the user"
+    );
+}

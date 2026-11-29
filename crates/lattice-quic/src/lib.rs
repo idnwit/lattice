@@ -16,8 +16,8 @@
 //!   Direct upgrade by hole punching lands with ROADMAP M2.5.
 //!
 //! [`QuicTransport::dial_at`] dials a contact `udp://<node id>@host:port` by the dial rule
-//! (D54): relay first, found by a relay probe, else the node itself. It binds a separate
-//! transport for a path the own one cannot carry until M2.5.
+//! (D54): the own home relay, else a race of an anonymous relay probe and a direct QUIC
+//! Initial. It binds a separate transport for a leg the own one cannot carry until M2.5.
 //! - **Direct-only** ([`QuicConfig::direct`], ROADMAP M1.5): plain UDP to
 //!   addresses from [`QuicTransport::add_peer`]. Binds loopback only.
 //!   [`QuicConfig::direct_lan`] binds any address, for hosts that check every
@@ -47,7 +47,7 @@
 //!
 //! - [`QuicTransport`], [`QuicConn`]: `Transport` / `Conn` implementations.
 //! - [`HomeRelayHandle`]: moves a relay-mode transport to another home relay.
-//! - [`Dialed`], [`RELAY_PROBE_WAIT`]: a dial by the dial rule and its probe wait.
+//! - [`Dialed`], [`DIAL_BUDGET`]: a dial by the dial rule and its budget.
 //! - [`QuicConfig`]: node key, mode (relay or direct-only), bind address.
 //! - [`ConfigError`]: refused configs (non-loopback direct bind).
 //! - [`advertise_ip`]: the local IP a peer reaches us at.
@@ -64,4 +64,4 @@ mod tls;
 pub use advertise::{ADVERTISE_ENV, advertise_ip};
 pub use config::{ConfigError, QuicConfig};
 pub use conn::{Dialed, HomeRelayHandle, QuicConn, QuicRecv, QuicSend, QuicTransport};
-pub use probe::RELAY_PROBE_WAIT;
+pub use probe::DIAL_BUDGET;
