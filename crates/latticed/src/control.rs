@@ -3,7 +3,9 @@
 //! One request, one reply, then close. Peers of another uid, a wrong version byte, an
 //! oversized or malformed frame, or a slow sender never stop the daemon.
 
+use std::future::Future;
 use std::path::Path;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -18,6 +20,9 @@ const MAX_CONNECTIONS: usize = 4;
 
 /// A connection must send a whole request within this time (rule 10; proposed).
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The reply to one request; `None` closes the connection without one.
+pub(crate) type ReplyFuture = Pin<Box<dyn Future<Output = Option<Reply>> + Send>>;
 
 /// Bytes read from a connection per call.
 const READ_CHUNK: usize = 4096;
@@ -53,10 +58,10 @@ pub(crate) fn bind(path: &Path) -> anyhow::Result<UnixListener> {
 }
 
 /// Serves `listener` until it fails. `uid` is the only peer uid served (rule 4).
-/// `handler` answers one request; it may block, so it runs off the async workers.
+/// `handler` answers one request; blocking work inside it belongs on a blocking thread.
 pub(crate) async fn serve<H>(listener: UnixListener, uid: u32, handler: Arc<H>)
 where
-    H: Fn(Request) -> Reply + Send + Sync + 'static,
+    H: Fn(Request) -> ReplyFuture + Send + Sync + 'static,
 {
     let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     loop {
@@ -84,7 +89,7 @@ where
 /// One connection: peer check, one request within the timeout, one reply.
 async fn connection<H>(mut stream: UnixStream, uid: u32, handler: Arc<H>)
 where
-    H: Fn(Request) -> Reply + Send + Sync + 'static,
+    H: Fn(Request) -> ReplyFuture + Send + Sync + 'static,
 {
     match stream.peer_cred() {
         Ok(cred) if cred.uid() == uid => {}
@@ -113,15 +118,12 @@ where
     };
     let reply = match incoming {
         Incoming::Request(req) => {
+            // `Debug` of `AddDeck` redacts the code.
             tracing::debug!(request = ?req, "control request");
-            let handler = handler.clone();
-            match tokio::task::spawn_blocking(move || handler(req)).await {
-                Ok(reply) => reply,
-                Err(e) => {
-                    tracing::error!(error = %e, "control handler failed");
-                    return;
-                }
-            }
+            let Some(reply) = handler(req).await else {
+                return;
+            };
+            reply
         }
         Incoming::Unsupported => Reply::failed("control.unsupported"),
         Incoming::BadVersion => Reply::failed("control.version"),

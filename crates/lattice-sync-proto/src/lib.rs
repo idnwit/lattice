@@ -26,23 +26,29 @@
 //!
 //! - [`Message`]: every wire message in 02-sync.
 //! - [`StreamId`], [`StreamKind`], [`Seq`], [`Have`]: stream addressing and cursors.
-//! - [`Invite`], [`PairSecret`]: the pairing invite and its code (D47).
+//! - [`Invite`], [`PairSecret`]: the pairing invite and its code (D53).
+//! - [`Contact`], [`PublicAddr`], [`Host`], [`HostPort`]: how peers reach a node, with
+//!   canonical hosts (specs/01-pairing.md, Contact).
 //! - [`encode`], [`FrameDecoder`], [`Decoded`]: framing; unknown types decode
 //!   to [`Decoded::Unsupported`] so the connection stays open (02, rule 5).
 
 #![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 #![deny(clippy::cast_possible_truncation)]
 
+mod contact;
 mod frame;
+mod host;
 mod message;
 mod pair;
 mod stream;
 
+pub use contact::{Contact, ContactError, PublicAddr, short_id};
 pub use frame::{Decoded, FrameDecoder, FrameError, MAX_FRAME_LEN, encode};
+pub use host::{Host, HostError, HostPort};
 pub use message::{ActionId, Change, Message, SubscribeMode};
 pub use pair::{
-    INVITE_PREFIX, INVITE_TTL_SECS, Invite, InviteError, NAME_MAX_CHARS, PAIR_SECRET_LEN,
-    PAIR_TIMEOUT, PairSecret, one_line_name,
+    INVITE_CODE_MAX, INVITE_PREFIX, INVITE_TTL, Invite, InviteError, NAME_MAX_CHARS,
+    PAIR_FRAME_MAX, PAIR_SECRET_LEN, PAIR_TIMEOUT, PairSecret, one_line_name,
 };
 pub use stream::{Have, MAX_STREAM_ID_LEN, Seq, StreamId, StreamIdError, StreamInfo, StreamKind};
 

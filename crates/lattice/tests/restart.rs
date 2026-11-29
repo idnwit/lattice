@@ -1,8 +1,12 @@
-//! ROADMAP M1.9 and M1.4c: `latticed` restarts mid-session; the instance survives.
+//! ROADMAP M2.9, M1.9 and M1.4c: pairing end to end, then `latticed` restarts mid-session
+//! and the instance survives.
 //!
-//! Real processes on 127.0.0.1: `latticed-proc`, then `latticed` twice, and an in-process deck
-//! (`lattice-deck-core` over QUIC, as `lattice probe` runs it). The deck keeps the version it
-//! held before the restart and resumes with it (06-apps.md, Sync to viewers rules 3–5, 10–11).
+//! Real processes on 127.0.0.1: `latticed-proc`, `latticed` (relay `none`) twice, and the
+//! `lattice add-deck` CLI. The deck is in-process (`lattice-deck-core` over QUIC, as the deck
+//! GUI runs it): it makes an invite, serves the pairing, saves the worker's contact, and
+//! dials the worker there (specs/01-pairing.md, Invite flow). The deck keeps the version it
+//! held before the restart and resumes with it (06-apps.md, Sync to viewers rules 3–5,
+//! 10–11).
 //!
 //! The daemons are built with `cargo build` first: a test only gets its own package's binaries.
 
@@ -16,8 +20,11 @@ mod restart {
 
     use lattice_app::{AppId, InstanceId, InstancePhase, InstanceRecord, Replica};
     use lattice_app_terminal::{Input, TermParams, TermState, TerminalApiClient};
-    use lattice_deck_core::{DeckHost, StateUpdate, WorkerLink};
-    use lattice_key::{NodeId, NodeKey, SecretKeyBytes};
+    use lattice_deck_core::{
+        DeckHost, PairedWorker, PairingServer, PendingInvite, StateUpdate, WorkerLink,
+        serve_pairings,
+    };
+    use lattice_key::{NodeKey, SecretKeyBytes};
     use lattice_quic::{QuicConfig, QuicConn, QuicTransport};
     use tokio::time::{Instant, timeout_at};
 
@@ -34,6 +41,8 @@ mod restart {
         proc: Child,
         worker: Option<Child>,
         bins: Bins,
+        /// The worker's UDP port.
+        port: u16,
     }
 
     struct Bins {
@@ -85,21 +94,25 @@ mod restart {
         NodeKey::from_secret(SecretKeyBytes::new([7; 32]))
     }
 
-    /// Starts `latticed-proc` in a fresh scratch dir; the deck is in the worker's allowlist.
+    /// Starts `latticed-proc` in a fresh scratch dir. The worker has no deck yet.
     fn start_proc() -> Daemons {
         let bins = build_daemons();
         let dir = std::env::temp_dir().join(format!("lt-restart-{}", std::process::id()));
         drop(std::fs::remove_dir_all(&dir));
-        std::fs::create_dir_all(dir.join("data/worker")).unwrap();
         std::fs::create_dir_all(dir.join("tmp")).unwrap();
-        let allow = format!("{} test-deck\n", deck_key().node_id());
-        std::fs::write(dir.join("data/worker/decks"), allow).unwrap();
         let proc = env(&mut Command::new(&bins.proc), &dir).spawn().unwrap();
+        // A port the OS just gave out; `latticed` binds it on both starts.
+        let port = std::net::UdpSocket::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
         Daemons {
             dir,
             proc,
             worker: None,
             bins,
+            port,
         }
     }
 
@@ -113,26 +126,26 @@ mod restart {
             .env("SHELL", "/bin/sh")
             // The shell outlives the dir by a moment on hang-up: no history file to write.
             .env("HISTFILE", "/dev/null")
+            // The worker's contact is `127.0.0.1:<port>` (specs/01-pairing.md, Addresses).
+            .env("LATTICE_ADVERTISE_IP", "127.0.0.1")
+            .env_remove("LATTICE_RELAY")
+            .env_remove("LATTICE_CONFIG")
             .stdout(Stdio::null())
     }
 
     impl Daemons {
-        /// (Re)starts `latticed`; returns its NodeId and address from `worker.addr`.
-        async fn start_worker(&mut self) -> (NodeId, SocketAddr) {
-            // The per-user runtime dir under $TMPDIR (specs/01-pairing.md, Files).
-            let uid = rustix::process::getuid().as_raw();
-            let card = self.dir.join(format!("tmp/lattice-{uid}/worker.addr"));
-            drop(std::fs::remove_file(&card));
+        /// (Re)starts `latticed` with relay `none` on its port; returns once its control
+        /// socket answers.
+        async fn start_worker(&mut self) {
+            let sock = self.dir.join("data/worker/latticed.sock");
+            drop(std::fs::remove_file(&sock));
             let mut cmd = Command::new(&self.bins.latticed);
-            env(&mut cmd, &self.dir).args(["--listen", "127.0.0.1:0", "--proc-sock"]);
-            self.worker = Some(cmd.arg(self.dir.join("p.sock")).spawn().unwrap());
+            let listen = format!("127.0.0.1:{}", self.port);
+            env(&mut cmd, &self.dir).args(["--relay", "none", "--listen", &listen]);
+            cmd.arg("--proc-sock").arg(self.dir.join("p.sock"));
+            self.worker = Some(cmd.spawn().unwrap());
             let deadline = Instant::now() + STEP;
-            loop {
-                if let Ok(text) = std::fs::read_to_string(&card)
-                    && let Some((id, addr)) = text.trim().split_once('@')
-                {
-                    return (id.parse().unwrap(), addr.parse().unwrap());
-                }
+            while std::os::unix::net::UnixStream::connect(&sock).is_err() {
                 assert!(Instant::now() < deadline, "latticed did not start");
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
@@ -146,16 +159,74 @@ mod restart {
         }
     }
 
-    async fn open_link(worker: NodeId, addr: SocketAddr) -> WorkerLink<QuicConn> {
+    /// The deck side of pairing: an invite at a fresh endpoint, then `lattice add-deck` with
+    /// the code on stdin. Returns the worker the deck saved and the CLI's output.
+    async fn pair(daemons: &Daemons) -> (PairedWorker, String) {
         let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
-        let transport = QuicTransport::bind(QuicConfig::direct_lan(deck_key(), bind))
+        let transport = QuicTransport::bind(QuicConfig::direct(deck_key(), bind).unwrap())
             .await
             .unwrap();
-        transport.add_peer(worker, addr);
-        tokio::time::timeout(STEP, DeckHost::new(transport).open_link(worker))
-            .await
+        let saved = std::sync::Mutex::new(None);
+        let server = PairingServer::new(
+            "test-deck".to_owned(),
+            |w: &PairedWorker| {
+                *saved.lock().unwrap() = Some(w.clone());
+                Ok(())
+            },
+            |_: &PairedWorker| {},
+        );
+        let secret = lattice_sync_proto::PairSecret::new([3; 32]);
+        let mut invite = PendingInvite::new(deck_key().node_id(), secret);
+        let contact = lattice_sync_proto::Contact::Direct(transport.local_addr().unwrap());
+        invite.registered(contact);
+        let code = invite.code().unwrap();
+        server.set_invite(invite);
+        let mut cli = Command::new(env!("CARGO_BIN_EXE_lattice"));
+        env(&mut cli, &daemons.dir)
+            .args(["add-deck", "--name", "build-01"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped());
+        let mut child = cli.spawn().unwrap();
+        // The code goes on stdin only (CLI rule 1).
+        let mut stdin = child.stdin.take().unwrap();
+        std::io::Write::write_all(&mut stdin, format!("{code}\n").as_bytes()).unwrap();
+        drop(stdin);
+        let cli = tokio::task::spawn_blocking(move || child.wait_with_output().unwrap());
+        let sleep = || tokio::time::sleep(lattice_sync_proto::PAIR_TIMEOUT);
+        let out = tokio::select! {
+            e = serve_pairings(&transport, &server, sleep) => panic!("deck stopped: {e:?}"),
+            out = cli => out.unwrap(),
+        };
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(out.status.success(), "add-deck failed: {text}");
+        let worker = saved
+            .lock()
             .unwrap()
-            .unwrap()
+            .clone()
+            .expect("the deck saved the worker");
+        (worker, text)
+    }
+
+    /// Dials `worker` at its saved contact until a link opens (the daemon may still bind).
+    async fn open_link(worker: &PairedWorker) -> WorkerLink<QuicConn> {
+        let lattice_sync_proto::Contact::Direct(addr) = worker.contact else {
+            panic!("relay none gives a direct contact");
+        };
+        let deadline = Instant::now() + STEP;
+        loop {
+            let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
+            let transport = QuicTransport::bind(QuicConfig::direct(deck_key(), bind).unwrap())
+                .await
+                .unwrap();
+            transport.add_peer(worker.id, addr);
+            let host = DeckHost::new(transport);
+            let open = host.open_link(worker.id);
+            if let Ok(Ok(link)) = tokio::time::timeout(Duration::from_secs(5), open).await {
+                return link;
+            }
+            assert!(Instant::now() < deadline, "no link to the worker");
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
     }
 
     /// What the deck holds: the instance state and the `worker/apps` records.
@@ -249,19 +320,30 @@ mod restart {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn an_instance_survives_a_latticed_restart() {
+    async fn a_paired_instance_survives_a_latticed_restart() {
         let mut daemons = start_proc();
-        let (worker, addr) = daemons.start_worker().await;
-        let mut link = open_link(worker, addr).await;
+        daemons.start_worker().await;
+        let (worker, out) = pair(&daemons).await;
+        // specs/01-pairing.md, CLI rules 2–3, rule 9: both sides hold the other.
+        assert!(out.contains("paired with deck \"test-deck\""), "out={out}");
+        assert_eq!(worker.name, "build-01");
+        let want = format!("127.0.0.1:{}", daemons.port);
+        assert_eq!(worker.contact.to_string(), want, "the worker's contact");
+        let decks = std::fs::read_to_string(daemons.dir.join("data/worker/decks")).unwrap();
+        assert!(
+            decks.contains(&deck_key().node_id().to_string()),
+            "allowlisted"
+        );
+        let mut link = open_link(&worker).await;
         let (iid, mut after) = first_boot(&mut link, &daemons.dir).await;
         let held = after.state.version().unwrap();
         let rows_before = after.rows();
 
         daemons.kill_worker();
         drop(link);
-        let (again, addr) = daemons.start_worker().await;
-        assert_eq!(again, worker, "same node key after the restart");
-        let mut link = open_link(worker, addr).await;
+        daemons.start_worker().await;
+        // Same node key after the restart: the dial pins `worker.id`.
+        let mut link = open_link(&worker).await;
 
         // The deck resumes with its pre-restart version: it gets the full state, never deltas.
         after.updates.clear();

@@ -15,7 +15,7 @@ Both sides end up holding the other's public key, each learned over a channel th
 
 ### Invite flow (D47, D53)
 
-Planned (M2.9). M1 code still runs the D47 flow with `PairDone` and `latticed add-deck` (ROADMAP › M1.6 pairing).
+Implemented (M2.9) in `lattice-sync-proto`, `lattice-deck-core`, `lattice-deck`, `lattice-worker`, `latticed` and `lattice`. The deck has no relay setting yet (ROADMAP M2.8), so its invites carry `Contact::Direct` and skip `Registering`.
 
 1. `Add worker` on a deck (the `+` at the end of the worker rail) creates an invite. It holds the deck NodeId, the deck contact, and a 32-byte one-time secret from the OS RNG. Only the deck GUI makes invites. It holds one invite, in memory.
 2. The invite moves through the states in Data › Invite states. The deck shows the code only in `Waiting`. It enters `Waiting` once it has a contact: registered at its home relay, or relay `none` (02-connectivity.md, rule 18). Only a relay id error (`relay.id_changed`, `relay.no_id`) ends the invite with its code. A relay timeout keeps it in `Registering`, retrying, until `INVITE_TTL`.
@@ -39,13 +39,13 @@ Why it is safe without a PAKE: the deck key reaches the worker through the user'
 ### Access
 
 12. `latticed` accepts a connection only from a NodeId in its allowlist (03-identity-security.md, Access control rule 1). It closes any other connection at once as refused. The deck fails with `transport.refused` and does not wait for a timeout.
-13. Planned (M2.9): the file `worker/decks` is the source of truth; `latticed` keeps only a cache of it.
+13. The file `worker/decks` is the source of truth; `latticed` keeps only a cache of it.
    - Before every allowlist write, `latticed` rereads the file, records its blake3 hash, and merges its change into it. It never writes from its cached copy, so a line deleted by hand is never written back.
    - Before it renames the merged file over `worker/decks`, it compares the file's hash with the recorded one. On a change it rereads and merges again, so a concurrent hand edit is not lost.
-   - `latticed` watches the `worker/` directory for changes to `decks`, so editors that save by rename are seen. As with `config.toml` (10-settings.md, rule 35), on a change it reloads the file, drops the NodeIds that are gone, and closes their open connections at once as refused.
+   - `latticed` watches `worker/decks` for changes, so editors that save by rename are seen. It polls the file every 1 s (proposed), as it does `config.toml`. As with `config.toml` (10-settings.md, rule 35), on a change it reloads the file, drops the NodeIds that are gone, and closes their open connections at once as refused.
    - It also rereads the file when an unknown NodeId connects, at most once per second (proposed). So an added line applies without a restart.
 14. The allowlist and the worker list persist across restarts and reboots (data dir below).
-15. M1 has no `lattice unpair`. Remove a deck by deleting its line from the allowlist file. From M2.9 the deck is revoked within 2 s (proposed) of the change: new connections are refused and open ones close (rule 13). The device list replaces both files in M2.6.
+15. M1 has no `lattice unpair`. Remove a deck by deleting its line from the allowlist file. The deck is revoked within 2 s (proposed) of the change: new connections are refused and open ones close (rule 13). The device list replaces both files in M2.6.
 
 ### Later (M2.6 and beyond)
 
@@ -62,7 +62,7 @@ Why it is safe without a PAKE: the deck key reaches the worker through the user'
 
 ### Limits
 
-Planned (M2.9). Single instance of `latticed` and the deck: [11-control-socket.md](11-control-socket.md).
+Single instance of `latticed` and the deck: [11-control-socket.md](11-control-socket.md).
 
 25. A pairing stream frame body is at most 4 KiB (proposed). A longer declared length makes the deck refuse the connection.
 
@@ -86,16 +86,12 @@ Planned (M2.9). Single instance of `latticed` and the deck: [11-control-socket.m
 | `Paired` | `paired · <worker name>` | terminal |
 | `Ended` | `expired` or the error code, `New invite` | terminal |
 
-Planned (M2.9).
-
 | Timer | Value | Owner |
 |---|---|---|
 | `INVITE_TTL` | 300 s | deck |
 | `PAIR_TIMEOUT` | 15 s (proposed) | worker task, end to end; deck, per connection |
 
 ### Invite code
-
-Planned (M2.9).
 
 `lattice1:` followed by RFC 4648 base32 of the postcard-encoded `Invite`, lower case, no padding. Decoding ignores case. It accepts only canonical base32: a length that ends on a whole byte and zero spare bits. It rejects trailing bytes after the `Invite`.
 
@@ -131,7 +127,7 @@ enum Contact {
 
 ### Files
 
-Planned (M2.9) for the rows that differ from M1: `worker/latticed.sock`, `deck/settings.toml`, single writers, and no lock files or `worker.addr`.
+Planned: `deck/settings.toml` (M2.12). The other rows are implemented (M2.9).
 
 Data dir: macOS `~/Library/Application Support/lattice`; Linux `$XDG_DATA_HOME/lattice`, else `~/.local/share/lattice`. `LATTICE_DATA_DIR` overrides it.
 
@@ -171,8 +167,6 @@ Runtime dir, one per user: `$XDG_RUNTIME_DIR/lattice` when `XDG_RUNTIME_DIR` is 
 
 ## CLI
 
-Planned (M2.9).
-
 The `lattice` CLI runs on workers only: `lattice add-deck` and `lattice config` (10-settings.md). It never pairs or registers by itself; the running `latticed` does (D53). No deck command exists: the deck is GUI-only.
 
 1. `lattice add-deck [--name <worker name>]` reads the invite code only from stdin, never from an argument (`argv` shows in `ps`). Run alone on a tty, it prompts `Invite code:`. From a pipe it reads the first line: `echo <code> | lattice add-deck`. `echo` is a shell builtin, so the code stays out of `ps`, but the pipe form lands in shell history. The exposure is bounded: the code works once, for at most 300 s, and only the same uid can reach `latticed`'s socket. Use the prompt to keep it out of history. The worker name defaults to `name` in `config.toml`, else the host name.
@@ -197,16 +191,16 @@ The `lattice` CLI runs on workers only: `lattice add-deck` and `lattice config` 
 
 ## Invariants
 
-Checks per [.rules/verification.md](../../.rules/verification.md). All planned.
+Checks per [.rules/verification.md](../../.rules/verification.md). Implemented: all except the fuzz target `pair_request_decode` (planned).
 
-1. `Invite` and `Contact` round-trip through the code; trailing bytes, non-canonical base32, and a non-canonical or invalid host fail. Check: proptest `invite_code_roundtrips`, tests `invite_code_rejects_trailing_bytes`, `contact_rejects_a_non_canonical_host`.
+1. `Invite` and `Contact` round-trip through the code; trailing bytes, non-canonical base32, and a non-canonical or invalid host fail. Check: proptest `invite_code_roundtrips`, tests `invite_code_rejects_trailing_bytes`, `contact_rejects_a_non_canonical_host`, `an_invite_with_a_non_canonical_host_is_invalid`, `an_invite_code_with_stray_bits_is_malformed`.
 2. The deck saves a worker only after a valid secret, and before `PairOk`. Check: test `deck_saves_before_pair_ok`.
-3. One secret pairs at most one worker, under concurrent requests. Check: test `pair_secret_is_single_use`.
-4. Pairing frame decoding never panics on any bytes; a body over 4 KiB is refused unread. Check: fuzz target `pair_request_decode`, proptest `pair_request_decode_never_panics`.
+3. One secret pairs at most one worker, under concurrent requests. Check: tests `pair_secret_is_single_use` (`lattice-deck-core` invite and pair modules).
+4. Pairing frame decoding never panics on any bytes; a body over 4 KiB is refused unread. Check: fuzz target `pair_request_decode` (planned), proptest `pair_request_decode_never_panics`, test `a_pairing_frame_over_4_kib_is_refused_unread`.
 5. The deck refuses an unknown NodeId outside `Waiting` at once. Check: test `an_unknown_node_outside_waiting_is_refused`.
 6. A refused pairing writes nothing on the worker. Check: test `a_refused_pairing_writes_nothing_on_the_worker`.
 7. While `Waiting`, a paired worker can pair again. Check: test `a_known_worker_can_pair_again`.
-8. An `AddDeck` with a maximum-length `Contact` (253-byte host) fits the 1024-byte code limit. Check: test `an_add_deck_with_a_max_length_contact_fits`.
+8. An `AddDeck` with a maximum-length `Contact` (253-byte host) fits the 1024-byte code limit. Check: tests `an_add_deck_with_a_max_length_contact_fits`, `an_invite_with_a_max_length_contact_fits_the_code_limit`.
 9. At most 8 pairing connections are served at once. Check: test `a_ninth_pairing_connection_is_refused`.
 10. A deleted allowlist line is refused within 2 s and never written back; open connections of that deck close. Check: tests `a_deleted_allowlist_line_is_refused_and_never_rewritten`, `a_deleted_allowlist_line_closes_open_connections`.
 

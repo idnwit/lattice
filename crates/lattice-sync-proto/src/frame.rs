@@ -1,6 +1,6 @@
 //! Length-prefixed postcard framing.
 
-use crate::message::{MESSAGE_TAGS, Message};
+use crate::message::{MESSAGE_TAGS, Message, RETIRED_TAGS};
 
 /// Max frame body length, in bytes: 1 MiB (02-sync.md, Wire messages; proposed).
 /// Bounds the decoder buffer. Larger payloads (blobs) need chunking (TBD).
@@ -44,9 +44,13 @@ pub enum Decoded {
 /// # Errors
 ///
 /// [`FrameError::TooLong`] when the body exceeds [`MAX_FRAME_LEN`];
-/// [`FrameError::Malformed`] if postcard cannot encode `msg`. `out` is
+/// [`FrameError::Malformed`] if postcard cannot encode `msg`, or `msg` is a retired
+/// variant. `out` is
 /// unchanged on error.
 pub fn encode(msg: &Message, out: &mut Vec<u8>) -> Result<(), FrameError> {
+    if msg.is_retired() {
+        return Err(FrameError::Malformed);
+    }
     let start = out.len();
     out.extend_from_slice(&[0; LEN_PREFIX]);
     let body_start = out.len();
@@ -81,15 +85,31 @@ impl Extend<u8> for VecTail<'_> {
 ///
 /// Holds at most one partial frame plus whatever the caller pushed; call
 /// [`FrameDecoder::next`] until `Ok(None)` after each push.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct FrameDecoder {
     buf: Vec<u8>,
+    max: usize,
+}
+
+impl Default for FrameDecoder {
+    fn default() -> Self {
+        Self::with_max(MAX_FRAME_LEN)
+    }
 }
 
 impl FrameDecoder {
-    /// An empty decoder.
+    /// An empty decoder for frames up to [`MAX_FRAME_LEN`].
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// An empty decoder that refuses a declared body over `max` bytes, unread (a pairing
+    /// stream: [`crate::PAIR_FRAME_MAX`]). `max` above [`MAX_FRAME_LEN`] is capped.
+    pub fn with_max(max: usize) -> Self {
+        Self {
+            buf: Vec::new(),
+            max: max.min(MAX_FRAME_LEN),
+        }
     }
 
     /// Appends bytes read from a stream.
@@ -111,7 +131,7 @@ impl FrameDecoder {
             return Ok(None);
         };
         let len = usize::try_from(u32::from_be_bytes(*prefix)).map_err(|_| FrameError::TooLong)?;
-        if len > MAX_FRAME_LEN {
+        if len > self.max {
             return Err(FrameError::TooLong);
         }
         let Some(body) = rest.get(..len) else {
@@ -127,7 +147,7 @@ impl FrameDecoder {
 /// Decodes one frame body. Unknown tags are not errors (02, rule 5).
 fn decode_body(body: &[u8]) -> Result<Decoded, FrameError> {
     let tag = read_varint_u32(body).ok_or(FrameError::Malformed)?;
-    if tag >= MESSAGE_TAGS {
+    if tag >= MESSAGE_TAGS || RETIRED_TAGS.contains(&tag) {
         return Ok(Decoded::Unsupported);
     }
     match postcard::take_from_bytes::<Message>(body) {

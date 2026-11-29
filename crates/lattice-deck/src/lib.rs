@@ -6,11 +6,11 @@
 //!
 //! - `workspace`: tabs, split trees, panes, focus, as data.
 //! - `link`: the link to the active worker; `instances`: the viewers over it.
-//! - `pairing`, `invite`: the Add worker dialog and its pairing task (D47).
+//! - `pairing`, `invite`: the Add worker dialog and the deck side of pairing (D53).
 //! - `rail`, `status`: the worker rail and the link state.
 //! - `data`: the data dir (`LATTICE_DATA_DIR`, else the OS data dir).
 //! - `interp`: the view-tree interpreter.
-//! - [`DeckApp`]: the root component.
+//! - [`DeckApp`]: the root component; [`hold_deck_dir`]: one deck per data dir.
 
 mod data;
 mod instances;
@@ -23,6 +23,7 @@ mod root;
 mod status;
 mod workspace;
 
+pub use data::hold_deck_dir;
 pub use root::DeckApp;
 
 use nsh_core::prelude::*;

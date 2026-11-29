@@ -74,7 +74,7 @@ desc = "Deck app (macOS, iOS) on NSH: ui module (NSH views from props + tokens.j
 name = "cli"
 members = ["lattice"]
 tags = ["bin"]
-desc = "lattice CLI (pair, session, lattice-hook). Placeholder in layer 1"
+desc = "lattice CLI on workers: add-deck and config over the latticed control socket (D53)"
 
 [[brick]]
 name = "state"
@@ -241,7 +241,7 @@ reason = "binaries register built-in apps natively in M1"
 [[rule]]
 from = "cli"
 to = "deck-core"
-reason = "lattice probe / attach is a minimal deck (ROADMAP M1.7); never the worker host"
+reason = "tests/restart.rs runs an in-process deck against the real daemons; never the worker host"
 
 [[rule]]
 from = "tag:bin"
@@ -279,6 +279,12 @@ reason = "an embedded package exposes its PackageHash"
 from = "builtin-apps"
 to = "package"
 reason = "build.rs packs and hashes packages; tests verify them"
+
+[[rule]]
+from = "control"
+to = "sync-proto"
+kinds = ["uses"]
+reason = "the Paired reply carries Contact; relay URLs use its canonical Host (specs/01, specs/11)"
 
 [[link]]
 from = "transport"
@@ -510,42 +516,6 @@ scope = "test"
 reason = "host tests drive a fake App (test_app::Echo)"
 
 [[link]]
-from = "cli"
-to = "deck-core"
-kinds = ["uses"]
-reason = "probe opens a worker link and creates a terminal instance"
-
-[[link]]
-from = "cli"
-to = "quic"
-kinds = ["uses"]
-reason = "binds direct QUIC on loopback"
-
-[[link]]
-from = "cli"
-to = "key"
-kinds = ["uses"]
-reason = "deck key and worker NodeId"
-
-[[link]]
-from = "cli"
-to = "app"
-kinds = ["uses"]
-reason = "AppId of the terminal app"
-
-[[link]]
-from = "cli"
-to = "app-terminal"
-kinds = ["uses"]
-reason = "TermState replica and TermAction input"
-
-[[link]]
-from = "cli"
-to = "state"
-kinds = ["uses"]
-reason = "encodes params and actions, reads synced rows"
-
-[[link]]
 from = "deck"
 to = "app"
 kinds = ["uses"]
@@ -697,12 +667,6 @@ kinds = ["implements"]
 reason = "Echo implements App"
 
 [[link]]
-from = "cli"
-to = "app-echo"
-kinds = ["uses"]
-reason = "probe-echo: EchoApiClient and EchoState"
-
-[[link]]
 from = "deck-core"
 to = "app"
 kinds = ["reexports"]
@@ -776,12 +740,6 @@ kinds = ["uses"]
 reason = "+ menu lists and create sends built-in packages"
 
 [[link]]
-from = "cli"
-to = "builtin-apps"
-kinds = ["uses"]
-reason = "probes send built-in packages"
-
-[[link]]
 from = "wasm"
 to = "builtin-apps"
 kinds = ["uses"]
@@ -817,25 +775,19 @@ reason = "reads BlobRequest, ActionResult and stream ids on the worker link"
 from = "cli"
 to = "sync-proto"
 kinds = ["uses"]
-reason = "invite TTL and pairing messages (lattice invite)"
+reason = "lattice add-deck decodes the invite to show the deck and its contact"
 
 [[link]]
 from = "latticed"
 to = "sync-proto"
 kinds = ["uses"]
-reason = "decodes the invite for latticed add-deck"
+reason = "AddDeck: decodes the invite; Contact of this worker and the deck"
 
 [[link]]
 from = "deck-core"
 to = "sync-proto"
 kinds = ["reexports"]
-reason = "re-exports INVITE_TTL_SECS for the CLI"
-
-[[link]]
-from = "worker"
-to = "sync-proto"
-kinds = ["reexports"]
-reason = "re-exports Invite for latticed add-deck"
+reason = "re-exports INVITE_TTL and PAIR_TIMEOUT for the deck"
 
 [[link]]
 from = "control"
@@ -854,6 +806,67 @@ from = "cli"
 to = "control"
 kinds = ["uses"]
 reason = "lattice config: control requests, or the file itself with no daemon"
+
+[[link]]
+from = "control"
+to = "sync-proto"
+kinds = ["uses"]
+reason = "Paired{deck, name, contact} and canonical HostPort of relay URLs"
+
+[[link]]
+from = "deck"
+to = "control"
+kinds = ["uses"]
+reason = "DirLock: one deck GUI per data dir (specs/11, rule 2)"
+
+[[link]]
+from = "cli"
+to = "deck-core"
+kinds = ["uses"]
+scope = "test"
+reason = "restart e2e: the deck pairs with and links to latticed"
+
+[[link]]
+from = "cli"
+to = "quic"
+kinds = ["uses"]
+scope = "test"
+reason = "restart e2e: the deck's QUIC endpoints on loopback"
+
+[[link]]
+from = "cli"
+to = "key"
+kinds = ["uses"]
+scope = "test"
+reason = "restart e2e: the deck key"
+
+[[link]]
+from = "cli"
+to = "app"
+kinds = ["uses"]
+scope = "test"
+reason = "restart e2e: AppId of the terminal app"
+
+[[link]]
+from = "cli"
+to = "app-terminal"
+kinds = ["uses"]
+scope = "test"
+reason = "restart e2e: TermState replica and TermAction input"
+
+[[link]]
+from = "cli"
+to = "state"
+kinds = ["uses"]
+scope = "test"
+reason = "restart e2e: encodes params, reads synced rows"
+
+[[link]]
+from = "cli"
+to = "builtin-apps"
+kinds = ["uses"]
+scope = "test"
+reason = "restart e2e: sends the built-in terminal package"
 
 [[complexity]]
 bricks = "*"

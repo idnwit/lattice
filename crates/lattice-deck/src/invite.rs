@@ -1,33 +1,14 @@
-//! The Add worker dialog as data (specs/01-pairing.md, Invite flow rules 2 and 11, UI rules
-//! 2–7; patterns.md › Add worker). Sans-IO: the pairing task ([`crate::pairing`]) reports
-//! to it, the views draw [`InviteDialog::view`].
+//! The Add worker dialog as data (specs/01-pairing.md, Data › Invite states, UI rules 2–7;
+//! patterns.md › Add worker). Sans-IO: the pairing task ([`crate::pairing`]) reports the
+//! invite's phase to it, the views draw [`InviteDialog::view`].
 //!
 //! Each invite has a generation. A report for an older generation is ignored: `New invite`
 //! replaced that invite.
 
-use lattice_deck_core::{INVITE_TTL_SECS, PairStep};
+use lattice_deck_core::{EXPIRED, INVITE_TTL, InvitePhase};
 use lattice_deck_ui::components::{AddWorker, Status};
 
-/// Where the open invite is (rule 11).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum InviteStatus {
-    /// No invite yet.
-    Idle,
-    /// The invite is being made (socket, route, secret).
-    Making,
-    /// `waiting for worker…`
-    Waiting,
-    /// `pairing…`: a worker's callback is being served.
-    Pairing,
-    /// `paired · <name>`
-    Paired(String),
-    /// `expired`
-    Expired,
-    /// The error code.
-    Failed(String),
-}
-
-/// `lattice add-deck <invite>`. Holds the pairing secret: `Debug` redacts it.
+/// `echo <code> | lattice add-deck`. Holds the pairing secret: `Debug` redacts it.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct InviteCommand(pub(crate) String);
 
@@ -37,37 +18,24 @@ impl std::fmt::Debug for InviteCommand {
     }
 }
 
-/// The dialog: shown or hidden, and the one open invite (rule 2).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The dialog: shown or hidden, and the one invite (rule 1).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct InviteDialog {
     shown: bool,
     generation: u64,
     command: Option<InviteCommand>,
-    status: InviteStatus,
-}
-
-impl Default for InviteDialog {
-    fn default() -> Self {
-        Self {
-            shown: false,
-            generation: 0,
-            command: None,
-            status: InviteStatus::Idle,
-        }
-    }
+    /// `None` before the first invite.
+    phase: Option<InvitePhase>,
 }
 
 impl InviteDialog {
     /// `+`: shows the dialog. `Some(generation)` when a new invite must be made; `None` when
-    /// the open one is still waiting (UI rule 2).
+    /// the open one is still registering or waiting (UI rule 2).
     pub(crate) fn open(&mut self) -> Option<u64> {
         self.shown = true;
-        match self.status {
-            InviteStatus::Making | InviteStatus::Waiting | InviteStatus::Pairing => None,
-            InviteStatus::Idle
-            | InviteStatus::Paired(_)
-            | InviteStatus::Expired
-            | InviteStatus::Failed(_) => Some(self.next()),
+        match self.phase {
+            Some(InvitePhase::Registering | InvitePhase::Waiting) => None,
+            _ => Some(self.next()),
         }
     }
 
@@ -76,71 +44,43 @@ impl InviteDialog {
         self.shown = false;
     }
 
-    /// `New invite`: `Some(generation)` to make, once the invite expired or failed (UI rule 6).
+    /// `New invite`: `Some(generation)` to make, next to a `Waiting` invite or once the
+    /// invite ended (UI rule 6). It replaces the invite.
     pub(crate) fn renew(&mut self) -> Option<u64> {
-        match self.status {
-            InviteStatus::Expired | InviteStatus::Failed(_) => Some(self.next()),
-            _ => None,
+        self.renewable().then(|| self.next())
+    }
+
+    fn renewable(&self) -> bool {
+        matches!(
+            self.phase,
+            Some(InvitePhase::Waiting | InvitePhase::Ended(_))
+        )
+    }
+
+    /// The invite of `generation` is now `phase`; `command` while it is `Waiting`.
+    pub(crate) fn update(
+        &mut self,
+        generation: u64,
+        phase: InvitePhase,
+        command: Option<InviteCommand>,
+    ) {
+        if generation == self.generation {
+            self.command = command.filter(|_| phase == InvitePhase::Waiting);
+            self.phase = Some(phase);
         }
     }
 
-    /// The invite of `generation` is made.
-    pub(crate) fn made(&mut self, generation: u64, command: InviteCommand) {
-        if self.is(generation) && self.status == InviteStatus::Making {
-            self.command = Some(command);
-            self.status = InviteStatus::Waiting;
-        }
-    }
-
-    /// Progress of the invite of `generation` (UI rule 4).
-    pub(crate) fn step(&mut self, generation: u64, step: PairStep) {
-        if !self.is(generation) {
-            return;
-        }
-        self.status = match (&self.status, step) {
-            (InviteStatus::Waiting | InviteStatus::Pairing, PairStep::Serving) => {
-                InviteStatus::Pairing
-            }
-            (InviteStatus::Waiting | InviteStatus::Pairing, PairStep::Waiting) => {
-                InviteStatus::Waiting
-            }
-            (other, _) => other.clone(),
-        };
-    }
-
-    /// The invite of `generation` paired with `worker`.
-    pub(crate) fn paired(&mut self, generation: u64, worker: String) {
-        self.end(generation, InviteStatus::Paired(worker));
-    }
-
-    /// The invite of `generation` expired (UI rule 5).
-    pub(crate) fn expired(&mut self, generation: u64) {
-        self.end(generation, InviteStatus::Expired);
-    }
-
-    /// Making or serving the invite of `generation` failed with `code`.
-    pub(crate) fn failed(&mut self, generation: u64, code: String) {
-        self.end(generation, InviteStatus::Failed(code));
+    /// The current invite paired with `worker` (the server holds only the current one).
+    pub(crate) fn paired(&mut self, worker: String) {
+        self.update(self.generation, InvitePhase::Paired(worker), None);
     }
 
     /// Starts a new invite: the old one's reports no longer apply.
     fn next(&mut self) -> u64 {
         self.generation = self.generation.saturating_add(1);
         self.command = None;
-        self.status = InviteStatus::Making;
+        self.phase = Some(InvitePhase::Registering);
         self.generation
-    }
-
-    fn is(&self, generation: u64) -> bool {
-        generation == self.generation
-    }
-
-    /// A final state: the command can no longer pair, so it goes.
-    fn end(&mut self, generation: u64, status: InviteStatus) {
-        if self.is(generation) {
-            self.command = None;
-            self.status = status;
-        }
     }
 
     /// True while the dialog shows.
@@ -153,28 +93,24 @@ impl InviteDialog {
         self.command.as_ref()
     }
 
-    /// The invite's state.
-    #[cfg(test)]
-    pub(crate) fn status(&self) -> &InviteStatus {
-        &self.status
-    }
-
-    /// What the dialog draws: glyph + text per patterns.md › Add worker.
+    /// What the dialog draws: glyph + text per patterns.md › Add worker and Data › Invite
+    /// states. There is no `pairing…` state (UI rule 4).
     pub(crate) fn view(&self) -> AddWorker {
-        let waiting = || (Status::Waiting, "waiting for worker…".to_owned());
-        let (status, status_text) = match &self.status {
-            InviteStatus::Idle | InviteStatus::Making | InviteStatus::Waiting => waiting(),
-            InviteStatus::Pairing => (Status::Idle, "pairing…".to_owned()),
-            InviteStatus::Paired(name) => (Status::Online, format!("paired · {name}")),
-            InviteStatus::Expired => (Status::Offline, "expired".to_owned()),
-            InviteStatus::Failed(code) => (Status::Error, code.clone()),
+        let (status, status_text) = match &self.phase {
+            None | Some(InvitePhase::Registering) => (Status::Idle, "registering…".to_owned()),
+            Some(InvitePhase::Waiting) => (Status::Waiting, "waiting for worker…".to_owned()),
+            Some(InvitePhase::Paired(name)) => (Status::Online, format!("paired · {name}")),
+            Some(InvitePhase::Ended(code)) if code == EXPIRED => {
+                (Status::Offline, "expired".to_owned())
+            }
+            Some(InvitePhase::Ended(code)) => (Status::Error, code.clone()),
         };
         AddWorker {
             command: self.command.as_ref().map(|c| c.0.clone()),
             status,
             status_text,
-            renew: matches!(self.status, InviteStatus::Expired | InviteStatus::Failed(_)),
-            ttl_mins: INVITE_TTL_SECS / 60,
+            renew: self.renewable(),
+            ttl_mins: INVITE_TTL.as_secs() / 60,
         }
     }
 }
@@ -184,14 +120,14 @@ mod tests {
     use super::*;
 
     fn cmd() -> InviteCommand {
-        InviteCommand("lattice add-deck lattice1:abc".to_owned())
+        InviteCommand("echo lattice1:abc | lattice add-deck".to_owned())
     }
 
-    /// A dialog whose first invite is made and waiting.
+    /// A dialog whose first invite is waiting.
     fn waiting() -> (InviteDialog, u64) {
         let mut d = InviteDialog::default();
         let g = d.open().expect("the first open makes an invite");
-        d.made(g, cmd());
+        d.update(g, InvitePhase::Waiting, Some(cmd()));
         (d, g)
     }
 
@@ -200,34 +136,33 @@ mod tests {
         (v.status, v.status_text, v.command.is_some(), v.renew)
     }
 
+    fn s(st: Status, t: &str, cmd: bool, renew: bool) -> (Status, String, bool, bool) {
+        (st, t.to_owned(), cmd, renew)
+    }
+
     #[test]
-    fn status_line_follows_the_invite() {
-        let (mut d, g) = waiting();
-        let s = |st: Status, t: &str, cmd: bool, renew: bool| (st, t.to_owned(), cmd, renew);
+    fn status_line_follows_the_invite_states() {
+        let mut d = InviteDialog::default();
+        let g = d.open().unwrap();
+        assert_eq!(shown(&d), s(Status::Idle, "registering…", false, false));
+        d.update(g, InvitePhase::Waiting, Some(cmd()));
         assert_eq!(
             shown(&d),
-            s(Status::Waiting, "waiting for worker…", true, false)
+            s(Status::Waiting, "waiting for worker…", true, true)
         );
-        d.step(g, PairStep::Serving);
-        assert_eq!(shown(&d), s(Status::Idle, "pairing…", true, false));
-        d.step(g, PairStep::Waiting);
-        assert_eq!(
-            shown(&d),
-            s(Status::Waiting, "waiting for worker…", true, false)
-        );
-        d.paired(g, "build-01".to_owned());
+        d.paired("build-01".to_owned());
         assert_eq!(
             shown(&d),
             s(Status::Online, "paired · build-01", false, false)
         );
 
         let (mut d, g) = waiting();
-        d.expired(g);
+        d.update(g, InvitePhase::Ended(EXPIRED.to_owned()), None);
         assert_eq!(shown(&d), s(Status::Offline, "expired", false, true));
 
         let (mut d, g) = waiting();
-        d.failed(g, "transport.io".to_owned());
-        assert_eq!(shown(&d), s(Status::Error, "transport.io", false, true));
+        d.update(g, InvitePhase::Ended("relay.id_changed".to_owned()), None);
+        assert_eq!(shown(&d), s(Status::Error, "relay.id_changed", false, true));
     }
 
     #[test]
@@ -238,27 +173,25 @@ mod tests {
         assert_eq!(d.open(), None, "the waiting invite is reused");
         assert!(d.shown());
         assert_eq!(d.command(), Some(&cmd()));
-        d.paired(g, "build-01".to_owned());
+        d.paired("build-01".to_owned());
         let next = d.open();
         assert!(next.is_some_and(|n| n > g), "a paired invite is spent");
     }
 
     #[test]
-    fn new_invite_only_once_expired_or_failed_and_old_reports_are_ignored() {
+    fn new_invite_replaces_a_waiting_one_and_old_reports_are_ignored() {
         let (mut d, g) = waiting();
-        assert_eq!(d.renew(), None, "a waiting invite is not replaced");
-        d.expired(g);
-        let g2 = d.renew().expect("expired invites renew");
+        let g2 = d.renew().expect("a waiting invite can be replaced");
         assert!(g2 > g);
-        assert_eq!(d.status(), &InviteStatus::Making);
-        d.paired(g, "late".to_owned());
-        d.step(g, PairStep::Serving);
+        assert_eq!(d.command(), None, "the old code is gone");
+        d.update(g, InvitePhase::Paired("late".to_owned()), None);
         assert_eq!(
-            d.status(),
-            &InviteStatus::Making,
-            "reports of the old invite are ignored"
+            d.view().status_text,
+            "registering…",
+            "old reports are ignored"
         );
-        d.failed(g2, "pair.no_route".to_owned());
+        assert_eq!(d.renew(), None, "no new invite while registering");
+        d.update(g2, InvitePhase::Ended("pair.no_route".to_owned()), None);
         assert!(d.renew().is_some());
     }
 

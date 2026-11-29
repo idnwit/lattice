@@ -4,7 +4,6 @@ use crate::path::PathInfo;
 use bytes::Bytes;
 use lattice_key::NodeId;
 use std::future::Future;
-use std::net::SocketAddr;
 
 /// Error from any transport operation. Never holds peer bytes.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -22,6 +21,10 @@ pub enum TransportError {
     /// ([`CloseReason::Refused`]).
     #[error("refused by peer")]
     Refused,
+    /// A dial through a peer's relay met another relay id than the peer's address holds
+    /// (specs/02-connectivity.md, rule 23).
+    #[error("relay id mismatch")]
+    RelayIdMismatch,
     /// A datagram exceeds the path limit.
     #[error("datagram too large")]
     DatagramTooLarge,
@@ -38,6 +41,7 @@ impl TransportError {
             Self::IdentityMismatch => "transport.identity_mismatch",
             Self::Closed => "transport.closed",
             Self::Refused => "transport.refused",
+            Self::RelayIdMismatch => "relay.id_mismatch",
             Self::DatagramTooLarge => "transport.datagram_too_large",
             Self::Io(_) => "transport.io",
         }
@@ -50,30 +54,10 @@ pub enum CloseReason {
     /// The peer is not allowed here (specs/01-pairing.md, rule 12). The peer's streams fail
     /// with [`TransportError::Refused`].
     Refused,
-}
-
-/// A node's home relay: where it registers and where peers reach it first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct HomeRelay {
-    addr: SocketAddr,
-    relay_id: NodeId,
-}
-
-impl HomeRelay {
-    /// A relay at `addr` whose key is `relay_id` (signed into `REGISTER`).
-    pub fn new(addr: SocketAddr, relay_id: NodeId) -> Self {
-        Self { addr, relay_id }
-    }
-
-    /// UDP address of the relay.
-    pub fn addr(&self) -> SocketAddr {
-        self.addr
-    }
-
-    /// Relay key; `REGISTER` signs `relay_id || nonce || ts`.
-    pub fn relay_id(&self) -> NodeId {
-        self.relay_id
-    }
+    /// This side is done with the connection: the generic close, as
+    /// [`Transport::shutdown`] sends. The peer's streams fail with [`TransportError::Closed`]
+    /// (01-transport.md, Transport trait rule 2; specs/01-pairing.md, rule 11).
+    Done,
 }
 
 /// Dials and accepts authenticated connections by NodeId.
@@ -98,6 +82,31 @@ pub trait Transport: Send + Sync {
     /// calls it before it exits: packets still queued, a stream finish included, are lost
     /// otherwise, and the peer waits for its idle timeout.
     fn shutdown(&self) -> impl Future<Output = ()> + Send;
+}
+
+/// A shared transport: one owner serves while another dials (`latticed` pairs over the
+/// transport its worker host serves; D53).
+impl<T: Transport + ?Sized> Transport for std::sync::Arc<T> {
+    type Conn = T::Conn;
+
+    fn connect(
+        &self,
+        peer: NodeId,
+    ) -> impl Future<Output = Result<Self::Conn, TransportError>> + Send {
+        (**self).connect(peer)
+    }
+
+    fn accept(&self) -> impl Future<Output = Result<(NodeId, Self::Conn), TransportError>> + Send {
+        (**self).accept()
+    }
+
+    fn local_id(&self) -> NodeId {
+        (**self).local_id()
+    }
+
+    fn shutdown(&self) -> impl Future<Output = ()> + Send {
+        (**self).shutdown()
+    }
 }
 
 /// One QUIC connection to one peer (D4: one per peer pair).

@@ -5,6 +5,8 @@
 
 use std::fmt;
 
+use lattice_key::NodeId;
+use lattice_sync_proto::Contact;
 use serde::{Deserialize, Serialize};
 
 use crate::resolve::Entry;
@@ -27,7 +29,8 @@ const REQUEST_TAGS: u32 = 6;
 pub enum Request {
     /// `lattice add-deck` (specs/01-pairing.md, CLI). `code` holds the invite secret.
     AddDeck {
-        /// The invite code, at most 1024 bytes. Never logged.
+        /// The invite code, at most [`lattice_sync_proto::INVITE_CODE_MAX`] bytes. Never
+        /// logged.
         code: String,
         /// The worker name for this pairing.
         name: Option<String>,
@@ -83,8 +86,6 @@ impl fmt::Debug for Request {
 }
 
 /// The reply of `latticed`. Variant order is the wire tag: append only.
-///
-/// `Paired` (the `AddDeck` reply) is appended with pairing (ROADMAP M2.9).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Reply {
     /// Resolved entries: all of them, or the one the request named.
@@ -96,6 +97,15 @@ pub enum Reply {
     Failed {
         /// The code.
         code: String,
+    },
+    /// `AddDeck` paired: the deck is in the allowlist (specs/01-pairing.md, rule 11).
+    Paired {
+        /// The deck's NodeId: the one the invite named and TLS pinned.
+        deck: NodeId,
+        /// The deck's name, from `PairOk`, cleaned (specs/01-pairing.md, Data).
+        name: String,
+        /// Where the worker reached the deck: the invite's contact.
+        contact: Contact,
     },
 }
 

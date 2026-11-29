@@ -58,7 +58,7 @@ pub(super) async fn accept_loop<T: Transport + 'static>(
         }
         next = next.wrapping_add(1);
         tracing::info!(?peer, conn = next, "deck connected");
-        tokio::spawn(serve(conn, next, peer, events.clone()));
+        tokio::spawn(serve(conn, next, peer, events.clone(), policy.clone()));
     }
 }
 
@@ -73,8 +73,15 @@ pub(super) fn accept_ended(
     }
 }
 
-/// One deck connection: the first bi stream it opens is the control stream.
-async fn serve<C: Conn>(conn: C, id: ConnId, peer: NodeId, events: mpsc::Sender<Event>) {
+/// One deck connection: the first bi stream it opens is the control stream. It closes as
+/// refused once the policy drops `peer` (specs/01-pairing.md, rule 13).
+async fn serve<C: Conn>(
+    conn: C,
+    id: ConnId,
+    peer: NodeId,
+    events: mpsc::Sender<Event>,
+    policy: PeerPolicy,
+) {
     let (send, recv) = match conn.accept_bi().await {
         Ok(streams) => streams,
         Err(e) => {
@@ -94,6 +101,10 @@ async fn serve<C: Conn>(conn: C, id: ConnId, peer: NodeId, events: mpsc::Sender<
     tokio::select! {
         () = read_loop(recv, id, &events) => {},
         () = write_loop(send, rx, id) => {},
+        () = policy.revoked(peer) => {
+            tracing::info!(conn = id, "deck removed from the allowlist; connection refused");
+            conn.close(CloseReason::Refused);
+        }
     }
     if events.send(Event::Closed { conn: id }).await.is_err() {
         tracing::debug!(conn = id, "core gone before the close event");

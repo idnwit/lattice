@@ -1,4 +1,4 @@
-//! `add_deck` against a scripted deck over in-memory pipes.
+//! `pair` against a scripted deck over in-memory pipes.
 
 use super::*;
 use crate::allowlist::Allowlist;
@@ -6,8 +6,8 @@ use crate::policy::PeerPolicy;
 use bytes::Bytes;
 use lattice_key::{NodeKey, SecretKeyBytes};
 use lattice_sync_proto::PairSecret;
-use lattice_transport::{CloseReason, PathInfo};
-use std::path::PathBuf;
+use lattice_transport::{PathInfo, PathKind};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
@@ -16,59 +16,26 @@ fn id(seed: u8) -> NodeId {
     NodeKey::from_secret(SecretKeyBytes::new([seed; 32])).node_id()
 }
 
-const NOW: u64 = 1_800_000_000;
-
 fn invite() -> Invite {
-    let addr = "127.0.0.1:9".parse().unwrap();
-    Invite::new(id(2), addr, PairSecret::new([7; 32]), NOW + 300)
+    let contact = Contact::Direct("127.0.0.1:9".parse().unwrap());
+    Invite::new(id(2), contact, PairSecret::new([7; 32]))
 }
 
 fn card() -> WorkerCard {
     WorkerCard {
         name: "build-01".to_owned(),
-        addr: "192.168.1.5:7441".parse().unwrap(),
+        contact: Contact::Direct("192.168.1.5:7441".parse().unwrap()),
     }
 }
 
-/// How the one connection was closed, if it was.
+/// How the connection was closed, if it was.
 type Closed = Arc<Mutex<Option<CloseReason>>>;
 
-/// Finished streams the transport has not sent yet: `Some` until `shutdown` sends them.
-/// Models a process exit, which drops what is still queued (01-transport.md rule 4).
-type Outbox = Arc<Mutex<Option<Vec<DuplexStream>>>>;
-
-fn outbox() -> Outbox {
-    Arc::new(Mutex::new(Some(Vec::new())))
-}
-
-/// Dials one scripted deck: worker → deck and deck → worker are separate pipes.
-struct OneDial(Mutex<Option<(DuplexStream, DuplexStream)>>, Closed, Outbox);
-struct Dialed(Mutex<Option<(DuplexStream, DuplexStream)>>, Closed, Outbox);
-struct PipeSend(Option<DuplexStream>, Outbox);
-struct Recv(DuplexStream);
-
-impl Transport for OneDial {
-    type Conn = Dialed;
-
-    async fn connect(&self, peer: NodeId) -> Result<Dialed, TransportError> {
-        assert_eq!(peer, id(2), "dials the invite's deck");
-        let pipes = self.0.lock().unwrap().take();
-        Ok(Dialed(Mutex::new(pipes), self.1.clone(), self.2.clone()))
-    }
-
-    async fn accept(&self) -> Result<(NodeId, Dialed), TransportError> {
-        std::future::pending().await
-    }
-
-    fn local_id(&self) -> NodeId {
-        id(1)
-    }
-
-    async fn shutdown(&self) {
-        // Sends what is queued: the deck reads EOF on every finished stream.
-        self.2.lock().unwrap().take();
-    }
-}
+/// A connection to the scripted deck: worker → deck and deck → worker pipes.
+struct Dialed(Mutex<Option<(DuplexStream, DuplexStream)>>, Closed);
+struct PipeSend(Option<DuplexStream>);
+/// Reads the deck's pipe; a deck that "refuses" makes reads fail with `refused`.
+struct Recv(DuplexStream, Arc<Mutex<bool>>);
 
 impl Conn for Dialed {
     type Send = PipeSend;
@@ -81,7 +48,7 @@ impl Conn for Dialed {
             .unwrap()
             .take()
             .ok_or(TransportError::Closed)?;
-        Ok((PipeSend(Some(w), self.2.clone()), Recv(r)))
+        Ok((PipeSend(Some(w)), Recv(r, Arc::new(Mutex::new(false)))))
     }
 
     async fn accept_bi(&self) -> Result<(PipeSend, Recv), TransportError> {
@@ -97,10 +64,7 @@ impl Conn for Dialed {
     }
 
     fn path(&self) -> PathInfo {
-        PathInfo::new(
-            lattice_transport::PathKind::Direct,
-            Duration::from_millis(1),
-        )
+        PathInfo::new(PathKind::Direct, Duration::from_millis(1))
     }
 
     fn remote_id(&self) -> NodeId {
@@ -121,18 +85,15 @@ impl SendStream for PipeSend {
     }
 
     fn finish(&mut self) -> Result<(), TransportError> {
-        // Queued: the deck reads EOF only once `shutdown` sends it (or right away after one).
-        let w = self.0.take().ok_or(TransportError::Closed)?;
-        if let Some(queue) = self.1.lock().unwrap().as_mut() {
-            queue.push(w);
-        }
-        Ok(())
+        self.0.take().map(drop).ok_or(TransportError::Closed)
     }
 }
 
 impl RecvStream for Recv {
     async fn read(&mut self, buf: &mut [u8]) -> Result<Option<usize>, TransportError> {
         match self.0.read(buf).await {
+            // The scripted deck drops its pipe to refuse: a QUIC refusal fails reads.
+            Ok(0) if !*self.1.lock().unwrap() => Err(TransportError::Refused),
             Ok(0) => Ok(None),
             Ok(n) => Ok(Some(n)),
             Err(e) => Err(TransportError::Io(e.to_string())),
@@ -140,72 +101,46 @@ impl RecvStream for Recv {
     }
 }
 
-/// What the scripted deck does after its reply.
+/// What the scripted deck does with the request.
 #[derive(Clone, Copy, PartialEq)]
-enum After {
-    /// Reads `PairDone`, finishes, then waits for the worker's finish (rule 9).
-    Confirm,
-    /// Reads `PairDone`, then never answers.
+enum Deck {
+    /// Answers `PairOk`, then keeps the stream open.
+    Ok,
+    /// Refuses: closes the connection.
+    Refuse,
+    /// Never answers.
     Stall,
-    /// Reads `PairDone`, then sends a stray byte instead of finishing.
+    /// Sends bytes that are no frame.
     Garble,
-    /// Nothing: the reply was a denial.
-    Hang,
 }
 
-/// What the deck saw: the request, whether `PairDone` came, whether the worker finished
-/// after the deck's own finish.
-#[derive(Debug)]
-struct Seen {
-    request: Message,
-    done: bool,
-    worker_finished: bool,
-}
-
-async fn read_msg(dec: &mut FrameDecoder, pipe: &mut DuplexStream) -> Option<Message> {
-    let mut buf = vec![0u8; 1024];
-    loop {
-        if let Some(Decoded::Message(m)) = dec.next().unwrap() {
-            return Some(m);
-        }
-        let n = pipe.read(&mut buf).await.unwrap();
-        if n == 0 {
-            return None;
-        }
-        dec.push(&buf[..n]);
-    }
-}
-
-async fn deck(
-    mut from_worker: DuplexStream,
-    mut to_worker: DuplexStream,
-    reply: Message,
-    after: After,
-) -> Seen {
+async fn deck(mut from_worker: DuplexStream, mut to_worker: DuplexStream, how: Deck) -> Message {
     let mut dec = FrameDecoder::new();
-    let request = read_msg(&mut dec, &mut from_worker).await.unwrap();
-    let mut wire = Vec::new();
-    encode(&reply, &mut wire).unwrap();
-    to_worker.write_all(&wire).await.unwrap();
-    let done = read_msg(&mut dec, &mut from_worker).await == Some(Message::PairDone);
-    let mut worker_finished = false;
-    match after {
-        After::Confirm => {
-            drop(to_worker);
-            let mut buf = [0u8; 16];
-            // A finish the worker never sent leaves the deck waiting: give up after 1 s.
-            let read = tokio::time::timeout(Duration::from_secs(1), from_worker.read(&mut buf));
-            worker_finished = matches!(read.await, Ok(Ok(0)));
+    let mut buf = vec![0u8; 1024];
+    let request = loop {
+        if let Some(Decoded::Message(m)) = dec.next().unwrap() {
+            break m;
         }
-        After::Stall => std::future::pending::<()>().await,
-        After::Garble => to_worker.write_all(b"x").await.unwrap(),
-        After::Hang => {}
+        let n = from_worker.read(&mut buf).await.unwrap();
+        assert_ne!(n, 0, "the worker sends its request");
+        dec.push(&buf[..n]);
+    };
+    match how {
+        Deck::Ok => {
+            let mut wire = Vec::new();
+            let ok = Message::PairOk {
+                name: "minh\nmbp".to_owned(),
+            };
+            encode(&ok, &mut wire).unwrap();
+            to_worker.write_all(&wire).await.unwrap();
+            // Rule 9: the deck never closes a successful pairing connection.
+            std::future::pending::<()>().await;
+        }
+        Deck::Refuse => drop(to_worker),
+        Deck::Stall => std::future::pending::<()>().await,
+        Deck::Garble => to_worker.write_all(&[0xff; 8]).await.unwrap(),
     }
-    Seen {
-        request,
-        done,
-        worker_finished,
-    }
+    request
 }
 
 fn scratch(name: &str) -> PathBuf {
@@ -215,182 +150,118 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// Runs `add_deck` against a deck that answers `reply`, then acts as `after`.
-async fn run(
-    reply: Message,
-    after: After,
-    path: &Path,
-) -> (Result<PairedDeck, PairError>, Option<Seen>, Closed, Outbox) {
+/// Runs `pair` against a deck that acts as `how`. Returns the request the deck read.
+async fn run(how: Deck, path: &Path) -> (Result<PairedDeck, PairError>, Option<Message>, Closed) {
     let (worker_w, deck_r) = tokio::io::duplex(4096);
     let (deck_w, worker_r) = tokio::io::duplex(4096);
     let closed = Closed::default();
-    let queued = outbox();
-    let transport = OneDial(
-        Mutex::new(Some((worker_w, worker_r))),
-        closed.clone(),
-        queued.clone(),
-    );
-    let deck = tokio::spawn(deck(deck_r, deck_w, reply, after));
-    let res = add_deck(&transport, &invite(), &card(), path, NOW).await;
-    let seen = if after == After::Stall {
+    let conn = Dialed(Mutex::new(Some((worker_w, worker_r))), closed.clone());
+    let deck = tokio::spawn(deck(deck_r, deck_w, how));
+    let decks = DecksFile::new(path.to_owned());
+    let deadline = Instant::now() + lattice_sync_proto::PAIR_TIMEOUT;
+    let res = pair(&conn, &invite(), &card(), &decks, deadline).await;
+    let seen = if matches!(how, Deck::Ok | Deck::Stall) {
         deck.abort();
         None
     } else {
         deck.await.ok()
     };
-    (res, seen, closed, queued)
-}
-
-fn ok() -> Message {
-    Message::PairOk {
-        name: "minh-mbp".to_owned(),
-    }
+    (res, seen, closed)
 }
 
 fn listed(path: &Path) -> bool {
     std::fs::read_to_string(path).is_ok_and(|t| Allowlist::parse(&t).contains(&id(2)))
 }
 
+/// specs/01-pairing.md, rules 8 and 11.
 #[tokio::test]
-async fn pair_ok_writes_the_allowlist_then_confirms_with_pair_done() {
+async fn pair_ok_writes_the_allowlist_then_closes_generically() {
     let dir = scratch("ok");
     let path = dir.join("decks");
-    let (res, seen, closed, queued) = run(ok(), After::Confirm, &path).await;
+    let (res, _, closed) = run(Deck::Ok, &path).await;
     let want = PairedDeck {
         id: id(2),
-        name: "minh-mbp".to_owned(),
+        name: "minh mbp".to_owned(),
     };
     assert_eq!(res, Ok(want));
-    let seen = seen.unwrap();
-    assert!(seen.done, "the deck got PairDone");
-    assert!(seen.worker_finished, "the worker finished after the deck");
-    let Message::PairRequest { secret, name, addr } = seen.request else {
-        panic!("expected PairRequest, got {:?}", seen.request);
-    };
-    assert!(secret.matches(invite().secret()));
-    assert_eq!((name.as_str(), addr), ("build-01", card().addr));
     assert!(listed(&path));
-    assert_eq!(
-        *closed.lock().unwrap(),
-        None,
-        "a paired exchange is not refused"
-    );
-    assert!(queued.lock().unwrap().is_none(), "rule 9: shut down");
+    assert_eq!(*closed.lock().unwrap(), Some(CloseReason::Done));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// specs/01-pairing.md, rule 14: a fresh `latticed` reads the same allowlist file.
+/// specs/01-pairing.md, rule 8: the first and only frame is `PairRequest`.
+#[tokio::test]
+async fn the_request_carries_the_secret_name_and_contact() {
+    let dir = scratch("request");
+    let (_, seen, _) = run(Deck::Refuse, &dir.join("decks")).await;
+    let want = Message::PairRequest {
+        secret: invite().secret().clone(),
+        name: card().name,
+        contact: card().contact,
+    };
+    assert_eq!(seen, Some(want));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[tokio::test]
 async fn allowlist_survives_latticed_restart() {
     let dir = scratch("restart");
     let path = dir.join("decks");
-    let (res, _, _, _) = run(ok(), After::Confirm, &path).await;
-    res.unwrap();
-    for start in ["first start", "after a restart"] {
-        let policy = PeerPolicy::allow_file(path.clone());
-        assert!(policy.permits(&id(2)).await, "case={start}");
-        assert!(!policy.permits(&id(3)).await, "case={start}");
-    }
+    assert_eq!(run(Deck::Ok, &path).await.0.map(|d| d.id), Ok(id(2)));
+    // A new latticed reads the file afresh.
+    let policy = PeerPolicy::allow_file(path.clone());
+    assert!(policy.permits(&id(2)).await);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// specs/01-pairing.md, Invariant 6.
 #[tokio::test]
-async fn a_denied_pairing_shows_the_deck_code_and_writes_nothing() {
-    let dir = scratch("denied");
+async fn a_refused_pairing_writes_nothing_on_the_worker() {
+    let dir = scratch("refused");
     let path = dir.join("decks");
-    let denied = Message::PairDenied {
-        code: "pair.bad_secret".to_owned(),
-    };
-    let (res, seen, closed, queued) = run(denied, After::Hang, &path).await;
-    let err = res.unwrap_err();
-    assert_eq!(err.code(), "pair.bad_secret");
-    assert!(!seen.unwrap().done);
-    assert!(!path.exists());
-    assert_eq!(*closed.lock().unwrap(), Some(CloseReason::Refused));
-    assert!(
-        queued.lock().unwrap().is_none(),
-        "rule 10: the refusal is sent"
-    );
+    let (res, _, _) = run(Deck::Refuse, &path).await;
+    assert_eq!(res.map_err(|e| e.code()), Err("pair.denied"));
+    assert!(!path.exists(), "nothing written");
+    let (res, _, _) = run(Deck::Garble, &path).await;
+    assert!(res.is_err());
+    assert!(!path.exists(), "nothing written on garbage either");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-#[tokio::test]
-async fn a_failed_allowlist_write_sends_no_pair_done() {
-    let dir = scratch("unwritable");
-    let path = dir.join("missing").join("decks");
-    let (res, seen, closed, _) = run(ok(), After::Hang, &path).await;
-    assert_eq!(res.unwrap_err().code(), "pair.allowlist");
-    assert!(!seen.unwrap().done, "the deck must not save this worker");
-    assert_eq!(*closed.lock().unwrap(), Some(CloseReason::Refused));
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// Rule 10: the deck stalls after `PairDone`. The worker times out and keeps its line.
+/// specs/01-pairing.md, rule 10.
 #[tokio::test(start_paused = true)]
-async fn a_stalled_deck_times_out_and_the_allowlist_line_stays() {
-    let dir = scratch("stall");
+async fn no_pair_ok_by_the_deadline_is_a_timeout() {
+    let dir = scratch("timeout");
     let path = dir.join("decks");
-    let (res, _, closed, _) = run(ok(), After::Stall, &path).await;
-    assert_eq!(res, Err(PairError::Timeout));
-    assert!(listed(&path), "rule 10: no rollback");
-    assert_eq!(*closed.lock().unwrap(), Some(CloseReason::Refused));
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[tokio::test]
-async fn a_deck_that_does_not_finish_cleanly_is_unconfirmed() {
-    let dir = scratch("garble");
-    let path = dir.join("decks");
-    let (res, seen, closed, _) = run(ok(), After::Garble, &path).await;
-    assert_eq!(res, Err(PairError::Unconfirmed));
-    assert!(seen.unwrap().done);
-    assert_eq!(*closed.lock().unwrap(), Some(CloseReason::Refused));
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[tokio::test]
-async fn expired_pair_secret_is_denied_before_dialing() {
-    let dir = scratch("expired");
-    let path = dir.join("decks");
-    let transport = OneDial(Mutex::new(None), Closed::default(), outbox());
-    let late = invite().expires();
-    let res = add_deck(&transport, &invite(), &card(), &path, late).await;
-    assert_eq!(res, Err(PairError::Expired));
+    let (res, _, closed) = run(Deck::Stall, &path).await;
+    assert_eq!(res.map_err(|e| e.code()), Err("pair.timeout"));
     assert!(!path.exists());
+    assert!(closed.lock().unwrap().is_some(), "the connection is closed");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-#[test]
-fn deck_codes_are_reduced_to_known_tokens() {
-    let cases = [
-        ("pair.bad_secret", "pair.bad_secret", "pair.bad_secret"),
-        ("pair.expired", "pair.expired", "pair.expired"),
-        ("pair.used", "pair.used", "pair.used"),
-        ("pair.other", "pair.other", "pair.denied"),
-        ("PAIR.used\n\u{1b}[2J", ".used", "pair.denied"),
-    ];
-    for (raw, kept, code) in cases {
-        let e = PairError::Denied(sanitize_code(raw));
-        assert_eq!(e, PairError::Denied(kept.to_owned()), "case={raw:?}");
-        assert_eq!(e.code(), code, "case={raw:?}");
-    }
-    assert_eq!(sanitize_code(&"a".repeat(100)).len(), DENY_CODE_MAX);
+#[tokio::test]
+async fn a_failed_allowlist_write_is_reported() {
+    let dir = scratch("nowrite");
+    let path = dir.join("gone").join("decks");
+    let (res, _, _) = run(Deck::Ok, &path).await;
+    assert_eq!(res.map_err(|e| e.code()), Err("pair.allowlist"));
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn error_codes_are_stable_and_namespaced() {
     let cases = [
-        (PairError::Expired, "pair.expired"),
-        (PairError::Denied(String::new()), "pair.denied"),
+        (PairError::Denied, "pair.denied"),
         (PairError::Timeout, "pair.timeout"),
-        (PairError::Unconfirmed, "pair.unconfirmed"),
-        (PairError::Allowlist(String::new()), "pair.allowlist"),
         (
             PairError::Transport(TransportError::IdentityMismatch),
             "transport.identity_mismatch",
         ),
+        (PairError::from(TransportError::Refused), "pair.denied"),
+        (PairError::Allowlist("x".to_owned()), "pair.allowlist"),
     ];
-    for (e, code) in cases {
-        assert_eq!(e.code(), code, "case={code}");
+    for (e, want) in cases {
+        assert_eq!(e.code(), want, "case={e:?}");
     }
 }

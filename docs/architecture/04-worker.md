@@ -183,7 +183,7 @@ One tag table serves every message:
 ## `latticed`
 
 - Runs one runner per app instance (06-apps.md). Built-in runners are native in M1; WASM from M4.
-- Start order (planned, M2.9; specs/11-control-socket.md, rule 1):
+- Start order (specs/11-control-socket.md, rule 1):
   1. Lock: prepare `worker/` (mode 0700, no symlink, own uid) and take the exclusive `flock` on it. Taken: exit with `worker.already_running`.
   2. Key: load `worker/node.key`. Not 32 bytes: exit with `worker.bad_key`, never overwrite it.
   3. Control socket: unlink a stale `worker/latticed.sock`, bind it.
@@ -192,7 +192,7 @@ One tag table serves every message:
   6. Install the cached packages.
   7. Serve.
 - Between steps 1 and 2, `latticed` reads `config.toml`; an invalid file exits with its code (specs/10-settings.md, rule 36). The control socket serves from step 3 on. Step 5 binds at the configured home relay, or direct.
-- The code still writes `worker.addr` in the runtime dir once serving. D53 removes it (M2.9).
+- `AddDeck` on the control socket waits for step 5: pairing dials the deck on the bound transport (specs/01-pairing.md, rules 5–7).
 - The `terminal` runner holds a VT emulator behind `trait Emulator`. Uses `vt100` (pure Rust, no I/O, builds for `wasm32-unknown-unknown`); evaluate `libghostty-vt` later. Not covered yet: concealed text (`SGR 8`), strikeout, buffered synchronized updates.
 - Publishes one stream per state tree, `inst/<iid>/<tree>` (02-sync.md). Decks get the current tree, then changes.
 - **Restart recovery**: `List`, then per journal: new runner from `meta`, `start` with effects dropped, `Subscribe{from_off: start_off}`, replay to `end_off`, then live.

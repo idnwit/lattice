@@ -55,8 +55,8 @@ Deck ⇄ QUIC ⇄ `latticed` (terminal runner) ⇄ `latticed-proc` ⇄ shell, on
 | Step | Command |
 |---|---|
 | 1. Process daemon | `cargo run -p latticed-proc` |
-| 2. Worker | `cargo run -p latticed` (listens on `127.0.0.1:7441`; M1 code also writes `worker.addr`, removed in M2.9 by D53) |
-| 3a. CLI check | `cargo run -p lattice -- probe "ls /"`. Dropped (D53), effective M2.9; TBD: its replacement (ROADMAP M2) |
+| 2. Worker | `cargo run -p latticed -- --relay none` (listens on `0.0.0.0:7441`) |
+| 3a. End-to-end check | `cargo test -p lattice --test restart`: an in-process deck pairs with the real daemons, runs a shell, and survives a `latticed` restart (`lattice probe` was removed by D53) |
 | 3b. Deck | `LATTICE_DECK_LIVE=1 cargo run -p lattice-deck`; pick Terminal or Echo, `⌘D` to split, `⌘W` to close |
 
 Restore check: stop `latticed` and start it again. Shells keep running; instances rebuild from their journals.

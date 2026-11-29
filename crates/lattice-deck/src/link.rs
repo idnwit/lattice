@@ -16,6 +16,8 @@ use std::net::{Ipv4Addr, SocketAddr};
 use lattice_app::view::ViewTree;
 use lattice_deck_core::{Backoff, CONNECT_TIMEOUT, DeckFiles, DeckHost, PairedWorker, WorkerLink};
 use lattice_quic::{QuicConfig, QuicConn, QuicTransport};
+use lattice_sync_proto::{Contact, PublicAddr};
+use lattice_transport::HomeRelay;
 use nsh_core::prelude::*;
 use tokio::sync::mpsc;
 
@@ -209,7 +211,12 @@ async fn serve(inst: &mut Instances, cmds: &mut mpsc::UnboundedReceiver<Cmd>) ->
     }
 }
 
-/// Opens a link to `worker` with the deck key, from a fresh socket on `0.0.0.0:0`.
+/// Opens a link to `worker` at its saved contact with the deck key, from a fresh socket on
+/// `0.0.0.0:0` (specs/02-connectivity.md, rule 19).
+///
+/// `Direct`: dials the `ip:port`. `Relay`: the deck has no home relay yet (relay `none`), so
+/// the socket registers at the worker's relay with the relay id from the contact, and
+/// dials through it (rule 15).
 async fn connect(
     files: Option<&DeckFiles>,
     worker: &PairedWorker,
@@ -217,12 +224,32 @@ async fn connect(
     let files = files.ok_or("deck.data_dir")?;
     let key = files.node_key().map_err(|_| "deck.key")?;
     let bind = SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), 0);
-    let transport = QuicTransport::bind(QuicConfig::direct_lan(key, bind))
+    let config = match &worker.contact {
+        Contact::Direct(_) => QuicConfig::direct_lan(key, bind),
+        Contact::Relay(p) => {
+            let relay = resolve(p).await?;
+            QuicConfig::new(key, HomeRelay::new(relay, p.relay_id()), bind)
+        }
+    };
+    let transport = QuicTransport::bind(config)
         .await
         .map_err(|e| e.code().to_owned())?;
-    transport.add_peer(worker.id, worker.addr);
+    if let Contact::Direct(addr) = worker.contact {
+        transport.add_peer(worker.id, addr);
+    }
     DeckHost::new(transport)
         .open_link(worker.id)
         .await
         .map_err(|e| e.code().to_owned())
+}
+
+/// The first IPv4 address of the worker's relay (the socket binds IPv4).
+async fn resolve(p: &PublicAddr) -> Result<SocketAddr, String> {
+    let host = p.at().host().to_string();
+    let mut addrs = tokio::net::lookup_host((host.as_str(), p.at().port()))
+        .await
+        .map_err(|_| "relay.unresolved".to_owned())?;
+    addrs
+        .find(SocketAddr::is_ipv4)
+        .ok_or_else(|| "relay.unresolved".to_owned())
 }

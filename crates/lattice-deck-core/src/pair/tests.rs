@@ -1,365 +1,327 @@
-//! The invite check, and `accept_pair` over an in-memory transport.
+//! `serve_pairings` over an in-memory transport.
 
 use super::*;
-use crate::PAIR_TIMEOUT;
+use crate::invite::{InvitePhase, PendingInvite};
 use bytes::Bytes;
 use lattice_key::{NodeKey, SecretKeyBytes};
-use lattice_transport::{CloseReason, PathInfo, PathKind};
+use lattice_sync_proto::PAIR_TIMEOUT;
+use lattice_transport::{PathInfo, PathKind};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
-
-const NOW: u64 = 1_800_000_000;
+use tokio::sync::mpsc;
 
 fn id(seed: u8) -> NodeId {
     NodeKey::from_secret(SecretKeyBytes::new([seed; 32])).node_id()
 }
 
-fn pending() -> PendingInvite {
-    let addr = "192.168.1.9:5000".parse().unwrap();
-    PendingInvite::new(id(1), addr, PairSecret::new([7; 32]), NOW)
+fn secret() -> PairSecret {
+    PairSecret::new([7; 32])
 }
 
 fn wrong() -> PairSecret {
     PairSecret::new([8; 32])
 }
 
-#[test]
-fn pair_secret_is_single_use() {
-    let mut p = pending();
-    let secret = p.invite().secret().clone();
-    assert_eq!(p.check(&secret, NOW), Ok(()));
-    assert_eq!(p.check(&secret, NOW), Err(PairDeny::Used));
+fn worker_contact() -> Contact {
+    Contact::Direct("192.168.1.5:7441".parse().unwrap())
 }
 
-#[test]
-fn expired_pair_secret_is_denied() {
-    let mut p = pending();
-    let secret = p.invite().secret().clone();
-    assert_eq!(p.invite().expires(), NOW + INVITE_TTL_SECS);
-    assert_eq!(
-        p.check(&secret, NOW + INVITE_TTL_SECS),
-        Err(PairDeny::Expired)
-    );
-    assert_eq!(p.check(&secret, NOW + INVITE_TTL_SECS - 1), Ok(()));
+/// A `Waiting` invite with [`secret`].
+fn waiting() -> PendingInvite {
+    let mut p = PendingInvite::new(id(1), secret());
+    p.registered(Contact::Direct("192.168.1.9:5000".parse().unwrap()));
+    p
 }
 
-#[test]
-fn bad_pair_secret_is_denied_and_the_invite_stays_open() {
-    let mut p = pending();
-    let secret = p.invite().secret().clone();
-    assert_eq!(p.check(&wrong(), NOW), Err(PairDeny::BadSecret));
-    assert_eq!(p.check(&secret, NOW), Ok(()));
-}
-
-#[test]
-fn the_command_carries_the_invite_code() {
-    let p = pending();
-    let cmd = p.command();
-    let code = cmd.strip_prefix("lattice add-deck ").unwrap();
-    assert_eq!(Invite::decode(code).as_ref(), Ok(p.invite()));
-}
-
-#[test]
-fn deny_codes_are_stable_and_namespaced() {
-    assert_eq!(PairDeny::BadSecret.code(), "pair.bad_secret");
-    assert_eq!(PairDeny::Expired.code(), "pair.expired");
-    assert_eq!(PairDeny::Used.code(), "pair.used");
-}
-
-/// How a connection was closed, if it was.
-type Closed = Arc<Mutex<Option<CloseReason>>>;
-
-/// One scripted worker connection: its NodeId, deck ← worker, deck → worker, close slot.
-type Scripted = (NodeId, DuplexStream, DuplexStream, Closed);
-
-/// Hands out one scripted worker connection per entry (last first), then closes.
-struct Workers(Mutex<Vec<Scripted>>);
-struct Accepted(NodeId, Mutex<Option<(DuplexStream, DuplexStream)>>, Closed);
-struct PipeSend(Option<DuplexStream>);
-struct PipeRecv(DuplexStream);
-
-impl Transport for Workers {
-    type Conn = Accepted;
-
-    async fn connect(&self, _peer: NodeId) -> Result<Accepted, TransportError> {
-        Err(TransportError::Unreachable)
-    }
-
-    async fn accept(&self) -> Result<(NodeId, Accepted), TransportError> {
-        let next = self.0.lock().unwrap().pop();
-        match next {
-            Some((peer, r, w, closed)) => {
-                Ok((peer, Accepted(peer, Mutex::new(Some((r, w))), closed)))
-            }
-            None => Err(TransportError::Closed),
-        }
-    }
-
-    fn local_id(&self) -> NodeId {
-        id(1)
-    }
-
-    async fn shutdown(&self) {}
-}
-
-impl Conn for Accepted {
-    type Send = PipeSend;
-    type Recv = PipeRecv;
-
-    async fn open_bi(&self) -> Result<(PipeSend, PipeRecv), TransportError> {
-        Err(TransportError::Closed)
-    }
-
-    async fn accept_bi(&self) -> Result<(PipeSend, PipeRecv), TransportError> {
-        let (r, w) = self
-            .1
-            .lock()
-            .unwrap()
-            .take()
-            .ok_or(TransportError::Closed)?;
-        Ok((PipeSend(Some(w)), PipeRecv(r)))
-    }
-
-    fn send_datagram(&self, _bytes: Bytes) -> Result<(), TransportError> {
-        Err(TransportError::Closed)
-    }
-
-    async fn recv_datagram(&self) -> Result<Bytes, TransportError> {
-        Err(TransportError::Closed)
-    }
-
-    fn path(&self) -> PathInfo {
-        PathInfo::new(PathKind::Direct, Duration::from_millis(1))
-    }
-
-    fn remote_id(&self) -> NodeId {
-        self.0
-    }
-
-    fn close(&self, reason: CloseReason) {
-        *self.2.lock().unwrap() = Some(reason);
-    }
-}
-
-impl SendStream for PipeSend {
-    async fn write_all(&mut self, bytes: &[u8]) -> Result<(), TransportError> {
-        let w = self.0.as_mut().ok_or(TransportError::Closed)?;
-        w.write_all(bytes)
-            .await
-            .map_err(|e| TransportError::Io(e.to_string()))
-    }
-
-    fn finish(&mut self) -> Result<(), TransportError> {
-        self.0.take().map(drop).ok_or(TransportError::Closed)
-    }
-}
-
-impl RecvStream for PipeRecv {
-    async fn read(&mut self, buf: &mut [u8]) -> Result<Option<usize>, TransportError> {
-        match self.0.read(buf).await {
-            Ok(0) => Ok(None),
-            Ok(n) => Ok(Some(n)),
-            Err(e) => Err(TransportError::Io(e.to_string())),
-        }
-    }
-}
+mod fake;
+use fake::{Closed, Scripted, Workers};
 
 /// What a scripted worker does.
 #[derive(Clone, Copy, PartialEq)]
 enum Script {
-    /// Sends `PairRequest`; on `PairOk` sends `PairDone` and waits for the deck to end.
-    Confirm,
-    /// Sends `PairRequest`, reads the answer, and stops without `PairDone`.
-    NoDone,
+    /// Sends `PairRequest` and reads the answer.
+    Request,
     /// Connects and sends nothing.
     Silent,
 }
-
-/// The answer the worker read, and whether the deck ended its stream after `PairDone`.
-type Outcome = (Option<Message>, bool);
 
 async fn worker(
     mut to_deck: DuplexStream,
     mut from_deck: DuplexStream,
     secret: PairSecret,
     script: Script,
-) -> Outcome {
+) -> Option<Message> {
     if script == Script::Silent {
         // Holds the pipes open and says nothing.
         std::future::pending::<()>().await;
     }
     let req = Message::PairRequest {
         secret,
-        name: "build-01".to_owned(),
-        addr: "192.168.1.5:7441".parse().unwrap(),
+        name: "build\n01".to_owned(),
+        contact: worker_contact(),
     };
     let mut wire = Vec::new();
     encode(&req, &mut wire).unwrap();
     to_deck.write_all(&wire).await.unwrap();
     let mut dec = FrameDecoder::new();
     let mut buf = vec![0u8; 1024];
-    let reply = loop {
+    loop {
         if let Some(Decoded::Message(m)) = dec.next().unwrap() {
-            break m;
+            return Some(m);
         }
         let n = from_deck.read(&mut buf).await.unwrap();
+        if n == 0 {
+            return None;
+        }
         dec.push(&buf[..n]);
-    };
-    let ok = matches!(reply, Message::PairOk { .. });
-    let mut deck_ended = false;
-    if ok && script == Script::Confirm {
-        let mut wire = Vec::new();
-        encode(&Message::PairDone, &mut wire).unwrap();
-        to_deck.write_all(&wire).await.unwrap();
-        deck_ended = from_deck.read(&mut buf).await.unwrap() == 0;
     }
-    drop(to_deck);
-    (Some(reply), deck_ended)
 }
 
-/// One scripted worker: the transport entry, its close slot, and the worker task.
+/// Starts one scripted worker connection on `tx`: its close slot and its task.
 fn dial(
+    tx: &mpsc::UnboundedSender<Scripted>,
     peer: NodeId,
     secret: PairSecret,
     script: Script,
-) -> (Scripted, Closed, tokio::task::JoinHandle<Outcome>) {
+) -> (Closed, tokio::task::JoinHandle<Option<Message>>) {
     let (w_to_d, d_from_w) = tokio::io::duplex(4096);
     let (d_to_w, w_from_d) = tokio::io::duplex(4096);
     let task = tokio::spawn(worker(w_to_d, w_from_d, secret, script));
     let closed = Closed::default();
-    ((peer, d_from_w, d_to_w, closed.clone()), closed, task)
-}
-
-fn sleep() -> tokio::time::Sleep {
-    tokio::time::sleep(PAIR_TIMEOUT)
+    tx.send((peer, d_from_w, d_to_w, closed.clone())).unwrap();
+    (closed, task)
 }
 
 fn closed(slot: &Closed) -> Option<CloseReason> {
     *slot.lock().unwrap()
 }
 
-#[tokio::test]
-async fn a_good_secret_pairs_with_the_tls_node_id_after_a_bad_one() {
-    let mut p = pending();
-    let good = p.invite().secret().clone();
-    let (bad_conn, bad_closed, bad_task) = dial(id(3), wrong(), Script::Confirm);
-    let (good_conn, good_closed, good_task) = dial(id(2), good, Script::Confirm);
-    // `accept` pops from the end: the bad worker comes first.
-    let transport = Workers(Mutex::new(vec![good_conn, bad_conn]));
-    let mut saved = Vec::new();
-    let save = |w: &PairedWorker| {
-        saved.push(w.clone());
-        Ok(())
-    };
-    let mut steps = Vec::new();
-    let on_step = |s| steps.push(s);
-    let worker = accept_pair(&transport, &mut p, "minh-mbp", || NOW, save, on_step, sleep)
-        .await
-        .unwrap();
-    let want = [PairStep::Serving, PairStep::Waiting, PairStep::Serving];
-    assert_eq!(steps, want, "the bad callback goes back to waiting");
-    assert_eq!(worker.id, id(2), "the id comes from the connection");
-    assert_eq!(
-        (worker.name.as_str(), worker.addr.port()),
-        ("build-01", 7441)
-    );
-    assert_eq!(saved, [worker]);
-    assert!(p.is_used());
-    let denied = Message::PairDenied {
-        code: "pair.bad_secret".to_owned(),
-    };
-    assert_eq!(bad_task.await.unwrap(), (Some(denied), false));
-    assert_eq!(closed(&bad_closed), Some(CloseReason::Refused), "rule 8");
-    let ok = Message::PairOk {
-        name: "minh-mbp".to_owned(),
-    };
-    assert_eq!(good_task.await.unwrap(), (Some(ok), true), "rule 9");
-    assert_eq!(closed(&good_closed), None);
-}
+/// Saved workers, in order, and the events seen while saving.
+type Log = Arc<Mutex<Vec<String>>>;
 
-/// Rule 10: a peer that connects and says nothing cannot hold the invite.
-#[tokio::test(start_paused = true)]
-async fn a_silent_peer_times_out_and_the_next_worker_pairs() {
-    let mut p = pending();
-    let good = p.invite().secret().clone();
-    let (silent_conn, silent_closed, silent_task) = dial(id(4), wrong(), Script::Silent);
-    let (good_conn, _, good_task) = dial(id(2), good, Script::Confirm);
-    let transport = Workers(Mutex::new(vec![good_conn, silent_conn]));
-    let mut steps = Vec::new();
-    let on_step = |s| steps.push(s);
-    let worker = accept_pair(
-        &transport,
-        &mut p,
-        "deck",
-        || NOW,
-        |_| Ok(()),
-        on_step,
-        sleep,
+type Server =
+    PairingServer<Box<dyn Fn(&PairedWorker) -> Result<(), String>>, Box<dyn Fn(&PairedWorker)>>;
+
+fn server(log: &Log, fail_save: bool) -> Server {
+    let saved = log.clone();
+    let heard = log.clone();
+    PairingServer::new(
+        "minh-mbp".to_owned(),
+        Box::new(move |w: &PairedWorker| {
+            if fail_save {
+                return Err("deck.workers_write".to_owned());
+            }
+            saved
+                .lock()
+                .unwrap()
+                .push(format!("saved {} {}", w.name, w.contact));
+            Ok(())
+        }),
+        Box::new(move |w: &PairedWorker| heard.lock().unwrap().push(format!("paired {}", w.id))),
     )
-    .await
-    .unwrap();
-    assert_eq!(worker.id, id(2));
-    let want = [PairStep::Serving, PairStep::Waiting, PairStep::Serving];
-    assert_eq!(steps, want);
-    assert_eq!(closed(&silent_closed), Some(CloseReason::Refused));
-    assert!(good_task.await.unwrap().1);
-    silent_task.abort();
 }
 
-/// Rule 9: no `PairDone` (say the worker's allowlist write failed), nothing saved.
-#[tokio::test]
-async fn a_worker_without_pair_done_is_not_saved() {
-    let mut p = pending();
-    let secret = p.invite().secret().clone();
-    let (conn, conn_closed, task) = dial(id(2), secret, Script::NoDone);
-    let transport = Workers(Mutex::new(vec![conn]));
-    let mut saved = Vec::new();
-    let save = |w: &PairedWorker| {
-        saved.push(w.clone());
-        Ok(())
-    };
-    let res = accept_pair(&transport, &mut p, "deck", || NOW, save, |_| {}, sleep).await;
-    assert_eq!(res, Err(DeckError::Remote("pair.unconfirmed".to_owned())));
-    assert!(saved.is_empty());
-    assert_eq!(closed(&conn_closed), Some(CloseReason::Refused));
-    task.await.unwrap();
+/// Runs `body` while the deck serves pairings on a fresh fake transport.
+async fn with_deck<F: Future<Output = ()>>(
+    server: &Server,
+    body: impl FnOnce(mpsc::UnboundedSender<Scripted>) -> F,
+) {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let transport = Workers(tokio::sync::Mutex::new(rx));
+    let sleep = || tokio::time::sleep(PAIR_TIMEOUT);
+    tokio::select! {
+        e = serve_pairings(&transport, server, sleep) => panic!("serving stopped: {e:?}"),
+        () = body(tx) => {}
+    }
 }
 
+/// specs/01-pairing.md, Invariant 2 and rules 8–9.
 #[tokio::test]
-async fn an_expired_invite_denies_and_stops() {
-    let mut p = pending();
-    let secret = p.invite().secret().clone();
-    let (conn, conn_closed, task) = dial(id(2), secret, Script::Confirm);
-    let transport = Workers(Mutex::new(vec![conn]));
-    let late = NOW + INVITE_TTL_SECS;
-    let res = accept_pair(
-        &transport,
-        &mut p,
-        "deck",
-        || late,
-        |_| Ok(()),
-        |_| {},
-        sleep,
-    )
+async fn deck_saves_before_pair_ok() {
+    let log = Log::default();
+    let srv = server(&log, false);
+    srv.set_invite(waiting());
+    with_deck(&srv, |tx| async move {
+        let (bad, bad_task) = dial(&tx, id(3), wrong(), Script::Request);
+        assert_eq!(
+            bad_task.await.unwrap(),
+            None,
+            "a wrong secret gets no answer"
+        );
+        assert_eq!(closed(&bad), Some(CloseReason::Refused));
+        assert!(
+            log.lock().unwrap().is_empty(),
+            "nothing saved after a bad secret"
+        );
+
+        let (good, task) = dial(&tx, id(2), secret(), Script::Request);
+        let reply = task.await.unwrap();
+        assert_eq!(
+            reply,
+            Some(Message::PairOk {
+                name: "minh-mbp".to_owned()
+            })
+        );
+        let want = format!("saved build 01 {}", worker_contact());
+        assert_eq!(
+            log.lock().unwrap().first(),
+            Some(&want),
+            "saved before PairOk"
+        );
+        assert_eq!(
+            closed(&good),
+            None,
+            "a successful connection is never closed"
+        );
+    })
     .await;
-    assert_eq!(res, Err(DeckError::Remote("pair.expired".to_owned())));
-    let denied = Message::PairDenied {
-        code: "pair.expired".to_owned(),
-    };
-    assert_eq!(task.await.unwrap(), (Some(denied), false));
-    assert_eq!(closed(&conn_closed), Some(CloseReason::Refused));
+    let phase = srv.with_invite(|i| i.phase().clone());
+    assert_eq!(phase, Some(InvitePhase::Paired("build 01".to_owned())));
+}
+
+/// specs/01-pairing.md, Invariant 3: concurrent valid requests, one winner.
+#[tokio::test]
+async fn pair_secret_is_single_use() {
+    let log = Log::default();
+    let srv = server(&log, false);
+    srv.set_invite(waiting());
+    with_deck(&srv, |tx| async move {
+        let conns: Vec<_> = (2..6)
+            .map(|seed| dial(&tx, id(seed), secret(), Script::Request))
+            .collect();
+        let mut ok = 0;
+        for (slot, task) in conns {
+            match task.await.unwrap() {
+                Some(Message::PairOk { .. }) => ok += 1,
+                other => {
+                    assert_eq!(other, None);
+                    assert_eq!(closed(&slot), Some(CloseReason::Refused));
+                }
+            }
+        }
+        assert_eq!(ok, 1);
+    })
+    .await;
+    let saves = log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|l| l.starts_with("saved"))
+        .count();
+    assert_eq!(saves, 1);
+}
+
+/// specs/01-pairing.md, Invariant 5.
+#[tokio::test]
+async fn an_unknown_node_outside_waiting_is_refused() {
+    let log = Log::default();
+    let srv = server(&log, false);
+    with_deck(&srv, |tx| async move {
+        // No invite at all.
+        let (none, _t) = dial(&tx, id(3), secret(), Script::Silent);
+        srv_refused(&none).await;
+    })
+    .await;
+    // An invite still registering: no code shown, nothing served.
+    srv.set_invite(PendingInvite::new(id(1), secret()));
+    with_deck(&srv, |tx| async move {
+        let (slot, _t) = dial(&tx, id(4), secret(), Script::Silent);
+        srv_refused(&slot).await;
+    })
+    .await;
+    assert!(log.lock().unwrap().is_empty());
+}
+
+/// Waits a few scheduler turns for `slot` to be refused; no timer fires meanwhile.
+async fn srv_refused(slot: &Closed) {
+    for _ in 0..50 {
+        if closed(slot).is_some() {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(closed(slot), Some(CloseReason::Refused));
+}
+
+/// specs/01-pairing.md, Invariant 7.
+#[tokio::test]
+async fn a_known_worker_can_pair_again() {
+    let log = Log::default();
+    let srv = server(&log, false);
+    for _ in 0..2 {
+        srv.set_invite(waiting());
+        with_deck(&srv, |tx| async move {
+            let (_slot, task) = dial(&tx, id(2), secret(), Script::Request);
+            assert!(matches!(task.await.unwrap(), Some(Message::PairOk { .. })));
+        })
+        .await;
+    }
+    let saves = log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|l| l.starts_with("saved"))
+        .count();
+    assert_eq!(saves, 2);
+}
+
+/// specs/01-pairing.md, Invariant 9.
+#[tokio::test]
+async fn a_ninth_pairing_connection_is_refused() {
+    let log = Log::default();
+    let srv = server(&log, false);
+    srv.set_invite(waiting());
+    with_deck(&srv, |tx| async move {
+        let first: Vec<_> = (0..MAX_PAIRING_CONNS)
+            .map(|_| dial(&tx, id(3), secret(), Script::Silent))
+            .collect();
+        let (ninth, _t) = dial(&tx, id(4), secret(), Script::Silent);
+        srv_refused(&ninth).await;
+        assert!(
+            first.iter().all(|(slot, _)| closed(slot).is_none()),
+            "eight are served"
+        );
+    })
+    .await;
+}
+
+/// specs/01-pairing.md, rule 4: no `PairRequest` within `PAIR_TIMEOUT` is refused.
+#[tokio::test(start_paused = true)]
+async fn a_silent_connection_is_refused_after_the_pair_timeout() {
+    let log = Log::default();
+    let srv = server(&log, false);
+    srv.set_invite(waiting());
+    with_deck(&srv, |tx| async move {
+        let (slot, _t) = dial(&tx, id(3), secret(), Script::Silent);
+        tokio::time::sleep(PAIR_TIMEOUT - Duration::from_millis(10)).await;
+        assert_eq!(closed(&slot), None);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(closed(&slot), Some(CloseReason::Refused));
+        let (_slot, task) = dial(&tx, id(2), secret(), Script::Request);
+        assert!(
+            matches!(task.await.unwrap(), Some(Message::PairOk { .. })),
+            "still waiting"
+        );
+    })
+    .await;
 }
 
 #[tokio::test]
-async fn a_failed_save_after_pair_done_refuses_the_worker() {
-    let mut p = pending();
-    let secret = p.invite().secret().clone();
-    let (conn, conn_closed, task) = dial(id(2), secret, Script::Confirm);
-    let transport = Workers(Mutex::new(vec![conn]));
-    let fail = |_: &PairedWorker| Err("deck.workers_write".to_owned());
-    let res = accept_pair(&transport, &mut p, "deck", || NOW, fail, |_| {}, sleep).await;
-    assert_eq!(res, Err(DeckError::Remote("deck.workers_write".to_owned())));
-    assert_eq!(closed(&conn_closed), Some(CloseReason::Refused));
-    task.await.unwrap();
+async fn a_failed_save_refuses_and_ends_the_invite() {
+    let log = Log::default();
+    let srv = server(&log, true);
+    srv.set_invite(waiting());
+    with_deck(&srv, |tx| async move {
+        let (slot, task) = dial(&tx, id(2), secret(), Script::Request);
+        assert_eq!(task.await.unwrap(), None);
+        assert_eq!(closed(&slot), Some(CloseReason::Refused));
+    })
+    .await;
+    let phase = srv.with_invite(|i| i.phase().clone());
+    assert_eq!(
+        phase,
+        Some(InvitePhase::Ended("deck.workers_write".to_owned()))
+    );
+    assert!(log.lock().unwrap().is_empty(), "no paired event");
 }

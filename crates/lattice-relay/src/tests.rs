@@ -30,17 +30,19 @@ async fn registered(
     node: &NodeKey,
 ) -> (UdpSocket, RelayClient) {
     let sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let mut client = RelayClient::new(relay_key.node_id());
+    let mut client = RelayClient::new(None);
     let mut buf = [0u8; 2048];
     let seed = node.node_id().as_bytes()[0];
 
-    // Rule 18: the first REGISTER carries no cookie and gets a COOKIE.
+    // Rule 18: the first REGISTER carries no cookie and gets a COOKIE. Without a pin the
+    // client learns the relay id from it (rules 24–26).
     let mut out = Vec::new();
     client.register(node, [seed; 16], unix_secs(), &mut out);
     sock.send_to(&out, relay).await.unwrap();
     let n = recv(&sock, &mut buf).await;
     let event = client.on_datagram(Duration::ZERO, &buf[..n]);
-    assert_eq!(event, Some(ClientEvent::RegisterDue), "expected COOKIE");
+    let relay_id = relay_key.node_id();
+    assert_eq!(event, Some(ClientEvent::IdLearned { relay_id }), "COOKIE");
 
     // Rule 22: register again at once, with the cookie and a new nonce.
     out.clear();

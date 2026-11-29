@@ -16,6 +16,8 @@ lattice-control.workspace = true
 lattice-key.workspace = true
 lattice-package.workspace = true
 lattice-quic.workspace = true
+# Invite and `Contact` of `AddDeck` (specs/01-pairing.md).
+lattice-sync-proto.workspace = true
 # HomeRelay for the relay-mode transport config.
 lattice-transport.workspace = true
 lattice-wasm.workspace = true

@@ -1,16 +1,20 @@
 //! The magic socket: one UDP socket, many paths (01-transport.md, Paths).
 //!
 //! M2.3 carries the relay path only. Direct paths, probes and duplicate sending
-//! land with hole punching (ROADMAP M2.5).
+//! land with hole punching (ROADMAP M2.5). M2.8 adds several registrations on the one
+//! socket: the home relay plus each dialed peer's relay (D49).
 
+mod relays;
 mod vaddr;
+mod wait;
 
 use crate::tls;
 use lattice_key::{NodeId, NodeKey};
-use lattice_relay_proto::{ClientEvent, Datagram, RelayClient, SEND_HEADER_LEN, classify};
-use lattice_transport::{HomeRelay, PathKind};
+use lattice_relay_proto::{ClientEvent, Datagram, SEND_HEADER_LEN, classify};
+use lattice_transport::{HomeRelay, PathKind, RelayStatus};
 use quinn::udp::{RecvMeta, Transmit};
 use quinn::{AsyncUdpSocket, UdpPoller};
+use relays::Relays;
 use std::fmt;
 use std::future::Future;
 use std::io::{self, IoSliceMut};
@@ -28,23 +32,32 @@ use vaddr::VirtualAddrs;
 /// socket cannot starve the runtime (01-transport.md, Paths rule 10; proposed).
 const RECV_BUDGET: usize = 64;
 
+/// Registrar wake-up when every client stopped on a relay id error: nothing is due, but a
+/// relay change or a dial wakes it at once.
+const IDLE_WAIT: Duration = Duration::from_secs(3600);
+
 /// `AsyncUdpSocket` that hides relay vs direct from quinn.
 ///
-/// - Outgoing: virtual peer address → NodeId → `SEND` via `RelayClient` (Paths rule 2).
+/// - Outgoing: virtual peer address → NodeId → `SEND` through the relay that carries the
+///   peer, else the home relay (Paths rule 2; Connect sequence step 6).
 /// - Incoming: demux by first byte; `RECV` is handed to quinn as coming from the
 ///   peer's virtual address (rule 3). Anything else is dropped (rule 10).
-/// - Registration and keepalive run in a task beside it and never stop (rule 4).
+/// - Registrations and keepalives run in a task beside it (rule 4). The home
+///   registration never stops, until a relay id error.
 #[derive(Debug)]
 pub(crate) struct MagicSocket {
     udp: tokio::net::UdpSocket,
     /// The socket is IPv6: quinn then sees every peer as v4-mapped (quinn `ensure_ipv6`).
     v6: bool,
     start: Instant,
-    /// The home relay: its address and its registration FSM, replaced together.
-    relay: Mutex<Home>,
+    relays: Mutex<Relays>,
     vaddrs: Mutex<VirtualAddrs>,
-    registered: watch::Sender<bool>,
-    /// Wakes the registrar early (NAT rebinding: register now).
+    /// The home registration, for the host (pin, status). Never sent while a waiter
+    /// could hold `relays`.
+    home: watch::Sender<RelayStatus>,
+    /// Bumped on every registration change; dials wait on it.
+    changes: watch::Sender<()>,
+    /// Wakes the registrar early (NAT rebinding, `COOKIE`, a new registration: register now).
     wake: Arc<Notify>,
 }
 
@@ -52,13 +65,15 @@ impl MagicSocket {
     /// Wraps a bound UDP socket that registers with `relay`.
     pub(crate) fn new(udp: tokio::net::UdpSocket, relay: HomeRelay) -> Self {
         let v6 = udp.local_addr().is_ok_and(|a| a.is_ipv6());
+        let relays = Relays::new(relay);
         Self {
             udp,
             v6,
             start: Instant::now(),
-            relay: Mutex::new(Home::new(relay)),
+            home: watch::Sender::new(relays.home_status()),
+            relays: Mutex::new(relays),
             vaddrs: Mutex::new(VirtualAddrs::default()),
-            registered: watch::Sender::new(false),
+            changes: watch::Sender::new(()),
             wake: Arc::new(Notify::new()),
         }
     }
@@ -70,13 +85,26 @@ impl MagicSocket {
         tokio::spawn(registrar(sock, wake, key));
     }
 
-    /// Moves the registration to `relay` (specs/10-settings.md, rule 35): a fresh
+    /// Moves the home registration to `relay` (specs/10-settings.md, rule 35): a fresh
     /// `RelayClient` registers there at once. Datagrams from the old relay are dropped from
-    /// now on; its binding expires on its own (01-transport.md, Relay rule 9).
+    /// now on; its binding expires on its own (01-transport.md, Relay rule 9). The same
+    /// relay with the id already in use changes nothing (the pin just written, rule 39).
     pub(crate) fn set_home_relay(&self, relay: HomeRelay) {
-        *lock(&self.relay) = Home::new(relay);
-        self.registered.send_replace(false);
+        if !lock(&self.relays).set_home(relay) {
+            return;
+        }
+        self.publish();
         self.wake.notify_one();
+    }
+
+    /// The home registration's status, updated on each change.
+    pub(crate) fn home_status(&self) -> watch::Receiver<RelayStatus> {
+        self.home.subscribe()
+    }
+
+    /// Every registration's status, the home relay first.
+    pub(crate) fn relay_statuses(&self) -> Vec<RelayStatus> {
+        lock(&self.relays).statuses()
     }
 
     /// The address quinn knows `peer` by, in the socket's family. `None` when no
@@ -96,97 +124,70 @@ impl MagicSocket {
         PathKind::Relay
     }
 
-    /// Waits until the relay registration holds, at most `limit`. True when registered.
-    pub(crate) async fn wait_registered(&self, limit: Duration) -> bool {
-        let mut rx = self.registered.subscribe();
-        tokio::time::timeout(limit, rx.wait_for(|r| *r))
-            .await
-            .is_ok_and(|r| r.is_ok())
-    }
-
     fn now(&self) -> Duration {
         self.start.elapsed()
     }
 
-    /// Sends a due `REGISTER` or `KEEPALIVE`. Returns when the registrar must run again.
-    async fn drive_relay(&self, key: &NodeKey) -> Duration {
+    /// Tells waiters and the host that a registration changed.
+    fn publish(&self) {
+        let status = lock(&self.relays).home_status();
+        self.home.send_if_modified(|now| {
+            let changed = *now != status;
+            *now = status;
+            changed
+        });
+        self.changes.send_replace(());
+    }
+
+    /// Sends due `REGISTER`s and `KEEPALIVE`s. Returns when the registrar must run again.
+    async fn drive_relays(&self, key: &NodeKey) -> Duration {
         let now = self.now();
-        let mut out = Vec::new();
-        let relay_addr = {
-            let mut home = lock(&self.relay);
-            let addr = home.addr;
-            let c = &mut home.client;
-            if c.poll_register(now) {
-                match tls::random_nonce() {
-                    Some(nonce) => c.register(key, nonce, unix_secs(), &mut out),
-                    // The retry is already scheduled (Relay rule 13).
-                    None => tracing::error!("os rng failed: REGISTER skipped"),
-                }
-            } else {
-                c.poll_keepalive(now, &mut out);
+        let mut sends = Vec::new();
+        let next = lock(&self.relays).drive(now, key, tls::random_nonce, unix_secs(), &mut sends);
+        self.publish();
+        for (relay, bytes) in sends {
+            if let Err(e) = self.udp.send_to(&bytes, relay).await {
+                // UDP is best effort: the next deadline retries.
+                tracing::debug!(error = %e, %relay, "relay send failed");
             }
-            self.registered.send_if_modified(|r| {
-                let was = std::mem::replace(r, c.is_registered());
-                was != *r
-            });
-            addr
-        };
-        if !out.is_empty()
-            && let Err(e) = self.udp.send_to(&out, relay_addr).await
-        {
-            // UDP is best effort: the next deadline retries.
-            tracing::debug!(error = %e, "relay send failed");
         }
-        lock(&self.relay).client.next_deadline().unwrap_or(now)
+        next.unwrap_or(now.saturating_add(IDLE_WAIT))
     }
 
     /// What quinn sees of one received datagram: the virtual source and the packet range.
     fn demux(&self, src: SocketAddr, bytes: &[u8]) -> Option<(SocketAddr, Range<usize>)> {
-        let event = {
-            let mut home = lock(&self.relay);
-            if !same_endpoint(src, home.addr) || classify(bytes) != Datagram::Relay {
-                // Direct QUIC needs a validated path (M2.5). Rule 10: drop.
-                return None;
-            }
-            home.client.on_datagram(self.now(), bytes)?
-        };
+        if classify(bytes) != Datagram::Relay {
+            // Direct QUIC needs a validated path (M2.5). Rule 10: drop.
+            return None;
+        }
+        let event = lock(&self.relays).on_datagram(self.now(), src, bytes)?;
         match event {
-            ClientEvent::Packet { src, packet } => Some((self.virtual_addr(src)?, packet)),
+            ClientEvent::Packet { src, packet } => return Some((self.virtual_addr(src)?, packet)),
             ClientEvent::Registered { observed } => {
-                tracing::debug!(observed = %observed.addr(), "relay registered");
-                self.registered.send_replace(true);
-                None
+                tracing::debug!(relay = %src, observed = %observed.addr(), "relay registered");
             }
             ClientEvent::AddrChanged { observed } => {
                 // The token stays until the new REG_OK (Relay rule 16).
-                tracing::debug!(observed = %observed.addr(), "nat rebinding: re-registering");
+                tracing::debug!(relay = %src, observed = %observed.addr(), "nat rebinding: re-registering");
                 self.wake.notify_one();
-                None
             }
             ClientEvent::RegisterDue => {
-                // COOKIE (Relay rule 22): the registrar sends the REGISTER with the cookie.
+                // COOKIE (Relay rules 22 and 28): the registrar sends the next REGISTER now.
                 self.wake.notify_one();
-                None
+            }
+            ClientEvent::IdLearned { relay_id } => {
+                // First contact pinned the id (Relay rule 26); the host persists it.
+                tracing::info!(relay = %src, %relay_id, "relay id pinned on first contact");
+                self.wake.notify_one();
+            }
+            ClientEvent::Stopped(e) => {
+                tracing::debug!(relay = %src, error = ?e, "relay registration stopped");
             }
             // Hole punching lands in M2.5.
-            ClientEvent::PunchGo { .. } => None,
+            ClientEvent::PunchGo { .. } => return None,
         }
-    }
-}
-
-/// The home relay's address and its registration FSM.
-#[derive(Debug)]
-struct Home {
-    addr: SocketAddr,
-    client: RelayClient,
-}
-
-impl Home {
-    fn new(relay: HomeRelay) -> Self {
-        Self {
-            addr: relay.addr(),
-            client: RelayClient::new(relay.relay_id()),
-        }
+        self.publish();
+        None
     }
 }
 
@@ -194,7 +195,7 @@ async fn registrar(sock: Weak<MagicSocket>, wake: Arc<Notify>, key: Arc<NodeKey>
     loop {
         let (start, next) = {
             let Some(s) = sock.upgrade() else { return };
-            (s.start, s.drive_relay(&key).await)
+            (s.start, s.drive_relays(&key).await)
         };
         // The socket is not held while sleeping, so dropping the endpoint ends this task.
         let at = tokio::time::Instant::from_std(start + next);
@@ -219,17 +220,10 @@ impl AsyncUdpSocket for MagicSocket {
             return Ok(());
         };
         let mut out = Vec::with_capacity(SEND_HEADER_LEN.saturating_add(transmit.contents.len()));
-        let relay_addr = {
-            let home = lock(&self.relay);
-            if home
-                .client
-                .wrap_send(peer, transmit.contents, &mut out)
-                .is_none()
-            {
-                // Not registered yet: quinn retransmits once the registration holds.
-                return Ok(());
-            }
-            home.addr
+        let Some(relay_addr) = lock(&self.relays).wrap_send(peer, transmit.contents, &mut out)
+        else {
+            // Not registered yet: quinn retransmits once the registration holds.
+            return Ok(());
         };
         self.udp.try_send_to(&out, relay_addr).map(drop)
     }
@@ -305,11 +299,6 @@ fn unix_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
-}
-
-/// Same IP (v4-mapped equals v4) and port.
-fn same_endpoint(a: SocketAddr, b: SocketAddr) -> bool {
-    a.ip().to_canonical() == b.ip().to_canonical() && a.port() == b.port()
 }
 
 /// Locks `m`. Poisoning is ignored: every critical section is a short, panic-free call.

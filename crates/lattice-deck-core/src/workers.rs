@@ -1,17 +1,16 @@
 //! The deck's worker list file `deck/workers` (specs/01-pairing.md, Files). Sans-IO.
 //!
-//! One worker per line: `<node id> <ip:port> <name>`, in pairing order: the last line is
+//! One worker per line: `<node id> <contact> <name>`, contact in text form
+//! (`udp://<relay id>@<host>:<port>` or `<ip>:<port>`), in pairing order: the last line is
 //! the most recently paired worker, the M1 active one.
 
-use std::net::SocketAddr;
-
 use lattice_key::NodeId;
-use lattice_sync_proto::one_line_name;
+use lattice_sync_proto::{Contact, one_line_name};
 
 use crate::pair::PairedWorker;
 
 /// First line written to a new file.
-const HEADER: &str = "# Workers this deck paired with (specs/01-pairing.md). One per line: <node id> <ip:port> <name>";
+const HEADER: &str = "# Workers this deck paired with (specs/01-pairing.md). One per line: <node id> <contact> <name>";
 
 /// The paired workers, oldest first.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -41,12 +40,13 @@ impl WorkerList {
         let mut out = String::from(HEADER);
         out.push('\n');
         for w in &self.workers {
-            out.push_str(&format!("{} {} {}\n", w.id, w.addr, w.name));
+            out.push_str(&format!("{} {} {}\n", w.id, w.contact, w.name));
         }
         out
     }
 
-    /// Adds `worker` last; a worker paired again moves last with its new address and name.
+    /// Adds `worker` last; a worker paired again replaces its line by NodeId and moves last
+    /// with its new contact and name (specs/01-pairing.md, rule 9).
     pub fn add(&mut self, worker: PairedWorker) {
         self.workers.retain(|w| w.id != worker.id);
         self.workers.push(PairedWorker {
@@ -77,9 +77,9 @@ impl WorkerList {
 fn parse_line(line: &str) -> Option<PairedWorker> {
     let mut parts = line.splitn(3, char::is_whitespace);
     let id = parts.next()?.parse::<NodeId>().ok()?;
-    let addr = parts.next()?.parse::<SocketAddr>().ok()?;
+    let contact = parts.next()?.parse::<Contact>().ok()?;
     let name = parts.next().unwrap_or_default().trim().to_owned();
-    Some(PairedWorker { id, addr, name })
+    Some(PairedWorker { id, contact, name })
 }
 
 /// Two-letter rail monogram: first and last character of the name, upper case
@@ -103,7 +103,7 @@ mod tests {
     fn worker(seed: u8, name: &str) -> PairedWorker {
         PairedWorker {
             id: NodeKey::from_secret(SecretKeyBytes::new([seed; 32])).node_id(),
-            addr: "192.168.1.5:7441".parse().unwrap(),
+            contact: "192.168.1.5:7441".parse().unwrap(),
             name: name.to_owned(),
         }
     }
@@ -116,6 +116,28 @@ mod tests {
         let parsed = WorkerList::parse(&list.to_text());
         assert_eq!(parsed, list);
         assert_eq!(parsed.latest().map(|w| w.name.as_str()), Some("gpu 02"));
+    }
+
+    #[test]
+    fn a_relay_contact_survives_the_file() {
+        let relay_id = NodeKey::from_secret(SecretKeyBytes::new([9; 32])).node_id();
+        let contact: Contact = format!("udp://{relay_id}@relay.example.com:7400")
+            .parse()
+            .unwrap();
+        let mut list = WorkerList::default();
+        list.add(PairedWorker {
+            contact,
+            ..worker(1, "build 01")
+        });
+        assert_eq!(WorkerList::parse(&list.to_text()), list);
+        let bad = format!(
+            "{} udp://{relay_id}@Relay.example.com:7400 x\n",
+            worker(2, "").id
+        );
+        assert!(
+            WorkerList::parse(&bad).workers().is_empty(),
+            "invalid line skipped"
+        );
     }
 
     #[test]

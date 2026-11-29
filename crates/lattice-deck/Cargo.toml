@@ -10,6 +10,8 @@ publish.workspace = true
 [dependencies]
 lattice-app.workspace = true
 lattice-builtin-apps.workspace = true
+# `DirLock`: one deck per data dir (specs/11-control-socket.md, rule 2).
+lattice-control.workspace = true
 lattice-deck-core.workspace = true
 lattice-deck-ui.workspace = true
 lattice-key.workspace = true
@@ -19,6 +21,8 @@ lattice-state.workspace = true
 lattice-sync-proto.workspace = true
 lattice-transport.workspace = true
 lattice-wasm.workspace = true
+# getuid for the `deck/` lock.
+rustix.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 tracing.workspace = true
 # NSH pure-Rust mode. No default features on nsh crates: the defaults pull the JS host.

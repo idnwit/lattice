@@ -33,13 +33,14 @@
 //! - [`WorkerHost`]: accept loop; one task per deck connection.
 //! - [`PeerSession`]: sans-IO handler of one deck's sync messages.
 //! - [`ProcClient`]: async IPC client for `latticed-proc`; [`ProcClient::runtime_dir`]: where
-//!   its socket and `worker.addr` live.
+//!   its socket lives.
 //! - [`AppsRunner`]: packages, instances, journals, effects, delta queues; [`BootEpoch`]
 //!   (a boot's first version); [`Installed`],
 //!   [`PackageLoader`]: how a package a deck sends becomes runnable.
 //! - [`WorkerStream`]: `worker/apps` and `inst/<iid>/state`.
-//! - [`PeerPolicy`], [`Allowlist`]: which NodeIds may connect (the `worker/decks` file).
-//! - [`add_deck`]: the worker side of pairing (`lattice add-deck`, specs/01-pairing.md).
+//! - [`PeerPolicy`], [`Allowlist`], [`DecksFile`]: which NodeIds may connect (the
+//!   `worker/decks` file, followed and written by merge).
+//! - [`pair`]: the worker side of pairing (`lattice add-deck`, specs/01-pairing.md; D53).
 
 mod allowlist;
 mod apps;
@@ -62,12 +63,11 @@ pub use apps::{AppsEffect, AppsRunner, Installed, PackageLoader, RunnerFactory, 
 pub use delta_queue::BootEpoch;
 
 pub use allowlist::Allowlist;
+pub use decks_file::DecksFile;
 pub use error::WorkerError;
 pub use host::WorkerHost;
-/// The pairing invite `add_deck` takes (re-exported for `latticed`).
-pub use lattice_sync_proto::Invite;
-pub use pair::{PairError, PairedDeck, WorkerCard, add_deck};
-pub use policy::PeerPolicy;
+pub use pair::{PairError, PairedDeck, WorkerCard, pair};
+pub use policy::{ALLOWLIST_POLL, PeerPolicy, UNKNOWN_REREAD};
 pub use proc_client::ProcClient;
 pub use runner::{DynRunner, Input, Mode, Step, hosted};
 pub use session::{PeerSession, SessionEffect};

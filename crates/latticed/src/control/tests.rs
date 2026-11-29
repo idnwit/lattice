@@ -22,7 +22,9 @@ fn uid() -> u32 {
 fn spawn_server(dir: &Path, uid: u32) -> PathBuf {
     let path = dir.join(SOCKET_FILE);
     let listener = bind(&path).unwrap();
-    let handler = Arc::new(|_req: Request| Reply::failed("test.ok"));
+    let handler = Arc::new(|_req: Request| -> ReplyFuture {
+        Box::pin(async { Some(Reply::failed("test.ok")) })
+    });
     tokio::spawn(serve(listener, uid, handler));
     path
 }

@@ -3,6 +3,36 @@ use proptest::prelude::*;
 use super::*;
 use crate::resolve::Source;
 
+fn node(seed: u8) -> NodeId {
+    lattice_key::NodeKey::from_secret(lattice_key::SecretKeyBytes::new([seed; 32])).node_id()
+}
+
+/// specs/01-pairing.md, Invariant 8: an invite with a 253-byte relay host goes through.
+#[test]
+fn an_add_deck_with_a_max_length_contact_fits() {
+    use lattice_sync_proto::{Contact, INVITE_CODE_MAX, Invite, PairSecret, PublicAddr};
+    let host = format!(
+        "{}.{}.{}.{}",
+        "a".repeat(63),
+        "b".repeat(63),
+        "c".repeat(63),
+        "d".repeat(61)
+    );
+    assert_eq!(host.len(), 253);
+    let at = format!("{host}:65535").parse().unwrap();
+    let contact = Contact::Relay(PublicAddr::new(at, node(5)));
+    let code = Invite::new(node(4), contact, PairSecret::new([0xff; 32])).encode();
+    assert!(code.len() <= INVITE_CODE_MAX, "len={}", code.len());
+    let req = Request::AddDeck {
+        code: code.clone(),
+        name: Some("x".repeat(64)),
+    };
+    let mut wire = Vec::new();
+    encode_request(&req, &mut wire).unwrap();
+    assert_eq!(read_request(&wire), Ok(Some(Incoming::Request(req))));
+    assert!(Invite::decode(&code).is_ok());
+}
+
 fn read_request(bytes: &[u8]) -> Result<Option<Incoming>, ControlError> {
     let mut r = RequestReader::new();
     r.push(bytes);
@@ -63,6 +93,14 @@ fn replies_roundtrip() {
             entries: vec![Entry::new("name".to_owned(), "w".to_owned(), Source::File)],
         },
         Reply::failed("config.unknown_key"),
+        Reply::Paired {
+            deck: node(4),
+            name: "mbp".to_owned(),
+            contact: "udp://{relay}@relay.example.com:7400"
+                .replace("{relay}", &node(5).to_string())
+                .parse()
+                .unwrap(),
+        },
     ];
     for reply in cases {
         let mut wire = Vec::new();

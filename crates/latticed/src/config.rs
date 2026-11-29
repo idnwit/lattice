@@ -13,6 +13,8 @@ use lattice_control::{
     ConfigError, ConfigFile, DirLock, Entry, Key, Layers, Reply, Request, Resolved, file_hash,
     read_or_empty,
 };
+use lattice_key::NodeId;
+use lattice_sync_proto::HostPort;
 use tokio::sync::watch;
 
 /// How often the file is checked for changes. TBD: the spec sets no reload latency
@@ -118,6 +120,31 @@ impl ConfigStore {
         Ok(self.current().entries().to_vec())
     }
 
+    /// Writes `relay.id` and `relay.pinned_for` after the first contact with the relay at
+    /// `at` showed `id` (specs/10-settings.md, rule 39). Blocking: call it off the async
+    /// workers.
+    ///
+    /// Decided on the file as it is now, under the write lock: only while the resolved
+    /// relay is still `at` with no id (`RelayPlan::pin_on_first_contact`). So an explicit
+    /// id or an existing pin is never overwritten (rule 38), and a pin learned for a relay
+    /// the config left since is dropped. Returns whether the pin was written.
+    pub(crate) fn pin_first_contact(&self, at: &HostPort, id: NodeId) -> Result<bool, ConfigError> {
+        let mut seen = lock(&self.seen);
+        let mut file = parse(&self.read()?)?;
+        let plan = self.layers.resolve(&file).relay().clone();
+        let Some(pin) = plan.pin_on_first_contact(id) else {
+            return Ok(false);
+        };
+        if pin.pinned_for() != at {
+            return Ok(false);
+        }
+        file.set(Key::RelayId, &pin.id().to_string())?;
+        file.set(Key::RelayPinnedFor, &pin.pinned_for().to_string())?;
+        self.write(&mut seen, file.to_toml().as_bytes())?;
+        self.apply(&file);
+        Ok(true)
+    }
+
     /// Re-reads the file when it changed (rule 35). A bad file keeps the last valid
     /// values and logs its code (rule 36).
     pub(crate) fn reload(&self) {
@@ -181,140 +208,4 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use lattice_control::Source;
-
-    fn store(name: &str) -> (PathBuf, ConfigStore) {
-        let root = std::env::temp_dir().join(format!("latticed-cfg-{name}-{}", std::process::id()));
-        drop(std::fs::remove_dir_all(&root));
-        let worker = root.join("worker");
-        let lock = DirLock::acquire(&worker, crate::runtime::uid()).unwrap();
-        let store = ConfigStore::load(worker.join("config.toml"), Layers::new("h".into()), lock);
-        (root, store.unwrap())
-    }
-
-    fn entries(reply: Reply) -> Vec<Entry> {
-        match reply {
-            Reply::Config { entries } => entries,
-            Reply::Failed { code } => panic!("failed: {code}"),
-        }
-    }
-
-    #[test]
-    fn set_writes_the_file_and_applies_live() {
-        let (root, store) = store("set");
-        let mut rx = store.subscribe();
-        let reply = store.handle(Request::ConfigSet {
-            key: "relay.addr".into(),
-            value: "udp://relay.example.com:7400".into(),
-        });
-        let got = entries(reply);
-        assert_eq!(got.len(), 1);
-        assert_eq!(got[0].source(), Source::File);
-        assert!(rx.has_changed().unwrap(), "watchers see the change");
-        let text = std::fs::read_to_string(root.join("worker/config.toml")).unwrap();
-        assert_eq!(text, "[relay]\naddr = \"udp://relay.example.com:7400\"\n");
-        rx.mark_unchanged();
-        let reply = store.handle(Request::ConfigReset {
-            key: "relay.addr".into(),
-        });
-        assert_eq!(entries(reply)[0].value(), "none");
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn refused_requests_leave_the_file_unchanged() {
-        let (root, store) = store("refuse");
-        let path = root.join("worker/config.toml");
-        std::fs::write(&path, "name = \"a\"\n").unwrap();
-        let cases = [
-            (
-                Request::ConfigSet {
-                    key: "nope".into(),
-                    value: "1".into(),
-                },
-                "config.unknown_key",
-            ),
-            (
-                Request::ConfigSet {
-                    key: "listen.addr".into(),
-                    value: "x".into(),
-                },
-                "config.invalid_value",
-            ),
-            (
-                Request::ConfigReplace {
-                    toml: "name = \"b\"\n".into(),
-                    base_hash: file_hash(b""),
-                },
-                "config.conflict",
-            ),
-            (
-                Request::ConfigReplace {
-                    toml: "name =".into(),
-                    base_hash: file_hash(b"name = \"a\"\n"),
-                },
-                "config.parse",
-            ),
-            (
-                Request::AddDeck {
-                    code: "c".into(),
-                    name: None,
-                },
-                "control.unsupported",
-            ),
-        ];
-        for (req, want) in cases {
-            let name = format!("{req:?}");
-            assert_eq!(store.handle(req), Reply::failed(want), "case={name}");
-            let text = std::fs::read_to_string(&path).unwrap();
-            assert_eq!(text, "name = \"a\"\n", "case={name}");
-        }
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn replace_with_the_right_hash_keeps_the_text() {
-        let (root, store) = store("replace");
-        let text = "# mine\nname = \"b\"\n";
-        let got = entries(store.handle(Request::ConfigReplace {
-            toml: text.into(),
-            base_hash: file_hash(b""),
-        }));
-        assert_eq!(got.len(), Key::ALL.len());
-        assert_eq!(store.current().name(), "b");
-        let on_disk = std::fs::read_to_string(root.join("worker/config.toml")).unwrap();
-        assert_eq!(on_disk, text, "comments survive");
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn a_bad_reload_keeps_the_last_valid_values() {
-        let (root, store) = store("reload");
-        let path = root.join("worker/config.toml");
-        std::fs::write(&path, "name = \"good\"\n").unwrap();
-        store.reload();
-        assert_eq!(store.current().name(), "good");
-        std::fs::write(&path, "name = \n").unwrap();
-        store.reload();
-        assert_eq!(store.current().name(), "good", "last valid values");
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn an_invalid_file_fails_the_start_with_its_code() {
-        let root = std::env::temp_dir().join(format!("latticed-cfg-bad-{}", std::process::id()));
-        drop(std::fs::remove_dir_all(&root));
-        let worker = root.join("worker");
-        let lock = DirLock::acquire(&worker, crate::runtime::uid()).unwrap();
-        std::fs::write(worker.join("config.toml"), "colour = \"red\"\n").unwrap();
-        let err = ConfigStore::load(worker.join("config.toml"), Layers::new("h".into()), lock)
-            .unwrap_err();
-        assert!(
-            format!("{err:#}").starts_with("config.unknown_key"),
-            "err={err:#}"
-        );
-        std::fs::remove_dir_all(root).unwrap();
-    }
-}
+mod tests;

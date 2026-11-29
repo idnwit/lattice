@@ -1,4 +1,5 @@
-//! Canonical relay hosts (specs/01-pairing.md, Contact) and `host:port` pairs.
+//! Canonical hosts (specs/01-pairing.md, Contact) and `host:port` pairs: the relay part of a
+//! [`crate::Contact`] and of every relay URL (specs/10-settings.md, rule 29).
 
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -32,7 +33,7 @@ pub struct HostError;
 
 impl Host {
     /// The IP literal, when the host is one.
-    fn ip(&self) -> Option<IpAddr> {
+    pub(crate) fn ip(&self) -> Option<IpAddr> {
         match &self.0 {
             HostKind::Ip(ip) => Some(*ip),
             HostKind::Name(_) => None,
@@ -104,6 +105,15 @@ pub struct HostPort {
 }
 
 impl HostPort {
+    /// `host` at `port`.
+    ///
+    /// # Errors
+    ///
+    /// [`HostError`] for port 0, which cannot be dialed.
+    pub fn new(host: Host, port: u16) -> Result<Self, HostError> {
+        (port != 0).then_some(Self { host, port }).ok_or(HostError)
+    }
+
     /// The host.
     pub fn host(&self) -> &Host {
         &self.host

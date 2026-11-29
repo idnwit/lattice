@@ -8,6 +8,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Hash of `worker/decks` before a merged write (specs/01-pairing.md, rule 13).
+blake3.workspace = true
 lattice-app.workspace = true
 lattice-package.workspace = true
 lattice-key.workspace = true
@@ -22,7 +24,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 bytes.workspace = true
-# Paused time for the 10 s pairing timeout test.
+# Paused time for the pairing timeout test.
 tokio = { workspace = true, features = ["test-util"] }
 
 [lints]

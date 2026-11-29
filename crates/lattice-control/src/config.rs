@@ -7,8 +7,8 @@ use std::str::FromStr;
 
 use lattice_key::NodeId;
 
-use crate::host::HostPort;
 use crate::relay::{Pin, RelayAddr};
+use lattice_sync_proto::HostPort;
 
 /// A worker config key (specs/10-settings.md, Worker config table).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
