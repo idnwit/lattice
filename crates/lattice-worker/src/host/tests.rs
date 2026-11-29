@@ -1,5 +1,7 @@
 //! The host end to end over an in-memory transport and a fake `latticed-proc`.
 
+#![expect(clippy::disallowed_types, reason = "test fake")]
+
 use super::*;
 use crate::test_app::{echo_hash, echo_loader, echo_package_bytes};
 use bytes::Bytes;

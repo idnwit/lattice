@@ -13,7 +13,6 @@ use anyhow::Context;
 use lattice_control::{ControlError, Incoming, Reply, Request, RequestReader, encode_reply};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::Semaphore;
 
 /// Connections served at once (rule 11; proposed). Extra ones close without a reply.
 const MAX_CONNECTIONS: usize = 4;
@@ -59,11 +58,15 @@ pub(crate) fn bind(path: &Path) -> anyhow::Result<UnixListener> {
 
 /// Serves `listener` until it fails. `uid` is the only peer uid served (rule 4).
 /// `handler` answers one request; blocking work inside it belongs on a blocking thread.
+#[expect(
+    clippy::disallowed_types,
+    reason = "TBD: removed by M2.15 step 1 (architecture.md, Lock exceptions)"
+)]
 pub(crate) async fn serve<H>(listener: UnixListener, uid: u32, handler: Arc<H>)
 where
     H: Fn(Request) -> ReplyFuture + Send + Sync + 'static,
 {
-    let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    let slots = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
     loop {
         let stream = match listener.accept().await {
             Ok((stream, _)) => stream,

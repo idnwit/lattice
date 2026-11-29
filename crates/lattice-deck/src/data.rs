@@ -1,13 +1,16 @@
 //! Where the deck keeps its files, and small OS lookups (specs/01-pairing.md, Files).
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 use lattice_control::{DirLock, LockError};
 use lattice_deck_core::{DeckFiles, WorkerList};
 
 /// The `deck/` lock, held for the life of the process.
-static DECK_LOCK: OnceLock<DirLock> = OnceLock::new();
+#[expect(
+    clippy::disallowed_types,
+    reason = "TBD: removed by M2.15 step 1 (architecture.md, Lock exceptions)"
+)]
+static DECK_LOCK: std::sync::OnceLock<DirLock> = std::sync::OnceLock::new();
 
 /// Takes the exclusive `flock` on `<data dir>/deck` for the life of the process: one deck
 /// GUI per data dir (specs/11-control-socket.md, rule 2). `data` overrides the data dir;

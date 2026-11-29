@@ -52,8 +52,6 @@
 //! The only `unsafe` is `take`: it rebuilds a buffer [`alloc`] leaked
 //! (`.rules/engineering.md`, Lints).
 
-use std::cell::RefCell;
-
 use lattice_app::view::{DynViewer, UiEvent, Viewer, ViewerCore};
 use lattice_app::{App, Dispatch, DynRunner, Input, Mode, ReplicaEvent, Step, hosted};
 
@@ -68,11 +66,23 @@ pub const NO_RUNNER: &str = "guest.no_runner";
 
 thread_local! {
     /// The one runner of this module instance (one instance per app instance).
-    static RUNNER: RefCell<Option<Box<dyn DynRunner>>> = RefCell::new(None);
+    #[expect(
+        clippy::disallowed_types,
+        reason = "lock exception: ABI v0 entry points have no `self` (architecture.md, Lock exceptions)"
+    )]
+    static RUNNER: std::cell::RefCell<Option<Box<dyn DynRunner>>> = std::cell::RefCell::new(None);
     /// The one viewer of this module instance, built on its first call.
-    static VIEWER: RefCell<Option<Box<dyn DynViewer>>> = RefCell::new(None);
+    #[expect(
+        clippy::disallowed_types,
+        reason = "lock exception: ABI v0 entry points have no `self` (architecture.md, Lock exceptions)"
+    )]
+    static VIEWER: std::cell::RefCell<Option<Box<dyn DynViewer>>> = std::cell::RefCell::new(None);
     /// The last result, kept until the next call.
-    static OUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    #[expect(
+        clippy::disallowed_types,
+        reason = "lock exception: ABI v0 entry points have no `self` (architecture.md, Lock exceptions)"
+    )]
+    static OUT: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Exports the ABI v0 functions for runner adapter `$runner` (`XApiRunner<App>`).

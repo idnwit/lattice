@@ -86,8 +86,6 @@ mod list;
 mod map;
 mod value;
 
-use std::cell::Cell;
-
 use serde::de::DeserializeOwned;
 use serde::{Serialize, Serializer};
 
@@ -140,7 +138,11 @@ pub trait Synced: Serialize + DeserializeOwned {
 
 thread_local! {
     /// The highest revision given out on this thread.
-    static REVISIONS: Cell<u64> = const { Cell::new(0) };
+    #[expect(
+        clippy::disallowed_types,
+        reason = "lock exception: per-thread revision counter (architecture.md, Lock exceptions)"
+    )]
+    static REVISIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// The revision of one synced node: what [`Synced::rev`] of a leaf or a container returns.

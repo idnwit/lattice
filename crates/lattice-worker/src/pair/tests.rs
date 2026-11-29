@@ -1,5 +1,7 @@
 //! `pair` against a scripted deck over in-memory pipes.
 
+#![expect(clippy::disallowed_types, reason = "test fake")]
+
 use super::*;
 use crate::allowlist::Allowlist;
 use crate::policy::PeerPolicy;

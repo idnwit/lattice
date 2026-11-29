@@ -20,11 +20,10 @@ use lattice_deck_ui::workspace::{
 };
 use nsh_core::element::desktop::{current_window, window as app_window};
 use nsh_core::prelude::*;
-use tokio::sync::mpsc::UnboundedSender;
 
 use crate::instances::InstanceCmd;
 use crate::invite::InviteDialog;
-use crate::link::{Cmd, Shared};
+use crate::link::{Cmd, CmdTx, Shared};
 use crate::pairing::Pairing;
 use crate::status::LinkState;
 use crate::workspace::{App, CloseAsk, Content, Pane, Workspace};
@@ -61,7 +60,7 @@ fn apps() -> Vec<AppChoice> {
 pub(crate) struct Deck {
     pub(crate) shared: Shared,
     /// The link task's command queue.
-    cmds: Stored<UnboundedSender<Cmd>>,
+    cmds: Stored<CmdTx>,
     /// The Add worker dialog and its pairing task.
     pub(crate) pairing: Pairing,
 }

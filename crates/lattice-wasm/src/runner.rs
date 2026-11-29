@@ -50,6 +50,10 @@ impl WasmApp {
     ///
     /// Same contract as [`lattice_app::hosted`]: `None` when the params do not decode; a
     /// failed `start` (or a trap) shows as the [`Step`]'s error.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "TBD: removed by M2.15 step 1 (architecture.md, Lock exceptions)"
+    )]
     pub fn instantiate(&self, params: &[u8], mode: Mode) -> Option<(Box<dyn DynRunner>, Step)> {
         let built = Guest::new(&self.engine, &self.module, self.limits)
             .and_then(|mut g| Exports::of(&mut g).map(|e| (g, e)));
@@ -131,6 +135,10 @@ impl Inner {
 ///
 /// The store sits behind a mutex because [`DynRunner::snapshot`] takes `&self` and calling
 /// into wasm needs the store mutably. Only the apps runner calls it, one call at a time.
+#[expect(
+    clippy::disallowed_types,
+    reason = "TBD: removed by M2.15 step 1 (architecture.md, Lock exceptions)"
+)]
 pub struct WasmRunner {
     inner: Mutex<Option<Inner>>,
 }
@@ -144,6 +152,10 @@ impl std::fmt::Debug for WasmRunner {
 }
 
 impl WasmRunner {
+    #[expect(
+        clippy::disallowed_types,
+        reason = "TBD: removed by M2.15 step 1 (architecture.md, Lock exceptions)"
+    )]
     fn dead() -> Self {
         Self {
             inner: Mutex::new(None),

@@ -22,9 +22,17 @@ use crate::allowlist::Allowlist;
 const MERGE_ROUNDS: usize = 8;
 
 /// Makes temporary file names unique within this process.
+#[expect(
+    clippy::disallowed_types,
+    reason = "TBD: removed by M2.15 step 4 (architecture.md, Lock exceptions)"
+)]
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// The allowlist file `worker/decks`, and the lock that serializes this process's writes.
+#[expect(
+    clippy::disallowed_types,
+    reason = "TBD: removed by M2.15 step 4 (architecture.md, Lock exceptions)"
+)]
 #[derive(Debug, Clone)]
 pub struct DecksFile {
     path: PathBuf,
@@ -33,6 +41,10 @@ pub struct DecksFile {
 
 impl DecksFile {
     /// The allowlist at `path` (`<data dir>/worker/decks`).
+    #[expect(
+        clippy::disallowed_types,
+        reason = "TBD: removed by M2.15 step 4 (architecture.md, Lock exceptions)"
+    )]
     pub fn new(path: PathBuf) -> Self {
         Self {
             path,

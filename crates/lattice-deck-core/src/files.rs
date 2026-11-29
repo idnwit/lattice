@@ -160,6 +160,10 @@ impl DeckFiles {
 }
 
 /// Makes temporary file names unique within this process.
+#[expect(
+    clippy::disallowed_types,
+    reason = "TBD: removed by M2.15 step 4 (architecture.md, Lock exceptions)"
+)]
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Writes `bytes` to `path` through `.<name>.<pid>.<n>.tmp`: write, sync, rename, sync the dir.

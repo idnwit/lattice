@@ -1,5 +1,6 @@
 //! Shared harness of the dial rule tests: keys, a relay loop, an echo worker, fake relays.
 
+#![expect(clippy::disallowed_types, reason = "test fake")]
 #![allow(
     clippy::unwrap_used,
     clippy::panic,

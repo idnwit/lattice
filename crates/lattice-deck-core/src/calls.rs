@@ -30,11 +30,19 @@ struct Queue {
 }
 
 /// Calls queued by [`LinkCaller`]s of one link, shared with them.
+#[expect(
+    clippy::disallowed_types,
+    reason = "TBD: removed by M2.15 step 2 (architecture.md, Lock exceptions)"
+)]
 #[derive(Debug, Clone)]
 pub(crate) struct CallQueue(Arc<Mutex<Queue>>);
 
 impl CallQueue {
     /// An open, empty queue.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "TBD: removed by M2.15 step 2 (architecture.md, Lock exceptions)"
+    )]
     pub(crate) fn new() -> Self {
         Self(Arc::new(Mutex::new(Queue {
             open: true,

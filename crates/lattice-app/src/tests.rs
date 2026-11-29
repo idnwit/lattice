@@ -1,5 +1,7 @@
 //! `#[interface]` end to end inside the contract crate: client → caller → dispatch → ticket.
 
+#![expect(clippy::disallowed_types, reason = "test fake")]
+
 use std::cell::RefCell;
 
 use lattice_state::{Synced, Value};

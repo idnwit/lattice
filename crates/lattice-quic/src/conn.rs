@@ -61,6 +61,10 @@ impl HomeRelayHandle {
 ///
 /// Relay mode dials every peer at its virtual address through the magic socket.
 /// Direct mode dials addresses from [`QuicTransport::add_peer`].
+#[expect(
+    clippy::disallowed_types,
+    reason = "TBD: removed by M2.14(c) (architecture.md, Lock exceptions)"
+)]
 #[derive(Debug)]
 pub struct QuicTransport {
     endpoint: quinn::Endpoint,
@@ -100,6 +104,10 @@ impl QuicTransport {
         Ok(Self::with(endpoint, cfg.key, identity, None))
     }
 
+    #[expect(
+        clippy::disallowed_types,
+        reason = "TBD: removed by M2.14(c) (architecture.md, Lock exceptions)"
+    )]
     fn with(
         endpoint: quinn::Endpoint,
         key: Arc<NodeKey>,
@@ -215,6 +223,10 @@ impl QuicTransport {
 }
 
 /// Locks `m`. Poisoning is ignored: every critical section is one map call.
+#[expect(
+    clippy::disallowed_types,
+    reason = "TBD: removed by M2.14(c) (architecture.md, Lock exceptions)"
+)]
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }

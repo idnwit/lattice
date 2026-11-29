@@ -37,6 +37,10 @@ enum Mode {
 }
 
 /// The cache of `worker/decks`. The file stays the source of truth.
+#[expect(
+    clippy::disallowed_types,
+    reason = "TBD: removed by M2.15 step 4 (architecture.md, Lock exceptions)"
+)]
 #[derive(Debug)]
 struct Watched {
     path: PathBuf,
@@ -55,6 +59,10 @@ impl PeerPolicy {
 
     /// Allows the decks listed in the allowlist file at `path` (`worker/decks`). A missing
     /// file allows no one. Reads the file once now; [`PeerPolicy::follow`] keeps it current.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "TBD: removed by M2.15 step 4 (architecture.md, Lock exceptions)"
+    )]
     pub fn allow_file(path: PathBuf) -> Self {
         let list = read_sync(&path).unwrap_or_default();
         let (current, _) = watch::channel(list);
