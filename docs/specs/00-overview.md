@@ -73,12 +73,12 @@ Details: [architecture/04-worker.md](../architecture/04-worker.md), [05-deck.md]
 | View | How an agent pane renders: TTY, Visual, Zoom, Mirrored |
 | Port forward | Mapping `worker:remote → deck localhost:local`, owned by a session |
 | Extension | User-facing name for a `files`-kind app that opens file types or links |
-| Invite | One-time pairing offer from the deck GUI: deck NodeId, deck contact, secret. The deck expires it after 5 minutes. Given to `lattice add-deck` on stdin (D47, D53) |
+| Invite | One-time pairing offer from the deck GUI: deck contact (which names the deck NodeId), secret. The deck expires it after 5 minutes. Given to `lattice add-deck` on stdin (D47, D53) |
 | Allowlist | The decks a worker serves (`worker/decks`). M1 stand-in for the device list |
 | Home relay | The relay a node registers at and keeps alive, set as `udp://host:port`, or `none` for direct only (D49) |
 | Relay id | The relay's ed25519 public key. Signed into `REGISTER`; pinned on first contact (D50) |
-| Public address | A node's contact once registered at its home relay: relay `host:port` and relay id (`Contact::Relay`). The node id is held beside it, never inside. Shown as `relay.example.com:7400 · 7f3a…c91e` |
-| Contact | How peers reach a node: `Relay{host, port, relay_id}` (its public address) or `Direct(ip:port)` when its home relay is `none`. A peer record is `(NodeId, Contact)` (specs/01 › Contact) |
+| Public address | A node's contact once registered at its home relay: `udp://<node id>@<relay host>:<relay port>` (D54). Shown as `relay.example.com:7400 · 7f3a…c91e` |
+| Contact | How peers reach a node: the address `udp://<node id>@<host>:<port>`. `host:port` is its home relay (its public address) or, with relay `none`, the node itself. No relay id inside (D54; specs/01 › Contact) |
 | Settings registry | The set of setting schemas: platform keys `lattice.*` plus each app's `app.toml` `[settings]`. Only registered keys apply (D51) |
 | Scope | Where a setting value lives: `device` (This deck), `user` (synced Doc), `default` (schema), or `worker` (the worker's `config.toml`) |
 

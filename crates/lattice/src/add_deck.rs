@@ -22,18 +22,14 @@ pub(crate) async fn run(name: Option<String>, data_dir: &Path) -> anyhow::Result
     println!(
         "pairing with deck {} via {}…",
         short_id(&invite.deck()),
-        invite.contact().ui(&invite.deck())
+        invite.contact().at()
     );
     let socket = data_dir.join("worker").join(SOCKET_FILE);
     let req = Request::AddDeck { code, name };
     match crate::config::ask(&socket, &req).await? {
         None => Err(fail("worker.not_running")),
-        Some(Reply::Paired {
-            deck,
-            name,
-            contact,
-        }) => {
-            println!("paired with deck \"{name}\" at {}", contact.ui(&deck));
+        Some(Reply::Paired { name, contact, .. }) => {
+            println!("paired with deck \"{name}\" at {}", contact.ui());
             Ok(())
         }
         Some(Reply::Failed { code }) => Err(fail(&code)),

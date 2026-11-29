@@ -7,6 +7,7 @@
 //! - `workspace`: tabs, split trees, panes, focus, as data.
 //! - `link`: the link to the active worker; `instances`: the viewers over it.
 //! - `pairing`, `invite`: the Add worker dialog and the deck side of pairing (D53).
+//! - `net`: the deck transport from the relay setting, its contact, and link dials (D54).
 //! - `rail`, `status`: the worker rail and the link state.
 //! - `data`: the data dir (`LATTICE_DATA_DIR`, else the OS data dir).
 //! - `interp`: the view-tree interpreter.
@@ -17,6 +18,7 @@ mod instances;
 mod interp;
 mod invite;
 mod link;
+mod net;
 mod pairing;
 mod rail;
 mod root;

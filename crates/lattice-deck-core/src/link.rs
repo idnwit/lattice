@@ -71,6 +71,19 @@ impl<T: Transport> DeckHost<T> {
     /// [`DeckError`] when the worker is unreachable or rejects us.
     pub async fn open_link(&self, worker: NodeId) -> Result<WorkerLink<T::Conn>, DeckError> {
         let conn = self.transport.connect(worker).await?;
+        WorkerLink::open(conn, self.transport.local_id(), worker).await
+    }
+}
+
+impl<C: Conn> WorkerLink<C> {
+    /// Opens the control stream on `conn`, a connection to `worker` that TLS pinned, and
+    /// exchanges `Hello` as `local`. For a connection dialed by the dial rule
+    /// (specs/02-connectivity.md, rule 19a).
+    ///
+    /// # Errors
+    ///
+    /// [`DeckError`] when the worker rejects us or answers with another NodeId.
+    pub async fn open(conn: C, local: NodeId, worker: NodeId) -> Result<Self, DeckError> {
         let (send, recv) = conn.open_bi().await?;
         let mut link = WorkerLink {
             conn,
@@ -82,7 +95,7 @@ impl<T: Transport> DeckHost<T> {
             pending: Pending::default(),
         };
         link.send(&Message::Hello {
-            node_id: self.transport.local_id(),
+            node_id: local,
             device_list_head: None,
             versions: vec![PROTOCOL_VERSION],
         })

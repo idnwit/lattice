@@ -2,17 +2,19 @@
 //! rules 5–11; D53).
 //!
 //! One task with one deadline, `PAIR_TIMEOUT`: decode the invite, wait for this worker's
-//! own contact, dial the deck at the invite's contact on the running transport, then run
-//! the round trip ([`lattice_worker::pair`]). The code holds the secret: it is never logged.
+//! own contact, dial the deck at the invite's contact by the dial rule
+//! (`QuicTransport::dial_at`; specs/02-connectivity.md, rule 19a), then run the round trip
+//! ([`lattice_worker::pair`]). The code holds the secret: it is never logged.
 
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use lattice_control::{RelayPlan, Reply};
 use lattice_key::NodeId;
 use lattice_quic::QuicTransport;
-use lattice_sync_proto::{Contact, Invite, PAIR_TIMEOUT, PublicAddr};
-use lattice_transport::{Registration, RelayStatus, TransportError};
+use lattice_sync_proto::{Contact, HostPort, Invite, PAIR_TIMEOUT};
+use lattice_transport::{Registration, RelayStatus, Transport, TransportError};
 use lattice_worker::{DecksFile, WorkerCard};
 use tokio::sync::watch;
 use tokio::time::{Instant, timeout_at};
@@ -26,6 +28,9 @@ pub(crate) struct Pairing {
     decks: DecksFile,
     /// The home registration's status; `None` in direct mode.
     home: Option<watch::Receiver<RelayStatus>>,
+    /// Ids of the decks' relays, pinned on first contact for the life of `latticed`
+    /// (specs/02-connectivity.md, rule 21; D54).
+    pins: Mutex<BTreeMap<HostPort, NodeId>>,
 }
 
 /// The daemon's pairing state as the control socket sees it: `None` until bound.
@@ -76,6 +81,7 @@ impl Pairing {
             store,
             decks,
             home,
+            pins: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -90,12 +96,10 @@ impl Pairing {
         let contact = self.own_contact(invite.contact(), deadline).await?;
         let name = name.unwrap_or_else(|| self.store.current().name().to_owned());
         tracing::info!(%deck, via = %invite.contact(), "pairing with deck");
-        self.learn(deck, invite.contact()).await?;
         // Rule 7: dial the deck, pinned to its NodeId, on a new connection.
-        let conn = timeout_at(deadline, self.transport.connect_new(deck))
+        let conn = timeout_at(deadline, self.dial(invite.contact()))
             .await
-            .map_err(|_| "pair.timeout")?
-            .map_err(|e: TransportError| e.code())?;
+            .map_err(|_| "pair.timeout")??;
         let me = WorkerCard { name, contact };
         let paired = lattice_worker::pair(&conn, invite, &me, &self.decks, deadline)
             .await
@@ -107,53 +111,62 @@ impl Pairing {
         })
     }
 
-    /// This worker's contact: its public address once registered, or `ip:port` with relay
-    /// `none` (specs/02-connectivity.md, rule 18).
+    /// This worker's contact: its public address once registered, or its `ip:port` with
+    /// relay `none` (specs/02-connectivity.md, rules 17–18; D54).
     async fn own_contact(
         &self,
         deck: &Contact,
         deadline: Instant,
     ) -> Result<Contact, &'static str> {
+        let me = self.transport.local_id();
         if let RelayPlan::Relay { at, .. } = self.store.current().relay()
             && let Some(home) = self.home.clone()
         {
-            let relay_id = registered(home, deadline).await?;
-            return Ok(Contact::Relay(PublicAddr::new(at.clone(), relay_id)));
+            registered(home, deadline).await?;
+            return Ok(Contact::new(me, at.clone()));
         }
-        let toward = match deck {
-            Contact::Direct(addr) => Some(addr.ip()),
-            Contact::Relay(_) => None,
-        };
+        let toward = deck.at().host().ip();
         let ip = lattice_quic::advertise_ip(toward).map_err(|_| "transport.unreachable")?;
         let port = self.transport.local_addr().map_err(|e| e.code())?.port();
-        Ok(Contact::Direct(SocketAddr::new(ip, port)))
+        let at = HostPort::from_addr(SocketAddr::new(ip, port)).map_err(|_| "transport.io")?;
+        Ok(Contact::new(me, at))
     }
 
-    /// Tells the transport where the deck is (rule 7).
-    async fn learn(&self, deck: NodeId, contact: &Contact) -> Result<(), &'static str> {
-        match contact {
-            Contact::Direct(addr) => self.transport.add_peer(deck, *addr),
-            Contact::Relay(p) => {
-                let local = self.transport.local_addr().map_err(|e| e.code())?;
-                let addr = resolve(p, local).await?;
-                self.transport.add_peer_relay(deck, addr, p.relay_id());
-            }
+    /// Dials the deck at `contact` by the dial rule, with the pin of its `host:port`; keeps
+    /// a pin learned on first contact (rules 19a and 21).
+    async fn dial(&self, contact: &Contact) -> Result<lattice_quic::QuicConn, &'static str> {
+        let local = self.transport.local_addr().map_err(|e| e.code())?;
+        let addr = resolve(contact.at(), local).await?;
+        let pin = self.pins().get(contact.at()).copied();
+        let dialed = self
+            .transport
+            .dial_at(contact.node(), addr, pin)
+            .await
+            .map_err(|e: TransportError| e.code())?;
+        if let Some(id) = dialed.learned() {
+            tracing::info!(relay = %contact.at(), relay_id = %id, "deck relay pinned on first contact");
+            self.pins().insert(contact.at().clone(), id);
         }
-        Ok(())
+        Ok(dialed.into_conn())
+    }
+
+    fn pins(&self) -> std::sync::MutexGuard<'_, BTreeMap<HostPort, NodeId>> {
+        // Poisoning is ignored: every critical section is one map call.
+        self.pins.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-/// Waits for `REG_OK` at the home relay; the relay id it registered with.
+/// Waits for `REG_OK` at the home relay.
 async fn registered(
     mut home: watch::Receiver<RelayStatus>,
     deadline: Instant,
-) -> Result<NodeId, &'static str> {
+) -> Result<(), &'static str> {
     loop {
         let status = *home.borrow_and_update();
-        match (status.registration(), status.relay_id()) {
-            (Registration::Registered { .. }, Some(id)) => return Ok(id),
-            (Registration::Failed(e), _) => return Err(e.code()),
-            _ => {}
+        match status.registration() {
+            Registration::Registered { .. } => return Ok(()),
+            Registration::Failed(e) => return Err(e.code()),
+            Registration::Registering => {}
         }
         match timeout_at(deadline, home.changed()).await {
             Ok(Ok(())) => {}
@@ -163,11 +176,11 @@ async fn registered(
     }
 }
 
-/// The first address of the deck's relay in the family of `local`, the transport's socket
-/// (`relay.unresolved` when there is none).
-async fn resolve(p: &PublicAddr, local: SocketAddr) -> Result<SocketAddr, &'static str> {
-    let host = p.at().host().to_string();
-    let mut addrs = tokio::net::lookup_host((host.as_str(), p.at().port()))
+/// The first address of the deck's `host:port` in the family of `local`, the transport's
+/// socket (`relay.unresolved` when there is none).
+async fn resolve(at: &HostPort, local: SocketAddr) -> Result<SocketAddr, &'static str> {
+    let host = at.host().to_string();
+    let mut addrs = tokio::net::lookup_host((host.as_str(), at.port()))
         .await
         .map_err(|_| "relay.unresolved")?;
     addrs
@@ -183,8 +196,8 @@ mod tests {
 
     fn code() -> String {
         let deck = NodeKey::from_secret(SecretKeyBytes::new([4; 32])).node_id();
-        let contact = Contact::Direct("127.0.0.1:9".parse().unwrap());
-        Invite::new(deck, contact, PairSecret::new([1; 32])).encode()
+        let contact = Contact::new(deck, "127.0.0.1:9".parse().unwrap());
+        Invite::new(contact, PairSecret::new([1; 32])).encode()
     }
 
     /// specs/01-pairing.md, CLI table: `pair.invalid_code`.

@@ -21,10 +21,14 @@ pub enum TransportError {
     /// ([`CloseReason::Refused`]).
     #[error("refused by peer")]
     Refused,
-    /// A dial through a peer's relay met another relay id than the peer's address holds
+    /// A dial through a peer's relay met another relay id than the dialer's pin for it
     /// (specs/02-connectivity.md, rule 23).
     #[error("relay id mismatch")]
     RelayIdMismatch,
+    /// A relay answered with no relay id, and the dialer holds no pin for it
+    /// (specs/02-connectivity.md, rules 19a and 24).
+    #[error("relay sent no id")]
+    RelayNoId,
     /// A datagram exceeds the path limit.
     #[error("datagram too large")]
     DatagramTooLarge,
@@ -42,6 +46,7 @@ impl TransportError {
             Self::Closed => "transport.closed",
             Self::Refused => "transport.refused",
             Self::RelayIdMismatch => "relay.id_mismatch",
+            Self::RelayNoId => "relay.no_id",
             Self::DatagramTooLarge => "transport.datagram_too_large",
             Self::Io(_) => "transport.io",
         }

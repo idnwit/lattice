@@ -2,7 +2,7 @@
 
 Status: draft
 Owns: the settings registry, scopes and precedence, the settings editor, the worker config file and its `worker/config` stream, the `lattice config` CLI, the relay prompt of `install.sh`.
-Implemented (M2.11, partial): Worker config, CLI, and Install, in `lattice-control`, `latticed`, `lattice`, and `install.sh`. The first-contact pin (rules 39–40) landed with M2.8. Planned: the registry, the editor, and the `worker/config` stream (rule 15).
+Implemented (M2.11, partial): Worker config, CLI, and Install, in `lattice-control`, `latticed`, `lattice`, and `install.sh`. The first-contact pin (rules 39–40) landed with M2.8. The deck reads its Connectivity keys `relay` and `relay_id` from `deck/settings.toml` and writes the pin (M2.13, rules 29a–29b). Planned: the registry, the editor, and the `worker/config` stream (rule 15).
 Link behavior and relay status: [02-connectivity.md](02-connectivity.md). Relay mechanism: [architecture/01-transport.md](../architecture/01-transport.md). Decision: D51.
 
 ## Summary
@@ -59,14 +59,16 @@ TBD: the mobile entry point to Settings (sessions drawer?).
 | Key | Type | Default | Scope | Meaning |
 |---|---|---|---|---|
 | `lattice.connectivity.relay` | string, pattern `udp://[<64 hex>@]<host>:<port>` or `none`; host canonical (01-pairing.md › Contact) | `none` | user, device override | Home relay of this deck (02-connectivity.md, Relay) |
-| `lattice.connectivity.relay_id` | `map<string,string>`, relay `host:port` → 64 hex digits | empty | device | Relay ids pinned on first contact. Read-only, with `Re-pin` |
+| `lattice.connectivity.relay_id` | `map<string,string>`, relay `host:port` → 64 hex digits | empty | device | Relay ids pinned on first contact: the home relay's and each worker relay's the deck dialed through (D54). Read-only, with `Re-pin` |
 | `lattice.connectivity.direct` | bool | `true` | user, device override | Upgrade to a direct path when the home relay is set. Off: no direct path is offered; the relay you dial through still sees your IP. With relay `none`, peers dial `ip:port` and this key has no effect |
 | `lattice.connectivity.advertise_ip` | optional string, IP address | empty = auto | device | IP offered for the direct path. `LATTICE_ADVERTISE_IP` overrides it |
 | `lattice.connectivity.listen_port` | optional int 1024–65535 | empty = the OS picks | device | Local UDP port |
 
-29. Every relay URL, from any source (worker file, `--relay`, `LATTICE_RELAY`, deck setting), uses the canonical host of 01-pairing.md › Contact. Pins and URLs compare by canonical `host:port`. A non-canonical host fails with `config.invalid_value` (worker) or `settings.pattern_mismatch` (deck). The deck pin is keyed by the relay it pins. The deck uses the entry of `lattice.connectivity.relay_id` whose `host:port` equals the resolved relay URL. Entries for other relays are ignored. An id inside the relay URL always wins over the map.
+29. Every relay URL, from any source (worker file, `--relay`, `LATTICE_RELAY`, deck setting), uses the canonical host of 01-pairing.md › Contact. Pins and URLs compare by canonical `host:port`. A non-canonical host fails with `config.invalid_value` (worker) or `settings.pattern_mismatch` (deck). The deck pin is keyed by the relay it pins. For each relay it registers at, home or a worker's, the deck uses the entry of `lattice.connectivity.relay_id` whose `host:port` equals that relay's (D54). An id inside the relay URL always wins over the map for the home relay.
+29a. Until the editor exists (M2.12), the deck reads `relay` and `relay_id` from `deck/settings.toml` at start: `[device]` over `[user]` over the default (rules 11–12). TOML dotted keys name the setting (`lattice.connectivity.relay = "udp://relay.example.com:7400"`). A change applies on the next start (proposed). TBD: apply a relay change live, as `latticed` does (rule 35)?
+29b. A value that fails its schema is not applied (rule 7): the deck logs `settings.pattern_mismatch` or `settings.invalid` and resolves the next scope down. A file that is not TOML is logged as `settings.parse`, and every key takes its default (proposed). The deck writes the file only to add a pin (rule 31), and never while it cannot parse it.
 30. The Connectivity page starts with the read-only Status block (02-connectivity.md, Relay status) and a secondary `Test relay` button.
-31. Only the relay id pin writes `relay_id` (02-connectivity.md, rule 21). The editor shows only the entry of the current relay. `Re-pin` removes the entry of the current relay; the next contact pins again (01-transport.md, Relay rule 25).
+31. Only the relay id pin writes `relay_id` (02-connectivity.md, rule 21). The editor shows only the entry of the current relay. TBD: show the worker relays' entries too, each with its own `Re-pin`? `Re-pin` removes the entry of the current relay; the next contact pins again (01-transport.md, Relay rule 25).
 
 The relay default is `none` until a public relay exists. TBD: public relay host, and does the default then change?
 TBD: `relay` = `none` together with `direct` = `false` leaves no path to this deck. Reject the write, or warn?
@@ -193,11 +195,12 @@ Error codes are proposed. Other codes: `settings.unknown_key`, `settings.invalid
 
 ## Invariants
 
-Checks per [.rules/verification.md](../../.rules/verification.md). Implemented in `lattice-control` (M2.11).
+Checks per [.rules/verification.md](../../.rules/verification.md). Implemented in `lattice-control` (M2.11) and `lattice-deck-core` (M2.13).
 
-1. A pin for another relay `host:port` is ignored (rules 29 and 37). Check: test `a_pin_for_another_host_is_ignored`.
+1. A pin for another relay `host:port` is ignored (rules 29 and 37). Check: tests `a_pin_for_another_host_is_ignored`, `a_deck_pin_applies_only_to_its_relay`.
 2. An explicit id in the relay URL is never overwritten by a first-contact pin (rule 38). Check: test `an_explicit_id_is_never_overwritten`.
 3. Writes to `config.toml` are serialized: only the `flock` holder writes (rule 34). Check: test `config_writes_are_serialized`.
+4. A deck pin write keeps every other key of `deck/settings.toml`, and never overwrites an existing entry or a file it cannot parse (rules 29b, 31). Check: test `a_deck_pin_write_keeps_the_other_keys`.
 
 ## UI
 

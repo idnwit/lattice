@@ -1,0 +1,166 @@
+//! The deck's one transport and its address (specs/02-connectivity.md, rules 17–19a;
+//! specs/10-settings.md, rules 29–31; D54). No NSH: the pairing and link tasks drive it.
+//!
+//! [`DeckNet::bind`] reads `lattice.connectivity.relay` from `deck/settings.toml`. With a
+//! relay it binds a relay-mode transport registered there; with `none`, a direct-only one.
+//! Pairing serves on it and links dial from it, so the deck holds one registration per
+//! relay (01-transport.md, Connect sequence step 8). A link the transport cannot carry
+//! goes over a separate one ([`QuicTransport::dial_at`]).
+
+use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::Arc;
+
+use lattice_deck_core::{DeckFiles, DeckRelay, PairedWorker, WorkerLink};
+use lattice_key::NodeId;
+use lattice_quic::{QuicConfig, QuicConn, QuicTransport};
+use lattice_sync_proto::{Contact, HostPort};
+use lattice_transport::{HomeRelay, Registration, RelayStatus, Transport};
+use tokio::sync::watch;
+
+/// The deck's transport and what it was bound with.
+pub(crate) struct DeckNet {
+    files: DeckFiles,
+    transport: Arc<QuicTransport>,
+    /// The home relay's `host:port` and status; `None` with relay `none`.
+    home: Option<(HostPort, watch::Receiver<RelayStatus>)>,
+    /// The home relay was unpinned at bind: its first contact pins it (rule 31).
+    pin_home: bool,
+}
+
+impl DeckNet {
+    /// Binds the deck transport on `0.0.0.0:0` with the deck key and the relay setting.
+    ///
+    /// # Errors
+    ///
+    /// A code: `deck.key`, `relay.unresolved`, or the transport's.
+    pub(crate) async fn bind(files: DeckFiles) -> Result<Self, String> {
+        let settings = files.settings();
+        let key = files.node_key().map_err(|_| "deck.key".to_owned())?;
+        let bind = SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), 0);
+        let (config, at) = match settings.relay() {
+            DeckRelay::None => (QuicConfig::direct_lan(key, bind), None),
+            DeckRelay::Relay { at, .. } => {
+                let addr = resolve(at).await?;
+                let relay = match settings.home_id() {
+                    Some(id) => HomeRelay::new(addr, id),
+                    None => HomeRelay::unpinned(addr),
+                };
+                (QuicConfig::new(key, relay, bind), Some(at.clone()))
+            }
+        };
+        let transport = QuicTransport::bind(config)
+            .await
+            .map_err(|e| e.code().to_owned())?;
+        let status = transport.home_relay_handle().and_then(|h| h.status());
+        tracing::info!(relay = %settings.relay(), "deck transport bound");
+        Ok(Self {
+            files,
+            transport: Arc::new(transport),
+            home: at.zip(status),
+            pin_home: settings.home_id().is_none(),
+        })
+    }
+
+    /// The transport pairing serves on.
+    pub(crate) fn transport(&self) -> &Arc<QuicTransport> {
+        &self.transport
+    }
+
+    /// The deck's contact (rules 17–18): its public address once registered at its home
+    /// relay, else `<advertised ip>:<port>`. Pins the home relay on first contact.
+    ///
+    /// # Errors
+    ///
+    /// A relay id error code (`relay.id_changed`, `relay.no_id`), which ends an invite
+    /// (specs/01-pairing.md, rule 2); `pair.no_route` or a transport code with relay `none`.
+    /// A relay timeout is no error: this waits.
+    pub(crate) async fn contact(&self) -> Result<Contact, String> {
+        let me = self.transport.local_id();
+        let Some((at, status)) = &self.home else {
+            let ip = lattice_quic::advertise_ip(None).map_err(|_| "pair.no_route".to_owned())?;
+            let port = self
+                .transport
+                .local_addr()
+                .map_err(|e| e.code().to_owned())?
+                .port();
+            let at = HostPort::from_addr(SocketAddr::new(ip, port))
+                .map_err(|_| "transport.io".to_owned())?;
+            return Ok(Contact::new(me, at));
+        };
+        let mut status = status.clone();
+        loop {
+            let now = *status.borrow_and_update();
+            match now.registration() {
+                Registration::Registered { .. } => {
+                    self.keep_home_pin(at, now.relay_id());
+                    return Ok(Contact::new(me, at.clone()));
+                }
+                Registration::Failed(e) => return Err(e.code().to_owned()),
+                Registration::Registering => {}
+            }
+            if status.changed().await.is_err() {
+                return Err("transport.closed".to_owned());
+            }
+        }
+    }
+
+    /// Writes the home relay's pin once, after its first contact (rule 31).
+    fn keep_home_pin(&self, at: &HostPort, id: Option<NodeId>) {
+        let Some(id) = id.filter(|_| self.pin_home) else {
+            return;
+        };
+        if self.files.settings().pin(at).is_none() {
+            self.save_pin(at, id);
+        }
+    }
+
+    /// Opens a link to `worker` at its saved contact by the dial rule (rule 19a), with the
+    /// pin of its `host:port`. A pin learned on first contact is saved (rule 21).
+    ///
+    /// # Errors
+    ///
+    /// A code: `relay.unresolved`, the transport's, or the link's.
+    pub(crate) async fn dial(&self, worker: &PairedWorker) -> Result<WorkerLink<QuicConn>, String> {
+        let at = worker.contact.at();
+        let addr = resolve(at).await?;
+        let pin = self.files.settings().pin(at);
+        let dialed = self
+            .transport
+            .dial_at(worker.id(), addr, pin)
+            .await
+            .map_err(|e| e.code().to_owned())?;
+        if let Some(id) = dialed.learned() {
+            self.save_pin(at, id);
+        }
+        let local = self.transport.local_id();
+        WorkerLink::open(dialed.into_conn(), local, worker.id())
+            .await
+            .map_err(|e| e.code().to_owned())
+    }
+
+    /// Sync file I/O on the caller's thread: one tiny write per first contact.
+    fn save_pin(&self, at: &HostPort, id: NodeId) {
+        match self.files.add_relay_pin(at, id) {
+            Ok(()) => {
+                tracing::info!(relay = %at, relay_id = %id, "relay id pinned on first contact")
+            }
+            Err(e) => {
+                tracing::warn!(relay = %at, kind = %e.kind(), code = "settings.write", "relay id pin not saved")
+            }
+        }
+    }
+}
+
+/// The first IPv4 address of `at` (the deck socket binds IPv4).
+async fn resolve(at: &HostPort) -> Result<SocketAddr, String> {
+    let host = at.host().to_string();
+    let mut addrs = tokio::net::lookup_host((host.as_str(), at.port()))
+        .await
+        .map_err(|_| "relay.unresolved".to_owned())?;
+    addrs
+        .find(SocketAddr::is_ipv4)
+        .ok_or_else(|| "relay.unresolved".to_owned())
+}
+
+#[cfg(test)]
+mod tests;

@@ -17,14 +17,14 @@ fn id(seed: u8) -> NodeId {
 }
 
 fn invite() -> Invite {
-    let contact = Contact::Direct("127.0.0.1:9".parse().unwrap());
-    Invite::new(id(2), contact, PairSecret::new([7; 32]))
+    let contact = Contact::new(id(2), "127.0.0.1:9".parse().unwrap());
+    Invite::new(contact, PairSecret::new([7; 32]))
 }
 
 fn card() -> WorkerCard {
     WorkerCard {
         name: "build-01".to_owned(),
-        contact: Contact::Direct("192.168.1.5:7441".parse().unwrap()),
+        contact: Contact::new(id(1), "192.168.1.5:7441".parse().unwrap()),
     }
 }
 

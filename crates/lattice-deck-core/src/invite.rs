@@ -1,6 +1,5 @@
 //! The deck's one invite and its states (specs/01-pairing.md, Data › Invite states). Sans-IO.
 
-use lattice_key::NodeId;
 use lattice_sync_proto::{Contact, Invite, PairSecret};
 
 /// Code an invite ends with once `INVITE_TTL` passed (specs/01-pairing.md, CLI codes).
@@ -44,7 +43,6 @@ impl PairDeny {
 /// redacts it.
 #[derive(Debug, Clone)]
 pub struct PendingInvite {
-    deck: NodeId,
     secret: PairSecret,
     contact: Option<Contact>,
     phase: InvitePhase,
@@ -53,11 +51,10 @@ pub struct PendingInvite {
 }
 
 impl PendingInvite {
-    /// A new invite from `deck` with `secret` from the OS RNG, `Registering` until it has a
-    /// contact.
-    pub fn new(deck: NodeId, secret: PairSecret) -> Self {
+    /// A new invite with `secret` from the OS RNG, `Registering` until it has the deck's
+    /// contact, which names the deck (D54).
+    pub fn new(secret: PairSecret) -> Self {
         Self {
-            deck,
             secret,
             contact: None,
             phase: InvitePhase::Registering,
@@ -105,7 +102,7 @@ impl PendingInvite {
             return None;
         }
         let contact = self.contact.clone()?;
-        Some(Invite::new(self.deck, contact, self.secret.clone()).encode())
+        Some(Invite::new(contact, self.secret.clone()).encode())
     }
 
     /// What `Copy` puts on the clipboard: `echo <code> | lattice add-deck` (UI rule 5), so
@@ -149,25 +146,25 @@ impl PendingInvite {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lattice_key::{NodeKey, SecretKeyBytes};
+    use lattice_key::{NodeId, NodeKey, SecretKeyBytes};
 
     fn deck() -> NodeId {
         NodeKey::from_secret(SecretKeyBytes::new([1; 32])).node_id()
     }
 
     fn contact() -> Contact {
-        Contact::Direct("192.168.1.9:5000".parse().unwrap())
+        Contact::new(deck(), "192.168.1.9:5000".parse().unwrap())
     }
 
     fn waiting() -> PendingInvite {
-        let mut p = PendingInvite::new(deck(), PairSecret::new([7; 32]));
+        let mut p = PendingInvite::new(PairSecret::new([7; 32]));
         p.registered(contact());
         p
     }
 
     #[test]
     fn the_code_shows_only_while_waiting() {
-        let mut p = PendingInvite::new(deck(), PairSecret::new([7; 32]));
+        let mut p = PendingInvite::new(PairSecret::new([7; 32]));
         assert_eq!(p.phase(), &InvitePhase::Registering);
         assert_eq!(p.code(), None, "no code while registering");
         p.registered(contact());
@@ -182,7 +179,7 @@ mod tests {
 
     #[test]
     fn a_relay_id_error_ends_a_registering_invite_only() {
-        let mut p = PendingInvite::new(deck(), PairSecret::new([7; 32]));
+        let mut p = PendingInvite::new(PairSecret::new([7; 32]));
         p.relay_failed("relay.id_changed");
         assert_eq!(
             p.phase(),

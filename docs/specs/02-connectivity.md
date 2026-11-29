@@ -46,23 +46,31 @@ Canvas: "Desktop — Add worker · invite flow · no worker · link states".
 
 ## Relay (M2)
 
-Implemented (M2.8) in `lattice-relay-proto`, `lattice-quic` and `latticed`: rules 16–17 and 19–24, and the relay RTT of rule 26 as data. The worker pins in `config.toml`. Planned: the deck's relay setting and pin, the status display (M2.10), and rules 15 and 19 for a node with relay `none` (M2.5).
+Implemented (M2.8) in `lattice-relay-proto`, `lattice-quic` and `latticed`: rules 16–17 and 19–24, and the relay RTT of rule 26 as data. The worker pins in `config.toml`. Implemented (M2.13, D54): the address form, the dial rule 19a, the deck's relay setting and pin in `lattice-deck`. Planned: the status display (M2.10), and the direct upgrade of rule 19 (M2.5).
 
 Mechanism: [architecture/01-transport.md](../architecture/01-transport.md) › Connect sequence, and Relay wire format rules 24–28 (relay id pin). Settings: [10-settings.md](10-settings.md).
 
 14. Each node (deck and worker) has a **home relay**, set as a URL `udp://host:port`. The scheme selects the relay protocol. Only `udp` exists. TBD: which later schemes (`wss://`, `quic://`)?
 15. The value `none` means no home relay: peers reach the node directly, as in M1 (rules 7–10; 01-pairing.md › Addresses). `none` governs only the home relay: the node may still dial a peer through that peer's relay (rule 19). `none` is the default until a public relay exists. TBD: public relay host?
 16. A node registers at its home relay on start and keeps the registration alive. Keepalive every 25 s (01-transport.md, Relay rule 3).
-17. Once registered (`REG_OK`), the node has a **public address**: `Contact::Relay{host, port, relay_id}` of its home relay. The node id is held beside it, never inside (01-pairing.md › Contact). It is the node's only published contact point. A node with relay `none` is reached at its `ip:port` instead. Either one is the node's **contact** (glossary).
-18. A node hands out its public address (invite, `PairRequest`, user Doc) only while registered. With relay `none` it hands out `Contact::Direct(ip:port)`.
-19. To connect to node X, the dialer uses X's public address. It registers at X's relay unless it is registered there already. It sends QUIC through `SEND` at once (relay first), then upgrades to direct by hole punching when possible (M2.5). The relay stays as backup.
+17. Once registered (`REG_OK`), the node has a **public address**: `udp://<its node id>@<relay host>:<relay port>` (01-pairing.md › Contact; D54). It is the node's only published contact point. A node with relay `none` is reached at `udp://<its node id>@<ip>:<port>` instead. Either one is the node's **contact** (glossary).
+18. Relay first: a node with a home relay hands out its public address (invite, `PairRequest`, user Doc), and only while registered. It never hands out its direct address. With relay `none` it hands out its direct address.
+19. To connect to node X, the dialer uses X's contact `udp://X@host:port`. When `host:port` is a relay (rule 19a), it registers there unless it is registered there already. It sends QUIC through `SEND` at once (relay first), then upgrades to direct by hole punching when possible (M2.5). The relay stays as backup. When `host:port` is X itself, the dialer sends QUIC to it directly.
+19a. Dial rule (D54, proposed). The contact does not say whether `host:port` is a relay. The dialer decides in this order:
+   1. Known relay: `host:port` is its own home relay, or it holds a registration or a relay id pin for that `host:port`.
+   2. Otherwise it probes: it sends `REGISTER` with an all-zero cookie to `host:port` (01-transport.md, Relay rule 25), at most 3 times, 300 ms apart (proposed). A `COOKIE` whose nonce matches means a relay. A relay answers it before any rate limit or signature check (Relay rules 17–18), and the `COOKIE` is smaller than the `REGISTER` (rule 23).
+   3. No `COOKIE` within `RELAY_PROBE_WAIT` = 1 s (proposed) means the node itself: the dialer sends QUIC to `host:port`. A QUIC endpoint drops the probe: its first byte `0x01` is no QUIC packet (01-transport.md, Relay wire format).
+   - A probe answered by a `COOKIE` without an id gives `relay.no_id` (rule 24). The probe pins the id as rule 21 says.
+   - The node id in the contact is checked by TLS on either path. A wrong guess costs a failed dial, never trust: the next dial probes again.
+   - TBD: race the probe and a QUIC Initial instead, to save `RELAY_PROBE_WAIT` on direct contacts?
+   - TBD: remember a probe's answer per `host:port`, and for how long?
 20. Peers on different home relays connect. A node may hold registrations at several relays: its home relay always, plus the relay of each peer it dials. An extra registration lives while a connection through it is open (proposed).
 
 ### Relay id pin
 
-21. A relay URL may carry the relay id: `udp://<relay id>@host:port` (64 hex digits) pins it explicitly and always wins. Without one, the node trusts the id the relay sends on first contact and pins it, keyed by the relay `host:port` (10-settings.md, rules 29 and 37). Worker: `relay.id` + `relay.pinned_for` in `config.toml`. Deck: `lattice.connectivity.relay_id` (device scope).
+21. A relay URL may carry the relay id: `udp://<relay id>@host:port` (64 hex digits) pins it explicitly and always wins. Without one, the node trusts the id the relay sends on first contact and pins it, keyed by the relay `host:port` (10-settings.md, rules 29 and 37). This holds for the home relay and for each peer's relay a node dials through (D54). Worker: `relay.id` + `relay.pinned_for` in `config.toml` for its home relay; a peer's relay is pinned in memory for the life of `latticed` (it dials a peer only to pair). Deck: `lattice.connectivity.relay_id` (device scope), one entry per relay `host:port`.
 22. A `COOKIE` that shows another id is treated as spoofed and ignored; the node keeps retrying. After 3 (proposed) consecutive attempts that bring only mismatched ids and no `REG_OK`, the node stops registering there and reports `relay.id_changed` (01-transport.md, Relay rule 28). The user re-pins (10-settings.md, rules 31 and 44). `latticed` logs `relay.id_changed` with the note that paired decks must pair again after a re-pin (10-settings.md, rule 40).
-23. A dial through a peer's address takes the relay id from that address, never from first contact. If the dialer already holds a registration or pin for that `host:port` with another id, the dial fails at once with `relay.id_mismatch` and sends nothing. Mismatched ids count as in rule 22, and each one triggers the next `REGISTER` at once. A dial that fails after any id mismatch reports `relay.id_mismatch`; otherwise `transport.unreachable` (01-transport.md, Connect sequence step 3).
+23. A dial through a peer's relay uses the dialer's pin for that relay `host:port`, else pins on first contact (rule 21; D54). A `COOKIE` that disagrees with the pin is a mismatch. Mismatched ids count as in rule 22, and each one triggers the next `REGISTER` at once. A dial that fails after any id mismatch reports `relay.id_mismatch`; otherwise `transport.unreachable` (01-transport.md, Connect sequence step 3).
 24. A relay that sends no id, to a node with no pin: the node cannot register and reports `relay.no_id`. The user pins with `udp://<id>@host:port`.
 
 Security trade-off: [architecture/03-identity-security.md](../architecture/03-identity-security.md) › Threat notes.
@@ -75,7 +83,7 @@ Security trade-off: [architecture/03-identity-security.md](../architecture/03-id
 |---|---|
 | Home relay | `udp://relay.example.com:7400` or `none` |
 | Registration | `registering`, `registered`, `failed · relay.timeout` |
-| Public address | `relay.example.com:7400 · 7f3a…c91e` (relay `host:port` · first and last 4 hex digits of the node id) |
+| Public address | `relay.example.com:7400 · 7f3a…c91e` (relay `host:port` · first and last 4 hex digits of this node's id) |
 | Relay RTT | `relay rtt · 23ms` with its level glyph (table below) |
 | Last keepalive | `4s ago`: age of the last `PONG` or `REG_OK` |
 | Per peer | `build-01 · direct · 18ms` (dot), `gpu-02 · relay · 64ms · via relay-eu.example.com` (ring) |
@@ -85,7 +93,7 @@ Security trade-off: [architecture/03-identity-security.md](../architecture/03-id
 28. `Test relay` sends a `KEEPALIVE` at once, or a `REGISTER` when unregistered. It shows the new RTT, or the failure code after 5 s (proposed).
 29. A relay link to a peer shows `via <relay host>`: the relay that carries it.
 30. Rule 6 holds for every setting: no setting hides the link type or the RTT.
-31. A saved contact never updates in v1. When a worker's home relay or that relay's key changes, each of its decks must pair with it again (01-pairing.md, rule 22).
+31. A saved contact never updates in v1. When a worker's home relay changes, each of its decks must pair with it again (01-pairing.md, rule 22). A relay key change needs a re-pin, not a new pairing (D54).
 
 Relay RTT uses a signal-bars glyph (3 bars), so it never looks like the link dot or ring. Thresholds 50 ms and 150 ms are proposed.
 

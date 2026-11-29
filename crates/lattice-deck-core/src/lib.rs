@@ -36,6 +36,8 @@
 //!   [`PairingServer`], [`serve_pairings`]: the deck side of pairing (specs/01-pairing.md, D53).
 //! - [`Backoff`]: waits between dials of a lost worker (specs/02-connectivity.md, Reconnect).
 //! - [`DeckFiles`], [`WorkerList`]: the deck key and the paired workers in `<data dir>/deck`.
+//! - [`DeckSettings`], [`DeckRelay`], [`add_pin`]: the Connectivity keys of
+//!   `deck/settings.toml` and the relay id pin (specs/10-settings.md, rules 29–31; D54).
 
 #![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 
@@ -46,6 +48,7 @@ mod link;
 mod model;
 mod pair;
 mod reconnect;
+mod settings;
 mod status;
 mod wire;
 mod workers;
@@ -59,6 +62,7 @@ pub use link::{DeckError, DeckHost, WorkerLink};
 pub use model::{DeckState, PaneId, PaneIdError, WorkerEntry};
 pub use pair::{MAX_PAIRING_CONNS, PairedWorker, PairingServer, serve_pairings};
 pub use reconnect::{Backoff, CONNECT_TIMEOUT, RECONNECT_FIRST, RECONNECT_MAX};
+pub use settings::{DeckRelay, DeckSettings, SettingsError, add_pin};
 pub use status::Status;
 pub use wire::StateUpdate;
 pub use workers::{WorkerList, monogram};

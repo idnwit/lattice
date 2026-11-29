@@ -158,8 +158,8 @@ pub fn DeckApp() -> impl IntoElement {
         link: signal(LinkState::NoWorker),
     };
     let active = list.latest().cloned();
-    let cmds = stored(crate::link::start(shared, files.clone(), active));
     let (ready, endpoint) = tokio::sync::watch::channel(None);
+    let cmds = stored(crate::link::start(shared, endpoint.clone(), active));
     let deck = Deck {
         shared,
         cmds,
