@@ -70,4 +70,6 @@ mod vaddr;
 
 pub use advertise::{ADVERTISE_ENV, advertise_ip};
 pub use config::{ConfigError, QuicConfig};
-pub use conn::{DIAL_BUDGET, Dialed, HomeRelayHandle, QuicConn, QuicRecv, QuicSend, QuicTransport};
+pub use conn::{
+    DIAL_BUDGET, Dialed, HomeRelayHandle, QuicConn, QuicRecv, QuicSend, QuicTransport, RelayPin,
+};

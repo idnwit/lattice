@@ -17,17 +17,6 @@ impl NetCore {
         Some((p.healthy, p.unanswered_since.is_some()))
     }
 
-    /// Oracle of 12-node.md, rule 10, recomputed from the tables: the peer's route when
-    /// that registration holds a token, else the home relay's.
-    pub(crate) fn route_of(&self, peer: NodeId) -> Option<SocketAddr> {
-        let routed = self.peers.get(&peer).map(|p| p.via);
-        let live = |a: SocketAddr| self.relays.get(a).filter(|r| r.client.is_registered());
-        routed
-            .and_then(live)
-            .or_else(|| self.relays.home())
-            .map(|r| r.addr)
-    }
-
     /// Routes `peer` through `addr`, as a `RECV` from there would.
     pub(crate) fn set_route(&mut self, peer: NodeId, addr: SocketAddr) {
         if let Some(p) = self.peers.get_mut(&peer) {

@@ -76,6 +76,7 @@ proptest! {
         let mut s = Sim::new();
         s.core.acquire(x(), id(101)).unwrap();
         register_all(&mut s, 0);
+        s.core.route(t(0), id(2), r());
         for from_x in froms {
             let relay = if from_x { x() } else { r() };
             s.from(1, relay, &recv(id(2)));

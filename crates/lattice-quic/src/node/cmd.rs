@@ -89,10 +89,11 @@ pub(crate) enum Cmd {
         addr: SocketAddr,
         relay_id: NodeId,
     },
-    /// The relay id pinned for `at` on first contact, for the life of the node (D54).
-    PinOf { at: SocketAddr },
-    /// Pins `pin` for `at`; `None` removes the pin (specs/02-connectivity.md, rule 21a).
-    SetPin { at: SocketAddr, pin: Option<NodeId> },
+    /// The relay id pinned for the contact `host` (`host:port`) on first contact, for the
+    /// life of the node (D54).
+    PinOf { host: String },
+    /// Pins `pin` for `host`; `None` removes the pin (specs/02-connectivity.md, rule 21a).
+    SetPin { host: String, pin: Option<NodeId> },
     /// The next inbound connection.
     Accept,
     /// Opens a bi stream.
@@ -190,4 +191,7 @@ pub(crate) enum Signal {
     RecvDropped { conn: ConnKey, stream: StreamId },
     /// The transport handle dropped.
     TransportDropped,
+    /// The caller of a cancellable command dropped its future (a race leg lost): the
+    /// command's work stops (specs/02-connectivity.md, rule 19a step 4).
+    Cancelled { call: CallId },
 }

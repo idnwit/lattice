@@ -138,6 +138,7 @@ impl NodeRecv {
                         max: buf.len(),
                     },
                     reply: Some(tx),
+                    cancel: None,
                 });
                 self.pending.insert(rx)
             }

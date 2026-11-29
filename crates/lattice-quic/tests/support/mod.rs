@@ -154,3 +154,22 @@ pub async fn ping(conn: &QuicConn) {
     assert_eq!(rx.read(&mut buf).await.unwrap(), Some(4));
     assert_eq!(&buf, b"ping");
 }
+
+/// Echoes one bi stream on every connection, for many dials.
+pub fn serve_echo_all(worker: QuicTransport) {
+    tokio::spawn(async move {
+        while let Ok((_peer, conn)) = worker.accept().await {
+            tokio::spawn(async move {
+                let Ok((mut tx, mut rx)) = conn.accept_bi().await else {
+                    return;
+                };
+                let mut buf = [0u8; 4];
+                if let Ok(Some(n)) = rx.read(&mut buf).await {
+                    drop(tx.write_all(&buf[..n]).await);
+                    drop(tx.finish());
+                }
+                let _closed = conn.accept_bi().await;
+            });
+        }
+    });
+}

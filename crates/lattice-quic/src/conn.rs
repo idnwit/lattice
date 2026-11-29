@@ -11,7 +11,7 @@ mod at;
 mod handles;
 mod race;
 pub use crate::handle::HomeRelayHandle;
-pub use at::{DIAL_BUDGET, Dialed};
+pub use at::{DIAL_BUDGET, Dialed, RelayPin};
 pub use handles::{QuicConn, QuicRecv, QuicSend};
 
 /// A bound node: one UDP socket.

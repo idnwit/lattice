@@ -10,7 +10,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use lattice_control::{RelayPlan, Reply};
-use lattice_quic::QuicTransport;
+use lattice_quic::{QuicTransport, RelayPin};
 use lattice_sync_proto::{Contact, HostPort, Invite, PAIR_TIMEOUT};
 use lattice_transport::{Registration, RelayStatus, Transport, TransportError};
 use lattice_worker::{DecksFile, WorkerCard};
@@ -129,15 +129,16 @@ impl Pairing {
         Ok(Contact::new(me, at))
     }
 
-    /// Dials the deck at `contact` by the dial rule. The node keeps the pin of its relay
-    /// address: it uses it, keeps a pin learned through an opened dial, and drops the pin of
-    /// an address where the deck answered directly (rules 19a, 21 and 21a).
+    /// Dials the deck at `contact` by the dial rule. The node keeps the pin of its
+    /// `host:port`: it uses it, keeps a pin learned through an opened dial, and drops the pin
+    /// of a `host:port` where the deck answered directly (rules 19a, 21 and 21a).
     async fn dial(&self, contact: &Contact) -> Result<lattice_quic::QuicConn, &'static str> {
         let local = self.transport.local_addr().map_err(|e| e.code())?;
         let addr = resolve(contact.at(), local).await?;
+        let host = contact.at().to_string();
         let dialed = self
             .transport
-            .dial_at(contact.node(), addr, None)
+            .dial_at(contact.node(), addr, RelayPin::Kept(&host))
             .await
             .map_err(|e: TransportError| e.code())?;
         if let Some(id) = dialed.learned() {

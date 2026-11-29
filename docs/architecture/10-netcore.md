@@ -73,7 +73,7 @@ Config calls are not events: `set_home`, `acquire`, `release`, `route` and `forg
 4. A relay message goes to its registration's `RelayClient`; Relay rules 15, 16 and 22 hold. Only the answer to the last `REGISTER` counts. The client sends with its old token until the matching `REG_OK`. The relay drops those `SEND`s once it processed the new `REGISTER` (Relay rule 9), and quinn retransmits them.
 5. A `REG_OK` that ends an open round sends `Status{poke: true}` to every peer routed through that registration.
 6. The first `PONG` in a stall ends its probes (rule 11). `RelayClient` reports a `PONG` with an unchanged address as `ClientEvent::Pong`. With an unchanged observed address it also sends `Status{poke: true}` to every peer routed through that registration: the relay path works. A `PONG` with a new observed address opens a rebind round instead (Relay rule 16); its `REG_OK` pokes (rule 5).
-7. A `RECV` sets `last_rx = now` and clears `unanswered_since`. It routes the peer through that relay (Connect sequence step 6). A changed route sends `Status{poke: false}` with the new `path`. A stalled peer becomes healthy and gets `Status{healthy: true, poke: true}`.
+7. A `RECV` from a tracked peer sets `last_rx = now` and clears `unanswered_since`. Only `route` tracks a peer: a dial through a relay, or `Node` once an inbound connection through it is up. A `RECV` from any other source is only a packet for the endpoint, so junk sources cost no state, stalls or probes. It routes the peer through that relay (Connect sequence step 6). A changed route sends `Status{poke: false}` with the new `path`. A stalled peer becomes healthy and gets `Status{healthy: true, poke: true}`.
 
 ### `Tick`
 

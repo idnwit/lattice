@@ -103,6 +103,9 @@ impl Identity {
             QuicServerConfig::try_from(tls).map_err(|e| TransportError::Io(e.to_string()))?;
         let mut cfg = quinn_proto::ServerConfig::with_crypto(Arc::new(crypto));
         cfg.transport_config(transport_config()?);
+        // A client never moves a connection to another address until M2.5 validates direct
+        // paths: a replayed packet must not either (01-transport.md, Paths rule 10; D3).
+        cfg.migration(false);
         Ok(cfg)
     }
 

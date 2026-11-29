@@ -184,10 +184,12 @@ impl Sim {
         assert!(self.core.relays.home().unwrap().client.is_registered());
     }
 
-    /// Registered at `R` by −5000 and the worker heard through it at `last_rx`.
+    /// Registered at `R` by `last_rx` − 4000; a connection routed the worker through it,
+    /// and it was heard at `last_rx`.
     pub(super) fn linked(last_rx: i64) -> Self {
         let mut s = Self::new();
         s.registered(last_rx - 4000);
+        s.core.route(t(last_rx - 4000), worker(), r());
         s.from(last_rx, r(), &recv(worker()));
         s
     }

@@ -47,6 +47,8 @@ mod tests;
 mod tests_lifecycle;
 #[cfg(test)]
 mod tests_relay;
+#[cfg(test)]
+mod tests_relay_more;
 
 /// Longest wait of a drain for the peers to be told (01-transport.md, Transport trait
 /// rule 3; proposed).
@@ -108,8 +110,9 @@ pub(crate) struct Node {
     probes: Vec<relay::RelayProbe>,
     /// Peers dialed through their own relay: address and id (D49).
     peer_relays: BTreeMap<NodeId, (SocketAddr, NodeId)>,
-    /// Relay ids pinned on first contact by the dial rule, by relay address (D54).
-    pins: BTreeMap<SocketAddr, NodeId>,
+    /// Relay ids pinned on first contact by the dial rule, by the contact's `host:port`
+    /// (D54; specs/02-connectivity.md, rule 21).
+    pins: BTreeMap<String, NodeId>,
     relays_shown: Vec<RelayStatus>,
     /// Direct-only mode accepts QUIC from any address; relay mode only from virtual ones
     /// (01-transport.md, Paths rule 10).
@@ -245,6 +248,17 @@ impl Node {
         None
     }
 
+    /// A virtual address, or the address a direct dial of this node went to.
+    fn known_source(&self, from: SocketAddr) -> bool {
+        self.vaddrs.node_at(from).is_some()
+            || self.conns.values().any(|c| {
+                c.kind == PathKind::Direct
+                    && c.quinn
+                        .as_ref()
+                        .is_some_and(|(_, q)| q.remote_address() == from)
+            })
+    }
+
     /// The earliest instant `Node` needs a `Timer` (rule 4), as a `Duration` since the epoch.
     pub(crate) fn deadline(&mut self) -> Option<Duration> {
         let conns = self
@@ -272,6 +286,12 @@ impl Node {
 
     /// A QUIC datagram from `from`: a real address, or a peer's virtual one.
     fn quic(&mut self, at: Instant, from: SocketAddr, bytes: BytesMut) {
+        if !self.accept_direct && !self.known_source(from) {
+            // Relay mode: QUIC only from a peer's virtual address or a direct dial's
+            // address (01-transport.md, Paths rule 10). A raw replay from elsewhere never
+            // reaches a connection.
+            return;
+        }
         self.buf.clear();
         match self
             .endpoint

@@ -157,16 +157,20 @@ impl Node {
     }
 
     pub(super) fn signal(&mut self, at: Instant, signal: Signal) {
-        if signal == Signal::TransportDropped {
-            self.transport_alive = false;
-            return;
+        match signal {
+            Signal::TransportDropped => {
+                self.transport_alive = false;
+                return;
+            }
+            Signal::Cancelled { call } => return self.cancelled(call),
+            _ => {}
         }
         let key = match signal {
             Signal::Close { conn, .. }
             | Signal::ConnDropped { conn, .. }
             | Signal::SendEnded { conn, .. }
             | Signal::RecvDropped { conn, .. } => conn,
-            Signal::TransportDropped => return,
+            Signal::TransportDropped | Signal::Cancelled { .. } => return,
         };
         let Some(c) = self.conns.get_mut(&key) else {
             return;

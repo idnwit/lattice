@@ -1,7 +1,7 @@
 //! Peers, routes and the stall check (10-netcore.md, rules 6, 7, 10, 11).
 
 use super::relays::{Reg, Relays, RoundKind, same_endpoint};
-use super::{Action, Ctx, MAX_PEERS, PROBE_LOSS, STALL_IDLE, STALL_PROBE, STALL_SILENCE, Status};
+use super::{Action, Ctx, PROBE_LOSS, STALL_IDLE, STALL_PROBE, STALL_SILENCE, Status};
 use super::{relays::Probe, round};
 use lattice_key::NodeId;
 use std::collections::BTreeMap;
@@ -51,22 +51,18 @@ impl Peer {
     }
 }
 
-/// Rule 7: a `RECV` from `src` through the relay at `via`.
+/// Rule 7: a `RECV` from `src` through the relay at `via`. Only a tracked peer (a dial or
+/// a connection routed it) changes; any other source is only a packet for the QUIC endpoint.
 pub(super) fn on_recv(
     peers: &mut BTreeMap<NodeId, Peer>,
     ctx: &mut Ctx<'_>,
     src: NodeId,
     via: SocketAddr,
 ) {
-    if !peers.contains_key(&src) && peers.len() >= MAX_PEERS {
+    let Some(p) = peers.get_mut(&src) else {
         return;
-    }
-    let mut changed = false;
-    let p = peers.entry(src).or_insert_with(|| {
-        changed = true;
-        Peer::new(via, ctx.now)
-    });
-    changed |= !same_endpoint(p.via, via);
+    };
+    let changed = !same_endpoint(p.via, via);
     p.via = via;
     p.last_rx = ctx.now;
     p.unanswered_since = None;
