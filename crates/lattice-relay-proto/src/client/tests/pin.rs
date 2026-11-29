@@ -85,9 +85,10 @@ fn a_pinned_client_accepts_a_cookie_without_an_id() {
     assert_eq!(register_now(&mut c, [2; 16]), ([9; 16], *id(0).as_bytes()));
 }
 
-/// Relay invariant 10: the expected id (pin or peer address) always beats first contact.
+/// Relay invariant 10, specs/02-connectivity.md rule 23: against the pin for a peer's relay,
+/// a `COOKIE` with another id is a mismatch; the pin is kept and never replaced by it.
 #[test]
-fn a_peer_address_id_overrides_first_contact() {
+fn a_peer_relay_cookie_against_the_pin_is_a_mismatch() {
     let mut c = RelayClient::new(Some(id(0)));
     register_now(&mut c, [1; 16]);
     let got = c.on_datagram(Duration::ZERO, &cookie_from(Some(id(5)), [9; 16], [1; 16]));

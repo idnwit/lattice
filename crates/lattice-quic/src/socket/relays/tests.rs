@@ -128,10 +128,10 @@ proptest! {
     }
 }
 
-/// Relay invariant 10, specs/02-connectivity.md rule 23: a held id for that relay refuses
-/// the dial at once, and no registration is added.
+/// Relay invariant 10, specs/02-connectivity.md rule 23: a registration held at that relay
+/// with another id refuses the dial at once, and no registration is added.
 #[test]
-fn a_peer_address_with_another_id_than_the_pin_dials_nothing() {
+fn a_held_registration_with_another_id_refuses_the_dial() {
     let mut r = Relays::new(HomeRelay::new(at(A), id(100)));
     assert_eq!(
         r.acquire(at(A), id(9)),

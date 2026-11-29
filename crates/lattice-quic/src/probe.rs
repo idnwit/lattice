@@ -1,93 +1,88 @@
-//! The relay probe of the dial rule (specs/02-connectivity.md, rule 19a; D54): is a
-//! contact's `host:port` a relay or the node itself?
+//! The relay leg of the dial rule (specs/02-connectivity.md, rule 19a; D54): is a contact's
+//! `host:port` a relay?
 //!
-//! A probe sends `REGISTER` with an all-zero cookie from its own socket. A relay answers
-//! `COOKIE` before any rate limit or signature check and creates no state (01-transport.md,
-//! Relay rules 17–18 and 25). A QUIC endpoint drops the datagram: `0x01` is no QUIC packet.
+//! The probe sends `REGISTER`s with all-zero `node_id`, signature and cookie from its own
+//! socket (01-transport.md, Relay rule 29). They name no node. A relay answers `COOKIE`
+//! before it reads either field and creates no state (Relay rules 17–18). A QUIC endpoint
+//! drops them: `0x01` is no QUIC packet. The probe reads only a `COOKIE` from the probed
+//! `ip:port` that echoes one of its nonces (rule 19a step 4), so Paths rule 10 never sees it.
 
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
-use lattice_key::{NodeId, NodeKey};
-use lattice_relay_proto::{IdError, RelayClient};
+use lattice_relay_proto::{ProbeAnswer, encode_probe, probe_answer};
 use tokio::net::UdpSocket;
 use tokio::time::Instant;
 
 use crate::tls;
 
-/// How long a probe waits for a `COOKIE` before it calls `host:port` the node itself
-/// (specs/02-connectivity.md, rule 19a; proposed).
-pub const RELAY_PROBE_WAIT: Duration = Duration::from_secs(1);
+/// The budget of one dial by the dial rule: race, registration and handshake
+/// (specs/02-connectivity.md, rule 19a step 8; proposed).
+pub const DIAL_BUDGET: Duration = Duration::from_secs(5);
 
-/// `REGISTER`s one probe sends (rule 19a; proposed).
-const PROBE_TRIES: u32 = 3;
+/// Gap before the second probe; each later gap doubles: probes at 0, 0.3, 0.9, 2.1 and
+/// 4.5 s within [`DIAL_BUDGET`] (rule 19a step 3; proposed).
+const PROBE_FIRST_GAP: Duration = Duration::from_millis(300);
 
-/// Gap between two probe `REGISTER`s (rule 19a; proposed).
-const PROBE_GAP: Duration = Duration::from_millis(300);
+/// Most probes one race sends; the budget ends the race before a sixth.
+const PROBE_MAX: usize = 5;
 
 /// Largest datagram a probe reads: a `COOKIE` is 65 bytes.
 const PROBE_BUF: usize = 512;
 
-/// What answered a probe.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Probe {
-    /// A relay, with the id its `COOKIE` carried: pin it on first contact (rule 21).
-    Relay(NodeId),
-    /// A relay whose `COOKIE` carried no id (`relay.no_id`, rule 24).
-    RelayNoId,
-    /// No relay answered within [`RELAY_PROBE_WAIT`]: dial the node itself.
-    Silent,
-}
-
-/// Probes `at` for a relay, signing the `REGISTER`s with `key` (01-transport.md, Relay
-/// rule 25: no id expected, so the relay checks no signature).
+/// Probes `at` until a relay answers or `until`. `None`: no relay answered.
 ///
 /// # Errors
 ///
-/// The probe socket cannot bind. A send error counts as silence.
-pub(crate) async fn probe_relay(key: &NodeKey, at: SocketAddr) -> std::io::Result<Probe> {
+/// The probe socket cannot bind. A send error counts as a lost datagram.
+pub(crate) async fn probe_relay(
+    at: SocketAddr,
+    until: Instant,
+) -> std::io::Result<Option<ProbeAnswer>> {
     let bind: SocketAddr = match at {
         SocketAddr::V4(_) => (Ipv4Addr::UNSPECIFIED, 0).into(),
         SocketAddr::V6(_) => (Ipv6Addr::UNSPECIFIED, 0).into(),
     };
     let udp = UdpSocket::bind(bind).await?;
-    let start = Instant::now();
-    let deadline = start + RELAY_PROBE_WAIT;
-    let mut client = RelayClient::new(None);
+    let mut nonces = Vec::with_capacity(PROBE_MAX);
     let mut buf = vec![0u8; PROBE_BUF];
-    for n in 0..PROBE_TRIES {
+    let mut gap = PROBE_FIRST_GAP;
+    let mut next = Instant::now();
+    while next < until && nonces.len() < PROBE_MAX {
         let Some(nonce) = tls::random_nonce() else {
             tracing::error!("os rng failed: relay probe skipped");
-            return Ok(Probe::Silent);
+            break;
         };
+        nonces.push(nonce);
         let mut out = Vec::new();
-        client.register(key, nonce, crate::socket::unix_secs(), &mut out);
-        // A lost send is a lost datagram: the next try or the deadline covers it.
+        encode_probe(nonce, crate::socket::unix_secs(), &mut out);
+        // A lost send is a lost datagram: the next probe or the budget covers it.
         if let Err(e) = udp.send_to(&out, at).await {
             tracing::debug!(%e, "relay probe send failed");
         }
-        let until = if n.saturating_add(1) == PROBE_TRIES {
-            deadline
+        next += gap;
+        gap = gap.saturating_mul(2);
+        let listen_until = if nonces.len() < PROBE_MAX {
+            next.min(until)
         } else {
-            (Instant::now() + PROBE_GAP).min(deadline)
+            until
         };
-        if let Some(probe) = listen(&udp, at, &mut client, &mut buf, start, until).await {
-            return Ok(probe);
+        if let Some(answer) = listen(&udp, at, &nonces, &mut buf, listen_until).await {
+            return Ok(Some(answer));
         }
     }
-    Ok(Probe::Silent)
+    // No more probes: the rest of the budget may still bring a late answer.
+    Ok(listen(&udp, at, &nonces, &mut buf, until).await)
 }
 
-/// Reads datagrams from `at` until `until`. `Some` once the client learned a relay id or
-/// stopped on a `COOKIE` without one.
+/// Reads datagrams until `until`. `Some` on a `COOKIE` from `at` echoing one of `nonces`.
 async fn listen(
     udp: &UdpSocket,
     at: SocketAddr,
-    client: &mut RelayClient,
+    nonces: &[[u8; 16]],
     buf: &mut [u8],
-    start: Instant,
     until: Instant,
-) -> Option<Probe> {
+) -> Option<ProbeAnswer> {
     loop {
         let (n, from) = match tokio::time::timeout_at(until, udp.recv_from(buf)).await {
             Ok(Ok(got)) => got,
@@ -96,14 +91,8 @@ async fn listen(
         if !crate::socket::same_endpoint(from, at) {
             continue;
         }
-        let bytes = buf.get(..n).unwrap_or_default();
-        // The event itself does not matter: the client pins or stops on a `COOKIE`.
-        let _event = client.on_datagram(start.elapsed(), bytes);
-        if let Some(id) = client.relay_id() {
-            return Some(Probe::Relay(id));
-        }
-        if client.stopped() == Some(IdError::Missing) {
-            return Some(Probe::RelayNoId);
+        if let Some(answer) = probe_answer(buf.get(..n).unwrap_or_default(), nonces) {
+            return Some(answer);
         }
     }
 }

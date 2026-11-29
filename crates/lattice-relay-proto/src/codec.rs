@@ -274,7 +274,7 @@ pub fn encode(msg: &RelayMsg<'_>, out: &mut Vec<u8>) {
 }
 
 /// `[kind][parts...]`: fixed fields in wire order.
-fn put(kind: MsgKind, parts: &[&[u8]], out: &mut Vec<u8>) {
+pub(crate) fn put(kind: MsgKind, parts: &[&[u8]], out: &mut Vec<u8>) {
     out.push(kind as u8);
     for part in parts {
         out.extend_from_slice(part);

@@ -29,6 +29,7 @@
 //! - [`RelayEngine`]: server side; owns the token table (`token → (node_id, src addr, expiry)`)
 //!   and turns one datagram into what to send.
 //! - [`RelayClient`]: client side; register, keepalive, wrap `SEND`, unwrap `RECV`.
+//! - [`encode_probe`], [`probe_answer`]: the relay probe of the dial rule (Relay rule 29).
 
 #![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 #![deny(clippy::cast_possible_truncation)]
@@ -36,6 +37,7 @@
 mod client;
 mod codec;
 mod engine;
+mod probe;
 mod table;
 
 pub use client::{
@@ -47,3 +49,4 @@ pub use codec::{
     decode, encode,
 };
 pub use engine::{DEFAULT_TTL, EngineOutput, Now, RelayEngine, Transmit};
+pub use probe::{ProbeAnswer, encode_probe, probe_answer};

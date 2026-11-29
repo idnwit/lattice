@@ -14,7 +14,7 @@ use lattice_control::{RelayPlan, Reply};
 use lattice_key::NodeId;
 use lattice_quic::QuicTransport;
 use lattice_sync_proto::{Contact, HostPort, Invite, PAIR_TIMEOUT};
-use lattice_transport::{Registration, RelayStatus, Transport, TransportError};
+use lattice_transport::{PathKind, Registration, RelayStatus, Transport, TransportError};
 use lattice_worker::{DecksFile, WorkerCard};
 use tokio::sync::watch;
 use tokio::time::{Instant, timeout_at};
@@ -133,7 +133,8 @@ impl Pairing {
     }
 
     /// Dials the deck at `contact` by the dial rule, with the pin of its `host:port`; keeps
-    /// a pin learned on first contact (rules 19a and 21).
+    /// a pin learned through an opened dial, and drops the pin of a `host:port` where the
+    /// deck answered directly (rules 19a, 21 and 21a).
     async fn dial(&self, contact: &Contact) -> Result<lattice_quic::QuicConn, &'static str> {
         let local = self.transport.local_addr().map_err(|e| e.code())?;
         let addr = resolve(contact.at(), local).await?;
@@ -146,6 +147,8 @@ impl Pairing {
         if let Some(id) = dialed.learned() {
             tracing::info!(relay = %contact.at(), relay_id = %id, "deck relay pinned on first contact");
             self.pins().insert(contact.at().clone(), id);
+        } else if dialed.path() == PathKind::Direct {
+            self.pins().remove(contact.at());
         }
         Ok(dialed.into_conn())
     }
@@ -176,16 +179,17 @@ async fn registered(
     }
 }
 
-/// The first address of the deck's `host:port` in the family of `local`, the transport's
-/// socket (`relay.unresolved` when there is none).
+/// The first address, in resolver order, of the deck's `host:port` in the family of
+/// `local`, the transport's socket (specs/02-connectivity.md, rule 19a step 1;
+/// `transport.unresolved` when there is none).
 async fn resolve(at: &HostPort, local: SocketAddr) -> Result<SocketAddr, &'static str> {
     let host = at.host().to_string();
     let mut addrs = tokio::net::lookup_host((host.as_str(), at.port()))
         .await
-        .map_err(|_| "relay.unresolved")?;
+        .map_err(|_| "transport.unresolved")?;
     addrs
         .find(|a| a.is_ipv4() == local.is_ipv4())
-        .ok_or("relay.unresolved")
+        .ok_or("transport.unresolved")
 }
 
 #[cfg(test)]
