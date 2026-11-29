@@ -71,7 +71,7 @@ mod add_deck {
     fn valid_code() -> String {
         use lattice_sync_proto::{Contact, Invite, PairSecret};
         let deck = lattice_key::NodeKey::from_secret(lattice_key::SecretKeyBytes::new([4; 32]));
-        let contact = Contact::Direct("127.0.0.1:9".parse().unwrap());
-        Invite::new(deck.node_id(), contact, PairSecret::new([1; 32])).encode()
+        let contact = Contact::new(deck.node_id(), "127.0.0.1:9".parse().unwrap());
+        Invite::new(contact, PairSecret::new([1; 32])).encode()
     }
 }

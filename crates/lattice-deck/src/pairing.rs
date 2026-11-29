@@ -1,30 +1,26 @@
 //! The deck side of pairing behind the Add worker dialog (specs/01-pairing.md, Invite flow;
 //! D53).
 //!
-//! One pairing endpoint per deck process: a QUIC socket on `0.0.0.0:0`, bound at start, that
-//! serves pairing connections ([`serve_pairings`]) for the deck's whole life. It refuses
-//! every connection while no invite is `Waiting` (rule 4). Each invite is a task: it puts a
-//! new [`PendingInvite`] in the server (the old secret stops working at once), gives it the
+//! One pairing endpoint per deck process: the deck transport ([`DeckNet`]), bound at start,
+//! serves pairing connections ([`serve_pairings`]) for the deck's whole life. Links dial
+//! from the same transport, so the deck holds one registration per relay. It refuses every
+//! connection while no invite is `Waiting` (rule 4). Each invite is a task: it puts a new
+//! [`PendingInvite`] in the server (the old secret stops working at once), waits for the
 //! deck's contact, and ends it after `INVITE_TTL`.
 //!
-//! The deck has no relay setting yet (ROADMAP M2.8), so it runs as relay `none`: its contact
-//! is `Contact::Direct(<advertised ip>:<port>)`, and the invite is `Waiting` at once.
-//! TBD: with a home relay, the invite stays `Registering` until `REG_OK`, and the contact is
-//! the public address (specs/02-connectivity.md, rules 17–18). Should pairing and links then
-//! share one transport, so the deck holds one registration per relay?
+//! With a home relay the invite stays `Registering` until `REG_OK`, and the contact is the
+//! public address; with relay `none` it is `<advertised ip>:<port>` at once
+//! (specs/02-connectivity.md, rules 17–18; D54).
 //!
 //! The command holds the pairing secret: it goes to the dialog and the clipboard, never to
 //! a log.
 
-use std::net::{Ipv4Addr, SocketAddr};
 use std::rc::Rc;
 
 use lattice_deck_core::{
     DeckFiles, INVITE_TTL, InvitePhase, PAIR_TIMEOUT, PairedWorker, PairingServer, PendingInvite,
     RECONNECT_FIRST, WorkerList, random_secret, serve_pairings,
 };
-use lattice_quic::{QuicConfig, QuicTransport};
-use lattice_sync_proto::Contact;
 use nsh_core::prelude::*;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::watch;
@@ -32,20 +28,22 @@ use tokio::sync::watch;
 use crate::data::host_name;
 use crate::invite::{InviteCommand, InviteDialog};
 use crate::link::Cmd;
+use crate::net::DeckNet;
 
 /// Saves a paired worker; `Err` is a code.
 type Save = Box<dyn Fn(&PairedWorker) -> Result<(), String>>;
 /// Hears a pairing after its save.
 type Heard = Box<dyn Fn(&PairedWorker)>;
 
-/// The deck's pairing server and the port its endpoint listens on.
+/// The deck's pairing server and the transport it serves on.
 pub(crate) struct Endpoint {
     server: PairingServer<Save, Heard>,
-    port: u16,
+    /// The deck transport; the link dials from it too.
+    pub(crate) net: Rc<DeckNet>,
 }
 
 /// The endpoint once bound; `Err` holds the code when it could not be.
-type Ready = Option<Result<Rc<Endpoint>, String>>;
+pub(crate) type Ready = Option<Result<Rc<Endpoint>, String>>;
 
 /// What the pairing tasks read and write. `Copy`.
 #[derive(Clone, Copy)]
@@ -78,10 +76,10 @@ impl Pairing {
                         return;
                     }
                 };
-                let (transport, endpoint) = endpoint;
                 ready.send_replace(Some(Ok(endpoint.clone())));
                 let sleep = || timer(PAIR_TIMEOUT);
-                let e = serve_pairings(&transport, &endpoint.server, sleep).await;
+                let transport = endpoint.net.transport().as_ref();
+                let e = serve_pairings(transport, &endpoint.server, sleep).await;
                 tracing::warn!(code = e.code(), "pairing endpoint closed");
             });
         });
@@ -152,40 +150,48 @@ impl Pairing {
     }
 }
 
-/// Binds the pairing endpoint with the deck key.
-async fn bind(pairing: Pairing) -> Result<(QuicTransport, Rc<Endpoint>), String> {
+/// Binds the deck transport (relay setting, deck key) and its pairing server.
+async fn bind(pairing: Pairing) -> Result<Rc<Endpoint>, String> {
     let files = pairing
         .files
         .get()
         .ok_or_else(|| "deck.data_dir".to_owned())?;
-    let key = files.node_key().map_err(|_| "deck.key".to_owned())?;
-    let bind = SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), 0);
-    let transport = QuicTransport::bind(QuicConfig::direct_lan(key, bind))
-        .await
-        .map_err(|e| e.code().to_owned())?;
-    let port = transport
-        .local_addr()
-        .map_err(|e| e.code().to_owned())?
-        .port();
+    let net = Rc::new(DeckNet::bind(files.clone()).await?);
     let save: Save = Box::new(move |w: &PairedWorker| save_worker(&files, w));
     let heard: Heard = Box::new(move |w: &PairedWorker| pairing.paired(w));
     let server = PairingServer::new(host_name(), save, heard);
-    Ok((transport, Rc::new(Endpoint { server, port })))
+    Ok(Rc::new(Endpoint { server, net }))
 }
 
-/// Invite `generation`: make it, show its code, end it after `INVITE_TTL` (rules 1–3).
+/// Invite `generation`: make it, wait for the deck's contact, show its code, end it after
+/// `INVITE_TTL` (rules 1–3).
 async fn invite(pairing: Pairing, generation: u64) {
     let endpoint = match endpoint(pairing).await {
         Ok(endpoint) => endpoint,
         Err(code) => return pairing.report(generation, InvitePhase::Ended(code), None),
     };
-    let made = make(pairing, &endpoint);
-    let (phase, command) = match made {
-        Ok(cmd) => (InvitePhase::Waiting, cmd),
-        Err(code) => (InvitePhase::Ended(code), None),
-    };
-    pairing.report(generation, phase, command);
-    timer(INVITE_TTL).await;
+    if let Err(code) = random_secret().map(|s| endpoint.server.set_invite(PendingInvite::new(s))) {
+        tracing::warn!(kind = %code.kind(), "no pairing secret");
+        let phase = InvitePhase::Ended("pair.rng".to_owned());
+        return pairing.report(generation, phase, None);
+    }
+    pairing.report(generation, InvitePhase::Registering, None);
+    let ttl = timer(INVITE_TTL);
+    tokio::pin!(ttl);
+    tokio::select! {
+        contact = endpoint.net.contact() => {
+            let (phase, command) = endpoint.server.with_invite(|i| {
+                match contact {
+                    Ok(contact) => i.registered(contact),
+                    Err(code) => i.relay_failed(&code),
+                }
+                (i.phase().clone(), i.command().map(InviteCommand))
+            }).unwrap_or((InvitePhase::Registering, None));
+            pairing.report(generation, phase, command);
+            (&mut ttl).await;
+        }
+        () = &mut ttl => {}
+    }
     let ended = endpoint.server.with_invite(|i| {
         i.expire();
         i.phase().clone()
@@ -193,26 +199,6 @@ async fn invite(pairing: Pairing, generation: u64) {
     if let Some(phase) = ended {
         pairing.report(generation, phase, None);
     }
-}
-
-/// A new invite in the server, with the deck's direct contact: the command to show.
-fn make(pairing: Pairing, endpoint: &Endpoint) -> Result<Option<InviteCommand>, String> {
-    let files = pairing
-        .files
-        .get()
-        .ok_or_else(|| "deck.data_dir".to_owned())?;
-    let deck = files
-        .node_key()
-        .map_err(|_| "deck.key".to_owned())?
-        .node_id();
-    let secret = random_secret().map_err(|_| "pair.rng".to_owned())?;
-    let ip = lattice_quic::advertise_ip(None).map_err(|_| "pair.no_route".to_owned())?;
-    let mut invite = PendingInvite::new(deck, secret);
-    // Relay `none`: the contact is known at once (specs/02-connectivity.md, rule 18).
-    invite.registered(Contact::Direct(SocketAddr::new(ip, endpoint.port)));
-    let command = invite.command().map(InviteCommand);
-    endpoint.server.set_invite(invite);
-    Ok(command)
 }
 
 /// The bound endpoint, waiting for the bind when it is still running.

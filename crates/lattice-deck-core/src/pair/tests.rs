@@ -23,14 +23,15 @@ fn wrong() -> PairSecret {
     PairSecret::new([8; 32])
 }
 
-fn worker_contact() -> Contact {
-    Contact::Direct("192.168.1.5:7441".parse().unwrap())
+/// The contact a worker `peer` sends: its own address.
+fn worker_contact(peer: NodeId) -> Contact {
+    Contact::new(peer, "192.168.1.5:7441".parse().unwrap())
 }
 
 /// A `Waiting` invite with [`secret`].
 fn waiting() -> PendingInvite {
-    let mut p = PendingInvite::new(id(1), secret());
-    p.registered(Contact::Direct("192.168.1.9:5000".parse().unwrap()));
+    let mut p = PendingInvite::new(secret());
+    p.registered(Contact::new(id(1), "192.168.1.9:5000".parse().unwrap()));
     p
 }
 
@@ -44,11 +45,13 @@ enum Script {
     Request,
     /// Connects and sends nothing.
     Silent,
+    /// Sends `PairRequest` with a contact that names another node.
+    OtherContact,
 }
 
 async fn worker(
-    mut to_deck: DuplexStream,
-    mut from_deck: DuplexStream,
+    (mut to_deck, mut from_deck): (DuplexStream, DuplexStream),
+    peer: NodeId,
     secret: PairSecret,
     script: Script,
 ) -> Option<Message> {
@@ -59,7 +62,11 @@ async fn worker(
     let req = Message::PairRequest {
         secret,
         name: "build\n01".to_owned(),
-        contact: worker_contact(),
+        contact: worker_contact(if script == Script::OtherContact {
+            id(99)
+        } else {
+            peer
+        }),
     };
     let mut wire = Vec::new();
     encode(&req, &mut wire).unwrap();
@@ -87,7 +94,7 @@ fn dial(
 ) -> (Closed, tokio::task::JoinHandle<Option<Message>>) {
     let (w_to_d, d_from_w) = tokio::io::duplex(4096);
     let (d_to_w, w_from_d) = tokio::io::duplex(4096);
-    let task = tokio::spawn(worker(w_to_d, w_from_d, secret, script));
+    let task = tokio::spawn(worker((w_to_d, w_from_d), peer, secret, script));
     let closed = Closed::default();
     tx.send((peer, d_from_w, d_to_w, closed.clone())).unwrap();
     (closed, task)
@@ -118,7 +125,7 @@ fn server(log: &Log, fail_save: bool) -> Server {
                 .push(format!("saved {} {}", w.name, w.contact));
             Ok(())
         }),
-        Box::new(move |w: &PairedWorker| heard.lock().unwrap().push(format!("paired {}", w.id))),
+        Box::new(move |w: &PairedWorker| heard.lock().unwrap().push(format!("paired {}", w.id()))),
     )
 }
 
@@ -163,7 +170,7 @@ async fn deck_saves_before_pair_ok() {
                 name: "minh-mbp".to_owned()
             })
         );
-        let want = format!("saved build 01 {}", worker_contact());
+        let want = format!("saved build 01 {}", worker_contact(id(2)));
         assert_eq!(
             log.lock().unwrap().first(),
             Some(&want),
@@ -224,7 +231,7 @@ async fn an_unknown_node_outside_waiting_is_refused() {
     })
     .await;
     // An invite still registering: no code shown, nothing served.
-    srv.set_invite(PendingInvite::new(id(1), secret()));
+    srv.set_invite(PendingInvite::new(secret()));
     with_deck(&srv, |tx| async move {
         let (slot, _t) = dial(&tx, id(4), secret(), Script::Silent);
         srv_refused(&slot).await;
@@ -324,4 +331,21 @@ async fn a_failed_save_refuses_and_ends_the_invite() {
         Some(InvitePhase::Ended("deck.workers_write".to_owned()))
     );
     assert!(log.lock().unwrap().is_empty(), "no paired event");
+}
+
+/// specs/01-pairing.md, Invariant 11 and rule 8: the contact must name the TLS NodeId.
+#[tokio::test]
+async fn a_contact_for_another_node_is_refused() {
+    let log = Log::default();
+    let srv = server(&log, false);
+    srv.set_invite(waiting());
+    with_deck(&srv, |tx| async move {
+        let (slot, task) = dial(&tx, id(2), secret(), Script::OtherContact);
+        assert_eq!(task.await.unwrap(), None, "no PairOk");
+        assert_eq!(closed(&slot), Some(CloseReason::Refused));
+    })
+    .await;
+    assert!(log.lock().unwrap().is_empty(), "nothing saved");
+    let phase = srv.with_invite(|i| i.phase().clone());
+    assert_eq!(phase, Some(InvitePhase::Waiting), "the secret stays unused");
 }

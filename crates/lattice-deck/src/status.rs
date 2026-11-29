@@ -1,7 +1,7 @@
 //! The active worker's link state, and the worker rail built from the worker list
 //! (specs/02-connectivity.md, Link states; specs/01-pairing.md, UI rule 1). Sans-IO.
 
-use lattice_deck_core::{WorkerList, monogram};
+use lattice_deck_core::{PairedWorker, WorkerList, monogram};
 use lattice_deck_ui::components::{RailItem, Status};
 use lattice_transport::{PathInfo, PathKind};
 
@@ -46,12 +46,12 @@ impl LinkState {
 /// One rail entry per paired worker, in pairing order. The latest is the active one: it is
 /// selected and shows the link state; the others show offline (M1 links one worker).
 pub(crate) fn rail_items(workers: &WorkerList, link: &LinkState) -> Vec<RailItem> {
-    let active = workers.latest().map(|w| w.id);
+    let active = workers.latest().map(PairedWorker::id);
     workers
         .workers()
         .iter()
         .map(|w| {
-            let selected = Some(w.id) == active;
+            let selected = Some(w.id()) == active;
             RailItem {
                 mono: monogram(&w.name),
                 status: Some(if selected {
@@ -68,7 +68,6 @@ pub(crate) fn rail_items(workers: &WorkerList, link: &LinkState) -> Vec<RailItem
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lattice_deck_core::PairedWorker;
     use lattice_key::{NodeKey, SecretKeyBytes};
     use std::time::Duration;
 
@@ -76,9 +75,9 @@ mod tests {
         let mut list = WorkerList::default();
         for (i, name) in names.iter().enumerate() {
             let seed = u8::try_from(i + 1).unwrap();
+            let id = NodeKey::from_secret(SecretKeyBytes::new([seed; 32])).node_id();
             list.add(PairedWorker {
-                id: NodeKey::from_secret(SecretKeyBytes::new([seed; 32])).node_id(),
-                contact: "172.16.55.6:7441".parse().unwrap(),
+                contact: lattice_sync_proto::Contact::new(id, "172.16.55.6:7441".parse().unwrap()),
                 name: (*name).to_owned(),
             });
         }

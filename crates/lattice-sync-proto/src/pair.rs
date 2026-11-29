@@ -65,10 +65,9 @@ impl fmt::Debug for PairSecret {
 
 /// A deck's one-time offer to pair (specs/01-pairing.md, Invite code).
 ///
-/// Field order is the postcard layout: deck, contact, secret.
+/// Field order is the postcard layout: contact, secret. The contact names the deck (D54).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Invite {
-    deck: NodeId,
     contact: Contact,
     secret: PairSecret,
 }
@@ -93,21 +92,17 @@ impl InviteError {
 }
 
 impl Invite {
-    /// An invite from `deck`, reached at `contact`.
-    pub fn new(deck: NodeId, contact: Contact, secret: PairSecret) -> Self {
-        Self {
-            deck,
-            contact,
-            secret,
-        }
+    /// An invite from the deck at `contact`.
+    pub fn new(contact: Contact, secret: PairSecret) -> Self {
+        Self { contact, secret }
     }
 
-    /// The deck to dial and pin.
+    /// The deck to dial and pin: the node of the contact.
     pub fn deck(&self) -> NodeId {
-        self.deck
+        self.contact.node()
     }
 
-    /// Where the deck is reached.
+    /// The deck's address.
     pub fn contact(&self) -> &Contact {
         &self.contact
     }

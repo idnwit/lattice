@@ -4,7 +4,7 @@ use crate::config::{Mode, QuicConfig};
 use crate::socket::MagicSocket;
 use crate::tls::{self, Identity, Mtu};
 use bytes::Bytes;
-use lattice_key::NodeId;
+use lattice_key::{NodeId, NodeKey};
 use lattice_transport::{
     CloseReason, Conn, HomeRelay, PathInfo, PathKind, RecvStream, RelayStatus, SendStream,
     Transport, TransportError,
@@ -14,8 +14,9 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+mod at;
 mod dial;
-
+pub use at::Dialed;
 use dial::PeerRelay;
 
 /// Application close code for [`CloseReason::Refused`] (01-transport.md, Transport trait).
@@ -64,6 +65,8 @@ pub struct QuicTransport {
     endpoint: quinn::Endpoint,
     local_id: NodeId,
     identity: Identity,
+    /// The node key; [`QuicTransport::dial_at`] binds separate transports with it.
+    key: Arc<NodeKey>,
     /// Address book for direct mode.
     peers: Mutex<BTreeMap<NodeId, SocketAddr>>,
     /// Relay mode: peers reached through their own relay. Others go through the home relay.
@@ -89,24 +92,24 @@ impl QuicTransport {
 
     /// Plain UDP socket at `cfg.bind`, quinn's own socket driver.
     fn bind_direct(cfg: QuicConfig) -> Result<Self, TransportError> {
-        let local_id = cfg.key.node_id();
-        let identity = Identity::new(Arc::new(cfg.key), Mtu::Discover);
+        let identity = Identity::new(cfg.key.clone(), Mtu::Discover);
         let endpoint = quinn::Endpoint::server(identity.server_config()?, cfg.bind)
             .map_err(|e| TransportError::Io(e.to_string()))?;
         tracing::info!(addr = ?endpoint.local_addr().ok(), "quic direct-only endpoint bound");
-        Ok(Self::with(endpoint, local_id, identity, None))
+        Ok(Self::with(endpoint, cfg.key, identity, None))
     }
 
     fn with(
         endpoint: quinn::Endpoint,
-        local_id: NodeId,
+        key: Arc<NodeKey>,
         identity: Identity,
         socket: Option<Arc<MagicSocket>>,
     ) -> Self {
         Self {
             endpoint,
-            local_id,
+            local_id: key.node_id(),
             identity,
+            key,
             peers: Mutex::new(BTreeMap::new()),
             peer_relays: Mutex::new(BTreeMap::new()),
             conns: Mutex::new(BTreeMap::new()),
@@ -121,8 +124,7 @@ impl QuicTransport {
         let io = |e: std::io::Error| TransportError::Io(e.to_string());
         let udp = tokio::net::UdpSocket::bind(cfg.bind).await.map_err(io)?;
         let socket = Arc::new(MagicSocket::new(udp, relay));
-        let key = Arc::new(cfg.key);
-        let local_id = key.node_id();
+        let key = cfg.key;
         let identity = Identity::new(key.clone(), Mtu::RelaySafe);
         let endpoint = quinn::Endpoint::new_with_abstract_socket(
             quinn::EndpointConfig::default(),
@@ -131,9 +133,9 @@ impl QuicTransport {
             Arc::new(quinn::TokioRuntime),
         )
         .map_err(io)?;
-        socket.spawn_registrar(key);
+        socket.spawn_registrar(key.clone());
         tracing::info!(addr = ?endpoint.local_addr().ok(), relay = %relay.addr(), "quic relay endpoint bound");
-        Ok(Self::with(endpoint, local_id, identity, Some(socket)))
+        Ok(Self::with(endpoint, key, identity, Some(socket)))
     }
 
     /// [`Transport::shutdown`], callable without the trait (binaries that only bind).
@@ -224,7 +226,7 @@ impl QuicTransport {
     /// # Errors
     ///
     /// As [`Transport::connect`].
-    pub async fn connect_new(&self, peer: NodeId) -> Result<QuicConn, TransportError> {
+    pub(crate) async fn connect_new(&self, peer: NodeId) -> Result<QuicConn, TransportError> {
         let (addr, held) = self.dial_addr(peer).await?;
         let inner = self
             .handshake(peer, addr)

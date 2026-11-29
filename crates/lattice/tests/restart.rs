@@ -176,8 +176,9 @@ mod restart {
             |_: &PairedWorker| {},
         );
         let secret = lattice_sync_proto::PairSecret::new([3; 32]);
-        let mut invite = PendingInvite::new(deck_key().node_id(), secret);
-        let contact = lattice_sync_proto::Contact::Direct(transport.local_addr().unwrap());
+        let mut invite = PendingInvite::new(secret);
+        let at = lattice_sync_proto::HostPort::from_addr(transport.local_addr().unwrap()).unwrap();
+        let contact = lattice_sync_proto::Contact::new(deck_key().node_id(), at);
         invite.registered(contact);
         let code = invite.code().unwrap();
         server.set_invite(invite);
@@ -209,18 +210,19 @@ mod restart {
 
     /// Dials `worker` at its saved contact until a link opens (the daemon may still bind).
     async fn open_link(worker: &PairedWorker) -> WorkerLink<QuicConn> {
-        let lattice_sync_proto::Contact::Direct(addr) = worker.contact else {
-            panic!("relay none gives a direct contact");
-        };
+        // Relay `none`: the contact's `host:port` is the worker itself (an IP literal).
+        let at = worker.contact.at();
+        let ip = at.host().ip().expect("relay none gives an ip:port contact");
+        let addr = SocketAddr::new(ip, at.port());
         let deadline = Instant::now() + STEP;
         loop {
             let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
             let transport = QuicTransport::bind(QuicConfig::direct(deck_key(), bind).unwrap())
                 .await
                 .unwrap();
-            transport.add_peer(worker.id, addr);
+            transport.add_peer(worker.id(), addr);
             let host = DeckHost::new(transport);
-            let open = host.open_link(worker.id);
+            let open = host.open_link(worker.id());
             if let Ok(Ok(link)) = tokio::time::timeout(Duration::from_secs(5), open).await {
                 return link;
             }
@@ -328,7 +330,11 @@ mod restart {
         assert!(out.contains("paired with deck \"test-deck\""), "out={out}");
         assert_eq!(worker.name, "build-01");
         let want = format!("127.0.0.1:{}", daemons.port);
-        assert_eq!(worker.contact.to_string(), want, "the worker's contact");
+        assert_eq!(
+            worker.contact.at().to_string(),
+            want,
+            "the worker's contact"
+        );
         let decks = std::fs::read_to_string(daemons.dir.join("data/worker/decks")).unwrap();
         assert!(
             decks.contains(&deck_key().node_id().to_string()),

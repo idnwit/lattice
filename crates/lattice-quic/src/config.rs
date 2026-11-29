@@ -3,6 +3,7 @@
 use lattice_key::NodeKey;
 use lattice_transport::HomeRelay;
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 /// A [`QuicConfig`] was refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -34,7 +35,7 @@ pub(crate) enum Mode {
 /// Everything needed to bind a node's transport.
 #[derive(Debug)]
 pub struct QuicConfig {
-    pub(crate) key: NodeKey,
+    pub(crate) key: Arc<NodeKey>,
     pub(crate) mode: Mode,
     pub(crate) bind: SocketAddr,
 }
@@ -43,7 +44,7 @@ impl QuicConfig {
     /// Node key, home relay, and local UDP bind address.
     pub fn new(key: NodeKey, relay: HomeRelay, bind: SocketAddr) -> Self {
         Self {
-            key,
+            key: Arc::new(key),
             mode: Mode::Relay(relay),
             bind,
         }
@@ -65,7 +66,7 @@ impl QuicConfig {
             return Err(ConfigError::NonLoopbackBind);
         }
         Ok(Self {
-            key,
+            key: Arc::new(key),
             mode: Mode::Direct,
             bind,
         })
@@ -78,7 +79,7 @@ impl QuicConfig {
     /// rule 12), or a deck that accepts only pairing connections and checks their secret.
     pub fn direct_lan(key: NodeKey, bind: SocketAddr) -> Self {
         Self {
-            key,
+            key: Arc::new(key),
             mode: Mode::Direct,
             bind,
         }

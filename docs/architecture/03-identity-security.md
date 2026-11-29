@@ -41,13 +41,13 @@ A user is a **signed device list**. Membership in that list is the only authorit
 
 Flow and files: [specs/01-pairing.md](../specs/01-pairing.md) (D47).
 
-1. The deck GUI makes an invite: its NodeId, its contact, and a 32-byte one-time secret. The code holds no expiry; the deck stops accepting it after 5 minutes.
+1. The deck GUI makes an invite: its contact (which names its NodeId) and a 32-byte one-time secret. The code holds no expiry; the deck stops accepting it after 5 minutes.
 2. The user pipes the code into `lattice add-deck` on the new worker; the running `latticed` pairs (D53). The worker dials the deck through the deck's relay, or at `ip:port` with relay `none`, and pins the deck NodeId.
 3. In that TLS session the worker sends the secret. The deck reads the worker NodeId from the handshake.
 4. Both sides store the other's key: the deck in its worker list before it sends `PairOk`, the worker in its allowlist (M1) or the device list (M2.6) on `PairOk`. A lost `PairOk` leaves a deck entry the worker refuses: availability only, no access (specs/01-pairing.md, Invite flow).
 5. Invites are single-use. The deck alone enforces the 5-minute expiry, so worker clock skew never matters.
 
-With a relay, the invite carries the deck's public address instead of `ip:port` (specs/01-pairing.md › Contact; specs/02-connectivity.md rule 17). The relay sees the pairing as ciphertext only.
+With a relay, the invite carries the deck's public address instead of `ip:port` (specs/01-pairing.md › Contact; specs/02-connectivity.md rule 17). The relay sees the pairing as ciphertext only. The address carries no relay id (D54): the worker pins the deck's relay on first contact, and TLS still pins the deck NodeId from the invite.
 
 TBD (M2.6): does the device list still need a PAKE when the secret travels only inside a pinned session?
 

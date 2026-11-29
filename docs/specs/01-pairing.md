@@ -15,10 +15,10 @@ Both sides end up holding the other's public key, each learned over a channel th
 
 ### Invite flow (D47, D53)
 
-Implemented (M2.9) in `lattice-sync-proto`, `lattice-deck-core`, `lattice-deck`, `lattice-worker`, `latticed` and `lattice`. The deck has no relay setting yet (ROADMAP M2.8), so its invites carry `Contact::Direct` and skip `Registering`.
+Implemented (M2.9) in `lattice-sync-proto`, `lattice-deck-core`, `lattice-deck`, `lattice-worker`, `latticed` and `lattice`. The address form and the deck relay follow D54 (ROADMAP M2.13).
 
-1. `Add worker` on a deck (the `+` at the end of the worker rail) creates an invite. It holds the deck NodeId, the deck contact, and a 32-byte one-time secret from the OS RNG. Only the deck GUI makes invites. It holds one invite, in memory.
-2. The invite moves through the states in Data › Invite states. The deck shows the code only in `Waiting`. It enters `Waiting` once it has a contact: registered at its home relay, or relay `none` (02-connectivity.md, rule 18). Only a relay id error (`relay.id_changed`, `relay.no_id`) ends the invite with its code. A relay timeout keeps it in `Registering`, retrying, until `INVITE_TTL`.
+1. `Add worker` on a deck (the `+` at the end of the worker rail) creates an invite. It holds the deck contact (which names the deck NodeId) and a 32-byte one-time secret from the OS RNG. Only the deck GUI makes invites. It holds one invite, in memory.
+2. The invite moves through the states in Data › Invite states. The deck shows the code only in `Waiting`. It enters `Waiting` once it has a contact: registered at its home relay (`lattice.connectivity.relay`, 10-settings.md), or relay `none` (02-connectivity.md, rule 18). Only a relay id error (`relay.id_changed`, `relay.no_id`) ends the invite with its code. A relay timeout keeps it in `Registering`, retrying, until `INVITE_TTL`.
 3. `+` while `Waiting` shows the same invite. `New invite` replaces it; the old secret stops working at once. The deck enforces `INVITE_TTL` = 300 s; then the invite ends `expired`. The code carries no expiry.
 4. While `Waiting`, the deck serves a pairing connection from any NodeId, known or not. So a paired worker can pair again, for example with a new contact. Outside `Waiting`, it serves no pairing and closes connections from unknown NodeIds at once as refused.
    - Each pairing connection must deliver `PairRequest` within `PAIR_TIMEOUT`, else the deck refuses it.
@@ -26,8 +26,8 @@ Implemented (M2.9) in `lattice-sync-proto`, `lattice-deck-core`, `lattice-deck`,
    - The secret check is atomic and compares in constant time: the first valid request wins.
 5. The user runs `lattice add-deck` on the worker and gives it the code on stdin (CLI rules 1–3). The running `latticed` does the rest, as one task with one deadline, `PAIR_TIMEOUT` = 15 s (proposed). The deadline covers its own registration, the deck-relay registration, the handshake, and the exchange.
 6. `latticed` sends `PairRequest` only once it has its own contact: registered at its home relay, or relay `none`. Still unregistered at the deadline, it fails with the registration's code (`relay.timeout`, `relay.id_changed`, …) and dials nothing.
-7. `latticed` dials the deck at the contact from the invite and pins the deck NodeId. `Relay`: it registers at the deck's relay with the relay id from the invite, and dials through it (architecture/01-transport.md › Connect sequence). `Direct`: it dials the `ip:port`. Any other deck key aborts the dial (`transport.identity_mismatch`).
-8. The worker's first and only frame is `PairRequest{secret, name, contact}`. The deck takes the worker NodeId from the TLS handshake, never from a message.
+7. `latticed` dials the deck at the contact from the invite and pins the deck NodeId from it. The dial rule decides whether `host:port` is a relay or the deck itself (02-connectivity.md, rule 19; architecture/01-transport.md › Connect sequence). Any other deck key aborts the dial (`transport.identity_mismatch`).
+8. The worker's first and only frame is `PairRequest{secret, name, contact}`. The deck takes the worker NodeId from the TLS handshake, never from a message. A `contact` that names another NodeId is refused as rule 10 says.
 9. A valid, unused secret while `Waiting`: the deck saves (worker NodeId, contact, name) to its worker list, replacing a line with the same NodeId. Then it marks the invite `Paired`, sends `PairOk{deck name}`, and finishes its stream. It never closes a successful pairing connection: a close could drop the unsent `PairOk`. It waits `RECONNECT_FIRST` (500 ms), then dials the worker as a normal link (02-connectivity.md, rules 7–10).
 10. Any other request: the deck closes the connection as refused. A wrong secret leaves the invite `Waiting`. On a refusal the worker fails with `pair.denied` and writes nothing. No `PairOk` by the deadline: `pair.timeout`.
 11. On `PairOk` the worker adds the deck NodeId and name to its allowlist (rule 13), then closes the connection with the generic close code. It answers the CLI `Paired`.
@@ -58,7 +58,7 @@ Why it is safe without a PAKE: the deck key reaches the worker through the user'
 
 ### Address changes (v1)
 
-22. A paired peer's contact never updates in v1. When a worker changes its home relay, or its relay's key rotates, every deck must pair with it again. A deck that changes its relay needs no re-pairing: its workers keep only its NodeId, and the deck dials them.
+22. A paired peer's contact never updates in v1. When a worker changes its home relay, every deck must pair with it again. A relay key rotation changes no contact (D54); the dialer's pin reports `relay.id_mismatch` until the user re-pins. A deck that changes its relay needs no re-pairing: its workers keep only its NodeId, and the deck dials them.
 
 ### Limits
 
@@ -97,37 +97,38 @@ Single instance of `latticed` and the deck: [11-control-socket.md](11-control-so
 
 | # | Field | Type |
 |---|---|---|
-| 1 | deck | NodeId, 32 bytes |
-| 2 | contact | `Contact` (below) |
-| 3 | secret | 32 bytes, one use |
+| 1 | contact | `Contact` of the deck (below); its NodeId is the deck to dial and pin |
+| 2 | secret | 32 bytes, one use |
 
 The secret is a secret: it never goes into logs, `argv`, or the control socket's logs (`.rules/engineering.md`, Security).
 The postcard enum tags of the removed `PairDenied` and `PairDone` messages stay reserved and are never reused.
-The layout changed in place: the prefix stays `lattice1:`. An older code fails with `pair.invalid_code`; there is no backward compatibility (the project is early).
+The layout changed in place twice (D53, D54): the prefix stays `lattice1:`. An older code fails with `pair.invalid_code`; there is no backward compatibility (the project is early).
 
 ### Contact
 
-How peers reach a node (glossary). A peer record is always `(NodeId, Contact)`; the node id is never inside the contact.
+How peers reach a node (glossary; D54). One form for every node, relay or direct: the **address** `udp://<node id>@<host>:<port>`.
 
 ```rust
-enum Contact {
-    Relay { host: String, port: u16, relay_id: [u8; 32] }, // postcard tag 0: the udp relay
-    Direct(SocketAddr),                                    // postcard tag 1: relay `none`
-}
+struct Contact { scheme: Scheme, node: NodeId, at: HostPort }
+enum Scheme { Udp } // postcard tag 0; a later scheme is a new variant
 ```
 
-- `Relay` is the **public address** (02-connectivity.md, rule 17). The variant is the scheme; a later scheme is a new variant.
+- `node` is always the NodeId of the node addressed, never of a relay. The dialer pins it in TLS.
+- `at` is where to send: the node's home relay (its **public address**, 02-connectivity.md, rule 17), or the node's own `ip:port` (relay `none`). The address does not say which; the dial rule finds out (02-connectivity.md, rule 19).
+- The relay id is not part of the address. The dialer pins it on first contact, keyed by relay `host:port` (02-connectivity.md, rule 21).
+- Wire form (postcard), in order: `scheme`, `node` (32 bytes), `host` (string), `port` (u16).
 - `host` is canonical. It is either a DNS name or an IP literal.
   - DNS name: LDH labels (letters, digits, hyphen; 1–63 bytes; no leading or trailing hyphen), lower case, no trailing dot, at most 253 bytes.
   - IP literal: IPv4 dotted decimal without leading zeros, or IPv6 in RFC 5952 form.
-  - A DNS name whose last label is all digits (`127.1`) is rejected. The decoder rejects any other host: `pair.invalid_code` in an invite, an invalid line in a file. Two contacts are equal when their canonical forms are equal.
-- Text form, in files: `udp://<relay id>@<host>:<port>` (relay id as 64 lowercase hex digits), or `<ip>:<port>`. IPv6 literals are bracketed: `udp://<id>@[2001:db8::1]:7400`, `[2001:db8::1]:7441`.
-- UI form: `relay.example.com:7400 · 7f3a…c91e` (relay `host:port` · first and last 4 hex digits of the node id), or `<ip>:<port>`.
-- v1 has no address update. A worker that changes its home relay, or whose relay key rotates, gets a new contact. Its decks then cannot reach it: pair again with a new invite (rule 22).
+  - A DNS name whose last label is all digits (`127.1`) is rejected. Port 0 is rejected. The decoder rejects any other host: `pair.invalid_code` in an invite, an invalid line in a file. Two contacts are equal when their canonical forms are equal.
+- Text form, in files: `udp://<node id>@<host>:<port>`, node id as 64 lowercase hex digits. IPv6 literals are bracketed: `udp://<id>@[2001:db8::1]:7400`.
+- UI form: `<host>:<port> · 7f3a…c91e` (`host:port` · first and last 4 hex digits of the node id).
+- A relay URL (`udp://[<relay id>@]host:port`, 10-settings.md) has the same shape. There the target is the relay, so the id is the relay id, and it is optional.
+- v1 has no address update. A worker that changes its home relay gets a new contact. Its decks then cannot reach it: pair again with a new invite (rule 22).
 
 ### Files
 
-Planned: `deck/settings.toml` (M2.12). The other rows are implemented (M2.9).
+Implemented (M2.9, M2.13). `deck/settings.toml` holds only the Connectivity keys until the settings registry (M2.12).
 
 Data dir: macOS `~/Library/Application Support/lattice`; Linux `$XDG_DATA_HOME/lattice`, else `~/.local/share/lattice`. `LATTICE_DATA_DIR` overrides it.
 
@@ -139,8 +140,8 @@ Data dir: macOS `~/Library/Application Support/lattice`; Linux `$XDG_DATA_HOME/l
 | `worker/packages/` | `latticed` | cached app packages |
 | `worker/config.toml` | `latticed`; `lattice config` only with no daemon running (`install.sh` runs `lattice config set`) | worker config (10-settings.md › Worker config, rule 34) |
 | `deck/node.key` | deck | 32 secret bytes, mode 0600 |
-| `deck/workers` | deck only | worker list: one worker per line, `<node id> <contact> <name>`, contact in text form |
-| `deck/settings.toml` | deck only | `[user]` and `[device]` settings scopes until the `user/meta` Doc exists (10-settings.md, rule 11; proposed) |
+| `deck/workers` | deck only | worker list: one worker per line, `<contact> <name>`, contact in text form (D54). Migration: a line in the M2.9 form `<node id> <old contact> <name>` still reads; its relay id is dropped and pinned again on first contact. The next write uses the new form |
+| `deck/settings.toml` | deck; the user may edit it while the deck is closed | `[user]` and `[device]` settings scopes until the `user/meta` Doc exists (10-settings.md, rule 11; proposed). The deck reads it at start and writes only the relay id pin |
 
 Lines starting with `#` and blank lines are ignored. The name is the rest of the line.
 Writers write a temporary file in the same dir, sync it to disk, then rename it over the old file. `worker/decks` and `deck/workers` each have one writing process. It serializes its writes, and holds the exclusive `flock` on its directory (`worker/`, `deck/`; 11-control-socket.md, rules 1–2).
@@ -151,18 +152,19 @@ Runtime dir, one per user: `$XDG_RUNTIME_DIR/lattice` when `XDG_RUNTIME_DIR` is 
 - The first process creates it with mode 0700. `latticed` refuses a dir that is a symlink, has another owner, or that others may open.
 - `<uid>` keeps users apart where `$TMPDIR` is shared, as `/tmp` is on Linux.
 
-### Addresses (M1, direct only)
+### Addresses (relay `none`)
 
 - `latticed` listens on `0.0.0.0:7441` by default.
 - A deck listens on `0.0.0.0` with a port the OS picks.
 - An advertised `ip` is the address of the interface that routes to the peer: the default route for the deck, the route to the deck for the worker. `LATTICE_ADVERTISE_IP` overrides it.
+- The contact is then `udp://<node id>@<ip>:<port>`.
 - Settings: worker `listen.addr`; deck `lattice.connectivity.listen_port` and `lattice.connectivity.advertise_ip` (10-settings.md).
 
 ### Network requirements (relay `none`)
 
-- Pairing needs the worker to open a new UDP flow to the deck's advertised `ip:port` (rule 7). It fails behind NAT, or behind a VPN with no return route: `pair.timeout`.
+- With deck relay `none`, pairing needs the worker to open a new UDP flow to the deck's advertised `ip:port` (rule 7). It fails behind NAT, or behind a VPN with no return route: `pair.timeout`.
 - Verified case: an OpenVPN full tunnel with masquerade. A Linux worker could not dial back a Mac deck, while the deck reached the worker.
-- Workarounds: the same LAN, a VPN route without masquerade, or an overlay such as ZeroTier. A relay removes the need: both sides only reach the deck's relay over UDP.
+- Workarounds: the same LAN, a VPN route without masquerade, or an overlay such as ZeroTier. A deck relay removes the need: both sides only reach the deck's relay over UDP (D54).
 - TBD: when the dial-back fails, should the deck fall back to dialing the worker?
 
 ## CLI
@@ -170,8 +172,8 @@ Runtime dir, one per user: `$XDG_RUNTIME_DIR/lattice` when `XDG_RUNTIME_DIR` is 
 The `lattice` CLI runs on workers only: `lattice add-deck` and `lattice config` (10-settings.md). It never pairs or registers by itself; the running `latticed` does (D53). No deck command exists: the deck is GUI-only.
 
 1. `lattice add-deck [--name <worker name>]` reads the invite code only from stdin, never from an argument (`argv` shows in `ps`). Run alone on a tty, it prompts `Invite code:`. From a pipe it reads the first line: `echo <code> | lattice add-deck`. `echo` is a shell builtin, so the code stays out of `ps`, but the pipe form lands in shell history. The exposure is bounded: the code works once, for at most 300 s, and only the same uid can reach `latticed`'s socket. Use the prompt to keep it out of history. The worker name defaults to `name` in `config.toml`, else the host name.
-2. It sends one `AddDeck` on the control socket (11-control-socket.md), prints `pairing with deck <first and last 4 hex digits> via <contact>…`, and waits for the reply.
-3. `Paired` prints `paired with deck "<name>" at <contact>` and exits 0. `Failed{code}` prints the code and its hint (table below) and exits 1.
+2. It sends one `AddDeck` on the control socket (11-control-socket.md), prints `pairing with deck <first and last 4 hex digits> via <host:port>…` (`host:port` of the deck's contact), and waits for the reply.
+3. `Paired` prints `paired with deck "<name>" at <contact>` (UI form) and exits 0. `Failed{code}` prints the code and its hint (table below) and exits 1.
    - `connect()` fails: `worker.not_running`.
    - `connect()` succeeds, then the socket closes with no reply: `worker.busy` (11-control-socket.md, rule 11).
 
@@ -193,7 +195,7 @@ The `lattice` CLI runs on workers only: `lattice add-deck` and `lattice config` 
 
 Checks per [.rules/verification.md](../../.rules/verification.md). Implemented: all except the fuzz target `pair_request_decode` (planned).
 
-1. `Invite` and `Contact` round-trip through the code; trailing bytes, non-canonical base32, and a non-canonical or invalid host fail. Check: proptest `invite_code_roundtrips`, tests `invite_code_rejects_trailing_bytes`, `contact_rejects_a_non_canonical_host`, `an_invite_with_a_non_canonical_host_is_invalid`, `an_invite_code_with_stray_bits_is_malformed`.
+1. `Invite` and `Contact` round-trip through the code, and `Contact` through its text form; trailing bytes, non-canonical base32, and a non-canonical or invalid host fail. Check: proptests `invite_code_roundtrips`, `contact_text_roundtrips`, tests `invite_code_rejects_trailing_bytes`, `contact_rejects_a_non_canonical_host`, `an_invite_with_a_non_canonical_host_is_invalid`, `an_invite_code_with_stray_bits_is_malformed`.
 2. The deck saves a worker only after a valid secret, and before `PairOk`. Check: test `deck_saves_before_pair_ok`.
 3. One secret pairs at most one worker, under concurrent requests. Check: tests `pair_secret_is_single_use` (`lattice-deck-core` invite and pair modules).
 4. Pairing frame decoding never panics on any bytes; a body over 4 KiB is refused unread. Check: fuzz target `pair_request_decode` (planned), proptest `pair_request_decode_never_panics`, test `a_pairing_frame_over_4_kib_is_refused_unread`.
@@ -203,6 +205,8 @@ Checks per [.rules/verification.md](../../.rules/verification.md). Implemented: 
 8. An `AddDeck` with a maximum-length `Contact` (253-byte host) fits the 1024-byte code limit. Check: tests `an_add_deck_with_a_max_length_contact_fits`, `an_invite_with_a_max_length_contact_fits_the_code_limit`.
 9. At most 8 pairing connections are served at once. Check: test `a_ninth_pairing_connection_is_refused`.
 10. A deleted allowlist line is refused within 2 s and never written back; open connections of that deck close. Check: tests `a_deleted_allowlist_line_is_refused_and_never_rewritten`, `a_deleted_allowlist_line_closes_open_connections`.
+11. A `PairRequest` whose contact names another NodeId than the TLS key is refused and saves nothing. Check: test `a_contact_for_another_node_is_refused`.
+12. A `deck/workers` line in the M2.9 form reads as the same worker and contact `host:port`. Check: test `an_m2_9_worker_line_still_reads`.
 
 ## UI
 

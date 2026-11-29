@@ -27,8 +27,8 @@
 //! - [`Message`]: every wire message in 02-sync.
 //! - [`StreamId`], [`StreamKind`], [`Seq`], [`Have`]: stream addressing and cursors.
 //! - [`Invite`], [`PairSecret`]: the pairing invite and its code (D53).
-//! - [`Contact`], [`PublicAddr`], [`Host`], [`HostPort`]: how peers reach a node, with
-//!   canonical hosts (specs/01-pairing.md, Contact).
+//! - [`Contact`], [`Scheme`], [`Host`], [`HostPort`]: the address `udp://<node id>@host:port`
+//!   that reaches a node, with canonical hosts (specs/01-pairing.md, Contact; D54).
 //! - [`encode`], [`FrameDecoder`], [`Decoded`]: framing; unknown types decode
 //!   to [`Decoded::Unsupported`] so the connection stays open (02, rule 5).
 
@@ -42,7 +42,7 @@ mod message;
 mod pair;
 mod stream;
 
-pub use contact::{Contact, ContactError, PublicAddr, short_id};
+pub use contact::{Contact, ContactError, Scheme, short_id};
 pub use frame::{Decoded, FrameDecoder, FrameError, MAX_FRAME_LEN, encode};
 pub use host::{Host, HostError, HostPort};
 pub use message::{ActionId, Change, Message, SubscribeMode};

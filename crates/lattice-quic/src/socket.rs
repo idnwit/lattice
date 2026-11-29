@@ -15,6 +15,7 @@ use lattice_transport::{HomeRelay, PathKind, RelayStatus};
 use quinn::udp::{RecvMeta, Transmit};
 use quinn::{AsyncUdpSocket, UdpPoller};
 use relays::Relays;
+pub(crate) use relays::same_endpoint;
 use std::fmt;
 use std::future::Future;
 use std::io::{self, IoSliceMut};
@@ -95,6 +96,11 @@ impl MagicSocket {
         }
         self.publish();
         self.wake.notify_one();
+    }
+
+    /// The home relay's address.
+    pub(crate) fn home_addr(&self) -> SocketAddr {
+        lock(&self.relays).home_addr()
     }
 
     /// The home registration's status, updated on each change.
@@ -295,7 +301,7 @@ impl UdpPoller for Writable {
 
 /// Wall clock for `REGISTER.ts` (01, Relay wire format). Before 1970: 0, so the relay
 /// refuses it as stale (fail closed).
-fn unix_secs() -> u64 {
+pub(crate) fn unix_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())

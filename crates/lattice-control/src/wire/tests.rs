@@ -10,7 +10,7 @@ fn node(seed: u8) -> NodeId {
 /// specs/01-pairing.md, Invariant 8: an invite with a 253-byte relay host goes through.
 #[test]
 fn an_add_deck_with_a_max_length_contact_fits() {
-    use lattice_sync_proto::{Contact, INVITE_CODE_MAX, Invite, PairSecret, PublicAddr};
+    use lattice_sync_proto::{Contact, INVITE_CODE_MAX, Invite, PairSecret};
     let host = format!(
         "{}.{}.{}.{}",
         "a".repeat(63),
@@ -20,8 +20,8 @@ fn an_add_deck_with_a_max_length_contact_fits() {
     );
     assert_eq!(host.len(), 253);
     let at = format!("{host}:65535").parse().unwrap();
-    let contact = Contact::Relay(PublicAddr::new(at, node(5)));
-    let code = Invite::new(node(4), contact, PairSecret::new([0xff; 32])).encode();
+    let contact = Contact::new(node(4), at);
+    let code = Invite::new(contact, PairSecret::new([0xff; 32])).encode();
     assert!(code.len() <= INVITE_CODE_MAX, "len={}", code.len());
     let req = Request::AddDeck {
         code: code.clone(),
@@ -96,8 +96,8 @@ fn replies_roundtrip() {
         Reply::Paired {
             deck: node(4),
             name: "mbp".to_owned(),
-            contact: "udp://{relay}@relay.example.com:7400"
-                .replace("{relay}", &node(5).to_string())
+            contact: "udp://{deck}@relay.example.com:7400"
+                .replace("{deck}", &node(4).to_string())
                 .parse()
                 .unwrap(),
         },

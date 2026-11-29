@@ -15,6 +15,8 @@ lattice-sync-proto.workspace = true
 lattice-transport.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+# Reads `deck/settings.toml` (specs/10-settings.md, rule 29a).
+toml.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]

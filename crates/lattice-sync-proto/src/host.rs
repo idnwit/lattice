@@ -33,7 +33,7 @@ pub struct HostError;
 
 impl Host {
     /// The IP literal, when the host is one.
-    pub(crate) fn ip(&self) -> Option<IpAddr> {
+    pub fn ip(&self) -> Option<IpAddr> {
         match &self.0 {
             HostKind::Ip(ip) => Some(*ip),
             HostKind::Name(_) => None,
@@ -112,6 +112,16 @@ impl HostPort {
     /// [`HostError`] for port 0, which cannot be dialed.
     pub fn new(host: Host, port: u16) -> Result<Self, HostError> {
         (port != 0).then_some(Self { host, port }).ok_or(HostError)
+    }
+
+    /// `addr` as a host and port: the direct address of a node with relay `none`.
+    ///
+    /// # Errors
+    ///
+    /// [`HostError`] for port 0, which cannot be dialed.
+    pub fn from_addr(addr: std::net::SocketAddr) -> Result<Self, HostError> {
+        // std prints IPv4 dotted decimal and IPv6 in RFC 5952 form: canonical.
+        Self::new(Host(HostKind::Ip(addr.ip().to_canonical())), addr.port())
     }
 
     /// The host.
@@ -202,6 +212,24 @@ mod tests {
         ] {
             assert_eq!(case.parse::<Host>(), Err(HostError), "case={case}");
         }
+    }
+
+    #[test]
+    fn a_socket_address_becomes_a_canonical_host_port() {
+        let cases = [
+            ("10.0.0.2:7441", "10.0.0.2:7441"),
+            ("[2001:db8::1]:7441", "[2001:db8::1]:7441"),
+            ("[::ffff:10.0.0.2]:7441", "10.0.0.2:7441"),
+        ];
+        for (addr, want) in cases {
+            let hp = HostPort::from_addr(addr.parse().unwrap()).unwrap();
+            assert_eq!(hp.to_string(), want, "case={addr}");
+            assert_eq!(hp.to_string().parse::<HostPort>(), Ok(hp), "case={addr}");
+        }
+        assert_eq!(
+            HostPort::from_addr("10.0.0.2:0".parse().unwrap()),
+            Err(HostError)
+        );
     }
 
     #[test]

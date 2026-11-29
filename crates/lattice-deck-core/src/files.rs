@@ -13,7 +13,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use lattice_key::{NodeKey, SecretKeyBytes};
 use lattice_sync_proto::{PAIR_SECRET_LEN, PairSecret};
 
+use lattice_key::NodeId;
+use lattice_sync_proto::HostPort;
+
 use crate::pair::PairedWorker;
+use crate::settings::{DeckSettings, add_pin};
 use crate::workers::WorkerList;
 
 /// The deck's files: `<data dir>/deck/`.
@@ -84,6 +88,49 @@ impl DeckFiles {
 
     fn workers_path(&self) -> PathBuf {
         self.dir.join("workers")
+    }
+
+    /// The Connectivity settings from `deck/settings.toml` (specs/10-settings.md, rule 29a).
+    /// A missing file gives the defaults; an unreadable or invalid one is logged and gives
+    /// the defaults too (rule 29b).
+    pub fn settings(&self) -> DeckSettings {
+        let text = match self.settings_text() {
+            Ok(text) => text,
+            Err(e) => {
+                tracing::warn!(kind = %e.kind(), code = "settings.io", "settings not read");
+                return DeckSettings::default();
+            }
+        };
+        DeckSettings::parse(&text).unwrap_or_else(|e| {
+            tracing::warn!(code = e.code(), "settings not applied");
+            DeckSettings::default()
+        })
+    }
+
+    /// Adds the relay id pin `at` → `id` to `deck/settings.toml` (rule 31), keeping every
+    /// other line. An existing entry for `at` stays.
+    ///
+    /// # Errors
+    ///
+    /// The file cannot be read or written, or does not parse (`InvalidData`): it is then
+    /// left as it is.
+    pub fn add_relay_pin(&self, at: &HostPort, id: NodeId) -> std::io::Result<()> {
+        let text = self.settings_text()?;
+        let out = add_pin(&text, at, id)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.code()))?;
+        if out == text {
+            return Ok(());
+        }
+        write_synced(&self.dir.join("settings.toml"), out.as_bytes())
+    }
+
+    /// The settings text; empty when the file does not exist.
+    fn settings_text(&self) -> std::io::Result<String> {
+        match std::fs::read_to_string(self.dir.join("settings.toml")) {
+            Ok(text) => Ok(text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+            Err(e) => Err(e),
+        }
     }
 }
 
@@ -173,14 +220,39 @@ mod tests {
     }
 
     #[test]
+    fn a_pin_reaches_settings_toml_and_reads_back() {
+        let dir = scratch("settings");
+        let files = DeckFiles::at(dir.clone()).unwrap();
+        assert_eq!(
+            files.settings(),
+            DeckSettings::default(),
+            "no file: defaults"
+        );
+        let id = files.node_key().unwrap().node_id();
+        let at: HostPort = "relay.example.com:7400".parse().unwrap();
+        files.add_relay_pin(&at, id).unwrap();
+        assert_eq!(files.settings().pin(&at), Some(id));
+        std::fs::write(dir.join("settings.toml"), "x = = 1").unwrap();
+        assert!(
+            files.add_relay_pin(&at, id).is_err(),
+            "an unparsable file is not written"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("settings.toml")).unwrap(),
+            "x = = 1"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn the_worker_list_survives_a_reload() {
         let dir = scratch("workers");
         let files = DeckFiles::at(dir.clone()).unwrap();
         assert!(files.workers().unwrap().workers().is_empty());
         let mut list = WorkerList::default();
+        let id = files.node_key().unwrap().node_id();
         list.add(PairedWorker {
-            id: files.node_key().unwrap().node_id(),
-            contact: "10.0.0.2:7441".parse().unwrap(),
+            contact: lattice_sync_proto::Contact::new(id, "10.0.0.2:7441".parse().unwrap()),
             name: "build-01".to_owned(),
         });
         files.save_workers(&list).unwrap();

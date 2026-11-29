@@ -99,7 +99,7 @@ impl MagicSocket {
         let c = reg.client();
         match c.stopped() {
             Some(IdError::Mismatched) => Ready::Failed(TransportError::RelayIdMismatch),
-            Some(IdError::Missing) => Ready::Failed(TransportError::Unreachable),
+            Some(IdError::Missing) => Ready::Failed(TransportError::RelayNoId),
             None if c.is_registered() => Ready::Yes(c.relay_id()),
             None => Ready::No,
         }

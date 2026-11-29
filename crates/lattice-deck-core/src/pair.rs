@@ -29,14 +29,20 @@ pub const MAX_PAIRING_CONNS: usize = 8;
 const READ_CHUNK: usize = 4 * 1024;
 
 /// A worker the deck paired with: its NodeId comes from TLS, never from a message (rule 8).
+/// The contact names that NodeId: the deck refuses one that names another.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PairedWorker {
-    /// The worker's NodeId, from the handshake.
-    pub id: NodeId,
-    /// Where the deck reaches the worker, from `PairRequest`.
+    /// The worker's address, from `PairRequest`: its node is the handshake's NodeId.
     pub contact: Contact,
     /// Its display name, cleaned (specs/01-pairing.md, Data).
     pub name: String,
+}
+
+impl PairedWorker {
+    /// The worker's NodeId: the node of its contact.
+    pub fn id(&self) -> NodeId {
+        self.contact.node()
+    }
 }
 
 /// The deck's pairing state: its one invite, its name, and how a paired worker is saved.
@@ -99,11 +105,14 @@ where
         name: &str,
         contact: Contact,
     ) -> Result<PairedWorker, &'static str> {
+        // Rule 8: the contact names the TLS NodeId; checked before the secret is spent.
+        if contact.node() != peer {
+            return Err("pair.contact_mismatch");
+        }
         let mut slot = self.lock();
         let invite = slot.as_mut().ok_or("pair.not_waiting")?;
         invite.claim(secret).map_err(|d| d.code())?;
         let worker = PairedWorker {
-            id: peer,
             contact,
             name: one_line_name(name),
         };
@@ -184,7 +193,7 @@ async fn serve_one<C, S, P>(
             return;
         }
     };
-    tracing::info!(worker = %worker.id, name = %worker.name, "worker paired");
+    tracing::info!(worker = %worker.id(), name = %worker.name, "worker paired");
     (server.on_paired)(&worker);
     let ok = Message::PairOk {
         name: server.deck_name.clone(),
