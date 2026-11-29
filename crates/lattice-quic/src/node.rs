@@ -6,28 +6,33 @@
 //! ([`crate::owner`]) or a test harness. No tokio, no socket, no clock: `now` is a
 //! `Duration` since the node's epoch, taken once at creation (rule 3).
 //!
-//! Direct UDP only until M2.14(c), which adds `NetCore` (routes, relay registrations) as a
-//! field of `Node` and routes each pulled transmit through it (rule 10).
+//! `NetCore` (routes, relay registrations) is a field of `Node`; each pulled transmit to a
+//! virtual address goes through it (rule 10). One UDP socket carries relay and direct
+//! traffic and both legs of the dial race (rule 8).
 
+use crate::netcore::{Event, NetCore, Nonces};
 use crate::tls::Identity;
+use crate::vaddr::VirtualAddrs;
 use bytes::BytesMut;
 use lattice_key::{NodeId, NodeKey};
-use lattice_transport::TransportError;
+use lattice_transport::{HomeRelay, PathKind, RelayStatus, TransportError};
 use quinn_proto::{DatagramEvent, Endpoint, Incoming};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::SocketAddr;
 use std::ops::Bound;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub(crate) mod cmd;
 mod conn;
 mod events;
 mod ops;
 mod pull;
+mod relay;
+mod route;
 mod seed;
 
-pub(crate) use cmd::{CLOSE_GENERIC, CLOSE_REFUSED};
+pub(crate) use cmd::CLOSE_REFUSED;
 pub(crate) use cmd::{
     CallId, Cmd, ConnKey, Input, NewConn, NewStream, Origin, Output, Signal, Value,
 };
@@ -40,6 +45,8 @@ mod harness;
 mod tests;
 #[cfg(test)]
 mod tests_lifecycle;
+#[cfg(test)]
+mod tests_relay;
 
 /// Longest wait of a drain for the peers to be told (01-transport.md, Transport trait
 /// rule 3; proposed).
@@ -87,11 +94,34 @@ pub(crate) struct Node {
     cursor: ConnKey,
     buf: Vec<u8>,
     out: Vec<Output>,
+    /// The connection core: registrations, routes, rounds, stalls (10-netcore.md).
+    netcore: NetCore,
+    vaddrs: VirtualAddrs,
+    /// `NetCore`'s sends and the relay probes, before any connection's.
+    relay_out: VecDeque<Transmit>,
+    /// Peers sent an ack-eliciting packet since the previous `Tick` (rule 11).
+    sent: BTreeSet<NodeId>,
+    /// A first ack-eliciting send made a `Tick` due (rule 11).
+    tick_at: Option<Duration>,
+    /// Dials waiting for a relay registration.
+    waits: Vec<relay::RegWait>,
+    probes: Vec<relay::RelayProbe>,
+    /// Peers dialed through their own relay: address and id (D49).
+    peer_relays: BTreeMap<NodeId, (SocketAddr, NodeId)>,
+    /// Relay ids pinned on first contact by the dial rule, by relay address (D54).
+    pins: BTreeMap<SocketAddr, NodeId>,
+    relays_shown: Vec<RelayStatus>,
+    /// Direct-only mode accepts QUIC from any address; relay mode only from virtual ones
+    /// (01-transport.md, Paths rule 10).
+    accept_direct: bool,
+    /// The wall clock of the current input, UNIX ms.
+    wall_ms: u64,
 }
 
 impl Node {
-    /// A node with `key`, its clock starting at `epoch`. `seeds` fixes every random
-    /// source `Node` controls (rule 24); `None` seeds from OS entropy.
+    /// A node with `key`, its clock starting at `epoch`, registered at `home` (none in
+    /// direct-only mode). `seeds` fixes every random source `Node` controls (rule 24);
+    /// `None` seeds from OS entropy.
     ///
     /// # Errors
     ///
@@ -100,8 +130,14 @@ impl Node {
         key: Arc<NodeKey>,
         epoch: Instant,
         seeds: Option<Seeds>,
+        home: Option<HomeRelay>,
     ) -> Result<Self, TransportError> {
         let cfg = seed::endpoint_config(&key, seeds);
+        let nonces = seeds.map_or(Nonces::Os(crate::tls::random_nonce), |s| {
+            Nonces::seeded(s.nonces)
+        });
+        let netcore = NetCore::new(key.clone(), home, nonces);
+        let relays_shown = netcore.statuses();
         let identity = Identity::new(key);
         let server = identity.server_config()?;
         // PMTUD off: the UDP payload is fixed (01-transport.md, Paths rule 7).
@@ -124,7 +160,24 @@ impl Node {
             cursor: ConnKey(0),
             buf: Vec::new(),
             out: Vec::new(),
+            netcore,
+            vaddrs: VirtualAddrs::default(),
+            relay_out: VecDeque::new(),
+            sent: BTreeSet::new(),
+            tick_at: None,
+            waits: Vec::new(),
+            probes: Vec::new(),
+            peer_relays: BTreeMap::new(),
+            pins: BTreeMap::new(),
+            relays_shown,
+            accept_direct: home.is_none(),
+            wall_ms: 0,
         })
+    }
+
+    /// Every relay registration's status, the home relay first.
+    pub(crate) fn relay_statuses(&self) -> Vec<RelayStatus> {
+        self.relays_shown.clone()
     }
 
     /// Each connection's live handle count (rule 20).
@@ -143,31 +196,37 @@ impl Node {
     }
 
     /// Feeds one input; returns what the owner must do (rule 1).
-    ///
-    /// `wall` is for `NetCore`'s registrations (M2.14(c)); direct mode does not read it.
-    pub(crate) fn handle(&mut self, now: Duration, _wall: SystemTime, input: Input) -> Vec<Output> {
+    pub(crate) fn handle(&mut self, now: Duration, wall: SystemTime, input: Input) -> Vec<Output> {
         let at = self.at(now);
+        self.wall_ms = wall
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
         match input {
             Input::Datagram { from, bytes } => self.datagram(at, from, bytes),
             Input::Command { id, cmd } => self.command(at, id, cmd),
             Input::Unclaimed { id, value } => self.unclaimed(at, id, value),
             Input::Signal(signal) => self.signal(at, signal),
             Input::Timer => self.timer(at),
-            Input::NetworkChanged => tracing::debug!("network changed: NetCore lands in M2.14(c)"),
-            Input::SendFailed { to, kind } => {
-                // Loss for quinn-proto: it retransmits (rule 7, FR1).
-                tracing::debug!(%to, ?kind, "send failed: treated as loss");
+            Input::NetworkChanged => {
+                self.core(at, Event::NetworkChanged);
             }
+            // Loss for quinn-proto: it retransmits (rule 7, FR1).
+            Input::SendFailed { to, kind } => self.send_failed(at, to, kind),
         }
         self.pump(at);
+        self.check_waits(at);
+        self.publish_relays();
         self.check_drain(at);
         std::mem::take(&mut self.out)
     }
 
-    /// The next datagram to send (rule 5): endpoint answers first, then each connection in
-    /// turn.
+    /// The next datagram to send (rule 5): endpoint answers first, then `NetCore`'s sends
+    /// and the probes, then each connection in turn.
     pub(crate) fn poll_transmit(&mut self, now: Duration) -> Option<Transmit> {
         if let Some(t) = self.responses.pop_front() {
+            return Some(t);
+        }
+        if let Some(t) = self.relay_out.pop_front() {
             return Some(t);
         }
         let at = self.at(now);
@@ -186,19 +245,6 @@ impl Node {
         None
     }
 
-    fn transmit_of(&mut self, key: ConnKey, at: Instant) -> Option<Transmit> {
-        let c = self.conns.get_mut(&key)?;
-        let (_, conn) = c.quinn.as_mut()?;
-        self.buf.clear();
-        let t = conn.poll_transmit(at, 1, &mut self.buf)?;
-        let bytes = self.buf.get(..t.size).map(<[u8]>::to_vec)?;
-        self.endpoint_events(key);
-        Some(Transmit {
-            to: t.destination,
-            bytes,
-        })
-    }
-
     /// The earliest instant `Node` needs a `Timer` (rule 4), as a `Duration` since the epoch.
     pub(crate) fn deadline(&mut self) -> Option<Duration> {
         let conns = self
@@ -206,8 +252,10 @@ impl Node {
             .values_mut()
             .filter_map(|c| c.quinn.as_mut().and_then(|(_, q)| q.poll_timeout()));
         let drain = self.drain.as_ref().map(|d| d.until);
-        let next = conns.chain(drain).min()?;
-        Some(next.saturating_duration_since(self.epoch))
+        let quinn = conns.chain(drain).min();
+        let quinn = quinn.map(|t| t.saturating_duration_since(self.epoch));
+        let core = [self.netcore.deadline(), self.tick_at, self.relay_deadline()];
+        quinn.into_iter().chain(core.into_iter().flatten()).min()
     }
 
     fn timer(&mut self, at: Instant) {
@@ -218,9 +266,12 @@ impl Node {
                 q.handle_timeout(at);
             }
         }
+        self.core_tick(at);
+        self.drive_probes(at.saturating_duration_since(self.epoch));
     }
 
-    fn datagram(&mut self, at: Instant, from: SocketAddr, bytes: BytesMut) {
+    /// A QUIC datagram from `from`: a real address, or a peer's virtual one.
+    fn quic(&mut self, at: Instant, from: SocketAddr, bytes: BytesMut) {
         self.buf.clear();
         match self
             .endpoint
@@ -256,6 +307,12 @@ impl Node {
 
     fn incoming(&mut self, at: Instant, incoming: Incoming) {
         self.buf.clear();
+        let virtual_src = self.vaddrs.node_at(incoming.remote_address()).is_some();
+        if !self.accept_direct && !virtual_src {
+            // Relay mode: direct QUIC needs a validated path (M2.5; Paths rule 10).
+            self.endpoint.ignore(incoming);
+            return;
+        }
         if self.drain.is_some() || !self.transport_alive {
             let t = self.endpoint.refuse(incoming, &mut self.buf);
             self.respond(t.destination, t.size);
@@ -281,8 +338,13 @@ impl Node {
     ) -> ConnKey {
         self.next_key = self.next_key.saturating_add(1);
         let key = ConnKey(self.next_key);
+        let kind = match self.vaddrs.node_at(conn.remote_address()) {
+            Some(_) => PathKind::Relay,
+            None => PathKind::Direct,
+        };
         self.by_handle.insert(ch.0, key);
-        self.conns.insert(key, conn::ConnState::new(key, ch, conn));
+        self.conns
+            .insert(key, conn::ConnState::new(key, ch, conn, kind));
         key
     }
 }

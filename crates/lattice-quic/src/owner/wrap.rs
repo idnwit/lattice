@@ -56,6 +56,8 @@ impl Owner {
             Value::Stream(r) => Reply::Stream(r.map(|s| self.stream_handles(s))),
             Value::Read(r) => Reply::Read(r),
             Value::Datagram(r) => Reply::Datagram(r),
+            Value::Probe(a) => Reply::Probe(a),
+            Value::Pin(p) => Reply::Pin(p),
         }
     }
 

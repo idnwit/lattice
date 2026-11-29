@@ -22,9 +22,17 @@ impl Node {
                 self.reply(id, Value::Done(Ok(())));
             }
             Cmd::Connect { peer } => self.connect(at, id, peer),
-            Cmd::DialAt { peer, addr } => self.dial(at, id, peer, addr, false),
+            Cmd::DialAt { peer, addr } => {
+                self.dial(at, id, peer, addr, false);
+            }
             Cmd::Accept => self.acceptors.push_back(id),
             Cmd::Shutdown => self.start_drain(at, Some(id)),
+            cmd @ (Cmd::DialRelay { .. }
+            | Cmd::Probe { .. }
+            | Cmd::SetHome { .. }
+            | Cmd::AddPeerRelay { .. }
+            | Cmd::PinOf { .. }
+            | Cmd::SetPin { .. }) => self.relay_command(at, id, cmd),
             cmd => self.conn_command(id, cmd),
         }
     }
@@ -33,13 +41,21 @@ impl Node {
     fn refuse(&mut self, id: CallId, cmd: &Cmd) {
         let closed = TransportError::Closed;
         let value = match cmd {
-            Cmd::Connect { .. } | Cmd::DialAt { .. } | Cmd::Accept => Value::Conn(Err(closed)),
+            Cmd::Connect { .. } | Cmd::DialAt { .. } | Cmd::DialRelay { .. } | Cmd::Accept => {
+                Value::Conn(Err(closed))
+            }
+            Cmd::Probe { .. } => Value::Probe(None),
+            Cmd::PinOf { .. } => Value::Pin(None),
             Cmd::OpenBi { .. } | Cmd::AcceptBi { .. } => Value::Stream(Err(closed)),
             Cmd::Read { .. } => Value::Read(Err(closed)),
             Cmd::RecvDatagram { .. } => Value::Datagram(Err(closed)),
-            Cmd::AddPeer { .. } | Cmd::Write { .. } | Cmd::SendDatagram { .. } | Cmd::Shutdown => {
-                Value::Done(Err(closed))
-            }
+            Cmd::AddPeer { .. }
+            | Cmd::Write { .. }
+            | Cmd::SendDatagram { .. }
+            | Cmd::Shutdown
+            | Cmd::SetHome { .. }
+            | Cmd::AddPeerRelay { .. }
+            | Cmd::SetPin { .. } => Value::Done(Err(closed)),
         };
         self.reply(id, value);
     }
@@ -98,22 +114,34 @@ impl Node {
             };
             return self.reply(id, Value::Conn(Ok(conn)));
         }
-        let Some(addr) = self.peers.get(&peer).copied() else {
-            return self.reply(id, Value::Conn(Err(TransportError::Unreachable)));
-        };
-        self.dial(at, id, peer, addr, true);
+        if let Some(addr) = self.peers.get(&peer).copied() {
+            self.dial(at, id, peer, addr, true);
+            return;
+        }
+        let via = self.peer_relays.get(&peer).copied();
+        self.wait_relay(at, id, peer, via, super::relay::REGISTER_WAIT, true);
     }
 
     /// Starts a handshake with `peer` at `addr`. TLS pins `peer`.
-    fn dial(&mut self, at: Instant, id: CallId, peer: NodeId, addr: SocketAddr, reuse: bool) {
-        let started = self.identity.client_config(peer, None).and_then(|cfg| {
+    pub(super) fn dial(
+        &mut self,
+        at: Instant,
+        id: CallId,
+        peer: NodeId,
+        addr: SocketAddr,
+        reuse: bool,
+    ) -> Option<ConnKey> {
+        let started = self.identity.client_config(peer).and_then(|cfg| {
             self.endpoint
                 .connect(at, cfg, addr, tls::SERVER_NAME)
                 .map_err(|e| TransportError::Io(e.to_string()))
         });
         let (ch, conn) = match started {
             Ok(started) => started,
-            Err(e) => return self.reply(id, Value::Conn(Err(e))),
+            Err(e) => {
+                self.reply(id, Value::Conn(Err(e)));
+                return None;
+            }
         };
         let key = self.insert(ch, conn);
         if let Some(c) = self.conns.get_mut(&key) {
@@ -125,6 +153,7 @@ impl Node {
             self.reuse.insert(peer, key);
         }
         tracing::debug!(?peer, %addr, "quic dial");
+        Some(key)
     }
 
     pub(super) fn signal(&mut self, at: Instant, signal: Signal) {

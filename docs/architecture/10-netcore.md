@@ -14,7 +14,7 @@ Every scenario is a test that feeds a timestamped event sequence. No test simula
 
 | Part | Crate | Kind |
 |---|---|---|
-| `NetCore` | `lattice-quic`, module `netcore` (grows from `socket/relays.rs`) | sans-IO module |
+| `NetCore` | `lattice-quic`, module `netcore` (grew from `socket/relays.rs`) | sans-IO module |
 | `RelayClient` (one per registration) | `lattice-relay-proto` | sans-IO, existing |
 | `Node` and owner loop ([12-node.md](12-node.md)) | `lattice-quic` | `Node`: sans-IO over `quinn-proto` 0.11.19. Owner loop: thin tokio shell (D56) |
 | `Link` | `lattice-deck-core` (`reconnect.rs`) | sans-IO, extends `Backoff` |
@@ -58,7 +58,7 @@ Every event also carries `now`, monotonic time since the node started, and `wall
 | `Send` | `to`, `bytes` | One UDP send. An error becomes `SendFailed`; nothing else sees it |
 | `Status` | `peer`, `path`, `healthy`, `poke` | Publishes `path` and `healthy` to the peer's connections (Contract below). `poke: true` pings each connection to `peer` (12-node.md, rule 13) |
 
-Config calls are not events: `set_home`, `acquire`, `release` and `route` keep their current meaning (`socket/relays.rs`). The relay RTT stays in `RelayStatus`; the link RTT the UI shows is quinn-proto's smoothed RTT, in the connection's status `watch` (12-node.md, rule 11).
+Config calls are not events: `set_home`, `acquire`, `release`, `route` and `forget` (the last connection to a peer is gone) keep their meaning (`netcore/config.rs`). They change the deadline at a time `NetCore` does not know, so after one no `Tick` counts as late until the next event (rule 9); the wall clock check still holds. The relay RTT stays in `RelayStatus`; the link RTT the UI shows is quinn-proto's smoothed RTT, in the connection's status `watch` (12-node.md, rule 11).
 
 ## Rules
 
@@ -72,12 +72,12 @@ Config calls are not events: `set_home`, `acquire`, `release` and `route` keep t
 3. A datagram from a relay `NetCore` neither holds nor is registering at is dropped (01-transport.md, Paths rule 10).
 4. A relay message goes to its registration's `RelayClient`; Relay rules 15, 16 and 22 hold. Only the answer to the last `REGISTER` counts. The client sends with its old token until the matching `REG_OK`. The relay drops those `SEND`s once it processed the new `REGISTER` (Relay rule 9), and quinn retransmits them.
 5. A `REG_OK` that ends an open round sends `Status{poke: true}` to every peer routed through that registration.
-6. The first `PONG` in a stall ends its probes (rule 11). With an unchanged observed address it also sends `Status{poke: true}` to every peer routed through that registration: the relay path works. A `PONG` with a new observed address opens a rebind round instead (Relay rule 16); its `REG_OK` pokes (rule 5).
+6. The first `PONG` in a stall ends its probes (rule 11). `RelayClient` reports a `PONG` with an unchanged address as `ClientEvent::Pong`. With an unchanged observed address it also sends `Status{poke: true}` to every peer routed through that registration: the relay path works. A `PONG` with a new observed address opens a rebind round instead (Relay rule 16); its `REG_OK` pokes (rule 5).
 7. A `RECV` sets `last_rx = now` and clears `unanswered_since`. It routes the peer through that relay (Connect sequence step 6). A changed route sends `Status{poke: false}` with the new `path`. A stalled peer becomes healthy and gets `Status{healthy: true, poke: true}`.
 
 ### `Tick`
 
-8. Due `REGISTER`s and `KEEPALIVE`s go out, as today (`Relays::drive`, `socket/relays.rs:205`).
+8. Due `REGISTER`s and `KEEPALIVE`s go out on the client's own timers outside a round (`netcore/round.rs`, `drive`).
 9. Wake, checked on every event before its own rules, not only on a `Tick`: the `NetworkChanged` rules run when `wall` advanced at least `WAKE_JUMP` more than `now` since the previous event, or when a `Tick` came at least `WAKE_JUMP` after its deadline. The first catches system sleep: monotonic clocks stop in it on macOS and Linux. The second catches a suspended process (iOS suspension, App Nap, `SIGSTOP`).
 10. Stall check, per peer. A peer in `sent` with no `unanswered_since` gets `unanswered_since = now`. `sent` holds only ack-eliciting sends, and the first one is fed at once (12-node.md, rule 11), so `now` is its send time. A healthy peer stalls when `now - unanswered_since >= STALL_SILENCE`, or `now - last_rx >= STALL_IDLE`. A stall sends `Status{healthy: false, poke: false}` and a `KEEPALIVE` probe on the route's registration at once.
 11. While stalled, a probe goes out every `STALL_PROBE`. Probes stop at the first `PONG`, or after `PROBE_LOSS` probes without one. Then that registration alone opens a suspect round (rule 13). This covers a relay that lost its table, for example by a restart.

@@ -7,7 +7,7 @@
 //! never decides who may connect.
 //!
 //! Everything here is sans-IO. `lattice-relay` drives [`RelayEngine`] from a
-//! UDP loop. `lattice-quic` drives [`RelayClient`] inside the magic socket.
+//! UDP loop. `lattice-quic` drives [`RelayClient`] inside its `NetCore`.
 //!
 //! # Usage
 //!

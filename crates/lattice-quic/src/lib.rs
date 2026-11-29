@@ -1,13 +1,14 @@
 //! QUIC over our own UDP paths: the L1 adapter.
 //!
-//! Owner spec: `docs/architecture/01-transport.md` (Paths, Connect sequence) and
-//! `docs/architecture/12-node.md` (Node, owner loop, handles).
-//! Direct mode runs on a sans-IO `Node` over `quinn-proto`, driven by one owner task per
-//! node on one UDP socket, with no lock (D56; ROADMAP M2.14(b)). Relay mode still runs
-//! upstream `quinn` over `MagicSocket`, our `AsyncUdpSocket`, until M2.14(c): QUIC sees
-//! one stable virtual address per peer NodeId; the socket picks the path under it.
+//! Owner spec: `docs/architecture/01-transport.md` (Paths, Connect sequence),
+//! `docs/architecture/10-netcore.md` (NetCore) and `docs/architecture/12-node.md` (Node,
+//! owner loop, handles).
+//! Each node is one sans-IO `Node` over `quinn-proto`, driven by one owner task on one UDP
+//! socket, with no lock (D56). `NetCore` inside it owns the relay registrations and the
+//! route of every peer: QUIC sees one stable virtual address per peer NodeId; `Node` picks
+//! the path under it.
 //!
-//! This crate is the only place that names `quinn` types (01: nothing above L1
+//! This crate is the only place that names `quinn-proto` types (01: nothing above L1
 //! imports them). Hosts use [`QuicTransport`] through `lattice_transport::Transport`.
 //!
 //! Two modes:
@@ -16,14 +17,14 @@
 //!   first contact. A peer with an address from [`QuicTransport::add_peer_relay`] is dialed
 //!   through its own relay (an extra registration, D49); others through the home relay.
 //!   Direct upgrade by hole punching lands with ROADMAP M2.5.
+//! - **Direct-only** ([`QuicConfig::direct`], ROADMAP M1.5): plain UDP to addresses from
+//!   [`QuicTransport::add_peer`], no home registration. Binds loopback only.
+//!   [`QuicConfig::direct_lan`] binds any address, for hosts that check every peer
+//!   themselves (the worker's allowlist, M1.6).
 //!
 //! [`QuicTransport::dial_at`] dials a contact `udp://<node id>@host:port` by the dial rule
 //! (D54): the own home relay, else a race of an anonymous relay probe and a direct QUIC
-//! Initial. It binds a separate transport for a leg the own one cannot carry until M2.5.
-//! - **Direct-only** ([`QuicConfig::direct`], ROADMAP M1.5): plain UDP to
-//!   addresses from [`QuicTransport::add_peer`], on the `Node`. Binds loopback only.
-//!   [`QuicConfig::direct_lan`] binds any address, for hosts that check every
-//!   peer themselves (the worker's allowlist, M1.6).
+//! Initial, both on the node's socket, in either mode.
 //!
 //! TLS 1.3 is bound to the node key: each side presents its ed25519 NodeId as
 //! an RFC 7250 raw public key. The dialer pins the NodeId it dials; the
@@ -53,21 +54,20 @@
 //! - [`QuicConfig`]: node key, mode (relay or direct-only), bind address.
 //! - [`ConfigError`]: refused configs (non-loopback direct bind).
 //! - [`advertise_ip`]: the local IP a peer reaches us at.
-//! - `MagicSocket` (internal): relay path under one virtual address per peer; direct
-//!   paths and probes land with M2.5.
-//! - `Node` (internal, `node`): the sans-IO core; `owner` runs it, `handle` reaches it.
+//! - `NetCore` (internal, `netcore`): registrations, routes, rounds, stalls (10-netcore.md).
+//! - `Node` (internal, `node`): quinn-proto and `NetCore`; `owner` runs it, `handle`
+//!   reaches it.
 
 mod advertise;
 mod config;
 mod conn;
 mod handle;
+mod netcore;
 mod node;
 mod owner;
-mod probe;
-mod socket;
 mod tls;
+mod vaddr;
 
 pub use advertise::{ADVERTISE_ENV, advertise_ip};
 pub use config::{ConfigError, QuicConfig};
-pub use conn::{Dialed, HomeRelayHandle, QuicConn, QuicRecv, QuicSend, QuicTransport};
-pub use probe::DIAL_BUDGET;
+pub use conn::{DIAL_BUDGET, Dialed, HomeRelayHandle, QuicConn, QuicRecv, QuicSend, QuicTransport};

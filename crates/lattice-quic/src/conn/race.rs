@@ -1,9 +1,9 @@
 //! The race of the dial rule (specs/02-connectivity.md, rule 19a steps 3–9): a relay probe
 //! and a direct QUIC Initial start together; the first answer wins and the other leg is
-//! dropped, which cancels it.
+//! dropped, which cancels it. Both legs run on the node's one socket (12-node.md,
+//! rule 8).
 
 use super::{QuicConn, QuicTransport};
-use crate::probe::probe_relay;
 use lattice_key::NodeId;
 use lattice_relay_proto::ProbeAnswer;
 use lattice_transport::TransportError;
@@ -27,11 +27,11 @@ struct Legs {
 
 impl Legs {
     /// A probe result: a win, or the leg is done.
-    fn on_probe(&mut self, got: std::io::Result<Option<ProbeAnswer>>) -> Option<Won> {
+    fn on_probe(&mut self, got: Result<Option<ProbeAnswer>, TransportError>) -> Option<Won> {
         match got {
             Ok(Some(answer)) => return Some(Won::Relay(answer)),
             Ok(None) => {}
-            Err(e) => tracing::debug!(%e, "relay probe failed"),
+            Err(e) => tracing::debug!(code = e.code(), "relay probe failed"),
         }
         self.probe_done = true;
         None
@@ -74,7 +74,8 @@ impl QuicTransport {
         at: SocketAddr,
         deadline: Instant,
     ) -> Result<Won, TransportError> {
-        let probe = probe_relay(at, deadline);
+        let left = deadline.saturating_duration_since(Instant::now());
+        let probe = self.node.probe(at, left);
         let direct = self.direct_leg(peer, at);
         tokio::pin!(probe, direct);
         let mut legs = Legs::default();

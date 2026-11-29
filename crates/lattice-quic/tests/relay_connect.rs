@@ -145,7 +145,7 @@ async fn a_home_relay_change_re_registers_without_rebinding() {
         .unwrap();
     let before = worker.local_addr().unwrap();
     let handle = worker.home_relay_handle().unwrap();
-    assert!(handle.set(live));
+    assert!(handle.set(live).await);
     assert_eq!(worker.local_addr().unwrap(), before, "same socket");
     let deck = QuicTransport::bind(QuicConfig::new(key(2), live, bind))
         .await
@@ -195,7 +195,8 @@ async fn peers_on_different_home_relays_connect() {
     let worker_id = worker.local_id();
     let worker_relay_id = worker_home.relay_id().unwrap();
     serve_one(worker);
-    deck.add_peer_relay(worker_id, worker_home.addr(), worker_relay_id);
+    deck.add_peer_relay(worker_id, worker_home.addr(), worker_relay_id)
+        .await;
     let conn = deck.connect(worker_id).await.unwrap();
     let (mut tx, _rx) = conn.open_bi().await.unwrap();
     tx.write_all(b"ping").await.unwrap();
@@ -256,7 +257,8 @@ async fn a_dial_through_a_relay_with_another_id_fails_with_relay_id_mismatch() {
         .await
         .unwrap();
     let started = Instant::now();
-    deck.add_peer_relay(key(1).node_id(), worker_home.addr(), key(99).node_id());
+    deck.add_peer_relay(key(1).node_id(), worker_home.addr(), key(99).node_id())
+        .await;
     let err = deck.connect(key(1).node_id()).await.unwrap_err();
     assert_eq!(err, TransportError::RelayIdMismatch);
     assert_eq!(err.code(), "relay.id_mismatch");

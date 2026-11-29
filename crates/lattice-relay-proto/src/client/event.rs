@@ -18,6 +18,9 @@ pub enum ClientEvent {
         /// New public address.
         observed: ObservedAddr,
     },
+    /// `PONG` with the observed address unchanged, while registered: the relay path
+    /// works (10-netcore.md, rule 6).
+    Pong,
     /// `RECV`: a QUIC packet from `src`, at `packet` within the datagram.
     Packet {
         /// Sending node.

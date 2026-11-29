@@ -74,8 +74,8 @@ async fn lookup(at: &HostPort, listen: SocketAddr) -> anyhow::Result<SocketAddr>
 /// Follows the config and the home registration while the transport serves.
 ///
 /// - A new relay applies on the running transport (rule 35). A change of `listen.addr`, or
-///   between relay and direct mode, logs `config.restart_needed`: the magic socket carries
-///   no direct path until ROADMAP M2.5, so the mode is fixed at bind.
+///   between relay and direct mode, logs `config.restart_needed`: the node carries no
+///   direct path in relay mode until ROADMAP M2.5, so the mode is fixed at bind.
 /// - An id learned on first contact is written as the pin (rule 39).
 /// - A relay id error is logged with its code (rule 40).
 pub(crate) async fn follow(
@@ -160,7 +160,7 @@ impl Follower {
                 }
                 self.home = Some(home);
                 // `false`: the transport is gone, the daemon is stopping.
-                if !handle.set(relay) {
+                if !handle.set(relay).await {
                     tracing::debug!("relay change after the transport closed");
                 }
             }

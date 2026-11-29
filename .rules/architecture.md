@@ -26,7 +26,7 @@ Row 0 is the top. A crate depends only on crates in lower rows.
 | 1 | host | `lattice-worker` (proc client, apps runner, state streams), `lattice-deck-core` (layout engine, instance replicas, view host) |
 | 1 | app | `lattice-app-terminal` (`apps/terminal`), `lattice-app-echo` (`apps/echo`): built-in apps, built to WASM packages (D42–D44). Reach contract and base only |
 | 2 | ui | `lattice-deck-ui` (NSH components, desktop and mobile layouts, tokens; `examples/` gallery) |
-| 2 | adapter | `lattice-quic` (one owner task per node over `quinn-proto`: UDP socket, `NetCore`, connections; D56. Until M2.14 the code is the magic socket over the `quinn` async crate), `lattice-wasm` (wasmtime host for runner packages, ABI v0) |
+| 2 | adapter | `lattice-quic` (one owner task per node over `quinn-proto`: UDP socket, `NetCore`, connections; D56), `lattice-wasm` (wasmtime host for runner packages, ABI v0) |
 | 3 | core | `lattice-sync` (streams, compaction, Loro allowed), `lattice-layout` |
 | 4 | contract | `lattice-transport` (traits, path-selection FSM), `lattice-sync-proto` (sync wire messages, framing), `lattice-identity`, `lattice-app` (App trait, `Ctx`, instance records), `lattice-app-wit` (WIT, view-tree types), `lattice-relay-proto` (codec, token table, relay engine), `lattice-control` (worker control socket codec, worker config model, `worker/` lock) |
 | 5 | base | `lattice-key` (`NodeId`, node key), `lattice-state` + `lattice-state-macros` (synced types, derive), `lattice-proc-ipc` (frozen: TLV codec, v1 fixtures) |
@@ -69,17 +69,13 @@ Permanent (owner sign-off):
 | `lattice-deck-ui` glyph advance cache (`components/lines.rs`) | `thread_local` `RefCell` | UI-thread memo |
 | `lattice-app` `Actions` (`src/view.rs`) | `RefCell` | Local to one sync `handle` call; never crosses an await or a thread |
 
-Temporary, removed in the milestone step named in each site's `reason` (ROADMAP order: network first):
+Temporary, removed in the milestone step named in each site's `reason` (ROADMAP order: network first; the network rows ended with M2.14(c)):
 
 | Step | Site | Type | Removal |
 |---|---|---|---|
-| M2.14(c) | `lattice-quic` `MagicSocket` (`src/socket.rs`) | `Mutex`, `Notify` | `NetCore` in the `quinn-proto` owner task |
-| M2.14(c) | `lattice-quic` relay-mode `Magic` maps and `lock` (`src/conn/magic.rs`, `src/conn/dial.rs`; direct mode left them in M2.14(b)) | `Mutex` | Tables of the owner task; methods become commands |
-| M2.14(c) | `latticed` `Pairing` pins (`src/pair.rs`) | `Mutex` | Routing state of the owner task |
 | M2.15 step 1 | `lattice-wasm` `WasmRunner` (`src/runner.rs`) | `Mutex` | `DynRunner::snapshot(&mut self)`, a cached dead flag |
 | M2.15 step 1 | `latticed` `control::serve` (`src/control.rs`) | `Semaphore` | The accept loop owns a `JoinSet` and refuses at the cap |
 | M2.15 step 1 | `lattice-deck` `DECK_LOCK` (`src/data.rs`) | `OnceLock` | `hold_deck_dir` returns the `DirLock`; `main` keeps it |
-| M2.15 step 1 | `lattice-quic` `PinnedServer` mismatch (`src/tls.rs`, `src/conn/dial.rs`; relay mode only: the `Node` classifies the alert since M2.14(b)) | `AtomicBool` | Classify the TLS alert `crypto(0x31)` as `IdentityMismatch` |
 | M2.15 step 2 | `lattice-app` ticket slot (`src/call.rs`) | `Mutex` | `futures-channel` oneshot |
 | M2.15 step 2 | `lattice-deck-core` `CallQueue` (`src/calls.rs`) | `Mutex` | Bounded `mpsc` to the link owner |
 | M2.15 step 3 | `lattice-deck-core` `PairingServer` invite (`src/pair.rs`) | `Mutex` | `serve_pairings` owns the invite; commands from the invite task |
@@ -89,7 +85,7 @@ Temporary, removed in the milestone step named in each site's `reason` (ROADMAP 
 | M2.15 step 4 | `lattice-deck-core` `TMP_SEQ` (`src/files.rs`) | `AtomicU64` | A field of the single file owner |
 | M2.15 step 5 | `lattice-deck` link command queue (`src/link.rs` `start` and task fns, `CmdTx` used by `root.rs`, `pairing.rs`) | `unbounded_channel`, `UnboundedSender`, `UnboundedReceiver` | Bounded `mpsc`. TBD: what a sender does on a full queue? |
 
-Steps: M2.14(c) `NetCore` and relay path in the owner task (D56). M2.15 step 1 small removals; step 2 calls; step 3 deck pairing; step 4 worker files owner; step 5 bounded deck channels.
+Steps: M2.15 step 1 small removals; step 2 calls; step 3 deck pairing; step 4 worker files owner; step 5 bounded deck channels.
 
 ## Budgets
 

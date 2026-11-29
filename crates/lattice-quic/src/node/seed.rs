@@ -20,12 +20,17 @@ pub(crate) struct Seeds {
     pub(crate) rng: [u8; 32],
     /// The connection ID generator factory.
     pub(crate) cids: [u8; 32],
+    /// `NetCore`'s `REGISTER` and probe nonces (10-netcore.md › State).
+    pub(crate) nonces: [u8; 32],
 }
 
 /// The endpoint config: a reset key derived from the node key, and with `seeds` a seeded
 /// RNG and connection ID generator.
 pub(crate) fn endpoint_config(key: &NodeKey, seeds: Option<Seeds>) -> EndpointConfig {
     let mut cfg = EndpointConfig::new(Arc::new(ResetKey::derive(key)));
+    // The socket demuxes relay and QUIC by the first byte (RFC 7983; 01-transport.md, Paths
+    // rule 1): a peer must never clear the QUIC bit of a packet to us (RFC 9287).
+    cfg.grease_quic_bit(false);
     if let Some(seeds) = seeds {
         cfg.rng_seed(Some(seeds.rng));
         let cids = seeds.cids;
