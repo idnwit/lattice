@@ -1,0 +1,155 @@
+//! What crosses the `Node` boundary: commands, replies, handle signals (12-node.md, Node).
+
+use bytes::{Bytes, BytesMut};
+use lattice_key::NodeId;
+use lattice_transport::{CloseReason, PathInfo, TransportError};
+use quinn_proto::StreamId;
+use std::net::SocketAddr;
+
+/// Names one command's reply. The owner loop assigns it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct CallId(pub(crate) u64);
+
+/// Names one connection for its whole life in `Node`, never reused (quinn-proto reuses
+/// its `ConnectionHandle`s).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct ConnKey(pub(crate) u64);
+
+/// One input to [`super::Node::handle`] (12-node.md, rule 1 table).
+#[derive(Debug)]
+pub(crate) enum Input {
+    /// One UDP datagram read.
+    Datagram { from: SocketAddr, bytes: BytesMut },
+    /// A handle's request; `id` names its reply.
+    Command { id: CallId, cmd: Cmd },
+    /// A reply whose handle was gone (rule 17).
+    Unclaimed { id: CallId, value: Value },
+    /// A handle's close or drop signal (rules 18, 20).
+    Signal(Signal),
+    /// `deadline()` passed.
+    Timer,
+    /// The per-node change counter moved (rule 19). `NetCore` acts on it in M2.14(c).
+    NetworkChanged,
+    /// A pulled transmit failed to send, other than `WouldBlock` (rule 7).
+    SendFailed {
+        to: SocketAddr,
+        kind: std::io::ErrorKind,
+    },
+}
+
+/// One output of [`super::Node::handle`].
+#[derive(Debug)]
+pub(crate) enum Output {
+    /// Answer to a `Command`.
+    Reply { id: CallId, value: Value },
+    /// New path value for the connection (rule 12).
+    Publish { conn: ConnKey, path: PathInfo },
+    /// `Node` forgot the connection: its handles are gone and quinn-proto drained it.
+    Forget { conn: ConnKey },
+    /// The loop ends (rule 22).
+    Exit,
+}
+
+/// A handle's request.
+#[derive(Debug)]
+pub(crate) enum Cmd {
+    /// Records where `peer` listens (direct mode address book).
+    AddPeer { peer: NodeId, addr: SocketAddr },
+    /// The one connection to `peer` (D4): reused, joined, or dialed at its address.
+    Connect { peer: NodeId },
+    /// A new connection to `peer` at `addr`, outside the reuse table (dial rule direct leg).
+    DialAt { peer: NodeId, addr: SocketAddr },
+    /// The next inbound connection.
+    Accept,
+    /// Opens a bi stream.
+    OpenBi { conn: ConnKey },
+    /// Accepts a bi stream the peer opened.
+    AcceptBi { conn: ConnKey },
+    /// Writes all of `bytes`; the reply comes once quinn-proto took them.
+    Write {
+        conn: ConnKey,
+        stream: StreamId,
+        bytes: Bytes,
+    },
+    /// Reads at most `max` bytes.
+    Read {
+        conn: ConnKey,
+        stream: StreamId,
+        max: usize,
+    },
+    /// Sends an unreliable datagram; loss on any failure.
+    SendDatagram { conn: ConnKey, bytes: Bytes },
+    /// Receives the next datagram.
+    RecvDatagram { conn: ConnKey },
+    /// Closes every connection and drains (rule 22).
+    Shutdown,
+}
+
+/// How a connection reply came to be: decides its `Unclaimed` handling (rule 17).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Origin {
+    /// This command dialed it.
+    Fresh,
+    /// This command joined a dial another caller started.
+    Joined,
+    /// An open connection was reused (D4).
+    Reused,
+    /// The peer dialed it.
+    Accepted,
+}
+
+/// How a stream reply came to be (rule 17).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StreamOrigin {
+    /// `open_bi`: reset when unclaimed.
+    Opened,
+    /// `accept_bi`: back to the head of the queue when unclaimed.
+    Accepted,
+}
+
+/// A connection given to a handle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NewConn {
+    pub(crate) key: ConnKey,
+    pub(crate) peer: NodeId,
+    pub(crate) origin: Origin,
+    pub(crate) path: PathInfo,
+    /// The largest datagram the connection sends now.
+    pub(crate) datagram_max: usize,
+}
+
+/// A bi stream given to a handle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NewStream {
+    pub(crate) conn: ConnKey,
+    pub(crate) id: StreamId,
+    pub(crate) origin: StreamOrigin,
+}
+
+/// A reply value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Value {
+    Done(Result<(), TransportError>),
+    Conn(Result<NewConn, TransportError>),
+    Stream(Result<NewStream, TransportError>),
+    Read(Result<Option<Bytes>, TransportError>),
+    Datagram(Result<Bytes, TransportError>),
+}
+
+/// A handle's close or drop signal (rules 18, 20).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Signal {
+    /// The connection's close latch: the first close of any clone.
+    Close { conn: ConnKey, reason: CloseReason },
+    /// The last clone of one connection handle dropped, with the latch value then.
+    ConnDropped {
+        conn: ConnKey,
+        close: Option<CloseReason>,
+    },
+    /// The send half finished or dropped: the stream ends cleanly after queued writes.
+    SendEnded { conn: ConnKey, stream: StreamId },
+    /// The receive half dropped.
+    RecvDropped { conn: ConnKey, stream: StreamId },
+    /// The transport handle dropped.
+    TransportDropped,
+}

@@ -45,6 +45,8 @@ postcard = { version = "1", default-features = false, features = ["alloc"] }
 # WASM host for app runners (D42, D43). Core wasm only: no component model, no WASI.
 wasmtime = { version = "=51.0.0", default-features = false, features = ["cranelift", "runtime", "std"] }
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+quinn-proto = { version = "=0.11.19", default-features = false, features = ["rustls-ring"] }
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 rustix = { version = "1", features = ["process", "pty", "termios", "event", "fs", "net"] }
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"

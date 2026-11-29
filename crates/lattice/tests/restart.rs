@@ -222,7 +222,7 @@ mod restart {
             let transport = QuicTransport::bind(QuicConfig::direct(deck_key(), bind).unwrap())
                 .await
                 .unwrap();
-            transport.add_peer(worker.id(), addr);
+            transport.add_peer(worker.id(), addr).await;
             let host = DeckHost::new(transport);
             let open = host.open_link(worker.id());
             if let Ok(Ok(link)) = tokio::time::timeout(Duration::from_secs(5), open).await {

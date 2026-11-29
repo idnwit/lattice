@@ -8,12 +8,18 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Stateless reset key and seeded connection IDs of the `Node` (12-node.md, rules 15, 24).
+blake3.workspace = true
 bytes.workspace = true
+# `FuturesUnordered`: the owner loop waits on every handle's close and drop signal (12-node.md, rule 18).
+futures-util.workspace = true
 lattice-key.workspace = true
 lattice-relay-proto.workspace = true
 lattice-transport.workspace = true
 # rustls comes through `quinn::rustls` (same version and `ring` provider).
 quinn.workspace = true
+# The sans-IO `Node` drives quinn-proto directly (D56; 12-node.md). Same version as quinn's.
+quinn-proto.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
