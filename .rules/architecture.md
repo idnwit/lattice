@@ -74,12 +74,12 @@ Temporary, removed in the milestone step named in each site's `reason` (ROADMAP 
 | Step | Site | Type | Removal |
 |---|---|---|---|
 | M2.14(c) | `lattice-quic` `MagicSocket` (`src/socket.rs`) | `Mutex`, `Notify` | `NetCore` in the `quinn-proto` owner task |
-| M2.14(c) | `lattice-quic` `QuicTransport` maps (`src/conn.rs`) | `Mutex` | Tables of the owner task; methods become commands |
+| M2.14(c) | `lattice-quic` relay-mode `Magic` maps and `lock` (`src/conn/magic.rs`, `src/conn/dial.rs`; direct mode left them in M2.14(b)) | `Mutex` | Tables of the owner task; methods become commands |
 | M2.14(c) | `latticed` `Pairing` pins (`src/pair.rs`) | `Mutex` | Routing state of the owner task |
 | M2.15 step 1 | `lattice-wasm` `WasmRunner` (`src/runner.rs`) | `Mutex` | `DynRunner::snapshot(&mut self)`, a cached dead flag |
 | M2.15 step 1 | `latticed` `control::serve` (`src/control.rs`) | `Semaphore` | The accept loop owns a `JoinSet` and refuses at the cap |
 | M2.15 step 1 | `lattice-deck` `DECK_LOCK` (`src/data.rs`) | `OnceLock` | `hold_deck_dir` returns the `DirLock`; `main` keeps it |
-| M2.15 step 1 | `lattice-quic` `PinnedServer` mismatch (`src/tls.rs`, `src/conn/dial.rs`) | `AtomicBool` | Classify the TLS alert `crypto(0x31)` as `IdentityMismatch` |
+| M2.15 step 1 | `lattice-quic` `PinnedServer` mismatch (`src/tls.rs`, `src/conn/dial.rs`; relay mode only: the `Node` classifies the alert since M2.14(b)) | `AtomicBool` | Classify the TLS alert `crypto(0x31)` as `IdentityMismatch` |
 | M2.15 step 2 | `lattice-app` ticket slot (`src/call.rs`) | `Mutex` | `futures-channel` oneshot |
 | M2.15 step 2 | `lattice-deck-core` `CallQueue` (`src/calls.rs`) | `Mutex` | Bounded `mpsc` to the link owner |
 | M2.15 step 3 | `lattice-deck-core` `PairingServer` invite (`src/pair.rs`) | `Mutex` | `serve_pairings` owns the invite; commands from the invite task |

@@ -44,7 +44,7 @@ async fn direct_localhost_echo_on_a_bi_stream() {
     let worker = node(1).await;
     let deck = node(2).await;
     let (worker_id, deck_id) = (worker.local_id(), deck.local_id());
-    deck.add_peer(worker_id, worker.local_addr().unwrap());
+    deck.add_peer(worker_id, worker.local_addr().unwrap()).await;
 
     let server = tokio::spawn(async move {
         let (peer, conn) = worker.accept().await.unwrap();
@@ -83,7 +83,8 @@ async fn wrong_node_id_is_refused() {
     let deck = node(2).await;
     let impostor_id = key(3).node_id();
     // The deck expects key 3 at the worker's address; the worker holds key 1.
-    deck.add_peer(impostor_id, worker.local_addr().unwrap());
+    deck.add_peer(impostor_id, worker.local_addr().unwrap())
+        .await;
     let server = tokio::spawn(async move { worker.accept().await });
 
     let got = tokio::time::timeout(STEP, deck.connect(impostor_id))
@@ -135,7 +136,7 @@ async fn datagrams_roundtrip_and_connect_reuses_the_connection() {
     let worker = node(1).await;
     let deck = node(2).await;
     let worker_id = worker.local_id();
-    deck.add_peer(worker_id, worker.local_addr().unwrap());
+    deck.add_peer(worker_id, worker.local_addr().unwrap()).await;
 
     let server = tokio::spawn(async move {
         let (_peer, conn) = worker.accept().await.unwrap();
@@ -180,7 +181,7 @@ async fn direct_lan_binds_any_address_and_reports_both_node_ids() {
         .unwrap();
     let port = server.local_addr().unwrap().port();
     let addr: SocketAddr = ([127, 0, 0, 1], port).into();
-    client.add_peer(server.local_id(), addr);
+    client.add_peer(server.local_id(), addr).await;
     let accept = tokio::spawn(async move { server.accept().await.map(|(peer, _)| peer) });
     let conn = client.connect(key(1).node_id()).await.unwrap();
     assert_eq!(conn.remote_id(), key(1).node_id());
@@ -200,7 +201,7 @@ async fn a_refused_peer_fails_with_refused_instead_of_hanging() {
     let worker = node(1).await;
     let deck = node(2).await;
     let worker_id = worker.local_id();
-    deck.add_peer(worker_id, worker.local_addr().unwrap());
+    deck.add_peer(worker_id, worker.local_addr().unwrap()).await;
 
     let server = tokio::spawn(async move {
         let (_peer, conn) = worker.accept().await.unwrap();
@@ -242,7 +243,7 @@ async fn a_shutdown_before_exit_tells_the_peer_at_once() {
     let deck_addr = deck.local_addr().unwrap();
     run_and_exit(move || async move {
         let worker = node(1).await;
-        worker.add_peer(deck_id, deck_addr);
+        worker.add_peer(deck_id, deck_addr).await;
         let conn = worker.connect(deck_id).await.unwrap();
         let (mut tx, mut rx) = conn.open_bi().await.unwrap();
         tx.write_all(b"hello").await.unwrap();
@@ -281,4 +282,37 @@ async fn a_shutdown_before_exit_tells_the_peer_at_once() {
         "the deck still waits after {:?}: the end never left the worker",
         started.elapsed()
     );
+}
+
+#[tokio::test]
+async fn a_network_change_keeps_the_connection() {
+    // 12-node.md, rule 19: the change reaches the node; direct mode keeps its connections.
+    let worker = node(1).await;
+    let deck = node(2).await;
+    let worker_id = worker.local_id();
+    deck.add_peer(worker_id, worker.local_addr().unwrap()).await;
+    let server = tokio::spawn(async move {
+        let (_peer, conn) = worker.accept().await.unwrap();
+        let (mut tx, mut rx) = conn.accept_bi().await.unwrap();
+        let got = read_to_end(&mut rx).await;
+        tx.write_all(&got).await.unwrap();
+        tx.finish().unwrap();
+        let _closed = conn.accept_bi().await;
+    });
+    let conn = tokio::time::timeout(STEP, deck.connect(worker_id))
+        .await
+        .unwrap()
+        .unwrap();
+    for _ in 0..10 {
+        deck.network_changed();
+    }
+    let (mut tx, mut rx) = conn.open_bi().await.unwrap();
+    tx.write_all(b"still").await.unwrap();
+    tx.finish().unwrap();
+    let echo = tokio::time::timeout(STEP, read_to_end(&mut rx))
+        .await
+        .unwrap();
+    assert_eq!(echo, b"still");
+    drop((tx, rx, conn, deck));
+    tokio::time::timeout(STEP, server).await.unwrap().unwrap();
 }

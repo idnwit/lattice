@@ -19,7 +19,7 @@ Why not iroh: its relay path is TCP (HTTPS/WebSocket). We want UDP end to end an
 | Concern | Choice |
 |---|---|
 | Runtime | `tokio` |
-| QUIC | `quinn-proto` 0.11.19 inside the sans-IO `Node`, run by one owner task per node (D56; [12-node.md](12-node.md)). Today: `quinn` 0.11 with our own `AsyncUdpSocket`, until M2.14 |
+| QUIC | `quinn-proto` 0.11.19 inside the sans-IO `Node`, run by one owner task per node (D56; [12-node.md](12-node.md)). Direct mode runs on it since M2.14(b); relay mode: `quinn` 0.11 with our own `AsyncUdpSocket`, until M2.14(c) |
 | TLS | `rustls`, raw public keys |
 | Keys | `ed25519-dalek` |
 | Port mapping (optional) | `portmapper` (UPnP / NAT-PMP / PCP) |

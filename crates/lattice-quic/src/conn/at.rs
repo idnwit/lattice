@@ -1,13 +1,14 @@
 //! Dialing a contact by the dial rule (specs/02-connectivity.md, rule 19a; D54): the own
 //! home relay, else a race of a relay probe and a direct QUIC Initial.
 //!
-//! Until M2.5 a transport carries one kind of path. A leg the own transport cannot carry
-//! goes over a separate transport bound for it (01-transport.md, Connect sequence table).
-//! The separate transport lives as long as its connection: quinn drives its endpoint
-//! while a connection is open, and the connection holds the magic socket.
+//! Until M2.14(c) a transport carries one kind of path. A leg the own transport cannot
+//! carry goes over a separate transport bound for it (01-transport.md, Connect sequence
+//! table). The separate transport lives as long as its connection: quinn drives a relay
+//! endpoint while a connection is open, and a `Node` drains only when its last handle is
+//! gone (12-node.md, rule 20).
 
 use super::race::Won;
-use super::{QuicConn, QuicTransport, lock};
+use super::{Backend, QuicConn, QuicTransport};
 use crate::config::{Mode, QuicConfig};
 use crate::probe::DIAL_BUDGET;
 use crate::socket::same_endpoint;
@@ -68,11 +69,12 @@ impl QuicTransport {
         pin: Option<NodeId>,
     ) -> Result<Dialed, TransportError> {
         let deadline = Instant::now() + DIAL_BUDGET;
-        let home = self.socket.as_ref().map(|s| s.home_addr());
-        if home.is_some_and(|h| same_endpoint(h, at)) {
+        if let Backend::Magic(m) = &self.backend
+            && same_endpoint(m.socket.home_addr(), at)
+        {
             tracing::debug!(?peer, %at, "dial through the home relay");
-            lock(&self.peer_relays).remove(&peer);
-            let conn = self.connect_new(peer, deadline).await?;
+            m.remove_peer_relay(peer);
+            let conn = m.connect_new(peer, deadline).await?;
             return Ok(Dialed {
                 conn,
                 learned: None,
@@ -104,54 +106,35 @@ impl QuicTransport {
         relay_id: NodeId,
         deadline: Instant,
     ) -> Result<QuicConn, TransportError> {
-        if self.socket.is_some() {
-            self.add_peer_relay(peer, at, relay_id);
-            return self.connect_new(peer, deadline).await;
+        if let Backend::Magic(m) = &self.backend {
+            m.add_peer_relay(peer, at, relay_id);
+            return m.connect_new(peer, deadline).await;
         }
         let mode = Mode::Relay(HomeRelay::new(at, relay_id));
         let other = self.separate(mode, at).await?;
-        other.connect_new(peer, deadline).await
+        match &other.backend {
+            Backend::Magic(m) => m.connect_new(peer, deadline).await,
+            Backend::Node(_) => Err(TransportError::Unreachable),
+        }
     }
 
-    /// The direct leg: a QUIC handshake with `peer` at `at`, from this transport in
-    /// direct-only mode, else from a separate direct-only one (Connect sequence table).
+    /// The direct leg: a new QUIC connection to `peer` at `at`, outside the reuse table,
+    /// from this transport's `Node` in direct-only mode, else from a separate direct-only
+    /// one (Connect sequence table). Cancelling it closes the connection (12-node.md,
+    /// rule 17).
     pub(super) async fn direct_leg(
         &self,
         peer: NodeId,
         at: SocketAddr,
     ) -> Result<QuicConn, TransportError> {
-        if self.socket.is_none() {
-            let inner = self.handshake(peer, at).await?;
-            return Ok(self.conn(inner, peer));
+        if let Backend::Node(n) = &self.backend {
+            return n.dial_at(peer, at).await.map(QuicConn::node);
         }
         let other = self.separate(Mode::Direct, at).await?;
-        let inner = other.handshake(peer, at).await?;
-        Ok(other.conn(inner, peer))
-    }
-
-    /// Dials `peer` on a new connection, even when one is open, and keeps it out of the
-    /// reuse map. For an exchange that must reach the peer's accept loop, such as a pairing
-    /// dial while the peer's link connection is open (specs/01-pairing.md, rule 7). The
-    /// registration and the handshake end by `deadline` (specs/02-connectivity.md, rule 19a
-    /// step 8).
-    ///
-    /// # Errors
-    ///
-    /// As [`lattice_transport::Transport::connect`]; [`TransportError::Unreachable`] when
-    /// `deadline` passes during the handshake.
-    async fn connect_new(
-        &self,
-        peer: NodeId,
-        deadline: Instant,
-    ) -> Result<QuicConn, TransportError> {
-        let left = deadline.saturating_duration_since(Instant::now());
-        let (addr, held) = self.dial_addr(peer, left).await?;
-        let shake = tokio::time::timeout_at(deadline, self.handshake(peer, addr)).await;
-        let inner = shake
-            .unwrap_or(Err(TransportError::Unreachable))
-            .inspect_err(|_| self.release(held))?;
-        self.release_on_close(&inner, held);
-        Ok(self.conn(inner, peer))
+        match &other.backend {
+            Backend::Node(n) => n.dial_at(peer, at).await.map(QuicConn::node),
+            Backend::Magic(_) => Err(TransportError::Unreachable),
+        }
     }
 
     /// A transport with the same key in `mode`, on a fresh socket of `at`'s family. It never
