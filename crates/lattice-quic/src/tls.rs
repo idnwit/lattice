@@ -11,8 +11,8 @@
 
 use lattice_key::{NODE_ID_LEN, NodeId, NodeKey, Signature};
 use lattice_transport::TransportError;
-use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
-use quinn::rustls;
+use quinn_proto::crypto::rustls::{QuicClientConfig, QuicServerConfig};
+use quinn_proto::rustls;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, SubjectPublicKeyInfoDer, UnixTime};
 use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
@@ -22,7 +22,6 @@ use rustls::{
     SignatureAlgorithm, SignatureScheme,
 };
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// ALPN of the Lattice node protocol, version 1.
@@ -91,7 +90,7 @@ impl Identity {
     }
 
     /// Server config: present our key, require an ed25519 client key.
-    pub(crate) fn server_config(&self) -> Result<quinn::ServerConfig, TransportError> {
+    pub(crate) fn server_config(&self) -> Result<quinn_proto::ServerConfig, TransportError> {
         let mut tls = rustls::ServerConfig::builder_with_provider(provider())
             .with_protocol_versions(&[&rustls::version::TLS13])
             .map_err(tls_err)?
@@ -102,27 +101,22 @@ impl Identity {
         tls.alpn_protocols = vec![ALPN.to_vec()];
         let crypto =
             QuicServerConfig::try_from(tls).map_err(|e| TransportError::Io(e.to_string()))?;
-        let mut cfg = quinn::ServerConfig::with_crypto(Arc::new(crypto));
+        let mut cfg = quinn_proto::ServerConfig::with_crypto(Arc::new(crypto));
         cfg.transport_config(transport_config()?);
         Ok(cfg)
     }
 
-    /// Client config that accepts only `expected`. Sets `mismatch`, if given, when the
-    /// server shows another valid key. The `Node` passes none: it reads the TLS alert.
-    #[expect(
-        clippy::disallowed_types,
-        reason = "TBD: removed by M2.15 step 1 (architecture.md, Lock exceptions)"
-    )]
+    /// Client config that accepts only `expected`. Another valid key fails the handshake
+    /// with the alert the `Node` reports as `IdentityMismatch`.
     pub(crate) fn client_config(
         &self,
         expected: NodeId,
-        mismatch: Option<Arc<AtomicBool>>,
-    ) -> Result<quinn::ClientConfig, TransportError> {
+    ) -> Result<quinn_proto::ClientConfig, TransportError> {
         let mut tls = rustls::ClientConfig::builder_with_provider(provider())
             .with_protocol_versions(&[&rustls::version::TLS13])
             .map_err(tls_err)?
             .dangerous()
-            .with_custom_certificate_verifier(Arc::new(PinnedServer { expected, mismatch }))
+            .with_custom_certificate_verifier(Arc::new(PinnedServer { expected }))
             .with_client_cert_resolver(Arc::new(
                 rustls::client::AlwaysResolvesClientRawPublicKeys::new(self.certified.clone()),
             ));
@@ -130,7 +124,7 @@ impl Identity {
         tls.enable_sni = false;
         let crypto =
             QuicClientConfig::try_from(tls).map_err(|e| TransportError::Io(e.to_string()))?;
-        let mut cfg = quinn::ClientConfig::new(Arc::new(crypto));
+        let mut cfg = quinn_proto::ClientConfig::new(Arc::new(crypto));
         cfg.transport_config(transport_config()?);
         Ok(cfg)
     }
@@ -152,10 +146,10 @@ pub(crate) fn random_nonce() -> Option<[u8; 16]> {
     Some(nonce)
 }
 
-fn transport_config() -> Result<Arc<quinn::TransportConfig>, TransportError> {
-    let idle = quinn::IdleTimeout::try_from(IDLE_TIMEOUT)
+fn transport_config() -> Result<Arc<quinn_proto::TransportConfig>, TransportError> {
+    let idle = quinn_proto::IdleTimeout::try_from(IDLE_TIMEOUT)
         .map_err(|_| TransportError::Io("idle timeout out of range".into()))?;
-    let mut t = quinn::TransportConfig::default();
+    let mut t = quinn_proto::TransportConfig::default();
     t.keep_alive_interval(Some(KEEP_ALIVE));
     t.max_idle_timeout(Some(idle));
     t.initial_mtu(RELAY_SAFE_MTU);
@@ -196,14 +190,9 @@ fn tls12_refused() -> TlsError {
 }
 
 /// Server verifier on the dialing side: the key must equal the dialed NodeId.
-#[expect(
-    clippy::disallowed_types,
-    reason = "TBD: removed by M2.15 step 1 (architecture.md, Lock exceptions)"
-)]
 #[derive(Debug)]
 struct PinnedServer {
     expected: NodeId,
-    mismatch: Option<Arc<AtomicBool>>,
 }
 
 impl ServerCertVerifier for PinnedServer {
@@ -222,9 +211,6 @@ impl ServerCertVerifier for PinnedServer {
             .ok_or(TlsError::InvalidCertificate(CertificateError::BadEncoding))?;
         if id == self.expected {
             return Ok(ServerCertVerified::assertion());
-        }
-        if let Some(mismatch) = &self.mismatch {
-            mismatch.store(true, Ordering::SeqCst);
         }
         Err(TlsError::InvalidCertificate(
             CertificateError::ApplicationVerificationFailure,

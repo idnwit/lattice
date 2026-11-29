@@ -7,11 +7,12 @@ use super::cmd::{
 use bytes::Bytes;
 use lattice_key::NodeId;
 use lattice_transport::{CloseReason, PathInfo, PathKind, TransportError};
-use quinn_proto::{
-    Connection, ConnectionHandle, Dir, ReadError, ReadableError, StreamId, VarInt, WriteError,
-};
+use quinn_proto::{Connection, ConnectionHandle, StreamId, VarInt};
 use std::collections::{BTreeMap, VecDeque};
+use std::net::SocketAddr;
 use std::time::{Duration, Instant};
+
+mod serve;
 
 /// Error code of a stream reset or stop by `Node` (an unclaimed open, a dropped reader).
 const STREAM_DROPPED: VarInt = VarInt::from_u32(0);
@@ -54,6 +55,11 @@ pub(super) struct ConnState {
     datagrams: VecDeque<CallId>,
     streams: BTreeMap<StreamId, StreamState>,
     rtt_shown: Option<Duration>,
+    /// Relay for a peer's virtual address, else direct (01-transport.md, Paths rule 8).
+    pub(super) kind: PathKind,
+    /// The extra registration this dial took one use of; given back once it ends
+    /// (01-transport.md, Connect sequence step 7).
+    pub(super) held: Option<SocketAddr>,
 }
 
 fn reply(out: &mut Vec<Output>, id: CallId, value: Value) {
@@ -61,7 +67,12 @@ fn reply(out: &mut Vec<Output>, id: CallId, value: Value) {
 }
 
 impl ConnState {
-    pub(super) fn new(key: ConnKey, ch: ConnectionHandle, conn: Connection) -> Self {
+    pub(super) fn new(
+        key: ConnKey,
+        ch: ConnectionHandle,
+        conn: Connection,
+        kind: PathKind,
+    ) -> Self {
         Self {
             key,
             quinn: Some((ch, conn)),
@@ -77,6 +88,8 @@ impl ConnState {
             datagrams: VecDeque::new(),
             streams: BTreeMap::new(),
             rtt_shown: None,
+            kind,
+            held: None,
         }
     }
 
@@ -104,10 +117,10 @@ impl ConnState {
         self.handles == 0 && self.streams.is_empty()
     }
 
-    /// The path for the UI: direct only until M2.14(c).
+    /// The path for the UI.
     pub(super) fn path(&self) -> PathInfo {
         let rtt = self.quinn.as_ref().map_or(Duration::ZERO, |(_, c)| c.rtt());
-        PathInfo::new(PathKind::Direct, rtt)
+        PathInfo::new(self.kind, rtt)
     }
 
     /// The largest datagram the connection sends now; 0 when it sends none.
@@ -285,115 +298,5 @@ impl ConnState {
             self.serve_read(sid, out);
             self.forget_stream(sid);
         }
-    }
-
-    fn give_stream(
-        &mut self,
-        id: CallId,
-        sid: StreamId,
-        origin: StreamOrigin,
-        out: &mut Vec<Output>,
-    ) {
-        let state = StreamState {
-            send_alive: true,
-            recv_alive: true,
-            ..StreamState::default()
-        };
-        self.streams.insert(sid, state);
-        let s = NewStream {
-            conn: self.key,
-            id: sid,
-            origin,
-        };
-        reply(out, id, Value::Stream(Ok(s)));
-    }
-
-    fn serve_opens(&mut self, out: &mut Vec<Output>) {
-        while let Some(&id) = self.opens.front() {
-            let Some((_, conn)) = &mut self.quinn else {
-                return;
-            };
-            let Some(sid) = conn.streams().open(Dir::Bi) else {
-                return;
-            };
-            self.opens.pop_front();
-            self.give_stream(id, sid, StreamOrigin::Opened, out);
-        }
-    }
-
-    fn serve_accepts(&mut self, out: &mut Vec<Output>) {
-        while let Some(&id) = self.accepts.front() {
-            let next = match self.accepted_back.pop_front() {
-                Some(sid) => Some(sid),
-                None => self
-                    .quinn
-                    .as_mut()
-                    .and_then(|(_, c)| c.streams().accept(Dir::Bi)),
-            };
-            let Some(sid) = next else {
-                return;
-            };
-            self.accepts.pop_front();
-            self.give_stream(id, sid, StreamOrigin::Accepted, out);
-        }
-    }
-
-    fn serve_datagrams(&mut self, out: &mut Vec<Output>) {
-        while let Some(&id) = self.datagrams.front() {
-            let Some(bytes) = self.quinn.as_mut().and_then(|(_, c)| c.datagrams().recv()) else {
-                return;
-            };
-            self.datagrams.pop_front();
-            reply(out, id, Value::Datagram(Ok(bytes)));
-        }
-    }
-
-    fn serve_writes(&mut self, sid: StreamId, out: &mut Vec<Output>) {
-        let (Some((_, conn)), Some(s)) = (&mut self.quinn, self.streams.get_mut(&sid)) else {
-            return;
-        };
-        while let Some((id, bytes)) = s.writes.front_mut() {
-            match conn.send_stream(sid).write(bytes) {
-                Ok(n) if n >= bytes.len() => {
-                    reply(out, *id, Value::Done(Ok(())));
-                    s.writes.pop_front();
-                }
-                Ok(n) => {
-                    let _sent = bytes.split_to(n);
-                }
-                Err(WriteError::Blocked) => return,
-                Err(WriteError::Stopped(_) | WriteError::ClosedStream) => {
-                    reply(out, *id, Value::Done(Err(TransportError::Closed)));
-                    s.writes.pop_front();
-                }
-            }
-        }
-        if s.finish {
-            s.finish = false;
-            // A stream stopped or reset by the peer has nothing to finish.
-            conn.send_stream(sid).finish().ok();
-        }
-    }
-
-    fn serve_read(&mut self, sid: StreamId, out: &mut Vec<Output>) {
-        let (Some((_, conn)), Some(s)) = (&mut self.quinn, self.streams.get_mut(&sid)) else {
-            return;
-        };
-        let Some((id, max)) = s.read else {
-            return;
-        };
-        let got = match conn.recv_stream(sid).read(true) {
-            Ok(mut chunks) => match chunks.next(max) {
-                Ok(Some(chunk)) => Ok(Some(chunk.bytes)),
-                Ok(None) => Ok(None),
-                Err(ReadError::Blocked) => return,
-                Err(ReadError::Reset(_)) => Err(TransportError::Closed),
-            },
-            Err(ReadableError::ClosedStream | ReadableError::IllegalOrderedRead) => {
-                Err(TransportError::Closed)
-            }
-        };
-        s.read = None;
-        reply(out, id, Value::Read(got));
     }
 }

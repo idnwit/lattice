@@ -4,8 +4,8 @@
 //! [`DeckNet::bind`] reads `lattice.connectivity.relay` from `deck/settings.toml`. With a
 //! relay it binds a relay-mode transport registered there; with `none`, a direct-only one.
 //! Pairing serves on it and links dial from it, so the deck holds one registration per
-//! relay (01-transport.md, Connect sequence step 8). A link the transport cannot carry
-//! goes over a separate one ([`QuicTransport::dial_at`]).
+//! relay (01-transport.md, Connect sequence step 8). Every link, relay or direct, goes over
+//! this one socket ([`QuicTransport::dial_at`]; 12-node.md, rule 8).
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;

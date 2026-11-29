@@ -2,7 +2,8 @@
 
 use bytes::{Bytes, BytesMut};
 use lattice_key::NodeId;
-use lattice_transport::{CloseReason, PathInfo, TransportError};
+use lattice_relay_proto::ProbeAnswer;
+use lattice_transport::{CloseReason, HomeRelay, PathInfo, RelayStatus, TransportError};
 use quinn_proto::StreamId;
 use std::net::SocketAddr;
 
@@ -34,7 +35,7 @@ pub(crate) enum Input {
     Signal(Signal),
     /// `deadline()` passed.
     Timer,
-    /// The per-node change counter moved (rule 19). `NetCore` acts on it in M2.14(c).
+    /// The per-node change counter moved (rule 19): `NetCore`'s `NetworkChanged`.
     NetworkChanged,
     /// A pulled transmit failed to send, other than `WouldBlock` (rule 7).
     SendFailed {
@@ -52,6 +53,8 @@ pub(crate) enum Output {
     Publish { conn: ConnKey, path: PathInfo },
     /// `Node` forgot the connection: its handles are gone and quinn-proto drained it.
     Forget { conn: ConnKey },
+    /// Every relay registration's status changed, the home relay first (rule 19).
+    Relays(Vec<RelayStatus>),
     /// The loop ends (rule 22).
     Exit,
 }
@@ -65,6 +68,31 @@ pub(crate) enum Cmd {
     Connect { peer: NodeId },
     /// A new connection to `peer` at `addr`, outside the reuse table (dial rule direct leg).
     DialAt { peer: NodeId, addr: SocketAddr },
+    /// A new connection to `peer` through the relay `via` (address, id), else through the
+    /// home relay, outside the reuse table. Waits for the registration at most `limit`
+    /// (dial rule relay leg; 01-transport.md, Connect sequence step 3).
+    DialRelay {
+        peer: NodeId,
+        via: Option<(SocketAddr, NodeId)>,
+        limit: std::time::Duration,
+    },
+    /// Probes whether `at` is a relay, at most `limit` (dial rule relay leg; rule 9).
+    Probe {
+        at: SocketAddr,
+        limit: std::time::Duration,
+    },
+    /// Moves the home registration (specs/10-settings.md, rule 35).
+    SetHome { relay: HomeRelay },
+    /// `peer` is dialed through its own relay at `addr` with key `relay_id` (D49).
+    AddPeerRelay {
+        peer: NodeId,
+        addr: SocketAddr,
+        relay_id: NodeId,
+    },
+    /// The relay id pinned for `at` on first contact, for the life of the node (D54).
+    PinOf { at: SocketAddr },
+    /// Pins `pin` for `at`; `None` removes the pin (specs/02-connectivity.md, rule 21a).
+    SetPin { at: SocketAddr, pin: Option<NodeId> },
     /// The next inbound connection.
     Accept,
     /// Opens a bi stream.
@@ -140,6 +168,10 @@ pub(crate) enum Value {
     Stream(Result<NewStream, TransportError>),
     Read(Result<Option<Bytes>, TransportError>),
     Datagram(Result<Bytes, TransportError>),
+    /// A relay probe's answer; `None`: no relay answered in time.
+    Probe(Option<ProbeAnswer>),
+    /// A relay id pin.
+    Pin(Option<NodeId>),
 }
 
 /// A handle's close or drop signal (rules 18, 20).

@@ -3,7 +3,7 @@
 //! Owner spec: `docs/architecture/01-transport.md`.
 //! Nothing above L1 imports `quinn` types. Hosts (`lattice-worker`,
 //! `lattice-deck-core`) use only the traits here. `lattice-quic` implements
-//! them over the magic socket.
+//! them over a sans-IO node on quinn-proto.
 //!
 //! This crate also owns the sans-IO path-selection FSM that decides relay vs
 //! direct. It runs on an injected clock, so tests are deterministic

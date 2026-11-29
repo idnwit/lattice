@@ -19,7 +19,7 @@ Why not iroh: its relay path is TCP (HTTPS/WebSocket). We want UDP end to end an
 | Concern | Choice |
 |---|---|
 | Runtime | `tokio` |
-| QUIC | `quinn-proto` 0.11.19 inside the sans-IO `Node`, run by one owner task per node (D56; [12-node.md](12-node.md)). Direct mode runs on it since M2.14(b); relay mode: `quinn` 0.11 with our own `AsyncUdpSocket`, until M2.14(c) |
+| QUIC | `quinn-proto` 0.11.19 inside the sans-IO `Node`, run by one owner task per node (D56; [12-node.md](12-node.md)). Relay and direct mode run on it since M2.14(c); the `quinn` async crate is gone |
 | TLS | `rustls`, raw public keys |
 | Keys | `ed25519-dalek` |
 | Port mapping (optional) | `portmapper` (UPnP / NAT-PMP / PCP) |
@@ -28,7 +28,7 @@ Why not iroh: its relay path is TCP (HTTPS/WebSocket). We want UDP end to end an
 
 QUIC sees one stable virtual peer address per NodeId. The node picks the real path under it.
 
-1. One UDP socket carries relay traffic, direct traffic, and punch probes (demuxed by first byte).
+1. One UDP socket carries relay traffic, direct traffic, and punch probes (demuxed by first byte). QUIC bit greasing (RFC 9287) is off, so a peer never clears the QUIC bit of a packet to us and the first byte always tells QUIC from a relay message.
 2. Outgoing QUIC packet → direct path if active, else wrapped in `SEND` to the relay.
 3. Incoming `RECV` or direct packets are handed to quinn as coming from the virtual address.
 4. Path rules:
@@ -40,7 +40,7 @@ QUIC sees one stable virtual peer address per NodeId. The node picks the real pa
 7. **MTU**: quinn's UDP payload is fixed at 1200 bytes, with PMTUD off. A packet plus the 41-byte `SEND` header is 1241 bytes, so it fits the relay path. PMTUD cannot see path changes.
 8. **Virtual address**: each peer gets `240.0.0.0/4` (RFC 1112 class E, never routed). IP = `0xF0000000 | (node_id[0..4] as u32 & 0x0FFFFFFF)`, port = `node_id[4..6]` (big-endian). Port 0 becomes 1. It lives only inside the socket and never goes on the wire.
 9. Two peers with the same virtual address: the second one takes the next port up, at most 16 ports (proposed). One socket maps at most 4,096 peers (proposed): a `RECV` can name any NodeId. A peer with no free address is dropped, and dialing it fails with `transport.unreachable`. On an IPv6 socket quinn sees each virtual address in its v4-mapped form. TBD: replace this placeholder scheme?
-10. A datagram that is neither a relay message from a relay the node holds or is attempting a registration at, nor QUIC from a known direct address, is dropped. The relay probe of the dial rule runs on this socket too (D56; 12-node.md, rule 8). A `COOKIE` that answers it is admitted only from the probed `ip:port`, with the nonce of one of its probes (Relay rule 29; specs/02-connectivity.md, rule 19a). Once the relay wins, the registration there is admitted as one being attempted. Until M2.14(c) the probe runs on its own UDP socket.
+10. A datagram that is neither a relay message from a relay the node holds or is attempting a registration at, nor QUIC from a known direct address, is dropped. The relay probe of the dial rule runs on this socket too (D56; 12-node.md, rule 8). A `COOKIE` that answers it is admitted only from the probed `ip:port`, with the nonce of one of its probes (Relay rule 29; specs/02-connectivity.md, rule 19a). Once the relay wins, the registration there is admitted as one being attempted. In relay mode a new QUIC connection is accepted only from a virtual address; direct-only mode accepts one from any address (M2.5 adds validated direct paths).
 
 11. A send error is packet loss: it never reaches quinn (10-netcore.md, rule 17; 12-node.md, rule 7).
 
@@ -166,7 +166,7 @@ Design, rules, timers and invariants: [10-netcore.md](10-netcore.md). Scenarios 
 
 Per-node home relay, dial via the target's relay (D49), one address form (D54). Steps 1–3 and 6–8 are implemented in `lattice-quic` (M2.8), for a node with a home relay. A host hands a peer's relay to the transport with `QuicTransport::add_peer_relay`. User-visible rules: [specs/02-connectivity.md](../specs/02-connectivity.md) › Relay.
 
-`QuicTransport::dial_at` runs both legs of the dial rule race on the node's one socket and cancels the loser (specs/02-connectivity.md, rule 19a; D56; 12-node.md, rule 7). A relay target is registered at as an extra registration, or through the home registration when `host:port` is the home relay. A direct target gets QUIC from the same socket. `latticed` and the deck dial contacts only through it. M2.13 shipped the race with a separate transport per dial for the other path kind; M2.14(c) removes it.
+`QuicTransport::dial_at` runs both legs of the dial rule race on the node's one socket and cancels the loser (specs/02-connectivity.md, rule 19a; D56; 12-node.md, rule 7). A relay target is registered at as an extra registration, or through the home registration when `host:port` is the home relay. A direct target gets QUIC from the same socket. `latticed` and the deck dial contacts only through it. M2.13 shipped the race with a separate transport per dial for the other path kind; M2.14(c) removed it.
 
 1. Every node registers with its own home relay on start and keeps that registration alive. Relay `none`: no home registration; the node is reached at `ip:port`. `none` governs only the home relay: a node with `none` may still register at a peer's relay to dial it (step 3).
 2. The dialer learns the target's contact `udp://<node id>@host:port` (specs/01-pairing.md › Contact) from pairing (`deck/workers`, specs/01-pairing.md) or the user Doc (M2.6). The dial rule races a relay probe against a direct QUIC Initial (specs/02-connectivity.md, rule 19a). Steps 3–7 hold when the relay wins; when the node wins, the dialer keeps its direct connection.

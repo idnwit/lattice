@@ -4,13 +4,13 @@
 //! change counter and the clock, feeds each to [`Node`] with `now` and `wall` read once,
 //! carries out the outputs, and pulls datagrams while the socket is writable.
 
-use crate::handle::{Call, CmdTx, NodeTransport, Reply};
+use crate::handle::{Call, CmdTx, NodeTransport, RelayWatches, Reply};
 use crate::node::{CallId, Input, Node, Output, Pull, Signal, Transmit, Value};
 use bytes::BytesMut;
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
 use lattice_key::NodeKey;
-use lattice_transport::TransportError;
+use lattice_transport::{HomeRelay, RelayStatus, TransportError};
 use std::collections::{BTreeMap, VecDeque};
 use std::future::Future;
 use std::net::SocketAddr;
@@ -47,8 +47,9 @@ type SignalFuture = Pin<Box<dyn Future<Output = Option<Signal>> + Send>>;
 pub(crate) async fn spawn(
     key: Arc<NodeKey>,
     bind: SocketAddr,
+    home: Option<HomeRelay>,
 ) -> Result<NodeTransport, TransportError> {
-    let (owner, transport) = build(key, bind).await?;
+    let (owner, transport) = build(key, bind, home).await?;
     tokio::spawn(Box::pin(owner.run()));
     tracing::info!(addr = %transport.local_addr(), "quic node bound");
     Ok(transport)
@@ -58,22 +59,34 @@ pub(crate) async fn spawn(
 async fn build(
     key: Arc<NodeKey>,
     bind: SocketAddr,
+    home: Option<HomeRelay>,
 ) -> Result<(Owner, NodeTransport), TransportError> {
     let io = |e: std::io::Error| TransportError::Io(e.to_string());
     let socket = UdpSocket::bind(bind).await.map_err(io)?;
     let local_addr = socket.local_addr().map_err(io)?;
     let local_id = key.node_id();
-    let node = Node::new(key, Instant::now(), None)?;
+    let node = Node::new(key, Instant::now(), None, home)?;
+    let statuses = node.relay_statuses();
+    let home_tx = match (home, statuses.first()) {
+        (Some(_), Some(first)) => Some(watch::Sender::new(*first)),
+        _ => None,
+    };
+    let (all_tx, all_rx) = watch::channel(statuses);
+    let watches = RelayWatches {
+        all: all_rx,
+        home: home_tx.as_ref().map(watch::Sender::subscribe),
+    };
     let (cmd_tx, cmd_rx) = mpsc::channel(CMD_CAPACITY);
     let (net_tx, net_rx) = watch::channel(0);
     let (drop_tx, drop_rx) = oneshot::channel::<()>();
-    let owner = Owner::new(node, socket, cmd_rx, cmd_tx.clone(), net_rx);
+    let mut owner = Owner::new(node, socket, cmd_rx, cmd_tx.clone(), net_rx);
+    owner.relays = Some((all_tx, home_tx));
     owner.signals.push(Box::pin(async move {
         // Sent or dropped, the transport handle is gone (rule 20).
         let _gone = drop_rx.await;
         Some(Signal::TransportDropped)
     }));
-    let transport = NodeTransport::new(cmd_tx, local_id, local_addr, net_tx, drop_tx);
+    let transport = NodeTransport::new(cmd_tx, local_id, local_addr, net_tx, watches, drop_tx);
     Ok((owner, transport))
 }
 
@@ -97,7 +110,15 @@ struct Owner {
     more: bool,
     exit: bool,
     buf: Vec<u8>,
+    /// The statuses for the handles: every registration's, and the home one's (rule 19).
+    relays: Option<RelayTx>,
 }
+
+/// The owner's ends of the relay status watches.
+type RelayTx = (
+    watch::Sender<Vec<RelayStatus>>,
+    Option<watch::Sender<RelayStatus>>,
+);
 
 impl Owner {
     fn new(
@@ -122,6 +143,7 @@ impl Owner {
             more: false,
             exit: false,
             buf: vec![0; RECV_BUF],
+            relays: None,
         }
     }
 
@@ -193,8 +215,24 @@ impl Owner {
             Output::Forget { conn } => {
                 self.conns.remove(&conn);
             }
+            Output::Relays(statuses) => self.publish_relays(statuses),
             Output::Exit => self.exit = true,
         }
+    }
+
+    /// Writes the status watches; the home relay's only when it changed (rule 19).
+    fn publish_relays(&mut self, statuses: Vec<RelayStatus>) {
+        let Some((all, home)) = &self.relays else {
+            return;
+        };
+        if let (Some(home), Some(first)) = (home, statuses.first()) {
+            home.send_if_modified(|now| {
+                let changed = now != first;
+                *now = *first;
+                changed
+            });
+        }
+        all.send_replace(statuses);
     }
 
     /// Sends a reply; a gone handle makes it `Unclaimed` (rule 17).

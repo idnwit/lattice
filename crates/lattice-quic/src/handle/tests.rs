@@ -143,7 +143,16 @@ async fn many_network_changes_reach_the_node_as_one() {
     let (network, mut seen) = watch::channel(0u64);
     let (dropped, _dropped_rx) = oneshot::channel();
     let id = NodeKey::from_secret(SecretKeyBytes::new([1; 32])).node_id();
-    let t = NodeTransport::new(cmd, id, "127.0.0.1:1".parse().unwrap(), network, dropped);
+    let (_all, all) = watch::channel(Vec::new());
+    let relays = crate::handle::RelayWatches { all, home: None };
+    let t = NodeTransport::new(
+        cmd,
+        id,
+        "127.0.0.1:1".parse().unwrap(),
+        network,
+        relays,
+        dropped,
+    );
     for _ in 0..100 {
         t.network_changed();
     }

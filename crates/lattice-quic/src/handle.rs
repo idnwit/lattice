@@ -8,9 +8,11 @@
 use crate::node::{Cmd, ConnKey};
 use bytes::Bytes;
 use lattice_key::NodeId;
-use lattice_transport::{CloseReason, PathInfo, TransportError};
+use lattice_relay_proto::ProbeAnswer;
+use lattice_transport::{CloseReason, HomeRelay, PathInfo, RelayStatus, TransportError};
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, watch};
 
 mod stream;
@@ -37,6 +39,8 @@ pub(crate) enum Reply {
     Stream(Result<(NodeSend, NodeRecv), TransportError>),
     Read(Result<Option<Bytes>, TransportError>),
     Datagram(Result<Bytes, TransportError>),
+    Probe(Option<ProbeAnswer>),
+    Pin(Option<NodeId>),
 }
 
 /// Sends `cmd` and waits for its reply. A gone owner is `transport.closed`.
@@ -74,7 +78,16 @@ fn into_stream(r: Reply) -> Result<(NodeSend, NodeRecv), TransportError> {
     }
 }
 
-/// The transport handle of a `Node` (direct mode until M2.14(c)).
+/// The watches the owner loop writes for a transport (rule 19).
+#[derive(Debug)]
+pub(crate) struct RelayWatches {
+    /// Every registration's status, the home relay first.
+    pub(crate) all: watch::Receiver<Vec<RelayStatus>>,
+    /// The home registration's status; `None` in direct-only mode.
+    pub(crate) home: Option<watch::Receiver<RelayStatus>>,
+}
+
+/// The transport handle of a `Node`.
 #[derive(Debug)]
 pub(crate) struct NodeTransport {
     cmd: CmdTx,
@@ -82,8 +95,34 @@ pub(crate) struct NodeTransport {
     local_addr: SocketAddr,
     /// The per-node change counter (rule 19).
     network: watch::Sender<u64>,
+    relays: RelayWatches,
     /// Dropped with the transport: its drop signal (rule 20).
     _dropped: oneshot::Sender<()>,
+}
+
+/// Moves a relay-mode transport to another home relay (specs/10-settings.md, rule 35).
+///
+/// Holds no strong reference: the transport stays owned by its host, and the node drains
+/// once the transport and its connections are gone (rule 20).
+#[derive(Debug, Clone)]
+pub struct HomeRelayHandle {
+    cmd: CmdTx,
+    status: watch::Receiver<RelayStatus>,
+}
+
+impl HomeRelayHandle {
+    /// Registers at `relay` from now on, on the same UDP socket. Connections through the
+    /// old relay stop carrying packets. Returns `false` when the transport is gone.
+    pub async fn set(&self, relay: HomeRelay) -> bool {
+        let r = call(&self.cmd, Cmd::SetHome { relay }).await;
+        matches!(r, Ok(Reply::Done(Ok(()))))
+    }
+
+    /// The home registration's status, updated on each change: the relay id once pinned
+    /// (specs/10-settings.md, rule 39), a relay id error, the relay RTT.
+    pub fn status(&self) -> Option<watch::Receiver<RelayStatus>> {
+        Some(self.status.clone())
+    }
 }
 
 impl NodeTransport {
@@ -92,6 +131,7 @@ impl NodeTransport {
         local_id: NodeId,
         local_addr: SocketAddr,
         network: watch::Sender<u64>,
+        relays: RelayWatches,
         dropped: oneshot::Sender<()>,
     ) -> Self {
         Self {
@@ -99,8 +139,79 @@ impl NodeTransport {
             local_id,
             local_addr,
             network,
+            relays,
             _dropped: dropped,
         }
+    }
+
+    /// The home relay handle; `None` in direct-only mode.
+    pub(crate) fn home_relay_handle(&self) -> Option<HomeRelayHandle> {
+        let status = self.relays.home.clone()?;
+        Some(HomeRelayHandle {
+            cmd: self.cmd.clone(),
+            status,
+        })
+    }
+
+    /// The home relay's address now; `None` in direct-only mode.
+    pub(crate) fn home_addr(&self) -> Option<SocketAddr> {
+        let home = self.relays.home.as_ref()?;
+        // The `Ref` lives for this expression only (.rules/architecture.md, Ownership 4).
+        Some(home.borrow().relay())
+    }
+
+    /// Every registration's status, the home relay first.
+    pub(crate) fn relay_statuses(&self) -> Vec<RelayStatus> {
+        self.relays.all.borrow().clone()
+    }
+
+    pub(crate) async fn add_peer_relay(&self, peer: NodeId, addr: SocketAddr, relay_id: NodeId) {
+        let cmd = Cmd::AddPeerRelay {
+            peer,
+            addr,
+            relay_id,
+        };
+        // Only a gone owner fails it; every later dial fails then too.
+        call(&self.cmd, cmd).await.map(into_done).ok();
+    }
+
+    /// A new connection to `peer` through `via`, else the home relay (dial rule).
+    pub(crate) async fn dial_relay(
+        &self,
+        peer: NodeId,
+        via: Option<(SocketAddr, NodeId)>,
+        limit: Duration,
+    ) -> Result<NodeConn, TransportError> {
+        into_conn(call(&self.cmd, Cmd::DialRelay { peer, via, limit }).await?)
+    }
+
+    /// Probes whether `at` is a relay, at most `limit`.
+    pub(crate) async fn probe(
+        &self,
+        at: SocketAddr,
+        limit: Duration,
+    ) -> Result<Option<ProbeAnswer>, TransportError> {
+        match call(&self.cmd, Cmd::Probe { at, limit }).await? {
+            Reply::Probe(answer) => Ok(answer),
+            _ => Err(TransportError::Closed),
+        }
+    }
+
+    /// The relay id the node pinned for `at` on first contact.
+    pub(crate) async fn pin_of(&self, at: SocketAddr) -> Option<NodeId> {
+        match call(&self.cmd, Cmd::PinOf { at }).await {
+            Ok(Reply::Pin(pin)) => pin,
+            _ => None,
+        }
+    }
+
+    /// Pins `pin` for `at`, or removes the pin.
+    pub(crate) async fn set_pin(&self, at: SocketAddr, pin: Option<NodeId>) {
+        // Only a gone owner fails it: nothing is left to pin then.
+        call(&self.cmd, Cmd::SetPin { at, pin })
+            .await
+            .map(into_done)
+            .ok();
     }
 
     pub(crate) fn local_id(&self) -> NodeId {

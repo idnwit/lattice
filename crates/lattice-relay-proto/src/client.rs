@@ -213,6 +213,37 @@ impl RelayClient {
         true
     }
 
+    /// Writes a `KEEPALIVE` into `out` now, due or not: a stall probe (10-netcore.md,
+    /// rule 10). Returns false, writing nothing, while unregistered.
+    pub fn keepalive_now(&mut self, now: Duration, out: &mut Vec<u8>) -> bool {
+        let State::Registered {
+            token,
+            next_keepalive,
+            ..
+        } = &mut self.state
+        else {
+            return false;
+        };
+        *next_keepalive = now.saturating_add(KEEPALIVE_INTERVAL);
+        encode(&RelayMsg::Keepalive { token: *token }, out);
+        self.keepalive_at = Some(now);
+        true
+    }
+
+    /// Next time [`RelayClient::poll_keepalive`] must run, ignoring any `REGISTER` due:
+    /// for a driver that sends `REGISTER`s on its own timer (10-netcore.md, rounds).
+    /// `None` while unregistered or stopped.
+    pub fn keepalive_deadline(&self) -> Option<Duration> {
+        match self.state {
+            State::Registered {
+                next_keepalive,
+                last_heard,
+                ..
+            } => Some(next_keepalive.min(last_heard.saturating_add(SILENCE_LIMIT))),
+            State::Unregistered { .. } | State::Stopped(_) => None,
+        }
+    }
+
     /// Wraps a QUIC packet for `dst` in a `SEND`. `None` until registered.
     pub fn wrap_send(&self, dst: NodeId, packet: &[u8], out: &mut Vec<u8>) -> Option<()> {
         let State::Registered { token, .. } = self.state else {
@@ -331,7 +362,7 @@ impl RelayClient {
             }
         }
         if *observed == seen {
-            return None;
+            return Some(ClientEvent::Pong);
         }
         // The relay never moves a binding on KEEPALIVE: re-register from the new address.
         if rebind_at.is_none() {

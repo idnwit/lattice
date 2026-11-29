@@ -182,7 +182,7 @@ The worker streams output to the deck when the deck's network drops at −30000.
 | 150 | Worker gets it *(assumed)* | — | worker's lost packets declared lost; window frees; retransmits and echoes |
 | 180 | Screen update reaches the deck *(assumed)* | — | TTR 180 ms |
 
-TTR 0.18 s: about 2.5 relay RTTs after the deck's poke. Check: harness test `a_busy_sender_recovers_on_the_peers_ack` (12-node.md, invariant 5). Residual edge: when the deck is not stalled and has nothing to send, the worker waits for the deck's keep-alive or its own PTO.
+TTR 0.18 s: about 2.5 relay RTTs after the deck's poke. Check: harness test `a_busy_sender_recovers_on_the_peers_ack` (12-node.md, invariant 5). TBD: the rows at 90 and 150 do not hold on quinn-proto 0.11.19: a congestion-blocked worker with pending stream data sends no ACK-only packet, so it recovers on its PTO (12-node.md › Busy peer). The `NetCore` rows hold (`s11_busy_sender`). Residual edge: when the deck is not stalled and has nothing to send, the worker waits for the deck's keep-alive or its own PTO.
 ## S12 Network change while connecting (FR5) — `s12_change_while_connecting`
 
 The link is lost; the deck is dialing over Wi-Fi A when it moves to Wi-Fi B at t = 0.

@@ -11,7 +11,9 @@ const LIMIT: Duration = Duration::from_secs(5);
 
 async fn owner(seed: u8) -> (Owner, Arc<NodeTransport>) {
     let key = Arc::new(NodeKey::from_secret(SecretKeyBytes::new([seed; 32])));
-    let (owner, t) = build(key, "127.0.0.1:0".parse().unwrap()).await.unwrap();
+    let (owner, t) = build(key, "127.0.0.1:0".parse().unwrap(), None)
+        .await
+        .unwrap();
     (owner, Arc::new(t))
 }
 

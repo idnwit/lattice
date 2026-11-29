@@ -1,22 +1,20 @@
 //! Dialing a contact by the dial rule (specs/02-connectivity.md, rule 19a; D54): the own
-//! home relay, else a race of a relay probe and a direct QUIC Initial.
-//!
-//! Until M2.14(c) a transport carries one kind of path. A leg the own transport cannot
-//! carry goes over a separate transport bound for it (01-transport.md, Connect sequence
-//! table). The separate transport lives as long as its connection: quinn drives a relay
-//! endpoint while a connection is open, and a `Node` drains only when its last handle is
-//! gone (12-node.md, rule 20).
+//! home relay, else a race of a relay probe and a direct QUIC Initial. Both legs run on
+//! the node's one socket (12-node.md, rule 8).
 
 use super::race::Won;
-use super::{Backend, QuicConn, QuicTransport};
-use crate::config::{Mode, QuicConfig};
-use crate::probe::DIAL_BUDGET;
-use crate::socket::same_endpoint;
+use super::{QuicConn, QuicTransport};
+use crate::netcore::same_endpoint;
 use lattice_key::NodeId;
 use lattice_relay_proto::ProbeAnswer;
-use lattice_transport::{Conn, HomeRelay, PathKind, TransportError};
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use lattice_transport::{Conn, PathKind, TransportError};
+use std::net::SocketAddr;
+use std::time::Duration;
 use tokio::time::Instant;
+
+/// The budget of one dial by the dial rule: race, registration and handshake
+/// (specs/02-connectivity.md, rule 19a step 8; proposed).
+pub const DIAL_BUDGET: Duration = Duration::from_secs(5);
 
 /// A connection opened by [`QuicTransport::dial_at`].
 #[derive(Debug)]
@@ -49,11 +47,13 @@ impl Dialed {
 impl QuicTransport {
     /// Dials `peer` at `at`, the resolved `host:port` of its contact, on a new connection
     /// (specs/02-connectivity.md, rules 19 and 19a). `pin` is the dialer's relay id pin for
-    /// that `host:port`.
+    /// that `host:port`; without one, the pin the node learned there on first contact
+    /// counts (D54). The node keeps a learned id and drops its pin of an address where the
+    /// node answered directly.
     ///
     /// The own home relay: through the home registration. Otherwise a relay probe and a
     /// direct QUIC Initial race; the first answer wins and the other leg is cancelled. A
-    /// relay is registered at with `pin`, else with the id its `COOKIE` named
+    /// relay is registered at with the pin, else with the id its `COOKIE` named
     /// ([`Dialed::learned`]). Everything ends within [`DIAL_BUDGET`]. TLS pins `peer` on
     /// every path.
     ///
@@ -61,7 +61,7 @@ impl QuicTransport {
     ///
     /// As [`lattice_transport::Transport::connect`]; [`TransportError::RelayNoId`] when the
     /// relay sent no id and there is no pin; [`TransportError::Unreachable`] when no leg won
-    /// within the budget; [`TransportError::Io`] when a socket cannot bind.
+    /// within the budget.
     pub async fn dial_at(
         &self,
         peer: NodeId,
@@ -69,21 +69,23 @@ impl QuicTransport {
         pin: Option<NodeId>,
     ) -> Result<Dialed, TransportError> {
         let deadline = Instant::now() + DIAL_BUDGET;
-        if let Backend::Magic(m) = &self.backend
-            && same_endpoint(m.socket.home_addr(), at)
-        {
+        if self.node.home_addr().is_some_and(|h| same_endpoint(h, at)) {
             tracing::debug!(?peer, %at, "dial through the home relay");
-            m.remove_peer_relay(peer);
-            let conn = m.connect_new(peer, deadline).await?;
+            let conn = self.via_relay(peer, None, deadline).await?;
             return Ok(Dialed {
                 conn,
                 learned: None,
             });
         }
+        let kept = self.node.pin_of(at).await;
+        let pin = pin.or(kept);
         let won = self.race(peer, at, deadline).await?;
         tracing::debug!(?peer, %at, relay = matches!(won, Won::Relay(_)), "dial race won");
         let (relay_id, learned) = match (won, pin) {
             (Won::Direct(conn), _) => {
+                if kept.is_some() {
+                    self.node.set_pin(at, None).await;
+                }
                 return Ok(Dialed {
                     conn,
                     learned: None,
@@ -93,62 +95,37 @@ impl QuicTransport {
             (Won::Relay(ProbeAnswer::Relay(id)), None) => (id, Some(id)),
             (Won::Relay(ProbeAnswer::RelayNoId), None) => return Err(TransportError::RelayNoId),
         };
-        let conn = self.via_relay(peer, at, relay_id, deadline).await?;
+        let conn = self.via_relay(peer, Some((at, relay_id)), deadline).await?;
+        if let Some(id) = learned {
+            self.node.set_pin(at, Some(id)).await;
+        }
         Ok(Dialed { conn, learned })
     }
 
-    /// The relay leg after its win: registers at `at` with `relay_id` and dials `peer`
-    /// through it, by `deadline` (rule 19a step 6).
+    /// The relay leg: a new connection to `peer` through `via`, else the home relay; the
+    /// registration and the handshake end by `deadline` (rule 19a steps 6 and 8).
+    /// Cancelling it closes the connection (12-node.md, rule 17).
     async fn via_relay(
         &self,
         peer: NodeId,
-        at: SocketAddr,
-        relay_id: NodeId,
+        via: Option<(SocketAddr, NodeId)>,
         deadline: Instant,
     ) -> Result<QuicConn, TransportError> {
-        if let Backend::Magic(m) = &self.backend {
-            m.add_peer_relay(peer, at, relay_id);
-            return m.connect_new(peer, deadline).await;
-        }
-        let mode = Mode::Relay(HomeRelay::new(at, relay_id));
-        let other = self.separate(mode, at).await?;
-        match &other.backend {
-            Backend::Magic(m) => m.connect_new(peer, deadline).await,
-            Backend::Node(_) => Err(TransportError::Unreachable),
+        let left = deadline.saturating_duration_since(Instant::now());
+        let dial = self.node.dial_relay(peer, via, left);
+        match tokio::time::timeout_at(deadline, dial).await {
+            Ok(got) => got.map(QuicConn::node),
+            Err(_) => Err(TransportError::Unreachable),
         }
     }
 
-    /// The direct leg: a new QUIC connection to `peer` at `at`, outside the reuse table,
-    /// from this transport's `Node` in direct-only mode, else from a separate direct-only
-    /// one (Connect sequence table). Cancelling it closes the connection (12-node.md,
-    /// rule 17).
+    /// The direct leg: a new QUIC connection to `peer` at `at`, outside the reuse table.
+    /// Cancelling it closes the connection (12-node.md, rule 17).
     pub(super) async fn direct_leg(
         &self,
         peer: NodeId,
         at: SocketAddr,
     ) -> Result<QuicConn, TransportError> {
-        if let Backend::Node(n) = &self.backend {
-            return n.dial_at(peer, at).await.map(QuicConn::node);
-        }
-        let other = self.separate(Mode::Direct, at).await?;
-        match &other.backend {
-            Backend::Node(n) => n.dial_at(peer, at).await.map(QuicConn::node),
-            Backend::Magic(_) => Err(TransportError::Unreachable),
-        }
-    }
-
-    /// A transport with the same key in `mode`, on a fresh socket of `at`'s family. It never
-    /// registers where the own transport is registered: `at` is no home relay of it.
-    async fn separate(&self, mode: Mode, at: SocketAddr) -> Result<QuicTransport, TransportError> {
-        let bind: SocketAddr = match at {
-            SocketAddr::V4(_) => (Ipv4Addr::UNSPECIFIED, 0).into(),
-            SocketAddr::V6(_) => (Ipv6Addr::UNSPECIFIED, 0).into(),
-        };
-        let cfg = QuicConfig {
-            key: self.key.clone(),
-            mode,
-            bind,
-        };
-        Box::pin(QuicTransport::bind(cfg)).await
+        self.node.dial_at(peer, at).await.map(QuicConn::node)
     }
 }

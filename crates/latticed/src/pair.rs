@@ -6,15 +6,13 @@
 //! (`QuicTransport::dial_at`; specs/02-connectivity.md, rule 19a), then run the round trip
 //! ([`lattice_worker::pair`]). The code holds the secret: it is never logged.
 
-use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use lattice_control::{RelayPlan, Reply};
-use lattice_key::NodeId;
 use lattice_quic::QuicTransport;
 use lattice_sync_proto::{Contact, HostPort, Invite, PAIR_TIMEOUT};
-use lattice_transport::{PathKind, Registration, RelayStatus, Transport, TransportError};
+use lattice_transport::{Registration, RelayStatus, Transport, TransportError};
 use lattice_worker::{DecksFile, WorkerCard};
 use tokio::sync::watch;
 use tokio::time::{Instant, timeout_at};
@@ -22,19 +20,15 @@ use tokio::time::{Instant, timeout_at};
 use crate::config::ConfigStore;
 
 /// What pairing needs from the running daemon; published once the transport is bound.
-#[expect(
-    clippy::disallowed_types,
-    reason = "TBD: removed by M2.14(c) (architecture.md, Lock exceptions)"
-)]
+///
+/// The ids of the decks' relays, pinned on first contact, live in the transport's node for
+/// the life of `latticed` (specs/02-connectivity.md, rule 21; D54).
 pub(crate) struct Pairing {
     transport: Arc<QuicTransport>,
     store: Arc<ConfigStore>,
     decks: DecksFile,
     /// The home registration's status; `None` in direct mode.
     home: Option<watch::Receiver<RelayStatus>>,
-    /// Ids of the decks' relays, pinned on first contact for the life of `latticed`
-    /// (specs/02-connectivity.md, rule 21; D54).
-    pins: Mutex<BTreeMap<HostPort, NodeId>>,
 }
 
 /// The daemon's pairing state as the control socket sees it: `None` until bound.
@@ -71,10 +65,6 @@ async fn run(
 
 impl Pairing {
     /// Pairing over the bound `transport`, writing the allowlist `decks`.
-    #[expect(
-        clippy::disallowed_types,
-        reason = "TBD: removed by M2.14(c) (architecture.md, Lock exceptions)"
-    )]
     pub(crate) fn new(
         transport: Arc<QuicTransport>,
         store: Arc<ConfigStore>,
@@ -89,7 +79,6 @@ impl Pairing {
             store,
             decks,
             home,
-            pins: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -140,30 +129,21 @@ impl Pairing {
         Ok(Contact::new(me, at))
     }
 
-    /// Dials the deck at `contact` by the dial rule, with the pin of its `host:port`; keeps
-    /// a pin learned through an opened dial, and drops the pin of a `host:port` where the
-    /// deck answered directly (rules 19a, 21 and 21a).
+    /// Dials the deck at `contact` by the dial rule. The node keeps the pin of its relay
+    /// address: it uses it, keeps a pin learned through an opened dial, and drops the pin of
+    /// an address where the deck answered directly (rules 19a, 21 and 21a).
     async fn dial(&self, contact: &Contact) -> Result<lattice_quic::QuicConn, &'static str> {
         let local = self.transport.local_addr().map_err(|e| e.code())?;
         let addr = resolve(contact.at(), local).await?;
-        let pin = self.pins().get(contact.at()).copied();
         let dialed = self
             .transport
-            .dial_at(contact.node(), addr, pin)
+            .dial_at(contact.node(), addr, None)
             .await
             .map_err(|e: TransportError| e.code())?;
         if let Some(id) = dialed.learned() {
             tracing::info!(relay = %contact.at(), relay_id = %id, "deck relay pinned on first contact");
-            self.pins().insert(contact.at().clone(), id);
-        } else if dialed.path() == PathKind::Direct {
-            self.pins().remove(contact.at());
         }
         Ok(dialed.into_conn())
-    }
-
-    fn pins(&self) -> std::sync::MutexGuard<'_, BTreeMap<HostPort, NodeId>> {
-        // Poisoning is ignored: every critical section is one map call.
-        self.pins.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

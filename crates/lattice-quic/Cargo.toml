@@ -1,6 +1,6 @@
 [package]
 name = "lattice-quic"
-description = "Magic socket (relay | direct under one virtual address) + quinn. Implements lattice-transport."
+description = "One sans-IO node over quinn-proto: relay and direct paths under one virtual address. Implements lattice-transport."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -16,9 +16,8 @@ futures-util.workspace = true
 lattice-key.workspace = true
 lattice-relay-proto.workspace = true
 lattice-transport.workspace = true
-# rustls comes through `quinn::rustls` (same version and `ring` provider).
-quinn.workspace = true
-# The sans-IO `Node` drives quinn-proto directly (D56; 12-node.md). Same version as quinn's.
+# The sans-IO `Node` drives quinn-proto directly (D56; 12-node.md). rustls comes through
+# `quinn_proto::rustls` (same version and `ring` provider).
 quinn-proto.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

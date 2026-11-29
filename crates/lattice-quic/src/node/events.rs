@@ -4,7 +4,7 @@
 use super::{CallId, ConnKey, Drain, NewConn, Node, Origin, Output, SHUTDOWN_WAIT, Value};
 use crate::tls;
 use lattice_transport::{CloseReason, TransportError};
-use quinn::rustls::pki_types::CertificateDer;
+use quinn_proto::rustls::pki_types::CertificateDer;
 use quinn_proto::{ConnectionError, Event, TransportErrorCode};
 use std::time::Instant;
 
@@ -63,9 +63,19 @@ impl Node {
         };
         c.serve(&mut self.out);
         c.publish_rtt(&mut self.out);
-        if c.quinn.is_none() && c.unheld() {
+        let ended = c.lost.is_some() || c.quinn.is_none();
+        let held = if ended { c.held.take() } else { None };
+        let gone = c.quinn.is_none() && c.unheld();
+        let peer = c.peer;
+        self.unhold(held);
+        if gone {
             self.conns.remove(&key);
             self.out.push(Output::Forget { conn: key });
+            if let Some(peer) = peer
+                && !self.conns.values().any(|c| c.peer == Some(peer))
+            {
+                self.netcore.forget(peer);
+            }
         }
     }
 
@@ -135,7 +145,7 @@ impl Node {
                 tracing::warn!(peer = ?c.peer, "dialed peer presented another key");
                 TransportError::IdentityMismatch
             }
-            other => crate::conn::conn_err(other),
+            other => conn_err(other),
         };
         tracing::debug!(code = err.code(), "connection lost");
         c.fail(err, &mut self.out);
@@ -190,6 +200,7 @@ impl Node {
             c.close(at, CloseReason::Done, &mut self.out);
         }
         self.reuse.clear();
+        self.drop_relay_waits();
         for id in self.acceptors.drain(..) {
             self.out.push(Output::Reply {
                 id,
@@ -222,6 +233,23 @@ impl Node {
             }
             self.exited = true;
             self.out.push(Output::Exit);
+        }
+    }
+}
+
+/// Maps a quinn-proto connection error to the transport's.
+pub(crate) fn conn_err(e: ConnectionError) -> TransportError {
+    use ConnectionError as E;
+    match e {
+        E::TimedOut => TransportError::Unreachable,
+        E::ApplicationClosed(ref close) if close.error_code == super::CLOSE_REFUSED => {
+            TransportError::Refused
+        }
+        E::LocallyClosed | E::ApplicationClosed(_) | E::ConnectionClosed(_) | E::Reset => {
+            TransportError::Closed
+        }
+        E::VersionMismatch | E::TransportError(_) | E::CidsExhausted => {
+            TransportError::Io(e.to_string())
         }
     }
 }

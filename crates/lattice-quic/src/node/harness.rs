@@ -1,11 +1,14 @@
 //! Two `Node`s over a fake datagram pipe with injected time (12-node.md, rule 23).
 //!
 //! No tokio, no socket. The harness pulls transmits after each input, as the owner loop
-//! does (rule 5). The pipe can drop, delay, rewrite source addresses and fail sends.
+//! does (rule 5). The pipe can drop, delay, rewrite source addresses and fail sends. With
+//! [`Harness::with_relay`] in-process `RelayEngine`s sit in the pipe.
 
 use super::{CallId, Cmd, Input, Node, Output, Pull, Seeds, Value};
 use bytes::BytesMut;
 use lattice_key::{NodeId, NodeKey, SecretKeyBytes};
+use lattice_relay_proto::{DEFAULT_TTL, EngineOutput, Now, RelayEngine, Token};
+use lattice_transport::HomeRelay;
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -33,6 +36,38 @@ pub(super) struct Peer {
     pub(super) forgot: usize,
 }
 
+/// A relay in the pipe.
+pub(super) struct Relay {
+    pub(super) addr: SocketAddr,
+    pub(super) seed: u8,
+    pub(super) engine: RelayEngine,
+    /// Down: it drops everything it gets.
+    pub(super) down: bool,
+}
+
+impl Relay {
+    pub(super) fn new(addr: SocketAddr, seed: u8) -> Self {
+        let engine = RelayEngine::new(key(seed).node_id(), DEFAULT_TTL, [seed; 32]);
+        Self {
+            addr,
+            seed,
+            engine,
+            down: false,
+        }
+    }
+
+    /// Its home relay config, pinned.
+    pub(super) fn home(&self) -> HomeRelay {
+        HomeRelay::new(self.addr, key(self.seed).node_id())
+    }
+
+    /// A process restart: every token is forgotten (S8).
+    pub(super) fn restart(&mut self) {
+        let id = key(self.seed).node_id();
+        self.engine = RelayEngine::new(id, DEFAULT_TTL, [self.seed.wrapping_add(1); 32]);
+    }
+}
+
 /// One datagram on the wire.
 struct InFlight {
     at: Duration,
@@ -55,11 +90,16 @@ pub(super) struct Harness {
     /// Datagrams from this side arrive from this address instead (a NAT rebinding).
     pub(super) rewrite_from: Option<(usize, SocketAddr)>,
     pub(super) failed_sends: usize,
+    /// Datagrams to this side vanish on the wire.
+    pub(super) drop_to: Option<usize>,
+    /// The relays in the pipe; `R` first.
+    pub(super) relays: Vec<Relay>,
+    tokens: u64,
     /// Sends from this side meet `WouldBlock`: one datagram is held (rule 5).
     pub(super) would_block: Option<usize>,
     pulls: [Pull; 2],
-    /// Every datagram each side sent, in order.
-    sent: [Vec<Vec<u8>>; 2],
+    /// Every datagram each side sent, in order, with its destination.
+    pub(super) sent: [Vec<(SocketAddr, Vec<u8>)>; 2],
     /// Every output, in order, with its time: the trace of a run.
     pub(super) trace: Vec<(Duration, usize, String)>,
     /// Sends that failed, fed back as `SendFailed` after the pull.
@@ -71,13 +111,14 @@ fn seeds(seed: u8, run: u8) -> Seeds {
     Seeds {
         rng: [seed ^ run; 32],
         cids: [seed.wrapping_add(100) ^ run; 32],
+        nonces: [seed.wrapping_add(200) ^ run; 32],
     }
 }
 
-fn peer(epoch: Instant, seed: u8, run: u8, addr: SocketAddr) -> Peer {
+fn peer(epoch: Instant, seed: u8, run: u8, addr: SocketAddr, home: Option<HomeRelay>) -> Peer {
     let key = Arc::new(key(seed));
     let id = key.node_id();
-    let node = Node::new(key, epoch, Some(seeds(seed, run))).expect("test node");
+    let node = Node::new(key, epoch, Some(seeds(seed, run)), home).expect("test node");
     Peer {
         node,
         id,
@@ -89,15 +130,34 @@ fn peer(epoch: Instant, seed: u8, run: u8, addr: SocketAddr) -> Peer {
     }
 }
 
+/// The address of relay `i` in the pipe.
+pub(super) fn relay_addr(i: u8) -> SocketAddr {
+    SocketAddr::from(([10, 0, 9, i], 3478))
+}
+
 impl Harness {
+    /// Two direct-only nodes.
     pub(super) fn new() -> Self {
+        Self::build(None, Vec::new())
+    }
+
+    /// Two relay-mode nodes registered at relay `R` (seed 100); `extra` more relays in the
+    /// pipe, at `relay_addr(1..)`.
+    pub(super) fn with_relay(extra: u8) -> Self {
+        let relays: Vec<Relay> = (0..=extra)
+            .map(|i| Relay::new(relay_addr(i), 100 + i))
+            .collect();
+        Self::build(Some(relays[0].home()), relays)
+    }
+
+    fn build(home: Option<HomeRelay>, relays: Vec<Relay>) -> Self {
         let epoch = Instant::now();
         Self {
             epoch,
             now: Duration::ZERO,
             peers: [
-                peer(epoch, 2, 0, "10.0.0.2:2000".parse().expect("addr")),
-                peer(epoch, 1, 0, "10.0.0.1:1000".parse().expect("addr")),
+                peer(epoch, 2, 0, "10.0.0.2:2000".parse().expect("addr"), home),
+                peer(epoch, 1, 0, "10.0.0.1:1000".parse().expect("addr"), home),
             ],
             wire: Vec::new(),
             delay: DELAY,
@@ -105,6 +165,9 @@ impl Harness {
             drop_from: None,
             rewrite_from: None,
             failed_sends: 0,
+            drop_to: None,
+            relays,
+            tokens: 0,
             would_block: None,
             pulls: [Pull::default(), Pull::default()],
             sent: [Vec::new(), Vec::new()],
@@ -118,7 +181,8 @@ impl Harness {
     /// process restart does. Its seeds differ, as a new process's would.
     pub(super) fn restart(&mut self, i: usize) {
         let (seed, addr) = (self.peers[i].seed, self.peers[i].addr);
-        self.peers[i] = peer(self.epoch, seed, 7, addr);
+        let home = self.relays.first().map(Relay::home);
+        self.peers[i] = peer(self.epoch, seed, 7, addr, home);
     }
 
     /// Feeds `input` to side `i`, records its outputs, and pulls transmits.
@@ -141,7 +205,7 @@ impl Harness {
                 }
                 Output::Exit => p.exited = true,
                 Output::Forget { .. } => p.forgot += 1,
-                Output::Publish { .. } => {}
+                Output::Publish { .. } | Output::Relays(_) => {}
             }
         }
     }
@@ -193,7 +257,7 @@ impl Harness {
             self.failed.push((i, to));
             return;
         }
-        self.sent[i].push(bytes.clone());
+        self.sent[i].push((to, bytes.clone()));
         if self.drop_from == Some(i) {
             return;
         }
@@ -225,7 +289,7 @@ impl Harness {
     pub(super) fn writable(&mut self, i: usize) -> Option<Vec<u8>> {
         let before = self.sent[i].len();
         self.flush();
-        self.sent[i].get(before).cloned()
+        self.sent[i].get(before).map(|s| s.1.clone())
     }
 
     /// Delivers what is due, then moves time to the next delivery or deadline and fires
@@ -258,9 +322,18 @@ impl Harness {
     fn deliver_due(&mut self) {
         while let Some(pos) = self.wire.iter().position(|d| d.at <= self.now) {
             let d = self.wire.remove(pos);
-            let Some(i) = self.peers.iter().position(|p| p.addr == d.to) else {
+            if let Some(r) = self.relays.iter().position(|r| r.addr == d.to) {
+                self.relay(r, d.from, &d.bytes);
+                continue;
+            }
+            let rewritten = self.rewrite_from.filter(|(_, a)| *a == d.to).map(|r| r.0);
+            let at = self.peers.iter().position(|p| p.addr == d.to);
+            let Some(i) = at.or(rewritten) else {
                 continue;
             };
+            if self.drop_to == Some(i) {
+                continue;
+            }
             let bytes = BytesMut::from(&d.bytes[..]);
             self.input(
                 i,
@@ -269,6 +342,32 @@ impl Harness {
                     bytes,
                 },
             );
+        }
+    }
+
+    /// Relay `r` handles one datagram, as `lattice-relay` does, and its answers go on the
+    /// wire.
+    fn relay(&mut self, r: usize, from: SocketAddr, bytes: &[u8]) {
+        self.tokens += 1;
+        let token = Token::from_bytes(self.tokens.to_be_bytes());
+        let now = Now::new(self.now, self.now.as_secs());
+        let relay = &mut self.relays[r];
+        if relay.down {
+            return;
+        }
+        let outs = match relay.engine.handle(now, from, bytes, token) {
+            EngineOutput::Drop => Vec::new(),
+            EngineOutput::Reply(t) | EngineOutput::Forward(t) => vec![t],
+            EngineOutput::Punch(ts) => ts.to_vec(),
+        };
+        let at = self.now + self.delay;
+        for t in outs {
+            self.wire.push(InFlight {
+                at,
+                from: relay.addr,
+                to: t.dst(),
+                bytes: t.bytes().to_vec(),
+            });
         }
     }
 
