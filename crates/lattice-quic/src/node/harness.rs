@@ -3,7 +3,7 @@
 //! No tokio, no socket. The harness pulls transmits after each input, as the owner loop
 //! does (rule 5). The pipe can drop, delay, rewrite source addresses and fail sends.
 
-use super::{CallId, Cmd, Input, Node, Output, Seeds, Value};
+use super::{CallId, Cmd, Input, Node, Output, Pull, Seeds, Value};
 use bytes::BytesMut;
 use lattice_key::{NodeId, NodeKey, SecretKeyBytes};
 use std::collections::BTreeMap;
@@ -55,6 +55,11 @@ pub(super) struct Harness {
     /// Datagrams from this side arrive from this address instead (a NAT rebinding).
     pub(super) rewrite_from: Option<(usize, SocketAddr)>,
     pub(super) failed_sends: usize,
+    /// Sends from this side meet `WouldBlock`: one datagram is held (rule 5).
+    pub(super) would_block: Option<usize>,
+    pulls: [Pull; 2],
+    /// Every datagram each side sent, in order.
+    sent: [Vec<Vec<u8>>; 2],
     /// Every output, in order, with its time: the trace of a run.
     pub(super) trace: Vec<(Duration, usize, String)>,
     /// Sends that failed, fed back as `SendFailed` after the pull.
@@ -100,6 +105,9 @@ impl Harness {
             drop_from: None,
             rewrite_from: None,
             failed_sends: 0,
+            would_block: None,
+            pulls: [Pull::default(), Pull::default()],
+            sent: [Vec::new(), Vec::new()],
             trace: Vec::new(),
             failed: Vec::new(),
             next_id: 0,
@@ -159,9 +167,13 @@ impl Harness {
                     if self.peers[i].exited {
                         break;
                     }
-                    let Some(t) = self.peers[i].node.poll_transmit(self.now) else {
+                    let Some(t) = self.pulls[i].next(&mut self.peers[i].node, self.now) else {
                         break;
                     };
+                    if self.would_block == Some(i) {
+                        self.pulls[i].hold(t);
+                        break;
+                    }
                     self.send(i, t.to, t.bytes);
                 }
             }
@@ -181,6 +193,7 @@ impl Harness {
             self.failed.push((i, to));
             return;
         }
+        self.sent[i].push(bytes.clone());
         if self.drop_from == Some(i) {
             return;
         }
@@ -195,6 +208,24 @@ impl Harness {
             to,
             bytes,
         });
+    }
+
+    /// The datagram side `i` holds after `WouldBlock`.
+    pub(super) fn held(&self, i: usize) -> Option<Vec<u8>> {
+        self.pulls[i].held().map(<[u8]>::to_vec)
+    }
+
+    /// How many datagrams side `i` sent.
+    pub(super) fn sent_from(&self, i: usize) -> usize {
+        self.sent[i].len()
+    }
+
+    /// The socket of side `i` is writable again: pulls, and returns the first datagram it
+    /// sent then.
+    pub(super) fn writable(&mut self, i: usize) -> Option<Vec<u8>> {
+        let before = self.sent[i].len();
+        self.flush();
+        self.sent[i].get(before).cloned()
     }
 
     /// Delivers what is due, then moves time to the next delivery or deadline and fires

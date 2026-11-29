@@ -189,6 +189,12 @@ impl NodeKey {
     }
 
     /// Signs `msg`.
+    ///
+    /// The node key never raw-signs attacker-chosen bytes: every caller signs a message of
+    /// its own fixed structure (the TLS 1.3 `CertificateVerify` content, the relay
+    /// `REGISTER` fields, the stateless reset context). `lattice-quic` derives its stateless
+    /// reset key from the signature over that context (12-node.md, rule 15), so a new
+    /// caller that signs bytes a peer chooses must not be added.
     pub fn sign(&self, msg: &[u8]) -> Signature {
         use ed25519_dalek::Signer as _;
         Signature::from_dalek(&self.0.sign(msg))

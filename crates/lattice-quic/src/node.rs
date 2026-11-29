@@ -24,22 +24,29 @@ pub(crate) mod cmd;
 mod conn;
 mod events;
 mod ops;
+mod pull;
 mod seed;
 
+pub(crate) use cmd::{CLOSE_GENERIC, CLOSE_REFUSED};
 pub(crate) use cmd::{
     CallId, Cmd, ConnKey, Input, NewConn, NewStream, Origin, Output, Signal, Value,
 };
-pub(crate) use conn::{CLOSE_GENERIC, CLOSE_REFUSED};
+pub(crate) use pull::Pull;
 pub(crate) use seed::Seeds;
 
 #[cfg(test)]
 mod harness;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_lifecycle;
 
 /// Longest wait of a drain for the peers to be told (01-transport.md, Transport trait
 /// rule 3; proposed).
 pub(crate) const SHUTDOWN_WAIT: Duration = Duration::from_secs(1);
+
+/// Endpoint answers held at most while the socket would block (proposed).
+const RESPONSES_MAX: usize = 64;
 
 /// One UDP datagram to send.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,6 +125,12 @@ impl Node {
             buf: Vec::new(),
             out: Vec::new(),
         })
+    }
+
+    /// Each connection's live handle count (rule 20).
+    #[cfg(test)]
+    pub(crate) fn handle_counts(&self) -> Vec<u32> {
+        self.conns.values().map(|c| c.handles).collect()
     }
 
     /// The instant `now = 0` stands for.
@@ -229,6 +242,10 @@ impl Node {
     }
 
     fn respond(&mut self, to: SocketAddr, size: usize) {
+        if self.responses.len() >= RESPONSES_MAX {
+            // Like a full socket buffer: the oldest answer is lost; its sender retries.
+            self.responses.pop_front();
+        }
         if let Some(bytes) = self.buf.get(..size) {
             self.responses.push_back(Transmit {
                 to,

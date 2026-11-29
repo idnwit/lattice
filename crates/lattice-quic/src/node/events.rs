@@ -112,8 +112,13 @@ impl Node {
             return;
         };
         c.peer = Some(peer);
-        // Access control is the host's job (device list), not L1's.
-        self.reuse.insert(peer, key);
+        // Access control is the host's job (device list), not L1's. A live connection the
+        // reuse table holds stays there (D4).
+        let held = self.reuse.get(&peer).copied();
+        let live = held.is_some_and(|k| self.conns.get(&k).is_some_and(|c| c.lost.is_none()));
+        if !live {
+            self.reuse.insert(peer, key);
+        }
         self.accepted.push_back(key);
         tracing::debug!(?peer, "quic accepted");
     }

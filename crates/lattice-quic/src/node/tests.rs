@@ -7,20 +7,20 @@ use lattice_transport::{CloseReason, TransportError};
 use std::time::Duration;
 
 /// Longest wait of one step; a hang fails instead of spinning.
-const LIMIT: Duration = Duration::from_secs(5);
+pub(super) const LIMIT: Duration = Duration::from_secs(5);
 
 /// Side 0 dials, side 1 accepts.
-const A: usize = 0;
-const B: usize = 1;
+pub(super) const A: usize = 0;
+pub(super) const B: usize = 1;
 
-fn conn(v: Option<Value>) -> NewConn {
+pub(super) fn conn(v: Option<Value>) -> NewConn {
     match v {
         Some(Value::Conn(Ok(c))) => c,
         other => panic!("want a connection, got {other:?}"),
     }
 }
 
-fn stream(v: Option<Value>) -> NewStream {
+pub(super) fn stream(v: Option<Value>) -> NewStream {
     match v {
         Some(Value::Stream(Ok(s))) => s,
         other => panic!("want a stream, got {other:?}"),
@@ -28,7 +28,7 @@ fn stream(v: Option<Value>) -> NewStream {
 }
 
 /// A dials B and B accepts: both sides' connections.
-fn connected(h: &mut Harness) -> (NewConn, NewConn) {
+pub(super) fn connected(h: &mut Harness) -> (NewConn, NewConn) {
     let (peer, addr) = (h.peers[B].id, h.peers[B].addr);
     h.cmd(A, Cmd::AddPeer { peer, addr });
     let accept = h.cmd(B, Cmd::Accept);
@@ -38,7 +38,7 @@ fn connected(h: &mut Harness) -> (NewConn, NewConn) {
     (a, b)
 }
 
-fn write(h: &mut Harness, side: usize, s: NewStream, bytes: &[u8]) -> Option<Value> {
+pub(super) fn write(h: &mut Harness, side: usize, s: NewStream, bytes: &[u8]) -> Option<Value> {
     let bytes = Bytes::copy_from_slice(bytes);
     let id = h.cmd(
         side,
@@ -52,7 +52,12 @@ fn write(h: &mut Harness, side: usize, s: NewStream, bytes: &[u8]) -> Option<Val
 }
 
 /// Reads until `n` bytes came, or an end or error.
-fn read(h: &mut Harness, side: usize, s: NewStream, n: usize) -> Result<Vec<u8>, TransportError> {
+pub(super) fn read(
+    h: &mut Harness,
+    side: usize,
+    s: NewStream,
+    n: usize,
+) -> Result<Vec<u8>, TransportError> {
     let mut got = Vec::new();
     while got.len() < n {
         let id = h.cmd(
@@ -74,7 +79,7 @@ fn read(h: &mut Harness, side: usize, s: NewStream, n: usize) -> Result<Vec<u8>,
 }
 
 /// A opens a stream and says `hello`; B accepts it and reads it.
-fn streams(h: &mut Harness, a: ConnKey, b: ConnKey) -> (NewStream, NewStream) {
+pub(super) fn streams(h: &mut Harness, a: ConnKey, b: ConnKey) -> (NewStream, NewStream) {
     let open = h.cmd(A, Cmd::OpenBi { conn: a });
     let sa = stream(h.wait(A, open, LIMIT));
     assert_eq!(write(h, A, sa, b"hello"), Some(Value::Done(Ok(()))));
