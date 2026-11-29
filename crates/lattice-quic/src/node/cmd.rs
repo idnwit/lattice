@@ -6,6 +6,12 @@ use lattice_transport::{CloseReason, PathInfo, TransportError};
 use quinn_proto::StreamId;
 use std::net::SocketAddr;
 
+/// Application close code of `CloseReason::Refused` (01-transport.md, Transport trait).
+pub(crate) const CLOSE_REFUSED: quinn_proto::VarInt = quinn_proto::VarInt::from_u32(1);
+
+/// The generic close: shutdown, `CloseReason::Done`, an unclaimed fresh dial.
+pub(crate) const CLOSE_GENERIC: quinn_proto::VarInt = quinn_proto::VarInt::from_u32(0);
+
 /// Names one command's reply. The owner loop assigns it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct CallId(pub(crate) u64);

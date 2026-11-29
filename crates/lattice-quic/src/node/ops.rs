@@ -154,9 +154,9 @@ impl Node {
             _ => {}
         }
         match signal {
-            Signal::ConnDropped { .. } => c.handles = c.handles.saturating_sub(1),
+            Signal::ConnDropped { .. } => c.release_handle(),
             Signal::SendEnded { stream, .. } => c.send_ended(stream, out),
-            Signal::RecvDropped { stream, .. } => c.recv_dropped(stream),
+            Signal::RecvDropped { stream, .. } => c.recv_dropped(stream, out),
             _ => {}
         }
         if matches!(
@@ -164,6 +164,21 @@ impl Node {
             Signal::Close { .. } | Signal::ConnDropped { close: Some(_), .. }
         ) {
             self.unreuse(key);
+        }
+        if matches!(signal, Signal::ConnDropped { .. }) {
+            self.close_unheld(at, key);
+        }
+    }
+
+    /// A connection with no handle stays open only while the reuse table points to it
+    /// (12-node.md, rule 18; D4).
+    fn close_unheld(&mut self, at: Instant, key: ConnKey) {
+        if self.reuse.values().any(|k| *k == key) {
+            return;
+        }
+        if let Some(c) = self.conns.get_mut(&key).filter(|c| c.handles == 0) {
+            tracing::debug!(?key, "no handle and not reused: closed");
+            c.close(at, CloseReason::Done, &mut self.out);
         }
     }
 
@@ -186,7 +201,7 @@ impl Node {
         let Some(c) = self.conns.get_mut(&key) else {
             return;
         };
-        c.handles = c.handles.saturating_sub(1);
+        c.release_handle();
         match origin {
             // A fresh dial nobody holds: close it. Reused and joined ones stay (D4).
             Origin::Fresh if c.handles == 0 => {
@@ -196,7 +211,7 @@ impl Node {
             Origin::Accepted => {
                 self.accepted.push_front(key);
             }
-            Origin::Fresh | Origin::Joined | Origin::Reused => {}
+            Origin::Fresh | Origin::Joined | Origin::Reused => self.close_unheld(at, key),
         }
     }
 }

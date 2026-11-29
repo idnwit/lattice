@@ -5,7 +5,7 @@
 //! carries out the outputs, and pulls datagrams while the socket is writable.
 
 use crate::handle::{Call, CmdTx, NodeTransport, Reply};
-use crate::node::{CallId, Input, Node, Output, Signal, Transmit, Value};
+use crate::node::{CallId, Input, Node, Output, Pull, Signal, Transmit, Value};
 use bytes::BytesMut;
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
@@ -20,6 +20,8 @@ use std::time::{Duration, Instant, SystemTime};
 use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, oneshot, watch};
 
+#[cfg(test)]
+mod tests;
 mod wrap;
 
 /// Inputs per loop iteration (12-node.md, rule 6; proposed).
@@ -46,6 +48,17 @@ pub(crate) async fn spawn(
     key: Arc<NodeKey>,
     bind: SocketAddr,
 ) -> Result<NodeTransport, TransportError> {
+    let (owner, transport) = build(key, bind).await?;
+    tokio::spawn(Box::pin(owner.run()));
+    tracing::info!(addr = %transport.local_addr(), "quic node bound");
+    Ok(transport)
+}
+
+/// The owner, not yet running, and its transport handle.
+async fn build(
+    key: Arc<NodeKey>,
+    bind: SocketAddr,
+) -> Result<(Owner, NodeTransport), TransportError> {
     let io = |e: std::io::Error| TransportError::Io(e.to_string());
     let socket = UdpSocket::bind(bind).await.map_err(io)?;
     let local_addr = socket.local_addr().map_err(io)?;
@@ -60,11 +73,8 @@ pub(crate) async fn spawn(
         let _gone = drop_rx.await;
         Some(Signal::TransportDropped)
     }));
-    tokio::spawn(Box::pin(owner.run()));
-    tracing::info!(addr = %local_addr, "quic node bound");
-    Ok(NodeTransport::new(
-        cmd_tx, local_id, local_addr, net_tx, drop_tx,
-    ))
+    let transport = NodeTransport::new(cmd_tx, local_id, local_addr, net_tx, drop_tx);
+    Ok((owner, transport))
 }
 
 /// The loop's state: the node, the socket, the reply and signal tables.
@@ -82,7 +92,7 @@ struct Owner {
     /// Inputs that outputs gave rise to (`Unclaimed`, `SendFailed`): fed in order.
     backlog: VecDeque<Input>,
     /// The one datagram that met `WouldBlock` (rule 5).
-    parked: Option<Transmit>,
+    pull: Pull,
     /// The pull budget ran out with transmits left.
     more: bool,
     exit: bool,
@@ -108,7 +118,7 @@ impl Owner {
             signals: FuturesUnordered::new(),
             conns: BTreeMap::new(),
             backlog: VecDeque::new(),
-            parked: None,
+            pull: Pull::default(),
             more: false,
             exit: false,
             buf: vec![0; RECV_BUF],
@@ -123,12 +133,18 @@ impl Owner {
                 Some(call) = self.cmds.recv() => self.on_call(call),
                 Some(signal) = self.signals.next(), if !self.signals.is_empty() => self.on_signal(signal),
                 Ok(()) = self.network.changed() => self.feed(Input::NetworkChanged),
-                Ok(()) = self.socket.writable(), if self.parked.is_some() => {}
+                Ok(()) = self.socket.writable(), if self.pull.holding() => {}
                 () = tokio::time::sleep_until(deadline) => self.feed(Input::Timer),
                 () = std::future::ready(()), if self.more => {}
             }
             self.more_inputs();
             self.flush();
+        }
+        if let Some(t) = self.pull.take_held()
+            && let Err(e) = self.socket.try_send_to(&t.bytes, t.to)
+        {
+            // The node is gone: the held datagram (maybe a CONNECTION_CLOSE) gets one try.
+            tracing::debug!(%e, "last held datagram lost");
         }
         tracing::debug!("quic node exits");
     }
@@ -268,16 +284,12 @@ impl Owner {
     /// (rules 5, 6). `WouldBlock` parks one datagram and pulls no more until it went out.
     fn flush(&mut self) {
         self.more = false;
-        if let Some(t) = self.parked.take()
-            && !self.send(t)
-        {
-            return;
-        }
         for _ in 0..LOOP_BUDGET {
             if self.exit {
                 return;
             }
-            let Some(t) = self.node.poll_transmit(self.now()) else {
+            let now = self.now();
+            let Some(t) = self.pull.next(&mut self.node, now) else {
                 return;
             };
             if !self.send(t) {
@@ -287,12 +299,12 @@ impl Owner {
         self.more = true;
     }
 
-    /// `false` when the socket would block: `t` is parked.
+    /// `false` when the socket would block: `t` is held.
     fn send(&mut self, t: Transmit) -> bool {
         match self.socket.try_send_to(&t.bytes, t.to) {
             Ok(_) => true,
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                self.parked = Some(t);
+                self.pull.hold(t);
                 false
             }
             Err(e) => {

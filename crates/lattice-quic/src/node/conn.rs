@@ -1,7 +1,9 @@
 //! One connection inside `Node`: the quinn-proto `Connection` and the handles' pending
 //! requests on it (12-node.md, rules 2 and 17).
 
-use super::cmd::{CallId, ConnKey, NewStream, Output, StreamOrigin, Value};
+use super::cmd::{
+    CLOSE_GENERIC, CLOSE_REFUSED, CallId, ConnKey, NewStream, Output, StreamOrigin, Value,
+};
 use bytes::Bytes;
 use lattice_key::NodeId;
 use lattice_transport::{CloseReason, PathInfo, PathKind, TransportError};
@@ -10,12 +12,6 @@ use quinn_proto::{
 };
 use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
-
-/// Application close code of [`CloseReason::Refused`] (01-transport.md, Transport trait).
-pub(crate) const CLOSE_REFUSED: VarInt = VarInt::from_u32(1);
-
-/// The generic close: shutdown, `CloseReason::Done`, an unclaimed fresh dial.
-pub(crate) const CLOSE_GENERIC: VarInt = VarInt::from_u32(0);
 
 /// Error code of a stream reset or stop by `Node` (an unclaimed open, a dropped reader).
 const STREAM_DROPPED: VarInt = VarInt::from_u32(0);
@@ -92,6 +88,14 @@ impl ConnState {
         match &mut self.quinn {
             Some((_, c)) => Ok(c),
             None => Err(TransportError::Closed),
+        }
+    }
+
+    /// One connection handle is gone: a drop or an unclaimed reply (rule 20).
+    pub(super) fn release_handle(&mut self) {
+        match self.handles.checked_sub(1) {
+            Some(n) => self.handles = n,
+            None => tracing::error!(key = ?self.key, "handle released twice"),
         }
     }
 
@@ -217,13 +221,16 @@ impl ConnState {
         self.serve(out);
     }
 
-    /// The receive half dropped: stop the stream, unless it ended.
-    pub(super) fn recv_dropped(&mut self, sid: StreamId) {
+    /// The receive half dropped: answer its read, stop the stream, unless it ended.
+    pub(super) fn recv_dropped(&mut self, sid: StreamId, out: &mut Vec<Output>) {
         let Some(s) = self.streams.get_mut(&sid) else {
             return;
         };
         s.recv_alive = false;
-        s.read = None;
+        if let Some((id, _)) = s.read.take() {
+            // Every request gets a reply: the owner forgets its reply sender only then.
+            reply(out, id, Value::Read(Err(TransportError::Closed)));
+        }
         if let Ok(conn) = self.live() {
             // A stream that ended already has nothing to stop.
             conn.recv_stream(sid).stop(STREAM_DROPPED).ok();
