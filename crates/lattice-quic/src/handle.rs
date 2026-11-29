@@ -26,6 +26,8 @@ pub(crate) use stream::{NodeRecv, NodeSend};
 pub(crate) struct Call {
     pub(crate) cmd: Cmd,
     pub(crate) reply: Option<oneshot::Sender<Reply>>,
+    /// Closes when the caller's future is dropped: the command's work stops.
+    pub(crate) cancel: Option<oneshot::Receiver<()>>,
 }
 
 /// The command channel's send end.
@@ -49,6 +51,24 @@ async fn call(cmd_tx: &CmdTx, cmd: Cmd) -> Result<Reply, TransportError> {
     let call = Call {
         cmd,
         reply: Some(tx),
+        cancel: None,
+    };
+    cmd_tx
+        .send(call)
+        .await
+        .map_err(|_| TransportError::Closed)?;
+    rx.await.map_err(|_| TransportError::Closed)
+}
+
+/// [`call`] whose work stops when the returned future is dropped: the guard's drop closes
+/// the cancel channel the owner loop waits on.
+async fn call_cancellable(cmd_tx: &CmdTx, cmd: Cmd) -> Result<Reply, TransportError> {
+    let (tx, rx) = oneshot::channel();
+    let (_guard, cancel) = oneshot::channel::<()>();
+    let call = Call {
+        cmd,
+        reply: Some(tx),
+        cancel: Some(cancel),
     };
     cmd_tx
         .send(call)
@@ -182,7 +202,7 @@ impl NodeTransport {
         via: Option<(SocketAddr, NodeId)>,
         limit: Duration,
     ) -> Result<NodeConn, TransportError> {
-        into_conn(call(&self.cmd, Cmd::DialRelay { peer, via, limit }).await?)
+        into_conn(call_cancellable(&self.cmd, Cmd::DialRelay { peer, via, limit }).await?)
     }
 
     /// Probes whether `at` is a relay, at most `limit`.
@@ -191,24 +211,26 @@ impl NodeTransport {
         at: SocketAddr,
         limit: Duration,
     ) -> Result<Option<ProbeAnswer>, TransportError> {
-        match call(&self.cmd, Cmd::Probe { at, limit }).await? {
+        match call_cancellable(&self.cmd, Cmd::Probe { at, limit }).await? {
             Reply::Probe(answer) => Ok(answer),
             _ => Err(TransportError::Closed),
         }
     }
 
-    /// The relay id the node pinned for `at` on first contact.
-    pub(crate) async fn pin_of(&self, at: SocketAddr) -> Option<NodeId> {
-        match call(&self.cmd, Cmd::PinOf { at }).await {
+    /// The relay id the node pinned for the contact `host` on first contact.
+    pub(crate) async fn pin_of(&self, host: &str) -> Option<NodeId> {
+        let host = host.to_owned();
+        match call(&self.cmd, Cmd::PinOf { host }).await {
             Ok(Reply::Pin(pin)) => pin,
             _ => None,
         }
     }
 
-    /// Pins `pin` for `at`, or removes the pin.
-    pub(crate) async fn set_pin(&self, at: SocketAddr, pin: Option<NodeId>) {
+    /// Pins `pin` for the contact `host`, or removes the pin.
+    pub(crate) async fn set_pin(&self, host: &str, pin: Option<NodeId>) {
+        let host = host.to_owned();
         // Only a gone owner fails it: nothing is left to pin then.
-        call(&self.cmd, Cmd::SetPin { at, pin })
+        call(&self.cmd, Cmd::SetPin { host, pin })
             .await
             .map(into_done)
             .ok();
@@ -337,6 +359,7 @@ impl NodeConn {
                 bytes,
             },
             reply: None,
+            cancel: None,
         };
         match self.0.cmd.try_send(call) {
             Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => Ok(()),

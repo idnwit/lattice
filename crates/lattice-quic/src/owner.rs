@@ -265,6 +265,13 @@ impl Owner {
         if let Some(tx) = call.reply {
             self.replies.insert(id, tx);
         }
+        if let Some(cancel) = call.cancel {
+            self.signals.push(Box::pin(async move {
+                // Sent or dropped, the caller is done: a finished command ignores it.
+                let _done = cancel.await;
+                Some(Signal::Cancelled { call: id })
+            }));
+        }
         self.feed(Input::Command { id, cmd: call.cmd });
     }
 

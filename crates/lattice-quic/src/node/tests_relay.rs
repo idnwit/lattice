@@ -3,7 +3,7 @@
 
 use super::harness::{Harness, relay_addr};
 use super::tests::{A, B, LIMIT, conn, read, streams, write};
-use super::{Cmd, ConnKey, Input, NewConn, NewStream, Value};
+use super::{Cmd, ConnKey, Input, NewConn, NewStream, Signal, Value};
 use lattice_relay_proto::{MsgKind, ProbeAnswer, RelayMsg, decode};
 use lattice_transport::PathKind;
 use proptest::prelude::*;
@@ -11,7 +11,7 @@ use proptest::test_runner::{Config, RngSeed};
 use std::time::Duration;
 
 /// A dials B through relay `R` and B accepts.
-fn relay_connected(h: &mut Harness) -> (NewConn, NewConn) {
+pub(super) fn relay_connected(h: &mut Harness) -> (NewConn, NewConn) {
     h.run_for(Duration::from_millis(100));
     let peer = h.peers[B].id;
     let accept = h.cmd(B, Cmd::Accept);
@@ -23,19 +23,23 @@ fn relay_connected(h: &mut Harness) -> (NewConn, NewConn) {
 }
 
 /// The datagrams side `i` sent from index `from` on, as (destination, message kind).
-fn sent_kinds(h: &Harness, i: usize, from: usize) -> Vec<(std::net::SocketAddr, Option<u8>)> {
+pub(super) fn sent_kinds(
+    h: &Harness,
+    i: usize,
+    from: usize,
+) -> Vec<(std::net::SocketAddr, Option<u8>)> {
     h.sent[i][from..]
         .iter()
         .map(|(to, b)| (*to, b.first().copied().filter(|k| *k < 0x40)))
         .collect()
 }
 
-fn kind(k: MsgKind) -> Option<u8> {
+pub(super) fn kind(k: MsgKind) -> Option<u8> {
     Some(k as u8)
 }
 
 /// Whether side `i` sees the other side as healthy.
-fn healthy(h: &Harness, i: usize) -> bool {
+pub(super) fn healthy(h: &Harness, i: usize) -> bool {
     let peer = h.peers[1 - i].id;
     h.peers[i].node.netcore.peer_state(peer).is_none_or(|s| s.0)
 }
@@ -213,10 +217,10 @@ fn a_busy_sender_recovers_on_the_peers_ack() {
     h.take(A, typed);
 }
 
-/// Invariant 11, rule 9: the relay probe of the dial rule goes out on the node's socket, and
-/// a `COOKIE` from another address than the probed one is dropped.
+/// Rule 9: the relay probe goes out on the node's socket, and the relay's `COOKIE` answers
+/// it there.
 #[test]
-fn one_socket_carries_both_race_legs() {
+fn a_relay_answers_the_probe_on_the_node_socket() {
     let mut h = Harness::with_relay(0);
     h.run_for(Duration::from_millis(100));
     let before = h.sent[A].len();
@@ -227,9 +231,6 @@ fn one_socket_carries_both_race_legs() {
             limit: LIMIT,
         },
     );
-    let at = h.peers[B].addr;
-    let peer = h.peers[B].id;
-    let direct = h.cmd(A, Cmd::DialAt { peer, addr: at });
     let got = h.wait(A, probe, LIMIT);
     let relay_id = h.relays[0].home().relay_id().expect("pinned");
     assert_eq!(got, Some(Value::Probe(Some(ProbeAnswer::Relay(relay_id)))));
@@ -238,12 +239,39 @@ fn one_socket_carries_both_race_legs() {
         kinds.contains(&(relay_addr(0), kind(MsgKind::Register))),
         "the probe"
     );
+}
+
+/// Invariant 11, rules 8–9; specs/02-connectivity.md, rule 19a step 4: both race legs go out
+/// on the node's one socket, and the losing leg stops at the win.
+#[test]
+fn one_socket_carries_both_race_legs() {
+    let mut h = Harness::new();
+    let (peer, at) = (h.peers[B].id, h.peers[B].addr);
+    let before = h.sent[A].len();
+    let _accept = h.cmd(B, Cmd::Accept);
+    let probe = h.cmd(A, Cmd::Probe { at, limit: LIMIT });
+    let direct = h.cmd(A, Cmd::DialAt { peer, addr: at });
+    conn(h.wait(A, direct, LIMIT));
+    let kinds = sent_kinds(&h, A, before);
+    assert!(kinds.contains(&(at, kind(MsgKind::Register))), "the probe");
     assert!(
         kinds.iter().any(|(to, k)| *to == at && k.is_none()),
         "the QUIC Initial"
     );
-    // Relay mode: the worker ignores a direct Initial (Paths rule 10).
-    let _ = direct;
+    // The direct leg won: the race drops the probe's future.
+    h.input(A, Input::Signal(Signal::Cancelled { call: probe }));
+    assert_eq!(
+        h.take(A, probe),
+        Some(Value::Probe(None)),
+        "every request gets a reply"
+    );
+    let won = h.sent[A].len();
+    h.run_for(LIMIT);
+    let late = sent_kinds(&h, A, won)
+        .iter()
+        .filter(|(_, k)| *k == kind(MsgKind::Register))
+        .count();
+    assert_eq!(late, 0, "no probe after the win");
 }
 
 #[test]
@@ -310,10 +338,15 @@ proptest! {
         let relay_id = h.relays[1].home().relay_id().expect("pinned");
         h.peers[A].node.netcore.acquire(x, relay_id).expect("free");
         h.run_for(Duration::from_millis(100));
+        // Both registrations hold a token: every route is usable as set.
+        let registered = h.peers[A].node.relay_statuses().iter().filter(|s| {
+            matches!(s.registration(), lattice_transport::Registration::Registered { .. })
+        }).count();
+        prop_assert_eq!(registered, 2);
         for m in moves {
             let to = if m == 0 { x } else { relay_addr(0) };
             h.peers[A].node.netcore.set_route(peer, to);
-            let want = h.peers[A].node.netcore.route_of(peer);
+            let want = Some(to);
             let before = h.sent[A].len();
             let w = h.cmd(A, Cmd::Write { conn: a.key, stream: sa.id, bytes: vec![1u8; 3000].into() });
             for (dest, k) in sent_kinds(&h, A, before) {
@@ -325,31 +358,4 @@ proptest! {
             h.run_for(Duration::from_millis(50));
         }
     }
-}
-
-/// S8 end to end: the relay restarts and forgets every token. Lost stall probes re-register
-/// both nodes, and the same connection carries the input.
-#[test]
-fn a_relay_restart_recovers_on_the_same_connection() {
-    let mut h = Harness::with_relay(0);
-    let (a, b) = relay_connected(&mut h);
-    let (sa, sb) = streams(&mut h, a.key, b.key);
-    h.relays[0].restart();
-    assert_eq!(write(&mut h, A, sa, b"typed"), Some(Value::Done(Ok(()))));
-    let start = h.now;
-    let read_id = h.cmd(
-        B,
-        Cmd::Read {
-            conn: b.key,
-            stream: sb.id,
-            max: 64,
-        },
-    );
-    let got = h.wait(B, read_id, Duration::from_secs(15));
-    assert_eq!(got, Some(Value::Read(Ok(Some(b"typed".to_vec().into())))));
-    assert!(
-        h.now - start < Duration::from_secs(11),
-        "S8: at most 10.2 s, took {:?}",
-        h.now - start
-    );
 }

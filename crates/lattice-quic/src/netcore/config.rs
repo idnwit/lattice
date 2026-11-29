@@ -34,7 +34,13 @@ impl NetCore {
         self.refresh();
     }
 
-    /// Routes `peer` through the relay at `addr` (a dial through it).
+    /// Whether `peer` is tracked: routed by a dial or a connection.
+    pub(crate) fn tracks(&self, peer: NodeId) -> bool {
+        self.peers.contains_key(&peer)
+    }
+
+    /// Routes `peer` through the relay at `addr`: a dial through it, or an inbound
+    /// connection that came through it. Only these create a peer.
     pub(crate) fn route(&mut self, now: Duration, peer: NodeId, addr: SocketAddr) {
         if self.peers.len() < MAX_PEERS || self.peers.contains_key(&peer) {
             let p = self

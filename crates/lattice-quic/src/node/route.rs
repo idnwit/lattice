@@ -70,9 +70,28 @@ impl Node {
                 let mut quic = bytes.split_off(range.start);
                 quic.truncate(range.len());
                 self.quic(at, vaddr, quic);
+                self.adopt(at, src, from);
             }
             Datagram::Quic => self.quic(at, from, bytes),
             Datagram::Unknown => {}
+        }
+    }
+
+    /// An inbound connection through the relay at `via` is up: `NetCore` tracks its peer
+    /// from now on (10-netcore.md, rules 7 and 10). Peers with no connection stay untracked.
+    fn adopt(&mut self, at: Instant, src: NodeId, via: SocketAddr) {
+        if self.netcore.tracks(src) {
+            return;
+        }
+        let live = self.conns.values().any(|c| {
+            c.peer == Some(src)
+                && c.kind == PathKind::Relay
+                && c.lost.is_none()
+                && c.quinn.is_some()
+        });
+        if live {
+            let now = at.saturating_duration_since(self.epoch);
+            self.netcore.route(now, src, via);
         }
     }
 

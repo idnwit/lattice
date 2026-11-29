@@ -115,3 +115,22 @@ fn a_recv_through_another_relay_moves_the_route() {
     assert_eq!(st.len(), 1);
     assert_eq!((st[0].via, st[0].healthy, st[0].poke), (x(), true, false));
 }
+
+/// A `RECV` from a peer no dial or connection routed tracks nothing: no stall, no probe,
+/// no deadline, however many sources there are.
+#[test]
+fn a_recv_from_an_unknown_peer_tracks_nothing() {
+    let mut s = Sim::new();
+    s.registered(-5000);
+    for seed in 10..40 {
+        let step = s.from(0, r(), &recv(id(seed)));
+        assert!(step.packet.is_some(), "the packet still reaches quinn");
+        assert!(step.actions.is_empty());
+    }
+    assert!(s.core.peers.is_empty());
+    let log = s.run_until(30_000, false);
+    assert!(
+        log.iter()
+            .all(|(_, a)| statuses(std::slice::from_ref(a)).is_empty())
+    );
+}

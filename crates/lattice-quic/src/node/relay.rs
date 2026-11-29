@@ -73,6 +73,8 @@ impl Node {
                 if self.netcore.set_home(relay) {
                     tracing::info!(relay = %relay.addr(), "home relay set");
                 }
+                // The caller sees the new statuses once `set` returns (rule 19).
+                self.publish_relays();
                 self.reply_value(id, done);
             }
             Cmd::AddPeerRelay {
@@ -83,14 +85,14 @@ impl Node {
                 self.peer_relays.insert(peer, (addr, relay_id));
                 self.reply_value(id, done);
             }
-            Cmd::PinOf { at: of } => {
-                let pin = self.pins.get(&of).copied();
+            Cmd::PinOf { host } => {
+                let pin = self.pins.get(&host).copied();
                 self.reply_value(id, Value::Pin(pin));
             }
-            Cmd::SetPin { at: of, pin } => {
+            Cmd::SetPin { host, pin } => {
                 match pin {
-                    Some(p) => self.pins.insert(of, p),
-                    None => self.pins.remove(&of),
+                    Some(p) => self.pins.insert(host, p),
+                    None => self.pins.remove(&host),
                 };
                 self.reply_value(id, done);
             }
@@ -234,6 +236,20 @@ impl Node {
                 p.gap = p.gap.saturating_mul(2);
             }
             self.probes.push(p);
+        }
+    }
+
+    /// The caller dropped a probe or a registration wait (a lost race leg): it stops at
+    /// once and answers, so the owner forgets its reply sender (rule 19a step 4).
+    pub(super) fn cancelled(&mut self, call: CallId) {
+        if let Some(i) = self.probes.iter().position(|p| p.id == call) {
+            self.probes.swap_remove(i);
+            self.reply_value(call, Value::Probe(None));
+        }
+        if let Some(i) = self.waits.iter().position(|w| w.id == call) {
+            let w = self.waits.swap_remove(i);
+            self.unhold(w.held.then_some(w.relay));
+            self.reply_value(call, Value::Conn(Err(TransportError::Closed)));
         }
     }
 
