@@ -2,7 +2,7 @@
 
 Status: draft
 Owns: the settings registry, scopes and precedence, the settings editor, the worker config file and its `worker/config` stream, the `lattice config` CLI, the relay prompt of `install.sh`.
-Implemented (M2.11, partial): Worker config, CLI, and Install, in `lattice-control`, `latticed`, `lattice`, and `install.sh`. Planned: the registry, the editor, the `worker/config` stream (rule 15), and the first-contact pin (rules 39–40, M2.8).
+Implemented (M2.11, partial): Worker config, CLI, and Install, in `lattice-control`, `latticed`, `lattice`, and `install.sh`. The first-contact pin (rules 39–40) landed with M2.8. Planned: the registry, the editor, and the `worker/config` stream (rule 15).
 Link behavior and relay status: [02-connectivity.md](02-connectivity.md). Relay mechanism: [architecture/01-transport.md](../architecture/01-transport.md). Decision: D51.
 
 ## Summary
@@ -109,7 +109,8 @@ addr = "0.0.0.0:7441"
 ```
 
 TBD: the magic socket carries no direct path until ROADMAP M2.5. So a worker with a relay is reachable only through it, and a change between `none` and a relay (rule 35) logs `config.restart_needed`. Apply that change live once direct paths land?
-TBD: the relay client needs the relay id up front until M2.8. An unpinned relay URL logs `relay.no_id`, and `latticed` serves direct only. Keep that fallback, or fail the start?
+An unpinned relay URL registers and pins on first contact (rule 39). A relay that sends no id stops registration with `relay.no_id` (02-connectivity.md, rule 24); there is no direct fallback. `latticed` keeps running, unreachable through that relay, until the user pins or changes the relay.
+TBD: on `relay.no_id` or `relay.id_changed`, should `latticed` keep running unreachable (current code), or fail the start?
 TBD: a relay host that does not resolve at start fails the start. Retry instead, for a boot before the network is up?
 TBD: `latticed` polls the file every 1 s for rule 35. Which reload latency does the spec want?
 TBD: a failed read or write of `config.toml` reports `config.io`. Which code?

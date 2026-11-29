@@ -11,6 +11,8 @@ publish.workspace = true
 # `ConfigReplace.base_hash` (specs/11, Messages).
 blake3.workspace = true
 lattice-key.workspace = true
+# Canonical hosts and `Contact` in the `Paired` reply (specs/01-pairing.md, Contact).
+lattice-sync-proto.workspace = true
 postcard.workspace = true
 # flock on the `worker/` dir (specs/11, rule 1 step 1).
 rustix.workspace = true

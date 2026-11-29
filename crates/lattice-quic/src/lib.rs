@@ -10,8 +10,10 @@
 //!
 //! Two modes:
 //!
-//! - **Relay** ([`QuicConfig::new`]): every peer through the home relay. Direct
-//!   upgrade by hole punching lands with ROADMAP M2.5.
+//! - **Relay** ([`QuicConfig::new`]): registered at the home relay, pinned or pinned on
+//!   first contact. A peer with an address from [`QuicTransport::add_peer_relay`] is dialed
+//!   through its own relay (an extra registration, D49); others through the home relay.
+//!   Direct upgrade by hole punching lands with ROADMAP M2.5.
 //! - **Direct-only** ([`QuicConfig::direct`], ROADMAP M1.5): plain UDP to
 //!   addresses from [`QuicTransport::add_peer`]. Binds loopback only.
 //!   [`QuicConfig::direct_lan`] binds any address, for hosts that check every

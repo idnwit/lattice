@@ -28,7 +28,6 @@
 //! - [`ConfigFile`], [`Key`], [`ConfigError`]: the file, its keys, and the error codes.
 //! - [`Layers`], [`Resolved`], [`Entry`], [`Source`]: flag > env > file > default.
 //! - [`RelayAddr`], [`RelayPlan`], [`RelayId`], [`Pin`]: the home relay and its id pin.
-//! - [`Host`], [`HostPort`]: canonical hosts (specs/01-pairing.md, Contact).
 //! - [`Request`], [`Reply`], [`RequestReader`], [`ReplyReader`], [`encode_request`],
 //!   [`encode_reply`]: one request, one reply.
 //! - [`DirLock`]: the exclusive `flock` on `worker/` and atomic writes under it.
@@ -38,14 +37,12 @@
 
 mod config;
 mod files;
-mod host;
 mod relay;
 mod resolve;
 mod wire;
 
 pub use config::{ConfigError, ConfigFile, Key};
 pub use files::{CONFIG_ENV, DirLock, LockError, SOCKET_FILE, config_path, read_or_empty};
-pub use host::{Host, HostError, HostPort};
 pub use relay::{Pin, RelayAddr, RelayId, RelayPlan};
 pub use resolve::{DEFAULT_LISTEN, Entry, Layers, RELAY_ENV, Resolved, Source};
 pub use wire::{

@@ -78,7 +78,7 @@ mod tests {
             let seed = u8::try_from(i + 1).unwrap();
             list.add(PairedWorker {
                 id: NodeKey::from_secret(SecretKeyBytes::new([seed; 32])).node_id(),
-                addr: "172.16.55.6:7441".parse().unwrap(),
+                contact: "172.16.55.6:7441".parse().unwrap(),
                 name: (*name).to_owned(),
             });
         }

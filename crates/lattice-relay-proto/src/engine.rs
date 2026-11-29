@@ -173,8 +173,16 @@ impl RelayEngine {
         if !self.cookies.valid(src, now.unix_secs, reg.cookie) {
             // Rule 18: no state for an unproven address, only a cookie back to it.
             let cookie = self.cookies.issue(src, now.unix_secs);
-            let nonce = reg.nonce;
-            return reply(src, &RelayMsg::Cookie { cookie, nonce });
+            let (nonce, relay_id) = (reg.nonce, Some(self.relay_id));
+            // Rule 24: the id rides along, so a client without a pin learns it.
+            return reply(
+                src,
+                &RelayMsg::Cookie {
+                    cookie,
+                    nonce,
+                    relay_id,
+                },
+            );
         }
         if !self.rate.allow(src.ip(), now.mono)
             || !self.guard.admits(reg.node_id, reg.ts, reg.nonce)
@@ -182,7 +190,7 @@ impl RelayEngine {
         {
             return EngineOutput::Drop;
         }
-        let signed = register_signed(self.relay_id, reg.nonce, reg.ts, reg.cookie);
+        let signed = register_signed(self.relay_id.as_bytes(), reg.nonce, reg.ts, reg.cookie);
         if reg.node_id.verify(&signed, &reg.sig).is_err() {
             return EngineOutput::Drop;
         }
@@ -265,15 +273,16 @@ fn is_fresh(unix_secs: u64, ts: u64) -> bool {
 const REGISTER_SIGNED_LEN: usize = 72;
 
 /// The bytes a `REGISTER` signs: `relay_id || nonce || ts || cookie` (`ts` big-endian).
-/// The cookie is signed so nobody can swap in their own (rule 17).
+/// The cookie is signed so nobody can swap in their own (rule 17). A client without an
+/// expected id signs over all-zero `relay_id` bytes (rule 25).
 pub(crate) fn register_signed(
-    relay_id: NodeId,
+    relay_id: &[u8; 32],
     nonce: [u8; 16],
     ts: u64,
     cookie: [u8; 16],
 ) -> Vec<u8> {
     let mut signed = Vec::with_capacity(REGISTER_SIGNED_LEN);
-    signed.extend_from_slice(relay_id.as_bytes());
+    signed.extend_from_slice(relay_id);
     signed.extend_from_slice(&nonce);
     signed.extend_from_slice(&ts.to_be_bytes());
     signed.extend_from_slice(&cookie);

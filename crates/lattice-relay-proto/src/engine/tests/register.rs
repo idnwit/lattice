@@ -101,6 +101,7 @@ fn register_without_a_valid_cookie_gets_one_and_changes_nothing() {
         let want = RelayMsg::Cookie {
             cookie: engine.cookies.issue(src, 1),
             nonce: [5; 16],
+            relay_id: Some(engine.relay_id),
         };
         assert_eq!(decode(t.bytes()), Ok(want), "case={name}");
     }
@@ -203,7 +204,7 @@ fn no_reply_is_bigger_than_its_request() {
 
     let bare = wire(engine.relay_id, &a, [1; 16], 1, [0; 16]);
     let out = engine.handle(at(Duration::ZERO), v6, &bare, Token::from_bytes([1; 8]));
-    cases.push(("COOKIE", size(&out), bare.len(), 33));
+    cases.push(("COOKIE", size(&out), bare.len(), 65));
 
     let reg = register_wire(&engine, &a, [2; 16], 1, v6, 1);
     let out = engine.handle(at(Duration::ZERO), v6, &reg, Token::from_bytes([2; 8]));

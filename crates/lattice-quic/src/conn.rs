@@ -6,14 +6,17 @@ use crate::tls::{self, Identity, Mtu};
 use bytes::Bytes;
 use lattice_key::NodeId;
 use lattice_transport::{
-    CloseReason, Conn, HomeRelay, PathInfo, PathKind, RecvStream, SendStream, Transport,
-    TransportError,
+    CloseReason, Conn, HomeRelay, PathInfo, PathKind, RecvStream, RelayStatus, SendStream,
+    Transport, TransportError,
 };
 use quinn::rustls::pki_types::CertificateDer;
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+mod dial;
+
+use dial::PeerRelay;
 
 /// Application close code for [`CloseReason::Refused`] (01-transport.md, Transport trait).
 /// Code 0 stays the generic close.
@@ -25,10 +28,6 @@ const CLOSE_GENERIC: quinn::VarInt = quinn::VarInt::from_u32(0);
 /// Longest wait of [`Transport::shutdown`] for the peers to be told (01-transport.md,
 /// Transport trait rule 3; proposed).
 const SHUTDOWN_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
-
-/// Relay mode: how long `connect` waits for the relay registration before it fails
-/// with `transport.unreachable` (01-transport.md, Connect sequence rule 3).
-const REGISTER_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Moves a relay-mode transport to another home relay (specs/10-settings.md, rule 35).
 ///
@@ -43,9 +42,16 @@ impl HomeRelayHandle {
         let Some(socket) = self.0.upgrade() else {
             return false;
         };
-        tracing::info!(relay = %relay.addr(), "home relay changed: registering there");
+        tracing::info!(relay = %relay.addr(), "home relay set");
         socket.set_home_relay(relay);
         true
+    }
+
+    /// The home registration's status, updated on each change: the relay id once pinned
+    /// (specs/10-settings.md, rule 39), a relay id error, the relay RTT. `None` when the
+    /// transport is gone.
+    pub fn status(&self) -> Option<tokio::sync::watch::Receiver<RelayStatus>> {
+        Some(self.0.upgrade()?.home_status())
     }
 }
 
@@ -60,6 +66,8 @@ pub struct QuicTransport {
     identity: Identity,
     /// Address book for direct mode.
     peers: Mutex<BTreeMap<NodeId, SocketAddr>>,
+    /// Relay mode: peers reached through their own relay. Others go through the home relay.
+    peer_relays: Mutex<BTreeMap<NodeId, PeerRelay>>,
     /// Live connections, reused by `connect` (D4: one per peer pair).
     conns: Mutex<BTreeMap<NodeId, quinn::Connection>>,
     /// Relay mode only.
@@ -100,6 +108,7 @@ impl QuicTransport {
             local_id,
             identity,
             peers: Mutex::new(BTreeMap::new()),
+            peer_relays: Mutex::new(BTreeMap::new()),
             conns: Mutex::new(BTreeMap::new()),
             socket,
         }
@@ -154,6 +163,14 @@ impl QuicTransport {
         lock(&self.peers).insert(peer, addr);
     }
 
+    /// Every relay registration's status, the home relay first; empty in direct mode.
+    /// Data for the relay status (specs/02-connectivity.md, Relay status; ROADMAP M2.10).
+    pub fn relay_statuses(&self) -> Vec<RelayStatus> {
+        self.socket
+            .as_ref()
+            .map_or_else(Vec::new, |s| s.relay_statuses())
+    }
+
     /// The bound UDP address (resolves a `:0` bind).
     ///
     /// # Errors
@@ -185,21 +202,6 @@ impl QuicTransport {
         conns.insert(peer, conn.clone());
     }
 
-    /// Where quinn dials `peer`. Relay mode waits for the registration first.
-    async fn dial_addr(&self, peer: NodeId) -> Result<SocketAddr, TransportError> {
-        let Some(socket) = &self.socket else {
-            return lock(&self.peers)
-                .get(&peer)
-                .copied()
-                .ok_or(TransportError::Unreachable);
-        };
-        if !socket.wait_registered(REGISTER_WAIT).await {
-            tracing::debug!(?peer, "relay not registered: connect fails");
-            return Err(TransportError::Unreachable);
-        }
-        socket.virtual_addr(peer).ok_or(TransportError::Unreachable)
-    }
-
     fn conn(&self, inner: quinn::Connection, peer: NodeId) -> QuicConn {
         QuicConn {
             inner,
@@ -214,6 +216,25 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+impl QuicTransport {
+    /// Dials `peer` on a new connection, even when one is open, and keeps it out of the
+    /// reuse map. For an exchange that must reach the peer's accept loop, such as a pairing
+    /// dial while the peer's link connection is open (specs/01-pairing.md, rule 7).
+    ///
+    /// # Errors
+    ///
+    /// As [`Transport::connect`].
+    pub async fn connect_new(&self, peer: NodeId) -> Result<QuicConn, TransportError> {
+        let (addr, held) = self.dial_addr(peer).await?;
+        let inner = self
+            .handshake(peer, addr)
+            .await
+            .inspect_err(|_| self.release(held))?;
+        self.release_on_close(&inner, held);
+        Ok(self.conn(inner, peer))
+    }
+}
+
 impl Transport for QuicTransport {
     type Conn = QuicConn;
 
@@ -221,21 +242,12 @@ impl Transport for QuicTransport {
         if let Some(inner) = self.live_conn(peer) {
             return Ok(self.conn(inner, peer));
         }
-        let addr = self.dial_addr(peer).await?;
-        let mismatch = Arc::new(AtomicBool::new(false));
-        let cfg = self.identity.client_config(peer, mismatch.clone())?;
-        let connecting = self
-            .endpoint
-            .connect_with(cfg, addr, tls::SERVER_NAME)
-            .map_err(|e| TransportError::Io(e.to_string()))?;
-        let inner = match connecting.await {
-            Ok(inner) => inner,
-            Err(_) if mismatch.load(Ordering::SeqCst) => {
-                tracing::warn!(?peer, "dialed peer presented another key");
-                return Err(TransportError::IdentityMismatch);
-            }
-            Err(e) => return Err(conn_err(e)),
-        };
+        let (addr, held) = self.dial_addr(peer).await?;
+        let inner = self
+            .handshake(peer, addr)
+            .await
+            .inspect_err(|_| self.release(held))?;
+        self.release_on_close(&inner, held);
         // Two racing connects may both dial; the last one is kept for reuse.
         self.remember(peer, &inner);
         tracing::debug!(?peer, "quic connected");
@@ -350,6 +362,7 @@ impl Conn for QuicConn {
     fn close(&self, reason: CloseReason) {
         match reason {
             CloseReason::Refused => self.inner.close(CLOSE_REFUSED, b"refused"),
+            CloseReason::Done => self.inner.close(CLOSE_GENERIC, b"done"),
         }
     }
 }

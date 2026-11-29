@@ -7,14 +7,13 @@
 //! `<data dir>/worker/packages/<hash>.lpkg` so restore finds it after a restart. A restart
 //! never kills processes: they live in `latticed-proc`, and runners rebuild from its journals.
 //!
-//! M1 (direct only): QUIC on `0.0.0.0:7441`; only decks in the allowlist `worker/decks`
-//! may connect (specs/01-pairing.md, rules 12–14). The worker writes `<node id>@<addr>` to
-//! `worker.addr` in the per-user runtime dir, so `latticed add-deck` finds the listen port.
+//! QUIC at the home relay, or direct on `0.0.0.0:7441` with relay `none`. Only decks in the
+//! allowlist `worker/decks` may connect (specs/01-pairing.md, rules 12–15); the file is
+//! followed, and a removed deck's connections close.
 //!
-//! `latticed add-deck [<invite>]` (what `lattice add-deck` runs): the worker side of pairing.
-//! It dials the deck with the worker key and adds the deck to the allowlist. Without the
-//! argument it reads the invite from stdin, which `ps` does not show (specs/01-pairing.md,
-//! CLI rules 2–3).
+//! Pairing runs here, never in a CLI (D53): `lattice add-deck` sends `AddDeck` on the
+//! control socket, and this process dials the deck on its running transport
+//! (specs/01-pairing.md, rules 5–11).
 //!
 //! Files (specs/01-pairing.md, Files): `<data dir>/worker/{node.key, decks, packages/,
 //! config.toml, latticed.sock}`. One `latticed` per data dir: it holds the `flock` on
@@ -27,23 +26,24 @@
 mod config;
 mod control;
 mod packages;
+mod pair;
 mod relay;
 mod runtime;
 
 use runtime::runtime_dir;
 
 use std::io::Read;
-use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Context;
-use clap::{Parser, Subcommand};
-use lattice_control::{ConfigFile, DirLock, Key, Layers, LockError, RELAY_ENV};
+use clap::Parser;
+use lattice_control::{DirLock, Key, Layers, LockError, RELAY_ENV, Request};
 use lattice_key::{NodeKey, SecretKeyBytes};
-use lattice_quic::{QuicConfig, QuicTransport};
-use lattice_worker::{BootEpoch, PeerPolicy, ProcClient, WorkerCard, WorkerHost};
+use lattice_quic::QuicTransport;
+use lattice_worker::{BootEpoch, DecksFile, PeerPolicy, ProcClient, WorkerHost};
+use tokio::sync::watch;
 
 /// Overrides the data dir (specs/01-pairing.md, Files).
 const DATA_DIR_ENV: &str = "LATTICE_DATA_DIR";
@@ -62,21 +62,6 @@ struct Args {
     /// `latticed-proc` socket. Default: `$LATTICE_PROC_SOCK`, else the runtime dir.
     #[arg(long)]
     proc_sock: Option<PathBuf>,
-    #[command(subcommand)]
-    cmd: Option<Cmd>,
-}
-
-#[derive(Debug, Subcommand)]
-enum Cmd {
-    /// Pair with the deck that made this invite (`lattice add-deck`; specs/01-pairing.md).
-    AddDeck {
-        /// The invite code (`lattice1:…`) the deck shows. Omit it to read the code from the
-        /// first line of stdin: other local users see arguments in `ps`.
-        invite: Option<String>,
-        /// This worker's name, shown on the deck. Default: the host name.
-        #[arg(long)]
-        name: Option<String>,
-    },
 }
 
 #[tokio::main]
@@ -86,23 +71,13 @@ async fn main() -> anyhow::Result<()> {
         .init();
     let args = Args::parse();
     let worker = data_dir()?.join("worker");
-    match args.cmd {
-        Some(Cmd::AddDeck { invite, name }) => {
-            let files = private_dir(&worker)?;
-            let invite = match invite {
-                Some(code) => code,
-                None => read_invite().await?,
-            };
-            add_deck(&files, &invite, name).await
-        }
-        None => {
-            let layers = layers(args.relay.as_deref(), args.listen.as_deref())?;
-            let proc_sock = args
-                .proc_sock
-                .unwrap_or_else(|| ProcClient::default_path(runtime::uid()));
-            serve(&worker, &runtime_dir()?, layers, &proc_sock).await
-        }
-    }
+    let layers = layers(args.relay.as_deref(), args.listen.as_deref())?;
+    let proc_sock = args
+        .proc_sock
+        .unwrap_or_else(|| ProcClient::default_path(runtime::uid()));
+    // The runtime dir holds `proc.sock`: refused unless private (specs/01-pairing.md, Files).
+    runtime_dir()?;
+    serve(&worker, layers, &proc_sock).await
 }
 
 /// The flag and environment layers of the worker config (specs/10-settings.md, rule 33).
@@ -129,9 +104,8 @@ fn layers(relay: Option<&str>, listen: Option<&str>) -> anyhow::Result<Layers> {
     Ok(layers)
 }
 
-/// Runs the worker daemon until the transport closes. `worker` is `<data dir>/worker`,
-/// `run` the runtime dir.
-async fn serve(worker: &Path, run: &Path, layers: Layers, proc_sock: &Path) -> anyhow::Result<()> {
+/// Runs the worker daemon until the transport closes. `worker` is `<data dir>/worker`.
+async fn serve(worker: &Path, layers: Layers, proc_sock: &Path) -> anyhow::Result<()> {
     // Versions of this boot start here, above every version of an earlier boot
     // (06-apps.md, Sync to viewers rules 10–12).
     let epoch = BootEpoch::from_unix_millis(unix_millis());
@@ -146,15 +120,17 @@ async fn serve(worker: &Path, run: &Path, layers: Layers, proc_sock: &Path) -> a
     )?);
     // 2. Key.
     let key = load_or_create_key(&worker.join("node.key"))?;
-    // 3. Control socket: served from now on; config requests need nothing below.
+    // 3. Control socket: served from now on; config requests need nothing below, and
+    // `AddDeck` waits for the transport (step 5).
     let listener = control::bind(&worker.join(lattice_control::SOCKET_FILE))?;
-    let handler = {
-        let store = store.clone();
-        Arc::new(move |req| store.handle(req))
-    };
-    tokio::spawn(control::serve(listener, runtime::uid(), handler));
+    let (pairing, slot) = watch::channel(None);
+    tokio::spawn(control::serve(
+        listener,
+        runtime::uid(),
+        Arc::new(handler(store.clone(), slot)),
+    ));
     tokio::spawn(watch_config(store.clone()));
-    // 4. latticed-proc; worker.addr only once serving.
+    // 4. latticed-proc.
     let proc = ProcClient::connect(proc_sock).await.with_context(|| {
         format!(
             "no latticed-proc at {}: start it first",
@@ -162,27 +138,54 @@ async fn serve(worker: &Path, run: &Path, layers: Layers, proc_sock: &Path) -> a
         )
     })?;
     // 5. QUIC, at the configured home relay or direct.
-    let id = key.node_id();
     let resolved = store.current();
-    let transport = QuicTransport::bind(relay::quic_config(key, &resolved).await?).await?;
-    tokio::spawn(relay::follow(
-        store.subscribe(),
-        transport.home_relay_handle(),
-        resolved,
-    ));
-    let card = format!("{id}@{}", transport.local_addr()?);
+    let (quic, home) = relay::quic_config(key, &resolved).await?;
+    let transport = Arc::new(QuicTransport::bind(quic).await?);
+    let handle = transport.home_relay_handle();
+    tokio::spawn(relay::follow(store.clone(), handle, resolved, home));
+    let addr = transport.local_addr()?;
+    let decks = DecksFile::new(worker.join("decks"));
+    let policy = PeerPolicy::allow_file(decks.path().to_owned());
+    // Pairing is served from now on (specs/01-pairing.md, rule 5).
+    let ready = pair::Pairing::new(transport.clone(), store.clone(), decks);
+    pairing.send_replace(Some(Arc::new(ready)));
     let engine = lattice_wasm::engine().map_err(|e| anyhow::anyhow!(e.code()))?;
     // 6. Install the cached packages.
     let cache = private_dir(&worker.join("packages"))?;
     let loader = packages::package_loader(engine, cache.clone());
     let apps = packages::cached_packages(&cache, &loader, epoch);
-    let policy = PeerPolicy::allow_file(worker.join("decks"));
     let host = WorkerHost::new(transport, proc, policy, apps, loader);
     // 7. Serve.
-    runtime::publish_card(run, &card)?;
-    tracing::info!(%card, "worker listening; allowlisted decks only");
+    tracing::info!(%addr, "worker listening; allowlisted decks only");
     host.run().await?;
     Ok(())
+}
+
+/// The control socket's handler: `AddDeck` pairs, config requests go to the store on a
+/// blocking thread.
+fn handler(
+    store: Arc<config::ConfigStore>,
+    slot: pair::PairingSlot,
+) -> impl Fn(Request) -> control::ReplyFuture + Send + Sync + 'static {
+    move |req| match req {
+        Request::AddDeck { code, name } => {
+            let slot = slot.clone();
+            Box::pin(async move { Some(pair::add_deck(slot, code, name).await) })
+        }
+        req => {
+            let store = store.clone();
+            Box::pin(async move {
+                match tokio::task::spawn_blocking(move || store.handle(req)).await {
+                    Ok(reply) => Some(reply),
+                    Err(e) => {
+                        // No reply: the CLI reports `worker.busy`.
+                        tracing::error!(error = %e, "control handler failed");
+                        None
+                    }
+                }
+            })
+        }
+    }
 }
 
 /// `worker.already_running` when another process holds the `worker/` lock (rule 1).
@@ -206,92 +209,6 @@ async fn watch_config(store: Arc<config::ConfigStore>) {
     }
 }
 
-/// `name` from the environment, the file, or the host name (specs/10-settings.md, Worker
-/// config table). Read only: `add-deck` runs beside the daemon.
-fn configured_name(files: &Path) -> anyhow::Result<String> {
-    let path = config::config_path(files);
-    let bytes = lattice_control::read_or_empty(&path)
-        .with_context(|| format!("read {}", path.display()))?;
-    let text = std::str::from_utf8(&bytes).context("config.parse: not UTF-8")?;
-    let file = ConfigFile::parse(text).map_err(|e| anyhow::anyhow!("{e}: {}", path.display()))?;
-    Ok(layers(None, None)?.resolve(&file).name().to_owned())
-}
-
-/// `latticed add-deck <invite>`: dials the deck with the worker key, proves the invite, and
-/// adds the deck to the allowlist (specs/01-pairing.md, rules 3–9).
-async fn add_deck(files: &Path, code: &str, name: Option<String>) -> anyhow::Result<()> {
-    let invite = lattice_worker::Invite::decode(code)
-        .map_err(|e| anyhow::anyhow!("bad invite: {}", e.code()))?;
-    let port = runtime::listen_port(&runtime_dir()?)?;
-    let ip =
-        lattice_quic::advertise_ip(Some(invite.addr().ip())).context("no route to the deck")?;
-    let name = match name {
-        Some(name) => name,
-        None => configured_name(files)?,
-    };
-    let me = WorkerCard {
-        name,
-        addr: SocketAddr::new(ip, port),
-    };
-    let key = load_or_create_key(&files.join("node.key"))?;
-    let bind = SocketAddr::new(unspecified(invite.addr()), 0);
-    let transport = QuicTransport::bind(QuicConfig::direct_lan(key, bind)).await?;
-    transport.add_peer(invite.deck(), invite.addr());
-    println!(
-        "pairing with deck {} at {}…",
-        short(invite.deck()),
-        invite.addr()
-    );
-    let deck = lattice_worker::add_deck(&transport, &invite, &me, &files.join("decks"), unix_now())
-        .await
-        .map_err(|e| anyhow::anyhow!("pairing failed: {}", e.code()))?;
-    println!(
-        "paired with deck \"{}\" ({}); it reaches this worker at {}",
-        deck.name,
-        short(deck.id),
-        me.addr
-    );
-    Ok(())
-}
-
-/// Longest stdin line read as an invite: a code is about 140 characters.
-const INVITE_LINE_MAX: u64 = 1024;
-
-/// The invite from the first line of stdin (specs/01-pairing.md, CLI rule 3).
-async fn read_invite() -> anyhow::Result<String> {
-    use std::io::BufRead;
-    let line = tokio::task::spawn_blocking(|| {
-        let mut line = String::new();
-        std::io::stdin()
-            .lock()
-            .take(INVITE_LINE_MAX)
-            .read_line(&mut line)
-            .map(|_| line)
-    })
-    .await
-    .context("read stdin")?
-    .context("read the invite from stdin")?;
-    let code = line.trim();
-    anyhow::ensure!(
-        !code.is_empty(),
-        "no invite: pass it as an argument or on stdin"
-    );
-    Ok(code.to_owned())
-}
-
-/// `0.0.0.0` or `[::]`, the family of `peer`.
-fn unspecified(peer: SocketAddr) -> std::net::IpAddr {
-    match peer {
-        SocketAddr::V4(_) => std::net::Ipv4Addr::UNSPECIFIED.into(),
-        SocketAddr::V6(_) => std::net::Ipv6Addr::UNSPECIFIED.into(),
-    }
-}
-
-/// The first 8 hex digits of a NodeId, for messages.
-fn short(id: lattice_key::NodeId) -> String {
-    id.to_string().chars().take(8).collect()
-}
-
 /// The host name (`hostname -s`), else `worker`.
 fn host_name() -> String {
     std::process::Command::new("hostname")
@@ -302,14 +219,6 @@ fn host_name() -> String {
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "worker".to_owned())
-}
-
-/// Seconds since the Unix epoch.
-fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or_default()
 }
 
 /// Milliseconds since the Unix epoch: the boot epoch of this run.
@@ -389,19 +298,17 @@ mod tests {
 
     /// 04-worker.md, `latticed` start order.
     #[tokio::test]
-    async fn a_missing_proc_daemon_is_named_and_publishes_no_worker_addr() {
+    async fn a_missing_proc_daemon_is_named() {
         let dir = std::env::temp_dir().join(format!("latticed-noproc-{}", std::process::id()));
         drop(std::fs::remove_dir_all(&dir));
         let files = private_dir(&dir.join("worker")).unwrap();
-        let run = private_dir(&dir.join("run")).unwrap();
         let sock = dir.join("missing.sock");
         let layers = Layers::new("h".into())
             .flag(Key::ListenAddr, "127.0.0.1:0")
             .unwrap();
-        let err = serve(&files, &run, layers, &sock).await.unwrap_err();
+        let err = serve(&files, layers, &sock).await.unwrap_err();
         let msg = format!("{err:#}");
         assert!(msg.contains(&sock.display().to_string()), "msg={msg}");
-        assert!(!run.join("worker.addr").exists(), "no stale worker.addr");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -413,7 +320,7 @@ mod tests {
         let files = private_dir(&dir.join("worker")).unwrap();
         let _first = DirLock::acquire(&files, runtime::uid()).unwrap();
         let layers = Layers::new("h".into());
-        let err = serve(&files, &dir, layers, &dir.join("p.sock"))
+        let err = serve(&files, layers, &dir.join("p.sock"))
             .await
             .unwrap_err();
         assert!(

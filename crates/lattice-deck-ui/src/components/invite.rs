@@ -52,16 +52,16 @@ pub(crate) fn invite_command(command: &str, on_copy: impl Fn() + 'static) -> Vie
 /// What the Add worker dialog shows.
 #[derive(Clone, PartialEq, Eq)]
 pub struct AddWorker {
-    /// `lattice add-deck <invite>`; `None` while the invite is made, or when making it failed.
+    /// `echo <code> | lattice add-deck`; `None` while the invite is made, or once it ended.
     pub command: Option<String>,
-    /// Status glyph: waiting, idle (pairing), online (paired), offline (expired), error.
+    /// Status glyph: idle (registering), waiting, online (paired), offline (expired), error.
     pub status: Status,
     /// Status text (`waiting for worker…`, `paired · build-01`, an error code).
     pub status_text: String,
-    /// Shows `New invite` (the invite expired or failed).
+    /// Shows `New invite` (next to a waiting invite, or once it ended).
     pub renew: bool,
     /// Invite lifetime in whole minutes, for "Expires in N min." (the caller's
-    /// `INVITE_TTL_SECS`).
+    /// `INVITE_TTL`).
     pub ttl_mins: u64,
 }
 

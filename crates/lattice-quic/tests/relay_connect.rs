@@ -9,7 +9,8 @@ use lattice_key::{NodeKey, SecretKeyBytes};
 use lattice_quic::{QuicConfig, QuicTransport};
 use lattice_relay_proto::{DEFAULT_TTL, EngineOutput, Now, RelayEngine, SEND_HEADER_LEN, Token};
 use lattice_transport::{
-    Conn, HomeRelay, PathKind, RecvStream, SendStream, Transport, TransportError,
+    CloseReason, Conn, HomeRelay, PathKind, RecvStream, Registration, SendStream, Transport,
+    TransportError,
 };
 use std::net::SocketAddr;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -165,4 +166,104 @@ async fn direct_mode_has_no_home_relay_handle() {
         .await
         .unwrap();
     assert!(t.home_relay_handle().is_none());
+}
+
+/// Accepts one connection and keeps it until the peer closes it.
+fn serve_one(worker: QuicTransport) {
+    tokio::spawn(async move {
+        let (_peer, conn) = worker.accept().await.unwrap();
+        let _closed = conn.accept_bi().await;
+    });
+}
+
+/// D49, specs/02-connectivity.md rules 19–20: a dialer registers at the target's relay and
+/// connects there; peers on different home relays connect. The extra registration ends
+/// with its connection (01-transport.md, Connect sequence step 7).
+#[tokio::test]
+async fn peers_on_different_home_relays_connect() {
+    let (worker_home, deck_home) = (
+        spawn_relay_keyed("127.0.0.1:0", 110).await,
+        spawn_relay_keyed("127.0.0.1:0", 111).await,
+    );
+    let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
+    let worker = QuicTransport::bind(QuicConfig::new(key(1), worker_home, bind))
+        .await
+        .unwrap();
+    let deck = QuicTransport::bind(QuicConfig::new(key(2), deck_home, bind))
+        .await
+        .unwrap();
+    let worker_id = worker.local_id();
+    let worker_relay_id = worker_home.relay_id().unwrap();
+    serve_one(worker);
+    deck.add_peer_relay(worker_id, worker_home.addr(), worker_relay_id);
+    let conn = deck.connect(worker_id).await.unwrap();
+    let (mut tx, _rx) = conn.open_bi().await.unwrap();
+    tx.write_all(b"ping").await.unwrap();
+    let relays: Vec<_> = deck.relay_statuses().iter().map(|s| s.relay()).collect();
+    assert_eq!(relays, [deck_home.addr(), worker_home.addr()], "home first");
+    conn.close(CloseReason::Refused);
+    let ended = async {
+        while deck.relay_statuses().len() > 1 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(2), ended)
+        .await
+        .expect("the extra registration ends with its last connection");
+}
+
+/// specs/02-connectivity.md rule 21, 01-transport.md Relay rules 25–26: an unpinned home
+/// relay pins the id of its first `COOKIE` and registers.
+#[tokio::test]
+async fn an_unpinned_node_pins_the_relay_id_on_first_contact() {
+    let relay = spawn_relay_keyed("127.0.0.1:0", 112).await;
+    let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
+    let unpinned = HomeRelay::unpinned(relay.addr());
+    let worker = QuicTransport::bind(QuicConfig::new(key(1), unpinned, bind))
+        .await
+        .unwrap();
+    let mut status = worker.home_relay_handle().unwrap().status().unwrap();
+    let registered =
+        status.wait_for(|s| matches!(s.registration(), Registration::Registered { .. }));
+    let got = *tokio::time::timeout(std::time::Duration::from_secs(5), registered)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(got.relay_id(), relay.relay_id());
+    assert_eq!(got.rtt(), None, "no KEEPALIVE in the first 25 s");
+    let deck = QuicTransport::bind(QuicConfig::new(key(2), relay, bind))
+        .await
+        .unwrap();
+    let worker_id = worker.local_id();
+    serve_one(worker);
+    assert_eq!(
+        deck.connect(worker_id).await.unwrap().remote_id(),
+        worker_id
+    );
+}
+
+/// specs/02-connectivity.md rule 23: a peer's relay that shows another id than the peer's
+/// address fails the dial with `relay.id_mismatch`, at once after `ID_MISMATCH_LIMIT`
+/// mismatched `COOKIE`s, not after the 5 s budget.
+#[tokio::test]
+async fn a_dial_through_a_relay_with_another_id_fails_with_relay_id_mismatch() {
+    let (worker_home, deck_home) = (
+        spawn_relay_keyed("127.0.0.1:0", 113).await,
+        spawn_relay_keyed("127.0.0.1:0", 114).await,
+    );
+    let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
+    let deck = QuicTransport::bind(QuicConfig::new(key(2), deck_home, bind))
+        .await
+        .unwrap();
+    let started = Instant::now();
+    deck.add_peer_relay(key(1).node_id(), worker_home.addr(), key(99).node_id());
+    let err = deck.connect(key(1).node_id()).await.unwrap_err();
+    assert_eq!(err, TransportError::RelayIdMismatch);
+    assert_eq!(err.code(), "relay.id_mismatch");
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    assert_eq!(
+        deck.relay_statuses().len(),
+        1,
+        "the failed registration ended"
+    );
 }

@@ -1,5 +1,7 @@
 //! `client` unit tests.
 
+mod pin;
+
 use super::*;
 use crate::codec::{RelayMsg, encode};
 use lattice_key::SecretKeyBytes;
@@ -53,7 +55,7 @@ fn token_of(c: &RelayClient) -> Option<Token> {
 
 #[test]
 fn keepalive_every_25_seconds_after_registration() {
-    let mut c = RelayClient::new(id(0));
+    let mut c = RelayClient::new(Some(id(0)));
     assert!(!c.is_registered());
     sent(&mut c, NONCE);
     let Some(ClientEvent::Registered { observed }) =
@@ -72,7 +74,7 @@ fn keepalive_every_25_seconds_after_registration() {
 #[test]
 fn register_signs_relay_id_nonce_ts_and_cookie() {
     let (relay, node) = (id(0), node(1));
-    let mut c = RelayClient::new(relay);
+    let mut c = RelayClient::new(Some(relay));
     let mut out = Vec::new();
     c.register(&node, [1; 16], 42, &mut out);
     c.on_datagram(Duration::ZERO, &cookie_msg([9; 16], [1; 16]));
@@ -98,7 +100,7 @@ fn register_signs_relay_id_nonce_ts_and_cookie() {
 
 #[test]
 fn send_needs_registration() {
-    let mut c = RelayClient::new(id(0));
+    let mut c = RelayClient::new(Some(id(0)));
     let mut out = Vec::new();
     assert_eq!(c.wrap_send(id(1), &[0x40], &mut out), None);
     sent(&mut c, NONCE);
@@ -111,7 +113,7 @@ fn send_needs_registration() {
 #[test]
 fn only_the_reg_ok_of_the_last_register_is_accepted() {
     for late_first in [true, false] {
-        let mut c = RelayClient::new(id(0));
+        let mut c = RelayClient::new(Some(id(0)));
         sent(&mut c, [1; 16]);
         sent(&mut c, [2; 16]);
         let (stale, live) = (reg_ok([1; 16], 1), reg_ok([2; 16], 2));
@@ -133,14 +135,14 @@ fn only_the_reg_ok_of_the_last_register_is_accepted() {
 
 #[test]
 fn a_reg_ok_without_a_register_is_ignored() {
-    let mut c = RelayClient::new(id(0));
+    let mut c = RelayClient::new(Some(id(0)));
     assert_eq!(c.on_datagram(Duration::ZERO, &reg_ok(NONCE, 1)), None);
     assert!(!c.is_registered());
 }
 
 #[test]
 fn client_reregisters_after_sixty_seconds_of_silence() {
-    let mut c = RelayClient::new(id(0));
+    let mut c = RelayClient::new(Some(id(0)));
     assert!(c.poll_register(Duration::ZERO));
     assert!(!c.poll_register(Duration::from_secs(4)));
     assert!(c.poll_register(REGISTER_RETRY));
@@ -160,7 +162,7 @@ fn client_reregisters_after_sixty_seconds_of_silence() {
 
 #[test]
 fn pong_from_the_same_address_keeps_the_registration_alive() {
-    let mut c = RelayClient::new(id(0));
+    let mut c = RelayClient::new(Some(id(0)));
     sent(&mut c, NONCE);
     c.on_datagram(Duration::ZERO, &reg_ok(NONCE, 1));
     assert_eq!(c.on_datagram(Duration::from_secs(50), &pong(4000)), None);
@@ -171,7 +173,7 @@ fn pong_from_the_same_address_keeps_the_registration_alive() {
 /// Rule 16.
 #[test]
 fn a_pong_with_a_new_address_reregisters_at_once() {
-    let mut c = RelayClient::new(id(0));
+    let mut c = RelayClient::new(Some(id(0)));
     sent(&mut c, NONCE);
     c.on_datagram(Duration::ZERO, &reg_ok(NONCE, 1));
     let t30 = Duration::from_secs(30);
@@ -188,7 +190,7 @@ fn a_pong_with_a_new_address_reregisters_at_once() {
 /// Rule 16: a spoofed PONG never drops the token; repeats cost one REGISTER per retry.
 #[test]
 fn a_spoofed_pong_keeps_the_token_and_is_rate_limited() {
-    let mut c = RelayClient::new(id(0));
+    let mut c = RelayClient::new(Some(id(0)));
     sent(&mut c, NONCE);
     c.on_datagram(Duration::ZERO, &reg_ok(NONCE, 1));
     let t = Duration::from_secs(10);
@@ -202,7 +204,7 @@ fn a_spoofed_pong_keeps_the_token_and_is_rate_limited() {
 
 #[test]
 fn recv_yields_the_packet_range() {
-    let mut c = RelayClient::new(id(0));
+    let mut c = RelayClient::new(Some(id(0)));
     let mut wire = Vec::new();
     encode(
         &RelayMsg::Recv {
@@ -217,9 +219,21 @@ fn recv_yields_the_packet_range() {
     assert_eq!((src, wire.get(packet)), (id(1), Some(&[0x40, 7, 8][..])));
 }
 
+/// A `COOKIE` from relay `id(0)`, the id every pinned client here expects.
 fn cookie_msg(cookie: [u8; 16], nonce: [u8; 16]) -> Vec<u8> {
+    cookie_from(Some(id(0)), cookie, nonce)
+}
+
+fn cookie_from(relay_id: Option<NodeId>, cookie: [u8; 16], nonce: [u8; 16]) -> Vec<u8> {
     let mut wire = Vec::new();
-    encode(&RelayMsg::Cookie { cookie, nonce }, &mut wire);
+    encode(
+        &RelayMsg::Cookie {
+            cookie,
+            nonce,
+            relay_id,
+        },
+        &mut wire,
+    );
     wire
 }
 
@@ -233,7 +247,7 @@ fn cookie_in(register: &[u8]) -> Option<[u8; 16]> {
 /// Rule 22.
 #[test]
 fn a_cookie_for_the_last_register_is_used_at_once() {
-    let mut c = RelayClient::new(id(0));
+    let mut c = RelayClient::new(Some(id(0)));
     let mut out = Vec::new();
     assert!(c.poll_register(Duration::ZERO));
     c.register(&node(1), [1; 16], 1, &mut out);
@@ -263,7 +277,7 @@ fn a_cookie_for_the_last_register_is_used_at_once() {
 /// not after [`REGISTER_RETRY`], and the token stays until its `REG_OK`.
 #[test]
 fn a_cookie_while_registered_reregisters_at_once() {
-    let mut c = RelayClient::new(id(0));
+    let mut c = RelayClient::new(Some(id(0)));
     sent(&mut c, NONCE);
     c.on_datagram(Duration::ZERO, &reg_ok(NONCE, 1));
     let t = Duration::from_secs(30);
@@ -292,7 +306,7 @@ fn a_cookie_while_registered_reregisters_at_once() {
 /// Rule 22: a duplicate `COOKIE` for a `REGISTER` already answered costs nothing.
 #[test]
 fn a_duplicate_cookie_is_ignored() {
-    let mut c = RelayClient::new(id(0));
+    let mut c = RelayClient::new(Some(id(0)));
     let mut out = Vec::new();
     assert!(c.poll_register(Duration::ZERO));
     c.register(&node(1), [1; 16], 1, &mut out);

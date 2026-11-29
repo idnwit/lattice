@@ -14,7 +14,7 @@ use nsh_testing::Headless;
 
 /// Set in the rerun child: the test body runs there.
 const CHILD_ENV: &str = "LATTICE_DECK_TEST_CHILD";
-/// A worker list line: `<node id> <ip:port> <name>` (any valid key).
+/// A worker list line: `<node id> <contact> <name>` (any valid key, a direct contact).
 const WORKER_LINE: &str =
     "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c 10.0.0.2:7441 build-01\n";
 

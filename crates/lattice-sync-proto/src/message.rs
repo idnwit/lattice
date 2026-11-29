@@ -1,10 +1,10 @@
 //! Wire messages (02-sync.md, Wire messages table).
 
+use crate::contact::Contact;
 use crate::pair::PairSecret;
 use crate::stream::{Have, Seq, StreamId, StreamInfo};
 use lattice_key::{NodeId, Signature};
 use serde::{Deserialize, Serialize};
-use std::net::SocketAddr;
 
 /// Reader-chosen id that matches an `Action` to its `ActionResult`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -150,29 +150,37 @@ pub enum Message {
         /// The bytes; the receiver verifies the hash.
         bytes: Vec<u8>,
     },
-    /// Worker → deck, first message of a pairing connection (specs/01-pairing.md, rule 5).
-    /// The deck reads the worker NodeId from TLS, never from here.
+    /// Worker → deck, the first and only frame of a pairing connection (specs/01-pairing.md,
+    /// rule 8). The deck reads the worker NodeId from TLS, never from here.
     PairRequest {
         /// The invite's secret.
         secret: PairSecret,
         /// Worker display name (`build-01`).
         name: String,
         /// Where the deck reaches the worker.
-        addr: SocketAddr,
+        contact: Contact,
     },
-    /// Deck → worker: the secret was valid (rule 7). The deck saves the worker on `PairDone`.
+    /// Deck → worker: the secret was valid and the deck saved the worker (rule 9).
     PairOk {
         /// Deck display name.
         name: String,
     },
-    /// Deck → worker: pairing refused (rule 8). `pair.bad_secret`, `pair.expired`, `pair.used`.
-    PairDenied {
-        /// Stable error code.
-        code: String,
-    },
-    /// Worker → deck, after `PairOk`: the deck is in the worker's allowlist, on disk. Only
-    /// now does the deck save the worker (rule 9).
-    PairDone,
+    /// Reserved tag 16 of the removed `PairDenied` (D53). Never sent; decodes as
+    /// [`crate::Decoded::Unsupported`]; [`crate::encode`] refuses it.
+    RetiredPairDenied,
+    /// Reserved tag 17 of the removed `PairDone` (D53). Never sent; decodes as
+    /// [`crate::Decoded::Unsupported`]; [`crate::encode`] refuses it.
+    RetiredPairDone,
+}
+
+/// Tags of removed messages: never reused (specs/01-pairing.md, Invite code).
+pub(crate) const RETIRED_TAGS: [u32; 2] = [16, 17];
+
+impl Message {
+    /// True for a reserved variant that never goes on the wire.
+    pub(crate) fn is_retired(&self) -> bool {
+        matches!(self, Self::RetiredPairDenied | Self::RetiredPairDone)
+    }
 }
 
 #[cfg(test)]
@@ -181,9 +189,11 @@ mod tests {
 
     #[test]
     fn message_tags_counts_every_variant() {
-        // `PairDone` is the last variant. Appending one must bump MESSAGE_TAGS.
-        let last = Message::PairDone;
+        // `RetiredPairDone` is the last variant. Appending one must bump MESSAGE_TAGS.
+        let last = Message::RetiredPairDone;
         let wire = postcard::to_allocvec(&last).unwrap();
         assert_eq!(u32::from(wire[0]), MESSAGE_TAGS - 1);
+        let denied = postcard::to_allocvec(&Message::RetiredPairDenied).unwrap();
+        assert_eq!([u32::from(denied[0]), u32::from(wire[0])], RETIRED_TAGS);
     }
 }

@@ -1,48 +1,59 @@
-//! The home relay of `latticed`: the transport mode at start and live relay changes
-//! (specs/10-settings.md, rules 35–38; specs/02-connectivity.md, Relay).
-//!
-//! Only one home relay, as the magic socket holds today (ROADMAP M2.8 adds several
-//! registrations and the first-contact pin).
+//! The home relay of `latticed`: the transport mode at start, live relay changes, and the
+//! relay id pin on first contact (specs/10-settings.md, rules 35–40; specs/02-connectivity.md,
+//! Relay).
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use anyhow::Context;
-use lattice_control::{HostPort, RelayPlan, Resolved};
-use lattice_key::NodeKey;
+use lattice_control::{RelayPlan, Resolved};
+use lattice_key::{NodeId, NodeKey};
 use lattice_quic::{HomeRelayHandle, QuicConfig};
-use lattice_transport::HomeRelay;
+use lattice_sync_proto::HostPort;
+use lattice_transport::{HomeRelay, Registration, RelayError, RelayStatus};
 use tokio::sync::watch;
 
-/// The transport config for `resolved`: relay mode with a known relay id, else direct.
-pub(crate) async fn quic_config(key: NodeKey, resolved: &Resolved) -> anyhow::Result<QuicConfig> {
+use crate::config::ConfigStore;
+
+/// The relay the transport registers at: its `host:port` from the config and the address
+/// it resolved to. Statuses of other addresses are stale.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Home {
+    at: HostPort,
+    addr: SocketAddr,
+}
+
+/// The transport config for `resolved`: relay mode at its home relay, else direct.
+pub(crate) async fn quic_config(
+    key: NodeKey,
+    resolved: &Resolved,
+) -> anyhow::Result<(QuicConfig, Option<Home>)> {
     let listen = resolved.listen();
     Ok(match home_relay(resolved.relay(), listen).await? {
-        Some(relay) => QuicConfig::new(key, relay, listen),
-        None => QuicConfig::direct_lan(key, listen),
+        Some((relay, home)) => (QuicConfig::new(key, relay, listen), Some(home)),
+        None => (QuicConfig::direct_lan(key, listen), None),
     })
 }
 
-/// The relay to register at, `None` for direct mode.
-///
-/// An unpinned relay cannot register yet: `RelayClient` needs the relay id up front, and
-/// the first-contact pin from `COOKIE.relay_id` lands with ROADMAP M2.8. Until then the
-/// worker logs `relay.no_id` and serves direct.
-async fn home_relay(plan: &RelayPlan, listen: SocketAddr) -> anyhow::Result<Option<HomeRelay>> {
+/// The relay to register at, `None` for direct mode. Without an id in the URL or a pin
+/// for this relay, the first `COOKIE` pins one (01-transport.md, Relay rules 25–26).
+async fn home_relay(
+    plan: &RelayPlan,
+    listen: SocketAddr,
+) -> anyhow::Result<Option<(HomeRelay, Home)>> {
     let RelayPlan::Relay { at, id } = plan else {
         return Ok(None);
     };
-    let Some(id) = id.known() else {
-        // TBD: first-contact pin (ROADMAP M2.8). Until then pin with udp://<id>@host:port.
-        tracing::warn!(
-            code = "relay.no_id",
-            relay = %at,
-            "no relay id: pin it with `lattice config set relay.addr udp://<id>@{at}`; serving direct only"
-        );
-        return Ok(None);
-    };
     let addr = lookup(at, listen).await?;
-    tracing::info!(relay = %at, %addr, "home relay");
-    Ok(Some(HomeRelay::new(addr, id)))
+    tracing::info!(relay = %at, %addr, pinned = id.known().is_some(), "home relay");
+    let relay = id
+        .known()
+        .map_or_else(|| HomeRelay::unpinned(addr), |id| HomeRelay::new(addr, id));
+    let home = Home {
+        at: at.clone(),
+        addr,
+    };
+    Ok(Some((relay, home)))
 }
 
 /// The first address of `at` in the family of the listen socket.
@@ -60,52 +71,233 @@ async fn lookup(at: &HostPort, listen: SocketAddr) -> anyhow::Result<SocketAddr>
         .with_context(|| format!("relay {at} has no address of the listen family"))
 }
 
-/// Applies changes of the resolved config that need no restart (rule 35).
+/// Follows the config and the home registration while the transport serves.
 ///
-/// A new relay applies on the running transport. A change of `listen.addr`, or between
-/// relay and direct mode, logs `config.restart_needed`: the magic socket carries no direct
-/// path until ROADMAP M2.5, so the mode is fixed at bind.
+/// - A new relay applies on the running transport (rule 35). A change of `listen.addr`, or
+///   between relay and direct mode, logs `config.restart_needed`: the magic socket carries
+///   no direct path until ROADMAP M2.5, so the mode is fixed at bind.
+/// - An id learned on first contact is written as the pin (rule 39).
+/// - A relay id error is logged with its code (rule 40).
 pub(crate) async fn follow(
-    mut rx: watch::Receiver<Resolved>,
+    store: Arc<ConfigStore>,
     handle: Option<HomeRelayHandle>,
-    mut running: Resolved,
+    running: Resolved,
+    home: Option<Home>,
 ) {
-    while rx.changed().await.is_ok() {
-        let next = rx.borrow_and_update().clone();
-        if next.listen() != running.listen() {
+    let mut config = store.subscribe();
+    let mut status = handle.as_ref().and_then(HomeRelayHandle::status);
+    let mut f = Follower {
+        store,
+        handle,
+        running,
+        home,
+        failed: None,
+    };
+    loop {
+        tokio::select! {
+            next = next_config(&mut config) => match next {
+                Some(next) => f.on_config(next).await,
+                None => return,
+            },
+            Some(s) = next_status(&mut status) => f.on_status(s).await,
+        }
+    }
+}
+
+async fn next_config(rx: &mut watch::Receiver<Resolved>) -> Option<Resolved> {
+    rx.changed().await.ok()?;
+    Some(rx.borrow_and_update().clone())
+}
+
+/// The next home status; never resolves without a transport in relay mode.
+async fn next_status(rx: &mut Option<watch::Receiver<RelayStatus>>) -> Option<RelayStatus> {
+    let Some(rx) = rx else {
+        return std::future::pending().await;
+    };
+    if rx.changed().await.is_err() {
+        return std::future::pending().await;
+    }
+    Some(*rx.borrow_and_update())
+}
+
+/// State of [`follow`].
+struct Follower {
+    store: Arc<ConfigStore>,
+    handle: Option<HomeRelayHandle>,
+    running: Resolved,
+    home: Option<Home>,
+    /// The relay id error logged last, so it is logged once.
+    failed: Option<RelayError>,
+}
+
+impl Follower {
+    async fn on_config(&mut self, next: Resolved) {
+        if next.listen() != self.running.listen() {
             tracing::warn!(
                 code = "config.restart_needed",
                 key = "listen.addr",
                 "restart latticed to apply"
             );
         }
-        if next.relay() != running.relay() {
-            apply_relay(handle.as_ref(), &next).await;
+        if next.relay() != self.running.relay() {
+            self.apply_relay(&next).await;
         }
-        running = next;
+        self.running = next;
+    }
+
+    async fn apply_relay(&mut self, next: &Resolved) {
+        let relay = match home_relay(next.relay(), next.listen()).await {
+            Ok(relay) => relay,
+            Err(e) => {
+                tracing::warn!(code = "config.restart_needed", error = %format!("{e:#}"), "new relay not applied");
+                return;
+            }
+        };
+        match (&self.handle, relay) {
+            (Some(handle), Some((relay, home))) => {
+                if self.home.as_ref() != Some(&home) {
+                    self.failed = None;
+                }
+                self.home = Some(home);
+                // `false`: the transport is gone, the daemon is stopping.
+                if !handle.set(relay) {
+                    tracing::debug!("relay change after the transport closed");
+                }
+            }
+            (None, None) => {}
+            _ => tracing::warn!(
+                code = "config.restart_needed",
+                key = "relay.addr",
+                "switching between relay and direct mode needs a restart (until ROADMAP M2.5)"
+            ),
+        }
+    }
+
+    async fn on_status(&mut self, status: RelayStatus) {
+        let Some(home) = self.home.clone() else {
+            return;
+        };
+        if status.relay() != home.addr {
+            return;
+        }
+        if let Registration::Failed(e) = status.registration() {
+            self.log_failure(e, &home.at);
+            return;
+        }
+        self.failed = None;
+        if let Some(id) = status.relay_id() {
+            self.pin(home.at, id).await;
+        }
+    }
+
+    /// Rule 39: writes the pin while the config still names this relay without an id.
+    async fn pin(&self, at: HostPort, id: NodeId) {
+        if self.running.relay().pin_on_first_contact(id).is_none() {
+            return;
+        }
+        let store = self.store.clone();
+        let task = tokio::task::spawn_blocking(move || store.pin_first_contact(&at, id));
+        match task.await {
+            Ok(Ok(true)) => tracing::info!(relay_id = %id, "relay id pinned (relay.id)"),
+            Ok(Ok(false)) => {}
+            Ok(Err(e)) => tracing::warn!(code = e.code(), "relay id pin not written"),
+            Err(e) => tracing::error!(error = %e, "relay id pin task failed"),
+        }
+    }
+
+    /// Rule 40 and specs/02-connectivity.md, rules 22 and 24.
+    fn log_failure(&mut self, e: RelayError, at: &HostPort) {
+        if self.failed.replace(e) == Some(e) {
+            return;
+        }
+        match e {
+            RelayError::IdChanged | RelayError::IdMismatch => tracing::warn!(
+                code = e.code(),
+                relay = %at,
+                "relay id changed: registration stopped; re-pin with `lattice config reset relay.id`; paired decks must pair again after a re-pin"
+            ),
+            RelayError::NoId => tracing::warn!(
+                code = e.code(),
+                relay = %at,
+                "relay sends no id: pin it with `lattice config set relay.addr udp://<id>@{at}`"
+            ),
+        }
     }
 }
 
-async fn apply_relay(handle: Option<&HomeRelayHandle>, next: &Resolved) {
-    let relay = match home_relay(next.relay(), next.listen()).await {
-        Ok(relay) => relay,
-        Err(e) => {
-            tracing::warn!(code = "config.restart_needed", error = %format!("{e:#}"), "new relay not applied");
-            return;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lattice_control::{DirLock, Layers, RelayId};
+
+    fn id(seed: u8) -> NodeId {
+        NodeKey::from_secret(lattice_key::SecretKeyBytes::new([seed; 32])).node_id()
+    }
+
+    /// A store whose file names an unpinned relay, and a follower registered there.
+    fn follower(name: &str) -> (std::path::PathBuf, Follower) {
+        let root =
+            std::env::temp_dir().join(format!("latticed-relay-{name}-{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&root));
+        let worker = root.join("worker");
+        let lock = DirLock::acquire(&worker, crate::runtime::uid()).unwrap();
+        let path = worker.join("config.toml");
+        std::fs::write(&path, "[relay]\naddr = \"udp://127.0.0.1:7400\"\n").unwrap();
+        let store = Arc::new(ConfigStore::load(path, Layers::new("h".into()), lock).unwrap());
+        let home = Home {
+            at: "127.0.0.1:7400".parse().unwrap(),
+            addr: "127.0.0.1:7400".parse().unwrap(),
+        };
+        let f = Follower {
+            running: store.current(),
+            store,
+            handle: None,
+            home: Some(home),
+            failed: None,
+        };
+        (root, f)
+    }
+
+    fn pinned(f: &Follower) -> RelayId {
+        match f.store.current().relay() {
+            RelayPlan::Relay { id, .. } => *id,
+            RelayPlan::None => RelayId::Unpinned,
         }
-    };
-    match (handle, relay) {
-        (Some(handle), Some(relay)) => {
-            // `false`: the transport is gone, the daemon is stopping.
-            if !handle.set(relay) {
-                tracing::debug!("relay change after the transport closed");
-            }
-        }
-        (None, None) => {}
-        _ => tracing::warn!(
-            code = "config.restart_needed",
-            key = "relay.addr",
-            "switching between relay and direct mode needs a restart (until ROADMAP M2.5)"
-        ),
+    }
+
+    /// specs/10-settings.md, rule 39: the id the socket learned on first contact is written.
+    #[tokio::test]
+    async fn an_unpinned_relay_is_pinned_from_the_first_contact() {
+        let (root, mut f) = follower("pin");
+        let addr = "127.0.0.1:7400".parse().unwrap();
+        let stale = RelayStatus::new(
+            "127.0.0.1:7999".parse().unwrap(),
+            Some(id(9)),
+            Registration::Registering,
+            None,
+        );
+        f.on_status(stale).await;
+        assert_eq!(
+            pinned(&f),
+            RelayId::Unpinned,
+            "another relay's status is stale"
+        );
+        let failed = RelayStatus::new(
+            addr,
+            Some(id(9)),
+            Registration::Failed(RelayError::IdChanged),
+            None,
+        );
+        f.on_status(failed).await;
+        assert_eq!(
+            pinned(&f),
+            RelayId::Unpinned,
+            "a failed registration pins nothing"
+        );
+        assert_eq!(f.failed, Some(RelayError::IdChanged), "logged once");
+        let learned = RelayStatus::new(addr, Some(id(5)), Registration::Registering, None);
+        f.on_status(learned).await;
+        assert_eq!(pinned(&f), RelayId::Pinned(id(5)));
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

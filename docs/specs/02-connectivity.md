@@ -46,7 +46,7 @@ Canvas: "Desktop — Add worker · invite flow · no worker · link states".
 
 ## Relay (M2)
 
-Planned (M2.8, status display M2.10). M1 code is direct only.
+Implemented (M2.8) in `lattice-relay-proto`, `lattice-quic` and `latticed`: rules 16–17 and 19–24, and the relay RTT of rule 26 as data. The worker pins in `config.toml`. Planned: the deck's relay setting and pin, the status display (M2.10), and rules 15 and 19 for a node with relay `none` (M2.5).
 
 Mechanism: [architecture/01-transport.md](../architecture/01-transport.md) › Connect sequence, and Relay wire format rules 24–28 (relay id pin). Settings: [10-settings.md](10-settings.md).
 

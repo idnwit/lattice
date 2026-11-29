@@ -18,5 +18,9 @@ thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 
+# Test-only: reply-route property (01-transport.md, Path invariant 5).
+[dev-dependencies]
+proptest.workspace = true
+
 [lints]
 workspace = true

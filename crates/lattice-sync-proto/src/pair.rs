@@ -1,14 +1,16 @@
-//! Pairing contract (specs/01-pairing.md, Invite flow; D47): the invite and its secret.
+//! Pairing contract (specs/01-pairing.md, Invite flow; D53): the invite and its secret.
 //!
-//! The deck makes an [`Invite`] and shows it as `lattice add-deck <code>`. The worker decodes
-//! it, dials the deck, and proves the [`PairSecret`] in `Message::PairRequest`.
+//! The deck makes an [`Invite`] and shows it as `echo <code> | lattice add-deck`. The
+//! worker's `latticed` decodes it, dials the deck at its [`Contact`], and proves the
+//! [`PairSecret`] in `Message::PairRequest`. The deck answers `Message::PairOk`.
 
 use std::fmt;
-use std::net::SocketAddr;
 use std::time::Duration;
 
 use lattice_key::NodeId;
 use serde::{Deserialize, Serialize};
+
+use crate::contact::Contact;
 
 /// Prefix of an invite code; the `1` is the format version.
 pub const INVITE_PREFIX: &str = "lattice1:";
@@ -16,18 +18,24 @@ pub const INVITE_PREFIX: &str = "lattice1:";
 /// Bytes of a [`PairSecret`].
 pub const PAIR_SECRET_LEN: usize = 32;
 
-/// Lifetime of an invite, in seconds (specs/01-pairing.md, rule 1: 5 minutes).
-pub const INVITE_TTL_SECS: u64 = 5 * 60;
+/// Longest invite code, in bytes: the `AddDeck` code limit (specs/11-control-socket.md,
+/// Messages). A code with a 253-byte relay host fits (specs/01-pairing.md, Invariant 8).
+pub const INVITE_CODE_MAX: usize = 1024;
 
-/// Bound on one pairing connection's exchange, on each side (specs/01-pairing.md, rule 10;
-/// proposed).
-pub const PAIR_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long the deck keeps an invite open (specs/01-pairing.md, rule 3). The code carries
+/// no expiry: only the deck enforces it.
+pub const INVITE_TTL: Duration = Duration::from_secs(300);
+
+/// Bound on one pairing: the worker's task end to end, the deck's wait for `PairRequest`
+/// per connection (specs/01-pairing.md, rules 4–5; proposed).
+pub const PAIR_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Longest pairing stream frame body: 4 KiB (specs/01-pairing.md, Limits rule 25;
+/// proposed). Use it with [`crate::FrameDecoder::with_max`].
+pub const PAIR_FRAME_MAX: usize = 4 * 1024;
 
 /// RFC 4648 base32 alphabet, lower case.
 const BASE32: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
-
-/// Longest code [`Invite::decode`] reads. An IPv6 invite is about 140 characters.
-const MAX_CODE_LEN: usize = 512;
 
 /// The one-time secret of an invite. `Debug` never shows it.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,21 +64,23 @@ impl fmt::Debug for PairSecret {
 }
 
 /// A deck's one-time offer to pair (specs/01-pairing.md, Invite code).
+///
+/// Field order is the postcard layout: deck, contact, secret.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Invite {
     deck: NodeId,
-    addr: SocketAddr,
+    contact: Contact,
     secret: PairSecret,
-    expires: u64,
 }
 
-/// An invite code that does not decode.
+/// An invite code that does not decode: `pair.invalid_code` either way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum InviteError {
     /// No `lattice1:` prefix: another format or another version.
     #[error("not a lattice1 invite")]
     Prefix,
-    /// Not base32, too long, or a malformed payload.
+    /// Not canonical base32, too long, trailing bytes, or a malformed payload (a
+    /// non-canonical host included).
     #[error("malformed invite")]
     Malformed,
 }
@@ -78,21 +88,17 @@ pub enum InviteError {
 impl InviteError {
     /// Stable code for logs and the CLI.
     pub fn code(&self) -> &'static str {
-        match self {
-            Self::Prefix => "pair.invite_prefix",
-            Self::Malformed => "pair.invite_malformed",
-        }
+        "pair.invalid_code"
     }
 }
 
 impl Invite {
-    /// An invite from `deck` at `addr`, valid until `expires` (Unix seconds).
-    pub fn new(deck: NodeId, addr: SocketAddr, secret: PairSecret, expires: u64) -> Self {
+    /// An invite from `deck`, reached at `contact`.
+    pub fn new(deck: NodeId, contact: Contact, secret: PairSecret) -> Self {
         Self {
             deck,
-            addr,
+            contact,
             secret,
-            expires,
         }
     }
 
@@ -101,9 +107,9 @@ impl Invite {
         self.deck
     }
 
-    /// Where the deck listens.
-    pub fn addr(&self) -> SocketAddr {
-        self.addr
+    /// Where the deck is reached.
+    pub fn contact(&self) -> &Contact {
+        &self.contact
     }
 
     /// The secret to prove in `PairRequest`.
@@ -111,19 +117,9 @@ impl Invite {
         &self.secret
     }
 
-    /// Expiry, Unix seconds.
-    pub fn expires(&self) -> u64 {
-        self.expires
-    }
-
-    /// True once `now` (Unix seconds) reached the expiry.
-    pub fn expired_at(&self, now: u64) -> bool {
-        now >= self.expires
-    }
-
     /// `lattice1:` + base32 of the postcard payload. Holds the secret: never log it.
     pub fn encode(&self) -> String {
-        // An invite has no variable-length field that can fail to encode.
+        // Every field encodes: the contact was validated when it was built.
         let bytes = postcard::to_allocvec(self).unwrap_or_default();
         let mut out = String::with_capacity(
             INVITE_PREFIX
@@ -142,7 +138,7 @@ impl Invite {
     /// [`InviteError`] when the prefix, the base32, or the payload is wrong.
     pub fn decode(code: &str) -> Result<Self, InviteError> {
         let code = code.trim();
-        if code.len() > MAX_CODE_LEN {
+        if code.len() > INVITE_CODE_MAX {
             return Err(InviteError::Malformed);
         }
         let prefix = code.get(..INVITE_PREFIX.len()).ok_or(InviteError::Prefix)?;

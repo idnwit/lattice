@@ -10,7 +10,7 @@ Only the process that holds a node key uses it (D53). On a worker that is `latti
 The `lattice` CLI (`add-deck`, `config`) sends one request over a Unix socket in the data dir and gets one reply.
 One `latticed` and one deck GUI run per data dir.
 
-Implemented (M2.11): rules 1, 3–13 and the `Config*` messages, in `lattice-control`, `latticed`, and `lattice config`. Until pairing moves here (M2.9), `AddDeck` gets `Failed{control.unsupported}` and `latticed add-deck` pairs by itself. Rule 2 (deck) is planned.
+Implemented: rules 1, 3–13 and the `Config*` messages (M2.11), `AddDeck` and rule 2 (M2.9), in `lattice-control`, `latticed`, `lattice`, and `lattice-deck`. TBD: rule 2 says the second deck focuses the first; it only exits for now (Open questions).
 
 ## Behavior
 
@@ -73,14 +73,14 @@ All codes are proposed.
 
 ## Invariants
 
-Checks per [.rules/verification.md](../../.rules/verification.md). Implemented: 1 (proptest; the fuzz target is planned), 2–5. Planned: 6.
+Checks per [.rules/verification.md](../../.rules/verification.md). Implemented: 1 (proptest; the fuzz target is planned), 2–6.
 
 1. Control frame decoding never panics on any bytes. Check: fuzz target `control_decode`, proptest `control_decode_never_panics`.
 2. An unknown request type gets `Failed{control.unsupported}` and never stops the daemon. Check: test `an_unknown_control_request_is_unsupported`.
 3. A frame body over 64 KiB closes the connection before it is read. Check: test `an_oversized_control_frame_closes_the_connection`.
 4. A connection from another uid gets no reply. Check: test `a_control_peer_with_another_uid_is_refused`.
 5. A second `latticed` on one data dir exits with `worker.already_running`; a stale socket is replaced. Check: tests `a_second_latticed_exits_already_running`, `two_concurrent_latticed_starts_leave_one_running`, `a_stale_control_socket_is_replaced`.
-6. A second deck on one data dir exits with `deck.already_running`. Check: test `a_second_deck_exits_already_running`.
+6. A second deck on one data dir exits with `deck.already_running`. Check: tests `a_second_deck_exits_already_running`, `a_second_deck_on_one_data_dir_is_already_running`.
 
 ## Open questions
 

@@ -26,7 +26,7 @@ fn wire(relay: NodeId, node: &NodeKey, nonce: [u8; 16], ts: u64, cookie: [u8; 16
         node_id: node.node_id(),
         nonce,
         ts,
-        sig: node.sign(&register_signed(relay, nonce, ts, cookie)),
+        sig: node.sign(&register_signed(relay.as_bytes(), nonce, ts, cookie)),
         cookie,
     };
     let mut out = Vec::new();

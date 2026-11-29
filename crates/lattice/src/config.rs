@@ -235,6 +235,7 @@ fn entries(reply: Reply) -> anyhow::Result<Vec<Entry>> {
     match reply {
         Reply::Config { entries } => Ok(entries),
         Reply::Failed { code } => Err(anyhow::anyhow!("{code}")),
+        Reply::Paired { .. } => Err(anyhow::anyhow!("control.malformed: not a config reply")),
     }
 }
 
@@ -255,7 +256,7 @@ fn print(entries: &[Entry], bare: bool) {
 ///
 /// `worker.busy` when the socket closes with no reply, `control.timeout` after
 /// [`REPLY_TIMEOUT`] (specs/11-control-socket.md, rules 12–13).
-async fn ask(socket: &Path, req: &Request) -> anyhow::Result<Option<Reply>> {
+pub(crate) async fn ask(socket: &Path, req: &Request) -> anyhow::Result<Option<Reply>> {
     let mut stream = match UnixStream::connect(socket).await {
         Ok(stream) => stream,
         Err(e)

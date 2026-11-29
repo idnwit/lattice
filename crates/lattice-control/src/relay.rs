@@ -6,7 +6,7 @@ use std::str::FromStr;
 
 use lattice_key::NodeId;
 
-use crate::host::{HostError, HostPort};
+use lattice_sync_proto::{HostError, HostPort};
 
 /// URL scheme of the udp relay.
 const SCHEME: &str = "udp://";
@@ -66,7 +66,7 @@ pub enum RelayId {
     Explicit(NodeId),
     /// `relay.id`, pinned for this relay's `host:port` (rule 37).
     Pinned(NodeId),
-    /// No id yet: the first contact pins one (rule 39; lands with ROADMAP M2.8).
+    /// No id yet: the first contact pins one (rule 39).
     Unpinned,
 }
 
@@ -115,8 +115,8 @@ impl RelayPlan {
     ///
     /// `None` unless the plan is [`RelayId::Unpinned`]: an explicit id is never
     /// overwritten (rule 38), and an existing pin is never replaced by a first contact
-    /// (specs/02-connectivity.md, rule 22). The magic socket learns the id from `COOKIE`
-    /// in ROADMAP M2.8; until then nothing calls this with a live id.
+    /// (specs/02-connectivity.md, rule 22). `latticed` calls it with the id the magic
+    /// socket learned from `COOKIE` (01-transport.md, Relay rule 26).
     pub fn pin_on_first_contact(&self, observed: NodeId) -> Option<Pin> {
         match self {
             Self::Relay {
@@ -142,6 +142,16 @@ impl Pin {
     /// A pin of `id` for the relay at `pinned_for`.
     pub fn new(id: NodeId, pinned_for: HostPort) -> Self {
         Self { id, pinned_for }
+    }
+
+    /// The pinned relay id: the value of `relay.id`.
+    pub fn id(&self) -> NodeId {
+        self.id
+    }
+
+    /// The relay `host:port` the id belongs to: the value of `relay.pinned_for`.
+    pub fn pinned_for(&self) -> &HostPort {
+        &self.pinned_for
     }
 }
 

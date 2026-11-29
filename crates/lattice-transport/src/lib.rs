@@ -28,14 +28,17 @@
 //! - [`PathInfo`], [`PathKind`]: what the status bar shows.
 //! - [`PathSelector`]: relay-first, then direct, with 2 s silence fallback.
 //! - [`HomeRelay`]: where a node registers.
+//! - [`RelayStatus`], [`Registration`], [`RelayError`]: how one relay registration stands.
 
 #![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 #![deny(clippy::cast_possible_truncation)]
 
 mod conn;
 mod path;
+mod relay;
 
-pub use conn::{CloseReason, Conn, HomeRelay, RecvStream, SendStream, Transport, TransportError};
+pub use conn::{CloseReason, Conn, RecvStream, SendStream, Transport, TransportError};
 pub use path::{
     DIRECT_SILENCE_FALLBACK, DUPLICATE_WINDOW, PathEvent, PathInfo, PathKind, PathSelector,
 };
+pub use relay::{HomeRelay, Registration, RelayError, RelayStatus};

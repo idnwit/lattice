@@ -4,7 +4,7 @@
 //! GUI calls [`DeckFiles::save_workers`] on its engine thread once per pairing: a short
 //! block, accepted because this crate picks no executor.
 
-use std::fs::{File, OpenOptions, TryLockError};
+use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use lattice_key::{NodeKey, SecretKeyBytes};
 use lattice_sync_proto::{PAIR_SECRET_LEN, PairSecret};
 
+use crate::pair::PairedWorker;
 use crate::workers::WorkerList;
 
 /// The deck's files: `<data dir>/deck/`.
@@ -60,8 +61,8 @@ impl DeckFiles {
     }
 
     /// Writes the worker list durably: a unique temporary file, synced, renamed over the
-    /// old one, then the dir synced (specs/01-pairing.md, Files). Call it while holding the
-    /// [`InviteLock`], so two decks on one data dir do not lose each other's write.
+    /// old one, then the dir synced (specs/01-pairing.md, Files). The deck is the only
+    /// writer: the binary holds the `flock` on `deck/` (specs/11-control-socket.md, rule 2).
     ///
     /// # Errors
     ///
@@ -70,57 +71,19 @@ impl DeckFiles {
         write_synced(&self.workers_path(), list.to_text().as_bytes())
     }
 
-    /// Takes `deck/invite.lock`: one open invite per data dir (specs/01-pairing.md, rule 2).
-    /// The lock holds until the [`InviteLock`] drops, or the process ends.
+    /// Adds `worker` to the saved list, replacing a line with the same NodeId (rule 9).
     ///
     /// # Errors
     ///
-    /// [`InviteLockError::Busy`] while another invite holds it.
-    pub fn lock_invite(&self) -> Result<InviteLock, InviteLockError> {
-        let io = |e: std::io::Error| InviteLockError::Io(e.kind());
-        let file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .open(self.dir.join("invite.lock"))
-            .map_err(io)?;
-        match file.try_lock() {
-            Ok(()) => Ok(InviteLock { _file: file }),
-            Err(TryLockError::WouldBlock) => Err(InviteLockError::Busy),
-            Err(TryLockError::Error(e)) => Err(io(e)),
-        }
+    /// The file cannot be read or written.
+    pub fn add_worker(&self, worker: &PairedWorker) -> std::io::Result<()> {
+        let mut list = self.workers()?;
+        list.add(worker.clone());
+        self.save_workers(&list)
     }
 
     fn workers_path(&self) -> PathBuf {
         self.dir.join("workers")
-    }
-}
-
-/// The deck's one open invite, held (specs/01-pairing.md, rule 2). Dropping it unlocks.
-#[derive(Debug)]
-pub struct InviteLock {
-    _file: File,
-}
-
-/// [`DeckFiles::lock_invite`] failed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum InviteLockError {
-    /// Another deck process on this data dir has an invite open.
-    #[error("another invite is open on this data dir")]
-    Busy,
-    /// The lock file cannot be opened or locked.
-    #[error("invite lock: {0}")]
-    Io(std::io::ErrorKind),
-}
-
-impl InviteLockError {
-    /// Stable code for logs and the UI.
-    pub fn code(&self) -> &'static str {
-        match self {
-            Self::Busy => "pair.invite_busy",
-            Self::Io(_) => "pair.invite_lock",
-        }
     }
 }
 
@@ -187,7 +150,6 @@ fn load_or_create_key(path: &Path) -> std::io::Result<NodeKey> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pair::PairedWorker;
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("lattice-deck-{name}-{}", std::process::id()));
@@ -218,7 +180,7 @@ mod tests {
         let mut list = WorkerList::default();
         list.add(PairedWorker {
             id: files.node_key().unwrap().node_id(),
-            addr: "10.0.0.2:7441".parse().unwrap(),
+            contact: "10.0.0.2:7441".parse().unwrap(),
             name: "build-01".to_owned(),
         });
         files.save_workers(&list).unwrap();
@@ -231,23 +193,6 @@ mod tests {
             !names.iter().any(|n| n.ends_with(".tmp")),
             "names={names:?}"
         );
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    /// specs/01-pairing.md, rule 2 and CLI rule 6.
-    #[test]
-    fn one_invite_is_open_per_data_dir() {
-        let dir = scratch("lock");
-        let gui = DeckFiles::at(dir.clone()).unwrap();
-        let cli = DeckFiles::at(dir.clone()).unwrap();
-        let held = gui.lock_invite().unwrap();
-        let busy = cli.lock_invite().unwrap_err();
-        assert_eq!(
-            (busy, busy.code()),
-            (InviteLockError::Busy, "pair.invite_busy")
-        );
-        drop(held);
-        assert!(cli.lock_invite().is_ok(), "free once the first invite ends");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

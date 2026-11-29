@@ -159,6 +159,7 @@ pub fn DeckApp() -> impl IntoElement {
     };
     let active = list.latest().cloned();
     let cmds = stored(crate::link::start(shared, files.clone(), active));
+    let (ready, endpoint) = tokio::sync::watch::channel(None);
     let deck = Deck {
         shared,
         cmds,
@@ -167,10 +168,12 @@ pub fn DeckApp() -> impl IntoElement {
             workers: signal(list),
             files: stored(files),
             cmds,
+            endpoint: stored(endpoint),
             task: stored(None),
             owner: Owner::current(),
         },
     };
+    deck.pairing.start(ready);
     app_window()
         .id("main")
         .title("Lattice")

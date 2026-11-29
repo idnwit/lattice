@@ -1,9 +1,42 @@
 //! Where the deck keeps its files, and small OS lookups (specs/01-pairing.md, Files).
 
-use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
+use lattice_control::{DirLock, LockError};
 use lattice_deck_core::{DeckFiles, WorkerList};
+
+/// The `deck/` lock, held for the life of the process.
+static DECK_LOCK: OnceLock<DirLock> = OnceLock::new();
+
+/// Takes the exclusive `flock` on `<data dir>/deck` for the life of the process: one deck
+/// GUI per data dir (specs/11-control-socket.md, rule 2). `data` overrides the data dir;
+/// `None` resolves it as the deck does (`$LATTICE_DATA_DIR`, else the OS data dir).
+///
+/// # Errors
+///
+/// `deck.already_running` when another deck holds it (another process, or an earlier call
+/// with another `data`); `deck.data_dir` when the dir is unusable (a symlink, another
+/// owner, an I/O error).
+pub fn hold_deck_dir(data: Option<PathBuf>) -> Result<(), &'static str> {
+    let dir = data.or_else(data_dir).ok_or("deck.data_dir")?.join("deck");
+    let lock = lock(&dir)?;
+    // A second call in one process keeps the first lock.
+    drop(DECK_LOCK.set(lock));
+    Ok(())
+}
+
+/// Prepares and locks `dir` as `latticed` does `worker/` (rule 1 step 1).
+fn lock(dir: &Path) -> Result<DirLock, &'static str> {
+    let uid = rustix::process::getuid().as_raw();
+    DirLock::acquire(dir, uid).map_err(|e| match e {
+        LockError::Locked => "deck.already_running",
+        other => {
+            tracing::warn!(error = %other, "deck data dir unusable");
+            "deck.data_dir"
+        }
+    })
+}
 
 /// The saved worker list; empty without a data dir or when it cannot be read.
 pub(crate) fn paired_workers(files: Option<&DeckFiles>) -> WorkerList {
@@ -59,10 +92,20 @@ pub(crate) fn host_name() -> String {
         .unwrap_or_else(|| "deck".to_owned())
 }
 
-/// Seconds since the Unix epoch.
-pub(crate) fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or_default()
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// specs/11-control-socket.md, Invariant 6.
+    #[test]
+    fn a_second_deck_exits_already_running() {
+        let root = std::env::temp_dir().join(format!("lattice-deck-lock-{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&root));
+        let dir = root.join("deck");
+        let first = lock(&dir).unwrap();
+        assert_eq!(lock(&dir).err(), Some("deck.already_running"));
+        drop(first);
+        assert!(lock(&dir).is_ok(), "free once the first deck exits");
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

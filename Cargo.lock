@@ -1693,7 +1693,6 @@ dependencies = [
  "anyhow",
  "clap",
  "lattice-app",
- "lattice-app-echo",
  "lattice-app-terminal",
  "lattice-builtin-apps",
  "lattice-control",
@@ -1701,6 +1700,7 @@ dependencies = [
  "lattice-key",
  "lattice-quic",
  "lattice-state",
+ "lattice-sync-proto",
  "rustix",
  "tokio",
  "tracing-subscriber",
@@ -1772,6 +1772,7 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "lattice-key",
+ "lattice-sync-proto",
  "postcard",
  "proptest",
  "rustix",
@@ -1786,6 +1787,7 @@ version = "0.1.0"
 dependencies = [
  "lattice-app",
  "lattice-builtin-apps",
+ "lattice-control",
  "lattice-deck-core",
  "lattice-deck-ui",
  "lattice-key",
@@ -1799,6 +1801,7 @@ dependencies = [
  "nsh-engine",
  "nsh-platform-macos",
  "nsh-testing",
+ "rustix",
  "tokio",
  "tracing",
 ]
@@ -1868,6 +1871,7 @@ dependencies = [
  "lattice-key",
  "lattice-relay-proto",
  "lattice-transport",
+ "proptest",
  "quinn",
  "thiserror",
  "tokio",
@@ -1922,6 +1926,7 @@ version = "0.1.0"
 dependencies = [
  "lattice-key",
  "postcard",
+ "proptest",
  "serde",
  "thiserror",
 ]
@@ -1957,6 +1962,7 @@ dependencies = [
 name = "lattice-worker"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "bytes",
  "lattice-app",
  "lattice-key",
@@ -1983,6 +1989,7 @@ dependencies = [
  "lattice-key",
  "lattice-package",
  "lattice-quic",
+ "lattice-sync-proto",
  "lattice-transport",
  "lattice-wasm",
  "lattice-worker",
@@ -3488,16 +3495,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
-name = "signal-hook-registry"
-version = "1.4.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c4db69cba1110affc0e9f7bcd48bbf87b3f4fc7c61fc9155afd4c469eb3d6c1b"
-dependencies = [
- "errno",
- "libc",
-]
-
-[[package]]
 name = "signature"
 version = "2.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3833,7 +3830,6 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
- "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-sys 0.61.2",
