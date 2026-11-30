@@ -137,3 +137,24 @@ async fn an_unclaimed_joined_dial_counts_its_handle_once() {
     drop(conn);
     pump(&mut a, &mut b, |a, _| a.node.handle_counts() == vec![0]).await;
 }
+
+#[test]
+fn a_repeated_status_wakes_no_handle() {
+    // 12-node.md, rule 12: the loop writes a status only when it changed.
+    use crate::node::Shown;
+    use lattice_transport::{LinkStatus, PathInfo, PathKind};
+    let shown = Shown {
+        link: LinkStatus::new(PathInfo::new(PathKind::Relay, Duration::ZERO), true),
+        ended: None,
+    };
+    let (tx, mut rx) = tokio::sync::watch::channel(shown.clone());
+    wrap::publish_status(&tx, shown.clone());
+    assert!(!rx.has_changed().unwrap(), "same value: no wake");
+    let stalled = Shown {
+        link: LinkStatus::new(shown.link.path(), false),
+        ended: None,
+    };
+    wrap::publish_status(&tx, stalled.clone());
+    assert!(rx.has_changed().unwrap());
+    assert_eq!(*rx.borrow_and_update(), stalled);
+}

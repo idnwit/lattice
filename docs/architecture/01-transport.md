@@ -213,6 +213,7 @@ trait Transport {
     async fn accept(&self) -> Result<(NodeId, Conn)>;
     fn local_id(&self) -> NodeId;
     async fn shutdown(&self);
+    fn network_changed(&self); // added (D55)
 }
 trait Conn {
     async fn open_bi(&self) -> Result<(Send, Recv)>;
@@ -221,9 +222,8 @@ trait Conn {
     async fn recv_datagram(&self) -> Result<Bytes>;
     fn path(&self) -> PathInfo;
     fn close(&self, reason: CloseReason);
-    async fn status_changed(&mut self) -> LinkStatus; // added (D55); runtime-agnostic
+    async fn status_changed(&mut self) -> Result<LinkStatus>; // added (D55); runtime-agnostic
 }
-// Transport also gains: fn network_changed(&self); // added (D55)
 ```
 
 Callers' existing methods do not change; two are added: `Transport::network_changed` and `Conn::status_changed` (10-netcore.md › Contract). `lattice-transport` stays free of tokio; `lattice-quic` backs `status_changed` with a tokio `watch`.
@@ -234,6 +234,7 @@ Nothing above L1 imports `quinn` types.
 2. `close(CloseReason::Refused)` closes the connection at once with an application close code. Every stream the peer has on it fails with `transport.refused`. `close(CloseReason::Done)` closes it with the generic close code; the peer's streams fail with `transport.closed` (specs/01-pairing.md, rule 11).
 3. `shutdown()` closes every open connection with the generic close code, then waits until each peer was told, at most `SHUTDOWN_WAIT` = 1 s (proposed). A connection closed before keeps its close code.
 4. A process calls `shutdown()` before it exits. Without it, packets still queued are never sent: a peer misses a stream's finish or the close, and waits for its idle timeout. From M2.14 the drop of the last handle drains like `shutdown()` (12-node.md, rules 20, 22); an exit without either still loses them.
+5. `status_changed` returns the connection's next `LinkStatus{path, healthy}` (`path` carries the RTT). The first call on each handle returns the current value at once. Once the connection ended, it returns the connection's error (`transport.closed`, `transport.refused`, `transport.unreachable` after the idle timeout) on that call and every later one (10-netcore.md › Link, "connection ended"). On `Err` the connection is over: the caller stops polling it, since every later call returns `Err` at once.
 
 ## Mobile (iOS)
 

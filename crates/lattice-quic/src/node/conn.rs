@@ -2,11 +2,11 @@
 //! requests on it (12-node.md, rules 2 and 17).
 
 use super::cmd::{
-    CLOSE_GENERIC, CLOSE_REFUSED, CallId, ConnKey, NewStream, Output, StreamOrigin, Value,
+    CLOSE_GENERIC, CLOSE_REFUSED, CallId, ConnKey, NewStream, Output, Shown, StreamOrigin, Value,
 };
 use bytes::Bytes;
 use lattice_key::NodeId;
-use lattice_transport::{CloseReason, PathInfo, PathKind, TransportError};
+use lattice_transport::{CloseReason, LinkStatus, PathInfo, PathKind, TransportError};
 use quinn_proto::{Connection, ConnectionHandle, StreamId, VarInt};
 use std::collections::{BTreeMap, VecDeque};
 use std::net::SocketAddr;
@@ -55,6 +55,9 @@ pub(super) struct ConnState {
     datagrams: VecDeque<CallId>,
     streams: BTreeMap<StreamId, StreamState>,
     rtt_shown: Option<Duration>,
+    /// The peer's health from `NetCore`'s last `Status`; a direct connection stays healthy
+    /// (rule 12; 10-netcore.md › Contract).
+    pub(super) healthy: bool,
     /// Relay for a peer's virtual address, else direct (01-transport.md, Paths rule 8).
     pub(super) kind: PathKind,
     /// The extra registration this dial took one use of; given back once it ends
@@ -88,6 +91,7 @@ impl ConnState {
             datagrams: VecDeque::new(),
             streams: BTreeMap::new(),
             rtt_shown: None,
+            healthy: true,
             kind,
             held: None,
         }
@@ -131,21 +135,43 @@ impl ConnState {
             .unwrap_or(0)
     }
 
-    /// Publishes the path when the RTT moved by [`RTT_PUBLISH_STEP`] (rule 12).
+    /// At establishment a relay connection takes its peer's health from `NetCore` now; a
+    /// direct one stays healthy (rule 12).
+    pub(super) fn seed_health(&mut self, healthy: bool) {
+        if self.kind == PathKind::Relay {
+            self.healthy = healthy;
+        }
+    }
+
+    /// The link for the UI: path, RTT and health (rule 12).
+    pub(super) fn link(&self) -> LinkStatus {
+        LinkStatus::new(self.path(), self.healthy)
+    }
+
+    /// Publishes the status: the link, and the end once it ended (rule 12).
+    pub(super) fn publish(&self, out: &mut Vec<Output>) {
+        let shown = Shown {
+            link: self.link(),
+            ended: self.lost.clone(),
+        };
+        out.push(Output::Publish {
+            conn: self.key,
+            shown,
+        });
+    }
+
+    /// Publishes the status when the RTT moved by [`RTT_PUBLISH_STEP`] (rule 12).
     pub(super) fn publish_rtt(&mut self, out: &mut Vec<Output>) {
         if !self.established {
             return;
         }
-        let path = self.path();
+        let rtt = self.path().rtt();
         let moved = self
             .rtt_shown
-            .is_none_or(|was| was.abs_diff(path.rtt()) >= RTT_PUBLISH_STEP);
+            .is_none_or(|was| was.abs_diff(rtt) >= RTT_PUBLISH_STEP);
         if moved {
-            self.rtt_shown = Some(path.rtt());
-            out.push(Output::Publish {
-                conn: self.key,
-                path,
-            });
+            self.rtt_shown = Some(rtt);
+            self.publish(out);
         }
     }
 
@@ -163,8 +189,12 @@ impl ConnState {
     }
 
     /// The connection ended: every waiting request fails with `err`.
+    /// The first end is published (rule 12).
     pub(super) fn fail(&mut self, err: TransportError, out: &mut Vec<Output>) {
-        self.lost.get_or_insert(err.clone());
+        if self.lost.is_none() {
+            self.lost = Some(err.clone());
+            self.publish(out);
+        }
         for id in self.dialers.drain(..) {
             reply(out, id, Value::Conn(Err(err.clone())));
         }

@@ -4,12 +4,12 @@
 //! from the peer's virtual address. Out: a transmit to a virtual address is wrapped in
 //! `SEND` on the peer's route; its ack-eliciting frames feed `NetCore`'s `Tick`.
 
-use super::{ConnKey, Node, Output, Transmit};
+use super::{ConnKey, Node, Transmit};
 use crate::netcore::{Action, Event, FailKind, Status};
 use bytes::BytesMut;
 use lattice_key::NodeId;
 use lattice_relay_proto::{Datagram, SEND_HEADER_LEN, classify};
-use lattice_transport::{PathInfo, PathKind};
+use lattice_transport::PathKind;
 use quinn_proto::FrameStats;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
@@ -133,7 +133,7 @@ impl Node {
         self.core(at, Event::SendFailed { to, kind });
     }
 
-    /// Rules 12–13: the route and the poke of every connection to the peer.
+    /// Rules 12–13: the health, route and poke of every connection to the peer.
     fn status(&mut self, s: Status) {
         for c in self.conns.values_mut() {
             if c.peer != Some(s.peer) || c.kind != PathKind::Relay {
@@ -145,9 +145,9 @@ impl Node {
             if s.poke && c.established {
                 q.ping();
             }
+            c.healthy = s.healthy;
             if c.established {
-                let path = PathInfo::new(PathKind::Relay, q.rtt());
-                self.out.push(Output::Publish { conn: c.key, path });
+                c.publish(&mut self.out);
             }
         }
         tracing::trace!(peer = ?s.peer, via = %s.via, healthy = s.healthy, poke = s.poke, "link status");

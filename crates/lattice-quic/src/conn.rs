@@ -80,12 +80,6 @@ impl QuicTransport {
     pub fn local_addr(&self) -> Result<SocketAddr, TransportError> {
         Ok(self.node.local_addr())
     }
-
-    /// The network changed or the host woke: changes coalesce into one `NetworkChanged`
-    /// of the node (12-node.md, rule 19; 10-netcore.md, rule 13).
-    pub fn network_changed(&self) {
-        self.node.network_changed();
-    }
 }
 
 impl Transport for QuicTransport {
@@ -106,5 +100,11 @@ impl Transport for QuicTransport {
 
     async fn shutdown(&self) {
         QuicTransport::shutdown(self).await;
+    }
+
+    /// Changes coalesce into one `NetworkChanged` of the node (12-node.md, rule 19;
+    /// 10-netcore.md, rule 13).
+    fn network_changed(&self) {
+        self.node.network_changed();
     }
 }

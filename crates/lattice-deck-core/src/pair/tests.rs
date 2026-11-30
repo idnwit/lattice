@@ -11,7 +11,7 @@ use crate::invite::{InvitePhase, PendingInvite};
 use bytes::Bytes;
 use lattice_key::{NodeKey, SecretKeyBytes};
 use lattice_sync_proto::PAIR_TIMEOUT;
-use lattice_transport::{PathInfo, PathKind};
+use lattice_transport::{LinkStatus, PathInfo, PathKind};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};

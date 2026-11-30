@@ -207,9 +207,9 @@ impl Owner {
     fn output(&mut self, out: Output) {
         match out {
             Output::Reply { id, value } => self.reply(id, value),
-            Output::Publish { conn, path } => {
+            Output::Publish { conn, shown } => {
                 if let Some(chans) = self.conns.get(&conn) {
-                    chans.path.send_replace(path);
+                    wrap::publish_status(&chans.status, shown);
                 }
             }
             Output::Forget { conn } => {

@@ -57,6 +57,31 @@ impl fmt::Display for PathInfo {
     }
 }
 
+/// One connection's link as the deck shows it: path, RTT and health (D55;
+/// 10-netcore.md › Contract).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LinkStatus {
+    path: PathInfo,
+    healthy: bool,
+}
+
+impl LinkStatus {
+    /// A link on `path`; `healthy: false` while its peer is stalled.
+    pub fn new(path: PathInfo, healthy: bool) -> Self {
+        Self { path, healthy }
+    }
+
+    /// The active path and its smoothed RTT.
+    pub fn path(&self) -> PathInfo {
+        self.path
+    }
+
+    /// False while the peer is stalled (specs/02-connectivity.md, FR7); the connection lives.
+    pub fn healthy(&self) -> bool {
+        self.healthy
+    }
+}
+
 /// Output of the FSM for the socket driver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PathEvent {

@@ -13,7 +13,8 @@ use lattice_key::{NodeId, NodeKey, SecretKeyBytes};
 use lattice_state::Value;
 use lattice_sync_proto::{ActionId, Decoded, FrameDecoder, Message, encode};
 use lattice_transport::{
-    CloseReason, Conn, PathInfo, PathKind, RecvStream, SendStream, Transport, TransportError,
+    CloseReason, Conn, LinkStatus, PathInfo, PathKind, RecvStream, SendStream, Transport,
+    TransportError,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
@@ -74,6 +75,8 @@ impl Transport for FakeTransport {
     }
 
     async fn shutdown(&self) {}
+
+    fn network_changed(&self) {}
 }
 
 impl Conn for FakeConn {
@@ -98,6 +101,10 @@ impl Conn for FakeConn {
 
     fn path(&self) -> PathInfo {
         PathInfo::new(PathKind::Relay, Duration::from_millis(64))
+    }
+
+    async fn status_changed(&mut self) -> Result<LinkStatus, TransportError> {
+        std::future::pending().await
     }
 
     fn remote_id(&self) -> NodeId {

@@ -102,8 +102,8 @@ All values are proposed.
 
 | Name | Value | Used by |
 |---|---|---|
-| `KEEP_ALIVE` | 5 s | QUIC keep-alive (`tls.rs:37`). Spec value now (specs/02, FR7) |
-| `SURVIVE_OUTAGE` | 120 s | QUIC idle timeout, raised from 30 s (`tls.rs:42`). Both sides set it; QUIC uses the smaller |
+| `KEEP_ALIVE` | 5 s | QUIC keep-alive (`tls.rs`, `KEEP_ALIVE`). Spec value now (specs/02, FR7) |
+| `SURVIVE_OUTAGE` | 120 s | QUIC idle timeout (`tls.rs`, `SURVIVE_OUTAGE`), raised from 30 s in M2.14(d). Both sides set it; QUIC uses the smaller |
 | `STALL_SILENCE` | 3 s | Rule 10, with unanswered sends |
 | `STALL_IDLE` | 10 s (2 × `KEEP_ALIVE`) | Rule 10, idle peer |
 | `STALL_PROBE` | 1 s | Rule 11 |
@@ -116,8 +116,8 @@ All values are proposed.
 Callers' existing methods do not change; two are added (01-transport.md › Transport trait):
 
 - `Transport::network_changed(&self)`: the host forwards an OS path change or a wake. It never blocks; changes coalesce (12-node.md, rule 19). It becomes `NetworkChanged`.
-- `async fn status_changed(&mut self) -> LinkStatus` on `Conn`: the next `path`, `healthy` and `rtt` of the connection; the first call returns the current value at once. It is runtime-agnostic: `lattice-transport` gets no tokio dependency. `lattice-quic` backs it with a tokio `watch` (12-node.md, rule 12).
-- Direct-only mode (relay `none`) runs in the same `Node` with no home registration. `healthy` stays true until M2.5 adds direct routes. Best effort.
+- `async fn status_changed(&mut self) -> Result<LinkStatus, TransportError>` on `Conn`: the connection's next `LinkStatus{path, healthy}`, where `path` is a `PathInfo` that carries the RTT; the first call on each handle returns the current value at once. Once the connection ended, it returns the connection's error on every call: that is `Link`'s "connection ended" input (01-transport.md, Transport trait rule 5). It is runtime-agnostic: `lattice-transport` gets no tokio dependency. `lattice-quic` backs it with a tokio `watch` (12-node.md, rule 12).
+- Direct-only mode (relay `none`) runs in the same `Node` with no home registration. `healthy` stays true until M2.5 adds direct routes. Best effort. So a direct connection to a dead peer shows `up` until the idle timeout ends it, up to `SURVIVE_OUTAGE` (120 s). The deck's `Link` UI (ROADMAP M2.14(e)) must account for this.
 
 ## Link (deck)
 

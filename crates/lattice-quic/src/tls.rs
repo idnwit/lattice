@@ -30,15 +30,14 @@ pub(crate) const ALPN: &[u8] = b"lattice/1";
 /// Server name sent in the handshake. Unused for auth: the key is pinned.
 pub(crate) const SERVER_NAME: &str = "lattice";
 
-/// QUIC keep-alive, so idle terminal sessions stay open.
-///
-/// TBD: spec value (01-transport.md). Must stay well below [`IDLE_TIMEOUT`].
+/// QUIC keep-alive: the only per-connection heartbeat, well below [`SURVIVE_OUTAGE`] and the NAT mapping
+/// lifetime (specs/02-connectivity.md, Loss detection; 10-netcore.md › Timers; proposed).
 const KEEP_ALIVE: Duration = Duration::from_secs(5);
 
-/// A connection with no packets for this long is closed.
-///
-/// TBD: spec value (01-transport.md). quinn's default.
-const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+/// The QUIC idle timeout: a connection with no packet for this long ends, so an outage
+/// this long keeps it (specs/02-connectivity.md, FR5; 10-netcore.md › Timers; D55;
+/// proposed).
+const SURVIVE_OUTAGE: Duration = Duration::from_secs(120);
 
 /// Fixed UDP payload on paths that may go through the relay, PMTUD off
 /// (01-transport.md, Paths rule 7): 1200 + the 41-byte `SEND` header fits any real path.
@@ -150,7 +149,7 @@ pub(crate) fn random_nonce() -> Option<[u8; 16]> {
 }
 
 fn transport_config() -> Result<Arc<quinn_proto::TransportConfig>, TransportError> {
-    let idle = quinn_proto::IdleTimeout::try_from(IDLE_TIMEOUT)
+    let idle = quinn_proto::IdleTimeout::try_from(SURVIVE_OUTAGE)
         .map_err(|_| TransportError::Io("idle timeout out of range".into()))?;
     let mut t = quinn_proto::TransportConfig::default();
     t.keep_alive_interval(Some(KEEP_ALIVE));

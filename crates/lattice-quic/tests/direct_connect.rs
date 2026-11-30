@@ -304,7 +304,7 @@ async fn a_network_change_keeps_the_connection() {
         .unwrap()
         .unwrap();
     for _ in 0..10 {
-        deck.network_changed();
+        Transport::network_changed(&deck);
     }
     let (mut tx, mut rx) = conn.open_bi().await.unwrap();
     tx.write_all(b"still").await.unwrap();

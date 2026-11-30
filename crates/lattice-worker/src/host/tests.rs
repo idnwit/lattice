@@ -10,7 +10,7 @@ use lattice_key::{NodeId, NodeKey, SecretKeyBytes};
 use lattice_proc_ipc::{EntryKind, Offset, ProcId, decode_request, encode_reply};
 use lattice_sync_proto::{ActionId, Decoded, FrameDecoder, Have, Message, SubscribeMode, encode};
 use lattice_transport::{
-    CloseReason, Conn, PathInfo, PathKind, RecvStream, SendStream, TransportError,
+    CloseReason, Conn, LinkStatus, PathInfo, PathKind, RecvStream, SendStream, TransportError,
 };
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -59,6 +59,8 @@ impl Transport for OneDeck {
     }
 
     async fn shutdown(&self) {}
+
+    fn network_changed(&self) {}
 }
 
 impl Conn for FakeConn {
@@ -91,6 +93,10 @@ impl Conn for FakeConn {
 
     fn path(&self) -> PathInfo {
         PathInfo::new(PathKind::Direct, Duration::from_millis(1))
+    }
+
+    async fn status_changed(&mut self) -> Result<LinkStatus, TransportError> {
+        std::future::pending().await
     }
 
     fn remote_id(&self) -> NodeId {

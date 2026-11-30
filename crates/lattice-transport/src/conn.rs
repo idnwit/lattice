@@ -1,6 +1,6 @@
 //! The `Transport` / `Conn` traits (01-transport.md, Transport trait).
 
-use crate::path::PathInfo;
+use crate::path::{LinkStatus, PathInfo};
 use bytes::Bytes;
 use lattice_key::NodeId;
 use std::future::Future;
@@ -87,6 +87,10 @@ pub trait Transport: Send + Sync {
     /// calls it before it exits: packets still queued, a stream finish included, are lost
     /// otherwise, and the peer waits for its idle timeout.
     fn shutdown(&self) -> impl Future<Output = ()> + Send;
+
+    /// The host saw an OS network change or a wake. Never blocks; changes coalesce
+    /// (10-netcore.md › Contract; specs/02-connectivity.md, FR2).
+    fn network_changed(&self);
 }
 
 /// A shared transport: one owner serves while another dials (`latticed` pairs over the
@@ -111,6 +115,10 @@ impl<T: Transport + ?Sized> Transport for std::sync::Arc<T> {
 
     fn shutdown(&self) -> impl Future<Output = ()> + Send {
         (**self).shutdown()
+    }
+
+    fn network_changed(&self) {
+        (**self).network_changed();
     }
 }
 
@@ -150,6 +158,16 @@ pub trait Conn: Send + Sync {
     /// Closes the connection now, for every handle to it, and tells the peer `reason`.
     /// Dropping a `Conn` does not close it: the transport may keep it for reuse (D4).
     fn close(&self, reason: CloseReason);
+
+    /// The next [`LinkStatus`] of the connection; the first call on each handle returns
+    /// the current one at once (01-transport.md, Transport trait rule 5).
+    ///
+    /// # Errors
+    ///
+    /// The connection's error once it ended, on that call and every later one. On `Err` the
+    /// connection is over; stop polling it: each later call returns `Err` at once.
+    fn status_changed(&mut self)
+    -> impl Future<Output = Result<LinkStatus, TransportError>> + Send;
 }
 
 /// Write half of a reliable stream.

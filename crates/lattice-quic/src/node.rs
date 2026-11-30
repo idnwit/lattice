@@ -34,7 +34,7 @@ mod seed;
 
 pub(crate) use cmd::CLOSE_REFUSED;
 pub(crate) use cmd::{
-    CallId, Cmd, ConnKey, Input, NewConn, NewStream, Origin, Output, Signal, Value,
+    CallId, Cmd, ConnKey, Input, NewConn, NewStream, Origin, Output, Shown, Signal, Value,
 };
 pub(crate) use pull::Pull;
 pub(crate) use seed::Seeds;
@@ -49,6 +49,8 @@ mod tests_lifecycle;
 mod tests_relay;
 #[cfg(test)]
 mod tests_relay_more;
+#[cfg(test)]
+mod tests_status;
 
 /// Longest wait of a drain for the peers to be told (01-transport.md, Transport trait
 /// rule 3; proposed).

@@ -1,9 +1,11 @@
 //! Handle rules with the test as the owner: no socket, no `Node` (12-node.md, rules 17–19).
 
 use super::*;
+use crate::node::{ConnKey, Shown};
 use lattice_key::{NodeKey, SecretKeyBytes};
-use lattice_transport::PathKind;
+use lattice_transport::{CloseReason, LinkStatus, PathInfo, PathKind};
 use quinn_proto::{Dir, Side, StreamId};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Long enough for a request to reach the channel; the read is then cancelled.
@@ -87,20 +89,46 @@ type ConnUnderTest = (
 
 /// A connection handle on a command channel of `capacity`, and the owner's ends.
 fn conn(capacity: usize) -> ConnUnderTest {
+    let (c, owner, close_rx, dropped_rx, _status) = conn_with_status(capacity);
+    (c, owner, close_rx, dropped_rx)
+}
+
+/// A healthy relay link at `rtt_ms`.
+fn link(rtt_ms: u64) -> LinkStatus {
+    LinkStatus::new(
+        PathInfo::new(PathKind::Relay, Duration::from_millis(rtt_ms)),
+        true,
+    )
+}
+
+/// [`ConnUnderTest`] plus the owner's status sender (rule 12).
+type ConnWithStatus = (
+    NodeConn,
+    mpsc::Receiver<Call>,
+    watch::Receiver<Option<CloseReason>>,
+    oneshot::Receiver<Option<CloseReason>>,
+    watch::Sender<Shown>,
+);
+
+/// [`conn`], plus the owner's status sender, starting at `link(10)`.
+fn conn_with_status(capacity: usize) -> ConnWithStatus {
     let (cmd, owner) = mpsc::channel(capacity);
     let (close, close_rx) = watch::channel(None);
-    let (_, path) = watch::channel(PathInfo::new(PathKind::Direct, Duration::ZERO));
+    let (status_tx, status) = watch::channel(Shown {
+        link: link(10),
+        ended: None,
+    });
     let (dropped, dropped_rx) = oneshot::channel();
     let parts = ConnParts {
         key: ConnKey(1),
         peer: NodeKey::from_secret(SecretKeyBytes::new([1; 32])).node_id(),
         cmd,
         close: Arc::new(close),
-        path,
+        status,
         datagram_max: 1000,
         dropped,
     };
-    (NodeConn::new(parts), owner, close_rx, dropped_rx)
+    (NodeConn::new(parts), owner, close_rx, dropped_rx, status_tx)
 }
 
 #[tokio::test]
@@ -159,4 +187,69 @@ async fn many_network_changes_reach_the_node_as_one() {
     seen.changed().await.unwrap();
     seen.borrow_and_update();
     assert!(!seen.has_changed().unwrap(), "one input for all of them");
+}
+
+/// Waits for the next status, or fails the test after `CANCEL_AFTER`.
+async fn next_status(c: &mut NodeConn) -> Result<LinkStatus, TransportError> {
+    tokio::time::timeout(CANCEL_AFTER, c.status_changed())
+        .await
+        .expect("a status without waiting")
+}
+
+#[tokio::test]
+async fn status_changed_starts_with_the_current_value() {
+    // 12-node.md, rule 12 and invariant 17; 01-transport.md, Transport trait rule 5.
+    let (mut c, _owner, _close, _dropped, status) = conn_with_status(4);
+    assert_eq!(next_status(&mut c).await, Ok(link(10)), "the current value");
+    let waiting = tokio::time::timeout(CANCEL_AFTER, c.status_changed()).await;
+    assert!(waiting.is_err(), "no new value yet: {waiting:?}");
+    let mut clone = c.clone();
+    assert_eq!(
+        next_status(&mut clone).await,
+        Ok(link(10)),
+        "a clone starts too"
+    );
+    let stalled = LinkStatus::new(link(30).path(), false);
+    status.send_replace(Shown {
+        link: stalled,
+        ended: None,
+    });
+    assert_eq!(next_status(&mut c).await, Ok(stalled));
+    assert_eq!(c.path(), stalled.path());
+}
+
+#[tokio::test]
+async fn status_changed_reports_the_end() {
+    // 12-node.md, rule 12 and invariant 17: the end on that call and every later one.
+    let (mut c, _owner, _close, _dropped, status) = conn_with_status(4);
+    assert_eq!(next_status(&mut c).await, Ok(link(10)));
+    status.send_replace(Shown {
+        link: link(10),
+        ended: Some(TransportError::Refused),
+    });
+    for _ in 0..2 {
+        assert_eq!(next_status(&mut c).await, Err(TransportError::Refused));
+    }
+    let (mut gone, _owner, _close, _dropped, status) = conn_with_status(4);
+    next_status(&mut gone).await.ok();
+    drop(status);
+    assert_eq!(
+        next_status(&mut gone).await,
+        Err(TransportError::Closed),
+        "owner gone"
+    );
+}
+
+#[tokio::test]
+async fn a_cancelled_status_changed_loses_no_value() {
+    // 12-node.md, rule 12: a value sent after a cancelled call reaches the next call.
+    let (mut c, _owner, _close, _dropped, status) = conn_with_status(4);
+    assert_eq!(next_status(&mut c).await, Ok(link(10)));
+    let cancelled = tokio::time::timeout(CANCEL_AFTER, c.status_changed()).await;
+    assert!(cancelled.is_err(), "nothing new yet: {cancelled:?}");
+    status.send_replace(Shown {
+        link: link(40),
+        ended: None,
+    });
+    assert_eq!(next_status(&mut c).await, Ok(link(40)));
 }
