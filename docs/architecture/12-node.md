@@ -8,6 +8,8 @@ Owns: the sans-IO `Node` (NetCore, quinn-proto endpoint and connections, tables)
 Each node has one `Node`: a sans-IO struct that holds all network state. A thin tokio task, the owner loop, reads the one UDP socket, the handles' commands and the clock, feeds them to `Node`, and pulls datagrams from it while the socket is writable. Nothing takes a lock (D56).
 Tests drive `Node` directly: no tokio, no socket.
 
+quinn-proto `file:line` references cite upstream 0.11.19. The vendored fork `vendor/quinn-proto` (D57) shifts some lines.
+
 ## Node
 
 1. `Node::handle(now, wall, input) -> outputs`, `Node::poll_transmit(now) -> Option<Transmit>` and `Node::deadline()`. `Node` takes `&mut self` and has one caller: the owner loop, or a test.
@@ -84,7 +86,7 @@ Modules of `lattice-quic`, each using only the ones below it: `api` (the handles
     - Each chunk, the end, or the stream's error is one `Read` output and spends one credit. The loop sends it with `try_send`, which always has room.
     - At zero credit `Node` outputs `ReadFull`. The loop then waits for a permit on that channel (`reserve`), next to its other signals. Once one is free, it feeds `Signal::ReadRoom` with the free slots it reads then. Only the loop sends on the channel, so that count never overstates the room.
     - The wait ends only when the reader took a chunk: the loop never spins on a full channel, and no stream waits while its channel has room.
-    - `read(&mut self)` is a channel receive, so it is cancel-safe: `select!` cancels it on every command in `serve` (`lattice-deck/src/link.rs:231–233`). Bytes past the caller's buffer stay in the handle; the next `read` returns them first.
+    - `read(&mut self)` is a channel receive, so it is cancel-safe: `select!` cancels it on every command in `serve` (`lattice-deck/src/link.rs:292–301`). Bytes past the caller's buffer stay in the handle; the next `read` returns them first.
     - The end and an error are returned on that `read` and every later one. A closed channel (the loop exited) is `transport.closed`.
     - A dropped receive half closes its channel; the loop waits for that (`closed`), forgets the channel and feeds `RecvDropped`. `Node` stops the stream; bytes not taken are dropped with it.
     - A relay probe and a relay registration wait (`DialRelay`) are cancellable: the call carries a channel whose sender the caller's future holds. Its drop becomes `Signal::Cancelled`, and `Node` stops the work at once and answers (specs/02-connectivity.md, rule 19a step 4: the losing leg sends nothing more).
@@ -103,7 +105,7 @@ TBD: what single-thread throughput must one owner reach (AEAD, header protection
 23. The harness drives two `Node`s directly, joined by a fake datagram pipe with an in-process `RelayEngine` (`lattice-relay-proto`). The test injects `now` and `wall` and pulls transmits as the loop does (rule 5). The pipe can drop, delay, rewrite source addresses, fail sends, and report `WouldBlock`. No tokio and no socket run.
 24. Seeds. In tests, every random source is seeded:
     - quinn-proto's endpoint RNG: `EndpointConfig::rng_seed` (`config/mod.rs:158`);
-    - connection IDs: a seeded `SeededCidGenerator` factory through `EndpointConfig::cid_generator` (`config/mod.rs:77`). quinn-proto's own generators call `rand::rng()` (`cid_generator.rs:80`, `:108`, `:138`);
+    - connection IDs: a seeded `SeededCids` factory through `EndpointConfig::cid_generator` (`config/mod.rs:77`). quinn-proto's own generators call `rand::rng()` (`cid_generator.rs:80`, `:108`, `:138`);
     - TLS: a rustls `CryptoProvider` whose `secure_random` is a seeded RNG (not in M2.14(b): it needs a "test fake" lock exception, and ring's key exchange stays random anyway; see the TBD below);
     - `NetCore` nonces (10-netcore.md › State), also used by the relay probes (rule 9).
 

@@ -22,7 +22,8 @@ Not responsible for:
 
 - Drawing: it never names NSH.
 - The transport: it dials through `lattice_transport::Transport` and never names `quinn`.
-- Local store, layout engine, WASM viewers: not implemented.
+- WASM viewers: `lattice-deck` runs them on `lattice-wasm`.
+- Local store, layout engine: not implemented.
 
 ## Design
 

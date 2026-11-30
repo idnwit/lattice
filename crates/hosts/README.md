@@ -30,6 +30,6 @@ All five are exported. The only inner rule is `worker -> proc-ipc`: only the wor
 
 ## Design
 
-- Out of the composite, `hosts` reaches the platform (`net`, `apps`) and `common`. `deny.toml` narrows that road per crate: for example `lattice-control` never reaches `lattice-transport`, and only the two node hosts use `lattice-files`.
+- Out of the composite, `hosts` reaches the platform (`net`, `apps`) and `common`. `deny.toml` narrows that road per crate: for example `lattice-control` never reaches `lattice-transport`, and only the two node hosts and the binaries `lattice`, `latticed` and `lattice-deck` use `lattice-files`.
 - Shared mutable state is forbidden: each host's state has one owner task ([.rules/architecture.md](../../.rules/architecture.md) › Ownership: no locks).
 - Owner docs: [04-worker](../../docs/architecture/04-worker.md), [05-deck](../../docs/architecture/05-deck.md), [02-sync](../../docs/architecture/02-sync.md).

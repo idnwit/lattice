@@ -128,8 +128,8 @@ Steps: M2.15 step 1 small removals (done: no rows left); step 2 calls (done: no 
 |---|---|---|
 | `latticed-proc` + `lattice-proc-ipc` | ≤ 2,500 lines | CI check, added with the crates |
 | Function | ≤ 60 lines | clippy `too_many_lines` (deny) |
-| File | ≤ 400 lines | `brickie --measure` (warn) |
-| Cognitive complexity | ≤ 15 | `brickie --measure` (warn) |
+| File | ≤ 400 lines | Unenforced (review): brickie has no file-size metric |
+| Cognitive complexity | ≤ 15 | brickie `[[complexity]]` in `brickie.toml`, prod scope (error) |
 
 ## `latticed-proc` is a sealed shell
 

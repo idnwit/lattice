@@ -112,7 +112,7 @@ impl HomeRelayHandle {
     }
 
     /// The home registration's status, updated on each change: the relay id once pinned
-    /// (specs/10-settings.md, rule 39), a relay id error, the relay RTT.
+    /// (specs/10-settings.md, rule 39), a relay id error.
     pub fn status(&self) -> Option<watch::Receiver<RelayStatus>> {
         Some(self.status.clone())
     }

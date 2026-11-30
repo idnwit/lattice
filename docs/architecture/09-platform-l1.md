@@ -39,14 +39,13 @@ Contract tests are `#[ignore = "contract: …"]`. Implementing a body un-ignores
 | `lattice-relay` | bin | implemented, tested (UDP loop over `RelayEngine`, localhost exchange test) | 08-infrastructure |
 | `lattice-deck-ui` | ui | implemented, tested (components, layouts, workspace pieces; gallery and PoC headless tests) | 05-deck, design-system, specs/03-sessions |
 | `lattice-deck` | bin | M1 PoC shell (tabs, splits, `+` menu, app picker, close confirmation, mobile pager); WASM viewers and the view-tree interpreter; links no app crate | 05-deck, specs/03-sessions |
-| `lattice` | bin | placeholder | — |
+| `lattice` | bin | implemented (`add-deck`, `config`; requests over the control socket) | specs/01-pairing, specs/10-settings, specs/11-control-socket |
 
 ## App instances (D23–D35)
 
 Skeletons follow the instance model: per-instance journals in `latticed-proc`, the apps runner in `lattice-worker`, replicas (`Replica`, in `lattice-app` so any deck-side crate can hold one) fed by `lattice-deck-core`.
-The crate graph change is brickie draft v9 (bricks `state`, `state-macros`, `app`, `app-terminal`; tag `app`). It is not published: it adds rules, which need owner approval (`brickie design publish`).
+The crate graph change (bricks `state`, `state-macros`, `app`, `terminal`) is published in `brickie.toml` and `crates/*/brickie.toml`.
 
-- TBD: the `terminal` runner needs a VT emulator, but apps may not reach adapters (`lattice-vt`). Inject it through a trait, or move the parser into a core crate?
 - TBD: journal id encoding of an `iid` (tests assume 8 big-endian bytes)?
 
 ## Run the terminal experiment (M1, loopback only)
@@ -57,7 +56,7 @@ Deck ⇄ QUIC ⇄ `latticed` (terminal runner) ⇄ `latticed-proc` ⇄ shell, on
 |---|---|
 | 1. Process daemon | `cargo run -p latticed-proc` |
 | 2. Worker | `cargo run -p latticed -- --relay none` (listens on `0.0.0.0:7441`) |
-| 3a. End-to-end check | `cargo test -p lattice --test restart`: an in-process deck pairs with the real daemons, runs a shell, and survives a `latticed` restart (`lattice probe` was removed by D53) |
+| 3a. End-to-end check | `cargo test -p lattice-deck-core --test restart`: an in-process deck pairs with the real daemons, runs a shell, and survives a `latticed` restart (`lattice probe` was removed by D53) |
 | 3b. Deck | `LATTICE_DECK_LIVE=1 cargo run -p lattice-deck`; pick Terminal or Echo, `⌘D` to split, `⌘W` to close |
 
 Restore check: stop `latticed` and start it again. Shells keep running; instances rebuild from their journals.
@@ -90,7 +89,7 @@ Bottom-up, one PR per crate or per sans-IO core (architecture.md, Brickie):
 2. `lattice-relay-proto` codec, token table, engine, client; then `lattice-relay` loop.
 3. `lattice-transport` `PathSelector` (deleted in M2.16; `select` moved to `NetCore`, D58, and is parked until M2.5).
 4. `lattice-sync-proto` framing.
-5. `lattice-quic` magic socket and `QuicTransport`.
+5. `lattice-quic` `Node`, its owner loop, and `QuicTransport`.
 6. `lattice-worker` session and host; `latticed` wiring.
 7. `lattice-deck-core` links and model; `lattice-deck` composes `lattice-deck-ui` over `DeckState`.
 
@@ -117,9 +116,5 @@ Planned with the first implementation (verification.md scope): proptest for the 
 Each blocks the body that names it. Do not code past it without an answer (spec-first.md).
 
 - TBD: hole-punch candidate list encoding, and the source of the punch nonce (M2.5)?
-- ~~TBD: duplicate window after a path switch: 1 s or 2 s?~~ Resolved by D58: no duplicate window.
 - TBD: final virtual address scheme (01-transport.md, Paths rule 9: the NodeId-derived one is a placeholder)?
-- TBD: sync frame byte order and max frame length; stream id charset and length?
 - TBD: signature batches for `Change` (02 says signatures cover batches)?
-- TBD: canonical text form of a `NodeId` (CLI, config, pairing)?
-- TBD: where `latticed` gets the relay `NodeId` and the allowed decks before `lattice-identity` lands?
