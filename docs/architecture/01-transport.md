@@ -152,7 +152,7 @@ Checks per [.rules/verification.md](../../.rules/verification.md).
    - A relay that answers only a later probe still wins: `a_relay_that_answers_a_later_probe_wins`.
    - Neither leg within `DIAL_BUDGET` fails with `transport.unreachable`: `a_silent_address_fails_unreachable_at_the_budget`.
    - A relay leg that never registers fails and returns no id: `a_failed_relay_dial_learns_no_pin`.
-   - End to end: `a_relay_worker_pairs_with_a_relay_deck_on_another_relay_and_links`, `a_relay_worker_pairs_with_a_relay_deck_on_the_same_relay_and_links` (`lattice-deck`).
+   - End to end: `a_relay_worker_pairs_with_a_relay_deck_on_another_relay_and_links`, `a_relay_worker_pairs_with_a_relay_deck_on_the_same_relay_and_links` (`lattice-deck`); `a_terminal_runs_over_the_relay`, `a_paired_instance_survives_a_latticed_restart_over_the_relay` (`lattice-deck-core`).
 
 ## NetCore (fast recovery)
 

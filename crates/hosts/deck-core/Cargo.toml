@@ -27,7 +27,8 @@ tracing.workspace = true
 [dev-dependencies]
 bytes.workspace = true
 tokio = { workspace = true, features = ["io-util", "test-util"] }
-# `tests/restart.rs`: this deck host over QUIC pairs with and links to the real daemons.
+# `tests/restart.rs`, `tests/relay.rs`: this deck host over QUIC pairs with and links to the real
+# daemons, directly and over a local relay.
 lattice-app-terminal = { workspace = true, default-features = false, features = ["viewer"] }
 lattice-builtin-apps.workspace = true
 lattice-quic.workspace = true

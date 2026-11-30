@@ -56,7 +56,7 @@ Deck ⇄ QUIC ⇄ `latticed` (terminal runner) ⇄ `latticed-proc` ⇄ shell, on
 |---|---|
 | 1. Process daemon | `cargo run -p latticed-proc` |
 | 2. Worker | `cargo run -p latticed -- --relay none` (listens on `0.0.0.0:7441`) |
-| 3a. End-to-end check | `cargo test -p lattice-deck-core --test restart`: an in-process deck pairs with the real daemons, runs a shell, and survives a `latticed` restart (`lattice probe` was removed by D53) |
+| 3a. End-to-end check | `cargo test -p lattice-deck-core --test restart --test relay`: an in-process deck pairs with the real daemons, runs a shell, and survives a `latticed` restart, directly and over a local `lattice-relay` (`lattice probe` was removed by D53) |
 | 3b. Deck | `LATTICE_DECK_LIVE=1 cargo run -p lattice-deck`; pick Terminal or Echo, `⌘D` to split, `⌘W` to close |
 
 Restore check: stop `latticed` and start it again. Shells keep running; instances rebuild from their journals.
