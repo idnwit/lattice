@@ -28,6 +28,11 @@ The user's devices sync settings and layouts with each other directly. No server
 10a. A network change or a wake also resets the wait. While the link is lost, the deck then dials at once (FR5; D55).
 11. After a link opens, the deck subscribes to `worker/apps` and to each viewer's stream at the version it holds. The worker sends only what is missing (architecture/06-apps.md, Sync to viewers).
 12. A pane action sent while the link is down (connecting or lost) fails: `create` with `deck.offline`; input is dropped. A `stalled` link is not down: actions and input go on the connection (FR8).
+12a. Views reach the link task through one bounded command queue of `CMD_QUEUE` = 256 commands (proposed). A view never blocks on it: every send is a `try_send`. Queued commands keep their order. On a full queue:
+   - `create`, `close` and a worker switch (01-pairing.md, rule 9) wait for room in a task. None is ever lost. The pane shows `Starting <App>…` or `closing` meanwhile.
+   - Input, a resize and `Dismiss` are dropped with a warning in the log. A dropped resize is fixed only by the next resize.
+   - OS changes never enter the queue (Loss detection), so a full queue loses none.
+   - TBD: confirm the bound. TBD: should input dropped on a full queue get a notice?
 13. The rail and the status bar show the active worker's link state (Link states below).
 
 Loss detection (D55, D58):
@@ -35,7 +40,7 @@ Loss detection (D55, D58):
 - The heartbeat is the peer ping: every 1 s (proposed) on every path, outside QUIC (architecture/13-path-control.md). It also keeps NAT UDP mappings alive, well below the ~30 s seen behind a VPN NAT.
 - QUIC keep-alive stays `KEEP_ALIVE` = 5 s (proposed). Peer pings never reach QUIC, so it alone keeps QUIC from its idle timeout.
 - TBD: ping cadence on cellular and in the background? The deck keeps 1 s everywhere until then (architecture/13-path-control.md › Open questions).
-- OS events (macOS): the deck reads NSH's `network()` (Network.framework's path monitor) and `wake_count()` (`NSWorkspaceDidWakeNotification`). Each change after the first value becomes one `NetworkChanged` command to the link task, which calls `Transport::network_changed` and feeds `Link` (rule 10a; FR2). The link task keeps the last value; the OS effect keeps none. TBD: `network()` changes only when the link kind, `expensive` or `constrained` changes, so a Wi-Fi → Wi-Fi switch with no offline gap is not seen. Ask NSH for a path-update counter like `wake_count()`? Until then FR3 falls back to ping detection: the relay path dies 2–3 s after the switch and re-registers at once (architecture/13-path-control.md, rules 11 and 17), as S3 does without an OS event (2.2–3.2 s, within FR4's 5 s). iOS: M2.7.
+- OS events (macOS): the deck reads NSH's `network()` (Network.framework's path monitor) and `wake_count()` (`NSWorkspaceDidWakeNotification`). The OS effect writes each value into a latch (a `watch`), never into the command queue (rule 12a). The latch keeps the last value and counts each change after the first. The link task turns each new count into one `NetworkChanged`, which calls `Transport::network_changed` and feeds `Link` (rule 10a; FR2). Changes it has not read yet coalesce into one: one `network_changed` covers them. The OS effect keeps nothing. TBD: `network()` changes only when the link kind, `expensive` or `constrained` changes, so a Wi-Fi → Wi-Fi switch with no offline gap is not seen. Ask NSH for a path-update counter like `wake_count()`? Until then FR3 falls back to ping detection: the relay path dies 2–3 s after the switch and re-registers at once (architecture/13-path-control.md, rules 11 and 17), as S3 does without an OS event (2.2–3.2 s, within FR4's 5 s). iOS: M2.7.
 - A silent link shows `stalled` 2–3 s after it fails (FR7). A send error is a lost packet (FR1): its ping counts as missed, so a storm shorter than 2 ticks never stalls. It ends (`lost`) only when QUIC ends it: a close, a stateless reset from a restarted peer, or the idle timeout `SURVIVE_OUTAGE` = 120 s (proposed).
 
 ### Link states (deck)

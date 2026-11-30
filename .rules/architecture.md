@@ -118,13 +118,9 @@ Permanent (owner sign-off):
 | `lattice-deck-ui` glyph advance cache (`components/lines.rs`) | `thread_local` `RefCell` | UI-thread memo |
 | `lattice-app` `Actions` (`src/view.rs`) | `RefCell` | Local to one sync `handle` call; never crosses an await or a thread |
 
-Temporary, removed in the milestone step named in each site's `reason` (ROADMAP order: network first; the network rows ended with M2.14(c)):
+Temporary: none. M2.15 is complete: every temporary row is gone (ROADMAP order: network first; the network rows ended with M2.14(c)).
 
-| Step | Site | Type | Removal |
-|---|---|---|---|
-| M2.15 step 5 | `lattice-deck` link command queue (`src/link.rs` `start` and the `Cmds` alias, `CmdTx` used by `root.rs`, `pairing.rs`, `os.rs`) | `unbounded_channel`, `UnboundedSender`, `UnboundedReceiver` | Bounded `mpsc`. TBD: what a sender does on a full queue? |
-
-Steps: M2.15 step 1 small removals (done: no rows left); step 2 calls (done: no rows left); step 3 deck pairing (done: no rows left); step 4 worker files owner (done: no rows left); step 5 bounded deck channels.
+Steps: M2.15 step 1 small removals (done: no rows left); step 2 calls (done: no rows left); step 3 deck pairing (done: no rows left); step 4 worker files owner (done: no rows left); step 5 bounded deck channels (done: no rows left).
 
 ## Budgets
 

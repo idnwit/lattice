@@ -34,6 +34,8 @@ Modules:
 
 - `workspace`: tabs, split trees, panes and focus, as data.
 - `link`: the link to the active worker; `instances`: the viewers over it.
+- `queue`: the link task's bounded command queue; what each command does on a full queue
+  (`docs/specs/02-connectivity.md`, rule 12a).
 - `notice`: a pane's input notice; `os`: OS network changes and wakes (macOS).
 - `pairing`, `invite`: the Add worker dialog and the deck side of pairing.
 - `net`: the deck transport from the relay setting, its contact, and link dials.

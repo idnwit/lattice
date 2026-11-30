@@ -13,7 +13,6 @@ use lattice_deck_ui::workspace::{
 use nsh_core::prelude::*;
 
 use super::{Deck, apps};
-use crate::instances::InstanceCmd;
 use crate::workspace::{Content, Pane, Workspace};
 
 /// Code shown on the pane of a `failed` instance (specs/03-sessions.md, Behavior 17).
@@ -127,7 +126,7 @@ fn content(deck: Deck, pane: &Pane, focused: bool, mobile: bool) -> View {
             let (iid, trees) = (*iid, deck.shared.trees);
             let tree = move || trees.with(|m| m.get(&iid).cloned().unwrap_or_default());
             let on_event = Rc::new(move |event| {
-                deck.send(InstanceCmd::Event { iid, event });
+                deck.event(iid, event);
             });
             crate::interp::tree_view(tree, focused, on_event)
         }

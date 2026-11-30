@@ -29,8 +29,8 @@ use tokio::sync::watch;
 
 use crate::data::host_name;
 use crate::invite::{InviteCommand, InviteDialog};
-use crate::link::{Cmd, CmdTx};
 use crate::net::DeckNet;
+use crate::queue::{Cmd, CmdTx};
 
 /// Saves a paired worker; `Err` is a code.
 type Save = Box<dyn Fn(&PairedWorker) -> Result<(), String>>;
@@ -143,14 +143,14 @@ impl Pairing {
             self.workers.set(list);
         }
         self.dialog.update(|d| d.paired(worker.name.clone()));
-        let worker = worker.clone();
+        let (worker, tx) = (worker.clone(), self.cmds.get());
         self.owner.run(|| {
             spawn(async move {
                 timer(RECONNECT_FIRST).await;
-                let sent = self.cmds.with(|tx| tx.send(Cmd::Worker(worker)).is_ok());
-                if !sent {
+                // On a full queue a task waits for room: a switch is never lost (`crate::queue`).
+                tx.send_or_later(self.owner, Cmd::Worker(worker), |_| {
                     tracing::warn!("link task gone; the new worker links on the next start");
-                }
+                });
             });
         });
     }

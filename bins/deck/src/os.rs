@@ -3,9 +3,11 @@
 //!
 //! macOS: NSH's `network()` follows Network.framework's path monitor (`nw_path_monitor`),
 //! and `wake_count()` counts `NSWorkspaceDidWakeNotification`s. An effect on the engine thread
-//! reads both and sends each value it sees as [`Cmd::Os`] to the link task. It keeps nothing:
-//! the link task owns the last value and turns each change after the first into a network
-//! change ([`seen`]), which calls `Transport::network_changed` and feeds `Link`. iOS: M2.7.
+//! reads both and writes each value it sees into the [`OsSeen`] latch ([`CmdTx::os`]). It
+//! keeps nothing itself. The latch keeps the last value and counts each change after the
+//! first ([`seen`]). The link task turns each new count into one network change, which calls
+//! `Transport::network_changed` and feeds `Link`; changes it has not read yet coalesce. The
+//! latch is never queued, so a full command queue loses no change. iOS: M2.7.
 //!
 //! TBD (specs/02-connectivity.md): `network()` changes only with the link kind, `expensive`
 //! or `constrained`, so a Wi-Fi → Wi-Fi switch with no offline gap is not seen.
@@ -13,9 +15,7 @@
 use nsh_core::platform::Network;
 use nsh_core::prelude::*;
 
-#[cfg(target_os = "macos")]
-use crate::link::Cmd;
-use crate::link::CmdTx;
+use crate::queue::CmdTx;
 
 /// What the OS reported: the default route's network and the wake count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +25,11 @@ pub(crate) struct Seen {
 }
 
 impl Seen {
+    #[cfg(test)]
+    pub(crate) fn new(network: Network, wakes: u32) -> Self {
+        Self { network, wakes }
+    }
+
     #[cfg(target_os = "macos")]
     fn now() -> Self {
         Self {
@@ -34,12 +39,35 @@ impl Seen {
     }
 }
 
+/// The OS latch: what the OS said last, and how many changes came after the first value.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct OsSeen {
+    last: Option<Seen>,
+    changes: u64,
+}
+
+impl OsSeen {
+    /// Changes after the first value. Each new count is worth one `NetworkChanged`.
+    pub(crate) fn changes(&self) -> u64 {
+        self.changes
+    }
+}
+
 /// Keeps `now` as the last value. True when it is a change worth a `NetworkChanged`: it
-/// differs from a value seen before. The first value is no change: the deck just started.
-pub(crate) fn seen(last: &mut Option<Seen>, now: Seen) -> bool {
-    let before = last.replace(now);
+/// differs from a value seen before; it then counts. The first value is no change: the deck
+/// just started.
+#[cfg_attr(
+    all(not(target_os = "macos"), not(test)),
+    expect(
+        dead_code,
+        reason = "only the macOS OS effect feeds it (os.rs); iOS: M2.7"
+    )
+)]
+pub(crate) fn seen(os: &mut OsSeen, now: Seen) -> bool {
+    let before = os.last.replace(now);
     let changed = before.is_some_and(|b| b != now);
     if changed {
+        os.changes = os.changes.wrapping_add(1);
         tracing::info!(
             network = now.network.kind.name(),
             wakes = now.wakes,
@@ -49,15 +77,13 @@ pub(crate) fn seen(last: &mut Option<Seen>, now: Seen) -> bool {
     changed
 }
 
-/// Sends what the OS reports, on start and on each change, for the life of the calling
-/// component.
+/// Writes what the OS reports into the latch, on start and on each change, for the life of
+/// the calling component.
 #[cfg(target_os = "macos")]
 pub(crate) fn follow(cmds: Stored<CmdTx>) {
     effect(move || {
         let now = Seen::now();
-        if !cmds.with(|tx| tx.send(Cmd::Os(now)).is_ok()) {
-            tracing::debug!("link task gone; OS change not sent");
-        }
+        cmds.with(|tx| tx.os(now));
     });
 }
 
@@ -93,21 +119,25 @@ mod tests {
             ("wake", Some(wifi), at(NetworkKind::Wifi, 1), true),
         ];
         for (name, before, now, want) in cases {
-            let mut last = before;
-            assert_eq!(seen(&mut last, now), want, "case={name}");
-            assert_eq!(last, Some(now), "case={name}: kept as the last value");
+            let mut os = OsSeen {
+                last: before,
+                changes: 0,
+            };
+            assert_eq!(seen(&mut os, now), want, "case={name}");
+            assert_eq!(os.last, Some(now), "case={name}: kept as the last value");
+            assert_eq!(os.changes(), u64::from(want), "case={name}: counted");
         }
     }
 
     #[test]
     fn a_repeated_value_is_one_change() {
-        let mut last = None;
+        let mut os = OsSeen::default();
         let sent = [
             at(NetworkKind::Wifi, 0),
             at(NetworkKind::None, 0),
             at(NetworkKind::None, 0),
         ];
-        let changes = sent.iter().filter(|s| seen(&mut last, **s)).count();
-        assert_eq!(changes, 1);
+        let changes = sent.iter().filter(|s| seen(&mut os, **s)).count();
+        assert_eq!((changes, os.changes()), (1, 1));
     }
 }
