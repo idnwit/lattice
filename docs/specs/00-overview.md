@@ -73,6 +73,7 @@ Details: [architecture/04-worker.md](../architecture/04-worker.md), [05-deck.md]
 | Session | Named, persistent workspace on one worker (`api-server`). Holds tabs, port forwards, agents |
 | Tab | Ordered child of a session. Holds a split tree of panes |
 | Pane | One leaf in a tab. Shows the viewer of one app instance: shell, agent, browser, or file viewer. Id `tab.pane` (`1.2`) |
+| Reattach | On link-up, the deck opens a tab for each instance in `worker/apps` that no pane shows (specs/03 › Reattach) |
 | Agent | A `coding_agent` app instance (claude-code, codex, …), opened from the deck UI. Its process runs in a PTY |
 | Hook event | Structured event emitted by an agent (PreToolUse, PostToolUse, TodoWrite, Notification…) |
 | Approval | An agent request that waits for the user: Allow / Always / Deny |

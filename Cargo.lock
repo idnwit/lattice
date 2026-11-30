@@ -1803,6 +1803,7 @@ dependencies = [
  "rustix",
  "tokio",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

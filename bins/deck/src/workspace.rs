@@ -14,10 +14,13 @@
 //! - A live pane whose instance is `failed` stays, marked failed, until the user closes it
 //!   (specs/03-sessions.md, Behavior 16–18).
 //! - A tab whose last pane goes away goes too.
+//! - Reattach: each listed instance no pane shows opens a new tab, in `iid` order, as a live
+//!   pane already seen; a `closing` one does not (specs/03-sessions.md, rules 20–26).
 //!
 //! TBD: move to `lattice-deck-core` with layouts as data (07-layouts.md).
 
 use lattice_app::InstancePhase;
+use lattice_builtin_apps::Builtin;
 use lattice_deck_core::PaneId;
 use lattice_deck_ui::workspace::{Axis, SplitNode};
 
@@ -26,6 +29,16 @@ use lattice_deck_ui::workspace::{Axis, SplitNode};
 pub(crate) struct App {
     pub(crate) id: String,
     pub(crate) name: String,
+}
+
+impl App {
+    /// The built-in app `b`.
+    pub(crate) fn of(b: &Builtin) -> Self {
+        Self {
+            id: b.id.to_owned(),
+            name: b.name.to_owned(),
+        }
+    }
 }
 
 /// What a pane shows.
@@ -104,22 +117,25 @@ impl Workspace {
         self.tabs.iter_mut().find_map(|t| leaf_mut(&mut t.root, id))
     }
 
-    /// A new tab whose one pane creates `app`. Returns the pane.
+    /// A new tab whose one pane creates `app`, made active. Returns the pane.
     pub(crate) fn new_tab(&mut self, app: App) -> Option<PaneId> {
+        let id = self.push_tab(app.name.clone(), Content::Starting(app))?;
+        self.active = self.tabs.len().saturating_sub(1);
+        Some(id)
+    }
+
+    /// A new last tab `name` with one pane showing `content`. The active tab stays.
+    fn push_tab(&mut self, name: String, content: Content) -> Option<PaneId> {
         let number = self.next_tab.checked_add(1)?;
         self.next_tab = number;
         let id = PaneId::try_new(number, 1).ok()?;
         self.tabs.push(Tab {
-            name: app.name.clone(),
-            root: SplitNode::Leaf(Pane {
-                id,
-                content: Content::Starting(app),
-            }),
+            name,
+            root: SplitNode::Leaf(Pane { id, content }),
             focused: id,
             number,
             next_pane: 1,
         });
-        self.active = self.tabs.len().saturating_sub(1);
         Some(id)
     }
 
@@ -268,6 +284,57 @@ impl Workspace {
         }
     }
 
+    /// Reattach (specs/03-sessions.md, rules 20–26): a new tab for each `listed` instance
+    /// that no pane shows, in `iid` order, except a `closing` one. The active tab stays.
+    /// Returns the new panes and their instances.
+    pub(crate) fn reattach(&mut self, listed: &[(u64, InstancePhase, App)]) -> Vec<(PaneId, u64)> {
+        let mut new: Vec<&(u64, InstancePhase, App)> = listed
+            .iter()
+            .filter(|(iid, phase, _)| *phase != InstancePhase::Closing && !self.is_shown(*iid))
+            .collect();
+        new.sort_by_key(|(iid, _, _)| *iid);
+        new.dedup_by_key(|(iid, _, _)| *iid);
+        let mut opened = Vec::new();
+        for (iid, phase, app) in new {
+            let content = Content::Live {
+                app: app.clone(),
+                iid: *iid,
+                seen: true,
+                failed: *phase == InstancePhase::Failed,
+            };
+            if let Some(id) = self.push_tab(app.name.clone(), content) {
+                opened.push((id, *iid));
+            }
+        }
+        opened
+    }
+
+    /// The create of pane `id` gave `iid`, which another pane already shows (reattached
+    /// first): pane `id` goes and the other pane takes focus (specs/03-sessions.md, rule 22).
+    /// False when no other pane shows `iid`.
+    pub(crate) fn shown_elsewhere(&mut self, id: PaneId, iid: u64) -> bool {
+        let other = self
+            .tabs
+            .iter()
+            .flat_map(|t| t.root.leaves())
+            .find(|p| p.id != id && shows(p, iid))
+            .map(|p| p.id);
+        let Some(other) = other else {
+            return false;
+        };
+        self.remove(id);
+        self.focus(other);
+        true
+    }
+
+    /// Whether a pane shows instance `iid` (live or closing).
+    fn is_shown(&self, iid: u64) -> bool {
+        self.tabs
+            .iter()
+            .flat_map(|t| t.root.leaves())
+            .any(|p| shows(p, iid))
+    }
+
     /// Removes pane `id`; its tab goes with its last pane.
     pub(crate) fn remove(&mut self, id: PaneId) {
         if self.confirming == Some(id) {
@@ -295,6 +362,12 @@ impl Workspace {
     }
 }
 
+/// Whether pane `p` shows instance `iid` (live or closing).
+fn shows(p: &Pane, iid: u64) -> bool {
+    matches!(&p.content,
+        Content::Live { iid: i, .. } | Content::Closing { iid: i, .. } if *i == iid)
+}
+
 fn has(node: &SplitNode<Pane>, id: PaneId) -> bool {
     node.leaves().iter().any(|p| p.id == id)
 }
@@ -318,152 +391,4 @@ fn for_each_leaf(node: &mut SplitNode<Pane>, f: &mut dyn FnMut(&mut Pane)) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn app(name: &str) -> App {
-        App {
-            id: format!("dev.lattice.{}", name.to_lowercase()),
-            name: name.to_owned(),
-        }
-    }
-
-    fn id(s: &str) -> PaneId {
-        s.parse().unwrap()
-    }
-
-    fn content(ws: &Workspace, pane: &str) -> Option<Content> {
-        ws.pane(id(pane)).map(|p| p.content.clone())
-    }
-
-    #[test]
-    fn plus_opens_a_tab_that_creates_and_a_split_opens_a_focused_picker() {
-        let mut ws = Workspace::default();
-        assert_eq!(ws.new_tab(app("Terminal")), Some(id("1.1")));
-        assert_eq!(
-            content(&ws, "1.1"),
-            Some(Content::Starting(app("Terminal")))
-        );
-        assert_eq!(ws.split(Axis::Row), Some(id("1.2")));
-        assert_eq!(content(&ws, "1.2"), Some(Content::Picker));
-        assert_eq!(ws.tab().map(|t| t.focused), Some(id("1.2")));
-
-        assert!(ws.pick(id("1.2"), app("Echo")));
-        assert!(!ws.pick(id("1.2"), app("Echo")), "only a picker picks");
-        assert!(ws.created(id("1.2"), 7));
-        let live = Content::Live {
-            app: app("Echo"),
-            iid: 7,
-            seen: false,
-            failed: false,
-        };
-        assert_eq!(content(&ws, "1.2"), Some(live));
-
-        assert_eq!(ws.new_tab(app("Echo")), Some(id("2.1")));
-        assert_eq!(ws.active, 1);
-        ws.focus(id("1.1"));
-        assert_eq!(ws.active, 0);
-    }
-
-    #[test]
-    fn closing_asks_only_for_a_live_pane_and_waits_for_the_worker() {
-        let mut ws = Workspace::default();
-        ws.new_tab(app("Terminal"));
-        ws.created(id("1.1"), 3);
-        ws.split(Axis::Column);
-        assert_eq!(
-            ws.ask_close(),
-            CloseAsk::Closed,
-            "an empty pane closes at once"
-        );
-        assert_eq!(ws.tab().map(|t| t.root.leaves().len()), Some(1));
-
-        assert_eq!(ws.ask_close(), CloseAsk::Confirm);
-        assert_eq!(ws.confirming, Some(id("1.1")));
-        ws.cancel_close();
-        assert_eq!(ws.ask_close(), CloseAsk::Confirm);
-        assert_eq!(ws.confirm_close(), Some(3));
-        assert!(matches!(
-            content(&ws, "1.1"),
-            Some(Content::Closing { iid: 3, .. })
-        ));
-
-        ws.instances(&[(3, InstancePhase::Running)]);
-        assert_eq!(ws.tabs.len(), 1, "still closing");
-        ws.instances(&[]);
-        assert!(ws.tabs.is_empty(), "the last pane took its tab");
-    }
-
-    #[test]
-    fn a_live_pane_goes_when_its_instance_leaves_the_list_after_being_seen() {
-        let mut ws = Workspace::default();
-        ws.new_tab(app("Terminal"));
-        ws.created(id("1.1"), 5);
-        ws.instances(&[]);
-        assert_eq!(
-            ws.tabs.len(),
-            1,
-            "a list from before the create does not close it"
-        );
-        ws.instances(&[(5, InstancePhase::Running)]);
-        ws.instances(&[]);
-        assert!(ws.tabs.is_empty(), "the shell exited");
-    }
-
-    /// Behavior 16–18: a failed instance keeps its pane; only the user closes it.
-    #[test]
-    fn a_failed_instance_keeps_its_pane_until_the_user_closes_it() {
-        let mut ws = Workspace::default();
-        ws.new_tab(app("Terminal"));
-        ws.created(id("1.1"), 4);
-        ws.instances(&[(4, InstancePhase::Running)]);
-        for _ in 0..2 {
-            ws.instances(&[(4, InstancePhase::Failed)]);
-            assert!(
-                matches!(
-                    content(&ws, "1.1"),
-                    Some(Content::Live { failed: true, .. })
-                ),
-                "still shown, as failed"
-            );
-        }
-        assert_eq!(ws.ask_close(), CloseAsk::Confirm, "the user closes it");
-        assert_eq!(ws.confirm_close(), Some(4));
-        ws.instances(&[(4, InstancePhase::Closing)]);
-        assert_eq!(ws.tabs.len(), 1, "still closing");
-        ws.instances(&[]);
-        assert!(ws.tabs.is_empty());
-    }
-
-    #[test]
-    fn a_create_for_a_pane_that_went_away_is_refused() {
-        let mut ws = Workspace::default();
-        ws.new_tab(app("Echo"));
-        ws.split(Axis::Row);
-        ws.pick(id("1.2"), app("Echo"));
-        ws.remove(id("1.2"));
-        assert!(!ws.created(id("1.2"), 9), "the link closes the orphan");
-        ws.failed(id("1.1"), "worker.package_unavailable".to_owned());
-        assert!(matches!(content(&ws, "1.1"), Some(Content::Failed { .. })));
-        assert_eq!(ws.ask_close(), CloseAsk::Closed);
-        assert!(ws.tabs.is_empty());
-    }
-
-    #[test]
-    fn next_pane_wraps_and_removing_the_focused_pane_refocuses() {
-        let mut ws = Workspace::default();
-        ws.new_tab(app("Echo"));
-        ws.split(Axis::Row);
-        ws.split(Axis::Row);
-        let focused = |ws: &Workspace| ws.tab().map(|t| t.focused.to_string());
-        assert_eq!(focused(&ws).as_deref(), Some("1.3"));
-        ws.next_pane();
-        assert_eq!(focused(&ws).as_deref(), Some("1.1"));
-        ws.next_pane();
-        assert_eq!(focused(&ws).as_deref(), Some("1.2"));
-        ws.remove(id("1.3"));
-        assert_eq!(focused(&ws).as_deref(), Some("1.2"), "another pane went");
-        ws.remove(id("1.2"));
-        assert_eq!(focused(&ws).as_deref(), Some("1.1"));
-    }
-}
+mod tests;

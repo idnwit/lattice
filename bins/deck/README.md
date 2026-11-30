@@ -12,6 +12,8 @@ The deck: the native control center UI, built with NSH in pure-Rust mode.
 - Hold the app list (`lattice-builtin-apps`) and serve packages to the worker (D44).
 - The deck side of pairing behind the Add worker dialog (D53; `docs/specs/01-pairing.md`).
 - The link to the active worker over one deck transport (D54; `docs/specs/02-connectivity.md`).
+- Reattach: on each link-up, a tab for each worker instance no pane shows
+  (`docs/specs/03-sessions.md` › Reattach).
 - One deck per data dir: the `flock` on `<data dir>/deck` (`docs/specs/11-control-socket.md` › rule 2).
 
 Not responsible for:
@@ -33,7 +35,7 @@ Library crate `lattice_deck` plus the `lattice-deck` binary. Public items:
 Modules:
 
 - `workspace`: tabs, split trees, panes and focus, as data.
-- `link`: the link to the active worker; `instances`: the viewers over it.
+- `link`: the link to the active worker; `instances`: the viewers over it, and reattach.
 - `queue`: the link task's bounded command queue; what each command does on a full queue
   (`docs/specs/02-connectivity.md`, rule 12a).
 - `notice`: a pane's input notice; `os`: OS network changes and wakes (macOS).
@@ -58,6 +60,7 @@ LATTICE_DECK_LAYOUT=mobile cargo run -p lattice-deck
 |---|---|
 | `LATTICE_DATA_DIR` | Data dir; else `~/Library/Application Support/lattice` (macOS, iOS), `$XDG_DATA_HOME/lattice`, or `~/.local/share/lattice` |
 | `LATTICE_DECK_LAYOUT=mobile` | Opens a 390×844 window to show the mobile layout on macOS; default 1440×900 |
+| `RUST_LOG` | Log filter for stderr (`tracing_subscriber::EnvFilter`, as in `latticed`); default `warn` |
 
 A host that mounts the deck itself takes the lock first:
 

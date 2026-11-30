@@ -26,7 +26,7 @@ The user's devices sync settings and layouts with each other directly. No server
 9. A dial that does not open a link within `CONNECT_TIMEOUT` = 5 s (proposed) counts as failed. So does a dial whose race finds neither leg (rule 19a): the next dial waits, then races again.
 10. A link that opens resets the wait to `RECONNECT_FIRST`.
 10a. A network change or a wake also resets the wait. While the link is lost, the deck then dials at once (FR5; D55).
-11. After a link opens, the deck subscribes to `worker/apps` and to each viewer's stream at the version it holds. The worker sends only what is missing (architecture/06-apps.md, Sync to viewers).
+11. After a link opens, the deck subscribes to `worker/apps` and to each viewer's stream at the version it holds. The worker sends only what is missing (architecture/06-apps.md, Sync to viewers). The first `worker/apps` state reattaches the instances no pane shows (03-sessions.md › Reattach).
 12. A pane action sent while the link is down (connecting or lost) fails: `create` with `deck.offline`; input is dropped. A `stalled` link is not down: actions and input go on the connection (FR8).
 12a. Views reach the link task through one bounded command queue of `CMD_QUEUE` = 256 commands (proposed). A view never blocks on it: every send is a `try_send`. Queued commands keep their order. On a full queue:
    - `create`, `close` and a worker switch (01-pairing.md, rule 9) wait for room in a task. None is ever lost. The pane shows `Starting <App>…` or `closing` meanwhile.

@@ -9,6 +9,7 @@ fn main() -> std::process::ExitCode {
     /// Mobile canvas size (artboards "Mobile — …").
     const MOBILE: (i32, i32) = (390, 844);
 
+    logs();
     // One deck per data dir (specs/11-control-socket.md, rule 2).
     // TBD: focus the first instance (specs/11-control-socket.md, Open questions)?
     // `main` owns the lock: the dir stays held until the process ends.
@@ -35,6 +36,18 @@ fn main() -> std::process::ExitCode {
         AppSource::Rust(Root::of::<lattice_deck::DeckApp>()),
         options,
     )
+}
+
+/// Logs to stderr, filtered by `RUST_LOG` as in `latticed`; `warn` when it is unset.
+#[cfg(target_os = "macos")]
+fn logs() {
+    use tracing_subscriber::EnvFilter;
+    use tracing_subscriber::filter::LevelFilter;
+
+    let filter = EnvFilter::builder()
+        .with_default_directive(LevelFilter::WARN.into())
+        .from_env_lossy();
+    tracing_subscriber::fmt().with_env_filter(filter).init();
 }
 
 /// Only macOS has a window backend wired in this demo.
