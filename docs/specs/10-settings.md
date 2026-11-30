@@ -102,6 +102,7 @@ TBD: `relay` = `none` together with `direct` = `false` leaves no path to this de
 | `relay.pinned_for` | — | — | empty | Relay `host:port` that `relay.id` belongs to |
 | `listen.addr` | `--listen` | — | `0.0.0.0:7441` | UDP listen address |
 | `name` | — | — | the host name | Worker name. `lattice add-deck --name` overrides it for one pairing |
+| `projects.allowed_roots` | — | — | `["$HOME"]` (proposed) | Directories a project root must lie under (12-projects.md, rules 5–6). TBD: live reload, and what happens to projects outside a narrowed list? |
 
 ```toml
 name = "build-01"

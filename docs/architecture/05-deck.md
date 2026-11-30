@@ -54,7 +54,7 @@ Components take props (plain structs) and report events through closures. They r
 
 ## View-tree protocol
 
-- The viewer holds the instance state and applies changes (06-apps.md, Runtimes). Viewers are pure: `render(state) -> ViewTree`, `handle(state, ui_event) -> [Action]` (`lattice_app::view::Viewer`). TBD: viewer UI state beyond the viewer's own memory.
+- The viewer holds the instance state and applies changes (06-apps.md, Runtimes). Viewers are pure: `render(state) -> ViewTree`, `handle(state, ui_event) -> [Action]` (`lattice_app::view::Viewer`). Planned breaking change: viewers gain `needs`; `render` and `handle` gain `env`, and `handle` gets a `Cx` (18-capabilities.md). TBD: viewer UI state beyond the viewer's own memory.
 - A tree is a flat list of nodes `{key, parent, widget}`. A parent comes before its children; children draw in list order. Keys are the viewer's, unique in the tree; events name the node by key.
 - Vocabulary v0 (`lattice_app::view::Widget`): `Column` and `Row` (gap as a token step, grow), `Text` (text, tone), `Lines` (monospace rows of runs, cursor), `Terminal` (rows that take the keyboard), `Button`, `Input` (one line, submits and clears).
 - A run has a tone, an optional background tone, and bold, dim, italic, underline. Tones are token roles, except `Rgb`: a color the app's data names (256-color and true-color terminal output), drawn as given.
@@ -62,7 +62,19 @@ Components take props (plain structs) and report events through closures. They r
 - Rows keep a monospace grid, as iTerm draws them: a Private Use Area glyph (prompt icons, from the bundled Symbols Nerd Font Mono) takes one cell, a wide glyph (CJK, emoji) two, any other non-ASCII glyph one; combining marks stay with their base.
 - The interpreter makes elements again only when the tree's shape changes (keys, parents, widget kinds, container props); other props update in place, so focus and drafts survive state updates.
 - The vocabulary is a versioned API: enums only grow at the end (postcard tags). Planned: list, table, markdown, diff, toggle, chart, image.
+- Planned host views: `View::image`, `View::media`, `View::web_file` take a `FileRef`; `View::browser` takes a `Port` (18-capabilities.md › Host views). The deck host fetches file bytes with `FsRead`; they never enter the viewer.
 - Terminal size: the interpreter measures the terminal's box and an invisible sample row (`cell_probe`), then sends `Resize`; the terminal viewer sends `resize` when it differs from the state.
+
+## Capabilities on the deck
+
+Core and principle: [18-capabilities.md](18-capabilities.md). Index: [../caps/README.md](../caps/README.md).
+
+- The deck host serves deck-side capabilities: `dev.lattice.deck.ports` (listener engine), `dev.lattice.deck.kv`, `dev.lattice.deck.ide`, `dev.lattice.deck.clipboard`, `dev.lattice.deck.notify`.
+- It proxies worker-side capability calls and needs over the link, stamping the instance `iid` as principal.
+- Deck-side effects and device KV stay on this deck; they are never sent to the worker (D63).
+- Tunnel listeners: `DeckTcp` (loopback only), `DeckStdio` (ssh `ProxyCommand`), `DeckProxy` (app browser; 19-deck-proxy.md).
+- The deck writes `~/.ssh/lattice_config`. Its one CLI subcommand, `ssh-proxy`, is a narrow exception to D53 (17-ssh-ingress.md).
+- `DeckProxy` needs iOS 17+ or macOS 14+. The iOS 15+ minimum stays; below iOS 17 the in-app browser for forwarded ports is unavailable.
 
 ## Local store
 
@@ -70,6 +82,7 @@ Components take props (plain structs) and report events through closures. They r
 - App packages installed on this deck (06-apps.md › Distribution).
 - Doc replicas (Loro) for user meta.
 - Blob cache (content-addressed).
+- File preview cache: LRU by `(path, etag)` with a byte cap (TBD: value; ../caps/fs.md › `FileRef`).
 - Encrypted at rest with the user content key; key wrapped by macOS Keychain.
 
 ## Risks

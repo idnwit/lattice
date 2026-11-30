@@ -179,7 +179,8 @@ Canvas: "Settings · Connectivity", "Mobile — Settings · Connectivity".
 
 ## Device sync
 
-Synced between the user's decks (user `Doc`, E2E): device list, worker list, session list and layouts, port-forward config, app and extension settings, app/layout definitions.
+Synced between the user's decks (user `Doc`, E2E): device list, worker list, session list and layouts, app and extension settings, app/layout definitions.
+Ports are not in the user `Doc`: the saved port list is the `ports` app's KV data on the worker, and the enabled set is device-local per deck (04-ports.md; D60).
 Read live from workers, not copied between decks: terminal content, file content, agent events.
 
 | Sync state | Text |

@@ -5,12 +5,13 @@ Owns: milestone order, milestone scope, and exit criteria. Behavior lives in [sp
 
 ## Summary
 
-Four milestones, each one a working product slice:
+Five milestones, each one a working product slice:
 
 1. **M1** Platform frame, app instances, and the terminal app over a direct link.
 2. **M2** Relay (per-node home relay), hole punching, real pairing, settings, iOS deck.
 3. **M3** First coding agent: Claude Code.
 4. **M4** WASM runtime for runners and viewers, with node metrics as the first example.
+5. **M5** Projects, capabilities, file service, and tunnels (planned).
 
 Each milestone ends with an end-to-end test of its exit criteria.
 Work order inside a milestone follows [architecture/09-platform-l1.md](architecture/09-platform-l1.md): bottom-up, one PR per crate or per sans-IO core.
@@ -125,3 +126,26 @@ Goal: runners and viewers run as WASM, one sandbox per instance (D25). The `metr
 
 - TBD: WIT world v1 host widget set and versioning scheme (decisions.md Q7)?
 - TBD: wasmtime component model with WASI 0.3 on worker and deck (decisions.md Q8)?
+
+## M5 — Projects, capabilities, file service, tunnels
+
+Status: planned. Order and exit criteria are TBD. Design: [specs/12-projects.md](specs/12-projects.md), [architecture/18-capabilities.md](architecture/18-capabilities.md), [caps/](caps/README.md), [architecture/14-fs.md](architecture/14-fs.md), [15-fs-watch.md](architecture/15-fs-watch.md), [16-tunnel.md](architecture/16-tunnel.md), [17-ssh-ingress.md](architecture/17-ssh-ingress.md), [19-deck-proxy.md](architecture/19-deck-proxy.md) (D59–D63).
+
+| # | Goal | Done when | Status |
+|---|---|---|---|
+| M5.1 | Project entity: `worker/projects` persisted by `latticed`, `projects.allowed_roots`, `create{.., session?, prj}`, root bound into instance `meta`, project-level instances | TBD | todo |
+| M5.2 | Capability core `lattice-cap`: `CapId`, envelope, `Registry`, `CapHost`, `#[capability]`; ABI `Effect::Cap`, `Input::CapEnv`, `Input::CapFailed`; viewer `needs`/`env`/`Cx`; runner `needs`/`on_env`; `Hello` caps; determinism checks | TBD | todo |
+| M5.3 | `dev.lattice.fs`: `lattice-fs`, `MemFs`, conformance suite, `LocalFs` confinement (Linux and macOS), CRUD target, `FsRead`/`FsWrite`, `Subscribe` principal | TBD | todo |
+| M5.4 | Watch streams, shared watcher (inotify, FSEvents), debounce, overflow, `missing`; the bench plan of 15-fs-watch.md | TBD | todo |
+| M5.5 | Host views with `FileRef::latest`, viewer-only apps with process-less journals | TBD | todo |
+| M5.6 | `dev.lattice.kv` and `dev.lattice.deck.kv`; install identity check | TBD | todo |
+| M5.7 | `files` app per project | TBD | todo |
+| M5.8 | Tunnel core: `TunnelOpen`, principals, priority, stream budget, splice backpressure; `dev.lattice.ports`, `dev.lattice.deck.ports`, `ports` app | TBD | todo |
+| M5.9 | Manifest `[ports.<name>]` and `[secrets.<name>]`, `DeckProxy` with per-view tokens and data stores, `View::browser` | TBD | todo |
+| M5.10 | Embedded SSH (`russh`) under `latticed-proc`, SSH grant on the worker, `DeckStdio`, deck control socket, `ssh-proxy`, `~/.ssh/lattice_config`, `dev.lattice.deck.ide` | TBD | todo |
+| M5.11 | `dev.lattice.deck.clipboard`, `dev.lattice.deck.notify` | TBD | todo |
+| M5.12 | Ingress node role | TBD | todo |
+
+- TBD: exit criteria per item, and the end-to-end test of the milestone?
+- TBD: does M5 come before or after M3 and M4?
+- UI items need the design canvas and simulator first (design-change.md).

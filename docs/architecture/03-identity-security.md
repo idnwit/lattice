@@ -27,8 +27,12 @@ A user is a **signed device list**. Membership in that list is the only authorit
 ## Content key epochs
 
 1. On create, the first device generates the content key and seals it to itself.
-2. `AddNode` seals the current key to the new node's X25519 key (HPKE).
-3. `RemoveNode` triggers `Rotate`: new key, sealed to remaining nodes. Old ciphertext stays readable by the removed node; accepted for v1.
+2. `AddNode` seals the current key to the new node's X25519 key (HPKE), except for a node with the ingress role.
+3. `RemoveNode` triggers `Rotate`: new key, sealed to the remaining member nodes, never to an ingress. Old ciphertext stays readable by the removed node; accepted for v1.
+
+## Content key
+
+The content key is sealed to member nodes only: workers and decks. Never to an ingress (Content key epochs, rules 2–3). Check: test `an_ingress_never_receives_the_content_key`.
 
 ## Access control
 
@@ -36,6 +40,8 @@ A user is a **signed device list**. Membership in that list is the only authorit
 2. Per-node caps (TBD: which?) can restrict a deck, e.g. view-only.
 3. SSH access (feature spec 08) is a separate cap granted per deck node.
 4. Apps get permissions from their manifest, enforced by the host (apps.md). Node trust does not imply app trust.
+5. Roles: a node is a worker, a deck, or an ingress (17-ssh-ingress.md › Ingress). An ingress never receives the content key, Doc logs, snapshots, blobs, or any stream; it opens only exposed loopback ports. TBD: role encoding in the device list (M2.6).
+6. Principals per connection role: 18-capabilities.md › Principals. Any paired deck may act for any instance on a worker it is paired with.
 
 ## Pairing
 

@@ -42,9 +42,9 @@ Carried on the control stream and per-stream channels (transport.md). Encoding: 
 
 | Message | Direction | Meaning |
 |---|---|---|
-| `Hello{node_id, device_list_head, versions}` | both | Open session, negotiate versions |
+| `Hello{node_id, device_list_head, versions, caps}` | both | Open session, negotiate versions. `caps`: `{id, versions}` of each capability the node hosts (18-capabilities.md › Versioning and discovery) |
 | `List{filter}` → `Streams[...]` | reader → owner | Discover streams (per worker, per process) |
-| `Subscribe{stream, have: {writer→seq}, mode: live\|replay}` | reader → owner | Start or resume |
+| `Subscribe{stream, have: {writer→seq}, mode: live\|replay, principal?}` | reader → owner | Start or resume. `principal` is required for `prj/*` streams: the deck host stamps the instance `iid`, and the capability that owns the stream checks it (15-fs-watch.md, rule 6; 18-capabilities.md › Principals) |
 | `Snapshot{stream, covers, payload}` | owner → reader | Sent when `have` is older than compaction point or empty |
 | `Change{…}` | owner → reader | Live or replayed changes |
 | `Ack{stream, have}` | reader → owner | Flow control; enables coalescing per reader |
@@ -52,6 +52,16 @@ Carried on the control stream and per-stream channels (transport.md). Encoding: 
 | `Action{target, id, name, payload}` | reader → owner | Request a state change |
 | `ActionResult{id, error, result, detail}` | owner → reader | Outcome; effects arrive as changes. `result`: the encoded reply on success. `error` + `detail`: a stable code; `detail` holds the app's error (postcard) and is empty for a platform error (06-apps.md, Interface) |
 | `BlobRequest{hash, ranges}` | any | Fetch content-addressed bytes |
+
+Byte-stream channels open their own QUIC bi-stream with a first frame, then carry bytes. They are not stream messages:
+
+| First frame | Direction | Owner doc |
+|---|---|---|
+| `FsRead{prj, principal, path, range, if_match}` → `FsData` chunks | deck → worker | [14-fs.md](14-fs.md) › Bytes |
+| `FsWrite{prj, principal, path, if_match}` + chunks | deck → worker | [14-fs.md](14-fs.md) › Bytes |
+| `TunnelOpen{prj, target, principal, conn}` + raw bytes | listener side → worker | [16-tunnel.md](16-tunnel.md) › Wire |
+
+Mutable files are keyed by `(path, etag)`; `BlobRequest` stays for immutable content (14-fs.md).
 
 Rules:
 
@@ -78,6 +88,11 @@ Rules:
 | Thing | Streams |
 |---|---|
 | Apps and instances on a worker | `worker/apps` State · actions `create`, `close` (06-apps.md) |
+| Projects on a worker | `worker/projects` State · actions `create`, `rename`, `remove` ([specs/12-projects.md](../specs/12-projects.md)) |
+| File CRUD in a project | `prj/<prj>/fs`: an action-only target, no state, no subscribers · actions `stat`, `list`, `mkdir`, `remove`, `rename`, `write_small` ([14-fs.md](14-fs.md)) |
+| One watched directory | `prj/<prj>/dir/<id>` State: entries by name, `truncated`, `missing` ([15-fs-watch.md](15-fs-watch.md)) |
+| One watched file | `prj/<prj>/file/<id>` State: one `Entry`, `missing` ([15-fs-watch.md](15-fs-watch.md)) |
+| Detected ports of a project | `prj/<prj>/ports` State: listeners with owning `iid` and process. No actions ([16-tunnel.md](16-tunnel.md) › Ports) |
 | Worker config | `worker/config` State: resolved values, sources, `read_at`. No actions in v1 (specs/10-settings.md) |
 | Shell (`terminal` instance) | `inst/<iid>/state` State (screen, scrollback) · actions `input`, `resize` |
 | claude-code (`coding_agent` instance) | TBD after M1 |
