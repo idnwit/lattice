@@ -73,7 +73,7 @@ All codes are proposed.
 
 ## Invariants
 
-Checks per [.rules/verification.md](../../.rules/verification.md). Implemented: 1 (proptest; the fuzz target is planned), 2–6.
+Checks per [.rules/verification.md](../../.rules/verification.md). Implemented: 1 (proptest; the fuzz target is planned), 2–7.
 
 1. Control frame decoding never panics on any bytes. Check: fuzz target `control_decode`, proptest `control_decode_never_panics`.
 2. An unknown request type gets `Failed{control.unsupported}` and never stops the daemon. Check: test `an_unknown_control_request_is_unsupported`.
@@ -81,6 +81,7 @@ Checks per [.rules/verification.md](../../.rules/verification.md). Implemented: 
 4. A connection from another uid gets no reply. Check: test `a_control_peer_with_another_uid_is_refused`.
 5. A second `latticed` on one data dir exits with `worker.already_running`; a stale socket is replaced. Check: tests `a_second_latticed_exits_already_running`, `two_concurrent_latticed_starts_leave_one_running`, `a_stale_control_socket_is_replaced`.
 6. A second deck on one data dir exits with `deck.already_running`. Check: tests `a_second_deck_exits_already_running`, `a_second_deck_on_one_data_dir_is_already_running`.
+7. At most 4 connections are served at once (rule 11). An extra one closes without a reply; a connection that ends frees its slot. Check: test `extra_connections_close_without_a_reply`.
 
 ## Open questions
 

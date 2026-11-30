@@ -5,28 +5,20 @@ use std::path::{Path, PathBuf};
 use lattice_control::{DirLock, LockError};
 use lattice_deck_core::{DeckFiles, WorkerList};
 
-/// The `deck/` lock, held for the life of the process.
-#[expect(
-    clippy::disallowed_types,
-    reason = "TBD: removed by M2.15 step 1 (architecture.md, Lock exceptions)"
-)]
-static DECK_LOCK: std::sync::OnceLock<DirLock> = std::sync::OnceLock::new();
-
-/// Takes the exclusive `flock` on `<data dir>/deck` for the life of the process: one deck
-/// GUI per data dir (specs/11-control-socket.md, rule 2). `data` overrides the data dir;
-/// `None` resolves it as the deck does (`$LATTICE_DATA_DIR`, else the OS data dir).
+/// Takes the exclusive `flock` on `<data dir>/deck`: one deck GUI per data dir
+/// (specs/11-control-socket.md, rule 2). The caller keeps the returned lock for the life of
+/// the process; dropping it frees the dir. `data` overrides the data dir; `None` resolves
+/// it as the deck does (`$LATTICE_DATA_DIR`, else the OS data dir).
 ///
 /// # Errors
 ///
-/// `deck.already_running` when another deck holds it (another process, or an earlier call
-/// with another `data`); `deck.data_dir` when the dir is unusable (a symlink, another
+/// `deck.already_running` when another holder has it (another process, or a lock this
+/// process still holds); `deck.data_dir` when the dir is unusable (a symlink, another
 /// owner, an I/O error).
-pub fn hold_deck_dir(data: Option<PathBuf>) -> Result<(), &'static str> {
+#[must_use = "the deck dir is free again once the lock drops"]
+pub fn hold_deck_dir(data: Option<PathBuf>) -> Result<DirLock, &'static str> {
     let dir = data.or_else(data_dir).ok_or("deck.data_dir")?.join("deck");
-    let lock = lock(&dir)?;
-    // A second call in one process keeps the first lock.
-    drop(DECK_LOCK.set(lock));
-    Ok(())
+    lock(&dir)
 }
 
 /// Prepares and locks `dir` as `latticed` does `worker/` (rule 1 step 1).

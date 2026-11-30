@@ -14,10 +14,14 @@ fn main() -> std::process::ExitCode {
 
     // One deck per data dir (specs/11-control-socket.md, rule 2).
     // TBD: focus the first instance (specs/11-control-socket.md, Open questions)?
-    if let Err(code) = lattice_deck::hold_deck_dir(None) {
-        eprintln!("{code}: another deck holds this data dir");
-        return std::process::ExitCode::FAILURE;
-    }
+    // `main` owns the lock: the dir stays held until the process ends.
+    let _deck_lock = match lattice_deck::hold_deck_dir(None) {
+        Ok(lock) => lock,
+        Err(code) => {
+            eprintln!("{code}: another deck holds this data dir");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
     let mobile = std::env::var("LATTICE_DECK_LAYOUT").is_ok_and(|v| v == "mobile");
     let options = AppOptions {
         title: "Lattice".to_owned(),

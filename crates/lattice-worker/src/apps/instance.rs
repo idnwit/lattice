@@ -7,8 +7,8 @@ use lattice_app::{
 };
 use lattice_proc_ipc::{JournalId, Offset, ProcId, Request, SpawnSpec};
 
-use super::AppsEffect;
-use crate::delta_queue::{BootEpoch, DeltaQueue};
+use super::{AppsEffect, StateSync};
+use crate::delta_queue::{BootEpoch, DeltaQueue, Resume};
 use crate::runner::{DynRunner, Input, Mode, Step};
 use lattice_package::SpawnTemplate;
 
@@ -133,12 +133,43 @@ impl Instance {
         let runner = self.runner.as_mut()?;
         let step = runner.step(input, mode);
         if runner.is_dead() {
-            tracing::warn!(iid = %self.iid, "runner died; instance failed");
-            self.runner = None;
-            self.phase = InstancePhase::Failed;
-            out.records_dirty = true;
+            self.fail(out);
         }
         Some(step)
+    }
+
+    /// What a reader holding `have` needs (06-apps.md, Sync to viewers rules 4–5).
+    pub(super) fn state_sync(&mut self, have: Option<u64>, out: &mut Out) -> StateSync {
+        match self.deltas.resume(have) {
+            Resume::Deltas(d) => {
+                StateSync::Deltas(d.into_iter().map(|(v, b)| (v, b.to_vec())).collect())
+            }
+            Resume::FullState => StateSync::Full {
+                version: self.deltas.version(),
+                bytes: self.snapshot(out),
+            },
+        }
+    }
+
+    /// The full state for a new reader; empty for a failed instance. A runner that dies on
+    /// it fails the instance, as in [`Self::feed`].
+    fn snapshot(&mut self, out: &mut Out) -> Vec<u8> {
+        let Some(runner) = self.runner.as_mut() else {
+            return Vec::new();
+        };
+        let bytes = runner.snapshot();
+        if runner.is_dead() {
+            self.fail(out);
+        }
+        bytes
+    }
+
+    /// Drops a dead runner; the instance becomes `failed`.
+    fn fail(&mut self, out: &mut Out) {
+        tracing::warn!(iid = %self.iid, "runner died; instance failed");
+        self.runner = None;
+        self.phase = InstancePhase::Failed;
+        out.records_dirty = true;
     }
 
     fn run_effect(&mut self, effect: Effect, entry: Option<Offset>, out: &mut Out) {

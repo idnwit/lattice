@@ -55,8 +55,9 @@ pub struct Step {
 pub trait DynRunner: Send {
     /// Feeds one input; commits or rolls back.
     fn step(&mut self, input: Input<'_>, mode: Mode) -> Step;
-    /// The full state, encoded (for a reader outside the delta queue).
-    fn snapshot(&self) -> Vec<u8>;
+    /// The full state, encoded (for a reader outside the delta queue). `&mut self`: a WASM
+    /// guest runs code to encode it, and a trap there kills the runner.
+    fn snapshot(&mut self) -> Vec<u8>;
     /// True once the runner can take no more input (a WASM guest trapped). The host marks
     /// the instance `failed` and drops the runner.
     fn is_dead(&self) -> bool {
@@ -176,7 +177,7 @@ where
         self.finish(Ok(()), mode)
     }
 
-    fn snapshot(&self) -> Vec<u8> {
+    fn snapshot(&mut self) -> Vec<u8> {
         // A state that does not encode is the same bug as a delta that does not: the deck
         // gets an empty state.
         lattice_state::encode(&self.state).unwrap_or_default()

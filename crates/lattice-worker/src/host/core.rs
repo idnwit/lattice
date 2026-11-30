@@ -122,7 +122,7 @@ impl Core {
                 self.run_effects(effects).await?;
                 self.send(conn, action_result(id, res));
             }
-            SessionEffect::Resume(stream, have) => self.resume(conn, stream, have),
+            SessionEffect::Resume(stream, have) => self.resume(conn, stream, have).await?,
             SessionEffect::List(prefix) => {
                 let streams = self.streams(prefix.as_ref());
                 self.send(conn, Message::Streams(streams));
@@ -261,7 +261,12 @@ impl Core {
     }
 
     /// Sends a deck what it lacks of `stream` (06-apps.md, Sync to viewers rules 4–5).
-    fn resume(&mut self, conn: ConnId, stream: WorkerStream, have: Option<u64>) {
+    async fn resume(
+        &mut self,
+        conn: ConnId,
+        stream: WorkerStream,
+        have: Option<u64>,
+    ) -> Result<(), WorkerError> {
         let id = stream.to_stream_id();
         match stream {
             WorkerStream::Apps => {
@@ -270,20 +275,27 @@ impl Core {
                     self.send(conn, wire::snapshot(id, self.worker, version, bytes));
                 }
             }
-            WorkerStream::State(iid) => match self.apps.state_sync(iid, have) {
-                None => self.send(conn, error(NO_STREAM)),
-                Some(StateSync::Full { version, bytes }) => {
-                    self.send(conn, wire::snapshot(id, self.worker, version, bytes));
-                }
-                Some(StateSync::Deltas(deltas)) => {
-                    for (version, bytes) in deltas {
-                        if let Some(msg) = wire::delta(id.clone(), self.worker, version, bytes) {
-                            self.send(conn, msg);
+            WorkerStream::State(iid) => {
+                // A runner that dies on the snapshot fails its instance: `worker/apps` first.
+                let (sync, effects) = self.apps.state_sync(iid, have);
+                self.run_effects(effects).await?;
+                match sync {
+                    None => self.send(conn, error(NO_STREAM)),
+                    Some(StateSync::Full { version, bytes }) => {
+                        self.send(conn, wire::snapshot(id, self.worker, version, bytes));
+                    }
+                    Some(StateSync::Deltas(deltas)) => {
+                        for (version, bytes) in deltas {
+                            if let Some(msg) = wire::delta(id.clone(), self.worker, version, bytes)
+                            {
+                                self.send(conn, msg);
+                            }
                         }
                     }
                 }
-            },
+            }
         }
+        Ok(())
     }
 
     /// `Streams` reply: `worker/apps` plus one state stream per instance, under `prefix`.

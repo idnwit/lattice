@@ -372,7 +372,7 @@ fn output_then_exit_then_drop(mut r: AppsRunner, mut proc: FakeProc, iid: Instan
     assert!(rest.iter().any(is_changed));
     assert!(feed(&mut r, replies).iter().any(is_changed));
     assert!(r.records().is_empty());
-    assert_eq!(r.state_sync(iid, None), None);
+    assert_eq!(r.state_sync(iid, None).0, None);
 }
 
 #[test]
@@ -468,11 +468,11 @@ fn resume_sends_missing_deltas_or_the_full_state() {
     r.on_proc_reply(entry(iid, 0, out));
     let two = lattice_state::encode(&2u64).unwrap();
     assert_eq!(
-        r.state_sync(iid, Some(0)),
+        r.state_sync(iid, Some(0)).0,
         Some(StateSync::Deltas(vec![(1, two.clone())]))
     );
     assert_eq!(
-        r.state_sync(iid, None),
+        r.state_sync(iid, None).0,
         Some(StateSync::Full {
             version: 1,
             bytes: two

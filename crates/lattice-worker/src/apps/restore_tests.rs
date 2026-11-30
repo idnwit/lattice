@@ -77,8 +77,8 @@ fn create(r: &mut AppsRunner) -> InstanceId {
     r.on_apps_action(action).1.unwrap().unwrap()
 }
 
-fn full(r: &AppsRunner, iid: InstanceId) -> (u64, Vec<u8>) {
-    match r.state_sync(iid, None) {
+fn full(r: &mut AppsRunner, iid: InstanceId) -> (u64, Vec<u8>) {
+    match r.state_sync(iid, None).0 {
         Some(StateSync::Full { version, bytes }) => (version, bytes),
         other => panic!("a reader with no version gets the full state: {other:?}"),
     }
@@ -93,7 +93,7 @@ fn a_resume_from_before_a_restart_gets_the_full_state() {
     for (off, bytes) in entries {
         first.on_proc_reply(out(iid, off, bytes));
     }
-    let (held, before) = full(&first, iid);
+    let (held, before) = full(&mut first, iid);
     let (apps_held, _) = first.apps_state();
 
     // Boot 2, one second later: the same journal replays to the same state.
@@ -102,13 +102,13 @@ fn a_resume_from_before_a_restart_gets_the_full_state() {
     for (off, bytes) in entries {
         second.on_proc_reply(out(iid, off, bytes));
     }
-    let (version, after) = full(&second, iid);
+    let (version, after) = full(&mut second, iid);
     assert_eq!(after, before, "the instance keeps its state");
     assert!(version > held, "version={version} held={held}");
 
     // Sync to viewers rule 11: never deltas against a version of another boot.
     assert_eq!(
-        second.state_sync(iid, Some(held)),
+        second.state_sync(iid, Some(held)).0,
         Some(StateSync::Full {
             version,
             bytes: after
@@ -127,7 +127,7 @@ fn versions_of_a_boot_start_at_its_epoch() {
     let base = BootEpoch::from_unix_millis(5).base();
     assert_eq!(base, 5 << BootEpoch::SHIFT);
     let iid = create(&mut r);
-    let (created, _) = full(&r, iid);
+    let (created, _) = full(&mut r, iid);
     assert!(created >= base, "created={created} base={base}");
     let effects = r.on_proc_reply(out(iid, 0, b"x"));
     let delta = effects.iter().find_map(|e| match e {

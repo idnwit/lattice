@@ -330,7 +330,7 @@ No permission lets an instance read another instance.
 | `lattice_step` | `(ptr, len, mode) -> u64` | An `Input` in; a `Step` out |
 | `lattice_snapshot` | `() -> u64` | The encoded state |
 
-  A `u64` result is `ptr << 32 | len` of a guest buffer, valid until the next call. `mode`: 0 replay, 1 live. A trap, running out of fuel, or a malformed result kills the runner; the instance becomes `failed`. TBD: `wake_at` export.
+  A `u64` result is `ptr << 32 | len` of a guest buffer, valid until the next call. `mode`: 0 replay, 1 live. A trap, running out of fuel, or a malformed result kills the runner; the instance becomes `failed`. A trap in `lattice_snapshot` too: the reader gets an empty full state (test `a_snapshot_trap_fails_the_instance`). TBD: `wake_at` export.
 
   A viewer module (`export_viewer!`) exports `lattice_abi`, `lattice_alloc`, and the calls below. The guest holds the instance state (a `Replica`) and enforces the version order itself (Sync to viewers rule 6). The deck runs it with `lattice-wasm` (`WasmViewer`); a dead viewer draws nothing.
 

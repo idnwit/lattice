@@ -24,7 +24,7 @@ use lattice_app::{
 use lattice_package::Manifest;
 use lattice_proc_ipc::{EntryKind, ErrorCode, JournalInfo, Offset, OpenSpec, Reply, Request};
 
-use crate::delta_queue::{BootEpoch, Resume};
+use crate::delta_queue::BootEpoch;
 use crate::runner::{DynRunner, Input, Mode, Step};
 
 mod instance;
@@ -258,22 +258,19 @@ impl AppsRunner {
         )
     }
 
-    /// What a deck holding `have` of `inst/<iid>/state` needs; `None` for an unknown instance.
-    pub fn state_sync(&self, iid: InstanceId, have: Option<u64>) -> Option<StateSync> {
-        let inst = self.instances.get(&iid)?;
-        Some(match inst.deltas.resume(have) {
-            Resume::Deltas(d) => {
-                StateSync::Deltas(d.into_iter().map(|(v, b)| (v, b.to_vec())).collect())
-            }
-            Resume::FullState => StateSync::Full {
-                version: inst.deltas.version(),
-                bytes: inst
-                    .runner
-                    .as_ref()
-                    .map(|r| r.snapshot())
-                    .unwrap_or_default(),
-            },
-        })
+    /// What a deck holding `have` of `inst/<iid>/state` needs (`None` for an unknown
+    /// instance), and the effects: a runner that dies on the snapshot fails.
+    pub fn state_sync(
+        &mut self,
+        iid: InstanceId,
+        have: Option<u64>,
+    ) -> (Option<StateSync>, Vec<AppsEffect>) {
+        let mut out = Out::default();
+        let sync = self
+            .instances
+            .get_mut(&iid)
+            .map(|i| i.state_sync(have, &mut out));
+        (sync, self.finish(out))
     }
 
     /// A deck action on `worker/apps`. Returns the effects and the result for `ActionResult`.
