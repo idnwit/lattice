@@ -34,9 +34,9 @@ Contract tests are `#[ignore = "contract: …"]`. Implementing a body un-ignores
 | `lattice-quic` | adapter | direct-only mode and relay mode (relay path only) implemented, tested; direct paths in relay mode wait for M2.5 | 01-transport (Paths) |
 | `lattice-worker` | host | implemented, tested (apps runner with a fake daemon, host end to end over in-memory fakes) | 04-worker, 02-sync |
 | `lattice-deck-core` | host | implemented, tested (replica, link over a fake transport); no session or layout model yet | 05-deck, specs/03-sessions |
-| `latticed-proc` | bin (`proc`) | implemented, tested (journal proptest, end-to-end daemon test) | 04-worker |
+| `latticed-proc` | bin (frozen) | implemented, tested (journal proptest, end-to-end daemon test) | 04-worker |
 | `latticed` | bin | implemented (ships no app; WASM package loader and cache) | 04-worker, 06-apps |
-| `lattice-relay` | bin (`relay`) | implemented, tested (UDP loop over `RelayEngine`, localhost exchange test) | 08-infrastructure |
+| `lattice-relay` | bin | implemented, tested (UDP loop over `RelayEngine`, localhost exchange test) | 08-infrastructure |
 | `lattice-deck-ui` | ui | implemented, tested (components, layouts, workspace pieces; gallery and PoC headless tests) | 05-deck, design-system, specs/03-sessions |
 | `lattice-deck` | bin | M1 PoC shell (tabs, splits, `+` menu, app picker, close confirmation, mobile pager); WASM viewers and the view-tree interpreter; links no app crate | 05-deck, specs/03-sessions |
 | `lattice` | bin | placeholder | — |
@@ -72,12 +72,12 @@ TBD: a deck that disconnects leaves its instance running (persistent by design).
 | macOS, deck, mobile layout | `LATTICE_DECK_LAYOUT=mobile cargo run -p lattice-deck` | 390×844 window |
 | macOS, UI gallery (canvas screens) | `cargo run -p lattice-deck-ui --example gallery` | Add `LATTICE_DECK_LAYOUT=mobile` for the phone size |
 | macOS, workspace PoC | `LATTICE_GALLERY=poc cargo run -p lattice-deck-ui --example gallery` | `+` menu, `⌘D` / `⌘⇧D` splits with the app picker, `⌘W` with a confirmation |
-| iOS simulator | `cd crates/deck/shell && nsh run --target ios --device "iPhone 16 Pro"` | Needs the `nsh` CLI 0.7.0 to match `nsh-core =0.7.0` (the v0.7.0 release `install.sh`; brew installs latest), Xcode, an iOS runtime |
+| iOS simulator | `cd bins/deck && nsh run --target ios --device "iPhone 16 Pro"` | Needs the `nsh` CLI 0.7.0 to match `nsh-core =0.7.0` (the v0.7.0 release `install.sh`; brew installs latest), Xcode, an iOS runtime |
 
 Interactive flows run on the real platforms with `nsh test nsh.json --target macos|ios`, steps on stdin (`await app.press("role:tab[db-shell]")`, `await app.screenshot("x.png")`).
 The iOS test host builds QuickJS (nsh tooling, not the product). It needs `BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios_sim="--sysroot=$(xcrun --sdk iphonesimulator --show-sdk-path)"`.
 
-The gallery runs on the platforms the same way: `cd crates/deck/ui && nsh test nsh.json --target macos`. Its `nsh.json` points `"rust"` at `examples/gallery`, a harness crate (own empty workspace, not a member) that mounts the example's `Gallery` root: the nsh CLI mounts roots from a library only.
+The gallery runs on the platforms the same way: `cd crates/hosts/deck-ui && nsh test nsh.json --target macos`. Its `nsh.json` points `"rust"` at `examples/gallery`, a harness crate (own empty workspace, not a member) that mounts the example's `Gallery` root: the nsh CLI mounts roots from a library only.
 
 NSH 0.7 uses window model v2: the host window never shows, so `DeckApp` and `Gallery` declare their own `window()`.
 The `nsh` CLI finds the root through `nsh.json` (`"root"`) and the crate's `#[native_module]`.

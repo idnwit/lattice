@@ -1,0 +1,37 @@
+exports = ["worker", "control", "proc-ipc", "deck-core", "deck-ui"]
+
+[[brick]]
+name = "deck-core"
+members = ["path:deck-core/"]
+desc = "Deck host: worker links, pairing, sessions and panes model, instance replicas. No UI"
+
+[[brick]]
+name = "proc-ipc"
+members = ["path:proc-ipc/"]
+desc = "latticed <-> latticed-proc TLV codec and v1 messages. Frozen v1"
+
+[[brick]]
+name = "worker"
+members = ["path:worker/"]
+desc = "Worker host: proc daemon client, journals, apps runner, state streams, serves deck connections"
+
+[[brick]]
+name = "deck-ui"
+members = ["path:deck-ui/"]
+desc = "NSH UI library: tokens, components, workspace, desktop and mobile layouts (D39, D42)"
+
+[[brick]]
+name = "control"
+members = ["path:control/"]
+desc = "Control socket codec (specs/11) and config.toml model: keys, canonical host, relay URL, precedence (specs/10). Sans-IO"
+
+[[rule]]
+from = "worker"
+to = "proc-ipc"
+reason = "only the worker host speaks proc IPC v1 (trust boundary)"
+
+[[link]]
+from = "worker"
+to = "proc-ipc"
+kinds = ["uses"]
+reason = "the worker host is the client of latticed-proc over the unix socket"

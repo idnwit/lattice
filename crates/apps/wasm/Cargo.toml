@@ -1,6 +1,7 @@
 [package]
 name = "lattice-wasm"
 description = "WASM host for app runners and viewers (ABI v0, D43): wasmtime modules driven as DynRunner and DynViewer."
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

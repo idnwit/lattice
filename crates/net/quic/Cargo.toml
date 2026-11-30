@@ -1,6 +1,7 @@
 [package]
 name = "lattice-quic"
 description = "One sans-IO node over quinn-proto: relay and direct paths under one virtual address. Implements lattice-transport."
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

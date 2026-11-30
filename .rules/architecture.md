@@ -18,22 +18,28 @@ Adapted from luvox `BRICKIE.md` and `AGENTS.md`.
 
 ## Map
 
-The graph is a zoomable map ([BRICKIE.md](../BRICKIE.md)): six subsystems at L0, each a composite whose crates live in `crates/<subsystem>/`. `brickie design show` prints the levels, exports, rules and links; this tree only names each crate's kind, which rules 3 and 4 and `engineering.md` use. Package names are in brackets where they differ from the folder.
+The graph is a zoomable map ([BRICKIE.md](../BRICKIE.md)). L0 holds 9 boxes and is full: five binary leaves in `bins/<name>/` (the BRICKIE.md rule 1 exception) and four library composites whose crates live in `crates/<composite>/`. `brickie design show` prints the levels, exports, rules and links; this tree only names each crate's kind, which rules 3 and 4 and `engineering.md` use. Package names are in brackets where they differ from the folder.
 
 ```
+bins/       binaries: L0 leaves
+  latticed                             bin       worker daemon
+  latticed-proc                        bin       process daemon (frozen)
+  deck [lattice-deck]                  bin       macOS + iOS app on NSH
+  cli [lattice]                        bin       CLI: add-deck, config
+  relay [lattice-relay]                bin       public UDP relay
 crates/
-  common/   base: shared by every subsystem
-    key [lattice-key]                  base      NodeId, node key
-    state [lattice-state]              base      synced types
-    state-macros [lattice-state-macros] base     #[derive(Synced)]
-    files [lattice-files]              base      dir lock, atomic writes (sync std + flock)
-  net/      platform
+  hosts/    lib: node hosts and their local protocols
+    worker [lattice-worker]            host      proc client, apps runner, state streams
+    control [lattice-control]          contract  control socket codec, worker config model
+    proc-ipc [lattice-proc-ipc]        base      TLV codec, v1 fixtures
+    deck-core [lattice-deck-core]      host      worker links, instance replicas
+    deck-ui [lattice-deck-ui]          ui        NSH components, layouts, tokens
+  net/      lib, platform
     transport [lattice-transport]      contract  Transport/Conn traits, PathInfo, LinkStatus
     relay-proto [lattice-relay-proto]  contract  relay codec, token table, relay engine
     sync-proto [lattice-sync-proto]    contract  sync wire messages, framing
     quic [lattice-quic]                adapter   one owner task per node over quinn-proto (D56)
-    relay [lattice-relay]              bin       public UDP relay
-  apps/     platform
+  apps/     lib, platform
     app [lattice-app]                  contract  App trait, Ctx, instance records
     app-macros [lattice-app-macros]    base      #[interface]
     app-guest [lattice-app-guest]      contract  ABI v0 guest glue
@@ -41,28 +47,22 @@ crates/
     wasm [lattice-wasm]                adapter   wasmtime host, ABI v0
     builtin-apps [lattice-builtin-apps] contract built-in packages, embedded (D44)
     echo, terminal [lattice-app-*]     app       built-in apps, built to WASM (D42–D44)
-  proc/     frozen
-    latticed-proc                      bin       process daemon
-    proc-ipc [lattice-proc-ipc]        base      TLV codec, v1 fixtures
-  worker/   node
-    cli [lattice]                      bin       CLI + lattice-hook
-    latticed                           bin       worker daemon
-    host [lattice-worker]              host      proc client, apps runner, state streams
-    control [lattice-control]          contract  control socket codec, worker config model
-  deck/     node
-    shell [lattice-deck]               bin       macOS + iOS app on NSH
-    core [lattice-deck-core]           host      worker links, instance replicas
-    ui [lattice-deck-ui]               ui        NSH components, layouts, tokens
+  common/   lib, base: shared by every library
+    key [lattice-key]                  base      NodeId, node key
+    state [lattice-state]              base      synced types
+    state-macros [lattice-state-macros] base     #[derive(Synced)]
+    files [lattice-files]              base      dir lock, atomic writes (sync std + flock)
 ```
 
-`proc` has 2 children under the trust-boundary exception to BRICKIE.md rule 2: it exports only `proc-ipc`, and only `worker` has a road to it. The roads between subsystems live only in the design, never here (BRICKIE.md rule 17). Planned crates (`lattice-sync`, `lattice-layout`, `lattice-identity`, `lattice-app-wit`, `lattice-vt`) join a subsystem when their code lands. Status per crate: [docs/architecture/09-platform-l1.md](../docs/architecture/09-platform-l1.md).
+Every brick, leaf or composite, has a `README.md` that is the single source of its root module docs (BRICKIE.md rule 18). Binary leaves link to exact children today (`latticed-proc -> hosts/proc-ipc`, `relay -> net/relay-proto`; `deck` has no link to `hosts/worker`). An L0 rule cannot name a child, though: `latticed-proc -> hosts`, `relay -> net` and `tag:bin -> tag:lib` would also allow a new link to any other exported child. What keeps the narrow edges is `scripts/check-proc-deps.sh` (latticed-proc and proc-ipc, dev-deps included) and the `deny.toml` wrappers (production edges: `lattice-quic`, `lattice-transport`, `lattice-sync-proto` keep the relay off; `lattice-worker`, `lattice-proc-ipc` keep the deck and cli off). Each rule's reason names its check. Inside `hosts`, the only rule is `worker -> proc-ipc`: only the worker host speaks proc IPC v1. The roads between boxes live only in the design, never here (BRICKIE.md rule 17). Planned crates (`lattice-sync`, `lattice-layout`, `lattice-identity`, `lattice-app-wit`, `lattice-vt`) join a composite when their code lands; L0 is full, so a new binary means regrouping first. Status per crate: [docs/architecture/09-platform-l1.md](../docs/architecture/09-platform-l1.md).
 
 ### Source-side checks
 
 Two tools split the job:
 
-- brickie checks the roads between subsystems and inside each one. It checks an edge at the lowest common ancestor, so an L0 road opens to every child of the source subsystem.
-- `deny.toml` (`cargo deny check bans`, production edges only) checks which crate may use which: each guarded crate lists its allowed direct dependents in `wrappers`, which also forbids every other crate from using it.
+- brickie checks the roads between L0 boxes and inside each composite. It checks an edge at the lowest common ancestor. A binary leaf's links name exact children, so its edges are exact. A road out of a composite (`hosts -> net`) opens to every child of that composite.
+- `deny.toml` (`cargo deny check bans`, production edges only) checks which crate may use which: each guarded crate lists its allowed direct dependents in `wrappers`, which also forbids every other crate from using it. It closes the gap a composite's road leaves open (for example `lattice-control` reaching `lattice-quic`).
+- `scripts/check-proc-deps.sh` (CI job `proc-deps`, in `ci-ok`) checks the frozen daemon: `latticed-proc`'s non-dev dependencies are a subset of `lattice-proc-ipc` and `rustix`, and `lattice-proc-ipc` has none.
 
 Guarded crates and why:
 
@@ -80,7 +80,7 @@ Guarded crates and why:
 
 Test-only edges are not in the cargo-deny graph; brickie checks them as `--scope test` links.
 
-TBD: the brickie feature that would make `deny.toml` unnecessary for crate edges: a child-qualified `from` at the lowest common ancestor (`worker/host -> proc/proc-ipc`), or an `imports` list on a composite.
+TBD: the brickie feature that would make `deny.toml` unnecessary for crate edges: a child-qualified `from` at the lowest common ancestor (`hosts/deck-core -> net/transport`), or an `imports` list on a composite.
 
 ## Forbidden edges
 
@@ -98,7 +98,7 @@ Sans-IO cores need one driver. Shared mutable memory is forbidden in our code.
 
 1. Every piece of mutable state has exactly one owner: one task or thread that reaches it through `&mut`. Others reach it only by message: a bounded channel to the owner, a `oneshot` for the reply.
 2. A sans-IO core takes `&mut self`, returns actions, and has one caller: its owner task.
-3. Forbidden in `crates/`: `std::sync::{Mutex, RwLock, Condvar, Barrier, Once, OnceLock, LazyLock}`, every `std::sync::atomic` type, `tokio::sync::{Mutex, RwLock, Semaphore, Notify, OnceCell, SetOnce, Barrier}`, `std::cell::{Cell, RefCell, OnceCell, LazyCell, UnsafeCell}`, `futures::lock::Mutex`, `parking_lot`, `arc-swap`, `dashmap`, `once_cell`. `OnceLock` and `LazyLock` stay forbidden even for immutable statics. Unbounded channels are forbidden too: `tokio::sync::mpsc::{unbounded_channel, UnboundedSender, WeakUnboundedSender, UnboundedReceiver}`, `futures_channel::mpsc::{unbounded, UnboundedSender, UnboundedReceiver}`, `std::sync::mpsc::{channel, Sender}`.
+3. Forbidden in `crates/` and `bins/`: `std::sync::{Mutex, RwLock, Condvar, Barrier, Once, OnceLock, LazyLock}`, every `std::sync::atomic` type, `tokio::sync::{Mutex, RwLock, Semaphore, Notify, OnceCell, SetOnce, Barrier}`, `std::cell::{Cell, RefCell, OnceCell, LazyCell, UnsafeCell}`, `futures::lock::Mutex`, `parking_lot`, `arc-swap`, `dashmap`, `once_cell`. `OnceLock` and `LazyLock` stay forbidden even for immutable statics. Unbounded channels are forbidden too: `tokio::sync::mpsc::{unbounded_channel, UnboundedSender, WeakUnboundedSender, UnboundedReceiver}`, `futures_channel::mpsc::{unbounded, UnboundedSender, UnboundedReceiver}`, `std::sync::mpsc::{channel, Sender}`.
 4. Allowed: `tokio::sync::{mpsc (bounded), oneshot, watch, broadcast}`; `std::sync::mpsc::sync_channel` (`SyncSender`) between sync threads; `futures-channel::oneshot` in crates without tokio (contract and base crates). `watch` only publishes what its owner computed, with one exception: a handle-to-owner signal (a latch or counter) that handles write only through `send_if_modified` or `send_modify` and that only the owner loop reads (`docs/architecture/12-node.md` rules 18–19); a `watch::Ref` never outlives one expression. `Arc<T>` only for immutable `T`.
 5. Scope: our code. Dependencies may lock inside (tokio channels, wasmtime `Engine`, rustls, NSH). When a dependency API demands `Send + Sync` state behind `&self` callbacks, the shared part holds only a channel end.
 6. Platform boundaries. tokio: tasks share nothing mutable; they talk over channels. NSH (`lattice-deck`, `lattice-deck-ui` only): UI state may live in NSH `Signal`/`Stored` on the engine thread; network and core state never do; the engine thread and tokio tasks talk only over channels. wasmtime: one owner per `Store` (the runner or viewer host); the `Engine` is shared immutably.
@@ -144,7 +144,7 @@ Steps: M2.15 step 1 small removals (done: no rows left); step 2 calls (done: no 
 
 ## Brickie
 
-Design philosophy (zoom levels, OOP, KISS, DRY): [BRICKIE.md](../BRICKIE.md). Run `brickie llms.txt` for exact syntax. L0 tags: `node` (worker, deck), `platform` (net, apps), `base` (common); `proc` has no tag and only `worker` reaches it. Inside a subsystem, rules name the crates or local tags (`bin` in worker; the `runtime` and `format` rows in apps).
+Design philosophy (zoom levels, OOP, KISS, DRY): [BRICKIE.md](../BRICKIE.md). Run `brickie llms.txt` for exact syntax. L0 tags: `bin` (latticed, deck, cli), `lib` (hosts, net, apps, common), `platform` (net, apps), `base` (common). `relay` and the frozen `latticed-proc` have no tag: each has its own rules (`relay -> net`, `relay -> common`, `latticed-proc -> hosts`). Inside a composite, rules name the crates or local tags (the `runtime` and `format` rows in apps).
 
 - Never hand-edit any `brickie.toml` (root or nested). Change them only through `brickie design`.
 - Run `brickie design show` before every design edit. Never reuse a remembered base.

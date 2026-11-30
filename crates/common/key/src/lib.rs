@@ -1,31 +1,4 @@
-//! Node identity: the ed25519 key every worker and deck holds.
-//!
-//! A [`NodeId`] is a node's ed25519 public key. It is also its transport
-//! address (`docs/architecture/03-identity-security.md`). A [`NodeKey`] is the
-//! secret half; it signs relay registrations and sync changes.
-//!
-//! This crate owns key types only. It does no I/O: callers load secret bytes
-//! from disk or the Keychain and generate them from the OS RNG.
-//! The device list, content keys, and pairing live in `lattice-identity`
-//! (not yet created).
-//!
-//! # Usage
-//!
-//! ```
-//! use lattice_key::{NodeKey, SecretKeyBytes};
-//!
-//! let key = NodeKey::from_secret(SecretKeyBytes::new([7; 32]));
-//! let sig = key.sign(b"hello");
-//! assert!(key.node_id().verify(b"hello", &sig).is_ok());
-//! ```
-//!
-//! # Key items
-//!
-//! - [`NodeId`]: public key, `Copy`, ordered, serde as 32 raw bytes.
-//! - [`NodeKey`]: signing key with a redacting `Debug`.
-//! - [`Signature`]: 64-byte ed25519 signature.
-//! - [`KeyError`]: invalid key or signature, with a stable [`KeyError::code`].
-
+#![doc = include_str!("../README.md")]
 #![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 #![deny(clippy::cast_possible_truncation)]
 

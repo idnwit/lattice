@@ -1,6 +1,7 @@
 [package]
 name = "lattice-transport"
 description = "Transport contract: Transport and Conn traits, PathInfo, LinkStatus. Sans-IO."
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

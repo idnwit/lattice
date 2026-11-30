@@ -22,10 +22,12 @@ In brickie terms, a level is one `brickie.toml`. A region is a composite brick w
    - L2: modules inside a large crate.
 
    Never put a crate beside a subsystem, or a module beside a crate.
+   - Exception: binaries may sit at L0 as leaf bricks next to library composites. There are few of them, and leaves keep their edges exact: each link names the composite's child it uses (`bin -> net/quic`), never a whole subsystem. Most carry the tag `bin` and share one rule; a binary with its own narrower rules (a frozen daemon, a public relay) stays untagged.
 2. **3 to 9 boxes per level.**
    - More than 9: group them into composites.
    - Fewer than 3: flatten the level into its parent.
    - Exception: a composite that marks a trust boundary may have 2 children. Its `exports` and the missing roads into it are the boundary.
+   - A level with 9 boxes is full. L0 fills first once binaries sit there: a new box at a full level means regrouping first, for example nesting two leaves into a composite.
 3. **Zoom only where there is detail worth hiding.** Depth follows size, not symmetry. Most trees need 2 levels and rarely 3.
 4. **Every box has a one-line description in its level's vocabulary.**
    - An L0 description names a capability: "dials and keeps peer connections".
@@ -43,7 +45,7 @@ In brickie terms, a level is one `brickie.toml`. A region is a composite brick w
 ### KISS
 
 10. **Edges point down; no cycles at any level.**
-11. **Check an edge at the lowest common ancestor.** An edge from `deck/core` to `net/transport` is the L0 road `deck -> net`. Siblings never see each other's insides.
+11. **Check an edge at the lowest common ancestor.** An edge from `hosts/deck-core` to `net/transport` is the L0 road `hosts -> net`. Siblings never see each other's insides.
 12. **Few rules per level (about 8 or fewer), links as their instances.**
     - A `[[rule]]` states a principle a human owns, for example "binaries pick the concrete I/O".
     - A `[[link]]` is one allowed road with its reason.
@@ -58,6 +60,10 @@ In brickie terms, a level is one `brickie.toml`. A region is a composite brick w
     - A layer order is declared once, in the composite it orders.
 16. **Shared code has one home.** A box shared by two or more real users sits at the lowest level both can reach. A shared box with one user is a smell; inline it.
 17. **One source of truth per view.** `brickie.toml` owns the graph. Prose docs link to it and explain the *why*. They never copy the edge list.
+18. **Every brick has a `README.md` that is the single source of its root module docs.**
+    - A crate brick: `README.md` in the crate folder, `readme = "README.md"` in its `Cargo.toml`, and the crate root (`lib.rs` or `main.rs`) starts with `#![doc = include_str!("../README.md")]` and has no other `//!`.
+    - A composite: `README.md` next to its `brickie.toml`, with what the box does at its level and a table of its children, one line of responsibility each.
+    - Skeleton: a one-line summary; responsibilities and what the brick is not responsible for; design (key types, data flow, invariants) linking docs and decisions instead of copying them; usage examples that compile as doctests; errors and invariants where they apply. `brickie llms.txt` › Documenting a brick has the doctest rules.
 
 ## Smells
 
@@ -71,6 +77,7 @@ In brickie terms, a level is one `brickie.toml`. A region is a composite brick w
 | Same-layer siblings that depend on each other | Split the layer, or merge the boxes |
 | A test-only edge that goes up a level | Move the test to the upper box, or a `--scope test` link with its reason |
 | A stale description after a refactor | Update it in the same PR |
+| Module docs in `//!` beside an included `README.md`, or a brick with no README | Fold the `//!` into the README (rule 18) |
 
 ## Working with brickie
 
@@ -85,9 +92,10 @@ In brickie terms, a level is one `brickie.toml`. A region is a composite brick w
 
 ## Review checklist
 
-- [ ] Each level holds only one kind of box, with 3–9 boxes.
+- [ ] Each level holds only one kind of box, with 3–9 boxes (binary leaves at L0 excepted).
 - [ ] Each description is one line, at its level, and current.
 - [ ] Every cross-composite edge goes through `exports`.
 - [ ] Every link has a reason, and some rule allows it.
 - [ ] No upward edge and no cycle; test-only exceptions are scoped and justified.
 - [ ] No shared box with a single user.
+- [ ] Every brick has a current `README.md`; each crate root includes it as its only module docs.

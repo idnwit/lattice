@@ -1,31 +1,4 @@
-//! L1 transport contract: how two nodes connect, as seen from above L1.
-//!
-//! Owner spec: `docs/architecture/01-transport.md`.
-//! Nothing above L1 imports `quinn` types. Hosts (`lattice-worker`,
-//! `lattice-deck-core`) use only the traits here. `lattice-quic` implements
-//! them over a sans-IO node on quinn-proto.
-//!
-//! # Usage
-//!
-//! ```no_run
-//! use lattice_transport::{Conn, Transport};
-//!
-//! async fn ping<T: Transport>(t: &T, peer: lattice_key::NodeId) -> Result<(), lattice_transport::TransportError> {
-//!     let conn = t.connect(peer).await?;
-//!     let _path = conn.path(); // "relay · 64ms" until the direct path validates
-//!     Ok(())
-//! }
-//! ```
-//!
-//! # Key items
-//!
-//! - [`Transport`], [`Conn`], [`SendStream`], [`RecvStream`]: the L1 boundary.
-//! - [`CloseReason`]: why a node closes a connection; the peer sees [`TransportError::Refused`].
-//! - [`PathInfo`], [`PathKind`]: what the status bar shows.
-//! - [`LinkStatus`]: path and health of one connection, from [`Conn::status_changed`].
-//! - [`HomeRelay`]: where a node registers.
-//! - [`RelayStatus`], [`Registration`], [`RelayError`]: how one relay registration stands.
-
+#![doc = include_str!("../README.md")]
 #![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 #![deny(clippy::cast_possible_truncation)]
 

@@ -1,31 +1,4 @@
-//! App packages: what a deck ships and a worker runs (D44; 06-apps.md, Distribution, Manifest).
-//!
-//! A package is one blob: the manifest (from `app.toml`), the runner module (`runner.wasm`),
-//! and the viewer module (`viewer.wasm`). Its id is the blake3 hash of its bytes, so
-//! a worker that fetched it from a deck checks it before running it ([`Package::verify`]).
-//! Built-in apps are packaged at build time (`lattice-builtin-apps`) and embedded in the
-//! deck; an app installed later travels the same way.
-//!
-//! Encoding: postcard of [`Package`] (D19). TBD: chunking for packages over one sync frame
-//! (1 MiB, `lattice-sync-proto`); signatures for third-party apps (06-apps.md, Permissions).
-//!
-//! # Usage
-//!
-//! ```
-//! use lattice_package::{Manifest, Package};
-//!
-//! # fn run(manifest: Manifest, runner: Vec<u8>, viewer: Vec<u8>) -> Result<(), lattice_package::PackageError> {
-//! let bytes = Package::new(manifest, runner, viewer).encode()?;
-//! let hash = lattice_package::hash(&bytes);
-//! let package = Package::verify(&hash, &bytes)?; // what a worker does with a fetched blob
-//! # Ok(()) }
-//! ```
-//!
-//! # Key items
-//!
-//! - [`Manifest`], [`SpawnTemplate`]: `app.toml`. `Manifest::from_toml` with feature `toml`.
-//! - [`Package`]: manifest, runner and viewer modules; [`hash`], [`Package::verify`].
-//! - [`PackageError`].
+#![doc = include_str!("../README.md")]
 
 use lattice_app::{AppId, PackageHash};
 use serde::{Deserialize, Serialize};

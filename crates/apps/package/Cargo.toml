@@ -1,6 +1,7 @@
 [package]
 name = "lattice-package"
 description = "App packages (D44): app.toml manifest, package bytes, blake3 hash and verification."
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

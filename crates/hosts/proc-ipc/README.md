@@ -1,0 +1,61 @@
+# lattice-proc-ipc
+
+Local IPC between `latticed` and the frozen process daemon `latticed-proc`: frames and v1 messages.
+
+## Responsibilities
+
+- Splits a byte stream into frames ([`FrameDecoder`]) and bounds them ([`MAX_FRAME_LEN`]).
+- Encodes and decodes the v1 messages ([`Request`], [`Reply`]).
+- Defines the ids both daemons share ([`JournalId`], [`ProcId`], [`Offset`], [`EntryKind`]).
+- Names the per-user runtime dir and the socket path ([`runtime_dir`], [`default_socket_path`],
+  [`SOCKET_ENV`]).
+
+Not responsible for:
+
+- Socket I/O: it is sans-IO. The daemons own the sockets.
+- Anything beyond std: `latticed-proc` links this crate (`.rules/architecture.md`, forbidden edges).
+
+## Design
+
+Owner spec: `docs/architecture/04-worker.md` › Local IPC.
+
+| Item | Role |
+|---|---|
+| [`FrameDecoder`] | Incremental frame splitter for a byte stream. |
+| [`Request`] / [`Reply`] | v1 messages; [`encode_request`], [`decode_request`], [`encode_reply`], [`decode_reply`]. |
+| [`JournalId`], [`EntryKind`] | One journal per app instance; entries are process output and exits. |
+| [`ProcId`], [`Offset`] | Process ids and journal offsets shared by both daemons. |
+| [`Frame`], [`FrameError`] | One frame and the errors that end a connection. |
+
+Frame: `u32 len | u16 type | u16 flags | TLV payload (u16 tag, u32 len, bytes)`. Integers are
+big-endian. `len` counts the payload only.
+
+Compatibility: `Hello{version, features}` comes first ([`PROTOCOL_VERSION`]). Unknown tags are
+ignored. Unknown types get `Error{unsupported}`.
+
+## Usage
+
+```rust
+use lattice_proc_ipc::{FrameDecoder, Request, decode_request, encode_request};
+
+let mut wire = Vec::new();
+encode_request(&Request::List, &mut wire);
+let mut dec = FrameDecoder::new();
+dec.push(&wire);
+let frame = dec.next_frame()?.expect("one whole frame");
+assert_eq!(decode_request(&frame)?, Some(Request::List));
+# Ok::<(), lattice_proc_ipc::FrameError>(())
+```
+
+## Errors
+
+[`FrameError`] ends a connection. [`FrameError::code`] gives a stable code: `ipc.too_long`,
+`ipc.truncated`, `ipc.missing_tag`, `ipc.bad_value`.
+
+## Invariants
+
+- v1 is frozen: v1 semantics never change; later versions only add optional tags.
+- Golden v1 fixtures in `tests/fixtures` guard the format and are never regenerated
+  (`.rules/verification.md`).
+- The runtime dir is per user: `$XDG_RUNTIME_DIR/lattice`, else `$TMPDIR/lattice-<uid>`, else
+  `/tmp/lattice-<uid>`. `$LATTICE_PROC_SOCK` overrides the socket path.

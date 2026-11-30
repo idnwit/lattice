@@ -138,7 +138,7 @@ pub enum RelayMsg<'a> {
         /// Nonce of the `REGISTER` this answers (rule 15).
         nonce: [u8; 16],
     },
-    /// Node → relay, every 25 s. Encoded with [`KEEPALIVE_PAD_LEN`] zero bytes; a shorter
+    /// Node → relay, every 25 s. Encoded with `KEEPALIVE_PAD_LEN` zero bytes; a shorter
     /// one does not decode, so it never gets a bigger `PONG` (rule 23).
     Keepalive {
         /// Registration token.

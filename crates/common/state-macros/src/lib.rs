@@ -1,17 +1,4 @@
-//! `#[derive(Synced)]` for app state structs.
-//!
-//! Use it through `lattice-state` (`use lattice_state::Synced;`): the trait and the derive
-//! share the name, as serde's do. Generated code names `::lattice_state` and
-//! `::lattice_state::__private::serde`, so an app needs no direct `serde` path for the
-//! generated change type.
-//!
-//! Contract: `docs/architecture/06-apps.md` › State.
-//! Ported from realtime-workspace rtf-macros (RFC-0005 §6); only the `Synced` derive.
-//!
-//! # Key items
-//!
-//! - [`macro@Synced`]: implements `lattice_state::Synced` for a struct with named fields and
-//!   emits its `<Name>Change` type.
+#![doc = include_str!("../README.md")]
 
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as Tokens;

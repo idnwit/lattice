@@ -1,4 +1,4 @@
-exports = ["transport", "sync-proto", "quic"]
+exports = ["transport", "sync-proto", "quic", "relay-proto"]
 [[brick]]
 name = "transport"
 members = ["path:transport/"]
@@ -19,11 +19,6 @@ name = "quic"
 members = ["path:quic/"]
 desc = "sans-IO Node over quinn-proto with NetCore, one owner task per node; implements Transport"
 
-[[brick]]
-name = "relay"
-members = ["path:relay/"]
-desc = "Public UDP relay binary: forwards ciphertext, never decrypts"
-
 [[rule]]
 from = "quic"
 to = "transport"
@@ -33,11 +28,6 @@ reason = "the QUIC node implements the Transport contract"
 from = "quic"
 to = "relay-proto"
 reason = "the QUIC node registers with relays and wraps its packets in SEND/RECV"
-
-[[rule]]
-from = "relay"
-to = "relay-proto"
-reason = "the relay runs the sans-IO relay engine; never sync, transport or quic (forbidden edges)"
 
 [[link]]
 from = "quic"
@@ -50,9 +40,3 @@ from = "quic"
 to = "relay-proto"
 kinds = ["uses"]
 reason = "registers with relays, pings peers, wraps SEND and unwraps RECV"
-
-[[link]]
-from = "relay"
-to = "relay-proto"
-kinds = ["uses"]
-reason = "drives the relay engine from a UDP loop"
