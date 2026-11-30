@@ -11,14 +11,14 @@ A worker has two parts: the process daemon and `latticed`, which holds connectiv
 | Daemon | Role | Updates |
 |---|---|---|
 | `latticed-proc` (process daemon) | Spawn children, own PTY masters, reap exits, keep one **journal** per app instance | Frozen. Never restarts in normal operation |
-| `latticed` (connectivity daemon + apps runner) | Transport, sync, runners, hook ingestion, file access, SSH endpoint | Any time. Restart never kills processes; runners rebuild from journals |
+| `latticed` (connectivity daemon + apps runner) | Transport, sync, runners, hook ingestion, file service ([14-fs.md](14-fs.md)), tunnel targets and the embedded SSH server ([16-tunnel.md](16-tunnel.md), [17-ssh-ingress.md](17-ssh-ingress.md)) | Any time. Restart never kills processes; runners rebuild from journals |
 
 Pattern: dtach/abduco minimalism for the process daemon. tmux/zellij/shpool keep VT state in the daemon that owns PTYs, so upgrading kills sessions. We avoid that.
 
 ## Principle
 
 1. `latticed-proc` keeps as much history as its budget allows, so a runner can always rebuild.
-2. `latticed` keeps no app state on disk. Restore reads only journals.
+2. `latticed` keeps no app state on disk, with narrow exceptions in its data dir (D62): worker KV (../caps/kv.md) and platform data such as `worker/projects`. Restore reads journals for everything else.
 3. A runner trims its journal at clean points, so history stays small (06-apps.md › Clean points).
 
 ## Journal
@@ -198,6 +198,12 @@ One tag table serves every message:
 - **Restart recovery**: `List`, then per journal: new runner from `meta`, `start` with effects dropped, `Subscribe{from_off: start_off}`, replay to `end_off`, then live.
 - Effects are not run during replay. After replay, the `terminal` runner sends a resize nudge so TUIs redraw.
 - Every process belongs to an instance. `Spawn` always names a journal.
+- Serves `worker/projects` (specs/12-projects.md), persisted in its data dir. Per project it serves `prj/<prj>/fs`, `prj/<prj>/dir/<id>`, `prj/<prj>/file/<id>`, and `prj/<prj>/ports`.
+- Holds one fs watcher for the whole process: one inotify instance on Linux, one FSEvents stream on macOS (15-fs-watch.md).
+- Scans `LISTEN` sockets of each project's process trees for port detection (16-tunnel.md › Ports).
+- At `create`, allocates a free port per manifest `[ports.<name>]` and draws each `[secrets.<name>]`; both go into `meta` (D61). A viewer-only instance gets a process-less journal.
+- Hosts the worker sides of capabilities: `dev.lattice.fs`, `dev.lattice.ports`, `dev.lattice.kv` (18-capabilities.md).
+- SSH shells of the embedded server run under `latticed-proc`, like terminal PTYs. A lost SSH channel hangs them up (17-ssh-ingress.md).
 
 ## Structured events from processes
 

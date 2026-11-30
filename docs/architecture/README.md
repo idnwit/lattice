@@ -70,6 +70,12 @@ Product features are **apps** on top of a generic platform.
 | 11 | [recovery-scenarios.md](11-recovery-scenarios.md) | Timestamped recovery scenarios and their TTR |
 | 12 | [node.md](12-node.md) | L1: sans-IO `Node`, owner loop over quinn-proto, handles, test harness (D56) |
 | 13 | [path-control.md](13-path-control.md) | L1: 1 s peer ping, path liveness and RTT, peer health, path selector (D58) |
+| 14 | [fs.md](14-fs.md) | File service: contract, `MemFs`/`LocalFs`/`RemoteFs`, CRUD actions, byte streams, confinement, trash (D59) |
+| 15 | [fs-watch.md](15-fs-watch.md) | Directory and file streams, OS watchers, debounce, the `files` app, resource estimate |
+| 16 | [tunnel.md](16-tunnel.md) | Tunnels: target × listener, principals, `TunnelOpen`, priority, stream budget, backpressure, port detection, listener engine, examples (D60) |
+| 17 | [ssh-ingress.md](17-ssh-ingress.md) | Embedded SSH server, deck `ssh-proxy`, ingress node |
+| 18 | [capabilities.md](18-capabilities.md) | Capability core: who does what, `Needs`/`Env`/`Got`/`Cx`/`Ctx`, the `#[capability]` contract, core ABI, manifest `[caps.*]`, `[ports.*]`, `[secrets.*]`, versioning, determinism (D63). Each capability: [../caps/README.md](../caps/README.md) |
+| 19 | [deck-proxy.md](19-deck-proxy.md) | `DeckProxy`, the app browser, tunnels on iOS |
 | — | [decisions.md](decisions.md) | Decision log and open questions |
 
 ## Naming

@@ -202,12 +202,16 @@ One QUIC connection per peer pair.
 | stream data | one bi stream per subscribed stream | `Snapshot`, `Change`, `Ack` |
 | input | one bi stream per interactive process | keystrokes, resize, signals |
 | blobs | bi stream per request | `BlobRequest` → chunks |
+| fs bytes | bi stream per read or write | `FsRead` → `FsData`; `FsWrite` + chunks ([14-fs.md](14-fs.md)) |
+| tunnel | bi stream per accepted connection | `TunnelOpen`, then raw bytes ([16-tunnel.md](16-tunnel.md)) |
 | fast state (v2) | datagrams | mosh-style screen diffs |
 
 1. One stream per process. Loss in one session never stalls another.
 2. Keystrokes always go on a reliable stream.
 3. Terminal output v1 = reliable stream. v2 may add datagram screen-state mode.
 4. `path()` exposes `direct · 18ms` / `relay · 64ms` to the UI.
+5. Priority: control and state streams high; fs and tunnel byte streams low, via quinn-proto stream priority (16-tunnel.md › Priority). A bulk transfer never delays terminal echo past a bound (TBD: value).
+6. At most 1024 concurrent bidi streams per connection (proposed). Tunnel and fs byte streams share at most 768; the rest stays reserved for control, stream data, and input (16-tunnel.md › Stream budget).
 
 ## Transport trait (our boundary)
 

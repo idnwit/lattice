@@ -16,7 +16,7 @@ Platform design: [../architecture/README.md](../architecture/README.md).
 1. Terminal-first workspace across many machines: tabs, splits, panes on different workers.
 2. Same model on desktop and mobile. Mobile is thumb-first, not reduced.
 3. First-class coding agents: approvals, plans, diffs, from any device.
-4. Zero network setup: no open ports, no SSH keys to copy, port forwarding per session.
+4. Zero network setup: no open ports, no SSH keys to copy, port forwarding per project.
 
 ## Non-goals (v0.1)
 
@@ -28,7 +28,7 @@ Platform design: [../architecture/README.md](../architecture/README.md).
 | Component | Runs on | Role |
 |---|---|---|
 | `latticed-proc` | Worker | Frozen process daemon. Owns PTYs and children, raw output ring. Never restarts |
-| `latticed` | Worker | Upgradable connectivity daemon and apps runner. Transport, sync, VT emulation, app instances, hooks, files, SSH endpoint. It runs the worker side of pairing and serves the control socket `worker/latticed.sock` (specs/11) |
+| `latticed` | Worker | Upgradable connectivity daemon and apps runner. Transport, sync, VT emulation, app instances, hooks, file service, tunnels, embedded SSH server. It runs the worker side of pairing and serves the control socket `worker/latticed.sock` (specs/11) |
 | `lattice` CLI | Worker | `lattice add-deck` (specs/01, CLI) and `lattice config` (specs/10). Talks to the running `latticed`. No deck commands: the deck is GUI-only (D53). TBD: where `lo <file>` and the app/layout dev tools (06-apps.md) live |
 | Deck | macOS and iOS (v1), web (later) | Rust core (transport, sync, layouts) + NSH UI. 100% Rust |
 | Relay | Public (ours) or self-hosted | UDP forwarder: registration, first path, hole-punch coordination, fallback. Each node picks its home relay. Sees ciphertext only |
@@ -70,14 +70,41 @@ Details: [architecture/04-worker.md](../architecture/04-worker.md), [05-deck.md]
 | NetCore | The sans-IO connection core of a node: relay registrations, peer routes, peer pings and path selection. Events in, actions out (D55, D58; architecture/10-netcore.md) |
 | Suspect round | A relay registration re-registering at once after a network change, a wake, a send failure, or a dead relay path, until its `REG_OK` (D55, D58) |
 | TTR | Time to recover: from a working network on the deck until input reaches the worker and a screen update reaches the deck (specs/02 › Fast recovery) |
-| Session | Named, persistent workspace on one worker (`api-server`). Holds tabs, port forwards, agents |
+| Project | Named root folder on one worker (`lattice` → `/home/ada/src/lattice`), id `prj`. Holds sessions, the port list, one `files` instance (specs/12) |
+| Project root | The canonical absolute path of a project. Must lie under `projects.allowed_roots`. Bound to each instance at `create` as `{project}` |
+| Session | Named, persistent set of tabs inside one project (`api-server`). Holds tabs and agents |
 | Tab | Ordered child of a session. Holds a split tree of panes |
 | Pane | One leaf in a tab. Shows the viewer of one app instance: shell, agent, browser, or file viewer. Id `tab.pane` (`1.2`) |
 | Agent | A `coding_agent` app instance (claude-code, codex, …), opened from the deck UI. Its process runs in a PTY |
 | Hook event | Structured event emitted by an agent (PreToolUse, PostToolUse, TodoWrite, Notification…) |
 | Approval | An agent request that waits for the user: Allow / Always / Deny |
 | View | How an agent pane renders: TTY, Visual, Zoom, Mirrored |
-| Port forward | Mapping `worker:remote → deck localhost:local`, owned by a session |
+| Port forward | Mapping `worker:remote → deck localhost:local`. The port list belongs to a project; enabled or not is per deck. A tunnel with a `DeckTcp` listener |
+| Tunnel | Byte connections from a listener to a target on a worker; one QUIC bi-stream per connection (architecture/16-tunnel.md) |
+| Target | Tunnel end on the worker: `Tcp{host, port}`, `Unix{path}`, or `Internal{ssh}` |
+| Listener | Tunnel end that accepts connections: `DeckTcp`, `DeckStdio`, `DeckProxy`, or `Ingress` |
+| Ingress | Node role in the device list: a paired peer that accepts public TCP and splices it to user-confirmed loopback ports. Plain passthrough, no TLS (architecture/17-ssh-ingress.md) |
+| Principal | Who a capability call, need, or tunnel acts for, stamped by the host. Kinds: instance (`iid`) and device (NodeId). An ingress is a device with the ingress role (architecture/16-tunnel.md › Principals) |
+| `RelPath` | A validated path relative to the project root. The only path form apps see |
+| Etag | File version key; mutable files are keyed by `(path, etag)`. Fields: [architecture/14-fs.md](../architecture/14-fs.md) › Contract |
+| Watch stream | `State` stream of one watched path: `prj/<prj>/dir/<id>` (entries of a directory) or `prj/<prj>/file/<id>` (one file's entry) (architecture/15-fs-watch.md) |
+| `FileRef` | A file a view names for a host view; the deck host fetches the bytes. `FileRef::latest(p)` follows the etag |
+| Capability | A versioned, typed interface to a platform service, id `dev.lattice.<name>` or `dev.lattice.deck.<name>`. The unit of extension (architecture/18-capabilities.md; docs/caps/) |
+| CapHost | The host impl of a capability on the worker or the deck. Checks scopes for each principal |
+| Cx | The viewer's outbound handle: `cx.app()` calls runner reducers, `cx.call::<C>()` calls a capability |
+| Ctx | The runner's effect recorder: process effects, `ctx.call::<C>()`, `ctx.port(name)` |
+| Needs | What capability data an app part declares it needs (`n.add(Fs::dir(p))`). The host diffs and subscribes |
+| Env | The capability data the host delivers for `Needs`. Each value is a `Got`: `Loading`, `Ready`, or `Failed(CapError)` |
+| Host view | A host widget for bytes that never enter WASM: `View::image`, `View::media`, `View::web_file`, `View::browser` |
+| Worker KV | Durable key-value data of an app, per app and project, on the worker (`dev.lattice.kv`) |
+| Device KV | Key-value data of an app on one deck, never sent to the worker (`dev.lattice.deck.kv`) |
+| Viewer-only app | An app with `runner = "none"`: no worker `Store`; it still has an `iid` and a process-less journal |
+| Listener engine | The deck part that binds `DeckTcp` listeners and keeps their per-deck state and enabled set (`dev.lattice.deck.ports`) |
+| DeckProxy | The deck's loopback HTTP `CONNECT` proxy for the app browser. One token per browser view binds it to an `iid` |
+| SSH grant | A per-device permission, stored on the worker, to open the worker's SSH server through the tunnel (specs/08) |
+| Port list | The detected listeners of a project (worker) plus the `ports` app's saved pins and remaps |
+| `prj` | Id of a project. Not `pid`, which means a process id |
+| `projects.allowed_roots` | Worker config key: directories a project root must lie under (specs/10) |
 | Extension | User-facing name for a `files`-kind app that opens file types or links |
 | Invite | One-time pairing offer from the deck GUI: deck contact (which names the deck NodeId), secret. The deck expires it after 5 minutes. Given to `lattice add-deck` on stdin (D47, D53) |
 | Allowlist | The decks a worker serves (`worker/decks`). M1 stand-in for the device list |
@@ -105,3 +132,4 @@ Details: [architecture/04-worker.md](../architecture/04-worker.md), [05-deck.md]
 | 09 | [Keyboard](09-keyboard.md) |
 | 10 | [Settings](10-settings.md) |
 | 11 | [Worker control socket](11-control-socket.md) |
+| 12 | [Projects](12-projects.md) |

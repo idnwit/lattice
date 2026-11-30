@@ -20,14 +20,14 @@ The state model follows the typed-app design of `realtime-workspace` (RFC-0005 �
 1. A runner restores only from what `latticed-proc` keeps: the instance meta and its process history (04-worker.md › Journal).
 2. State that the runner can derive from process output survives a runner restart. Anything else is lost on restart.
 3. Each app decides what it keeps. An app that needs durable data gets it from its process, as a pure process would (e.g. a coding agent's own session files).
-4. The platform never stores app data outside `latticed-proc`. `latticed` keeps no app state on disk.
+4. The platform stores app data only in `latticed-proc` and in worker KV: a narrow, size-capped store in the `latticed` data dir for durable runner data, per app and project ([../caps/kv.md](../caps/kv.md); D62). Nothing else of an app is kept.
 
 ## v1 scope
 
 1. Built-in features are apps on the same API as third-party apps: `terminal`, `coding_agent` (claude-code, codex), `files`, `ports`, `git`, `metrics`.
 2. The platform stays generic: apps, instances, journals, states, actions, layouts, host widgets. It never special-cases an app.
 3. Host widgets are native NSH elements (e.g. `terminal`, `diff`, `table`). Viewers compose them; they never draw pixels.
-4. Every user command is an action of the app interface. No side channels.
+4. Every user command is an action of the app interface (`cx.app()`), an action on a platform stream (`worker/apps`, `worker/projects`), or a capability call (`cx.call::<C>()`; [18-capabilities.md](18-capabilities.md)). No side channels.
 5. Runners and viewers are WASM from the M1 PoC (D42), with ABI v0 = core wasm + postcard (D43). Built-in apps live in `crates/apps/` (one folder per app, marked by its `app.toml`) and ship inside the deck; the worker ships none (D44).
 
 ## App crate
@@ -148,23 +148,27 @@ Code: `crates/apps/app`. Reducers live in the interface trait, not here.
 5. Timers are not stored. After `resumed` the host reads `wake_at`.
    TBD: should `terminal` use `wake_at` to batch output into one delta per frame instead of one per read?
 6. A runner spawns only from `[[spawn]]` templates. Params fill typed holes; they never form free argv.
-7. Each instance runs in its own sandbox. Instances share no memory, state, journal, or processes.
-8. TBD (with the first app that needs it): capability calls (`ctx.call("fs.read@1", req)`) and their `on_reply` hook; `[[spawn]]` `io = pty | pipes | none` and an events fd, with a `stream` tag on journal `Out` entries.
+7. Each instance runs in its own sandbox. Instances share no memory, state, journal, or processes. One exception (D62, amends D25): instances of the same app in the same project share that app's worker KV scope. No instance ever reaches another app's KV.
+8. Platform services are capabilities: `ctx.call::<C>()` effects, `needs`, and the hook `on_env` ([18-capabilities.md](18-capabilities.md)). This resolves the old `ctx.call("fs.read@1")` TBD. Apps never create forwards themselves ([16-tunnel.md](16-tunnel.md)).
+9. TBD (with the first app that needs it): `[[spawn]]` `io = pty | pipes | none` and an events fd, with a `stream` tag on journal `Out` entries.
 
 ## Instances
 
 | Action on `worker/apps` | Meaning |
 |---|---|
-| `create{app, package, params, session}` | Start an instance. Returns `iid` |
+| `create{app, package, params, session?, prj}` | Start an instance. Returns `iid` |
 | `close{iid}` | Stop the instance, then delete it and its journal |
 | `kill{iid}` | Send `SIGKILL` to every process of the instance. The close then completes |
 
 1. A deck creates an instance from the `+` new-tab menu or a split (specs/03-sessions.md).
-2. The worker validates params, assigns `iid`, and sends `Open{iid, meta, budget}` to `latticed-proc`. `meta` holds app id, package hash, and params.
+1a. `prj` names the project; the worker refuses one missing from `worker/projects`, or one that differs from the session's project (specs/12-projects.md, rule 12).
+1b. `session` is optional. An instance without one belongs to the project, like the `files` instance.
+2. The worker validates params, assigns `iid`, and sends `Open{iid, meta, budget}` to `latticed-proc`. `meta` holds app id, package hash, params, the canonical root of the project (specs/12-projects.md, rules 12–13), and the allocated ports and secrets of the manifest (D61; [18-capabilities.md](18-capabilities.md) › Manifest). The root never changes for the life of the instance.
    App id (proposed): reverse-DNS, ≤ 128 bytes, two or more labels of `[a-z0-9-]` joined by `.`. Journal id = `iid` as 8 big-endian bytes. Budget (proposed): 16 MiB.
 3. Then the runner gets `start`. Invalid params get `ActionResult{err}`, and no journal opens.
    Empty params mean the app's default params (`App::Params: Default`, D46): what the deck sends from the `+` menu and the app picker, which have no params form.
-4. `worker/apps` is a `State` stream: `{iid, app, package, session, state, procs}` per instance.
+4. `worker/apps` is a `State` stream: `{iid, app, package, session, params, state, procs}` per instance. `session` may be empty (rule 1b). `params` lets viewers of viewer-only apps read them (`runner = "none"`, [18-capabilities.md](18-capabilities.md) › Manifest).
+   A viewer-only instance still opens a process-less journal, so its `iid`, root, ports, and secrets survive a restart.
    M1 sends it as full states only: every change is one `Snapshot` of the whole record list at a new version.
 5. `close` sends `SIGHUP` to every process of the instance and waits until all have exited. Then it sends `Drop{iid}`.
    A process whose `Spawned` is still due counts as live; it gets the signal when `Spawned` arrives.
@@ -223,6 +227,8 @@ TBD: cache eviction policy for unused packages on a worker? A data dir that surv
     Assumption 2: the wall clock never steps back between two boots.
     Checks: unit test `a_resume_from_before_a_restart_gets_the_full_state`; end-to-end test `an_instance_survives_a_latticed_restart` (ROADMAP M1.9).
 12. The apps runner gets the epoch from `latticed` at boot. It never reads a clock (sans-IO).
+
+TBD: the delta queue is counted, not byte-capped. Proposal: a byte cap of 1 MiB per stream (proposed; 15-fs-watch.md › Resource estimate). Older deltas drop past either limit?
 
 TBD: guard against the wall clock stepping back between two boots (persist the last epoch in the data dir?).
 
@@ -312,13 +318,12 @@ The kind `runner` names a product category. It is unrelated to the runner part o
 |---|---|
 | `process_spawn` | implied by `[[spawn]]` templates; confirmed at install |
 | `pty_write` | processes of the same instance |
-| `fs_read` / `fs_write` | paths on the worker; may use params (`{cwd}`) |
+| `[caps.<id>]` | Each capability's own fields: files ([../caps/fs.md](../caps/fs.md)), ports and forwards ([../caps/deck-ports.md](../caps/deck-ports.md)), KV, IDE, clipboard ([../caps/clipboard.md](../caps/clipboard.md)), notifications ([../caps/notify.md](../caps/notify.md)) |
 | `net_connect` | host list |
-| `clipboard_read` / `clipboard_write` | deck |
-| `notify` | deck notifications |
-| `secrets` | named secrets |
+| `named_secrets` | user-named secrets. Renamed from `secrets`, so manifest `[secrets.*]` means instance secrets only (18-capabilities.md › Manifest) |
 
 Granted on the deck at install; upgrade shows a permission diff. A worker runs a package only if a paired deck sent it.
+The principal of a capability call or need is the instance `iid`; the deck host stamps it. Core checks that the capability is declared and granted; the capability's host impl checks its scopes. An app opens its own declared ports only through `View::browser` ([19-deck-proxy.md](19-deck-proxy.md)).
 No permission lets an instance read another instance.
 
 ## Runtimes and limits
@@ -333,7 +338,8 @@ No permission lets an instance read another instance.
 | `lattice_abi` | `() -> u32` | ABI version (0) |
 | `lattice_alloc` | `(len) -> ptr` | A buffer the host fills; the next call takes it |
 | `lattice_init` | `(ptr, len, mode) -> u64` | Params in; `Option<Step>` out (`None`: bad params) |
-| `lattice_step` | `(ptr, len, mode) -> u64` | An `Input` in; a `Step` out |
+| `lattice_step` | `(ptr, len, mode) -> u64` | An `Input` in; a `Step` out. Inputs gain `CapEnv` and `CapFailed`; effects gain `Cap` (D63; 18-capabilities.md › Core ABI). `CapEnv` runs `on_env`, only in mode 1 |
+| `lattice_needs` | `() -> u64` | The runner's `Needs`, read after live commits and `resumed` |
 | `lattice_snapshot` | `() -> u64` | The encoded state |
 
   A `u64` result is `ptr << 32 | len` of a guest buffer, valid until the next call. `mode`: 0 replay, 1 live. A trap, running out of fuel, or a malformed result kills the runner; the instance becomes `failed`. A trap in `lattice_snapshot` too: the reader gets an empty full state (test `a_snapshot_trap_fails_the_instance`). TBD: `wake_at` export.
@@ -344,8 +350,10 @@ No permission lets an instance read another instance.
 |---|---|---|
 | `lattice_load` | `(ptr, len) -> u64` | `(version, full state)` in; `ReplicaEvent` out |
 | `lattice_apply` | `(ptr, len) -> u64` | `(version, delta)` in; `ReplicaEvent` out (`Resync`: resubscribe) |
-| `lattice_render` | `() -> u64` | The `ViewTree` (05-deck.md, View-tree protocol) |
-| `lattice_handle` | `(ptr, len) -> u64` | A `UiEvent` in; the encoded actions out, sent fire and forget |
+| `lattice_needs` | `() -> u64` | The viewer's `Needs` (D63) |
+| `lattice_env` | `(ptr, len) -> u64` | A `CapEnv` or `CapFailed` in; `ReplicaEvent` out |
+| `lattice_render` | `() -> u64` | The `ViewTree` from state and env (05-deck.md, View-tree protocol) |
+| `lattice_handle` | `(ptr, len) -> u64` | A `UiEvent` in; the encoded app actions and capability calls out, sent fire and forget |
 - Later: WASI 0.3 component model. Keep the WIT small and data-oriented.
 
 ## Data flow

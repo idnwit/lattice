@@ -5,23 +5,25 @@ Owns: session model, layout, persistence, pane types.
 
 ## Summary
 
-A session is a named, persistent workspace on one worker. It survives deck disconnects.
+A session is a named, persistent set of tabs inside one project on one worker (12-projects.md). It survives deck disconnects.
 Layout syncs between the user's devices (user Doc, E2E), so a session reopens identically on any device.
 
 ## Model
 
 ```
-Worker 1─* Session 1─* Tab 1─1 SplitTree *─ Pane
-Session 1─* PortForward
+Worker 1─* Project 1─* Session 1─* Tab 1─1 SplitTree *─ Pane
+Project 1─* AppInstance (project-level, no session: the files instance)
 Session 1─* AppInstance 0─* Process
 Pane    *─1 AppInstance
 ```
 
+The port list belongs to the project, not the session; enabled ports are per deck (04-ports.md; D60).
+
 ## Behavior
 
-1. `+ Session` (`⌘T`) creates a session on the selected worker.
+1. `+ Session` (`⌘T`) creates a session in the selected project of the selected worker. TBD: how is the project picked when none is selected?
 2. A tab holds a split tree. Split right `⌘D`, split down `⌘⇧D`. Close pane `⌘W`.
-3. A pane may target a different worker than its session ("Split onto worker gpu-02…"). TBD: confirm ownership rules for such panes.
+3. A pane may target a different worker than its session ("Split onto worker gpu-02…"). TBD: confirm ownership rules for such panes. Which project binds its instance, since a project lives on one worker?
 4. A pane shows the viewer of one app instance. Common: `terminal` (shell), `coding_agent`, browser, file viewer. See [architecture/06-apps.md](../architecture/06-apps.md).
 5. Pane id is `<tab>.<pane>` (`1.2`), shown in its header.
 6. PTYs live on the worker. Closing a deck never kills them.
@@ -48,7 +50,7 @@ Pane    *─1 AppInstance
 
 The first deck build shows only the workspace: tabs, splits, the `+` menu, and a status line for the local worker link. No sessions list, no left or right panel content. Layout and components come from `lattice-deck-ui` (05-deck.md).
 TBD: design canvas and simulator update for the app picker and the mobile region switcher (design-change.md).
-- Sessions drawer groups sessions by worker.
+- Sessions drawer groups sessions by worker, then by project (12-projects.md › UI). TBD: design canvas and simulator update (design-change.md).
 
 ## Attach and probe (CLI)
 
@@ -60,8 +62,8 @@ Removed in M2.9 (D53): the deck is GUI-only, and the `lattice` CLI has only `add
 |---|---|
 | name | `api-server` |
 | worker | `build-01` |
+| project | `prj` of its project (12-projects.md) |
 | tabs | ordered list with split trees |
-| ports | see 04 |
 | subtitle | `zsh · cargo · vite`, `claude-code needs approval` |
 
 ## Open questions

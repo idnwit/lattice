@@ -85,4 +85,4 @@ Checks per [.rules/verification.md](../../.rules/verification.md). Implemented: 
 
 ## Open questions
 
-- TBD: does the deck need its own control socket later (for example to focus the first instance, rule 2)?
+- TBD: does the deck need its own control socket later (for example to focus the first instance, rule 2)? `ssh-proxy` needs one (08-ide-access.md, rule 4; a narrow exception to D53): path, framing, peer check?
