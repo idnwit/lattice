@@ -4,7 +4,7 @@
 use super::harness::Harness;
 use super::tests::{A, B, read, streams, write};
 use super::tests_relay::{kind, relay_connected};
-use super::{Cmd, Input, Value};
+use super::{CallId, Cmd, ConnKey, Input, NewStream, Value};
 use lattice_relay_proto::MsgKind;
 use std::time::Duration;
 
@@ -122,4 +122,91 @@ fn a_home_change_publishes_the_statuses_before_its_reply() {
         outs[relays.unwrap_or(0)].contains("10.0.9.1"),
         "the new home first"
     );
+}
+
+/// The PING and ACK frames side `i` sent on `key` so far (quinn-proto's frame counters).
+fn pings_acks(h: &Harness, i: usize, key: ConnKey) -> (u64, u64) {
+    let c = h.peers[i].node.conns.get(&key).expect("live");
+    let q = c.quinn.as_ref().map(|(_, q)| q.stats().frame_tx);
+    q.map_or((0, 0), |f| (f.ping, f.acks))
+}
+
+/// Starts a read of up to 64 KiB on side `i`.
+fn start_read(h: &mut Harness, i: usize, s: NewStream) -> CallId {
+    let (conn, stream, max) = (s.conn, s.id, 64 * 1024);
+    h.cmd(i, Cmd::Read { conn, stream, max })
+}
+
+/// Starts a write of `n` bytes on side `i`.
+fn start_write(h: &mut Harness, i: usize, s: NewStream, n: usize) -> CallId {
+    let (conn, stream, bytes) = (s.conn, s.id, vec![5u8; n].into());
+    h.cmd(
+        i,
+        Cmd::Write {
+            conn,
+            stream,
+            bytes,
+        },
+    )
+}
+
+/// Waits for the reply to read `id` on side `i`: its bytes and the time since `start`.
+fn read_done(h: &mut Harness, i: usize, id: CallId, start: Duration) -> (usize, Duration) {
+    match h.wait(i, id, Duration::from_secs(60)) {
+        Some(Value::Read(Ok(Some(b)))) => (b.len(), h.now - start),
+        other => panic!("side {i} at {:?}: {other:?}", h.now - start),
+    }
+}
+
+/// D57, 12-node.md › Busy peer: both sides stream at their congestion window when the
+/// deck's network drops for 20 s. Neither owes an ACK, so the first PTO probe after the
+/// outage starts recovery (residual edge); the other side's ACK+PING answer then frees
+/// both windows within a few relay RTTs. Each out-of-window ACK+PING carries a due ACK, so
+/// PINGs never outnumber ACKs, and the exchange ends with the traffic.
+///
+/// RED without the patch: the blocked side never answers the probe, and both recover only
+/// on later PTOs; here the read fails `Unreachable` 41 s after the outage.
+#[test]
+fn two_busy_senders_recover_together() {
+    const BULK: usize = 400_000;
+    let mut h = Harness::with_relay(0);
+    let (a, b) = relay_connected(&mut h);
+    let (sa, sb) = streams(&mut h, a.key, b.key);
+    h.drop_from = Some(A);
+    h.drop_to = Some(A);
+    let wb = start_write(&mut h, B, sb, BULK);
+    let wa = start_write(&mut h, A, sa, BULK);
+    h.run_for(Duration::from_secs(20));
+    h.drop_from = None;
+    h.drop_to = None;
+    let before = [pings_acks(&h, A, a.key), pings_acks(&h, B, b.key)];
+    h.input(A, Input::NetworkChanged);
+    let start = h.now;
+    let (ra, rb) = (start_read(&mut h, A, sa), start_read(&mut h, B, sb));
+    let (got_a, ta) = read_done(&mut h, A, ra, start);
+    let (got_b, tb) = read_done(&mut h, B, rb, start);
+    // The first PTO probe after a 20 s outage (7.26 s here); the other side follows.
+    assert!(
+        ta.max(tb) <= Duration::from_secs(10),
+        "TTR A {ta:?}, B {tb:?}"
+    );
+    let gap = ta.abs_diff(tb);
+    assert!(gap <= Duration::from_millis(200), "A {ta:?}, B {tb:?}");
+    let rest = BULK - got_a;
+    assert_eq!(read(&mut h, A, sa, rest).map(|v| v.len()), Ok(rest));
+    let rest = BULK - got_b;
+    assert_eq!(read(&mut h, B, sb, rest).map(|v| v.len()), Ok(rest));
+    assert_eq!(h.take(A, wa), Some(Value::Done(Ok(()))));
+    assert_eq!(h.take(B, wb), Some(Value::Done(Ok(()))));
+    let done = [pings_acks(&h, A, a.key), pings_acks(&h, B, b.key)];
+    for i in [A, B] {
+        let (pings, acks) = (done[i].0 - before[i].0, done[i].1 - before[i].1);
+        assert!(pings <= acks, "side {i}: {pings} PINGs, {acks} ACKs");
+    }
+    // Quiet: only keep-alives (one per 5 s), no PING exchange left over.
+    h.run_for(Duration::from_secs(10));
+    for (i, key) in [(A, a.key), (B, b.key)] {
+        let pings = pings_acks(&h, i, key).0 - done[i].0;
+        assert!(pings <= 2, "side {i}: {pings} PINGs in 10 s of quiet");
+    }
 }

@@ -171,7 +171,7 @@ TTR here 2.18 s; by the timing of the last retry before t = 0, from 0.18 s to 5.
 
 ## S11 Outage of 30 s with a busy worker (FR5) — `s11_busy_sender`
 
-The worker streams output to the deck when the deck's network drops at −30000. The worker's bytes in flight reach its congestion window, so its own `ping()` waits (Node rule 13). The deck's packets free it: the blocked worker still answers with an ACK and a PING outside its window (the quinn-proto fork, D57), and the deck's ACK of that newer packet number makes the worker declare its lost packets lost (12-node.md › Busy peer).
+The worker streams output to the deck when the deck's network drops at −30000. The worker's bytes in flight reach its congestion window, so its own `ping()` waits (Node rule 13). The deck's packets free it: the blocked worker still answers with an ACK and a PING outside its window (the quinn-proto fork, D57: a deliberate deviation from RFC 9002, at most one such packet per due ACK), and the deck's ACK of that newer packet number makes the worker declare its lost packets lost (12-node.md › Busy peer).
 
 | t | Event | Actions | State |
 |---|---|---|---|
@@ -182,7 +182,8 @@ The worker streams output to the deck when the deck's network drops at −30000.
 | 150 | Worker gets it *(assumed)* | — | worker's lost packets declared lost; window frees; retransmits and echoes |
 | 180 | Screen update reaches the deck *(assumed)* | — | TTR 180 ms |
 
-TTR 0.18 s: about 2.5 relay RTTs after the deck's poke; when the deck has no input to retransmit, its ACK of the PING comes within its `max_ack_delay` (25 ms) instead. Check: harness test `a_busy_sender_recovers_on_the_peers_ack` (12-node.md, invariant 5): 0.1 s at a relay RTT of 20 ms, 6.2 s without the fork (the worker's PTO). The `NetCore` rows: `s11_busy_sender`. Residual edge: when the deck is not stalled and has nothing to send, the worker waits for the deck's keep-alive or its own PTO.
+TTR 0.18 s: about 2.5 relay RTTs after the deck's poke; when the deck has no input to retransmit, its ACK of the PING comes within its `max_ack_delay` (25 ms) instead. Check: harness test `a_busy_sender_recovers_on_the_peers_ack` (12-node.md, invariant 5): 0.1 s at a relay RTT of 20 ms, 6.2 s without the fork (the worker's PTO). The `NetCore` rows: `s11_busy_sender`. Residual edges: when the deck is not stalled and has nothing to send, the worker waits for the deck's keep-alive or its own PTO. When the deck is busy too, its poke waits for its own window, and recovery starts on the first PTO probe (12-node.md › Busy peer).
+
 ## S12 Network change while connecting (FR5) — `s12_change_while_connecting`
 
 The link is lost; the deck is dialing over Wi-Fi A when it moves to Wi-Fi B at t = 0.

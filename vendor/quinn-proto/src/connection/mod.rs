@@ -617,12 +617,15 @@ impl Connection {
                     let bytes_to_send = segment_size as u64 + untracked_bytes;
                     if self.path.in_flight.bytes + bytes_to_send >= self.path.congestion.window() {
                         congestion_blocked = true;
-                        // lattice patch: a blocked space still sends a due ACK, with a PING so
-                        // the peer acknowledges it at once, outside the window like a probe
-                        // (RFC 9002, sections 6.2.4 and 7). Without it a blocked sender never
-                        // ACKs, its peer has nothing newer to acknowledge, and its lost
-                        // packets stay in flight until a PTO.
-                        if !can_send.acks || self.spaces[space_id].crypto.is_none() {
+                        // lattice patch: a blocked 1-RTT space still sends a due ACK, with a
+                        // PING so the peer acknowledges it at once, outside the window and the
+                        // pacer. A deliberate deviation from RFC 9002 (D57). Without it a
+                        // blocked sender never ACKs, its peer has nothing newer to acknowledge,
+                        // and its lost packets stay in flight until a PTO. Only in the first
+                        // datagram of this transmit, so nothing else shares it.
+                        if num_datagrams != 0
+                            || !self.ack_ping_fits(now, space_id, can_send.acks, frame_space_1rtt)
+                        {
                             space_idx += 1;
                             // We continue instead of breaking here in order to avoid
                             // blocking loss probes queued for higher spaces.
@@ -801,6 +804,8 @@ impl Connection {
                 self,
             )?);
             coalesce = coalesce && !builder.short_header;
+            // lattice patch: nothing coalesces onto an ACK+PING packet sent outside the window.
+            coalesce = coalesce && !ack_only;
 
             // https://tools.ietf.org/html/draft-ietf-quic-transport-34#section-14.1
             pad_datagram |=
@@ -899,7 +904,9 @@ impl Connection {
             }
 
             let sent = match ack_only {
-                // lattice patch: the ACK and a PING; the data waits for the window.
+                // lattice patch: the ACK and a PING; the data waits for the window. The ACK
+                // leaves room for the PING, and `ack_ping_fits` checked that both fit, so a
+                // PING never goes out alone.
                 true => {
                     let mut sent = SentFrames::default();
                     Self::try_populate_acks(
@@ -909,11 +916,13 @@ impl Connection {
                         &mut self.spaces[space_id],
                         buf,
                         &mut self.stats,
-                        builder.max_size,
+                        builder.max_size - 1,
                     );
-                    buf.write(frame::FrameType::PING);
-                    sent.non_retransmits = true;
-                    self.stats.frame_tx.ping += 1;
+                    if sent.largest_acked.is_some() {
+                        buf.write(frame::FrameType::PING);
+                        sent.non_retransmits = true;
+                        self.stats.frame_tx.ping += 1;
+                    }
                     sent
                 }
                 false => self.populate_packet(
@@ -3521,6 +3530,33 @@ impl Connection {
         }
         sent.largest_acked = space.pending_acks.ranges().max();
         stats.frame_tx.acks += 1;
+    }
+
+    /// lattice patch: whether a congestion-blocked `space_id` sends its due ACK with a PING
+    /// (D57). Only the 1-RTT space, only with an ACK due, and only when the ACK frame and the
+    /// PING fit in `frame_space` bytes; otherwise the space is skipped, as upstream does.
+    fn ack_ping_fits(
+        &self,
+        now: Instant,
+        space_id: SpaceId,
+        acks_due: bool,
+        frame_space: usize,
+    ) -> bool {
+        let space = &self.spaces[space_id];
+        if space_id != SpaceId::Data || !acks_due || space.crypto.is_none() {
+            return false;
+        }
+        let ecn = match self.receiving_ecn {
+            true => Some(&space.ecn_counters),
+            false => None,
+        };
+        // The same delay as `try_populate_acks`, so the same frame length.
+        let delay_micros = space.pending_acks.ack_delay(now).as_micros() as u64;
+        let ack_delay_exp = TransportParameters::default().ack_delay_exponent;
+        let delay = delay_micros >> ack_delay_exp.into_inner();
+        let mut ack = Vec::new();
+        frame::Ack::encode(delay as _, space.pending_acks.ranges(), ecn, &mut ack);
+        ack.len() < frame_space
     }
 
     fn close_common(&mut self) {

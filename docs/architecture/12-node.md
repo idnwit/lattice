@@ -63,10 +63,11 @@ FR1: the owner loop turns every send error except `WouldBlock` into `SendFailed`
 
 A busy sender's lost packets stay in flight, and a `ping()` waits while bytes in flight reach the congestion window (`connection/mod.rs:606–622`). Upstream quinn-proto 0.11.19 also holds back the sender's ACKs then: with stream data pending it skips the whole data space, the ACK frame included. So the peer has no newer packet number to acknowledge, and recovery waits for the sender's PTO (6.2 s after a 20 s outage in the harness).
 
-`lattice-quic` builds on a fork, `vendor/quinn-proto` (D57): a blocked space that owes an ACK sends one packet with the ACK and a PING, outside the window and the pacer. The peer acknowledges the PING at once (at most its `max_ack_delay`); that ACK of the newest packet number runs the sender's loss detection (`:1555`), which declares the lost packets lost and frees the window. So the busy worker resumes about 2.5 relay RTTs after the deck's poke, plus the deck's ACK delay when it has nothing to retransmit (11-recovery-scenarios.md, S11): 0.1 s in the harness (relay RTT 20 ms).
+`lattice-quic` builds on a fork, `vendor/quinn-proto` (D57): a blocked 1-RTT space that owes an ACK sends one packet with the ACK and a PING, outside the window and the pacer. This deviates from RFC 9002 on purpose: the packet is ack-eliciting and counted in flight, while section 7 exempts only ACK-only packets and section 6.2.4 only PTO probes. Its cost is at most one such packet per due ACK (D57). The peer acknowledges the PING at once (at most its `max_ack_delay`); that ACK of the newest packet number runs the sender's loss detection (`:1555`), which declares the lost packets lost and frees the window. So the busy worker resumes about 2.5 relay RTTs after the deck's poke, plus the deck's ACK delay when it has nothing to retransmit (11-recovery-scenarios.md, S11): 0.1 s in the harness (relay RTT 20 ms).
 
 Residual edge: the deck is not stalled and has nothing to send. Then nothing pokes it, and the busy worker waits for the deck's next keep-alive (at most `KEEP_ALIVE`) or its own PTO.
 
+Residual edge: both sides are blocked and neither owes an ACK, so the deck's poke `ping()` waits for its window too. Recovery starts on the first PTO probe of either side; the other side's ACK+PING answer then frees both windows. In the harness after a 20 s outage: 7.26 s, both sides within 20 ms of each other (`two_busy_senders_recover_together`).
 
 
 ## Handles
@@ -112,7 +113,7 @@ Checks per [.rules/verification.md](../../.rules/verification.md). All are harne
 2. An ACK-only send never makes a peer unanswered (rule 11). Check: `an_ack_only_send_never_stalls` (one side only receives a bulk stream for 60 s).
 3. Every datagram uses the route `NetCore` held when it was pulled (rule 10). Check: proptest `packets_follow_the_cores_latest_route`.
 4. A poke makes each connection to the peer send an ack-eliciting packet in the next pulls (rule 13). Check: `a_poke_pings_every_connection`.
-5. A busy sender recovers on the peer's ACK, not on its PTO (Busy peer). Check: `a_busy_sender_recovers_on_the_peers_ack`.
+5. A busy sender recovers on the peer's ACK, not on its PTO (Busy peer). Check: `a_busy_sender_recovers_on_the_peers_ack`. Two busy senders recover within 200 ms of each other after the first PTO probe; out-of-window ACK+PING packets never outnumber the ACKs sent and stop with the traffic (D57). Check: `two_busy_senders_recover_together`.
 6. A restarted node resets its peers' old connections (rule 15). Check: `a_restarted_node_resets_the_old_connection`.
 7. A cancelled `read` loses no bytes and leaves one outstanding request at most (rule 17). Check: `a_cancelled_read_keeps_its_bytes`, `repeated_cancelled_reads_leave_one_request`.
 8. An unclaimed dialed connection is closed, and an unclaimed opened stream is reset (rule 17). Check: `a_cancelled_dial_closes_its_connection`, `a_cancelled_open_resets_its_stream`.
