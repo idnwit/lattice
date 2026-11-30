@@ -29,6 +29,7 @@ Workflow: PR-only to `main`, rebase merge, Conventional Commits on every commit,
 | `apps/` | Built-in apps, one crate each (`echo`, `terminal`), built to WASM packages (D44) |
 | `vendor/` | Dependency forks, kept verbatim except changes marked `lattice patch` (`quinn-proto`, D57). Not workspace members |
 | `brickie.toml` | Crate graph: bricks, rules, links. Edit only with `brickie design` |
+| `BRICKIE.md` | Design philosophy for the crate graph: architecture as a zoomable map (OOP, KISS, DRY) |
 
 ## Sources of truth
 
