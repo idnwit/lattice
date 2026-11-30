@@ -1,7 +1,7 @@
 # 12 — Node and owner loop (L1)
 
 Status: draft
-Owns: the sans-IO `Node` (NetCore, quinn-proto endpoint and connections, tables), the tokio owner loop around it, the handle rules, the test harness. Decisions: D55, D56. NetCore rules: [10-netcore.md](10-netcore.md).
+Owns: the sans-IO `Node` (NetCore, quinn-proto endpoint and connections, tables), the tokio owner loop around it, the handle rules, the test harness. Decisions: D55, D56, D58. NetCore rules: [10-netcore.md](10-netcore.md).
 
 ## Summary
 
@@ -49,14 +49,14 @@ FR1: the owner loop turns every send error except `WouldBlock` into `SendFailed`
 
 ## Sends and routes
 
-10. `poll_transmit` wraps a quinn-proto transmit to a virtual address in `SEND` with the route's token. No route, or no token yet: it drops it, and quinn-proto retransmits it.
-11. Ack-eliciting sends: `poll_transmit` reads `Connection::stats().frame_tx` before and after the connection's `poll_transmit`. A transmit whose delta holds any frame other than ACK, PADDING and CONNECTION_CLOSE is ack-eliciting (RFC 9002, section 2: CONNECTION_CLOSE elicits no ACK; quinn-proto does not count PADDING). `Transmit` carries no ack-eliciting flag, so this delta is the only way to know. Only ack-eliciting transmits put the peer into `NetCore`'s `Tick.sent` (10-netcore.md, rule 10). The first one to a peer without `unanswered_since` feeds a `Tick` at once.
+10. `poll_transmit` sends a quinn-proto transmit to a virtual address on the peer's `current` path, the one `select` returned last (13-path-control.md › Selector): in `SEND` with the route's token, or raw to a direct address (M2.5). No route, or no token yet: it drops it, and quinn-proto retransmits it.
+11. Demux: a datagram, or a `RECV` payload, whose first byte is `0x30` or `0x31` is a `PEER_PING` or `PEER_PONG` and goes to `NetCore`, never to quinn-proto (13-path-control.md, rule 6). `Node` tracks no QUIC sends for health: the D55 ack-eliciting tracking and its first-send `Tick` are deleted (D58).
 
 ## Status and poke
 
-12. Status: `Node` publishes `LinkStatus{path, healthy}` per connection on each `NetCore` `Status` for its peer; `path` is a `PathInfo` with the RTT. Each connection keeps its last `healthy`, seeded from `NetCore`'s health of the peer when its handshake ends; a direct connection stays healthy (10-netcore.md › Contract). `Node` also publishes after a `Datagram` that carried an ACK (a `frame_rx` ACK delta), when `Connection::rtt()` moved by 1 ms or more since the last publish. There is no fixed timer. When the connection ends (a close, a reset, the idle timeout), `Node` publishes the end once, with its error; every later value keeps it. Inside `lattice-quic` the loop writes status and end to one tokio `watch` per connection, and each `QuicConn` handle holds its own receiver. The contract exposes it runtime-agnostically (10-netcore.md › Contract; 01-transport.md, Transport trait rule 5).
+12. Status: `Node` publishes `LinkStatus{path, healthy}` per connection on each `NetCore` `Status` for its peer; `path` is a `PathInfo` whose RTT comes from pings (13-path-control.md, rules 15–16). Each connection keeps its last `healthy` and RTT, seeded from `NetCore`'s view of the peer when its handshake ends. A direct connection is a direct path entry, pinged like any other (10-netcore.md › Contract). `NetCore` sends a `Status` when the current path's RTT moves 1 ms or more, so `Node` no longer reads `Connection::rtt()`. When the connection ends (a close, a reset, the idle timeout), `Node` publishes the end once, with its error; every later value keeps it. Inside `lattice-quic` the loop writes status and end to one tokio `watch` per connection, and each `QuicConn` handle holds its own receiver. The contract exposes it runtime-agnostically (10-netcore.md › Contract; 01-transport.md, Transport trait rule 5).
 13. Poke: on `Status{poke: true}`, `Node` calls `Connection::ping()` (quinn-proto 0.11.19, `connection/mod.rs:1302`) on each connection to the peer. The PING's ACK lets quinn-proto declare lost packets lost and retransmit them, before a backed-off PTO.
-14. `Connection::path_changed(now)` (`:1427`) is for M2.5, on a direct ↔ relay switch. It resets RTT to `initial_rtt`, the congestion controller, the pacer and MTU discovery (`connection/paths.rs:142–155`). The shown RTT then drops to `initial_rtt` for a moment.
+14. A path switch never calls `Connection::path_changed(now)` (`:1427`; 13-path-control.md, rule 25). It would reset RTT to `initial_rtt`, the congestion controller, the pacer and MTU discovery (`connection/paths.rs:142–155`), but keep bytes in flight, so a blocked sender would stay blocked. A switch pokes instead (rule 13).
 15. Stateless reset key: `quinn_proto::EndpointConfig::new` with an HMAC key derived from the node key (blake3 `derive_key`, context `lattice/1 quic stateless reset`, over the node's ed25519 signature of that context: deterministic, and only the key holder can make it). The HMAC is blake3 keyed. Implemented for the `Node` in M2.14(b); before, it was random per process. So a restarted node resets its peers' old connections at once.
 
 ### Busy peer
@@ -110,8 +110,8 @@ Lost with the `quinn` crate: quinn-udp GSO, GRO and ECN. Acceptable at the fixed
 Checks per [.rules/verification.md](../../.rules/verification.md). All are harness tests (rule 23), `lattice-quic`.
 
 1. A send error never ends a connection (rule 7). Check: `a_send_error_never_ends_the_connection`; proptest `a_send_error_never_yields_a_quinn_error`.
-2. An ACK-only send never makes a peer unanswered (rule 11). Check: `an_ack_only_send_never_stalls` (one side only receives a bulk stream for 60 s).
-3. Every datagram uses the route `NetCore` held when it was pulled (rule 10). Check: proptest `packets_follow_the_cores_latest_route`.
+2. Health comes only from pings: a peer that answers pings stays healthy whatever QUIC sends, ACK-only or nothing (rule 11; 13-path-control.md, rule 20). Check: `an_ack_only_send_never_stalls` (one side only receives a bulk stream for 60 s).
+3. Every datagram uses the route of the path `select` returned last when it was pulled (rule 10). Check: proptest `packets_follow_the_cores_latest_route`.
 4. A poke makes each connection to the peer send an ack-eliciting packet in the next pulls (rule 13). Check: `a_poke_pings_every_connection`.
 5. A busy sender recovers on the peer's ACK, not on its PTO (Busy peer). Check: `a_busy_sender_recovers_on_the_peers_ack`. Two busy senders recover within 200 ms of each other after the first PTO probe; out-of-window ACK+PING packets never outnumber the ACKs sent and stop with the traffic (D57). Check: `two_busy_senders_recover_together`.
 6. A restarted node resets its peers' old connections (rule 15). Check: `a_restarted_node_resets_the_old_connection`.
@@ -124,6 +124,6 @@ Checks per [.rules/verification.md](../../.rules/verification.md). All are harne
 13. The last handle gone drains like `shutdown` (rules 20, 22). Check: `the_last_handle_drop_drains_like_shutdown`.
 14. Same inputs and seeds, same outputs (rule 24). Check: proptest `the_same_inputs_give_the_same_outputs` (behavior and timing; bytes per the TBD above).
 15. End to end on real quinn-proto: `a_relay_outage_recovers_on_the_same_connection` (the pipe drops the deck's datagrams for a while; covers S1 and S4).
-16. A connection's status follows its peer's health: `healthy` turns false on a stall and true on recovery, on the same connection (rule 12; 10-netcore.md, rule 10). Check: `a_stall_publishes_unhealthy_then_healthy`.
+16. A connection's status follows its peer's health: `healthy` turns false when no path answers pings and true on the next `PEER_PONG`, on the same connection (rule 12; 10-netcore.md, rule 10). Check: `a_stall_publishes_unhealthy_then_healthy`.
 17. A connection's end is published once, with its error, and every later value keeps it (rule 12). Check: `a_closed_connection_publishes_its_end`; through the handle, with the test as the owner: `status_changed_starts_with_the_current_value`, `status_changed_reports_the_end` (`handle` module).
 18. A silent peer's connection lives until `SURVIVE_OUTAGE`, then ends (10-netcore.md › Timers; specs/02-connectivity.md, FR5). Check: `a_silent_peer_ends_at_survive_outage`.
