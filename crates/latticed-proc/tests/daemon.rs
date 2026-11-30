@@ -60,9 +60,16 @@ impl Conn {
         }
     }
 
+    /// Sends `req` and returns its reply. Output of a subscribed journal may still arrive
+    /// first (a tty echo, then the child's own output), so `Entry` pushes are skipped.
     fn call(&mut self, req: &Request) -> Reply {
         self.send(req);
-        self.recv()
+        loop {
+            match self.recv() {
+                Reply::Entry { .. } => continue,
+                reply => return reply,
+            }
+        }
     }
 
     /// Reads entries of `journal` until an `Exit`; returns all `Out` bytes and the status.
