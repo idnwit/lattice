@@ -111,7 +111,7 @@ impl Deck {
             return;
         };
         let mut pane = None;
-        self.ws(|w| pane = w.new_tab(app_of(app)));
+        self.ws(|w| pane = w.new_tab(App::of(app)));
         if let Some(pane) = pane {
             self.create(pane, app);
         }
@@ -123,7 +123,7 @@ impl Deck {
             return;
         };
         let mut picked = false;
-        self.ws(|w| picked = w.pick(pane, app_of(app)));
+        self.ws(|w| picked = w.pick(pane, App::of(app)));
         if picked {
             self.create(pane, app);
         }
@@ -153,13 +153,6 @@ impl Deck {
         if let Some(iid) = iid {
             self.send(InstanceCmd::Close { iid });
         }
-    }
-}
-
-fn app_of(b: &Builtin) -> App {
-    App {
-        id: b.id.to_owned(),
-        name: b.name.to_owned(),
     }
 }
 

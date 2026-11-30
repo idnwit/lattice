@@ -39,6 +39,20 @@ Pane    *─1 AppInstance
 18. Only the user closes the pane of a `failed` instance, as in rules 13 and 14.
 19. While the link is `stalled`, panes keep their viewers and accept input. The input arrives in order once the link recovers (02-connectivity.md, FR8). TBD: does the pane header show `stalled`, or only the rail and the status bar (design-change.md)?
 
+### Reattach
+
+A restarted deck shows the instances still running on its worker ([D59](../architecture/decisions.md)).
+
+20. When a link to the worker comes up, the deck reads the first `worker/apps` state it gets. Each listed instance that no pane shows opens in a new tab.
+21. Reattached tabs open in `iid` order, the creation order: the worker assigns ascending `iid`s. Each tab is named after its app, as from the `+` menu.
+22. Reattach runs on every link-up, reconnects included. An instance already shown never gets a second tab: one this deck created, one closing, or one reattached before. A create whose result names an instance a pane already shows drops its own pane and focuses that one.
+23. Reattach skips an instance in phase `closing`. A `failed` instance opens marked failed (rules 16–18).
+24. A reattached pane is a live pane: it closes as in rules 13 and 14, and its shell's exit closes it (rule 7).
+25. Reattach keeps the active tab. On an empty workspace the first reattached tab is active.
+26. Reattach skips an instance whose package the deck does not hold. TBD: open it with the viewer of the deck's package for the same app id?
+
+TBD: canvas and simulator to show reattached tabs (design-change.md).
+
 ## Mobile
 
 - The deck shows one region at a time: left panel, workspace, or right panel. A switcher picks the region and hides itself after use. On desktop the panels toggle beside the workspace instead.

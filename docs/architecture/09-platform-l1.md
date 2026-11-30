@@ -61,7 +61,7 @@ Deck ⇄ QUIC ⇄ `latticed` (terminal runner) ⇄ `latticed-proc` ⇄ shell, on
 
 Restore check: stop `latticed` and start it again. Shells keep running; instances rebuild from their journals.
 
-TBD: a deck that disconnects leaves its instance running (persistent by design). How are stale instances listed and closed before the UI has close and kill?
+A deck that disconnects leaves its instances running (persistent by design). On each link-up the deck reattaches them: every instance in `worker/apps` that no pane shows opens in a new tab, in `iid` order ([specs/03-sessions.md](../specs/03-sessions.md) › Reattach). The user closes a stale one with `⌘W`, as any other pane.
 
 
 

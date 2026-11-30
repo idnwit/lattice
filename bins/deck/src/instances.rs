@@ -11,6 +11,10 @@
 //!   whose instance left it goes away, one whose instance is `failed` stays and shows it
 //!   ([`Workspace::instances`]). Nothing here closes a failed instance.
 //!
+//! - Reattach: the first `worker/apps` state after each link-up opens a tab for each listed
+//!   instance no pane shows, with a viewer from its package ([`apps`]; specs/03-sessions.md,
+//!   rules 20–26).
+//!
 //! Viewers live here, not in the link: they outlast a link that ends. Without a link,
 //! `create` fails with `deck.offline`, input is dropped, and closes wait for the next link.
 //! Input while stalled or down shows in its pane's notice ([`Notices`];
@@ -21,7 +25,7 @@
 use std::collections::BTreeMap;
 
 use lattice_app::view::{DynViewer, UiEvent};
-use lattice_app::{AppId, AppsAction, InstanceId, InstancePhase, InstanceRecord, ReplicaEvent};
+use lattice_app::{AppId, AppsAction, InstanceId, ReplicaEvent};
 use lattice_builtin_apps::Builtin;
 use lattice_deck_core::{LinkPhase, Notices, PaneId, StateUpdate, WorkerLink, input_label};
 use lattice_quic::QuicConn;
@@ -29,8 +33,10 @@ use lattice_sync_proto::{ActionId, Message, StreamId};
 use lattice_wasm::{Engine, Limits, WasmViewer, WasmViewerModule};
 
 use crate::link::Shared;
-use crate::resubscribe::{code, stream};
+use crate::resubscribe::code;
 use crate::workspace::Workspace;
+
+mod apps;
 
 /// Pane code of a `create` sent while no link is up.
 const OFFLINE: &str = "deck.offline";
@@ -65,6 +71,8 @@ pub(crate) struct Instances {
     phase: LinkPhase,
     /// Each pane's input notice.
     notices: Notices,
+    /// The link came up and its first `worker/apps` state is still due: reattach then.
+    reattach: bool,
 }
 
 impl Instances {
@@ -79,6 +87,7 @@ impl Instances {
             closes: Vec::new(),
             phase: LinkPhase::Connecting,
             notices: Notices::default(),
+            reattach: false,
         }
     }
 
@@ -139,11 +148,13 @@ impl Instances {
     /// The link opened and resubscribed: commands go on it from now on.
     pub(crate) fn attach(&mut self, link: WorkerLink<QuicConn>) {
         self.link = Some(link);
+        self.reattach = true;
     }
 
     /// The link ended: creates in flight fail; viewers stay for the next link.
     pub(crate) fn unlinked(&mut self) {
         self.link = None;
+        self.reattach = false;
         for (_, (pane, _)) in std::mem::take(&mut self.creating) {
             self.shared
                 .ws
@@ -261,48 +272,6 @@ impl Instances {
         Ok(())
     }
 
-    async fn on_created(
-        &mut self,
-        pane: PaneId,
-        app: &'static Builtin,
-        error: Option<String>,
-        result: &[u8],
-    ) -> Result<(), String> {
-        let iid = match (error, lattice_state::decode::<InstanceId>(result)) {
-            (None, Ok(iid)) => iid,
-            (Some(e), _) => {
-                self.shared.ws.update(|w| w.failed(pane, e));
-                return Ok(());
-            }
-            (None, Err(_)) => {
-                self.shared
-                    .ws
-                    .update(|w| w.failed(pane, "deck.iid".to_owned()));
-                return Ok(());
-            }
-        };
-        let viewer = match self.viewer(app) {
-            Ok(viewer) => viewer,
-            Err(e) => {
-                // No viewer, no pane: the instance would run unseen.
-                self.shared.ws.update(|w| w.failed(pane, e));
-                let close = AppsAction::Close { iid };
-                self.link()?.apps_action(close).await.map_err(code)?;
-                return Ok(());
-            }
-        };
-        if !self.update_ws(|w| w.created(pane, iid.raw())) {
-            // The pane went away while creating: the instance has no one to show it.
-            let close = AppsAction::Close { iid };
-            self.link()?.apps_action(close).await.map_err(code)?;
-            return Ok(());
-        }
-        self.viewers.insert(iid.raw(), viewer);
-        let s = stream(&format!("inst/{iid}/state"))?;
-        self.link()?.subscribe(s).await.map_err(code)?;
-        Ok(())
-    }
-
     fn update_ws(&self, f: impl FnOnce(&mut Workspace) -> bool) -> bool {
         let mut out = false;
         self.shared.ws.update(|w| out = f(w));
@@ -329,17 +298,7 @@ impl Instances {
     ) -> Result<(), String> {
         if stream_id.as_str() == "worker/apps" {
             if let StateUpdate::Full { bytes, .. } = update {
-                let listed: Vec<(u64, InstancePhase)> = InstanceRecord::decode_list(bytes)
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|r| (r.iid().raw(), r.phase()))
-                    .collect();
-                self.viewers
-                    .retain(|iid, _| listed.iter().any(|(i, _)| i == iid));
-                self.notices
-                    .retain(|iid| listed.iter().any(|(i, _)| *i == iid));
-                self.show_notices();
-                self.shared.ws.update(|w| w.instances(&listed));
+                self.on_apps(bytes).await?;
             }
             return Ok(());
         }
