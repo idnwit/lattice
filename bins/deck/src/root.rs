@@ -21,8 +21,9 @@ use nsh_core::prelude::*;
 
 use crate::instances::InstanceCmd;
 use crate::invite::InviteDialog;
-use crate::link::{Cmd, CmdTx, Shared};
+use crate::link::Shared;
 use crate::pairing::Pairing;
+use crate::queue::{Cmd, CmdTx};
 use crate::status::LinkState;
 use crate::workspace::{App, CloseAsk, Pane, Workspace};
 
@@ -70,21 +71,38 @@ impl Deck {
         self.shared.ws.update(f);
     }
 
-    /// Sends `cmd` to the link task. False once the task ended.
-    fn send(self, cmd: InstanceCmd) -> bool {
-        self.cmds.with(|tx| tx.send(Cmd::Instance(cmd)).is_ok())
+    /// A UI event for the viewer of `iid` (`crate::queue`: never blocks).
+    fn event(self, iid: u64, event: lattice_app::view::UiEvent) {
+        self.cmds.with(|tx| tx.event(iid, event));
     }
 
     /// `Dismiss` on the input notice of instance `iid`.
     fn dismiss(self, iid: u64) {
-        // A gone link task has no notices left to dismiss.
-        drop(self.cmds.with(|tx| tx.send(Cmd::Dismiss(iid))));
+        self.cmds.with(|tx| tx.dismiss(iid));
+    }
+
+    /// `create`, `close`: never lost; on a full queue a task waits for room (`crate::queue`).
+    fn send(self, cmd: InstanceCmd) {
+        let owner = self.pairing.owner;
+        self.cmds
+            .with(|tx| tx.send_or_later(owner, Cmd::Instance(cmd), move |cmd| self.unsent(&cmd)));
+    }
+
+    /// The link task ended: nothing will ever answer `cmd`.
+    fn unsent(self, cmd: &Cmd) {
+        match cmd {
+            Cmd::Instance(InstanceCmd::Create { pane, .. }) => {
+                let pane = *pane;
+                self.ws(|w| w.failed(pane, "deck.no_worker".to_owned()));
+            }
+            // The pane goes now.
+            Cmd::Instance(InstanceCmd::Close { .. }) => self.ws(|w| w.instances(&[])),
+            _ => {}
+        }
     }
 
     fn create(self, pane: PaneId, app: &'static Builtin) {
-        if !self.send(InstanceCmd::Create { pane, app }) {
-            self.ws(|w| w.failed(pane, "deck.no_worker".to_owned()));
-        }
+        self.send(InstanceCmd::Create { pane, app });
     }
 
     /// `+` menu: a new tab creating `app_id`.
@@ -132,11 +150,8 @@ impl Deck {
     fn confirm(self) {
         let mut iid = None;
         self.ws(|w| iid = w.confirm_close());
-        if let Some(iid) = iid
-            && !self.send(InstanceCmd::Close { iid })
-        {
-            // No link: nothing will ever answer; the pane goes now.
-            self.ws(|w| w.instances(&[]));
+        if let Some(iid) = iid {
+            self.send(InstanceCmd::Close { iid });
         }
     }
 }

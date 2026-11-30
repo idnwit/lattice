@@ -4,13 +4,14 @@
 //! task on the NSH engine thread owns the QUIC link and the instances ([`Instances`]). It
 //! dials from the deck transport the pairing endpoint bound ([`crate::net::DeckNet`]), by the
 //! dial rule (specs/02-connectivity.md, rule 19a), and shows its state in the `link` signal
-//! ([`LinkState`]). `Cmd::Worker` switches it to a newly paired worker.
+//! ([`LinkState`]). Views reach it only through its bounded command queue ([`crate::queue`]).
+//! `Cmd::Worker` switches it to a newly paired worker.
 //!
 //! [`Link`] from `lattice-deck-core` is the only reconnect supervisor (10-netcore.md › Link):
 //! connecting → up → stalled ↔ up → lost → connecting after its wait. The task feeds it the
 //! dial results, each `Conn::status_changed` value (polled on a clone of the connection while
-//! up or stalled; `Err` ends it), the waits' ends, and each OS change (`Cmd::Os`), which also
-//! goes to `Transport::network_changed` (rule 10a). Each dial is bounded by [`CONNECT_TIMEOUT`] on
+//! up or stalled; `Err` ends it), the waits' ends, and each OS change (`Cmd::NetworkChanged`),
+//! which also goes to `Transport::network_changed` (rule 10a). Each dial is bounded by [`CONNECT_TIMEOUT`] on
 //! the NSH timer. The viewers stay; a new link resubscribes each at the version it holds
 //! ([`Instances::linked`]).
 
@@ -24,41 +25,13 @@ use lattice_deck_core::{
 use lattice_quic::QuicConn;
 use lattice_transport::{Conn, PathInfo, Transport};
 use nsh_core::prelude::*;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 
-use crate::instances::{InstanceCmd, Instances};
-use crate::os::Seen;
+use crate::instances::Instances;
 use crate::pairing::Ready;
+use crate::queue::{Cmd, CmdTx, Cmds};
 use crate::status::LinkState;
 use crate::workspace::Workspace;
-
-/// What the views ask the link task to do.
-#[derive(Debug)]
-pub(crate) enum Cmd {
-    /// A pane's instance command.
-    Instance(InstanceCmd),
-    /// Link to this newly paired worker instead.
-    Worker(PairedWorker),
-    /// What the OS reports now: its network and wake count (`crate::os`). The link task
-    /// keeps the last value; a change is a network change or a wake.
-    #[cfg_attr(
-        not(target_os = "macos"),
-        expect(
-            dead_code,
-            reason = "only the macOS OS effect sends it (os.rs); iOS: M2.7"
-        )
-    )]
-    Os(Seen),
-    /// `Dismiss` on the input notice of instance `iid`.
-    Dismiss(u64),
-}
-
-/// The link task's command queue, as the views hold it.
-#[expect(
-    clippy::disallowed_types,
-    reason = "TBD: removed by M2.15 step 5 (architecture.md, Lock exceptions)"
-)]
-pub(crate) type CmdTx = mpsc::UnboundedSender<Cmd>;
 
 /// Signals the link writes and the views read. `Copy`.
 #[derive(Clone, Copy)]
@@ -73,17 +46,12 @@ pub(crate) struct Shared {
 
 /// Starts the link task toward `worker` (none: wait for a pairing). Commands sent after
 /// the task ended are dropped.
-#[expect(
-    clippy::disallowed_types,
-    clippy::disallowed_methods,
-    reason = "TBD: removed by M2.15 step 5 (architecture.md, Lock exceptions)"
-)]
 pub(crate) fn start(
     shared: Shared,
     endpoint: watch::Receiver<Ready>,
     worker: Option<PairedWorker>,
-) -> mpsc::UnboundedSender<Cmd> {
-    let (tx, rx) = mpsc::unbounded_channel();
+) -> CmdTx {
+    let (tx, rx) = crate::queue::queue();
     spawn(async move {
         match lattice_wasm::engine() {
             Ok(engine) => run(Instances::new(shared, engine), endpoint, worker, rx).await,
@@ -120,16 +88,9 @@ enum Step {
     Exit(Exit),
 }
 
-#[expect(
-    clippy::disallowed_types,
-    reason = "TBD: removed by M2.15 step 5 (architecture.md, Lock exceptions)"
-)]
-type Cmds = mpsc::UnboundedReceiver<Cmd>;
-
-/// What the link task keeps besides the instances: the endpoint, and what the OS said last.
+/// What the link task keeps besides the instances and the queue: the endpoint.
 struct Ctx {
     endpoint: watch::Receiver<Ready>,
-    os: Option<Seen>,
 }
 
 async fn run(
@@ -138,7 +99,7 @@ async fn run(
     mut worker: Option<PairedWorker>,
     mut cmds: Cmds,
 ) {
-    let mut ctx = Ctx { endpoint, os: None };
+    let mut ctx = Ctx { endpoint };
     loop {
         let exit = match &worker {
             None => {
@@ -216,10 +177,10 @@ async fn command(inst: &mut Instances, ctx: &mut Ctx, cmd: Option<Cmd>) -> Optio
     match cmd {
         None => Some(Step::Exit(Exit::Quit)),
         Some(Cmd::Worker(w)) => Some(Step::Exit(Exit::Switch(w))),
-        Some(Cmd::Os(now)) => crate::os::seen(&mut ctx.os, now).then(|| {
+        Some(Cmd::NetworkChanged) => {
             network_changed(&ctx.endpoint);
-            Step::Event(LinkEvent::NetworkChanged)
-        }),
+            Some(Step::Event(LinkEvent::NetworkChanged))
+        }
         Some(Cmd::Dismiss(iid)) => {
             inst.dismiss(iid);
             None

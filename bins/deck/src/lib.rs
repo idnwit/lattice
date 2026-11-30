@@ -9,6 +9,7 @@ mod net;
 mod notice;
 mod os;
 mod pairing;
+mod queue;
 mod rail;
 mod resubscribe;
 mod root;
