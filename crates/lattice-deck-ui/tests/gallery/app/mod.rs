@@ -8,6 +8,7 @@
 mod center;
 mod desktop;
 mod fixtures;
+mod link;
 mod mobile;
 mod model;
 mod poc;
@@ -24,6 +25,12 @@ use nsh_core::prelude::*;
     reason = "the example and tests/workspace.rs use it; tests/gallery.rs does not"
 )]
 pub(crate) use poc::PocGallery;
+
+#[allow(
+    unused_imports,
+    reason = "the example and tests/link.rs use it; the other tests do not"
+)]
+pub(crate) use link::LinkGallery;
 use state::{Desk, Phone};
 
 /// Desktop canvas size (artboard "Desktop / Web — Advanced workspace").

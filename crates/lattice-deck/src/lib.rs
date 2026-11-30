@@ -6,6 +6,7 @@
 //!
 //! - `workspace`: tabs, split trees, panes, focus, as data.
 //! - `link`: the link to the active worker; `instances`: the viewers over it.
+//! - `notice`: a pane's input notice; `os`: OS network changes and wakes (macOS).
 //! - `pairing`, `invite`: the Add worker dialog and the deck side of pairing (D53).
 //! - `net`: the deck transport from the relay setting, its contact, and link dials (D54).
 //! - `rail`, `status`: the worker rail and the link state.
@@ -19,8 +20,11 @@ mod interp;
 mod invite;
 mod link;
 mod net;
+mod notice;
+mod os;
 mod pairing;
 mod rail;
+mod resubscribe;
 mod root;
 mod status;
 mod workspace;

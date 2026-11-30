@@ -1,7 +1,7 @@
 //! The active worker's link state, and the worker rail built from the worker list
 //! (specs/02-connectivity.md, Link states; specs/01-pairing.md, UI rule 1). Sans-IO.
 
-use lattice_deck_core::{PairedWorker, WorkerList, monogram};
+use lattice_deck_core::{LinkPhase, PairedWorker, WorkerList, monogram};
 use lattice_deck_ui::components::{RailItem, Status};
 use lattice_transport::{PathInfo, PathKind};
 
@@ -14,11 +14,27 @@ pub(crate) enum LinkState {
     Connecting { worker: String },
     /// Linked to `worker` over `path`.
     Up { worker: String, path: PathInfo },
+    /// Linked to `worker`, but its peer pings stopped; the connection lives (FR7).
+    Stalled { worker: String, path: PathInfo },
     /// The link to `worker` ended or did not open; `code` says why. The deck dials again.
     Lost { worker: String, code: String },
 }
 
 impl LinkState {
+    /// What `Link` in `phase` shows for `worker`; `code` is why the last link ended.
+    pub(crate) fn of(phase: LinkPhase, worker: &str, code: &str) -> Self {
+        let worker = worker.to_owned();
+        match phase {
+            LinkPhase::Connecting => Self::Connecting { worker },
+            LinkPhase::Up(path) => Self::Up { worker, path },
+            LinkPhase::Stalled(path) => Self::Stalled { worker, path },
+            LinkPhase::Lost => Self::Lost {
+                worker,
+                code: code.to_owned(),
+            },
+        }
+    }
+
     /// The state glyph: shape + hue.
     pub(crate) fn status(&self) -> Status {
         match self {
@@ -28,6 +44,8 @@ impl LinkState {
                 PathKind::Direct => Status::Online,
                 PathKind::Relay => Status::Relay,
             },
+            // The `waiting` bar: a shape of its own, never hue alone (Link states).
+            Self::Stalled { .. } => Status::Waiting,
             Self::Lost { .. } => Status::Error,
         }
     }
@@ -38,6 +56,14 @@ impl LinkState {
             Self::NoWorker => "no worker".to_owned(),
             Self::Connecting { worker } => format!("{worker} · connecting"),
             Self::Up { worker, path } => format!("{worker} · {path}"),
+            // No RTT: a stalled link has no alive path, so no sample (D58).
+            Self::Stalled { worker, path } => {
+                let kind = match path.kind() {
+                    PathKind::Direct => "direct",
+                    PathKind::Relay => "relay",
+                };
+                format!("{worker} · stalled · {kind}")
+            }
             Self::Lost { worker, code } => format!("{worker} · reconnecting · {code}"),
         }
     }
@@ -100,8 +126,22 @@ mod tests {
         let connecting = LinkState::Connecting {
             worker: "build-01".to_owned(),
         };
+        let stalled = |kind| LinkState::Stalled {
+            worker: "build-01".to_owned(),
+            path: PathInfo::new(kind, Duration::from_millis(3)),
+        };
         let cases = [
             (LinkState::NoWorker, Status::Offline, "no worker"),
+            (
+                stalled(PathKind::Relay),
+                Status::Waiting,
+                "build-01 · stalled · relay",
+            ),
+            (
+                stalled(PathKind::Direct),
+                Status::Waiting,
+                "build-01 · stalled · direct",
+            ),
             (connecting, Status::Idle, "build-01 · connecting"),
             (
                 up(PathKind::Direct),
@@ -122,6 +162,34 @@ mod tests {
                 "case={state:?}"
             );
         }
+    }
+
+    #[test]
+    fn link_phases_map_to_link_states() {
+        let path = PathInfo::new(PathKind::Relay, Duration::from_millis(3));
+        let cases = [
+            (LinkPhase::Connecting, "build-01 · connecting"),
+            (LinkPhase::Up(path), "build-01 · relay · 3ms"),
+            (LinkPhase::Stalled(path), "build-01 · stalled · relay"),
+            (
+                LinkPhase::Lost,
+                "build-01 · reconnecting · transport.closed",
+            ),
+        ];
+        for (phase, text) in cases {
+            let state = LinkState::of(phase, "build-01", "transport.closed");
+            assert_eq!(state.text(), text, "case={phase:?}");
+        }
+    }
+
+    #[test]
+    fn a_stalled_link_shows_the_waiting_bar_on_the_rail() {
+        let stalled = LinkState::Stalled {
+            worker: "build-01".to_owned(),
+            path: PathInfo::new(PathKind::Relay, Duration::from_millis(3)),
+        };
+        let rail = rail_items(&list(&["build-01"]), &stalled);
+        assert_eq!(rail[0].status, Some(Status::Waiting));
     }
 
     #[test]
