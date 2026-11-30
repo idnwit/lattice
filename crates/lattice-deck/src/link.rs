@@ -41,6 +41,13 @@ pub(crate) enum Cmd {
     Worker(PairedWorker),
     /// What the OS reports now: its network and wake count (`crate::os`). The link task
     /// keeps the last value; a change is a network change or a wake.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(
+            dead_code,
+            reason = "only the macOS OS effect sends it (os.rs); iOS: M2.7"
+        )
+    )]
     Os(Seen),
     /// `Dismiss` on the input notice of instance `iid`.
     Dismiss(u64),
