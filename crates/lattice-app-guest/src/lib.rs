@@ -274,7 +274,7 @@ pub fn step(ptr: u32, len: u32, raw_mode: u32) -> u64 {
 // brickie: allow(interface/unused) -- called only from the export_runner!/export_viewer! expansions in app crates
 /// `lattice_snapshot`: the encoded state; empty before `init`.
 pub fn snapshot() -> u64 {
-    let bytes = RUNNER.with(|r| r.borrow().as_ref().map(|r| r.snapshot()));
+    let bytes = RUNNER.with(|r| r.borrow_mut().as_mut().map(|r| r.snapshot()));
     emit(bytes.unwrap_or_default())
 }
 

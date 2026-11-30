@@ -139,7 +139,8 @@ fn a_socket_path_over_the_limit_fails() {
     );
 }
 
-/// Rule 11: a fifth connection closes at once, with no reply.
+/// specs/11-control-socket.md, Invariant 7: a fifth connection closes at once, with no
+/// reply; one that ends frees its slot.
 #[tokio::test]
 async fn extra_connections_close_without_a_reply() {
     let dir = scratch("cap");
@@ -148,13 +149,30 @@ async fn extra_connections_close_without_a_reply() {
     for _ in 0..MAX_CONNECTIONS {
         idle.push(UnixStream::connect(&path).await.unwrap());
     }
-    // Let the server take the four slots.
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    // The server accepts in connect order, so the four idle clients hold the slots.
     assert_eq!(exchange(&path, &request(&Request::ConfigList)).await, None);
+    // One idle client leaves; the other three keep their slots. Its task ends a little later.
+    drop(idle.pop());
+    let retry = async {
+        loop {
+            if let Some(reply) = exchange(&path, &request(&Request::ConfigList)).await {
+                return reply;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let got = tokio::time::timeout(Duration::from_secs(2), retry).await;
+    assert_eq!(
+        got.ok(),
+        Some(Reply::failed("test.ok")),
+        "the freed slot comes back"
+    );
+    assert_eq!(
+        exchange(&path, &request(&Request::ConfigList)).await,
+        Some(Reply::failed("test.ok")),
+        "a served connection frees its slot too"
+    );
     drop(idle);
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    let got = exchange(&path, &request(&Request::ConfigList)).await;
-    assert_eq!(got, Some(Reply::failed("test.ok")), "slots come back");
     std::fs::remove_dir_all(dir).unwrap();
 }
 

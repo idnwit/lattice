@@ -49,7 +49,7 @@ Sans-IO cores need one driver. Shared mutable memory is forbidden in our code.
 
 1. Every piece of mutable state has exactly one owner: one task or thread that reaches it through `&mut`. Others reach it only by message: a bounded channel to the owner, a `oneshot` for the reply.
 2. A sans-IO core takes `&mut self`, returns actions, and has one caller: its owner task.
-3. Forbidden in `crates/` and `apps/`: `std::sync::{Mutex, RwLock, Condvar, Barrier, Once, OnceLock, LazyLock}`, every `std::sync::atomic` type, `tokio::sync::{Mutex, RwLock, Semaphore, Notify, OnceCell, SetOnce, Barrier}`, `std::cell::{Cell, RefCell, OnceCell, LazyCell, UnsafeCell}`, `futures::lock::Mutex`, `parking_lot`, `arc-swap`, `dashmap`, `once_cell`. `OnceLock` and `LazyLock` stay forbidden even for immutable statics: the one current site (`lattice-deck` `DECK_LOCK`) goes in M2.15 step 1. Unbounded channels are forbidden too: `tokio::sync::mpsc::{unbounded_channel, UnboundedSender, WeakUnboundedSender, UnboundedReceiver}`, `futures_channel::mpsc::{unbounded, UnboundedSender, UnboundedReceiver}`, `std::sync::mpsc::{channel, Sender}`.
+3. Forbidden in `crates/` and `apps/`: `std::sync::{Mutex, RwLock, Condvar, Barrier, Once, OnceLock, LazyLock}`, every `std::sync::atomic` type, `tokio::sync::{Mutex, RwLock, Semaphore, Notify, OnceCell, SetOnce, Barrier}`, `std::cell::{Cell, RefCell, OnceCell, LazyCell, UnsafeCell}`, `futures::lock::Mutex`, `parking_lot`, `arc-swap`, `dashmap`, `once_cell`. `OnceLock` and `LazyLock` stay forbidden even for immutable statics. Unbounded channels are forbidden too: `tokio::sync::mpsc::{unbounded_channel, UnboundedSender, WeakUnboundedSender, UnboundedReceiver}`, `futures_channel::mpsc::{unbounded, UnboundedSender, UnboundedReceiver}`, `std::sync::mpsc::{channel, Sender}`.
 4. Allowed: `tokio::sync::{mpsc (bounded), oneshot, watch, broadcast}`; `std::sync::mpsc::sync_channel` (`SyncSender`) between sync threads; `futures-channel::oneshot` in crates without tokio (rows 3–5). `watch` only publishes what its owner computed, with one exception: a handle-to-owner signal (a latch or counter) that handles write only through `send_if_modified` or `send_modify` and that only the owner loop reads (`docs/architecture/12-node.md` rules 18–19); a `watch::Ref` never outlives one expression. `Arc<T>` only for immutable `T`.
 5. Scope: our code. Dependencies may lock inside (tokio channels, wasmtime `Engine`, rustls, NSH). When a dependency API demands `Send + Sync` state behind `&self` callbacks, the shared part holds only a channel end.
 6. Platform boundaries. tokio: tasks share nothing mutable; they talk over channels. NSH (`lattice-deck`, `lattice-deck-ui` only): UI state may live in NSH `Signal`/`Stored` on the engine thread; network and core state never do; the engine thread and tokio tasks talk only over channels. wasmtime: one owner per `Store` (the runner or viewer host); the `Engine` is shared immutably.
@@ -73,9 +73,6 @@ Temporary, removed in the milestone step named in each site's `reason` (ROADMAP 
 
 | Step | Site | Type | Removal |
 |---|---|---|---|
-| M2.15 step 1 | `lattice-wasm` `WasmRunner` (`src/runner.rs`) | `Mutex` | `DynRunner::snapshot(&mut self)`, a cached dead flag |
-| M2.15 step 1 | `latticed` `control::serve` (`src/control.rs`) | `Semaphore` | The accept loop owns a `JoinSet` and refuses at the cap |
-| M2.15 step 1 | `lattice-deck` `DECK_LOCK` (`src/data.rs`) | `OnceLock` | `hold_deck_dir` returns the `DirLock`; `main` keeps it |
 | M2.15 step 2 | `lattice-app` ticket slot (`src/call.rs`) | `Mutex` | `futures-channel` oneshot |
 | M2.15 step 2 | `lattice-deck-core` `CallQueue` (`src/calls.rs`) | `Mutex` | Bounded `mpsc` to the link owner |
 | M2.15 step 3 | `lattice-deck-core` `PairingServer` invite (`src/pair.rs`) | `Mutex` | `serve_pairings` owns the invite; commands from the invite task |
@@ -85,7 +82,7 @@ Temporary, removed in the milestone step named in each site's `reason` (ROADMAP 
 | M2.15 step 4 | `lattice-deck-core` `TMP_SEQ` (`src/files.rs`) | `AtomicU64` | A field of the single file owner |
 | M2.15 step 5 | `lattice-deck` link command queue (`src/link.rs` `start` and task fns, `CmdTx` used by `root.rs`, `pairing.rs`) | `unbounded_channel`, `UnboundedSender`, `UnboundedReceiver` | Bounded `mpsc`. TBD: what a sender does on a full queue? |
 
-Steps: M2.15 step 1 small removals; step 2 calls; step 3 deck pairing; step 4 worker files owner; step 5 bounded deck channels.
+Steps: M2.15 step 1 small removals (done: no rows left); step 2 calls; step 3 deck pairing; step 4 worker files owner; step 5 bounded deck channels.
 
 ## Budgets
 

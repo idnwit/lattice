@@ -58,15 +58,14 @@ pub(crate) fn bind(path: &Path) -> anyhow::Result<UnixListener> {
 
 /// Serves `listener` until it fails. `uid` is the only peer uid served (rule 4).
 /// `handler` answers one request; blocking work inside it belongs on a blocking thread.
-#[expect(
-    clippy::disallowed_types,
-    reason = "TBD: removed by M2.15 step 1 (architecture.md, Lock exceptions)"
-)]
+///
+/// The loop owns its connection tasks in a `JoinSet`: it reaps the ended ones before each
+/// new connection and closes the new one without a reply at the cap (rule 11).
 pub(crate) async fn serve<H>(listener: UnixListener, uid: u32, handler: Arc<H>)
 where
     H: Fn(Request) -> ReplyFuture + Send + Sync + 'static,
 {
-    let slots = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
+    let mut live = tokio::task::JoinSet::new();
     loop {
         let stream = match listener.accept().await {
             Ok((stream, _)) => stream,
@@ -77,15 +76,21 @@ where
                 continue;
             }
         };
-        let Ok(slot) = slots.clone().try_acquire_owned() else {
+        reap(&mut live);
+        if live.len() >= MAX_CONNECTIONS {
             tracing::debug!("control: connection cap reached, closing");
             continue;
-        };
-        let handler = handler.clone();
-        tokio::spawn(async move {
-            connection(stream, uid, handler).await;
-            drop(slot);
-        });
+        }
+        live.spawn(connection(stream, uid, handler.clone()));
+    }
+}
+
+/// Drops the ended connection tasks from `live`.
+fn reap(live: &mut tokio::task::JoinSet<()>) {
+    while let Some(ended) = live.try_join_next() {
+        if let Err(e) = ended {
+            tracing::warn!(error = %e, "control connection task failed");
+        }
     }
 }
 

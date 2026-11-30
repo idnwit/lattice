@@ -1,7 +1,5 @@
 //! Runner modules (`runner.wasm`) as [`DynRunner`]s.
 
-use std::sync::{Mutex, PoisonError};
-
 use lattice_app::{AppError, DynRunner, Input, Mode, Step};
 use wasmtime::{Engine, Module, TypedFunc};
 
@@ -50,10 +48,6 @@ impl WasmApp {
     ///
     /// Same contract as [`lattice_app::hosted`]: `None` when the params do not decode; a
     /// failed `start` (or a trap) shows as the [`Step`]'s error.
-    #[expect(
-        clippy::disallowed_types,
-        reason = "TBD: removed by M2.15 step 1 (architecture.md, Lock exceptions)"
-    )]
     pub fn instantiate(&self, params: &[u8], mode: Mode) -> Option<(Box<dyn DynRunner>, Step)> {
         let built = Guest::new(&self.engine, &self.module, self.limits)
             .and_then(|mut g| Exports::of(&mut g).map(|e| (g, e)));
@@ -69,9 +63,7 @@ impl WasmApp {
             },
             None => trapped(),
         };
-        let runner = WasmRunner {
-            inner: Mutex::new(Some(inner)),
-        };
+        let runner = WasmRunner { inner: Some(inner) };
         Some((Box::new(runner), step))
     }
 }
@@ -124,6 +116,14 @@ impl Inner {
         self.guest.call0(&self.exports.snapshot)
     }
 
+    /// Calls `lattice_step` with an encoded input; a trap or a bad result kills the runner.
+    fn step(&mut self, bytes: &[u8], mode: Mode) -> Step {
+        match self.call(Call::Step, bytes, mode) {
+            Some(out) => lattice_state::decode::<Step>(&out).unwrap_or_else(|_| self.kill()),
+            None => trapped(),
+        }
+    }
+
     /// Marks the runner dead (a result that does not decode breaks the ABI).
     fn kill(&mut self) -> Step {
         self.guest.kill();
@@ -133,14 +133,11 @@ impl Inner {
 
 /// One instance's module, driven as a [`DynRunner`].
 ///
-/// The store sits behind a mutex because [`DynRunner::snapshot`] takes `&self` and calling
-/// into wasm needs the store mutably. Only the apps runner calls it, one call at a time.
-#[expect(
-    clippy::disallowed_types,
-    reason = "TBD: removed by M2.15 step 1 (architecture.md, Lock exceptions)"
-)]
+/// It owns its store: every call into wasm, [`DynRunner::snapshot`] included, takes
+/// `&mut self`. A failed call sets the guest's dead flag, which [`DynRunner::is_dead`] reads.
 pub struct WasmRunner {
-    inner: Mutex<Option<Inner>>,
+    /// `None` when the module never instantiated.
+    inner: Option<Inner>,
 }
 
 impl std::fmt::Debug for WasmRunner {
@@ -152,31 +149,17 @@ impl std::fmt::Debug for WasmRunner {
 }
 
 impl WasmRunner {
-    #[expect(
-        clippy::disallowed_types,
-        reason = "TBD: removed by M2.15 step 1 (architecture.md, Lock exceptions)"
-    )]
     fn dead() -> Self {
-        Self {
-            inner: Mutex::new(None),
-        }
-    }
-
-    fn with<R>(&self, f: impl FnOnce(&mut Inner) -> R) -> Option<R> {
-        let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        guard.as_mut().map(f)
+        Self { inner: None }
     }
 }
 
 impl DynRunner for WasmRunner {
     fn step(&mut self, input: Input<'_>, mode: Mode) -> Step {
         let action = matches!(input, Input::Action(_));
-        let step = lattice_state::encode(&input).ok().and_then(|bytes| {
-            self.with(|inner| match inner.call(Call::Step, &bytes, mode) {
-                Some(out) => lattice_state::decode::<Step>(&out).unwrap_or_else(|_| inner.kill()),
-                None => trapped(),
-            })
-        });
+        let step = lattice_state::encode(&input)
+            .ok()
+            .and_then(|bytes| self.inner.as_mut().map(|inner| inner.step(&bytes, mode)));
         let mut step = step.unwrap_or_else(trapped);
         if action && step.error.as_deref() == Some(TRAP) {
             step.reply = Some(Err(AppError::platform(TRAP)));
@@ -184,12 +167,15 @@ impl DynRunner for WasmRunner {
         step
     }
 
-    fn snapshot(&self) -> Vec<u8> {
-        self.with(Inner::snapshot).flatten().unwrap_or_default()
+    fn snapshot(&mut self) -> Vec<u8> {
+        self.inner
+            .as_mut()
+            .and_then(Inner::snapshot)
+            .unwrap_or_default()
     }
 
     fn is_dead(&self) -> bool {
-        self.with(|i| i.guest.is_dead()).unwrap_or(true)
+        self.inner.as_ref().is_none_or(|i| i.guest.is_dead())
     }
 }
 
