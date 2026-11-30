@@ -51,11 +51,22 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --all-features --locked
 
+  # Which crate may use which (deny.toml `wrappers`; .rules/architecture.md › Source-side checks).
+  # Bans only: advisories and licenses are not enabled yet.
+  deny:
+    name: deny (bans)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo install cargo-deny --locked --version 0.14.22
+      - run: cargo deny check bans
+
   # Required check. Fan-in so branch rules need only one name.
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [fmt, clippy, test]
+    needs: [fmt, clippy, test, deny]
     runs-on: ubuntu-latest
     steps:
       - run: |

@@ -1,0 +1,175 @@
+exports = ["app", "app-macros", "package", "wasm", "builtin-apps", "shipped"]
+[[group]]
+name = "shipped"
+tags = ["runtime"]
+desc = "Built-in apps, each built to a runner and a viewer WASM module"
+
+[[brick]]
+name = "app"
+members = ["path:app/"]
+desc = "App contract (06-apps): App trait, Ctx effects, instance ids and records, worker/apps actions. Sans-IO"
+
+[[brick]]
+name = "app-macros"
+members = ["path:app-macros/"]
+desc = "Proc macro #[lattice::interface]: action enum, runner adapter, typed client (D36)"
+
+[[brick]]
+name = "app-guest"
+members = ["path:app-guest/"]
+tags = ["format"]
+desc = "WASM guest glue (ABI v0, D43): export_runner! and the module exports. Allowed unsafe"
+
+[[brick]]
+name = "package"
+members = ["path:package/"]
+tags = ["format"]
+desc = "App packages (D44): app.toml manifest and spawn templates, package bytes, blake3 hash and verification"
+
+[[brick]]
+name = "wasm"
+members = ["path:wasm/"]
+tags = ["runtime"]
+desc = "wasmtime host (ABI v0, D43): runs runner and viewer modules as DynRunner and DynViewer under fuel and memory caps"
+
+[[brick]]
+name = "builtin-apps"
+members = ["path:builtin-apps/"]
+desc = "Built-in packages (D44): build.rs builds the sibling apps to wasm, packs and embeds them for the deck"
+
+[[brick]]
+name = "terminal"
+members = ["path:terminal/"]
+desc = "Terminal app: vt100 emulator in the runner, TermState synced, terminal viewer"
+group = "shipped"
+
+[[brick]]
+name = "echo"
+members = ["path:echo/"]
+desc = "Echo app: no process; the runner keeps sent lines (D40)"
+group = "shipped"
+
+[[rule]]
+from = "builtin-apps"
+to = "package"
+reason = "build.rs packs and hashes packages; tests verify them"
+
+[[rule]]
+from = "builtin-apps"
+to = "app"
+reason = "an embedded package exposes its PackageHash"
+
+[[rule]]
+from = "builtin-apps"
+to = "tag:runtime"
+scope = "test"
+reason = "parity tests run each package on the wasm host beside its native build"
+
+[[rule]]
+from = "tag:runtime"
+to = "tag:format"
+reason = "apps export the guest ABI and the host checks it"
+
+[[rule]]
+from = "tag:runtime"
+to = "app"
+reason = "runners and viewers implement the app contract; the host drives them through it"
+
+[[rule]]
+from = "tag:runtime"
+to = "app-macros"
+reason = "#[interface] expands in each app"
+
+[[rule]]
+from = "tag:format"
+to = "app"
+reason = "guest glue runs the runner core; packages are keyed by AppId and PackageHash"
+
+[[rule]]
+from = "app"
+to = "app-macros"
+reason = "lattice_app::interface re-exports the macro"
+
+[[link]]
+from = "app"
+to = "app-macros"
+kinds = ["reexports"]
+reason = "lattice_app::interface re-exports the macro"
+
+[[link]]
+from = "app"
+to = "app-macros"
+kinds = ["uses"]
+scope = "test"
+reason = "lattice-app tests expand #[interface]"
+
+[[link]]
+from = "app-guest"
+to = "app"
+kinds = ["uses"]
+reason = "hosted, DynRunner, Input, Step"
+
+[[link]]
+from = "builtin-apps"
+to = "app"
+kinds = ["uses"]
+reason = "PackageHash of each embedded package"
+
+[[link]]
+from = "builtin-apps"
+to = "package"
+kinds = ["uses"]
+reason = "build.rs packs packages; tests verify them"
+
+[[link]]
+from = "builtin-apps"
+to = "wasm"
+kinds = ["uses"]
+scope = "test"
+reason = "parity tests run each module on the wasm host"
+
+[[link]]
+from = "builtin-apps"
+to = "shipped"
+kinds = ["uses"]
+scope = "test"
+reason = "parity tests compare each guest with its native build"
+
+[[link]]
+from = "shipped"
+to = "app"
+kinds = ["uses", "implements"]
+reason = "Echo and Terminal implement App and their interfaces"
+
+[[link]]
+from = "shipped"
+to = "app-guest"
+kinds = ["uses"]
+scope = "prod"
+reason = "export_runner! builds the runner and viewer modules"
+
+[[link]]
+from = "shipped"
+to = "app-macros"
+kinds = ["uses"]
+scope = "prod"
+reason = "#[interface] on EchoApi and TerminalApi"
+
+[[link]]
+from = "package"
+to = "app"
+kinds = ["uses"]
+reason = "AppId, PackageHash"
+
+[[link]]
+from = "wasm"
+to = "app"
+kinds = ["uses", "implements"]
+reason = "WasmRunner implements DynRunner; WasmViewer implements DynViewer"
+
+[[link]]
+from = "wasm"
+to = "app-guest"
+kinds = ["uses"]
+scope = "prod"
+reason = "ABI_VERSION the host checks"

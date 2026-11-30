@@ -1,0 +1,50 @@
+[[brick]]
+name = "cli"
+members = ["path:cli/"]
+tags = ["bin"]
+desc = "lattice CLI: add-deck and config over the latticed control socket (D53)"
+
+[[brick]]
+name = "latticed"
+members = ["path:latticed/"]
+tags = ["bin"]
+desc = "Worker daemon binary: wires quic, the worker host and the package loader; serves the control socket"
+
+[[brick]]
+name = "host"
+members = ["path:host/"]
+desc = "Worker host: proc daemon client, journals, apps runner, state streams, serves deck connections"
+
+[[brick]]
+name = "control"
+members = ["path:control/"]
+desc = "Control socket codec (specs/11) and config.toml model: keys, canonical host, relay URL, precedence (specs/10). Sans-IO"
+
+[[rule]]
+from = "tag:bin"
+to = "host"
+reason = "the worker daemon runs the worker host"
+
+[[rule]]
+from = "tag:bin"
+to = "control"
+reason = "binaries speak the control socket and read config.toml"
+
+[[link]]
+from = "cli"
+to = "control"
+kinds = ["uses"]
+scope = "prod"
+reason = "lattice config: control requests, or the file itself with no daemon"
+
+[[link]]
+from = "latticed"
+to = "control"
+kinds = ["uses"]
+reason = "serves the control socket, reads and writes config.toml"
+
+[[link]]
+from = "latticed"
+to = "host"
+kinds = ["uses"]
+reason = "runs the worker host"

@@ -1,0 +1,33 @@
+[package]
+name = "lattice-deck-core"
+description = "Deck host: worker links, sessions/tabs/panes model, instance replicas, app actions. No UI."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+lattice-app.workspace = true
+lattice-key.workspace = true
+lattice-state.workspace = true
+lattice-sync-proto.workspace = true
+lattice-transport.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+# Reads `deck/settings.toml` (specs/10-settings.md, rule 29a).
+toml.workspace = true
+# Bounded `mpsc` from `LinkCaller`s to the link owner (architecture.md › Ownership: no locks).
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+bytes.workspace = true
+tokio = { workspace = true, features = ["io-util", "test-util"] }
+# `tests/restart.rs`: this deck host over QUIC pairs with and links to the real daemons.
+lattice-app-terminal = { workspace = true, default-features = false, features = ["viewer"] }
+lattice-builtin-apps.workspace = true
+lattice-quic.workspace = true
+
+[lints]
+workspace = true

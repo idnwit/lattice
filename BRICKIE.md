@@ -25,6 +25,7 @@ In brickie terms, a level is one `brickie.toml`. A region is a composite brick w
 2. **3 to 9 boxes per level.**
    - More than 9: group them into composites.
    - Fewer than 3: flatten the level into its parent.
+   - Exception: a composite that marks a trust boundary may have 2 children. Its `exports` and the missing roads into it are the boundary.
 3. **Zoom only where there is detail worth hiding.** Depth follows size, not symmetry. Most trees need 2 levels and rarely 3.
 4. **Every box has a one-line description in its level's vocabulary.**
    - An L0 description names a capability: "dials and keeps peer connections".
