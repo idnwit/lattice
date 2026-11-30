@@ -1,0 +1,16 @@
+[package]
+name = "lattice-files"
+description = "Private data dirs: the exclusive dir lock and atomic file writes under it. Sync std and flock."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# flock and O_NOFOLLOW opens on the locked dir (specs/11, rule 1 step 1).
+rustix.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

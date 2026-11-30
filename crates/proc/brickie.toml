@@ -1,0 +1,21 @@
+exports = ["proc-ipc"]
+[[brick]]
+name = "latticed-proc"
+members = ["path:latticed-proc/"]
+desc = "Daemon binary: PTYs, children, per-instance journals, IPC server. Sync, poll-based"
+
+[[brick]]
+name = "proc-ipc"
+members = ["path:proc-ipc/"]
+desc = "latticed <-> latticed-proc TLV codec and v1 messages. Frozen v1"
+
+[[rule]]
+from = "latticed-proc"
+to = "proc-ipc"
+reason = "the daemon reaches only proc-ipc, rustix and std (forbidden edges)"
+
+[[link]]
+from = "latticed-proc"
+to = "proc-ipc"
+kinds = ["uses"]
+reason = "IPC server side"

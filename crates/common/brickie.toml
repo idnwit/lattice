@@ -1,0 +1,38 @@
+exports = ["key", "state", "state-macros", "files"]
+[[brick]]
+name = "key"
+members = ["path:key/"]
+desc = "NodeId and node key (ed25519): sign, verify, encode. No I/O"
+
+[[brick]]
+name = "state"
+members = ["path:state/"]
+desc = "Synced types (Value, Map, List, Synced trait), draft/commit/rollback/apply, revisions. No I/O"
+
+[[brick]]
+name = "state-macros"
+members = ["path:state-macros/"]
+desc = "Proc macro #[derive(Synced)] for state structs"
+
+[[brick]]
+name = "files"
+members = ["path:files/"]
+desc = "Exclusive dir lock (flock) and atomic file writes under it"
+
+[[rule]]
+from = "state"
+to = "state-macros"
+reason = "the synced types re-export #[derive(Synced)]"
+
+[[link]]
+from = "state"
+to = "state-macros"
+kinds = ["reexports"]
+reason = "lattice_state::Synced re-exports the derive"
+
+[[link]]
+from = "state"
+to = "state-macros"
+kinds = ["uses"]
+scope = "test"
+reason = "state tests expand #[derive(Synced)]"

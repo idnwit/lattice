@@ -82,12 +82,12 @@ Apps are WASM packages built from [apps/](apps/) and embedded in the deck (D42�
 ## Third-party assets and licenses
 
 The deck bundles fonts so terminals look the same on every machine
-([crates/lattice-deck-ui/fonts/](crates/lattice-deck-ui/fonts/README.md)):
+([crates/deck/ui/fonts/](crates/deck/ui/fonts/README.md)):
 
 | Asset | Version | License | Notes |
 |---|---|---|---|
-| [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) (Regular, Medium, Bold, Italic; WOFF2) | 2.304 | SIL Open Font License 1.1 ([text](crates/lattice-deck-ui/fonts/OFL-JetBrainsMono.txt)) | The `mono` font of the design system |
-| [Symbols Nerd Font Mono](https://github.com/ryanoasis/nerd-fonts) (symbols only) | 3.4.0 | MIT ([text](crates/lattice-deck-ui/fonts/LICENSE-NerdFonts.txt)) | Fallback for prompt icons (Private Use Area). The icon sets inside keep their upstream licenses (Font Awesome, Material Design Icons, Devicons, Octicons, …); see the Nerd Fonts [license notes](https://github.com/ryanoasis/nerd-fonts/blob/master/LICENSE) |
+| [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) (Regular, Medium, Bold, Italic; WOFF2) | 2.304 | SIL Open Font License 1.1 ([text](crates/deck/ui/fonts/OFL-JetBrainsMono.txt)) | The `mono` font of the design system |
+| [Symbols Nerd Font Mono](https://github.com/ryanoasis/nerd-fonts) (symbols only) | 3.4.0 | MIT ([text](crates/deck/ui/fonts/LICENSE-NerdFonts.txt)) | Fallback for prompt icons (Private Use Area). The icon sets inside keep their upstream licenses (Font Awesome, Material Design Icons, Devicons, Octicons, …); see the Nerd Fonts [license notes](https://github.com/ryanoasis/nerd-fonts/blob/master/LICENSE) |
 
 Rust crates keep their own licenses (`Cargo.lock` lists them). TBD: the license of Lattice itself; a `cargo deny` license gate.
 

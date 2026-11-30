@@ -1,0 +1,43 @@
+[package]
+name = "latticed"
+description = "Worker connectivity daemon: wires lattice-quic, the worker host, and the WASM package loader. Ships no app."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+lattice-app.workspace = true
+# Control socket codec and config.toml (specs/10, specs/11).
+lattice-control.workspace = true
+# The `worker/` dir lock and atomic writes of config.toml (specs/11, rule 1 step 1).
+lattice-files.workspace = true
+lattice-key.workspace = true
+lattice-package.workspace = true
+lattice-quic.workspace = true
+# Invite and `Contact` of `AddDeck` (specs/01-pairing.md).
+lattice-sync-proto.workspace = true
+# HomeRelay for the relay-mode transport config.
+lattice-transport.workspace = true
+lattice-wasm.workspace = true
+lattice-worker.workspace = true
+# getuid: the per-user runtime dir (specs/01-pairing.md, Files).
+rustix.workspace = true
+# `io-util`: control socket reads and writes.
+tokio = { workspace = true, features = ["io-util"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+# `tests/apps_wasm.rs`: echo's package through the apps runner.
+lattice-app-echo.workspace = true
+lattice-builtin-apps.workspace = true
+lattice-state.workspace = true
+# Paused time for the control request timeout test.
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,30 @@
+[package]
+name = "lattice"
+description = "Peer-to-peer terminal: workers run processes, decks show and steer them."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+# `lattice config`: control requests and config.toml (specs/10, specs/11).
+lattice-control.workspace = true
+# `lattice config` with no daemon: the `worker/` dir lock and atomic writes (specs/10, rule 34).
+lattice-files.workspace = true
+# `lattice add-deck`: decodes the invite to print the deck and its contact (specs/01).
+lattice-sync-proto.workspace = true
+# `lattice config`: getuid for the worker dir lock.
+rustix.workspace = true
+# `io-util`: control socket reads and writes.
+tokio = { workspace = true, features = ["io-util"] }
+tracing-subscriber.workspace = true
+
+# `tests/add_deck.rs`: the deck key of a test invite.
+[dev-dependencies]
+lattice-key.workspace = true
+
+[lints]
+workspace = true

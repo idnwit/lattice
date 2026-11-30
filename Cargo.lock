@@ -1692,14 +1692,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
- "lattice-app",
- "lattice-app-terminal",
- "lattice-builtin-apps",
  "lattice-control",
- "lattice-deck-core",
+ "lattice-files",
  "lattice-key",
- "lattice-quic",
- "lattice-state",
  "lattice-sync-proto",
  "rustix",
  "tokio",
@@ -1763,7 +1758,11 @@ name = "lattice-builtin-apps"
 version = "0.1.0"
 dependencies = [
  "lattice-app",
+ "lattice-app-echo",
+ "lattice-app-terminal",
  "lattice-package",
+ "lattice-state",
+ "lattice-wasm",
  "toml 1.2.2+spec-1.1.0",
 ]
 
@@ -1776,7 +1775,6 @@ dependencies = [
  "lattice-sync-proto",
  "postcard",
  "proptest",
- "rustix",
  "serde",
  "thiserror",
  "toml 1.2.2+spec-1.1.0",
@@ -1788,9 +1786,9 @@ version = "0.1.0"
 dependencies = [
  "lattice-app",
  "lattice-builtin-apps",
- "lattice-control",
  "lattice-deck-core",
  "lattice-deck-ui",
+ "lattice-files",
  "lattice-key",
  "lattice-package",
  "lattice-quic",
@@ -1813,7 +1811,10 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "lattice-app",
+ "lattice-app-terminal",
+ "lattice-builtin-apps",
  "lattice-key",
+ "lattice-quic",
  "lattice-state",
  "lattice-sync-proto",
  "lattice-transport",
@@ -1834,6 +1835,14 @@ dependencies = [
  "nsh-testing",
  "serde_json",
  "tracing",
+]
+
+[[package]]
+name = "lattice-files"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "thiserror",
 ]
 
 [[package]]
@@ -1949,13 +1958,8 @@ name = "lattice-wasm"
 version = "0.1.0"
 dependencies = [
  "lattice-app",
- "lattice-app-echo",
  "lattice-app-guest",
- "lattice-app-terminal",
- "lattice-builtin-apps",
- "lattice-package",
  "lattice-state",
- "lattice-worker",
  "serde",
  "thiserror",
  "wasmtime",
@@ -1987,11 +1991,14 @@ dependencies = [
  "anyhow",
  "clap",
  "lattice-app",
+ "lattice-app-echo",
  "lattice-builtin-apps",
  "lattice-control",
+ "lattice-files",
  "lattice-key",
  "lattice-package",
  "lattice-quic",
+ "lattice-state",
  "lattice-sync-proto",
  "lattice-transport",
  "lattice-wasm",

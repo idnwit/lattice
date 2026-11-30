@@ -84,7 +84,7 @@ Until M2.5 a peer has one path, its relay or its direct connection, so `select` 
 |---|---|
 | D55 stall check (`STALL_SILENCE`, `STALL_IDLE`, `unanswered_since`, `Tick.sent`, ack-eliciting tracking) | removed: rule 14 |
 | D55 stall probes (`STALL_PROBE`, `PROBE_LOSS`, the poke on a relay `PONG`) | removed: rule 17 |
-| M2.4 `PathSelector` (`crates/lattice-transport/src/path.rs`, `tests/path_sim.rs`) | removed: rules 21–25. Its 2 s silence rule also fell back on every idle link |
+| M2.4 `PathSelector` (`crates/net/transport/src/path.rs`, `tests/path_sim.rs`) | removed: rules 21–25. Its 2 s silence rule also fell back on every idle link |
 | Planned M2.5 direct probe and punch probes | replaced by `PEER_PING`; the 1 s ping keeps the direct NAT binding |
 | Relay registration `KEEPALIVE` (25 s) | kept: only it extends the 90 s `ttl` without a relay change |
 | QUIC keep-alive (`KEEP_ALIVE`, 5 s) | kept, unchanged: pings never reach quinn-proto |

@@ -1,0 +1,84 @@
+# cargo-deny: which crate may use which (.rules/architecture.md › Source-side checks).
+#
+# brickie checks the roads between subsystems; an L0 road opens to every child of the source
+# subsystem. The `wrappers` below close that gap: a guarded crate may be a direct dependency
+# only of the crates listed. A wrappers list on the target also forbids every other crate
+# (for example `lattice-control` or `lattice-deck-ui`) from using it.
+#
+# Gate: `cargo deny check bans`. Only bans is checked; advisories and licenses are TBD
+# (.rules/engineering.md › Lints, planned checks).
+
+[graph]
+all-features = true
+# Production edges only: test-only dev-dependencies (the restart e2e, parity tests) are roads
+# brickie checks with `--scope test` links.
+exclude-dev = true
+
+[bans]
+multiple-versions = "allow"
+wildcards = "allow"
+deny = [
+    # Trust boundary: only the worker host speaks proc IPC v1; the frozen daemon serves it.
+    { name = "lattice-proc-ipc", wrappers = ["lattice-worker", "latticed-proc"] },
+    # Adapters: only binaries pick concrete I/O; hosts, contracts and the UI never do (rule 3).
+    { name = "lattice-quic", wrappers = ["latticed", "lattice-deck"] },
+    { name = "lattice-wasm", wrappers = ["latticed", "lattice-deck"] },
+    { name = "quinn-proto", wrappers = ["lattice-quic"] },
+    { name = "wasmtime", wrappers = ["lattice-wasm"] },
+    # Relay wire: the QUIC node and the relay only; never sync, hosts or control.
+    { name = "lattice-relay-proto", wrappers = ["lattice-quic", "lattice-relay"] },
+    # File I/O: binaries only; control stays sans-IO, the UI library never touches disk.
+    { name = "lattice-files", wrappers = ["lattice", "latticed", "lattice-deck"] },
+    # Runtime: no tokio in contract and base crates (rule 3).
+    { name = "tokio", wrappers = [
+        "lattice",
+        "latticed",
+        "lattice-deck",
+        "lattice-deck-core",
+        "lattice-quic",
+        "lattice-relay",
+        "lattice-worker",
+        # NSH's own runtime, inside the deck app and the UI library.
+        "nsh-core",
+        "nsh-engine",
+    ] },
+    # One UI library (D39): NSH only in the deck app and the UI library. The `nsh-*` wrappers
+    # are NSH's own crates.
+    { name = "nsh-core", wrappers = [
+        "lattice-deck",
+        "lattice-deck-ui",
+        "nsh-base",
+        "nsh-engine",
+        "nsh-platform-apple",
+        "nsh-platform-macos",
+    ] },
+    # Hosts and the UI library: run only by their binary.
+    { name = "lattice-worker", wrappers = ["latticed"] },
+    { name = "lattice-deck-core", wrappers = ["lattice-deck"] },
+    { name = "lattice-deck-ui", wrappers = ["lattice-deck"] },
+    { name = "lattice-control", wrappers = ["lattice", "latticed"] },
+    # Built-in packages ship in the deck app only; workers ship no app (D44).
+    { name = "lattice-builtin-apps", wrappers = ["lattice-deck"] },
+    # Wire contracts: never the UI library or control beyond what it needs.
+    { name = "lattice-transport", wrappers = [
+        "latticed",
+        "lattice-deck",
+        "lattice-deck-core",
+        "lattice-quic",
+        "lattice-worker",
+    ] },
+    { name = "lattice-sync-proto", wrappers = [
+        "lattice",
+        "latticed",
+        "lattice-control",
+        "lattice-deck",
+        "lattice-deck-core",
+        "lattice-worker",
+    ] },
+    { name = "lattice-package", wrappers = [
+        "latticed",
+        "lattice-builtin-apps",
+        "lattice-deck",
+        "lattice-worker",
+    ] },
+]

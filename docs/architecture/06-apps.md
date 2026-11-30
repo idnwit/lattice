@@ -28,7 +28,7 @@ The state model follows the typed-app design of `realtime-workspace` (RFC-0005 Â
 2. The platform stays generic: apps, instances, journals, states, actions, layouts, host widgets. It never special-cases an app.
 3. Host widgets are native NSH elements (e.g. `terminal`, `diff`, `table`). Viewers compose them; they never draw pixels.
 4. Every user command is an action of the app interface. No side channels.
-5. Runners and viewers are WASM from the M1 PoC (D42), with ABI v0 = core wasm + postcard (D43). Built-in apps live in `apps/` (one folder per app, outside `crates/`) and ship inside the deck; the worker ships none (D44).
+5. Runners and viewers are WASM from the M1 PoC (D42), with ABI v0 = core wasm + postcard (D43). Built-in apps live in `crates/apps/` (one folder per app, marked by its `app.toml`) and ship inside the deck; the worker ships none (D44).
 
 ## App crate
 
@@ -138,7 +138,7 @@ pub trait App: Sized {
 }
 ```
 
-Code: `crates/lattice-app`. Reducers live in the interface trait, not here.
+Code: `crates/apps/app`. Reducers live in the interface trait, not here.
 
 1. `Ctx` records effects: `spawn(template)`, `write`, `resize`, `signal`, `trim`, `finish`. The host runs them after commit.
    Example: terminal `input` only records `write(bytes)`. The keystrokes go straight to the shell and are never stored; the echo comes back as output.
@@ -195,10 +195,10 @@ The deck holds installed packages. A worker caches packages by hash.
 3. Then it starts the instance. The deck sees one `create` with a longer `starting`.
 4. A deck that lacks the viewer of an instance fetches the package from the worker by hash.
 5. Instances of different versions of one app run side by side.
-6. Built-in apps are packages like any other: built from `apps/`, embedded in the deck, fetched by workers on first use (D44).
+6. Built-in apps are packages like any other: built from `crates/apps/`, embedded in the deck, fetched by workers on first use (D44).
 7. M1 implementation:
    - Package = postcard of `{manifest, runner}` (`lattice-package`); id = blake3 of those bytes.
-   - `lattice-builtin-apps`' `build.rs` builds every `apps/*/` runner to wasm32 and embeds the packages. The deck's `+` menu lists them.
+   - `lattice-builtin-apps`' `build.rs` builds every `crates/apps/*/` crate with an `app.toml` to wasm32 and embeds the packages. The deck's `+` menu lists them.
    - The deck answers `BlobRequest` while it waits for its `create` result. Creates for one hash wait together. A deck that leaves hands the request to the next waiting deck.
    - The worker checks the hash, compiles the runner (`lattice-wasm`), and caches the bytes in `$TMPDIR/lattice/packages/<hash>.lpkg`. At start it installs every cached package before restore.
    - A wrong hash or a module that does not load answers `worker.package_unavailable`. A blob nobody asked for is dropped.

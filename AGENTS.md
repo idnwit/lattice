@@ -25,10 +25,10 @@ Workflow: PR-only to `main`, rebase merge, Conventional Commits on every commit,
 | `docs/design-system/tokens.json` | Machine-readable tokens. Code imports from here |
 | `docs/images/` | README screenshots, rendered from the design canvas. Re-render when the canvas changes |
 | `.rules/` | Working rules. All apply, always |
-| `crates/` | Rust workspace: platform crates. One crate per brick in `brickie.toml` |
-| `apps/` | Built-in apps, one crate each (`echo`, `terminal`), built to WASM packages (D44) |
+| `crates/` | Rust workspace, one folder per subsystem: `common`, `net`, `apps`, `proc`, `worker`, `deck`. Each is a composite brick with its own `brickie.toml`; one crate per leaf brick |
+| `crates/apps/{echo,terminal}` | Built-in apps, one crate each (marked by `app.toml`), built to WASM packages (D44) |
 | `vendor/` | Dependency forks, kept verbatim except changes marked `lattice patch` (`quinn-proto`, D57). Not workspace members |
-| `brickie.toml` | Crate graph: bricks, rules, links. Edit only with `brickie design` |
+| `brickie.toml` | Crate graph, root level (subsystems); nested `crates/*/brickie.toml` hold each subsystem's crates. Edit only with `brickie design` |
 | `BRICKIE.md` | Design philosophy for the crate graph: architecture as a zoomable map (OOP, KISS, DRY) |
 
 ## Sources of truth
@@ -60,9 +60,10 @@ cargo test --workspace --all-features --locked
 
 ```sh
 brickie check --measure --format short
+cargo deny check bans   # deny.toml `wrappers`: which crate may use which
 ```
 
-Later, as each lands: `cargo deny check`, proptest with `PROPTEST_RNG_SEED`.
+Later, as each lands: `cargo deny check` (advisories, licenses), proptest with `PROPTEST_RNG_SEED`.
 
 ## Agent notes
 

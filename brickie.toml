@@ -1,875 +1,259 @@
 [[brick]]
-name = "key"
-members = ["path:crates/lattice-key/"]
+name = "common"
 tags = ["base"]
-desc = "NodeId and node key (ed25519): sign, verify, encode. No I/O"
+path = "crates/common"
+desc = "Shared base: node identity, synced state types, private data dirs"
 
 [[brick]]
-name = "proc-ipc"
-members = ["path:crates/lattice-proc-ipc/"]
-tags = ["frozen"]
-desc = "latticed <-> latticed-proc TLV codec and v1 messages. Frozen v1"
+name = "net"
+tags = ["platform"]
+path = "crates/net"
+desc = "Carries E2E-encrypted peer connections, relay first then direct, and the sync wire"
 
 [[brick]]
-name = "transport"
-members = ["path:crates/lattice-transport/"]
-tags = ["contract"]
-desc = "Transport and Conn traits, PathInfo, path-selection FSM (sans-IO)"
+name = "apps"
+tags = ["platform"]
+path = "crates/apps"
+desc = "Runs apps: the app contract, WASM packages and their host, the built-in apps"
 
 [[brick]]
-name = "relay-proto"
-members = ["path:crates/lattice-relay-proto/"]
-tags = ["contract"]
-desc = "Relay UDP wire codec, token table, relay engine and client registration FSM (sans-IO)"
-
-[[brick]]
-name = "sync-proto"
-members = ["path:crates/lattice-sync-proto/"]
-tags = ["contract"]
-desc = "Node-to-node sync wire messages (02-sync: Hello, Subscribe, Change, Action) and stream framing (sans-IO)"
-
-[[brick]]
-name = "quic"
-members = ["path:crates/lattice-quic/"]
-tags = ["adapter"]
-desc = "Magic socket (relay | direct under one virtual address) + quinn; implements Transport"
+name = "proc"
+path = "crates/proc"
+desc = "Keeps PTYs and child processes alive across worker restarts; frozen"
 
 [[brick]]
 name = "worker"
-members = ["path:crates/lattice-worker/"]
-tags = ["host"]
-desc = "Worker host: proc daemon client, journals, apps runner (one runner per instance), state streams, serves deck connections"
-
-[[brick]]
-name = "deck-core"
-members = ["path:crates/lattice-deck-core/"]
-tags = ["host"]
-desc = "Deck host: worker links, sessions and panes model, instance states (apply deltas), create/close/kill actions. No UI"
-
-[[brick]]
-name = "latticed-proc"
-members = ["path:crates/latticed-proc/"]
-tags = ["proc"]
-desc = "Frozen process daemon: PTYs, children, per-instance journals, IPC server. Sync, poll-based"
-
-[[brick]]
-name = "latticed"
-members = ["path:crates/latticed/"]
-tags = ["bin"]
-desc = "Worker connectivity daemon: wires quic + worker host"
-
-[[brick]]
-name = "relay"
-members = ["path:crates/lattice-relay/"]
-tags = ["relay"]
-desc = "Public UDP relay: forwards ciphertext, never decrypts"
+tags = ["node"]
+path = "crates/worker"
+desc = "Worker node: runs app instances and serves paired decks; CLI and config"
 
 [[brick]]
 name = "deck"
-members = ["path:crates/lattice-deck/"]
-tags = ["bin"]
-desc = "Deck app (macOS, iOS) on NSH: ui module (NSH views from props + tokens.json), wiring deck-core + quic"
-
-[[brick]]
-name = "cli"
-members = ["lattice"]
-tags = ["bin"]
-desc = "lattice CLI on workers: add-deck and config over the latticed control socket (D53)"
-
-[[brick]]
-name = "state"
-members = ["path:crates/lattice-state/"]
-tags = ["base"]
-desc = "App SDK: synced types (Value, Map, List, Synced trait), draft/commit/rollback/apply, revisions. Copied from realtime-workspace rtf-core. No I/O"
-
-[[brick]]
-name = "state-macros"
-members = ["path:crates/lattice-state-macros/"]
-tags = ["base"]
-desc = "Proc macro #[derive(Synced)] for app state structs. Copied from realtime-workspace rtf-macros"
-
-[[brick]]
-name = "app"
-members = ["path:crates/lattice-app/"]
-tags = ["contract"]
-desc = "App contract (06-apps): App trait, Ctx effects, instance ids and records, worker/apps actions. Sans-IO"
-
-[[brick]]
-name = "app-terminal"
-members = ["path:apps/terminal/"]
-tags = ["app"]
-desc = "Built-in terminal app (apps/terminal): vt100 emulator in the runner, TermState synced. Builds to a WASM runner package"
-
-[[brick]]
-name = "app-macros"
-members = ["path:crates/lattice-app-macros/"]
-tags = ["base"]
-desc = "Proc macro #[lattice::interface]: action enum, runner adapter, typed client (D36). Ported from realtime-workspace rtf-macros"
-
-[[brick]]
-name = "deck-ui"
-members = ["path:crates/lattice-deck-ui/"]
-tags = ["ui"]
-desc = "Deck UI library on NSH: tokens, components, workspace (tabs, splits, app picker), desktop and mobile layouts. examples/ show the wiring (D39, D42)"
-
-[[brick]]
-name = "app-echo"
-members = ["path:apps/echo/"]
-tags = ["app"]
-desc = "Built-in echo app (apps/echo): no process; runner keeps sent lines (D40). Builds to a WASM runner package"
-
-[[brick]]
-name = "app-guest"
-members = ["path:crates/lattice-app-guest/"]
-tags = ["contract"]
-desc = "WASM guest glue for app runners (ABI v0, D43): export_runner! and the alloc/init/step/snapshot exports. Second crate allowed unsafe"
-
-[[brick]]
-name = "wasm"
-members = ["path:crates/lattice-wasm/"]
-tags = ["adapter"]
-desc = "WASM host for app runners (wasmtime, ABI v0, D43): loads a runner package and drives it as a DynRunner. No imports, memory and fuel caps"
-
-[[brick]]
-name = "package"
-members = ["path:crates/lattice-package/"]
-tags = ["contract"]
-desc = "App packages (D44): app.toml manifest and spawn templates, package bytes, blake3 hash and verification"
-
-[[brick]]
-name = "builtin-apps"
-members = ["path:crates/lattice-builtin-apps/"]
-tags = ["contract"]
-desc = "Built-in app packages (D44): build.rs builds apps/* to wasm, packs them with app.toml, embeds them for the deck"
-
-[[brick]]
-name = "control"
-members = ["path:crates/lattice-control/"]
-tags = ["contract"]
-desc = "Worker control socket codec (specs/11) and worker config model: config.toml keys, canonical host, relay URL, precedence (specs/10). Sans-IO"
-
-[[rule]]
-from = "tag:bin"
-to = "tag:adapter"
-reason = "binaries pick the concrete I/O"
-
-[[rule]]
-from = "tag:bin"
-to = "tag:contract"
-reason = "binaries build configs and ids for hosts"
-
-[[rule]]
-from = "tag:bin"
-to = "tag:base"
-reason = "binaries load node keys"
-
-[[rule]]
-from = "tag:host"
-to = "tag:contract"
-reason = "hosts speak the wire contracts"
-
-[[rule]]
-from = "tag:host"
-to = "tag:base"
-reason = "hosts name nodes"
-
-[[rule]]
-from = "tag:adapter"
-to = "tag:contract"
-reason = "adapters implement contract traits"
-
-[[rule]]
-from = "tag:adapter"
-to = "tag:base"
-reason = "adapters sign and verify with node keys"
-
-[[rule]]
-from = "tag:contract"
-to = "tag:base"
-reason = "contracts carry NodeId"
-
-[[rule]]
-from = "latticed-proc"
-to = "proc-ipc"
-reason = "frozen daemon reaches only proc-ipc, rustix, std (forbidden edges)"
-
-[[rule]]
-from = "relay"
-to = "relay-proto"
-reason = "relay runs the sans-IO relay engine"
-
-[[rule]]
-from = "relay"
-to = "key"
-reason = "relay verifies REGISTER signatures; never sync or identity (forbidden edges)"
-
-[[rule]]
-from = "worker"
-to = "proc-ipc"
-reason = "only the worker host speaks proc IPC v1 (trust boundary)"
-
-[[rule]]
-from = "latticed"
-to = "worker"
-reason = "the worker daemon runs the worker host, never the deck host"
-
-[[rule]]
-from = "deck"
-to = "deck-core"
-reason = "the deck app runs the deck host, never the worker host"
-
-[[rule]]
-from = "state"
-to = "state-macros"
-reason = "the SDK re-exports #[derive(Synced)]; both are base, so the edge needs its own rule"
-
-[[rule]]
-from = "tag:app"
-to = "tag:contract"
-reason = "apps implement the app contract"
-
-[[rule]]
-from = "tag:app"
-to = "tag:base"
-reason = "apps build their state from SDK synced types"
-
-[[rule]]
-from = "tag:bin"
-to = "tag:app"
-reason = "binaries register built-in apps natively in M1"
-
-[[rule]]
-from = "cli"
-to = "deck-core"
-reason = "tests/restart.rs runs an in-process deck against the real daemons; never the worker host"
-
-[[rule]]
-from = "tag:bin"
-to = "tag:ui"
-reason = "the deck binary composes the UI library"
-
-[[rule]]
-from = "app-guest"
-to = "app"
-reason = "the guest glue runs the runner core (hosted) inside the module"
-
-[[rule]]
-from = "wasm"
-to = "worker"
-scope = "test"
-reason = "integration tests run wasm runners through the apps runner"
-
-[[rule]]
-from = "wasm"
-to = "tag:app"
-scope = "test"
-reason = "integration tests build built-in apps to wasm and decode their state"
-
-[[rule]]
-from = "package"
-to = "app"
-reason = "manifests name an AppId; packages are keyed by PackageHash"
-
-[[rule]]
-from = "builtin-apps"
-to = "app"
-reason = "an embedded package exposes its PackageHash"
-
-[[rule]]
-from = "builtin-apps"
-to = "package"
-reason = "build.rs packs and hashes packages; tests verify them"
-
-[[rule]]
-from = "control"
-to = "sync-proto"
-kinds = ["uses"]
-reason = "the Paired reply carries Contact; relay URLs use its canonical Host (specs/01, specs/11)"
-
-[[link]]
-from = "transport"
-to = "key"
-kinds = ["uses"]
-reason = "Transport::connect takes a NodeId"
-
-[[link]]
-from = "relay-proto"
-to = "key"
-kinds = ["uses"]
-reason = "REGISTER carries NodeId and an ed25519 signature"
-
-[[link]]
-from = "sync-proto"
-to = "key"
-kinds = ["uses"]
-reason = "Hello carries NodeId"
-
-[[link]]
-from = "quic"
-to = "transport"
-reason = "implements Transport and Conn; drives the path FSM"
-
-[[link]]
-from = "quic"
-to = "relay-proto"
-kinds = ["uses"]
-reason = "magic socket registers, keeps alive, wraps SEND, unwraps RECV"
-
-[[link]]
-from = "quic"
-to = "key"
-kinds = ["uses"]
-reason = "TLS raw public keys from the node key"
-
-[[link]]
-from = "worker"
-to = "transport"
-kinds = ["uses"]
-reason = "accepts deck connections through the Transport trait only"
-
-[[link]]
-from = "worker"
-to = "sync-proto"
-kinds = ["uses"]
-reason = "serves Hello, List, Subscribe, Action"
-
-[[link]]
-from = "worker"
-to = "proc-ipc"
-kinds = ["uses"]
-reason = "client of latticed-proc over the unix socket"
-
-[[link]]
-from = "worker"
-to = "key"
-kinds = ["uses"]
-reason = "peer NodeId checks"
-
-[[link]]
-from = "deck-core"
-to = "transport"
-kinds = ["uses"]
-reason = "dials workers through the Transport trait only"
-
-[[link]]
-from = "deck-core"
-to = "sync-proto"
-kinds = ["uses"]
-reason = "subscribes to process streams, sends input actions"
-
-[[link]]
-from = "deck-core"
-to = "key"
-kinds = ["uses"]
-reason = "worker NodeIds"
-
-[[link]]
-from = "latticed-proc"
-to = "proc-ipc"
-kinds = ["uses"]
-reason = "IPC server side"
-
-[[link]]
-from = "latticed"
-to = "worker"
-kinds = ["uses"]
-reason = "runs the worker host"
-
-[[link]]
-from = "latticed"
-to = "quic"
-kinds = ["uses"]
-reason = "binds the magic socket"
-
-[[link]]
-from = "latticed"
-to = "key"
-kinds = ["uses"]
-reason = "loads the node key from disk"
-
-[[link]]
-from = "latticed"
-to = "transport"
-kinds = ["uses"]
-reason = "relay address and transport config"
-
-[[link]]
-from = "relay"
-to = "relay-proto"
-kinds = ["uses"]
-reason = "drives the relay engine from a UDP loop"
-
-[[link]]
-from = "relay"
-to = "key"
-kinds = ["uses"]
-reason = "relay node key"
-
-[[link]]
-from = "deck"
-to = "deck-core"
-kinds = ["uses"]
-reason = "runs the deck host"
-
-[[link]]
-from = "deck"
-to = "quic"
-kinds = ["uses"]
-reason = "binds the magic socket"
-
-[[link]]
-from = "deck"
-to = "key"
-kinds = ["uses"]
-reason = "loads the node key"
-
-[[link]]
-from = "deck"
-to = "transport"
-kinds = ["uses"]
-reason = "relay address and transport config"
-
-[[link]]
-from = "deck-core"
-to = "transport"
-kinds = ["implements"]
-scope = "test"
-reason = "contract tests drive the link over an in-memory fake transport"
-
-[[link]]
-from = "state"
-to = "state-macros"
-kinds = ["uses"]
-reason = "re-exports derive(Synced)"
-
-[[link]]
-from = "app"
-to = "state"
-kinds = ["uses"]
-reason = "App::State is a Synced state"
-
-[[link]]
-from = "app-terminal"
-to = "app"
-kinds = ["uses"]
-reason = "implements App for the terminal runner"
-
-[[link]]
-from = "app-terminal"
-to = "state"
-kinds = ["uses"]
-reason = "TermState is built from synced types"
-
-[[link]]
-from = "worker"
-to = "app"
-kinds = ["uses"]
-reason = "runs runners through the App contract; serves worker/apps"
-
-[[link]]
-from = "worker"
-to = "state"
-kinds = ["uses"]
-reason = "commits runner drafts into deltas"
-
-[[link]]
-from = "deck-core"
-to = "state"
-kinds = ["uses"]
-reason = "applies deltas to instance states"
-
-[[link]]
-from = "deck-core"
-to = "app"
-kinds = ["uses"]
-reason = "instance ids, records, and create/close/kill actions"
-
-[[link]]
-from = "app-terminal"
-to = "app"
-kinds = ["implements"]
-reason = "Terminal implements App"
-
-[[link]]
-from = "app-terminal"
-to = "state-macros"
-kinds = ["uses"]
-reason = "#[derive(Synced)] on TermState expands from state-macros"
-
-[[link]]
-from = "latticed"
-to = "app"
-kinds = ["uses"]
-reason = "AppId of the built-in apps it registers"
-
-[[link]]
-from = "state"
-to = "state-macros"
-kinds = ["reexports"]
-reason = "lattice_state::Synced re-exports the derive"
-
-[[link]]
-from = "worker"
-to = "app"
-kinds = ["implements"]
-scope = "test"
-reason = "host tests drive a fake App (test_app::Echo)"
-
-[[link]]
-from = "deck"
-to = "app"
-kinds = ["uses"]
-reason = "AppId and InstanceId of the live terminal"
-
-[[link]]
-from = "deck"
-to = "state"
-kinds = ["uses"]
-reason = "encodes params and actions, reads synced rows"
-
-[[link]]
-from = "worker"
-to = "transport"
-kinds = ["implements"]
-scope = "test"
-reason = "host tests run over an in-memory transport"
-
-[[link]]
-from = "app"
-to = "app-macros"
-kinds = ["reexports"]
-reason = "lattice_app::interface re-exports the macro"
-
-[[link]]
-from = "app-terminal"
-to = "app-macros"
-kinds = ["uses"]
-reason = "#[interface] on TerminalApi expands from app-macros"
-
-[[link]]
-from = "app"
-to = "app-macros"
-kinds = ["uses"]
-scope = "test"
-reason = "lattice-app tests expand #[interface]"
-
-[[link]]
-from = "deck-core"
-to = "app"
-kinds = ["implements"]
-reason = "LinkCaller implements lattice_app::Caller"
-
-[[link]]
-from = "deck-core"
-to = "app-macros"
-kinds = ["uses"]
-scope = "test"
-reason = "fake worker in tests uses a generated runner"
-
-[[link]]
-from = "worker"
-to = "app-macros"
-kinds = ["uses"]
-scope = "test"
-reason = "test_app::Echo is an #[interface]"
-
-[[link]]
-from = "deck"
-to = "deck-ui"
-kinds = ["uses"]
-reason = "workspace shell, layouts, components"
-
-[[link]]
-from = "app-echo"
-to = "app"
-kinds = ["uses"]
-reason = "App and interface contract"
-
-[[link]]
-from = "app-echo"
-to = "app-macros"
-kinds = ["uses"]
-reason = "#[interface] on EchoApi"
-
-[[link]]
-from = "app-echo"
-to = "state"
-kinds = ["uses"]
-reason = "EchoState synced types"
-
-[[link]]
-from = "app-echo"
-to = "state-macros"
-kinds = ["uses"]
-reason = "#[derive(Synced)] on EchoState"
-
-[[link]]
-from = "app-guest"
-to = "app"
-kinds = ["uses"]
-reason = "hosted, DynRunner, Input, Step"
-
-[[link]]
-from = "app-guest"
-to = "state"
-kinds = ["uses"]
-reason = "encodes steps, decodes inputs (postcard)"
-
-[[link]]
-from = "app-echo"
-to = "app-guest"
-kinds = ["uses"]
-reason = "export_runner! builds the runner package"
-
-[[link]]
-from = "app-terminal"
-to = "app-guest"
-kinds = ["uses"]
-reason = "export_runner! builds the runner package"
-
-[[link]]
-from = "wasm"
-to = "app"
-kinds = ["uses", "implements"]
-reason = "WasmRunner implements DynRunner"
-
-[[link]]
-from = "wasm"
-to = "state"
-kinds = ["uses"]
-reason = "encodes inputs, decodes steps (postcard)"
-
-[[link]]
-from = "wasm"
-to = "worker"
-kinds = ["uses"]
-scope = "test"
-reason = "echo as wasm through AppsRunner"
-
-[[link]]
-from = "wasm"
-to = "app-echo"
-kinds = ["uses"]
-scope = "test"
-reason = "echo actions and state in wasm tests"
-
-[[link]]
-from = "wasm"
-to = "app-terminal"
-kinds = ["uses"]
-scope = "test"
-reason = "terminal wasm vs native parity test"
-
-[[link]]
-from = "app-echo"
-to = "app"
-kinds = ["implements"]
-reason = "Echo implements App"
-
-[[link]]
-from = "deck-core"
-to = "app"
-kinds = ["reexports"]
-reason = "re-exports Replica, ReplicaEvent"
-
-[[link]]
-from = "worker"
-to = "app"
-kinds = ["reexports"]
-reason = "re-exports the runner core (DynRunner, Input, Mode, Step, hosted)"
-
-[[link]]
-from = "wasm"
-to = "app-guest"
-kinds = ["uses"]
-reason = "ABI_VERSION the host checks"
-
-[[link]]
-from = "package"
-to = "app"
-kinds = ["uses"]
-reason = "AppId, PackageHash"
-
-[[link]]
-from = "package"
-to = "state"
-kinds = ["uses"]
-reason = "postcard encoding of packages"
-
-[[link]]
-from = "builtin-apps"
-to = "app"
-kinds = ["uses"]
-reason = "PackageHash of each embedded package"
-
-[[link]]
-from = "builtin-apps"
-to = "package"
-kinds = ["uses"]
-reason = "build.rs packs packages; tests verify them"
-
-[[link]]
-from = "worker"
-to = "package"
-kinds = ["uses"]
-reason = "spawn templates from the manifest; hash check of fetched packages"
-
-[[link]]
-from = "latticed"
-to = "package"
-kinds = ["uses"]
-reason = "verifies fetched and cached packages"
-
-[[link]]
-from = "latticed"
-to = "wasm"
-kinds = ["uses"]
-reason = "compiles runner modules (package loader)"
-
-[[link]]
-from = "latticed"
-to = "builtin-apps"
-kinds = ["uses"]
-scope = "test"
-reason = "loader tests use the real built-in packages"
-
-[[link]]
-from = "deck"
-to = "builtin-apps"
-kinds = ["uses"]
-reason = "+ menu lists and create sends built-in packages"
-
-[[link]]
-from = "wasm"
-to = "builtin-apps"
-kinds = ["uses"]
-scope = "test"
-reason = "wasm tests run the packages the deck ships"
-
-[[link]]
-from = "wasm"
-to = "package"
-kinds = ["uses"]
-scope = "test"
-reason = "wasm tests unpack the runner module"
-
-[[link]]
-from = "deck"
-to = "wasm"
-kinds = ["uses"]
-reason = "runs each pane's viewer.wasm (D42, D43)"
-
-[[link]]
-from = "deck"
-to = "package"
-kinds = ["uses"]
-reason = "verifies a built-in package before loading its viewer module"
-
-[[link]]
-from = "deck"
-to = "sync-proto"
-kinds = ["uses"]
-reason = "reads BlobRequest, ActionResult and stream ids on the worker link"
-
-[[link]]
-from = "cli"
-to = "sync-proto"
-kinds = ["uses"]
-reason = "lattice add-deck decodes the invite to show the deck and its contact"
-
-[[link]]
-from = "latticed"
-to = "sync-proto"
-kinds = ["uses"]
-reason = "AddDeck: decodes the invite; Contact of this worker and the deck"
-
-[[link]]
-from = "deck-core"
-to = "sync-proto"
-kinds = ["reexports"]
-reason = "re-exports INVITE_TTL and PAIR_TIMEOUT for the deck"
-
-[[link]]
-from = "control"
-to = "key"
-kinds = ["uses"]
-reason = "relay ids are NodeIds"
-
-[[link]]
-from = "latticed"
-to = "control"
-kinds = ["uses"]
-reason = "serves the control socket, reads and writes config.toml"
-
-[[link]]
-from = "cli"
-to = "control"
-kinds = ["uses"]
-reason = "lattice config: control requests, or the file itself with no daemon"
-
-[[link]]
-from = "control"
-to = "sync-proto"
-kinds = ["uses"]
-reason = "Paired{deck, name, contact} and canonical HostPort of relay URLs"
-
-[[link]]
-from = "deck"
-to = "control"
-kinds = ["uses"]
-reason = "DirLock: one deck GUI per data dir (specs/11, rule 2)"
-
-[[link]]
-from = "cli"
-to = "deck-core"
-kinds = ["uses"]
-scope = "test"
-reason = "restart e2e: the deck pairs with and links to latticed"
-
-[[link]]
-from = "cli"
-to = "quic"
-kinds = ["uses"]
-scope = "test"
-reason = "restart e2e: the deck's QUIC endpoints on loopback"
-
-[[link]]
-from = "cli"
-to = "key"
-kinds = ["uses"]
-scope = "test"
-reason = "restart e2e: the deck key"
-
-[[link]]
-from = "cli"
-to = "app"
-kinds = ["uses"]
-scope = "test"
-reason = "restart e2e: AppId of the terminal app"
-
-[[link]]
-from = "cli"
-to = "app-terminal"
-kinds = ["uses"]
-scope = "test"
-reason = "restart e2e: TermState replica and TermAction input"
-
-[[link]]
-from = "cli"
-to = "state"
-kinds = ["uses"]
-scope = "test"
-reason = "restart e2e: encodes params, reads synced rows"
-
-[[link]]
-from = "cli"
-to = "builtin-apps"
-kinds = ["uses"]
-scope = "test"
-reason = "restart e2e: sends the built-in terminal package"
+tags = ["node"]
+path = "crates/deck"
+desc = "Deck node: control center that pairs with workers and shows their apps"
 
 [[complexity]]
 bricks = "*"
 cognitive = 15
 lines = 60
+
+[[rule]]
+from = "tag:node"
+to = "tag:platform"
+reason = "nodes are built from the platform: connections and apps"
+
+[[rule]]
+from = "tag:node"
+to = "common"
+reason = "nodes load keys, apply synced state and lock their data dirs"
+
+[[rule]]
+from = "tag:platform"
+to = "common"
+reason = "the platform carries NodeIds and encodes synced state"
+
+[[rule]]
+from = "worker"
+to = "proc"
+reason = "only the worker reaches the frozen process daemon, over proc IPC v1 (trust boundary)"
+
+[[link]]
+from = "net"
+to = "common/key"
+kinds = ["uses"]
+reason = "Transport::connect, REGISTER and Hello carry NodeIds; TLS raw public keys and the relay key"
+
+[[link]]
+from = "apps"
+to = "common/state"
+kinds = ["uses"]
+reason = "app states are synced types; actions, steps and packages are postcard"
+
+[[link]]
+from = "apps"
+to = "common/state-macros"
+kinds = ["uses"]
+scope = "prod"
+reason = "#[derive(Synced)] on app states expands from state-macros"
+
+[[link]]
+from = "worker"
+to = "common/key"
+kinds = ["uses"]
+reason = "loads the node key; peer NodeId checks; relay ids are NodeIds"
+
+[[link]]
+from = "worker"
+to = "common/state"
+kinds = ["uses"]
+reason = "commits runner drafts into deltas"
+
+[[link]]
+from = "worker"
+to = "common/files"
+kinds = ["uses"]
+reason = "the worker/ dir lock and atomic config.toml writes (specs/11 rule 1, specs/10 rule 34)"
+
+[[link]]
+from = "worker"
+to = "net/transport"
+kinds = ["uses"]
+reason = "accepts deck connections through the Transport trait only; relay address config"
+
+[[link]]
+from = "worker"
+to = "net/transport"
+kinds = ["implements"]
+scope = "test"
+reason = "host tests run over an in-memory transport"
+
+[[link]]
+from = "worker"
+to = "net/quic"
+kinds = ["uses"]
+scope = "prod"
+reason = "latticed binds the QUIC node"
+
+[[link]]
+from = "worker"
+to = "net/sync-proto"
+kinds = ["uses"]
+reason = "serves Hello, List, Subscribe, Action; decodes invites; Contact and canonical relay hosts"
+
+[[link]]
+from = "worker"
+to = "apps/app"
+kinds = ["uses", "reexports"]
+reason = "runs runners through the App contract, serves worker/apps; re-exports the runner core"
+
+[[link]]
+from = "worker"
+to = "apps/app"
+kinds = ["implements"]
+scope = "test"
+reason = "host tests drive a fake App (test_app::Echo)"
+
+[[link]]
+from = "worker"
+to = "apps/app-macros"
+kinds = ["uses"]
+scope = "test"
+reason = "test_app::Echo is an #[interface]"
+
+[[link]]
+from = "worker"
+to = "apps/package"
+kinds = ["uses"]
+reason = "spawn templates from the manifest; verifies fetched and cached packages"
+
+[[link]]
+from = "worker"
+to = "apps/wasm"
+kinds = ["uses"]
+reason = "compiles runner modules (package loader)"
+
+[[link]]
+from = "worker"
+to = "apps/builtin-apps"
+kinds = ["uses"]
+scope = "test"
+reason = "loader and apps-runner tests use the real built-in packages"
+
+[[link]]
+from = "worker"
+to = "apps/shipped"
+kinds = ["uses"]
+scope = "test"
+reason = "apps-runner tests send echo actions and decode its state"
+
+[[link]]
+from = "worker"
+to = "proc/proc-ipc"
+kinds = ["uses"]
+reason = "the worker host is the client of latticed-proc over the unix socket"
+
+[[link]]
+from = "deck"
+to = "common/key"
+kinds = ["uses"]
+reason = "loads the deck key; worker NodeIds"
+
+[[link]]
+from = "deck"
+to = "common/state"
+kinds = ["uses"]
+reason = "applies deltas to instance replicas; encodes params and actions"
+
+[[link]]
+from = "deck"
+to = "common/files"
+kinds = ["uses"]
+scope = "prod"
+reason = "DirLock: one deck GUI per data dir (specs/11, rule 2)"
+
+[[link]]
+from = "deck"
+to = "net/transport"
+kinds = ["uses"]
+reason = "dials workers through the Transport trait only"
+
+[[link]]
+from = "deck"
+to = "net/transport"
+kinds = ["implements"]
+scope = "test"
+reason = "contract tests drive the link over an in-memory fake transport"
+
+[[link]]
+from = "deck"
+to = "net/quic"
+kinds = ["uses"]
+reason = "the deck binds the QUIC node; the restart e2e dials over loopback"
+
+[[link]]
+from = "deck"
+to = "net/sync-proto"
+kinds = ["uses", "reexports"]
+reason = "subscribes to streams, sends actions, serves pairing; re-exports INVITE_TTL and PAIR_TIMEOUT"
+
+[[link]]
+from = "deck"
+to = "apps/app"
+kinds = ["uses", "implements", "reexports"]
+reason = "instance ids, records and actions; LinkCaller implements Caller; re-exports Replica"
+
+[[link]]
+from = "deck"
+to = "apps/app-macros"
+kinds = ["uses"]
+scope = "test"
+reason = "the fake worker in tests uses a generated runner"
+
+[[link]]
+from = "deck"
+to = "apps/package"
+kinds = ["uses"]
+scope = "prod"
+reason = "verifies a built-in package before loading its viewer module"
+
+[[link]]
+from = "deck"
+to = "apps/wasm"
+kinds = ["uses"]
+scope = "prod"
+reason = "runs each pane's viewer.wasm (D42, D43)"
+
+[[link]]
+from = "deck"
+to = "apps/builtin-apps"
+kinds = ["uses"]
+reason = "the + menu lists and create sends built-in packages"
+
+[[link]]
+from = "deck"
+to = "apps/shipped"
+kinds = ["uses"]
+scope = "test"
+reason = "restart e2e: TermState replica and terminal input"
 # Lattice crate graph. Owned by `brickie design`; never hand-edit (.rules/architecture.md).

@@ -8,7 +8,7 @@
 //! cd fuzz
 //! mkdir -p corpus/proc_ipc_decode
 //! cargo +nightly fuzz run proc_ipc_decode corpus/proc_ipc_decode \
-//!     ../crates/lattice-proc-ipc/tests/fixtures -- -max_total_time=300
+//!     ../crates/proc/proc-ipc/tests/fixtures -- -max_total_time=300
 //! ```
 
 #![no_main]

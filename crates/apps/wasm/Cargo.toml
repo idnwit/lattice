@@ -1,0 +1,19 @@
+[package]
+name = "lattice-wasm"
+description = "WASM host for app runners and viewers (ABI v0, D43): wasmtime modules driven as DynRunner and DynViewer."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+lattice-app.workspace = true
+lattice-app-guest.workspace = true
+lattice-state.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+wasmtime.workspace = true
+
+[lints]
+workspace = true

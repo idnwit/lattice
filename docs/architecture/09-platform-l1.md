@@ -13,20 +13,21 @@ Contract tests are `#[ignore = "contract: …"]`. Implementing a body un-ignores
 
 ## Crates
 
-| Crate | Row | State | Owner spec |
+| Crate | Kind | State | Owner spec |
 |---|---|---|---|
 | `lattice-key` | base | implemented, tested | 03-identity-security |
 | `lattice-state` | base | implemented, tested (ported from `realtime-workspace` `rtf-core`) | 06-apps (State) |
 | `lattice-state-macros` | base | implemented, tested (`#[derive(Synced)]`) | 06-apps (State) |
+| `lattice-files` | base | implemented, tested (`DirLock`, `write_atomic`, `read_or_empty`; moved from `lattice-control`) | specs/11-control-socket (rules 1–2), specs/10-settings (rule 34) |
 | `lattice-proc-ipc` | frozen | implemented, tested (golden v1 fixtures, decode proptest) | 04-worker (Local IPC) |
 | `lattice-app` | contract | implemented, tested (`Dispatch`, `Caller`, tickets; `view`: view-tree vocabulary v0, `Viewer`) | 06-apps (Interface, Runner, Instances) |
 | `lattice-app-macros` | base | implemented, tested (`#[interface]`, ported from `realtime-workspace` `#[rtf::interface]`, no drafts) | 06-apps (Interface) |
 | `lattice-app-guest` | contract | implemented (ABI v0 guest exports, `export_runner!`, `export_viewer!`); exercised by `lattice-wasm` tests | 06-apps (Runtimes) |
 | `lattice-package` | contract | implemented, tested (manifest, package, blake3 verify) | 06-apps (Distribution, Manifest) |
-| `lattice-builtin-apps` | contract | implemented, tested (`build.rs` packs `apps/*`; embedded packages verify) | 06-apps (Distribution) |
-| `lattice-wasm` | adapter | implemented, tested (wasmtime host for runners and viewers; echo through `AppsRunner`, terminal runner and viewer wasm = native) | 06-apps (Runtimes) |
-| `lattice-app-terminal` (`apps/terminal`) | app | implemented, tested (vt100 emulator; builds for wasm32) | 06-apps, specs/03-sessions |
-| `lattice-app-echo` (`apps/echo`) | app | implemented, tested (no process; builds for wasm32) | 06-apps |
+| `lattice-builtin-apps` | contract | implemented, tested (`build.rs` packs `crates/apps/*` with an `app.toml`; embedded packages verify) | 06-apps (Distribution) |
+| `lattice-wasm` | adapter | implemented, tested (wasmtime host for runners and viewers; hand-encoded modules; echo through `AppsRunner` in `latticed` tests, terminal runner and viewer wasm = native in `lattice-builtin-apps` tests) | 06-apps (Runtimes) |
+| `lattice-app-terminal` (`crates/apps/terminal`) | app | implemented, tested (vt100 emulator; builds for wasm32) | 06-apps, specs/03-sessions |
+| `lattice-app-echo` (`crates/apps/echo`) | app | implemented, tested (no process; builds for wasm32) | 06-apps |
 | `lattice-transport` | contract | implemented (traits, `PathInfo`, `LinkStatus`; `PathSelector` deleted in M2.16, D58) | 01-transport |
 | `lattice-relay-proto` | contract | implemented, tested (codec, token table, engine, client; punch messages decode only) | 01-transport (Relay wire format) |
 | `lattice-sync-proto` | contract | implemented, tested (framing, `StreamId`) | 02-sync (Wire messages) |
@@ -71,12 +72,12 @@ TBD: a deck that disconnects leaves its instance running (persistent by design).
 | macOS, deck, mobile layout | `LATTICE_DECK_LAYOUT=mobile cargo run -p lattice-deck` | 390×844 window |
 | macOS, UI gallery (canvas screens) | `cargo run -p lattice-deck-ui --example gallery` | Add `LATTICE_DECK_LAYOUT=mobile` for the phone size |
 | macOS, workspace PoC | `LATTICE_GALLERY=poc cargo run -p lattice-deck-ui --example gallery` | `+` menu, `⌘D` / `⌘⇧D` splits with the app picker, `⌘W` with a confirmation |
-| iOS simulator | `cd crates/lattice-deck && nsh run --target ios --device "iPhone 16 Pro"` | Needs the `nsh` CLI 0.7.0 to match `nsh-core =0.7.0` (the v0.7.0 release `install.sh`; brew installs latest), Xcode, an iOS runtime |
+| iOS simulator | `cd crates/deck/shell && nsh run --target ios --device "iPhone 16 Pro"` | Needs the `nsh` CLI 0.7.0 to match `nsh-core =0.7.0` (the v0.7.0 release `install.sh`; brew installs latest), Xcode, an iOS runtime |
 
 Interactive flows run on the real platforms with `nsh test nsh.json --target macos|ios`, steps on stdin (`await app.press("role:tab[db-shell]")`, `await app.screenshot("x.png")`).
 The iOS test host builds QuickJS (nsh tooling, not the product). It needs `BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios_sim="--sysroot=$(xcrun --sdk iphonesimulator --show-sdk-path)"`.
 
-The gallery runs on the platforms the same way: `cd crates/lattice-deck-ui && nsh test nsh.json --target macos`. Its `nsh.json` points `"rust"` at `examples/gallery`, a harness crate (own empty workspace, not a member) that mounts the example's `Gallery` root: the nsh CLI mounts roots from a library only.
+The gallery runs on the platforms the same way: `cd crates/deck/ui && nsh test nsh.json --target macos`. Its `nsh.json` points `"rust"` at `examples/gallery`, a harness crate (own empty workspace, not a member) that mounts the example's `Gallery` root: the nsh CLI mounts roots from a library only.
 
 NSH 0.7 uses window model v2: the host window never shows, so `DeckApp` and `Gallery` declare their own `window()`.
 The `nsh` CLI finds the root through `nsh.json` (`"root"`) and the crate's `#[native_module]`.
