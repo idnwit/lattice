@@ -6,6 +6,7 @@ mod add_deck;
 mod config;
 
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
@@ -38,15 +39,27 @@ enum Cmd {
     },
 }
 
+/// A failure prints one line, `error: <code>: <detail>`, and exits 1.
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn main() -> ExitCode {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
     let cli = Cli::parse();
-    match cli.cmd {
-        Cmd::AddDeck { name } => add_deck::run(name, &data_dir()?).await,
-        Cmd::Config { cmd } => config::run(cmd, &data_dir()?).await,
+    match run(cli.cmd).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run(cmd: Cmd) -> anyhow::Result<()> {
+    let dir = data_dir()?;
+    match cmd {
+        Cmd::AddDeck { name } => add_deck::run(name, &dir).await,
+        Cmd::Config { cmd } => config::run(cmd, &dir).await,
     }
 }
 

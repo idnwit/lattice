@@ -55,6 +55,8 @@ assert_eq!(*resolved.relay(), RelayPlan::None);
 
 - [`ConfigError`]: `config.parse`, `config.unknown_key`, `config.invalid_value`,
   `config.conflict` (`ConfigReplace` base hash no longer matches), `config.io`
-  ([`ConfigError::code`]).
+  ([`ConfigError::code`]). Its `Display` is one line: the code, the key, and for an invalid
+  value the form it expects (`config.invalid_value: listen.addr: expected <ip>:<port>`).
+- [`Reply::Failed`] holds only the code; its encoding is pinned. The CLI adds the detail.
 - [`ControlError`]: `control.too_long` (body above [`MAX_CONTROL_FRAME`]) and
   `control.malformed`. On error, [`encode_request`] leaves `out` unchanged.

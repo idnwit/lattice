@@ -54,6 +54,7 @@ Implemented: rules 1, 3–13 and the `Config*` messages (M2.11), `AddDeck` and r
 - `source` is one of `flag`, `env`, `file`, `default`.
 - `base_hash` is the blake3 hash of the file the CLI read.
 - The `code` field of `AddDeck` carries the invite secret: `latticed` never logs it.
+- `Failed{code}` holds only the stable code, no detail. Postcard has no optional trailing field: a new field changes the frame, and an older CLI reads it as `control.malformed`. So the CLI renders the detail from its own request (10-settings.md, rule 46). TBD: carry a detail on the wire, behind a new version byte (rule 6)?
 
 ### Codes
 

@@ -45,6 +45,18 @@ impl Key {
             Self::Name => "name",
         }
     }
+
+    /// The form a value must take: the reason of [`ConfigError::InvalidValue`]
+    /// (specs/10-settings.md, rules 29 and 46).
+    fn expected(self) -> &'static str {
+        match self {
+            Self::RelayAddr => "none or udp://[<relay id>@]<host>:<port>, host in lower case",
+            Self::RelayId => "64 hex digits",
+            Self::RelayPinnedFor => "<host>:<port>, host in lower case",
+            Self::ListenAddr => "<ip>:<port>",
+            Self::Name => "a non-blank name without control characters",
+        }
+    }
 }
 
 impl FromStr for Key {
@@ -54,7 +66,7 @@ impl FromStr for Key {
         Self::ALL
             .into_iter()
             .find(|k| k.as_str() == s)
-            .ok_or(ConfigError::UnknownKey)
+            .ok_or_else(|| ConfigError::UnknownKey(s.to_owned()))
     }
 }
 
@@ -70,14 +82,14 @@ pub enum ConfigError {
     /// The text is not TOML.
     #[error("config.parse: {0}")]
     Parse(String),
-    /// A key without a schema.
-    #[error("config.unknown_key")]
-    UnknownKey,
+    /// A key without a schema: the name as given.
+    #[error("config.unknown_key: {0}")]
+    UnknownKey(String),
     /// A value that fails its key's rule.
-    #[error("config.invalid_value: {0}")]
+    #[error("config.invalid_value: {0}: expected {exp}", exp = .0.expected())]
     InvalidValue(Key),
     /// `ConfigReplace`: the file no longer has `base_hash` (rule 45).
-    #[error("config.conflict")]
+    #[error("config.conflict: the file changed since it was read")]
     Conflict,
     /// Reading or writing the file failed. TBD: the spec names no code for this; which?
     #[error("config.io: {0}")]
@@ -89,7 +101,7 @@ impl ConfigError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Parse(_) => "config.parse",
-            Self::UnknownKey => "config.unknown_key",
+            Self::UnknownKey(_) => "config.unknown_key",
             Self::InvalidValue(_) => "config.invalid_value",
             Self::Conflict => "config.conflict",
             Self::Io(_) => "config.io",
@@ -320,7 +332,52 @@ mod tests {
         let err = file.set(Key::RelayAddr, "udp://bad_host:1").unwrap_err();
         assert_eq!(err, ConfigError::InvalidValue(Key::RelayAddr));
         assert_eq!(file, before);
-        assert_eq!("nope".parse::<Key>(), Err(ConfigError::UnknownKey));
+        assert_eq!(
+            "nope".parse::<Key>(),
+            Err(ConfigError::UnknownKey("nope".to_owned()))
+        );
+    }
+
+    /// specs/10-settings.md, rule 46: one line names the code, the key, and the expected form.
+    #[test]
+    fn errors_name_the_key_and_the_expected_form() {
+        let cases = [
+            (
+                ConfigFile::default().set(Key::RelayAddr, "udp://Relay.example.com:7400"),
+                "config.invalid_value: relay.addr: expected none or udp://[<relay id>@]<host>:<port>, host in lower case",
+            ),
+            (
+                ConfigFile::default().set(Key::RelayId, "abc"),
+                "config.invalid_value: relay.id: expected 64 hex digits",
+            ),
+            (
+                ConfigFile::default().set(Key::RelayPinnedFor, "relay.example.com"),
+                "config.invalid_value: relay.pinned_for: expected <host>:<port>, host in lower case",
+            ),
+            (
+                ConfigFile::default().set(Key::ListenAddr, "nope"),
+                "config.invalid_value: listen.addr: expected <ip>:<port>",
+            ),
+            (
+                ConfigFile::default().set(Key::Name, " "),
+                "config.invalid_value: name: expected a non-blank name without control characters",
+            ),
+            (
+                "foo.bar".parse::<Key>().map(drop),
+                "config.unknown_key: foo.bar",
+            ),
+            (
+                ConfigFile::parse("[relay]\nport = \"1\"").map(drop),
+                "config.unknown_key: relay.port",
+            ),
+            (
+                ConfigFile::parse("name = 3").map(drop),
+                "config.invalid_value: name: expected a non-blank name without control characters",
+            ),
+        ];
+        for (got, want) in cases {
+            assert_eq!(got.unwrap_err().to_string(), want);
+        }
     }
 
     #[test]

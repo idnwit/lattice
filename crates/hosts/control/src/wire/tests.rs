@@ -188,3 +188,14 @@ proptest! {
         let _reply = reply.next();
     }
 }
+
+/// `Failed{code}` keeps its v1 bytes: tag 1, then the code. Postcard has no optional trailing
+/// field, so the CLI renders the detail itself (specs/11-control-socket.md, Messages).
+#[test]
+fn a_failed_reply_holds_only_the_code() {
+    let mut wire = Vec::new();
+    encode_reply(&Reply::failed("config.invalid_value"), &mut wire).unwrap();
+    let mut want = vec![0, 0, 0, 22, 1, 20];
+    want.extend_from_slice(b"config.invalid_value");
+    assert_eq!(wire, want);
+}

@@ -132,7 +132,24 @@ On a deck the worker keys show as `lattice.worker.<key>` (`lattice.worker.relay.
 43. `lattice config set <key> <value>` sends `ConfigSet{key, value}` when the daemon answers, else validates and writes the file itself (rule 34). `set relay.addr` to another relay `host:port`, or between a relay and `none`, prints: `relay changed: paired decks must pair again (lattice add-deck)`. v1 has no address update (01-pairing.md, rule 22). A change of the id alone (`udp://<id>@` on the same `host:port`) is a re-pin and prints nothing: no contact changed.
 44. `lattice config reset <key>` removes the key from the file (`ConfigReset{key}` when the daemon answers); the default applies (proposed). `reset relay.id` also removes `relay.pinned_for`; the next contact pins again.
 45. `lattice config edit` opens a copy in `$EDITOR` and records the file's blake3 hash. With the daemon running it sends `ConfigReplace{toml, base_hash}`; `latticed` replaces the file only when the copy validates and the file still has `base_hash`. Without a daemon the CLI does the same check on disk. A changed file fails with `config.conflict`; an invalid copy prints its error. Either way the old file stays.
-46. An unknown key fails with `config.unknown_key`. An invalid value fails with `config.invalid_value`. A file that is not TOML fails with `config.parse`. The file stays unchanged, and the command exits non-zero.
+46. An unknown key fails with `config.unknown_key`. An invalid value fails with `config.invalid_value`. A file that is not TOML fails with `config.parse`. The file stays unchanged, and the command exits 1.
+   - A failure prints one line on stderr: `error: <code>: <detail>`. The detail names the key, and for an invalid value the form it expects (table below). The code stays first and unchanged.
+   - The daemon's `Failed{code}` holds only the code (11-control-socket.md › Messages). The CLI finds the detail itself, in the daemon's order: the key it sent, then the file on disk (for `set` and `reset`), then the value or the text it sent. When none fails with that code, it prints the code alone.
+   - An error in the file on disk names its path, with or without a daemon: suffix `(in <path>)`, or `config.parse: <path>: not UTF-8`.
+
+| Failure | Output |
+|---|---|
+| `lattice config set foo.bar 1` | `error: config.unknown_key: foo.bar` |
+| `lattice config set relay.addr nope` | `error: config.invalid_value: relay.addr: expected none or udp://[<relay id>@]<host>:<port>, host in lower case` |
+| `lattice config set relay.id abc` | `error: config.invalid_value: relay.id: expected 64 hex digits` |
+| `lattice config set relay.pinned_for x` | `error: config.invalid_value: relay.pinned_for: expected <host>:<port>, host in lower case` |
+| `lattice config set listen.addr nope` | `error: config.invalid_value: listen.addr: expected <ip>:<port>` |
+| `lattice config set name " "` | `error: config.invalid_value: name: expected a non-blank name without control characters` |
+| `lattice config set name w1`, file holds a bad `listen.addr` | `error: config.invalid_value: listen.addr: expected <ip>:<port> (in <path>)` |
+| `lattice config set foo.bar 1`, file holds an unknown key | `error: config.unknown_key: foo.bar` (the request key is checked first) |
+| `lattice config get name`, file not UTF-8 | `error: config.parse: <path>: not UTF-8` |
+| `lattice config edit`, the file changed meanwhile | `error: config.conflict: the file changed since it was read; the old file stays` |
+| `lattice config edit`, copy not TOML | `error: config.parse: <TOML message>; the old file stays` |
 
 ### Install
 
@@ -200,13 +217,14 @@ Error codes are proposed. Other codes: `settings.unknown_key`, `settings.invalid
 
 ## Invariants
 
-Checks per [.rules/verification.md](../../.rules/verification.md). Implemented in `lattice-control` (M2.11) and `lattice-deck-core` (M2.13).
+Checks per [.rules/verification.md](../../.rules/verification.md). Implemented in `lattice-control` (M2.11), `lattice-deck-core` (M2.13), and `lattice` (6).
 
 1. A pin for another relay `host:port` is ignored (rules 29 and 37). Check: tests `a_pin_for_another_host_is_ignored`, `a_deck_pin_applies_only_to_its_relay`.
 2. An explicit id in the relay URL is never overwritten by a first-contact pin (rule 38). Check: test `an_explicit_id_is_never_overwritten`.
 3. Writes to `config.toml` are serialized: only the `flock` holder writes, and inside `latticed` its one owner runs them in queue order (rule 34). No request waits forever once that owner ended. Check: type (`ConfigStore` takes `&mut self`; clippy `disallowed_types`), tests `config_writes_are_serialized`, `concurrent_writes_stay_serialized_and_in_order`, `calls_fail_and_never_hang_once_the_owner_ends`, `the_owner_end_is_seen_after_a_panic_or_the_last_handle`.
 4. A deck pin write keeps every other key of `deck/settings.toml`, and never overwrites an existing entry or a file it cannot parse (rules 29b, 31). Check: test `a_deck_pin_write_keeps_the_other_keys`.
 5. A deck pin removal removes only the entry of its `host:port`, keeps every other key and entry, and never touches a file it cannot parse (rules 29b, 31a). Check: test `a_deck_pin_removal_keeps_the_other_keys`.
+6. A refused `lattice config` command prints one line that starts with its stable code and names the key, with or without a daemon, and exits 1 (rule 46). Check: tests `errors_name_the_key_and_the_expected_form`, `without_a_daemon_the_cli_writes_the_file_under_the_lock`, `with_a_daemon_the_cli_goes_through_the_socket`.
 
 ## UI
 

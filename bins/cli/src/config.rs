@@ -89,7 +89,7 @@ pub(crate) async fn run(cmd: ConfigCmd, data_dir: &Path) -> anyhow::Result<()> {
 /// `list` and `get`: the daemon's view, else the file and the environment.
 async fn read_cmd(paths: &Paths, req: Request, key: Option<Key>) -> anyhow::Result<()> {
     let entries = match ask(&paths.socket, &req).await? {
-        Some(reply) => entries(reply)?,
+        Some(reply) => entries(reply, &req, &paths.file)?,
         None => {
             println!("{NO_DAEMON}");
             let resolved = offline_layers()?.resolve(&read_file(&paths.file)?);
@@ -142,7 +142,7 @@ async fn current_value(paths: &Paths, key: Key) -> anyhow::Result<Option<String>
         key: key.as_str().to_owned(),
     };
     let entries = match ask(&paths.socket, &req).await? {
-        Some(reply) => entries(reply)?,
+        Some(reply) => entries(reply, &req, &paths.file)?,
         None => {
             let resolved = offline_layers()?.resolve(&read_file(&paths.file)?);
             resolved.entry(key).cloned().into_iter().collect()
@@ -159,7 +159,7 @@ async fn write_cmd(
     change: impl FnOnce(&mut ConfigFile) -> Result<(), ConfigError> + Send + 'static,
 ) -> anyhow::Result<Vec<Entry>> {
     if let Some(reply) = ask(&paths.socket, &req).await? {
-        let entries = entries(reply)?;
+        let entries = entries(reply, &req, &paths.file)?;
         print(&entries, false);
         return Ok(entries);
     }
@@ -195,7 +195,7 @@ async fn edit(paths: &Paths) -> anyhow::Result<()> {
         base_hash,
     };
     if let Some(reply) = ask(&paths.socket, &req).await? {
-        print(&entries(reply).map_err(kept)?, false);
+        print(&entries(reply, &req, &paths.file).map_err(kept)?, false);
         return Ok(());
     }
     let (worker, file) = (paths.worker.clone(), paths.file.clone());
@@ -243,13 +243,96 @@ fn edit_copy(before: &[u8]) -> anyhow::Result<String> {
     text.context("read the copy")
 }
 
-/// The reply's entries, or its code as the error.
-fn entries(reply: Reply) -> anyhow::Result<Vec<Entry>> {
+/// The reply's entries, or its code, explained, as the error.
+fn entries(reply: Reply, req: &Request, file: &Path) -> anyhow::Result<Vec<Entry>> {
     match reply {
         Reply::Config { entries } => Ok(entries),
-        Reply::Failed { code } => Err(anyhow::anyhow!("{code}")),
+        Reply::Failed { code } => Err(anyhow::anyhow!("{}", explain(&code, req.into(), file))),
         Reply::Paired { .. } => Err(anyhow::anyhow!("control.malformed: not a config reply")),
     }
+}
+
+/// What the CLI sent, as [`explain`] needs it.
+#[derive(Debug, Clone, Copy)]
+enum Sent<'a> {
+    /// `ConfigSet`.
+    Set { key: &'a str, value: &'a str },
+    /// `ConfigReset`.
+    Reset { key: &'a str },
+    /// `ConfigGet`.
+    Get { key: &'a str },
+    /// `ConfigReplace`: the new file text.
+    Replace { toml: &'a str },
+    /// A request with nothing to explain from.
+    Other,
+}
+
+impl<'a> From<&'a Request> for Sent<'a> {
+    fn from(req: &'a Request) -> Self {
+        match req {
+            Request::ConfigSet { key, value } => Self::Set { key, value },
+            Request::ConfigReset { key } => Self::Reset { key },
+            Request::ConfigGet { key } => Self::Get { key },
+            Request::ConfigReplace { toml, .. } => Self::Replace { toml },
+            Request::ConfigList | Request::AddDeck { .. } => Self::Other,
+        }
+    }
+}
+
+/// `Failed{code}` holds only the code (specs/11-control-socket.md, Messages). The CLI names
+/// the cause from what it knows, checked in the daemon's order: the key it sent, then the
+/// file on disk for `set` and `reset`, then the value or the new text it sent
+/// (specs/10-settings.md, rule 46). The first check that fails with `code` explains it;
+/// else the bare code.
+fn explain(code: &str, sent: Sent<'_>, file: &Path) -> String {
+    if code == ConfigError::Conflict.code() {
+        return ConfigError::Conflict.to_string();
+    }
+    let key = match sent {
+        Sent::Set { key, .. } | Sent::Reset { key } | Sent::Get { key } => Some(key),
+        Sent::Replace { .. } | Sent::Other => None,
+    };
+    let key = match key.map(str::parse::<Key>) {
+        Some(Err(e)) if e.code() == code => return e.to_string(),
+        Some(Ok(key)) => Some(key),
+        _ => None,
+    };
+    if matches!(sent, Sent::Set { .. } | Sent::Reset { .. })
+        && let Err(e) = load_file(file)
+        && e.code == code
+    {
+        return e.message;
+    }
+    let value = match (sent, key) {
+        (Sent::Set { value, .. }, Some(key)) => ConfigFile::default().set(key, value).err(),
+        (Sent::Replace { toml }, _) => ConfigFile::parse(toml).err(),
+        _ => None,
+    };
+    value
+        .filter(|e| e.code() == code)
+        .map_or_else(|| code.to_owned(), |e| e.to_string())
+}
+
+/// A config file that failed to read or parse: its code, and one line that names the path.
+struct FileError {
+    code: &'static str,
+    message: String,
+}
+
+/// Reads and parses the config file at `path`; a missing file is empty.
+fn load_file(path: &Path) -> Result<ConfigFile, FileError> {
+    let bytes = read_or_empty(path).map_err(|e| FileError {
+        code: "config.io",
+        message: format!("config.io: {}: {e}", path.display()),
+    })?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| FileError {
+        code: "config.parse",
+        message: format!("config.parse: {}: not UTF-8", path.display()),
+    })?;
+    ConfigFile::parse(text).map_err(|e| FileError {
+        code: e.code(),
+        message: format!("{e} (in {})", path.display()),
+    })
 }
 
 /// `key  value  (source)` per line, or the bare value for `get`.
@@ -320,9 +403,7 @@ fn lock(worker: &Path) -> anyhow::Result<DirLock> {
 
 /// The config file, or an empty one when missing.
 fn read_file(path: &Path) -> anyhow::Result<ConfigFile> {
-    let bytes = read_or_empty(path).with_context(|| format!("read {}", path.display()))?;
-    let text = std::str::from_utf8(&bytes).map_err(|e| fail(ConfigError::Parse(e.to_string())))?;
-    ConfigFile::parse(text).map_err(fail)
+    load_file(path).map_err(|e| anyhow::anyhow!(e.message))
 }
 
 /// The environment layer as this process sees it; no flags (rule 41).

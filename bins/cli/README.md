@@ -53,11 +53,21 @@ lattice config edit
 
 ## Errors
 
-A failure exits 1; its message starts with the code:
+A failure exits 1 and prints one line on stderr, `error: <code>: <detail>`:
+
+```text
+error: config.unknown_key: foo.bar
+error: config.invalid_value: relay.addr: expected none or udp://[<relay id>@]<host>:<port>, host in lower case
+error: config.invalid_value: listen.addr: expected <ip>:<port>
+```
+
 
 - `pair.invalid_code`, `pair.denied`, `pair.timeout`: the invite or the deck refused, with a hint.
 - `worker.not_running`: `add-deck` needs a running `latticed`.
 - `worker.busy`: `latticed` closed with no reply, or another process holds the `worker/` lock.
 - `control.timeout`: no reply within 20 s (`docs/specs/11-control-socket.md` › rules 12–13).
 - `config.*` (`config.unknown_key`, `config.invalid_value`, `config.conflict`, ...): a refused
-  config change. A refused `edit` keeps the old file.
+  config change, with the key and the expected form (`docs/specs/10-settings.md` › rule 46).
+  The daemon's `Failed{code}` holds only the code, so the CLI explains it from the request it
+  sent and the file on disk, in the daemon's order (key, file, value). A file error names its
+  path. A refused `edit` keeps the old file.
