@@ -53,6 +53,7 @@ Key items:
 - [`Dialed`], [`DIAL_BUDGET`]: a dial by the dial rule and its budget.
 - [`QuicConfig`]: node key, mode (relay or direct-only), bind address.
 - [`advertise_ip`]: the local IP a peer reaches us at.
+
 ## Modules
 
 Each module uses only the ones below it: `api → owner → node → core → msg`.

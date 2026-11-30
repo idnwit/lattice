@@ -221,7 +221,7 @@ TBD: cache eviction policy for unused packages on a worker? A data dir that surv
 11. Every version of a boot is greater than every version of an earlier boot. A deck that resumes with a pre-restart version gets the full state (rule 5), never deltas.
     Assumption 1: a boot commits fewer than 2^20 deltas per stream per millisecond it runs.
     Assumption 2: the wall clock never steps back between two boots.
-    Checks: unit test `a_resume_from_before_a_restart_gets_the_full_state`; end-to-end test `an_instance_survives_a_latticed_restart` (ROADMAP M1.9).
+    Checks: unit test `a_resume_from_before_a_restart_gets_the_full_state`; end-to-end test `a_paired_instance_survives_a_latticed_restart` (ROADMAP M1.9).
 12. The apps runner gets the epoch from `latticed` at boot. It never reads a clock (sans-IO).
 
 TBD: guard against the wall clock stepping back between two boots (persist the last epoch in the data dir?).

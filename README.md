@@ -77,7 +77,7 @@ LATTICE_DECK_LIVE=1 cargo run -p lattice-deck
 ```
 
 Pick Terminal or Echo, `⌘D` / `⌘⇧D` to split (a split opens the app picker), `⌘W` to close.
-Apps are WASM packages built from [apps/](apps/) and embedded in the deck (D42–D44).
+Apps are WASM packages built from [crates/apps/](crates/apps/) and embedded in the deck (D42–D44).
 
 ## Third-party assets and licenses
 

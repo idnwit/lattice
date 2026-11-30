@@ -115,7 +115,7 @@ pinned_for = "relay.example.com:7400"
 addr = "0.0.0.0:7441"
 ```
 
-TBD: the magic socket carries no direct path until ROADMAP M2.5. So a worker with a relay is reachable only through it, and a change between `none` and a relay (rule 35) logs `config.restart_needed`. Apply that change live once direct paths land?
+TBD: a relay-mode node carries no direct path until ROADMAP M2.5. So a worker with a relay is reachable only through it, and a change between `none` and a relay (rule 35) logs `config.restart_needed`. Apply that change live once direct paths land?
 An unpinned relay URL registers and pins on first contact (rule 39). A relay that sends no id stops registration with `relay.no_id` (02-connectivity.md, rule 24); there is no direct fallback. `latticed` keeps running, unreachable through that relay, until the user pins or changes the relay.
 TBD: on `relay.no_id` or `relay.id_changed`, should `latticed` keep running unreachable (current code), or fail the start?
 TBD: a relay host that does not resolve at start fails the start. Retry instead, for a boot before the network is up?

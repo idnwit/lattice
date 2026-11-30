@@ -17,9 +17,9 @@ Not responsible for:
 
 - Fixtures, networking, global state, or app-specific names. The deck (`lattice-deck`)
   composes the components.
-- Mapping WASM viewer output (nodes: key, parent, widget, props) onto components: not
-  implemented; the view-tree interpreter will do it (`docs/architecture/05-deck.md` ›
-  View-tree protocol).
+- Mapping WASM viewer output (nodes: key, parent, widget, props) onto components: the
+  view-tree interpreter in `lattice-deck` (`bins/deck/src/interp.rs`) does it
+  (`docs/architecture/05-deck.md` › View-tree protocol).
 
 ## Design
 
