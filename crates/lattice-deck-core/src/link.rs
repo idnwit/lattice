@@ -125,17 +125,11 @@ pub struct WorkerLink<C: Conn> {
     decoder: FrameDecoder,
     buf: Vec<u8>,
     next_action: u64,
-    /// Calls queued by [`LinkCaller`]s, not sent yet.
+    /// Calls queued by [`LinkCaller`]s, not sent yet. Dropped with the link, they settle
+    /// `NotConnected` (its `Drop`); calls in flight settle `Unknown`.
     calls: CallQueue,
     /// Calls sent, waiting for `ActionResult`.
     pending: Pending,
-}
-
-impl<C: Conn> Drop for WorkerLink<C> {
-    fn drop(&mut self) {
-        // The link ends: queued calls settle `NotConnected`, calls in flight `Unknown`.
-        self.calls.close();
-    }
 }
 
 impl<C: Conn> std::fmt::Debug for WorkerLink<C> {
@@ -225,9 +219,10 @@ impl<C: Conn> WorkerLink<C> {
 
     /// A [`lattice_app::Caller`] for one instance, for a generated client
     /// (`TerminalApiClient::new(link.caller(iid))`). Its calls wait in a queue until
-    /// [`WorkerLink::flush_calls`]; tickets settle in [`WorkerLink::next_message`].
+    /// [`WorkerLink::flush_calls`]; tickets settle in [`WorkerLink::next_message`]. A call made
+    /// while the queue is full settles `NotConnected` (06-apps.md, Interface rule 3a).
     pub fn caller(&self, iid: InstanceId) -> LinkCaller {
-        LinkCaller::new(self.calls.clone(), iid)
+        self.calls.caller(iid)
     }
 
     /// Sends every call queued by this link's callers, oldest first.

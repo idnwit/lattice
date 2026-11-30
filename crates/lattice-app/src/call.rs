@@ -1,16 +1,17 @@
 //! The caller side of reducers: [`Caller`], [`RawTicket`], [`Ticket`] (06-apps.md, Interface 3).
 //!
-//! A ticket is a one-shot slot shared with a [`Resolver`]. The link owner resolves it when the
-//! `ActionResult` arrives; dropping the resolver settles it [`CallError::Unknown`]. Std only: a
-//! `Mutex` and a `Waker`, no runtime. A ticket is a `Future`, and [`Ticket::try_take`] reads it
-//! without one.
+//! A ticket is the receiving end of a `futures-channel` oneshot; its [`Resolver`] is the
+//! sending end. The link owner resolves it when the `ActionResult` arrives; dropping the
+//! resolver settles it [`CallError::Unknown`]. No runtime and no lock in our code
+//! (architecture.md › Ownership: no locks). A ticket is a `Future`, and [`Ticket::try_take`]
+//! reads it without one.
 
 use std::future::Future;
 use std::marker::PhantomData;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::task::{Context, Poll, Waker};
+use std::task::{Context, Poll};
 
+use futures_channel::oneshot;
 use serde::de::DeserializeOwned;
 
 use crate::dispatch::{AppError, BAD_REPLY};
@@ -26,7 +27,7 @@ pub trait Caller {
 pub enum RawCallError {
     /// `ActionResult` with an error.
     Refused(AppError),
-    /// No link: nothing was sent.
+    /// Not sent: no link or queue full.
     NotConnected,
     /// The link ended before the outcome arrived.
     Unknown,
@@ -41,7 +42,7 @@ pub enum CallError<E> {
     /// The platform refused (`app.bad_action`, `worker.no_instance`, …): the wire code.
     #[error("refused: {0}")]
     Platform(String),
-    /// No link: nothing was sent.
+    /// Not sent: no link or queue full.
     #[error("not connected")]
     NotConnected,
     /// The link ended while waiting; read the state to know.
@@ -49,92 +50,67 @@ pub enum CallError<E> {
     Unknown,
 }
 
-/// One-shot slot between a ticket and its resolver.
-#[derive(Debug, Default)]
-struct Slot {
-    outcome: Option<Result<Vec<u8>, RawCallError>>,
-    waker: Option<Waker>,
-}
-
-#[expect(
-    clippy::disallowed_types,
-    reason = "TBD: removed by M2.15 step 2 (architecture.md, Lock exceptions)"
-)]
-type Shared = Arc<Mutex<Slot>>;
-
-/// Locks the slot. A poisoned lock still holds a whole `Slot`: every write is one assignment.
-fn lock(slot: &Shared) -> MutexGuard<'_, Slot> {
-    slot.lock().unwrap_or_else(PoisonError::into_inner)
-}
+/// The outcome a [`Resolver`] sends its [`RawTicket`].
+type Outcome = Result<Vec<u8>, RawCallError>;
 
 /// The untyped outcome of one call: a `Future` of the encoded `Res`.
 #[derive(Debug)]
-pub struct RawTicket(Shared);
+pub struct RawTicket(Option<oneshot::Receiver<Outcome>>);
 
 /// Settles one [`RawTicket`]. Dropped unresolved, it settles [`RawCallError::Unknown`].
 #[derive(Debug)]
-pub struct Resolver(Option<Shared>);
+pub struct Resolver(oneshot::Sender<Outcome>);
 
 impl RawTicket {
     /// A pending ticket and the resolver that settles it.
     pub fn pair() -> (Self, Resolver) {
-        let slot = Shared::default();
-        (Self(slot.clone()), Resolver(Some(slot)))
+        let (tx, rx) = oneshot::channel();
+        (Self(Some(rx)), Resolver(tx))
     }
 
     /// A ticket already settled with `outcome` (e.g. `NotConnected`).
-    pub fn ready(outcome: Result<Vec<u8>, RawCallError>) -> Self {
+    pub fn ready(outcome: Outcome) -> Self {
         let (ticket, resolver) = Self::pair();
         resolver.resolve(outcome);
         ticket
     }
 
     /// The outcome, once settled; `None` while pending or after it was taken.
-    pub fn try_take(&mut self) -> Option<Result<Vec<u8>, RawCallError>> {
-        lock(&self.0).outcome.take()
+    pub fn try_take(&mut self) -> Option<Outcome> {
+        let rx = self.0.as_mut()?;
+        let outcome = match rx.try_recv() {
+            Ok(None) => return None,
+            Ok(Some(outcome)) => outcome,
+            Err(oneshot::Canceled) => Err(RawCallError::Unknown),
+        };
+        self.0 = None;
+        Some(outcome)
     }
 }
 
 impl Future for RawTicket {
-    type Output = Result<Vec<u8>, RawCallError>;
+    type Output = Outcome;
 
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let mut slot = lock(&self.0);
-        match slot.outcome.take() {
-            Some(outcome) => Poll::Ready(outcome),
-            None => {
-                slot.waker = Some(cx.waker().clone());
-                Poll::Pending
-            }
-        }
+    /// Pending forever once the outcome was taken, as before it settled.
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let Some(rx) = self.0.as_mut() else {
+            return Poll::Pending;
+        };
+        let outcome = match Pin::new(rx).poll(cx) {
+            Poll::Pending => return Poll::Pending,
+            Poll::Ready(Ok(outcome)) => outcome,
+            Poll::Ready(Err(oneshot::Canceled)) => Err(RawCallError::Unknown),
+        };
+        self.0 = None;
+        Poll::Ready(outcome)
     }
 }
 
 impl Resolver {
     /// Settles the ticket and wakes its task.
-    pub fn resolve(mut self, outcome: Result<Vec<u8>, RawCallError>) {
-        if let Some(slot) = self.0.take() {
-            settle(&slot, outcome);
-        }
-    }
-}
-
-impl Drop for Resolver {
-    fn drop(&mut self) {
-        if let Some(slot) = self.0.take() {
-            settle(&slot, Err(RawCallError::Unknown));
-        }
-    }
-}
-
-fn settle(slot: &Shared, outcome: Result<Vec<u8>, RawCallError>) {
-    let waker = {
-        let mut slot = lock(slot);
-        slot.outcome = Some(outcome);
-        slot.waker.take()
-    };
-    if let Some(w) = waker {
-        w.wake();
+    pub fn resolve(self, outcome: Outcome) {
+        // Err only when the ticket was dropped: nobody waits for the outcome.
+        self.0.send(outcome).ok();
     }
 }
 
@@ -199,8 +175,9 @@ mod tests {
 
     use super::*;
     use serde::{Deserialize, Serialize};
+    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::task::Wake;
+    use std::task::{Wake, Waker};
 
     #[derive(Debug, PartialEq, Serialize, Deserialize)]
     enum Oops {
@@ -264,6 +241,19 @@ mod tests {
         let (mut ticket, resolver) = pending();
         drop(resolver);
         assert_eq!(ticket.try_take(), Some(Err(CallError::Unknown)));
+    }
+
+    #[test]
+    fn a_dropped_resolver_wakes_the_waiting_task_with_unknown() {
+        let count = Arc::new(Count(AtomicUsize::new(0)));
+        let waker = Waker::from(count.clone());
+        let mut cx = Context::from_waker(&waker);
+        let (mut ticket, resolver) = pending();
+        assert!(Pin::new(&mut ticket).poll(&mut cx).is_pending());
+        drop(resolver);
+        assert_eq!(count.0.load(Ordering::SeqCst), 1, "the waiting task wakes");
+        let got = Pin::new(&mut ticket).poll(&mut cx);
+        assert_eq!(got, Poll::Ready(Err(CallError::Unknown)));
     }
 
     #[test]

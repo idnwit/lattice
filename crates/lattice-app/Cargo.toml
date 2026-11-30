@@ -8,6 +8,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Call tickets: a oneshot per call, no runtime (06-apps.md, Interface rule 3).
+futures-channel.workspace = true
 lattice-app-macros.workspace = true
 lattice-state.workspace = true
 serde.workspace = true

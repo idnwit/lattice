@@ -109,6 +109,12 @@ pub trait TerminalApi: App<State = TermState, Params = TermParams, Error = TermE
    - `TerminalApiRunner<T>`: the adapter the host calls: decode the action, call the method, encode `Res` or the error. It implements `lattice_app::Dispatch`; the worker registers `hosted::<TerminalApiRunner<Terminal>>`.
    - `TerminalApiClient<C>`: typed methods for viewers, the CLI, and tests. `client.resize(req)` returns `Ticket<Size, TermError>`.
 3. A ticket settles `Ok(Res)`, `Err(CallError::App(E))`, `Err(CallError::Platform(code))`, `Err(CallError::NotConnected)`, or `Err(CallError::Unknown)` when the link ends while waiting. It never resends.
+   A ticket is the receiving end of a oneshot. Its resolver dropped unsent settles it `Unknown`, so a caller never waits forever.
+   Check: unit test `a_dropped_resolver_wakes_the_waiting_task_with_unknown`.
+3a. A deck queues calls per link on a bounded channel to the link owner, at most 256. A call made while the queue is full settles `NotConnected` at once: nothing was sent, so a retry is safe.
+   When the link ends, queued calls settle `NotConnected`, also a call whose send raced the end.
+   Check: unit tests `a_call_on_a_full_queue_settles_not_connected`, `a_dropped_queue_never_leaves_a_caller_waiting`, `close_waits_for_a_send_that_holds_a_permit`.
+   TBD: is 256 the right bound, and should a full queue get its own `CallError` instead of `NotConnected`?
 4. `Res` is a reply to the caller only. It is not stored, not replayed, and never needed to render: views read state.
 5. The viewer never predicts. It shows state as the runner commits it.
 6. One error enum per app: `thiserror` + serde, snake-case variant names as wire codes. On the wire an app error is `{code, detail}`: the variant name and its postcard encoding.

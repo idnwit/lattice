@@ -73,8 +73,6 @@ Temporary, removed in the milestone step named in each site's `reason` (ROADMAP 
 
 | Step | Site | Type | Removal |
 |---|---|---|---|
-| M2.15 step 2 | `lattice-app` ticket slot (`src/call.rs`) | `Mutex` | `futures-channel` oneshot |
-| M2.15 step 2 | `lattice-deck-core` `CallQueue` (`src/calls.rs`) | `Mutex` | Bounded `mpsc` to the link owner |
 | M2.15 step 3 | `lattice-deck-core` `PairingServer` invite (`src/pair.rs`) | `Mutex` | `serve_pairings` owns the invite; commands from the invite task |
 | M2.15 step 4 | `latticed` `ConfigStore` (`src/config.rs`) | `Mutex` | Owned by one worker-files owner, `&mut self` |
 | M2.15 step 4 | `lattice-worker` `DecksFile` writes (`src/decks_file.rs`) | `Mutex`, `AtomicU64` | Same owner; the temp counter is a field |
@@ -82,7 +80,7 @@ Temporary, removed in the milestone step named in each site's `reason` (ROADMAP 
 | M2.15 step 4 | `lattice-deck-core` `TMP_SEQ` (`src/files.rs`) | `AtomicU64` | A field of the single file owner |
 | M2.15 step 5 | `lattice-deck` link command queue (`src/link.rs` `start` and the `Cmds` alias, `CmdTx` used by `root.rs`, `pairing.rs`, `os.rs`) | `unbounded_channel`, `UnboundedSender`, `UnboundedReceiver` | Bounded `mpsc`. TBD: what a sender does on a full queue? |
 
-Steps: M2.15 step 1 small removals (done: no rows left); step 2 calls; step 3 deck pairing; step 4 worker files owner; step 5 bounded deck channels.
+Steps: M2.15 step 1 small removals (done: no rows left); step 2 calls (done: no rows left); step 3 deck pairing; step 4 worker files owner; step 5 bounded deck channels.
 
 ## Budgets
 
