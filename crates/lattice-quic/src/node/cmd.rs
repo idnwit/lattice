@@ -3,7 +3,7 @@
 use bytes::{Bytes, BytesMut};
 use lattice_key::NodeId;
 use lattice_relay_proto::ProbeAnswer;
-use lattice_transport::{CloseReason, HomeRelay, PathInfo, RelayStatus, TransportError};
+use lattice_transport::{CloseReason, HomeRelay, LinkStatus, RelayStatus, TransportError};
 use quinn_proto::StreamId;
 use std::net::SocketAddr;
 
@@ -49,8 +49,8 @@ pub(crate) enum Input {
 pub(crate) enum Output {
     /// Answer to a `Command`.
     Reply { id: CallId, value: Value },
-    /// New path value for the connection (rule 12).
-    Publish { conn: ConnKey, path: PathInfo },
+    /// New status value for the connection (rule 12).
+    Publish { conn: ConnKey, shown: Shown },
     /// `Node` forgot the connection: its handles are gone and quinn-proto drained it.
     Forget { conn: ConnKey },
     /// Every relay registration's status changed, the home relay first (rule 19).
@@ -148,9 +148,18 @@ pub(crate) struct NewConn {
     pub(crate) key: ConnKey,
     pub(crate) peer: NodeId,
     pub(crate) origin: Origin,
-    pub(crate) path: PathInfo,
+    pub(crate) link: LinkStatus,
     /// The largest datagram the connection sends now.
     pub(crate) datagram_max: usize,
+}
+
+/// A connection's status as its handles see it (rule 12).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Shown {
+    /// The last link status.
+    pub(crate) link: LinkStatus,
+    /// Why the connection ended; set once, kept by every later value.
+    pub(crate) ended: Option<TransportError>,
 }
 
 /// A bi stream given to a handle.

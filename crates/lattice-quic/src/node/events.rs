@@ -89,7 +89,8 @@ impl Node {
             let Some(peer) = c.peer else {
                 return;
             };
-            let (path, datagram_max) = (c.path(), c.datagram_max());
+            c.seed_health(self.netcore.healthy(peer));
+            let (link, datagram_max) = (c.link(), c.datagram_max());
             for (i, id) in c.dialers.drain(..).enumerate() {
                 let origin = if i == 0 {
                     Origin::Fresh
@@ -101,7 +102,7 @@ impl Node {
                     key,
                     peer,
                     origin,
-                    path,
+                    link,
                     datagram_max,
                 };
                 self.out.push(Output::Reply {
@@ -122,6 +123,7 @@ impl Node {
             return;
         };
         c.peer = Some(peer);
+        c.seed_health(self.netcore.healthy(peer));
         // Access control is the host's job (device list), not L1's. A live connection the
         // reuse table holds stays there (D4).
         let held = self.reuse.get(&peer).copied();
@@ -178,7 +180,7 @@ impl Node {
                 key,
                 peer,
                 origin: Origin::Accepted,
-                path: c.path(),
+                link: c.link(),
                 datagram_max: c.datagram_max(),
             };
             self.out.push(Output::Reply {

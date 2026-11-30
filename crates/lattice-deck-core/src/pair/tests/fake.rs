@@ -38,6 +38,8 @@ impl Transport for Workers {
     }
 
     async fn shutdown(&self) {}
+
+    fn network_changed(&self) {}
 }
 
 impl Conn for Accepted {
@@ -68,6 +70,10 @@ impl Conn for Accepted {
 
     fn path(&self) -> PathInfo {
         PathInfo::new(PathKind::Direct, Duration::from_millis(1))
+    }
+
+    async fn status_changed(&mut self) -> Result<LinkStatus, TransportError> {
+        std::future::pending().await
     }
 
     fn remote_id(&self) -> NodeId {

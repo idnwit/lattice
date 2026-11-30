@@ -8,7 +8,7 @@ use crate::policy::PeerPolicy;
 use bytes::Bytes;
 use lattice_key::{NodeKey, SecretKeyBytes};
 use lattice_sync_proto::PairSecret;
-use lattice_transport::{PathInfo, PathKind};
+use lattice_transport::{LinkStatus, PathInfo, PathKind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -67,6 +67,10 @@ impl Conn for Dialed {
 
     fn path(&self) -> PathInfo {
         PathInfo::new(PathKind::Direct, Duration::from_millis(1))
+    }
+
+    async fn status_changed(&mut self) -> Result<LinkStatus, TransportError> {
+        std::future::pending().await
     }
 
     fn remote_id(&self) -> NodeId {

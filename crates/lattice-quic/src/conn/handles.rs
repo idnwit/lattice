@@ -3,7 +3,9 @@
 use crate::handle::{NodeConn, NodeRecv, NodeSend};
 use bytes::Bytes;
 use lattice_key::NodeId;
-use lattice_transport::{CloseReason, Conn, PathInfo, RecvStream, SendStream, TransportError};
+use lattice_transport::{
+    CloseReason, Conn, LinkStatus, PathInfo, RecvStream, SendStream, TransportError,
+};
 
 /// One connection to a peer.
 #[derive(Debug, Clone)]
@@ -45,6 +47,10 @@ impl Conn for QuicConn {
 
     fn close(&self, reason: CloseReason) {
         self.0.close(reason);
+    }
+
+    async fn status_changed(&mut self) -> Result<LinkStatus, TransportError> {
+        self.0.status_changed().await
     }
 }
 

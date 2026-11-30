@@ -3,8 +3,8 @@
 
 use super::{Owner, SignalFuture};
 use crate::handle::{ConnParts, NodeConn, NodeRecv, NodeSend, Reply};
-use crate::node::{ConnKey, NewConn, NewStream, Signal, Value};
-use lattice_transport::{CloseReason, PathInfo};
+use crate::node::{ConnKey, NewConn, NewStream, Shown, Signal, Value};
+use lattice_transport::CloseReason;
 use std::sync::Arc;
 use tokio::sync::{oneshot, watch};
 
@@ -12,7 +12,17 @@ use tokio::sync::{oneshot, watch};
 pub(super) struct ConnChans {
     /// Shared with every handle; the loop's copy keeps the latch alive.
     close: Arc<watch::Sender<Option<CloseReason>>>,
-    pub(super) path: watch::Sender<PathInfo>,
+    /// The connection's status (rule 12).
+    pub(super) status: watch::Sender<Shown>,
+}
+
+/// Writes a connection's status; an unchanged value wakes no handle (rule 12).
+pub(super) fn publish_status(tx: &watch::Sender<Shown>, shown: Shown) {
+    tx.send_if_modified(|now| {
+        let changed = *now != shown;
+        *now = shown;
+        changed
+    });
 }
 
 /// Waits for the close latch of `conn` (rule 18).
@@ -66,11 +76,15 @@ impl Owner {
             Some(chans) => chans,
             None => {
                 let (close, close_rx) = watch::channel(None);
-                let (path, _) = watch::channel(c.path);
+                let shown = Shown {
+                    link: c.link,
+                    ended: None,
+                };
+                let (status, _) = watch::channel(shown);
                 self.signals.push(on_close(c.key, close_rx));
                 let chans = ConnChans {
                     close: Arc::new(close),
-                    path,
+                    status,
                 };
                 self.conns.entry(c.key).or_insert(chans)
             }
@@ -81,7 +95,7 @@ impl Owner {
             peer: c.peer,
             cmd: self.cmd_tx.clone(),
             close: chans.close.clone(),
-            path: chans.path.subscribe(),
+            status: chans.status.subscribe(),
             datagram_max: c.datagram_max,
             dropped,
         };

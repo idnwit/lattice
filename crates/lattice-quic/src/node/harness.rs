@@ -4,7 +4,7 @@
 //! does (rule 5). The pipe can drop, delay, rewrite source addresses and fail sends. With
 //! [`Harness::with_relay`] in-process `RelayEngine`s sit in the pipe.
 
-use super::{CallId, Cmd, Input, Node, Output, Pull, Seeds, Value};
+use super::{CallId, Cmd, ConnKey, Input, Node, Output, Pull, Seeds, Shown, Value};
 use bytes::BytesMut;
 use lattice_key::{NodeId, NodeKey, SecretKeyBytes};
 use lattice_relay_proto::{DEFAULT_TTL, EngineOutput, Now, RelayEngine, Token};
@@ -34,6 +34,8 @@ pub(super) struct Peer {
     pub(super) replies: BTreeMap<CallId, Value>,
     pub(super) exited: bool,
     pub(super) forgot: usize,
+    /// The last status published per connection (rule 12).
+    pub(super) shown: BTreeMap<ConnKey, Shown>,
 }
 
 /// A relay in the pipe.
@@ -127,6 +129,7 @@ fn peer(epoch: Instant, seed: u8, run: u8, addr: SocketAddr, home: Option<HomeRe
         replies: BTreeMap::new(),
         exited: false,
         forgot: 0,
+        shown: BTreeMap::new(),
     }
 }
 
@@ -205,7 +208,10 @@ impl Harness {
                 }
                 Output::Exit => p.exited = true,
                 Output::Forget { .. } => p.forgot += 1,
-                Output::Publish { .. } | Output::Relays(_) => {}
+                Output::Publish { conn, shown } => {
+                    p.shown.insert(conn, shown);
+                }
+                Output::Relays(_) => {}
             }
         }
     }

@@ -34,6 +34,11 @@ impl NetCore {
         self.refresh();
     }
 
+    /// The peer's health now; an untracked peer is healthy (12-node.md, rule 12).
+    pub(crate) fn healthy(&self, peer: NodeId) -> bool {
+        self.peers.get(&peer).is_none_or(|p| p.healthy)
+    }
+
     /// Whether `peer` is tracked: routed by a dial or a connection.
     pub(crate) fn tracks(&self, peer: NodeId) -> bool {
         self.peers.contains_key(&peer)

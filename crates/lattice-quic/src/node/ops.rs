@@ -109,7 +109,7 @@ impl Node {
                 key: c.key,
                 peer,
                 origin: Origin::Reused,
-                path: c.path(),
+                link: c.link(),
                 datagram_max: c.datagram_max(),
             };
             return self.reply(id, Value::Conn(Ok(conn)));

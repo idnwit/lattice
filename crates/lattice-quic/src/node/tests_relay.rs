@@ -18,7 +18,7 @@ pub(super) fn relay_connected(h: &mut Harness) -> (NewConn, NewConn) {
     let dial = h.cmd(A, Cmd::Connect { peer });
     let a = conn(h.wait(A, dial, LIMIT));
     let b = conn(h.wait(B, accept, LIMIT));
-    assert_eq!(a.path.kind(), PathKind::Relay);
+    assert_eq!(a.link.path().kind(), PathKind::Relay);
     (a, b)
 }
 
