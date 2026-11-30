@@ -39,7 +39,8 @@ Two modes:
 
 [`QuicTransport::dial_at`] dials a contact `udp://<node id>@host:port` by the dial rule (D54):
 the own home relay, else a race of an anonymous relay probe and a direct QUIC Initial, both on
-the node's socket, in either mode.
+the node's socket, in either mode. The host keeps its relay id pins and passes the one for the
+contact's `host:port`.
 
 TLS 1.3 is bound to the node key: each side presents its ed25519 NodeId as an RFC 7250 raw
 public key. The dialer pins the NodeId it dials; the acceptor requires a client key and
@@ -52,9 +53,16 @@ Key items:
 - [`Dialed`], [`DIAL_BUDGET`]: a dial by the dial rule and its budget.
 - [`QuicConfig`]: node key, mode (relay or direct-only), bind address.
 - [`advertise_ip`]: the local IP a peer reaches us at.
-- `NetCore` (internal, `netcore`): registrations, rounds, peer pings, path selection
-  (`docs/architecture/10-netcore.md`, `docs/architecture/13-path-control.md`).
-- `Node` (internal, `node`): quinn-proto and `NetCore`; `owner` runs it, `handle` reaches it.
+## Modules
+
+Each module uses only the ones below it: `api → owner → node → core → msg`.
+
+- `api`: the public handles and the dial rule; each call goes to the owner loop.
+- `owner`: the tokio owner loop; it builds the channel ends the handles are made of.
+- `node`: the sans-IO `Node` over quinn-proto and `NetCore`.
+- `core`: `NetCore` (registrations, peer pings, path liveness; 10-netcore.md,
+  13-path-control.md) and the virtual peer addresses.
+- `msg`: commands, replies and signals shared by all of them.
 
 ## Usage
 
