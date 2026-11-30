@@ -1,6 +1,6 @@
-//! Commands, handle signals and unclaimed replies (12-node.md, rules 16–20).
+//! Commands and handle signals (12-node.md, rules 16–20).
 
-use super::{CallId, Cmd, ConnKey, Node, Origin, Output, Signal, Value};
+use super::{CallId, Cmd, ConnKey, Node, Output, Signal, Value};
 use crate::tls;
 use lattice_key::NodeId;
 use lattice_transport::{CloseReason, TransportError};
@@ -47,7 +47,6 @@ impl Node {
             Cmd::Probe { .. } => Value::Probe(None),
             Cmd::PinOf { .. } => Value::Pin(None),
             Cmd::OpenBi { .. } | Cmd::AcceptBi { .. } => Value::Stream(Err(closed)),
-            Cmd::Read { .. } => Value::Read(Err(closed)),
             Cmd::RecvDatagram { .. } => Value::Datagram(Err(closed)),
             Cmd::AddPeer { .. }
             | Cmd::Write { .. }
@@ -66,7 +65,6 @@ impl Node {
             Cmd::OpenBi { conn }
             | Cmd::AcceptBi { conn }
             | Cmd::Write { conn, .. }
-            | Cmd::Read { conn, .. }
             | Cmd::SendDatagram { conn, .. }
             | Cmd::RecvDatagram { conn } => *conn,
             _ => return,
@@ -79,7 +77,6 @@ impl Node {
             Cmd::OpenBi { .. } => c.open_bi(id, out),
             Cmd::AcceptBi { .. } => c.accept_bi(id, out),
             Cmd::Write { stream, bytes, .. } => c.write(id, stream, bytes, out),
-            Cmd::Read { stream, max, .. } => c.read(id, stream, max, out),
             Cmd::SendDatagram { bytes, .. } => {
                 c.send_datagram(bytes);
                 out.push(Output::Reply {
@@ -108,7 +105,6 @@ impl Node {
             let conn = super::NewConn {
                 key: c.key,
                 peer,
-                origin: Origin::Reused,
                 link: c.link(),
                 datagram_max: c.datagram_max(),
             };
@@ -169,7 +165,8 @@ impl Node {
             Signal::Close { conn, .. }
             | Signal::ConnDropped { conn, .. }
             | Signal::SendEnded { conn, .. }
-            | Signal::RecvDropped { conn, .. } => conn,
+            | Signal::RecvDropped { conn, .. }
+            | Signal::ReadRoom { conn, .. } => conn,
             Signal::TransportDropped | Signal::Cancelled { .. } => return,
         };
         let Some(c) = self.conns.get_mut(&key) else {
@@ -188,8 +185,9 @@ impl Node {
         }
         match signal {
             Signal::ConnDropped { .. } => c.release_handle(),
-            Signal::SendEnded { stream, .. } => c.send_ended(stream, out),
-            Signal::RecvDropped { stream, .. } => c.recv_dropped(stream, out),
+            Signal::SendEnded { stream, end, .. } => c.send_ended(stream, end, out),
+            Signal::RecvDropped { stream, .. } => c.recv_dropped(stream),
+            Signal::ReadRoom { stream, room, .. } => c.read_room(stream, room, out),
             _ => {}
         }
         if matches!(
@@ -212,39 +210,6 @@ impl Node {
         if let Some(c) = self.conns.get_mut(&key).filter(|c| c.handles == 0) {
             tracing::debug!(?key, "no handle and not reused: closed");
             c.close(at, CloseReason::Done, &mut self.out);
-        }
-    }
-
-    /// A reply found its handle gone (rule 17): act by kind.
-    pub(super) fn unclaimed(&mut self, at: Instant, id: CallId, value: Value) {
-        tracing::debug!(?id, "reply unclaimed");
-        match value {
-            Value::Conn(Ok(nc)) => self.unclaimed_conn(at, nc.key, nc.origin),
-            Value::Stream(Ok(ns)) => {
-                if let Some(c) = self.conns.get_mut(&ns.conn) {
-                    c.unclaimed_stream(ns, &mut self.out);
-                }
-            }
-            // Read bytes go with their stream; the rest has nothing to undo.
-            _ => {}
-        }
-    }
-
-    fn unclaimed_conn(&mut self, at: Instant, key: ConnKey, origin: Origin) {
-        let Some(c) = self.conns.get_mut(&key) else {
-            return;
-        };
-        c.release_handle();
-        match origin {
-            // A fresh dial nobody holds: close it. Reused and joined ones stay (D4).
-            Origin::Fresh if c.handles == 0 => {
-                c.close(at, CloseReason::Done, &mut self.out);
-                self.unreuse(key);
-            }
-            Origin::Accepted => {
-                self.accepted.push_front(key);
-            }
-            Origin::Fresh | Origin::Joined | Origin::Reused => self.close_unheld(at, key),
         }
     }
 }

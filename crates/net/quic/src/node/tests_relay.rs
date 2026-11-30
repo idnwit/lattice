@@ -3,7 +3,8 @@
 
 use super::harness::{Harness, relay_addr};
 use super::tests::{A, B, LIMIT, conn, read, streams, write};
-use super::{Cmd, ConnKey, Input, NewConn, NewStream, Signal, Value};
+use super::{Cmd, ConnKey, Input, Signal};
+use crate::msg::{NewConn, NewStream, Value};
 use lattice_relay_proto::{MsgKind, ProbeAnswer, RelayMsg, decode};
 use lattice_transport::PathKind;
 use proptest::prelude::*;
@@ -203,16 +204,8 @@ fn a_busy_sender_recovers_on_the_peers_ack() {
     h.drop_to = None;
     h.input(A, Input::NetworkChanged);
     let start = h.now;
-    let first = h.cmd(
-        A,
-        Cmd::Read {
-            conn: a.key,
-            stream: sa.id,
-            max: 64 * 1024,
-        },
-    );
-    let got = h.wait(A, first, Duration::from_secs(30));
-    assert!(matches!(got, Some(Value::Read(Ok(Some(_))))), "got {got:?}");
+    let got = h.wait_read(A, sa, Duration::from_secs(30));
+    assert!(matches!(got, Some(Ok(Some(_)))), "got {got:?}");
     let ttr = h.now - start;
     assert!(ttr <= Duration::from_millis(200), "S11 TTR {ttr:?}");
     h.take(B, w);

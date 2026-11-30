@@ -15,7 +15,7 @@ Every scenario is a test that feeds a timestamped event sequence. No test simula
 
 | Part | Crate | Kind |
 |---|---|---|
-| `NetCore` | `lattice-quic`, module `netcore` (grew from `socket/relays.rs`) | sans-IO module |
+| `NetCore` | `lattice-quic`, module `core::netcore` (grew from `socket/relays.rs`) | sans-IO module |
 | `RelayClient` (one per registration) | `lattice-relay-proto` | sans-IO, existing |
 | `Node` and owner loop ([12-node.md](12-node.md)) | `lattice-quic` | `Node`: sans-IO over `quinn-proto` 0.11.19. Owner loop: thin tokio shell (D56) |
 | `Link` | `lattice-deck-core` (`reconnect.rs`) | sans-IO, extends `Backoff` |
@@ -146,7 +146,7 @@ Callers' existing methods do not change; two are added (01-transport.md › Tran
 
 ## Invariants
 
-Checks per [.rules/verification.md](../../.rules/verification.md). Every test below is a pure event-sequence test: timestamped events in, actions and state out. Module: `lattice-quic` `netcore`, unless named. `Node`, socket and handle invariants: [12-node.md](12-node.md) › Invariants.
+Checks per [.rules/verification.md](../../.rules/verification.md). Every test below is a pure event-sequence test: timestamped events in, actions and state out. Module: `lattice-quic` `core::netcore`, unless named. `Node`, socket and handle invariants: [12-node.md](12-node.md) › Invariants.
 
 1. A send error is packet loss, never a quinn-proto error (rules 17–19). Check: `a_send_failure_is_a_loss_not_an_error`; end to end: 12-node.md, invariant 1.
 2. `NetworkChanged` sends one `REGISTER` per registration that is neither stopped nor coalesced, in the same step (rule 13). Check: `network_change_reregisters_every_relay_at_once`, `a_network_change_inside_a_fresh_round_sends_no_register`.

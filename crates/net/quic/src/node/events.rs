@@ -2,13 +2,13 @@
 //! (12-node.md, rules 20 and 22).
 
 use super::conn::ConnState;
-use super::{CallId, ConnKey, Drain, NewConn, Node, Origin, Output, SHUTDOWN_WAIT, Value};
-use crate::netcore::NetCore;
+use super::{CallId, ConnKey, Drain, NewConn, Node, Output, SHUTDOWN_WAIT, Value};
+use crate::core::netcore::NetCore;
 use crate::tls;
 use lattice_key::NodeId;
 use lattice_transport::{CloseReason, TransportError};
 use quinn_proto::rustls::pki_types::CertificateDer;
-use quinn_proto::{ConnectionError, Event, TransportErrorCode};
+use quinn_proto::{ConnectionError, Event, StreamEvent, TransportErrorCode};
 use std::time::{Duration, Instant};
 
 /// TLS alert `access_denied`: our verifier refused the dialed peer's key (rustls maps
@@ -55,11 +55,7 @@ impl Node {
         }
         self.endpoint_events(key);
         for ev in events {
-            match ev {
-                Event::Connected => self.connected(key, at),
-                Event::ConnectionLost { reason } => self.lost(key, reason),
-                _ => {}
-            }
+            self.event(key, at, ev);
         }
         let Some(c) = self.conns.get_mut(&key) else {
             return;
@@ -81,6 +77,20 @@ impl Node {
         }
     }
 
+    /// One quinn-proto event of the connection `key`.
+    fn event(&mut self, key: ConnKey, at: Instant, ev: Event) {
+        match ev {
+            Event::Connected => self.connected(key, at),
+            Event::ConnectionLost { reason } => self.lost(key, reason),
+            Event::Stream(StreamEvent::Readable { id }) => {
+                if let Some(c) = self.conns.get_mut(&key) {
+                    c.mark_readable(id);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// A handshake ended: dialers get the connection; an inbound one waits for `accept`.
     fn connected(&mut self, key: ConnKey, at: Instant) {
         let now = at.saturating_duration_since(self.epoch);
@@ -94,17 +104,11 @@ impl Node {
             };
             seed(&mut self.netcore, c, now, peer);
             let (link, datagram_max) = (c.link(), c.datagram_max());
-            for (i, id) in c.dialers.drain(..).enumerate() {
-                let origin = if i == 0 {
-                    Origin::Fresh
-                } else {
-                    Origin::Joined
-                };
+            for id in c.dialers.drain(..) {
                 c.handles = c.handles.saturating_add(1);
                 let conn = NewConn {
                     key,
                     peer,
-                    origin,
                     link,
                     datagram_max,
                 };
@@ -182,7 +186,6 @@ impl Node {
             let conn = NewConn {
                 key,
                 peer,
-                origin: Origin::Accepted,
                 link: c.link(),
                 datagram_max: c.datagram_max(),
             };

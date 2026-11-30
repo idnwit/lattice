@@ -1,20 +1,21 @@
-//! The owner loop's reply path on real loopback sockets, stepped by the test: replies a
-//! handle dropped become `Unclaimed`, with their handles disarmed (12-node.md, rule 17).
+//! The owner loop on real loopback sockets, stepped by the test: replies nobody receives
+//! and pushed reads (12-node.md, rule 17).
 
 use super::*;
-use crate::handle::{NodeConn, NodeRecv, NodeSend, NodeTransport};
+use crate::api::{QuicConn, QuicRecv, QuicSend, QuicTransport};
 use futures_util::FutureExt;
 use lattice_key::SecretKeyBytes;
+use lattice_transport::{Conn, RecvStream, SendStream, Transport};
 
 /// Longest wait of one condition.
 const LIMIT: Duration = Duration::from_secs(5);
 
-async fn owner(seed: u8) -> (Owner, Arc<NodeTransport>) {
+async fn owner(seed: u8) -> (Owner, Arc<QuicTransport>) {
     let key = Arc::new(NodeKey::from_secret(SecretKeyBytes::new([seed; 32])));
     let (owner, t) = build(key, "127.0.0.1:0".parse().unwrap(), None)
         .await
         .unwrap();
-    (owner, Arc::new(t))
+    (owner, Arc::new(QuicTransport::new(t)))
 }
 
 /// One loop iteration without waiting: inputs, signals, timers, pulls.
@@ -26,6 +27,13 @@ fn step(o: &mut Owner) {
     if o.node.deadline().is_some_and(|d| d <= o.now()) {
         o.feed(Input::Timer);
     }
+    o.flush();
+}
+
+/// Takes the waiting commands and pulls, but no signal: a dropped reply's ends are not
+/// seen yet.
+fn take_commands(o: &mut Owner) {
+    o.more_inputs();
     o.flush();
 }
 
@@ -55,10 +63,10 @@ async fn finish<T: Send + 'static>(
 async fn linked(
     a: &mut Owner,
     b: &mut Owner,
-    ta: &Arc<NodeTransport>,
-    tb: &Arc<NodeTransport>,
-) -> (NodeConn, NodeConn, NodeSend, NodeRecv) {
-    let (b_id, b_addr) = (tb.local_id(), tb.local_addr());
+    ta: &Arc<QuicTransport>,
+    tb: &Arc<QuicTransport>,
+) -> (QuicConn, QuicConn, QuicSend, QuicRecv) {
+    let (b_id, b_addr) = (tb.local_id(), tb.local_addr().unwrap());
     let t = Arc::clone(ta);
     finish(a, b, async move { t.add_peer(b_id, b_addr).await }).await;
     let t = Arc::clone(tb);
@@ -83,31 +91,22 @@ async fn linked(
 }
 
 #[tokio::test]
-async fn a_dropped_reader_leaves_no_reply_behind() {
-    // Review finding: a read outstanding when its receive half drops still gets a reply.
+async fn a_dropped_reader_leaves_no_channel_behind() {
+    // 12-node.md, rule 17: a receive half's drop forgets its read channel.
     let (mut a, ta) = owner(2).await;
     let (mut b, tb) = owner(1).await;
-    let (_conn_a, _conn_b, _tx, mut rx) = linked(&mut a, &mut b, &ta, &tb).await;
-    assert!(b.replies.is_empty());
-    let reading = tokio::spawn(async move {
-        let mut buf = [0u8; 8];
-        rx.read(&mut buf).await
-    });
-    pump(&mut a, &mut b, |_, b| b.replies.len() == 1).await;
-    reading.abort();
-    assert!(
-        reading.await.is_err(),
-        "the read was cancelled with its stream"
-    );
-    pump(&mut a, &mut b, |_, b| b.replies.is_empty()).await;
+    let (_conn_a, _conn_b, _tx, rx) = linked(&mut a, &mut b, &ta, &tb).await;
+    assert_eq!(b.reads.len(), 1);
+    drop(rx);
+    pump(&mut a, &mut b, |_, b| b.reads.is_empty()).await;
 }
 
 #[tokio::test]
-async fn an_unclaimed_joined_dial_counts_its_handle_once() {
-    // 12-node.md, rule 17: the real path, `tx.send` fails, `wrap::disarm`, `Unclaimed`.
+async fn a_dropped_joined_dial_reply_counts_its_handle_once() {
+    // 12-node.md, rule 17: the real path, `tx.send` fails and the reply's ends drop.
     let (mut a, ta) = owner(2).await;
     let (mut b, tb) = owner(1).await;
-    let (b_id, b_addr) = (tb.local_id(), tb.local_addr());
+    let (b_id, b_addr) = (tb.local_id(), tb.local_addr().unwrap());
     let t = Arc::clone(&ta);
     finish(
         &mut a,
@@ -138,10 +137,79 @@ async fn an_unclaimed_joined_dial_counts_its_handle_once() {
     pump(&mut a, &mut b, |a, _| a.node.handle_counts() == vec![0]).await;
 }
 
+/// Polls `fut` once and drops it: the call reaches the owner, its reply finds no caller.
+fn cancel_after_send<F: Future>(fut: F) {
+    let mut fut = std::pin::pin!(fut);
+    let waker = futures_util::task::noop_waker();
+    let mut cx = std::task::Context::from_waker(&waker);
+    assert!(fut.as_mut().poll(&mut cx).is_pending(), "the reply waits");
+}
+
+#[tokio::test]
+async fn a_dropped_reply_leaves_nothing_open() {
+    // 12-node.md, rules 17–18 and invariant 8: the reply's ends drop, so the opened stream
+    // is reset and the dialed connection closes; nothing stays open on either node.
+    let (mut a, ta) = owner(2).await;
+    let (mut b, tb) = owner(1).await;
+    let (conn_a, conn_b, _tx, _rx) = linked(&mut a, &mut b, &ta, &tb).await;
+    assert_eq!(a.node.open_streams(), 1);
+    cancel_after_send(conn_a.open_bi());
+    take_commands(&mut a);
+    assert_eq!(
+        a.node.open_streams(),
+        2,
+        "the stream opened, its drop not seen yet"
+    );
+    let seen = tokio::spawn(async move {
+        let (_tx, mut rx) = conn_b.accept_bi().await?;
+        rx.read(&mut [0u8; 8]).await
+    });
+    pump(&mut a, &mut b, |a, _| a.node.open_streams() == 1).await;
+    pump(&mut a, &mut b, |_, _| seen.is_finished()).await;
+    assert_eq!(seen.await.unwrap(), Err(TransportError::Closed), "reset");
+    let (b_id, b_addr) = (tb.local_id(), tb.local_addr().unwrap());
+    cancel_after_send(ta.dial_direct(b_id, b_addr));
+    step(&mut a);
+    assert_eq!(a.replies.len(), 1, "the dial waits for its handshake");
+    pump(&mut a, &mut b, |a, _| a.replies.is_empty()).await;
+    pump(&mut a, &mut b, |a, b| {
+        a.node.handle_counts().len() == 1 && b.node.handle_counts().len() == 1
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_slow_reader_gets_every_byte() {
+    // 12-node.md, rule 17 and invariant 19: room in a full read channel wakes the loop.
+    const BULK: usize = 200_000;
+    let (mut a, ta) = owner(2).await;
+    let (mut b, tb) = owner(1).await;
+    let (_conn_a, _conn_b, mut tx, mut rx) = linked(&mut a, &mut b, &ta, &tb).await;
+    let writing = tokio::spawn(async move {
+        tx.write_all(&vec![3u8; BULK]).await?;
+        tx.finish()
+    });
+    let full = |b: &Owner| b.reads.len() == 1 && b.reads.values().all(|tx| tx.capacity() == 0);
+    pump(&mut a, &mut b, |_, b| full(b)).await;
+    let reading = tokio::spawn(async move {
+        let mut buf = [0u8; 4096];
+        let mut got = Vec::new();
+        while got.len() < BULK {
+            let n = rx.read(&mut buf).await?.expect("no end before every byte");
+            got.extend_from_slice(&buf[..n]);
+        }
+        Ok::<_, TransportError>(got)
+    });
+    pump(&mut a, &mut b, |_, _| reading.is_finished()).await;
+    assert_eq!(reading.await.unwrap(), Ok(vec![3u8; BULK]));
+    pump(&mut a, &mut b, |_, _| writing.is_finished()).await;
+    assert_eq!(writing.await.unwrap(), Ok(()));
+}
+
 #[test]
 fn a_repeated_status_wakes_no_handle() {
     // 12-node.md, rule 12: the loop writes a status only when it changed.
-    use crate::node::Shown;
+    use crate::msg::Shown;
     use lattice_transport::{LinkStatus, PathInfo, PathKind};
     let shown = Shown {
         link: LinkStatus::new(PathInfo::new(PathKind::Relay, Duration::ZERO), true),

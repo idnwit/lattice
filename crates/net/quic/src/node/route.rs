@@ -5,7 +5,7 @@
 //! wrapped in `SEND` on the peer's current path.
 
 use super::{ConnKey, Node, Transmit};
-use crate::netcore::{Action, Event, FailKind, Status};
+use crate::core::netcore::{Action, Event, FailKind, Status};
 use bytes::BytesMut;
 use lattice_key::NodeId;
 use lattice_relay_proto::{Datagram, SEND_HEADER_LEN, classify};

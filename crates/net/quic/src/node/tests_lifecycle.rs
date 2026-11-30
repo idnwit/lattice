@@ -2,37 +2,35 @@
 //! (12-node.md, rules 5, 17, 18).
 
 use super::harness::Harness;
-use super::tests::{A, B, LIMIT, conn, connected, read, streams, write};
-use super::{Cmd, Input, Signal, Value};
+use super::tests::{A, B, LIMIT, conn, connected, read, read_within, streams, write};
+use super::{Cmd, Input, Signal};
+use crate::msg::{NewStream, SendEnd, Value};
 use lattice_transport::TransportError;
 use std::time::Duration;
 
+/// Side A's send half of `s` ends with `end`.
+fn end_send(h: &mut Harness, s: NewStream, end: SendEnd) {
+    let (conn, stream) = (s.conn, s.id);
+    h.input(A, Input::Signal(Signal::SendEnded { conn, stream, end }));
+}
+
 #[test]
-fn a_dropped_reader_answers_its_read() {
-    // The pending read gets its reply, so the owner forgets its reply sender.
-    let mut h = super::harness::Harness::new();
+fn only_finish_ends_a_stream_cleanly() {
+    // 12-node.md, rule 18: `finish` ends it after the queued bytes; a send half dropped
+    // without it resets the stream, so the peer never takes a cut stream for a whole one.
+    let mut h = Harness::new();
     let (a, b) = connected(&mut h);
-    let (_, sb) = streams(&mut h, a.key, b.key);
-    let id = h.cmd(
-        B,
-        Cmd::Read {
-            conn: sb.conn,
-            stream: sb.id,
-            max: 64,
-        },
-    );
-    assert_eq!(h.take(B, id), None, "nothing to read yet");
-    h.input(
-        B,
-        Input::Signal(Signal::RecvDropped {
-            conn: sb.conn,
-            stream: sb.id,
-        }),
-    );
+    let (sa, sb) = streams(&mut h, a.key, b.key);
+    assert_eq!(write(&mut h, A, sa, b"done"), Some(Value::Done(Ok(()))));
+    end_send(&mut h, sa, SendEnd::Finish);
     assert_eq!(
-        h.take(B, id),
-        Some(Value::Read(Err(TransportError::Closed)))
+        read(&mut h, B, sb, 64),
+        Ok(b"done".to_vec()),
+        "then the end"
     );
+    let (sa, sb) = streams(&mut h, a.key, b.key);
+    end_send(&mut h, sa, SendEnd::Reset);
+    assert_eq!(read(&mut h, B, sb, 64), Err(TransportError::Closed));
 }
 
 #[test]
@@ -147,16 +145,8 @@ proptest::proptest! {
         }
         h.fail_from = None;
         // Below the idle timeout (21 s of errors at most), the backed-off PTO retransmits.
-        let mut got = Vec::new();
-        while got.len() < sent.len() {
-            let max = 64 * 1024;
-            let id = h.cmd(B, Cmd::Read { conn: b.key, stream: sb.id, max });
-            match h.wait(B, id, Duration::from_secs(60)) {
-                Some(Value::Read(Ok(Some(bytes)))) => got.extend_from_slice(&bytes),
-                other => proptest::prop_assert!(false, "want bytes, got {:?}", other),
-            }
-        }
-        proptest::prop_assert_eq!(got, sent);
+        let got = read_within(&mut h, B, sb, sent.len(), Duration::from_secs(60));
+        proptest::prop_assert_eq!(got, Ok(sent));
         for (i, key) in [(A, a.key), (B, b.key)] {
             let c = h.peers[i].node.conns.get(&key).expect("live");
             proptest::prop_assert_eq!(&c.lost, &None, "side {}", i);

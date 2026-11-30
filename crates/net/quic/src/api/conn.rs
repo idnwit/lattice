@@ -1,16 +1,18 @@
 //! The connection handle (12-node.md, rules 12, 18 and 20).
 
-use super::{Call, CmdTx, NodeRecv, NodeSend, Reply, call, into_stream};
-use crate::node::{Cmd, ConnKey, Shown};
+use super::stream::streams;
+use super::{IfDropped, call};
+use crate::msg::{Cmd, ConnKey, Shown, Value};
+use crate::owner::{Call, CmdTx, ConnParts};
 use bytes::Bytes;
 use lattice_key::NodeId;
-use lattice_transport::{CloseReason, LinkStatus, PathInfo, TransportError};
+use lattice_transport::{CloseReason, Conn, LinkStatus, PathInfo, TransportError};
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot, watch};
 
 /// What every clone of one connection handle shares.
 #[derive(Debug)]
-pub(crate) struct ConnShared {
+struct ConnShared {
     key: ConnKey,
     peer: NodeId,
     cmd: CmdTx,
@@ -31,15 +33,15 @@ impl Drop for ConnShared {
     }
 }
 
-/// One connection handle. Clones share the close latch and the drop signal; each has its
-/// own status receiver (rule 12).
+/// One connection to a peer. Clones share the close latch and the drop signal; each has
+/// its own status receiver (rule 12).
 #[derive(Debug)]
-pub(crate) struct NodeConn {
+pub struct QuicConn {
     shared: Arc<ConnShared>,
     status: watch::Receiver<Shown>,
 }
 
-impl Clone for NodeConn {
+impl Clone for QuicConn {
     /// The clone's first `status_changed` returns the current value at once (01-transport.md,
     /// Transport trait rule 5).
     fn clone(&self) -> Self {
@@ -52,18 +54,7 @@ impl Clone for NodeConn {
     }
 }
 
-/// Everything the owner loop gives a new connection handle.
-pub(crate) struct ConnParts {
-    pub(crate) key: ConnKey,
-    pub(crate) peer: NodeId,
-    pub(crate) cmd: CmdTx,
-    pub(crate) close: Arc<watch::Sender<Option<CloseReason>>>,
-    pub(crate) status: watch::Receiver<Shown>,
-    pub(crate) datagram_max: usize,
-    pub(crate) dropped: oneshot::Sender<Option<CloseReason>>,
-}
-
-impl NodeConn {
+impl QuicConn {
     pub(crate) fn new(p: ConnParts) -> Self {
         let mut status = p.status;
         status.mark_changed();
@@ -78,25 +69,40 @@ impl NodeConn {
         Self { shared, status }
     }
 
-    /// Takes back a handle no caller got (rule 17): no drop signal follows.
-    pub(crate) fn disarm(self) {
-        if let Ok(mut shared) = Arc::try_unwrap(self.shared) {
-            shared.dropped = None;
+    /// The peer's NodeId.
+    pub(super) fn peer(&self) -> NodeId {
+        self.shared.peer
+    }
+
+    async fn stream_call(
+        &self,
+        cmd: Cmd,
+    ) -> Result<(super::QuicSend, super::QuicRecv), TransportError> {
+        match call(&self.shared.cmd, cmd, IfDropped::Run).await? {
+            Value::Stream(r) => r.map(streams),
+            _ => Err(TransportError::Closed),
         }
     }
+}
 
-    pub(crate) async fn open_bi(&self) -> Result<(NodeSend, NodeRecv), TransportError> {
+impl Conn for QuicConn {
+    type Send = super::QuicSend;
+    type Recv = super::QuicRecv;
+
+    async fn open_bi(&self) -> Result<(Self::Send, Self::Recv), TransportError> {
         let conn = self.shared.key;
-        into_stream(call(&self.shared.cmd, Cmd::OpenBi { conn }).await?)
+        self.stream_call(Cmd::OpenBi { conn }).await
     }
 
-    pub(crate) async fn accept_bi(&self) -> Result<(NodeSend, NodeRecv), TransportError> {
+    /// Not cancel-safe: a cancelled call drops the stream it took, which then ends
+    /// (rule 17).
+    async fn accept_bi(&self) -> Result<(Self::Send, Self::Recv), TransportError> {
         let conn = self.shared.key;
-        into_stream(call(&self.shared.cmd, Cmd::AcceptBi { conn }).await?)
+        self.stream_call(Cmd::AcceptBi { conn }).await
     }
 
     /// A full command channel is loss, like a lost UDP datagram (rule 19).
-    pub(crate) fn send_datagram(&self, bytes: Bytes) -> Result<(), TransportError> {
+    fn send_datagram(&self, bytes: Bytes) -> Result<(), TransportError> {
         if bytes.len() > self.shared.datagram_max {
             return Err(TransportError::DatagramTooLarge);
         }
@@ -115,21 +121,36 @@ impl NodeConn {
     }
 
     /// Not cancel-safe: no caller cancels it (rule 17).
-    pub(crate) async fn recv_datagram(&self) -> Result<Bytes, TransportError> {
+    async fn recv_datagram(&self) -> Result<Bytes, TransportError> {
         let conn = self.shared.key;
-        match call(&self.shared.cmd, Cmd::RecvDatagram { conn }).await? {
-            Reply::Datagram(r) => r,
+        match call(&self.shared.cmd, Cmd::RecvDatagram { conn }, IfDropped::Run).await? {
+            Value::Datagram(r) => r,
             _ => Err(TransportError::Closed),
         }
     }
 
-    pub(crate) fn path(&self) -> PathInfo {
+    fn path(&self) -> PathInfo {
         self.status.borrow().link.path()
+    }
+
+    fn remote_id(&self) -> NodeId {
+        self.shared.peer
+    }
+
+    /// Sets the close latch, only while unset: never blocks (rule 18).
+    fn close(&self, reason: CloseReason) {
+        self.shared.close.send_if_modified(|now| match now {
+            None => {
+                *now = Some(reason);
+                true
+            }
+            Some(_) => false,
+        });
     }
 
     /// The next status; the end once the connection ended (rule 12). Cancel-safe: the
     /// receiver keeps what it saw, so a value sent while no call waits is not lost.
-    pub(crate) async fn status_changed(&mut self) -> Result<LinkStatus, TransportError> {
+    async fn status_changed(&mut self) -> Result<LinkStatus, TransportError> {
         let ended = self.status.borrow().ended.clone();
         if let Some(e) = ended {
             return Err(e);
@@ -144,20 +165,5 @@ impl NodeConn {
             Some(e) => Err(e),
             None => Ok(shown.link),
         }
-    }
-
-    pub(crate) fn remote_id(&self) -> NodeId {
-        self.shared.peer
-    }
-
-    /// Sets the close latch, only while unset: never blocks (rule 18).
-    pub(crate) fn close(&self, reason: CloseReason) {
-        self.shared.close.send_if_modified(|now| match now {
-            None => {
-                *now = Some(reason);
-                true
-            }
-            Some(_) => false,
-        });
     }
 }

@@ -1,5 +1,6 @@
 //! Virtual peer addresses: what quinn sees instead of a real path (01-transport.md, Paths rules 8–9).
 
+use crate::msg::MAX_PEERS;
 use lattice_key::NodeId;
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -8,9 +9,6 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 const PREFIX: u32 = 0xF000_0000;
 const HOST_MASK: u32 = 0x0FFF_FFFF;
 
-/// Most peers one socket maps (01-transport.md, Paths rule 9; proposed). A `RECV` can name
-/// any NodeId, so the map is bounded: past this, new peers are dropped.
-pub(crate) const MAX_PEERS: usize = 4_096;
 /// Ports tried after a taken address before the peer is dropped (rule 9; proposed).
 const MAX_PROBES: u16 = 16;
 

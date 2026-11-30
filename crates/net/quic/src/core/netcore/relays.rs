@@ -2,6 +2,7 @@
 //! (01-transport.md, Connect sequence steps 3, 6 and 7; D49). Each one carries its round,
 //! and its last `REGISTER` (10-netcore.md › State).
 
+use crate::msg::same_endpoint;
 use lattice_key::NodeId;
 use lattice_relay_proto::{IdError, RelayClient};
 use lattice_transport::{HomeRelay, Registration, RelayError, RelayStatus, TransportError};
@@ -246,9 +247,4 @@ impl Relays {
         home.chain(self.extras.iter().map(|r| r.status(false)))
             .collect()
     }
-}
-
-/// Same IP (v4-mapped equals v4) and port.
-pub(crate) fn same_endpoint(a: SocketAddr, b: SocketAddr) -> bool {
-    a.ip().to_canonical() == b.ip().to_canonical() && a.port() == b.port()
 }

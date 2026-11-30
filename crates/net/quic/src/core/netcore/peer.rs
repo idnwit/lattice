@@ -2,8 +2,9 @@
 //! rules 5, 7, 7a, 10, 11, 13, 18; D58).
 
 use super::path::{MISSED_DEAD, Path, count_better, select};
-use super::relays::{Relays, RoundKind, same_endpoint};
+use super::relays::{Relays, RoundKind};
 use super::{Action, Ctx, Status, TICK, round};
+use crate::msg::same_endpoint;
 use lattice_key::NodeId;
 use lattice_relay_proto::{Datagram, PeerMsg, classify};
 use std::collections::BTreeMap;

@@ -54,23 +54,29 @@
 //! - [`QuicConfig`]: node key, mode (relay or direct-only), bind address.
 //! - [`ConfigError`]: refused configs (non-loopback direct bind).
 //! - [`advertise_ip`]: the local IP a peer reaches us at.
-//! - `NetCore` (internal, `netcore`): registrations, rounds, peer pings, path selection
-//!   (10-netcore.md, 13-path-control.md).
-//! - `Node` (internal, `node`): quinn-proto and `NetCore`; `owner` runs it, `handle`
-//!   reaches it.
+//!
+//! # Modules
+//!
+//! Each module uses only the ones below it: `api → owner → node → core → msg`.
+//!
+//! - `api`: the public handles and the dial rule; each call goes to the owner loop.
+//! - `owner`: the tokio owner loop; it builds the channel ends the handles are made of.
+//! - `node`: the sans-IO `Node` over quinn-proto and `NetCore`.
+//! - `core`: `NetCore` (registrations, rounds, peer pings, path selection; 10-netcore.md,
+//!   13-path-control.md) and the virtual peer addresses.
+//! - `msg`: commands, replies and signals shared by all of them.
 
 mod advertise;
+mod api;
 mod config;
-mod conn;
-mod handle;
-mod netcore;
+mod core;
+mod msg;
 mod node;
 mod owner;
 mod tls;
-mod vaddr;
 
 pub use advertise::{ADVERTISE_ENV, advertise_ip};
-pub use config::{ConfigError, QuicConfig};
-pub use conn::{
+pub use api::{
     DIAL_BUDGET, Dialed, HomeRelayHandle, QuicConn, QuicRecv, QuicSend, QuicTransport, RelayPin,
 };
+pub use config::{ConfigError, QuicConfig};

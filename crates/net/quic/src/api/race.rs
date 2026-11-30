@@ -75,8 +75,8 @@ impl QuicTransport {
         deadline: Instant,
     ) -> Result<Won, TransportError> {
         let left = deadline.saturating_duration_since(Instant::now());
-        let probe = self.node.probe(at, left);
-        let direct = self.direct_leg(peer, at);
+        let probe = self.probe(at, left);
+        let direct = self.dial_direct(peer, at);
         tokio::pin!(probe, direct);
         let mut legs = Legs::default();
         let end = tokio::time::sleep_until(deadline);

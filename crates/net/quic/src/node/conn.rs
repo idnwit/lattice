@@ -1,33 +1,52 @@
 //! One connection inside `Node`: the quinn-proto `Connection` and the handles' pending
 //! requests on it (12-node.md, rules 2 and 17).
 
-use super::cmd::{
-    CLOSE_GENERIC, CLOSE_REFUSED, CallId, ConnKey, NewStream, Output, Shown, StreamOrigin, Value,
-};
+use super::input::{CLOSE_GENERIC, CLOSE_REFUSED, Output};
+use crate::msg::{CallId, ConnKey, SendEnd, Shown, Value};
 use bytes::Bytes;
 use lattice_key::NodeId;
 use lattice_transport::{CloseReason, LinkStatus, PathInfo, PathKind, TransportError};
 use quinn_proto::{Connection, ConnectionHandle, StreamId, VarInt};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 mod serve;
 
-/// Error code of a stream reset or stop by `Node` (an unclaimed open, a dropped reader).
+/// Error code of a stream stop or reset by `Node` (a dropped reader or writer).
 const STREAM_DROPPED: VarInt = VarInt::from_u32(0);
 
+/// The send side of a stream (rule 18).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SendSide {
+    /// The send half is live.
+    Open,
+    /// `finish` came: finish once the queued writes are taken.
+    Finishing,
+    /// Finished or reset.
+    Done,
+}
+
+/// The receive side of a stream (rule 17).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RecvSide {
+    /// The receive half is live, and reads are still pushed.
+    Open,
+    /// The end or the error was pushed; the receive half is live.
+    Ended,
+    /// The receive half dropped.
+    Dropped,
+}
+
 /// The handles' state of one bi stream.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct StreamState {
-    /// The one outstanding read (rule 17) and its byte limit.
-    read: Option<(CallId, usize)>,
+    send: SendSide,
+    recv: RecvSide,
+    /// Chunks the receive half's channel takes before it is full (rule 17).
+    credit: usize,
     /// Writes not yet taken by quinn-proto, oldest first, with the bytes left.
     writes: VecDeque<(CallId, Bytes)>,
-    /// The send half ended: finish once `writes` is empty.
-    finish: bool,
-    send_alive: bool,
-    recv_alive: bool,
 }
 
 /// One connection and the requests waiting on it.
@@ -37,20 +56,20 @@ pub(super) struct ConnState {
     pub(super) quinn: Option<(ConnectionHandle, Connection)>,
     /// The dialed id, or the verified id once an accepted handshake ends.
     pub(super) peer: Option<NodeId>,
-    /// Dial commands waiting for the handshake, the first one fresh (rule 17).
+    /// Dial commands waiting for the handshake.
     pub(super) dialers: Vec<CallId>,
     pub(super) dialed: bool,
     pub(super) established: bool,
     /// Why it ended; every later request fails with it.
     pub(super) lost: Option<TransportError>,
-    /// Live connection handles: replies given minus drops and unclaimed replies (rule 20).
+    /// Live connection handles: replies given minus drops (rule 20).
     pub(super) handles: u32,
     opens: VecDeque<CallId>,
     accepts: VecDeque<CallId>,
-    /// Accepted streams whose reply was unclaimed: served first (rule 17).
-    accepted_back: VecDeque<StreamId>,
     datagrams: VecDeque<CallId>,
     streams: BTreeMap<StreamId, StreamState>,
+    /// Streams quinn-proto may have bytes for, or whose credit came back: served next.
+    readable: BTreeSet<StreamId>,
     /// The peer's health and current path RTT from `NetCore`'s last `Status`, from pings
     /// (rule 12; 10-netcore.md › Contract).
     pub(super) healthy: bool,
@@ -84,9 +103,9 @@ impl ConnState {
             handles: 0,
             opens: VecDeque::new(),
             accepts: VecDeque::new(),
-            accepted_back: VecDeque::new(),
             datagrams: VecDeque::new(),
             streams: BTreeMap::new(),
+            readable: BTreeSet::new(),
             healthy: true,
             rtt: Duration::ZERO,
             kind,
@@ -105,12 +124,18 @@ impl ConnState {
         }
     }
 
-    /// One connection handle is gone: a drop or an unclaimed reply (rule 20).
+    /// One connection handle is gone (rule 20).
     pub(super) fn release_handle(&mut self) {
         match self.handles.checked_sub(1) {
             Some(n) => self.handles = n,
             None => tracing::error!(key = ?self.key, "handle released twice"),
         }
+    }
+
+    /// Streams with a live half or queued writes.
+    #[cfg(test)]
+    pub(super) fn stream_count(&self) -> usize {
+        self.streams.len()
     }
 
     /// No handle and no stream half is live (rule 20).
@@ -195,9 +220,10 @@ impl ConnState {
         for id in self.datagrams.drain(..) {
             reply(out, id, Value::Datagram(Err(err.clone())));
         }
-        for s in self.streams.values_mut() {
-            if let Some((id, _)) = s.read.take() {
-                reply(out, id, Value::Read(Err(err.clone())));
+        for (&sid, s) in &mut self.streams {
+            if s.recv == RecvSide::Open && s.credit > 0 {
+                // A full channel gets the error once its reader makes room.
+                s.push(self.key, sid, Err(err.clone()), out);
             }
             for (id, _) in s.writes.drain(..) {
                 reply(out, id, Value::Done(Err(err.clone())));
@@ -217,16 +243,17 @@ impl ConnState {
 
     pub(super) fn write(&mut self, id: CallId, sid: StreamId, bytes: Bytes, out: &mut Vec<Output>) {
         match self.streams.get_mut(&sid) {
-            Some(s) if s.send_alive && !s.finish => s.writes.push_back((id, bytes)),
+            Some(s) if s.send == SendSide::Open => s.writes.push_back((id, bytes)),
             _ => reply(out, id, Value::Done(Err(TransportError::Closed))),
         }
         self.serve(out);
     }
 
-    pub(super) fn read(&mut self, id: CallId, sid: StreamId, max: usize, out: &mut Vec<Output>) {
-        match self.streams.get_mut(&sid) {
-            Some(s) if s.recv_alive && s.read.is_none() => s.read = Some((id, max)),
-            _ => reply(out, id, Value::Read(Err(TransportError::Closed))),
+    /// The receive half's channel has `room` free slots again (rule 17).
+    pub(super) fn read_room(&mut self, sid: StreamId, room: usize, out: &mut Vec<Output>) {
+        if let Some(s) = self.streams.get_mut(&sid) {
+            s.credit = room;
+            self.readable.insert(sid);
         }
         self.serve(out);
     }
@@ -245,25 +272,40 @@ impl ConnState {
         self.serve(out);
     }
 
-    /// The send half ended (finish or drop): finish after the queued writes.
-    pub(super) fn send_ended(&mut self, sid: StreamId, out: &mut Vec<Output>) {
-        if let Some(s) = self.streams.get_mut(&sid) {
-            s.finish = true;
-            s.send_alive = false;
+    /// quinn-proto has news for the receive side of `sid` (rule 17).
+    pub(super) fn mark_readable(&mut self, sid: StreamId) {
+        self.readable.insert(sid);
+    }
+
+    /// The send half ended: `finish` finishes after the queued writes; a drop drops them
+    /// and resets the stream (rule 18).
+    pub(super) fn send_ended(&mut self, sid: StreamId, end: SendEnd, out: &mut Vec<Output>) {
+        let Some(s) = self.streams.get_mut(&sid) else {
+            return;
+        };
+        match end {
+            SendEnd::Finish => s.send = SendSide::Finishing,
+            SendEnd::Reset => {
+                s.send = SendSide::Done;
+                for (id, _) in s.writes.drain(..) {
+                    reply(out, id, Value::Done(Err(TransportError::Closed)));
+                }
+                if let Ok(conn) = self.live() {
+                    // A stream that ended already has nothing to reset.
+                    conn.send_stream(sid).reset(STREAM_DROPPED).ok();
+                }
+            }
         }
         self.serve(out);
     }
 
-    /// The receive half dropped: answer its read, stop the stream, unless it ended.
-    pub(super) fn recv_dropped(&mut self, sid: StreamId, out: &mut Vec<Output>) {
+    /// The receive half dropped: stop the stream, unless it ended. Bytes not pushed yet
+    /// are dropped with it.
+    pub(super) fn recv_dropped(&mut self, sid: StreamId) {
         let Some(s) = self.streams.get_mut(&sid) else {
             return;
         };
-        s.recv_alive = false;
-        if let Some((id, _)) = s.read.take() {
-            // Every request gets a reply: the owner forgets its reply sender only then.
-            reply(out, id, Value::Read(Err(TransportError::Closed)));
-        }
+        s.recv = RecvSide::Dropped;
         if let Ok(conn) = self.live() {
             // A stream that ended already has nothing to stop.
             conn.recv_stream(sid).stop(STREAM_DROPPED).ok();
@@ -271,31 +313,10 @@ impl ConnState {
         self.forget_stream(sid);
     }
 
-    /// An unclaimed stream reply (rule 17): an opened one is reset, an accepted one waits
-    /// for the next `accept_bi`.
-    pub(super) fn unclaimed_stream(&mut self, s: NewStream, out: &mut Vec<Output>) {
-        self.streams.remove(&s.id);
-        match s.origin {
-            StreamOrigin::Accepted => {
-                self.accepted_back.push_front(s.id);
-                self.serve(out);
-            }
-            StreamOrigin::Opened => {
-                if let Ok(conn) = self.live() {
-                    // Either half may have ended already; nothing is left to reset then.
-                    conn.send_stream(s.id).reset(STREAM_DROPPED).ok();
-                    conn.recv_stream(s.id).stop(STREAM_DROPPED).ok();
-                }
-            }
-        }
-    }
-
     fn forget_stream(&mut self, sid: StreamId) {
-        if self
-            .streams
-            .get(&sid)
-            .is_some_and(|s| !s.send_alive && !s.recv_alive && s.writes.is_empty())
-        {
+        if self.streams.get(&sid).is_some_and(|s| {
+            s.send != SendSide::Open && s.recv == RecvSide::Dropped && s.writes.is_empty()
+        }) {
             self.streams.remove(&sid);
         }
     }
@@ -312,10 +333,12 @@ impl ConnState {
         self.serve_opens(out);
         self.serve_accepts(out);
         self.serve_datagrams(out);
+        for sid in std::mem::take(&mut self.readable) {
+            self.serve_read(sid, out);
+        }
         let sids: Vec<StreamId> = self.streams.keys().copied().collect();
         for sid in sids {
             self.serve_writes(sid, out);
-            self.serve_read(sid, out);
             self.forget_stream(sid);
         }
     }

@@ -2,17 +2,25 @@
 //!
 //! No tokio, no socket. The harness pulls transmits after each input, as the owner loop
 //! does (rule 5). The pipe can drop, delay, rewrite source addresses and fail sends. With
-//! [`Harness::with_relay`] in-process `RelayEngine`s sit in the pipe.
+//! [`Harness::with_relay`] in-process `RelayEngine`s sit in the pipe. Pushed reads land
+//! in a queue per receive half that stands for its channel, as the owner loop's would
+//! (rule 17).
 
-use super::{CallId, Cmd, ConnKey, Input, Node, Output, Pull, Seeds, Shown, Value};
+use super::{CallId, Cmd, ConnKey, Input, Node, Output, Pull, Seeds};
+use crate::msg::{Shown, Value};
 use bytes::BytesMut;
 use lattice_key::{NodeId, NodeKey, SecretKeyBytes};
-use lattice_relay_proto::{DEFAULT_TTL, EngineOutput, Now, RelayEngine, Token};
+use lattice_relay_proto::{EngineOutput, Now, Token};
 use lattice_transport::HomeRelay;
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
+
+mod reads;
+mod relay;
+
+pub(in crate::node) use relay::Relay;
 
 /// One-way delay of the pipe unless a test sets another.
 const DELAY: Duration = Duration::from_millis(10);
@@ -36,38 +44,8 @@ pub(super) struct Peer {
     pub(super) forgot: usize,
     /// The last status published per connection (rule 12).
     pub(super) shown: BTreeMap<ConnKey, Shown>,
-}
-
-/// A relay in the pipe.
-pub(super) struct Relay {
-    pub(super) addr: SocketAddr,
-    pub(super) seed: u8,
-    pub(super) engine: RelayEngine,
-    /// Down: it drops everything it gets.
-    pub(super) down: bool,
-}
-
-impl Relay {
-    pub(super) fn new(addr: SocketAddr, seed: u8) -> Self {
-        let engine = RelayEngine::new(key(seed).node_id(), DEFAULT_TTL, [seed; 32]);
-        Self {
-            addr,
-            seed,
-            engine,
-            down: false,
-        }
-    }
-
-    /// Its home relay config, pinned.
-    pub(super) fn home(&self) -> HomeRelay {
-        HomeRelay::new(self.addr, key(self.seed).node_id())
-    }
-
-    /// A process restart: every token is forgotten (S8).
-    pub(super) fn restart(&mut self) {
-        let id = key(self.seed).node_id();
-        self.engine = RelayEngine::new(id, DEFAULT_TTL, [self.seed.wrapping_add(1); 32]);
-    }
+    /// Each receive half's channel (rule 17).
+    reads: reads::Reads,
 }
 
 /// One datagram on the wire.
@@ -130,6 +108,7 @@ fn peer(epoch: Instant, seed: u8, run: u8, addr: SocketAddr, home: Option<HomeRe
         exited: false,
         forgot: 0,
         shown: BTreeMap::new(),
+        reads: reads::Reads::default(),
     }
 }
 
@@ -200,6 +179,7 @@ impl Harness {
             return;
         }
         let wall = SystemTime::UNIX_EPOCH + self.now;
+        let mut room = None;
         for out in p.node.handle(self.now, wall, input) {
             self.trace.push((self.now, i, format!("{out:?}")));
             match out {
@@ -211,8 +191,18 @@ impl Harness {
                 Output::Publish { conn, shown } => {
                     p.shown.insert(conn, shown);
                 }
+                Output::Read { conn, stream, item } => p.reads.push((conn, stream), item),
+                Output::ReadFull { conn, stream } => {
+                    p.reads.set_full((conn, stream));
+                    room = Some((conn, stream));
+                }
                 Output::Relays(_) => {}
             }
+        }
+        // A channel the reader drained meanwhile has room at once, as the loop's permit
+        // wait would see.
+        if let Some(input) = room.and_then(|key| self.peers[i].reads.room(key)) {
+            self.feed(i, input);
         }
     }
 
