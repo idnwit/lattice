@@ -64,7 +64,9 @@ impl InviteDialog {
         phase: InvitePhase,
         command: Option<InviteCommand>,
     ) {
-        if generation == self.generation {
+        // `Paired` is terminal for its generation: a late `Ended` (TTL, owner gone) is stale.
+        let paired = matches!(self.phase, Some(InvitePhase::Paired(_)));
+        if generation == self.generation && !paired {
             self.command = command.filter(|_| phase == InvitePhase::Waiting);
             self.phase = Some(phase);
         }
@@ -193,6 +195,25 @@ mod tests {
         assert_eq!(d.renew(), None, "no new invite while registering");
         d.update(g2, InvitePhase::Ended("pair.no_route".to_owned()), None);
         assert!(d.renew().is_some());
+    }
+
+    /// `Paired` is terminal for its generation: a later report (the TTL's expire, or the
+    /// serving task gone) never replaces it.
+    #[test]
+    fn a_paired_invite_never_shows_ended() {
+        let (mut d, g) = waiting();
+        d.paired("build-01".to_owned());
+        d.update(
+            g,
+            InvitePhase::Ended("deck.pairing_endpoint".to_owned()),
+            None,
+        );
+        d.update(g, InvitePhase::Ended(EXPIRED.to_owned()), None);
+        assert_eq!(
+            shown(&d),
+            s(Status::Online, "paired · build-01", false, false)
+        );
+        assert!(d.open().is_some_and(|n| n > g), "a paired invite is spent");
     }
 
     #[test]

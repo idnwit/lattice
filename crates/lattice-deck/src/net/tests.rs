@@ -172,7 +172,7 @@ async fn pair(procs: &Procs, out: &Path, net: &DeckNet) -> PairedWorker {
     invite.registered(contact);
     let code = invite.code().unwrap();
     let saved = std::sync::Mutex::new(None);
-    let server = PairingServer::new(
+    let (mut server, _invites) = PairingServer::new(
         "test-deck".to_owned(),
         |w: &PairedWorker| {
             *saved.lock().unwrap() = Some(w.clone());
@@ -184,7 +184,7 @@ async fn pair(procs: &Procs, out: &Path, net: &DeckNet) -> PairedWorker {
     let cli = procs.add_deck(out, &code);
     let sleep = || tokio::time::sleep(PAIR_TIMEOUT);
     let done = tokio::select! {
-        e = serve_pairings(net.transport().as_ref(), &server, sleep) => panic!("deck stopped: {e:?}"),
+        e = serve_pairings(net.transport().as_ref(), server, sleep) => panic!("deck stopped: {e:?}"),
         done = cli => done.unwrap(),
     };
     let text = String::from_utf8_lossy(&done.stdout).into_owned();

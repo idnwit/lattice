@@ -4,9 +4,11 @@
 //! One pairing endpoint per deck process: the deck transport ([`DeckNet`]), bound at start,
 //! serves pairing connections ([`serve_pairings`]) for the deck's whole life. Links dial
 //! from the same transport, so the deck holds one registration per relay. It refuses every
-//! connection while no invite is `Waiting` (rule 4). Each invite is a task: it puts a new
-//! [`PendingInvite`] in the server (the old secret stops working at once), waits for the
-//! deck's contact, and ends it after `INVITE_TTL`.
+//! connection while no invite is `Waiting` (rule 4). The serving task owns the invite
+//! (rule 3a). Each invite is a task: through [`Invites`] it puts a new [`PendingInvite`] in
+//! the server (the old secret stops working at once), waits for the deck's contact, and
+//! ends it after `INVITE_TTL`. Once the serving task ended, the invite ends with
+//! `deck.pairing_endpoint`.
 //!
 //! With a home relay the invite stays `Registering` until `REG_OK`, and the contact is the
 //! public address; with relay `none` it is `<advertised ip>:<port>` at once
@@ -18,8 +20,9 @@
 use std::rc::Rc;
 
 use lattice_deck_core::{
-    DeckFiles, INVITE_TTL, InvitePhase, PAIR_TIMEOUT, PairedWorker, PairingServer, PendingInvite,
-    RECONNECT_FIRST, WorkerList, random_secret, serve_pairings,
+    DeckFiles, INVITE_TTL, InviteChange, InvitePhase, Invites, PAIR_TIMEOUT, PairedWorker,
+    PairingGone, PairingServer, PendingInvite, RECONNECT_FIRST, WorkerList, random_secret,
+    serve_pairings,
 };
 use nsh_core::prelude::*;
 use tokio::sync::watch;
@@ -34,9 +37,13 @@ type Save = Box<dyn Fn(&PairedWorker) -> Result<(), String>>;
 /// Hears a pairing after its save.
 type Heard = Box<dyn Fn(&PairedWorker)>;
 
-/// The deck's pairing server and the transport it serves on.
+/// The deck's pairing server.
+type Server = PairingServer<Save, Heard>;
+
+/// The handle to the pairing server's invite, and the transport it serves on.
 pub(crate) struct Endpoint {
-    server: PairingServer<Save, Heard>,
+    /// Commands to the invite's owner, the serving task.
+    invites: Invites,
     /// The deck transport; the link dials from it too.
     pub(crate) net: Rc<DeckNet>,
 }
@@ -67,8 +74,8 @@ impl Pairing {
     pub(crate) fn start(self, ready: watch::Sender<Ready>) {
         self.owner.run(|| {
             spawn(async move {
-                let endpoint = match bind(self).await {
-                    Ok(pair) => pair,
+                let (endpoint, server) = match bind(self).await {
+                    Ok(bound) => bound,
                     Err(code) => {
                         tracing::warn!(code, "no pairing endpoint");
                         ready.send_replace(Some(Err(code)));
@@ -78,7 +85,7 @@ impl Pairing {
                 ready.send_replace(Some(Ok(endpoint.clone())));
                 let sleep = || timer(PAIR_TIMEOUT);
                 let transport = endpoint.net.transport().as_ref();
-                let e = serve_pairings(transport, &endpoint.server, sleep).await;
+                let e = serve_pairings(transport, server, sleep).await;
                 tracing::warn!(code = e.code(), "pairing endpoint closed");
             });
         });
@@ -150,7 +157,7 @@ impl Pairing {
 }
 
 /// Binds the deck transport (relay setting, deck key) and its pairing server.
-async fn bind(pairing: Pairing) -> Result<Rc<Endpoint>, String> {
+async fn bind(pairing: Pairing) -> Result<(Rc<Endpoint>, Server), String> {
     let files = pairing
         .files
         .get()
@@ -158,8 +165,8 @@ async fn bind(pairing: Pairing) -> Result<Rc<Endpoint>, String> {
     let net = Rc::new(DeckNet::bind(files.clone()).await?);
     let save: Save = Box::new(move |w: &PairedWorker| save_worker(&files, w));
     let heard: Heard = Box::new(move |w: &PairedWorker| pairing.paired(w));
-    let server = PairingServer::new(host_name(), save, heard);
-    Ok(Rc::new(Endpoint { server, net }))
+    let (server, invites) = PairingServer::new(host_name(), save, heard);
+    Ok((Rc::new(Endpoint { invites, net }), server))
 }
 
 /// Invite `generation`: make it, wait for the deck's contact, show its code, end it after
@@ -169,35 +176,47 @@ async fn invite(pairing: Pairing, generation: u64) {
         Ok(endpoint) => endpoint,
         Err(code) => return pairing.report(generation, InvitePhase::Ended(code), None),
     };
-    if let Err(code) = random_secret().map(|s| endpoint.server.set_invite(PendingInvite::new(s))) {
-        tracing::warn!(kind = %code.kind(), "no pairing secret");
-        let phase = InvitePhase::Ended("pair.rng".to_owned());
-        return pairing.report(generation, phase, None);
+    let secret = match random_secret() {
+        Ok(secret) => secret,
+        Err(code) => {
+            tracing::warn!(kind = %code.kind(), "no pairing secret");
+            let phase = InvitePhase::Ended("pair.rng".to_owned());
+            return pairing.report(generation, phase, None);
+        }
+    };
+    if let Err(gone) = endpoint.invites.set(PendingInvite::new(secret)).await {
+        return pairing.report(generation, ended(gone), None);
     }
     pairing.report(generation, InvitePhase::Registering, None);
     let ttl = timer(INVITE_TTL);
     tokio::pin!(ttl);
     tokio::select! {
         contact = endpoint.net.contact() => {
-            let (phase, command) = endpoint.server.with_invite(|i| {
-                match contact {
-                    Ok(contact) => i.registered(contact),
-                    Err(code) => i.relay_failed(&code),
-                }
-                (i.phase().clone(), i.command().map(InviteCommand))
-            }).unwrap_or((InvitePhase::Registering, None));
+            let change = match contact {
+                Ok(contact) => InviteChange::Registered(contact),
+                Err(code) => InviteChange::RelayFailed(code),
+            };
+            let (phase, command) = match endpoint.invites.change(change).await {
+                Ok(Some(i)) => (i.phase().clone(), i.command().map(InviteCommand)),
+                Ok(None) => (InvitePhase::Registering, None),
+                Err(gone) => return pairing.report(generation, ended(gone), None),
+            };
             pairing.report(generation, phase, command);
             (&mut ttl).await;
         }
         () = &mut ttl => {}
     }
-    let ended = endpoint.server.with_invite(|i| {
-        i.expire();
-        i.phase().clone()
-    });
-    if let Some(phase) = ended {
-        pairing.report(generation, phase, None);
+    match endpoint.invites.change(InviteChange::Expire).await {
+        Ok(Some(i)) => pairing.report(generation, i.phase().clone(), None),
+        Ok(None) => {}
+        Err(gone) => pairing.report(generation, ended(gone), None),
     }
+}
+
+/// The phase an invite ends in once its owner, the serving task, ended.
+fn ended(gone: PairingGone) -> InvitePhase {
+    tracing::warn!(code = gone.code(), "invite owner gone");
+    InvitePhase::Ended(gone.code().to_owned())
 }
 
 /// The bound endpoint, waiting for the bind when it is still running.
