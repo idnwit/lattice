@@ -48,6 +48,7 @@ Why it is safe without a PAKE: the deck key reaches the worker through the user'
    - Before it renames the merged file over `worker/decks`, it compares the file's hash with the recorded one. On a change it rereads and merges again, so a concurrent hand edit is not lost.
    - `latticed` watches `worker/decks` for changes, so editors that save by rename are seen. It polls the file every 1 s (proposed), as it does `config.toml`. As with `config.toml` (10-settings.md, rule 35), on a change it reloads the file, drops the NodeIds that are gone, and closes their open connections at once as refused.
    - It also rereads the file when an unknown NodeId connects, at most once per second (proposed). So an added line applies without a restart.
+   - One task follows the file and owns its cache: it polls, and it answers each unknown NodeId's reread request. The connection check waits for that answer. Once the task ended, the check uses the cache alone and never waits.
 14. The allowlist and the worker list persist across restarts and reboots (data dir below).
 15. M1 has no `lattice unpair`. Remove a deck by deleting its line from the allowlist file. The deck is revoked within 2 s (proposed) of the change: new connections are refused and open ones close (rule 13). The device list replaces both files in M2.6.
 
@@ -148,7 +149,8 @@ Data dir: macOS `~/Library/Application Support/lattice`; Linux `$XDG_DATA_HOME/l
 | `deck/settings.toml` | deck; the user may edit it while the deck is closed | `[user]` and `[device]` settings scopes until the `user/meta` Doc exists (10-settings.md, rule 11; proposed). The deck reads it at start and writes only relay id pins |
 
 Lines starting with `#` and blank lines are ignored. The name is the rest of the line.
-Writers write a temporary file in the same dir, sync it to disk, then rename it over the old file. `worker/decks` and `deck/workers` each have one writing process. It serializes its writes, and holds the exclusive `flock` on its directory (`worker/`, `deck/`; 11-control-socket.md, rules 1–2).
+Writers write a temporary file in the same dir, sync it to disk, rename it over the old file, then sync the dir. The temporary file has mode 0600 and a unique name, `.<name>.<pid>.<n>.tmp`: it is created exclusively, and a name in use moves on to the next `n`. A failed write removes it. `worker/packages/` files follow the same rule. A crash can leave one behind: right after it takes the `flock`, `latticed` removes every such name in `worker/` and `worker/packages/`, and the deck in `deck/`. Only the lock holder writes there, so none is in flight.
+`worker/decks` and `deck/workers` each have one writing process. It serializes its writes, and holds the exclusive `flock` on its directory (`worker/`, `deck/`; 11-control-socket.md, rules 1–2). In `latticed`, the worker-files owner, which also owns `config.toml` (10-settings.md, rule 34), runs every allowlist write.
 Runtime dir, one per user: `$XDG_RUNTIME_DIR/lattice` when `XDG_RUNTIME_DIR` is set, else `$TMPDIR/lattice-<uid>`, else `/tmp/lattice-<uid>`.
 
 - It holds `proc.sock`. `LATTICE_PROC_SOCK` overrides its path.
@@ -212,6 +214,8 @@ Checks per [.rules/verification.md](../../.rules/verification.md). Implemented: 
 11. A `PairRequest` whose contact names another NodeId than the TLS key is refused and saves nothing. Check: test `a_contact_for_another_node_is_refused`.
 12. A `deck/workers` line in the M2.9 form reads as the same worker and contact `host:port`, and its relay id seeds the pin. Check: tests `an_m2_9_worker_line_still_reads`, `an_m2_9_relay_id_seeds_the_pin`.
 13. Only the serving task changes the invite (rule 3a). A request in flight under a replaced invite is refused with the old secret. The owner answers commands while every pairing connection is in flight. No invite command waits forever once that task ended. A `Paired` dialog never shows a later `Ended`. Check: type (`serve_pairings` owns `PairingServer`; clippy `disallowed_types`), tests `a_replaced_invite_refuses_a_request_in_flight_with_the_old_secret`, `the_owner_answers_while_every_connection_is_in_flight`, `calls_fail_and_never_hang_once_the_owner_ends`, `a_full_queue_waits_for_the_owner`, `a_paired_invite_never_shows_ended`.
+14. Only the follow task rereads `worker/decks` (rule 13). An unknown NodeId's check waits for its reread, and never waits once that task ended. Check: type (`AllowlistFollower` owns the cache; clippy `disallowed_types`), tests `a_reread_request_answers_after_the_follower_read_the_file`, `an_unknown_node_rereads_the_file_at_most_once_per_second`, `permits_never_hangs_once_the_follower_ended`.
+15. Concurrent allowlist writes in `latticed` each land, and no temporary file stays. Writes in flight never share a temporary file. The lock holder removes crash leftovers at start. Check: tests `concurrent_adds_keep_every_deck_and_leave_no_temporary_file`, `writes_in_flight_get_unique_temporary_names`, `a_dropped_temporary_file_is_removed_and_the_target_stays`, `stale_temporary_files_are_removed_under_the_lock`, `leftovers_are_removed_at_start`, `leftovers_are_removed_when_the_deck_locks_its_dir`.
 
 ## UI
 

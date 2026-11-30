@@ -3,7 +3,6 @@
 //! Relay).
 
 use std::net::SocketAddr;
-use std::sync::Arc;
 
 use anyhow::Context;
 use lattice_control::{RelayId, RelayPlan, Resolved};
@@ -13,7 +12,7 @@ use lattice_sync_proto::HostPort;
 use lattice_transport::{HomeRelay, Registration, RelayError, RelayStatus};
 use tokio::sync::watch;
 
-use crate::config::ConfigStore;
+use crate::files::WorkerFiles;
 
 /// The relay the transport registers at: its `host:port` from the config and the address
 /// it resolved to. Statuses of other addresses are stale.
@@ -79,15 +78,15 @@ async fn lookup(at: &HostPort, listen: SocketAddr) -> anyhow::Result<SocketAddr>
 /// - An id learned on first contact is written as the pin (rule 39).
 /// - A relay id error is logged with its code (rule 40).
 pub(crate) async fn follow(
-    store: Arc<ConfigStore>,
+    files: WorkerFiles,
     handle: Option<HomeRelayHandle>,
     running: Resolved,
     home: Option<Home>,
 ) {
-    let mut config = store.subscribe();
+    let mut config = files.subscribe();
     let mut status = handle.as_ref().and_then(HomeRelayHandle::status);
     let mut f = Follower {
-        store,
+        files,
         handle,
         running,
         home,
@@ -122,7 +121,7 @@ async fn next_status(rx: &mut Option<watch::Receiver<RelayStatus>>) -> Option<Re
 
 /// State of [`follow`].
 struct Follower {
-    store: Arc<ConfigStore>,
+    files: WorkerFiles,
     handle: Option<HomeRelayHandle>,
     running: Resolved,
     home: Option<Home>,
@@ -195,13 +194,11 @@ impl Follower {
         if self.running.relay().pin_on_first_contact(id).is_none() {
             return;
         }
-        let store = self.store.clone();
-        let task = tokio::task::spawn_blocking(move || store.pin_first_contact(&at, id));
-        match task.await {
-            Ok(Ok(true)) => tracing::info!(relay_id = %id, "relay id pinned (relay.id)"),
-            Ok(Ok(false)) => {}
-            Ok(Err(e)) => tracing::warn!(code = e.code(), "relay id pin not written"),
-            Err(e) => tracing::error!(error = %e, "relay id pin task failed"),
+        match self.files.pin_first_contact(at, id).await {
+            Some(Ok(true)) => tracing::info!(relay_id = %id, "relay id pinned (relay.id)"),
+            Some(Ok(false)) => {}
+            Some(Err(e)) => tracing::warn!(code = e.code(), "relay id pin not written"),
+            None => tracing::error!("worker files owner ended; relay id pin not written"),
         }
     }
 
@@ -240,8 +237,10 @@ impl Follower {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::ConfigStore;
     use lattice_control::Layers;
     use lattice_files::DirLock;
+    use lattice_worker::DecksFile;
 
     fn id(seed: u8) -> NodeId {
         NodeKey::from_secret(lattice_key::SecretKeyBytes::new([seed; 32])).node_id()
@@ -256,14 +255,15 @@ mod tests {
         let lock = DirLock::acquire(&worker, crate::runtime::uid()).unwrap();
         let path = worker.join("config.toml");
         std::fs::write(&path, "[relay]\naddr = \"udp://127.0.0.1:7400\"\n").unwrap();
-        let store = Arc::new(ConfigStore::load(path, Layers::new("h".into()), lock).unwrap());
+        let store = ConfigStore::load(path, Layers::new("h".into()), lock).unwrap();
+        let (files, _) = WorkerFiles::start(store, DecksFile::new(worker.join("decks"))).unwrap();
         let home = Home {
             at: "127.0.0.1:7400".parse().unwrap(),
             addr: "127.0.0.1:7400".parse().unwrap(),
         };
         let f = Follower {
-            running: store.current(),
-            store,
+            running: files.current(),
+            files,
             handle: None,
             home: Some(home),
             failed: None,
@@ -272,7 +272,7 @@ mod tests {
     }
 
     fn pinned(f: &Follower) -> RelayId {
-        match f.store.current().relay() {
+        match f.files.current().relay() {
             RelayPlan::Relay { id, .. } => *id,
             RelayPlan::None => RelayId::Unpinned,
         }

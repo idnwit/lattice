@@ -71,7 +71,7 @@ Guarded crates and why:
 | `lattice-proc-ipc` | Only the worker host speaks proc IPC v1 (trust boundary) |
 | `lattice-quic`, `lattice-wasm`, `quinn-proto`, `wasmtime` | Hosts, contracts and the UI never reach adapters; only binaries pick them (rule 3) |
 | `lattice-relay-proto` | Only the QUIC node and the relay speak the relay wire |
-| `lattice-files` | File I/O in binaries only; `lattice-control` stays sans-IO |
+| `lattice-files` | The dir lock and atomic writes reach only the binaries and the two node hosts (`lattice-worker`, `lattice-deck-core`); `lattice-control` stays sans-IO, the UI library never touches disk |
 | `tokio` | No runtime in contract and base crates (rule 3) |
 | `nsh-core` | One UI library (D39) |
 | `lattice-worker`, `lattice-deck-core`, `lattice-deck-ui`, `lattice-control` | Each is run only by its binary |
@@ -122,13 +122,9 @@ Temporary, removed in the milestone step named in each site's `reason` (ROADMAP 
 
 | Step | Site | Type | Removal |
 |---|---|---|---|
-| M2.15 step 4 | `latticed` `ConfigStore` (`src/config.rs`) | `Mutex` | Owned by one worker-files owner, `&mut self` |
-| M2.15 step 4 | `lattice-worker` `DecksFile` writes (`src/decks_file.rs`) | `Mutex`, `AtomicU64` | Same owner; the temp counter is a field |
-| M2.15 step 4 | `lattice-worker` `PeerPolicy` reread slot (`src/policy.rs`) | `Mutex` | The `follow` task owns rereads; `Reread` request with a `oneshot` |
-| M2.15 step 4 | `lattice-deck-core` `TMP_SEQ` (`src/files.rs`) | `AtomicU64` | A field of the single file owner |
 | M2.15 step 5 | `lattice-deck` link command queue (`src/link.rs` `start` and the `Cmds` alias, `CmdTx` used by `root.rs`, `pairing.rs`, `os.rs`) | `unbounded_channel`, `UnboundedSender`, `UnboundedReceiver` | Bounded `mpsc`. TBD: what a sender does on a full queue? |
 
-Steps: M2.15 step 1 small removals (done: no rows left); step 2 calls (done: no rows left); step 3 deck pairing (done: no rows left); step 4 worker files owner; step 5 bounded deck channels.
+Steps: M2.15 step 1 small removals (done: no rows left); step 2 calls (done: no rows left); step 3 deck pairing (done: no rows left); step 4 worker files owner (done: no rows left); step 5 bounded deck channels.
 
 ## Budgets
 

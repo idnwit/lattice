@@ -1,13 +1,16 @@
 //! Who may connect (03-identity-security.md, Access control rule 1; specs/01-pairing.md,
 //! rules 12–13 and 15).
+//!
+//! With the allowlist file, one task owns its cache and its rereads: the
+//! [`AllowlistFollower`]. Policy clones read the cache through a `watch` and ask the follower
+//! for a reread over a bounded queue, each with a oneshot reply (architecture.md › Ownership).
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use lattice_key::NodeId;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use crate::allowlist::Allowlist;
@@ -19,6 +22,10 @@ pub const ALLOWLIST_POLL: Duration = Duration::from_secs(1);
 /// An unknown NodeId rereads the file at most this often (specs/01-pairing.md, rule 13;
 /// proposed).
 pub const UNKNOWN_REREAD: Duration = Duration::from_secs(1);
+
+/// Reread requests queued for the follower. A full queue makes the asker wait
+/// (`send().await`). TBD: the spec sets no bound; is 16 right?
+const REREAD_QUEUE: usize = 16;
 
 /// Which NodeIds may connect.
 ///
@@ -32,21 +39,30 @@ pub struct PeerPolicy {
 enum Mode {
     /// Only these nodes.
     List(BTreeSet<NodeId>),
-    /// The decks in the allowlist file, cached and followed.
-    File(Arc<Watched>),
+    /// The decks in the allowlist file, cached and followed by its [`AllowlistFollower`].
+    File {
+        current: watch::Receiver<Allowlist>,
+        rereads: mpsc::Sender<Reread>,
+    },
 }
 
-/// The cache of `worker/decks`. The file stays the source of truth.
-#[expect(
-    clippy::disallowed_types,
-    reason = "TBD: removed by M2.15 step 4 (architecture.md, Lock exceptions)"
-)]
+/// An unknown NodeId asks for a reread; the reply says the cache is as fresh as the
+/// reread slot allows.
 #[derive(Debug)]
-struct Watched {
+struct Reread {
+    done: oneshot::Sender<()>,
+}
+
+/// The one owner of the allowlist cache: rereads `worker/decks` every [`ALLOWLIST_POLL`],
+/// and on an unknown NodeId's request at most once per [`UNKNOWN_REREAD`].
+#[derive(Debug)]
+#[must_use = "without a running follower the allowlist is never reread"]
+pub struct AllowlistFollower {
     path: PathBuf,
     current: watch::Sender<Allowlist>,
+    rereads: mpsc::Receiver<Reread>,
     /// When an unknown NodeId last made us reread the file.
-    last_reread: Mutex<Option<Instant>>,
+    last_reread: Option<Instant>,
 }
 
 impl PeerPolicy {
@@ -58,37 +74,43 @@ impl PeerPolicy {
     }
 
     /// Allows the decks listed in the allowlist file at `path` (`worker/decks`). A missing
-    /// file allows no one. Reads the file once now; [`PeerPolicy::follow`] keeps it current.
-    #[expect(
-        clippy::disallowed_types,
-        reason = "TBD: removed by M2.15 step 4 (architecture.md, Lock exceptions)"
-    )]
-    pub fn allow_file(path: PathBuf) -> Self {
+    /// file allows no one. Reads the file once now; run [`AllowlistFollower::follow`] to keep
+    /// it current and to answer rereads.
+    pub fn allow_file(path: PathBuf) -> (Self, AllowlistFollower) {
         let list = read_sync(&path).unwrap_or_default();
-        let (current, _) = watch::channel(list);
-        Self {
-            mode: Mode::File(Arc::new(Watched {
-                path,
-                current,
-                last_reread: Mutex::new(None),
-            })),
-        }
+        let (current, view) = watch::channel(list);
+        let (asks, rereads) = mpsc::channel(REREAD_QUEUE);
+        let policy = Self {
+            mode: Mode::File {
+                current: view,
+                rereads: asks,
+            },
+        };
+        let follower = AllowlistFollower {
+            path,
+            current,
+            rereads,
+            last_reread: None,
+        };
+        (policy, follower)
     }
 
-    /// True when `peer` may connect. An unknown peer rereads the file first, at most once
-    /// per [`UNKNOWN_REREAD`], so a line added by hand applies without a restart.
+    /// True when `peer` may connect. An unknown peer asks the follower to reread the file
+    /// first (at most once per [`UNKNOWN_REREAD`]), so a line added by hand applies without
+    /// a restart. Once the follower ended, the cache answers alone.
     pub async fn permits(&self, peer: &NodeId) -> bool {
         match &self.mode {
             Mode::List(allowed) => allowed.contains(peer),
-            Mode::File(w) => {
-                if w.current.borrow().contains(peer) {
+            Mode::File { current, rereads } => {
+                if current.borrow().contains(peer) {
                     return true;
                 }
-                if !w.may_reread(Instant::now()) {
-                    return false;
+                let (done, reply) = oneshot::channel();
+                if rereads.send(Reread { done }).await.is_ok() {
+                    // An error: the follower ended before it answered; the cache stays.
+                    drop(reply.await);
                 }
-                w.reread().await;
-                w.current.borrow().contains(peer)
+                current.borrow().contains(peer)
             }
         }
     }
@@ -96,10 +118,10 @@ impl PeerPolicy {
     /// Resolves once `peer` is no longer allowed: its open connections must close
     /// (rule 13). Never resolves for a fixed list.
     pub async fn revoked(&self, peer: NodeId) {
-        let Mode::File(w) = &self.mode else {
+        let Mode::File { current, .. } = &self.mode else {
             return std::future::pending().await;
         };
-        let mut rx = w.current.subscribe();
+        let mut rx = current.clone();
         loop {
             if !rx.borrow_and_update().contains(&peer) {
                 return;
@@ -109,32 +131,39 @@ impl PeerPolicy {
             }
         }
     }
-
-    /// Rereads the allowlist file every [`ALLOWLIST_POLL`], forever. Never resolves; a
-    /// fixed list has nothing to follow.
-    pub async fn follow(&self) {
-        let Mode::File(w) = &self.mode else {
-            return std::future::pending().await;
-        };
-        loop {
-            tokio::time::sleep(ALLOWLIST_POLL).await;
-            w.reread().await;
-        }
-    }
 }
 
-impl Watched {
-    /// Claims the reread slot of an unknown NodeId when the last one is old enough.
-    fn may_reread(&self, now: Instant) -> bool {
-        let mut last = self
-            .last_reread
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if last.is_some_and(|t| now.saturating_duration_since(t) < UNKNOWN_REREAD) {
-            return false;
+impl AllowlistFollower {
+    /// Rereads the allowlist file every [`ALLOWLIST_POLL`] and answers reread requests.
+    /// Returns once every [`PeerPolicy`] clone is gone.
+    pub async fn follow(mut self) {
+        let start = Instant::now() + ALLOWLIST_POLL;
+        let mut poll = tokio::time::interval_at(start, ALLOWLIST_POLL);
+        poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                _ = poll.tick() => self.reread().await,
+                ask = self.rereads.recv() => match ask {
+                    Some(ask) => self.on_reread(ask).await,
+                    None => return,
+                },
+            }
         }
-        *last = Some(now);
-        true
+    }
+
+    /// Rereads for an unknown NodeId when the last such reread is old enough, then answers.
+    async fn on_reread(&mut self, ask: Reread) {
+        let now = Instant::now();
+        let free = self
+            .last_reread
+            .is_none_or(|t| now.saturating_duration_since(t) >= UNKNOWN_REREAD);
+        if free {
+            self.last_reread = Some(now);
+            self.reread().await;
+        }
+        if ask.done.send(()).is_err() {
+            tracing::debug!("reread asker gone before the answer");
+        }
     }
 
     /// Reloads the file; an unreadable file keeps the cache (logged).
@@ -202,7 +231,8 @@ mod tests {
     #[tokio::test]
     async fn an_unknown_node_rereads_the_file_at_most_once_per_second() {
         let path = scratch("reread");
-        let policy = PeerPolicy::allow_file(path.clone());
+        let (policy, follower) = PeerPolicy::allow_file(path.clone());
+        let follow = tokio::spawn(follower.follow());
         assert!(!policy.permits(&id(1)).await, "no file allows no one");
         write(&path, &[1]);
         assert!(
@@ -212,6 +242,41 @@ mod tests {
         tokio::time::sleep(UNKNOWN_REREAD).await;
         assert!(policy.permits(&id(1)).await);
         assert!(!policy.permits(&id(2)).await);
+        follow.abort();
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    /// The `Reread` request: an unknown NodeId's answer waits for the follower's reread, so
+    /// a line added before the request applies to it, long before the next poll.
+    /// Characterization of rule 13: the pre-change `permits` reread the file itself, so it
+    /// passed there too.
+    #[tokio::test]
+    async fn a_reread_request_answers_after_the_follower_read_the_file() {
+        let path = scratch("request");
+        let (policy, follower) = PeerPolicy::allow_file(path.clone());
+        write(&path, &[1]);
+        let follow = tokio::spawn(follower.follow());
+        let asked = tokio::time::timeout(ALLOWLIST_POLL / 2, policy.permits(&id(1))).await;
+        assert_eq!(asked, Ok(true), "answered by the request, not the poll");
+        follow.abort();
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    /// An ended follower never leaves `permits` waiting: the cache answers alone.
+    #[tokio::test]
+    async fn permits_never_hangs_once_the_follower_ended() {
+        let path = scratch("ended");
+        write(&path, &[1]);
+        let (policy, follower) = PeerPolicy::allow_file(path.clone());
+        let follow = tokio::spawn(follower.follow());
+        follow.abort();
+        drop(follow.await);
+        write(&path, &[1, 2]);
+        let asked = tokio::time::timeout(Duration::from_secs(1), async {
+            (policy.permits(&id(1)).await, policy.permits(&id(2)).await)
+        })
+        .await;
+        assert_eq!(asked, Ok((true, false)), "cache only, no hang");
         std::fs::remove_file(&path).unwrap();
     }
 
@@ -220,12 +285,9 @@ mod tests {
     async fn a_deleted_allowlist_line_is_refused_and_never_rewritten() {
         let path = scratch("revoke");
         write(&path, &[1, 2]);
-        let policy = PeerPolicy::allow_file(path.clone());
+        let (policy, follower) = PeerPolicy::allow_file(path.clone());
         assert!(policy.permits(&id(1)).await);
-        let follow = tokio::spawn({
-            let p = policy.clone();
-            async move { p.follow().await }
-        });
+        let follow = tokio::spawn(follower.follow());
         let revoked = tokio::spawn({
             let p = policy.clone();
             async move { p.revoked(id(1)).await }

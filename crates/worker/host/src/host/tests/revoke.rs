@@ -12,7 +12,9 @@ async fn a_deleted_allowlist_line_closes_open_connections() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("decks");
     DecksFile::new(path.clone()).add(id(2), "deck").unwrap();
-    let (deck_end, conn, worker) = spawn_host(PeerPolicy::allow_file(path.clone())).await;
+    let (policy, follower) = PeerPolicy::allow_file(path.clone());
+    let follow = tokio::spawn(follower.follow());
+    let (deck_end, conn, worker) = spawn_host(policy).await;
     let mut deck = Deck {
         pipe: deck_end,
         dec: FrameDecoder::new(),
@@ -39,5 +41,6 @@ async fn a_deleted_allowlist_line_closes_open_connections() {
     let list = Allowlist::parse(&std::fs::read_to_string(&path).unwrap());
     assert!(!list.contains(&id(2)) && list.contains(&id(3)));
     worker.abort();
+    follow.abort();
     std::fs::remove_dir_all(dir).unwrap();
 }

@@ -27,8 +27,15 @@ deny = [
     { name = "wasmtime", wrappers = ["lattice-wasm"] },
     # Relay wire: the QUIC node and the relay only; never sync, hosts or control.
     { name = "lattice-relay-proto", wrappers = ["lattice-quic", "lattice-relay"] },
-    # File I/O: binaries only; control stays sans-IO, the UI library never touches disk.
-    { name = "lattice-files", wrappers = ["lattice", "latticed", "lattice-deck"] },
+    # Dir lock and atomic writes: binaries and the two node hosts (`worker/decks`, `deck/workers`
+    # and `deck/settings.toml`); control stays sans-IO, the UI library never touches disk.
+    { name = "lattice-files", wrappers = [
+        "lattice",
+        "latticed",
+        "lattice-deck",
+        "lattice-deck-core",
+        "lattice-worker",
+    ] },
     # Runtime: no tokio in contract and base crates (rule 3).
     { name = "tokio", wrappers = [
         "lattice",

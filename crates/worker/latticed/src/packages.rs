@@ -20,7 +20,8 @@ pub(crate) fn package_loader(engine: lattice_wasm::Engine, cache: PathBuf) -> Pa
     Arc::new(move |hash, bytes| {
         let installed = load_package(&engine, hash, bytes)?;
         let file = cache.join(format!("{hash}.{PACKAGE_EXT}"));
-        if let Err(e) = write_atomic(&file, bytes) {
+        // Mode 0600, synced, renamed, dir synced (specs/01-pairing.md, Files).
+        if let Err(e) = lattice_files::write_atomic(&file, bytes) {
             tracing::warn!(%hash, error = %e, "package not cached; restore after a restart will fail");
         }
         Ok(installed)
@@ -69,13 +70,6 @@ pub(crate) fn cached_packages(
     apps
 }
 
-/// Writes `bytes` to `path` through a temporary file and a rename.
-fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(tmp, path)
-}
-
 /// 64 lowercase hex digits → a package hash.
 fn parse_hash(text: &str) -> Option<PackageHash> {
     if text.len() != 64 {
@@ -108,6 +102,13 @@ mod tests {
         assert_eq!(installed.manifest().id.as_str(), echo.id);
         let file = cache.join(format!("{}.{PACKAGE_EXT}", echo.package()));
         assert!(file.is_file(), "the package is cached by hash");
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(
+            mode & 0o777,
+            0o600,
+            "written by lattice_files::write_atomic"
+        );
 
         let apps = cached_packages(&cache, &loader, BootEpoch::from_unix_millis(0));
         assert!(apps.has_package(&echo.package()));
