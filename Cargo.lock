@@ -1710,6 +1710,7 @@ dependencies = [
 name = "lattice-app"
 version = "0.1.0"
 dependencies = [
+ "futures-channel",
  "lattice-app-macros",
  "lattice-state",
  "serde",

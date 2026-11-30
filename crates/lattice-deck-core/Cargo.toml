@@ -17,6 +17,8 @@ serde.workspace = true
 thiserror.workspace = true
 # Reads `deck/settings.toml` (specs/10-settings.md, rule 29a).
 toml.workspace = true
+# Bounded `mpsc` from `LinkCaller`s to the link owner (architecture.md › Ownership: no locks).
+tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
