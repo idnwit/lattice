@@ -33,7 +33,8 @@
 //! - [`PaneId`]: `<tab>.<pane>` ids (`1.2`).
 //! - [`Status`]: state glyph values and busiest-child priority.
 //! - [`PendingInvite`], [`InvitePhase`]: the deck's one invite and its states;
-//!   [`PairingServer`], [`serve_pairings`]: the deck side of pairing (specs/01-pairing.md, D53).
+//!   [`PairingServer`], [`serve_pairings`]: the deck side of pairing (specs/01-pairing.md, D53);
+//!   [`Invites`], [`InviteChange`]: commands to the invite's owner, the serving task.
 //! - [`Backoff`]: waits between dials of a lost worker (specs/02-connectivity.md, Reconnect).
 //! - [`Link`], [`LinkPhase`], [`LinkEvent`], [`LinkAction`], [`InputFate`]: the deck's one
 //!   reconnect supervisor, sans-IO (10-netcore.md › Link).
@@ -66,7 +67,10 @@ pub use lattice_sync_proto::{INVITE_TTL, PAIR_TIMEOUT};
 pub use link::{DeckError, DeckHost, WorkerLink};
 pub use model::{DeckState, PaneId, PaneIdError, WorkerEntry};
 pub use notice::{Notice, NoticeKind, Notices, input_label};
-pub use pair::{MAX_PAIRING_CONNS, PairedWorker, PairingServer, serve_pairings};
+pub use pair::{
+    INVITE_COMMANDS, InviteChange, Invites, MAX_PAIRING_CONNS, PairedWorker, PairingGone,
+    PairingServer, serve_pairings,
+};
 pub use reconnect::{
     Backoff, CONNECT_TIMEOUT, InputFate, Link, LinkAction, LinkEvent, LinkPhase, RECONNECT_FIRST,
     RECONNECT_MAX,

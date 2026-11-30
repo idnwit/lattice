@@ -169,7 +169,7 @@ mod restart {
             .await
             .unwrap();
         let saved = std::sync::Mutex::new(None);
-        let server = PairingServer::new(
+        let (mut server, _invites) = PairingServer::new(
             "test-deck".to_owned(),
             |w: &PairedWorker| {
                 *saved.lock().unwrap() = Some(w.clone());
@@ -197,7 +197,7 @@ mod restart {
         let cli = tokio::task::spawn_blocking(move || child.wait_with_output().unwrap());
         let sleep = || tokio::time::sleep(lattice_sync_proto::PAIR_TIMEOUT);
         let out = tokio::select! {
-            e = serve_pairings(&transport, &server, sleep) => panic!("deck stopped: {e:?}"),
+            e = serve_pairings(&transport, server, sleep) => panic!("deck stopped: {e:?}"),
             out = cli => out.unwrap(),
         };
         let text = String::from_utf8_lossy(&out.stdout).into_owned();

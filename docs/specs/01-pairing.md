@@ -20,6 +20,10 @@ Implemented (M2.9) in `lattice-sync-proto`, `lattice-deck-core`, `lattice-deck`,
 1. `Add worker` on a deck (the `+` at the end of the worker rail) creates an invite. It holds the deck contact (which names the deck NodeId) and a 32-byte one-time secret from the OS RNG. Only the deck GUI makes invites. It holds one invite, in memory.
 2. The invite moves through the states in Data › Invite states. The deck shows the code only in `Waiting`. It enters `Waiting` once it has a contact: registered at its home relay (`lattice.connectivity.relay`, 10-settings.md), or relay `none` (02-connectivity.md, rule 18). Only a relay id error (`relay.id_changed`, `relay.no_id`) ends the invite with its code. A relay timeout keeps it in `Registering`, retrying, until `INVITE_TTL`.
 3. `+` while `Waiting` shows the same invite. `New invite` replaces it; the old secret stops working at once. The deck enforces `INVITE_TTL` = 300 s; then the invite ends `expired`. The code carries no expiry.
+3a. One task owns the invite: the task that serves pairing connections (`.rules/architecture.md` › Ownership: no locks). Other tasks set or change it only by command, each with a oneshot reply.
+   - The command queue holds `INVITE_COMMANDS` = 4 commands (proposed). A command on a full queue waits for room; none is dropped.
+   - A pairing request is checked against the invite current when its `PairRequest` arrives. A request in flight under a replaced invite meets the new secret.
+   - Once the serving task ends, every command fails at once with `deck.pairing_endpoint`, and the invite ends with that code.
 4. While `Waiting`, the deck serves a pairing connection from any NodeId, known or not. So a paired worker can pair again, for example with a new contact. Outside `Waiting`, it serves no pairing and closes connections from unknown NodeIds at once as refused.
    - Each pairing connection must deliver `PairRequest` within `PAIR_TIMEOUT`, else the deck refuses it.
    - The deck serves at most 8 pairing connections at once (proposed). It refuses extra ones at once.
@@ -207,6 +211,7 @@ Checks per [.rules/verification.md](../../.rules/verification.md). Implemented: 
 10. A deleted allowlist line is refused within 2 s and never written back; open connections of that deck close. Check: tests `a_deleted_allowlist_line_is_refused_and_never_rewritten`, `a_deleted_allowlist_line_closes_open_connections`.
 11. A `PairRequest` whose contact names another NodeId than the TLS key is refused and saves nothing. Check: test `a_contact_for_another_node_is_refused`.
 12. A `deck/workers` line in the M2.9 form reads as the same worker and contact `host:port`, and its relay id seeds the pin. Check: tests `an_m2_9_worker_line_still_reads`, `an_m2_9_relay_id_seeds_the_pin`.
+13. Only the serving task changes the invite (rule 3a). A request in flight under a replaced invite is refused with the old secret. The owner answers commands while every pairing connection is in flight. No invite command waits forever once that task ended. A `Paired` dialog never shows a later `Ended`. Check: type (`serve_pairings` owns `PairingServer`; clippy `disallowed_types`), tests `a_replaced_invite_refuses_a_request_in_flight_with_the_old_secret`, `the_owner_answers_while_every_connection_is_in_flight`, `calls_fail_and_never_hang_once_the_owner_ends`, `a_full_queue_waits_for_the_owner`, `a_paired_invite_never_shows_ended`.
 
 ## UI
 

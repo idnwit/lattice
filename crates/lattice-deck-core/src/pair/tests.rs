@@ -44,6 +44,8 @@ fn waiting() -> PendingInvite {
 mod fake;
 use fake::{Closed, Scripted, Workers};
 
+mod invites;
+
 /// What a scripted worker does.
 #[derive(Clone, Copy, PartialEq)]
 enum Script {
@@ -116,7 +118,7 @@ type Log = Arc<Mutex<Vec<String>>>;
 type Server =
     PairingServer<Box<dyn Fn(&PairedWorker) -> Result<(), String>>, Box<dyn Fn(&PairedWorker)>>;
 
-fn server(log: &Log, fail_save: bool) -> Server {
+fn server(log: &Log, fail_save: bool) -> (Server, Invites) {
     let saved = log.clone();
     let heard = log.clone();
     PairingServer::new(
@@ -135,9 +137,10 @@ fn server(log: &Log, fail_save: bool) -> Server {
     )
 }
 
-/// Runs `body` while the deck serves pairings on a fresh fake transport.
+/// Runs `body` while the deck serves pairings on a fresh fake transport; the server ends
+/// with it.
 async fn with_deck<F: Future<Output = ()>>(
-    server: &Server,
+    server: Server,
     body: impl FnOnce(mpsc::UnboundedSender<Scripted>) -> F,
 ) {
     let (tx, rx) = mpsc::unbounded_channel();
@@ -153,9 +156,9 @@ async fn with_deck<F: Future<Output = ()>>(
 #[tokio::test]
 async fn deck_saves_before_pair_ok() {
     let log = Log::default();
-    let srv = server(&log, false);
+    let (mut srv, invites) = server(&log, false);
     srv.set_invite(waiting());
-    with_deck(&srv, |tx| async move {
+    with_deck(srv, |tx| async move {
         let (bad, bad_task) = dial(&tx, id(3), wrong(), Script::Request);
         assert_eq!(
             bad_task.await.unwrap(),
@@ -187,19 +190,25 @@ async fn deck_saves_before_pair_ok() {
             None,
             "a successful connection is never closed"
         );
+        let phase = phase(&invites).await;
+        assert_eq!(phase, Some(InvitePhase::Paired("build 01".to_owned())));
     })
     .await;
-    let phase = srv.with_invite(|i| i.phase().clone());
-    assert_eq!(phase, Some(InvitePhase::Paired("build 01".to_owned())));
+}
+
+/// The current invite's phase, read from its owner.
+async fn phase(invites: &Invites) -> Option<InvitePhase> {
+    let invite = invites.read().await.expect("the owner serves");
+    invite.map(|i| i.phase().clone())
 }
 
 /// specs/01-pairing.md, Invariant 3: concurrent valid requests, one winner.
 #[tokio::test]
 async fn pair_secret_is_single_use() {
     let log = Log::default();
-    let srv = server(&log, false);
+    let (mut srv, _invites) = server(&log, false);
     srv.set_invite(waiting());
-    with_deck(&srv, |tx| async move {
+    with_deck(srv, |tx| async move {
         let conns: Vec<_> = (2..6)
             .map(|seed| dial(&tx, id(seed), secret(), Script::Request))
             .collect();
@@ -229,16 +238,13 @@ async fn pair_secret_is_single_use() {
 #[tokio::test]
 async fn an_unknown_node_outside_waiting_is_refused() {
     let log = Log::default();
-    let srv = server(&log, false);
-    with_deck(&srv, |tx| async move {
+    let (srv, invites) = server(&log, false);
+    with_deck(srv, |tx| async move {
         // No invite at all.
         let (none, _t) = dial(&tx, id(3), secret(), Script::Silent);
         srv_refused(&none).await;
-    })
-    .await;
-    // An invite still registering: no code shown, nothing served.
-    srv.set_invite(PendingInvite::new(secret()));
-    with_deck(&srv, |tx| async move {
+        // An invite still registering: no code shown, nothing served.
+        invites.set(PendingInvite::new(secret())).await.unwrap();
         let (slot, _t) = dial(&tx, id(4), secret(), Script::Silent);
         srv_refused(&slot).await;
     })
@@ -261,15 +267,15 @@ async fn srv_refused(slot: &Closed) {
 #[tokio::test]
 async fn a_known_worker_can_pair_again() {
     let log = Log::default();
-    let srv = server(&log, false);
-    for _ in 0..2 {
-        srv.set_invite(waiting());
-        with_deck(&srv, |tx| async move {
+    let (srv, invites) = server(&log, false);
+    with_deck(srv, |tx| async move {
+        for _ in 0..2 {
+            invites.set(waiting()).await.unwrap();
             let (_slot, task) = dial(&tx, id(2), secret(), Script::Request);
             assert!(matches!(task.await.unwrap(), Some(Message::PairOk { .. })));
-        })
-        .await;
-    }
+        }
+    })
+    .await;
     let saves = log
         .lock()
         .unwrap()
@@ -283,9 +289,9 @@ async fn a_known_worker_can_pair_again() {
 #[tokio::test]
 async fn a_ninth_pairing_connection_is_refused() {
     let log = Log::default();
-    let srv = server(&log, false);
+    let (mut srv, _invites) = server(&log, false);
     srv.set_invite(waiting());
-    with_deck(&srv, |tx| async move {
+    with_deck(srv, |tx| async move {
         let first: Vec<_> = (0..MAX_PAIRING_CONNS)
             .map(|_| dial(&tx, id(3), secret(), Script::Silent))
             .collect();
@@ -303,9 +309,9 @@ async fn a_ninth_pairing_connection_is_refused() {
 #[tokio::test(start_paused = true)]
 async fn a_silent_connection_is_refused_after_the_pair_timeout() {
     let log = Log::default();
-    let srv = server(&log, false);
+    let (mut srv, _invites) = server(&log, false);
     srv.set_invite(waiting());
-    with_deck(&srv, |tx| async move {
+    with_deck(srv, |tx| async move {
         let (slot, _t) = dial(&tx, id(3), secret(), Script::Silent);
         tokio::time::sleep(PAIR_TIMEOUT - Duration::from_millis(10)).await;
         assert_eq!(closed(&slot), None);
@@ -323,19 +329,18 @@ async fn a_silent_connection_is_refused_after_the_pair_timeout() {
 #[tokio::test]
 async fn a_failed_save_refuses_and_ends_the_invite() {
     let log = Log::default();
-    let srv = server(&log, true);
+    let (mut srv, invites) = server(&log, true);
     srv.set_invite(waiting());
-    with_deck(&srv, |tx| async move {
+    with_deck(srv, |tx| async move {
         let (slot, task) = dial(&tx, id(2), secret(), Script::Request);
         assert_eq!(task.await.unwrap(), None);
         assert_eq!(closed(&slot), Some(CloseReason::Refused));
+        assert_eq!(
+            phase(&invites).await,
+            Some(InvitePhase::Ended("deck.workers_write".to_owned()))
+        );
     })
     .await;
-    let phase = srv.with_invite(|i| i.phase().clone());
-    assert_eq!(
-        phase,
-        Some(InvitePhase::Ended("deck.workers_write".to_owned()))
-    );
     assert!(log.lock().unwrap().is_empty(), "no paired event");
 }
 
@@ -343,15 +348,15 @@ async fn a_failed_save_refuses_and_ends_the_invite() {
 #[tokio::test]
 async fn a_contact_for_another_node_is_refused() {
     let log = Log::default();
-    let srv = server(&log, false);
+    let (mut srv, invites) = server(&log, false);
     srv.set_invite(waiting());
-    with_deck(&srv, |tx| async move {
+    with_deck(srv, |tx| async move {
         let (slot, task) = dial(&tx, id(2), secret(), Script::OtherContact);
         assert_eq!(task.await.unwrap(), None, "no PairOk");
         assert_eq!(closed(&slot), Some(CloseReason::Refused));
+        let phase = phase(&invites).await;
+        assert_eq!(phase, Some(InvitePhase::Waiting), "the secret stays unused");
     })
     .await;
     assert!(log.lock().unwrap().is_empty(), "nothing saved");
-    let phase = srv.with_invite(|i| i.phase().clone());
-    assert_eq!(phase, Some(InvitePhase::Waiting), "the secret stays unused");
 }
