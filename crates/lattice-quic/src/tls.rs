@@ -30,8 +30,8 @@ pub(crate) const ALPN: &[u8] = b"lattice/1";
 /// Server name sent in the handshake. Unused for auth: the key is pinned.
 pub(crate) const SERVER_NAME: &str = "lattice";
 
-/// QUIC keep-alive: the only per-connection heartbeat, well below [`SURVIVE_OUTAGE`] and the NAT mapping
-/// lifetime (specs/02-connectivity.md, Loss detection; 10-netcore.md › Timers; proposed).
+/// QUIC keep-alive, well below [`SURVIVE_OUTAGE`]: peer pings never reach quinn-proto
+/// (specs/02-connectivity.md, Loss detection; 10-netcore.md › Timers; proposed).
 const KEEP_ALIVE: Duration = Duration::from_secs(5);
 
 /// The QUIC idle timeout: a connection with no packet for this long ends, so an outage

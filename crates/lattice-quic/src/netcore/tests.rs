@@ -3,7 +3,7 @@
 
 use super::*;
 use lattice_key::SecretKeyBytes;
-use lattice_relay_proto::{ObservedAddr, RelayMsg, Token, decode, encode};
+use lattice_relay_proto::{ObservedAddr, PeerMsg, RelayMsg, Token, decode, encode};
 
 /// Scenario times are ms from t = 0, which sits this far into the node's clock, so negative
 /// times exist (11-recovery-scenarios.md).
@@ -79,6 +79,27 @@ pub(super) fn recv(src: NodeId) -> Vec<u8> {
     })
 }
 
+/// A `RECV` from the worker carrying `msg` (13-path-control.md, rule 2).
+pub(super) fn recv_peer(msg: PeerMsg) -> Vec<u8> {
+    wire(&RelayMsg::Recv {
+        src: worker(),
+        packet: &msg.encode(),
+    })
+}
+
+/// Each `PEER_PING` sent inside a `SEND`: relay, `t`.
+pub(super) fn pings(actions: &[Action]) -> Vec<(SocketAddr, u64)> {
+    sent(actions)
+        .filter_map(|(to, bytes)| match decode(bytes) {
+            Ok(RelayMsg::Send { packet, .. }) => match PeerMsg::decode(packet)? {
+                PeerMsg::Ping(t) => Some((to, t)),
+                PeerMsg::Pong(_) => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
 /// Each `REGISTER` sent: relay, nonce, cookie.
 pub(super) fn registers(actions: &[Action]) -> Vec<(SocketAddr, [u8; 16], [u8; 16])> {
     sent(actions)
@@ -86,14 +107,6 @@ pub(super) fn registers(actions: &[Action]) -> Vec<(SocketAddr, [u8; 16], [u8; 1
             Ok(RelayMsg::Register { nonce, cookie, .. }) => Some((to, nonce, cookie)),
             _ => None,
         })
-        .collect()
-}
-
-/// Each `KEEPALIVE` sent, by relay.
-pub(super) fn keepalives(actions: &[Action]) -> Vec<SocketAddr> {
-    sent(actions)
-        .filter(|(_, bytes)| matches!(decode(bytes), Ok(RelayMsg::Keepalive { .. })))
-        .map(|(to, _)| to)
         .collect()
 }
 
@@ -114,6 +127,15 @@ pub(super) fn statuses(actions: &[Action]) -> Vec<Status> {
         .collect()
 }
 
+/// `Status` as (via, poke) for the worker: where it goes, and switches.
+pub(super) fn routes(actions: &[Action]) -> Vec<(SocketAddr, bool)> {
+    statuses(actions)
+        .iter()
+        .filter(|s| s.peer == worker())
+        .map(|s| (s.via, s.poke))
+        .collect()
+}
+
 /// `Status` as (healthy, poke) for the worker.
 pub(super) fn health(actions: &[Action]) -> Vec<(bool, bool)> {
     statuses(actions)
@@ -121,6 +143,21 @@ pub(super) fn health(actions: &[Action]) -> Vec<(bool, bool)> {
         .filter(|s| s.peer == worker())
         .map(|s| (s.healthy, s.poke))
         .collect()
+}
+
+/// The worker answers a `PEER_PING` after this many ms (11-recovery-scenarios.md ›
+/// Assumptions: deck–worker 60 ms).
+pub(super) const PING_RTT: i64 = 60;
+
+/// The network of [`Sim::run`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Net {
+    /// Every `PEER_PING` is answered.
+    Up,
+    /// Nothing is answered.
+    Down,
+    /// Every send to `R` fails with `unreachable`.
+    Fail,
 }
 
 /// One node's core, fed by hand.
@@ -158,8 +195,8 @@ impl Sim {
         self.core.handle(now, wall, event)
     }
 
-    pub(super) fn tick(&mut self, ms: i64, sent: &[NodeId]) -> Vec<Action> {
-        self.at(ms, Event::Tick { sent }).actions
+    pub(super) fn tick(&mut self, ms: i64) -> Vec<Action> {
+        self.at(ms, Event::Tick).actions
     }
 
     pub(super) fn from(&mut self, ms: i64, relay: SocketAddr, bytes: &[u8]) -> Step {
@@ -177,15 +214,15 @@ impl Sim {
 
     /// Registers at `R` by `ms`: the first `REGISTER` and its `REG_OK`.
     pub(super) fn registered(&mut self, ms: i64) {
-        let regs = registers(&self.tick(ms, &[]));
+        let regs = registers(&self.tick(ms));
         let (to, nonce, _) = regs[0];
         assert_eq!(to, r());
         self.from(ms, r(), &reg_ok(nonce, 4000, 1));
         assert!(self.core.relays.home().unwrap().client.is_registered());
     }
 
-    /// Registered at `R` by `last_rx` − 4000; a connection routed the worker through it,
-    /// and it was heard at `last_rx`.
+    /// Registered at `R` by `last_rx` − 4000; a connection routed the worker through it
+    /// then, and it was heard at `last_rx`. Its path is new: no ping went out yet.
     pub(super) fn linked(last_rx: i64) -> Self {
         let mut s = Self::new();
         s.registered(last_rx - 4000);
@@ -194,9 +231,32 @@ impl Sim {
         s
     }
 
-    /// Ticks at every deadline until `ms`. With `fail`, every send to `R` fails with
-    /// `unreachable` at once. Returns every action with its time.
-    pub(super) fn run_until(&mut self, ms: i64, fail: bool) -> Vec<(Duration, Action)> {
+    /// The worker routed through `R` at `start`, so the deck ticks at `start` + k·1000.
+    /// The network works until `until`: each `PEER_PING` gets its `PEER_PONG` after
+    /// [`PING_RTT`] ms.
+    pub(super) fn up(start: i64, until: i64) -> Self {
+        let mut s = Self::new();
+        s.registered(start - 1000);
+        s.core.route(t(start), worker(), r());
+        s.run(until, Net::Up);
+        s
+    }
+
+    /// Feeds the `PEER_PONG` of each `PEER_PING` in `actions` [`PING_RTT`] ms after `ms`.
+    pub(super) fn answer(&mut self, ms: i64, actions: &[Action]) -> Vec<Action> {
+        let mut out = Vec::new();
+        for (via, t) in pings(actions) {
+            out.extend(
+                self.from(ms + PING_RTT, via, &recv_peer(PeerMsg::Pong(t)))
+                    .actions,
+            );
+        }
+        out
+    }
+
+    /// Ticks at every deadline until `ms`, the network as `net` says. Returns every action
+    /// with its time.
+    pub(super) fn run(&mut self, ms: i64, net: Net) -> Vec<(Duration, Action)> {
         let mut log = Vec::new();
         let mut last = None;
         while let Some(d) = self.core.deadline().filter(|d| *d < t(ms)) {
@@ -205,9 +265,15 @@ impl Sim {
                 "the deadline {d:?} does not move"
             );
             last = Some(d);
-            let acts = self.at_time(d, Event::Tick { sent: &[] }).actions;
+            // An overdue deadline fires now, as in the owner loop.
+            let d = d.max(self.now);
+            let acts = self.at_time(d, Event::Tick).actions;
+            let at = i64::try_from(d.as_millis()).expect("ms fit") - T0;
+            if net == Net::Up && at + PING_RTT < ms {
+                self.answer(at, &acts);
+            }
             for a in acts {
-                if fail && matches!(&a, Action::Send { to, .. } if *to == r()) {
+                if net == Net::Fail && matches!(&a, Action::Send { to, .. } if *to == r()) {
                     let kind = FailKind::Unreachable;
                     self.at_time(d, Event::SendFailed { to: r(), kind });
                 }
@@ -230,7 +296,8 @@ fn netcore_has_no_io_imports() {
         ("netcore.rs", include_str!("../netcore.rs")),
         ("relays.rs", include_str!("relays.rs")),
         ("round.rs", include_str!("round.rs")),
-        ("stall.rs", include_str!("stall.rs")),
+        ("path.rs", include_str!("path.rs")),
+        ("peer.rs", include_str!("peer.rs")),
         ("nonce.rs", include_str!("nonce.rs")),
         ("config.rs", include_str!("config.rs")),
     ];
@@ -285,7 +352,7 @@ fn a_send_failure_is_a_loss_not_an_error() {
 fn network_change_reregisters_every_relay_at_once() {
     let mut s = Sim::linked(-1000);
     s.core.acquire(x(), id(101)).unwrap();
-    let regs = registers(&s.tick(-900, &[]));
+    let regs = registers(&s.tick(-900));
     s.from(-900, x(), &reg_ok(regs[0].1, 4000, 2));
     let sent: Vec<_> = registers(&s.changed(0)).iter().map(|r| r.0).collect();
     assert_eq!(sent, [r(), x()], "one REGISTER per registration, same step");
@@ -293,11 +360,11 @@ fn network_change_reregisters_every_relay_at_once() {
 
 /// Invariant 2, rule 13 exception.
 #[test]
-fn a_network_change_inside_a_fresh_round_sends_nothing() {
+fn a_network_change_inside_a_fresh_round_sends_no_register() {
     let mut s = Sim::linked(-1000);
     assert_eq!(registers(&s.changed(0)).len(), 1);
     assert!(
-        s.changed(500).is_empty(),
+        registers(&s.changed(500)).is_empty(),
         "coalesced: younger than REGISTER_FAST"
     );
     s.failed(600, r());
@@ -306,45 +373,5 @@ fn a_network_change_inside_a_fresh_round_sends_nothing() {
         registers(&s.changed(1700)).len(),
         1,
         "older than REGISTER_FAST"
-    );
-}
-
-/// Invariant 5: a wall-clock jump on any event, or a late tick, is a network change.
-#[test]
-fn wake_marks_every_registration_suspect() {
-    let mut s = Sim::linked(-1000);
-    s.core.acquire(x(), id(101)).unwrap();
-    s.tick(-900, &[]);
-    s.skew_ms = 600_000;
-    let regs = registers(&s.tick(-800, &[]));
-    assert_eq!(regs.iter().filter(|g| g.0 == r()).count(), 1, "home");
-    assert_eq!(regs.iter().filter(|g| g.0 == x()).count(), 1, "extra");
-}
-
-#[test]
-fn a_wake_seen_on_a_recv_counts() {
-    let mut s = Sim::linked(-1000);
-    s.skew_ms = 10_000;
-    let step = s.from(0, r(), &recv(worker()));
-    assert!(step.packet.is_some());
-    assert_eq!(registers(&step.actions).len(), 1);
-}
-
-#[test]
-fn a_late_tick_is_a_wake() {
-    let mut s = Sim::linked(-1000);
-    let due = s.core.deadline().unwrap();
-    let late = due + WAKE_JUMP;
-    let acts = s.at_time(late, Event::Tick { sent: &[] }).actions;
-    assert_eq!(registers(&acts).len(), 1, "a suspended process woke");
-    let mut s = Sim::linked(-1000);
-    let due = s.core.deadline().unwrap();
-    let acts = s.at_time(
-        due + WAKE_JUMP - Duration::from_millis(1),
-        Event::Tick { sent: &[] },
-    );
-    assert!(
-        registers(&acts.actions).is_empty(),
-        "late, but not by WAKE_JUMP"
     );
 }

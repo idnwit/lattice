@@ -327,21 +327,3 @@ fn a_duplicate_cookie_is_ignored() {
     c.register(&node(1), [3; 16], 1, &mut out);
     assert_eq!(cookie_in(&out), Some([9; 16]), "the cookie is kept");
 }
-
-/// 10-netcore.md, rule 10: a stall probe goes out at once, due or not, and only with a token.
-#[test]
-fn a_keepalive_now_goes_out_only_while_registered() {
-    let mut c = RelayClient::new(Some(id(0)));
-    let mut out = Vec::new();
-    assert!(!c.keepalive_now(Duration::ZERO, &mut out));
-    assert!(out.is_empty());
-    assert_eq!(c.keepalive_deadline(), None);
-    sent(&mut c, NONCE);
-    c.on_datagram(Duration::ZERO, &reg_ok(NONCE, 1));
-    let t = Duration::from_secs(3);
-    assert!(c.keepalive_now(t, &mut out));
-    assert!(matches!(decode(&out), Ok(RelayMsg::Keepalive { .. })));
-    assert_eq!(c.keepalive_deadline(), Some(t + KEEPALIVE_INTERVAL));
-    c.on_datagram(t + Duration::from_millis(30), &pong(4000));
-    assert_eq!(c.rtt(), Some(Duration::from_millis(30)));
-}

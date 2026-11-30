@@ -4,6 +4,7 @@ use super::*;
 use crate::codec::{RelayMsg, decode, encode};
 use lattice_key::{NodeKey, SecretKeyBytes};
 
+mod peer;
 mod register;
 
 const SECRET: [u8; 32] = [42; 32];

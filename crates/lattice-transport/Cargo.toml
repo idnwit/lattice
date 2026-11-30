@@ -1,6 +1,6 @@
 [package]
 name = "lattice-transport"
-description = "Transport contract: Transport and Conn traits, PathInfo, path-selection FSM. Sans-IO."
+description = "Transport contract: Transport and Conn traits, PathInfo, LinkStatus. Sans-IO."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,10 +11,6 @@ publish.workspace = true
 bytes.workspace = true
 lattice-key.workspace = true
 thiserror.workspace = true
-
-# Test-only: path FSM simulation (.rules/verification.md, path selection scope).
-[dev-dependencies]
-proptest.workspace = true
 
 [lints]
 workspace = true

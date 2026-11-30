@@ -11,16 +11,22 @@ impl NetCore {
         self.relays.get(addr).is_some_and(|r| r.round.is_some())
     }
 
-    /// The peer's health and whether it has unanswered sends.
-    pub(crate) fn peer_state(&self, peer: NodeId) -> Option<(bool, bool)> {
-        let p = self.peers.get(&peer)?;
-        Some((p.healthy, p.unanswered_since.is_some()))
+    /// The peer's health; `None` while untracked.
+    pub(crate) fn peer_healthy(&self, peer: NodeId) -> Option<bool> {
+        self.peers.get(&peer).map(|p| p.healthy())
+    }
+
+    /// Adds a second relay path to `peer` through `via`, as M2.5 will add a direct one.
+    pub(crate) fn add_path(&mut self, peer: NodeId, via: SocketAddr) {
+        if let Some(p) = self.peers.get_mut(&peer) {
+            p.paths.push(super::path::Path::new(via, false));
+        }
     }
 
     /// Routes `peer` through `addr`, as a `RECV` from there would.
     pub(crate) fn set_route(&mut self, peer: NodeId, addr: SocketAddr) {
         if let Some(p) = self.peers.get_mut(&peer) {
-            p.via = addr;
+            p.reroute(addr);
         }
     }
 }

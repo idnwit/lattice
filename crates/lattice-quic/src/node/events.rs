@@ -1,12 +1,15 @@
 //! quinn-proto events after each input: endpoint events, handshakes, losses, drains
 //! (12-node.md, rules 20 and 22).
 
+use super::conn::ConnState;
 use super::{CallId, ConnKey, Drain, NewConn, Node, Origin, Output, SHUTDOWN_WAIT, Value};
+use crate::netcore::NetCore;
 use crate::tls;
+use lattice_key::NodeId;
 use lattice_transport::{CloseReason, TransportError};
 use quinn_proto::rustls::pki_types::CertificateDer;
 use quinn_proto::{ConnectionError, Event, TransportErrorCode};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// TLS alert `access_denied`: our verifier refused the dialed peer's key (rustls maps
 /// `ApplicationVerificationFailure` to it).
@@ -62,7 +65,6 @@ impl Node {
             return;
         };
         c.serve(&mut self.out);
-        c.publish_rtt(&mut self.out);
         let ended = c.lost.is_some() || c.quinn.is_none();
         let held = if ended { c.held.take() } else { None };
         let gone = c.quinn.is_none() && c.unheld();
@@ -81,6 +83,7 @@ impl Node {
 
     /// A handshake ended: dialers get the connection; an inbound one waits for `accept`.
     fn connected(&mut self, key: ConnKey, at: Instant) {
+        let now = at.saturating_duration_since(self.epoch);
         let Some(c) = self.conns.get_mut(&key) else {
             return;
         };
@@ -89,7 +92,7 @@ impl Node {
             let Some(peer) = c.peer else {
                 return;
             };
-            c.seed_health(self.netcore.healthy(peer));
+            seed(&mut self.netcore, c, now, peer);
             let (link, datagram_max) = (c.link(), c.datagram_max());
             for (i, id) in c.dialers.drain(..).enumerate() {
                 let origin = if i == 0 {
@@ -123,7 +126,7 @@ impl Node {
             return;
         };
         c.peer = Some(peer);
-        c.seed_health(self.netcore.healthy(peer));
+        seed(&mut self.netcore, c, now, peer);
         // Access control is the host's job (device list), not L1's. A live connection the
         // reuse table holds stays there (D4).
         let held = self.reuse.get(&peer).copied();
@@ -254,4 +257,13 @@ pub(crate) fn conn_err(e: ConnectionError) -> TransportError {
             TransportError::Io(e.to_string())
         }
     }
+}
+
+/// At establishment: a direct connection becomes a path `NetCore` pings, and the
+/// connection takes its peer's health and RTT (12-node.md, rule 12).
+fn seed(netcore: &mut NetCore, c: &mut ConnState, now: Duration, peer: NodeId) {
+    if let Some(addr) = c.direct_addr() {
+        netcore.route_direct(now, peer, addr);
+    }
+    c.seed_link(netcore.link(peer));
 }

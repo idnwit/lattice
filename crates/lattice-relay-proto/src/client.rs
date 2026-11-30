@@ -213,23 +213,6 @@ impl RelayClient {
         true
     }
 
-    /// Writes a `KEEPALIVE` into `out` now, due or not: a stall probe (10-netcore.md,
-    /// rule 10). Returns false, writing nothing, while unregistered.
-    pub fn keepalive_now(&mut self, now: Duration, out: &mut Vec<u8>) -> bool {
-        let State::Registered {
-            token,
-            next_keepalive,
-            ..
-        } = &mut self.state
-        else {
-            return false;
-        };
-        *next_keepalive = now.saturating_add(KEEPALIVE_INTERVAL);
-        encode(&RelayMsg::Keepalive { token: *token }, out);
-        self.keepalive_at = Some(now);
-        true
-    }
-
     /// Next time [`RelayClient::poll_keepalive`] must run, ignoring any `REGISTER` due:
     /// for a driver that sends `REGISTER`s on its own timer (10-netcore.md, rounds).
     /// `None` while unregistered or stopped.

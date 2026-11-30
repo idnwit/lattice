@@ -5,27 +5,30 @@ use super::*;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
 
-/// One generated event; answers name the last `REGISTER`'s nonce.
+/// One generated event; answers name the last `REGISTER`'s nonce and the last
+/// `PEER_PING`'s `t`.
 #[derive(Debug, Clone, Copy)]
 enum Ev {
-    Tick { sent: bool },
+    Tick,
     Changed,
     Failed,
     PongSame,
     PongNew,
     Recv,
+    PeerPong,
     Cookie,
     RegOk,
 }
 
 fn ev() -> impl Strategy<Value = Ev> {
     prop_oneof![
-        any::<bool>().prop_map(|sent| Ev::Tick { sent }),
+        Just(Ev::Tick),
         Just(Ev::Changed),
         Just(Ev::Failed),
         Just(Ev::PongSame),
         Just(Ev::PongNew),
         Just(Ev::Recv),
+        Just(Ev::PeerPong),
         Just(Ev::Cookie),
         Just(Ev::RegOk),
     ]
@@ -36,26 +39,39 @@ fn run() -> impl Strategy<Value = Vec<(u16, Ev)>> {
     proptest::collection::vec((0u16..4000, ev()), 1..60)
 }
 
-/// Feeds `e` at `ms`; `nonce` tracks the last `REGISTER`.
-fn feed(s: &mut Sim, ms: i64, e: Ev, nonce: &mut [u8; 16], port: &mut u16) -> Vec<Action> {
+/// What answers name: the last `REGISTER` nonce, the relay's view of our port, the last
+/// `PEER_PING`'s `t`.
+#[derive(Debug, Default)]
+struct Seen {
+    nonce: [u8; 16],
+    port: u16,
+    ping: u64,
+}
+
+/// Feeds `e` at `ms`.
+fn feed(s: &mut Sim, ms: i64, e: Ev, seen: &mut Seen) -> Vec<Action> {
     let acts = match e {
-        Ev::Tick { sent } => {
-            let peers = [worker()];
-            s.tick(ms, if sent { &peers } else { &[] })
-        }
+        Ev::Tick => s.tick(ms),
         Ev::Changed => s.changed(ms),
         Ev::Failed => s.failed(ms, r()),
-        Ev::PongSame => s.from(ms, r(), &pong(*port)).actions,
+        Ev::PongSame => s.from(ms, r(), &pong(seen.port)).actions,
         Ev::PongNew => {
-            *port = port.wrapping_add(1);
-            s.from(ms, r(), &pong(*port)).actions
+            seen.port = seen.port.wrapping_add(1);
+            s.from(ms, r(), &pong(seen.port)).actions
         }
         Ev::Recv => s.from(ms, r(), &recv(worker())).actions,
-        Ev::Cookie => s.from(ms, r(), &cookie(Some(id(100)), *nonce)).actions,
-        Ev::RegOk => s.from(ms, r(), &reg_ok(*nonce, *port, 3)).actions,
+        Ev::PeerPong => {
+            let msg = lattice_relay_proto::PeerMsg::Pong(seen.ping);
+            s.from(ms, r(), &recv_peer(msg)).actions
+        }
+        Ev::Cookie => s.from(ms, r(), &cookie(Some(id(100)), seen.nonce)).actions,
+        Ev::RegOk => s.from(ms, r(), &reg_ok(seen.nonce, seen.port, 3)).actions,
     };
     if let Some(n) = registers(&acts).last() {
-        *nonce = n.1;
+        seen.nonce = n.1;
+    }
+    if let Some(p) = pings(&acts).last() {
+        seen.ping = p.1;
     }
     acts
 }
@@ -64,31 +80,33 @@ fn feed(s: &mut Sim, ms: i64, e: Ev, nonce: &mut [u8; 16], port: &mut u16) -> Ve
 #[derive(Debug, Clone, Copy)]
 struct Before {
     round: bool,
-    probing: bool,
     stalled: bool,
-    port: u16,
 }
 
-fn before(s: &Sim, port: u16) -> Before {
+fn before(s: &Sim) -> Before {
     let home = s.core.relays.home().expect("home");
     Before {
         round: home.round.is_some(),
-        probing: home.probe.is_some(),
-        stalled: s.core.peers.get(&worker()).is_some_and(|p| !p.healthy),
-        port,
+        stalled: s.core.peer_healthy(worker()) == Some(false),
     }
 }
 
-/// Invariant 9's oracle: may this event poke?
-fn may_poke(b: Before, e: Ev, s: &Sim) -> bool {
-    let observed = s.core.relays.home().and_then(|h| h.client.observed());
-    let same = observed.is_some_and(|o| o.addr().port() == b.port);
+/// Invariant 9's oracle: may this event poke? One path: no switch.
+fn may_poke(b: Before, e: Ev) -> bool {
     match e {
         Ev::RegOk => b.round,
-        Ev::PongSame => b.probing && same,
-        Ev::Recv => b.stalled,
+        Ev::PeerPong => b.stalled,
         _ => false,
     }
+}
+
+/// A linked deck with the counters [`feed`] needs.
+fn start() -> (Sim, Seen) {
+    let seen = Seen {
+        port: 4000,
+        ..Seen::default()
+    };
+    (Sim::linked(-1000), seen)
 }
 
 /// A relay at `R` answering each `REGISTER` after `rtt`: a `COOKIE`, or with the cookie a
@@ -118,7 +136,11 @@ fn registers_within(rtt: u64, flap: Option<u64>, until: u64) -> Option<u64> {
         if s.core.relays.home()?.round.is_none() {
             return Some(now);
         }
-        let deadline = s.core.deadline().map(|d| d.as_millis() as u64 - 1_000_000);
+        // An overdue deadline fires now, as in the owner loop.
+        let deadline = s
+            .core
+            .deadline()
+            .map(|d| (d.as_millis() as u64).saturating_sub(1_000_000).max(now));
         let next_due = due.iter().map(|d| d.0).min();
         now = [deadline, next_due, next_flap]
             .into_iter()
@@ -132,7 +154,7 @@ fn registers_within(rtt: u64, flap: Option<u64>, until: u64) -> Option<u64> {
             next_flap = flap.map(|f| now + f);
             acts = s.changed(ms);
         } else {
-            acts = s.tick(ms, &[]);
+            acts = s.tick(ms);
         }
     }
     None
@@ -149,11 +171,11 @@ proptest! {
     /// later than `REGISTER_RETRY` after the last one.
     #[test]
     fn suspect_implies_register_within_its_wait(events in run()) {
-        let mut s = Sim::linked(-1000);
-        let (mut nonce, mut port, mut ms) = ([0; 16], 4000, 0i64);
+        let (mut s, mut seen) = start();
+        let mut ms = 0i64;
         for (dt, e) in events {
             ms += i64::from(dt);
-            feed(&mut s, ms, e, &mut nonce, &mut port);
+            feed(&mut s, ms, e, &mut seen);
             let home = s.core.relays.home().expect("home");
             if let (Some(round), Some(last)) = (home.round, home.last_register) {
                 prop_assert!(round.wait >= REGISTER_FAST && round.wait <= lattice_relay_proto::REGISTER_RETRY);
@@ -185,36 +207,32 @@ proptest! {
     #[test]
     fn the_same_events_give_the_same_actions(events in run()) {
         let trace = |events: &[(u16, Ev)]| {
-            let mut s = Sim::linked(-1000);
-            let (mut nonce, mut port, mut ms) = ([0; 16], 4000, 0i64);
+            let (mut s, mut seen) = start();
+            let mut ms = 0i64;
             let mut out = Vec::new();
             for (dt, e) in events {
                 ms += i64::from(*dt);
-                out.push(feed(&mut s, ms, *e, &mut nonce, &mut port));
+                out.push(feed(&mut s, ms, *e, &mut seen));
             }
             out
         };
         prop_assert_eq!(trace(&events), trace(&events));
     }
 
-    /// Invariant 9: a poke comes exactly from a round's `REG_OK`, a stall-ending `PONG`
-    /// with an unchanged address, or a healed stall.
+    /// Invariant 9: a poke comes exactly from a round's `REG_OK`, a switch (none on one
+    /// path), or the first `PEER_PONG` after all paths were dead. A relay `PONG` never pokes.
     #[test]
-    fn a_poke_comes_only_from_a_round_end_a_pong_or_a_healed_stall(events in run()) {
-        let mut s = Sim::linked(-1000);
-        let (mut nonce, mut port, mut ms) = ([0; 16], 4000, 0i64);
+    fn a_poke_comes_only_from_a_round_end_a_switch_or_a_heal(events in run()) {
+        let (mut s, mut seen) = start();
+        let mut ms = 0i64;
         for (dt, e) in events {
             ms += i64::from(dt);
-            let b = before(&s, port);
-            let acts = feed(&mut s, ms, e, &mut nonce, &mut port);
+            let b = before(&s);
+            let acts = feed(&mut s, ms, e, &mut seen);
             let poked = health(&acts).iter().any(|h| h.1);
-            let wake = registers(&acts).len() > 1;
-            if poked && !wake {
-                prop_assert!(may_poke(b, e, &s), "{e:?} poked from {b:?}");
-            }
-            if matches!(e, Ev::PongNew) {
-                prop_assert!(!poked, "a new address never pokes");
-            }
+            prop_assert!(!poked || may_poke(b, e), "{e:?} poked from {b:?}");
+            let healed = b.stalled && s.core.peer_healthy(worker()) == Some(true);
+            prop_assert!(!healed || poked, "{e:?} healed without a poke");
         }
     }
 }

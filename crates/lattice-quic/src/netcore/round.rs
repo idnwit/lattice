@@ -30,7 +30,6 @@ pub(super) fn open(reg: &mut Reg, ctx: &mut Ctx<'_>, kind: RoundKind) {
     if reg.client.stopped().is_some() {
         return;
     }
-    reg.probe = None;
     reg.round = Some(Round {
         kind,
         wait: REGISTER_FAST,

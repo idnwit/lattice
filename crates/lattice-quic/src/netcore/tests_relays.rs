@@ -9,7 +9,7 @@ use proptest::test_runner::{Config, RngSeed};
 
 /// Registers every registration with a `REG_OK` at `ms`.
 fn register_all(s: &mut Sim, ms: i64) {
-    for (to, n, _) in registers(&s.tick(ms, &[])) {
+    for (to, n, _) in registers(&s.tick(ms)) {
         s.from(ms, to, &reg_ok(n, 4000, 1));
     }
 }
@@ -38,7 +38,7 @@ fn a_relay_datagram_from_an_unregistered_relay_is_dropped() {
 fn a_dial_registers_at_the_target_relay_and_sends_there() {
     let mut s = Sim::new();
     s.core.acquire(x(), id(101)).unwrap();
-    let regs = registers(&s.tick(0, &[]));
+    let regs = registers(&s.tick(0));
     let sent: Vec<_> = regs.iter().map(|g| g.0).collect();
     assert_eq!(sent, [r(), x()], "one REGISTER per relay");
     for (to, n, _) in regs {
@@ -56,7 +56,7 @@ fn a_direct_node_registers_only_at_a_dialed_relay() {
     assert_eq!(core.deadline(), None, "nothing to do");
     assert!(core.statuses().is_empty());
     core.acquire(x(), id(101)).unwrap();
-    let acts = core.handle(t(0), 1, Event::Tick { sent: &[] }).actions;
+    let acts = core.handle(t(0), 1, Event::Tick).actions;
     assert_eq!(
         registers(&acts).iter().map(|r| r.0).collect::<Vec<_>>(),
         [x()]
@@ -101,7 +101,7 @@ fn a_held_registration_with_another_id_refuses_the_dial() {
         Err(RelayError::IdMismatch),
         "extra"
     );
-    let sent: Vec<_> = registers(&s.tick(0, &[])).iter().map(|r| r.0).collect();
+    let sent: Vec<_> = registers(&s.tick(0)).iter().map(|r| r.0).collect();
     assert_eq!(sent, [r(), x()], "nothing for the refused dials");
     assert_eq!(s.core.acquire(r(), id(100)), Ok(()), "the same id dials");
 }
@@ -136,7 +136,7 @@ fn a_repin_clears_the_cached_cookie() {
         skew_ms: 0,
         now: Duration::ZERO,
     };
-    let n = registers(&s.tick(0, &[]))[0].1;
+    let n = registers(&s.tick(0))[0].1;
     let acts = s.from(0, r(), &cookie(Some(id(100)), n)).actions;
     assert_eq!(registers(&acts)[0].2, [9; 16], "the cookie is used at once");
     assert!(
@@ -146,7 +146,7 @@ fn a_repin_clears_the_cached_cookie() {
     assert_eq!(s.core.statuses()[0].relay_id(), Some(id(100)));
     assert!(s.core.set_home(HomeRelay::unpinned(r())), "re-pin");
     assert_eq!(s.core.statuses()[0].relay_id(), None);
-    assert_eq!(registers(&s.tick(1, &[]))[0].2, [0; 16]);
+    assert_eq!(registers(&s.tick(1))[0].2, [0; 16]);
 }
 
 /// specs/02-connectivity.md, rules 22–24: the code of a stop depends on whose id it was.
@@ -154,7 +154,7 @@ fn a_repin_clears_the_cached_cookie() {
 fn id_errors_map_to_their_codes() {
     let mut s = Sim::new();
     s.core.acquire(x(), id(101)).unwrap();
-    let mut acts = s.tick(0, &[]);
+    let mut acts = s.tick(0);
     for attempt in 1..=i64::from(ID_MISMATCH_LIMIT) {
         let mut next = Vec::new();
         for (to, n, _) in registers(&acts) {
@@ -175,7 +175,7 @@ fn id_errors_map_to_their_codes() {
         skew_ms: 0,
         now: Duration::ZERO,
     };
-    let n = registers(&s.tick(0, &[]))[0].1;
+    let n = registers(&s.tick(0))[0].1;
     s.from(0, r(), &cookie(None, n));
     assert_eq!(
         s.core.statuses()[0].registration(),

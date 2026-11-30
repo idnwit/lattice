@@ -4,16 +4,48 @@ use super::*;
 
 #[test]
 fn relay_and_quic_split_on_first_byte() {
-    let cases: [(&[u8], Datagram); 5] = [
+    let cases: [(&[u8], Datagram); 8] = [
         (&[], Datagram::Unknown),
         (&[0x00], Datagram::Relay),
-        (&[0x3F], Datagram::Relay),
+        (&[0x2F], Datagram::Relay),
+        (&[0x30], Datagram::Peer),
+        (&[0x31], Datagram::Peer),
+        (&[0x3F], Datagram::Peer),
         (&[0x40], Datagram::Quic),
         (&[0xC3], Datagram::Quic),
     ];
     for (bytes, want) in cases {
         assert_eq!(classify(bytes), want, "case={bytes:?}");
     }
+}
+
+/// 13-path-control.md, Wire rules 1 and 4: the bytes, and a `PEER_PONG` as long as its
+/// `PEER_PING`.
+#[test]
+fn peer_ping_and_pong_have_their_wire_form() {
+    use crate::PeerMsg;
+    let ping = PeerMsg::Ping(0x0102_0304_0506_0708).encode();
+    assert_eq!(ping, [0x30, 1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(
+        PeerMsg::Pong(7).encode().len(),
+        ping.len(),
+        "no amplification"
+    );
+    assert_eq!(
+        PeerMsg::decode(&ping),
+        Some(PeerMsg::Ping(0x0102_0304_0506_0708))
+    );
+    assert_eq!(PeerMsg::decode(&ping[..8]), None, "short");
+    assert_eq!(
+        PeerMsg::decode(&[0x32, 0, 0, 0, 0, 0, 0, 0, 0]),
+        None,
+        "unknown type"
+    );
+    assert_eq!(
+        decode(&ping),
+        Err(CodecError::UnknownType),
+        "never a relay message"
+    );
 }
 
 #[test]

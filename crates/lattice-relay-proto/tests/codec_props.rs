@@ -1,4 +1,5 @@
-//! Relay codec properties (01-transport.md, Relay invariants 1 and 3).
+//! Relay codec properties (01-transport.md, Relay invariants 1 and 3), and the peer
+//! control codec (13-path-control.md › Wire).
 
 #![allow(
     clippy::unwrap_used,
@@ -8,7 +9,7 @@
 )]
 
 use lattice_key::{NodeId, NodeKey, SecretKeyBytes, Signature};
-use lattice_relay_proto::{ObservedAddr, RelayMsg, Token, decode, encode};
+use lattice_relay_proto::{ObservedAddr, PeerMsg, RelayMsg, Token, decode, encode};
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
 use std::net::{IpAddr, SocketAddr};
@@ -144,5 +145,16 @@ proptest! {
         let mut wire = Vec::new();
         encode(&m.msg(), &mut wire);
         drop(decode(&wire[..cut.index(wire.len() + 1)]));
+    }
+
+    #[test]
+    fn every_peer_message_roundtrips(t in any::<u64>(), pong in any::<bool>()) {
+        let m = if pong { PeerMsg::Pong(t) } else { PeerMsg::Ping(t) };
+        prop_assert_eq!(PeerMsg::decode(&m.encode()), Some(m));
+    }
+
+    #[test]
+    fn peer_decode_never_panics(bytes in proptest::collection::vec(any::<u8>(), 0..32)) {
+        std::hint::black_box(PeerMsg::decode(&bytes));
     }
 }

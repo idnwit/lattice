@@ -54,7 +54,8 @@
 //! - [`QuicConfig`]: node key, mode (relay or direct-only), bind address.
 //! - [`ConfigError`]: refused configs (non-loopback direct bind).
 //! - [`advertise_ip`]: the local IP a peer reaches us at.
-//! - `NetCore` (internal, `netcore`): registrations, routes, rounds, stalls (10-netcore.md).
+//! - `NetCore` (internal, `netcore`): registrations, rounds, peer pings, path selection
+//!   (10-netcore.md, 13-path-control.md).
 //! - `Node` (internal, `node`): quinn-proto and `NetCore`; `owner` runs it, `handle`
 //!   reaches it.
 

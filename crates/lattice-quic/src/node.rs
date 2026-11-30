@@ -17,7 +17,7 @@ use bytes::BytesMut;
 use lattice_key::{NodeId, NodeKey};
 use lattice_transport::{HomeRelay, PathKind, RelayStatus, TransportError};
 use quinn_proto::{DatagramEvent, Endpoint, Incoming};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::net::SocketAddr;
 use std::ops::Bound;
 use std::sync::Arc;
@@ -98,15 +98,11 @@ pub(crate) struct Node {
     cursor: ConnKey,
     buf: Vec<u8>,
     out: Vec<Output>,
-    /// The connection core: registrations, routes, rounds, stalls (10-netcore.md).
+    /// The connection core: registrations, paths, pings, rounds (10-netcore.md).
     netcore: NetCore,
     vaddrs: VirtualAddrs,
     /// `NetCore`'s sends and the relay probes, before any connection's.
     relay_out: VecDeque<Transmit>,
-    /// Peers sent an ack-eliciting packet since the previous `Tick` (rule 11).
-    sent: BTreeSet<NodeId>,
-    /// A first ack-eliciting send made a `Tick` due (rule 11).
-    tick_at: Option<Duration>,
     /// Dials waiting for a relay registration.
     waits: Vec<relay::RegWait>,
     probes: Vec<relay::RelayProbe>,
@@ -168,8 +164,6 @@ impl Node {
             netcore,
             vaddrs: VirtualAddrs::default(),
             relay_out: VecDeque::new(),
-            sent: BTreeSet::new(),
-            tick_at: None,
             waits: Vec::new(),
             probes: Vec::new(),
             peer_relays: BTreeMap::new(),
@@ -270,7 +264,7 @@ impl Node {
         let drain = self.drain.as_ref().map(|d| d.until);
         let quinn = conns.chain(drain).min();
         let quinn = quinn.map(|t| t.saturating_duration_since(self.epoch));
-        let core = [self.netcore.deadline(), self.tick_at, self.relay_deadline()];
+        let core = [self.netcore.deadline(), self.relay_deadline()];
         quinn.into_iter().chain(core.into_iter().flatten()).min()
     }
 

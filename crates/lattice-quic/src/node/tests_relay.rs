@@ -22,15 +22,24 @@ pub(super) fn relay_connected(h: &mut Harness) -> (NewConn, NewConn) {
     (a, b)
 }
 
-/// The datagrams side `i` sent from index `from` on, as (destination, message kind).
+/// The datagrams side `i` sent from index `from` on, as (destination, message kind). A
+/// `SEND` of a peer ping has the kind of its payload, `0x30` or `0x31`.
 pub(super) fn sent_kinds(
     h: &Harness,
     i: usize,
     from: usize,
 ) -> Vec<(std::net::SocketAddr, Option<u8>)> {
+    let kind = |b: &[u8]| {
+        let first = b.first().copied().filter(|k| *k < 0x40);
+        let inner = b.get(lattice_relay_proto::SEND_HEADER_LEN).copied();
+        match inner {
+            Some(k @ 0x30..=0x3F) if first == kind(MsgKind::Send) => Some(k),
+            _ => first,
+        }
+    };
     h.sent[i][from..]
         .iter()
-        .map(|(to, b)| (*to, b.first().copied().filter(|k| *k < 0x40)))
+        .map(|(to, b)| (*to, kind(b)))
         .collect()
 }
 
@@ -41,7 +50,7 @@ pub(super) fn kind(k: MsgKind) -> Option<u8> {
 /// Whether side `i` sees the other side as healthy.
 pub(super) fn healthy(h: &Harness, i: usize) -> bool {
     let peer = h.peers[1 - i].id;
-    h.peers[i].node.netcore.peer_state(peer).is_none_or(|s| s.0)
+    h.peers[i].node.netcore.peer_healthy(peer).unwrap_or(true)
 }
 
 #[test]
@@ -66,7 +75,12 @@ fn wifi_switch_reregisters_within_one_rtt() {
     let before = h.sent[A].len();
     h.input(A, Input::NetworkChanged);
     let kinds = sent_kinds(&h, A, before);
-    assert_eq!(kinds, [(relay_addr(0), kind(MsgKind::Register))], "at once");
+    let ping = (relay_addr(0), Some(0x30));
+    assert_eq!(
+        kinds,
+        [(relay_addr(0), kind(MsgKind::Register)), ping],
+        "at once, with a PEER_PING"
+    );
     assert!(h.peers[A].node.netcore.in_round(relay_addr(0)));
     h.run_for(2 * h.delay);
     assert!(
@@ -75,8 +89,8 @@ fn wifi_switch_reregisters_within_one_rtt() {
     );
 }
 
-/// Invariant 2: one side only receives a bulk stream for 60 s; its ACK-only packets never
-/// make the sender unanswered, so it never stalls between bursts.
+/// Invariant 2: one side only receives a bulk stream for 60 s, so it sends ACK-only
+/// packets or nothing; its peer answers pings, so it never stalls between bursts.
 #[test]
 fn an_ack_only_send_never_stalls() {
     let mut h = Harness::with_relay(0);
@@ -110,8 +124,7 @@ fn a_poke_pings_every_connection() {
     let second = conn(h.wait(A, dial, LIMIT));
     assert_ne!(second.key, a.key);
     h.run_for(Duration::from_millis(500));
-    let n = h.peers[A].node.netcore.peer_state(peer);
-    assert_eq!(n, Some((true, false)), "quiet and healthy");
+    assert!(healthy(&h, A), "quiet and healthy");
     // A round's REG_OK pokes (10-netcore.md, rule 5).
     h.input(A, Input::NetworkChanged);
     let before = h.sent[A].len();
@@ -121,10 +134,6 @@ fn a_poke_pings_every_connection() {
         .filter(|(_, k)| *k == kind(MsgKind::Send))
         .count();
     assert!(sends >= 2, "one PING per connection, got {sends}");
-    assert_eq!(
-        h.peers[A].node.netcore.peer_state(peer).map(|s| s.1),
-        Some(true)
-    );
 }
 
 /// Invariant 15 (S1, S4): the deck's datagrams vanish for 20 s; after the network comes
