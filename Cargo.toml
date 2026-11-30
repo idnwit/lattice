@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "apps/*"]
+# Vendored dependency forks: not ours, never linted or measured as members.
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.1.0"
@@ -79,3 +81,10 @@ too_many_lines = "deny"
 disallowed_types = "deny"
 disallowed_methods = "deny"
 await_holding_invalid_type = "deny"
+
+# quinn-proto 0.11.19 with one patch: a congestion-blocked space still sends its pending
+# ACK-only packet (RFC 9002, section 7). Without it a busy sender recovers only on its PTO
+# (docs/architecture/12-node.md › Busy peer; decisions.md D57). Diff: `vendor/quinn-proto`,
+# every change marked `lattice patch`.
+[patch.crates-io]
+quinn-proto = { path = "vendor/quinn-proto" }

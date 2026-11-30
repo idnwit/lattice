@@ -27,6 +27,7 @@ Workflow: PR-only to `main`, rebase merge, Conventional Commits on every commit,
 | `.rules/` | Working rules. All apply, always |
 | `crates/` | Rust workspace: platform crates. One crate per brick in `brickie.toml` |
 | `apps/` | Built-in apps, one crate each (`echo`, `terminal`), built to WASM packages (D44) |
+| `vendor/` | Dependency forks, kept verbatim except changes marked `lattice patch` (`quinn-proto`, D57). Not workspace members |
 | `brickie.toml` | Crate graph: bricks, rules, links. Edit only with `brickie design` |
 
 ## Sources of truth
