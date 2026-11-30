@@ -8,8 +8,8 @@ use super::{CallId, Cmd, ConnKey, Input, NewStream, Value};
 use lattice_relay_proto::MsgKind;
 use std::time::Duration;
 
-/// S8 end to end: the relay restarts and forgets every token. Lost stall probes re-register
-/// both nodes, and the same connection carries the input.
+/// S8 end to end: the relay restarts and forgets every token. Missed peer pings kill both
+/// relay paths and re-register both nodes, and the same connection carries the input.
 #[test]
 fn a_relay_restart_recovers_on_the_same_connection() {
     let mut h = Harness::with_relay(0);
@@ -29,8 +29,8 @@ fn a_relay_restart_recovers_on_the_same_connection() {
     let got = h.wait(B, read_id, Duration::from_secs(15));
     assert_eq!(got, Some(Value::Read(Ok(Some(b"typed".to_vec().into())))));
     assert!(
-        h.now - start < Duration::from_secs(11),
-        "S8: at most 10.2 s, took {:?}",
+        h.now - start <= Duration::from_millis(3200),
+        "S8: 2.2–3.2 s by tick phase, took {:?}",
         h.now - start
     );
 }
@@ -87,18 +87,15 @@ fn a_raw_replay_from_another_address_never_moves_a_relay_connection() {
     );
 }
 
-/// The accepting side tracks its peer once the inbound connection is up, so its stalls
-/// are seen too (10-netcore.md, rule 10).
+/// The accepting side tracks its peer once the inbound connection is up, so it pings it
+/// and sees its stalls too (10-netcore.md, rule 10).
 #[test]
 fn an_accepted_relay_connection_is_tracked() {
     let mut h = Harness::with_relay(0);
     let (a, b) = relay_connected(&mut h);
     streams(&mut h, a.key, b.key);
     let peer = h.peers[A].id;
-    assert_eq!(
-        h.peers[B].node.netcore.peer_state(peer),
-        Some((true, false))
-    );
+    assert_eq!(h.peers[B].node.netcore.peer_healthy(peer), Some(true));
 }
 
 /// 12-node.md, rule 19: `HomeRelayHandle::set` returns after the statuses show the new

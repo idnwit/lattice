@@ -14,22 +14,22 @@ const KEEPALIVE_PAD_LEN: usize = 10;
 /// What the first byte of a datagram says it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Datagram {
-    /// `0x00–0x3F`: relay message.
+    /// `0x00–0x2F`: relay message.
     Relay,
+    /// `0x30–0x3F`: peer control, [`crate::PeerMsg`] (13-path-control.md › Wire).
+    Peer,
     /// `0x40` or `0x80` bit set: QUIC packet.
     Quic,
     /// Empty datagram.
     Unknown,
 }
 
-/// Highest first byte of a relay message (RFC 7983 split).
-const RELAY_MAX: u8 = 0x3F;
-
-/// Classifies a datagram by its first byte.
+/// Classifies a datagram by its first byte (RFC 7983 split; D58).
 pub fn classify(bytes: &[u8]) -> Datagram {
     match bytes.first() {
         None => Datagram::Unknown,
-        Some(&b) if b <= RELAY_MAX => Datagram::Relay,
+        Some(0x00..=0x2F) => Datagram::Relay,
+        Some(0x30..=0x3F) => Datagram::Peer,
         Some(_) => Datagram::Quic,
     }
 }

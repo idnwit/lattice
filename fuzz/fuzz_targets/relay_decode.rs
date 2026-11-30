@@ -8,10 +8,11 @@
 
 #![no_main]
 
-use lattice_relay_proto::{classify, decode};
+use lattice_relay_proto::{PeerMsg, classify, decode};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
     drop(classify(data));
     drop(decode(data));
+    std::hint::black_box(PeerMsg::decode(data));
 });

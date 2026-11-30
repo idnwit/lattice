@@ -2,8 +2,8 @@
 //!
 //! Owner spec: `docs/architecture/01-transport.md` (Relay wire format) and
 //! `docs/architecture/08-infrastructure.md` (Relay).
-//! `0x00–0x3F` is a relay message. QUIC packets always set `0x40` or `0x80`
-//! (RFC 7983). The relay forwards opaque QUIC packets. It never decrypts and
+//! `0x00–0x2F` is a relay message, `0x30–0x3F` peer control ([`PeerMsg`], D58). QUIC
+//! packets always set `0x40` or `0x80` (RFC 7983). The relay forwards opaque QUIC packets. It never decrypts and
 //! never decides who may connect.
 //!
 //! Everything here is sans-IO. `lattice-relay` drives [`RelayEngine`] from a
@@ -17,6 +17,7 @@
 //! fn on_datagram(bytes: &[u8]) {
 //!     match classify(bytes) {
 //!         Datagram::Relay => { let _msg = decode(bytes); }
+//!         Datagram::Peer => { /* a peer ping: `PeerMsg::decode` */ }
 //!         Datagram::Quic => { /* hand to quinn */ }
 //!         Datagram::Unknown => { /* drop silently (rule 5) */ }
 //!     }
@@ -26,6 +27,7 @@
 //! # Key items
 //!
 //! - [`RelayMsg`], [`encode`], [`decode`], [`classify`]: the wire format.
+//! - [`PeerMsg`]: `PEER_PING` and `PEER_PONG`, the peer ping (13-path-control.md).
 //! - [`RelayEngine`]: server side; owns the token table (`token → (node_id, src addr, expiry)`)
 //!   and turns one datagram into what to send.
 //! - [`RelayClient`]: client side; register, keepalive, wrap `SEND`, unwrap `RECV`.
@@ -37,6 +39,7 @@
 mod client;
 mod codec;
 mod engine;
+mod peer;
 mod probe;
 mod table;
 
@@ -49,4 +52,5 @@ pub use codec::{
     decode, encode,
 };
 pub use engine::{DEFAULT_TTL, EngineOutput, Now, RelayEngine, Transmit};
+pub use peer::PeerMsg;
 pub use probe::{ProbeAnswer, encode_probe, probe_answer};

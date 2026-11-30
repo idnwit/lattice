@@ -20,19 +20,38 @@ fn ended(h: &Harness, i: usize, conn: ConnKey) -> Option<TransportError> {
     h.peers[i].shown.get(&conn).and_then(|s| s.ended.clone())
 }
 
-/// Invariant 16: the deck's network drops with input outstanding: its connection turns
-/// unhealthy, then healthy again on the same connection, which delivers the input.
+/// Path RTT through the relay in the harness: 4 hops of 10 ms.
+const RELAY_RTT: Duration = Duration::from_millis(40);
+
+/// The RTT side `i` last published for `conn`.
+fn rtt(h: &Harness, i: usize, conn: ConnKey) -> Option<Duration> {
+    h.peers[i].shown.get(&conn).map(|s| s.link.path().rtt())
+}
+
+/// Invariant 16 (13-path-control.md, invariants 1 and 2): the deck's network drops with
+/// input outstanding: within 3 s its connection turns unhealthy; after the network returns
+/// it turns healthy again on the same connection, with the RTT, and delivers the input.
 #[test]
 fn a_stall_publishes_unhealthy_then_healthy() {
     let mut h = Harness::with_relay(0);
     let (a, b) = relay_connected(&mut h);
     let (sa, sb) = streams(&mut h, a.key, b.key);
+    h.run_for(Duration::from_secs(2));
     assert_eq!(healthy(&h, A, a.key), Some(true), "healthy once up");
+    assert_eq!(rtt(&h, A, a.key), Some(RELAY_RTT), "the RTT from pings");
     h.drop_from = Some(A);
     h.drop_to = Some(A);
     assert_eq!(write(&mut h, A, sa, b"typed"), Some(Value::Done(Ok(()))));
-    h.run_for(Duration::from_secs(4));
-    assert_eq!(healthy(&h, A, a.key), Some(false), "stalled after 3 s");
+    let start = h.now;
+    while healthy(&h, A, a.key) != Some(false) {
+        assert!(
+            h.now - start <= Duration::from_secs(3),
+            "no stall by {:?}",
+            h.now
+        );
+        h.run_for(Duration::from_millis(10));
+    }
+    h.run_for(Duration::from_secs(5));
     assert_eq!(
         ended(&h, A, a.key),
         None,
@@ -41,9 +60,21 @@ fn a_stall_publishes_unhealthy_then_healthy() {
     h.drop_from = None;
     h.drop_to = None;
     h.input(A, Input::NetworkChanged);
-    h.run_for(Duration::from_secs(2));
+    h.run_for(Duration::from_secs(1));
     assert_eq!(healthy(&h, A, a.key), Some(true), "healthy on recovery");
+    assert_eq!(rtt(&h, A, a.key), Some(RELAY_RTT), "with the RTT");
     assert_eq!(read(&mut h, B, sb, 5), Ok(b"typed".to_vec()));
+}
+
+/// 10-netcore.md › Contract: a direct connection is a path too; its RTT comes from pings
+/// (2 hops of 10 ms).
+#[test]
+fn a_direct_connection_shows_the_ping_rtt() {
+    let mut h = Harness::new();
+    let (a, _) = connected(&mut h);
+    h.run_for(Duration::from_secs(2));
+    assert_eq!(healthy(&h, A, a.key), Some(true));
+    assert_eq!(rtt(&h, A, a.key), Some(Duration::from_millis(20)));
 }
 
 /// Invariant 17: a refused close reaches the peer's status as its end in the step that

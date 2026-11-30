@@ -5,10 +5,6 @@
 //! `lattice-deck-core`) use only the traits here. `lattice-quic` implements
 //! them over a sans-IO node on quinn-proto.
 //!
-//! This crate also owns the sans-IO path-selection FSM that decides relay vs
-//! direct. It runs on an injected clock, so tests are deterministic
-//! (`.rules/verification.md`).
-//!
 //! # Usage
 //!
 //! ```no_run
@@ -27,7 +23,6 @@
 //! - [`CloseReason`]: why a node closes a connection; the peer sees [`TransportError::Refused`].
 //! - [`PathInfo`], [`PathKind`]: what the status bar shows.
 //! - [`LinkStatus`]: path and health of one connection, from [`Conn::status_changed`].
-//! - [`PathSelector`]: relay-first, then direct, with 2 s silence fallback.
 //! - [`HomeRelay`]: where a node registers.
 //! - [`RelayStatus`], [`Registration`], [`RelayError`]: how one relay registration stands.
 
@@ -39,8 +34,5 @@ mod path;
 mod relay;
 
 pub use conn::{CloseReason, Conn, RecvStream, SendStream, Transport, TransportError};
-pub use path::{
-    DIRECT_SILENCE_FALLBACK, DUPLICATE_WINDOW, LinkStatus, PathEvent, PathInfo, PathKind,
-    PathSelector,
-};
+pub use path::{LinkStatus, PathInfo, PathKind};
 pub use relay::{HomeRelay, Registration, RelayError, RelayStatus};

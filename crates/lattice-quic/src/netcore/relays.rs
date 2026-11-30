@@ -1,6 +1,6 @@
 //! The relay registrations of one node: the home relay plus one per dialed peer's relay
 //! (01-transport.md, Connect sequence steps 3, 6 and 7; D49). Each one carries its round,
-//! its last `REGISTER` and its stall probes (10-netcore.md › State).
+//! and its last `REGISTER` (10-netcore.md › State).
 
 use lattice_key::NodeId;
 use lattice_relay_proto::{IdError, RelayClient};
@@ -11,7 +11,7 @@ use std::time::Duration;
 /// Why a round is open (10-netcore.md › State).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RoundKind {
-    /// A network change, a wake, a local send failure, or lost stall probes.
+    /// A network change, a wake, a local send failure, or a dead relay path.
     Suspect,
     /// A `PONG` with a new observed address (Relay rule 16).
     Rebind,
@@ -25,13 +25,6 @@ pub(super) struct Round {
     /// The wait before the next retry: `REGISTER_FAST`, doubling up to `REGISTER_RETRY`.
     pub(super) wait: Duration,
     pub(super) retry_at: Duration,
-}
-
-/// Stall probes in progress on one registration (rule 11).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Probe {
-    pub(super) sent: u8,
-    pub(super) next: Duration,
 }
 
 /// The last `REGISTER` sent: when, and whether a `SendFailed{unreachable}` followed it.
@@ -50,7 +43,6 @@ pub(super) struct Reg {
     users: usize,
     pub(super) round: Option<Round>,
     pub(super) last_register: Option<LastRegister>,
-    pub(super) probe: Option<Probe>,
 }
 
 impl Reg {
@@ -61,7 +53,6 @@ impl Reg {
             users: 0,
             round: None,
             last_register: None,
-            probe: None,
         }
     }
 
@@ -87,16 +78,14 @@ impl Reg {
         if self.client.stopped().is_some() {
             return None;
         }
-        let own = match &self.round {
+        match &self.round {
             Some(r) => Some(
                 self.client
                     .keepalive_deadline()
                     .map_or(r.retry_at, |k| k.min(r.retry_at)),
             ),
             None => self.client.next_deadline(),
-        };
-        let probe = self.probe.map(|p| p.next);
-        own.into_iter().chain(probe).min()
+        }
     }
 }
 

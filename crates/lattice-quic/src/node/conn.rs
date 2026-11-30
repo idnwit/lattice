@@ -17,9 +17,6 @@ mod serve;
 /// Error code of a stream reset or stop by `Node` (an unclaimed open, a dropped reader).
 const STREAM_DROPPED: VarInt = VarInt::from_u32(0);
 
-/// An RTT move this large publishes the path again (12-node.md, rule 12).
-const RTT_PUBLISH_STEP: Duration = Duration::from_millis(1);
-
 /// The handles' state of one bi stream.
 #[derive(Debug, Default)]
 struct StreamState {
@@ -54,10 +51,10 @@ pub(super) struct ConnState {
     accepted_back: VecDeque<StreamId>,
     datagrams: VecDeque<CallId>,
     streams: BTreeMap<StreamId, StreamState>,
-    rtt_shown: Option<Duration>,
-    /// The peer's health from `NetCore`'s last `Status`; a direct connection stays healthy
+    /// The peer's health and current path RTT from `NetCore`'s last `Status`, from pings
     /// (rule 12; 10-netcore.md › Contract).
     pub(super) healthy: bool,
+    pub(super) rtt: Duration,
     /// Relay for a peer's virtual address, else direct (01-transport.md, Paths rule 8).
     pub(super) kind: PathKind,
     /// The extra registration this dial took one use of; given back once it ends
@@ -90,8 +87,8 @@ impl ConnState {
             accepted_back: VecDeque::new(),
             datagrams: VecDeque::new(),
             streams: BTreeMap::new(),
-            rtt_shown: None,
             healthy: true,
+            rtt: Duration::ZERO,
             kind,
             held: None,
         }
@@ -121,10 +118,9 @@ impl ConnState {
         self.handles == 0 && self.streams.is_empty()
     }
 
-    /// The path for the UI.
+    /// The path for the UI: its RTT from pings, never quinn-proto's (rule 12).
     pub(super) fn path(&self) -> PathInfo {
-        let rtt = self.quinn.as_ref().map_or(Duration::ZERO, |(_, c)| c.rtt());
-        PathInfo::new(self.kind, rtt)
+        PathInfo::new(self.kind, self.rtt)
     }
 
     /// The largest datagram the connection sends now; 0 when it sends none.
@@ -135,12 +131,21 @@ impl ConnState {
             .unwrap_or(0)
     }
 
-    /// At establishment a relay connection takes its peer's health from `NetCore` now; a
-    /// direct one stays healthy (rule 12).
-    pub(super) fn seed_health(&mut self, healthy: bool) {
-        if self.kind == PathKind::Relay {
-            self.healthy = healthy;
-        }
+    /// At establishment the connection takes its peer's health and RTT from `NetCore`
+    /// now (rule 12).
+    pub(super) fn seed_link(&mut self, (healthy, rtt): (bool, Duration)) {
+        self.healthy = healthy;
+        self.rtt = rtt;
+    }
+
+    /// The peer's address when the connection is direct: a path `NetCore` pings
+    /// (10-netcore.md › Contract).
+    pub(super) fn direct_addr(&self) -> Option<SocketAddr> {
+        let (_, q) = self
+            .quinn
+            .as_ref()
+            .filter(|_| self.kind == PathKind::Direct)?;
+        Some(q.remote_address())
     }
 
     /// The link for the UI: path, RTT and health (rule 12).
@@ -158,21 +163,6 @@ impl ConnState {
             conn: self.key,
             shown,
         });
-    }
-
-    /// Publishes the status when the RTT moved by [`RTT_PUBLISH_STEP`] (rule 12).
-    pub(super) fn publish_rtt(&mut self, out: &mut Vec<Output>) {
-        if !self.established {
-            return;
-        }
-        let rtt = self.path().rtt();
-        let moved = self
-            .rtt_shown
-            .is_none_or(|was| was.abs_diff(rtt) >= RTT_PUBLISH_STEP);
-        if moved {
-            self.rtt_shown = Some(rtt);
-            self.publish(out);
-        }
     }
 
     /// Closes it with `reason`'s code, unless already closed, and fails every request.
