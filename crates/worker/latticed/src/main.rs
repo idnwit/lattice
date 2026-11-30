@@ -18,13 +18,15 @@
 //! Files (specs/01-pairing.md, Files): `<data dir>/worker/{node.key, decks, packages/,
 //! config.toml, latticed.sock}`. One `latticed` per data dir: it holds the `flock` on
 //! `worker/` for its whole life and serves the control socket (specs/11-control-socket.md).
-//! It is the only writer of `config.toml` while it runs (specs/10-settings.md, rule 34).
+//! It is the only writer of `config.toml` while it runs (specs/10-settings.md, rule 34): one
+//! worker-files thread owns it and the writes of `worker/decks` (`files`).
 
 // Binaries may print (.rules/engineering.md, Lints).
 #![allow(clippy::print_stdout)]
 
 mod config;
 mod control;
+mod files;
 mod packages;
 mod pair;
 mod relay;
@@ -44,6 +46,8 @@ use lattice_files::{DirLock, LockError};
 use lattice_key::{NodeKey, SecretKeyBytes};
 use lattice_quic::QuicTransport;
 use lattice_worker::{BootEpoch, DecksFile, PeerPolicy, ProcClient, WorkerHost};
+
+use files::WorkerFiles;
 use tokio::sync::watch;
 
 /// Overrides the data dir (specs/01-pairing.md, Files).
@@ -113,12 +117,12 @@ async fn serve(worker: &Path, layers: Layers, proc_sock: &Path) -> anyhow::Resul
     // Start order (04-worker.md, `latticed`; specs/11-control-socket.md, rule 1).
     // 1. Lock: one latticed per data dir, held until the process ends.
     let lock = DirLock::acquire(worker, runtime::uid()).map_err(lock_error)?;
+    files::remove_leftovers(&lock, worker);
     // An invalid config file fails the start (specs/10-settings.md, rule 36).
-    let store = Arc::new(config::ConfigStore::load(
-        config::config_path(worker),
-        layers,
-        lock,
-    )?);
+    let store = config::ConfigStore::load(config::config_path(worker), layers, lock)?;
+    let decks = worker.join("decks");
+    let (files, owner_ended) = WorkerFiles::start(store, DecksFile::new(decks.clone()))
+        .context("start the worker files owner")?;
     // 2. Key.
     let key = load_or_create_key(&worker.join("node.key"))?;
     // 3. Control socket: served from now on; config requests need nothing below, and
@@ -128,9 +132,9 @@ async fn serve(worker: &Path, layers: Layers, proc_sock: &Path) -> anyhow::Resul
     tokio::spawn(control::serve(
         listener,
         runtime::uid(),
-        Arc::new(handler(store.clone(), slot)),
+        Arc::new(handler(files.clone(), slot)),
     ));
-    tokio::spawn(watch_config(store.clone()));
+    tokio::spawn(files::watch_config(files.clone()));
     // 4. latticed-proc.
     let proc = ProcClient::connect(proc_sock).await.with_context(|| {
         format!(
@@ -139,16 +143,17 @@ async fn serve(worker: &Path, layers: Layers, proc_sock: &Path) -> anyhow::Resul
         )
     })?;
     // 5. QUIC, at the configured home relay or direct.
-    let resolved = store.current();
+    let resolved = files.current();
     let (quic, home) = relay::quic_config(key, &resolved).await?;
     let transport = Arc::new(QuicTransport::bind(quic).await?);
     let handle = transport.home_relay_handle();
-    tokio::spawn(relay::follow(store.clone(), handle, resolved, home));
+    tokio::spawn(relay::follow(files.clone(), handle, resolved, home));
     let addr = transport.local_addr()?;
-    let decks = DecksFile::new(worker.join("decks"));
-    let policy = PeerPolicy::allow_file(decks.path().to_owned());
+    // Follows edits of the allowlist file; revoked decks' connections close (rule 13).
+    let (policy, follower) = PeerPolicy::allow_file(decks);
+    tokio::spawn(follower.follow());
     // Pairing is served from now on (specs/01-pairing.md, rule 5).
-    let ready = pair::Pairing::new(transport.clone(), store.clone(), decks);
+    let ready = pair::Pairing::new(transport.clone(), files);
     pairing.send_replace(Some(Arc::new(ready)));
     let engine = lattice_wasm::engine().map_err(|e| anyhow::anyhow!(e.code()))?;
     // 6. Install the cached packages.
@@ -158,14 +163,29 @@ async fn serve(worker: &Path, layers: Layers, proc_sock: &Path) -> anyhow::Resul
     let host = WorkerHost::new(transport, proc, policy, apps, loader);
     // 7. Serve.
     tracing::info!(%addr, "worker listening; allowlisted decks only");
-    host.run().await?;
-    Ok(())
+    run_host(host, owner_ended).await
 }
 
-/// The control socket's handler: `AddDeck` pairs, config requests go to the store on a
-/// blocking thread.
+/// Serves until the transport closes, or fails once the worker-files owner ended: a dead
+/// owner fails every config request for good, so `latticed` exits and the service manager
+/// restarts it (specs/10-settings.md, rule 34).
+async fn run_host(
+    host: WorkerHost<Arc<QuicTransport>>,
+    owner_ended: files::OwnerEnded,
+) -> anyhow::Result<()> {
+    tokio::select! {
+        served = host.run() => Ok(served?),
+        () = owner_ended.wait() => {
+            tracing::error!(code = "worker.files_ended", "worker files owner ended; exiting");
+            anyhow::bail!("worker.files_ended: the worker files owner ended; restart latticed")
+        }
+    }
+}
+
+/// The control socket's handler: `AddDeck` pairs, config requests go to the worker-files
+/// owner.
 fn handler(
-    store: Arc<config::ConfigStore>,
+    files: WorkerFiles,
     slot: pair::PairingSlot,
 ) -> impl Fn(Request) -> control::ReplyFuture + Send + Sync + 'static {
     move |req| match req {
@@ -174,16 +194,14 @@ fn handler(
             Box::pin(async move { Some(pair::add_deck(slot, code, name).await) })
         }
         req => {
-            let store = store.clone();
+            let files = files.clone();
             Box::pin(async move {
-                match tokio::task::spawn_blocking(move || store.handle(req)).await {
-                    Ok(reply) => Some(reply),
-                    Err(e) => {
-                        // No reply: the CLI reports `worker.busy`.
-                        tracing::error!(error = %e, "control handler failed");
-                        None
-                    }
+                let reply = files.control(req).await;
+                if reply.is_none() {
+                    // No reply: the CLI reports `worker.busy`.
+                    tracing::error!("worker files owner ended; config request unanswered");
                 }
+                reply
             })
         }
     }
@@ -196,17 +214,6 @@ fn lock_error(e: LockError) -> anyhow::Error {
             anyhow::anyhow!("worker.already_running: another latticed holds this data dir")
         }
         other => anyhow::Error::new(other),
-    }
-}
-
-/// Polls the config file and applies valid changes (specs/10-settings.md, rule 35).
-async fn watch_config(store: Arc<config::ConfigStore>) {
-    loop {
-        tokio::time::sleep(config::CONFIG_POLL).await;
-        let store = store.clone();
-        if let Err(e) = tokio::task::spawn_blocking(move || store.reload()).await {
-            tracing::error!(error = %e, "config reload failed");
-        }
     }
 }
 

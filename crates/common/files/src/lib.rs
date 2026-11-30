@@ -2,7 +2,7 @@
 //!
 //! Owner specs: `docs/specs/11-control-socket.md` › rules 1–2 (one `latticed` per `worker/`
 //! dir, one deck per `deck/` dir) and `docs/specs/10-settings.md` › rule 34 (atomic writes).
-//! Shared by `latticed`, the `lattice` CLI and the deck. The only I/O is sync `std` and
+//! Shared by `latticed`, the `lattice` CLI, the worker host, the deck host and the deck. The only I/O is sync `std` and
 //! `flock`: no sockets, no runtime.
 //!
 //! # Usage
@@ -23,6 +23,8 @@
 //!
 //! - [`DirLock`]: the exclusive `flock` on a private dir; [`DirLock::write_atomic`] writes
 //!   under it.
+//! - [`write_atomic`]: temporary file, sync, rename, dir sync. [`write_tmp`] and
+//!   [`TmpFile::commit`] split it for a writer that checks the target before the rename.
 //! - [`LockError`]: why a dir could not be locked.
 //! - [`read_or_empty`]: a missing file reads as empty.
 
@@ -93,30 +95,156 @@ impl DirLock {
         }
     }
 
-    /// Writes `bytes` to `path` atomically: a temporary file in the same dir, synced, then
-    /// renamed over the old file (rule 34). Mode 0600. Taking `&self` proves the caller
-    /// holds the lock.
+    /// Writes `bytes` to `path` atomically under this lock: [`crate::write_atomic`]. Taking
+    /// `&self` proves the caller holds the lock.
     ///
     /// # Errors
     ///
-    /// The I/O error of any step; the old file then stays.
+    /// As [`crate::write_atomic`]: before the rename the old file stays; a failed dir sync
+    /// means the new file may be in place but its durability is not confirmed.
     pub fn write_atomic(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-        let mut tmp = path.as_os_str().to_owned();
-        tmp.push(".tmp");
-        let tmp = PathBuf::from(tmp);
-        // A leftover from a crash would keep its old mode: start from no file.
-        match std::fs::remove_file(&tmp) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
-            _ => {}
+        write_atomic(path, bytes)
+    }
+
+    /// Removes the temporary files that crashed writers left in `dir`: names of the form
+    /// `.<name>.<pid>.<n>.tmp`, of any pid. Call it right after [`DirLock::acquire`] on a dir
+    /// this lock covers: only the lock holder writes there, so no such file is in flight.
+    /// A missing `dir` has none. Returns how many were removed.
+    ///
+    /// # Errors
+    ///
+    /// `dir` cannot be listed, or a leftover cannot be removed.
+    pub fn remove_stale_tmp(&self, dir: &Path) -> std::io::Result<usize> {
+        let entries = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(e) => return Err(e),
+        };
+        let mut removed = 0usize;
+        for entry in entries {
+            let entry = entry?;
+            if is_tmp_name(&entry.file_name().to_string_lossy()) {
+                std::fs::remove_file(entry.path())?;
+                removed = removed.saturating_add(1);
+            }
         }
-        let mut f = std::fs::OpenOptions::new()
+        Ok(removed)
+    }
+}
+
+/// True for `.<name>.<pid>.<n>.tmp`: a temporary name of [`write_tmp`].
+fn is_tmp_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix('.').and_then(|r| r.strip_suffix(".tmp")) else {
+        return false;
+    };
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let mut parts = rest.rsplitn(3, '.');
+    let (Some(n), Some(pid), Some(target)) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    digits(n) && digits(pid) && !target.is_empty()
+}
+
+/// Temporary names tried per write before it fails with `AlreadyExists`. Each name in use
+/// belongs to a write in flight or to a crash of a process with this pid.
+const TMP_TRIES: u32 = 64;
+
+/// Writes `bytes` to `path` atomically (specs/10-settings.md, rule 34; specs/01-pairing.md,
+/// Files): a fresh temporary file in the same dir (mode 0600), synced, renamed over the old
+/// file, then the dir synced. [`write_tmp`] then [`TmpFile::commit`].
+///
+/// # Errors
+///
+/// The I/O error of any step, and no temporary file is left. Before the rename the old file
+/// stays. A failed dir sync comes after the rename: the new file may be in place, but its
+/// durability is not confirmed.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_tmp(path, bytes)?.commit()
+}
+
+/// Writes `bytes` to a fresh, synced temporary file next to `path`, mode 0600. Its name,
+/// `.<name>.<pid>.<n>.tmp`, is unique: the file is created exclusively (`O_EXCL`), and a
+/// name in use moves on to the next `n`. So writes in flight never share a temporary file,
+/// and a leftover of a crash is never reused with its old mode.
+///
+/// # Errors
+///
+/// The I/O error of any step (`AlreadyExists` when every name is in use); no temporary
+/// file is left.
+pub fn write_tmp(path: &Path, bytes: &[u8]) -> std::io::Result<TmpFile> {
+    let (tmp, mut file) = create_tmp(path)?;
+    // From here on, dropping `tmp` removes the file.
+    let tmp = TmpFile {
+        tmp,
+        target: path.to_owned(),
+    };
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    Ok(tmp)
+}
+
+/// Creates the first free temporary name next to `path`.
+fn create_tmp(path: &Path) -> std::io::Result<(PathBuf, File)> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let pid = std::process::id();
+    for n in 0..TMP_TRIES {
+        let tmp = path.with_file_name(format!(".{name}.{pid}.{n}.tmp"));
+        let created = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
-            .open(&tmp)?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
-        std::fs::rename(&tmp, path)
+            .open(&tmp);
+        match created {
+            Ok(file) => return Ok((tmp, file)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "every temporary file name is in use",
+    ))
+}
+
+/// A synced temporary file next to its target, not yet renamed. Dropped without
+/// [`TmpFile::commit`], it is removed and the target stays as it was.
+#[derive(Debug)]
+#[must_use = "dropping a temporary file removes it; commit it to replace the target"]
+pub struct TmpFile {
+    tmp: PathBuf,
+    target: PathBuf,
+}
+
+impl TmpFile {
+    /// The temporary file's path.
+    pub fn path(&self) -> &Path {
+        &self.tmp
+    }
+
+    /// Renames the temporary file over the target, then syncs the dir.
+    ///
+    /// # Errors
+    ///
+    /// The rename or the dir sync failed. A failed rename leaves the target as it was and
+    /// removes the temporary file. A failed dir sync comes after the rename: the target may
+    /// already hold the new bytes, but their durability is not confirmed.
+    pub fn commit(mut self) -> std::io::Result<()> {
+        std::fs::rename(&self.tmp, &self.target)?;
+        // Renamed: nothing is left to remove.
+        self.tmp = PathBuf::new();
+        match self.target.parent() {
+            Some(dir) if !dir.as_os_str().is_empty() => File::open(dir)?.sync_all(),
+            _ => Ok(()),
+        }
+    }
+}
+
+impl Drop for TmpFile {
+    fn drop(&mut self) {
+        if !self.tmp.as_os_str().is_empty() {
+            // Best effort: a stale temporary file is harmless; the caller's error is what counts.
+            drop(std::fs::remove_file(&self.tmp));
+        }
     }
 }
 
@@ -133,87 +261,4 @@ pub fn read_or_empty(path: &Path) -> std::io::Result<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("lattice-files-{name}-{}", std::process::id()));
-        drop(std::fs::remove_dir_all(&dir));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    fn uid() -> u32 {
-        rustix::process::getuid().as_raw()
-    }
-
-    /// specs/10-settings.md, Invariant 3: only the `flock` holder writes.
-    #[test]
-    fn config_writes_are_serialized() {
-        let root = scratch("serial");
-        let dir = root.join("worker");
-        let lock = DirLock::acquire(&dir, uid()).unwrap();
-        assert!(
-            matches!(DirLock::acquire(&dir, uid()), Err(LockError::Locked)),
-            "a second writer is refused while the first holds the lock"
-        );
-        let file = dir.join("config.toml");
-        lock.write_atomic(&file, b"name = \"a\"\n").unwrap();
-        drop(lock);
-        let again = DirLock::acquire(&dir, uid()).unwrap();
-        again.write_atomic(&file, b"name = \"b\"\n").unwrap();
-        assert_eq!(std::fs::read(&file).unwrap(), b"name = \"b\"\n");
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn two_concurrent_locks_leave_one_holder() {
-        let root = scratch("race");
-        let dir = root.join("worker");
-        let wins: Vec<bool> = std::thread::scope(|s| {
-            let tries: Vec<_> = (0..8)
-                .map(|_| s.spawn(|| DirLock::acquire(&dir, uid())))
-                .collect();
-            // Keep every lock alive until all threads are done.
-            let locks: Vec<_> = tries.into_iter().map(|t| t.join().unwrap()).collect();
-            locks.iter().map(Result::is_ok).collect()
-        });
-        assert_eq!(wins.iter().filter(|w| **w).count(), 1, "wins={wins:?}");
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn a_symlink_or_a_dir_of_another_user_is_refused() {
-        let root = scratch("unsafe");
-        let real = root.join("real");
-        std::fs::create_dir(&real).unwrap();
-        let link = root.join("worker");
-        std::os::unix::fs::symlink(&real, &link).unwrap();
-        assert!(matches!(
-            DirLock::acquire(&link, uid()),
-            Err(LockError::Unsafe(_))
-        ));
-        let other = uid().wrapping_add(1);
-        assert!(matches!(
-            DirLock::acquire(&real, other),
-            Err(LockError::Unsafe(_))
-        ));
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn a_missing_dir_is_created_private_and_files_are_0600() {
-        use std::os::unix::fs::PermissionsExt;
-        let root = scratch("create");
-        let dir = root.join("worker");
-        let lock = DirLock::acquire(&dir, uid()).unwrap();
-        let mode = std::fs::metadata(&dir).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o700);
-        let file = dir.join("config.toml");
-        assert_eq!(read_or_empty(&file).unwrap(), b"");
-        lock.write_atomic(&file, b"x").unwrap();
-        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-}
+mod tests;

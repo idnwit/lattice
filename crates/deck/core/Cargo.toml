@@ -10,6 +10,8 @@ publish.workspace = true
 [dependencies]
 lattice-app.workspace = true
 lattice-key.workspace = true
+# Atomic writes of `deck/workers` and `deck/settings.toml` (specs/01-pairing.md, Files).
+lattice-files.workspace = true
 lattice-state.workspace = true
 lattice-sync-proto.workspace = true
 lattice-transport.workspace = true

@@ -21,16 +21,24 @@ pub fn hold_deck_dir(data: Option<PathBuf>) -> Result<DirLock, &'static str> {
     lock(&dir)
 }
 
-/// Prepares and locks `dir` as `latticed` does `worker/` (rule 1 step 1).
+/// Prepares and locks `dir` as `latticed` does `worker/` (rule 1 step 1), then removes the
+/// temporary files a crashed deck left there (specs/01-pairing.md, Files).
 fn lock(dir: &Path) -> Result<DirLock, &'static str> {
     let uid = rustix::process::getuid().as_raw();
-    DirLock::acquire(dir, uid).map_err(|e| match e {
+    let lock = DirLock::acquire(dir, uid).map_err(|e| match e {
         LockError::Locked => "deck.already_running",
         other => {
             tracing::warn!(error = %other, "deck data dir unusable");
             "deck.data_dir"
         }
-    })
+    })?;
+    match lock.remove_stale_tmp(dir) {
+        Ok(0) => {}
+        Ok(removed) => tracing::info!(removed, "stale temporary files removed"),
+        // A leftover only takes one temporary name.
+        Err(e) => tracing::warn!(error = %e, "stale temporary files kept"),
+    }
+    Ok(lock)
 }
 
 /// The saved worker list; empty without a data dir or when it cannot be read.
@@ -101,6 +109,21 @@ mod tests {
         assert_eq!(lock(&dir).err(), Some("deck.already_running"));
         drop(first);
         assert!(lock(&dir).is_ok(), "free once the first deck exits");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// specs/01-pairing.md, Files: the deck removes crash leftovers once it holds `deck/`.
+    #[test]
+    fn leftovers_are_removed_when_the_deck_locks_its_dir() {
+        let root = std::env::temp_dir().join(format!("lattice-deck-left-{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&root));
+        let dir = root.join("deck");
+        drop(lock(&dir).unwrap());
+        std::fs::write(dir.join(".workers.7.0.tmp"), b"x").unwrap();
+        std::fs::write(dir.join("workers"), b"").unwrap();
+        let _held = lock(&dir).unwrap();
+        assert!(!dir.join(".workers.7.0.tmp").exists());
+        assert!(dir.join("workers").exists());
         std::fs::remove_dir_all(root).unwrap();
     }
 }

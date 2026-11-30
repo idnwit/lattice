@@ -93,7 +93,7 @@ reason = "commits runner drafts into deltas"
 from = "worker"
 to = "common/files"
 kinds = ["uses"]
-reason = "the worker/ dir lock and atomic config.toml writes (specs/11 rule 1, specs/10 rule 34)"
+reason = "the worker/ dir lock; atomic writes of config.toml, worker/decks and the package cache (specs/11 rule 1, specs/10 rule 34, specs/01 Files)"
 
 [[link]]
 from = "worker"
@@ -190,7 +190,7 @@ from = "deck"
 to = "common/files"
 kinds = ["uses"]
 scope = "prod"
-reason = "DirLock: one deck GUI per data dir (specs/11, rule 2)"
+reason = "DirLock: one deck GUI per data dir (specs/11, rule 2); atomic writes of deck/workers and deck/settings.toml (specs/01, Files)"
 
 [[link]]
 from = "deck"

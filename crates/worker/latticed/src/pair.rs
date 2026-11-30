@@ -13,11 +13,11 @@ use lattice_control::{RelayPlan, Reply};
 use lattice_quic::{QuicTransport, RelayPin};
 use lattice_sync_proto::{Contact, HostPort, Invite, PAIR_TIMEOUT};
 use lattice_transport::{Registration, RelayStatus, Transport, TransportError};
-use lattice_worker::{DecksFile, WorkerCard};
+use lattice_worker::{PairedDeck, WorkerCard};
 use tokio::sync::watch;
 use tokio::time::{Instant, timeout_at};
 
-use crate::config::ConfigStore;
+use crate::files::WorkerFiles;
 
 /// What pairing needs from the running daemon; published once the transport is bound.
 ///
@@ -25,8 +25,8 @@ use crate::config::ConfigStore;
 /// the life of `latticed` (specs/02-connectivity.md, rule 21; D54).
 pub(crate) struct Pairing {
     transport: Arc<QuicTransport>,
-    store: Arc<ConfigStore>,
-    decks: DecksFile,
+    /// The config, and the owner that writes the allowlist `worker/decks`.
+    files: WorkerFiles,
     /// The home registration's status; `None` in direct mode.
     home: Option<watch::Receiver<RelayStatus>>,
 }
@@ -64,20 +64,15 @@ async fn run(
 }
 
 impl Pairing {
-    /// Pairing over the bound `transport`, writing the allowlist `decks`.
-    pub(crate) fn new(
-        transport: Arc<QuicTransport>,
-        store: Arc<ConfigStore>,
-        decks: DecksFile,
-    ) -> Self {
+    /// Pairing over the bound `transport`, writing the allowlist through `files`.
+    pub(crate) fn new(transport: Arc<QuicTransport>, files: WorkerFiles) -> Self {
         let home = transport
             .home_relay_handle()
             .as_ref()
             .and_then(lattice_quic::HomeRelayHandle::status);
         Self {
             transport,
-            store,
-            decks,
+            files,
             home,
         }
     }
@@ -91,14 +86,15 @@ impl Pairing {
         let deck = invite.deck();
         // Rule 6: no request before this worker has its own contact.
         let contact = self.own_contact(invite.contact(), deadline).await?;
-        let name = name.unwrap_or_else(|| self.store.current().name().to_owned());
+        let name = name.unwrap_or_else(|| self.files.current().name().to_owned());
         tracing::info!(%deck, via = %invite.contact(), "pairing with deck");
         // Rule 7: dial the deck, pinned to its NodeId, on a new connection.
         let conn = timeout_at(deadline, self.dial(invite.contact()))
             .await
             .map_err(|_| "pair.timeout")??;
         let me = WorkerCard { name, contact };
-        let paired = lattice_worker::pair(&conn, invite, &me, &self.decks, deadline)
+        let save = |deck: PairedDeck| self.files.add_deck(deck.id, deck.name);
+        let paired = lattice_worker::pair(&conn, invite, &me, save, deadline)
             .await
             .map_err(|e| e.code())?;
         Ok(Reply::Paired {
@@ -116,7 +112,7 @@ impl Pairing {
         deadline: Instant,
     ) -> Result<Contact, &'static str> {
         let me = self.transport.local_id();
-        if let RelayPlan::Relay { at, .. } = self.store.current().relay()
+        if let RelayPlan::Relay { at, .. } = self.files.current().relay()
             && let Some(home) = self.home.clone()
         {
             registered(home, deadline).await?;

@@ -5,14 +5,14 @@
 //! `PairOk` it adds the deck to the allowlist and closes the connection with the generic
 //! close. A refusal is a transport close: the worker writes nothing.
 
+use std::future::Future;
+
 use lattice_key::NodeId;
 use lattice_sync_proto::{
     Contact, Decoded, FrameDecoder, Invite, Message, PAIR_FRAME_MAX, encode, one_line_name,
 };
 use lattice_transport::{CloseReason, Conn, RecvStream, SendStream, TransportError};
 use tokio::time::{Instant, timeout_at};
-
-use crate::decks_file::DecksFile;
 
 /// Bytes read from the pairing stream per call.
 const READ_CHUNK: usize = 4 * 1024;
@@ -82,21 +82,28 @@ pub struct WorkerCard {
 /// `deadline` (specs/01-pairing.md, rules 8–11).
 ///
 /// Sends `PairRequest{secret, name, contact}` as the first and only frame. On `PairOk` it
-/// adds the deck to `decks`, then closes `conn` with the generic close. On any failure it
-/// closes `conn` too, and the allowlist is untouched unless the deck answered `PairOk`.
+/// adds the deck to the allowlist through `save` (in `latticed`: a request to the
+/// worker-files owner, which merges it into `worker/decks`), then closes `conn` with the
+/// generic close. On any failure it closes `conn` too, and `save` runs only when the deck
+/// answered `PairOk`.
 ///
 /// # Errors
 ///
 /// [`PairError`]: `pair.denied` when the deck refused (closed the connection),
 /// `pair.timeout` past `deadline`, `pair.allowlist` when the write failed.
-pub async fn pair<C: Conn>(
+pub async fn pair<C, S, F>(
     conn: &C,
     invite: &Invite,
     me: &WorkerCard,
-    decks: &DecksFile,
+    save: S,
     deadline: Instant,
-) -> Result<PairedDeck, PairError> {
-    let outcome = timeout_at(deadline, exchange(conn, invite, me, decks))
+) -> Result<PairedDeck, PairError>
+where
+    C: Conn,
+    S: FnOnce(PairedDeck) -> F,
+    F: Future<Output = std::io::Result<()>>,
+{
+    let outcome = timeout_at(deadline, exchange(conn, invite, me, save))
         .await
         .unwrap_or(Err(PairError::Timeout));
     // Rule 11: the generic close once paired. A failed exchange ends the connection too.
@@ -104,12 +111,17 @@ pub async fn pair<C: Conn>(
     outcome
 }
 
-async fn exchange<C: Conn>(
+async fn exchange<C, S, F>(
     conn: &C,
     invite: &Invite,
     me: &WorkerCard,
-    decks: &DecksFile,
-) -> Result<PairedDeck, PairError> {
+    save: S,
+) -> Result<PairedDeck, PairError>
+where
+    C: Conn,
+    S: FnOnce(PairedDeck) -> F,
+    F: Future<Output = std::io::Result<()>>,
+{
     let (mut send, mut recv) = conn.open_bi().await?;
     let request = Message::PairRequest {
         secret: invite.secret().clone(),
@@ -128,7 +140,9 @@ async fn exchange<C: Conn>(
         id: invite.deck(),
         name,
     };
-    save(decks, &deck).await?;
+    save(deck.clone())
+        .await
+        .map_err(|e| PairError::Allowlist(e.kind().to_string()))?;
     tracing::info!(deck = %deck.id, name = %deck.name, "deck added to the allowlist");
     Ok(deck)
 }
@@ -152,15 +166,6 @@ async fn read_reply<R: RecvStream>(recv: &mut R) -> Result<Message, PairError> {
             None => return Err(PairError::Denied),
         }
     }
-}
-
-/// Adds `deck` to the allowlist file, off the async threads.
-async fn save(decks: &DecksFile, deck: &PairedDeck) -> Result<(), PairError> {
-    let (decks, id, name) = (decks.clone(), deck.id, deck.name.clone());
-    tokio::task::spawn_blocking(move || decks.add(id, &name))
-        .await
-        .map_err(|_| PairError::Allowlist("join".to_owned()))?
-        .map_err(|e| PairError::Allowlist(e.kind().to_string()))
 }
 
 #[cfg(test)]

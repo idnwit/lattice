@@ -22,7 +22,7 @@ fn entries(reply: Reply) -> Vec<Entry> {
 
 #[test]
 fn set_writes_the_file_and_applies_live() {
-    let (root, store) = store("set");
+    let (root, mut store) = store("set");
     let mut rx = store.subscribe();
     let reply = store.handle(Request::ConfigSet {
         key: "relay.addr".into(),
@@ -44,7 +44,7 @@ fn set_writes_the_file_and_applies_live() {
 
 #[test]
 fn refused_requests_leave_the_file_unchanged() {
-    let (root, store) = store("refuse");
+    let (root, mut store) = store("refuse");
     let path = root.join("worker/config.toml");
     std::fs::write(&path, "name = \"a\"\n").unwrap();
     let cases = [
@@ -95,7 +95,7 @@ fn refused_requests_leave_the_file_unchanged() {
 
 #[test]
 fn replace_with_the_right_hash_keeps_the_text() {
-    let (root, store) = store("replace");
+    let (root, mut store) = store("replace");
     let text = "# mine\nname = \"b\"\n";
     let got = entries(store.handle(Request::ConfigReplace {
         toml: text.into(),
@@ -116,7 +116,7 @@ fn relay_id(seed: u8) -> NodeId {
 /// `relay.pinned_for`, and the resolved plan uses the pin from then on.
 #[test]
 fn first_contact_writes_the_pin() {
-    let (root, store) = store("pin");
+    let (root, mut store) = store("pin");
     let path = root.join("worker/config.toml");
     std::fs::write(&path, "[relay]\naddr = \"udp://relay.example.com:7400\"\n").unwrap();
     store.reload();
@@ -144,7 +144,7 @@ fn first_contact_writes_the_pin() {
 /// the config no longer names.
 #[test]
 fn first_contact_never_overwrites_or_pins_another_relay() {
-    let (root, store) = store("pin-refused");
+    let (root, mut store) = store("pin-refused");
     let path = root.join("worker/config.toml");
     let at: HostPort = "relay.example.com:7400".parse().unwrap();
     let explicit = format!(
@@ -167,7 +167,7 @@ fn first_contact_never_overwrites_or_pins_another_relay() {
 
 #[test]
 fn a_bad_reload_keeps_the_last_valid_values() {
-    let (root, store) = store("reload");
+    let (root, mut store) = store("reload");
     let path = root.join("worker/config.toml");
     std::fs::write(&path, "name = \"good\"\n").unwrap();
     store.reload();

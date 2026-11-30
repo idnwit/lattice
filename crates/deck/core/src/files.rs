@@ -4,11 +4,8 @@
 //! GUI calls [`DeckFiles::save_workers`] on its engine thread once per pairing: a short
 //! block, accepted because this crate picks no executor.
 
-use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use lattice_key::{NodeKey, SecretKeyBytes};
 use lattice_sync_proto::{PAIR_SECRET_LEN, PairSecret};
@@ -72,15 +69,16 @@ impl DeckFiles {
         Ok(WorkerList::parse(&text))
     }
 
-    /// Writes the worker list durably: a unique temporary file, synced, renamed over the
-    /// old one, then the dir synced (specs/01-pairing.md, Files). The deck is the only
-    /// writer: the binary holds the `flock` on `deck/` (specs/11-control-socket.md, rule 2).
+    /// Writes the worker list durably with `lattice_files::write_atomic`: a unique temporary
+    /// file, synced, renamed over the old one, then the dir synced (specs/01-pairing.md,
+    /// Files). The deck is the only writer: the binary holds the `flock` on `deck/`
+    /// (specs/11-control-socket.md, rule 2).
     ///
     /// # Errors
     ///
     /// The file cannot be written.
     pub fn save_workers(&self, list: &WorkerList) -> std::io::Result<()> {
-        write_synced(&self.workers_path(), list.to_text().as_bytes())
+        lattice_files::write_atomic(&self.workers_path(), list.to_text().as_bytes())
     }
 
     /// Adds `worker` to the saved list, replacing a line with the same NodeId (rule 9).
@@ -129,7 +127,7 @@ impl DeckFiles {
         if out == text {
             return Ok(());
         }
-        write_synced(&self.dir.join("settings.toml"), out.as_bytes())
+        lattice_files::write_atomic(&self.dir.join("settings.toml"), out.as_bytes())
     }
 
     /// Removes the relay id pin of `at` from `deck/settings.toml` (rule 31a), keeping every
@@ -146,7 +144,7 @@ impl DeckFiles {
         if out == text {
             return Ok(());
         }
-        write_synced(&self.dir.join("settings.toml"), out.as_bytes())
+        lattice_files::write_atomic(&self.dir.join("settings.toml"), out.as_bytes())
     }
 
     /// The settings text; empty when the file does not exist.
@@ -156,39 +154,6 @@ impl DeckFiles {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
             Err(e) => Err(e),
         }
-    }
-}
-
-/// Makes temporary file names unique within this process.
-#[expect(
-    clippy::disallowed_types,
-    reason = "TBD: removed by M2.15 step 4 (architecture.md, Lock exceptions)"
-)]
-static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
-/// Writes `bytes` to `path` through `.<name>.<pid>.<n>.tmp`: write, sync, rename, sync the dir.
-fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let n = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = path.with_file_name(format!(".{name}.{}.{n}.tmp", std::process::id()));
-    let written = (|| -> std::io::Result<()> {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        std::fs::rename(&tmp, path)
-    })();
-    if written.is_err() {
-        // Best effort: a stale temporary file is harmless; the error below is what counts.
-        drop(std::fs::remove_file(&tmp));
-    }
-    written?;
-    match path.parent() {
-        Some(dir) if !dir.as_os_str().is_empty() => File::open(dir)?.sync_all(),
-        _ => Ok(()),
     }
 }
 

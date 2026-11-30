@@ -38,8 +38,8 @@
 //!   (a boot's first version); [`Installed`],
 //!   [`PackageLoader`]: how a package a deck sends becomes runnable.
 //! - [`WorkerStream`]: `worker/apps` and `inst/<iid>/state`.
-//! - [`PeerPolicy`], [`Allowlist`], [`DecksFile`]: which NodeIds may connect (the
-//!   `worker/decks` file, followed and written by merge).
+//! - [`PeerPolicy`], [`AllowlistFollower`], [`Allowlist`], [`DecksFile`]: which NodeIds may
+//!   connect (the `worker/decks` file, followed by one task and written by merge).
 //! - [`pair`]: the worker side of pairing (`lattice add-deck`, specs/01-pairing.md; D53).
 
 mod allowlist;
@@ -67,7 +67,7 @@ pub use decks_file::DecksFile;
 pub use error::WorkerError;
 pub use host::WorkerHost;
 pub use pair::{PairError, PairedDeck, WorkerCard, pair};
-pub use policy::{ALLOWLIST_POLL, PeerPolicy, UNKNOWN_REREAD};
+pub use policy::{ALLOWLIST_POLL, AllowlistFollower, PeerPolicy, UNKNOWN_REREAD};
 pub use proc_client::ProcClient;
 pub use runner::{DynRunner, Input, Mode, Step, hosted};
 pub use session::{PeerSession, SessionEffect};

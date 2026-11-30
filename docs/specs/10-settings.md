@@ -86,7 +86,8 @@ TBD: `relay` = `none` together with `direct` = `false` leaves no path to this de
    - `connect()` fails and the lock is taken (a daemon is starting or stuck): `worker.busy`. The CLI never falls back to writing.
    - `connect()` succeeds but the socket closes with no reply: `worker.busy`.
    - `install.sh` never locks or writes `config.toml` itself (rule 51).
-   - Every writer writes a temporary file in the same dir, syncs it, then renames it over the old file.
+   - Every writer writes a temporary file in the same dir, syncs it, then renames it over the old file, then syncs the dir (01-pairing.md › Files).
+   - Inside `latticed`, one task owns the file: the worker-files owner. Control requests, reloads (rule 35) and the pin (rule 39) reach it as commands on a bounded queue. It runs them one at a time, in queue order. Once it ended, every request fails at once and none waits; the CLI then reports `worker.busy`. An ended owner (a panic, for example) never comes back, so `latticed` logs `worker.files_ended` (proposed) and exits non-zero; its service manager restarts it (rule 55).
 35. `latticed` watches the file. A changed `relay.addr` applies live: `latticed` re-registers at the new relay, no restart. A changed `listen.addr` needs a restart (proposed); `latticed` logs `config.restart_needed`.
 36. A file that fails to parse or validate at start makes `latticed` exit with the error code. On a live reload, `latticed` keeps the last valid values and logs the code (proposed).
 37. The worker pin is keyed by the relay it pins: `relay.id` plus `relay.pinned_for = "host:port"`. `latticed` uses the pin only when `relay.pinned_for` equals the `host:port` of the resolved relay URL, from any source (flag, environment, file, live reload). Otherwise it ignores the pin and pins again on first contact.
@@ -203,7 +204,7 @@ Checks per [.rules/verification.md](../../.rules/verification.md). Implemented i
 
 1. A pin for another relay `host:port` is ignored (rules 29 and 37). Check: tests `a_pin_for_another_host_is_ignored`, `a_deck_pin_applies_only_to_its_relay`.
 2. An explicit id in the relay URL is never overwritten by a first-contact pin (rule 38). Check: test `an_explicit_id_is_never_overwritten`.
-3. Writes to `config.toml` are serialized: only the `flock` holder writes (rule 34). Check: test `config_writes_are_serialized`.
+3. Writes to `config.toml` are serialized: only the `flock` holder writes, and inside `latticed` its one owner runs them in queue order (rule 34). No request waits forever once that owner ended. Check: type (`ConfigStore` takes `&mut self`; clippy `disallowed_types`), tests `config_writes_are_serialized`, `concurrent_writes_stay_serialized_and_in_order`, `calls_fail_and_never_hang_once_the_owner_ends`, `the_owner_end_is_seen_after_a_panic_or_the_last_handle`.
 4. A deck pin write keeps every other key of `deck/settings.toml`, and never overwrites an existing entry or a file it cannot parse (rules 29b, 31). Check: test `a_deck_pin_write_keeps_the_other_keys`.
 5. A deck pin removal removes only the entry of its `host:port`, keeps every other key and entry, and never touches a file it cannot parse (rules 29b, 31a). Check: test `a_deck_pin_removal_keeps_the_other_keys`.
 

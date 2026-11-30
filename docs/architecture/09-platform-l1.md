@@ -18,7 +18,7 @@ Contract tests are `#[ignore = "contract: …"]`. Implementing a body un-ignores
 | `lattice-key` | base | implemented, tested | 03-identity-security |
 | `lattice-state` | base | implemented, tested (ported from `realtime-workspace` `rtf-core`) | 06-apps (State) |
 | `lattice-state-macros` | base | implemented, tested (`#[derive(Synced)]`) | 06-apps (State) |
-| `lattice-files` | base | implemented, tested (`DirLock`, `write_atomic`, `read_or_empty`; moved from `lattice-control`) | specs/11-control-socket (rules 1–2), specs/10-settings (rule 34) |
+| `lattice-files` | base | implemented, tested (`DirLock`, `write_atomic`, `write_tmp` and `TmpFile`, `read_or_empty`; moved from `lattice-control`). The one atomic write of `config.toml`, `worker/decks`, `worker/packages/`, `deck/workers` and `deck/settings.toml` (M2.15 step 4) | specs/11-control-socket (rules 1–2), specs/10-settings (rule 34), specs/01-pairing (Files) |
 | `lattice-proc-ipc` | frozen | implemented, tested (golden v1 fixtures, decode proptest) | 04-worker (Local IPC) |
 | `lattice-app` | contract | implemented, tested (`Dispatch`, `Caller`, tickets; `view`: view-tree vocabulary v0, `Viewer`) | 06-apps (Interface, Runner, Instances) |
 | `lattice-app-macros` | base | implemented, tested (`#[interface]`, ported from `realtime-workspace` `#[rtf::interface]`, no drafts) | 06-apps (Interface) |

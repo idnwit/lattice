@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::allowlist::Allowlist;
+use crate::decks_file::DecksFile;
 use crate::policy::PeerPolicy;
 use bytes::Bytes;
 use lattice_key::{NodeKey, SecretKeyBytes};
@@ -163,9 +164,16 @@ async fn run(how: Deck, path: &Path) -> (Result<PairedDeck, PairError>, Option<M
     let closed = Closed::default();
     let conn = Dialed(Mutex::new(Some((worker_w, worker_r))), closed.clone());
     let deck = tokio::spawn(deck(deck_r, deck_w, how));
-    let decks = DecksFile::new(path.to_owned());
+    // `latticed` saves through its worker-files owner; here the test owns the file.
+    let path = path.to_owned();
+    let save = |deck: PairedDeck| async move {
+        let add = move || DecksFile::new(path).add(deck.id, &deck.name);
+        tokio::task::spawn_blocking(add)
+            .await
+            .map_err(std::io::Error::other)?
+    };
     let deadline = Instant::now() + lattice_sync_proto::PAIR_TIMEOUT;
-    let res = pair(&conn, &invite(), &card(), &decks, deadline).await;
+    let res = pair(&conn, &invite(), &card(), save, deadline).await;
     let seen = if matches!(how, Deck::Ok | Deck::Stall) {
         deck.abort();
         None
@@ -215,7 +223,9 @@ async fn allowlist_survives_latticed_restart() {
     let path = dir.join("decks");
     assert_eq!(run(Deck::Ok, &path).await.0.map(|d| d.id), Ok(id(2)));
     // A new latticed reads the file afresh.
-    let policy = PeerPolicy::allow_file(path.clone());
+    let (policy, follower) = PeerPolicy::allow_file(path.clone());
+    // No follower: the deck is in the file read at start, so the cache answers.
+    drop(follower);
     assert!(policy.permits(&id(2)).await);
     std::fs::remove_dir_all(dir).unwrap();
 }

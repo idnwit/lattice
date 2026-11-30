@@ -90,14 +90,11 @@ impl<T: Transport + 'static> WorkerHost<T> {
         core.run_effects(effects).await?;
 
         let (events, mut inbox) = mpsc::channel(EVENT_QUEUE);
-        // Follows edits of the allowlist file; revoked decks' connections close (rule 13).
-        let watcher = policy.clone();
-        let following = watcher.follow();
-        tokio::pin!(following);
+        // Revoked decks' connections close (rule 13): the caller runs the policy's
+        // `AllowlistFollower`.
         let mut accept = tokio::spawn(conn::accept_loop(transport, policy, events));
         loop {
             tokio::select! {
-                () = &mut following => {},
                 ev = inbox.recv() => core.on_event(ev).await?,
                 reply = core.next_reply() => core.on_reply(reply?).await?,
                 res = &mut accept => return conn::accept_ended(res),
