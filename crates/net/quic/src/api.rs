@@ -24,7 +24,7 @@ mod stream;
 #[cfg(test)]
 mod tests;
 
-pub use at::{DIAL_BUDGET, Dialed, RelayPin};
+pub use at::{DIAL_BUDGET, Dialed};
 pub use conn::QuicConn;
 pub use stream::{QuicRecv, QuicSend};
 
@@ -252,25 +252,6 @@ impl QuicTransport {
             Value::Probe(answer) => Ok(answer),
             _ => Err(TransportError::Closed),
         }
-    }
-
-    /// The relay id the node pinned for the contact `host` on first contact.
-    async fn pin_of(&self, host: &str) -> Option<NodeId> {
-        let host = host.to_owned();
-        match call(&self.cmd, Cmd::PinOf { host }, IfDropped::Run).await {
-            Ok(Value::Pin(pin)) => pin,
-            _ => None,
-        }
-    }
-
-    /// Pins `pin` for the contact `host`, or removes the pin.
-    async fn set_pin(&self, host: &str, pin: Option<NodeId>) {
-        let host = host.to_owned();
-        // Only a gone owner fails it: nothing is left to pin then.
-        call(&self.cmd, Cmd::SetPin { host, pin }, IfDropped::Run)
-            .await
-            .map(into_done)
-            .ok();
     }
 }
 

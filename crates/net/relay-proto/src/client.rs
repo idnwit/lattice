@@ -14,52 +14,52 @@ pub const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(25);
 /// Consecutive `REGISTER` attempts that bring only mismatched relay ids before the client
 /// stops (01-transport.md, Relay rule 28; proposed). A `REG_OK` resets the count.
 pub const ID_MISMATCH_LIMIT: u8 = 3;
-/// A `PONG` later than this after its `KEEPALIVE` gives no RTT sample
-/// (specs/02-connectivity.md, rule 26; proposed).
-pub(crate) const RTT_SAMPLE_LIMIT: Duration = Duration::from_secs(5);
 
 /// Re-register when no `REG_OK` or `PONG` came for this long (01, Relay rule 13).
 pub const SILENCE_LIMIT: Duration = Duration::from_secs(60);
-/// Unregistered: send `REGISTER` this often until `REG_OK` (rule 13).
+/// First wait after a `REGISTER`; doubles per unanswered one up to [`REGISTER_RETRY`]
+/// (Relay rule 13; 10-netcore.md, rule 14; proposed).
+pub const REGISTER_FAST: Duration = Duration::from_secs(1);
+/// Longest wait between unanswered `REGISTER`s (Relay rule 13).
 pub const REGISTER_RETRY: Duration = Duration::from_secs(5);
 
 /// Registration FSM for one relay. Never stops registering (01, Paths rule 4), except on a
-/// relay id error (Relay rules 26 and 28).
+/// relay id error (Relay rules 26 and 28). It owns the registration's one retry timer.
 ///
 /// Driver loop: on each deadline call [`RelayClient::poll_register`] (then
-/// [`RelayClient::register`] when it says so) and [`RelayClient::poll_keepalive`].
+/// [`RelayClient::register`] when it says so) and [`RelayClient::poll_keepalive`]. On a
+/// network change, a wake, a send failure or a dead path, call [`RelayClient::suspect`].
 #[derive(Debug)]
 pub struct RelayClient {
     /// The pin, or the id in a peer's address. `None` until a `COOKIE` brings one (rule 26).
     expected: Option<NodeId>,
     state: State,
-    /// Nonce of the last `REGISTER` built; only its `REG_OK` is accepted (rule 15).
-    pending: Option<[u8; 16]>,
+    /// Nonces of the last two `REGISTER`s, newest first. A `REG_OK` for either counts; a
+    /// `COOKIE` only for the newest (rules 15, 22; 10-netcore.md, rule 13).
+    nonces: [Option<[u8; 16]>; 2],
     /// Cookie for the next `REGISTER`; all-zero until the relay sends one (rules 18, 22),
     /// and while no id is expected (rule 25).
     cookie: [u8; 16],
     /// `COOKIE`s with another relay id since the last `REG_OK` (rule 28).
     mismatches: u8,
-    /// When the last `KEEPALIVE` went out, until its `PONG` (specs/02, rule 26).
-    keepalive_at: Option<Duration>,
-    /// Latest relay RTT sample.
-    rtt: Option<Duration>,
+    /// The wait after the next due `REGISTER`: [`REGISTER_FAST`], doubling up to
+    /// [`REGISTER_RETRY`]. [`RelayClient::suspect`] restarts it.
+    wait: Duration,
 }
 
 #[derive(Debug, Clone, Copy)]
 enum State {
-    /// No token. `retry_at`: when the next `REGISTER` is due (`None`: now).
-    Unregistered { retry_at: Option<Duration> },
+    /// No token. `retry_at`: when the next `REGISTER` is due.
+    Unregistered { retry_at: Duration },
     /// `REG_OK` arrived.
     Registered {
         token: Token,
         observed: ObservedAddr,
         next_keepalive: Duration,
         last_heard: Duration,
-        /// A `PONG` showed a new address: the next `REGISTER` is due then (rule 16).
-        /// The token stays until the matching `REG_OK`, so a spoofed `PONG` costs
-        /// one extra `REGISTER` per [`REGISTER_RETRY`], never the registration.
-        rebind_at: Option<Duration>,
+        /// Suspect: the next `REGISTER` is due then. The token stays until the matching
+        /// `REG_OK` (10-netcore.md, rule 4).
+        retry_at: Option<Duration>,
     },
     /// A relay id error: nothing is sent any more.
     Stopped(IdError),
@@ -67,17 +67,18 @@ enum State {
 
 impl RelayClient {
     /// A client for a relay whose key is `expected`: the pin or the id in a peer's address.
-    /// `None` learns and pins the id from the first `COOKIE` (Relay rules 25–26).
-    /// Starts unregistered.
+    /// `None` learns the id from the first `COOKIE` (Relay rules 25–26). Starts
+    /// unregistered, with a `REGISTER` due at once.
     pub fn new(expected: Option<NodeId>) -> Self {
         Self {
             expected,
-            state: State::Unregistered { retry_at: None },
-            pending: None,
+            state: State::Unregistered {
+                retry_at: Duration::ZERO,
+            },
+            nonces: [None; 2],
             cookie: [0; 16],
             mismatches: 0,
-            keepalive_at: None,
-            rtt: None,
+            wait: REGISTER_FAST,
         }
     }
 
@@ -104,11 +105,6 @@ impl RelayClient {
         self.mismatches
     }
 
-    /// The latest relay RTT: `KEEPALIVE` to its `PONG`, within 5 s (`RTT_SAMPLE_LIMIT`).
-    pub fn rtt(&self) -> Option<Duration> {
-        self.rtt
-    }
-
     /// Our public address as the relay saw it in the last `REG_OK`, while registered.
     pub fn observed(&self) -> Option<ObservedAddr> {
         match self.state {
@@ -118,12 +114,12 @@ impl RelayClient {
     }
 
     /// Builds a signed `REGISTER`. `nonce` and `ts` (UNIX seconds) come from the driver.
-    /// Only the `REG_OK` echoing this `nonce` is accepted afterwards (rule 15).
+    /// A `REG_OK` echoing this `nonce` or the one before is accepted afterwards (rule 15).
     ///
     /// Without an expected id it signs over an all-zero `relay_id` and sends an all-zero
     /// cookie, so the relay answers `COOKIE` before it checks the signature (rule 25).
     pub fn register(&mut self, key: &NodeKey, nonce: [u8; 16], ts: u64, out: &mut Vec<u8>) {
-        self.pending = Some(nonce);
+        self.nonces = [Some(nonce), self.nonces[0]];
         let (relay_id, cookie) = match self.expected {
             Some(id) => (*id.as_bytes(), self.cookie),
             None => ([0; 32], [0; 16]),
@@ -141,23 +137,50 @@ impl RelayClient {
         );
     }
 
-    /// True when a `REGISTER` is due now; schedules the next retry. Never after a stop.
+    /// True when a `REGISTER` is due now. Schedules the next one after the current wait,
+    /// and doubles the wait up to [`REGISTER_RETRY`]. Never after a stop.
     pub fn poll_register(&mut self, now: Duration) -> bool {
         self.check_silence(now);
-        let next = Some(now.saturating_add(REGISTER_RETRY));
-        match &mut self.state {
-            State::Unregistered { retry_at } if retry_at.is_none_or(|at| now >= at) => {
+        let next = now.saturating_add(self.wait);
+        let due = match &mut self.state {
+            State::Unregistered { retry_at } if now >= *retry_at => {
                 *retry_at = next;
                 true
             }
             State::Registered {
-                rebind_at: rebind @ Some(_),
+                retry_at: retry @ Some(_),
                 ..
-            } if rebind.is_some_and(|at| now >= at) => {
-                *rebind = next;
+            } if retry.is_some_and(|at| now >= at) => {
+                *retry = Some(next);
                 true
             }
             State::Unregistered { .. } | State::Registered { .. } | State::Stopped(_) => false,
+        };
+        if due {
+            self.wait = self.wait.saturating_mul(2).min(REGISTER_RETRY);
+        }
+        due
+    }
+
+    /// The registration may be dead: a network change, a wake, a local send failure, or a
+    /// dead relay path (10-netcore.md, rules 11, 13, 18). A `REGISTER` is due now, and the
+    /// waits restart at [`REGISTER_FAST`]. The token stays until the matching `REG_OK`.
+    /// Never after a stop.
+    pub fn suspect(&mut self, now: Duration) {
+        match &mut self.state {
+            State::Unregistered { retry_at } => *retry_at = now,
+            State::Registered { retry_at, .. } => *retry_at = Some(now),
+            State::Stopped(_) => return,
+        }
+        self.wait = REGISTER_FAST;
+    }
+
+    /// True while `REGISTER`s go out until a `REG_OK`: unregistered, or suspect.
+    pub fn retrying(&self) -> bool {
+        match self.state {
+            State::Unregistered { .. } => true,
+            State::Registered { retry_at, .. } => retry_at.is_some(),
+            State::Stopped(_) => false,
         }
     }
 
@@ -183,13 +206,7 @@ impl RelayClient {
                 src,
                 packet: RECV_HEADER_LEN..bytes.len(),
             }),
-            RelayMsg::PunchGo {
-                peer, punch_nonce, ..
-            } => Some(ClientEvent::PunchGo { peer, punch_nonce }),
-            RelayMsg::Register { .. }
-            | RelayMsg::Keepalive { .. }
-            | RelayMsg::Send { .. }
-            | RelayMsg::PunchReq { .. } => None,
+            RelayMsg::Register { .. } | RelayMsg::Keepalive { .. } | RelayMsg::Send { .. } => None,
         }
     }
 
@@ -209,22 +226,7 @@ impl RelayClient {
         }
         *next_keepalive = now.saturating_add(KEEPALIVE_INTERVAL);
         encode(&RelayMsg::Keepalive { token: *token }, out);
-        self.keepalive_at = Some(now);
         true
-    }
-
-    /// Next time [`RelayClient::poll_keepalive`] must run, ignoring any `REGISTER` due:
-    /// for a driver that sends `REGISTER`s on its own timer (10-netcore.md, rounds).
-    /// `None` while unregistered or stopped.
-    pub fn keepalive_deadline(&self) -> Option<Duration> {
-        match self.state {
-            State::Registered {
-                next_keepalive,
-                last_heard,
-                ..
-            } => Some(next_keepalive.min(last_heard.saturating_add(SILENCE_LIMIT))),
-            State::Unregistered { .. } | State::Stopped(_) => None,
-        }
     }
 
     /// Wraps a QUIC packet for `dst` in a `SEND`. `None` until registered.
@@ -240,21 +242,23 @@ impl RelayClient {
     /// `None` once stopped.
     pub fn next_deadline(&self) -> Option<Duration> {
         Some(match self.state {
-            State::Unregistered { retry_at } => retry_at.unwrap_or(Duration::ZERO),
+            State::Unregistered { retry_at } => retry_at,
             State::Registered {
                 next_keepalive,
                 last_heard,
-                rebind_at,
+                retry_at,
                 ..
             } => {
                 let due = next_keepalive.min(last_heard.saturating_add(SILENCE_LIMIT));
-                rebind_at.map_or(due, |at| due.min(at))
+                retry_at.map_or(due, |at| due.min(at))
             }
             State::Stopped(_) => return None,
         })
     }
 
-    /// Rule 15: only the `REG_OK` of the last `REGISTER`. It resets the mismatch count (rule 28).
+    /// Rule 15: only the `REG_OK` of one of the last two `REGISTER`s. The older one installs
+    /// its token and keeps the retries; the newer one replaces the token and ends them. Both
+    /// reset the mismatch count (rule 28).
     fn on_reg_ok(
         &mut self,
         now: Duration,
@@ -262,17 +266,25 @@ impl RelayClient {
         observed: ObservedAddr,
         nonce: [u8; 16],
     ) -> Option<ClientEvent> {
-        if self.pending != Some(nonce) {
-            return None;
-        }
-        self.pending = None;
+        // Only the newest ends the retries: its `REGISTER` may still move the binding.
+        let retry_at = match self.nonces {
+            [Some(last), _] if last == nonce => {
+                self.nonces = [None; 2];
+                None
+            }
+            [_, Some(prev)] if prev == nonce => {
+                self.nonces[1] = None;
+                self.next_deadline_of_retry()
+            }
+            _ => return None,
+        };
         self.mismatches = 0;
         self.state = State::Registered {
             token,
             observed,
             next_keepalive: now.saturating_add(KEEPALIVE_INTERVAL),
             last_heard: now,
-            rebind_at: None,
+            retry_at,
         };
         Some(ClientEvent::Registered { observed })
     }
@@ -286,7 +298,7 @@ impl RelayClient {
         nonce: [u8; 16],
         relay_id: Option<NodeId>,
     ) -> Option<ClientEvent> {
-        if self.pending != Some(nonce) {
+        if self.nonces[0] != Some(nonce) {
             return None;
         }
         let event = match (self.expected, relay_id) {
@@ -312,54 +324,59 @@ impl RelayClient {
         Some(event)
     }
 
-    /// Makes the next `REGISTER` due at `now`, registered or not.
+    /// Makes the next `REGISTER` due at `now`, registered or not. The wait stays.
     fn register_now(&mut self, now: Duration) {
         match &mut self.state {
-            State::Unregistered { retry_at } => *retry_at = None,
-            State::Registered { rebind_at, .. } => *rebind_at = Some(now),
+            State::Unregistered { retry_at } => *retry_at = now,
+            State::Registered { retry_at, .. } => *retry_at = Some(now),
             State::Stopped(_) => {}
+        }
+    }
+
+    /// When the next retry is due, while retrying.
+    fn next_deadline_of_retry(&self) -> Option<Duration> {
+        match self.state {
+            State::Unregistered { retry_at } => Some(retry_at),
+            State::Registered { retry_at, .. } => retry_at,
+            State::Stopped(_) => None,
         }
     }
 
     fn stop(&mut self, error: IdError) -> ClientEvent {
         self.state = State::Stopped(error);
-        self.pending = None;
+        self.nonces = [None; 2];
         ClientEvent::Stopped(error)
     }
 
+    /// Rule 16: a `PONG` with a new observed address makes the registration suspect,
+    /// unless it retries already. The relay never moves a binding on `KEEPALIVE`.
     fn on_pong(&mut self, now: Duration, seen: ObservedAddr) -> Option<ClientEvent> {
         let State::Registered {
             observed,
             last_heard,
-            rebind_at,
             ..
         } = &mut self.state
         else {
             return None;
         };
         *last_heard = now;
-        if let Some(sent) = self.keepalive_at.take() {
-            let rtt = now.saturating_sub(sent);
-            if rtt <= RTT_SAMPLE_LIMIT {
-                self.rtt = Some(rtt);
-            }
-        }
         if *observed == seen {
             return Some(ClientEvent::Pong);
         }
-        // The relay never moves a binding on KEEPALIVE: re-register from the new address.
-        if rebind_at.is_none() {
-            *rebind_at = Some(now);
+        if !self.retrying() {
+            self.suspect(now);
         }
         Some(ClientEvent::AddrChanged { observed: seen })
     }
 
-    /// Drops the token after [`SILENCE_LIMIT`] without `REG_OK` or `PONG` (rule 13).
+    /// Drops the token after [`SILENCE_LIMIT`] without `REG_OK` or `PONG`, and registers
+    /// again at once (rule 13).
     fn check_silence(&mut self, now: Duration) {
         if let State::Registered { last_heard, .. } = self.state
             && now >= last_heard.saturating_add(SILENCE_LIMIT)
         {
-            self.state = State::Unregistered { retry_at: None };
+            self.state = State::Unregistered { retry_at: now };
+            self.wait = REGISTER_FAST;
         }
     }
 }

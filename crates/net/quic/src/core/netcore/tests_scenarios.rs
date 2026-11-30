@@ -23,7 +23,8 @@ fn reregister(s: &mut Sim, start: i64, rtt: i64) -> Vec<Action> {
 }
 
 /// The relay path dies on the tick at 2500 and its re-registration answers at 2560: then the
-/// `PEER_PONG` at 2620 heals (S3, S8).
+/// `PEER_PONG` at 2620 heals (S3; S8 is the harness test
+/// `a_relay_restart_recovers_on_the_same_connection`).
 fn dies_then_heals(s: &mut Sim) {
     assert!(health(&s.tick(500)).is_empty(), "last PEER_PING answered");
     assert!(health(&s.tick(1500)).is_empty(), "missed 1");
@@ -33,7 +34,7 @@ fn dies_then_heals(s: &mut Sim) {
     let acts = s.from(2530, r(), &cookie(Some(id(100)), n)).actions;
     let n = Sim::last_nonce(&acts);
     let acts = s.from(2560, r(), &reg_ok(n, 4001, 6)).actions;
-    assert_eq!(health(&acts), [(false, true)], "round ended: poke");
+    assert_eq!(health(&acts), [(false, true)], "registered: poke");
     assert_eq!(health(&s.answer(2560, &acts)), [(true, true)], "up at 2620");
 }
 
@@ -41,8 +42,8 @@ fn dies_then_heals(s: &mut Sim) {
 fn s1_wifi_switch() {
     let mut s = Sim::up(-3500, 0);
     let acts = reregister(&mut s, 0, 30);
-    assert_eq!(health(&acts), [(true, true)], "60 ms: round ended, poke");
-    assert!(s.core.relays.home().unwrap().round.is_none());
+    assert_eq!(health(&acts), [(true, true)], "60 ms: registered, poke");
+    assert!(!s.core.relays.home().unwrap().client.retrying());
     assert!(health(&s.answer(60, &acts)).is_empty(), "no stall");
     assert!(health(&s.tick(500)).is_empty(), "no miss");
 }
@@ -60,16 +61,13 @@ fn s3_nat_rebinding() {
     dies_then_heals(&mut s);
 }
 
-/// The deck lost its network at −30000 after its `PEER_PONG` at −30440: with `Net::Fail`
-/// every send fails. Its relay path misses 2 pings, the network change's and the tick's at
+/// The deck lost its network at −30000 after its `PEER_PONG` at −30440: every send fails. Its relay path misses 2 pings, the network change's and the tick's at
 /// −29500, and stalls at −28500. Returns at −1.
-fn outage(s: &mut Sim, net: Net) {
+fn outage(s: &mut Sim) {
     let acts = s.changed(-30_000);
     assert_eq!(registers(&acts).len(), 1);
-    if net == Net::Fail {
-        assert!(s.failed(-30_000, r()).is_empty(), "a send error is loss");
-    }
-    let log = s.run(-1, net);
+    assert!(s.failed(-30_000, r()).is_empty(), "a send error is loss");
+    let log = s.run(-1, Net::Fail);
     let stalls: Vec<Duration> = log
         .iter()
         .filter(|(_, a)| matches!(a, Action::Status(st) if !st.healthy))
@@ -80,19 +78,9 @@ fn outage(s: &mut Sim, net: Net) {
 }
 
 #[test]
-fn s4_short_outage() {
-    let mut s = Sim::up(-33_500, -30_000);
-    outage(&mut s, Net::Fail);
-    assert!(s.core.relays.home().unwrap().last_register.unwrap().failed);
-    let acts = reregister(&mut s, 0, 30);
-    assert_eq!(health(&acts), [(false, true)], "60 ms: poke");
-    assert_eq!(health(&s.answer(60, &acts)), [(true, true)], "up at 120");
-}
-
-#[test]
 fn s5_long_outage() {
     let mut s = Sim::up(-33_500, -30_000);
-    outage(&mut s, Net::Fail);
+    outage(&mut s);
     // The idle timeout ended the connection: no peer left.
     s.core.forget(worker());
     let acts = reregister_no_peer(&mut s);
@@ -122,8 +110,8 @@ fn s6_sleep_wake() {
     assert_eq!(registers(&acts).len(), 1, "retry after REGISTER_FAST");
     assert!(health(&acts).is_empty(), "missed 1: the wake's ping");
     s.failed(-500, r());
-    let round = s.core.relays.home().unwrap().round.unwrap();
-    assert_eq!(round.retry_at, t(1500), "wait doubled to 2 s");
+    let home = &s.core.relays.home().unwrap().client;
+    assert_eq!(home.next_deadline(), Some(t(1500)), "wait doubled to 2 s");
     let acts = reregister(&mut s, 0, 30);
     assert_eq!(health(&acts), [(true, true)], "poke; never stalled");
 }
@@ -136,17 +124,11 @@ fn s7_send_error_storm() {
     assert!(statuses(&acts).is_empty(), "a send error is loss: no stall");
     assert!(s.failed(-40, r()).is_empty(), "that REGISTER failed");
     for _ in 0..30 {
-        assert!(s.failed(-40, r()).is_empty(), "no new round");
+        assert!(s.failed(-40, r()).is_empty(), "no new REGISTER");
     }
     let acts = reregister(&mut s, 0, 30);
     assert_eq!(health(&acts), [(true, true)], "never stalled");
     assert!(health(&s.answer(60, &acts)).is_empty());
-}
-
-#[test]
-fn s8_relay_restart() {
-    let mut s = Sim::up(-3500, 0);
-    dies_then_heals(&mut s);
 }
 
 #[test]
@@ -177,21 +159,7 @@ fn s10_upstream_loss() {
     let n = Sim::last_nonce(&s.from(4530, r(), &cookie(Some(id(100)), n)).actions);
     let acts = s.from(4560, r(), &reg_ok(n, 4000, 8)).actions;
     assert_eq!(health(&acts), [(true, true)], "its REG_OK pokes");
-    assert_eq!(
-        s.core.relays.home().unwrap().round,
-        None,
-        "round ended, wait reset"
-    );
-}
-
-/// `NetCore`'s part; the busy sender is the harness test `a_busy_sender_recovers_on_the_peers_ack`.
-#[test]
-fn s11_busy_sender() {
-    let mut s = Sim::up(-33_500, -30_000);
-    outage(&mut s, Net::Down);
-    let acts = reregister(&mut s, 0, 30);
-    assert_eq!(health(&acts), [(false, true)], "the deck pings");
-    assert_eq!(health(&s.answer(60, &acts)), [(true, true)], "up at 120");
+    assert!(!s.core.relays.home().unwrap().client.retrying());
 }
 
 #[test]

@@ -7,6 +7,7 @@ mod control;
 mod files;
 mod packages;
 mod pair;
+mod pins;
 mod relay;
 mod runtime;
 

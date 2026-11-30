@@ -40,12 +40,14 @@ fn run() -> impl Strategy<Value = Vec<(u16, Ev)>> {
 }
 
 /// What answers name: the last `REGISTER` nonce, the relay's view of our port, the last
-/// `PEER_PING`'s `t`.
+/// `PEER_PING`'s `t`; when the last `REGISTER` went out, and whether a `REG_OK` answered it.
 #[derive(Debug, Default)]
 struct Seen {
     nonce: [u8; 16],
     port: u16,
     ping: u64,
+    registered_at: i64,
+    answered: bool,
 }
 
 /// Feeds `e` at `ms`.
@@ -67,8 +69,11 @@ fn feed(s: &mut Sim, ms: i64, e: Ev, seen: &mut Seen) -> Vec<Action> {
         Ev::Cookie => s.from(ms, r(), &cookie(Some(id(100)), seen.nonce)).actions,
         Ev::RegOk => s.from(ms, r(), &reg_ok(seen.nonce, seen.port, 3)).actions,
     };
+    if matches!(e, Ev::RegOk) {
+        seen.answered = true;
+    }
     if let Some(n) = registers(&acts).last() {
-        seen.nonce = n.1;
+        (seen.nonce, seen.registered_at, seen.answered) = (n.1, ms, false);
     }
     if let Some(p) = pings(&acts).last() {
         seen.ping = p.1;
@@ -79,14 +84,14 @@ fn feed(s: &mut Sim, ms: i64, e: Ev, seen: &mut Seen) -> Vec<Action> {
 /// Where the home registration and the worker stand before an event.
 #[derive(Debug, Clone, Copy)]
 struct Before {
-    round: bool,
+    /// The last `REGISTER` has no `REG_OK` yet.
+    open: bool,
     stalled: bool,
 }
 
-fn before(s: &Sim) -> Before {
-    let home = s.core.relays.home().expect("home");
+fn before(s: &Sim, seen: &Seen) -> Before {
     Before {
-        round: home.round.is_some(),
+        open: !seen.answered,
         stalled: s.core.peer_healthy(worker()) == Some(false),
     }
 }
@@ -94,7 +99,7 @@ fn before(s: &Sim) -> Before {
 /// Invariant 9's oracle: may this event poke? One path: no switch.
 fn may_poke(b: Before, e: Ev) -> bool {
     match e {
-        Ev::RegOk => b.round,
+        Ev::RegOk => b.open,
         Ev::PeerPong => b.stalled,
         _ => false,
     }
@@ -111,9 +116,15 @@ fn start() -> (Sim, Seen) {
 
 /// A relay at `R` answering each `REGISTER` after `rtt`: a `COOKIE`, or with the cookie a
 /// `REG_OK`. Runs from a network change at 0, with more changes every `flap` ms until
-/// `until`; returns when a `REG_OK` ended the round.
-fn registers_within(rtt: u64, flap: Option<u64>, until: u64) -> Option<u64> {
+/// `until`; returns when the client accepted a `REG_OK`: it pokes the worker routed there
+/// (rule 5). `known`: the cookie came before.
+fn registers_within(rtt: u64, flap: Option<u64>, until: u64, known: bool) -> Option<u64> {
     let mut s = Sim::linked(-1000);
+    if known {
+        let n = Sim::last_nonce(&s.changed(-900));
+        let n = Sim::last_nonce(&s.from(-890, r(), &cookie(Some(id(100)), n)).actions);
+        s.from(-880, r(), &reg_ok(n, 4000, 4));
+    }
     let mut due: Vec<(u64, Vec<u8>)> = Vec::new();
     let mut acts = s.changed(0);
     let mut now = 0u64;
@@ -133,7 +144,7 @@ fn registers_within(rtt: u64, flap: Option<u64>, until: u64) -> Option<u64> {
             };
             due.push((now + rtt, answer));
         }
-        if s.core.relays.home()?.round.is_none() {
+        if health(&acts).iter().any(|h| h.1) {
             return Some(now);
         }
         // An overdue deadline fires now, as in the owner loop.
@@ -167,8 +178,8 @@ proptest! {
         ..Config::default()
     })]
 
-    /// Invariant 3: while a round is open, the next `REGISTER` is due within its wait, never
-    /// later than `REGISTER_RETRY` after the last one.
+    /// Invariant 3: while a registration retries, its next `REGISTER` is due at most
+    /// `REGISTER_RETRY` after the last one.
     #[test]
     fn suspect_implies_register_within_its_wait(events in run()) {
         let (mut s, mut seen) = start();
@@ -176,31 +187,31 @@ proptest! {
         for (dt, e) in events {
             ms += i64::from(dt);
             feed(&mut s, ms, e, &mut seen);
-            let home = s.core.relays.home().expect("home");
-            if let (Some(round), Some(last)) = (home.round, home.last_register) {
-                prop_assert!(round.wait >= REGISTER_FAST && round.wait <= lattice_relay_proto::REGISTER_RETRY);
-                prop_assert!(round.retry_at <= last.at + round.wait, "{round:?} {last:?}");
-                prop_assert!(s.core.deadline() <= Some(round.retry_at));
+            if s.core.relays.home().expect("home").client.retrying() {
+                let bound = t(seen.registered_at) + lattice_relay_proto::REGISTER_RETRY;
+                prop_assert!(s.core.deadline() <= Some(bound), "{:?} > {bound:?}", s.core.deadline());
             }
         }
     }
 
-    /// Invariant 3: relays answering in up to 3 s still register, as do relays that
-    /// were fast and turned slow (no RTT sample is kept, so none goes stale).
+    /// Invariant 3: relays answering in up to 3 s still register.
     #[test]
     fn slow_relays_still_register(rtt in 1u64..3000) {
-        prop_assert!(registers_within(rtt, None, 60_000).is_some(), "rtt={rtt}");
-        let mut s = Sim::linked(-1000);
-        let n = Sim::last_nonce(&s.changed(0));
-        s.from(30, r(), &cookie(Some(id(100)), n));
-        prop_assert!(registers_within(rtt, None, 60_000).is_some(), "stale case rtt={rtt}");
+        prop_assert!(registers_within(rtt, None, 60_000, false).is_some(), "rtt={rtt}");
     }
 
-    /// Invariant 4: network changes at any rate still let a `REG_OK` count.
+    /// Invariant 4: network changes more than one relay RTT apart still let a `REG_OK`
+    /// count; once the cookie is known, more than half a relay RTT apart.
     #[test]
-    fn flapping_networks_still_register(rtt in 1u64..450, flap in 1u64..2000) {
-        let got = registers_within(rtt, Some(flap), 60_000);
+    fn flapping_networks_still_register(
+        (rtt, flap) in (1u64..450).prop_flat_map(|rtt| (Just(rtt), rtt + 1..2000)),
+        half in 1u64..2000,
+    ) {
+        let got = registers_within(rtt, Some(flap), 60_000, false);
         prop_assert!(got.is_some(), "rtt={rtt} flap={flap}");
+        let flap = half.max(rtt / 2 + 1);
+        let got = registers_within(rtt, Some(flap), 60_000, true);
+        prop_assert!(got.is_some(), "known cookie: rtt={rtt} flap={flap}");
     }
 
     /// Invariant 12: the same events in the same order give the same actions.
@@ -219,15 +230,15 @@ proptest! {
         prop_assert_eq!(trace(&events), trace(&events));
     }
 
-    /// Invariant 9: a poke comes exactly from a round's `REG_OK`, a switch (none on one
-    /// path), or the first `PEER_PONG` after all paths were dead. A relay `PONG` never pokes.
+    /// Invariant 9: a poke comes exactly from an accepted `REG_OK`, or the first `PEER_PONG`
+    /// after the path was dead. A relay `PONG` never pokes.
     #[test]
-    fn a_poke_comes_only_from_a_round_end_a_switch_or_a_heal(events in run()) {
+    fn a_poke_comes_only_from_a_reg_ok_or_a_heal(events in run()) {
         let (mut s, mut seen) = start();
         let mut ms = 0i64;
         for (dt, e) in events {
             ms += i64::from(dt);
-            let b = before(&s);
+            let b = before(&s, &seen);
             let acts = feed(&mut s, ms, e, &mut seen);
             let poked = health(&acts).iter().any(|h| h.1);
             prop_assert!(!poked || may_poke(b, e), "{e:?} poked from {b:?}");

@@ -12,14 +12,15 @@ pub enum ClientEvent {
         /// Our public address as the relay saw it.
         observed: ObservedAddr,
     },
-    /// `PONG` showed a new observed address (NAT rebinding). A `REGISTER` is due
-    /// now; the token stays until its `REG_OK` (rule 16).
+    /// `PONG` showed a new observed address (NAT rebinding). The registration is suspect:
+    /// a `REGISTER` is due now, unless it retries already; the token stays until its
+    /// `REG_OK` (rule 16).
     AddrChanged {
         /// New public address.
         observed: ObservedAddr,
     },
-    /// `PONG` with the observed address unchanged, while registered: the relay path
-    /// works (10-netcore.md, rule 6).
+    /// `PONG` with the observed address unchanged, while registered (10-netcore.md,
+    /// rule 6).
     Pong,
     /// `RECV`: a QUIC packet from `src`, at `packet` within the datagram.
     Packet {
@@ -40,13 +41,6 @@ pub enum ClientEvent {
     /// Registration stopped for good on a relay id error (rules 26 and 28). Only a new
     /// client (a re-pin, or another relay) registers again.
     Stopped(IdError),
-    /// `PUNCH_GO`: start probing `peer`.
-    PunchGo {
-        /// Peer to probe.
-        peer: NodeId,
-        /// Shared probe nonce.
-        punch_nonce: [u8; 16],
-    },
 }
 
 /// Why a client stopped registering (01-transport.md, Relay rules 26 and 28).

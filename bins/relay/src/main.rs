@@ -91,11 +91,6 @@ async fn send_output(sock: &UdpSocket, out: EngineOutput) {
     match out {
         EngineOutput::Drop => {}
         EngineOutput::Reply(t) | EngineOutput::Forward(t) => send(sock, &t).await,
-        EngineOutput::Punch(ts) => {
-            for t in &ts {
-                send(sock, t).await;
-            }
-        }
     }
 }
 

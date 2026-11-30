@@ -75,6 +75,9 @@ fn error_codes_are_stable_and_namespaced() {
 #[test]
 fn unknown_relay_type_is_rejected_not_panicking() {
     assert_eq!(decode(&[0x3F, 1, 2]), Err(CodecError::UnknownType));
+    // `PUNCH_REQ` and `PUNCH_GO` stay reserved until M2.5 (Relay rule 14).
+    assert_eq!(decode(&[0x20; 64]), Err(CodecError::UnknownType));
+    assert_eq!(decode(&[0x21; 64]), Err(CodecError::UnknownType));
     assert_eq!(
         decode(&[MsgKind::Send as u8, 1]),
         Err(CodecError::Truncated)
@@ -178,24 +181,6 @@ fn every_message_has_its_spec_layout() {
                 packet: &[0x40, 1],
             },
             cat(&[&[0x11], a.as_bytes(), &[0x40, 1]]),
-        ),
-        (
-            "punch_req",
-            RelayMsg::PunchReq {
-                token: tok,
-                dst: b,
-                candidates: &[3, 4],
-            },
-            cat(&[&[0x20], &[0xAA; 8], b.as_bytes(), &[3, 4]]),
-        ),
-        (
-            "punch_go",
-            RelayMsg::PunchGo {
-                peer: b,
-                candidates: &[3, 4],
-                punch_nonce: [6; 16],
-            },
-            cat(&[&[0x21], b.as_bytes(), &[3, 4], &[6; 16]]),
         ),
     ];
     for (name, msg, want) in cases {

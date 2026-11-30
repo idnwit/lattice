@@ -3,7 +3,6 @@
 
 use lattice_key::NodeId;
 use std::net::SocketAddr;
-use std::time::Duration;
 
 /// A node's home relay: where it registers and where peers reach it first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,22 +83,15 @@ pub struct RelayStatus {
     relay: SocketAddr,
     relay_id: Option<NodeId>,
     registration: Registration,
-    rtt: Option<Duration>,
 }
 
 impl RelayStatus {
     /// The status of the registration at `relay`.
-    pub fn new(
-        relay: SocketAddr,
-        relay_id: Option<NodeId>,
-        registration: Registration,
-        rtt: Option<Duration>,
-    ) -> Self {
+    pub fn new(relay: SocketAddr, relay_id: Option<NodeId>, registration: Registration) -> Self {
         Self {
             relay,
             relay_id,
             registration,
-            rtt,
         }
     }
 
@@ -116,11 +108,6 @@ impl RelayStatus {
     /// Where the registration stands.
     pub fn registration(&self) -> Registration {
         self.registration
-    }
-
-    /// Latest relay RTT, `KEEPALIVE` to `PONG` (specs/02-connectivity.md, rule 26).
-    pub fn rtt(&self) -> Option<Duration> {
-        self.rtt
     }
 }
 

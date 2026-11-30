@@ -10,7 +10,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use lattice_control::{RelayPlan, Reply};
-use lattice_quic::{QuicTransport, RelayPin};
+use lattice_quic::QuicTransport;
 use lattice_sync_proto::{Contact, HostPort, Invite, PAIR_TIMEOUT};
 use lattice_transport::{Registration, RelayStatus, Transport, TransportError};
 use lattice_worker::{PairedDeck, WorkerCard};
@@ -18,13 +18,15 @@ use tokio::sync::watch;
 use tokio::time::{Instant, timeout_at};
 
 use crate::files::WorkerFiles;
+use crate::pins::{PinChange, Pins, after_dial};
 
 /// What pairing needs from the running daemon; published once the transport is bound.
 ///
-/// The ids of the decks' relays, pinned on first contact, live in the transport's node for
-/// the life of `latticed` (specs/02-connectivity.md, rule 21; D54).
+/// The ids of the decks' relays, pinned on first contact, live in [`Pins`] for the life of
+/// `latticed` (specs/02-connectivity.md, rule 21; D54).
 pub(crate) struct Pairing {
     transport: Arc<QuicTransport>,
+    pins: Pins,
     /// The config, and the owner that writes the allowlist `worker/decks`.
     files: WorkerFiles,
     /// The home registration's status; `None` in direct mode.
@@ -72,6 +74,7 @@ impl Pairing {
             .and_then(lattice_quic::HomeRelayHandle::status);
         Self {
             transport,
+            pins: Pins::spawn(),
             files,
             home,
         }
@@ -125,21 +128,24 @@ impl Pairing {
         Ok(Contact::new(me, at))
     }
 
-    /// Dials the deck at `contact` by the dial rule. The node keeps the pin of its
-    /// `host:port`: it uses it, keeps a pin learned through an opened dial, and drops the pin
-    /// of a `host:port` where the deck answered directly (rules 19a, 21 and 21a).
+    /// Dials the deck at `contact` by the dial rule with the pin of its `host:port`; keeps a
+    /// pin learned through an opened dial, and drops the pin of a `host:port` where the deck
+    /// answered directly (rules 19a, 21 and 21a).
     async fn dial(&self, contact: &Contact) -> Result<lattice_quic::QuicConn, &'static str> {
         let local = self.transport.local_addr().map_err(|e| e.code())?;
         let addr = resolve(contact.at(), local).await?;
         let host = contact.at().to_string();
+        let pin = self.pins.get(&host).await;
         let dialed = self
             .transport
-            .dial_at(contact.node(), addr, RelayPin::Kept(&host))
+            .dial_at(contact.node(), addr, pin)
             .await
             .map_err(|e: TransportError| e.code())?;
-        if let Some(id) = dialed.learned() {
+        let change = after_dial(dialed.learned(), dialed.path());
+        if let PinChange::Set(id) = change {
             tracing::info!(relay = %contact.at(), relay_id = %id, "deck relay pinned on first contact");
         }
+        self.pins.apply(&host, change).await;
         Ok(dialed.into_conn())
     }
 }

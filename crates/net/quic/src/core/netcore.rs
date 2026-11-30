@@ -1,9 +1,9 @@
 //! `NetCore`: the sans-IO connection core of a node (10-netcore.md; D55).
 //!
-//! It owns the relay registrations (home plus each dialed peer's relay), the paths of every
-//! peer with the peer ping and the path selector (13-path-control.md; D58), the suspect and
-//! rebind rounds with their one retry timer, and wake detection. `Node` is its only caller
-//! (D56): four events in, two actions out, one event at a time through `&mut self`.
+//! It owns the relay registrations (home plus each dialed peer's relay), the path of every
+//! peer with the peer ping (13-path-control.md; D58), and wake detection. Each
+//! registration's `RelayClient` owns its one retry timer. `Node` is its only caller (D56):
+//! four events in, two actions out, one event at a time through `&mut self`.
 //!
 //! No I/O and no clock: every event carries `now` (monotonic, since the node started) and
 //! `wall` (UNIX ms). Nonces come from an injected source: the OS CSPRNG in production, a
@@ -16,12 +16,9 @@ mod nonce;
 mod path;
 mod peer;
 mod relays;
-mod round;
 
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod tests_path;
 #[cfg(test)]
 mod tests_ping;
 #[cfg(test)]
@@ -29,7 +26,7 @@ mod tests_props;
 #[cfg(test)]
 mod tests_relays;
 #[cfg(test)]
-mod tests_round;
+mod tests_retry;
 #[cfg(test)]
 mod tests_scenarios;
 
@@ -51,9 +48,6 @@ use relays::{Reg, Relays};
 /// The node tick: every path of every peer gets a `PEER_PING` (13-path-control.md, rule 13;
 /// proposed).
 pub(crate) const TICK: Duration = Duration::from_secs(1);
-/// First retry wait of an open round; doubles per unanswered retry up to
-/// `REGISTER_RETRY` (rules 13, 14; proposed).
-pub(crate) const REGISTER_FAST: Duration = Duration::from_secs(1);
 /// A clock jump this large is a wake (rule 9; proposed).
 pub(crate) const WAKE_JUMP: Duration = Duration::from_secs(5);
 
@@ -128,7 +122,6 @@ pub(crate) struct Step {
 struct Last {
     now: Duration,
     wall_ms: u64,
-    deadline: Option<Duration>,
 }
 
 /// The sans-IO connection core of one node (10-netcore.md › State).
@@ -182,7 +175,7 @@ impl NetCore {
 
     /// Feeds one event at `now` and `wall` (UNIX ms); returns its actions (rules 1, 2).
     pub(crate) fn handle(&mut self, now: Duration, wall_ms: u64, event: Event<'_>) -> Step {
-        let woke = self.woke(now, wall_ms, matches!(event, Event::Tick));
+        let woke = self.woke(now, wall_ms);
         if woke {
             tracing::debug!("wake: every registration is suspect");
             self.network_changed(now, wall_ms);
@@ -203,32 +196,20 @@ impl NetCore {
                 None
             }
         };
-        self.last = Some(Last {
-            now,
-            wall_ms,
-            deadline: self.deadline(),
-        });
+        self.last = Some(Last { now, wall_ms });
         Step {
             actions: std::mem::take(&mut self.out),
             packet,
         }
     }
 
-    /// Rule 9: the wall clock ran `WAKE_JUMP` ahead of `now` since the previous event, or
-    /// a `Tick` came `WAKE_JUMP` after its deadline.
-    fn woke(&self, now: Duration, wall_ms: u64, tick: bool) -> bool {
-        let Some(last) = self.last else {
-            return false;
-        };
-        let mono = now.saturating_sub(last.now);
-        let wall = Duration::from_millis(wall_ms.saturating_sub(last.wall_ms));
-        let jumped = wall.saturating_sub(mono) >= WAKE_JUMP;
-        // A deadline before the previous event was due at it.
-        let late = tick
-            && last
-                .deadline
-                .is_some_and(|d| now >= d.max(last.now).saturating_add(WAKE_JUMP));
-        jumped || late
+    /// Rule 9: the wall clock ran `WAKE_JUMP` ahead of `now` since the previous event.
+    fn woke(&self, now: Duration, wall_ms: u64) -> bool {
+        self.last.is_some_and(|last| {
+            let mono = now.saturating_sub(last.now);
+            let wall = Duration::from_millis(wall_ms.saturating_sub(last.wall_ms));
+            wall.saturating_sub(mono) >= WAKE_JUMP
+        })
     }
 
     fn split(
@@ -274,36 +255,34 @@ impl NetCore {
             }
             ClientEvent::Registered { observed } => {
                 tracing::debug!(relay = %via, observed = %observed.addr(), "relay registered");
-                if reg.round.take().is_some() {
-                    // Rule 5: the round ended; ping and poke its peers.
-                    peer::ping_now(relays, peers, &mut ctx, Some(via));
-                }
+                // Rule 5: ping and poke its peers.
+                peer::ping_now(relays, peers, &mut ctx, Some(via));
             }
-            ClientEvent::RegisterDue | ClientEvent::IdLearned { .. } => {
-                if let ClientEvent::IdLearned { relay_id } = event {
-                    tracing::info!(relay = %via, %relay_id, "relay id pinned on first contact");
+            ClientEvent::RegisterDue
+            | ClientEvent::IdLearned { .. }
+            | ClientEvent::AddrChanged { .. } => {
+                match event {
+                    ClientEvent::IdLearned { relay_id } => {
+                        tracing::info!(relay = %via, %relay_id, "relay id learned on first contact");
+                    }
+                    ClientEvent::AddrChanged { observed } => {
+                        tracing::debug!(relay = %via, observed = %observed.addr(), "nat rebinding: re-registering");
+                    }
+                    _ => {}
                 }
-                round::answered(reg, &mut ctx);
+                // The client made a `REGISTER` due now (Relay rules 16, 22).
+                reg.drive(&mut ctx);
             }
-            ClientEvent::AddrChanged { observed } => {
-                tracing::debug!(relay = %via, observed = %observed.addr(), "nat rebinding: re-registering");
-                if reg.round.is_none() {
-                    round::open(reg, &mut ctx, relays::RoundKind::Rebind);
-                }
-            }
-            // Rule 6: only the relay RTT; never a poke.
+            // Rule 6: never a poke.
             ClientEvent::Pong => {}
             ClientEvent::Stopped(e) => {
                 tracing::debug!(relay = %via, error = ?e, "relay registration stopped");
-                reg.round = None;
             }
-            // Hole punching lands in M2.5.
-            ClientEvent::PunchGo { .. } => {}
         }
         None
     }
 
-    /// Rules 8, 10–12: relay timers and rounds; on the ping tick, the peer pings.
+    /// Rules 8, 10–12: relay timers; on the ping tick, the peer pings.
     fn tick(&mut self, now: Duration, wall_ms: u64) {
         let due = self.next_tick.is_some_and(|t| now >= t);
         if due {
@@ -311,25 +290,25 @@ impl NetCore {
         }
         let (relays, peers, mut ctx) = self.split(now, wall_ms);
         for reg in relays.iter_mut() {
-            round::drive(reg, &mut ctx);
+            reg.drive(&mut ctx);
         }
         if due {
             peer::tick(relays, peers, &mut ctx);
         }
     }
 
-    /// Rules 13, 15, 16: every registration not stopped opens a suspect round, unless
-    /// coalesced; then every path gets a `PEER_PING`. No path is marked dead.
+    /// Rules 13, 15, 16: every registration not stopped is suspect; then every path gets a
+    /// `PEER_PING`. No path is marked dead.
     fn network_changed(&mut self, now: Duration, wall_ms: u64) {
         let (relays, peers, mut ctx) = self.split(now, wall_ms);
         for reg in relays.iter_mut() {
-            round::network_changed(reg, &mut ctx);
+            reg.suspect(&mut ctx);
         }
         peer::ping_now(relays, peers, &mut ctx, None);
     }
 
-    /// Rules 17–19: a send error is loss; `unreachable` may open one round. A lost
-    /// `PEER_PING` counts as missed at the next tick, as on any path.
+    /// Rules 17–19: a send error is loss; `unreachable` makes a registration that is not
+    /// retrying suspect. A lost `PEER_PING` counts as missed at the next tick.
     fn send_failed(&mut self, now: Duration, wall_ms: u64, to: SocketAddr, kind: FailKind) {
         if kind == FailKind::Other {
             self.other_failures = self.other_failures.saturating_add(1);
@@ -337,8 +316,10 @@ impl NetCore {
             return;
         }
         let (relays, _, mut ctx) = self.split(now, wall_ms);
-        if let Some(reg) = relays.get_mut(to) {
-            round::send_failed(reg, &mut ctx);
+        if let Some(reg) = relays.get_mut(to)
+            && !reg.client.retrying()
+        {
+            reg.suspect(&mut ctx);
         }
     }
 
@@ -348,13 +329,5 @@ impl NetCore {
         let regs = self.relays.iter().filter_map(Reg::deadline);
         let tick = self.next_tick.filter(|_| !self.peers.is_empty());
         regs.chain(tick).min()
-    }
-
-    /// Config calls change the deadline at a time `NetCore` does not know: until the next
-    /// event, no `Tick` counts as late (rule 9). The wall clock check still holds.
-    fn refresh(&mut self) {
-        if let Some(last) = &mut self.last {
-            last.deadline = None;
-        }
     }
 }

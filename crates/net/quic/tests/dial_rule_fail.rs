@@ -9,7 +9,7 @@
 
 mod support;
 
-use lattice_quic::{DIAL_BUDGET, QuicConfig, QuicTransport, RelayPin};
+use lattice_quic::{DIAL_BUDGET, QuicConfig, QuicTransport};
 use lattice_transport::TransportError;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
@@ -23,7 +23,7 @@ async fn dial(at: SocketAddr) -> (Result<(), TransportError>, Duration) {
     let started = Instant::now();
     let got = tokio::time::timeout(
         DIAL_BUDGET + Duration::from_secs(3),
-        deck.dial_at(key(1).node_id(), at, RelayPin::Given(None)),
+        deck.dial_at(key(1).node_id(), at, None),
     )
     .await
     .expect("the dial ends within its budget");

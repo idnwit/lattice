@@ -10,19 +10,12 @@ pub(in crate::node) struct Relay {
     pub(in crate::node) addr: SocketAddr,
     pub(in crate::node) seed: u8,
     pub(in crate::node) engine: RelayEngine,
-    /// Down: it drops everything it gets.
-    pub(in crate::node) down: bool,
 }
 
 impl Relay {
     pub(in crate::node) fn new(addr: SocketAddr, seed: u8) -> Self {
         let engine = RelayEngine::new(key(seed).node_id(), DEFAULT_TTL, [seed; 32]);
-        Self {
-            addr,
-            seed,
-            engine,
-            down: false,
-        }
+        Self { addr, seed, engine }
     }
 
     /// Its home relay config, pinned.

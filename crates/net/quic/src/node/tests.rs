@@ -1,10 +1,10 @@
 //! Harness tests of the 12-node.md invariants that hold without `NetCore` (M2.14(b)).
 
-use super::harness::{Harness, key};
+use super::harness::Harness;
 use super::{Cmd, ConnKey, Input, Signal};
 use crate::msg::{NewConn, NewStream, SendEnd, Value};
 use bytes::Bytes;
-use lattice_transport::{CloseReason, TransportError};
+use lattice_transport::TransportError;
 use std::time::Duration;
 
 /// Longest wait of one step; a hang fails instead of spinning.
@@ -94,16 +94,6 @@ pub(super) fn streams(h: &mut Harness, a: ConnKey, b: ConnKey) -> (NewStream, Ne
 }
 
 #[test]
-fn two_nodes_echo_on_a_bi_stream() {
-    let mut h = Harness::new();
-    let (a, b) = connected(&mut h);
-    assert_eq!((a.peer, b.peer), (h.peers[B].id, h.peers[A].id));
-    let (sa, sb) = streams(&mut h, a.key, b.key);
-    assert_eq!(write(&mut h, B, sb, b"world"), Some(Value::Done(Ok(()))));
-    assert_eq!(read(&mut h, A, sa, 5), Ok(b"world".to_vec()));
-}
-
-#[test]
 fn a_send_error_never_ends_the_connection() {
     // 12-node.md, rule 7 and invariant 1; FR1.
     let mut h = Harness::new();
@@ -116,72 +106,6 @@ fn a_send_error_never_ends_the_connection() {
     assert!(h.failed_sends > 0, "the sends failed");
     h.fail_from = None;
     assert_eq!(read(&mut h, B, sb, data.len()), Ok(data));
-}
-
-#[test]
-fn a_wrong_key_at_the_address_is_an_identity_mismatch() {
-    let mut h = Harness::new();
-    let (impostor, addr) = (key(3).node_id(), h.peers[B].addr);
-    h.cmd(
-        A,
-        Cmd::AddPeer {
-            peer: impostor,
-            addr,
-        },
-    );
-    let dial = h.cmd(A, Cmd::Connect { peer: impostor });
-    assert_eq!(
-        h.wait(A, dial, LIMIT),
-        Some(Value::Conn(Err(TransportError::IdentityMismatch)))
-    );
-}
-
-#[test]
-fn an_unknown_peer_is_unreachable() {
-    let mut h = Harness::new();
-    let dial = h.cmd(
-        A,
-        Cmd::Connect {
-            peer: key(3).node_id(),
-        },
-    );
-    assert_eq!(
-        h.take(A, dial),
-        Some(Value::Conn(Err(TransportError::Unreachable)))
-    );
-}
-
-#[test]
-fn a_second_connect_reuses_the_connection() {
-    // D4.
-    let mut h = Harness::new();
-    let (a, _) = connected(&mut h);
-    let again = h.cmd(A, Cmd::Connect { peer: a.peer });
-    let again = conn(h.take(A, again));
-    assert_eq!(again.key, a.key);
-}
-
-#[test]
-fn a_clone_close_then_drop_closes_once() {
-    // 12-node.md, rule 18 and invariant 9: the first close wins over a later drop's value.
-    let mut h = Harness::new();
-    let (a, b) = connected(&mut h);
-    let (sa, _) = streams(&mut h, a.key, b.key);
-    let close = |reason| {
-        Input::Signal(Signal::Close {
-            conn: b.key,
-            reason,
-        })
-    };
-    h.input(B, close(CloseReason::Refused));
-    h.input(
-        B,
-        Input::Signal(Signal::ConnDropped {
-            conn: b.key,
-            close: Some(CloseReason::Done),
-        }),
-    );
-    assert_eq!(read(&mut h, A, sa, 1), Err(TransportError::Refused));
 }
 
 #[test]

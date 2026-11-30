@@ -108,9 +108,6 @@ pub(crate) struct Node {
     probes: Vec<relay::RelayProbe>,
     /// Peers dialed through their own relay: address and id (D49).
     peer_relays: BTreeMap<NodeId, (SocketAddr, NodeId)>,
-    /// Relay ids pinned on first contact by the dial rule, by the contact's `host:port`
-    /// (D54; specs/02-connectivity.md, rule 21).
-    pins: BTreeMap<String, NodeId>,
     relays_shown: Vec<RelayStatus>,
     /// Direct-only mode accepts QUIC from any address; relay mode only from virtual ones
     /// (01-transport.md, Paths rule 10).
@@ -167,7 +164,6 @@ impl Node {
             waits: Vec::new(),
             probes: Vec::new(),
             peer_relays: BTreeMap::new(),
-            pins: BTreeMap::new(),
             relays_shown,
             accept_direct: home.is_none(),
             wall_ms: 0,

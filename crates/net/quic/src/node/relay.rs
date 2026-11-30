@@ -1,4 +1,4 @@
-//! Relay commands of `Node`: registration waits of dials, relay probes, pins, statuses
+//! Relay commands of `Node`: registration waits of dials, relay probes, statuses
 //! (12-node.md, rules 8, 9 and 19; 01-transport.md, Connect sequence step 3).
 
 use super::{CallId, Cmd, ConnKey, Node, Output, Value};
@@ -84,17 +84,6 @@ impl Node {
                 relay_id,
             } => {
                 self.peer_relays.insert(peer, (addr, relay_id));
-                self.reply_value(id, done);
-            }
-            Cmd::PinOf { host } => {
-                let pin = self.pins.get(&host).copied();
-                self.reply_value(id, Value::Pin(pin));
-            }
-            Cmd::SetPin { host, pin } => {
-                match pin {
-                    Some(p) => self.pins.insert(host, p),
-                    None => self.pins.remove(&host),
-                };
                 self.reply_value(id, done);
             }
             _ => {}

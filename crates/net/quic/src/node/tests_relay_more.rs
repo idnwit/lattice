@@ -1,4 +1,4 @@
-//! More harness tests through an in-process `RelayEngine`: relay restart, replay, inbound
+//! More harness tests through an in-process `RelayEngine`: relay restart (S8), replay, inbound
 //! tracking, status order (12-node.md, rules 10, 19; 01-transport.md, Paths rule 10).
 
 use super::harness::Harness;

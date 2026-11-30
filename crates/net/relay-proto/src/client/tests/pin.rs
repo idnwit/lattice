@@ -1,5 +1,4 @@
-//! Relay id pin (01-transport.md, Relay rules 24–28; Relay invariants 10 and 12) and relay
-//! RTT (specs/02-connectivity.md, rule 26).
+//! Relay id pin (01-transport.md, Relay rules 24–28; Relay invariants 10 and 12).
 
 use super::*;
 use proptest::prelude::*;
@@ -193,29 +192,4 @@ proptest! {
             }
         }
     }
-}
-
-/// specs/02-connectivity.md, rule 26: RTT is `KEEPALIVE` to the next `PONG`; a `PONG` later
-/// than 5 s gives no sample, and the latest sample stays.
-#[test]
-fn relay_rtt_is_keepalive_to_pong_within_five_seconds() {
-    let mut c = RelayClient::new(Some(id(0)));
-    sent(&mut c, NONCE);
-    c.on_datagram(Duration::ZERO, &reg_ok(NONCE, 1));
-    assert_eq!(c.rtt(), None);
-    let mut out = Vec::new();
-    let t = KEEPALIVE_INTERVAL;
-    assert!(c.poll_keepalive(t, &mut out));
-    c.on_datagram(t + Duration::from_millis(23), &pong(4000));
-    assert_eq!(c.rtt(), Some(Duration::from_millis(23)));
-    let t2 = t + KEEPALIVE_INTERVAL;
-    assert!(c.poll_keepalive(t2, &mut out));
-    c.on_datagram(t2 + Duration::from_millis(5001), &pong(4000));
-    assert_eq!(c.rtt(), Some(Duration::from_millis(23)), "late: no sample");
-    c.on_datagram(t2 + Duration::from_secs(6), &pong(4000));
-    assert_eq!(
-        c.rtt(),
-        Some(Duration::from_millis(23)),
-        "one PONG per KEEPALIVE"
-    );
 }

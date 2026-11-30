@@ -63,11 +63,6 @@ pub(crate) enum Cmd {
         addr: SocketAddr,
         relay_id: NodeId,
     },
-    /// The relay id pinned for the contact `host` (`host:port`) on first contact, for the
-    /// life of the node (D54).
-    PinOf { host: String },
-    /// Pins `pin` for `host`; `None` removes the pin (specs/02-connectivity.md, rule 21a).
-    SetPin { host: String, pin: Option<NodeId> },
     /// The next inbound connection.
     Accept,
     /// Opens a bi stream.
@@ -124,8 +119,6 @@ pub(crate) enum Value<C = NewConn, S = NewStream> {
     Datagram(Result<Bytes, TransportError>),
     /// A relay probe's answer; `None`: no relay answered in time.
     Probe(Option<ProbeAnswer>),
-    /// A relay id pin.
-    Pin(Option<NodeId>),
 }
 
 /// How a send half ended (rule 18).

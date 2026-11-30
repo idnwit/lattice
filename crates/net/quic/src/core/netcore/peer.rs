@@ -1,9 +1,9 @@
-//! Peers: their paths, the peer ping and health (13-path-control.md; 10-netcore.md,
-//! rules 5, 7, 7a, 10, 11, 13, 18; D58).
+//! Peers: their path, the peer ping and health (13-path-control.md; 10-netcore.md,
+//! rules 5, 7, 7a, 10, 11, 13, 18; D58). A peer has one path until M2.5.
 
-use super::path::{MISSED_DEAD, Path, count_better, select};
-use super::relays::{Relays, RoundKind};
-use super::{Action, Ctx, Status, TICK, round};
+use super::path::{MISSED_DEAD, Path};
+use super::relays::Relays;
+use super::{Action, Ctx, Status, TICK};
 use crate::msg::same_endpoint;
 use lattice_key::NodeId;
 use lattice_relay_proto::{Datagram, PeerMsg, classify};
@@ -22,11 +22,10 @@ struct Shown {
     healthy: bool,
 }
 
-/// One peer: its paths, the selected one, and what `Node` was told (10-netcore.md › State).
+/// One peer: its path and what `Node` was told (10-netcore.md › State).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Peer {
-    pub(super) paths: Vec<Path>,
-    pub(super) current: usize,
+    pub(super) path: Path,
     shown: Shown,
 }
 
@@ -39,59 +38,35 @@ impl Peer {
             healthy: true,
         };
         Self {
-            paths: vec![Path::new(via, direct)],
-            current: 0,
+            path: Path::new(via, direct),
             shown,
         }
     }
 
-    /// Some path is alive or new (rule 14).
+    /// The path is alive or new (rule 14).
     pub(super) fn healthy(&self) -> bool {
-        self.paths.iter().any(|p| !p.dead())
-    }
-
-    /// The current path; a peer always has one.
-    pub(super) fn path(&self) -> Option<&Path> {
-        self.paths.get(self.current)
+        !self.path.dead()
     }
 
     pub(super) fn status(&self, peer: NodeId, poke: bool) -> Status {
-        let path = self.path();
         Status {
             peer,
-            via: path.map_or(self.shown.via, |p| p.via),
-            rtt: path
-                .filter(|p| p.alive())
-                .and_then(Path::rtt)
+            via: self.path.via,
+            rtt: Some(self.path)
+                .filter(Path::alive)
+                .and_then(|p| p.rtt())
                 .unwrap_or_default(),
             healthy: self.healthy(),
             poke,
         }
     }
 
-    /// Moves the current relay path to the relay at `via` (10-netcore.md, rule 7). Its
-    /// samples and its pending `PEER_PING` stay: an unanswered one is still missed.
+    /// Moves the relay path to the relay at `via` (10-netcore.md, rule 7). Its samples and
+    /// its pending `PEER_PING` stay: an unanswered one is still missed.
     pub(super) fn reroute(&mut self, via: SocketAddr) {
-        if let Some(p) = self.paths.get_mut(self.current)
-            && !p.direct
-            && !same_endpoint(p.via, via)
-        {
-            p.via = via;
+        if !self.path.direct {
+            self.path.via = via;
         }
-    }
-
-    /// Rules 21–23 and 15: selects, then says what changed. A switch resets every `better`
-    /// and pokes.
-    fn reselect(&mut self, peer: NodeId, out: &mut Vec<Action>, poke: bool) {
-        let next = select(self.current, &self.paths);
-        let switched = next != self.current;
-        if switched {
-            self.current = next;
-            for p in &mut self.paths {
-                p.better = 0;
-            }
-        }
-        self.report(peer, out, poke || switched);
     }
 
     /// A `Status` when health, path or RTT moved, or to poke (rule 15).
@@ -153,39 +128,39 @@ fn ping(path: &mut Path, relays: &Relays, ctx: &mut Ctx<'_>, peer: NodeId) {
     send(relays, ctx, peer, path, PeerMsg::Ping(t));
 }
 
-/// Rule 11: a relay path that just died opens a suspect round on its registration, unless
-/// one is open: then its `SendFailed` already counted (rule 18).
+/// Rule 11: a relay path that just died makes its registration suspect, unless it
+/// retries already: then its `SendFailed` already counted (rule 18).
 fn died(relays: &mut Relays, ctx: &mut Ctx<'_>, via: SocketAddr) {
     if let Some(reg) = relays.get_mut(via)
-        && reg.round.is_none()
+        && !reg.client.retrying()
     {
         tracing::debug!(relay = %reg.addr, "relay path dead: re-registering");
-        round::open(reg, ctx, RoundKind::Suspect);
+        reg.suspect(ctx);
     }
 }
 
-/// Rule 10, every `TICK`: count misses, ping every path, count better rounds, select.
+/// Rule 10, every `TICK`: count a miss, ping the path, report.
 pub(super) fn tick(relays: &mut Relays, peers: &mut BTreeMap<NodeId, Peer>, ctx: &mut Ctx<'_>) {
     for (id, p) in peers.iter_mut() {
-        for path in &mut p.paths {
-            if let Some(t) = path.sent {
-                if Duration::from_micros(stamp(ctx).wrapping_sub(t)) < TICK / 2 {
-                    // Sent between ticks (rules 13, 18, 19): the next tick counts it.
-                    continue;
-                }
-                path.missed = path.missed.saturating_add(1);
-                if path.missed == MISSED_DEAD {
-                    died(relays, ctx, path.via);
-                }
+        let path = &mut p.path;
+        let young = path
+            .sent
+            .map(|t| Duration::from_micros(stamp(ctx).wrapping_sub(t)) < TICK / 2);
+        if young == Some(false) {
+            path.missed = path.missed.saturating_add(1);
+            if path.missed == MISSED_DEAD {
+                died(relays, ctx, path.via);
             }
+        }
+        // A young one was sent between ticks (rules 13, 18, 19): the next tick counts it.
+        if young != Some(true) {
             ping(path, relays, ctx, *id);
         }
-        count_better(p.current, &mut p.paths);
-        p.reselect(*id, ctx.out, false);
+        p.report(*id, ctx.out, false);
     }
 }
 
-/// Rules 13 and 18 (every path of every peer), or rule 5 (the paths through `via`): a
+/// Rules 13 and 18 (every peer), or rule 5 (the peers routed through `via`): a
 /// `PEER_PING` now. Rule 5 also pokes those peers.
 pub(super) fn ping_now(
     relays: &Relays,
@@ -194,15 +169,11 @@ pub(super) fn ping_now(
     via: Option<SocketAddr>,
 ) {
     for (id, p) in peers.iter_mut() {
-        let mut through = false;
-        for path in &mut p.paths {
-            if via.is_none_or(|v| same_endpoint(v, path.via)) {
-                ping(path, relays, ctx, *id);
-                through = true;
+        if via.is_none_or(|v| same_endpoint(v, p.path.via)) {
+            ping(&mut p.path, relays, ctx, *id);
+            if via.is_some() {
+                p.report(*id, ctx.out, true);
             }
-        }
-        if through && via.is_some() {
-            p.report(*id, ctx.out, true);
         }
     }
 }
@@ -252,7 +223,7 @@ pub(super) fn on_bytes(
 
 /// Rule 7a: a peer control message from `src` on `path`. A `PEER_PING` gets its
 /// `PEER_PONG` on the same path, from any peer; a `PEER_PONG` counts only for the last
-/// `PEER_PING` on that path (rules 3, 5, 8). The first after all paths were dead pokes.
+/// `PEER_PING` on that path (rules 3, 5, 8). The first after the path was dead pokes.
 pub(super) fn control(
     relays: &Relays,
     peers: &mut BTreeMap<NodeId, Peer>,
@@ -272,11 +243,7 @@ pub(super) fn control(
     let via = path.via;
     // A direct `PEER_PONG` names no peer: its address does.
     let src = src.or_else(|| {
-        let at = |p: &Peer| {
-            p.paths
-                .iter()
-                .any(|x| x.direct && same_endpoint(x.via, via))
-        };
+        let at = |p: &Peer| p.path.direct && same_endpoint(p.path.via, via);
         peers.iter().find(|(_, p)| at(p)).map(|(id, _)| *id)
     });
     let Some(src) = src else {
@@ -285,15 +252,11 @@ pub(super) fn control(
     let Some(p) = peers.get_mut(&src) else {
         return;
     };
+    if !same_endpoint(p.path.via, via) || p.path.sent != Some(t) {
+        return;
+    }
     let was = p.healthy();
     let rtt = stamp(ctx).wrapping_sub(t);
-    let Some(path) = p
-        .paths
-        .iter_mut()
-        .find(|x| same_endpoint(x.via, via) && x.sent == Some(t))
-    else {
-        return;
-    };
-    path.answered(Duration::from_micros(rtt));
-    p.reselect(src, ctx.out, !was);
+    p.path.answered(Duration::from_micros(rtt));
+    p.report(src, ctx.out, !was);
 }

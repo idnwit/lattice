@@ -1,7 +1,8 @@
 //! The relay registrations of one node: the home relay plus one per dialed peer's relay
-//! (01-transport.md, Connect sequence steps 3, 6 and 7; D49). Each one carries its round,
-//! and its last `REGISTER` (10-netcore.md › State).
+//! (01-transport.md, Connect sequence steps 3, 6 and 7; D49). Each `RelayClient` owns its
+//! one retry timer (10-netcore.md, rules 8, 13, 14).
 
+use super::{Action, Ctx};
 use crate::msg::same_endpoint;
 use lattice_key::NodeId;
 use lattice_relay_proto::{IdError, RelayClient};
@@ -9,41 +10,13 @@ use lattice_transport::{HomeRelay, Registration, RelayError, RelayStatus, Transp
 use std::net::SocketAddr;
 use std::time::Duration;
 
-/// Why a round is open (10-netcore.md › State).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum RoundKind {
-    /// A network change, a wake, a local send failure, or a dead relay path.
-    Suspect,
-    /// A `PONG` with a new observed address (Relay rule 16).
-    Rebind,
-}
-
-/// An open round: the registration waits for the `REG_OK` of a re-registration. Its one
-/// retry timer replaces the client's own (rule 14).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Round {
-    pub(super) kind: RoundKind,
-    /// The wait before the next retry: `REGISTER_FAST`, doubling up to `REGISTER_RETRY`.
-    pub(super) wait: Duration,
-    pub(super) retry_at: Duration,
-}
-
-/// The last `REGISTER` sent: when, and whether a `SendFailed{unreachable}` followed it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct LastRegister {
-    pub(super) at: Duration,
-    pub(super) failed: bool,
-}
-
-/// One registration: where the relay listens, its FSM and the `NetCore` state around it.
+/// One registration: where the relay listens, its FSM, and its dials.
 #[derive(Debug)]
 pub(super) struct Reg {
     pub(super) addr: SocketAddr,
     pub(super) client: RelayClient,
     /// Open dials through this relay. Unused for the home relay, which never ends.
     users: usize,
-    pub(super) round: Option<Round>,
-    pub(super) last_register: Option<LastRegister>,
 }
 
 impl Reg {
@@ -52,8 +25,6 @@ impl Reg {
             addr,
             client: RelayClient::new(expected),
             users: 0,
-            round: None,
-            last_register: None,
         }
     }
 
@@ -70,23 +41,50 @@ impl Reg {
             },
             (None, None) => Registration::Registering,
         };
-        RelayStatus::new(self.addr, c.relay_id(), registration, c.rtt())
+        RelayStatus::new(self.addr, c.relay_id(), registration)
     }
 
     /// The earliest instant this registration needs a `Tick` (rule 12); `None` once
     /// stopped.
     pub(super) fn deadline(&self) -> Option<Duration> {
-        if self.client.stopped().is_some() {
-            return None;
+        self.client.next_deadline()
+    }
+
+    /// Rule 8: a due `REGISTER` and a due `KEEPALIVE`, on the client's own timers.
+    pub(super) fn drive(&mut self, ctx: &mut Ctx<'_>) {
+        if self.client.poll_register(ctx.now) {
+            self.register(ctx);
         }
-        match &self.round {
-            Some(r) => Some(
-                self.client
-                    .keepalive_deadline()
-                    .map_or(r.retry_at, |k| k.min(r.retry_at)),
-            ),
-            None => self.client.next_deadline(),
+        let mut bytes = Vec::new();
+        if self.client.poll_keepalive(ctx.now, &mut bytes) {
+            ctx.out.push(Action::Send {
+                to: self.addr,
+                bytes,
+            });
         }
+    }
+
+    /// Rules 11, 13 and 18: the registration may be dead. A `REGISTER` goes out at once,
+    /// and the retries restart at `REGISTER_FAST`. A stopped one stays stopped (rule 15).
+    pub(super) fn suspect(&mut self, ctx: &mut Ctx<'_>) {
+        self.client.suspect(ctx.now);
+        self.drive(ctx);
+    }
+
+    /// Builds and sends one `REGISTER`.
+    fn register(&mut self, ctx: &mut Ctx<'_>) {
+        let Some(nonce) = ctx.nonces.next() else {
+            // The client already scheduled the retry (Relay rule 13).
+            tracing::error!("os rng failed: REGISTER skipped");
+            return;
+        };
+        let mut bytes = Vec::new();
+        self.client
+            .register(ctx.key, nonce, ctx.wall_ms / 1000, &mut bytes);
+        ctx.out.push(Action::Send {
+            to: self.addr,
+            bytes,
+        });
     }
 }
 

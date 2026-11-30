@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use lattice_deck_core::{DeckFiles, DeckRelay, PairedWorker, WorkerLink};
 use lattice_key::NodeId;
-use lattice_quic::{QuicConfig, QuicConn, QuicTransport, RelayPin};
+use lattice_quic::{QuicConfig, QuicConn, QuicTransport};
 use lattice_sync_proto::{Contact, HostPort};
 use lattice_transport::{HomeRelay, PathKind, Registration, RelayStatus, Transport};
 use tokio::sync::watch;
@@ -127,7 +127,7 @@ impl DeckNet {
         let pin = self.files.settings().pin(at);
         let dialed = self
             .transport
-            .dial_at(worker.id(), addr, RelayPin::Given(pin))
+            .dial_at(worker.id(), addr, pin)
             .await
             .map_err(|e| e.code().to_owned())?;
         if let Some(id) = dialed.learned() {
