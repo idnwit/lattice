@@ -99,7 +99,7 @@ Steps: M2.15 step 1 small removals (done: no rows left); step 2 calls (done: no 
 
 ## Brickie
 
-Run `brickie llms.txt` for exact syntax. Rows map to tags: `bin`, `host`, `adapter`, `contract`, `base`, `frozen`; `latticed-proc` (`proc`) and `lattice-relay` (`relay`) have their own narrow rules.
+Design philosophy (zoom levels, OOP, KISS, DRY): [BRICKIE.md](../BRICKIE.md). Run `brickie llms.txt` for exact syntax. Rows map to tags: `bin`, `host`, `adapter`, `contract`, `base`, `frozen`; `latticed-proc` (`proc`) and `lattice-relay` (`relay`) have their own narrow rules.
 
 - Never hand-edit `brickie.toml`. Change it only through `brickie design`.
 - Run `brickie design show` before every design edit. Never reuse a remembered base.
