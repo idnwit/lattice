@@ -64,9 +64,11 @@ Details: [architecture/04-worker.md](../architecture/04-worker.md), [05-deck.md]
 | Clean point | Journal offset where older output no longer affects state. The runner trims there |
 | Layout | Data tree that places app widgets on screen |
 | Link | The P2P connection deck ⇄ worker. Type `direct` or `relay`, with RTT. States: connecting, up, stalled, lost |
-| Stalled | Link state: the QUIC connection lives, but no packet came for 3 s while data was outstanding, or for 2 keep-alives. Input waits on the connection (specs/02, FR7, FR8) |
-| NetCore | The sans-IO connection core of a node: relay registrations and peer routes. Events in, actions out (D55; architecture/10-netcore.md) |
-| Suspect round | A relay registration re-registering at once after a network change, a wake, a send failure, or lost stall probes, until its `REG_OK` (D55) |
+| Stalled | Link state: the QUIC connection lives, but no path answered 2 peer pings in a row. Input waits on the connection (specs/02, FR7, FR8) |
+| Peer ping | `PEER_PING`/`PEER_PONG` between two peers, every 1 s on every path, outside QUIC. Gives each path's liveness and RTT, and the peer's health (D58; architecture/13-path-control.md) |
+| Path | One way to a peer: relay (through `SEND`/`RECV`) or direct (raw UDP: a direct connection; punching lands in M2.5). Alive from its first `PEER_PONG`, dead after 2 missed pings. `select` picks the current one (D58) |
+| NetCore | The sans-IO connection core of a node: relay registrations, peer routes, peer pings and path selection. Events in, actions out (D55, D58; architecture/10-netcore.md) |
+| Suspect round | A relay registration re-registering at once after a network change, a wake, a send failure, or a dead relay path, until its `REG_OK` (D55, D58) |
 | TTR | Time to recover: from a working network on the deck until input reaches the worker and a screen update reaches the deck (specs/02 › Fast recovery) |
 | Session | Named, persistent workspace on one worker (`api-server`). Holds tabs, port forwards, agents |
 | Tab | Ordered child of a session. Holds a split tree of panes |

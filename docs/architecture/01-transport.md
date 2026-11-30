@@ -28,15 +28,15 @@ Why not iroh: its relay path is TCP (HTTPS/WebSocket). We want UDP end to end an
 
 QUIC sees one stable virtual peer address per NodeId. The node picks the real path under it.
 
-1. One UDP socket carries relay traffic, direct traffic, and punch probes (demuxed by first byte). QUIC bit greasing (RFC 9287) is off, so a peer never clears the QUIC bit of a packet to us and the first byte always tells QUIC from a relay message.
+1. One UDP socket carries relay traffic, direct traffic, and peer pings (demuxed by first byte). QUIC bit greasing (RFC 9287) is off, so a peer never clears the QUIC bit of a packet to us and the first byte always tells QUIC from a relay message.
 2. Outgoing QUIC packet → direct path if active, else wrapped in `SEND` to the relay.
 3. Incoming `RECV` or direct packets are handed to quinn as coming from the virtual address.
-4. Path rules:
-   - Go direct when a probe round-trip succeeds both ways.
-   - Fall back to relay when the direct path is silent for 2 s while the relay is alive.
+4. Path rules (D58; [13-path-control.md](13-path-control.md)):
+   - Every path of a peer is pinged every 1 s. A path is alive from its first `PEER_PONG` and dead after 2 missed pings.
+   - The pure `select` fails over when the current path dies, and upgrades after 2 better rounds. Relay and direct are entries in one list.
    - The home relay registration and its keepalive never stop, until a relay id error (Relay rules 26–28). Extra registrations end as Connect sequence step 7 says.
-5. **Duplicate during switch**: for 1–2 s after a switch, send each packet on both paths. QUIC drops duplicates by packet number.
-6. **Congestion reset**: on a path switch the owner calls `Connection::path_changed(now)` (quinn-proto), which resets cwnd. RTT re-converges from new samples.
+5. **No duplicate window**: a switch sends each packet on one path only, the one `select` returned.
+6. **No path reset**: a switch never calls `Connection::path_changed`. It pokes the connection instead (12-node.md, rules 13–14).
 7. **MTU**: quinn's UDP payload is fixed at 1200 bytes, with PMTUD off. A packet plus the 41-byte `SEND` header is 1241 bytes, so it fits the relay path. PMTUD cannot see path changes.
 8. **Virtual address**: each peer gets `240.0.0.0/4` (RFC 1112 class E, never routed). IP = `0xF0000000 | (node_id[0..4] as u32 & 0x0FFFFFFF)`, port = `node_id[4..6]` (big-endian). Port 0 becomes 1. It lives only inside the socket and never goes on the wire.
 9. Two peers with the same virtual address: the second one takes the next port up, at most 16 ports (proposed). One socket maps at most 4,096 peers (proposed): a `RECV` can name any NodeId. A peer with no free address is dropped, and dialing it fails with `transport.unreachable`. On an IPv6 socket quinn sees each virtual address in its v4-mapped form. TBD: replace this placeholder scheme?
@@ -44,13 +44,15 @@ QUIC sees one stable virtual peer address per NodeId. The node picks the real pa
 
 11. A send error is packet loss: it never reaches quinn (10-netcore.md, rule 17; 12-node.md, rule 7).
 
-Known cost: quinn does not know the path changed. direct → relay may cause a short burst of loss or spurious PTO (hundreds of ms to ~1–2 s). Acceptable for terminal traffic.
+Known cost: quinn does not know the path changed. One quinn-proto RTT estimator and congestion controller span every path, so a switch may cause a few spurious retransmits. Input sent between a failure and the switch (2–3 s) is retransmitted, not lost. Acceptable for terminal traffic.
 
 Upgrade path: `noq` (quinn fork with QUIC multipath, per-path congestion control) behind the same `Transport` trait, if switch hiccups matter in practice.
 
 ## Relay wire format (UDP)
 
-The first byte demultiplexes. `0x00–0x3F` = relay message. QUIC packets always set `0x40` or `0x80` (RFC 7983 trick).
+The first byte demultiplexes. `0x00–0x2F` = relay message. `0x30–0x3F` = peer control, sent raw on a direct path or as a `SEND`/`RECV` payload; a relay never sends it. QUIC packets always set `0x40` or `0x80` (RFC 7983 trick).
+
+The peer control range changes the first-byte split of the `lattice-relay-proto` codec, which read all of `0x00–0x3F` as relay before M2.16. The relay binary does not change: it forwards `SEND` payloads unread and drops a raw `0x30–0x3F` datagram (rule 5).
 
 ```
 REGISTER   [0x01][node_id 32][nonce 16][ts 8][sig 64][cookie 16]   sig = ed25519(relay_id || nonce || ts || cookie)
@@ -58,10 +60,12 @@ REG_OK     [0x02][token 8][observed addr 18][ttl 2][nonce 16]   nonce echoes the
 KEEPALIVE  [0x03][token 8][pad 10]                      pad is zero; as long as PONG
 PONG       [0x04][observed addr 18]                      detects NAT rebinding
 COOKIE     [0x05][cookie 16][nonce 16][relay_id 32]          answers a REGISTER without a valid cookie
-SEND       [0x10][token 8][dst node_id 32][QUIC packet]
-RECV       [0x11][src node_id 32][QUIC packet]
+SEND       [0x10][token 8][dst node_id 32][QUIC packet or peer control]
+RECV       [0x11][src node_id 32][QUIC packet or peer control]
 PUNCH_REQ  [0x20][token 8][dst node_id 32][candidates]
 PUNCH_GO   [0x21][peer node_id 32][peer candidates][punch nonce 16]
+PEER_PING  [0x30][t 8]                                  peer control, 13-path-control.md
+PEER_PONG  [0x31][t 8]                                  peer control; t echoes the PEER_PING
 ```
 
 Fields:
@@ -92,7 +96,7 @@ Rules:
 10. Default registration `ttl` = 90 s. It survives 2 lost keepalives (3 x 25 s = 75 s).
 11. A `KEEPALIVE` from the bound address extends the registration by `ttl` and gets a `PONG`. A `KEEPALIVE` with a live token from another address gets a `PONG` with that address. It neither extends nor moves the binding. A `KEEPALIVE` shorter than 19 bytes, the size of a `PONG`, is dropped (rule 23).
 12. `SEND` to a node with no live registration is dropped.
-13. The client re-registers when it heard no `REG_OK` or `PONG` for 60 s. Unregistered, it sends `REGISTER` every 5 s until `REG_OK`. A network change, a wake, a local send failure, or unanswered stall probes re-register at once, with faster retries (10-netcore.md, rules 9, 11, 13, 14, 18).
+13. The client re-registers when it heard no `REG_OK` or `PONG` for 60 s. Unregistered, it sends `REGISTER` every 5 s until `REG_OK`. A network change, a wake, a local send failure, or a dead relay path re-register at once, with faster retries (10-netcore.md, rules 9, 11, 13, 14, 18).
 14. `PUNCH_REQ` is dropped until hole punching lands (M2.5). TBD: source of the punch nonce?
 15. The client accepts a `REG_OK` only when its nonce matches the last `REGISTER` it sent. A late or spoofed `REG_OK` cannot plant a dead token.
 16. A `PONG` with a new observed address means a NAT rebinding. The client sends a `REGISTER` at once, then at most every 5 s. It keeps its token until the matching `REG_OK`. A spoofed `PONG` then costs one `REGISTER`, never the registration.
@@ -118,7 +122,7 @@ Rules 24–28 are implemented (M2.8): `lattice-relay-proto` (`RelayClient`, `Rel
 Checks per [.rules/verification.md](../../.rules/verification.md).
 
 1. `decode` never panics on any bytes. Check: proptest `decode_never_panics`, fuzz target `relay_decode`.
-2. First byte `0x00–0x3F` is a relay message, anything else non-empty is QUIC. Check: test `relay_and_quic_split_on_first_byte`.
+2. First byte `0x00–0x2F` is a relay message, `0x30–0x3F` peer control, anything else non-empty is QUIC (D58). Check: test `relay_and_quic_split_on_first_byte`.
 3. `decode(encode(m)) == m` for every message. Check: proptest `every_message_roundtrips`.
 4. `SEND` is forwarded only from the address bound to a live token. Check: tests `send_accepted_only_from_the_tokens_bound_address`, `expired_token_is_refused`, `send_from_another_address_is_dropped`. Kani planned once stable.
 5. A replayed or stale `REGISTER` changes nothing, even with a swapped cookie. Check: tests `replayed_register_is_dropped`, `stale_register_is_dropped`, `a_replay_after_a_wall_clock_step_back_is_dropped`, `an_older_ts_is_a_replay_even_with_a_new_nonce`, `a_swapped_cookie_breaks_the_signature`.
@@ -133,9 +137,9 @@ Checks per [.rules/verification.md](../../.rules/verification.md).
 
 ## Path invariants
 
-1. The selector moves to direct only on a validated probe. Check: proptest `switches_only_on_probe_or_direct_silence`.
-2. It moves back to relay only after 2 s of direct silence while the relay is alive. Check: same proptest; tests `relay_fallback_after_two_seconds_of_direct_silence`, `no_fallback_while_relay_is_dead`.
-3. Each switch opens exactly one duplicate window. Check: same proptest.
+1. Liveness, failover, upgrade and the RTT follow 13-path-control.md. Check: its Invariants (D58).
+2. Removed with D58: the 2 s direct silence fallback.
+3. Removed with D58: the duplicate window.
 4. A relay datagram is accepted only from a relay the node holds or is attempting a registration at (Paths rule 10). Check: test `a_relay_datagram_from_an_unregistered_relay_is_dropped`.
 5. A reply to a peer on a relay path goes through the relay that delivered that peer's last `RECV` (Connect sequence step 6). Check: proptest `a_reply_goes_via_the_relay_of_the_last_recv`.
 6. An extra registration ends within `ttl` after its last connection closes; the home registration never ends, until a relay id error (Relay rules 26–28; step 7). Check: tests `an_extra_registration_ends_with_its_last_release`, `peers_on_different_home_relays_connect`; the relay side is Relay invariant 4 (`expired_token_is_refused`). Planned: simulation test `an_extra_registration_ends_within_ttl_of_its_last_close`.
@@ -155,9 +159,9 @@ Checks per [.rules/verification.md](../../.rules/verification.md).
 Every connection decision of a node lives in `NetCore`, a sans-IO module of `lattice-quic` (D55). It owns the `RelayClient`s and the peer routes. The node's owner task (D56) feeds it four events (`Recv`, `Tick`, `NetworkChanged`, `SendFailed`) and executes two actions (`Send`, `Status`).
 
 - A network change or a wake opens a suspect round on every registration: the node re-registers at once.
-- A peer with no packet for 3 s while data is outstanding, or for 2 missed keep-alives, is stalled. Its route gets probed.
+- Every second the node pings each peer on each path (D58; [13-path-control.md](13-path-control.md)). A peer whose paths all missed 2 pings is stalled, and a dead relay path re-registers at once.
 - One sans-IO `Node` per node holds `NetCore`, the `quinn-proto` endpoint and connections; one owner task runs it on one UDP socket; nothing takes a lock (D56; [12-node.md](12-node.md)).
-- quinn-proto stays path-blind. When a round ends or a stall heals, the owner calls `Connection::ping()` on the peer's connections, so lost packets go out again at once.
+- quinn-proto stays path-blind. When a round ends, a path switches, or a stall heals, the owner calls `Connection::ping()` on the peer's connections, so lost packets go out again at once.
 - QUIC keep-alive 5 s; idle timeout `SURVIVE_OUTAGE` = 120 s; stateless reset key derived from the node key (all proposed).
 
 Design, rules, timers and invariants: [10-netcore.md](10-netcore.md). Scenarios with their TTR: [11-recovery-scenarios.md](11-recovery-scenarios.md).
@@ -171,8 +175,8 @@ Per-node home relay, dial via the target's relay (D49), one address form (D54). 
 1. Every node registers with its own home relay on start and keeps that registration alive. Relay `none`: no home registration; the node is reached at `ip:port`. `none` governs only the home relay: a node with `none` may still register at a peer's relay to dial it (step 3).
 2. The dialer learns the target's contact `udp://<node id>@host:port` (specs/01-pairing.md › Contact) from pairing (`deck/workers`, specs/01-pairing.md) or the user Doc (M2.6). The dial rule races a relay probe against a direct QUIC Initial (specs/02-connectivity.md, rule 19a). Steps 3–7 hold when the relay wins; when the node wins, the dialer keeps its direct connection.
 3. The dialer registers at the target's relay, unless it is registered there already. It registers with its pin for that canonical `host:port`, else pins on first contact (Relay rules 25–28; D54). It then sends QUIC Initial via `SEND`. Traffic flows on the relay at once. `connect` waits at most 5 s for the registration, then fails. A dial by the dial rule counts these 5 s (`DIAL_BUDGET`) from the start of its race: the race, the registration and the handshake share them. Failure precedence: any relay id mismatch seen during the attempt gives `relay.id_mismatch`; otherwise `transport.unreachable`.
-4. In parallel: `PUNCH_REQ` → both sides get `PUNCH_GO` → simultaneous probes every 50–100 ms for ~5 s.
-5. A probe round-trip validates the direct path. The node switches to it; the relay stays registered as backup.
+4. In parallel: `PUNCH_REQ` → both sides get `PUNCH_GO` → simultaneous `PEER_PING`s to each candidate every 50–100 ms for ~5 s.
+5. A `PEER_PONG` validates the direct path: it becomes an alive entry, and `select` upgrades to it after 2 better rounds (13-path-control.md). The relay stays registered as backup.
 6. The target answers a peer through the relay that delivered that peer's `RECV`. Different home relays are normal.
 7. A node holds one registration per relay it uses: its home relay, plus each target's relay. An extra registration lives while a connection through it is open (proposed). Then the node stops its keepalives and the relay expires it after `ttl`.
 8. One registration per NodeId per relay. Only the process that holds a node key registers or dials with it: `latticed` on a worker, the deck GUI on a deck. The worker CLI hands pairing to `latticed` over its control socket (D53; specs/11-control-socket.md).
@@ -234,7 +238,7 @@ Nothing above L1 imports `quinn` types.
 2. `close(CloseReason::Refused)` closes the connection at once with an application close code. Every stream the peer has on it fails with `transport.refused`. `close(CloseReason::Done)` closes it with the generic close code; the peer's streams fail with `transport.closed` (specs/01-pairing.md, rule 11).
 3. `shutdown()` closes every open connection with the generic close code, then waits until each peer was told, at most `SHUTDOWN_WAIT` = 1 s (proposed). A connection closed before keeps its close code.
 4. A process calls `shutdown()` before it exits. Without it, packets still queued are never sent: a peer misses a stream's finish or the close, and waits for its idle timeout. From M2.14 the drop of the last handle drains like `shutdown()` (12-node.md, rules 20, 22); an exit without either still loses them.
-5. `status_changed` returns the connection's next `LinkStatus{path, healthy}` (`path` carries the RTT). The first call on each handle returns the current value at once. Once the connection ended, it returns the connection's error (`transport.closed`, `transport.refused`, `transport.unreachable` after the idle timeout) on that call and every later one (10-netcore.md › Link, "connection ended"). On `Err` the connection is over: the caller stops polling it, since every later call returns `Err` at once.
+5. `status_changed` returns the connection's next `LinkStatus{path, healthy}`. `path` carries the RTT of the current path from peer pings: the minimum of its last 3 samples (13-path-control.md, rule 16). The first call on each handle returns the current value at once. Once the connection ended, it returns the connection's error (`transport.closed`, `transport.refused`, `transport.unreachable` after the idle timeout) on that call and every later one (10-netcore.md › Link, "connection ended"). On `Err` the connection is over: the caller stops polling it, since every later call returns `Err` at once.
 
 ## Mobile (iOS)
 
@@ -251,7 +255,7 @@ Not in v1. Design kept open:
 ## Risks
 
 - **UDP blocked** (some corporate networks): no fallback in v1. TBD: add a TCP/WebSocket relay path later?
-- Path switches are invisible to quinn: brief hiccup on direct → relay (mitigated by duplicate sending and cwnd reset).
+- Path switches are invisible to quinn: input waits 2–3 s for a failover, then retransmits (13-path-control.md › Limitations).
 - A send error returned to quinn ends the connection driver. The socket must swallow it (10-netcore.md, bug FR1).
 - Relay abuse (amplification, DoS): address-bound tokens now, rate limits later.
 - Relay id pin is trust on first use: see [03-identity-security.md](03-identity-security.md) › Threat notes.

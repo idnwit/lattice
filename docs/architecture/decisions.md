@@ -9,7 +9,7 @@ Research date: 2026-11. Re-check versions before implementation.
 |---|---|---|---|---|
 | D1 | Two node types: worker and **deck** (control center). No trusted server, no account server | accepted | E2E by construction | README |
 | D2 | L1 = our own UDP transport: relay first, then hole punch. Relay is a thin UDP forwarder | accepted | iroh relay path is TCP; we want UDP end to end and full control | 01 |
-| D3 | L2 = upstream `quinn` over our own `AsyncUdpSocket` ("magic socket" picks relay or direct under one virtual address). `noq` multipath is the later upgrade | accepted; driver amended by D56 (quinn-proto in an owner loop) | Mature upstream; terminal traffic tolerates switch hiccups; trait keeps the swap cheap | 01 |
+| D3 | L2 = upstream `quinn` over our own `AsyncUdpSocket` ("magic socket" picks relay or direct under one virtual address). `noq` multipath is the later upgrade | accepted; driver amended by D56 (quinn-proto in an owner loop); path choice under it by D58 | Mature upstream; terminal traffic tolerates switch hiccups; trait keeps the swap cheap | 01 |
 | D4 | One QUIC connection per peer pair; one stream per process | proposed | No cross-session head-of-line blocking | 01 |
 | D5 | Terminal output v1 = reliable stream; datagram screen-state mode later | proposed | Simple first | 01, 02 |
 | D6 | Platforms: worker macOS + Linux; deck macOS and iOS in v1 (iOS sideloaded), web later; no Windows | accepted | Native first removes WebTransport, JS trust, Safari limits. iOS shares the whole deck core; only views differ | 05 |
@@ -61,10 +61,10 @@ Research date: 2026-11. Re-check versions before implementation.
 | D52 | ~~A CLI never registers at a relay with a node key while a process with that key runs. `latticed add-deck` and `lattice invite` send the request over a control socket in the runtime dir (`latticed.sock`, `deck.sock`; postcard frames); the running process dials with its existing registration. With no process running, the CLI registers itself~~ | superseded by D53 | Owner. Two `REGISTER`s of one NodeId at one relay replace each other's binding (01, Relay rule 9) | specs/01, 01 |
 | D53 | Single-owner pairing: only the process that holds a node key pairs. Worker: `latticed`; `lattice add-deck` sends one `AddDeck` over `<data dir>/worker/latticed.sock` (same-uid peer check) and reads the code from stdin only. Deck: the GUI only, one in-memory invite; `New invite` replaces it. One round trip `PairRequest{secret, name, contact}` → `PairOk{name}`; a refusal is a transport close; the deck saves before `PairOk`. Invite = `{deck, Contact, secret}`, no expiry in the code (D54: `{contact, secret}`). `lattice` CLI is worker-only (`add-deck`, `config`); `lattice invite`, `latticed add-deck`, `lattice attach`, `lattice probe`, `deck.sock`, the lock files and `worker.addr` are removed. Supersedes D52 | accepted | Owner. One pairing path per side; one registration per NodeId by construction; fewer messages, states, timers and codes. Cost: a lost `PairOk` leaves a deck entry the worker refuses (availability only) | specs/01, 01, 03 |
 | D54 | One address form for every node: `udp://<node id>@<host>:<port>` (`Contact`). `<node id>` is always the node addressed. `host:port` is where to send: the node's home relay, or the node itself (relay `none`). The relay id leaves the address: a dialer pins it on first contact, keyed by relay `host:port` (D50). A relay URL `udp://[<relay id>@]host:port` has the same shape; there the target is the relay. Invite = `{contact, secret}`; `deck/workers` holds addresses. Relay first: a node with a home relay hands out its relay address. The deck reads `lattice.connectivity.relay` and registers there; one deck transport carries invites and links. Dial rule: a `host:port` that is not the own home relay gets a race. A relay probe (`REGISTER` with all-zero node id, signature and cookie) and a direct QUIC Initial go out at once. A `COOKIE` from the probed address means relay; a handshake verified against the node id means direct. No answer is remembered. A probe-learned relay id is kept only once the dial through it opened. Supersedes the address parts of D49, D50 and D53 | accepted | Owner. One shape for relay and direct, room for later schemes, no relay id to copy. Lifts the D47 limit for relay-backed decks. The race (owner, after the D54 design review) replaced probe-then-wait: no probe wait on direct dials, no answer cache. Cost: the first dial through a peer's relay is trust on first use (denial of service of that dial only; TLS still pins the node id; 03) | specs/01, specs/02, specs/10, 01 |
-| D55 | Fast recovery: one sans-IO `NetCore` per node owns every connection decision: relay registrations and peer routes. Events in: `Recv`, `Tick`, `NetworkChanged`, `SendFailed`. Actions out: `Send`, `Status`. A network change or wake re-registers at once. The node's owner loop (D56) runs it, never returns a send error to quinn-proto, and pings connections on a poke. Stable stateless-reset key. The deck `Link` (up, stalled, lost) is the only reconnect supervisor. Numbers proposed. Details below | accepted | Owner. Decks lose the network often; recovery must start at once, and every scenario must be testable as an event sequence | 10, 11, specs/02 |
+| D55 | Fast recovery: one sans-IO `NetCore` per node owns every connection decision: relay registrations and peer routes. Events in: `Recv`, `Tick`, `NetworkChanged`, `SendFailed`. Actions out: `Send`, `Status`. A network change or wake re-registers at once. The node's owner loop (D56) runs it, never returns a send error to quinn-proto, and pings connections on a poke. Stable stateless-reset key. The deck `Link` (up, stalled, lost) is the only reconnect supervisor. Numbers proposed. Details below | accepted; stall check and stall probes superseded by D58 | Owner. Decks lose the network often; recovery must start at once, and every scenario must be testable as an event sequence | 10, 11, specs/02 |
 | D57 | Fork `quinn-proto` 0.11.19 under `vendor/quinn-proto` (`[patch.crates-io]`) with one patch: a congestion-blocked 1-RTT space still sends a due ACK, with a PING, outside the window: a deliberate deviation from RFC 9002. Every change is marked `lattice patch`. Drop the fork once upstream sends ACKs while congestion blocked. Details below | accepted | Owner: fix S11, do not accept PTO-bound recovery. No public quinn-proto API unblocks a busy sender (`path_changed` leaves bytes in flight; the peer cannot ACK packets it never got) | 12, 11, D56 |
 | D56 | Ownership, no locks: every piece of mutable state has exactly one owner. Others reach it only by bounded channel and oneshot reply. Locks, atomics, `Cell`, `RefCell` and `OnceLock` are forbidden in our code. Networking: drop the async `quinn` crate; one owner task per node drives `quinn-proto` 0.11.19 directly. Details below | accepted | Owner. No lock order, no lock on a hot path, and a deterministic whole-stack test | 10, .rules/architecture.md |
-
+| D58 | Path control by a 1 s peer ping ([13-path-control.md](13-path-control.md)): `PEER_PING` `[0x30][t 8]` and `PEER_PONG` `[0x31][t 8]` on every path, outside QUIC, from one node tick. Per path: last 3 RTT samples (min), `missed`, `better`. Dead after 2 missed pings. `healthy` = some path alive or new. Pure `select`: failover when `current` dies, upgrade after 2 better rounds. Supersedes D55's QUIC-traffic stall check and stall probes, and the M2.4 `PathSelector`. Numbers proposed. Details below | accepted | Owner: a good path selected within 1–3 s; latency known while some path is alive; simplest PoC code | 13, 10, 11, 12, specs/02 |
 ## Rejected options
 
 | Option | Why not |
@@ -105,6 +105,8 @@ Consequences.
 - `stalled` is a new user-visible state: the canvas and simulator change first (design-change.md).
 - Direct-only mode (relay `none`) runs in the same `Node` and stays best effort until M2.5 adds direct routes.
 
+Amended by D58: the QUIC-traffic stall check (decision 3's "lost stall probes", the consequence "stalled within 3–10 s"), the stall probes, the poke on a stall-ending relay `PONG` (decision 5), the `PathSelector` of decision 1, and the best-effort health of direct-only mode: a direct connection is a pinged path. The 5 s keep-alive of decision 8 is unchanged.
+
 Supersedes nothing. It amends Relay rule 13; specs/02-connectivity.md Reconnect rules 8–10 (adds 10a) and rule 12 (a stalled link is not down); specs/03-sessions.md (adds rule 19); and the QUIC idle timeout in `lattice-quic` (30 s → 120 s). It resolves the two Reconnect TBDs in specs/02.
 
 ## D56 — Ownership: no locks
@@ -143,6 +145,37 @@ Decision.
 4. A deliberate deviation from RFC 9002. The packet is ack-eliciting and counted in bytes in flight, so it is not an ACK-only packet. Section 7 exempts only ACK-only packets from congestion control, and section 6.2.4 covers only PTO probes. Both justify the patch by analogy only. It bypasses the pacer's delay check, but `finish_and_track` still charges its bytes to the pacer.
 5. Cost: at most one ACK+PING packet beyond the window per due ACK, that is per 2 incoming ack-eliciting packets or per `max_ack_delay`. Two blocked peers make each other owe ACKs, so they exchange ACK+PING packets while both stay blocked. Measured in `two_busy_senders_recover_together` (both sides send 400 KB at the window): 126 PINGs in 455 datagrams from the deck in 1.2 s; PINGs never outnumber ACKs, and the exchange ends with the traffic.
 6. Drop the fork when upstream sends ACKs from a congestion-blocked space; until then any quinn-proto update re-applies the patch (search `lattice patch`).
+
+Open cases, unchanged by D58:
+
+- 2a: both sides blocked and neither owes an ACK. Recovery waits for the first PTO probe: 7.26 s after a 20 s outage (`two_busy_senders_recover_together`). A PTO probe on "path back" would fix it and conforms (RFC 9002, section 6.2.4), but adds a second fork patch.
+- 2b: in two-way bulk at the window, about 28% of the deck's datagrams are ACK+PING (126 of 455).
+- ACK-only: sending the due ACK without the PING conforms (RFC 9002, section 7) and ends 2b. In the S11 harness it recovered in 5.165 s (6.18 s with no patch, 0.1 s with ACK+PING), unless the deck sends an ack-eliciting packet soon after.
+- TBD: fix 2a with a PTO probe, and keep ACK+PING or move to ACK-only?
+
+## D58 — Path control by peer ping
+
+Context. D55 detects a stall from QUIC traffic: 3 s of silence with unanswered ack-eliciting sends, or 10 s (2 missed keep-alives) when idle. That needs ack-eliciting tracking in `Node`, gives no RTT while idle, and misses an idle worker's rebinding for up to 8 s. The M2.4 `PathSelector` falls back to the relay after 2 s of direct silence, so it also falls back on every idle link (silent for the 5 s keep-alive), and it is not driven by the socket. The owner requires a good path selected within 1–3 s, and an RTT known while some path is alive.
+
+Decision ([13-path-control.md](13-path-control.md); all numbers proposed).
+
+1. Wire: `PEER_PING` `[0x30][t 8]` and `PEER_PONG` `[0x31][t 8]`, `t` = a random per-node base + `now` in µs. `PEER_PONG` echoes `t` on the same path. The `PEER_` prefix keeps them apart from the relay `PONG` (`0x04`). Raw on a direct path, as a `SEND`/`RECV` payload on the relay path. The relay binary is unchanged; the first-byte split of the `lattice-relay-proto` codec changes (`0x30–0x3F` is peer control).
+2. One 1 s node tick pings every path of every connected peer, and runs round retries and relay timers.
+3. Per path: `rtts[3]` (RTT = min), `missed`, `better`. Alive with a sample and `missed < 2`. A send error is a lost packet (FR1): its ping counts as missed.
+4. `healthy` = some path alive (or new). `Status{path, poke}` on a switch, or on the first `PEER_PONG` after all paths were dead. `PathInfo.rtt` = the current path's RTT, so a `stalled` link shows none.
+5. Pure `select`: failover to the lowest-RTT alive path when `current` dies; upgrade after 2 consecutive rounds whose fresh newest sample beats the current RTT by `max(10 ms, rtt/5)`, so one outlier counts once; every switch resets the counters. No `path_changed`, no duplicate window.
+6. A network change or wake pings at once, keeps the suspect rounds, and marks no path dead. A round's `REG_OK` pings that relay's peers. A dead relay path opens its registration's suspect round at once.
+
+Consequences.
+
+- Deleted: the D55 stall check (`STALL_SILENCE`, `STALL_IDLE`, `unanswered_since`, `Tick.sent`, ack-eliciting tracking), the stall probes (`STALL_PROBE`, `PROBE_LOSS`, the poke on a relay `PONG`), and `PathSelector` (`crates/lattice-transport/src/path.rs`, `tests/path_sim.rs`) with its idle-fallback bug (ROADMAP M2.16).
+- Kept: the relay `KEEPALIVE` (only it extends the 90 s `ttl` without a relay change), the QUIC keep-alive (5 s, unchanged), the suspect round on a network change.
+- A stall shows 2–3 s after a failure, idle or busy; recovery timelines: 11-recovery-scenarios.md.
+- The 1–3 s bound is on path selection. A failover TTR adds 2 RTTs of the new path for QUIC: up to 3.12 s at a 60 ms RTT.
+- Costs about 230 B up per peer per second on both paths, and 4 relay packets each way per pair per second.
+- D57 is unchanged: pings pass a congestion-blocked connection but do not unblock it.
+
+Why. One mechanism gives liveness, health, RTT, direct validation and NAT bindings, outside QUIC congestion control, with no quinn-proto change and pure, testable rules. Simplest code that meets the 1–3 s bound.
 
 ## Open questions
 

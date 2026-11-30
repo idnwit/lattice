@@ -17,7 +17,7 @@ The user's devices sync settings and layouts with each other directly. No server
 3. Symmetric NAT or failed punch → stay on relay (`staying on relay (rtt 64ms)`).
 4. Path changes (NAT rebinding, wifi → cellular) migrate inside the same QUIC connection. Sessions do not restart. Timing: Fast recovery below.
 5. Lost connection (e.g. mobile app backgrounded) → reconnect and resume every stream from its cursor. Workers keep all state.
-6. Link type and RTT are always visible: worker card, pane header, status bar (`direct · 18ms`, `relay · 64ms`).
+6. Link type and RTT are always visible: worker card, pane header, status bar (`direct · 18ms`, `relay · 64ms`). The RTT comes from the peer ping: the minimum of the current path's last 3 samples (D58). A `stalled` link shows no RTT (Link states).
 
 ### Reconnect (M1, direct only)
 
@@ -30,11 +30,11 @@ The user's devices sync settings and layouts with each other directly. No server
 12. A pane action sent while the link is down (connecting or lost) fails: `create` with `deck.offline`; input is dropped. A `stalled` link is not down: actions and input go on the connection (FR8).
 13. The rail and the status bar show the active worker's link state (Link states below).
 
-Loss detection (D55; decides the two earlier TBDs):
+Loss detection (D55, D58):
 
-- No application heartbeat. QUIC keep-alive is the heartbeat: `KEEP_ALIVE` = 5 s (proposed), below the ~30 s NAT UDP mapping lifetime seen behind a VPN NAT.
-- A silent link shows `stalled` within 3–10 s (FR7). It ends (`lost`) only when QUIC ends it: a close, a stateless reset from a restarted peer, or the idle timeout `SURVIVE_OUTAGE` = 120 s (proposed).
-- TBD: is 5 s enough for every NAT we support, given that `STALL_IDLE` counts 2 missed keep-alives?
+- The heartbeat is the peer ping: every 1 s (proposed) on every path, outside QUIC (architecture/13-path-control.md). It also keeps NAT UDP mappings alive, well below the ~30 s seen behind a VPN NAT.
+- QUIC keep-alive stays `KEEP_ALIVE` = 5 s (proposed). Peer pings never reach QUIC, so it alone keeps QUIC from its idle timeout.
+- A silent link shows `stalled` 2–3 s after it fails (FR7). A send error is a lost packet (FR1): its ping counts as missed, so a storm shorter than 2 ticks never stalls. It ends (`lost`) only when QUIC ends it: a close, a stateless reset from a restarted peer, or the idle timeout `SURVIVE_OUTAGE` = 120 s (proposed).
 
 ### Link states (deck)
 
@@ -42,12 +42,14 @@ Loss detection (D55; decides the two earlier TBDs):
 |---|---|---|
 | connecting | ring (idle) | `build-01 · connecting` |
 | up | dot (direct) or ring (relay) | `build-01 · direct · 3ms` |
-| stalled | TBD: glyph (proposal: the `waiting` bar) | TBD: text (proposal: `build-01 · stalled · relay`) |
+| stalled | bar (waiting) | `build-01 · stalled · relay` |
 | lost | square (error) | `build-01 · reconnecting · <error code>` |
 | no worker | dim ring (offline) | `no worker` |
 
 A paired worker that is not the active one shows offline (M1 links one worker).
-Canvas: "Desktop — Add worker · invite flow · no worker · link states". TBD: add `stalled` to that artboard and the simulator (design-change.md).
+Canvas: "Desktop — Add worker · invite flow · no worker · link states" (frames 7–8) and "Mobile — Terminal · link stalled → lost".
+
+`stalled` text: `<worker> · stalled · <path>`, where `<path>` is `direct` or `relay`. It drops the RTT: a stalled link has no alive path, so no sample (D58). It reuses the `waiting` bar. The bar differs in shape from the dot, ring and square, so hue never carries the state alone.
 
 Transitions: connecting → up when the link opens. up → stalled when the transport reports the peer not healthy; stalled → up when it reports it healthy again. up or stalled → lost when the connection ends. lost → connecting after the wait (rules 8–10a). FSM: [architecture/10-netcore.md](../architecture/10-netcore.md) › Link.
 
@@ -64,14 +66,26 @@ Mechanism: [architecture/10-netcore.md](../architecture/10-netcore.md). Scenario
 | FR2 | An OS network-change or wake event starts recovery within 100 ms |
 | FR3 | Wi-Fi switch, or Wi-Fi ↔ cellular, with an OS event: the same QUIC connection survives on the relay path, with no interruption. TTR p50 ≤ 1 s, p95 ≤ 2 s |
 | FR4 | No OS event (NAT rebinding): detected within 5 s while traffic flows. TTR p95 ≤ 5 s. Deck side: NetCore. TBD: worker side may need relay hints (architecture/10-netcore.md › Later options)? |
-| FR5 | An outage up to `SURVIVE_OUTAGE` = 120 s keeps the connection. TTR after the network returns: ≤ 2 s with an OS event; without one, ≤ `REGISTER_RETRY` (5 s) + 0.2 s, the next suspect retry (architecture/11-recovery-scenarios.md, S10). A longer outage gets a new connection with cursor resume (architecture/02-sync.md, rule 1). With an OS event its TTR is ≤ 2 s: the event resets the backoff (rule 10a). Without one, the next dial waits at most `RECONNECT_MAX` |
+| FR5 | An outage up to `SURVIVE_OUTAGE` = 120 s keeps the connection. TTR after the network returns: ≤ 2 s with an OS event; without one, ≤ `REGISTER_RETRY` (5 s) + 0.2 s, the next suspect retry. While the relay registration lives, the next peer ping recovers it sooner: ≤ 1.2 s (architecture/11-recovery-scenarios.md, S10). A longer outage gets a new connection with cursor resume (architecture/02-sync.md, rule 1). With an OS event its TTR is ≤ 2 s: the event resets the backoff (rule 10a). Without one, the next dial waits at most `RECONNECT_MAX` |
 | FR6 | Sleep and wake: on wake the node re-registers at once. A wake is seen by the OS event, by the wall clock jumping past the monotonic clock, or by a late timer. After a sleep longer than `SURVIVE_OUTAGE` the worker's stateless reset ends the old connection, and the deck redials. TTR ≤ 2 s |
-| FR7 | The link shows `stalled` after 3 s with no packet while data is outstanding, or after 2 missed keep-alives (10 s). Path and RTT update live |
+| FR7 | The link shows `stalled` when every path missed 2 peer pings in a row: 2–3 s after it fails, whatever QUIC sends (D58). Path and RTT update live |
 | FR8 | Input while `stalled` stays on the same connection and arrives in order on recovery. Input while `lost` is dropped and shown (rule 12), never replayed late |
+| FR9 | A node selects a good path within 1–3 s of a path failure or of a better path appearing, without flapping. Latency is known while some path is alive; a `stalled` link has no alive path, so it shows no RTT (owner; D58). Failover: the switch comes 2–3 s after the failure. Its TTR adds 2 RTTs of the new path for QUIC, so it may reach 3 s + 2 RTTs (3.12 s at a 60 ms RTT); the 1–3 s bound is on path selection. Upgrade: after 2 better ping rounds, 2–3 s after the path appears (architecture/13-path-control.md) |
 
-Scope: relay mode. Direct-only (`none`) is best effort until M2.5. Out of scope: multipath, a TCP fallback, iOS background sockets, failover between relays, updating saved contacts (rule 31; follow-up). For M2.5: a probe-based path fallback, re-punch after a network change, DNS re-resolve and dual stack, 0-RTT.
+Scope: relay mode. Direct-only (`none`) pings its direct path like any other (D58); hole punching waits for M2.5. Out of scope: multipath, a TCP fallback, iOS background sockets, failover between relays, updating saved contacts (rule 31; follow-up). For M2.5: the direct path under the ping-based selector (D58), re-punch after a network change, DNS re-resolve and dual stack, 0-RTT.
 
-TBD: what does the deck show for input typed while `stalled` that a later `lost` never delivered?
+Input notice. One line in the pane, above its input, never in the terminal output:
+
+| When | Glyph | Text | Action |
+|---|---|---|---|
+| Input sent while `stalled` | bar (waiting) | `stalled · <n> inputs in flight · arrives in order when the link recovers` | None. It clears on `stalled → up` |
+| `stalled → lost` with input in flight | square (error) | `link lost · <n> inputs not delivered · not resent` | `Dismiss` |
+| Input while `connecting` or `lost` (rule 12) | square (error) | `deck.offline · <n> inputs not delivered · not resent` | `Dismiss` |
+
+- Under the text, the notice lists the last 3 inputs in mono, so the user can type them again.
+- The deck never resends them (FR8). A new connection starts clean.
+- Simulator: Machines › `Stall link`, then `Recover` (stalled → up) or `Drop link` (stalled → lost).
+- TBD: does "in flight" mean input the transport has not acknowledged, or input sent since the stall began?
 
 ## Relay (M2)
 

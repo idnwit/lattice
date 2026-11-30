@@ -30,7 +30,7 @@ Accent is user-selectable: `#5CC8E8` (default), `#E8A33D`, `#9BE36B`, `#B48CFF`.
 | online | `#46C46E` | filled dot 7–8px | Worker reachable, direct P2P |
 | relay | `#46C46E` | hollow ring, 1.5–2px stroke | Reachable via relay |
 | agent | `#B48CFF` | diamond (square rotated 45°) 6–7px | Agent running |
-| waiting | `#E8A33D` | vertical bar 3×10px | Needs input or approval |
+| waiting | `#E8A33D` | vertical bar 3×10px | Needs input or approval. Link `stalled` (specs/02-connectivity.md › Link states) |
 | error | `#F26D6D` | filled square 7–8px | Exit ≠ 0, link lost |
 | offline | `#6B747B` | hollow ring, dim | Worker asleep |
 | idle | `#838C93` | hollow ring | Agent idle |

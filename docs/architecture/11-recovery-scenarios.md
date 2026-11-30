@@ -6,7 +6,7 @@ Owns: the timestamped event sequences that prove fast recovery, and the TTR each
 ## Summary
 
 Each scenario is one `NetCore` test (`lattice-quic`, module `netcore`). The events in the table go in at their times, and the actions and state must match. A test feeds each relay answer at the assumed RTT. No test simulates a network.
-Bare rule numbers refer to 10-netcore.md; "Node rule" to 12-node.md; "Relay rule" and "Paths rule" refer to 01-transport.md.
+Bare rule numbers refer to 10-netcore.md; "Node rule" to 12-node.md; "Path rule" to 13-path-control.md; "Relay rule" and "Paths rule" to 01-transport.md.
 
 ## Assumptions
 
@@ -14,77 +14,82 @@ Bare rule numbers refer to 10-netcore.md; "Node rule" to 12-node.md; "Relay rule
 - Times are milliseconds from t = 0, the moment the deck has a working network (TTR start).
 - The deck and the worker share one home relay `R`. "Input" is a keystroke typed during the outage; TTR ends when its echo reaches the deck.
 - Rows marked *(assumed)* are not `NetCore` output: they are quinn-proto's or the peer's behavior, and the test feeds them as events. Except in S11, they assume bytes in flight stay below the congestion window, so a poke's PING goes out at once (Node rule 13; 12-node.md › Busy peer).
-- The worker runs the same `NetCore` rules. Its quinn is poked when its own stall heals (rule 7), so its retransmissions do not wait for a backed-off PTO.
+- The worker runs the same `NetCore` rules. Its quinn is poked when its own stall heals: its first `PEER_PONG` after all its paths were dead (Path rule 15).
+- Ticks *(assumed phase)*: the deck ticks at t = 500 + k·1000, the worker at t = k·1000 (Path rules 7, 13). A tick pings each path, so a deck `PEER_PING` answered before t = 0 got its `PEER_PONG` at −440.
+- `SEND·PEER_PING` is a `PEER_PING` inside `SEND`; `RECV·PEER_PONG` a `PEER_PONG` inside `RECV`. A bare `PONG` is the relay's (`0x04`).
+- "Up again" is when the deck shows `up` after `stalled`: its first `PEER_PONG` after the path died.
 
 ## TTR summary
 
-| Scenario | Requirement | Same connection | TTR | Target |
-|---|---|---|---|---|
-| S1 Wi-Fi → Wi-Fi | FR2, FR3 | yes | 0.18 s | p50 ≤ 1 s, p95 ≤ 2 s |
-| S2 Wi-Fi → cellular | FR3 | yes | 0.38 s | p50 ≤ 1 s, p95 ≤ 2 s |
-| S3 NAT rebinding, no OS event | FR4 | yes | 3.2 s | ≤ 5 s |
-| S4 Outage 30 s | FR5, FR7, FR8 | yes | 0.18 s | ≤ 2 s |
-| S5 Outage 5 min | FR5 | no, resumed by cursor | 0.3 s | ≤ 2 s |
-| S6 Sleep 10 min | FR6 | no, resumed by cursor | 0.86 s | ≤ 2 s |
-| S7 Send-error storm | FR1 | yes | 0.18 s after the OS event | connection survives |
-| S8 Relay restart | — | yes | 5.2 s (busy worker) to 10.2 s (idle worker) | none |
-| S9 Direct → relay | — | — | planned with M2.5 | — |
-| S10 Upstream loss, interface up | FR5 | yes | 2.18 s here; 0.18–5.18 s by timing | ≤ `REGISTER_RETRY` + 0.2 s without an OS event |
-| S11 Outage 30 s, worker busy at its congestion window | FR5 | yes | 0.18 s | ≤ 2 s |
-| S12 Network change while connecting | FR5 | new connection | 0.3 s | ≤ 2 s |
+| Scenario | Requirement | Same connection | TTR | Up again | Target |
+|---|---|---|---|---|---|
+| S1 Wi-Fi → Wi-Fi | FR2, FR3 | yes | 0.18 s | never stalled | p50 ≤ 1 s, p95 ≤ 2 s |
+| S2 Wi-Fi → cellular | FR3 | yes | 0.38 s | never stalled | p50 ≤ 1 s, p95 ≤ 2 s |
+| S3 NAT rebinding, no OS event | FR4 | yes | 2.68 s; 2.2–3.2 s by tick phase | 2.62 s | ≤ 5 s |
+| S4 Outage 30 s | FR5, FR7, FR8 | yes | 0.18 s | 0.12 s | ≤ 2 s |
+| S5 Outage 5 min | FR5 | no, resumed by cursor | 0.3 s | — | ≤ 2 s |
+| S6 Sleep 10 min | FR6 | no, resumed by cursor | 0.86 s | — | ≤ 2 s |
+| S7 Send-error storm | FR1 | yes | 0.18 s after the OS event | never stalled | connection survives |
+| S8 Relay restart | — | yes | 2.68 s, busy or idle worker | 2.62 s | none |
+| S9 Direct → relay | FR9 | yes | 2.13 s; switch 2–3 s after the failure | never stalled | switch ≤ 3 s; TTR ≤ 3 s + 2 RTTs (planned with M2.5) |
+| S10 Upstream loss, interface up | FR5 | yes | 0.68 s; 0.18–1.18 s by tick phase | 0.56 s | ≤ `REGISTER_RETRY` + 0.2 s without an OS event |
+| S11 Outage 30 s, worker busy at its congestion window | FR5 | yes | 0.18 s | 0.12 s | ≤ 2 s |
+| S12 Network change while connecting | FR5 | new connection | 0.3 s | — | ≤ 2 s |
 
 ## S1 Wi-Fi → Wi-Fi, OS event (FR2, FR3) — `s1_wifi_switch`
 
 | t | Event | Actions | State |
 |---|---|---|---|
-| 0 | `NetworkChanged` | `Send{R, REGISTER}` | `R` suspect round |
+| 0 | `NetworkChanged` | `Send{R, REGISTER}`, `Send{R, SEND·PEER_PING}` (Path rule 18; the relay drops it: new source) | `R` suspect round |
 | 30 | `Recv{R, COOKIE}` (new source address) | `Send{R, REGISTER}` with the new cookie | — |
-| 60 | `Recv{R, REG_OK}` | `Status{worker, relay·R, healthy, poke}` | round ended; poke (Node rule 13) |
-| 120 | `Recv{R, RECV}`: ACK of the PING *(assumed)* | — | deck quinn retransmits the input |
+| 60 | `Recv{R, REG_OK}` | `Status{worker, relay·R, healthy, poke}`, `Send{R, SEND·PEER_PING}` (Path rule 19) | round ended; poke (Node rule 13) |
+| 120 | `Recv{R, RECV·PEER_PONG}`; `Recv{R, RECV}`: ACK of the poke *(assumed)* | — | path RTT sample; deck quinn retransmits the input |
 | 180 | `Recv{R, RECV}`: echo *(assumed)* | — | TTR 180 ms |
+| 500 | `Tick` | `Send{R, SEND·PEER_PING}` | last `PEER_PING` answered: no miss |
 
-The outage stayed under `STALL_SILENCE`, so no side stalled. TTR 0.18 s.
+No path missed 2 pings, so no side stalled. TTR 0.18 s.
 
 ## S2 Wi-Fi → cellular, OS event (FR3) — `s2_wifi_to_cellular`
 
 | t | Event | Actions | State |
 |---|---|---|---|
-| 0 | `NetworkChanged` | `Send{R, REGISTER}` | `R` suspect round |
+| 0 | `NetworkChanged` | `Send{R, REGISTER}`, `Send{R, SEND·PEER_PING}` (dropped: new source) | `R` suspect round |
 | 80 | `Recv{R, COOKIE}` | `Send{R, REGISTER}` | — |
-| 160 | `Recv{R, REG_OK}` | `Status{worker, relay·R, healthy, poke}` | poke |
-| 270 | `Recv{R, RECV}`: ACK *(assumed)* | — | retransmit |
+| 160 | `Recv{R, REG_OK}` | `Status{worker, relay·R, healthy, poke}`, `Send{R, SEND·PEER_PING}` | poke |
+| 270 | `Recv{R, RECV·PEER_PONG}`; `Recv{R, RECV}`: ACK *(assumed)* | — | RTT sample; retransmit |
 | 380 | `Recv{R, RECV}`: echo *(assumed)* | — | TTR 380 ms |
 
 TTR 0.38 s. TBD: an IPv6-only cellular network (NAT64) and the IPv4 deck socket (dual stack is M2.5 work)?
 
 ## S3 NAT rebinding, no OS event, user typing (FR4) — `s3_nat_rebinding`
 
-The deck's NAT maps a new port at t = 0. The relay drops the deck's `SEND`s from it (Relay rule 2).
+The deck's NAT maps a new port at t = 0. The relay drops the deck's `SEND`s from it (Relay rule 2). Relay messages for the old port no longer reach the deck *(assumed)*.
 
 | t | Event | Actions | State |
 |---|---|---|---|
-| 0 | `Tick{sent: [worker]}` (a first ack-eliciting send feeds a tick, Node rule 11) | — | `unanswered_since` 0 |
-| 3000 | `Tick` (deadline) | `Status{worker, healthy: false}`, `Send{R, KEEPALIVE}` | stalled |
-| 3030 | `Recv{R, PONG}` (new observed address) | `Send{R, REGISTER}` | probes stop; rebind round |
-| 3060 | `Recv{R, COOKIE}` | `Send{R, REGISTER}` | — |
-| 3090 | `Recv{R, REG_OK}` | `Status{worker, healthy: false, poke}` | poke |
-| 3150 | `Recv{R, RECV}`: ACK *(assumed)* | `Status{worker, healthy, poke}` | up |
-| 3210 | `Recv{R, RECV}`: echo *(assumed)* | — | TTR 3.2 s |
+| 500 | `Tick` | `Send{R, SEND·PEER_PING}` (dropped) | last `PEER_PING` (−500) answered |
+| 1500 | `Tick` | `Send{R, SEND·PEER_PING}` (dropped) | `missed` 1 |
+| 2500 | `Tick` | `Send{R, SEND·PEER_PING}` (dropped), `Status{worker, healthy: false}`, `Send{R, REGISTER}` | `missed` 2: relay path dead, stalled; suspect round (Path rule 17) |
+| 2530 | `Recv{R, COOKIE}` (cookie for the new port) | `Send{R, REGISTER}` | — |
+| 2560 | `Recv{R, REG_OK}` | `Status{worker, healthy: false, poke}`, `Send{R, SEND·PEER_PING}` | rebound; poke |
+| 2620 | `Recv{R, RECV·PEER_PONG}`; `Recv{R, RECV}`: ACK *(assumed)* | `Status{worker, healthy, poke}` | up; input retransmitted |
+| 2680 | `Recv{R, RECV}`: echo *(assumed)* | — | TTR 2.68 s |
 
-TTR 3.2 s ≤ 5 s. A worker-side rebinding heals the same way once the worker sends. TBD: an idle worker sends only every `KEEP_ALIVE`, so it detects its own rebinding within 8 s. Add relay hints (10-netcore.md › Later options)?
+TTR 2.68 s ≤ 5 s; by the tick phase, 2.2–3.2 s. The worker's pings to the old port are lost too, so its relay path dies and it re-registers; it heals at its first `PEER_PONG` after 2560. An idle worker detects its own rebinding the same way: pings need no traffic.
 
 ## S4 Outage of 30 s, connection survives (FR5, FR7, FR8) — `s4_short_outage`
 
-Before t = 0: at −30000 a `NetworkChanged` opened a suspect round; every `REGISTER` failed with `SendFailed{unreachable}`. At −27000 the deck stalled and shows `stalled`; retries doubled from 1 s up to 5 s (rule 14). The worker stalled too; its probes got `PONG`s, so its own registration stayed. QUIC holds the input on its stream.
+Before t = 0: at −30000 a `NetworkChanged` opened a suspect round; every `REGISTER` failed with `SendFailed{unreachable}`, and retries doubled from 1 s up to 5 s (rule 14). The deck's last `PEER_PONG` came at −30440. The `PEER_PING`s of the network change at −30000 and of the tick at −29500 were lost (a send error is a lost packet, Path rule 12), so at −28500 its relay path missed 2 pings, and the deck shows `stalled`. The worker's relay path to the deck died too; it re-registered at its own relay. QUIC holds the input on its stream.
 
 | t | Event | Actions | State |
 |---|---|---|---|
-| 0 | `NetworkChanged` | `Send{R, REGISTER}` (the last one failed, so no coalescing) | — |
+| 0 | `NetworkChanged` | `Send{R, REGISTER}` (the last one failed, so no coalescing), `Send{R, SEND·PEER_PING}` (lost *(assumed)*) | — |
 | 30 | `Recv{R, COOKIE}` | `Send{R, REGISTER}` | — |
-| 60 | `Recv{R, REG_OK}` | `Status{worker, healthy: false, poke}` | poke |
-| 90 | Worker: `Recv{R, RECV}` (the deck's PING) *(assumed)* | Worker: `Status{deck, healthy, poke}` | worker pokes its quinn |
-| 120 | `Recv{R, RECV}`: ACK *(assumed)* | `Status{worker, healthy, poke}` | up; input retransmitted in order |
+| 60 | `Recv{R, REG_OK}` | `Status{worker, healthy: false, poke}`, `Send{R, SEND·PEER_PING}` | poke |
+| 90 | Worker gets the `PEER_PING` and the QUIC PING *(assumed)* | Worker: `PEER_PONG`, ACK | — |
+| 120 | `Recv{R, RECV·PEER_PONG}`; `Recv{R, RECV}`: ACK *(assumed)* | `Status{worker, healthy, poke}` | up; input retransmitted in order |
 | 180 | `Recv{R, RECV}`: echo *(assumed)* | — | TTR 180 ms |
+| 1060 | Worker: its tick-1000 `PEER_PING` answered *(assumed)* | Worker: `Status{deck, healthy, poke}` | worker up |
 
 Same connection, no resubscribe.
 
@@ -101,7 +106,7 @@ At −180000 the QUIC idle timeout (`SURVIVE_OUTAGE`) ended the connection on bo
 | 240 | Missing deltas *(assumed)* | — | screen updated |
 | 300 | Echo of the first new input *(assumed)* | — | TTR 300 ms |
 
-TTR 0.3 s. A worker on another relay adds the race and a registration there: about 4 relay RTTs more. Without an OS event the dial waits for the backoff, up to `RECONNECT_MAX` (specs/02-connectivity.md, FR5).
+TTR 0.3 s. Pings do not change it: a new connection recovers by its handshake. A worker on another relay adds the race and a registration there: about 4 relay RTTs more. Without an OS event the dial waits for the backoff, up to `RECONNECT_MAX` (specs/02-connectivity.md, FR5).
 
 ## S6 Sleep of 10 min, then wake (FR6) — `s6_sleep_wake`
 
@@ -109,80 +114,92 @@ The deck sleeps at −600000. Its monotonic clock stops; the wall clock does not
 
 | t | Event | Actions | State |
 |---|---|---|---|
-| −1500 | `Tick` with `wall` +600 s (rule 9) | `Send{R, REGISTER}` → `SendFailed{unreachable}` | suspect round; `Link`: backoff reset (wake notification) |
-| −500 | `Tick` (retry after `REGISTER_FAST`) | `Send{R, REGISTER}` → `SendFailed{unreachable}` | wait doubles to 2 s |
+| −1500 | `Tick` with `wall` +600 s (rule 9) | `Send{R, REGISTER}`, `Send{R, SEND·PEER_PING}` → `SendFailed{unreachable}` | suspect round; the wake's `PEER_PING` is younger than `TICK / 2`, so this tick does not count it (Path rule 13); `Link`: backoff reset (wake notification) |
+| −500 | `Tick` (retry after `REGISTER_FAST`) | `Send{R, REGISTER}`, `Send{R, SEND·PEER_PING}` → `SendFailed{unreachable}` | `missed` 1; wait doubles to 2 s |
 | 0 | `NetworkChanged` (Wi-Fi joined) | `Send{R, REGISTER}` (the last one failed, so no coalescing) | — |
-| 60 | `Recv{R, REG_OK}` (after the `COOKIE` at 30) | `Status{worker, poke}` | poke |
+| 60 | `Recv{R, REG_OK}` (after the `COOKIE` at 30) | `Status{worker, healthy, poke}`, `Send{R, SEND·PEER_PING}` | poke; never stalled |
 | 120 | Stateless reset from the worker *(assumed; Link rule 2)* | — | connection ended; `Link` lost, waits 500 ms |
 | 620 | `Link` dial (home registration live) | QUIC Initial via `SEND` | connecting |
 | 740 | Handshake done, resubscribe *(assumed)* | — | up |
 | 860 | Echo *(assumed)* | — | TTR 860 ms |
 
-TTR 0.86 s ≤ 2 s. A 30 s sleep keeps the connection: no reset comes, and S4 applies.
+TTR 0.86 s ≤ 2 s. Pings do not change it: the new connection recovers by its handshake. A 30 s sleep keeps the connection: no reset comes, and S4 applies.
 
 ## S7 Send-error storm on an interface switch (FR1) — `s7_send_error_storm`
 
 | t | Event | Actions | State |
 |---|---|---|---|
-| −40 | `SendFailed{R, unreachable}` | `Send{R, REGISTER}` | suspect round (rule 18) |
+| −40 | `SendFailed{R, unreachable}` | `Send{R, REGISTER}` | suspect round (rule 18); no path changes (Path rule 12) |
 | −40 | `SendFailed{R, unreachable}` (that `REGISTER`) | — | last `REGISTER` failed |
 | −40 to 0 | 30 × `SendFailed{R, unreachable}` | — | no new round; quinn saw only loss |
-| 0 | `NetworkChanged` | `Send{R, REGISTER}` (last one failed) | — |
+| 0 | `NetworkChanged` | `Send{R, REGISTER}` (last one failed), `Send{R, SEND·PEER_PING}` | — |
 | 30–180 | As S1 | — | TTR 180 ms |
 
-The connection never ends on a send error.
+The connection never ends on a send error, and the storm, shorter than 2 ticks, never stalls it.
 
-## S8 Relay restart (no requirement; shows rule 11) — `s8_relay_restart`
+## S8 Relay restart (no requirement; shows Path rule 17) — `s8_relay_restart`
 
-`R` restarts at t = 0 and forgets every token. The deck sends input at 0. The relay drops `SEND`s to a node it no longer knows (Relay rule 12).
+`R` restarts at t = 0 and forgets every token. The deck sends input at 0. The relay drops `SEND`s from and to a node it no longer knows (Relay rule 12).
 
 | t | Event | Actions | State |
 |---|---|---|---|
-| 3000 | `Tick` | `Status{worker, healthy: false}`, `Send{R, KEEPALIVE}` | stalled |
-| 4000 | `Tick` | `Send{R, KEEPALIVE}` | probe 2 |
-| 5000 | `Tick` | `Send{R, REGISTER}` | suspect round (rule 11) |
-| 5060 | `Recv{R, REG_OK}` (after the `COOKIE` at 5030) | `Status{worker, healthy: false, poke}` | registered |
-| 10060 | Worker re-registered *(assumed; idle worker: its first unanswered keep-alive at up to 5000, stall at 8000, probes, round at 10000)* | — | — |
-| 10090 | `Recv{R, RECV}`: the worker's PING *(assumed)* | `Status{worker, healthy, poke}` | up; deck retransmits after the ACK |
-| 10210 | Echo *(assumed)* | — | TTR 10.2 s |
+| 500, 1500 | `Tick` | `Send{R, SEND·PEER_PING}` each (dropped) | `missed` 0, then 1 |
+| 2000 | Worker: relay path dead, `REGISTER` *(assumed; its pings at 0 and 1000 dropped)* | — | — |
+| 2060 | Worker re-registered (after a `COOKIE`) *(assumed)* | — | — |
+| 2500 | `Tick` | `Send{R, SEND·PEER_PING}` (dropped), `Status{worker, healthy: false}`, `Send{R, REGISTER}` | relay path dead, stalled; suspect round |
+| 2530 | `Recv{R, COOKIE}` | `Send{R, REGISTER}` | — |
+| 2560 | `Recv{R, REG_OK}` | `Status{worker, healthy: false, poke}`, `Send{R, SEND·PEER_PING}` | registered; poke |
+| 2620 | `Recv{R, RECV·PEER_PONG}`; `Recv{R, RECV}`: ACK *(assumed)* | `Status{worker, healthy, poke}` | up; input retransmitted |
+| 2680 | Echo *(assumed)* | — | TTR 2.68 s |
 
-A busy worker stalls at 3000 like the deck, and TTR is about 5.2 s. Relay hints would shorten both (10-netcore.md › Later options).
+Pings need no traffic, so an idle worker detects the restart as fast as a busy one. The worker heals at its tick-3000 `PEER_PING`.
 
-## S9 Direct → relay — planned
+## S9 Direct → relay, no OS event (FR9) — `s9_direct_to_relay`
 
-Lands with M2.5 and the per-peer `PathSelector` (01-transport.md, Paths rule 4).
+Planned with M2.5: the direct path entry. Direct RTT 20 ms *(assumed)*; ticks at t = 10 + k·1000 *(assumed phase)*. TTR here runs from the failure at t = 0.
+
+| t | Event | Actions | State |
+|---|---|---|---|
+| −970 | `Recv{direct, PEER_PONG}` (the `PEER_PING` of −990) | — | direct alive, current; relay alive |
+| 0 | direct path fails; input sent, lost | — | — |
+| 10 | `Tick` | `PEER_PING` on both paths | direct: last `PEER_PING` answered; the relay path keeps answering |
+| 1010 | `Tick` | `PEER_PING` on both paths | direct `missed` 1 |
+| 2010 | `Tick` | `Status{worker, relay·R, healthy, poke}` | direct `missed` 2: dead; `select` fails over to relay |
+| 2070 | `Recv{R, RECV}`: ACK of the poke *(assumed)* | — | input retransmitted |
+| 2130 | `Recv{R, RECV}`: echo *(assumed)* | — | TTR 2.13 s |
+
+The switch comes 2.01 s after the failure here; at most 3 s when the failure follows a `PEER_PONG` (Path rule 11). The TTR then adds 2 RTTs of the relay path: at most 3.12 s here, above the 1–3 s of FR9, which bounds the path selection. The relay path stayed alive, so the link never stalled.
 
 ## S10 Upstream loss, interface up (FR5) — `s10_upstream_loss`
 
-The access point stays up, but its uplink fails from −20000 to 0. No OS event, no send error. Retries double from `REGISTER_FAST` up to `REGISTER_RETRY` (rule 14). Without an OS event, recovery waits for the next retry: TTR ≤ `REGISTER_RETRY` + about 0.2 s.
+The access point stays up, but its uplink fails from −20000 to 0. No OS event, no send error. The deck's address does not change, and its registration lives (`ttl` 90 s): the client keeps its old token until a matching `REG_OK` (rule 4).
 
 | t | Event | Actions | State |
 |---|---|---|---|
-| −20000 | `Tick{sent: [worker]}` | — | `unanswered_since` −20000 |
-| −17000 | `Tick` | `Status{worker, healthy: false}`, `Send{R, KEEPALIVE}` | stalled |
-| −15000 | `Tick` (2 probes lost) | `Send{R, REGISTER}` | suspect round |
-| −14000, −12000, −8000, −3000 | `Tick` | `Send{R, REGISTER}` each, lost | waits 1, 2, 4, 5 s |
-| 2000 | `Tick` | `Send{R, REGISTER}` | — |
-| 2060 | `Recv{R, REG_OK}` (after the `COOKIE` at 2030) | `Status{worker, healthy: false, poke}` | wait reset; poke |
-| 2120 | `Recv{R, RECV}`: ACK *(assumed)* | `Status{worker, healthy, poke}` | up |
-| 2180 | Echo *(assumed)* | — | TTR 2.18 s |
+| −17500 | `Tick` | `Send{R, SEND·PEER_PING}` (lost), `Status{worker, healthy: false}`, `Send{R, REGISTER}` (lost) | relay path dead (last `PEER_PONG` −20440); suspect round |
+| −16500, −14500, −10500, −5500, −500 | `Tick` | `Send{R, REGISTER}` each, lost | waits 1, 2, 4, 5, 5 s, on the tick |
+| 500 | `Tick` | `Send{R, SEND·PEER_PING}` | — |
+| 560 | `Recv{R, RECV·PEER_PONG}` | `Status{worker, healthy, poke}` | up; poke |
+| 620 | `Recv{R, RECV}`: ACK *(assumed)* | — | input retransmitted |
+| 680 | Echo *(assumed)* | — | TTR 680 ms |
+| 4500 | `Tick` | `Send{R, REGISTER}` | the round's next retry; its `REG_OK` ends the round and pokes again |
 
-TTR here 2.18 s; by the timing of the last retry before t = 0, from 0.18 s to 5.18 s. An OS event brings it down to S4. An uplink loss longer than `SURVIVE_OUTAGE` ends the connection; the dial then waits for the backoff (S5).
+TTR here 0.68 s; by the tick phase, 0.18–1.18 s. An uplink loss longer than the `ttl` needs the round's `REGISTER`: TTR ≤ `REGISTER_RETRY` + about 0.2 s. An OS event brings it down to S4. An uplink loss longer than `SURVIVE_OUTAGE` ends the connection; the dial then waits for the backoff (S5).
 
 ## S11 Outage of 30 s with a busy worker (FR5) — `s11_busy_sender`
 
-The worker streams output to the deck when the deck's network drops at −30000. The worker's bytes in flight reach its congestion window, so its own `ping()` waits (Node rule 13). The deck's packets free it: the blocked worker still answers with an ACK and a PING outside its window (the quinn-proto fork, D57: a deliberate deviation from RFC 9002, at most one such packet per due ACK), and the deck's ACK of that newer packet number makes the worker declare its lost packets lost (12-node.md › Busy peer).
+The worker streams output to the deck when the deck's network drops at −30000. The worker's bytes in flight reach its congestion window, so its own `ping()` waits (Node rule 13). Peer pings are outside QUIC, so they pass the window. The deck's packets free the worker: the blocked worker still answers with an ACK and a PING outside its window (the quinn-proto fork, D57: a deliberate deviation from RFC 9002, at most one such packet per due ACK), and the deck's ACK of that newer packet number makes the worker declare its lost packets lost (12-node.md › Busy peer).
 
 | t | Event | Actions | State |
 |---|---|---|---|
-| 0 | `NetworkChanged` | `Send{R, REGISTER}` | suspect round |
-| 60 | `Recv{R, REG_OK}` (after the `COOKIE` at 30) | `Status{worker, healthy: false, poke}` | deck pings |
-| 90 | Worker gets the PING; sends an ACK and a PING outside its window *(assumed)* | Worker: `Status{deck, healthy, poke}` | worker data held by its window |
-| 120 | Deck gets them *(assumed)* | — | deck retransmits the input, with an ACK of the worker's newest packet |
+| 0 | `NetworkChanged` | `Send{R, REGISTER}`, `Send{R, SEND·PEER_PING}` (lost *(assumed)*) | suspect round |
+| 60 | `Recv{R, REG_OK}` (after the `COOKIE` at 30) | `Status{worker, healthy: false, poke}`, `Send{R, SEND·PEER_PING}` | deck pings |
+| 90 | Worker gets the `PEER_PING` and the QUIC PING; sends a `PEER_PONG`, and an ACK and a PING outside its window *(assumed)* | — | worker data held by its window |
+| 120 | `Recv{R, RECV·PEER_PONG}`; deck gets the ACK+PING *(assumed)* | `Status{worker, healthy, poke}` | up; deck retransmits the input, with an ACK of the worker's newest packet |
 | 150 | Worker gets it *(assumed)* | — | worker's lost packets declared lost; window frees; retransmits and echoes |
 | 180 | Screen update reaches the deck *(assumed)* | — | TTR 180 ms |
 
-TTR 0.18 s: about 2.5 relay RTTs after the deck's poke; when the deck has no input to retransmit, its ACK of the PING comes within its `max_ack_delay` (25 ms) instead. Check: harness test `a_busy_sender_recovers_on_the_peers_ack` (12-node.md, invariant 5): 0.1 s at a relay RTT of 20 ms, 6.2 s without the fork (the worker's PTO). The `NetCore` rows: `s11_busy_sender`. Residual edges: when the deck is not stalled and has nothing to send, the worker waits for the deck's keep-alive or its own PTO. When the deck is busy too, its poke waits for its own window, and recovery starts on the first PTO probe (12-node.md › Busy peer).
+TTR 0.18 s: about 2.5 relay RTTs after the deck's poke; when the deck has no input to retransmit, its ACK of the PING comes within its `max_ack_delay` (25 ms) instead. The worker heals at its first `PEER_PONG` (its tick-1000 `PEER_PING`). Check: harness test `a_busy_sender_recovers_on_the_peers_ack` (12-node.md, invariant 5): 0.1 s at a relay RTT of 20 ms, 6.2 s without the fork (the worker's PTO). The `NetCore` rows: `s11_busy_sender`. Residual edges: when the deck is not stalled and has nothing to send, the worker waits for the deck's QUIC keep-alive or its own PTO. When the deck is busy too, its poke waits for its own window, and recovery starts on the first PTO probe (12-node.md › Busy peer).
 
 ## S12 Network change while connecting (FR5) — `s12_change_while_connecting`
 
