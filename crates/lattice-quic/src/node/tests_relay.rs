@@ -159,16 +159,12 @@ fn read_on(_h: &mut Harness, key: ConnKey, s: NewStream) -> ConnKey {
 }
 
 /// Invariant 5 (S11): the worker streams at its congestion window when the deck's network
-/// drops, and the deck holds typed input. After the deck re-registers, the deck's
-/// retransmission ACKs the worker's newest packet and its data flows again, long before its
-/// backed-off PTO (12-node.md › Busy peer).
-///
-/// RED on quinn-proto 0.11.19: with stream data pending and the window full, the sender
-/// skips the whole data space, its ACK-only packet included (`connection/mod.rs:553–620`),
-/// so the deck has nothing newer to ACK; the data flows again only on the sender's PTO,
-/// about 6 s after a 20 s outage. See the TBD in 12-node.md › Busy peer.
+/// drops, and the deck holds typed input. After the deck re-registers and pokes, the
+/// congestion-blocked worker still answers with an ACK and a PING (the vendored quinn-proto
+/// patch, 12-node.md › Busy peer); the deck's ACK of it makes the worker declare its lost
+/// packets lost, and its data flows again within the S11 TTR, long before its PTO (6.2 s
+/// here without the patch).
 #[test]
-#[ignore = "TBD (12-node.md, Busy peer): quinn-proto sends no ACK-only packet while congestion blocked"]
 fn a_busy_sender_recovers_on_the_peers_ack() {
     let mut h = Harness::with_relay(0);
     let (a, b) = relay_connected(&mut h);
@@ -206,13 +202,10 @@ fn a_busy_sender_recovers_on_the_peers_ack() {
             max: 64 * 1024,
         },
     );
-    let got = h.wait(A, first, Duration::from_secs(2));
+    let got = h.wait(A, first, Duration::from_secs(30));
     assert!(matches!(got, Some(Value::Read(Ok(Some(_))))), "got {got:?}");
-    assert!(
-        h.now - start < Duration::from_secs(1),
-        "took {:?}",
-        h.now - start
-    );
+    let ttr = h.now - start;
+    assert!(ttr <= Duration::from_millis(200), "S11 TTR {ttr:?}");
     h.take(B, w);
     h.take(A, typed);
 }

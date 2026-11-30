@@ -61,12 +61,13 @@ FR1: the owner loop turns every send error except `WouldBlock` into `SendFailed`
 
 ### Busy peer
 
-A busy sender's lost packets stay in flight, and a `ping()` waits while bytes in flight reach the congestion window (`connection/mod.rs:606–622`). The peer's packets free them: an ACK-only packet is not congestion controlled (`:605`). Its packet number is tracked (`packet_builder.rs:226–238`, `paths.rs:169`). An ACK of a newer packet number runs loss detection (`:1555`) and frees the bytes. So the busy worker recovers about 2.5 relay RTTs after the deck's poke or retransmission (11-recovery-scenarios.md, S11).
+A busy sender's lost packets stay in flight, and a `ping()` waits while bytes in flight reach the congestion window (`connection/mod.rs:606–622`). Upstream quinn-proto 0.11.19 also holds back the sender's ACKs then: with stream data pending it skips the whole data space, the ACK frame included. So the peer has no newer packet number to acknowledge, and recovery waits for the sender's PTO (6.2 s after a 20 s outage in the harness).
+
+`lattice-quic` builds on a fork, `vendor/quinn-proto` (D57): a blocked space that owes an ACK sends one packet with the ACK and a PING, outside the window and the pacer. The peer acknowledges the PING at once (at most its `max_ack_delay`); that ACK of the newest packet number runs the sender's loss detection (`:1555`), which declares the lost packets lost and frees the window. So the busy worker resumes about 2.5 relay RTTs after the deck's poke, plus the deck's ACK delay when it has nothing to retransmit (11-recovery-scenarios.md, S11): 0.1 s in the harness (relay RTT 20 ms).
 
 Residual edge: the deck is not stalled and has nothing to send. Then nothing pokes it, and the busy worker waits for the deck's next keep-alive (at most `KEEP_ALIVE`) or its own PTO.
 
-Measured against quinn-proto 0.11.19 (M2.14(c), harness test `a_busy_sender_recovers_on_the_peers_ack`, ignored): the claim above does not hold. While stream data is pending, `poll_transmit` counts the data space as ack-eliciting before it builds a packet (`connection/mod.rs:553–558`) and skips the whole space when the window is full (`:606–620`), the ACK frame included. So the busy worker sends no ACK-only packet, the deck has no newer packet number to ACK, and the worker's data flows again only on its own PTO: about 6 s after a 20 s outage in the harness, instead of 0.18 s.
-TBD: how does a busy sender recover before its PTO? Options: patch or upgrade quinn-proto so a congestion-blocked space still sends a pending ACK; have `Node` call `Connection::handle_timeout` with a forced loss probe (no public API in 0.11.19); or accept PTO-bound recovery for S11 and relax its TTR.
+
 
 ## Handles
 

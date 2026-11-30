@@ -171,18 +171,18 @@ TTR here 2.18 s; by the timing of the last retry before t = 0, from 0.18 s to 5.
 
 ## S11 Outage of 30 s with a busy worker (FR5) — `s11_busy_sender`
 
-The worker streams output to the deck when the deck's network drops at −30000. The worker's bytes in flight reach its congestion window, so its own `ping()` waits (Node rule 13). The deck's packets free it: the worker's ACK is not congestion controlled, and the deck's ACK of a newer packet number makes the worker declare its lost packets lost (12-node.md › Busy peer).
+The worker streams output to the deck when the deck's network drops at −30000. The worker's bytes in flight reach its congestion window, so its own `ping()` waits (Node rule 13). The deck's packets free it: the blocked worker still answers with an ACK and a PING outside its window (the quinn-proto fork, D57), and the deck's ACK of that newer packet number makes the worker declare its lost packets lost (12-node.md › Busy peer).
 
 | t | Event | Actions | State |
 |---|---|---|---|
 | 0 | `NetworkChanged` | `Send{R, REGISTER}` | suspect round |
 | 60 | `Recv{R, REG_OK}` (after the `COOKIE` at 30) | `Status{worker, healthy: false, poke}` | deck pings |
-| 90 | Worker gets the PING; sends an ACK-only packet *(assumed)* | Worker: `Status{deck, healthy, poke}` | worker `ping()` held by its window |
-| 120 | Deck gets the worker's ACK *(assumed)* | — | deck retransmits the input, with an ACK of the worker's newest packet |
+| 90 | Worker gets the PING; sends an ACK and a PING outside its window *(assumed)* | Worker: `Status{deck, healthy, poke}` | worker data held by its window |
+| 120 | Deck gets them *(assumed)* | — | deck retransmits the input, with an ACK of the worker's newest packet |
 | 150 | Worker gets it *(assumed)* | — | worker's lost packets declared lost; window frees; retransmits and echoes |
 | 180 | Screen update reaches the deck *(assumed)* | — | TTR 180 ms |
 
-TTR 0.18 s: about 2.5 relay RTTs after the deck's poke. Check: harness test `a_busy_sender_recovers_on_the_peers_ack` (12-node.md, invariant 5). TBD: the rows at 90 and 150 do not hold on quinn-proto 0.11.19: a congestion-blocked worker with pending stream data sends no ACK-only packet, so it recovers on its PTO (12-node.md › Busy peer). The `NetCore` rows hold (`s11_busy_sender`). Residual edge: when the deck is not stalled and has nothing to send, the worker waits for the deck's keep-alive or its own PTO.
+TTR 0.18 s: about 2.5 relay RTTs after the deck's poke; when the deck has no input to retransmit, its ACK of the PING comes within its `max_ack_delay` (25 ms) instead. Check: harness test `a_busy_sender_recovers_on_the_peers_ack` (12-node.md, invariant 5): 0.1 s at a relay RTT of 20 ms, 6.2 s without the fork (the worker's PTO). The `NetCore` rows: `s11_busy_sender`. Residual edge: when the deck is not stalled and has nothing to send, the worker waits for the deck's keep-alive or its own PTO.
 ## S12 Network change while connecting (FR5) — `s12_change_while_connecting`
 
 The link is lost; the deck is dialing over Wi-Fi A when it moves to Wi-Fi B at t = 0.
