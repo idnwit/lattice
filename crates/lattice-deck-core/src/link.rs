@@ -153,6 +153,12 @@ impl<C: Conn> WorkerLink<C> {
         self.conn.path()
     }
 
+    /// The connection, for a handle of its own: the link owner clones it to poll
+    /// `Conn::status_changed` while it reads (10-netcore.md › Link, rule 5).
+    pub fn conn(&self) -> &C {
+        &self.conn
+    }
+
     /// The worker at the other end; the only writer of its `State` streams.
     pub fn worker(&self) -> NodeId {
         self.conn.remote_id()

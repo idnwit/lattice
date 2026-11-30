@@ -13,6 +13,8 @@
 //!
 //! Viewers live here, not in the link: they outlast a link that ends. Without a link,
 //! `create` fails with `deck.offline`, input is dropped, and closes wait for the next link.
+//! Input while stalled or down shows in its pane's notice ([`Notices`];
+//! specs/02-connectivity.md › Input notice).
 //!
 //! The deck never sees PTY bytes: only state and deltas.
 
@@ -21,12 +23,13 @@ use std::collections::BTreeMap;
 use lattice_app::view::{DynViewer, UiEvent};
 use lattice_app::{AppId, AppsAction, InstanceId, InstancePhase, InstanceRecord, ReplicaEvent};
 use lattice_builtin_apps::Builtin;
-use lattice_deck_core::{PaneId, StateUpdate, WorkerLink};
+use lattice_deck_core::{LinkPhase, Notices, PaneId, StateUpdate, WorkerLink, input_label};
 use lattice_quic::QuicConn;
 use lattice_sync_proto::{ActionId, Message, StreamId};
 use lattice_wasm::{Engine, Limits, WasmViewer, WasmViewerModule};
 
 use crate::link::Shared;
+use crate::resubscribe::{code, stream};
 use crate::workspace::Workspace;
 
 /// Pane code of a `create` sent while no link is up.
@@ -58,6 +61,10 @@ pub(crate) struct Instances {
     creating: BTreeMap<ActionId, (PaneId, &'static Builtin)>,
     /// Closes asked while no link was up, sent on the next link.
     closes: Vec<u64>,
+    /// Where the link stands, for the input notices.
+    phase: LinkPhase,
+    /// Each pane's input notice.
+    notices: Notices,
 }
 
 impl Instances {
@@ -70,37 +77,68 @@ impl Instances {
             viewers: BTreeMap::new(),
             creating: BTreeMap::new(),
             closes: Vec::new(),
+            phase: LinkPhase::Connecting,
+            notices: Notices::default(),
         }
     }
 
-    /// Shows the link's state.
-    pub(crate) fn set_link(&self, state: crate::status::LinkState) {
-        self.shared.link.set(state);
+    /// The link moved to `phase`: the notices follow (stalled → up clears, → lost keeps).
+    /// Only a new phase kind touches the notices: a status refresh (RTT) does not.
+    pub(crate) fn set_phase(&mut self, phase: LinkPhase) {
+        let same = std::mem::discriminant(&self.phase) == std::mem::discriminant(&phase);
+        self.phase = phase;
+        if !same {
+            self.notices.link(phase);
+            self.show_notices();
+        }
     }
 
-    /// A link opened: subscribe to `worker/apps`, resubscribe each viewer at the version it
-    /// holds (specs/02-connectivity.md, Reconnect rule 11), and send the closes that waited.
-    pub(crate) async fn linked(&mut self, link: WorkerLink<QuicConn>) -> Result<(), String> {
-        self.link = Some(link);
-        let apps = stream("worker/apps")?;
-        self.link()?.subscribe(apps).await.map_err(code)?;
-        let held: Vec<(u64, Option<u64>)> = self
-            .viewers
+    /// `Dismiss` on the notice of instance `iid`.
+    pub(crate) fn dismiss(&mut self, iid: u64) {
+        self.notices.dismiss(iid);
+        self.show_notices();
+    }
+
+    /// Publishes the notices when they changed.
+    fn show_notices(&self) {
+        let now = self.notices.notices();
+        if self.shared.notices.with_untracked(|shown| *shown != now) {
+            self.shared.notices.set(now);
+        }
+    }
+
+    /// Shows the link's state when it changed.
+    pub(crate) fn set_link(&self, state: crate::status::LinkState) {
+        if self.shared.link.with_untracked(|shown| *shown != state) {
+            self.shared.link.set(state);
+        }
+    }
+
+    /// What a new link resubscribes to: each live viewer's instance at the version it holds
+    /// (specs/02-connectivity.md, Reconnect rule 11).
+    pub(crate) fn held(&self) -> Vec<(u64, Option<u64>)> {
+        self.viewers
             .iter()
             .filter(|(_, v)| !v.is_dead())
             .map(|(iid, v)| (*iid, v.version()))
-            .collect();
-        for (iid, version) in held {
-            let s = stream(&format!("inst/{iid}/state"))?;
-            self.link()?.subscribe_at(s, version).await.map_err(code)?;
-        }
-        for iid in std::mem::take(&mut self.closes) {
-            let close = AppsAction::Close {
-                iid: InstanceId::from_raw(iid),
-            };
-            self.link()?.apps_action(close).await.map_err(code)?;
-        }
-        Ok(())
+            .collect()
+    }
+
+    /// The closes that waited for a link; [`Instances::requeue`] gives them back if it does
+    /// not open.
+    pub(crate) fn take_closes(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.closes)
+    }
+
+    /// A link did not open: `closes` wait again, ahead of any asked meanwhile.
+    pub(crate) fn requeue(&mut self, closes: &[u64]) {
+        let later = std::mem::replace(&mut self.closes, closes.to_vec());
+        self.closes.extend(later);
+    }
+
+    /// The link opened and resubscribed: commands go on it from now on.
+    pub(crate) fn attach(&mut self, link: WorkerLink<QuicConn>) {
+        self.link = Some(link);
     }
 
     /// The link ended: creates in flight fail; viewers stay for the next link.
@@ -118,6 +156,8 @@ impl Instances {
         self.unlinked();
         self.viewers.clear();
         self.closes.clear();
+        self.notices = Notices::default();
+        self.show_notices();
         self.shared.trees.update(BTreeMap::clear);
         self.shared.ws.update(|w| w.instances(&[]));
     }
@@ -152,6 +192,7 @@ impl Instances {
                 self.creating.insert(id, (pane, app));
             }
             InstanceCmd::Event { iid, event } => {
+                self.noticed(iid, &event);
                 let actions = match self.viewers.get_mut(&iid) {
                     Some(v) => v.handle(&event),
                     None => Vec::new(),
@@ -178,10 +219,19 @@ impl Instances {
                     .ws
                     .update(|w| w.failed(pane, OFFLINE.to_owned()));
             }
-            InstanceCmd::Event { iid, .. } => {
+            InstanceCmd::Event { iid, event } => {
                 tracing::debug!(iid, "input dropped: no link");
+                self.noticed(iid, &event);
             }
             InstanceCmd::Close { iid } => self.closes.push(iid),
+        }
+    }
+
+    /// Counts `event` in the notice of `iid` when it is input (FR8, rule 12).
+    fn noticed(&mut self, iid: u64, event: &UiEvent) {
+        if let Some(label) = input_label(&event.kind) {
+            self.notices.input(iid, self.phase, label);
+            self.show_notices();
         }
     }
 
@@ -286,6 +336,9 @@ impl Instances {
                     .collect();
                 self.viewers
                     .retain(|iid, _| listed.iter().any(|(i, _)| i == iid));
+                self.notices
+                    .retain(|iid| listed.iter().any(|(i, _)| *i == iid));
+                self.show_notices();
                 self.shared.ws.update(|w| w.instances(&listed));
             }
             return Ok(());
@@ -329,14 +382,6 @@ fn instance_of(stream: &StreamId) -> Option<u64> {
         .strip_suffix("/state")?
         .parse()
         .ok()
-}
-
-fn stream(text: &str) -> Result<StreamId, String> {
-    text.parse().map_err(|_| "deck.stream_id".to_owned())
-}
-
-fn code(e: lattice_deck_core::DeckError) -> String {
-    e.code().to_owned()
 }
 
 #[cfg(test)]

@@ -34,6 +34,8 @@ Loss detection (D55, D58):
 
 - The heartbeat is the peer ping: every 1 s (proposed) on every path, outside QUIC (architecture/13-path-control.md). It also keeps NAT UDP mappings alive, well below the ~30 s seen behind a VPN NAT.
 - QUIC keep-alive stays `KEEP_ALIVE` = 5 s (proposed). Peer pings never reach QUIC, so it alone keeps QUIC from its idle timeout.
+- TBD: ping cadence on cellular and in the background? The deck keeps 1 s everywhere until then (architecture/13-path-control.md › Open questions).
+- OS events (macOS): the deck reads NSH's `network()` (Network.framework's path monitor) and `wake_count()` (`NSWorkspaceDidWakeNotification`). Each change after the first value becomes one `NetworkChanged` command to the link task, which calls `Transport::network_changed` and feeds `Link` (rule 10a; FR2). The link task keeps the last value; the OS effect keeps none. TBD: `network()` changes only when the link kind, `expensive` or `constrained` changes, so a Wi-Fi → Wi-Fi switch with no offline gap is not seen. Ask NSH for a path-update counter like `wake_count()`? Until then FR3 falls back to ping detection: the relay path dies 2–3 s after the switch and re-registers at once (architecture/13-path-control.md, rules 11 and 17), as S3 does without an OS event (2.2–3.2 s, within FR4's 5 s). iOS: M2.7.
 - A silent link shows `stalled` 2–3 s after it fails (FR7). A send error is a lost packet (FR1): its ping counts as missed, so a storm shorter than 2 ticks never stalls. It ends (`lost`) only when QUIC ends it: a close, a stateless reset from a restarted peer, or the idle timeout `SURVIVE_OUTAGE` = 120 s (proposed).
 
 ### Link states (deck)
@@ -50,6 +52,8 @@ A paired worker that is not the active one shows offline (M1 links one worker).
 Canvas: "Desktop — Add worker · invite flow · no worker · link states" (frames 7–8) and "Mobile — Terminal · link stalled → lost".
 
 `stalled` text: `<worker> · stalled · <path>`, where `<path>` is `direct` or `relay`. It drops the RTT: a stalled link has no alive path, so no sample (D58). It reuses the `waiting` bar. The bar differs in shape from the dot, ring and square, so hue never carries the state alone.
+
+Retry display: each dial after a loss shows `connecting` (ring) until it opens or fails. During the wait before it, the link shows `lost` with the last code. So a failing worker alternates `reconnecting · <code>` and `connecting`. Simulator: `Drop link` shows `reconnecting · transport.closed` for 2 s, then `connecting`, then up.
 
 Transitions: connecting → up when the link opens. up → stalled when the transport reports the peer not healthy; stalled → up when it reports it healthy again. up or stalled → lost when the connection ends. lost → connecting after the wait (rules 8–10a). FSM: [architecture/10-netcore.md](../architecture/10-netcore.md) › Link.
 
@@ -74,7 +78,7 @@ Mechanism: [architecture/10-netcore.md](../architecture/10-netcore.md). Scenario
 
 Scope: relay mode. Direct-only (`none`) pings its direct path like any other (D58); hole punching waits for M2.5. Out of scope: multipath, a TCP fallback, iOS background sockets, failover between relays, updating saved contacts (rule 31; follow-up). For M2.5: the direct path under the ping-based selector (D58), re-punch after a network change, DNS re-resolve and dual stack, 0-RTT.
 
-Input notice. One line in the pane, above its input, never in the terminal output:
+Input notice. One line in the pane, above its input, never in the terminal output. A viewer draws its own prompt or input inside its view tree, so the deck draws the notice under the viewer, at the bottom of the pane. A deck-drawn input (mobile extra keys and input bar) goes under the notice, as on the canvas:
 
 | When | Glyph | Text | Action |
 |---|---|---|---|
@@ -82,10 +86,15 @@ Input notice. One line in the pane, above its input, never in the terminal outpu
 | `stalled → lost` with input in flight | square (error) | `link lost · <n> inputs not delivered · not resent` | `Dismiss` |
 | Input while `connecting` or `lost` (rule 12) | square (error) | `deck.offline · <n> inputs not delivered · not resent` | `Dismiss` |
 
-- Under the text, the notice lists the last 3 inputs in mono, so the user can type them again.
-- The deck never resends them (FR8). A new connection starts clean.
+- "In flight" means input sent since the stall began (owner). Input sent while `up` never counts, acknowledged or not.
+- An input is one key, submit or press event of a pane's viewer. A resize is not input. TBD: should a terminal's keystrokes group into one input per line, as the canvas shows (`git status · cargo build`)?
+- `<n> inputs` reads `1 input` for one.
+- Under the text, the notice lists the last 3 inputs in mono, joined by ` · `, so the user can type them again. More than 3 adds ` · …`. An empty submit shows `(empty line)`. A key shows its chord (`ctrl+c`, `enter`). TBD: key and press labels in the canvas?
+- The in-flight list and the not-delivered list are kept per pane. The in-flight notice shows while it has inputs; otherwise the not-delivered notice shows.
+- `stalled → lost` moves the in-flight inputs to the end of the not-delivered list. The text reads `deck.offline` when every listed input was refused offline (rule 12), else `link lost`.
+- `Dismiss` empties the not-delivered list. A pane whose instance closed loses both lists.
+- The deck never resends them (FR8). A new connection starts with no inputs in flight. The not-delivered list stays across a reconnect until `Dismiss`, so the user sees what was lost.
 - Simulator: Machines › `Stall link`, then `Recover` (stalled → up) or `Drop link` (stalled → lost).
-- TBD: does "in flight" mean input the transport has not acknowledged, or input sent since the stall began?
 
 ## Relay (M2)
 

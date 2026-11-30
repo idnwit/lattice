@@ -12,6 +12,7 @@ mod git;
 mod glyph;
 mod invite;
 mod lines;
+mod link;
 mod mobile;
 mod ports;
 mod tools;
@@ -32,6 +33,7 @@ pub use invite::{AddWorker, AddWorkerActions, add_worker_dialog};
 pub use lines::{
     Density, Line, Run, Tone, cell_grid, cell_probe, prompt_input, styled_lines, tone_color,
 };
+pub use link::{LinkNotice, link_chip, link_notice};
 
 pub use mobile::{
     AppBar, ExtraKey, TabPill, app_bar, extra_keys, input_bar, pane_switcher, tab_strip,

@@ -6,19 +6,28 @@
 //! dial rule (specs/02-connectivity.md, rule 19a), and shows its state in the `link` signal
 //! ([`LinkState`]). `Cmd::Worker` switches it to a newly paired worker.
 //!
-//! A link that ends is dialed again (specs/02-connectivity.md, Reconnect): waits from
-//! [`Backoff`], each dial bounded by [`CONNECT_TIMEOUT`] on the NSH timer. The viewers stay;
-//! a new link resubscribes each at the version it holds ([`Instances::linked`]).
+//! [`Link`] from `lattice-deck-core` is the only reconnect supervisor (10-netcore.md › Link):
+//! connecting → up → stalled ↔ up → lost → connecting after its wait. The task feeds it the
+//! dial results, each `Conn::status_changed` value (polled on a clone of the connection while
+//! up or stalled; `Err` ends it), the waits' ends, and each OS change (`Cmd::Os`), which also
+//! goes to `Transport::network_changed` (rule 10a). Each dial is bounded by [`CONNECT_TIMEOUT`] on
+//! the NSH timer. The viewers stay; a new link resubscribes each at the version it holds
+//! ([`Instances::linked`]).
 
 use std::collections::BTreeMap;
 
 use lattice_app::view::ViewTree;
-use lattice_deck_core::{Backoff, CONNECT_TIMEOUT, PairedWorker, WorkerLink};
+use lattice_deck_core::{
+    CONNECT_TIMEOUT, Link, LinkAction, LinkEvent, LinkPhase, Notice, PairedWorker, RECONNECT_FIRST,
+    WorkerLink,
+};
 use lattice_quic::QuicConn;
+use lattice_transport::{Conn, PathInfo, Transport};
 use nsh_core::prelude::*;
 use tokio::sync::{mpsc, watch};
 
 use crate::instances::{InstanceCmd, Instances};
+use crate::os::Seen;
 use crate::pairing::Ready;
 use crate::status::LinkState;
 use crate::workspace::Workspace;
@@ -30,6 +39,11 @@ pub(crate) enum Cmd {
     Instance(InstanceCmd),
     /// Link to this newly paired worker instead.
     Worker(PairedWorker),
+    /// What the OS reports now: its network and wake count (`crate::os`). The link task
+    /// keeps the last value; a change is a network change or a wake.
+    Os(Seen),
+    /// `Dismiss` on the input notice of instance `iid`.
+    Dismiss(u64),
 }
 
 /// The link task's command queue, as the views hold it.
@@ -46,6 +60,8 @@ pub(crate) struct Shared {
     pub(crate) trees: Signal<BTreeMap<u64, ViewTree>>,
     /// The active worker's link.
     pub(crate) link: Signal<LinkState>,
+    /// Each pane's input notice, by instance id.
+    pub(crate) notices: Signal<BTreeMap<u64, Notice>>,
 }
 
 /// Starts the link task toward `worker` (none: wait for a pairing). Commands sent after
@@ -75,172 +91,249 @@ pub(crate) fn start(
     tx
 }
 
-/// How one phase of the link task ended.
-enum Next {
-    /// The link to the worker opened.
-    Linked(WorkerLink<QuicConn>),
-    /// The link ended or did not open; the code says why.
-    Lost(String),
+/// Why the link task leaves one worker.
+enum Exit {
     /// Link to this worker instead.
     Switch(PairedWorker),
     /// The views are gone.
     Quit,
 }
 
+/// How one phase of the link task ended.
+enum Step {
+    /// An event for [`Link`].
+    Event(LinkEvent),
+    /// The link opened and resubscribed; a handle to poll its status.
+    Opened(QuicConn, PathInfo),
+    /// The dial failed; the code says why.
+    Failed(String),
+    /// The link ended; the code says why.
+    Ended(String),
+    /// Leave this worker.
+    Exit(Exit),
+}
+
 #[expect(
     clippy::disallowed_types,
     reason = "TBD: removed by M2.15 step 5 (architecture.md, Lock exceptions)"
 )]
+type Cmds = mpsc::UnboundedReceiver<Cmd>;
+
+/// What the link task keeps besides the instances: the endpoint, and what the OS said last.
+struct Ctx {
+    endpoint: watch::Receiver<Ready>,
+    os: Option<Seen>,
+}
+
 async fn run(
     mut inst: Instances,
     endpoint: watch::Receiver<Ready>,
     mut worker: Option<PairedWorker>,
-    mut cmds: mpsc::UnboundedReceiver<Cmd>,
+    mut cmds: Cmds,
 ) {
-    let mut backoff = Backoff::default();
+    let mut ctx = Ctx { endpoint, os: None };
     loop {
-        let Some(target) = worker.clone() else {
-            inst.set_link(LinkState::NoWorker);
-            match wait(&mut inst, &mut cmds).await {
-                Next::Switch(w) => worker = Some(w),
-                _ => return,
+        let exit = match &worker {
+            None => {
+                inst.set_link(LinkState::NoWorker);
+                idle(&mut inst, &mut ctx, &mut cmds).await
             }
-            continue;
+            Some(target) => supervise(&mut inst, &mut ctx, target, &mut cmds).await,
         };
-        let name = target.name.clone();
-        // While retrying, the rail keeps showing the loss (Link states: lost).
-        if backoff == Backoff::default() {
-            inst.set_link(LinkState::Connecting {
-                worker: name.clone(),
-            });
-        }
-        let mut next = dial(&mut inst, endpoint.clone(), &target, &mut cmds).await;
-        if let Next::Linked(link) = next {
-            next = session(&mut inst, &mut cmds, link, &name, &mut backoff).await;
-        }
-        if let Next::Lost(code) = next {
-            tracing::info!(code, "worker link lost; dialing again");
-            inst.unlinked();
-            inst.set_link(LinkState::Lost { worker: name, code });
-            next = pause(&mut inst, &mut cmds, backoff.next_delay()).await;
-        }
-        match next {
-            Next::Switch(w) => {
+        match exit {
+            Exit::Switch(w) => {
                 inst.forget();
-                backoff.reset();
                 worker = Some(w);
             }
-            Next::Lost(_) => {}
-            Next::Quit | Next::Linked(_) => return,
+            Exit::Quit => return,
         }
     }
 }
 
-/// A link opened: resubscribe, then serve it until it ends.
-#[expect(
-    clippy::disallowed_types,
-    reason = "TBD: removed by M2.15 step 5 (architecture.md, Lock exceptions)"
-)]
-async fn session(
-    inst: &mut Instances,
-    cmds: &mut mpsc::UnboundedReceiver<Cmd>,
-    link: WorkerLink<QuicConn>,
-    name: &str,
-    backoff: &mut Backoff,
-) -> Next {
-    let path = link.path();
-    if let Err(code) = inst.linked(link).await {
-        return Next::Lost(code);
+/// No paired worker: serve commands offline until one pairs.
+async fn idle(inst: &mut Instances, ctx: &mut Ctx, cmds: &mut Cmds) -> Exit {
+    loop {
+        if let Some(Step::Exit(exit)) = command(inst, ctx, cmds.recv().await).await {
+            return exit;
+        }
     }
-    backoff.reset();
-    inst.set_link(LinkState::Up {
-        worker: name.to_owned(),
-        path,
-    });
-    serve(inst, cmds).await
 }
 
-/// Waits `delay` before the next dial while serving commands offline. `Lost` when it is time.
-#[expect(
-    clippy::disallowed_types,
-    reason = "TBD: removed by M2.15 step 5 (architecture.md, Lock exceptions)"
-)]
+/// Runs [`Link`] for `target` until the task leaves it.
+async fn supervise(
+    inst: &mut Instances,
+    ctx: &mut Ctx,
+    target: &PairedWorker,
+    cmds: &mut Cmds,
+) -> Exit {
+    let (mut link, _dial) = Link::start();
+    let mut status: Option<QuicConn> = None;
+    let (mut code, mut wait) = (String::new(), RECONNECT_FIRST);
+    loop {
+        inst.set_phase(link.phase());
+        inst.set_link(LinkState::of(link.phase(), &target.name, &code));
+        let step = match (link.phase(), status.as_mut()) {
+            (LinkPhase::Connecting, _) => dial(inst, ctx, target, cmds).await,
+            (LinkPhase::Lost, _) => pause(inst, ctx, cmds, wait).await,
+            (_, Some(conn)) => serve(inst, ctx, conn, cmds).await,
+            (_, None) => Step::Ended("deck.no_connection".to_owned()),
+        };
+        let event = match step {
+            Step::Exit(exit) => return exit,
+            Step::Event(event) => event,
+            Step::Opened(conn, path) => {
+                status = Some(conn);
+                LinkEvent::Opened(path)
+            }
+            Step::Failed(why) | Step::Ended(why) => {
+                tracing::info!(code = why, "worker link lost; dialing again");
+                // `Err` from `status_changed`: the connection is over; poll it no more.
+                status = None;
+                inst.unlinked();
+                code = why;
+                if link.polls_status() {
+                    LinkEvent::Ended
+                } else {
+                    LinkEvent::DialFailed
+                }
+            }
+        };
+        if let Some(LinkAction::Wait(d)) = link.on(event) {
+            wait = d;
+        }
+    }
+}
+
+/// A command in any phase. `Some` when the supervisor must act on it.
+async fn command(inst: &mut Instances, ctx: &mut Ctx, cmd: Option<Cmd>) -> Option<Step> {
+    match cmd {
+        None => Some(Step::Exit(Exit::Quit)),
+        Some(Cmd::Worker(w)) => Some(Step::Exit(Exit::Switch(w))),
+        Some(Cmd::Os(now)) => crate::os::seen(&mut ctx.os, now).then(|| {
+            network_changed(&ctx.endpoint);
+            Step::Event(LinkEvent::NetworkChanged)
+        }),
+        Some(Cmd::Dismiss(iid)) => {
+            inst.dismiss(iid);
+            None
+        }
+        // Offline (no link) this cannot fail; linked, an error ends the link.
+        Some(Cmd::Instance(cmd)) => inst.on_cmd(cmd).await.err().map(Step::Ended),
+    }
+}
+
+/// Tells the deck transport, once bound, about an OS network change or wake (FR2).
+fn network_changed(endpoint: &watch::Receiver<Ready>) {
+    let ready = endpoint.borrow().clone();
+    if let Some(Ok(endpoint)) = ready {
+        endpoint.net.transport().network_changed();
+    }
+}
+
+/// Waits `delay` before the next dial while serving commands offline.
 async fn pause(
     inst: &mut Instances,
-    cmds: &mut mpsc::UnboundedReceiver<Cmd>,
+    ctx: &mut Ctx,
+    cmds: &mut Cmds,
     delay: std::time::Duration,
-) -> Next {
-    tokio::select! {
-        next = wait(inst, cmds) => next,
-        () = timer(delay) => Next::Lost(String::new()),
-    }
-}
-
-/// Without a link: serve commands offline until a new worker or the end.
-#[expect(
-    clippy::disallowed_types,
-    reason = "TBD: removed by M2.15 step 5 (architecture.md, Lock exceptions)"
-)]
-async fn wait(inst: &mut Instances, cmds: &mut mpsc::UnboundedReceiver<Cmd>) -> Next {
+) -> Step {
+    let over = timer(delay);
+    tokio::pin!(over);
     loop {
-        match cmds.recv().await {
-            None => return Next::Quit,
-            Some(Cmd::Worker(w)) => return Next::Switch(w),
-            // No link: `on_cmd` takes the offline path, which cannot fail.
-            Some(Cmd::Instance(cmd)) => drop(inst.on_cmd(cmd).await),
+        tokio::select! {
+            () = &mut over => return Step::Event(LinkEvent::WaitOver),
+            cmd = cmds.recv() => if let Some(step) = command(inst, ctx, cmd).await {
+                return step;
+            },
         }
     }
 }
 
-/// Dials `worker` while serving commands offline.
-#[expect(
-    clippy::disallowed_types,
-    reason = "TBD: removed by M2.15 step 5 (architecture.md, Lock exceptions)"
-)]
-async fn dial(
-    inst: &mut Instances,
-    endpoint: watch::Receiver<Ready>,
-    worker: &PairedWorker,
-    cmds: &mut mpsc::UnboundedReceiver<Cmd>,
-) -> Next {
-    let open = connect(endpoint, worker);
+/// Dials `worker` and resubscribes, both under one [`CONNECT_TIMEOUT`], serving commands
+/// offline meanwhile (10-netcore.md › Link, rule 6).
+async fn dial(inst: &mut Instances, ctx: &mut Ctx, worker: &PairedWorker, cmds: &mut Cmds) -> Step {
+    let open = connect(ctx.endpoint.clone(), worker);
     tokio::pin!(open);
     let deadline = timer(CONNECT_TIMEOUT);
     tokio::pin!(deadline);
-    loop {
+    let link = loop {
         tokio::select! {
-            opened = &mut open => return opened.map_or_else(Next::Lost, Next::Linked),
-            () = &mut deadline => return Next::Lost("deck.connect_timeout".to_owned()),
-            cmd = cmds.recv() => match cmd {
-                None => return Next::Quit,
-                Some(Cmd::Worker(w)) => return Next::Switch(w),
-                // Not linked yet: the offline path, which cannot fail.
-                Some(Cmd::Instance(cmd)) => drop(inst.on_cmd(cmd).await),
+            opened = &mut open => match opened {
+                Ok(link) => break link,
+                Err(code) => return Step::Failed(code),
+            },
+            () = &mut deadline => return Step::Failed(TIMEOUT.to_owned()),
+            cmd = cmds.recv() => if let Some(step) = command(inst, ctx, cmd).await {
+                return step;
             },
         }
-    }
+    };
+    opened(inst, ctx, link, cmds, deadline).await
 }
 
-/// While linked: messages from the worker, commands from the views.
-#[expect(
-    clippy::disallowed_types,
-    reason = "TBD: removed by M2.15 step 5 (architecture.md, Lock exceptions)"
-)]
-async fn serve(inst: &mut Instances, cmds: &mut mpsc::UnboundedReceiver<Cmd>) -> Next {
+/// Code of a dial that did not open and resubscribe within [`CONNECT_TIMEOUT`].
+const TIMEOUT: &str = "deck.connect_timeout";
+
+/// A dial opened: resubscribe before the same deadline (rule 11). It counts as opened only
+/// then. Commands meanwhile take the offline path; closes asked meanwhile follow at once.
+async fn opened(
+    inst: &mut Instances,
+    ctx: &mut Ctx,
+    mut link: WorkerLink<QuicConn>,
+    cmds: &mut Cmds,
+    mut deadline: std::pin::Pin<&mut impl Future<Output = ()>>,
+) -> Step {
+    let (held, closes) = (inst.held(), inst.take_closes());
+    let done = {
+        let sub = crate::resubscribe::resubscribe(&mut link, &held, &closes);
+        tokio::pin!(sub);
+        loop {
+            tokio::select! {
+                done = &mut sub => break done,
+                () = &mut deadline => break Err(TIMEOUT.to_owned()),
+                cmd = cmds.recv() => if let Some(step) = command(inst, ctx, cmd).await {
+                    inst.requeue(&closes);
+                    return step;
+                },
+            }
+        }
+    };
+    let late = inst.take_closes();
+    let done = match done {
+        Ok(()) => crate::resubscribe::resubscribe(&mut link, &[], &late).await,
+        Err(code) => Err(code),
+    };
+    if let Err(code) = done {
+        inst.requeue(&[closes, late].concat());
+        return Step::Failed(code);
+    }
+    let (conn, path) = (link.conn().clone(), link.path());
+    inst.attach(link);
+    Step::Opened(conn, path)
+}
+
+/// While up or stalled: messages from the worker, the link's status, commands from the views.
+/// Input while stalled goes on the connection (FR8).
+async fn serve(
+    inst: &mut Instances,
+    ctx: &mut Ctx,
+    status: &mut QuicConn,
+    cmds: &mut Cmds,
+) -> Step {
     loop {
-        let done = tokio::select! {
+        let step = tokio::select! {
             msg = inst.next_message() => match msg {
-                Ok(msg) => inst.on_message(msg).await,
-                Err(code) => Err(code),
+                Ok(msg) => inst.on_message(msg).await.err().map(Step::Ended),
+                Err(code) => Some(Step::Ended(code)),
             },
-            cmd = cmds.recv() => match cmd {
-                None => return Next::Quit,
-                Some(Cmd::Worker(w)) => return Next::Switch(w),
-                Some(Cmd::Instance(cmd)) => inst.on_cmd(cmd).await,
-            },
+            changed = status.status_changed() => Some(match changed {
+                Ok(s) => Step::Event(LinkEvent::Status(s)),
+                Err(e) => Step::Ended(e.code().to_owned()),
+            }),
+            cmd = cmds.recv() => command(inst, ctx, cmd).await,
         };
-        if let Err(code) = done {
-            return Next::Lost(code);
+        if let Some(step) = step {
+            return step;
         }
     }
 }

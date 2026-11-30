@@ -4,7 +4,8 @@
 //! `cargo run -p lattice-deck-ui --example gallery`. The layout follows the
 //! window width; `LATTICE_DECK_LAYOUT=mobile` opens a phone-sized
 //! (390×844) window. `LATTICE_GALLERY=poc` shows the workspace PoC (tabs,
-//! `+` menu, splits, app picker, close confirmation) instead.
+//! `+` menu, splits, app picker, close confirmation) instead; `LATTICE_GALLERY=link` shows
+//! the link states (`stalled` glyph and text, Link chip, Link notice).
 #![allow(
     clippy::print_stdout,
     reason = "example binary: may print, as binaries do (engineering.md, Lints)"
@@ -32,11 +33,10 @@ fn main() -> std::process::ExitCode {
         keep_size: true,
         ..AppOptions::default()
     };
-    let poc = std::env::var("LATTICE_GALLERY").is_ok_and(|v| v == "poc");
-    let root = if poc {
-        Root::of::<app::PocGallery>()
-    } else {
-        Root::of::<app::Gallery>()
+    let root = match std::env::var("LATTICE_GALLERY").as_deref() {
+        Ok("poc") => Root::of::<app::PocGallery>(),
+        Ok("link") => Root::of::<app::LinkGallery>(),
+        _ => Root::of::<app::Gallery>(),
     };
     run_app(AppSource::Rust(root), options)
 }

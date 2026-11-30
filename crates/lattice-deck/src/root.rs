@@ -6,17 +6,15 @@
 //! the focused pane only, with a pager over it (`pane n/m`).
 
 use std::collections::BTreeMap;
-use std::rc::Rc;
 
 use lattice_builtin_apps::Builtin;
 use lattice_deck_core::PaneId;
 use lattice_deck_ui::components::{Status, link_indicator, pane_switcher, status_bar};
 use lattice_deck_ui::layout::{Layout, Panels, Region, Regions, Shell, responsive_layout};
-use lattice_deck_ui::style::{body, meta, spacer};
-use lattice_deck_ui::tokens::{color, row, space};
+use lattice_deck_ui::style::{meta, spacer};
+use lattice_deck_ui::tokens::row;
 use lattice_deck_ui::workspace::{
-    AppChoice, Axis, Confirm, PaneHeader, SplitNode, TabBar, TabItem, app_picker, bind_pane_keys,
-    confirm_card, pane_frame, pane_header, split_view,
+    AppChoice, Axis, SplitNode, TabBar, TabItem, app_picker, bind_pane_keys, split_view,
 };
 use nsh_core::element::desktop::{current_window, window as app_window};
 use nsh_core::prelude::*;
@@ -26,7 +24,11 @@ use crate::invite::InviteDialog;
 use crate::link::{Cmd, CmdTx, Shared};
 use crate::pairing::Pairing;
 use crate::status::LinkState;
-use crate::workspace::{App, CloseAsk, Content, Pane, Workspace};
+use crate::workspace::{App, CloseAsk, Pane, Workspace};
+
+mod pane;
+
+use pane::{pane_status, pane_view, title};
 
 /// Desktop canvas size (artboard "Desktop / Web — Advanced workspace").
 const DESKTOP_SIZE: (f32, f32) = (1440.0, 900.0);
@@ -34,8 +36,6 @@ const DESKTOP_SIZE: (f32, f32) = (1440.0, 900.0);
 const MOBILE_SIZE: (f32, f32) = (390.0, 844.0);
 /// Opens the `+` menu (specs/09-keyboard.md: `⌘T`).
 const NEW_TAB_KEY: &str = "mod+t";
-/// Code shown on the pane of a `failed` instance (specs/03-sessions.md, Behavior 17).
-const INSTANCE_FAILED: &str = "instance.failed";
 
 /// Size of the window when it opens on a desktop.
 ///
@@ -73,6 +73,12 @@ impl Deck {
     /// Sends `cmd` to the link task. False once the task ended.
     fn send(self, cmd: InstanceCmd) -> bool {
         self.cmds.with(|tx| tx.send(Cmd::Instance(cmd)).is_ok())
+    }
+
+    /// `Dismiss` on the input notice of instance `iid`.
+    fn dismiss(self, iid: u64) {
+        // A gone link task has no notices left to dismiss.
+        drop(self.cmds.with(|tx| tx.send(Cmd::Dismiss(iid))));
     }
 
     fn create(self, pane: PaneId, app: &'static Builtin) {
@@ -155,10 +161,12 @@ pub fn DeckApp() -> impl IntoElement {
         ws: signal(Workspace::default()),
         trees: signal(BTreeMap::new()),
         link: signal(LinkState::NoWorker),
+        notices: signal(BTreeMap::new()),
     };
     let active = list.latest().cloned();
     let (ready, endpoint) = tokio::sync::watch::channel(None);
     let cmds = stored(crate::link::start(shared, endpoint.clone(), active));
+    crate::os::follow(cmds);
     let deck = Deck {
         shared,
         cmds,
@@ -294,182 +302,5 @@ fn focused_page(deck: Deck, w: &Workspace, root: &SplitNode<Pane>, focused: Pane
         ))
 }
 
-fn pane_status(c: &Content) -> Status {
-    match c {
-        Content::Failed { .. } | Content::Live { failed: true, .. } => Status::Error,
-        Content::Picker | Content::Starting(_) => Status::Idle,
-        Content::Live { .. } | Content::Closing { .. } => Status::Online,
-    }
-}
-
-fn title(c: &Content) -> String {
-    match c {
-        Content::Picker => "empty".to_owned(),
-        Content::Starting(app)
-        | Content::Live { app, .. }
-        | Content::Closing { app, .. }
-        | Content::Failed { app, .. } => app.name.to_lowercase(),
-    }
-}
-
-/// One pane: frame, header, the close confirmation when asked, and its content.
-fn pane_view(deck: Deck, pane: &Pane, focused: bool, confirming: bool, mobile: bool) -> View {
-    let id = pane.id;
-    let header = header(pane, focused);
-    let height = if mobile { row::ROW_TOUCH } else { row::ROW_SM };
-    pane_frame(&id.to_string(), focused)
-        .on_press(move |_: &PressEvent| deck.ws(|w| w.focus(id)))
-        .child(pane_header(&header))
-        .when(confirming, |v| {
-            v.child(confirm_card(Confirm {
-                title: format!("Close pane {id}?"),
-                detail: "The instance stops and its history is deleted.".to_owned(),
-                action: "Close".to_owned(),
-                height,
-                on_confirm: Rc::new(move || deck.confirm()),
-                on_cancel: Rc::new(move || deck.ws(Workspace::cancel_close)),
-            }))
-        })
-        .child(content(deck, pane, focused, mobile))
-}
-
-/// The header of `pane`: state glyph, title, and a note for a transient or failed state.
-fn header(pane: &Pane, focused: bool) -> PaneHeader {
-    let mut header = PaneHeader::new(
-        pane.id.to_string(),
-        pane_status(&pane.content),
-        title(&pane.content),
-    );
-    header.focused = focused;
-    header.context = "local".to_owned();
-    header.note = match &pane.content {
-        Content::Starting(_) => Some("starting".to_owned()),
-        Content::Closing { .. } => Some("closing".to_owned()),
-        Content::Failed { code, .. } => Some(code.clone()),
-        Content::Live { failed: true, .. } => Some(INSTANCE_FAILED.to_owned()),
-        _ => None,
-    };
-    header
-}
-
-/// The body of a pane that shows a message instead of a view tree, if it is one.
-fn notice(c: &Content) -> Option<View> {
-    match c {
-        Content::Starting(app) => Some(note(&format!("Starting {}…", app.name), None)),
-        Content::Failed { app, code } => {
-            Some(note(&format!("{} did not start", app.name), Some(code)))
-        }
-        // Behavior 17: the instance stays until the user closes the pane.
-        Content::Live {
-            app, failed: true, ..
-        } => Some(note(&format!("{} failed", app.name), Some(INSTANCE_FAILED))),
-        _ => None,
-    }
-}
-
-fn content(deck: Deck, pane: &Pane, focused: bool, mobile: bool) -> View {
-    let id = pane.id;
-    if let Some(v) = notice(&pane.content) {
-        return v;
-    }
-    match &pane.content {
-        Content::Picker => {
-            let height = if mobile { row::ROW_TOUCH } else { row::ROW_MD };
-            app_picker(&apps(), height, move |app| deck.pick(id, &app))
-        }
-        Content::Starting(_) | Content::Failed { .. } => view(),
-        Content::Live { iid, .. } | Content::Closing { iid, .. } => {
-            let (iid, trees) = (*iid, deck.shared.trees);
-            let tree = move || trees.with(|m| m.get(&iid).cloned().unwrap_or_default());
-            let on_event = Rc::new(move |event| {
-                deck.send(InstanceCmd::Event { iid, event });
-            });
-            crate::interp::tree_view(tree, focused, on_event)
-        }
-    }
-}
-
-/// A centered message, with a code under it.
-fn note(text: &str, code: Option<&str>) -> View {
-    view()
-        .flex_1()
-        .items_center()
-        .justify_center()
-        .gap(px(space::SP_2))
-        .bg(color::BG_0)
-        .child(body(text.to_owned(), color::FG_MUTED))
-        .when_some(code, |v, c| v.child(meta(c.to_owned())))
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use nsh_engine::{App as EngineApp, EngineConfig, Root};
-    use nsh_testing::Headless;
-
-    fn terminal() -> App {
-        App {
-            id: "dev.lattice.terminal".to_owned(),
-            name: "Terminal".to_owned(),
-        }
-    }
-
-    /// A workspace with one terminal pane whose instance 4 is `failed` in `worker/apps`.
-    fn failed_ws() -> Workspace {
-        let mut w = Workspace::default();
-        let pane = w.new_tab(terminal()).unwrap();
-        w.created(pane, 4);
-        w.instances(&[(4, lattice_app::InstancePhase::Failed)]);
-        w
-    }
-
-    /// Behavior 17: error glyph and `instance.failed` on the pane and its tab.
-    #[test]
-    fn a_failed_instance_shows_the_error_glyph_and_code() {
-        let w = failed_ws();
-        let pane = w.tab().unwrap().root.leaves()[0].clone();
-        let h = header(&pane, true);
-        assert_eq!(h.status, Status::Error);
-        assert_eq!(h.note.as_deref(), Some(INSTANCE_FAILED));
-        assert_eq!(tab_items(&w)[0].status, Status::Error);
-    }
-
-    /// The failed pane as the deck draws it: header plus body.
-    #[component]
-    fn FailedPane() -> impl IntoElement {
-        app_window().id("main").content(|| {
-            let w = failed_ws();
-            let pane = w.tab().unwrap().root.leaves()[0].clone();
-            pane_frame("1.1", true)
-                .child(pane_header(&header(&pane, true)))
-                .child(notice(&pane.content).unwrap_or_else(view))
-        })
-    }
-
-    /// Behavior 16–17, headless: the pane stays and says that its instance failed.
-    #[test]
-    fn a_failed_instance_pane_renders_its_failed_state() {
-        let mut config = EngineConfig::new(EngineApp::Rust(Root::of::<FailedPane>()));
-        config.viewport = nsh_core::Size::new(px(1440.0), px(900.0));
-        let mut app = Headless::start(config).unwrap();
-        app.first_render().unwrap();
-        app.wait_for("text:Terminal failed").unwrap();
-        app.wait_for("text:instance.failed").unwrap();
-    }
-
-    #[test]
-    fn tabs_show_their_pane_count_and_an_error_when_a_pane_failed() {
-        let mut w = Workspace::default();
-        let echo = App {
-            id: "dev.lattice.echo".to_owned(),
-            name: "Echo".to_owned(),
-        };
-        let pane = w.new_tab(echo).unwrap();
-        w.split(Axis::Row);
-        w.failed(pane, "deck.no_worker".to_owned());
-        let items = tab_items(&w);
-        assert_eq!(items.len(), 1);
-        assert_eq!((items[0].name.as_str(), items[0].panes), ("echo", 2));
-        assert_eq!(items[0].status, Status::Error);
-    }
-}
+mod tests;

@@ -19,7 +19,7 @@ Every scenario is a test that feeds a timestamped event sequence. No test simula
 | `RelayClient` (one per registration) | `lattice-relay-proto` | sans-IO, existing |
 | `Node` and owner loop ([12-node.md](12-node.md)) | `lattice-quic` | `Node`: sans-IO over `quinn-proto` 0.11.19. Owner loop: thin tokio shell (D56) |
 | `Link` | `lattice-deck-core` (`reconnect.rs`) | sans-IO, extends `Backoff` |
-| OS events (`NWPathMonitor`, wake) | `lattice-deck` | I/O |
+| OS events (`NWPathMonitor`, wake) | `lattice-deck` (`os.rs`, macOS), through NSH's `network()` and `wake_count()` | I/O |
 
 `NetCore` needs `lattice-relay-proto`. `lattice-transport` shares its row, so it may not depend on it (.rules/architecture.md, rule 1). `lattice-quic` (row 2) reaches it. So `NetCore` is a sans-IO module there, as `latticed-proc` keeps its journal core. The path selector `select` is a pure function in this module (13-path-control.md › Selector).
 
@@ -139,6 +139,10 @@ Callers' existing methods do not change; two are added (01-transport.md › Tran
 1. A stall never redials: QUIC keeps the connection, and its streams keep the input in order (FR8).
 2. After a sleep longer than `SURVIVE_OUTAGE`, the worker has closed the connection. The running worker answers the deck's next packets with a stateless reset, whatever its key. So the connection ends, and `Link` dials. The stable key (12-node.md, rule 14) matters only when the worker restarted meanwhile.
 3. Input in `connecting` or `lost` is dropped with `deck.offline` (specs/02-connectivity.md, rule 12). It is never queued for a later connection.
+4. `Link` is sans-IO. `Link::start` gives `Dial`. `Link::on` takes a `LinkEvent` and may return a `LinkAction`: `Dial` (drop any dial in progress, dial now) or `Wait(d)` (then feed `WaitOver`). Events: `Opened(path)`, `DialFailed`, `Status(LinkStatus)`, `Ended`, `WaitOver`, `NetworkChanged`. An event that does not fit the state changes nothing: a late status, a late dial result.
+5. The owner polls `status_changed` only in up and stalled (`Link::polls_status`). `Err` is `Ended`; the owner then drops that handle and polls no more.
+6. A dial counts as opened once the deck resubscribed (specs/02-connectivity.md, rule 11). The dial and the resubscribe share one `CONNECT_TIMEOUT`, and the deck serves commands offline during both. A failure before the end is `dial failed`.
+7. `Link::input` says what input does now: `Send` in up and stalled, `Offline` in connecting and lost. The input notice counts follow `Notices` (`lattice-deck-core` `notice.rs`; specs/02-connectivity.md › Input notice).
 
 ## Invariants
 
@@ -157,7 +161,7 @@ Checks per [.rules/verification.md](../../.rules/verification.md). Every test be
 11. A stopped registration stays stopped across network changes (rule 15). Check: `a_network_change_never_resumes_a_stopped_registration`.
 12. Same events, same actions (rule 1). Check: proptest `the_same_events_give_the_same_actions`.
 13. Each scenario of [11-recovery-scenarios.md](11-recovery-scenarios.md) holds with its listed times. Check: one test per scenario, named in its heading.
-14. `Link`: a network change resets the backoff and, in lost, dials at once; in connecting, it abandons the dial and dials at once; a stall never redials. Check (`lattice-deck-core`): `network_change_resets_the_backoff_and_dials_at_once`, `a_network_change_while_connecting_redials_at_once`, `a_stall_never_redials_while_the_connection_lives`, `input_while_lost_is_refused_never_queued`.
+14. `Link`: a network change resets the backoff and, in lost, dials at once; in connecting, it abandons the dial and dials at once; a stall never redials. Check (`lattice-deck-core`): `network_change_resets_the_backoff_and_dials_at_once`, `a_network_change_while_connecting_redials_at_once`, `a_stall_never_redials_while_the_connection_lives`, `input_while_lost_is_refused_never_queued`, `every_transition_of_the_table_while_down`, `every_transition_of_the_table_while_linked`, `stalled_is_never_down`, `input_while_stalled_is_sent`, `a_lost_link_waits_the_backoff_then_dials`, `an_ended_connection_stops_status_polling`, `late_events_change_nothing`. Input notice counts: `notice` module tests in `lattice-deck-core`.
 15. The path control invariants hold: 13-path-control.md › Invariants.
 
 ## Scenarios

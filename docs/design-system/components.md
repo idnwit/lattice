@@ -134,7 +134,7 @@ A `stalled` link shows the `waiting` bar + `stalled · relay`, with no RTT.
 
 ## Link notice
 
-One line in a pane, above its input. `bg/1`, 1px `line/strong`, `r/3` (mobile `r/12`), padding `sp/2` × `sp/3`, text 12px `fg` (mobile 13px). Content: state glyph + text + the last 3 inputs in `mono/meta` `fg/muted`. Lost variant ends with a ghost `Dismiss` (mobile ≥ 44px). Texts and rules: specs/02-connectivity.md › Fast recovery, Input notice.
+One line in a pane, above its input. `bg/1`, 1px `line/strong`, `r/3` (mobile `r/12`), margin `sp/2`, padding `sp/2` × `sp/3`, text 12px `fg` (mobile 13px; desktop 12px is not a token). Content: state glyph + text + the last 3 inputs in `mono/meta` `fg/muted`. Lost variant ends with a ghost `Dismiss` (mobile ≥ 44px). Texts and rules: specs/02-connectivity.md › Fast recovery, Input notice.
 
 ## Settings row
 

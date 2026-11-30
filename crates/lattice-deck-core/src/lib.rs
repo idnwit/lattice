@@ -35,6 +35,10 @@
 //! - [`PendingInvite`], [`InvitePhase`]: the deck's one invite and its states;
 //!   [`PairingServer`], [`serve_pairings`]: the deck side of pairing (specs/01-pairing.md, D53).
 //! - [`Backoff`]: waits between dials of a lost worker (specs/02-connectivity.md, Reconnect).
+//! - [`Link`], [`LinkPhase`], [`LinkEvent`], [`LinkAction`], [`InputFate`]: the deck's one
+//!   reconnect supervisor, sans-IO (10-netcore.md › Link).
+//! - [`Notices`], [`Notice`], [`input_label`]: each pane's input notice while the link is
+//!   stalled or down (specs/02-connectivity.md › Input notice).
 //! - [`DeckFiles`], [`WorkerList`]: the deck key and the paired workers in `<data dir>/deck`.
 //! - [`DeckSettings`], [`DeckRelay`], [`add_pin`], [`remove_pin`]: the Connectivity keys of
 //!   `deck/settings.toml` and the relay id pins (specs/10-settings.md, rules 29–31a; D54).
@@ -46,6 +50,7 @@ mod files;
 mod invite;
 mod link;
 mod model;
+mod notice;
 mod pair;
 mod reconnect;
 mod settings;
@@ -60,8 +65,12 @@ pub use lattice_app::{Replica, ReplicaEvent};
 pub use lattice_sync_proto::{INVITE_TTL, PAIR_TIMEOUT};
 pub use link::{DeckError, DeckHost, WorkerLink};
 pub use model::{DeckState, PaneId, PaneIdError, WorkerEntry};
+pub use notice::{Notice, NoticeKind, Notices, input_label};
 pub use pair::{MAX_PAIRING_CONNS, PairedWorker, PairingServer, serve_pairings};
-pub use reconnect::{Backoff, CONNECT_TIMEOUT, RECONNECT_FIRST, RECONNECT_MAX};
+pub use reconnect::{
+    Backoff, CONNECT_TIMEOUT, InputFate, Link, LinkAction, LinkEvent, LinkPhase, RECONNECT_FIRST,
+    RECONNECT_MAX,
+};
 pub use settings::{DeckRelay, DeckSettings, SettingsError, add_pin, remove_pin};
 pub use status::Status;
 pub use wire::StateUpdate;
