@@ -9,7 +9,7 @@
 
 mod support;
 
-use lattice_quic::{QuicConfig, QuicTransport, RelayPin};
+use lattice_quic::{QuicConfig, QuicTransport};
 use lattice_transport::{Conn, PathKind, Transport};
 use std::time::{Duration, Instant};
 use support::{bind, key, ping, registered, serve_echo, spawn_relay, spawn_relay_deaf};
@@ -27,10 +27,7 @@ async fn a_home_relay_is_dialed_without_a_race() {
     let deck = QuicTransport::bind(QuicConfig::new(key(2), home, bind()))
         .await
         .unwrap();
-    let dialed = deck
-        .dial_at(worker_id, home.addr(), RelayPin::Given(None))
-        .await
-        .unwrap();
+    let dialed = deck.dial_at(worker_id, home.addr(), None).await.unwrap();
     assert_eq!(dialed.learned(), None, "nothing new to pin");
     ping(&dialed.into_conn()).await;
     let deck_at = deck.local_addr().unwrap();
@@ -54,10 +51,7 @@ async fn a_peer_relay_dial_pins_on_first_contact() {
     let deck = QuicTransport::bind(QuicConfig::direct(key(2), bind()).unwrap())
         .await
         .unwrap();
-    let dialed = deck
-        .dial_at(worker_id, relay.addr(), RelayPin::Given(None))
-        .await
-        .unwrap();
+    let dialed = deck.dial_at(worker_id, relay.addr(), None).await.unwrap();
     assert_eq!(
         dialed.learned(),
         relay.relay_id(),
@@ -83,10 +77,7 @@ async fn a_direct_node_wins_the_race_at_once() {
         .await
         .unwrap();
     let started = Instant::now();
-    let dialed = deck
-        .dial_at(worker_id, at, RelayPin::Given(None))
-        .await
-        .unwrap();
+    let dialed = deck.dial_at(worker_id, at, None).await.unwrap();
     assert!(
         started.elapsed() < Duration::from_millis(500),
         "no probe wait: {:?}",
@@ -113,7 +104,7 @@ async fn a_direct_win_ignores_a_relay_pin() {
     let wrong = key(99).node_id();
     let dialed = tokio::time::timeout(
         Duration::from_secs(8),
-        deck.dial_at(worker_id, at, RelayPin::Given(Some(wrong))),
+        deck.dial_at(worker_id, at, Some(wrong)),
     )
     .await
     .unwrap()
@@ -140,7 +131,7 @@ async fn a_relay_that_answers_a_later_probe_wins() {
     *deaf.lock().unwrap() = Some(Instant::now() + Duration::from_millis(1500));
     let dialed = tokio::time::timeout(
         Duration::from_secs(8),
-        deck.dial_at(worker_id, relay.addr(), RelayPin::Given(None)),
+        deck.dial_at(worker_id, relay.addr(), None),
     )
     .await
     .unwrap()

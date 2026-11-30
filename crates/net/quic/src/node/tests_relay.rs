@@ -1,5 +1,5 @@
 //! Harness tests through an in-process `RelayEngine` (12-node.md, rules 8–13 and
-//! invariants 2–5, 11, 15; 10-netcore.md, invariant 13).
+//! invariants 2–5, 11, 15; 10-netcore.md, invariant 13: S4 and S11).
 
 use super::harness::{Harness, relay_addr};
 use super::tests::{A, B, LIMIT, conn, read, streams, write};
@@ -54,42 +54,6 @@ pub(super) fn healthy(h: &Harness, i: usize) -> bool {
     h.peers[i].node.netcore.peer_healthy(peer).unwrap_or(true)
 }
 
-#[test]
-fn two_nodes_echo_through_the_relay() {
-    let mut h = Harness::with_relay(0);
-    let (a, b) = relay_connected(&mut h);
-    let (sa, sb) = streams(&mut h, a.key, b.key);
-    assert_eq!(write(&mut h, B, sb, b"pong"), Some(Value::Done(Ok(()))));
-    assert_eq!(read(&mut h, A, sa, 4), Ok(b"pong".to_vec()));
-    assert!(
-        h.sent[A].iter().all(|(to, _)| *to == relay_addr(0)),
-        "every datagram via R"
-    );
-}
-
-/// S1 end to end: a `NetworkChanged` sends a `REGISTER` at once, and its `REG_OK` ends the
-/// round within one relay RTT (the cookie still holds).
-#[test]
-fn wifi_switch_reregisters_within_one_rtt() {
-    let mut h = Harness::with_relay(0);
-    relay_connected(&mut h);
-    let before = h.sent[A].len();
-    h.input(A, Input::NetworkChanged);
-    let kinds = sent_kinds(&h, A, before);
-    let ping = (relay_addr(0), Some(0x30));
-    assert_eq!(
-        kinds,
-        [(relay_addr(0), kind(MsgKind::Register)), ping],
-        "at once, with a PEER_PING"
-    );
-    assert!(h.peers[A].node.netcore.in_round(relay_addr(0)));
-    h.run_for(2 * h.delay);
-    assert!(
-        !h.peers[A].node.netcore.in_round(relay_addr(0)),
-        "REG_OK within one RTT"
-    );
-}
-
 /// Invariant 2: one side only receives a bulk stream for 60 s, so it sends ACK-only
 /// packets or nothing; its peer answers pings, so it never stalls between bursts.
 #[test]
@@ -137,8 +101,8 @@ fn a_poke_pings_every_connection() {
     assert!(sends >= 2, "one PING per connection, got {sends}");
 }
 
-/// Invariant 15 (S1, S4): the deck's datagrams vanish for 20 s; after the network comes
-/// back the same connection carries the bytes written meanwhile, in order.
+/// Invariant 15, scenario S4: the deck's datagrams vanish for 20 s; after the network
+/// comes back the same connection carries the bytes written meanwhile, in order.
 #[test]
 fn a_relay_outage_recovers_on_the_same_connection() {
     let mut h = Harness::with_relay(0);
@@ -168,8 +132,8 @@ fn read_on(_h: &mut Harness, key: ConnKey, s: NewStream) -> ConnKey {
     key
 }
 
-/// Invariant 5 (S11): the worker streams at its congestion window when the deck's network
-/// drops, and the deck holds typed input. After the deck re-registers and pokes, the
+/// Invariant 5, scenario S11: the worker streams at its congestion window when the deck's
+/// network drops, and the deck holds typed input. After the deck re-registers and pokes, the
 /// congestion-blocked worker still answers with an ACK and a PING (the vendored quinn-proto
 /// patch, 12-node.md › Busy peer); the deck's ACK of it makes the worker declare its lost
 /// packets lost, and its data flows again within the S11 TTR, long before its PTO (6.2 s

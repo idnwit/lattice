@@ -27,11 +27,11 @@ mod wrap;
 
 pub(crate) use parts::{Call, CmdTx, ConnParts, RelayWatches, Reply, StreamParts, TransportParts};
 
-/// Inputs per loop iteration (12-node.md, rule 6; proposed).
+/// Transmits pulled per loop iteration (12-node.md, rule 6; proposed).
 const LOOP_BUDGET: usize = 64;
 
-/// The share of one source while both have work (rule 6).
-const SHARE: usize = LOOP_BUDGET / 2;
+/// Ready datagrams, then ready commands, taken per loop iteration, each (rule 6; proposed).
+const SHARE: usize = 32;
 
 /// Pending commands per node (rule 16; proposed).
 const CMD_CAPACITY: usize = 256;
@@ -304,22 +304,17 @@ impl Owner {
         }
     }
 
-    /// Takes more ready inputs, up to [`LOOP_BUDGET`] in all and [`SHARE`] per source
-    /// while both have work (rule 6).
+    /// Takes more ready inputs: at most [`SHARE`] datagrams, then at most [`SHARE`]
+    /// commands (rule 6).
     fn more_inputs(&mut self) {
-        let (mut datagrams, mut commands) = (0, 0);
-        let (mut no_datagram, mut no_command) = (false, false);
-        while datagrams + commands + 1 < LOOP_BUDGET && !(no_datagram && no_command) {
-            if !no_datagram && (datagrams < SHARE || no_command) {
-                no_datagram = !self.try_datagram();
-                datagrams += usize::from(!no_datagram);
+        for _ in 0..SHARE {
+            if !self.try_datagram() {
+                break;
             }
-            if !no_command && (commands < SHARE || no_datagram) {
-                no_command = !self.try_command();
-                commands += usize::from(!no_command);
-            }
-            if datagrams >= SHARE && commands >= SHARE {
-                return;
+        }
+        for _ in 0..SHARE {
+            if !self.try_command() {
+                break;
             }
         }
     }

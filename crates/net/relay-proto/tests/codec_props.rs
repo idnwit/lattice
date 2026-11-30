@@ -45,8 +45,6 @@ enum Owned {
     Pong(ObservedAddr),
     Send(Token, NodeId, Vec<u8>),
     Recv(NodeId, Vec<u8>),
-    PunchReq(Token, NodeId, Vec<u8>),
-    PunchGo(NodeId, Vec<u8>, [u8; 16]),
 }
 
 impl Owned {
@@ -80,16 +78,6 @@ impl Owned {
                 packet,
             },
             Self::Recv(src, packet) => RelayMsg::Recv { src: *src, packet },
-            Self::PunchReq(token, dst, candidates) => RelayMsg::PunchReq {
-                token: *token,
-                dst: *dst,
-                candidates,
-            },
-            Self::PunchGo(peer, candidates, punch_nonce) => RelayMsg::PunchGo {
-                peer: *peer,
-                candidates,
-                punch_nonce: *punch_nonce,
-            },
         }
     }
 }
@@ -118,9 +106,6 @@ fn message() -> impl Strategy<Value = Owned> {
         addr().prop_map(Owned::Pong),
         (token(), node_id(), tail()).prop_map(|(t, n, p)| Owned::Send(t, n, p)),
         (node_id(), tail()).prop_map(|(n, p)| Owned::Recv(n, p)),
-        (token(), node_id(), tail()).prop_map(|(t, n, c)| Owned::PunchReq(t, n, c)),
-        (node_id(), tail(), any::<[u8; 16]>())
-            .prop_map(|(n, c, nonce)| Owned::PunchGo(n, c, nonce)),
     ]
 }
 

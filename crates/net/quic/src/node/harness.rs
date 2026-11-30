@@ -348,13 +348,9 @@ impl Harness {
         let token = Token::from_bytes(self.tokens.to_be_bytes());
         let now = Now::new(self.now, self.now.as_secs());
         let relay = &mut self.relays[r];
-        if relay.down {
-            return;
-        }
         let outs = match relay.engine.handle(now, from, bytes, token) {
             EngineOutput::Drop => Vec::new(),
             EngineOutput::Reply(t) | EngineOutput::Forward(t) => vec![t],
-            EngineOutput::Punch(ts) => ts.to_vec(),
         };
         let at = self.now + self.delay;
         for t in outs {

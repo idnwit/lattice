@@ -51,19 +51,24 @@ fn v6(s: &str) -> IpAddr {
     s.parse().unwrap_or(IpAddr::V6(Ipv6Addr::UNSPECIFIED))
 }
 
+/// Rule 20: an IPv6 /48 is one source, so one site cannot spend more by rotating its
+/// /64s; an IPv4 address is one source, and its v4-mapped form spends the same bucket.
 #[test]
-fn an_ipv6_slash_64_is_one_source() {
+fn an_ipv6_slash_48_is_one_source() {
     let mut r = RateLimit::default();
-    let (a, b) = (v6("2001:db8:1:2::1"), v6("2001:db8:1:2:ffff::9"));
     let t = Duration::ZERO;
-    for _ in 0..10 {
-        assert!(r.allow(a, t));
-        assert!(r.allow(b, t));
-    }
-    assert!(!r.allow(a, t), "one /64, one burst");
+    let spent = (0..40u16)
+        .filter(|net| {
+            r.allow(
+                IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 1, *net, 0, 0, 0, 1)),
+                t,
+            )
+        })
+        .count();
+    assert_eq!(spent, 20, "one /48, one burst, whatever its /64s");
     assert!(
-        r.allow(v6("2001:db8:1:3::1"), t),
-        "another /64 is independent"
+        r.allow(v6("2001:db8:2::1"), t),
+        "another /48 is independent"
     );
 
     let v4 = addr(1, 1).ip();
@@ -73,36 +78,10 @@ fn an_ipv6_slash_64_is_one_source() {
         assert!(r.allow(mapped, t));
     }
     assert!(!r.allow(v4, t), "v4-mapped spends the IPv4 bucket");
-    assert!(!r.allow(mapped, t), "v4-mapped spends the IPv4 bucket");
-}
-
-#[test]
-fn an_ipv6_slash_48_has_its_own_budget() {
-    let mut r = RateLimit::default();
-    let t = Duration::ZERO;
-    let mut passed = 0;
-    for net in 0..20u16 {
-        let ip = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 1, net, 0, 0, 0, 1));
-        passed += (0..20).filter(|_| r.allow(ip, t)).count();
-    }
-    assert_eq!(passed, 200, "the /48 burst caps 20 full /64 bursts");
     assert!(
-        r.allow(v6("2001:db8:2::1"), t),
-        "another /48 has its own budget"
+        r.allow(addr(2, 1).ip(), t),
+        "another IPv4 address is independent"
     );
-    let fresh = Ipv6Addr::new(0x2001, 0xdb8, 1, 99, 0, 0, 0, 1);
-    assert!(!r.allow(IpAddr::V6(fresh), t), "a new /64 in a spent /48");
-    assert!(
-        r.allow(IpAddr::V6(fresh), t + Duration::from_millis(10)),
-        "100 per second refill"
-    );
-
-    let mut v4 = RateLimit::default();
-    let mut passed = 0;
-    for last in 0..15u8 {
-        passed += (0..20).filter(|_| v4.allow(addr(last, 1).ip(), t)).count();
-    }
-    assert_eq!(passed, 300, "IPv4 has only the per-address tier");
 }
 
 #[test]
@@ -118,13 +97,13 @@ fn a_full_source_table_evicts_the_idle_most_source() {
         "a is used again, so b is now the idle-most"
     );
     assert_eq!(
-        r.sources.by_use.len(),
+        r.by_use.len(),
         r.sources(),
         "a refresh leaves no stale entry"
     );
     assert!(r.allow(c, ms(100)), "a new source is never locked out");
     assert_eq!(r.sources(), 2, "the table stays bounded");
-    assert_eq!(r.sources.by_use.len(), r.sources(), "index and map agree");
+    assert_eq!(r.by_use.len(), r.sources(), "index and map agree");
     assert!(
         !r.allow(a, ms(130)),
         "insertion order would have evicted a; LRU keeps its spent bucket"
@@ -135,50 +114,24 @@ fn a_full_source_table_evicts_the_idle_most_source() {
     );
 }
 
-fn in_48(net: u16) -> IpAddr {
-    IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 1, net, 0, 0, 0, 1))
-}
-
+/// A refused `REGISTER` writes nothing: its spent bucket keeps its last use, so a
+/// flooding source never refreshes its place and never evicts another.
 #[test]
 fn a_refused_register_creates_no_source_state() {
     let mut r = RateLimit::default();
-    r.set_max_sources(30);
-    let t = Duration::ZERO;
-    let tracked = addr(1, 1).ip();
-    assert!(r.allow(tracked, t));
-    for net in 0..10u16 {
-        assert_eq!((0..20).filter(|_| r.allow(in_48(net), t)).count(), 20);
+    r.set_max_sources(2);
+    let ms = Duration::from_millis;
+    let (flood, quiet, new) = (addr(1, 1).ip(), addr(2, 1).ip(), addr(3, 1).ip());
+    assert_eq!((0..20).filter(|_| r.allow(flood, ms(0))).count(), 20);
+    assert!(r.allow(quiet, ms(1)));
+    for t in 2..50 {
+        assert!(!r.allow(flood, ms(t)), "t={t}");
     }
-    assert!(!r.allow(in_48(10), t), "the /48 is exhausted");
-    let (sources, wide) = (r.sources(), r.slash48.buckets.len());
-    for net in 11..60u16 {
-        assert!(!r.allow(in_48(net), t), "net={net}");
-    }
-    assert_eq!(r.sources(), sources, "no source bucket for a refused /64");
-    assert_eq!(r.slash48.buckets.len(), wide);
-    assert_eq!(r.sources.by_use.len(), sources);
-    assert!(!r.sources.buckets.contains_key(&source_key(in_48(11))));
-    assert!(
-        r.sources.buckets.contains_key(&source_key(tracked)),
-        "not evicted"
-    );
-}
-
-#[test]
-fn a_refusal_in_one_tier_charges_neither() {
-    let mut r = RateLimit::default();
-    let t = Duration::ZERO;
-    assert_eq!(
-        (0..40).filter(|_| r.allow(in_48(0), t)).count(),
-        20,
-        "the /64 burst"
-    );
-    // 20 of the /48's 200 are spent; the 20 refusals above must not have spent more.
-    let mut others = 0;
-    for net in 1..100u16 {
-        others += (0..20).filter(|_| r.allow(in_48(net), t)).count();
-    }
-    assert_eq!(others, 180, "the /48 admits exactly its remaining budget");
+    assert_eq!(r.sources(), 2);
+    assert_eq!(r.by_use.first().map(|e| e.0), Some(ms(0)), "no refresh");
+    assert!(r.allow(new, ms(50)), "a new source evicts the idle-most");
+    assert!(r.buckets.contains_key(&source_key(quiet)), "not evicted");
+    assert!(!r.buckets.contains_key(&source_key(flood)));
 }
 
 #[test]
@@ -189,11 +142,9 @@ fn full_buckets_are_forgotten() {
     assert!(r.allow(v6("2001:db8::1"), t));
     r.expire(t + Duration::from_millis(5));
     assert_eq!(r.sources(), 2, "not refilled yet");
-    assert_eq!(r.slash48.buckets.len(), 1, "not refilled yet");
     r.expire(t + Duration::from_millis(100));
     assert_eq!(r.sources(), 0);
-    assert!(r.slash48.buckets.is_empty() && r.slash48.by_use.is_empty());
-    assert!(r.sources.by_use.is_empty());
+    assert!(r.by_use.is_empty());
 }
 
 /// Independent oracle for rule 19: the expected bytes come from Python's `blake3` 1.0.11,

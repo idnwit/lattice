@@ -46,8 +46,6 @@ pub enum EngineOutput {
     Reply(Transmit),
     /// `SEND` rewritten as `RECV` to the destination.
     Forward(Transmit),
-    /// `PUNCH_GO` to both sides.
-    Punch([Transmit; 2]),
 }
 
 /// Relay clocks, injected by the driver (verification.md rule 2).
@@ -142,13 +140,11 @@ impl RelayEngine {
             RelayMsg::Send { token, dst, packet } => {
                 self.on_send(now.mono, src, token, dst, packet)
             }
-            // PUNCH_REQ waits for M2.5 (rule 14). The rest only flows relay → node.
-            RelayMsg::PunchReq { .. }
-            | RelayMsg::RegOk { .. }
+            // The rest only flows relay → node.
+            RelayMsg::RegOk { .. }
             | RelayMsg::Pong { .. }
             | RelayMsg::Cookie { .. }
-            | RelayMsg::Recv { .. }
-            | RelayMsg::PunchGo { .. } => EngineOutput::Drop,
+            | RelayMsg::Recv { .. } => EngineOutput::Drop,
         }
     }
 

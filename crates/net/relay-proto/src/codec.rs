@@ -52,10 +52,6 @@ pub enum MsgKind {
     Send = 0x10,
     /// `RECV`
     Recv = 0x11,
-    /// `PUNCH_REQ`
-    PunchReq = 0x20,
-    /// `PUNCH_GO`
-    PunchGo = 0x21,
 }
 
 impl MsgKind {
@@ -68,8 +64,6 @@ impl MsgKind {
             0x05 => Self::Cookie,
             0x10 => Self::Send,
             0x11 => Self::Recv,
-            0x20 => Self::PunchReq,
-            0x21 => Self::PunchGo,
             _ => return None,
         })
     }
@@ -111,7 +105,8 @@ impl ObservedAddr {
 
 /// One decoded relay message. Packet bytes borrow from the datagram.
 ///
-/// TBD: encoding of hole-punch candidate lists (M2.5).
+/// `0x20` and `0x21` stay reserved for `PUNCH_REQ` and `PUNCH_GO` (M2.5); they decode as
+/// [`CodecError::UnknownType`] until then.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RelayMsg<'a> {
     /// Node → relay. `sig = ed25519(relay_id || nonce || ts || cookie)`.
@@ -174,24 +169,6 @@ pub enum RelayMsg<'a> {
         /// Opaque QUIC packet.
         packet: &'a [u8],
     },
-    /// Node → relay: start hole punching with `dst`.
-    PunchReq {
-        /// Sender token.
-        token: Token,
-        /// Peer to punch to.
-        dst: NodeId,
-        /// Raw candidate list (format TBD).
-        candidates: &'a [u8],
-    },
-    /// Relay → both nodes: punch now.
-    PunchGo {
-        /// The other side.
-        peer: NodeId,
-        /// Its raw candidate list (format TBD).
-        candidates: &'a [u8],
-        /// Shared probe nonce.
-        punch_nonce: [u8; 16],
-    },
 }
 
 /// Error from decoding a relay datagram. Never holds peer bytes.
@@ -253,23 +230,13 @@ pub fn encode(msg: &RelayMsg<'_>, out: &mut Vec<u8>) {
             relay_id,
         } => put_cookie(cookie, nonce, relay_id.as_ref(), out),
         RelayMsg::Send { token, dst, packet } => {
-            put_token_node(MsgKind::Send, *token, *dst, packet, out);
+            put(
+                MsgKind::Send,
+                &[&token.to_bytes(), dst.as_bytes(), packet],
+                out,
+            );
         }
         RelayMsg::Recv { src, packet } => put(MsgKind::Recv, &[src.as_bytes(), packet], out),
-        RelayMsg::PunchReq {
-            token,
-            dst,
-            candidates,
-        } => put_token_node(MsgKind::PunchReq, *token, *dst, candidates, out),
-        RelayMsg::PunchGo {
-            peer,
-            candidates,
-            punch_nonce,
-        } => put(
-            MsgKind::PunchGo,
-            &[peer.as_bytes(), candidates, punch_nonce],
-            out,
-        ),
     }
 }
 
@@ -285,14 +252,6 @@ pub(crate) fn put(kind: MsgKind, parts: &[&[u8]], out: &mut Vec<u8>) {
 fn put_cookie(cookie: &[u8; 16], nonce: &[u8; 16], relay_id: Option<&NodeId>, out: &mut Vec<u8>) {
     let id = relay_id.map_or(&[][..], |id| id.as_bytes().as_slice());
     put(MsgKind::Cookie, &[cookie, nonce, id], out);
-}
-
-/// `[kind][token 8][node_id 32][tail]`: the shape of `SEND` and `PUNCH_REQ`.
-fn put_token_node(kind: MsgKind, token: Token, node: NodeId, tail: &[u8], out: &mut Vec<u8>) {
-    out.push(kind as u8);
-    out.extend_from_slice(&token.to_bytes());
-    out.extend_from_slice(node.as_bytes());
-    out.extend_from_slice(tail);
 }
 
 /// Decodes one relay datagram. Never panics on any input (fuzz target).
@@ -337,21 +296,6 @@ pub fn decode(bytes: &[u8]) -> Result<RelayMsg<'_>, CodecError> {
             src: r.node_id()?,
             packet: r.0,
         },
-        MsgKind::PunchReq => RelayMsg::PunchReq {
-            token: r.token()?,
-            dst: r.node_id()?,
-            candidates: r.0,
-        },
-        MsgKind::PunchGo => {
-            let peer = r.node_id()?;
-            let (candidates, punch_nonce) =
-                r.0.split_last_chunk::<16>().ok_or(CodecError::Truncated)?;
-            RelayMsg::PunchGo {
-                peer,
-                candidates,
-                punch_nonce: *punch_nonce,
-            }
-        }
     })
 }
 

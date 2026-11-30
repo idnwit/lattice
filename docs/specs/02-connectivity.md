@@ -71,7 +71,7 @@ Mechanism: [architecture/10-netcore.md](../architecture/10-netcore.md). Scenario
 | FR3 | Wi-Fi switch, or Wi-Fi ↔ cellular, with an OS event: the same QUIC connection survives on the relay path, with no interruption. TTR p50 ≤ 1 s, p95 ≤ 2 s |
 | FR4 | No OS event (NAT rebinding): detected within 5 s while traffic flows. TTR p95 ≤ 5 s. Deck side: NetCore. TBD: worker side may need relay hints (architecture/10-netcore.md › Later options)? |
 | FR5 | An outage up to `SURVIVE_OUTAGE` = 120 s keeps the connection. TTR after the network returns: ≤ 2 s with an OS event; without one, ≤ `REGISTER_RETRY` (5 s) + 0.2 s, the next suspect retry. While the relay registration lives, the next peer ping recovers it sooner: ≤ 1.2 s (architecture/11-recovery-scenarios.md, S10). A longer outage gets a new connection with cursor resume (architecture/02-sync.md, rule 1). With an OS event its TTR is ≤ 2 s: the event resets the backoff (rule 10a). Without one, the next dial waits at most `RECONNECT_MAX` |
-| FR6 | Sleep and wake: on wake the node re-registers at once. A wake is seen by the OS event, by the wall clock jumping past the monotonic clock, or by a late timer. After a sleep longer than `SURVIVE_OUTAGE` the worker's stateless reset ends the old connection, and the deck redials. TTR ≤ 2 s |
+| FR6 | Sleep and wake: on wake the node re-registers at once. A wake is seen by the OS event, or by the wall clock jumping past the monotonic clock. A suspended process is not a wake: its peer ping finds a dead path 2–3 s after it resumes. After a sleep longer than `SURVIVE_OUTAGE` the worker's stateless reset ends the old connection, and the deck redials. TTR ≤ 2 s |
 | FR7 | The link shows `stalled` when every path missed 2 peer pings in a row: 2–3 s after it fails, whatever QUIC sends (D58). Path and RTT update live |
 | FR8 | Input while `stalled` stays on the same connection and arrives in order on recovery. Input while `lost` is dropped and shown (rule 12), never replayed late |
 | FR9 | A node selects a good path within 1–3 s of a path failure or of a better path appearing, without flapping. Latency is known while some path is alive; a `stalled` link has no alive path, so it shows no RTT (owner; D58). Failover: the switch comes 2–3 s after the failure. Its TTR adds 2 RTTs of the new path for QUIC, so it may reach 3 s + 2 RTTs (3.12 s at a 60 ms RTT); the 1–3 s bound is on path selection. Upgrade: after 2 better ping rounds, 2–3 s after the path appears (architecture/13-path-control.md) |
@@ -98,7 +98,7 @@ Input notice. One line in the pane, above its input, never in the terminal outpu
 
 ## Relay (M2)
 
-Implemented (M2.8) in `lattice-relay-proto`, `lattice-quic` and `latticed`: rules 16–17 and 19–24, and the relay RTT of rule 26 as data. The worker pins in `config.toml`. Implemented (M2.13, D54): the address form, the dial rule 19a and rule 21a, the deck's relay setting and pin in `lattice-deck`. Planned: the status display (M2.10), and the direct upgrade of rule 19 (M2.5).
+Implemented (M2.8) in `lattice-relay-proto`, `lattice-quic` and `latticed`: rules 16–17 and 19–24. Rule 26 is parked until M2.10: no code measures the relay RTT. The worker pins in `config.toml`. Implemented (M2.13, D54): the address form, the dial rule 19a and rule 21a, the deck's relay setting and pin in `lattice-deck`. Planned: the status display (M2.10), and the direct upgrade of rule 19 (M2.5).
 
 Mechanism: [architecture/01-transport.md](../architecture/01-transport.md) › Connect sequence, and Relay wire format rules 24–28 (relay id pin). Settings: [10-settings.md](10-settings.md).
 
@@ -147,7 +147,7 @@ Security trade-off: [architecture/03-identity-security.md](../architecture/03-id
 | Last keepalive | `4s ago`: age of the last `PONG` or `REG_OK` |
 | Per peer | `build-01 · direct · 18ms` (dot), `gpu-02 · relay · 64ms · via relay-eu.example.com` (ring) |
 
-26. Relay RTT is the time from a `KEEPALIVE` to the next `PONG`. A `PONG` later than 5 s (proposed) gives no sample. The status shows the latest sample. TBD: smooth samples?
+26. Relay RTT (parked until M2.10) is the time from a `KEEPALIVE` to the next `PONG`. A `PONG` later than 5 s (proposed) gives no sample. The status shows the latest sample. TBD: smooth samples?
 27. Registration shows `failed` with a code in two cases. One: no `REG_OK` came within 15 s (proposed: 3 `REGISTER` tries). A try is one `REGISTER` sent, resends after a `COOKIE` included. Two: a relay id error (rules 22–24). The node keeps retrying (01-transport.md, Relay rule 13), except after `relay.id_changed`, `relay.id_mismatch`, or `relay.no_id`. A single mismatched `COOKIE` never shows `failed`.
 28. `Test relay` sends a `KEEPALIVE` at once, or a `REGISTER` when unregistered. It shows the new RTT, or the failure code after 5 s (proposed).
 29. A relay link to a peer shows `via <relay host>`: the relay that carries it.

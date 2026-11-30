@@ -226,3 +226,24 @@ fn a_repeated_status_wakes_no_handle() {
     assert!(rx.has_changed().unwrap());
     assert_eq!(*rx.borrow_and_update(), stalled);
 }
+
+/// 12-node.md, rule 6: one turn takes at most 32 commands, even with no datagram waiting.
+#[tokio::test]
+async fn a_turn_takes_at_most_32_commands() {
+    let (mut o, _t) = owner(9).await;
+    let addr: std::net::SocketAddr = "127.0.0.1:9".parse().unwrap();
+    for seed in 0..40u8 {
+        let peer = NodeKey::from_secret(SecretKeyBytes::new([seed; 32])).node_id();
+        let cmd = crate::msg::Cmd::AddPeer { peer, addr };
+        let call = Call {
+            cmd,
+            reply: None,
+            cancel: None,
+        };
+        o.cmd_tx.try_send(call).unwrap();
+    }
+    o.more_inputs();
+    assert_eq!(o.cmds.len(), 8, "32 of 40 taken");
+    o.more_inputs();
+    assert!(o.cmds.is_empty());
+}

@@ -58,11 +58,6 @@ async fn spawn_relay_keyed(bind: &str, seed: u8) -> HomeRelay {
                 EngineOutput::Reply(t) | EngineOutput::Forward(t) => {
                     sock.send_to(t.bytes(), t.dst()).await.unwrap();
                 }
-                EngineOutput::Punch(ts) => {
-                    for t in ts {
-                        sock.send_to(t.bytes(), t.dst()).await.unwrap();
-                    }
-                }
             }
         }
     });
@@ -231,7 +226,6 @@ async fn an_unpinned_node_pins_the_relay_id_on_first_contact() {
         .unwrap()
         .unwrap();
     assert_eq!(got.relay_id(), relay.relay_id());
-    assert_eq!(got.rtt(), None, "no KEEPALIVE in the first 25 s");
     let deck = QuicTransport::bind(QuicConfig::new(key(2), relay, bind))
         .await
         .unwrap();

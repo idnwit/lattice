@@ -63,11 +63,6 @@ pub async fn spawn_relay_deaf(seed: u8) -> (HomeRelay, Seen, Deaf) {
                 EngineOutput::Reply(t) | EngineOutput::Forward(t) => {
                     sock.send_to(t.bytes(), t.dst()).await.unwrap();
                 }
-                EngineOutput::Punch(ts) => {
-                    for t in ts {
-                        sock.send_to(t.bytes(), t.dst()).await.unwrap();
-                    }
-                }
             }
         }
     });

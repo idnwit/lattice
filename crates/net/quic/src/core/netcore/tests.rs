@@ -127,15 +127,6 @@ pub(super) fn statuses(actions: &[Action]) -> Vec<Status> {
         .collect()
 }
 
-/// `Status` as (via, poke) for the worker: where it goes, and switches.
-pub(super) fn routes(actions: &[Action]) -> Vec<(SocketAddr, bool)> {
-    statuses(actions)
-        .iter()
-        .filter(|s| s.peer == worker())
-        .map(|s| (s.via, s.poke))
-        .collect()
-}
-
 /// `Status` as (healthy, poke) for the worker.
 pub(super) fn health(actions: &[Action]) -> Vec<(bool, bool)> {
     statuses(actions)
@@ -295,7 +286,6 @@ fn netcore_has_no_io_imports() {
     let sources = [
         ("netcore.rs", include_str!("../netcore.rs")),
         ("relays.rs", include_str!("relays.rs")),
-        ("round.rs", include_str!("round.rs")),
         ("path.rs", include_str!("path.rs")),
         ("peer.rs", include_str!("peer.rs")),
         ("nonce.rs", include_str!("nonce.rs")),
@@ -356,22 +346,4 @@ fn network_change_reregisters_every_relay_at_once() {
     s.from(-900, x(), &reg_ok(regs[0].1, 4000, 2));
     let sent: Vec<_> = registers(&s.changed(0)).iter().map(|r| r.0).collect();
     assert_eq!(sent, [r(), x()], "one REGISTER per registration, same step");
-}
-
-/// Invariant 2, rule 13 exception.
-#[test]
-fn a_network_change_inside_a_fresh_round_sends_no_register() {
-    let mut s = Sim::linked(-1000);
-    assert_eq!(registers(&s.changed(0)).len(), 1);
-    assert!(
-        registers(&s.changed(500)).is_empty(),
-        "coalesced: younger than REGISTER_FAST"
-    );
-    s.failed(600, r());
-    assert_eq!(registers(&s.changed(700)).len(), 1, "the last one failed");
-    assert_eq!(
-        registers(&s.changed(1700)).len(),
-        1,
-        "older than REGISTER_FAST"
-    );
 }

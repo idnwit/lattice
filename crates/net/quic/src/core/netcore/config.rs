@@ -12,27 +12,21 @@ use std::time::Duration;
 impl NetCore {
     /// Moves the home registration (specs/10-settings.md, rule 35); false when unchanged.
     pub(crate) fn set_home(&mut self, relay: HomeRelay) -> bool {
-        let changed = self.relays.set_home(relay);
-        self.refresh();
-        changed
+        self.relays.set_home(relay)
     }
 
     /// Takes one use of the registration at a dial target's relay (Connect sequence
     /// step 3).
     pub(crate) fn acquire(&mut self, addr: SocketAddr, relay_id: NodeId) -> Result<(), RelayError> {
-        let got = self.relays.acquire(addr, relay_id);
-        self.refresh();
-        got
+        self.relays.acquire(addr, relay_id)
     }
 
     /// Gives back one use; an extra registration with none left ends, with the routes
     /// through it (step 7).
     pub(crate) fn release(&mut self, addr: SocketAddr) {
         if self.relays.release(addr) {
-            self.peers
-                .retain(|_, p| p.path().is_some_and(|x| !same_endpoint(x.via, addr)));
+            self.peers.retain(|_, p| !same_endpoint(p.path.via, addr));
         }
-        self.refresh();
     }
 
     /// The peer's health and current RTT now; an untracked peer is healthy, with no RTT
@@ -61,11 +55,10 @@ impl NetCore {
         } else if self.peers.len() < MAX_PEERS {
             self.peers.insert(peer, Peer::new(addr, false));
         }
-        self.refresh();
     }
 
     /// Tracks `peer` on its direct path to `addr`: a direct connection is up. A peer
-    /// already tracked keeps its paths; M2.5 adds a direct entry next to a relay one.
+    /// already tracked keeps its path until M2.5.
     pub(crate) fn route_direct(&mut self, now: Duration, peer: NodeId, addr: SocketAddr) {
         if self.peers.is_empty() {
             self.next_tick = Some(now);
@@ -73,13 +66,11 @@ impl NetCore {
         if !self.peers.contains_key(&peer) && self.peers.len() < MAX_PEERS {
             self.peers.insert(peer, Peer::new(addr, true));
         }
-        self.refresh();
     }
 
     /// Forgets `peer`: no connection to it is left.
     pub(crate) fn forget(&mut self, peer: NodeId) {
         self.peers.remove(&peer);
-        self.refresh();
     }
 
     /// Wraps `packet` for `peer` in a `SEND` through its route, else through the home
@@ -94,8 +85,7 @@ impl NetCore {
         let routed = self
             .peers
             .get(&peer)
-            .and_then(Peer::path)
-            .and_then(|p| self.relays.get(p.via))
+            .and_then(|p| self.relays.get(p.path.via))
             .filter(|r| r.client.is_registered());
         let reg = routed.or_else(|| self.relays.home())?;
         reg.client.wrap_send(peer, packet, out)?;

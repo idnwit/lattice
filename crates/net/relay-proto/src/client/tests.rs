@@ -1,6 +1,7 @@
 //! `client` unit tests.
 
 mod pin;
+mod retry;
 
 use super::*;
 use crate::codec::{RelayMsg, encode};
@@ -109,30 +110,6 @@ fn send_needs_registration() {
     assert_eq!(out.len(), crate::SEND_HEADER_LEN + 1);
 }
 
-/// Rule 15: two REGISTERs in flight; only the last one's REG_OK counts, in either order.
-#[test]
-fn only_the_reg_ok_of_the_last_register_is_accepted() {
-    for late_first in [true, false] {
-        let mut c = RelayClient::new(Some(id(0)));
-        sent(&mut c, [1; 16]);
-        sent(&mut c, [2; 16]);
-        let (stale, live) = (reg_ok([1; 16], 1), reg_ok([2; 16], 2));
-        let order = if late_first {
-            [&stale, &live]
-        } else {
-            [&live, &stale]
-        };
-        for wire in order {
-            c.on_datagram(Duration::ZERO, wire);
-        }
-        assert_eq!(
-            token_of(&c),
-            Some(Token::from_bytes([2; 8])),
-            "case=late_first {late_first}"
-        );
-    }
-}
-
 #[test]
 fn a_reg_ok_without_a_register_is_ignored() {
     let mut c = RelayClient::new(Some(id(0)));
@@ -144,7 +121,12 @@ fn a_reg_ok_without_a_register_is_ignored() {
 fn client_reregisters_after_sixty_seconds_of_silence() {
     let mut c = RelayClient::new(Some(id(0)));
     assert!(c.poll_register(Duration::ZERO));
-    assert!(!c.poll_register(Duration::from_secs(4)));
+    assert!(!c.poll_register(Duration::from_millis(999)));
+    assert!(c.poll_register(REGISTER_FAST));
+    assert!(
+        !c.poll_register(Duration::from_millis(2999)),
+        "the wait doubled"
+    );
     assert!(c.poll_register(REGISTER_RETRY));
     sent(&mut c, NONCE);
     c.on_datagram(REGISTER_RETRY, &reg_ok(NONCE, 1));
@@ -188,21 +170,6 @@ fn a_pong_with_a_new_address_reregisters_at_once() {
     c.on_datagram(t30, &reg_ok([8; 16], 2));
     assert_eq!(token_of(&c), Some(Token::from_bytes([2; 8])));
     assert!(!c.poll_register(t30));
-}
-
-/// Rule 16: a spoofed PONG never drops the token; repeats cost one REGISTER per retry.
-#[test]
-fn a_spoofed_pong_keeps_the_token_and_is_rate_limited() {
-    let mut c = RelayClient::new(Some(id(0)));
-    sent(&mut c, NONCE);
-    c.on_datagram(Duration::ZERO, &reg_ok(NONCE, 1));
-    let t = Duration::from_secs(10);
-    c.on_datagram(t, &pong(4001));
-    assert!(c.poll_register(t));
-    c.on_datagram(t, &pong(4002));
-    assert!(!c.poll_register(t + Duration::from_secs(1)));
-    assert!(c.poll_register(t + REGISTER_RETRY));
-    assert_eq!(token_of(&c), Some(Token::from_bytes([1; 8])));
 }
 
 #[test]
@@ -265,11 +232,7 @@ fn a_cookie_for_the_last_register_is_used_at_once() {
         c.on_datagram(t, &cookie_msg([9; 16], [1; 16])),
         Some(ClientEvent::RegisterDue)
     );
-    assert_eq!(
-        c.next_deadline(),
-        Some(Duration::ZERO),
-        "due now, not after the retry"
-    );
+    assert_eq!(c.next_deadline(), Some(t), "due now, not after the retry");
     assert!(c.poll_register(t));
     out.clear();
     c.register(&node(1), [2; 16], 1, &mut out);

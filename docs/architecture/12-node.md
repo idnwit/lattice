@@ -11,7 +11,7 @@ Tests drive `Node` directly: no tokio, no socket.
 ## Node
 
 1. `Node::handle(now, wall, input) -> outputs`, `Node::poll_transmit(now) -> Option<Transmit>` and `Node::deadline()`. `Node` takes `&mut self` and has one caller: the owner loop, or a test.
-2. `Node` holds `NetCore`, the `quinn_proto::Endpoint`, every `quinn_proto::Connection`, queued stream writes and each receive half's read credit (rule 17), routes (a plain map by virtual address), relay pins (by the contact's `host:port`, for hosts that let the node keep them: `RelayPin::Kept`), dial races and the connection reuse table (D4). It replaces the async `quinn` crate, `MagicSocket`, `socket/wait.rs` and the maps in `conn.rs` (D56).
+2. `Node` holds `NetCore`, the `quinn_proto::Endpoint`, every `quinn_proto::Connection`, queued stream writes and each receive half's read credit (rule 17), routes (a plain map by virtual address), dial races and the connection reuse table (D4). It keeps no relay id pins: the host passes its pin to each dial (01-transport.md, Connect sequence step 3). It replaces the async `quinn` crate, `MagicSocket`, `socket/wait.rs` and the maps in `conn.rs` (D56).
 3. Time: `now` is a `Duration` since the node started. `Node` keeps one `std::time::Instant` epoch, taken once at creation, and gives quinn-proto `epoch + now`. quinn-proto uses only differences of `Instant`s, so its behavior does not depend on the epoch's value. A test takes the epoch once and injects every `now`.
 
 | Input to `handle` | Meaning |
@@ -38,7 +38,7 @@ Datagrams to send come only from `poll_transmit` (rule 5).
 
 4. The loop is one `select` over: a UDP receive, the command channel, the handles' close and drop signals and the read-room waits (rules 17–19), the change counter, and `sleep_until(Node::deadline())`. The deadline is the earliest of every connection's `poll_timeout` and the `NetCore` deadline. The loop reads `now` and `wall` once per input and makes no decision.
 5. Pull: after each input, the loop calls `poll_transmit` and sends the datagram, while the socket is writable. On `WouldBlock` it keeps that one datagram, waits for writability, and pulls no more until it went out. Nothing is lost, and `Node` holds back everything else, except its own endpoint answers (version negotiation, stateless reset, refusal): it keeps at most 64 (proposed) and drops the oldest. On `Exit` the held datagram gets one more try.
-6. Fairness: one iteration takes at most `LOOP_BUDGET` = 64 inputs (proposed): at most 32 datagrams and 32 commands while both have work. A source with no work leaves its share to the other. It then pulls at most `LOOP_BUDGET` datagrams.
+6. Fairness: one iteration takes at most 32 ready datagrams, then at most 32 ready commands (proposed). It then pulls at most `LOOP_BUDGET` = 64 datagrams (proposed).
 7. A failed send becomes `SendFailed`. Nothing goes back into quinn-proto: for it, the transmit is lost (FR1).
 
 FR1: the owner loop turns every send error except `WouldBlock` into `SendFailed` (`owner.rs`, `send`), and `Node` feeds it to `NetCore` only. Before M2.14, quinn's driver ended the connection on it (quinn 0.11.12, `connection.rs:1061`, `:266`).
@@ -50,7 +50,7 @@ FR1: the owner loop turns every send error except `WouldBlock` into `SendFailed`
 
 ## Sends and routes
 
-10. `poll_transmit` sends a quinn-proto transmit to a virtual address on the peer's `current` path, the one `select` returned last (13-path-control.md › Selector): in `SEND` with the route's token, or raw to a direct address (M2.5). No route, or no token yet: it drops it, and quinn-proto retransmits it.
+10. `poll_transmit` sends a quinn-proto transmit to a virtual address on the route `NetCore` holds for the peer (from M2.5, the path `select` returned last; 13-path-control.md › Selector): in `SEND` with the route's token, or raw to a direct address (M2.5). No route, or no token yet: it drops it, and quinn-proto retransmits it.
 11. Demux: a datagram, or a `RECV` payload, whose first byte is `0x30` or `0x31` is a `PEER_PING` or `PEER_PONG` and goes to `NetCore`, never to quinn-proto (13-path-control.md, rule 6). `Node` tracks no QUIC sends for health: the D55 ack-eliciting tracking and its first-send `Tick` are deleted (D58).
 
 ## Status and poke
@@ -121,7 +121,7 @@ Checks per [.rules/verification.md](../../.rules/verification.md). All are harne
 
 1. A send error never ends a connection (rule 7). Check: `a_send_error_never_ends_the_connection`; proptest `a_send_error_never_yields_a_quinn_error`.
 2. Health comes only from pings: a peer that answers pings stays healthy whatever QUIC sends, ACK-only or nothing (rule 11; 13-path-control.md, rule 20). Check: `an_ack_only_send_never_stalls` (one side only receives a bulk stream for 60 s).
-3. Every datagram uses the route of the path `select` returned last when it was pulled (rule 10). Check: proptest `packets_follow_the_cores_latest_route`.
+3. Every datagram uses the route `NetCore` held for its peer when it was pulled (rule 10). Check: proptest `packets_follow_the_cores_latest_route`.
 4. A poke makes each connection to the peer send an ack-eliciting packet in the next pulls (rule 13). Check: `a_poke_pings_every_connection`.
 5. A busy sender recovers on the peer's ACK, not on its PTO (Busy peer). Check: `a_busy_sender_recovers_on_the_peers_ack`. Two busy senders recover within 200 ms of each other after the first PTO probe; out-of-window ACK+PING packets never outnumber the ACKs sent and stop with the traffic (D57). Check: `two_busy_senders_recover_together`.
 6. A restarted node resets its peers' old connections (rule 15). Check: `a_restarted_node_resets_the_old_connection`.
@@ -133,8 +133,9 @@ Checks per [.rules/verification.md](../../.rules/verification.md). All are harne
 12. Network changes coalesce (rule 19). Check: `many_network_changes_reach_the_node_as_one`.
 13. The last handle gone drains like `shutdown` (rules 20, 22). Check: `the_last_handle_drop_drains_like_shutdown`.
 14. Same inputs and seeds, same outputs (rule 24). Check: proptest `the_same_inputs_give_the_same_outputs` (behavior and timing; bytes per the TBD above).
-15. End to end on real quinn-proto: `a_relay_outage_recovers_on_the_same_connection` (the pipe drops the deck's datagrams for a while; covers S1 and S4).
+15. End to end on real quinn-proto: `a_relay_outage_recovers_on_the_same_connection` (the pipe drops the deck's datagrams for a while; scenario S4).
 16. A connection's status follows its peer's health: `healthy` turns false when no path answers pings and true on the next `PEER_PONG`, on the same connection (rule 12; 10-netcore.md, rule 10). Check: `a_stall_publishes_unhealthy_then_healthy`.
 17. A connection's end is published once, with its error, and every later value keeps it (rule 12). Check: `a_closed_connection_publishes_its_end`; through the handle, with the test as the owner: `status_changed_starts_with_the_current_value`, `status_changed_reports_the_end` (`api` module).
 18. A silent peer's connection lives until `SURVIVE_OUTAGE`, then ends (10-netcore.md › Timers; specs/02-connectivity.md, FR5). Check: `a_silent_peer_ends_at_survive_outage`.
 19. A slow reader holds the writer back: `Node` never pushes past the read channel, QUIC flow control stops the peer, and room in the channel wakes the loop (rule 17). Check: `a_slow_reader_holds_the_writer_back` (the harness fails any push past the channel); with the loop: `a_slow_reader_gets_every_byte`, `a_dropped_reader_leaves_no_channel_behind` (`owner` module).
+20. One loop iteration takes at most 32 commands, even with no datagram waiting (rule 6). Check: `a_turn_takes_at_most_32_commands` (`owner` module).

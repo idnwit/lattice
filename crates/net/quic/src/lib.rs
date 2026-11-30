@@ -24,7 +24,8 @@
 //!
 //! [`QuicTransport::dial_at`] dials a contact `udp://<node id>@host:port` by the dial rule
 //! (D54): the own home relay, else a race of an anonymous relay probe and a direct QUIC
-//! Initial, both on the node's socket, in either mode.
+//! Initial, both on the node's socket, in either mode. The host keeps its relay id pins and
+//! passes the one for the contact's `host:port`.
 //!
 //! TLS 1.3 is bound to the node key: each side presents its ed25519 NodeId as
 //! an RFC 7250 raw public key. The dialer pins the NodeId it dials; the
@@ -62,7 +63,7 @@
 //! - `api`: the public handles and the dial rule; each call goes to the owner loop.
 //! - `owner`: the tokio owner loop; it builds the channel ends the handles are made of.
 //! - `node`: the sans-IO `Node` over quinn-proto and `NetCore`.
-//! - `core`: `NetCore` (registrations, rounds, peer pings, path selection; 10-netcore.md,
+//! - `core`: `NetCore` (registrations, peer pings, path liveness; 10-netcore.md,
 //!   13-path-control.md) and the virtual peer addresses.
 //! - `msg`: commands, replies and signals shared by all of them.
 
@@ -76,7 +77,5 @@ mod owner;
 mod tls;
 
 pub use advertise::{ADVERTISE_ENV, advertise_ip};
-pub use api::{
-    DIAL_BUDGET, Dialed, HomeRelayHandle, QuicConn, QuicRecv, QuicSend, QuicTransport, RelayPin,
-};
+pub use api::{DIAL_BUDGET, Dialed, HomeRelayHandle, QuicConn, QuicRecv, QuicSend, QuicTransport};
 pub use config::{ConfigError, QuicConfig};

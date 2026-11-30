@@ -287,7 +287,6 @@ mod tests {
             "127.0.0.1:7999".parse().unwrap(),
             Some(id(9)),
             Registration::Registering,
-            None,
         );
         f.on_status(stale).await;
         assert_eq!(
@@ -299,7 +298,6 @@ mod tests {
             addr,
             Some(id(9)),
             Registration::Failed(RelayError::IdChanged),
-            None,
         );
         f.on_status(failed).await;
         assert_eq!(
@@ -308,7 +306,7 @@ mod tests {
             "a failed registration pins nothing"
         );
         assert_eq!(f.failed, Some(RelayError::IdChanged), "logged once");
-        let learned = RelayStatus::new(addr, Some(id(5)), Registration::Registering, None);
+        let learned = RelayStatus::new(addr, Some(id(5)), Registration::Registering);
         f.on_status(learned).await;
         assert_eq!(pinned(&f), RelayId::Pinned(id(5)));
         std::fs::remove_dir_all(root).unwrap();

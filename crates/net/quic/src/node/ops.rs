@@ -30,9 +30,7 @@ impl Node {
             cmd @ (Cmd::DialRelay { .. }
             | Cmd::Probe { .. }
             | Cmd::SetHome { .. }
-            | Cmd::AddPeerRelay { .. }
-            | Cmd::PinOf { .. }
-            | Cmd::SetPin { .. }) => self.relay_command(at, id, cmd),
+            | Cmd::AddPeerRelay { .. }) => self.relay_command(at, id, cmd),
             cmd => self.conn_command(id, cmd),
         }
     }
@@ -45,7 +43,6 @@ impl Node {
                 Value::Conn(Err(closed))
             }
             Cmd::Probe { .. } => Value::Probe(None),
-            Cmd::PinOf { .. } => Value::Pin(None),
             Cmd::OpenBi { .. } | Cmd::AcceptBi { .. } => Value::Stream(Err(closed)),
             Cmd::RecvDatagram { .. } => Value::Datagram(Err(closed)),
             Cmd::AddPeer { .. }
@@ -53,8 +50,7 @@ impl Node {
             | Cmd::SendDatagram { .. }
             | Cmd::Shutdown
             | Cmd::SetHome { .. }
-            | Cmd::AddPeerRelay { .. }
-            | Cmd::SetPin { .. } => Value::Done(Err(closed)),
+            | Cmd::AddPeerRelay { .. } => Value::Done(Err(closed)),
         };
         self.reply(id, value);
     }

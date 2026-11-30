@@ -16,17 +16,6 @@ use tokio::time::Instant;
 /// (specs/02-connectivity.md, rule 19a step 8; proposed).
 pub const DIAL_BUDGET: Duration = Duration::from_secs(5);
 
-/// Whose relay id pin a dial by the dial rule uses (specs/02-connectivity.md, rule 21).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RelayPin<'a> {
-    /// The host keeps its pins: this one for the contact's `host:port`, or none. The node
-    /// keeps nothing for it.
-    Given(Option<NodeId>),
-    /// The node keeps the pins for the life of the transport, keyed by the contact's
-    /// canonical `host:port` (D54).
-    Kept(&'a str),
-}
-
 /// A connection opened by [`QuicTransport::dial_at`].
 #[derive(Debug)]
 pub struct Dialed {
@@ -57,17 +46,15 @@ impl Dialed {
 
 impl QuicTransport {
     /// Dials `peer` at `at`, the resolved `host:port` of its contact, on a new connection
-    /// (specs/02-connectivity.md, rules 19 and 19a). `pin` says whose relay id pin for the
-    /// contact's `host:port` counts: the host's own ([`RelayPin::Given`]), or the one the
-    /// node keeps for that `host:port` ([`RelayPin::Kept`]; D54). A kept pin is learned
-    /// through an opened dial and dropped when the node answered directly; a given one is
-    /// never stored.
+    /// (specs/02-connectivity.md, rules 19 and 19a). `pin` is the host's relay id pin for
+    /// the contact's `host:port`, if any: the host keeps its pins (D54).
     ///
     /// The own home relay: through the home registration. Otherwise a relay probe and a
     /// direct QUIC Initial race; the first answer wins and the other leg is cancelled. A
-    /// relay is registered at with the pin, else with the id its `COOKIE` named
-    /// ([`Dialed::learned`]). Everything ends within [`DIAL_BUDGET`]. TLS pins `peer` on
-    /// every path.
+    /// relay is registered at with `pin`, else with the id its `COOKIE` named
+    /// ([`Dialed::learned`]: the host pins it). A direct win reports a direct path
+    /// ([`Dialed::path`]: the host drops its pin). Everything ends within [`DIAL_BUDGET`].
+    /// TLS pins `peer` on every path.
     ///
     /// # Errors
     ///
@@ -78,7 +65,7 @@ impl QuicTransport {
         &self,
         peer: NodeId,
         at: SocketAddr,
-        pin: RelayPin<'_>,
+        pin: Option<NodeId>,
     ) -> Result<Dialed, TransportError> {
         let deadline = Instant::now() + DIAL_BUDGET;
         if self.home_addr().is_some_and(|h| same_endpoint(h, at)) {
@@ -89,17 +76,10 @@ impl QuicTransport {
                 learned: None,
             });
         }
-        let (pin, host) = match pin {
-            RelayPin::Given(p) => (p, None),
-            RelayPin::Kept(host) => (self.pin_of(host).await, Some(host)),
-        };
         let won = self.race(peer, at, deadline).await?;
         tracing::debug!(?peer, %at, relay = matches!(won, Won::Relay(_)), "dial race won");
         let (relay_id, learned) = match (won, pin) {
-            (Won::Direct(conn), kept) => {
-                if let (Some(host), Some(_)) = (host, kept) {
-                    self.set_pin(host, None).await;
-                }
+            (Won::Direct(conn), _) => {
                 return Ok(Dialed {
                     conn,
                     learned: None,
@@ -110,9 +90,6 @@ impl QuicTransport {
             (Won::Relay(ProbeAnswer::RelayNoId), None) => return Err(TransportError::RelayNoId),
         };
         let conn = self.via_relay(peer, Some((at, relay_id)), deadline).await?;
-        if let (Some(id), Some(host)) = (learned, host) {
-            self.set_pin(host, Some(id)).await;
-        }
         Ok(Dialed { conn, learned })
     }
 
