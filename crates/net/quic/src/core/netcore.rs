@@ -2,8 +2,8 @@
 //!
 //! It owns the relay registrations (home plus each dialed peer's relay), the paths of every
 //! peer with the peer ping and the path selector (13-path-control.md; D58), the suspect and
-//! rebind rounds with their one retry timer, and wake detection. `Node` is its only caller ([`crate::node`], D56): four events
-//! in, two actions out, one event at a time through `&mut self`.
+//! rebind rounds with their one retry timer, and wake detection. `Node` is its only caller
+//! (D56): four events in, two actions out, one event at a time through `&mut self`.
 //!
 //! No I/O and no clock: every event carries `now` (monotonic, since the node started) and
 //! `wall` (UNIX ms). Nonces come from an injected source: the OS CSPRNG in production, a
@@ -33,6 +33,7 @@ mod tests_round;
 #[cfg(test)]
 mod tests_scenarios;
 
+use crate::msg::{MAX_PEERS, same_endpoint};
 use lattice_key::{NodeId, NodeKey};
 use lattice_relay_proto::ClientEvent;
 use lattice_transport::HomeRelay;
@@ -44,7 +45,7 @@ use std::time::Duration;
 
 pub(crate) use nonce::Nonces;
 use peer::Peer;
-pub(crate) use relays::{Ready, same_endpoint};
+pub(crate) use relays::Ready;
 use relays::{Reg, Relays};
 
 /// The node tick: every path of every peer gets a `PEER_PING` (13-path-control.md, rule 13;
@@ -55,10 +56,6 @@ pub(crate) const TICK: Duration = Duration::from_secs(1);
 pub(crate) const REGISTER_FAST: Duration = Duration::from_secs(1);
 /// A clock jump this large is a wake (rule 9; proposed).
 pub(crate) const WAKE_JUMP: Duration = Duration::from_secs(5);
-
-/// Peers `NetCore` tracks at most, like the virtual addresses (01-transport.md, Paths
-/// rule 9): a `RECV` can name any NodeId.
-const MAX_PEERS: usize = crate::vaddr::MAX_PEERS;
 
 /// The kind of a UDP send error (10-netcore.md › Events in).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -2,17 +2,18 @@
 //! 12-node.md).
 //!
 //! `Node::handle(now, wall, input) -> outputs`, `Node::poll_transmit(now)` and
-//! `Node::deadline()` take `&mut self` and have one caller: the owner loop
-//! ([`crate::owner`]) or a test harness. No tokio, no socket, no clock: `now` is a
-//! `Duration` since the node's epoch, taken once at creation (rule 3).
+//! `Node::deadline()` take `&mut self` and have one caller: the owner loop or a test
+//! harness. No tokio, no socket, no clock: `now` is a `Duration` since the node's epoch,
+//! taken once at creation (rule 3).
 //!
 //! `NetCore` (routes, relay registrations) is a field of `Node`; each pulled transmit to a
 //! virtual address goes through it (rule 10). One UDP socket carries relay and direct
 //! traffic and both legs of the dial race (rule 8).
 
-use crate::netcore::{Event, NetCore, Nonces};
+use crate::core::netcore::{Event, NetCore, Nonces};
+use crate::core::vaddr::VirtualAddrs;
+use crate::msg::{CallId, Cmd, ConnKey, NewConn, Signal, Value};
 use crate::tls::Identity;
-use crate::vaddr::VirtualAddrs;
 use bytes::BytesMut;
 use lattice_key::{NodeId, NodeKey};
 use lattice_transport::{HomeRelay, PathKind, RelayStatus, TransportError};
@@ -23,19 +24,16 @@ use std::ops::Bound;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub(crate) mod cmd;
 mod conn;
 mod events;
+mod input;
 mod ops;
 mod pull;
 mod relay;
 mod route;
 mod seed;
 
-pub(crate) use cmd::CLOSE_REFUSED;
-pub(crate) use cmd::{
-    CallId, Cmd, ConnKey, Input, NewConn, NewStream, Origin, Output, Shown, Signal, Value,
-};
+pub(crate) use input::{CLOSE_REFUSED, Input, Output};
 pub(crate) use pull::Pull;
 pub(crate) use seed::Seeds;
 
@@ -45,6 +43,8 @@ mod harness;
 mod tests;
 #[cfg(test)]
 mod tests_lifecycle;
+#[cfg(test)]
+mod tests_read;
 #[cfg(test)]
 mod tests_relay;
 #[cfg(test)]
@@ -185,6 +185,12 @@ impl Node {
         self.conns.values().map(|c| c.handles).collect()
     }
 
+    /// Streams with a live half or queued writes, over every connection (rule 20).
+    #[cfg(test)]
+    pub(crate) fn open_streams(&self) -> usize {
+        self.conns.values().map(conn::ConnState::stream_count).sum()
+    }
+
     /// The instant `now = 0` stands for.
     pub(crate) fn epoch(&self) -> Instant {
         self.epoch
@@ -203,7 +209,6 @@ impl Node {
         match input {
             Input::Datagram { from, bytes } => self.datagram(at, from, bytes),
             Input::Command { id, cmd } => self.command(at, id, cmd),
-            Input::Unclaimed { id, value } => self.unclaimed(at, id, value),
             Input::Signal(signal) => self.signal(at, signal),
             Input::Timer => self.timer(at),
             Input::NetworkChanged => {

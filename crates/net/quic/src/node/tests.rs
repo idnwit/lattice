@@ -1,7 +1,8 @@
 //! Harness tests of the 12-node.md invariants that hold without `NetCore` (M2.14(b)).
 
 use super::harness::{Harness, key};
-use super::{Cmd, ConnKey, Input, NewConn, NewStream, Signal, Value};
+use super::{Cmd, ConnKey, Input, Signal};
+use crate::msg::{NewConn, NewStream, SendEnd, Value};
 use bytes::Bytes;
 use lattice_transport::{CloseReason, TransportError};
 use std::time::Duration;
@@ -58,21 +59,24 @@ pub(super) fn read(
     s: NewStream,
     n: usize,
 ) -> Result<Vec<u8>, TransportError> {
+    read_within(h, side, s, n, LIMIT)
+}
+
+/// [`read`], each chunk within `limit`.
+pub(super) fn read_within(
+    h: &mut Harness,
+    side: usize,
+    s: NewStream,
+    n: usize,
+    limit: Duration,
+) -> Result<Vec<u8>, TransportError> {
     let mut got = Vec::new();
     while got.len() < n {
-        let id = h.cmd(
-            side,
-            Cmd::Read {
-                conn: s.conn,
-                stream: s.id,
-                max: 64 * 1024,
-            },
-        );
-        match h.wait(side, id, LIMIT) {
-            Some(Value::Read(Ok(Some(b)))) => got.extend_from_slice(&b),
-            Some(Value::Read(Ok(None))) => break,
-            Some(Value::Read(Err(e))) => return Err(e),
-            other => panic!("want a read, got {other:?}"),
+        match h.wait_read(side, s, limit) {
+            Some(Ok(Some(b))) => got.extend_from_slice(&b),
+            Some(Ok(None)) => break,
+            Some(Err(e)) => return Err(e),
+            None => panic!("no read within {limit:?}"),
         }
     }
     Ok(got)
@@ -155,103 +159,6 @@ fn a_second_connect_reuses_the_connection() {
     let again = h.cmd(A, Cmd::Connect { peer: a.peer });
     let again = conn(h.take(A, again));
     assert_eq!(again.key, a.key);
-    assert_eq!(again.origin, super::Origin::Reused);
-}
-
-#[test]
-fn a_cancelled_dial_closes_its_connection() {
-    // 12-node.md, rule 17 and invariant 8.
-    let mut h = Harness::new();
-    let (a, b) = connected(&mut h);
-    h.input(
-        A,
-        Input::Unclaimed {
-            id: super::CallId(0),
-            value: Value::Conn(Ok(a)),
-        },
-    );
-    let accept = h.cmd(B, Cmd::AcceptBi { conn: b.key });
-    assert_eq!(
-        h.wait(B, accept, LIMIT),
-        Some(Value::Stream(Err(TransportError::Closed)))
-    );
-    let dial = h.cmd(A, Cmd::Connect { peer: a.peer });
-    let fresh = conn(h.wait(A, dial, LIMIT));
-    assert_ne!(fresh.key, a.key, "the closed connection is not reused");
-}
-
-#[test]
-fn an_unclaimed_reused_connection_stays_open() {
-    let mut h = Harness::new();
-    let (a, b) = connected(&mut h);
-    let again = h.cmd(A, Cmd::Connect { peer: a.peer });
-    let again = conn(h.take(A, again));
-    h.input(
-        A,
-        Input::Unclaimed {
-            id: super::CallId(0),
-            value: Value::Conn(Ok(again)),
-        },
-    );
-    let (sa, _) = streams(&mut h, a.key, b.key);
-    assert_eq!(sa.conn, a.key);
-}
-
-#[test]
-fn an_unclaimed_accept_waits_for_the_next_accept() {
-    let mut h = Harness::new();
-    let (_, b) = connected(&mut h);
-    h.input(
-        B,
-        Input::Unclaimed {
-            id: super::CallId(0),
-            value: Value::Conn(Ok(b)),
-        },
-    );
-    let accept = h.cmd(B, Cmd::Accept);
-    assert_eq!(conn(h.take(B, accept)).key, b.key);
-}
-
-#[test]
-fn a_cancelled_open_resets_its_stream() {
-    // 12-node.md, rule 17 and invariant 8.
-    let mut h = Harness::new();
-    let (a, b) = connected(&mut h);
-    let (sa, _) = streams(&mut h, a.key, b.key);
-    let open = h.cmd(A, Cmd::OpenBi { conn: a.key });
-    let lost = stream(h.take(A, open));
-    h.input(
-        A,
-        Input::Unclaimed {
-            id: super::CallId(0),
-            value: Value::Stream(Ok(lost)),
-        },
-    );
-    assert_eq!(
-        write(&mut h, A, lost, b"x"),
-        Some(Value::Done(Err(TransportError::Closed))),
-        "the reset stream is gone"
-    );
-    let accept = h.cmd(B, Cmd::AcceptBi { conn: b.key });
-    let seen = stream(h.wait(B, accept, LIMIT));
-    assert_eq!(read(&mut h, B, seen, 1), Err(TransportError::Closed));
-    assert_eq!(write(&mut h, A, sa, b"still"), Some(Value::Done(Ok(()))));
-}
-
-#[test]
-fn an_unclaimed_accepted_stream_waits_for_the_next_accept_bi() {
-    let mut h = Harness::new();
-    let (a, b) = connected(&mut h);
-    let (_, sb) = streams(&mut h, a.key, b.key);
-    h.input(
-        B,
-        Input::Unclaimed {
-            id: super::CallId(0),
-            value: Value::Stream(Ok(sb)),
-        },
-    );
-    let accept = h.cmd(B, Cmd::AcceptBi { conn: b.key });
-    assert_eq!(stream(h.take(B, accept)).id, sb.id);
 }
 
 #[test]
@@ -288,6 +195,7 @@ fn the_last_handle_drop_drains_like_shutdown() {
         Input::Signal(Signal::SendEnded {
             conn: b.key,
             stream: sb.id,
+            end: SendEnd::Finish,
         }),
     );
     h.input(

@@ -1,17 +1,28 @@
-//! What crosses the `Node` boundary: commands, replies, handle signals (12-node.md, Node).
+//! What crosses the module boundaries of the crate: commands, replies, handle signals and
+//! the names they use (12-node.md, Node). Every other module may use it; it uses none.
 
-use bytes::{Bytes, BytesMut};
+use bytes::Bytes;
 use lattice_key::NodeId;
 use lattice_relay_proto::ProbeAnswer;
-use lattice_transport::{CloseReason, HomeRelay, LinkStatus, RelayStatus, TransportError};
+use lattice_transport::{CloseReason, HomeRelay, LinkStatus, TransportError};
 use quinn_proto::StreamId;
 use std::net::SocketAddr;
 
-/// Application close code of `CloseReason::Refused` (01-transport.md, Transport trait).
-pub(crate) const CLOSE_REFUSED: quinn_proto::VarInt = quinn_proto::VarInt::from_u32(1);
+/// Peers one node tracks at most: virtual addresses and `NetCore` peers (01-transport.md,
+/// Paths rule 9; proposed). A `RECV` can name any NodeId, so both maps are bounded.
+pub(crate) const MAX_PEERS: usize = 4_096;
 
-/// The generic close: shutdown, `CloseReason::Done`, an unclaimed fresh dial.
-pub(crate) const CLOSE_GENERIC: quinn_proto::VarInt = quinn_proto::VarInt::from_u32(0);
+/// Chunks a receive half buffers at most: its channel's capacity, and the credit `Node`
+/// reads from quinn-proto against (12-node.md, rule 17; proposed).
+pub(crate) const READ_CHUNKS: usize = 8;
+
+/// One pushed read: bytes, the end (`None`), or the stream's error.
+pub(crate) type ReadItem = Result<Option<Bytes>, TransportError>;
+
+/// Same IP (v4-mapped equals v4) and port.
+pub(crate) fn same_endpoint(a: SocketAddr, b: SocketAddr) -> bool {
+    a.ip().to_canonical() == b.ip().to_canonical() && a.port() == b.port()
+}
 
 /// Names one command's reply. The owner loop assigns it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -21,43 +32,6 @@ pub(crate) struct CallId(pub(crate) u64);
 /// its `ConnectionHandle`s).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ConnKey(pub(crate) u64);
-
-/// One input to [`super::Node::handle`] (12-node.md, rule 1 table).
-#[derive(Debug)]
-pub(crate) enum Input {
-    /// One UDP datagram read.
-    Datagram { from: SocketAddr, bytes: BytesMut },
-    /// A handle's request; `id` names its reply.
-    Command { id: CallId, cmd: Cmd },
-    /// A reply whose handle was gone (rule 17).
-    Unclaimed { id: CallId, value: Value },
-    /// A handle's close or drop signal (rules 18, 20).
-    Signal(Signal),
-    /// `deadline()` passed.
-    Timer,
-    /// The per-node change counter moved (rule 19): `NetCore`'s `NetworkChanged`.
-    NetworkChanged,
-    /// A pulled transmit failed to send, other than `WouldBlock` (rule 7).
-    SendFailed {
-        to: SocketAddr,
-        kind: std::io::ErrorKind,
-    },
-}
-
-/// One output of [`super::Node::handle`].
-#[derive(Debug)]
-pub(crate) enum Output {
-    /// Answer to a `Command`.
-    Reply { id: CallId, value: Value },
-    /// New status value for the connection (rule 12).
-    Publish { conn: ConnKey, shown: Shown },
-    /// `Node` forgot the connection: its handles are gone and quinn-proto drained it.
-    Forget { conn: ConnKey },
-    /// Every relay registration's status changed, the home relay first (rule 19).
-    Relays(Vec<RelayStatus>),
-    /// The loop ends (rule 22).
-    Exit,
-}
 
 /// A handle's request.
 #[derive(Debug)]
@@ -106,12 +80,6 @@ pub(crate) enum Cmd {
         stream: StreamId,
         bytes: Bytes,
     },
-    /// Reads at most `max` bytes.
-    Read {
-        conn: ConnKey,
-        stream: StreamId,
-        max: usize,
-    },
     /// Sends an unreliable datagram; loss on any failure.
     SendDatagram { conn: ConnKey, bytes: Bytes },
     /// Receives the next datagram.
@@ -120,34 +88,11 @@ pub(crate) enum Cmd {
     Shutdown,
 }
 
-/// How a connection reply came to be: decides its `Unclaimed` handling (rule 17).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Origin {
-    /// This command dialed it.
-    Fresh,
-    /// This command joined a dial another caller started.
-    Joined,
-    /// An open connection was reused (D4).
-    Reused,
-    /// The peer dialed it.
-    Accepted,
-}
-
-/// How a stream reply came to be (rule 17).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StreamOrigin {
-    /// `open_bi`: reset when unclaimed.
-    Opened,
-    /// `accept_bi`: back to the head of the queue when unclaimed.
-    Accepted,
-}
-
 /// A connection given to a handle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct NewConn {
     pub(crate) key: ConnKey,
     pub(crate) peer: NodeId,
-    pub(crate) origin: Origin,
     pub(crate) link: LinkStatus,
     /// The largest datagram the connection sends now.
     pub(crate) datagram_max: usize,
@@ -167,16 +112,15 @@ pub(crate) struct Shown {
 pub(crate) struct NewStream {
     pub(crate) conn: ConnKey,
     pub(crate) id: StreamId,
-    pub(crate) origin: StreamOrigin,
 }
 
-/// A reply value.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Value {
+/// A reply value. `Node` answers with `NewConn` and `NewStream`; the owner loop turns
+/// them into the channel ends a handle is built from.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Value<C = NewConn, S = NewStream> {
     Done(Result<(), TransportError>),
-    Conn(Result<NewConn, TransportError>),
-    Stream(Result<NewStream, TransportError>),
-    Read(Result<Option<Bytes>, TransportError>),
+    Conn(Result<C, TransportError>),
+    Stream(Result<S, TransportError>),
     Datagram(Result<Bytes, TransportError>),
     /// A relay probe's answer; `None`: no relay answered in time.
     Probe(Option<ProbeAnswer>),
@@ -184,7 +128,16 @@ pub(crate) enum Value {
     Pin(Option<NodeId>),
 }
 
-/// A handle's close or drop signal (rules 18, 20).
+/// How a send half ended (rule 18).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SendEnd {
+    /// `finish`: the stream ends cleanly after the queued writes.
+    Finish,
+    /// Dropped without `finish`: queued writes are dropped and the stream is reset.
+    Reset,
+}
+
+/// A handle's close or drop signal, or a receive half's room (rules 17, 18, 20).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Signal {
     /// The connection's close latch: the first close of any clone.
@@ -194,10 +147,21 @@ pub(crate) enum Signal {
         conn: ConnKey,
         close: Option<CloseReason>,
     },
-    /// The send half finished or dropped: the stream ends cleanly after queued writes.
-    SendEnded { conn: ConnKey, stream: StreamId },
+    /// The send half finished or dropped.
+    SendEnded {
+        conn: ConnKey,
+        stream: StreamId,
+        end: SendEnd,
+    },
     /// The receive half dropped.
     RecvDropped { conn: ConnKey, stream: StreamId },
+    /// The receive half's channel has `room` free slots again, after `Node` filled it
+    /// (rule 17).
+    ReadRoom {
+        conn: ConnKey,
+        stream: StreamId,
+        room: usize,
+    },
     /// The transport handle dropped.
     TransportDropped,
     /// The caller of a cancellable command dropped its future (a race leg lost): the

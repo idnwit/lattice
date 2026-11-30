@@ -4,7 +4,7 @@
 
 use super::race::Won;
 use super::{QuicConn, QuicTransport};
-use crate::netcore::same_endpoint;
+use crate::msg::same_endpoint;
 use lattice_key::NodeId;
 use lattice_relay_proto::ProbeAnswer;
 use lattice_transport::{Conn, PathKind, TransportError};
@@ -81,7 +81,7 @@ impl QuicTransport {
         pin: RelayPin<'_>,
     ) -> Result<Dialed, TransportError> {
         let deadline = Instant::now() + DIAL_BUDGET;
-        if self.node.home_addr().is_some_and(|h| same_endpoint(h, at)) {
+        if self.home_addr().is_some_and(|h| same_endpoint(h, at)) {
             tracing::debug!(?peer, %at, "dial through the home relay");
             let conn = self.via_relay(peer, None, deadline).await?;
             return Ok(Dialed {
@@ -91,14 +91,14 @@ impl QuicTransport {
         }
         let (pin, host) = match pin {
             RelayPin::Given(p) => (p, None),
-            RelayPin::Kept(host) => (self.node.pin_of(host).await, Some(host)),
+            RelayPin::Kept(host) => (self.pin_of(host).await, Some(host)),
         };
         let won = self.race(peer, at, deadline).await?;
         tracing::debug!(?peer, %at, relay = matches!(won, Won::Relay(_)), "dial race won");
         let (relay_id, learned) = match (won, pin) {
             (Won::Direct(conn), kept) => {
                 if let (Some(host), Some(_)) = (host, kept) {
-                    self.node.set_pin(host, None).await;
+                    self.set_pin(host, None).await;
                 }
                 return Ok(Dialed {
                     conn,
@@ -111,7 +111,7 @@ impl QuicTransport {
         };
         let conn = self.via_relay(peer, Some((at, relay_id)), deadline).await?;
         if let (Some(id), Some(host)) = (learned, host) {
-            self.node.set_pin(host, Some(id)).await;
+            self.set_pin(host, Some(id)).await;
         }
         Ok(Dialed { conn, learned })
     }
@@ -126,20 +126,10 @@ impl QuicTransport {
         deadline: Instant,
     ) -> Result<QuicConn, TransportError> {
         let left = deadline.saturating_duration_since(Instant::now());
-        let dial = self.node.dial_relay(peer, via, left);
+        let dial = self.dial_relay(peer, via, left);
         match tokio::time::timeout_at(deadline, dial).await {
-            Ok(got) => got.map(QuicConn::node),
+            Ok(got) => got,
             Err(_) => Err(TransportError::Unreachable),
         }
-    }
-
-    /// The direct leg: a new QUIC connection to `peer` at `at`, outside the reuse table.
-    /// Cancelling it closes the connection (12-node.md, rule 17).
-    pub(super) async fn direct_leg(
-        &self,
-        peer: NodeId,
-        at: SocketAddr,
-    ) -> Result<QuicConn, TransportError> {
-        self.node.dial_at(peer, at).await.map(QuicConn::node)
     }
 }

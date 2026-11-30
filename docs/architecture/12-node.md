@@ -11,15 +11,14 @@ Tests drive `Node` directly: no tokio, no socket.
 ## Node
 
 1. `Node::handle(now, wall, input) -> outputs`, `Node::poll_transmit(now) -> Option<Transmit>` and `Node::deadline()`. `Node` takes `&mut self` and has one caller: the owner loop, or a test.
-2. `Node` holds `NetCore`, the `quinn_proto::Endpoint`, every `quinn_proto::Connection`, stream buffers, routes (a plain map by virtual address), relay pins (by the contact's `host:port`, for hosts that let the node keep them: `RelayPin::Kept`), dial races and the connection reuse table (D4). It replaces the async `quinn` crate, `MagicSocket`, `socket/wait.rs` and the maps in `conn.rs` (D56).
+2. `Node` holds `NetCore`, the `quinn_proto::Endpoint`, every `quinn_proto::Connection`, queued stream writes and each receive half's read credit (rule 17), routes (a plain map by virtual address), relay pins (by the contact's `host:port`, for hosts that let the node keep them: `RelayPin::Kept`), dial races and the connection reuse table (D4). It replaces the async `quinn` crate, `MagicSocket`, `socket/wait.rs` and the maps in `conn.rs` (D56).
 3. Time: `now` is a `Duration` since the node started. `Node` keeps one `std::time::Instant` epoch, taken once at creation, and gives quinn-proto `epoch + now`. quinn-proto uses only differences of `Instant`s, so its behavior does not depend on the epoch's value. A test takes the epoch once and injects every `now`.
 
 | Input to `handle` | Meaning |
 |---|---|
 | `Datagram{from, bytes}` | One UDP datagram read |
 | `Command{id, cmd}` | A handle's request; `id` names its reply |
-| `Unclaimed{id, value}` | A reply whose handle was gone (rule 17) |
-| `Signal(signal)` | A handle's close or drop signal (rules 18, 20): a connection's close latch, its last drop with the latch value, a send half's finish or drop, a receive half's drop, the transport's drop |
+| `Signal(signal)` | A handle's close or drop signal (rules 18, 20): a connection's close latch, its last drop with the latch value, a send half's finish or drop, a receive half's drop (its read channel closed), the transport's drop. Or `ReadRoom`: a full read channel has room again (rule 17) |
 | `Timer` | `deadline()` passed |
 | `NetworkChanged` | The per-node change counter moved (rule 19) |
 | `SendFailed{to, kind}` | A pulled `Transmit` failed to send, other than `WouldBlock` |
@@ -27,6 +26,8 @@ Tests drive `Node` directly: no tokio, no socket.
 | Output of `handle` | Meaning |
 |---|---|
 | `Reply{id, value}` | Answer to a `Command` |
+| `Read{conn, stream, item}` | The next chunk, end or error of a receive half, within its credit (rule 17) |
+| `ReadFull{conn, stream}` | A receive half's credit ran out: the loop waits for room (rule 17) |
 | `Publish{conn, status}` | New value for the connection's status (rule 12) |
 | `Forget{conn}` | `Node` dropped the connection: every handle gone and quinn-proto drained it. The loop frees its channels |
 | `Exit` | The loop ends (rule 22) |
@@ -35,7 +36,7 @@ Datagrams to send come only from `poll_transmit` (rule 5).
 
 ## Owner loop
 
-4. The loop is one `select` over: a UDP receive, the command channel, the handles' close and drop signals (rules 18–19), the change counter, and `sleep_until(Node::deadline())`. The deadline is the earliest of every connection's `poll_timeout` and the `NetCore` deadline. The loop reads `now` and `wall` once per input and makes no decision.
+4. The loop is one `select` over: a UDP receive, the command channel, the handles' close and drop signals and the read-room waits (rules 17–19), the change counter, and `sleep_until(Node::deadline())`. The deadline is the earliest of every connection's `poll_timeout` and the `NetCore` deadline. The loop reads `now` and `wall` once per input and makes no decision.
 5. Pull: after each input, the loop calls `poll_transmit` and sends the datagram, while the socket is writable. On `WouldBlock` it keeps that one datagram, waits for writability, and pulls no more until it went out. Nothing is lost, and `Node` holds back everything else, except its own endpoint answers (version negotiation, stateless reset, refusal): it keeps at most 64 (proposed) and drops the oldest. On `Exit` the held datagram gets one more try.
 6. Fairness: one iteration takes at most `LOOP_BUDGET` = 64 inputs (proposed): at most 32 datagrams and 32 commands while both have work. A source with no work leaves its share to the other. It then pulls at most `LOOP_BUDGET` datagrams.
 7. A failed send becomes `SendFailed`. Nothing goes back into quinn-proto: for it, the transmit is lost (FR1).
@@ -72,15 +73,24 @@ Residual edge: both sides are blocked and neither owes an ACK, so the deck's pok
 
 ## Handles
 
-`QuicTransport`, `QuicConn` and the send and receive streams are handles. Callers' existing `Transport` and `Conn` methods do not change; two are added (01-transport.md › Transport trait).
+`QuicTransport`, `QuicConn`, `QuicSend` and `QuicRecv` are the handles. They implement the `Transport`, `Conn` and stream traits themselves: no wrapper sits between them and the owner. Callers' existing `Transport` and `Conn` methods do not change; two are added (01-transport.md › Transport trait).
 
-16. A handle sends a `Command` on a bounded `mpsc::Sender<Cmd>` and gets its reply on a oneshot.
-17. Read: a `RecvStream` (`read(&mut self)`) keeps its pending reply receiver and any leftover bytes in the handle. A cancelled `read` leaves both there; the next `read` returns the leftover bytes first, else polls the same receiver. So each stream has at most one outstanding read in `Node`, and `read` is cancel-safe: `select!` cancels it on every command in `serve` (`lattice-deck/src/link.rs:231–233`).
-    - `accept` and `accept_bi` are cancel-safe through `Unclaimed` below: the accepted item goes back to the head of its queue. TBD: a reply the oneshot took before the caller's future was dropped is lost with the receiver, not unclaimed: an accepted stream's handles then send their drop signals (the stream ends), an accepted connection stays open for reuse but no `accept` returns it. Does any caller need more? `lattice-deck-core/src/pair.rs:260` cancels `accept_bi` on the pairing deadline. `recv_datagram` is not cancel-safe; no caller cancels it today.
-    - A read outstanding when its receive half drops gets a `transport.closed` reply, so the loop forgets its reply sender.
+Modules of `lattice-quic`, each using only the ones below it: `api` (the handles and the dial rule) → `owner` (the loop; it builds the channel ends a handle is made of) → `node` (`Node`) → `core` (`NetCore`, virtual addresses) → `msg` (commands, replies, signals).
+
+16. A handle sends a `Command` on a bounded `mpsc::Sender<Cmd>` and gets its reply on a oneshot. Reads are pushed instead (rule 17).
+17. Read: the loop pushes reads. Each receive half has its own bounded channel of `READ_CHUNKS` = 8 chunks (proposed); a chunk holds at most 64 KiB (proposed).
+    - `Node` keeps a credit per receive half: the free channel slots it knows of, `READ_CHUNKS` at first. It reads from quinn-proto only while the credit is above zero. So QUIC flow control holds the peer back, and nothing buffers past the channel.
+    - `Node` reads only streams marked readable: by quinn-proto's `StreamEvent::Readable`, by a new stream (a peer's first frame raises no event), and by `ReadRoom`. A stream whose credit ran out with bytes left is so read again once room comes.
+    - Each chunk, the end, or the stream's error is one `Read` output and spends one credit. The loop sends it with `try_send`, which always has room.
+    - At zero credit `Node` outputs `ReadFull`. The loop then waits for a permit on that channel (`reserve`), next to its other signals. Once one is free, it feeds `Signal::ReadRoom` with the free slots it reads then. Only the loop sends on the channel, so that count never overstates the room.
+    - The wait ends only when the reader took a chunk: the loop never spins on a full channel, and no stream waits while its channel has room.
+    - `read(&mut self)` is a channel receive, so it is cancel-safe: `select!` cancels it on every command in `serve` (`lattice-deck/src/link.rs:231–233`). Bytes past the caller's buffer stay in the handle; the next `read` returns them first.
+    - The end and an error are returned on that `read` and every later one. A closed channel (the loop exited) is `transport.closed`.
+    - A dropped receive half closes its channel; the loop waits for that (`closed`), forgets the channel and feeds `RecvDropped`. `Node` stops the stream; bytes not taken are dropped with it.
     - A relay probe and a relay registration wait (`DialRelay`) are cancellable: the call carries a channel whose sender the caller's future holds. Its drop becomes `Signal::Cancelled`, and `Node` stops the work at once and answers (specs/02-connectivity.md, rule 19a step 4: the losing leg sends nothing more).
-    - When a reply finds its handle gone (`Unclaimed`), `Node` acts by kind. An accepted connection or stream waits for the next accept. A dialed connection (a cancelled `connect` or `dial_at`, an abandoned dial of `Link`) is closed with the generic code only when no other handle to it is live (rule 20 count is zero: a fresh dial). A reused connection (D4) or a dial another caller joined stays open while the reuse table points to it; only the reply is dropped. The reuse table takes an inbound connection only when it holds no live one for that peer. An opened stream (`open_bi`) is reset. Read bytes are dropped with their stream.
-18. Close: `QuicConn` is `Clone` (`conn.rs:311`), so `close(&self)` writes the connection's `watch::Sender<Option<CloseReason>>` with `send_if_modified`, only while the value is `None`: the first close wins, and it never blocks. The connection's shared inner sends one oneshot on its last drop, carrying the current close value (`close_tx.borrow().clone()`). So a close always beats a later drop, whatever order the loop's `select` sees the two channels in (callers close then drop at once: `lattice-worker/src/host/conn.rs:56`, `lattice-deck-core/src/pair.rs:166,210`). A drop with no close leaves open only the connection the reuse table points to (D4); any other connection whose last handle dropped is closed with the generic code, as quinn's implicit close did (a `dial_at` connection, an inbound one the table did not take). A stream's `finish` or drop sends its own oneshot; the first of them wins. A full command channel never loses them.
+    - A reply whose caller is gone is dropped, with the channel ends in it. A drop sender dropped unsent counts as a drop (rule 20), so the handle's own drop signals follow. An opened or accepted stream is reset and stopped. A connection no other handle holds closes with the generic code, unless the reuse table points to it (rule 18; D4). So a cancelled `dial_at` closes its connection; a cancelled `connect` leaves it for reuse, as a dropped handle does.
+    - `accept` and `accept_bi` are not cancel-safe: a cancelled call drops what it took, as above. The callers that cancel one are in `lattice-deck-core/src/pair.rs`: `read_request` cancels `accept_bi` at its pairing deadline and then refuses and closes that connection anyway; `serve_pairings` drops its pending `accept()` at teardown, so a connection arriving then is dropped like any unheld one (rule 18). `recv_datagram` is not cancel-safe; no caller cancels it today.
+18. Close: `QuicConn` is `Clone` (`api/conn.rs`), so `close(&self)` writes the connection's `watch::Sender<Option<CloseReason>>` with `send_if_modified`, only while the value is `None`: the first close wins, and it never blocks. The connection's shared inner sends one oneshot on its last drop, carrying the current close value (`close_tx.borrow().clone()`). So a close always beats a later drop, whatever order the loop's `select` sees the two channels in (callers close then drop at once: `lattice-worker/src/host/conn.rs:56`, `lattice-deck-core/src/pair.rs:166,210`). A drop with no close leaves open only the connection the reuse table points to (D4); any other connection whose last handle dropped is closed with the generic code, as quinn's implicit close did (a `dial_at` connection, an inbound one the table did not take). A stream's `finish` sends its oneshot: the stream ends cleanly after the queued writes. A send half dropped without `finish` drops it unsent: `Node` drops the queued writes and resets the stream, so a peer never takes a cut stream for a whole one. Only `finish` ends a stream cleanly. A full command channel never loses them.
 19. Other sync methods: `Transport::network_changed(&self)` increments a per-node `watch` counter; the loop sees each new value once, so changes coalesce. `HomeRelayHandle::set`, `add_peer_relay` and `QuicTransport::add_peer` become `async` and wait for their command's reply (chosen over a coalescing channel: it is simpler). `add_peer` is async since M2.14(b); `set` and `add_peer_relay` since M2.14(c). `relay_statuses` reads a `watch` of statuses the loop writes. `send_datagram` on a full command channel is a loss, like a lost UDP datagram.
 20. Live handles: each handle's close or drop signal is counted. `Node` knows the last handle is gone when every signal fired: every connection and stream dropped, and the transport's shared inner dropped.
 21. The owner never calls or awaits a handle. It only sends on oneshots and writes `watch`es, which never block.
@@ -115,9 +125,9 @@ Checks per [.rules/verification.md](../../.rules/verification.md). All are harne
 4. A poke makes each connection to the peer send an ack-eliciting packet in the next pulls (rule 13). Check: `a_poke_pings_every_connection`.
 5. A busy sender recovers on the peer's ACK, not on its PTO (Busy peer). Check: `a_busy_sender_recovers_on_the_peers_ack`. Two busy senders recover within 200 ms of each other after the first PTO probe; out-of-window ACK+PING packets never outnumber the ACKs sent and stop with the traffic (D57). Check: `two_busy_senders_recover_together`.
 6. A restarted node resets its peers' old connections (rule 15). Check: `a_restarted_node_resets_the_old_connection`.
-7. A cancelled `read` loses no bytes and leaves one outstanding request at most (rule 17). Check: `a_cancelled_read_keeps_its_bytes`, `repeated_cancelled_reads_leave_one_request`.
-8. An unclaimed dialed connection is closed, and an unclaimed opened stream is reset (rule 17). Check: `a_cancelled_dial_closes_its_connection`, `a_cancelled_open_resets_its_stream`.
-9. Close, finish and drop arrive with the command channel full, and the first one wins (rule 18). Check: `close_survives_a_full_command_channel`, `a_clone_close_then_drop_closes_once`.
+7. A cancelled `read` loses no bytes; the end and an error stay (rule 17). Check: `a_cancelled_read_keeps_its_bytes`, `a_read_returns_the_stream_error_then_keeps_it` (`api` module).
+8. A reply whose caller is gone leaves nothing open: its stream is reset, and its connection, held by no other handle and not reused, closes; its handles are counted once (rule 17). Check: `a_dropped_reply_leaves_nothing_open`, `a_dropped_joined_dial_reply_counts_its_handle_once` (`owner` module).
+9. Close, finish and drop arrive with the command channel full, and the first one wins (rule 18). Check: `close_survives_a_full_command_channel`, `a_clone_close_then_drop_closes_once`. Only `finish` ends a stream cleanly; a dropped send half resets it (rule 18). Check: `only_finish_ends_a_stream_cleanly`.
 10. A held datagram goes out once writable, and nothing is lost (rule 5). Check: `a_held_transmit_goes_out_when_writable`.
 11. Both race legs run on the one socket (rules 8, 9). Check: `one_socket_carries_both_race_legs`, `a_cookie_from_an_unprobed_address_is_dropped`.
 12. Network changes coalesce (rule 19). Check: `many_network_changes_reach_the_node_as_one`.
@@ -125,5 +135,6 @@ Checks per [.rules/verification.md](../../.rules/verification.md). All are harne
 14. Same inputs and seeds, same outputs (rule 24). Check: proptest `the_same_inputs_give_the_same_outputs` (behavior and timing; bytes per the TBD above).
 15. End to end on real quinn-proto: `a_relay_outage_recovers_on_the_same_connection` (the pipe drops the deck's datagrams for a while; covers S1 and S4).
 16. A connection's status follows its peer's health: `healthy` turns false when no path answers pings and true on the next `PEER_PONG`, on the same connection (rule 12; 10-netcore.md, rule 10). Check: `a_stall_publishes_unhealthy_then_healthy`.
-17. A connection's end is published once, with its error, and every later value keeps it (rule 12). Check: `a_closed_connection_publishes_its_end`; through the handle, with the test as the owner: `status_changed_starts_with_the_current_value`, `status_changed_reports_the_end` (`handle` module).
+17. A connection's end is published once, with its error, and every later value keeps it (rule 12). Check: `a_closed_connection_publishes_its_end`; through the handle, with the test as the owner: `status_changed_starts_with_the_current_value`, `status_changed_reports_the_end` (`api` module).
 18. A silent peer's connection lives until `SURVIVE_OUTAGE`, then ends (10-netcore.md › Timers; specs/02-connectivity.md, FR5). Check: `a_silent_peer_ends_at_survive_outage`.
+19. A slow reader holds the writer back: `Node` never pushes past the read channel, QUIC flow control stops the peer, and room in the channel wakes the loop (rule 17). Check: `a_slow_reader_holds_the_writer_back` (the harness fails any push past the channel); with the loop: `a_slow_reader_gets_every_byte`, `a_dropped_reader_leaves_no_channel_behind` (`owner` module).

@@ -4,7 +4,8 @@
 use super::harness::Harness;
 use super::tests::{A, B, read, streams, write};
 use super::tests_relay::{kind, relay_connected};
-use super::{CallId, Cmd, ConnKey, Input, NewStream, Value};
+use super::{CallId, Cmd, ConnKey, Input};
+use crate::msg::{NewStream, Value};
 use lattice_relay_proto::MsgKind;
 use std::time::Duration;
 
@@ -18,16 +19,8 @@ fn a_relay_restart_recovers_on_the_same_connection() {
     h.relays[0].restart();
     assert_eq!(write(&mut h, A, sa, b"typed"), Some(Value::Done(Ok(()))));
     let start = h.now;
-    let read_id = h.cmd(
-        B,
-        Cmd::Read {
-            conn: b.key,
-            stream: sb.id,
-            max: 64,
-        },
-    );
-    let got = h.wait(B, read_id, Duration::from_secs(15));
-    assert_eq!(got, Some(Value::Read(Ok(Some(b"typed".to_vec().into())))));
+    let got = h.wait_read(B, sb, Duration::from_secs(15));
+    assert_eq!(got, Some(Ok(Some(b"typed".to_vec().into()))));
     assert!(
         h.now - start <= Duration::from_millis(3200),
         "S8: 2.2–3.2 s by tick phase, took {:?}",
@@ -128,12 +121,6 @@ fn pings_acks(h: &Harness, i: usize, key: ConnKey) -> (u64, u64) {
     q.map_or((0, 0), |f| (f.ping, f.acks))
 }
 
-/// Starts a read of up to 64 KiB on side `i`.
-fn start_read(h: &mut Harness, i: usize, s: NewStream) -> CallId {
-    let (conn, stream, max) = (s.conn, s.id, 64 * 1024);
-    h.cmd(i, Cmd::Read { conn, stream, max })
-}
-
 /// Starts a write of `n` bytes on side `i`.
 fn start_write(h: &mut Harness, i: usize, s: NewStream, n: usize) -> CallId {
     let (conn, stream, bytes) = (s.conn, s.id, vec![5u8; n].into());
@@ -147,10 +134,11 @@ fn start_write(h: &mut Harness, i: usize, s: NewStream, n: usize) -> CallId {
     )
 }
 
-/// Waits for the reply to read `id` on side `i`: its bytes and the time since `start`.
-fn read_done(h: &mut Harness, i: usize, id: CallId, start: Duration) -> (usize, Duration) {
-    match h.wait(i, id, Duration::from_secs(60)) {
-        Some(Value::Read(Ok(Some(b)))) => (b.len(), h.now - start),
+/// Waits for the first pushed read of `s` on side `i`: its bytes and the time since
+/// `start`.
+fn read_done(h: &mut Harness, i: usize, s: NewStream, start: Duration) -> (usize, Duration) {
+    match h.wait_read(i, s, Duration::from_secs(60)) {
+        Some(Ok(Some(b))) => (b.len(), h.now - start),
         other => panic!("side {i} at {:?}: {other:?}", h.now - start),
     }
 }
@@ -179,9 +167,8 @@ fn two_busy_senders_recover_together() {
     let before = [pings_acks(&h, A, a.key), pings_acks(&h, B, b.key)];
     h.input(A, Input::NetworkChanged);
     let start = h.now;
-    let (ra, rb) = (start_read(&mut h, A, sa), start_read(&mut h, B, sb));
-    let (got_a, ta) = read_done(&mut h, A, ra, start);
-    let (got_b, tb) = read_done(&mut h, B, rb, start);
+    let (got_a, ta) = read_done(&mut h, A, sa, start);
+    let (got_b, tb) = read_done(&mut h, B, sb, start);
     // The first PTO probe after a 20 s outage (7.26 s here); the other side follows.
     assert!(
         ta.max(tb) <= Duration::from_secs(10),

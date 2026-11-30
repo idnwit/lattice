@@ -4,8 +4,8 @@
 //! change counter and the clock, feeds each to [`Node`] with `now` and `wall` read once,
 //! carries out the outputs, and pulls datagrams while the socket is writable.
 
-use crate::handle::{Call, CmdTx, NodeTransport, RelayWatches, Reply};
-use crate::node::{CallId, Input, Node, Output, Pull, Signal, Transmit, Value};
+use crate::msg::{CallId, ConnKey, Signal, Value};
+use crate::node::{Input, Node, Output, Pull, Transmit};
 use bytes::BytesMut;
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
@@ -20,9 +20,12 @@ use std::time::{Duration, Instant, SystemTime};
 use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, oneshot, watch};
 
+mod parts;
 #[cfg(test)]
 mod tests;
 mod wrap;
+
+pub(crate) use parts::{Call, CmdTx, ConnParts, RelayWatches, Reply, StreamParts, TransportParts};
 
 /// Inputs per loop iteration (12-node.md, rule 6; proposed).
 const LOOP_BUDGET: usize = 64;
@@ -36,10 +39,21 @@ const CMD_CAPACITY: usize = 256;
 /// Largest UDP datagram read.
 const RECV_BUF: usize = 64 * 1024;
 
-/// A handle's close or drop signal, as the loop waits for it (rules 18, 20).
-type SignalFuture = Pin<Box<dyn Future<Output = Option<Signal>> + Send>>;
+/// What the loop waits for besides the socket, the commands and the clock (rules 17, 18,
+/// 20).
+enum Wake {
+    /// A handle's close or drop signal.
+    Signal(Signal),
+    /// A full read channel has room again.
+    Room(wrap::ReadKey),
+    /// A receive half dropped: its read channel closed.
+    ReaderGone(wrap::ReadKey),
+}
 
-/// Binds the socket, starts the owner task, and returns the transport handle.
+/// One wait of the loop.
+type SignalFuture = Pin<Box<dyn Future<Output = Option<Wake>> + Send>>;
+
+/// Binds the socket, starts the owner task, and returns the transport handle's parts.
 ///
 /// # Errors
 ///
@@ -48,19 +62,19 @@ pub(crate) async fn spawn(
     key: Arc<NodeKey>,
     bind: SocketAddr,
     home: Option<HomeRelay>,
-) -> Result<NodeTransport, TransportError> {
+) -> Result<TransportParts, TransportError> {
     let (owner, transport) = build(key, bind, home).await?;
     tokio::spawn(Box::pin(owner.run()));
-    tracing::info!(addr = %transport.local_addr(), "quic node bound");
+    tracing::info!(addr = %transport.local_addr, "quic node bound");
     Ok(transport)
 }
 
-/// The owner, not yet running, and its transport handle.
+/// The owner, not yet running, and its transport handle's parts.
 async fn build(
     key: Arc<NodeKey>,
     bind: SocketAddr,
     home: Option<HomeRelay>,
-) -> Result<(Owner, NodeTransport), TransportError> {
+) -> Result<(Owner, TransportParts), TransportError> {
     let io = |e: std::io::Error| TransportError::Io(e.to_string());
     let socket = UdpSocket::bind(bind).await.map_err(io)?;
     let local_addr = socket.local_addr().map_err(io)?;
@@ -84,13 +98,20 @@ async fn build(
     owner.signals.push(Box::pin(async move {
         // Sent or dropped, the transport handle is gone (rule 20).
         let _gone = drop_rx.await;
-        Some(Signal::TransportDropped)
+        Some(Wake::Signal(Signal::TransportDropped))
     }));
-    let transport = NodeTransport::new(cmd_tx, local_id, local_addr, net_tx, watches, drop_tx);
+    let transport = TransportParts {
+        cmd: cmd_tx,
+        local_id,
+        local_addr,
+        network: net_tx,
+        relays: watches,
+        dropped: drop_tx,
+    };
     Ok((owner, transport))
 }
 
-/// The loop's state: the node, the socket, the reply and signal tables.
+/// The loop's state: the node, the socket, the reply, signal and read tables.
 struct Owner {
     node: Node,
     socket: UdpSocket,
@@ -101,8 +122,10 @@ struct Owner {
     replies: BTreeMap<CallId, oneshot::Sender<Reply>>,
     next_id: u64,
     signals: FuturesUnordered<SignalFuture>,
-    conns: BTreeMap<crate::node::ConnKey, wrap::ConnChans>,
-    /// Inputs that outputs gave rise to (`Unclaimed`, `SendFailed`): fed in order.
+    conns: BTreeMap<ConnKey, wrap::ConnChans>,
+    /// Each live receive half's read channel (rule 17).
+    reads: BTreeMap<wrap::ReadKey, mpsc::Sender<crate::msg::ReadItem>>,
+    /// Inputs that outputs gave rise to (`SendFailed`): fed in order.
     backlog: VecDeque<Input>,
     /// The one datagram that met `WouldBlock` (rule 5).
     pull: Pull,
@@ -138,6 +161,7 @@ impl Owner {
             next_id: 0,
             signals: FuturesUnordered::new(),
             conns: BTreeMap::new(),
+            reads: BTreeMap::new(),
             backlog: VecDeque::new(),
             pull: Pull::default(),
             more: false,
@@ -207,6 +231,8 @@ impl Owner {
     fn output(&mut self, out: Output) {
         match out {
             Output::Reply { id, value } => self.reply(id, value),
+            Output::Read { conn, stream, item } => self.push_read((conn, stream), item),
+            Output::ReadFull { conn, stream } => self.read_full((conn, stream)),
             Output::Publish { conn, shown } => {
                 if let Some(chans) = self.conns.get(&conn) {
                     wrap::publish_status(&chans.status, shown);
@@ -235,16 +261,13 @@ impl Owner {
         all.send_replace(statuses);
     }
 
-    /// Sends a reply; a gone handle makes it `Unclaimed` (rule 17).
+    /// Sends a reply. A gone handle drops it, and its ends signal their drops (rule 17).
     fn reply(&mut self, id: CallId, value: Value) {
         let Some(tx) = self.replies.remove(&id) else {
             return;
         };
-        let kept = value.clone();
-        let reply = self.wrap(value);
-        if let Err(back) = tx.send(reply) {
-            wrap::disarm(back);
-            self.backlog.push_back(Input::Unclaimed { id, value: kept });
+        if tx.send(self.wrap(value)).is_err() {
+            tracing::debug!(?id, "reply dropped: its caller is gone");
         }
     }
 
@@ -269,14 +292,14 @@ impl Owner {
             self.signals.push(Box::pin(async move {
                 // Sent or dropped, the caller is done: a finished command ignores it.
                 let _done = cancel.await;
-                Some(Signal::Cancelled { call: id })
+                Some(Wake::Signal(Signal::Cancelled { call: id }))
             }));
         }
         self.feed(Input::Command { id, cmd: call.cmd });
     }
 
-    fn on_signal(&mut self, signal: Option<Signal>) {
-        if let Some(signal) = signal {
+    fn on_signal(&mut self, wake: Option<Wake>) {
+        if let Some(signal) = wake.and_then(|w| self.wake_input(w)) {
             self.feed(Input::Signal(signal));
         }
     }

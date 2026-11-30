@@ -2,7 +2,8 @@
 //! (12-node.md, rules 8, 9 and 19; 01-transport.md, Connect sequence step 3).
 
 use super::{CallId, Cmd, ConnKey, Node, Output, Value};
-use crate::netcore::{Ready, same_endpoint};
+use crate::core::netcore::Ready;
+use crate::msg::same_endpoint;
 use lattice_key::NodeId;
 use lattice_relay_proto::{encode_probe, probe_answer};
 use lattice_transport::TransportError;

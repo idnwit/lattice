@@ -1,87 +1,80 @@
-//! Handle rules with the test as the owner: no socket, no `Node` (12-node.md, rules 17–19).
+//! Handle rules with the test as the owner: no socket, no `Node` (12-node.md, rules 12,
+//! 17–19).
 
 use super::*;
-use crate::node::{ConnKey, Shown};
+use crate::msg::{ConnKey, ReadItem, Shown};
+use crate::owner::{ConnParts, StreamParts};
+use bytes::Bytes;
 use lattice_key::{NodeKey, SecretKeyBytes};
-use lattice_transport::{CloseReason, LinkStatus, PathInfo, PathKind};
+use lattice_transport::{CloseReason, Conn, LinkStatus, PathInfo, PathKind, RecvStream};
 use quinn_proto::{Dir, Side, StreamId};
 use std::sync::Arc;
-use std::time::Duration;
+use tokio::sync::mpsc;
 
-/// Long enough for a request to reach the channel; the read is then cancelled.
+/// Long enough for a read to start waiting; it is then cancelled.
 const CANCEL_AFTER: Duration = Duration::from_millis(20);
 
-fn sid() -> StreamId {
-    StreamId::new(Side::Client, Dir::Bi, 0)
-}
-
-fn recv(capacity: usize) -> (NodeRecv, mpsc::Receiver<Call>, oneshot::Receiver<()>) {
-    let (tx, rx) = mpsc::channel(capacity);
-    let (dropped, dropped_rx) = oneshot::channel();
-    (
-        NodeRecv::new(ConnKey(1), sid(), tx, dropped),
-        rx,
-        dropped_rx,
-    )
+/// A receive half and the owner's end of its read channel.
+fn recv() -> (QuicRecv, mpsc::Sender<ReadItem>) {
+    let (cmd, _owner) = mpsc::channel(1);
+    let (reads_tx, reads) = mpsc::channel(crate::msg::READ_CHUNKS);
+    let parts = StreamParts {
+        conn: ConnKey(1),
+        id: StreamId::new(Side::Client, Dir::Bi, 0),
+        cmd,
+        ended: oneshot::channel().0,
+        reads,
+    };
+    (stream::streams(parts).1, reads_tx)
 }
 
 /// Reads with a timeout that cancels it.
-async fn cancelled_read(r: &mut NodeRecv) {
+async fn cancelled_read(r: &mut QuicRecv) {
     let mut buf = [0u8; 64];
     let got = tokio::time::timeout(CANCEL_AFTER, r.read(&mut buf)).await;
     assert!(got.is_err(), "the read had nothing to return: {got:?}");
 }
 
-fn reply(call: Call, value: Reply) {
-    call.reply
-        .expect("a read waits for its reply")
-        .send(value)
-        .expect("the handle keeps the receiver");
-}
-
 #[tokio::test]
 async fn a_cancelled_read_keeps_its_bytes() {
     // 12-node.md, rule 17 and invariant 7.
-    let (mut r, mut owner, _dropped) = recv(4);
-    cancelled_read(&mut r).await;
-    let call = owner.try_recv().expect("one read request");
-    reply(
-        call,
-        Reply::Read(Ok(Some(Bytes::from_static(b"hello world")))),
-    );
+    let (mut r, owner) = recv();
+    for _ in 0..3 {
+        cancelled_read(&mut r).await;
+    }
+    owner
+        .try_send(Ok(Some(Bytes::from_static(b"hello "))))
+        .unwrap();
+    owner
+        .try_send(Ok(Some(Bytes::from_static(b"world"))))
+        .unwrap();
+    owner.try_send(Ok(None)).unwrap();
     let mut got = Vec::new();
     let mut buf = [0u8; 4];
-    while got.len() < 11 {
-        let n = r.read(&mut buf).await.unwrap().unwrap();
+    while let Some(n) = r.read(&mut buf).await.unwrap() {
         got.extend_from_slice(&buf[..n]);
     }
     assert_eq!(got, b"hello world");
-    assert!(
-        owner.try_recv().is_err(),
-        "the leftover bytes needed no new request"
-    );
+    assert_eq!(r.read(&mut buf).await, Ok(None), "the end is kept");
 }
 
 #[tokio::test]
-async fn repeated_cancelled_reads_leave_one_request() {
-    // 12-node.md, rule 17 and invariant 7.
-    let (mut r, mut owner, _dropped) = recv(4);
-    for _ in 0..5 {
-        cancelled_read(&mut r).await;
-    }
-    let call = owner.try_recv().expect("one read request");
-    assert!(
-        owner.try_recv().is_err(),
-        "only one request reached the owner"
-    );
-    reply(call, Reply::Read(Ok(None)));
+async fn a_read_returns_the_stream_error_then_keeps_it() {
+    // 12-node.md, rule 17: an error ends the stream; a gone owner is `transport.closed`.
+    let (mut r, owner) = recv();
+    owner.try_send(Err(TransportError::Refused)).unwrap();
+    drop(owner);
     let mut buf = [0u8; 4];
-    assert_eq!(r.read(&mut buf).await, Ok(None));
+    for _ in 0..2 {
+        assert_eq!(r.read(&mut buf).await, Err(TransportError::Refused));
+    }
+    let (mut gone, _) = recv();
+    assert_eq!(gone.read(&mut buf).await, Err(TransportError::Closed));
 }
 
 /// A connection handle and the owner's ends: commands, close latch, drop signal.
 type ConnUnderTest = (
-    NodeConn,
+    QuicConn,
     mpsc::Receiver<Call>,
     watch::Receiver<Option<CloseReason>>,
     oneshot::Receiver<Option<CloseReason>>,
@@ -103,7 +96,7 @@ fn link(rtt_ms: u64) -> LinkStatus {
 
 /// [`ConnUnderTest`] plus the owner's status sender (rule 12).
 type ConnWithStatus = (
-    NodeConn,
+    QuicConn,
     mpsc::Receiver<Call>,
     watch::Receiver<Option<CloseReason>>,
     oneshot::Receiver<Option<CloseReason>>,
@@ -128,7 +121,7 @@ fn conn_with_status(capacity: usize) -> ConnWithStatus {
         datagram_max: 1000,
         dropped,
     };
-    (NodeConn::new(parts), owner, close_rx, dropped_rx, status_tx)
+    (QuicConn::new(parts), owner, close_rx, dropped_rx, status_tx)
 }
 
 #[tokio::test]
@@ -172,15 +165,14 @@ async fn many_network_changes_reach_the_node_as_one() {
     let (dropped, _dropped_rx) = oneshot::channel();
     let id = NodeKey::from_secret(SecretKeyBytes::new([1; 32])).node_id();
     let (_all, all) = watch::channel(Vec::new());
-    let relays = crate::handle::RelayWatches { all, home: None };
-    let t = NodeTransport::new(
+    let t = QuicTransport::new(TransportParts {
         cmd,
-        id,
-        "127.0.0.1:1".parse().unwrap(),
+        local_id: id,
+        local_addr: "127.0.0.1:1".parse().unwrap(),
         network,
-        relays,
+        relays: RelayWatches { all, home: None },
         dropped,
-    );
+    });
     for _ in 0..100 {
         t.network_changed();
     }
@@ -190,7 +182,7 @@ async fn many_network_changes_reach_the_node_as_one() {
 }
 
 /// Waits for the next status, or fails the test after `CANCEL_AFTER`.
-async fn next_status(c: &mut NodeConn) -> Result<LinkStatus, TransportError> {
+async fn next_status(c: &mut QuicConn) -> Result<LinkStatus, TransportError> {
     tokio::time::timeout(CANCEL_AFTER, c.status_changed())
         .await
         .expect("a status without waiting")
