@@ -13,7 +13,9 @@
 use nsh_core::platform::Network;
 use nsh_core::prelude::*;
 
-use crate::link::{Cmd, CmdTx};
+#[cfg(target_os = "macos")]
+use crate::link::Cmd;
+use crate::link::CmdTx;
 
 /// What the OS reported: the default route's network and the wake count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
