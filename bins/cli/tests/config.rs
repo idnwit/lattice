@@ -143,21 +143,29 @@ mod config {
             "latticed not running: flags not shown\nudp://relay.example.com:7400\n"
         );
 
-        for (args, code) in [
+        // Rule 46: one line names the code, the key, and the expected form.
+        for (args, want) in [
             (
                 &["set", "relay.addr", "udp://Relay.example.com:7400"][..],
-                "config.invalid_value",
+                "error: config.invalid_value: relay.addr: expected none or \
+                 udp://[<relay id>@]<host>:<port>, host in lower case\n",
             ),
-            (&["set", "colour", "red"][..], "config.unknown_key"),
-            (&["get", "colour"][..], "config.unknown_key"),
+            (
+                &["set", "colour", "red"][..],
+                "error: config.unknown_key: colour\n",
+            ),
+            (
+                &["get", "colour"][..],
+                "error: config.unknown_key: colour\n",
+            ),
+            (
+                &["reset", "foo.bar"][..],
+                "error: config.unknown_key: foo.bar\n",
+            ),
         ] {
             let out = s.lattice(args);
-            assert!(!out.status.success(), "case={args:?}");
-            assert!(
-                stderr(&out).contains(code),
-                "case={args:?} stderr={}",
-                stderr(&out)
-            );
+            assert_eq!(out.status.code(), Some(1), "case={args:?}");
+            assert_eq!(stderr(&out), want, "case={args:?}");
         }
         assert_eq!(
             std::fs::read_to_string(s.file()).unwrap(),
@@ -168,6 +176,17 @@ mod config {
         let out = s.lattice(&["reset", "relay.addr"]);
         assert!(out.status.success(), "{}", stderr(&out));
         assert_eq!(std::fs::read_to_string(s.file()).unwrap(), "");
+
+        // Rule 46: an error in the file names its path, as with a daemon.
+        std::fs::write(s.file(), "[listen]\naddr = \"nope\"\n").unwrap();
+        let out = s.lattice(&["get", "name"]);
+        assert_eq!(
+            stderr(&out),
+            format!(
+                "error: config.invalid_value: listen.addr: expected <ip>:<port> (in {})\n",
+                s.file().display()
+            )
+        );
     }
 
     /// Rule 34: the lock is taken and nothing answers: `worker.busy`, never a write.
@@ -233,13 +252,6 @@ mod config {
             "name = \"w1\"\n"
         );
 
-        let out = s.lattice(&["set", "listen.addr", "nope"]);
-        assert!(
-            stderr(&out).contains("config.invalid_value"),
-            "{}",
-            stderr(&out)
-        );
-
         // Rule 35: an edit on disk applies without a restart.
         std::fs::write(s.file(), "name = \"w2\"\n").unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -247,6 +259,8 @@ mod config {
             assert!(Instant::now() < deadline, "reload");
             std::thread::sleep(Duration::from_millis(100));
         }
+
+        failures_name_the_key(&s);
 
         // Specs/11 Invariant 5: a second latticed on the same data dir exits.
         let (_, latticed) = build_daemons();
@@ -258,6 +272,39 @@ mod config {
             stderr(&out).contains("worker.already_running"),
             "{}",
             stderr(&out)
+        );
+    }
+
+    /// Rule 46 with a daemon: the reply holds only the code; the CLI adds the key and the
+    /// expected form, from its request or from the file the daemon read.
+    fn failures_name_the_key(s: &Scratch) {
+        let out = s.lattice(&["set", "listen.addr", "nope"]);
+        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(
+            stderr(&out),
+            "error: config.invalid_value: listen.addr: expected <ip>:<port>\n"
+        );
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_lattice"));
+        s.env(&mut cmd)
+            .env("EDITOR", "printf '[relay]\\nid = \"abc\"\\n' >")
+            .args(["config", "edit"]);
+        let out = cmd.output().unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(
+            stderr(&out),
+            "error: config.invalid_value: relay.id: expected 64 hex digits; the old file stays\n"
+        );
+
+        // Rule 46: a file the daemon cannot read is named, with its path.
+        std::fs::write(s.file(), "[listen]\naddr = \"nope\"\n").unwrap();
+        let out = s.lattice(&["set", "name", "w3"]);
+        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(
+            stderr(&out),
+            format!(
+                "error: config.invalid_value: listen.addr: expected <ip>:<port> (in {})\n",
+                s.file().display()
+            )
         );
     }
 }
