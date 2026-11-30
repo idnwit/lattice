@@ -1,9 +1,10 @@
 # cargo-deny: which crate may use which (.rules/architecture.md › Source-side checks).
 #
-# brickie checks the roads between subsystems; an L0 road opens to every child of the source
-# subsystem. The `wrappers` below close that gap: a guarded crate may be a direct dependency
-# only of the crates listed. A wrappers list on the target also forbids every other crate
-# (for example `lattice-control` or `lattice-deck-ui`) from using it.
+# brickie checks the roads between L0 boxes. A binary leaf's links name exact children, but a
+# road from a composite (`hosts -> net`) opens to every child of `hosts`. The `wrappers` below
+# close that gap: a guarded crate may be a direct dependency only of the crates listed. A
+# wrappers list on the target also forbids every other crate (for example `lattice-control` or
+# `lattice-deck-ui`) from using it.
 #
 # Gate: `cargo deny check bans`. Only bans is checked; advisories and licenses are TBD
 # (.rules/engineering.md › Lints, planned checks).

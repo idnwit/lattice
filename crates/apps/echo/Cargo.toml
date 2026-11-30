@@ -1,6 +1,7 @@
 [package]
 name = "lattice-app-echo"
 description = "Built-in echo app: runner (feature runner) and viewer (feature viewer) over one EchoState. No process. Built to WASM packages (D42)."
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1,0 +1,77 @@
+# lattice-deck
+
+The deck: the native control center UI, built with NSH in pure-Rust mode.
+
+## Responsibilities
+
+- The M1 PoC shell (D40) over `lattice-deck-ui`: tabs, splits, the `+` menu and the app picker
+  of the built-in apps, the close confirmation, and a link status line
+  (`docs/specs/03-sessions.md` › M1 PoC deck).
+- One WASM viewer per live pane (D42), drawn by the view-tree interpreter
+  (`docs/architecture/05-deck.md` › View-tree protocol).
+- Hold the app list (`lattice-builtin-apps`) and serve packages to the worker (D44).
+- The deck side of pairing behind the Add worker dialog (D53; `docs/specs/01-pairing.md`).
+- The link to the active worker over one deck transport (D54; `docs/specs/02-connectivity.md`).
+- One deck per data dir: the `flock` on `<data dir>/deck` (`docs/specs/11-control-socket.md` › rule 2).
+
+Not responsible for:
+
+- A CLI. The deck is GUI-only; `lattice add-deck` runs on the worker (D53).
+- App params. It creates with empty params and links no app crate (D46).
+- Workspace data types, files and components shared with other hosts: `lattice-deck-core` and
+  `lattice-deck-ui` own them.
+
+## Design
+
+Library crate `lattice_deck` plus the `lattice-deck` binary. Public items:
+
+- `DeckApp`: the root NSH component. `nsh.json` names it as `"root"` for the `nsh` CLI's
+  runners (iOS, packaging), through the `lattice-deck/native` module.
+- `hold_deck_dir`: takes the exclusive lock on `<data dir>/deck`. The caller keeps the lock
+  for the life of the process.
+
+Modules:
+
+- `workspace`: tabs, split trees, panes and focus, as data.
+- `link`: the link to the active worker; `instances`: the viewers over it.
+- `notice`: a pane's input notice; `os`: OS network changes and wakes (macOS).
+- `pairing`, `invite`: the Add worker dialog and the deck side of pairing.
+- `net`: the deck transport from the relay setting, its contact, and link dials.
+- `rail`, `status`: the worker rail and the link state.
+- `data`: the data dir. `interp`: the view-tree interpreter. `root`: the shell.
+
+The layout follows the window width. On a phone-width window the workspace shows the focused
+pane only, with a pager (`pane n/m`).
+
+## Usage
+
+Only macOS has a window backend wired in; on other targets the binary does nothing.
+
+```text
+cargo run -p lattice-deck
+LATTICE_DECK_LAYOUT=mobile cargo run -p lattice-deck
+```
+
+| Env var | Effect |
+|---|---|
+| `LATTICE_DATA_DIR` | Data dir; else `~/Library/Application Support/lattice` (macOS, iOS), `$XDG_DATA_HOME/lattice`, or `~/.local/share/lattice` |
+| `LATTICE_DECK_LAYOUT=mobile` | Opens a 390×844 window to show the mobile layout on macOS; default 1440×900 |
+
+A host that mounts the deck itself takes the lock first:
+
+```rust,no_run
+let _deck_lock = lattice_deck::hold_deck_dir(None)?;
+// Mount `lattice_deck::DeckApp` as the NSH app root while `_deck_lock` lives.
+# Ok::<(), &'static str>(())
+```
+
+TBD: should a second deck focus the first instance (`docs/specs/11-control-socket.md` › Open questions)?
+
+## Errors
+
+`hold_deck_dir` returns a code; the binary prints it and exits 1:
+
+- `deck.already_running`: another holder has the lock (another process, or a lock this
+  process still holds).
+- `deck.data_dir`: there is no data dir, or it is unusable (a symlink, another owner, an I/O
+  error).

@@ -41,7 +41,7 @@
 ### Logging, docs, CLI
 
 - Logs: `tracing`, not `log`. Log lifecycle, decisions, and invalid states. No per-byte hot-path logs. No payloads.
-- Every crate has a `//!` doc. Public items get a one-line doc. `cargo doc --no-deps` has zero warnings.
+- Every crate has a `README.md`, included as its only root docs: `#![doc = include_str!("../README.md")]` (BRICKIE.md rule 18). Public items get a one-line doc. `cargo doc --no-deps` has zero warnings.
 - Binary arguments: `clap` derive.
 
 ### Lints

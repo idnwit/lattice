@@ -2,10 +2,10 @@ target/
 .generated/
 /.brickie/
 /.local-evident/
-/crates/deck/shell/.nsh/
+/bins/deck/.nsh/
 .DS_Store
-/crates/deck/ui/.nsh/
-/crates/deck/ui/examples/gallery/.nsh/
-/crates/deck/ui/examples/gallery/target/
-/crates/deck/ui/examples/gallery/Cargo.lock
+/crates/hosts/deck-ui/.nsh/
+/crates/hosts/deck-ui/examples/gallery/.nsh/
+/crates/hosts/deck-ui/examples/gallery/target/
+/crates/hosts/deck-ui/examples/gallery/Cargo.lock
 /.claude/worktrees/

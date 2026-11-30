@@ -1,6 +1,7 @@
 [package]
 name = "lattice-key"
 description = "NodeId and node key (ed25519): sign, verify, encode. No I/O."
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

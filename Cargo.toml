@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*/*"]
+members = ["bins/*", "crates/*/*"]
 # Vendored dependency forks: not ours, never linted or measured as members.
 exclude = ["vendor"]
 
@@ -15,15 +15,15 @@ publish = false
 # Internal crates (map in .rules/architecture.md; edges in brickie.toml and crates/*/brickie.toml).
 lattice-key = { path = "crates/common/key" }
 lattice-files = { path = "crates/common/files" }
-lattice-control = { path = "crates/worker/control" }
-lattice-proc-ipc = { path = "crates/proc/proc-ipc" }
+lattice-control = { path = "crates/hosts/control" }
+lattice-proc-ipc = { path = "crates/hosts/proc-ipc" }
 lattice-transport = { path = "crates/net/transport" }
 lattice-relay-proto = { path = "crates/net/relay-proto" }
 lattice-sync-proto = { path = "crates/net/sync-proto" }
 lattice-quic = { path = "crates/net/quic" }
-lattice-worker = { path = "crates/worker/host" }
-lattice-deck-core = { path = "crates/deck/core" }
-lattice-deck-ui = { path = "crates/deck/ui" }
+lattice-worker = { path = "crates/hosts/worker" }
+lattice-deck-core = { path = "crates/hosts/deck-core" }
+lattice-deck-ui = { path = "crates/hosts/deck-ui" }
 lattice-state = { path = "crates/common/state" }
 lattice-state-macros = { path = "crates/common/state-macros" }
 lattice-app = { path = "crates/apps/app" }

@@ -62,11 +62,33 @@ jobs:
       - run: cargo install cargo-deny --locked --version 0.14.22
       - run: cargo deny check bans
 
+  # The frozen daemon's edges: latticed-proc uses only lattice-proc-ipc and rustix, and
+  # lattice-proc-ipc uses nothing (.rules/architecture.md › Forbidden edges).
+  proc-deps:
+    name: proc-deps
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: scripts/check-proc-deps.sh
+
+  # Each crate's README is its root docs (BRICKIE.md rule 18): intra-doc links must resolve.
+  doc:
+    name: doc
+    runs-on: ubuntu-latest
+    env:
+      RUSTDOCFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo doc --workspace --no-deps --all-features --locked
+
   # Required check. Fan-in so branch rules need only one name.
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [fmt, clippy, test, deny]
+    needs: [fmt, clippy, test, deny, proc-deps, doc]
     runs-on: ubuntu-latest
     steps:
       - run: |

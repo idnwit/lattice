@@ -1,19 +1,4 @@
-//! Built-in app packages, embedded at build time (D44; 06-apps.md, Distribution).
-//!
-//! `build.rs` builds the runner and viewer of every sibling crate with an `app.toml`
-//! (`crates/apps/*/`) to wasm and packs them with that `app.toml` (`lattice-package`). The
-//! deck lists these apps in its `+` menu and serves the bytes to a worker that asks for them
-//! (`BlobRequest`). Workers never link this crate: they ship no app.
-//!
-//! # Usage
-//!
-//! ```
-//! for app in lattice_builtin_apps::PACKAGES {
-//!     let _menu_entry = (app.id, app.name);
-//! }
-//! let echo = lattice_builtin_apps::by_id("dev.lattice.echo");
-//! # let _ = echo;
-//! ```
+#![doc = include_str!("../README.md")]
 
 use lattice_app::PackageHash;
 

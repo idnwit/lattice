@@ -1,32 +1,4 @@
-//! Private data dirs: the exclusive dir lock and atomic file writes under it.
-//!
-//! Owner specs: `docs/specs/11-control-socket.md` › rules 1–2 (one `latticed` per `worker/`
-//! dir, one deck per `deck/` dir) and `docs/specs/10-settings.md` › rule 34 (atomic writes).
-//! Shared by `latticed`, the `lattice` CLI, the worker host, the deck host and the deck. The only I/O is sync `std` and
-//! `flock`: no sockets, no runtime.
-//!
-//! # Usage
-//!
-//! ```no_run
-//! use std::path::Path;
-//! use lattice_files::{DirLock, read_or_empty};
-//!
-//! let dir = Path::new("/tmp/lattice-example/worker");
-//! let lock = DirLock::acquire(dir, 501)?;
-//! let file = dir.join("config.toml");
-//! let old = read_or_empty(&file)?;
-//! lock.write_atomic(&file, &old)?;
-//! # Ok::<(), Box<dyn std::error::Error>>(())
-//! ```
-//!
-//! # Key items
-//!
-//! - [`DirLock`]: the exclusive `flock` on a private dir; [`DirLock::write_atomic`] writes
-//!   under it.
-//! - [`write_atomic`]: temporary file, sync, rename, dir sync. [`write_tmp`] and
-//!   [`TmpFile::commit`] split it for a writer that checks the target before the rename.
-//! - [`LockError`]: why a dir could not be locked.
-//! - [`read_or_empty`]: a missing file reads as empty.
+#![doc = include_str!("../README.md")]
 
 use std::fs::File;
 use std::io::Write;

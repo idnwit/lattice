@@ -1,17 +1,4 @@
-//! `#[interface]` for an app's interface trait (decision D36).
-//!
-//! Use it through `lattice-app` (`#[lattice_app::interface]`). Generated code names
-//! `::lattice_app` and `::lattice_app::__private::serde`, so an app needs no direct path to
-//! either for the generated types.
-//!
-//! Contract: `docs/architecture/06-apps.md` › Interface.
-//! Ported from realtime-workspace rtf-macros `#[rtf::interface]` (RFC-0005 §4, §7), without
-//! drafts: Lattice viewers never predict.
-//!
-//! # Key items
-//!
-//! - [`macro@interface`]: turns `trait XApi: App<..>` into `XApiAction`, `XApiRunner<T>` and
-//!   `XApiClient<C>`.
+#![doc = include_str!("../README.md")]
 
 use proc_macro::TokenStream;
 use proc_macro2::{TokenStream as Tokens, TokenTree};

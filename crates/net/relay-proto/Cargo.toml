@@ -1,6 +1,7 @@
 [package]
 name = "lattice-relay-proto"
 description = "Relay UDP wire codec, token table, relay engine, client registration FSM. Sans-IO."
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
