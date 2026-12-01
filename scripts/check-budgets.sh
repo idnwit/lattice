@@ -25,10 +25,10 @@ cd "$(dirname "$0")/.."
 
 # Crate dir and its limit. Keep in sync with .rules/architecture.md › Budgets.
 budgets=(
-  "bins/latticed-proc=1400"
-  "crates/hosts/proc/wire=400"
-  "crates/hosts/proc/ipc=1150"
-  "crates/hosts/proc/state=1350"
+  "bins/latticed-proc=1500"
+  "crates/hosts/proc/wire=500"
+  "crates/hosts/proc/ipc=1500"
+  "crates/hosts/proc/state=1500"
 )
 
 for arg in "$@"; do

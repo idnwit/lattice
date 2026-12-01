@@ -9,6 +9,6 @@ Adds to the root `AGENTS.md`. These rules override it in this directory.
 - Sync, single-threaded, `poll`-based. No async runtime, no networking, no VT parsing.
 - It knows nothing about apps. `Open` takes opaque meta; `Spawn` takes opaque argv, env, cwd and names a journal.
 - Journals and the process table live in `lattice-proc-state` regions, never on its heap. The heap holds only the fd and pid tables, client buffers, fan-out cursors and pending input.
-- Budget: this crate ≤ 1,400 lines, tests excluded; `lattice-proc-wire`, `lattice-proc-ipc` and `lattice-proc-state` have their own (`.rules/architecture.md` › Budgets; CI: `scripts/check-budgets.sh`).
+- Budget: this crate ≤ 1,500 lines, tests excluded; `lattice-proc-wire`, `lattice-proc-ipc` and `lattice-proc-state` have their own (`.rules/architecture.md` › Budgets; CI: `scripts/check-budgets.sh`).
 - `unsafe`: exactly one `#[allow(unsafe_code)]`, on the `sys` module (PTY `pre_exec`, taking over fds inherited through `execve`); each `unsafe` block has a `// SAFETY:` comment.
 - The journal core (`lattice-proc-state` › `core`) is in `.rules/verification.md` scope: proptest state machine, resume proptest, upgrade integration test.

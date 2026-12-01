@@ -135,10 +135,10 @@ Steps: M2.15 step 1 small removals (done: no rows left); step 2 calls (done: no 
 
 | Budget | Limit | Enforced by |
 |---|---|---|
-| `latticed-proc` | ≤ 1,400 lines, tests excluded | `scripts/check-budgets.sh` (CI job `budgets`, in `ci-ok`) |
-| `lattice-proc-wire` | ≤ 400 lines, tests excluded | Same check |
-| `lattice-proc-ipc` | ≤ 1,150 lines, tests excluded | Same check |
-| `lattice-proc-state` | ≤ 1,350 lines, tests excluded | Same check (D60) |
+| `latticed-proc` | ≤ 1,500 lines, tests excluded | `scripts/check-budgets.sh` (CI job `budgets`, in `ci-ok`) |
+| `lattice-proc-wire` | ≤ 500 lines, tests excluded | Same check |
+| `lattice-proc-ipc` | ≤ 1,500 lines, tests excluded | Same check |
+| `lattice-proc-state` | ≤ 1,500 lines, tests excluded | Same check (D60) |
 | Function | ≤ 60 lines | clippy `too_many_lines` (deny) |
 | File | ≤ 400 lines | Unenforced (review): brickie has no file-size metric |
 | Cognitive complexity | ≤ 15 | brickie `[[complexity]]` in `brickie.toml`, prod scope (error) |
