@@ -2,7 +2,7 @@
 name = "lattice-app-guest"
 description = "WASM guest glue for app runners and viewers (ABI v0, D43): export_runner!, export_viewer!."
 readme = "README.md"
-version.workspace = true
+version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true

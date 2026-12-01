@@ -127,7 +127,7 @@ fn the_upgrade_command_skips_an_equal_version_unless_forced() {
     let version = run(&["--version"]).1;
     assert_eq!(
         version.trim(),
-        format!("latticed-proc {}", env!("CARGO_PKG_VERSION"))
+        format!("latticed-proc {}", common::build_version())
     );
     assert_eq!(run(&["--check-layout", "1"]).0, Some(0));
     assert_eq!(run(&["--check-layout", "2"]).0, Some(1));

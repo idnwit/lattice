@@ -1,17 +1,21 @@
 name: release artifacts
 
-# Builds the binaries, the macOS deck app and the relay image, then publishes them.
+# Builds the binaries, the macOS deck app and the relay image, then publishes them (D62).
 #
-# - push to main: the rolling `dev` prerelease and ghcr.io/<owner>/lattice-relay:dev.
-# - release published (v*), or a dispatch with `tag`: uploads to that release and tags
-#   the image `X.Y.Z` and `latest`. release-plz creates releases with GITHUB_TOKEN, which
-#   fires no `release` event, so release-plz.yml dispatches this workflow per tag.
+# - push to main: every binary into the rolling `dev` prerelease, and
+#   ghcr.io/<owner>/lattice-relay:dev.
+# - release published (`<package>-vX.Y.Z` of a binary), or a dispatch with `tag`: builds only
+#   that package, uploads it to that release, then refreshes the rolling `stable` release.
+#   A lattice-relay release also tags the image `X.Y.Z` and `latest`. release-plz creates
+#   releases with GITHUB_TOKEN, which fires no `release` event, so release-plz.yml dispatches
+#   this workflow per binary tag.
 # - dispatch without `tag`: builds everything, publishes nothing (a dry run from a branch).
 #
-# Assets: lattice-{worker,relay}-<target>.tar.gz and lattice-deck-<target>.zip, each with a
-# `.sha256`. install.sh picks the one for the machine it runs on.
-# latticed-proc has its own version, which release-plz never tags (14-proc-state.md, rule 22):
-# every worker archive still carries it, built from the workspace tag.
+# Assets (docs/specs/10-settings.md, Install): <package>-<target>.tar.gz for latticed,
+# latticed-proc, lattice and lattice-relay, and lattice-deck-aarch64-apple-darwin.zip, each
+# with a `.sha256`; plus versions.txt, one `<package> <build version>` line per binary.
+# Every build sets LATTICE_BUILD_SHA (12 hex digits of the commit): `--version` prints
+# X.Y.Z+<sha>. install.sh picks the assets for the machine it runs on.
 
 on:
   push:
@@ -21,7 +25,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to publish to (vX.Y.Z). Empty: build only."
+        description: "Binary release tag to publish to (<package>-vX.Y.Z). Empty: build only."
         required: false
         default: ""
 
@@ -36,24 +40,30 @@ env:
   CARGO_TERM_COLOR: always
   # The nsh CLI release. Must match the `nsh-core` pin in bins/deck/Cargo.toml and crates/hosts/deck-ui/Cargo.toml.
   NSH_VERSION: v0.7.0
+  # The packages with a release (release-plz.toml). Each binary is named as its package.
+  BINARIES: latticed latticed-proc lattice lattice-deck lattice-relay
 
 jobs:
   plan:
     name: plan
-    # Versioned releases only: the rolling `dev` prerelease is made by this workflow itself.
-    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
+    # Binary releases only: `stable` and `dev` are made by this workflow itself.
+    if: github.event_name != 'release' || contains(github.event.release.tag_name, '-v')
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.plan.outputs.tag }}
       ref: ${{ steps.plan.outputs.ref }}
       publish: ${{ steps.plan.outputs.publish }}
+      bins: ${{ steps.plan.outputs.bins }}
+      deck: ${{ steps.plan.outputs.deck }}
+      relay: ${{ steps.plan.outputs.relay }}
+      sha: ${{ steps.versions.outputs.sha }}
+      deck_version: ${{ steps.versions.outputs.deck_version }}
     steps:
       - id: plan
         env:
           EVENT: ${{ github.event_name }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
           INPUT_TAG: ${{ inputs.tag }}
-          REF: ${{ github.ref }}
           SHA: ${{ github.sha }}
         run: |
           case "$EVENT" in
@@ -63,13 +73,60 @@ jobs:
               if [ -n "$INPUT_TAG" ]; then tag="$INPUT_TAG"; ref="$INPUT_TAG"; publish=true
               else tag=dev; ref="$SHA"; publish=false; fi ;;
           esac
-          case "$tag" in dev|v[0-9]*) ;; *) echo "bad tag: $tag"; exit 1 ;; esac
-          { echo "tag=$tag"; echo "ref=$ref"; echo "publish=$publish"; } >> "$GITHUB_OUTPUT"
-          echo "tag=$tag ref=$ref publish=$publish"
+          if [ "$tag" = dev ]; then
+            packages="$BINARIES"
+          else
+            package="${tag%-v*}"
+            version="${tag##*-v}"
+            case " $BINARIES " in *" $package "*) ;; *) echo "bad tag: $tag (not <binary package>-vX.Y.Z)"; exit 1 ;; esac
+            case "$version" in [0-9]*.[0-9]*.[0-9]*) ;; *) echo "bad tag: $tag (not <binary package>-vX.Y.Z)"; exit 1 ;; esac
+            packages="$package"
+          fi
+          bins=""
+          deck=false
+          relay=false
+          for p in $packages; do
+            case "$p" in
+              lattice-deck) deck=true ;;
+              lattice-relay) relay=true; bins="${bins:+$bins }$p" ;;
+              *) bins="${bins:+$bins }$p" ;;
+            esac
+          done
+          {
+            echo "tag=$tag"; echo "ref=$ref"; echo "publish=$publish"
+            echo "packages=$packages"; echo "bins=$bins"; echo "deck=$deck"; echo "relay=$relay"
+          } >> "$GITHUB_OUTPUT"
+          echo "tag=$tag ref=$ref publish=$publish packages=$packages"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.plan.outputs.ref }}
+      # versions.txt: each package's build version, as its `--version` prints it. The
+      # binaries job checks that on Linux x86_64. The pinned toolchain reads the manifests
+      # (an older cargo fails on them); rustup installs it on first use.
+      - id: versions
+        env:
+          PACKAGES: ${{ steps.plan.outputs.packages }}
+        run: |
+          sha=$(git rev-parse HEAD | cut -c1-12)
+          meta=$(cargo metadata --no-deps --format-version 1 --offline)
+          mkdir -p versions
+          for p in $PACKAGES; do
+            v=$(jq -r --arg p "$p" '.packages[] | select(.name == $p) | .version' <<<"$meta")
+            [ -n "$v" ] || { echo "no package $p"; exit 1; }
+            echo "$p $v+$sha"
+          done > versions/versions.txt
+          cat versions/versions.txt
+          deck_version=$(jq -r '.packages[] | select(.name == "lattice-deck") | .version' <<<"$meta")
+          { echo "sha=$sha"; echo "deck_version=$deck_version"; } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: versions
+          path: versions/versions.txt
 
   binaries:
     name: binaries ${{ matrix.target }}
     needs: plan
+    if: needs.plan.outputs.bins != ''
     strategy:
       fail-fast: false
       matrix:
@@ -84,35 +141,53 @@ jobs:
           - target: x86_64-apple-darwin
             os: macos-latest
     runs-on: ${{ matrix.os }}
+    env:
+      LATTICE_BUILD_SHA: ${{ needs.plan.outputs.sha }}
+      BINS: ${{ needs.plan.outputs.bins }}
+      TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.plan.outputs.ref }}
       # rust-toolchain.toml pins the toolchain; rustup installs it on first use.
       - name: Add the target
-        run: rustup target add "${{ matrix.target }}"
+        run: rustup target add "$TARGET"
       - name: musl C toolchain
         if: contains(matrix.target, 'musl')
         run: |
           sudo apt-get update
           sudo apt-get install -y musl-tools
-          echo "CC_$(echo '${{ matrix.target }}' | tr '-' '_')=musl-gcc" >> "$GITHUB_ENV"
+          echo "CC_$(echo "$TARGET" | tr '-' '_')=musl-gcc" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
       - name: Build
         run: |
           export RUSTFLAGS="--remap-path-prefix=${HOME}=~ --remap-path-prefix=$(pwd)=."
-          cargo build --release --locked --target "${{ matrix.target }}" \
-            -p latticed -p latticed-proc -p lattice -p lattice-relay
-      - name: Package
-        env:
-          TARGET: ${{ matrix.target }}
+          set --
+          for p in $BINS; do set -- "$@" -p "$p"; done
+          cargo build --release --locked --target "$TARGET" "$@"
+      - uses: actions/download-artifact@v4
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        with:
+          name: versions
+          path: versions
+      # versions.txt must say what `--version` prints (install.sh compares the two).
+      - name: Check the build versions
+        if: matrix.target == 'x86_64-unknown-linux-musl'
         run: |
-          out="target/${TARGET}/release"
+          for p in $BINS; do
+            got=$("target/${TARGET}/release/$p" --version)
+            want=$(awk -v p="$p" '$1 == p' versions/versions.txt)
+            [ "$got" = "$want" ] || { echo "$p --version: got '$got', versions.txt: '$want'"; exit 1; }
+            echo "$got"
+          done
+      - name: Package
+        run: |
           mkdir -p dist
-          tar -C "$out" -czf "dist/lattice-worker-${TARGET}.tar.gz" latticed latticed-proc lattice
-          tar -C "$out" -czf "dist/lattice-relay-${TARGET}.tar.gz" lattice-relay
+          for p in $BINS; do
+            tar -C "target/${TARGET}/release" -czf "dist/${p}-${TARGET}.tar.gz" "$p"
+          done
           scripts/sha256-files.sh dist/*.tar.gz
       - uses: actions/upload-artifact@v4
         with:
@@ -122,7 +197,10 @@ jobs:
   deck:
     name: deck aarch64-apple-darwin
     needs: plan
+    if: needs.plan.outputs.deck == 'true'
     runs-on: macos-latest
+    env:
+      LATTICE_BUILD_SHA: ${{ needs.plan.outputs.sha }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -138,9 +216,14 @@ jobs:
           got=$("$HOME/.nsh/bin/nsh" --version)
           echo "$got"
           case "$got" in *"${NSH_VERSION#v}"*) ;; *) echo "expected nsh ${NSH_VERSION#v}" >&2; exit 1 ;; esac
+      # The bundle version is lattice-deck's crate version, the build number this run's (D62).
       - name: Package Lattice.app
         working-directory: bins/deck
-        run: nsh package --target macos -o ../../dist-app
+        env:
+          DECK_VERSION: ${{ needs.plan.outputs.deck_version }}
+        run: |
+          nsh package --target macos --app-version "$DECK_VERSION" --build "$GITHUB_RUN_NUMBER" \
+            -o ../../dist-app
       - name: Zip
         run: |
           mkdir -p dist
@@ -154,8 +237,11 @@ jobs:
   publish:
     name: publish ${{ needs.plan.outputs.tag }}
     needs: [plan, binaries, deck]
-    # A missing deck build (macOS runner down) must not block the Linux and relay assets.
-    if: ${{ !cancelled() && needs.plan.outputs.publish == 'true' && needs.binaries.result == 'success' }}
+    # A missing deck build (macOS runner down) must not block the other `dev` assets.
+    if: >-
+      ${{ !cancelled() && needs.plan.outputs.publish == 'true'
+      && needs.binaries.result != 'failure'
+      && (needs.binaries.result == 'success' || needs.deck.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -171,22 +257,55 @@ jobs:
           TAG: ${{ needs.plan.outputs.tag }}
           REF: ${{ needs.plan.outputs.ref }}
         run: |
-          cp install.sh dist/
+          # versions.txt lists only the packages whose assets were built.
+          while read -r p v; do
+            case "$p" in
+              lattice-deck) asset=lattice-deck-aarch64-apple-darwin.zip ;;
+              *) asset="${p}-x86_64-unknown-linux-musl.tar.gz" ;;
+            esac
+            if [ -e "dist/${asset}" ]; then echo "$p $v"; else echo "no assets for $p" >&2; fi
+          done < dist/versions.txt > versions.txt
+          cat versions.txt
+          rm dist/versions.txt
           if [ "$TAG" = dev ]; then
+            cp install.sh dist/
             gh release delete dev --cleanup-tag --yes || true
             gh release create dev dist/* \
               --target "$REF" \
               --prerelease \
               --title "dev (rolling)" \
-              --notes "Rolling build of \`main\` at commit ${REF}. Not a stable release."
+              --notes "Rolling build of \`main\` at commit ${REF}. Not a stable release. versions.txt lists each binary's build version."
           else
             gh release upload "$TAG" dist/* --clobber
           fi
+          # gh uploads files concurrently, so versions.txt goes in a call of its own, after
+          # every asset succeeded: once it is there, the assets are too (release-stable.sh).
+          gh release upload "$TAG" versions.txt --clobber
+
+  # One update at a time. A newer run waiting here cancels an older waiting one, which
+  # loses nothing: the script rereads the newest release of every binary.
+  stable:
+    name: stable after ${{ needs.plan.outputs.tag }}
+    needs: [plan, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.plan.outputs.tag != 'dev' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release-stable
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+      - name: Refresh the stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: scripts/release-stable.sh install.sh
 
   relay-image:
     name: relay image ${{ needs.plan.outputs.tag }}
     needs: [plan, binaries]
-    if: needs.plan.outputs.publish == 'true'
+    if: needs.plan.outputs.publish == 'true' && needs.plan.outputs.relay == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -211,9 +330,12 @@ jobs:
           cp -R docker/data "$ctx/data"
           tar -xzf dist/lattice-relay-x86_64-unknown-linux-musl.tar.gz -C "$ctx/amd64"
           tar -xzf dist/lattice-relay-aarch64-unknown-linux-musl.tar.gz -C "$ctx/arm64"
+      # `latest` only for the newest lattice-relay release: a re-run of an older tag must
+      # not move it back.
       - name: Tags
         id: tags
         env:
+          GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.plan.outputs.tag }}
           REF: ${{ needs.plan.outputs.ref }}
           OWNER: ${{ github.repository_owner }}
@@ -222,7 +344,11 @@ jobs:
           if [ "$TAG" = dev ]; then
             tags="${image}:dev,${image}:sha-$(echo "$REF" | cut -c1-12)"
           else
-            tags="${image}:${TAG#v},${image}:latest"
+            tags="${image}:${TAG##*-v}"
+            newest=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName' \
+              | grep -E '^lattice-relay-v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+            if [ "$newest" = "$TAG" ]; then tags="${tags},${image}:latest"
+            else echo "${TAG} is not the newest lattice-relay release (${newest}): latest stays"; fi
           fi
           echo "image=$image" >> "$GITHUB_OUTPUT"
           echo "tags=$tags" >> "$GITHUB_OUTPUT"

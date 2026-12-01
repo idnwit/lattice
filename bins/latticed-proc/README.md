@@ -44,14 +44,15 @@ With no arguments it serves. Start it before `latticed`:
 
 ```text
 latticed-proc                      # serve
-latticed-proc --version            # print `latticed-proc <version>` (its own version)
+latticed-proc --version            # print `latticed-proc <build version>`
 latticed-proc --check-layout 1     # exit 0 when this binary reads region layout 1
 latticed-proc upgrade [--force]    # make the running daemon this binary, in place
 ```
 
-The version is the daemon's own, not the workspace version: every change to this crate or
-to `crates/hosts/proc/` (`lattice-proc-wire`, `lattice-proc-ipc`, `lattice-proc-state`) raises
-it, and an equal version is never upgraded (`docs/architecture/14-proc-state.md` rules 20–22).
+The build version is this crate's version, plus `+<sha>` when CI set `LATTICE_BUILD_SHA`
+(the commit, 12 hex digits). `upgrade` compares the whole string: an equal one is never
+upgraded, and a build of another commit always is (`docs/architecture/14-proc-state.md`
+rules 11, 12, 20–22).
 
 `upgrade` exits 0 when the daemon now runs this version (or already did; `--force` upgrades
 anyway), 1 when the upgrade failed and the old daemon still serves, 2 when the running daemon

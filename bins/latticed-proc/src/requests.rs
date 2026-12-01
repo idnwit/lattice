@@ -51,7 +51,7 @@ impl Server {
             Request::Hello { .. } => Some(Reply::Hello {
                 version: PROTOCOL_VERSION,
                 features: FEATURE_UPGRADE,
-                proc_version: Some(crate::VERSION.to_owned()),
+                proc_version: Some(crate::version()),
             }),
             Request::Open(spec) => self.open(spec),
             Request::Spawn(spec) => self.spawn(&spec),

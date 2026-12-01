@@ -1,7 +1,7 @@
 # 10 — Settings
 
 Status: draft
-Owns: the settings registry, scopes and precedence, the settings editor, the worker config file and its `worker/config` stream, the `lattice config` CLI, the relay prompt of `install.sh`.
+Owns: the settings registry, scopes and precedence, the settings editor, the worker config file and its `worker/config` stream, the `lattice config` CLI, the relay prompt, release channels and per-binary updates of `install.sh`.
 Implemented (M2.11, partial): Worker config, CLI, and Install, in `lattice-control`, `latticed`, `lattice`, and `install.sh`. The first-contact pin (rules 39–40) landed with M2.8. The deck reads its Connectivity keys `relay` and `relay_id` from `deck/settings.toml` and writes the pin (M2.13, rules 29a–29b). Planned: the registry, the editor, and the `worker/config` stream (rule 15).
 Link behavior and relay status: [02-connectivity.md](02-connectivity.md). Relay mechanism: [architecture/01-transport.md](../architecture/01-transport.md). Decision: D51.
 
@@ -168,6 +168,32 @@ Relay for this worker:
 52. `install.sh` never changes an existing `config.toml`: with the file present it skips rule 51's `set`. It prints the current `relay.addr` instead. With `--relay` or `LATTICE_RELAY` it also prints a warning that the file was left unchanged.
 53. `--dry-run` prints the relay it would write and asks nothing (proposed).
 
+#### Channels and versions
+
+Per-binary releases and the rolling channels: D62.
+
+53a. `--version stable|dev` (or `LATTICE_VERSION`) picks the release channel; the default is `stable`. `latest` means `stable`. Any other value fails: `invalid --version '<value>' (use stable or dev)`.
+53b. With no `stable` release yet, the installer uses `dev` and prints `no stable release yet, using the rolling dev build`. Only an HTTP 404 for `stable`'s `versions.txt` means that. Any other failure stops the install with the error of `curl` or `wget`.
+53c. The installer reads the channel's `versions.txt`: one line `<package> <build version>` per binary. A binary missing from it fails the install. All binaries come from that one channel.
+53d. Per binary of the chosen components, the installer compares that build version with the second field of the installed `<bin dir>/<binary> --version`. Equal: it prints `<binary> <build version> is current` and downloads nothing. Otherwise, a missing or failing binary included, it downloads that binary's asset, checks its sha256, and replaces it. The `--version` probe gets 3 s; a timeout or empty output counts as another version. An old `latticed-proc` without `--version` would serve instead of answering.
+53e. The installer replaces nothing until every needed line is found and every needed asset is downloaded and checked. A failure before that leaves every installed binary as it was.
+53f. The deck has no `--version`: `install.sh deck` always downloads and replaces `Lattice.app`.
+53g. `--dry-run` uses no network, so it cannot read `versions.txt`. Per binary it prints the installed build version (`none` when missing) and the asset URL, fetched only when the channel lists another version. Each conditional service step prints under a `# if <condition>:` line, such as `# if latticed or latticed-proc changed, or latticed-proc upgraded:`.
+
+| Binary | Package | Asset (`<target>`: the machine's Rust target) |
+|---|---|---|
+| `latticed` | `latticed` | `latticed-<target>.tar.gz` |
+| `latticed-proc` | `latticed-proc` | `latticed-proc-<target>.tar.gz` |
+| `lattice` | `lattice` | `lattice-<target>.tar.gz` |
+| `lattice-relay` | `lattice-relay` | `lattice-relay-<target>.tar.gz` |
+| `Lattice.app` | `lattice-deck` | `lattice-deck-aarch64-apple-darwin.zip` |
+
+Each asset has a `<asset>.sha256` beside it.
+
+53h. `stable` lists a binary in `versions.txt` only once all its assets are there. While a newer release replaces them, an asset and its `.sha256` may briefly not match. The install then fails with `checksum mismatch`, and a rerun succeeds.
+
+TBD: pin one binary to a version (`--pin <package>=<version>`)?
+
 #### User services
 
 Planned (M2.11). Pairing and serving need a running `latticed` (D53), so the installer starts both daemons.
@@ -175,7 +201,7 @@ Planned (M2.11). Pairing and serving need a running `latticed` (D53), so the ins
 54. `install.sh worker` (and `all`) installs `latticed-proc` and `latticed` as user services and starts them: `systemctl --user` units on Linux, LaunchAgents on macOS.
 55. `latticed-proc` starts before `latticed` (04-worker.md, `latticed` start order). Each restarts on failure with backoff, and stops after 5 failures in 60 s (proposed).
 56. `--no-service` skips rules 54–55. The installer then prints how to start both daemons by hand.
-57. Re-install replaces the binaries and restarts `latticed` (proposed). It keeps the replaced `latticed-proc` as `latticed-proc.prev`. A running `latticed-proc` of another version upgrades in place: same pid, no process dies (D11, D60; [14-proc-state.md](../architecture/14-proc-state.md) rules 11–19). An equal version is left alone. A running daemon that predates in-place upgrades keeps running; the installer prints that a restart, which ends sessions, starts the new binary.
+57. Re-install replaces only the binaries whose build version changed (rule 53d). It keeps a replaced `latticed-proc` as `latticed-proc.prev`. Whenever `latticed-proc` runs, the installer runs `latticed-proc upgrade`. A daemon of another build version upgrades in place: same pid, no process dies (D11, D60; [14-proc-state.md](../architecture/14-proc-state.md) rules 11–19). An equal one is left alone, so a rerun retries a failed upgrade. A running daemon that predates in-place upgrades keeps running; the installer prints that a restart, which ends sessions, starts the new binary. `latticed` restarts when it or `latticed-proc` was replaced, or `latticed-proc` upgraded in place; otherwise it is only started when it is not running (proposed).
 58. A missing service manager (no user systemd, for example in a container) prints a warning and continues as `--no-service`.
 
 TBD: unit and agent names, file locations, log locations, and whether user services start at boot without a login (`loginctl enable-linger`)?

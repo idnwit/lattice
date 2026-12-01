@@ -73,17 +73,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: scripts/check-proc-deps.sh
 
-  # The frozen daemon's own version grows with every change to it or crates/hosts/proc/
-  # (docs/architecture/14-proc-state.md, rule 21). Compares HEAD with its merge base.
-  proc-version:
-    name: proc-version
+  # Release scripts on fakes: the rolling `stable` release and install.sh's per-binary
+  # updates (D62; docs/specs/10-settings.md, Install).
+  release-scripts:
+    name: release-scripts
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - run: scripts/check-proc-version-test.sh
-      - run: scripts/check-proc-version.sh
+      - run: scripts/release-stable-test.sh
+      - run: scripts/install-test.sh
 
   # Per-crate line budgets of the frozen daemon's crates, tests excluded
   # (.rules/architecture.md › Budgets). The test checks the counting rule.
@@ -111,7 +109,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [fmt, clippy, test, deny, proc-deps, proc-version, budgets, doc]
+    needs: [fmt, clippy, test, deny, proc-deps, release-scripts, budgets, doc]
     runs-on: ubuntu-latest
     steps:
       - run: |

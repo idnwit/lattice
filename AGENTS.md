@@ -64,8 +64,8 @@ Build, run and test locally through `cargo gc` (`.rules/engineering.md`, Rust).
 brickie check --measure --format short
 cargo deny check bans   # deny.toml `wrappers`: which crate may use which
 scripts/check-proc-deps.sh   # latticed-proc uses only lattice-proc-ipc, lattice-proc-state and rustix
-scripts/check-proc-version.sh   # a change to latticed-proc or crates/hosts/proc/ bumps latticed-proc's own version
 scripts/check-budgets.sh   # per-crate line budgets, tests excluded
+scripts/release-stable-test.sh && scripts/install-test.sh   # the rolling stable release and install.sh updates, on fakes (D62)
 ```
 
 Later, as each lands: `cargo deny check` (advisories, licenses), proptest with `PROPTEST_RNG_SEED`.

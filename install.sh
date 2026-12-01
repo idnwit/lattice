@@ -7,26 +7,29 @@
 #   relay   lattice-relay (Linux, macOS; Docker: ghcr.io/idnwit/lattice-relay)
 #   deck    Lattice.app into ~/Applications (macOS on Apple silicon)
 #   all     worker and relay, plus deck on macOS
-# Options: --version dev|latest|vX.Y.Z (default latest; falls back to dev when no versioned
-# release exists), --bin-dir DIR (default ~/.local/bin), --app-dir DIR (default
+# Options: --version stable|dev (default stable, `latest` means stable; falls back to dev when
+# no stable release exists), --bin-dir DIR (default ~/.local/bin), --app-dir DIR (default
 # ~/Applications), --dry-run (print the plan, the relay, unit files and commands; no network,
 # no writes, no questions), --relay URL|none (the worker's home relay; asked on the tty
 # otherwise), --no-service (do not install the worker services).
+# Each binary has its own version: a binary whose `--version` equals the channel's
+# versions.txt is kept, every other one is downloaded and its sha256 checked. The deck is
+# always replaced (docs/specs/10-settings.md, Install rules 53a-53h; D62).
 # Env: LATTICE_VERSION, LATTICE_BIN_DIR, LATTICE_APP_DIR, LATTICE_RELAY (flags win);
 # LATTICE_RELEASES_URL (a mirror laid out like GitHub releases).
 # Worker: the relay goes into config.toml through `lattice config set relay.addr` (an existing
 # config.toml is never changed), then latticed-proc and latticed run as user services:
 # systemd user units lattice-proc.service and lattice-daemon.service on Linux, LaunchAgents
 # dev.lattice.proc and dev.lattice.daemon on macOS (docs/specs/10-settings.md, Install).
-# A running latticed-proc of another version becomes the new binary in place, without
-# ending a session; the replaced binary stays as latticed-proc.prev
-# (docs/architecture/14-proc-state.md).
+# A running latticed-proc of another build version becomes the new binary in place, without
+# ending a session; the replaced binary stays as latticed-proc.prev (docs/architecture/14-proc-state.md).
+# latticed restarts only when it or latticed-proc was replaced, or latticed-proc upgraded.
 set -eu
 
 REPO="idnwit/lattice"
 BASE="${LATTICE_RELEASES_URL:-https://github.com/${REPO}/releases}"
 
-version="${LATTICE_VERSION:-latest}"
+version="${LATTICE_VERSION:-stable}"
 bin_dir="${LATTICE_BIN_DIR:-${HOME:-}/.local/bin}"
 app_dir="${LATTICE_APP_DIR:-${HOME:-}/Applications}"
 dry_run=0
@@ -49,16 +52,16 @@ while [ $# -gt 0 ]; do
     --relay) [ $# -ge 2 ] || die "--relay needs a value"; relay="$2"; shift 2 ;;
     --relay=*) relay="${1#*=}"; shift ;;
     --no-service) no_service=1; shift ;;
-    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument: $1 (see --help)" ;;
   esac
 done
 [ -n "$components" ] || components="worker"
 
 case "$version" in
-  dev|latest|v[0-9]*) ;;
-  [0-9]*) version="v${version}" ;;
-  *) die "invalid --version '${version}' (use dev, latest or vX.Y.Z)" ;;
+  stable|dev) ;;
+  latest) version=stable ;;
+  *) die "invalid --version '${version}' (use stable or dev)" ;;
 esac
 [ -n "$bin_dir" ] || die "empty bin dir (set --bin-dir or HOME)"
 # Service units name binaries by absolute path.
@@ -93,11 +96,54 @@ for c in $components; do
   esac
 done
 
-asset_of() { # $1 = component
+# The binaries of a component; each is named as its package (Install rule 53g table).
+bins_of() { # $1 = component
+  case "$1" in
+    worker) echo "latticed latticed-proc lattice" ;;
+    relay) echo "lattice-relay" ;;
+  esac
+}
+
+asset_of() { # $1 = binary, or deck
   case "$1" in
     deck) echo "lattice-deck-${target}.zip" ;;
-    *) echo "lattice-$1-${target}.tar.gz" ;;
+    *) echo "$1-${target}.tar.gz" ;;
   esac
+}
+
+# The installed binary's build version: the second field of its `--version`; empty when it
+# is missing, fails, or answers nothing within 3 s (rule 53d: a latticed-proc older than
+# `--version` serves instead).
+installed_version() { # $1 = binary
+  [ -x "${bin_dir}/$1" ] || return 0
+  probe=$(mktemp) || return 0
+  "${bin_dir}/$1" --version >"$probe" 2>/dev/null </dev/null &
+  probe_pid=$!
+  n=0
+  while kill -0 "$probe_pid" 2>/dev/null && [ "$n" -lt 30 ]; do
+    sleep 0.1
+    n=$((n + 1))
+  done
+  if kill -0 "$probe_pid" 2>/dev/null; then
+    kill "$probe_pid" 2>/dev/null || true
+    sleep 0.2
+    kill -9 "$probe_pid" 2>/dev/null || true
+    : > "$probe"
+  fi
+  wait "$probe_pid" 2>/dev/null || true
+  awk 'NR == 1 { print $2 }' "$probe"
+  rm -f "$probe"
+}
+
+# Binaries this run replaced (rule 57: what restarts depends on it).
+changed=""
+is_changed() { # $1 = binary
+  case " ${changed} " in *" $1 "*) return 0 ;; *) return 1 ;; esac
+}
+# Rule 57: latticed restarts when it or latticed-proc was replaced, or the running
+# latticed-proc upgraded in place.
+latticed_stale() {
+  is_changed latticed || is_changed latticed-proc || [ "${proc_upgraded:-0}" = 1 ]
 }
 
 fetch() { # $1 = url, $2 = output file
@@ -107,6 +153,24 @@ fetch() { # $1 = url, $2 = output file
 }
 
 warn() { echo "install.sh: warning: $*" >&2; }
+
+# Like fetch, but tells a missing file from a failure: 0 fetched, 4 HTTP 404, 1 any other
+# failure (its error printed).
+fetch_or_404() { # $1 = url, $2 = output file
+  if command -v curl >/dev/null 2>&1; then
+    code=$(curl -sSL -o "$2" -w '%{http_code}' "$1") || return 1
+    case "$code" in
+      2??) return 0 ;;
+      404) return 4 ;;
+      *) echo "install.sh: $1: HTTP ${code}" >&2; return 1 ;;
+    esac
+  elif command -v wget >/dev/null 2>&1; then
+    if err=$(wget -q --server-response "$1" -O "$2" 2>&1); then return 0; fi
+    case "$err" in *" 404 "*) return 4 ;; esac
+    echo "$err" >&2
+    return 1
+  else die "need curl or wget"; fi
+}
 
 # Prints a command; runs it unless --dry-run.
 run() {
@@ -277,18 +341,23 @@ have_user_systemd() {
 manual_start() { echo "start the worker by hand: latticed-proc & latticed"; }
 
 # Rules 11-13 and 19 (docs/architecture/14-proc-state.md): the running latticed-proc becomes
-# the new binary in place (same pid, no session ends); an equal version is left alone. Args:
-# an env prefix for the command (none, or `env TMPDIR=...`). Prints what happened and never
-# fails. Sets proc_old=1 when the running daemon predates in-place upgrades.
+# the new binary in place (same pid, no session ends). Runs whenever the daemon runs (rule
+# 57): the command leaves an equal build version alone, so a rerun retries a failed upgrade.
+# Args: an env prefix for the command (none, or `env TMPDIR=...`). Prints what happened and
+# never fails. Sets proc_upgraded=1 when the daemon became the new binary, proc_old=1 when it
+# predates in-place upgrades.
 proc_upgrade() {
   proc_old=0
+  proc_upgraded=0
   if [ "$dry_run" = 1 ]; then
     echo "+ ${*:+$* }${bin_dir}/latticed-proc upgrade"
     return 0
   fi
   if out=$("$@" "${bin_dir}/latticed-proc" upgrade 2>&1); then st=0; else st=$?; fi
   case "$st" in
-    0) echo "$out" ;;
+    0)
+      echo "$out"
+      case "$out" in *"upgraded in place"*) proc_upgraded=1 ;; esac ;;
     2) proc_old=1 ;;
     *) echo "latticed-proc kept running the old version: ${out#latticed-proc upgrade: }" ;;
   esac
@@ -313,11 +382,20 @@ After=${PROC_UNIT}" "" | write_file "${systemd_dir}/${DAEMON_UNIT}"
   if [ "$dry_run" = 0 ] && systemctl --user is-active --quiet "$PROC_UNIT"; then proc_was_active=1; fi
   run systemctl --user daemon-reload || { warn "systemctl --user daemon-reload failed"; return 0; }
   run systemctl --user enable "$PROC_UNIT" "$DAEMON_UNIT" || { warn "enabling the worker services failed"; return 0; }
-  # Rule 57: a running latticed-proc upgrades in place (start is a no-op then); latticed restarts.
+  # Rule 57: a running latticed-proc upgrades in place when its build version differs (start
+  # is a no-op then). latticed restarts when stale; otherwise start is a no-op while it runs.
   [ "$dry_run" = 0 ] || echo "# if ${PROC_UNIT} is active:"
   if [ "$dry_run" = 1 ] || [ "$proc_was_active" = 1 ]; then proc_upgrade; fi
   run systemctl --user start "$PROC_UNIT" || warn "starting ${PROC_UNIT} failed (journalctl --user -u ${PROC_UNIT})"
-  run systemctl --user restart "$DAEMON_UNIT" || warn "starting ${DAEMON_UNIT} failed (journalctl --user -u ${DAEMON_UNIT})"
+  daemon_action=start
+  if [ "$dry_run" = 1 ]; then
+    echo "# if latticed or latticed-proc changed, or latticed-proc upgraded:"
+    run systemctl --user restart "$DAEMON_UNIT"
+    echo "# else:"
+  elif latticed_stale; then
+    daemon_action=restart
+  fi
+  run systemctl --user "$daemon_action" "$DAEMON_UNIT" || warn "starting ${DAEMON_UNIT} failed (journalctl --user -u ${DAEMON_UNIT})"
   if [ "$proc_old" = 1 ]; then
     echo "latticed-proc kept running: it predates in-place upgrades, so the new binary takes over at its next start. Restarting it now ends running sessions: systemctl --user restart ${PROC_UNIT}"
   fi
@@ -341,6 +419,7 @@ launchd_wait_gone() {
 
 launchd_install() {
   uid=$(id -u)
+  proc_old=0
   # The CLI finds the runtime dir through TMPDIR: give the agents the login session's value.
   mac_tmpdir=$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || true)
   [ -n "$mac_tmpdir" ] || mac_tmpdir="${TMPDIR:-/tmp}"
@@ -352,11 +431,11 @@ launchd_install() {
   <true/>" | write_file "$proc_plist"
   launchd_plist "$DAEMON_LABEL" latticed daemon.log "" | write_file "$daemon_plist"
   # Rules 55 and 57: latticed-proc first; never reload a running one (that ends sessions):
-  # it upgrades in place instead.
+  # a replaced one upgrades in place instead.
   if [ "$dry_run" = 1 ]; then
     echo "# if ${PROC_LABEL} is loaded already:"
     proc_upgrade env TMPDIR="$mac_tmpdir"
-    echo "# else:"
+    echo "# if ${PROC_LABEL} is not loaded:"
     run launchctl enable "gui/${uid}/${PROC_LABEL}"
     run launchctl bootstrap "gui/${uid}" "$proc_plist"
   elif launchctl print "gui/${uid}/${PROC_LABEL}" >/dev/null 2>&1; then
@@ -372,6 +451,14 @@ launchd_install() {
       manual_start
       return 0
     fi
+  fi
+  # Rule 57: a loaded latticed stays unless stale.
+  if [ "$dry_run" = 1 ]; then
+    echo "# if latticed or latticed-proc changed, latticed-proc upgraded, or ${DAEMON_LABEL} is not loaded:"
+  elif ! latticed_stale \
+    && launchctl print "gui/${uid}/${DAEMON_LABEL}" >/dev/null 2>&1; then
+    echo "latticed is current and loaded: left running"
+    return 0
   fi
   # Not loaded yet on a first install: nothing to boot out.
   run launchctl bootout "gui/${uid}/${DAEMON_LABEL}" 2>/dev/null || true
@@ -390,30 +477,30 @@ services_install() {
   esac
 }
 
-# `latest` with no versioned release yet falls back to the rolling dev build.
-if [ "$version" = latest ] && [ "$dry_run" = 0 ]; then
-  probe=$(mktemp)
-  first=$(asset_of "$(echo $plan | cut -d' ' -f1)")
-  if ! fetch "${BASE}/latest/download/${first}.sha256" "$probe" 2>/dev/null; then
-    echo "install.sh: no versioned release yet, using the rolling dev build" >&2
-    version=dev
-  fi
-  rm -f "$probe"
-fi
-case "$version" in
-  latest) base_url="${BASE}/latest/download" ;;
-  *) base_url="${BASE}/download/${version}" ;;
-esac
+base_url() { echo "${BASE}/download/${version}"; }
 
-echo "version:    ${version}"
 echo "target:     ${target}"
 echo "components:${plan}"
 echo "bin dir:    ${bin_dir}"
 case "$plan" in *deck*) echo "app dir:    ${app_dir}" ;; esac
-for c in $plan; do echo "url:        ${base_url}/$(asset_of "$c")"; done
 want_worker=0
 case "$plan" in *worker*) want_worker=1 ;; esac
 if [ "$dry_run" = 1 ]; then
+  # Rule 53g: no network, so no versions.txt: print what is installed and where a changed
+  # binary would come from.
+  if [ "$version" = stable ]; then echo "version:    stable (dev when no stable release exists)"
+  else echo "version:    ${version}"; fi
+  for c in $plan; do
+    if [ "$c" = deck ]; then
+      echo "deck:       always replaced, from $(base_url)/$(asset_of deck)"
+      continue
+    fi
+    for b in $(bins_of "$c"); do
+      v=$(installed_version "$b")
+      if [ -n "$v" ]; then echo "${b}: installed ${v}; from $(base_url)/$(asset_of "$b") unless ${version} lists ${v}"
+      else echo "${b}: installed none; from $(base_url)/$(asset_of "$b")"; fi
+    done
+  done
   if [ "$want_worker" = 1 ]; then
     # Rule 53: print the relay it would write; ask nothing.
     if [ -e "$(config_file)" ]; then echo "relay:      kept ($(config_file) exists)"
@@ -426,8 +513,20 @@ fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
+# Rules 53b-53c: the channel's versions.txt; `stable` falls back to `dev` only while it does
+# not exist (HTTP 404).
+if fetch_or_404 "$(base_url)/versions.txt" "${tmp}/versions.txt"; then st=0; else st=$?; fi
+if [ "$st" = 4 ] && [ "$version" = stable ]; then
+  echo "install.sh: no stable release yet, using the rolling dev build" >&2
+  version=dev
+  fetch "$(base_url)/versions.txt" "${tmp}/versions.txt" || die "download failed: $(base_url)/versions.txt"
+elif [ "$st" != 0 ]; then
+  die "download failed: $(base_url)/versions.txt"
+fi
+echo "version:    ${version}"
+
 download() { # $1 = asset; verifies its sha256
-  url="${base_url}/$1"
+  url="$(base_url)/$1"
   fetch "$url" "${tmp}/$1" || die "download failed: ${url}"
   fetch "${url}.sha256" "${tmp}/$1.sha256" || die "download failed: ${url}.sha256"
   expected=$(awk '{print $1}' "${tmp}/$1.sha256")
@@ -437,40 +536,60 @@ download() { # $1 = asset; verifies its sha256
   [ -n "$expected" ] && [ "$expected" = "$actual" ] || die "checksum mismatch for $1 (expected ${expected}, got ${actual})"
 }
 
-install_bins() { # $1 = asset, rest = binaries in it
-  asset="$1"; shift
+# Rule 53d: fetches binary $1 into ${tmp}/x unless its installed build version is the
+# channel's; adds it to `todo`.
+todo=""
+stage_bin() { # $1 = binary
+  b="$1"
+  want=$(awk -v b="$b" '$1 == b { print $2; exit }' "${tmp}/versions.txt")
+  [ -n "$want" ] || die "$(base_url)/versions.txt lists no ${b}"
+  if [ "$(installed_version "$b")" = "$want" ]; then
+    echo "${b} ${want} is current"
+    return 0
+  fi
+  asset=$(asset_of "$b")
   download "$asset"
-  mkdir -p "${tmp}/x" "$bin_dir"
-  tar -xzf "${tmp}/${asset}" -C "${tmp}/x" "$@"
-  for b in "$@"; do
-    # Rule 17 (docs/architecture/14-proc-state.md): a new latticed-proc whose resume fails
-    # runs the replaced binary, kept beside it. A rerun with the same binary keeps the
-    # older .prev; the rename below replaces the binary in one step.
-    if [ "$b" = latticed-proc ] && [ -e "${bin_dir}/${b}" ] \
-      && ! cmp -s "${bin_dir}/${b}" "${tmp}/x/${b}"; then
-      cp -p "${bin_dir}/${b}" "${bin_dir}/${b}.prev"
-    fi
-    mv -f "${tmp}/x/${b}" "${bin_dir}/.${b}.new"
-    chmod 755 "${bin_dir}/.${b}.new"
-    mv -f "${bin_dir}/.${b}.new" "${bin_dir}/${b}"
-    echo "installed ${bin_dir}/${b}"
-  done
+  mkdir -p "${tmp}/x"
+  tar -xzf "${tmp}/${asset}" -C "${tmp}/x" "$b"
+  echo "$want" > "${tmp}/x/${b}.version"
+  todo="${todo} ${b}"
 }
 
+# Replaces binary $1 with the staged one.
+replace_bin() { # $1 = binary
+  b="$1"
+  mkdir -p "$bin_dir"
+  # Rule 17 (docs/architecture/14-proc-state.md): a new latticed-proc whose resume fails
+  # runs the replaced binary, kept beside it. The same binary again keeps the older .prev;
+  # the rename below replaces the binary in one step.
+  if [ "$b" = latticed-proc ] && [ -e "${bin_dir}/${b}" ] \
+    && ! cmp -s "${bin_dir}/${b}" "${tmp}/x/${b}"; then
+    cp -p "${bin_dir}/${b}" "${bin_dir}/${b}.prev"
+  fi
+  mv -f "${tmp}/x/${b}" "${bin_dir}/.${b}.new"
+  chmod 755 "${bin_dir}/.${b}.new"
+  mv -f "${bin_dir}/.${b}.new" "${bin_dir}/${b}"
+  changed="${changed} ${b}"
+  echo "installed ${bin_dir}/${b} $(cat "${tmp}/x/${b}.version")"
+}
+
+# Rule 53e: every line and every asset first; nothing is replaced before all succeeded.
 for c in $plan; do
   case "$c" in
-    worker) install_bins "$(asset_of worker)" latticed latticed-proc lattice ;;
-    relay) install_bins "$(asset_of relay)" lattice-relay ;;
-    deck)
-      asset=$(asset_of deck)
-      download "$asset"
-      mkdir -p "$app_dir"
-      rm -rf "${app_dir}/Lattice.app"
-      ditto -x -k "${tmp}/${asset}" "$app_dir"
-      echo "installed ${app_dir}/Lattice.app"
-      ;;
+    worker|relay) for b in $(bins_of "$c"); do stage_bin "$b"; done ;;
+    # Rule 53f: the deck has no --version, so it is always replaced.
+    deck) download "$(asset_of deck)" ;;
   esac
 done
+for b in $todo; do replace_bin "$b"; done
+case "$plan" in
+  *deck*)
+    mkdir -p "$app_dir"
+    rm -rf "${app_dir}/Lattice.app"
+    ditto -x -k "${tmp}/$(asset_of deck)" "$app_dir"
+    echo "installed ${app_dir}/Lattice.app"
+    ;;
+esac
 
 case "$plan" in
   *worker*|*relay*)

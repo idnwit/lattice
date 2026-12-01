@@ -3,7 +3,7 @@
 Adds to the root `AGENTS.md`. These rules override it in this directory.
 
 - Frozen daemon. It never restarts for upgrades. Changes here are rare and reviewed.
-- Own version, not the workspace's: `version` in `Cargo.toml`. Bump it by hand with every change to this crate or to `crates/hosts/proc/` (`lattice-proc-wire`, `lattice-proc-ipc`, `lattice-proc-state`; any file but `*.md`, tests included). An equal version is never upgraded, so an unbumped change never reaches a running worker. CI checks it (`scripts/check-proc-version.sh`). release-plz never touches it (`docs/architecture/14-proc-state.md` rules 20–22).
+- Own version, as every crate has (D62): `version` in `Cargo.toml`. release-plz bumps it for a change to this crate or a release of `crates/hosts/proc/`; never bump it by hand. The build version (`X.Y.Z+<sha>` in CI) is what `--version` prints, `Hello.proc_version` carries and `upgrade` compares: an equal one is never upgraded (`docs/architecture/14-proc-state.md` rules 11, 12, 20–22).
 - Upgrades replace its own image: on `Upgrade{path}` it checks the new binary, then `execve`s it with the same pid, children and PTY masters (D60, `docs/architecture/14-proc-state.md`).
 - Dependencies: `lattice-proc-ipc` (and through it `lattice-proc-wire`), `lattice-proc-state`, `rustix`, std. Nothing else. Dev-dependencies: `proptest` only. CI checks it (`scripts/check-proc-deps.sh`).
 - Sync, single-threaded, `poll`-based. No async runtime, no networking, no VT parsing.

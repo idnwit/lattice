@@ -2,7 +2,7 @@
 name = "lattice-deck-ui"
 description = "Deck UI library on NSH: tokens, components, desktop and mobile layouts, viewer contract (D39)."
 readme = "README.md"
-version.workspace = true
+version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true

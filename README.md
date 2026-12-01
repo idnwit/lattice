@@ -45,7 +45,7 @@ Design sources of truth: the [design canvas](https://claude.ai/artifact/XgswugNG
 
 ## Install
 
-Prebuilt from GitHub releases: `latest` is the newest `vX.Y.Z`, `dev` is a rolling build of `main`. The script picks the build for the machine it runs on and checks its sha256.
+Prebuilt from GitHub releases. Each binary has its own version and release (`latticed-v0.1.0`, `latticed-proc-v1.0.1`, …). Two rolling releases collect them: `stable` holds the newest release of each binary, `dev` a build of `main`. The script picks the build for the machine it runs on, downloads only the binaries whose version differs from the installed one, and checks each sha256.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/idnwit/lattice/main/install.sh | sh -s -- worker
@@ -58,13 +58,13 @@ curl -fsSL https://raw.githubusercontent.com/idnwit/lattice/main/install.sh | sh
 | `deck` | `Lattice.app` into `~/Applications` | macOS arm64 |
 | `all` | all of the above that the platform has | |
 
-Options: `--version dev|latest|vX.Y.Z`, `--bin-dir DIR`, `--app-dir DIR`, `--dry-run`, `--relay URL|none` (the worker's home relay; asked on the terminal otherwise), `--no-service` (skip the worker's user services). See [docs/specs/10-settings.md](docs/specs/10-settings.md), Install. The relay also ships as an image:
+Options: `--version stable|dev` (default `stable`), `--bin-dir DIR`, `--app-dir DIR`, `--dry-run`, `--relay URL|none` (the worker's home relay; asked on the terminal otherwise), `--no-service` (skip the worker's user services). See [docs/specs/10-settings.md](docs/specs/10-settings.md), Install. The relay also ships as an image:
 
 ```sh
 docker run -d -p 7400:7400/udp -v lattice-relay:/data ghcr.io/idnwit/lattice-relay:latest
 ```
 
-Builds come from `.github/workflows/release-artifacts.yml`. Every release's notes list the image tags, its digest and a `docker run` example.
+Builds come from `.github/workflows/release-artifacts.yml`. Each `lattice-relay` release's notes list the image tags, its digest and a `docker run` example.
 
 ## Try the M1 PoC (macOS)
 

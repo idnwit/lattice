@@ -2,7 +2,7 @@
 name = "lattice-app"
 description = "App contract (06-apps): App trait, Ctx effects, instance ids and records, worker/apps actions. Sans-IO."
 readme = "README.md"
-version.workspace = true
+version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true

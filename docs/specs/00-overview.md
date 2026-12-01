@@ -90,6 +90,8 @@ Details: [architecture/04-worker.md](../architecture/04-worker.md), [05-deck.md]
 | Contact | How peers reach a node: the address `udp://<node id>@<host>:<port>`. `host:port` is its home relay (its public address) or, with relay `none`, the node itself. No relay id inside (D54; specs/01 › Contact) |
 | Settings registry | The set of setting schemas: platform keys `lattice.*` plus each app's `app.toml` `[settings]`. Only registered keys apply (D51) |
 | Scope | Where a setting value lives: `device` (This deck), `user` (synced Doc), `default` (schema), or `worker` (the worker's `config.toml`) |
+| Release channel | A rolling GitHub release `install.sh` installs from: `stable` (the newest release of each binary) or `dev` (a build of `main`). Lists `versions.txt` (D62; specs/10 › Install) |
+| Build version | A binary's version as its `--version` prints it: `X.Y.Z+<sha>` for a CI build (12 hex digits of the commit), `X.Y.Z` otherwise (D62) |
 
 ## Spec index
 
