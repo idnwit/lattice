@@ -83,7 +83,7 @@ Base set, every crate:
 - Merge method: **rebase only**. Every PR commit lands on `main` as-is, so each must be a clean, conventional, self-contained commit. No merge commits; rebase onto `main` instead.
 - Local check: `git config core.hooksPath .githooks` once per clone (commit-msg hook runs `scripts/check-conventional.sh`).
 - Required checks: `ci-ok` (fmt, clippy, tests), `conventional-title`, `conventional-commits`.
-- Releases: release-plz opens a release PR from commits on `main`. Merging it tags `vX.Y.Z` and creates a GitHub release. Never bump versions by hand.
+- Releases: release-plz opens a release PR from commits on `main`. Merging it tags `vX.Y.Z` and creates a GitHub release. Never bump versions by hand, except `latticed-proc`'s own version: every change to it, `lattice-proc-ipc` or `lattice-proc-state` raises it (`docs/architecture/14-proc-state.md` rules 20–22; CI: `scripts/check-proc-version.sh`).
 - Commit, push, or open PRs only when asked.
 
 ## Security

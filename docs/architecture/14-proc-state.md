@@ -9,7 +9,7 @@ Today a new `latticed-proc` runs only after a restart, and a restart ends every 
 This RFC moves the daemon's state out of its heap into one shared memory region per journal, and lets the daemon `execve` the new binary. `execve` keeps the PID, the children, and every fd without `FD_CLOEXEC`. The new image maps the regions again and goes on.
 Measured (2026-12, C probe of the exact sequence): macOS 15.1 (`shm_open`) and Ubuntu 24.04, Linux 7.0 (`memfd_create`): same PID after `execve`, region bytes intact, PTY master reads and writes, `waitpid` reaps the child.
 `latticed-proc` reports its version. An install whose `latticed-proc` version equals the running one does not touch it.
-TBD: should `latticed-proc` get a version of its own? Today it has the workspace version, so every release upgrades it in place. An own version needs a release-plz setup: a second tag would also start the release artifacts workflow.
+That version is the daemon's own, not the workspace version (rules 20–22). A release that does not change the daemon leaves it running untouched.
 
 ## Options
 
@@ -84,7 +84,7 @@ install.sh                 latticed-proc (old image, pid P)        new binary
  systemctl/launchctl restart latticed   (rule 57; it reconnects and replays)
 ```
 
-11. `latticed-proc --version` prints `latticed-proc <crate version>`. `Reply::Hello` adds an optional tag `proc_version` (string). Older daemons omit it; `latticed` and the upgrade command read that as "unknown, older".
+11. `latticed-proc --version` prints `latticed-proc <version>`, its own version (rule 20). `Reply::Hello` adds an optional tag `proc_version` (string). Older daemons omit it; `latticed` and the upgrade command read that as "unknown, older".
 12. Same version: the installer does nothing to `latticed-proc`. The installer runs `latticed-proc upgrade` whenever the daemon runs; the command compares `Hello.proc_version` with its own version and stops when they are equal. `upgrade --force` upgrades anyway (dev builds share a version).
 13. Different version: `latticed-proc upgrade`, run from the new binary, sends `Hello`, then `Upgrade{path}` (new request type, feature bit `UPGRADE`; v1 messages do not change). `path` is the new binary's absolute path. It then waits up to 10 s for a `Hello` with the new version. The socket is per user and `0600`; any same-user client may upgrade. Exit status: 0 upgraded or equal, 1 failed (the old daemon still serves), 2 the daemon has no `UPGRADE` feature, 3 no daemon answers.
 14. The daemon checks first: it runs `path --check-layout <LAYOUT_VERSION>` as a child, 5 s timeout. Exit 0 means the new binary reads this layout. A relative `path` or a failed check answers `Error{upgrade, "proc.upgrade: <reason>"}` (a new error code, sent only in answer to `Upgrade`) and the daemon keeps running. No process is touched.
@@ -93,6 +93,12 @@ install.sh                 latticed-proc (old image, pid P)        new binary
 17. A region that fails the check: the image `execve`s `latticed-proc.prev` (kept by the installer beside the new binary) with the same arguments; the checks touched no inherited fd. `latticed-proc.prev` itself never falls back. If that fails too, the daemon exits; its processes lose their master and get `SIGHUP`. Rule 14 makes this path rare.
 18. Client connections do not survive. `latticed` sees its proc connection end and exits; its service restarts it (rule 55); restart recovery (`List`, `Subscribe`, replay) rebuilds the runners. The installer also restarts `latticed` (rule 57).
 19. Installer exit status: `0` when the upgrade answered `Hello` with the new version; otherwise it prints `latticed-proc kept running the old version: <reason>` and exits `0` (the old daemon still serves). A daemon without `UPGRADE` gets the First upgrade message below.
+
+## Version
+
+20. `latticed-proc` has its own version, independent of the workspace version: `version` in `bins/latticed-proc/Cargo.toml`, `X.Y.Z`. It starts at `1.0.0`.
+21. Every change to a file under `bins/latticed-proc/`, `crates/hosts/proc-ipc/` or `crates/hosts/proc-state/`, except `*.md`, raises that version by hand. Test-only changes count too: the rule needs no judgment. CI job `proc-version` (in `ci-ok`) runs `scripts/check-proc-version.sh`: the version must be greater than at the PR's merge base.
+22. release-plz never bumps, tags or releases it (`release-plz.toml`, `release = false`). Each workspace release `vX.Y.Z` still ships its binary in the worker archive, built from that tag. So `latticed-proc 1.0.0` may ship in several releases.
 
 ## First upgrade
 
@@ -108,7 +114,8 @@ The daemons running today (`PROTOCOL_VERSION` 1, no `UPGRADE` feature) cannot `e
 ## Rules this changes
 
 - `.rules/architecture.md`: `latticed-proc` may use `lattice-proc-ipc`, `lattice-proc-state`, `rustix`; `lattice-proc-state` only `rustix`. `scripts/check-proc-deps.sh` and `deny.toml` follow. Crates with `unsafe`: `latticed-proc`, `lattice-app-guest`, `lattice-proc-state` (one `#[allow(unsafe_code)]` item each; `latticed-proc`'s also takes over the fds inherited through `execve`). Budget: `lattice-proc-state` ≤ 1,200 lines.
-- `bins/latticed-proc/AGENTS.md`: the same list; the daemon may `execve` itself on `Upgrade`.
+- `bins/latticed-proc/AGENTS.md`: the same list; the daemon may `execve` itself on `Upgrade`; every change raises its own version (rule 21).
+- `.rules/engineering.md` › Commits and PRs: versions are never bumped by hand, except `latticed-proc`'s (rules 20–22).
 - 04-worker.md › Journal: storage moves to regions; rule 6 ("journals live in memory") still holds; sizing rows follow rules 4–8 here.
 - specs/10-settings.md rule 57: re-install upgrades `latticed-proc` in place when its version differs (rules 11–19).
 

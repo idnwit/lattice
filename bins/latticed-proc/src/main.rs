@@ -20,8 +20,8 @@ mod upgrade;
 use std::ffi::OsString;
 use std::process::ExitCode;
 
-/// This binary's version: `--version`, and `proc_version` in `Hello` (14-proc-state.md,
-/// rule 11).
+/// This binary's own version, not the workspace version: `--version`, and `proc_version` in
+/// `Hello` (14-proc-state.md, rules 11 and 20).
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn main() -> ExitCode {

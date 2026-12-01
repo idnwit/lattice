@@ -8,3 +8,15 @@ git_release_enable = true
 semver_check = false
 # Release only when the release PR is merged, not on every push.
 release_always = false
+
+# The frozen daemon has its own version, bumped by hand (docs/architecture/14-proc-state.md,
+# rule 22). release-plz never bumps, tags or releases it; release-artifacts.yml still builds
+# its binary from each workspace release tag. `release = false` alone makes release-plz skip
+# the package (no version, changelog, tag or release); the other keys say the same outright.
+# Keys: https://release-plz.dev/docs/config#the-package-section
+[[package]]
+name = "latticed-proc"
+release = false
+changelog_update = false
+git_tag_enable = false
+git_release_enable = false
