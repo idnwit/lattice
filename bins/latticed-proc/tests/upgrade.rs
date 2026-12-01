@@ -9,13 +9,30 @@
 
 mod common;
 
-use std::io::Read;
-use std::process::Command;
+use std::io::{Read, Write};
+use std::path::Path;
+use std::process::{Command, Stdio};
 
 use common::{connect, jid, open_and_spawn, start};
 use lattice_proc_ipc::{ErrorCode, ExitStatus, Offset, Reply, Request, SOCKET_ENV};
 
 const BIN: &str = env!("CARGO_BIN_EXE_latticed-proc");
+
+/// Writes an executable file through a child `sh`, never through an fd of this process.
+/// Tests run on parallel threads: a sibling that forks while this process holds a write fd
+/// gives its child a copy until that child execs, and running the file meanwhile fails with
+/// `ETXTBSY` (Linux). Test harness only: the daemon is single-threaded and writes no binaries.
+fn write_exec(path: &Path, contents: &[u8]) {
+    let mut sh = Command::new("/bin/sh")
+        .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Dropping stdin closes the pipe: `cat` sees the end.
+    sh.stdin.take().unwrap().write_all(contents).unwrap();
+    assert!(sh.wait().unwrap().success(), "write {}", path.display());
+}
 
 #[test]
 fn an_upgrade_keeps_the_pid_the_journal_and_the_pty() {
@@ -123,13 +140,12 @@ fn a_failed_resume_runs_the_previous_binary_once() {
     let dir = std::env::temp_dir().join(format!("lp-{}-prev", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let new = dir.join("latticed-proc");
-    std::fs::copy(BIN, &new).unwrap();
+    let bin = std::fs::read(BIN).unwrap();
+    write_exec(&new, &bin);
     let marker = dir.join("marker");
     let script = format!("#!/bin/sh\necho \"$@\" > '{}'\n", marker.display());
     let prev = dir.join("latticed-proc.prev");
-    std::fs::write(&prev, script).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&prev, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_exec(&prev, script.as_bytes());
     // fd 97 is not open: the duplicate fails, so the region check fails.
     let status = Command::new(&new)
         .args(["--resume", "97"])
@@ -138,7 +154,7 @@ fn a_failed_resume_runs_the_previous_binary_once() {
     assert!(status.success(), "the script ran in its place: {status}");
     assert_eq!(std::fs::read_to_string(&marker).unwrap(), "--resume 97\n");
 
-    std::fs::copy(BIN, &prev).unwrap();
+    write_exec(&prev, &bin);
     let out = Command::new(&prev)
         .args(["--resume", "97"])
         .output()
@@ -154,9 +170,7 @@ fn a_failed_execve_keeps_the_old_image_serving() {
     // reading must still not kill the daemon.
     let (mut daemon, mut conn) = start("execfail");
     let script = daemon.dir.join("vanishing");
-    std::fs::write(&script, "#!/bin/sh\nchmod 000 \"$0\"\nexit 0\n").unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_exec(&script, b"#!/bin/sh\nchmod 000 \"$0\"\nexit 0\n");
     let path = script.as_os_str().as_encoded_bytes().to_vec();
     assert_eq!(conn.call(&Request::Upgrade { path }), Reply::Upgrading);
     conn.sock.read_to_end(&mut Vec::new()).unwrap();
