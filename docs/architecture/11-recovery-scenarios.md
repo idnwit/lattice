@@ -203,7 +203,7 @@ The worker streams output to the deck when the deck's network drops at −30000.
 | 1120 | Worker gets the ACK *(assumed)* | — | lost packets declared lost; window frees; retransmits and echoes |
 | 1150 | Echo reaches the deck *(assumed)* | — | TTR 1150 ms |
 
-TTR 1.15 s: the worker's next tick after the deck re-registered, then 1.5 deck–worker RTTs. By the worker's tick phase, 0.2–1.2 s. Check: harness test `a_busy_sender_recovers_on_the_peers_ack` (12-node.md, invariant 5): 1.1 s at a relay RTT of 20 ms; 8.13 s without the warp (the worker's backed-off PTO). When the deck is busy too, it recovers the same way on its own warp (`two_busy_senders_recover_together`: 1.16 s, both sides together). Residual edge: a loss too short to kill a path warps nothing, and a busy sender waits for its PTO (12-node.md › Busy peer).
+TTR 1.15 s: the worker's next tick after the deck re-registered, then 2.5 deck–worker RTTs. By the worker's tick phase, 0.2–1.2 s. Check: harness test `a_busy_sender_recovers_on_the_peers_ack` (12-node.md, invariant 5): 1.1 s at a relay RTT of 20 ms; 8.13 s without the warp (the worker's backed-off PTO). When the deck is busy too, it recovers the same way on its own warp (`two_busy_senders_recover_together`: 1.16 s, both sides together). Residual edge: a loss too short to kill a path warps nothing, and a busy sender waits for its PTO (12-node.md › Busy peer).
 
 ## S12 Network change while connecting (FR5) — `s12_change_while_connecting`
 
