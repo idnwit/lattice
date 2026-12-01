@@ -10,6 +10,8 @@ name: release artifacts
 #
 # Assets: lattice-{worker,relay}-<target>.tar.gz and lattice-deck-<target>.zip, each with a
 # `.sha256`. install.sh picks the one for the machine it runs on.
+# latticed-proc has its own version, which release-plz never tags (14-proc-state.md, rule 22):
+# every worker archive still carries it, built from the workspace tag.
 
 on:
   push:

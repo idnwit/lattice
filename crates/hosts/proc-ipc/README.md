@@ -34,7 +34,8 @@ Compatibility: `Hello{version, features}` comes first ([`PROTOCOL_VERSION`]). Un
 ignored. Unknown types get `Error{unsupported}`.
 
 Additions since v1, all optional (`docs/architecture/14-proc-state.md`, D60): the
-[`FEATURE_UPGRADE`] bit, the `proc_version` tag in the `Hello` reply, the `Upgrade{path}`
+[`FEATURE_UPGRADE`] bit, the `proc_version` tag in the `Hello` reply (`latticed-proc`'s own version, not the
+workspace version), the `Upgrade{path}`
 request, the `Upgrading` reply, and [`ErrorCode::Upgrade`], sent only in answer to `Upgrade`.
 
 ## Usage

@@ -314,7 +314,8 @@ pub enum Reply {
         version: u16,
         /// Feature bits ([`crate::FEATURE_UPGRADE`], ...).
         features: u64,
-        /// The daemon's own version (optional tag). `None`: an older daemon.
+        /// The daemon's own version (optional tag), independent of the workspace version
+        /// (14-proc-state.md, rule 20). `None`: an older daemon.
         proc_version: Option<String>,
     },
     /// Answer to `Open`.
