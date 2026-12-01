@@ -1,7 +1,7 @@
 # Design change process
 
 The **Lattice Simulator** is the source of truth for the full UX flow.
-One HTML5 app, two devices (Desktop + Mobile) on one simulated cloud.
+One HTML5 app, two devices (Desktop + Mobile) syncing one user Doc (no cloud server).
 
 - Design canvas: https://claude.ai/artifact/XgswugNGzHbdYaWjpYDDhe
 - Simulator: https://claude.ai/artifact/5rwS5TZeyK6fziD1YRM8ak
