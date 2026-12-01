@@ -444,12 +444,15 @@ install_bins() { # $1 = asset, rest = binaries in it
   tar -xzf "${tmp}/${asset}" -C "${tmp}/x" "$@"
   for b in "$@"; do
     # Rule 17 (docs/architecture/14-proc-state.md): a new latticed-proc whose resume fails
-    # runs the replaced binary, kept beside it.
-    if [ "$b" = latticed-proc ] && [ -e "${bin_dir}/${b}" ]; then
-      mv -f "${bin_dir}/${b}" "${bin_dir}/${b}.prev"
+    # runs the replaced binary, kept beside it. A rerun with the same binary keeps the
+    # older .prev; the rename below replaces the binary in one step.
+    if [ "$b" = latticed-proc ] && [ -e "${bin_dir}/${b}" ] \
+      && ! cmp -s "${bin_dir}/${b}" "${tmp}/x/${b}"; then
+      cp -p "${bin_dir}/${b}" "${bin_dir}/${b}.prev"
     fi
-    mv -f "${tmp}/x/${b}" "${bin_dir}/${b}"
-    chmod 755 "${bin_dir}/${b}"
+    mv -f "${tmp}/x/${b}" "${bin_dir}/.${b}.new"
+    chmod 755 "${bin_dir}/.${b}.new"
+    mv -f "${bin_dir}/.${b}.new" "${bin_dir}/${b}"
     echo "installed ${bin_dir}/${b}"
   done
 }
