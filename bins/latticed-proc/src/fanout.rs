@@ -9,22 +9,23 @@ use lattice_proc_state::{ProcState, Read, Storage};
 /// Index of a connected client in the server's table.
 pub(crate) type ClientIdx = usize;
 
-/// Who reads a journal and from where.
+/// Who reads a journal and from where: an offset, and the stream position of the entry
+/// there once a read gave it (so the next read needs no search).
 #[derive(Debug, Default)]
 pub(crate) struct Fanout {
-    cursors: Vec<(ClientIdx, u64)>,
+    cursors: Vec<(ClientIdx, u64, Option<u64>)>,
 }
 
 impl Fanout {
     /// Starts streaming to `client` from `from_off`. Replaces an existing cursor.
     pub(crate) fn subscribe(&mut self, client: ClientIdx, from_off: u64) {
         self.unsubscribe(client);
-        self.cursors.push((client, from_off));
+        self.cursors.push((client, from_off, None));
     }
 
     /// Stops streaming to `client`.
     pub(crate) fn unsubscribe(&mut self, client: ClientIdx) {
-        self.cursors.retain(|(c, _)| *c != client);
+        self.cursors.retain(|(c, ..)| *c != client);
     }
 
     /// Hands each subscriber what comes next while `emit(client, read)` accepts it.
@@ -36,18 +37,18 @@ impl Fanout {
         journal: &ProcState<S>,
         mut emit: impl FnMut(ClientIdx, &Read) -> bool,
     ) {
-        for (client, cursor) in &mut self.cursors {
+        for (client, cursor, hint) in &mut self.cursors {
             loop {
-                let read = journal.read(*cursor);
+                let read = journal.read_at(*cursor, *hint);
                 let next = match read {
-                    Read::Entry { next, .. } => next,
-                    Read::Gap { new_start } => new_start,
+                    Read::Entry { next, next_pos, .. } => (next, Some(next_pos)),
+                    Read::Gap { new_start } => (new_start, None),
                     Read::Empty => break,
                 };
                 if !emit(*client, &read) {
                     break;
                 }
-                *cursor = next.max(*cursor);
+                (*cursor, *hint) = next;
             }
         }
     }

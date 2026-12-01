@@ -21,9 +21,6 @@ pub(crate) fn set_ctty(cmd: &mut Command, slave: OwnedFd) {
 }
 
 /// A `FD_CLOEXEC` duplicate of inherited fd `raw`, leaving `raw` itself untouched.
-///
-/// # Errors
-///
 /// `EBADF` when `raw` is not open; `InvalidInput` for stdio or a negative number.
 pub(crate) fn dup_inherited(raw: RawFd) -> io::Result<OwnedFd> {
     if raw <= 2 {
@@ -37,15 +34,13 @@ pub(crate) fn dup_inherited(raw: RawFd) -> io::Result<OwnedFd> {
     Ok(rustix::io::fcntl_dupfd_cloexec(fd, 3)?)
 }
 
-/// Takes ownership of inherited fd `raw`, so dropping it closes it.
-///
-/// # Errors
-///
-/// `EBADF` when `raw` is not open; `InvalidInput` for stdio or a negative number.
+/// Takes ownership of inherited fd `raw`, so dropping it closes it. Errors as
+/// [`dup_inherited`].
 pub(crate) fn adopt_inherited(raw: RawFd) -> io::Result<OwnedFd> {
     drop(dup_inherited(raw)?);
     // SAFETY: as in `dup_inherited`, and `raw` is open (the dup above succeeded). The
-    // caller adopts each number once: `resume` refuses duplicate numbers, and no other
-    // owner of `raw` exists in this image.
+    // caller adopts each number once and no other owner of `raw` exists in this image:
+    // `resume` checks that the argument fds are distinct and that every PTY master differs
+    // from them, from the fds it opened, and from every other master.
     Ok(unsafe { OwnedFd::from_raw_fd(raw) })
 }

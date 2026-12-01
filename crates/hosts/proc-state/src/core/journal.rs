@@ -115,22 +115,28 @@ pub(crate) fn append(buf: &mut [u8], lay: &Layout, entry: &Entry) {
     c.store(buf);
 }
 
-/// Reads the first entry at or after `from`.
-pub(crate) fn read(buf: &[u8], lay: &Layout, from: u64) -> Read {
+/// Reads the first entry at or after `from`. `hint` is the `next_pos` an earlier read
+/// returned with `from` as its `next`: an entry boundary, so no search is needed.
+pub(crate) fn read(buf: &[u8], lay: &Layout, from: u64, hint: Option<u64>) -> Read {
     let c = Cursor::load(buf);
     if from < c.start_off {
         return Read::Gap {
             new_start: c.start_off,
         };
     }
-    let (off, pos) = locate(buf, lay, &c, from);
+    let (off, pos) = match hint {
+        // Positions below `start_pos` may be overwritten; at or above it they never change.
+        Some(pos) if pos >= c.start_pos && from < c.end_off => (from, pos),
+        _ => locate(buf, lay, &c, from),
+    };
     if pos >= c.write_pos {
         return Read::Empty;
     }
-    decode(buf, lay, pos).map_or(Read::Empty, |(entry, raw)| Read::Entry {
+    decode(buf, lay, pos).map_or(Read::Empty, |(entry, raw, len)| Read::Entry {
         off,
         entry,
         next: off.saturating_add(raw),
+        next_pos: pos.saturating_add(HDR).saturating_add(len),
     })
 }
 
@@ -289,8 +295,8 @@ fn head(buf: &[u8], lay: &Layout, pos: u64) -> (u8, u64, u64) {
     (kind, u64_at(&h, 1), u64::from(u32_at(&h, 9)))
 }
 
-/// The entry at `pos` and its journal size. `None` on a corrupt entry.
-fn decode(buf: &[u8], lay: &Layout, pos: u64) -> Option<(Entry, u64)> {
+/// The entry at `pos`, its journal size and payload length. `None` on a corrupt entry.
+fn decode(buf: &[u8], lay: &Layout, pos: u64) -> Option<(Entry, u64, u64)> {
     let (kind, proc, len) = head(buf, lay, pos);
     if len > lay.max_payload() {
         return None;
@@ -308,7 +314,7 @@ fn decode(buf: &[u8], lay: &Layout, pos: u64) -> Option<(Entry, u64)> {
         },
         _ => return None,
     };
-    Some((entry, raw_size(kind, len)))
+    Some((entry, raw_size(kind, len), len))
 }
 
 /// Journal size of an entry: `Out` its byte count, `Exit` [`EXIT_SIZE`].

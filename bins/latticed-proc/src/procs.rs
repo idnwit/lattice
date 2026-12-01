@@ -12,13 +12,14 @@ const DRAIN_ROUNDS: usize = 64;
 
 /// A region entry as a wire entry.
 pub(crate) fn to_wire(entry: &Entry) -> EntryKind {
+    let id = |p: &u64| ProcId::from_raw(*p);
     match entry {
         Entry::Out { proc, bytes } => EntryKind::Out {
-            proc: ProcId::from_raw(*proc),
+            proc: id(proc),
             bytes: bytes.clone(),
         },
         Entry::Exit { proc, status } => EntryKind::Exit {
-            proc: ProcId::from_raw(*proc),
+            proc: id(proc),
             status: status_to_wire(*status),
         },
     }
@@ -51,7 +52,6 @@ impl Server {
         for _ in 0..rounds {
             let Some(master) = &p.master else { return };
             let n = match rustix::io::read(master, &mut buf) {
-                Ok(0) => 0,
                 Ok(n) => n,
                 Err(rustix::io::Errno::AGAIN | rustix::io::Errno::INTR) => return,
                 // EIO: every slave fd closed (Linux); the child is gone or going.
@@ -62,8 +62,7 @@ impl Server {
             };
             if n == 0 {
                 p.master = None;
-                let record = s.state.procs().into_iter().find(|r| r.id() == id);
-                if let Some(r) = record {
+                if let Some(r) = s.state.procs().into_iter().find(|r| r.id() == id) {
                     s.state.update_proc(&r.without_master());
                 }
                 return;

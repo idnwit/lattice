@@ -1,8 +1,5 @@
 //! `latticed-proc upgrade [--force]`: asks the running daemon to become this binary
-//! (14-proc-state.md, rules 12, 13 and 19).
-//!
-//! Exit status: 0 upgraded or already this version; 1 the upgrade failed and the old
-//! daemon still runs; 2 the running daemon has no `UPGRADE` feature; 3 no daemon answers.
+//! (14-proc-state.md, rules 12, 13 and 19). Exit status: README › Usage.
 
 use std::io::{self, Read as _, Write as _};
 use std::os::unix::ffi::OsStrExt;
@@ -49,14 +46,15 @@ fn call(path: &Path, timeout: Duration, req: Option<&Request>) -> io::Result<Vec
 
 /// The feature bits and version of a `Hello` reply.
 fn hello(replies: &[Reply]) -> Option<(u64, Option<String>)> {
-    match replies.first()? {
-        Reply::Hello {
-            features,
-            proc_version: v,
-            ..
-        } => Some((*features, v.clone())),
-        _ => None,
-    }
+    let Some(Reply::Hello {
+        features: f,
+        proc_version: v,
+        ..
+    }) = replies.first()
+    else {
+        return None;
+    };
+    Some((*f, v.clone()))
 }
 
 /// Runs the upgrade; `force` upgrades even when the running version equals ours.
@@ -83,10 +81,10 @@ pub(crate) fn upgrade(force: bool) -> ExitCode {
         Err(e) => return fail(1, format!("own path: {e}")),
     };
     match call(&sock, WAIT, Some(&Request::Upgrade { path })).as_deref() {
-        Ok([_, Reply::Upgrading]) => {}
+        // The connection may end before `Upgrading` arrives: the new `Hello` decides.
+        Ok([_, Reply::Upgrading]) | Err(_) => {}
         Ok([_, Reply::Error { msg, .. }]) => return fail(1, msg.clone()),
         Ok(other) => return fail(1, format!("unexpected {other:?}")),
-        Err(e) => return fail(1, e.to_string()),
     }
     let deadline = Instant::now() + WAIT;
     while let Some(left) = deadline.checked_duration_since(Instant::now()) {

@@ -146,8 +146,11 @@ TBD: `latticed` cannot inject `LATTICE_PROC_ID` before `Spawned` returns the id.
 | `Trim` | `0x0007` | `Trimmed` | `0x8007` |
 | `Input` | `0x0008` | `Dropped` | `0x8008` |
 | `Resize` | `0x0009` | `Error` | `0x8009` |
-| `Signal` | `0x000A` | | |
+| `Signal` | `0x000A` | `Upgrading` (D60) | `0x800A` |
 | `Drop` | `0x000B` | | |
+| `Upgrade` (D60) | `0x000C` | | |
+
+Feature bits in `Hello`: `UPGRADE` = `1` (bit 0, D60). No other bit is assigned yet.
 
 One tag table serves every message:
 
@@ -175,6 +178,8 @@ One tag table serves every message:
 | `0x14` | msg | UTF-8 | `Error` |
 | `0x15` | journal record | nested TLV: journal, meta, offset (`start_off`), end_off, process records | `Journals`, repeated |
 | `0x16` | process record | nested TLV: proc, pid, cols, rows, exit? | inside a journal record, repeated |
+| `0x17` | path | bytes, an absolute path (D60) | `Upgrade` |
+| `0x18` | proc_version | UTF-8, optional (D60) | `Hello` reply |
 
 | Error code | Value |
 |---|---|
@@ -185,6 +190,7 @@ One tag table serves every message:
 | `journal_exists` | 5 |
 | `busy` | 6 |
 | `spawn_failed` | 7 |
+| `upgrade` | 8. Sent only in answer to `Upgrade` (D60) |
 
 ## `latticed`
 

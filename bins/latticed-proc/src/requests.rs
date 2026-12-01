@@ -6,7 +6,7 @@ use lattice_proc_ipc::{
     ErrorCode, FEATURE_UPGRADE, Frame, JournalId, JournalInfo, Offset, OpenSpec, PROTOCOL_VERSION,
     ProcId, ProcInfo, Reply, Request, SpawnSpec, decode_request,
 };
-use lattice_proc_state::{PROC_SLOTS, Proc, ProcState};
+use lattice_proc_state::{Error, PROC_SLOTS, Proc, ProcState};
 use rustix::process::{Pid, Signal};
 
 use crate::fanout::{ClientIdx, Fanout};
@@ -89,13 +89,12 @@ impl Server {
         if self.journals.contains_key(&id) {
             return error(ErrorCode::JournalExists, "open");
         }
-        let state = match ProcState::create(id.as_bytes(), spec.meta(), spec.budget()) {
+        // v1 codes only (14-proc-state.md, rule 9): an out-of-range budget is malformed.
+        let state = ProcState::create(id.as_bytes(), spec.meta(), spec.budget());
+        let state = match state.map_err(|e| (matches!(e, Error::Budget), e.to_string())) {
             Ok(state) => state,
-            // v1 codes only (14-proc-state.md, rule 3): an out-of-range budget is malformed.
-            Err(e @ lattice_proc_state::Error::Budget) => {
-                return error(ErrorCode::Malformed, e.code());
-            }
-            Err(e) => return error(ErrorCode::Busy, &e.to_string()),
+            Err((true, msg)) => return error(ErrorCode::Malformed, &msg),
+            Err((false, msg)) => return error(ErrorCode::Busy, &msg),
         };
         let fanout = Fanout::default();
         self.journals.insert(id.clone(), Slot { state, fanout });
@@ -119,12 +118,7 @@ impl Server {
         if let Err(e) = slot.state.add_proc(&record) {
             return error(ErrorCode::SpawnFailed, e.code());
         }
-        let live = Live {
-            journal: spec.journal().clone(),
-            pid: child.pid,
-            master: Some(child.master),
-            input: Vec::new(),
-        };
+        let live = Live::new(spec.journal().clone(), child.pid, Some(child.master));
         self.live.insert(id, live);
         Some(Reply::Spawned {
             id: ProcId::from_raw(id),

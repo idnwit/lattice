@@ -2,7 +2,7 @@
 //! `--resume` in the new one. Same pid, same children, same PTY masters.
 
 use std::ffi::{OsStr, OsString};
-use std::io::{self, Write as _};
+use std::io;
 use std::os::fd::{AsFd, AsRawFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixListener;
@@ -12,18 +12,16 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use lattice_proc_ipc::{ErrorCode, JournalId, Reply};
-use lattice_proc_state::{LAYOUT_VERSION, ProcState, Shm};
+use lattice_proc_state::{Error, LAYOUT_VERSION, ProcState, Shm};
 use rustix::io::FdFlags;
 
 use crate::fanout::{ClientIdx, Fanout};
 use crate::requests::{Answer, error};
-use crate::server::{Live, Server, Slot};
+use crate::server::{Live, Server, Slot, send};
 use crate::sys;
 
-/// `--check-layout` must exit within this (rule 14).
+/// `--check-layout` must exit within this (rule 14); polled every 10 ms.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(5);
-/// Poll step while it runs.
-const CHECK_POLL: Duration = Duration::from_millis(10);
 /// Each client gets this long to take its last replies before the switch (rule 15).
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// The installer keeps the replaced binary under this name beside the new one (rule 17).
@@ -42,10 +40,9 @@ impl Server {
         }
         self.reply(i, Some(Reply::Upgrading));
         self.close_clients();
-        let err = self.exec(path);
         eprintln!(
-            "latticed-proc: execve {}: {err}; still the old image",
-            path.display()
+            "latticed-proc: execve: {}; still the old image",
+            self.exec(path)
         );
         if let Err(e) = self.set_cloexec(FdFlags::CLOEXEC) {
             eprintln!("latticed-proc: FD_CLOEXEC: {e}");
@@ -53,14 +50,15 @@ impl Server {
         None
     }
 
-    /// Sends every client its queued replies (up to [`CLOSE_TIMEOUT`]), then closes it.
+    /// Sends every client its queued replies in one write (up to [`CLOSE_TIMEOUT`]), then
+    /// closes it.
     fn close_clients(&mut self) {
-        for mut c in self.clients.drain(..).flatten() {
-            let sent = c
-                .sock
-                .set_nonblocking(false)
-                .and_then(|()| c.sock.set_write_timeout(Some(CLOSE_TIMEOUT)))
-                .and_then(|()| c.sock.write_all(&c.out));
+        for c in self.clients.drain(..).flatten() {
+            let sock = &c.sock;
+            let timeout = sock.set_write_timeout(Some(CLOSE_TIMEOUT));
+            let sent = timeout
+                .and_then(|()| sock.set_nonblocking(false))
+                .and_then(|()| send(sock, &c.out));
             if let Err(e) = sent {
                 eprintln!("latticed-proc: upgrade: a client lost its last replies: {e}");
             }
@@ -101,20 +99,18 @@ impl Server {
 
 /// Runs `path --check-layout LAYOUT_VERSION` (rule 14).
 fn check_layout(path: &Path) -> Result<(), String> {
-    let mut child = Command::new(path)
-        .arg("--check-layout")
-        .arg(LAYOUT_VERSION.to_string())
+    let layout = LAYOUT_VERSION.to_string();
+    let child = Command::new(path)
+        .args(["--check-layout", &layout])
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("cannot run it: {}", e.kind()))?;
+        .spawn();
+    let mut child = child.map_err(|e| format!("cannot run it: {}", e.kind()))?;
     let deadline = Instant::now() + CHECK_TIMEOUT;
     loop {
         match child.try_wait() {
             Ok(Some(st)) if st.success() => return Ok(()),
             Ok(Some(st)) => return Err(format!("--check-layout {LAYOUT_VERSION}: {st}")),
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(CHECK_POLL),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
             Ok(None) | Err(_) => {
                 // Best effort: a child that already ended needs neither.
                 child.kill().ok();
@@ -125,30 +121,42 @@ fn check_layout(path: &Path) -> Result<(), String> {
     }
 }
 
-/// `--resume <listen fd> <region fd>…` in the new image (rule 16): opens and checks every
-/// region on a duplicate fd first, so a failure leaves the inherited fds as they were.
-///
-/// # Errors
-///
-/// The reason when an argument, a region or the listener fails its check.
+/// `--resume <listen fd> <region fd>…` in the new image (rule 16). Every check runs on
+/// duplicate fds first, so a failure (its reason) leaves the inherited fds as they were.
 pub(crate) fn resume(args: &[OsString]) -> Result<Server, String> {
     let fds = parse_fds(args)?;
     let (listen, regions) = fds.split_first().ok_or("no listen fd")?;
-    let mut states = Vec::new();
+    let listener = sys::dup_inherited(*listen).map_err(|e| format!("listen fd: {e}"))?;
+    let mut server = Server::serve(UnixListener::from(listener)).map_err(|e| e.to_string())?;
+    let mut taken = fds.clone();
+    taken.push(server.listener.as_raw_fd());
+    let mut states: Vec<(JournalId, ProcState<Shm>)> = Vec::new();
     for raw in regions {
         let shm = sys::dup_inherited(*raw).and_then(Shm::open);
-        let shm = shm.map_err(|e| format!("region fd {raw}: {e}"))?;
-        let state = ProcState::resume(shm).map_err(|e| format!("region fd {raw}: {e}"))?;
+        let state = shm.map_err(Error::from).and_then(ProcState::resume);
+        let state = state.map_err(|e| format!("region fd {raw}: {e}"))?;
+        taken.push(state.storage().fd().as_raw_fd());
         let id = JournalId::try_new(state.id().to_vec()).map_err(|e| e.code().to_owned())?;
+        if states.iter().any(|(other, _)| *other == id) {
+            return Err(format!("region fd {raw}: a second region of its journal"));
+        }
         states.push((id, state));
     }
-    let listener = sys::adopt_inherited(*listen).map_err(|e| format!("listen fd: {e}"))?;
-    rustix::io::fcntl_setfd(&listener, FdFlags::CLOEXEC).map_err(|e| e.to_string())?;
-    for raw in regions {
-        // The checked duplicate replaces it.
+    // Each master is adopted once: never stdio, an argument, a duplicate or another master.
+    let live = states
+        .iter()
+        .flat_map(|(_, s)| s.procs())
+        .filter(|p| p.exit().is_none());
+    for master in live.filter_map(|p| p.master()) {
+        if master <= 2 || taken.contains(&master) {
+            return Err(format!("master fd {master} is not a PTY of its own"));
+        }
+        taken.push(master);
+    }
+    // Nothing fails from here on: close the originals, take over the masters.
+    for raw in &fds {
         drop(sys::adopt_inherited(*raw));
     }
-    let mut server = Server::serve(UnixListener::from(listener)).map_err(|e| e.to_string())?;
     for (id, state) in states {
         let slot = server.adopt_procs(&id, state);
         server.journals.insert(id, slot);
@@ -170,14 +178,8 @@ impl Server {
             if master.is_none() && p.master().is_some() {
                 state.update_proc(&p.without_master());
             }
-            let (journal, pid, input) = (journal.clone(), p.pid(), Vec::new());
-            let live = Live {
-                journal,
-                pid,
-                master,
-                input,
-            };
-            self.live.insert(p.id(), live);
+            self.live
+                .insert(p.id(), Live::new(journal.clone(), p.pid(), master));
         }
         let fanout = Fanout::default();
         Slot { state, fanout }
@@ -188,12 +190,9 @@ impl Server {
 fn parse_fds(args: &[OsString]) -> Result<Vec<RawFd>, String> {
     let mut fds: Vec<RawFd> = Vec::new();
     for a in args {
-        let fd = a.to_str().and_then(|s| s.parse().ok()).filter(|fd| *fd > 2);
-        let fd = fd.ok_or_else(|| format!("bad fd {}", a.to_string_lossy()))?;
-        if fds.contains(&fd) {
-            return Err(format!("fd {fd} given twice"));
-        }
-        fds.push(fd);
+        let fd = a.to_str().and_then(|s| s.parse().ok());
+        let fd = fd.filter(|fd| *fd > 2 && !fds.contains(fd));
+        fds.push(fd.ok_or_else(|| format!("bad or repeated fd {}", a.to_string_lossy()))?);
     }
     Ok(fds)
 }

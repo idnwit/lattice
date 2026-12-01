@@ -49,11 +49,45 @@ fn slots(budget: u64) -> u64 {
 
 fn drain(s: &ProcState<Heap>, mut from: u64) -> Vec<(u64, Entry)> {
     let mut got = Vec::new();
-    while let Read::Entry { off, entry, next } = s.read(from) {
+    while let Read::Entry {
+        off, entry, next, ..
+    } = s.read(from)
+    {
         got.push((off, entry));
         from = next;
     }
     got
+}
+
+/// [`drain`] the way a subscriber reads: each read passes on the position hint.
+fn drain_hinted(s: &ProcState<Heap>, mut from: u64) -> Vec<(u64, Entry)> {
+    let (mut got, mut hint) = (Vec::new(), None);
+    while let Read::Entry {
+        off,
+        entry,
+        next,
+        next_pos,
+    } = s.read_at(from, hint)
+    {
+        got.push((off, entry));
+        (from, hint) = (next, Some(next_pos));
+    }
+    got
+}
+
+/// A read without its position hint, to compare with the model.
+fn plain(r: Read) -> Read {
+    match r {
+        Read::Entry {
+            off, entry, next, ..
+        } => Read::Entry {
+            off,
+            entry,
+            next,
+            next_pos: 0,
+        },
+        other => other,
+    }
 }
 
 fn model_drain(j: &Journal, mut from: u64) -> Vec<(u64, Entry)> {
@@ -174,7 +208,8 @@ fn a_shm_region_resumes_from_a_second_fd() {
         Read::Entry {
             off: 0,
             entry: out(1, b"kept"),
-            next: 4
+            next: 4,
+            next_pos: 17,
         }
     );
 }
@@ -281,11 +316,12 @@ impl Lockstep {
                     off,
                     entry: entry.clone(),
                     next,
+                    next_pos: 0,
                 },
                 _ => Read::Empty,
             }
         };
-        prop_assert_eq!(self.s.read(from), want, "from={}", from);
+        prop_assert_eq!(plain(self.s.read(from)), want, "from={}", from);
         Ok(())
     }
 
@@ -306,6 +342,7 @@ impl Lockstep {
         }
         // Same entries as the model from start_off on; Gap below it.
         prop_assert_eq!(drain(&self.s, start), model_drain(&self.m, start));
+        prop_assert_eq!(drain_hinted(&self.s, start), model_drain(&self.m, start));
         if start > 0 {
             prop_assert_eq!(self.s.read(start - 1), Read::Gap { new_start: start });
         }
