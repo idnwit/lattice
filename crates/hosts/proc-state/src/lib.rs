@@ -135,7 +135,13 @@ impl<S: Storage> ProcState<S> {
 
     /// The first entry at or after `from`, a `Gap` below `start_off`, or `Empty`.
     pub fn read(&self, from: u64) -> Read {
-        core::read(self.storage.bytes(), &self.lay, from)
+        core::read(self.storage.bytes(), &self.lay, from, None)
+    }
+
+    /// [`ProcState::read`] without a search: `hint` is the `next_pos` of the read whose
+    /// `next` was `from`. A sequential reader passes it on; a wrong pair reads garbage.
+    pub fn read_at(&self, from: u64, hint: Option<u64>) -> Read {
+        core::read(self.storage.bytes(), &self.lay, from, hint)
     }
 
     /// Drops every entry that starts before `upto`; returns the new `start_off`.

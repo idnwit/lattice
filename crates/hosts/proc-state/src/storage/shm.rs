@@ -114,9 +114,9 @@ mod map {
             let prot = ProtFlags::READ | ProtFlags::WRITE;
             // SAFETY: a null hint lets the kernel pick a fresh range, so the mapping aliases
             // no Rust object. `fd` is a memfd or an unlinked shm object of exactly `len`
-            // bytes (`ftruncate` at create, `fstat` at open). Only this process maps it: the
-            // fd is `FD_CLOEXEC` except across our own `execve`, and the old mapping is gone
-            // after it.
+            // bytes (`ftruncate` at create, `fstat` at open). Only this process writes it: the
+            // fd is `FD_CLOEXEC` except across our own `execve`, the old mapping is gone
+            // after it, and a forked child shares the mapping only until its `exec`.
             let ptr = unsafe {
                 rustix::mm::mmap(std::ptr::null_mut(), len, prot, MapFlags::SHARED, fd, 0)?
             };

@@ -4,7 +4,7 @@
 //! the loop wakes at least every [`REAP_INTERVAL_MS`]. No signal handler.
 
 use std::collections::BTreeMap;
-use std::io::{ErrorKind, Read as _, Write as _};
+use std::io::{ErrorKind, Read as _};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 
@@ -55,6 +55,18 @@ pub(crate) struct Live {
     pub(crate) pid: u32,
     pub(crate) master: Option<OwnedFd>,
     pub(crate) input: Vec<u8>,
+}
+
+impl Live {
+    pub(crate) fn new(journal: JournalId, pid: u32, master: Option<OwnedFd>) -> Self {
+        let input = Vec::new();
+        Self {
+            journal,
+            pid,
+            master,
+            input,
+        }
+    }
 }
 
 /// What a poll slot belongs to.
@@ -174,7 +186,7 @@ impl Server {
     /// Accepts every pending connection from our own uid.
     fn accept(&mut self) {
         while let Ok((sock, _)) = self.listener.accept() {
-            if !same_uid(&sock) || sock.set_nonblocking(true).is_err() {
+            if !admit(&sock) || sock.set_nonblocking(true).is_err() {
                 continue;
             }
             let client = Client {
@@ -234,7 +246,7 @@ impl Server {
             return;
         };
         while !c.out.is_empty() {
-            match c.sock.write(&c.out) {
+            match send(&c.sock, &c.out) {
                 Ok(0) => return self.disconnect(i),
                 Ok(n) => drop(c.out.drain(..n)),
                 Err(e)
@@ -292,11 +304,22 @@ impl Server {
     }
 }
 
-/// Peer uid check. Linux: `SO_PEERCRED`. macOS: rustix has no `getpeereid`; the 0700 dir guards.
-fn same_uid(sock: &UnixStream) -> bool {
+/// A write to a client that never raises `SIGPIPE`: a failed `execve` resets it to its
+/// default, and a hung-up client must never kill the daemon (14-proc-state.md, rule 15).
+pub(crate) fn send(sock: &UnixStream, buf: &[u8]) -> std::io::Result<usize> {
+    #[cfg(target_os = "linux")]
+    let flags = rustix::net::SendFlags::NOSIGNAL;
+    #[cfg(not(target_os = "linux"))]
+    let flags = rustix::net::SendFlags::empty();
+    Ok(rustix::net::send(sock, buf, flags)?)
+}
+
+/// Peer uid check. Linux: `SO_PEERCRED`. macOS: rustix has no `getpeereid`; the 0700 dir
+/// guards. macOS has no `MSG_NOSIGNAL` either (see [`send`]): the socket suppresses `SIGPIPE`.
+fn admit(sock: &UnixStream) -> bool {
     #[cfg(target_os = "linux")]
     return rustix::net::sockopt::socket_peercred(sock)
         .is_ok_and(|c| c.uid == rustix::process::getuid());
     #[cfg(not(target_os = "linux"))]
-    return sock.peer_addr().is_ok();
+    return rustix::net::sockopt::set_socket_nosigpipe(sock, true).is_ok();
 }

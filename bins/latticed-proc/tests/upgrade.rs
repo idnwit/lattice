@@ -67,7 +67,7 @@ fn an_upgrade_keeps_the_pid_the_journal_and_the_pty() {
 
 #[test]
 fn a_binary_that_fails_the_layout_check_is_refused() {
-    // Rule 14: `/bin/false --check-layout 1` exits 1; a relative path never runs.
+    // Rule 14: `/usr/bin/false --check-layout 1` exits 1; a relative path never runs.
     let (_daemon, mut conn) = start("refused");
     for path in [&b"/usr/bin/false"[..], b"latticed-proc"] {
         let got = conn.call(&Request::Upgrade {
@@ -145,4 +145,40 @@ fn a_failed_resume_runs_the_previous_binary_once() {
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_failed_execve_keeps_the_old_image_serving() {
+    // Rule 15. The script passes the check, then makes itself unexecutable: `execve` fails.
+    // A failed `execve` leaves SIGPIPE at its default, so a write to a client that stopped
+    // reading must still not kill the daemon.
+    let (mut daemon, mut conn) = start("execfail");
+    let script = daemon.dir.join("vanishing");
+    std::fs::write(&script, "#!/bin/sh\nchmod 000 \"$0\"\nexit 0\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = script.as_os_str().as_encoded_bytes().to_vec();
+    assert_eq!(conn.call(&Request::Upgrade { path }), Reply::Upgrading);
+    conn.sock.read_to_end(&mut Vec::new()).unwrap();
+
+    let mut gone = connect(&daemon.dir);
+    let j = jid(6);
+    open_and_spawn(
+        &mut gone,
+        &j,
+        &["/bin/sh", "-c", "yes | head -c 4000000; sleep 5"],
+    );
+    gone.send(&Request::Subscribe {
+        journal: j,
+        from_off: Offset::from_raw(0),
+    });
+    // The client stops reading but keeps the socket: the daemon's next write gets EPIPE.
+    gone.sock.shutdown(std::net::Shutdown::Read).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let mut conn = connect(&daemon.dir);
+    assert!(matches!(conn.call(&Request::List), Reply::Journals(l) if l.len() == 1));
+    assert!(
+        daemon.child.try_wait().unwrap().is_none(),
+        "the old image still serves"
+    );
 }

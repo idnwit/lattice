@@ -100,6 +100,9 @@ pub enum Read {
         entry: Entry,
         /// Offset of the next entry.
         next: u64,
+        /// Stream position of the next entry: the hint for reading `next`
+        /// ([`crate::ProcState::read_at`]).
+        next_pos: u64,
     },
     /// The offset was dropped or trimmed; resume at `new_start`.
     Gap {
