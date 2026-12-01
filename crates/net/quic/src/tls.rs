@@ -37,7 +37,7 @@ const KEEP_ALIVE: Duration = Duration::from_secs(5);
 /// The QUIC idle timeout: a connection with no packet for this long ends, so an outage
 /// this long keeps it (specs/02-connectivity.md, FR5; 10-netcore.md › Timers; D55;
 /// proposed).
-const SURVIVE_OUTAGE: Duration = Duration::from_secs(120);
+pub(crate) const SURVIVE_OUTAGE: Duration = Duration::from_secs(120);
 
 /// Fixed UDP payload on paths that may go through the relay, PMTUD off
 /// (01-transport.md, Paths rule 7): 1200 + the 41-byte `SEND` header fits any real path.

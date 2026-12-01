@@ -6,30 +6,33 @@
 
 use super::{ConnKey, Node, Transmit};
 use crate::core::netcore::{Action, Event, FailKind, Status};
+use crate::tls::SURVIVE_OUTAGE;
 use bytes::BytesMut;
 use lattice_key::NodeId;
 use lattice_relay_proto::{Datagram, SEND_HEADER_LEN, classify};
 use lattice_transport::PathKind;
 use std::net::SocketAddr;
-use std::time::{Duration, Instant};
-
-/// The longest wait [`warp`] skips: far below the idle timeout (`SURVIVE_OUTAGE`, 120 s).
-const WARP_MAX: Duration = Duration::from_secs(30);
+use std::time::Instant;
 
 /// Rule 13, Busy peer: the peer came back, so fire the connection's next timer now. After
 /// an outage that is its backed-off PTO, whose probes pass the congestion window (RFC 9002,
 /// section 6.2.4), so a busy sender resumes at once. Twice, as the keep-alive often comes
-/// first: it only queues a PING, as the poke did.
+/// first: it only queues a PING, as the poke did. Only timers before `last_rx +
+/// SURVIVE_OUTAGE` fire: the idle timer is never earlier, so a warp never ends a connection.
 ///
 /// TODO: quinn-proto does not say which timer is next. Another one (an ACK delay, the
-/// pacer) may fire early instead, harmlessly, and the PTO then waits as before. The idle
-/// timer is within `WARP_MAX` only after 90 s without a packet: a warp then ends the
-/// connection up to 30 s early, and the link redials (S5).
-fn warp(q: &mut quinn_proto::Connection, at: Instant) {
+/// pacer) may fire instead, and the PTO then waits as before. Or the PTO fires twice:
+/// 4 probes, not 2. After a ping blip with no QUIC outage, a pending loss-time timer may
+/// declare packets lost early and halve the window once.
+///
+/// TODO: after an outage of over 60 s (70 s in the harness) the backed-off PTO lies past
+/// the idle timer, so nothing warps; the idle peer's connection then times out, and the
+/// link redials (S5).
+fn warp(q: &mut quinn_proto::Connection, last_rx: Instant) {
+    let until = last_rx + SURVIVE_OUTAGE;
     for _ in 0..2 {
         if let Some(t) = q.poll_timeout()
-            && t > at
-            && t.saturating_duration_since(at) < WARP_MAX
+            && t < until
         {
             q.handle_timeout(t);
         }
@@ -109,7 +112,7 @@ impl Node {
         for action in step.actions {
             match action {
                 Action::Send { to, bytes } => self.relay_out.push_back(Transmit { to, bytes }),
-                Action::Status(s) => self.status(at, s),
+                Action::Status(s) => self.status(s),
             }
         }
         step.packet
@@ -130,8 +133,8 @@ impl Node {
         self.core(at, Event::SendFailed { to, kind });
     }
 
-    /// Rules 12–14: the health, route and poke of every connection to the peer.
-    fn status(&mut self, at: Instant, s: Status) {
+    /// Rules 12–13: the health, route and poke of every connection to the peer.
+    fn status(&mut self, s: Status) {
         for c in self.conns.values_mut() {
             if c.peer != Some(s.peer) {
                 continue;
@@ -141,8 +144,11 @@ impl Node {
             };
             if s.poke && c.established {
                 q.ping();
-                if s.healthy && !c.healthy {
-                    warp(q, at);
+                if s.healthy
+                    && !c.healthy
+                    && let Some(last_rx) = c.last_rx
+                {
+                    warp(q, last_rx);
                 }
             }
             c.healthy = s.healthy;

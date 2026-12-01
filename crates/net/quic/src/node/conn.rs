@@ -74,6 +74,8 @@ pub(super) struct ConnState {
     /// (rule 12; 10-netcore.md › Contract).
     pub(super) healthy: bool,
     pub(super) rtt: Duration,
+    /// When the last QUIC datagram for it came: the idle timer runs from there (Busy peer).
+    pub(super) last_rx: Option<Instant>,
     /// Relay for a peer's virtual address, else direct (01-transport.md, Paths rule 8).
     pub(super) kind: PathKind,
     /// The extra registration this dial took one use of; given back once it ends
@@ -108,6 +110,7 @@ impl ConnState {
             readable: BTreeSet::new(),
             healthy: true,
             rtt: Duration::ZERO,
+            last_rx: None,
             kind,
             held: None,
         }

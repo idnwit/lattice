@@ -296,10 +296,10 @@ impl Node {
         {
             Some(DatagramEvent::ConnectionEvent(ch, ev)) => {
                 let key = self.by_handle.get(&ch.0).copied();
-                if let Some((_, q)) = key
-                    .and_then(|k| self.conns.get_mut(&k))
-                    .and_then(|c| c.quinn.as_mut())
+                if let Some(c) = key.and_then(|k| self.conns.get_mut(&k))
+                    && let Some((_, q)) = &mut c.quinn
                 {
+                    c.last_rx = Some(at);
                     q.handle_event(ev);
                 }
             }

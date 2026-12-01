@@ -5,7 +5,7 @@ use super::harness::Harness;
 use super::tests::{A, B, read, streams, write};
 use super::tests_relay::{kind, relay_connected};
 use super::{CallId, Cmd, ConnKey, Input};
-use crate::msg::{NewStream, Value};
+use crate::msg::{NewConn, NewStream, Value};
 use lattice_relay_proto::MsgKind;
 use std::time::Duration;
 
@@ -153,7 +153,6 @@ fn read_done(h: &mut Harness, i: usize, s: NewStream, start: Duration) -> (usize
 /// outage.
 #[test]
 fn two_busy_senders_recover_together() {
-    const BULK: usize = 400_000;
     let mut h = Harness::with_relay(0);
     let (a, b) = relay_connected(&mut h);
     let (sa, sb) = streams(&mut h, a.key, b.key);
@@ -193,4 +192,48 @@ fn two_busy_senders_recover_together() {
         let pings = pings_acks(&h, i, key).0 - done[i].0;
         assert!(pings <= 2, "side {i}: {pings} PINGs in 10 s of quiet");
     }
+}
+
+/// The deck streams at its window when its own network drops for `outage`; returns its
+/// connections and its stream to the worker.
+fn busy_deck_outage(h: &mut Harness, outage: Duration) -> (NewConn, NewStream, CallId) {
+    let (a, b) = relay_connected(h);
+    let (sa, sb) = streams(h, a.key, b.key);
+    h.drop_from = Some(A);
+    h.drop_to = Some(A);
+    let wa = start_write(h, A, sa, BULK);
+    h.run_for(outage);
+    h.drop_from = None;
+    h.drop_to = None;
+    h.input(A, Input::NetworkChanged);
+    (a, sb, wa)
+}
+
+const BULK: usize = 400_000;
+
+/// Busy peer: after a 40 s outage the busy deck's next PTO is about 37 s away; the warp
+/// still reaches it, so the worker reads everything on the same connection within 2 s.
+#[test]
+fn a_busy_sender_recovers_after_a_40_s_outage() {
+    let mut h = Harness::with_relay(0);
+    let (_, sb, wa) = busy_deck_outage(&mut h, Duration::from_secs(40));
+    let start = h.now;
+    let (got, ttr) = read_done(&mut h, B, sb, start);
+    assert!(ttr <= Duration::from_secs(2), "TTR {ttr:?}");
+    assert_eq!(
+        read(&mut h, B, sb, BULK - got).map(|v| v.len()),
+        Ok(BULK - got)
+    );
+    assert_eq!(h.take(A, wa), Some(Value::Done(Ok(()))));
+}
+
+/// FR5: after 100 s without a packet the idle timer is the busy deck's next timer, and the
+/// warp must not fire it: the connection is still open 1 s after the deck came back.
+#[test]
+fn a_warp_never_fires_the_idle_timer() {
+    let mut h = Harness::with_relay(0);
+    let (a, _, _) = busy_deck_outage(&mut h, Duration::from_secs(100));
+    h.run_for(Duration::from_secs(1));
+    let lost = h.peers[A].node.conns.get(&a.key).map(|c| c.lost.clone());
+    assert_eq!(lost, Some(None));
 }
