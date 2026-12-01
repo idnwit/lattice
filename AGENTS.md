@@ -63,6 +63,7 @@ cargo test --workspace --all-features --locked
 brickie check --measure --format short
 cargo deny check bans   # deny.toml `wrappers`: which crate may use which
 scripts/check-proc-deps.sh   # latticed-proc uses only lattice-proc-ipc and rustix
+scripts/check-proc-version.sh   # a change to latticed-proc, proc-ipc or proc-state bumps latticed-proc's own version
 ```
 
 Later, as each lands: `cargo deny check` (advisories, licenses), proptest with `PROPTEST_RNG_SEED`.
