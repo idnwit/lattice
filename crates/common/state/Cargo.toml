@@ -2,7 +2,7 @@
 name = "lattice-state"
 description = "Synced data types for app state: Value, Map, List, #[derive(Synced)]; draft, commit, rollback, apply. No I/O."
 readme = "README.md"
-version.workspace = true
+version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true

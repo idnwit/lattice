@@ -66,7 +66,6 @@ Two tools split the job:
 - brickie checks the roads between L0 boxes and inside each composite. It checks an edge at the lowest common ancestor. A binary leaf's links name exact children, so its edges are exact. A road out of a composite (`hosts -> net`) opens to every child of that composite.
 - `deny.toml` (`cargo deny check bans`, production edges only) checks which crate may use which: each guarded crate lists its allowed direct dependents in `wrappers`, which also forbids every other crate from using it. It closes the gap a composite's road leaves open (for example `lattice-control` reaching `lattice-quic`).
 - `scripts/check-proc-deps.sh` (CI job `proc-deps`, in `ci-ok`) checks the frozen daemon: `latticed-proc`'s non-dev dependencies are a subset of `lattice-proc-ipc`, `lattice-proc-state` and `rustix`, `lattice-proc-wire` has none, `lattice-proc-ipc` only `lattice-proc-wire`, and `lattice-proc-state` only `rustix`.
-- `scripts/check-proc-version.sh` (CI job `proc-version`, in `ci-ok`) checks that a change to `latticed-proc` or any crate of `crates/hosts/proc/` raises `latticed-proc`'s own version ([14-proc-state](../docs/architecture/14-proc-state.md) rules 20–22).
 
 Guarded crates and why:
 

@@ -2,7 +2,7 @@
 name = "lattice-app-terminal"
 description = "Built-in terminal app: runner (feature runner) and viewer (feature viewer) over one TermState. Built to WASM packages (D42)."
 readme = "README.md"
-version.workspace = true
+version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true

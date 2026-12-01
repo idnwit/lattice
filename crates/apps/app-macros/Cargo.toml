@@ -2,7 +2,7 @@
 name = "lattice-app-macros"
 description = "#[interface] for app interface traits: action enum, runner adapter, typed client (D36). Use it through lattice-app."
 readme = "README.md"
-version.workspace = true
+version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true

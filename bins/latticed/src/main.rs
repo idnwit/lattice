@@ -32,9 +32,22 @@ use tokio::sync::watch;
 /// Overrides the data dir (specs/01-pairing.md, Files).
 const DATA_DIR_ENV: &str = "LATTICE_DATA_DIR";
 
+/// `--version`: the build version (D62).
+fn version() -> String {
+    build_version(env!("CARGO_PKG_VERSION"), option_env!("LATTICE_BUILD_SHA"))
+}
+
+/// `X.Y.Z+<sha>` when CI set `LATTICE_BUILD_SHA` (12 hex digits of the commit), else `X.Y.Z`.
+fn build_version(pkg: &str, sha: Option<&str>) -> String {
+    match sha {
+        Some(sha) => format!("{pkg}+{sha}"),
+        None => pkg.to_owned(),
+    }
+}
+
 /// Command-line arguments.
 #[derive(Debug, Parser)]
-#[command(version, about)]
+#[command(version = version(), about)]
 struct Args {
     /// UDP address to listen on (`listen.addr`; default `0.0.0.0:7441`).
     #[arg(long)]
@@ -369,5 +382,30 @@ mod tests {
             "a missing key is made once"
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_ci_build_appends_the_commit_to_its_version() {
+        let cases = [
+            ("ci", Some("0123456789ab"), "0.1.0+0123456789ab"),
+            ("local", None, "0.1.0"),
+        ];
+        for (name, sha, want) in cases {
+            assert_eq!(build_version("0.1.0", sha), want, "case={name}");
+        }
+    }
+
+    #[test]
+    fn version_prints_the_build_version() {
+        use clap::CommandFactory;
+        let pkg = env!("CARGO_PKG_VERSION");
+        let want = match option_env!("LATTICE_BUILD_SHA") {
+            Some(sha) => [pkg, sha].join("+"),
+            None => pkg.to_owned(),
+        };
+        assert_eq!(
+            Args::command().render_version(),
+            format!("latticed {want}\n")
+        );
     }
 }

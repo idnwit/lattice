@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use lattice_proc_ipc::{FEATURE_UPGRADE, FrameDecoder, PROTOCOL_VERSION, Reply, Request};
 
-use crate::VERSION;
+use crate::version;
 
 /// The new image must answer `Hello` within this (rule 13).
 const WAIT: Duration = Duration::from_secs(10);
@@ -57,8 +57,15 @@ fn hello(replies: &[Reply]) -> Option<(u64, Option<String>)> {
     Some((*f, v.clone()))
 }
 
+/// Whether the running daemon stays: the whole build versions are equal and no `force`
+/// (rule 12). A build of another commit differs in its `+<sha>`, so it upgrades.
+fn stays(running: &str, ours: &str, force: bool) -> bool {
+    !force && running == ours
+}
+
 /// Runs the upgrade; `force` upgrades even when the running version equals ours.
 pub(crate) fn upgrade(force: bool) -> ExitCode {
+    let ours = version();
     let sock = lattice_proc_ipc::default_socket_path(rustix::process::getuid().as_raw());
     let fail = |code: u8, why: String| {
         eprintln!("latticed-proc upgrade: {why}");
@@ -72,8 +79,8 @@ pub(crate) fn upgrade(force: bool) -> ExitCode {
     if features & FEATURE_UPGRADE == 0 {
         return fail(2, format!("the daemon ({running}) cannot upgrade in place"));
     }
-    if running == VERSION && !force {
-        println!("latticed-proc {VERSION} already runs");
+    if stays(&running, &ours, force) {
+        println!("latticed-proc {ours} already runs");
         return ExitCode::SUCCESS;
     }
     let path = match std::env::current_exe() {
@@ -89,12 +96,50 @@ pub(crate) fn upgrade(force: bool) -> ExitCode {
     let deadline = Instant::now() + WAIT;
     while let Some(left) = deadline.checked_duration_since(Instant::now()) {
         let now = call(&sock, left, None).ok().and_then(|r| hello(&r)?.1);
-        if now.as_deref() == Some(VERSION) {
-            println!("latticed-proc upgraded in place from {running} to {VERSION}");
+        if now.as_deref() == Some(ours.as_str()) {
+            println!("latticed-proc upgraded in place from {running} to {ours}");
             return ExitCode::SUCCESS;
         }
         std::thread::sleep(RETRY);
     }
     let secs = WAIT.as_secs();
-    fail(1, format!("no Hello from {VERSION} within {secs} s"))
+    fail(1, format!("no Hello from {ours} within {secs} s"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stays;
+
+    #[test]
+    fn only_an_equal_build_version_stays_unless_forced() {
+        let cases = [
+            (
+                "same build",
+                "1.0.1+0123456789ab",
+                "1.0.1+0123456789ab",
+                false,
+                true,
+            ),
+            (
+                "other commit",
+                "1.0.1+0123456789ab",
+                "1.0.1+ba9876543210",
+                false,
+                false,
+            ),
+            (
+                "local after ci",
+                "1.0.1+0123456789ab",
+                "1.0.1",
+                false,
+                false,
+            ),
+            ("other version", "1.0.0", "1.0.1", false, false),
+            ("same local build", "1.0.1", "1.0.1", false, true),
+            ("forced", "1.0.1", "1.0.1", true, false),
+        ];
+        for (name, running, ours, force, want) in cases {
+            assert_eq!(stays(running, ours, force), want, "case={name}");
+        }
+    }
 }

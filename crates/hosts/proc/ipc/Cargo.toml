@@ -2,7 +2,7 @@
 name = "lattice-proc-ipc"
 description = "latticed <-> latticed-proc local IPC: ids and v1 messages over proc-wire frames. Frozen v1."
 readme = "README.md"
-version.workspace = true
+version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true

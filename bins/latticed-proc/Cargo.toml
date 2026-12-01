@@ -2,10 +2,8 @@
 name = "latticed-proc"
 description = "Frozen process daemon: PTYs, children, per-instance journals, IPC server. Sync, poll-based."
 readme = "README.md"
-# Own version, not the workspace's (docs/architecture/14-proc-state.md, rules 20-22): an install with an equal
-# version never upgrades the running daemon. Bump it by hand with every change to this
-# crate or crates/hosts/proc/ (CI: scripts/check-proc-version.sh).
-# release-plz never bumps it (release-plz.toml).
+# Bumped by release-plz, never by hand (D62; docs/architecture/14-proc-state.md, rules 20-22).
+# An install with an equal build version never upgrades the running daemon.
 version = "1.0.1"
 edition.workspace = true
 rust-version.workspace = true

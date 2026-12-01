@@ -2,7 +2,7 @@
 name = "lattice-sync-proto"
 description = "Node-to-node sync wire messages (Hello, Subscribe, Change, Action) and framing. Sans-IO."
 readme = "README.md"
-version.workspace = true
+version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true

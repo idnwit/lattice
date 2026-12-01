@@ -20,9 +20,19 @@ mod upgrade;
 use std::ffi::OsString;
 use std::process::ExitCode;
 
-/// This binary's own version, not the workspace version: `--version`, and `proc_version` in
-/// `Hello` (14-proc-state.md, rules 11 and 20).
-pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// This binary's build version: `--version`, `proc_version` in `Hello`, and what `upgrade`
+/// compares (14-proc-state.md, rules 11, 12 and 20; D62).
+pub(crate) fn version() -> String {
+    build_version(env!("CARGO_PKG_VERSION"), option_env!("LATTICE_BUILD_SHA"))
+}
+
+/// `X.Y.Z+<sha>` when CI set `LATTICE_BUILD_SHA` (12 hex digits of the commit), else `X.Y.Z`.
+fn build_version(pkg: &str, sha: Option<&str>) -> String {
+    match sha {
+        Some(sha) => format!("{pkg}+{sha}"),
+        None => pkg.to_owned(),
+    }
+}
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
@@ -30,7 +40,7 @@ fn main() -> ExitCode {
     match (args.first().and_then(|a| a.to_str()), rest) {
         (None, _) => start(None),
         (Some("--version"), []) => {
-            println!("latticed-proc {VERSION}");
+            println!("latticed-proc {}", version());
             ExitCode::SUCCESS
         }
         // Exit 0 when this binary reads region layout `N` (rule 14).
@@ -72,6 +82,22 @@ fn start(resume: Option<&[OsString]>) -> ExitCode {
         Ok(Err(why)) | Err(why) => {
             eprintln!("latticed-proc: {why}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_version;
+
+    #[test]
+    fn a_ci_build_appends_the_commit_to_its_version() {
+        let cases = [
+            ("ci", Some("0123456789ab"), "1.0.1+0123456789ab"),
+            ("local", None, "1.0.1"),
+        ];
+        for (name, sha, want) in cases {
+            assert_eq!(build_version("1.0.1", sha), want, "case={name}");
         }
     }
 }

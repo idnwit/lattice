@@ -2,7 +2,7 @@
 name = "lattice-builtin-apps"
 description = "Built-in app packages (D44): build.rs builds every sibling crate with an app.toml to wasm, packages it with app.toml, and embeds the packages. The deck serves them to workers."
 readme = "README.md"
-version.workspace = true
+version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true

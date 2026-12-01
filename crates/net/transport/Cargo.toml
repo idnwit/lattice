@@ -2,7 +2,7 @@
 name = "lattice-transport"
 description = "Transport contract: Transport and Conn traits, PathInfo, LinkStatus. Sans-IO."
 readme = "README.md"
-version.workspace = true
+version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true

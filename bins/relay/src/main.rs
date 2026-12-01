@@ -17,9 +17,22 @@ const TICK: Duration = Duration::from_secs(1);
 /// anything malformed; a cut packet would be forwarded corrupt).
 const MAX_DATAGRAM: usize = 65_535;
 
+/// `--version`: the build version (D62).
+fn version() -> String {
+    build_version(env!("CARGO_PKG_VERSION"), option_env!("LATTICE_BUILD_SHA"))
+}
+
+/// `X.Y.Z+<sha>` when CI set `LATTICE_BUILD_SHA` (12 hex digits of the commit), else `X.Y.Z`.
+fn build_version(pkg: &str, sha: Option<&str>) -> String {
+    match sha {
+        Some(sha) => format!("{pkg}+{sha}"),
+        None => pkg.to_owned(),
+    }
+}
+
 /// Command-line arguments.
 #[derive(Debug, Parser)]
-#[command(version, about)]
+#[command(version = version(), about)]
 struct Args {
     /// UDP listen address.
     #[arg(long, default_value = "0.0.0.0:7400")]

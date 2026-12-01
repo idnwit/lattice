@@ -15,7 +15,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+# No `version`: each crate has its own, bumped by release-plz (D62, release-plz.toml).
 edition = "2024"
 rust-version = "1.97"
 repository = "https://github.com/idnwit/lattice"
@@ -50,7 +50,8 @@ lattice-app-terminal = { path = "crates/apps/terminal" }
 # External crates. Each has a reason in the PR that adds it.
 anyhow = "1"
 bytes = "1"
-clap = { version = "4", features = ["derive"] }
+# `string`: `--version` is the build version, made at run time (D62).
+clap = { version = "4", features = ["derive", "string"] }
 ed25519-dalek = "2"
 proc-macro2 = "1"
 proptest = "1"

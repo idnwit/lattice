@@ -139,10 +139,17 @@ pub fn start(name: &str) -> (Daemon, Conn) {
         Reply::Hello {
             version: 1,
             features: FEATURE_UPGRADE,
-            proc_version: Some(env!("CARGO_PKG_VERSION").to_owned()),
+            proc_version: Some(build_version()),
         }
     );
     (daemon, conn)
+}
+
+/// The daemon's build version, as rule 20 defines it: the crate version, then `+` and
+/// `LATTICE_BUILD_SHA` when the build had it (14-proc-state.md).
+pub fn build_version() -> String {
+    let pkg = env!("CARGO_PKG_VERSION");
+    option_env!("LATTICE_BUILD_SHA").map_or_else(|| pkg.to_owned(), |sha| [pkg, sha].join("+"))
 }
 
 /// A new connection to the daemon in `dir`, `Hello` done; waits while an image switches.

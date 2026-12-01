@@ -181,7 +181,7 @@ One tag table serves every message:
 | `0x15` | journal record | nested TLV: journal, meta, offset (`start_off`), end_off, process records | `Journals`, repeated |
 | `0x16` | process record | nested TLV: proc, pid, cols, rows, exit? | inside a journal record, repeated |
 | `0x17` | path | bytes, an absolute path (D60) | `Upgrade` |
-| `0x18` | proc_version | UTF-8, optional: `latticed-proc`'s own version, not the workspace version (D60) | `Hello` reply |
+| `0x18` | proc_version | UTF-8, optional: `latticed-proc`'s build version, `X.Y.Z[+<sha>]` (D60, D62) | `Hello` reply |
 
 | Error code | Value |
 |---|---|

@@ -13,7 +13,7 @@ A composite inside [`hosts`](../README.md) ([BRICKIE.md](../../../BRICKIE.md)). 
 Not responsible for:
 
 - Socket I/O, PTYs, children and fan-out: `latticed-proc` (server) and the worker host (client) own them.
-- Anything that may change without bumping `latticed-proc`'s own version: every change here raises it ([14-proc-state](../../../docs/architecture/14-proc-state.md) rules 20–22, `scripts/check-proc-version.sh`).
+- Versions: release-plz bumps each crate here and `latticed-proc` with it ([14-proc-state](../../../docs/architecture/14-proc-state.md) rules 20–22, D62).
 
 ## Children
 

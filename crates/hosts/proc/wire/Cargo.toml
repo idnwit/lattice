@@ -2,7 +2,7 @@
 name = "lattice-proc-wire"
 description = "latticed <-> latticed-proc framing and TLV fields. Knows no message. Frozen."
 readme = "README.md"
-version.workspace = true
+version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true

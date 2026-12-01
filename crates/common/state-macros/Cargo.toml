@@ -2,7 +2,7 @@
 name = "lattice-state-macros"
 description = "#[derive(Synced)] for app state structs. Use it through lattice-state."
 readme = "README.md"
-version.workspace = true
+version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true

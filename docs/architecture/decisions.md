@@ -66,8 +66,9 @@ Research date: 2026-11. Re-check versions before implementation.
 | D56 | Ownership, no locks: every piece of mutable state has exactly one owner. Others reach it only by bounded channel and oneshot reply. Locks, atomics, `Cell`, `RefCell` and `OnceLock` are forbidden in our code. Networking: drop the async `quinn` crate; one owner task per node drives `quinn-proto` 0.11.19 directly. Details below | accepted | Owner. No lock order, no lock on a hot path, and a deterministic whole-stack test | 10, .rules/architecture.md |
 | D58 | Path control by a 1 s peer ping ([13-path-control.md](13-path-control.md)) (selector parked until M2.5): `PEER_PING` `[0x30][t 8]` and `PEER_PONG` `[0x31][t 8]` on every path, outside QUIC, from one node tick. Per path: last 3 RTT samples (min), `missed`, `better`. Dead after 2 missed pings. `healthy` = some path alive or new. Pure `select`: failover when `current` dies, upgrade after 2 better rounds. Supersedes D55's QUIC-traffic stall check and stall probes, and the M2.4 `PathSelector`. Numbers proposed. Details below | accepted | Owner: a good path selected within 1–3 s; latency known while some path is alive; simplest PoC code | 13, 10, 11, 12, specs/02 |
 | D59 | Reattach: on every link-up, the deck reads the worker's first `worker/apps` state and opens one tab per listed instance that no pane shows, in `iid` (creation) order, titled as from the `+` menu. `closing` instances are skipped; `failed` ones open marked failed. Never a second tab for a shown instance. Existing tab and pane model only | accepted | Owner delegated product decisions overnight. A restarted deck showed none of the shells still running on its worker; persistent instances need a way back in and a way to close | specs/03, 09 |
-| D60 | `latticed-proc` upgrades in place ([14-proc-state.md](14-proc-state.md)): journals and the process table live in one fixed shared-memory region per journal (`lattice-proc-state`: sans-IO core over `&mut [u8]`, `Storage` trait, `memfd`/`shm_open` impls). On `Upgrade{path}` the daemon checks the new binary (`--check-layout`), clears `FD_CLOEXEC` and `execve`s it: same pid, children and PTYs. Own version; an equal version is never touched. Chunks hot/cold with a `codec` byte; lz4 is phase 2 | proposed | A fix to the frozen daemon never reached a running worker without ending its sessions. Measured on macOS 15.1 and Linux 7.0 | 04, specs/10 |
+| D60 | `latticed-proc` upgrades in place ([14-proc-state.md](14-proc-state.md)): journals and the process table live in one fixed shared-memory region per journal (`lattice-proc-state`: sans-IO core over `&mut [u8]`, `Storage` trait, `memfd`/`shm_open` impls). On `Upgrade{path}` the daemon checks the new binary (`--check-layout`), clears `FD_CLOEXEC` and `execve`s it: same pid, children and PTYs. Own version; an equal version is never touched. Chunks hot/cold with a `codec` byte; lz4 is phase 2 | proposed; own version amended by D62 | A fix to the frozen daemon never reached a running worker without ending its sessions. Measured on macOS 15.1 and Linux 7.0 | 04, specs/10 |
 | D61 | No quinn-proto fork: crates.io 0.11.19 unpatched (`vendor/` deleted). When a peer comes back (its first `PEER_PONG` after every path was dead), `Node` fires each of its connections' next quinn-proto timer at once, at most twice, and only before the idle timer can be due: the backed-off PTO, whose probes pass the congestion window (RFC 9002, section 6.2.4). Details below | proposed | Owner: drop the fork, keep the code as simple as possible; rare cases become `TODO:`. Conforms to RFC 9002, and recovers S11 and both-busy in about 1.1 s in the harness (FR5: ≤ 2 s) | 12, 11, D57 |
+| D62 | Per-crate versions ([14-proc-state.md](14-proc-state.md) › Version, [specs/10](../specs/10-settings.md) › Install): every crate has its own `version`, and release-plz bumps it from its commits and its dependencies. Tags `<package>-vX.Y.Z`; a GitHub release for each of the five binaries only. A rolling `stable` release holds the newest release of each binary, `dev` every build of `main`; each lists `versions.txt`. CI builds print `X.Y.Z+<sha>`. `install.sh` downloads only binaries whose version differs. `latticed-proc` is no longer bumped by hand. Supersedes D60's own-version rule. Details below | accepted | Owner. One workspace version re-released every binary for any change, and the frozen daemon needed a hand bump with a CI check | 14, specs/10, .rules/engineering.md |
 
 ## Rejected options
 
@@ -222,6 +223,32 @@ Consequences.
 - TODO: a busy sender after an outage of over 60 s (between 60 s and 70 s in the harness): its backed-off PTO lies past its idle timer, so nothing warps. The idle peer's connection times out, and the link redials and resumes by cursor (S5). The fork kept this connection. See specs/02-connectivity.md, FR5.
 
 Why. Conforms to RFC 9002, deletes the fork, and is one small function, one call site and one field.
+
+## D62 — Per-crate versions and releases
+
+Context. One workspace version tagged `vX.Y.Z` released every binary for any change. `latticed-proc` sat outside it: a version bumped by hand on every change to it or `crates/hosts/proc/`, checked by `scripts/check-proc-version.sh`. A dev build had the same version as the last release, so the installer could not tell builds apart and the daemon needed `upgrade --force`.
+
+Decision.
+
+1. Every workspace crate has an inline `version`; `[workspace.package]` has none. `latticed-proc` keeps `1.0.1`, every other crate starts at `0.1.0`.
+2. release-plz bumps every crate from its Conventional Commits. A changed library gets a patch bump at least, and so does every crate that depends on it, transitively. Nobody bumps a version by hand.
+3. Every crate gets a tag `<package>-vX.Y.Z` and a changelog. The five binaries also get a GitHub release: `latticed`, `latticed-proc`, `lattice`, `lattice-deck`, `lattice-relay`. A binary's changelog names the libraries it took.
+4. Each binary release holds only its own assets: `<package>-<target>.tar.gz` (`lattice-deck-aarch64-apple-darwin.zip` for the deck), each with `.sha256`, and `versions.txt`. The relay image gets `X.Y.Z` and `latest` only from a `lattice-relay` release.
+5. Two rolling releases. `stable` holds the newest release of each binary; each binary release replaces its own assets there. `dev` holds a build of every binary from the newest commit on `main`.
+6. `versions.txt` has one line per binary: `<package> <version>`, the version as its `--version` prints it.
+7. Build version: CI sets `LATTICE_BUILD_SHA` to the first 12 hex digits of the commit. Every binary with a `--version` prints `X.Y.Z+<sha>` then; a build without it prints `X.Y.Z`. The deck has no `--version`; its app bundle gets `X.Y.Z` and the CI run number as its build.
+8. `install.sh --version stable|dev` picks a channel; it downloads a binary only when the channel lists another version than the installed one ([specs/10](../specs/10-settings.md) rules 53a–53h).
+9. First release: crates without a tag are released at their current version. The first release PR tags every crate once and creates the five binary releases.
+
+Consequences.
+
+- `latticed-proc` follows rule 2 like every crate: a change to it or to `lattice-proc-*` bumps it. `scripts/check-proc-version.sh`, its test and the CI job `proc-version` are gone (14-proc-state.md rules 20–22).
+- `Hello.proc_version` and `latticed-proc upgrade` compare the full build version, so a dev build of another commit upgrades in place. `--force` stays for a local build without a sha.
+- A library-only change still releases every binary that links it, with a changelog line that names only the library.
+- A release of several binaries starts one artifact run per binary. Their `stable` updates are serialized; each rereads every binary's newest release and repairs missing assets, so a cancelled pending update loses nothing. A release that lacks an asset keeps the older version in `stable` and fails the update.
+- `install.sh --version vX.Y.Z` is gone: no tag names the whole product. Pinning one binary is open (specs/10 › Install).
+
+Why. Each binary ships when it changes, and the installer replaces only what changed. Versions come from commits; nobody bumps them by hand.
 
 ## Open questions
 

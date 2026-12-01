@@ -96,3 +96,28 @@ fn relay_key_survives_a_restart() {
     assert_eq!(first, again);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_ci_build_appends_the_commit_to_its_version() {
+    let cases = [
+        ("ci", Some("0123456789ab"), "0.1.0+0123456789ab"),
+        ("local", None, "0.1.0"),
+    ];
+    for (name, sha, want) in cases {
+        assert_eq!(build_version("0.1.0", sha), want, "case={name}");
+    }
+}
+
+#[test]
+fn version_prints_the_build_version() {
+    use clap::CommandFactory;
+    let pkg = env!("CARGO_PKG_VERSION");
+    let want = match option_env!("LATTICE_BUILD_SHA") {
+        Some(sha) => [pkg, sha].join("+"),
+        None => pkg.to_owned(),
+    };
+    assert_eq!(
+        Args::command().render_version(),
+        format!("lattice-relay {want}\n")
+    );
+}
