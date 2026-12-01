@@ -18,6 +18,9 @@
 # config.toml is never changed), then latticed-proc and latticed run as user services:
 # systemd user units lattice-proc.service and lattice-daemon.service on Linux, LaunchAgents
 # dev.lattice.proc and dev.lattice.daemon on macOS (docs/specs/10-settings.md, Install).
+# A running latticed-proc of another version becomes the new binary in place, without
+# ending a session; the replaced binary stays as latticed-proc.prev
+# (docs/architecture/14-proc-state.md).
 set -eu
 
 REPO="idnwit/lattice"
@@ -273,6 +276,24 @@ have_user_systemd() {
 
 manual_start() { echo "start the worker by hand: latticed-proc & latticed"; }
 
+# Rules 11-13 and 19 (docs/architecture/14-proc-state.md): the running latticed-proc becomes
+# the new binary in place (same pid, no session ends); an equal version is left alone. Args:
+# an env prefix for the command (none, or `env TMPDIR=...`). Prints what happened and never
+# fails. Sets proc_old=1 when the running daemon predates in-place upgrades.
+proc_upgrade() {
+  proc_old=0
+  if [ "$dry_run" = 1 ]; then
+    echo "+ ${*:+$* }${bin_dir}/latticed-proc upgrade"
+    return 0
+  fi
+  if out=$("$@" "${bin_dir}/latticed-proc" upgrade 2>&1); then st=0; else st=$?; fi
+  case "$st" in
+    0) echo "$out" ;;
+    2) proc_old=1 ;;
+    *) echo "latticed-proc kept running the old version: ${out#latticed-proc upgrade: }" ;;
+  esac
+}
+
 systemd_install() {
   if [ "$dry_run" = 0 ] && ! have_user_systemd; then
     # Rule 58: no service manager: continue as --no-service.
@@ -288,14 +309,17 @@ KillMode=process" | write_file "${systemd_dir}/${PROC_UNIT}"
 Wants=${PROC_UNIT}
 After=${PROC_UNIT}" "" | write_file "${systemd_dir}/${DAEMON_UNIT}"
   proc_was_active=0
+  proc_old=0
   if [ "$dry_run" = 0 ] && systemctl --user is-active --quiet "$PROC_UNIT"; then proc_was_active=1; fi
   run systemctl --user daemon-reload || { warn "systemctl --user daemon-reload failed"; return 0; }
   run systemctl --user enable "$PROC_UNIT" "$DAEMON_UNIT" || { warn "enabling the worker services failed"; return 0; }
-  # Rule 57: latticed-proc keeps running (start is a no-op then); only latticed restarts.
+  # Rule 57: a running latticed-proc upgrades in place (start is a no-op then); latticed restarts.
+  [ "$dry_run" = 0 ] || echo "# if ${PROC_UNIT} is active:"
+  if [ "$dry_run" = 1 ] || [ "$proc_was_active" = 1 ]; then proc_upgrade; fi
   run systemctl --user start "$PROC_UNIT" || warn "starting ${PROC_UNIT} failed (journalctl --user -u ${PROC_UNIT})"
   run systemctl --user restart "$DAEMON_UNIT" || warn "starting ${DAEMON_UNIT} failed (journalctl --user -u ${DAEMON_UNIT})"
-  if [ "$proc_was_active" = 1 ]; then
-    echo "latticed-proc kept running: the new binary takes over at its next start. Restarting it now ends running sessions: systemctl --user restart ${PROC_UNIT}"
+  if [ "$proc_old" = 1 ]; then
+    echo "latticed-proc kept running: it predates in-place upgrades, so the new binary takes over at its next start. Restarting it now ends running sessions: systemctl --user restart ${PROC_UNIT}"
   fi
   user="${USER:-$(id -un)}"
   # TBD: start at boot without a login (linger)? The script only prints the hint.
@@ -327,13 +351,19 @@ launchd_install() {
   <key>AbandonProcessGroup</key>
   <true/>" | write_file "$proc_plist"
   launchd_plist "$DAEMON_LABEL" latticed daemon.log "" | write_file "$daemon_plist"
-  # Rules 55 and 57: latticed-proc first; never reload a running one (that ends sessions).
+  # Rules 55 and 57: latticed-proc first; never reload a running one (that ends sessions):
+  # it upgrades in place instead.
   if [ "$dry_run" = 1 ]; then
-    echo "# unless ${PROC_LABEL} is loaded already:"
+    echo "# if ${PROC_LABEL} is loaded already:"
+    proc_upgrade env TMPDIR="$mac_tmpdir"
+    echo "# else:"
     run launchctl enable "gui/${uid}/${PROC_LABEL}"
     run launchctl bootstrap "gui/${uid}" "$proc_plist"
   elif launchctl print "gui/${uid}/${PROC_LABEL}" >/dev/null 2>&1; then
-    echo "latticed-proc kept running: the new binary and plist take over at next login. Reloading it now ends running sessions: launchctl bootout gui/${uid}/${PROC_LABEL}, then rerun this script"
+    proc_upgrade env TMPDIR="$mac_tmpdir"
+    if [ "$proc_old" = 1 ]; then
+      echo "latticed-proc kept running: it predates in-place upgrades, so the new binary and plist take over at next login. Reloading it now ends running sessions: launchctl bootout gui/${uid}/${PROC_LABEL}, then rerun this script"
+    fi
   else
     run launchctl enable "gui/${uid}/${PROC_LABEL}" || true
     if ! run launchctl bootstrap "gui/${uid}" "$proc_plist"; then
@@ -413,6 +443,11 @@ install_bins() { # $1 = asset, rest = binaries in it
   mkdir -p "${tmp}/x" "$bin_dir"
   tar -xzf "${tmp}/${asset}" -C "${tmp}/x" "$@"
   for b in "$@"; do
+    # Rule 17 (docs/architecture/14-proc-state.md): a new latticed-proc whose resume fails
+    # runs the replaced binary, kept beside it.
+    if [ "$b" = latticed-proc ] && [ -e "${bin_dir}/${b}" ]; then
+      mv -f "${bin_dir}/${b}" "${bin_dir}/${b}.prev"
+    fi
     mv -f "${tmp}/x/${b}" "${bin_dir}/${b}"
     chmod 755 "${bin_dir}/${b}"
     echo "installed ${bin_dir}/${b}"

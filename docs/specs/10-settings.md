@@ -175,7 +175,7 @@ Planned (M2.11). Pairing and serving need a running `latticed` (D53), so the ins
 54. `install.sh worker` (and `all`) installs `latticed-proc` and `latticed` as user services and starts them: `systemctl --user` units on Linux, LaunchAgents on macOS.
 55. `latticed-proc` starts before `latticed` (04-worker.md, `latticed` start order). Each restarts on failure with backoff, and stops after 5 failures in 60 s (proposed).
 56. `--no-service` skips rules 54–55. The installer then prints how to start both daemons by hand.
-57. Re-install replaces the binaries and restarts `latticed` only (proposed). `latticed-proc` keeps running, so no process dies (D11). TBD: how does a re-install pick up a new `latticed-proc`?
+57. Re-install replaces the binaries and restarts `latticed` (proposed). It keeps the replaced `latticed-proc` as `latticed-proc.prev`. A running `latticed-proc` of another version upgrades in place: same pid, no process dies (D11, D60; [14-proc-state.md](../architecture/14-proc-state.md) rules 11–19). An equal version is left alone. A running daemon that predates in-place upgrades keeps running; the installer prints that a restart, which ends sessions, starts the new binary.
 58. A missing service manager (no user systemd, for example in a container) prints a warning and continues as `--no-service`.
 
 TBD: unit and agent names, file locations, log locations, and whether user services start at boot without a login (`loginctl enable-linger`)?
