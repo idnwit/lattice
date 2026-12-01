@@ -27,5 +27,6 @@ All three are exported; `wire` too, although only `ipc` depends on it, because b
 
 ## Design
 
+- Each crate has its own line budget, tests excluded ([.rules/architecture.md](../../../.rules/architecture.md) › Budgets; `scripts/check-budgets.sh`).
 - The v1 wire is frozen: golden fixtures in `ipc/tests/fixtures` are never regenerated.
 - Owner docs: [04-worker](../../../docs/architecture/04-worker.md) › Local IPC, [14-proc-state](../../../docs/architecture/14-proc-state.md).
