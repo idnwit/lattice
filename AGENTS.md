@@ -28,7 +28,6 @@ Workflow: PR-only to `main`, rebase merge, Conventional Commits on every commit,
 | `bins/` | Binaries, one crate each: `latticed`, `latticed-proc`, `deck`, `cli`, `relay`. Leaf bricks at L0 |
 | `crates/` | Library crates, one folder per composite: `hosts`, `net`, `apps`, `common`. Each is a composite brick with its own `brickie.toml` and `README.md`; one crate per leaf brick |
 | `crates/apps/{echo,terminal}` | Built-in apps, one crate each (marked by `app.toml`), built to WASM packages (D44) |
-| `vendor/` | Dependency forks, kept verbatim except changes marked `lattice patch` (`quinn-proto`, D57). Not workspace members |
 | `brickie.toml` | Crate graph, root level (binaries and composites); nested `crates/*/brickie.toml` hold each composite's crates. Edit only with `brickie design` |
 | `BRICKIE.md` | Design philosophy for the crate graph: architecture as a zoomable map (OOP, KISS, DRY) |
 
