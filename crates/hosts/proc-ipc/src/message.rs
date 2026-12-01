@@ -6,7 +6,7 @@ use crate::ids::{EntryKind, ErrorCode, ExitStatus, JournalId, Offset, ProcId};
 /// Default journal budget when `latticed` has no better value: 16 MiB.
 pub const DEFAULT_JOURNAL_BUDGET: u64 = 16 << 20;
 
-/// Smallest journal budget: the size of one `Exit` entry.
+/// Smallest budget on the wire (one `Exit`); the daemon needs more (04-worker.md › Journal sizing).
 pub const MIN_JOURNAL_BUDGET: u64 = 8;
 
 /// Longest `meta` accepted by `Open`: 64 KiB.
@@ -18,7 +18,7 @@ pub struct OpenSpec {
     journal: JournalId,
     /// App id, package hash, params, encoded by `latticed`. Opaque here.
     meta: Vec<u8>,
-    /// Byte budget; past it the oldest entries drop.
+    /// Memory limit of the journal in bytes; past it the oldest entries drop.
     budget: u64,
 }
 

@@ -42,9 +42,17 @@ fn heap(budget: u64) -> ProcState<Heap> {
     ProcState::create_with(b"i1", b"meta", budget, TEST_CHUNK).unwrap()
 }
 
-/// Chunk slots for `budget` (rule 4): `ceil(budget / data) + 1`.
+/// The fixed part of a test region (header, meta, process table), rounded up to a page.
+const FIXED: u64 = 16 << 10;
+
+/// The budget of a region with `n` test chunks.
+fn budget_for(n: u64) -> u64 {
+    FIXED + n * TEST_CHUNK as u64
+}
+
+/// Chunk slots that fit `budget` (rule 4).
 fn slots(budget: u64) -> u64 {
-    budget.div_ceil(DATA) + 1
+    (budget - FIXED) / TEST_CHUNK as u64
 }
 
 fn drain(s: &ProcState<Heap>, mut from: u64) -> Vec<(u64, Entry)> {
@@ -101,7 +109,7 @@ fn model_drain(j: &Journal, mut from: u64) -> Vec<(u64, Entry)> {
 
 #[test]
 fn entries_interleave_in_read_order_and_read_back() {
-    let mut s = heap(1024);
+    let mut s = heap(budget_for(40));
     s.append(&out(1, b"a"));
     s.append(&out(2, b"bc"));
     s.append(&exit(2, 3));
@@ -112,14 +120,14 @@ fn entries_interleave_in_read_order_and_read_back() {
     assert_eq!(s.read(11), Read::Empty);
     assert_eq!(
         (s.id(), s.meta(), s.budget()),
-        (&b"i1"[..], &b"meta"[..], 1024)
+        (&b"i1"[..], &b"meta"[..], budget_for(40))
     );
 }
 
 #[test]
 fn a_full_ring_drops_the_oldest_chunk_and_reads_gap() {
-    // Budget 32: 2 slots of 32 data bytes. Each entry is 13 + 10 encoded bytes.
-    let mut s = heap(32);
+    // 2 slots of 32 data bytes. Each entry is 13 + 10 encoded bytes.
+    let mut s = heap(budget_for(2));
     for i in 0..4u8 {
         s.append(&out(1, &[i; 10]));
     }
@@ -132,8 +140,8 @@ fn a_full_ring_drops_the_oldest_chunk_and_reads_gap() {
 
 #[test]
 fn an_out_longer_than_the_ring_keeps_its_tail_at_its_offset() {
-    let mut s = heap(32);
-    let max = DATA * (slots(32) - 1) - HDR;
+    let mut s = heap(budget_for(2));
+    let max = DATA * (slots(budget_for(2)) - 1) - HDR;
     s.append(&out(1, b"ab"));
     let big: Vec<u8> = (0..100u8).collect();
     s.append(&out(1, &big));
@@ -150,7 +158,7 @@ fn an_out_longer_than_the_ring_keeps_its_tail_at_its_offset() {
 
 #[test]
 fn trim_drops_history_and_offsets_keep_growing() {
-    let mut s = heap(1024);
+    let mut s = heap(budget_for(40));
     s.append(&out(1, b"old"));
     s.append(&out(1, b"clear"));
     assert_eq!(s.trim(3), 3);
@@ -164,13 +172,17 @@ fn trim_drops_history_and_offsets_keep_growing() {
 #[test]
 fn bad_budgets_ids_and_slots_are_refused() {
     let budget = |b| ProcState::<Heap>::create(b"i", b"", b).map(|_| ());
+    // The smallest region: the fixed part, rounded up to 16 KiB, and two 64 KiB chunks.
+    let min = (16 << 10) + 2 * (64 << 10);
     assert!(matches!(budget(0), Err(Error::Budget)));
+    assert!(matches!(budget(min - 1), Err(Error::Budget)));
+    assert!(budget(min).is_ok());
     assert!(matches!(budget(MAX_BUDGET + 1), Err(Error::Budget)));
     assert!(matches!(
         ProcState::<Heap>::create(b"", b"", 8),
         Err(Error::Budget)
     ));
-    let mut s = heap(8);
+    let mut s = heap(budget_for(2));
     for id in 0..u64::from(PROC_SLOTS) {
         s.add_proc(&Proc::new(id, 1, None, (80, 24))).unwrap();
     }
@@ -180,7 +192,7 @@ fn bad_budgets_ids_and_slots_are_refused() {
 
 #[test]
 fn a_damaged_region_does_not_resume() {
-    let s = heap(64);
+    let s = heap(budget_for(3));
     let bytes = s.storage().bytes().to_vec();
     let mut magic = bytes.clone();
     magic[0] = b'X';
@@ -238,20 +250,23 @@ fn ops(max: usize) -> impl Strategy<Value = Vec<Op>> {
 }
 
 fn budget_and_ops() -> impl Strategy<Value = (u64, Vec<Op>)> {
-    (8u64..200).prop_flat_map(|b| {
+    (2u64..8, 0u64..64).prop_flat_map(|(n, extra)| {
+        let b = budget_for(n) + extra;
         let max = DATA * (slots(b) - 1) - HDR;
         (Just(b), ops(max as usize))
     })
 }
 
-/// Lockstep driver: the region, the heap journal with an unbounded budget, and the history
-/// of encoded stream positions (independent recompute).
+/// Lockstep driver: the region, the heap journal with the region's data capacity as its
+/// budget, and the history of encoded stream positions (independent recompute).
 struct Lockstep {
     s: ProcState<Heap>,
     m: Journal,
     /// `(off, stream position)` of every entry ever appended.
     history: Vec<(u64, u64)>,
     write_pos: u64,
+    /// The highest `start_off` a `Trim` gave.
+    trim_floor: u64,
     procs: BTreeMap<u64, Proc>,
     byte: u8,
 }
@@ -260,9 +275,10 @@ impl Lockstep {
     fn new(budget: u64) -> Self {
         Self {
             s: heap(budget),
-            m: Journal::new(b"i1".to_vec(), Vec::new(), u64::MAX),
+            m: Journal::new(b"i1".to_vec(), Vec::new(), slots(budget) * DATA),
             history: Vec::new(),
             write_pos: 0,
+            trim_floor: 0,
             procs: BTreeMap::new(),
             byte: 0,
         }
@@ -286,6 +302,7 @@ impl Lockstep {
                 let before = self.s.range().0;
                 let want = self.m.trim(upto).max(before);
                 prop_assert_eq!(self.s.trim(upto), want);
+                self.trim_floor = want;
             }
             Op::Read(from) => self.check_read(from)?,
             Op::Spawn(id) => {
@@ -330,13 +347,17 @@ impl Lockstep {
         let (start, end) = self.s.range();
         prop_assert_eq!(end, self.m.end_off());
         prop_assert!(start <= end && start >= last.0 && end >= last.1);
-        // Never keeps a trimmed entry; starts on an entry boundary.
+        // Rule 4: the region and the bytes it keeps fit the budget.
+        prop_assert!(self.s.storage().bytes().len() as u64 <= budget);
+        prop_assert!(end - start <= budget);
+        // Oldest first: a suffix of what the heap journal keeps within the data capacity,
+        // starting on an entry boundary.
         prop_assert!(start >= self.m.start_off());
         prop_assert!(start == end || self.history.iter().any(|(off, _)| *off == start));
-        // Rule 4: every untrimmed entry in the newest (N - 1) chunks of data is kept.
+        // Internal: every untrimmed entry in the newest N - 1 chunks of data is kept.
         let floor = self.write_pos.saturating_sub(DATA * (slots(budget) - 1));
         for (off, pos) in &self.history {
-            if *pos >= floor && *off >= self.m.start_off() {
+            if *pos >= floor && *off >= self.trim_floor {
                 prop_assert!(*off >= start, "entry at {} pos {} dropped", off, pos);
             }
         }

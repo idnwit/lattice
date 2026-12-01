@@ -56,15 +56,16 @@ Integers are little-endian. `*_pos` count bytes of the encoded entry stream; str
 | `LAYOUT_VERSION` | 1 | Bumped only with a migration in the new binary |
 | `CHUNK` | 64 KiB | One chunk slot, header included |
 | `PROC_SLOTS` | 64 | Processes per journal, exited ones included until `Drop` |
-| `N` | `ceil(budget / (CHUNK − 32)) + 1` | Chunk slots of a journal; 32 is the chunk header. At least 2, since a budget is at least 8 |
+| Fixed part | header + meta + process table, rounded up to 16 KiB | The region before the chunks; whole pages on both OSes |
+| `N` | `floor((budget − fixed part) / CHUNK)` | Chunk slots of a journal. `Open` fails (`proc.budget`) when `N < 2`: the minimum budget is the fixed part + 2 chunks, 144 KiB for meta up to 14 KiB |
 | `MAX_BUDGET` | 256 MiB | `Open` with more fails (`proc.budget`) |
 
-4. The budget counts stored bytes: region memory. Every entry that starts in the newest `N − 1` chunks of data stays until trimmed, so the journal keeps at least `budget` stored bytes of the newest entries.
+4. The budget is the hard memory limit of the whole region: header, meta, process table and chunks fit in `budget` bytes. When the region is full, the oldest entries drop first, gradually; a subscriber behind them gets `Gap{new_start}`. Chunks are internal to `lattice-proc-state`: nothing outside it depends on them.
 5. Offsets count raw entry bytes, as today (04-worker.md › Journal rules 2–4). `Gap`, `Trim` and `Subscribe{from_off}` keep their meaning.
 6. Hot and cold: the newest chunk is hot (raw, appended in place). A full hot chunk becomes cold and a new hot chunk takes the oldest free slot. With no free slot, the oldest cold chunk is dropped; `start_off` moves to the first entry that starts in a kept chunk, and a subscriber behind it gets `Gap{new_start}`.
 7. `codec`: `0` = raw. `1` = lz4 is reserved for phase 2; a full hot chunk is then compressed as it turns cold. Phase 1 writes only `0`, so phase 2 needs no layout change.
-8. An entry may span chunks. Entry encoding inside the chunk stream: `kind u8, proc u64, len u32, bytes`; `proc` is the wire `ProcId`. `Exit` bytes are `u8` (0 code, 1 signal) and `i32`; it keeps its journal size of 8 (04-worker.md › Journal sizing). An `Out` longer than `N − 1` chunks keeps only its last bytes, at their stream offset, and drops every older entry.
-9. A `Spawn` into a journal with no free proc slot fails with `Error{spawn_failed, "proc.slots"}`, an `Open` with a budget above `MAX_BUDGET` with `Error{malformed, "proc.budget"}`: v1 error codes only, so a v1 client reads them.
+8. An entry may span chunks. Entry encoding inside the chunk stream: `kind u8, proc u64, len u32, bytes`; `proc` is the wire `ProcId`. `Exit` bytes are `u8` (0 code, 1 signal) and `i32`; it keeps its journal size of 8 (04-worker.md › Journal sizing). An `Out` longer than the journal can hold keeps only its last bytes, at their stream offset, and drops every older entry.
+9. A `Spawn` into a journal with no free proc slot fails with `Error{spawn_failed, "proc.slots"}`, an `Open` with a budget below the minimum or above `MAX_BUDGET` with `Error{malformed, "proc.budget"}`: v1 error codes only, so a v1 client reads them.
 10. Pages are touched on write only, so an idle journal costs little memory. `Trim` frees the chunk slots wholly before `upto` for reuse. TBD: also return their pages to the OS (`madvise`)?
 
 ## Upgrade
@@ -99,7 +100,7 @@ The daemons running today (`PROTOCOL_VERSION` 1, no `UPGRADE` feature) cannot `e
 
 ## Verification
 
-- `core` is in `.rules/verification.md` scope: a proptest state machine against the pre-D60 heap journal (kept verbatim in `lattice-proc-state`'s tests) as the model, with `codec` 0. The model runs with an unbounded budget: chunk retention (rule 4) never equals its per-entry budget, so the model checks entries, offsets, `Gap`s and `Trim`, and rule 4 is checked as its own property. Same `end_off`; from `start_off` on the same entries; `Gap` below it; `start_off` on an entry boundary and never below the model's; every untrimmed entry in the newest `N − 1` chunks kept.
+- `core` is in `.rules/verification.md` scope: a proptest state machine against the pre-D60 heap journal (kept verbatim in `lattice-proc-state`'s tests) as the model, with `codec` 0. The model runs with the region's data capacity as its budget. On every step: the region is at most `budget` bytes; the kept range is at most `budget` bytes; same `end_off`; from `start_off` on the same entries as the model (oldest dropped first, a suffix of what the model keeps); `Gap` exactly below `start_off`; `start_off` on an entry boundary. An internal property of the crate checks that every untrimmed entry in the newest `N − 1` chunks stays.
 - `resume` proptest: any region written by `create` + operations reads back equal after `open` from its bytes.
 - Integration test (both OSes): spawn `cat` through the daemon, write, `Upgrade` to the same binary, then the same pid, the same journal range, and `Input` still echoes.
 - CI runs on Linux; the macOS run is manual until CI has macOS.

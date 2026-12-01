@@ -123,9 +123,17 @@ fn unknown_type_is_unsupported_and_the_connection_stays() {
 }
 
 #[test]
-fn open_twice_is_journal_exists() {
+fn open_twice_is_journal_exists_and_a_tiny_budget_is_malformed() {
     let (_daemon, mut conn) = start("exists");
-    let open = OpenSpec::try_new(jid(3), Vec::new(), 64).unwrap();
+    // 14-proc-state.md, rule 9: the region, its fixed part included, must fit the budget.
+    let tiny = OpenSpec::try_new(jid(3), Vec::new(), 64).unwrap();
+    let got = conn.call(&Request::Open(tiny));
+    let want = Reply::Error {
+        code: ErrorCode::Malformed,
+        msg: "proc.budget".into(),
+    };
+    assert_eq!(got, want);
+    let open = OpenSpec::try_new(jid(3), Vec::new(), 16 << 20).unwrap();
     assert!(matches!(
         conn.call(&Request::Open(open.clone())),
         Reply::Opened { .. }

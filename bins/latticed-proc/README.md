@@ -74,7 +74,7 @@ It prints the cause to stderr and exits 1 when:
 ## Invariants
 
 - Journal: the invariants of `lattice-proc-state` (offsets only grow; `Gap` exactly when
-  entries were dropped or trimmed; at least the budget is kept).
+  entries were dropped or trimmed; a journal's region, and so what it keeps, fits its budget).
 - Upgrade: the pid, the children, every journal range and every PTY master survive it
   (`tests/upgrade.rs`). A failed check leaves the old image serving.
 - Peers of another uid are refused on Linux (`SO_PEERCRED`). On macOS the 0700 dir guards.

@@ -46,12 +46,13 @@ Journal sizing (proposed, experiment):
 | Rule | Value |
 |---|---|
 | Default budget (`DEFAULT_JOURNAL_BUDGET`) | 16 MiB per journal. `Open` still carries the budget |
-| Minimum budget | 8 bytes, the size of one `Exit`. `Open` rejects less |
+| Budget | The hard memory limit of the journal, process table and meta included (14-proc-state.md, rule 4) |
+| Minimum budget | The journal's fixed part plus 128 KiB: 144 KiB for meta up to 14 KiB. `Open` with less answers `Error{malformed, "proc.budget"}`. The wire minimum stays 8 bytes (`MIN_JOURNAL_BUDGET`) |
 | Maximum budget (`MAX_BUDGET`) | 256 MiB. `Open` with more answers `Error{malformed, "proc.budget"}` |
-| Kept | Every entry that starts in the newest `N − 1` chunks of the region: at least `budget` stored bytes (14-proc-state.md, rule 4) |
+| Kept | The newest entries that fit; the oldest drop first, gradually. Kept bytes never pass the budget |
 | Size of `Out` | `bytes.len()`. An empty `Out` is not stored |
 | Size of `Exit` | 8 |
-| `Out` longer than `N − 1` chunks | Only its last bytes are kept, at their stream offset. Older entries drop |
+| `Out` longer than the journal can hold | Only its last bytes are kept, at their stream offset. Older entries drop |
 | `Trim{upto}` | Drops every entry that starts before `upto`. `upto` past `end_off` clamps to `end_off` |
 | Processes per journal | 64 (`PROC_SLOTS`), exited ones included until `Drop`. A `Spawn` past it answers `Error{spawn_failed, "proc.slots"}` |
 
