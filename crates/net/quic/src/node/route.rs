@@ -11,7 +11,30 @@ use lattice_key::NodeId;
 use lattice_relay_proto::{Datagram, SEND_HEADER_LEN, classify};
 use lattice_transport::PathKind;
 use std::net::SocketAddr;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// The longest wait [`warp`] skips: far below the idle timeout (`SURVIVE_OUTAGE`, 120 s).
+const WARP_MAX: Duration = Duration::from_secs(30);
+
+/// Rule 13, Busy peer: the peer came back, so fire the connection's next timer now. After
+/// an outage that is its backed-off PTO, whose probes pass the congestion window (RFC 9002,
+/// section 6.2.4), so a busy sender resumes at once. Twice, as the keep-alive often comes
+/// first: it only queues a PING, as the poke did.
+///
+/// TODO: quinn-proto does not say which timer is next. Another one (an ACK delay, the
+/// pacer) may fire early instead, harmlessly, and the PTO then waits as before. The idle
+/// timer is within `WARP_MAX` only after 90 s without a packet: a warp then ends the
+/// connection up to 30 s early, and the link redials (S5).
+fn warp(q: &mut quinn_proto::Connection, at: Instant) {
+    for _ in 0..2 {
+        if let Some(t) = q.poll_timeout()
+            && t > at
+            && t.saturating_duration_since(at) < WARP_MAX
+        {
+            q.handle_timeout(t);
+        }
+    }
+}
 
 impl Node {
     /// One datagram read: relay messages to the probes and `NetCore`, QUIC to quinn-proto
@@ -86,7 +109,7 @@ impl Node {
         for action in step.actions {
             match action {
                 Action::Send { to, bytes } => self.relay_out.push_back(Transmit { to, bytes }),
-                Action::Status(s) => self.status(s),
+                Action::Status(s) => self.status(at, s),
             }
         }
         step.packet
@@ -107,8 +130,8 @@ impl Node {
         self.core(at, Event::SendFailed { to, kind });
     }
 
-    /// Rules 12–13: the health, route and poke of every connection to the peer.
-    fn status(&mut self, s: Status) {
+    /// Rules 12–14: the health, route and poke of every connection to the peer.
+    fn status(&mut self, at: Instant, s: Status) {
         for c in self.conns.values_mut() {
             if c.peer != Some(s.peer) {
                 continue;
@@ -118,6 +141,9 @@ impl Node {
             };
             if s.poke && c.established {
                 q.ping();
+                if s.healthy && !c.healthy {
+                    warp(q, at);
+                }
             }
             c.healthy = s.healthy;
             c.rtt = s.rtt;

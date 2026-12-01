@@ -143,14 +143,14 @@ fn read_done(h: &mut Harness, i: usize, s: NewStream, start: Duration) -> (usize
     }
 }
 
-/// D57, 12-node.md › Busy peer: both sides stream at their congestion window when the
-/// deck's network drops for 20 s. Neither owes an ACK, so the first PTO probe after the
-/// outage starts recovery (residual edge); the other side's ACK+PING answer then frees
-/// both windows within a few relay RTTs. Each out-of-window ACK+PING carries a due ACK, so
-/// PINGs never outnumber ACKs, and the exchange ends with the traffic.
+/// D61, 12-node.md › Busy peer: both sides stream at their congestion window when the
+/// deck's network drops for 20 s. Each side fires its PTO when its first `PEER_PONG` shows
+/// the other back (the warp), so both windows free within a few relay RTTs of each other.
+/// PTO probes and pokes are the only PINGs: they never outnumber ACKs, and stop with the
+/// traffic.
 ///
-/// RED without the patch: the blocked side never answers the probe, and both recover only
-/// on later PTOs; here the read fails `Unreachable` 41 s after the outage.
+/// RED without the warp: both recover only on their PTOs, 11.9 s and 12.0 s after the
+/// outage.
 #[test]
 fn two_busy_senders_recover_together() {
     const BULK: usize = 400_000;
@@ -169,9 +169,9 @@ fn two_busy_senders_recover_together() {
     let start = h.now;
     let (got_a, ta) = read_done(&mut h, A, sa, start);
     let (got_b, tb) = read_done(&mut h, B, sb, start);
-    // The first PTO probe after a 20 s outage (7.26 s here); the other side follows.
+    // 1.16 s here: each side heals at its next tick (≤ 1 s), then a few relay RTTs.
     assert!(
-        ta.max(tb) <= Duration::from_secs(10),
+        ta.max(tb) <= Duration::from_secs(2),
         "TTR A {ta:?}, B {tb:?}"
     );
     let gap = ta.abs_diff(tb);

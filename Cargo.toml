@@ -13,8 +13,6 @@ members = [
     "crates/hosts/worker",
     "crates/hosts/proc/*",
 ]
-# Vendored dependency forks: not ours, never linted or measured as members.
-exclude = ["vendor"]
 
 [workspace.package]
 version = "0.1.0"
@@ -99,11 +97,3 @@ disallowed_types = "deny"
 disallowed_methods = "deny"
 await_holding_invalid_type = "deny"
 
-# quinn-proto 0.11.19 with one patch: a congestion-blocked 1-RTT space that owes an ACK sends
-# one ACK+PING packet outside the window and the pacer. A deliberate deviation from RFC 9002:
-# the packet is ack-eliciting and counted in flight, so the section 7 exemption for ACK-only
-# packets does not cover it. Without it a busy sender recovers only on its PTO
-# (docs/architecture/12-node.md › Busy peer; decisions.md D57). Diff: `vendor/quinn-proto`,
-# every change marked `lattice patch`.
-[patch.crates-io]
-quinn-proto = { path = "vendor/quinn-proto" }
