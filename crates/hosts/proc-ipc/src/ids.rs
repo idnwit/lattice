@@ -112,4 +112,7 @@ pub enum ErrorCode {
     Busy,
     /// `Spawn` failed (exec, PTY, or fork error).
     SpawnFailed,
+    /// `Upgrade` failed its checks; the old daemon keeps running. Sent only in answer to
+    /// `Upgrade`, so a v1 client never sees it.
+    Upgrade,
 }

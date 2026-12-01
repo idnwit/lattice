@@ -1,8 +1,7 @@
-//! PTY spawn and control. The only `unsafe` in the workspace lands here.
+//! PTY spawn and control. The `pre_exec` hook lives in `sys`, the crate's only `unsafe` item.
 
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 
 use lattice_proc_ipc::SpawnSpec;
@@ -59,20 +58,7 @@ pub(crate) fn spawn(spec: &SpawnSpec) -> std::io::Result<Child> {
     if !spec.cwd().is_empty() {
         cmd.current_dir(OsStr::from_bytes(spec.cwd()));
     }
-    #[allow(
-        unsafe_code,
-        reason = "pre_exec is the only way to make the PTY the controlling tty"
-    )]
-    // SAFETY: the closure runs in the forked child before exec. It only calls
-    // setsid(2) and ioctl(TIOCSCTTY), both async-signal-safe raw syscalls that
-    // neither allocate nor take locks. `slave` stays open until exec (CLOEXEC).
-    unsafe {
-        cmd.pre_exec(move || {
-            rustix::process::setsid()?;
-            rustix::process::ioctl_tiocsctty(&slave)?;
-            Ok(())
-        });
-    }
+    crate::sys::set_ctty(&mut cmd, slave);
     let child = cmd.spawn()?;
     rustix::io::ioctl_fionbio(&master, true)?;
     Ok(Child {

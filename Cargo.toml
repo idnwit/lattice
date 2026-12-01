@@ -17,6 +17,7 @@ lattice-key = { path = "crates/common/key" }
 lattice-files = { path = "crates/common/files" }
 lattice-control = { path = "crates/hosts/control" }
 lattice-proc-ipc = { path = "crates/hosts/proc-ipc" }
+lattice-proc-state = { path = "crates/hosts/proc-state" }
 lattice-transport = { path = "crates/net/transport" }
 lattice-relay-proto = { path = "crates/net/relay-proto" }
 lattice-sync-proto = { path = "crates/net/sync-proto" }

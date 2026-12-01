@@ -1,4 +1,4 @@
-exports = ["worker", "control", "proc-ipc", "deck-core", "deck-ui"]
+exports = ["worker", "control", "proc-ipc", "deck-core", "deck-ui", "proc-state"]
 
 [[brick]]
 name = "deck-core"
@@ -24,6 +24,11 @@ desc = "NSH UI library: tokens, components, workspace, desktop and mobile layout
 name = "control"
 members = ["path:control/"]
 desc = "Control socket codec (specs/11) and config.toml model: keys, canonical host, relay URL, precedence (specs/10). Sans-IO"
+
+[[brick]]
+name = "proc-state"
+members = ["path:proc-state/"]
+desc = "latticed-proc journals and process table in fixed shared-memory regions: sans-IO core, memfd/shm_open storage (D60)"
 
 [[rule]]
 from = "worker"

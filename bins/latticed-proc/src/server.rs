@@ -8,33 +8,28 @@ use std::io::{ErrorKind, Read as _, Write as _};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 
-use lattice_proc_ipc::{
-    EntryKind, ExitStatus, FrameDecoder, JournalId, Offset, ProcId, Reply, encode_reply,
-};
+use lattice_proc_ipc::{FrameDecoder, JournalId, Offset, Reply, encode_reply};
+use lattice_proc_state::{ProcState, Read, Shm};
 use rustix::event::{PollFd, PollFlags, Timespec};
 use rustix::fd::OwnedFd;
-use rustix::process::{Pid, WaitOptions};
 
 use crate::fanout::{ClientIdx, Fanout};
-use crate::journal::{Journal, Read};
 
 /// Poll timeout while a child lives, to reap exits without a SIGCHLD handler.
 const REAP_INTERVAL_MS: i64 = 50;
 /// Bytes read per `read` from a client or a PTY.
-const READ_CHUNK: usize = 64 << 10;
+pub(crate) const READ_CHUNK: usize = 64 << 10;
 /// Fan-out stops filling a client's output buffer at this size; reads pause too.
 pub(crate) const OUT_HIGH: usize = 256 << 10;
 /// A client whose output buffer passes this (replies it never reads) is disconnected.
 pub(crate) const OUT_MAX: usize = 4 << 20;
-/// Most chunks drained from a PTY when its child is reaped (4 MiB).
-const DRAIN_ROUNDS: usize = 64;
 /// Pending PTY input per process; excess input is dropped.
 pub(crate) const INPUT_MAX: usize = 1 << 20;
 
 /// One connected `latticed`.
 #[derive(Debug)]
 pub(crate) struct Client {
-    sock: UnixStream,
+    pub(crate) sock: UnixStream,
     dec: FrameDecoder,
     pub(crate) out: Vec<u8>,
 }
@@ -46,21 +41,19 @@ impl Client {
     }
 }
 
-/// A journal and who reads it.
+/// A journal and who reads it. The journal and its process table live in the region.
 #[derive(Debug)]
 pub(crate) struct Slot {
-    pub(crate) journal: Journal,
+    pub(crate) state: ProcState<Shm>,
     pub(crate) fanout: Fanout,
 }
 
-/// One spawned process. Kept after exit until its journal is dropped.
+/// The fd table entry of a process not reaped yet. Its record lives in its region.
 #[derive(Debug)]
-pub(crate) struct Proc {
+pub(crate) struct Live {
+    pub(crate) journal: JournalId,
     pub(crate) pid: u32,
     pub(crate) master: Option<OwnedFd>,
-    pub(crate) journal: JournalId,
-    pub(crate) size: (u16, u16),
-    pub(crate) exit: Option<ExitStatus>,
     pub(crate) input: Vec<u8>,
 }
 
@@ -72,13 +65,13 @@ enum Src {
     Master(u64),
 }
 
-/// Daemon state: listening socket, clients, journals, processes.
+/// Daemon state: listening socket, clients, journals, live processes.
 #[derive(Debug)]
 pub(crate) struct Server {
-    listener: UnixListener,
+    pub(crate) listener: UnixListener,
     pub(crate) clients: Vec<Option<Client>>,
     pub(crate) journals: BTreeMap<JournalId, Slot>,
-    pub(crate) procs: BTreeMap<u64, Proc>,
+    pub(crate) live: BTreeMap<u64, Live>,
     pub(crate) next_proc: u64,
 }
 
@@ -104,13 +97,17 @@ impl Server {
             Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
             _ => {}
         }
-        let listener = UnixListener::bind(path)?;
+        Self::serve(UnixListener::bind(path)?)
+    }
+
+    /// A server with no journal on a bound listener.
+    pub(crate) fn serve(listener: UnixListener) -> std::io::Result<Self> {
         listener.set_nonblocking(true)?;
         Ok(Self {
             listener,
             clients: Vec::new(),
             journals: BTreeMap::new(),
-            procs: BTreeMap::new(),
+            live: BTreeMap::new(),
             next_proc: 1,
         })
     }
@@ -146,7 +143,7 @@ impl Server {
             srcs.push(Src::Client(i));
             fds.push(PollFd::new(&c.sock, ev));
         }
-        for (id, p) in &self.procs {
+        for (id, p) in &self.live {
             let Some(master) = &p.master else { continue };
             let ev = if p.input.is_empty() {
                 PollFlags::IN
@@ -156,11 +153,11 @@ impl Server {
             srcs.push(Src::Master(*id));
             fds.push(PollFd::new(master, ev));
         }
-        let live = self.procs.values().any(|p| p.exit.is_none());
         let tick = Timespec {
             tv_sec: 0,
             tv_nsec: REAP_INTERVAL_MS * 1_000_000,
         };
+        let live = !self.live.is_empty();
         match rustix::event::poll(&mut fds, live.then_some(&tick)) {
             Ok(_) => {}
             Err(rustix::io::Errno::INTR) => return Ok(Vec::new()),
@@ -265,30 +262,25 @@ impl Server {
     /// Moves journal entries into subscriber buffers, up to [`OUT_HIGH`] each.
     fn pump(&mut self) {
         let clients = &mut self.clients;
-        for slot in self.journals.values_mut() {
-            slot.fanout.pump(&slot.journal, |ci, read| {
+        for (id, slot) in &mut self.journals {
+            slot.fanout.pump(&slot.state, |ci, read| {
                 let Some(Some(c)) = clients.get_mut(ci) else {
                     return false;
                 };
                 if c.out.len() >= OUT_HIGH {
                     return false;
                 }
-                let journal = slot.journal.id().clone();
+                let journal = id.clone();
                 match read {
-                    Read::Entry { off, entry, .. } => {
-                        let (off, entry) = (Offset::from_raw(*off), (*entry).clone());
-                        c.send(&Reply::Entry {
-                            journal,
-                            off,
-                            entry,
-                        });
-                    }
-                    Read::Gap { new_start } => {
-                        c.send(&Reply::Gap {
-                            journal,
-                            new_start: Offset::from_raw(*new_start),
-                        });
-                    }
+                    Read::Entry { off, entry, .. } => c.send(&Reply::Entry {
+                        journal,
+                        off: Offset::from_raw(*off),
+                        entry: crate::procs::to_wire(entry),
+                    }),
+                    Read::Gap { new_start } => c.send(&Reply::Gap {
+                        journal,
+                        new_start: Offset::from_raw(*new_start),
+                    }),
                     Read::Empty => return false,
                 }
                 true
@@ -298,96 +290,6 @@ impl Server {
             self.flush(i);
         }
     }
-
-    fn on_master(&mut self, id: u64, ev: PollFlags) {
-        if ev.contains(PollFlags::OUT) {
-            self.write_input(id);
-        }
-        if ev.intersects(PollFlags::IN | PollFlags::HUP | PollFlags::ERR) {
-            self.read_master(id, 1);
-        }
-    }
-
-    /// Reads up to `rounds` chunks from a PTY into its journal. Closes the master on EOF.
-    fn read_master(&mut self, id: u64, rounds: usize) {
-        let Some(p) = self.procs.get_mut(&id) else {
-            return;
-        };
-        let mut buf = vec![0; READ_CHUNK];
-        for _ in 0..rounds {
-            let Some(master) = &p.master else { return };
-            match rustix::io::read(master, &mut buf) {
-                Ok(0) => p.master = None,
-                Ok(n) => {
-                    if let Some(s) = self.journals.get_mut(&p.journal) {
-                        let bytes = buf[..n].to_vec();
-                        s.journal.push(EntryKind::Out {
-                            proc: ProcId::from_raw(id),
-                            bytes,
-                        });
-                    }
-                }
-                Err(rustix::io::Errno::AGAIN | rustix::io::Errno::INTR) => return,
-                // EIO: every slave fd closed (Linux); the child is gone or going.
-                Err(_) => p.master = None,
-            }
-        }
-    }
-
-    /// Writes pending input to a PTY without blocking.
-    pub(crate) fn write_input(&mut self, id: u64) {
-        let Some(p) = self.procs.get_mut(&id) else {
-            return;
-        };
-        let Some(master) = &p.master else {
-            return p.input.clear();
-        };
-        while !p.input.is_empty() {
-            match rustix::io::write(master, &p.input) {
-                Ok(n) => drop(p.input.drain(..n)),
-                Err(rustix::io::Errno::AGAIN | rustix::io::Errno::INTR) => break,
-                Err(_) => return p.input.clear(),
-            }
-        }
-    }
-
-    /// Reaps every exited child: drains its PTY, then appends `Exit` to its journal.
-    ///
-    /// `wait` (pid -1), not `waitpid(None)` (pid 0): children run in their own sessions.
-    fn reap(&mut self) {
-        while let Ok(Some((pid, status))) = rustix::process::wait(WaitOptions::NOHANG) {
-            let status = match (status.exit_status(), status.terminating_signal()) {
-                (Some(code), _) => ExitStatus::Code(code),
-                (None, Some(sig)) => ExitStatus::Signal(sig),
-                (None, None) => continue,
-            };
-            let pid = pid_u32(pid);
-            let found = self
-                .procs
-                .iter()
-                .find(|(_, p)| p.pid == pid && p.exit.is_none());
-            let Some(id) = found.map(|(id, _)| *id) else {
-                continue;
-            };
-            self.read_master(id, DRAIN_ROUNDS);
-            let Some(p) = self.procs.get_mut(&id) else {
-                continue;
-            };
-            p.master = None;
-            p.input.clear();
-            p.exit = Some(status);
-            if let Some(s) = self.journals.get_mut(&p.journal) {
-                s.journal.push(EntryKind::Exit {
-                    proc: ProcId::from_raw(id),
-                    status,
-                });
-            }
-        }
-    }
-}
-
-fn pid_u32(pid: Pid) -> u32 {
-    u32::try_from(pid.as_raw_nonzero().get()).unwrap_or(0)
 }
 
 /// Peer uid check. Linux: `SO_PEERCRED`. macOS: rustix has no `getpeereid`; the 0700 dir guards.

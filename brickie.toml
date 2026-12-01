@@ -16,7 +16,7 @@ tags = ["bin"]
 [[brick]]
 name = "latticed-proc"
 members = ["path:bins/latticed-proc/"]
-desc = "Daemon binary: PTYs, children, per-instance journals, IPC server. Sync, poll-based"
+desc = "Daemon binary: PTYs, children, per-instance journals in regions, IPC server, in-place upgrade. Sync, poll-based"
 
 [[brick]]
 name = "net"
@@ -353,6 +353,12 @@ kinds = ["uses"]
 scope = "prod"
 reason = "atomic writes of worker/decks, deck/workers and deck/settings.toml (specs/01 Files)"
 
+[[link]]
+from = "latticed-proc"
+to = "hosts/proc-state"
+kinds = ["uses"]
+reason = "journals and the process table live in regions that survive execve (D60)"
+
 [[rule]]
 from = "tag:bin"
 to = "tag:lib"
@@ -361,7 +367,7 @@ reason = "binaries are composition roots that wire the libraries and pick the co
 [[rule]]
 from = "latticed-proc"
 to = "hosts"
-reason = "the frozen daemon serves proc IPC v1 and reaches only proc-ipc: enforced by scripts/check-proc-deps.sh (deps and dev-deps), not by this rule"
+reason = "the frozen daemon serves proc IPC v1 and keeps its state in regions: it reaches only proc-ipc and proc-state, enforced by scripts/check-proc-deps.sh (deps and dev-deps), not by this rule"
 
 [[rule]]
 from = "relay"

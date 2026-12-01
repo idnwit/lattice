@@ -8,17 +8,19 @@ rust-version.workspace = true
 repository.workspace = true
 publish.workspace = true
 
-# Only lattice-proc-ipc, rustix, std (.rules/architecture.md, forbidden edges).
+# Only lattice-proc-ipc, lattice-proc-state, rustix, std (.rules/architecture.md, forbidden edges).
 [dependencies]
 lattice-proc-ipc.workspace = true
+lattice-proc-state.workspace = true
 rustix.workspace = true
 
-# Test-only: journal state machine (.rules/verification.md).
+# Test-only: fan-out and daemon tests (.rules/verification.md).
 [dev-dependencies]
 proptest.workspace = true
 
-# Own lint table: the workspace set, except unsafe_code = "deny" so the single
-# PTY `pre_exec` site can carry #[allow(unsafe_code)] (.rules/engineering.md, Lints).
+# Own lint table: the workspace set, except unsafe_code = "deny" so the single `sys`
+# module (PTY `pre_exec`, fds inherited through execve) can carry #[allow(unsafe_code)]
+# (.rules/engineering.md, Lints).
 # Keep in sync with [workspace.lints] in the root Cargo.toml.
 [lints.rust]
 unsafe_code = "deny"

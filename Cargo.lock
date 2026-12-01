@@ -1877,6 +1877,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-proc-state"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "rustix",
+]
+
+[[package]]
 name = "lattice-quic"
 version = "0.1.0"
 dependencies = [
@@ -2017,6 +2025,7 @@ name = "latticed-proc"
 version = "0.1.0"
 dependencies = [
  "lattice-proc-ipc",
+ "lattice-proc-state",
  "proptest",
  "rustix",
 ]

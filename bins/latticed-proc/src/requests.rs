@@ -1,20 +1,23 @@
 //! Request dispatch (04-worker.md, Local IPC table).
 
+use std::os::fd::AsRawFd;
+
 use lattice_proc_ipc::{
-    ErrorCode, Frame, JournalId, JournalInfo, Offset, OpenSpec, PROTOCOL_VERSION, ProcId, ProcInfo,
-    Reply, Request, SpawnSpec, decode_request,
+    ErrorCode, FEATURE_UPGRADE, Frame, JournalId, JournalInfo, Offset, OpenSpec, PROTOCOL_VERSION,
+    ProcId, ProcInfo, Reply, Request, SpawnSpec, decode_request,
 };
+use lattice_proc_state::{PROC_SLOTS, Proc, ProcState};
 use rustix::process::{Pid, Signal};
 
 use crate::fanout::{ClientIdx, Fanout};
-use crate::journal::Journal;
+use crate::procs::status_to_wire;
 use crate::pty;
-use crate::server::{INPUT_MAX, Proc, Server, Slot};
+use crate::server::{INPUT_MAX, Live, Server, Slot};
 
 /// What a request answers: a reply, or nothing (`Subscribe`, `Input`, ...).
-type Answer = Option<Reply>;
+pub(crate) type Answer = Option<Reply>;
 
-fn error(code: ErrorCode, msg: &str) -> Answer {
+pub(crate) fn error(code: ErrorCode, msg: &str) -> Answer {
     Some(Reply::Error {
         code,
         msg: msg.to_owned(),
@@ -37,7 +40,7 @@ impl Server {
         true
     }
 
-    fn reply(&mut self, i: ClientIdx, answer: Answer) {
+    pub(crate) fn reply(&mut self, i: ClientIdx, answer: Answer) {
         if let (Some(reply), Some(Some(c))) = (answer, self.clients.get_mut(i)) {
             c.send(&reply);
         }
@@ -47,7 +50,8 @@ impl Server {
         match req {
             Request::Hello { .. } => Some(Reply::Hello {
                 version: PROTOCOL_VERSION,
-                features: 0,
+                features: FEATURE_UPGRADE,
+                proc_version: Some(crate::VERSION.to_owned()),
             }),
             Request::Open(spec) => self.open(spec),
             Request::Spawn(spec) => self.spawn(&spec),
@@ -67,7 +71,7 @@ impl Server {
             }
             Request::Trim { journal, upto } => match self.journals.get_mut(&journal) {
                 Some(s) => Some(Reply::Trimmed {
-                    start_off: Offset::from_raw(s.journal.trim(upto.raw())),
+                    start_off: Offset::from_raw(s.state.trim(upto.raw())),
                     journal,
                 }),
                 None => error(ErrorCode::NoSuchJournal, "trim"),
@@ -76,6 +80,7 @@ impl Server {
             Request::Resize { id, cols, rows } => self.resize(id, cols, rows),
             Request::Signal { id, signo } => self.signal(id, signo),
             Request::Drop { journal } => self.drop_journal(journal),
+            Request::Upgrade { path } => self.upgrade(i, &path),
         }
     }
 
@@ -84,15 +89,25 @@ impl Server {
         if self.journals.contains_key(&id) {
             return error(ErrorCode::JournalExists, "open");
         }
-        let journal = Journal::new(id.clone(), spec.meta().to_vec(), spec.budget());
+        let state = match ProcState::create(id.as_bytes(), spec.meta(), spec.budget()) {
+            Ok(state) => state,
+            // v1 codes only (14-proc-state.md, rule 3): an out-of-range budget is malformed.
+            Err(e @ lattice_proc_state::Error::Budget) => {
+                return error(ErrorCode::Malformed, e.code());
+            }
+            Err(e) => return error(ErrorCode::Busy, &e.to_string()),
+        };
         let fanout = Fanout::default();
-        self.journals.insert(id.clone(), Slot { journal, fanout });
+        self.journals.insert(id.clone(), Slot { state, fanout });
         Some(Reply::Opened { journal: id })
     }
 
     fn spawn(&mut self, spec: &SpawnSpec) -> Answer {
-        if !self.journals.contains_key(spec.journal()) {
+        let Some(slot) = self.journals.get_mut(spec.journal()) else {
             return error(ErrorCode::NoSuchJournal, "spawn");
+        };
+        if slot.state.procs().len() >= usize::from(PROC_SLOTS) {
+            return error(ErrorCode::SpawnFailed, "proc.slots");
         }
         let child = match pty::spawn(spec) {
             Ok(child) => child,
@@ -100,15 +115,17 @@ impl Server {
         };
         let id = self.next_proc;
         self.next_proc = self.next_proc.saturating_add(1);
-        let proc = Proc {
+        let record = Proc::new(id, child.pid, Some(child.master.as_raw_fd()), spec.size());
+        if let Err(e) = slot.state.add_proc(&record) {
+            return error(ErrorCode::SpawnFailed, e.code());
+        }
+        let live = Live {
+            journal: spec.journal().clone(),
             pid: child.pid,
             master: Some(child.master),
-            journal: spec.journal().clone(),
-            size: spec.size(),
-            exit: None,
             input: Vec::new(),
         };
-        self.procs.insert(id, proc);
+        self.live.insert(id, live);
         Some(Reply::Spawned {
             id: ProcId::from_raw(id),
             pid: child.pid,
@@ -117,25 +134,19 @@ impl Server {
 
     fn list(&self) -> Vec<JournalInfo> {
         let info = |(id, s): (&JournalId, &Slot)| {
-            let procs = self.procs.iter().filter(|(_, p)| p.journal == *id);
-            let procs =
-                procs.map(|(pid, p)| ProcInfo::new(ProcId::from_raw(*pid), p.pid, p.size, p.exit));
-            let range = (
-                Offset::from_raw(s.journal.start_off()),
-                Offset::from_raw(s.journal.end_off()),
-            );
-            JournalInfo::new(
-                id.clone(),
-                s.journal.meta().to_vec(),
-                range,
-                procs.collect(),
-            )
+            let procs = s.state.procs().into_iter().map(|p| {
+                let exit = p.exit().map(status_to_wire);
+                ProcInfo::new(ProcId::from_raw(p.id()), p.pid(), p.size(), exit)
+            });
+            let (start, end) = s.state.range();
+            let range = (Offset::from_raw(start), Offset::from_raw(end));
+            JournalInfo::new(id.clone(), s.state.meta().to_vec(), range, procs.collect())
         };
         self.journals.iter().map(info).collect()
     }
 
     fn input(&mut self, id: ProcId, bytes: &[u8]) -> Answer {
-        let Some(p) = self.procs.get_mut(&id.raw()).filter(|p| p.master.is_some()) else {
+        let Some(p) = self.live.get_mut(&id.raw()).filter(|p| p.master.is_some()) else {
             return error(ErrorCode::NoSuchProc, "input");
         };
         let room = INPUT_MAX.saturating_sub(p.input.len());
@@ -146,7 +157,7 @@ impl Server {
     }
 
     fn resize(&mut self, id: ProcId, cols: u16, rows: u16) -> Answer {
-        let Some(p) = self.procs.get_mut(&id.raw()) else {
+        let Some(p) = self.live.get(&id.raw()) else {
             return error(ErrorCode::NoSuchProc, "resize");
         };
         let Some(master) = &p.master else {
@@ -155,12 +166,18 @@ impl Server {
         if cols == 0 || rows == 0 || pty::resize(master, cols, rows).is_err() {
             return error(ErrorCode::Malformed, "resize");
         }
-        p.size = (cols, rows);
+        let slot = self.journals.get_mut(&p.journal)?;
+        let record = slot
+            .state
+            .procs()
+            .into_iter()
+            .find(|r| r.id() == id.raw())?;
+        slot.state.update_proc(&record.with_size((cols, rows)));
         None
     }
 
     fn signal(&mut self, id: ProcId, signo: i32) -> Answer {
-        let Some(p) = self.procs.get(&id.raw()).filter(|p| p.exit.is_none()) else {
+        let Some(p) = self.live.get(&id.raw()) else {
             return error(ErrorCode::NoSuchProc, "signal");
         };
         let pid = i32::try_from(p.pid).ok().and_then(Pid::from_raw);
@@ -177,11 +194,9 @@ impl Server {
         if !self.journals.contains_key(&journal) {
             return error(ErrorCode::NoSuchJournal, "drop");
         }
-        let mut procs = self.procs.values().filter(|p| p.journal == journal);
-        if procs.any(|p| p.exit.is_none()) {
+        if self.live.values().any(|p| p.journal == journal) {
             return error(ErrorCode::Busy, "a process of the journal lives");
         }
-        self.procs.retain(|_, p| p.journal != journal);
         self.journals.remove(&journal);
         Some(Reply::Dropped { journal })
     }

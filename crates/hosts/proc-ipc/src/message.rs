@@ -297,6 +297,12 @@ pub enum Request {
         /// Target journal.
         journal: JournalId,
     },
+    /// Replace the daemon's image with the binary at `path`, in place (feature
+    /// [`crate::FEATURE_UPGRADE`]; 14-proc-state.md, rules 13–15).
+    Upgrade {
+        /// Absolute path of the new `latticed-proc`.
+        path: Vec<u8>,
+    },
 }
 
 /// `latticed-proc` → `latticed`.
@@ -306,8 +312,10 @@ pub enum Reply {
     Hello {
         /// Protocol version.
         version: u16,
-        /// Feature bits (`GetFd`, ...).
+        /// Feature bits ([`crate::FEATURE_UPGRADE`], ...).
         features: u64,
+        /// The daemon's own version (optional tag). `None`: an older daemon.
+        proc_version: Option<String>,
     },
     /// Answer to `Open`.
     Opened {
@@ -351,6 +359,9 @@ pub enum Reply {
         /// The deleted journal.
         journal: JournalId,
     },
+    /// Answer to `Upgrade`: the checks passed; the daemon closes every client and
+    /// `execve`s the new binary.
+    Upgrading,
     /// Request failed.
     Error {
         /// Stable error code.

@@ -5,30 +5,26 @@
 )]
 
 use super::*;
-use lattice_proc_ipc::{ExitStatus, ProcId};
+use crate::Status as ExitStatus;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
 
 fn out(proc: u64, bytes: &[u8]) -> EntryKind {
     EntryKind::Out {
-        proc: ProcId::from_raw(proc),
+        proc,
         bytes: bytes.to_vec(),
     }
 }
 
 fn exit(proc: u64) -> EntryKind {
     EntryKind::Exit {
-        proc: ProcId::from_raw(proc),
+        proc,
         status: ExitStatus::Code(0),
     }
 }
 
 fn journal(budget: u64) -> Journal {
-    Journal::new(
-        JournalId::try_new(b"i1".to_vec()).unwrap(),
-        Vec::new(),
-        budget,
-    )
+    Journal::new(b"i1".to_vec(), Vec::new(), budget)
 }
 
 fn drain(j: &Journal, mut from: u64) -> Vec<EntryKind> {

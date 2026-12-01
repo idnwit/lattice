@@ -141,6 +141,7 @@ mod tests {
         let hello = Reply::Hello {
             version: PROTOCOL_VERSION,
             features: 0,
+            proc_version: None,
         };
         let (client, got) = tokio::join!(ProcClient::handshake(ours), answer(&mut daemon, &hello));
         assert!(matches!(
@@ -164,6 +165,7 @@ mod tests {
         let hello = Reply::Hello {
             version: PROTOCOL_VERSION,
             features: 0,
+            proc_version: None,
         };
         let (client, _) = tokio::join!(ProcClient::handshake(ours), answer(&mut daemon, &hello));
         let mut client = client.unwrap();
@@ -177,6 +179,7 @@ mod tests {
         let hello = Reply::Hello {
             version: 2,
             features: 0,
+            proc_version: None,
         };
         let (client, _) = tokio::join!(ProcClient::handshake(ours), answer(&mut daemon, &hello));
         assert!(client.is_err());

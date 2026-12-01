@@ -121,6 +121,9 @@ pub fn decode_request(frame: &Frame) -> Result<Option<Request>, FrameError> {
         ty::DROP => Request::Drop {
             journal: f.journal()?,
         },
+        ty::UPGRADE => Request::Upgrade {
+            path: f.req(tag::PATH)?.to_vec(),
+        },
         _ => return Ok(None),
     };
     Ok(Some(req))
@@ -157,6 +160,9 @@ pub fn decode_reply(frame: &Frame) -> Result<Option<Reply>, FrameError> {
         ty::R_HELLO => Reply::Hello {
             version: f.u16(tag::VERSION)?,
             features: f.u64(tag::FEATURES)?,
+            proc_version: f
+                .get(tag::PROC_VERSION)
+                .map(|v| String::from_utf8_lossy(v).into_owned()),
         },
         ty::R_OPENED => Reply::Opened {
             journal: f.journal()?,
@@ -186,6 +192,7 @@ pub fn decode_reply(frame: &Frame) -> Result<Option<Reply>, FrameError> {
         ty::R_DROPPED => Reply::Dropped {
             journal: f.journal()?,
         },
+        ty::R_UPGRADING => Reply::Upgrading,
         ty::R_ERROR => Reply::Error {
             code: decode_error_code(f.u16(tag::CODE)?)?,
             msg: String::from_utf8_lossy(f.get(tag::MSG).unwrap_or_default()).into_owned(),

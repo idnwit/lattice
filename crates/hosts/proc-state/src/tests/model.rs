@@ -1,22 +1,21 @@
-//! Per-instance journal: ordered process output and exits. Sans-IO core (verification.md scope).
+//! The heap journal `latticed-proc` used before D60, kept verbatim as the test model of
+//! the region core (14-proc-state.md › Verification). Only its types changed: `Entry` for
+//! `EntryKind`, raw id bytes for `JournalId`.
 //!
-//! Owner spec: `docs/architecture/04-worker.md` (Journal).
 //! Invariants: `start_off ≤ end_off`; kept bytes ≤ budget after every push;
 //! offsets only grow, also across `trim`; a read below `start_off` returns `Gap`
 //! exactly when entries were dropped or trimmed.
 
-#![deny(
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects,
-    clippy::cast_possible_truncation
+#![allow(
+    dead_code,
+    reason = "verbatim model: the tests read neither id nor meta"
 )]
 
 use std::collections::VecDeque;
 
-use lattice_proc_ipc::{EntryKind, JournalId};
+use crate::{EXIT_SIZE, Entry as EntryKind};
 
-/// Budget size of an `Exit` entry.
-pub(crate) const EXIT_SIZE: u64 = 8;
+type JournalId = Vec<u8>;
 
 /// Result of reading from an offset.
 #[derive(Debug, PartialEq, Eq)]
@@ -166,5 +165,4 @@ impl Journal {
     }
 }
 
-#[cfg(test)]
 mod tests;

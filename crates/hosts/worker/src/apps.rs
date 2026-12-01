@@ -393,6 +393,7 @@ impl AppsRunner {
                 }
             }
             Reply::Hello { .. }
+            | Reply::Upgrading
             | Reply::Opened { .. }
             | Reply::Trimmed { .. }
             | Reply::Journals(_) => {}
