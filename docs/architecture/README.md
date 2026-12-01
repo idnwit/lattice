@@ -70,6 +70,7 @@ Product features are **apps** on top of a generic platform.
 | 11 | [recovery-scenarios.md](11-recovery-scenarios.md) | Timestamped recovery scenarios and their TTR |
 | 12 | [node.md](12-node.md) | L1: sans-IO `Node`, owner loop over quinn-proto, handles, test harness (D56) |
 | 13 | [path-control.md](13-path-control.md) | L1: 1 s peer ping, path liveness and RTT, peer health, path selector (D58) |
+| 14 | [proc-state.md](14-proc-state.md) | L0 worker: `latticed-proc` state in shared-memory regions, in-place upgrade by `execve` (D60) |
 | — | [decisions.md](decisions.md) | Decision log and open questions |
 
 ## Naming
