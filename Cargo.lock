@@ -1873,6 +1873,7 @@ dependencies = [
 name = "lattice-proc-ipc"
 version = "0.1.0"
 dependencies = [
+ "lattice-proc-wire",
  "proptest",
 ]
 
@@ -1883,6 +1884,10 @@ dependencies = [
  "proptest",
  "rustix",
 ]
+
+[[package]]
+name = "lattice-proc-wire"
+version = "0.1.0"
 
 [[package]]
 name = "lattice-quic"
@@ -2022,7 +2027,7 @@ dependencies = [
 
 [[package]]
 name = "latticed-proc"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "lattice-proc-ipc",
  "lattice-proc-state",

@@ -2,12 +2,11 @@
 #![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 #![deny(clippy::cast_possible_truncation)]
 
-mod frame;
 mod ids;
 mod message;
 
-pub use frame::{Frame, FrameDecoder, FrameError, MAX_FRAME_LEN};
 pub use ids::{EntryKind, ErrorCode, ExitStatus, JournalId, Offset, ProcId};
+pub use lattice_proc_wire::{Frame, FrameDecoder, FrameError, MAX_FRAME_LEN};
 pub use message::{
     DEFAULT_JOURNAL_BUDGET, JournalInfo, MAX_META_LEN, MIN_JOURNAL_BUDGET, OpenSpec, ProcInfo,
     Reply, Request, SpawnSpec, decode_reply, decode_request, encode_reply, encode_request,

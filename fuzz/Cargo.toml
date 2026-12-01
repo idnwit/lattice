@@ -10,7 +10,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-lattice-proc-ipc = { path = "../crates/hosts/proc-ipc" }
+lattice-proc-ipc = { path = "../crates/hosts/proc/ipc" }
 lattice-relay-proto = { path = "../crates/net/relay-proto" }
 
 # Not a workspace member: it needs nightly and libFuzzer.

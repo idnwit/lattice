@@ -20,13 +20,14 @@ init_repo() {
   git init -q -b main
   git config user.name test
   git config user.email test@example.invalid
-  mkdir -p bins/latticed-proc/src crates/hosts/proc-ipc/src crates/hosts/proc-state/tests bins/latticed/src
+  mkdir -p bins/latticed-proc/src crates/hosts/proc/{wire,ipc}/src crates/hosts/proc/state/tests bins/latticed/src
   printf '[workspace]\nmembers = ["bins/*"]\n\n[workspace.package]\nversion = "0.1.0"\n' >Cargo.toml
   printf '[package]\nname = "latticed-proc"\nversion.workspace = true\n\n[dependencies]\nrustix = { version = "1" }\n' \
     >bins/latticed-proc/Cargo.toml
   echo 'fn main() {}' >bins/latticed-proc/src/main.rs
-  echo '// ipc' >crates/hosts/proc-ipc/src/lib.rs
-  echo '// state test' >crates/hosts/proc-state/tests/core.rs
+  echo '// wire' >crates/hosts/proc/wire/src/lib.rs
+  echo '// ipc' >crates/hosts/proc/ipc/src/lib.rs
+  echo '// state test' >crates/hosts/proc/state/tests/core.rs
   echo 'fn main() {}' >bins/latticed/src/main.rs
   git add -A
   git commit -q -m base
@@ -64,17 +65,27 @@ expect pass "a change outside the proc crates needs no bump"
 
 case_repo docs-only
 echo '# notes' >bins/latticed-proc/README.md
-echo '# notes' >crates/hosts/proc-ipc/AGENTS.md
+echo '# notes' >crates/hosts/proc/ipc/AGENTS.md
 commit "docs only"
 expect pass "a *.md change needs no bump"
 
 case_repo ipc-no-bump
-echo '// ipc 2' >crates/hosts/proc-ipc/src/lib.rs
+echo '// ipc 2' >crates/hosts/proc/ipc/src/lib.rs
 commit "ipc change"
 expect fail "a proc-ipc change without a bump fails"
 
+case_repo wire-no-bump
+echo '// wire 2' >crates/hosts/proc/wire/src/lib.rs
+commit "wire change"
+expect fail "a proc-wire change without a bump fails"
+
+case_repo composite-file-no-bump
+echo 'exports = []' >crates/hosts/proc/brickie.toml
+commit "composite design file"
+expect fail "a non-*.md file of the proc composite needs a bump"
+
 case_repo state-test-no-bump
-echo '// state test 2' >crates/hosts/proc-state/tests/core.rs
+echo '// state test 2' >crates/hosts/proc/state/tests/core.rs
 commit "test only"
 expect fail "a test-only change still needs a bump"
 
@@ -84,7 +95,7 @@ commit "proc change"
 expect fail "a latticed-proc change without a bump fails"
 
 case_repo from-workspace
-echo '// ipc 2' >crates/hosts/proc-ipc/src/lib.rs
+echo '// ipc 2' >crates/hosts/proc/ipc/src/lib.rs
 set_version 1.0.0
 commit "own version"
 expect pass "own version 1.0.0 is greater than the inherited 0.1.0"
@@ -93,7 +104,7 @@ case_repo same-version
 set_version 1.0.0
 commit "own version"
 git checkout -q main && git merge -q --ff-only pr && git checkout -q pr
-echo '// state 2' >crates/hosts/proc-state/tests/core.rs
+echo '// state 2' >crates/hosts/proc/state/tests/core.rs
 commit "state change, no bump"
 expect fail "an equal version fails"
 
@@ -128,13 +139,13 @@ git checkout -q main && git merge -q --ff-only pr
 set_version 1.1.0
 commit "main moves on"
 git checkout -q pr
-echo '// ipc 2' >crates/hosts/proc-ipc/src/lib.rs
+echo '// ipc 2' >crates/hosts/proc/ipc/src/lib.rs
 set_version 1.0.1
 commit "bump from the merge base"
 expect pass "the bump counts against the merge base, not the base tip"
 
 case_repo no-proc-yet
-git rm -q -r bins/latticed-proc crates/hosts/proc-ipc crates/hosts/proc-state
+git rm -q -r bins/latticed-proc crates/hosts/proc
 commit "drop the proc crates"
 git checkout -q main && git merge -q --ff-only pr && git checkout -q pr
 mkdir -p bins/latticed-proc/src

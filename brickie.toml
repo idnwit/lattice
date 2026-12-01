@@ -72,12 +72,6 @@ scope = "prod"
 reason = "#[derive(Synced)] on app states expands from state-macros"
 
 [[link]]
-from = "latticed-proc"
-to = "hosts/proc-ipc"
-kinds = ["uses"]
-reason = "IPC server side of proc IPC v1"
-
-[[link]]
 from = "relay"
 to = "net/relay-proto"
 kinds = ["uses"]
@@ -355,19 +349,19 @@ reason = "atomic writes of worker/decks, deck/workers and deck/settings.toml (sp
 
 [[link]]
 from = "latticed-proc"
-to = "hosts/proc-state"
+to = "hosts/proc"
 kinds = ["uses"]
-reason = "journals and the process table live in regions that survive execve (D60)"
+reason = "IPC server side of proc IPC v1; journals and the process table live in regions that survive execve (D60)"
 
 [[rule]]
 from = "tag:bin"
 to = "tag:lib"
-reason = "binaries are composition roots that wire the libraries and pick the concrete I/O; deny.toml wrappers keep the deck and cli off the worker host (lattice-worker: latticed only) and proc IPC (lattice-proc-ipc: worker host and latticed-proc only)"
+reason = "binaries are composition roots that wire the libraries and pick the concrete I/O; deny.toml wrappers keep the deck and cli off the worker host (lattice-worker: latticed only) and proc IPC (lattice-proc-ipc: worker host and latticed-proc only; lattice-proc-wire: lattice-proc-ipc only)"
 
 [[rule]]
 from = "latticed-proc"
 to = "hosts"
-reason = "the frozen daemon serves proc IPC v1 and keeps its state in regions: it reaches only proc-ipc and proc-state, enforced by scripts/check-proc-deps.sh (deps and dev-deps), not by this rule"
+reason = "the frozen daemon serves proc IPC v1 and keeps its state in regions: it reaches only hosts/proc (proc-ipc, proc-wire, proc-state), enforced by scripts/check-proc-deps.sh (deps and dev-deps), not by this rule"
 
 [[rule]]
 from = "relay"

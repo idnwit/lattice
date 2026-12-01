@@ -3,74 +3,38 @@
 
 use super::codec::{ERROR_CODES, tag, ty};
 use super::{JournalInfo, OpenSpec, ProcInfo, Reply, Request, SpawnSpec};
-use crate::frame::{Frame, FrameError, TlvIter};
 use crate::ids::{EntryKind, ErrorCode, ExitStatus, JournalId, Offset, ProcId};
+use lattice_proc_wire::{Fields, Frame, FrameError};
 
-/// Fields of one payload, validated as a whole TLV sequence.
-struct Fields<'a>(Vec<(u16, &'a [u8])>);
+/// The `OFFSET` field.
+fn off(f: &Fields<'_>) -> Result<Offset, FrameError> {
+    f.u64(tag::OFFSET).map(Offset::from_raw)
+}
 
-impl<'a> Fields<'a> {
-    fn parse(bytes: &'a [u8]) -> Result<Self, FrameError> {
-        TlvIter::new(bytes)
-            .map(|t| t.map(|t| (t.tag(), t.value())))
-            .collect::<Result<_, _>>()
-            .map(Self)
-    }
-    fn of(frame: &'a Frame) -> Result<Self, FrameError> {
-        frame
-            .tlvs()
-            .map(|t| t.map(|t| (t.tag(), t.value())))
-            .collect::<Result<_, _>>()
-            .map(Self)
-    }
-    fn get(&self, tag: u16) -> Option<&'a [u8]> {
-        self.0
-            .iter()
-            .rev()
-            .find(|(t, _)| *t == tag)
-            .map(|(_, v)| *v)
-    }
-    fn all(&self, tag: u16) -> impl Iterator<Item = &'a [u8]> + '_ {
-        self.0
-            .iter()
-            .filter(move |(t, _)| *t == tag)
-            .map(|(_, v)| *v)
-    }
-    fn req(&self, tag: u16) -> Result<&'a [u8], FrameError> {
-        self.get(tag).ok_or(FrameError::MissingTag(tag))
-    }
-    fn fixed<const N: usize>(&self, tag: u16) -> Result<[u8; N], FrameError> {
-        <[u8; N]>::try_from(self.req(tag)?).map_err(|_| FrameError::BadValue(tag))
-    }
-    fn u16(&self, tag: u16) -> Result<u16, FrameError> {
-        self.fixed(tag).map(u16::from_be_bytes)
-    }
-    fn u64(&self, tag: u16) -> Result<u64, FrameError> {
-        self.fixed(tag).map(u64::from_be_bytes)
-    }
-    fn off(&self) -> Result<Offset, FrameError> {
-        self.u64(tag::OFFSET).map(Offset::from_raw)
-    }
-    fn proc(&self) -> Result<ProcId, FrameError> {
-        self.u64(tag::PROC).map(ProcId::from_raw)
-    }
-    fn journal(&self) -> Result<JournalId, FrameError> {
-        JournalId::try_new(self.req(tag::JOURNAL)?.to_vec())
-    }
-    fn exit(&self) -> Result<Option<ExitStatus>, FrameError> {
-        let Some(v) = self.get(tag::EXIT) else {
-            return Ok(None);
-        };
-        let Some((kind, rest)) = v.split_first() else {
-            return Err(FrameError::BadValue(tag::EXIT));
-        };
-        let n = <[u8; 4]>::try_from(rest).map_err(|_| FrameError::BadValue(tag::EXIT))?;
-        let n = i32::from_be_bytes(n);
-        match kind {
-            0 => Ok(Some(ExitStatus::Code(n))),
-            1 => Ok(Some(ExitStatus::Signal(n))),
-            _ => Err(FrameError::BadValue(tag::EXIT)),
-        }
+/// The `PROC` field.
+fn proc(f: &Fields<'_>) -> Result<ProcId, FrameError> {
+    f.u64(tag::PROC).map(ProcId::from_raw)
+}
+
+/// The `JOURNAL` field.
+fn journal(f: &Fields<'_>) -> Result<JournalId, FrameError> {
+    JournalId::try_new(f.req(tag::JOURNAL)?.to_vec())
+}
+
+/// The optional `EXIT` field.
+fn exit(f: &Fields<'_>) -> Result<Option<ExitStatus>, FrameError> {
+    let Some(v) = f.get(tag::EXIT) else {
+        return Ok(None);
+    };
+    let Some((kind, rest)) = v.split_first() else {
+        return Err(FrameError::BadValue(tag::EXIT));
+    };
+    let n = <[u8; 4]>::try_from(rest).map_err(|_| FrameError::BadValue(tag::EXIT))?;
+    let n = i32::from_be_bytes(n);
+    match kind {
+        0 => Ok(Some(ExitStatus::Code(n))),
+        1 => Ok(Some(ExitStatus::Signal(n))),
+        _ => Err(FrameError::BadValue(tag::EXIT)),
     }
 }
 
@@ -82,44 +46,44 @@ impl<'a> Fields<'a> {
 /// `Ok(None)`: the server answers `Error{Unsupported}` and keeps the connection.
 pub fn decode_request(frame: &Frame) -> Result<Option<Request>, FrameError> {
     let f = Fields::of(frame)?;
-    let req = match frame.msg_type().raw() {
+    let req = match frame.msg_type() {
         ty::HELLO => Request::Hello {
             version: f.u16(tag::VERSION)?,
             features: f.u64(tag::FEATURES)?,
         },
         ty::OPEN => Request::Open(OpenSpec::try_new(
-            f.journal()?,
+            journal(&f)?,
             f.req(tag::META)?.to_vec(),
             f.u64(tag::BUDGET)?,
         )?),
         ty::SPAWN => Request::Spawn(decode_spawn(&f)?),
         ty::LIST => Request::List,
         ty::SUBSCRIBE => Request::Subscribe {
-            journal: f.journal()?,
-            from_off: f.off()?,
+            journal: journal(&f)?,
+            from_off: off(&f)?,
         },
         ty::UNSUBSCRIBE => Request::Unsubscribe {
-            journal: f.journal()?,
+            journal: journal(&f)?,
         },
         ty::TRIM => Request::Trim {
-            journal: f.journal()?,
-            upto: f.off()?,
+            journal: journal(&f)?,
+            upto: off(&f)?,
         },
         ty::INPUT => Request::Input {
-            id: f.proc()?,
+            id: proc(&f)?,
             bytes: f.req(tag::BYTES)?.to_vec(),
         },
         ty::RESIZE => Request::Resize {
-            id: f.proc()?,
+            id: proc(&f)?,
             cols: f.u16(tag::COLS)?,
             rows: f.u16(tag::ROWS)?,
         },
         ty::SIGNAL => Request::Signal {
-            id: f.proc()?,
+            id: proc(&f)?,
             signo: f.fixed(tag::SIGNO).map(i32::from_be_bytes)?,
         },
         ty::DROP => Request::Drop {
-            journal: f.journal()?,
+            journal: journal(&f)?,
         },
         ty::UPGRADE => Request::Upgrade {
             path: f.req(tag::PATH)?.to_vec(),
@@ -132,7 +96,7 @@ pub fn decode_request(frame: &Frame) -> Result<Option<Request>, FrameError> {
 fn decode_spawn(f: &Fields<'_>) -> Result<SpawnSpec, FrameError> {
     let argv = f.all(tag::ARGV).map(<[u8]>::to_vec).collect();
     let mut spec = SpawnSpec::try_new(
-        f.journal()?,
+        journal(f)?,
         argv,
         f.req(tag::CWD)?.to_vec(),
         f.u16(tag::COLS)?,
@@ -156,7 +120,7 @@ fn decode_spawn(f: &Fields<'_>) -> Result<SpawnSpec, FrameError> {
 /// [`FrameError`] on a missing or malformed field.
 pub fn decode_reply(frame: &Frame) -> Result<Option<Reply>, FrameError> {
     let f = Fields::of(frame)?;
-    let reply = match frame.msg_type().raw() {
+    let reply = match frame.msg_type() {
         ty::R_HELLO => Reply::Hello {
             version: f.u16(tag::VERSION)?,
             features: f.u64(tag::FEATURES)?,
@@ -165,10 +129,10 @@ pub fn decode_reply(frame: &Frame) -> Result<Option<Reply>, FrameError> {
                 .map(|v| String::from_utf8_lossy(v).into_owned()),
         },
         ty::R_OPENED => Reply::Opened {
-            journal: f.journal()?,
+            journal: journal(&f)?,
         },
         ty::R_SPAWNED => Reply::Spawned {
-            id: f.proc()?,
+            id: proc(&f)?,
             pid: f.fixed(tag::PID).map(u32::from_be_bytes)?,
         },
         ty::R_JOURNALS => Reply::Journals(
@@ -177,20 +141,20 @@ pub fn decode_reply(frame: &Frame) -> Result<Option<Reply>, FrameError> {
                 .collect::<Result<_, _>>()?,
         ),
         ty::R_ENTRY => Reply::Entry {
-            journal: f.journal()?,
-            off: f.off()?,
+            journal: journal(&f)?,
+            off: off(&f)?,
             entry: decode_entry(&f)?,
         },
         ty::R_GAP => Reply::Gap {
-            journal: f.journal()?,
-            new_start: f.off()?,
+            journal: journal(&f)?,
+            new_start: off(&f)?,
         },
         ty::R_TRIMMED => Reply::Trimmed {
-            journal: f.journal()?,
-            start_off: f.off()?,
+            journal: journal(&f)?,
+            start_off: off(&f)?,
         },
         ty::R_DROPPED => Reply::Dropped {
-            journal: f.journal()?,
+            journal: journal(&f)?,
         },
         ty::R_UPGRADING => Reply::Upgrading,
         ty::R_ERROR => Reply::Error {
@@ -211,7 +175,7 @@ fn decode_error_code(raw: u16) -> Result<ErrorCode, FrameError> {
 }
 
 fn decode_entry(f: &Fields<'_>) -> Result<EntryKind, FrameError> {
-    let proc = f.proc()?;
+    let proc = proc(f)?;
     match f.req(tag::KIND)? {
         [1] => Ok(EntryKind::Out {
             proc,
@@ -219,7 +183,7 @@ fn decode_entry(f: &Fields<'_>) -> Result<EntryKind, FrameError> {
         }),
         [2] => Ok(EntryKind::Exit {
             proc,
-            status: f.exit()?.ok_or(FrameError::MissingTag(tag::EXIT))?,
+            status: exit(f)?.ok_or(FrameError::MissingTag(tag::EXIT))?,
         }),
         _ => Err(FrameError::BadValue(tag::KIND)),
     }
@@ -232,17 +196,17 @@ fn decode_info(bytes: &[u8]) -> Result<JournalInfo, FrameError> {
         .map(|b| {
             let p = Fields::parse(b)?;
             Ok(ProcInfo::new(
-                p.proc()?,
+                proc(&p)?,
                 p.fixed(tag::PID).map(u32::from_be_bytes)?,
                 (p.u16(tag::COLS)?, p.u16(tag::ROWS)?),
-                p.exit()?,
+                exit(&p)?,
             ))
         })
         .collect::<Result<_, FrameError>>()?;
     Ok(JournalInfo::new(
-        f.journal()?,
+        journal(&f)?,
         f.req(tag::META)?.to_vec(),
-        (f.off()?, Offset::from_raw(f.u64(tag::END_OFF)?)),
+        (off(&f)?, Offset::from_raw(f.u64(tag::END_OFF)?)),
         procs,
     ))
 }

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Check that a change to the frozen daemon bumps its own version
 # (docs/architecture/14-proc-state.md, rule 21):
-# if HEAD differs from its merge base with BASE in any file under bins/latticed-proc/,
-# crates/hosts/proc-ipc/ or crates/hosts/proc-state/ other than *.md, then the
+# if HEAD differs from its merge base with BASE in any file under bins/latticed-proc/ or
+# crates/hosts/proc/ (proc-wire, proc-ipc, proc-state) other than *.md, then the
 # latticed-proc version at HEAD must be greater than at the merge base.
 # An install with an unchanged version never upgrades the running daemon (rule 12), so a
 # change without a bump would never reach a running worker.
@@ -16,7 +16,7 @@ set -euo pipefail
 
 base="${1:-origin/${GITHUB_BASE_REF:-main}}"
 manifest=bins/latticed-proc/Cargo.toml
-dirs=(bins/latticed-proc crates/hosts/proc-ipc crates/hosts/proc-state)
+dirs=(bins/latticed-proc crates/hosts/proc)
 
 mb=$(git merge-base "$base" HEAD) || {
   echo "::error::no merge base between $base and HEAD (fetch the full history)"

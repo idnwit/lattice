@@ -4,8 +4,8 @@
 //! otherwise the last copy wins. Unknown tags are skipped.
 
 use super::{JournalInfo, Reply, Request, SpawnSpec};
-use crate::frame::{put_frame, put_tlv};
 use crate::ids::{EntryKind, ErrorCode, ExitStatus, JournalId};
+use lattice_proc_wire::Payload;
 
 /// v1 TLV tags. One table for every message.
 pub(crate) mod tag {
@@ -78,81 +78,62 @@ fn error_code_raw(code: ErrorCode) -> u16 {
     u16::try_from(pos).unwrap_or(0).saturating_add(1)
 }
 
-/// Payload builder.
-#[derive(Default)]
-struct P(Vec<u8>);
+/// Value of an `EXIT` field: `u8` (0 code, 1 signal), `i32`.
+fn exit(s: ExitStatus) -> [u8; 5] {
+    let (k, v) = match s {
+        ExitStatus::Code(c) => (0u8, c),
+        ExitStatus::Signal(s) => (1u8, s),
+    };
+    let b = v.to_be_bytes();
+    [k, b[0], b[1], b[2], b[3]]
+}
 
-impl P {
-    fn bytes(mut self, tag: u16, v: &[u8]) -> Self {
-        put_tlv(&mut self.0, tag, v);
-        self
-    }
-    fn u16(self, tag: u16, v: u16) -> Self {
-        self.bytes(tag, &v.to_be_bytes())
-    }
-    fn u64(self, tag: u16, v: u64) -> Self {
-        self.bytes(tag, &v.to_be_bytes())
-    }
-    fn journal(self, j: &JournalId) -> Self {
-        self.bytes(tag::JOURNAL, j.as_bytes())
-    }
-    fn exit(self, s: ExitStatus) -> Self {
-        let (k, v) = match s {
-            ExitStatus::Code(c) => (0u8, c),
-            ExitStatus::Signal(s) => (1u8, s),
-        };
-        let b = v.to_be_bytes();
-        self.bytes(tag::EXIT, &[k, b[0], b[1], b[2], b[3]])
-    }
-    fn send(self, ty: u16, out: &mut Vec<u8>) {
-        put_frame(out, ty, &self.0);
-    }
+/// A payload that starts with the `JOURNAL` field.
+fn with_journal(j: &JournalId) -> Payload {
+    Payload::new().bytes(tag::JOURNAL, j.as_bytes())
 }
 
 /// Appends one framed request to `out`.
 pub fn encode_request(req: &Request, out: &mut Vec<u8>) {
-    let p = P::default();
+    let p = Payload::new();
     match req {
         Request::Hello { version, features } => p
             .u16(tag::VERSION, *version)
             .u64(tag::FEATURES, *features)
-            .send(ty::HELLO, out),
-        Request::Open(o) => p
-            .journal(&o.journal)
+            .frame(ty::HELLO, out),
+        Request::Open(o) => with_journal(&o.journal)
             .bytes(tag::META, &o.meta)
             .u64(tag::BUDGET, o.budget)
-            .send(ty::OPEN, out),
-        Request::Spawn(s) => encode_spawn(s, p).send(ty::SPAWN, out),
-        Request::List => p.send(ty::LIST, out),
-        Request::Subscribe { journal, from_off } => p
-            .journal(journal)
+            .frame(ty::OPEN, out),
+        Request::Spawn(s) => encode_spawn(s).frame(ty::SPAWN, out),
+        Request::List => p.frame(ty::LIST, out),
+        Request::Subscribe { journal, from_off } => with_journal(journal)
             .u64(tag::OFFSET, from_off.raw())
-            .send(ty::SUBSCRIBE, out),
-        Request::Unsubscribe { journal } => p.journal(journal).send(ty::UNSUBSCRIBE, out),
-        Request::Trim { journal, upto } => p
-            .journal(journal)
+            .frame(ty::SUBSCRIBE, out),
+        Request::Unsubscribe { journal } => with_journal(journal).frame(ty::UNSUBSCRIBE, out),
+        Request::Trim { journal, upto } => with_journal(journal)
             .u64(tag::OFFSET, upto.raw())
-            .send(ty::TRIM, out),
+            .frame(ty::TRIM, out),
         Request::Input { id, bytes } => p
             .u64(tag::PROC, id.raw())
             .bytes(tag::BYTES, bytes)
-            .send(ty::INPUT, out),
+            .frame(ty::INPUT, out),
         Request::Resize { id, cols, rows } => p
             .u64(tag::PROC, id.raw())
             .u16(tag::COLS, *cols)
             .u16(tag::ROWS, *rows)
-            .send(ty::RESIZE, out),
+            .frame(ty::RESIZE, out),
         Request::Signal { id, signo } => p
             .u64(tag::PROC, id.raw())
             .bytes(tag::SIGNO, &signo.to_be_bytes())
-            .send(ty::SIGNAL, out),
-        Request::Drop { journal } => p.journal(journal).send(ty::DROP, out),
-        Request::Upgrade { path } => p.bytes(tag::PATH, path).send(ty::UPGRADE, out),
+            .frame(ty::SIGNAL, out),
+        Request::Drop { journal } => with_journal(journal).frame(ty::DROP, out),
+        Request::Upgrade { path } => p.bytes(tag::PATH, path).frame(ty::UPGRADE, out),
     }
 }
 
-fn encode_spawn(s: &SpawnSpec, mut p: P) -> P {
-    p = p.journal(&s.journal);
+fn encode_spawn(s: &SpawnSpec) -> Payload {
+    let mut p = with_journal(&s.journal);
     for arg in &s.argv {
         p = p.bytes(tag::ARGV, arg);
     }
@@ -170,7 +151,7 @@ fn encode_spawn(s: &SpawnSpec, mut p: P) -> P {
 
 /// Appends one framed reply to `out`.
 pub fn encode_reply(reply: &Reply, out: &mut Vec<u8>) {
-    let p = P::default();
+    let p = Payload::new();
     match reply {
         Reply::Hello {
             version,
@@ -182,23 +163,23 @@ pub fn encode_reply(reply: &Reply, out: &mut Vec<u8>) {
                 Some(v) => p.bytes(tag::PROC_VERSION, v.as_bytes()),
                 None => p,
             }
-            .send(ty::R_HELLO, out);
+            .frame(ty::R_HELLO, out);
         }
-        Reply::Opened { journal } => p.journal(journal).send(ty::R_OPENED, out),
+        Reply::Opened { journal } => with_journal(journal).frame(ty::R_OPENED, out),
         Reply::Spawned { id, pid } => p
             .u64(tag::PROC, id.raw())
             .bytes(tag::PID, &pid.to_be_bytes())
-            .send(ty::R_SPAWNED, out),
+            .frame(ty::R_SPAWNED, out),
         Reply::Journals(list) => list
             .iter()
             .fold(p, |p, j| p.bytes(tag::JOURNAL_INFO, &encode_info(j)))
-            .send(ty::R_JOURNALS, out),
+            .frame(ty::R_JOURNALS, out),
         Reply::Entry {
             journal,
             off,
             entry,
         } => {
-            let p = p.journal(journal).u64(tag::OFFSET, off.raw());
+            let p = with_journal(journal).u64(tag::OFFSET, off.raw());
             let p = match entry {
                 EntryKind::Out { proc, bytes } => p
                     .bytes(tag::KIND, &[1])
@@ -207,43 +188,40 @@ pub fn encode_reply(reply: &Reply, out: &mut Vec<u8>) {
                 EntryKind::Exit { proc, status } => p
                     .bytes(tag::KIND, &[2])
                     .u64(tag::PROC, proc.raw())
-                    .exit(*status),
+                    .bytes(tag::EXIT, &exit(*status)),
             };
-            p.send(ty::R_ENTRY, out);
+            p.frame(ty::R_ENTRY, out);
         }
-        Reply::Gap { journal, new_start } => p
-            .journal(journal)
+        Reply::Gap { journal, new_start } => with_journal(journal)
             .u64(tag::OFFSET, new_start.raw())
-            .send(ty::R_GAP, out),
-        Reply::Trimmed { journal, start_off } => p
-            .journal(journal)
+            .frame(ty::R_GAP, out),
+        Reply::Trimmed { journal, start_off } => with_journal(journal)
             .u64(tag::OFFSET, start_off.raw())
-            .send(ty::R_TRIMMED, out),
-        Reply::Dropped { journal } => p.journal(journal).send(ty::R_DROPPED, out),
-        Reply::Upgrading => p.send(ty::R_UPGRADING, out),
+            .frame(ty::R_TRIMMED, out),
+        Reply::Dropped { journal } => with_journal(journal).frame(ty::R_DROPPED, out),
+        Reply::Upgrading => p.frame(ty::R_UPGRADING, out),
         Reply::Error { code, msg } => p
             .u16(tag::CODE, error_code_raw(*code))
             .bytes(tag::MSG, msg.as_bytes())
-            .send(ty::R_ERROR, out),
+            .frame(ty::R_ERROR, out),
     }
 }
 
 fn encode_info(j: &JournalInfo) -> Vec<u8> {
-    let p = P::default()
-        .journal(&j.journal)
+    let p = with_journal(&j.journal)
         .bytes(tag::META, &j.meta)
         .u64(tag::OFFSET, j.start_off.raw())
         .u64(tag::END_OFF, j.end_off.raw());
     let p = j.procs.iter().fold(p, |p, pr| {
-        let mut q = P::default()
+        let mut q = Payload::new()
             .u64(tag::PROC, pr.id.raw())
             .bytes(tag::PID, &pr.pid.to_be_bytes())
             .u16(tag::COLS, pr.cols)
             .u16(tag::ROWS, pr.rows);
         if let Some(s) = pr.exit {
-            q = q.exit(s);
+            q = q.bytes(tag::EXIT, &exit(s));
         }
-        p.bytes(tag::PROC_INFO, &q.0)
+        p.bytes(tag::PROC_INFO, &q.into_bytes())
     });
-    p.0
+    p.into_bytes()
 }

@@ -134,7 +134,8 @@ TBD: `latticed` cannot inject `LATTICE_PROC_ID` before `Spawned` returns the id.
 - `len` counts the payload only. Maximum payload: 1 MiB (`MAX_FRAME_LEN`). The decoder fails with `TooLong` above it.
 - `flags` is 0. No v1 flags.
 - A non-repeated tag that appears twice: the last copy wins.
-- Golden v1 frames: `crates/hosts/proc-ipc/tests/fixtures/`. Never regenerated.
+- Golden v1 frames: `crates/hosts/proc/ipc/tests/fixtures/`. Never regenerated.
+- Crates: framing and TLV fields in `lattice-proc-wire`; ids, messages and the tag table in `lattice-proc-ipc` (`crates/hosts/proc/`).
 
 | Request | Type | Reply | Type |
 |---|---|---|---|

@@ -1,7 +1,7 @@
 //! v1 requests and replies (04-worker.md, Local IPC table).
 
-use crate::frame::FrameError;
 use crate::ids::{EntryKind, ErrorCode, ExitStatus, JournalId, Offset, ProcId};
+use lattice_proc_wire::FrameError;
 
 /// Default journal budget when `latticed` has no better value: 16 MiB.
 pub const DEFAULT_JOURNAL_BUDGET: u64 = 16 << 20;

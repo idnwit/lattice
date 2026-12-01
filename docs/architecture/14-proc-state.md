@@ -23,7 +23,7 @@ That version is the daemon's own, not the workspace version (rules 20–22). A r
 
 ## Brick: `lattice-proc-state`
 
-A leaf in the `hosts` composite (`crates/hosts/proc-state`). Used only by `latticed-proc`. Dependencies: `rustix`, std. One crate, four modules:
+A leaf in the `hosts/proc` composite (`crates/hosts/proc/state`). Used only by `latticed-proc`. Dependencies: `rustix`, std. One crate, four modules:
 
 | Module | Role |
 |---|---|
@@ -35,7 +35,7 @@ A leaf in the `hosts` composite (`crates/hosts/proc-state`). Used only by `latti
 
 1. `core` never does I/O and never sees an fd. `storage::shm` never parses bytes.
 2. `latticed-proc` uses `ProcState<Shm>` and keeps no journal bytes or process table on its heap. Its remaining jobs: spawn, poll, IPC, fan-out, upgrade.
-3. Crate budget: ≤ 1,200 lines, tests excluded. The `latticed-proc` + `lattice-proc-ipc` budget (≤ 2,500) is unchanged.
+3. Crate budget: a line budget, tests excluded, like every crate of the frozen daemon ([.rules/architecture.md](../../.rules/architecture.md) › Budgets).
 
 ## Region layout
 
@@ -97,7 +97,7 @@ install.sh                 latticed-proc (old image, pid P)        new binary
 ## Version
 
 20. `latticed-proc` has its own version, independent of the workspace version: `version` in `bins/latticed-proc/Cargo.toml`, `X.Y.Z`. It starts at `1.0.0`.
-21. Every change to a file under `bins/latticed-proc/`, `crates/hosts/proc-ipc/` or `crates/hosts/proc-state/`, except `*.md`, raises that version by hand. Test-only changes count too: the rule needs no judgment. CI job `proc-version` (in `ci-ok`) runs `scripts/check-proc-version.sh`: the version must be greater than at the PR's merge base.
+21. Every change to a file under `bins/latticed-proc/` or `crates/hosts/proc/` (`lattice-proc-wire`, `lattice-proc-ipc`, `lattice-proc-state`), except `*.md`, raises that version by hand. Test-only changes count too: the rule needs no judgment. CI job `proc-version` (in `ci-ok`) runs `scripts/check-proc-version.sh`: the version must be greater than at the PR's merge base.
 22. release-plz never bumps, tags or releases it (`release-plz.toml`, `release = false`). Each workspace release `vX.Y.Z` still ships its binary in the worker archive, built from that tag. So `latticed-proc 1.0.0` may ship in several releases.
 
 ## First upgrade
@@ -113,7 +113,7 @@ The daemons running today (`PROTOCOL_VERSION` 1, no `UPGRADE` feature) cannot `e
 
 ## Rules this changes
 
-- `.rules/architecture.md`: `latticed-proc` may use `lattice-proc-ipc`, `lattice-proc-state`, `rustix`; `lattice-proc-state` only `rustix`. `scripts/check-proc-deps.sh` and `deny.toml` follow. Crates with `unsafe`: `latticed-proc`, `lattice-app-guest`, `lattice-proc-state` (one `#[allow(unsafe_code)]` item each; `latticed-proc`'s also takes over the fds inherited through `execve`). Budget: `lattice-proc-state` ≤ 1,200 lines.
+- `.rules/architecture.md`: `latticed-proc` may use `lattice-proc-ipc`, `lattice-proc-state`, `rustix`; `lattice-proc-state` only `rustix` (later: `lattice-proc-ipc` only `lattice-proc-wire`). `scripts/check-proc-deps.sh` and `deny.toml` follow. Crates with `unsafe`: `latticed-proc`, `lattice-app-guest`, `lattice-proc-state` (one `#[allow(unsafe_code)]` item each; `latticed-proc`'s also takes over the fds inherited through `execve`). Budget: `lattice-proc-state` has its own line budget.
 - `bins/latticed-proc/AGENTS.md`: the same list; the daemon may `execve` itself on `Upgrade`; every change raises its own version (rule 21).
 - `.rules/engineering.md` › Commits and PRs: versions are never bumped by hand, except `latticed-proc`'s (rules 20–22).
 - 04-worker.md › Journal: storage moves to regions; rule 6 ("journals live in memory") still holds; sizing rows follow rules 4–8 here.

@@ -1,0 +1,16 @@
+[package]
+name = "lattice-proc-wire"
+description = "latticed <-> latticed-proc framing and TLV fields. Knows no message. Frozen."
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Frozen: std only. latticed-proc links it through lattice-proc-ipc (.rules/architecture.md,
+# forbidden edges).
+[dependencies]
+
+[lints]
+workspace = true

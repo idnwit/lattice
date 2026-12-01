@@ -1,19 +1,22 @@
 # lattice-proc-ipc
 
-Local IPC between `latticed` and the frozen process daemon `latticed-proc`: frames and v1 messages.
+Local IPC between `latticed` and the frozen process daemon `latticed-proc`: ids and v1 messages.
 
 ## Responsibilities
 
-- Splits a byte stream into frames ([`FrameDecoder`]) and bounds them ([`MAX_FRAME_LEN`]).
-- Encodes and decodes the v1 messages ([`Request`], [`Reply`]).
+- Encodes and decodes the v1 messages ([`Request`], [`Reply`]) as frames of `lattice-proc-wire`,
+  and re-exports its frame types ([`FrameDecoder`], [`Frame`], [`FrameError`], [`MAX_FRAME_LEN`])
+  so callers need one crate.
 - Defines the ids both daemons share ([`JournalId`], [`ProcId`], [`Offset`], [`EntryKind`]).
 - Names the per-user runtime dir and the socket path ([`runtime_dir`], [`default_socket_path`],
   [`SOCKET_ENV`]).
 
 Not responsible for:
 
+- Framing and TLV fields: `lattice-proc-wire`.
 - Socket I/O: it is sans-IO. The daemons own the sockets.
-- Anything beyond std: `latticed-proc` links this crate (`.rules/architecture.md`, forbidden edges).
+- Anything beyond `lattice-proc-wire` and std: `latticed-proc` links this crate
+  (`.rules/architecture.md`, forbidden edges).
 
 ## Design
 
@@ -21,14 +24,13 @@ Owner spec: `docs/architecture/04-worker.md` › Local IPC.
 
 | Item | Role |
 |---|---|
-| [`FrameDecoder`] | Incremental frame splitter for a byte stream. |
 | [`Request`] / [`Reply`] | v1 messages; [`encode_request`], [`decode_request`], [`encode_reply`], [`decode_reply`]. |
 | [`JournalId`], [`EntryKind`] | One journal per app instance; entries are process output and exits. |
 | [`ProcId`], [`Offset`] | Process ids and journal offsets shared by both daemons. |
-| [`Frame`], [`FrameError`] | One frame and the errors that end a connection. |
+| [`FrameDecoder`], [`Frame`], [`FrameError`] | Re-exported from `lattice-proc-wire`: frame splitter, one frame, the errors that end a connection. |
 
-Frame: `u32 len | u16 type | u16 flags | TLV payload (u16 tag, u32 len, bytes)`. Integers are
-big-endian. `len` counts the payload only.
+Frame: `u32 len | u16 type | u16 flags | TLV payload (u16 tag, u32 len, bytes)`
+(`lattice-proc-wire`). This crate owns the v1 type codes and the tag table.
 
 Compatibility: `Hello{version, features}` comes first ([`PROTOCOL_VERSION`]). Unknown tags are
 ignored. Unknown types get `Error{unsupported}`.

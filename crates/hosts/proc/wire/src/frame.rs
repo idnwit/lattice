@@ -1,50 +1,36 @@
-//! Frame header, TLV fields, and the incremental decoder.
+//! Frame header and the incremental decoder.
 //!
-//! v1 wire rules (04-worker.md, Local IPC): big-endian integers everywhere;
+//! Wire rules (04-worker.md, Local IPC): big-endian integers everywhere;
 //! header `u32 len | u16 type | u16 flags`; `len` counts the payload only and is
 //! at most [`MAX_FRAME_LEN`].
+
+use crate::tlv::TlvIter;
 
 /// Bytes before the TLV payload: `u32 len | u16 type | u16 flags`.
 pub(crate) const HEADER_LEN: usize = 8;
 
-/// Bytes before a TLV value: `u16 tag | u32 len`.
-const TLV_HEADER_LEN: usize = 6;
-
 /// Largest payload a frame may declare: 1 MiB. Above it the decoder fails with `TooLong`.
 pub const MAX_FRAME_LEN: usize = 1 << 20;
-
-/// Message type code of a frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct MsgType(u16);
-
-impl MsgType {
-    /// Wraps a raw type code read from the wire. Unknown codes are kept, not rejected.
-    pub(crate) fn from_raw(raw: u16) -> Self {
-        Self(raw)
-    }
-
-    /// The raw type code.
-    pub(crate) fn raw(self) -> u16 {
-        self.0
-    }
-}
 
 /// One decoded frame: type, flags, and its raw TLV payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {
-    msg_type: MsgType,
+    msg_type: u16,
     flags: u16,
     payload: Vec<u8>,
 }
 
 impl Frame {
-    /// The frame's type code.
-    pub(crate) fn msg_type(&self) -> MsgType {
+    /// The frame's type code. Unknown codes are kept, not rejected.
+    pub fn msg_type(&self) -> u16 {
         self.msg_type
     }
 
-    /// The frame's flags (none defined in v1).
-    #[allow(dead_code, reason = "no v1 flags; kept for the frozen header layout")]
+    /// The frame's flags (none defined; written as 0).
+    #[allow(
+        dead_code,
+        reason = "no flags defined; kept for the frozen header layout"
+    )]
     pub(crate) fn flags(&self) -> u16 {
         self.flags
     }
@@ -53,75 +39,6 @@ impl Frame {
     pub(crate) fn tlvs(&self) -> TlvIter<'_> {
         TlvIter::new(&self.payload)
     }
-}
-
-/// One TLV field borrowed from a frame payload.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Tlv<'a> {
-    tag: u16,
-    value: &'a [u8],
-}
-
-impl<'a> Tlv<'a> {
-    /// The field tag. Unknown tags are skipped by message decoders.
-    pub(crate) fn tag(&self) -> u16 {
-        self.tag
-    }
-
-    /// The field bytes.
-    pub(crate) fn value(&self) -> &'a [u8] {
-        self.value
-    }
-}
-
-/// Iterator over TLV fields. Yields an error once on a truncated field, then stops.
-#[derive(Debug)]
-pub(crate) struct TlvIter<'a> {
-    rest: &'a [u8],
-}
-
-impl<'a> TlvIter<'a> {
-    /// Iterates the TLV fields in `bytes` (a payload or a nested TLV value).
-    pub(crate) fn new(bytes: &'a [u8]) -> Self {
-        Self { rest: bytes }
-    }
-
-    fn split(&self) -> Option<(Tlv<'a>, &'a [u8])> {
-        let (tag, rest) = self.rest.split_first_chunk::<2>()?;
-        let (len, rest) = rest.split_first_chunk::<4>()?;
-        let len = usize::try_from(u32::from_be_bytes(*len)).ok()?;
-        let (value, rest) = rest.split_at_checked(len)?;
-        let tag = u16::from_be_bytes(*tag);
-        Some((Tlv { tag, value }, rest))
-    }
-}
-
-impl<'a> Iterator for TlvIter<'a> {
-    type Item = Result<Tlv<'a>, FrameError>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.rest.is_empty() {
-            return None;
-        }
-        match self.split() {
-            Some((tlv, rest)) => {
-                self.rest = rest;
-                Some(Ok(tlv))
-            }
-            None => {
-                self.rest = &[];
-                Some(Err(FrameError::Truncated))
-            }
-        }
-    }
-}
-
-/// Appends one TLV field.
-pub(crate) fn put_tlv(out: &mut Vec<u8>, tag: u16, value: &[u8]) {
-    out.reserve(TLV_HEADER_LEN.saturating_add(value.len()));
-    out.extend_from_slice(&tag.to_be_bytes());
-    out.extend_from_slice(&wire_len(value.len()).to_be_bytes());
-    out.extend_from_slice(value);
 }
 
 /// Appends one frame with `payload`.
@@ -134,7 +51,7 @@ pub(crate) fn put_frame(out: &mut Vec<u8>, msg_type: u16, payload: &[u8]) {
 }
 
 /// A length as `u32`. Saturates: the peer's decoder then rejects it as `TooLong`.
-fn wire_len(len: usize) -> u32 {
+pub(crate) fn wire_len(len: usize) -> u32 {
     u32::try_from(len).unwrap_or(u32::MAX)
 }
 
@@ -215,7 +132,7 @@ impl FrameDecoder {
             return Ok(None);
         };
         let frame = Frame {
-            msg_type: MsgType::from_raw(u16::from_be_bytes(*msg_type)),
+            msg_type: u16::from_be_bytes(*msg_type),
             flags: u16::from_be_bytes(*flags),
             payload: payload.to_vec(),
         };
@@ -238,7 +155,7 @@ mod tests {
         dec.push(&[0xBB, 0xCC]);
         let frame = dec.next_frame().unwrap().unwrap();
         assert_eq!(
-            (frame.msg_type().raw(), frame.payload.as_slice()),
+            (frame.msg_type(), frame.payload.as_slice()),
             (4, &[0xAA, 0xBB][..])
         );
         assert_eq!(dec.next_frame(), Ok(None));
@@ -250,16 +167,5 @@ mod tests {
         let mut dec = FrameDecoder::new();
         dec.push(&[0, 0x10, 0, 1, 0, 1, 0, 0]);
         assert_eq!(dec.next_frame(), Err(FrameError::TooLong));
-    }
-
-    #[test]
-    fn tlv_iter_reports_truncated_field_once() {
-        let frame = Frame {
-            msg_type: MsgType::from_raw(0),
-            flags: 0,
-            payload: vec![0, 1, 0],
-        };
-        let got: Vec<_> = frame.tlvs().collect();
-        assert_eq!(got, vec![Err(FrameError::Truncated)]);
     }
 }
