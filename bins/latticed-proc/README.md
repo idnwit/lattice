@@ -49,9 +49,9 @@ latticed-proc --check-layout 1     # exit 0 when this binary reads region layout
 latticed-proc upgrade [--force]    # make the running daemon this binary, in place
 ```
 
-The version is the daemon's own, not the workspace version: every change to this crate,
-`lattice-proc-ipc` or `lattice-proc-state` raises it, and an equal version is never upgraded
-(`docs/architecture/14-proc-state.md` rules 20–22).
+The version is the daemon's own, not the workspace version: every change to this crate or
+to `crates/hosts/proc/` (`lattice-proc-wire`, `lattice-proc-ipc`, `lattice-proc-state`) raises
+it, and an equal version is never upgraded (`docs/architecture/14-proc-state.md` rules 20–22).
 
 `upgrade` exits 0 when the daemon now runs this version (or already did; `--force` upgrades
 anyway), 1 when the upgrade failed and the old daemon still serves, 2 when the running daemon

@@ -1,0 +1,27 @@
+exports = ["wire", "ipc", "state"]
+
+[[brick]]
+name = "ipc"
+members = ["path:ipc/"]
+desc = "v1 requests and replies, shared ids, runtime dir and socket path. Frozen v1"
+
+[[brick]]
+name = "state"
+members = ["path:state/"]
+desc = "latticed-proc journals and process table in fixed shared-memory regions: sans-IO core, memfd/shm_open storage (D60)"
+
+[[brick]]
+name = "wire"
+members = ["path:wire/"]
+desc = "Frames and TLV fields: incremental decoder, payload builder and reader. Knows no message"
+
+[[rule]]
+from = "ipc"
+to = "wire"
+reason = "v1 messages are encoded as wire frames and TLV fields"
+
+[[link]]
+from = "ipc"
+to = "wire"
+kinds = ["uses", "reexports"]
+reason = "encodes and decodes v1 over wire frames; re-exports the frame types so callers need one crate"

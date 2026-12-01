@@ -1,6 +1,18 @@
 [workspace]
 resolver = "3"
-members = ["bins/*", "crates/*/*"]
+# One crate per folder under a composite. `hosts` nests the `proc` composite, whose folder is
+# not a crate, so its crates are listed by name.
+members = [
+    "bins/*",
+    "crates/apps/*",
+    "crates/common/*",
+    "crates/net/*",
+    "crates/hosts/control",
+    "crates/hosts/deck-core",
+    "crates/hosts/deck-ui",
+    "crates/hosts/worker",
+    "crates/hosts/proc/*",
+]
 # Vendored dependency forks: not ours, never linted or measured as members.
 exclude = ["vendor"]
 
@@ -16,8 +28,9 @@ publish = false
 lattice-key = { path = "crates/common/key" }
 lattice-files = { path = "crates/common/files" }
 lattice-control = { path = "crates/hosts/control" }
-lattice-proc-ipc = { path = "crates/hosts/proc-ipc" }
-lattice-proc-state = { path = "crates/hosts/proc-state" }
+lattice-proc-wire = { path = "crates/hosts/proc/wire" }
+lattice-proc-ipc = { path = "crates/hosts/proc/ipc" }
+lattice-proc-state = { path = "crates/hosts/proc/state" }
 lattice-transport = { path = "crates/net/transport" }
 lattice-relay-proto = { path = "crates/net/relay-proto" }
 lattice-sync-proto = { path = "crates/net/sync-proto" }

@@ -62,15 +62,15 @@ cargo test --workspace --all-features --locked
 ```sh
 brickie check --measure --format short
 cargo deny check bans   # deny.toml `wrappers`: which crate may use which
-scripts/check-proc-deps.sh   # latticed-proc uses only lattice-proc-ipc and rustix
-scripts/check-proc-version.sh   # a change to latticed-proc, proc-ipc or proc-state bumps latticed-proc's own version
+scripts/check-proc-deps.sh   # latticed-proc uses only lattice-proc-ipc, lattice-proc-state and rustix
+scripts/check-proc-version.sh   # a change to latticed-proc or crates/hosts/proc/ bumps latticed-proc's own version
 ```
 
 Later, as each lands: `cargo deny check` (advisories, licenses), proptest with `PROPTEST_RNG_SEED`.
 
 ## Agent notes
 
-- A nested `AGENTS.md` adds to and overrides this one for its directory (`bins/latticed-proc`; planned: `crates/hosts/proc-ipc`).
+- A nested `AGENTS.md` adds to and overrides this one for its directory (`bins/latticed-proc`; planned: `crates/hosts/proc/ipc`).
 - Scratch output goes to `.generated/<slug>/` (gitignored). Delete it when done.
 - Git worktrees (e.g. `.claude/worktrees/`, gitignored) are temporary. When the work in one is merged or cherry-picked, remove it: check `git -C <path> status` is clean and `git cherry <target> <branch>` shows nothing unpicked, then `git worktree remove <path>`, `git worktree prune`, and `git branch -D <branch>`. Never leave a finished worktree or its branch behind.
 

@@ -31,8 +31,10 @@ crates/
   hosts/    lib: node hosts and their local protocols
     worker [lattice-worker]            host      proc client, apps runner, state streams
     control [lattice-control]          contract  control socket codec, worker config model
-    proc-ipc [lattice-proc-ipc]        base      TLV codec, v1 fixtures
-    proc-state [lattice-proc-state]    adapter   latticed-proc journals and process table in shared-memory regions (D60)
+    proc/                              the frozen process daemon's libraries
+      wire [lattice-proc-wire]         base      frames, TLV fields
+      ipc [lattice-proc-ipc]           base      v1 messages, ids, socket path, v1 fixtures
+      state [lattice-proc-state]       adapter   latticed-proc journals and process table in shared-memory regions (D60)
     deck-core [lattice-deck-core]      host      worker links, instance replicas
     deck-ui [lattice-deck-ui]          ui        NSH components, layouts, tokens
   net/      lib, platform
@@ -55,7 +57,7 @@ crates/
     files [lattice-files]              base      dir lock, atomic writes (sync std + flock)
 ```
 
-Every brick, leaf or composite, has a `README.md` that is the single source of its root module docs (BRICKIE.md rule 18). Binary leaves link to exact children today (`latticed-proc -> hosts/proc-ipc` and `hosts/proc-state`, `relay -> net/relay-proto`; `deck` has no link to `hosts/worker`). An L0 rule cannot name a child, though: `latticed-proc -> hosts`, `relay -> net` and `tag:bin -> tag:lib` would also allow a new link to any other exported child. What keeps the narrow edges is `scripts/check-proc-deps.sh` (latticed-proc, proc-ipc and proc-state, dev-deps included) and the `deny.toml` wrappers (production edges: `lattice-quic`, `lattice-transport`, `lattice-sync-proto` keep the relay off; `lattice-worker`, `lattice-proc-ipc`, `lattice-proc-state` keep the deck and cli off). Each rule's reason names its check. Inside `hosts`, the only rule is `worker -> proc-ipc`: only the worker host speaks proc IPC v1. The roads between boxes live only in the design, never here (BRICKIE.md rule 17). Planned crates (`lattice-sync`, `lattice-layout`, `lattice-identity`, `lattice-app-wit`, `lattice-vt`) join a composite when their code lands; L0 is full, so a new binary means regrouping first. Status per crate: [docs/architecture/09-platform-l1.md](../docs/architecture/09-platform-l1.md).
+Every brick, leaf or composite, has a `README.md` that is the single source of its root module docs (BRICKIE.md rule 18). Binary leaves link to exact children today (`latticed-proc -> hosts/proc`, `relay -> net/relay-proto`; `deck` has no link to `hosts/worker`). An L0 rule cannot name a child, though: `latticed-proc -> hosts`, `relay -> net` and `tag:bin -> tag:lib` would also allow a new link to any other exported child. What keeps the narrow edges is `scripts/check-proc-deps.sh` (latticed-proc, proc-wire, proc-ipc and proc-state, dev-deps included) and the `deny.toml` wrappers (production edges: `lattice-quic`, `lattice-transport`, `lattice-sync-proto` keep the relay off; `lattice-worker`, `lattice-proc-ipc`, `lattice-proc-state` keep the deck and cli off; `lattice-proc-wire` keeps everyone but `lattice-proc-ipc` off). Each rule's reason names its check. Inside `hosts`, the only rule is `worker -> proc`: only the worker host speaks proc IPC v1. `hosts/proc` is a nested composite (`wire`, `ipc`, `state`) with one rule, `ipc -> wire`; it exports all three, because `lattice-proc-ipc` re-exports the frame types and brickie checks an edge against the crate that defines the item. The roads between boxes live only in the design, never here (BRICKIE.md rule 17). Planned crates (`lattice-sync`, `lattice-layout`, `lattice-identity`, `lattice-app-wit`, `lattice-vt`) join a composite when their code lands; L0 is full, so a new binary means regrouping first. Status per crate: [docs/architecture/09-platform-l1.md](../docs/architecture/09-platform-l1.md).
 
 ### Source-side checks
 
@@ -63,14 +65,15 @@ Two tools split the job:
 
 - brickie checks the roads between L0 boxes and inside each composite. It checks an edge at the lowest common ancestor. A binary leaf's links name exact children, so its edges are exact. A road out of a composite (`hosts -> net`) opens to every child of that composite.
 - `deny.toml` (`cargo deny check bans`, production edges only) checks which crate may use which: each guarded crate lists its allowed direct dependents in `wrappers`, which also forbids every other crate from using it. It closes the gap a composite's road leaves open (for example `lattice-control` reaching `lattice-quic`).
-- `scripts/check-proc-deps.sh` (CI job `proc-deps`, in `ci-ok`) checks the frozen daemon: `latticed-proc`'s non-dev dependencies are a subset of `lattice-proc-ipc`, `lattice-proc-state` and `rustix`, `lattice-proc-ipc` has none, and `lattice-proc-state` only `rustix`.
-- `scripts/check-proc-version.sh` (CI job `proc-version`, in `ci-ok`) checks that a change to any of those three crates raises `latticed-proc`'s own version ([14-proc-state](../docs/architecture/14-proc-state.md) rules 20–22).
+- `scripts/check-proc-deps.sh` (CI job `proc-deps`, in `ci-ok`) checks the frozen daemon: `latticed-proc`'s non-dev dependencies are a subset of `lattice-proc-ipc`, `lattice-proc-state` and `rustix`, `lattice-proc-wire` has none, `lattice-proc-ipc` only `lattice-proc-wire`, and `lattice-proc-state` only `rustix`.
+- `scripts/check-proc-version.sh` (CI job `proc-version`, in `ci-ok`) checks that a change to `latticed-proc` or any crate of `crates/hosts/proc/` raises `latticed-proc`'s own version ([14-proc-state](../docs/architecture/14-proc-state.md) rules 20–22).
 
 Guarded crates and why:
 
 | Crate | Keeps |
 |---|---|
 | `lattice-proc-ipc` | Only the worker host speaks proc IPC v1 (trust boundary) |
+| `lattice-proc-wire` | Only the v1 codec builds on the framing; others reach the frame types through `lattice-proc-ipc` |
 | `lattice-proc-state` | Only the frozen daemon keeps its state in regions (D60): shared memory and its `unsafe` stay there |
 | `lattice-quic`, `lattice-wasm`, `quinn-proto`, `wasmtime` | Hosts, contracts and the UI never reach adapters; only binaries pick them (rule 3) |
 | `lattice-relay-proto` | Only the QUIC node and the relay speak the relay wire |
@@ -90,6 +93,8 @@ TBD: the brickie feature that would make `deny.toml` unnecessary for crate edges
 | From | Must not reach | Why |
 |---|---|---|
 | `latticed-proc` | anything but `lattice-proc-ipc`, `lattice-proc-state`, `rustix`, std | Frozen daemon. Never restarts for upgrades; replaces its own image (D60) |
+| `lattice-proc-ipc` | anything but `lattice-proc-wire`, std | Linked into the frozen daemon |
+| `lattice-proc-wire` | anything but std | Linked into the frozen daemon |
 | `lattice-proc-state` | anything but `rustix`, std | The region layout outlives an image; nothing else may shape it |
 | any library except `lattice-deck-ui` | NSH crates | One UI library (D39). App crates never reach NSH: viewers are WASM and draw through the deck's view-tree interpreter (D42) |
 | `lattice-sync` | `lattice-quic`, `quinn` | Sync is transport-agnostic |
@@ -141,7 +146,7 @@ Steps: M2.15 step 1 small removals (done: no rows left); step 2 calls (done: no 
 - Pure I/O, sync, single-threaded. Budgeted by size and edges, not by purity.
 - Its journals and process table sit in regions of `lattice-proc-state`, whose `core` is sans-IO (`verification.md`); its fan-out state stays inside it. On `Upgrade` it `execve`s the new binary (D60, [14-proc-state](../docs/architecture/14-proc-state.md)).
 - It is one of three crates with `unsafe`; the others are `lattice-proc-state` and `lattice-app-guest` (`engineering.md` › Lints).
-- Its nested `AGENTS.md`, created with the crate, repeats these rules. So does `lattice-proc-ipc`'s: v1 frozen, optional tags only, fixtures never regenerated.
+- Its nested `AGENTS.md`, created with the crate, repeats these rules. So will `lattice-proc-ipc`'s (planned): v1 frozen, optional tags only, fixtures never regenerated.
 
 ## Brickie
 

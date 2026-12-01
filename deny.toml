@@ -21,6 +21,9 @@ wildcards = "allow"
 deny = [
     # Trust boundary: only the worker host speaks proc IPC v1; the frozen daemon serves it.
     { name = "lattice-proc-ipc", wrappers = ["lattice-worker", "latticed-proc"] },
+    # Proc IPC framing: only the v1 codec builds on it; everyone else reaches the frame types
+    # through lattice-proc-ipc's re-exports.
+    { name = "lattice-proc-wire", wrappers = ["lattice-proc-ipc"] },
     # The frozen daemon's regions (D60): journals and process table, shared memory, unsafe mmap.
     { name = "lattice-proc-state", wrappers = ["latticed-proc"] },
     # Adapters: only binaries pick concrete I/O; hosts, contracts and the UI never do (rule 3).

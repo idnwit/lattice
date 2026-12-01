@@ -1,14 +1,9 @@
-exports = ["worker", "control", "proc-ipc", "deck-core", "deck-ui", "proc-state"]
+exports = ["worker", "control", "deck-core", "deck-ui", "proc"]
 
 [[brick]]
 name = "deck-core"
 members = ["path:deck-core/"]
 desc = "Deck host: worker links, pairing, sessions and panes model, instance replicas. No UI"
-
-[[brick]]
-name = "proc-ipc"
-members = ["path:proc-ipc/"]
-desc = "latticed <-> latticed-proc TLV codec and v1 messages. Frozen v1"
 
 [[brick]]
 name = "worker"
@@ -26,17 +21,17 @@ members = ["path:control/"]
 desc = "Control socket codec (specs/11) and config.toml model: keys, canonical host, relay URL, precedence (specs/10). Sans-IO"
 
 [[brick]]
-name = "proc-state"
-members = ["path:proc-state/"]
-desc = "latticed-proc journals and process table in fixed shared-memory regions: sans-IO core, memfd/shm_open storage (D60)"
+name = "proc"
+path = "proc"
+desc = "The frozen process daemon's libraries: proc IPC v1 and the regions that hold its journals"
 
 [[rule]]
 from = "worker"
-to = "proc-ipc"
-reason = "only the worker host speaks proc IPC v1 (trust boundary)"
+to = "proc"
+reason = "only the worker host speaks proc IPC v1 (trust boundary); deny.toml keeps it on lattice-proc-ipc"
 
 [[link]]
 from = "worker"
-to = "proc-ipc"
+to = "proc"
 kinds = ["uses"]
 reason = "the worker host is the client of latticed-proc over the unix socket"
