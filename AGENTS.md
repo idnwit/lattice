@@ -54,9 +54,11 @@ Conflict between them? Stop and ask. Do not pick one silently.
 
 ```sh
 cargo fmt --all --check
-cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-cargo test --workspace --all-features --locked
+cargo gc clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo gc test --workspace --all-features --locked
 ```
+
+Build, run and test locally through `cargo gc` (`.rules/engineering.md`, Rust).
 
 ```sh
 brickie check --measure --format short
