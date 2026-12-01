@@ -67,7 +67,8 @@ mod tests {
     }
 
     fn journal() -> ProcState<Heap> {
-        ProcState::create(b"i", b"", 64).unwrap()
+        // The smallest region: a 16 KiB fixed part and two 64 KiB chunks.
+        ProcState::create(b"i", b"", (16 << 10) + (128 << 10)).unwrap()
     }
 
     /// Collects what `pump` hands out; client 2 accepts at most `room2` items.
@@ -90,7 +91,7 @@ mod tests {
 
     #[test]
     fn slow_subscriber_never_blocks_the_others() {
-        // Budget 64: two 64 KiB chunks; the third 50 kB entry drops the first chunk.
+        // Two 64 KiB chunks; the third 50 kB entry drops the first chunk.
         let mut j = journal();
         let mut f = Fanout::default();
         f.subscribe(1, 0);

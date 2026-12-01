@@ -14,7 +14,8 @@ use crate::core::Layout;
 /// Why a region cannot be created, resumed or changed.
 #[derive(Debug)]
 pub enum Error {
-    /// The budget is 0 or above [`MAX_BUDGET`], or the meta or id is too long.
+    /// The budget is above [`MAX_BUDGET`] or below the region's fixed part (header, meta,
+    /// process table, rounded up to 16 KiB) plus two chunks, or the meta or id is too long.
     Budget,
     /// Every process slot is taken ([`PROC_SLOTS`]).
     Slots,
@@ -65,13 +66,13 @@ pub struct ProcState<S> {
 }
 
 impl<S: Storage> ProcState<S> {
-    /// A new empty journal `id` with opaque `meta` and a byte `budget`.
+    /// A new empty journal `id` with opaque `meta` in a region of at most `budget` bytes.
     ///
     /// # Errors
     ///
-    /// [`Error::Budget`] for a budget of 0 or above [`MAX_BUDGET`], an empty id or one longer
-    /// than 64 bytes, or meta longer than 64 KiB; [`Error::Io`] when the memory cannot be
-    /// created.
+    /// [`Error::Budget`] for a budget too small for the region or above [`MAX_BUDGET`], an
+    /// empty id or one longer than 64 bytes, or meta longer than 64 KiB; [`Error::Io`] when
+    /// the memory cannot be created.
     pub fn create(id: &[u8], meta: &[u8], budget: u64) -> Result<Self, Error> {
         Self::create_with(id, meta, budget, CHUNK)
     }

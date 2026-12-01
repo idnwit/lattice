@@ -58,6 +58,9 @@ mod h {
 pub(crate) const PROC_REC: usize = 32;
 /// Bytes of a chunk header: `seq, first_off, first_pos, raw_len, stored_len, codec`.
 pub(crate) const CHUNK_HEAD: usize = 32;
+/// The fixed part of a region is rounded up to this: the largest page size (Apple
+/// silicon), so a mapping is exactly the region.
+pub(crate) const PAGE: usize = 16 << 10;
 /// Smallest chunk: a header plus room for the largest `Exit` encoding and more.
 pub(crate) const MIN_CHUNK: usize = 64;
 
@@ -125,26 +128,28 @@ pub(crate) struct Layout {
 }
 
 impl Layout {
-    /// The geometry for `meta_len` bytes of meta and a `budget`, with `chunk`-byte chunks.
-    ///
-    /// `N = ceil(budget / data) + 1` chunk slots, so the newest `N - 1` full chunks hold at
-    /// least `budget` stored bytes (14-proc-state.md, rule 4).
+    /// The geometry for `meta_len` bytes of meta within `budget` bytes, with `chunk`-byte
+    /// chunks: the whole region fits the budget (14-proc-state.md, rule 4). The fixed part
+    /// (header, meta, process table) is rounded up to [`PAGE`], so the region is whole pages
+    /// on both OSes; the rest holds `N = floor(rest / chunk)` chunks. `None` when `N < 2`.
     pub(crate) fn new(meta_len: usize, budget: u64, chunk: usize) -> Option<Self> {
-        if chunk < MIN_CHUNK || meta_len > MAX_META || budget > MAX_BUDGET || budget == 0 {
+        if chunk < MIN_CHUNK || meta_len > MAX_META || budget > MAX_BUDGET {
             return None;
         }
-        let data = u64::try_from(chunk.checked_sub(CHUNK_HEAD)?).ok()?;
-        let chunks = budget.div_ceil(data).checked_add(1)?;
         let procs_at = h::LEN.checked_add(meta_len.next_multiple_of(8))?;
-        let chunks_at = procs_at.checked_add(usize::from(PROC_SLOTS).checked_mul(PROC_REC)?)?;
-        let len = usize::try_from(chunks).ok()?.checked_mul(chunk)?;
+        let fixed = procs_at.checked_add(usize::from(PROC_SLOTS).checked_mul(PROC_REC)?)?;
+        let chunks_at = fixed.next_multiple_of(PAGE);
+        let rest = usize::try_from(budget).ok()?.checked_sub(chunks_at)?;
+        let chunks = rest.checked_div(chunk)?;
+        let len = chunks_at.checked_add(chunks.checked_mul(chunk)?)?;
+        let chunks = u64::try_from(chunks).ok().filter(|n| *n >= 2)?;
         Some(Self {
             chunk,
             chunks,
             meta_len,
             procs_at,
             chunks_at,
-            len: chunks_at.checked_add(len)?,
+            len,
         })
     }
 

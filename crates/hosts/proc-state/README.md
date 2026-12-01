@@ -34,9 +34,10 @@ Owner spec: `docs/architecture/14-proc-state.md` (D60).
 
 - Entries are one stream of `kind u8, proc u64, len u32, bytes`. An entry may span chunks.
   Offsets count raw bytes: `Out` its length, `Exit` [`EXIT_SIZE`].
-- A region with budget `b` has `N = ceil(b / (64 KiB - 32)) + 1` chunk slots. When the ring is
-  full, the oldest chunk drops; every entry that starts in the newest `N - 1` chunks of data
-  stays, so at least `b` stored bytes do.
+- A region with budget `b` is at most `b` bytes: the fixed part (header, meta, process table)
+  rounded up to 16 KiB, then `N = floor((b - fixed) / 64 KiB)` chunks. `N < 2` fails
+  (`proc.budget`), so the minimum is the fixed part + 128 KiB. When the ring is full, the
+  oldest chunk drops; every entry that starts in the newest `N - 1` chunks stays (internal).
 - An `Out` longer than `N - 1` chunks keeps only its last bytes, at their stream offset.
 
 ## Usage
@@ -55,8 +56,8 @@ assert_eq!(state.read(2), Read::Empty);
 
 ## Errors
 
-[`Error::code`] gives a stable code: `proc.budget` (a budget of 0 or above [`MAX_BUDGET`], a
-bad id or meta), `proc.slots` (every process slot taken), `proc.layout` (a region that fails
+[`Error::code`] gives a stable code: `proc.budget` (a budget too small for the region or
+above [`MAX_BUDGET`], a bad id or meta), `proc.slots` (every process slot taken), `proc.layout` (a region that fails
 the resume check), `proc.io`.
 
 ## Invariants
@@ -64,7 +65,8 @@ the resume check), `proc.io`.
 - `start_off ≤ end_off`; offsets only grow, also across trim.
 - A read below `start_off` returns `Gap{new_start: start_off}`; reads at or above it return
   the same entries as the heap journal they replace (proptest `region_matches_the_heap_journal`).
-- Every entry that starts in the newest `N - 1` chunks of data and was not trimmed is kept.
+- The region is at most `budget` bytes, and so are the kept entries; the oldest drop first.
+- Internal: every entry that starts in the newest `N - 1` chunks and was not trimmed is kept.
 - Any region reached by create and appends, trims and process changes resumes to the same
   state (proptest `a_region_resumes_from_its_bytes`).
 - [`LAYOUT_VERSION`] changes only with a migration in the new binary.
