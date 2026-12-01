@@ -76,7 +76,7 @@ Modified setting: no state hue. A 2px `fg/muted` left bar and the text `modified
 
 - **Inter**: chrome, labels, panels. Tabular numerals on.
 - **JetBrains Mono**: terminal, paths, hashes, keys — anything a user might copy.
-- The `mono` stack falls back to **Symbols Nerd Font Mono** for the Private Use Area icons shell prompts draw; one icon takes one cell. Both fonts ship inside the app (`crates/hosts/deck-ui/fonts/`). TBD: design canvas update (design-change.md).
+- The `mono` stack falls back to **Symbols Nerd Font Mono** for the Private Use Area icons shell prompts draw; one icon takes one cell. Both fonts ship inside the app (`crates/hosts/deck-ui/fonts/`). Canvas: Foundations › Terminal specimen.
 
 ## Spacing (4px grid)
 

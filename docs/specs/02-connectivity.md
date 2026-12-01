@@ -193,8 +193,6 @@ Read live from workers, not copied between decks: terminal content, file content
 | syncing | `sync · syncing` + what (`pushing session layout`) |
 | offline | `sync · offline` — workers still reachable, other devices may be stale |
 
-TBD: the canvas labels these `cloud · …`. Rename in the design (design-change process).
-
 ## Open questions
 
 - TBD: relay regions and selection.

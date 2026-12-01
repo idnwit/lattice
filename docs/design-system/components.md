@@ -93,6 +93,7 @@ Result rows 30px: label · group (`pane`, `worker`, `agent`) · chord. Selected 
 ## Context menu
 
 Overlay style as palette. Items 28px with optional icon and chord. Section heads use `label`. Separators `line`.
+A destructive item (`Force kill`) sits last, after a separator. It uses `danger/bg`, `danger/border`, `error` text, and the error square. On mobile the items open as a bottom sheet of 48px rows. The destructive row uses the danger button style.
 
 ## Toast
 
@@ -117,11 +118,11 @@ Row variant in lists: `waiting/bg` fill.
 
 | Glyph | Text | Meaning |
 |---|---|---|
-| online dot | `cloud · synced` + counts | All state pushed |
-| waiting bar | `cloud · syncing` + what | Push in progress |
-| error square | `cloud · offline` | P2P still works, list may be stale |
+| online dot | `sync · up to date` + counts | All state pushed |
+| waiting bar | `sync · syncing` + what | Push in progress |
+| error square | `sync · offline` | P2P still works, list may be stale |
 
-TBD: architecture removes the cloud as a sync server. Labels should become `sync · …` (specs/02-connectivity.md). Pending canvas update.
+Wording: [specs/02-connectivity.md](../specs/02-connectivity.md) › Device sync.
 
 ## Relay RTT level
 
