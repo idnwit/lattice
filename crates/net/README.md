@@ -32,4 +32,4 @@ All four are exported; `relay-proto` is exported for the `relay` binary. Inner r
 
 - Only `lattice-quic` names `quinn-proto` types; hosts see `Transport` only ([01-transport](../../docs/architecture/01-transport.md)).
 - The relay forwards opaque QUIC packets: it never decrypts and never decides who may connect.
-- Owner docs: [01-transport](../../docs/architecture/01-transport.md), [02-sync](../../docs/architecture/02-sync.md), [10-netcore](../../docs/architecture/10-netcore.md), [12-node](../../docs/architecture/12-node.md), [13-path-control](../../docs/architecture/13-path-control.md); decisions D56, D57.
+- Owner docs: [01-transport](../../docs/architecture/01-transport.md), [02-sync](../../docs/architecture/02-sync.md), [10-netcore](../../docs/architecture/10-netcore.md), [12-node](../../docs/architecture/12-node.md), [13-path-control](../../docs/architecture/13-path-control.md); decisions D56, D61.

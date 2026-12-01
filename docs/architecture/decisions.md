@@ -62,11 +62,12 @@ Research date: 2026-11. Re-check versions before implementation.
 | D53 | Single-owner pairing: only the process that holds a node key pairs. Worker: `latticed`; `lattice add-deck` sends one `AddDeck` over `<data dir>/worker/latticed.sock` (same-uid peer check) and reads the code from stdin only. Deck: the GUI only, one in-memory invite; `New invite` replaces it. One round trip `PairRequest{secret, name, contact}` → `PairOk{name}`; a refusal is a transport close; the deck saves before `PairOk`. Invite = `{deck, Contact, secret}`, no expiry in the code (D54: `{contact, secret}`). `lattice` CLI is worker-only (`add-deck`, `config`); `lattice invite`, `latticed add-deck`, `lattice attach`, `lattice probe`, `deck.sock`, the lock files and `worker.addr` are removed. Supersedes D52 | accepted | Owner. One pairing path per side; one registration per NodeId by construction; fewer messages, states, timers and codes. Cost: a lost `PairOk` leaves a deck entry the worker refuses (availability only) | specs/01, 01, 03 |
 | D54 | One address form for every node: `udp://<node id>@<host>:<port>` (`Contact`). `<node id>` is always the node addressed. `host:port` is where to send: the node's home relay, or the node itself (relay `none`). The relay id leaves the address: a dialer pins it on first contact, keyed by relay `host:port` (D50). A relay URL `udp://[<relay id>@]host:port` has the same shape; there the target is the relay. Invite = `{contact, secret}`; `deck/workers` holds addresses. Relay first: a node with a home relay hands out its relay address. The deck reads `lattice.connectivity.relay` and registers there; one deck transport carries invites and links. Dial rule: a `host:port` that is not the own home relay gets a race. A relay probe (`REGISTER` with all-zero node id, signature and cookie) and a direct QUIC Initial go out at once. A `COOKIE` from the probed address means relay; a handshake verified against the node id means direct. No answer is remembered. A probe-learned relay id is kept only once the dial through it opened. The host keeps the pins (worker: in memory for the life of `latticed`; deck: its settings) and passes the one for the contact's `host:port` to each dial; the transport keeps none. Supersedes the address parts of D49, D50 and D53 | accepted; pin keeping amended (relay pins belong to hosts) | Owner. One shape for relay and direct, room for later schemes, no relay id to copy. Lifts the D47 limit for relay-backed decks. The race (owner, after the D54 design review) replaced probe-then-wait: no probe wait on direct dials, no answer cache. Cost: the first dial through a peer's relay is trust on first use (denial of service of that dial only; TLS still pins the node id; 03) | specs/01, specs/02, specs/10, 01 |
 | D55 | Fast recovery: one sans-IO `NetCore` per node owns every connection decision: relay registrations and peer routes. Events in: `Recv`, `Tick`, `NetworkChanged`, `SendFailed`. Actions out: `Send`, `Status`. A network change or wake re-registers at once. The node's owner loop (D56) runs it, never returns a send error to quinn-proto, and pings connections on a poke. Stable stateless-reset key. The deck `Link` (up, stalled, lost) is the only reconnect supervisor. Numbers proposed. Details below | accepted; stall check and stall probes superseded by D58 | Owner. Decks lose the network often; recovery must start at once, and every scenario must be testable as an event sequence | 10, 11, specs/02 |
-| D57 | Fork `quinn-proto` 0.11.19 under `vendor/quinn-proto` (`[patch.crates-io]`) with one patch: a congestion-blocked 1-RTT space still sends a due ACK, with a PING, outside the window: a deliberate deviation from RFC 9002. Every change is marked `lattice patch`. Drop the fork once upstream sends ACKs while congestion blocked. Details below | accepted | Owner: fix S11, do not accept PTO-bound recovery. No public quinn-proto API unblocks a busy sender (`path_changed` leaves bytes in flight; the peer cannot ACK packets it never got) | 12, 11, D56 |
+| D57 | Fork `quinn-proto` 0.11.19 under `vendor/quinn-proto` (`[patch.crates-io]`) with one patch: a congestion-blocked 1-RTT space still sends a due ACK, with a PING, outside the window: a deliberate deviation from RFC 9002. Every change is marked `lattice patch`. Drop the fork once upstream sends ACKs while congestion blocked. Details below | superseded by D61 | Owner: fix S11, do not accept PTO-bound recovery. No public quinn-proto API unblocks a busy sender (`path_changed` leaves bytes in flight; the peer cannot ACK packets it never got) | 12, 11, D56 |
 | D56 | Ownership, no locks: every piece of mutable state has exactly one owner. Others reach it only by bounded channel and oneshot reply. Locks, atomics, `Cell`, `RefCell` and `OnceLock` are forbidden in our code. Networking: drop the async `quinn` crate; one owner task per node drives `quinn-proto` 0.11.19 directly. Details below | accepted | Owner. No lock order, no lock on a hot path, and a deterministic whole-stack test | 10, .rules/architecture.md |
 | D58 | Path control by a 1 s peer ping ([13-path-control.md](13-path-control.md)) (selector parked until M2.5): `PEER_PING` `[0x30][t 8]` and `PEER_PONG` `[0x31][t 8]` on every path, outside QUIC, from one node tick. Per path: last 3 RTT samples (min), `missed`, `better`. Dead after 2 missed pings. `healthy` = some path alive or new. Pure `select`: failover when `current` dies, upgrade after 2 better rounds. Supersedes D55's QUIC-traffic stall check and stall probes, and the M2.4 `PathSelector`. Numbers proposed. Details below | accepted | Owner: a good path selected within 1–3 s; latency known while some path is alive; simplest PoC code | 13, 10, 11, 12, specs/02 |
 | D59 | Reattach: on every link-up, the deck reads the worker's first `worker/apps` state and opens one tab per listed instance that no pane shows, in `iid` (creation) order, titled as from the `+` menu. `closing` instances are skipped; `failed` ones open marked failed. Never a second tab for a shown instance. Existing tab and pane model only | accepted | Owner delegated product decisions overnight. A restarted deck showed none of the shells still running on its worker; persistent instances need a way back in and a way to close | specs/03, 09 |
 | D60 | `latticed-proc` upgrades in place ([14-proc-state.md](14-proc-state.md)): journals and the process table live in one fixed shared-memory region per journal (`lattice-proc-state`: sans-IO core over `&mut [u8]`, `Storage` trait, `memfd`/`shm_open` impls). On `Upgrade{path}` the daemon checks the new binary (`--check-layout`), clears `FD_CLOEXEC` and `execve`s it: same pid, children and PTYs. Own version; an equal version is never touched. Chunks hot/cold with a `codec` byte; lz4 is phase 2 | proposed | A fix to the frozen daemon never reached a running worker without ending its sessions. Measured on macOS 15.1 and Linux 7.0 | 04, specs/10 |
+| D61 | No quinn-proto fork: crates.io 0.11.19 unpatched (`vendor/` deleted). When a peer comes back (its first `PEER_PONG` after every path was dead), `Node` fires each of its connections' next quinn-proto timer at once, at most twice and only when due within 30 s: the backed-off PTO, whose probes pass the congestion window (RFC 9002, section 6.2.4). Details below | proposed | Owner: drop the fork, keep the code as simple as possible; rare cases become `TODO:`. Conforms to RFC 9002, and recovers S11 and both-busy in about 1.1 s in the harness (FR4: ≤ 5 s) | 12, 11, D57 |
 
 ## Rejected options
 
@@ -138,6 +139,8 @@ Consequences.
 
 ## D57 — quinn-proto fork for the busy sender
 
+Superseded by D61: the fork is gone. Kept for the record.
+
 Context. S11 (11-recovery-scenarios.md): the worker streams at its congestion window when the deck's network drops. quinn-proto 0.11.19 counts the data space as ack-eliciting while stream data is pending (`connection/mod.rs:553–558`) and skips the whole space when the window is full (`:606–620`), its ACK frame included. So the blocked worker never ACKs the deck's PING or retransmission, the deck has no newer packet number to acknowledge, and the worker's lost packets stay in flight until its PTO: 6.2 s after a 20 s outage in the harness (`a_busy_sender_recovers_on_the_peers_ack`).
 
 Options checked. (a) Public API only: `Connection::path_changed` resets the congestion controller and RTT but not the bytes in flight (`paths.rs:142–155`), so the space stays blocked once in flight reaches the initial window; `ping()` is itself congestion controlled. No other public call writes an ACK or a loss probe. (b) The receiving side: the deck can only ACK packets it received, and the blocked worker sends none. (c) A patch: chosen.
@@ -178,11 +181,44 @@ Consequences.
 - A stall shows 2–3 s after a failure, idle or busy; recovery timelines: 11-recovery-scenarios.md.
 - The 1–3 s bound is on path selection. A failover TTR adds 2 RTTs of the new path for QUIC: up to 3.12 s at a 60 ms RTT.
 - Costs about 230 B up per peer per second on both paths, and 4 relay packets each way per pair per second.
-- D57 is unchanged: pings pass a congestion-blocked connection but do not unblock it.
+- D57 is unchanged: pings pass a congestion-blocked connection but do not unblock it. (D61 now uses the first `PEER_PONG` after an outage to unblock it.)
 
 Amended: while a peer has one path, the selector code (`select`, the better counts, the margins) is parked until M2.5. Its rules stay in 13-path-control.md › Selector.
 
 Why. One mechanism gives liveness, health, RTT, direct validation and NAT bindings, outside QUIC congestion control, with no quinn-proto change and pure, testable rules. Simplest code that meets the 1–3 s bound.
+
+## D61 — Warp to the PTO instead of the fork
+
+Context. D57 forked quinn-proto to unblock a busy sender (S11), with a deliberate RFC 9002 deviation and a patch to carry on every update. Two cases stayed open: both sides blocked (2a: 7.26 s) and ACK+PING traffic in two-way bulk (2b: 28% of the deck's datagrams). The owner asked to drop the fork and keep the code simple.
+
+Decision.
+
+1. Build on crates.io `quinn-proto` 0.11.19, unpatched. Delete `vendor/quinn-proto`, the `[patch.crates-io]` entry and the workspace `exclude`.
+2. Warp: on a `Status{healthy, poke}` that turns a connection from unhealthy to healthy (the peer's first `PEER_PONG` after every path was dead, D58 rule 4), `Node` pokes it as before. Then it reads `poll_timeout()`; when that is later than `now` and less than `WARP_MAX` = 30 s away, it calls `handle_timeout` at that instant. It does this at most twice (12-node.md › Busy peer).
+3. After an outage the backed-off PTO is the timer that matters. Its probes pass the congestion window (RFC 9002, section 6.2.4), and the peer's ACK of them runs loss detection. So the window frees without a deviation.
+4. Twice, because the QUIC keep-alive is often first: every ack-eliciting send rearms it (5 s), and the PTO backs off past that. A fired keep-alive only queues a PING, as the poke did.
+5. `WARP_MAX` stays far below the 120 s idle timeout.
+
+Measured in the harness (20 s outage, relay RTT 20 ms):
+
+| Case | D57 fork | Unpatched | D61 warp |
+|---|---|---|---|
+| S11, `a_busy_sender_recovers_on_the_peers_ack` | 0.1 s | 8.13 s | 1.1 s |
+| 2a, `two_busy_senders_recover_together` | 7.26 s | 11.9 s / 12.0 s | 1.16 s, both sides |
+| 2b, PINGs sent by the deck during recovery | 126 in 455 datagrams | — | 1 (its poke) |
+
+The unpatched times are on the current code; D57's 6.18 s was measured before D58.
+
+Consequences.
+
+- S11 TTR rises from 0.18 s to about 1.1 s: the worker warps only when its own next tick's `PEER_PONG` heals it (≤ 1 s). Within FR4 (≤ 5 s); the S11 harness bound moves from 200 ms to 2 s.
+- 2a recovers like S11; 2b is gone: no PING goes out beyond the window except PTO probes.
+- No patch to re-apply on a quinn-proto update. `Node` still names only public quinn-proto API.
+- TODO: quinn-proto does not say which timer is next. Another one (an ACK delay, the pacer) may fire instead of the PTO, harmlessly; the PTO then waits as before.
+- TODO: the idle timer is within `WARP_MAX` only after 90 s without a QUIC packet. A warp then ends the connection up to 30 s early, and the link redials (S5).
+- TODO: a loss too short to kill a path (fewer than 2 missed pings) warps nothing. A busy sender then waits for its PTO, as upstream.
+
+Why. Conforms to RFC 9002, deletes the fork, and is one small function and one call site, with no new state.
 
 ## Open questions
 
