@@ -9,8 +9,8 @@
 )]
 
 use lattice_proc_ipc::{
-    EntryKind, ErrorCode, ExitStatus, Frame, FrameDecoder, JournalId, JournalInfo, Offset,
-    OpenSpec, ProcId, ProcInfo, Reply, Request, SpawnSpec, decode_reply, decode_request,
+    EntryKind, ErrorCode, ExitStatus, FEATURE_UPGRADE, Frame, FrameDecoder, JournalId, JournalInfo,
+    Offset, OpenSpec, ProcId, ProcInfo, Reply, Request, SpawnSpec, decode_reply, decode_request,
     encode_reply, encode_request,
 };
 
@@ -56,10 +56,23 @@ fn requests() -> Vec<(&'static str, Request)> {
                 signo: -2,
             },
         ),
+        // D60 additions (14-proc-state.md, rule 13): a new type, v1 messages unchanged.
+        (
+            "upgrade_request",
+            Request::Upgrade {
+                path: b"/opt/lattice/bin/latticed-proc".to_vec(),
+            },
+        ),
     ]
 }
 
 fn replies() -> Vec<(&'static str, Reply)> {
+    let mut all = v1_replies();
+    all.extend(d60_replies());
+    all
+}
+
+fn v1_replies() -> Vec<(&'static str, Reply)> {
     let procs = vec![
         ProcInfo::new(ProcId::from_raw(1), 100, (80, 24), None),
         ProcInfo::new(
@@ -111,6 +124,29 @@ fn replies() -> Vec<(&'static str, Reply)> {
             Reply::Error {
                 code: ErrorCode::Busy,
                 msg: "busy".into(),
+            },
+        ),
+    ]
+}
+
+/// D60 additions (14-proc-state.md, rules 11, 13, 14): an optional tag, a new type and a
+/// new error code sent only in answer to `Upgrade`.
+fn d60_replies() -> Vec<(&'static str, Reply)> {
+    vec![
+        (
+            "hello_upgrade_reply",
+            Reply::Hello {
+                version: 1,
+                features: FEATURE_UPGRADE,
+                proc_version: Some("0.2.0".into()),
+            },
+        ),
+        ("upgrading_reply", Reply::Upgrading),
+        (
+            "upgrade_error_reply",
+            Reply::Error {
+                code: ErrorCode::Upgrade,
+                msg: "proc.upgrade: check-layout exited 1".into(),
             },
         ),
     ]

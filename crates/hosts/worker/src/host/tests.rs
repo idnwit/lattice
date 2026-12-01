@@ -151,6 +151,7 @@ async fn fake_daemon(mut sock: UnixStream) {
             Request::Hello { version, .. } => Reply::Hello {
                 version,
                 features: 0,
+                proc_version: None,
             },
             Request::List => Reply::Journals(Vec::new()),
             Request::Spawn(_) => Reply::Spawned {

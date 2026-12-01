@@ -53,6 +53,9 @@ fn every_request_roundtrips() {
         Request::Drop {
             journal: jid(b"i1"),
         },
+        Request::Upgrade {
+            path: b"/usr/local/bin/latticed-proc".to_vec(),
+        },
     ];
     for case in cases {
         assert_eq!(roundtrip(&case), case, "case={case:?}");
@@ -113,6 +116,18 @@ fn entry_gap_and_error_replies_roundtrip() {
             code: ErrorCode::Busy,
             msg: String::new(),
         },
+        // An older daemon sends no `proc_version` (14-proc-state.md, rule 11).
+        Reply::Hello {
+            version: PROTOCOL_VERSION,
+            features: 0,
+            proc_version: None,
+        },
+        Reply::Hello {
+            version: PROTOCOL_VERSION,
+            features: FEATURE_UPGRADE,
+            proc_version: Some("0.1.0".into()),
+        },
+        Reply::Upgrading,
     ];
     for case in cases {
         let mut wire = Vec::new();

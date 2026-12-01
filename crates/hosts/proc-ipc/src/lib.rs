@@ -19,6 +19,10 @@ use std::path::PathBuf;
 /// Protocol version this crate speaks in `Hello`.
 pub const PROTOCOL_VERSION: u16 = 1;
 
+/// `Hello` feature bit: the daemon takes `Upgrade` and answers `Upgrading` (14-proc-state.md,
+/// rule 13).
+pub const FEATURE_UPGRADE: u64 = 1;
+
 /// Env var that overrides the socket path (tests, custom setups).
 pub const SOCKET_ENV: &str = "LATTICE_PROC_SOCK";
 

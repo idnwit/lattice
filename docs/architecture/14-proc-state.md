@@ -8,7 +8,8 @@ Owns: how `latticed-proc` stores its journals and process table (`lattice-proc-s
 Today a new `latticed-proc` runs only after a restart, and a restart ends every process (D11). So a fix to the frozen daemon never reaches a running worker.
 This RFC moves the daemon's state out of its heap into one shared memory region per journal, and lets the daemon `execve` the new binary. `execve` keeps the PID, the children, and every fd without `FD_CLOEXEC`. The new image maps the regions again and goes on.
 Measured (2026-12, C probe of the exact sequence): macOS 15.1 (`shm_open`) and Ubuntu 24.04, Linux 7.0 (`memfd_create`): same PID after `execve`, region bytes intact, PTY master reads and writes, `waitpid` reaps the child.
-`latticed-proc` gets its own version. An install whose `latticed-proc` version equals the running one does not touch it.
+`latticed-proc` reports its version. An install whose `latticed-proc` version equals the running one does not touch it.
+TBD: should `latticed-proc` get a version of its own? Today it has the workspace version, so every release upgrades it in place. An own version needs a release-plz setup: a second tag would also start the release artifacts workflow.
 
 ## Options
 
@@ -27,8 +28,8 @@ A leaf in the `hosts` composite (`crates/hosts/proc-state`). Used only by `latti
 | Module | Role |
 |---|---|
 | `core` | Sans-IO. Region layout, header, meta, process table, chunks, offsets, `Gap`, `Trim`. Works on `&mut [u8]` only |
-| `storage` | `trait Storage`: `create(len)`, `open(fd, len)` (after `execve`), `bytes(&mut self) -> &mut [u8]`, `fd(&self)` |
-| `storage::shm` | `mmap(MAP_SHARED)` of a sized fd. Linux: `memfd_create`; macOS: `shm_open` + `shm_unlink` at once. The crate's only `unsafe` (the `mmap` call), with `// SAFETY:` |
+| `storage` | `trait Storage`: `create(len)`, `bytes(&self) -> &[u8]`, `bytes_mut(&mut self) -> &mut [u8]` |
+| `storage::shm` | `Shm`: `mmap(MAP_SHARED)` of a sized fd; `Shm::open(fd)` (after `execve`, length from `fstat`) and `Shm::fd()`. Linux: `memfd_create`; macOS: `shm_open` + `shm_unlink` at once. The crate's only `unsafe` item: `mmap`, `munmap` and the slice over the mapping, one `#[allow(unsafe_code)]`, each block with `// SAFETY:` |
 | `storage::heap` | `Vec<u8>`; tests and proptest |
 | `lib` | `ProcState<S: Storage>` = core + storage: `create`, `resume(fd)`, `append`, `read`, `trim`, process table calls |
 
@@ -38,39 +39,41 @@ A leaf in the `hosts` composite (`crates/hosts/proc-state`). Used only by `latti
 
 ## Region layout
 
-One region per journal, created at `Open`, never resized (macOS cannot grow a `shm_open` object; measured: the second `ftruncate` fails). Freed at `Drop` (`munmap` + close).
+One region per journal, created at `Open`, never resized (macOS cannot grow a `shm_open` object; measured: the second `ftruncate` fails). Freed at `Drop` (`munmap` + close). macOS rounds the object up to whole pages, so a region may be longer than its layout.
 
 ```
-Header    magic "LATPROC\0", layout_version u16, journal id, iid, budget,
-          start_off, end_off, next chunk seq, meta_len, proc slot count
+Header    magic "LATPROC\0", layout_version u16, proc slot count, chunk size, N, meta_len,
+          budget, start_off, start_pos, end_off, write_pos, lo_seq, journal id (the iid)
 Meta      meta_len opaque bytes (from Open)
-Procs     PROC_SLOTS × { proc id, pid, master fd, cols, rows, exit status | live }
-Chunks    N slots of CHUNK bytes: { seq, first_off, raw_len, stored_len, codec u8, data }
+Procs     PROC_SLOTS × { used, proc id, pid, master fd | none, cols, rows, exit status | live }
+Chunks    N slots of CHUNK bytes: { seq, first_off, first_pos, raw_len, stored_len, codec u8, data }
 ```
+
+Integers are little-endian. `*_pos` count bytes of the encoded entry stream; stream position `pos` lives in chunk `pos / (CHUNK − 32)`, slot `seq mod N`. `first_off` and `first_pos` locate the first entry that starts in a chunk (none: a chunk inside one long entry); reads binary-search them. `lo_seq` is the oldest chunk kept.
 
 | Name | Value (proposed) | Meaning |
 |---|---|---|
 | `LAYOUT_VERSION` | 1 | Bumped only with a migration in the new binary |
 | `CHUNK` | 64 KiB | One chunk slot, header included |
 | `PROC_SLOTS` | 64 | Processes per journal, exited ones included until `Drop` |
-| `N` | `max(2, ceil(budget / CHUNK))` | Chunk slots of a journal |
+| `N` | `ceil(budget / (CHUNK − 32)) + 1` | Chunk slots of a journal; 32 is the chunk header. At least 2, since a budget is at least 8 |
 | `MAX_BUDGET` | 256 MiB | `Open` with more fails (`proc.budget`) |
 
-4. The budget counts stored bytes: region memory. The journal keeps at least `budget` stored bytes of the newest entries, rounded up to whole chunks.
+4. The budget counts stored bytes: region memory. Every entry that starts in the newest `N − 1` chunks of data stays until trimmed, so the journal keeps at least `budget` stored bytes of the newest entries.
 5. Offsets count raw entry bytes, as today (04-worker.md › Journal rules 2–4). `Gap`, `Trim` and `Subscribe{from_off}` keep their meaning.
-6. Hot and cold: the newest chunk is hot (raw, appended in place). A full hot chunk becomes cold and a new hot chunk takes the oldest free slot. With no free slot, the oldest cold chunk is dropped; a subscriber behind it gets `Gap{new_start}`.
+6. Hot and cold: the newest chunk is hot (raw, appended in place). A full hot chunk becomes cold and a new hot chunk takes the oldest free slot. With no free slot, the oldest cold chunk is dropped; `start_off` moves to the first entry that starts in a kept chunk, and a subscriber behind it gets `Gap{new_start}`.
 7. `codec`: `0` = raw. `1` = lz4 is reserved for phase 2; a full hot chunk is then compressed as it turns cold. Phase 1 writes only `0`, so phase 2 needs no layout change.
-8. An entry may span chunks. Entry encoding inside the chunk stream: `kind u8, proc u32, len u32, bytes`. `Exit` keeps its journal size of 8 (04-worker.md › Journal sizing).
-9. A `Spawn` into a journal with no free proc slot fails (`proc.slots`).
-10. Pages are touched on write only, so an idle journal costs little memory. `Trim` frees chunks wholly before `upto`.
+8. An entry may span chunks. Entry encoding inside the chunk stream: `kind u8, proc u64, len u32, bytes`; `proc` is the wire `ProcId`. `Exit` bytes are `u8` (0 code, 1 signal) and `i32`; it keeps its journal size of 8 (04-worker.md › Journal sizing). An `Out` longer than `N − 1` chunks keeps only its last bytes, at their stream offset, and drops every older entry.
+9. A `Spawn` into a journal with no free proc slot fails with `Error{spawn_failed, "proc.slots"}`, an `Open` with a budget above `MAX_BUDGET` with `Error{malformed, "proc.budget"}`: v1 error codes only, so a v1 client reads them.
+10. Pages are touched on write only, so an idle journal costs little memory. `Trim` frees the chunk slots wholly before `upto` for reuse. TBD: also return their pages to the OS (`madvise`)?
 
 ## Upgrade
 
 ```
 install.sh                 latticed-proc (old image, pid P)        new binary
- rename new binaries ──►
- latticed-proc --version   (compare with Hello.proc_version)
- latticed-proc upgrade ──► Hello, Upgrade{path} over the socket
+ rename new binaries ──►   (the old one stays as latticed-proc.prev)
+ latticed-proc upgrade ──► Hello (compare Hello.proc_version with --version),
+                           Upgrade{path} over the socket
                            run `path --check-layout 1` ──────────► exit 0
                            clear FD_CLOEXEC on listen fd, regions, masters
                            execve(path, --resume <listen fd> <region fds>)
@@ -80,15 +83,15 @@ install.sh                 latticed-proc (old image, pid P)        new binary
  systemctl/launchctl restart latticed   (rule 57; it reconnects and replays)
 ```
 
-11. `latticed-proc --version` prints the crate version. `Reply::Hello` adds an optional tag `proc_version` (string). Older daemons omit it; `latticed` and the upgrade command read that as "unknown, older".
-12. Same version: the installer does nothing to `latticed-proc`.
-13. Different version: the installer runs `latticed-proc upgrade` from the new binary. It sends `Hello`, then `Upgrade{path}` (new request type, feature bit `UPGRADE`; v1 messages do not change). `path` is the new binary's absolute path. The socket is per user and `0600`; any same-user client may upgrade.
-14. The daemon checks first: it runs `path --check-layout <LAYOUT_VERSION>` as a child, 5 s timeout. Exit 0 means the new binary reads this layout. Otherwise it answers `Error{proc.upgrade}` and keeps running. No process is touched.
-15. Then the daemon answers `Upgrading`, flushes and closes every client connection, clears `FD_CLOEXEC` on the listen socket, every region fd and every PTY master, and calls `execve(path, ["latticed-proc", "--resume", listen, regions…])` with its own environment. `execve` keeps the PID and the children.
-16. `--resume`: the new image opens every region (`ProcState::resume`), checks magic and `LAYOUT_VERSION`, sets `FD_CLOEXEC` again, rebuilds its fd and pid tables, and polls. Exits that happened during the switch are reaped by the next poll (no `SIGCHLD` handler, as today).
-17. A region that fails the check: the image `execve`s `latticed-proc.prev` (kept by the installer beside the new binary) with the same arguments. If that fails too, the daemon exits; its processes lose their master and get `SIGHUP`. Rule 14 makes this path rare.
+11. `latticed-proc --version` prints `latticed-proc <crate version>`. `Reply::Hello` adds an optional tag `proc_version` (string). Older daemons omit it; `latticed` and the upgrade command read that as "unknown, older".
+12. Same version: the installer does nothing to `latticed-proc`. The installer runs `latticed-proc upgrade` whenever the daemon runs; the command compares `Hello.proc_version` with its own version and stops when they are equal. `upgrade --force` upgrades anyway (dev builds share a version).
+13. Different version: `latticed-proc upgrade`, run from the new binary, sends `Hello`, then `Upgrade{path}` (new request type, feature bit `UPGRADE`; v1 messages do not change). `path` is the new binary's absolute path. It then waits up to 10 s for a `Hello` with the new version. The socket is per user and `0600`; any same-user client may upgrade. Exit status: 0 upgraded or equal, 1 failed (the old daemon still serves), 2 the daemon has no `UPGRADE` feature, 3 no daemon answers.
+14. The daemon checks first: it runs `path --check-layout <LAYOUT_VERSION>` as a child, 5 s timeout. Exit 0 means the new binary reads this layout. A relative `path` or a failed check answers `Error{upgrade, "proc.upgrade: <reason>"}` (a new error code, sent only in answer to `Upgrade`) and the daemon keeps running. No process is touched.
+15. Then the daemon answers `Upgrading`, sends each client its queued replies (up to 1 s each) and closes it, clears `FD_CLOEXEC` on the listen socket, every region fd and every PTY master, and calls `execve(path, ["latticed-proc", "--resume", listen, regions…])` with its own environment. `execve` keeps the PID and the children. PTY input still queued in the old image is dropped. If `execve` fails, the old image sets `FD_CLOEXEC` again and keeps serving.
+16. `--resume`: the new image opens every region on a duplicate fd (`ProcState::resume`), checks magic, `LAYOUT_VERSION`, sizes and positions, then takes over the listen socket and the PTY masters named in the process tables, sets `FD_CLOEXEC` again, rebuilds its fd and pid tables, and polls. Exits that happened during the switch are reaped by the next poll (no `SIGCHLD` handler, as today).
+17. A region that fails the check: the image `execve`s `latticed-proc.prev` (kept by the installer beside the new binary) with the same arguments; the checks touched no inherited fd. `latticed-proc.prev` itself never falls back. If that fails too, the daemon exits; its processes lose their master and get `SIGHUP`. Rule 14 makes this path rare.
 18. Client connections do not survive. `latticed` sees its proc connection end and exits; its service restarts it (rule 55); restart recovery (`List`, `Subscribe`, replay) rebuilds the runners. The installer also restarts `latticed` (rule 57).
-19. Installer exit status: `0` when the upgrade answered `Hello` with the new version; otherwise it prints `latticed-proc kept running the old version: <reason>` and exits `0` (the old daemon still serves).
+19. Installer exit status: `0` when the upgrade answered `Hello` with the new version; otherwise it prints `latticed-proc kept running the old version: <reason>` and exits `0` (the old daemon still serves). A daemon without `UPGRADE` gets the First upgrade message below.
 
 ## First upgrade
 
@@ -96,14 +99,14 @@ The daemons running today (`PROTOCOL_VERSION` 1, no `UPGRADE` feature) cannot `e
 
 ## Verification
 
-- `core` is in `.rules/verification.md` scope: a proptest state machine against the current heap journal (`bins/latticed-proc/src/journal.rs`) as the model, with `codec` 0. Same entries, `Gap`s and ranges for any `Open`/`append`/`Trim`/`read` sequence, given a budget that is a whole number of chunks.
+- `core` is in `.rules/verification.md` scope: a proptest state machine against the pre-D60 heap journal (kept verbatim in `lattice-proc-state`'s tests) as the model, with `codec` 0. The model runs with an unbounded budget: chunk retention (rule 4) never equals its per-entry budget, so the model checks entries, offsets, `Gap`s and `Trim`, and rule 4 is checked as its own property. Same `end_off`; from `start_off` on the same entries; `Gap` below it; `start_off` on an entry boundary and never below the model's; every untrimmed entry in the newest `N − 1` chunks kept.
 - `resume` proptest: any region written by `create` + operations reads back equal after `open` from its bytes.
 - Integration test (both OSes): spawn `cat` through the daemon, write, `Upgrade` to the same binary, then the same pid, the same journal range, and `Input` still echoes.
 - CI runs on Linux; the macOS run is manual until CI has macOS.
 
 ## Rules this changes
 
-- `.rules/architecture.md`: `latticed-proc` may use `lattice-proc-ipc`, `lattice-proc-state`, `rustix`; `lattice-proc-state` only `rustix`. `scripts/check-proc-deps.sh` and `deny.toml` follow. Crates with `unsafe`: `latticed-proc`, `lattice-app-guest`, `lattice-proc-state` (one block each).
+- `.rules/architecture.md`: `latticed-proc` may use `lattice-proc-ipc`, `lattice-proc-state`, `rustix`; `lattice-proc-state` only `rustix`. `scripts/check-proc-deps.sh` and `deny.toml` follow. Crates with `unsafe`: `latticed-proc`, `lattice-app-guest`, `lattice-proc-state` (one `#[allow(unsafe_code)]` item each; `latticed-proc`'s also takes over the fds inherited through `execve`). Budget: `lattice-proc-state` ≤ 1,200 lines.
 - `bins/latticed-proc/AGENTS.md`: the same list; the daemon may `execve` itself on `Upgrade`.
 - 04-worker.md › Journal: storage moves to regions; rule 6 ("journals live in memory") still holds; sizing rows follow rules 4–8 here.
 - specs/10-settings.md rule 57: re-install upgrades `latticed-proc` in place when its version differs (rules 11–19).

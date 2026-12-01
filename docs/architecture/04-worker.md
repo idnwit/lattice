@@ -10,7 +10,7 @@ A worker has two parts: the process daemon and `latticed`, which holds connectiv
 
 | Daemon | Role | Updates |
 |---|---|---|
-| `latticed-proc` (process daemon) | Spawn children, own PTY masters, reap exits, keep one **journal** per app instance | Frozen. Never restarts in normal operation |
+| `latticed-proc` (process daemon) | Spawn children, own PTY masters, reap exits, keep one **journal** per app instance | Frozen. Never restarts in normal operation; upgrades in place by `execve` (D60, [14-proc-state.md](14-proc-state.md)) |
 | `latticed` (connectivity daemon + apps runner) | Transport, sync, runners, hook ingestion, file access, SSH endpoint | Any time. Restart never kills processes; runners rebuild from journals |
 
 Pattern: dtach/abduco minimalism for the process daemon. tmux/zellij/shpool keep VT state in the daemon that owns PTYs, so upgrading kills sessions. We avoid that.
@@ -39,6 +39,7 @@ Nothing else is stored. Actions from viewers never enter a journal (06-apps.md �
 4. `Trim{upto}` drops every entry before `upto`. The runner calls it at a clean point (06-apps.md).
 5. A journal lives until `Drop`. Its processes must have exited first.
 6. Journals live in memory. A worker reboot loses them, and the processes with them.
+7. Each journal and its process table live in one fixed shared-memory region (`lattice-proc-state`), so an in-place upgrade keeps them ([14-proc-state.md](14-proc-state.md) › Region layout).
 
 Journal sizing (proposed, experiment):
 
@@ -46,18 +47,22 @@ Journal sizing (proposed, experiment):
 |---|---|
 | Default budget (`DEFAULT_JOURNAL_BUDGET`) | 16 MiB per journal. `Open` still carries the budget |
 | Minimum budget | 8 bytes, the size of one `Exit`. `Open` rejects less |
+| Maximum budget (`MAX_BUDGET`) | 256 MiB. `Open` with more answers `Error{malformed, "proc.budget"}` |
+| Kept | Every entry that starts in the newest `N − 1` chunks of the region: at least `budget` stored bytes (14-proc-state.md, rule 4) |
 | Size of `Out` | `bytes.len()`. An empty `Out` is not stored |
 | Size of `Exit` | 8 |
-| `Out` larger than the whole budget | Only its last `budget` bytes are kept, at their stream offset. Older entries drop |
+| `Out` longer than `N − 1` chunks | Only its last bytes are kept, at their stream offset. Older entries drop |
 | `Trim{upto}` | Drops every entry that starts before `upto`. `upto` past `end_off` clamps to `end_off` |
+| Processes per journal | 64 (`PROC_SLOTS`), exited ones included until `Drop`. A `Spawn` past it answers `Error{spawn_failed, "proc.slots"}` |
 
 TBD: spill journals to disk past the memory budget?
 
 ## `latticed-proc`
 
 - About 1–2k lines of Rust. `rustix`/`nix`, `poll`, hand-rolled TLV. No async runtime, no networking, no VT parsing.
-- Per journal: `iid` and `meta` (opaque bytes), budget, entries with `start_off`/`end_off`, subscribers.
-- Per process: `id`, `pid`, master fd, argv/env/cwd, size, journal, exit status.
+- Per journal, in its region: `iid` and `meta` (opaque bytes), budget, entries with `start_off`/`end_off`. On the heap: subscribers.
+- Per process, in its journal's region: `id`, `pid`, master fd, size, exit status. On the heap: the master fd and pending input.
+- Upgrades in place: `Upgrade{path}` checks the new binary, then `execve`s it with the same pid, children and PTY masters ([14-proc-state.md](14-proc-state.md) › Upgrade).
 - Single reader of each PTY. Appends to the journal, then fans out. Never blocks on a slow subscriber; a lagging one gets `Gap`.
 - `PR_SET_CHILD_SUBREAPER` on Linux.
 - Children run in a new session with the PTY slave as controlling tty and fds 0/1/2. Empty `cwd` inherits. Env: see Child env below.
@@ -116,6 +121,7 @@ TBD: `latticed` cannot inject `LATTICE_PROC_ID` before `Spawned` returns the id.
 | `Resize{id, cols, rows}` | — |
 | `Signal{id, signo}` | — |
 | `Drop{iid}` | `Dropped` or `Error{busy}` while a process lives |
+| `Upgrade{path}` (feature `UPGRADE`) | `Upgrading`, then the daemon closes every client and `execve`s `path`; `Error{upgrade}` when a check fails (14-proc-state.md, rules 13–15) |
 | `GetFd{id}` (optional feature) | master fd via SCM_RIGHTS |
 | — | `Error{code, msg}` |
 

@@ -33,6 +33,10 @@ big-endian. `len` counts the payload only.
 Compatibility: `Hello{version, features}` comes first ([`PROTOCOL_VERSION`]). Unknown tags are
 ignored. Unknown types get `Error{unsupported}`.
 
+Additions since v1, all optional (`docs/architecture/14-proc-state.md`, D60): the
+[`FEATURE_UPGRADE`] bit, the `proc_version` tag in the `Hello` reply, the `Upgrade{path}`
+request, the `Upgrading` reply, and [`ErrorCode::Upgrade`], sent only in answer to `Upgrade`.
+
 ## Usage
 
 ```rust

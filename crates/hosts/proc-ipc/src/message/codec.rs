@@ -31,6 +31,8 @@ pub(crate) mod tag {
     pub(crate) const MSG: u16 = 0x14; // UTF-8 error text.
     pub(crate) const JOURNAL_INFO: u16 = 0x15; // One journal record, nested TLV. Repeated.
     pub(crate) const PROC_INFO: u16 = 0x16; // Process record, nested in `JOURNAL_INFO`. Repeated.
+    pub(crate) const PATH: u16 = 0x17; // Absolute binary path of `Upgrade`.
+    pub(crate) const PROC_VERSION: u16 = 0x18; // UTF-8 daemon version in `Hello`. Optional.
 }
 
 /// v1 request and reply type codes.
@@ -46,6 +48,7 @@ pub(in crate::message) mod ty {
     pub(in crate::message) const RESIZE: u16 = 9;
     pub(in crate::message) const SIGNAL: u16 = 10;
     pub(in crate::message) const DROP: u16 = 11;
+    pub(in crate::message) const UPGRADE: u16 = 12;
     pub(in crate::message) const R_HELLO: u16 = 0x8001;
     pub(in crate::message) const R_OPENED: u16 = 0x8002;
     pub(in crate::message) const R_SPAWNED: u16 = 0x8003;
@@ -55,9 +58,10 @@ pub(in crate::message) mod ty {
     pub(in crate::message) const R_TRIMMED: u16 = 0x8007;
     pub(in crate::message) const R_DROPPED: u16 = 0x8008;
     pub(in crate::message) const R_ERROR: u16 = 0x8009;
+    pub(in crate::message) const R_UPGRADING: u16 = 0x800A;
 }
 
-pub(in crate::message) const ERROR_CODES: [ErrorCode; 7] = [
+pub(in crate::message) const ERROR_CODES: [ErrorCode; 8] = [
     ErrorCode::Unsupported,
     ErrorCode::Malformed,
     ErrorCode::NoSuchProc,
@@ -65,6 +69,7 @@ pub(in crate::message) const ERROR_CODES: [ErrorCode; 7] = [
     ErrorCode::JournalExists,
     ErrorCode::Busy,
     ErrorCode::SpawnFailed,
+    ErrorCode::Upgrade,
 ];
 
 /// Wire value of an error code: its position in [`ERROR_CODES`], from 1.
@@ -142,6 +147,7 @@ pub fn encode_request(req: &Request, out: &mut Vec<u8>) {
             .bytes(tag::SIGNO, &signo.to_be_bytes())
             .send(ty::SIGNAL, out),
         Request::Drop { journal } => p.journal(journal).send(ty::DROP, out),
+        Request::Upgrade { path } => p.bytes(tag::PATH, path).send(ty::UPGRADE, out),
     }
 }
 
@@ -166,10 +172,18 @@ fn encode_spawn(s: &SpawnSpec, mut p: P) -> P {
 pub fn encode_reply(reply: &Reply, out: &mut Vec<u8>) {
     let p = P::default();
     match reply {
-        Reply::Hello { version, features } => p
-            .u16(tag::VERSION, *version)
-            .u64(tag::FEATURES, *features)
-            .send(ty::R_HELLO, out),
+        Reply::Hello {
+            version,
+            features,
+            proc_version,
+        } => {
+            let p = p.u16(tag::VERSION, *version).u64(tag::FEATURES, *features);
+            match proc_version {
+                Some(v) => p.bytes(tag::PROC_VERSION, v.as_bytes()),
+                None => p,
+            }
+            .send(ty::R_HELLO, out);
+        }
         Reply::Opened { journal } => p.journal(journal).send(ty::R_OPENED, out),
         Reply::Spawned { id, pid } => p
             .u64(tag::PROC, id.raw())
@@ -206,6 +220,7 @@ pub fn encode_reply(reply: &Reply, out: &mut Vec<u8>) {
             .u64(tag::OFFSET, start_off.raw())
             .send(ty::R_TRIMMED, out),
         Reply::Dropped { journal } => p.journal(journal).send(ty::R_DROPPED, out),
+        Reply::Upgrading => p.send(ty::R_UPGRADING, out),
         Reply::Error { code, msg } => p
             .u16(tag::CODE, error_code_raw(*code))
             .bytes(tag::MSG, msg.as_bytes())
