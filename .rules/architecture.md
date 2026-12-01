@@ -135,15 +135,19 @@ Steps: M2.15 step 1 small removals (done: no rows left); step 2 calls (done: no 
 
 | Budget | Limit | Enforced by |
 |---|---|---|
-| `latticed-proc` + `lattice-proc-ipc` | ≤ 2,500 lines, tests excluded | CI check, added with the crates |
-| `lattice-proc-state` | ≤ 1,200 lines, tests excluded | Same check (D60) |
+| `latticed-proc` | ≤ 1,400 lines, tests excluded | `scripts/check-budgets.sh` (CI job `budgets`, in `ci-ok`) |
+| `lattice-proc-wire` | ≤ 400 lines, tests excluded | Same check |
+| `lattice-proc-ipc` | ≤ 1,150 lines, tests excluded | Same check |
+| `lattice-proc-state` | ≤ 1,350 lines, tests excluded | Same check (D60) |
 | Function | ≤ 60 lines | clippy `too_many_lines` (deny) |
 | File | ≤ 400 lines | Unenforced (review): brickie has no file-size metric |
 | Cognitive complexity | ≤ 15 | brickie `[[complexity]]` in `brickie.toml`, prod scope (error) |
 
+Lines, tests excluded: the physical lines of every `*.rs` file under the crate's `src/` (and `build.rs`), blank lines, comments and docs included, minus each `#[cfg(test)]` module: an inline `mod name { … }` from its attributes through its closing brace, and a file module `mod name;` with its files (`name.rs`, `name/`). Only contiguous single-line attributes right above the `mod` are recognised; a test module the script cannot close fails the check. `tests/`, `benches/` and `examples/` never count. The limits live in `scripts/check-budgets.sh`; keep this table in sync. Each limit was set at the crate's size plus about 15%, rounded to 50. A crate that outgrows its budget splits, the way `lattice-proc-wire` left `lattice-proc-ipc`; raising a limit needs the owner's sign-off.
+
 ## `latticed-proc` is a sealed shell
 
-- Pure I/O, sync, single-threaded. Budgeted by size and edges, not by purity.
+- Pure I/O, sync, single-threaded. Budgeted by size and edges, not by purity: each of its crates has its own line budget (Budgets above).
 - Its journals and process table sit in regions of `lattice-proc-state`, whose `core` is sans-IO (`verification.md`); its fan-out state stays inside it. On `Upgrade` it `execve`s the new binary (D60, [14-proc-state](../docs/architecture/14-proc-state.md)).
 - It is one of three crates with `unsafe`; the others are `lattice-proc-state` and `lattice-app-guest` (`engineering.md` › Lints).
 - Its nested `AGENTS.md`, created with the crate, repeats these rules. So will `lattice-proc-ipc`'s (planned): v1 frozen, optional tags only, fixtures never regenerated.

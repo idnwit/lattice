@@ -85,6 +85,16 @@ jobs:
       - run: scripts/check-proc-version-test.sh
       - run: scripts/check-proc-version.sh
 
+  # Per-crate line budgets of the frozen daemon's crates, tests excluded
+  # (.rules/architecture.md › Budgets). The test checks the counting rule.
+  budgets:
+    name: budgets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/check-budgets-test.sh
+      - run: scripts/check-budgets.sh
+
   # Each crate's README is its root docs (BRICKIE.md rule 18): intra-doc links must resolve.
   doc:
     name: doc
@@ -101,7 +111,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [fmt, clippy, test, deny, proc-deps, proc-version, doc]
+    needs: [fmt, clippy, test, deny, proc-deps, proc-version, budgets, doc]
     runs-on: ubuntu-latest
     steps:
       - run: |
