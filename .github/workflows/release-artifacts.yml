@@ -247,10 +247,21 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
+      # Only the release assets: the run also holds the relay image's build record.
       - uses: actions/download-artifact@v4
         with:
+          pattern: binaries-*
           path: dist
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: deck-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: versions
+          path: dist
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -360,6 +371,9 @@ jobs:
           password: ${{ github.token }}
       - uses: docker/build-push-action@v6
         id: push
+        env:
+          # No build record artifact: nothing reads it.
+          DOCKER_BUILD_RECORD_UPLOAD: false
         with:
           context: docker-ctx
           file: docker/relay.Dockerfile
