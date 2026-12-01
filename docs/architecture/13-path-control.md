@@ -115,7 +115,6 @@ IPv4 sizes; IPv6 adds 20 bytes per packet. `PEER_PING`/`PEER_PONG` are 9 bytes. 
 ## Open questions
 
 - TBD: ping cadence on cellular, when idle, and in the background?
-- TBD: fix the fork cases 2a and 2b, or move to ACK-only (decisions.md › D57)? Pings do not change them.
 - TBD: a new `current` (no sample yet, not dead) is kept while another path is alive (rule 21), so no RTT shows until its first sample or its death. Should `select` treat a new `current` like a dead one? Matters from M2.5, with a second path.
 
 ## Test plan

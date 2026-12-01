@@ -33,7 +33,7 @@ Bare rule numbers refer to 10-netcore.md; "Node rule" to 12-node.md; "Path rule"
 | S8 Relay restart | — | yes | 2.68 s, busy or idle worker | 2.62 s | none |
 | S9 Direct → relay | FR9 | yes | 2.13 s; switch 2–3 s after the failure | never stalled | switch ≤ 3 s; TTR ≤ 3 s + 2 RTTs (planned with M2.5) |
 | S10 Upstream loss, interface up | FR5 | yes | 0.68 s; 0.18–1.18 s by tick phase | 0.56 s | ≤ `REGISTER_RETRY` + 0.2 s without an OS event |
-| S11 Outage 30 s, worker busy at its congestion window | FR5 | yes | 0.18 s | 0.12 s | ≤ 2 s |
+| S11 Outage 30 s, worker busy at its congestion window | FR5 | yes | 1.15 s; 0.2–1.2 s by the worker's tick phase | 0.12 s | ≤ 2 s |
 | S12 Network change while connecting | FR5 | new connection | 0.3 s | — | ≤ 2 s |
 
 ## S1 Wi-Fi → Wi-Fi, OS event (FR2, FR3) — `s1_wifi_switch`
@@ -188,18 +188,22 @@ TTR here 0.68 s; by the tick phase, 0.18–1.18 s. An uplink loss longer than th
 
 ## S11 Outage of 30 s with a busy worker (FR5) — harness `a_busy_sender_recovers_on_the_peers_ack`
 
-The worker streams output to the deck when the deck's network drops at −30000. The worker's bytes in flight reach its congestion window, so its own `ping()` waits (Node rule 13). Peer pings are outside QUIC, so they pass the window. The deck's packets free the worker: the blocked worker still answers with an ACK and a PING outside its window (the quinn-proto fork, D57: a deliberate deviation from RFC 9002, at most one such packet per due ACK), and the deck's ACK of that newer packet number makes the worker declare its lost packets lost (12-node.md › Busy peer).
+The worker streams output to the deck when the deck's network drops at −30000. The worker's bytes in flight reach its congestion window, so its own `ping()` and its ACKs wait (12-node.md › Busy peer). Peer pings are outside QUIC, so they pass the window. The worker is freed by its warp (D61): its first `PEER_PONG` after the outage fires its backed-off PTO at once. The PTO probes pass the window, and the deck's ACK of them makes the worker declare its lost packets lost.
 
 | t | Event | Actions | State |
 |---|---|---|---|
 | 0 | `NetworkChanged` | `Send{R, REGISTER}`, `Send{R, SEND·PEER_PING}` (lost *(assumed)*) | suspect round |
 | 60 | `Recv{R, REG_OK}` (after the `COOKIE` at 30) | `Status{worker, healthy: false, poke}`, `Send{R, SEND·PEER_PING}` | deck pings |
-| 90 | Worker gets the `PEER_PING` and the QUIC PING; sends a `PEER_PONG`, and an ACK and a PING outside its window *(assumed)* | — | worker data held by its window |
-| 120 | `Recv{R, RECV·PEER_PONG}`; deck gets the ACK+PING *(assumed)* | `Status{worker, healthy, poke}` | up; deck retransmits the input, with an ACK of the worker's newest packet |
-| 150 | Worker gets it *(assumed)* | — | worker's lost packets declared lost; window frees; retransmits and echoes |
-| 180 | Screen update reaches the deck *(assumed)* | — | TTR 180 ms |
+| 90 | Worker gets the `PEER_PING` and the QUIC PING; sends a `PEER_PONG` *(assumed)* | — | worker data and ACKs held by its window |
+| 120 | `Recv{R, RECV·PEER_PONG}` | `Status{worker, healthy, poke}`; the deck warps | up; deck retransmits the input *(assumed)* |
+| 150 | Worker gets the input *(assumed)* | — | echo held by its window |
+| 1000 | Worker tick: `PEER_PING` *(assumed)* | — | — |
+| 1060 | Worker gets the `PEER_PONG`: healthy, poke, warp *(assumed)* | — | PTO probes pass its window |
+| 1090 | Deck gets the probes and ACKs them *(assumed)* | — | — |
+| 1120 | Worker gets the ACK *(assumed)* | — | lost packets declared lost; window frees; retransmits and echoes |
+| 1150 | Echo reaches the deck *(assumed)* | — | TTR 1150 ms |
 
-TTR 0.18 s: about 2.5 relay RTTs after the deck's poke; when the deck has no input to retransmit, its ACK of the PING comes within its `max_ack_delay` (25 ms) instead. The worker heals at its first `PEER_PONG` (its tick-1000 `PEER_PING`). Check: harness test `a_busy_sender_recovers_on_the_peers_ack` (12-node.md, invariant 5): 0.1 s at a relay RTT of 20 ms, 6.2 s without the fork (the worker's PTO). Residual edges: when the deck is not stalled and has nothing to send, the worker waits for the deck's QUIC keep-alive or its own PTO. When the deck is busy too, its poke waits for its own window, and recovery starts on the first PTO probe (12-node.md › Busy peer).
+TTR 1.15 s: the worker's next tick after the deck re-registered, then 1.5 deck–worker RTTs. By the worker's tick phase, 0.2–1.2 s. Check: harness test `a_busy_sender_recovers_on_the_peers_ack` (12-node.md, invariant 5): 1.1 s at a relay RTT of 20 ms; 8.13 s without the warp (the worker's backed-off PTO). When the deck is busy too, it recovers the same way on its own warp (`two_busy_senders_recover_together`: 1.16 s, both sides together). Residual edge: a loss too short to kill a path warps nothing, and a busy sender waits for its PTO (12-node.md › Busy peer).
 
 ## S12 Network change while connecting (FR5) — `s12_change_while_connecting`
 

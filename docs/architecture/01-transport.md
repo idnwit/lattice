@@ -19,7 +19,7 @@ Why not iroh: its relay path is TCP (HTTPS/WebSocket). We want UDP end to end an
 | Concern | Choice |
 |---|---|
 | Runtime | `tokio` |
-| QUIC | `quinn-proto` 0.11.19 inside the sans-IO `Node`, run by one owner task per node (D56; [12-node.md](12-node.md)). Relay and direct mode run on it since M2.14(c); the `quinn` async crate is gone. Built from the fork `vendor/quinn-proto` (D57: a congestion-blocked sender still ACKs) |
+| QUIC | `quinn-proto` 0.11.19 inside the sans-IO `Node`, run by one owner task per node (D56; [12-node.md](12-node.md)). Relay and direct mode run on it since M2.14(c); the `quinn` async crate is gone. Unpatched from crates.io; a busy sender recovers by the PTO warp (D61) |
 | TLS | `rustls`, raw public keys |
 | Keys | `ed25519-dalek` |
 | Port mapping (optional) | `portmapper` (UPnP / NAT-PMP / PCP) |
