@@ -11,6 +11,7 @@
 ## Rust
 
 - Edition 2024. `cargo fmt` and `cargo clippy --workspace --all-targets --all-features -- -D warnings` must pass.
+- Local runs go through `cargo gc` so `target/` does not fill the disk: `cargo gc build`, `cargo gc run`, `cargo gc test`, `cargo gc clippy` (it runs the Cargo command, then removes artifacts no recent generation used). `cargo fmt` builds nothing and stays plain. CI runners start empty and use plain `cargo`. No `cargo gc` (`no such command: gc`)? Install it: `cargo install --git https://github.com/leostera/cargo-gc --locked`.
 - Lints live in `Cargo.toml` `[lints]` (`[workspace.lints]` after the split). See "Lints" below. Never weaken them to pass.
 
 ### Types
