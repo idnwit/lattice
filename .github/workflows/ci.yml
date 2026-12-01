@@ -72,6 +72,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: scripts/check-proc-deps.sh
 
+  # The frozen daemon's own version grows with every change to it, proc-ipc or proc-state
+  # (docs/architecture/14-proc-state.md, rule 21). Compares HEAD with its merge base.
+  proc-version:
+    name: proc-version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: scripts/check-proc-version-test.sh
+      - run: scripts/check-proc-version.sh
+
   # Each crate's README is its root docs (BRICKIE.md rule 18): intra-doc links must resolve.
   doc:
     name: doc
@@ -88,7 +100,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [fmt, clippy, test, deny, proc-deps, doc]
+    needs: [fmt, clippy, test, deny, proc-deps, proc-version, doc]
     runs-on: ubuntu-latest
     steps:
       - run: |
