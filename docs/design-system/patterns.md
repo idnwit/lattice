@@ -71,7 +71,9 @@ Same model, thumb-first. All rows ≥ 44px. Radius `r/12` on sheets.
 
 | Screen | Shape |
 |---|---|
-| Terminal | App bar (session, worker, link, `⇄n`) · tabs · pane switcher ("pane 1/3", swipe ⇆) · terminal · global approval card · extra keys · input |
+| Terminal | App bar (`☰` region switcher, session, worker, link, `⇄n`) · tabs · pane switcher ("pane 1/3", swipe ⇆) · terminal · global approval card · extra keys · input |
+| Region switcher | `☰` opens a bottom sheet headed `Show`: `Sessions`, `Workspace`, `Tools`, 44px rows, current one `bg/3`. A pick shows the region and hides the sheet (specs/03 › Mobile) |
+| Tab actions | Long-press a tab pill: sheet with the tab's items; `Force kill` last, danger style (specs/03 rule 15) |
 | Sessions drawer | Sessions grouped by worker · `+ New` · WORKERS (n/m online) · `Add worker` |
 | Tools sheet | Bottom sheet over dimmed terminal: Ports / Git / Files / Agents |
 | Add worker (proposed) | Bottom sheet, `r/12`, 16px gutter: header + close · "Run this on the worker:" · invite command (wraps) · `Copy` (primary, full width) · status · helper · `New invite` next to a `Waiting` invite and once it ended (as desktop, specs/01 UI rule 6). Opens from the drawer `Add worker` |

@@ -30,10 +30,10 @@ Pane    *─1 AppInstance
 9. Tab and session glyph = state of the busiest pane (see design-system tokens.md › State).
 10. CLI: `lattice session <name>` attaches from the worker shell. Dropped (D53): the `lattice` CLI has only `add-deck` and `config`.
 11. The `+` new-tab menu lists the installed apps. Picking one sends `create` and opens a new tab with that instance. No params form in v1. M1 PoC apps: `Echo`, `Terminal`.
-12. Split right and split down open an empty pane with an app picker (the same list as `+`). Nothing is created until the user picks an app. Closing an empty pane needs no confirmation.
+12. Split right and split down open an empty pane with an app picker (the same list as `+`). Nothing is created until the user picks an app. Closing an empty pane needs no confirmation. The empty pane shows the idle ring and `empty` in its header, and the list under `Open in this pane`. On mobile, `+` in the pane switcher opens an `Add pane` sheet with the same list.
 13. Closing a pane by the user asks for confirmation: the instance stops and its history is deleted.
 14. After confirmation the deck sends `close{iid}`. The pane shows `closing` until every process has exited and the instance is deleted. Then the pane goes away.
-15. Right-click on a tab opens a context menu with `Force kill`. It sends `kill{iid}` for the instances of that tab. TBD: design canvas and simulator update (design-change.md), and its key chord?
+15. Right-click on a tab opens a context menu with `Force kill`. It sends `kill{iid}` for the instances of that tab. It is the last item, after a separator, styled destructive (design-system components.md › Context menu). `⌘⇧W` force-kills the focused tab. On mobile, a long-press on the tab opens the same items in a sheet. The tab's panes show `closing`, then go away as in rule 14.
 16. An instance whose phase is `failed` (for example, its spawn failed) keeps its pane. The deck never closes it by itself (06-apps.md, Instances rules 10, 11).
 17. The pane of a `failed` instance shows the error glyph and `instance.failed` in its header, and `<App> failed` in its body. Its tab shows the error glyph.
 18. Only the user closes the pane of a `failed` instance, as in rules 13 and 14.
@@ -51,18 +51,19 @@ A restarted deck shows the instances still running on its worker ([D59](../archi
 25. Reattach keeps the active tab. On an empty workspace the first reattached tab is active.
 26. Reattach skips an instance whose package the deck does not hold. TBD: open it with the viewer of the deck's package for the same app id?
 
-TBD: canvas and simulator to show reattached tabs (design-change.md).
+UI: canvas artboard "Reattach". In the simulator, Machines › Decks › `Restart` restarts a deck with no saved layout.
 
 ## Mobile
 
 - The deck shows one region at a time: left panel, workspace, or right panel. A switcher picks the region and hides itself after use. On desktop the panels toggle beside the workspace instead.
+- `☰` in the app bar opens the switcher: a bottom sheet headed `Show`, one 44px row per region (`Sessions`, `Workspace`, `Tools`). A backdrop tap closes it.
+- A panel region has a bar with `‹` (back to the workspace), its name, and `☰`. The tools button in the workspace bar opens the right panel directly. Canvas artboard: "Mobile — Region switcher".
 - Splits become swipeable pages (`pane 1/3`).
+- Sessions drawer groups sessions by worker.
 
 ## M1 PoC deck
 
 The first deck build shows only the workspace: tabs, splits, the `+` menu, and a status line for the local worker link. No sessions list, no left or right panel content. Layout and components come from `lattice-deck-ui` (05-deck.md).
-TBD: design canvas and simulator update for the app picker and the mobile region switcher (design-change.md).
-- Sessions drawer groups sessions by worker.
 
 ## Attach and probe (CLI)
 
@@ -83,3 +84,4 @@ Removed in M2.9 (D53): the deck is GUI-only, and the `lattice` CLI has only `add
 - TBD: max panes per tab?
 - TBD: scrollback size and whether it persists across worker restart.
 - TBD: one instance viewed from two decks — shared cursor, resize policy (smallest wins?).
+- TBD: does `Force kill` (rule 15) ask for confirmation? The canvas and simulator send it at once.

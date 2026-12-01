@@ -26,6 +26,7 @@ Every action has a chord. Shown with macOS glyphs; on Linux/Windows `⌘` maps t
 | `⌘⇧D` | Split down |
 | `⌥←` `⌥→` | Move focus |
 | `⌘W` | Close pane |
+| `⌘⇧W` | Force kill the focused tab (specs/03 rule 15) |
 | `⌘⇧↵` | Zoom pane |
 | `esc` | Restore split (in zoom) |
 
