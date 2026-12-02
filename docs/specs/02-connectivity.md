@@ -127,7 +127,7 @@ Mechanism: [architecture/01-transport.md](../architecture/01-transport.md) › C
    9. Failure. With no win within the budget, the dial fails with `transport.identity_mismatch` when the direct leg met another key, else `transport.unreachable`. A relay that answers only a later probe still wins. A relay down for the whole race costs one failed dial, never a wrong path: the dialer remembers no answer, and the next dial races again after the reconnect wait (rules 7–10).
    - The node id in the contact is checked by TLS on either path.
    - The probe carries no node identity. The dialer's NodeId and signature go only to an address that answered as a relay, in the registration of step 6.
-19b. Dial rule from D64 (replaces rule 19a and the QUIC of rule 19 when it lands; [architecture/16-link-handshake.md](../architecture/16-link-handshake.md) › Dial flow). Steps 2 and 3 are TBD, pending the owner (architecture/15-link.md, open question 1):
+19b. Dial rule from D64 (replaces rule 19a and the QUIC of rule 19 when it lands; [architecture/16-link-handshake.md](../architecture/16-link-handshake.md) › Dial flow).:
    1. Resolve `host` as in rule 19a step 1. The own home relay is dialed through the home registration.
    2. Otherwise the dialer sends, at once, a relay leg and a `HELLO` naming `<node>`. The relay leg is a `REGISTER` signed over the pin when the dialer holds one, else an anonymous relay probe. A relay answers only the relay leg, the node only the `HELLO`. The `HELLO` and the probe carry no dialer identity; a `REGISTER` does, as before.
    2a. A `HELLO_OK` signed by `<node>` wins over any relay answer: the dial goes direct, and a pin for that `host:port` is dropped (rule 21a).

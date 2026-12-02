@@ -77,7 +77,7 @@ cookie           = first 16 bytes of blake3::keyed_hash(secret, bucket || source
 
 27. Resolve `host` once (rule 19a step 1).
 28. Own home relay: run the handshake through the home registration.
-29. Any other `host:port`, pinned or not, gets one flight toward it: a `HELLO` and the relay leg. The relay leg is a `REGISTER` signed over the pin when the host holds one, else an anonymous relay probe (Relay rule 29). A relay answers only the relay leg; the node answers only the `HELLO`. TBD 1 of 15-link.md (pending the owner): this classification, or the options listed there.
+29. Any other `host:port`, pinned or not, gets one flight toward it: a `HELLO` and the relay leg. The relay leg is a `REGISTER` signed over the pin when the host holds one, else an anonymous relay probe (Relay rule 29). A relay answers only the relay leg; the node answers only the `HELLO`. Owner decision (D64): this classification.
 30. A `COOKIE` or `REG_OK` continues on the relay: register there (Relay rules 25–28), then run the handshake through `SEND`.
 31. A `HELLO_OK` signed by the contact's NodeId makes a direct session. It wins over any relay answer: the relay leg stops, no pin is learned, and `Reached` reports a pin for this `host:port` as wrong (specs/02-connectivity.md, rule 21a).
 32. A pin learned from a `COOKIE` is reported in `Reached` once the handshake through that relay completed.
