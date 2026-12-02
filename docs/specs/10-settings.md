@@ -58,16 +58,18 @@ TBD: the mobile entry point to Settings (sessions drawer?).
 
 | Key | Type | Default | Scope | Meaning |
 |---|---|---|---|---|
-| `lattice.connectivity.relay` | string, pattern `udp://[<64 hex>@]<host>:<port>` or `none`; host canonical (01-pairing.md › Contact) | `none` | user, device override | Home relay of this deck (02-connectivity.md, Relay) |
+| `lattice.connectivity.relay` | string, pattern `udp://[<64 hex>@]<host>:<port>` or `none`; host canonical (01-pairing.md › Contact) | `none` | user, device override | Home relay of this deck: its own contact point, for invites and pairing (02-connectivity.md, Relay). A link to a worker takes that worker's path (02-connectivity.md, rule 19c) |
 | `lattice.connectivity.relay_id` | `map<string,string>`, relay `host:port` → 64 hex digits | empty | device | Relay ids pinned on first contact: the home relay's and each worker relay's the deck dialed through (D54). Read-only, with `Re-pin` |
-| `lattice.connectivity.direct` | bool | `true` | user, device override | Upgrade to a direct path when the home relay is set. Off: no direct path is offered; the relay you dial through still sees your IP. With relay `none`, peers dial `ip:port` and this key has no effect |
+| `lattice.connectivity.direct` | bool | `true` | user, device override | Upgrade a link to a direct path by hole punching, when the home relay is set (02-connectivity.md, rule 2). Off: no direct path is offered, and links stay on the relay; the relay you dial through still sees your IP. With relay `none`, peers dial `ip:port` and this key has no effect |
 | `lattice.connectivity.advertise_ip` | optional string, IP address | empty = auto | device | IP offered for the direct path. `LATTICE_ADVERTISE_IP` overrides it |
 | `lattice.connectivity.listen_port` | optional int 1024–65535 | empty = the OS picks | device | Local UDP port |
 
 29. Every relay URL, from any source (worker file, `--relay`, `LATTICE_RELAY`, deck setting), uses the canonical host of 01-pairing.md › Contact. Pins and URLs compare by canonical `host:port`. A non-canonical host fails with `config.invalid_value` (worker) or `settings.pattern_mismatch` (deck). The deck pin is keyed by the relay it pins. For each relay it registers at, home or a worker's, the deck uses the entry of `lattice.connectivity.relay_id` whose `host:port` equals that relay's (D54). An id inside the relay URL always wins over the map for the home relay.
-29a. Until the editor exists (M2.12), the deck reads `relay` and `relay_id` from `deck/settings.toml` at start: `[device]` over `[user]` over the default (rules 11–12). TOML dotted keys name the setting (`lattice.connectivity.relay = "udp://relay.example.com:7400"`). A change applies on the next start (proposed). TBD: apply a relay change live, as `latticed` does (rule 35)?
-29b. A value that fails its schema is not applied (rule 7): the deck logs `settings.pattern_mismatch` or `settings.invalid` and resolves the next scope down. A file that is not TOML is logged as `settings.parse`, and every key takes its default (proposed). The deck writes the file only to add or remove a pin (rules 31 and 31a), and never while it cannot parse it.
-30. The Connectivity page starts with the read-only Status block (02-connectivity.md, Relay status) and a secondary `Test relay` button.
+29a. The deck reads `relay` and `relay_id` from `deck/settings.toml` at start: `[device]` over `[user]` over the default (rules 11–12). TOML dotted keys name the setting (`lattice.connectivity.relay = "udp://relay.example.com:7400"`). A change of the resolved `relay` applies live, between `none` and a relay too (owner; proposed). The deck re-registers at the new relay at once; a change to `none` ends the home registration. Links that ran through the old home registration stall briefly, then redial (02-connectivity.md, rule 20a). Sessions stay on the workers. TBD: does the deck watch `deck/settings.toml` for hand edits, as `latticed` watches its file (rule 35)?
+29b. A value that fails its schema is not applied (rule 7): the deck logs `settings.pattern_mismatch` or `settings.invalid` and resolves the next scope down. A file that is not TOML is logged as `settings.parse`, and every key takes its default (proposed). The deck writes the file only to add or remove a pin (rules 31 and 31a) and for an editor write (rule 29c), and never while it cannot parse it.
+29c. The editor writes `relay` and `direct` to `deck/settings.toml`, in the table of the selected scope: `[user]` or `[device]` (rules 11 and 21; proposed). A write follows rule 6, keeps every other key and table, and follows the file rules of 01-pairing.md › Files. An invalid value is never written (rule 5).
+30. The Connectivity page starts with the read-only Status block (02-connectivity.md, Relay status) and a secondary `Test relay` button. Test relay states: 02-connectivity.md, rule 28.
+30a. `relay` = `none` together with `direct` = `false` is allowed (owner; proposed). The write is stored. The Status block then shows a warning with the waiting bar: `Direct path is off, but relay is none.` It explains that `direct` has no effect without a home relay (Connectivity table): workers reach this deck at `ip:port` and see its IP. It offers no action; the user sets a home relay or turns `direct` on. TBD: the earlier question read this pair as "no path to this deck", but the table says `direct` has no effect with relay `none`. Which holds? The warning text follows the table.
 31. Only the relay id pin writes `relay_id` (02-connectivity.md, rule 21). The editor shows only the entry of the current relay. TBD: show the worker relays' entries too, each with its own `Re-pin`? `Re-pin` removes the entry of the current relay; the next contact pins again (01-transport.md, Relay rule 25).
 31a. Re-pin of a worker's relay. A link that fails with `relay.id_mismatch` offers `Re-pin` (02-connectivity.md, rule 23). It removes the `relay_id` entry of that worker's contact `host:port`. The next dial pins again on first contact (02-connectivity.md, rules 21 and 21a). A re-pin changes no contact: the worker stays paired. The deck also removes an entry itself when a direct dial wins at its `host:port` (02-connectivity.md, rule 19a). Implemented: the removal (`lattice-deck-core`, `remove_pin`). TBD: where does `Re-pin` show (status bar, worker card, or the Settings entry list), and how does it look? It needs a design change (`.rules/design-change.md`).
 31b. Migration: a `deck/workers` line in the M2.9 form holds the worker relay's id in its old contact. Reading it adds that id as the entry of that `host:port`, unless an entry exists (01-pairing.md › Files).
@@ -75,7 +77,8 @@ TBD: the mobile entry point to Settings (sessions drawer?).
 TBD: entries no `deck/workers` line and no home relay use stay. Drop them, and when (on start, on worker removal)?
 
 The relay default is `none` until a public relay exists. TBD: public relay host, and does the default then change?
-TBD: `relay` = `none` together with `direct` = `false` leaves no path to this deck. Reject the write, or warn?
+TBD: an invite is open (01-pairing.md) when the deck relay changes. Its contact names the old relay. End it (`replaced`), keep it, or issue a new one with the new contact? The simulator keeps it.
+TBD: links on the old home registration. Keep that registration as a peer registration while a link uses it (02-connectivity.md, rule 20), so no link stalls? Or end it, so those links stall and redial (rule 29a, as the simulator shows)?
 
 ### Worker config
 
@@ -251,11 +254,12 @@ Checks per [.rules/verification.md](../../.rules/verification.md). Implemented i
 4. A deck pin write keeps every other key of `deck/settings.toml`, and never overwrites an existing entry or a file it cannot parse (rules 29b, 31). Check: test `a_deck_pin_write_keeps_the_other_keys`.
 5. A deck pin removal removes only the entry of its `host:port`, keeps every other key and entry, and never touches a file it cannot parse (rules 29b, 31a). Check: test `a_deck_pin_removal_keeps_the_other_keys`.
 6. A refused `lattice config` command prints one line that starts with its stable code and names the key, with or without a daemon, and exits 1 (rule 46). Check: tests `errors_name_the_key_and_the_expected_form`, `without_a_daemon_the_cli_writes_the_file_under_the_lock`, `with_a_daemon_the_cli_goes_through_the_socket`.
+7. An editor write of `relay` or `direct` keeps every other key and table of `deck/settings.toml`, and never touches a file it cannot parse (rules 29b, 29c; proposed). Check: test `an_editor_write_keeps_the_other_keys` (planned).
 
 ## UI
 
-Design system: patterns.md › Settings; components.md › Settings row, Relay RTT level, Read-only notice.
-Canvas: "Settings registry", "Settings tab", "Settings · Connectivity", "Settings · worker", "Raw settings.toml", "Mobile — Settings", "Mobile — Settings · Connectivity".
+Design system: patterns.md › Settings; components.md › Settings row, Relay RTT level, Status notice, Test relay result, Read-only notice.
+Canvas: "Settings registry", "Settings tab", "Settings · Connectivity", "Settings · Connectivity · states", "Settings · worker", "Raw settings.toml", "Mobile — Settings", "Mobile — Settings · Connectivity", "Mobile — Settings › Connectivity · states".
 
 ## Open questions
 
