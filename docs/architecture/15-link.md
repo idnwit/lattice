@@ -147,7 +147,7 @@ Step 3 adds code whose production caller lands in step 6; its tests are its call
 
 ## Open questions
 
-1. TBD (pending the owner): how the dialer learns what answers at a contact's `host:port` (16-link-handshake.md, rule 29). Options: (a) one flight of the relay leg and a `HELLO`; (b) mark a direct contact in the address (changes D54 and invites); (c) relay first, then a `HELLO` after the budget (5 s for every relay-`none` worker). Recommended: (a): no QUIC leg, one RTT.
+1. ~~TBD: how the dialer learns what answers at a contact's `host:port` (16-link-handshake.md, rule 29). Options: (a) one flight of the relay leg and a `HELLO`; (b) mark a direct contact in the address (changes D54 and invites); (c) relay first, then a `HELLO` after the budget (5 s for every relay-`none` worker). ~~ Resolved by the owner: (a), no QUIC leg, one RTT.
 2. ~~TBD: `NO_SESSION`?~~ Resolved: yes, unsigned and rate-limited (16-link-handshake.md, rules 23–26).
 3. TBD: should a relay-mode node answer a raw `HELLO` from any source (direct reach on a LAN)? Recommended: no; 16-link-handshake.md, rule 21 keeps today's exposure.
 4. TBD: move `HomeRelay`, `RelayStatus`, `Registration`, `RelayError` from `lattice-transport` to `lattice-link` in step 5? Only bins and `deck-core` tests use them. Recommended: yes.
