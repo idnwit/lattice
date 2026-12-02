@@ -128,6 +128,14 @@ Wording: [specs/02-connectivity.md](../specs/02-connectivity.md) › Device sync
 
 `signal-bars` glyph + `mono/meta`: `relay rtt · 23ms`. Four levels, filled-bar count + hue (tokens.md › Relay RTT level): `rtt/good` 3 bars, `rtt/fair` 2, `rtt/poor` 1, `rtt/down` empty bars with a cross. Never a dot or ring: those mean link type. The down level reads `relay · down` or the registration state (`registering`, `failed · <code>`). `aria-label` names the level and the value.
 
+## Status notice (proposed)
+
+One line inside the Connectivity Status block, under the peers. Shape of the Link notice, on `bg/0` so it stands off the `bg/1` block. Content: state glyph + text, no action. The glyph carries the kind: `waiting` bar for a warning (relay none with direct off, a live relay change), `error` square for a stop (`relay.id_changed`). Texts: specs/02-connectivity.md, rule 25b.
+
+## Test relay result (proposed)
+
+A Status block row labelled `Test relay`: RTT level glyph + `relay ok · 38ms` + `at 10:14:02` in `fg/dim`, or `error` square + `failed · <code>` + time. While a test runs, the button is disabled and shows a spinner + `Testing…`. With relay `none` the button is disabled. States: specs/02-connectivity.md, rule 28.
+
 ## Link chip
 
 Height `row/xs`, `bg/1`, 1px `line`, `r/3`, `mono/meta` in `fg/muted`. Content: link glyph (online dot for direct, relay ring for relay) + `direct · 18ms` or `relay · 64ms`; a relay link appends `· via <relay host>`. Used in Settings › Connectivity › Status and the worker settings header.
