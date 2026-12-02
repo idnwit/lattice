@@ -21,8 +21,8 @@ Chosen: one path at a time, picked by `NetCore` under QUIC from a 1 s peer ping.
 ## Wire
 
 ```
-PEER_PING  [0x30][t 8]
-PEER_PONG  [0x31][t 8]     t echoes the PEER_PING
+PEER_PING  [0x30][t 8]                    from D64 step 6: inner record PING of a session DATA
+PEER_PONG  [0x31][t 8]     t echoes the PEER_PING; from D64 step 6: inner record PONG
 ```
 
 The `PEER_` prefix keeps them apart from the relay `PONG` (`0x04`).
@@ -98,10 +98,10 @@ sig = ed25519(sender node key, "lattice/1 candidates" || dst node_id || seq || n
 27. Wire: `dst node_id` is the receiver. `seq` is a big-endian `u64`. `addr` is 16 bytes of IPv6 (IPv4 as v4-mapped), then a 2-byte big-endian port. A `CANDIDATES` with `n > MAX_CANDIDATES`, fewer bytes than its fields, or an address with port 0, an unspecified, multicast or IPv4 broadcast IP, is dropped whole. Bytes after `sig` are ignored. At most 250 bytes.
 28. Exchange: `CANDIDATES` goes only as the payload of `SEND`/`RECV`, to a tracked peer on its relay path. A raw one is dropped. A node announces its candidates to a peer when it starts tracking the peer through a relay (from D64: when a link session through a relay completes) (10-netcore.md, rule 7), and on each accepted `REG_OK` to every peer routed through that registration. A network change, a wake, a new observed address and a dead relay path each end in such a `REG_OK` (10-netcore.md, rules 5, 6, 11, 13).
 29. A `CANDIDATES` that passes rule 32 replaces the peer's candidate list. When the list changed, the node answers with its own `CANDIDATES`; an unchanged list gets no answer. So one exchange ends after at most 3 messages. A `CANDIDATES` from an untracked source is dropped (from D64: from a peer with no link session; both sides then hold the session, so either announce counts): a dialer's first announce reaches an acceptor that tracks it only once its connection is up, so the acceptor's own announce starts the exchange.
-30. Punch round: for `PUNCH_BUDGET`, every `PUNCH_INTERVAL`, the node sends a `PEER_PING` raw to each candidate of the peer that has no direct path yet, each with a fresh `t`. A round starts, or restarts with its full budget, when the node announces (rule 28) or accepts a changed list (rule 29). There is no periodic re-punch: a later round needs one of those events.
+30. Punch round (D64: only for held peers, at most once per 30 s per peer, one accepted list per 5 s; 16-link-handshake.md, rule 33): for `PUNCH_BUDGET`, every `PUNCH_INTERVAL`, the node sends a `PEER_PING` raw to each candidate of the peer that has no direct path yet, each with a fresh `t`. A round starts, or restarts with its full budget, when the node announces (rule 28) or accepts a changed list (rule 29). There is no periodic re-punch: a later round needs one of those events.
 31. A raw `PEER_PONG` from a candidate counts when its `t` lies between the first and the last punch `PEER_PING` `t` of the round to that candidate. It creates the candidate's direct path entry with that RTT sample: alive, like any path with a sample (rule 10). Punch pings to it stop; the tick pings it from then on. A node answers a raw `PEER_PING` from a candidate or direct path address of a tracked peer (rule 3); no nonce is needed: `t` ties a `PEER_PONG` to its `PEER_PING` (D63).
 32. Authenticity. A node accepts a `CANDIDATES` from tracked peer `P` only when all hold, else drops it whole and its candidate list stays:
-    - `sig` verifies under `P`'s NodeId: the id the node dialed or accepted (the contact `udp://<node id>@host:port` from pairing, checked by the link handshake, D64; 16-link-handshake.md, rule 7), which the `RECV`'s `src` names;
+    - `sig` verifies under `P`'s NodeId: the id the node dialed or accepted (the contact `udp://<node id>@host:port` from pairing, checked by the link handshake, D64). From D64 step 6 `CANDIDATES` is an inner record of a session `DATA` (16-link-handshake.md › Wire): the session key authenticates it and its counter replaces the signature; `seq` stays for order across retransmits, which the `RECV`'s `src` names;
     - `dst node_id` is the node's own NodeId;
     - `seq` is above the highest `seq` it accepted from `P` (replay guard, kept while `P` is tracked).
 33. The sender sets `seq` to its wall clock in UNIX ms, or to its last `seq` + 1 when the clock is not ahead of it. It signs only this fixed structure of its own addresses, behind the context `lattice/1 candidates`, so the signature never fits another signed message (`lattice-key`, `NodeKey::sign`).
@@ -140,9 +140,9 @@ IPv4 sizes; IPv6 adds 20 bytes per packet. `PEER_PING`/`PEER_PONG` are 9 bytes. 
 2. A better path is used after 2 better rounds: 2–3 s after it appears.
 3. A lossy path that answers every other ping stays alive.
 4. A 1 s cadence keeps a cellular radio out of idle; iOS suspends background pings.
-5. The relay sees `PEER_PING`/`PEER_PONG` in clear and could forge a `PEER_PONG`. Not authenticated: a forging relay can already drop everything.
+5. The relay sees `PEER_PING`/`PEER_PONG` in clear and could forge a `PEER_PONG`. Not authenticated: a forging relay can already drop everything. Gone with D64: pings are session records.
 6. One quinn-proto RTT estimator and controller span all paths (rule 25).
-7. The relay sees each `CANDIDATES` in clear: it learns the LAN addresses of both peers. It cannot change them (rule 32).
+7. The relay sees each `CANDIDATES` in clear: it learns the LAN addresses of both peers. It cannot change them (rule 32). Gone with D64: `CANDIDATES` is encrypted.
 8. The replay guard lives while the peer is tracked. After that, a replayed old `CANDIDATES` of the same peer can be accepted: it names only addresses the peer itself signed once.
 9. Symmetric NAT: a candidate names one port, so the punch fails and the link stays on the relay. No birthday probing (D63).
 10. A signed candidate is not proof that the peer still listens there: an on-path attacker at a listed address could answer `PEER_PING`s, and QUIC packets would go there until 2 missed pings fail it over. It can drop everything anyway (limitation 5).
