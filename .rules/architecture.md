@@ -41,7 +41,8 @@ crates/
     transport [lattice-transport]      contract  Transport/Conn traits, PathInfo, LinkStatus
     relay-proto [lattice-relay-proto]  contract  relay codec, token table, relay engine
     sync-proto [lattice-sync-proto]    contract  sync wire messages, framing
-    quic [lattice-quic]                adapter   one owner task per node over quinn-proto (D56)
+    link [lattice-link]                adapter   planned (D64): link handshake, peers, relays, paths, punching
+    quic [lattice-quic]                adapter   one owner task per node over quinn-proto (D56); over lattice-link after D64
   apps/     lib, platform
     app [lattice-app]                  contract  App trait, Ctx, instance records
     app-macros [lattice-app-macros]    base      #[interface]
@@ -75,7 +76,8 @@ Guarded crates and why:
 | `lattice-proc-wire` | Only the v1 codec builds on the framing; others reach the frame types through `lattice-proc-ipc` |
 | `lattice-proc-state` | Only the frozen daemon keeps its state in regions (D60): shared memory and its `unsafe` stay there |
 | `lattice-quic`, `lattice-wasm`, `quinn-proto`, `wasmtime` | Hosts, contracts and the UI never reach adapters; only binaries pick them (rule 3) |
-| `lattice-relay-proto` | Only the QUIC node and the relay speak the relay wire |
+| `lattice-relay-proto` | Only the QUIC node and the relay speak the relay wire. After D64 step 4: only `lattice-link` and the relay |
+| `lattice-link` (planned, D64) | `lattice-quic` runs over it; from step 5 bins hold its `LinkHandle`. Hosts, contracts and the UI never reach it |
 | `lattice-files` | The dir lock and atomic writes reach only the binaries and the two node hosts (`lattice-worker`, `lattice-deck-core`); `lattice-control` stays sans-IO, the UI library never touches disk |
 | `tokio` | No runtime in contract and base crates (rule 3) |
 | `nsh-core` | One UI library (D39) |
@@ -140,6 +142,7 @@ Steps: M2.15 step 1 small removals (done: no rows left); step 2 calls (done: no 
 | `lattice-proc-state` | ≤ 1,500 lines, tests excluded | Same check (D60) |
 | Function | ≤ 60 lines | clippy `too_many_lines` (deny) |
 | File | ≤ 400 lines | Unenforced (review): brickie has no file-size metric |
+| `lattice-link` (planned, D64) | TBD: 15-link.md, open question 6 | Same check, once set |
 | Cognitive complexity | ≤ 15 | brickie `[[complexity]]` in `brickie.toml`, prod scope (error) |
 
 Lines, tests excluded: the physical lines of every `*.rs` file under the crate's `src/` (and `build.rs`), blank lines, comments and docs included, minus each `#[cfg(test)]` module: an inline `mod name { … }` from its attributes through its closing brace, and a file module `mod name;` with its files (`name.rs`, `name/`). Only contiguous single-line attributes right above the `mod` are recognised; a test module the script cannot close fails the check. `tests/`, `benches/` and `examples/` never count. The limits live in `scripts/check-budgets.sh`; keep this table in sync. Each limit was set at the crate's size plus about 15%, rounded to 50. A crate that outgrows its budget splits, the way `lattice-proc-wire` left `lattice-proc-ipc`; raising a limit needs the owner's sign-off.

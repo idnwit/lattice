@@ -87,7 +87,8 @@ Details: [architecture/04-worker.md](../architecture/04-worker.md), [05-deck.md]
 | Home relay | The relay a node registers at and keeps alive, set as `udp://host:port`, or `none` for direct only (D49) |
 | Relay id | The relay's ed25519 public key. Signed into `REGISTER`; pinned on first contact (D50) |
 | Public address | A node's contact once registered at its home relay: `udp://<node id>@<relay host>:<relay port>` (D54). Shown as `relay.example.com:7400 · 7f3a…c91e` |
-| Dial rule | How a dialer tells a relay from the node at a contact's `host:port`: it races a relay probe against a direct QUIC Initial (specs/02 rule 19a; D54) |
+| Dial rule | How a dialer reaches a contact's `host:port`. Until D64: a race of a relay probe and a direct QUIC Initial (specs/02 rule 19a; D54). From D64: the link classifies `host:port` with an anonymous relay probe and an anonymous `HELLO`, then runs the signed link handshake, relay first (architecture/15-link.md › Dial flow) |
+| Link handshake | `HELLO`, `HELLO_OK`, `HELLO_DONE`: proves both NodeIds before any QUIC packet; `accept` yields a verified NodeId (D64; architecture/15-link.md) |
 | Relay probe | A `REGISTER` with all-zero node id, signature and cookie. A relay answers it with a `COOKIE`; it names no node (01-transport.md, Relay rule 29) |
 | Contact | How peers reach a node: the address `udp://<node id>@<host>:<port>`. `host:port` is its home relay (its public address) or, with relay `none`, the node itself. No relay id inside (D54; specs/01 › Contact) |
 | Settings registry | The set of setting schemas: platform keys `lattice.*` plus each app's `app.toml` `[settings]`. Only registered keys apply (D51) |

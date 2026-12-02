@@ -10,6 +10,8 @@ Tests drive `Node` directly: no tokio, no socket.
 
 quinn-proto `file:line` references cite upstream 0.11.19, which `lattice-quic` uses unpatched (D61).
 
+D64 ([15-link.md](15-link.md)): `Node` holds a `LinkCore` instead of `NetCore`, the virtual addresses and the relay waits and probes, in the same owner task. Every connection's remote address is a link peer's `PeerAddr`. Rules 8–9 and invariant 11 go with the race; rules 2, 10, 11a, 15 and 23 change as marked.
+
 ## Node
 
 1. `Node::handle(now, wall, input) -> outputs`, `Node::poll_transmit(now) -> Option<Transmit>` and `Node::deadline()`. `Node` takes `&mut self` and has one caller: the owner loop, or a test.
@@ -55,14 +57,14 @@ FR1: the owner loop turns every send error except `WouldBlock` into `SendFailed`
 
 10. `poll_transmit` sends a quinn-proto transmit to a virtual address on the route `NetCore` holds for the peer: the path `select` returned last (13-path-control.md › Selector). It goes in `SEND` with the route's token, or raw to a direct address. No route, or no token yet: it drops it, and quinn-proto retransmits it.
 11. Demux: a datagram, or a `RECV` payload, whose first byte is `0x30`–`0x32` is peer control (`PEER_PING`, `PEER_PONG`, `CANDIDATES`) and goes to `NetCore`, never to quinn-proto (13-path-control.md, rule 6). Raw peer control is taken only from a known QUIC source or from a candidate or direct path address of a tracked peer (13-path-control.md, rule 31).
-11a. Direct path QUIC: a raw QUIC datagram from a direct path address of a peer reaches the endpoint as from the peer's virtual address. Checked first: the address of a direct connection keeps its own packets. If it would open a connection or needs an endpoint answer, it is dropped. quinn-proto's own decryption still guards each packet. `Node` tracks no QUIC sends for health: the D55 ack-eliciting tracking and its first-send `Tick` are deleted (D58).
+11a. Amended by D64: QUIC from any path of a peer with a link session reaches the endpoint as from its `PeerAddr`, and it may open a connection; endpoint answers go back through `LinkCore::send` (15-link.md, rules 16–17). Until then: Direct path QUIC: a raw QUIC datagram from a direct path address of a peer reaches the endpoint as from the peer's virtual address. Checked first: the address of a direct connection keeps its own packets. If it would open a connection or needs an endpoint answer, it is dropped. quinn-proto's own decryption still guards each packet. `Node` tracks no QUIC sends for health: the D55 ack-eliciting tracking and its first-send `Tick` are deleted (D58).
 
 ## Status and poke
 
 12. Status: `Node` publishes `LinkStatus{path, healthy}` per connection on each `NetCore` `Status` for its peer; `path` is a `PathInfo` whose RTT comes from pings (13-path-control.md, rules 15–16). Each connection keeps its last `healthy` and RTT, seeded from `NetCore`'s view of the peer when its handshake ends. A direct connection is a direct path entry, pinged like any other (10-netcore.md › Contract). `NetCore` sends a `Status` when the current path's RTT moves 1 ms or more, so `Node` no longer reads `Connection::rtt()`. When the connection ends (a close, a reset, the idle timeout), `Node` publishes the end once, with its error; every later value keeps it. Inside `lattice-quic` the loop writes status and end to one tokio `watch` per connection, and each `QuicConn` handle holds its own receiver. The contract exposes it runtime-agnostically (10-netcore.md › Contract; 01-transport.md, Transport trait rule 5).
 13. Poke: on `Status{poke: true}`, `Node` calls `Connection::ping()` (quinn-proto 0.11.19, `connection/mod.rs:1302`) on each connection to the peer. The PING's ACK lets quinn-proto declare lost packets lost and retransmit them, before a backed-off PTO. A poke on the peer's return also warps to the PTO (Busy peer).
 14. A path switch never calls `Connection::path_changed(now)` (`:1427`; 13-path-control.md, rule 25). It would reset RTT to `initial_rtt`, the congestion controller, the pacer and MTU discovery (`connection/paths.rs:142–155`), but keep bytes in flight, so a blocked sender would stay blocked. A switch pokes instead (rule 13).
-15. Stateless reset key: `quinn_proto::EndpointConfig::new` with an HMAC key derived from the node key (blake3 `derive_key`, context `lattice/1 quic stateless reset`, over the node's ed25519 signature of that context: deterministic, and only the key holder can make it). The HMAC is blake3 keyed. Implemented for the `Node` in M2.14(b); before, it was random per process. So a restarted node resets its peers' old connections at once.
+15. (D64: after a restart the reset waits for the dialer's re-handshake, 15-link.md, rule 18.) Stateless reset key: `quinn_proto::EndpointConfig::new` with an HMAC key derived from the node key (blake3 `derive_key`, context `lattice/1 quic stateless reset`, over the node's ed25519 signature of that context: deterministic, and only the key holder can make it). The HMAC is blake3 keyed. Implemented for the `Node` in M2.14(b); before, it was random per process. So a restarted node resets its peers' old connections at once.
 
 ### Busy peer
 
@@ -107,7 +109,7 @@ TBD: what single-thread throughput must one owner reach (AEAD, header protection
 
 ## Harness and determinism
 
-23. The harness drives two `Node`s directly, joined by a fake datagram pipe with an in-process `RelayEngine` (`lattice-relay-proto`). The test injects `now` and `wall` and pulls transmits as the loop does (rule 5). The pipe can drop, delay, rewrite source addresses, fail sends, and report `WouldBlock`. No tokio and no socket run.
+23. D64: the pipe and its `RelayEngine`s come from `lattice-link`'s `harness` feature, shared with the link's own harness (15-link.md › Harness). The harness drives two `Node`s directly, joined by a fake datagram pipe with an in-process `RelayEngine` (`lattice-relay-proto`). The test injects `now` and `wall` and pulls transmits as the loop does (rule 5). The pipe can drop, delay, rewrite source addresses, fail sends, and report `WouldBlock`. No tokio and no socket run.
 24. Seeds. In tests, every random source is seeded:
     - quinn-proto's endpoint RNG: `EndpointConfig::rng_seed` (`config/mod.rs:158`);
     - connection IDs: a seeded `SeededCids` factory through `EndpointConfig::cid_generator` (`config/mod.rs:77`). quinn-proto's own generators call `rand::rng()` (`cid_generator.rs:80`, `:108`, `:138`);
@@ -131,12 +133,12 @@ Checks per [.rules/verification.md](../../.rules/verification.md). All are harne
 3. Every datagram uses the route `NetCore` held for its peer when it was pulled (rule 10). Check: proptest `packets_follow_the_cores_latest_route`.
 4. A poke makes each connection to the peer send an ack-eliciting packet in the next pulls (rule 13). Check: `a_poke_pings_every_connection`.
 5. A busy sender recovers within 2 s of the peer's return, not on its backed-off PTO (Busy peer). Check: `a_busy_sender_recovers_on_the_peers_ack`, `a_busy_sender_recovers_after_a_40_s_outage`. A warp never fires the idle timer. Check: `a_warp_never_fires_the_idle_timer`. Two busy senders recover within 2 s, and within 200 ms of each other; PINGs never outnumber the ACKs sent and stop with the traffic (D61). Check: `two_busy_senders_recover_together`.
-6. A restarted node resets its peers' old connections (rule 15). Check: `a_restarted_node_resets_the_old_connection`.
+6. A restarted node resets its peers' old connections (rule 15); after D64, within 3 s plus 2 RTTs of the dialer's re-handshake (15-link.md, rule 18). Check: `a_restarted_node_resets_the_old_connection`.
 7. A cancelled `read` loses no bytes; the end and an error stay (rule 17). Check: `a_cancelled_read_keeps_its_bytes`, `a_read_returns_the_stream_error_then_keeps_it` (`api` module).
 8. A reply whose caller is gone leaves nothing open: its stream is reset, and its connection, held by no other handle and not reused, closes; its handles are counted once (rule 17). Check: `a_dropped_reply_leaves_nothing_open`, `a_dropped_joined_dial_reply_counts_its_handle_once` (`owner` module).
 9. Close, finish and drop arrive with the command channel full, and the first one wins (rule 18). Check: `close_survives_a_full_command_channel`, `a_clone_close_then_drop_closes_once`. Only `finish` ends a stream cleanly; a dropped send half resets it (rule 18). Check: `only_finish_ends_a_stream_cleanly`.
 10. A held datagram goes out once writable, and nothing is lost (rule 5). Check: `a_held_transmit_goes_out_when_writable`.
-11. Both race legs run on the one socket (rules 8, 9). Check: `one_socket_carries_both_race_legs`, `a_cookie_from_an_unprobed_address_is_dropped`.
+11. Both race legs run on the one socket (rules 8, 9). Superseded by D64 step 4: no race; replaced by `an_unauthenticated_initial_opens_no_connection` and the link's dial flow tests. Check: `one_socket_carries_both_race_legs`, `a_cookie_from_an_unprobed_address_is_dropped`.
 12. Network changes coalesce (rule 19). Check: `many_network_changes_reach_the_node_as_one`.
 13. The last handle gone drains like `shutdown` (rules 20, 22). Check: `the_last_handle_drop_drains_like_shutdown`.
 14. Same inputs and seeds, same outputs (rule 24). Check: proptest `the_same_inputs_give_the_same_outputs` (behavior and timing; bytes per the TBD above).

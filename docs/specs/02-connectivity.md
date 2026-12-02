@@ -113,7 +113,7 @@ Mechanism: [architecture/01-transport.md](../architecture/01-transport.md) › C
 17. Once registered (`REG_OK`), the node has a **public address**: `udp://<its node id>@<relay host>:<relay port>` (01-pairing.md › Contact; D54). It is the node's only published contact point. A node with relay `none` is reached at `udp://<its node id>@<ip>:<port>` instead. Either one is the node's **contact** (glossary).
 18. Relay first: a node with a home relay hands out its public address (invite, `PairRequest`, user Doc), and only while registered. It never hands out its direct address. With relay `none` it hands out its direct address.
 19. To connect to node X, the dialer uses X's contact `udp://X@host:port`. When `host:port` is a relay (rule 19a), it registers there unless it is registered there already. It sends QUIC through `SEND` at once (relay first), then upgrades to direct by hole punching when possible (rule 2; M2.5). The relay stays as backup. When `host:port` is X itself, the dialer sends QUIC to it directly.
-19a. Dial rule (D54). The contact does not say whether `host:port` is a relay. The dialer finds out by a race:
+19a. Dial rule (D54; superseded by rule 19b with D64). The contact does not say whether `host:port` is a relay. The dialer finds out by a race:
    1. Resolve. The dialer resolves `host` once per dial. It takes the first address, in resolver order, of its socket's family (deck: IPv4; worker: the family of `listen.addr`). No such address fails the dial with `transport.unresolved` (proposed).
    2. Home relay. When that address is the dialer's own home relay, it dials through its home registration. No race runs.
    3. Race. Otherwise the dialer starts two legs toward that address at the same moment, t0:
@@ -127,6 +127,12 @@ Mechanism: [architecture/01-transport.md](../architecture/01-transport.md) › C
    9. Failure. With no win within the budget, the dial fails with `transport.identity_mismatch` when the direct leg met another key, else `transport.unreachable`. A relay that answers only a later probe still wins. A relay down for the whole race costs one failed dial, never a wrong path: the dialer remembers no answer, and the next dial races again after the reconnect wait (rules 7–10).
    - The node id in the contact is checked by TLS on either path.
    - The probe carries no node identity. The dialer's NodeId and signature go only to an address that answered as a relay, in the registration of step 6.
+19b. Dial rule from D64 (replaces rule 19a and the QUIC of rule 19 when it lands; [architecture/15-link.md](../architecture/15-link.md) › Dial flow):
+   1. Resolve `host` as in rule 19a step 1. The own home relay, or a relay the dialer holds a pin for, is dialed through its registration.
+   2. Otherwise the dialer sends, at once, an anonymous relay probe and an anonymous `HELLO` naming `<node>`. A relay answers only the probe, the node only the `HELLO`. Neither carries the dialer's identity.
+   3. The link handshake (`HELLO`, `HELLO_OK`, `HELLO_DONE`) runs through the relay, or directly to the node. It proves both NodeIds. No QUIC packet goes out before it completes, so one NodeId never has two QUIC legs.
+   4. Through a relay, the link then punches to a direct path and falls back to the relay (D63).
+   5. Budget and failure codes as rule 19a steps 8–9; a `HELLO_OK` signed by another key gives `transport.identity_mismatch`.
 20. Peers on different home relays connect. A node may hold registrations at several relays: its home relay always, plus the relay of each peer it dials. An extra registration lives while a connection through it is open (proposed).
 
 ### Relay id pin

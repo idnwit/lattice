@@ -8,6 +8,8 @@ Owns: how two nodes connect, the relay wire format, path selection, channel layo
 Two parts, both our own code on UDP:
 
 - **P2P transport**: one UDP socket per node. Connect via the relay first, then hole-punch to a direct path (D63).
+Crates (D64; [15-link.md](15-link.md)): `lattice-link` is the P2P transport. It authenticates each peer by a signed hello and gives QUIC a datagram API by peer. `lattice-quic` is the stream transport above it and names no relay or path. Until D64 lands, both live in `lattice-quic`.
+
 - **Stream transport**: upstream `quinn` over the P2P transport. Streams, datagrams, TLS 1.3 with ed25519 raw public keys (RFC 7250).
 
 The relay forwards opaque QUIC packets. It never decrypts and never decides who may connect.
@@ -41,7 +43,7 @@ QUIC sees one stable virtual peer address per NodeId. The node picks the real pa
 7. **MTU**: quinn's UDP payload is fixed at 1200 bytes, with PMTUD off. A packet plus the 41-byte `SEND` header is 1241 bytes, so it fits the relay path. PMTUD cannot see path changes.
 8. **Virtual address**: each peer gets one in `240.0.0.0/4` (RFC 1112 class E, never routed), port 1. The n-th peer the socket meets gets `240.0.0.0 + n`: `240.0.0.1`, then `240.0.0.2`, in order. An address is never reused: a peer keeps it for the life of the socket. It lives only inside the socket and never goes on the wire.
 9. One socket maps at most 4,096 peers (proposed): a `RECV` can name any NodeId. A peer with no free address is dropped, and dialing it fails with `transport.unreachable`. On an IPv6 socket quinn sees each virtual address in its v4-mapped form.
-10. A datagram that is neither a relay message from a relay the node holds or is attempting a registration at, nor QUIC from a known direct address, is dropped. The relay probe of the dial rule runs on this socket too (D56; 12-node.md, rule 8). A `COOKIE` that answers it is admitted only from the probed `ip:port`, with the nonce of one of its probes (Relay rule 29; specs/02-connectivity.md, rule 19a). Once the relay wins, the registration there is admitted as one being attempted. In relay mode QUIC is taken only from a virtual address, from the address of the node's own direct dial, or from a direct path address of a tracked peer, mapped to that peer's virtual address (12-node.md, rule 11a). A raw replay of a relayed packet from elsewhere reaches no connection. Direct-only mode accepts a new connection from any address. Servers allow no connection migration (`ServerConfig::migration(false)`; D3): quinn-proto sees only virtual addresses, so a path switch is no migration.
+10. Amended by D64 (15-link.md, rules 13–17): QUIC is taken only from a path of a peer with a link session, as from its `PeerAddr`, and new connections and endpoint answers follow. The text below holds until then. A datagram that is neither a relay message from a relay the node holds or is attempting a registration at, nor QUIC from a known direct address, is dropped. The relay probe of the dial rule runs on this socket too (D56; 12-node.md, rule 8). A `COOKIE` that answers it is admitted only from the probed `ip:port`, with the nonce of one of its probes (Relay rule 29; specs/02-connectivity.md, rule 19a). Once the relay wins, the registration there is admitted as one being attempted. In relay mode QUIC is taken only from a virtual address, from the address of the node's own direct dial, or from a direct path address of a tracked peer, mapped to that peer's virtual address (12-node.md, rule 11a). A raw replay of a relayed packet from elsewhere reaches no connection. Direct-only mode accepts a new connection from any address. Servers allow no connection migration (`ServerConfig::migration(false)`; D3): quinn-proto sees only virtual addresses, so a path switch is no migration.
 
 11. A send error is packet loss: it never reaches quinn (10-netcore.md, rule 17; 12-node.md, rule 7).
 
@@ -143,7 +145,7 @@ Checks per [.rules/verification.md](../../.rules/verification.md).
 4. A relay datagram is accepted only from a relay the node holds or is attempting a registration at (Paths rule 10). Check: test `a_relay_datagram_from_an_unregistered_relay_is_dropped`.
 5. A reply to a peer on a relay path goes through the relay that delivered that peer's last `RECV` (Connect sequence step 6). Check: proptest `a_reply_goes_via_the_relay_of_the_last_recv`.
 6. An extra registration ends within `ttl` after its last connection closes; the home registration never ends, until a relay id error (Relay rules 26–28; step 7). Check: tests `an_extra_registration_ends_with_its_last_release`, `peers_on_different_home_relays_connect`; the relay side is Relay invariant 4 (`expired_token_is_refused`). Planned: a simulation test that the extra registration ends within `ttl` of its last close.
-7. Dial rule (specs/02-connectivity.md, rule 19a). Check, one test per branch (`lattice-quic`):
+7. Dial rule (specs/02-connectivity.md, rule 19a). Superseded by D64: the race and these tests go with 15-link.md › Steps, step 4; the dial flow tests of step 3 replace them. Check, one test per branch (`lattice-quic`):
    - The own home relay is dialed through the home registration, with no probe: `a_home_relay_is_dialed_without_a_race`.
    - A relay's `COOKIE` wins; the dial goes through it and returns the id for the pin: `a_peer_relay_dial_pins_on_first_contact`.
    - A node's handshake wins at once, with no probe wait: `a_direct_node_wins_the_race_at_once`.
@@ -157,7 +159,7 @@ Checks per [.rules/verification.md](../../.rules/verification.md).
 
 ## NetCore (fast recovery)
 
-Every connection decision of a node lives in `NetCore`, a sans-IO module of `lattice-quic` (D55). It owns the `RelayClient`s and the peer routes. The node's owner task (D56) feeds it four events (`Recv`, `Tick`, `NetworkChanged`, `SendFailed`) and executes two actions (`Send`, `Status`).
+Every connection decision of a node lives in `NetCore`, a sans-IO module of `lattice-quic` (D55), moving to `lattice-link` (D64). It owns the `RelayClient`s and the peer routes. The node's owner task (D56) feeds it four events (`Recv`, `Tick`, `NetworkChanged`, `SendFailed`) and executes two actions (`Send`, `Status`).
 
 - A network change or a wake makes every registration suspect: the node re-registers at once.
 - Every second the node pings each peer on each path (D58; [13-path-control.md](13-path-control.md)). A peer whose paths all missed 2 pings is stalled, and a dead relay path re-registers at once.
@@ -171,7 +173,7 @@ Design, rules, timers and invariants: [10-netcore.md](10-netcore.md). Scenarios 
 
 Per-node home relay, dial via the target's relay (D49), one address form (D54). Steps 1–3 and 6–8 are implemented in `lattice-quic` (M2.8), for a node with a home relay. A host hands a peer's relay to the transport with `QuicTransport::add_peer_relay`. User-visible rules: [specs/02-connectivity.md](../specs/02-connectivity.md) › Relay.
 
-`QuicTransport::dial_at` runs both legs of the dial rule race on the node's one socket and cancels the loser (specs/02-connectivity.md, rule 19a; D56; 12-node.md, rule 7). A relay target is registered at as an extra registration, or through the home registration when `host:port` is the home relay. A direct target gets QUIC from the same socket. `latticed` and the deck dial contacts only through it. M2.13 shipped the race with a separate transport per dial for the other path kind; M2.14(c) removed it.
+D64 replaces this paragraph: `lattice-link` reaches a contact relay first with a signed hello, and QUIC opens only over the link peer (15-link.md › Dial flow). Until then: `QuicTransport::dial_at` runs both legs of the dial rule race on the node's one socket and cancels the loser (specs/02-connectivity.md, rule 19a; D56; 12-node.md, rule 7). A relay target is registered at as an extra registration, or through the home registration when `host:port` is the home relay. A direct target gets QUIC from the same socket. `latticed` and the deck dial contacts only through it. M2.13 shipped the race with a separate transport per dial for the other path kind; M2.14(c) removed it.
 
 1. Every node registers with its own home relay on start and keeps that registration alive. Relay `none`: no home registration; the node is reached at `ip:port`. `none` governs only the home relay: a node with `none` may still register at a peer's relay to dial it (step 3).
 2. The dialer learns the target's contact `udp://<node id>@host:port` (specs/01-pairing.md › Contact) from pairing (`deck/workers`, specs/01-pairing.md) or the user Doc (M2.6). The dial rule races a relay probe against a direct QUIC Initial (specs/02-connectivity.md, rule 19a). Steps 3–7 hold when the relay wins; when the node wins, the dialer keeps its direct connection.
@@ -233,7 +235,7 @@ trait Conn {
 
 Callers' existing methods do not change; two are added: `Transport::network_changed` and `Conn::status_changed` (10-netcore.md › Contract). `lattice-transport` stays free of tokio; `lattice-quic` backs `status_changed` with a tokio `watch`.
 
-Nothing above L1 imports `quinn` types.
+Nothing above L1 imports `quinn` types. Hosts see no relay or path: only `LinkStatus` through `Conn` (D64).
 
 1. Dropping a `Conn` does not close it: the transport keeps the connection for reuse (D4). A host ends one on purpose with `close(reason)`.
 2. `close(CloseReason::Refused)` closes the connection at once with an application close code. Every stream the peer has on it fails with `transport.refused`. `close(CloseReason::Done)` closes it with the generic close code; the peer's streams fail with `transport.closed` (specs/01-pairing.md, rule 11).
