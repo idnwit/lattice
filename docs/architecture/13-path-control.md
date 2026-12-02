@@ -1,14 +1,15 @@
 # 13 — Path control: peer ping and path selector (L1)
 
-Status: Accepted (D58). All numbers are proposed.
-Owns: the peer ping, path liveness and RTT, peer health, and the path selector (parked until M2.5). Runs inside `NetCore` ([10-netcore.md](10-netcore.md)). Replaces the QUIC-traffic stall check and the stall probes of D55, the earlier 01-transport.md › Paths rules 4–6, and the M2.4 `PathSelector` (deleted in ROADMAP M2.16).
+Status: Accepted (D58, D63). All numbers are proposed.
+Owns: the peer ping, path liveness and RTT, peer health, the path selector, and direct paths: candidates, punching and validation (M2.5). Runs inside `NetCore` ([10-netcore.md](10-netcore.md)). Replaces the QUIC-traffic stall check and the stall probes of D55, the earlier 01-transport.md › Paths rules 4–6, and the M2.4 `PathSelector` (deleted in ROADMAP M2.16).
 
 ## Summary
 
 Each node keeps one QUIC connection per peer. quinn-proto stays path-blind on the peer's virtual address (D3).
 Every second, one node tick pings every path of every connected peer: direct, and end to end through the relay. The ping is outside QUIC.
 So a node knows each path's liveness and RTT while any path is alive.
-A pure function picks the send path: failover when the current path dies, upgrade after 2 better rounds. It lands with M2.5: until then a peer has one path.
+A pure function picks the send path: failover when the current path dies, upgrade after 2 better rounds.
+A direct path comes from hole punching: peers swap candidates through the relay, ping them, and accept a direct path only after an authenticated QUIC packet came from it (D63).
 Requirement (owner): a good path selected within 1–3 s of a change; latency known while some path is alive. A `stalled` link has no alive path, so it shows no RTT. This is a PoC design: compact code first.
 
 ## Options
@@ -28,10 +29,10 @@ The `PEER_` prefix keeps them apart from the relay `PONG` (`0x04`).
 
 1. `t` = the node's random 64-bit base, drawn at start, plus `now` in µs, big-endian, wrapping. RTT = `now − (t − base)`.
 2. Direct path: the bytes go raw in one UDP datagram. Relay path: they are the payload of `SEND`, and arrive as the payload of `RECV`.
-3. A node answers a `PEER_PING` with a `PEER_PONG` on the same path: to the datagram's source, or by `SEND` to the `RECV`'s `src`. It answers only from addresses it would take QUIC from (01-transport.md, Paths rule 10), plus M2.5 punch candidates.
+3. A node answers a `PEER_PING` with a `PEER_PONG` on the same path: to the datagram's source, or by `SEND` to the `RECV`'s `src`. It answers only from addresses it would take QUIC from (01-transport.md, Paths rule 10): these include the candidates and direct paths of its tracked peers (rule 31).
 4. `PEER_PONG` is as long as `PEER_PING`, so it cannot amplify (Relay rule 23).
 5. A `PEER_PONG` counts only when its `t` equals the last `PEER_PING` `t` on that path. There is no nonce table. So a path with an RTT of 1 s or more never answers in time.
-6. Demux: first byte `0x30` or `0x31` goes to `NetCore`, raw or inside a `RECV` payload. The `lattice-relay-proto` codec reads `0x00–0x2F` as relay messages and `0x30–0x3F` as peer control (M2.16). The relay binary does not change: it forwards `SEND` payloads unread and drops a raw `0x30` (Relay rule 5). A direct connection is a direct path entry (10-netcore.md › Contract). Raw peer control from a source QUIC is not taken from is dropped.
+6. Demux: first byte `0x30`, `0x31` or `0x32` goes to `NetCore`, raw or inside a `RECV` payload. The `lattice-relay-proto` codec reads `0x00–0x2F` as relay messages and `0x30–0x3F` as peer control (M2.16). The relay binary does not change: it forwards `SEND` payloads unread and drops a raw `0x30` (Relay rule 5). A direct connection is a direct path entry (10-netcore.md › Contract). Raw peer control from a source QUIC is not taken from is dropped.
 
 ## Tick and liveness
 
@@ -39,11 +40,11 @@ The `PEER_` prefix keeps them apart from the relay `PONG` (`0x04`).
 |---|---|---|
 | `TICK` | 1 s | The one node timer. Pings every path; runs the relay timers |
 | `MISSED_DEAD` | 2 | Missed pings that kill a path |
-| `BETTER_ROUNDS` | 2 | Better rounds that switch (M2.5) |
-| `MARGIN_ABS` | 10 ms | Upgrade margin (M2.5) |
-| `MARGIN_DIV` | 5 | Upgrade margin: `rtt_cur / 5` (M2.5) |
+| `BETTER_ROUNDS` | 2 | Better rounds that switch |
+| `MARGIN_ABS` | 10 ms | Upgrade margin |
+| `MARGIN_DIV` | 5 | Upgrade margin: `rtt_cur / 5` |
 
-State per path: `rtts[3]` (the last 3 samples), `missed: u8`, and the last `PEER_PING` `t`. The selector adds whether a sample came since the last tick and `better: u8` (M2.5).
+State per path: `rtts[3]` (the last 3 samples), `missed: u8`, the last `PEER_PING` `t`, whether a sample came since the last tick (`fresh`), `better: u8`, and whether it is validated (rule 32).
 
 7. Each tick, per path: if the last `PEER_PING` got no `PEER_PONG`, `missed += 1`. Then a new `PEER_PING` goes out. A young `PEER_PING` waits for the next tick (rule 13).
 8. A `PEER_PONG` adds its RTT to `rtts` and sets `missed = 0`.
@@ -55,9 +56,9 @@ State per path: `rtts[3]` (the last 3 samples), `missed: u8`, and the last `PEER
 
 ## Health
 
-14. `healthy` = some path of the peer is alive or new. A new peer is healthy until its first 2 pings are missed.
-15. `Status{peer, path, healthy, poke}` goes out when `healthy` or the selected path changes, and when the current path's RTT moves 1 ms or more. `poke: true` on a switch (M2.5), and on the first `PEER_PONG` after all paths were dead.
-16. `PathInfo.rtt` is the RTT of `current` (rule 9), while it is alive. So the RTT is known while some path is alive: from M2.5 a dead `current` is replaced by an alive path in the same step (rule 21). A stalled link has no alive path, so it shows no RTT.
+14. `healthy` = some validated path of the peer is alive or new. A new peer is healthy until its first 2 pings are missed.
+15. `Status{peer, path, healthy, poke}` goes out when `healthy` or the selected path changes, and when the current path's RTT moves 1 ms or more. `poke: true` on a switch, and on the first `PEER_PONG` after all paths were dead.
+16. `PathInfo.rtt` is the RTT of `current` (rule 9), while it is alive. So the RTT is known while some path is alive: a dead `current` is replaced by an alive path in the same step (rule 21). A stalled link has no alive path, so it shows no RTT.
 17. When a relay path dies, its registration is suspect at once: a `REGISTER` (10-netcore.md, rules 11, 13). A registration that retries already is left alone: its `SendFailed`s already counted (10-netcore.md, rule 18). This replaces the D55 stall probes.
 
 ## Events
@@ -66,19 +67,44 @@ State per path: `rtts[3]` (the last 3 samples), `missed: u8`, and the last `PEER
 19. A `REG_OK` the client accepts pings and pokes every peer routed through that registration now (10-netcore.md, rule 5).
 20. A `RECV` of QUIC changes no liveness, RTT or health. Only `PEER_PONG`s, ticks and `SendFailed` do. It may move the route (10-netcore.md, rule 7).
 
-## Selector (lands with M2.5, parked)
+## Selector
 
-Parked: while a peer has one path, no selector runs, and its code is gone. These rules stay as the spec M2.5 implements.
+`select(current, paths) -> index` is a pure function over the peer's path list. Relay and direct are entries in one list, with no special case. The list holds the relay path first, then each direct path in the order it appeared. A peer of a direct connection (10-netcore.md › Contract) has one direct entry. Only validated paths are alive (rule 32), so `select` never returns an unvalidated one.
 
-`select(current, paths) -> index` is a pure function over the peer's path list. Relay and direct are entries in one list, with no special case.
+Each tick runs, per peer: the miss count (rule 7), then rule 22's count, then `select`, then the new `PEER_PING`s.
 
-21. `current` dead: return the alive path with the lowest RTT. None alive: keep `current`. Ties go to list order.
+21. `current` dead: return the alive path with the lowest RTT. None alive: keep `current`. Ties go to list order. A new `current` (no sample yet, not dead) counts as alive here: it is kept (owner, D63).
 22. `current` alive: each tick, per other alive path, `better += 1` when its newest sample, fresh since the last tick, is below `rtt_cur − max(MARGIN_ABS, rtt_cur / MARGIN_DIV)`; `rtt_cur` is `current`'s RTT (rule 9). Otherwise, a round without a fresh sample included, `better = 0`. So one low outlier counts for one round only. Return the path with `better ≥ BETTER_ROUNDS` and the lowest RTT, else keep `current`.
 23. Every switch resets every `better` to 0. There is no dwell timer.
 24. Each side selects alone. Asymmetric choices are fine: QUIC is path-blind, and receive takes every path.
 25. A switch never calls `Connection::path_changed`: it resets RTT to `initial_rtt` but keeps bytes in flight (`connection/paths.rs:142–155`). quinn-proto keeps one RTT estimator and controller across paths; a few spurious retransmits after a switch cost bytes, not the bound.
 
-Until M2.5 a peer has one path, its relay or its direct connection. M2.5 adds a direct entry next to the relay one, and `select`.
+## Direct paths (M2.5)
+
+Hole punching (D63). Peers swap candidates end to end through the relay, ping each other's candidates at once, and so open both NATs. The relay only carries the bytes. A direct path is used only after an authenticated QUIC packet of the connection came from it.
+
+| Name | Value (proposed) | Meaning |
+|---|---|---|
+| `MAX_CANDIDATES` | 8 | Candidates in one `CANDIDATES` |
+| `PUNCH_INTERVAL` | 100 ms | Gap between punch `PEER_PING`s to one candidate |
+| `PUNCH_BUDGET` | 5 s | Length of one punch round |
+| `VALIDATE_TRIES` | 3 | Probes before an unvalidated direct path is removed |
+
+```
+CANDIDATES [0x32][n 1][addr 18 × n]    n ≤ MAX_CANDIDATES; addr as the relay observed addr
+```
+
+26. Candidates of a node, in this order: the observed address of each registration that has one (home first), then each LAN address. A LAN address is an address of an interface that is up and not loopback, in the socket's family, with the socket's port. A socket bound to one IP has only that one. Duplicates drop; the first `MAX_CANDIDATES` stay. The owner loop lists the interfaces at start and on each network change (12-node.md, rule 19a). IPv6 dual stack and port mapping are later.
+27. Wire: `addr` is 16 bytes of IPv6 (IPv4 as v4-mapped), then a 2-byte big-endian port. A `CANDIDATES` with `n > MAX_CANDIDATES`, fewer bytes than `2 + 18·n`, or an address with port 0, an unspecified, multicast or IPv4 broadcast IP, is dropped whole. Bytes after the last address are ignored.
+28. Exchange: `CANDIDATES` goes only as the payload of `SEND`/`RECV`, to a tracked peer on its relay path. A raw one is dropped. A node announces its candidates to a peer when it starts tracking the peer through a relay (10-netcore.md, rule 7), and on each accepted `REG_OK` to every peer routed through that registration. A network change, a wake, a new observed address and a dead relay path each end in such a `REG_OK` (10-netcore.md, rules 5, 6, 11, 13).
+29. A `CANDIDATES` from a tracked peer replaces its candidate list. When the list changed, the node answers with its own `CANDIDATES`; an unchanged list gets no answer. So one exchange ends after at most 3 messages. A `CANDIDATES` from an untracked source is dropped: a dialer's first announce reaches an acceptor that tracks it only once its connection is up, so the acceptor's own announce starts the exchange.
+30. Punch round: for `PUNCH_BUDGET`, every `PUNCH_INTERVAL`, the node sends a `PEER_PING` raw to each candidate of the peer that has no direct path yet, each with a fresh `t`. A round starts, or restarts with its full budget, when the node announces (rule 28) or gets a changed list (rule 29). There is no periodic re-punch: a later round needs one of those events.
+31. A raw `PEER_PONG` from a candidate counts when its `t` lies between the first and the last punch `PEER_PING` `t` of the round to that candidate. It creates the candidate's direct path entry, unvalidated, with that RTT sample. Punch pings to it stop; the tick pings it from then on. A node answers a raw `PEER_PING` from a candidate or direct path address of a tracked peer (rule 3); no nonce is needed: `t` ties a `PEER_PONG` to its `PEER_PING` (D63).
+32. Validation. The relay path and a direct connection's path are validated from the start. A direct path entry from punching starts unvalidated. The tick pings it and counts its misses, but it is neither alive nor new: it never counts for health, and `select` never returns it. Reason: anyone who can spoof the relay's source address can inject a candidate that answers pings.
+33. Probe: when an unvalidated path gets its first sample, and at each tick while it stays unvalidated and not dead, `NetCore` emits `Probe{peer, to}`. `Node` pings each relay connection to the peer and sends its next QUIC datagram raw to `to`, not on the route (12-node.md, rule 11b). If `to` is not the peer, QUIC loses that datagram and retransmits it.
+34. Evidence: a raw QUIC datagram from a candidate or direct path address of a peer reaches quinn-proto as from the peer's virtual address. When the peer's connection counts a new frame from it (decrypted, not a duplicate), `NetCore` gets `Validated{peer, from}` (12-node.md, rule 11a). The direct path at `from` becomes validated. A candidate with no path yet gets a validated entry with no sample. Only the peer's keys make such a packet, so an injected candidate never validates.
+35. An unvalidated path that got `VALIDATE_TRIES` probes is removed at the next tick. A dead direct path that is not `current` is removed. Its address stays a candidate until the next list.
+36. Each side punches, probes and validates alone, as it selects alone (rule 24). A peer with only a direct connection, or a node with relay `none` and only direct peers, never punches.
 
 ## Kept and removed
 
@@ -87,11 +113,12 @@ Until M2.5 a peer has one path, its relay or its direct connection. M2.5 adds a 
 | D55 stall check (`STALL_SILENCE`, `STALL_IDLE`, `unanswered_since`, `Tick.sent`, ack-eliciting tracking) | removed: rule 14 |
 | D55 stall probes (`STALL_PROBE`, `PROBE_LOSS`, the poke on a relay `PONG`) | removed: rule 17 |
 | M2.4 `PathSelector` (`crates/net/transport/src/path.rs`, `tests/path_sim.rs`) | removed: rules 21–25. Its 2 s silence rule also fell back on every idle link |
-| Planned M2.5 direct probe and punch probes | replaced by `PEER_PING`; the 1 s ping keeps the direct NAT binding |
+| Planned M2.5 direct probe and punch probes | replaced by `PEER_PING`; the 1 s ping keeps the direct NAT binding. Punching sends `PEER_PING`s too (rule 30) |
+| `PUNCH_REQ` `0x20`, `PUNCH_GO` `0x21` and the punch nonce | dropped (D63): candidates go end to end as `CANDIDATES` (rule 28); `t` ties a punch `PEER_PONG` to its `PEER_PING`. The types stay unassigned and decode as unknown |
 | Relay registration `KEEPALIVE` (25 s) | kept: only it extends the 90 s `ttl` without a relay change |
 | QUIC keep-alive (`KEEP_ALIVE`, 5 s) | kept, unchanged: pings never reach quinn-proto |
 | Suspect round on a network change | kept (rule 18) |
-| `select`, `count_better`, `better`, `fresh`, the margins (M2.16) | parked until M2.5: rules 21–25 stay |
+| `select`, `count_better`, `better`, `fresh`, the margins (M2.16) | back with M2.5: rules 21–25 |
 
 ## Costs
 
@@ -102,6 +129,7 @@ IPv4 sizes; IPv6 adds 20 bytes per packet. `PEER_PING`/`PEER_PONG` are 9 bytes. 
 | Direct path | sends 74 B, receives 74 B |
 | Relay path | sends 156 B, receives 140 B |
 | Relay load | 4 packets in and 4 out per second per connected pair |
+| Punch round | at most `MAX_CANDIDATES` × 10 = 80 `PEER_PING`s per second per peer, for `PUNCH_BUDGET` |
 
 ## Limitations
 
@@ -111,15 +139,18 @@ IPv4 sizes; IPv6 adds 20 bytes per packet. `PEER_PING`/`PEER_PONG` are 9 bytes. 
 4. A 1 s cadence keeps a cellular radio out of idle; iOS suspends background pings.
 5. The relay sees `PEER_PING`/`PEER_PONG` in clear and could forge a `PEER_PONG`. Not authenticated: a forging relay can already drop everything.
 6. One quinn-proto RTT estimator and controller span all paths (rule 25).
+7. A forged `CANDIDATES` (a spoofed relay source) makes the node send at most `MAX_CANDIDATES` × `PUNCH_BUDGET` / `PUNCH_INTERVAL` = 400 punch `PEER_PING`s of 9 bytes, and `VALIDATE_TRIES` QUIC datagrams per injected address. It never moves traffic there (rule 32).
+8. An on-path attacker that sees the peer's QUIC packets (the relay) could replay one from another address ahead of the original, and so validate that address. It can drop everything anyway (limitation 5).
+9. Symmetric NAT: a candidate names one port, so the punch fails and the link stays on the relay. No birthday probing (D63).
+10. Up to `VALIDATE_TRIES` probes to an address that is not the peer each lose one QUIC datagram, which QUIC retransmits.
 
 ## Open questions
 
 - TBD: ping cadence on cellular, when idle, and in the background?
-- TBD: a new `current` (no sample yet, not dead) is kept while another path is alive (rule 21), so no RTT shows until its first sample or its death. Should `select` treat a new `current` like a dead one? Matters from M2.5, with a second path.
 
 ## Test plan
 
-Pure `NetCore` event sequences (`lattice-quic`, module `netcore`). No test simulates a network. Scenario timelines: [11-recovery-scenarios.md](11-recovery-scenarios.md) (S9 is the direct failover). M2.5 adds the selector tests: jitter around the margin, one low outlier, 2 better rounds, `select` over path lists, the margin, and proptests for no flapping and purity.
+Pure `NetCore` event sequences (`lattice-quic`, module `netcore`). No test simulates a network. Scenario timelines: [11-recovery-scenarios.md](11-recovery-scenarios.md) (S9 is the direct failover). The two-`Node` harness runs the end-to-end direct path tests.
 
 | Test | Asserts |
 |---|---|
@@ -131,14 +162,24 @@ Pure `NetCore` event sequences (`lattice-quic`, module `netcore`). No test simul
 | `a_peer_ping_gets_its_pong_on_the_same_path` | rules 3–4 |
 | `a_ping_just_before_a_tick_is_not_yet_missed` | rule 13: one miss, then a network change 10 ms before a tick: no stall |
 | `a_reroute_keeps_the_pending_miss` | a `RECV` through another relay keeps the pending `PEER_PING`: misses still count |
+| `select_*` tests | rules 21–23: failover to the lowest RTT, ties to list order, a dead `current` kept when none is alive, a new `current` kept |
+| `jitter_around_the_margin_never_switches`, `one_low_outlier_counts_once`, `two_better_rounds_switch` | rule 22 |
+| `a_candidates_exchange_ends_after_3_messages` | rules 28–29 |
+| `a_punch_round_ends_at_its_budget` | rule 30 |
+| `a_punch_pong_creates_an_unvalidated_path`, `a_probe_goes_out_until_validated_then_stops`, `an_unvalidated_path_is_removed_after_its_tries` | rules 31–35 |
+| `a_dead_current_path_fails_over_in_the_same_step` | rule 21, invariant 2 |
 
 ### Invariants
 
 Checks per [.rules/verification.md](../../.rules/verification.md).
 
-1. While the path of a peer is alive, `PathInfo.rtt` is the min of its last 3 samples. A stalled peer has no alive path and no RTT. Check: proptest `latency_is_known_while_a_path_is_alive`. M2.5: while some path is alive and `current` is not new, `current` is alive.
-2. A path dies within 3 s of its failure. Check: `two_missed_pings_mark_the_path_dead_within_3_s`. M2.5: a dead current path is replaced by an alive one in the same step.
-3. No flapping: between failovers, no upgrade without `BETTER_ROUNDS` consecutive better rounds, each on a fresh sample. Check (M2.5): a proptest over random RTT and loss series.
-4. `select` is pure. Check (M2.5): a proptest.
-5. Each QUIC datagram goes on the route `NetCore` holds for its peer when it is pulled. Check: harness proptest `packets_follow_the_cores_latest_route`.
-6. No switch calls `Connection::path_changed`. Check (M2.5): a harness test.
+1. While the current path of a peer is alive, `PathInfo.rtt` is the min of its last 3 samples. A stalled peer has no alive path and no RTT. While some path is alive and `current` is not new, `current` is alive. Check: proptest `latency_is_known_while_a_path_is_alive`; proptest `current_is_alive_while_some_path_is`.
+2. A path dies within 3 s of its failure, and a dead current path is replaced by an alive one in the same step. Check: `two_missed_pings_mark_the_path_dead_within_3_s`, `a_dead_current_path_fails_over_in_the_same_step`.
+3. No flapping: between failovers, no upgrade without `BETTER_ROUNDS` consecutive better rounds, each on a fresh sample. Check: proptest `no_upgrade_without_2_better_rounds` over random RTT and loss series.
+4. `select` is pure. Check: proptest `select_is_pure`.
+5. Each QUIC datagram goes on the route `NetCore` holds for its peer when it is pulled, a probe datagram aside (rule 33). Check: harness proptest `packets_follow_the_cores_latest_route`.
+6. No switch calls `Connection::path_changed`: quinn-proto keeps its RTT estimate. Check: harness `a_switch_keeps_quinns_rtt`.
+7. A direct path from punching is never current, alive or healthy before `Validated` for it. An injected candidate that answers every ping never becomes current and gets at most `VALIDATE_TRIES` QUIC datagrams. Check: `an_injected_candidate_never_becomes_current` (`NetCore`), harness `an_injected_candidate_answering_pings_never_carries_quic`.
+8. A punch round sends at most `MAX_CANDIDATES` × `PUNCH_BUDGET` / `PUNCH_INTERVAL` punch `PEER_PING`s and none after its budget. Check: `a_punch_round_ends_at_its_budget`.
+9. `CANDIDATES` decode never panics; `decode(encode(c)) == c`; a list over `MAX_CANDIDATES` or with a bad address is refused (rule 27). Check (`lattice-relay-proto`): proptests `every_candidates_message_roundtrips`, `candidates_decode_never_panics`; test `candidates_have_their_wire_form`; fuzz target `relay_decode`.
+10. Losing the direct path falls back to the relay without dropping the session (ROADMAP M2 › Done when; S9). Check: harness `losing_the_direct_path_falls_back_to_relay_without_dropping_the_session`; punching to direct first: `two_relay_nodes_punch_to_a_direct_path`.

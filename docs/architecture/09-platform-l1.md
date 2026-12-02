@@ -31,9 +31,9 @@ Contract tests are `#[ignore = "contract: …"]`. Implementing a body un-ignores
 | `lattice-app-terminal` (`crates/apps/terminal`) | app | implemented, tested (vt100 emulator; builds for wasm32) | 06-apps, specs/03-sessions |
 | `lattice-app-echo` (`crates/apps/echo`) | app | implemented, tested (no process; builds for wasm32) | 06-apps |
 | `lattice-transport` | contract | implemented (traits, `PathInfo`, `LinkStatus`; `PathSelector` deleted in M2.16, D58) | 01-transport |
-| `lattice-relay-proto` | contract | implemented, tested (codec, token table, engine, client; punch messages decode only) | 01-transport (Relay wire format) |
+| `lattice-relay-proto` | contract | implemented, tested (codec, token table, engine, client, peer control with `CANDIDATES`) | 01-transport (Relay wire format), 13-path-control |
 | `lattice-sync-proto` | contract | implemented, tested (framing, `StreamId`) | 02-sync (Wire messages) |
-| `lattice-quic` | adapter | direct-only mode and relay mode (relay path only) implemented, tested; direct paths in relay mode wait for M2.5 | 01-transport (Paths) |
+| `lattice-quic` | adapter | direct-only mode and relay mode with hole punching, validated direct paths and `select` implemented, tested (M2.5) | 01-transport (Paths), 13-path-control |
 | `lattice-worker` | host | implemented, tested (apps runner with a fake daemon, host end to end over in-memory fakes) | 04-worker, 02-sync |
 | `lattice-deck-core` | host | implemented, tested (replica, link over a fake transport); no session or layout model yet | 05-deck, specs/03-sessions |
 | `latticed-proc` | bin (frozen) | implemented, tested (end-to-end daemon test, in-place upgrade test) | 04-worker, 14-proc-state |
@@ -89,7 +89,7 @@ Bottom-up, one PR per crate or per sans-IO core (architecture.md, Brickie):
 
 1. `lattice-proc-ipc` codec, then `latticed-proc` journal and fan-out, then its poll loop.
 2. `lattice-relay-proto` codec, token table, engine, client; then `lattice-relay` loop.
-3. `lattice-transport` `PathSelector` (deleted in M2.16; `select` moved to `NetCore`, D58, and is parked until M2.5).
+3. `lattice-transport` `PathSelector` (deleted in M2.16; `select` moved to `NetCore`, D58, and runs since M2.5, D63).
 4. `lattice-sync-proto` framing.
 5. `lattice-quic` `Node`, its owner loop, and `QuicTransport`.
 6. `lattice-worker` session and host; `latticed` wiring.
@@ -119,6 +119,6 @@ Planned with the first implementation (verification.md scope): proptest for the 
 
 Each blocks the body that names it. Do not code past it without an answer (spec-first.md).
 
-- TBD: hole-punch candidate list encoding, and the source of the punch nonce (M2.5)?
+- Resolved (D63): candidates go end to end in `CANDIDATES` (`0x32`; 13-path-control.md, rule 27); there is no punch nonce.
 - TBD: final virtual address scheme (01-transport.md, Paths rule 9: the NodeId-derived one is a placeholder)?
 - TBD: signature batches for `Change` (02 says signatures cover batches)?
