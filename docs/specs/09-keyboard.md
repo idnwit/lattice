@@ -59,6 +59,7 @@ Active only while the Settings tab has focus (10-settings.md › Editor).
 | `⌘⇧S` | Toggle scope: User ⇄ This deck |
 | `⌘⇧,` | Open the TOML view of the selected scope |
 | `⌘⇧T` | Test relay (Connectivity page) |
+| `⌘⇧R` | Re-pin the current relay's id (Connectivity page; proposed) |
 | `⌘⇧C` | Copy the `lattice config set` command (worker page) |
 | `⌘⌫` | Reset the focused row to the next scope down (proposed). Only when a row has focus and no text field is being edited |
 | `↑` `↓` | Move in the tree (tree has focus) |
@@ -73,4 +74,4 @@ Active only while the Settings tab has focus (10-settings.md › Editor).
 - TBD: chord that toggles the right panel (desktop). The `lattice-deck-ui` gallery uses `⌥⌘B` until decided.
 - TBD: `⌘T` is shown as both "new session" (worker panel) and "new tab" (chords). Pick one.
 - TBD: `Y/A/N` focus rules — only when an approval is focused?
-- TBD: chords for `Re-pin` (relay id, Settings › Connectivity), `Copy` and `New invite` (Add worker dialog), and path browse (settings `path` rows)?
+- TBD: chords for `Copy` and `New invite` (Add worker dialog), and path browse (settings `path` rows)?

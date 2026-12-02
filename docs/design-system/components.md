@@ -130,7 +130,7 @@ Wording: [specs/02-connectivity.md](../specs/02-connectivity.md) › Device sync
 
 ## Status notice (proposed)
 
-One line inside the Connectivity Status block, under the peers. Shape of the Link notice, on `bg/0` so it stands off the `bg/1` block. Content: state glyph + text, no action. The glyph carries the kind: `waiting` bar for a warning (relay none with direct off, a live relay change), `error` square for a stop (`relay.id_changed`). Texts: specs/02-connectivity.md, rule 25b.
+One line inside the Connectivity Status block, under the peers. Shape of the Link notice, on `bg/0` so it stands off the `bg/1` block. Content: state glyph + text, no action. The glyph carries the kind: `waiting` bar for a warning (a live relay change), `error` square for a stop (`relay.id_changed`, no path: relay none with direct off). Texts: specs/02-connectivity.md, rule 25b.
 
 ## Test relay result (proposed)
 
