@@ -156,7 +156,7 @@ Pings need no traffic, so an idle worker detects the restart as fast as a busy o
 
 ## S9 Direct → relay, no OS event (FR9) — `s9_direct_to_relay`
 
-The direct path is validated and current (13-path-control.md › Direct paths). End to end: harness `losing_the_direct_path_falls_back_to_relay_without_dropping_the_session`. Direct RTT 20 ms *(assumed)*; ticks at t = 10 + k·1000 *(assumed phase)*. TTR here runs from the failure at t = 0.
+The punched direct path is current (13-path-control.md › Direct paths). End to end: harness `losing_the_direct_path_falls_back_to_relay_without_dropping_the_session`. Direct RTT 20 ms *(assumed)*; ticks at t = 10 + k·1000 *(assumed phase)*. TTR here runs from the failure at t = 0.
 
 | t | Event | Actions | State |
 |---|---|---|---|

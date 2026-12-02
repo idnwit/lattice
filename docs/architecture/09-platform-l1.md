@@ -31,9 +31,9 @@ Contract tests are `#[ignore = "contract: …"]`. Implementing a body un-ignores
 | `lattice-app-terminal` (`crates/apps/terminal`) | app | implemented, tested (vt100 emulator; builds for wasm32) | 06-apps, specs/03-sessions |
 | `lattice-app-echo` (`crates/apps/echo`) | app | implemented, tested (no process; builds for wasm32) | 06-apps |
 | `lattice-transport` | contract | implemented (traits, `PathInfo`, `LinkStatus`; `PathSelector` deleted in M2.16, D58) | 01-transport |
-| `lattice-relay-proto` | contract | implemented, tested (codec, token table, engine, client, peer control with `CANDIDATES`) | 01-transport (Relay wire format), 13-path-control |
+| `lattice-relay-proto` | contract | implemented, tested (codec, token table, engine, client, peer control with signed `CANDIDATES`) | 01-transport (Relay wire format), 13-path-control |
 | `lattice-sync-proto` | contract | implemented, tested (framing, `StreamId`) | 02-sync (Wire messages) |
-| `lattice-quic` | adapter | direct-only mode and relay mode with hole punching, validated direct paths and `select` implemented, tested (M2.5) | 01-transport (Paths), 13-path-control |
+| `lattice-quic` | adapter | direct-only mode and relay mode (relay path) implemented, tested; hole punching and `select` specified (M2.5, D63), code pending | 01-transport (Paths), 13-path-control |
 | `lattice-worker` | host | implemented, tested (apps runner with a fake daemon, host end to end over in-memory fakes) | 04-worker, 02-sync |
 | `lattice-deck-core` | host | implemented, tested (replica, link over a fake transport); no session or layout model yet | 05-deck, specs/03-sessions |
 | `latticed-proc` | bin (frozen) | implemented, tested (end-to-end daemon test, in-place upgrade test) | 04-worker, 14-proc-state |
@@ -119,6 +119,6 @@ Planned with the first implementation (verification.md scope): proptest for the 
 
 Each blocks the body that names it. Do not code past it without an answer (spec-first.md).
 
-- Resolved (D63): candidates go end to end in `CANDIDATES` (`0x32`; 13-path-control.md, rule 27); there is no punch nonce.
+- Resolved (D63): candidates go end to end in signed `CANDIDATES` (`0x32`; 13-path-control.md, rules 27, 32); there is no punch nonce.
 - TBD: final virtual address scheme (01-transport.md, Paths rule 9: the NodeId-derived one is a placeholder)?
 - TBD: signature batches for `Change` (02 says signatures cover batches)?

@@ -165,7 +165,8 @@ impl NodeKey {
     ///
     /// The node key never raw-signs attacker-chosen bytes: every caller signs a message of
     /// its own fixed structure (the TLS 1.3 `CertificateVerify` content, the relay
-    /// `REGISTER` fields, the stateless reset context). `lattice-quic` derives its stateless
+    /// `REGISTER` fields, the stateless reset context, the node's own `CANDIDATES` behind
+    /// the context `lattice/1 candidates`). `lattice-quic` derives its stateless
     /// reset key from the signature over that context (12-node.md, rule 15), so a new
     /// caller that signs bytes a peer chooses must not be added.
     pub fn sign(&self, msg: &[u8]) -> Signature {
