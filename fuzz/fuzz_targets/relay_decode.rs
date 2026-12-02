@@ -1,4 +1,5 @@
-//! Relay decoder: no panic on any bytes (01-transport.md, Relay invariant 1).
+//! Relay decoder: no panic on any bytes (01-transport.md, Relay invariant 1), peer control
+//! included (13-path-control.md, invariant 9).
 //!
 //! ```sh
 //! cd fuzz
@@ -8,11 +9,12 @@
 
 #![no_main]
 
-use lattice_relay_proto::{PeerMsg, classify, decode};
+use lattice_relay_proto::{Candidates, PeerMsg, classify, decode};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
     drop(classify(data));
     drop(decode(data));
     std::hint::black_box(PeerMsg::decode(data));
+    std::hint::black_box(Candidates::decode(data));
 });
