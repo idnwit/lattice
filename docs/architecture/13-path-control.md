@@ -1,7 +1,7 @@
 # 13 — Path control: peer ping and path selector (L1)
 
 Status: Accepted (D58, D63). All numbers are proposed.
-Owns: the peer ping, path liveness and RTT, peer health, the path selector, and direct paths: signed candidates and punching (M2.5). Runs inside `NetCore` ([10-netcore.md](10-netcore.md)). Replaces the QUIC-traffic stall check and the stall probes of D55, the earlier 01-transport.md › Paths rules 4–6, and the M2.4 `PathSelector` (deleted in ROADMAP M2.16).
+Owns: the peer ping, path liveness and RTT, peer health, the path selector, and direct paths: signed candidates and punching (M2.5). Runs inside `NetCore` ([10-netcore.md](10-netcore.md)), in `lattice-link` from D64 ([15-link.md](15-link.md)): the path list, `select`, candidates, the `seq` guard and punch rounds never live in `lattice-quic`. Replaces the QUIC-traffic stall check and the stall probes of D55, the earlier 01-transport.md › Paths rules 4–6, and the M2.4 `PathSelector` (deleted in ROADMAP M2.16).
 
 ## Summary
 
@@ -101,7 +101,7 @@ sig = ed25519(sender node key, "lattice/1 candidates" || dst node_id || seq || n
 30. Punch round: for `PUNCH_BUDGET`, every `PUNCH_INTERVAL`, the node sends a `PEER_PING` raw to each candidate of the peer that has no direct path yet, each with a fresh `t`. A round starts, or restarts with its full budget, when the node announces (rule 28) or accepts a changed list (rule 29). There is no periodic re-punch: a later round needs one of those events.
 31. A raw `PEER_PONG` from a candidate counts when its `t` lies between the first and the last punch `PEER_PING` `t` of the round to that candidate. It creates the candidate's direct path entry with that RTT sample: alive, like any path with a sample (rule 10). Punch pings to it stop; the tick pings it from then on. A node answers a raw `PEER_PING` from a candidate or direct path address of a tracked peer (rule 3); no nonce is needed: `t` ties a `PEER_PONG` to its `PEER_PING` (D63).
 32. Authenticity. A node accepts a `CANDIDATES` from tracked peer `P` only when all hold, else drops it whole and its candidate list stays:
-    - `sig` verifies under `P`'s NodeId: the id the node dialed or accepted (the contact `udp://<node id>@host:port` from pairing, checked by TLS), which the `RECV`'s `src` names;
+    - `sig` verifies under `P`'s NodeId: the id the node dialed or accepted (the contact `udp://<node id>@host:port` from pairing, checked by the link handshake, D64; 15-link.md, rule 4), which the `RECV`'s `src` names;
     - `dst node_id` is the node's own NodeId;
     - `seq` is above the highest `seq` it accepted from `P` (replay guard, kept while `P` is tracked).
 33. The sender sets `seq` to its wall clock in UNIX ms, or to its last `seq` + 1 when the clock is not ahead of it. It signs only this fixed structure of its own addresses, behind the context `lattice/1 candidates`, so the signature never fits another signed message (`lattice-key`, `NodeKey::sign`).
@@ -153,7 +153,7 @@ IPv4 sizes; IPv6 adds 20 bytes per packet. `PEER_PING`/`PEER_PONG` are 9 bytes. 
 
 ## Test plan
 
-Pure `NetCore` event sequences (`lattice-quic`, module `netcore`). No test simulates a network. Scenario timelines: [11-recovery-scenarios.md](11-recovery-scenarios.md) (S9 is the direct failover). The two-`Node` harness runs the end-to-end direct path tests.
+Pure `NetCore` event sequences (`lattice-quic`, module `netcore`; `lattice-link` from D64 step 1). No test simulates a network. Scenario timelines: [11-recovery-scenarios.md](11-recovery-scenarios.md) (S9 is the direct failover). The two-`Node` harness runs the end-to-end direct path tests.
 
 | Test | Asserts |
 |---|---|
