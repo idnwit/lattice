@@ -127,12 +127,13 @@ Mechanism: [architecture/01-transport.md](../architecture/01-transport.md) › C
    9. Failure. With no win within the budget, the dial fails with `transport.identity_mismatch` when the direct leg met another key, else `transport.unreachable`. A relay that answers only a later probe still wins. A relay down for the whole race costs one failed dial, never a wrong path: the dialer remembers no answer, and the next dial races again after the reconnect wait (rules 7–10).
    - The node id in the contact is checked by TLS on either path.
    - The probe carries no node identity. The dialer's NodeId and signature go only to an address that answered as a relay, in the registration of step 6.
-19b. Dial rule from D64 (replaces rule 19a and the QUIC of rule 19 when it lands; [architecture/15-link.md](../architecture/15-link.md) › Dial flow):
-   1. Resolve `host` as in rule 19a step 1. The own home relay, or a relay the dialer holds a pin for, is dialed through its registration.
-   2. Otherwise the dialer sends, at once, an anonymous relay probe and an anonymous `HELLO` naming `<node>`. A relay answers only the probe, the node only the `HELLO`. Neither carries the dialer's identity.
+19b. Dial rule from D64 (replaces rule 19a and the QUIC of rule 19 when it lands; [architecture/16-link-handshake.md](../architecture/16-link-handshake.md) › Dial flow). Steps 2 and 3 are TBD, pending the owner (architecture/15-link.md, open question 1):
+   1. Resolve `host` as in rule 19a step 1. The own home relay is dialed through the home registration.
+   2. Otherwise the dialer sends, at once, a relay leg and a `HELLO` naming `<node>`. The relay leg is a `REGISTER` signed over the pin when the dialer holds one, else an anonymous relay probe. A relay answers only the relay leg, the node only the `HELLO`. The `HELLO` and the probe carry no dialer identity; a `REGISTER` does, as before.
+   2a. A `HELLO_OK` signed by `<node>` wins over any relay answer: the dial goes direct, and a pin for that `host:port` is dropped (rule 21a).
    3. The link handshake (`HELLO`, `HELLO_OK`, `HELLO_DONE`) runs through the relay, or directly to the node. It proves both NodeIds. No QUIC packet goes out before it completes, so one NodeId never has two QUIC legs.
    4. Through a relay, the link then punches to a direct path and falls back to the relay (D63).
-   5. Budget and failure codes as rule 19a steps 8–9; a `HELLO_OK` signed by another key gives `transport.identity_mismatch`.
+   5. `DIAL_BUDGET` = 5 s covers the dial up to an established QUIC connection. Failure codes as rule 19a step 9; a `HELLO_OK` signed by another key gives `transport.identity_mismatch`.
 20. Peers on different home relays connect. A node may hold registrations at several relays: its home relay always, plus the relay of each peer it dials. An extra registration lives while a connection through it is open (proposed).
 
 ### Relay id pin
