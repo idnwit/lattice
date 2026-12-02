@@ -5,7 +5,7 @@ Owns: the boundary between `lattice-link` and `lattice-quic`, the link API and h
 
 ## Summary
 
-`lattice-link` creates and authenticates peer connections itself: a signed handshake proves both NodeIds, and `accept` yields a verified NodeId.
+`lattice-link` creates and authenticates peer connections itself: a Noise_IK handshake framed as WireGuard's proves both NodeIds, and `accept` yields a verified NodeId.
 It dials relay first, then punches to direct (D63), and falls back to the relay. A contact with no relay is reached directly, with the same handshake.
 Its API is datagram-level and path-agnostic: send and receive by link peer, path status per peer, and a handle for the node's relay config.
 `lattice-quic` opens QUIC only over a link peer, multiplexes streams and keeps TLS as a second layer. It names no relay, pin, probe or path.
@@ -31,7 +31,7 @@ Bins wire both adapters from step 5: `lattice-link` for the node's relay config 
 |---|---|
 | `NetCore` with its tests; 10-netcore.md rules unchanged | `lattice-quic` `core::netcore` |
 | Registrations, relay id checks, relay statuses, the home relay | `netcore/relays.rs`, `api.rs` (`HomeRelayHandle`, `relay_statuses`) |
-| Handshake, link peers, `PeerAddr`s (16-link-handshake.md) | `core/vaddr.rs`, new |
+| Handshake, sessions, cookies, link peers, `PeerAddr`s (16-link-handshake.md) | `core/vaddr.rs`, new |
 | Dial flow, classification, `DIAL_BUDGET`, `Reached` (was `Dialed`) | `node/relay.rs`, `api/at.rs`; `api/race.rs` is deleted |
 | Demux, `SEND`/`RECV` wrap, admission | `node/route.rs`, `Node::known_source` |
 | Paths, peer ping, `select`, candidates, punching (D58, D63) | 13-path-control.md |
@@ -49,11 +49,11 @@ Bins wire both adapters from step 5: `lattice-link` for the node's relay config 
 
 ## QUIC over link peers
 
-15. Dial: `connect(NodeId)` asks the link for a session (rule 19), then calls `Endpoint::connect` to the peer's `PeerAddr` with TLS pinned to that NodeId. The Initial goes right behind `HELLO_DONE` (16-link-handshake.md, rule 12).
+15. Dial: `connect(NodeId)` asks the link for a session (rule 19), then calls `Endpoint::connect` to the peer's `PeerAddr` with TLS pinned to that NodeId. The Initial goes right behind `CONFIRM` (16-link-handshake.md, rule 25).
 16. Accept: the link delivers QUIC only from paths of peers with a session, as from their `PeerAddr`. An Initial from one opens an inbound connection. `accept` yields the link's NodeId; a TLS key for another NodeId closes the connection with `transport.identity_mismatch`.
 17. Every endpoint answer (stateless reset, refusal, version negotiation) goes to a `PeerAddr`. `Node` hands it to `LinkCore::send`, which sends it on the peer's current path. An answer to a removed peer is dropped.
-18. A restart of either side resets the old connection within 1 s plus 4 RTTs (16-link-handshake.md, rule 26).
-19. `connect(NodeId)` uses the peer's session when one exists (a dialed or accepted peer). Else it reaches the contact the link holds for that NodeId (from an earlier `reach`). With neither, it fails at once with `transport.unreachable`.
+18. A restart of either side resets the old connection within `TICK` plus 3 RTTs after the restarted node's `REG_OK` (16-link-handshake.md, rule 47).
+19. `connect(NodeId)` uses the peer's session when one exists (a dialed or accepted peer), after its registration holds a token (16-link-handshake.md, rule 42). Else it reaches the contact and pin the link holds for that NodeId from the last `reach`; the host stays the owner of pins and passes a new one with the next `reach`. With neither, it fails at once with `transport.unreachable`.
 
 ## Link API
 
@@ -61,14 +61,14 @@ Sans-IO `LinkCore`, one caller: `Node`, in the owner task. Every call takes `&mu
 
 | Call | Meaning |
 |---|---|
-| `new(key, LinkConfig, seeds)` | Home relay or none, direct-only mode, nonce and cookie seeds |
+| `new(key, LinkConfig, seeds)` | Home relay or none, direct-only mode; in tests, seeds for nonces, ephemerals, indexes and cookie secrets |
 | `handle(now, wall, input) -> Option<Delivery>` | `Datagram{from, bytes}`, `Timer`, `NetworkChanged`, `SendFailed{to, kind}`. QUIC comes back as `Delivery{peer: PeerAddr, range}` |
 | `send(now, peer, bytes) -> Option<Transmit>` | Wraps `bytes` on the peer's current path at once; `None` drops it |
-| `poll_transmit(now) -> Option<Transmit>` | Registrations, keepalives, handshakes, `NO_SESSION`, pings, candidates, punch pings |
+| `poll_transmit(now) -> Option<Transmit>` | Registrations, keepalives, handshakes, cookie replies, `UNKNOWN_INDEX`, session records (pings, candidates, punch pings) |
 | `poll_output() -> Option<LinkOutput>` | `Status{peer, status: LinkStatus, poke}`, `Session{call, Result<PeerAddr>}`, `Reply{call, LinkReply}`, `Relays(Vec<RelayStatus>)` |
 | `session(now, call, node)` | A session for `node` (rule 19); answered by `Session` |
 | `command(now, call, LinkCall)` | An opaque `LinkHandle` request; answered by `Reply` |
-| `hold(now, peer)`, `release(now, peer)` | A QUIC connection on `peer` is up or gone (16-link-handshake.md, rule 16) |
+| `hold(now, peer)`, `release(now, peer)` | A QUIC connection on `peer` is up or gone (16-link-handshake.md, rule 28) |
 | `node_of(peer)`, `status(peer)`, `deadline()` | Lookups; `status` seeds a new connection (12-node.md, rule 12) |
 
 `Node` passes every `LinkCall` to `command` and every `LinkReply` back to its oneshot unread: it never matches on `Reach` or `SetHome`. `LinkOutput` avoids the deck's `LinkEvent` (10-netcore.md › Link). `Status` reuses `LinkStatus`, so `Conn::status_changed` passes it up unchanged.
@@ -93,30 +93,45 @@ One owner task for both cores (D56): `Node` holds `LinkCore` as a field and drai
 
 ## Identity
 
-| Key use | Crate | Context |
+| Key use | Crate | How |
 |---|---|---|
-| Link handshake | `lattice-link` | `lattice/1 link hello ok`, `lattice/1 link hello done` |
-| `CANDIDATES` (D63) | `lattice-link` | `lattice/1 candidates`; trusted under the session's NodeId |
-| `REGISTER` | `lattice-link` through `RelayClient` | Relay rule 17 |
+| Link handshake and sessions | `lattice-link` | X25519 image of the node key (16-link-handshake.md, rules 1–5); no signature |
+| `CANDIDATES`, pings (D58, D63) | `lattice-link` | Session AEAD records; no signature |
+| `REGISTER` | `lattice-link` through `RelayClient` | ed25519 signature (Relay rule 17) |
 | TLS raw public key | `lattice-quic` | ALPN `lattice/1`; must equal the link NodeId |
 | Stateless reset key | `lattice-quic` | `lattice/1 quic stateless reset` |
 
 Both crates hold one immutable `Arc<NodeKey>`. The invite secret stays a pairing secret (specs/01-pairing.md); the link never sees it.
 
+## Crypto crate
+
+Compared for the Noise_IK state machine:
+
+| | `snow` | Own Noise_IK on `x25519-dalek`, `chacha20poly1305`, `blake2` |
+|---|---|---|
+| License | Apache-2.0 or MIT | BSD-3-Clause; Apache-2.0 or MIT |
+| Fit | Sans-IO: byte buffers in and out; `no_std` with `alloc` | Sans-IO by construction |
+| Correctness | Generic Noise, tested against the Noise test vectors | About 300 lines of our own handshake code to prove |
+| Audit | TBD: check at step 3; not known to us as audited | `curve25519-dalek` and `chacha20poly1305` have had third-party audits (TBD: confirm the reports at step 3) |
+| Maintenance | TBD: check the release cadence at step 3 | RustCrypto and dalek, widely used |
+
+Chosen: `snow` for the handshake, with the RustCrypto crates it already pulls in (`blake2`, `chacha20poly1305`) for WireGuard's `mac1`, `mac2`, cookie and the `DATA` records, which Noise does not define. `boringtun`'s WireGuard was rejected: it is tied to IP tunnels and its own key types. If the step-3 check finds `snow` unmaintained, the fallback is our own Noise_IK on the same primitives, checked against `snow`'s test vectors.
+
 ## Edges
 
 | Step | `brickie` (`net` level unless named) | `deny.toml` |
 |---|---|---|
-| 1 | brick `link`; rules and links `link -> relay-proto`, `link -> transport`, `quic -> link`. `quic -> relay-proto` stays | `lattice-link`: wrappers `lattice-quic`. `lattice-relay-proto`: add `lattice-link`. `lattice-transport`: add `lattice-link` |
+| 1 (done on branch `feat/link-step1`) | brick `link`; rules and links `link -> relay-proto`, `link -> transport`, `quic -> link`. `quic -> relay-proto` stays | `lattice-link`: wrappers `lattice-quic`. `lattice-relay-proto`: add `lattice-link`. `lattice-transport`: add `lattice-link` |
+| 3 | — | New bans: `snow` wrappers `lattice-link`; `x25519-dalek`, `chacha20poly1305`, `blake2` wrappers `lattice-link` and `snow`, plus any user the step-3 dependency tree shows |
 | 4 | — | `tokio`: add `lattice-link` (its first tokio code, the socket shell) |
 | 5 | export `link`; root links `latticed -> net/link`, `deck -> net/link`; `hosts -> net/link` `--scope test` (`deck-core` relay and restart tests) | `lattice-link`: add `latticed`, `lattice-deck` |
-| 6 | drop `quic -> relay-proto` (rule and link) | `lattice-relay-proto`: wrappers `lattice-link`, `lattice-relay` |
+| 6 | `quic -> relay-proto`: the prod rule and link go; a `--scope test` link stays for `lattice-quic` node tests that build relay frames | `lattice-relay-proto`: wrappers `lattice-link`, `lattice-relay` |
 
-`quinn-proto` stays `lattice-quic` only, so the link never reaches QUIC. The link's `core` module imports no tokio, socket or clock (test `core_has_no_io_imports`) and takes the strict-tier lints. Budget: TBD 6.
+`quinn-proto` stays `lattice-quic` only, so the link never reaches QUIC. The link's `core` module imports no tokio, socket or clock (test `core_has_no_io_imports`) and takes the strict-tier lints. Budget: 1,350 lines from step 1 (.rules/architecture.md › Budgets); TBD 6 for later steps.
 
 ## Harness
 
-One shared test support: `lattice-link` feature `harness`, enabled only by dev-dependencies (`lattice-link`'s own tests, `lattice-quic`'s, `lattice-deck-core`'s). It adds no dependency and is reached through the edges above.
+One shared test support: `lattice-link` feature `harness`, enabled only by dev-dependencies. Step 1 put `NetCore`'s test views there for `lattice-quic`'s two-`Node` tests. It adds no dependency and is reached through the edges above.
 
 - `harness::Pipe`: the fake datagram pipe with in-process `RelayEngine`s (delays, drops, rewrites, send errors), sans-IO. From step 3.
 - `harness::UdpRelay`: a tokio UDP loop around `RelayEngine`, for real-socket tests. From step 6; it replaces the loops in `lattice-quic` `tests/support/mod.rs` and `tests/relay_connect.rs`.
@@ -124,7 +139,7 @@ One shared test support: `lattice-link` feature `harness`, enabled only by dev-d
 | Tests | Crate |
 |---|---|
 | `NetCore` sequences: S1–S3, S5–S7, S10, S12, ping and path rules | `lattice-link` |
-| Handshake, peers, admission, dial flow, punching, injected candidates (16-link-handshake.md › Invariants) | `lattice-link`, two `LinkCore`s on the `Pipe` |
+| Handshake, cookies, sessions, peers, admission, dial flow, punching (16-link-handshake.md › Invariants) | `lattice-link`, two `LinkCore`s on the `Pipe` |
 | Two `Node`s on the `Pipe`: 12-node.md invariants, S4, S8, S9, S11, warp, restarts | `lattice-quic` |
 | Real UDP: direct and relay connect, dial flow end to end | `lattice-quic` `tests/`, `lattice-deck-core` `tests/` on `UdpRelay` |
 
@@ -135,22 +150,25 @@ Each step is one PR that builds, passes, and keeps `brickie check` and `cargo de
 | # | PR | Content | Tests first |
 |---|---|---|---|
 | 0 | `docs` | D64, 15 and 16; fresh-context review | — |
-| 1 | `refactor(link)` | Create `lattice-link`; move `NetCore`, `vaddr`, `Nonces`, `MAX_PEERS`, `same_endpoint` with their tests. `Node` calls them as before | Moved tests pass unchanged |
-| 2 | `feat(relay)` | `HELLO`, `HELLO_RETRY`, `HELLO_OK`, `HELLO_DONE`, `NO_SESSION` in `PeerMsg`; signing and checks | Layouts, roundtrip proptest, sizes, decode fuzz seeds |
-| 3 | `feat(link)` | Sessions in `LinkCore`: handshake, budgets, cookie, peers, holds, eviction, `NO_SESSION`, dial flow, contacts. `harness::Pipe`; the `lattice-quic` harness moves onto it | 16-link-handshake.md invariants 1–8, 10 |
+| 1 | `refactor(link)` | Done on branch `feat/link-step1`: `lattice-link` with `NetCore`, `vaddr`, `Nonces`, `MAX_PEERS`, `same_endpoint`, the `harness` feature, the 1,350-line budget | Moved tests pass unchanged |
+| 2 | `feat(relay)` | Codecs of `INIT`, `RESP`, `COOKIE_REPLY`, `DATA`, `UNKNOWN_INDEX` and the inner records (framing only, no crypto); `lattice-key` gains the X25519 conversions | Layouts, sizes, roundtrip proptest, decode fuzz seeds, conversion known-answer tests |
+| 3 | `feat(link)` | Sessions in `LinkCore` on `snow`: handshake, `mac1`, `mac2`, cookies, budgets, replay, records, peers, holds, eviction, `UNKNOWN_INDEX`, dial flow, contacts; `harness::Pipe`. Inert in production until step 6: `Node` never routes a datagram to it, and `NetCore` drops `0x33`–`0x37` as unknown peer control while the race still runs | 16-link-handshake.md invariants 1–9, 12 (link part), 13 |
 | 4 | `refactor(link)` | Socket shell (`LinkSocket`: bind, receive, send error kinds, LAN list) into `lattice-link`; the owner loop uses it | Owner tests unchanged |
-| 5 | `feat(link)` | `LinkHandle`, `LinkPort`, `LinkConfig`, `lattice_link::bind`, `QuicTransport::start`. Bins move off `QuicConfig`, `HomeRelayHandle`, `relay_statuses`, `add_peer_relay`, `advertise_ip`, `local_addr`. Relay types move (TBD 4). Behavior unchanged: the race still runs through `QuicTransport::dial_at` | Bins' relay and pin tests through the handle |
-| 6 | `feat(quic)!` | QUIC only over link peers (rules 15–19); endpoint answers through `LinkCore::send`. Deleted from `lattice-quic`: the race, `Probe`, `DialRelay`, `ProbeAnswer`, `dial_at`, `Dialed`, `DIAL_BUDGET`, `add_peer`. Callers move to `LinkHandle::reach` and `Transport::connect`: `bins/latticed/src/pair.rs`, `bins/deck/src/net.rs`, `crates/hosts/deck-core/tests/relay.rs`. `harness::UdpRelay` replaces `lattice-quic`'s relay loops. Spec rule 19b takes effect | `an_unauthenticated_initial_opens_no_connection`, `a_stateless_reset_reaches_a_relay_peer`, invariant 9 of 16-link-handshake.md, `a_tls_key_other_than_the_link_peer_closes`; dial rule tests replaced by the dial flow tests |
-| 7+ | `feat(link)` | M2.5 per D63, only in `lattice-link`: path list, `select`, signed `CANDIDATES` under the session's NodeId, punch rounds | 13-path-control.md › Test plan, S9 |
+| 5 | `feat(link)` | `LinkHandle`, `LinkPort`, `LinkConfig`, `lattice_link::bind`, `QuicTransport::start`. Callers move off `QuicConfig`, `HomeRelayHandle`, `relay_statuses`, `add_peer_relay`, `advertise_ip`, `local_addr`: `bins/latticed`, `bins/deck`, `crates/hosts/deck-core/tests/relay.rs`, `tests/restart.rs` (`QuicConfig::direct`), `tests/e2e`. Relay types move (TBD 4). Behavior unchanged: the race still runs through `QuicTransport::dial_at` | Bins' relay and pin tests through the handle |
+| 6 | `feat(quic)!` | QUIC only over link peers (rules 15–19); endpoint answers through `LinkCore::send`; pings move into session records. Deleted from `lattice-quic`: the race, `Probe`, `DialRelay`, `ProbeAnswer`, `dial_at`, `Dialed`, `DIAL_BUDGET`, `add_peer`. Callers move to `LinkHandle::reach` and `Transport::connect`: `bins/latticed/src/pair.rs`, `bins/deck/src/net.rs`, `crates/hosts/deck-core/tests/relay.rs`, `crates/hosts/deck-core/tests/restart.rs` (`add_peer`). `harness::UdpRelay` replaces `lattice-quic`'s relay loops. Spec rule 19b takes effect | `an_unauthenticated_initial_opens_no_connection`, `a_stateless_reset_reaches_a_relay_peer`, 16-link-handshake.md invariants 10–12, `a_tls_key_other_than_the_link_peer_closes`; `latticed`'s `the_pin_follows_the_host_until_a_direct_win` on `reach`; dial rule tests replaced by the dial flow tests |
+| 7+ | `feat(link)` | M2.5 per D63, only in `lattice-link`: path list, `select`, `CANDIDATES` records, punch rounds for held peers | 13-path-control.md › Test plan, S9 |
 
 Step 3 adds code whose production caller lands in step 6; its tests are its callers.
 
 ## Open questions
 
-1. ~~TBD: how the dialer learns what answers at a contact's `host:port` (16-link-handshake.md, rule 29). Options: (a) one flight of the relay leg and a `HELLO`; (b) mark a direct contact in the address (changes D54 and invites); (c) relay first, then a `HELLO` after the budget (5 s for every relay-`none` worker). ~~ Resolved by the owner: (a), no QUIC leg, one RTT.
-2. ~~TBD: `NO_SESSION`?~~ Resolved: yes, unsigned and rate-limited (16-link-handshake.md, rules 23–26).
-3. TBD: should a relay-mode node answer a raw `HELLO` from any source (direct reach on a LAN)? Recommended: no; 16-link-handshake.md, rule 21 keeps today's exposure.
+1. ~~TBD: how the dialer learns what answers at a contact's `host:port`.~~ Resolved by the owner: one flight of the relay leg and an `INIT` (16-link-handshake.md, rule 38).
+2. ~~TBD: `NO_SESSION`?~~ Resolved: replaced by `UNKNOWN_INDEX`, which only starts a handshake (16-link-handshake.md, rule 19).
+3. TBD: should a relay-mode node answer a raw `INIT` from any source (direct reach on a LAN)? Recommended: no; 16-link-handshake.md, rule 35 keeps today's exposure.
 4. TBD: move `HomeRelay`, `RelayStatus`, `Registration`, `RelayError` from `lattice-transport` to `lattice-link` in step 5? Only bins and `deck-core` tests use them. Recommended: yes.
-5. ~~TBD: trust `CANDIDATES` after a TLS callback?~~ Resolved: the link handshake authenticates the NodeId.
-6. TBD: `lattice-link` budget. Options: (a) size after step 6 plus 15%; (b) plus the M2.5 growth, signed off once. Recommended: (b), about 4,000 lines, re-measured after M2.5.
-7. TBD: link-level allowlist before a `PeerAddr`? Pairing needs unknown NodeIds; hosts authorize after `accept`, and rule 17's bounds cap the cost. Recommended: no.
+5. ~~TBD: trust `CANDIDATES` after a TLS callback?~~ Resolved: `CANDIDATES` is a session record (D63 amended).
+6. TBD: `lattice-link` budget after step 1's 1,350 lines. Options: raise per step with sign-off, or once for D64 and M2.5. Recommended: once, measured after step 6, re-measured after M2.5.
+7. TBD: link-level allowlist before a `PeerAddr`? Pairing needs unknown NodeIds; hosts authorize after `accept`, and the peer bounds cap the cost. Recommended: no.
+8. TBD: `snow`'s audit and maintenance status, checked at step 3 (§ Crypto crate). Recommended: `snow` unless the check fails.
+9. TBD: a key other than the contact's at `host:port` fails `mac1` there, so the dialer sees no answer, and the dial ends `transport.unreachable`. TLS still reports `transport.identity_mismatch` past the link. Keep that code only for TLS? Recommended: yes.
+10. TBD: `REKEY_AFTER`, `REJECT_AFTER`, `HANDSHAKES` and the peer bounds are WireGuard's values or proposed; measure on a deck.

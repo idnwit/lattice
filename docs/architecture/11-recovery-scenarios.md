@@ -27,14 +27,14 @@ Bare rule numbers refer to 10-netcore.md; "Node rule" to 12-node.md; "Path rule"
 | S2 Wi-Fi → cellular | FR3 | yes | 0.38 s | never stalled | p50 ≤ 1 s, p95 ≤ 2 s |
 | S3 NAT rebinding, no OS event | FR4 | yes | 2.68 s; 2.2–3.2 s by tick phase | 2.62 s | ≤ 5 s |
 | S4 Outage 30 s | FR5, FR7, FR8 | yes | 0.18 s | 0.12 s | ≤ 2 s |
-| S5 Outage 5 min | FR5 | no, resumed by cursor | 0.3 s | — | ≤ 2 s |
-| S6 Sleep 10 min | FR6 | no, resumed by cursor | 0.86 s | — | ≤ 2 s |
+| S5 Outage 5 min | FR5 | no, resumed by cursor | 0.3 s; 0.36 s from D64 | — | ≤ 2 s |
+| S6 Sleep 10 min | FR6 | no, resumed by cursor | 0.86 s; 0.92 s from D64 | — | ≤ 2 s |
 | S7 Send-error storm | FR1 | yes | 0.18 s after the OS event | never stalled | connection survives |
 | S8 Relay restart | — | yes | 2.68 s, busy or idle worker | 2.62 s | none |
 | S9 Direct → relay | FR9 | yes | 2.13 s; switch 2–3 s after the failure | never stalled | switch ≤ 3 s; TTR ≤ 3 s + 2 RTTs |
 | S10 Upstream loss, interface up | FR5 | yes | 0.68 s; 0.18–1.18 s by tick phase | 0.56 s | ≤ `REGISTER_RETRY` + 0.2 s without an OS event |
 | S11 Outage 30 s, worker busy at its congestion window | FR5 | yes | 1.15 s; 0.2–1.2 s by the worker's tick phase | 0.12 s | ≤ 2 s |
-| S12 Network change while connecting | FR5 | new connection | 0.3 s | — | ≤ 2 s |
+| S12 Network change while connecting | FR5 | new connection | 0.3 s; 0.36 s from D64 without a live session | — | ≤ 2 s |
 
 ## S1 Wi-Fi → Wi-Fi, OS event (FR2, FR3) — `s1_wifi_switch`
 
@@ -106,7 +106,9 @@ At −180000 the QUIC idle timeout (`SURVIVE_OUTAGE`) ended the connection on bo
 | 240 | Missing deltas *(assumed)* | — | screen updated |
 | 300 | Echo of the first new input *(assumed)* | — | TTR 300 ms |
 
-TTR 0.3 s. Pings do not change it: a new connection recovers by its handshake. D64: the link session outlives the QUIC connection (16-link-handshake.md, rule 17), so the QUIC Initial goes at 60 as above. With no session (the deck process restarted, or the worker evicted it), the link handshake runs first: `HELLO` at 60, `HELLO_OK` at 180, `HELLO_DONE` and the Initial at 180, so TTR 0.42 s. A worker on another relay adds the race and a registration there: about 4 relay RTTs more. Without an OS event the dial waits for the backoff, up to `RECONNECT_MAX` (specs/02-connectivity.md, FR5).
+TTR 0.3 s. Pings do not change it: a new connection recovers by its handshake. A worker on another relay adds the race and a registration there until D64 step 6: about 4 relay RTTs more.
+
+D64 (16-link-handshake.md, rules 20, 42): the session's keys died 180 s after its last handshake, so the dial runs the link handshake after the `REG_OK`: `INIT` via `SEND` at 60, `RESP` at 120, then `CONFIRM` and the QUIC Initial at 120. Every later row moves by one deck–worker RTT: handshake done 240, missing deltas 300, echo 360. TTR 0.36 s ≤ 2 s. On another relay, the dial also registers there first (rule 42). Without an OS event the dial waits for the backoff, up to `RECONNECT_MAX` (specs/02-connectivity.md, FR5).
 
 ## S6 Sleep of 10 min, then wake (FR6) — `s6_sleep_wake`
 
@@ -125,19 +127,18 @@ The deck sleeps at −600000. Its monotonic clock stops; the wall clock does not
 
 TTR 0.86 s ≤ 2 s. Pings do not change it: the new connection recovers by its handshake. A 30 s sleep keeps the connection: no reset comes, and S4 applies.
 
-D64: the worker keeps its link session with the deck through the sleep: there is no idle removal (16-link-handshake.md, rule 17). So the timeline above holds, the reset at 120 included: it comes through the link (15-link.md, rule 17). If the worker evicted the deck's session meanwhile (a full peer table), `NO_SESSION` and a re-handshake come first:
+D64: the session's keys died 180 s after its last handshake, and the wake ends it by the wall clock (16-link-handshake.md, rule 21). The deck re-handshakes once registered, and the completed handshake pokes:
 
 | t | Event | Actions | State |
 |---|---|---|---|
-| 60 | `Recv{R, REG_OK}` | `Status{poke}`; the poke's PING and a `PEER_PING` via `SEND` | — |
-| 120 | Worker: QUIC from the deck, no session | `NO_SESSION` via `SEND` | — |
-| 180 | Deck: `NO_SESSION` on the worker's relay path | `HELLO` via `SEND` (16-link-handshake.md, rule 24) | re-handshake |
-| 300 | Deck: `HELLO_OK` | `HELLO_DONE`, then `Status{poke}`: a QUIC PING behind it | — |
-| 360 | Worker: session; the PING meets no connection | stateless reset via `SEND` | — |
-| 420 | Deck: reset | — | `Link` lost, waits 500 ms |
-| 920 | `Link` dial on the live session | QUIC Initial via `SEND` | connecting |
-| 1040 | Handshake done, resubscribe *(assumed)* | — | up |
-| 1160 | Echo *(assumed)* | — | TTR 1.16 s ≤ 2 s |
+| 60 | `Recv{R, REG_OK}` | `INIT` via `SEND` | handshake |
+| 120 | `RESP` | `CONFIRM`; `Status{poke}`: a QUIC PING via `SEND` | session |
+| 180 | Stateless reset from the worker, through its link *(assumed)* | — | connection ended; `Link` lost, waits 500 ms |
+| 680 | `Link` dial on the live session | QUIC Initial via `SEND` | connecting |
+| 800 | Handshake done, resubscribe *(assumed)* | — | up |
+| 920 | Echo *(assumed)* | — | TTR 920 ms ≤ 2 s |
+
+An evicted session at the worker changes nothing: Noise_IK needs no state at the responder.
 
 ## S7 Send-error storm on an interface switch (FR1) — `s7_send_error_storm`
 
@@ -231,4 +232,4 @@ The link is lost; the deck is dialing over Wi-Fi A when it moves to Wi-Fi B at t
 | 180 | Handshake done, resubscribe *(assumed)* | — | up |
 | 300 | Echo *(assumed)* | — | TTR 300 ms |
 
-Without the rule, the old dial would run out its `CONNECT_TIMEOUT` of 5 s first. D64: with a link session from before, the times stay; a first dial runs the link handshake before the Initial, so TTR 0.42 s (16-link-handshake.md, rule 12).
+Without the rule, the old dial would run out its `CONNECT_TIMEOUT` of 5 s first. D64: a session younger than 180 s keeps these times. Otherwise the dial runs the link handshake after the `REG_OK`: `INIT` at 60, `RESP` and the Initial at 120, handshake done 240, echo 360. TTR 0.36 s (16-link-handshake.md, rules 20, 42).

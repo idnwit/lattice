@@ -67,7 +67,12 @@ SEND       [0x10][token 8][dst node_id 32][QUIC packet or peer control]
 RECV       [0x11][src node_id 32][QUIC packet or peer control]
 PEER_PING  [0x30][t 8]                                  peer control, 13-path-control.md
 PEER_PONG  [0x31][t 8]                                  peer control; t echoes the PEER_PING
-CANDIDATES [0x32][dst node_id 32][seq 8][n 1][addr 18 × n][sig 64]   peer control, signed; SEND/RECV payload only (D63)
+CANDIDATES [0x32][dst node_id 32][seq 8][n 1][addr 18 × n][sig 64]   peer control, signed; SEND/RECV payload only (D63); a session record from D64 step 6
+INIT       [0x33] ... 177 bytes                         link handshake (D64; 16-link-handshake.md › Wire)
+RESP       [0x34] ... 89 bytes                          link handshake
+DATA       [0x35][receiver 4][counter 8][record + 16]   link session record: PING, PONG, CANDIDATES, CONFIRM
+COOKIE_REPLY [0x36] ... 61 bytes                        link handshake under load
+UNKNOWN_INDEX [0x37][receiver 4]                        asks for a new link handshake
 ```
 
 Fields:

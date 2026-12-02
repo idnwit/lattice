@@ -72,7 +72,7 @@ Product features are **apps** on top of a generic platform.
 | 13 | [path-control.md](13-path-control.md) | L1: 1 s peer ping, path liveness and RTT, peer health, path selector (D58) |
 | 14 | [proc-state.md](14-proc-state.md) | L0 worker: `latticed-proc` state in shared-memory regions, in-place upgrade by `execve` (D60) |
 | 15 | [link.md](15-link.md) | L1: `lattice-link` and `lattice-quic` boundary, link API and handle, QUIC over link peers, one owner, edges, steps (D64) |
-| 16 | [link-handshake.md](16-link-handshake.md) | L1: signed link handshake, link peers, admission, `NO_SESSION`, relay-first dial flow (D64) |
+| 16 | [link-handshake.md](16-link-handshake.md) | L1: Noise_IK link handshake as WireGuard (`mac1`, `mac2`, cookies), session records, link peers, admission, relay-first dial flow (D64) |
 | — | [decisions.md](decisions.md) | Decision log and open questions |
 
 ## Naming
