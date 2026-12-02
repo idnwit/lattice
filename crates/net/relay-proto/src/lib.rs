@@ -10,7 +10,7 @@ mod peer;
 mod probe;
 mod table;
 
-pub use candidates::{Candidates, MAX_CANDIDATES};
+pub use candidates::{Candidates, MAX_CANDIDATES, SignedCandidates};
 pub use client::{
     ClientEvent, ID_MISMATCH_LIMIT, IdError, KEEPALIVE_INTERVAL, REGISTER_FAST, REGISTER_RETRY,
     RelayClient, SILENCE_LIMIT,
