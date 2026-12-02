@@ -42,3 +42,19 @@ jobs:
           mkdir -p corpus/relay_decode
           cargo +nightly fuzz run relay_decode corpus/relay_decode seeds/relay_decode \
             -- -max_total_time=300
+
+  pair-request-decode:
+    name: pair_request_decode
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: nightly
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@nightly
+      - run: cargo install cargo-fuzz --locked --version 0.13.2
+      - name: fuzz 5 min
+        working-directory: fuzz
+        run: |
+          mkdir -p corpus/pair_request_decode
+          cargo +nightly fuzz run pair_request_decode corpus/pair_request_decode \
+            seeds/pair_request_decode -- -max_total_time=300

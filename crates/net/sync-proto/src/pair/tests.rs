@@ -268,3 +268,33 @@ fn peer_names_drop_controls_and_format_chars_and_are_capped() {
         assert_eq!(one_line_name(input), want, "case={name}");
     }
 }
+
+/// Seeds of the fuzz target `pair_request_decode` (`fuzz/seeds/pair_request_decode/`): real
+/// encoded `PairRequest` frames. `LATTICE_WRITE_FUZZ_SEEDS=1` rewrites them.
+#[test]
+fn the_pair_request_fuzz_seeds_decode_to_pair_requests() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../fuzz/seeds/pair_request_decode");
+    let seeds = [
+        ("direct", contact("10.0.0.2:7441"), "build-01"),
+        ("relay", contact("relay.example.com:7400"), "ci-runner"),
+    ];
+    for (file, contact, name) in seeds {
+        let msg = Message::PairRequest {
+            secret: PairSecret::new([1; 32]),
+            name: name.to_owned(),
+            contact,
+        };
+        let mut wire = Vec::new();
+        encode(&msg, &mut wire).unwrap();
+        let path = dir.join(file);
+        if std::env::var_os("LATTICE_WRITE_FUZZ_SEEDS").is_some() {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(&path, &wire).unwrap();
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), wire, "{}", path.display());
+        let mut dec = FrameDecoder::with_max(PAIR_FRAME_MAX);
+        dec.push(&wire);
+        assert_eq!(dec.next(), Ok(Some(Decoded::Message(msg))));
+    }
+}
