@@ -11,19 +11,19 @@ use std::time::Duration;
 
 impl NetCore {
     /// Moves the home registration (specs/10-settings.md, rule 35); false when unchanged.
-    pub(crate) fn set_home(&mut self, relay: HomeRelay) -> bool {
+    pub fn set_home(&mut self, relay: HomeRelay) -> bool {
         self.relays.set_home(relay)
     }
 
     /// Takes one use of the registration at a dial target's relay (Connect sequence
     /// step 3).
-    pub(crate) fn acquire(&mut self, addr: SocketAddr, relay_id: NodeId) -> Result<(), RelayError> {
+    pub fn acquire(&mut self, addr: SocketAddr, relay_id: NodeId) -> Result<(), RelayError> {
         self.relays.acquire(addr, relay_id)
     }
 
     /// Gives back one use; an extra registration with none left ends, with the routes
     /// through it (step 7).
-    pub(crate) fn release(&mut self, addr: SocketAddr) {
+    pub fn release(&mut self, addr: SocketAddr) {
         if self.relays.release(addr) {
             self.peers.retain(|_, p| !same_endpoint(p.path.via, addr));
         }
@@ -31,7 +31,7 @@ impl NetCore {
 
     /// The peer's health and current RTT now; an untracked peer is healthy, with no RTT
     /// (12-node.md, rule 12).
-    pub(crate) fn link(&self, peer: NodeId) -> (bool, Duration) {
+    pub fn link(&self, peer: NodeId) -> (bool, Duration) {
         self.peers.get(&peer).map_or((true, Duration::ZERO), |p| {
             let s = p.status(peer, false);
             (s.healthy, s.rtt)
@@ -39,14 +39,14 @@ impl NetCore {
     }
 
     /// Whether `peer` is tracked: routed by a dial or a connection.
-    pub(crate) fn tracks(&self, peer: NodeId) -> bool {
+    pub fn tracks(&self, peer: NodeId) -> bool {
         self.peers.contains_key(&peer)
     }
 
     /// Routes `peer` through the relay at `addr`: a dial through it, or an inbound
     /// connection that came through it. Only these create a peer. The first peer starts
     /// the ping tick at once (13-path-control.md, rule 13).
-    pub(crate) fn route(&mut self, now: Duration, peer: NodeId, addr: SocketAddr) {
+    pub fn route(&mut self, now: Duration, peer: NodeId, addr: SocketAddr) {
         if self.peers.is_empty() {
             self.next_tick = Some(now);
         }
@@ -59,7 +59,7 @@ impl NetCore {
 
     /// Tracks `peer` on its direct path to `addr`: a direct connection is up. A peer
     /// already tracked keeps its path until M2.5.
-    pub(crate) fn route_direct(&mut self, now: Duration, peer: NodeId, addr: SocketAddr) {
+    pub fn route_direct(&mut self, now: Duration, peer: NodeId, addr: SocketAddr) {
         if self.peers.is_empty() {
             self.next_tick = Some(now);
         }
@@ -69,19 +69,14 @@ impl NetCore {
     }
 
     /// Forgets `peer`: no connection to it is left.
-    pub(crate) fn forget(&mut self, peer: NodeId) {
+    pub fn forget(&mut self, peer: NodeId) {
         self.peers.remove(&peer);
     }
 
     /// Wraps `packet` for `peer` in a `SEND` through its route, else through the home
     /// relay. Returns where to send it; `None` while neither is registered (12-node.md,
     /// rule 10).
-    pub(crate) fn wrap_send(
-        &self,
-        peer: NodeId,
-        packet: &[u8],
-        out: &mut Vec<u8>,
-    ) -> Option<SocketAddr> {
+    pub fn wrap_send(&self, peer: NodeId, packet: &[u8], out: &mut Vec<u8>) -> Option<SocketAddr> {
         let routed = self
             .peers
             .get(&peer)
@@ -93,27 +88,27 @@ impl NetCore {
     }
 
     /// Whether a dial may use the registration at `addr` now.
-    pub(crate) fn ready(&self, addr: SocketAddr) -> Ready {
+    pub fn ready(&self, addr: SocketAddr) -> Ready {
         self.relays.ready(addr)
     }
 
     /// The error of a registration wait at `addr` that ran out (rule 23).
-    pub(crate) fn timed_out(&self, addr: SocketAddr) -> TransportError {
+    pub fn timed_out(&self, addr: SocketAddr) -> TransportError {
         self.relays.timed_out(addr)
     }
 
     /// The home relay's address; `None` in direct-only mode.
-    pub(crate) fn home_addr(&self) -> Option<SocketAddr> {
+    pub fn home_addr(&self) -> Option<SocketAddr> {
         self.relays.home().map(|r| r.addr)
     }
 
     /// A fresh nonce from the core's source: for the dial rule's relay probes.
-    pub(crate) fn nonce(&mut self) -> Option<[u8; 16]> {
+    pub fn nonce(&mut self) -> Option<[u8; 16]> {
         self.nonces.next()
     }
 
     /// Every registration's status, the home relay first.
-    pub(crate) fn statuses(&self) -> Vec<RelayStatus> {
+    pub fn statuses(&self) -> Vec<RelayStatus> {
         self.relays.statuses()
     }
 }

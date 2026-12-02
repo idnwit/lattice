@@ -3,9 +3,9 @@
 
 use super::conn::ConnState;
 use super::{CallId, ConnKey, Drain, NewConn, Node, Output, SHUTDOWN_WAIT, Value};
-use crate::core::netcore::NetCore;
 use crate::tls;
 use lattice_key::NodeId;
+use lattice_link::NetCore;
 use lattice_transport::{CloseReason, TransportError};
 use quinn_proto::rustls::pki_types::CertificateDer;
 use quinn_proto::{ConnectionError, Event, StreamEvent, TransportErrorCode};

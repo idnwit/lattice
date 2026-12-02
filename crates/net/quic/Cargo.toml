@@ -15,6 +15,8 @@ bytes.workspace = true
 # `FuturesUnordered`: the owner loop waits on every handle's close and drop signal (12-node.md, rule 18).
 futures-util.workspace = true
 lattice-key.workspace = true
+# `NetCore` and the virtual peer addresses under `Node` (15-link.md, D64).
+lattice-link.workspace = true
 lattice-relay-proto.workspace = true
 lattice-transport.workspace = true
 # The sans-IO `Node` drives quinn-proto directly (D56; 12-node.md). rustls comes through
@@ -27,6 +29,8 @@ tracing.workspace = true
 # Test-only: reply-route property (01-transport.md, Path invariant 5).
 [dev-dependencies]
 proptest.workspace = true
+# `NetCore` state views for the `Node` harness tests (15-link.md › Harness).
+lattice-link = { workspace = true, features = ["harness"] }
 
 [lints]
 workspace = true

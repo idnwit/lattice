@@ -19,7 +19,7 @@ Owner specs: `docs/architecture/01-transport.md` › Relay wire format;
 Not responsible for:
 
 - I/O, clocks or randomness. Everything here is sans-IO. `lattice-relay` drives
-  [`RelayEngine`] from a UDP loop; `lattice-quic` drives [`RelayClient`] inside its `NetCore`.
+  [`RelayEngine`] from a UDP loop; `lattice-link` drives [`RelayClient`] inside its `NetCore`.
 - QUIC packet contents. The relay forwards opaque QUIC packets. It never decrypts and never
   decides who may connect.
 

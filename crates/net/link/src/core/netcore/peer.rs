@@ -4,7 +4,7 @@
 use super::path::{MISSED_DEAD, Path};
 use super::relays::Relays;
 use super::{Action, Ctx, Status, TICK};
-use crate::msg::same_endpoint;
+use crate::core::same_endpoint;
 use lattice_key::NodeId;
 use lattice_relay_proto::{Datagram, PeerMsg, classify};
 use std::collections::BTreeMap;

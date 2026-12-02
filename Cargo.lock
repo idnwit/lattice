@@ -1858,6 +1858,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-link"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "lattice-key",
+ "lattice-relay-proto",
+ "lattice-transport",
+ "proptest",
+ "tracing",
+]
+
+[[package]]
 name = "lattice-package"
 version = "0.1.0"
 dependencies = [
@@ -1897,6 +1909,7 @@ dependencies = [
  "bytes",
  "futures-util",
  "lattice-key",
+ "lattice-link",
  "lattice-relay-proto",
  "lattice-transport",
  "proptest",

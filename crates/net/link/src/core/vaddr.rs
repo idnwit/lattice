@@ -1,6 +1,6 @@
 //! Virtual peer addresses: what quinn sees instead of a real path (01-transport.md, Paths rules 8–9).
 
-use crate::msg::MAX_PEERS;
+use crate::core::MAX_PEERS;
 use lattice_key::NodeId;
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -14,7 +14,7 @@ const PORT: u16 = 1;
 /// Entries are never removed: a peer keeps its address for the life of the socket, so
 /// quinn's view of a connection never changes.
 #[derive(Debug, Default)]
-pub(crate) struct VirtualAddrs {
+pub struct VirtualAddrs {
     by_node: BTreeMap<NodeId, SocketAddr>,
     /// The peer of `240.0.0.0 + n` at index `n - 1`.
     nodes: Vec<NodeId>,
@@ -23,7 +23,7 @@ pub(crate) struct VirtualAddrs {
 impl VirtualAddrs {
     /// The address of `node`, assigned on first use. `None` once [`MAX_PEERS`] peers have
     /// one (rule 9).
-    pub(crate) fn addr_of(&mut self, node: NodeId) -> Option<SocketAddr> {
+    pub fn addr_of(&mut self, node: NodeId) -> Option<SocketAddr> {
         if let Some(addr) = self.by_node.get(&node) {
             return Some(*addr);
         }
@@ -38,7 +38,7 @@ impl VirtualAddrs {
     }
 
     /// The peer behind a virtual address. Accepts the v4-mapped form an IPv6 socket uses.
-    pub(crate) fn node_at(&self, addr: SocketAddr) -> Option<NodeId> {
+    pub fn node_at(&self, addr: SocketAddr) -> Option<NodeId> {
         let IpAddr::V4(ip) = addr.ip().to_canonical() else {
             return None;
         };

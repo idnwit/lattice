@@ -132,7 +132,7 @@ Chosen: `snow` for the handshake, built without its default resolver. A `CryptoR
 | 5 | export `link`; root links `latticed -> net/link`, `deck -> net/link`; `hosts -> net/link` `--scope test` (`deck-core` relay and restart tests) | `lattice-link`: add `latticed`, `lattice-deck` |
 | 6 | `quic -> relay-proto`: rule and link go, test scope included. `lattice-quic`'s node tests that build relay frames get them from `lattice-link`'s `harness` feature | `lattice-relay-proto`: wrappers `lattice-link`, `lattice-relay` |
 
-`quinn-proto` stays `lattice-quic` only, so the link never reaches QUIC. The link's `core` module imports no tokio, socket or clock (test `core_has_no_io_imports`) and takes the strict-tier lints. Budget: 1,350 lines at step 1; 4,000 lines from step 2 on, through M2.5 (owner sign-off; open question 6). Step 2's PR changes `scripts/check-budgets.sh` and the Budgets row of .rules/architecture.md.
+`quinn-proto` stays `lattice-quic` only, so the link never reaches QUIC. The link's `core` module imports no tokio, socket or clock (test `core_has_no_io_imports`) and takes the strict-tier lints. Step 1 moves the code unchanged, so it does not yet deny them: `peer.rs` divides `TICK` and the moved tests use plain arithmetic. TBD: which step turns the strict tier on, and may it touch moved code? Budget: 1,350 lines at step 1; 4,000 lines from step 2 on, through M2.5 (owner sign-off; open question 6). Step 2's PR changes `scripts/check-budgets.sh` and the Budgets row of .rules/architecture.md.
 
 ## Harness
 
