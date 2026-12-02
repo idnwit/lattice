@@ -105,8 +105,8 @@ impl ObservedAddr {
 
 /// One decoded relay message. Packet bytes borrow from the datagram.
 ///
-/// `0x20` and `0x21` stay reserved for `PUNCH_REQ` and `PUNCH_GO` (M2.5); they decode as
-/// [`CodecError::UnknownType`] until then.
+/// `0x20` and `0x21` (the dropped `PUNCH_REQ` and `PUNCH_GO`, D63) stay unassigned; they
+/// decode as [`CodecError::UnknownType`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RelayMsg<'a> {
     /// Node → relay. `sig = ed25519(relay_id || nonce || ts || cookie)`.
@@ -322,7 +322,7 @@ const RELAY_ID_LEN: usize = 32;
 pub(crate) const RECV_HEADER_LEN: usize = 33;
 
 /// `observed addr`: 16-byte IPv6 (IPv4 as v4-mapped), then the 2-byte port.
-fn addr_bytes(addr: ObservedAddr) -> [u8; 18] {
+pub(crate) fn addr_bytes(addr: ObservedAddr) -> [u8; 18] {
     let ip = match addr.0.ip() {
         IpAddr::V4(v4) => v4.to_ipv6_mapped(),
         IpAddr::V6(v6) => v6,

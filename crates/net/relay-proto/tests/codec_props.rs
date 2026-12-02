@@ -9,7 +9,9 @@
 )]
 
 use lattice_key::{NodeId, NodeKey, SecretKeyBytes, Signature};
-use lattice_relay_proto::{ObservedAddr, PeerMsg, RelayMsg, Token, decode, encode};
+use lattice_relay_proto::{
+    Candidates, MAX_CANDIDATES, ObservedAddr, PeerMsg, RelayMsg, Token, decode, encode,
+};
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
 use std::net::{IpAddr, SocketAddr};
@@ -141,5 +143,35 @@ proptest! {
     #[test]
     fn peer_decode_never_panics(bytes in proptest::collection::vec(any::<u8>(), 0..32)) {
         std::hint::black_box(PeerMsg::decode(&bytes));
+    }
+
+    /// 13-path-control.md, invariant 9: every valid list roundtrips.
+    #[test]
+    fn every_candidates_message_roundtrips(
+        addrs in proptest::collection::vec(addr(), 0..=MAX_CANDIDATES),
+    ) {
+        let addrs: Vec<SocketAddr> = addrs.into_iter().map(ObservedAddr::addr).collect();
+        let Some(c) = Candidates::try_new(addrs.clone()) else {
+            // Rule 27 refused an address: it names no host.
+            prop_assume!(false);
+            return Ok(());
+        };
+        prop_assert_eq!(c.addrs(), &addrs[..]);
+        let mut wire = Vec::new();
+        c.encode(&mut wire);
+        prop_assert_eq!(wire.len(), 2 + 18 * addrs.len());
+        prop_assert_eq!(Candidates::decode(&wire), Some(c));
+    }
+
+    /// 13-path-control.md, invariant 9: no panic on any bytes, a `0x32` first byte included.
+    #[test]
+    fn candidates_decode_never_panics(
+        n in any::<u8>(),
+        bytes in proptest::collection::vec(any::<u8>(), 0..200),
+    ) {
+        let mut wire = vec![0x32, n];
+        wire.extend_from_slice(&bytes);
+        std::hint::black_box(Candidates::decode(&wire));
+        std::hint::black_box(Candidates::decode(&bytes));
     }
 }

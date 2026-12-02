@@ -2,6 +2,7 @@
 #![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 #![deny(clippy::cast_possible_truncation)]
 
+mod candidates;
 mod client;
 mod codec;
 mod engine;
@@ -9,6 +10,7 @@ mod peer;
 mod probe;
 mod table;
 
+pub use candidates::{Candidates, MAX_CANDIDATES};
 pub use client::{
     ClientEvent, ID_MISMATCH_LIMIT, IdError, KEEPALIVE_INTERVAL, REGISTER_FAST, REGISTER_RETRY,
     RelayClient, SILENCE_LIMIT,

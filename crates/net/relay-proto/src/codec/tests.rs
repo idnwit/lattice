@@ -75,7 +75,7 @@ fn error_codes_are_stable_and_namespaced() {
 #[test]
 fn unknown_relay_type_is_rejected_not_panicking() {
     assert_eq!(decode(&[0x3F, 1, 2]), Err(CodecError::UnknownType));
-    // `PUNCH_REQ` and `PUNCH_GO` stay reserved until M2.5 (Relay rule 14).
+    // The dropped `PUNCH_REQ` and `PUNCH_GO` stay unassigned (Relay rule 14; D63).
     assert_eq!(decode(&[0x20; 64]), Err(CodecError::UnknownType));
     assert_eq!(decode(&[0x21; 64]), Err(CodecError::UnknownType));
     assert_eq!(
