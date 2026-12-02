@@ -1,0 +1,59 @@
+# lattice-link
+
+Peer connectivity under QUIC: relay registrations, peer pings, paths and virtual peer
+addresses. The L1 adapter that `lattice-quic` runs over (D64).
+
+## Responsibilities
+
+- [`NetCore`]: the sans-IO connection core of a node. It owns the relay registrations (home
+  plus each dialed peer's relay), the path of every peer with the peer ping, and wake
+  detection (10-netcore.md, 13-path-control.md; D55, D58).
+- [`VirtualAddrs`]: one stable virtual address per peer NodeId, what QUIC sees instead of a
+  real path (01-transport.md, Paths rules 8–9).
+- [`Nonces`]: `REGISTER` nonces from the OS CSPRNG, or from a seed in tests.
+- [`MAX_PEERS`], [`same_endpoint`]: the peer bound and address equality both maps use.
+
+Owner docs: `docs/architecture/15-link.md` (crate boundary, steps),
+`docs/architecture/10-netcore.md`, `docs/architecture/13-path-control.md`.
+
+Not responsible for:
+
+- QUIC. Only `lattice-quic` names `quinn-proto` types; its `Node` is the one caller of
+  [`NetCore`] (D56).
+- The relay wire and the registration FSM: `lattice-relay-proto`.
+- I/O, clocks and randomness. Every event carries `now` and `wall`; the owner task of
+  `lattice-quic` drives the socket.
+
+D64 step 1 holds only the moved core. The link handshake, link peers, the dial flow, the
+socket shell and the `LinkHandle` land in later steps (15-link.md › Steps).
+
+## Design
+
+- One caller, one event at a time through `&mut self`: [`NetCore::handle`] takes an
+  [`Event`] and returns a [`Step`] of [`Action`]s and, for a `RECV` of QUIC, the packet's
+  source and range. [`NetCore::deadline`] says when the next `Tick` is due.
+- [`Status`] is a peer's route and health from pings; `lattice-quic` turns it into
+  `LinkStatus` and pokes.
+- The `core` module imports no async runtime, socket or clock (test
+  `core_has_no_io_imports`; .rules/verification.md, rule 2).
+
+Feature `harness` (dev-dependencies only) adds test views of `NetCore`'s state for the
+`Node` harness tests of `lattice-quic` (15-link.md › Harness).
+
+## Usage
+
+```rust
+use lattice_key::{NodeKey, SecretKeyBytes};
+use lattice_link::{Event, NetCore, Nonces, VirtualAddrs};
+use std::sync::Arc;
+use std::time::Duration;
+
+let key = Arc::new(NodeKey::from_secret(SecretKeyBytes::new([1; 32])));
+let mut core = NetCore::new(key.clone(), None, Nonces::seeded([7; 32]));
+let step = core.handle(Duration::ZERO, 1_700_000_000_000, Event::NetworkChanged);
+assert!(step.actions.is_empty(), "no relay, no peer: nothing to send");
+
+let mut vaddrs = VirtualAddrs::default();
+let addr = vaddrs.addr_of(key.node_id()).expect("room for a peer");
+assert_eq!(vaddrs.node_at(addr), Some(key.node_id()));
+```

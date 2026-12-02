@@ -10,12 +10,11 @@
 //! virtual address goes through it (rule 10). One UDP socket carries relay and direct
 //! traffic and both legs of the dial race (rule 8).
 
-use crate::core::netcore::{Event, NetCore, Nonces};
-use crate::core::vaddr::VirtualAddrs;
 use crate::msg::{CallId, Cmd, ConnKey, NewConn, Signal, Value};
 use crate::tls::Identity;
 use bytes::BytesMut;
 use lattice_key::{NodeId, NodeKey};
+use lattice_link::{Event, NetCore, Nonces, VirtualAddrs};
 use lattice_transport::{HomeRelay, PathKind, RelayStatus, TransportError};
 use quinn_proto::{DatagramEvent, Endpoint, Incoming};
 use std::collections::{BTreeMap, VecDeque};

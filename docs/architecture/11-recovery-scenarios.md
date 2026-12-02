@@ -5,7 +5,7 @@ Owns: the timestamped event sequences that prove fast recovery, and the TTR each
 
 ## Summary
 
-Each scenario is one `NetCore` test (`lattice-quic`, module `netcore`). The events in the table go in at their times, and the actions and state must match. A test feeds each relay answer at the assumed RTT. No test simulates a network. S4, S8 and S11 are two-`Node` harness tests instead (12-node.md, rule 23): they also show quinn-proto's and the relay's part.
+Each scenario is one `NetCore` test (`lattice-link`, module `netcore`). The events in the table go in at their times, and the actions and state must match. A test feeds each relay answer at the assumed RTT. No test simulates a network. S4, S8 and S11 are two-`Node` harness tests instead (12-node.md, rule 23): they also show quinn-proto's and the relay's part.
 Bare rule numbers refer to 10-netcore.md; "Node rule" to 12-node.md; "Path rule" to 13-path-control.md; "Relay rule" and "Paths rule" to 01-transport.md.
 
 ## Assumptions

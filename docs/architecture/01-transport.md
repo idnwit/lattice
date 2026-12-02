@@ -164,7 +164,7 @@ Checks per [.rules/verification.md](../../.rules/verification.md).
 
 ## NetCore (fast recovery)
 
-Every connection decision of a node lives in `NetCore`, a sans-IO module of `lattice-quic` (D55), moving to `lattice-link` (D64). It owns the `RelayClient`s and the peer routes. The node's owner task (D56) feeds it four events (`Recv`, `Tick`, `NetworkChanged`, `SendFailed`) and executes two actions (`Send`, `Status`).
+Every connection decision of a node lives in `NetCore`, a sans-IO module of `lattice-link` (D55; moved out of `lattice-quic` in D64 step 1). It owns the `RelayClient`s and the peer routes. The node's owner task (D56) feeds it four events (`Recv`, `Tick`, `NetworkChanged`, `SendFailed`) and executes two actions (`Send`, `Status`).
 
 - A network change or a wake makes every registration suspect: the node re-registers at once.
 - Every second the node pings each peer on each path (D58; [13-path-control.md](13-path-control.md)). A peer whose paths all missed 2 pings is stalled, and a dead relay path re-registers at once.

@@ -6,8 +6,9 @@ QUIC over our own UDP paths: the L1 adapter.
 
 - Implement `lattice_transport::Transport` and `Conn` ([`QuicTransport`], [`QuicConn`]) over
   one sans-IO `Node` on `quinn-proto` (D56).
-- Own the relay registrations and the route of every peer (`NetCore`). QUIC sees one stable
-  virtual address per peer NodeId; `Node` picks the path under it.
+- Drive `lattice-link`'s `NetCore`, which owns the relay registrations and the route of every
+  peer. QUIC sees one stable virtual address per peer NodeId (`lattice-link`'s
+  `VirtualAddrs`); `Node` picks the path under it.
 - Bind TLS 1.3 to the node key.
 - Dial a contact by the dial rule ([`QuicTransport::dial_at`]; D54).
 
@@ -56,13 +57,12 @@ Key items:
 
 ## Modules
 
-Each module uses only the ones below it: `api → owner → node → core → msg`.
+Each module uses only the ones below it: `api → owner → node → msg`.
 
 - `api`: the public handles and the dial rule; each call goes to the owner loop.
 - `owner`: the tokio owner loop; it builds the channel ends the handles are made of.
-- `node`: the sans-IO `Node` over quinn-proto and `NetCore`.
-- `core`: `NetCore` (registrations, peer pings, path liveness; 10-netcore.md,
-  13-path-control.md) and the virtual peer addresses.
+- `node`: the sans-IO `Node` over quinn-proto and `lattice-link`'s `NetCore` (registrations,
+  peer pings, path liveness; 10-netcore.md, 13-path-control.md) and virtual peer addresses.
 - `msg`: commands, replies and signals shared by all of them.
 
 ## Usage

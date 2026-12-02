@@ -4,8 +4,8 @@
 
 use super::race::Won;
 use super::{QuicConn, QuicTransport};
-use crate::msg::same_endpoint;
 use lattice_key::NodeId;
+use lattice_link::same_endpoint;
 use lattice_relay_proto::ProbeAnswer;
 use lattice_transport::{Conn, PathKind, TransportError};
 use std::net::SocketAddr;

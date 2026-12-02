@@ -3,7 +3,6 @@
 mod advertise;
 mod api;
 mod config;
-mod core;
 mod msg;
 mod node;
 mod owner;

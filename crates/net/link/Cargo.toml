@@ -1,0 +1,29 @@
+[package]
+name = "lattice-link"
+description = "Authenticated peer connectivity under QUIC: relay registrations, peer pings, paths and virtual peer addresses (sans-IO core)."
+readme = "README.md"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# Test-only views of `NetCore`'s state, for the `Node` harness of `lattice-quic`'s tests
+# (15-link.md › Harness). Enabled only by dev-dependencies.
+harness = []
+
+[dependencies]
+# `REGISTER` nonces from a seed (10-netcore.md › State).
+blake3.workspace = true
+lattice-key.workspace = true
+lattice-relay-proto.workspace = true
+lattice-transport.workspace = true
+tracing.workspace = true
+
+# Test-only: `NetCore` property tests (10-netcore.md › Invariants).
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

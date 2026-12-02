@@ -15,17 +15,17 @@ Every scenario is a test that feeds a timestamped event sequence. No test simula
 
 | Part | Crate | Kind |
 |---|---|---|
-| `NetCore` | `lattice-quic`, module `core::netcore` (grew from `socket/relays.rs`); `lattice-link`, module `core`, from D64 step 1 ([15-link.md](15-link.md)) | sans-IO module |
+| `NetCore` | `lattice-link`, module `core::netcore` (grew from `socket/relays.rs`; moved out of `lattice-quic` in D64 step 1, [15-link.md](15-link.md)) | sans-IO module |
 | `RelayClient` (one per registration) | `lattice-relay-proto` | sans-IO, existing |
 | `Node` and owner loop ([12-node.md](12-node.md)) | `lattice-quic` | `Node`: sans-IO over `quinn-proto` 0.11.19. Owner loop: thin tokio shell (D56) |
 | `Link` | `lattice-deck-core` (`reconnect.rs`) | sans-IO, extends `Backoff` |
 | OS events (`NWPathMonitor`, wake) | `lattice-deck` (`os.rs`, macOS), through NSH's `network()` and `wake_count()` | I/O |
 
-`NetCore` needs `lattice-relay-proto`, which `lattice-transport` may not reach (.rules/architecture.md, rule 1). D64 gives it its own crate, `lattice-link`, between `lattice-relay-proto` and `lattice-quic`, with the link handshake, the peers, the path selector and the punch rounds (13-path-control.md › Selector, Direct paths). Until D64 step 1 lands, it is a sans-IO module of `lattice-quic`.
+`NetCore` needs `lattice-relay-proto`, which `lattice-transport` may not reach (.rules/architecture.md, rule 1). D64 gives it its own crate, `lattice-link`, between `lattice-relay-proto` and `lattice-quic`, with the link handshake, the peers, the path selector and the punch rounds (13-path-control.md › Selector, Direct paths). Step 1 moved it there; the rest lands in later steps.
 
 Ownership (D56): `Node` is `NetCore`'s only caller, through `&mut self`, one event at a time. No lock or atomic guards it. Others see data derived from it only through the per-connection status the owner loop publishes (12-node.md, rule 12).
 
-The `netcore` module imports no `tokio`, `quinn`, `std::net::UdpSocket`, `Instant::now` or `SystemTime::now`. Check: test `netcore_has_no_io_imports` scans the module's source files for these paths.
+The `netcore` module imports no `tokio`, `quinn`, `std::net::UdpSocket`, `Instant::now` or `SystemTime::now`. Check: test `netcore_has_no_io_imports` scans the module's source files for these paths; `core_has_no_io_imports` scans the whole `core` module of `lattice-link`.
 ~~TBD: move `NetCore` to a row-3 core crate (`lattice-netcore`, a `brickie design` change) if the module boundary proves weak?~~ Resolved by D64: `lattice-link`.
 
 ## State
@@ -150,7 +150,7 @@ Callers' existing methods do not change; two are added (01-transport.md › Tran
 
 ## Invariants
 
-Checks per [.rules/verification.md](../../.rules/verification.md). Every test below is a pure event-sequence test: timestamped events in, actions and state out. Module: `lattice-quic` `core::netcore` (`lattice-link` `core` after D64 step 1), unless named. `Node`, socket and handle invariants: [12-node.md](12-node.md) › Invariants.
+Checks per [.rules/verification.md](../../.rules/verification.md). Every test below is a pure event-sequence test: timestamped events in, actions and state out. Module: `lattice-link` `core::netcore`, unless named. `Node`, socket and handle invariants: [12-node.md](12-node.md) › Invariants.
 
 1. A send error is packet loss, never a quinn-proto error (rules 17–19). Check: `a_send_failure_is_a_loss_not_an_error`; end to end: 12-node.md, invariant 1.
 2. `NetworkChanged` sends one `REGISTER` per registration that is not stopped, in the same step; a `REG_OK` for either of the last 2 `REGISTER`s counts (rule 13). Check: `network_change_reregisters_every_relay_at_once`, `a_reg_ok_for_one_of_the_last_2_registers_counts`.

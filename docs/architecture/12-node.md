@@ -83,7 +83,7 @@ TODO: quinn-proto does not say which timer is next, so another one (an ACK delay
 
 `QuicTransport`, `QuicConn`, `QuicSend` and `QuicRecv` are the handles. They implement the `Transport`, `Conn` and stream traits themselves: no wrapper sits between them and the owner. Callers' existing `Transport` and `Conn` methods do not change; two are added (01-transport.md › Transport trait).
 
-Modules of `lattice-quic`, each using only the ones below it: `api` (the handles and the dial rule) → `owner` (the loop; it builds the channel ends a handle is made of) → `node` (`Node`) → `core` (`NetCore`, virtual addresses) → `msg` (commands, replies, signals).
+Modules of `lattice-quic`, each using only the ones below it: `api` (the handles and the dial rule) → `owner` (the loop; it builds the channel ends a handle is made of) → `node` (`Node`) → `msg` (commands, replies, signals). `NetCore` and the virtual addresses come from `lattice-link` (D64 step 1).
 
 16. A handle sends a `Command` on a bounded `mpsc::Sender<Cmd>` and gets its reply on a oneshot. Reads are pushed instead (rule 17).
 17. Read: the loop pushes reads. Each receive half has its own bounded channel of `READ_CHUNKS` = 8 chunks (proposed); a chunk holds at most 64 KiB (proposed).

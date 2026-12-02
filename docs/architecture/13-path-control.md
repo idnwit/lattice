@@ -156,7 +156,7 @@ IPv4 sizes; IPv6 adds 20 bytes per packet. `PEER_PING`/`PEER_PONG` are 9 bytes; 
 
 ## Test plan
 
-Pure `NetCore` event sequences (`lattice-quic`, module `netcore`; `lattice-link` from D64 step 1). No test simulates a network. Scenario timelines: [11-recovery-scenarios.md](11-recovery-scenarios.md) (S9 is the direct failover). The two-`Node` harness runs the end-to-end direct path tests.
+Pure `NetCore` event sequences (`lattice-link`, module `netcore`). No test simulates a network. Scenario timelines: [11-recovery-scenarios.md](11-recovery-scenarios.md) (S9 is the direct failover). The two-`Node` harness runs the end-to-end direct path tests.
 
 | Test | Asserts |
 |---|---|

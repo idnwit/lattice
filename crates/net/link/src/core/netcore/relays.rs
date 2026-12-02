@@ -3,7 +3,7 @@
 //! one retry timer (10-netcore.md, rules 8, 13, 14).
 
 use super::{Action, Ctx};
-use crate::msg::same_endpoint;
+use crate::core::same_endpoint;
 use lattice_key::NodeId;
 use lattice_relay_proto::{IdError, RelayClient};
 use lattice_transport::{HomeRelay, Registration, RelayError, RelayStatus, TransportError};
@@ -91,7 +91,7 @@ impl Reg {
 /// Whether a dial may use the registration at an address (01-transport.md, Connect
 /// sequence step 3).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Ready {
+pub enum Ready {
     /// Registered, with the relay id in use.
     Yes(Option<NodeId>),
     /// Not yet.

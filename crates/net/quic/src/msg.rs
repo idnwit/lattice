@@ -8,21 +8,12 @@ use lattice_transport::{CloseReason, HomeRelay, LinkStatus, TransportError};
 use quinn_proto::StreamId;
 use std::net::SocketAddr;
 
-/// Peers one node tracks at most: virtual addresses and `NetCore` peers (01-transport.md,
-/// Paths rule 9; proposed). A `RECV` can name any NodeId, so both maps are bounded.
-pub(crate) const MAX_PEERS: usize = 4_096;
-
 /// Chunks a receive half buffers at most: its channel's capacity, and the credit `Node`
 /// reads from quinn-proto against (12-node.md, rule 17; proposed).
 pub(crate) const READ_CHUNKS: usize = 8;
 
 /// One pushed read: bytes, the end (`None`), or the stream's error.
 pub(crate) type ReadItem = Result<Option<Bytes>, TransportError>;
-
-/// Same IP (v4-mapped equals v4) and port.
-pub(crate) fn same_endpoint(a: SocketAddr, b: SocketAddr) -> bool {
-    a.ip().to_canonical() == b.ip().to_canonical() && a.port() == b.port()
-}
 
 /// Names one command's reply. The owner loop assigns it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

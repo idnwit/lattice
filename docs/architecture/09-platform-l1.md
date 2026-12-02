@@ -33,7 +33,7 @@ Contract tests are `#[ignore = "contract: …"]`. Implementing a body un-ignores
 | `lattice-transport` | contract | implemented (traits, `PathInfo`, `LinkStatus`; `PathSelector` deleted in M2.16, D58) | 01-transport |
 | `lattice-relay-proto` | contract | implemented, tested (codec, token table, engine, client, peer control with signed `CANDIDATES`) | 01-transport (Relay wire format), 13-path-control |
 | `lattice-sync-proto` | contract | implemented, tested (framing, `StreamId`) | 02-sync (Wire messages) |
-| `lattice-link` | adapter | planned (D64): link handshake, peers, `NetCore`, registrations, dial flow, paths and punching; QUIC runs over it | 15-link, 10-netcore, 13-path-control |
+| `lattice-link` | adapter | D64 step 1 done: `NetCore` and the virtual addresses, with their tests, moved out of `lattice-quic`. Planned: link handshake, peers, dial flow, socket shell, handle, paths and punching | 15-link, 10-netcore, 13-path-control |
 | `lattice-quic` | adapter | direct-only mode and relay mode (relay path) implemented, tested; hole punching and `select` specified (M2.5, D63), code pending | 01-transport (Paths), 13-path-control |
 | `lattice-worker` | host | implemented, tested (apps runner with a fake daemon, host end to end over in-memory fakes) | 04-worker, 02-sync |
 | `lattice-deck-core` | host | implemented, tested (replica, link over a fake transport); no session or layout model yet | 05-deck, specs/03-sessions |

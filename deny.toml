@@ -28,11 +28,14 @@ deny = [
     { name = "lattice-proc-state", wrappers = ["latticed-proc"] },
     # Adapters: only binaries pick concrete I/O; hosts, contracts and the UI never do (rule 3).
     { name = "lattice-quic", wrappers = ["latticed", "lattice-deck"] },
+    # The link under the QUIC node (D64): only lattice-quic runs over it, until bins hold its
+    # handle (15-link.md › Edges, step 5).
+    { name = "lattice-link", wrappers = ["lattice-quic"] },
     { name = "lattice-wasm", wrappers = ["latticed", "lattice-deck"] },
     { name = "quinn-proto", wrappers = ["lattice-quic"] },
     { name = "wasmtime", wrappers = ["lattice-wasm"] },
-    # Relay wire: the QUIC node and the relay only; never sync, hosts or control.
-    { name = "lattice-relay-proto", wrappers = ["lattice-quic", "lattice-relay"] },
+    # Relay wire: the link, the QUIC node and the relay only; never sync, hosts or control.
+    { name = "lattice-relay-proto", wrappers = ["lattice-link", "lattice-quic", "lattice-relay"] },
     # Dir lock and atomic writes: binaries and the two node hosts (`worker/decks`, `deck/workers`
     # and `deck/settings.toml`); control stays sans-IO, the UI library never touches disk.
     { name = "lattice-files", wrappers = [
@@ -77,6 +80,7 @@ deny = [
         "latticed",
         "lattice-deck",
         "lattice-deck-core",
+        "lattice-link",
         "lattice-quic",
         "lattice-worker",
     ] },

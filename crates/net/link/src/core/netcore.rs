@@ -10,7 +10,7 @@
 //! seed in tests (.rules/verification.md, rule 2).
 
 mod config;
-#[cfg(test)]
+#[cfg(any(test, feature = "harness"))]
 mod inspect;
 mod nonce;
 mod path;
@@ -30,7 +30,7 @@ mod tests_retry;
 #[cfg(test)]
 mod tests_scenarios;
 
-use crate::msg::{MAX_PEERS, same_endpoint};
+use crate::core::{MAX_PEERS, same_endpoint};
 use lattice_key::{NodeId, NodeKey};
 use lattice_relay_proto::ClientEvent;
 use lattice_transport::HomeRelay;
@@ -40,9 +40,9 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
-pub(crate) use nonce::Nonces;
+pub use nonce::Nonces;
 use peer::Peer;
-pub(crate) use relays::Ready;
+pub use relays::Ready;
 use relays::{Reg, Relays};
 
 /// The node tick: every path of every peer gets a `PEER_PING` (13-path-control.md, rule 13;
@@ -53,7 +53,7 @@ pub(crate) const WAKE_JUMP: Duration = Duration::from_secs(5);
 
 /// The kind of a UDP send error (10-netcore.md › Events in).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FailKind {
+pub enum FailKind {
     /// `ENETUNREACH`, `EHOSTUNREACH`, `EADDRNOTAVAIL`, `ENETDOWN`: the interface is gone.
     Unreachable,
     /// Anything else, for example `ENOBUFS`.
@@ -62,7 +62,7 @@ pub(crate) enum FailKind {
 
 impl FailKind {
     /// The kind of an I/O error.
-    pub(crate) fn of(kind: std::io::ErrorKind) -> Self {
+    pub fn of(kind: std::io::ErrorKind) -> Self {
         use std::io::ErrorKind as K;
         match kind {
             K::NetworkUnreachable | K::HostUnreachable | K::AddrNotAvailable | K::NetworkDown => {
@@ -75,46 +75,65 @@ impl FailKind {
 
 /// One event in (10-netcore.md › Events in).
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum Event<'a> {
+pub enum Event<'a> {
     /// A datagram the node read whose first byte names a relay message.
-    Recv { from: SocketAddr, bytes: &'a [u8] },
+    Recv {
+        /// The datagram's source.
+        from: SocketAddr,
+        /// The whole datagram.
+        bytes: &'a [u8],
+    },
     /// The deadline passed: the next tick or a relay timer.
     Tick,
     /// An OS path change or a wake, from the host.
     NetworkChanged,
     /// A UDP send failed, other than `WouldBlock`.
-    SendFailed { to: SocketAddr, kind: FailKind },
+    SendFailed {
+        /// The send's destination.
+        to: SocketAddr,
+        /// The error's kind.
+        kind: FailKind,
+    },
 }
 
 /// A peer's link as `NetCore` sees it (10-netcore.md › Actions out).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Status {
-    pub(crate) peer: NodeId,
+pub struct Status {
+    /// The peer.
+    pub peer: NodeId,
     /// The relay the current path goes through: the path is `(relay, via)`.
-    pub(crate) via: SocketAddr,
+    pub via: SocketAddr,
     /// The current path's RTT from pings; zero before its first sample
     /// (13-path-control.md, rule 16).
-    pub(crate) rtt: Duration,
-    pub(crate) healthy: bool,
+    pub rtt: Duration,
+    /// From peer pings: false while no path is alive, true again at the next `PEER_PONG`
+    /// (10-netcore.md › Invariants).
+    pub healthy: bool,
     /// Ping each connection to `peer` (12-node.md, rule 13).
-    pub(crate) poke: bool,
+    pub poke: bool,
 }
 
 /// One action out, executed in order (rule 2).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Action {
+pub enum Action {
     /// One UDP send.
-    Send { to: SocketAddr, bytes: Vec<u8> },
+    Send {
+        /// The destination.
+        to: SocketAddr,
+        /// The datagram.
+        bytes: Vec<u8>,
+    },
     /// New route or health of a peer.
     Status(Status),
 }
 
 /// What one event gave.
 #[derive(Debug, Default)]
-pub(crate) struct Step {
-    pub(crate) actions: Vec<Action>,
+pub struct Step {
+    /// The actions, in order.
+    pub actions: Vec<Action>,
     /// A `RECV` of QUIC: the packet from `src` at this range of the datagram.
-    pub(crate) packet: Option<(NodeId, Range<usize>)>,
+    pub packet: Option<(NodeId, Range<usize>)>,
 }
 
 /// The clock of the previous event, for wake detection (rule 9).
@@ -125,7 +144,7 @@ struct Last {
 }
 
 /// The sans-IO connection core of one node (10-netcore.md › State).
-pub(crate) struct NetCore {
+pub struct NetCore {
     key: Arc<NodeKey>,
     relays: Relays,
     peers: BTreeMap<NodeId, Peer>,
@@ -152,7 +171,7 @@ struct Ctx<'a> {
 
 impl NetCore {
     /// A core registering at `home` (none in direct-only mode), signing with `key`.
-    pub(crate) fn new(key: Arc<NodeKey>, home: Option<HomeRelay>, mut nonces: Nonces) -> Self {
+    pub fn new(key: Arc<NodeKey>, home: Option<HomeRelay>, mut nonces: Nonces) -> Self {
         let base = nonces
             .next()
             .and_then(|n| {
@@ -174,7 +193,7 @@ impl NetCore {
     }
 
     /// Feeds one event at `now` and `wall` (UNIX ms); returns its actions (rules 1, 2).
-    pub(crate) fn handle(&mut self, now: Duration, wall_ms: u64, event: Event<'_>) -> Step {
+    pub fn handle(&mut self, now: Duration, wall_ms: u64, event: Event<'_>) -> Step {
         let woke = self.woke(now, wall_ms);
         if woke {
             tracing::debug!("wake: every registration is suspect");
@@ -325,7 +344,7 @@ impl NetCore {
 
     /// The earliest instant `NetCore` needs a `Tick` (rule 12): a registration's timer, or
     /// the next ping tick while a peer is tracked. `None`: nothing is due.
-    pub(crate) fn deadline(&self) -> Option<Duration> {
+    pub fn deadline(&self) -> Option<Duration> {
         let regs = self.relays.iter().filter_map(Reg::deadline);
         let tick = self.next_tick.filter(|_| !self.peers.is_empty());
         regs.chain(tick).min()

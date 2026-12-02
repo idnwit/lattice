@@ -2,16 +2,21 @@
 //! State; .rules/verification.md, rule 2).
 
 /// Where `REGISTER` nonces come from.
-pub(crate) enum Nonces {
+pub enum Nonces {
     /// A CSPRNG seeded from OS entropy. `None`: the OS has no randomness.
     Os(fn() -> Option<[u8; 16]>),
     /// `blake3::keyed_hash(seed, counter)`: the same seed, the same nonces.
-    Seeded { seed: [u8; 32], next: u64 },
+    Seeded {
+        /// The blake3 key.
+        seed: [u8; 32],
+        /// The counter of the next nonce.
+        next: u64,
+    },
 }
 
 impl Nonces {
     /// Seeded nonces, for tests.
-    pub(crate) fn seeded(seed: [u8; 32]) -> Self {
+    pub fn seeded(seed: [u8; 32]) -> Self {
         Self::Seeded { seed, next: 0 }
     }
 
