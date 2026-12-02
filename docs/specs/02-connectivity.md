@@ -13,8 +13,8 @@ The user's devices sync settings and layouts with each other directly. No server
 ## Link
 
 1. Connect = dial the worker's NodeId. Traffic flows over the relay immediately.
-2. In parallel, both sides probe for a direct path. When it works, traffic moves to it without interruption.
-3. Symmetric NAT or failed punch → stay on relay (`staying on relay (rtt 64ms)`).
+2. In parallel, both sides probe for a direct path: they swap candidates through the relay and ping them for 5 s (architecture/13-path-control.md, rules 26–31; D63). A direct path carries traffic only after an authenticated QUIC packet came from it. Then traffic moves to it after 2 better ping rounds, without interruption.
+3. Symmetric NAT or failed punch → stay on relay (`staying on relay (rtt 64ms)`). A node punches again after a network change, a wake or a new observed address, never periodically. Losing the direct path falls back to the relay 2–3 s after the failure, on the same connection (FR9).
 4. Path changes (NAT rebinding, wifi → cellular) migrate inside the same QUIC connection. Sessions do not restart. Timing: Fast recovery below.
 5. Lost connection (e.g. mobile app backgrounded) → reconnect and resume every stream from its cursor. Workers keep all state.
 6. Link type and RTT are always visible: worker card, pane header, status bar (`direct · 18ms`, `relay · 64ms`). The RTT comes from the peer ping: the minimum of the current path's last 3 samples (D58). A `stalled` link shows no RTT (Link states).
@@ -81,7 +81,7 @@ Mechanism: [architecture/10-netcore.md](../architecture/10-netcore.md). Scenario
 | FR8 | Input while `stalled` stays on the same connection and arrives in order on recovery. Input while `lost` is dropped and shown (rule 12), never replayed late |
 | FR9 | A node selects a good path within 1–3 s of a path failure or of a better path appearing, without flapping. Latency is known while some path is alive; a `stalled` link has no alive path, so it shows no RTT (owner; D58). Failover: the switch comes 2–3 s after the failure. Its TTR adds 2 RTTs of the new path for QUIC, so it may reach 3 s + 2 RTTs (3.12 s at a 60 ms RTT); the 1–3 s bound is on path selection. Upgrade: after 2 better ping rounds, 2–3 s after the path appears (architecture/13-path-control.md) |
 
-Scope: relay mode. Direct-only (`none`) pings its direct path like any other (D58); hole punching waits for M2.5. Out of scope: multipath, a TCP fallback, iOS background sockets, failover between relays, updating saved contacts (rule 31; follow-up). For M2.5: the direct path under the ping-based selector (D58), re-punch after a network change, DNS re-resolve and dual stack, 0-RTT.
+Scope: relay mode. Direct-only (`none`) pings its direct path like any other (D58). Hole punching and the selector landed with M2.5 (D63). Out of scope: multipath, a TCP fallback, iOS background sockets, failover between relays, updating saved contacts (rule 31; follow-up), DNS re-resolve and dual stack, port mapping, birthday probing, 0-RTT.
 
 Input notice. One line in the pane, above its input, never in the terminal output. A viewer draws its own prompt or input inside its view tree, so the deck draws the notice under the viewer, at the bottom of the pane. A deck-drawn input (mobile extra keys and input bar) goes under the notice, as on the canvas:
 
@@ -103,7 +103,7 @@ Input notice. One line in the pane, above its input, never in the terminal outpu
 
 ## Relay (M2)
 
-Implemented (M2.8) in `lattice-relay-proto`, `lattice-quic` and `latticed`: rules 16–17 and 19–24. Rule 26 is parked until M2.10: no code measures the relay RTT. The worker pins in `config.toml`. Implemented (M2.13, D54): the address form, the dial rule 19a and rule 21a, the deck's relay setting and pin in `lattice-deck`. Planned: the status display (M2.10), and the direct upgrade of rule 19 (M2.5).
+Implemented (M2.8) in `lattice-relay-proto`, `lattice-quic` and `latticed`: rules 16–17 and 19–24. Rule 26 is parked until M2.10: no code measures the relay RTT. The worker pins in `config.toml`. Implemented (M2.13, D54): the address form, the dial rule 19a and rule 21a, the deck's relay setting and pin in `lattice-deck`. Implemented (M2.5, D63): the direct upgrade of rule 19. Planned: the status display (M2.10).
 
 Mechanism: [architecture/01-transport.md](../architecture/01-transport.md) › Connect sequence, and Relay wire format rules 24–28 (relay id pin). Settings: [10-settings.md](10-settings.md).
 
@@ -112,7 +112,7 @@ Mechanism: [architecture/01-transport.md](../architecture/01-transport.md) › C
 16. A node registers at its home relay on start and keeps the registration alive. Keepalive every 25 s (01-transport.md, Relay rule 3).
 17. Once registered (`REG_OK`), the node has a **public address**: `udp://<its node id>@<relay host>:<relay port>` (01-pairing.md › Contact; D54). It is the node's only published contact point. A node with relay `none` is reached at `udp://<its node id>@<ip>:<port>` instead. Either one is the node's **contact** (glossary).
 18. Relay first: a node with a home relay hands out its public address (invite, `PairRequest`, user Doc), and only while registered. It never hands out its direct address. With relay `none` it hands out its direct address.
-19. To connect to node X, the dialer uses X's contact `udp://X@host:port`. When `host:port` is a relay (rule 19a), it registers there unless it is registered there already. It sends QUIC through `SEND` at once (relay first), then upgrades to direct by hole punching when possible (M2.5). The relay stays as backup. When `host:port` is X itself, the dialer sends QUIC to it directly.
+19. To connect to node X, the dialer uses X's contact `udp://X@host:port`. When `host:port` is a relay (rule 19a), it registers there unless it is registered there already. It sends QUIC through `SEND` at once (relay first), then upgrades to direct by hole punching when possible (rule 2; M2.5). The relay stays as backup. When `host:port` is X itself, the dialer sends QUIC to it directly.
 19a. Dial rule (D54). The contact does not say whether `host:port` is a relay. The dialer finds out by a race:
    1. Resolve. The dialer resolves `host` once per dial. It takes the first address, in resolver order, of its socket's family (deck: IPv4; worker: the family of `listen.addr`). No such address fails the dial with `transport.unresolved` (proposed).
    2. Home relay. When that address is the dialer's own home relay, it dials through its home registration. No race runs.

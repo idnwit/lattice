@@ -1,11 +1,11 @@
 # 10 — NetCore and fast recovery (L1)
 
 Status: draft
-Owns: NetCore (the sans-IO connection core of a node), its events, actions, timers and routes; the deck `Link` FSM. Peer ping, path liveness, health, and the selector (parked until M2.5): [13-path-control.md](13-path-control.md) (D58). The `Node` and owner loop that run it: [12-node.md](12-node.md). User-visible requirements: [specs/02-connectivity.md](../specs/02-connectivity.md) › Fast recovery. Decision: D55.
+Owns: NetCore (the sans-IO connection core of a node), its events, actions, timers and routes; the deck `Link` FSM. Peer ping, path liveness, health, the selector and direct paths (punching, validation): [13-path-control.md](13-path-control.md) (D58, D63). The `Node` and owner loop that run it: [12-node.md](12-node.md). User-visible requirements: [specs/02-connectivity.md](../specs/02-connectivity.md) › Fast recovery. Decision: D55.
 
 ## Summary
 
-Every connection decision of a node lives in one sans-IO struct, `NetCore`. It lives inside the node's sans-IO `Node`, next to the quinn-proto endpoint (D56; [12-node.md](12-node.md)). `Node` feeds it four events and executes its two actions. Nothing takes a lock.
+Every connection decision of a node lives in one sans-IO struct, `NetCore`. It lives inside the node's sans-IO `Node`, next to the quinn-proto endpoint (D56; [12-node.md](12-node.md)). `Node` feeds it five events and executes its three actions. Nothing takes a lock.
 A network change or a wake makes every relay registration suspect, so the node re-registers at once. It never waits for `KEEPALIVE` or `SILENCE_LIMIT`.
 Every second it pings each peer on each path (D58; [13-path-control.md](13-path-control.md)). Liveness, health and the link RTT come only from those pings.
 quinn stays path-blind on virtual addresses (D3). One QUIC connection survives Wi-Fi switches, cellular handovers and outages up to `SURVIVE_OUTAGE`.
@@ -21,7 +21,7 @@ Every scenario is a test that feeds a timestamped event sequence. No test simula
 | `Link` | `lattice-deck-core` (`reconnect.rs`) | sans-IO, extends `Backoff` |
 | OS events (`NWPathMonitor`, wake) | `lattice-deck` (`os.rs`, macOS), through NSH's `network()` and `wake_count()` | I/O |
 
-`NetCore` needs `lattice-relay-proto`. `lattice-transport` shares its row, so it may not depend on it (.rules/architecture.md, rule 1). `lattice-quic` (row 2) reaches it. So `NetCore` is a sans-IO module there, as `latticed-proc` keeps its journal core. The path selector lands in this module with M2.5 (13-path-control.md › Selector).
+`NetCore` needs `lattice-relay-proto`. `lattice-transport` shares its row, so it may not depend on it (.rules/architecture.md, rule 1). `lattice-quic` (row 2) reaches it. So `NetCore` is a sans-IO module there, as `latticed-proc` keeps its journal core. The path selector and the punch rounds live in this module too (13-path-control.md › Selector, Direct paths).
 
 Ownership (D56): `Node` is `NetCore`'s only caller, through `&mut self`, one event at a time. No lock or atomic guards it. Others see data derived from it only through the per-connection status the owner loop publishes (12-node.md, rule 12).
 
@@ -33,7 +33,8 @@ TBD: move `NetCore` to a row-3 core crate (`lattice-netcore`, a `brickie design`
 | Field | Content |
 |---|---|
 | registrations | Home plus each dialed peer's relay (01-transport.md, Connect sequence step 7). Each: address, `RelayClient` (with its one retry timer), users |
-| peers | Per peer: its one path (route, `rtts[3]`, `missed`, last `PEER_PING` `t`; 13-path-control.md), `healthy`, last `Status` sent. M2.5 adds a path list and `current` |
+| peers | Per peer: its path list and `current` (each path: route, `rtts[3]`, `missed`, last `PEER_PING` `t`, `fresh`, `better`, validated, probes; 13-path-control.md), its candidates and punch round, last `Status` sent |
+| LAN addresses | The node's own LAN candidates, from the owner loop (13-path-control.md, rule 26) |
 | ping base | Random 64-bit base of `PEER_PING` `t`, drawn at start (13-path-control.md, rule 1) |
 | `last_tick` | Monotonic and wall time of the previous event, and the next tick |
 | key, RNG | Node key for `REGISTER`. Nonce RNG: a CSPRNG seeded from OS entropy in production, a fixed seed in tests (.rules/verification.md, rule 2) |
@@ -50,6 +51,7 @@ A suspect round runs while a registration re-registers until its `REG_OK`. Each 
 | `Tick` | — | The deadline `NetCore` returned: the next 1 s tick or a `RelayClient` timer (13-path-control.md, rule 13) |
 | `NetworkChanged` | — | Host: OS path change or wake (deck: `NWPathMonitor`, wake notification) |
 | `SendFailed` | `to`, `kind`: `unreachable` (`ENETUNREACH`, `EHOSTUNREACH`, `EADDRNOTAVAIL`, `ENETDOWN`) or `other` | Any UDP send of the node that returned an error other than `WouldBlock` |
+| `Validated` | `peer`, `from` | `Node`: a raw QUIC datagram from `from` gave the peer's connection a new frame (13-path-control.md, rule 34; 12-node.md, rule 11a) |
 
 Every event also carries `now`, monotonic time since the node started, and `wall`, the wall clock in UNIX ms. Each call returns its actions and the next deadline.
 
@@ -59,8 +61,9 @@ Every event also carries `now`, monotonic time since the node started, and `wall
 |---|---|---|
 | `Send` | `to`, `bytes` | One UDP send. An error becomes `SendFailed`; nothing else sees it |
 | `Status` | `peer`, `path`, `healthy`, `poke` | Publishes `path` and `healthy` to the peer's connections (Contract below). `poke: true` pings each connection to `peer` (12-node.md, rule 13) |
+| `Probe` | `peer`, `to` | Pings the peer's relay connections and sends their next QUIC datagram raw to `to` (13-path-control.md, rule 33; 12-node.md, rule 11b) |
 
-Config calls are not events: `set_home`, `acquire`, `release`, `route` and `forget` (the last connection to a peer is gone) keep their meaning (`netcore/config.rs`). No relay RTT is sampled (specs/02-connectivity.md, rule 26: parked until M2.10). The link RTT the UI shows is `PathInfo.rtt` from pings (13-path-control.md, rule 16), in the connection's status `watch` (12-node.md, rule 12).
+Config calls are not events: `set_home`, `acquire`, `release`, `route`, `route_direct`, `set_lan` (the LAN addresses) and `forget` (the last connection to a peer is gone) keep their meaning (`netcore/config.rs`). `route` returns the `CANDIDATES` announce of a new peer (13-path-control.md, rule 28). No relay RTT is sampled (specs/02-connectivity.md, rule 26: parked until M2.10). The link RTT the UI shows is `PathInfo.rtt` from pings (13-path-control.md, rule 16), in the connection's status `watch` (12-node.md, rule 12).
 
 ## Rules
 
@@ -73,18 +76,18 @@ Config calls are not events: `set_home`, `acquire`, `release`, `route` and `forg
 
 3. A datagram from a relay `NetCore` neither holds nor is registering at is dropped (01-transport.md, Paths rule 10).
 4. A relay message goes to its registration's `RelayClient`; Relay rules 15, 16 and 22 hold. Only a `REG_OK` for one of the last 2 `REGISTER`s counts (rule 13). The client sends with its old token until the matching `REG_OK`. The relay drops those `SEND`s once it processed the new `REGISTER` (Relay rule 9), and quinn retransmits them.
-5. A `REG_OK` the client accepts ends the suspect round. It sends `Status{poke: true}` and a `PEER_PING` to every peer routed through that registration (13-path-control.md, rule 19).
+5. A `REG_OK` the client accepts ends the suspect round. It sends `Status{poke: true}`, a `PEER_PING` and a `CANDIDATES` to every peer routed through that registration, and starts a punch round to each (13-path-control.md, rules 19, 28, 30).
 6. A relay `PONG` (`0x04`) with an unchanged observed address changes nothing in `NetCore` (`ClientEvent::Pong`). A relay `PONG` with a new observed address makes the client suspect, unless it retries already (Relay rule 16). Its `REG_OK` pokes (rule 5).
 7. A `RECV` from a tracked peer routes the peer through that relay (Connect sequence step 6). Only `route` tracks a peer: a dial through a relay, or `Node` once an inbound connection through it is up. A `RECV` from any other source is only a packet for the endpoint, so junk sources cost no state. A changed route sends `Status{poke: false}` with the new `path`. A QUIC `RECV` never changes path state or health (13-path-control.md, rule 20).
-7a. A `PEER_PING` or `PEER_PONG` (first byte `0x30` or `0x31`, raw or inside `RECV`) goes to 13-path-control.md, rules 1–8.
+7a. A `PEER_PING` or `PEER_PONG` (first byte `0x30` or `0x31`, raw or inside `RECV`) goes to 13-path-control.md, rules 1–8 and 31. A `CANDIDATES` (`0x32`) inside a `RECV` goes to rules 28–30; a raw one is dropped.
 
 ### `Tick`
 
 8. Due `REGISTER`s and `KEEPALIVE`s go out on the client's own timers (`netcore/relays.rs`, `Reg::drive`), at their own times (13-path-control.md, rule 13).
 9. Wake, checked on every event before its own rules, not only on a `Tick`: the `NetworkChanged` rules run when `wall` advanced at least `WAKE_JUMP` more than `now` since the previous event. This catches system sleep: monotonic clocks stop in it on macOS and Linux. A suspended process (iOS suspension, App Nap, `SIGSTOP`) is no wake: its peer pings catch a dead path 2–3 s after it resumes (rule 10).
-10. Ping tick, per peer: count a missed `PEER_PING` on its path, then send the next one (13-path-control.md, rules 7–15). `healthy` turns false when the path is dead: `Status{healthy: false, poke: false}`. It turns true on the next `PEER_PONG`, with a poke. This replaces the D55 stall check (D58). The selector joins the tick with M2.5 (rules 21–23).
+10. Ping tick, per peer: count a missed `PEER_PING` on each path, run the selector, then send the next ones (13-path-control.md, rules 7–15, 21–23, 33, 35). `healthy` turns false when no validated path is alive or new: `Status{healthy: false, poke: false}`. It turns true on the next `PEER_PONG`, with a poke. A switch sends `Status{poke: true}` with the new path. This replaces the D55 stall check (D58).
 11. A relay path that dies makes its registration suspect at once, unless it retries already (rules 13, 18; 13-path-control.md, rule 17). This covers a relay that lost its table, for example by a restart. It replaces the D55 stall probes.
-12. The next deadline is the earliest of the next tick, every `TICK`, and the `RelayClient` timers: retries, keepalives, silence (13-path-control.md, rule 13; proposed).
+12. The next deadline is the earliest of the next tick, every `TICK`, the next punch `PEER_PING` of a running round, and the `RelayClient` timers: retries, keepalives, silence (13-path-control.md, rules 13, 30; proposed).
 
 ### `NetworkChanged`
 
@@ -110,6 +113,7 @@ All values are proposed.
 | `TICK`, `MISSED_DEAD` | 13-path-control.md › Tick and liveness | Rules 10–12 |
 | `REGISTER_FAST` | 1 s; doubles per unanswered retry, up to `REGISTER_RETRY` (`lattice-relay-proto`) | Rules 13, 14 |
 | `WAKE_JUMP` | 5 s | Rule 9 |
+| `PUNCH_INTERVAL`, `PUNCH_BUDGET`, `MAX_CANDIDATES`, `VALIDATE_TRIES` | 13-path-control.md › Direct paths | Rules 5, 7a, 10, 12 |
 
 ## Contract (`lattice-transport`)
 
@@ -118,7 +122,8 @@ Callers' existing methods do not change; two are added (01-transport.md › Tran
 - `Transport::network_changed(&self)`: the host forwards an OS path change or a wake. It never blocks; changes coalesce (12-node.md, rule 19). It becomes `NetworkChanged`.
 - `async fn status_changed(&mut self) -> Result<LinkStatus, TransportError>` on `Conn`: the connection's next `LinkStatus{path, healthy}`, where `path` is a `PathInfo` that carries the RTT; the first call on each handle returns the current value at once. Once the connection ended, it returns the connection's error on every call: that is `Link`'s "connection ended" input (01-transport.md, Transport trait rule 5). It is runtime-agnostic: `lattice-transport` gets no tokio dependency. `lattice-quic` backs it with a tokio `watch` (12-node.md, rule 12).
 - `PathInfo.rtt` is the RTT of the peer's path from pings: the minimum of its last 3 samples (13-path-control.md, rule 16). quinn-proto's RTT is not shown.
-- Direct-only mode (relay `none`) runs in the same `Node` with no home registration. A direct connection is a path like any other: one direct entry, pinged raw every tick (`route_direct`). So `healthy` and `PathInfo.rtt` come from pings there too, and a dead peer shows `stalled` 2–3 s after it fails. A peer already tracked through a relay keeps its relay path until M2.5.
+- Direct-only mode (relay `none`) runs in the same `Node` with no home registration. A direct connection is a path like any other: one direct entry, pinged raw every tick (`route_direct`). So `healthy` and `PathInfo.rtt` come from pings there too, and a dead peer shows `stalled` 2–3 s after it fails. A peer already tracked through a relay keeps its path list: a direct connection's address carries only that connection's packets, so it never joins the list of the relay connection.
+- `PathInfo.kind` is the kind of the current path: `relay`, or `direct` once `select` switched to a direct path (13-path-control.md, rule 15).
 
 ## Link (deck)
 
@@ -156,7 +161,7 @@ Checks per [.rules/verification.md](../../.rules/verification.md). Every test be
 6. Only a `REG_OK` for one of the last 2 `REGISTER`s counts, and the client keeps its old token until one (rule 4). Check: `a_reg_ok_for_one_of_the_last_2_registers_counts`, `the_client_keeps_its_token_until_the_matching_reg_ok`; `lattice-relay-proto`: `a_reg_ok_matching_either_of_the_last_2_nonces_is_accepted`.
 7. A peer is unhealthy exactly when its path is dead, and heals with a poke on the next `PEER_PONG` (rule 10). Check: `two_missed_pings_mark_the_path_dead_within_3_s`, `a_network_change_pings_now_and_shows_no_false_stall`, `a_pong_heals_a_stalled_peer`.
 8. A dead relay path makes its registration suspect once; its `REG_OK` pings the peers through it (rules 5, 11). Check: `a_dead_relay_path_reregisters_at_once`, `reg_ok_pings_at_once`.
-9. `Status{poke: true}` comes exactly from an accepted `REG_OK` (rule 5), or the first `PEER_PONG` after the path was dead (13-path-control.md, rule 15). M2.5 adds a switch. A relay `PONG` never pokes. Check: `a_poke_comes_only_from_a_reg_ok_or_a_heal`, `a_relay_pong_never_pokes`.
+9. `Status{poke: true}` comes exactly from an accepted `REG_OK` (rule 5), the first `PEER_PONG` after every path was dead, or a switch (13-path-control.md, rule 15). A relay `PONG` never pokes. Check: `a_poke_comes_only_from_a_reg_ok_or_a_heal`, `a_relay_pong_never_pokes`, `two_better_rounds_switch`.
 10. `unreachable` errors make a registration suspect at most once while it retries (rule 18). Check: `repeated_send_failures_send_one_register`.
 11. A stopped registration stays stopped across network changes (rule 15). Check: `a_network_change_never_resumes_a_stopped_registration`.
 12. Same events, same actions (rule 1). Check: proptest `the_same_events_give_the_same_actions`.
@@ -166,14 +171,14 @@ Checks per [.rules/verification.md](../../.rules/verification.md). Every test be
 
 ## Scenarios
 
-Twelve scenarios; eleven have one test each (S9 waits for M2.5): [11-recovery-scenarios.md](11-recovery-scenarios.md).
+Twelve scenarios, one test each: [11-recovery-scenarios.md](11-recovery-scenarios.md).
 
 ## Later options
 
 Not part of D55. Listed so later milestones do not miss them.
 
 - Relay hints: the relay answers a `SEND` from an address that is not its token's binding, or a `KEEPALIVE` with an unknown token, with a short hint. The node then re-registers at once. Pings already bound S3 and S8 to 2–3 s of detection, idle or busy (D58); hints would detect at the first `SEND`.
-- M2.5: the selector over a path list with a direct entry (13-path-control.md › Selector; D58), re-punch after a network change, DNS re-resolve, dual stack, 0-RTT on a new connection.
+- After M2.5: DNS re-resolve, dual stack, port mapping, birthday probing for symmetric NAT, 0-RTT on a new connection. The selector and re-punch after a network change landed with M2.5 (D63).
 
 Out of scope: multipath, a TCP fallback, iOS background sockets, failover between relays, updating saved contacts (specs/02-connectivity.md, rule 31).
 

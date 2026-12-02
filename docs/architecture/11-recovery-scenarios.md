@@ -31,7 +31,7 @@ Bare rule numbers refer to 10-netcore.md; "Node rule" to 12-node.md; "Path rule"
 | S6 Sleep 10 min | FR6 | no, resumed by cursor | 0.86 s | — | ≤ 2 s |
 | S7 Send-error storm | FR1 | yes | 0.18 s after the OS event | never stalled | connection survives |
 | S8 Relay restart | — | yes | 2.68 s, busy or idle worker | 2.62 s | none |
-| S9 Direct → relay | FR9 | yes | 2.13 s; switch 2–3 s after the failure | never stalled | switch ≤ 3 s; TTR ≤ 3 s + 2 RTTs (planned with M2.5) |
+| S9 Direct → relay | FR9 | yes | 2.13 s; switch 2–3 s after the failure | never stalled | switch ≤ 3 s; TTR ≤ 3 s + 2 RTTs |
 | S10 Upstream loss, interface up | FR5 | yes | 0.68 s; 0.18–1.18 s by tick phase | 0.56 s | ≤ `REGISTER_RETRY` + 0.2 s without an OS event |
 | S11 Outage 30 s, worker busy at its congestion window | FR5 | yes | 1.15 s; 0.2–1.2 s by the worker's tick phase | 0.12 s | ≤ 2 s |
 | S12 Network change while connecting | FR5 | new connection | 0.3 s | — | ≤ 2 s |
@@ -154,9 +154,9 @@ The connection never ends on a send error, and the storm, shorter than 2 ticks, 
 
 Pings need no traffic, so an idle worker detects the restart as fast as a busy one. The worker heals at its tick-3000 `PEER_PING`.
 
-## S9 Direct → relay, no OS event (FR9) — planned with M2.5
+## S9 Direct → relay, no OS event (FR9) — `s9_direct_to_relay`
 
-Planned with M2.5: the direct path entry. Direct RTT 20 ms *(assumed)*; ticks at t = 10 + k·1000 *(assumed phase)*. TTR here runs from the failure at t = 0.
+The direct path is validated and current (13-path-control.md › Direct paths). End to end: harness `losing_the_direct_path_falls_back_to_relay_without_dropping_the_session`. Direct RTT 20 ms *(assumed)*; ticks at t = 10 + k·1000 *(assumed phase)*. TTR here runs from the failure at t = 0.
 
 | t | Event | Actions | State |
 |---|---|---|---|
@@ -164,7 +164,7 @@ Planned with M2.5: the direct path entry. Direct RTT 20 ms *(assumed)*; ticks at
 | 0 | direct path fails; input sent, lost | — | — |
 | 10 | `Tick` | `PEER_PING` on both paths | direct: last `PEER_PING` answered; the relay path keeps answering |
 | 1010 | `Tick` | `PEER_PING` on both paths | direct `missed` 1 |
-| 2010 | `Tick` | `Status{worker, relay·R, healthy, poke}` | direct `missed` 2: dead; `select` (M2.5) fails over to relay |
+| 2010 | `Tick` | `Status{worker, relay·R, healthy, poke}` | direct `missed` 2: dead; `select` fails over to relay |
 | 2070 | `Recv{R, RECV}`: ACK of the poke *(assumed)* | — | input retransmitted |
 | 2130 | `Recv{R, RECV}`: echo *(assumed)* | — | TTR 2.13 s |
 
