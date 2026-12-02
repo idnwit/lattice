@@ -18,6 +18,7 @@ The user's devices sync settings and layouts with each other directly. No server
 4. Path changes (NAT rebinding, wifi → cellular) migrate inside the same QUIC connection. Sessions do not restart. Timing: Fast recovery below.
 5. Lost connection (e.g. mobile app backgrounded) → reconnect and resume every stream from its cursor. Workers keep all state.
 6. Link type and RTT are always visible: worker card, pane header, status bar (`direct · 18ms`, `relay · 64ms`). The RTT comes from the peer ping: the minimum of the current path's last 3 samples (D58). A `stalled` link shows no RTT (Link states).
+6a. The link glyph follows the path: the ring with `via <relay host>` on a relay, the dot on a direct path. A path change (relay → direct after a punch, direct → relay when the direct path dies) keeps the session and its panes (rule 4; FR9). Simulator: Machines › `Punch direct` and `Kill direct path` (proposed).
 
 ### Reconnect (M1, direct only)
 
@@ -135,7 +136,9 @@ Mechanism: [architecture/01-transport.md](../architecture/01-transport.md) › C
    4. Through a relay, the link punches to a direct path once the QUIC connection is up, and falls back to the relay (D63).
    5. `DIAL_BUDGET` = 5 s covers the dial up to an established QUIC connection. A relay id mismatch fails with `relay.id_mismatch`, anything else with `transport.unreachable`; TLS still reports `transport.identity_mismatch` for a key the link did not see.
    Check: architecture/16-link-handshake.md, invariants 14–15.
+19c. The path of a deck→worker link comes from the worker's contact (rule 19): its relay, then direct after a punch. The deck's home relay is only the deck's own contact, for invites and pairing (rule 18). It carries a link only when the worker's relay is the same `host:port` (rule 19a, step 2). (Proposed: a restatement for the settings UI.)
 20. Peers on different home relays connect. A node may hold registrations at several relays: its home relay always, plus the relay of each peer it dials. An extra registration lives while a connection through it is open (proposed).
+20a. A change of the deck's home relay applies live (10-settings.md, rule 29a; owner, proposed). The deck registers at the new relay at once. A link through the old home registration stalls (`stalled · relay`), then redials: `connecting`, then up on the worker's path. Input sent in the stall is not delivered (FR8). Direct links and links through other relays do not change.
 
 ### Relay id pin
 
@@ -154,15 +157,26 @@ Security trade-off: [architecture/03-identity-security.md](../architecture/03-id
 | Field | Example |
 |---|---|
 | Home relay | `udp://relay.example.com:7400` or `none` |
-| Registration | `registering`, `registered`, `failed · relay.timeout` |
-| Public address | `relay.example.com:7400 · 7f3a…c91e` (relay `host:port` · first and last 4 hex digits of this node's id) |
+| Registration | `registering`, `registered`, `failed · relay.timeout`. After a live change (rule 20a): `registering · from <old host:port>` (proposed) |
+| Public address | `relay.example.com:7400 · 7f3a…c91e` (relay `host:port` · first and last 4 hex digits of this node's id). `— (not registered)` while unregistered (rule 18) |
 | Relay RTT | `relay rtt · 23ms` with its level glyph (table below) |
 | Last keepalive | `4s ago`: age of the last `PONG` or `REG_OK` |
 | Per peer | `build-01 · direct · 18ms` (dot), `gpu-02 · relay · 64ms · via relay-eu.example.com` (ring) |
 
+25a. With relay `none` the block shows (rule 17; proposed): Home relay `none`; Registration `relay none · direct only` with the offline ring; a `Contact` row in place of Public address, `<ip>:<port> · <first and last 4 hex digits>` and `direct`; Relay RTT and Last keepalive `—`; the peers. `Test relay` is disabled. With `direct` off it also shows the warning of 10-settings.md, rule 30a.
+25b. A notice line under the peers explains a state that needs one (proposed). It shows the state glyph, then the text. After a live change (waiting bar): `Relay changed, applied live. Links through <old host:port> stall briefly, then redial.` After `relay.id_changed` (error square): the relay sent another id, registering stopped, and `Re-pin` fixes it. With relay `none` and `direct` off: the warning of 10-settings.md, rule 30a. `failed · relay.timeout` adds `· retrying every 5 s` to its row instead.
 26. Relay RTT (parked until M2.10) is the time from a `KEEPALIVE` to the next `PONG`. A `PONG` later than 5 s (proposed) gives no sample. The status shows the latest sample. TBD: smooth samples?
 27. Registration shows `failed` with a code in two cases. One: no `REG_OK` came within 15 s (proposed: 3 `REGISTER` tries). A try is one `REGISTER` sent, resends after a `COOKIE` included. Two: a relay id error (rules 22–24). The node keeps retrying (01-transport.md, Relay rule 13), except after `relay.id_changed`, `relay.id_mismatch`, or `relay.no_id`. A single mismatched `COOKIE` never shows `failed`.
-28. `Test relay` sends a `KEEPALIVE` at once, or a `REGISTER` when unregistered. It shows the new RTT, or the failure code after 5 s (proposed).
+28. `Test relay` sends a `KEEPALIVE` at once, or a `REGISTER` when unregistered. It shows the new RTT, or the failure code after 5 s (proposed). The result row stays until the next test. States (proposed):
+
+| State | Button | Result row `Test relay` |
+|---|---|---|
+| idle | `Test relay ⌘⇧T`, enabled | the last result, or none |
+| running | disabled, spinner + `Testing…` | none |
+| ok | enabled | RTT level glyph + `relay ok · 38ms` + `at 10:14:02` |
+| failed | enabled | error square + `failed · relay.timeout` + `at 10:15:40` |
+| relay `none` | disabled, `title` `No home relay: nothing to test` | none |
+
 29. A relay link to a peer shows `via <relay host>`: the relay that carries it.
 30. Rule 6 holds for every setting: no setting hides the link type or the RTT.
 31. A saved contact never updates in v1. When a worker's home relay changes, each of its decks must pair with it again (01-pairing.md, rule 22). A relay key change needs a re-pin, not a new pairing (D54).
@@ -177,7 +191,7 @@ Relay RTT uses a signal-bars glyph (3 bars), so it never looks like the link dot
 | down or unregistered | empty bars with a cross, red | `rtt/down` |
 
 Codes: `relay.id_changed`, `relay.id_mismatch`, `relay.no_id`, `relay.timeout`, `relay.unresolved` (the relay host does not resolve), `transport.unresolved` (a contact host does not resolve, rule 19a). Proposed.
-Canvas: "Settings · Connectivity", "Mobile — Settings · Connectivity".
+Canvas: "Settings · Connectivity", "Settings · Connectivity · states", "Mobile — Settings · Connectivity", "Mobile — Settings › Connectivity · states".
 
 ## Worker states
 
