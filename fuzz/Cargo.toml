@@ -12,6 +12,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 lattice-proc-ipc = { path = "../crates/hosts/proc/ipc" }
 lattice-relay-proto = { path = "../crates/net/relay-proto" }
+lattice-sync-proto = { path = "../crates/net/sync-proto" }
 
 # Not a workspace member: it needs nightly and libFuzzer.
 [workspace]
@@ -26,6 +27,13 @@ bench = false
 [[bin]]
 name = "relay_decode"
 path = "fuzz_targets/relay_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pair_request_decode"
+path = "fuzz_targets/pair_request_decode.rs"
 test = false
 doc = false
 bench = false

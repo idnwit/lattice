@@ -199,12 +199,12 @@ The `lattice` CLI runs on workers only: `lattice add-deck` and `lattice config` 
 
 ## Invariants
 
-Checks per [.rules/verification.md](../../.rules/verification.md). Implemented: all except the fuzz target `pair_request_decode` (planned).
+Checks per [.rules/verification.md](../../.rules/verification.md). Implemented: all.
 
 1. `Invite` and `Contact` round-trip through the code, and `Contact` through its text form; trailing bytes, non-canonical base32, and a non-canonical or invalid host fail. Check: proptests `invite_code_roundtrips`, `contact_text_roundtrips`, tests `invite_code_rejects_trailing_bytes`, `contact_rejects_a_non_canonical_host`, `an_invite_with_a_non_canonical_host_is_invalid`, `an_invite_code_with_stray_bits_is_malformed`.
 2. The deck saves a worker only after a valid secret, and before `PairOk`. Check: test `deck_saves_before_pair_ok`.
 3. One secret pairs at most one worker, under concurrent requests. Check: tests `pair_secret_is_single_use` (`lattice-deck-core` invite and pair modules).
-4. Pairing frame decoding never panics on any bytes; a body over 4 KiB is refused unread. Check: fuzz target `pair_request_decode` (planned), proptest `pair_request_decode_never_panics`, test `a_pairing_frame_over_4_kib_is_refused_unread`.
+4. Pairing frame decoding never panics on any bytes; a body over 4 KiB is refused unread. Check: fuzz target `pair_request_decode` (`fuzz/`, seeds in `fuzz/seeds/pair_request_decode/`), proptest `pair_request_decode_never_panics`, test `a_pairing_frame_over_4_kib_is_refused_unread`.
 5. The deck refuses an unknown NodeId outside `Waiting` at once. Check: test `an_unknown_node_outside_waiting_is_refused`.
 6. A refused pairing writes nothing on the worker. Check: test `a_refused_pairing_writes_nothing_on_the_worker`.
 7. While `Waiting`, a paired worker can pair again. Check: test `a_known_worker_can_pair_again`.
