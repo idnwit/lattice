@@ -6,7 +6,8 @@ The relay protocol: one UDP socket, first byte demultiplexes.
 
 - The relay wire format: [`RelayMsg`], [`encode`], [`decode`], [`classify`].
 - Peer control: [`PeerMsg`], `PEER_PING` and `PEER_PONG` (`docs/architecture/13-path-control.md`; D58),
-  and [`Candidates`], `CANDIDATES` for hole punching (D63).
+  and [`SignedCandidates`], `CANDIDATES` for hole punching, signed by the sender's node key
+  for one receiver (D63).
 - The server side: [`RelayEngine`] owns the token table (`token → (node_id, src addr, expiry)`)
   and turns one datagram into what to send.
 - The client side: [`RelayClient`] registers, keeps alive, wraps `SEND` and unwraps `RECV`.

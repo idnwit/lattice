@@ -10,7 +10,8 @@
 
 use lattice_key::{NodeId, NodeKey, SecretKeyBytes, Signature};
 use lattice_relay_proto::{
-    Candidates, MAX_CANDIDATES, ObservedAddr, PeerMsg, RelayMsg, Token, decode, encode,
+    Candidates, MAX_CANDIDATES, ObservedAddr, PeerMsg, RelayMsg, SignedCandidates, Token, decode,
+    encode,
 };
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
@@ -145,33 +146,47 @@ proptest! {
         std::hint::black_box(PeerMsg::decode(&bytes));
     }
 
-    /// 13-path-control.md, invariant 9: every valid list roundtrips.
+    /// 13-path-control.md, invariant 9: every valid list roundtrips, and opens only under
+    /// its signer for its receiver.
     #[test]
     fn every_candidates_message_roundtrips(
         addrs in proptest::collection::vec(addr(), 0..=MAX_CANDIDATES),
+        seeds in any::<(u8, u8)>(),
+        seq in any::<u64>(),
     ) {
         let addrs: Vec<SocketAddr> = addrs.into_iter().map(ObservedAddr::addr).collect();
-        let Some(c) = Candidates::try_new(addrs.clone()) else {
-            // Rule 27 refused an address: it names no host.
-            prop_assume!(false);
-            return Ok(());
-        };
-        prop_assert_eq!(c.addrs(), &addrs[..]);
+        let list = Candidates::try_new(addrs.clone());
+        // Rule 27 refuses an address that names no host.
+        prop_assume!(list.is_some());
+        let list = list.unwrap();
+        prop_assert_eq!(list.addrs(), &addrs[..]);
+        let key = |s: u8| NodeKey::from_secret(SecretKeyBytes::new([s; 32]));
+        let (a, b) = (key(seeds.0), key(seeds.1.wrapping_add(1)));
+        let m = SignedCandidates::sign(&a, b.node_id(), seq, list.clone());
         let mut wire = Vec::new();
-        c.encode(&mut wire);
-        prop_assert_eq!(wire.len(), 2 + 18 * addrs.len());
-        prop_assert_eq!(Candidates::decode(&wire), Some(c));
+        m.encode(&mut wire);
+        prop_assert_eq!(wire.len(), 1 + 32 + 8 + 1 + 18 * addrs.len() + 64);
+        let back = SignedCandidates::decode(&wire);
+        prop_assert_eq!(back.as_ref(), Some(&m));
+        prop_assert_eq!(m.seq(), seq);
+        prop_assert_eq!(m.open(&a.node_id(), &b.node_id()), Some(&list));
+        if a.node_id() != b.node_id() {
+            prop_assert_eq!(m.open(&b.node_id(), &b.node_id()), None);
+            prop_assert_eq!(m.open(&a.node_id(), &a.node_id()), None);
+        }
     }
 
     /// 13-path-control.md, invariant 9: no panic on any bytes, a `0x32` first byte included.
     #[test]
     fn candidates_decode_never_panics(
         n in any::<u8>(),
-        bytes in proptest::collection::vec(any::<u8>(), 0..200),
+        bytes in proptest::collection::vec(any::<u8>(), 0..300),
     ) {
-        let mut wire = vec![0x32, n];
+        let mut wire = vec![0x32];
+        wire.extend_from_slice(&[7; 41]);
+        wire.push(n);
         wire.extend_from_slice(&bytes);
-        std::hint::black_box(Candidates::decode(&wire));
-        std::hint::black_box(Candidates::decode(&bytes));
+        std::hint::black_box(SignedCandidates::decode(&wire));
+        std::hint::black_box(SignedCandidates::decode(&bytes));
     }
 }
