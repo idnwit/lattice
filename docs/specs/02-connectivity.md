@@ -13,7 +13,7 @@ The user's devices sync settings and layouts with each other directly. No server
 ## Link
 
 1. Connect = dial the worker's NodeId. Traffic flows over the relay immediately.
-2. In parallel, both sides probe for a direct path: they swap candidates through the relay and ping them for 5 s (architecture/13-path-control.md, rules 26–31; D63). A direct path carries traffic only after an authenticated QUIC packet came from it. Then traffic moves to it after 2 better ping rounds, without interruption.
+2. In parallel, both sides probe for a direct path: they swap candidate lists signed by their node keys through the relay, and ping them for 5 s (architecture/13-path-control.md, rules 26–34; D63). An unsigned or wrongly signed list is dropped. Once a direct path answers, traffic moves to it after 2 better ping rounds, without interruption.
 3. Symmetric NAT or failed punch → stay on relay (`staying on relay (rtt 64ms)`). A node punches again after a network change, a wake or a new observed address, never periodically. Losing the direct path falls back to the relay 2–3 s after the failure, on the same connection (FR9).
 4. Path changes (NAT rebinding, wifi → cellular) migrate inside the same QUIC connection. Sessions do not restart. Timing: Fast recovery below.
 5. Lost connection (e.g. mobile app backgrounded) → reconnect and resume every stream from its cursor. Workers keep all state.
