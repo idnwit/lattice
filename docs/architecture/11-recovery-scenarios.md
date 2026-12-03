@@ -35,6 +35,7 @@ Bare rule numbers refer to 10-netcore.md; "Node rule" to 12-node.md; "Path rule"
 | S10 Upstream loss, interface up | FR5 | yes | 0.68 s; 0.18–1.18 s by tick phase | 0.56 s | ≤ `REGISTER_RETRY` + 0.2 s without an OS event |
 | S11 Outage 30 s, worker busy at its congestion window | FR5 | yes | 1.15 s; 0.2–1.2 s by the worker's tick phase | 0.12 s | ≤ 2 s |
 | S12 Network change while connecting | FR5 | new connection | 0.3 s; 0.36 s from D64 without a live session | — | ≤ 2 s |
+| S13 Outage of 90 s across the rekey moment (D64) | FR5 | yes | 0.18 s | 0.12 s | ≤ 2 s |
 
 ## S1 Wi-Fi → Wi-Fi, OS event (FR2, FR3) — `s1_wifi_switch`
 
@@ -108,7 +109,7 @@ At −180000 the QUIC idle timeout (`SURVIVE_OUTAGE`) ended the connection on bo
 
 TTR 0.3 s. Pings do not change it: a new connection recovers by its handshake. A worker on another relay adds the race and a registration there until D64 step 6: about 4 relay RTTs more.
 
-D64 (16-link-handshake.md, rules 20, 42): the session's keys died 180 s after its last handshake, so the dial runs the link handshake after the `REG_OK`: `INIT` via `SEND` at 60, `RESP` at 120, then `CONFIRM` and the QUIC Initial at 120. Every later row moves by one deck–worker RTT: handshake done 240, missing deltas 300, echo 360. TTR 0.36 s ≤ 2 s. On another relay, the dial also registers there first (rule 42). Without an OS event the dial waits for the backoff, up to `RECONNECT_MAX` (specs/02-connectivity.md, FR5).
+D64 (16-link-handshake.md, rules 20, 25, 47): the peer was unheld once the connection ended, so the session's keys died 180 s after its last handshake, so the dial runs the link handshake after the `REG_OK`: `INIT` via `SEND` at 60, `RESP` at 120, then `CONFIRM` and the QUIC Initial at 120. Every later row moves by one deck–worker RTT: handshake done 240, missing deltas 300, echo 360. TTR 0.36 s ≤ 2 s. On another relay, the dial sends an anonymous probe and an `INIT` in one flight, and registers there only after a `COOKIE` with the pinned id (rules 43–44). Without an OS event the dial waits for the backoff, up to `RECONNECT_MAX` (specs/02-connectivity.md, FR5).
 
 ## S6 Sleep of 10 min, then wake (FR6) — `s6_sleep_wake`
 
@@ -127,7 +128,7 @@ The deck sleeps at −600000. Its monotonic clock stops; the wall clock does not
 
 TTR 0.86 s ≤ 2 s. Pings do not change it: the new connection recovers by its handshake. A 30 s sleep keeps the connection: no reset comes, and S4 applies.
 
-D64: the session's keys died 180 s after its last handshake, and the wake ends it by the wall clock (16-link-handshake.md, rule 21). The deck re-handshakes once registered, and the completed handshake pokes:
+D64: the wake ends every session older than `REJECT_AFTER` by the wall clock (16-link-handshake.md, rule 26). The accepted `REG_OK` makes the deck rekey its held peer (rule 24); the `INIT` goes once the registration holds a token (rule 47), and the completed handshake pokes (rule 27). Deck–worker RTT 60 ms:
 
 | t | Event | Actions | State |
 |---|---|---|---|
@@ -232,4 +233,19 @@ The link is lost; the deck is dialing over Wi-Fi A when it moves to Wi-Fi B at t
 | 180 | Handshake done, resubscribe *(assumed)* | — | up |
 | 300 | Echo *(assumed)* | — | TTR 300 ms |
 
-Without the rule, the old dial would run out its `CONNECT_TIMEOUT` of 5 s first. D64: a session younger than 180 s keeps these times. Otherwise the dial runs the link handshake after the `REG_OK`: `INIT` at 60, `RESP` and the Initial at 120, handshake done 240, echo 360. TTR 0.36 s (16-link-handshake.md, rules 20, 42).
+Without the rule, the old dial would run out its `CONNECT_TIMEOUT` of 5 s first. D64: a session younger than 180 s keeps these times. Otherwise the dial runs the link handshake after the `REG_OK`: `INIT` at 60, `RESP` and the Initial at 120, handshake done 240, echo 360. TTR 0.36 s (16-link-handshake.md, rules 20, 47).
+
+## S13 Outage of 90 s across the rekey moment (FR5, D64) — `lattice-quic` `an_outage_across_the_rekey_keeps_the_session`
+
+From D64 (16-link-handshake.md, rules 24–25). The deck's session with the worker was confirmed at −150000, so its rekey was due at −30000, inside the outage; that `INIT` was lost. The deck's last record from the worker came at −90440. The peer stays held: the QUIC connection lives to its idle timeout `SURVIVE_OUTAGE` of 120 s. So does the old session: a held peer's last session stays valid until a newer one confirms or 120 s pass with no record. Before t = 0 the deck behaves as in S4.
+
+| t | Event | Actions | State |
+|---|---|---|---|
+| 0 | `NetworkChanged` | `Send{R, REGISTER}`; rekey due (rule 24), waits for the token (rule 47) | — |
+| 30 | `Recv{R, COOKIE}` | `Send{R, REGISTER}` | — |
+| 60 | `Recv{R, REG_OK}` | `Status{worker, healthy: false, poke}`; `SEND·DATA{PING}` on the old keys; `SEND·INIT` | poke; rekeying |
+| 90 | Worker gets the `PING`, the QUIC PING and the `INIT` *(assumed)* | Worker: `PONG`, ACK, `RESP` | — |
+| 120 | `RECV·DATA{PONG}`; `RECV` ACK *(assumed)*; `RECV·RESP` | `Status{worker, healthy, poke}`; `CONFIRM` | up; new session; input retransmitted in order |
+| 180 | `Recv{R, RECV}`: echo *(assumed)* | — | TTR 180 ms |
+
+Same connection, no resubscribe. TTR 0.18 s ≤ 2 s, as S4: the rekey runs beside the traffic and never blocks it. Past 120 s without a record, the connection ends by its idle timeout and S5 applies.
