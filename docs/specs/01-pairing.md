@@ -220,7 +220,7 @@ Checks per [.rules/verification.md](../../.rules/verification.md). Implemented: 
 ## UI
 
 Design system: patterns.md › Add worker; components.md › Invite command.
-The deck has one active worker (rules 9–12). The rail picks it.
+The deck has one active worker (rules 9–13). The rail picks it.
 
 Add worker dialog (desktop deck):
 
@@ -239,9 +239,7 @@ Active worker (desktop deck, proposed):
 10. A press on a rail entry makes that worker active. The deck links to it as in rule 7. A press on the active entry changes nothing.
 11. The workspace shows the active worker's sessions. `+ Session` and the `+` menu create on it (03-sessions.md, rule 1).
 12. The active entry shows selected (components.md › Worker rail). No other entry does.
-
-On a switch the deck closes the old link and reattaches the new worker's instances (03-sessions.md, Reattach).
-TBD: keep the old worker's tabs open across a switch? M1 drops their panes.
+13. On a switch the deck closes the old link and drops the old worker's tabs and panes. The workspace then shows the new worker's own tabs (03-sessions.md, Reattach).
 TBD: `⌘1–9` selects a rail entry (components.md › Worker rail); same rule as a press?
 
 Canvas: "Desktop — Add worker · invite flow · no worker · link states". The simulator runs the same flow.
