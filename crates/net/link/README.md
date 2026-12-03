@@ -12,11 +12,10 @@ addresses. The L1 adapter that `lattice-quic` runs over (D64).
   real path (01-transport.md, Paths rules 8–9).
 - [`Nonces`]: `REGISTER` nonces from the OS CSPRNG, or from a seed in tests.
 - [`MAX_PEERS`], [`same_endpoint`]: the peer bound and address equality both maps use.
-- [`LinkCore`]: the sans-IO link of D64 (16-link-handshake.md). The Noise_IK handshake on
-  `snow` with our own `CryptoResolver` (X25519, ChaChaPoly, BLAKE2s), `mac1`, `mac2` and
-  cookies, the handshake shares with the `tag` check, session records with a replay window,
-  link peers with their [`PeerAddr`]s, holds, grace and eviction, rekeys and key life,
-  `UNKNOWN_INDEX`, and the dial flow ([`LinkCall::Reach`]: a probe and an `INIT` in one
+- [`LinkCore`]: the sans-IO link of D64 (16-link-handshake.md). It drives the Noise_IK
+  handshakes, `mac1`, `mac2` and cookies, the handshake shares and the sessions of
+  `lattice-link-session`, and owns the `tag` check, link peers with their [`PeerAddr`]s,
+  holds, grace and eviction, rekeys and key life, `UNKNOWN_INDEX`, and the dial flow ([`LinkCall::Reach`]: a probe and an `INIT` in one
   flight, `REGISTER` only after a matching `COOKIE`). [`Entropy`] is the OS in production and
   a seed in tests.
 
@@ -28,6 +27,8 @@ Not responsible for:
 - QUIC. Only `lattice-quic` names `quinn-proto` types; its `Node` is the one caller of
   [`NetCore`] (D56).
 - The relay wire and the registration FSM: `lattice-relay-proto`.
+- The session crypto: the `CryptoResolver` on `snow`, the handshake messages, the handshake
+  budget, sessions and their replay window live in `lattice-link-session`.
 - I/O, clocks and randomness. Every event carries `now` and `wall`; the owner task of
   `lattice-quic` drives the socket.
 

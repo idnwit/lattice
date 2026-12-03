@@ -10,17 +10,10 @@
     clippy::cast_possible_truncation
 )]
 
-mod budget;
-mod crypto;
 mod dial;
-mod entropy;
 mod inbound;
-mod noise;
-mod origin;
 mod peers;
 mod regs;
-mod replay;
-mod session;
 mod timers;
 
 #[cfg(test)]
@@ -40,6 +33,7 @@ use dial::{Attempt, Dial, Wait};
 use entropy::Draw;
 pub use entropy::Entropy;
 use lattice_key::{NodeId, NodeKey, X25519Secret};
+use lattice_link_session::{budget, crypto, entropy, noise, origin, session};
 use lattice_relay_proto::{Datagram, LinkMsg, LinkRecord, SessionIndex, classify};
 use lattice_transport::{HomeRelay, LinkStatus, PathInfo, PathKind, TransportError};
 use noise::Hello;
@@ -253,7 +247,7 @@ enum Slot {
 
 /// An `INIT` we sent, waiting for its `RESP` (rules 20, 28).
 struct Pending {
-    hs: snow::HandshakeState,
+    hs: noise::HandshakeState,
     node: NodeId,
     responder: [u8; 32],
     path: Path,

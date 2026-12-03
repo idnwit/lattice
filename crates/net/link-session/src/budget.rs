@@ -1,9 +1,9 @@
 //! The handshake budget and its shares, the per-source limits, and the cookies that prove a
 //! source (16-link-handshake.md, rules 10, 14–17, 22).
 
-use super::crypto::mac;
-use super::entropy::Draw;
-use super::origin::{Origin, Source};
+use crate::crypto::mac;
+use crate::entropy::Draw;
+use crate::origin::{Origin, Source};
 use lattice_key::NodeId;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::Duration;
@@ -47,7 +47,7 @@ struct Use {
 
 /// Rules 14–17 and 22.
 #[derive(Debug, Default)]
-pub(super) struct Budget {
+pub struct Budget {
     window: u64,
     trusted: u32,
     proven: u32,
@@ -77,7 +77,7 @@ impl Budget {
 
     /// Takes the open share while it lasts (rule 14). Once it is gone, the node is under
     /// load for the rest of the window.
-    pub(super) fn take_open(&mut self, now: Duration) -> bool {
+    pub fn take_open(&mut self, now: Duration) -> bool {
         self.roll(now);
         if self.open >= OPEN_SHARE {
             return false;
@@ -87,7 +87,7 @@ impl Budget {
     }
 
     /// Rule 14: whether an `ephemeral` already marked a tagged `INIT`; remembers it.
-    pub(super) fn replayed_tag(&mut self, ephemeral: &[u8; 32]) -> bool {
+    pub fn replayed_tag(&mut self, ephemeral: &[u8; 32]) -> bool {
         if !self.ephemeral_set.insert(*ephemeral) {
             return true;
         }
@@ -101,7 +101,7 @@ impl Budget {
     }
 
     /// The trusted share for a tagged `INIT` of `node` (rule 14).
-    pub(super) fn take_trusted(&mut self, now: Duration, node: NodeId) -> bool {
+    pub fn take_trusted(&mut self, now: Duration, node: NodeId) -> bool {
         self.roll(now);
         let used = self.per_node.entry(node).or_default();
         if *used >= TRUSTED_PER_NODE || self.trusted >= TRUSTED_SHARE {
@@ -116,7 +116,7 @@ impl Budget {
     /// gets at most `PROVEN_SHARE / n`, `n` the sources that asked for the share in the
     /// previous window or so far in this one, itself included; at most [`SOURCE_INITS`].
     /// The quota is fixed at the source's first `INIT` of the window.
-    pub(super) fn take_proven(&mut self, now: Duration, source: Source) -> bool {
+    pub fn take_proven(&mut self, now: Duration, source: Source) -> bool {
         self.roll(now);
         let window = self.window;
         let share_left = self.proven < PROVEN_SHARE;
@@ -144,13 +144,13 @@ impl Budget {
         true
     }
 
-    #[cfg(test)]
-    pub(super) fn trusted_taken(&self) -> u32 {
+    /// Trusted-share `INIT`s taken in the current window (a test view of `lattice-link`).
+    pub fn trusted_taken(&self) -> u32 {
         self.trusted
     }
 
     /// Rule 22: at most one `UNKNOWN_INDEX` per second per source, 64 node-wide.
-    pub(super) fn allow_unknown_index(&mut self, now: Duration, source: Source) -> bool {
+    pub fn allow_unknown_index(&mut self, now: Duration, source: Source) -> bool {
         self.roll(now);
         if self.unknown_index >= UNKNOWN_INDEX_NODE {
             return false;
@@ -191,13 +191,20 @@ impl Budget {
 }
 
 /// The responder's cookie secret (rule 10).
-pub(super) struct Cookies {
+pub struct Cookies {
     secret: Zeroizing<[u8; 32]>,
     until: Option<Duration>,
 }
 
+impl Default for Cookies {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Cookies {
-    pub(super) fn new() -> Self {
+    /// No secret yet: the first cookie draws one.
+    pub fn new() -> Self {
         Self {
             secret: Zeroizing::new([0; 32]),
             until: None,
@@ -207,12 +214,7 @@ impl Cookies {
     /// The cookie of `origin` now: keyed BLAKE2s-128 of its source address (rule 10). The
     /// secret is drawn again every [`COOKIE_SECRET_LIFE`]. `None` when the OS has no
     /// randomness.
-    pub(super) fn cookie(
-        &mut self,
-        now: Duration,
-        draw: &mut Draw,
-        origin: &Origin,
-    ) -> Option<[u8; 16]> {
+    pub fn cookie(&mut self, now: Duration, draw: &mut Draw, origin: &Origin) -> Option<[u8; 16]> {
         if self.until.is_none_or(|until| now >= until) {
             *self.secret = draw.bytes()?;
             self.until = Some(now.saturating_add(COOKIE_SECRET_LIFE));
@@ -222,7 +224,7 @@ impl Cookies {
 }
 
 /// How long an initiator uses a cookie it was given (rule 10).
-pub(super) const COOKIE_LIFE: Duration = COOKIE_SECRET_LIFE;
+pub const COOKIE_LIFE: Duration = COOKIE_SECRET_LIFE;
 
 #[cfg(test)]
 mod tests;

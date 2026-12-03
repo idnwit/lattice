@@ -1929,17 +1929,28 @@ dependencies = [
 name = "lattice-link"
 version = "0.1.0"
 dependencies = [
+ "blake3",
+ "lattice-key",
+ "lattice-link-session",
+ "lattice-relay-proto",
+ "lattice-transport",
+ "proptest",
+ "tracing",
+]
+
+[[package]]
+name = "lattice-link-session"
+version = "0.1.0"
+dependencies = [
  "blake2",
  "blake3",
  "chacha20poly1305",
  "curve25519-dalek",
  "lattice-key",
  "lattice-relay-proto",
- "lattice-transport",
  "proptest",
  "snow",
  "subtle",
- "tracing",
  "zeroize",
 ]
 

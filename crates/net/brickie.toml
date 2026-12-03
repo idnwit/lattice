@@ -24,6 +24,11 @@ name = "link"
 members = ["path:link/"]
 desc = "sans-IO NetCore (relay registrations, peer pings, paths) and virtual peer addresses under the QUIC node (D64)"
 
+[[brick]]
+name = "link-session"
+members = ["path:link-session/"]
+desc = "sans-IO link session crypto: Noise_IK on snow with its own resolver, mac1, mac2, cookies, the handshake budget, sessions and the replay window (D64)"
+
 [[rule]]
 from = "quic"
 to = "transport"
@@ -48,6 +53,16 @@ reason = "the link reports relay statuses and errors in the transport contract's
 from = "quic"
 to = "link"
 reason = "the QUIC node runs over the link"
+
+[[rule]]
+from = "link-session"
+to = "relay-proto"
+reason = "sessions build and read the link frames of the relay wire (INIT, RESP, DATA)"
+
+[[rule]]
+from = "link"
+to = "link-session"
+reason = "the link runs its handshakes and sessions on the session crypto"
 
 [[link]]
 from = "quic"
@@ -78,3 +93,21 @@ from = "quic"
 to = "link"
 kinds = ["uses"]
 reason = "drives NetCore and maps peers to virtual addresses"
+
+[[link]]
+from = "link-session"
+to = "relay-proto"
+kinds = ["uses"]
+reason = "encodes INIT, RESP and DATA, reads SessionIndex"
+
+[[link]]
+from = "link"
+to = "link-session"
+kinds = ["uses"]
+reason = "handshakes, cookies, the handshake budget and sessions"
+
+[[link]]
+from = "link"
+to = "link-session"
+kinds = ["reexports"]
+reason = "LinkCore takes the session crate's Entropy; lattice-link re-exports it"

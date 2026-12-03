@@ -32,6 +32,7 @@ lattice-proc-state = { path = "crates/hosts/proc/state" }
 lattice-transport = { path = "crates/net/transport" }
 lattice-relay-proto = { path = "crates/net/relay-proto" }
 lattice-sync-proto = { path = "crates/net/sync-proto" }
+lattice-link-session = { path = "crates/net/link-session" }
 lattice-link = { path = "crates/net/link" }
 lattice-quic = { path = "crates/net/quic" }
 lattice-worker = { path = "crates/hosts/worker" }

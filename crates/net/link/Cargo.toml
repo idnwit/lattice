@@ -14,24 +14,14 @@ publish.workspace = true
 harness = []
 
 [dependencies]
-# BLAKE2s for the Noise hash, `mac1`, `mac2` and cookies (16-link-handshake.md, rules 7, 9, 10).
-blake2.workspace = true
-# `REGISTER` nonces and handshake randomness from a seed (10-netcore.md › State).
+# `REGISTER` nonces from a seed (10-netcore.md › State).
 blake3.workspace = true
-# The Noise cipher, `DATA` records and cookie sealing (rules 10, 12).
-chacha20poly1305.workspace = true
-# X25519 for the Noise `CryptoResolver`, with the contributory check (rule 5).
-curve25519-dalek.workspace = true
 lattice-key.workspace = true
+# The session crypto: Noise_IK, macs, cookies, the handshake budget, sessions (D64).
+lattice-link-session.workspace = true
 lattice-relay-proto.workspace = true
 lattice-transport.workspace = true
-# Constant-time compares of macs and the all-zero Diffie-Hellman check (rules 5, 9).
-subtle.workspace = true
-# The Noise_IK state machine, on the link's own resolver (15-link.md › Crypto crate).
-snow.workspace = true
 tracing.workspace = true
-# Wipes handshake secrets (the static scalar, ephemerals, cookie secrets).
-zeroize.workspace = true
 
 # Test-only: `NetCore` property tests (10-netcore.md › Invariants).
 [dev-dependencies]

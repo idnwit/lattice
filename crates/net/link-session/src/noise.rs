@@ -2,11 +2,15 @@
 //! `RESP` with their payload and macs. Every `HandshakeState` that fails is dropped, never
 //! reused (RUSTSEC-2026-0626; 15-link.md › Crypto crate).
 
-use super::crypto::{Resolver, mac, mac_eq, mac1_key};
-use super::entropy::Draw;
+use crate::crypto::{Resolver, mac, mac_eq, mac1_key};
+use crate::entropy::Draw;
 use lattice_key::NodeId;
 use lattice_relay_proto::{INIT_LEN, LinkInit, LinkMsg, LinkResp, RESP_LEN, SessionIndex};
-use snow::{Builder, HandshakeState, StatelessTransportState};
+use snow::{Builder, StatelessTransportState};
+
+/// A handshake in flight: the initiator's, until its `RESP`; the responder's, until it writes
+/// one. Never reused after an error.
+pub use snow::HandshakeState;
 
 /// The Noise protocol (rule 7).
 const PARAMS: &str = "Noise_IK_25519_ChaChaPoly_BLAKE2s";
@@ -24,10 +28,13 @@ const MAC2_LEN: usize = 16;
 
 /// The `INIT` payload: who the initiator says it is, and its replay guard (rules 7, 18).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Hello {
-    pub(super) node: NodeId,
-    pub(super) boot: u64,
-    pub(super) counter: u32,
+pub struct Hello {
+    /// The initiator's NodeId (rule 7).
+    pub node: NodeId,
+    /// The initiator's boot id (rule 18).
+    pub boot: u64,
+    /// The `INIT` counter within that boot (rule 18).
+    pub counter: u32,
 }
 
 impl Hello {
@@ -64,16 +71,18 @@ fn builder(draw: Draw, secret: &[u8; 32]) -> Option<Builder<'_>> {
 }
 
 /// The fields of an `INIT` before its macs.
-pub(super) struct InitParts {
-    pub(super) sender: SessionIndex,
-    pub(super) ephemeral: [u8; 32],
+pub struct InitParts {
+    /// The initiator's session index.
+    pub sender: SessionIndex,
+    /// The Noise ephemeral; tagged `INIT`s are remembered by it (rule 14).
+    pub ephemeral: [u8; 32],
     sealed_static: [u8; 48],
     sealed_payload: [u8; 60],
 }
 
 /// Noise message 1 from `secret` to `responder` (rule 7); the macs come with
 /// [`finish_init`].
-pub(super) fn start_init(
+pub fn start_init(
     draw: Draw,
     secret: &[u8; 32],
     responder: &[u8; 32],
@@ -103,7 +112,7 @@ pub(super) fn start_init(
 
 /// The `INIT` with its `tag`, `mac1` keyed by `responder` and `mac2` keyed by `cookie`
 /// (rule 9).
-pub(super) fn finish_init(
+pub fn finish_init(
     parts: &InitParts,
     tag: [u8; 8],
     responder: &[u8; 32],
@@ -146,18 +155,18 @@ fn upto_mac2(msg: &LinkMsg<'_>) -> Vec<u8> {
 }
 
 /// Rule 13: `mac1` of a message to us, keyed by our `mac1` key.
-pub(super) fn mac1_ok(msg: &LinkMsg<'_>, own_mac1_key: &[u8; 32], got: &[u8; 16]) -> bool {
+pub fn mac1_ok(msg: &LinkMsg<'_>, own_mac1_key: &[u8; 32], got: &[u8; 16]) -> bool {
     mac_eq(&mac(own_mac1_key, &[&upto_mac1(msg)]), got)
 }
 
 /// Rule 9: `mac2` under `cookie`.
-pub(super) fn mac2_ok(msg: &LinkMsg<'_>, cookie: &[u8; 16], got: &[u8; 16]) -> bool {
+pub fn mac2_ok(msg: &LinkMsg<'_>, cookie: &[u8; 16], got: &[u8; 16]) -> bool {
     mac_eq(&mac(cookie, &[&upto_mac2(msg)]), got)
 }
 
 /// Reads an `INIT` as the responder: the initiator's static key and its payload. `None`
 /// for any Noise failure, an all-zero Diffie-Hellman included (rule 5).
-pub(super) fn read_init(
+pub fn read_init(
     draw: Draw,
     secret: &[u8; 32],
     init: &LinkInit,
@@ -176,7 +185,7 @@ pub(super) fn read_init(
 
 /// Writes the `RESP` to `init` and splits the session keys (rule 19). `mac1` is keyed by the
 /// initiator's static key; `mac2` is always zero (rule 9).
-pub(super) fn write_resp(
+pub fn write_resp(
     mut hs: HandshakeState,
     sender: SessionIndex,
     receiver: SessionIndex,
@@ -197,10 +206,7 @@ pub(super) fn write_resp(
 }
 
 /// Reads a `RESP` as the initiator and splits the session keys (rule 20).
-pub(super) fn read_resp(
-    mut hs: HandshakeState,
-    resp: &LinkResp,
-) -> Option<StatelessTransportState> {
+pub fn read_resp(mut hs: HandshakeState, resp: &LinkResp) -> Option<StatelessTransportState> {
     let mut msg = Vec::with_capacity(MSG2_LEN);
     msg.extend_from_slice(resp.ephemeral());
     msg.extend_from_slice(resp.sealed_empty());
