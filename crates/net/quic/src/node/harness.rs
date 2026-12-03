@@ -390,8 +390,8 @@ impl Harness {
     /// Relay `r` handles one datagram, as `lattice-relay` does, and its answer goes on the
     /// wire.
     fn relay(&mut self, r: usize, from: SocketAddr, bytes: &[u8]) {
-        let relay = &mut self.relays[r];
-        let out = relay.handle(self.now, self.now.as_secs(), from, bytes);
+        let relay: &mut MemRelay = &mut self.relays[r];
+        let out = MemRelay::handle(relay, self.now, self.now.as_secs(), from, bytes);
         if let Some((to, bytes)) = out {
             self.wire.push(InFlight {
                 at: self.now + self.delay,

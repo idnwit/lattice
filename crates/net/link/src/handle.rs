@@ -130,11 +130,6 @@ impl LinkPort {
         }
         self.all.send_replace(statuses);
     }
-
-    /// The home registration's status; `None` in direct-only mode.
-    pub fn home(&self) -> Option<watch::Receiver<RelayStatus>> {
-        self.home.as_ref().map(watch::Sender::subscribe)
-    }
 }
 
 /// What `QuicTransport::start` takes: the key, the home relay, the bound socket and the

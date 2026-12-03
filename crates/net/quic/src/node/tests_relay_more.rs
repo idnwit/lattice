@@ -7,6 +7,7 @@ use super::tests_relay::{healthy, quic_in_send, relay_connected};
 use super::{CallId, Cmd, ConnKey, Input};
 use crate::msg::{NewConn, NewStream, Value};
 use lattice_link::LinkCall;
+use lattice_link::harness::MemRelay;
 use std::time::Duration;
 
 /// S8 end to end: the relay restarts and forgets every token. Missed peer pings kill both
@@ -16,7 +17,7 @@ fn a_relay_restart_recovers_on_the_same_connection() {
     let mut h = Harness::with_relay(0);
     let (a, b) = relay_connected(&mut h);
     let (sa, sb) = streams(&mut h, a.key, b.key);
-    h.relays[0].restart();
+    MemRelay::restart(&mut h.relays[0]);
     assert_eq!(write(&mut h, A, sa, b"typed"), Some(Value::Done(Ok(()))));
     let start = h.now;
     let got = h.wait_read(B, sb, Duration::from_secs(15));

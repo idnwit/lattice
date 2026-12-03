@@ -81,6 +81,31 @@ impl Shown {
     }
 }
 
+/// Rules 7, 10, 13 at a tick: each path of `peer` whose last `PING` is old counts a miss; a
+/// relay path that just died goes in `died`. Returns the paths due a `PING`: all but those
+/// with a young one, which the next tick counts (rule 13).
+fn count_misses(peer: &mut Peer, stamp: u64, died: &mut Vec<SocketAddr>) -> Vec<Path> {
+    let paths = peer.paths.clone();
+    peer.probes.retain(|p, _| paths.contains(p));
+    let mut due = Vec::new();
+    for path in paths {
+        let ping = peer.probes.entry(path).or_default();
+        let young = ping
+            .sent
+            .map(|t| Duration::from_micros(stamp.wrapping_sub(t)) < YOUNG);
+        if young == Some(false) {
+            ping.missed = ping.missed.saturating_add(1);
+            if let (MISSED_DEAD, Path::Relay(relay)) = (ping.missed, path) {
+                died.push(relay);
+            }
+        }
+        if young != Some(true) {
+            due.push(path);
+        }
+    }
+    due
+}
+
 impl LinkCore {
     /// The `t` of a `PING` sent now: the random base plus `now` in µs (rule 1).
     fn stamp(&self, now: Duration) -> u64 {
@@ -149,25 +174,7 @@ impl LinkCore {
             let Some(peer) = self.peers.get_mut(&node) else {
                 continue;
             };
-            let paths = peer.paths.clone();
-            peer.probes.retain(|p, _| paths.contains(p));
-            let mut due = Vec::new();
-            for path in paths {
-                let ping = peer.probes.entry(path).or_default();
-                let young = ping
-                    .sent
-                    .map(|t| Duration::from_micros(stamp.wrapping_sub(t)) < YOUNG);
-                if young == Some(false) {
-                    ping.missed = ping.missed.saturating_add(1);
-                    if let (MISSED_DEAD, Path::Relay(relay)) = (ping.missed, path) {
-                        died.push(relay);
-                    }
-                }
-                // A young one was sent between ticks (rule 13): the next tick counts it.
-                if young != Some(true) {
-                    due.push(path);
-                }
-            }
+            let due = count_misses(peer, stamp, &mut died);
             for path in due {
                 self.ping(now, node, path);
             }

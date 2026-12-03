@@ -34,7 +34,7 @@ impl FailKind {
 }
 
 /// Same IP (v4-mapped equals v4) and port.
-pub fn same_endpoint(a: SocketAddr, b: SocketAddr) -> bool {
+pub(crate) fn same_endpoint(a: SocketAddr, b: SocketAddr) -> bool {
     a.ip().to_canonical() == b.ip().to_canonical() && a.port() == b.port()
 }
 

@@ -38,7 +38,7 @@ impl MemRelay {
     }
 
     /// Its relay id.
-    pub fn id(&self) -> NodeId {
+    pub(super) fn id(&self) -> NodeId {
         key(self.seed).node_id()
     }
 
