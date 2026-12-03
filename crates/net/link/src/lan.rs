@@ -20,7 +20,7 @@ struct Iface {
 
 impl Lan {
     /// The lister for a socket bound at `bound` (its real port).
-    pub fn new(bound: SocketAddr) -> Self {
+    pub(crate) fn new(bound: SocketAddr) -> Self {
         Self { bound }
     }
 
