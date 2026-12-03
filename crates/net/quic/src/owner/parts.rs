@@ -3,7 +3,6 @@
 
 use crate::msg::{Cmd, ConnKey, ReadItem, Shown, Value};
 use lattice_key::NodeId;
-use lattice_link::RelayStatus;
 use lattice_transport::CloseReason;
 use quinn_proto::StreamId;
 use std::sync::Arc;
@@ -14,8 +13,6 @@ use tokio::sync::{mpsc, oneshot, watch};
 pub(crate) struct Call {
     pub(crate) cmd: Cmd,
     pub(crate) reply: Option<oneshot::Sender<Reply>>,
-    /// Closes when the caller's future is dropped: the command's work stops.
-    pub(crate) cancel: Option<oneshot::Receiver<()>>,
 }
 
 /// The command channel's send end.
@@ -28,8 +25,6 @@ pub(crate) struct TransportParts {
     pub(crate) local_id: NodeId,
     /// The per-node change counter (rule 19).
     pub(crate) network: watch::Sender<u64>,
-    /// The home registration's status, for the dial rule; `None` in direct-only mode.
-    pub(crate) home: Option<watch::Receiver<RelayStatus>>,
     /// Dropped with the transport: its drop signal (rule 20).
     pub(crate) dropped: oneshot::Sender<()>,
 }

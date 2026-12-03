@@ -6,17 +6,17 @@
 //! harness. No tokio, no socket, no clock: `now` is a `Duration` since the node's epoch,
 //! taken once at creation (rule 3).
 //!
-//! `NetCore` (routes, relay registrations) is a field of `Node`; each pulled transmit to a
-//! virtual address goes through it (rule 10). One UDP socket carries relay and direct
-//! traffic and both legs of the dial race (rule 8).
+//! `LinkCore` (registrations, sessions, pings) is a field of `Node`: every datagram read
+//! goes through it, QUIC comes back from a link peer's `PeerAddr`, and every QUIC datagram
+//! and endpoint answer to a `PeerAddr` goes out through `LinkCore::send` (15-link.md,
+//! rules 15–19). One UDP socket carries everything (rule 8).
 
 use crate::msg::{CallId, Cmd, ConnKey, NewConn, Signal, Value};
 use crate::tls::Identity;
 use bytes::BytesMut;
 use lattice_key::{NodeId, NodeKey};
-use lattice_link::{Event, LinkCore, NetCore, Nonces, VirtualAddrs};
-use lattice_link::{HomeRelay, RelayStatus};
-use lattice_transport::{PathKind, TransportError};
+use lattice_link::{HomeRelay, LinkCore, PeerAddr, RelayStatus};
+use lattice_transport::TransportError;
 use quinn_proto::{DatagramEvent, Endpoint, Incoming};
 use std::collections::{BTreeMap, VecDeque};
 use std::net::SocketAddr;
@@ -29,11 +29,10 @@ mod events;
 mod input;
 mod ops;
 mod pull;
-mod relay;
 mod route;
 mod seed;
 
-pub(crate) use input::{CLOSE_REFUSED, Input, Output};
+pub(crate) use input::{CLOSE_IDENTITY, CLOSE_REFUSED, Input, Output};
 pub(crate) use pull::Pull;
 pub(crate) use seed::Seeds;
 
@@ -43,6 +42,8 @@ mod harness;
 mod tests;
 #[cfg(test)]
 mod tests_lifecycle;
+#[cfg(test)]
+mod tests_link;
 #[cfg(test)]
 mod tests_read;
 #[cfg(test)]
@@ -82,14 +83,13 @@ pub(crate) struct Node {
     /// quinn-proto's handle of each live connection.
     by_handle: BTreeMap<usize, ConnKey>,
     next_key: u64,
-    /// Where each peer listens (direct mode address book).
-    peers: BTreeMap<NodeId, SocketAddr>,
     /// The one connection per peer (D4).
     reuse: BTreeMap<NodeId, ConnKey>,
     /// Established inbound connections no `accept` took yet.
     accepted: VecDeque<ConnKey>,
     acceptors: VecDeque<CallId>,
-    /// Datagrams the endpoint answered itself (version negotiation, reset, refusal).
+    /// Datagrams the endpoint answered itself (version negotiation, reset, refusal),
+    /// wrapped by the link for their peer (15-link.md, rule 17).
     responses: VecDeque<Transmit>,
     transport_alive: bool,
     drain: Option<Drain>,
@@ -98,24 +98,12 @@ pub(crate) struct Node {
     cursor: ConnKey,
     buf: Vec<u8>,
     out: Vec<Output>,
-    /// The connection core: registrations, paths, pings, rounds (10-netcore.md).
-    netcore: NetCore,
-    /// The link (15-link.md): only `LinkHandle` requests reach it until D64 step 6.
+    /// The link (15-link.md): sessions, registrations, pings, relay statuses.
     link: LinkCore,
-    /// `LinkCore` calls waiting for their answer.
+    /// `LinkCore` calls waiting for their answer: `LinkHandle` requests.
     link_calls: BTreeMap<lattice_link::CallId, CallId>,
-    vaddrs: VirtualAddrs,
-    /// `NetCore`'s sends and the relay probes, before any connection's.
-    relay_out: VecDeque<Transmit>,
-    /// Dials waiting for a relay registration.
-    waits: Vec<relay::RegWait>,
-    probes: Vec<relay::RelayProbe>,
-    /// Peers dialed through their own relay: address and id (D49).
-    peer_relays: BTreeMap<NodeId, (SocketAddr, NodeId)>,
-    relays_shown: Vec<RelayStatus>,
-    /// Direct-only mode accepts QUIC from any address; relay mode only from virtual ones
-    /// (01-transport.md, Paths rule 10).
-    accept_direct: bool,
+    /// `connect`s waiting for the peer's session (15-link.md, rule 19).
+    sessions: BTreeMap<lattice_link::CallId, (CallId, NodeId)>,
     /// The wall clock of the current input, UNIX ms.
     wall_ms: u64,
 }
@@ -136,16 +124,11 @@ impl Node {
         home: Option<HomeRelay>,
     ) -> Result<Self, TransportError> {
         let cfg = seed::endpoint_config(&key, seeds);
-        let nonces = seeds.map_or(Nonces::Os(crate::tls::random_nonce), |s| {
-            Nonces::seeded(s.nonces)
-        });
-        let netcore = NetCore::new(key.clone(), home, nonces);
         let link = match seeds {
             Some(s) => LinkCore::with_seed(key.clone(), home, s.link),
             None => LinkCore::with_os(key.clone(), home, crate::tls::fill_random),
         }
         .map_err(|e| TransportError::Io(e.code().to_owned()))?;
-        let relays_shown = netcore.statuses();
         let identity = Identity::new(key);
         let server = identity.server_config()?;
         // PMTUD off: the UDP payload is fixed (01-transport.md, Paths rule 7).
@@ -157,7 +140,6 @@ impl Node {
             conns: BTreeMap::new(),
             by_handle: BTreeMap::new(),
             next_key: 0,
-            peers: BTreeMap::new(),
             reuse: BTreeMap::new(),
             accepted: VecDeque::new(),
             acceptors: VecDeque::new(),
@@ -168,23 +150,16 @@ impl Node {
             cursor: ConnKey(0),
             buf: Vec::new(),
             out: Vec::new(),
-            netcore,
             link,
             link_calls: BTreeMap::new(),
-            vaddrs: VirtualAddrs::default(),
-            relay_out: VecDeque::new(),
-            waits: Vec::new(),
-            probes: Vec::new(),
-            peer_relays: BTreeMap::new(),
-            relays_shown,
-            accept_direct: home.is_none(),
+            sessions: BTreeMap::new(),
             wall_ms: 0,
         })
     }
 
     /// Every relay registration's status, the home relay first.
     pub(crate) fn relay_statuses(&self) -> Vec<RelayStatus> {
-        self.relays_shown.clone()
+        self.link.relay_statuses()
     }
 
     /// Each connection's live handle count (rule 20).
@@ -219,27 +194,28 @@ impl Node {
             Input::Command { id, cmd } => self.command(at, id, cmd),
             Input::Signal(signal) => self.signal(at, signal),
             Input::Timer => self.timer(at),
-            Input::NetworkChanged => {
-                self.core(at, Event::NetworkChanged);
-            }
+            Input::NetworkChanged => self.link_input(at, lattice_link::Input::NetworkChanged),
             // Loss for quinn-proto: it retransmits (rule 7, FR1).
             Input::SendFailed { to, kind } => self.send_failed(at, to, kind),
         }
         self.pump(at);
-        self.check_waits(at);
-        self.publish_relays();
+        self.link_outputs(at);
         self.check_drain(at);
         std::mem::take(&mut self.out)
     }
 
-    /// The next datagram to send (rule 5): endpoint answers first, then `NetCore`'s sends
-    /// and the probes, then each connection in turn.
+    /// The next datagram to send (rule 5): endpoint answers first, then the link's own
+    /// (handshakes, registrations, records, a QUIC datagram held behind its `CONFIRM`),
+    /// then each connection in turn.
     pub(crate) fn poll_transmit(&mut self, now: Duration) -> Option<Transmit> {
         if let Some(t) = self.responses.pop_front() {
             return Some(t);
         }
-        if let Some(t) = self.relay_out.pop_front() {
-            return Some(t);
+        if let Some(t) = self.link.poll_transmit(now) {
+            return Some(Transmit {
+                to: t.to(),
+                bytes: t.bytes().to_vec(),
+            });
         }
         let at = self.at(now);
         let after = self
@@ -257,17 +233,6 @@ impl Node {
         None
     }
 
-    /// A virtual address, or the address a direct dial of this node went to.
-    fn known_source(&self, from: SocketAddr) -> bool {
-        self.vaddrs.node_at(from).is_some()
-            || self.conns.values().any(|c| {
-                c.kind == PathKind::Direct
-                    && c.quinn
-                        .as_ref()
-                        .is_some_and(|(_, q)| q.remote_address() == from)
-            })
-    }
-
     /// The earliest instant `Node` needs a `Timer` (rule 4), as a `Duration` since the epoch.
     pub(crate) fn deadline(&mut self) -> Option<Duration> {
         let conns = self
@@ -277,8 +242,7 @@ impl Node {
         let drain = self.drain.as_ref().map(|d| d.until);
         let quinn = conns.chain(drain).min();
         let quinn = quinn.map(|t| t.saturating_duration_since(self.epoch));
-        let core = [self.netcore.deadline(), self.relay_deadline()];
-        quinn.into_iter().chain(core.into_iter().flatten()).min()
+        quinn.into_iter().chain(self.link.deadline()).min()
     }
 
     fn timer(&mut self, at: Instant) {
@@ -289,22 +253,18 @@ impl Node {
                 q.handle_timeout(at);
             }
         }
-        self.core_tick(at);
-        self.drive_probes(at.saturating_duration_since(self.epoch));
+        let now = at.saturating_duration_since(self.epoch);
+        if self.link.deadline().is_some_and(|d| d <= now) {
+            self.link_input(at, lattice_link::Input::Timer);
+        }
     }
 
-    /// A QUIC datagram from `from`: a real address, or a peer's virtual one.
-    fn quic(&mut self, at: Instant, from: SocketAddr, bytes: BytesMut) {
-        if !self.accept_direct && !self.known_source(from) {
-            // Relay mode: QUIC only from a peer's virtual address or a direct dial's
-            // address (01-transport.md, Paths rule 10). A raw replay from elsewhere never
-            // reaches a connection.
-            return;
-        }
+    /// A QUIC datagram the link delivered from `peer` (15-link.md, rule 16).
+    fn quic(&mut self, at: Instant, peer: PeerAddr, bytes: BytesMut) {
         self.buf.clear();
         match self
             .endpoint
-            .handle(at, from, None, None, bytes, &mut self.buf)
+            .handle(at, peer.addr(), None, None, bytes, &mut self.buf)
         {
             Some(DatagramEvent::ConnectionEvent(ch, ev)) => {
                 let key = self.by_handle.get(&ch.0).copied();
@@ -316,35 +276,38 @@ impl Node {
                 }
             }
             Some(DatagramEvent::NewConnection(incoming)) => self.incoming(at, incoming),
-            Some(DatagramEvent::Response(t)) => self.respond(t.destination, t.size),
+            Some(DatagramEvent::Response(t)) => self.respond(at, t.destination, t.size),
             None => {}
         }
     }
 
-    fn respond(&mut self, to: SocketAddr, size: usize) {
+    /// An endpoint answer to `to`, a `PeerAddr`: the link wraps it for that peer's current
+    /// path; one to a removed peer is dropped (15-link.md, rule 17).
+    fn respond(&mut self, at: Instant, to: SocketAddr, size: usize) {
+        let now = at.saturating_duration_since(self.epoch);
+        let (Some(peer), Some(bytes)) = (PeerAddr::of(to), self.buf.get(..size)) else {
+            return;
+        };
+        let Some(t) = self.link.send(now, peer, bytes) else {
+            return;
+        };
         if self.responses.len() >= RESPONSES_MAX {
             // Like a full socket buffer: the oldest answer is lost; its sender retries.
             self.responses.pop_front();
         }
-        if let Some(bytes) = self.buf.get(..size) {
-            self.responses.push_back(Transmit {
-                to,
-                bytes: bytes.to_vec(),
-            });
-        }
+        self.responses.push_back(Transmit {
+            to: t.to(),
+            bytes: t.bytes().to_vec(),
+        });
     }
 
+    /// An Initial from a link peer opens an inbound connection, unless the node drains
+    /// (15-link.md, rule 16).
     fn incoming(&mut self, at: Instant, incoming: Incoming) {
         self.buf.clear();
-        let virtual_src = self.vaddrs.node_at(incoming.remote_address()).is_some();
-        if !self.accept_direct && !virtual_src {
-            // Relay mode: direct QUIC needs a validated path (M2.5; Paths rule 10).
-            self.endpoint.ignore(incoming);
-            return;
-        }
         if self.drain.is_some() || !self.transport_alive {
             let t = self.endpoint.refuse(incoming, &mut self.buf);
-            self.respond(t.destination, t.size);
+            self.respond(at, t.destination, t.size);
             return;
         }
         match self.endpoint.accept(incoming, at, &mut self.buf, None) {
@@ -354,7 +317,7 @@ impl Node {
             Err(e) => {
                 tracing::debug!(cause = %e.cause, "inbound connection refused");
                 if let Some(t) = e.response {
-                    self.respond(t.destination, t.size);
+                    self.respond(at, t.destination, t.size);
                 }
             }
         }
@@ -367,13 +330,10 @@ impl Node {
     ) -> ConnKey {
         self.next_key = self.next_key.saturating_add(1);
         let key = ConnKey(self.next_key);
-        let kind = match self.vaddrs.node_at(conn.remote_address()) {
-            Some(_) => PathKind::Relay,
-            None => PathKind::Direct,
-        };
+        let peer = PeerAddr::of(conn.remote_address());
         self.by_handle.insert(ch.0, key);
         self.conns
-            .insert(key, conn::ConnState::new(key, ch, conn, kind));
+            .insert(key, conn::ConnState::new(key, ch, conn, peer));
         key
     }
 }

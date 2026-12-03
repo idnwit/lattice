@@ -1,12 +1,13 @@
-//! The deck's one transport and its address (specs/02-connectivity.md, rules 17–19a;
+//! The deck's one transport and its address (specs/02-connectivity.md, rules 17–19b;
 //! specs/10-settings.md, rules 29–31; D54). No NSH: the pairing and link tasks drive it.
 //!
 //! [`DeckNet::bind`] reads `lattice.connectivity.relay` from `deck/settings.toml`. With a
 //! relay it binds a relay-mode transport registered there; with `none`, a direct-only one.
 //! Pairing serves on it and links dial from it, so the deck holds one registration per
 //! relay (01-transport.md, Connect sequence step 8). Every link, relay or direct, goes over
-//! this one socket ([`QuicTransport::dial_at`]; 12-node.md, rule 8). The link's handle
-//! holds the relay config and trusts the paired workers ([`crate::trust`]).
+//! this one socket: [`LinkHandle::reach`], then `connect` on its session (15-link.md,
+//! rule 19). The link's handle holds the relay config and trusts the paired workers
+//! ([`crate::trust`]).
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -128,9 +129,9 @@ impl DeckNet {
         }
     }
 
-    /// Opens a link to `worker` at its saved contact by the dial rule (rule 19a), with the
-    /// pin of its `host:port`. A pin learned through an opened dial is saved (rules 21 and
-    /// 21a); a direct win removes a pin for that `host:port` (rule 19a step 7).
+    /// Opens a link to `worker` at its saved contact by the dial flow (rule 19b), with the
+    /// pin of its `host:port`. A pin learned through the reach is saved (rules 21 and 21a);
+    /// a direct answer there removes a pin for that `host:port` (rule 19b step 2a).
     ///
     /// # Errors
     ///
@@ -139,23 +140,28 @@ impl DeckNet {
         let at = worker.contact.at();
         let addr = resolve(at, "transport.unresolved").await?;
         let pin = self.files.settings().pin(at);
-        let dialed = self
-            .transport
-            .dial_at(worker.id(), addr, pin)
+        let reached = self
+            .link
+            .reach(worker.id(), addr, pin)
             .await
             .map_err(|e| e.code().to_owned())?;
-        if let Some(id) = dialed.learned() {
+        if let Some(id) = reached.relay_id() {
             self.save_pin(at, id);
-        } else if pin.is_some() && dialed.path() == PathKind::Direct {
+        } else if pin.is_some() && reached.kind() == PathKind::Direct {
             self.drop_pin(at);
         }
+        let conn = self
+            .transport
+            .connect(worker.id())
+            .await
+            .map_err(|e| e.code().to_owned())?;
         let local = self.transport.local_id();
-        WorkerLink::open(dialed.into_conn(), local, worker.id())
+        WorkerLink::open(conn, local, worker.id())
             .await
             .map_err(|e| e.code().to_owned())
     }
 
-    /// Removes the pin of a `host:port` where the node itself answered (rule 19a step 7;
+    /// Removes the pin of a `host:port` where the node itself answered (rule 19b step 2a;
     /// specs/10-settings.md, rule 31a). Sync file I/O, as [`DeckNet::save_pin`].
     fn drop_pin(&self, at: &HostPort) {
         match self.files.remove_relay_pin(at) {

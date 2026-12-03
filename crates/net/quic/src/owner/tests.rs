@@ -5,19 +5,19 @@ use super::*;
 use crate::api::{QuicConn, QuicRecv, QuicSend, QuicTransport};
 use futures_util::FutureExt;
 use lattice_key::{NodeKey, SecretKeyBytes};
-use lattice_link::LinkConfig;
+use lattice_link::{LinkConfig, LinkHandle};
 use lattice_transport::{Conn, RecvStream, SendStream, Transport};
 use std::sync::Arc;
 
 /// Longest wait of one condition.
 const LIMIT: Duration = Duration::from_secs(5);
 
-async fn owner(seed: u8) -> (Owner, Arc<QuicTransport>) {
+async fn owner(seed: u8) -> (Owner, Arc<QuicTransport>, LinkHandle) {
     let key = NodeKey::from_secret(SecretKeyBytes::new([seed; 32]));
     let cfg = LinkConfig::direct(key, "127.0.0.1:0".parse().unwrap()).unwrap();
-    let (parts, _link) = lattice_link::bind(cfg).await.unwrap();
+    let (parts, link) = lattice_link::bind(cfg).await.unwrap();
     let (owner, t) = build(parts).unwrap();
-    (owner, Arc::new(QuicTransport::new(t)))
+    (owner, Arc::new(QuicTransport::new(t)), link)
 }
 
 /// The address `o` is bound at.
@@ -66,16 +66,23 @@ async fn finish<T: Send + 'static>(
     task.await.unwrap()
 }
 
+/// A's link reaches B at its address (15-link.md, rule 19).
+async fn reach(a: &mut Owner, b: &mut Owner, link: &LinkHandle, tb: &Arc<QuicTransport>) {
+    let (b_id, b_addr) = (tb.local_id(), addr_of(b));
+    let link = link.clone();
+    let reached = finish(a, b, async move { link.reach(b_id, b_addr, None).await }).await;
+    reached.unwrap();
+}
+
 /// A connected to B: A's connection and stream, B's stream halves after `hi`.
 async fn linked(
     a: &mut Owner,
     b: &mut Owner,
-    ta: &Arc<QuicTransport>,
+    (ta, link): (&Arc<QuicTransport>, &LinkHandle),
     tb: &Arc<QuicTransport>,
 ) -> (QuicConn, QuicConn, QuicSend, QuicRecv) {
-    let (b_id, b_addr) = (tb.local_id(), addr_of(b));
-    let t = Arc::clone(ta);
-    finish(a, b, async move { t.add_peer(b_id, b_addr).await }).await;
+    let b_id = tb.local_id();
+    reach(a, b, link, tb).await;
     let t = Arc::clone(tb);
     let accepted = tokio::spawn(async move {
         let (_, conn) = t.accept().await.unwrap();
@@ -100,9 +107,9 @@ async fn linked(
 #[tokio::test]
 async fn a_dropped_reader_leaves_no_channel_behind() {
     // 12-node.md, rule 17: a receive half's drop forgets its read channel.
-    let (mut a, ta) = owner(2).await;
-    let (mut b, tb) = owner(1).await;
-    let (_conn_a, _conn_b, _tx, rx) = linked(&mut a, &mut b, &ta, &tb).await;
+    let (mut a, ta, la) = owner(2).await;
+    let (mut b, tb, _lb) = owner(1).await;
+    let (_conn_a, _conn_b, _tx, rx) = linked(&mut a, &mut b, (&ta, &la), &tb).await;
     assert_eq!(b.reads.len(), 1);
     drop(rx);
     pump(&mut a, &mut b, |_, b| b.reads.is_empty()).await;
@@ -111,16 +118,10 @@ async fn a_dropped_reader_leaves_no_channel_behind() {
 #[tokio::test]
 async fn a_dropped_joined_dial_reply_counts_its_handle_once() {
     // 12-node.md, rule 17: the real path, `tx.send` fails and the reply's ends drop.
-    let (mut a, ta) = owner(2).await;
-    let (mut b, tb) = owner(1).await;
-    let (b_id, b_addr) = (tb.local_id(), addr_of(&b));
-    let t = Arc::clone(&ta);
-    finish(
-        &mut a,
-        &mut b,
-        async move { t.add_peer(b_id, b_addr).await },
-    )
-    .await;
+    let (mut a, ta, la) = owner(2).await;
+    let (mut b, tb, _lb) = owner(1).await;
+    let b_id = tb.local_id();
+    reach(&mut a, &mut b, &la, &tb).await;
     let t = Arc::clone(&ta);
     let kept = tokio::spawn(async move { t.connect(b_id).await });
     let t = Arc::clone(&ta);
@@ -155,10 +156,10 @@ fn cancel_after_send<F: Future>(fut: F) {
 #[tokio::test]
 async fn a_dropped_reply_leaves_nothing_open() {
     // 12-node.md, rules 17–18 and invariant 8: the reply's ends drop, so the opened stream
-    // is reset and the dialed connection closes; nothing stays open on either node.
-    let (mut a, ta) = owner(2).await;
-    let (mut b, tb) = owner(1).await;
-    let (conn_a, conn_b, _tx, _rx) = linked(&mut a, &mut b, &ta, &tb).await;
+    // is reset; nothing stays open on either node.
+    let (mut a, ta, la) = owner(2).await;
+    let (mut b, tb, _lb) = owner(1).await;
+    let (conn_a, conn_b, _tx, _rx) = linked(&mut a, &mut b, (&ta, &la), &tb).await;
     assert_eq!(a.node.open_streams(), 1);
     cancel_after_send(conn_a.open_bi());
     take_commands(&mut a);
@@ -174,13 +175,21 @@ async fn a_dropped_reply_leaves_nothing_open() {
     pump(&mut a, &mut b, |a, _| a.node.open_streams() == 1).await;
     pump(&mut a, &mut b, |_, _| seen.is_finished()).await;
     assert_eq!(seen.await.unwrap(), Err(TransportError::Closed), "reset");
-    let (b_id, b_addr) = (tb.local_id(), addr_of(&b));
-    cancel_after_send(ta.dial_direct(b_id, b_addr));
+}
+
+#[tokio::test]
+async fn a_dropped_dial_reply_keeps_only_the_reused_connection() {
+    // 12-node.md, rules 17–18 and invariant 8; D4: the dial's reply finds no caller; the
+    // connection stays, held by the reuse table alone.
+    let (mut a, ta, la) = owner(2).await;
+    let (mut b, tb, _lb) = owner(1).await;
+    reach(&mut a, &mut b, &la, &tb).await;
+    cancel_after_send(ta.connect(tb.local_id()));
     step(&mut a);
     assert_eq!(a.replies.len(), 1, "the dial waits for its handshake");
     pump(&mut a, &mut b, |a, _| a.replies.is_empty()).await;
     pump(&mut a, &mut b, |a, b| {
-        a.node.handle_counts().len() == 1 && b.node.handle_counts().len() == 1
+        a.node.handle_counts() == vec![0] && b.node.handle_counts().len() == 1
     })
     .await;
 }
@@ -189,9 +198,9 @@ async fn a_dropped_reply_leaves_nothing_open() {
 async fn a_slow_reader_gets_every_byte() {
     // 12-node.md, rule 17 and invariant 19: room in a full read channel wakes the loop.
     const BULK: usize = 200_000;
-    let (mut a, ta) = owner(2).await;
-    let (mut b, tb) = owner(1).await;
-    let (_conn_a, _conn_b, mut tx, mut rx) = linked(&mut a, &mut b, &ta, &tb).await;
+    let (mut a, ta, la) = owner(2).await;
+    let (mut b, tb, _lb) = owner(1).await;
+    let (_conn_a, _conn_b, mut tx, mut rx) = linked(&mut a, &mut b, (&ta, &la), &tb).await;
     let writing = tokio::spawn(async move {
         tx.write_all(&vec![3u8; BULK]).await?;
         tx.finish()
@@ -237,16 +246,11 @@ fn a_repeated_status_wakes_no_handle() {
 /// 12-node.md, rule 6: one turn takes at most 32 commands, even with no datagram waiting.
 #[tokio::test]
 async fn a_turn_takes_at_most_32_commands() {
-    let (mut o, _t) = owner(9).await;
-    let addr: std::net::SocketAddr = "127.0.0.1:9".parse().unwrap();
+    let (mut o, _t, _l) = owner(9).await;
     for seed in 0..40u8 {
         let peer = NodeKey::from_secret(SecretKeyBytes::new([seed; 32])).node_id();
-        let cmd = crate::msg::Cmd::AddPeer { peer, addr };
-        let call = Call {
-            cmd,
-            reply: None,
-            cancel: None,
-        };
+        let cmd = crate::msg::Cmd::Connect { peer };
+        let call = Call { cmd, reply: None };
         o.cmd_tx.try_send(call).unwrap();
     }
     o.more_inputs();

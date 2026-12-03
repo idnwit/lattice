@@ -1,6 +1,6 @@
 //! Stream handles (12-node.md, rules 17–18).
 
-use super::{IfDropped, call, into_done};
+use super::{call, into_done};
 use crate::msg::{Cmd, ConnKey, ReadItem};
 use crate::owner::{CmdTx, StreamParts};
 use bytes::Bytes;
@@ -47,7 +47,7 @@ impl SendStream for QuicSend {
             stream: self.id,
             bytes: Bytes::copy_from_slice(bytes),
         };
-        into_done(call(&self.cmd, cmd, IfDropped::Run).await?)
+        into_done(call(&self.cmd, cmd).await?)
     }
 
     fn finish(&mut self) -> Result<(), TransportError> {

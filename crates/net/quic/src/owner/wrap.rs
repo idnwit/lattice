@@ -92,7 +92,6 @@ impl Owner {
             Value::Conn(r) => Value::Conn(r.map(|c| self.conn_parts(c))),
             Value::Stream(r) => Value::Stream(r.map(|s| self.stream_parts(s))),
             Value::Datagram(r) => Value::Datagram(r),
-            Value::Probe(a) => Value::Probe(a),
             Value::Link(r) => Value::Link(r),
         }
     }

@@ -1,15 +1,12 @@
 //! quinn-proto events after each input: endpoint events, handshakes, losses, drains
 //! (12-node.md, rules 20 and 22).
 
-use super::conn::ConnState;
 use super::{CallId, ConnKey, Drain, NewConn, Node, Output, SHUTDOWN_WAIT, Value};
 use crate::tls;
-use lattice_key::NodeId;
-use lattice_link::NetCore;
 use lattice_transport::{CloseReason, TransportError};
 use quinn_proto::rustls::pki_types::CertificateDer;
 use quinn_proto::{ConnectionError, Event, StreamEvent, TransportErrorCode};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// TLS alert `access_denied`: our verifier refused the dialed peer's key (rustls maps
 /// `ApplicationVerificationFailure` to it).
@@ -62,18 +59,18 @@ impl Node {
         };
         c.serve(&mut self.out);
         let ended = c.lost.is_some() || c.quinn.is_none();
-        let held = if ended { c.held.take() } else { None };
         let gone = c.quinn.is_none() && c.unheld();
-        let peer = c.peer;
-        self.unhold(held);
+        // The link holds the peer while the connection lives (16-link-handshake.md, rule 33).
+        if ended
+            && std::mem::take(&mut c.linked)
+            && let Some(peer) = c.peer_addr
+        {
+            self.link
+                .release(at.saturating_duration_since(self.epoch), peer);
+        }
         if gone {
             self.conns.remove(&key);
             self.out.push(Output::Forget { conn: key });
-            if let Some(peer) = peer
-                && !self.conns.values().any(|c| c.peer == Some(peer))
-            {
-                self.netcore.forget(peer);
-            }
         }
     }
 
@@ -91,18 +88,41 @@ impl Node {
         }
     }
 
-    /// A handshake ended: dialers get the connection; an inbound one waits for `accept`.
+    /// A handshake ended: the link holds the peer, the connection takes its status, and
+    /// dialers get it; an inbound one waits for `accept` (12-node.md, rule 12; 15-link.md,
+    /// rule 16).
     fn connected(&mut self, key: ConnKey, at: Instant) {
         let now = at.saturating_duration_since(self.epoch);
         let Some(c) = self.conns.get_mut(&key) else {
             return;
         };
         c.established = true;
-        if c.dialed {
-            let Some(peer) = c.peer else {
+        let linked = c.peer_addr.and_then(|p| self.link.node_of(p));
+        if !c.dialed {
+            let tls = c.quinn.as_ref().and_then(|(_, q)| {
+                let certs = q.crypto_session().peer_identity()?;
+                let certs = certs.downcast::<Vec<CertificateDer<'static>>>().ok()?;
+                tls::node_id_from_spki(certs.first()?)
+            });
+            // Rule 16: TLS must prove the key the link session ran with.
+            if tls.is_none() || tls != linked {
+                tracing::warn!(?tls, ?linked, "tls key is not the link peer's: closed");
+                c.refuse_identity(at, &mut self.out);
                 return;
-            };
-            seed(&mut self.netcore, c, now, peer);
+            }
+            c.peer = tls;
+        }
+        let Some(peer) = c.peer else {
+            return;
+        };
+        if let Some(addr) = c.peer_addr {
+            self.link.hold(now, addr);
+            c.linked = true;
+            if let Some(status) = self.link.status(addr) {
+                c.seed_link(&status);
+            }
+        }
+        if c.dialed {
             let (link, datagram_max) = (c.link(), c.datagram_max());
             for id in c.dialers.drain(..) {
                 c.handles = c.handles.saturating_add(1);
@@ -119,18 +139,6 @@ impl Node {
             }
             return;
         }
-        let peer = c.quinn.as_ref().and_then(|(_, q)| {
-            let certs = q.crypto_session().peer_identity()?;
-            let certs = certs.downcast::<Vec<CertificateDer<'static>>>().ok()?;
-            tls::node_id_from_spki(certs.first()?)
-        });
-        let Some(peer) = peer else {
-            // Unreachable with our verifier; refuse rather than guess.
-            c.close(at, CloseReason::Done, &mut self.out);
-            return;
-        };
-        c.peer = Some(peer);
-        seed(&mut self.netcore, c, now, peer);
         // Access control is the host's job (device list), not L1's. A live connection the
         // reuse table holds stays there (D4).
         let held = self.reuse.get(&peer).copied();
@@ -152,6 +160,12 @@ impl Node {
                 if dialing && e.code == TransportErrorCode::crypto(ALERT_ACCESS_DENIED) =>
             {
                 tracing::warn!(peer = ?c.peer, "dialed peer presented another key");
+                TransportError::IdentityMismatch
+            }
+            ConnectionError::ApplicationClosed(ref close)
+                if c.dialed && close.error_code == super::CLOSE_IDENTITY =>
+            {
+                tracing::warn!(peer = ?c.peer, "the peer saw another tls key than the link's");
                 TransportError::IdentityMismatch
             }
             other => conn_err(other),
@@ -208,7 +222,12 @@ impl Node {
             c.close(at, CloseReason::Done, &mut self.out);
         }
         self.reuse.clear();
-        self.drop_relay_waits();
+        for (id, _) in std::mem::take(&mut self.sessions).into_values() {
+            self.out.push(Output::Reply {
+                id,
+                value: Value::Conn(Err(TransportError::Closed)),
+            });
+        }
         for id in self.acceptors.drain(..) {
             self.out.push(Output::Reply {
                 id,
@@ -260,13 +279,4 @@ pub(crate) fn conn_err(e: ConnectionError) -> TransportError {
             TransportError::Io(e.to_string())
         }
     }
-}
-
-/// At establishment: a direct connection becomes a path `NetCore` pings, and the
-/// connection takes its peer's health and RTT (12-node.md, rule 12).
-fn seed(netcore: &mut NetCore, c: &mut ConnState, now: Duration, peer: NodeId) {
-    if let Some(addr) = c.direct_addr() {
-        netcore.route_direct(now, peer, addr);
-    }
-    c.seed_link(netcore.link(peer));
 }

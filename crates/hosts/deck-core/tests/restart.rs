@@ -4,7 +4,7 @@
 //! Real processes on 127.0.0.1: `latticed-proc`, `latticed` (relay `none`) twice, and the
 //! `lattice add-deck` CLI. The deck is in-process (`lattice-deck-core` over QUIC, as the deck
 //! GUI runs it): it makes an invite, serves the pairing, saves the worker's contact, and
-//! dials the worker there (specs/01-pairing.md, Invite flow). The deck keeps the version it
+//! reaches the worker there, then connects (specs/01-pairing.md, Invite flow). The deck keeps the version it
 //! held before the restart and resumes with it (06-apps.md, Sync to viewers rules 3–5,
 //! 10–11). The same flow over a relay is in `relay.rs`; the shared helpers in `e2e/`.
 
@@ -40,7 +40,8 @@ mod restart {
         (QuicTransport::start(parts).unwrap(), link)
     }
 
-    /// Dials `worker` at its saved contact until a link opens (the daemon may still bind).
+    /// Reaches `worker` at its saved contact and opens a link on the session, until one opens
+    /// (the daemon may still bind).
     async fn open_link(worker: &PairedWorker) -> WorkerLink<QuicConn> {
         // Relay `none`: the contact's `host:port` is the worker itself (an IP literal).
         let at = worker.contact.at();
@@ -48,12 +49,13 @@ mod restart {
         let addr = SocketAddr::new(ip, at.port());
         let deadline = Instant::now() + STEP;
         loop {
-            let (transport, _link) = bind().await;
-            transport.add_peer(worker.id(), addr).await;
-            let host = DeckHost::new(transport);
-            let open = host.open_link(worker.id());
-            if let Ok(Ok(link)) = tokio::time::timeout(Duration::from_secs(5), open).await {
-                return link;
+            let (transport, link) = bind().await;
+            if link.reach(worker.id(), addr, None).await.is_ok() {
+                let host = DeckHost::new(transport);
+                let open = host.open_link(worker.id());
+                if let Ok(Ok(link)) = tokio::time::timeout(Duration::from_secs(5), open).await {
+                    return link;
+                }
             }
             assert!(Instant::now() < deadline, "no link to the worker");
             tokio::time::sleep(Duration::from_millis(200)).await;
