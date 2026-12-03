@@ -103,7 +103,7 @@ Behavior: [specs/10-settings.md](../specs/10-settings.md). Opens as a tab (`slid
 └──────────────────┴───────────────────────────────────────────────────────────┘
 ```
 
-- Header bar `bg/1`: search Input (with `⌘F` kbd), scope Segmented control, scope note (`Synced to all your decks` / `Overrides User on this deck only`), `{}` secondary button.
+- Header bar `bg/1`: search Input (with `⌘F` kbd), scope Segmented control, scope note (`Not synced yet` / `Overrides User on this deck only`), `{}` secondary button.
 - Tree `bg/1`, rows `row/sm`. Selected node: `bg/3` + 2px `fg/muted` left; the bar turns `accent` only while the tree has keyboard focus (specs/10 rule 22). Worker nodes carry their link glyph; app nodes carry an `error` count when a value fails.
 - Content: section `label` heads over Settings rows. Worker pages start with the Read-only notice.
 - Status block: Relay RTT level, registration, public address (relay `none`: contact), last keepalive, the Test relay result, then one Link chip per peer, then a Status notice when a state needs one. States: artboard "Settings · Connectivity · states".
