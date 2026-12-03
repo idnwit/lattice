@@ -123,7 +123,7 @@ impl Node {
         seeds: Option<Seeds>,
         home: Option<HomeRelay>,
     ) -> Result<Self, TransportError> {
-        let cfg = seed::endpoint_config(&key, seeds);
+        let cfg = seed::endpoint_config(&key, seeds)?;
         let link = match seeds {
             Some(s) => LinkCore::with_seed(key.clone(), home, s.link),
             None => LinkCore::with_os(key.clone(), home, crate::tls::fill_random),

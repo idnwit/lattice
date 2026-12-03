@@ -45,7 +45,7 @@ Bins wire both adapters from step 5: `lattice-link` for the node's relay config 
 |---|---|
 | `Node`: quinn-proto endpoint, connections, streams, read credit, reuse (D4), drain | Every remote address is a `PeerAddr` |
 | Poke and warp (D61) | `poke` comes from the link's status |
-| TLS 1.3 with raw public keys, the reset key, seeded CIDs | TLS NodeId must equal the link peer's NodeId |
+| TLS 1.3 with raw public keys, the reset key, keyed CIDs (12-node.md, rule 24) | TLS NodeId must equal the link peer's NodeId |
 | Owner loop, handles, `Pull` | It also drains the `LinkPort` |
 | `QuicTransport::start(parts)` | Takes the key and socket from `LinkParts` |
 
