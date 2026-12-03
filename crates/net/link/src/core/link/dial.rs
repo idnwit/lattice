@@ -172,10 +172,13 @@ impl LinkCore {
         let Some(peer) = self.peers.get(node) else {
             return Ready::Never;
         };
-        let Some(s) = self.send_index(now, node).and_then(|i| self.sending(&i)) else {
+        if self.send_index(now, node).is_none() {
+            return Ready::Never;
+        }
+        let Some(path) = self.current_path(node) else {
             return Ready::Never;
         };
-        match s.path() {
+        match path {
             Path::Direct(_) => Ready::Now(peer.addr),
             Path::Relay(r) if self.regs.registered(r) => Ready::Now(peer.addr),
             Path::Relay(r) if self.regs.stopped(r).is_some() => Ready::Never,
@@ -434,14 +437,15 @@ impl LinkCore {
         }
     }
 
-    /// `INIT`s to a peer: on `via` or its newest path, and through its relay path when it has
-    /// one (rule 23).
+    /// `INIT`s to a peer: on `via` or its current path, and through its relay path when it
+    /// has one (rule 23).
     fn rehandshake(&mut self, now: Duration, node: NodeId, via: Option<Path>) {
+        let current = self.current_path(&node);
         let Some(peer) = self.peers.get_mut(&node) else {
             return;
         };
         peer.last_init = Some(now);
-        let first = via.or_else(|| peer.paths.first().copied());
+        let first = via.or(current);
         let relay = peer
             .paths
             .iter()
