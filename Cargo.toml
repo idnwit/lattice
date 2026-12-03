@@ -63,6 +63,13 @@ blake2 = { version = "0.10", default-features = false }
 # through ed25519-dalek and digest.
 subtle = { version = "2", default-features = false }
 zeroize = { version = "1", default-features = false, features = ["derive"] }
+# Noise_IK for the link handshake (16-link-handshake.md, rule 7; D64). No default resolver: the
+# link's own `CryptoResolver` gives it X25519, ChaChaPoly and BLAKE2s (15-link.md › Crypto
+# crate). At least 0.10.3: RUSTSEC-2024-0011 and RUSTSEC-2026-0626 are fixed there.
+snow = { version = "0.10.3", default-features = false }
+# ChaCha20-Poly1305 for the link's Noise cipher and `DATA` records, XChaCha20-Poly1305 for its
+# cookies (16-link-handshake.md, rules 10 and 12). No `alloc`, no `getrandom`: sealing is in place.
+chacha20poly1305 = { version = "0.10", default-features = false }
 proc-macro2 = "1"
 proptest = "1"
 quote = "1"
