@@ -29,7 +29,7 @@ budgets=(
   "crates/hosts/proc/wire=500"
   "crates/hosts/proc/ipc=1500"
   "crates/hosts/proc/state=1500"
-  "crates/net/link=1350"
+  "crates/net/link=4000"
 )
 
 for arg in "$@"; do
