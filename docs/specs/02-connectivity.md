@@ -129,12 +129,12 @@ Mechanism: [architecture/01-transport.md](../architecture/01-transport.md) › C
    - The probe carries no node identity. The dialer's NodeId and signature go only to an address that answered as a relay, in the registration of step 6.
 19b. Dial rule from D64 (replaces rule 19a and the QUIC of rule 19 at D64 step 6; [architecture/16-link-handshake.md](../architecture/16-link-handshake.md) › Dial flow):
    1. Resolve `host` as in rule 19a step 1. The own home relay is dialed through the home registration, once it holds a token.
-   2. Otherwise the dialer sends, at once, a relay leg and a link `INIT` for `<node>`. The relay leg is a `REGISTER` signed over the pin when the dialer holds one, else an anonymous relay probe. A relay answers only the relay leg, the node only the `INIT`. The `INIT` shows the dialer's identity only to `<node>`, encrypted; a `REGISTER` shows it to the relay, as before.
+   2. Otherwise the dialer sends, at once, an anonymous relay probe and a link `INIT` for `<node>`, pinned or not. A relay answers only the probe, the node only the `INIT`. On the relay's `COOKIE`, the dialer registers there only when the `COOKIE`'s id equals its pin, or with that id when it holds none; another id fails with `relay.id_mismatch`. The `INIT` shows the dialer's identity only to `<node>`, encrypted; a signed `REGISTER` shows it only to an address that answered as the relay.
    2a. A valid `RESP` from `<node>` wins over any relay answer: the dial goes direct, and a pin for that `host:port` is dropped (rule 21a). `<node>` answers at that address, directly or through something that forwards for it.
    3. The link handshake runs through the relay, or directly to the node. It proves both NodeIds. No QUIC packet goes out before it, so one NodeId never has two QUIC legs.
-   4. Through a relay, the link then punches to a direct path and falls back to the relay (D63).
+   4. Through a relay, the link punches to a direct path once the QUIC connection is up, and falls back to the relay (D63).
    5. `DIAL_BUDGET` = 5 s covers the dial up to an established QUIC connection. A relay id mismatch fails with `relay.id_mismatch`, anything else with `transport.unreachable`; TLS still reports `transport.identity_mismatch` for a key the link did not see.
-   Check: architecture/16-link-handshake.md, invariant 12.
+   Check: architecture/16-link-handshake.md, invariants 14–15.
 20. Peers on different home relays connect. A node may hold registrations at several relays: its home relay always, plus the relay of each peer it dials. An extra registration lives while a connection through it is open (proposed).
 
 ### Relay id pin
