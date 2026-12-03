@@ -104,7 +104,7 @@ Input notice. One line in the pane, above its input, never in the terminal outpu
 
 ## Relay (M2)
 
-Implemented (M2.8) in `lattice-relay-proto`, `lattice-quic` and `latticed`: rules 16–17 and 19–24. Rule 26 is parked until M2.10: no code measures the relay RTT. The worker pins in `config.toml`. Implemented (M2.13, D54): the address form, the dial rule 19a and rule 21a, the deck's relay setting and pin in `lattice-deck`. Implemented (D64 step 6): rule 19b steps 1–3 and 5 in `lattice-link` (`LinkHandle::reach`); hosts then `connect`. Step 4 comes with D64 step 7. Implemented (M2.5, D63): the direct upgrade of rule 19. Planned: the status display (M2.10).
+Implemented (M2.8) in `lattice-relay-proto`, `lattice-quic` and `latticed`: rules 16–17 and 19–24. Rule 26 is parked until M2.10: no code measures the relay RTT. The worker pins in `config.toml`. Implemented (M2.13, D54): the address form, the dial rule 19a and rule 21a, the deck's relay setting and pin in `lattice-deck`. Implemented (D64 step 6): rule 19b steps 1–3 and 5 in `lattice-link` (`LinkHandle::reach`); hosts then `connect`. Implemented (D64 step 7): rule 19b step 4. Implemented (M2.5, D63): the direct upgrade of rule 19. Planned: the status display (M2.10).
 
 Mechanism: [architecture/01-transport.md](../architecture/01-transport.md) › Connect sequence, and Relay wire format rules 24–28 (relay id pin). Settings: [10-settings.md](10-settings.md).
 
