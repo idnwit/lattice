@@ -82,6 +82,9 @@ pub(super) struct ConnState {
     pub(super) peer_addr: Option<PeerAddr>,
     /// The link holds `peer_addr` for it (16-link-handshake.md, rule 33).
     pub(super) linked: bool,
+    /// When its first packet came or went: an inbound handshake ends at this plus
+    /// `HANDSHAKE_DEADLINE` (12-node.md, rule 25).
+    pub(super) born: Instant,
 }
 
 fn reply(out: &mut Vec<Output>, id: CallId, value: Value) {
@@ -94,6 +97,7 @@ impl ConnState {
         ch: ConnectionHandle,
         conn: Connection,
         peer_addr: Option<PeerAddr>,
+        born: Instant,
     ) -> Self {
         Self {
             key,
@@ -115,6 +119,7 @@ impl ConnState {
             kind: PathKind::Relay,
             peer_addr,
             linked: false,
+            born,
         }
     }
 
@@ -196,6 +201,12 @@ impl ConnState {
         };
         conn.close(now, code, Bytes::from_static(why));
         self.fail(TransportError::Closed, out);
+    }
+
+    /// The instant an inbound handshake still running ends (12-node.md, rule 25).
+    pub(super) fn handshake_deadline(&self, limit: Duration) -> Option<Instant> {
+        let pending = !self.dialed && !self.established && self.lost.is_none();
+        (pending && self.quinn.is_some()).then(|| self.born + limit)
     }
 
     /// Closes an inbound connection whose TLS key is not its link peer's (15-link.md,

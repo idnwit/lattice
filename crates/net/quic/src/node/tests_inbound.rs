@@ -4,7 +4,9 @@
 
 use super::harness::Harness;
 use super::tests::{A, B};
-use super::{CallId, Cmd, INBOUND_MAX, INBOUND_PER_PEER, INBOUND_TRUSTED, Input};
+use super::{
+    CallId, Cmd, HANDSHAKE_DEADLINE, INBOUND_MAX, INBOUND_PER_PEER, INBOUND_TRUSTED, Input,
+};
 use crate::msg::Signal;
 use lattice_link::LinkCall;
 use lattice_transport::CloseReason;
@@ -161,4 +163,19 @@ fn a_trusted_peer_connects_past_an_untrusted_flood() {
         .any(|c| c.dialed && c.established && c.lost.is_none());
     assert!(up, "case=the trusted peer connects");
     assert!(live(&h, target) <= INBOUND_MAX, "case=in total");
+}
+
+/// An inbound handshake that never finishes, though its peer keeps sending, is closed at
+/// `HANDSHAKE_DEADLINE` (12-node.md, rule 25).
+#[test]
+fn a_handshake_that_never_finishes_is_closed_at_the_deadline() {
+    let mut h = Harness::new();
+    h.reach(A, B).expect("reached");
+    h.run_for(Duration::from_millis(1500));
+    h.drop_from = Some(B);
+    flood(&mut h, A, B, 1);
+    h.run_for(Duration::from_secs(1));
+    assert_eq!(live(&h, B), 1, "case=in its handshake");
+    h.run_for(HANDSHAKE_DEADLINE);
+    assert_eq!(live(&h, B), 0, "case=closed at the deadline");
 }

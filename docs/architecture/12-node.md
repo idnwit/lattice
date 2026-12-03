@@ -135,8 +135,9 @@ Lost with the `quinn` crate: quinn-udp GSO, GRO and ECN. Acceptable at the fixed
     | `INBOUND_PER_PEER` | 4 | per `PeerAddr` |
     | `INBOUND_MAX` | 64 | all link peers |
     | `INBOUND_TRUSTED` | 16 of `INBOUND_MAX` | reserved for trusted NodeIds |
+    | `HANDSHAKE_DEADLINE` | 10 s | from an inbound connection's first packet |
 
-    Untrusted link peers share the other 48, so a throwaway-key flood never locks out a paired node (as 16-link-handshake.md, rules 14 and 32). An Initial past a cap gets `Endpoint::refuse`, sent back through the link. Dialed connections and accepted ones a host took do not count. The accept queue is bounded by `INBOUND_MAX`. Check: `an_inbound_flood_from_one_peer_is_capped`, `inbound_floods_from_many_peers_are_capped`, `a_trusted_peer_connects_past_an_untrusted_flood`.
+    Untrusted link peers share the other 48, so a throwaway-key flood never locks out a paired node (as 16-link-handshake.md, rules 14 and 32). An inbound connection still in its handshake at `HANDSHAKE_DEADLINE` is closed on the node's timer. Its peer's packets reset quinn's idle timer, so without the deadline it would hold a slot for good. An Initial past a cap gets `Endpoint::refuse`, sent back through the link. Dialed connections and accepted ones a host took do not count. The accept queue is bounded by `INBOUND_MAX`. Check: `an_inbound_flood_from_one_peer_is_capped`, `inbound_floods_from_many_peers_are_capped`, `a_trusted_peer_connects_past_an_untrusted_flood`, `a_handshake_that_never_finishes_is_closed_at_the_deadline`.
 
 ## Invariants
 

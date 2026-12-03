@@ -123,7 +123,7 @@ No reply is bigger than its request: `RESP` 89 and `COOKIE_REPLY` 61 answer a 18
 
 ## Inbound QUIC
 
-53. A session admits QUIC (rule 39), but the inbound connections a peer may open are capped, with a share reserved for trusted NodeIds: 12-node.md, rule 25.
+53. A session admits QUIC (rule 39), but the inbound connections a peer may open are capped, with a share reserved for trusted NodeIds, and an unfinished one is closed at a deadline: 12-node.md, rule 25.
 
 ## Future wire changes
 
