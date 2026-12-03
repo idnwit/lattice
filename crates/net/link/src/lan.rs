@@ -38,9 +38,16 @@ impl Lan {
     }
 }
 
-/// Rule 26's policy over `ifaces`.
+/// Rule 26's policy over `ifaces`; IPv6 link-local (`fe80::/10`) needs a scope id no peer
+/// knows, so it never goes.
 fn pick(bound: SocketAddr, ifaces: impl Iterator<Item = Iface>) -> Vec<SocketAddr> {
-    let usable = |ip: IpAddr| !ip.is_loopback() && !ip.is_unspecified() && !ip.is_multicast();
+    let link_local = |ip: IpAddr| match ip {
+        IpAddr::V6(v6) => v6.segments().first().is_some_and(|s| s & 0xffc0 == 0xfe80),
+        IpAddr::V4(_) => false,
+    };
+    let usable = |ip: IpAddr| {
+        !ip.is_loopback() && !ip.is_unspecified() && !ip.is_multicast() && !link_local(ip)
+    };
     if !bound.ip().is_unspecified() {
         return Some(bound).filter(|b| usable(b.ip())).into_iter().collect();
     }
@@ -70,7 +77,8 @@ mod tests {
         list.iter().map(|a| a.parse().expect("addr")).collect()
     }
 
-    /// Rule 26: up, not loopback, the socket's family and port; duplicates drop.
+    /// Rule 26: up, not loopback nor IPv6 link-local, the socket's family and port;
+    /// duplicates drop.
     #[test]
     fn lan_candidates_are_up_non_loopback_interfaces_in_the_family() {
         let ifaces = [
@@ -79,6 +87,7 @@ mod tests {
             iface("10.8.0.2", false),
             iface("fe80::1", true),
             iface("192.168.1.20", true),
+            iface("2001:db8::5", true),
             iface("172.16.0.4", true),
         ];
         let bound: SocketAddr = "0.0.0.0:4433".parse().expect("addr");
@@ -87,7 +96,7 @@ mod tests {
             addrs(&["192.168.1.20:4433", "172.16.0.4:4433"])
         );
         let v6: SocketAddr = "[::]:4433".parse().expect("addr");
-        assert_eq!(pick(v6, ifaces.into_iter()), addrs(&["[fe80::1]:4433"]));
+        assert_eq!(pick(v6, ifaces.into_iter()), addrs(&["[2001:db8::5]:4433"]));
     }
 
     /// Rule 26: a socket bound to one IP has only that one; a loopback bind has none.
