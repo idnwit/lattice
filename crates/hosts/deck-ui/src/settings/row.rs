@@ -1,0 +1,168 @@
+//! Settings row (components.md › Settings row; specs/10-settings.md, rules 23–25).
+
+use nsh_core::prelude::*;
+
+use crate::components::{ButtonKind, Status, button, state_glyph};
+use crate::style::{FOCUS_BAR, HAIRLINE, body, hrow, meta, mono, typed};
+use crate::tokens::{color, radius, row, space, state, typo};
+
+/// Control column (components.md › Settings row: 320px). Not a token.
+const CONTROL_W: f32 = 320.0;
+
+/// One setting's text: title, key id, description, scope tag, and its state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SettingRow {
+    /// Dim breadcrumb before the title (`Connectivity`).
+    pub(crate) section: String,
+    /// `Home relay`.
+    pub(crate) title: String,
+    /// `lattice.connectivity.relay`.
+    pub(crate) key: String,
+    /// What the setting does.
+    pub(crate) description: String,
+    /// `User` or `This deck`, on rows that allow a device override.
+    pub(crate) scope: Option<String>,
+    /// Modified (rule 24): the default's text, for `modified · default <value>` and `↺`.
+    pub(crate) modified: Option<String>,
+    /// Invalid input (rule 25): the code and the message under the control.
+    pub(crate) error: Option<(String, String)>,
+}
+
+/// Settings row: text on the left, `control` on the right. A modified row adds the
+/// `fg/muted` bar, `modified · default <value>`, and `↺` (`on_reset`).
+pub(crate) fn settings_row(
+    setting: &SettingRow,
+    control: View,
+    on_reset: impl Fn() + 'static,
+) -> View {
+    let modified = setting.modified.is_some();
+    let title = hrow(space::SP_2)
+        .flex_wrap()
+        .child(body(format!("{} › ", setting.section), color::FG_MUTED))
+        .child(body(setting.title.clone(), color::FG).font_weight(FontWeight(600)))
+        .when_some(setting.scope.as_ref(), |t, s| t.child(scope_tag(s)))
+        .when_some(setting.modified.as_ref(), |t, d| {
+            t.child(meta(format!("modified · default {d}")).text_color(color::FG_MUTED))
+        });
+    let text = view()
+        .flex_1()
+        .min_w(px(0.0))
+        .gap(px(space::SP_1))
+        .child(title)
+        .child(meta(setting.key.clone()))
+        .child(body(setting.description.clone(), color::FG_MUTED));
+    let reset = button(ButtonKind::Secondary, "↺", None, row::ROW_SM)
+        .flex_none()
+        .label(format!("Reset {}", setting.title))
+        .on_press(move |_: &PressEvent| on_reset());
+    let right = view()
+        .flex_none()
+        .w(px(CONTROL_W))
+        .gap(px(space::SP_1))
+        .child(
+            hrow(space::SP_1)
+                .justify_end()
+                .child(control)
+                .when(modified, |r| r.child(reset)),
+        )
+        .when_some(setting.error.as_ref(), |r, (code, message)| {
+            r.child(field_error(code, message))
+        });
+    view()
+        .flex_row()
+        .items_start()
+        .gap(px(space::SP_6))
+        .py(px(space::SP_3))
+        .pr(px(space::SP_3))
+        .pl(px(space::SP_4))
+        .border_b(px(HAIRLINE))
+        .border_color(color::LINE_SUBTLE)
+        .when(modified, |r| {
+            r.border_l(px(FOCUS_BAR)).border_l_color(color::FG_MUTED)
+        })
+        .child(text)
+        .child(right)
+}
+
+/// `User` / `This deck` chip.
+fn scope_tag(scope: &str) -> View {
+    view()
+        .flex_none()
+        .px(px(space::SP_1))
+        .rounded(px(radius::R_3))
+        .border(px(HAIRLINE))
+        .border_color(color::LINE_STRONG)
+        .child(meta(scope.to_owned()).text_color(color::FG_MUTED))
+}
+
+/// Error under a control: `error` square + code + message (rule 25).
+fn field_error(code: &str, message: &str) -> View {
+    hrow(space::SP_2)
+        .items_start()
+        .role(AccessibilityRole::Alert)
+        .label(format!("{code} {message}"))
+        .child(view().pt(px(space::SP_1)).child(state_glyph(Status::Error)))
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .child(meta(code.to_owned()).text_color(state::ERROR))
+                .child(body(message.to_owned(), color::FG)),
+        )
+}
+
+/// Text field: `row/md`, `bg/1`, `line/strong` (`error` on an invalid value), mono. Enter
+/// submits the draft.
+pub(crate) fn text_field(
+    name: &str,
+    draft: Signal<String>,
+    invalid: bool,
+    submit: impl Fn(String) + 'static,
+) -> View {
+    let border = if invalid {
+        state::ERROR
+    } else {
+        color::LINE_STRONG
+    };
+    let field = typed(nsh_core::element::input(), typo::MONO_UI)
+        .flex_1()
+        .min_w(px(0.0))
+        .text_color(color::FG)
+        .caret_color(color::ACCENT)
+        .label(name.to_owned())
+        .auto_correct(false)
+        .auto_capitalize(AutoCapitalize::None)
+        .submit_behavior(SubmitBehavior::Submit)
+        .value(move || draft.get())
+        .on_change(move |t: &str| draft.set(t.to_owned()))
+        .on_submit(move |t: &str| submit(t.to_owned()));
+    hrow(space::SP_2)
+        .flex_1()
+        .min_w(px(0.0))
+        .h(px(row::ROW_MD))
+        .px(px(space::SP_2))
+        .rounded(px(radius::R_3))
+        .border(px(HAIRLINE))
+        .border_color(border)
+        .bg(color::BG_1)
+        .child(field)
+}
+
+/// Read-only value: dashed `line/strong` box on `bg/0`, lock, mono `fg/term`.
+///
+/// TBD: the `lock` icon (tokens.md › Icons) has no drawing in this crate yet; the label
+/// says `read-only` to assistive tech, the dashed border shows it.
+pub(crate) fn read_only_value(name: &str, value: &str) -> View {
+    hrow(space::SP_2)
+        .flex_1()
+        .min_w(px(0.0))
+        .h(px(row::ROW_MD))
+        .px(px(space::SP_2))
+        .rounded(px(radius::R_3))
+        .border(px(HAIRLINE))
+        .border_dashed()
+        .border_color(color::LINE_STRONG)
+        .bg(color::BG_0)
+        .label(format!("{name}, read-only: {value}"))
+        .child(mono(value.to_owned(), color::FG_TERM).truncate())
+}

@@ -11,6 +11,8 @@ Lattice deck UI library on NSH (pure Rust): tokens, components, and layouts (D39
   files, tool tabs, chrome, mobile pieces ([`components`]).
 - Provides the workspace: tab bar with the `+` menu, split tree, pane frame and header, app
   picker, close confirmation, pane chords ([`workspace`]).
+- Provides the Settings tab: scope switch, tree, Settings row, and the Connectivity page with
+  its Status block, Relay RTT level glyph, Status notice and `Test relay` ([`settings`]).
 - Lays out desktop, mobile (one region at a time, D41), and responsive screens ([`layout`]).
 
 Not responsible for:
@@ -34,6 +36,7 @@ data.
 | [`style`] | Type styles and small layout helpers over tokens. |
 | [`components`] | Reusable widgets. |
 | [`workspace`] | Tabs, splits, panes. |
+| [`settings`] | Settings tab, Settings row, Settings › Connectivity. |
 | [`layout`] | [`Shell`], [`Panel`], [`Panels`], [`Regions`], [`responsive_layout`]. |
 
 A [`Shell`] names the parts; each part is a render closure, called again when the layout

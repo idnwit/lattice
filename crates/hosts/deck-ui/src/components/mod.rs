@@ -22,7 +22,7 @@ pub use approval::{Approval, Verdict, approval_bar, approval_card, settle, verdi
 
 pub use chrome::{link_indicator, status_bar, title_bar, waiting_note};
 pub use controls::{ButtonKind, button};
-pub(crate) use controls::{icon_button, segmented};
+pub(crate) use controls::{icon_button, segmented, toggle};
 pub use files::{FileRow, file_tree};
 
 pub use git::{Change, Commit, GitTool, Mark, git_tool};

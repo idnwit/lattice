@@ -12,6 +12,7 @@ mod link;
 mod mobile;
 mod model;
 mod poc;
+mod settings;
 mod shell;
 mod state;
 
@@ -31,6 +32,12 @@ pub(crate) use poc::PocGallery;
     reason = "the example and tests/link.rs use it; the other tests do not"
 )]
 pub(crate) use link::LinkGallery;
+
+#[allow(
+    unused_imports,
+    reason = "the example and tests/settings.rs use it; the other tests do not"
+)]
+pub(crate) use settings::SettingsGallery;
 use state::{Desk, Phone};
 
 /// Desktop canvas size (artboard "Desktop / Web — Advanced workspace").
