@@ -7,7 +7,7 @@
 )]
 
 use super::dial::DIAL_BUDGET;
-use super::tests::{DATA, INIT, Pipe, RESP, kind, reach, reach_at, sent};
+use super::tests::{DATA, INIT, Pipe, RESP, inner, kind, reach, reach_at, sent};
 use super::*;
 use crate::harness::Fate;
 use lattice_relay_proto::{RelayMsg, decode};
@@ -301,4 +301,35 @@ fn a_cookie_from_another_address_is_dropped() {
         .filter(|f| f.from == a_addr && signed_register(&f.bytes))
         .count();
     assert_eq!(registers, 0, "case=a COOKIE from elsewhere");
+}
+
+/// Rule 20: QUIC held behind a `CONFIRM` waits in a small queue, so two new sessions'
+/// first datagrams sent before the next `poll_transmit` both go out.
+#[test]
+fn two_held_quic_datagrams_both_go_out() {
+    let mut p = Pipe::new();
+    let (a, b, c) = (
+        p.add_node(1, None),
+        p.add_node(2, None),
+        p.add_node(3, None),
+    );
+    let (to_b, to_c) = (reach(&mut p, a, b).unwrap(), reach(&mut p, a, c).unwrap());
+    let now = p.now();
+    let core = p.core(a).unwrap();
+    for to in [to_b.peer(), to_c.peer()] {
+        let confirm = core.send(now, to, &[0x40; 40]).unwrap();
+        assert_eq!(
+            inner(confirm.bytes()).first(),
+            Some(&DATA),
+            "case=CONFIRM first"
+        );
+    }
+    let mut sent = Vec::new();
+    while let Some(t) = core.poll_transmit(now) {
+        sent.push(t.to());
+    }
+    for (i, node) in [(b, "b"), (c, "c")] {
+        let addr = p.addr(i).unwrap();
+        assert!(sent.contains(&addr), "case=held QUIC to {node}: {sent:?}");
+    }
 }

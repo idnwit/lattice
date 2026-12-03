@@ -60,6 +60,10 @@ pub const MAX_TRUSTED: usize = 256;
 const REKEY_TIMEOUT: Duration = Duration::from_secs(5);
 /// An `UNKNOWN_INDEX` starts no `INIT` within this of the last one (rule 23).
 const INIT_QUIET: Duration = Duration::from_secs(1);
+/// QUIC datagrams held behind `CONFIRM`s before the next `poll_transmit` (rule 20;
+/// proposed): one per new session the caller sends on in one turn.
+const HELD_MAX: usize = 8;
+
 /// A wall clock jump this large ends old sessions (rule 26; 10-netcore.md, rule 9).
 const WAKE_JUMP: Duration = Duration::from_secs(5);
 /// Housekeeping step while anything lives: ages, expiries, rekeys.
@@ -351,8 +355,8 @@ pub struct LinkCore {
     /// The clocks of the last input, for wakes (rule 26) and probe timestamps.
     last: Option<(Duration, u64)>,
     next_tick: Option<Duration>,
-    /// A QUIC datagram held behind its `CONFIRM` (rule 20).
-    held: Option<Transmit>,
+    /// QUIC datagrams held behind their `CONFIRM`s, at most [`HELD_MAX`] (rule 20).
+    held: VecDeque<Transmit>,
     transmits: VecDeque<Transmit>,
     outputs: VecDeque<LinkOutput>,
     work: Work,
@@ -430,7 +434,7 @@ impl LinkCore {
             waits: Vec::new(),
             last: None,
             next_tick: None,
-            held: None,
+            held: VecDeque::new(),
             transmits: VecDeque::new(),
             outputs: VecDeque::new(),
             work: Work::default(),
@@ -541,14 +545,18 @@ impl LinkCore {
             return Some(quic);
         };
         let path = s.path();
-        self.held = Some(quic);
+        if self.held.len() >= HELD_MAX {
+            // Like a full socket buffer: the oldest is lost, and QUIC resends it.
+            self.held.pop_front();
+        }
+        self.held.push_back(quic);
         self.wrap(path, node, confirm)
     }
 
     /// The next datagram the core wants sent: handshakes, cookie replies, `UNKNOWN_INDEX`,
     /// registrations and session records.
     pub fn poll_transmit(&mut self, _now: Duration) -> Option<Transmit> {
-        self.held.take().or_else(|| self.transmits.pop_front())
+        self.held.pop_front().or_else(|| self.transmits.pop_front())
     }
 
     /// The next output.
