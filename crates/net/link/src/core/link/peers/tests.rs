@@ -24,6 +24,16 @@ fn source(n: u8) -> Source {
 }
 
 fn meet(peers: &mut Peers, now: Duration, n: u16, src: u8) -> Result<PeerAddr, Refused> {
+    meet_as(peers, now, n, src, false)
+}
+
+fn meet_as(
+    peers: &mut Peers,
+    now: Duration,
+    n: u16,
+    src: u8,
+    dialed: bool,
+) -> Result<PeerAddr, Refused> {
     let (id, statik) = node(n);
     let addr: SocketAddr = SocketAddr::from(([10, 0, 0, src], 4000));
     let m = Meet {
@@ -31,6 +41,7 @@ fn meet(peers: &mut Peers, now: Duration, n: u16, src: u8) -> Result<PeerAddr, R
         statik,
         source: source(src),
         path: Path::direct(addr),
+        dialed,
     };
     let mut dropped = Vec::new();
     peers.meet(now, &m, &mut dropped).map(|p| p.addr)
@@ -48,8 +59,16 @@ fn one_source_cannot_evict_another_sources_peers() {
         meet(&mut peers, Duration::ZERO, 1000 + n, 2).unwrap();
     }
     assert_eq!(peers.unheld(LATER), MAX_UNHELD);
-    meet(&mut peers, LATER, 3000, 2).unwrap();
-    let of = |s: u8| peers.iter().filter(|(_, p)| p.source == source(s)).count();
+    // Source 2 uses up its grace, so its next peer is born unheld.
+    for n in 0..=GRACE_PER_SOURCE as u16 {
+        meet(&mut peers, LATER, 3000 + n, 2).unwrap();
+    }
+    let of = |s: u8| {
+        peers
+            .iter()
+            .filter(|(_, p)| p.source == source(s) && !p.held(LATER))
+            .count()
+    };
     assert_eq!((of(1), of(2)), (512, 512), "case=tie: its own source pays");
 }
 
@@ -103,6 +122,41 @@ fn fill_the_pool() -> Peers {
     }
     assert_eq!(peers.len(), MAX_PEERS);
     peers
+}
+
+/// Rule 34: an untrusted newcomer to a full shared part never evicts a trusted peer, since
+/// that frees no address it may take.
+#[test]
+fn an_untrusted_newcomer_never_evicts_a_trusted_peer() {
+    let mut peers = fill_the_pool();
+    for n in 6000..6000 + MAX_TRUSTED as u16 {
+        peers.get_mut(&node(n).0).unwrap().connections = 0;
+    }
+    assert_eq!(meet(&mut peers, LATER, 7000, 1), Err(Refused));
+    let trusted = (6000..6000 + MAX_TRUSTED as u16)
+        .filter(|n| peers.get(&node(*n).0).is_some())
+        .count();
+    assert_eq!(trusted, MAX_TRUSTED, "case=every trusted peer stays");
+}
+
+/// Rules 33, 34: a newcomer that is held from birth (grace or a dial) evicts no one for the
+/// unheld cap; it adds no unheld peer.
+#[test]
+fn a_held_newcomer_evicts_no_one() {
+    let mut peers = Peers::default();
+    for n in 0..MAX_UNHELD as u16 {
+        meet(&mut peers, Duration::ZERO, n, 1).unwrap();
+    }
+    assert_eq!(peers.unheld(LATER), MAX_UNHELD);
+    for n in 0..GRACE_PER_SOURCE as u16 {
+        meet(&mut peers, LATER, 5000 + n, 2).unwrap();
+    }
+    let born = MAX_UNHELD + GRACE_PER_SOURCE;
+    assert_eq!(peers.len(), born, "case=in grace");
+    meet_as(&mut peers, LATER, 6000, 2, true).unwrap();
+    assert_eq!(peers.len(), born + 1, "case=dialed");
+    meet(&mut peers, LATER, 6001, 2).unwrap();
+    assert_eq!(peers.len(), born + 1, "case=unheld: one is evicted");
 }
 
 /// Invariant 8, rule 32: a peer whose NodeId leaves the trusted set counts as shared.
