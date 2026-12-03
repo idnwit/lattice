@@ -44,6 +44,7 @@ UNKNOWN_INDEX [0x37][receiver 4]                                                
 | `0x02` `PING` | `t 8` | `PEER_PING` `0x30` (D58), from step 6 |
 | `0x03` `PONG` | `t 8` | `PEER_PONG` `0x31`, from step 6 |
 | `0x04` `CANDIDATES` | `seq 8`, `n 1`, `addr 18 × n` | Signed `CANDIDATES` `0x32` (D63, amended), from step 7 |
+| `0x05` `CANDIDATES_ACK` | `seq 8` | New: acks a `CANDIDATES` (13-path-control.md, rule 28), from step 7 |
 
 No reply is bigger than its request: `RESP` 89 and `COOKIE_REPLY` 61 answer a 185-byte `INIT`; a `PONG` is the size of its `PING`; `UNKNOWN_INDEX` 5 answers a `DATA` of at least 29 (Relay rule 23).
 

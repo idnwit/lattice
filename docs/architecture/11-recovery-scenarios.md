@@ -184,7 +184,7 @@ The punched direct path is current (13-path-control.md › Direct paths). End to
 | 2070 | `Recv{R, RECV}`: ACK of the poke *(assumed)* | — | input retransmitted |
 | 2130 | `Recv{R, RECV}`: echo *(assumed)* | — | TTR 2.13 s |
 
-The switch comes 2.01 s after the failure here; at most 3 s when the failure follows a `PEER_PONG` (Path rule 11). The TTR then adds 2 RTTs of the relay path: at most 3.12 s here, above the 1–3 s of FR9, which bounds the path selection. The relay path stayed alive, so the link never stalled.
+The switch comes 2.01 s after the failure here; at most 3 s when the failure follows a `PEER_PONG` (Path rule 11). The TTR then adds 2 RTTs of the relay path: at most 3.12 s here, above the 1–3 s of FR9, which bounds the path selection. The relay path stayed alive, so the link never stalled. From D64 step 7 the dead direct path also starts a punch round (13-path-control.md, rule 30), so the pair returns to direct once the NAT maps again.
 
 ## S10 Upstream loss, interface up (FR5) — `s10_upstream_loss`
 
