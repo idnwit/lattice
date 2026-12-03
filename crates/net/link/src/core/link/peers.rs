@@ -10,6 +10,7 @@ use crate::core::MAX_PEERS;
 use lattice_key::{NodeId, NodeKey, TagKey};
 use lattice_relay_proto::SessionIndex;
 use std::collections::{BTreeMap, BTreeSet};
+use std::net::SocketAddr;
 use std::time::Duration;
 
 /// How long a new peer is held after its first session (rule 33).
@@ -19,8 +20,11 @@ const GRACE_PER_SOURCE: usize = 16;
 const GRACE_NODE: usize = 256;
 /// Unheld peers at most (rule 34).
 const MAX_UNHELD: usize = 1_024;
-/// Paths one peer keeps, newest first (rule 37).
-const MAX_PATHS: usize = 4;
+/// Relay paths one peer keeps, newest first (rule 37).
+const MAX_RELAY_PATHS: usize = 4;
+/// Direct paths one peer keeps, newest first, apart from its relay paths, so a direct path
+/// never pushes a relay path out (rule 37; proposed).
+pub(super) const MAX_DIRECT_PATHS: usize = 3;
 /// Trusted peers a `tag` is checked against on a direct path (rule 14).
 pub(super) const TAG_CANDIDATES: usize = 4;
 
@@ -51,6 +55,9 @@ pub(super) struct Peer {
     pub(super) current: Option<Path>,
     /// Its candidates and punch rounds (13-path-control.md, rules 28–35).
     pub(super) punch: Punch,
+    /// The direct path our last re-handshake sent an `INIT` on beside the relay, until a
+    /// session confirms (rule 23).
+    pub(super) init_on: Option<Path>,
 }
 
 impl Peer {
@@ -61,11 +68,32 @@ impl Peer {
             || self.grace_until.is_some_and(|t| now < t)
     }
 
-    /// Adds `path` as the newest (rule 37); returns the paths it pushed out.
+    /// Adds `path` as the newest (rule 37); returns the paths it pushed out: the oldest of
+    /// its own kind past that kind's cap, never one of the other kind.
     fn add_path(&mut self, path: Path) -> Vec<Path> {
         self.paths.retain(|p| *p != path);
         self.paths.insert(0, path);
-        self.paths.split_off(MAX_PATHS.min(self.paths.len()))
+        let direct = |p: &Path| matches!(p, Path::Direct(_));
+        let kind = direct(&path);
+        let cap = if kind {
+            MAX_DIRECT_PATHS
+        } else {
+            MAX_RELAY_PATHS
+        };
+        let mut seen = 0_usize;
+        let mut out = Vec::new();
+        self.paths.retain(|p| {
+            if direct(p) != kind {
+                return true;
+            }
+            seen = seen.saturating_add(1);
+            let keep = seen <= cap;
+            if !keep {
+                out.push(*p);
+            }
+            keep
+        });
+        out
     }
 }
 
@@ -92,6 +120,9 @@ pub(super) struct Peers {
     /// The owner of each direct path (rules 37, 39): one peer's at most, so lookups by a
     /// source `ip:port` never scan the peers.
     by_direct: BTreeMap<Path, NodeId>,
+    /// The peers whose candidate lists hold each address (16-link-handshake.md, rule 40),
+    /// so an `INIT`'s check never scans the peers.
+    by_candidate: BTreeMap<SocketAddr, BTreeSet<NodeId>>,
     /// Returned pool numbers; `next` is the first never given.
     free: BTreeSet<u16>,
     next: u16,
@@ -272,6 +303,7 @@ impl Peers {
             shown: None,
             current: None,
             punch: Punch::default(),
+            init_on: None,
         };
         self.by_addr.insert(addr, meet.node);
         self.by_static.insert(meet.statik, meet.node);
@@ -377,8 +409,47 @@ impl Peers {
                 self.by_direct.remove(path);
             }
         }
+        self.unindex(node, &peer.punch.cands);
         self.free.insert(peer.addr.number());
         dropped.extend(peer.sessions);
+    }
+
+    /// Rule 40: whether a connected peer has `addr` as a candidate. One lookup.
+    pub(super) fn connected_candidate(&self, addr: SocketAddr) -> bool {
+        self.by_candidate.get(&addr).is_some_and(|nodes| {
+            nodes
+                .iter()
+                .any(|n| self.map.get(n).is_some_and(|p| p.connections > 0))
+        })
+    }
+
+    /// A peer whose candidates hold `addr`, if any.
+    #[cfg(test)]
+    pub(super) fn candidate_of(&self, addr: SocketAddr) -> Option<NodeId> {
+        self.by_candidate.get(&addr)?.first().copied()
+    }
+
+    /// `node`'s candidates become `list` (13-path-control.md, rule 29), indexed by address.
+    pub(super) fn set_candidates(&mut self, node: NodeId, list: Vec<SocketAddr>) {
+        let Some(peer) = self.map.get_mut(&node) else {
+            return;
+        };
+        let old = std::mem::replace(&mut peer.punch.cands, list.clone());
+        self.unindex(node, &old);
+        for addr in list {
+            self.by_candidate.entry(addr).or_default().insert(node);
+        }
+    }
+
+    fn unindex(&mut self, node: NodeId, addrs: &[SocketAddr]) {
+        for addr in addrs {
+            if let Some(nodes) = self.by_candidate.get_mut(addr) {
+                nodes.remove(&node);
+                if nodes.is_empty() {
+                    self.by_candidate.remove(addr);
+                }
+            }
+        }
     }
 
     #[cfg(test)]

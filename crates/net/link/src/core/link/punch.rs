@@ -5,12 +5,12 @@
 //! A punch ping is a `PING` record sealed under the session and sent raw to a candidate;
 //! its `PONG` makes the direct path (`on_pong`).
 
+use super::LinkCore;
 use super::origin::Path;
-use super::{LinkCore, TICK};
 use crate::core::relay::Registration;
 use lattice_key::NodeId;
 use lattice_relay_proto::{Candidates, LinkRecord, MAX_CANDIDATES};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -24,6 +24,10 @@ pub(super) const ROUND_GAP: Duration = Duration::from_secs(30);
 const CHANGE_GAP: Duration = Duration::from_secs(5);
 /// Resends of an unacked list, one per `TICK` (rule 28).
 const RESENDS: u8 = 6;
+
+/// Rule 37's `PING`s back waiting for their `PONG`, per peer (16-link-handshake.md,
+/// rule 37; proposed): the oldest goes first.
+pub(super) const MAX_BACKS: usize = 4;
 
 /// The list we last announced to a peer (rules 28, 33).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,9 +53,10 @@ pub(super) struct Punch {
     last_round: Option<Duration>,
     /// A round deferred by [`ROUND_GAP`] (rule 30).
     due: Option<Duration>,
-    /// Per address, the first and last `t` of our raw `PING`s to it: punch pings and
-    /// rule 37's `PING` back (rule 31).
+    /// Per candidate, the first and last `t` of this round's punch pings to it (rule 31).
     stamps: BTreeMap<SocketAddr, (u64, u64)>,
+    /// Rule 37's `PING`s back, each `(address, t)`, at most [`MAX_BACKS`].
+    pub(super) backs: VecDeque<(SocketAddr, u64)>,
     /// When each round started (tests).
     #[cfg(test)]
     starts: Vec<Duration>,
@@ -67,31 +72,51 @@ impl Punch {
             .min()
     }
 
-    /// The connection is gone: no round runs or waits (rule 30).
+    /// The connection is gone: no round runs or waits, and no raw `PING` of ours is still
+    /// answered (rule 30).
     pub(super) fn stop(&mut self) {
         self.round = None;
         self.due = None;
+        self.stamps.clear();
+        self.backs.clear();
     }
 
-    /// Whether a `PONG` with `t` from `addr` answers one of our raw `PING`s to it (rule 31).
+    /// Whether a `PONG` with `t` from `addr` answers one of our raw `PING`s to it: a punch
+    /// ping of this round (rule 31), or exactly a `PING` back (rule 37).
     pub(super) fn answers(&self, addr: SocketAddr, t: u64) -> bool {
-        self.stamps
+        let punched = self
+            .stamps
             .get(&addr)
-            .is_some_and(|(first, last)| t.wrapping_sub(*first) <= last.wrapping_sub(*first))
+            .is_some_and(|(first, last)| t.wrapping_sub(*first) <= last.wrapping_sub(*first));
+        punched || self.backs.contains(&(addr, t))
     }
 
-    /// The path to `addr` came up: no more punch pings to it.
+    /// The path to `addr` came up: no more raw pings to it are answered.
     pub(super) fn made(&mut self, addr: SocketAddr) {
         self.stamps.remove(&addr);
+        self.backs.retain(|(a, _)| *a != addr);
     }
 
-    /// Records a raw `PING` with `t` to `addr`.
-    pub(super) fn stamped(&mut self, addr: SocketAddr, t: u64) {
+    /// Records a punch ping with `t` to the candidate `addr`; at most one entry per
+    /// candidate (rule 31).
+    fn stamped(&mut self, addr: SocketAddr, t: u64) {
+        if self.stamps.len() >= MAX_CANDIDATES && !self.stamps.contains_key(&addr) {
+            return;
+        }
         let e = self.stamps.entry(addr).or_insert((t, t));
         e.1 = t;
     }
 
-    /// The last `t` sent raw to `addr`, if any.
+    /// Records rule 37's `PING` back with `t` to `addr`.
+    fn backed(&mut self, addr: SocketAddr, t: u64) {
+        if self.backs.len() >= MAX_BACKS {
+            self.backs.pop_front();
+        }
+        self.backs.push_back((addr, t));
+    }
+
+    /// The last punch ping's `t` to `addr`, if any.
+    #[cfg(test)]
     pub(super) fn last_stamp(&self, addr: SocketAddr) -> Option<u64> {
         self.stamps.get(&addr).map(|(_, last)| *last)
     }
@@ -198,11 +223,7 @@ impl LinkCore {
         if p.seq_in.is_some_and(|s| seq < s) {
             return;
         }
-        let list: Vec<SocketAddr> = list
-            .addrs()
-            .iter()
-            .map(|a| Path::direct(*a).addr())
-            .collect();
+        let list = received(list);
         let changed = list != p.cands && p.seq_in != Some(seq);
         if changed
             && p.changed_at
@@ -212,8 +233,8 @@ impl LinkCore {
         }
         p.seq_in = Some(seq);
         if changed {
-            p.cands = list;
             p.changed_at = Some(now);
+            self.peers.set_candidates(node, list);
         }
         self.seal_record(now, node, LinkRecord::CandidatesAck(seq));
         if changed {
@@ -304,7 +325,8 @@ impl LinkCore {
         }
     }
 
-    /// A `PING` under `node`'s send session, raw to `addr`, its `t` kept (rules 31, 37).
+    /// A punch ping: a `PING` under `node`'s send session, raw to the candidate `addr`, its
+    /// `t` kept (rule 31).
     pub(super) fn raw_ping(&mut self, now: Duration, node: NodeId, addr: SocketAddr) {
         let t = self.stamp(now);
         let Some(index) = self.send_index(now, &node) else {
@@ -316,6 +338,19 @@ impl LinkCore {
         self.seal_to(index, Path::Direct(addr), LinkRecord::Ping(t));
     }
 
+    /// 16-link-handshake.md, rule 37: one `PING` back to a connected peer's new address
+    /// `addr`, its exact `t` kept.
+    pub(super) fn ping_back(&mut self, now: Duration, node: NodeId, addr: SocketAddr) {
+        let t = self.stamp(now);
+        let Some(index) = self.send_index(now, &node) else {
+            return;
+        };
+        if let Some(p) = self.peers.get_mut(&node) {
+            p.punch.backed(addr, t);
+        }
+        self.seal_to(index, Path::Direct(addr), LinkRecord::Ping(t));
+    }
+
     /// The earliest punch deadline of any peer.
     pub(super) fn punch_deadline(&self) -> Option<Duration> {
         self.peers
@@ -323,12 +358,23 @@ impl LinkCore {
             .filter_map(|(_, p)| p.punch.deadline())
             .min()
     }
+}
 
-    /// Rule 37 limit: a `PING` back to `addr` at most once per `TICK`.
-    pub(super) fn may_ping_back(&self, now: Duration, node: &NodeId, addr: SocketAddr) -> bool {
-        let last = self.peers.get(node).and_then(|p| p.punch.last_stamp(addr));
-        last.is_none_or(|t| Duration::from_micros(self.stamp(now).wrapping_sub(t)) >= TICK)
+/// Rule 27 on receipt: the list in its wire form without loopback, IPv4 link-local and
+/// repeated addresses, which no peer reaches us on.
+fn received(list: &Candidates) -> Vec<SocketAddr> {
+    let mut out: Vec<SocketAddr> = Vec::new();
+    for addr in list.addrs() {
+        let addr = Path::direct(*addr).addr();
+        let local = match addr.ip() {
+            std::net::IpAddr::V4(v4) => v4.is_loopback() || v4.is_link_local(),
+            std::net::IpAddr::V6(v6) => v6.is_loopback(),
+        };
+        if !local && !out.contains(&addr) {
+            out.push(addr);
+        }
     }
+    out
 }
 
 #[cfg(test)]

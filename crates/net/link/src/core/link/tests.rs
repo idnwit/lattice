@@ -340,7 +340,8 @@ fn a_new_port_maps_to_the_same_peer() {
 }
 
 /// Invariant 10, rule 23: `UNKNOWN_INDEX` only starts a handshake; a forged one from
-/// elsewhere does nothing.
+/// elsewhere does nothing, and one on a path whose peer still answers its `PING` leaves
+/// the path alive.
 #[test]
 fn unknown_index_only_starts_a_handshake() {
     let (mut p, a, b) = direct_pair();
@@ -368,6 +369,8 @@ fn unknown_index_only_starts_a_handshake() {
     assert!(peer(&mut p, b, a).is_some());
     p.run_for(Duration::from_millis(500));
     let pb = peer(&mut p, b, a).unwrap();
+    let status = p.core(b).unwrap().status(pb).unwrap();
+    assert!(status.healthy(), "case=the answered path stays alive");
     p.send_quic(b, pb, QUIC);
     p.run_for(Duration::from_millis(100));
     assert_eq!(p.quic(a).len(), 1);

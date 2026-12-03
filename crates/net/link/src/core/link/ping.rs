@@ -38,7 +38,7 @@ pub(super) struct PathPing {
 
 impl PathPing {
     /// The minimum of the samples; no smoothing (rule 9).
-    fn rtt(&self) -> Option<Duration> {
+    pub(super) fn rtt(&self) -> Option<Duration> {
         self.rtts.iter().flatten().min().copied()
     }
 
@@ -49,11 +49,6 @@ impl PathPing {
 
     pub(super) fn dead(&self) -> bool {
         self.missed >= MISSED_DEAD
-    }
-
-    /// The path cannot carry the session: dead now (rule 10).
-    pub(super) fn kill(&mut self) {
-        self.missed = self.missed.max(MISSED_DEAD);
     }
 
     /// What `select` reads (rules 9, 10, 22).
@@ -325,6 +320,7 @@ impl LinkCore {
     /// Rules 3, 4: a `PING` in the session at `index` gets its `PONG`, as long, on the
     /// path it came by: a relay path, a path or candidate of `node`, or a new address of a
     /// connected `node` (16-link-handshake.md, rule 37), which also gets one `PING` back.
+    /// Only a sealed `PING` gets here, so only the peer itself triggers a `PING` back.
     pub(super) fn on_ping(
         &mut self,
         now: Duration,
@@ -348,8 +344,8 @@ impl LinkCore {
             return;
         }
         self.seal_to(index, path, LinkRecord::Pong(t));
-        if !is_path && connected && self.may_ping_back(now, &node, addr) {
-            self.raw_ping(now, node, addr);
+        if !is_path && connected {
+            self.ping_back(now, node, addr);
         }
     }
 

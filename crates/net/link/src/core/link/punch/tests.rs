@@ -9,6 +9,8 @@
     clippy::cast_possible_truncation
 )]
 
+use super::super::TICK;
+use super::super::peers::MAX_DIRECT_PATHS;
 use super::super::ping::PathPing;
 use super::super::tests::{DATA, Pipe, inner, peer, reach_at};
 use super::*;
@@ -252,39 +254,77 @@ fn a_punch_round_stops_with_the_connection() {
 }
 
 /// 16-link-handshake.md, rule 38, invariant 15: a grace or dial hold never punches nor
-/// sends a list.
+/// sends a list, whatever asks it to: an announce, a list from the peer, a round, a
+/// registration and a dead path.
 #[test]
 fn a_grace_peer_never_punches() {
     let (mut p, a, b) = pair(Mapping::PortPreserving, Mapping::PortPreserving, false);
+    let (ida, idb) = (node(&p, a), node(&p, b));
+    let now = p.now();
+    let list = Candidates::try_new(vec![SocketAddr::from(([198, 51, 100, 8], 9))]).unwrap();
+    for (i, j, id) in [(a, b, idb), (b, a, ida)] {
+        let peer = peer(&mut p, i, j).unwrap();
+        let core = p.core(i).unwrap();
+        assert!(core.peers.get(&id).unwrap().held(now), "case={i}: in grace");
+        core.set_lan(vec![SocketAddr::from(([192, 0, 2, 1], 4000))]);
+        core.announce(now, id);
+        core.on_candidates(now, id, u64::MAX, &list);
+        core.start_round(now, id);
+        core.punch_tick(now);
+        assert!(core.status(peer).is_some());
+    }
     p.run_for(40 * SEC);
     assert!(lists(&mut p, a).is_empty() && lists(&mut p, b).is_empty());
+    assert!(acks(&mut p, a).is_empty() && acks(&mut p, b).is_empty());
+    assert!(punch_of(&mut p, b, a).cands.is_empty());
     assert!(raw_to(&p, a, b).is_empty() && raw_to(&p, b, a).is_empty());
     assert_eq!(kind(&mut p, a, b), PathKind::Relay);
 }
 
 /// Rules 21, 35, invariant 2: a dead current direct path fails over to the relay in the
-/// tick it dies, and is removed then; the relay carries on.
+/// step it dies, and is removed then: no instant shows a dead current path, and the next
+/// QUIC datagram goes to the relay.
 #[test]
 fn a_dead_current_path_fails_over_in_the_same_step() {
     let (mut p, a, b) = pair(Mapping::PortPreserving, Mapping::PortPreserving, true);
     p.run_for(5 * SEC);
     assert_eq!(kind(&mut p, a, b), PathKind::Direct);
+    let direct = direct_of(&mut p, a, b);
+    let pb = peer(&mut p, a, b).unwrap();
     cut_direct(&mut p, a, b);
-    let mut was_direct = true;
-    for _ in 0..40 {
-        p.run_for(Duration::from_millis(100));
-        let direct = paths(&mut p, a, b)
-            .iter()
-            .any(|q| matches!(q, Path::Direct(_)));
-        let now = kind(&mut p, a, b);
-        if !direct {
-            assert_eq!(now, PathKind::Relay, "case=failover with the removal");
-            was_direct = false;
+    let cut = p.now();
+    loop {
+        p.run_for(Duration::from_millis(5));
+        assert!(
+            p.now() - cut <= 4 * SEC,
+            "case=the direct path died within 4 s"
+        );
+        let (current, alive, ..) = current_of(&mut p, a, b);
+        let idb = node(&p, b);
+        let core = p.core(a).unwrap();
+        let peer = core.peers.get(&idb).unwrap();
+        let dead = peer.probes.get(&direct).is_some_and(PathPing::dead);
+        assert!(!(current == Some(direct) && dead), "case=dead and current");
+        if !peer.paths.contains(&direct) {
+            assert!(
+                matches!(current, Some(Path::Relay(_))) && alive,
+                "case=failover"
+            );
             break;
         }
-        assert_eq!(now, PathKind::Direct, "case=no failover before death");
+        assert_eq!(current, Some(direct), "case=no failover before death");
     }
-    assert!(!was_direct, "case=the direct path died within 4 s");
+    let mark = p.log().len();
+    p.send_quic(a, pb, &[0x41; 40]);
+    let to = p.log()[mark..].last().map(|f| f.to);
+    let relay = paths(&mut p, a, b)
+        .into_iter()
+        .find(|q| matches!(q, Path::Relay(_)));
+    assert_eq!(
+        to,
+        relay.map(Path::addr),
+        "case=the next datagram goes to the relay"
+    );
 }
 
 /// Rule 35: a dead direct path that is not current is removed; its address stays a
@@ -507,6 +547,23 @@ fn cuts() -> impl Strategy<Value = Vec<(bool, u64)>> {
     proptest::collection::vec((any::<bool>(), 200..6_000_u64), 1..14)
 }
 
+/// Cuts, then runs: 0 heals, 1 cuts the direct path, 2 cuts node `a` off entirely.
+fn outages() -> impl Strategy<Value = Vec<(u8, u64)>> {
+    proptest::collection::vec((0..3_u8, 200..6_000_u64), 1..14)
+}
+
+/// Drops every datagram to or from node `i`'s NAT: no path of it lives.
+fn cut_all(p: &mut Pipe, i: usize) {
+    let x = p.public_ip(i).unwrap();
+    p.set_filter(move |f: &Flight| {
+        if f.from.ip() == x || f.to.ip() == x {
+            Fate::Drop
+        } else {
+            Fate::Deliver
+        }
+    });
+}
+
 /// The path node `a` holds as current for `b`, and whether it and any path are alive.
 fn current_of(p: &mut Pipe, a: usize, b: usize) -> (Option<Path>, bool, bool, bool) {
     let idb = node(p, b);
@@ -543,6 +600,37 @@ proptest! {
         }
     }
 
+    /// Invariant 1: while the current path is alive, the status RTT is the min of its last
+    /// 3 samples; with no path alive the peer is stalled and has none.
+    #[test]
+    fn latency_is_known_while_a_path_is_alive(series in outages()) {
+        let (mut p, a, b) = pair(Mapping::PortPreserving, Mapping::PortPreserving, true);
+        let pb = peer(&mut p, a, b).unwrap();
+        let idb = node(&p, b);
+        for (cut, ms) in series {
+            match cut {
+                0 => p.clear_filter(),
+                1 => cut_direct(&mut p, a, b),
+                _ => cut_all(&mut p, a),
+            }
+            let end = p.now() + Duration::from_millis(ms);
+            while p.now() < end {
+                p.run_for(Duration::from_millis(50));
+                let (current, alive, any, _) = current_of(&mut p, a, b);
+                let core = p.core(a).unwrap();
+                let rtt = core.status(pb).unwrap().path().rtt();
+                let peer = core.peers.get(&idb).unwrap();
+                let min = current.and_then(|c| peer.probes.get(&c)).and_then(|q| q.rtt());
+                if alive {
+                    prop_assert!(rtt > Duration::ZERO && Some(rtt) == min, "rtt {rtt:?} vs {min:?}");
+                }
+                if !any {
+                    prop_assert_eq!(rtt, Duration::ZERO);
+                }
+            }
+        }
+    }
+
     /// Invariant 5: each QUIC datagram goes on the path the core holds as current when it
     /// is sent, raw to a direct path or in a `SEND` to the relay.
     #[test]
@@ -560,4 +648,233 @@ proptest! {
             prop_assert!(sent.last() == Some(&want), "sent to {sent:?}, current {current:?}");
         }
     }
+}
+
+/// The direct path node `i` holds to node `j`.
+fn direct_of(p: &mut Pipe, i: usize, j: usize) -> Path {
+    paths(p, i, j)
+        .into_iter()
+        .find(|q| matches!(q, Path::Direct(_)))
+        .unwrap()
+}
+
+/// An `UNKNOWN_INDEX` naming node `i`'s session with `j`, from `j`'s direct address to
+/// `i`'s, as an off-path attacker who spoofs `j` would send it.
+fn spoof_unknown_index(p: &mut Pipe, i: usize, j: usize) {
+    let now = p.now();
+    let idj = node(p, j);
+    let (_, remote) = p.core(i).unwrap().send_pair(now, &idj).unwrap();
+    let mut msg = Vec::new();
+    lattice_relay_proto::LinkMsg::UnknownIndex(remote).encode(&mut msg);
+    let (from, to) = (direct_of(p, i, j).addr(), direct_of(p, j, i).addr());
+    p.inject(from, to, msg);
+}
+
+/// 16-link-handshake.md, rule 23, invariant 10: a forged `UNKNOWN_INDEX` on a direct path
+/// whose peer still answers never knocks the pair off direct: the path is suspect, a
+/// `PING` on it comes back sealed, and it stays current.
+#[test]
+fn a_forged_unknown_index_keeps_the_direct_path() {
+    let (mut p, a, b) = pair(Mapping::PortPreserving, Mapping::PortPreserving, true);
+    p.run_for(5 * SEC);
+    assert_eq!(kind(&mut p, a, b), PathKind::Direct);
+    let direct = direct_of(&mut p, a, b);
+    spoof_unknown_index(&mut p, a, b);
+    for _ in 0..30 {
+        p.run_for(Duration::from_millis(50));
+        assert_eq!(
+            kind(&mut p, a, b),
+            PathKind::Direct,
+            "case=at {:?}",
+            p.now()
+        );
+    }
+    assert!(paths(&mut p, a, b).contains(&direct));
+}
+
+/// Rule 23 on a direct path: an `UNKNOWN_INDEX` moves no path itself; its re-handshake
+/// does. When the peer no longer answers there (a restart), only the relay `INIT` gets its
+/// authenticated `RESP`, and that session takes the pair to the relay at once, long before
+/// 2 missed pings would.
+#[test]
+fn a_rekey_that_fails_on_the_direct_path_moves_to_the_relay() {
+    let (mut p, a, b) = pair(Mapping::PortPreserving, Mapping::PortPreserving, true);
+    p.run_for(5 * SEC);
+    spoof_unknown_index(&mut p, a, b);
+    cut_direct(&mut p, a, b);
+    p.run_for(Duration::from_millis(300));
+    assert_eq!(kind(&mut p, a, b), PathKind::Relay);
+}
+
+/// Node `i` punches `addr`, a candidate of `j`, and `j` answers it: a direct path.
+fn punch_answered(p: &mut Pipe, i: usize, j: usize, addr: SocketAddr) {
+    let now = p.now();
+    let idj = node(p, j);
+    let core = p.core(i).unwrap();
+    core.raw_ping(now, idj, addr);
+    let t = core
+        .peers
+        .get(&idj)
+        .unwrap()
+        .punch
+        .last_stamp(addr)
+        .unwrap();
+    let origin = lattice_link_session::origin::Origin::direct(addr);
+    core.on_pong(now + Duration::from_millis(5), idj, origin, t);
+}
+
+/// 16-link-handshake.md, rule 37: however many candidates answer, a direct path never
+/// pushes a relay path out; direct paths have their own cap.
+#[test]
+fn many_answering_candidates_never_evict_the_relay_path() {
+    let (mut p, a, b) = pair(Mapping::PerDestination, Mapping::PerDestination, true);
+    p.run_for(SEC);
+    for k in 1..=6_u8 {
+        punch_answered(&mut p, a, b, SocketAddr::from(([198, 51, 100, k], 7000)));
+    }
+    let all = paths(&mut p, a, b);
+    assert!(
+        all.iter().any(|q| matches!(q, Path::Relay(_))),
+        "case=relay kept: {all:?}"
+    );
+    let directs = all.iter().filter(|q| matches!(q, Path::Direct(_))).count();
+    assert!((1..=MAX_DIRECT_PATHS).contains(&directs), "case={directs}");
+}
+
+/// An authenticated `PING` from `addr` as node `i`'s session with `j` receives it.
+fn ping_from(p: &mut Pipe, i: usize, j: usize, addr: SocketAddr, t: u64) {
+    let now = p.now();
+    let idj = node(p, j);
+    let core = p.core(i).unwrap();
+    let (index, _) = core.send_pair(now, &idj).unwrap();
+    let origin = lattice_link_session::origin::Origin::direct(addr);
+    core.on_ping(now, (index, idj), origin, t);
+}
+
+/// The `PING`s and `PONG`s node `i` sealed from index `from` on.
+fn pings_pongs(p: &mut Pipe, i: usize, from: usize) -> (usize, usize) {
+    let all = sealed(p, i);
+    let tail = all.get(from..).unwrap_or_default();
+    let pings = tail
+        .iter()
+        .filter(|r| matches!(r, LinkRecord::Ping(_)))
+        .count();
+    let pongs = tail
+        .iter()
+        .filter(|r| matches!(r, LinkRecord::Pong(_)))
+        .count();
+    (pings, pongs)
+}
+
+/// 16-link-handshake.md, rule 37: sealed `PING`s from many new addresses of a connected
+/// peer (only the peer can seal them) each get a `PONG` and a `PING` back, and the stamps
+/// those `PING`s wait on stay capped.
+#[test]
+fn ping_back_stamps_stay_capped() {
+    let (mut p, a, b) = pair(Mapping::PerDestination, Mapping::PerDestination, true);
+    p.run_for(SEC);
+    let mark = sealed(&mut p, a).len();
+    for k in 0..50_u16 {
+        ping_from(
+            &mut p,
+            a,
+            b,
+            SocketAddr::from(([198, 51, 100, 1], 9000 + k)),
+            7,
+        );
+    }
+    assert_eq!(pings_pongs(&mut p, a, mark), (50, 50));
+    let backs = punch_of(&mut p, a, b).backs.len();
+    assert_eq!(backs, MAX_BACKS, "case=stamps capped");
+}
+
+/// Rules 31, 37: a `PONG` makes a path from a ping-back only with its exact `t`; a punch
+/// round does not forget the ping-back stamps.
+#[test]
+fn a_ping_back_pong_needs_its_exact_t() {
+    let (mut p, a, b) = pair(Mapping::PerDestination, Mapping::PerDestination, true);
+    p.run_for(SEC);
+    let new = SocketAddr::from(([198, 51, 100, 3], 5000));
+    let idb = node(&p, b);
+    ping_from(&mut p, a, b, new, 1);
+    let t0 = punch_of(&mut p, a, b).backs.back().unwrap().1;
+    p.run_for(TICK);
+    ping_from(&mut p, a, b, new, 2);
+    let origin = lattice_link_session::origin::Origin::direct(new);
+    let now = p.now() + 40 * SEC;
+    let core = p.core(a).unwrap();
+    core.start_round(now, idb);
+    core.on_pong(now, idb, origin, t0 + 1);
+    assert!(
+        !paths(&mut p, a, b).contains(&Path::Direct(new)),
+        "case=t between"
+    );
+    let core = p.core(a).unwrap();
+    core.on_pong(now, idb, origin, t0);
+    assert!(
+        paths(&mut p, a, b).contains(&Path::Direct(new)),
+        "case=exact t"
+    );
+}
+
+/// 16-link-handshake.md, rule 40: the candidate index finds a connected peer's candidate
+/// and forgets an address its new list drops.
+#[test]
+fn the_candidate_index_follows_the_lists() {
+    let (mut p, a, b) = pair(Mapping::PerDestination, Mapping::PerDestination, true);
+    p.run_for(SEC);
+    let ida = node(&p, a);
+    let (x, y) = (
+        SocketAddr::from(([198, 51, 100, 4], 1)),
+        SocketAddr::from(([198, 51, 100, 5], 1)),
+    );
+    let now = p.now() + 10 * SEC;
+    let core = p.core(b).unwrap();
+    core.on_candidates(
+        now,
+        ida,
+        u64::MAX - 1,
+        &Candidates::try_new(vec![x]).unwrap(),
+    );
+    assert_eq!(core.peers.candidate_of(x), Some(ida));
+    let later = now + 10 * SEC;
+    core.on_candidates(later, ida, u64::MAX, &Candidates::try_new(vec![y]).unwrap());
+    assert_eq!(core.peers.candidate_of(x), None);
+    assert_eq!(core.peers.candidate_of(y), Some(ida));
+}
+
+/// Rule 27: received candidates drop loopback, IPv4 link-local and duplicate addresses.
+#[test]
+fn received_candidates_drop_loopback_link_local_and_duplicates() {
+    let (mut p, a, b) = pair(Mapping::PerDestination, Mapping::PerDestination, true);
+    p.run_for(SEC);
+    let ida = node(&p, a);
+    let good = SocketAddr::from(([198, 51, 100, 7], 9));
+    let list = vec![
+        SocketAddr::from(([127, 0, 0, 1], 9)),
+        SocketAddr::from(([169, 254, 3, 4], 9)),
+        "[::1]:9".parse().unwrap(),
+        good,
+        good,
+    ];
+    let now = p.now() + 10 * SEC;
+    let core = p.core(b).unwrap();
+    core.on_candidates(now, ida, u64::MAX, &Candidates::try_new(list).unwrap());
+    assert_eq!(punch_of(&mut p, b, a).cands, vec![good]);
+}
+
+/// Rule 30: a stopped round forgets its stamps; a late `PONG` to one makes no path.
+#[test]
+fn a_stopped_round_forgets_its_stamps() {
+    let (mut p, a, b) = pair(Mapping::PerDestination, Mapping::PerDestination, true);
+    p.run_for(SEC);
+    let cand = punch_of(&mut p, a, b).cands[0];
+    let t = punch_of(&mut p, a, b).last_stamp(cand).unwrap();
+    release(&mut p, a, b);
+    assert_eq!(punch_of(&mut p, a, b).last_stamp(cand), None);
+    let idb = node(&p, b);
+    let now = p.now();
+    let origin = lattice_link_session::origin::Origin::direct(cand);
+    p.core(a).unwrap().on_pong(now, idb, origin, t);
+    assert!(!paths(&mut p, a, b).contains(&Path::Direct(cand)));
 }
