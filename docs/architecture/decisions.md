@@ -290,10 +290,10 @@ Decision ([15-link.md](15-link.md), [16-link-handshake.md](16-link-handshake.md)
 8. `lattice-quic` opens connections only to `PeerAddr`s, accepts only from peers with a session, and sends every endpoint answer through the link. It keeps TLS with raw public keys on top (owner decision); a TLS NodeId other than the link's closes the connection. It names no relay, pin, probe or path.
 9. Bins hold a `LinkHandle` (`set_home`, relay statuses, `reach(contact, pin)`, `trust(Vec<NodeId>)` fed from the host's paired list at start and on each change, `local_addr`, `advertise_ip`); hosts keep only `Transport`/`Conn`, and `LinkStatus` flows up through `Conn::status_changed`. `Transport::network_changed` stays.
 10. One owner task runs both cores; `Node` holds `LinkCore` and passes handle calls to it unread (D56). Two tasks were rejected: pull-time routes, the held datagram, same-step poke and warp, and one event order for the harness.
-11. Edges per step (15-link.md › Edges): `link -> relay-proto`, `link -> transport`, `quic -> link` at step 1; crypto bans from the step-3 dependency tree at step 3; `tokio` at step 4; `link` exported to `latticed` and the deck at step 5; `quic -> relay-proto` dropped at step 6, test scope included (frames come from the `harness` feature). `quinn-proto` stays `lattice-quic` only.
+11. Edges per step (15-link.md › Edges): `link -> relay-proto`, `link -> transport`, `quic -> link` at step 1; brick `link-session` (`link -> link-session`, `link-session -> relay-proto`) and crypto bans from the step-3 dependency tree at step 3; `tokio` at step 4; `link` exported to `latticed` and the deck at step 5; `quic -> relay-proto` dropped at step 6, test scope included (frames come from the `harness` feature). `quinn-proto` stays `lattice-quic` only.
 12. One shared test support: `lattice-link` feature `harness`, enabled only by dev-dependencies.
 13. Delivery: feature PRs with tests first (15-link.md › Steps), each green on its own; M2.5 then lands only in `lattice-link`.
-14. Budget (owner sign-off): `lattice-link` ≤ 4,000 lines, tests excluded, through D64 steps 2–6 and M2.5; re-measured after M2.5 and lowered if well under. Step 2's PR sets it.
+14. Budget (owner sign-off): `lattice-link` ≤ 4,000 lines, tests excluded, through D64 steps 2–6 and M2.5; re-measured after M2.5 and lowered if well under. Step 2's PR sets it. Amended at step 3 (owner, 15-link.md, open question 11): `lattice-link` ≤ 6,000 through M2.5, and the session crypto splits out (Consequences).
 
 Consequences.
 
@@ -302,6 +302,7 @@ Consequences.
 - A dial whose session expired adds one deck–worker RTT before QUIC: S5 and S12 0.36 s, S6 0.92 s, all ≤ 2 s; an outage of 60–120 s across the rekey moment recovers as S4 (S13, 0.18 s) (11-recovery-scenarios.md).
 - Only the target learns the dialer's identity from an `INIT`; a relay sees the dialer's NodeId only in a `REGISTER`, sent only after the relay proved the pinned id.
 - One node key serves ed25519 and X25519.
+- Step 3 measured `lattice-link` at 4,815 lines against 4,000. The owner chose split and raise (15-link.md, open question 11): the session crypto (the `CryptoResolver` on `snow`, `INIT` and `RESP` with their macs, cookies, the handshake budget, sessions and the replay window) is a new sans-IO leaf `net/link-session`, crate `lattice-link-session`, used only by `lattice-link` and the only user of `snow` and `chacha20poly1305`; budget 1,350 lines. `lattice-link` keeps peers, the dial flow, relays and the harness, at 6,000 lines through M2.5, re-measured after M2.5.
 - A wrong key at `host:port` fails `mac1` there: the dialer sees `transport.unreachable`, not `transport.identity_mismatch` (owner decision, 15-link.md, open question 9).
 
 Why. The path layer authenticates with the keys peers already trust, on a handshake design with a long record (WireGuard), so candidates, paths and endpoint answers no longer wait on QUIC, and callers never pick a path.
