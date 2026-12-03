@@ -12,6 +12,13 @@ addresses. The L1 adapter that `lattice-quic` runs over (D64).
   real path (01-transport.md, Paths rules 8–9).
 - [`Nonces`]: `REGISTER` nonces from the OS CSPRNG, or from a seed in tests.
 - [`MAX_PEERS`], [`same_endpoint`]: the peer bound and address equality both maps use.
+- [`LinkCore`]: the sans-IO link of D64 (16-link-handshake.md). The Noise_IK handshake on
+  `snow` with our own `CryptoResolver` (X25519, ChaChaPoly, BLAKE2s), `mac1`, `mac2` and
+  cookies, the handshake shares with the `tag` check, session records with a replay window,
+  link peers with their [`PeerAddr`]s, holds, grace and eviction, rekeys and key life,
+  `UNKNOWN_INDEX`, and the dial flow ([`LinkCall::Reach`]: a probe and an `INIT` in one
+  flight, `REGISTER` only after a matching `COOKIE`). [`Entropy`] is the OS in production and
+  a seed in tests.
 
 Owner docs: `docs/architecture/15-link.md` (crate boundary, steps),
 `docs/architecture/10-netcore.md`, `docs/architecture/13-path-control.md`.
@@ -24,8 +31,8 @@ Not responsible for:
 - I/O, clocks and randomness. Every event carries `now` and `wall`; the owner task of
   `lattice-quic` drives the socket.
 
-D64 step 1 holds only the moved core. The link handshake, link peers, the dial flow, the
-socket shell and the `LinkHandle` land in later steps (15-link.md › Steps).
+[`LinkCore`] is inert in production until D64 step 6: `Node` never routes a datagram to it.
+The socket shell and the `LinkHandle` land in later steps (15-link.md › Steps).
 
 ## Design
 
@@ -37,8 +44,16 @@ socket shell and the `LinkHandle` land in later steps (15-link.md › Steps).
 - The `core` module imports no async runtime, socket or clock (test
   `core_has_no_io_imports`; .rules/verification.md, rule 2).
 
+- [`LinkCore`] takes the same shape: [`LinkCore::handle`] takes an [`Input`] and returns a
+  [`Delivery`] for QUIC from a link peer; [`LinkCore::poll_transmit`] and
+  [`LinkCore::poll_output`] drain what it wants sent and told; `command` and `session` take a
+  [`CallId`] that the answer names. Its `link` module root denies indexing, unchecked
+  arithmetic and truncating casts (15-link.md › Edges, strict tier).
+
 Feature `harness` (dev-dependencies only) adds test views of `NetCore`'s state for the
-`Node` harness tests of `lattice-quic` (15-link.md › Harness).
+`Node` harness tests of `lattice-quic`, and `harness::Pipe`: a fake datagram pipe between
+`LinkCore`s with in-process `RelayEngine`s, delays, drops, rewrites and send errors
+(15-link.md › Harness).
 
 ## Usage
 
