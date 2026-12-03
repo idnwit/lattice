@@ -254,8 +254,8 @@ impl LinkCore {
     /// confirms a responder's session. An unknown index gets `UNKNOWN_INDEX`, rate-limited.
     pub(super) fn on_data(&mut self, now: Duration, origin: Origin, data: &LinkData<'_>) {
         let index = data.receiver();
-        let session = match self.slots.get_mut(&index) {
-            Some(Slot::Session(s)) => s,
+        let live = match self.slots.get(&index) {
+            Some(Slot::Session(s)) => self.keys_live(now, s),
             Some(Slot::Pending(_)) => return,
             None => {
                 if self.budget.allow_unknown_index(now, origin.source()) {
@@ -263,6 +263,10 @@ impl LinkCore {
                 }
                 return;
             }
+        };
+        // Rule 25: dead keys open nothing, even before the tick that ends their session.
+        let Some(Slot::Session(session)) = self.slots.get_mut(&index).filter(|_| live) else {
+            return;
         };
         if origin.src().is_some_and(|src| src != session.node()) {
             return;

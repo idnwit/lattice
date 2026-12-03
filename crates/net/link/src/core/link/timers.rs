@@ -47,6 +47,15 @@ impl LinkCore {
             .map(|(i, _, _)| i)
     }
 
+    /// Whether `s`'s keys still live (rule 25): within their key life and, past
+    /// [`REJECT_AFTER`], heard within [`SURVIVE_OUTAGE`]. Checked on every use, so a key
+    /// dies on time even between ticks.
+    pub(super) fn keys_live(&self, now: Duration, s: &Session) -> bool {
+        let held = self.peers.get(&s.node()).is_some_and(|p| p.held(now));
+        let silent = now.saturating_sub(s.heard()) >= SURVIVE_OUTAGE;
+        alive(s, now, held) && !(s.age(now) >= REJECT_AFTER && silent)
+    }
+
     /// Housekeeping at [`TICK`] and every deadline (rules 19–21, 24–25, 28–29).
     pub(super) fn tick(&mut self, now: Duration) {
         self.next_tick = Some(now.saturating_add(TICK));
@@ -81,13 +90,7 @@ impl LinkCore {
         let Some(confirmed) = s.confirmed() else {
             return now >= s.born().saturating_add(REKEY_TIMEOUT);
         };
-        let Some(peer) = self.peers.get(&s.node()) else {
-            return true;
-        };
-        let held = peer.held(now);
-        let age = s.age(now);
-        let silent = now.saturating_sub(s.heard()) >= SURVIVE_OUTAGE;
-        if !alive(s, now, held) || (age >= REJECT_AFTER && silent) {
+        if self.peers.get(&s.node()).is_none() || !self.keys_live(now, s) {
             return true;
         }
         let chosen = self.send_index(now, &s.node()).filter(|c| *c != index);

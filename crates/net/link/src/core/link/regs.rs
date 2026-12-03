@@ -173,7 +173,7 @@ impl LinkCore {
                 let origin = Origin::relayed(relay, src);
                 match classify(payload) {
                     Datagram::Peer => self.frame(now, origin, payload),
-                    Datagram::Quic => return self.admit_quic(origin, packet),
+                    Datagram::Quic => return self.admit_quic(now, origin, packet),
                     Datagram::Relay | Datagram::Unknown => {}
                 }
             }

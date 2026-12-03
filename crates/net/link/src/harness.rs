@@ -10,7 +10,9 @@
     clippy::cast_possible_truncation
 )]
 
-use crate::core::link::{CallId, Entropy, Input, LinkCall, LinkCore, LinkOutput, PeerAddr};
+use crate::core::link::{
+    CallId, Delivery, Entropy, Input, LinkCall, LinkCore, LinkOutput, PeerAddr,
+};
 use crate::core::netcore::FailKind;
 use lattice_key::{NodeId, NodeKey, SecretKeyBytes};
 use lattice_relay_proto::{DEFAULT_TTL, EngineOutput, Now, RelayEngine, Token};
@@ -291,6 +293,22 @@ impl Pipe {
             n.quic.push((d.peer(), quic.to_vec()));
         }
         self.flush();
+    }
+
+    /// Feeds node `i` a datagram `late` after now, before any of its timers run: what a
+    /// datagram that beats the next tick sees. Returns what it delivered.
+    pub fn datagram_late(
+        &mut self,
+        i: usize,
+        late: Duration,
+        from: SocketAddr,
+        bytes: &[u8],
+    ) -> Option<Delivery> {
+        let now = self.now.saturating_add(late);
+        let ms = u64::try_from(late.as_millis()).unwrap_or(u64::MAX);
+        let wall = self.wall().saturating_add(ms);
+        let n = self.nodes.get_mut(i)?;
+        n.core.handle(now, wall, Input::Datagram { from, bytes })
     }
 
     /// A datagram from anywhere, delivered after the pipe delay.
