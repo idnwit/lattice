@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 0d9c32ce1b9ac2a388f72dff5893075b39fa9b0755e809a8f6ce1c261bbb536e # shrinks to k = 1, burst = 8, order = 3110465247215801
+cc 8bd49db9ab7c4ccadd4990323522bf7e75e13fc00de932032566381a430fab4c # shrinks to plan = [(16, 0), (0, 0)]

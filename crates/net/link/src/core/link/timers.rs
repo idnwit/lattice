@@ -59,6 +59,7 @@ impl LinkCore {
     /// Housekeeping at [`TICK`] and every deadline (rules 19–21, 24–25, 28–29).
     pub(super) fn tick(&mut self, now: Duration) {
         self.next_tick = Some(now.saturating_add(TICK));
+        self.serve_proven(now);
         self.expire_slots(now);
         self.confirm_again(now);
         self.drive_dials(now);
