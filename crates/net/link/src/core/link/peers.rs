@@ -4,6 +4,7 @@
 use super::noise::Hello;
 use super::origin::{Path, Source};
 use super::ping::{PathPing, Shown};
+use super::punch::Punch;
 use super::{MAX_TRUSTED, PeerAddr};
 use crate::core::MAX_PEERS;
 use lattice_key::{NodeId, NodeKey, TagKey};
@@ -46,6 +47,10 @@ pub(super) struct Peer {
     pub(super) probes: BTreeMap<Path, PathPing>,
     /// What its last `Status` said (13-path-control.md, rule 15).
     pub(super) shown: Option<Shown>,
+    /// The path we send on, `select`'s pick (13-path-control.md, rule 21).
+    pub(super) current: Option<Path>,
+    /// Its candidates and punch rounds (13-path-control.md, rules 28–35).
+    pub(super) punch: Punch,
 }
 
 impl Peer {
@@ -115,6 +120,10 @@ impl Peers {
 
     pub(super) fn iter(&self) -> impl Iterator<Item = (&NodeId, &Peer)> {
         self.map.iter()
+    }
+
+    pub(super) fn iter_mut(&mut self) -> impl Iterator<Item = (&NodeId, &mut Peer)> {
+        self.map.iter_mut()
     }
 
     /// Rule 5: the NodeId that holds `statik` now, if any.
@@ -208,6 +217,38 @@ impl Peers {
         self.map.get_mut(&meet.node).ok_or(Refused)
     }
 
+    /// Rules 37, 39 and 13-path-control.md, rule 31: `path`, a direct one, joins `node`'s
+    /// paths as the newest; another peer that had it loses it.
+    pub(super) fn add_direct(&mut self, node: NodeId, path: Path) {
+        if let Some(old) = self.by_direct.insert(path, node)
+            && old != node
+            && let Some(p) = self.map.get_mut(&old)
+        {
+            p.paths.retain(|q| *q != path);
+            p.probes.remove(&path);
+        }
+        let Some(peer) = self.map.get_mut(&node) else {
+            return;
+        };
+        let out = peer.add_path(path);
+        for gone in out {
+            if self.by_direct.get(&gone) == Some(&node) {
+                self.by_direct.remove(&gone);
+            }
+        }
+    }
+
+    /// 13-path-control.md, rule 35: `node` drops the path `path`.
+    pub(super) fn drop_path(&mut self, node: NodeId, path: Path) {
+        if let Some(peer) = self.map.get_mut(&node) {
+            peer.paths.retain(|q| *q != path);
+            peer.probes.remove(&path);
+        }
+        if self.by_direct.get(&path) == Some(&node) {
+            self.by_direct.remove(&path);
+        }
+    }
+
     fn make(
         &mut self,
         now: Duration,
@@ -240,6 +281,8 @@ impl Peers {
             last_init: None,
             probes: BTreeMap::new(),
             shown: None,
+            current: None,
+            punch: Punch::default(),
         };
         self.by_addr.insert(addr, meet.node);
         self.by_static.insert(meet.statik, meet.node);

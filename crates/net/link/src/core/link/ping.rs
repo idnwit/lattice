@@ -2,11 +2,12 @@
 //! (13-path-control.md, rules 1, 3, 5, 7–19; 16-link-handshake.md, rules 27, 36).
 //!
 //! Every `TICK`, each path of each held peer gets a `PING` sealed under the session we send
-//! on. A `PONG` answers on the path its `PING` came by. The selector, candidates and punch
-//! rounds come with D64 step 7: the current path is the send session's (rule 21).
+//! on. A `PONG` answers on the path its `PING` came by. Then `select` picks the path to send
+//! on (rules 21–23), and a dead direct path that is not current goes (rule 35).
 
 use super::origin::{Origin, Path};
 use super::peers::Peer;
+use super::select::{Seen, count_better, select};
 use super::{LinkCore, LinkOutput, PeerAddr, Slot};
 use lattice_key::NodeId;
 use lattice_relay_proto::{LinkRecord, SessionIndex};
@@ -29,6 +30,10 @@ pub(super) struct PathPing {
     missed: u8,
     /// The `t` of the last `PING` no `PONG` answered yet (rule 5).
     sent: Option<u64>,
+    /// A sample came since the last tick (rule 22).
+    fresh: bool,
+    /// Consecutive better rounds (rule 22).
+    better: u8,
 }
 
 impl PathPing {
@@ -42,18 +47,29 @@ impl PathPing {
         self.rtt().is_some() && !self.dead()
     }
 
-    fn dead(&self) -> bool {
+    pub(super) fn dead(&self) -> bool {
         self.missed >= MISSED_DEAD
     }
 
+    /// What `select` reads (rules 9, 10, 22).
+    fn seen(&self) -> Seen {
+        Seen {
+            rtt: self.rtt(),
+            dead: self.dead(),
+            fresh: self.rtts.first().copied().flatten().filter(|_| self.fresh),
+            better: self.better,
+        }
+    }
+
     /// A `PONG` answered the last `PING` after `rtt` (rule 8).
-    fn answered(&mut self, rtt: Duration) {
+    pub(super) fn answered(&mut self, rtt: Duration) {
         self.rtts.rotate_right(1);
         if let Some(newest) = self.rtts.first_mut() {
             *newest = Some(rtt);
         }
         self.missed = 0;
         self.sent = None;
+        self.fresh = true;
     }
 }
 
@@ -82,9 +98,9 @@ impl Shown {
 }
 
 /// Rules 7, 10, 13 at a tick: each path of `peer` whose last `PING` is old counts a miss; a
-/// relay path that just died goes in `died`. Returns the paths due a `PING`: all but those
-/// with a young one, which the next tick counts (rule 13).
-fn count_misses(peer: &mut Peer, stamp: u64, died: &mut Vec<SocketAddr>) -> Vec<Path> {
+/// path that just died goes in `died`. Returns the paths due a `PING`: all but those with a
+/// young one, which the next tick counts (rule 13).
+fn count_misses(peer: &mut Peer, stamp: u64, died: &mut Vec<Path>) -> Vec<Path> {
     let paths = peer.paths.clone();
     peer.probes.retain(|p, _| paths.contains(p));
     let mut due = Vec::new();
@@ -95,8 +111,8 @@ fn count_misses(peer: &mut Peer, stamp: u64, died: &mut Vec<SocketAddr>) -> Vec<
             .map(|t| Duration::from_micros(stamp.wrapping_sub(t)) < YOUNG);
         if young == Some(false) {
             ping.missed = ping.missed.saturating_add(1);
-            if let (MISSED_DEAD, Path::Relay(relay)) = (ping.missed, path) {
-                died.push(relay);
+            if ping.missed == MISSED_DEAD {
+                died.push(path);
             }
         }
         if young != Some(true) {
@@ -106,25 +122,69 @@ fn count_misses(peer: &mut Peer, stamp: u64, died: &mut Vec<SocketAddr>) -> Vec<
     due
 }
 
+/// The selector's list (rule 21): the relay paths first, then each direct path in the
+/// order it appeared. `paths` is newest first.
+fn ordered(paths: &[Path]) -> Vec<Path> {
+    let relays = paths.iter().rev().filter(|p| matches!(p, Path::Relay(_)));
+    let directs = paths.iter().rev().filter(|p| matches!(p, Path::Direct(_)));
+    relays.chain(directs).copied().collect()
+}
+
+/// Rules 21–23 on `peer` at a tick, `current` its path to send on: the better count, then
+/// `select`. Returns whether the path to send on changed.
+fn reselect(peer: &mut Peer, current: Path) -> bool {
+    let list = ordered(&peer.paths);
+    let Some(at) = list.iter().position(|p| *p == current) else {
+        return false;
+    };
+    let mut seen: Vec<Seen> = list
+        .iter()
+        .map(|p| peer.probes.get(p).map(PathPing::seen).unwrap_or_default())
+        .collect();
+    count_better(at, &mut seen);
+    let pick = select(at, &seen);
+    let switch = pick != at;
+    for (path, s) in list.iter().zip(&seen) {
+        let ping = peer.probes.entry(*path).or_default();
+        ping.fresh = false;
+        ping.better = if switch { 0 } else { s.better };
+    }
+    let to = list.get(pick).copied().unwrap_or(current);
+    peer.current = Some(to);
+    switch
+}
+
 impl LinkCore {
     /// The `t` of a `PING` sent now: the random base plus `now` in µs (rule 1).
-    fn stamp(&self, now: Duration) -> u64 {
+    pub(super) fn stamp(&self, now: Duration) -> u64 {
         let us = u64::try_from(now.as_micros()).unwrap_or(u64::MAX);
         self.ping_base.wrapping_add(us)
     }
 
-    /// The status of `peer`: the send session's path, its RTT while alive, and healthy while
+    /// The path we send on to `node` (rule 21): `select`'s pick while it is a path, else the
+    /// send session's path, else the newest.
+    pub(super) fn current_path(&self, node: &NodeId) -> Option<Path> {
+        let p = self.peers.get(node)?;
+        let session = || {
+            p.sessions
+                .iter()
+                .rev()
+                .find_map(|i| self.sending(i))
+                .map(|s| s.path())
+        };
+        p.current
+            .filter(|c| p.paths.contains(c))
+            .or_else(session)
+            .or_else(|| p.paths.first().copied())
+    }
+
+    /// The status of `peer`: the current path, its RTT while alive, and healthy while
     /// a session can send and some path is alive or new (rules 14, 16).
     pub fn status(&self, peer: PeerAddr) -> Option<LinkStatus> {
         let node = self.peers.node_at(peer)?;
         let p = self.peers.get(&node)?;
-        let path = p
-            .sessions
-            .iter()
-            .rev()
-            .find_map(|i| self.sending(i))
-            .map(|s| s.path());
-        let current = path.or_else(|| p.paths.first().copied())?;
+        let session = p.sessions.iter().any(|i| self.sending(i).is_some());
+        let current = self.current_path(&node)?;
         let kind = match current {
             Path::Direct(_) => PathKind::Direct,
             Path::Relay(_) => PathKind::Relay,
@@ -137,7 +197,7 @@ impl LinkCore {
             .any(|q| !p.probes.get(q).is_some_and(PathPing::dead));
         Some(LinkStatus::new(
             PathInfo::new(kind, rtt.unwrap_or_default()),
-            path.is_some() && live,
+            session && live,
         ))
     }
 
@@ -163,27 +223,52 @@ impl LinkCore {
         }
     }
 
-    /// Rule 7, every `TICK`: per path of each held peer, count a miss, ping, report. A
-    /// relay path that just died makes its registration suspect (rule 17). Unheld peers get
-    /// no ping (16-link-handshake.md, rule 36).
+    /// Rule 7, every `TICK`, per held peer: count misses, the better count and `select`
+    /// (rules 21–23), drop dead direct paths that are not current (rule 35), ping, report.
+    /// A relay path that just died makes its registration suspect (rule 17); a direct one
+    /// starts a punch round (rule 30). Unheld peers get no ping (16-link-handshake.md,
+    /// rule 36).
     pub(super) fn ping_tick(&mut self, now: Duration) {
         let stamp = self.stamp(now);
         let nodes = self.pinged(now, |_| true);
         let mut died = Vec::new();
         for node in nodes {
+            let current = self.current_path(&node);
             let Some(peer) = self.peers.get_mut(&node) else {
                 continue;
             };
-            let due = count_misses(peer, stamp, &mut died);
-            for path in due {
+            let mut dead = Vec::new();
+            let due = count_misses(peer, stamp, &mut dead);
+            let switch = current.is_some_and(|c| reselect(peer, c));
+            let current = peer.current;
+            for path in &dead {
+                if let Path::Relay(relay) = path {
+                    died.push(*relay);
+                }
+            }
+            let gone: Vec<Path> = peer
+                .paths
+                .iter()
+                .copied()
+                .filter(|p| matches!(p, Path::Direct(_)) && Some(*p) != current)
+                .filter(|p| peer.probes.get(p).is_some_and(PathPing::dead))
+                .collect();
+            for path in due.into_iter().filter(|p| !gone.contains(p)) {
                 self.ping(now, node, path);
             }
-            self.report(node, false);
+            for path in &gone {
+                self.peers.drop_path(node, *path);
+            }
+            if dead.iter().any(|p| matches!(p, Path::Direct(_))) {
+                self.start_round(now, node);
+            }
+            self.report(node, switch);
         }
         for relay in died {
             tracing::debug!(%relay, "relay path dead: re-registering");
             self.regs.suspect_idle(now, relay);
         }
+        self.resend_lists(now);
     }
 
     /// Rules 18 and 19: a `PING` now on every path of each held peer `routed` picks; with
@@ -228,26 +313,57 @@ impl LinkCore {
     }
 
     /// Seals `record` under the session at `index` and sends it on `path`.
-    fn seal_to(&mut self, index: SessionIndex, path: Path, record: LinkRecord) {
+    pub(super) fn seal_to(&mut self, index: SessionIndex, path: Path, record: LinkRecord) {
         let Some(Slot::Session(s)) = self.slots.get_mut(&index) else {
             return;
         };
         let node = s.node();
+        #[cfg(test)]
+        self.sealed.push((node, record.clone()));
         if let Some(bytes) = s.seal(&record) {
             self.push(path, node, bytes);
         }
     }
 
     /// Rules 3, 4: a `PING` in the session at `index` gets its `PONG`, as long, on the
-    /// path it came by.
-    pub(super) fn on_ping(&mut self, index: SessionIndex, origin: Origin, t: u64) {
-        self.seal_to(index, origin.path(), LinkRecord::Pong(t));
+    /// path it came by: a relay path, a path or candidate of `node`, or a new address of a
+    /// connected `node` (16-link-handshake.md, rule 37), which also gets one `PING` back.
+    pub(super) fn on_ping(
+        &mut self,
+        now: Duration,
+        at: (SessionIndex, NodeId),
+        origin: Origin,
+        t: u64,
+    ) {
+        let (index, node) = at;
+        let path = origin.path();
+        let Path::Direct(addr) = path else {
+            self.seal_to(index, path, LinkRecord::Pong(t));
+            return;
+        };
+        let Some(peer) = self.peers.get(&node) else {
+            return;
+        };
+        let is_path = peer.paths.contains(&path);
+        let known = is_path || peer.punch.is_candidate(addr);
+        let connected = peer.connections > 0;
+        if !known && !connected {
+            return;
+        }
+        self.seal_to(index, path, LinkRecord::Pong(t));
+        if !is_path && connected && self.may_ping_back(now, &node, addr) {
+            self.raw_ping(now, node, addr);
+        }
     }
 
     /// Rules 5, 8, 15: a `PONG` counts only for the last `PING` on its path. The first one
-    /// after every path was dead pokes.
+    /// after every path was dead pokes. A `PONG` from an address that is not a path counts
+    /// when it answers a raw `PING` of ours to it, and makes it a direct path
+    /// (rule 31; 16-link-handshake.md, rule 37).
     pub(super) fn on_pong(&mut self, now: Duration, node: NodeId, origin: Origin, t: u64) {
         let stamp = self.stamp(now);
+        let rtt = Duration::from_micros(stamp.wrapping_sub(t));
+        let path = origin.path();
         let Some(peer) = self.peers.get_mut(&node) else {
             return;
         };
@@ -255,14 +371,26 @@ impl LinkCore {
             .paths
             .iter()
             .all(|q| peer.probes.get(q).is_some_and(PathPing::dead));
-        let Some(ping) = peer
-            .probes
-            .get_mut(&origin.path())
-            .filter(|p| p.sent == Some(t))
-        else {
+        let made = !peer.paths.contains(&path);
+        if made {
+            let Path::Direct(addr) = path else {
+                return;
+            };
+            if !peer.punch.answers(addr, t) {
+                return;
+            }
+            peer.punch.made(addr);
+            self.peers.add_direct(node, path);
+            tracing::debug!(%node, %addr, "direct path up");
+        }
+        let Some(peer) = self.peers.get_mut(&node) else {
             return;
         };
-        ping.answered(Duration::from_micros(stamp.wrapping_sub(t)));
+        let ping = peer.probes.entry(path).or_default();
+        if ping.sent != Some(t) && !made {
+            return;
+        }
+        ping.answered(rtt);
         let poke = was_dead && peer.connections > 0;
         self.report(node, poke);
     }

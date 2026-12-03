@@ -263,12 +263,22 @@ impl LinkCore {
 
     /// An accepted `REG_OK`: dials through `relay` send their `INIT` now (rules 42, 44),
     /// waiting sessions are answered (rule 47), held peers routed through it rekey when due
-    /// (rule 24), and are pinged and poked (13-path-control.md, rule 19).
+    /// (rule 24), and are pinged and poked (13-path-control.md, rule 19); connected ones get
+    /// our candidates (13-path-control.md, rule 28).
     fn registered(&mut self, now: Duration, relay: SocketAddr) {
         let path = Path::relay(relay);
         self.dial_leg_up(now, path);
         self.answer_waits(now);
         self.rekey_held(now, |p| p.paths.contains(&path));
         self.ping_routed(now, relay);
+        let routed: Vec<NodeId> = self
+            .peers
+            .iter()
+            .filter(|(_, p)| p.connections > 0 && p.paths.contains(&path))
+            .map(|(n, _)| *n)
+            .collect();
+        for node in routed {
+            self.announce(now, node);
+        }
     }
 }

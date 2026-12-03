@@ -14,7 +14,9 @@ mod dial;
 mod inbound;
 mod peers;
 mod ping;
+mod punch;
 mod regs;
+mod select;
 mod timers;
 
 #[cfg(test)]
@@ -362,6 +364,13 @@ pub struct LinkCore {
     transmits: VecDeque<Transmit>,
     outputs: VecDeque<LinkOutput>,
     work: Work,
+    /// The socket's LAN addresses (13-path-control.md, rule 26).
+    lan: Vec<SocketAddr>,
+    /// The `seq` of our last new candidate list (13-path-control.md, rule 33).
+    cand_seq: u64,
+    /// Every record sealed, with its peer (tests read the plaintext).
+    #[cfg(test)]
+    sealed: Vec<(NodeId, lattice_relay_proto::LinkRecord)>,
 }
 
 impl LinkCore {
@@ -440,6 +449,10 @@ impl LinkCore {
             transmits: VecDeque::new(),
             outputs: VecDeque::new(),
             work: Work::default(),
+            lan: Vec::new(),
+            cand_seq: 0,
+            #[cfg(test)]
+            sealed: Vec::new(),
         })
     }
 
@@ -532,23 +545,20 @@ impl LinkCore {
     }
 
     /// Wraps a QUIC datagram for `peer` on its current path (rule 48: none before a
-    /// session). The first one after an initiator's handshake goes right behind a `CONFIRM`:
-    /// that `CONFIRM` is returned here and the QUIC datagram is the next
-    /// [`LinkCore::poll_transmit`] (rule 20).
+    /// session; 13-path-control.md, rule 21). The first one after an initiator's handshake
+    /// goes right behind a `CONFIRM`: that `CONFIRM` is returned here and the QUIC datagram
+    /// is the next [`LinkCore::poll_transmit`] (rule 20). QUIC never sees which path.
     pub fn send(&mut self, now: Duration, peer: PeerAddr, bytes: &[u8]) -> Option<Transmit> {
         let node = self.peers.node_at(peer)?;
         let index = self.send_index(now, &node)?;
-        let Some(Slot::Session(s)) = self.slots.get(&index) else {
-            return None;
-        };
-        let quic = self.wrap(s.path(), node, bytes.to_vec())?;
+        let path = self.current_path(&node)?;
+        let quic = self.wrap(path, node, bytes.to_vec())?;
         let Some(Slot::Session(s)) = self.slots.get_mut(&index) else {
             return None;
         };
         let Some(confirm) = s.confirm_before_quic(now) else {
             return Some(quic);
         };
-        let path = s.path();
         if self.held.len() >= HELD_MAX {
             // Like a full socket buffer: the oldest is lost, and QUIC resends it.
             self.held.pop_front();
@@ -568,17 +578,29 @@ impl LinkCore {
         self.outputs.pop_front()
     }
 
-    /// A QUIC connection on `peer` is up (rule 33).
-    pub fn hold(&mut self, _now: Duration, peer: PeerAddr) {
-        if let Some(p) = self.peer_at_mut(peer) {
-            p.connections = p.connections.saturating_add(1);
+    /// A QUIC connection on `peer` is up (rule 33). The first one announces our candidates
+    /// (13-path-control.md, rule 28).
+    pub fn hold(&mut self, now: Duration, peer: PeerAddr) {
+        let Some(node) = self.peers.node_at(peer) else {
+            return;
+        };
+        let Some(p) = self.peers.get_mut(&node) else {
+            return;
+        };
+        p.connections = p.connections.saturating_add(1);
+        if p.connections == 1 {
+            self.announce(now, node);
         }
     }
 
-    /// A QUIC connection on `peer` is gone (rule 33).
+    /// A QUIC connection on `peer` is gone (rule 33). With the last one, punching stops
+    /// (rule 38).
     pub fn release(&mut self, _now: Duration, peer: PeerAddr) {
         if let Some(p) = self.peer_at_mut(peer) {
             p.connections = p.connections.saturating_sub(1);
+            if p.connections == 0 {
+                p.punch.stop();
+            }
         }
     }
 
@@ -614,6 +636,7 @@ impl LinkCore {
             .chain(attempts)
             .chain(tick)
             .chain(confirms)
+            .chain(self.punch_deadline())
             .min()
     }
 

@@ -73,6 +73,7 @@ impl LinkCore {
         if ping {
             self.ping_tick(now);
         }
+        self.punch_tick(now);
         self.prune(now);
     }
 

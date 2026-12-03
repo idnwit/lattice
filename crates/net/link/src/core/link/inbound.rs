@@ -54,15 +54,21 @@ impl LinkCore {
         }
     }
 
-    /// Rule 40: a raw `INIT` in relay mode only on a path of a connected peer; candidates
-    /// come with D64 step 7.
+    /// Rule 40: a raw `INIT` in relay mode only on a path or a candidate of a connected
+    /// peer. The candidate check scans the connected peers.
     fn admits_init(&self, origin: &Origin) -> bool {
+        let Path::Direct(addr) = origin.path() else {
+            return true;
+        };
         self.regs.home().is_none()
-            || matches!(origin.path(), Path::Relay(_))
             || self
                 .peers
                 .at_direct(origin.path())
                 .is_some_and(|(_, p)| p.connections > 0)
+            || self
+                .peers
+                .iter()
+                .any(|(_, p)| p.connections > 0 && p.punch.is_candidate(addr))
     }
 
     /// Rules 14–16. The open share while it lasts; then, under load, a verified `tag`, a
@@ -299,10 +305,11 @@ impl LinkCore {
             None => return,
         };
         match record {
-            LinkRecord::Ping(t) => self.on_ping(index, origin, t),
+            LinkRecord::Ping(t) => self.on_ping(now, (index, node), origin, t),
             LinkRecord::Pong(t) => self.on_pong(now, node, origin, t),
-            // Candidates and their acks come with D64 step 7.
-            LinkRecord::Confirm | LinkRecord::Candidates { .. } | LinkRecord::CandidatesAck(_) => {}
+            LinkRecord::Candidates { seq, list } => self.on_candidates(now, node, seq, &list),
+            LinkRecord::CandidatesAck(seq) => self.on_candidates_ack(node, seq),
+            LinkRecord::Confirm => {}
         }
     }
 
@@ -346,9 +353,25 @@ impl LinkCore {
             self.refuse_dials(node);
             return;
         };
+        self.adopt(node, path);
         self.report(node, poke);
         self.finish_dials(node, addr, path);
         self.answer_waits(now);
+    }
+
+    /// A confirmed session's handshake `path` becomes `node`'s current path when it has
+    /// none, or its current one is gone or dead (13-path-control.md, rule 21): after a
+    /// restart the re-handshake path carries the traffic. A rekey keeps a live current path.
+    fn adopt(&mut self, node: NodeId, path: Path) {
+        let Some(peer) = self.peers.get_mut(&node) else {
+            return;
+        };
+        let live = peer.current.is_some_and(|c| {
+            peer.paths.contains(&c) && !peer.probes.get(&c).is_some_and(|p| p.dead())
+        });
+        if !live {
+            peer.current = Some(path);
+        }
     }
 
     /// Our unanswered `INIT`s to `node`: a session confirmed, so their `RESP`s are moot.

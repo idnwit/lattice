@@ -20,8 +20,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub mod frames;
+mod nat;
 mod relays;
 
+pub use nat::{Mapping, Nat};
 pub use relays::{MemRelay, UdpRelay};
 
 /// The wall clock at virtual time zero, UNIX ms.
@@ -66,6 +68,8 @@ struct Node {
     id: NodeId,
     outputs: Vec<LinkOutput>,
     quic: Vec<(PeerAddr, Vec<u8>)>,
+    /// The NAT in front of it, if any: then `addr` is reachable only through it.
+    nat: Option<Nat>,
 }
 
 /// The fake pipe: nodes, relays, the datagrams in flight and a log of every one sent.
@@ -140,6 +144,31 @@ impl Pipe {
         i
     }
 
+    /// Adds a node with key `seed` behind its own NAT with `mapping`; returns its index.
+    /// Its inside address is never reachable from outside.
+    pub fn add_node_behind(&mut self, seed: u8, home: Option<usize>, mapping: Mapping) -> usize {
+        let n = u8::try_from(self.nodes.len()).unwrap_or(u8::MAX);
+        let inside = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 168, n, 2)), 4000);
+        let public = IpAddr::V4(Ipv4Addr::new(203, 0, 113, n.saturating_add(1)));
+        let i = self.add_node_at(seed, home, inside);
+        if let Some(node) = self.nodes.get_mut(i) {
+            node.nat = Some(Nat::new(public, inside, mapping));
+        }
+        i
+    }
+
+    /// Node `i`'s NAT reboots (`Nat::reset`).
+    pub fn reset_nat(&mut self, i: usize) {
+        if let Some(nat) = self.nodes.get_mut(i).and_then(|n| n.nat.as_mut()) {
+            nat.reset();
+        }
+    }
+
+    /// Node `i`'s NAT public IP, if it has one.
+    pub fn public_ip(&self, i: usize) -> Option<IpAddr> {
+        self.nodes.get(i)?.nat.as_ref().map(Nat::public)
+    }
+
     /// Replaces node `i` with a fresh process of the same key and address: a restart.
     pub fn restart(&mut self, i: usize, seed: u8, home: Option<usize>) {
         let Some(addr) = self.addr(i) else {
@@ -149,7 +178,8 @@ impl Pipe {
             return;
         };
         if let Some(slot) = self.nodes.get_mut(i) {
-            *slot = node;
+            let nat = slot.nat.take();
+            *slot = Node { nat, ..node };
         }
         self.feed(i, Input::Timer);
     }
@@ -168,6 +198,7 @@ impl Pipe {
             id,
             outputs: Vec::new(),
             quic: Vec::new(),
+            nat: None,
         })
     }
 
@@ -332,6 +363,13 @@ impl Pipe {
     }
 
     fn wire(&mut self, from: SocketAddr, to: SocketAddr, bytes: Vec<u8>) {
+        let nat = self
+            .nodes
+            .iter_mut()
+            .find(|n| n.addr == from)
+            .and_then(|n| n.nat.as_mut());
+        let sender = from;
+        let from = nat.map_or(from, |nat| nat.out(to));
         let flight = Flight {
             at: self.now.saturating_add(self.delay),
             from,
@@ -345,7 +383,7 @@ impl Pipe {
             Fate::Drop => {}
             Fate::Rewrite(bytes) => self.flights.push(Flight { bytes, ..flight }),
             Fate::Fail(kind) => {
-                if let Some(i) = self.nodes.iter().position(|n| n.addr == from) {
+                if let Some(i) = self.nodes.iter().position(|n| n.addr == sender) {
                     self.feed(i, Input::SendFailed { to, kind });
                 }
             }
@@ -394,7 +432,11 @@ impl Pipe {
     }
 
     fn deliver(&mut self, f: Flight) {
-        if let Some(i) = self.nodes.iter().position(|n| n.addr == f.to) {
+        let at = |n: &Node| match &n.nat {
+            Some(nat) => nat.into_inside(f.from, f.to).is_some(),
+            None => n.addr == f.to,
+        };
+        if let Some(i) = self.nodes.iter().position(at) {
             let input = Input::Datagram {
                 from: f.from,
                 bytes: &f.bytes,
