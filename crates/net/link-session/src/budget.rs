@@ -130,9 +130,12 @@ impl Budget {
         let active = self.proven_prev.max(self.proven_cur);
         let used = self.source_mut(now, source);
         if fresh {
+            // Rule 22: the `UNKNOWN_INDEX` count of this window stays.
+            if used.window != window {
+                used.unknown_index = 0;
+            }
             used.window = window;
             used.proven = 0;
-            used.unknown_index = 0;
             let fair = PROVEN_SHARE.checked_div(active).unwrap_or(PROVEN_SHARE);
             used.quota = fair.clamp(1, SOURCE_INITS);
         }

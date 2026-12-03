@@ -68,6 +68,17 @@ fn unknown_index_is_rate_limited() {
     assert!(b.allow_unknown_index(at(2, 0), relay_source(1)));
 }
 
+/// Rule 22: a source's proven `INIT` in the same window never resets its `UNKNOWN_INDEX`
+/// count.
+#[test]
+fn a_proven_init_never_resets_the_unknown_index_count() {
+    let mut b = Budget::default();
+    let s = relay_source(1);
+    assert!(b.allow_unknown_index(at(1, 0), s));
+    b.take_proven(at(1, 10), s);
+    assert!(!b.allow_unknown_index(at(1, 20), s));
+}
+
 proptest! {
     /// Invariant 3, rule 17: with `k` attacker sources flooding the proven share through
     /// one relay, a first contact still gets min(8, 64 / (k + 1)) `INIT`s a second, in every
