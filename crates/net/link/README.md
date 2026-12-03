@@ -18,6 +18,10 @@ addresses. The L1 adapter that `lattice-quic` runs over (D64).
   holds, grace and eviction, rekeys and key life, `UNKNOWN_INDEX`, and the dial flow ([`LinkCall::Reach`]: a probe and an `INIT` in one
   flight, `REGISTER` only after a matching `COOKIE`). [`Entropy`] is the OS in production and
   a seed in tests.
+- [`LinkSocket`]: the socket shell, the node's one UDP socket on tokio. It binds, receives,
+  and sorts each send into [`Sent`]: done, `WouldBlock` (the owner holds the datagram) or a
+  failure with its error kind (a lost packet, 12-node.md, rule 7). The owner loop of
+  `lattice-quic` drives it (15-link.md, step 4).
 
 Owner docs: `docs/architecture/15-link.md` (crate boundary, steps),
 `docs/architecture/10-netcore.md`, `docs/architecture/13-path-control.md`.
@@ -29,11 +33,12 @@ Not responsible for:
 - The relay wire and the registration FSM: `lattice-relay-proto`.
 - The session crypto: the `CryptoResolver` on `snow`, the handshake messages, the handshake
   budget, sessions and their replay window live in `lattice-link-session`.
-- I/O, clocks and randomness. Every event carries `now` and `wall`; the owner task of
-  `lattice-quic` drives the socket.
+- Clocks and randomness, and I/O beyond the socket shell. Every event carries `now` and
+  `wall`; the owner task of `lattice-quic` drives the [`LinkSocket`].
 
 [`LinkCore`] is inert in production until D64 step 6: `Node` never routes a datagram to it.
-The socket shell and the `LinkHandle` land in later steps (15-link.md › Steps).
+The `LinkHandle` lands in a later step (15-link.md › Steps).
+The LAN list (12-node.md, rule 19a) lands with M2.5.
 
 ## Design
 
@@ -43,7 +48,8 @@ The socket shell and the `LinkHandle` land in later steps (15-link.md › Steps)
 - [`Status`] is a peer's route and health from pings; `lattice-quic` turns it into
   `LinkStatus` and pokes.
 - The `core` module imports no async runtime, socket or clock (test
-  `core_has_no_io_imports`; .rules/verification.md, rule 2).
+  `core_has_no_io_imports`; .rules/verification.md, rule 2). The async socket shell lives
+  apart, in the `socket` module.
 
 - [`LinkCore`] takes the same shape: [`LinkCore::handle`] takes an [`Input`] and returns a
   [`Delivery`] for QUIC from a link peer; [`LinkCore::poll_transmit`] and
