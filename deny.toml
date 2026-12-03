@@ -34,9 +34,18 @@ deny = [
     { name = "lattice-wasm", wrappers = ["latticed", "lattice-deck"] },
     { name = "quinn-proto", wrappers = ["lattice-quic"] },
     { name = "wasmtime", wrappers = ["lattice-wasm"] },
-    # Keyed BLAKE2s for the link `tag` (D64 step 2): lattice-key is its first user; the relay
-    # wire codec takes no crypto crate (15-link.md › Edges). Step 3 adds lattice-link and snow.
-    { name = "blake2", wrappers = ["lattice-key"] },
+    # Link crypto (D64 step 3; 15-link.md › Edges), written from the step-3 `cargo tree`. The
+    # relay wire codec takes no crypto crate. `snow` is built without its default resolver, so it
+    # pulls in no primitive: the link's own `CryptoResolver` hands it BLAKE2s, ChaChaPoly and
+    # X25519.
+    { name = "blake2", wrappers = ["lattice-key", "lattice-link"] },
+    { name = "snow", wrappers = ["lattice-link"] },
+    { name = "chacha20poly1305", wrappers = ["lattice-link"] },
+    # What snow's default resolver would pull in stays out: no wrapper, so no user at all.
+    { name = "aes-gcm" },
+    { name = "x25519-dalek" },
+    # SHA-512 inside ed25519-dalek, and the users the tree already had; the link adds none.
+    { name = "sha2", wrappers = ["cranelift-codegen", "ed25519-dalek", "nsh-core", "nsh-updater"] },
     # Relay wire: the link, the QUIC node and the relay only; never sync, hosts or control.
     { name = "lattice-relay-proto", wrappers = ["lattice-link", "lattice-quic", "lattice-relay"] },
     # Dir lock and atomic writes: binaries and the two node hosts (`worker/decks`, `deck/workers`
