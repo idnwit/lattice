@@ -39,7 +39,7 @@ fn rtt(h: &Harness, i: usize, conn: ConnKey) -> Option<Duration> {
 /// it turns healthy again on the same connection, with the RTT, and delivers the input.
 #[test]
 fn a_stall_publishes_unhealthy_then_healthy() {
-    let mut h = Harness::with_relay(0);
+    let mut h = Harness::relay_only();
     let (a, b) = relay_connected(&mut h);
     let (sa, sb) = streams(&mut h, a.key, b.key);
     h.run_for(Duration::from_secs(2));
