@@ -14,12 +14,15 @@ use crate::core::link::{
     CallId, Delivery, Entropy, Input, LinkCall, LinkCore, LinkOutput, PeerAddr,
 };
 use crate::core::netcore::FailKind;
-use crate::core::relay::HomeRelay;
 use lattice_key::{NodeId, NodeKey, SecretKeyBytes};
-use lattice_relay_proto::{DEFAULT_TTL, EngineOutput, Now, RelayEngine, Token};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
+
+pub mod frames;
+mod relays;
+
+pub use relays::{MemRelay, UdpRelay};
 
 /// The wall clock at virtual time zero, UNIX ms.
 const WALL_START: u64 = 1_800_000_000_000;
@@ -65,16 +68,10 @@ struct Node {
     quic: Vec<(PeerAddr, Vec<u8>)>,
 }
 
-struct Relay {
-    engine: RelayEngine,
-    addr: SocketAddr,
-    id: NodeId,
-}
-
 /// The fake pipe: nodes, relays, the datagrams in flight and a log of every one sent.
 pub struct Pipe {
     nodes: Vec<Node>,
-    relays: Vec<Relay>,
+    relays: Vec<MemRelay>,
     flights: Vec<Flight>,
     log: Vec<Flight>,
     filter: Option<Filter>,
@@ -82,7 +79,6 @@ pub struct Pipe {
     /// Added to every node's wall clock (ms), to step it.
     wall_skew: i64,
     delay: Duration,
-    tokens: u64,
     /// Processes started: each draws other randomness.
     boots: u64,
 }
@@ -115,17 +111,14 @@ impl Pipe {
             now: Duration::ZERO,
             wall_skew: 0,
             delay: DELAY,
-            tokens: 0,
             boots: 0,
         }
     }
 
     /// Adds a relay with key `seed`; returns its index.
     pub fn add_relay(&mut self, seed: u8) -> usize {
-        let id = key(seed).node_id();
         let addr = host(1, self.relays.len(), 7000);
-        let engine = RelayEngine::new(id, DEFAULT_TTL, [seed; 32]);
-        self.relays.push(Relay { engine, addr, id });
+        self.relays.push(MemRelay::new(addr, seed));
         self.relays.len().saturating_sub(1)
     }
 
@@ -164,9 +157,7 @@ impl Pipe {
     fn make_node(&mut self, seed: u8, home: Option<usize>, addr: SocketAddr) -> Option<Node> {
         let key = Arc::new(key(seed));
         let id = key.node_id();
-        let home = home
-            .and_then(|r| self.relays.get(r))
-            .map(|r| HomeRelay::new(r.addr, r.id));
+        let home = home.and_then(|r| self.relays.get(r)).map(MemRelay::home);
         self.boots = self.boots.wrapping_add(1);
         let mut entropy = [seed; 32];
         let (head, _) = entropy.split_at_mut(8);
@@ -197,7 +188,7 @@ impl Pipe {
 
     /// Relay `r`'s address and id.
     pub fn relay(&self, r: usize) -> Option<(SocketAddr, NodeId)> {
-        self.relays.get(r).map(|r| (r.addr, r.id))
+        self.relays.get(r).map(|r| (r.addr(), r.id()))
     }
 
     /// The virtual time.
@@ -411,22 +402,13 @@ impl Pipe {
             self.feed(i, input);
             return;
         }
-        let Some(r) = self.relays.iter().position(|r| r.addr == f.to) else {
+        let (now, unix) = (self.now, self.wall() / 1000);
+        let Some(relay) = self.relays.iter_mut().find(|r| r.addr() == f.to) else {
             return;
         };
-        self.tokens = self.tokens.wrapping_add(1);
-        let token = Token::from_bytes(self.tokens.to_be_bytes());
-        let now = Now::new(self.now, self.wall() / 1000);
-        let Some(relay) = self.relays.get_mut(r) else {
-            return;
-        };
-        relay.engine.on_tick(now);
-        let from = relay.addr;
-        match relay.engine.handle(now, f.from, &f.bytes, token) {
-            EngineOutput::Drop => {}
-            EngineOutput::Reply(t) | EngineOutput::Forward(t) => {
-                self.wire(from, t.dst(), t.bytes().to_vec());
-            }
+        let from = relay.addr();
+        if let Some((to, bytes)) = relay.handle(now, unix, f.from, &f.bytes) {
+            self.wire(from, to, bytes);
         }
     }
 }
