@@ -18,6 +18,10 @@ const CHILD_ENV: &str = "LATTICE_DECK_TEST_CHILD";
 const WORKER_LINE: &str =
     "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c 10.0.0.2:7441 build-01\n";
 
+/// Two worker list lines; `gpu-02`, paired last, is active on start.
+const TWO_WORKERS: &str = "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c 10.0.0.2:7441 build-01\n\
+    d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a 10.0.0.3:7441 gpu-02\n";
+
 /// Runs `test` in a child process with a fresh data dir; `seed` writes `(path, text)` files
 /// under `deck/` first.
 fn in_data_dir(
@@ -95,11 +99,9 @@ fn a_paired_worker_shows_on_the_rail_and_the_app_picker_opens() -> Result<(), Bo
 /// another rail entry makes it active, selected, and the one the link dials.
 #[test]
 fn a_rail_press_switches_the_active_worker() -> Result<(), Box<dyn Error>> {
-    const TWO: &str = "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c 10.0.0.2:7441 build-01\n\
-        d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a 10.0.0.3:7441 gpu-02\n";
     in_data_dir(
         "a_rail_press_switches_the_active_worker",
-        &[("workers", TWO)],
+        &[("workers", TWO_WORKERS)],
         || {
             let mut app = start()?;
             app.wait_for("text:/^gpu-02 · /")?;
@@ -109,6 +111,28 @@ fn a_rail_press_switches_the_active_worker() -> Result<(), Box<dyn Error>> {
             app.wait_for("text:/^build-01 · /")?;
             assert!(app.screen().selected("role:tab[B1]")?);
             assert!(!app.screen().selected("role:tab[G2]")?);
+            Ok(())
+        },
+    )
+}
+
+/// specs/01-pairing.md, UI rule 10: a press on the active entry changes nothing; an open
+/// Settings tab stays.
+#[test]
+fn a_press_on_the_active_entry_keeps_settings_open() -> Result<(), Box<dyn Error>> {
+    in_data_dir(
+        "a_press_on_the_active_entry_keeps_settings_open",
+        &[("workers", TWO_WORKERS)],
+        || {
+            let mut app = start()?;
+            app.press_key("mod+,")?;
+            app.wait_for("text:Connectivity")?;
+            app.wait_for("text:/^gpu-02 · /")?;
+            app.press("role:tab[G2]")?;
+            let gone = app.wait_for_gone("text:Connectivity", Duration::from_secs(1));
+            assert!(gone.is_err(), "Settings closed");
+            assert!(app.screen().selected("role:tab[settings]")?);
+            assert!(app.screen().selected("role:tab[G2]")?);
             Ok(())
         },
     )
