@@ -23,7 +23,7 @@ fn data_from(p: &Pipe, i: usize) -> usize {
 }
 
 /// The `Status` outputs of node `i` so far.
-fn statuses(p: &mut Pipe, i: usize) -> Vec<(LinkStatus, bool)> {
+pub(super) fn statuses(p: &mut Pipe, i: usize) -> Vec<(LinkStatus, bool)> {
     p.outputs(i)
         .into_iter()
         .filter_map(|o| match o {
@@ -93,7 +93,7 @@ fn a_dead_peer_turns_unhealthy_and_its_first_pong_pokes() {
 }
 
 /// `b` homed at relay `r`, `a` reached it through the relay; both hold the peer.
-fn relay_pair() -> (Pipe, usize, usize, usize) {
+pub(super) fn relay_pair() -> (Pipe, usize, usize, usize) {
     let mut p = Pipe::new();
     let r = p.add_relay(50);
     let b = p.add_node(2, Some(r));
@@ -110,7 +110,7 @@ fn relay_pair() -> (Pipe, usize, usize, usize) {
 }
 
 /// `REGISTER`s from node `i` so far.
-fn registers(p: &Pipe, i: usize) -> usize {
+pub(super) fn registers(p: &Pipe, i: usize) -> usize {
     let from = p.addr(i).unwrap();
     p.log()
         .iter()
