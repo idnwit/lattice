@@ -104,6 +104,31 @@ impl DirLock {
     }
 }
 
+/// The exclusive `flock` on a lock file, held for one read-modify-write of the file it
+/// guards (specs/01-pairing.md, Files: a writing process serializes its writes). Each
+/// [`FileLock::exclusive`] opens the file anew, so it also excludes the other threads of
+/// this process. Released when dropped.
+#[derive(Debug)]
+pub struct FileLock {
+    _file: File,
+}
+
+impl FileLock {
+    /// Creates `path` if missing (mode 0600; a symlink fails the open), then waits for its
+    /// exclusive `flock`. Hold it only for a short write.
+    ///
+    /// # Errors
+    ///
+    /// Opening or locking failed.
+    pub fn exclusive(path: &Path) -> std::io::Result<Self> {
+        use rustix::fs::{FlockOperation, Mode, OFlags};
+        let flags = OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let file = File::from(rustix::fs::open(path, flags, Mode::from_raw_mode(0o600))?);
+        rustix::fs::flock(&file, FlockOperation::LockExclusive)?;
+        Ok(Self { _file: file })
+    }
+}
+
 /// True for `.<name>.<pid>.<n>.tmp`: a temporary name of [`write_tmp`].
 fn is_tmp_name(name: &str) -> bool {
     let Some(rest) = name.strip_prefix('.').and_then(|r| r.strip_suffix(".tmp")) else {

@@ -121,6 +121,7 @@ impl DeckFiles {
     /// The file cannot be read or written, or does not parse (`InvalidData`): it is then
     /// left as it is.
     pub fn add_relay_pin(&self, at: &HostPort, id: NodeId) -> std::io::Result<()> {
+        let _serial = self.settings_lock()?;
         let text = self.settings_text()?;
         let out = add_pin(&text, at, id)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.code()))?;
@@ -138,6 +139,7 @@ impl DeckFiles {
     /// The file cannot be read or written, does not parse, or holds the pin in a form this
     /// edit cannot remove (`InvalidData`): it is then left as it is.
     pub fn remove_relay_pin(&self, at: &HostPort) -> std::io::Result<()> {
+        let _serial = self.settings_lock()?;
         let text = self.settings_text()?;
         let out = remove_pin(&text, at)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.code()))?;
@@ -156,6 +158,7 @@ impl DeckFiles {
     /// edit cannot change (`InvalidData`, with the [`crate::SettingsError`] code): it is then left
     /// as it is.
     pub fn write_setting(&self, scope: Scope, value: &Setting) -> std::io::Result<()> {
+        let _serial = self.settings_lock()?;
         let text = self.settings_text()?;
         let out = write_setting(&text, scope, value)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.code()))?;
@@ -163,6 +166,12 @@ impl DeckFiles {
             return Ok(());
         }
         lattice_files::write_atomic(&self.dir.join("settings.toml"), out.as_bytes())
+    }
+
+    /// Held by every write to `deck/settings.toml` for its read-modify-write, so writes from
+    /// any thread of the deck never lose one another (specs/01-pairing.md, Files).
+    fn settings_lock(&self) -> std::io::Result<lattice_files::FileLock> {
+        lattice_files::FileLock::exclusive(&self.dir.join(".settings.toml.lock"))
     }
 
     /// The settings text; empty when the file does not exist.
@@ -281,6 +290,42 @@ mod tests {
             std::fs::read_to_string(dir.join("settings.toml")).unwrap(),
             "x = = 1"
         );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// specs/01-pairing.md › Files: the deck serializes its writes to `settings.toml`.
+    /// Pins and editor writes from two threads at once all stay.
+    #[test]
+    fn concurrent_settings_writes_keep_every_change() {
+        const N: usize = 20;
+        let dir = scratch("concurrent");
+        let files = DeckFiles::at(dir.clone()).unwrap();
+        let id = files.node_key().unwrap().node_id();
+        let at = |side: &str, i: usize| -> HostPort {
+            format!("{side}{i}.example.com:7400").parse().unwrap()
+        };
+        let pins = {
+            let files = files.clone();
+            std::thread::spawn(move || {
+                for i in 0..N {
+                    files.add_relay_pin(&at("a", i), id).unwrap();
+                }
+            })
+        };
+        for i in 0..N {
+            files.add_relay_pin(&at("b", i), id).unwrap();
+            files
+                .write_setting(Scope::User, &Setting::Direct(i % 2 == 1))
+                .unwrap();
+        }
+        pins.join().unwrap();
+        let settings = files.settings();
+        for i in 0..N {
+            for side in ["a", "b"] {
+                assert_eq!(settings.pin(&at(side, i)), Some(id), "case={side}{i}");
+            }
+        }
+        assert!(settings.direct(), "the last editor write");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -26,6 +26,9 @@ Not responsible for:
   [`TmpFile::commit`] split it for a writer that checks the target before the rename.
 - [`DirLock::remove_stale_tmp`]: removes `.<name>.<pid>.<n>.tmp` leftovers. Call it right after
   [`DirLock::acquire`].
+- [`FileLock`]: the exclusive `flock` on a lock file, waited for, released on drop. It
+  serializes one process's read-modify-writes of a file, across its threads too: each
+  [`FileLock::exclusive`] opens the lock file anew.
 - [`read_or_empty`]: a missing file reads as empty.
 
 ## Usage
