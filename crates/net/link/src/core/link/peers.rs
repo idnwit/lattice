@@ -199,28 +199,17 @@ impl Peers {
             self.make(now, meet, dropped)?;
         }
         // Rules 37, 39: a direct address is one peer's; the newest handshake from it wins.
-        if let Path::Direct(_) = meet.path
-            && let Some(old) = self.by_direct.insert(meet.path, meet.node)
-            && old != meet.node
-            && let Some(p) = self.map.get_mut(&old)
-        {
-            p.paths.retain(|q| *q != meet.path);
-        }
+        self.join(meet.node, meet.path);
         let peer = self.map.get_mut(&meet.node).ok_or(Refused)?;
-        let out = peer.add_path(meet.path);
         peer.active = now;
-        for path in out {
-            if self.by_direct.get(&path) == Some(&meet.node) {
-                self.by_direct.remove(&path);
-            }
-        }
-        self.map.get_mut(&meet.node).ok_or(Refused)
+        Ok(peer)
     }
 
-    /// Rules 37, 39 and 13-path-control.md, rule 31: `path`, a direct one, joins `node`'s
-    /// paths as the newest; another peer that had it loses it.
-    pub(super) fn add_direct(&mut self, node: NodeId, path: Path) {
-        if let Some(old) = self.by_direct.insert(path, node)
+    /// Rules 37, 39 and 13-path-control.md, rule 31: `path` joins `node`'s paths as the
+    /// newest; another peer that had it as a direct path loses it.
+    pub(super) fn join(&mut self, node: NodeId, path: Path) {
+        if let Path::Direct(_) = path
+            && let Some(old) = self.by_direct.insert(path, node)
             && old != node
             && let Some(p) = self.map.get_mut(&old)
         {
