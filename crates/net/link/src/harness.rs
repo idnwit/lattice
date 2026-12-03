@@ -10,10 +10,10 @@
     clippy::cast_possible_truncation
 )]
 
+use crate::core::FailKind;
 use crate::core::link::{
     CallId, Delivery, Entropy, Input, LinkCall, LinkCore, LinkOutput, PeerAddr,
 };
-use crate::core::netcore::FailKind;
 use lattice_key::{NodeId, NodeKey, SecretKeyBytes};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;

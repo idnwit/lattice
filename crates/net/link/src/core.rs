@@ -1,17 +1,37 @@
-//! The sans-IO connection core below `Node`: `NetCore` (registrations, rounds, peer
-//! pings, path selection; 10-netcore.md, 13-path-control.md) and the virtual peer
-//! addresses (01-transport.md, Paths rules 8–9).
+//! The sans-IO connection core below `Node`: `LinkCore` (registrations, sessions, link
+//! peers and their `PeerAddr`s, pings; 15-link.md, 16-link-handshake.md) and the relay
+//! registration state.
 
 pub(crate) mod link;
-pub(crate) mod netcore;
 pub(crate) mod relay;
-pub(crate) mod vaddr;
 
 use std::net::SocketAddr;
 
-/// Peers one node tracks at most: virtual addresses and `NetCore` peers (01-transport.md,
-/// Paths rule 9; proposed). A `RECV` can name any NodeId, so both maps are bounded.
+/// Peers one node tracks at most: link peers and their `PeerAddr`s (01-transport.md, Paths
+/// rule 9; proposed). A `RECV` can name any NodeId, so the map is bounded.
 pub const MAX_PEERS: usize = 4_096;
+
+/// The kind of a UDP send error (10-netcore.md › Events in).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailKind {
+    /// `ENETUNREACH`, `EHOSTUNREACH`, `EADDRNOTAVAIL`, `ENETDOWN`: the interface is gone.
+    Unreachable,
+    /// Anything else, for example `ENOBUFS`.
+    Other,
+}
+
+impl FailKind {
+    /// The kind of an I/O error.
+    pub fn of(kind: std::io::ErrorKind) -> Self {
+        use std::io::ErrorKind as K;
+        match kind {
+            K::NetworkUnreachable | K::HostUnreachable | K::AddrNotAvailable | K::NetworkDown => {
+                Self::Unreachable
+            }
+            _ => Self::Other,
+        }
+    }
+}
 
 /// Same IP (v4-mapped equals v4) and port.
 pub fn same_endpoint(a: SocketAddr, b: SocketAddr) -> bool {
@@ -26,24 +46,15 @@ mod tests {
     fn core_has_no_io_imports() {
         let sources = [
             ("core.rs", include_str!("core.rs")),
-            ("vaddr.rs", include_str!("core/vaddr.rs")),
             ("link.rs", include_str!("core/link.rs")),
             ("link/dial.rs", include_str!("core/link/dial.rs")),
             ("link/inbound.rs", include_str!("core/link/inbound.rs")),
             ("link/peers.rs", include_str!("core/link/peers.rs")),
+            ("link/ping.rs", include_str!("core/link/ping.rs")),
             ("link/regs.rs", include_str!("core/link/regs.rs")),
             ("link/timers.rs", include_str!("core/link/timers.rs")),
+            ("link/views.rs", include_str!("core/link/views.rs")),
             ("relay.rs", include_str!("core/relay.rs")),
-            ("netcore.rs", include_str!("core/netcore.rs")),
-            ("netcore/relays.rs", include_str!("core/netcore/relays.rs")),
-            ("netcore/path.rs", include_str!("core/netcore/path.rs")),
-            ("netcore/peer.rs", include_str!("core/netcore/peer.rs")),
-            ("netcore/nonce.rs", include_str!("core/netcore/nonce.rs")),
-            ("netcore/config.rs", include_str!("core/netcore/config.rs")),
-            (
-                "netcore/inspect.rs",
-                include_str!("core/netcore/inspect.rs"),
-            ),
         ];
         let banned = [
             concat!("to", "kio::"),

@@ -32,7 +32,7 @@ mod tests_ping;
 #[cfg(test)]
 mod views;
 
-use crate::core::netcore::FailKind;
+use crate::core::FailKind;
 use crate::core::relay::{HomeRelay, RelayStatus};
 use budget::{Budget, Cookies};
 use dial::{Attempt, Dial, Wait};
