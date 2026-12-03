@@ -117,3 +117,42 @@ proptest! {
         }
     }
 }
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    /// Rule 17, at any `k`: attackers churn their sources every 100 ms; a newcomer queued
+    /// behind `n` sources gets its `INIT` served within `n + 1` slots.
+    #[test]
+    fn a_newcomer_waits_at_most_one_round(k in 0u16..90, churn in 1u16..300, arrive in 0u64..2500) {
+        let mut q = Fair::default();
+        let newcomer = v4(9999);
+        let mut ahead = None;
+        let mut slots = 0;
+        for ms in 0..4000 {
+            let now = at(1, ms);
+            let base = (ms / 100) as u16 * churn % 5000;
+            for i in 0..k {
+                q.offer(now, v4(base + i), v4(base + i));
+            }
+            if ms == arrive {
+                let n = q.queue.len();
+                if q.offer(now, newcomer, newcomer) {
+                    ahead = Some(n);
+                }
+            }
+            while let Some(s) = q.poll(now) {
+                if ahead.is_none() {
+                    continue;
+                }
+                slots += 1;
+                if s == newcomer {
+                    let n = ahead.unwrap();
+                    prop_assert!(slots <= n + 1, "case={n} ahead, served after {slots} slots");
+                    return Ok(());
+                }
+            }
+        }
+        prop_assert!(ahead.is_none(), "case=queued but never served");
+    }
+}
