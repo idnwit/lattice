@@ -150,7 +150,7 @@ One shared test support: `lattice-link` feature `harness`, enabled only by dev-d
 
 | Tests | Crate |
 |---|---|
-| Registrations, pings and relay statuses on `LinkCore` (13-path-control.md rules 7–19). `NetCore`'s S1–S3, S5–S7, S10 and S12 tests went with it in step 6. TBD: which of those sequences need a `LinkCore` port? | `lattice-link` |
+| Registrations, pings and relay statuses on `LinkCore` (13-path-control.md rules 7–19). The recovery scenarios S1, S2, S3, S5, S6, S7, S10 and S12, the wake on any input, and the determinism proptest, ported from `NetCore` in step 6 (`tests_scenarios`). S9 waits for step 7 | `lattice-link` |
 | Handshake, cookies, sessions, peers, admission, dial flow, punching (16-link-handshake.md › Invariants) | `lattice-link`, two `LinkCore`s on the `Pipe` |
 | Resolver vector, handshake messages, cookies, the handshake budget, replay window | `lattice-link-session` |
 | Two `Node`s on the `Pipe`: 12-node.md invariants, S4, S8, S9, S11, warp, restarts | `lattice-quic` |

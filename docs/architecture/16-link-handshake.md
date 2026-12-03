@@ -125,6 +125,10 @@ No reply is bigger than its request: `RESP` 89 and `COOKIE_REPLY` 61 answer a 18
 
 53. A session admits QUIC (rule 39), but the inbound connections a peer may open are capped: 12-node.md, rule 25.
 
+## Future wire changes
+
+- The `REGISTER` signature covers `relay_id`, `nonce`, `ts` and `cookie` with no context prefix (01-transport.md). `CANDIDATES` signs under `lattice/1 candidates`. A prefix for `REGISTER` changes the wire for relays and clients at once, so it waits for the next wire version.
+
 ## Invariants
 
 Checks per [.rules/verification.md](../../.rules/verification.md). Module: `lattice-link`, two-`LinkCore` harness unless named.
