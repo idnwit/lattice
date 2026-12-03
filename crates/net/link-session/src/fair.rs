@@ -36,7 +36,7 @@ impl<T> Default for Fair<T> {
 
 impl<T> Fair<T> {
     /// Queues `item`; a source already queued keeps its place with the newer item. False
-    /// when dropped: the source used its [`SOURCE_INITS`] this window, or the queue is full.
+    /// when dropped: the source used its `SOURCE_INITS` this window, or the queue is full.
     pub fn offer(&mut self, now: Duration, source: Source, item: T) -> bool {
         self.roll(now);
         if self

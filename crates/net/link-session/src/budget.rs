@@ -131,7 +131,7 @@ impl Cookies {
     }
 
     /// The cookie of `origin` now: keyed BLAKE2s-128 of its source address (rule 10). The
-    /// secret is drawn again every [`COOKIE_SECRET_LIFE`]. `None` when the OS has no
+    /// secret is drawn again every `COOKIE_SECRET_LIFE`. `None` when the OS has no
     /// randomness.
     pub fn cookie(&mut self, now: Duration, draw: &mut Draw, origin: &Origin) -> Option<[u8; 16]> {
         if self.until.is_none_or(|until| now >= until) {
