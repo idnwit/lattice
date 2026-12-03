@@ -3,7 +3,7 @@
 
 use nsh_core::prelude::*;
 
-use super::interact::{Focus, dim, focusable, interactive};
+use super::interact::{Focus, dim, focusable, interactive, interactive_with};
 use crate::style::{HAIRLINE, badge, body, hrow, selected_state};
 use crate::tokens::{color, radius, row, space, state, tint, typo};
 
@@ -33,11 +33,10 @@ pub enum ButtonKind {
 ///
 /// Add `.on_press(..)` for its action.
 pub fn button(kind: ButtonKind, text: &str, chord: Option<&str>, height: f32) -> View {
-    let (fill, fg, weight) = match kind {
-        ButtonKind::Primary => (color::ACCENT, color::ACCENT_INK, 600),
-        ButtonKind::Secondary => (color::BG_2, color::FG, 500),
-        ButtonKind::Ghost => (transparent_black().into(), color::FG, 500),
-        ButtonKind::Danger => (tint::DANGER_BG, state::ERROR, 500),
+    let (fg, weight) = match kind {
+        ButtonKind::Primary => (color::ACCENT_INK, 600),
+        ButtonKind::Secondary | ButtonKind::Ghost => (color::FG, 500),
+        ButtonKind::Danger => (state::ERROR, 500),
     };
     let border = match kind {
         ButtonKind::Secondary => Some(color::LINE_STRONG),
@@ -54,16 +53,36 @@ pub fn button(kind: ButtonKind, text: &str, chord: Option<&str>, height: f32) ->
         .h(px(height))
         .px(px(space::SP_3))
         .rounded(px(radius::R_3))
-        .bg(fill)
+        .bg(rest_fill(kind))
         .when_some(border, |b, c| b.border(px(HAIRLINE)).border_color(c))
         .role(AccessibilityRole::Button)
         .label(text.to_owned())
         .child(body(text.to_owned(), fg).font_weight(FontWeight(weight)))
         .when_some(chord, |b, c| b.child(badge(c.to_owned(), chord_fg)));
     // A colored fill keeps its colour under hover and press: only focus shows.
+    match hover_fill(kind) {
+        None => focusable(row, Focus::Ring),
+        Some(hover) => interactive_with(row, false, Focus::Ring, Some(hover)),
+    }
+}
+
+/// Fill at rest (components.md › Button). Ghost is transparent.
+pub(crate) fn rest_fill(kind: ButtonKind) -> Rgba {
     match kind {
-        ButtonKind::Primary | ButtonKind::Danger => focusable(row, Focus::Ring),
-        ButtonKind::Secondary | ButtonKind::Ghost => interactive(row, false, Focus::Ring),
+        ButtonKind::Primary => color::ACCENT,
+        ButtonKind::Secondary => color::BG_2,
+        ButtonKind::Ghost => transparent_black().into(),
+        ButtonKind::Danger => tint::DANGER_BG,
+    }
+}
+
+/// Fill on hover. `None` for a colored fill (Primary, Danger): they keep it and show focus.
+/// Secondary rests on `bg/2`, so its hover is `bg/3`; Ghost hovers on `bg/2`.
+pub(crate) fn hover_fill(kind: ButtonKind) -> Option<Rgba> {
+    match kind {
+        ButtonKind::Primary | ButtonKind::Danger => None,
+        ButtonKind::Secondary => Some(color::BG_3),
+        ButtonKind::Ghost => Some(color::BG_2),
     }
 }
 
@@ -174,4 +193,26 @@ pub(crate) fn toggle(on: bool, enabled: bool, name: String) -> View {
     // Hover: border `line/strong` to `fg/dim` (components.md › Interaction states).
     let hover = switch.hover(|s| s.border(px(HAIRLINE)).border_color(color::FG_DIM));
     focusable(hover, Focus::Ring)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn secondary_rests_on_bg2_and_hovers_on_bg3() {
+        assert_eq!(rest_fill(ButtonKind::Secondary), color::BG_2);
+        assert_eq!(hover_fill(ButtonKind::Secondary), Some(color::BG_3));
+    }
+
+    #[test]
+    fn ghost_hovers_on_bg2() {
+        assert_eq!(hover_fill(ButtonKind::Ghost), Some(color::BG_2));
+    }
+
+    #[test]
+    fn primary_and_danger_keep_their_fill_on_hover() {
+        assert_eq!(hover_fill(ButtonKind::Primary), None);
+        assert_eq!(hover_fill(ButtonKind::Danger), None);
+    }
 }
