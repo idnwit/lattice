@@ -213,17 +213,15 @@ impl DeckNet {
     /// URL without an id, and never over a pin. On the blocking pool: the file is read and
     /// written there.
     async fn keep_home_pin(&self, at: &HostPort, id: Option<NodeId>) {
-        let (files, at) = (self.files.clone(), at.clone());
-        let job = move || {
+        let at = at.clone();
+        self.on_disk(move |files| {
             let settings = files.settings();
             let home = matches!(settings.relay(), DeckRelay::Relay { at: a, id: None } if *a == at);
             if let Some(id) = id.filter(|_| home && settings.pin(&at).is_none()) {
                 pin_saved(&at, id, files.add_relay_pin(&at, id));
             }
-        };
-        if let Err(e) = tokio::task::spawn_blocking(job).await {
-            tracing::warn!(error = %e, "relay id pin task failed");
-        }
+        })
+        .await;
     }
 
     /// Opens a link to `worker` at its saved contact by the dial flow (rule 19b), with the
@@ -236,16 +234,20 @@ impl DeckNet {
     pub(crate) async fn dial(&self, worker: &PairedWorker) -> Result<WorkerLink<QuicConn>, String> {
         let at = worker.contact.at();
         let addr = resolve(at, "transport.unresolved").await?;
-        let pin = self.files.settings().pin(at);
+        let key = at.clone();
+        let pin = self
+            .on_disk(move |f| f.settings().pin(&key))
+            .await
+            .flatten();
         let reached = self
             .link
             .reach(worker.id(), addr, pin)
             .await
             .map_err(|e| e.code().to_owned())?;
         if let Some(id) = reached.relay_id() {
-            self.save_pin(at, id);
+            self.save_pin(at, id).await;
         } else if pin.is_some() && reached.kind() == PathKind::Direct {
-            self.drop_pin(at);
+            self.drop_pin(at).await;
         }
         let conn = self
             .transport
@@ -259,21 +261,41 @@ impl DeckNet {
     }
 
     /// Removes the pin of a `host:port` where the node itself answered (rule 19b step 2a;
-    /// specs/10-settings.md, rule 31a). Sync file I/O, as [`DeckNet::save_pin`].
-    fn drop_pin(&self, at: &HostPort) {
-        match self.files.remove_relay_pin(at) {
+    /// specs/10-settings.md, rule 31a). On the blocking pool.
+    async fn drop_pin(&self, at: &HostPort) {
+        let at = at.clone();
+        self.on_disk(move |f| match f.remove_relay_pin(&at) {
             Ok(()) => {
                 tracing::info!(relay = %at, "relay id pin removed: the node answered directly")
             }
             Err(e) => {
                 tracing::warn!(relay = %at, kind = %e.kind(), code = "settings.write", "relay id pin not removed")
             }
-        }
+        })
+        .await;
     }
 
-    /// Sync file I/O on the caller's thread: one tiny write per new pin.
-    fn save_pin(&self, at: &HostPort, id: NodeId) {
-        pin_saved(at, id, self.files.add_relay_pin(at, id));
+    /// Saves the pin a reach learned (rules 21 and 21a). On the blocking pool.
+    async fn save_pin(&self, at: &HostPort, id: NodeId) {
+        let at = at.clone();
+        self.on_disk(move |f| pin_saved(&at, id, f.add_relay_pin(&at, id)))
+            .await;
+    }
+
+    /// Runs `job` on the files on the blocking pool: the caller's thread never waits on the
+    /// disk. `None` when the task failed (logged).
+    async fn on_disk<T: Send + 'static>(
+        &self,
+        job: impl FnOnce(&DeckFiles) -> T + Send + 'static,
+    ) -> Option<T> {
+        let files = self.files.clone();
+        match tokio::task::spawn_blocking(move || job(&files)).await {
+            Ok(out) => Some(out),
+            Err(e) => {
+                tracing::warn!(error = %e, "deck file task failed");
+                None
+            }
+        }
     }
 }
 
