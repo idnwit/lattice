@@ -471,8 +471,8 @@ fn the_api_drives_two_cores_by_hand() {
     let (ka, kb) = (crate::harness::key(1), crate::harness::key(2));
     let (a_id, b_id) = (ka.node_id(), kb.node_id());
     let mut cores = [
-        LinkCore::new(std::sync::Arc::new(ka), None, Entropy::Seeded([1; 32])),
-        LinkCore::new(std::sync::Arc::new(kb), None, Entropy::Seeded([2; 32])),
+        LinkCore::new(std::sync::Arc::new(ka), None, Entropy::Seeded([1; 32])).unwrap(),
+        LinkCore::new(std::sync::Arc::new(kb), None, Entropy::Seeded([2; 32])).unwrap(),
     ];
     let addrs: [SocketAddr; 2] = [
         "10.0.0.1:4000".parse().unwrap(),
@@ -559,4 +559,13 @@ fn a_restarted_initiator_maps_to_the_same_peer() {
     p.restart(a, 1, None);
     assert!(reach(&mut p, a, b).is_ok());
     assert_eq!(peer(&mut p, b, a), before);
+}
+
+/// Rule 7: without OS randomness there is no core; a fixed boot id would repeat across
+/// starts, so an old boot's `INIT`s would pass rule 18.
+#[test]
+fn a_core_without_entropy_is_refused() {
+    let key = std::sync::Arc::new(crate::harness::key(1));
+    let core = LinkCore::new(key, None, Entropy::Os(|_| false));
+    assert_eq!(core.err().map(|e| e.code()), Some("link.entropy"));
 }
