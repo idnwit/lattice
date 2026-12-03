@@ -25,10 +25,10 @@ Not responsible for:
 | `transport` | [`lattice-transport`](transport/README.md) | `Transport` and `Conn` traits, `PathInfo`, `LinkStatus`. Sans-IO contract |
 | `relay-proto` | [`lattice-relay-proto`](relay-proto/README.md) | Relay UDP wire codec, token table, relay engine, client registration, peer ping. Sans-IO |
 | `sync-proto` | [`lattice-sync-proto`](sync-proto/README.md) | Sync wire messages (Hello, Subscribe, Change, Action), pairing invite, stream framing. Sans-IO |
-| `link` | [`lattice-link`](link/README.md) | Sans-IO `NetCore` and `LinkCore` (relay registrations, link peers, peer pings, paths), virtual peer addresses and the UDP socket shell under the QUIC node (D64) |
-| `quic` | [`lattice-quic`](quic/README.md) | Sans-IO `Node` over `quinn-proto` on the link's `NetCore`, one owner task per node; implements `Transport` |
+| `link` | [`lattice-link`](link/README.md) | Sans-IO `LinkCore` (relay registrations, sessions, link peers and their `PeerAddr`s, pings, the dial flow), the UDP socket shell under the QUIC node and the `LinkHandle` (D64) |
+| `quic` | [`lattice-quic`](quic/README.md) | Sans-IO `Node` over `quinn-proto`, QUIC only over the link's peers, one owner task per node; implements `Transport` |
 
-Four are exported; `relay-proto` is exported for the `relay` binary. `link` is not exported until bins hold its handle (D64 step 5). Inner rules: `quic -> transport` (implements the contract), `quic -> relay-proto` (first-byte demux, the dial rule probe; dropped in D64 step 6), `quic -> link` (runs over the link), `link -> relay-proto` (registers with relays, wraps packets) and `link -> transport` (relay statuses and errors). The relay binary links only `relay-proto` here, never `sync-proto`, `transport` or `quic` ([.rules/architecture.md](../../.rules/architecture.md) › Forbidden edges).
+Five are exported; `relay-proto` is exported for the `relay` binary, `link` for the bins that hold its handle (D64 step 5). Inner rules: `quic -> transport` (implements the contract), `quic -> link` (runs over the link; `quic -> relay-proto` went with D64 step 6), `link -> relay-proto` (registers with relays, wraps packets) and `link -> transport` (relay statuses and errors). The relay binary links only `relay-proto` here, never `sync-proto`, `transport` or `quic` ([.rules/architecture.md](../../.rules/architecture.md) › Forbidden edges).
 
 ## Design
 

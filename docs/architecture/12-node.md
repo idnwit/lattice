@@ -10,7 +10,7 @@ Tests drive `Node` directly: no tokio, no socket.
 
 quinn-proto `file:line` references cite upstream 0.11.19, which `lattice-quic` uses unpatched (D61).
 
-D64 ([15-link.md](15-link.md)): `Node` holds a `LinkCore` instead of `NetCore`, the virtual addresses and the relay waits and probes, in the same owner task. Every connection's remote address is a link peer's `PeerAddr`. Rules 8–9 and invariant 11 go with the race; rules 2, 10, 11a, 15 and 23 and invariant 6 change as marked. `Node` passes `LinkHandle` calls to `LinkCore::command` unread.
+D64 ([15-link.md](15-link.md)): `Node` holds a `LinkCore` instead of `NetCore`, the virtual addresses and the relay waits and probes, in the same owner task. Every connection's remote address is a link peer's `PeerAddr`. Rules 8–9 and invariant 11 go with the race; rules 2, 10, 11a, 15 and 23 and invariant 6 change as marked. `Node` passes `LinkHandle` calls to `LinkCore::command` unread. Implemented in D64 step 6. Where a rule below still names `NetCore`, `dial_at` or `add_peer`, read `LinkCore`, `LinkHandle::reach` plus `connect`. Rule 19's `QuicTransport::add_peer` is gone.
 
 ## Node
 
@@ -114,9 +114,11 @@ TBD: what single-thread throughput must one owner reach (AEAD, header protection
     - quinn-proto's endpoint RNG: `EndpointConfig::rng_seed` (`config/mod.rs:158`);
     - connection IDs: a seeded `SeededCids` factory through `EndpointConfig::cid_generator` (`config/mod.rs:77`). quinn-proto's own generators call `rand::rng()` (`cid_generator.rs:80`, `:108`, `:138`);
     - TLS: a rustls `CryptoProvider` whose `secure_random` is a seeded RNG (not in M2.14(b): it needs a "test fake" lock exception, and ring's key exchange stays random anyway; see the TBD below);
-    - `NetCore` nonces (10-netcore.md › State), also used by the relay probes (rule 9).
+    - the `LinkCore`'s draws: boot id, ephemerals, indexes and nonces (16-link-handshake.md, rule 7).
 
-    In production each seed comes from OS entropy: `Node` passes none, and quinn-proto seeds its RNG from the OS and uses its own connection ID generator.
+    In production each seed comes from OS entropy: `Node` passes none, and quinn-proto seeds its RNG from the OS.
+
+    Connection IDs in production: quinn-proto's `HashedConnectionIdGenerator`, keyed from the node key. The key is blake3 `derive_key`, context `lattice/1 quic connection id`, over the node's signature of that context; its first 8 bytes, little endian. A random key would make a restarted node drop its peers' old packets as invalid. Then it could not reset them (rule 15). Check: `production_cids_validate_across_a_restart`.
 
     The `Node` sends a fixed 1200-byte UDP payload on every path, PMTUD off (01-transport.md, Paths rule 7); direct-only mode lost PMTUD with M2.14(b).
 
