@@ -374,6 +374,24 @@ impl LinkCore {
         }
     }
 
+    /// Rule 23 on a direct path: the node there lost our session (a restart), so the path
+    /// is dead now and the current path moves to the relay, which the re-handshake and QUIC
+    /// take (16-link-handshake.md, rule 40; 13-path-control.md, rule 21).
+    fn lose_direct(&mut self, node: NodeId, path: Path) {
+        let Some(peer) = self.peers.get_mut(&node) else {
+            return;
+        };
+        peer.probes.entry(path).or_default().kill();
+        if peer.current == Some(path) {
+            let relay = peer
+                .paths
+                .iter()
+                .copied()
+                .find(|q| matches!(q, Path::Relay(_)));
+            peer.current = relay;
+        }
+    }
+
     /// Our unanswered `INIT`s to `node`: a session confirmed, so their `RESP`s are moot.
     fn drop_pendings(&mut self, node: &NodeId) {
         self.slots
@@ -407,8 +425,12 @@ impl LinkCore {
         let quiet = peer
             .last_init
             .is_some_and(|t| now < t.saturating_add(INIT_QUIET));
+        let held = peer.held(now);
+        if let Path::Direct(_) = origin.path() {
+            self.lose_direct(node, origin.path());
+        }
         // Rule 36: no traffic to a peer the node does not hold.
-        if quiet || !peer.held(now) {
+        if quiet || !held {
             return;
         }
         self.start_attempt(now, node, Some(origin.path()));

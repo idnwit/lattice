@@ -51,6 +51,11 @@ impl PathPing {
         self.missed >= MISSED_DEAD
     }
 
+    /// The path cannot carry the session: dead now (rule 10).
+    pub(super) fn kill(&mut self) {
+        self.missed = self.missed.max(MISSED_DEAD);
+    }
+
     /// What `select` reads (rules 9, 10, 22).
     fn seen(&self) -> Seen {
         Seen {
