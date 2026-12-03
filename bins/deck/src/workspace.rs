@@ -25,6 +25,7 @@ use lattice_app::InstancePhase;
 use lattice_builtin_apps::Builtin;
 use lattice_deck_core::PaneId;
 use lattice_deck_ui::workspace::{Axis, SplitNode};
+use nsh_core::prelude::{Signal, signal};
 
 /// An app the deck can open: id and display name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,10 +68,12 @@ pub(crate) enum Content {
 }
 
 /// One pane.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Pane {
     pub(crate) id: PaneId,
     pub(crate) content: Content,
+    /// TTY (0) or Visual (1) for an agent in the pane. Kept here so it survives a re-render.
+    pub(crate) mode: Signal<usize>,
 }
 
 /// One tab: a split tree of panes.
@@ -135,7 +138,11 @@ impl Workspace {
         let id = PaneId::try_new(number, 1).ok()?;
         self.tabs.push(Tab {
             name,
-            root: SplitNode::Leaf(Pane { id, content }),
+            root: SplitNode::Leaf(Pane {
+                id,
+                content,
+                mode: signal(0),
+            }),
             focused: id,
             number,
             next_pane: 1,
@@ -156,6 +163,7 @@ impl Workspace {
         let new = Pane {
             id,
             content: Content::Picker,
+            mode: signal(0),
         };
         if !tab.root.split(&|p: &Pane| p.id == at, axis, new) {
             return None;

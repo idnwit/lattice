@@ -8,7 +8,7 @@ mod split;
 mod tabs;
 
 pub use apps::{AppChoice, app_picker};
-pub use pane::{Confirm, PaneHeader, confirm_card, pane_frame, pane_header};
+pub use pane::{Confirm, PaneHeader, confirm_card, pane_frame, pane_header, pane_header_with_mode};
 pub use split::{Axis, SplitNode, split_view};
 pub use tabs::{TabBar, TabItem};
 
