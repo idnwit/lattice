@@ -224,6 +224,8 @@ pub fn status_block(input: &StatusInput<'_>) -> StatusBlock {
         }
         DeckRelay::Relay { at, .. } => {
             rows.extend(relay_rows(input, at));
+            // Rule 28 table: the result row shows only with a home relay.
+            rows.extend(input.test.row());
             let test = if input.test.running() {
                 TestButton::Running
             } else {
@@ -232,7 +234,6 @@ pub fn status_block(input: &StatusInput<'_>) -> StatusBlock {
             (home.notice(input.now), test)
         }
     };
-    rows.extend(input.test.row());
     StatusBlock { rows, notice, test }
 }
 
