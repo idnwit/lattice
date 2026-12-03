@@ -53,7 +53,7 @@ pub struct Flight {
 }
 
 /// A filter over every datagram sent.
-pub type Filter = Box<dyn FnMut(&Flight) -> Fate>;
+type Filter = Box<dyn FnMut(&Flight) -> Fate>;
 
 struct Node {
     core: LinkCore,
