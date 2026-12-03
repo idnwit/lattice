@@ -245,19 +245,11 @@ impl LinkCore {
             let mut dead = Vec::new();
             let due = count_misses(peer, stamp, &mut dead);
             let switch = current.is_some_and(|c| reselect(peer, c));
-            let current = peer.current;
-            for path in &dead {
-                if let Path::Relay(relay) = path {
-                    died.push(*relay);
-                }
-            }
-            let gone: Vec<Path> = peer
-                .paths
-                .iter()
-                .copied()
-                .filter(|p| matches!(p, Path::Direct(_)) && Some(*p) != current)
-                .filter(|p| peer.probes.get(p).is_some_and(PathPing::dead))
-                .collect();
+            died.extend(dead.iter().filter_map(|p| match p {
+                Path::Relay(relay) => Some(*relay),
+                Path::Direct(_) => None,
+            }));
+            let gone = dead_directs(peer);
             for path in due.into_iter().filter(|p| !gone.contains(p)) {
                 self.ping(now, node, path);
             }
@@ -406,4 +398,14 @@ impl LinkCore {
         let path = Path::relay(relay);
         self.ping_now(now, |p| p.paths.contains(&path), true);
     }
+}
+
+/// Rule 35: `peer`'s dead direct paths other than its current one, to drop.
+fn dead_directs(peer: &Peer) -> Vec<Path> {
+    peer.paths
+        .iter()
+        .copied()
+        .filter(|p| matches!(p, Path::Direct(_)) && Some(*p) != peer.current)
+        .filter(|p| peer.probes.get(p).is_some_and(PathPing::dead))
+        .collect()
 }

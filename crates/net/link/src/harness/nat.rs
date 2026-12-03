@@ -88,3 +88,44 @@ impl Nat {
         self.open.clear();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Mapping, Nat};
+    use std::net::{IpAddr, SocketAddr};
+
+    const PUBLIC: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(203, 0, 113, 1));
+
+    fn addr(last: u8, port: u16) -> SocketAddr {
+        SocketAddr::from(([198, 51, 100, last], port))
+    }
+
+    /// A port-preserving NAT keeps the inside port for every destination and lets in only
+    /// the remotes the inside sent to; a reset closes them and maps the same port again.
+    #[test]
+    fn port_preserving_keeps_the_port_and_filters() {
+        let inside = SocketAddr::from(([10, 0, 0, 2], 4433));
+        let mut nat = Nat::new(PUBLIC, inside, Mapping::PortPreserving);
+        let public = nat.out(addr(1, 7000));
+        assert_eq!(public, SocketAddr::new(PUBLIC, 4433));
+        assert_eq!(nat.out(addr(2, 7000)), public);
+        assert_eq!(nat.into_inside(addr(1, 7000), public), Some(nat.inside()));
+        assert_eq!(nat.into_inside(addr(3, 7000), public), None);
+        nat.reset();
+        assert_eq!(nat.into_inside(addr(1, 7000), public), None);
+        assert_eq!(nat.out(addr(1, 7000)), public);
+    }
+
+    /// A per-destination NAT hands each destination its own port: the port the relay saw
+    /// lets no peer in.
+    #[test]
+    fn per_destination_maps_a_port_per_remote() {
+        let inside = SocketAddr::from(([10, 0, 0, 2], 4433));
+        let mut nat = Nat::new(PUBLIC, inside, Mapping::PerDestination);
+        let to_relay = nat.out(addr(1, 443));
+        let to_peer = nat.out(addr(2, 7000));
+        assert_ne!(to_relay.port(), to_peer.port());
+        assert_eq!(nat.into_inside(addr(2, 7000), to_relay), None);
+        assert_eq!(nat.public(), PUBLIC);
+    }
+}
