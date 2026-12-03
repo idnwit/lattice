@@ -71,6 +71,8 @@ deny = [
         "latticed",
         "lattice-deck",
         "lattice-deck-core",
+        # The socket shell only, outside its sans-IO `core` (15-link.md, step 4).
+        "lattice-link",
         "lattice-quic",
         "lattice-relay",
         "lattice-worker",

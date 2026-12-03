@@ -21,6 +21,8 @@ lattice-key.workspace = true
 lattice-link-session.workspace = true
 lattice-relay-proto.workspace = true
 lattice-transport.workspace = true
+# The socket shell: the node's one UDP socket (15-link.md, step 4). Never in `core`.
+tokio.workspace = true
 tracing.workspace = true
 
 # Test-only: `NetCore` property tests (10-netcore.md › Invariants).

@@ -1,4 +1,5 @@
 //! The owner loop: one tokio task per node, one UDP socket (D56; 12-node.md, rules 4–7).
+//! The socket is `lattice-link`'s [`LinkSocket`] (15-link.md, step 4).
 //!
 //! The loop makes no decision. It reads the socket, the handles' commands and signals, the
 //! change counter and the clock, feeds each to [`Node`] with `now` and `wall` read once,
@@ -10,6 +11,7 @@ use bytes::BytesMut;
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
 use lattice_key::NodeKey;
+use lattice_link::{LinkSocket, Sent};
 use lattice_transport::{HomeRelay, RelayStatus, TransportError};
 use std::collections::{BTreeMap, VecDeque};
 use std::future::Future;
@@ -17,7 +19,6 @@ use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
-use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, oneshot, watch};
 
 mod parts;
@@ -76,7 +77,7 @@ async fn build(
     home: Option<HomeRelay>,
 ) -> Result<(Owner, TransportParts), TransportError> {
     let io = |e: std::io::Error| TransportError::Io(e.to_string());
-    let socket = UdpSocket::bind(bind).await.map_err(io)?;
+    let socket = LinkSocket::bind(bind).await.map_err(io)?;
     let local_addr = socket.local_addr().map_err(io)?;
     let local_id = key.node_id();
     let node = Node::new(key, Instant::now(), None, home)?;
@@ -114,7 +115,7 @@ async fn build(
 /// The loop's state: the node, the socket, the reply, signal and read tables.
 struct Owner {
     node: Node,
-    socket: UdpSocket,
+    socket: LinkSocket,
     cmds: mpsc::Receiver<Call>,
     /// For the handles the loop builds.
     cmd_tx: CmdTx,
@@ -146,7 +147,7 @@ type RelayTx = (
 impl Owner {
     fn new(
         node: Node,
-        socket: UdpSocket,
+        socket: LinkSocket,
         cmds: mpsc::Receiver<Call>,
         cmd_tx: CmdTx,
         network: watch::Receiver<u64>,
@@ -186,11 +187,12 @@ impl Owner {
             self.more_inputs();
             self.flush();
         }
-        if let Some(t) = self.pull.take_held()
-            && let Err(e) = self.socket.try_send_to(&t.bytes, t.to)
-        {
-            // The node is gone: the held datagram (maybe a CONNECTION_CLOSE) gets one try.
-            tracing::debug!(%e, "last held datagram lost");
+        if let Some(t) = self.pull.take_held() {
+            let sent = self.socket.try_send_to(&t.bytes, t.to);
+            if sent != Sent::Done {
+                // The node is gone: the held datagram (maybe a CONNECTION_CLOSE) gets one try.
+                tracing::debug!(?sent, "last held datagram lost");
+            }
         }
         tracing::debug!("quic node exits");
     }
@@ -321,15 +323,11 @@ impl Owner {
 
     fn try_datagram(&mut self) -> bool {
         match self.socket.try_recv_from(&mut self.buf) {
-            Ok(got) => {
-                self.on_recv(Ok(got));
+            Some(got) => {
+                self.on_recv(got);
                 true
             }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => false,
-            Err(e) => {
-                self.on_recv(Err(e));
-                true
-            }
+            None => false,
         }
     }
 
@@ -365,17 +363,14 @@ impl Owner {
     /// `false` when the socket would block: `t` is held.
     fn send(&mut self, t: Transmit) -> bool {
         match self.socket.try_send_to(&t.bytes, t.to) {
-            Ok(_) => true,
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+            Sent::Done => true,
+            Sent::WouldBlock => {
                 self.pull.hold(t);
                 false
             }
-            Err(e) => {
+            Sent::Failed(kind) => {
                 // Loss for quinn-proto, never an error (rule 7).
-                self.feed(Input::SendFailed {
-                    to: t.to,
-                    kind: e.kind(),
-                });
+                self.feed(Input::SendFailed { to: t.to, kind });
                 true
             }
         }
