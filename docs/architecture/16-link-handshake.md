@@ -92,7 +92,7 @@ No reply is bigger than its request: `RESP` 89 and `COOKIE_REPLY` 61 answer a 18
 ## Admission
 
 39. A raw QUIC datagram is taken only from a path of a peer with a confirmed session; on a relay path only from a relay that is a path of that `src`. Others are dropped with no reply.
-40. Raw `RESP`, `COOKIE_REPLY`, `DATA` and `UNKNOWN_INDEX` are taken from any source and checked by rules 13–23. A raw `INIT` is answered in direct-only mode from any source. In relay mode only on a path or a candidate of a connected peer (TBD 3 of 15-link.md); a restart on a punched path recovers through the relay path (rule 23).
+40. Raw `RESP`, `COOKIE_REPLY`, `DATA` and `UNKNOWN_INDEX` are taken from any source and checked by rules 13–23. A raw `INIT` is answered in direct-only mode from any source. In relay mode only on a path or a candidate of a connected peer (owner decision, 15-link.md, open question 3); a restart on a punched path recovers through the relay path (rule 23).
 41. Relay messages: from a relay the node holds or registers at (01-transport.md, Paths rule 10).
 
 ## Dial flow
@@ -107,7 +107,7 @@ No reply is bigger than its request: `RESP` 89 and `COOKIE_REPLY` 61 answer a 18
 47. A session's relay path sends only while its registration holds a token. After `NetworkChanged`, `connect` waits for the registration's `REG_OK`. An extra registration that ended while the session lives is acquired and registered again first.
 48. No QUIC packet goes out before a session, so one NodeId never has two QUIC legs.
 49. Through a relay, candidates and punching start once the peer is connected (rule 38); `select` upgrades to a direct path and falls back to the relay.
-50. Failure codes: a relay id mismatch gives `relay.id_mismatch`; anything else at the budget gives `transport.unreachable`. A key other than the contact's at `host:port` fails `mac1` there, so it looks unreachable (TBD 9 of 15-link.md).
+50. Failure codes: a relay id mismatch gives `relay.id_mismatch`; anything else at the budget gives `transport.unreachable`. A key other than the contact's at `host:port` fails `mac1` there, so it looks unreachable (owner decision, 15-link.md, open question 9).
 
 ## Exposure
 
