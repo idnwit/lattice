@@ -45,7 +45,7 @@ fn row(b: &StatusBlock, label: &str) -> (Option<Mark>, String) {
 }
 
 fn registered(now: Duration) -> HomeTracker {
-    let mut home = HomeTracker::new(secs(0), relay("udp://relay.example.com:7400"));
+    let mut home = HomeTracker::new(secs(0), relay("udp://relay.example.com:7400"), None);
     home.report(
         now,
         HomeReport::Registered,
@@ -101,7 +101,7 @@ fn a_registered_relay_shows_its_address_rtt_and_keepalive() {
 /// Rules 18 and 25: while registering there is no public address and the relay is down.
 #[test]
 fn registering_shows_no_public_address_and_relay_down() {
-    let home = HomeTracker::new(secs(0), relay("udp://relay.example.com:7400"));
+    let home = HomeTracker::new(secs(0), relay("udp://relay.example.com:7400"), None);
     let b = block(&home, true, &RelayTest::Idle, secs(1));
     assert_eq!(
         row(&b, "Registration"),
@@ -120,7 +120,7 @@ fn registering_shows_no_public_address_and_relay_down() {
 #[test]
 fn a_live_change_shows_from_and_a_notice_until_registered() {
     let mut home = registered(secs(1));
-    home.relay_changed(secs(5), relay("udp://relay-eu.example.com:7400"));
+    home.relay_changed(secs(5), relay("udp://relay-eu.example.com:7400"), None);
     let b = block(&home, true, &RelayTest::Idle, secs(6));
     assert_eq!(row(&b, "Home relay").1, "udp://relay-eu.example.com:7400");
     assert_eq!(
@@ -138,14 +138,42 @@ fn a_live_change_shows_from_and_a_notice_until_registered() {
     let b = block(&home, true, &RelayTest::Idle, secs(7));
     assert_eq!(row(&b, "Registration").1, "registered");
     assert_eq!(b.notice(), None, "gone once registered");
-    home.relay_changed(secs(8), relay("udp://relay-eu.example.com:7400"));
+    home.relay_changed(secs(8), relay("udp://relay-eu.example.com:7400"), None);
     assert!(home.registered(), "the same value changes nothing");
+}
+
+/// Rule 20a: a new relay text at the same endpoint with the same id is no change: `udp://A`
+/// pinned to X becomes `udp://X@A`. The registration and its samples stay; the Home relay
+/// row shows the new text.
+#[test]
+fn the_same_endpoint_and_id_is_no_live_change() {
+    let pin = NodeKey::from_secret(SecretKeyBytes::new([9; 32])).node_id();
+    let mut home = HomeTracker::new(secs(0), relay("udp://relay.example.com:7400"), Some(pin));
+    home.report(
+        secs(1),
+        HomeReport::Registered,
+        Some(Duration::from_millis(42)),
+        true,
+    );
+    let url = format!("udp://{pin}@relay.example.com:7400");
+    home.relay_changed(secs(5), relay(&url), Some(pin));
+    assert!(home.registered(), "case=same endpoint, same id");
+    let b = block(&home, true, &RelayTest::Idle, secs(6));
+    assert_eq!(row(&b, "Home relay").1, url);
+    assert_eq!(row(&b, "Registration").1, "registered");
+    assert_eq!(row(&b, "Relay RTT").1, "relay rtt · 42ms");
+    assert_eq!(b.notice(), None);
+
+    let other = NodeKey::from_secret(SecretKeyBytes::new([10; 32])).node_id();
+    let url = format!("udp://{other}@relay.example.com:7400");
+    home.relay_changed(secs(7), relay(&url), Some(other));
+    assert!(!home.registered(), "case=same endpoint, another id");
 }
 
 /// Rule 27: no `REG_OK` within 15 s shows `failed · relay.timeout`; a lapse starts over.
 #[test]
 fn no_reg_ok_within_15_s_shows_failed_relay_timeout() {
-    let mut home = HomeTracker::new(secs(0), relay("udp://relay.example.com:7400"));
+    let mut home = HomeTracker::new(secs(0), relay("udp://relay.example.com:7400"), None);
     let at = |home: &HomeTracker, now: Duration| {
         row(&block(home, true, &RelayTest::Idle, now), "Registration")
     };
@@ -167,7 +195,7 @@ fn no_reg_ok_within_15_s_shows_failed_relay_timeout() {
 /// the fix.
 #[test]
 fn a_relay_id_error_shows_its_code_and_the_fix() {
-    let mut home = HomeTracker::new(secs(0), relay("udp://relay.example.com:7400"));
+    let mut home = HomeTracker::new(secs(0), relay("udp://relay.example.com:7400"), None);
     home.report(secs(1), HomeReport::Failed("relay.id_changed"), None, false);
     let b = block(&home, true, &RelayTest::Idle, secs(2));
     assert_eq!(
@@ -189,7 +217,7 @@ fn a_relay_id_error_shows_its_code_and_the_fix() {
 /// Rule 25a: relay `none` with direct on shows the contact and disables `Test relay`.
 #[test]
 fn relay_none_shows_direct_only_and_its_contact() {
-    let home = HomeTracker::new(secs(0), DeckRelay::None);
+    let home = HomeTracker::new(secs(0), DeckRelay::None, None);
     let b = block(&home, true, &RelayTest::Idle, secs(1));
     let short = short_id(node());
     let got = rows(&b);
@@ -220,7 +248,7 @@ fn relay_none_shows_direct_only_and_its_contact() {
 /// specs/10-settings.md, rule 30a; 02, rule 25a: relay `none` with direct off has no path.
 #[test]
 fn relay_none_with_direct_off_shows_no_connection() {
-    let home = HomeTracker::new(secs(0), DeckRelay::None);
+    let home = HomeTracker::new(secs(0), DeckRelay::None, None);
     let b = block(&home, false, &RelayTest::Idle, secs(1));
     let reg = b
         .rows()
@@ -245,7 +273,7 @@ fn relay_none_with_direct_off_shows_no_connection() {
 /// before the change.
 #[test]
 fn relay_none_shows_no_test_relay_row() {
-    let home = HomeTracker::new(secs(0), DeckRelay::None);
+    let home = HomeTracker::new(secs(0), DeckRelay::None, None);
     let ok = RelayTest::Ok {
         rtt: Duration::from_millis(38),
         at: "10:14:02".to_owned(),
@@ -322,11 +350,11 @@ fn rtt_levels_follow_the_thresholds() {
 #[test]
 fn an_error_tone_always_has_the_error_square() {
     let mut homes = vec![
-        HomeTracker::new(secs(0), DeckRelay::None),
-        HomeTracker::new(secs(0), relay("udp://relay.example.com:7400")),
+        HomeTracker::new(secs(0), DeckRelay::None, None),
+        HomeTracker::new(secs(0), relay("udp://relay.example.com:7400"), None),
         registered(secs(1)),
     ];
-    let mut failed = HomeTracker::new(secs(0), relay("udp://relay.example.com:7400"));
+    let mut failed = HomeTracker::new(secs(0), relay("udp://relay.example.com:7400"), None);
     failed.report(secs(1), HomeReport::Failed("relay.no_id"), None, false);
     homes.push(failed);
     for home in &homes {

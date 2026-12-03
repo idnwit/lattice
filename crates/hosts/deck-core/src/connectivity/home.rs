@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use lattice_key::NodeId;
 use lattice_sync_proto::HostPort;
 
 use super::{Mark, REGISTER_TIMEOUT, StatusNotice, StatusRow, TIMEOUT_CODE, Tone};
@@ -25,6 +26,9 @@ pub enum HomeReport {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HomeTracker {
     relay: DeckRelay,
+    /// The id the home relay registers with: the URL id, else its pin (10-settings.md,
+    /// rule 29).
+    id: Option<NodeId>,
     /// The previous home relay after a live change, until the new one registers.
     from: Option<HostPort>,
     /// When the current unregistered stretch began.
@@ -36,10 +40,12 @@ pub struct HomeTracker {
 }
 
 impl HomeTracker {
-    /// The home relay at start: registering since `now`.
-    pub fn new(now: Duration, relay: DeckRelay) -> Self {
+    /// The home relay at start, registering with `id` (`DeckSettings::home_id`): registering
+    /// since `now`.
+    pub fn new(now: Duration, relay: DeckRelay, id: Option<NodeId>) -> Self {
         Self {
             relay,
+            id,
             from: None,
             since: now,
             report: HomeReport::Registering,
@@ -53,13 +59,17 @@ impl HomeTracker {
         &self.relay
     }
 
-    /// The resolved relay setting changed (10-settings.md, rule 29a). Another relay starts
+    /// The resolved relay setting changed to `relay`, registering with `id`
+    /// (`DeckSettings::home_id`; 10-settings.md, rule 29a). Another relay starts
     /// registering at once; the old one shows as `from` until then (rule 25). The same
-    /// value changes nothing.
-    pub fn relay_changed(&mut self, now: Duration, relay: DeckRelay) {
-        if relay == self.relay {
+    /// endpoint with the same id changes only the text: `udp://A` pinned to X and
+    /// `udp://X@A` are one registration.
+    pub fn relay_changed(&mut self, now: Duration, relay: DeckRelay, id: Option<NodeId>) {
+        if relay.at() == self.relay.at() && id == self.id {
+            self.relay = relay;
             return;
         }
+        self.id = id;
         let old = std::mem::replace(&mut self.relay, relay);
         self.from = old.at().filter(|at| self.relay.at() != Some(*at)).cloned();
         self.since = now;
