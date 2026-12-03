@@ -17,12 +17,12 @@ desc = "Node-to-node sync wire messages (Hello, Subscribe, Change, Action), pair
 [[brick]]
 name = "quic"
 members = ["path:quic/"]
-desc = "sans-IO Node over quinn-proto on the link's NetCore, one owner task per node; implements Transport"
+desc = "sans-IO Node over quinn-proto, QUIC only over the link's peers, one owner task per node; implements Transport"
 
 [[brick]]
 name = "link"
 members = ["path:link/"]
-desc = "sans-IO NetCore and LinkCore (relay registrations, link peers, peer pings, paths), the relay types, virtual peer addresses, the UDP socket shell under the QUIC node and the LinkHandle the bins hold (D64)"
+desc = "sans-IO LinkCore (relay registrations, sessions, link peers and their PeerAddrs, pings, the dial flow), the relay types, the UDP socket shell under the QUIC node and the LinkHandle the bins hold (D64)"
 
 [[brick]]
 name = "link-session"
@@ -33,11 +33,6 @@ desc = "sans-IO link session crypto: Noise_IK on snow with its own resolver, mac
 from = "quic"
 to = "transport"
 reason = "the QUIC node implements the Transport contract"
-
-[[rule]]
-from = "quic"
-to = "relay-proto"
-reason = "the QUIC node registers with relays and wraps its packets in SEND/RECV"
 
 [[rule]]
 from = "link"
@@ -71,12 +66,6 @@ kinds = ["uses", "implements"]
 reason = "implements Transport and Conn"
 
 [[link]]
-from = "quic"
-to = "relay-proto"
-kinds = ["uses"]
-reason = "registers with relays, pings peers, wraps SEND and unwraps RECV"
-
-[[link]]
 from = "link"
 to = "relay-proto"
 kinds = ["uses"]
@@ -92,7 +81,7 @@ reason = "TransportError; the relay types moved into the link (D64 step 5)"
 from = "quic"
 to = "link"
 kinds = ["uses"]
-reason = "drives NetCore and maps peers to virtual addresses"
+reason = "runs QUIC over link peers: every datagram through LinkCore, connect on its sessions"
 
 [[link]]
 from = "link-session"

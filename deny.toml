@@ -48,12 +48,11 @@ deny = [
     { name = "x25519-dalek" },
     # SHA-512 inside ed25519-dalek, and the users the tree already had; the link adds none.
     { name = "sha2", wrappers = ["cranelift-codegen", "ed25519-dalek", "nsh-core", "nsh-updater"] },
-    # Relay wire: the link and its session crypto, the QUIC node and the relay only; never sync,
-    # hosts or control.
+    # Relay wire: the link and its session crypto, and the relay only; never QUIC (D64 step 6),
+    # sync, hosts or control.
     { name = "lattice-relay-proto", wrappers = [
         "lattice-link",
         "lattice-link-session",
-        "lattice-quic",
         "lattice-relay",
     ] },
     # Dir lock and atomic writes: binaries and the two node hosts (`worker/decks`, `deck/workers`
