@@ -101,3 +101,45 @@ fn a_direct_only_node_can_set_a_home_later() {
         Registration::Registered { .. }
     ));
 }
+
+/// specs/02-connectivity.md, rules 25–26: the home status shows the RTT of a `KEEPALIVE`
+/// and its `PONG`, and that `PONG` moves `last_ack` and is published.
+#[test]
+fn a_keepalive_pong_gives_the_relay_rtt() {
+    let mut p = Pipe::new();
+    p.add_relay(50);
+    let a = p.add_node(1, Some(0));
+    p.run_for(SEC);
+    let first = p.core(a).unwrap().relay_statuses()[0];
+    assert!(first.last_ack().is_some(), "the REG_OK is an answer");
+    assert_eq!(first.rtt(), None, "no KEEPALIVE yet");
+    p.outputs(a);
+    p.run_for(26 * SEC);
+    let now = p.core(a).unwrap().relay_statuses()[0];
+    assert_eq!(
+        now.rtt(),
+        Some(Duration::from_millis(20)),
+        "the pipe's round trip"
+    );
+    assert!(now.last_ack() > first.last_ack());
+    let shown = p
+        .outputs(a)
+        .into_iter()
+        .any(|o| matches!(o, LinkOutput::Relays(all) if all[0].last_ack() == now.last_ack()));
+    assert!(shown, "the new answer is published");
+}
+
+/// 15-link.md › Handle: each `PONG` moves `last_ack`, keepalive after keepalive.
+#[test]
+fn each_pong_moves_last_ack() {
+    let mut p = Pipe::new();
+    p.add_relay(50);
+    let a = p.add_node(1, Some(0));
+    let mut acks = Vec::new();
+    for _ in 0..4 {
+        p.run_for(25 * SEC);
+        acks.push(p.core(a).unwrap().relay_statuses()[0].last_ack());
+    }
+    assert!(acks[0].is_some(), "{acks:?}");
+    assert!(acks.windows(2).all(|w| w[0] < w[1]), "{acks:?}");
+}
