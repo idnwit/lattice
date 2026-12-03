@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use lattice_deck_core::WorkerList;
 use lattice_deck_ui::components::{
-    AddWorkerActions, ButtonKind, add_worker_dialog, button, worker_rail,
+    AddWorkerActions, ButtonKind, add_worker_dialog, button, rail_settings, worker_rail,
 };
 use lattice_deck_ui::style::body;
 use lattice_deck_ui::tokens::{color, row, space};
@@ -14,12 +14,30 @@ use nsh_core::prelude::*;
 use crate::pairing::Pairing;
 use crate::status::{LinkState, rail_items};
 
-/// The worker rail: one entry per paired worker, `+` opens Add worker.
-pub(crate) fn rail(workers: Signal<WorkerList>, link: Signal<LinkState>, pairing: Pairing) -> View {
+/// The rail's Settings button (specs/10-settings.md, rules 17–18).
+#[derive(Clone)]
+pub(crate) struct Gear {
+    /// The Settings tab shows.
+    pub(crate) active: Memo<bool>,
+    /// Opens or focuses the Settings tab.
+    pub(crate) on_open: Rc<dyn Fn()>,
+}
+
+/// The worker rail: one entry per paired worker, `+` opens Add worker, the gear at the
+/// bottom opens Settings.
+pub(crate) fn rail(
+    workers: Signal<WorkerList>,
+    link: Signal<LinkState>,
+    pairing: Pairing,
+    gear: Gear,
+) -> View {
     view().flex_none().child(dynamic(move || {
         let items = workers.with(|w| link.with(|l| rail_items(w, l)));
+        let open = Rc::clone(&gear.on_open);
         // M1 has no agents: no waiting badge.
-        worker_rail(&items, false, move || pairing.open()).flex_1()
+        worker_rail(&items, false, move || pairing.open())
+            .flex_1()
+            .child(rail_settings(gear.active.get(), move || open()))
     }))
 }
 

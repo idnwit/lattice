@@ -21,7 +21,7 @@ pub(super) const INSTANCE_FAILED: &str = "instance.failed";
 pub(super) fn pane_status(c: &Content) -> Status {
     match c {
         Content::Failed { .. } | Content::Live { failed: true, .. } => Status::Error,
-        Content::Picker | Content::Starting(_) => Status::Idle,
+        Content::Picker | Content::Starting(_) | Content::Settings => Status::Idle,
         Content::Live { .. } | Content::Closing { .. } => Status::Online,
     }
 }
@@ -29,6 +29,7 @@ pub(super) fn pane_status(c: &Content) -> Status {
 pub(super) fn title(c: &Content) -> String {
     match c {
         Content::Picker => "empty".to_owned(),
+        Content::Settings => "settings".to_owned(),
         Content::Starting(app)
         | Content::Live { app, .. }
         | Content::Closing { app, .. }
@@ -121,7 +122,8 @@ fn content(deck: Deck, pane: &Pane, focused: bool, mobile: bool) -> View {
             let height = if mobile { row::ROW_TOUCH } else { row::ROW_MD };
             app_picker(&apps(), height, move |app| deck.pick(id, &app))
         }
-        Content::Starting(_) | Content::Failed { .. } => view(),
+        // The root draws the Settings tab itself (`crate::settings`).
+        Content::Starting(_) | Content::Failed { .. } | Content::Settings => view(),
         Content::Live { iid, .. } | Content::Closing { iid, .. } => {
             let (iid, trees) = (*iid, deck.shared.trees);
             let tree = move || trees.with(|m| m.get(&iid).cloned().unwrap_or_default());

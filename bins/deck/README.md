@@ -14,6 +14,9 @@ The deck: the native control center UI, built with NSH in pure-Rust mode.
 - The link to the active worker over one deck transport (D54; `docs/specs/02-connectivity.md`).
 - Reattach: on each link-up, a tab for each worker instance no pane shows
   (`docs/specs/03-sessions.md` › Reattach).
+- Settings › Connectivity as a tab (`⌘,` or the rail gear): edits stored to
+  `deck/settings.toml`, applied live to the transport, Status, Test relay and Re-pin
+  (`docs/specs/10-settings.md`, rules 16–31b).
 - One deck per data dir: the `flock` on `<data dir>/deck` (`docs/specs/11-control-socket.md` › rule 2).
 
 Not responsible for:
@@ -40,7 +43,12 @@ Modules:
   (`docs/specs/02-connectivity.md`, rule 12a).
 - `notice`: a pane's input notice; `os`: OS network changes and wakes (macOS).
 - `pairing`, `invite`: the Add worker dialog and the deck side of pairing.
-- `net`: the deck transport from the relay setting, its contact, and link dials.
+- `net`: the deck transport from the relay and direct settings, live changes to both, its
+  contact, and link dials.
+- `connectivity`: the connectivity owner: stores edits, applies them to `net`, tracks the
+  home registration, runs Test relay, publishes the Status block.
+- `settings`: the Settings tab over that owner; `settings::model` maps settings and status
+  to the page, `settings::text` holds its own strings.
 - `rail`, `status`: the worker rail and the link state.
 - `data`: the data dir. `interp`: the view-tree interpreter. `root`: the shell.
 

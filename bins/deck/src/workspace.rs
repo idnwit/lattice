@@ -16,6 +16,8 @@
 //! - A tab whose last pane goes away goes too.
 //! - Reattach: each listed instance no pane shows opens a new tab, in `iid` order, as a live
 //!   pane already seen; a `closing` one does not (specs/03-sessions.md, rules 20–26).
+//! - Settings is a tab of one pane that never splits; a second open focuses it
+//!   (specs/10-settings.md, rule 16; [`settings`]).
 //!
 //! TBD: move to `lattice-deck-core` with layouts as data (07-layouts.md).
 
@@ -60,6 +62,8 @@ pub(crate) enum Content {
     Closing { app: App, iid: u64 },
     /// `create` failed with this code.
     Failed { app: App, code: String },
+    /// The Settings tab's one pane (specs/10-settings.md, rule 16).
+    Settings,
 }
 
 /// One pane.
@@ -140,7 +144,11 @@ impl Workspace {
     }
 
     /// Splits the focused pane of the active tab along `axis`: a picker pane after it, focused.
+    /// The Settings tab never splits.
     pub(crate) fn split(&mut self, axis: Axis) -> Option<PaneId> {
+        if self.settings_active() {
+            return None;
+        }
         let tab = self.tabs.get_mut(self.active)?;
         let n = tab.next_pane.checked_add(1)?;
         let id = PaneId::try_new(tab.number, n).ok()?;
@@ -231,7 +239,7 @@ impl Workspace {
             return CloseAsk::Nothing;
         };
         match self.pane(id).map(|p| &p.content) {
-            Some(Content::Picker | Content::Failed { .. }) => {
+            Some(Content::Picker | Content::Failed { .. } | Content::Settings) => {
                 self.remove(id);
                 CloseAsk::Closed
             }
@@ -389,6 +397,8 @@ fn for_each_leaf(node: &mut SplitNode<Pane>, f: &mut dyn FnMut(&mut Pane)) {
         }
     }
 }
+
+mod settings;
 
 #[cfg(test)]
 mod tests;

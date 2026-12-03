@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+mod connectivity;
 mod data;
 mod instances;
 mod interp;
@@ -13,6 +14,7 @@ mod queue;
 mod rail;
 mod resubscribe;
 mod root;
+mod settings;
 mod status;
 mod trust;
 mod workspace;
