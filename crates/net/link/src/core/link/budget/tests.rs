@@ -1,4 +1,8 @@
-#![allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+#![allow(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::cast_possible_truncation
+)]
 
 use super::*;
 use proptest::prelude::*;
@@ -72,12 +76,12 @@ proptest! {
     fn first_contact_gets_its_fair_share(k in 1u8..60, burst in 8u32..40, order in any::<u64>()) {
         let mut b = Budget::default();
         let newcomer = relay_source(200);
+        let sources: Vec<Source> = (0..k).map(relay_source).collect();
         for secs in 1..4u64 {
             let mut got = 0;
             for round in 0..burst {
-                for a in 0..k {
-                    let s = relay_source(a);
-                    b.take_proven(at(secs, u64::from(round)), s);
+                for s in &sources {
+                    b.take_proven(at(secs, u64::from(round)), *s);
                 }
                 // The newcomer's INITs come at some point of the window, all at once.
                 if u64::from(round) == order % u64::from(burst) {

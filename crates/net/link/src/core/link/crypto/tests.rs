@@ -1,4 +1,8 @@
-#![allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+#![allow(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::cast_possible_truncation
+)]
 
 use super::*;
 use crate::core::link::entropy::Entropy;
@@ -69,7 +73,7 @@ fn the_resolver_matches_the_cacophony_ik_vector() {
     assert_eq!(init.get_handshake_hash(), &hash[..]);
     assert_eq!(resp.get_handshake_hash(), &hash[..]);
     // Transport message 2 of the vector: the initiator's first record (nonce 0).
-    let mut init = init.into_stateless_transport_mode().unwrap();
+    let init = init.into_stateless_transport_mode().unwrap();
     let n = init
         .write_message(0, &hex("462e20412e20486179656b"), &mut buf)
         .unwrap();
