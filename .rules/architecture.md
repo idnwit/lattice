@@ -41,7 +41,8 @@ crates/
     transport [lattice-transport]      contract  Transport/Conn traits, PathInfo, LinkStatus
     relay-proto [lattice-relay-proto]  contract  relay codec, token table, relay engine
     sync-proto [lattice-sync-proto]    contract  sync wire messages, framing
-    link [lattice-link]                adapter   NetCore and virtual addresses (D64 step 1); planned: link handshake, peers, paths, punching
+    link [lattice-link]                adapter   NetCore, virtual addresses, LinkCore: link peers, dial flow (D64 steps 1, 3); planned: socket, handle, paths, punching
+    link-session [lattice-link-session] contract Noise_IK on snow, mac1, mac2, cookies, handshake budget, sessions (D64 step 3)
     quic [lattice-quic]                adapter   one owner task per node over quinn-proto (D56), on lattice-link
   apps/     lib, platform
     app [lattice-app]                  contract  App trait, Ctx, instance records
@@ -58,7 +59,7 @@ crates/
     files [lattice-files]              base      dir lock, atomic writes (sync std + flock)
 ```
 
-Every brick, leaf or composite, has a `README.md` that is the single source of its root module docs (BRICKIE.md rule 18). Binary leaves link to exact children today (`latticed-proc -> hosts/proc`, `relay -> net/relay-proto`; `deck` has no link to `hosts/worker`). An L0 rule cannot name a child, though: `latticed-proc -> hosts`, `relay -> net` and `tag:bin -> tag:lib` would also allow a new link to any other exported child. What keeps the narrow edges is `scripts/check-proc-deps.sh` (latticed-proc, proc-wire, proc-ipc and proc-state, dev-deps included) and the `deny.toml` wrappers (production edges: `lattice-link`, `lattice-quic`, `lattice-transport`, `lattice-sync-proto` keep the relay off; `lattice-worker`, `lattice-proc-ipc`, `lattice-proc-state` keep the deck and cli off; `lattice-proc-wire` keeps everyone but `lattice-proc-ipc` off). Each rule's reason names its check. Inside `hosts`, the only rule is `worker -> proc`: only the worker host speaks proc IPC v1. `hosts/proc` is a nested composite (`wire`, `ipc`, `state`) with one rule, `ipc -> wire`; it exports all three, because `lattice-proc-ipc` re-exports the frame types and brickie checks an edge against the crate that defines the item. The roads between boxes live only in the design, never here (BRICKIE.md rule 17). Planned crates (`lattice-sync`, `lattice-layout`, `lattice-identity`, `lattice-app-wit`, `lattice-vt`) join a composite when their code lands; L0 is full, so a new binary means regrouping first. Status per crate: [docs/architecture/09-platform-l1.md](../docs/architecture/09-platform-l1.md).
+Every brick, leaf or composite, has a `README.md` that is the single source of its root module docs (BRICKIE.md rule 18). Binary leaves link to exact children today (`latticed-proc -> hosts/proc`, `relay -> net/relay-proto`; `deck` has no link to `hosts/worker`). An L0 rule cannot name a child, though: `latticed-proc -> hosts`, `relay -> net` and `tag:bin -> tag:lib` would also allow a new link to any other exported child. What keeps the narrow edges is `scripts/check-proc-deps.sh` (latticed-proc, proc-wire, proc-ipc and proc-state, dev-deps included) and the `deny.toml` wrappers (production edges: `lattice-link`, `lattice-link-session`, `lattice-quic`, `lattice-transport`, `lattice-sync-proto` keep the relay off; `lattice-worker`, `lattice-proc-ipc`, `lattice-proc-state` keep the deck and cli off; `lattice-proc-wire` keeps everyone but `lattice-proc-ipc` off). Each rule's reason names its check. Inside `hosts`, the only rule is `worker -> proc`: only the worker host speaks proc IPC v1. `hosts/proc` is a nested composite (`wire`, `ipc`, `state`) with one rule, `ipc -> wire`; it exports all three, because `lattice-proc-ipc` re-exports the frame types and brickie checks an edge against the crate that defines the item. The roads between boxes live only in the design, never here (BRICKIE.md rule 17). Planned crates (`lattice-sync`, `lattice-layout`, `lattice-identity`, `lattice-app-wit`, `lattice-vt`) join a composite when their code lands; L0 is full, so a new binary means regrouping first. Status per crate: [docs/architecture/09-platform-l1.md](../docs/architecture/09-platform-l1.md).
 
 ### Source-side checks
 
@@ -78,6 +79,7 @@ Guarded crates and why:
 | `lattice-quic`, `lattice-wasm`, `quinn-proto`, `wasmtime` | Hosts, contracts and the UI never reach adapters; only binaries pick them (rule 3) |
 | `lattice-relay-proto` | Only the link, the QUIC node and the relay speak the relay wire. After D64 step 6: only `lattice-link` and the relay |
 | `lattice-link` (D64) | `lattice-quic` runs over it; from step 5 bins hold its `LinkHandle`. Hosts, contracts and the UI never reach it |
+| `lattice-link-session` (D64) | Only `lattice-link` runs the session crypto; it alone uses `snow` and `chacha20poly1305`, and with `lattice-key` `blake2` |
 | `lattice-files` | The dir lock and atomic writes reach only the binaries and the two node hosts (`lattice-worker`, `lattice-deck-core`); `lattice-control` stays sans-IO, the UI library never touches disk |
 | `tokio` | No runtime in contract and base crates (rule 3) |
 | `nsh-core` | One UI library (D39) |
@@ -142,7 +144,8 @@ Steps: M2.15 step 1 small removals (done: no rows left); step 2 calls (done: no 
 | `lattice-proc-state` | ≤ 1,500 lines, tests excluded | Same check (D60) |
 | Function | ≤ 60 lines | clippy `too_many_lines` (deny) |
 | File | ≤ 400 lines | Unenforced (review): brickie has no file-size metric |
-| `lattice-link` (D64) | ≤ 4,000 lines, tests excluded, from D64 step 2 through M2.5 (owner sign-off; 15-link.md, open question 6); 1,350 at step 1. Re-measured after M2.5 | Same check |
+| `lattice-link` (D64) | ≤ 6,000 lines, tests excluded, from D64 step 3 through M2.5 (owner sign-off; 15-link.md, open question 11); 1,350 at step 1, 4,000 at step 2. Re-measured after M2.5 | Same check |
+| `lattice-link-session` (D64) | ≤ 1,350 lines, tests excluded (1,149 at the split, D64 step 3) | Same check |
 | Cognitive complexity | ≤ 15 | brickie `[[complexity]]` in `brickie.toml`, prod scope (error) |
 
 Lines, tests excluded: the physical lines of every `*.rs` file under the crate's `src/` (and `build.rs`), blank lines, comments and docs included, minus each `#[cfg(test)]` module: an inline `mod name { … }` from its attributes through its closing brace, and a file module `mod name;` with its files (`name.rs`, `name/`). Only contiguous single-line attributes right above the `mod` are recognised; a test module the script cannot close fails the check. `tests/`, `benches/` and `examples/` never count. The limits live in `scripts/check-budgets.sh`; keep this table in sync. Each limit was set at the crate's size plus about 15%, rounded to 50. A crate that outgrows its budget splits, the way `lattice-proc-wire` left `lattice-proc-ipc`; raising a limit needs the owner's sign-off.
