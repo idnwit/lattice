@@ -158,3 +158,52 @@ fn a_new_session_pokes_held_connections() {
     assert!(poked(p.outputs(b)), "case=responder");
     let _ = (a_id, a_addr);
 }
+
+/// Rule 25: dead keys admit no QUIC, even before the tick that ends their session.
+#[test]
+fn dead_keys_admit_no_quic_between_ticks() {
+    let mut p = super::tests::Pipe::new();
+    let (a, b) = (p.add_node(1, None), p.add_node(2, None));
+    let pa = super::tests::reach(&mut p, a, b).unwrap().peer();
+    p.send_quic(a, pa, QUIC);
+    p.run_for(Duration::from_millis(100));
+    let now = p.now();
+    let quic = p.core(a).unwrap().send(now, pa, QUIC).unwrap();
+    let from = p.addr(a).unwrap();
+    let at = |s| Duration::from_secs(s);
+    assert!(
+        p.datagram_late(b, at(1), from, quic.bytes()).is_some(),
+        "case=live keys"
+    );
+    assert_eq!(
+        p.datagram_late(b, at(180), from, quic.bytes()),
+        None,
+        "case=unheld, past REJECT_AFTER"
+    );
+}
+
+/// Rule 25: a held session past `REJECT_AFTER` and silent for `SURVIVE_OUTAGE` has dead keys;
+/// a record on them, before the tick that ends the session, does not revive it.
+#[test]
+fn dead_keys_open_no_record_between_ticks() {
+    let (mut p, a, b) = direct_pair();
+    let pa = peer(&mut p, a, b).unwrap();
+    p.send_quic(a, pa, QUIC);
+    p.run_for(Duration::from_millis(100));
+    let now = p.now();
+    let record = p.core(a).unwrap().send_record(now, pa).unwrap();
+    let quic = p.core(a).unwrap().send(now, pa, QUIC).unwrap();
+    let from = p.addr(a).unwrap();
+    let late = Duration::from_secs(300);
+    assert!(
+        p.datagram_late(b, Duration::from_secs(1), from, quic.bytes())
+            .is_some(),
+        "case=live keys"
+    );
+    p.datagram_late(b, late, from, record.bytes());
+    assert_eq!(
+        p.datagram_late(b, late, from, quic.bytes()),
+        None,
+        "case=held, silent past SURVIVE_OUTAGE"
+    );
+}

@@ -381,14 +381,14 @@ impl LinkCore {
                 self.frame(now, Origin::direct(from), bytes);
                 None
             }
-            Datagram::Quic => self.admit_quic(Origin::direct(from), 0..bytes.len()),
+            Datagram::Quic => self.admit_quic(now, Origin::direct(from), 0..bytes.len()),
             Datagram::Unknown => None,
         }
     }
 
     /// Rule 39: QUIC only from a path of a peer with a confirmed session; on a relay path
     /// only from a relay that is a path of that `src`.
-    fn admit_quic(&self, origin: Origin, range: Range<usize>) -> Option<Delivery> {
+    fn admit_quic(&self, now: Duration, origin: Origin, range: Range<usize>) -> Option<Delivery> {
         let peer = match origin.src() {
             Some(src) => self
                 .peers
@@ -400,7 +400,10 @@ impl LinkCore {
                 .map(|(_, p)| p)
                 .find(|p| p.paths.contains(&origin.path()))?,
         };
-        let live = peer.sessions.iter().any(|i| self.sending(i).is_some());
+        let live = peer
+            .sessions
+            .iter()
+            .any(|i| self.sending(i).is_some_and(|s| self.keys_live(now, s)));
         live.then_some(Delivery {
             peer: peer.addr,
             range,
