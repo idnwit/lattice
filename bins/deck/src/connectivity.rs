@@ -5,20 +5,27 @@
 //!
 //! Views reach it only through its bounded queue ([`ConnTx`]); it writes the signals in
 //! [`ConnShared`]. Its state is [`core::ConnCore`], sans-IO; this shell runs the core's
-//! effects: file writes on the blocking pool, then the deck transport ([`DeckNet`]) once it
-//! is bound. It also feeds the core the link's home watch, the test result, and a tick
-//! every [`TICK`] (`Ns ago`, the retry of an unresolved relay).
+//! effects: file writes on the blocking pool, the home relay's lookup in a task of its own,
+//! then the deck transport ([`DeckNet`]) once it is bound. It also feeds the core the
+//! link's home watch, the test result, and a tick every [`TICK`] (`Ns ago`, the retry of
+//! an unresolved relay).
 
 pub(crate) mod core;
 mod queue;
 mod report;
+#[cfg(test)]
+mod tests;
 
 use std::collections::VecDeque;
+use std::future::Future;
+use std::net::SocketAddr;
+use std::pin::Pin;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use lattice_deck_core::{DeckFiles, DeckSettings, Setting, StatusBlock};
+use lattice_deck_core::{DeckFiles, DeckRelay, DeckSettings, Setting, StatusBlock};
 use lattice_link::RelayStatus;
+use lattice_sync_proto::HostPort;
 use nsh_core::prelude::*;
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -72,6 +79,9 @@ pub(crate) fn start(
     ConnTx::new(tx)
 }
 
+/// Resolves a home relay's `host:port`: [`crate::net::resolve_relay`], or a test's.
+type Resolver = fn(HostPort) -> Pin<Box<dyn Future<Output = Option<SocketAddr>> + Send>>;
+
 /// The owner's I/O around its core. Single owner: only [`run`] reaches it.
 struct Conn {
     core: ConnCore,
@@ -85,6 +95,22 @@ struct Conn {
     test_rx: Option<oneshot::Receiver<Result<Duration, String>>>,
     /// The monotonic clock's zero.
     start: Instant,
+    /// Resolves the home relay.
+    resolve: Resolver,
+    /// The home relay being resolved, in a task of its own.
+    resolving: Option<Resolving>,
+}
+
+/// A lookup of the home relay of `settings`. Dropped, it stops: a newer relay replaced it.
+struct Resolving {
+    settings: DeckSettings,
+    task: tokio::task::JoinHandle<Option<SocketAddr>>,
+}
+
+impl Drop for Resolving {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
 }
 
 async fn run(
@@ -100,6 +126,7 @@ async fn run(
             cmd = cmds.recv() => if conn.on_cmd(cmd).await.is_none() { return },
             changed = home_changed(&mut conn.home_rx) => conn.on_home(changed).await,
             result = tested(&mut conn.test_rx) => conn.tested(result),
+            (settings, addr) = resolved(&mut conn.resolving) => conn.resolved(settings, addr).await,
             () = &mut tick => tick.set(conn.tick().await),
         }
     }
@@ -138,6 +165,17 @@ async fn tested(
     result
 }
 
+/// The home relay as resolved, with the settings it was resolved for; never without a
+/// lookup.
+async fn resolved(slot: &mut Option<Resolving>) -> (DeckSettings, Option<SocketAddr>) {
+    let Some(resolving) = slot.as_mut() else {
+        return std::future::pending().await;
+    };
+    let addr = (&mut resolving.task).await.ok().flatten();
+    let settings = slot.take().map(|r| r.settings.clone()).unwrap_or_default();
+    (settings, addr)
+}
+
 /// Runs `job` on the blocking pool, then rereads the file there: the engine thread never
 /// waits on the disk.
 async fn on_disk(
@@ -170,6 +208,8 @@ impl Conn {
             home_rx: None,
             test_rx: None,
             start: Instant::now(),
+            resolve: |at| Box::pin(crate::net::resolve_relay(at)),
+            resolving: None,
         };
         conn.publish();
         conn
@@ -273,10 +313,15 @@ impl Conn {
                 self.core.unpinned(done, self.now())
             }
             Effect::SetRelay(settings) => {
-                if let Some(net) = self.net.clone() {
-                    let result = net.set_relay(&settings).await;
-                    self.core
-                        .relay_set(result, net.direct_contact(), self.now());
+                match settings.relay() {
+                    DeckRelay::Relay { at, .. } => {
+                        let task = tokio::spawn((self.resolve)(at.clone()));
+                        self.resolving = Some(Resolving { settings, task });
+                    }
+                    DeckRelay::None => {
+                        self.resolving = None;
+                        self.relay_set(&settings, None).await;
+                    }
                 }
                 Vec::new()
             }
@@ -290,6 +335,21 @@ impl Conn {
                 self.start_test();
                 Vec::new()
             }
+        }
+    }
+
+    /// The home relay of `settings` resolved to `addr`, or did not: the link moves there.
+    async fn resolved(&mut self, settings: DeckSettings, addr: Option<SocketAddr>) {
+        self.relay_set(&settings, addr).await;
+        self.publish();
+    }
+
+    /// Moves the link's home registration to the relay of `settings` at `addr`.
+    async fn relay_set(&mut self, settings: &DeckSettings, addr: Option<SocketAddr>) {
+        if let Some(net) = self.net.clone() {
+            let result = net.set_relay(settings, addr).await;
+            self.core
+                .relay_set(result, net.direct_contact(), self.now());
         }
     }
 

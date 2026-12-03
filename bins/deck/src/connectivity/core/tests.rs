@@ -152,6 +152,17 @@ fn a_status_of_another_address_is_dropped() {
     assert_eq!(row(&core, secs(2), "Registration"), "registered");
 }
 
+/// While the new relay resolves, the link still reports the old one: its statuses are
+/// dropped, so the new relay shows registering until the link registers there.
+#[test]
+fn the_old_relay_counts_for_nothing_while_the_new_one_resolves() {
+    let mut core = bound(RELAY);
+    core.written(Key::Relay, Ok(settings(OTHER, true)), secs(1));
+    core.on_home(Some(status(addr(1), None, registered())), secs(2));
+    let from = "registering · from relay.example.com:7400";
+    assert_eq!(row(&core, secs(2), "Registration"), from);
+}
+
 /// Rule 31: the first `REG_OK` of an unpinned relay asks for its pin once; a pinned relay
 /// or a URL with an id asks for none.
 #[test]
@@ -192,6 +203,7 @@ fn repin_removes_the_pin_and_registers_again() {
     assert_eq!(again, [Effect::SetRelay(settings(RELAY, true))]);
     assert_eq!(core.errors().relay_id, None);
     assert_eq!(core.on_cmd(ConnCmd::Repin), [], "case=no pin");
+    core.relay_set(Ok(Some(addr(1))), None, secs(2));
     let pin = core.on_home(Some(status(addr(1), Some(id(4)), registered())), secs(3));
     assert_eq!(
         pin,
