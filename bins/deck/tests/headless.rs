@@ -91,6 +91,29 @@ fn a_paired_worker_shows_on_the_rail_and_the_app_picker_opens() -> Result<(), Bo
     )
 }
 
+/// specs/01-pairing.md, UI rules 9–12: the latest worker is active on start; a press on
+/// another rail entry makes it active, selected, and the one the link dials.
+#[test]
+fn a_rail_press_switches_the_active_worker() -> Result<(), Box<dyn Error>> {
+    const TWO: &str = "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c 10.0.0.2:7441 build-01\n\
+        d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a 10.0.0.3:7441 gpu-02\n";
+    in_data_dir(
+        "a_rail_press_switches_the_active_worker",
+        &[("workers", TWO)],
+        || {
+            let mut app = start()?;
+            app.wait_for("text:/^gpu-02 · /")?;
+            assert!(app.screen().selected("role:tab[G2]")?);
+            assert!(!app.screen().selected("role:tab[B1]")?);
+            app.press("role:tab[B1]")?;
+            app.wait_for("text:/^build-01 · /")?;
+            assert!(app.screen().selected("role:tab[B1]")?);
+            assert!(!app.screen().selected("role:tab[G2]")?);
+            Ok(())
+        },
+    )
+}
+
 /// specs/10-settings.md, rules 17–18 and 29: `⌘,` opens Settings as a tab; a Home relay
 /// submitted there is stored and applies live (the link tests and registers at it); `none`
 /// stops it again.

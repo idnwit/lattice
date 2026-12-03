@@ -1,11 +1,12 @@
 //! The link to the active worker (specs/01-pairing.md, UI; specs/02-connectivity.md, Link).
 //!
-//! The active worker is the most recently paired one in `<data dir>/deck/workers` (M1). One
+//! The active worker is the most recently paired one on start, then the rail's pick
+//! ([`lattice_deck_core::ActiveWorker`]; specs/01-pairing.md, UI rules 9–12). One
 //! task on the NSH engine thread owns the QUIC link and the instances ([`Instances`]). It
 //! dials from the deck transport the pairing endpoint bound ([`crate::net::DeckNet`]), by the
 //! dial rule (specs/02-connectivity.md, rule 19a), and shows its state in the `link` signal
 //! ([`LinkState`]). Views reach it only through its bounded command queue ([`crate::queue`]).
-//! `Cmd::Worker` switches it to a newly paired worker.
+//! `Cmd::Worker` switches it to a newly paired or picked worker.
 //!
 //! [`Link`] from `lattice-deck-core` is the only reconnect supervisor (10-netcore.md › Link):
 //! connecting → up → stalled ↔ up → lost → connecting after its wait. The task feeds it the
