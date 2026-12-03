@@ -28,6 +28,10 @@ fn start() -> Result<Headless, Box<dyn Error>> {
 
 /// The fixture's no-path notice lead (02-connectivity.md, rule 25a; canvas).
 const NO_PATH: &str = "No path to this deck.";
+/// The fixture's failed Re-pin message.
+const WRITE: &str = "The relay id pin was not removed.";
+/// The fixture's failed direct write message.
+const PARSE: &str = "deck/settings.toml is not TOML. Not saved.";
 
 #[test]
 fn a_registered_relay_shows_its_rows_rtt_level_and_peers() -> Result<(), Box<dyn Error>> {
@@ -112,5 +116,35 @@ fn the_scope_switch_changes_the_note_and_the_tags() -> Result<(), Box<dyn Error>
     app.wait_for("text:Not synced yet")?;
     app.press("role:tab[This deck]")?;
     app.wait_for("text:Overrides User on this deck only")?;
+    Ok(())
+}
+
+/// Rule 31: with no pin there is nothing to clear: Re-pin is disabled.
+#[test]
+fn re_pin_without_a_pin_is_disabled() -> Result<(), Box<dyn Error>> {
+    let mut app = start()?;
+    app.press("role:button[Reset Home relay]")?;
+    app.wait_for("label:Relay id, read-only: —")?;
+    // Dimmed as `Test relay` with no relay (components.md › Button, disabled).
+    let style = app.screen().view_style("role:button[Re-pin]")?;
+    let opacity = style.map(|s| s.opacity);
+    assert!(opacity.is_some_and(|o| o < 1.0), "opacity={opacity:?}");
+    assert!(
+        app.press("role:button[Re-pin]").is_err(),
+        "nothing to press"
+    );
+    Ok(())
+}
+
+/// Rule 25: a failed Re-pin shows its code under Relay id, a failed direct write under the
+/// switch; each row keeps its own.
+#[test]
+fn errors_show_under_their_own_rows() -> Result<(), Box<dyn Error>> {
+    let mut app = start()?;
+    app.press("role:button[Re-pin]")?;
+    app.wait_for(&format!("role:alert[settings.write {WRITE}]"))?;
+    app.press("role:switch[Upgrade to direct path]")?;
+    app.wait_for(&format!("role:alert[settings.parse {PARSE}]"))?;
+    assert_eq!(app.screen().count("role:alert")?, 2, "one error per row");
     Ok(())
 }

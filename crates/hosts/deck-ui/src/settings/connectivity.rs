@@ -8,7 +8,7 @@ use nsh_core::prelude::*;
 use super::row::{SettingRow, read_only_value, settings_row, text_field};
 use super::status::{StatusView, status_block};
 use crate::components::{ButtonKind, button, toggle};
-use crate::style::{HAIRLINE, label, meta};
+use crate::style::{DISABLED_OPACITY, HAIRLINE, label, meta};
 use crate::tokens::{color, row, space, typo};
 
 /// What the Relay and Path rows show for the selected scope.
@@ -24,10 +24,14 @@ pub struct ConnectivityRows {
     pub relay_error: Option<(String, String)>,
     /// The pin of the current relay, short (`b41d…09ae`); `None` when none is pinned.
     pub relay_id: Option<String>,
+    /// The last Re-pin failed: code and message.
+    pub relay_id_error: Option<(String, String)>,
     /// `direct` as resolved for the scope.
     pub direct: bool,
     /// The scope holds `direct`: the default's text.
     pub direct_modified: Option<String>,
+    /// The last direct write failed: code and message.
+    pub direct_error: Option<(String, String)>,
 }
 
 /// What the page reports.
@@ -109,12 +113,7 @@ fn sections(rows: Signal<ConnectivityRows>, actions: &ConnectivityActions) -> Vi
             pinned.with(|p| read_only_value("Relay id", p.as_deref().unwrap_or("—")))
         }))
         .child(dynamic(move || {
-            let repin = Rc::clone(&repin);
-            button(ButtonKind::Secondary, "Re-pin", Some("⌘⇧R"), row::ROW_MD)
-                .flex_none()
-                .when(pinned.with(Option::is_some), |b| {
-                    b.on_press(move |_: &PressEvent| repin())
-                })
+            repin_button(pinned.with(Option::is_some), Rc::clone(&repin))
         }));
     let switch = dynamic(move || {
         let on = rows.with(|r| r.direct);
@@ -130,7 +129,11 @@ fn sections(rows: Signal<ConnectivityRows>, actions: &ConnectivityActions) -> Vi
             text_field("Home relay", draft, invalid, move |t| on_relay(t)),
             move || reset_relay(),
         ))
-        .child(settings_row(computed(relay_id_row), relay_id, || {}))
+        .child(settings_row(
+            computed(move || rows.with(relay_id_row)),
+            relay_id,
+            || {},
+        ))
         .child(section("Path"))
         .child(settings_row(
             computed(move || rows.with(direct_row)),
@@ -156,7 +159,22 @@ fn relay_row(rows: &ConnectivityRows) -> SettingRow {
     }
 }
 
-fn relay_id_row() -> SettingRow {
+/// `Re-pin`: disabled with no pin, as `Test relay` with no relay (rule 31).
+fn repin_button(pinned: bool, repin: Rc<dyn Fn()>) -> View {
+    button(ButtonKind::Secondary, "Re-pin", Some("⌘⇧R"), row::ROW_MD)
+        .flex_none()
+        .accessibility_state(AccessibilityState {
+            disabled: !pinned,
+            ..AccessibilityState::default()
+        })
+        .when(!pinned, |b| {
+            b.opacity(DISABLED_OPACITY)
+                .tooltip(text("No pin for this relay: nothing to clear"))
+        })
+        .when(pinned, |b| b.on_press(move |_: &PressEvent| repin()))
+}
+
+fn relay_id_row(rows: &ConnectivityRows) -> SettingRow {
     SettingRow {
         section: "Connectivity".to_owned(),
         title: "Relay id".to_owned(),
@@ -166,7 +184,7 @@ fn relay_id_row() -> SettingRow {
             .to_owned(),
         scope: Some("This deck".to_owned()),
         modified: None,
-        error: None,
+        error: rows.relay_id_error.clone(),
     }
 }
 
@@ -181,6 +199,6 @@ fn direct_row(rows: &ConnectivityRows) -> SettingRow {
             .to_owned(),
         scope: Some(rows.scope.clone()),
         modified: rows.direct_modified.clone(),
-        error: None,
+        error: rows.direct_error.clone(),
     }
 }

@@ -117,8 +117,10 @@ pub(crate) fn rows_of(
         relay_modified: held.relay().map(|_| text::RELAY_DEFAULT.to_owned()),
         relay_error: error.map(FieldError::shown),
         relay_id,
+        relay_id_error: None,
         direct,
         direct_modified: held.direct().map(|_| text::DIRECT_DEFAULT.to_owned()),
+        direct_error: None,
     }
 }
 

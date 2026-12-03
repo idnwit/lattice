@@ -30,6 +30,10 @@ struct Fixture {
     error: bool,
     /// The short pin the Relay id row shows.
     pin: &'static str,
+    /// Re-pin failed.
+    repin_error: bool,
+    /// The direct write failed.
+    direct_error: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +63,8 @@ fn screen() -> View {
         test: Test::Idle,
         error: false,
         pin: "b41d…09ae",
+        repin_error: false,
+        direct_error: false,
     });
     let status = signal(status_of(&fixture.get_untracked()));
     let rows = signal(rows_of(&fixture.get_untracked(), scope.get_untracked()));
@@ -93,8 +99,17 @@ fn screen() -> View {
             });
         }),
         on_reset_relay: Rc::new(move || fixture.update(|f| f.relay = "none".to_owned())),
-        on_repin: Rc::new(|| {}),
-        on_direct: Rc::new(move |on: bool| fixture.update(|f| f.direct = on)),
+        // The fixture's disk refuses Re-pin, then every write: each row shows its error.
+        on_repin: Rc::new(move || fixture.update(|f| f.repin_error = true)),
+        on_direct: Rc::new(move |on: bool| {
+            fixture.update(|f| {
+                if f.repin_error {
+                    f.direct_error = true;
+                } else {
+                    f.direct = on;
+                }
+            });
+        }),
         on_reset_direct: Rc::new(move || fixture.update(|f| f.direct = true)),
     };
     settings_tab(
@@ -229,7 +244,19 @@ fn rows_of(f: &Fixture, scope: EditScope) -> ConnectivityRows {
             .error
             .then(|| ("settings.pattern_mismatch".to_owned(), MISMATCH.to_owned())),
         relay_id: (f.relay != "none").then(|| f.pin.to_owned()),
+        relay_id_error: f.repin_error.then(|| {
+            (
+                "settings.write".to_owned(),
+                "The relay id pin was not removed.".to_owned(),
+            )
+        }),
         direct: f.direct,
         direct_modified: (!f.direct).then(|| "true".to_owned()),
+        direct_error: f.direct_error.then(|| {
+            (
+                "settings.parse".to_owned(),
+                "deck/settings.toml is not TOML. Not saved.".to_owned(),
+            )
+        }),
     }
 }
