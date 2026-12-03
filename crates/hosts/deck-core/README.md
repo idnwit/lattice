@@ -15,6 +15,8 @@ The deck host: everything a deck does except drawing.
   ([`Notices`]).
 - Reads and writes `<data dir>/deck`: the deck key, paired workers, and the Connectivity keys
   of `deck/settings.toml` ([`DeckFiles`], [`WorkerList`], [`DeckSettings`]).
+- Models the Settings › Connectivity Status block: the home registration, `Test relay`
+  ([`status_block`]).
 
 macOS and iOS share this crate unchanged. Only the views in `lattice-deck` differ.
 
@@ -48,6 +50,7 @@ Owner specs: `docs/architecture/05-deck.md`, `docs/specs/03-sessions.md`,
 | [`DeckFiles`], [`WorkerList`] | The deck key and the paired workers in `<data dir>/deck`. |
 | [`DeckSettings`], [`DeckRelay`], [`Stored`], [`add_pin`], [`remove_pin`] | Connectivity keys of `deck/settings.toml` and relay id pins (`docs/specs/10-settings.md`, rules 29–31a; D54). |
 | [`write_setting`], [`Setting`], [`Scope`] | The editor's write of `relay` and `direct` to one scope (`docs/specs/10-settings.md`, rule 29c). |
+| [`status_block`], [`HomeTracker`], [`RelayTest`], [`StatusBlock`] | The Settings › Connectivity Status block, sans-IO (`docs/specs/02-connectivity.md`, rules 25–28). |
 
 ## Usage
 

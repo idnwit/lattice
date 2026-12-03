@@ -2,6 +2,7 @@
 #![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 
 mod calls;
+mod connectivity;
 mod files;
 mod invite;
 mod link;
@@ -15,6 +16,10 @@ mod wire;
 mod workers;
 
 pub use calls::LinkCaller;
+pub use connectivity::{
+    HomeReport, HomeTracker, Mark, REGISTER_TIMEOUT, RelayTest, RttLevel, StatusBlock, StatusInput,
+    StatusNotice, StatusRow, TestButton, Tone, short_id, status_block,
+};
 pub use files::{DeckFiles, random_secret};
 pub use invite::{EXPIRED, InvitePhase, PairDeny, PendingInvite};
 pub use lattice_app::{Replica, ReplicaEvent};

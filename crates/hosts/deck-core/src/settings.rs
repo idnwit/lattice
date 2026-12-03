@@ -45,7 +45,7 @@ pub enum DeckRelay {
 
 impl DeckRelay {
     /// The relay's `host:port`; `None` for `none`.
-    pub fn at(&self) -> Option<&HostPort> {
+    pub(crate) fn at(&self) -> Option<&HostPort> {
         match self {
             Self::None => None,
             Self::Relay { at, .. } => Some(at),
