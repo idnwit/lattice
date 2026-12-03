@@ -70,6 +70,10 @@ pub(crate) const INBOUND_PER_PEER: usize = 4;
 /// (12-node.md, rule 25; proposed).
 pub(crate) const INBOUND_MAX: usize = 64;
 
+/// The share of [`INBOUND_MAX`] only trusted link peers may use (12-node.md, rule 25;
+/// proposed).
+pub(crate) const INBOUND_TRUSTED: usize = 16;
+
 /// One UDP datagram to send.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Transmit {
@@ -338,7 +342,8 @@ impl Node {
     }
 
     /// Whether a new inbound connection from `peer` would pass [`INBOUND_PER_PEER`] or
-    /// [`INBOUND_MAX`]: those in their handshake or waiting for `accept` count (rule 25).
+    /// [`INBOUND_MAX`], or, untrusted, the share below [`INBOUND_TRUSTED`]: those in their
+    /// handshake or waiting for `accept` count (rule 25).
     fn inbound_full(&self, peer: Option<PeerAddr>) -> bool {
         let pending = self.conns.values().filter(|c| {
             !c.dialed
@@ -346,14 +351,19 @@ impl Node {
                 && c.quinn.is_some()
                 && (!c.established || self.accepted.contains(&c.key))
         });
-        let (mut all, mut theirs) = (0usize, 0usize);
+        let trusted = |p: Option<PeerAddr>| p.is_some_and(|p| self.link.trusted(p));
+        let (mut all, mut untrusted, mut theirs) = (0usize, 0usize, 0usize);
         for c in pending {
             all = all.saturating_add(1);
+            if !trusted(c.peer_addr) {
+                untrusted = untrusted.saturating_add(1);
+            }
             if c.peer_addr == peer {
                 theirs = theirs.saturating_add(1);
             }
         }
-        all >= INBOUND_MAX || theirs >= INBOUND_PER_PEER
+        let shared = INBOUND_MAX.saturating_sub(INBOUND_TRUSTED);
+        all >= INBOUND_MAX || theirs >= INBOUND_PER_PEER || (!trusted(peer) && untrusted >= shared)
     }
 
     /// A new connection, dialed or inbound. The link holds its peer from now until
