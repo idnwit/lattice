@@ -1938,6 +1938,7 @@ dependencies = [
  "lattice-transport",
  "proptest",
  "snow",
+ "subtle",
  "tracing",
  "zeroize",
 ]

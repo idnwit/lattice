@@ -25,6 +25,8 @@ curve25519-dalek.workspace = true
 lattice-key.workspace = true
 lattice-relay-proto.workspace = true
 lattice-transport.workspace = true
+# Constant-time compares of macs and the all-zero Diffie-Hellman check (rules 5, 9).
+subtle.workspace = true
 # The Noise_IK state machine, on the link's own resolver (15-link.md › Crypto crate).
 snow.workspace = true
 tracing.workspace = true
