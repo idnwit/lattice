@@ -182,3 +182,25 @@ fn stale_temporary_files_are_removed_under_the_lock() {
     assert_eq!(lock.remove_stale_tmp(&dir.join("missing")).unwrap(), 0);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// specs/01-pairing.md, Files: a `FileLock` waits for the one held, in this process too.
+#[test]
+fn a_file_lock_waits_for_the_holder() {
+    let dir = scratch("file-lock");
+    let path = dir.join(".settings.toml.lock");
+    let held = FileLock::exclusive(&path).unwrap();
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let waiter = std::thread::spawn({
+        let path = path.clone();
+        move || {
+            let _lock = FileLock::exclusive(&path).unwrap();
+            tx.send(()).unwrap();
+        }
+    });
+    let early = rx.recv_timeout(std::time::Duration::from_millis(200));
+    assert!(early.is_err(), "no lock while held");
+    drop(held);
+    rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+    waiter.join().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
