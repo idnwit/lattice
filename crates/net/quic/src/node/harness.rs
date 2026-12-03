@@ -10,11 +10,11 @@ use super::{CallId, Cmd, ConnKey, Input, Node, Output, Pull, Seeds};
 use crate::msg::{Shown, Value};
 use bytes::BytesMut;
 use lattice_key::{NodeId, NodeKey, SecretKeyBytes};
-use lattice_link::harness::MemRelay;
+use lattice_link::harness::{Mapping, MemRelay, Nat};
 use lattice_link::{HomeRelay, LinkCall, LinkReply, Reached};
 use lattice_transport::TransportError;
 use std::collections::BTreeMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -74,6 +74,10 @@ pub(super) struct Harness {
     pub(super) relays: Vec<MemRelay>,
     /// Sends from this side meet `WouldBlock`: one datagram is held (rule 5).
     pub(super) would_block: Option<usize>,
+    /// The NAT in front of each side, if any (13-path-control.md, rules 30, 31).
+    nats: Vec<Option<Nat>>,
+    /// Datagrams between these two IPs vanish: a cut direct path.
+    pub(super) cut: Option<(IpAddr, IpAddr)>,
     pulls: Vec<Pull>,
     /// Every datagram each side sent, in order, with its destination.
     pub(super) sent: Vec<Vec<(SocketAddr, Vec<u8>)>>,
@@ -147,6 +151,8 @@ impl Harness {
             drop_to: None,
             relays,
             would_block: None,
+            nats: vec![None, None],
+            cut: None,
             pulls: vec![Pull::default(), Pull::default()],
             sent: vec![Vec::new(), Vec::new()],
             trace: Vec::new(),
@@ -179,8 +185,31 @@ impl Harness {
         let home = self.relays.first().map(MemRelay::home);
         self.peers.push(peer(self.epoch, seed, 0, addr, home));
         self.pulls.push(Pull::default());
+        self.nats.push(None);
         self.sent.push(Vec::new());
         self.peers.len() - 1
+    }
+
+    /// Puts side `i` behind its own NAT with `mapping`, at public IP `203.0.113.<i + 1>`;
+    /// its own address is reachable only through it from then on. Call before any traffic.
+    pub(super) fn behind_nat(&mut self, i: usize, mapping: Mapping) {
+        let n = u8::try_from(i + 1).expect("few sides");
+        let public = IpAddr::from([203, 0, 113, n]);
+        self.nats[i] = Some(Nat::new(public, self.peers[i].addr, mapping));
+    }
+
+    /// Side `i`'s NAT public IP.
+    pub(super) fn public_ip(&self, i: usize) -> IpAddr {
+        self.nats[i]
+            .as_ref()
+            .map_or(self.peers[i].addr.ip(), Nat::public)
+    }
+
+    /// Side `i`'s NAT reboots.
+    pub(super) fn reset_nat(&mut self, i: usize) {
+        if let Some(nat) = self.nats[i].as_mut() {
+            nat.reset();
+        }
     }
 
     /// Side `i` reaches side `j` (15-link.md, rule 19: hosts `reach` before `connect`):
@@ -293,10 +322,18 @@ impl Harness {
         if self.drop_from == Some(i) {
             return;
         }
-        let from = match self.rewrite_from {
-            Some((side, addr)) if side == i => addr,
+        let from = match (self.rewrite_from, self.nats[i].as_mut()) {
+            (Some((side, addr)), _) if side == i => addr,
+            (_, Some(nat)) => nat.out(to),
             _ => self.peers[i].addr,
         };
+        let ends = [from.ip(), to.ip()];
+        if self
+            .cut
+            .is_some_and(|(x, y)| ends.contains(&x) && ends.contains(&y))
+        {
+            return;
+        }
         let at = self.now + self.delay;
         self.wire.push(InFlight {
             at,
@@ -369,7 +406,15 @@ impl Harness {
                 continue;
             }
             let rewritten = self.rewrite_from.filter(|(_, a)| *a == d.to).map(|r| r.0);
-            let at = self.peers.iter().position(|p| p.addr == d.to);
+            let nats = &self.nats;
+            let at = self
+                .peers
+                .iter()
+                .enumerate()
+                .position(|(i, p)| match &nats[i] {
+                    Some(nat) => nat.into_inside(d.from, d.to).is_some(),
+                    None => p.addr == d.to,
+                });
             let Some(i) = at.or(rewritten) else {
                 continue;
             };
