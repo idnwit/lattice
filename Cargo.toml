@@ -71,6 +71,9 @@ snow = { version = "0.10.3", default-features = false }
 # ChaCha20-Poly1305 for the link's Noise cipher and `DATA` records, XChaCha20-Poly1305 for its
 # cookies (16-link-handshake.md, rules 10 and 12). No `alloc`, no `getrandom`: sealing is in place.
 chacha20poly1305 = { version = "0.10", default-features = false }
+# The link's LAN candidates: interfaces that are up, at start and on each network change
+# (13-path-control.md, rule 26; 12-node.md, rule 19a). Its only unix dependency is libc.
+if-addrs = "0.15"
 proc-macro2 = "1"
 proptest = "1"
 quote = "1"

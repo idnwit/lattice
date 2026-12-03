@@ -14,6 +14,8 @@ publish.workspace = true
 harness = []
 
 [dependencies]
+# The socket shell's LAN candidates (13-path-control.md, rule 26). Never in `core`.
+if-addrs.workspace = true
 lattice-key.workspace = true
 # The session crypto: Noise_IK, macs, cookies, the handshake budget, sessions (D64).
 lattice-link-session.workspace = true

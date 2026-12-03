@@ -176,6 +176,11 @@ impl Node {
     }
 
     /// Every relay registration's status, the home relay first.
+    /// The socket's LAN addresses, the link's candidates (13-path-control.md, rule 26).
+    pub(crate) fn set_lan(&mut self, addrs: Vec<std::net::SocketAddr>) {
+        self.link.set_lan(addrs);
+    }
+
     pub(crate) fn relay_statuses(&self) -> Vec<RelayStatus> {
         self.link.relay_statuses()
     }
