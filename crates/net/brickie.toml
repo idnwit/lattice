@@ -22,7 +22,7 @@ desc = "sans-IO Node over quinn-proto on the link's NetCore, one owner task per 
 [[brick]]
 name = "link"
 members = ["path:link/"]
-desc = "sans-IO NetCore (relay registrations, peer pings, paths) and virtual peer addresses under the QUIC node (D64)"
+desc = "sans-IO NetCore and LinkCore (relay registrations, link peers, peer pings, paths), virtual peer addresses and the UDP socket shell under the QUIC node (D64)"
 
 [[brick]]
 name = "link-session"
