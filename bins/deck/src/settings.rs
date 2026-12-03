@@ -59,6 +59,14 @@ impl SettingsUi {
         }
     }
 
+    /// The scope switch: another scope's rows start with no error.
+    fn pick_scope(self, scope: EditScope) {
+        if self.scope.get_untracked() != scope {
+            self.scope.set(scope);
+            self.send(ConnCmd::ClearErrors);
+        }
+    }
+
     /// The Status block now; empty until the owner published one.
     fn status(self) -> StatusView {
         let block = self.conn.block.get();
@@ -82,17 +90,17 @@ pub(crate) fn settings_view(ui: SettingsUi) -> View {
     let status = signal(ui.status());
     let rows =
         signal(ui.conn.settings.with_untracked(|s| {
-            rows_of(s, ui.scope.get_untracked(), ui.conn.error.get_untracked())
+            rows_of(s, ui.scope.get_untracked(), ui.conn.errors.get_untracked())
         }));
     effect(move || status.set(ui.status()));
     effect(move || {
-        let (scope, error) = (ui.scope.get(), ui.conn.error.get());
-        rows.set(ui.conn.settings.with(|s| rows_of(s, scope, error)));
+        let (scope, errors) = (ui.scope.get(), ui.conn.errors.get());
+        rows.set(ui.conn.settings.with(|s| rows_of(s, scope, errors)));
     });
     let actions = ui.actions();
     settings_tab(
         ui.scope,
         move || connectivity_page(status, rows, actions.clone()),
-        Rc::new(move |s| ui.scope.set(s)),
+        Rc::new(move |s| ui.pick_scope(s)),
     )
 }

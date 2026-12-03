@@ -37,6 +37,8 @@ pub(crate) struct DeckNet {
     /// The home relay's `host:port`; `None` with relay `none`. Written only by
     /// [`DeckNet::set_relay`]; its status is the link's home watch.
     home: watch::Sender<Option<HostPort>>,
+    /// The relay and direct settings it was bound with.
+    bound_with: (DeckRelay, bool),
 }
 
 /// The link's `direct` switch for the setting (13-path-control.md, rule 37).
@@ -54,22 +56,29 @@ fn home_relay(settings: &DeckSettings, addr: SocketAddr) -> HomeRelay {
 }
 
 impl DeckNet {
-    /// Binds the deck transport on `0.0.0.0:0` with the deck key and the relay setting.
+    /// Binds the deck transport on `0.0.0.0:0` with the deck key and the relay setting. A
+    /// home relay whose name does not resolve binds without a home: the connectivity owner
+    /// shows `relay.unresolved` and tries again ([`DeckNet::set_relay`]).
     ///
     /// # Errors
     ///
-    /// A code: `deck.key`, `relay.unresolved`, or the transport's.
+    /// A code: `deck.key`, or the transport's.
     pub(crate) async fn bind(files: DeckFiles) -> Result<Self, String> {
         let settings = files.settings();
         let key = files.node_key().map_err(|_| "deck.key".to_owned())?;
         let bind = SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), 0);
         let (config, at) = match settings.relay() {
             DeckRelay::None => (LinkConfig::direct_lan(key, bind), None),
-            DeckRelay::Relay { at, .. } => {
-                let addr = resolve(at, RELAY_UNRESOLVED).await?;
-                let relay = home_relay(&settings, addr);
-                (LinkConfig::relay(key, relay, bind), Some(at.clone()))
-            }
+            DeckRelay::Relay { at, .. } => match resolve(at, RELAY_UNRESOLVED).await {
+                Ok(addr) => {
+                    let relay = home_relay(&settings, addr);
+                    (LinkConfig::relay(key, relay, bind), Some(at.clone()))
+                }
+                Err(code) => {
+                    tracing::warn!(relay = %at, code, "home relay unresolved: bound without it");
+                    (LinkConfig::direct_lan(key, bind), Some(at.clone()))
+                }
+            },
         };
         let config = config.with_direct(direct_of(settings.direct()));
         let code = |e: lattice_transport::TransportError| e.code().to_owned();
@@ -84,7 +93,13 @@ impl DeckNet {
             link,
             paired,
             home: watch::Sender::new(at),
+            bound_with: (settings.relay().clone(), settings.direct()),
         })
+    }
+
+    /// The relay and direct settings it was bound with.
+    pub(crate) fn bound_with(&self) -> (DeckRelay, bool) {
+        self.bound_with.clone()
     }
 
     /// The link's handle: its home status, `Test relay`.
@@ -180,7 +195,7 @@ impl DeckNet {
             let now = *status.borrow_and_update();
             match now.map(|s| (s.registration(), s.relay_id())) {
                 Some((Registration::Registered { .. }, id)) => {
-                    self.keep_home_pin(&at, id);
+                    self.keep_home_pin(&at, id).await;
                     return Ok(Contact::new(me, at));
                 }
                 Some((Registration::Failed(e), _)) => return Err(e.code().to_owned()),
@@ -193,16 +208,20 @@ impl DeckNet {
     }
 
     /// Writes the home relay's pin once, after its first contact (rule 31): only for a relay
-    /// URL without an id, and never over a pin. True when it wrote one.
-    pub(crate) fn keep_home_pin(&self, at: &HostPort, id: Option<NodeId>) -> bool {
-        let settings = self.files.settings();
-        let home = matches!(settings.relay(), DeckRelay::Relay { at: a, id: None } if a == at);
-        let unpinned = home && settings.pin(at).is_none();
-        let Some(id) = id.filter(|_| unpinned) else {
-            return false;
+    /// URL without an id, and never over a pin. On the blocking pool: the file is read and
+    /// written there.
+    async fn keep_home_pin(&self, at: &HostPort, id: Option<NodeId>) {
+        let (files, at) = (self.files.clone(), at.clone());
+        let job = move || {
+            let settings = files.settings();
+            let home = matches!(settings.relay(), DeckRelay::Relay { at: a, id: None } if *a == at);
+            if let Some(id) = id.filter(|_| home && settings.pin(&at).is_none()) {
+                pin_saved(&at, id, files.add_relay_pin(&at, id));
+            }
         };
-        self.save_pin(at, id);
-        true
+        if let Err(e) = tokio::task::spawn_blocking(job).await {
+            tracing::warn!(error = %e, "relay id pin task failed");
+        }
     }
 
     /// Opens a link to `worker` at its saved contact by the dial flow (rule 19b), with the
@@ -250,21 +269,24 @@ impl DeckNet {
         }
     }
 
-    /// Sync file I/O on the caller's thread: one tiny write per first contact.
+    /// Sync file I/O on the caller's thread: one tiny write per new pin.
     fn save_pin(&self, at: &HostPort, id: NodeId) {
-        match self.files.add_relay_pin(at, id) {
-            Ok(()) => {
-                tracing::info!(relay = %at, relay_id = %id, "relay id pinned on first contact")
-            }
-            Err(e) => {
-                tracing::warn!(relay = %at, kind = %e.kind(), code = "settings.write", "relay id pin not saved")
-            }
+        pin_saved(at, id, self.files.add_relay_pin(at, id));
+    }
+}
+
+/// Logs a pin write.
+fn pin_saved(at: &HostPort, id: NodeId, done: std::io::Result<()>) {
+    match done {
+        Ok(()) => tracing::info!(relay = %at, relay_id = %id, "relay id pinned"),
+        Err(e) => {
+            tracing::warn!(relay = %at, kind = %e.kind(), code = "settings.write", "relay id pin not saved")
         }
     }
 }
 
 /// Code of a home relay whose host does not resolve.
-const RELAY_UNRESOLVED: &str = "relay.unresolved";
+pub(crate) const RELAY_UNRESOLVED: &str = "relay.unresolved";
 
 /// The first IPv4 address of `at` in resolver order: the deck socket binds IPv4
 /// (specs/02-connectivity.md, rule 19a step 1). `code` names the failure.

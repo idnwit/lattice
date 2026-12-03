@@ -63,6 +63,17 @@ impl FieldError {
     }
 }
 
+/// Each row's last error (rule 25): it shows under its own control.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct RowErrors {
+    /// The Home relay input or its write.
+    pub(crate) relay: Option<FieldError>,
+    /// `Re-pin`.
+    pub(crate) relay_id: Option<FieldError>,
+    /// The direct switch's write.
+    pub(crate) direct: Option<FieldError>,
+}
+
 /// The deck-core scope of the scope switch.
 pub(crate) fn scope_of(scope: EditScope) -> Scope {
     match scope {
@@ -90,13 +101,13 @@ pub(crate) fn reset(settings: &DeckSettings, scope: Scope, key: Key) -> Setting 
     }
 }
 
-/// The Relay and Path rows of `scope` (rules 21 and 24): `User` shows the user value, `This
+/// The Relay and Path rows of `scope`, each with its error (rules 21, 24 and 25): `User` shows the user value, `This
 /// deck` the device value over it. The Relay id row shows the pin of the resolved home relay
 /// (rule 31).
 pub(crate) fn rows_of(
     settings: &DeckSettings,
     scope: EditScope,
-    error: Option<FieldError>,
+    errors: RowErrors,
 ) -> ConnectivityRows {
     let held = settings.stored(scope_of(scope));
     let (relay, direct) = match scope {
@@ -115,12 +126,12 @@ pub(crate) fn rows_of(
         scope: scope.name().to_owned(),
         relay: relay.to_string(),
         relay_modified: held.relay().map(|_| text::RELAY_DEFAULT.to_owned()),
-        relay_error: error.map(FieldError::shown),
+        relay_error: errors.relay.map(FieldError::shown),
         relay_id,
-        relay_id_error: None,
+        relay_id_error: errors.relay_id.map(FieldError::shown),
         direct,
         direct_modified: held.direct().map(|_| text::DIRECT_DEFAULT.to_owned()),
-        direct_error: None,
+        direct_error: errors.direct.map(FieldError::shown),
     }
 }
 
