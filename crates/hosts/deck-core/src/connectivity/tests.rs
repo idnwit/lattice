@@ -241,6 +241,32 @@ fn relay_none_with_direct_off_shows_no_connection() {
     assert_eq!(b.test(), TestButton::NoRelay);
 }
 
+/// Rule 28 table: with relay `none` the result row shows nothing, even a result from
+/// before the change.
+#[test]
+fn relay_none_shows_no_test_relay_row() {
+    let home = HomeTracker::new(secs(0), DeckRelay::None);
+    let ok = RelayTest::Ok {
+        rtt: Duration::from_millis(38),
+        at: "10:14:02".to_owned(),
+    };
+    let failed = RelayTest::Failed {
+        code: "link.no_home".to_owned(),
+        at: "10:15:40".to_owned(),
+    };
+    for (name, test) in [("ok", ok), ("failed", failed)] {
+        for direct in [true, false] {
+            let b = block(&home, direct, &test, secs(1));
+            assert!(
+                b.rows().iter().all(|r| r.label() != "Test relay"),
+                "case={name} direct={direct}: {:?}",
+                rows(&b)
+            );
+            assert_eq!(b.test(), TestButton::NoRelay, "case={name}");
+        }
+    }
+}
+
 /// Rule 28: Test relay states.
 #[test]
 fn test_relay_runs_then_shows_its_result_until_the_next_test() {
