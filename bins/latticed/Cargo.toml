@@ -23,7 +23,7 @@ lattice-link.workspace = true
 lattice-quic.workspace = true
 # Invite and `Contact` of `AddDeck` (specs/01-pairing.md).
 lattice-sync-proto.workspace = true
-# HomeRelay for the relay-mode transport config.
+# The Transport trait and TransportError for pairing and relay status.
 lattice-transport.workspace = true
 lattice-wasm.workspace = true
 lattice-worker.workspace = true

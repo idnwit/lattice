@@ -6,8 +6,8 @@ L1 transport contract: how two nodes connect, as seen from above L1.
 
 - Define the L1 boundary as traits: [`Transport`] dials and accepts connections by
   `NodeId`; [`Conn`] opens bi streams and sends datagrams over one connection.
-- Define the data the deck shows about a link and a relay: [`PathInfo`], [`LinkStatus`],
-  [`RelayStatus`].
+- Define the data the deck shows about a link: [`PathInfo`], [`LinkStatus`]. Relay config
+  and relay statuses live in `lattice-link` (D64 step 5).
 - Define the errors and close reasons every implementation reports.
 
 Owner spec: `docs/architecture/01-transport.md` › Transport trait.
@@ -33,9 +33,6 @@ Not responsible for:
   (`docs/architecture/10-netcore.md` › Contract).
 - [`PathInfo`], [`PathKind`]: path and RTT. `Display` prints `direct · 18ms` / `relay · 64ms`.
 - [`LinkStatus`]: path and health of one connection, from [`Conn::status_changed`] (D55).
-- [`HomeRelay`]: where a node registers, with or without a pinned relay id.
-- [`RelayStatus`], [`Registration`], [`RelayError`]: how one relay registration stands
-  (`docs/specs/02-connectivity.md` › Relay status).
 
 ## Usage
 
@@ -52,6 +49,6 @@ async fn ping<T: Transport>(t: &T, peer: lattice_key::NodeId) -> Result<(), latt
 ## Errors
 
 [`TransportError`] never holds peer bytes. Each variant has a stable [`TransportError::code`]
-(`transport.unreachable`, `relay.id_mismatch`, ...). [`RelayError`] has [`RelayError::code`].
+(`transport.unreachable`, `relay.id_mismatch`, ...).
 After [`Conn::status_changed`] returns `Err`, the connection is over: each later call returns
 `Err` at once.

@@ -91,7 +91,7 @@ fn an_accepted_relay_connection_is_tracked() {
     assert_eq!(h.peers[B].node.netcore.peer_healthy(peer), Some(true));
 }
 
-/// 12-node.md, rule 19: `HomeRelayHandle::set` returns after the statuses show the new
+/// 12-node.md, rule 19: `LinkHandle::set_home` returns after the statuses show the new
 /// home relay: `Node` publishes them before its reply.
 #[test]
 fn a_home_change_publishes_the_statuses_before_its_reply() {
