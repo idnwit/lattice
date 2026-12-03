@@ -9,7 +9,7 @@
 
 use bytes::Bytes;
 use lattice_key::{NodeKey, SecretKeyBytes};
-use lattice_link::{LinkConfig, LinkHandle};
+use lattice_link::{Direct, LinkConfig, LinkHandle};
 use lattice_quic::QuicTransport;
 use lattice_transport::{
     CloseReason, Conn, PathKind, RecvStream, SendStream, Transport, TransportError,
@@ -109,6 +109,19 @@ async fn wrong_node_id_is_unreachable() {
             .await
             .is_err()
     );
+}
+
+/// 13-path-control.md, rule 37: `LinkConfig::with_direct(Direct::Off)` holds from bind:
+/// the node drops a raw `INIT`, so a direct dial to it is unreachable.
+#[tokio::test]
+async fn with_direct_off_drops_a_raw_init_from_bind() {
+    let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
+    let cfg = LinkConfig::direct(key(1), bind).unwrap();
+    let (worker, worker_link) = start(cfg.with_direct(Direct::Off)).await;
+    let (_deck, deck_link) = node(2).await;
+    let reached = deck_link.reach(worker.local_id(), worker_link.local_addr(), None);
+    let reached = tokio::time::timeout(STEP, reached).await.unwrap();
+    assert_eq!(reached.err(), Some(TransportError::Unreachable));
 }
 
 #[tokio::test]
