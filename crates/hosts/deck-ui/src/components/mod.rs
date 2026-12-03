@@ -17,6 +17,8 @@ mod lines;
 mod link;
 mod mobile;
 mod ports;
+pub(crate) mod rail;
+pub(crate) mod reason;
 mod tools;
 mod workers;
 
@@ -44,5 +46,6 @@ pub use mobile::{
 
 pub use ports::{PortRow, PortsTool, live_ports, ports_tool};
 
+pub use rail::{RailItem, rail_settings, worker_rail};
 pub use tools::{ToolTab, tool_tabs};
-pub use workers::{AgentRow, RailItem, Session, Worker, rail_settings, worker_panel, worker_rail};
+pub use workers::{AgentRow, Session, Worker, worker_panel};

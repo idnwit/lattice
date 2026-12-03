@@ -7,17 +7,12 @@ use nsh_core::prelude::*;
 use super::approval::{Verdict, settle};
 use super::controls::{ButtonKind, button, meter, port_chip};
 use super::glyph::{Status, state_glyph};
-use super::interact::{Focus, interactive};
+use super::interact::dim;
+use super::reason::disabled_reason;
 use crate::style::{
-    FOCUS_BAR, HAIRLINE, MONO_BADGE, badge, body, hrow, label, meta, mono, selected_state, spacer,
-    typed,
+    FOCUS_BAR, HAIRLINE, badge, body, hrow, label, meta, mono, selected_state, spacer, typed,
 };
 use crate::tokens::{color, radius, row, space, state, tint, typo};
-
-/// Rail width (canvas: 52).
-pub(crate) const RAIL_W: f32 = row::ROW_TOUCH + space::SP_2;
-/// Rail badge size (canvas: 14).
-const RAIL_BADGE: f32 = 14.0;
 
 /// An agent nested under a session row.
 #[derive(Debug, Clone, PartialEq)]
@@ -64,17 +59,6 @@ pub struct Worker {
     pub mem_pct: u8,
     /// Its sessions.
     pub sessions: Vec<Session>,
-}
-
-/// An entry in the worker rail.
-#[derive(Debug, Clone, PartialEq)]
-pub struct RailItem {
-    /// Two-letter monogram, or `∗` for all workers.
-    pub mono: String,
-    /// Link state; `None` for the all-workers entry.
-    pub status: Option<Status>,
-    /// The entry is selected.
-    pub selected: bool,
 }
 
 /// Session row: glyph · name · port chip · tab count; agents nest below.
@@ -157,152 +141,35 @@ pub(crate) fn worker_card(worker: &Worker) -> View {
                 .child(meter(&format!("cpu {}%", worker.cpu_pct), worker.cpu_pct))
                 .child(meter(&format!("mem {}", worker.mem), worker.mem_pct)),
         )
+        .child(add_actions(worker))
+}
+
+/// `+ Session` and `+ Agent`: disabled, with the reason as text below them. Neither has an
+/// action yet; a sleeping worker says why.
+fn add_actions(worker: &Worker) -> View {
+    let reason = if worker.status == Status::Offline {
+        "Worker asleep. Wake it first."
+    } else {
+        "TBD: no action yet. Which spec owns new sessions and agents?"
+    };
+    view()
+        .gap(px(space::SP_1))
         .child(
             hrow(space::SP_2)
-                .child(button(ButtonKind::Secondary, "+ Session", Some("⌘T"), row::ROW_SM).flex_1())
-                .child(button(ButtonKind::Secondary, "+ Agent", Some("⌘⇧A"), row::ROW_SM).flex_1()),
+                .child(add_button("+ Session", "⌘T"))
+                .child(add_button("+ Agent", "⌘⇧A")),
         )
+        .child(disabled_reason("+ Session", reason))
 }
 
-/// Worker rail: monograms with link glyphs, `+`, and the `⌘1–9` hint.
-///
-/// `waiting` shows the waiting badge on the selected and the all-workers entries.
-/// `on_select` hears a press on an entry, with its index; `on_add` hears `+` (Add worker,
-/// patterns.md).
-pub fn worker_rail(
-    items: &[RailItem],
-    waiting: impl IntoReactive<bool>,
-    on_select: impl Fn(usize) + 'static,
-    on_add: impl Fn() + 'static,
-) -> View {
-    let waiting = waiting.into_reactive();
-    let on_select = Rc::new(on_select);
-    view()
-        .flex_none()
-        .w(px(RAIL_W))
-        .items_center()
-        .gap(px(space::SP_2))
-        .py(px(space::SP_2))
-        .bg(color::BG_0)
-        .border_r(px(HAIRLINE))
-        .border_color(color::LINE)
-        .role(AccessibilityRole::Tablist)
-        .children(items.iter().enumerate().map(|(i, item)| {
-            let on_select = on_select.clone();
-            rail_item(item, waiting.clone()).on_press(move |_: &PressEvent| on_select(i))
-        }))
-        .child(view().w(px(space::SP_6)).h(px(HAIRLINE)).bg(color::LINE))
-        .child(
-            rail_button(body("+", color::FG_MUTED))
-                .border_dashed()
-                .border_color(color::LINE_STRONG)
-                .role(AccessibilityRole::Button)
-                .label("Add worker")
-                .on_press(move |_: &PressEvent| on_add()),
-        )
-        .child(view().flex_1())
-        .child(badge("⌘1–9", color::FG_DIM))
-}
-
-/// The rail's Settings button (components.md › Worker rail; specs/10-settings.md, rule 18):
-/// a 1px `line` divider `sp/6` wide, then the `gear` the size of a rail entry. Active (the
-/// Settings tab shows): `bg/2`, `line/strong` border and a 2px `fg/muted` left bar, never
-/// `accent`. Chain it after [`worker_rail`] to pin it to the rail bottom.
-///
-/// TBD: the `gear` icon (tokens.md › Icons) has no drawing in this crate yet; `⚙` stands in,
-/// and the label names it.
-pub fn rail_settings(active: bool, on_open: impl Fn() + 'static) -> View {
-    let (bg, border) = if active {
-        (color::BG_2, color::LINE_STRONG)
-    } else {
-        (color::BG_1, color::LINE)
-    };
-    let gear = interactive(
-        rail_button(body("⚙", if active { color::FG } else { color::FG_MUTED })),
-        false,
-        Focus::Ring,
-    )
-    .bg(bg)
-    .border_color(border)
-    .when(active, |b| {
-        b.border_l(px(FOCUS_BAR)).border_l_color(color::FG_MUTED)
-    })
-    .role(AccessibilityRole::Button)
-    .label("Settings")
-    .accessibility_state(selected_state(active))
-    .on_press(move |_: &PressEvent| on_open());
-    view()
-        .flex_none()
-        .items_center()
-        .gap(px(space::SP_2))
-        .child(view().w(px(space::SP_6)).h(px(HAIRLINE)).bg(color::LINE))
-        .child(gear)
-}
-
-fn rail_button(content: Text) -> View {
-    view()
-        .size(px(row::ROW_KEY))
-        .items_center()
-        .justify_center()
-        .rounded(px(radius::R_6))
-        .border(px(HAIRLINE))
-        .child(content)
-}
-
-fn rail_item(item: &RailItem, waiting: Reactive<bool>) -> View {
-    // The waiting agent runs on the picked worker; `∗` counts all workers.
-    let has_waiter = item.selected || item.status.is_none();
-    let fg = if item.status == Some(Status::Offline) {
-        color::FG_DIM
-    } else {
-        color::FG
-    };
-    let mono = typed(text(item.mono.clone()), typo::MONO_UI)
-        .font_weight(FontWeight(typo::HEADING.weight))
-        .text_color(fg);
-    let (bg, border) = if item.selected {
-        (color::BG_3, color::LINE_STRONG)
-    } else {
-        (color::BG_1, color::LINE)
-    };
-    interactive(rail_button(mono), item.selected, Focus::Ring)
-        .relative()
-        .role(AccessibilityRole::Tab)
-        .label(item.mono.clone())
-        .accessibility_state(selected_state(item.selected))
-        .bg(bg)
-        .border_color(border)
-        .when_some(item.status, |b, s| {
-            b.child(
-                view()
-                    .absolute()
-                    .right(px(3.0))
-                    .bottom(px(3.0))
-                    .child(state_glyph(s)),
-            )
+fn add_button(label: &str, chord: &str) -> View {
+    button(ButtonKind::Secondary, label, Some(chord), row::ROW_SM)
+        .flex_1()
+        .opacity(dim(true))
+        .accessibility_state(AccessibilityState {
+            disabled: true,
+            ..AccessibilityState::default()
         })
-        .when(has_waiter, |b| {
-            b.child(dynamic(move || waiting.get().then(|| wait_badge(1))))
-        })
-}
-
-fn wait_badge(n: u32) -> View {
-    view()
-        .absolute()
-        .top(px(-space::SP_1))
-        .right(px(-space::SP_1))
-        .min_w(px(RAIL_BADGE))
-        .h(px(RAIL_BADGE))
-        .px(px(3.0))
-        .rounded_full()
-        .items_center()
-        .justify_center()
-        .bg(state::WAITING)
-        .child(
-            badge(n.to_string(), color::BG_0)
-                .text_size(px(MONO_BADGE - 1.0))
-                .font_weight(FontWeight(700)),
-        )
 }
 
 /// Worker panel: worker card, filter, the sessions list, chord hints.
