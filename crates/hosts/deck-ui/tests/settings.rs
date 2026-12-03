@@ -68,8 +68,28 @@ fn an_invalid_relay_shows_its_code_and_keeps_the_value() -> Result<(), Box<dyn E
     app.submit("label:Home relay")?;
     app.wait_for("role:alert")?;
     app.wait_for("text:settings.pattern_mismatch")?;
-    // The previous value stays in effect (rule 25).
+    // The previous value stays in effect (rule 25); the field keeps what was typed.
     app.wait_for("text:registered")?;
+    let typed = app
+        .screen()
+        .input_text("label:Home relay")?
+        .map(str::to_owned);
+    assert_eq!(typed.as_deref(), Some("udp://relay.example.com:7400X"));
+    Ok(())
+}
+
+/// A pin written while the user types (rule 31) changes the Relay id row, not the draft.
+#[test]
+fn a_pin_written_while_typing_keeps_the_draft() -> Result<(), Box<dyn Error>> {
+    let mut app = start()?;
+    app.type_text("label:Home relay", "-eu")?;
+    app.press_key("mod+p")?;
+    app.wait_for("label:Relay id, read-only: 9c2e…41aa")?;
+    let typed = app
+        .screen()
+        .input_text("label:Home relay")?
+        .map(str::to_owned);
+    assert_eq!(typed.as_deref(), Some("udp://relay.example.com:7400-eu"));
     Ok(())
 }
 
