@@ -575,15 +575,6 @@ impl LinkCore {
         }
     }
 
-    /// Whether a QUIC connection holds `peer` (rule 33): then its `PeerAddr` is never
-    /// recycled.
-    pub fn holds(&self, peer: PeerAddr) -> bool {
-        self.peers
-            .node_at(peer)
-            .and_then(|node| self.peers.get(&node))
-            .is_some_and(|p| p.connections > 0)
-    }
-
     /// A QUIC connection on `peer` is gone (rule 33).
     pub fn release(&mut self, _now: Duration, peer: PeerAddr) {
         if let Some(p) = self.peer_at_mut(peer) {
@@ -698,5 +689,14 @@ impl LinkCore {
     /// Test view: the `PeerAddr` of `node`, if it is a link peer.
     pub fn peer_of(&self, node: &NodeId) -> Option<PeerAddr> {
         self.peers.get(node).map(|p| p.addr)
+    }
+
+    /// Test view: whether a QUIC connection holds `peer` (rule 33), so its `PeerAddr` is
+    /// never recycled.
+    pub fn holds(&self, peer: PeerAddr) -> bool {
+        self.peers
+            .node_at(peer)
+            .and_then(|node| self.peers.get(&node))
+            .is_some_and(|p| p.connections > 0)
     }
 }
