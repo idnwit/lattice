@@ -42,4 +42,4 @@ pub use mobile::{
 pub use ports::{PortRow, PortsTool, live_ports, ports_tool};
 
 pub use tools::{ToolTab, tool_tabs};
-pub use workers::{AgentRow, RailItem, Session, Worker, worker_panel, worker_rail};
+pub use workers::{AgentRow, RailItem, Session, Worker, rail_settings, worker_panel, worker_rail};

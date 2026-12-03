@@ -197,6 +197,37 @@ pub fn worker_rail(
         .child(badge("⌘1–9", color::FG_DIM))
 }
 
+/// The rail's Settings button (components.md › Worker rail; specs/10-settings.md, rule 18):
+/// a 1px `line` divider `sp/6` wide, then the `gear` the size of a rail entry. Active (the
+/// Settings tab shows): `bg/2`, `line/strong` border and a 2px `fg/muted` left bar, never
+/// `accent`. Chain it after [`worker_rail`] to pin it to the rail bottom.
+///
+/// TBD: the `gear` icon (tokens.md › Icons) has no drawing in this crate yet; `⚙` stands in,
+/// and the label names it.
+pub fn rail_settings(active: bool, on_open: impl Fn() + 'static) -> View {
+    let (bg, border) = if active {
+        (color::BG_2, color::LINE_STRONG)
+    } else {
+        (color::BG_1, color::LINE)
+    };
+    let gear = rail_button(body("⚙", if active { color::FG } else { color::FG_MUTED }))
+        .bg(bg)
+        .border_color(border)
+        .when(active, |b| {
+            b.border_l(px(FOCUS_BAR)).border_l_color(color::FG_MUTED)
+        })
+        .role(AccessibilityRole::Button)
+        .label("Settings")
+        .accessibility_state(selected_state(active))
+        .on_press(move |_: &PressEvent| on_open());
+    view()
+        .flex_none()
+        .items_center()
+        .gap(px(space::SP_2))
+        .child(view().w(px(space::SP_6)).h(px(HAIRLINE)).bg(color::LINE))
+        .child(gear)
+}
+
 fn rail_button(content: Text) -> View {
     view()
         .size(px(row::ROW_KEY))
