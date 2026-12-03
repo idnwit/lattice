@@ -30,6 +30,8 @@ mod tests_life;
 #[cfg(test)]
 mod tests_ping;
 #[cfg(test)]
+mod tests_scenarios;
+#[cfg(test)]
 mod views;
 
 use crate::core::FailKind;
@@ -444,8 +446,10 @@ impl LinkCore {
     /// Feeds one input at `now` and `wall` (UNIX ms). A QUIC datagram from a link peer comes
     /// back as a [`Delivery`] (rule 39).
     pub fn handle(&mut self, now: Duration, wall: u64, input: Input<'_>) -> Option<Delivery> {
+        // Rule 26; 10-netcore.md, rule 9: a wake also runs the `NetworkChanged` rules.
         if self.woke(now, wall) {
             self.wake(now, wall);
+            self.network_changed(now);
         }
         self.last = Some((now, wall));
         self.next_tick.get_or_insert(now);
