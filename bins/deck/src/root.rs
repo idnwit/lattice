@@ -262,33 +262,42 @@ fn workspace(deck: Deck) -> View {
         .on_split(move |axis| deck.split(axis));
     let mobile = computed(|| Layout::for_width(window().width.0) == Layout::Mobile);
     let unpaired = deck.pairing.workers;
+    // Settings is built once while it shows, not on every workspace change: a draft and
+    // focus in it survive.
+    let settings = computed(move || ws.with(Workspace::settings_active));
     view()
         .flex_1()
         .min_w(px(0.0))
         .min_h(px(0.0))
         .relative()
         .child(bar.render())
-        .child(dynamic(move || {
-            let mobile = mobile.get();
-            ws.with(|w| match w.tab() {
-                None if unpaired.with(|l| l.workers().is_empty()) => {
-                    crate::rail::no_worker(deck.pairing)
-                }
-                None => {
-                    let height = if mobile { row::ROW_TOUCH } else { row::ROW_MD };
-                    app_picker(&apps(), height, move |id| deck.open(&id))
-                }
-                Some(_) if w.settings_active() => crate::settings::settings_view(deck.settings),
-                Some(tab) if mobile => focused_page(deck, w, &tab.root, tab.focused),
-                Some(tab) => {
-                    let focused = tab.focused;
-                    let confirming = w.confirming;
-                    split_view(&tab.root, &|p: &Pane| {
-                        pane_view(deck, p, p.id == focused, confirming == Some(p.id), false)
-                    })
-                }
+        .child(
+            when(settings, move || {
+                crate::settings::settings_view(deck.settings)
             })
-        }))
+            .otherwise(move || {
+                dynamic(move || {
+                    let mobile = mobile.get();
+                    ws.with(|w| match w.tab() {
+                        None if unpaired.with(|l| l.workers().is_empty()) => {
+                            crate::rail::no_worker(deck.pairing)
+                        }
+                        None => {
+                            let height = if mobile { row::ROW_TOUCH } else { row::ROW_MD };
+                            app_picker(&apps(), height, move |id| deck.open(&id))
+                        }
+                        Some(tab) if mobile => focused_page(deck, w, &tab.root, tab.focused),
+                        Some(tab) => {
+                            let focused = tab.focused;
+                            let confirming = w.confirming;
+                            split_view(&tab.root, &|p: &Pane| {
+                                pane_view(deck, p, p.id == focused, confirming == Some(p.id), false)
+                            })
+                        }
+                    })
+                })
+            }),
+        )
         .child(crate::rail::dialog(deck.pairing))
 }
 
