@@ -9,7 +9,7 @@ const WORDS: usize = 32;
 
 /// Which counters of one session were seen.
 #[derive(Debug)]
-pub(super) struct Replay {
+pub(crate) struct Replay {
     /// The highest counter seen, plus one; 0 before the first.
     next: u64,
     /// Bit `c mod WINDOW` is set when counter `c` was seen.
@@ -27,7 +27,7 @@ impl Default for Replay {
 
 impl Replay {
     /// Whether `counter` is new and inside the window.
-    pub(super) fn fresh(&self, counter: u64) -> bool {
+    pub(crate) fn fresh(&self, counter: u64) -> bool {
         if counter >= self.next {
             return counter < u64::MAX;
         }
@@ -38,7 +38,7 @@ impl Replay {
     }
 
     /// Records `counter`, which [`Replay::fresh`] accepted.
-    pub(super) fn mark(&mut self, counter: u64) {
+    pub(crate) fn mark(&mut self, counter: u64) {
         if counter >= self.next {
             let gap = counter.saturating_sub(self.next);
             if gap >= WINDOW {

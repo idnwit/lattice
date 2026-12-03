@@ -1,9 +1,9 @@
 //! One link session: its keys, counters and replay window, and its age (16-link-handshake.md,
 //! rules 12, 19–21, 24–25).
 
-use super::noise::Hello;
-use super::origin::{Path, Source};
-use super::replay::Replay;
+use crate::noise::Hello;
+use crate::origin::{Path, Source};
+use crate::replay::Replay;
 use lattice_key::NodeId;
 use lattice_relay_proto::{AEAD_TAG_LEN, LinkData, LinkMsg, LinkRecord, SessionIndex};
 use snow::StatelessTransportState;
@@ -11,59 +11,78 @@ use std::time::Duration;
 
 /// Who started a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Role {
+pub enum Role {
+    /// It sent the `INIT`.
     Initiator,
+    /// It answered with the `RESP`.
     Responder,
 }
 
 /// The `CONFIRM`s an initiator still owes (rule 20).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Confirms {
+pub enum Confirms {
     /// One right before the first QUIC datagram, and one 50 ms after it.
     BeforeQuic,
     /// The last one, due then.
     Again(Duration),
+    /// None owed.
     Done,
 }
 
 /// A session: half-open on the responder until its first `DATA` (rule 20).
-pub(super) struct Session {
-    pub(super) node: NodeId,
-    pub(super) remote: SessionIndex,
+pub struct Session {
+    /// The peer.
+    pub node: NodeId,
+    /// The peer's session index, what our `DATA` names.
+    pub remote: SessionIndex,
     keys: StatelessTransportState,
-    pub(super) role: Role,
+    /// Who started it.
+    pub role: Role,
     /// The initiator's static key: crossing sessions converge on the lower (rule 21).
-    pub(super) initiator: [u8; 32],
+    pub initiator: [u8; 32],
     /// When its handshake ran, monotonic and wall (UNIX ms; rule 26).
-    pub(super) born: Duration,
-    pub(super) born_wall: u64,
+    pub born: Duration,
+    /// The wall clock then, UNIX ms.
+    pub born_wall: u64,
     /// When it was confirmed; `None` while half-open.
-    pub(super) confirmed: Option<Duration>,
-    pub(super) path: Path,
-    pub(super) source: Source,
+    pub confirmed: Option<Duration>,
+    /// The path it runs on.
+    pub path: Path,
+    /// The DoS source of its handshake (rule 16).
+    pub source: Source,
     /// The last record from the peer (rule 25).
-    pub(super) heard: Duration,
+    pub heard: Duration,
     /// The responder's copy of the `INIT` payload, stored at confirmation (rule 18).
-    pub(super) hello: Option<Hello>,
-    pub(super) confirms: Confirms,
+    pub hello: Option<Hello>,
+    /// The `CONFIRM`s still owed.
+    pub confirms: Confirms,
     next: u64,
     window: Replay,
 }
 
 /// What a new session starts from.
-pub(super) struct Born {
-    pub(super) node: NodeId,
-    pub(super) remote: SessionIndex,
-    pub(super) keys: StatelessTransportState,
-    pub(super) role: Role,
-    pub(super) initiator: [u8; 32],
-    pub(super) path: Path,
-    pub(super) source: Source,
-    pub(super) hello: Option<Hello>,
+pub struct Born {
+    /// The peer.
+    pub node: NodeId,
+    /// The peer's session index.
+    pub remote: SessionIndex,
+    /// The keys the handshake split.
+    pub keys: StatelessTransportState,
+    /// Who started it.
+    pub role: Role,
+    /// The initiator's static key.
+    pub initiator: [u8; 32],
+    /// The path its handshake ran on.
+    pub path: Path,
+    /// The DoS source of its handshake.
+    pub source: Source,
+    /// The `INIT` payload, kept by the responder.
+    pub hello: Option<Hello>,
 }
 
 impl Session {
-    pub(super) fn new(born: Born, now: Duration, wall: u64) -> Self {
+    /// A session born at `now` (monotonic) and `wall` (UNIX ms).
+    pub fn new(born: Born, now: Duration, wall: u64) -> Self {
         let initiator = born.role == Role::Initiator;
         Self {
             node: born.node,
@@ -89,13 +108,13 @@ impl Session {
     }
 
     /// The age of its keys.
-    pub(super) fn age(&self, now: Duration) -> Duration {
+    pub fn age(&self, now: Duration) -> Duration {
         now.saturating_sub(self.born)
     }
 
     /// A `DATA` with `record`, sealed under the next counter (rule 12). `None` once the
     /// counters run out.
-    pub(super) fn seal(&mut self, record: &LinkRecord) -> Option<Vec<u8>> {
+    pub fn seal(&mut self, record: &LinkRecord) -> Option<Vec<u8>> {
         let counter = self.next;
         if counter == u64::MAX {
             return None;
@@ -113,7 +132,7 @@ impl Session {
 
     /// The record of a `DATA` for this session, once per counter (rules 12, 21). Records it
     /// only when it decrypts.
-    pub(super) fn open(&mut self, data: &LinkData<'_>, now: Duration) -> Option<LinkRecord> {
+    pub fn open(&mut self, data: &LinkData<'_>, now: Duration) -> Option<LinkRecord> {
         let counter = data.counter();
         if !self.window.fresh(counter) {
             return None;

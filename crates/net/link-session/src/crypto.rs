@@ -2,7 +2,7 @@
 //! what `Noise_IK_25519_ChaChaPoly_BLAKE2s` needs, and WireGuard's keyed hashes and cookie
 //! sealing, which Noise does not define (16-link-handshake.md, rules 5, 9, 10, 12).
 
-use super::entropy::Draw;
+use crate::entropy::Draw;
 use blake2::digest::consts::U16;
 use blake2::digest::{Digest, FixedOutput as _, KeyInit as _, Update as _};
 use blake2::{Blake2s256, Blake2sMac};
@@ -24,13 +24,13 @@ const MAC1_LABEL: &[u8] = b"mac1----";
 const COOKIE_LABEL: &[u8] = b"cookie--";
 
 /// Gives `snow` our X25519, ChaChaPoly and BLAKE2s, and the randomness of one handshake.
-pub(super) struct Resolver {
+pub struct Resolver {
     draw: Draw,
 }
 
 impl Resolver {
     /// A resolver whose `Random` is `draw`: the OS in production, a seed in tests.
-    pub(super) fn new(draw: Draw) -> Self {
+    pub fn new(draw: Draw) -> Self {
         Self { draw }
     }
 }
@@ -127,7 +127,7 @@ struct ChaChaPoly {
 }
 
 /// The 96-bit AEAD nonce of `counter` (rule 12).
-pub(super) fn noise_nonce(counter: u64) -> [u8; 12] {
+pub fn noise_nonce(counter: u64) -> [u8; 12] {
     let mut nonce = [0; 12];
     let (_, low) = nonce.split_at_mut(4);
     low.copy_from_slice(&counter.to_le_bytes());
@@ -227,12 +227,12 @@ fn labelled(label: &[u8], data: &[u8; 32]) -> [u8; 32] {
 }
 
 /// The `mac1` key of a message to `receiver` (rule 9).
-pub(super) fn mac1_key(receiver: &[u8; 32]) -> [u8; 32] {
+pub fn mac1_key(receiver: &[u8; 32]) -> [u8; 32] {
     labelled(MAC1_LABEL, receiver)
 }
 
 /// Keyed BLAKE2s-128 (`mac1`, `mac2`, the cookie; rules 9, 10). The key is 16 or 32 bytes.
-pub(super) fn mac(key: &[u8], parts: &[&[u8]]) -> [u8; 16] {
+pub fn mac(key: &[u8], parts: &[&[u8]]) -> [u8; 16] {
     let Ok(mut mac) = Blake2sMac::<U16>::new_from_slice(key) else {
         // Never: every key here is 16 or 32 bytes, both valid BLAKE2s key lengths.
         return [0; 16];
@@ -244,12 +244,12 @@ pub(super) fn mac(key: &[u8], parts: &[&[u8]]) -> [u8; 16] {
 }
 
 /// Whether two macs are equal, in constant time.
-pub(super) fn mac_eq(a: &[u8; 16], b: &[u8; 16]) -> bool {
+pub(crate) fn mac_eq(a: &[u8; 16], b: &[u8; 16]) -> bool {
     a.ct_eq(b).into()
 }
 
 /// Seals a cookie for the `COOKIE_REPLY` of `sender`, the responder (rule 10).
-pub(super) fn seal_cookie(
+pub fn seal_cookie(
     sender: &[u8; 32],
     nonce: &[u8; 24],
     mac1: &[u8; 16],
@@ -269,7 +269,7 @@ pub(super) fn seal_cookie(
 }
 
 /// Opens the cookie of a `COOKIE_REPLY` from `sender` that answers our `mac1` (rule 10).
-pub(super) fn open_cookie(
+pub fn open_cookie(
     sender: &[u8; 32],
     nonce: &[u8; 24],
     mac1: &[u8; 16],

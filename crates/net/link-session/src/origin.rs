@@ -6,7 +6,7 @@ use std::net::{IpAddr, SocketAddr};
 
 /// One way to reach a peer (rule 37).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Path {
+pub enum Path {
     /// Raw datagrams to this address.
     Direct(SocketAddr),
     /// `SEND`/`RECV` through the registration at this relay address.
@@ -15,17 +15,17 @@ pub(super) enum Path {
 
 impl Path {
     /// A direct path; the address is canonical, so v4 and v4-mapped compare equal.
-    pub(super) fn direct(addr: SocketAddr) -> Self {
+    pub fn direct(addr: SocketAddr) -> Self {
         Self::Direct(canonical(addr))
     }
 
     /// A relay path through the relay at `relay`.
-    pub(super) fn relay(relay: SocketAddr) -> Self {
+    pub fn relay(relay: SocketAddr) -> Self {
         Self::Relay(canonical(relay))
     }
 
     /// The address it sends to: the peer's, or the relay's.
-    pub(super) fn addr(self) -> SocketAddr {
+    pub fn addr(self) -> SocketAddr {
         let (Self::Direct(a) | Self::Relay(a)) = self;
         a
     }
@@ -38,28 +38,35 @@ fn canonical(addr: SocketAddr) -> SocketAddr {
 /// A DoS source (rule 16): an IPv4 address, an IPv6 /48, or a relay registration and the
 /// `RECV` `src` it names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Source {
+pub enum Source {
+    /// An IPv4 address.
     V4([u8; 4]),
+    /// An IPv6 /48.
     V6([u8; 6]),
+    /// A relay address and the `RECV` `src`.
     Relay(SocketAddr, NodeId),
 }
 
 /// A frame's path, and on a relay path the `RECV` `src`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Origin {
-    pub(super) path: Path,
-    pub(super) src: Option<NodeId>,
+pub struct Origin {
+    /// The path it came on.
+    pub path: Path,
+    /// The `RECV` `src` on a relay path.
+    pub src: Option<NodeId>,
 }
 
 impl Origin {
-    pub(super) fn direct(from: SocketAddr) -> Self {
+    /// A raw datagram from `from`.
+    pub fn direct(from: SocketAddr) -> Self {
         Self {
             path: Path::direct(from),
             src: None,
         }
     }
 
-    pub(super) fn relayed(relay: SocketAddr, src: NodeId) -> Self {
+    /// A `RECV` from the relay at `relay` that names `src`.
+    pub fn relayed(relay: SocketAddr, src: NodeId) -> Self {
         Self {
             path: Path::relay(relay),
             src: Some(src),
@@ -67,7 +74,7 @@ impl Origin {
     }
 
     /// The source the limits count (rule 16).
-    pub(super) fn source(&self) -> Source {
+    pub fn source(&self) -> Source {
         match (self.path, self.src) {
             (Path::Relay(relay), Some(src)) => Source::Relay(relay, src),
             (Path::Direct(addr) | Path::Relay(addr), _) => match addr.ip() {
@@ -83,7 +90,7 @@ impl Origin {
 
     /// What a cookie is bound to (rule 10): the datagram's `ip:port`, or the relay's
     /// `ip:port` and the `RECV` `src`.
-    pub(super) fn cookie_input(&self) -> Vec<u8> {
+    pub(crate) fn cookie_input(&self) -> Vec<u8> {
         let (Path::Direct(addr) | Path::Relay(addr)) = self.path;
         let mut out = Vec::with_capacity(50);
         let ip = match addr.ip() {

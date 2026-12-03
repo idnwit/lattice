@@ -5,7 +5,7 @@
 )]
 
 use super::*;
-use crate::core::link::entropy::Entropy;
+use crate::entropy::Entropy;
 use snow::Builder;
 
 fn hex(s: &str) -> Vec<u8> {

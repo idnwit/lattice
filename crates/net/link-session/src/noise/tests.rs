@@ -5,8 +5,8 @@
 )]
 
 use super::*;
-use crate::core::link::entropy::Entropy;
-use crate::harness::key;
+use crate::entropy::Entropy;
+use crate::testkit::key;
 use lattice_relay_proto::LinkMsg;
 
 fn draw(seed: u8) -> Draw {

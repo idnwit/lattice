@@ -13,24 +13,28 @@ pub enum Entropy {
 
 /// One stream of draws: the core's own, or one handshake's (`snow`'s `Random`).
 #[derive(Clone)]
-pub(super) enum Draw {
+pub struct Draw(Stream);
+
+#[derive(Clone)]
+enum Stream {
     Os(fn(&mut [u8]) -> bool),
     Seeded { key: [u8; 32], next: u64 },
 }
 
 impl Draw {
-    pub(super) fn new(entropy: Entropy) -> Self {
-        match entropy {
-            Entropy::Os(fill) => Self::Os(fill),
-            Entropy::Seeded(key) => Self::Seeded { key, next: 0 },
-        }
+    /// The stream of `entropy`.
+    pub fn new(entropy: Entropy) -> Self {
+        Self(match entropy {
+            Entropy::Os(fill) => Stream::Os(fill),
+            Entropy::Seeded(key) => Stream::Seeded { key, next: 0 },
+        })
     }
 
     /// Fills `out`; false when the OS has no randomness.
-    pub(super) fn fill(&mut self, out: &mut [u8]) -> bool {
-        match self {
-            Self::Os(fill) => fill(out),
-            Self::Seeded { key, next } => {
+    pub(crate) fn fill(&mut self, out: &mut [u8]) -> bool {
+        match &mut self.0 {
+            Stream::Os(fill) => fill(out),
+            Stream::Seeded { key, next } => {
                 let mut hasher = blake3::Hasher::new_keyed(key);
                 hasher.update(&next.to_le_bytes());
                 hasher.finalize_xof().fill(out);
@@ -41,19 +45,19 @@ impl Draw {
     }
 
     /// `N` random bytes; `None` when the OS has no randomness.
-    pub(super) fn bytes<const N: usize>(&mut self) -> Option<[u8; N]> {
+    pub fn bytes<const N: usize>(&mut self) -> Option<[u8; N]> {
         let mut out = [0; N];
         self.fill(&mut out).then_some(out)
     }
 
     /// The stream for one handshake: the OS itself, or a key drawn from this seed.
-    pub(super) fn fork(&mut self) -> Option<Self> {
-        match self {
-            Self::Os(fill) => Some(Self::Os(*fill)),
-            Self::Seeded { .. } => Some(Self::Seeded {
+    pub fn fork(&mut self) -> Option<Self> {
+        match self.0 {
+            Stream::Os(fill) => Some(Self(Stream::Os(fill))),
+            Stream::Seeded { .. } => Some(Self(Stream::Seeded {
                 key: self.bytes()?,
                 next: 0,
-            }),
+            })),
         }
     }
 }
