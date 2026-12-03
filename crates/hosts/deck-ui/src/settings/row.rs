@@ -1,5 +1,7 @@
 //! Settings row (components.md › Settings row; specs/10-settings.md, rules 23–25).
 
+use std::rc::Rc;
+
 use nsh_core::prelude::*;
 
 use crate::components::{ButtonKind, Status, button, state_glyph};
@@ -30,31 +32,32 @@ pub(crate) struct SettingRow {
 
 /// Settings row: text on the left, `control` on the right. A modified row adds the
 /// `fg/muted` bar, `modified · default <value>`, and `↺` (`on_reset`).
+///
+/// The row follows `setting`; `control` is made once, so a field keeps its draft and focus
+/// while the text, the tags or the error change.
 pub(crate) fn settings_row(
-    setting: &SettingRow,
+    setting: Memo<SettingRow>,
     control: View,
     on_reset: impl Fn() + 'static,
 ) -> View {
-    let modified = setting.modified.is_some();
-    let title = hrow(space::SP_2)
-        .flex_wrap()
-        .child(body(format!("{} › ", setting.section), color::FG_MUTED))
-        .child(body(setting.title.clone(), color::FG).font_weight(FontWeight(600)))
-        .when_some(setting.scope.as_ref(), |t, s| t.child(scope_tag(s)))
-        .when_some(setting.modified.as_ref(), |t, d| {
-            t.child(meta(format!("modified · default {d}")).text_color(color::FG_MUTED))
-        });
+    let modified = move || setting.with(|s| s.modified.is_some());
+    let on_reset = Rc::new(on_reset);
     let text = view()
         .flex_1()
         .min_w(px(0.0))
         .gap(px(space::SP_1))
-        .child(title)
-        .child(meta(setting.key.clone()))
-        .child(body(setting.description.clone(), color::FG_MUTED));
-    let reset = button(ButtonKind::Secondary, "↺", None, row::ROW_SM)
-        .flex_none()
-        .label(format!("Reset {}", setting.title))
-        .on_press(move |_: &PressEvent| on_reset());
+        .child(dynamic(move || setting.with(title)))
+        .child(dynamic(move || setting.with(|s| meta(s.key.clone()))))
+        .child(dynamic(move || {
+            setting.with(|s| body(s.description.clone(), color::FG_MUTED))
+        }));
+    let reset = move || {
+        let on_reset = Rc::clone(&on_reset);
+        button(ButtonKind::Secondary, "↺", None, row::ROW_SM)
+            .flex_none()
+            .label(setting.with(|s| format!("Reset {}", s.title)))
+            .on_press(move |_: &PressEvent| on_reset())
+    };
     let right = view()
         .flex_none()
         .w(px(CONTROL_W))
@@ -63,11 +66,15 @@ pub(crate) fn settings_row(
             hrow(space::SP_1)
                 .justify_end()
                 .child(control)
-                .when(modified, |r| r.child(reset)),
+                .child(when(modified, reset)),
         )
-        .when_some(setting.error.as_ref(), |r, (code, message)| {
-            r.child(field_error(code, message))
-        });
+        .child(dynamic(move || {
+            setting.with(|s| {
+                s.error
+                    .as_ref()
+                    .map(|(code, message)| field_error(code, message))
+            })
+        }));
     view()
         .flex_row()
         .items_start()
@@ -77,11 +84,22 @@ pub(crate) fn settings_row(
         .pl(px(space::SP_4))
         .border_b(px(HAIRLINE))
         .border_color(color::LINE_SUBTLE)
-        .when(modified, |r| {
-            r.border_l(px(FOCUS_BAR)).border_l_color(color::FG_MUTED)
-        })
+        .border_l(move || px(if modified() { FOCUS_BAR } else { 0.0 }))
+        .border_l_color(color::FG_MUTED)
         .child(text)
         .child(right)
+}
+
+/// Breadcrumb, title, scope tag and `modified · default <value>`.
+fn title(setting: &SettingRow) -> View {
+    hrow(space::SP_2)
+        .flex_wrap()
+        .child(body(format!("{} › ", setting.section), color::FG_MUTED))
+        .child(body(setting.title.clone(), color::FG).font_weight(FontWeight(600)))
+        .when_some(setting.scope.as_ref(), |t, s| t.child(scope_tag(s)))
+        .when_some(setting.modified.as_ref(), |t, d| {
+            t.child(meta(format!("modified · default {d}")).text_color(color::FG_MUTED))
+        })
 }
 
 /// `User` / `This deck` chip.
@@ -111,18 +129,20 @@ fn field_error(code: &str, message: &str) -> View {
         )
 }
 
-/// Text field: `row/md`, `bg/1`, `line/strong` (`error` on an invalid value), mono. Enter
+/// Text field: `row/md`, `bg/1`, `line/strong` (`error` while `invalid`), mono. Enter
 /// submits the draft.
 pub(crate) fn text_field(
     name: &str,
     draft: Signal<String>,
-    invalid: bool,
+    invalid: impl Fn() -> bool + 'static,
     submit: impl Fn(String) + 'static,
 ) -> View {
-    let border = if invalid {
-        state::ERROR
-    } else {
-        color::LINE_STRONG
+    let border = move || {
+        if invalid() {
+            state::ERROR
+        } else {
+            color::LINE_STRONG
+        }
     };
     let field = typed(nsh_core::element::input(), typo::MONO_UI)
         .flex_1()

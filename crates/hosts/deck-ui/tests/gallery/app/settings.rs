@@ -2,7 +2,7 @@
 //! "Settings · Connectivity · states"; specs/02-connectivity.md › Relay status).
 //!
 //! `LATTICE_GALLERY=settings cargo run -p lattice-deck-ui --example gallery`. `⌘⇧T` and
-//! `Test relay` start a test; `mod+j` finishes it. The fixture accepts `none` and `udp://`
+//! `Test relay` start a test; `mod+j` finishes it; `mod+p` writes another pin. The fixture accepts `none` and `udp://`
 //! URLs in lower case; the deck checks the real pattern (`lattice-deck-core`).
 
 use std::rc::Rc;
@@ -28,6 +28,8 @@ struct Fixture {
     direct: bool,
     test: Test,
     error: bool,
+    /// The short pin the Relay id row shows.
+    pin: &'static str,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +58,7 @@ fn screen() -> View {
         direct: true,
         test: Test::Idle,
         error: false,
+        pin: "b41d…09ae",
     });
     let status = signal(status_of(&fixture.get_untracked()));
     let rows = signal(rows_of(&fixture.get_untracked(), scope.get_untracked()));
@@ -76,6 +79,8 @@ fn screen() -> View {
             }
         });
     });
+    // A pin written on first contact, while the user may be typing (rule 31).
+    on_key("mod+p", move |_| fixture.update(|f| f.pin = "9c2e…41aa"));
     let actions = ConnectivityActions {
         on_test: Rc::new(start),
         on_relay: Rc::new(move |t: String| {
@@ -223,7 +228,7 @@ fn rows_of(f: &Fixture, scope: EditScope) -> ConnectivityRows {
         relay_error: f
             .error
             .then(|| ("settings.pattern_mismatch".to_owned(), MISMATCH.to_owned())),
-        relay_id: (f.relay != "none").then(|| "b41d…09ae".to_owned()),
+        relay_id: (f.relay != "none").then(|| f.pin.to_owned()),
         direct: f.direct,
         direct_modified: (!f.direct).then(|| "true".to_owned()),
     }

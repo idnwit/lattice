@@ -70,7 +70,7 @@ pub fn connectivity_page(
             let test = Rc::clone(&test);
             status_block(&status.get(), move || test())
         }))
-        .child(dynamic(move || sections(&rows.get(), &actions)))
+        .child(sections(rows, &actions))
 }
 
 fn section(name: &str) -> View {
@@ -82,47 +82,61 @@ fn section(name: &str) -> View {
         .child(label(name.to_owned()))
 }
 
-fn sections(rows: &ConnectivityRows, actions: &ConnectivityActions) -> View {
-    let draft = signal(rows.relay.clone());
+/// The Relay and Path sections. Made once: the rows follow `rows`, and the Home relay
+/// field keeps its draft and focus while an error, a tag or a pin changes (rule 25).
+fn sections(rows: Signal<ConnectivityRows>, actions: &ConnectivityActions) -> View {
+    let draft = signal(rows.with_untracked(|r| r.relay.clone()));
+    // The draft follows the stored value only when that value changes: a save, a reset, or
+    // another scope.
+    let stored_relay = stored(draft.get_untracked());
+    effect(move || {
+        let relay = rows.with(|r| r.relay.clone());
+        if stored_relay.replace(relay.clone()) != relay {
+            draft.set(relay);
+        }
+    });
     let on_relay = Rc::clone(&actions.on_relay);
     let reset_relay = Rc::clone(&actions.on_reset_relay);
     let repin = Rc::clone(&actions.on_repin);
     let on_direct = Rc::clone(&actions.on_direct);
     let reset_direct = Rc::clone(&actions.on_reset_direct);
-    let (relay, relay_id, direct) = (relay_row(rows), relay_id_row(), direct_row(rows));
-    let pinned = rows.relay_id.clone();
-    let repin_button = button(ButtonKind::Secondary, "Re-pin", Some("⌘⇧R"), row::ROW_MD)
-        .flex_none()
-        .when(pinned.is_some(), |b| {
-            b.on_press(move |_: &PressEvent| repin())
-        });
-    let on = rows.direct;
-    let switch = toggle(on, true, "Upgrade to direct path".to_owned())
-        .on_press(move |_: &PressEvent| on_direct(!on));
+    let pinned = computed(move || rows.with(|r| r.relay_id.clone()));
+    let relay_id = view()
+        .flex_1()
+        .flex_row()
+        .gap(px(space::SP_1))
+        .child(dynamic(move || {
+            pinned.with(|p| read_only_value("Relay id", p.as_deref().unwrap_or("—")))
+        }))
+        .child(dynamic(move || {
+            let repin = Rc::clone(&repin);
+            button(ButtonKind::Secondary, "Re-pin", Some("⌘⇧R"), row::ROW_MD)
+                .flex_none()
+                .when(pinned.with(Option::is_some), |b| {
+                    b.on_press(move |_: &PressEvent| repin())
+                })
+        }));
+    let switch = dynamic(move || {
+        let on = rows.with(|r| r.direct);
+        let on_direct = Rc::clone(&on_direct);
+        toggle(on, true, "Upgrade to direct path".to_owned())
+            .on_press(move |_: &PressEvent| on_direct(!on))
+    });
+    let invalid = move || rows.with(|r| r.relay_error.is_some());
     view()
         .child(section("Relay"))
         .child(settings_row(
-            &relay,
-            text_field("Home relay", draft, rows.relay_error.is_some(), move |t| {
-                on_relay(t)
-            }),
+            computed(move || rows.with(relay_row)),
+            text_field("Home relay", draft, invalid, move |t| on_relay(t)),
             move || reset_relay(),
         ))
-        .child(settings_row(
-            &relay_id,
-            view()
-                .flex_1()
-                .flex_row()
-                .gap(px(space::SP_1))
-                .child(read_only_value(
-                    "Relay id",
-                    pinned.as_deref().unwrap_or("—"),
-                ))
-                .child(repin_button),
-            || {},
-        ))
+        .child(settings_row(computed(relay_id_row), relay_id, || {}))
         .child(section("Path"))
-        .child(settings_row(&direct, switch, move || reset_direct()))
+        .child(settings_row(
+            computed(move || rows.with(direct_row)),
+            view().child(switch),
+            move || reset_direct(),
+        ))
 }
 
 fn relay_row(rows: &ConnectivityRows) -> SettingRow {
