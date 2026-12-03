@@ -135,10 +135,10 @@ fn a_dial_at_the_home_relay_goes_through_send() {
         (PathKind::Relay, None)
     );
     let now = p.now();
-    p.session(a, CallId(5), p.id(b).unwrap());
+    p.session(a, CallId::new(5), p.id(b).unwrap());
     let out = p.outputs(a);
     assert!(out.contains(&LinkOutput::Session {
-        call: CallId(5),
+        call: CallId::new(5),
         result: Ok(reached.peer())
     }));
     let _ = now;
@@ -168,11 +168,11 @@ fn a_lost_resp_is_retried_from_the_init_until_the_budget() {
     p.run_for(Duration::from_secs(30));
     assert_eq!(sent(&p, INIT).len(), 5, "case=nothing after the budget");
     let now = p.now();
-    p.session(a, CallId(5), p.id(b).unwrap());
+    p.session(a, CallId::new(5), p.id(b).unwrap());
     assert_eq!(
         p.outputs(a),
         [LinkOutput::Session {
-            call: CallId(5),
+            call: CallId::new(5),
             result: Err(TransportError::Unreachable)
         }]
     );
@@ -184,11 +184,11 @@ fn a_lost_resp_is_retried_from_the_init_until_the_budget() {
 fn a_session_without_a_handshake_is_unreachable() {
     let mut p = Pipe::new();
     let a = p.add_node(1, None);
-    p.session(a, CallId(1), crate::harness::key(2).node_id());
+    p.session(a, CallId::new(1), crate::harness::key(2).node_id());
     assert_eq!(
         p.outputs(a),
         [LinkOutput::Session {
-            call: CallId(1),
+            call: CallId::new(1),
             result: Err(TransportError::Unreachable)
         }]
     );

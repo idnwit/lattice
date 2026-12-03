@@ -50,10 +50,8 @@ pub enum Source {
 /// A frame's path, and on a relay path the `RECV` `src`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Origin {
-    /// The path it came on.
-    pub path: Path,
-    /// The `RECV` `src` on a relay path.
-    pub src: Option<NodeId>,
+    path: Path,
+    src: Option<NodeId>,
 }
 
 impl Origin {
@@ -71,6 +69,16 @@ impl Origin {
             path: Path::relay(relay),
             src: Some(src),
         }
+    }
+
+    /// The path it came on.
+    pub fn path(&self) -> Path {
+        self.path
+    }
+
+    /// The `RECV` `src` on a relay path.
+    pub fn src(&self) -> Option<NodeId> {
+        self.src
     }
 
     /// The source the limits count (rule 16).

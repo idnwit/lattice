@@ -139,7 +139,7 @@ fn a_new_session_pokes_held_connections() {
     let a_id = p.id(a).unwrap();
     let a_addr = p.addr(a).unwrap();
     let b_addr = p.addr(b).unwrap();
-    let call = CallId(3);
+    let call = CallId::new(3);
     p.command(
         a,
         call,
