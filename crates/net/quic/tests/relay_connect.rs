@@ -193,6 +193,18 @@ async fn an_unpinned_node_pins_the_relay_id_on_first_contact() {
         .unwrap()
         .unwrap();
     assert_eq!(got.relay_id(), relay.relay_id());
+    assert!(got.last_ack().is_some(), "the REG_OK is an answer");
+    assert_eq!(got.rtt(), None, "no KEEPALIVE yet");
+    // specs/02-connectivity.md, rule 28: `Test relay` over the real socket and relay.
+    let tested = worker_link.test_home().await.unwrap();
+    let sampled = status.wait_for(|s| s.is_some_and(|s| s.rtt().is_some()));
+    let now = tokio::time::timeout(Duration::from_secs(5), sampled)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(now.rtt() <= Some(tested), "the sample is the test's PONG");
+    assert!(now.last_ack() > got.last_ack());
     let (deck, deck_link) = start(LinkConfig::relay(key(2), relay, bind)).await;
     let worker_id = worker.local_id();
     serve_one(worker);
