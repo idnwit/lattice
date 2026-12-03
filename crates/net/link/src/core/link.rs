@@ -166,6 +166,33 @@ impl CallId {
     }
 }
 
+/// Why a [`LinkCore`] could not start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkError {
+    /// The entropy source gave no random boot id (rule 7): a fixed one would repeat across
+    /// starts and let an old boot's `INIT`s pass the replay check (rule 18).
+    Entropy,
+}
+
+impl LinkError {
+    /// Stable code for logs and the UI.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Entropy => "link.entropy",
+        }
+    }
+}
+
+impl std::fmt::Display for LinkError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Entropy => f.write_str("no OS randomness for the link's boot id"),
+        }
+    }
+}
+
+impl std::error::Error for LinkError {}
+
 /// A `LinkHandle` request (15-link.md › Handle); step 3 has these two.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinkCall {
@@ -315,12 +342,23 @@ pub struct LinkCore {
 
 impl LinkCore {
     /// A core for `key`, registering at `home` (none in direct-only mode).
-    pub fn new(key: Arc<NodeKey>, home: Option<HomeRelay>, entropy: Entropy) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// [`LinkError::Entropy`] when `entropy` gives no boot id (rule 7).
+    pub fn new(
+        key: Arc<NodeKey>,
+        home: Option<HomeRelay>,
+        entropy: Entropy,
+    ) -> Result<Self, LinkError> {
         let mut draw = Draw::new(entropy);
-        let boot = draw.bytes().map_or(0, u64::from_be_bytes);
+        let boot = draw
+            .bytes()
+            .map(u64::from_be_bytes)
+            .ok_or(LinkError::Entropy)?;
         let secret = key.x25519_secret();
         let public = key.node_id().x25519_public().unwrap_or_default();
-        Self {
+        Ok(Self {
             mac1_key: crypto::mac1_key(&public),
             home: home.as_ref().map(HomeRelay::addr),
             regs: Regs::new(home),
@@ -344,7 +382,7 @@ impl LinkCore {
             transmits: VecDeque::new(),
             outputs: VecDeque::new(),
             work: Work::default(),
-        }
+        })
     }
 
     /// Feeds one input at `now` and `wall` (UNIX ms). A QUIC datagram from a link peer comes

@@ -5,8 +5,8 @@ mod core;
 pub mod harness;
 
 pub use crate::core::link::{
-    CallId, Delivery, Entropy, Input, LinkCall, LinkCore, LinkOutput, LinkReply, MAX_TRUSTED,
-    PeerAddr, Reached, Transmit, Trusted,
+    CallId, Delivery, Entropy, Input, LinkCall, LinkCore, LinkError, LinkOutput, LinkReply,
+    MAX_TRUSTED, PeerAddr, Reached, Transmit, Trusted,
 };
 pub use crate::core::netcore::{Action, Event, FailKind, NetCore, Nonces, Ready, Status, Step};
 pub use crate::core::vaddr::VirtualAddrs;

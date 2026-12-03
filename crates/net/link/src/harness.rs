@@ -138,8 +138,10 @@ impl Pipe {
 
     /// Adds a node at `addr`.
     pub fn add_node_at(&mut self, seed: u8, home: Option<usize>, addr: SocketAddr) -> usize {
-        let node = self.make_node(seed, home, addr);
-        self.nodes.push(node);
+        // Seeded entropy never fails, so the index is always a node's.
+        if let Some(node) = self.make_node(seed, home, addr) {
+            self.nodes.push(node);
+        }
         let i = self.nodes.len().saturating_sub(1);
         self.feed(i, Input::Timer);
         i
@@ -150,14 +152,16 @@ impl Pipe {
         let Some(addr) = self.addr(i) else {
             return;
         };
-        let node = self.make_node(seed, home, addr);
+        let Some(node) = self.make_node(seed, home, addr) else {
+            return;
+        };
         if let Some(slot) = self.nodes.get_mut(i) {
             *slot = node;
         }
         self.feed(i, Input::Timer);
     }
 
-    fn make_node(&mut self, seed: u8, home: Option<usize>, addr: SocketAddr) -> Node {
+    fn make_node(&mut self, seed: u8, home: Option<usize>, addr: SocketAddr) -> Option<Node> {
         let key = Arc::new(key(seed));
         let id = key.node_id();
         let home = home
@@ -167,13 +171,13 @@ impl Pipe {
         let mut entropy = [seed; 32];
         let (head, _) = entropy.split_at_mut(8);
         head.copy_from_slice(&self.boots.to_be_bytes());
-        Node {
-            core: LinkCore::new(key, home, Entropy::Seeded(entropy)),
+        Some(Node {
+            core: LinkCore::new(key, home, Entropy::Seeded(entropy)).ok()?,
             addr,
             id,
             outputs: Vec::new(),
             quic: Vec::new(),
-        }
+        })
     }
 
     /// Node `i`'s core.

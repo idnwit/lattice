@@ -63,7 +63,7 @@ Sans-IO `LinkCore`, one caller: `Node`, in the owner task. Every call takes `&mu
 
 | Call | Meaning |
 |---|---|
-| `new(key, LinkConfig, seeds)` | Home relay or none, direct-only mode; in tests, seeds for nonces, ephemerals, indexes and cookie secrets |
+| `new(key, LinkConfig, seeds) -> Result<LinkCore, LinkError>` | Home relay or none, direct-only mode; in tests, seeds for nonces, ephemerals, indexes and cookie secrets. Fails `link.entropy` when the OS gives no randomness for the boot id (16-link-handshake.md, rule 7) |
 | `handle(now, wall, input) -> Option<Delivery>` | `Datagram{from, bytes}`, `Timer`, `NetworkChanged`, `SendFailed{to, kind}`. QUIC comes back as `Delivery{peer: PeerAddr, range}` |
 | `send(now, peer, bytes) -> Option<Transmit>` | Wraps `bytes` on the peer's current path at once; `None` drops it |
 | `poll_transmit(now) -> Option<Transmit>` | Registrations, keepalives, handshakes, cookie replies, `UNKNOWN_INDEX`, session records (pings, candidates, punch pings) |
