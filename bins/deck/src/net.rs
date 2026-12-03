@@ -108,16 +108,18 @@ impl DeckNet {
     }
 
     /// Moves the home registration to the relay of `settings`, live (specs/10-settings.md,
-    /// rule 29a): registers there at once, or ends it for `none`. Returns the address the link
-    /// registers at.
+    /// rule 29a): registers at `addr` at once, or ends it for `none`. `addr` is the relay's
+    /// address as resolved beforehand ([`resolve_relay`]), off the owner's loop. Returns the
+    /// address the link registers at.
     ///
     /// # Errors
     ///
-    /// `relay.unresolved`: the home registration ends, and the contact waits for a relay
-    /// that registers.
+    /// `relay.unresolved` (`addr` is `None`): the home registration ends, and the contact
+    /// waits for a relay that registers.
     pub(crate) async fn set_relay(
         &self,
         settings: &DeckSettings,
+        addr: Option<SocketAddr>,
     ) -> Result<Option<SocketAddr>, &'static str> {
         let DeckRelay::Relay { at, .. } = settings.relay() else {
             self.home.send_replace(None);
@@ -125,7 +127,7 @@ impl DeckNet {
             return Ok(None);
         };
         self.home.send_replace(Some(at.clone()));
-        let Ok(addr) = resolve(at, RELAY_UNRESOLVED).await else {
+        let Some(addr) = addr else {
             self.applied(self.link.clear_home().await, "home relay unresolved");
             return Err(RELAY_UNRESOLVED);
         };
@@ -287,6 +289,12 @@ fn pin_saved(at: &HostPort, id: NodeId, done: std::io::Result<()>) {
 
 /// Code of a home relay whose host does not resolve.
 pub(crate) const RELAY_UNRESOLVED: &str = "relay.unresolved";
+
+/// The home relay's address for [`DeckNet::set_relay`]; `None` when it does not resolve.
+/// `Send`: it runs in a task of its own, so a slow lookup stalls nothing.
+pub(crate) async fn resolve_relay(at: HostPort) -> Option<SocketAddr> {
+    resolve(&at, RELAY_UNRESOLVED).await.ok()
+}
 
 /// The first IPv4 address of `at` in resolver order: the deck socket binds IPv4
 /// (specs/02-connectivity.md, rule 19a step 1). `code` names the failure.

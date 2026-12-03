@@ -231,6 +231,8 @@ impl ConnCore {
         self.last_ack = None;
         self.pin_asked = false;
         self.retry_at = None;
+        // The old relay's statuses count for nothing until the link moved.
+        self.resolved = None;
         if self.net == NetState::Bound {
             vec![Effect::SetRelay(self.settings.clone())]
         } else {
