@@ -74,21 +74,10 @@ pub fn worker_rail(
 /// TBD: the `gear` icon (tokens.md › Icons) has no drawing in this crate yet; `⚙` stands in,
 /// and the label names it.
 pub fn rail_settings(active: bool, on_open: impl Fn() + 'static) -> View {
-    let (bg, border) = if active {
-        (color::BG_2, color::LINE_STRONG)
-    } else {
-        (color::BG_1, color::LINE)
-    };
-    let gear = interactive(
+    let gear = rail_selected(
         rail_button(body("⚙", if active { color::FG } else { color::FG_MUTED })),
-        false,
-        Focus::Ring,
+        active,
     )
-    .bg(bg)
-    .border_color(border)
-    .when(active, |b| {
-        b.border_l(px(FOCUS_BAR)).border_l_color(color::FG_MUTED)
-    })
     .role(AccessibilityRole::Button)
     .label("Settings")
     .accessibility_state(selected_state(active))
@@ -99,6 +88,24 @@ pub fn rail_settings(active: bool, on_open: impl Fn() + 'static) -> View {
         .gap(px(space::SP_2))
         .child(view().w(px(space::SP_6)).h(px(HAIRLINE)).bg(color::LINE))
         .child(gear)
+}
+
+/// A rail button's interaction states. Selected (components.md › Interaction states, Worker
+/// rail entry): `bg/2`, 1px `line/strong` border and a 2px `fg/muted` left bar, never
+/// `accent` (accent marks focus only). Otherwise `bg/1` and `line`.
+fn rail_selected(button: View, selected: bool) -> View {
+    let (bg, border) = if selected {
+        (color::BG_2, color::LINE_STRONG)
+    } else {
+        (color::BG_1, color::LINE)
+    };
+    // Not `interactive`'s selected: that keeps `bg/3`, the rule of rows and tabs.
+    interactive(button, false, Focus::Ring)
+        .bg(bg)
+        .border_color(border)
+        .when(selected, |b| {
+            b.border_l(px(FOCUS_BAR)).border_l_color(color::FG_MUTED)
+        })
 }
 
 fn rail_button(content: Text) -> View {
@@ -122,18 +129,11 @@ fn rail_item(item: &RailItem, waiting: Reactive<bool>) -> View {
     let mono = typed(text(item.mono.clone()), typo::MONO_UI)
         .font_weight(FontWeight(typo::HEADING.weight))
         .text_color(fg);
-    let (bg, border) = if item.selected {
-        (color::BG_3, color::LINE_STRONG)
-    } else {
-        (color::BG_1, color::LINE)
-    };
-    interactive(rail_button(mono), item.selected, Focus::Ring)
+    rail_selected(rail_button(mono), item.selected)
         .relative()
         .role(AccessibilityRole::Tab)
         .label(item.mono.clone())
         .accessibility_state(selected_state(item.selected))
-        .bg(bg)
-        .border_color(border)
         .when_some(item.status, |b, s| {
             b.child(
                 view()
