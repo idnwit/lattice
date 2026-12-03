@@ -28,9 +28,9 @@ deny = [
     { name = "lattice-proc-state", wrappers = ["latticed-proc"] },
     # Adapters: only binaries pick concrete I/O; hosts, contracts and the UI never do (rule 3).
     { name = "lattice-quic", wrappers = ["latticed", "lattice-deck"] },
-    # The link under the QUIC node (D64): only lattice-quic runs over it, until bins hold its
-    # handle (15-link.md › Edges, step 5).
-    { name = "lattice-link", wrappers = ["lattice-quic"] },
+    # The link under the QUIC node (D64), and its handle in the bins (15-link.md › Edges,
+    # step 5). Hosts, contracts and the UI never reach it.
+    { name = "lattice-link", wrappers = ["latticed", "lattice-deck", "lattice-quic"] },
     # The link's session crypto (D64, open question 11): only the link runs it.
     { name = "lattice-link-session", wrappers = ["lattice-link"] },
     { name = "lattice-wasm", wrappers = ["latticed", "lattice-deck"] },
