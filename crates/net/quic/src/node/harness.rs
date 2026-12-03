@@ -56,7 +56,7 @@ struct InFlight {
 
 /// Nodes, `0` (the deck) and `1` (the worker) first, and the pipe between them.
 pub(super) struct Harness {
-    epoch: Instant,
+    pub(super) epoch: Instant,
     pub(super) now: Duration,
     pub(super) peers: Vec<Peer>,
     wire: Vec<InFlight>,

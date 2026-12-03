@@ -121,6 +121,10 @@ No reply is bigger than its request: `RESP` 89 and `COOKIE_REPLY` 61 answer a 18
 51. A restarted node first registers at its home relay; the relay drops `SEND` to it until then (Relay rule 12). Then a surviving peer's next `PING` (within one `TICK`) gets `UNKNOWN_INDEX`, the surviving side sends an `INIT` (rule 23), and the completed handshake pokes its connections (rule 27). The poke meets no connection at the restarted node, whose stateless reset goes back through the link.
 52. Bound, whichever side restarted and for every surviving peer: within `TICK` plus 3 deck–worker RTTs after the restarted node's `REG_OK`. A restarted dialer also redials, which ends the same way.
 
+## Inbound QUIC
+
+53. A session admits QUIC (rule 39), but the inbound connections a peer may open are capped: 12-node.md, rule 25.
+
 ## Invariants
 
 Checks per [.rules/verification.md](../../.rules/verification.md). Module: `lattice-link`, two-`LinkCore` harness unless named.

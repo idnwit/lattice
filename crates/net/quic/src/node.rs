@@ -41,6 +41,8 @@ mod harness;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_inbound;
+#[cfg(test)]
 mod tests_lifecycle;
 #[cfg(test)]
 mod tests_link;
@@ -59,6 +61,14 @@ pub(crate) const SHUTDOWN_WAIT: Duration = Duration::from_secs(1);
 
 /// Endpoint answers held at most while the socket would block (proposed).
 const RESPONSES_MAX: usize = 64;
+
+/// Inbound connections one link peer may hold in their handshake or waiting for `accept`
+/// (12-node.md, rule 25; proposed). More Initials from it are refused.
+pub(crate) const INBOUND_PER_PEER: usize = 4;
+
+/// Inbound connections all link peers may hold in their handshake or waiting for `accept`
+/// (12-node.md, rule 25; proposed).
+pub(crate) const INBOUND_MAX: usize = 64;
 
 /// One UDP datagram to send.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -302,10 +312,14 @@ impl Node {
     }
 
     /// An Initial from a link peer opens an inbound connection, unless the node drains
-    /// (15-link.md, rule 16).
+    /// (15-link.md, rule 16) or the inbound caps are reached (rule 25).
     fn incoming(&mut self, at: Instant, incoming: Incoming) {
         self.buf.clear();
-        if self.drain.is_some() || !self.transport_alive {
+        let full = self.inbound_full(PeerAddr::of(incoming.remote_address()));
+        if full || self.drain.is_some() || !self.transport_alive {
+            if full {
+                tracing::debug!("inbound cap reached: refused");
+            }
             let t = self.endpoint.refuse(incoming, &mut self.buf);
             self.respond(at, t.destination, t.size);
             return;
@@ -321,6 +335,25 @@ impl Node {
                 }
             }
         }
+    }
+
+    /// Whether a new inbound connection from `peer` would pass [`INBOUND_PER_PEER`] or
+    /// [`INBOUND_MAX`]: those in their handshake or waiting for `accept` count (rule 25).
+    fn inbound_full(&self, peer: Option<PeerAddr>) -> bool {
+        let pending = self.conns.values().filter(|c| {
+            !c.dialed
+                && c.lost.is_none()
+                && c.quinn.is_some()
+                && (!c.established || self.accepted.contains(&c.key))
+        });
+        let (mut all, mut theirs) = (0usize, 0usize);
+        for c in pending {
+            all = all.saturating_add(1);
+            if c.peer_addr == peer {
+                theirs = theirs.saturating_add(1);
+            }
+        }
+        all >= INBOUND_MAX || theirs >= INBOUND_PER_PEER
     }
 
     fn insert(

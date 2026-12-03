@@ -126,6 +126,17 @@ TBD: byte-level determinism. Remaining sources: quinn-proto `rand::rng()` in `tr
 
 Lost with the `quinn` crate: quinn-udp GSO, GRO and ECN. Acceptable at the fixed 1200-byte relay MTU (01-transport.md, Paths rule 7).
 
+## Inbound caps
+
+25. A link peer in grace, or a malicious relay, could open inbound connections without end. So `Node` caps the inbound connections in their handshake or waiting for `accept`:
+
+    | Constant | Value (proposed) | Counts |
+    |---|---|---|
+    | `INBOUND_PER_PEER` | 4 | per `PeerAddr` |
+    | `INBOUND_MAX` | 64 | all link peers |
+
+    An Initial past either cap gets `Endpoint::refuse`, sent back through the link. Dialed connections and accepted ones a host took do not count. The accept queue is bounded by `INBOUND_MAX`. Check: `an_inbound_flood_from_one_peer_is_capped`, `inbound_floods_from_many_peers_are_capped`.
+
 ## Invariants
 
 Checks per [.rules/verification.md](../../.rules/verification.md). All are harness tests (rule 23), `lattice-quic`.
