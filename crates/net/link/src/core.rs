@@ -48,6 +48,7 @@ mod tests {
             ("core.rs", include_str!("core.rs")),
             ("link.rs", include_str!("core/link.rs")),
             ("link/dial.rs", include_str!("core/link/dial.rs")),
+            ("link/direct.rs", include_str!("core/link/direct.rs")),
             ("link/home.rs", include_str!("core/link/home.rs")),
             ("link/inbound.rs", include_str!("core/link/inbound.rs")),
             ("link/peers.rs", include_str!("core/link/peers.rs")),

@@ -183,6 +183,12 @@ impl Node {
         self.link.set_lan(addrs);
     }
 
+    /// Direct paths on or off (13-path-control.md, rule 37).
+    pub(crate) fn set_direct(&mut self, at: Instant, direct: lattice_link::Direct) {
+        self.link
+            .set_direct(at.saturating_duration_since(self.epoch), direct);
+    }
+
     pub(crate) fn relay_statuses(&self) -> Vec<RelayStatus> {
         self.link.relay_statuses()
     }

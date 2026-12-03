@@ -11,6 +11,7 @@
 )]
 
 mod dial;
+mod direct;
 mod home;
 mod inbound;
 mod peers;
@@ -24,6 +25,8 @@ mod timers;
 mod tests;
 #[cfg(test)]
 mod tests_dial;
+#[cfg(test)]
+mod tests_direct;
 #[cfg(test)]
 mod tests_dos;
 #[cfg(test)]
@@ -45,6 +48,7 @@ use crate::core::FailKind;
 use crate::core::relay::{HomeRelay, RelayStatus, RelayTestError};
 use budget::{Budget, Cookies};
 use dial::{Attempt, Dial, Wait};
+pub use direct::Direct;
 use entropy::Draw;
 pub use entropy::Entropy;
 use lattice_key::{NodeId, NodeKey, X25519Secret};
@@ -231,6 +235,8 @@ pub enum LinkCall {
     /// Test the home relay now: the RTT of its next answer (specs/02-connectivity.md,
     /// rule 28).
     TestHome,
+    /// Turn direct paths on or off (13-path-control.md, rule 37).
+    SetDirect(Direct),
 }
 
 /// What a dial reached (rules 45–46).
@@ -280,6 +286,8 @@ pub enum LinkReply {
     HomeSet,
     /// The end of a [`LinkCall::TestHome`]: the RTT, or why none.
     Tested(Result<Duration, RelayTestError>),
+    /// The end of a [`LinkCall::SetDirect`].
+    DirectSet,
 }
 
 /// One output (15-link.md › Link API).
@@ -381,6 +389,8 @@ pub struct LinkCore {
     cand_seq: u64,
     /// Relay tests waiting for the home relay's answer (specs/02-connectivity.md, rule 28).
     home_tests: Vec<home::HomeTest>,
+    /// Direct paths on or off (13-path-control.md, rule 37).
+    direct: Direct,
     /// Every record sealed, with its peer (tests read the plaintext).
     #[cfg(test)]
     sealed: Vec<(NodeId, lattice_relay_proto::LinkRecord)>,
@@ -465,6 +475,7 @@ impl LinkCore {
             lan: Vec::new(),
             cand_seq: 0,
             home_tests: Vec::new(),
+            direct: Direct::On,
             #[cfg(test)]
             sealed: Vec::new(),
         })
@@ -687,6 +698,8 @@ impl LinkCore {
     /// token (rule 47).
     fn wrap(&self, path: Path, node: NodeId, bytes: Vec<u8>) -> Option<Transmit> {
         match path {
+            // 13-path-control.md, rule 37: nothing goes out on a direct path while off.
+            Path::Direct(_) if self.direct_off() => None,
             Path::Direct(to) => Some(Transmit { to, bytes }),
             Path::Relay(relay) => self.regs.wrap(relay, node, &bytes),
         }
@@ -704,6 +717,7 @@ impl LinkCore {
         let mut bytes = Vec::new();
         msg.encode(&mut bytes);
         match (origin.path(), origin.src()) {
+            (Path::Direct(_), _) if self.direct_off() => {}
             (Path::Direct(to), _) => self.transmits.push_back(Transmit { to, bytes }),
             (Path::Relay(_), Some(src)) => self.push(origin.path(), src, bytes),
             (Path::Relay(_), None) => {}

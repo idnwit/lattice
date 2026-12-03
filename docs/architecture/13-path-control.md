@@ -118,7 +118,7 @@ The signed form `[0x32][dst node_id 32][seq 8][n 1][addr 18 × n][sig 64]` of br
     - no punch round runs or waits;
     - a raw `PING` gets no `PONG`, and a raw `PONG` makes no path and counts for none.
 
-    Turning it off removes every direct path at once. A peer whose current path was direct moves to its relay path in the same step, on the same connection (rule 21), and its `Status` pokes. A peer with no relay path has no path left and stalls. Turning it back on announces our candidates at once to every connected peer with a relay path (rule 28). That announce starts a punch round, within rule 30's 30 s limit.
+    Turning it off removes every direct path at once. A peer whose current path was direct moves to its relay path in the same step, on the same connection (rule 21), and its `Status` pokes. A peer with no relay path has no path left and stalls. Turning it back on announces our candidates at once to every connected peer with a relay path (rule 28). That announce starts a punch round, within rule 30's 30 s limit. The round pings the candidates the peer gave before off; a list it sent while off was dropped (TBD: keep a list received while off for the next round, so a peer whose list changed then is punched too?).
 
 ## Kept and removed
 

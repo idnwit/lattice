@@ -148,6 +148,11 @@ impl LinkCore {
                 self.outputs.push_back(LinkOutput::Reply { call, reply });
             }
             LinkCall::TestHome => self.test_home(now, call),
+            LinkCall::SetDirect(direct) => {
+                self.set_direct(now, direct);
+                let reply = LinkReply::DirectSet;
+                self.outputs.push_back(LinkOutput::Reply { call, reply });
+            }
         }
     }
 
@@ -481,6 +486,10 @@ impl LinkCore {
         path: Path,
         cookie: Option<[u8; 16]>,
     ) -> Option<()> {
+        // 13-path-control.md, rule 37: no direct `INIT` while off.
+        if self.direct_off() && matches!(path, Path::Direct(_)) {
+            return None;
+        }
         let responder = node.x25519_public().ok()?;
         let draw = self.draw.fork()?;
         let index = self.new_index()?;

@@ -157,6 +157,9 @@ impl LinkCore {
     /// Rule 28: our list to a connected peer with a relay path, on its current path; an
     /// unchanged list keeps its `seq`. Starts a punch round (rule 30).
     pub(super) fn announce(&mut self, now: Duration, node: NodeId) {
+        if self.direct_off() {
+            return;
+        }
         let relayed = self.peers.get(&node).is_some_and(|p| {
             p.connections > 0 && p.paths.iter().any(|q| matches!(q, Path::Relay(_)))
         });
@@ -188,6 +191,9 @@ impl LinkCore {
 
     /// Our outgoing list to `node`, as a session record on its current path.
     fn send_list(&mut self, now: Duration, node: NodeId) {
+        if self.direct_off() {
+            return;
+        }
         let out = self.peers.get(&node).and_then(|p| p.punch.out.clone());
         let Some(list) = out.and_then(|o| Candidates::try_new(o.list).map(|l| (o.seq, l))) else {
             return;
@@ -216,6 +222,9 @@ impl LinkCore {
         seq: u64,
         list: &Candidates,
     ) {
+        if self.direct_off() {
+            return;
+        }
         let Some(peer) = self.peers.get_mut(&node).filter(|p| p.connections > 0) else {
             return;
         };
@@ -277,6 +286,9 @@ impl LinkCore {
     /// Rule 30: a round for a connected peer, with its full budget; within [`ROUND_GAP`] of
     /// the last one it waits until then.
     pub(super) fn start_round(&mut self, now: Duration, node: NodeId) {
+        if self.direct_off() {
+            return;
+        }
         let Some(peer) = self.peers.get_mut(&node).filter(|p| p.connections > 0) else {
             return;
         };

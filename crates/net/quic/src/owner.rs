@@ -73,10 +73,12 @@ fn build(parts: LinkParts) -> Result<(Owner, TransportParts), TransportError> {
         socket,
         lan,
         port,
+        direct,
     } = parts;
     let local_id = key.node_id();
     let mut node = Node::new(key, Instant::now(), None, home)?;
     node.set_lan(lan.list());
+    node.set_direct(Instant::now(), direct);
     port.publish(node.relay_statuses());
     let (cmd_tx, cmd_rx) = mpsc::channel(CMD_CAPACITY);
     let (net_tx, net_rx) = watch::channel(0);

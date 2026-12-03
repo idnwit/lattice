@@ -334,6 +334,10 @@ impl LinkCore {
             self.seal_to(index, path, LinkRecord::Pong(t));
             return;
         };
+        // 13-path-control.md, rule 37: no `PONG` from a direct path while off.
+        if self.direct_off() {
+            return;
+        }
         let Some(peer) = self.peers.get(&node) else {
             return;
         };
@@ -357,6 +361,10 @@ impl LinkCore {
         let stamp = self.stamp(now);
         let rtt = Duration::from_micros(stamp.wrapping_sub(t));
         let path = origin.path();
+        // 13-path-control.md, rule 37: a direct `PONG` counts for nothing while off.
+        if self.direct_off() && matches!(path, Path::Direct(_)) {
+            return;
+        }
         let Some(peer) = self.peers.get_mut(&node) else {
             return;
         };
