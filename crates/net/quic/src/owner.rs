@@ -5,19 +5,17 @@
 //! change counter and the clock, feeds each to [`Node`] with `now` and `wall` read once,
 //! carries out the outputs, and pulls datagrams while the socket is writable.
 
-use crate::msg::{CallId, ConnKey, Signal, Value};
+use crate::msg::{CallId, Cmd, ConnKey, Signal, Value};
 use crate::node::{Input, Node, Output, Pull, Transmit};
 use bytes::BytesMut;
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
-use lattice_key::NodeKey;
-use lattice_link::{LinkSocket, Sent};
-use lattice_transport::{HomeRelay, RelayStatus, TransportError};
+use lattice_link::{LinkParts, LinkPort, LinkReply, LinkSocket, PortCall, Sent};
+use lattice_transport::TransportError;
 use std::collections::{BTreeMap, VecDeque};
 use std::future::Future;
 use std::net::SocketAddr;
 use std::pin::Pin;
-use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -26,7 +24,7 @@ mod parts;
 mod tests;
 mod wrap;
 
-pub(crate) use parts::{Call, CmdTx, ConnParts, RelayWatches, Reply, StreamParts, TransportParts};
+pub(crate) use parts::{Call, CmdTx, ConnParts, Reply, StreamParts, TransportParts};
 
 /// Transmits pulled per loop iteration (12-node.md, rule 6; proposed).
 const LOOP_BUDGET: usize = 64;
@@ -54,73 +52,67 @@ enum Wake {
 /// One wait of the loop.
 type SignalFuture = Pin<Box<dyn Future<Output = Option<Wake>> + Send>>;
 
-/// Binds the socket, starts the owner task, and returns the transport handle's parts.
+/// Starts the owner task on the link's socket and returns the transport handle's parts.
 ///
 /// # Errors
 ///
-/// [`TransportError::Io`] when the socket cannot bind or the TLS config fails.
-pub(crate) async fn spawn(
-    key: Arc<NodeKey>,
-    bind: SocketAddr,
-    home: Option<HomeRelay>,
-) -> Result<TransportParts, TransportError> {
-    let (owner, transport) = build(key, bind, home).await?;
+/// [`TransportError::Io`] when the TLS config fails or the OS gives no randomness.
+pub(crate) fn spawn(parts: LinkParts) -> Result<TransportParts, TransportError> {
+    let (owner, transport) = build(parts)?;
+    let addr = owner.socket.local_addr().ok();
     tokio::spawn(Box::pin(owner.run()));
-    tracing::info!(addr = %transport.local_addr, "quic node bound");
+    tracing::info!(?addr, "quic node started");
     Ok(transport)
 }
 
 /// The owner, not yet running, and its transport handle's parts.
-async fn build(
-    key: Arc<NodeKey>,
-    bind: SocketAddr,
-    home: Option<HomeRelay>,
-) -> Result<(Owner, TransportParts), TransportError> {
-    let io = |e: std::io::Error| TransportError::Io(e.to_string());
-    let socket = LinkSocket::bind(bind).await.map_err(io)?;
-    let local_addr = socket.local_addr().map_err(io)?;
+fn build(parts: LinkParts) -> Result<(Owner, TransportParts), TransportError> {
+    let LinkParts {
+        key,
+        home,
+        socket,
+        port,
+    } = parts;
     let local_id = key.node_id();
     let node = Node::new(key, Instant::now(), None, home)?;
-    let statuses = node.relay_statuses();
-    let home_tx = match (home, statuses.first()) {
-        (Some(_), Some(first)) => Some(watch::Sender::new(*first)),
-        _ => None,
-    };
-    let (all_tx, all_rx) = watch::channel(statuses);
-    let watches = RelayWatches {
-        all: all_rx,
-        home: home_tx.as_ref().map(watch::Sender::subscribe),
-    };
+    port.publish(node.relay_statuses());
     let (cmd_tx, cmd_rx) = mpsc::channel(CMD_CAPACITY);
     let (net_tx, net_rx) = watch::channel(0);
     let (drop_tx, drop_rx) = oneshot::channel::<()>();
-    let mut owner = Owner::new(node, socket, cmd_rx, cmd_tx.clone(), net_rx);
-    owner.relays = Some((all_tx, home_tx));
+    let transport = TransportParts {
+        cmd: cmd_tx.clone(),
+        local_id,
+        network: net_tx,
+        home: port.home(),
+        dropped: drop_tx,
+    };
+    let owner = Owner::new(node, socket, port, cmd_rx, cmd_tx, net_rx);
     owner.signals.push(Box::pin(async move {
         // Sent or dropped, the transport handle is gone (rule 20).
         let _gone = drop_rx.await;
         Some(Wake::Signal(Signal::TransportDropped))
     }));
-    let transport = TransportParts {
-        cmd: cmd_tx,
-        local_id,
-        local_addr,
-        network: net_tx,
-        relays: watches,
-        dropped: drop_tx,
-    };
     Ok((owner, transport))
+}
+
+/// Where the answer to a [`PortCall`] goes.
+enum PortReply {
+    Home(oneshot::Sender<()>),
+    Link(oneshot::Sender<LinkReply>),
 }
 
 /// The loop's state: the node, the socket, the reply, signal and read tables.
 struct Owner {
     node: Node,
     socket: LinkSocket,
+    /// The `LinkHandle`'s requests and the relay status watches (15-link.md › Handle).
+    port: LinkPort,
     cmds: mpsc::Receiver<Call>,
     /// For the handles the loop builds.
     cmd_tx: CmdTx,
     network: watch::Receiver<u64>,
     replies: BTreeMap<CallId, oneshot::Sender<Reply>>,
+    port_replies: BTreeMap<CallId, PortReply>,
     next_id: u64,
     signals: FuturesUnordered<SignalFuture>,
     conns: BTreeMap<ConnKey, wrap::ConnChans>,
@@ -134,20 +126,13 @@ struct Owner {
     more: bool,
     exit: bool,
     buf: Vec<u8>,
-    /// The statuses for the handles: every registration's, and the home one's (rule 19).
-    relays: Option<RelayTx>,
 }
-
-/// The owner's ends of the relay status watches.
-type RelayTx = (
-    watch::Sender<Vec<RelayStatus>>,
-    Option<watch::Sender<RelayStatus>>,
-);
 
 impl Owner {
     fn new(
         node: Node,
         socket: LinkSocket,
+        port: LinkPort,
         cmds: mpsc::Receiver<Call>,
         cmd_tx: CmdTx,
         network: watch::Receiver<u64>,
@@ -155,10 +140,12 @@ impl Owner {
         Self {
             node,
             socket,
+            port,
             cmds,
             cmd_tx,
             network,
             replies: BTreeMap::new(),
+            port_replies: BTreeMap::new(),
             next_id: 0,
             signals: FuturesUnordered::new(),
             conns: BTreeMap::new(),
@@ -168,7 +155,6 @@ impl Owner {
             more: false,
             exit: false,
             buf: vec![0; RECV_BUF],
-            relays: None,
         }
     }
 
@@ -178,6 +164,7 @@ impl Owner {
             tokio::select! {
                 got = self.socket.recv_from(&mut self.buf) => self.on_recv(got),
                 Some(call) = self.cmds.recv() => self.on_call(call),
+                Some(call) = self.port.recv() => self.on_port(call),
                 Some(signal) = self.signals.next(), if !self.signals.is_empty() => self.on_signal(signal),
                 Ok(()) = self.network.changed() => self.feed(Input::NetworkChanged),
                 Ok(()) = self.socket.writable(), if self.pull.holding() => {}
@@ -243,28 +230,16 @@ impl Owner {
             Output::Forget { conn } => {
                 self.conns.remove(&conn);
             }
-            Output::Relays(statuses) => self.publish_relays(statuses),
+            Output::Relays(statuses) => self.port.publish(statuses),
             Output::Exit => self.exit = true,
         }
     }
 
-    /// Writes the status watches; the home relay's only when it changed (rule 19).
-    fn publish_relays(&mut self, statuses: Vec<RelayStatus>) {
-        let Some((all, home)) = &self.relays else {
-            return;
-        };
-        if let (Some(home), Some(first)) = (home, statuses.first()) {
-            home.send_if_modified(|now| {
-                let changed = now != first;
-                *now = *first;
-                changed
-            });
-        }
-        all.send_replace(statuses);
-    }
-
     /// Sends a reply. A gone handle drops it, and its ends signal their drops (rule 17).
     fn reply(&mut self, id: CallId, value: Value) {
+        if let Some(port) = self.port_replies.remove(&id) {
+            return port_reply(port, value);
+        }
         let Some(tx) = self.replies.remove(&id) else {
             return;
         };
@@ -300,6 +275,18 @@ impl Owner {
         self.feed(Input::Command { id, cmd: call.cmd });
     }
 
+    /// A `LinkHandle` request: a command of the node whose answer goes to its oneshot.
+    fn on_port(&mut self, call: PortCall) {
+        self.next_id = self.next_id.wrapping_add(1);
+        let id = CallId(self.next_id);
+        let (cmd, reply) = match call {
+            PortCall::SetHome { relay, done } => (Cmd::SetHome { relay }, PortReply::Home(done)),
+            PortCall::Link { call, reply } => (Cmd::Link(call), PortReply::Link(reply)),
+        };
+        self.port_replies.insert(id, reply);
+        self.feed(Input::Command { id, cmd });
+    }
+
     fn on_signal(&mut self, wake: Option<Wake>) {
         if let Some(signal) = wake.and_then(|w| self.wake_input(w)) {
             self.feed(Input::Signal(signal));
@@ -332,12 +319,16 @@ impl Owner {
     }
 
     fn try_command(&mut self) -> bool {
-        match self.cmds.try_recv() {
-            Ok(call) => {
-                self.on_call(call);
+        if let Ok(call) = self.cmds.try_recv() {
+            self.on_call(call);
+            return true;
+        }
+        match self.port.try_recv() {
+            Some(call) => {
+                self.on_port(call);
                 true
             }
-            Err(_) => false,
+            None => false,
         }
     }
 
@@ -374,5 +365,18 @@ impl Owner {
                 true
             }
         }
+    }
+}
+
+/// Answers a `LinkHandle` request. A refused command (a drain) drops the oneshot: the handle
+/// sees the node gone.
+fn port_reply(port: PortReply, value: Value) {
+    let sent = match (port, value) {
+        (PortReply::Home(done), Value::Done(Ok(()))) => done.send(()).is_ok(),
+        (PortReply::Link(reply), Value::Link(answer)) => reply.send(answer).is_ok(),
+        _ => true,
+    };
+    if !sent {
+        tracing::debug!("link reply dropped: its caller is gone");
     }
 }

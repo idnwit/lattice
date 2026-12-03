@@ -3,10 +3,11 @@
 //! one retry timer (10-netcore.md, rules 8, 13, 14).
 
 use super::{Action, Ctx};
+use crate::core::relay::{HomeRelay, Registration, RelayError, RelayStatus};
 use crate::core::same_endpoint;
 use lattice_key::NodeId;
 use lattice_relay_proto::{IdError, RelayClient};
-use lattice_transport::{HomeRelay, Registration, RelayError, RelayStatus, TransportError};
+use lattice_transport::TransportError;
 use std::net::SocketAddr;
 use std::time::Duration;
 

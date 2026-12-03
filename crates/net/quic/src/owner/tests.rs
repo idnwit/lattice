@@ -4,18 +4,25 @@
 use super::*;
 use crate::api::{QuicConn, QuicRecv, QuicSend, QuicTransport};
 use futures_util::FutureExt;
-use lattice_key::SecretKeyBytes;
+use lattice_key::{NodeKey, SecretKeyBytes};
+use lattice_link::LinkConfig;
 use lattice_transport::{Conn, RecvStream, SendStream, Transport};
+use std::sync::Arc;
 
 /// Longest wait of one condition.
 const LIMIT: Duration = Duration::from_secs(5);
 
 async fn owner(seed: u8) -> (Owner, Arc<QuicTransport>) {
-    let key = Arc::new(NodeKey::from_secret(SecretKeyBytes::new([seed; 32])));
-    let (owner, t) = build(key, "127.0.0.1:0".parse().unwrap(), None)
-        .await
-        .unwrap();
+    let key = NodeKey::from_secret(SecretKeyBytes::new([seed; 32]));
+    let cfg = LinkConfig::direct(key, "127.0.0.1:0".parse().unwrap()).unwrap();
+    let (parts, _link) = lattice_link::bind(cfg).await.unwrap();
+    let (owner, t) = build(parts).unwrap();
     (owner, Arc::new(QuicTransport::new(t)))
+}
+
+/// The address `o` is bound at.
+fn addr_of(o: &Owner) -> SocketAddr {
+    o.socket.local_addr().unwrap()
 }
 
 /// One loop iteration without waiting: inputs, signals, timers, pulls.
@@ -66,7 +73,7 @@ async fn linked(
     ta: &Arc<QuicTransport>,
     tb: &Arc<QuicTransport>,
 ) -> (QuicConn, QuicConn, QuicSend, QuicRecv) {
-    let (b_id, b_addr) = (tb.local_id(), tb.local_addr().unwrap());
+    let (b_id, b_addr) = (tb.local_id(), addr_of(b));
     let t = Arc::clone(ta);
     finish(a, b, async move { t.add_peer(b_id, b_addr).await }).await;
     let t = Arc::clone(tb);
@@ -106,7 +113,7 @@ async fn a_dropped_joined_dial_reply_counts_its_handle_once() {
     // 12-node.md, rule 17: the real path, `tx.send` fails and the reply's ends drop.
     let (mut a, ta) = owner(2).await;
     let (mut b, tb) = owner(1).await;
-    let (b_id, b_addr) = (tb.local_id(), tb.local_addr().unwrap());
+    let (b_id, b_addr) = (tb.local_id(), addr_of(&b));
     let t = Arc::clone(&ta);
     finish(
         &mut a,
@@ -167,7 +174,7 @@ async fn a_dropped_reply_leaves_nothing_open() {
     pump(&mut a, &mut b, |a, _| a.node.open_streams() == 1).await;
     pump(&mut a, &mut b, |_, _| seen.is_finished()).await;
     assert_eq!(seen.await.unwrap(), Err(TransportError::Closed), "reset");
-    let (b_id, b_addr) = (tb.local_id(), tb.local_addr().unwrap());
+    let (b_id, b_addr) = (tb.local_id(), addr_of(&b));
     cancel_after_send(ta.dial_direct(b_id, b_addr));
     step(&mut a);
     assert_eq!(a.replies.len(), 1, "the dial waits for its handshake");

@@ -9,17 +9,16 @@
 
 mod support;
 
-use lattice_quic::{DIAL_BUDGET, QuicConfig, QuicTransport};
+use lattice_link::LinkConfig;
+use lattice_quic::DIAL_BUDGET;
 use lattice_transport::TransportError;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
-use support::{bind, key, spawn_black_hole, spawn_cookie_only};
+use support::{bind, key, spawn_black_hole, spawn_cookie_only, start};
 
 /// Dials `at` from a direct-only deck; bounded well past the budget.
 async fn dial(at: SocketAddr) -> (Result<(), TransportError>, Duration) {
-    let deck = QuicTransport::bind(QuicConfig::direct(key(2), bind()).unwrap())
-        .await
-        .unwrap();
+    let (deck, _deck_link) = start(LinkConfig::direct(key(2), bind()).unwrap()).await;
     let started = Instant::now();
     let got = tokio::time::timeout(
         DIAL_BUDGET + Duration::from_secs(3),

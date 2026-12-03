@@ -25,18 +25,19 @@ Not responsible for:
 ## Design
 
 Each node is one sans-IO `Node` over `quinn-proto`, driven by one owner task on one UDP
-socket, with no lock (D56).
+socket, with no lock (D56). `lattice_link::bind` binds the socket for a `LinkConfig` and
+returns its parts and the `LinkHandle`; [`QuicTransport::start`] runs the node on the parts
+(15-link.md › Handle). The owner task also drains the handle's requests (the home relay,
+`trust`) and writes its relay status watches. `Node` holds a `LinkCore` that only `trust`
+reaches until D64 step 6.
 
-Two modes:
+Two modes, chosen by the `LinkConfig`:
 
-- **Relay** ([`QuicConfig::new`]): registered at the home relay, pinned or pinned on first
-  contact. A peer with an address from [`QuicTransport::add_peer_relay`] is dialed through its
-  own relay (an extra registration, D49); others through the home relay. Direct upgrade by
-  hole punching lands with ROADMAP M2.5.
-- **Direct-only** ([`QuicConfig::direct`], ROADMAP M1.5): plain UDP to addresses from
-  [`QuicTransport::add_peer`], no home registration. Binds loopback only.
-  [`QuicConfig::direct_lan`] binds any address, for hosts that check every peer themselves
-  (the worker's allowlist, M1.6).
+- **Relay**: registered at the home relay, pinned or pinned on first contact. A peer dialed
+  through its own relay by [`QuicTransport::dial_at`] gets an extra registration (D49);
+  others go through the home relay. Direct upgrade by hole punching lands with ROADMAP M2.5.
+- **Direct-only** (ROADMAP M1.5): plain UDP to addresses from [`QuicTransport::add_peer`], no
+  home registration.
 
 [`QuicTransport::dial_at`] dials a contact `udp://<node id>@host:port` by the dial rule (D54):
 the own home relay, else a race of an anonymous relay probe and a direct QUIC Initial, both on
@@ -50,10 +51,7 @@ reports it as the peer NodeId. ALPN `lattice/1`.
 Key items:
 
 - [`QuicTransport`], [`QuicConn`]: `Transport` / `Conn` implementations.
-- [`HomeRelayHandle`]: moves a relay-mode transport to another home relay.
 - [`Dialed`], [`DIAL_BUDGET`]: a dial by the dial rule and its budget.
-- [`QuicConfig`]: node key, mode (relay or direct-only), bind address.
-- [`advertise_ip`]: the local IP a peer reaches us at.
 
 ## Modules
 
@@ -69,19 +67,20 @@ Each module uses only the ones below it: `api → owner → node → msg`.
 
 ```rust,no_run
 # async fn run(worker: lattice_key::NodeKey, deck: lattice_key::NodeKey) -> Result<(), Box<dyn std::error::Error>> {
-use lattice_quic::{QuicConfig, QuicTransport};
+use lattice_link::LinkConfig;
+use lattice_quic::QuicTransport;
 use lattice_transport::Transport;
 
 let bind = "127.0.0.1:0".parse()?;
-let worker = QuicTransport::bind(QuicConfig::direct(worker, bind)?).await?;
-let deck = QuicTransport::bind(QuicConfig::direct(deck, bind)?).await?;
-deck.add_peer(worker.local_id(), worker.local_addr()?).await;
+let (parts, worker_link) = lattice_link::bind(LinkConfig::direct(worker, bind)?).await?;
+let worker = QuicTransport::start(parts)?;
+let (parts, _deck_link) = lattice_link::bind(LinkConfig::direct(deck, bind)?).await?;
+let deck = QuicTransport::start(parts)?;
+deck.add_peer(worker.local_id(), worker_link.local_addr()).await;
 let conn = deck.connect(worker.local_id()).await?;
 # Ok(()) }
 ```
 
 ## Errors
 
-- [`ConfigError`]: refused configs (a non-loopback direct-only bind), with a stable
-  [`ConfigError::code`].
-- Transport operations return `lattice_transport::TransportError`.
+Transport operations return `lattice_transport::TransportError`.

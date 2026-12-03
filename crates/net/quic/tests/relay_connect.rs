@@ -6,15 +6,21 @@
 )]
 
 use lattice_key::{NodeKey, SecretKeyBytes};
-use lattice_quic::{QuicConfig, QuicTransport};
+use lattice_link::{HomeRelay, LinkConfig, LinkHandle, Registration};
+use lattice_quic::QuicTransport;
 use lattice_relay_proto::{DEFAULT_TTL, EngineOutput, Now, RelayEngine, SEND_HEADER_LEN, Token};
 use lattice_transport::{
-    CloseReason, Conn, HomeRelay, PathKind, RecvStream, Registration, SendStream, Transport,
-    TransportError,
+    CloseReason, Conn, PathKind, RecvStream, SendStream, Transport, TransportError,
 };
 use std::net::SocketAddr;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tokio::net::UdpSocket;
+
+/// Binds the link for `cfg` and starts a node on it.
+async fn start(cfg: LinkConfig) -> (QuicTransport, LinkHandle) {
+    let (parts, link) = lattice_link::bind(cfg).await.unwrap();
+    (QuicTransport::start(parts).unwrap(), link)
+}
 
 fn key(seed: u8) -> NodeKey {
     NodeKey::from_secret(SecretKeyBytes::new([seed; 32]))
@@ -78,12 +84,8 @@ async fn connect_via_relay_on_ipv6_sockets() {
 async fn echo_via_relay(at: &str) {
     let relay = spawn_relay(at).await;
     let bind: SocketAddr = at.parse().unwrap();
-    let worker = QuicTransport::bind(QuicConfig::new(key(1), relay, bind))
-        .await
-        .unwrap();
-    let deck = QuicTransport::bind(QuicConfig::new(key(2), relay, bind))
-        .await
-        .unwrap();
+    let (worker, _worker_link) = start(LinkConfig::relay(key(1), relay, bind)).await;
+    let (deck, _deck_link) = start(LinkConfig::relay(key(2), relay, bind)).await;
     let worker_id = worker.local_id();
 
     tokio::spawn(async move {
@@ -118,9 +120,7 @@ async fn connect_without_a_reachable_relay_is_unreachable() {
     let silent = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let relay = HomeRelay::new(silent.local_addr().unwrap(), key(100).node_id());
     let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
-    let deck = QuicTransport::bind(QuicConfig::new(key(2), relay, bind))
-        .await
-        .unwrap();
+    let (deck, _deck_link) = start(LinkConfig::relay(key(2), relay, bind)).await;
     let started = Instant::now();
     let err = deck.connect(key(1).node_id()).await.unwrap_err();
     assert_eq!(err, TransportError::Unreachable);
@@ -135,16 +135,11 @@ async fn a_home_relay_change_re_registers_without_rebinding() {
     let dead = HomeRelay::new(silent.local_addr().unwrap(), key(101).node_id());
     let live = spawn_relay_keyed("127.0.0.1:0", 102).await;
     let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
-    let worker = QuicTransport::bind(QuicConfig::new(key(1), dead, bind))
-        .await
-        .unwrap();
-    let before = worker.local_addr().unwrap();
-    let handle = worker.home_relay_handle().unwrap();
-    assert!(handle.set(live).await);
-    assert_eq!(worker.local_addr().unwrap(), before, "same socket");
-    let deck = QuicTransport::bind(QuicConfig::new(key(2), live, bind))
-        .await
-        .unwrap();
+    let (worker, worker_link) = start(LinkConfig::relay(key(1), dead, bind)).await;
+    let before = worker_link.local_addr();
+    assert!(worker_link.set_home(live).await);
+    assert_eq!(worker_link.local_addr(), before, "same socket");
+    let (deck, _deck_link) = start(LinkConfig::relay(key(2), live, bind)).await;
     let worker_id = worker.local_id();
     tokio::spawn(async move {
         let (_peer, conn) = worker.accept().await.unwrap();
@@ -155,12 +150,11 @@ async fn a_home_relay_change_re_registers_without_rebinding() {
 }
 
 #[tokio::test]
-async fn direct_mode_has_no_home_relay_handle() {
+async fn direct_mode_has_no_home_relay() {
     let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
-    let t = QuicTransport::bind(QuicConfig::direct(key(1), bind).unwrap())
-        .await
-        .unwrap();
-    assert!(t.home_relay_handle().is_none());
+    let (_t, link) = start(LinkConfig::direct(key(1), bind).unwrap()).await;
+    assert!(link.home().is_none());
+    assert!(link.relay_statuses().is_empty());
 }
 
 /// Accepts one connection and keeps it until the peer closes it.
@@ -181,25 +175,24 @@ async fn peers_on_different_home_relays_connect() {
         spawn_relay_keyed("127.0.0.1:0", 111).await,
     );
     let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
-    let worker = QuicTransport::bind(QuicConfig::new(key(1), worker_home, bind))
-        .await
-        .unwrap();
-    let deck = QuicTransport::bind(QuicConfig::new(key(2), deck_home, bind))
-        .await
-        .unwrap();
+    let (worker, _worker_link) = start(LinkConfig::relay(key(1), worker_home, bind)).await;
+    let (deck, deck_link) = start(LinkConfig::relay(key(2), deck_home, bind)).await;
     let worker_id = worker.local_id();
     let worker_relay_id = worker_home.relay_id().unwrap();
     serve_one(worker);
-    deck.add_peer_relay(worker_id, worker_home.addr(), worker_relay_id)
-        .await;
-    let conn = deck.connect(worker_id).await.unwrap();
+    let dialed = deck.dial_at(worker_id, worker_home.addr(), Some(worker_relay_id));
+    let conn = dialed.await.unwrap().into_conn();
     let (mut tx, _rx) = conn.open_bi().await.unwrap();
     tx.write_all(b"ping").await.unwrap();
-    let relays: Vec<_> = deck.relay_statuses().iter().map(|s| s.relay()).collect();
+    let relays: Vec<_> = deck_link
+        .relay_statuses()
+        .iter()
+        .map(|s| s.relay())
+        .collect();
     assert_eq!(relays, [deck_home.addr(), worker_home.addr()], "home first");
     conn.close(CloseReason::Refused);
     let ended = async {
-        while deck.relay_statuses().len() > 1 {
+        while deck_link.relay_statuses().len() > 1 {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
     };
@@ -215,10 +208,8 @@ async fn an_unpinned_node_pins_the_relay_id_on_first_contact() {
     let relay = spawn_relay_keyed("127.0.0.1:0", 112).await;
     let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
     let unpinned = HomeRelay::unpinned(relay.addr());
-    let worker = QuicTransport::bind(QuicConfig::new(key(1), unpinned, bind))
-        .await
-        .unwrap();
-    let mut status = worker.home_relay_handle().unwrap().status().unwrap();
+    let (worker, worker_link) = start(LinkConfig::relay(key(1), unpinned, bind)).await;
+    let mut status = worker_link.home().unwrap();
     let registered =
         status.wait_for(|s| matches!(s.registration(), Registration::Registered { .. }));
     let got = *tokio::time::timeout(std::time::Duration::from_secs(5), registered)
@@ -226,9 +217,7 @@ async fn an_unpinned_node_pins_the_relay_id_on_first_contact() {
         .unwrap()
         .unwrap();
     assert_eq!(got.relay_id(), relay.relay_id());
-    let deck = QuicTransport::bind(QuicConfig::new(key(2), relay, bind))
-        .await
-        .unwrap();
+    let (deck, _deck_link) = start(LinkConfig::relay(key(2), relay, bind)).await;
     let worker_id = worker.local_id();
     serve_one(worker);
     assert_eq!(
@@ -247,18 +236,19 @@ async fn a_dial_through_a_relay_with_another_id_fails_with_relay_id_mismatch() {
         spawn_relay_keyed("127.0.0.1:0", 114).await,
     );
     let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
-    let deck = QuicTransport::bind(QuicConfig::new(key(2), deck_home, bind))
-        .await
-        .unwrap();
+    let (deck, deck_link) = start(LinkConfig::relay(key(2), deck_home, bind)).await;
     let started = Instant::now();
-    deck.add_peer_relay(key(1).node_id(), worker_home.addr(), key(99).node_id())
-        .await;
-    let err = deck.connect(key(1).node_id()).await.unwrap_err();
+    let dialed = deck.dial_at(
+        key(1).node_id(),
+        worker_home.addr(),
+        Some(key(99).node_id()),
+    );
+    let err = dialed.await.unwrap_err();
     assert_eq!(err, TransportError::RelayIdMismatch);
     assert_eq!(err.code(), "relay.id_mismatch");
     assert!(started.elapsed() < std::time::Duration::from_secs(2));
     assert_eq!(
-        deck.relay_statuses().len(),
+        deck_link.relay_statuses().len(),
         1,
         "the failed registration ended"
     );

@@ -164,13 +164,11 @@ async fn many_network_changes_reach_the_node_as_one() {
     let (network, mut seen) = watch::channel(0u64);
     let (dropped, _dropped_rx) = oneshot::channel();
     let id = NodeKey::from_secret(SecretKeyBytes::new([1; 32])).node_id();
-    let (_all, all) = watch::channel(Vec::new());
     let t = QuicTransport::new(TransportParts {
         cmd,
         local_id: id,
-        local_addr: "127.0.0.1:1".parse().unwrap(),
         network,
-        relays: RelayWatches { all, home: None },
+        home: None,
         dropped,
     });
     for _ in 0..100 {

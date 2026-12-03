@@ -299,7 +299,7 @@ proptest! {
         h.run_for(Duration::from_millis(100));
         // Both registrations hold a token: every route is usable as set.
         let registered = h.peers[A].node.relay_statuses().iter().filter(|s| {
-            matches!(s.registration(), lattice_transport::Registration::Registered { .. })
+            matches!(s.registration(), lattice_link::Registration::Registered { .. })
         }).count();
         prop_assert_eq!(registered, 2);
         for m in moves {

@@ -3,9 +3,9 @@
 
 use crate::msg::{Cmd, ConnKey, ReadItem, Shown, Value};
 use lattice_key::NodeId;
-use lattice_transport::{CloseReason, RelayStatus};
+use lattice_link::RelayStatus;
+use lattice_transport::CloseReason;
 use quinn_proto::StreamId;
-use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -21,24 +21,15 @@ pub(crate) struct Call {
 /// The command channel's send end.
 pub(crate) type CmdTx = mpsc::Sender<Call>;
 
-/// The watches the owner loop writes for a transport (rule 19).
-#[derive(Debug)]
-pub(crate) struct RelayWatches {
-    /// Every registration's status, the home relay first.
-    pub(crate) all: watch::Receiver<Vec<RelayStatus>>,
-    /// The home registration's status; `None` in direct-only mode.
-    pub(crate) home: Option<watch::Receiver<RelayStatus>>,
-}
-
 /// Everything the transport handle is built from.
 #[derive(Debug)]
 pub(crate) struct TransportParts {
     pub(crate) cmd: CmdTx,
     pub(crate) local_id: NodeId,
-    pub(crate) local_addr: SocketAddr,
     /// The per-node change counter (rule 19).
     pub(crate) network: watch::Sender<u64>,
-    pub(crate) relays: RelayWatches,
+    /// The home registration's status, for the dial rule; `None` in direct-only mode.
+    pub(crate) home: Option<watch::Receiver<RelayStatus>>,
     /// Dropped with the transport: its drop signal (rule 20).
     pub(crate) dropped: oneshot::Sender<()>,
 }

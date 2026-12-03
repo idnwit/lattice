@@ -2,8 +2,8 @@
 
 use super::tests::*;
 use super::*;
+use crate::core::relay::{Registration, RelayError};
 use lattice_relay_proto::ID_MISMATCH_LIMIT;
-use lattice_transport::{Registration, RelayError};
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
 

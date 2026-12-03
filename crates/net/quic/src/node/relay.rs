@@ -78,14 +78,6 @@ impl Node {
                 self.publish_relays();
                 self.reply_value(id, done);
             }
-            Cmd::AddPeerRelay {
-                peer,
-                addr,
-                relay_id,
-            } => {
-                self.peer_relays.insert(peer, (addr, relay_id));
-                self.reply_value(id, done);
-            }
             _ => {}
         }
     }

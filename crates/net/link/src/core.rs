@@ -4,6 +4,7 @@
 
 pub(crate) mod link;
 pub(crate) mod netcore;
+pub(crate) mod relay;
 pub(crate) mod vaddr;
 
 use std::net::SocketAddr;
@@ -32,6 +33,7 @@ mod tests {
             ("link/peers.rs", include_str!("core/link/peers.rs")),
             ("link/regs.rs", include_str!("core/link/regs.rs")),
             ("link/timers.rs", include_str!("core/link/timers.rs")),
+            ("relay.rs", include_str!("core/relay.rs")),
             ("netcore.rs", include_str!("core/netcore.rs")),
             ("netcore/relays.rs", include_str!("core/netcore/relays.rs")),
             ("netcore/path.rs", include_str!("core/netcore/path.rs")),

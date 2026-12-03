@@ -3,7 +3,7 @@
 
 use crate::msg::{CallId, Cmd, ConnKey, ReadItem, Shown, Signal, Value};
 use bytes::BytesMut;
-use lattice_transport::RelayStatus;
+use lattice_link::RelayStatus;
 use quinn_proto::StreamId;
 use std::net::SocketAddr;
 

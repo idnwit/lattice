@@ -4,8 +4,9 @@
 use super::peer::Peer;
 use super::relays::Ready;
 use super::{MAX_PEERS, NetCore, same_endpoint};
+use crate::core::relay::{HomeRelay, RelayError, RelayStatus};
 use lattice_key::NodeId;
-use lattice_transport::{HomeRelay, RelayError, RelayStatus, TransportError};
+use lattice_transport::TransportError;
 use std::net::SocketAddr;
 use std::time::Duration;
 

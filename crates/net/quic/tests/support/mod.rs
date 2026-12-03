@@ -10,9 +10,10 @@
 )]
 
 use lattice_key::{NodeId, NodeKey, SecretKeyBytes};
+use lattice_link::{HomeRelay, LinkConfig, LinkHandle, Registration};
 use lattice_quic::{QuicConn, QuicTransport};
 use lattice_relay_proto::{DEFAULT_TTL, EngineOutput, Now, RelayEngine, RelayMsg, Token, encode};
-use lattice_transport::{Conn, HomeRelay, RecvStream, Registration, SendStream, Transport};
+use lattice_transport::{Conn, RecvStream, SendStream, Transport};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -115,9 +116,15 @@ pub async fn spawn_black_hole() -> SocketAddr {
     addr
 }
 
-/// Waits until `node`'s home registration holds.
-pub async fn registered(node: &QuicTransport) {
-    let mut status = node.home_relay_handle().unwrap().status().unwrap();
+/// Binds the link for `cfg` and starts a node on it.
+pub async fn start(cfg: LinkConfig) -> (QuicTransport, LinkHandle) {
+    let (parts, link) = lattice_link::bind(cfg).await.unwrap();
+    (QuicTransport::start(parts).unwrap(), link)
+}
+
+/// Waits until the home registration of `link`'s node holds.
+pub async fn registered(link: &LinkHandle) {
+    let mut status = link.home().unwrap();
     loop {
         if matches!(
             status.borrow_and_update().registration(),

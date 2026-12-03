@@ -5,22 +5,26 @@
 //! relay it binds a relay-mode transport registered there; with `none`, a direct-only one.
 //! Pairing serves on it and links dial from it, so the deck holds one registration per
 //! relay (01-transport.md, Connect sequence step 8). Every link, relay or direct, goes over
-//! this one socket ([`QuicTransport::dial_at`]; 12-node.md, rule 8).
+//! this one socket ([`QuicTransport::dial_at`]; 12-node.md, rule 8). The link's handle
+//! holds the relay config.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
 use lattice_deck_core::{DeckFiles, DeckRelay, PairedWorker, WorkerLink};
 use lattice_key::NodeId;
-use lattice_quic::{QuicConfig, QuicConn, QuicTransport};
+use lattice_link::{HomeRelay, LinkConfig, LinkHandle, Registration, RelayStatus};
+use lattice_quic::{QuicConn, QuicTransport};
 use lattice_sync_proto::{Contact, HostPort};
-use lattice_transport::{HomeRelay, PathKind, Registration, RelayStatus, Transport};
+use lattice_transport::{PathKind, Transport};
 use tokio::sync::watch;
 
 /// The deck's transport and what it was bound with.
 pub(crate) struct DeckNet {
     files: DeckFiles,
     transport: Arc<QuicTransport>,
+    /// The node's address, advertised IP and relay statuses.
+    link: LinkHandle,
     /// The home relay's `host:port` and status; `None` with relay `none`.
     home: Option<(HostPort, watch::Receiver<RelayStatus>)>,
     /// The home relay was unpinned at bind: its first contact pins it (rule 31).
@@ -38,24 +42,25 @@ impl DeckNet {
         let key = files.node_key().map_err(|_| "deck.key".to_owned())?;
         let bind = SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), 0);
         let (config, at) = match settings.relay() {
-            DeckRelay::None => (QuicConfig::direct_lan(key, bind), None),
+            DeckRelay::None => (LinkConfig::direct_lan(key, bind), None),
             DeckRelay::Relay { at, .. } => {
                 let addr = resolve(at, "relay.unresolved").await?;
                 let relay = match settings.home_id() {
                     Some(id) => HomeRelay::new(addr, id),
                     None => HomeRelay::unpinned(addr),
                 };
-                (QuicConfig::new(key, relay, bind), Some(at.clone()))
+                (LinkConfig::relay(key, relay, bind), Some(at.clone()))
             }
         };
-        let transport = QuicTransport::bind(config)
-            .await
-            .map_err(|e| e.code().to_owned())?;
-        let status = transport.home_relay_handle().and_then(|h| h.status());
+        let code = |e: lattice_transport::TransportError| e.code().to_owned();
+        let (parts, link) = lattice_link::bind(config).await.map_err(code)?;
+        let transport = QuicTransport::start(parts).map_err(code)?;
+        let status = link.home();
         tracing::info!(relay = %settings.relay(), "deck transport bound");
         Ok(Self {
             files,
             transport: Arc::new(transport),
+            link,
             home: at.zip(status),
             pin_home: settings.home_id().is_none(),
         })
@@ -77,12 +82,11 @@ impl DeckNet {
     pub(crate) async fn contact(&self) -> Result<Contact, String> {
         let me = self.transport.local_id();
         let Some((at, status)) = &self.home else {
-            let ip = lattice_quic::advertise_ip(None).map_err(|_| "pair.no_route".to_owned())?;
-            let port = self
-                .transport
-                .local_addr()
-                .map_err(|e| e.code().to_owned())?
-                .port();
+            let ip = self
+                .link
+                .advertise_ip(None)
+                .map_err(|_| "pair.no_route".to_owned())?;
+            let port = self.link.local_addr().port();
             let at = HostPort::from_addr(SocketAddr::new(ip, port))
                 .map_err(|_| "transport.io".to_owned())?;
             return Ok(Contact::new(me, at));

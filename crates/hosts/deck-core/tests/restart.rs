@@ -20,7 +20,8 @@ mod restart {
     use std::time::Duration;
 
     use lattice_deck_core::{DeckHost, PairedWorker, WorkerLink};
-    use lattice_quic::{QuicConfig, QuicConn, QuicTransport};
+    use lattice_link::{LinkConfig, LinkHandle};
+    use lattice_quic::{QuicConn, QuicTransport};
     use lattice_sync_proto::{Contact, HostPort};
     use tokio::time::Instant;
 
@@ -31,12 +32,12 @@ mod restart {
     /// Typed after the restart; the shell prints `two-42`.
     const SECOND: &[u8] = b"echo two-$((40+2))\r";
 
-    /// A direct-mode deck transport on a fresh loopback port.
-    async fn bind() -> QuicTransport {
+    /// A direct-mode deck transport on a fresh loopback port, and its link handle.
+    async fn bind() -> (QuicTransport, LinkHandle) {
         let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
-        QuicTransport::bind(QuicConfig::direct(deck_key(), bind).unwrap())
-            .await
-            .unwrap()
+        let config = LinkConfig::direct(deck_key(), bind).unwrap();
+        let (parts, link) = lattice_link::bind(config).await.unwrap();
+        (QuicTransport::start(parts).unwrap(), link)
     }
 
     /// Dials `worker` at its saved contact until a link opens (the daemon may still bind).
@@ -47,7 +48,7 @@ mod restart {
         let addr = SocketAddr::new(ip, at.port());
         let deadline = Instant::now() + STEP;
         loop {
-            let transport = bind().await;
+            let (transport, _link) = bind().await;
             transport.add_peer(worker.id(), addr).await;
             let host = DeckHost::new(transport);
             let open = host.open_link(worker.id());
@@ -64,8 +65,8 @@ mod restart {
         let mut daemons = Daemons::start("rs", Relay::None).await;
         daemons.start_worker().await;
         // The deck side of pairing at a fresh endpoint.
-        let transport = bind().await;
-        let at = HostPort::from_addr(transport.local_addr().unwrap()).unwrap();
+        let (transport, link) = bind().await;
+        let at = HostPort::from_addr(link.local_addr()).unwrap();
         let worker = daemons
             .pair(&transport, Contact::new(deck_key().node_id(), at))
             .await;

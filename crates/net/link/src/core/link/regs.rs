@@ -5,10 +5,11 @@
 use super::origin::{Origin, Path};
 use super::{Delivery, LinkCore, Transmit};
 use crate::core::netcore::FailKind;
+use crate::core::relay::HomeRelay;
 use crate::core::same_endpoint;
 use lattice_key::NodeId;
 use lattice_relay_proto::{ClientEvent, Datagram, IdError, RelayClient, classify};
-use lattice_transport::{HomeRelay, TransportError};
+use lattice_transport::TransportError;
 use std::net::SocketAddr;
 use std::time::Duration;
 

@@ -10,8 +10,8 @@ use super::{CallId, Cmd, ConnKey, Input, Node, Output, Pull, Seeds};
 use crate::msg::{Shown, Value};
 use bytes::BytesMut;
 use lattice_key::{NodeId, NodeKey, SecretKeyBytes};
+use lattice_link::HomeRelay;
 use lattice_relay_proto::{EngineOutput, Now, Token};
-use lattice_transport::HomeRelay;
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -92,6 +92,7 @@ fn seeds(seed: u8, run: u8) -> Seeds {
         rng: [seed ^ run; 32],
         cids: [seed.wrapping_add(100) ^ run; 32],
         nonces: [seed.wrapping_add(200) ^ run; 32],
+        link: [seed.wrapping_add(50) ^ run; 32],
     }
 }
 

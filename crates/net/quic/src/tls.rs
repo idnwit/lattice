@@ -148,6 +148,11 @@ pub(crate) fn random_nonce() -> Option<[u8; 16]> {
     Some(nonce)
 }
 
+/// Fills `buf` from the OS CSPRNG: the `LinkCore`'s entropy; `false` when it failed.
+pub(crate) fn fill_random(buf: &mut [u8]) -> bool {
+    provider().secure_random.fill(buf).is_ok()
+}
+
 fn transport_config() -> Result<Arc<quinn_proto::TransportConfig>, TransportError> {
     let idle = quinn_proto::IdleTimeout::try_from(SURVIVE_OUTAGE)
         .map_err(|_| TransportError::Io("idle timeout out of range".into()))?;

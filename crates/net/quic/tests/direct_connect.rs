@@ -9,7 +9,8 @@
 
 use bytes::Bytes;
 use lattice_key::{NodeKey, SecretKeyBytes};
-use lattice_quic::{ConfigError, QuicConfig, QuicTransport};
+use lattice_link::{LinkConfig, LinkHandle};
+use lattice_quic::QuicTransport;
 use lattice_transport::{
     CloseReason, Conn, PathKind, RecvStream, SendStream, Transport, TransportError,
 };
@@ -23,11 +24,16 @@ fn key(seed: u8) -> NodeKey {
     NodeKey::from_secret(SecretKeyBytes::new([seed; 32]))
 }
 
-async fn node(seed: u8) -> QuicTransport {
+/// Binds the link for `cfg` and starts a node on it.
+async fn start(cfg: LinkConfig) -> (QuicTransport, LinkHandle) {
+    let (parts, link) = lattice_link::bind(cfg).await.unwrap();
+    (QuicTransport::start(parts).unwrap(), link)
+}
+
+/// A direct-only node on loopback.
+async fn node(seed: u8) -> (QuicTransport, LinkHandle) {
     let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
-    QuicTransport::bind(QuicConfig::direct(key(seed), bind).unwrap())
-        .await
-        .unwrap()
+    start(LinkConfig::direct(key(seed), bind).unwrap()).await
 }
 
 async fn read_to_end(rx: &mut impl RecvStream) -> Vec<u8> {
@@ -41,10 +47,10 @@ async fn read_to_end(rx: &mut impl RecvStream) -> Vec<u8> {
 
 #[tokio::test]
 async fn direct_localhost_echo_on_a_bi_stream() {
-    let worker = node(1).await;
-    let deck = node(2).await;
+    let (worker, worker_link) = node(1).await;
+    let (deck, _deck_link) = node(2).await;
     let (worker_id, deck_id) = (worker.local_id(), deck.local_id());
-    deck.add_peer(worker_id, worker.local_addr().unwrap()).await;
+    deck.add_peer(worker_id, worker_link.local_addr()).await;
 
     let server = tokio::spawn(async move {
         let (peer, conn) = worker.accept().await.unwrap();
@@ -79,12 +85,11 @@ async fn direct_localhost_echo_on_a_bi_stream() {
 
 #[tokio::test]
 async fn wrong_node_id_is_refused() {
-    let worker = node(1).await;
-    let deck = node(2).await;
+    let (worker, worker_link) = node(1).await;
+    let (deck, _deck_link) = node(2).await;
     let impostor_id = key(3).node_id();
     // The deck expects key 3 at the worker's address; the worker holds key 1.
-    deck.add_peer(impostor_id, worker.local_addr().unwrap())
-        .await;
+    deck.add_peer(impostor_id, worker_link.local_addr()).await;
     let server = tokio::spawn(async move { worker.accept().await });
 
     let got = tokio::time::timeout(STEP, deck.connect(impostor_id))
@@ -104,39 +109,18 @@ async fn wrong_node_id_is_refused() {
 }
 
 #[tokio::test]
-async fn non_loopback_bind_is_refused() {
-    for bad in [
-        "0.0.0.0:0",
-        "[::]:0",
-        "192.168.1.10:4433",
-        "[2001:db8::1]:0",
-    ] {
-        let addr: SocketAddr = bad.parse().unwrap();
-        assert_eq!(
-            QuicConfig::direct(key(1), addr).err(),
-            Some(ConfigError::NonLoopbackBind),
-            "case={bad}"
-        );
-    }
-    for ok in ["127.0.0.1:0", "[::1]:0"] {
-        let addr: SocketAddr = ok.parse().unwrap();
-        assert!(QuicConfig::direct(key(1), addr).is_ok(), "case={ok}");
-    }
-}
-
-#[tokio::test]
 async fn unknown_peer_is_unreachable() {
-    let deck = node(2).await;
+    let (deck, _deck_link) = node(2).await;
     let got = deck.connect(key(1).node_id()).await;
     assert_eq!(got.err(), Some(TransportError::Unreachable));
 }
 
 #[tokio::test]
 async fn datagrams_roundtrip_and_connect_reuses_the_connection() {
-    let worker = node(1).await;
-    let deck = node(2).await;
+    let (worker, worker_link) = node(1).await;
+    let (deck, _deck_link) = node(2).await;
     let worker_id = worker.local_id();
-    deck.add_peer(worker_id, worker.local_addr().unwrap()).await;
+    deck.add_peer(worker_id, worker_link.local_addr()).await;
 
     let server = tokio::spawn(async move {
         let (_peer, conn) = worker.accept().await.unwrap();
@@ -173,13 +157,11 @@ async fn datagrams_roundtrip_and_connect_reuses_the_connection() {
 
 #[tokio::test]
 async fn direct_lan_binds_any_address_and_reports_both_node_ids() {
-    let server = QuicTransport::bind(QuicConfig::direct_lan(key(1), "0.0.0.0:0".parse().unwrap()))
-        .await
-        .unwrap();
-    let client = QuicTransport::bind(QuicConfig::direct_lan(key(2), "0.0.0.0:0".parse().unwrap()))
-        .await
-        .unwrap();
-    let port = server.local_addr().unwrap().port();
+    let (server, server_link) =
+        start(LinkConfig::direct_lan(key(1), "0.0.0.0:0".parse().unwrap())).await;
+    let (client, _client_link) =
+        start(LinkConfig::direct_lan(key(2), "0.0.0.0:0".parse().unwrap())).await;
+    let port = server_link.local_addr().port();
     let addr: SocketAddr = ([127, 0, 0, 1], port).into();
     client.add_peer(server.local_id(), addr).await;
     let accept = tokio::spawn(async move { server.accept().await.map(|(peer, _)| peer) });
@@ -198,10 +180,10 @@ async fn first_exchange(conn: &impl Conn) -> Result<Option<usize>, TransportErro
 
 #[tokio::test]
 async fn a_refused_peer_fails_with_refused_instead_of_hanging() {
-    let worker = node(1).await;
-    let deck = node(2).await;
+    let (worker, worker_link) = node(1).await;
+    let (deck, _deck_link) = node(2).await;
     let worker_id = worker.local_id();
-    deck.add_peer(worker_id, worker.local_addr().unwrap()).await;
+    deck.add_peer(worker_id, worker_link.local_addr()).await;
 
     let server = tokio::spawn(async move {
         let (_peer, conn) = worker.accept().await.unwrap();
@@ -238,11 +220,11 @@ fn run_and_exit<F: std::future::Future<Output = ()>>(work: impl FnOnce() -> F + 
 #[tokio::test]
 async fn a_shutdown_before_exit_tells_the_peer_at_once() {
     // 01-transport.md, Transport trait rules 3–4; specs/01-pairing.md rule 9.
-    let deck = node(2).await;
+    let (deck, deck_link) = node(2).await;
     let deck_id = deck.local_id();
-    let deck_addr = deck.local_addr().unwrap();
+    let deck_addr = deck_link.local_addr();
     run_and_exit(move || async move {
-        let worker = node(1).await;
+        let (worker, _worker_link) = node(1).await;
         worker.add_peer(deck_id, deck_addr).await;
         let conn = worker.connect(deck_id).await.unwrap();
         let (mut tx, mut rx) = conn.open_bi().await.unwrap();
@@ -287,10 +269,10 @@ async fn a_shutdown_before_exit_tells_the_peer_at_once() {
 #[tokio::test]
 async fn a_network_change_keeps_the_connection() {
     // 12-node.md, rule 19: the change reaches the node; direct mode keeps its connections.
-    let worker = node(1).await;
-    let deck = node(2).await;
+    let (worker, worker_link) = node(1).await;
+    let (deck, _deck_link) = node(2).await;
     let worker_id = worker.local_id();
-    deck.add_peer(worker_id, worker.local_addr().unwrap()).await;
+    deck.add_peer(worker_id, worker_link.local_addr()).await;
     let server = tokio::spawn(async move {
         let (_peer, conn) = worker.accept().await.unwrap();
         let (mut tx, mut rx) = conn.accept_bi().await.unwrap();

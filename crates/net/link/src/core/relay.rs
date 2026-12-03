@@ -1,5 +1,6 @@
-//! A node's relays as seen from above L1: where it registers and how that registration
-//! stands (01-transport.md, Connect sequence; specs/02-connectivity.md, Relay).
+//! A node's relays as its operator sees them: where it registers and how that registration
+//! stands (01-transport.md, Connect sequence; specs/02-connectivity.md, Relay). Moved from
+//! `lattice-transport` (15-link.md, open question 4).
 
 use lattice_key::NodeId;
 use std::net::SocketAddr;

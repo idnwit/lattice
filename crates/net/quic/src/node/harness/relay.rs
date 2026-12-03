@@ -1,8 +1,8 @@
 //! A relay in the harness pipe: an in-process `RelayEngine` (12-node.md, rule 23).
 
 use super::key;
+use lattice_link::HomeRelay;
 use lattice_relay_proto::{DEFAULT_TTL, RelayEngine};
-use lattice_transport::HomeRelay;
 use std::net::SocketAddr;
 
 /// A relay in the pipe.
