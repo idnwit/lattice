@@ -220,7 +220,7 @@ Checks per [.rules/verification.md](../../.rules/verification.md). Implemented: 
 ## UI
 
 Design system: patterns.md › Add worker; components.md › Invite command.
-M1 deck: one active worker, the most recently paired one. TBD: switch the active worker from the rail.
+The deck has one active worker (rules 9–12). The rail picks it.
 
 Add worker dialog (desktop deck):
 
@@ -232,6 +232,17 @@ Add worker dialog (desktop deck):
 6. `New invite` shows once the invite ended, and next to a `Waiting` invite. It replaces the invite.
 7. On `paired · <name>` the deck links to that worker: it is the most recently paired one.
 8. With no paired worker, the workspace shows "No worker yet." and `Add worker`, which opens the dialog.
+
+Active worker (desktop deck, proposed):
+
+9. On start the active worker is the most recently paired one. With no paired worker there is none.
+10. A press on a rail entry makes that worker active. The deck links to it as in rule 7. A press on the active entry changes nothing.
+11. The workspace shows the active worker's sessions. `+ Session` and the `+` menu create on it (03-sessions.md, rule 1).
+12. The active entry shows selected (components.md › Worker rail). No other entry does.
+
+On a switch the deck closes the old link and reattaches the new worker's instances (03-sessions.md, Reattach).
+TBD: keep the old worker's tabs open across a switch? M1 drops their panes.
+TBD: `⌘1–9` selects a rail entry (components.md › Worker rail); same rule as a press?
 
 Canvas: "Desktop — Add worker · invite flow · no worker · link states". The simulator runs the same flow.
 TBD: iOS adds a worker the same way. The canvas shows a proposed sheet ("Mobile — Add worker"); confirm it (patterns.md › Mobile)?
