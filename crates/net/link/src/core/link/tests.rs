@@ -467,3 +467,100 @@ fn trust_replaces_the_trusted_set() {
         }]
     );
 }
+
+/// 15-link.md › Link API: two cores driven by hand through `new`, `handle`, `poll_transmit`,
+/// `poll_output`, `deadline`, `send` and `status`; QUIC comes back as a `Delivery`.
+#[test]
+fn the_api_drives_two_cores_by_hand() {
+    let (ka, kb) = (crate::harness::key(1), crate::harness::key(2));
+    let (a_id, b_id) = (ka.node_id(), kb.node_id());
+    let mut cores = [
+        LinkCore::new(std::sync::Arc::new(ka), None, Entropy::Seeded([1; 32])),
+        LinkCore::new(std::sync::Arc::new(kb), None, Entropy::Seeded([2; 32])),
+    ];
+    let addrs: [SocketAddr; 2] = [
+        "10.0.0.1:4000".parse().unwrap(),
+        "10.0.0.2:4000".parse().unwrap(),
+    ];
+    let mut now = Duration::ZERO;
+    let reach = LinkCall::Reach {
+        node: b_id,
+        addr: addrs[1],
+        pin: None,
+    };
+    cores[0].command(now, CallId(1), reach);
+    let mut reached = None;
+    let mut delivered = Vec::new();
+    for step in 0..100 {
+        pump(&mut cores, &addrs, now, 1_000 + step, &mut delivered);
+        while let Some(out) = cores[0].poll_output() {
+            if let LinkOutput::Reply {
+                reply: LinkReply::Reached(Ok(r)),
+                ..
+            } = out
+            {
+                reached = Some(r);
+                let q = cores[0].send(now, r.peer(), QUIC).unwrap();
+                let input = Input::Datagram {
+                    from: addrs[0],
+                    bytes: q.bytes(),
+                };
+                assert_eq!(
+                    cores[1].handle(now, 1_000 + step, input),
+                    None,
+                    "case=CONFIRM first"
+                );
+            }
+        }
+        now += Duration::from_millis(10);
+    }
+    let r = reached.unwrap();
+    assert_eq!(PeerAddr::of(r.peer().addr()), Some(r.peer()));
+    assert!(cores[0].status(r.peer()).is_some_and(|s| s.healthy()));
+    assert_eq!(delivered.len(), 1, "case=the held QUIC datagram");
+    let (j, from, bytes) = &delivered[0];
+    assert_eq!(
+        (*j, cores[1].node_of(*from), bytes.as_slice()),
+        (1, Some(a_id), QUIC)
+    );
+}
+
+/// One round of the hand-driven pair: due timers, then every datagram across.
+fn pump(
+    cores: &mut [LinkCore; 2],
+    addrs: &[SocketAddr; 2],
+    now: Duration,
+    wall: u64,
+    delivered: &mut Vec<(usize, PeerAddr, Vec<u8>)>,
+) {
+    for i in 0..2 {
+        if cores[i].deadline().is_some_and(|t| t <= now) {
+            cores[i].handle(now, wall, Input::Timer);
+        }
+        while let Some(t) = cores[i].poll_transmit(now) {
+            let j = 1 - i;
+            let input = Input::Datagram {
+                from: addrs[i],
+                bytes: t.bytes(),
+            };
+            if let Some(d) = cores[j].handle(now, wall, input) {
+                delivered.push((j, d.peer, t.bytes()[d.range].to_vec()));
+            }
+        }
+    }
+}
+
+/// Rules 35, 51: a restarted initiator reaches the responder again and maps to its old
+/// `PeerAddr`; a network change with young keys starts no rekey (rule 24).
+#[test]
+fn a_restarted_initiator_maps_to_the_same_peer() {
+    let (mut p, a, b) = direct_pair();
+    let before = peer(&mut p, b, a);
+    let inits = sent(&p, INIT).len();
+    p.feed(a, Input::NetworkChanged);
+    p.run_for(Duration::from_millis(100));
+    assert_eq!(sent(&p, INIT).len(), inits, "case=young keys");
+    p.restart(a, 1, None);
+    assert!(reach(&mut p, a, b).is_ok());
+    assert_eq!(peer(&mut p, b, a), before);
+}
