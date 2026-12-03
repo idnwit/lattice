@@ -372,6 +372,13 @@ kinds = ["uses"]
 scope = "test"
 reason = "the deck host's relay and restart e2e bind the link under the QUIC node"
 
+[[link]]
+from = "latticed"
+to = "net/quic"
+kinds = ["uses"]
+scope = "test"
+reason = "the pin tests reach and connect over loopback"
+
 [[rule]]
 from = "tag:bin"
 to = "tag:lib"
