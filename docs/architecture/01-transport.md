@@ -8,7 +8,7 @@ Owns: how two nodes connect, the relay wire format, path selection, channel layo
 Two parts, both our own code on UDP:
 
 - **P2P transport**: one UDP socket per node. Connect via the relay first, then hole-punch to a direct path (D63).
-Crates (D64; [15-link.md](15-link.md)): `lattice-link` is the P2P transport. It authenticates each peer by a signed hello and gives QUIC a datagram API by peer. `lattice-quic` is the stream transport above it and names no relay or path. Until D64 lands, both live in `lattice-quic`.
+Crates (D64; [15-link.md](15-link.md)): `lattice-link` is the P2P transport. It authenticates each peer by a Noise_IK handshake on its node key (16-link-handshake.md) and gives QUIC a datagram API by peer. `lattice-quic` is the stream transport above it and names no relay or path. Until D64 lands, both live in `lattice-quic`.
 
 - **Stream transport**: upstream `quinn` over the P2P transport. Streams, datagrams, TLS 1.3 with ed25519 raw public keys (RFC 7250).
 
@@ -67,8 +67,8 @@ SEND       [0x10][token 8][dst node_id 32][QUIC packet or peer control]
 RECV       [0x11][src node_id 32][QUIC packet or peer control]
 PEER_PING  [0x30][t 8]                                  peer control, 13-path-control.md
 PEER_PONG  [0x31][t 8]                                  peer control; t echoes the PEER_PING
-CANDIDATES [0x32][dst node_id 32][seq 8][n 1][addr 18 × n][sig 64]   peer control, signed; SEND/RECV payload only (D63); a session record from D64 step 6
-INIT       [0x33] ... 177 bytes                         link handshake (D64; 16-link-handshake.md › Wire)
+CANDIDATES [0x04][seq 8][n 1][addr 18 × n]   session record of the link from D64 step 7 (M2.5); signed 0x32 never sent (D63, amended)
+INIT       [0x33] ... 185 bytes                         link handshake (D64; 16-link-handshake.md › Wire)
 RESP       [0x34] ... 89 bytes                          link handshake
 DATA       [0x35][receiver 4][counter 8][record + 16]   link session record: PING, PONG, CANDIDATES, CONFIRM
 COOKIE_REPLY [0x36] ... 61 bytes                        link handshake under load
@@ -178,13 +178,13 @@ Design, rules, timers and invariants: [10-netcore.md](10-netcore.md). Scenarios 
 
 Per-node home relay, dial via the target's relay (D49), one address form (D54). Steps 1–3 and 6–8 are implemented in `lattice-quic` (M2.8), for a node with a home relay. A host hands a peer's relay to the transport with `QuicTransport::add_peer_relay`. User-visible rules: [specs/02-connectivity.md](../specs/02-connectivity.md) › Relay.
 
-D64 replaces this paragraph: `lattice-link` reaches a contact relay first with a signed handshake, and QUIC opens only over the link peer (16-link-handshake.md › Dial flow). Until then: `QuicTransport::dial_at` runs both legs of the dial rule race on the node's one socket and cancels the loser (specs/02-connectivity.md, rule 19a; D56; 12-node.md, rule 7). A relay target is registered at as an extra registration, or through the home registration when `host:port` is the home relay. A direct target gets QUIC from the same socket. `latticed` and the deck dial contacts only through it. M2.13 shipped the race with a separate transport per dial for the other path kind; M2.14(c) removed it.
+D64 replaces this paragraph: `lattice-link` sends a contact one flight of an anonymous relay probe and a Noise_IK `INIT`, and QUIC opens only over the link peer (16-link-handshake.md › Dial flow). Until then: `QuicTransport::dial_at` runs both legs of the dial rule race on the node's one socket and cancels the loser (specs/02-connectivity.md, rule 19a; D56; 12-node.md, rule 7). A relay target is registered at as an extra registration, or through the home registration when `host:port` is the home relay. A direct target gets QUIC from the same socket. `latticed` and the deck dial contacts only through it. M2.13 shipped the race with a separate transport per dial for the other path kind; M2.14(c) removed it.
 
 1. Every node registers with its own home relay on start and keeps that registration alive. Relay `none`: no home registration; the node is reached at `ip:port`. `none` governs only the home relay: a node with `none` may still register at a peer's relay to dial it (step 3).
 2. The dialer learns the target's contact `udp://<node id>@host:port` (specs/01-pairing.md › Contact) from pairing (`deck/workers`, specs/01-pairing.md) or the user Doc (M2.6). The dial rule races a relay probe against a direct QUIC Initial (specs/02-connectivity.md, rule 19a). Steps 3–7 hold when the relay wins; when the node wins, the dialer keeps its direct connection.
 3. The dialer registers at the target's relay, unless it is registered there already. It registers with its pin for that canonical `host:port`, else pins on first contact (Relay rules 25–28; D54). The host keeps the pins and passes the one for the contact to `dial_at`; the transport keeps none. It then sends QUIC Initial via `SEND`. Traffic flows on the relay at once. `connect` waits at most 5 s for the registration, then fails. A dial by the dial rule counts these 5 s (`DIAL_BUDGET`) from the start of its race: the race, the registration and the handshake share them. Failure precedence: any relay id mismatch seen during the attempt gives `relay.id_mismatch`; otherwise `transport.unreachable`.
-4. Once the connection is up through the relay (from D64: once the link session exists), both sides send their candidates in `CANDIDATES` through the relay, and both send `PEER_PING`s to each other's candidates every `PUNCH_INTERVAL` = 100 ms for `PUNCH_BUDGET` = 5 s (13-path-control.md, rules 26–31; proposed).
-5. A node takes a `CANDIDATES` only when the peer's node key signed it for this node, with a new `seq` (13-path-control.md, rule 32). A `PEER_PONG` from a candidate makes it a direct path entry; `select` upgrades to it after 2 better rounds (rules 21–22, 31). The relay stays registered as backup.
+4. Once the peer is connected over the link (D64; 16-link-handshake.md, rule 38), both sides send their candidates as `CANDIDATES` session records, and both send `PEER_PING`s to each other's candidates every `PUNCH_INTERVAL` = 100 ms for `PUNCH_BUDGET` = 5 s (13-path-control.md, rules 26–31; proposed).
+5. A node takes a `CANDIDATES` only from the peer's link session, with a new `seq` (13-path-control.md, rule 32). A `PEER_PONG` from a candidate makes it a direct path entry; `select` upgrades to it after 2 better rounds (rules 21–22, 31). The relay stays registered as backup.
 6. The target answers a peer through the relay that delivered that peer's `RECV`. Different home relays are normal.
 7. A node holds one registration per relay it uses: its home relay, plus each target's relay. An extra registration lives while a connection through it is open (proposed). Then the node stops its keepalives and the relay expires it after `ttl`.
 8. One registration per NodeId per relay. Only the process that holds a node key registers or dials with it: `latticed` on a worker, the deck GUI on a deck. The worker CLI hands pairing to `latticed` over its control socket (D53; specs/11-control-socket.md).
