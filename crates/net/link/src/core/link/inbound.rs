@@ -24,6 +24,8 @@ const INIT_DH: u64 = 4;
 enum Admit {
     Answer,
     Cookie([u8; 16]),
+    /// It waits in the proven queue for its slot.
+    Queued,
     Drop,
 }
 
@@ -40,7 +42,15 @@ impl LinkCore {
                 self.answer_init(now, origin, init);
             }
             Admit::Cookie(cookie) => self.cookie_reply(origin, init, &cookie),
+            Admit::Queued => self.serve_proven(now),
             Admit::Drop => {}
+        }
+    }
+
+    /// Rules 14, 17: answers the proven `INIT`s whose slot has come.
+    pub(super) fn serve_proven(&mut self, now: Duration) {
+        while let Some((origin, init)) = self.proven.poll(now) {
+            self.answer_init(now, origin, &init);
         }
     }
 
@@ -56,7 +66,7 @@ impl LinkCore {
     }
 
     /// Rules 14–16. The open share while it lasts; then, under load, a verified `tag`, a
-    /// valid `mac2` in its fair quota, or a `COOKIE_REPLY` for an `INIT` without one.
+    /// valid `mac2` into the fair queue, or a `COOKIE_REPLY` for an `INIT` without one.
     fn admit(
         &mut self,
         now: Duration,
@@ -76,8 +86,11 @@ impl LinkCore {
         if !noise::mac2_ok(msg, &cookie, init.mac2()) {
             return Admit::Cookie(cookie);
         }
-        if self.budget.take_proven(now, origin.source()) {
-            Admit::Answer
+        if self
+            .proven
+            .offer(now, origin.source(), (origin, init.clone()))
+        {
+            Admit::Queued
         } else {
             Admit::Drop
         }

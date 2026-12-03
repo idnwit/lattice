@@ -8,6 +8,7 @@
 pub mod budget;
 pub mod crypto;
 pub mod entropy;
+pub mod fair;
 pub mod noise;
 pub mod origin;
 mod replay;
@@ -27,6 +28,7 @@ mod tests {
             ("budget.rs", include_str!("budget.rs")),
             ("crypto.rs", include_str!("crypto.rs")),
             ("entropy.rs", include_str!("entropy.rs")),
+            ("fair.rs", include_str!("fair.rs")),
             ("noise.rs", include_str!("noise.rs")),
             ("origin.rs", include_str!("origin.rs")),
             ("replay.rs", include_str!("replay.rs")),

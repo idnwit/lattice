@@ -35,8 +35,8 @@ use dial::{Attempt, Dial, Wait};
 use entropy::Draw;
 pub use entropy::Entropy;
 use lattice_key::{NodeId, NodeKey, X25519Secret};
-use lattice_link_session::{budget, crypto, entropy, noise, origin, session};
-use lattice_relay_proto::{Datagram, LinkMsg, SessionIndex, classify};
+use lattice_link_session::{budget, crypto, entropy, fair, noise, origin, session};
+use lattice_relay_proto::{Datagram, LinkInit, LinkMsg, SessionIndex, classify};
 use lattice_transport::{HomeRelay, LinkStatus, PathInfo, PathKind, TransportError};
 use noise::Hello;
 use origin::{Origin, Path};
@@ -326,6 +326,8 @@ pub struct LinkCore {
     slots: BTreeMap<SessionIndex, Slot>,
     peers: Peers,
     budget: Budget,
+    /// Proven `INIT`s waiting for their slot (rules 14, 17).
+    proven: fair::Fair<(Origin, LinkInit)>,
     cookies: Cookies,
     /// Cookies a responder gave us, per path, with when (rule 15).
     given: BTreeMap<Path, ([u8; 16], Duration)>,
@@ -373,6 +375,7 @@ impl LinkCore {
             slots: BTreeMap::new(),
             peers: Peers::default(),
             budget: Budget::default(),
+            proven: fair::Fair::default(),
             cookies: Cookies::new(),
             given: BTreeMap::new(),
             attempts: BTreeMap::new(),
@@ -551,6 +554,7 @@ impl LinkCore {
             Slot::Pending(_) => None,
         });
         regs.into_iter()
+            .chain(self.proven.deadline())
             .chain(dials)
             .chain(attempts)
             .chain(tick)

@@ -5,7 +5,6 @@
 )]
 
 use super::*;
-use proptest::prelude::*;
 use std::net::SocketAddr;
 
 fn relay_source(n: u8) -> Source {
@@ -66,47 +65,4 @@ fn unknown_index_is_rate_limited() {
         .count();
     assert_eq!(others + 1, UNKNOWN_INDEX_NODE as usize);
     assert!(b.allow_unknown_index(at(2, 0), relay_source(1)));
-}
-
-/// Rule 22: a source's proven `INIT` in the same window never resets its `UNKNOWN_INDEX`
-/// count.
-#[test]
-fn a_proven_init_never_resets_the_unknown_index_count() {
-    let mut b = Budget::default();
-    let s = relay_source(1);
-    assert!(b.allow_unknown_index(at(1, 0), s));
-    b.take_proven(at(1, 10), s);
-    assert!(!b.allow_unknown_index(at(1, 20), s));
-}
-
-proptest! {
-    /// Invariant 3, rule 17: with `k` attacker sources flooding the proven share through
-    /// one relay, a first contact still gets min(8, 64 / (k + 1)) `INIT`s a second, in every
-    /// window after the first.
-    #[test]
-    fn first_contact_gets_its_fair_share(k in 1u8..60, burst in 8u32..40, order in any::<u64>()) {
-        let mut b = Budget::default();
-        let newcomer = relay_source(200);
-        let sources: Vec<Source> = (0..k).map(relay_source).collect();
-        for secs in 1..4u64 {
-            let mut got = 0;
-            for round in 0..burst {
-                for s in &sources {
-                    b.take_proven(at(secs, u64::from(round)), *s);
-                }
-                // The newcomer's INITs come at some point of the window, all at once.
-                if u64::from(round) == order % u64::from(burst) {
-                    for _ in 0..SOURCE_INITS + 2 {
-                        if b.take_proven(at(secs, u64::from(round)), newcomer) {
-                            got += 1;
-                        }
-                    }
-                }
-            }
-            if secs > 1 {
-                let fair = (64 / (u32::from(k) + 1)).clamp(1, SOURCE_INITS);
-                prop_assert!(got >= fair, "case=secs {secs}: got {got}, fair {fair}");
-            }
-        }
-    }
 }
