@@ -46,7 +46,8 @@ Owner specs: `docs/architecture/05-deck.md`, `docs/specs/03-sessions.md`,
 | [`Link`], [`LinkPhase`], [`LinkEvent`], [`LinkAction`], [`InputFate`] | The deck's one reconnect supervisor, sans-IO (`docs/architecture/10-netcore.md` › Link (deck)). |
 | [`Notices`], [`Notice`], [`input_label`] | Each pane's input notice while the link is stalled or down (`docs/specs/02-connectivity.md`). |
 | [`DeckFiles`], [`WorkerList`] | The deck key and the paired workers in `<data dir>/deck`. |
-| [`DeckSettings`], [`DeckRelay`], [`add_pin`], [`remove_pin`] | Connectivity keys of `deck/settings.toml` and relay id pins (`docs/specs/10-settings.md`, rules 29–31a; D54). |
+| [`DeckSettings`], [`DeckRelay`], [`Stored`], [`add_pin`], [`remove_pin`] | Connectivity keys of `deck/settings.toml` and relay id pins (`docs/specs/10-settings.md`, rules 29–31a; D54). |
+| [`write_setting`], [`Setting`], [`Scope`] | The editor's write of `relay` and `direct` to one scope (`docs/specs/10-settings.md`, rule 29c). |
 
 ## Usage
 
@@ -63,7 +64,8 @@ link.subscribe("inst/1/state".parse().unwrap()).await?;
 ## Errors
 
 - [`DeckError`]: `Transport`, `Remote` (`deck.remote`), `Protocol` ([`DeckError::code`]).
-- [`SettingsError`]: `settings.parse`, `settings.invalid`.
+- [`SettingsError`]: `settings.parse`, `settings.invalid` (also a key held in a form the
+  editor write cannot change).
 - [`PairDeny`]: why a `PairRequest` was refused; a log code only, the worker sees a close.
 - [`PairingGone`]: every [`Invites`] handle gets it once the serving task returns or drops.
 

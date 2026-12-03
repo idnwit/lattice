@@ -14,7 +14,7 @@ use lattice_key::NodeId;
 use lattice_sync_proto::HostPort;
 
 use crate::pair::PairedWorker;
-use crate::settings::{DeckSettings, add_pin, remove_pin};
+use crate::settings::{DeckSettings, Scope, Setting, add_pin, remove_pin, write_setting};
 use crate::workers::{WorkerList, legacy_pins};
 
 /// The deck's files: `<data dir>/deck/`.
@@ -147,6 +147,24 @@ impl DeckFiles {
         lattice_files::write_atomic(&self.dir.join("settings.toml"), out.as_bytes())
     }
 
+    /// Writes an editor value to `scope` of `deck/settings.toml` (specs/10-settings.md, rule
+    /// 29c), keeping every other line. A write that changes nothing writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// The file cannot be read or written, does not parse, or holds the key in a form this
+    /// edit cannot change (`InvalidData`, with the [`crate::SettingsError`] code): it is then left
+    /// as it is.
+    pub fn write_setting(&self, scope: Scope, value: &Setting) -> std::io::Result<()> {
+        let text = self.settings_text()?;
+        let out = write_setting(&text, scope, value)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.code()))?;
+        if out == text {
+            return Ok(());
+        }
+        lattice_files::write_atomic(&self.dir.join("settings.toml"), out.as_bytes())
+    }
+
     /// The settings text; empty when the file does not exist.
     fn settings_text(&self) -> std::io::Result<String> {
         match std::fs::read_to_string(self.dir.join("settings.toml")) {
@@ -231,6 +249,34 @@ mod tests {
             files.add_relay_pin(&at, id).is_err(),
             "an unparsable file is not written"
         );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("settings.toml")).unwrap(),
+            "x = = 1"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// specs/10-settings.md, rule 29c: an editor write reaches the file and reads back; an
+    /// unparsable file stays as it is.
+    #[test]
+    fn an_editor_write_reaches_settings_toml_and_reads_back() {
+        let dir = scratch("editor");
+        let files = DeckFiles::at(dir.clone()).unwrap();
+        let relay = "udp://relay.example.com:7400".parse().unwrap();
+        files
+            .write_setting(Scope::Device, &Setting::Relay(relay))
+            .unwrap();
+        files
+            .write_setting(Scope::User, &Setting::Direct(false))
+            .unwrap();
+        let s = files.settings();
+        assert_eq!(s.relay().to_string(), "udp://relay.example.com:7400");
+        assert!(!s.direct());
+        std::fs::write(dir.join("settings.toml"), "x = = 1").unwrap();
+        let err = files
+            .write_setting(Scope::User, &Setting::Direct(true))
+            .unwrap_err();
+        assert_eq!(err.to_string(), "settings.parse");
         assert_eq!(
             std::fs::read_to_string(dir.join("settings.toml")).unwrap(),
             "x = = 1"
