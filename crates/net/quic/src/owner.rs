@@ -10,7 +10,7 @@ use crate::node::{Input, Node, Output, Pull, Transmit};
 use bytes::BytesMut;
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
-use lattice_link::{LinkParts, LinkPort, LinkReply, LinkSocket, PortCall, Sent};
+use lattice_link::{Lan, LinkParts, LinkPort, LinkReply, LinkSocket, PortCall, Sent};
 use lattice_transport::TransportError;
 use std::collections::{BTreeMap, VecDeque};
 use std::future::Future;
@@ -71,10 +71,12 @@ fn build(parts: LinkParts) -> Result<(Owner, TransportParts), TransportError> {
         key,
         home,
         socket,
+        lan,
         port,
     } = parts;
     let local_id = key.node_id();
-    let node = Node::new(key, Instant::now(), None, home)?;
+    let mut node = Node::new(key, Instant::now(), None, home)?;
+    node.set_lan(lan.list());
     port.publish(node.relay_statuses());
     let (cmd_tx, cmd_rx) = mpsc::channel(CMD_CAPACITY);
     let (net_tx, net_rx) = watch::channel(0);
@@ -85,7 +87,7 @@ fn build(parts: LinkParts) -> Result<(Owner, TransportParts), TransportError> {
         network: net_tx,
         dropped: drop_tx,
     };
-    let owner = Owner::new(node, socket, port, cmd_rx, cmd_tx, net_rx);
+    let owner = Owner::new(node, (socket, lan), port, cmd_rx, cmd_tx, net_rx);
     owner.signals.push(Box::pin(async move {
         // Sent or dropped, the transport handle is gone (rule 20).
         let _gone = drop_rx.await;
@@ -98,6 +100,8 @@ fn build(parts: LinkParts) -> Result<(Owner, TransportParts), TransportError> {
 struct Owner {
     node: Node,
     socket: LinkSocket,
+    /// Lists the LAN candidates before each network change (12-node.md, rule 19a).
+    lan: Lan,
     /// The `LinkHandle`'s requests and the relay status watches (15-link.md › Handle).
     port: LinkPort,
     cmds: mpsc::Receiver<Call>,
@@ -125,7 +129,7 @@ struct Owner {
 impl Owner {
     fn new(
         node: Node,
-        socket: LinkSocket,
+        (socket, lan): (LinkSocket, Lan),
         port: LinkPort,
         cmds: mpsc::Receiver<Call>,
         cmd_tx: CmdTx,
@@ -134,6 +138,7 @@ impl Owner {
         Self {
             node,
             socket,
+            lan,
             port,
             cmds,
             cmd_tx,
@@ -160,7 +165,10 @@ impl Owner {
                 Some(call) = self.cmds.recv() => self.on_call(call),
                 Some(call) = self.port.recv() => self.on_port(call),
                 Some(signal) = self.signals.next(), if !self.signals.is_empty() => self.on_signal(signal),
-                Ok(()) = self.network.changed() => self.feed(Input::NetworkChanged),
+                Ok(()) = self.network.changed() => {
+                    self.node.set_lan(self.lan.list());
+                    self.feed(Input::NetworkChanged);
+                }
                 Ok(()) = self.socket.writable(), if self.pull.holding() => {}
                 () = tokio::time::sleep_until(deadline) => self.feed(Input::Timer),
                 () = std::future::ready(()), if self.more => {}

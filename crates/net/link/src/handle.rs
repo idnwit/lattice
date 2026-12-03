@@ -5,6 +5,7 @@
 use crate::advertise;
 use crate::core::link::{LinkCall, LinkReply, Reached, Trusted};
 use crate::core::relay::{HomeRelay, Registration, RelayStatus};
+use crate::lan::Lan;
 use crate::socket::LinkSocket;
 use lattice_key::{NodeId, NodeKey};
 use lattice_transport::TransportError;
@@ -142,6 +143,8 @@ pub struct LinkParts {
     pub home: Option<HomeRelay>,
     /// The node's one UDP socket.
     pub socket: LinkSocket,
+    /// Its LAN candidates' lister (13-path-control.md, rule 26).
+    pub lan: Lan,
     /// The owner's ends of the [`LinkHandle`].
     pub port: LinkPort,
 }
@@ -185,6 +188,7 @@ pub async fn bind(cfg: LinkConfig) -> Result<(LinkParts, LinkHandle), TransportE
     let parts = LinkParts {
         key: cfg.key,
         home: cfg.home,
+        lan: Lan::new(local_addr),
         socket,
         port,
     };
