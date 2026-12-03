@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use nsh_core::prelude::*;
 
+use super::interact::{Focus, interactive};
 use crate::style::{FOCUS_BAR, HAIRLINE, badge, body, hrow, selected_state, spacer};
 use crate::tokens::{color, row, space};
 
@@ -62,7 +63,7 @@ pub fn tool_tabs(
 /// Tool tab: text; active = `fg` + 2px accent bottom bar.
 fn tool_tab(tab: &ToolTab, active: bool) -> View {
     let fg = if active { color::FG } else { color::FG_MUTED };
-    hrow(space::SP_1)
+    let tool = hrow(space::SP_1)
         .h_full()
         .px(px(space::SP_3))
         .role(AccessibilityRole::Tab)
@@ -74,5 +75,6 @@ fn tool_tab(tab: &ToolTab, active: bool) -> View {
         .child(body(tab.label.clone(), fg).font_weight(FontWeight(500)))
         .when_some(tab.count, |t, n| {
             t.child(badge(n.to_string(), color::FG_DIM))
-        })
+        });
+    interactive(tool, active, Focus::Bottom)
 }

@@ -10,6 +10,7 @@ mod controls;
 mod files;
 mod git;
 mod glyph;
+pub(crate) mod interact;
 mod invite;
 mod lines;
 mod link;

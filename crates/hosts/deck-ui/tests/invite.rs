@@ -37,7 +37,7 @@ fn host() -> View {
         .flex_1()
         .flex_row()
         .relative()
-        .child(worker_rail(&rail, false, move || open.set(true)))
+        .child(worker_rail(&rail, false, |_| {}, move || open.set(true)))
         .child(dynamic(move || text(format!("copied {}", copies.get()))))
         .child(dynamic(move || {
             open.get().then(|| {

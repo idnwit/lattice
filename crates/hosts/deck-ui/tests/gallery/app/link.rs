@@ -44,7 +44,7 @@ fn screen() -> View {
             view()
                 .flex_1()
                 .flex_row()
-                .child(worker_rail(&rail, false, || {}))
+                .child(worker_rail(&rail, false, |_| {}, || {}))
                 .child(panes(dismissed)),
         )
         .child(

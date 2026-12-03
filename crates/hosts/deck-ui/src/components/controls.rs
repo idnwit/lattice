@@ -3,7 +3,8 @@
 
 use nsh_core::prelude::*;
 
-use crate::style::{DISABLED_OPACITY, HAIRLINE, badge, body, hrow};
+use super::interact::{Focus, dim, focusable, interactive};
+use crate::style::{HAIRLINE, badge, body, hrow, selected_state};
 use crate::tokens::{color, radius, row, space, state, tint, typo};
 
 /// Meter track height (components.md: 3px).
@@ -48,7 +49,7 @@ pub fn button(kind: ButtonKind, text: &str, chord: Option<&str>, height: f32) ->
     } else {
         color::FG_DIM
     };
-    hrow(space::SP_2)
+    let row = hrow(space::SP_2)
         .justify_center()
         .h(px(height))
         .px(px(space::SP_3))
@@ -58,12 +59,17 @@ pub fn button(kind: ButtonKind, text: &str, chord: Option<&str>, height: f32) ->
         .role(AccessibilityRole::Button)
         .label(text.to_owned())
         .child(body(text.to_owned(), fg).font_weight(FontWeight(weight)))
-        .when_some(chord, |b, c| b.child(badge(c.to_owned(), chord_fg)))
+        .when_some(chord, |b, c| b.child(badge(c.to_owned(), chord_fg)));
+    // A colored fill keeps its colour under hover and press: only focus shows.
+    match kind {
+        ButtonKind::Primary | ButtonKind::Danger => focusable(row, Focus::Ring),
+        ButtonKind::Secondary | ButtonKind::Ghost => interactive(row, false, Focus::Ring),
+    }
 }
 
 /// A square tap target with a glyph, `row/touch` (44) on a side.
 pub(crate) fn icon_button(glyph: &str, name: &str) -> View {
-    view()
+    let tap = view()
         .flex_none()
         .size(px(row::ROW_TOUCH))
         .items_center()
@@ -71,7 +77,8 @@ pub(crate) fn icon_button(glyph: &str, name: &str) -> View {
         .rounded(px(radius::R_6))
         .role(AccessibilityRole::Button)
         .label(name.to_owned())
-        .child(body(glyph.to_owned(), color::FG).text_size(px(typo::TITLE.size)))
+        .child(body(glyph.to_owned(), color::FG).text_size(px(typo::TITLE.size)));
+    interactive(tap, false, Focus::Ring)
 }
 
 /// Port chip: `⇄ n` in accent, thin accent border.
@@ -84,24 +91,37 @@ pub(crate) fn port_chip(count: u32) -> View {
         .child(badge(format!("⇄ {count}"), color::ACCENT))
 }
 
-/// Segmented control; `selected` is the chosen index.
-pub(crate) fn segmented(items: &[&str], selected: usize) -> View {
+/// Segmented control (TTY / Visual). `selected` holds the chosen index; a press on a
+/// segment writes its index there. Each segment shows hover, pressed and focus.
+pub(crate) fn segmented(items: &[&str], selected: Signal<usize>) -> View {
+    let items: Vec<String> = items.iter().map(|s| (*s).to_owned()).collect();
     hrow(HAIRLINE)
         .p(px(HAIRLINE))
         .border(px(HAIRLINE))
         .border_color(color::LINE)
         .rounded(px(radius::R_3))
-        .children(items.iter().enumerate().map(|(i, item)| {
-            let on = i == selected;
-            view()
-                .px(px(space::SP_1))
-                .rounded(px(radius::R_3))
-                .when(on, |s| s.bg(color::BG_3))
-                .child(badge(
-                    (*item).to_owned(),
-                    if on { color::FG } else { color::FG_MUTED },
-                ))
+        .child(dynamic(move || {
+            let picked = selected.get();
+            items
+                .iter()
+                .enumerate()
+                .map(|(i, item)| segment(item, i, i == picked, selected))
+                .collect::<Vec<_>>()
         }))
+}
+
+fn segment(item: &str, index: usize, on: bool, selected: Signal<usize>) -> View {
+    let seg = view()
+        .px(px(space::SP_1))
+        .rounded(px(radius::R_3))
+        .role(AccessibilityRole::Button)
+        .label(item.to_owned())
+        .accessibility_state(selected_state(on))
+        .child(badge(
+            item.to_owned(),
+            if on { color::FG } else { color::FG_MUTED },
+        ));
+    interactive(seg, on, Focus::Ring).on_press(move |_: &PressEvent| selected.set(index))
 }
 
 /// Progress meter: caption over a 3px bar. At 85% and above it turns `waiting`.
@@ -132,7 +152,7 @@ pub(crate) fn toggle(on: bool, enabled: bool, name: String) -> View {
     } else {
         color::LINE_STRONG
     };
-    view()
+    let switch = view()
         .flex_none()
         .flex_row()
         .w(px(TOGGLE.0))
@@ -141,7 +161,7 @@ pub(crate) fn toggle(on: bool, enabled: bool, name: String) -> View {
         .rounded_full()
         .bg(track)
         .when(on, |t| t.justify_end())
-        .when(!enabled, |t| t.opacity(DISABLED_OPACITY))
+        .opacity(dim(!enabled))
         .role(AccessibilityRole::Switch)
         .label(name)
         .accessibility_state(crate::style::selected_state(on))
@@ -150,5 +170,8 @@ pub(crate) fn toggle(on: bool, enabled: bool, name: String) -> View {
                 .size(px(TOGGLE.1 - 2.0 * TOGGLE_PAD))
                 .rounded_full()
                 .bg(color::FG),
-        )
+        );
+    // Hover: border `line/strong` to `fg/dim` (components.md › Interaction states).
+    let hover = switch.hover(|s| s.border(px(HAIRLINE)).border_color(color::FG_DIM));
+    focusable(hover, Focus::Ring)
 }

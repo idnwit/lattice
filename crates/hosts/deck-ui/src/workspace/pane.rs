@@ -60,6 +60,8 @@ impl PaneHeader {
 /// Pane header: glyph, title, context or agent, note or id. No close
 /// button (`⌘W`).
 pub fn pane_header(h: &PaneHeader) -> View {
+    // The TTY / Visual choice is local to this header until the view state owns it.
+    let mode = signal(0_usize);
     let fg = if h.focused {
         color::FG
     } else {
@@ -83,7 +85,7 @@ pub fn pane_header(h: &PaneHeader) -> View {
         .child(spacer())
         .child(right)
         .when(h.agent.is_some(), |r| {
-            r.child(segmented(&["TTY", "Visual"], 0))
+            r.child(segmented(&["TTY", "Visual"], mode))
         })
 }
 

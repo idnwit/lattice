@@ -165,6 +165,9 @@ pub(crate) fn text_field(
         .border(px(HAIRLINE))
         .border_color(border)
         .bg(color::BG_1)
+        // Hover: border `fg/dim`. Focus: border `accent` (components.md › Interaction states).
+        .hover(|s| s.border_color(color::FG_DIM))
+        .focus_within(|s| s.border_color(color::ACCENT))
         .child(field)
 }
 

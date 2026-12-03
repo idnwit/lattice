@@ -7,6 +7,7 @@ use nsh_core::prelude::*;
 use super::approval::{Verdict, settle};
 use super::controls::{ButtonKind, button, meter, port_chip};
 use super::glyph::{Status, state_glyph};
+use super::interact::{Focus, interactive};
 use crate::style::{
     FOCUS_BAR, HAIRLINE, MONO_BADGE, badge, body, hrow, label, meta, mono, selected_state, spacer,
     typed,
@@ -166,13 +167,16 @@ pub(crate) fn worker_card(worker: &Worker) -> View {
 /// Worker rail: monograms with link glyphs, `+`, and the `⌘1–9` hint.
 ///
 /// `waiting` shows the waiting badge on the selected and the all-workers entries.
-/// `on_add` hears `+` (Add worker, patterns.md).
+/// `on_select` hears a press on an entry, with its index; `on_add` hears `+` (Add worker,
+/// patterns.md).
 pub fn worker_rail(
     items: &[RailItem],
     waiting: impl IntoReactive<bool>,
+    on_select: impl Fn(usize) + 'static,
     on_add: impl Fn() + 'static,
 ) -> View {
     let waiting = waiting.into_reactive();
+    let on_select = Rc::new(on_select);
     view()
         .flex_none()
         .w(px(RAIL_W))
@@ -183,7 +187,10 @@ pub fn worker_rail(
         .border_r(px(HAIRLINE))
         .border_color(color::LINE)
         .role(AccessibilityRole::Tablist)
-        .children(items.iter().map(|item| rail_item(item, waiting.clone())))
+        .children(items.iter().enumerate().map(|(i, item)| {
+            let on_select = on_select.clone();
+            rail_item(item, waiting.clone()).on_press(move |_: &PressEvent| on_select(i))
+        }))
         .child(view().w(px(space::SP_6)).h(px(HAIRLINE)).bg(color::LINE))
         .child(
             rail_button(body("+", color::FG_MUTED))
@@ -210,16 +217,20 @@ pub fn rail_settings(active: bool, on_open: impl Fn() + 'static) -> View {
     } else {
         (color::BG_1, color::LINE)
     };
-    let gear = rail_button(body("⚙", if active { color::FG } else { color::FG_MUTED }))
-        .bg(bg)
-        .border_color(border)
-        .when(active, |b| {
-            b.border_l(px(FOCUS_BAR)).border_l_color(color::FG_MUTED)
-        })
-        .role(AccessibilityRole::Button)
-        .label("Settings")
-        .accessibility_state(selected_state(active))
-        .on_press(move |_: &PressEvent| on_open());
+    let gear = interactive(
+        rail_button(body("⚙", if active { color::FG } else { color::FG_MUTED })),
+        false,
+        Focus::Ring,
+    )
+    .bg(bg)
+    .border_color(border)
+    .when(active, |b| {
+        b.border_l(px(FOCUS_BAR)).border_l_color(color::FG_MUTED)
+    })
+    .role(AccessibilityRole::Button)
+    .label("Settings")
+    .accessibility_state(selected_state(active))
+    .on_press(move |_: &PressEvent| on_open());
     view()
         .flex_none()
         .items_center()
@@ -254,7 +265,7 @@ fn rail_item(item: &RailItem, waiting: Reactive<bool>) -> View {
     } else {
         (color::BG_1, color::LINE)
     };
-    rail_button(mono)
+    interactive(rail_button(mono), item.selected, Focus::Ring)
         .relative()
         .role(AccessibilityRole::Tab)
         .label(item.mono.clone())

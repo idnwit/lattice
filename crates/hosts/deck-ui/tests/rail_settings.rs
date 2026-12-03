@@ -27,7 +27,7 @@ fn host() -> View {
         .flex_row()
         .child(dynamic(move || {
             let active = opens.get() > 0;
-            worker_rail(&rail, false, || {})
+            worker_rail(&rail, false, |_| {}, || {})
                 .child(rail_settings(active, move || opens.update(|n| *n += 1)))
         }))
         .child(dynamic(move || text(format!("opened {}", opens.get()))))
