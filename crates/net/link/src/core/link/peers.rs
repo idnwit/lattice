@@ -166,6 +166,12 @@ impl Peers {
         if !self.map.contains_key(&meet.node) {
             self.make(now, meet, dropped)?;
         }
+        // Rules 37, 39: a direct address is one peer's; the newest handshake from it wins.
+        if let Path::Direct(_) = meet.path {
+            for (_, p) in self.map.iter_mut().filter(|(n, _)| **n != meet.node) {
+                p.paths.retain(|q| *q != meet.path);
+            }
+        }
         let peer = self.map.get_mut(&meet.node).ok_or(Refused)?;
         peer.add_path(meet.path);
         peer.active = now;

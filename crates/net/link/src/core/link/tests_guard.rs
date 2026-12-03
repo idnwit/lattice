@@ -92,3 +92,27 @@ fn an_out_of_order_confirmation_keeps_the_replay_guard() {
     p.run_for(Duration::from_millis(50));
     assert_eq!(sent(&p, RESP).len(), resps, "case=the replay of counter 6");
 }
+
+/// Rules 37, 39: a direct address belongs to the peer that handshook from it last; a stale
+/// peer that used it before loses it, so QUIC from it reaches the new peer.
+#[test]
+fn a_shared_direct_address_belongs_to_its_newest_peer() {
+    let x: SocketAddr = "10.0.0.50:4000".parse().unwrap();
+    let id = |s: u8| crate::harness::key(s).node_id();
+    // The stale peer sorts first, as a scan in NodeId order would find it.
+    let (stale, fresh) = if id(1) < id(3) { (1, 3) } else { (3, 1) };
+    let mut p = Pipe::new();
+    let b = p.add_node(2, None);
+    let i = p.add_node_at(stale, None, x);
+    assert!(super::tests::reach(&mut p, i, b).is_ok());
+    p.restart(i, fresh, None);
+    assert!(super::tests::reach(&mut p, i, b).is_ok());
+    p.run_for(Duration::from_millis(100));
+    let new_peer = p.core(b).unwrap().peer_of(&id(fresh)).unwrap();
+    assert!(p.core(b).unwrap().peer_of(&id(stale)).is_some());
+    p.quic(b);
+    p.inject(x, p.addr(b).unwrap(), super::tests::QUIC.to_vec());
+    p.run_for(Duration::from_millis(50));
+    let to: Vec<PeerAddr> = p.quic(b).into_iter().map(|(peer, _)| peer).collect();
+    assert_eq!(to, vec![new_peer]);
+}
