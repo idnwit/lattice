@@ -17,7 +17,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lattice_deck_core::{
-    DeckFiles, DeckRelay, DeckSettings, HomeReport, HomeTracker, RelayTest, Scope, Setting,
+    Bind, DeckFiles, DeckRelay, DeckSettings, HomeReport, HomeTracker, RelayTest, Scope, Setting,
     StatusBlock, StatusInput, status_block,
 };
 use lattice_key::NodeId;
@@ -153,6 +153,8 @@ struct Conn {
     files: DeckFiles,
     /// The deck transport; `None` before the bind, or when it failed.
     net: Option<Rc<DeckNet>>,
+    /// The code of a failed bind.
+    bind_error: Option<String>,
     /// The settings as applied.
     settings: DeckSettings,
     home: HomeTracker,
@@ -185,16 +187,19 @@ async fn run(mut conn: Conn, endpoint: watch::Receiver<Ready>, mut cmds: mpsc::R
     }
 }
 
-/// The deck transport once bound; `None` when it could not be.
-async fn bound(mut endpoint: watch::Receiver<Ready>) -> Option<Rc<DeckNet>> {
-    let ready = endpoint.wait_for(Option::is_some).await.ok()?.clone();
-    match ready? {
-        Ok(endpoint) => Some(endpoint.net.clone()),
-        Err(code) => {
+/// The deck transport once bound, or the code of its failed bind.
+async fn bound(mut endpoint: watch::Receiver<Ready>) -> Result<Rc<DeckNet>, String> {
+    let gone = || "deck.pairing_endpoint".to_owned();
+    let ready = endpoint
+        .wait_for(Option::is_some)
+        .await
+        .map_err(|_| gone())?;
+    let ready = ready.clone().ok_or_else(gone)?;
+    ready
+        .map(|endpoint| endpoint.net.clone())
+        .inspect_err(|code| {
             tracing::warn!(code, "no deck transport: settings apply on the next start");
-            None
-        }
-    }
+        })
 }
 
 /// The next change of the home watch; never without one. False once the link is gone.
@@ -215,6 +220,7 @@ impl Conn {
             node: files.node_key().ok().map(|k| k.node_id()),
             files,
             net: None,
+            bind_error: None,
             settings,
             test: RelayTest::default(),
             resolved: None,
@@ -233,14 +239,17 @@ impl Conn {
     }
 
     /// The transport is bound (or not): read what the link applied at bind.
-    fn bound(&mut self, net: Option<Rc<DeckNet>>) {
-        if let Some(net) = &net {
-            let rx = net.link().home();
-            self.resolved = rx.borrow().map(|s| s.relay());
-            self.home_rx = Some(rx);
-            self.contact = net.direct_contact();
+    fn bound(&mut self, net: Result<Rc<DeckNet>, String>) {
+        match net {
+            Ok(net) => {
+                let rx = net.link().home();
+                self.resolved = rx.borrow().map(|s| s.relay());
+                self.home_rx = Some(rx);
+                self.contact = net.direct_contact();
+                self.net = Some(net);
+            }
+            Err(code) => self.bind_error = Some(code),
         }
-        self.net = net;
         self.publish();
     }
 
@@ -412,6 +421,11 @@ impl Conn {
             contact: self.contact,
             test: &self.test,
             now: self.now(),
+            bind: match (&self.net, &self.bind_error) {
+                (Some(_), _) => Bind::Bound,
+                (None, Some(code)) => Bind::Failed(code),
+                (None, None) => Bind::Binding,
+            },
         });
         self.shared.block.set(Some(block));
     }

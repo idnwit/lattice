@@ -21,6 +21,7 @@ fn block(home: &HomeTracker, direct: bool, test: &RelayTest, now: Duration) -> S
         contact: Some("203.0.113.24:51820".parse().unwrap()),
         test,
         now,
+        bind: Bind::Bound,
     })
 }
 
@@ -369,5 +370,39 @@ fn an_error_tone_always_has_the_error_square() {
                 }
             }
         }
+    }
+}
+
+/// A failed bind (e.g. `deck.key`) shows its code with the error shape and says a restart
+/// is needed, with a relay or `none`; Test relay is off until the deck transport is bound.
+#[test]
+fn a_failed_bind_shows_its_code_and_turns_test_relay_off() {
+    let test = RelayTest::Idle;
+    for relay_text in ["udp://relay.example.com:7400", "none"] {
+        let home = HomeTracker::new(secs(0), relay(relay_text), None);
+        let input = |bind| StatusInput {
+            home: &home,
+            direct: true,
+            node: node(),
+            contact: None,
+            test: &test,
+            now: secs(20),
+            bind,
+        };
+        let failed = status_block(&input(Bind::Failed("deck.key")));
+        let want = (
+            Some(Mark::State(Status::Error)),
+            "failed · deck.key · restart needed".to_owned(),
+        );
+        assert_eq!(row(&failed, "Registration"), want, "case={relay_text}");
+        let tone = failed.rows().iter().find(|r| r.label() == "Registration");
+        assert_eq!(
+            tone.map(StatusRow::tone),
+            Some(Tone::Error),
+            "case={relay_text}"
+        );
+        assert_eq!(failed.test(), TestButton::NoNet, "case={relay_text}");
+        let binding = status_block(&input(Bind::Binding));
+        assert_eq!(binding.test(), TestButton::NoNet, "case={relay_text}");
     }
 }

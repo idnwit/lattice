@@ -145,6 +145,8 @@ pub enum TestState {
     Running,
     /// Disabled: relay `none`.
     NoRelay,
+    /// Disabled: the deck transport is not bound.
+    NoNet,
 }
 
 /// One Link chip per peer: glyph + `build-01 · direct · 18ms`.
@@ -215,8 +217,10 @@ fn head(test: TestState, on_test: impl Fn() + 'static) -> View {
     if running {
         action = action.child(spinner());
     }
-    if test == TestState::NoRelay {
-        action = action.tooltip(text("No home relay: nothing to test"));
+    match test {
+        TestState::NoRelay => action = action.tooltip(text("No home relay: nothing to test")),
+        TestState::NoNet => action = action.tooltip(text("No deck transport: nothing to test")),
+        TestState::Ready | TestState::Running => {}
     }
     if enabled {
         action = action.on_press(move |_: &PressEvent| on_test());

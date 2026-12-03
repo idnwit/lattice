@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use super::*;
-use lattice_deck_core::{HomeReport, HomeTracker, RelayTest, StatusInput, status_block};
+use lattice_deck_core::{Bind, HomeReport, HomeTracker, RelayTest, StatusInput, status_block};
 use lattice_key::{NodeId, NodeKey, SecretKeyBytes};
 use lattice_transport::{PathInfo, PathKind};
 
@@ -157,6 +157,7 @@ fn block(home: &HomeTracker, direct: bool, test: &RelayTest) -> StatusBlock {
         contact: None,
         test,
         now: Duration::from_secs(4),
+        bind: Bind::Bound,
     })
 }
 
@@ -264,4 +265,28 @@ fn a_running_test_and_a_stalled_link_map_to_their_states() {
 fn the_scope_switch_maps_to_the_file_scopes() {
     assert_eq!(scope_of(EditScope::User), Scope::User);
     assert_eq!(scope_of(EditScope::Device), Scope::Device);
+}
+
+/// A failed bind: the Registration row names its code, and Test relay is off.
+#[test]
+fn a_failed_bind_turns_test_relay_off() {
+    let relay: DeckRelay = "udp://relay.example.com:7400".parse().unwrap();
+    let home = HomeTracker::new(Duration::ZERO, relay, None);
+    let block = status_block(&StatusInput {
+        home: &home,
+        direct: true,
+        node: node(7),
+        contact: None,
+        test: &RelayTest::Idle,
+        now: Duration::from_secs(20),
+        bind: Bind::Failed("deck.key"),
+    });
+    let view = status_view(&block, &LinkState::NoWorker);
+    assert_eq!(view.test, TestState::NoNet);
+    let registration = view.rows.iter().find(|r| r.label == "Registration");
+    let text = registration.map(|r| (r.text.as_str(), r.tone));
+    assert_eq!(
+        text,
+        Some(("failed · deck.key · restart needed", StatusTone::Error))
+    );
 }
