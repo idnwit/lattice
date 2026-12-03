@@ -41,6 +41,8 @@ mod harness;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_direct;
+#[cfg(test)]
 mod tests_inbound;
 #[cfg(test)]
 mod tests_lifecycle;
