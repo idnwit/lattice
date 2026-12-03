@@ -43,7 +43,7 @@ impl PathPing {
     }
 
     /// At least 1 sample and fewer than [`MISSED_DEAD`] misses (rule 10).
-    fn alive(&self) -> bool {
+    pub(super) fn alive(&self) -> bool {
         self.rtt().is_some() && !self.dead()
     }
 
