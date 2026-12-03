@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use nsh_core::prelude::*;
 
+use super::action::{ActionState, action_result};
 use super::controls::{ButtonKind, button};
 use super::glyph::{Status, state_glyph};
 use crate::style::{HAIRLINE, body, hrow, meta, mono, spacer, typed};
@@ -20,7 +21,11 @@ const CLOSE_KEY: &str = "escape";
 /// Invite command: `❯ lattice add-deck lattice1:…` in mono with `Copy` beside it.
 ///
 /// `command` holds a pairing secret: show it, never log it.
-pub(crate) fn invite_command(command: &str, on_copy: impl Fn() + 'static) -> View {
+pub(crate) fn invite_command(
+    command: &str,
+    on_copy: impl Fn() + 'static,
+    copy: ActionState,
+) -> View {
     hrow(space::SP_3)
         .items_start()
         .p(px(space::SP_3))
@@ -43,9 +48,16 @@ pub(crate) fn invite_command(command: &str, on_copy: impl Fn() + 'static) -> Vie
                 ),
         )
         .child(
-            button(ButtonKind::Primary, "Copy", None, row::ROW_SM)
+            hrow(space::SP_2)
                 .flex_none()
-                .on_press(move |_: &PressEvent| on_copy()),
+                .child(
+                    button(ButtonKind::Primary, "Copy", None, row::ROW_SM)
+                        .flex_none()
+                        .on_press(move |_: &PressEvent| {
+                            on_copy();
+                        }),
+                )
+                .child(action_result(&copy)),
         )
 }
 
@@ -87,6 +99,8 @@ pub struct AddWorkerActions {
     pub on_close: Rc<dyn Fn()>,
     /// `New invite` pressed.
     pub on_renew: Rc<dyn Fn()>,
+    /// The result of `Copy`, shown beside it. The caller reports done or failed.
+    pub copy: ActionState,
 }
 
 /// Add worker dialog over the workspace: `bg/1` + `line/strong`, 480 wide, `r/6`.
@@ -119,8 +133,8 @@ pub fn add_worker_dialog(dialog: &AddWorker, actions: &AddWorkerActions) -> View
                 .child(header(actions.on_close.clone()))
                 .child(body("Run this on the worker:", color::FG_MUTED))
                 .when_some(dialog.command.as_deref(), |v, cmd| {
-                    let copy = actions.on_copy.clone();
-                    v.child(invite_command(cmd, move || copy()))
+                    let on_copy = actions.on_copy.clone();
+                    v.child(invite_command(cmd, move || on_copy(), actions.copy))
                 })
                 .child(
                     hrow(space::SP_2)

@@ -4,6 +4,7 @@
 //! changes: a value, a signal, or a closure) and reports events through
 //! callbacks. None reads global state, fixtures, or the network.
 
+pub(crate) mod action;
 mod approval;
 mod chrome;
 mod controls;
@@ -21,6 +22,7 @@ mod workers;
 
 pub use approval::{Approval, Verdict, approval_bar, approval_card, settle, verdict_note};
 
+pub use action::ActionState;
 pub use chrome::{link_indicator, status_bar, title_bar, waiting_note};
 pub use controls::{ButtonKind, button};
 pub(crate) use controls::{icon_button, segmented, toggle};
