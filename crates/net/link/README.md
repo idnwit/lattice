@@ -13,8 +13,7 @@ adapter that `lattice-quic` runs over (D64).
   ([`LinkCall::Reach`]: a probe and an `INIT` in one flight, `REGISTER` only after a
   matching `COOKIE`). Held peers get pings as session records, with RTT, health and pokes
   (13-path-control.md). [`Entropy`] is the OS in production and a seed in tests.
-- [`MAX_PEERS`], [`same_endpoint`], [`FailKind`]: the peer bound, address equality, and the
-  kind of a send error.
+- [`MAX_PEERS`], [`FailKind`]: the peer bound and the kind of a send error.
 - [`bind`] and [`LinkHandle`]: the bins' side of the link (15-link.md › Handle). `bind`
   takes a [`LinkConfig`] (relay, direct, or direct on the LAN), binds the socket and returns
   the [`LinkParts`] that `QuicTransport::start` runs on, with a cloneable handle:

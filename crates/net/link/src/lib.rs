@@ -13,6 +13,6 @@ pub use crate::core::link::{
     MAX_TRUSTED, PeerAddr, Reached, Transmit, Trusted,
 };
 pub use crate::core::relay::{HomeRelay, Registration, RelayError, RelayStatus};
-pub use crate::core::{FailKind, MAX_PEERS, same_endpoint};
+pub use crate::core::{FailKind, MAX_PEERS};
 pub use crate::handle::{ConfigError, LinkConfig, LinkHandle, LinkParts, LinkPort, PortCall, bind};
 pub use crate::socket::{LinkSocket, Sent};
