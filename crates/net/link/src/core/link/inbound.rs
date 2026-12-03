@@ -55,7 +55,7 @@ impl LinkCore {
     }
 
     /// Rule 40: a raw `INIT` in relay mode only on a path or a candidate of a connected
-    /// peer. The candidate check scans the connected peers.
+    /// peer. Both checks are lookups.
     fn admits_init(&self, origin: &Origin) -> bool {
         let Path::Direct(addr) = origin.path() else {
             return true;
@@ -65,10 +65,7 @@ impl LinkCore {
                 .peers
                 .at_direct(origin.path())
                 .is_some_and(|(_, p)| p.connections > 0)
-            || self
-                .peers
-                .iter()
-                .any(|(_, p)| p.connections > 0 && p.punch.is_candidate(addr))
+            || self.peers.connected_candidate(addr)
     }
 
     /// Rules 14–16. The open share while it lasts; then, under load, a verified `tag`, a
@@ -361,7 +358,9 @@ impl LinkCore {
 
     /// A confirmed session's handshake `path` becomes `node`'s current path when it has
     /// none, or its current one is gone or dead (13-path-control.md, rule 21): after a
-    /// restart the re-handshake path carries the traffic. A rekey keeps a live current path.
+    /// restart the re-handshake path carries the traffic. A rekey keeps a live current path,
+    /// unless it failed there: our `INIT`s went on the direct current path and the relay, and
+    /// the first session to confirm, authenticated, came through the relay (rule 23).
     fn adopt(&mut self, node: NodeId, path: Path) {
         let Some(peer) = self.peers.get_mut(&node) else {
             return;
@@ -369,26 +368,11 @@ impl LinkCore {
         let live = peer.current.is_some_and(|c| {
             peer.paths.contains(&c) && !peer.probes.get(&c).is_some_and(|p| p.dead())
         });
-        if !live {
+        let failed =
+            matches!(path, Path::Relay(_)) && peer.init_on.is_some_and(|d| peer.current == Some(d));
+        peer.init_on = None;
+        if !live || failed {
             peer.current = Some(path);
-        }
-    }
-
-    /// Rule 23 on a direct path: the node there lost our session (a restart), so the path
-    /// is dead now and the current path moves to the relay, which the re-handshake and QUIC
-    /// take (16-link-handshake.md, rule 40; 13-path-control.md, rule 21).
-    fn lose_direct(&mut self, node: NodeId, path: Path) {
-        let Some(peer) = self.peers.get_mut(&node) else {
-            return;
-        };
-        peer.probes.entry(path).or_default().kill();
-        if peer.current == Some(path) {
-            let relay = peer
-                .paths
-                .iter()
-                .copied()
-                .find(|q| matches!(q, Path::Relay(_)));
-            peer.current = relay;
         }
     }
 
@@ -408,7 +392,8 @@ impl LinkCore {
     }
 
     /// Rule 23: an `UNKNOWN_INDEX` from a path of a peer whose remote index it names starts an
-    /// `INIT` there, unless one went in the last [`INIT_QUIET`]. It removes nothing.
+    /// `INIT` there, unless one went in the last [`INIT_QUIET`]. It removes nothing and moves
+    /// no path: anyone can forge it.
     pub(super) fn on_unknown_index(&mut self, now: Duration, origin: Origin, index: SessionIndex) {
         let named =
             |slot: Option<&Slot>| matches!(slot, Some(Slot::Session(s)) if s.remote() == index);
@@ -426,9 +411,6 @@ impl LinkCore {
             .last_init
             .is_some_and(|t| now < t.saturating_add(INIT_QUIET));
         let held = peer.held(now);
-        if let Path::Direct(_) = origin.path() {
-            self.lose_direct(node, origin.path());
-        }
         // Rule 36: no traffic to a peer the node does not hold.
         if quiet || !held {
             return;

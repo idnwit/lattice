@@ -451,6 +451,8 @@ impl LinkCore {
             .iter()
             .copied()
             .find(|p| matches!(p, Path::Relay(_)));
+        // Rule 23: whether this re-handshake also tries the direct path (`adopt`).
+        peer.init_on = first.filter(|p| matches!(p, Path::Direct(_)) && relay.is_some());
         let mut paths: Vec<Path> = first.into_iter().chain(relay).collect();
         paths.dedup();
         for path in paths {
