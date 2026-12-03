@@ -2,6 +2,7 @@
 
 mod pin;
 mod retry;
+mod rtt;
 
 use super::*;
 use crate::codec::{RelayMsg, encode};

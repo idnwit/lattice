@@ -22,6 +22,9 @@ pub const SILENCE_LIMIT: Duration = Duration::from_secs(60);
 pub const REGISTER_FAST: Duration = Duration::from_secs(1);
 /// Longest wait between unanswered `REGISTER`s (Relay rule 13).
 pub const REGISTER_RETRY: Duration = Duration::from_secs(5);
+/// A `PONG` later than this after its `KEEPALIVE` gives no RTT sample (01-transport.md,
+/// Relay rule 30; specs/02-connectivity.md, rule 26; proposed).
+pub const RTT_SAMPLE_MAX: Duration = Duration::from_secs(5);
 
 /// Registration FSM for one relay. Never stops registering (01, Paths rule 4), except on a
 /// relay id error (Relay rules 26 and 28). It owns the registration's one retry timer.
@@ -45,6 +48,12 @@ pub struct RelayClient {
     /// The wait after the next due `REGISTER`: [`REGISTER_FAST`], doubling up to
     /// [`REGISTER_RETRY`]. [`RelayClient::suspect`] restarts it.
     wait: Duration,
+    /// When the last `KEEPALIVE` went out, until the next `PONG` (Relay rule 30).
+    keepalive_at: Option<Duration>,
+    /// The latest relay RTT sample (Relay rule 30).
+    rtt: Option<Duration>,
+    /// When the last `PONG` or accepted `REG_OK` came (Relay rule 30).
+    last_ack: Option<Duration>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -79,7 +88,34 @@ impl RelayClient {
             cookie: [0; 16],
             mismatches: 0,
             wait: REGISTER_FAST,
+            keepalive_at: None,
+            rtt: None,
+            last_ack: None,
         }
+    }
+
+    /// The latest relay RTT sample: a `KEEPALIVE` to the next `PONG` within
+    /// [`RTT_SAMPLE_MAX`] (Relay rule 30). `None` before the first.
+    pub fn rtt(&self) -> Option<Duration> {
+        self.rtt
+    }
+
+    /// When the last `PONG` or accepted `REG_OK` came, on the driver's clock (Relay
+    /// rule 30). `None` before the first.
+    pub fn last_ack(&self) -> Option<Duration> {
+        self.last_ack
+    }
+
+    /// Writes a `KEEPALIVE` into `out` now, while registered, whatever the schedule
+    /// (`Test relay`; Relay rule 30). The schedule stays. Returns true when written.
+    pub fn keepalive_now(&mut self, now: Duration, out: &mut Vec<u8>) -> bool {
+        self.check_silence(now);
+        let State::Registered { token, .. } = self.state else {
+            return false;
+        };
+        encode(&RelayMsg::Keepalive { token }, out);
+        self.keepalive_at = Some(now);
+        true
     }
 
     /// True once `REG_OK` arrived, until [`SILENCE_LIMIT`] passes without a reply.
@@ -226,6 +262,7 @@ impl RelayClient {
         }
         *next_keepalive = now.saturating_add(KEEPALIVE_INTERVAL);
         encode(&RelayMsg::Keepalive { token: *token }, out);
+        self.keepalive_at = Some(now);
         true
     }
 
@@ -279,6 +316,7 @@ impl RelayClient {
             _ => return None,
         };
         self.mismatches = 0;
+        self.last_ack = Some(now);
         self.state = State::Registered {
             token,
             observed,
@@ -360,6 +398,14 @@ impl RelayClient {
             return None;
         };
         *last_heard = now;
+        self.last_ack = Some(now);
+        // Relay rule 30: the first `PONG` after a `KEEPALIVE`, in time, is a sample.
+        if let Some(sent) = self.keepalive_at.take() {
+            let rtt = now.saturating_sub(sent);
+            if rtt <= RTT_SAMPLE_MAX {
+                self.rtt = Some(rtt);
+            }
+        }
         if *observed == seen {
             return Some(ClientEvent::Pong);
         }
