@@ -18,7 +18,7 @@ const USER_RELAY: &str = "[user]\nlattice.connectivity.relay = \"udp://relay.exa
 /// specs/10-settings.md, rules 21 and 24: no stored key shows the defaults, unmodified.
 #[test]
 fn an_empty_file_shows_the_defaults_unmodified() {
-    let rows = rows_of(&parse(""), EditScope::User, None);
+    let rows = rows_of(&parse(""), EditScope::User, RowErrors::default());
     let want = ConnectivityRows {
         scope: "User".to_owned(),
         relay: "none".to_owned(),
@@ -39,14 +39,14 @@ fn an_empty_file_shows_the_defaults_unmodified() {
 fn each_scope_shows_its_values_and_marks_the_keys_it_holds() {
     let text = format!("{USER_RELAY}[device]\nlattice.connectivity.direct = false\n");
     let s = parse(&text);
-    let user = rows_of(&s, EditScope::User, None);
+    let user = rows_of(&s, EditScope::User, RowErrors::default());
     assert_eq!(
         (user.relay.as_str(), user.relay_modified.as_deref()),
         ("udp://relay.example.com:7400", Some("none")),
         "user holds relay"
     );
     assert_eq!((user.direct, user.direct_modified), (true, None));
-    let device = rows_of(&s, EditScope::Device, None);
+    let device = rows_of(&s, EditScope::Device, RowErrors::default());
     assert_eq!(device.scope, "This deck");
     assert_eq!(
         (device.relay.as_str(), device.relay_modified),
@@ -67,10 +67,14 @@ fn the_relay_id_row_shows_the_pin_of_the_current_relay() {
         "{USER_RELAY}[device.lattice.connectivity.relay_id]\n\"relay.example.com:7400\" = \"{pin}\"\n\"other.example.com:7400\" = \"{}\"\n",
         node(3)
     );
-    let rows = rows_of(&parse(&text), EditScope::User, None);
+    let rows = rows_of(&parse(&text), EditScope::User, RowErrors::default());
     assert_eq!(rows.relay_id, Some(short_id(pin)));
     let other = "[device.lattice.connectivity.relay_id]\n\"relay.example.com:7400\" = \"";
-    let none = rows_of(&parse(&format!("{other}{pin}\"\n")), EditScope::User, None);
+    let none = rows_of(
+        &parse(&format!("{other}{pin}\"\n")),
+        EditScope::User,
+        RowErrors::default(),
+    );
     assert_eq!(none.relay_id, None, "relay none: no current pin");
 }
 
@@ -93,11 +97,11 @@ fn relay_input_takes_none_and_canonical_urls_only() {
             "case={bad}"
         );
     }
-    let rows = rows_of(
-        &parse(""),
-        EditScope::User,
-        Some(FieldError::PatternMismatch),
-    );
+    let errors = RowErrors {
+        relay: Some(FieldError::PatternMismatch),
+        ..RowErrors::default()
+    };
+    let rows = rows_of(&parse(""), EditScope::User, errors);
     assert_eq!(
         rows.relay_error,
         Some((
@@ -289,4 +293,19 @@ fn a_failed_bind_turns_test_relay_off() {
         text,
         Some(("failed · deck.key · restart needed", StatusTone::Error))
     );
+}
+
+/// Rule 25: each error shows under its own row.
+#[test]
+fn each_error_shows_under_its_row() {
+    let errors = RowErrors {
+        relay: None,
+        relay_id: Some(FieldError::Write),
+        direct: Some(FieldError::Parse),
+    };
+    let rows = rows_of(&parse(""), EditScope::User, errors);
+    let shown = |code: &str, text: &str| Some((code.to_owned(), text.to_owned()));
+    assert_eq!(rows.relay_error, None);
+    assert_eq!(rows.relay_id_error, shown(text::WRITE, text::WRITE_TEXT));
+    assert_eq!(rows.direct_error, shown(text::PARSE, text::PARSE_TEXT));
 }
