@@ -123,3 +123,59 @@ The `+` at the end of the worker rail opens a dialog over the workspace: `bg/1` 
 | Status | State glyph + mono meta: `registering…` (idle), `waiting for worker…` (waiting), `paired · build-01` (online), `expired` (offline), error code (error) |
 | Helper | "Expires in 5 min. One use." |
 | Footer | `New invite` (secondary): replaces the invite (specs/01 UI rule 6) |
+
+## Inline action result
+
+An action that takes time shows its result in place, as text, on the control's own line or the line beneath it. No toast.
+
+| Phase | Text | Glyph | Where |
+|---|---|---|---|
+| pending | verb + `…` (e.g. `Pushing…`, `Testing…`, `Copying…`) | `waiting` bar | next to the control that started it. The control is disabled while pending, with its reason shown inline |
+| done | past tense (`Copied`, `Pushed`, `relay ok · 38ms`) + time in `fg/dim` when useful. Shown for 2 s, then the label reverts to its default | online dot or none | same place, `mono/meta`, `fg/muted` |
+| failed | the error shape: `error` square + `failed · <code>` (`mono/meta`, `error`) + message (`fg`) | `error` square | same place. Stays until the next action on that control |
+
+Rules:
+
+- Result text replaces the pending text in the same place. It does not move the layout.
+- Done text stays for 2 seconds, then the label reverts to the default (`Copy`, `Push`). Failed text does not auto-clear: it stays until the next action on that control.
+- Screen readers: the result text sits in a live region (`aria-live="polite"` for done, `assertive` for failed).
+- Never a toast for an action's own result. A toast is only for an event the user did not start.
+
+Examples (proposed copy; codes come from specs):
+
+Example, the Settings Test relay row (components.md › Test relay result):
+
+```
+Test relay   [Testing…]            (pending, button disabled)
+Test relay   ◆ relay ok · 38ms  at 10:14:02   (done)
+Test relay   ■ failed · <code>                  (failed, button enabled)
+```
+
+Example, Copy on an invite command:
+
+```
+[Copy]            (default)
+[Copying…]        (pending)
+Copied            (done, text beside the button, mono/meta)
+```
+
+
+## Inline disabled reason
+
+A disabled control shows why it is disabled as text next to it. The reason is always visible, not only in a tooltip. The control itself is dimmed by `DISABLED_OPACITY` (tokens.json › opacity, 0.4; components.md › Interaction states).
+
+- Text: `label · reason` in `mono/meta`, `fg/dim` (4.5:1 on `bg/0`). Example: `Test relay · relay is none`.
+- Placement: right of the control on desktop, below it on mobile (at least 11px, no shorter target).
+- The reason names the fix when there is one: `Worker asleep. Wake to add a session.`
+- Reason text is the first thing a screen reader reads after the control name (`aria-describedby`).
+- A disabled control with no reason is a bug.
+
+Examples:
+
+| Control | Reason text (proposed copy) |
+|---|---|
+| `+ Session` (worker asleep) | `Worker asleep. Wake it first.` |
+| `Test relay` (relay none) | `Relay is none. Set a home relay.` |
+| `Copy` (invite expired) | `Invite expired. New invite to copy.` |
+
+TBD (still open): which spec owns the disabled-reason strings (specs/01, specs/02, specs/03)? Not yet in specs/
