@@ -344,7 +344,11 @@ impl LinkCore {
         for dial in done {
             let (kind, relay_id) = match path {
                 Path::Direct(_) => (PathKind::Direct, None),
-                Path::Relay(_) => (PathKind::Relay, dial.learned),
+                // Rule 46: only a session through the relay that taught the id.
+                Path::Relay(_) => {
+                    let through = matches!(dial.leg, Leg::Relay(r) if Path::relay(r) == path);
+                    (PathKind::Relay, dial.learned.filter(|_| through))
+                }
             };
             let reached = Reached {
                 peer,

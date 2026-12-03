@@ -219,3 +219,35 @@ fn a_relay_without_an_id_fails_unreachable() {
         Err(TransportError::Unreachable)
     );
 }
+
+/// Rule 46: a relay id learned from one relay's `COOKIE` is reported only when the session
+/// ran through that relay; here the peer's own handshake through our home relay wins.
+#[test]
+fn a_learned_id_needs_a_session_through_that_relay() {
+    let mut p = Pipe::new();
+    let (home, other) = (p.add_relay(50), p.add_relay(51));
+    let a = p.add_node(1, Some(home));
+    let b = p.add_node(2, None);
+    p.run_for(Duration::from_secs(1));
+    let (home_addr, other_addr) = (p.relay(home).unwrap().0, p.relay(other).unwrap().0);
+    let (a_id, b_id) = (p.id(a).unwrap(), p.id(b).unwrap());
+    let reach = |node, addr| LinkCall::Reach {
+        node,
+        addr,
+        pin: None,
+    };
+    p.command(a, CallId::new(1), reach(b_id, other_addr));
+    p.run_for(Duration::from_millis(100));
+    p.command(b, CallId::new(2), reach(a_id, home_addr));
+    p.run_for(Duration::from_secs(2));
+    let reached = p.outputs(a).into_iter().find_map(|o| match o {
+        LinkOutput::Reply {
+            reply: LinkReply::Reached(r),
+            ..
+        } => Some(r),
+        _ => None,
+    });
+    let reached = reached.unwrap().unwrap();
+    assert_eq!(reached.kind(), PathKind::Relay);
+    assert_eq!(reached.relay_id(), None, "case=learned at another relay");
+}
