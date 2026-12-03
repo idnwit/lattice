@@ -16,7 +16,7 @@ use crate::tls::Identity;
 use bytes::BytesMut;
 use lattice_key::{NodeId, NodeKey};
 use lattice_link::{HomeRelay, LinkCore, PeerAddr, RelayStatus};
-use lattice_transport::TransportError;
+use lattice_transport::{CloseReason, TransportError};
 use quinn_proto::{DatagramEvent, Endpoint, Incoming};
 use std::collections::{BTreeMap, VecDeque};
 use std::net::SocketAddr;
@@ -73,6 +73,10 @@ pub(crate) const INBOUND_MAX: usize = 64;
 /// The share of [`INBOUND_MAX`] only trusted link peers may use (12-node.md, rule 25;
 /// proposed).
 pub(crate) const INBOUND_TRUSTED: usize = 16;
+
+/// The longest an inbound connection may stay in its handshake (12-node.md, rule 25;
+/// proposed).
+pub(crate) const HANDSHAKE_DEADLINE: Duration = Duration::from_secs(10);
 
 /// One UDP datagram to send.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -249,18 +253,29 @@ impl Node {
 
     /// The earliest instant `Node` needs a `Timer` (rule 4), as a `Duration` since the epoch.
     pub(crate) fn deadline(&mut self) -> Option<Duration> {
+        let handshakes = self
+            .conns
+            .values()
+            .filter_map(|c| c.handshake_deadline(HANDSHAKE_DEADLINE))
+            .min();
         let conns = self
             .conns
             .values_mut()
             .filter_map(|c| c.quinn.as_mut().and_then(|(_, q)| q.poll_timeout()));
         let drain = self.drain.as_ref().map(|d| d.until);
-        let quinn = conns.chain(drain).min();
+        let quinn = conns.chain(drain).chain(handshakes).min();
         let quinn = quinn.map(|t| t.saturating_duration_since(self.epoch));
         quinn.into_iter().chain(self.link.deadline()).min()
     }
 
     fn timer(&mut self, at: Instant) {
         for c in self.conns.values_mut() {
+            if c.handshake_deadline(HANDSHAKE_DEADLINE)
+                .is_some_and(|t| t <= at)
+            {
+                tracing::debug!("inbound handshake past its deadline: closed");
+                c.close(at, CloseReason::Refused, &mut self.out);
+            }
             if let Some((_, q)) = &mut c.quinn
                 && q.poll_timeout().is_some_and(|t| t <= at)
             {
@@ -379,7 +394,7 @@ impl Node {
         let key = ConnKey(self.next_key);
         let peer = PeerAddr::of(conn.remote_address());
         self.by_handle.insert(ch.0, key);
-        let mut state = conn::ConnState::new(key, ch, conn, peer);
+        let mut state = conn::ConnState::new(key, ch, conn, peer, at);
         if let Some(p) = peer {
             self.link.hold(at.saturating_duration_since(self.epoch), p);
             state.linked = true;
