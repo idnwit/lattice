@@ -192,3 +192,17 @@ fn a_home_change_publishes_the_statuses_before_its_reply() {
         Registration::Registered { .. }
     ));
 }
+
+/// 16-link-handshake.md, rule 33: a peer stays held until its last connection releases it.
+#[test]
+fn a_peer_is_held_until_its_last_release() {
+    let (mut p, _, a, b) = relay_pair();
+    let (now, pb) = (p.now(), peer(&mut p, a, b).unwrap());
+    let core = p.core(a).unwrap();
+    assert!(core.holds(pb), "case=held");
+    core.hold(now, pb);
+    core.release(now, pb);
+    assert!(core.holds(pb), "case=one connection left");
+    core.release(now, pb);
+    assert!(!core.holds(pb), "case=released");
+}
