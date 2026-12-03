@@ -193,3 +193,29 @@ fn a_session_without_a_handshake_is_unreachable() {
         }]
     );
 }
+
+/// Rule 50: a relay that sends no id in its `COOKIE` fails the dial with
+/// `transport.unreachable`; only a mismatch has its own code.
+#[test]
+fn a_relay_without_an_id_fails_unreachable() {
+    let (mut p, r, a, b) = dialer_and_relayed();
+    let relay = p.relay(r).unwrap().0;
+    let a_addr = p.addr(a).unwrap();
+    p.set_filter(move |f| match decode(&f.bytes) {
+        Ok(RelayMsg::Cookie { cookie, nonce, .. }) if f.to == a_addr => {
+            let mut out = Vec::new();
+            let msg = RelayMsg::Cookie {
+                cookie,
+                nonce,
+                relay_id: None,
+            };
+            lattice_relay_proto::encode(&msg, &mut out);
+            Fate::Rewrite(out)
+        }
+        _ => Fate::Deliver,
+    });
+    assert_eq!(
+        reach_at(&mut p, a, b, relay, None),
+        Err(TransportError::Unreachable)
+    );
+}

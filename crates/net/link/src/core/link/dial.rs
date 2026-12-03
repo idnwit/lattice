@@ -273,7 +273,8 @@ impl LinkCore {
                 }
                 (ProbeAnswer::Relay(id), _) => Ok(id),
                 (ProbeAnswer::RelayNoId, Some(_)) => Err(TransportError::RelayIdMismatch),
-                (ProbeAnswer::RelayNoId, None) => Err(TransportError::RelayNoId),
+                // Rule 50: only a mismatch has its own code.
+                (ProbeAnswer::RelayNoId, None) => Err(TransportError::Unreachable),
             };
             match id.and_then(|id| self.regs.acquire(dial.addr, id).map(|()| id)) {
                 Ok(id) => {
@@ -312,10 +313,11 @@ impl LinkCore {
         for mut dial in dials {
             if now >= dial.end() {
                 let stopped = dial.relay().and_then(|r| self.regs.stopped(r));
-                let error = dial
-                    .error
-                    .or(stopped)
-                    .unwrap_or(TransportError::Unreachable);
+                // Rule 50: `relay.id_mismatch`, else `transport.unreachable`.
+                let error = match dial.error.or(stopped) {
+                    Some(TransportError::RelayIdMismatch) => TransportError::RelayIdMismatch,
+                    _ => TransportError::Unreachable,
+                };
                 tracing::debug!(node = %dial.node, ?error, "link dial failed at its budget");
                 let reply = LinkReply::Reached(Err(error));
                 self.outputs.push_back(LinkOutput::Reply {
