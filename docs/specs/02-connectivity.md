@@ -137,7 +137,7 @@ Mechanism: [architecture/01-transport.md](../architecture/01-transport.md) › C
    5. `DIAL_BUDGET` = 5 s covers the dial up to an established QUIC connection. A relay id mismatch fails with `relay.id_mismatch`, anything else with `transport.unreachable`; TLS still reports `transport.identity_mismatch` for a key the link did not see.
    Check: architecture/16-link-handshake.md, invariants 14–15.
 19c. The path of a deck→worker link comes from the worker's contact (rule 19): its relay, then direct after a punch. The deck's home relay is only the deck's own contact, for invites and pairing (rule 18). It carries a link only when the worker's relay is the same `host:port` (rule 19a, step 2). (Proposed: a restatement for the settings UI.)
-20. Peers on different home relays connect. A node may hold registrations at several relays: its home relay always, plus the relay of each peer it dials. An extra registration lives while a connection through it is open (proposed).
+20. Peers on different home relays connect. A node may hold registrations at several relays: its home relay always, plus the relay of each peer it dials. An extra registration lives while a dial or a peer path uses it (proposed).
 20a. A change of the deck's home relay applies live (10-settings.md, rule 29a; owner, proposed). The deck registers at the new relay at once. A link through the old home registration stalls (`stalled · relay`), then redials: `connecting`, then up on the worker's path. Input sent in the stall is not delivered (FR8). Direct links and links through other relays do not change.
 
 ### Relay id pin
