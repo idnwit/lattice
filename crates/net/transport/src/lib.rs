@@ -4,8 +4,6 @@
 
 mod conn;
 mod path;
-mod relay;
 
 pub use conn::{CloseReason, Conn, RecvStream, SendStream, Transport, TransportError};
 pub use path::{LinkStatus, PathInfo, PathKind};
-pub use relay::{HomeRelay, Registration, RelayError, RelayStatus};

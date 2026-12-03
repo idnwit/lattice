@@ -10,9 +10,10 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use lattice_control::{RelayPlan, Reply};
+use lattice_link::{LinkHandle, Registration, RelayStatus};
 use lattice_quic::QuicTransport;
 use lattice_sync_proto::{Contact, HostPort, Invite, PAIR_TIMEOUT};
-use lattice_transport::{Registration, RelayStatus, Transport, TransportError};
+use lattice_transport::{Transport, TransportError};
 use lattice_worker::{PairedDeck, WorkerCard};
 use tokio::sync::watch;
 use tokio::time::{Instant, timeout_at};
@@ -26,6 +27,8 @@ use crate::pins::{PinChange, Pins, after_dial};
 /// `latticed` (specs/02-connectivity.md, rule 21; D54).
 pub(crate) struct Pairing {
     transport: Arc<QuicTransport>,
+    /// The node's address, advertised IP and home relay status.
+    link: LinkHandle,
     pins: Pins,
     /// The config, and the owner that writes the allowlist `worker/decks`.
     files: WorkerFiles,
@@ -66,14 +69,13 @@ async fn run(
 }
 
 impl Pairing {
-    /// Pairing over the bound `transport`, writing the allowlist through `files`.
-    pub(crate) fn new(transport: Arc<QuicTransport>, files: WorkerFiles) -> Self {
-        let home = transport
-            .home_relay_handle()
-            .as_ref()
-            .and_then(lattice_quic::HomeRelayHandle::status);
+    /// Pairing over the bound `transport` and its `link`, writing the allowlist through
+    /// `files`.
+    pub(crate) fn new(transport: Arc<QuicTransport>, link: LinkHandle, files: WorkerFiles) -> Self {
+        let home = link.home();
         Self {
             transport,
+            link,
             pins: Pins::spawn(),
             files,
             home,
@@ -122,8 +124,11 @@ impl Pairing {
             return Ok(Contact::new(me, at.clone()));
         }
         let toward = deck.at().host().ip();
-        let ip = lattice_quic::advertise_ip(toward).map_err(|_| "transport.unreachable")?;
-        let port = self.transport.local_addr().map_err(|e| e.code())?.port();
+        let ip = self
+            .link
+            .advertise_ip(toward)
+            .map_err(|_| "transport.unreachable")?;
+        let port = self.link.local_addr().port();
         let at = HostPort::from_addr(SocketAddr::new(ip, port)).map_err(|_| "transport.io")?;
         Ok(Contact::new(me, at))
     }
@@ -132,8 +137,7 @@ impl Pairing {
     /// pin learned through an opened dial, and drops the pin of a `host:port` where the deck
     /// answered directly (rules 19a, 21 and 21a).
     async fn dial(&self, contact: &Contact) -> Result<lattice_quic::QuicConn, &'static str> {
-        let local = self.transport.local_addr().map_err(|e| e.code())?;
-        let addr = resolve(contact.at(), local).await?;
+        let addr = resolve(contact.at(), self.link.local_addr()).await?;
         let host = contact.at().to_string();
         let pin = self.pins.get(&host).await;
         let dialed = self

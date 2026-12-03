@@ -31,6 +31,8 @@ tokio = { workspace = true, features = ["io-util", "test-util"] }
 # daemons, directly and over a local relay.
 lattice-app-terminal = { workspace = true, default-features = false, features = ["viewer"] }
 lattice-builtin-apps.workspace = true
+# The link binds the deck's socket and holds its relay config (15-link.md › Handle).
+lattice-link.workspace = true
 lattice-quic.workspace = true
 
 [lints]

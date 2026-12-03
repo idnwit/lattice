@@ -14,9 +14,9 @@ use crate::core::link::{
     CallId, Delivery, Entropy, Input, LinkCall, LinkCore, LinkOutput, PeerAddr,
 };
 use crate::core::netcore::FailKind;
+use crate::core::relay::HomeRelay;
 use lattice_key::{NodeId, NodeKey, SecretKeyBytes};
 use lattice_relay_proto::{DEFAULT_TTL, EngineOutput, Now, RelayEngine, Token};
-use lattice_transport::HomeRelay;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;

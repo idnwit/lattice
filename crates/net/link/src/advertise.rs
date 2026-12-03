@@ -15,7 +15,7 @@ const DEFAULT_ROUTE_PROBE: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new
 /// # Errors
 ///
 /// The OS error when there is no route, or the override does not parse.
-pub fn advertise_ip(toward: Option<IpAddr>) -> std::io::Result<IpAddr> {
+pub(crate) fn advertise_ip(toward: Option<IpAddr>) -> std::io::Result<IpAddr> {
     if let Ok(text) = std::env::var(ADVERTISE_ENV) {
         return text.trim().parse().map_err(|_| {
             std::io::Error::new(std::io::ErrorKind::InvalidInput, "bad LATTICE_ADVERTISE_IP")

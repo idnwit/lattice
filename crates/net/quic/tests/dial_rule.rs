@@ -9,28 +9,24 @@
 
 mod support;
 
-use lattice_quic::{QuicConfig, QuicTransport};
+use lattice_link::LinkConfig;
 use lattice_transport::{Conn, PathKind, Transport};
 use std::time::{Duration, Instant};
-use support::{bind, key, ping, registered, serve_echo, spawn_relay, spawn_relay_deaf};
+use support::{bind, key, ping, registered, serve_echo, spawn_relay, spawn_relay_deaf, start};
 
 /// Rule 19a step 2: the own home relay is dialed through the home registration. Only the
 /// two transports' sockets ever reach the relay: no probe socket.
 #[tokio::test]
 async fn a_home_relay_is_dialed_without_a_race() {
     let (home, seen, _) = spawn_relay_deaf(122).await;
-    let worker = QuicTransport::bind(QuicConfig::new(key(1), home, bind()))
-        .await
-        .unwrap();
-    let (worker_id, worker_at) = (worker.local_id(), worker.local_addr().unwrap());
+    let (worker, worker_link) = start(LinkConfig::relay(key(1), home, bind())).await;
+    let (worker_id, worker_at) = (worker.local_id(), worker_link.local_addr());
     serve_echo(worker);
-    let deck = QuicTransport::bind(QuicConfig::new(key(2), home, bind()))
-        .await
-        .unwrap();
+    let (deck, deck_link) = start(LinkConfig::relay(key(2), home, bind())).await;
     let dialed = deck.dial_at(worker_id, home.addr(), None).await.unwrap();
     assert_eq!(dialed.learned(), None, "nothing new to pin");
     ping(&dialed.into_conn()).await;
-    let deck_at = deck.local_addr().unwrap();
+    let deck_at = deck_link.local_addr();
     let sources = seen.lock().unwrap().clone();
     assert!(
         sources.iter().all(|s| *s == deck_at || *s == worker_at),
@@ -43,14 +39,10 @@ async fn a_home_relay_is_dialed_without_a_race() {
 #[tokio::test]
 async fn a_peer_relay_dial_pins_on_first_contact() {
     let relay = spawn_relay(120).await;
-    let worker = QuicTransport::bind(QuicConfig::new(key(1), relay, bind()))
-        .await
-        .unwrap();
+    let (worker, _worker_link) = start(LinkConfig::relay(key(1), relay, bind())).await;
     let worker_id = worker.local_id();
     serve_echo(worker);
-    let deck = QuicTransport::bind(QuicConfig::direct(key(2), bind()).unwrap())
-        .await
-        .unwrap();
+    let (deck, _deck_link) = start(LinkConfig::direct(key(2), bind()).unwrap()).await;
     let dialed = deck.dial_at(worker_id, relay.addr(), None).await.unwrap();
     assert_eq!(
         dialed.learned(),
@@ -68,14 +60,10 @@ async fn a_peer_relay_dial_pins_on_first_contact() {
 #[tokio::test]
 async fn a_direct_node_wins_the_race_at_once() {
     let relay = spawn_relay(121).await;
-    let worker = QuicTransport::bind(QuicConfig::direct(key(1), bind()).unwrap())
-        .await
-        .unwrap();
-    let (worker_id, at) = (worker.local_id(), worker.local_addr().unwrap());
+    let (worker, worker_link) = start(LinkConfig::direct(key(1), bind()).unwrap()).await;
+    let (worker_id, at) = (worker.local_id(), worker_link.local_addr());
     serve_echo(worker);
-    let deck = QuicTransport::bind(QuicConfig::new(key(2), relay, bind()))
-        .await
-        .unwrap();
+    let (deck, _deck_link) = start(LinkConfig::relay(key(2), relay, bind())).await;
     let started = Instant::now();
     let dialed = deck.dial_at(worker_id, at, None).await.unwrap();
     assert!(
@@ -93,14 +81,10 @@ async fn a_direct_node_wins_the_race_at_once() {
 /// and the dial reports a direct path, so the host drops that pin.
 #[tokio::test]
 async fn a_direct_win_ignores_a_relay_pin() {
-    let worker = QuicTransport::bind(QuicConfig::direct(key(1), bind()).unwrap())
-        .await
-        .unwrap();
-    let (worker_id, at) = (worker.local_id(), worker.local_addr().unwrap());
+    let (worker, worker_link) = start(LinkConfig::direct(key(1), bind()).unwrap()).await;
+    let (worker_id, at) = (worker.local_id(), worker_link.local_addr());
     serve_echo(worker);
-    let deck = QuicTransport::bind(QuicConfig::direct(key(2), bind()).unwrap())
-        .await
-        .unwrap();
+    let (deck, _deck_link) = start(LinkConfig::direct(key(2), bind()).unwrap()).await;
     let wrong = key(99).node_id();
     let dialed = tokio::time::timeout(
         Duration::from_secs(8),
@@ -119,15 +103,11 @@ async fn a_direct_win_ignores_a_relay_pin() {
 #[tokio::test]
 async fn a_relay_that_answers_a_later_probe_wins() {
     let (relay, _seen, deaf) = spawn_relay_deaf(124).await;
-    let worker = QuicTransport::bind(QuicConfig::new(key(1), relay, bind()))
-        .await
-        .unwrap();
-    registered(&worker).await;
+    let (worker, worker_link) = start(LinkConfig::relay(key(1), relay, bind())).await;
+    registered(&worker_link).await;
     let worker_id = worker.local_id();
     serve_echo(worker);
-    let deck = QuicTransport::bind(QuicConfig::direct(key(2), bind()).unwrap())
-        .await
-        .unwrap();
+    let (deck, _deck_link) = start(LinkConfig::direct(key(2), bind()).unwrap()).await;
     *deaf.lock().unwrap() = Some(Instant::now() + Duration::from_millis(1500));
     let dialed = tokio::time::timeout(
         Duration::from_secs(8),

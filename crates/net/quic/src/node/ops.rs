@@ -3,6 +3,7 @@
 use super::{CallId, Cmd, ConnKey, Node, Output, Signal, Value};
 use crate::tls;
 use lattice_key::NodeId;
+use lattice_link::{LinkCall, LinkOutput};
 use lattice_transport::{CloseReason, TransportError};
 use std::net::SocketAddr;
 use std::time::Instant;
@@ -27,11 +28,27 @@ impl Node {
             }
             Cmd::Accept => self.acceptors.push_back(id),
             Cmd::Shutdown => self.start_drain(at, Some(id)),
-            cmd @ (Cmd::DialRelay { .. }
-            | Cmd::Probe { .. }
-            | Cmd::SetHome { .. }
-            | Cmd::AddPeerRelay { .. }) => self.relay_command(at, id, cmd),
+            cmd @ (Cmd::DialRelay { .. } | Cmd::Probe { .. } | Cmd::SetHome { .. }) => {
+                self.relay_command(at, id, cmd)
+            }
+            Cmd::Link(call) => self.link_command(at, id, call),
             cmd => self.conn_command(id, cmd),
+        }
+    }
+
+    /// A `LinkHandle` request: the `LinkCore` answers it (15-link.md › Link API). Inert
+    /// until D64 step 6: nothing else reaches the core.
+    fn link_command(&mut self, at: Instant, id: CallId, call: LinkCall) {
+        let now = at.saturating_duration_since(self.epoch);
+        let ticket = lattice_link::CallId::new(id.0);
+        self.link_calls.insert(ticket, id);
+        self.link.command(now, ticket, call);
+        while let Some(out) = self.link.poll_output() {
+            if let LinkOutput::Reply { call, reply } = out
+                && let Some(id) = self.link_calls.remove(&call)
+            {
+                self.reply(id, Value::Link(reply));
+            }
         }
     }
 
@@ -50,7 +67,7 @@ impl Node {
             | Cmd::SendDatagram { .. }
             | Cmd::Shutdown
             | Cmd::SetHome { .. }
-            | Cmd::AddPeerRelay { .. } => Value::Done(Err(closed)),
+            | Cmd::Link(_) => Value::Done(Err(closed)),
         };
         self.reply(id, value);
     }

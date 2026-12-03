@@ -30,6 +30,7 @@ mod tests_life;
 mod views;
 
 use crate::core::netcore::FailKind;
+use crate::core::relay::HomeRelay;
 use budget::{Budget, Cookies};
 use dial::{Attempt, Dial, Wait};
 use entropy::Draw;
@@ -37,7 +38,7 @@ pub use entropy::Entropy;
 use lattice_key::{NodeId, NodeKey, X25519Secret};
 use lattice_link_session::{budget, crypto, entropy, fair, noise, origin, session};
 use lattice_relay_proto::{Datagram, LinkInit, LinkMsg, SessionIndex, classify};
-use lattice_transport::{HomeRelay, LinkStatus, PathInfo, PathKind, TransportError};
+use lattice_transport::{LinkStatus, PathInfo, PathKind, TransportError};
 use noise::Hello;
 use origin::{Origin, Path};
 use peers::Peers;

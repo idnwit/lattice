@@ -30,10 +30,10 @@ mod tests_retry;
 #[cfg(test)]
 mod tests_scenarios;
 
+use crate::core::relay::HomeRelay;
 use crate::core::{MAX_PEERS, same_endpoint};
 use lattice_key::{NodeId, NodeKey};
 use lattice_relay_proto::ClientEvent;
-use lattice_transport::HomeRelay;
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::ops::Range;

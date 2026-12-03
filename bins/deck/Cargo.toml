@@ -17,6 +17,8 @@ lattice-deck-ui.workspace = true
 lattice-files.workspace = true
 lattice-key.workspace = true
 lattice-package.workspace = true
+# The link's handle: relay config, statuses, trust, the bound address (15-link.md › Handle).
+lattice-link.workspace = true
 lattice-quic.workspace = true
 lattice-state.workspace = true
 lattice-sync-proto.workspace = true

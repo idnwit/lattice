@@ -3,8 +3,9 @@
 
 use bytes::Bytes;
 use lattice_key::NodeId;
+use lattice_link::{HomeRelay, LinkCall, LinkReply};
 use lattice_relay_proto::ProbeAnswer;
-use lattice_transport::{CloseReason, HomeRelay, LinkStatus, TransportError};
+use lattice_transport::{CloseReason, LinkStatus, TransportError};
 use quinn_proto::StreamId;
 use std::net::SocketAddr;
 
@@ -48,12 +49,8 @@ pub(crate) enum Cmd {
     },
     /// Moves the home registration (specs/10-settings.md, rule 35).
     SetHome { relay: HomeRelay },
-    /// `peer` is dialed through its own relay at `addr` with key `relay_id` (D49).
-    AddPeerRelay {
-        peer: NodeId,
-        addr: SocketAddr,
-        relay_id: NodeId,
-    },
+    /// A `LinkHandle` request for the node's `LinkCore` (15-link.md › Handle).
+    Link(LinkCall),
     /// The next inbound connection.
     Accept,
     /// Opens a bi stream.
@@ -110,6 +107,8 @@ pub(crate) enum Value<C = NewConn, S = NewStream> {
     Datagram(Result<Bytes, TransportError>),
     /// A relay probe's answer; `None`: no relay answered in time.
     Probe(Option<ProbeAnswer>),
+    /// The `LinkCore`'s answer to a [`Cmd::Link`].
+    Link(LinkReply),
 }
 
 /// How a send half ended (rule 18).

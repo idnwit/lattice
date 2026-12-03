@@ -134,18 +134,18 @@ async fn serve(worker: &Path, layers: Layers, proc_sock: &Path) -> anyhow::Resul
             proc_sock.display()
         )
     })?;
-    // 5. QUIC, at the configured home relay or direct.
+    // 5. The link and QUIC, at the configured home relay or direct.
     let resolved = files.current();
-    let (quic, home) = relay::quic_config(key, &resolved).await?;
-    let transport = Arc::new(QuicTransport::bind(quic).await?);
-    let handle = transport.home_relay_handle();
-    tokio::spawn(relay::follow(files.clone(), handle, resolved, home));
-    let addr = transport.local_addr()?;
+    let (config, home) = relay::link_config(key, &resolved).await?;
+    let (parts, link) = lattice_link::bind(config).await?;
+    let transport = Arc::new(QuicTransport::start(parts)?);
+    tokio::spawn(relay::follow(files.clone(), link.clone(), resolved, home));
+    let addr = link.local_addr();
     // Follows edits of the allowlist file; revoked decks' connections close (rule 13).
     let (policy, follower) = PeerPolicy::allow_file(decks);
     tokio::spawn(follower.follow());
     // Pairing is served from now on (specs/01-pairing.md, rule 5).
-    let ready = pair::Pairing::new(transport.clone(), files);
+    let ready = pair::Pairing::new(transport.clone(), link, files);
     pairing.send_replace(Some(Arc::new(ready)));
     let engine = lattice_wasm::engine().map_err(|e| anyhow::anyhow!(e.code()))?;
     // 6. Install the cached packages.

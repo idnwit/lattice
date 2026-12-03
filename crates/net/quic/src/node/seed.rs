@@ -22,6 +22,8 @@ pub(crate) struct Seeds {
     pub(crate) cids: [u8; 32],
     /// `NetCore`'s `REGISTER` and probe nonces (10-netcore.md › State).
     pub(crate) nonces: [u8; 32],
+    /// The `LinkCore`'s draws: boot id, ephemerals, indexes (16-link-handshake.md, rule 7).
+    pub(crate) link: [u8; 32],
 }
 
 /// The endpoint config: a reset key derived from the node key, and with `seeds` a seeded

@@ -7,9 +7,8 @@ use std::net::SocketAddr;
 use anyhow::Context;
 use lattice_control::{RelayId, RelayPlan, Resolved};
 use lattice_key::{NodeId, NodeKey};
-use lattice_quic::{HomeRelayHandle, QuicConfig};
+use lattice_link::{HomeRelay, LinkConfig, LinkHandle, Registration, RelayError, RelayStatus};
 use lattice_sync_proto::HostPort;
-use lattice_transport::{HomeRelay, Registration, RelayError, RelayStatus};
 use tokio::sync::watch;
 
 use crate::files::WorkerFiles;
@@ -22,15 +21,15 @@ pub(crate) struct Home {
     addr: SocketAddr,
 }
 
-/// The transport config for `resolved`: relay mode at its home relay, else direct.
-pub(crate) async fn quic_config(
+/// The link config for `resolved`: relay mode at its home relay, else direct.
+pub(crate) async fn link_config(
     key: NodeKey,
     resolved: &Resolved,
-) -> anyhow::Result<(QuicConfig, Option<Home>)> {
+) -> anyhow::Result<(LinkConfig, Option<Home>)> {
     let listen = resolved.listen();
     Ok(match home_relay(resolved.relay(), listen).await? {
-        Some((relay, home)) => (QuicConfig::new(key, relay, listen), Some(home)),
-        None => (QuicConfig::direct_lan(key, listen), None),
+        Some((relay, home)) => (LinkConfig::relay(key, relay, listen), Some(home)),
+        None => (LinkConfig::direct_lan(key, listen), None),
     })
 }
 
@@ -79,15 +78,15 @@ async fn lookup(at: &HostPort, listen: SocketAddr) -> anyhow::Result<SocketAddr>
 /// - A relay id error is logged with its code (rule 40).
 pub(crate) async fn follow(
     files: WorkerFiles,
-    handle: Option<HomeRelayHandle>,
+    link: LinkHandle,
     running: Resolved,
     home: Option<Home>,
 ) {
     let mut config = files.subscribe();
-    let mut status = handle.as_ref().and_then(HomeRelayHandle::status);
+    let mut status = link.home();
     let mut f = Follower {
         files,
-        handle,
+        link,
         running,
         home,
         failed: None,
@@ -122,7 +121,7 @@ async fn next_status(rx: &mut Option<watch::Receiver<RelayStatus>>) -> Option<Re
 /// State of [`follow`].
 struct Follower {
     files: WorkerFiles,
-    handle: Option<HomeRelayHandle>,
+    link: LinkHandle,
     running: Resolved,
     home: Option<Home>,
     /// The relay id error logged last, so it is logged once.
@@ -152,18 +151,18 @@ impl Follower {
                 return;
             }
         };
-        match (&self.handle, relay) {
-            (Some(handle), Some((relay, home))) => {
+        match (self.link.home().is_some(), relay) {
+            (true, Some((relay, home))) => {
                 if self.home.as_ref() != Some(&home) {
                     self.failed = None;
                 }
                 self.home = Some(home);
-                // `false`: the transport is gone, the daemon is stopping.
-                if !handle.set(relay).await {
+                // `false`: the node is gone, the daemon is stopping.
+                if !self.link.set_home(relay).await {
                     tracing::debug!("relay change after the transport closed");
                 }
             }
-            (None, None) => {}
+            (false, None) => {}
             _ => tracing::warn!(
                 code = "config.restart_needed",
                 key = "relay.addr",
@@ -246,8 +245,18 @@ mod tests {
         NodeKey::from_secret(lattice_key::SecretKeyBytes::new([seed; 32])).node_id()
     }
 
+    /// A link handle on loopback; its node is gone, so no call reaches one.
+    async fn direct_link() -> LinkHandle {
+        let cfg = LinkConfig::direct(
+            NodeKey::from_secret(lattice_key::SecretKeyBytes::new([1; 32])),
+            "127.0.0.1:0".parse().unwrap(),
+        )
+        .unwrap();
+        lattice_link::bind(cfg).await.unwrap().1
+    }
+
     /// A store whose file names an unpinned relay, and a follower registered there.
-    fn follower(name: &str) -> (std::path::PathBuf, Follower) {
+    async fn follower(name: &str) -> (std::path::PathBuf, Follower) {
         let root =
             std::env::temp_dir().join(format!("latticed-relay-{name}-{}", std::process::id()));
         drop(std::fs::remove_dir_all(&root));
@@ -257,6 +266,7 @@ mod tests {
         std::fs::write(&path, "[relay]\naddr = \"udp://127.0.0.1:7400\"\n").unwrap();
         let store = ConfigStore::load(path, Layers::new("h".into()), lock).unwrap();
         let (files, _) = WorkerFiles::start(store, DecksFile::new(worker.join("decks"))).unwrap();
+        let link = direct_link().await;
         let home = Home {
             at: "127.0.0.1:7400".parse().unwrap(),
             addr: "127.0.0.1:7400".parse().unwrap(),
@@ -264,7 +274,7 @@ mod tests {
         let f = Follower {
             running: files.current(),
             files,
-            handle: None,
+            link,
             home: Some(home),
             failed: None,
         };
@@ -281,7 +291,7 @@ mod tests {
     /// specs/10-settings.md, rule 39: the id the socket learned on first contact is written.
     #[tokio::test]
     async fn an_unpinned_relay_is_pinned_from_the_first_contact() {
-        let (root, mut f) = follower("pin");
+        let (root, mut f) = follower("pin").await;
         let addr = "127.0.0.1:7400".parse().unwrap();
         let stale = RelayStatus::new(
             "127.0.0.1:7999".parse().unwrap(),
@@ -309,6 +319,46 @@ mod tests {
         let learned = RelayStatus::new(addr, Some(id(5)), Registration::Registering);
         f.on_status(learned).await;
         assert_eq!(pinned(&f), RelayId::Pinned(id(5)));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// specs/10-settings.md, rule 39, through the link: the home status the node publishes
+    /// reaches [`follow`] on the `LinkHandle`, which writes the pin.
+    #[tokio::test]
+    async fn the_home_status_of_the_link_pins_the_relay() {
+        let (root, f) = follower("link").await;
+        let addr: SocketAddr = "127.0.0.1:7400".parse().unwrap();
+        let key = NodeKey::from_secret(lattice_key::SecretKeyBytes::new([1; 32]));
+        let cfg = LinkConfig::relay(
+            key,
+            HomeRelay::unpinned(addr),
+            "127.0.0.1:0".parse().unwrap(),
+        );
+        let (parts, link) = lattice_link::bind(cfg).await.unwrap();
+        let files = f.files.clone();
+        tokio::spawn(follow(f.files, link, f.running, f.home));
+        parts.port.publish(vec![RelayStatus::new(
+            addr,
+            Some(id(5)),
+            Registration::Registering,
+        )]);
+        let pinned = async {
+            while matches!(
+                files.current().relay(),
+                RelayPlan::Relay {
+                    id: RelayId::Unpinned,
+                    ..
+                }
+            ) {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(5), pinned)
+            .await
+            .expect("pinned within 5 s");
+        assert!(
+            matches!(files.current().relay(), RelayPlan::Relay { id: RelayId::Pinned(p), .. } if *p == id(5))
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 }

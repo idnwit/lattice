@@ -93,6 +93,7 @@ impl Owner {
             Value::Stream(r) => Value::Stream(r.map(|s| self.stream_parts(s))),
             Value::Datagram(r) => Value::Datagram(r),
             Value::Probe(a) => Value::Probe(a),
+            Value::Link(r) => Value::Link(r),
         }
     }
 

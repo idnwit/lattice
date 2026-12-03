@@ -14,8 +14,9 @@ use crate::msg::{CallId, Cmd, ConnKey, NewConn, Signal, Value};
 use crate::tls::Identity;
 use bytes::BytesMut;
 use lattice_key::{NodeId, NodeKey};
-use lattice_link::{Event, NetCore, Nonces, VirtualAddrs};
-use lattice_transport::{HomeRelay, PathKind, RelayStatus, TransportError};
+use lattice_link::{Entropy, Event, LinkCore, NetCore, Nonces, VirtualAddrs};
+use lattice_link::{HomeRelay, RelayStatus};
+use lattice_transport::{PathKind, TransportError};
 use quinn_proto::{DatagramEvent, Endpoint, Incoming};
 use std::collections::{BTreeMap, VecDeque};
 use std::net::SocketAddr;
@@ -99,6 +100,10 @@ pub(crate) struct Node {
     out: Vec<Output>,
     /// The connection core: registrations, paths, pings, rounds (10-netcore.md).
     netcore: NetCore,
+    /// The link (15-link.md): only `LinkHandle` requests reach it until D64 step 6.
+    link: LinkCore,
+    /// `LinkCore` calls waiting for their answer.
+    link_calls: BTreeMap<lattice_link::CallId, CallId>,
     vaddrs: VirtualAddrs,
     /// `NetCore`'s sends and the relay probes, before any connection's.
     relay_out: VecDeque<Transmit>,
@@ -122,7 +127,8 @@ impl Node {
     ///
     /// # Errors
     ///
-    /// [`TransportError::Io`] when the TLS config cannot be built.
+    /// [`TransportError::Io`] when the TLS config cannot be built, or the OS gives no
+    /// randomness for the link's boot id.
     pub(crate) fn new(
         key: Arc<NodeKey>,
         epoch: Instant,
@@ -134,6 +140,11 @@ impl Node {
             Nonces::seeded(s.nonces)
         });
         let netcore = NetCore::new(key.clone(), home, nonces);
+        let entropy = seeds.map_or(Entropy::Os(crate::tls::fill_random), |s| {
+            Entropy::Seeded(s.link)
+        });
+        let link = LinkCore::new(key.clone(), home, entropy)
+            .map_err(|e| TransportError::Io(e.code().to_owned()))?;
         let relays_shown = netcore.statuses();
         let identity = Identity::new(key);
         let server = identity.server_config()?;
@@ -158,6 +169,8 @@ impl Node {
             buf: Vec::new(),
             out: Vec::new(),
             netcore,
+            link,
+            link_calls: BTreeMap::new(),
             vaddrs: VirtualAddrs::default(),
             relay_out: VecDeque::new(),
             waits: Vec::new(),

@@ -21,9 +21,10 @@ mod relay {
 
     use lattice_app::InstancePhase;
     use lattice_deck_core::{PairedWorker, WorkerLink};
-    use lattice_quic::{QuicConfig, QuicConn, QuicTransport};
+    use lattice_link::{HomeRelay, LinkConfig, LinkHandle, Registration};
+    use lattice_quic::{QuicConn, QuicTransport};
     use lattice_sync_proto::{Contact, HostPort};
-    use lattice_transport::{HomeRelay, PathKind, Registration};
+    use lattice_transport::PathKind;
     use tokio::time::Instant;
 
     use crate::e2e::{Daemons, Relay, STEP, close, deck_key, resume_after_restart, run_terminal};
@@ -37,6 +38,8 @@ mod relay {
     /// test, as the deck keeps one registration per relay.
     struct RelayDeck {
         transport: QuicTransport,
+        /// Kept with the transport: the node's relay status.
+        _link: LinkHandle,
         relay: SocketAddr,
         worker: PairedWorker,
     }
@@ -47,9 +50,10 @@ mod relay {
         async fn pair(daemons: &Daemons) -> Self {
             let relay = daemons.relay.expect("a local relay");
             let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
-            let config = QuicConfig::new(deck_key(), HomeRelay::unpinned(relay), bind);
-            let transport = QuicTransport::bind(config).await.unwrap();
-            let mut status = transport.home_relay_handle().unwrap().status().unwrap();
+            let config = LinkConfig::relay(deck_key(), HomeRelay::unpinned(relay), bind);
+            let (parts, link) = lattice_link::bind(config).await.unwrap();
+            let transport = QuicTransport::start(parts).unwrap();
+            let mut status = link.home().unwrap();
             let registered =
                 status.wait_for(|s| matches!(s.registration(), Registration::Registered { .. }));
             tokio::time::timeout(STEP, registered)
@@ -62,6 +66,7 @@ mod relay {
             assert_eq!(worker.contact.at(), &at, "the worker hands out its relay");
             Self {
                 transport,
+                _link: link,
                 relay,
                 worker,
             }
