@@ -4,8 +4,9 @@
 
 use super::harness::Harness;
 use super::tests::{A, B};
-use super::{CallId, Cmd, INBOUND_MAX, INBOUND_PER_PEER, Input};
+use super::{CallId, Cmd, INBOUND_MAX, INBOUND_PER_PEER, INBOUND_TRUSTED, Input};
 use crate::msg::Signal;
+use lattice_link::LinkCall;
 use lattice_transport::CloseReason;
 use std::time::Duration;
 
@@ -42,7 +43,8 @@ fn an_inbound_flood_from_one_peer_is_capped() {
     assert!(h.peers[B].node.accepted.len() <= INBOUND_PER_PEER);
 }
 
-/// Many link peers' floods: past `INBOUND_MAX` in all the endpoint refuses.
+/// Many untrusted link peers' floods: past their share of `INBOUND_MAX` the endpoint
+/// refuses.
 #[test]
 fn inbound_floods_from_many_peers_are_capped() {
     let mut h = Harness::new();
@@ -60,7 +62,8 @@ fn inbound_floods_from_many_peers_are_capped() {
         flood(&mut h, i, target, INBOUND_PER_PEER as u64);
     }
     h.run_for(Duration::from_secs(3));
-    assert_eq!(live(&h, target), INBOUND_MAX, "case=in total");
+    let shared = INBOUND_MAX - INBOUND_TRUSTED;
+    assert_eq!(live(&h, target), shared, "case=the untrusted share");
 }
 
 /// Whether side `i`'s link holds side `j`.
@@ -127,4 +130,35 @@ fn the_link_holds_a_peer_from_the_first_packet_until_quinn_drains() {
     }
     assert!(drained, "case=a drain was seen");
     assert!(!holds(&h, A, B), "case=released after the drain");
+}
+
+/// Untrusted peers fill their share of `INBOUND_MAX`; a trusted peer still connects on the
+/// reserve (12-node.md, rule 25).
+#[test]
+fn a_trusted_peer_connects_past_an_untrusted_flood() {
+    let mut h = Harness::new();
+    let target = B;
+    let a_id = h.peers[A].id;
+    h.cmd(target, Cmd::Link(LinkCall::Trust(vec![a_id])));
+    let mut flooders = Vec::new();
+    for seed in 0..INBOUND_MAX / INBOUND_PER_PEER {
+        flooders.push(h.add(10 + u8::try_from(seed).expect("few peers")));
+    }
+    for &i in flooders.iter().chain([A].iter()) {
+        h.reach(i, target).expect("reached");
+    }
+    h.run_for(Duration::from_millis(1500));
+    for &i in &flooders {
+        flood(&mut h, i, target, INBOUND_PER_PEER as u64);
+    }
+    h.run_for(Duration::from_secs(2));
+    flood(&mut h, A, target, 1);
+    h.run_for(Duration::from_secs(2));
+    let up = h.peers[A]
+        .node
+        .conns
+        .values()
+        .any(|c| c.dialed && c.established && c.lost.is_none());
+    assert!(up, "case=the trusted peer connects");
+    assert!(live(&h, target) <= INBOUND_MAX, "case=in total");
 }

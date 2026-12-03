@@ -592,6 +592,12 @@ impl LinkCore {
         self.peers.node_at(peer)
     }
 
+    /// Whether the NodeId behind `peer` is in the trusted set (15-link.md › Handle).
+    pub fn trusted(&self, peer: PeerAddr) -> bool {
+        self.node_of(peer)
+            .is_some_and(|node| self.peers.is_trusted(&node))
+    }
+
     /// When the core next needs [`Input::Timer`].
     pub fn deadline(&self) -> Option<Duration> {
         let regs = self.regs.deadline();
