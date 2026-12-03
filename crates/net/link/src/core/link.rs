@@ -23,6 +23,8 @@ mod tests_dial;
 #[cfg(test)]
 mod tests_dos;
 #[cfg(test)]
+mod tests_guard;
+#[cfg(test)]
 mod tests_life;
 #[cfg(test)]
 mod views;
