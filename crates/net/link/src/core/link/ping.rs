@@ -380,7 +380,7 @@ impl LinkCore {
                 return;
             }
             peer.punch.made(addr);
-            self.peers.add_direct(node, path);
+            self.peers.join(node, path);
             tracing::debug!(%node, %addr, "direct path up");
         }
         let Some(peer) = self.peers.get_mut(&node) else {
