@@ -5,13 +5,13 @@ The relay protocol: one UDP socket, first byte demultiplexes.
 ## Responsibilities
 
 - The relay wire format: [`RelayMsg`], [`encode`], [`decode`], [`classify`].
-- Peer control: [`PeerMsg`], `PEER_PING` and `PEER_PONG` (`docs/architecture/13-path-control.md`; D58),
-  and [`SignedCandidates`], `CANDIDATES` for hole punching, signed by the sender's node key
-  for one receiver (D63).
+- Peer control: [`PeerMsg`], `PEER_PING` and `PEER_PONG` (`docs/architecture/13-path-control.md`; D58).
 - Link frames (D64, `docs/architecture/16-link-handshake.md` › Wire): [`LinkMsg`] with
   [`LinkInit`] (185 bytes), [`LinkResp`] (89), [`LinkCookieReply`] (61), [`LinkData`]
   (29 + n) and `UNKNOWN_INDEX` (5), and the session records a `DATA` seals: [`LinkRecord`]
-  (`CONFIRM`, `PING`, `PONG`, `CANDIDATES`, `CANDIDATES_ACK`).
+  (`CONFIRM`, `PING`, `PONG`, `CANDIDATES`, `CANDIDATES_ACK`). A `CANDIDATES` record carries a
+  [`Candidates`] list of at most [`MAX_CANDIDATES`] addresses for hole punching (D63, amended
+  by D64: the session authenticates it, so it has no signature).
 - The server side: [`RelayEngine`] owns the token table (`token → (node_id, src addr, expiry)`)
   and turns one datagram into what to send.
 - The client side: [`RelayClient`] registers, keeps alive, wraps `SEND` and unwraps `RECV`.
