@@ -60,8 +60,12 @@ impl PaneHeader {
 /// Pane header: glyph, title, context or agent, note or id. No close
 /// button (`⌘W`).
 pub fn pane_header(h: &PaneHeader) -> View {
-    // The TTY / Visual choice is local to this header until the view state owns it.
-    let mode = signal(0_usize);
+    pane_header_with_mode(h, signal(0))
+}
+
+/// Pane header whose TTY / Visual control writes `mode` (0 TTY, 1 Visual). The caller
+/// keeps the signal in its pane state, so the choice survives a re-render.
+pub fn pane_header_with_mode(h: &PaneHeader, mode: Signal<usize>) -> View {
     let fg = if h.focused {
         color::FG
     } else {

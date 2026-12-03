@@ -8,7 +8,7 @@ use lattice_deck_ui::components::Status;
 use lattice_deck_ui::style::{body, meta};
 use lattice_deck_ui::tokens::{color, row, space};
 use lattice_deck_ui::workspace::{
-    Confirm, PaneHeader, app_picker, confirm_card, pane_frame, pane_header,
+    Confirm, PaneHeader, app_picker, confirm_card, pane_frame, pane_header_with_mode,
 };
 use nsh_core::prelude::*;
 
@@ -50,7 +50,7 @@ pub(super) fn pane_view(
     let height = if mobile { row::ROW_TOUCH } else { row::ROW_SM };
     pane_frame(&id.to_string(), focused)
         .on_press(move |_: &PressEvent| deck.ws(|w| w.focus(id)))
-        .child(pane_header(&header))
+        .child(pane_header_with_mode(&header, pane.mode))
         .when(confirming, |v| {
             v.child(confirm_card(Confirm {
                 title: format!("Close pane {id}?"),
