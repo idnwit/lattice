@@ -67,7 +67,7 @@ pub(crate) fn result_line(phase: &ActionPhase) -> ResultLine {
 }
 
 /// The phase of one action on one control. The owner calls `pending`, then `done` or
-/// `failed`. `done` reverts to `Idle` after [`DONE_HOLD`], unless a later action changed
+/// `failed`. `done` reverts to `Idle` after `DONE_HOLD`, unless a later action changed
 /// the phase first (the generation counts actions, so a stale revert does nothing).
 #[derive(Clone, Copy)]
 pub struct ActionState {
@@ -101,7 +101,7 @@ impl ActionState {
         self.phase.set(ActionPhase::Pending(verb));
     }
 
-    /// The action finished; the line shows `past` for [`DONE_HOLD`].
+    /// The action finished; the line shows `past` for `DONE_HOLD`.
     pub fn done(&self, past: impl Into<String>) {
         let generation = self.next_generation();
         let past = past.into();
