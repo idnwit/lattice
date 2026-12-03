@@ -251,3 +251,54 @@ fn a_learned_id_needs_a_session_through_that_relay() {
     assert_eq!(reached.kind(), PathKind::Relay);
     assert_eq!(reached.relay_id(), None, "case=learned at another relay");
 }
+
+/// Rule 43: a `COOKIE` counts only from the probed `host:port`; one from another source
+/// starts no signed `REGISTER`.
+#[test]
+fn a_cookie_from_another_address_is_dropped() {
+    let mut p = Pipe::new();
+    let (r, s) = (p.add_relay(50), p.add_relay(51));
+    let b = p.add_node(2, Some(r));
+    let a = p.add_node(1, None);
+    p.run_for(Duration::from_secs(1));
+    let (relay, other) = (p.relay(r).unwrap().0, p.relay(s).unwrap().0);
+    let a_addr = p.addr(a).unwrap();
+    p.set_filter(move |f| {
+        if f.to == a_addr && is_cookie(&f.bytes) {
+            Fate::Drop
+        } else {
+            Fate::Deliver
+        }
+    });
+    let node = p.id(b).unwrap();
+    p.command(
+        a,
+        CallId::new(1),
+        LinkCall::Reach {
+            node,
+            addr: relay,
+            pin: None,
+        },
+    );
+    p.run_for(Duration::from_millis(50));
+    let cookie = p
+        .log()
+        .iter()
+        .find(|f| f.to == a_addr && is_cookie(&f.bytes))
+        .unwrap();
+    let bytes = cookie.bytes.clone();
+    let start = p.log().len();
+    p.feed(
+        a,
+        Input::Datagram {
+            from: other,
+            bytes: &bytes,
+        },
+    );
+    p.run_for(Duration::from_millis(50));
+    let registers = p.log()[start..]
+        .iter()
+        .filter(|f| f.from == a_addr && signed_register(&f.bytes))
+        .count();
+    assert_eq!(registers, 0, "case=a COOKIE from elsewhere");
+}
