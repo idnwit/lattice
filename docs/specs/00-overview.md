@@ -50,6 +50,7 @@ Details: [architecture/04-worker.md](../architecture/04-worker.md), [05-deck.md]
 | Device list | Signed hash chain of the user's nodes. The only authority ("account") |
 | Deck | The user's control center: a node that shows and steers workers (macOS, iOS). Not "terminal": that word means a PTY view |
 | Worker | A machine running `latticed` + `latticed-proc`, in the device list. Named (`build-01`) |
+| Active worker | The worker a deck links to and shows. Picked on the rail; on start, the most recently paired one (specs/01 › UI) |
 | Stream | Ordered, signed log of changes plus snapshots. Kinds: Log, State, Series, Doc |
 | Action | A request from a reader to a stream owner. Effects return as changes |
 | App | One Rust crate that builds into a runner (worker) and a viewer (deck). Default app of a new pane: `terminal` |
