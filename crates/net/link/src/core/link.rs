@@ -11,6 +11,7 @@
 )]
 
 mod dial;
+mod home;
 mod inbound;
 mod peers;
 mod ping;
@@ -36,10 +37,12 @@ mod tests_ping;
 #[cfg(test)]
 mod tests_scenarios;
 #[cfg(test)]
+mod tests_test_home;
+#[cfg(test)]
 mod views;
 
 use crate::core::FailKind;
-use crate::core::relay::{HomeRelay, RelayStatus};
+use crate::core::relay::{HomeRelay, RelayStatus, RelayTestError};
 use budget::{Budget, Cookies};
 use dial::{Attempt, Dial, Wait};
 use entropy::Draw;
@@ -225,6 +228,9 @@ pub enum LinkCall {
     /// Register at this relay from now on, or at none (specs/10-settings.md, rules 29a,
     /// 35; 15-link.md › Handle).
     SetHome(Option<HomeRelay>),
+    /// Test the home relay now: the RTT of its next answer (specs/02-connectivity.md,
+    /// rule 28).
+    TestHome,
 }
 
 /// What a dial reached (rules 45–46).
@@ -272,6 +278,8 @@ pub enum LinkReply {
     Trusted(Trusted),
     /// The end of a [`LinkCall::SetHome`]: the statuses show it.
     HomeSet,
+    /// The end of a [`LinkCall::TestHome`]: the RTT, or why none.
+    Tested(Result<Duration, RelayTestError>),
 }
 
 /// One output (15-link.md › Link API).
@@ -371,6 +379,8 @@ pub struct LinkCore {
     lan: Vec<SocketAddr>,
     /// The `seq` of our last new candidate list (13-path-control.md, rule 33).
     cand_seq: u64,
+    /// Relay tests waiting for the home relay's answer (specs/02-connectivity.md, rule 28).
+    home_tests: Vec<home::HomeTest>,
     /// Every record sealed, with its peer (tests read the plaintext).
     #[cfg(test)]
     sealed: Vec<(NodeId, lattice_relay_proto::LinkRecord)>,
@@ -454,6 +464,7 @@ impl LinkCore {
             work: Work::default(),
             lan: Vec::new(),
             cand_seq: 0,
+            home_tests: Vec::new(),
             #[cfg(test)]
             sealed: Vec::new(),
         })
@@ -640,6 +651,7 @@ impl LinkCore {
             .chain(tick)
             .chain(confirms)
             .chain(self.punch_deadline())
+            .chain(self.home_tests.iter().map(|t| t.until))
             .min()
     }
 
