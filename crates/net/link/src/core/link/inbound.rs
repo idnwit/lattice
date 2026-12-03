@@ -57,7 +57,7 @@ impl LinkCore {
     /// Rule 40: a raw `INIT` in relay mode only on a path of a connected peer; candidates
     /// come with D64 step 7.
     fn admits_init(&self, origin: &Origin) -> bool {
-        self.home.is_none()
+        self.regs.home().is_none()
             || matches!(origin.path(), Path::Relay(_))
             || self
                 .peers
@@ -286,7 +286,8 @@ impl LinkCore {
         let Some(Slot::Session(session)) = self.slots.get_mut(&index).filter(|_| live) else {
             return;
         };
-        if origin.src().is_some_and(|src| src != session.node()) {
+        let node = session.node();
+        if origin.src().is_some_and(|src| src != node) {
             return;
         }
         let record = match session.open(data, now) {
@@ -298,12 +299,10 @@ impl LinkCore {
             None => return,
         };
         match record {
-            // Pings, candidates and their acks come with D64 steps 6 and 7.
-            LinkRecord::Confirm
-            | LinkRecord::Ping(_)
-            | LinkRecord::Pong(_)
-            | LinkRecord::Candidates { .. }
-            | LinkRecord::CandidatesAck(_) => {}
+            LinkRecord::Ping(t) => self.on_ping(index, origin, t),
+            LinkRecord::Pong(t) => self.on_pong(now, node, origin, t),
+            // Candidates and their acks come with D64 step 7.
+            LinkRecord::Confirm | LinkRecord::Candidates { .. } | LinkRecord::CandidatesAck(_) => {}
         }
     }
 
@@ -347,13 +346,7 @@ impl LinkCore {
             self.refuse_dials(node);
             return;
         };
-        if let Some(status) = self.status(addr) {
-            self.outputs.push_back(LinkOutput::Status {
-                peer: addr,
-                status,
-                poke,
-            });
-        }
+        self.report(node, poke);
         self.finish_dials(node, addr, path);
         self.answer_waits(now);
     }

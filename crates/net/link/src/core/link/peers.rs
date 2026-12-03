@@ -3,6 +3,7 @@
 
 use super::noise::Hello;
 use super::origin::{Path, Source};
+use super::ping::{PathPing, Shown};
 use super::{MAX_TRUSTED, PeerAddr};
 use crate::core::MAX_PEERS;
 use lattice_key::{NodeId, NodeKey, TagKey};
@@ -41,6 +42,10 @@ pub(super) struct Peer {
     pub(super) hello: Option<Hello>,
     /// When we last sent it an `INIT` (rule 23).
     pub(super) last_init: Option<Duration>,
+    /// Each path's pings (13-path-control.md, rules 7–10).
+    pub(super) probes: BTreeMap<Path, PathPing>,
+    /// What its last `Status` said (13-path-control.md, rule 15).
+    pub(super) shown: Option<Shown>,
 }
 
 impl Peer {
@@ -233,6 +238,8 @@ impl Peers {
             active: now,
             hello: None,
             last_init: None,
+            probes: BTreeMap::new(),
+            shown: None,
         };
         self.by_addr.insert(addr, meet.node);
         self.by_static.insert(meet.statik, meet.node);

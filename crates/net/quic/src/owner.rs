@@ -97,7 +97,7 @@ fn build(parts: LinkParts) -> Result<(Owner, TransportParts), TransportError> {
 
 /// Where the answer to a [`PortCall`] goes.
 enum PortReply {
-    Home(oneshot::Sender<()>),
+    Home(oneshot::Sender<LinkReply>),
     Link(oneshot::Sender<LinkReply>),
 }
 
@@ -279,9 +279,12 @@ impl Owner {
     fn on_port(&mut self, call: PortCall) {
         self.next_id = self.next_id.wrapping_add(1);
         let id = CallId(self.next_id);
+        let PortCall { call, reply } = call;
         let (cmd, reply) = match call {
-            PortCall::SetHome { relay, done } => (Cmd::SetHome { relay }, PortReply::Home(done)),
-            PortCall::Link { call, reply } => (Cmd::Link(call), PortReply::Link(reply)),
+            lattice_link::LinkCall::SetHome(relay) => {
+                (Cmd::SetHome { relay }, PortReply::Home(reply))
+            }
+            call => (Cmd::Link(call), PortReply::Link(reply)),
         };
         self.port_replies.insert(id, reply);
         self.feed(Input::Command { id, cmd });
@@ -372,7 +375,7 @@ impl Owner {
 /// sees the node gone.
 fn port_reply(port: PortReply, value: Value) {
     let sent = match (port, value) {
-        (PortReply::Home(done), Value::Done(Ok(()))) => done.send(()).is_ok(),
+        (PortReply::Home(done), Value::Done(Ok(()))) => done.send(LinkReply::HomeSet).is_ok(),
         (PortReply::Link(reply), Value::Link(answer)) => reply.send(answer).is_ok(),
         _ => true,
     };

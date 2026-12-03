@@ -5,7 +5,7 @@
 use super::origin::{Origin, Path};
 use super::{Delivery, LinkCore, Transmit};
 use crate::core::netcore::FailKind;
-use crate::core::relay::HomeRelay;
+use crate::core::relay::{HomeRelay, Registration, RelayError, RelayStatus};
 use crate::core::same_endpoint;
 use lattice_key::NodeId;
 use lattice_relay_proto::{ClientEvent, Datagram, IdError, RelayClient, classify};
@@ -25,6 +25,24 @@ pub(super) struct Reg {
 pub(super) struct Regs {
     list: Vec<Reg>,
     home: Option<SocketAddr>,
+}
+
+impl Reg {
+    /// The UI status. `home` picks the code of a mismatch: the home relay's pin changed, or
+    /// a peer's address disagrees (specs/02-connectivity.md, rules 22–23).
+    fn status(&self, home: bool) -> RelayStatus {
+        let c = &self.client;
+        let registration = match (c.stopped(), c.observed()) {
+            (Some(IdError::Missing), _) => Registration::Failed(RelayError::NoId),
+            (Some(IdError::Mismatched), _) if home => Registration::Failed(RelayError::IdChanged),
+            (Some(IdError::Mismatched), _) => Registration::Failed(RelayError::IdMismatch),
+            (None, Some(observed)) => Registration::Registered {
+                observed: observed.addr(),
+            },
+            (None, None) => Registration::Registering,
+        };
+        RelayStatus::new(self.addr, c.relay_id(), registration)
+    }
 }
 
 impl Regs {
@@ -100,12 +118,65 @@ impl Regs {
 
     /// 10-netcore.md, rule 18: an unreachable send makes a registration suspect.
     pub(super) fn send_failed(&mut self, now: Duration, to: SocketAddr, kind: FailKind) {
-        if kind == FailKind::Unreachable
-            && let Some(reg) = self.get_mut(to)
+        if kind == FailKind::Unreachable {
+            self.suspect_idle(now, to);
+        }
+    }
+
+    /// Makes the registration at `addr` suspect unless it retries already: then its
+    /// `SendFailed`s already counted (13-path-control.md, rule 17).
+    pub(super) fn suspect_idle(&mut self, now: Duration, addr: SocketAddr) {
+        if let Some(reg) = self.get_mut(addr)
             && !reg.client.retrying()
         {
             reg.client.suspect(now);
         }
+    }
+
+    /// The home relay's address; `None` in direct-only mode.
+    pub(super) fn home(&self) -> Option<SocketAddr> {
+        self.home
+    }
+
+    /// Registers at `relay` from now on (specs/10-settings.md, rule 35). The same relay with
+    /// the same id changes nothing; an extra at the new address becomes the home
+    /// registration when its id fits. Returns whether the home changed.
+    pub(super) fn set_home(&mut self, relay: HomeRelay) -> bool {
+        let id = relay.relay_id();
+        if let Some(home) = self.home.and_then(|h| self.get(h))
+            && same_endpoint(home.addr, relay.addr())
+            && id.is_some()
+            && id == home.client.relay_id()
+        {
+            return false;
+        }
+        let old = self.home.replace(relay.addr());
+        self.list.retain(|r| {
+            let at_old = old.is_some_and(|o| same_endpoint(o, r.addr));
+            let fits = id.is_none_or(|id| r.client.relay_id() == Some(id));
+            !at_old && !(same_endpoint(r.addr, relay.addr()) && !fits)
+        });
+        if self.get(relay.addr()).is_none() {
+            self.list.insert(
+                0,
+                Reg {
+                    addr: relay.addr(),
+                    client: RelayClient::new(id),
+                },
+            );
+        }
+        true
+    }
+
+    /// Every registration's status, the home relay first (specs/02-connectivity.md, Relay
+    /// status).
+    pub(super) fn statuses(&self) -> Vec<RelayStatus> {
+        let is_home = |r: &Reg| self.home.is_some_and(|h| same_endpoint(h, r.addr));
+        let home = self.list.iter().filter(|r| is_home(r));
+        let extras = self.list.iter().filter(|r| !is_home(r));
+        home.map(|r| r.status(true))
+            .chain(extras.map(|r| r.status(false)))
+            .collect()
     }
 
     pub(super) fn suspect_all(&mut self, now: Duration) {
@@ -191,12 +262,13 @@ impl LinkCore {
     }
 
     /// An accepted `REG_OK`: dials through `relay` send their `INIT` now (rules 42, 44),
-    /// waiting sessions are answered (rule 47), and held peers routed through it rekey
-    /// when due (rule 24).
+    /// waiting sessions are answered (rule 47), held peers routed through it rekey when due
+    /// (rule 24), and are pinged and poked (13-path-control.md, rule 19).
     fn registered(&mut self, now: Duration, relay: SocketAddr) {
         let path = Path::relay(relay);
         self.dial_leg_up(now, path);
         self.answer_waits(now);
         self.rekey_held(now, |p| p.paths.contains(&path));
+        self.ping_routed(now, relay);
     }
 }

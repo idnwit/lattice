@@ -58,7 +58,11 @@ impl LinkCore {
 
     /// Housekeeping at [`TICK`] and every deadline (rules 19–21, 24–25, 28–29).
     pub(super) fn tick(&mut self, now: Duration) {
-        self.next_tick = Some(now.saturating_add(TICK));
+        // Pings go once per `TICK`, not at every deadline (13-path-control.md, rule 7).
+        let ping = self.next_tick.is_none_or(|t| now >= t);
+        if ping {
+            self.next_tick = Some(now.saturating_add(TICK));
+        }
         self.serve_proven(now);
         self.expire_slots(now);
         self.confirm_again(now);
@@ -66,6 +70,9 @@ impl LinkCore {
         self.rekey_due(now);
         self.drive_attempts(now);
         self.answer_waits(now);
+        if ping {
+            self.ping_tick(now);
+        }
         self.prune(now);
     }
 
@@ -166,10 +173,12 @@ impl LinkCore {
     }
 
     /// An OS path change or a wake (rules 24, 47): registrations re-register, held peers
-    /// rekey.
+    /// rekey, and every path of every held peer gets a `PING` now (13-path-control.md,
+    /// rule 18).
     pub(super) fn network_changed(&mut self, now: Duration) {
         self.regs.suspect_all(now);
         self.rekey_held(now, |_| true);
+        self.ping_now(now, |_| true, false);
     }
 
     /// Rule 26: a wall clock jump of `WAKE_JUMP` ends every session older than

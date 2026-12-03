@@ -135,6 +135,16 @@ impl LinkCore {
                 let reply = LinkReply::Trusted(trusted);
                 self.outputs.push_back(LinkOutput::Reply { call, reply });
             }
+            LinkCall::SetHome(relay) => {
+                if self.regs.set_home(relay) {
+                    tracing::info!(relay = %relay.addr(), "home relay set");
+                }
+                self.drive_regs(now);
+                // The caller sees the new statuses once its call returns (12-node.md, rule 19).
+                self.publish_relays();
+                let reply = LinkReply::HomeSet;
+                self.outputs.push_back(LinkOutput::Reply { call, reply });
+            }
         }
     }
 
@@ -205,7 +215,7 @@ impl LinkCore {
             self.outputs.push_back(LinkOutput::Reply { call, reply });
             return;
         }
-        let home = self.home.filter(|h| same_endpoint(*h, addr));
+        let home = self.regs.home().filter(|h| same_endpoint(*h, addr));
         let mut dial = Dial {
             call,
             node,

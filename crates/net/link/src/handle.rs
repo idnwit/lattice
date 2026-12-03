@@ -3,7 +3,7 @@
 //! the bins hold ([`LinkHandle`]). Tokio only; the sans-IO `core` never sees it.
 
 use crate::advertise;
-use crate::core::link::{LinkCall, LinkReply, Trusted};
+use crate::core::link::{LinkCall, LinkReply, Reached, Trusted};
 use crate::core::relay::{HomeRelay, Registration, RelayStatus};
 use crate::socket::LinkSocket;
 use lattice_key::{NodeId, NodeKey};
@@ -89,23 +89,14 @@ impl LinkConfig {
     }
 }
 
-/// One request of a [`LinkHandle`] to the owner task, with its oneshot.
+/// One request of a [`LinkHandle`] to the owner task: a [`LinkCall`] for
+/// `LinkCore::command`, answered with its [`LinkReply`] unread (15-link.md › Link API).
 #[derive(Debug)]
-pub enum PortCall {
-    /// Register at `relay` from now on; `done` answers once the statuses show it.
-    SetHome {
-        /// The new home relay.
-        relay: HomeRelay,
-        /// Answered once applied; dropped when the node is gone.
-        done: oneshot::Sender<()>,
-    },
-    /// A [`LinkCall`] for `LinkCore::command`, answered with its [`LinkReply`].
-    Link {
-        /// The request.
-        call: LinkCall,
-        /// Its answer; dropped when the node is gone.
-        reply: oneshot::Sender<LinkReply>,
-    },
+pub struct PortCall {
+    /// The request.
+    pub call: LinkCall,
+    /// Its answer; dropped when the node is gone.
+    pub reply: oneshot::Sender<LinkReply>,
 }
 
 /// The owner task's ends of the handle: the request channel and the status watches.
@@ -209,9 +200,41 @@ impl LinkHandle {
     /// Registers at `relay` from now on, on the same socket (specs/10-settings.md, rule 35).
     /// Returns once the statuses show it; `false` when the node is gone.
     pub async fn set_home(&self, relay: HomeRelay) -> bool {
-        let (done, wait) = oneshot::channel();
-        let sent = self.calls.send(PortCall::SetHome { relay, done }).await;
-        sent.is_ok() && wait.await.is_ok()
+        matches!(
+            self.ask(LinkCall::SetHome(relay)).await,
+            Ok(LinkReply::HomeSet)
+        )
+    }
+
+    /// Reaches `node` at a contact's resolved `host:port` with the host's pin for it, if any
+    /// (16-link-handshake.md, rules 42–50): a session `Transport::connect` then uses
+    /// (15-link.md, rule 19). The link keeps no contact or pin past the call.
+    ///
+    /// # Errors
+    ///
+    /// `relay.id_mismatch` when the relay at `addr` shows another id than `pin`, else
+    /// `transport.unreachable` at the dial budget; [`TransportError::Closed`] when the
+    /// node is gone.
+    pub async fn reach(
+        &self,
+        node: NodeId,
+        addr: SocketAddr,
+        pin: Option<NodeId>,
+    ) -> Result<Reached, TransportError> {
+        match self.ask(LinkCall::Reach { node, addr, pin }).await? {
+            LinkReply::Reached(r) => r,
+            LinkReply::Trusted(_) | LinkReply::HomeSet => Err(TransportError::Closed),
+        }
+    }
+
+    /// Sends `call` to the owner and waits for its answer.
+    async fn ask(&self, call: LinkCall) -> Result<LinkReply, TransportError> {
+        let (reply, wait) = oneshot::channel();
+        self.calls
+            .send(PortCall { call, reply })
+            .await
+            .map_err(|_| TransportError::Closed)?;
+        wait.await.map_err(|_| TransportError::Closed)
     }
 
     /// The home registration's status, updated on each change: the relay id once pinned
@@ -234,18 +257,9 @@ impl LinkHandle {
     ///
     /// [`TransportError::Closed`] when the node is gone.
     pub async fn trust(&self, nodes: Vec<NodeId>) -> Result<Trusted, TransportError> {
-        let (reply, wait) = oneshot::channel();
-        let call = PortCall::Link {
-            call: LinkCall::Trust(nodes),
-            reply,
-        };
-        self.calls
-            .send(call)
-            .await
-            .map_err(|_| TransportError::Closed)?;
-        match wait.await {
-            Ok(LinkReply::Trusted(t)) => Ok(t),
-            Ok(LinkReply::Reached(_)) | Err(_) => Err(TransportError::Closed),
+        match self.ask(LinkCall::Trust(nodes)).await? {
+            LinkReply::Trusted(t) => Ok(t),
+            LinkReply::Reached(_) | LinkReply::HomeSet => Err(TransportError::Closed),
         }
     }
 
@@ -319,7 +333,7 @@ mod tests {
             async move { handle.trust(vec![key(2).node_id()]).await }
         });
         match parts.port.recv().await {
-            Some(PortCall::Link {
+            Some(PortCall {
                 call: LinkCall::Trust(set),
                 reply,
             }) => {
