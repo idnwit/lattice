@@ -305,7 +305,11 @@ impl LinkCore {
         let mut dropped = Vec::new();
         let met = self.peers.meet(now, &meet, &mut dropped).map(|peer| {
             peer.sessions.push(index);
-            peer.hello = hello.or(peer.hello);
+            // Rule 18: a session that confirms late never lowers the stored counter.
+            peer.hello = match (hello, peer.hello) {
+                (Some(new), Some(old)) if new.replays(&old) => Some(old),
+                (new, old) => new.or(old),
+            };
             peer.dial_until = hold.max(peer.dial_until);
             (peer.addr, peer.connections > 0)
         });
