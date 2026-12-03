@@ -4,7 +4,9 @@
 
 use super::harness::Harness;
 use super::tests::{A, B};
-use super::{CallId, INBOUND_MAX, INBOUND_PER_PEER};
+use super::{CallId, Cmd, INBOUND_MAX, INBOUND_PER_PEER, Input};
+use crate::msg::Signal;
+use lattice_transport::CloseReason;
 use std::time::Duration;
 
 /// Connections side `i` holds that are not lost.
@@ -59,4 +61,70 @@ fn inbound_floods_from_many_peers_are_capped() {
     }
     h.run_for(Duration::from_secs(3));
     assert_eq!(live(&h, target), INBOUND_MAX, "case=in total");
+}
+
+/// Whether side `i`'s link holds side `j`.
+fn holds(h: &Harness, i: usize, j: usize) -> bool {
+    let link = &h.peers[i].node.link;
+    link.peer_of(&h.peers[j].id).is_some_and(|p| link.holds(p))
+}
+
+/// Whether side `i` has a connection in its handshake, or one ended that quinn-proto
+/// still drains.
+fn in_handshake(h: &Harness, i: usize) -> bool {
+    h.peers[i]
+        .node
+        .conns
+        .values()
+        .any(|c| !c.established && c.quinn.is_some())
+}
+
+fn draining(h: &Harness, i: usize) -> bool {
+    h.peers[i]
+        .node
+        .conns
+        .values()
+        .any(|c| c.lost.is_some() && c.quinn.is_some())
+}
+
+/// 16-link-handshake.md, rule 33: the link holds a peer from a connection's first packet,
+/// dialed or inbound, until quinn-proto drained it, so its `PeerAddr` never names another
+/// node meanwhile.
+#[test]
+fn the_link_holds_a_peer_from_the_first_packet_until_quinn_drains() {
+    let mut h = Harness::new();
+    h.reach(A, B).expect("reached");
+    h.run_for(Duration::from_millis(1500));
+    assert!(!holds(&h, A, B) && !holds(&h, B, A), "case=before");
+    h.cmd(B, Cmd::Accept);
+    let peer = h.peers[B].id;
+    h.cmd(A, Cmd::Connect { peer });
+    let mut seen = [false, false];
+    for _ in 0..300 {
+        h.run_for(Duration::from_millis(1));
+        for (i, j) in [(A, B), (B, A)] {
+            if in_handshake(&h, i) {
+                assert!(holds(&h, i, j), "case=handshake of side {i}");
+                seen[i] = true;
+            }
+        }
+    }
+    assert_eq!(
+        seen,
+        [true, true],
+        "case=both sides seen in their handshake"
+    );
+    let conn = *h.peers[A].node.conns.keys().next().expect("a connection");
+    let reason = CloseReason::Refused;
+    h.input(A, Input::Signal(Signal::Close { conn, reason }));
+    let mut drained = false;
+    for _ in 0..2_000 {
+        h.run_for(Duration::from_millis(1));
+        if draining(&h, A) {
+            assert!(holds(&h, A, B), "case=draining");
+            drained = true;
+        }
+    }
+    assert!(drained, "case=a drain was seen");
+    assert!(!holds(&h, A, B), "case=released after the drain");
 }
