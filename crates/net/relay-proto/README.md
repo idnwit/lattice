@@ -8,6 +8,10 @@ The relay protocol: one UDP socket, first byte demultiplexes.
 - Peer control: [`PeerMsg`], `PEER_PING` and `PEER_PONG` (`docs/architecture/13-path-control.md`; D58),
   and [`SignedCandidates`], `CANDIDATES` for hole punching, signed by the sender's node key
   for one receiver (D63).
+- Link frames (D64, `docs/architecture/16-link-handshake.md` › Wire): [`LinkMsg`] with
+  [`LinkInit`] (185 bytes), [`LinkResp`] (89), [`LinkCookieReply`] (61), [`LinkData`]
+  (29 + n) and `UNKNOWN_INDEX` (5), and the session records a `DATA` seals: [`LinkRecord`]
+  (`CONFIRM`, `PING`, `PONG`, `CANDIDATES`, `CANDIDATES_ACK`).
 - The server side: [`RelayEngine`] owns the token table (`token → (node_id, src addr, expiry)`)
   and turns one datagram into what to send.
 - The client side: [`RelayClient`] registers, keeps alive, wraps `SEND` and unwraps `RECV`.
@@ -22,6 +26,10 @@ Not responsible for:
   [`RelayEngine`] from a UDP loop; `lattice-link` drives [`RelayClient`] inside its `NetCore`.
 - QUIC packet contents. The relay forwards opaque QUIC packets. It never decrypts and never
   decides who may connect.
+- Link crypto. The link frames are framing only: keys, sealed parts, the `tag`, the macs and
+  the cookie are opaque bytes here. `lattice-link` seals and checks them; the X25519 image of
+  the node key and the `tag` live in `lattice-key`. This crate takes no crypto crate beyond
+  `blake3` for the relay's `REGISTER` cookie.
 
 ## Design
 
@@ -35,6 +43,11 @@ Not responsible for:
 - A client never stops registering, except on a relay id error ([`IdError`]; Relay rules 26
   and 28). Without a pin it learns the id from the first `COOKIE` (Relay rules 25–26).
 - Timings: [`KEEPALIVE_INTERVAL`], [`REGISTER_RETRY`], [`SILENCE_LIMIT`], [`DEFAULT_TTL`].
+- Link frames are peer control (`0x33`–`0x37`). [`LinkMsg::decode`] borrows a `DATA`'s sealed
+  record from the datagram and refuses one shorter than [`DATA_MIN_LEN`]; [`SessionIndex`]
+  keeps an index as its 4 wire bytes. Integers are big-endian; bytes after a fixed-size frame
+  or a record are ignored. Sizes: [`INIT_LEN`], [`RESP_LEN`], [`COOKIE_REPLY_LEN`],
+  [`UNKNOWN_INDEX_LEN`], [`AEAD_TAG_LEN`]; no reply frame is bigger than its request.
 
 ## Usage
 
@@ -82,3 +95,5 @@ assert_eq!(client.on_datagram(Duration::ZERO, cookie.bytes()), Some(ClientEvent:
   (`relay.unknown_type`, `relay.truncated`, `relay.bad_node_id`).
 - Bad, unknown or unauthorized datagrams are dropped silently: [`EngineOutput::Drop`] on the
   relay, `None` from [`RelayClient::on_datagram`].
+- [`LinkMsg::decode`] and [`LinkRecord::decode`] return `None` for a bad frame or record; the
+  link drops it silently.
