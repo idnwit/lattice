@@ -253,15 +253,29 @@ fn a_replayed_data_moves_no_path() {
     assert_eq!(p.quic(b).len(), 1, "case=the old path still works");
 }
 
-/// Invariant 4, rule 18: a wall clock step back blocks no handshake.
+/// Invariant 4, rule 18: a wall clock step back blocks no handshake, and the replay check
+/// still holds after it: the held peer rekeys an hour "earlier", and its first `INIT`
+/// replayed then gets no `RESP`.
 #[test]
 fn a_clock_step_back_still_handshakes() {
     let (mut p, a, b) = direct_pair();
+    let (a_addr, b_addr, a_id) = (p.addr(a).unwrap(), p.addr(b).unwrap(), p.id(a).unwrap());
+    let first = sent(&p, INIT)
+        .into_iter()
+        .find(|f| f.from == a_addr)
+        .unwrap();
+    let now = p.now();
+    let before = p.core(b).unwrap().send_pair(now, &a_id).unwrap();
     p.skew_wall(-3_600_000);
-    p.run_for(Duration::from_secs(1));
-    let c = p.add_node_at(1, None, "10.0.0.9:4100".parse().unwrap());
-    assert!(reach(&mut p, c, b).is_ok());
-    assert!(reach(&mut p, a, b).is_ok());
+    p.run_for(Duration::from_secs(125));
+    let now = p.now();
+    let after = p.core(b).unwrap().send_pair(now, &a_id).unwrap();
+    assert_ne!(after, before, "case=a rekey after the step back");
+    let resps = |p: &Pipe| sent(p, RESP).iter().filter(|f| f.from == b_addr).count();
+    let answered = resps(&p);
+    p.inject(first.from, first.to, first.bytes);
+    p.run_for(Duration::from_millis(100));
+    assert_eq!(resps(&p), answered, "case=the first INIT is a replay");
 }
 
 /// Invariant 6: no link reply is bigger than its request, on real `LinkCore` replies.
