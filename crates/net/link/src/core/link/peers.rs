@@ -1,0 +1,304 @@
+//! Link peers: one per NodeId with a confirmed session, their `PeerAddr`s, holds, grace and
+//! eviction, and the trusted set (16-link-handshake.md, rules 5, 14, 31–36).
+
+use super::noise::Hello;
+use super::origin::{Path, Source};
+use super::{MAX_TRUSTED, PeerAddr};
+use crate::core::MAX_PEERS;
+use lattice_key::{NodeId, NodeKey, TagKey};
+use lattice_relay_proto::SessionIndex;
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
+
+/// How long a new peer is held after its first session (rule 33).
+pub(super) const PEER_GRACE: Duration = Duration::from_secs(5);
+/// Untrusted peers in grace per source and node-wide (rule 33).
+const GRACE_PER_SOURCE: usize = 16;
+const GRACE_NODE: usize = 256;
+/// Unheld peers at most (rule 34).
+const MAX_UNHELD: usize = 1_024;
+/// Paths one peer keeps, newest first (rule 37).
+const MAX_PATHS: usize = 4;
+/// Trusted peers a `tag` is checked against on a direct path (rule 14).
+pub(super) const TAG_CANDIDATES: usize = 4;
+
+/// One link peer (rule 31).
+#[derive(Debug)]
+pub(super) struct Peer {
+    pub(super) addr: PeerAddr,
+    pub(super) statik: [u8; 32],
+    /// Our indexes of its confirmed sessions, oldest first.
+    pub(super) sessions: Vec<SessionIndex>,
+    pub(super) paths: Vec<Path>,
+    /// QUIC connections on it (`hold`, `release`).
+    pub(super) connections: u32,
+    /// Held by a local dial until then (rule 33).
+    pub(super) dial_until: Option<Duration>,
+    pub(super) grace_until: Option<Duration>,
+    pub(super) source: Source,
+    pub(super) active: Duration,
+    /// The newest confirmed `INIT` payload from it (rule 18).
+    pub(super) hello: Option<Hello>,
+    /// When we last sent it an `INIT` (rule 23).
+    pub(super) last_init: Option<Duration>,
+}
+
+impl Peer {
+    /// Rule 33: connected, dialed, or in grace.
+    pub(super) fn held(&self, now: Duration) -> bool {
+        self.connections > 0
+            || self.dial_until.is_some_and(|t| now < t)
+            || self.grace_until.is_some_and(|t| now < t)
+    }
+
+    /// Adds `path` as the newest (rule 37).
+    pub(super) fn add_path(&mut self, path: Path) {
+        self.paths.retain(|p| *p != path);
+        self.paths.insert(0, path);
+        self.paths.truncate(MAX_PATHS);
+    }
+}
+
+/// Why no peer was made (rule 34).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Refused;
+
+/// What a new session needs from its peer.
+pub(super) struct Meet {
+    pub(super) node: NodeId,
+    pub(super) statik: [u8; 32],
+    pub(super) source: Source,
+    pub(super) path: Path,
+}
+
+/// Every link peer, the `PeerAddr` pool and the trusted set.
+#[derive(Debug, Default)]
+pub(super) struct Peers {
+    map: BTreeMap<NodeId, Peer>,
+    by_addr: BTreeMap<PeerAddr, NodeId>,
+    by_static: BTreeMap<[u8; 32], NodeId>,
+    /// Returned pool numbers; `next` is the first never given.
+    free: BTreeSet<u16>,
+    next: u16,
+    trusted: BTreeSet<NodeId>,
+    tag_keys: BTreeMap<NodeId, TagKey>,
+}
+
+impl Peers {
+    pub(super) fn get(&self, node: &NodeId) -> Option<&Peer> {
+        self.map.get(node)
+    }
+
+    pub(super) fn get_mut(&mut self, node: &NodeId) -> Option<&mut Peer> {
+        self.map.get_mut(node)
+    }
+
+    pub(super) fn node_at(&self, addr: PeerAddr) -> Option<NodeId> {
+        self.by_addr.get(&addr).copied()
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = (&NodeId, &Peer)> {
+        self.map.iter()
+    }
+
+    /// Rule 5: the NodeId that holds `statik` now, if any.
+    pub(super) fn owner_of(&self, statik: &[u8; 32]) -> Option<NodeId> {
+        self.by_static.get(statik).copied()
+    }
+
+    pub(super) fn is_trusted(&self, node: &NodeId) -> bool {
+        self.trusted.contains(node)
+    }
+
+    pub(super) fn tag_key(&self, node: &NodeId) -> Option<&TagKey> {
+        self.tag_keys.get(node)
+    }
+
+    /// Replaces the trusted set (15-link.md › Handle). Over [`MAX_TRUSTED`] it fails and
+    /// keeps the previous set. One Diffie-Hellman per NodeId, cached.
+    pub(super) fn trust(&mut self, key: &NodeKey, nodes: Vec<NodeId>) -> Result<(), Refused> {
+        let set: BTreeSet<NodeId> = nodes.into_iter().collect();
+        if set.len() > MAX_TRUSTED {
+            return Err(Refused);
+        }
+        self.tag_keys.retain(|n, _| set.contains(n));
+        for node in &set {
+            if !self.tag_keys.contains_key(node)
+                && let Ok(k) = key.tag_key(node)
+            {
+                self.tag_keys.insert(*node, k);
+            }
+        }
+        self.trusted = set;
+        Ok(())
+    }
+
+    /// Rule 14: the trusted NodeIds whose paths hold `path`, at most [`TAG_CANDIDATES`],
+    /// most recently active first.
+    pub(super) fn trusted_at(&self, path: Path) -> Vec<NodeId> {
+        let mut found: Vec<(Duration, NodeId)> = self
+            .map
+            .iter()
+            .filter(|(n, p)| self.trusted.contains(*n) && p.paths.contains(&path))
+            .map(|(n, p)| (p.active, *n))
+            .collect();
+        found.sort_by(|a, b| b.cmp(a));
+        found
+            .into_iter()
+            .take(TAG_CANDIDATES)
+            .map(|(_, n)| n)
+            .collect()
+    }
+
+    /// The peer of a confirmed session (rules 32–35): the known one, updated, or a new one
+    /// with a `PeerAddr`. Evicts per rule 34 to make room; the evicted peers' sessions go
+    /// into `dropped`. [`Refused`] when no `PeerAddr` is free for this NodeId.
+    pub(super) fn meet(
+        &mut self,
+        now: Duration,
+        meet: &Meet,
+        dropped: &mut Vec<SessionIndex>,
+    ) -> Result<&mut Peer, Refused> {
+        // Rule 5: `A` and `−A` never share a peer.
+        if self.owner_of(&meet.statik).is_some_and(|n| n != meet.node) {
+            return Err(Refused);
+        }
+        if !self.map.contains_key(&meet.node) {
+            self.make(now, meet, dropped)?;
+        }
+        let peer = self.map.get_mut(&meet.node).ok_or(Refused)?;
+        peer.add_path(meet.path);
+        peer.active = now;
+        Ok(peer)
+    }
+
+    fn make(
+        &mut self,
+        now: Duration,
+        meet: &Meet,
+        dropped: &mut Vec<SessionIndex>,
+    ) -> Result<(), Refused> {
+        let trusted = self.trusted.contains(&meet.node);
+        if self.unheld(now) >= MAX_UNHELD {
+            self.evict(now, meet.source, dropped);
+        }
+        if !self.can_take(trusted) {
+            self.evict(now, meet.source, dropped);
+        }
+        let n = self.take(trusted).ok_or(Refused)?;
+        let addr = PeerAddr::nth(n);
+        let grace = trusted || self.grace_room(now, meet.source);
+        let peer = Peer {
+            addr,
+            statik: meet.statik,
+            sessions: Vec::new(),
+            paths: Vec::new(),
+            connections: 0,
+            dial_until: None,
+            grace_until: grace.then(|| now.saturating_add(PEER_GRACE)),
+            source: meet.source,
+            active: now,
+            hello: None,
+            last_init: None,
+        };
+        self.by_addr.insert(addr, meet.node);
+        self.by_static.insert(meet.statik, meet.node);
+        self.map.insert(meet.node, peer);
+        Ok(())
+    }
+
+    fn unheld(&self, now: Duration) -> usize {
+        self.map.values().filter(|p| !p.held(now)).count()
+    }
+
+    /// Rule 33: room in grace for one more untrusted peer of `source`.
+    fn grace_room(&self, now: Duration, source: Source) -> bool {
+        let in_grace = |p: &&Peer| p.grace_until.is_some_and(|t| now < t);
+        let untrusted = self
+            .map
+            .iter()
+            .filter(|(n, p)| !self.trusted.contains(*n) && in_grace(p));
+        let (mut total, mut here) = (0_usize, 0_usize);
+        for (_, p) in untrusted {
+            total = total.saturating_add(1);
+            if p.source == source {
+                here = here.saturating_add(1);
+            }
+        }
+        total < GRACE_NODE && here < GRACE_PER_SOURCE
+    }
+
+    /// Rule 32: a trusted NodeId takes any free address; another one only outside the
+    /// reserve of [`MAX_TRUSTED`]. A peer that left the trusted set counts as shared.
+    fn can_take(&self, trusted: bool) -> bool {
+        let used = self.map.len();
+        if used >= MAX_PEERS {
+            return false;
+        }
+        let shared = self
+            .map
+            .keys()
+            .filter(|n| !self.trusted.contains(*n))
+            .count();
+        trusted || shared < MAX_PEERS.saturating_sub(MAX_TRUSTED)
+    }
+
+    fn take(&mut self, trusted: bool) -> Option<u16> {
+        if !self.can_take(trusted) {
+            return None;
+        }
+        if let Some(n) = self.free.pop_first() {
+            return Some(n);
+        }
+        self.next = self.next.checked_add(1)?;
+        Some(self.next)
+    }
+
+    /// Rule 34: drops the least recently active unheld peer of the source with the most
+    /// unheld peers; on a tie, `source`'s own. Held peers are never evicted.
+    fn evict(&mut self, now: Duration, source: Source, dropped: &mut Vec<SessionIndex>) {
+        let mut counts: BTreeMap<Source, usize> = BTreeMap::new();
+        for p in self.map.values().filter(|p| !p.held(now)) {
+            let c = counts.entry(p.source).or_default();
+            *c = c.saturating_add(1);
+        }
+        let own = counts.get(&source).copied().unwrap_or(0);
+        let Some((victim, _)) = counts
+            .into_iter()
+            .filter(|(s, c)| *c > own || *s == source)
+            .max_by_key(|(s, c)| (*c, *s == source))
+        else {
+            return;
+        };
+        let oldest = self
+            .map
+            .iter()
+            .filter(|(_, p)| !p.held(now) && p.source == victim)
+            .min_by_key(|(_, p)| p.active)
+            .map(|(n, _)| *n);
+        if let Some(node) = oldest {
+            self.remove(node, dropped);
+        }
+    }
+
+    /// Removes a peer; its address returns to the pool, since an unheld peer has no QUIC
+    /// connection that names it (rule 32).
+    fn remove(&mut self, node: NodeId, dropped: &mut Vec<SessionIndex>) {
+        let Some(peer) = self.map.remove(&node) else {
+            return;
+        };
+        tracing::debug!(%node, "link peer evicted");
+        self.by_addr.remove(&peer.addr);
+        self.by_static.remove(&peer.statik);
+        self.free.insert(peer.addr.number());
+        dropped.extend(peer.sessions);
+    }
+
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.map.len()
+    }
+}
+
+#[cfg(test)]
+mod tests;
