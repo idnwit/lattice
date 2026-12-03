@@ -11,6 +11,7 @@ pub(crate) mod text;
 
 use std::rc::Rc;
 
+use lattice_deck_ui::components::ActionState;
 use lattice_deck_ui::settings::{
     ConnectivityActions, EditScope, StatusView, TestState, connectivity_page, settings_tab,
 };
@@ -58,6 +59,8 @@ impl SettingsUi {
             on_repin: Rc::new(move || self.send(ConnCmd::Repin)),
             on_direct: Rc::new(move |on: bool| self.scoped(|s| ConnCmd::Direct(s, on))),
             on_reset_direct: Rc::new(move || self.scoped(|s| ConnCmd::Reset(s, Key::Direct))),
+            // The owner's answer to Re-pin is not wired yet; the result line stays idle.
+            repin_result: ActionState::new(),
         }
     }
 

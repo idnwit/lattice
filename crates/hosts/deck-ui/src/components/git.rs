@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use nsh_core::prelude::*;
 
+use super::action::{ActionState, action_result};
 use super::controls::{ButtonKind, button};
 use super::interact::dim;
 use crate::style::{HAIRLINE, RING_STROKE, body, hrow, label, meta, mono, spacer, typed};
@@ -74,6 +75,8 @@ pub struct GitTool {
     pub on_commit: Rc<dyn Fn()>,
     /// Hears `Push`.
     pub on_push: Rc<dyn Fn()>,
+    /// The result of `Push`, shown beside it. The caller reports done or failed.
+    pub push: ActionState,
 }
 
 /// The Git tool.
@@ -138,9 +141,13 @@ fn commit_form(props: &GitTool) -> View {
                     commit_button(staged.get().len(), on_commit.clone())
                 }))
                 .child(
-                    button(ButtonKind::Secondary, "Push", None, row::ROW_SM)
-                        .on_press(move |_: &PressEvent| on_push()),
-                ),
+                    button(ButtonKind::Secondary, "Push", None, row::ROW_SM).on_press(
+                        move |_: &PressEvent| {
+                            on_push();
+                        },
+                    ),
+                )
+                .child(action_result(&props.push)),
         )
 }
 

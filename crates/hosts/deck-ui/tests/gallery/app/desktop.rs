@@ -5,8 +5,8 @@
 use std::rc::Rc;
 
 use lattice_deck_ui::components::{
-    GitTool, PortsTool, ToolTab, file_tree, git_tool, link_indicator, ports_tool, status_bar,
-    tool_tabs, waiting_note, worker_panel, worker_rail,
+    ActionState, GitTool, PortsTool, ToolTab, file_tree, git_tool, link_indicator, ports_tool,
+    status_bar, tool_tabs, waiting_note, worker_panel, worker_rail,
 };
 use lattice_deck_ui::style::{meta, spacer, typed};
 use lattice_deck_ui::tokens::{color, typo};
@@ -70,16 +70,26 @@ pub(crate) fn tools(ws: &Workspace, desk: Desk) -> View {
         .child(dynamic(move || match desk.tool.get() {
             Tool::Files => file_tree("build-01:~/src/api", &files),
             Tool::Git => git_tool(git_props(&git.branch, &git.changes, desk)),
-            Tool::Ports => ports_tool(PortsTool {
-                session: "api-server".to_owned(),
-                ports: desk.ports.into_reactive(),
-                on_toggle: Rc::new(move |i| desk.toggle_port(i)),
-                on_set_all: Rc::new(move |on| desk.set_all_ports(on)),
-            }),
+            Tool::Ports => {
+                let bulk = ActionState::new();
+                let shown = bulk;
+                ports_tool(PortsTool {
+                    session: "api-server".to_owned(),
+                    ports: desk.ports.into_reactive(),
+                    on_toggle: Rc::new(move |i| desk.toggle_port(i)),
+                    on_set_all: Rc::new(move |on| {
+                        desk.set_all_ports(on);
+                        shown.done(if on { "Enabled" } else { "Disabled" });
+                    }),
+                    bulk,
+                })
+            }
         }))
 }
 
 fn git_props(branch: &str, changes: &[lattice_deck_ui::components::Change], desk: Desk) -> GitTool {
+    let push = ActionState::new();
+    let pushed = push;
     GitTool {
         branch: branch.to_owned(),
         ahead: desk.ahead.into_reactive(),
@@ -89,7 +99,11 @@ fn git_props(branch: &str, changes: &[lattice_deck_ui::components::Change], desk
         history: desk.history.into_reactive(),
         on_message: Rc::new(move |m| desk.message.set(m)),
         on_commit: Rc::new(move || desk.commit()),
-        on_push: Rc::new(move || desk.ahead.set(0)),
+        on_push: Rc::new(move || {
+            desk.ahead.set(0);
+            pushed.done("Pushed");
+        }),
+        push,
     }
 }
 

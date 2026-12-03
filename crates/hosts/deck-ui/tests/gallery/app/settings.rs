@@ -7,7 +7,7 @@
 
 use std::rc::Rc;
 
-use lattice_deck_ui::components::Status;
+use lattice_deck_ui::components::{ActionState, Status};
 use lattice_deck_ui::settings::{
     ConnectivityActions, ConnectivityRows, EditScope, Mark, PeerChip, RttLevel, StatusLine,
     StatusNote, StatusTone, StatusView, TestState, connectivity_page, settings_tab,
@@ -54,6 +54,10 @@ pub fn SettingsGallery() -> impl IntoElement {
         .content(screen)
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "the gallery's settings screen wires every connectivity action in one place"
+)]
 fn screen() -> View {
     super::bring_to_front();
     let scope = signal(EditScope::User);
@@ -87,6 +91,7 @@ fn screen() -> View {
     });
     // A pin written on first contact, while the user may be typing (rule 31).
     on_key("mod+p", move |_| fixture.update(|f| f.pin = "9c2e…41aa"));
+    let repin_result = ActionState::new();
     let actions = ConnectivityActions {
         on_test: Rc::new(start),
         on_relay: Rc::new(move |t: String| {
@@ -100,7 +105,13 @@ fn screen() -> View {
         }),
         on_reset_relay: Rc::new(move || fixture.update(|f| f.relay = "none".to_owned())),
         // The fixture's disk refuses Re-pin, then every write: each row shows its error.
-        on_repin: Rc::new(move || fixture.update(|f| f.repin_error = true)),
+        on_repin: Rc::new(move || {
+            repin_result.pending("Re-pinning");
+            fixture.update(|f| f.repin_error = true);
+            // TBD: the error code of a failed Re-pin is not in the specs yet.
+            repin_result.failed("write", "The relay id pin was not removed.");
+        }),
+        repin_result,
         on_direct: Rc::new(move |on: bool| {
             fixture.update(|f| {
                 if f.repin_error {

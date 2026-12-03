@@ -5,7 +5,8 @@ use std::rc::Rc;
 
 use lattice_deck_core::WorkerList;
 use lattice_deck_ui::components::{
-    AddWorkerActions, ButtonKind, add_worker_dialog, button, rail_settings, worker_rail,
+    ActionState, AddWorkerActions, ButtonKind, add_worker_dialog, button, rail_settings,
+    worker_rail,
 };
 use lattice_deck_ui::style::body;
 use lattice_deck_ui::tokens::{color, row, space};
@@ -47,6 +48,8 @@ pub(crate) fn dialog(pairing: Pairing) -> AnyElement {
         on_copy: Rc::new(move || pairing.copy()),
         on_close: Rc::new(move || pairing.close()),
         on_renew: Rc::new(move || pairing.renew()),
+        // The clipboard answer is async; the result line stays idle until it is wired.
+        copy: ActionState::new(),
     };
     dynamic(move || {
         pairing

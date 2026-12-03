@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use lattice_deck_ui::components::{
-    AddWorker, AddWorkerActions, RailItem, Status, add_worker_dialog, worker_rail,
+    ActionState, AddWorker, AddWorkerActions, RailItem, Status, add_worker_dialog, worker_rail,
 };
 use nsh_core::element::desktop::window as app_window;
 use nsh_core::prelude::*;
@@ -22,6 +22,8 @@ fn host() -> View {
     let open = signal(false);
     let copies = signal(0u32);
     let expired = signal(false);
+    let copy_state = ActionState::new();
+    let copied = copy_state;
     on_key("mod+e", move |_| expired.set(true));
     let rail = vec![RailItem {
         mono: "B1".to_owned(),
@@ -29,9 +31,13 @@ fn host() -> View {
         selected: true,
     }];
     let actions = AddWorkerActions {
-        on_copy: Rc::new(move || copies.update(|n| *n += 1)),
+        on_copy: Rc::new(move || {
+            copies.update(|n| *n += 1);
+            copied.done("Copied");
+        }),
         on_close: Rc::new(move || open.set(false)),
         on_renew: Rc::new(move || expired.set(false)),
+        copy: copy_state,
     };
     view()
         .flex_1()
@@ -83,6 +89,8 @@ fn plus_on_the_rail_opens_add_worker_and_escape_closes_it() -> Result<(), Box<dy
     app.wait_for("text:Expires in 5 min. One use.")?;
     app.press("role:button[Copy]")?;
     app.wait_for("text:copied 1")?;
+    // The inline result sits beside Copy (patterns.md › Inline action result).
+    app.wait_for("text:Copied")?;
     app.press_key("escape")?;
     app.wait_for_gone("role:dialog[Add worker]", Duration::from_secs(2))?;
     Ok(())
