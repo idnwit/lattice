@@ -60,12 +60,16 @@ impl PaneHeader {
 /// Pane header: glyph, title, context or agent, note or id. No close
 /// button (`⌘W`).
 pub fn pane_header(h: &PaneHeader) -> View {
-    pane_header_with_mode(h, signal(0))
+    pane_header_with_mode(h, 0, |_| {})
 }
 
-/// Pane header whose TTY / Visual control writes `mode` (0 TTY, 1 Visual). The caller
-/// keeps the signal in its pane state, so the choice survives a re-render.
-pub fn pane_header_with_mode(h: &PaneHeader, mode: Signal<usize>) -> View {
+/// Pane header whose TTY / Visual control shows `mode` (0 TTY, 1 Visual) and hears a press
+/// with the chosen index. The caller keeps the mode in its pane state.
+pub fn pane_header_with_mode(
+    h: &PaneHeader,
+    mode: impl IntoReactive<usize>,
+    on_mode: impl Fn(usize) + 'static,
+) -> View {
     let fg = if h.focused {
         color::FG
     } else {
@@ -89,7 +93,7 @@ pub fn pane_header_with_mode(h: &PaneHeader, mode: Signal<usize>) -> View {
         .child(spacer())
         .child(right)
         .when(h.agent.is_some(), |r| {
-            r.child(segmented(&["TTY", "Visual"], mode))
+            r.child(segmented(&["TTY", "Visual"], mode, on_mode))
         })
 }
 

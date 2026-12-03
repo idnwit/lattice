@@ -25,7 +25,6 @@ use lattice_app::InstancePhase;
 use lattice_builtin_apps::Builtin;
 use lattice_deck_core::PaneId;
 use lattice_deck_ui::workspace::{Axis, SplitNode};
-use nsh_core::prelude::{Signal, signal};
 
 /// An app the deck can open: id and display name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,7 +72,7 @@ pub(crate) struct Pane {
     pub(crate) id: PaneId,
     pub(crate) content: Content,
     /// TTY (0) or Visual (1) for an agent in the pane. Kept here so it survives a re-render.
-    pub(crate) mode: Signal<usize>,
+    pub(crate) mode: usize,
 }
 
 /// One tab: a split tree of panes.
@@ -141,7 +140,7 @@ impl Workspace {
             root: SplitNode::Leaf(Pane {
                 id,
                 content,
-                mode: signal(0),
+                mode: 0,
             }),
             focused: id,
             number,
@@ -163,7 +162,7 @@ impl Workspace {
         let new = Pane {
             id,
             content: Content::Picker,
-            mode: signal(0),
+            mode: 0,
         };
         if !tab.root.split(&|p: &Pane| p.id == at, axis, new) {
             return None;
@@ -213,6 +212,13 @@ impl Workspace {
     }
 
     /// Focuses pane `id` (and its tab).
+    /// Sets the TTY (0) or Visual (1) mode of pane `id`, wherever it is.
+    pub(crate) fn set_mode(&mut self, id: PaneId, mode: usize) {
+        if let Some(pane) = self.tabs.iter_mut().find_map(|t| leaf_mut(&mut t.root, id)) {
+            pane.mode = mode;
+        }
+    }
+
     pub(crate) fn focus(&mut self, id: PaneId) {
         if let Some(i) = self.tabs.iter().position(|t| has(&t.root, id))
             && let Some(tab) = self.tabs.get_mut(i)

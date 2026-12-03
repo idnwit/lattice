@@ -50,7 +50,9 @@ pub(super) fn pane_view(
     let height = if mobile { row::ROW_TOUCH } else { row::ROW_SM };
     pane_frame(&id.to_string(), focused)
         .on_press(move |_: &PressEvent| deck.ws(|w| w.focus(id)))
-        .child(pane_header_with_mode(&header, pane.mode))
+        .child(pane_header_with_mode(&header, pane.mode, move |i| {
+            deck.ws(|w| w.set_mode(id, i));
+        }))
         .when(confirming, |v| {
             v.child(confirm_card(Confirm {
                 title: format!("Close pane {id}?"),
