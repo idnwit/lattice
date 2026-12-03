@@ -82,7 +82,7 @@ pub struct UdpRelay {
 
 impl UdpRelay {
     /// Binds `bind` and relays there with the key of `seed`. Panics in the task on a
-    /// datagram over [`MAX_DATAGRAM`]: a test that sends one fails.
+    /// datagram over `MAX_DATAGRAM`: a test that sends one fails.
     ///
     /// # Errors
     ///

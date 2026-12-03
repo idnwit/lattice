@@ -1931,7 +1931,6 @@ dependencies = [
 name = "lattice-link"
 version = "0.1.0"
 dependencies = [
- "blake3",
  "lattice-key",
  "lattice-link-session",
  "lattice-relay-proto",

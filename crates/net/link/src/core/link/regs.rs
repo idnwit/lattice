@@ -4,7 +4,7 @@
 
 use super::origin::{Origin, Path};
 use super::{Delivery, LinkCore, Transmit};
-use crate::core::netcore::FailKind;
+use crate::core::FailKind;
 use crate::core::relay::{HomeRelay, Registration, RelayError, RelayStatus};
 use crate::core::same_endpoint;
 use lattice_key::NodeId;
