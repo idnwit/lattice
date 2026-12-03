@@ -1,6 +1,8 @@
 //! Controls (components.md): button, toggle, segmented control, port chip,
 //! progress meter, icon button.
 
+use std::rc::Rc;
+
 use nsh_core::prelude::*;
 
 use super::interact::{Focus, dim, focusable, interactive, interactive_with};
@@ -112,8 +114,14 @@ pub(crate) fn port_chip(count: u32) -> View {
 
 /// Segmented control (TTY / Visual). `selected` holds the chosen index; a press on a
 /// segment writes its index there. Each segment shows hover, pressed and focus.
-pub(crate) fn segmented(items: &[&str], selected: Signal<usize>) -> View {
+pub(crate) fn segmented(
+    items: &[&str],
+    selected: impl IntoReactive<usize>,
+    on_select: impl Fn(usize) + 'static,
+) -> View {
     let items: Vec<String> = items.iter().map(|s| (*s).to_owned()).collect();
+    let selected = selected.into_reactive();
+    let on_select: Rc<dyn Fn(usize)> = Rc::new(on_select);
     hrow(HAIRLINE)
         .p(px(HAIRLINE))
         .border(px(HAIRLINE))
@@ -124,12 +132,12 @@ pub(crate) fn segmented(items: &[&str], selected: Signal<usize>) -> View {
             items
                 .iter()
                 .enumerate()
-                .map(|(i, item)| segment(item, i, i == picked, selected))
+                .map(|(i, item)| segment(item, i, i == picked, Rc::clone(&on_select)))
                 .collect::<Vec<_>>()
         }))
 }
 
-fn segment(item: &str, index: usize, on: bool, selected: Signal<usize>) -> View {
+fn segment(item: &str, index: usize, on: bool, on_select: Rc<dyn Fn(usize)>) -> View {
     let seg = view()
         .px(px(space::SP_1))
         .rounded(px(radius::R_3))
@@ -140,7 +148,7 @@ fn segment(item: &str, index: usize, on: bool, selected: Signal<usize>) -> View 
             item.to_owned(),
             if on { color::FG } else { color::FG_MUTED },
         ));
-    interactive(seg, on, Focus::Ring).on_press(move |_: &PressEvent| selected.set(index))
+    interactive(seg, on, Focus::Ring).on_press(move |_: &PressEvent| on_select(index))
 }
 
 /// Progress meter: caption over a 3px bar. At 85% and above it turns `waiting`.

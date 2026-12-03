@@ -21,7 +21,7 @@ fn host() -> View {
     let mut header = PaneHeader::new("1.1", Status::Online, "build-01");
     header.agent = Some("claude-code".to_owned());
     view()
-        .child(pane_header_with_mode(&header, mode))
+        .child(pane_header_with_mode(&header, mode, move |i| mode.set(i)))
         .child(dynamic(move || text(format!("mode {}", mode.get()))))
 }
 
