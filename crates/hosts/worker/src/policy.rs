@@ -95,6 +95,15 @@ impl PeerPolicy {
         (policy, follower)
     }
 
+    /// The allowlist as the cache holds it, updated on each change; `None` for a fixed list.
+    /// `latticed` pushes its decks to the link's trusted set (15-link.md › Handle).
+    pub fn paired(&self) -> Option<watch::Receiver<Allowlist>> {
+        match &self.mode {
+            Mode::File { current, .. } => Some(current.clone()),
+            Mode::List(_) => None,
+        }
+    }
+
     /// True when `peer` may connect. An unknown peer asks the follower to reread the file
     /// first (at most once per [`UNKNOWN_REREAD`]), so a line added by hand applies without
     /// a restart. Once the follower ended, the cache answers alone.

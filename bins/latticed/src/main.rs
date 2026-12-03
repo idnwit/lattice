@@ -10,6 +10,7 @@ mod pair;
 mod pins;
 mod relay;
 mod runtime;
+mod trust;
 
 use runtime::runtime_dir;
 
@@ -144,6 +145,10 @@ async fn serve(worker: &Path, layers: Layers, proc_sock: &Path) -> anyhow::Resul
     // Follows edits of the allowlist file; revoked decks' connections close (rule 13).
     let (policy, follower) = PeerPolicy::allow_file(decks);
     tokio::spawn(follower.follow());
+    // The link trusts the paired decks (15-link.md › Handle).
+    if let Some(paired) = policy.paired() {
+        tokio::spawn(trust::follow(link.clone(), paired));
+    }
     // Pairing is served from now on (specs/01-pairing.md, rule 5).
     let ready = pair::Pairing::new(transport.clone(), link, files);
     pairing.send_replace(Some(Arc::new(ready)));
