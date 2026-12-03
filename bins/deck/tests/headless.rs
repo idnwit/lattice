@@ -18,10 +18,11 @@ const CHILD_ENV: &str = "LATTICE_DECK_TEST_CHILD";
 const WORKER_LINE: &str =
     "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c 10.0.0.2:7441 build-01\n";
 
-/// Runs `test` in a child process with a fresh data dir; `workers` seeds `deck/workers`.
+/// Runs `test` in a child process with a fresh data dir; `seed` writes `(path, text)` files
+/// under `deck/` first.
 fn in_data_dir(
     name: &str,
-    workers: Option<&str>,
+    seed: &[(&str, &str)],
     test: fn() -> Result<(), Box<dyn Error>>,
 ) -> Result<(), Box<dyn Error>> {
     if std::env::var_os(CHILD_ENV).is_some() {
@@ -31,8 +32,8 @@ fn in_data_dir(
         std::env::temp_dir().join(format!("lattice-deck-{name}-{}", std::process::id()));
     drop(std::fs::remove_dir_all(&dir));
     std::fs::create_dir_all(dir.join("deck"))?;
-    if let Some(text) = workers {
-        std::fs::write(dir.join("deck/workers"), text)?;
+    for (path, text) in seed {
+        std::fs::write(dir.join("deck").join(path), text)?;
     }
     let out = std::process::Command::new(std::env::current_exe()?)
         .args([name, "--exact", "--nocapture"])
@@ -60,7 +61,7 @@ fn start() -> Result<Headless, Box<dyn Error>> {
 fn without_a_paired_worker_the_workspace_offers_add_worker() -> Result<(), Box<dyn Error>> {
     in_data_dir(
         "without_a_paired_worker_the_workspace_offers_add_worker",
-        None,
+        &[],
         || {
             let mut app = start()?;
             app.wait_for("text:No worker yet.")?;
@@ -79,7 +80,7 @@ fn without_a_paired_worker_the_workspace_offers_add_worker() -> Result<(), Box<d
 fn a_paired_worker_shows_on_the_rail_and_the_app_picker_opens() -> Result<(), Box<dyn Error>> {
     in_data_dir(
         "a_paired_worker_shows_on_the_rail_and_the_app_picker_opens",
-        Some(WORKER_LINE),
+        &[("workers", WORKER_LINE)],
         || {
             let mut app = start()?;
             app.wait_for("role:tab[B1]")?;
@@ -95,7 +96,7 @@ fn a_paired_worker_shows_on_the_rail_and_the_app_picker_opens() -> Result<(), Bo
 /// stops it again.
 #[test]
 fn a_relay_change_applies_live() -> Result<(), Box<dyn Error>> {
-    in_data_dir("a_relay_change_applies_live", None, || {
+    in_data_dir("a_relay_change_applies_live", &[], || {
         let mut app = start()?;
         app.press_key("mod+,")?;
         app.wait_for("role:tab[settings]")?;
@@ -106,8 +107,7 @@ fn a_relay_change_applies_live() -> Result<(), Box<dyn Error>> {
         app.wait_for("text:registering")?;
         app.wait_for("text:— (not registered)")?;
         app.wait_for("text:modified · default none")?;
-        let dir = std::env::var_os("LATTICE_DATA_DIR").ok_or("no data dir")?;
-        let stored = std::fs::read_to_string(PathBuf::from(dir).join("deck/settings.toml"))?;
+        let stored = stored()?;
         assert!(stored.contains("udp://127.0.0.1:9"), "stored={stored}");
         // The link holds the new home: the test times out there (no home: `link.no_home`).
         app.press("role:button[Test relay]")?;
@@ -120,10 +120,18 @@ fn a_relay_change_applies_live() -> Result<(), Box<dyn Error>> {
     })
 }
 
+/// The stored `deck/settings.toml`.
+fn stored() -> Result<String, Box<dyn Error>> {
+    let dir = std::env::var_os("LATTICE_DATA_DIR").ok_or("no data dir")?;
+    Ok(std::fs::read_to_string(
+        PathBuf::from(dir).join("deck/settings.toml"),
+    )?)
+}
+
 /// Rule 17: the gear at the rail bottom opens the same tab; a second open focuses it.
 #[test]
 fn the_rail_gear_opens_settings() -> Result<(), Box<dyn Error>> {
-    in_data_dir("the_rail_gear_opens_settings", None, || {
+    in_data_dir("the_rail_gear_opens_settings", &[], || {
         let mut app = start()?;
         app.press("role:button[Settings]")?;
         app.wait_for("role:tab[settings]")?;
@@ -132,4 +140,79 @@ fn the_rail_gear_opens_settings() -> Result<(), Box<dyn Error>> {
         app.wait_for("role:tab[settings]")?;
         Ok(())
     })
+}
+
+/// A Home relay being typed survives a workspace change: the Settings view is not rebuilt.
+#[test]
+fn a_workspace_change_keeps_the_settings_draft() -> Result<(), Box<dyn Error>> {
+    in_data_dir("a_workspace_change_keeps_the_settings_draft", &[], || {
+        let mut app = start()?;
+        app.press_key("mod+,")?;
+        app.wait_for("text:relay none · direct only")?;
+        app.clear("label:Home relay")?;
+        app.type_text("label:Home relay", "udp://typing")?;
+        app.press("role:tab[settings]")?;
+        app.press_key("mod+,")?;
+        app.wait_for("text:Connectivity")?;
+        let draft = app.screen().input_text("label:Home relay");
+        assert_eq!(draft?, Some("udp://typing"));
+        Ok(())
+    })
+}
+
+/// specs/09-keyboard.md › Settings: `⌘⇧S` toggles the scope; an edit then writes to `This
+/// deck`.
+#[test]
+fn mod_shift_s_toggles_the_scope() -> Result<(), Box<dyn Error>> {
+    in_data_dir("mod_shift_s_toggles_the_scope", &[], || {
+        let mut app = start()?;
+        app.press_key("mod+,")?;
+        app.wait_for("text:relay none · direct only")?;
+        app.press_key("mod+shift+s")?;
+        app.clear("label:Home relay")?;
+        app.type_text("label:Home relay", "udp://127.0.0.1:9")?;
+        app.submit("label:Home relay")?;
+        app.wait_for("text:registering")?;
+        let stored = stored()?;
+        assert!(stored.contains("[device]"), "stored={stored}");
+        assert!(!stored.contains("[user]"), "stored={stored}");
+        Ok(())
+    })
+}
+
+/// Rule 29a: the direct switch applies live and is stored.
+#[test]
+fn the_direct_switch_applies_live() -> Result<(), Box<dyn Error>> {
+    in_data_dir("the_direct_switch_applies_live", &[], || {
+        let mut app = start()?;
+        app.press_key("mod+,")?;
+        app.wait_for("text:relay none · direct only")?;
+        app.press("role:switch[Upgrade to direct path]")?;
+        app.wait_for("text:modified · default true")?;
+        let stored = stored()?;
+        assert!(stored.contains("direct = false"), "stored={stored}");
+        Ok(())
+    })
+}
+
+/// Rule 31: Re-pin removes the current relay's pin from the file and the Relay id row.
+#[test]
+fn re_pin_removes_the_pin() -> Result<(), Box<dyn Error>> {
+    const SETTINGS: &str = "[user]\nlattice.connectivity.relay = \"udp://127.0.0.1:9\"\n\
+        [device.lattice.connectivity.relay_id]\n\"127.0.0.1:9\" = \
+        \"8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\"\n";
+    in_data_dir(
+        "re_pin_removes_the_pin",
+        &[("settings.toml", SETTINGS)],
+        || {
+            let mut app = start()?;
+            app.press_key("mod+,")?;
+            app.wait_for("text:8a88…6f5c")?;
+            app.press("role:button[Re-pin]")?;
+            app.wait_for_gone("text:8a88…6f5c", Duration::from_secs(5))?;
+            let stored = stored()?;
+            assert!(!stored.contains("8a88e3dd"), "stored={stored}");
+            Ok(())
+        },
+    )
 }
