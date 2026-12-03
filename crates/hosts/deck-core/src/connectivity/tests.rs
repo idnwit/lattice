@@ -170,7 +170,8 @@ fn the_same_endpoint_and_id_is_no_live_change() {
     assert!(!home.registered(), "case=same endpoint, another id");
 }
 
-/// Rule 27: no `REG_OK` within 15 s shows `failed · relay.timeout`; a lapse starts over.
+/// Rules 25b and 27: no `REG_OK` within 15 s shows `failed · relay.timeout · retrying every
+/// 5 s`, with no notice; a lapse starts over.
 #[test]
 fn no_reg_ok_within_15_s_shows_failed_relay_timeout() {
     let mut home = HomeTracker::new(secs(0), relay("udp://relay.example.com:7400"), None);
@@ -181,9 +182,11 @@ fn no_reg_ok_within_15_s_shows_failed_relay_timeout() {
     assert_eq!(at(&home, just_before).1, "registering");
     let failed = (
         Some(Mark::State(Status::Error)),
-        "failed · relay.timeout".to_owned(),
+        "failed · relay.timeout · retrying every 5 s".to_owned(),
     );
     assert_eq!(at(&home, REGISTER_TIMEOUT), failed);
+    let b = block(&home, true, &RelayTest::Idle, REGISTER_TIMEOUT);
+    assert_eq!(b.notice(), None, "the row says it, not a notice");
     home.report(secs(20), HomeReport::Registered, None, true);
     assert_eq!(at(&home, secs(21)).1, "registered");
     home.report(secs(30), HomeReport::Registering, None, false);

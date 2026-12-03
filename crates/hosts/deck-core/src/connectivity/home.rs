@@ -7,6 +7,10 @@ use lattice_key::NodeId;
 use lattice_sync_proto::HostPort;
 
 use super::{Mark, REGISTER_TIMEOUT, StatusNotice, StatusRow, TIMEOUT_CODE, Tone};
+
+/// The retry wait the timed-out row names: the relay client's `REGISTER_RETRY` (01-transport.md,
+/// Relay rule 13; 02-connectivity.md, rule 25b).
+const RETRY_TEXT: &str = "5 s";
 use crate::settings::DeckRelay;
 use crate::status::Status;
 
@@ -127,12 +131,11 @@ impl HomeTracker {
         let (status, text) = match self.report {
             HomeReport::Registered => (Status::Online, "registered".to_owned()),
             HomeReport::Failed(code) => (Status::Error, format!("failed · {code}")),
-            // TBD: rule 25b adds `· retrying every 5 s` to this row; the canvas ("Settings ·
-            // Connectivity · states", 5) shows a notice instead. Neither is built until the
-            // owner settles it.
-            HomeReport::Registering if self.timed_out(now) => {
-                (Status::Error, format!("failed · {TIMEOUT_CODE}"))
-            }
+            // Rule 25b: the row says the link retries; no notice (owner: the spec wins).
+            HomeReport::Registering if self.timed_out(now) => (
+                Status::Error,
+                format!("failed · {TIMEOUT_CODE} · retrying every {RETRY_TEXT}"),
+            ),
             HomeReport::Registering => match &self.from {
                 Some(from) => (Status::Idle, format!("registering · from {from}")),
                 None => (Status::Idle, "registering".to_owned()),
