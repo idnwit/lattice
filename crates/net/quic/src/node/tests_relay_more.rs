@@ -103,7 +103,7 @@ fn a_home_change_publishes_the_statuses_before_its_reply() {
     h.run_for(Duration::from_millis(100));
     let mark = h.trace.len();
     let relay = h.relays[1].home();
-    h.cmd(A, Cmd::Link(LinkCall::SetHome(relay)));
+    h.cmd(A, Cmd::Link(LinkCall::SetHome(Some(relay))));
     let outs: Vec<&str> = h.trace[mark..]
         .iter()
         .filter(|(_, side, _)| *side == A)

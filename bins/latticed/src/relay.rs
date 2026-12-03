@@ -107,15 +107,16 @@ async fn next_config(rx: &mut watch::Receiver<Resolved>) -> Option<Resolved> {
     Some(rx.borrow_and_update().clone())
 }
 
-/// The next home status; never resolves without a transport in relay mode.
-async fn next_status(rx: &mut Option<watch::Receiver<RelayStatus>>) -> Option<RelayStatus> {
-    let Some(rx) = rx else {
-        return std::future::pending().await;
-    };
-    if rx.changed().await.is_err() {
-        return std::future::pending().await;
+/// The next home status; never resolves without a home relay or a transport.
+async fn next_status(rx: &mut watch::Receiver<Option<RelayStatus>>) -> Option<RelayStatus> {
+    loop {
+        if rx.changed().await.is_err() {
+            return std::future::pending().await;
+        }
+        if let Some(status) = *rx.borrow_and_update() {
+            return Some(status);
+        }
     }
-    Some(*rx.borrow_and_update())
 }
 
 /// State of [`follow`].
@@ -151,7 +152,8 @@ impl Follower {
                 return;
             }
         };
-        match (self.link.home().is_some(), relay) {
+        let relay_mode = self.link.home().borrow().is_some();
+        match (relay_mode, relay) {
             (true, Some((relay, home))) => {
                 if self.home.as_ref() != Some(&home) {
                     self.failed = None;
@@ -337,7 +339,7 @@ mod tests {
         let (parts, link) = lattice_link::bind(cfg).await.unwrap();
         let files = f.files.clone();
         tokio::spawn(follow(f.files, link, f.running, f.home));
-        parts.port.publish(vec![RelayStatus::new(
+        parts.port.publish(vec![RelayStatus::home(
             addr,
             Some(id(5)),
             Registration::Registering,

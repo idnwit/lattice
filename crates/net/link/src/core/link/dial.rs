@@ -137,8 +137,10 @@ impl LinkCore {
             }
             LinkCall::SetHome(relay) => {
                 if self.regs.set_home(relay) {
-                    tracing::info!(relay = %relay.addr(), "home relay set");
+                    tracing::info!(relay = ?relay.map(|r| r.addr()), "home relay set");
                 }
+                // A cleared home registration no peer path uses ends now (15-link.md › Handle).
+                self.prune_regs();
                 self.drive_regs(now);
                 // The caller sees the new statuses once its call returns (12-node.md, rule 19).
                 self.publish_relays();

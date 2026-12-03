@@ -33,7 +33,7 @@ pub(crate) struct Pairing {
     /// The config, and the owner that writes the allowlist `worker/decks`.
     files: WorkerFiles,
     /// The home registration's status; `None` in direct mode.
-    home: Option<watch::Receiver<RelayStatus>>,
+    home: watch::Receiver<Option<RelayStatus>>,
 }
 
 /// The daemon's pairing state as the control socket sees it: `None` until bound.
@@ -118,9 +118,9 @@ impl Pairing {
     ) -> Result<Contact, &'static str> {
         let me = self.transport.local_id();
         if let RelayPlan::Relay { at, .. } = self.files.current().relay()
-            && let Some(home) = self.home.clone()
+            && self.home.borrow().is_some()
         {
-            registered(home, deadline).await?;
+            registered(self.home.clone(), deadline).await?;
             return Ok(Contact::new(me, at.clone()));
         }
         let toward = deck.at().host().ip();
@@ -150,15 +150,15 @@ impl Pairing {
 
 /// Waits for `REG_OK` at the home relay.
 async fn registered(
-    mut home: watch::Receiver<RelayStatus>,
+    mut home: watch::Receiver<Option<RelayStatus>>,
     deadline: Instant,
 ) -> Result<(), &'static str> {
     loop {
         let status = *home.borrow_and_update();
-        match status.registration() {
-            Registration::Registered { .. } => return Ok(()),
-            Registration::Failed(e) => return Err(e.code()),
-            Registration::Registering => {}
+        match status.map(|s| s.registration()) {
+            Some(Registration::Registered { .. }) => return Ok(()),
+            Some(Registration::Failed(e)) => return Err(e.code()),
+            Some(Registration::Registering) | None => {}
         }
         match timeout_at(deadline, home.changed()).await {
             Ok(Ok(())) => {}

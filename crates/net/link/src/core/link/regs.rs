@@ -41,7 +41,11 @@ impl Reg {
             },
             (None, None) => Registration::Registering,
         };
-        RelayStatus::new(self.addr, c.relay_id(), registration)
+        if home {
+            RelayStatus::home(self.addr, c.relay_id(), registration)
+        } else {
+            RelayStatus::new(self.addr, c.relay_id(), registration)
+        }
     }
 }
 
@@ -133,15 +137,25 @@ impl Regs {
         }
     }
 
-    /// The home relay's address; `None` in direct-only mode.
+    /// The home relay's address; `None` in direct-only mode, relay `none`.
     pub(super) fn home(&self) -> Option<SocketAddr> {
         self.home
     }
 
-    /// Registers at `relay` from now on (specs/10-settings.md, rule 35). The same relay with
-    /// the same id changes nothing; an extra at the new address becomes the home
-    /// registration when its id fits. Returns whether the home changed.
-    pub(super) fn set_home(&mut self, relay: HomeRelay) -> bool {
+    /// Registers at `relay` from now on, or at no home relay (specs/10-settings.md,
+    /// rules 29a, 35). `None` ends the home registration: it stays as an extra until
+    /// [`Regs::prune`] finds it unused (15-link.md › Handle). Returns whether the home
+    /// changed.
+    pub(super) fn set_home(&mut self, relay: Option<HomeRelay>) -> bool {
+        match relay {
+            Some(relay) => self.move_home(relay),
+            None => self.home.take().is_some(),
+        }
+    }
+
+    /// The same relay with the same id changes nothing; an extra at the new address becomes
+    /// the home registration when its id fits.
+    fn move_home(&mut self, relay: HomeRelay) -> bool {
         let id = relay.relay_id();
         if let Some(home) = self.home.and_then(|h| self.get(h))
             && same_endpoint(home.addr, relay.addr())
