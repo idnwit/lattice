@@ -51,7 +51,7 @@ impl Candidates {
     }
 
     /// `[n 1][addr 18 × n]`.
-    fn encode(&self, out: &mut Vec<u8>) {
+    pub(crate) fn encode(&self, out: &mut Vec<u8>) {
         let n = u8::try_from(self.0.len()).unwrap_or(u8::MAX);
         out.push(n);
         for addr in &self.0 {
@@ -60,7 +60,7 @@ impl Candidates {
     }
 
     /// Reads `[n 1][addr 18 × n]` from the front of `bytes`; returns the list and the rest.
-    fn decode(bytes: &[u8]) -> Option<(Self, &[u8])> {
+    pub(crate) fn decode(bytes: &[u8]) -> Option<(Self, &[u8])> {
         let (&n, rest) = bytes.split_first()?;
         let n = usize::from(n);
         if n > MAX_CANDIDATES {

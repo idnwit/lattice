@@ -40,4 +40,5 @@ jobs:
         working-directory: fuzz
         run: |
           mkdir -p corpus/relay_decode
-          cargo +nightly fuzz run relay_decode corpus/relay_decode -- -max_total_time=300
+          cargo +nightly fuzz run relay_decode corpus/relay_decode seeds/relay_decode \
+            -- -max_total_time=300

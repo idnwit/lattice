@@ -6,8 +6,10 @@ mod candidates;
 mod client;
 mod codec;
 mod engine;
+mod link;
 mod peer;
 mod probe;
+mod record;
 mod table;
 
 pub use candidates::{Candidates, MAX_CANDIDATES, SignedCandidates};
@@ -20,5 +22,10 @@ pub use codec::{
     decode, encode,
 };
 pub use engine::{DEFAULT_TTL, EngineOutput, Now, RelayEngine, Transmit};
+pub use link::{
+    AEAD_TAG_LEN, COOKIE_REPLY_LEN, DATA_MIN_LEN, INIT_LEN, LinkCookieReply, LinkData, LinkInit,
+    LinkMsg, LinkResp, RESP_LEN, SessionIndex, UNKNOWN_INDEX_LEN,
+};
 pub use peer::PeerMsg;
 pub use probe::{ProbeAnswer, encode_probe, probe_answer};
+pub use record::LinkRecord;

@@ -1,5 +1,6 @@
-//! Relay codec properties (01-transport.md, Relay invariants 1 and 3), and the peer
-//! control codec (13-path-control.md › Wire).
+//! Relay codec properties (01-transport.md, Relay invariants 1 and 3), the peer
+//! control codec (13-path-control.md › Wire), and the link frames and session records
+//! (16-link-handshake.md › Wire; D64 step 2).
 
 #![allow(
     clippy::unwrap_used,
@@ -10,7 +11,8 @@
 
 use lattice_key::{NodeId, NodeKey, SecretKeyBytes, Signature};
 use lattice_relay_proto::{
-    Candidates, MAX_CANDIDATES, ObservedAddr, PeerMsg, RelayMsg, SignedCandidates, Token, decode,
+    AEAD_TAG_LEN, Candidates, LinkCookieReply, LinkData, LinkInit, LinkMsg, LinkRecord, LinkResp,
+    MAX_CANDIDATES, ObservedAddr, PeerMsg, RelayMsg, SessionIndex, SignedCandidates, Token, decode,
     encode,
 };
 use proptest::prelude::*;
@@ -188,5 +190,159 @@ proptest! {
         wire.extend_from_slice(&bytes);
         std::hint::black_box(SignedCandidates::decode(&wire));
         std::hint::black_box(SignedCandidates::decode(&bytes));
+    }
+}
+
+fn index() -> impl Strategy<Value = SessionIndex> {
+    any::<[u8; 4]>().prop_map(SessionIndex::from_bytes)
+}
+
+/// Owned form of a link frame, so the strategy can hold a `DATA` record.
+#[derive(Debug, Clone)]
+enum OwnedLink {
+    Init(LinkInit),
+    Resp(LinkResp),
+    CookieReply(LinkCookieReply),
+    Data(SessionIndex, u64, Vec<u8>),
+    UnknownIndex(SessionIndex),
+}
+
+impl OwnedLink {
+    fn msg(&self) -> LinkMsg<'_> {
+        match self {
+            Self::Init(m) => LinkMsg::Init(m.clone()),
+            Self::Resp(m) => LinkMsg::Resp(m.clone()),
+            Self::CookieReply(m) => LinkMsg::CookieReply(m.clone()),
+            Self::Data(receiver, counter, sealed) => {
+                LinkMsg::Data(LinkData::try_new(*receiver, *counter, sealed).unwrap())
+            }
+            Self::UnknownIndex(receiver) => LinkMsg::UnknownIndex(*receiver),
+        }
+    }
+}
+
+fn link_frame() -> impl Strategy<Value = OwnedLink> {
+    let init = (
+        index(),
+        any::<[u8; 32]>(),
+        proptest::collection::vec(any::<u8>(), 48),
+        proptest::collection::vec(any::<u8>(), 60),
+        any::<[u8; 8]>(),
+        any::<[u8; 16]>(),
+        any::<[u8; 16]>(),
+    )
+        .prop_map(|(s, e, st, p, tag, m1, m2)| {
+            let st: [u8; 48] = st.try_into().unwrap();
+            let p: [u8; 60] = p.try_into().unwrap();
+            OwnedLink::Init(LinkInit::new(s, e, st, p, tag, m1, m2))
+        });
+    let resp = (
+        index(),
+        index(),
+        any::<[u8; 32]>(),
+        any::<[u8; 16]>(),
+        any::<[u8; 16]>(),
+        any::<[u8; 16]>(),
+    )
+        .prop_map(|(s, r, e, empty, m1, m2)| {
+            OwnedLink::Resp(LinkResp::new(s, r, e, empty, m1, m2))
+        });
+    let cookie = (
+        index(),
+        proptest::collection::vec(any::<u8>(), 24),
+        any::<[u8; 32]>(),
+    )
+        .prop_map(|(r, n, c)| {
+            OwnedLink::CookieReply(LinkCookieReply::new(r, n.try_into().unwrap(), c))
+        });
+    let data = (
+        index(),
+        any::<u64>(),
+        proptest::collection::vec(any::<u8>(), AEAD_TAG_LEN..1500),
+    )
+        .prop_map(|(r, c, sealed)| OwnedLink::Data(r, c, sealed));
+    prop_oneof![
+        init,
+        resp,
+        cookie,
+        data,
+        index().prop_map(OwnedLink::UnknownIndex)
+    ]
+}
+
+fn record() -> impl Strategy<Value = LinkRecord> {
+    let list = proptest::collection::vec(addr(), 0..=MAX_CANDIDATES)
+        .prop_filter_map("rule 27 refuses an address that names no host", |addrs| {
+            Candidates::try_new(addrs.into_iter().map(ObservedAddr::addr).collect())
+        });
+    prop_oneof![
+        Just(LinkRecord::Confirm),
+        any::<u64>().prop_map(LinkRecord::Ping),
+        any::<u64>().prop_map(LinkRecord::Pong),
+        (any::<u64>(), list).prop_map(|(seq, list)| LinkRecord::Candidates { seq, list }),
+        any::<u64>().prop_map(LinkRecord::CandidatesAck),
+    ]
+}
+
+proptest! {
+    #![proptest_config(config())]
+
+    /// 16-link-handshake.md › Wire: every link frame roundtrips at its size.
+    #[test]
+    fn every_link_frame_roundtrips(m in link_frame()) {
+        let msg = m.msg();
+        let mut wire = Vec::new();
+        msg.encode(&mut wire);
+        let want = match &msg {
+            LinkMsg::Init(_) => 185,
+            LinkMsg::Resp(_) => 89,
+            LinkMsg::CookieReply(_) => 61,
+            LinkMsg::Data(d) => 29 + d.sealed().len() - AEAD_TAG_LEN,
+            LinkMsg::UnknownIndex(_) => 5,
+        };
+        prop_assert_eq!(wire.len(), want);
+        prop_assert_eq!(LinkMsg::decode(&wire), Some(msg));
+    }
+
+    /// No panic on any bytes, a link type first included.
+    #[test]
+    fn link_decode_never_panics(
+        kind in 0x30u8..=0x3f,
+        bytes in proptest::collection::vec(any::<u8>(), 0..256),
+    ) {
+        std::hint::black_box(LinkMsg::decode(&bytes));
+        let mut typed = vec![kind];
+        typed.extend_from_slice(&bytes);
+        std::hint::black_box(LinkMsg::decode(&typed));
+    }
+
+    #[test]
+    fn link_decode_never_panics_on_truncated_frames(
+        m in link_frame(),
+        cut in any::<prop::sample::Index>(),
+    ) {
+        let mut wire = Vec::new();
+        m.msg().encode(&mut wire);
+        std::hint::black_box(LinkMsg::decode(&wire[..cut.index(wire.len() + 1)]));
+    }
+
+    /// 16-link-handshake.md, rule 12: every session record roundtrips.
+    #[test]
+    fn every_link_record_roundtrips(r in record()) {
+        let mut wire = Vec::new();
+        r.encode(&mut wire);
+        prop_assert!(wire.len() <= 154);
+        prop_assert_eq!(LinkRecord::decode(&wire), Some(r));
+    }
+
+    #[test]
+    fn link_record_decode_never_panics(
+        kind in 0u8..=6,
+        bytes in proptest::collection::vec(any::<u8>(), 0..200),
+    ) {
+        std::hint::black_box(LinkRecord::decode(&bytes));
+        let mut typed = vec![kind];
+        typed.extend_from_slice(&bytes);
+        std::hint::black_box(LinkRecord::decode(&typed));
     }
 }
