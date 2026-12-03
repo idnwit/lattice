@@ -69,6 +69,8 @@ pub(super) struct Meet {
     pub(super) statik: [u8; 32],
     pub(super) source: Source,
     pub(super) path: Path,
+    /// A dial holds the peer from birth (rule 33).
+    pub(super) dialed: bool,
 }
 
 /// Every link peer, the `PeerAddr` pool and the trusted set.
@@ -185,15 +187,17 @@ impl Peers {
         dropped: &mut Vec<SessionIndex>,
     ) -> Result<(), Refused> {
         let trusted = self.trusted.contains(&meet.node);
-        if self.unheld(now) >= MAX_UNHELD {
-            self.evict(now, meet.source, dropped);
+        let grace = trusted || self.grace_room(now, meet.source);
+        // Rule 34: a peer held from birth adds no unheld one.
+        if !(grace || meet.dialed) && self.unheld(now) >= MAX_UNHELD {
+            self.evict(now, meet.source, false, dropped);
         }
+        // Rule 32: evicting a trusted peer frees no address an untrusted one may take.
         if !self.can_take(trusted) {
-            self.evict(now, meet.source, dropped);
+            self.evict(now, meet.source, !trusted, dropped);
         }
         let n = self.take(trusted).ok_or(Refused)?;
         let addr = PeerAddr::nth(n);
-        let grace = trusted || self.grace_room(now, meet.source);
         let peer = Peer {
             addr,
             statik: meet.statik,
@@ -261,10 +265,20 @@ impl Peers {
     }
 
     /// Rule 34: drops the least recently active unheld peer of the source with the most
-    /// unheld peers; on a tie, `source`'s own. Held peers are never evicted.
-    fn evict(&mut self, now: Duration, source: Source, dropped: &mut Vec<SessionIndex>) {
+    /// unheld peers; on a tie, `source`'s own. Held peers are never evicted, nor trusted ones
+    /// when `untrusted_only`.
+    fn evict(
+        &mut self,
+        now: Duration,
+        source: Source,
+        untrusted_only: bool,
+        dropped: &mut Vec<SessionIndex>,
+    ) {
+        let trusted = &self.trusted;
+        let can_go =
+            |n: &NodeId, p: &Peer| !p.held(now) && !(untrusted_only && trusted.contains(n));
         let mut counts: BTreeMap<Source, usize> = BTreeMap::new();
-        for p in self.map.values().filter(|p| !p.held(now)) {
+        for (_, p) in self.map.iter().filter(|(n, p)| can_go(n, p)) {
             let c = counts.entry(p.source).or_default();
             *c = c.saturating_add(1);
         }
@@ -279,7 +293,7 @@ impl Peers {
         let oldest = self
             .map
             .iter()
-            .filter(|(_, p)| !p.held(now) && p.source == victim)
+            .filter(|(n, p)| can_go(n, p) && p.source == victim)
             .min_by_key(|(_, p)| p.active)
             .map(|(n, _)| *n);
         if let Some(node) = oldest {

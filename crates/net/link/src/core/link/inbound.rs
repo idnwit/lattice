@@ -295,13 +295,14 @@ impl LinkCore {
         let Ok(statik) = node.x25519_public() else {
             return;
         };
+        let hold = self.dial_hold(&node);
         let meet = Meet {
             node,
             statik,
             source: s.source(),
             path,
+            dialed: hold.is_some_and(|t| now < t),
         };
-        let hold = self.dial_hold(&node);
         let mut dropped = Vec::new();
         let met = self.peers.meet(now, &meet, &mut dropped).map(|peer| {
             peer.sessions.push(index);
