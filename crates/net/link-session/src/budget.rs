@@ -25,22 +25,16 @@ const TRUSTED_PER_NODE: u32 = 4;
 const TAGGED_EPHEMERALS: usize = 1_024;
 /// `INIT`s per second per source, counted only under load (rule 16).
 pub(crate) const SOURCE_INITS: u32 = 8;
-/// Sources tracked, least recently used evicted (rule 16).
-const MAX_SOURCES: usize = 4_096;
-/// `UNKNOWN_INDEX` per second per source and node-wide (rule 22).
-const UNKNOWN_INDEX_PER_SOURCE: u32 = 1;
+/// `UNKNOWN_INDEX` per second node-wide; one per source (rule 22).
 const UNKNOWN_INDEX_NODE: u32 = 64;
 /// The cookie secret is replaced this often (rule 10).
 const COOKIE_SECRET_LIFE: Duration = Duration::from_secs(120);
 /// Rates count in one-second windows.
 pub(crate) const WINDOW: Duration = Duration::from_secs(1);
 
-/// One source's counts in the current window.
-#[derive(Debug, Default)]
-struct Use {
-    window: u64,
-    unknown_index: u32,
-    last: Duration,
+/// The 1 s window `now` falls in.
+pub(crate) fn window_of(now: Duration) -> u64 {
+    now.as_secs().checked_div(WINDOW.as_secs()).unwrap_or(0)
 }
 
 /// Rules 14, 16 and 22; the proven share is [`crate::fair::Fair`].
@@ -50,7 +44,8 @@ pub struct Budget {
     trusted: u32,
     open: u32,
     per_node: BTreeMap<NodeId, u32>,
-    sources: BTreeMap<Source, Use>,
+    /// Sources sent an `UNKNOWN_INDEX` this window: at most [`UNKNOWN_INDEX_NODE`].
+    answered: BTreeSet<Source>,
     ephemerals: VecDeque<[u8; 32]>,
     ephemeral_set: BTreeSet<[u8; 32]>,
     unknown_index: u32,
@@ -58,12 +53,11 @@ pub struct Budget {
 
 impl Budget {
     fn roll(&mut self, now: Duration) {
-        let window = now.as_secs().checked_div(WINDOW.as_secs()).unwrap_or(0);
+        let window = window_of(now);
         if window != self.window {
-            self.window = window;
-            (self.trusted, self.open) = (0, 0);
-            self.unknown_index = 0;
+            (self.window, self.trusted, self.open, self.unknown_index) = (window, 0, 0, 0);
             self.per_node.clear();
+            self.answered.clear();
         }
     }
 
@@ -107,41 +101,11 @@ impl Budget {
     /// Rule 22: at most one `UNKNOWN_INDEX` per second per source, 64 node-wide.
     pub fn allow_unknown_index(&mut self, now: Duration, source: Source) -> bool {
         self.roll(now);
-        if self.unknown_index >= UNKNOWN_INDEX_NODE {
+        if self.unknown_index >= UNKNOWN_INDEX_NODE || !self.answered.insert(source) {
             return false;
         }
-        let window = self.window;
-        let used = self.source_mut(now, source);
-        if used.window != window {
-            *used = Use {
-                window,
-                last: now,
-                ..Use::default()
-            };
-        }
-        if used.unknown_index >= UNKNOWN_INDEX_PER_SOURCE {
-            return false;
-        }
-        used.unknown_index = used.unknown_index.saturating_add(1);
         self.unknown_index = self.unknown_index.saturating_add(1);
         true
-    }
-
-    /// The counts of `source`; at most [`MAX_SOURCES`] tracked, least recently used evicted.
-    fn source_mut(&mut self, now: Duration, source: Source) -> &mut Use {
-        if !self.sources.contains_key(&source) && self.sources.len() >= MAX_SOURCES {
-            let oldest = self
-                .sources
-                .iter()
-                .min_by_key(|(_, u)| u.last)
-                .map(|(s, _)| *s);
-            if let Some(oldest) = oldest {
-                self.sources.remove(&oldest);
-            }
-        }
-        let used = self.sources.entry(source).or_default();
-        used.last = now;
-        used
     }
 }
 
