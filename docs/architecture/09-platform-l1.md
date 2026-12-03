@@ -15,7 +15,7 @@ Contract tests are `#[ignore = "contract: …"]`. Implementing a body un-ignores
 
 | Crate | Kind | State | Owner spec |
 |---|---|---|---|
-| `lattice-key` | base | implemented, tested | 03-identity-security |
+| `lattice-key` | base | implemented, tested; X25519 image of the node key and the link `tag` (D64 step 2) | 03-identity-security, 16-link-handshake |
 | `lattice-state` | base | implemented, tested (ported from `realtime-workspace` `rtf-core`) | 06-apps (State) |
 | `lattice-state-macros` | base | implemented, tested (`#[derive(Synced)]`) | 06-apps (State) |
 | `lattice-files` | base | implemented, tested (`DirLock`, `write_atomic`, `write_tmp` and `TmpFile`, `read_or_empty`; moved from `lattice-control`). The one atomic write of `config.toml`, `worker/decks`, `worker/packages/`, `deck/workers` and `deck/settings.toml` (M2.15 step 4) | specs/11-control-socket (rules 1–2), specs/10-settings (rule 34), specs/01-pairing (Files) |
@@ -31,7 +31,7 @@ Contract tests are `#[ignore = "contract: …"]`. Implementing a body un-ignores
 | `lattice-app-terminal` (`crates/apps/terminal`) | app | implemented, tested (vt100 emulator; builds for wasm32) | 06-apps, specs/03-sessions |
 | `lattice-app-echo` (`crates/apps/echo`) | app | implemented, tested (no process; builds for wasm32) | 06-apps |
 | `lattice-transport` | contract | implemented (traits, `PathInfo`, `LinkStatus`; `PathSelector` deleted in M2.16, D58) | 01-transport |
-| `lattice-relay-proto` | contract | implemented, tested (codec, token table, engine, client, peer control with signed `CANDIDATES`) | 01-transport (Relay wire format), 13-path-control |
+| `lattice-relay-proto` | contract | implemented, tested (codec, token table, engine, client, peer control with signed `CANDIDATES`, link frames and session records: D64 step 2) | 01-transport (Relay wire format), 13-path-control, 16-link-handshake |
 | `lattice-sync-proto` | contract | implemented, tested (framing, `StreamId`) | 02-sync (Wire messages) |
 | `lattice-link` | adapter | D64 step 1 done: `NetCore` and the virtual addresses, with their tests, moved out of `lattice-quic`. Planned: link handshake, peers, dial flow, socket shell, handle, paths and punching | 15-link, 10-netcore, 13-path-control |
 | `lattice-quic` | adapter | direct-only mode and relay mode (relay path) implemented, tested; hole punching and `select` specified (M2.5, D63), code pending | 01-transport (Paths), 13-path-control |
