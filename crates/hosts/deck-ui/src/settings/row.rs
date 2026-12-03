@@ -137,13 +137,8 @@ pub(crate) fn text_field(
     invalid: impl Fn() -> bool + 'static,
     submit: impl Fn(String) + 'static,
 ) -> View {
-    let border = move || {
-        if invalid() {
-            state::ERROR
-        } else {
-            color::LINE_STRONG
-        }
-    };
+    let hovered = signal(false);
+    let border = move || field_border(invalid(), hovered.get());
     let field = typed(nsh_core::element::input(), typo::MONO_UI)
         .flex_1()
         .min_w(px(0.0))
@@ -165,10 +160,22 @@ pub(crate) fn text_field(
         .border(px(HAIRLINE))
         .border_color(border)
         .bg(color::BG_1)
-        // Hover: border `fg/dim`. Focus: border `accent` (components.md › Interaction states).
-        .hover(|s| s.border_color(color::FG_DIM))
+        // Hover sets the border to `fg/dim` in a signal, so an error border still wins.
+        .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+        .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+        // Focus: border `accent` (components.md › Interaction states).
         .focus_within(|s| s.border_color(color::ACCENT))
         .child(field)
+}
+
+/// Border of a text field: `state/error` while invalid (error wins over hover), `fg/dim`
+/// while hovered, else `line/strong`.
+pub(crate) fn field_border(invalid: bool, hovered: bool) -> Rgba {
+    match (invalid, hovered) {
+        (true, _) => state::ERROR,
+        (false, true) => color::FG_DIM,
+        (false, false) => color::LINE_STRONG,
+    }
 }
 
 /// Read-only value: dashed `line/strong` box on `bg/0`, lock, mono `fg/term`.
@@ -188,4 +195,21 @@ pub(crate) fn read_only_value(name: &str, value: &str) -> View {
         .bg(color::BG_0)
         .label(format!("{name}, read-only: {value}"))
         .child(mono(value.to_owned(), color::FG_TERM).truncate())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_border_wins_over_hover() {
+        assert_eq!(field_border(true, true), state::ERROR);
+        assert_eq!(field_border(true, false), state::ERROR);
+    }
+
+    #[test]
+    fn hover_border_is_fg_dim_and_rest_is_line_strong() {
+        assert_eq!(field_border(false, true), color::FG_DIM);
+        assert_eq!(field_border(false, false), color::LINE_STRONG);
+    }
 }
