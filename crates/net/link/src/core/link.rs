@@ -13,6 +13,7 @@
 mod dial;
 mod inbound;
 mod peers;
+mod ping;
 mod regs;
 mod timers;
 
@@ -27,10 +28,12 @@ mod tests_guard;
 #[cfg(test)]
 mod tests_life;
 #[cfg(test)]
+mod tests_ping;
+#[cfg(test)]
 mod views;
 
 use crate::core::netcore::FailKind;
-use crate::core::relay::HomeRelay;
+use crate::core::relay::{HomeRelay, RelayStatus};
 use budget::{Budget, Cookies};
 use dial::{Attempt, Dial, Wait};
 use entropy::Draw;
@@ -38,7 +41,7 @@ pub use entropy::Entropy;
 use lattice_key::{NodeId, NodeKey, X25519Secret};
 use lattice_link_session::{budget, crypto, entropy, fair, noise, origin, session};
 use lattice_relay_proto::{Datagram, LinkInit, LinkMsg, SessionIndex, classify};
-use lattice_transport::{LinkStatus, PathInfo, PathKind, TransportError};
+use lattice_transport::{LinkStatus, PathKind, TransportError};
 use noise::Hello;
 use origin::{Origin, Path};
 use peers::Peers;
@@ -209,6 +212,8 @@ pub enum LinkCall {
     },
     /// Replace the trusted set (rules 14, 32).
     Trust(Vec<NodeId>),
+    /// Register at this relay from now on (specs/10-settings.md, rule 35).
+    SetHome(HomeRelay),
 }
 
 /// What a dial reached (rules 45–46).
@@ -254,6 +259,8 @@ pub enum LinkReply {
     Reached(Result<Reached, TransportError>),
     /// The end of a [`LinkCall::Trust`].
     Trusted(Trusted),
+    /// The end of a [`LinkCall::SetHome`]: the statuses show it.
+    HomeSet,
 }
 
 /// One output (15-link.md › Link API).
@@ -282,6 +289,9 @@ pub enum LinkOutput {
         /// The answer.
         reply: LinkReply,
     },
+    /// Every registration's status, the home relay first, after a change
+    /// (specs/02-connectivity.md, Relay status).
+    Relays(Vec<RelayStatus>),
 }
 
 /// A local session index in use: an unanswered `INIT` or a session (rule 8).
@@ -322,8 +332,11 @@ pub struct LinkCore {
     draw: Draw,
     boot: u64,
     counter: u32,
-    home: Option<SocketAddr>,
+    /// The random base of `PING` stamps (13-path-control.md, rule 1).
+    ping_base: u64,
     regs: Regs,
+    /// The relay statuses the last [`LinkOutput::Relays`] said.
+    relays_shown: Vec<RelayStatus>,
     slots: BTreeMap<SessionIndex, Slot>,
     peers: Peers,
     budget: Budget,
@@ -388,12 +401,18 @@ impl LinkCore {
             .bytes()
             .map(u64::from_be_bytes)
             .ok_or(LinkError::Entropy)?;
+        let ping_base = draw
+            .bytes()
+            .map(u64::from_be_bytes)
+            .ok_or(LinkError::Entropy)?;
         let secret = key.x25519_secret();
         let public = key.node_id().x25519_public().unwrap_or_default();
+        let regs = Regs::new(home);
         Ok(Self {
             mac1_key: crypto::mac1_key(&public),
-            home: home.as_ref().map(HomeRelay::addr),
-            regs: Regs::new(home),
+            relays_shown: regs.statuses(),
+            regs,
+            ping_base,
             key,
             secret,
             public,
@@ -442,7 +461,22 @@ impl LinkCore {
             }
         };
         self.drive_regs(now);
+        self.publish_relays();
         delivery
+    }
+
+    /// Every registration's status, the home relay first.
+    pub fn relay_statuses(&self) -> Vec<RelayStatus> {
+        self.relays_shown.clone()
+    }
+
+    /// A [`LinkOutput::Relays`] when the statuses changed.
+    pub(super) fn publish_relays(&mut self) {
+        let now = self.regs.statuses();
+        if now != self.relays_shown {
+            self.relays_shown.clone_from(&now);
+            self.outputs.push_back(LinkOutput::Relays(now));
+        }
     }
 
     fn datagram(&mut self, now: Duration, from: SocketAddr, bytes: &[u8]) -> Option<Delivery> {
@@ -544,27 +578,6 @@ impl LinkCore {
     /// The NodeId behind `peer`.
     pub fn node_of(&self, peer: PeerAddr) -> Option<NodeId> {
         self.peers.node_at(peer)
-    }
-
-    /// The status of `peer`: its current path, healthy while a session can send. Pings and
-    /// RTTs come with D64 step 6.
-    pub fn status(&self, peer: PeerAddr) -> Option<LinkStatus> {
-        let node = self.peers.node_at(peer)?;
-        let p = self.peers.get(&node)?;
-        let path = p
-            .sessions
-            .iter()
-            .rev()
-            .find_map(|i| self.sending(i))
-            .map(|s| s.path());
-        let kind = match path.or_else(|| p.paths.first().copied())? {
-            Path::Direct(_) => PathKind::Direct,
-            Path::Relay(_) => PathKind::Relay,
-        };
-        Some(LinkStatus::new(
-            PathInfo::new(kind, Duration::ZERO),
-            path.is_some(),
-        ))
     }
 
     /// When the core next needs [`Input::Timer`].

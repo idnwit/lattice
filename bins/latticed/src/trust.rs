@@ -48,7 +48,7 @@ mod tests {
             .expect("a trust call within 5 s")
             .expect("a live handle");
         match call {
-            PortCall::Link {
+            PortCall {
                 call: LinkCall::Trust(mut set),
                 reply,
             } => {
