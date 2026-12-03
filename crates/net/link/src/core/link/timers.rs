@@ -4,10 +4,10 @@
 use super::budget::COOKIE_LIFE;
 use super::origin::Path;
 use super::peers::Peer;
-use super::session::{Confirms, Role, Session};
+use super::session::{Role, Session};
 use super::{LinkCore, REKEY_TIMEOUT, Slot, TICK};
 use lattice_key::NodeId;
-use lattice_relay_proto::{LinkRecord, SessionIndex};
+use lattice_relay_proto::SessionIndex;
 use std::time::Duration;
 
 /// The initiator rekeys a held peer's session this long after its handshake (rule 24).
@@ -38,12 +38,12 @@ impl LinkCore {
             .iter()
             .filter_map(|i| self.sending(i).map(|s| (*i, s)))
             .filter(|(_, s)| alive(s, now, held))
-            .filter_map(|(i, s)| s.confirmed.map(|c| (i, s, c)))
+            .filter_map(|(i, s)| s.confirmed().map(|c| (i, s, c)))
             .collect();
         let newest = live.iter().map(|(_, _, c)| *c).max()?;
         live.into_iter()
             .filter(|(_, _, c)| c.saturating_add(REKEY_TIMEOUT) > newest)
-            .min_by(|a, b| a.1.initiator.cmp(&b.1.initiator).then(b.2.cmp(&a.2)))
+            .min_by(|a, b| a.1.initiator().cmp(b.1.initiator()).then(b.2.cmp(&a.2)))
             .map(|(i, _, _)| i)
     }
 
@@ -78,21 +78,21 @@ impl LinkCore {
     }
 
     fn session_over(&self, now: Duration, index: SessionIndex, s: &Session) -> bool {
-        let Some(confirmed) = s.confirmed else {
-            return now >= s.born.saturating_add(REKEY_TIMEOUT);
+        let Some(confirmed) = s.confirmed() else {
+            return now >= s.born().saturating_add(REKEY_TIMEOUT);
         };
-        let Some(peer) = self.peers.get(&s.node) else {
+        let Some(peer) = self.peers.get(&s.node()) else {
             return true;
         };
         let held = peer.held(now);
         let age = s.age(now);
-        let silent = now.saturating_sub(s.heard) >= SURVIVE_OUTAGE;
+        let silent = now.saturating_sub(s.heard()) >= SURVIVE_OUTAGE;
         if !alive(s, now, held) || (age >= REJECT_AFTER && silent) {
             return true;
         }
-        let chosen = self.send_index(now, &s.node).filter(|c| *c != index);
+        let chosen = self.send_index(now, &s.node()).filter(|c| *c != index);
         chosen.and_then(|c| self.sending(&c)).is_some_and(|c| {
-            let both = c.confirmed.map_or(confirmed, |cc| cc.max(confirmed));
+            let both = c.confirmed().map_or(confirmed, |cc| cc.max(confirmed));
             now >= both.saturating_add(REKEY_TIMEOUT)
         })
     }
@@ -100,7 +100,7 @@ impl LinkCore {
     /// Removes a slot, and a session from its peer.
     fn end_session(&mut self, index: SessionIndex) {
         if let Some(Slot::Session(s)) = self.slots.remove(&index)
-            && let Some(peer) = self.peers.get_mut(&s.node)
+            && let Some(peer) = self.peers.get_mut(&s.node())
         {
             peer.sessions.retain(|i| *i != index);
         }
@@ -111,13 +111,9 @@ impl LinkCore {
         let mut due = Vec::new();
         for slot in self.slots.values_mut() {
             if let Slot::Session(s) = slot
-                && let Confirms::Again(at) = s.confirms
-                && now >= at
+                && let Some(bytes) = s.confirm_due(now)
             {
-                s.confirms = Confirms::Done;
-                if let Some(bytes) = s.seal(&LinkRecord::Confirm) {
-                    due.push((s.path, s.node, bytes));
-                }
+                due.push((s.path(), s.node(), bytes));
             }
         }
         for (path, node, bytes) in due {
@@ -147,7 +143,7 @@ impl LinkCore {
         let Some(s) = self.send_index(now, node).and_then(|i| self.sending(&i)) else {
             return true;
         };
-        s.age(now) >= REKEY_AFTER && (!own || s.role == Role::Initiator)
+        s.age(now) >= REKEY_AFTER && (!own || s.role() == Role::Initiator)
     }
 
     /// Rule 24: after a `REG_OK` or a `NetworkChanged`, held peers `routed` picks rekey at
@@ -180,7 +176,7 @@ impl LinkCore {
             .slots
             .iter()
             .filter(|(_, slot)| {
-                matches!(slot, Slot::Session(s) if wall.saturating_sub(s.born_wall) >= limit)
+                matches!(slot, Slot::Session(s) if wall.saturating_sub(s.born_wall()) >= limit)
             })
             .map(|(i, _)| *i)
             .collect();

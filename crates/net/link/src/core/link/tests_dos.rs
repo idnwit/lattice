@@ -73,8 +73,8 @@ fn relay_trio(trust: bool) -> (Pipe, usize, usize, usize) {
     } else {
         Vec::new()
     };
-    p.command(b, CallId(9), LinkCall::Trust(set.clone()));
-    p.command(a, CallId(9), LinkCall::Trust(vec![p.id(b).unwrap()]));
+    p.command(b, CallId::new(9), LinkCall::Trust(set.clone()));
+    p.command(a, CallId::new(9), LinkCall::Trust(vec![p.id(b).unwrap()]));
     (p, r, a, b)
 }
 
@@ -123,7 +123,7 @@ fn a_replayed_tag_falls_through_to_the_proven_share() {
     });
     p.command(
         a,
-        CallId(7),
+        CallId::new(7),
         LinkCall::Reach {
             node: p.id(b).unwrap(),
             addr: relay,

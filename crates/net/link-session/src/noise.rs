@@ -29,15 +29,31 @@ const MAC2_LEN: usize = 16;
 /// The `INIT` payload: who the initiator says it is, and its replay guard (rules 7, 18).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hello {
-    /// The initiator's NodeId (rule 7).
-    pub node: NodeId,
-    /// The initiator's boot id (rule 18).
-    pub boot: u64,
-    /// The `INIT` counter within that boot (rule 18).
-    pub counter: u32,
+    node: NodeId,
+    boot: u64,
+    counter: u32,
 }
 
 impl Hello {
+    /// The payload of `node`'s `INIT` number `counter` in boot `boot`.
+    pub fn new(node: NodeId, boot: u64, counter: u32) -> Self {
+        Self {
+            node,
+            boot,
+            counter,
+        }
+    }
+
+    /// The initiator's NodeId (rule 7).
+    pub fn node(&self) -> NodeId {
+        self.node
+    }
+
+    /// Whether `self` is no newer than `stored` in the same boot: a replay (rule 18).
+    pub fn replays(&self, stored: &Hello) -> bool {
+        self.boot == stored.boot && self.counter <= stored.counter
+    }
+
     fn encode(&self) -> [u8; HELLO_LEN] {
         let mut out = [0; HELLO_LEN];
         let (node, rest) = out.split_at_mut(32);
@@ -72,12 +88,17 @@ fn builder(draw: Draw, secret: &[u8; 32]) -> Option<Builder<'_>> {
 
 /// The fields of an `INIT` before its macs.
 pub struct InitParts {
-    /// The initiator's session index.
-    pub sender: SessionIndex,
-    /// The Noise ephemeral; tagged `INIT`s are remembered by it (rule 14).
-    pub ephemeral: [u8; 32],
+    sender: SessionIndex,
+    ephemeral: [u8; 32],
     sealed_static: [u8; 48],
     sealed_payload: [u8; 60],
+}
+
+impl InitParts {
+    /// The Noise ephemeral; tagged `INIT`s are remembered by it (rule 14).
+    pub fn ephemeral(&self) -> &[u8; 32] {
+        &self.ephemeral
+    }
 }
 
 /// Noise message 1 from `secret` to `responder` (rule 7); the macs come with

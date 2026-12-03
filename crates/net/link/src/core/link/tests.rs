@@ -53,7 +53,7 @@ pub(super) fn reach_at(
     addr: SocketAddr,
     pin: Option<NodeId>,
 ) -> Result<Reached, TransportError> {
-    let call = CallId(p.now().as_nanos() as u64);
+    let call = CallId::new(p.now().as_nanos() as u64);
     let node = p.id(j).unwrap();
     p.command(i, call, LinkCall::Reach { node, addr, pin });
     for _ in 0..80 {
@@ -109,11 +109,7 @@ pub(super) fn remac(bytes: &mut [u8], receiver: &NodeId) {
 pub(super) fn forged_init(seed: u8, node: NodeId, to: &NodeId, counter: u32) -> Vec<u8> {
     let k = crate::harness::key(seed);
     let responder = to.x25519_public().unwrap();
-    let hello = Hello {
-        node,
-        boot: 99,
-        counter,
-    };
+    let hello = Hello::new(node, 99, counter);
     let draw = Draw::new(Entropy::Seeded([seed; 32]));
     let sender = SessionIndex::from_bytes(counter.to_be_bytes());
     let (_, parts) = noise::start_init(
@@ -373,7 +369,7 @@ fn cross(delay: Duration, skew: Duration) -> (Pipe, usize, usize) {
     let (a_addr, b_addr) = (p.addr(a).unwrap(), p.addr(b).unwrap());
     p.command(
         a,
-        CallId(1),
+        CallId::new(1),
         LinkCall::Reach {
             node: b_id,
             addr: b_addr,
@@ -383,7 +379,7 @@ fn cross(delay: Duration, skew: Duration) -> (Pipe, usize, usize) {
     p.run_for(skew);
     p.command(
         b,
-        CallId(2),
+        CallId::new(2),
         LinkCall::Reach {
             node: a_id,
             addr: a_addr,
@@ -434,17 +430,17 @@ fn trust_replaces_the_trusted_set() {
     let mut p = Pipe::new();
     let a = p.add_node(1, None);
     let set: Vec<NodeId> = (10..12).map(|s| crate::harness::key(s).node_id()).collect();
-    p.command(a, CallId(1), LinkCall::Trust(set));
+    p.command(a, CallId::new(1), LinkCall::Trust(set));
     let over = vec![crate::harness::key(3).node_id(); MAX_TRUSTED + 1];
-    p.command(a, CallId(2), LinkCall::Trust(over));
+    p.command(a, CallId::new(2), LinkCall::Trust(over));
     let replies: Vec<LinkOutput> = p.outputs(a);
     let want = [
         LinkOutput::Reply {
-            call: CallId(1),
+            call: CallId::new(1),
             reply: LinkReply::Trusted(Trusted::Replaced),
         },
         LinkOutput::Reply {
-            call: CallId(2),
+            call: CallId::new(2),
             reply: LinkReply::Trusted(Trusted::Replaced),
         },
     ];
@@ -457,12 +453,12 @@ fn trust_replaces_the_trusted_set() {
             lattice_key::NodeKey::from_secret(lattice_key::SecretKeyBytes::new(seed)).node_id()
         })
         .collect();
-    p.command(a, CallId(3), LinkCall::Trust(many));
+    p.command(a, CallId::new(3), LinkCall::Trust(many));
     let out = p.outputs(a);
     assert_eq!(
         out,
         [LinkOutput::Reply {
-            call: CallId(3),
+            call: CallId::new(3),
             reply: LinkReply::Trusted(Trusted::OverCap)
         }]
     );
@@ -488,7 +484,7 @@ fn the_api_drives_two_cores_by_hand() {
         addr: addrs[1],
         pin: None,
     };
-    cores[0].command(now, CallId(1), reach);
+    cores[0].command(now, CallId::new(1), reach);
     let mut reached = None;
     let mut delivered = Vec::new();
     for step in 0..100 {
@@ -544,7 +540,7 @@ fn pump(
                 bytes: t.bytes(),
             };
             if let Some(d) = cores[j].handle(now, wall, input) {
-                delivered.push((j, d.peer, t.bytes()[d.range].to_vec()));
+                delivered.push((j, d.peer(), t.bytes()[d.range()].to_vec()));
             }
         }
     }

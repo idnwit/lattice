@@ -5,7 +5,7 @@ use super::crypto::{open_cookie, seal_cookie};
 use super::noise;
 use super::origin::{Origin, Path};
 use super::peers::Meet;
-use super::session::{Born, Role, Session};
+use super::session::{Born, Opened, Session};
 use super::{INIT_QUIET, LinkCore, LinkOutput, LinkReply, Slot};
 use lattice_key::NodeId;
 use lattice_relay_proto::{
@@ -48,11 +48,11 @@ impl LinkCore {
     /// come with D64 step 7.
     fn admits_init(&self, origin: &Origin) -> bool {
         self.home.is_none()
-            || matches!(origin.path, Path::Relay(_))
+            || matches!(origin.path(), Path::Relay(_))
             || self
                 .peers
                 .iter()
-                .any(|(_, p)| p.connections > 0 && p.paths.contains(&origin.path))
+                .any(|(_, p)| p.connections > 0 && p.paths.contains(&origin.path()))
     }
 
     /// Rules 14–16. The open share while it lasts; then, under load, a verified `tag`, a
@@ -87,14 +87,14 @@ impl LinkCore {
     /// [`super::peers::TAG_CANDIDATES`] on a direct path and one on a relay path. A cached
     /// `ephemeral` or a used-up quota falls through.
     fn tagged(&mut self, now: Duration, origin: &Origin, init: &LinkInit) -> bool {
-        let candidates: Vec<NodeId> = match origin.src {
+        let candidates: Vec<NodeId> = match origin.src() {
             Some(src) => self
                 .peers
                 .is_trusted(&src)
                 .then_some(src)
                 .into_iter()
                 .collect(),
-            None => self.peers.trusted_at(origin.path),
+            None => self.peers.trusted_at(origin.path()),
         };
         let sender = init.sender().to_bytes();
         let mut found = None;
@@ -132,39 +132,37 @@ impl LinkCore {
         let draw = self.draw.fork()?;
         let (hs, remote, hello) = noise::read_init(draw, self.secret.as_bytes(), init)?;
         // Rules 4 and 7: a valid NodeId whose image is the static key that ran the handshake.
-        if hello.node.x25519_public().ok()? != remote || hello.node == self.key.node_id() {
+        if hello.node().x25519_public().ok()? != remote || hello.node() == self.key.node_id() {
             return None;
         }
         // On a relay path the `RECV` `src` is the NodeId the relay authenticated.
-        if origin.src.is_some_and(|src| src != hello.node) {
+        if origin.src().is_some_and(|src| src != hello.node()) {
             return None;
         }
         // Rule 5: `A` and `−A` never share a peer.
         if self
             .peers
             .owner_of(&remote)
-            .is_some_and(|n| n != hello.node)
+            .is_some_and(|n| n != hello.node())
         {
             return None;
         }
         // Rule 18: the same boot and a counter not above the stored one is a replay.
-        let stored = self.peers.get(&hello.node).and_then(|p| p.hello);
-        if stored.is_some_and(|h| h.boot == hello.boot && hello.counter <= h.counter) {
+        let stored = self.peers.get(&hello.node()).and_then(|p| p.hello);
+        if stored.is_some_and(|h| hello.replays(&h)) {
             return None;
         }
         self.make_half_open_room(now, &origin)?;
         let index = self.new_index()?;
         let (keys, resp) = noise::write_resp(hs, index, init.sender(), &remote)?;
-        let born = Born {
-            node: hello.node,
-            remote: init.sender(),
+        let born = Born::responder(
+            hello,
+            init.sender(),
             keys,
-            role: Role::Responder,
-            initiator: remote,
-            path: origin.path,
-            source: origin.source(),
-            hello: Some(hello),
-        };
+            remote,
+            origin.path(),
+            origin.source(),
+        );
         let session = Session::new(born, now, self.wall_at(now));
         self.slots.insert(index, Slot::Session(Box::new(session)));
         self.reply(origin, &LinkMsg::Resp(resp));
@@ -179,7 +177,9 @@ impl LinkCore {
             .slots
             .iter()
             .filter_map(|(i, slot)| match slot {
-                Slot::Session(s) if s.confirmed.is_none() => Some((*i, s.born, s.source == source)),
+                Slot::Session(s) if s.confirmed().is_none() => {
+                    Some((*i, s.born(), s.source() == source))
+                }
                 Slot::Session(_) | Slot::Pending(_) => None,
             })
             .collect();
@@ -204,7 +204,7 @@ impl LinkCore {
         };
         let msg = LinkMsg::Resp(resp.clone());
         if !noise::mac1_ok(&msg, &self.mac1_key, resp.mac1())
-            || origin.src.is_some_and(|src| src != pending.node)
+            || origin.src().is_some_and(|src| src != pending.node)
         {
             return;
         }
@@ -214,16 +214,14 @@ impl LinkCore {
         let Some(keys) = noise::read_resp(pending.hs, resp) else {
             return;
         };
-        let born = Born {
-            node: pending.node,
-            remote: resp.sender(),
+        let born = Born::initiator(
+            pending.node,
+            resp.sender(),
             keys,
-            role: Role::Initiator,
-            initiator: self.public,
-            path: pending.path,
-            source: origin.source(),
-            hello: None,
-        };
+            self.public,
+            pending.path,
+            origin.source(),
+        );
         let mut session = Session::new(born, now, self.wall_at(now));
         let confirm = session.seal(&LinkRecord::Confirm);
         self.slots.insert(index, Slot::Session(Box::new(session)));
@@ -266,16 +264,17 @@ impl LinkCore {
                 return;
             }
         };
-        if origin.src.is_some_and(|src| src != session.node) {
+        if origin.src().is_some_and(|src| src != session.node()) {
             return;
         }
-        let Some(record) = session.open(data, now) else {
-            return;
+        let record = match session.open(data, now) {
+            Some(Opened::Confirmed(record)) => {
+                self.confirmed(now, index);
+                record
+            }
+            Some(Opened::Record(record)) => record,
+            None => return,
         };
-        if session.confirmed.is_none() {
-            session.confirmed = Some(now);
-            self.confirmed(now, index);
-        }
         match record {
             // Pings, candidates and their acks come with D64 steps 6 and 7.
             LinkRecord::Confirm
@@ -292,14 +291,14 @@ impl LinkCore {
         let Some(Slot::Session(s)) = self.slots.get(&index) else {
             return;
         };
-        let (node, path, hello) = (s.node, s.path, s.hello);
+        let (node, path, hello) = (s.node(), s.path(), s.hello());
         let Ok(statik) = node.x25519_public() else {
             return;
         };
         let meet = Meet {
             node,
             statik,
-            source: s.source,
+            source: s.source(),
             path,
         };
         let hold = self.dial_hold(&node);
@@ -351,10 +350,10 @@ impl LinkCore {
     /// `INIT` there, unless one went in the last [`INIT_QUIET`]. It removes nothing.
     pub(super) fn on_unknown_index(&mut self, now: Duration, origin: Origin, index: SessionIndex) {
         let named =
-            |slot: Option<&Slot>| matches!(slot, Some(Slot::Session(s)) if s.remote == index);
+            |slot: Option<&Slot>| matches!(slot, Some(Slot::Session(s)) if s.remote() == index);
         let found = self.peers.iter().find(|(n, p)| {
-            p.paths.contains(&origin.path)
-                && origin.src.is_none_or(|src| src == **n)
+            p.paths.contains(&origin.path())
+                && origin.src().is_none_or(|src| src == **n)
                 && p.sessions.iter().any(|i| named(self.slots.get(i)))
         });
         let Some((node, peer)) = found else {
@@ -368,6 +367,6 @@ impl LinkCore {
             return;
         }
         let node = *node;
-        self.start_attempt(now, node, Some(origin.path));
+        self.start_attempt(now, node, Some(origin.path()));
     }
 }

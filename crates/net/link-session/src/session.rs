@@ -20,8 +20,8 @@ pub enum Role {
 
 /// The `CONFIRM`s an initiator still owes (rule 20).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Confirms {
-    /// One right before the first QUIC datagram, and one 50 ms after it.
+enum Confirms {
+    /// One right before the first QUIC datagram, and one `CONFIRM_AGAIN` after it.
     BeforeQuic,
     /// The last one, due then.
     Again(Duration),
@@ -29,59 +29,98 @@ pub enum Confirms {
     Done,
 }
 
+/// The initiator's last `CONFIRM` follows the one before its first QUIC datagram (rule 20).
+const CONFIRM_AGAIN: Duration = Duration::from_millis(50);
+
+/// What a `DATA` that opened carried.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Opened {
+    /// The first record of a half-open session: it confirmed the session now (rule 20).
+    Confirmed(LinkRecord),
+    /// A record of a confirmed session.
+    Record(LinkRecord),
+}
+
 /// A session: half-open on the responder until its first `DATA` (rule 20).
 pub struct Session {
-    /// The peer.
-    pub node: NodeId,
-    /// The peer's session index, what our `DATA` names.
-    pub remote: SessionIndex,
+    node: NodeId,
+    remote: SessionIndex,
     keys: StatelessTransportState,
-    /// Who started it.
-    pub role: Role,
-    /// The initiator's static key: crossing sessions converge on the lower (rule 21).
-    pub initiator: [u8; 32],
-    /// When its handshake ran, monotonic and wall (UNIX ms; rule 26).
-    pub born: Duration,
-    /// The wall clock then, UNIX ms.
-    pub born_wall: u64,
-    /// When it was confirmed; `None` while half-open.
-    pub confirmed: Option<Duration>,
-    /// The path it runs on.
-    pub path: Path,
-    /// The DoS source of its handshake (rule 16).
-    pub source: Source,
-    /// The last record from the peer (rule 25).
-    pub heard: Duration,
-    /// The responder's copy of the `INIT` payload, stored at confirmation (rule 18).
-    pub hello: Option<Hello>,
-    /// The `CONFIRM`s still owed.
-    pub confirms: Confirms,
+    role: Role,
+    initiator: [u8; 32],
+    born: Duration,
+    born_wall: u64,
+    confirmed: Option<Duration>,
+    path: Path,
+    source: Source,
+    heard: Duration,
+    hello: Option<Hello>,
+    confirms: Confirms,
     next: u64,
     window: Replay,
 }
 
-/// What a new session starts from.
+/// What a new session starts from: a handshake's keys, its peer, and where it ran.
 pub struct Born {
-    /// The peer.
-    pub node: NodeId,
-    /// The peer's session index.
-    pub remote: SessionIndex,
-    /// The keys the handshake split.
-    pub keys: StatelessTransportState,
-    /// Who started it.
-    pub role: Role,
-    /// The initiator's static key.
-    pub initiator: [u8; 32],
-    /// The path its handshake ran on.
-    pub path: Path,
-    /// The DoS source of its handshake.
-    pub source: Source,
-    /// The `INIT` payload, kept by the responder.
-    pub hello: Option<Hello>,
+    node: NodeId,
+    remote: SessionIndex,
+    keys: StatelessTransportState,
+    role: Role,
+    initiator: [u8; 32],
+    path: Path,
+    source: Source,
+    hello: Option<Hello>,
+}
+
+impl Born {
+    /// The initiator's session with `node`, whose index is `remote`, after its `RESP`; `own`
+    /// is our static key.
+    pub fn initiator(
+        node: NodeId,
+        remote: SessionIndex,
+        keys: StatelessTransportState,
+        own: [u8; 32],
+        path: Path,
+        source: Source,
+    ) -> Self {
+        Self {
+            node,
+            remote,
+            keys,
+            role: Role::Initiator,
+            initiator: own,
+            path,
+            source,
+            hello: None,
+        }
+    }
+
+    /// The responder's half-open session for the `INIT` of `hello`, whose static key is
+    /// `initiator` and index `remote`.
+    pub fn responder(
+        hello: Hello,
+        remote: SessionIndex,
+        keys: StatelessTransportState,
+        initiator: [u8; 32],
+        path: Path,
+        source: Source,
+    ) -> Self {
+        Self {
+            node: hello.node(),
+            remote,
+            keys,
+            role: Role::Responder,
+            initiator,
+            path,
+            source,
+            hello: Some(hello),
+        }
+    }
 }
 
 impl Session {
-    /// A session born at `now` (monotonic) and `wall` (UNIX ms).
+    /// A session born at `now` (monotonic) and `wall` (UNIX ms). The initiator's is
+    /// confirmed at once; the responder's on its first `DATA`.
     pub fn new(born: Born, now: Duration, wall: u64) -> Self {
         let initiator = born.role == Role::Initiator;
         Self {
@@ -105,6 +144,89 @@ impl Session {
             next: 0,
             window: Replay::default(),
         }
+    }
+
+    /// The peer.
+    pub fn node(&self) -> NodeId {
+        self.node
+    }
+
+    /// The peer's session index, what our `DATA` names.
+    pub fn remote(&self) -> SessionIndex {
+        self.remote
+    }
+
+    /// Who started it.
+    pub fn role(&self) -> Role {
+        self.role
+    }
+
+    /// The initiator's static key: crossing sessions converge on the lower (rule 21).
+    pub fn initiator(&self) -> &[u8; 32] {
+        &self.initiator
+    }
+
+    /// When its handshake ran, monotonic.
+    pub fn born(&self) -> Duration {
+        self.born
+    }
+
+    /// When its handshake ran, wall clock in UNIX ms (rule 26).
+    pub fn born_wall(&self) -> u64 {
+        self.born_wall
+    }
+
+    /// When it was confirmed; `None` while half-open.
+    pub fn confirmed(&self) -> Option<Duration> {
+        self.confirmed
+    }
+
+    /// The path it runs on.
+    pub fn path(&self) -> Path {
+        self.path
+    }
+
+    /// The DoS source of its handshake (rule 16).
+    pub fn source(&self) -> Source {
+        self.source
+    }
+
+    /// When the last record from the peer came (rule 25).
+    pub fn heard(&self) -> Duration {
+        self.heard
+    }
+
+    /// The responder's copy of the `INIT` payload (rule 18).
+    pub fn hello(&self) -> Option<Hello> {
+        self.hello
+    }
+
+    /// When the initiator's last `CONFIRM` is due, if one is owed at a time (rule 20).
+    pub fn confirm_at(&self) -> Option<Duration> {
+        match self.confirms {
+            Confirms::Again(at) => Some(at),
+            Confirms::BeforeQuic | Confirms::Done => None,
+        }
+    }
+
+    /// The `CONFIRM` owed right before the first QUIC datagram, once (rule 20); the last
+    /// one is then due 50 ms after `now`.
+    pub fn confirm_before_quic(&mut self, now: Duration) -> Option<Vec<u8>> {
+        if self.confirms != Confirms::BeforeQuic {
+            return None;
+        }
+        self.confirms = Confirms::Again(now.saturating_add(CONFIRM_AGAIN));
+        self.seal(&LinkRecord::Confirm)
+    }
+
+    /// The initiator's last `CONFIRM`, once it is due (rule 20).
+    pub fn confirm_due(&mut self, now: Duration) -> Option<Vec<u8>> {
+        let at = self.confirm_at()?;
+        if now < at {
+            return None;
+        }
+        self.confirms = Confirms::Done;
+        self.seal(&LinkRecord::Confirm)
     }
 
     /// The age of its keys.
@@ -131,8 +253,8 @@ impl Session {
     }
 
     /// The record of a `DATA` for this session, once per counter (rules 12, 21). Records it
-    /// only when it decrypts.
-    pub fn open(&mut self, data: &LinkData<'_>, now: Duration) -> Option<LinkRecord> {
+    /// only when it decrypts; the first one confirms a half-open session (rule 20).
+    pub fn open(&mut self, data: &LinkData<'_>, now: Duration) -> Option<Opened> {
         let counter = data.counter();
         if !self.window.fresh(counter) {
             return None;
@@ -144,6 +266,11 @@ impl Session {
             .ok()?;
         self.window.mark(counter);
         self.heard = now;
-        LinkRecord::decode(plain.get(..n)?)
+        let record = LinkRecord::decode(plain.get(..n)?)?;
+        if self.confirmed.is_some() {
+            return Some(Opened::Record(record));
+        }
+        self.confirmed = Some(now);
+        Some(Opened::Confirmed(record))
     }
 }

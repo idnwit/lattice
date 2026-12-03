@@ -34,13 +34,13 @@ use entropy::Draw;
 pub use entropy::Entropy;
 use lattice_key::{NodeId, NodeKey, X25519Secret};
 use lattice_link_session::{budget, crypto, entropy, noise, origin, session};
-use lattice_relay_proto::{Datagram, LinkMsg, LinkRecord, SessionIndex, classify};
+use lattice_relay_proto::{Datagram, LinkMsg, SessionIndex, classify};
 use lattice_transport::{HomeRelay, LinkStatus, PathInfo, PathKind, TransportError};
 use noise::Hello;
 use origin::{Origin, Path};
 use peers::Peers;
 use regs::Regs;
-use session::{Confirms, Session};
+use session::Session;
 use std::collections::{BTreeMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::ops::Range;
@@ -52,8 +52,6 @@ use std::time::Duration;
 pub const MAX_TRUSTED: usize = 256;
 /// A half-open session or an unanswered `INIT` lives this long (rule 19).
 const REKEY_TIMEOUT: Duration = Duration::from_secs(5);
-/// The initiator's last `CONFIRM` follows the one before its first QUIC datagram (rule 20).
-const CONFIRM_AGAIN: Duration = Duration::from_millis(50);
 /// An `UNKNOWN_INDEX` starts no `INIT` within this of the last one (rule 23).
 const INIT_QUIET: Duration = Duration::from_secs(1);
 /// A wall clock jump this large ends old sessions (rule 26; 10-netcore.md, rule 9).
@@ -139,15 +137,32 @@ pub enum Input<'a> {
 /// A QUIC datagram from a link peer: `range` of the input datagram (rule 39).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Delivery {
+    peer: PeerAddr,
+    range: Range<usize>,
+}
+
+impl Delivery {
     /// The peer it came from.
-    pub peer: PeerAddr,
+    pub fn peer(&self) -> PeerAddr {
+        self.peer
+    }
+
     /// The QUIC packet within the input bytes.
-    pub range: Range<usize>,
+    pub fn range(&self) -> Range<usize> {
+        self.range.clone()
+    }
 }
 
 /// A caller's ticket; the answer names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct CallId(pub u64);
+pub struct CallId(u64);
+
+impl CallId {
+    /// The ticket numbered `n`; the caller keeps them unique.
+    pub fn new(n: u64) -> Self {
+        Self(n)
+    }
+}
 
 /// A `LinkHandle` request (15-link.md › Handle); step 3 has these two.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -372,16 +387,16 @@ impl LinkCore {
     /// Rule 39: QUIC only from a path of a peer with a confirmed session; on a relay path
     /// only from a relay that is a path of that `src`.
     fn admit_quic(&self, origin: Origin, range: Range<usize>) -> Option<Delivery> {
-        let peer = match origin.src {
+        let peer = match origin.src() {
             Some(src) => self
                 .peers
                 .get(&src)
-                .filter(|p| p.paths.contains(&origin.path))?,
+                .filter(|p| p.paths.contains(&origin.path()))?,
             None => self
                 .peers
                 .iter()
                 .map(|(_, p)| p)
-                .find(|p| p.paths.contains(&origin.path))?,
+                .find(|p| p.paths.contains(&origin.path()))?,
         };
         let live = peer.sessions.iter().any(|i| self.sending(i).is_some());
         live.then_some(Delivery {
@@ -412,16 +427,14 @@ impl LinkCore {
         let Some(Slot::Session(s)) = self.slots.get(&index) else {
             return None;
         };
-        let quic = self.wrap(s.path, node, bytes.to_vec())?;
+        let quic = self.wrap(s.path(), node, bytes.to_vec())?;
         let Some(Slot::Session(s)) = self.slots.get_mut(&index) else {
             return None;
         };
-        if s.confirms != Confirms::BeforeQuic {
+        let Some(confirm) = s.confirm_before_quic(now) else {
             return Some(quic);
-        }
-        s.confirms = Confirms::Again(now.saturating_add(CONFIRM_AGAIN));
-        let path = s.path;
-        let confirm = s.seal(&LinkRecord::Confirm)?;
+        };
+        let path = s.path();
         self.held = Some(quic);
         self.wrap(path, node, confirm)
     }
@@ -471,7 +484,7 @@ impl LinkCore {
             .iter()
             .rev()
             .find_map(|i| self.sending(i))
-            .map(|s| s.path);
+            .map(|s| s.path());
         let kind = match path.or_else(|| p.paths.first().copied())? {
             Path::Direct(_) => PathKind::Direct,
             Path::Relay(_) => PathKind::Relay,
@@ -489,10 +502,7 @@ impl LinkCore {
         let attempts = self.attempts.values().filter_map(Attempt::next);
         let tick = self.next_tick.filter(|_| self.busy());
         let confirms = self.slots.values().filter_map(|slot| match slot {
-            Slot::Session(s) => match s.confirms {
-                Confirms::Again(at) => Some(at),
-                Confirms::BeforeQuic | Confirms::Done => None,
-            },
+            Slot::Session(s) => s.confirm_at(),
             Slot::Pending(_) => None,
         });
         regs.into_iter()
@@ -520,17 +530,13 @@ impl LinkCore {
     /// The `INIT` payload of the next `INIT` (rules 7, 18, 28).
     fn next_hello(&mut self) -> Hello {
         self.counter = self.counter.wrapping_add(1);
-        Hello {
-            node: self.key.node_id(),
-            boot: self.boot,
-            counter: self.counter,
-        }
+        Hello::new(self.key.node_id(), self.boot, self.counter)
     }
 
     /// The session a confirmed `index` names, while it may send (rule 25).
     fn sending(&self, index: &SessionIndex) -> Option<&Session> {
         match self.slots.get(index)? {
-            Slot::Session(s) if s.confirmed.is_some() => Some(s),
+            Slot::Session(s) if s.confirmed().is_some() => Some(s),
             Slot::Session(_) | Slot::Pending(_) => None,
         }
     }
@@ -555,9 +561,9 @@ impl LinkCore {
     fn reply(&mut self, origin: Origin, msg: &LinkMsg<'_>) {
         let mut bytes = Vec::new();
         msg.encode(&mut bytes);
-        match (origin.path, origin.src) {
+        match (origin.path(), origin.src()) {
             (Path::Direct(to), _) => self.transmits.push_back(Transmit { to, bytes }),
-            (Path::Relay(_), Some(src)) => self.push(origin.path, src, bytes),
+            (Path::Relay(_), Some(src)) => self.push(origin.path(), src, bytes),
             (Path::Relay(_), None) => {}
         }
     }

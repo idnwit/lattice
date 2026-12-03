@@ -286,9 +286,9 @@ impl Pipe {
         };
         if let Some(d) = n.core.handle(now, wall, input)
             && let Input::Datagram { bytes, .. } = input
-            && let Some(quic) = bytes.get(d.range.clone())
+            && let Some(quic) = bytes.get(d.range())
         {
-            n.quic.push((d.peer, quic.to_vec()));
+            n.quic.push((d.peer(), quic.to_vec()));
         }
         self.flush();
     }

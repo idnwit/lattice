@@ -165,7 +165,7 @@ impl LinkCore {
         let Some(s) = self.send_index(now, node).and_then(|i| self.sending(&i)) else {
             return Ready::Never;
         };
-        match s.path {
+        match s.path() {
             Path::Direct(_) => Ready::Now(peer.addr),
             Path::Relay(r) if self.regs.registered(r) => Ready::Now(peer.addr),
             Path::Relay(r) if self.regs.stopped(r).is_some() => Ready::Never,
@@ -405,7 +405,7 @@ impl LinkCore {
                 .sessions
                 .iter()
                 .filter_map(|i| self.sending(i))
-                .any(|s| s.confirmed.is_some_and(|c| c >= attempt.start));
+                .any(|s| s.confirmed().is_some_and(|c| c >= attempt.start));
             if renewed || !peer.held(now) {
                 continue;
             }
@@ -463,7 +463,7 @@ impl LinkCore {
         let (hs, parts) =
             noise::start_init(draw, self.secret.as_bytes(), &responder, &hello, index)?;
         let tag = match self.peers.tag_key(&node) {
-            Some(k) => k.tag(&responder, &parts.ephemeral, index.to_bytes()),
+            Some(k) => k.tag(&responder, parts.ephemeral(), index.to_bytes()),
             None => self.draw.bytes()?,
         };
         let init = noise::finish_init(&parts, tag, &responder, cookie.as_ref());
