@@ -2,7 +2,7 @@
 
 Status: draft
 Owns: the settings registry, scopes and precedence, the settings editor, the worker config file and its `worker/config` stream, the `lattice config` CLI, the relay prompt, release channels and per-binary updates of `install.sh`.
-Implemented (M2.11, partial): Worker config, CLI, and Install, in `lattice-control`, `latticed`, `lattice`, and `install.sh`. The first-contact pin (rules 39–40) landed with M2.8. The deck reads its Connectivity keys `relay` and `relay_id` from `deck/settings.toml` and writes the pin (M2.13, rules 29a–29b). The editor write of `relay` and `direct` (rule 29c) is in `lattice-deck-core`. Planned: the registry, the editor, and the `worker/config` stream (rule 15).
+Implemented (M2.11, partial): Worker config, CLI, and Install, in `lattice-control`, `latticed`, `lattice`, and `install.sh`. The first-contact pin (rules 39–40) landed with M2.8. The deck reads its Connectivity keys `relay` and `relay_id` from `deck/settings.toml` and writes the pin (M2.13, rules 29a–29b). The editor write of `relay` and `direct` (rule 29c) is in `lattice-deck-core`. The Mac deck shows Settings › Connectivity as a tab, applies edits live, and runs Test relay and Re-pin (`lattice-deck`, rules 16–31). Planned: the registry, the other sections, and the `worker/config` stream (rule 15).
 Link behavior and relay status: [02-connectivity.md](02-connectivity.md). Relay mechanism: [architecture/01-transport.md](../architecture/01-transport.md). Decision: D51.
 
 ## Summary

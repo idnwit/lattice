@@ -2,15 +2,18 @@
 //!
 //! Workspace only: tabs, splits, the `+` menu of built-in apps, the empty-pane app picker,
 //! the close confirmation, and a status line for the local worker link. Each live pane draws
-//! its instance's view tree ([`crate::interp`]). On a phone-width window the workspace shows
+//! its instance's view tree ([`crate::interp`]). `⌘,` and the rail's gear open the Settings
+//! tab ([`crate::settings`]; specs/10-settings.md, rules 16–18). On a phone-width window the workspace shows
 //! the focused pane only, with a pager over it (`pane n/m`).
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use lattice_builtin_apps::Builtin;
 use lattice_deck_core::PaneId;
 use lattice_deck_ui::components::{Status, link_indicator, pane_switcher, status_bar};
 use lattice_deck_ui::layout::{Layout, Panels, Region, Regions, Shell, responsive_layout};
+use lattice_deck_ui::settings::EditScope;
 use lattice_deck_ui::style::{meta, spacer};
 use lattice_deck_ui::tokens::row;
 use lattice_deck_ui::workspace::{
@@ -19,11 +22,13 @@ use lattice_deck_ui::workspace::{
 use nsh_core::element::desktop::{current_window, window as app_window};
 use nsh_core::prelude::*;
 
+use crate::connectivity::ConnShared;
 use crate::instances::InstanceCmd;
 use crate::invite::InviteDialog;
 use crate::link::Shared;
 use crate::pairing::Pairing;
 use crate::queue::{Cmd, CmdTx};
+use crate::settings::SettingsUi;
 use crate::status::LinkState;
 use crate::workspace::{App, CloseAsk, Pane, Workspace};
 
@@ -37,6 +42,8 @@ const DESKTOP_SIZE: (f32, f32) = (1440.0, 900.0);
 const MOBILE_SIZE: (f32, f32) = (390.0, 844.0);
 /// Opens the `+` menu (specs/09-keyboard.md: `⌘T`).
 const NEW_TAB_KEY: &str = "mod+t";
+/// Opens or focuses the Settings tab (specs/09-keyboard.md: `⌘,`).
+const SETTINGS_KEY: &str = "mod+,";
 
 /// Size of the window when it opens on a desktop.
 ///
@@ -64,6 +71,8 @@ pub(crate) struct Deck {
     cmds: Stored<CmdTx>,
     /// The Add worker dialog and its pairing task.
     pub(crate) pairing: Pairing,
+    /// The Settings tab and the connectivity owner.
+    settings: SettingsUi,
 }
 
 impl Deck {
@@ -98,6 +107,15 @@ impl Deck {
             // The pane goes now.
             Cmd::Instance(InstanceCmd::Close { .. }) => self.ws(|w| w.instances(&[])),
             _ => {}
+        }
+    }
+
+    /// `⌘,` or the gear: the Settings tab, opened or focused (specs/10-settings.md, rule 16).
+    fn open_settings(self) {
+        let mut opened = None;
+        self.ws(|w| opened = w.open_settings());
+        if opened.is_none() {
+            tracing::warn!("no tab number left for Settings");
         }
     }
 
@@ -175,6 +193,14 @@ pub fn DeckApp() -> impl IntoElement {
     let (ready, endpoint) = tokio::sync::watch::channel(None);
     let cmds = stored(crate::link::start(shared, endpoint.clone(), active));
     crate::os::follow(cmds);
+    let conn = ConnShared::new(files.as_ref());
+    let conn_tx = crate::connectivity::start(conn, files.clone(), endpoint.clone());
+    let settings = SettingsUi {
+        scope: signal(EditScope::User),
+        conn,
+        link: shared.link,
+        tx: stored(conn_tx),
+    };
     let deck = Deck {
         shared,
         cmds,
@@ -187,6 +213,7 @@ pub fn DeckApp() -> impl IntoElement {
             task: stored(None),
             owner: Owner::current(),
         },
+        settings,
     };
     deck.pairing.start(ready);
     app_window()
@@ -201,9 +228,15 @@ fn screen(deck: Deck) -> View {
     let win = current_window();
     effect(move || win.focus());
     bind_pane_keys(move |axis| deck.split(axis), move || deck.close());
+    on_key(SETTINGS_KEY, move |_| deck.open_settings());
     let link = deck.shared.link;
+    let ws = deck.shared.ws;
+    let gear = crate::rail::Gear {
+        active: computed(move || ws.with(Workspace::settings_active)),
+        on_open: Rc::new(move || deck.open_settings()),
+    };
     let shell = Shell::new(move || workspace(deck))
-        .rail(move || crate::rail::rail(deck.pairing.workers, link, deck.pairing))
+        .rail(move || crate::rail::rail(deck.pairing.workers, link, deck.pairing, gear.clone()))
         .status(move || {
             status_bar()
                 .child(dynamic(move || {
@@ -245,6 +278,7 @@ fn workspace(deck: Deck) -> View {
                     let height = if mobile { row::ROW_TOUCH } else { row::ROW_MD };
                     app_picker(&apps(), height, move |id| deck.open(&id))
                 }
+                Some(_) if w.settings_active() => crate::settings::settings_view(deck.settings),
                 Some(tab) if mobile => focused_page(deck, w, &tab.root, tab.focused),
                 Some(tab) => {
                     let focused = tab.focused;

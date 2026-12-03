@@ -42,7 +42,8 @@ fn in_data_dir(
     drop(std::fs::remove_dir_all(&dir));
     let log = String::from_utf8_lossy(&out.stdout);
     if !out.status.success() || !log.contains("1 passed") {
-        return Err(format!("{name} failed in its child:\n{log}").into());
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("{name} failed in its child:\n{log}\n{err}").into());
     }
     Ok(())
 }
@@ -87,4 +88,48 @@ fn a_paired_worker_shows_on_the_rail_and_the_app_picker_opens() -> Result<(), Bo
             Ok(())
         },
     )
+}
+
+/// specs/10-settings.md, rules 17–18 and 29: `⌘,` opens Settings as a tab; a Home relay
+/// submitted there is stored and applies live (the link tests and registers at it); `none`
+/// stops it again.
+#[test]
+fn a_relay_change_applies_live() -> Result<(), Box<dyn Error>> {
+    in_data_dir("a_relay_change_applies_live", None, || {
+        let mut app = start()?;
+        app.press_key("mod+,")?;
+        app.wait_for("role:tab[settings]")?;
+        app.wait_for("text:relay none · direct only")?;
+        app.clear("label:Home relay")?;
+        app.type_text("label:Home relay", "udp://127.0.0.1:9")?;
+        app.submit("label:Home relay")?;
+        app.wait_for("text:registering")?;
+        app.wait_for("text:— (not registered)")?;
+        app.wait_for("text:modified · default none")?;
+        let dir = std::env::var_os("LATTICE_DATA_DIR").ok_or("no data dir")?;
+        let stored = std::fs::read_to_string(PathBuf::from(dir).join("deck/settings.toml"))?;
+        assert!(stored.contains("udp://127.0.0.1:9"), "stored={stored}");
+        // The link holds the new home: the test times out there (no home: `link.no_home`).
+        app.press("role:button[Test relay]")?;
+        app.wait_for_within("text:failed · relay.timeout", Duration::from_secs(10))?;
+        app.clear("label:Home relay")?;
+        app.type_text("label:Home relay", "none")?;
+        app.submit("label:Home relay")?;
+        app.wait_for("text:relay none · direct only")?;
+        Ok(())
+    })
+}
+
+/// Rule 17: the gear at the rail bottom opens the same tab; a second open focuses it.
+#[test]
+fn the_rail_gear_opens_settings() -> Result<(), Box<dyn Error>> {
+    in_data_dir("the_rail_gear_opens_settings", None, || {
+        let mut app = start()?;
+        app.press("role:button[Settings]")?;
+        app.wait_for("role:tab[settings]")?;
+        app.wait_for("text:Connectivity")?;
+        app.press_key("mod+,")?;
+        app.wait_for("role:tab[settings]")?;
+        Ok(())
+    })
 }
