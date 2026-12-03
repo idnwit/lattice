@@ -58,10 +58,10 @@ impl Node {
             return;
         };
         c.serve(&mut self.out);
-        let ended = c.lost.is_some() || c.quinn.is_none();
         let gone = c.quinn.is_none() && c.unheld();
-        // The link holds the peer while the connection lives (16-link-handshake.md, rule 33).
-        if ended
+        // The link holds the peer until quinn-proto drained the connection: its closes and
+        // resets still go to that `PeerAddr` (16-link-handshake.md, rule 33).
+        if c.quinn.is_none()
             && std::mem::take(&mut c.linked)
             && let Some(peer) = c.peer_addr
         {
@@ -88,11 +88,10 @@ impl Node {
         }
     }
 
-    /// A handshake ended: the link holds the peer, the connection takes its status, and
+    /// A handshake ended: TLS must prove the link peer, the connection takes its status, and
     /// dialers get it; an inbound one waits for `accept` (12-node.md, rule 12; 15-link.md,
     /// rule 16).
     fn connected(&mut self, key: ConnKey, at: Instant) {
-        let now = at.saturating_duration_since(self.epoch);
         let Some(c) = self.conns.get_mut(&key) else {
             return;
         };
@@ -115,12 +114,8 @@ impl Node {
         let Some(peer) = c.peer else {
             return;
         };
-        if let Some(addr) = c.peer_addr {
-            self.link.hold(now, addr);
-            c.linked = true;
-            if let Some(status) = self.link.status(addr) {
-                c.seed_link(&status);
-            }
+        if let Some(status) = c.peer_addr.and_then(|addr| self.link.status(addr)) {
+            c.seed_link(&status);
         }
         if c.dialed {
             let (link, datagram_max) = (c.link(), c.datagram_max());

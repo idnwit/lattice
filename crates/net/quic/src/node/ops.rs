@@ -133,7 +133,7 @@ impl Node {
             Ok(started) => started,
             Err(e) => return self.reply(id, Value::Conn(Err(e))),
         };
-        let key = self.insert(ch, conn);
+        let key = self.insert(at, ch, conn);
         if let Some(c) = self.conns.get_mut(&key) {
             c.dialed = true;
             c.peer = Some(node);

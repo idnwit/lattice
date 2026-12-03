@@ -326,7 +326,7 @@ impl Node {
         }
         match self.endpoint.accept(incoming, at, &mut self.buf, None) {
             Ok((ch, conn)) => {
-                self.insert(ch, conn);
+                self.insert(at, ch, conn);
             }
             Err(e) => {
                 tracing::debug!(cause = %e.cause, "inbound connection refused");
@@ -356,8 +356,12 @@ impl Node {
         all >= INBOUND_MAX || theirs >= INBOUND_PER_PEER
     }
 
+    /// A new connection, dialed or inbound. The link holds its peer from now until
+    /// quinn-proto drained it, so its `PeerAddr` names no other node meanwhile
+    /// (16-link-handshake.md, rule 33).
     fn insert(
         &mut self,
+        at: Instant,
         ch: quinn_proto::ConnectionHandle,
         conn: quinn_proto::Connection,
     ) -> ConnKey {
@@ -365,8 +369,12 @@ impl Node {
         let key = ConnKey(self.next_key);
         let peer = PeerAddr::of(conn.remote_address());
         self.by_handle.insert(ch.0, key);
-        self.conns
-            .insert(key, conn::ConnState::new(key, ch, conn, peer));
+        let mut state = conn::ConnState::new(key, ch, conn, peer);
+        if let Some(p) = peer {
+            self.link.hold(at.saturating_duration_since(self.epoch), p);
+            state.linked = true;
+        }
+        self.conns.insert(key, state);
         key
     }
 }
