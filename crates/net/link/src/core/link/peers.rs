@@ -58,6 +58,9 @@ pub(super) struct Peer {
     /// The direct path our last re-handshake sent an `INIT` on beside the relay, until a
     /// session confirms (rule 23).
     pub(super) init_on: Option<Path>,
+    /// A new direct address a handshake came from, and the `t` of our `PING` to it: its
+    /// sealed `PONG` makes it current (rule 37).
+    pub(super) moving: Option<(Path, u64)>,
 }
 
 impl Peer {
@@ -304,6 +307,7 @@ impl Peers {
             current: None,
             punch: Punch::default(),
             init_on: None,
+            moving: None,
         };
         self.by_addr.insert(addr, meet.node);
         self.by_static.insert(meet.statik, meet.node);

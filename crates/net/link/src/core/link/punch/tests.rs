@@ -12,7 +12,7 @@
 use super::super::TICK;
 use super::super::peers::MAX_DIRECT_PATHS;
 use super::super::ping::PathPing;
-use super::super::tests::{DATA, Pipe, inner, peer, reach_at};
+use super::super::tests::{DATA, INIT, Pipe, inner, peer, reach_at};
 use super::*;
 use crate::harness::{Fate, Flight, Mapping};
 use lattice_transport::PathKind;
@@ -877,4 +877,65 @@ fn a_stopped_round_forgets_its_stamps() {
     let origin = lattice_link_session::origin::Origin::direct(cand);
     p.core(a).unwrap().on_pong(now, idb, origin, t);
     assert!(!paths(&mut p, a, b).contains(&Path::Direct(cand)));
+}
+
+/// Rule 23: our re-handshake on the direct path and the relay meets the peer's own `INIT`
+/// through the relay. The session we answer as responder is no sign that ours failed on
+/// the direct path: the pair stays direct.
+#[test]
+fn crossing_relay_inits_keep_a_live_direct_path() {
+    let (mut p, a, b) = pair(Mapping::PortPreserving, Mapping::PortPreserving, true);
+    p.run_for(5 * SEC);
+    assert_eq!(kind(&mut p, a, b), PathKind::Direct);
+    let x = p.public_ip(a).unwrap();
+    // `a`'s own `INIT`s never arrive, raw or through the relay.
+    p.set_filter(move |f: &Flight| {
+        if f.from.ip() == x && inner(&f.bytes).first() == Some(&INIT) {
+            Fate::Drop
+        } else {
+            Fate::Deliver
+        }
+    });
+    let (ida, idb) = (node(&p, a), node(&p, b));
+    let relay = paths(&mut p, b, a)
+        .into_iter()
+        .find(|q| matches!(q, Path::Relay(_)))
+        .unwrap();
+    let now = p.now();
+    p.core(a).unwrap().start_attempt(now, idb, None);
+    p.core(b).unwrap().send_init(now, ida, relay);
+    p.run_for(Duration::from_millis(1500));
+    let sessions = p.core(a).unwrap().peers.get(&idb).unwrap().sessions.len();
+    assert!(sessions >= 2, "case=b's session confirmed at a");
+    assert_eq!(kind(&mut p, a, b), PathKind::Direct);
+}
+
+/// Rule 23, invariant 10: X's current path is D1 and D2 is a second live direct path. A
+/// forged `UNKNOWN_INDEX` from D2 starts a re-handshake there; when it confirms on D2, ours
+/// or the peer's, the current path stays D1 (D2 was already a path, so it proves nothing).
+#[test]
+fn a_forged_unknown_index_from_a_second_live_path_keeps_the_current_one() {
+    let (mut p, a, b) = pair(Mapping::PortPreserving, Mapping::PortPreserving, true);
+    p.run_for(5 * SEC);
+    let d1 = direct_of(&mut p, a, b);
+    let d2 = SocketAddr::from(([198, 51, 100, 21], 7000));
+    punch_answered(&mut p, a, b, d2);
+    let idb = node(&p, b);
+    let now = p.now();
+    let core = p.core(a).unwrap();
+    let peer = core.peers.get(&idb).unwrap();
+    assert!(peer.paths.contains(&Path::Direct(d2)), "case=D2 live");
+    assert_eq!(core.current_path(&idb), Some(d1));
+    let (_, remote) = core.send_pair(now, &idb).unwrap();
+    let origin = lattice_link_session::origin::Origin::direct(d2);
+    core.on_unknown_index(now, origin, remote);
+    assert_eq!(core.current_path(&idb), Some(d1), "case=the word alone");
+    for ours in [true, false] {
+        core.adopt(now, idb, Path::Direct(d2), (ours, true));
+        assert_eq!(
+            core.current_path(&idb),
+            Some(d1),
+            "case=confirmed on D2, ours={ours}"
+        );
+    }
 }

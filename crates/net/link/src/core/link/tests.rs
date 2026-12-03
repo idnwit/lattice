@@ -339,6 +339,66 @@ fn a_new_port_maps_to_the_same_peer() {
     assert_eq!(peer(&mut p, b, a), Some(before));
 }
 
+/// Rule 37; 13-path-control.md, rule 21: a peer that handshakes from a new port (a deck
+/// that bound again) gets QUIC there at once, while its old path still looks alive.
+#[test]
+fn a_handshake_from_a_new_port_becomes_the_current_path() {
+    let (mut p, a, b) = direct_pair();
+    p.run_for(Duration::from_secs(2));
+    let moved = p.add_node_at(1, None, "10.0.0.1:4999".parse().unwrap());
+    assert!(reach(&mut p, moved, b).is_ok());
+    p.run_for(Duration::from_millis(100));
+    let pb = peer(&mut p, b, a).unwrap();
+    p.send_quic(b, pb, QUIC);
+    p.run_for(Duration::from_millis(100));
+    assert_eq!(p.quic(moved).len(), 1, "case=to the new port");
+    assert!(p.quic(a).is_empty(), "case=not to the old one");
+}
+
+/// Rules 18, 37: a copy of an `INIT` replayed from an address an attacker holds gets a
+/// session there, but never the current path: only a sealed `PONG` from that address to
+/// our `PING` moves a peer to a new address.
+#[test]
+fn a_replayed_init_never_moves_the_current_path() {
+    let (mut p, a, b) = direct_pair();
+    p.run_for(Duration::from_secs(2));
+    let (aa, ab) = (p.addr(a).unwrap(), p.addr(b).unwrap());
+    let evil: SocketAddr = "10.9.0.66:4000".parse().unwrap();
+    // The attacker holds `a`'s `INIT` back and sends its copy first.
+    p.set_filter(move |f: &Flight| {
+        if f.from == aa && f.to == ab && kind(f) == INIT {
+            Fate::Drop
+        } else {
+            Fate::Deliver
+        }
+    });
+    let mark = p.log().len();
+    let (ida, idb) = (p.id(a).unwrap(), p.id(b).unwrap());
+    let now = p.now();
+    p.core(a).unwrap().start_attempt(now, idb, None);
+    p.feed(a, Input::Timer);
+    let init = p.log()[mark..]
+        .iter()
+        .find(|f| f.from == aa && kind(f) == INIT)
+        .unwrap()
+        .bytes
+        .clone();
+    p.clear_filter();
+    let mark = p.log().len();
+    p.inject(evil, ab, init);
+    p.run_for(Duration::from_millis(50));
+    let resp = p.log()[mark..]
+        .iter()
+        .find(|f| f.to == evil && kind(f) == RESP)
+        .expect("the copy is answered")
+        .bytes
+        .clone();
+    p.inject(ab, aa, resp);
+    p.run_for(Duration::from_millis(300));
+    let current = p.core(b).unwrap().current_path(&ida);
+    assert_eq!(current, Some(Path::direct(aa)));
+}
+
 /// Invariant 10, rule 23: `UNKNOWN_INDEX` only starts a handshake; a forged one from
 /// elsewhere does nothing, and one on a path whose peer still answers its `PING` leaves
 /// the path alive.

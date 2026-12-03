@@ -180,7 +180,8 @@ Pure `LinkCore` event sequences (`lattice-link`, `core::link` modules `select`, 
 | `received_candidates_drop_loopback_link_local_and_duplicates`, `the_candidate_index_follows_the_lists` | rules 27, 29; 16-link-handshake.md, rule 40 |
 | `a_ping_back_pong_needs_its_exact_t`, `a_stopped_round_forgets_its_stamps` | rule 31 |
 | `ping_back_stamps_stay_capped`, `many_answering_candidates_never_evict_the_relay_path` | 16-link-handshake.md, rule 37 |
-| `a_forged_unknown_index_keeps_the_direct_path`, `a_rekey_that_fails_on_the_direct_path_moves_to_the_relay` | 16-link-handshake.md, rule 23 |
+| `a_forged_unknown_index_keeps_the_direct_path`, `a_forged_unknown_index_from_a_second_live_path_keeps_the_current_one`, `a_rekey_that_fails_on_the_direct_path_moves_to_the_relay`, `crossing_relay_inits_keep_a_live_direct_path` | 16-link-handshake.md, rule 23 |
+| `a_handshake_from_a_new_port_becomes_the_current_path`, `a_replayed_init_never_moves_the_current_path` | rule 21; 16-link-handshake.md, rules 18, 37 |
 
 ### Invariants
 
