@@ -98,13 +98,13 @@ The signed form `[0x32][dst node_id 32][seq 8][n 1][addr 18 × n][sig 64]` on br
 
 26. Candidates of a node, in this order: the observed address of each registration that has one (home first), then each LAN address. A LAN address is an address of an interface that is up and not loopback, in the socket's family, with the socket's port. A socket bound to one IP has only that one. Duplicates drop; the first `MAX_CANDIDATES` stay. The owner loop lists the interfaces at start and on each network change (12-node.md, rule 19a). IPv6 dual stack and port mapping are later.
 27. Wire: `seq` is a big-endian `u64`. `addr` is 16 bytes of IPv6 (IPv4 as v4-mapped), then a 2-byte big-endian port. A record with `n > MAX_CANDIDATES`, fewer bytes than its fields, or an address with port 0, an unspecified, multicast or IPv4 broadcast IP, is dropped whole. Bytes after the last `addr` are ignored. At most 154 bytes.
-28. Exchange: `CANDIDATES` goes only as a session record to a connected peer (16-link-handshake.md, rule 38), on its current path. A node announces its candidates to a peer when the peer becomes connected, and on each accepted `REG_OK` to every connected peer routed through that registration. A network change, a wake, a new observed address and a dead relay path each end in such a `REG_OK` (10-netcore.md, rules 5, 6, 11, 13). A node accepts at most one changed list per peer per 5 s; a later one waits for the next announce.
-29. A `CANDIDATES` that passes rule 32 replaces the peer's candidate list. When the list changed, the node answers with its own `CANDIDATES`; an unchanged list gets no answer. So one exchange ends after at most 3 messages. A `CANDIDATES` from a peer that is not connected is dropped: a dialer's first announce can reach the acceptor before the acceptor's connection is up, so the acceptor's own announce starts the exchange.
-30. Punch round: only for connected peers, never for a grace or dial hold (16-link-handshake.md, rule 38), and at most one round per peer per 30 s. For `PUNCH_BUDGET`, every `PUNCH_INTERVAL`, the node sends a `PEER_PING` raw to each candidate of the peer that has no direct path yet, each with a fresh `t`. A round starts, or restarts with its full budget, when the node announces (rule 28) or accepts a changed list (rule 29). There is no periodic re-punch: a later round needs one of those events. Volume: at most `PUNCH_BUDGET` / `PUNCH_INTERVAL` × `MAX_CANDIDATES` = 400 pings per round, per connected peer.
+28. Exchange: `CANDIDATES` goes only as a session record to a connected peer (16-link-handshake.md, rule 38), on its current path. A node announces its candidates to a peer when the peer becomes connected, and on each accepted `REG_OK` to every connected peer routed through that registration. A network change, a wake, a new observed address and a dead relay path each end in such a `REG_OK` (10-netcore.md, rules 5, 6, 11, 13). A node accepts at most one changed list per peer per 5 s; a later one waits for the next announce. Every `CANDIDATES` that passes rule 32 gets a `CANDIDATES_ACK` record with its `seq` (16-link-handshake.md › Wire). The sender resends an unacked list with the same `seq` every `TICK`, at most 3 times, so a lost first list does not leave the pair on the relay.
+29. A `CANDIDATES` that passes rule 32 replaces the peer's candidate list. When the list changed, the node answers with its own `CANDIDATES`; an unchanged list gets no answer. So one exchange ends after at most 3 lists, each acked. A `CANDIDATES` from a peer that is not connected is dropped: a dialer's first announce can reach the acceptor before the acceptor's connection is up, so the acceptor's own announce starts the exchange.
+30. Punch round: only for connected peers, never for a grace or dial hold (16-link-handshake.md, rule 38), and at most one round per peer per 30 s. For `PUNCH_BUDGET`, every `PUNCH_INTERVAL`, the node sends a `PEER_PING` raw to each candidate of the peer that has no direct path yet, each with a fresh `t`. A round starts, or restarts with its full budget, when the node announces (rule 28), accepts a changed list (rule 29), or a direct path of the peer dies (rule 35), as after a NAT mapping reset with no OS event. A round due within 30 s of the last one starts when the 30 s have passed. There is no periodic re-punch: a later round needs one of those events. Volume: at most `PUNCH_BUDGET` / `PUNCH_INTERVAL` × `MAX_CANDIDATES` = 400 pings per round, per connected peer.
 31. A raw `PEER_PONG` from a candidate counts when its `t` lies between the first and the last punch `PEER_PING` `t` of the round to that candidate. It creates the candidate's direct path entry with that RTT sample: alive, like any path with a sample (rule 10). Punch pings to it stop; the tick pings it from then on. A node answers a raw `PEER_PING` from a candidate or direct path address of a tracked peer (rule 3); no nonce is needed: `t` ties a `PEER_PONG` to its `PEER_PING` (D63). From D64 step 6 the punch ping is a `PING` record of a session `DATA` sent raw to the candidate, and its `PONG` makes the path (16-link-handshake.md, rule 37).
 32. Authenticity. A node accepts a `CANDIDATES` from connected peer `P` only when both hold, else drops it whole and its candidate list stays:
     - it arrives in a `DATA` of a confirmed session with `P`, inside the replay window (16-link-handshake.md, rule 21): the session key authenticates it and binds it to `P` and to this node;
-    - `seq` is above the highest `seq` it accepted from `P` (order across retransmits and paths; kept while `P` is a link peer).
+    - `seq` is above the highest `seq` it accepted from `P` (order across retransmits and paths; kept while `P` is a link peer). A `seq` equal to it is a resend: acked again, the list unchanged.
 33. The sender sets `seq` to its wall clock in UNIX ms, or to its last `seq` + 1 when the clock is not ahead of it. There is no signature: the record lives only inside the session (16-link-handshake.md › Sessions).
 34. So only `P`'s session puts an address on the candidate list, and only a candidate becomes a direct path (rule 31). A forged, replayed or out-of-order `CANDIDATES` never adds a path.
 35. A dead direct path that is not `current` is removed. Its address stays a candidate until the next list.
@@ -126,12 +126,12 @@ The signed form `[0x32][dst node_id 32][seq 8][n 1][addr 18 × n][sig 64]` on br
 
 ## Costs
 
-IPv4 sizes; IPv6 adds 20 bytes per packet. `PEER_PING`/`PEER_PONG` are 9 bytes. Through the relay, `SEND` adds 41 bytes and `RECV` 33.
+IPv4 sizes; IPv6 adds 20 bytes per packet. `PEER_PING`/`PEER_PONG` are 9 bytes; from D64 step 6 a `PING` or `PONG` session `DATA` is 38 bytes (29 + 9). Through the relay, `SEND` adds 41 bytes and `RECV` 33.
 
 | Item | Per node, per peer, per second |
 |---|---|
-| Direct path | sends 74 B, receives 74 B |
-| Relay path | sends 156 B, receives 140 B |
+| Direct path | sends 74 B, receives 74 B; from D64 step 6: 132 B each |
+| Relay path | sends 156 B, receives 140 B; from D64 step 6: 214 B, 198 B |
 | Relay load | 4 packets in and 4 out per second per connected pair |
 | Punch round | at most `MAX_CANDIDATES` × 10 = 80 `PEER_PING`s per second per peer, for `PUNCH_BUDGET` |
 
@@ -170,6 +170,7 @@ Pure `NetCore` event sequences (`lattice-quic`, module `netcore`; `lattice-link`
 | `jitter_around_the_margin_never_switches`, `one_low_outlier_counts_once`, `two_better_rounds_switch` | rule 22 |
 | `a_candidates_exchange_ends_after_3_messages` | rules 28–29 |
 | `a_punch_round_ends_at_its_budget` | rule 30 |
+| `a_lost_candidates_is_resent_until_acked`, `a_dead_direct_path_starts_a_punch_round` | rules 28, 30, 32 |
 | `a_punch_pong_creates_a_direct_path`, `a_dead_direct_path_that_is_not_current_is_removed` | rules 31, 35 |
 | `a_candidates_outside_the_session_never_enters_the_path_list`, `a_replayed_or_stale_candidates_is_dropped` | rules 32–34 |
 | `a_dead_current_path_fails_over_in_the_same_step` | rule 21, invariant 2 |
@@ -188,3 +189,4 @@ Checks per [.rules/verification.md](../../.rules/verification.md).
 8. A punch round sends at most `MAX_CANDIDATES` × `PUNCH_BUDGET` / `PUNCH_INTERVAL` punch `PEER_PING`s and none after its budget. Check: `a_punch_round_ends_at_its_budget`.
 9. `CANDIDATES` decode never panics; `decode(encode(c)) == c`; a list over `MAX_CANDIDATES` or with a bad address is refused (rule 27); it is read only from a session record (rule 32). Check (`lattice-relay-proto`, record codec from D64 step 7): proptests `every_candidates_message_roundtrips`, `candidates_decode_never_panics`; test `candidates_have_their_wire_form`; fuzz target `relay_decode`.
 10. Losing the direct path falls back to the relay without dropping the session (ROADMAP M2 › Done when; S9). Check: harness `losing_the_direct_path_falls_back_to_relay_without_dropping_the_session`; punching to direct first: `two_relay_nodes_punch_to_a_direct_path`.
+11. A connected pair punches again without a `REG_OK` when a direct path dies or its first lists were lost, at most one round per 30 s (rules 28, 30). Check: `a_lost_candidates_is_resent_until_acked`, `a_dead_direct_path_starts_a_punch_round`; harness `a_reset_nat_mapping_returns_to_direct`.
