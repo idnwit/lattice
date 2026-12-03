@@ -14,7 +14,7 @@ use crate::msg::{CallId, Cmd, ConnKey, NewConn, Signal, Value};
 use crate::tls::Identity;
 use bytes::BytesMut;
 use lattice_key::{NodeId, NodeKey};
-use lattice_link::{Entropy, Event, LinkCore, NetCore, Nonces, VirtualAddrs};
+use lattice_link::{Event, LinkCore, NetCore, Nonces, VirtualAddrs};
 use lattice_link::{HomeRelay, RelayStatus};
 use lattice_transport::{PathKind, TransportError};
 use quinn_proto::{DatagramEvent, Endpoint, Incoming};
@@ -140,11 +140,11 @@ impl Node {
             Nonces::seeded(s.nonces)
         });
         let netcore = NetCore::new(key.clone(), home, nonces);
-        let entropy = seeds.map_or(Entropy::Os(crate::tls::fill_random), |s| {
-            Entropy::Seeded(s.link)
-        });
-        let link = LinkCore::new(key.clone(), home, entropy)
-            .map_err(|e| TransportError::Io(e.code().to_owned()))?;
+        let link = match seeds {
+            Some(s) => LinkCore::with_seed(key.clone(), home, s.link),
+            None => LinkCore::with_os(key.clone(), home, crate::tls::fill_random),
+        }
+        .map_err(|e| TransportError::Io(e.code().to_owned()))?;
         let relays_shown = netcore.statuses();
         let identity = Identity::new(key);
         let server = identity.server_config()?;

@@ -346,6 +346,33 @@ pub struct LinkCore {
 }
 
 impl LinkCore {
+    /// [`Self::new`] on the OS CSPRNG behind `fill`, so the caller need not name the session
+    /// crate's [`Entropy`] (`quic` links `net/link` only).
+    ///
+    /// # Errors
+    ///
+    /// [`LinkError::Entropy`] when `fill` gives no boot id (rule 7).
+    pub fn with_os(
+        key: Arc<NodeKey>,
+        home: Option<HomeRelay>,
+        fill: fn(&mut [u8]) -> bool,
+    ) -> Result<Self, LinkError> {
+        Self::new(key, home, Entropy::Os(fill))
+    }
+
+    /// [`Self::new`] on seeded draws: the same seed, the same core (tests).
+    ///
+    /// # Errors
+    ///
+    /// Never in practice: a seed always gives a boot id.
+    pub fn with_seed(
+        key: Arc<NodeKey>,
+        home: Option<HomeRelay>,
+        seed: [u8; 32],
+    ) -> Result<Self, LinkError> {
+        Self::new(key, home, Entropy::Seeded(seed))
+    }
+
     /// A core for `key`, registering at `home` (none in direct-only mode).
     ///
     /// # Errors
