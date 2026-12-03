@@ -4,6 +4,7 @@
 
 use lattice_key::NodeId;
 use std::net::SocketAddr;
+use std::time::Duration;
 
 /// A node's home relay: where it registers and where peers reach it first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +86,8 @@ pub struct RelayStatus {
     relay_id: Option<NodeId>,
     registration: Registration,
     home: bool,
+    rtt: Option<Duration>,
+    last_ack: Option<Duration>,
 }
 
 impl RelayStatus {
@@ -96,6 +99,17 @@ impl RelayStatus {
             relay_id,
             registration,
             home: false,
+            rtt: None,
+            last_ack: None,
+        }
+    }
+
+    /// The status with its relay RTT and last answer (01-transport.md, Relay rule 30).
+    pub(crate) fn with_ack(self, rtt: Option<Duration>, last_ack: Option<Duration>) -> Self {
+        Self {
+            rtt,
+            last_ack,
+            ..self
         }
     }
 
@@ -125,6 +139,20 @@ impl RelayStatus {
     /// Where the registration stands.
     pub fn registration(&self) -> Registration {
         self.registration
+    }
+
+    /// The latest relay RTT sample: a `KEEPALIVE` to the next `PONG`, within
+    /// `RTT_SAMPLE_MAX` (specs/02-connectivity.md, rule 26). `None` before the first.
+    pub fn rtt(&self) -> Option<Duration> {
+        self.rtt
+    }
+
+    /// When the last `PONG` or accepted `REG_OK` came, in the link's monotonic clock: it
+    /// compares only with another `last_ack` of the same link. Each answer moves it, so the
+    /// home watch publishes each one (specs/02-connectivity.md, rule 25). `None` before the
+    /// first.
+    pub fn last_ack(&self) -> Option<Duration> {
+        self.last_ack
     }
 }
 

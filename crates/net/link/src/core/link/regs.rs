@@ -41,11 +41,12 @@ impl Reg {
             },
             (None, None) => Registration::Registering,
         };
-        if home {
+        let status = if home {
             RelayStatus::home(self.addr, c.relay_id(), registration)
         } else {
             RelayStatus::new(self.addr, c.relay_id(), registration)
-        }
+        };
+        status.with_ack(c.rtt(), c.last_ack())
     }
 }
 
