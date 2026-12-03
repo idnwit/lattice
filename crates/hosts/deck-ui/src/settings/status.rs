@@ -5,6 +5,7 @@
 use nsh_core::prelude::*;
 
 use crate::components::interact::dim;
+use crate::components::reason::disabled_reason;
 use crate::components::{ButtonKind, Status, button, link_chip, state_glyph};
 use crate::style::{HAIRLINE, RING_STROKE, body, hrow, meta, mono, typed};
 use crate::tokens::{color, radius, row, space, state, typo};
@@ -226,6 +227,11 @@ fn head(test: TestState, on_test: impl Fn() + 'static) -> View {
     if enabled {
         action = action.on_press(move |_: &PressEvent| on_test());
     }
+    let reason = match test {
+        TestState::NoRelay => Some("Relay is none. Set a home relay."),
+        TestState::NoNet => Some("No deck transport: nothing to test"),
+        TestState::Ready | TestState::Running => None,
+    };
     hrow(space::SP_2)
         .h(px(HEAD_H))
         .px(px(space::SP_3))
@@ -235,6 +241,7 @@ fn head(test: TestState, on_test: impl Fn() + 'static) -> View {
         .child(meta("read-only · live"))
         .child(view().flex_1())
         .child(action)
+        .when_some(reason, |h, r| h.child(disabled_reason("Test relay", r)))
 }
 
 /// Spinner of a running test: a `line/strong` ring with an `accent` top.

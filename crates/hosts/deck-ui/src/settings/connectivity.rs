@@ -9,6 +9,7 @@ use super::row::{SettingRow, read_only_value, settings_row, text_field};
 use super::status::{StatusView, status_block};
 use crate::components::action::{ActionState, action_result};
 use crate::components::interact::dim;
+use crate::components::reason::disabled_reason;
 use crate::components::{ButtonKind, button, toggle};
 use crate::style::{HAIRLINE, hrow, label, meta};
 use crate::tokens::{color, row, space, typo};
@@ -186,7 +187,15 @@ fn repin_button(pinned: bool, repin: Rc<dyn Fn()>, result: ActionState) -> View 
                 repin();
             })
         });
-    hrow(space::SP_2).child(btn).child(action_result(&shown))
+    hrow(space::SP_2)
+        .child(btn)
+        .child(action_result(&shown))
+        .when(!pinned, |r| {
+            r.child(disabled_reason(
+                "Re-pin",
+                "No pin for this relay: nothing to clear",
+            ))
+        })
 }
 
 fn relay_id_row(rows: &ConnectivityRows) -> SettingRow {
