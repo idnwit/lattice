@@ -72,6 +72,21 @@ impl LinkCore {
         }
     }
 
+    /// The home relay changed from `old`: relay `none` fails the pending tests with
+    /// `link.no_home`, another relay with `relay.timeout`, since the tested relay can no
+    /// longer answer them (rule 28). A new id at the same address keeps them: the new
+    /// registration's `REG_OK` answers them.
+    pub(super) fn home_moved(&mut self, old: Option<SocketAddr>) {
+        let error = match self.regs.home() {
+            None => RelayTestError::NoHome,
+            Some(new) if old.is_some_and(|o| same_endpoint(o, new)) => return,
+            Some(_) => RelayTestError::Timeout,
+        };
+        for test in std::mem::take(&mut self.home_tests) {
+            self.tested(test.call, Err(error));
+        }
+    }
+
     /// Fails the tests past [`RELAY_TEST_TIMEOUT`] with `relay.timeout`.
     pub(super) fn expire_home_tests(&mut self, now: Duration) {
         for test in std::mem::take(&mut self.home_tests) {
