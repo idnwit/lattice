@@ -11,7 +11,7 @@ desc = "lattice CLI: add-deck and config over the latticed control socket (D53)"
 [[brick]]
 name = "deck"
 members = ["path:bins/deck/"]
-desc = "Deck app binary (macOS, iOS) on NSH: wires the deck host, the UI library and quic"
+desc = "Deck app binary (macOS, iOS) on NSH: wires the deck host, the UI library, the link and quic"
 tags = ["bin"]
 [[brick]]
 name = "latticed-proc"
@@ -28,7 +28,7 @@ desc = "Carries E2E-encrypted peer connections, relay first then direct, and the
 name = "latticed"
 members = ["path:bins/latticed/"]
 tags = ["bin"]
-desc = "Worker daemon binary: wires quic, the worker host and the package loader; serves the control socket"
+desc = "Worker daemon binary: wires the link, quic, the worker host and the package loader; serves the control socket"
 
 [[brick]]
 name = "apps"
@@ -132,7 +132,7 @@ reason = "binds the QUIC node"
 from = "latticed"
 to = "net/transport"
 kinds = ["uses"]
-reason = "pairing and relay status through the Transport trait; HomeRelay for the relay-mode config"
+reason = "pairing and relay status through the Transport trait; TransportError"
 
 [[link]]
 from = "latticed"
@@ -352,6 +352,25 @@ from = "latticed-proc"
 to = "hosts/proc"
 kinds = ["uses"]
 reason = "IPC server side of proc IPC v1; journals and the process table live in regions that survive execve (D60)"
+
+[[link]]
+from = "latticed"
+to = "net/link"
+kinds = ["uses"]
+reason = "binds the link: relay config, relay status, the advertised address and the trusted paired decks (LinkHandle)"
+
+[[link]]
+from = "deck"
+to = "net/link"
+kinds = ["uses"]
+reason = "binds the link: relay config, relay status, the advertised address and the trusted paired workers (LinkHandle)"
+
+[[link]]
+from = "hosts"
+to = "net/link"
+kinds = ["uses"]
+scope = "test"
+reason = "the deck host's relay and restart e2e bind the link under the QUIC node"
 
 [[rule]]
 from = "tag:bin"
