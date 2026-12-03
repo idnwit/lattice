@@ -164,7 +164,11 @@ async fn bind(pairing: Pairing) -> Result<(Rc<Endpoint>, Server), String> {
         .ok_or_else(|| "deck.data_dir".to_owned())?;
     let net = Rc::new(DeckNet::bind(files.clone()).await?);
     let save: Save = Box::new(move |w: &PairedWorker| save_worker(&files, w));
-    let heard: Heard = Box::new(move |w: &PairedWorker| pairing.paired(w));
+    let trusting = net.clone();
+    let heard: Heard = Box::new(move |w: &PairedWorker| {
+        trusting.workers_changed();
+        pairing.paired(w);
+    });
     let (server, invites) = PairingServer::new(host_name(), save, heard);
     Ok((Rc::new(Endpoint { invites, net }), server))
 }

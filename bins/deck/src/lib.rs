@@ -14,6 +14,7 @@ mod rail;
 mod resubscribe;
 mod root;
 mod status;
+mod trust;
 mod workspace;
 
 pub use data::hold_deck_dir;
