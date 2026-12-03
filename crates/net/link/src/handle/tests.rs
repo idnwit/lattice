@@ -141,3 +141,29 @@ async fn test_home_reaches_the_port() {
     assert_eq!(gone, Err(RelayTestError::Closed));
     assert_eq!(gone.unwrap_err().code(), "transport.closed");
 }
+
+/// 13-path-control.md, rule 37: `set_direct` asks the owner; `with_direct` reaches the
+/// parts; a gone node answers `false`.
+#[tokio::test]
+async fn set_direct_reaches_the_port() {
+    let cfg = LinkConfig::direct(key(1), "127.0.0.1:0".parse().unwrap()).unwrap();
+    let (parts, _) = bind(cfg).await.unwrap();
+    assert_eq!(parts.direct, Direct::On, "on by default");
+    let cfg = LinkConfig::direct(key(1), "127.0.0.1:0".parse().unwrap()).unwrap();
+    let (mut parts, handle) = bind(cfg.with_direct(Direct::Off)).await.unwrap();
+    assert_eq!(parts.direct, Direct::Off);
+    let asked = tokio::spawn({
+        let handle = handle.clone();
+        async move { handle.set_direct(Direct::On).await }
+    });
+    match parts.port.recv().await {
+        Some(PortCall {
+            call: LinkCall::SetDirect(Direct::On),
+            reply,
+        }) => reply.send(LinkReply::DirectSet).unwrap(),
+        other => panic!("not a direct call: {other:?}"),
+    }
+    assert!(asked.await.unwrap());
+    drop(parts);
+    assert!(!handle.set_direct(Direct::Off).await, "no node");
+}

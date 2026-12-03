@@ -10,7 +10,7 @@ mod socket;
 
 pub use crate::advertise::ADVERTISE_ENV;
 pub use crate::core::link::{
-    CallId, Delivery, Entropy, Input, LinkCall, LinkCore, LinkError, LinkOutput, LinkReply,
+    CallId, Delivery, Direct, Entropy, Input, LinkCall, LinkCore, LinkError, LinkOutput, LinkReply,
     MAX_TRUSTED, PeerAddr, Reached, Transmit, Trusted,
 };
 pub use crate::core::relay::{HomeRelay, Registration, RelayError, RelayStatus, RelayTestError};

@@ -3,7 +3,7 @@
 //! the bins hold ([`LinkHandle`]). Tokio only; the sans-IO `core` never sees it.
 
 use crate::advertise;
-use crate::core::link::{LinkCall, LinkReply, Reached, Trusted};
+use crate::core::link::{Direct, LinkCall, LinkReply, Reached, Trusted};
 use crate::core::relay::{HomeRelay, Registration, RelayStatus, RelayTestError};
 use crate::lan::Lan;
 use crate::socket::LinkSocket;
@@ -49,6 +49,7 @@ pub struct LinkConfig {
     key: Arc<NodeKey>,
     home: Option<HomeRelay>,
     bind: SocketAddr,
+    direct: Direct,
 }
 
 impl LinkConfig {
@@ -58,6 +59,7 @@ impl LinkConfig {
             key: Arc::new(key),
             home: Some(relay),
             bind,
+            direct: Direct::On,
         }
     }
 
@@ -87,7 +89,14 @@ impl LinkConfig {
             key: Arc::new(key),
             home: None,
             bind,
+            direct: Direct::On,
         }
+    }
+
+    /// Binds with direct paths `direct`; [`Direct::On`] unless set (13-path-control.md,
+    /// rule 37).
+    pub fn with_direct(self, direct: Direct) -> Self {
+        Self { direct, ..self }
     }
 }
 
@@ -148,6 +157,8 @@ pub struct LinkParts {
     pub lan: Lan,
     /// The owner's ends of the [`LinkHandle`].
     pub port: LinkPort,
+    /// Direct paths on or off from the start (13-path-control.md, rule 37).
+    pub direct: Direct,
 }
 
 /// The node's operator handle (15-link.md › Handle): home relay, relay statuses, trust,
@@ -189,6 +200,7 @@ pub async fn bind(cfg: LinkConfig) -> Result<(LinkParts, LinkHandle), TransportE
     let parts = LinkParts {
         key: cfg.key,
         home: cfg.home,
+        direct: cfg.direct,
         lan: Lan::new(local_addr),
         socket,
         port,
@@ -209,6 +221,16 @@ impl LinkHandle {
     /// Returns once the statuses show it; `false` when the node is gone.
     pub async fn clear_home(&self) -> bool {
         self.home_to(None).await
+    }
+
+    /// Turns direct paths on or off, at once (13-path-control.md, rule 37): off moves every
+    /// link to its relay path on the same connection; on announces our candidates, which
+    /// starts a punch round. Returns once applied; `false` when the node is gone.
+    pub async fn set_direct(&self, direct: Direct) -> bool {
+        matches!(
+            self.ask(LinkCall::SetDirect(direct)).await,
+            Ok(LinkReply::DirectSet)
+        )
     }
 
     async fn home_to(&self, relay: Option<HomeRelay>) -> bool {
@@ -235,9 +257,10 @@ impl LinkHandle {
     ) -> Result<Reached, TransportError> {
         match self.ask(LinkCall::Reach { node, addr, pin }).await? {
             LinkReply::Reached(r) => r,
-            LinkReply::Trusted(_) | LinkReply::HomeSet | LinkReply::Tested(_) => {
-                Err(TransportError::Closed)
-            }
+            LinkReply::Trusted(_)
+            | LinkReply::HomeSet
+            | LinkReply::Tested(_)
+            | LinkReply::DirectSet => Err(TransportError::Closed),
         }
     }
 
@@ -292,9 +315,10 @@ impl LinkHandle {
     pub async fn trust(&self, nodes: Vec<NodeId>) -> Result<Trusted, TransportError> {
         match self.ask(LinkCall::Trust(nodes)).await? {
             LinkReply::Trusted(t) => Ok(t),
-            LinkReply::Reached(_) | LinkReply::HomeSet | LinkReply::Tested(_) => {
-                Err(TransportError::Closed)
-            }
+            LinkReply::Reached(_)
+            | LinkReply::HomeSet
+            | LinkReply::Tested(_)
+            | LinkReply::DirectSet => Err(TransportError::Closed),
         }
     }
 

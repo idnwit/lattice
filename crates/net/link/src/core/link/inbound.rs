@@ -60,6 +60,10 @@ impl LinkCore {
         let Path::Direct(addr) = origin.path() else {
             return true;
         };
+        // 13-path-control.md, rule 37: none while direct is off.
+        if self.direct_off() {
+            return false;
+        }
         self.regs.home().is_none()
             || self
                 .peers
@@ -223,6 +227,10 @@ impl LinkCore {
         let Some(Slot::Pending(pending)) = self.slots.get(&index) else {
             return;
         };
+        // 13-path-control.md, rule 37: an `INIT` sent direct before off never wins.
+        if self.direct_off() && matches!(pending.path, Path::Direct(_)) {
+            return;
+        }
         let msg = LinkMsg::Resp(resp.clone());
         if !noise::mac1_ok(&msg, &self.mac1_key, resp.mac1())
             || origin.src().is_some_and(|src| src != pending.node)
