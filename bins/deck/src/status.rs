@@ -1,7 +1,7 @@
 //! The active worker's link state, and the worker rail built from the worker list
 //! (specs/02-connectivity.md, Link states; specs/01-pairing.md, UI rule 1). Sans-IO.
 
-use lattice_deck_core::{LinkPhase, PairedWorker, WorkerList, monogram};
+use lattice_deck_core::{ActiveWorker, LinkPhase, WorkerList, monogram};
 use lattice_deck_ui::components::{RailItem, Status};
 use lattice_transport::{PathInfo, PathKind};
 
@@ -69,10 +69,14 @@ impl LinkState {
     }
 }
 
-/// One rail entry per paired worker, in pairing order. The latest is the active one: it is
-/// selected and shows the link state; the others show offline (M1 links one worker).
-pub(crate) fn rail_items(workers: &WorkerList, link: &LinkState) -> Vec<RailItem> {
-    let active = workers.latest().map(PairedWorker::id);
+/// One rail entry per paired worker, in pairing order. The active one is selected and
+/// shows the link state; the others show offline (M1 links one worker; UI rule 12).
+pub(crate) fn rail_items(
+    workers: &WorkerList,
+    active: &ActiveWorker,
+    link: &LinkState,
+) -> Vec<RailItem> {
+    let active = active.id();
     workers
         .workers()
         .iter()
@@ -102,7 +106,7 @@ mod tests {
         for (i, name) in names.iter().enumerate() {
             let seed = u8::try_from(i + 1).unwrap();
             let id = NodeKey::from_secret(SecretKeyBytes::new([seed; 32])).node_id();
-            list.add(PairedWorker {
+            list.add(lattice_deck_core::PairedWorker {
                 contact: lattice_sync_proto::Contact::new(id, "172.16.55.6:7441".parse().unwrap()),
                 name: (*name).to_owned(),
             });
@@ -188,26 +192,49 @@ mod tests {
             worker: "build-01".to_owned(),
             path: PathInfo::new(PathKind::Relay, Duration::from_millis(3)),
         };
-        let rail = rail_items(&list(&["build-01"]), &stalled);
+        let list = list(&["build-01"]);
+        let rail = rail_items(&list, &ActiveWorker::latest(&list), &stalled);
         assert_eq!(rail[0].status, Some(Status::Waiting));
     }
 
     #[test]
     fn the_rail_has_one_entry_per_paired_worker_and_the_latest_is_active() {
-        let rail = rail_items(&list(&["build-01", "gpu-02"]), &up(PathKind::Direct));
-        let got: Vec<(&str, Option<Status>, bool)> = rail
-            .iter()
-            .map(|r| (r.mono.as_str(), r.status, r.selected))
-            .collect();
+        let list = list(&["build-01", "gpu-02"]);
+        let rail = rail_items(&list, &ActiveWorker::latest(&list), &up(PathKind::Direct));
         let want = [
             ("B1", Some(Status::Offline), false),
             ("G2", Some(Status::Online), true),
         ];
-        assert_eq!(got, want);
+        assert_eq!(entries(&rail), want);
+    }
+
+    #[test]
+    fn the_rail_selects_the_picked_worker_not_the_latest() {
+        let list = list(&["build-01", "gpu-02"]);
+        let mut active = ActiveWorker::latest(&list);
+        let first = list.workers()[0].id();
+        assert_eq!(
+            active.select(&list, first),
+            lattice_deck_core::Selected::Changed
+        );
+        let rail = rail_items(&list, &active, &up(PathKind::Direct));
+        let want = [
+            ("B1", Some(Status::Online), true),
+            ("G2", Some(Status::Offline), false),
+        ];
+        assert_eq!(entries(&rail), want);
+    }
+
+    fn entries(rail: &[RailItem]) -> Vec<(&str, Option<Status>, bool)> {
+        rail.iter()
+            .map(|r| (r.mono.as_str(), r.status, r.selected))
+            .collect()
     }
 
     #[test]
     fn no_paired_worker_means_an_empty_rail() {
-        assert!(rail_items(&WorkerList::default(), &LinkState::NoWorker).is_empty());
+        let list = WorkerList::default();
+        let rail = rail_items(&list, &ActiveWorker::latest(&list), &LinkState::NoWorker);
+        assert!(rail.is_empty());
     }
 }

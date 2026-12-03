@@ -32,7 +32,7 @@ pub(crate) const CMD_QUEUE: usize = 256;
 pub(crate) enum Cmd {
     /// A pane's instance command.
     Instance(InstanceCmd),
-    /// Link to this newly paired worker instead.
+    /// Link to this worker instead: newly paired, or picked on the rail.
     Worker(PairedWorker),
     /// `Dismiss` on the input notice of instance `iid`.
     Dismiss(u64),

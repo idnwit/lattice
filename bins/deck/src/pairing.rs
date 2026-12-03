@@ -20,9 +20,9 @@
 use std::rc::Rc;
 
 use lattice_deck_core::{
-    DeckFiles, INVITE_TTL, InviteChange, InvitePhase, Invites, PAIR_TIMEOUT, PairedWorker,
-    PairingGone, PairingServer, PendingInvite, RECONNECT_FIRST, WorkerList, random_secret,
-    serve_pairings,
+    ActiveWorker, DeckFiles, INVITE_TTL, InviteChange, InvitePhase, Invites, PAIR_TIMEOUT,
+    PairedWorker, PairingGone, PairingServer, PendingInvite, RECONNECT_FIRST, Selected, WorkerList,
+    random_secret, serve_pairings,
 };
 use nsh_core::prelude::*;
 use tokio::sync::watch;
@@ -56,6 +56,8 @@ pub(crate) type Ready = Option<Result<Rc<Endpoint>, String>>;
 pub(crate) struct Pairing {
     pub(crate) dialog: Signal<InviteDialog>,
     pub(crate) workers: Signal<WorkerList>,
+    /// The worker the link dials and the rail selects (specs/01-pairing.md, UI rules 9–12).
+    pub(crate) active: Signal<ActiveWorker>,
     /// `<data dir>/deck`; `None` when it cannot be made.
     pub(crate) files: Stored<Option<DeckFiles>>,
     /// The link's command queue, told about the new worker.
@@ -135,18 +137,52 @@ impl Pairing {
         self.dialog.update(|d| d.update(generation, phase, command));
     }
 
-    /// A worker paired (rule 9): reload the rail, then link to it after `RECONNECT_FIRST`.
+    /// A press on rail entry `i` (UI rule 10): that worker turns active and the link
+    /// switches to it. A press on the active entry changes nothing.
+    pub(crate) fn select(self, i: usize) {
+        let list = self.workers.get();
+        let Some(worker) = list.workers().get(i).cloned() else {
+            return;
+        };
+        let mut selected = Selected::Unknown;
+        self.active
+            .update(|a| selected = a.select(&list, worker.id()));
+        if selected != Selected::Changed {
+            return;
+        }
+        tracing::info!(name = %worker.name, "active worker picked on the rail");
+        // On a full queue a task waits for room: a switch is never lost (`crate::queue`).
+        self.cmds
+            .get()
+            .send_or_later(self.owner, Cmd::Worker(worker), |_| {
+                tracing::warn!("link task gone; the picked worker does not link");
+            });
+    }
+
+    /// A worker paired (rule 9): reload the rail, make it active (UI rule 7), then link to
+    /// it after `RECONNECT_FIRST` unless another worker was picked meanwhile.
     fn paired(self, worker: &PairedWorker) {
         tracing::info!(name = %worker.name, "worker paired from the deck");
         let list = self.files.with(|f| f.as_ref().map(DeckFiles::workers));
-        if let Some(Ok(list)) = list {
-            self.workers.set(list);
+        match list {
+            Some(Ok(list)) => self.workers.set(list),
+            // Saved, but not read back: the rail still shows it.
+            _ => self.workers.update(|l| l.add(worker.clone())),
         }
+        let list = self.workers.get();
+        self.active.update(|a| {
+            if a.select(&list, worker.id()) == Selected::Unknown {
+                tracing::warn!("a paired worker is missing from the worker list");
+            }
+        });
         self.dialog.update(|d| d.paired(worker.name.clone()));
         let (worker, tx) = (worker.clone(), self.cmds.get());
         self.owner.run(|| {
             spawn(async move {
                 timer(RECONNECT_FIRST).await;
+                if self.active.with(ActiveWorker::id) != Some(worker.id()) {
+                    return;
+                }
                 // On a full queue a task waits for room: a switch is never lost (`crate::queue`).
                 tx.send_or_later(self.owner, Cmd::Worker(worker), |_| {
                     tracing::warn!("link task gone; the new worker links on the next start");

@@ -3,7 +3,6 @@
 
 use std::rc::Rc;
 
-use lattice_deck_core::WorkerList;
 use lattice_deck_ui::components::{
     ActionState, AddWorkerActions, ButtonKind, add_worker_dialog, button, rail_settings,
     worker_rail,
@@ -24,21 +23,23 @@ pub(crate) struct Gear {
     pub(crate) on_open: Rc<dyn Fn()>,
 }
 
-/// The worker rail: one entry per paired worker, `+` opens Add worker, the gear at the
-/// bottom opens Settings.
-pub(crate) fn rail(
-    workers: Signal<WorkerList>,
-    link: Signal<LinkState>,
-    pairing: Pairing,
-    gear: Gear,
-) -> View {
+/// The worker rail: one entry per paired worker, a press makes it active, `+` opens Add
+/// worker, the gear at the bottom opens Settings (specs/01-pairing.md, UI rules 1, 10–12).
+pub(crate) fn rail(link: Signal<LinkState>, pairing: Pairing, gear: Gear) -> View {
     view().flex_none().child(dynamic(move || {
-        let items = workers.with(|w| link.with(|l| rail_items(w, l)));
+        let items = pairing
+            .workers
+            .with(|w| pairing.active.with(|a| link.with(|l| rail_items(w, a, l))));
         let open = Rc::clone(&gear.on_open);
         // M1 has no agents: no waiting badge.
-        worker_rail(&items, false, |_| {}, move || pairing.open())
-            .flex_1()
-            .child(rail_settings(gear.active.get(), move || open()))
+        worker_rail(
+            &items,
+            false,
+            move |i| pairing.select(i),
+            move || pairing.open(),
+        )
+        .flex_1()
+        .child(rail_settings(gear.active.get(), move || open()))
     }))
 }
 

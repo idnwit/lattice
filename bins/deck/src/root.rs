@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use lattice_builtin_apps::Builtin;
-use lattice_deck_core::PaneId;
+use lattice_deck_core::{ActiveWorker, PaneId};
 use lattice_deck_ui::components::{Status, link_indicator, pane_switcher, status_bar};
 use lattice_deck_ui::layout::{Layout, Panels, Region, Regions, Shell, responsive_layout};
 use lattice_deck_ui::settings::EditScope;
@@ -189,9 +189,10 @@ pub fn DeckApp() -> impl IntoElement {
         link: signal(LinkState::NoWorker),
         notices: signal(BTreeMap::new()),
     };
-    let active = list.latest().cloned();
+    let active = ActiveWorker::latest(&list);
     let (ready, endpoint) = tokio::sync::watch::channel(None);
-    let cmds = stored(crate::link::start(shared, endpoint.clone(), active));
+    let target = active.worker(&list).cloned();
+    let cmds = stored(crate::link::start(shared, endpoint.clone(), target));
     crate::os::follow(cmds);
     let conn = ConnShared::new(files.as_ref());
     let conn_tx = crate::connectivity::start(conn, files.clone(), endpoint.clone());
@@ -207,6 +208,7 @@ pub fn DeckApp() -> impl IntoElement {
         pairing: Pairing {
             dialog: signal(InviteDialog::default()),
             workers: signal(list),
+            active: signal(active),
             files: stored(files),
             cmds,
             endpoint: stored(endpoint),
@@ -236,7 +238,7 @@ fn screen(deck: Deck) -> View {
         on_open: Rc::new(move || deck.open_settings()),
     };
     let shell = Shell::new(move || workspace(deck))
-        .rail(move || crate::rail::rail(deck.pairing.workers, link, deck.pairing, gear.clone()))
+        .rail(move || crate::rail::rail(link, deck.pairing, gear.clone()))
         .status(move || {
             status_bar()
                 .child(dynamic(move || {
