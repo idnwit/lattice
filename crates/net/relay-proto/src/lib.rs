@@ -15,7 +15,7 @@ mod table;
 pub use candidates::{Candidates, MAX_CANDIDATES};
 pub use client::{
     ClientEvent, ID_MISMATCH_LIMIT, IdError, KEEPALIVE_INTERVAL, REGISTER_FAST, REGISTER_RETRY,
-    RelayClient, SILENCE_LIMIT,
+    RTT_SAMPLE_MAX, RelayClient, SILENCE_LIMIT,
 };
 pub use codec::{
     CodecError, Datagram, MsgKind, ObservedAddr, RelayMsg, SEND_HEADER_LEN, Token, classify,
