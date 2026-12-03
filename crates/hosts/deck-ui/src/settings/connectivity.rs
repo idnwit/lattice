@@ -7,8 +7,9 @@ use nsh_core::prelude::*;
 
 use super::row::{SettingRow, read_only_value, settings_row, text_field};
 use super::status::{StatusView, status_block};
+use crate::components::interact::dim;
 use crate::components::{ButtonKind, button, toggle};
-use crate::style::{DISABLED_OPACITY, HAIRLINE, label, meta};
+use crate::style::{HAIRLINE, label, meta};
 use crate::tokens::{color, row, space, typo};
 
 /// What the Relay and Path rows show for the selected scope.
@@ -167,9 +168,9 @@ fn repin_button(pinned: bool, repin: Rc<dyn Fn()>) -> View {
             disabled: !pinned,
             ..AccessibilityState::default()
         })
+        .opacity(dim(!pinned))
         .when(!pinned, |b| {
-            b.opacity(DISABLED_OPACITY)
-                .tooltip(text("No pin for this relay: nothing to clear"))
+            b.tooltip(text("No pin for this relay: nothing to clear"))
         })
         .when(pinned, |b| b.on_press(move |_: &PressEvent| repin()))
 }

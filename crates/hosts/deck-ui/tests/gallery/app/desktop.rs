@@ -23,6 +23,7 @@ pub(crate) fn sessions(ws: &Workspace, desk: Desk) -> View {
         .child(worker_rail(
             &ws.rail,
             move || desk.verdict.get().is_none(),
+            |_| {},
             || {},
         ))
         .child(worker_panel(

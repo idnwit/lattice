@@ -5,9 +5,8 @@ use std::rc::Rc;
 use nsh_core::prelude::*;
 
 use super::controls::{ButtonKind, button};
-use crate::style::{
-    DISABLED_OPACITY, HAIRLINE, RING_STROKE, body, hrow, label, meta, mono, spacer, typed,
-};
+use super::interact::dim;
+use crate::style::{HAIRLINE, RING_STROKE, body, hrow, label, meta, mono, spacer, typed};
 use crate::tokens::{color, radius, row, space, tint, typo};
 
 /// HEAD ring size (tokens.md: 7–8px).
@@ -158,6 +157,7 @@ fn message_input(props: &GitTool) -> Input {
         .rounded(px(radius::R_3))
         .border(px(HAIRLINE))
         .border_color(color::LINE_STRONG)
+        .hover(|s| s.border_color(color::FG_DIM))
         .focus(|s| s.border_color(color::ACCENT))
         .bg(color::BG_0)
         .text_color(color::FG)
@@ -179,7 +179,7 @@ fn commit_button(staged: usize, on_commit: Rc<dyn Fn()>) -> View {
         row::ROW_SM,
     )
     .flex_1()
-    .when(staged == 0, |b| b.opacity(DISABLED_OPACITY))
+    .opacity(dim(staged == 0))
     .on_press(move |_: &PressEvent| on_commit())
 }
 

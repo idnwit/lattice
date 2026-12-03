@@ -13,8 +13,6 @@ pub(crate) const RING_STROKE: f32 = 1.5;
 pub const HAIRLINE: f32 = 1.0;
 /// Active tab and tool-tab bar (tokens.md "Elevation and focus").
 pub(crate) const FOCUS_BAR: f32 = 2.0;
-/// Opacity of a control that cannot act now.
-pub(crate) const DISABLED_OPACITY: f32 = 0.4;
 
 /// Applies a type style to a text or view.
 pub fn typed<E: Styled + Element>(el: E, t: TypeStyle) -> E {

@@ -4,8 +4,9 @@
 
 use nsh_core::prelude::*;
 
+use crate::components::interact::dim;
 use crate::components::{ButtonKind, Status, button, link_chip, state_glyph};
-use crate::style::{DISABLED_OPACITY, HAIRLINE, RING_STROKE, body, hrow, meta, mono, typed};
+use crate::style::{HAIRLINE, RING_STROKE, body, hrow, meta, mono, typed};
 use crate::tokens::{color, radius, row, space, state, typo};
 
 /// Label column of the Status block (canvas: 160px). Not a token.
@@ -213,7 +214,7 @@ fn head(test: TestState, on_test: impl Fn() + 'static) -> View {
             busy: running,
             ..AccessibilityState::default()
         })
-        .when(!enabled, |b| b.opacity(DISABLED_OPACITY));
+        .opacity(dim(!enabled));
     if running {
         action = action.child(spinner());
     }

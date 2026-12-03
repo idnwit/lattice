@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use nsh_core::prelude::*;
 
+use crate::components::interact::{Focus, interactive};
 use crate::style::{HAIRLINE, badge, body, hrow, label, spacer};
 use crate::tokens::{color, radius, row, space};
 
@@ -44,20 +45,19 @@ impl AppChoice {
 /// One entry row: label, then the chord as this platform shows it.
 fn choice_row(app: &AppChoice, height: f32, on_pick: Rc<dyn Fn(String)>) -> View {
     let id = app.id.clone();
-    hrow(space::SP_2)
+    let entry = hrow(space::SP_2)
         .h(px(height))
         .px(px(space::SP_3))
         .rounded(px(radius::R_3))
         .role(AccessibilityRole::Button)
         .label(app.label.clone())
-        .focusable(true)
-        .hover(|s| s.bg(color::BG_3))
-        .on_press(move |_: &PressEvent| on_pick(id.clone()))
         .child(body(app.label.clone(), color::FG))
         .child(spacer())
         .when_some(app.key.as_deref(), |r, k| {
             r.child(badge(key_label(k), color::FG_DIM))
-        })
+        });
+    // Hover is bg/2 (components.md › Interaction states); bg/3 is for selected.
+    interactive(entry, false, Focus::Left).on_press(move |_: &PressEvent| on_pick(id.clone()))
 }
 
 /// The `+` menu: an overlay list of apps (elevation: `bg/1` + `line/strong`).

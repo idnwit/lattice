@@ -35,7 +35,7 @@ pub(crate) fn rail(
         let items = workers.with(|w| link.with(|l| rail_items(w, l)));
         let open = Rc::clone(&gear.on_open);
         // M1 has no agents: no waiting badge.
-        worker_rail(&items, false, move || pairing.open())
+        worker_rail(&items, false, |_| {}, move || pairing.open())
             .flex_1()
             .child(rail_settings(gear.active.get(), move || open()))
     }))

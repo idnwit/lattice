@@ -6,6 +6,7 @@ use nsh_core::prelude::*;
 
 use super::apps::{AppChoice, app_menu};
 use super::split::Axis;
+use crate::components::interact::{Focus, interactive};
 use crate::components::{Status, state_glyph};
 use crate::style::{FOCUS_BAR, HAIRLINE, badge, body, hrow, mono, selected_state, spacer};
 use crate::tokens::{color, row, space};
@@ -24,7 +25,7 @@ pub struct TabItem {
 /// One tab: glyph, name, pane count. Active: `bg/3` + accent top bar.
 pub(crate) fn tab_button(tab: &TabItem, active: bool) -> View {
     let fg = if active { color::FG } else { color::FG_MUTED };
-    hrow(space::SP_2)
+    let tab_view = hrow(space::SP_2)
         .h_full()
         .px(px(space::SP_3))
         .border_r(px(HAIRLINE))
@@ -33,13 +34,12 @@ pub(crate) fn tab_button(tab: &TabItem, active: bool) -> View {
         .label(tab.name.clone())
         .accessibility_state(selected_state(active))
         .when(active, |t| {
-            t.bg(color::BG_3)
-                .border_t(px(FOCUS_BAR))
-                .border_t_color(color::ACCENT)
+            t.border_t(px(FOCUS_BAR)).border_t_color(color::ACCENT)
         })
         .child(state_glyph(tab.status))
         .child(mono(tab.name.clone(), fg))
-        .child(badge(format!("▦{}", tab.panes), color::FG_DIM))
+        .child(badge(format!("▦{}", tab.panes), color::FG_DIM));
+    interactive(tab_view, active, Focus::Top)
 }
 
 /// The tab bar. Build with [`TabBar::new`], add handlers, then [`TabBar::render`].

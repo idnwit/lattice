@@ -39,6 +39,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "f32",
     )?;
     numbers(&mut out, "radius", "Corner radii, in points.", &json, "f32")?;
+    opacities(&mut out, &json)?;
     numbers(
         &mut out,
         "motion",
@@ -174,6 +175,25 @@ fn typography(out: &mut String, json: &Value) -> Result<(), Box<dyn std::error::
             num("line")? as f32,
             num("weight")? as u16,
             tracking as f32,
+        )?;
+    }
+    writeln!(out, "}}")?;
+    Ok(())
+}
+
+/// `opacity`: entries are `{ "value": n, "use": … }`.
+fn opacities(out: &mut String, json: &Value) -> Result<(), Box<dyn std::error::Error>> {
+    writeln!(out, "/// Opacity factors, `0.0..=1.0`.\npub mod opacity {{")?;
+    for (key, entry) in section(json, "opacity")? {
+        let n = entry
+            .get("value")
+            .and_then(Value::as_f64)
+            .ok_or_else(|| format!("opacity/{key}: not a number"))?;
+        writeln!(
+            out,
+            "    /// `{key}`.\n    pub const {}: f32 = {:?};",
+            ident(key),
+            n as f32
         )?;
     }
     writeln!(out, "}}")?;
