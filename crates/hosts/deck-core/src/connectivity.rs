@@ -24,6 +24,8 @@ pub(crate) const RTT_FAIR: Duration = Duration::from_millis(50);
 pub(crate) const RTT_POOR: Duration = Duration::from_millis(150);
 /// The code rule 27 shows when no `REG_OK` came within [`REGISTER_TIMEOUT`].
 const TIMEOUT_CODE: &str = "relay.timeout";
+/// What a failed bind needs (rule 25; proposed): the settings apply on the next start.
+const RESTART_TEXT: &str = "restart needed";
 
 /// The relay RTT level glyph: filled bars and hue (02-connectivity.md › Relay RTT).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,6 +159,19 @@ pub enum TestButton {
     Running,
     /// Relay `none`: disabled, `No home relay: nothing to test`.
     NoRelay,
+    /// The deck transport is not bound (yet, or it failed): disabled.
+    NoNet,
+}
+
+/// The deck transport, as the Status block shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bind<'a> {
+    /// Binding at start.
+    Binding,
+    /// Bound: settings apply live.
+    Bound,
+    /// The bind failed with this code: nothing applies until a restart.
+    Failed(&'a str),
 }
 
 /// What the Status block shows.
@@ -205,6 +220,8 @@ pub struct StatusInput<'a> {
     pub test: &'a RelayTest,
     /// Now, on the clock the tracker was fed.
     pub now: Duration,
+    /// The deck transport.
+    pub bind: Bind<'a>,
 }
 
 /// The Status block for `input` (02-connectivity.md, rules 25–28).
@@ -234,7 +251,33 @@ pub fn status_block(input: &StatusInput<'_>) -> StatusBlock {
             (home.notice(input.now), test)
         }
     };
-    StatusBlock { rows, notice, test }
+    let mut block = StatusBlock { rows, notice, test };
+    match input.bind {
+        Bind::Bound => {}
+        Bind::Binding => block.test = TestButton::NoNet,
+        Bind::Failed(code) => unbound(&mut block, code),
+    }
+    block
+}
+
+/// No deck transport: the bind error replaces the registration, which never started, and
+/// its notice; nothing can be tested.
+fn unbound(block: &mut StatusBlock, code: &str) {
+    let failed = StatusRow::new(
+        "Registration",
+        Some(Mark::State(Status::Error)),
+        format!("failed · {code} · {RESTART_TEXT}"),
+        Tone::Error,
+    );
+    if let Some(row) = block.rows.iter_mut().find(|r| r.label == "Registration") {
+        *row = failed;
+    }
+    // A relay's notice speaks of a registration that never started; relay `none` keeps its
+    // no-path notice.
+    if block.test != TestButton::NoRelay {
+        block.notice = None;
+    }
+    block.test = TestButton::NoNet;
 }
 
 /// Rule 25a: relay `none`, direct on or off.

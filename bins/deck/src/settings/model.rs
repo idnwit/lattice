@@ -144,6 +144,7 @@ pub(crate) fn status_view(block: &StatusBlock, link: &LinkState) -> StatusView {
         TestButton::Ready => TestState::Ready,
         TestButton::Running => TestState::Running,
         TestButton::NoRelay => TestState::NoRelay,
+        TestButton::NoNet => TestState::NoNet,
     };
     StatusView {
         rows,
