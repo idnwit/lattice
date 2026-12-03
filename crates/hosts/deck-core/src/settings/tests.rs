@@ -27,6 +27,27 @@ fn the_relay_resolves_device_over_user_over_none() {
     assert_eq!(relay(&both), DeckRelay::None, "device wins");
 }
 
+/// Key table and rule 12: `direct` resolves `[device]` over `[user]` over `true`; an
+/// invalid value falls to the next scope (rules 7 and 29b).
+#[test]
+fn direct_resolves_device_over_user_over_true() {
+    let direct = |text: &str| DeckSettings::parse(text).unwrap().direct();
+    let user = "[user]\nlattice.connectivity.direct = false\n";
+    assert!(direct(""), "default");
+    assert!(!direct(user), "user scope");
+    let both = format!("{user}[device]\nlattice.connectivity.direct = true\n");
+    assert!(direct(&both), "device wins");
+    let bad = format!("{user}[device]\nlattice.connectivity.direct = \"no\"\n");
+    assert!(
+        !direct(&bad),
+        "an invalid device value falls to the user value"
+    );
+    let s = DeckSettings::parse(&both).unwrap();
+    assert_eq!(s.stored(Scope::User).direct(), Some(false));
+    assert_eq!(s.stored(Scope::Device).direct(), Some(true));
+    assert_eq!(s.stored(Scope::Device).relay(), None);
+}
+
 /// Rule 29b: an invalid value is skipped; the next scope down applies.
 #[test]
 fn an_invalid_relay_value_falls_to_the_next_scope() {

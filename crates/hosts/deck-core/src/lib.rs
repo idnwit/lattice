@@ -30,7 +30,10 @@ pub use reconnect::{
     Backoff, CONNECT_TIMEOUT, InputFate, Link, LinkAction, LinkEvent, LinkPhase, RECONNECT_FIRST,
     RECONNECT_MAX,
 };
-pub use settings::{DeckRelay, DeckSettings, SettingsError, add_pin, remove_pin};
+pub use settings::{
+    DeckRelay, DeckSettings, Scope, Setting, SettingsError, Stored, add_pin, remove_pin,
+    write_setting,
+};
 pub use status::Status;
 pub use wire::StateUpdate;
 pub use workers::{WorkerList, monogram};
