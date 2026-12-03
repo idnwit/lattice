@@ -34,8 +34,17 @@ fn meet_as(
     src: u8,
     dialed: bool,
 ) -> Result<PeerAddr, Refused> {
+    meet_on(peers, now, (n, src, 4000), dialed)
+}
+
+fn meet_on(
+    peers: &mut Peers,
+    now: Duration,
+    (n, src, port): (u16, u8, u16),
+    dialed: bool,
+) -> Result<PeerAddr, Refused> {
     let (id, statik) = node(n);
-    let addr: SocketAddr = SocketAddr::from(([10, 0, 0, src], 4000));
+    let addr: SocketAddr = SocketAddr::from(([10, 0, 0, src], port));
     let m = Meet {
         node: id,
         statik,
@@ -207,6 +216,18 @@ fn grace_is_capped_per_source() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(24))]
 
+    /// Rules 37, 39: the direct-path index stays exact as paths move between peers, age out
+    /// of a peer's list and leave with an evicted peer.
+    #[test]
+    fn the_direct_path_index_stays_exact(ops in prop::collection::vec((0u16..1300, 0u8..4, 0u16..6), 1..1500)) {
+        let mut peers = Peers::default();
+        for (i, op) in ops.into_iter().enumerate() {
+            let now = LATER + Duration::from_millis(i as u64);
+            meet_on(&mut peers, now, op, false).unwrap();
+            index_matches(&peers)?;
+        }
+    }
+
     /// Invariant 8: addresses recycle as peers are evicted, never one a connection names,
     /// and they never run out while unheld peers can be evicted.
     #[test]
@@ -259,6 +280,21 @@ proptest! {
             }
         }
     }
+}
+
+/// The direct-path index names exactly the peers whose paths hold each direct path.
+fn index_matches(peers: &Peers) -> Result<(), TestCaseError> {
+    let mut seen = BTreeMap::new();
+    for (n, p) in peers.iter() {
+        for path in p.paths.iter().filter(|q| matches!(q, Path::Direct(_))) {
+            prop_assert!(
+                seen.insert(*path, *n).is_none(),
+                "case=a direct path in two peers"
+            );
+        }
+    }
+    prop_assert_eq!(&seen, &peers.by_direct);
+    Ok(())
 }
 
 fn count(peers: &Peers, now: Duration) -> BTreeMap<Source, usize> {

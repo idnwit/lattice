@@ -61,8 +61,8 @@ impl LinkCore {
             || matches!(origin.path(), Path::Relay(_))
             || self
                 .peers
-                .iter()
-                .any(|(_, p)| p.connections > 0 && p.paths.contains(&origin.path()))
+                .at_direct(origin.path())
+                .is_some_and(|(_, p)| p.connections > 0)
     }
 
     /// Rules 14–16. The open share while it lasts; then, under load, a verified `tag`, a
@@ -378,12 +378,14 @@ impl LinkCore {
     pub(super) fn on_unknown_index(&mut self, now: Duration, origin: Origin, index: SessionIndex) {
         let named =
             |slot: Option<&Slot>| matches!(slot, Some(Slot::Session(s)) if s.remote() == index);
-        let found = self.peers.iter().find(|(n, p)| {
-            p.paths.contains(&origin.path())
-                && origin.src().is_none_or(|src| src == **n)
-                && p.sessions.iter().any(|i| named(self.slots.get(i)))
-        });
-        let Some((node, peer)) = found else {
+        // One lookup, never a scan: the `RECV` `src`, or the owner of a direct path.
+        let found = match origin.src() {
+            Some(src) => self.peers.get(&src).map(|p| (src, p)),
+            None => self.peers.at_direct(origin.path()),
+        };
+        let Some((node, peer)) = found.filter(|(_, p)| {
+            p.paths.contains(&origin.path()) && p.sessions.iter().any(|i| named(self.slots.get(i)))
+        }) else {
             return;
         };
         let quiet = peer
@@ -393,7 +395,6 @@ impl LinkCore {
         if quiet || !peer.held(now) {
             return;
         }
-        let node = *node;
         self.start_attempt(now, node, Some(origin.path()));
     }
 }
