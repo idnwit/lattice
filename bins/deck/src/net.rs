@@ -6,7 +6,7 @@
 //! Pairing serves on it and links dial from it, so the deck holds one registration per
 //! relay (01-transport.md, Connect sequence step 8). Every link, relay or direct, goes over
 //! this one socket ([`QuicTransport::dial_at`]; 12-node.md, rule 8). The link's handle
-//! holds the relay config.
+//! holds the relay config and trusts the paired workers ([`crate::trust`]).
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -25,6 +25,8 @@ pub(crate) struct DeckNet {
     transport: Arc<QuicTransport>,
     /// The node's address, advertised IP and relay statuses.
     link: LinkHandle,
+    /// The paired workers' NodeIds, which the link trusts.
+    paired: watch::Sender<Vec<NodeId>>,
     /// The home relay's `host:port` and status; `None` with relay `none`.
     home: Option<(HostPort, watch::Receiver<RelayStatus>)>,
     /// The home relay was unpinned at bind: its first contact pins it (rule 31).
@@ -56,14 +58,22 @@ impl DeckNet {
         let (parts, link) = lattice_link::bind(config).await.map_err(code)?;
         let transport = QuicTransport::start(parts).map_err(code)?;
         let status = link.home();
+        let (paired, list) = watch::channel(crate::trust::paired(&files).unwrap_or_default());
+        tokio::spawn(crate::trust::follow(link.clone(), list));
         tracing::info!(relay = %settings.relay(), "deck transport bound");
         Ok(Self {
             files,
             transport: Arc::new(transport),
             link,
+            paired,
             home: at.zip(status),
             pin_home: settings.home_id().is_none(),
         })
+    }
+
+    /// A worker paired: the link trusts the new list (15-link.md › Handle).
+    pub(crate) fn workers_changed(&self) {
+        crate::trust::reread(&self.files, &self.paired);
     }
 
     /// The transport pairing serves on.
