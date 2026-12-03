@@ -25,8 +25,10 @@ fn an_empty_file_shows_the_defaults_unmodified() {
         relay_modified: None,
         relay_error: None,
         relay_id: None,
+        relay_id_error: None,
         direct: true,
         direct_modified: None,
+        direct_error: None,
     };
     assert_eq!(rows, want);
 }
