@@ -48,6 +48,7 @@ Owner specs: `docs/architecture/05-deck.md`, `docs/specs/03-sessions.md`,
 | [`Link`], [`LinkPhase`], [`LinkEvent`], [`LinkAction`], [`InputFate`] | The deck's one reconnect supervisor, sans-IO (`docs/architecture/10-netcore.md` › Link (deck)). |
 | [`Notices`], [`Notice`], [`input_label`] | Each pane's input notice while the link is stalled or down (`docs/specs/02-connectivity.md`). |
 | [`DeckFiles`], [`WorkerList`] | The deck key and the paired workers in `<data dir>/deck`. |
+| [`ActiveWorker`] | The worker the deck links to and shows: the latest on start, then the rail's pick. |
 | [`DeckSettings`], [`DeckRelay`], [`Stored`], [`add_pin`], [`remove_pin`] | Connectivity keys of `deck/settings.toml` and relay id pins (`docs/specs/10-settings.md`, rules 29–31a; D54). |
 | [`write_setting`], [`Setting`], [`Scope`] | The editor's write of `relay` and `direct` to one scope (`docs/specs/10-settings.md`, rule 29c). |
 | [`status_block`], [`HomeTracker`], [`RelayTest`], [`StatusBlock`] | The Settings › Connectivity Status block, sans-IO (`docs/specs/02-connectivity.md`, rules 25–28). |

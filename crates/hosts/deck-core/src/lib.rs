@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 #![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 
+mod active;
 mod calls;
 mod connectivity;
 mod files;
@@ -15,6 +16,7 @@ mod status;
 mod wire;
 mod workers;
 
+pub use active::{ActiveWorker, Selected};
 pub use calls::LinkCaller;
 pub use connectivity::{
     Bind, HomeReport, HomeTracker, Mark, REGISTER_TIMEOUT, RelayTest, RttLevel, StatusBlock,
