@@ -83,7 +83,7 @@ impl Dh for X25519 {
     }
 
     fn set(&mut self, privkey: &[u8]) {
-        if let Ok(secret) = <[u8; 32]>::try_from(privkey) {
+        if let Some(secret) = privkey.first_chunk::<32>().copied() {
             *self.secret = secret;
             self.public = MontgomeryPoint::mul_base_clamped(secret).to_bytes();
         }
@@ -105,8 +105,9 @@ impl Dh for X25519 {
     }
 
     /// Rule 5: a result that is all zero (a small-order public key) aborts the handshake.
+    /// `snow` passes its whole key buffer: the key is its first 32 bytes.
     fn dh(&self, pubkey: &[u8], out: &mut [u8]) -> Result<(), Error> {
-        let public = <[u8; 32]>::try_from(pubkey).map_err(|_| Error::Dh)?;
+        let public = *pubkey.first_chunk::<32>().ok_or(Error::Dh)?;
         let shared = Zeroizing::new(MontgomeryPoint(public).mul_clamped(*self.secret).to_bytes());
         if bool::from(shared.ct_eq(&[0; 32])) {
             return Err(Error::Dh);
