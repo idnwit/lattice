@@ -18,6 +18,14 @@ addresses. The L1 adapter that `lattice-quic` runs over (D64).
   holds, grace and eviction, rekeys and key life, `UNKNOWN_INDEX`, and the dial flow ([`LinkCall::Reach`]: a probe and an `INIT` in one
   flight, `REGISTER` only after a matching `COOKIE`). [`Entropy`] is the OS in production and
   a seed in tests.
+- [`bind`] and [`LinkHandle`]: the bins' side of the link (15-link.md › Handle). `bind`
+  takes a [`LinkConfig`] (relay, direct, or direct on the LAN), binds the socket and returns
+  the [`LinkParts`] that `QuicTransport::start` runs on, with a cloneable handle:
+  `set_home`, `home` and `relay_statuses`, `trust`, `local_addr` and `advertise_ip`. The
+  handle reaches the owner task through the [`LinkPort`].
+- [`HomeRelay`], [`RelayStatus`], [`Registration`], [`RelayError`]: where a node registers
+  and how each registration stands (`docs/specs/02-connectivity.md` › Relay status; moved
+  from `lattice-transport`).
 - [`LinkSocket`]: the socket shell, the node's one UDP socket on tokio. It binds, receives,
   and sorts each send into [`Sent`]: done, `WouldBlock` (the owner holds the datagram) or a
   failure with its error kind (a lost packet, 12-node.md, rule 7). The owner loop of
@@ -29,15 +37,16 @@ Owner docs: `docs/architecture/15-link.md` (crate boundary, steps),
 Not responsible for:
 
 - QUIC. Only `lattice-quic` names `quinn-proto` types; its `Node` is the one caller of
-  [`NetCore`] (D56).
+  [`NetCore`] and [`LinkCore`] (D56), and its owner task drains the [`LinkPort`].
 - The relay wire and the registration FSM: `lattice-relay-proto`.
 - The session crypto: the `CryptoResolver` on `snow`, the handshake messages, the handshake
   budget, sessions and their replay window live in `lattice-link-session`.
 - Clocks and randomness, and I/O beyond the socket shell. Every event carries `now` and
   `wall`; the owner task of `lattice-quic` drives the [`LinkSocket`].
 
-[`LinkCore`] is inert in production until D64 step 6: `Node` never routes a datagram to it.
-The `LinkHandle` lands in a later step (15-link.md › Steps).
+[`LinkCore`] is inert in production until D64 step 6: `Node` never routes a datagram to it;
+only `trust` reaches it. `set_home` still goes to [`NetCore`], and `reach` joins the handle
+in step 6 (15-link.md › Handle).
 The LAN list (12-node.md, rule 19a) lands with M2.5.
 
 ## Design

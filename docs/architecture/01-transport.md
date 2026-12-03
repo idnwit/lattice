@@ -176,7 +176,7 @@ Design, rules, timers and invariants: [10-netcore.md](10-netcore.md). Scenarios 
 
 ## Connect sequence
 
-Per-node home relay, dial via the target's relay (D49), one address form (D54). Steps 1–3 and 6–8 are implemented in `lattice-quic` (M2.8), for a node with a home relay. A host hands a peer's relay to the transport with `QuicTransport::add_peer_relay`. User-visible rules: [specs/02-connectivity.md](../specs/02-connectivity.md) › Relay.
+Per-node home relay, dial via the target's relay (D49), one address form (D54). Steps 1–3 and 6–8 are implemented in `lattice-quic` (M2.8), for a node with a home relay. A host hands a peer's relay to the transport with `QuicTransport::dial_at` (`add_peer_relay` is gone since D64 step 5; `LinkHandle::reach` replaces both in step 6). User-visible rules: [specs/02-connectivity.md](../specs/02-connectivity.md) › Relay.
 
 D64 replaces this paragraph: `lattice-link` sends a contact one flight of an anonymous relay probe and a Noise_IK `INIT`, and QUIC opens only over the link peer (16-link-handshake.md › Dial flow). Until then: `QuicTransport::dial_at` runs both legs of the dial rule race on the node's one socket and cancels the loser (specs/02-connectivity.md, rule 19a; D56; 12-node.md, rule 7). A relay target is registered at as an extra registration, or through the home registration when `host:port` is the home relay. A direct target gets QUIC from the same socket. `latticed` and the deck dial contacts only through it. M2.13 shipped the race with a separate transport per dial for the other path kind; M2.14(c) removed it.
 
