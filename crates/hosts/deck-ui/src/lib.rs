@@ -3,6 +3,7 @@
 pub mod components;
 pub mod fonts;
 pub mod layout;
+pub mod settings;
 pub mod style;
 pub mod tokens;
 pub mod workspace;

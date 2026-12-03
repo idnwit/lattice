@@ -5,7 +5,8 @@
 //! window width; `LATTICE_DECK_LAYOUT=mobile` opens a phone-sized
 //! (390×844) window. `LATTICE_GALLERY=poc` shows the workspace PoC (tabs,
 //! `+` menu, splits, app picker, close confirmation) instead; `LATTICE_GALLERY=link` shows
-//! the link states (`stalled` glyph and text, Link chip, Link notice).
+//! the link states (`stalled` glyph and text, Link chip, Link notice); `LATTICE_GALLERY=settings`
+//! shows Settings › Connectivity.
 #![allow(
     clippy::print_stdout,
     reason = "example binary: may print, as binaries do (engineering.md, Lints)"
@@ -36,6 +37,7 @@ fn main() -> std::process::ExitCode {
     let root = match std::env::var("LATTICE_GALLERY").as_deref() {
         Ok("poc") => Root::of::<app::PocGallery>(),
         Ok("link") => Root::of::<app::LinkGallery>(),
+        Ok("settings") => Root::of::<app::SettingsGallery>(),
         _ => Root::of::<app::Gallery>(),
     };
     run_app(AppSource::Rust(root), options)
