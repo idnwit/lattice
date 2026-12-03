@@ -1,4 +1,4 @@
-exports = ["transport", "sync-proto", "quic", "relay-proto"]
+exports = ["transport", "sync-proto", "quic", "relay-proto", "link"]
 [[brick]]
 name = "transport"
 members = ["path:transport/"]
@@ -22,7 +22,7 @@ desc = "sans-IO Node over quinn-proto on the link's NetCore, one owner task per 
 [[brick]]
 name = "link"
 members = ["path:link/"]
-desc = "sans-IO NetCore and LinkCore (relay registrations, link peers, peer pings, paths), virtual peer addresses and the UDP socket shell under the QUIC node (D64)"
+desc = "sans-IO NetCore and LinkCore (relay registrations, link peers, peer pings, paths), the relay types, virtual peer addresses, the UDP socket shell under the QUIC node and the LinkHandle the bins hold (D64)"
 
 [[brick]]
 name = "link-session"
@@ -47,7 +47,7 @@ reason = "the link registers with relays, pings peers and wraps SEND/RECV"
 [[rule]]
 from = "link"
 to = "transport"
-reason = "the link reports relay statuses and errors in the transport contract's types"
+reason = "the link reports errors in the transport contract's TransportError"
 
 [[rule]]
 from = "quic"
@@ -86,7 +86,7 @@ reason = "registers with relays, pings peers, wraps SEND and unwraps RECV"
 from = "link"
 to = "transport"
 kinds = ["uses"]
-reason = "HomeRelay, RelayStatus, RelayError and TransportError"
+reason = "TransportError; the relay types moved into the link (D64 step 5)"
 
 [[link]]
 from = "quic"
