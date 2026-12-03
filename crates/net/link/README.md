@@ -42,8 +42,12 @@ Not responsible for:
   `wall`; the owner task of `lattice-quic` drives the [`LinkSocket`].
 
 Since D64 step 6 every datagram the node reads goes through [`LinkCore`], and QUIC runs only
-over link peers (15-link.md, rules 15–19). Path lists, `select` and punching come with step 7.
-The LAN list (12-node.md, rule 19a) lands with M2.5.
+over link peers (15-link.md, rules 15–19). Since step 7 (M2.5) each peer has a path list
+and a current path that `select` picks every tick (13-path-control.md, rules 21–25):
+connected peers swap `CANDIDATES` records and punch to direct paths, and fall back to the
+relay when one dies (rules 26–36). QUIC sees one [`PeerAddr`] and never learns the path.
+[`Lan`] lists the LAN candidates in the socket shell (`if-addrs`, rule 26); the owner hands
+them to [`LinkCore::set_lan`].
 
 ## Design
 

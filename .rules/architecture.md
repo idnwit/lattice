@@ -41,7 +41,7 @@ crates/
     transport [lattice-transport]      contract  Transport/Conn traits, PathInfo, LinkStatus
     relay-proto [lattice-relay-proto]  contract  relay codec, token table, relay engine
     sync-proto [lattice-sync-proto]    contract  sync wire messages, framing
-    link [lattice-link]                adapter   LinkCore: registrations, sessions, link peers, dial flow, pings, socket shell, relay types, LinkHandle (D64 steps 1–6); planned: paths, punching
+    link [lattice-link]                adapter   LinkCore: registrations, sessions, link peers, dial flow, pings, socket shell, relay types, LinkHandle, path list, select, candidates, punching, LAN list (D64 steps 1–7)
     link-session [lattice-link-session] contract Noise_IK on snow, mac1, mac2, cookies, handshake budget, sessions (D64 step 3)
     quic [lattice-quic]                adapter   one owner task per node over quinn-proto (D56), on lattice-link
   apps/     lib, platform

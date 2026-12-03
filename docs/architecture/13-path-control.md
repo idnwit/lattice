@@ -94,7 +94,7 @@ CANDIDATES  inner record 0x04 of a session DATA (16-link-handshake.md › Wire)
             [0x04][seq 8][n 1][addr 18 × n]
 ```
 
-The signed form `[0x32][dst node_id 32][seq 8][n 1][addr 18 × n][sig 64]` on branch `feat/hole-punch` is never sent (D63, amended by D64). Its codec stays unused until D64 step 7, which keeps its address list body for this record and deletes `SignedCandidates`.
+The signed form `[0x32][dst node_id 32][seq 8][n 1][addr 18 × n][sig 64]` of branch `feat/hole-punch` was never sent (D63, amended by D64). D64 step 7 kept its address list body for this record and deleted `SignedCandidates`.
 
 26. Candidates of a node, in this order: the observed address of each registration that has one (home first), then each LAN address. A LAN address is an address of an interface that is up and not loopback, in the socket's family, with the socket's port. A socket bound to one IP has only that one. Duplicates drop; the first `MAX_CANDIDATES` stay. The owner loop lists the interfaces at start and on each network change (12-node.md, rule 19a). IPv6 dual stack and port mapping are later.
 27. Wire: `seq` is a big-endian `u64`. `addr` is 16 bytes of IPv6 (IPv4 as v4-mapped), then a 2-byte big-endian port. A record with `n > MAX_CANDIDATES`, fewer bytes than its fields, or an address with port 0, an unspecified, multicast or IPv4 broadcast IP, is dropped whole. Bytes after the last `addr` are ignored. At most 154 bytes.
