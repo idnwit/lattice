@@ -144,6 +144,11 @@ impl Budget {
         true
     }
 
+    #[cfg(test)]
+    pub(super) fn trusted_taken(&self) -> u32 {
+        self.trusted
+    }
+
     /// Rule 22: at most one `UNKNOWN_INDEX` per second per source, 64 node-wide.
     pub(super) fn allow_unknown_index(&mut self, now: Duration, source: Source) -> bool {
         self.roll(now);
