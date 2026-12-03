@@ -75,7 +75,7 @@ Row 3: agent chips — running: `agent/bg` fill, `agent/fg` text, diamond; idle:
 ## Worker rail
 
 Vertical list of 2-letter monograms (`B1`, `G2`, `MM`) plus `∗` (all workers). Each shows a state glyph and a `waiting` count badge. `⌘1–9` selects.
-The Settings button (`gear` icon, same size as a rail entry, `r/6`, `aria-label="Settings"`) is pinned to the bottom, below a 1px `line` divider `sp/6` wide. Active (Settings tab focused): `bg/2` + 1px `line/strong` border + 2px left bar in `fg/muted` (≥ 3:1 non-text contrast on `bg/0`). Never `accent`: the accent bar marks the active worker.
+The Settings button (`gear` icon, same size as a rail entry, `r/6`, `aria-label="Settings"`) is pinned to the bottom, below a 1px `line` divider `sp/6` wide. Active (Settings tab focused): `bg/2` + 1px `line/strong` border + 2px left bar in `fg/muted` (≥ 3:1 non-text contrast on `bg/0`). Never `accent`: accent marks focus, cursor and primary action only. The active worker's entry uses the same selected look (Interaction states).
 
 ## Port row
 
@@ -201,7 +201,7 @@ Applies to every clickable or focusable element: button, segment, rail entry, ta
 
 Rules:
 
-- Hover uses `bg/2`, except a secondary button, which hovers on `bg/3` because it rests on `bg/2` (owner decision). Selected uses `bg/3`. Other hovers never use `bg/3`. The App menu row used `bg/3` for hover and is fixed to `bg/2`.
+- Hover uses `bg/2`, except a secondary button, which hovers on `bg/3` because it rests on `bg/2` (owner decision). Selected uses `bg/3`, except a worker rail entry (`bg/2`, below). Other hovers never use `bg/3`. The App menu row used `bg/3` for hover and is fixed to `bg/2`.
 - Focus is the only accent on a control. Accent marks focus, cursor, and primary action only.
 - State is shape + hue, never hue alone. Selected has a shape (fill and bar or ring), not only a colour change. Disabled is shown by opacity and by its text reason, not by colour.
 - Every state change for a focusable element has a keyboard path. Focus is visible on keyboard use.
@@ -214,7 +214,7 @@ Rules:
 |---|---|
 | Button (all variants) | default, hover, focus, pressed, disabled + reason |
 | Segmented control (TTY / Visual, Session / Worker / All) | each segment: default, hover, focus, pressed, selected, disabled. Selected is `bg/3` + `fg` |
-| Worker rail entry (`B1`, `∗`, Settings) | default, hover (`bg/2`), focus ring, pressed, selected (`bg/2` + 2px left bar in `fg/muted`, per the rail rules), disabled |
+| Worker rail entry (`B1`, `∗`, Settings) | default, hover (`bg/2`), focus ring, pressed, selected (`bg/2` + 1px `line/strong` border + 2px left bar in `fg/muted`, never `accent`; owner decision), disabled |
 | Worker card action (`+ Session`, `+ Agent`) | default, hover, focus, pressed, disabled + reason (e.g. `Worker asleep`) |
 | Session row, tool tab, tab | default, hover, focus, pressed, selected (per the component's own mark) |
 | Menu row (context menu, App menu, palette result) | default, hover `bg/2`, focus, pressed, selected `bg/3`, disabled + reason |
