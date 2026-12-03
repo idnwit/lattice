@@ -84,16 +84,32 @@ pub struct RelayStatus {
     relay: SocketAddr,
     relay_id: Option<NodeId>,
     registration: Registration,
+    home: bool,
 }
 
 impl RelayStatus {
-    /// The status of the registration at `relay`.
+    /// The status of an extra registration at `relay`: a peer's relay (specs/02-connectivity.md,
+    /// rule 20).
     pub fn new(relay: SocketAddr, relay_id: Option<NodeId>, registration: Registration) -> Self {
         Self {
             relay,
             relay_id,
             registration,
+            home: false,
         }
+    }
+
+    /// The status of the home registration at `relay` (15-link.md › Handle).
+    pub fn home(relay: SocketAddr, relay_id: Option<NodeId>, registration: Registration) -> Self {
+        Self {
+            home: true,
+            ..Self::new(relay, relay_id, registration)
+        }
+    }
+
+    /// Whether this is the home relay's registration.
+    pub fn is_home(&self) -> bool {
+        self.home
     }
 
     /// UDP address of the relay.

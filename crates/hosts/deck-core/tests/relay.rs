@@ -53,9 +53,10 @@ mod relay {
             let config = LinkConfig::relay(deck_key(), HomeRelay::unpinned(relay), bind);
             let (parts, link) = lattice_link::bind(config).await.unwrap();
             let transport = QuicTransport::start(parts).unwrap();
-            let mut status = link.home().unwrap();
-            let registered =
-                status.wait_for(|s| matches!(s.registration(), Registration::Registered { .. }));
+            let mut status = link.home();
+            let registered = status.wait_for(|s| {
+                s.is_some_and(|s| matches!(s.registration(), Registration::Registered { .. }))
+            });
             tokio::time::timeout(STEP, registered)
                 .await
                 .unwrap()

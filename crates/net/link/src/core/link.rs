@@ -28,6 +28,8 @@ mod tests_dos;
 #[cfg(test)]
 mod tests_guard;
 #[cfg(test)]
+mod tests_home;
+#[cfg(test)]
 mod tests_life;
 #[cfg(test)]
 mod tests_ping;
@@ -220,8 +222,9 @@ pub enum LinkCall {
     },
     /// Replace the trusted set (rules 14, 32).
     Trust(Vec<NodeId>),
-    /// Register at this relay from now on (specs/10-settings.md, rule 35).
-    SetHome(HomeRelay),
+    /// Register at this relay from now on, or at none (specs/10-settings.md, rules 29a,
+    /// 35; 15-link.md › Handle).
+    SetHome(Option<HomeRelay>),
 }
 
 /// What a dial reached (rules 45–46).
@@ -297,8 +300,8 @@ pub enum LinkOutput {
         /// The answer.
         reply: LinkReply,
     },
-    /// Every registration's status, the home relay first, after a change
-    /// (specs/02-connectivity.md, Relay status).
+    /// Every registration's status, the home relay first when there is one
+    /// ([`RelayStatus::is_home`]), after a change (specs/02-connectivity.md, Relay status).
     Relays(Vec<RelayStatus>),
 }
 
@@ -486,7 +489,7 @@ impl LinkCore {
         delivery
     }
 
-    /// Every registration's status, the home relay first.
+    /// Every registration's status, the home relay first when there is one.
     pub fn relay_statuses(&self) -> Vec<RelayStatus> {
         self.relays_shown.clone()
     }

@@ -131,7 +131,7 @@ async fn a_home_relay_change_re_registers_without_rebinding() {
 async fn direct_mode_has_no_home_relay() {
     let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
     let (_t, link) = start(LinkConfig::direct(key(1), bind).unwrap()).await;
-    assert!(link.home().is_none());
+    assert!(link.home().borrow().is_none());
     assert!(link.relay_statuses().is_empty());
 }
 
@@ -183,11 +183,13 @@ async fn an_unpinned_node_pins_the_relay_id_on_first_contact() {
     let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
     let unpinned = HomeRelay::unpinned(relay.addr());
     let (worker, worker_link) = start(LinkConfig::relay(key(1), unpinned, bind)).await;
-    let mut status = worker_link.home().unwrap();
-    let registered =
-        status.wait_for(|s| matches!(s.registration(), Registration::Registered { .. }));
-    let got = *tokio::time::timeout(Duration::from_secs(5), registered)
+    let mut status = worker_link.home();
+    let registered = status.wait_for(|s| {
+        s.is_some_and(|s| matches!(s.registration(), Registration::Registered { .. }))
+    });
+    let got = tokio::time::timeout(Duration::from_secs(5), registered)
         .await
+        .unwrap()
         .unwrap()
         .unwrap();
     assert_eq!(got.relay_id(), relay.relay_id());

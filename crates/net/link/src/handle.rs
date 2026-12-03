@@ -105,7 +105,7 @@ pub struct PortCall {
 pub struct LinkPort {
     calls: mpsc::Receiver<PortCall>,
     all: watch::Sender<Vec<RelayStatus>>,
-    home: Option<watch::Sender<RelayStatus>>,
+    home: watch::Sender<Option<RelayStatus>>,
 }
 
 impl LinkPort {
@@ -119,16 +119,16 @@ impl LinkPort {
         self.calls.try_recv().ok()
     }
 
-    /// Publishes every registration's status, the home relay first. The home watch changes
-    /// only when the home status did (12-node.md, rule 19).
+    /// Publishes every registration's status, the home relay first when there is one
+    /// ([`RelayStatus::is_home`]). The home watch changes only when the home status did
+    /// (12-node.md, rule 19).
     pub fn publish(&self, statuses: Vec<RelayStatus>) {
-        if let (Some(home), Some(first)) = (&self.home, statuses.first()) {
-            home.send_if_modified(|now| {
-                let changed = now != first;
-                *now = *first;
-                changed
-            });
-        }
+        let first = statuses.first().filter(|s| s.is_home()).copied();
+        self.home.send_if_modified(|now| {
+            let changed = *now != first;
+            *now = first;
+            changed
+        });
         self.all.send_replace(statuses);
     }
 }
@@ -156,7 +156,7 @@ pub struct LinkHandle {
     calls: mpsc::Sender<PortCall>,
     local_addr: SocketAddr,
     all: watch::Receiver<Vec<RelayStatus>>,
-    home: Option<watch::Receiver<RelayStatus>>,
+    home: watch::Receiver<Option<RelayStatus>>,
 }
 
 /// Binds the node's socket for `cfg`: the parts for `QuicTransport::start` and the handle.
@@ -170,15 +170,15 @@ pub async fn bind(cfg: LinkConfig) -> Result<(LinkParts, LinkHandle), TransportE
     let local_addr = socket.local_addr().map_err(io)?;
     let first = cfg
         .home
-        .map(|h| RelayStatus::new(h.addr(), h.relay_id(), Registration::Registering));
+        .map(|h| RelayStatus::home(h.addr(), h.relay_id(), Registration::Registering));
     let (all_tx, all) = watch::channel(first.into_iter().collect());
-    let home_tx = first.map(watch::Sender::new);
+    let (home_tx, home) = watch::channel(first);
     let (calls_tx, calls) = mpsc::channel(CALL_CAPACITY);
     let handle = LinkHandle {
         calls: calls_tx,
         local_addr,
         all,
-        home: home_tx.as_ref().map(watch::Sender::subscribe),
+        home,
     };
     let port = LinkPort {
         calls,
@@ -196,9 +196,21 @@ pub async fn bind(cfg: LinkConfig) -> Result<(LinkParts, LinkHandle), TransportE
 }
 
 impl LinkHandle {
-    /// Registers at `relay` from now on, on the same socket (specs/10-settings.md, rule 35).
-    /// Returns once the statuses show it; `false` when the node is gone.
+    /// Registers at `relay` from now on, on the same socket, also on a node bound without
+    /// one (specs/10-settings.md, rules 29a, 35). Returns once the statuses show it; `false`
+    /// when the node is gone.
     pub async fn set_home(&self, relay: HomeRelay) -> bool {
+        self.home_to(Some(relay)).await
+    }
+
+    /// Ends the home registration: relay `none` (specs/10-settings.md, rule 29a). While a
+    /// dial or a peer path uses it, it stays as an extra registration (15-link.md › Handle).
+    /// Returns once the statuses show it; `false` when the node is gone.
+    pub async fn clear_home(&self) -> bool {
+        self.home_to(None).await
+    }
+
+    async fn home_to(&self, relay: Option<HomeRelay>) -> bool {
         matches!(
             self.ask(LinkCall::SetHome(relay)).await,
             Ok(LinkReply::HomeSet)
@@ -237,13 +249,16 @@ impl LinkHandle {
     }
 
     /// The home registration's status, updated on each change: the relay id once pinned
-    /// (specs/10-settings.md, rule 39), a relay id error. `None` in direct-only mode.
-    pub fn home(&self) -> Option<watch::Receiver<RelayStatus>> {
+    /// (specs/10-settings.md, rule 39), a relay id error. `None` while there is no home
+    /// relay; the watch lives as long as the node, across [`Self::set_home`] and
+    /// [`Self::clear_home`] (15-link.md › Handle).
+    pub fn home(&self) -> watch::Receiver<Option<RelayStatus>> {
         self.home.clone()
     }
 
-    /// Every relay registration's status, the home relay first; empty in direct mode until
-    /// a dial registers at a peer's relay (specs/02-connectivity.md, Relay status).
+    /// Every relay registration's status, the home relay first when there is one
+    /// ([`RelayStatus::is_home`]); empty with no home relay until a dial registers at a
+    /// peer's relay (specs/02-connectivity.md, Relay status).
     pub fn relay_statuses(&self) -> Vec<RelayStatus> {
         self.all.borrow().clone()
     }
@@ -323,8 +338,10 @@ mod tests {
         let cfg = LinkConfig::relay(key(1), relay, "127.0.0.1:0".parse().unwrap());
         let (mut parts, handle) = bind(cfg).await.unwrap();
         assert_ne!(handle.local_addr().port(), 0, "a :0 bind resolves");
-        let home = handle.home().unwrap();
-        assert_eq!(home.borrow().registration(), Registration::Registering);
+        let home = handle.home();
+        let first = home.borrow().unwrap();
+        assert_eq!(first.registration(), Registration::Registering);
+        assert!(first.is_home());
         assert_eq!(handle.relay_statuses().len(), 1);
 
         let asked = tokio::spawn({
@@ -346,6 +363,7 @@ mod tests {
         drop(parts);
         assert_eq!(handle.trust(Vec::new()).await, Err(TransportError::Closed));
         assert!(!handle.set_home(relay).await, "no node, no home");
+        assert!(!handle.clear_home().await, "no node, no clear");
     }
 
     /// The home watch changes only when the home status did (12-node.md, rule 19).
@@ -354,7 +372,7 @@ mod tests {
         let relay = HomeRelay::unpinned("127.0.0.1:9".parse().unwrap());
         let cfg = LinkConfig::relay(key(1), relay, "127.0.0.1:0".parse().unwrap());
         let (parts, handle) = bind(cfg).await.unwrap();
-        let mut home = handle.home().unwrap();
+        let mut home = handle.home();
         let same = handle.relay_statuses();
         let other = RelayStatus::new(
             "127.0.0.1:8".parse().unwrap(),
@@ -366,9 +384,28 @@ mod tests {
         assert_eq!(handle.relay_statuses().len(), 2);
         let observed = "127.0.0.1:7".parse().unwrap();
         let registered =
-            RelayStatus::new(relay.addr(), None, Registration::Registered { observed });
+            RelayStatus::home(relay.addr(), None, Registration::Registered { observed });
         parts.port.publish(vec![registered]);
         assert!(home.has_changed().unwrap());
-        assert_eq!(*home.borrow_and_update(), registered);
+        assert_eq!(*home.borrow_and_update(), Some(registered));
+    }
+
+    /// 15-link.md › Handle: a node bound without a relay has a home watch; it shows a home
+    /// relay once one is set, and `None` again once it is cleared, while an extra stays.
+    #[tokio::test]
+    async fn the_home_watch_exists_without_a_relay() {
+        let cfg = LinkConfig::direct(key(1), "127.0.0.1:0".parse().unwrap()).unwrap();
+        let (parts, handle) = bind(cfg).await.unwrap();
+        let mut home = handle.home();
+        assert_eq!(*home.borrow_and_update(), None);
+        let at = "127.0.0.1:9".parse().unwrap();
+        let set = RelayStatus::home(at, None, Registration::Registering);
+        parts.port.publish(vec![set]);
+        assert_eq!(*home.borrow_and_update(), Some(set));
+        let extra = RelayStatus::new(at, None, Registration::Registering);
+        parts.port.publish(vec![extra]);
+        assert!(home.has_changed().unwrap());
+        assert_eq!(*home.borrow_and_update(), None, "an extra is no home");
+        assert_eq!(handle.relay_statuses(), vec![extra]);
     }
 }

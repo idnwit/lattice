@@ -29,7 +29,7 @@ pub(crate) struct DeckNet {
     /// The paired workers' NodeIds, which the link trusts.
     paired: watch::Sender<Vec<NodeId>>,
     /// The home relay's `host:port` and status; `None` with relay `none`.
-    home: Option<(HostPort, watch::Receiver<RelayStatus>)>,
+    home: Option<(HostPort, watch::Receiver<Option<RelayStatus>>)>,
     /// The home relay was unpinned at bind: its first contact pins it (rule 31).
     pin_home: bool,
 }
@@ -67,7 +67,7 @@ impl DeckNet {
             transport: Arc::new(transport),
             link,
             paired,
-            home: at.zip(status),
+            home: at.map(|at| (at, status)),
             pin_home: settings.home_id().is_none(),
         })
     }
@@ -105,13 +105,13 @@ impl DeckNet {
         let mut status = status.clone();
         loop {
             let now = *status.borrow_and_update();
-            match now.registration() {
-                Registration::Registered { .. } => {
-                    self.keep_home_pin(at, now.relay_id());
+            match now.map(|s| (s.registration(), s.relay_id())) {
+                Some((Registration::Registered { .. }, id)) => {
+                    self.keep_home_pin(at, id);
                     return Ok(Contact::new(me, at.clone()));
                 }
-                Registration::Failed(e) => return Err(e.code().to_owned()),
-                Registration::Registering => {}
+                Some((Registration::Failed(e), _)) => return Err(e.code().to_owned()),
+                Some((Registration::Registering, _)) | None => {}
             }
             if status.changed().await.is_err() {
                 return Err("transport.closed".to_owned());

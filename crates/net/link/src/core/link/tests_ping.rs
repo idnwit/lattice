@@ -165,7 +165,11 @@ fn a_home_change_publishes_the_statuses_before_its_reply() {
         Registration::Registered { .. }
     ));
     let (to, id) = p.relay(s).unwrap();
-    p.command(a, CallId::new(7), LinkCall::SetHome(HomeRelay::new(to, id)));
+    p.command(
+        a,
+        CallId::new(7),
+        LinkCall::SetHome(Some(HomeRelay::new(to, id))),
+    );
     let outs = p.outputs(a);
     let relays = outs
         .iter()

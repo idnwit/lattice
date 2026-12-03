@@ -201,6 +201,13 @@ impl LinkCore {
 
     /// Ends extra registrations no dial or peer uses (rule 47), and expired cookies.
     fn prune(&mut self, now: Duration) {
+        self.prune_regs();
+        self.given
+            .retain(|_, (_, at)| now < at.saturating_add(COOKIE_LIFE));
+    }
+
+    /// Ends extra registrations no dial or peer uses (rule 47).
+    pub(super) fn prune_regs(&mut self) {
         let used: Vec<Path> = self
             .dials
             .iter()
@@ -209,7 +216,5 @@ impl LinkCore {
             .filter(|p| matches!(p, Path::Relay(_)))
             .collect();
         self.regs.prune(|addr| used.contains(&Path::relay(addr)));
-        self.given
-            .retain(|_, (_, at)| now < at.saturating_add(COOKIE_LIFE));
     }
 }
