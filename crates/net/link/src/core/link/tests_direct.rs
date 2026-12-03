@@ -200,3 +200,32 @@ fn direct_on_again_punches_at_once() {
     assert!(!directs(&mut p, a, b).is_empty(), "case=punched again");
     assert_eq!(kind(&mut p, a, b), PathKind::Direct);
 }
+
+/// Rule 37: a responder session answered on a direct path before off never confirms after
+/// it: the `DATA` that would confirm it makes no direct path and no peer.
+#[test]
+fn direct_off_drops_an_unconfirmed_direct_responder_session() {
+    let mut p = Pipe::new();
+    let (a, b) = (p.add_node(1, None), p.add_node(2, None));
+    let node = p.id(b).unwrap();
+    let addr = p.addr(b).unwrap();
+    let call = CallId::new(904);
+    p.command(
+        a,
+        call,
+        LinkCall::Reach {
+            node,
+            addr,
+            pin: None,
+        },
+    );
+    // The raw `INIT` arrives and is answered; `a`'s `CONFIRM` is still on its way.
+    p.run_for(Duration::from_millis(15));
+    assert_eq!(sent(&p, RESP).len(), 1, "case=the RESP went");
+    assert_eq!(peer(&mut p, b, a), None, "case=not confirmed yet");
+    set_direct(&mut p, b, Direct::Off);
+    p.run_for(SEC);
+    let id = p.id(a).unwrap();
+    let paths = p.core(b).unwrap().peers.get(&id).map(|q| q.paths.clone());
+    assert_eq!(paths, None, "case=no peer, no direct path");
+}
