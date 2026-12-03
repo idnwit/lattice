@@ -112,13 +112,13 @@ TBD: what single-thread throughput must one owner reach (AEAD, header protection
 23. D64: the pipe and its `RelayEngine`s come from `lattice-link`'s `harness` feature, shared with the link's own harness (15-link.md › Harness). The harness drives two `Node`s directly, joined by a fake datagram pipe with an in-process `RelayEngine` (`lattice-relay-proto`). The test injects `now` and `wall` and pulls transmits as the loop does (rule 5). The pipe can drop, delay, rewrite source addresses, fail sends, and report `WouldBlock`. No tokio and no socket run.
 24. Seeds. In tests, every random source is seeded:
     - quinn-proto's endpoint RNG: `EndpointConfig::rng_seed` (`config/mod.rs:158`);
-    - connection IDs: a seeded `SeededCids` factory through `EndpointConfig::cid_generator` (`config/mod.rs:77`). quinn-proto's own generators call `rand::rng()` (`cid_generator.rs:80`, `:108`, `:138`);
+    - connection IDs: the nonce seed of `KeyedCids` through `EndpointConfig::cid_generator` (`config/mod.rs:77`). quinn-proto's own generators call `rand::rng()` (`cid_generator.rs:80`, `:108`, `:138`);
     - TLS: a rustls `CryptoProvider` whose `secure_random` is a seeded RNG (not in M2.14(b): it needs a "test fake" lock exception, and ring's key exchange stays random anyway; see the TBD below);
     - the `LinkCore`'s draws: boot id, ephemerals, indexes and nonces (16-link-handshake.md, rule 7).
 
     In production each seed comes from OS entropy: `Node` passes none, and quinn-proto seeds its RNG from the OS.
 
-    Connection IDs in production: quinn-proto's `HashedConnectionIdGenerator`, keyed from the node key. The key is blake3 `derive_key`, context `lattice/1 quic connection id`, over the node's signature of that context; its first 8 bytes, little endian. A random key would make a restarted node drop its peers' old packets as invalid. Then it could not reset them (rule 15). Check: `production_cids_validate_across_a_restart`.
+    Connection IDs: `KeyedCids` (`node/seed.rs`), 16 bytes. A 12-byte nonce, `blake3::keyed_hash(nonce_seed, counter)`, then a 4-byte tag, `blake3::keyed_hash(cid_key, nonce)`. The nonce seed is fresh per run: the OS in production, `Seeds::cids` in tests. `cid_key` is 32 bytes, blake3 `derive_key` with context `lattice/1 quic connection id` over the node's signature of that context. So a restarted node validates its old IDs and resets them (rule 15), and IDs do not link across restarts. `validate` compares the tag in constant time. quinn-proto's `HashedConnectionIdGenerator` was rejected: its 64-bit FxHash key falls to a few observed IDs, and its 3-byte nonce lets an observer harvest reset tokens. Check: `old_cids_validate_across_a_restart`, `foreign_and_forged_cids_are_refused`, `cids_do_not_repeat`.
 
     The `Node` sends a fixed 1200-byte UDP payload on every path, PMTUD off (01-transport.md, Paths rule 7); direct-only mode lost PMTUD with M2.14(b).
 
