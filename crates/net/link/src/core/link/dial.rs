@@ -147,6 +147,7 @@ impl LinkCore {
                 let reply = LinkReply::HomeSet;
                 self.outputs.push_back(LinkOutput::Reply { call, reply });
             }
+            LinkCall::TestHome => self.test_home(now, call),
         }
     }
 

@@ -4,13 +4,14 @@
 
 use crate::advertise;
 use crate::core::link::{LinkCall, LinkReply, Reached, Trusted};
-use crate::core::relay::{HomeRelay, Registration, RelayStatus};
+use crate::core::relay::{HomeRelay, Registration, RelayStatus, RelayTestError};
 use crate::lan::Lan;
 use crate::socket::LinkSocket;
 use lattice_key::{NodeId, NodeKey};
 use lattice_transport::TransportError;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, watch};
 
 /// Pending handle requests per node (12-node.md, rule 16; proposed).
@@ -234,7 +235,25 @@ impl LinkHandle {
     ) -> Result<Reached, TransportError> {
         match self.ask(LinkCall::Reach { node, addr, pin }).await? {
             LinkReply::Reached(r) => r,
-            LinkReply::Trusted(_) | LinkReply::HomeSet => Err(TransportError::Closed),
+            LinkReply::Trusted(_) | LinkReply::HomeSet | LinkReply::Tested(_) => {
+                Err(TransportError::Closed)
+            }
+        }
+    }
+
+    /// Runs `Test relay` (specs/02-connectivity.md, rule 28): a `KEEPALIVE` to the home
+    /// relay at once, or a `REGISTER` while unregistered. Answers the time to the home
+    /// relay's next `PONG` or `REG_OK`.
+    ///
+    /// # Errors
+    ///
+    /// `relay.timeout` after `RELAY_TEST_TIMEOUT` (5 s, the core's timer); a stopped home
+    /// registration's own code at once; `link.no_home` at once without a home relay;
+    /// `transport.closed` when the node is gone.
+    pub async fn test_home(&self) -> Result<Duration, RelayTestError> {
+        match self.ask(LinkCall::TestHome).await {
+            Ok(LinkReply::Tested(r)) => r,
+            Ok(_) | Err(_) => Err(RelayTestError::Closed),
         }
     }
 
@@ -273,7 +292,9 @@ impl LinkHandle {
     pub async fn trust(&self, nodes: Vec<NodeId>) -> Result<Trusted, TransportError> {
         match self.ask(LinkCall::Trust(nodes)).await? {
             LinkReply::Trusted(t) => Ok(t),
-            LinkReply::Reached(_) | LinkReply::HomeSet => Err(TransportError::Closed),
+            LinkReply::Reached(_) | LinkReply::HomeSet | LinkReply::Tested(_) => {
+                Err(TransportError::Closed)
+            }
         }
     }
 
@@ -295,117 +316,4 @@ impl LinkHandle {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use lattice_key::SecretKeyBytes;
-
-    fn key(seed: u8) -> NodeKey {
-        NodeKey::from_secret(SecretKeyBytes::new([seed; 32]))
-    }
-
-    #[test]
-    fn error_codes_are_stable_and_namespaced() {
-        assert_eq!(
-            ConfigError::NonLoopbackBind.code(),
-            "link.non_loopback_bind"
-        );
-    }
-
-    #[test]
-    fn non_loopback_bind_is_refused() {
-        for bad in [
-            "0.0.0.0:0",
-            "[::]:0",
-            "192.168.1.10:4433",
-            "[2001:db8::1]:0",
-        ] {
-            let addr = bad.parse().unwrap();
-            let got = LinkConfig::direct(key(1), addr).err();
-            assert_eq!(got, Some(ConfigError::NonLoopbackBind), "case={bad}");
-        }
-        for ok in ["127.0.0.1:0", "[::1]:0"] {
-            assert!(
-                LinkConfig::direct(key(1), ok.parse().unwrap()).is_ok(),
-                "case={ok}"
-            );
-        }
-    }
-
-    /// The handle answers what the owner answers; a gone owner fails every call.
-    #[tokio::test]
-    async fn the_handle_reaches_the_port_until_it_is_gone() {
-        let relay = HomeRelay::unpinned("127.0.0.1:9".parse().unwrap());
-        let cfg = LinkConfig::relay(key(1), relay, "127.0.0.1:0".parse().unwrap());
-        let (mut parts, handle) = bind(cfg).await.unwrap();
-        assert_ne!(handle.local_addr().port(), 0, "a :0 bind resolves");
-        let home = handle.home();
-        let first = home.borrow().unwrap();
-        assert_eq!(first.registration(), Registration::Registering);
-        assert!(first.is_home());
-        assert_eq!(handle.relay_statuses().len(), 1);
-
-        let asked = tokio::spawn({
-            let handle = handle.clone();
-            async move { handle.trust(vec![key(2).node_id()]).await }
-        });
-        match parts.port.recv().await {
-            Some(PortCall {
-                call: LinkCall::Trust(set),
-                reply,
-            }) => {
-                assert_eq!(set, vec![key(2).node_id()]);
-                reply.send(LinkReply::Trusted(Trusted::Replaced)).unwrap();
-            }
-            other => panic!("not a trust call: {other:?}"),
-        }
-        assert_eq!(asked.await.unwrap(), Ok(Trusted::Replaced));
-
-        drop(parts);
-        assert_eq!(handle.trust(Vec::new()).await, Err(TransportError::Closed));
-        assert!(!handle.set_home(relay).await, "no node, no home");
-        assert!(!handle.clear_home().await, "no node, no clear");
-    }
-
-    /// The home watch changes only when the home status did (12-node.md, rule 19).
-    #[tokio::test]
-    async fn publish_moves_the_home_watch_only_on_a_change() {
-        let relay = HomeRelay::unpinned("127.0.0.1:9".parse().unwrap());
-        let cfg = LinkConfig::relay(key(1), relay, "127.0.0.1:0".parse().unwrap());
-        let (parts, handle) = bind(cfg).await.unwrap();
-        let mut home = handle.home();
-        let same = handle.relay_statuses();
-        let other = RelayStatus::new(
-            "127.0.0.1:8".parse().unwrap(),
-            None,
-            Registration::Registering,
-        );
-        parts.port.publish([same.clone(), vec![other]].concat());
-        assert!(!home.has_changed().unwrap(), "the home status is the same");
-        assert_eq!(handle.relay_statuses().len(), 2);
-        let observed = "127.0.0.1:7".parse().unwrap();
-        let registered =
-            RelayStatus::home(relay.addr(), None, Registration::Registered { observed });
-        parts.port.publish(vec![registered]);
-        assert!(home.has_changed().unwrap());
-        assert_eq!(*home.borrow_and_update(), Some(registered));
-    }
-
-    /// 15-link.md › Handle: a node bound without a relay has a home watch; it shows a home
-    /// relay once one is set, and `None` again once it is cleared, while an extra stays.
-    #[tokio::test]
-    async fn the_home_watch_exists_without_a_relay() {
-        let cfg = LinkConfig::direct(key(1), "127.0.0.1:0".parse().unwrap()).unwrap();
-        let (parts, handle) = bind(cfg).await.unwrap();
-        let mut home = handle.home();
-        assert_eq!(*home.borrow_and_update(), None);
-        let at = "127.0.0.1:9".parse().unwrap();
-        let set = RelayStatus::home(at, None, Registration::Registering);
-        parts.port.publish(vec![set]);
-        assert_eq!(*home.borrow_and_update(), Some(set));
-        let extra = RelayStatus::new(at, None, Registration::Registering);
-        parts.port.publish(vec![extra]);
-        assert!(home.has_changed().unwrap());
-        assert_eq!(*home.borrow_and_update(), None, "an extra is no home");
-        assert_eq!(handle.relay_statuses(), vec![extra]);
-    }
-}
+mod tests;

@@ -74,6 +74,7 @@ impl LinkCore {
             self.ping_tick(now);
         }
         self.punch_tick(now);
+        self.expire_home_tests(now);
         self.prune(now);
     }
 

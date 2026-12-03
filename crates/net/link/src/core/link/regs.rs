@@ -200,6 +200,26 @@ impl Regs {
         }
     }
 
+    /// A `KEEPALIVE` to `addr` now, while registered there (specs/02-connectivity.md,
+    /// rule 28).
+    pub(super) fn keepalive_now(&mut self, now: Duration, addr: SocketAddr) -> Option<Transmit> {
+        let reg = self.get_mut(addr)?;
+        let mut bytes = Vec::new();
+        reg.client
+            .keepalive_now(now, &mut bytes)
+            .then_some(Transmit {
+                to: reg.addr,
+                bytes,
+            })
+    }
+
+    /// A `REGISTER` to `addr` is due now (specs/02-connectivity.md, rule 28).
+    pub(super) fn register_now(&mut self, now: Duration, addr: SocketAddr) {
+        if let Some(reg) = self.get_mut(addr) {
+            reg.client.suspect(now);
+        }
+    }
+
     /// The relay error of a stopped registration at `addr`.
     pub(super) fn stopped(&self, addr: SocketAddr) -> Option<TransportError> {
         Some(match self.get(addr)?.client.stopped()? {
@@ -254,6 +274,7 @@ impl LinkCore {
             return None;
         };
         let relay = self.regs.get(from)?.addr;
+        self.home_heard(now, relay, &event);
         match event {
             ClientEvent::Packet { src, packet } => {
                 let payload = bytes.get(packet.clone())?;

@@ -65,6 +65,45 @@ impl RelayError {
     }
 }
 
+/// Why a relay test gave no RTT (specs/02-connectivity.md, rule 28; 15-link.md › Handle).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RelayTestError {
+    /// No home relay: relay `none`.
+    NoHome,
+    /// No answer within `RELAY_TEST_TIMEOUT`.
+    Timeout,
+    /// The home registration stopped on this relay id error.
+    Stopped(RelayError),
+    /// The node is gone.
+    Closed,
+}
+
+impl RelayTestError {
+    /// Stable code for logs and the UI; a stopped registration keeps its own code.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NoHome => "link.no_home",
+            Self::Timeout => "relay.timeout",
+            Self::Stopped(e) => e.code(),
+            Self::Closed => "transport.closed",
+        }
+    }
+}
+
+impl std::fmt::Display for RelayTestError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let what = match self {
+            Self::NoHome => "no home relay",
+            Self::Timeout => "the relay did not answer in time",
+            Self::Stopped(_) => "the home registration stopped",
+            Self::Closed => "the node is gone",
+        };
+        write!(f, "{what} ({})", self.code())
+    }
+}
+
+impl std::error::Error for RelayTestError {}
+
 /// Where one registration stands (specs/02-connectivity.md, Relay status).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Registration {
@@ -168,6 +207,25 @@ mod tests {
             RelayError::NoId,
         ];
         let want = ["relay.id_changed", "relay.id_mismatch", "relay.no_id"];
+        assert_eq!(all.map(|e| e.code()), want);
+    }
+
+    #[test]
+    fn relay_test_error_codes_are_stable_and_namespaced() {
+        let all = [
+            RelayTestError::NoHome,
+            RelayTestError::Timeout,
+            RelayTestError::Stopped(RelayError::IdChanged),
+            RelayTestError::Stopped(RelayError::NoId),
+            RelayTestError::Closed,
+        ];
+        let want = [
+            "link.no_home",
+            "relay.timeout",
+            "relay.id_changed",
+            "relay.no_id",
+            "transport.closed",
+        ];
         assert_eq!(all.map(|e| e.code()), want);
     }
 }
