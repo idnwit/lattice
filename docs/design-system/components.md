@@ -181,3 +181,39 @@ Mono 12px, `bg/0` + `line`, `r/4`, padding `sp/3`, wraps anywhere. Text `echo la
 ## Mobile extra keys
 
 Row height `row/key` (40). Keys: `esc tab ctrl alt ← ↑ ↓ →`. Latched modifier (`ctrl`) shows `bg/3` + `accent` text.
+
+## Interaction states
+
+Applies to every clickable or focusable element: button, segment, rail entry, tab, tool tab, session row, menu row, toggle, input, link, card action.
+
+| State | Shape | Token |
+|---|---|---|
+| default | as the component's table above | per component |
+| hover | fill `bg/2` on rows, menu items, rail entries, icon buttons. Links use `accent/hover` text | `bg/2`, `accent/hover`. Timing: `motion/hover` (80) |
+| focus | 1px inset accent ring, the same ring the focused pane uses. No glow, no outline, no shadow | `focus.pane` (`inset 0 0 0 1px {accent}`). Tabs and tool tabs keep their bar: `focus.tab` / `focus.toolTab`. Rows keep their bar: `focus.row` |
+| pressed | fill `bg/4` (`#262C31`, one step lighter than `bg/3`). Selected stays `bg/3`. Pressed never uses `accent` |
+| selected | fill `bg/3` + the component's selected mark (text `fg`, bar, or ring) | `bg/3` |
+| disabled | opacity `DISABLED_OPACITY` (tokens.json › opacity, 0.4) on the control. Plus a reason as text next to the control, always visible (see patterns.md › Inline disabled reason). Not focusable unless it explains itself | none |
+
+Rules:
+
+- Hover uses `bg/2`. Selected uses `bg/3`. Never use `bg/3` for hover. The App menu row used `bg/3` for hover and is fixed to `bg/2`.
+- Focus is the only accent on a control. Accent marks focus, cursor, and primary action only.
+- State is shape + hue, never hue alone. Selected has a shape (fill and bar or ring), not only a colour change. Disabled is shown by opacity and by its text reason, not by colour.
+- Every state change for a focusable element has a keyboard path. Focus is visible on keyboard use.
+- Inert look is a bug. A control that looks live must have hover, focus and pressed. Covered in this section: TTY / Visual segmented control, worker rail entries, `+ Session` and `+ Agent` on worker cards.
+- Mobile: each state applies at `row/touch` (44px). Hover is not used on touch; press replaces it.
+
+### Per component
+
+| Component | Must have |
+|---|---|
+| Button (all variants) | default, hover, focus, pressed, disabled + reason |
+| Segmented control (TTY / Visual, Session / Worker / All) | each segment: default, hover, focus, pressed, selected, disabled. Selected is `bg/3` + `fg` |
+| Worker rail entry (`B1`, `∗`, Settings) | default, hover (`bg/2`), focus ring, pressed, selected (`bg/2` + 2px left bar in `fg/muted`, per the rail rules), disabled |
+| Worker card action (`+ Session`, `+ Agent`) | default, hover, focus, pressed, disabled + reason (e.g. `Worker asleep`) |
+| Session row, tool tab, tab | default, hover, focus, pressed, selected (per the component's own mark) |
+| Menu row (context menu, App menu, palette result) | default, hover `bg/2`, focus, pressed, selected `bg/3`, disabled + reason |
+| Toggle, input | default, hover (border `line/strong` to `fg/dim`: TBD token), focus (border `accent`, per Input), disabled + reason |
+
+TBD (still open): hover border for inputs and toggles has no token. Question for owner: use `line/strong` (no change) or a new token?
