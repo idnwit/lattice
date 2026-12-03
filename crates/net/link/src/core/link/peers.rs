@@ -51,11 +51,11 @@ impl Peer {
             || self.grace_until.is_some_and(|t| now < t)
     }
 
-    /// Adds `path` as the newest (rule 37).
-    pub(super) fn add_path(&mut self, path: Path) {
+    /// Adds `path` as the newest (rule 37); returns the paths it pushed out.
+    fn add_path(&mut self, path: Path) -> Vec<Path> {
         self.paths.retain(|p| *p != path);
         self.paths.insert(0, path);
-        self.paths.truncate(MAX_PATHS);
+        self.paths.split_off(MAX_PATHS.min(self.paths.len()))
     }
 }
 
@@ -79,6 +79,9 @@ pub(super) struct Peers {
     map: BTreeMap<NodeId, Peer>,
     by_addr: BTreeMap<PeerAddr, NodeId>,
     by_static: BTreeMap<[u8; 32], NodeId>,
+    /// The owner of each direct path (rules 37, 39): one peer's at most, so lookups by a
+    /// source `ip:port` never scan the peers.
+    by_direct: BTreeMap<Path, NodeId>,
     /// Returned pool numbers; `next` is the first never given.
     free: BTreeSet<u16>,
     next: u16,
@@ -97,6 +100,12 @@ impl Peers {
 
     pub(super) fn node_at(&self, addr: PeerAddr) -> Option<NodeId> {
         self.by_addr.get(&addr).copied()
+    }
+
+    /// The peer whose paths hold the direct `path`, if any (rules 37, 39).
+    pub(super) fn at_direct(&self, path: Path) -> Option<(NodeId, &Peer)> {
+        let node = self.by_direct.get(&path)?;
+        self.map.get(node).map(|p| (*node, p))
     }
 
     pub(super) fn iter(&self) -> impl Iterator<Item = (&NodeId, &Peer)> {
@@ -138,6 +147,13 @@ impl Peers {
     /// Rule 14: the trusted NodeIds whose paths hold `path`, at most [`TAG_CANDIDATES`],
     /// most recently active first.
     pub(super) fn trusted_at(&self, path: Path) -> Vec<NodeId> {
+        if let Path::Direct(_) = path {
+            let owner = self.at_direct(path).map(|(n, _)| n);
+            return owner
+                .filter(|n| self.trusted.contains(n))
+                .into_iter()
+                .collect();
+        }
         let mut found: Vec<(Duration, NodeId)> = self
             .map
             .iter()
@@ -169,15 +185,22 @@ impl Peers {
             self.make(now, meet, dropped)?;
         }
         // Rules 37, 39: a direct address is one peer's; the newest handshake from it wins.
-        if let Path::Direct(_) = meet.path {
-            for (_, p) in self.map.iter_mut().filter(|(n, _)| **n != meet.node) {
-                p.paths.retain(|q| *q != meet.path);
-            }
+        if let Path::Direct(_) = meet.path
+            && let Some(old) = self.by_direct.insert(meet.path, meet.node)
+            && old != meet.node
+            && let Some(p) = self.map.get_mut(&old)
+        {
+            p.paths.retain(|q| *q != meet.path);
         }
         let peer = self.map.get_mut(&meet.node).ok_or(Refused)?;
-        peer.add_path(meet.path);
+        let out = peer.add_path(meet.path);
         peer.active = now;
-        Ok(peer)
+        for path in out {
+            if self.by_direct.get(&path) == Some(&meet.node) {
+                self.by_direct.remove(&path);
+            }
+        }
+        self.map.get_mut(&meet.node).ok_or(Refused)
     }
 
     fn make(
@@ -310,6 +333,11 @@ impl Peers {
         tracing::debug!(%node, "link peer evicted");
         self.by_addr.remove(&peer.addr);
         self.by_static.remove(&peer.statik);
+        for path in &peer.paths {
+            if self.by_direct.get(path) == Some(&node) {
+                self.by_direct.remove(path);
+            }
+        }
         self.free.insert(peer.addr.number());
         dropped.extend(peer.sessions);
     }

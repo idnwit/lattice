@@ -437,11 +437,7 @@ impl LinkCore {
                 .peers
                 .get(&src)
                 .filter(|p| p.paths.contains(&origin.path()))?,
-            None => self
-                .peers
-                .iter()
-                .map(|(_, p)| p)
-                .find(|p| p.paths.contains(&origin.path()))?,
+            None => self.peers.at_direct(origin.path()).map(|(_, p)| p)?,
         };
         let live = peer
             .sessions
