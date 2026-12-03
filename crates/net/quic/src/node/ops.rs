@@ -123,7 +123,7 @@ impl Node {
     }
 
     /// Starts a handshake with `node` at its `PeerAddr`. TLS pins `node`.
-    fn dial(&mut self, at: Instant, id: CallId, node: NodeId, peer: PeerAddr) {
+    pub(super) fn dial(&mut self, at: Instant, id: CallId, node: NodeId, peer: PeerAddr) {
         let started = self.identity.client_config(node).and_then(|cfg| {
             self.endpoint
                 .connect(at, cfg, peer.addr(), tls::SERVER_NAME)
