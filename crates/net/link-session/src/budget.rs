@@ -147,11 +147,6 @@ impl Budget {
         true
     }
 
-    /// Trusted-share `INIT`s taken in the current window (a test view of `lattice-link`).
-    pub fn trusted_taken(&self) -> u32 {
-        self.trusted
-    }
-
     /// Rule 22: at most one `UNKNOWN_INDEX` per second per source, 64 node-wide.
     pub fn allow_unknown_index(&mut self, now: Duration, source: Source) -> bool {
         self.roll(now);

@@ -21,11 +21,6 @@ impl LinkCore {
         self.wrap(path, node, bytes)
     }
 
-    /// Test view: trusted-share `INIT`s in the current window.
-    pub(crate) fn trusted_taken(&self) -> u32 {
-        self.budget.trusted_taken()
-    }
-
     /// Test view: how many link peers exist.
     pub(crate) fn peer_count(&self) -> usize {
         self.peers.iter().count()

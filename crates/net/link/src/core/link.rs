@@ -308,6 +308,8 @@ pub(crate) struct Work {
     pub(crate) dh: u64,
     /// `tag` checks (rule 14).
     pub(crate) tags: u64,
+    /// `INIT`s that took the trusted share (rule 14).
+    pub(crate) trusted: u64,
 }
 
 /// The sans-IO link core of one node (15-link.md › Link API). One caller, `&mut self`.

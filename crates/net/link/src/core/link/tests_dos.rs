@@ -88,7 +88,7 @@ fn a_trusted_peer_reconnects_through_a_flooded_relay() {
     p.run_for(Duration::from_millis(20));
     let reached = reach_at(&mut p, a, b, relay, None).unwrap();
     assert_eq!(reached.kind(), PathKind::Relay);
-    assert_eq!(p.core(b).unwrap().trusted_taken(), 1);
+    assert_eq!(p.core(b).unwrap().work().trusted, 1);
 }
 
 /// Invariant 3: a NodeId the host does not trust never takes the trusted share; it still
@@ -100,7 +100,7 @@ fn an_untrusted_key_never_takes_the_trusted_share() {
     flood_via(&mut p, b, relay, 40);
     p.run_for(Duration::from_millis(20));
     assert!(reach_at(&mut p, a, b, relay, None).is_ok());
-    assert_eq!(p.core(b).unwrap().trusted_taken(), 0);
+    assert_eq!(p.core(b).unwrap().work().trusted, 0);
     assert!(
         !sent(&p, COOKIE_REPLY).is_empty(),
         "case=it went through a cookie"
@@ -146,11 +146,11 @@ fn a_replayed_tag_falls_through_to_the_proven_share() {
     let cookies = from_b(&p, COOKIE_REPLY);
     p.inject(recv.from, recv.to, recv.bytes.clone());
     p.run_for(Duration::from_millis(20));
-    assert_eq!(p.core(b).unwrap().trusted_taken(), 1, "case=the first one");
+    assert_eq!(p.core(b).unwrap().work().trusted, 1, "case=the first one");
     let resps = from_b(&p, RESP);
     p.inject(recv.from, recv.to, recv.bytes);
     p.run_for(Duration::from_millis(20));
-    assert_eq!(p.core(b).unwrap().trusted_taken(), 1, "case=the replay");
+    assert_eq!(p.core(b).unwrap().work().trusted, 1, "case=the replay");
     assert_eq!(from_b(&p, RESP), resps);
     assert_eq!(from_b(&p, COOKIE_REPLY), cookies + 1);
 }
