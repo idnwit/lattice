@@ -66,8 +66,12 @@ pub(crate) fn focusable(v: View, shape: Focus) -> View {
 /// Makes a clickable view show hover, pressed and focus. `selected` keeps `bg/3` under
 /// every phase.
 pub(crate) fn interactive(v: View, selected: bool, shape: Focus) -> View {
+    interactive_with(v, selected, shape, fill(selected, Phase::Hover))
+}
+
+/// [`interactive`] with its own hover fill, for a variant that differs (a Secondary button).
+pub(crate) fn interactive_with(v: View, selected: bool, shape: Focus, hover: Option<Rgba>) -> View {
     let rest = fill(selected, Phase::Rest);
-    let hover = fill(selected, Phase::Hover);
     let pressed = fill(selected, Phase::Pressed);
     focusable(v, shape)
         .when_some(rest, |v, c| v.bg(c))

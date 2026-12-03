@@ -8,11 +8,12 @@ Token names refer to [tokens.md](tokens.md).
 | Variant | Fill | Border | Text | Use |
 |---|---|---|---|---|
 | primary | `accent` | none | `accent/ink`, 600 | One per surface. `Commit`, `Allow`, `Copy` |
-| secondary | `bg/2` | `line/strong` | `fg`, 500 | `New session`, `Always` |
+| secondary | `bg/2` (hover `bg/3`) | `line/strong` | `fg`, 500 | `New session`, `Always` |
 | ghost | transparent | none | `fg/muted` | `Cancel`, `Deny`, `Disable all` |
 | danger | `danger/bg` | `danger/border` | `error` | `Kill session` |
 | icon | `bg/2` | none | `fg` | Square, needs `aria-label` |
 
+- Hover: secondary `bg/3`, ghost `bg/2`. Primary and danger keep their fill on hover and press; they show focus only.
 - Height `row/sm` (28) default, 22–24 inside rows, `row/md` (32) in forms.
 - Radius `r/3`. Labels are verbs. A shortcut hint may follow the label: `Commit 2 files ⌘↵`.
 
@@ -24,11 +25,14 @@ JetBrains Mono 11px, `bg/2`, 1px `line/strong` border with 2px bottom, `r/3`, pa
 
 - Height `row/md`, `bg/1`, 1px `line/strong`, `r/3`. Mono font for machine values (worker name, paths).
 - Focus: border becomes `accent`. No glow, no outline.
+- Hover: border `fg/dim`. TBD: no token for it in `tokens.json`; open question for owner (see Interaction states).
+- An error border (`state/error`) wins over hover.
 - Always wrapped in a `<label>`.
 
 ## Toggle (switch)
 
 30×16 track, 12px knob `fg`. On: track `accent`, knob right. Off: track `line/strong`.
+Hover: border `fg/dim`. TBD: no token for it in `tokens.json`; open question for owner (see Interaction states).
 Role `switch` with `aria-checked` and an `aria-label` naming the target.
 
 ## Segmented control
@@ -197,7 +201,7 @@ Applies to every clickable or focusable element: button, segment, rail entry, ta
 
 Rules:
 
-- Hover uses `bg/2`. Selected uses `bg/3`. Never use `bg/3` for hover. The App menu row used `bg/3` for hover and is fixed to `bg/2`.
+- Hover uses `bg/2`, except a secondary button, which hovers on `bg/3` because it rests on `bg/2` (owner decision). Selected uses `bg/3`. Other hovers never use `bg/3`. The App menu row used `bg/3` for hover and is fixed to `bg/2`.
 - Focus is the only accent on a control. Accent marks focus, cursor, and primary action only.
 - State is shape + hue, never hue alone. Selected has a shape (fill and bar or ring), not only a colour change. Disabled is shown by opacity and by its text reason, not by colour.
 - Every state change for a focusable element has a keyboard path. Focus is visible on keyboard use.
@@ -216,4 +220,6 @@ Rules:
 | Menu row (context menu, App menu, palette result) | default, hover `bg/2`, focus, pressed, selected `bg/3`, disabled + reason |
 | Toggle, input | default, hover (border `line/strong` to `fg/dim`: TBD token), focus (border `accent`, per Input), disabled + reason |
 
-TBD (still open): hover border for inputs and toggles has no token. Question for owner: use `line/strong` (no change) or a new token?
+TBD (still open): hover border for inputs and toggles has no token. The proposed value is `fg/dim`, which is implemented; `tokens.json` has no entry for it. Question for owner: keep `fg/dim` as a new token, or use `line/strong` (no change)?
+
+Action result (patterns.md › Inline action result): only the caller sets `pending`, then `done` or `failed`. The library does not set pending on press, so a caller that never reports leaves no result line.
