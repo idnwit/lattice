@@ -112,33 +112,35 @@ impl Budget {
         true
     }
 
-    /// The proven share for `source` (rules 14, 16). Fair queuing by quota: a source gets
-    /// at most `PROVEN_SHARE / (n + 1)`, `n` the sources the share served in the previous
-    /// window or so far in this one, so a new source finds room; at most [`SOURCE_INITS`].
+    /// The proven share for `source` (rules 14, 16, 17). Fair queuing by quota: a source
+    /// gets at most `PROVEN_SHARE / n`, `n` the sources that asked for the share in the
+    /// previous window or so far in this one, itself included; at most [`SOURCE_INITS`].
+    /// The quota is fixed at the source's first `INIT` of the window.
     pub(super) fn take_proven(&mut self, now: Duration, source: Source) -> bool {
         self.roll(now);
-        let (window, active) = (self.window, self.proven_prev.max(self.proven_cur));
+        let window = self.window;
         let share_left = self.proven < PROVEN_SHARE;
-        let mut fresh = false;
+        let fresh = self
+            .sources
+            .get(&source)
+            .is_none_or(|u| u.window != window || u.quota == 0);
+        if fresh {
+            self.proven_cur = self.proven_cur.saturating_add(1);
+        }
+        let active = self.proven_prev.max(self.proven_cur);
         let used = self.source_mut(now, source);
-        if used.window != window || used.quota == 0 {
+        if fresh {
             used.window = window;
             used.proven = 0;
             used.unknown_index = 0;
-            let fair = PROVEN_SHARE
-                .checked_div(active.saturating_add(1))
-                .unwrap_or(0);
+            let fair = PROVEN_SHARE.checked_div(active).unwrap_or(PROVEN_SHARE);
             used.quota = fair.clamp(1, SOURCE_INITS);
-            fresh = true;
         }
         if used.proven >= used.quota || !share_left {
             return false;
         }
         used.proven = used.proven.saturating_add(1);
         self.proven = self.proven.saturating_add(1);
-        if fresh {
-            self.proven_cur = self.proven_cur.saturating_add(1);
-        }
         true
     }
 
