@@ -34,6 +34,9 @@ deny = [
     { name = "lattice-wasm", wrappers = ["latticed", "lattice-deck"] },
     { name = "quinn-proto", wrappers = ["lattice-quic"] },
     { name = "wasmtime", wrappers = ["lattice-wasm"] },
+    # Keyed BLAKE2s for the link `tag` (D64 step 2): lattice-key is its first user; the relay
+    # wire codec takes no crypto crate (15-link.md › Edges). Step 3 adds lattice-link and snow.
+    { name = "blake2", wrappers = ["lattice-key"] },
     # Relay wire: the link, the QUIC node and the relay only; never sync, hosts or control.
     { name = "lattice-relay-proto", wrappers = ["lattice-link", "lattice-quic", "lattice-relay"] },
     # Dir lock and atomic writes: binaries and the two node hosts (`worker/decks`, `deck/workers`

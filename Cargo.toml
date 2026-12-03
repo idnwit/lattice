@@ -54,6 +54,15 @@ bytes = "1"
 # `string`: `--version` is the build version, made at run time (D62).
 clap = { version = "4", features = ["derive", "string"] }
 ed25519-dalek = "2"
+# X25519 image of the node key and its alias checks (16-link-handshake.md, rules 2 and 4);
+# the same 4.x that ed25519-dalek already pulls in.
+curve25519-dalek = { version = "4", default-features = false }
+# Keyed BLAKE2s for the link `tag` (16-link-handshake.md, rule 11; D64).
+blake2 = { version = "0.10", default-features = false }
+# Constant-time `tag` comparison and wiping link secrets (D64 step 2); both already in the tree
+# through ed25519-dalek and digest.
+subtle = { version = "2", default-features = false }
+zeroize = { version = "1", default-features = false, features = ["derive"] }
 proc-macro2 = "1"
 proptest = "1"
 quote = "1"

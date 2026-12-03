@@ -2,8 +2,10 @@
 #![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 #![deny(clippy::cast_possible_truncation)]
 
+mod link;
 mod signature;
 
+pub use link::{TagKey, X25519_LEN, X25519Secret};
 pub use signature::Signature;
 
 use ed25519_dalek::{SigningKey, VerifyingKey};
@@ -26,6 +28,13 @@ pub enum KeyError {
     /// The text is not 64 hex digits (D48).
     #[error("node id text is not 64 hex digits")]
     BadText,
+    /// The NodeId has no X25519 key on the link: a non-canonical encoding, a point of small
+    /// order, or one with a torsion part (16-link-handshake.md, rule 4).
+    #[error("node id is not a valid link key")]
+    InvalidLinkKey,
+    /// A Diffie-Hellman result is all zero (16-link-handshake.md, rule 5).
+    #[error("diffie-hellman result is not contributory")]
+    NotContributory,
 }
 
 impl KeyError {
@@ -35,6 +44,8 @@ impl KeyError {
             Self::InvalidPublicKey => "key.invalid_public_key",
             Self::BadSignature => "key.bad_signature",
             Self::BadText => "key.bad_text",
+            Self::InvalidLinkKey => "key.invalid_link_key",
+            Self::NotContributory => "key.not_contributory",
         }
     }
 }
@@ -227,6 +238,8 @@ mod tests {
         assert_eq!(KeyError::InvalidPublicKey.code(), "key.invalid_public_key");
         assert_eq!(KeyError::BadSignature.code(), "key.bad_signature");
         assert_eq!(KeyError::BadText.code(), "key.bad_text");
+        assert_eq!(KeyError::InvalidLinkKey.code(), "key.invalid_link_key");
+        assert_eq!(KeyError::NotContributory.code(), "key.not_contributory");
     }
 
     #[test]
