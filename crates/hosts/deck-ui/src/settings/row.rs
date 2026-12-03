@@ -138,7 +138,8 @@ pub(crate) fn text_field(
     submit: impl Fn(String) + 'static,
 ) -> View {
     let hovered = signal(false);
-    let border = move || field_border(invalid(), hovered.get());
+    let focused = signal(false);
+    let border = move || field_border(invalid(), hovered.get(), focused.get());
     let field = typed(nsh_core::element::input(), typo::MONO_UI)
         .flex_1()
         .min_w(px(0.0))
@@ -150,6 +151,8 @@ pub(crate) fn text_field(
         .submit_behavior(SubmitBehavior::Submit)
         .value(move || draft.get())
         .on_change(move |t: &str| draft.set(t.to_owned()))
+        .on_focus(move || focused.set(true))
+        .on_blur(move || focused.set(false))
         .on_submit(move |t: &str| submit(t.to_owned()));
     hrow(space::SP_2)
         .flex_1()
@@ -160,21 +163,21 @@ pub(crate) fn text_field(
         .border(px(HAIRLINE))
         .border_color(border)
         .bg(color::BG_1)
-        // Hover sets the border to `fg/dim` in a signal, so an error border still wins.
+        // Hover and focus are signals, so the error border wins over both.
         .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
         .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
-        // Focus: border `accent` (components.md › Interaction states).
-        .focus_within(|s| s.border_color(color::ACCENT))
         .child(field)
 }
 
-/// Border of a text field: `state/error` while invalid (error wins over hover), `fg/dim`
-/// while hovered, else `line/strong`.
-pub(crate) fn field_border(invalid: bool, hovered: bool) -> Rgba {
-    match (invalid, hovered) {
-        (true, _) => state::ERROR,
-        (false, true) => color::FG_DIM,
-        (false, false) => color::LINE_STRONG,
+/// Border of a text field. Error wins over everything: while invalid, the border stays
+/// `state/error` even when focused or hovered. Then focus (`accent`), then hover (`fg/dim`),
+/// else `line/strong`.
+pub(crate) fn field_border(invalid: bool, hovered: bool, focused: bool) -> Rgba {
+    match (invalid, focused, hovered) {
+        (true, _, _) => state::ERROR,
+        (false, true, _) => color::ACCENT,
+        (false, false, true) => color::FG_DIM,
+        (false, false, false) => color::LINE_STRONG,
     }
 }
 
@@ -202,14 +205,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn error_border_wins_over_hover() {
-        assert_eq!(field_border(true, true), state::ERROR);
-        assert_eq!(field_border(true, false), state::ERROR);
+    fn error_border_wins_over_hover_and_focus() {
+        assert_eq!(field_border(true, true, false), state::ERROR);
+        assert_eq!(field_border(true, false, false), state::ERROR);
+        // Invalid and focused: the error red stays, the accent does not replace it.
+        assert_eq!(field_border(true, false, true), state::ERROR);
+        assert_eq!(field_border(true, true, true), state::ERROR);
     }
 
     #[test]
-    fn hover_border_is_fg_dim_and_rest_is_line_strong() {
-        assert_eq!(field_border(false, true), color::FG_DIM);
-        assert_eq!(field_border(false, false), color::LINE_STRONG);
+    fn focus_is_accent_and_hover_is_fg_dim_when_valid() {
+        assert_eq!(field_border(false, false, true), color::ACCENT);
+        assert_eq!(field_border(false, true, true), color::ACCENT);
+        assert_eq!(field_border(false, true, false), color::FG_DIM);
+        assert_eq!(field_border(false, false, false), color::LINE_STRONG);
     }
 }
