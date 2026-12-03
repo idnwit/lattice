@@ -3,8 +3,8 @@
 //!
 //! The view holds only UI state: the scope switch. Every action goes to the owner's queue
 //! ([`crate::connectivity`]); the page draws what the owner publishes, with the active
-//! worker's link as the peer chip ([`model::status_view`]). `⌘⇧T` and `⌘⇧R` bind while the
-//! tab shows (specs/09-keyboard.md › Settings).
+//! worker's link as the peer chip ([`model::status_view`]). `⌘⇧S`, `⌘⇧T` and `⌘⇧R` bind
+//! while the tab shows (specs/09-keyboard.md › Settings).
 
 pub(crate) mod model;
 pub(crate) mod text;
@@ -20,6 +20,8 @@ use crate::connectivity::{ConnCmd, ConnShared, ConnTx};
 use crate::status::LinkState;
 use model::{Key, rows_of, scope_of, status_view};
 
+/// Toggle scope: User ⇄ This deck (specs/09-keyboard.md › Settings).
+const SCOPE_KEY: &str = "mod+shift+s";
 /// `Test relay` (specs/09-keyboard.md › Settings).
 const TEST_KEY: &str = "mod+shift+t";
 /// `Re-pin` (specs/09-keyboard.md › Settings; proposed).
@@ -85,6 +87,13 @@ impl SettingsUi {
 
 /// The Settings tab on its Connectivity page (rule 22 lists the other sections).
 pub(crate) fn settings_view(ui: SettingsUi) -> View {
+    on_key(SCOPE_KEY, move |_| {
+        let other = match ui.scope.get_untracked() {
+            EditScope::User => EditScope::Device,
+            EditScope::Device => EditScope::User,
+        };
+        ui.pick_scope(other);
+    });
     on_key(TEST_KEY, move |_| ui.send(ConnCmd::Test));
     on_key(REPIN_KEY, move |_| ui.send(ConnCmd::Repin));
     let status = signal(ui.status());
