@@ -9,6 +9,7 @@
     clippy::cast_possible_truncation
 )]
 
+use super::super::ping::PathPing;
 use super::super::tests::{DATA, Pipe, inner, peer, reach_at};
 use super::*;
 use crate::harness::{Fate, Flight, Mapping};
@@ -471,6 +472,92 @@ proptest! {
         for t in &pings {
             let inside = starts.iter().any(|s| t >= s && *t <= *s + PUNCH_BUDGET + flight);
             prop_assert!(inside, "ping at {t:?} outside every round");
+        }
+    }
+}
+
+/// Rule 10, invariant 2: a cut direct path dies 2–3 s after the failure, by tick phase.
+#[test]
+fn two_missed_pings_mark_the_path_dead_within_3_s() {
+    let (mut p, a, b) = pair(Mapping::PortPreserving, Mapping::PortPreserving, true);
+    p.run_for(5 * SEC);
+    let idb = node(&p, b);
+    let direct = paths(&mut p, a, b)
+        .into_iter()
+        .find(|q| matches!(q, Path::Direct(_)));
+    let direct = direct.unwrap();
+    cut_direct(&mut p, a, b);
+    let cut = p.now();
+    let dead = |p: &mut Pipe| {
+        let peer = p.core(a).unwrap().peers.get(&idb).unwrap();
+        !peer.paths.contains(&direct) || peer.probes.get(&direct).is_some_and(PathPing::dead)
+    };
+    while !dead(&mut p) {
+        p.run_for(Duration::from_millis(10));
+        assert!(p.now() - cut <= 3 * SEC, "case=alive past 3 s");
+    }
+    assert!(
+        p.now() - cut >= 2 * SEC - Duration::from_millis(20),
+        "case=dead too soon"
+    );
+}
+
+/// One step of the selector properties: cut or heal the direct path, then run.
+fn cuts() -> impl Strategy<Value = Vec<(bool, u64)>> {
+    proptest::collection::vec((any::<bool>(), 200..6_000_u64), 1..14)
+}
+
+/// The path node `a` holds as current for `b`, and whether it and any path are alive.
+fn current_of(p: &mut Pipe, a: usize, b: usize) -> (Option<Path>, bool, bool, bool) {
+    let idb = node(p, b);
+    let core = p.core(a).unwrap();
+    let current = core.current_path(&idb);
+    let peer = core.peers.get(&idb).unwrap();
+    let ping = |q: &Path| peer.probes.get(q).copied().unwrap_or_default();
+    let any = peer.paths.iter().any(|q| ping(q).alive());
+    let cur = current.map(|q| ping(&q));
+    let alive = cur.is_some_and(|c| c.alive());
+    let new = cur.is_some_and(|c| !c.alive() && !c.dead());
+    (current, alive, any, new)
+}
+
+proptest! {
+    #![proptest_config(config())]
+
+    /// Invariant 1: while some path is alive and `current` is not new, `current` is alive;
+    /// a `PONG` between ticks may revive another path first, so a lapse never outlasts
+    /// one `TICK` (the next `select`).
+    #[test]
+    fn current_is_alive_while_some_path_is(series in cuts()) {
+        let (mut p, a, b) = pair(Mapping::PortPreserving, Mapping::PortPreserving, true);
+        let mut lapse = Duration::ZERO;
+        for (cut, ms) in series {
+            if cut { cut_direct(&mut p, a, b) } else { p.clear_filter() }
+            let end = p.now() + Duration::from_millis(ms);
+            while p.now() < end {
+                p.run_for(Duration::from_millis(50));
+                let (_, alive, any, new) = current_of(&mut p, a, b);
+                lapse = if any && !new && !alive { lapse + Duration::from_millis(50) } else { Duration::ZERO };
+                prop_assert!(lapse <= TICK + Duration::from_millis(50), "lapse {lapse:?} at {:?}", p.now());
+            }
+        }
+    }
+
+    /// Invariant 5: each QUIC datagram goes on the path the core holds as current when it
+    /// is sent, raw to a direct path or in a `SEND` to the relay.
+    #[test]
+    fn packets_follow_the_cores_latest_route(series in cuts()) {
+        let (mut p, a, b) = pair(Mapping::PortPreserving, Mapping::PortPreserving, true);
+        let pb = peer(&mut p, a, b).unwrap();
+        for (cut, ms) in series {
+            if cut { cut_direct(&mut p, a, b) } else { p.clear_filter() }
+            p.run_for(Duration::from_millis(ms));
+            let (current, ..) = current_of(&mut p, a, b);
+            let mark = p.log().len();
+            p.send_quic(a, pb, &[0x41; 40]);
+            let sent: Vec<SocketAddr> = p.log()[mark..].iter().map(|f| f.to).collect();
+            let want = current.unwrap().addr();
+            prop_assert!(sent.last() == Some(&want), "sent to {sent:?}, current {current:?}");
         }
     }
 }
