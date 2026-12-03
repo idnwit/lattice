@@ -111,6 +111,14 @@ The signed form `[0x32][dst node_id 32][seq 8][n 1][addr 18 × n][sig 64]` of br
 34. So only `P`'s session puts an address on the candidate list, and only a candidate becomes a direct path (rule 31). A forged, replayed or out-of-order `CANDIDATES` never adds a path.
 35. A dead direct path that is not `current` is removed. Its address stays a candidate until the next list.
 36. Each side punches alone, as it selects alone (rule 24). A peer with only a direct connection, or a node with relay `none` and only direct peers, never punches.
+37. `direct` off (specs/10-settings.md, `lattice.connectivity.direct`; owner; proposed). `LinkHandle::set_direct(Direct::Off)` applies at once; `LinkConfig::with_direct` binds with it off. While it is off:
+    - a dial sends no direct `INIT`, only the relay probe, and a direct `RESP` never wins (16-link-handshake.md, rule 43);
+    - no `INIT` goes out on a direct path, and a raw `INIT` is dropped (16-link-handshake.md, rule 40);
+    - no `CANDIDATES` goes out, and a received one is dropped, unacked;
+    - no punch round runs or waits;
+    - a raw `PING` gets no `PONG`, and a raw `PONG` makes no path and counts for none.
+
+    Turning it off removes every direct path at once. A peer whose current path was direct moves to its relay path in the same step, on the same connection (rule 21), and its `Status` pokes. A peer with no relay path has no path left and stalls. Turning it back on announces our candidates at once to every connected peer with a relay path (rule 28). That announce starts a punch round, within rule 30's 30 s limit.
 
 ## Kept and removed
 
@@ -182,6 +190,7 @@ Pure `LinkCore` event sequences (`lattice-link`, `core::link` modules `select`, 
 | `ping_back_stamps_stay_capped`, `many_answering_candidates_never_evict_the_relay_path` | 16-link-handshake.md, rule 37 |
 | `a_forged_unknown_index_keeps_the_direct_path`, `a_forged_unknown_index_from_a_second_live_path_keeps_the_current_one`, `a_rekey_that_fails_on_the_direct_path_moves_to_the_relay`, `crossing_relay_inits_keep_a_live_direct_path` | 16-link-handshake.md, rule 23 |
 | `a_handshake_from_a_new_port_becomes_the_current_path`, `a_replayed_init_never_moves_the_current_path` | rule 21; 16-link-handshake.md, rules 18, 37 |
+| `direct_off_falls_back_to_the_relay_on_the_same_session`, `direct_off_sends_no_candidates_and_never_punches`, `direct_off_drops_a_raw_init`, `direct_off_dials_a_non_relay_contact_unreachable`, `direct_on_again_punches_at_once` | rule 37 |
 
 ### Invariants
 

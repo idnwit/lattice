@@ -92,7 +92,7 @@ No reply is bigger than its request: `RESP` 89 and `COOKIE_REPLY` 61 answer a 18
 ## Admission
 
 39. A raw QUIC datagram is taken only from a path of a peer with a confirmed session; on a relay path only from a relay that is a path of that `src`. Others are dropped with no reply.
-40. Raw `RESP`, `COOKIE_REPLY`, `DATA` and `UNKNOWN_INDEX` are taken from any source and checked by rules 13–23. A raw `INIT` is answered in direct-only mode from any source. In relay mode only on a path or a candidate of a connected peer (owner decision, 15-link.md, open question 3), each one lookup by address; a restart on a punched path recovers through the relay path (rule 23).
+40. Raw `RESP`, `COOKIE_REPLY`, `DATA` and `UNKNOWN_INDEX` are taken from any source and checked by rules 13–23. A raw `INIT` is answered in direct-only mode from any source. In relay mode only on a path or a candidate of a connected peer (owner decision, 15-link.md, open question 3), each one lookup by address; a restart on a punched path recovers through the relay path (rule 23). With `direct` off, never (13-path-control.md, rule 37; proposed).
 41. Relay messages: from a relay the node holds or registers at (01-transport.md, Paths rule 10).
 
 ## Dial flow
@@ -100,7 +100,7 @@ No reply is bigger than its request: `RESP` 89 and `COOKIE_REPLY` 61 answer a 18
 `LinkHandle::reach(contact, pin)`, or `Transport::connect(NodeId)` (15-link.md, rule 19). Replaces specs/02-connectivity.md, rule 19a (D54 race) at step 6.
 
 42. Resolve `host` once (rule 19a step 1). Own home relay: wait for its `REG_OK`, then the handshake through `SEND`.
-43. Any other `host:port`, pinned or not, gets one flight (owner decision): an anonymous relay probe (Relay rule 29) and an `INIT`. A relay answers only the probe; the node only the `INIT`.
+43. Any other `host:port`, pinned or not, gets one flight (owner decision): an anonymous relay probe (Relay rule 29) and an `INIT`. A relay answers only the probe; the node only the `INIT`. With `direct` off the flight is the probe alone, and a `RESP` from `host:port` is dropped. So a `host:port` that is not a relay fails `transport.unreachable` at `DIAL_BUDGET` (13-path-control.md, rule 37; proposed).
 44. A `COOKIE` continues on the relay. With a pin, the dialer registers only when the `COOKIE`'s relay id equals the pin; another id counts as a mismatch (Relay rule 28). Without one, it registers with the `COOKIE`'s id. Then the handshake runs through `SEND`. So a signed `REGISTER` goes only to an address that answered as a relay, as under D54.
 45. A valid `RESP` means the node answers at `host:port`, directly or through something that forwards for it. The session is direct; the relay leg stops; no pin is learned; `Reached` reports a pin for that `host:port` as wrong, since the dialer no longer uses it as a relay (specs/02-connectivity.md, rule 21a).
 46. A pin learned from a `COOKIE` is reported in `Reached` once the session through that relay is confirmed. The host decides whether to keep it.
