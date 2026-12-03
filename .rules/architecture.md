@@ -41,7 +41,7 @@ crates/
     transport [lattice-transport]      contract  Transport/Conn traits, PathInfo, LinkStatus
     relay-proto [lattice-relay-proto]  contract  relay codec, token table, relay engine
     sync-proto [lattice-sync-proto]    contract  sync wire messages, framing
-    link [lattice-link]                adapter   NetCore, virtual addresses, LinkCore: link peers, dial flow, socket shell, relay types, LinkHandle (D64 steps 1, 3–5); planned: paths, punching
+    link [lattice-link]                adapter   LinkCore: registrations, sessions, link peers, dial flow, pings, socket shell, relay types, LinkHandle (D64 steps 1–6); planned: paths, punching
     link-session [lattice-link-session] contract Noise_IK on snow, mac1, mac2, cookies, handshake budget, sessions (D64 step 3)
     quic [lattice-quic]                adapter   one owner task per node over quinn-proto (D56), on lattice-link
   apps/     lib, platform
@@ -77,7 +77,7 @@ Guarded crates and why:
 | `lattice-proc-wire` | Only the v1 codec builds on the framing; others reach the frame types through `lattice-proc-ipc` |
 | `lattice-proc-state` | Only the frozen daemon keeps its state in regions (D60): shared memory and its `unsafe` stay there |
 | `lattice-quic`, `lattice-wasm`, `quinn-proto`, `wasmtime` | Hosts, contracts and the UI never reach adapters; only binaries pick them (rule 3) |
-| `lattice-relay-proto` | Only the link, the QUIC node and the relay speak the relay wire. After D64 step 6: only `lattice-link` and the relay |
+| `lattice-relay-proto` | Only the link (with its session crypto) and the relay speak the relay wire; the QUIC node does not since D64 step 6 |
 | `lattice-link` (D64) | `lattice-quic` runs over it; `latticed` and the deck hold its `LinkHandle` (step 5). Hosts, contracts and the UI never reach it |
 | `lattice-link-session` (D64) | Only `lattice-link` runs the session crypto; it alone uses `snow` and `chacha20poly1305`, and with `lattice-key` `blake2` |
 | `lattice-files` | The dir lock and atomic writes reach only the binaries and the two node hosts (`lattice-worker`, `lattice-deck-core`); `lattice-control` stays sans-IO, the UI library never touches disk |
