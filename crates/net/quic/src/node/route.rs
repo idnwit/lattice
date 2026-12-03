@@ -1,16 +1,15 @@
-//! Datagrams in and out through `NetCore` (12-node.md, rules 8–13; 10-netcore.md).
+//! Datagrams in and out through `LinkCore` (12-node.md, rules 8–13; 15-link.md,
+//! rules 15–19).
 //!
-//! In: a relay message goes to the probes, then to `NetCore`; a `RECV` of QUIC reaches
-//! quinn-proto from the peer's virtual address. Out: a transmit to a virtual address is
-//! wrapped in `SEND` on the peer's current path.
+//! In: every datagram goes to the link; QUIC from a link peer comes back as from its
+//! `PeerAddr`. Out: a transmit to a `PeerAddr` is wrapped by `LinkCore::send` on the
+//! peer's current path. The link's outputs are carried out after each input.
 
-use super::{ConnKey, Node, Transmit};
+use super::{CallId, ConnKey, Node, Output, Transmit, Value};
 use crate::tls::SURVIVE_OUTAGE;
 use bytes::BytesMut;
-use lattice_key::NodeId;
-use lattice_link::{Action, Event, FailKind, Status};
-use lattice_relay_proto::{Datagram, SEND_HEADER_LEN, classify};
-use lattice_transport::PathKind;
+use lattice_link::{FailKind, LinkOutput, PeerAddr};
+use lattice_transport::LinkStatus;
 use std::net::SocketAddr;
 use std::time::Instant;
 
@@ -40,130 +39,103 @@ fn warp(q: &mut quinn_proto::Connection, last_rx: Instant) {
 }
 
 impl Node {
-    /// One datagram read: relay messages to the probes and `NetCore`, QUIC to quinn-proto
-    /// (01-transport.md, Paths rules 1, 3 and 10).
+    /// One datagram read: the link takes it, and QUIC from a link peer reaches
+    /// quinn-proto from the peer's `PeerAddr` (15-link.md, rule 16).
     pub(super) fn datagram(&mut self, at: Instant, from: SocketAddr, mut bytes: BytesMut) {
-        match classify(&bytes) {
-            Datagram::Relay => {
-                if self.probe_answered(from, &bytes) {
-                    return;
-                }
-                let packet = self.core(
-                    at,
-                    Event::Recv {
-                        from,
-                        bytes: &bytes,
-                    },
-                );
-                let Some((src, range)) = packet else {
-                    return;
-                };
-                let Some(vaddr) = self.vaddrs.addr_of(src) else {
-                    // No free virtual address: the peer is dropped (Paths rule 9).
-                    return;
-                };
-                let mut quic = bytes.split_off(range.start);
-                quic.truncate(range.len());
-                self.quic(at, vaddr, quic);
-                self.adopt(at, src, from);
-            }
-            Datagram::Quic => self.quic(at, from, bytes),
-            // Raw peer control on a direct path, only from a known QUIC source, also in
-            // direct-only mode: never a reflector (13-path-control.md, rules 3 and 6).
-            Datagram::Peer if self.known_source(from) => {
-                self.core(
-                    at,
-                    Event::Recv {
-                        from,
-                        bytes: &bytes,
-                    },
-                );
-            }
-            Datagram::Peer | Datagram::Unknown => {}
-        }
-    }
-
-    /// An inbound connection through the relay at `via` is up: `NetCore` tracks its peer
-    /// from now on (10-netcore.md, rules 7 and 10). Peers with no connection stay untracked.
-    fn adopt(&mut self, at: Instant, src: NodeId, via: SocketAddr) {
-        if self.netcore.tracks(src) {
+        let now = at.saturating_duration_since(self.epoch);
+        let input = lattice_link::Input::Datagram {
+            from,
+            bytes: &bytes,
+        };
+        let Some(d) = self.link.handle(now, self.wall_ms, input) else {
             return;
-        }
-        let live = self.conns.values().any(|c| {
-            c.peer == Some(src)
-                && c.kind == PathKind::Relay
-                && c.lost.is_none()
-                && c.quinn.is_some()
-        });
-        if live {
-            let now = at.saturating_duration_since(self.epoch);
-            self.netcore.route(now, src, via);
-        }
+        };
+        let range = d.range();
+        let mut quic = bytes.split_off(range.start);
+        quic.truncate(range.len());
+        self.quic(at, d.peer(), quic);
     }
 
-    /// Feeds one event to `NetCore` and carries out its actions in order (rule 2).
-    pub(super) fn core(
-        &mut self,
-        at: Instant,
-        event: Event<'_>,
-    ) -> Option<(NodeId, std::ops::Range<usize>)> {
+    /// Feeds one input other than a datagram to the link.
+    pub(super) fn link_input(&mut self, at: Instant, input: lattice_link::Input<'_>) {
         let now = at.saturating_duration_since(self.epoch);
-        let step = self.netcore.handle(now, self.wall_ms, event);
-        for action in step.actions {
-            match action {
-                Action::Send { to, bytes } => self.relay_out.push_back(Transmit { to, bytes }),
-                Action::Status(s) => self.status(s),
-            }
-        }
-        step.packet
+        // Only a datagram delivers QUIC.
+        let _none = self.link.handle(now, self.wall_ms, input);
     }
 
-    /// `Tick` when `NetCore`'s deadline is due (10-netcore.md, rule 12).
-    pub(super) fn core_tick(&mut self, at: Instant) {
-        let now = at.saturating_duration_since(self.epoch);
-        if self.netcore.deadline().is_some_and(|d| d <= now) {
-            self.core(at, Event::Tick);
-        }
-    }
-
-    /// A UDP send failed: loss for quinn-proto, an event for `NetCore` (rule 7).
+    /// A UDP send failed: loss for quinn-proto, an input for the link (rule 7).
     pub(super) fn send_failed(&mut self, at: Instant, to: SocketAddr, kind: std::io::ErrorKind) {
         tracing::debug!(%to, ?kind, "send failed: treated as loss");
         let kind = FailKind::of(kind);
-        self.core(at, Event::SendFailed { to, kind });
+        self.link_input(at, lattice_link::Input::SendFailed { to, kind });
     }
 
-    /// Rules 12–13: the health, route and poke of every connection to the peer.
-    fn status(&mut self, s: Status) {
+    /// Carries out the link's outputs in order: statuses, sessions for `connect`, handle
+    /// replies, relay statuses.
+    pub(super) fn link_outputs(&mut self, at: Instant) {
+        while let Some(out) = self.link.poll_output() {
+            match out {
+                LinkOutput::Status { peer, status, poke } => self.status(peer, status, poke),
+                LinkOutput::Session { call, result } => {
+                    let Some((id, node)) = self.sessions.remove(&call) else {
+                        continue;
+                    };
+                    match result {
+                        Ok(peer) => self.open(at, id, node, peer),
+                        Err(e) => self.out.push(Output::Reply {
+                            id,
+                            value: Value::Conn(Err(e)),
+                        }),
+                    }
+                }
+                LinkOutput::Reply { call, reply } => {
+                    if let Some(id) = self.link_calls.remove(&call) {
+                        self.out.push(Output::Reply {
+                            id,
+                            value: Value::Link(reply),
+                        });
+                    }
+                }
+                LinkOutput::Relays(all) => self.out.push(Output::Relays(all)),
+            }
+        }
+    }
+
+    /// The link's ticket for the command `id`: unique, as command ids are.
+    pub(super) fn ticket(id: CallId) -> lattice_link::CallId {
+        lattice_link::CallId::new(id.0)
+    }
+
+    /// Rules 12–13: the health, path and poke of every connection to `peer`.
+    fn status(&mut self, peer: PeerAddr, status: LinkStatus, poke: bool) {
         for c in self.conns.values_mut() {
-            if c.peer != Some(s.peer) {
+            if c.peer_addr != Some(peer) {
                 continue;
             }
             let Some((_, q)) = &mut c.quinn else {
                 continue;
             };
-            if s.poke && c.established {
+            if poke && c.established {
                 q.ping();
-                if s.healthy
+                if status.healthy()
                     && !c.healthy
                     && let Some(last_rx) = c.last_rx
                 {
                     warp(q, last_rx);
                 }
             }
-            c.healthy = s.healthy;
-            c.rtt = s.rtt;
+            c.seed_link(&status);
             if c.established {
                 c.publish(&mut self.out);
             }
         }
-        tracing::trace!(peer = ?s.peer, via = %s.via, rtt = ?s.rtt, healthy = s.healthy, poke = s.poke, "link status");
+        tracing::trace!(?peer, ?status, poke, "link status");
     }
 
-    /// The next transmit of `key`: direct as is, to a virtual address wrapped in `SEND`
-    /// on the peer's current path (rule 10). A transmit with no route is dropped;
-    /// quinn-proto retransmits it.
+    /// The next transmit of `key`, wrapped by the link for its peer (rule 10). A transmit
+    /// the link cannot send now is dropped; quinn-proto retransmits it.
     pub(super) fn transmit_of(&mut self, key: ConnKey, at: Instant) -> Option<Transmit> {
+        let now = at.saturating_duration_since(self.epoch);
         let got = loop {
             let c = self.conns.get_mut(&key)?;
             let (_, conn) = c.quinn.as_mut()?;
@@ -172,15 +144,14 @@ impl Node {
                 break None;
             };
             let bytes = self.buf.get(..t.size).unwrap_or_default();
-            let Some(peer) = self.vaddrs.node_at(t.destination) else {
-                break Some(Transmit {
-                    to: t.destination,
-                    bytes: bytes.to_vec(),
-                });
+            let Some(peer) = PeerAddr::of(t.destination) else {
+                continue;
             };
-            let mut out = Vec::with_capacity(SEND_HEADER_LEN.saturating_add(bytes.len()));
-            if let Some(to) = self.netcore.wrap_send(peer, bytes, &mut out) {
-                break Some(Transmit { to, bytes: out });
+            if let Some(t) = self.link.send(now, peer, bytes) {
+                break Some(Transmit {
+                    to: t.to(),
+                    bytes: t.bytes().to_vec(),
+                });
             }
         };
         self.endpoint_events(key);

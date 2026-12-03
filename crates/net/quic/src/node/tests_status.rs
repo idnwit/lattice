@@ -5,15 +5,21 @@ use super::harness::Harness;
 use super::tests::{A, B, connected, read, streams, write};
 use super::tests_relay::relay_connected;
 use super::{Cmd, ConnKey, Input, Signal, Value};
-use lattice_transport::{CloseReason, TransportError};
+use lattice_transport::{CloseReason, LinkStatus, TransportError};
 use std::time::Duration;
 
 /// `SURVIVE_OUTAGE`, the QUIC idle timeout (10-netcore.md › Timers; specs/02, FR5).
 const SURVIVE_OUTAGE: Duration = Duration::from_secs(120);
 
-/// The last health side `i` published for `conn`; `None` before any publish.
+/// The link status side `i` last published for `conn`, else the one its connection
+/// started with; `None` for an unknown connection.
+fn link(h: &Harness, i: usize, conn: ConnKey) -> Option<LinkStatus> {
+    let shown = h.peers[i].shown.get(&conn).map(|s| s.link);
+    shown.or_else(|| h.peers[i].node.conns.get(&conn).map(|c| c.link()))
+}
+
 fn healthy(h: &Harness, i: usize, conn: ConnKey) -> Option<bool> {
-    h.peers[i].shown.get(&conn).map(|s| s.link.healthy())
+    link(h, i, conn).map(|s| s.healthy())
 }
 
 fn ended(h: &Harness, i: usize, conn: ConnKey) -> Option<TransportError> {
@@ -25,7 +31,7 @@ const RELAY_RTT: Duration = Duration::from_millis(40);
 
 /// The RTT side `i` last published for `conn`.
 fn rtt(h: &Harness, i: usize, conn: ConnKey) -> Option<Duration> {
-    h.peers[i].shown.get(&conn).map(|s| s.link.path().rtt())
+    link(h, i, conn).map(|s| s.path().rtt())
 }
 
 /// Invariant 16 (13-path-control.md, invariants 1 and 2): the deck's network drops with

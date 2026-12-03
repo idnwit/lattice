@@ -6,61 +6,53 @@ QUIC over our own UDP paths: the L1 adapter.
 
 - Implement `lattice_transport::Transport` and `Conn` ([`QuicTransport`], [`QuicConn`]) over
   one sans-IO `Node` on `quinn-proto` (D56).
-- Drive `lattice-link`'s `NetCore`, which owns the relay registrations and the route of every
-  peer. QUIC sees one stable virtual address per peer NodeId (`lattice-link`'s
-  `VirtualAddrs`); `Node` picks the path under it.
-- Bind TLS 1.3 to the node key.
-- Dial a contact by the dial rule ([`QuicTransport::dial_at`]; D54).
+- Run QUIC only over link peers: every datagram read goes through `lattice-link`'s
+  `LinkCore`, and every QUIC datagram goes out through `LinkCore::send` (15-link.md, rules
+  15–19).
+- Bind TLS 1.3 to the node key, and close a connection whose TLS key is not its link peer
+  (rule 16).
 
-Owner specs: `docs/architecture/01-transport.md` › Paths, Connect sequence;
-`docs/architecture/10-netcore.md`; `docs/architecture/12-node.md` › Node, Owner
-loop, Handles.
+Owner specs: `docs/architecture/15-link.md`; `docs/architecture/01-transport.md`;
+`docs/architecture/12-node.md` › Node, Owner loop, Handles.
 
 Not responsible for:
 
 - Anything above L1. This crate is the only place that names `quinn-proto` types; hosts use
   [`QuicTransport`] through `lattice_transport::Transport`.
-- The relay wire format and registration FSM. They live in `lattice-relay-proto`.
+- Reaching a peer, relay registrations, sessions and pings. They live in `lattice-link`:
+  hosts call `LinkHandle::reach`, then `Transport::connect` (rule 19).
 
 ## Design
 
 Each node is one sans-IO `Node` over `quinn-proto`, driven by one owner task on one UDP
 socket, with no lock (D56). `lattice_link::bind` binds the socket for a `LinkConfig` and
 returns its parts and the `LinkHandle`; [`QuicTransport::start`] runs the node on the parts
-(15-link.md › Handle). The owner task also drains the handle's requests (the home relay,
-`trust`) and writes its relay status watches. `Node` holds a `LinkCore` that only `trust`
-reaches until D64 step 6.
+(15-link.md › Handle). The owner task drains the handle's requests (`reach`, the home relay,
+`trust`) into the `LinkCore` and writes its status watches.
 
-Two modes, chosen by the `LinkConfig`:
-
-- **Relay**: registered at the home relay, pinned or pinned on first contact. A peer dialed
-  through its own relay by [`QuicTransport::dial_at`] gets an extra registration (D49);
-  others go through the home relay. Direct upgrade by hole punching lands with ROADMAP M2.5.
-- **Direct-only** (ROADMAP M1.5): plain UDP to addresses from [`QuicTransport::add_peer`], no
-  home registration.
-
-[`QuicTransport::dial_at`] dials a contact `udp://<node id>@host:port` by the dial rule (D54):
-the own home relay, else a race of an anonymous relay probe and a direct QUIC Initial, both on
-the node's socket, in either mode. The host keeps its relay id pins and passes the one for the
-contact's `host:port`.
+QUIC sees one virtual address per link peer (`PeerAddr`). `connect` dials the peer's
+session; with no session it fails at once with `transport.unreachable` (rule 19). Endpoint
+answers, such as a stateless reset, go back to the `PeerAddr` through the link. A datagram
+from outside a link session never reaches quinn-proto.
 
 TLS 1.3 is bound to the node key: each side presents its ed25519 NodeId as an RFC 7250 raw
 public key. The dialer pins the NodeId it dials; the acceptor requires a client key and
-reports it as the peer NodeId. ALPN `lattice/1`.
+closes when it is not the link peer's NodeId (rule 16). ALPN `lattice/1`.
+
+The stateless reset key and the connection ID key are derived from the node key (12-node.md,
+rules 15 and 24). A restarted node then resets its peers' old connections.
 
 Key items:
 
 - [`QuicTransport`], [`QuicConn`]: `Transport` / `Conn` implementations.
-- [`Dialed`], [`DIAL_BUDGET`]: a dial by the dial rule and its budget.
 
 ## Modules
 
 Each module uses only the ones below it: `api → owner → node → msg`.
 
-- `api`: the public handles and the dial rule; each call goes to the owner loop.
+- `api`: the public handles; each call goes to the owner loop.
 - `owner`: the tokio owner loop; it builds the channel ends the handles are made of.
-- `node`: the sans-IO `Node` over quinn-proto and `lattice-link`'s `NetCore` (registrations,
-  peer pings, path liveness; 10-netcore.md, 13-path-control.md) and virtual peer addresses.
+- `node`: the sans-IO `Node` over quinn-proto and `lattice-link`'s `LinkCore`.
 - `msg`: commands, replies and signals shared by all of them.
 
 ## Usage
@@ -74,9 +66,9 @@ use lattice_transport::Transport;
 let bind = "127.0.0.1:0".parse()?;
 let (parts, worker_link) = lattice_link::bind(LinkConfig::direct(worker, bind)?).await?;
 let worker = QuicTransport::start(parts)?;
-let (parts, _deck_link) = lattice_link::bind(LinkConfig::direct(deck, bind)?).await?;
+let (parts, deck_link) = lattice_link::bind(LinkConfig::direct(deck, bind)?).await?;
 let deck = QuicTransport::start(parts)?;
-deck.add_peer(worker.local_id(), worker_link.local_addr()).await;
+deck_link.reach(worker.local_id(), worker_link.local_addr(), None).await?;
 let conn = deck.connect(worker.local_id()).await?;
 # Ok(()) }
 ```

@@ -4,7 +4,7 @@
 use super::harness::Harness;
 use super::tests::{A, B, LIMIT, conn, connected, read, read_within, streams, write};
 use super::{Cmd, Input, Signal};
-use crate::msg::{NewStream, SendEnd, Value};
+use crate::msg::{NewConn, NewStream, SendEnd, Value};
 use lattice_transport::TransportError;
 use std::time::Duration;
 
@@ -33,23 +33,38 @@ fn only_finish_ends_a_stream_cleanly() {
     assert_eq!(read(&mut h, B, sb, 64), Err(TransportError::Closed));
 }
 
+/// A and B dial each other at once: each side's dialed and inbound connections. Each
+/// reuse table keeps its dialed one (D4).
+pub(super) fn crossed(h: &mut Harness) -> [NewConn; 4] {
+    h.reach(A, B).expect("reached");
+    // B's session confirms with A's first `DATA`, a ping at its next tick
+    // (16-link-handshake.md, rule 20).
+    h.run_for(Duration::from_millis(1_500));
+    let (to_b, to_a) = (h.peers[B].id, h.peers[A].id);
+    let (in_a, in_b) = (h.cmd(A, Cmd::Accept), h.cmd(B, Cmd::Accept));
+    let dial_a = h.cmd(A, Cmd::Connect { peer: to_b });
+    let dial_b = h.cmd(B, Cmd::Connect { peer: to_a });
+    [
+        conn(h.wait(A, dial_a, LIMIT)),
+        conn(h.wait(A, in_a, LIMIT)),
+        conn(h.wait(B, dial_b, LIMIT)),
+        conn(h.wait(B, in_b, LIMIT)),
+    ]
+}
+
 #[test]
 fn a_dropped_connection_outside_the_reuse_table_closes() {
     // 12-node.md, rule 18: only the reuse table keeps a connection without handles.
-    let mut h = super::harness::Harness::new();
-    let (peer, addr) = (h.peers[B].id, h.peers[B].addr);
-    let accept = h.cmd(B, Cmd::Accept);
-    let dial = h.cmd(A, Cmd::DialAt { peer, addr });
-    let a = conn(h.wait(A, dial, LIMIT));
-    let b = conn(h.wait(B, accept, LIMIT));
+    let mut h = Harness::new();
+    let [_, inbound, dialed, _] = crossed(&mut h);
     h.input(
         A,
         Input::Signal(Signal::ConnDropped {
-            conn: a.key,
+            conn: inbound.key,
             close: None,
         }),
     );
-    let accept_bi = h.cmd(B, Cmd::AcceptBi { conn: b.key });
+    let accept_bi = h.cmd(B, Cmd::AcceptBi { conn: dialed.key });
     assert_eq!(
         h.wait(B, accept_bi, LIMIT),
         Some(Value::Stream(Err(TransportError::Closed)))
@@ -59,7 +74,7 @@ fn a_dropped_connection_outside_the_reuse_table_closes() {
 #[test]
 fn a_dropped_connection_in_the_reuse_table_stays_open() {
     // D4.
-    let mut h = super::harness::Harness::new();
+    let mut h = Harness::new();
     let (a, b) = connected(&mut h);
     h.input(
         A,
@@ -77,23 +92,17 @@ fn a_dropped_connection_in_the_reuse_table_stays_open() {
 #[test]
 fn an_inbound_connection_keeps_a_live_dialed_entry() {
     // D4: the reuse table keeps the live connection it holds.
-    let mut h = super::harness::Harness::new();
-    let (a, _) = connected(&mut h);
-    let (peer, addr) = (h.peers[A].id, h.peers[A].addr);
-    h.cmd(B, Cmd::AddPeer { peer, addr });
-    let accept = h.cmd(A, Cmd::Accept);
-    let dial = h.cmd(B, Cmd::DialAt { peer, addr });
-    conn(h.wait(B, dial, LIMIT));
-    let inbound = conn(h.wait(A, accept, LIMIT));
-    assert_ne!(inbound.key, a.key);
-    let again = h.cmd(A, Cmd::Connect { peer: a.peer });
-    assert_eq!(conn(h.take(A, again)).key, a.key);
+    let mut h = Harness::new();
+    let [dialed, inbound, _, _] = crossed(&mut h);
+    assert_ne!(inbound.key, dialed.key);
+    let again = h.cmd(A, Cmd::Connect { peer: dialed.peer });
+    assert_eq!(conn(h.take(A, again)).key, dialed.key);
 }
 
 #[test]
 fn a_held_transmit_goes_out_when_writable() {
     // 12-node.md, rule 5 and invariant 10.
-    let mut h = super::harness::Harness::new();
+    let mut h = Harness::new();
     let (a, b) = connected(&mut h);
     let (sa, sb) = streams(&mut h, a.key, b.key);
     let before = h.sent_from(A);

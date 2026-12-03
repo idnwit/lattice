@@ -1,12 +1,12 @@
-//! More harness tests through an in-process `RelayEngine`: relay restart (S8), replay, inbound
+//! More harness tests through an in-process `MemRelay`: relay restart (S8), replay, inbound
 //! tracking, status order (12-node.md, rules 10, 19; 01-transport.md, Paths rule 10).
 
 use super::harness::Harness;
 use super::tests::{A, B, read, streams, write};
-use super::tests_relay::{kind, relay_connected};
+use super::tests_relay::{healthy, quic_in_send, relay_connected};
 use super::{CallId, Cmd, ConnKey, Input};
 use crate::msg::{NewConn, NewStream, Value};
-use lattice_relay_proto::MsgKind;
+use lattice_link::LinkCall;
 use std::time::Duration;
 
 /// S8 end to end: the relay restarts and forgets every token. Missed peer pings kill both
@@ -52,12 +52,11 @@ fn a_raw_replay_from_another_address_never_moves_a_relay_connection() {
         },
     );
     h.drop_from = None;
-    let (_, wrapped) = h.sent[A][mark..]
+    let quic = h.sent[A][mark..]
         .iter()
-        .find(|(_, b)| b.first() == kind(MsgKind::Send).as_ref())
-        .expect("a SEND")
-        .clone();
-    let quic = &wrapped[lattice_relay_proto::SEND_HEADER_LEN..];
+        .find_map(|(_, b)| quic_in_send(b).map(<[u8]>::to_vec))
+        .expect("a SEND");
+    let quic = quic.as_slice();
     let attacker: std::net::SocketAddr = "10.0.0.66:6666".parse().expect("addr");
     h.input(
         B,
@@ -80,15 +79,19 @@ fn a_raw_replay_from_another_address_never_moves_a_relay_connection() {
     );
 }
 
-/// The accepting side tracks its peer once the inbound connection is up, so it pings it
-/// and sees its stalls too (10-netcore.md, rule 10).
+/// The accepting side holds its link peer once the inbound connection is up, so it pings
+/// it and sees its stalls too (16-link-handshake.md, rule 36).
 #[test]
 fn an_accepted_relay_connection_is_tracked() {
     let mut h = Harness::with_relay(0);
     let (a, b) = relay_connected(&mut h);
     streams(&mut h, a.key, b.key);
-    let peer = h.peers[A].id;
-    assert_eq!(h.peers[B].node.netcore.peer_healthy(peer), Some(true));
+    h.run_for(Duration::from_secs(3));
+    let link = &h.peers[B].node.link;
+    let peer = link.peer_of(&h.peers[A].id).expect("a link peer");
+    let rtt = link.status(peer).map(|s| s.path().rtt());
+    assert!(rtt.is_some_and(|r| r > Duration::ZERO), "pinged: {rtt:?}");
+    assert!(healthy(&h, B));
 }
 
 /// 12-node.md, rule 19: `LinkHandle::set_home` returns after the statuses show the new
@@ -99,7 +102,7 @@ fn a_home_change_publishes_the_statuses_before_its_reply() {
     h.run_for(Duration::from_millis(100));
     let mark = h.trace.len();
     let relay = h.relays[1].home();
-    h.cmd(A, Cmd::SetHome { relay });
+    h.cmd(A, Cmd::Link(LinkCall::SetHome(relay)));
     let outs: Vec<&str> = h.trace[mark..]
         .iter()
         .filter(|(_, side, _)| *side == A)
@@ -144,7 +147,7 @@ fn read_done(h: &mut Harness, i: usize, s: NewStream, start: Duration) -> (usize
 }
 
 /// D61, 12-node.md › Busy peer: both sides stream at their congestion window when the
-/// deck's network drops for 20 s. Each side fires its PTO when its first `PEER_PONG` shows
+/// deck's network drops for 20 s. Each side fires its PTO when its first `PONG` shows
 /// the other back (the warp), so both windows free within a few relay RTTs of each other.
 /// PTO probes and pokes are the only PINGs: they never outnumber ACKs, and stop with the
 /// traffic.

@@ -73,7 +73,7 @@ impl Harness {
         limit: Duration,
     ) -> Option<ReadItem> {
         let end = self.now + limit;
-        while self.queued(i, s) == 0 && self.now < end && self.step() {}
+        while self.queued(i, s) == 0 && self.now < end && self.step_to(end) {}
         self.take_read(i, s)
     }
 }

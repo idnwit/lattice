@@ -5,7 +5,7 @@
 //! udp://…`, and the `lattice add-deck` CLI. The deck is in-process (`lattice-deck-core` over
 //! a relay-mode QUIC transport registered at the same relay, as the deck GUI binds it with
 //! `lattice.connectivity.relay`): its contact is the relay, it serves the pairing there, and
-//! it dials the worker through its home registration (specs/02-connectivity.md, rule 19a).
+//! it reaches the worker through its home registration (specs/02-connectivity.md, rule 19b).
 //! The direct-mode flow is in `restart.rs`; the shared helpers in `e2e/`.
 
 #![expect(clippy::disallowed_types, reason = "test fake")]
@@ -24,7 +24,7 @@ mod relay {
     use lattice_link::{HomeRelay, LinkConfig, LinkHandle, Registration};
     use lattice_quic::{QuicConn, QuicTransport};
     use lattice_sync_proto::{Contact, HostPort};
-    use lattice_transport::PathKind;
+    use lattice_transport::{PathKind, Transport};
     use tokio::time::Instant;
 
     use crate::e2e::{Daemons, Relay, STEP, close, deck_key, resume_after_restart, run_terminal};
@@ -38,8 +38,8 @@ mod relay {
     /// test, as the deck keeps one registration per relay.
     struct RelayDeck {
         transport: QuicTransport,
-        /// Kept with the transport: the node's relay status.
-        _link: LinkHandle,
+        /// The node's relay status; it reaches the worker.
+        link: LinkHandle,
         relay: SocketAddr,
         worker: PairedWorker,
     }
@@ -66,23 +66,25 @@ mod relay {
             assert_eq!(worker.contact.at(), &at, "the worker hands out its relay");
             Self {
                 transport,
-                _link: link,
+                link,
                 relay,
                 worker,
             }
         }
 
-        /// Dials the worker through the relay until a link opens (the daemon may still
-        /// register).
+        /// Reaches the worker through the relay and connects until a link opens (the
+        /// daemon may still register).
         async fn open_link(&self) -> WorkerLink<QuicConn> {
             let id = self.worker.id();
             let deadline = Instant::now() + STEP;
             loop {
-                let dial = self.transport.dial_at(id, self.relay, None);
-                if let Ok(Ok(dialed)) = tokio::time::timeout(Duration::from_secs(10), dial).await {
-                    assert_eq!(dialed.path(), PathKind::Relay, "linked over the relay");
+                let reach = self.link.reach(id, self.relay, None);
+                if let Ok(Ok(reached)) = tokio::time::timeout(Duration::from_secs(10), reach).await
+                    && let Ok(conn) = self.transport.connect(id).await
+                {
+                    assert_eq!(reached.kind(), PathKind::Relay, "linked over the relay");
                     let local = deck_key().node_id();
-                    let open = WorkerLink::open(dialed.into_conn(), local, id);
+                    let open = WorkerLink::open(conn, local, id);
                     if let Ok(Ok(link)) = tokio::time::timeout(Duration::from_secs(5), open).await {
                         return link;
                     }

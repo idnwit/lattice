@@ -1,8 +1,8 @@
-//! Two `Node`s over a fake datagram pipe with injected time (12-node.md, rule 23).
+//! `Node`s over a fake datagram pipe with injected time (12-node.md, rule 23).
 //!
 //! No tokio, no socket. The harness pulls transmits after each input, as the owner loop
 //! does (rule 5). The pipe can drop, delay, rewrite source addresses and fail sends. With
-//! [`Harness::with_relay`] in-process `RelayEngine`s sit in the pipe. Pushed reads land
+//! [`Harness::with_relay`] in-process `MemRelay`s sit in the pipe. Pushed reads land
 //! in a queue per receive half that stands for its channel, as the owner loop's would
 //! (rule 17).
 
@@ -10,17 +10,15 @@ use super::{CallId, Cmd, ConnKey, Input, Node, Output, Pull, Seeds};
 use crate::msg::{Shown, Value};
 use bytes::BytesMut;
 use lattice_key::{NodeId, NodeKey, SecretKeyBytes};
-use lattice_link::HomeRelay;
-use lattice_relay_proto::{EngineOutput, Now, Token};
+use lattice_link::harness::MemRelay;
+use lattice_link::{HomeRelay, LinkCall, LinkReply, Reached};
+use lattice_transport::TransportError;
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 mod reads;
-mod relay;
-
-pub(in crate::node) use relay::Relay;
 
 /// One-way delay of the pipe unless a test sets another.
 const DELAY: Duration = Duration::from_millis(10);
@@ -56,11 +54,11 @@ struct InFlight {
     bytes: Vec<u8>,
 }
 
-/// Two nodes, `0` (the deck) and `1` (the worker), and the pipe between them.
+/// Nodes, `0` (the deck) and `1` (the worker) first, and the pipe between them.
 pub(super) struct Harness {
     epoch: Instant,
     pub(super) now: Duration,
-    pub(super) peers: [Peer; 2],
+    pub(super) peers: Vec<Peer>,
     wire: Vec<InFlight>,
     pub(super) delay: Duration,
     /// Sends from this side fail with `ConnectionRefused` (a local send error).
@@ -73,13 +71,12 @@ pub(super) struct Harness {
     /// Datagrams to this side vanish on the wire.
     pub(super) drop_to: Option<usize>,
     /// The relays in the pipe; `R` first.
-    pub(super) relays: Vec<Relay>,
-    tokens: u64,
+    pub(super) relays: Vec<MemRelay>,
     /// Sends from this side meet `WouldBlock`: one datagram is held (rule 5).
     pub(super) would_block: Option<usize>,
-    pulls: [Pull; 2],
+    pulls: Vec<Pull>,
     /// Every datagram each side sent, in order, with its destination.
-    pub(super) sent: [Vec<(SocketAddr, Vec<u8>)>; 2],
+    pub(super) sent: Vec<Vec<(SocketAddr, Vec<u8>)>>,
     /// Every output, in order, with its time: the trace of a run.
     pub(super) trace: Vec<(Duration, usize, String)>,
     /// Sends that failed, fed back as `SendFailed` after the pull.
@@ -91,7 +88,6 @@ fn seeds(seed: u8, run: u8) -> Seeds {
     Seeds {
         rng: [seed ^ run; 32],
         cids: [seed.wrapping_add(100) ^ run; 32],
-        nonces: [seed.wrapping_add(200) ^ run; 32],
         link: [seed.wrapping_add(50) ^ run; 32],
     }
 }
@@ -127,18 +123,18 @@ impl Harness {
     /// Two relay-mode nodes registered at relay `R` (seed 100); `extra` more relays in the
     /// pipe, at `relay_addr(1..)`.
     pub(super) fn with_relay(extra: u8) -> Self {
-        let relays: Vec<Relay> = (0..=extra)
-            .map(|i| Relay::new(relay_addr(i), 100 + i))
+        let relays: Vec<MemRelay> = (0..=extra)
+            .map(|i| MemRelay::new(relay_addr(i), 100 + i))
             .collect();
         Self::build(Some(relays[0].home()), relays)
     }
 
-    fn build(home: Option<HomeRelay>, relays: Vec<Relay>) -> Self {
+    fn build(home: Option<HomeRelay>, relays: Vec<MemRelay>) -> Self {
         let epoch = Instant::now();
         Self {
             epoch,
             now: Duration::ZERO,
-            peers: [
+            peers: vec![
                 peer(epoch, 2, 0, "10.0.0.2:2000".parse().expect("addr"), home),
                 peer(epoch, 1, 0, "10.0.0.1:1000".parse().expect("addr"), home),
             ],
@@ -150,10 +146,9 @@ impl Harness {
             failed_sends: 0,
             drop_to: None,
             relays,
-            tokens: 0,
             would_block: None,
-            pulls: [Pull::default(), Pull::default()],
-            sent: [Vec::new(), Vec::new()],
+            pulls: vec![Pull::default(), Pull::default()],
+            sent: vec![Vec::new(), Vec::new()],
             trace: Vec::new(),
             failed: Vec::new(),
             next_id: 0,
@@ -164,8 +159,48 @@ impl Harness {
     /// process restart does. Its seeds differ, as a new process's would.
     pub(super) fn restart(&mut self, i: usize) {
         let (seed, addr) = (self.peers[i].seed, self.peers[i].addr);
-        let home = self.relays.first().map(Relay::home);
+        let home = self.relays.first().map(MemRelay::home);
         self.peers[i] = peer(self.epoch, seed, 7, addr, home);
+    }
+
+    /// Side `i` keeps its link key but shows the key of `seed` in TLS: a node whose QUIC
+    /// handshake proves another key than its link session (15-link.md, rule 16).
+    pub(super) fn swap_tls(&mut self, i: usize, seed: u8) {
+        let node = &mut self.peers[i].node;
+        node.identity = crate::tls::Identity::new(Arc::new(key(seed)));
+        let server = node.identity.server_config().expect("server config");
+        node.endpoint.set_server_config(Some(Arc::new(server)));
+    }
+
+    /// One more node with the key of `seed` at `10.0.0.<seed>`, homed like the others;
+    /// its index.
+    pub(super) fn add(&mut self, seed: u8) -> usize {
+        let addr = SocketAddr::from(([10, 0, 0, seed], 1000 + u16::from(seed)));
+        let home = self.relays.first().map(MemRelay::home);
+        self.peers.push(peer(self.epoch, seed, 0, addr, home));
+        self.pulls.push(Pull::default());
+        self.sent.push(Vec::new());
+        self.peers.len() - 1
+    }
+
+    /// Side `i` reaches side `j` (15-link.md, rule 19: hosts `reach` before `connect`):
+    /// through relay `R` when the pipe has one, else at `j`'s address.
+    pub(super) fn reach(&mut self, i: usize, j: usize) -> Result<Reached, TransportError> {
+        let addr = self
+            .relays
+            .first()
+            .map_or(self.peers[j].addr, MemRelay::addr);
+        let node = self.peers[j].id;
+        let call = LinkCall::Reach {
+            node,
+            addr,
+            pin: None,
+        };
+        let id = self.cmd(i, Cmd::Link(call));
+        match self.wait(i, id, Duration::from_secs(10)) {
+            Some(Value::Link(LinkReply::Reached(r))) => r,
+            other => panic!("no reach reply: {other:?}"),
+        }
     }
 
     /// Feeds `input` to side `i`, records its outputs, and pulls transmits.
@@ -223,7 +258,7 @@ impl Harness {
     /// Pulls every transmit of both sides onto the wire (rule 5).
     fn flush(&mut self) {
         loop {
-            for i in 0..2 {
+            for i in 0..self.peers.len() {
                 for _ in 0..PULL_LIMIT {
                     if self.peers[i].exited {
                         break;
@@ -292,15 +327,25 @@ impl Harness {
     /// Delivers what is due, then moves time to the next delivery or deadline and fires
     /// due timers. `false` when nothing is left to happen.
     pub(super) fn step(&mut self) -> bool {
+        self.step_to(Duration::MAX)
+    }
+
+    /// [`Self::step`], but never past `end`: `false` once nothing happens by then.
+    fn step_to(&mut self, end: Duration) -> bool {
         self.deliver_due();
         let next_wire = self.wire.iter().map(|d| d.at).min();
-        let deadlines = (0..2).filter_map(|i| self.deadline(i));
+        let deadlines: Vec<Duration> = (0..self.peers.len())
+            .filter_map(|i| self.deadline(i))
+            .collect();
         let Some(next) = next_wire.into_iter().chain(deadlines).min() else {
             return false;
         };
+        if next > end {
+            return false;
+        }
         self.now = self.now.max(next);
         self.deliver_due();
-        for i in 0..2 {
+        for i in 0..self.peers.len() {
             if self.deadline(i).is_some_and(|d| d <= self.now) {
                 self.input(i, Input::Timer);
             }
@@ -319,7 +364,7 @@ impl Harness {
     fn deliver_due(&mut self) {
         while let Some(pos) = self.wire.iter().position(|d| d.at <= self.now) {
             let d = self.wire.remove(pos);
-            if let Some(r) = self.relays.iter().position(|r| r.addr == d.to) {
+            if let Some(r) = self.relays.iter().position(|r| r.addr() == d.to) {
                 self.relay(r, d.from, &d.bytes);
                 continue;
             }
@@ -342,24 +387,17 @@ impl Harness {
         }
     }
 
-    /// Relay `r` handles one datagram, as `lattice-relay` does, and its answers go on the
+    /// Relay `r` handles one datagram, as `lattice-relay` does, and its answer goes on the
     /// wire.
     fn relay(&mut self, r: usize, from: SocketAddr, bytes: &[u8]) {
-        self.tokens += 1;
-        let token = Token::from_bytes(self.tokens.to_be_bytes());
-        let now = Now::new(self.now, self.now.as_secs());
         let relay = &mut self.relays[r];
-        let outs = match relay.engine.handle(now, from, bytes, token) {
-            EngineOutput::Drop => Vec::new(),
-            EngineOutput::Reply(t) | EngineOutput::Forward(t) => vec![t],
-        };
-        let at = self.now + self.delay;
-        for t in outs {
+        let out = relay.handle(self.now, self.now.as_secs(), from, bytes);
+        if let Some((to, bytes)) = out {
             self.wire.push(InFlight {
-                at,
-                from: relay.addr,
-                to: t.dst(),
-                bytes: t.bytes().to_vec(),
+                at: self.now + self.delay,
+                from: relay.addr(),
+                to,
+                bytes,
             });
         }
     }
@@ -367,14 +405,14 @@ impl Harness {
     /// Runs until `now` passed `d` more, or nothing is left to happen.
     pub(super) fn run_for(&mut self, d: Duration) {
         let end = self.now + d;
-        while self.now < end && self.step() {}
+        while self.now < end && self.step_to(end) {}
         self.now = self.now.max(end);
     }
 
     /// Runs until side `i` has the reply to `id`, at most `limit`; takes it.
     pub(super) fn wait(&mut self, i: usize, id: CallId, limit: Duration) -> Option<Value> {
         let end = self.now + limit;
-        while !self.peers[i].replies.contains_key(&id) && self.now < end && self.step() {}
+        while !self.peers[i].replies.contains_key(&id) && self.now < end && self.step_to(end) {}
         self.take(i, id)
     }
 }

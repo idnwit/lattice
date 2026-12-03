@@ -6,4 +6,4 @@ mod node;
 mod owner;
 mod tls;
 
-pub use api::{DIAL_BUDGET, Dialed, QuicConn, QuicRecv, QuicSend, QuicTransport};
+pub use api::{QuicConn, QuicRecv, QuicSend, QuicTransport};

@@ -3,11 +3,9 @@
 
 use bytes::Bytes;
 use lattice_key::NodeId;
-use lattice_link::{HomeRelay, LinkCall, LinkReply};
-use lattice_relay_proto::ProbeAnswer;
+use lattice_link::{LinkCall, LinkReply};
 use lattice_transport::{CloseReason, LinkStatus, TransportError};
 use quinn_proto::StreamId;
-use std::net::SocketAddr;
 
 /// Chunks a receive half buffers at most: its channel's capacity, and the credit `Node`
 /// reads from quinn-proto against (12-node.md, rule 17; proposed).
@@ -28,27 +26,9 @@ pub(crate) struct ConnKey(pub(crate) u64);
 /// A handle's request.
 #[derive(Debug)]
 pub(crate) enum Cmd {
-    /// Records where `peer` listens (direct mode address book).
-    AddPeer { peer: NodeId, addr: SocketAddr },
-    /// The one connection to `peer` (D4): reused, joined, or dialed at its address.
+    /// The one connection to `peer` (D4): reused, joined, or dialed on its link session
+    /// (15-link.md, rule 19).
     Connect { peer: NodeId },
-    /// A new connection to `peer` at `addr`, outside the reuse table (dial rule direct leg).
-    DialAt { peer: NodeId, addr: SocketAddr },
-    /// A new connection to `peer` through the relay `via` (address, id), else through the
-    /// home relay, outside the reuse table. Waits for the registration at most `limit`
-    /// (dial rule relay leg; 01-transport.md, Connect sequence step 3).
-    DialRelay {
-        peer: NodeId,
-        via: Option<(SocketAddr, NodeId)>,
-        limit: std::time::Duration,
-    },
-    /// Probes whether `at` is a relay, at most `limit` (dial rule relay leg; rule 9).
-    Probe {
-        at: SocketAddr,
-        limit: std::time::Duration,
-    },
-    /// Moves the home registration (specs/10-settings.md, rule 35).
-    SetHome { relay: HomeRelay },
     /// A `LinkHandle` request for the node's `LinkCore` (15-link.md › Handle).
     Link(LinkCall),
     /// The next inbound connection.
@@ -105,8 +85,6 @@ pub(crate) enum Value<C = NewConn, S = NewStream> {
     Conn(Result<C, TransportError>),
     Stream(Result<S, TransportError>),
     Datagram(Result<Bytes, TransportError>),
-    /// A relay probe's answer; `None`: no relay answered in time.
-    Probe(Option<ProbeAnswer>),
     /// The `LinkCore`'s answer to a [`Cmd::Link`].
     Link(LinkReply),
 }
@@ -147,7 +125,4 @@ pub(crate) enum Signal {
     },
     /// The transport handle dropped.
     TransportDropped,
-    /// The caller of a cancellable command dropped its future (a race leg lost): the
-    /// command's work stops (specs/02-connectivity.md, rule 19a step 4).
-    Cancelled { call: CallId },
 }

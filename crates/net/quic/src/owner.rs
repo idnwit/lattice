@@ -83,7 +83,6 @@ fn build(parts: LinkParts) -> Result<(Owner, TransportParts), TransportError> {
         cmd: cmd_tx.clone(),
         local_id,
         network: net_tx,
-        home: port.home(),
         dropped: drop_tx,
     };
     let owner = Owner::new(node, socket, port, cmd_rx, cmd_tx, net_rx);
@@ -93,12 +92,6 @@ fn build(parts: LinkParts) -> Result<(Owner, TransportParts), TransportError> {
         Some(Wake::Signal(Signal::TransportDropped))
     }));
     Ok((owner, transport))
-}
-
-/// Where the answer to a [`PortCall`] goes.
-enum PortReply {
-    Home(oneshot::Sender<LinkReply>),
-    Link(oneshot::Sender<LinkReply>),
 }
 
 /// The loop's state: the node, the socket, the reply, signal and read tables.
@@ -112,7 +105,8 @@ struct Owner {
     cmd_tx: CmdTx,
     network: watch::Receiver<u64>,
     replies: BTreeMap<CallId, oneshot::Sender<Reply>>,
-    port_replies: BTreeMap<CallId, PortReply>,
+    /// Where each `LinkHandle` request's answer goes.
+    port_replies: BTreeMap<CallId, oneshot::Sender<LinkReply>>,
     next_id: u64,
     signals: FuturesUnordered<SignalFuture>,
     conns: BTreeMap<ConnKey, wrap::ConnChans>,
@@ -265,13 +259,6 @@ impl Owner {
         if let Some(tx) = call.reply {
             self.replies.insert(id, tx);
         }
-        if let Some(cancel) = call.cancel {
-            self.signals.push(Box::pin(async move {
-                // Sent or dropped, the caller is done: a finished command ignores it.
-                let _done = cancel.await;
-                Some(Wake::Signal(Signal::Cancelled { call: id }))
-            }));
-        }
         self.feed(Input::Command { id, cmd: call.cmd });
     }
 
@@ -280,12 +267,7 @@ impl Owner {
         self.next_id = self.next_id.wrapping_add(1);
         let id = CallId(self.next_id);
         let PortCall { call, reply } = call;
-        let (cmd, reply) = match call {
-            lattice_link::LinkCall::SetHome(relay) => {
-                (Cmd::SetHome { relay }, PortReply::Home(reply))
-            }
-            call => (Cmd::Link(call), PortReply::Link(reply)),
-        };
+        let cmd = Cmd::Link(call);
         self.port_replies.insert(id, reply);
         self.feed(Input::Command { id, cmd });
     }
@@ -373,10 +355,9 @@ impl Owner {
 
 /// Answers a `LinkHandle` request. A refused command (a drain) drops the oneshot: the handle
 /// sees the node gone.
-fn port_reply(port: PortReply, value: Value) {
-    let sent = match (port, value) {
-        (PortReply::Home(done), Value::Done(Ok(()))) => done.send(LinkReply::HomeSet).is_ok(),
-        (PortReply::Link(reply), Value::Link(answer)) => reply.send(answer).is_ok(),
+fn port_reply(port: oneshot::Sender<LinkReply>, value: Value) {
+    let sent = match value {
+        Value::Link(answer) => port.send(answer).is_ok(),
         _ => true,
     };
     if !sent {

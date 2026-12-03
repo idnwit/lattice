@@ -38,6 +38,8 @@ tracing-subscriber.workspace = true
 # `tests/apps_wasm.rs`: echo's package through the apps runner.
 lattice-app-echo.workspace = true
 lattice-builtin-apps.workspace = true
+# `UdpRelay` for the pin test on `reach` (15-link.md › Harness).
+lattice-link = { workspace = true, features = ["harness"] }
 lattice-state.workspace = true
 # Paused time for the control request timeout test.
 tokio = { workspace = true, features = ["test-util"] }

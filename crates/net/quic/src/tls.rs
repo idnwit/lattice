@@ -140,14 +140,6 @@ fn tls_err(e: TlsError) -> TransportError {
     TransportError::Io(e.to_string())
 }
 
-/// A random 16-byte nonce from the TLS provider's RNG (relay `REGISTER`).
-/// `None` only when the OS has no randomness.
-pub(crate) fn random_nonce() -> Option<[u8; 16]> {
-    let mut nonce = [0u8; 16];
-    provider().secure_random.fill(&mut nonce).ok()?;
-    Some(nonce)
-}
-
 /// Fills `buf` from the OS CSPRNG: the `LinkCore`'s entropy; `false` when it failed.
 pub(crate) fn fill_random(buf: &mut [u8]) -> bool {
     provider().secure_random.fill(buf).is_ok()

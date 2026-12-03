@@ -1,14 +1,14 @@
 //! One connection inside `Node`: the quinn-proto `Connection` and the handles' pending
 //! requests on it (12-node.md, rules 2 and 17).
 
-use super::input::{CLOSE_GENERIC, CLOSE_REFUSED, Output};
+use super::input::{CLOSE_GENERIC, CLOSE_IDENTITY, CLOSE_REFUSED, Output};
 use crate::msg::{CallId, ConnKey, SendEnd, Shown, Value};
 use bytes::Bytes;
 use lattice_key::NodeId;
+use lattice_link::PeerAddr;
 use lattice_transport::{CloseReason, LinkStatus, PathInfo, PathKind, TransportError};
 use quinn_proto::{Connection, ConnectionHandle, StreamId, VarInt};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 mod serve;
@@ -70,17 +70,18 @@ pub(super) struct ConnState {
     streams: BTreeMap<StreamId, StreamState>,
     /// Streams quinn-proto may have bytes for, or whose credit came back: served next.
     readable: BTreeSet<StreamId>,
-    /// The peer's health and current path RTT from `NetCore`'s last `Status`, from pings
-    /// (rule 12; 10-netcore.md › Contract).
+    /// The peer's health and current path RTT from the link's last `Status`, from pings
+    /// (rule 12; 13-path-control.md, rule 16).
     pub(super) healthy: bool,
     pub(super) rtt: Duration,
     /// When the last QUIC datagram for it came: the idle timer runs from there (Busy peer).
     pub(super) last_rx: Option<Instant>,
-    /// Relay for a peer's virtual address, else direct (01-transport.md, Paths rule 8).
+    /// The link's current path to the peer (15-link.md, rule 15).
     pub(super) kind: PathKind,
-    /// The extra registration this dial took one use of; given back once it ends
-    /// (01-transport.md, Connect sequence step 7).
-    pub(super) held: Option<SocketAddr>,
+    /// The link peer: the remote address quinn-proto sees.
+    pub(super) peer_addr: Option<PeerAddr>,
+    /// The link holds `peer_addr` for it (16-link-handshake.md, rule 33).
+    pub(super) linked: bool,
 }
 
 fn reply(out: &mut Vec<Output>, id: CallId, value: Value) {
@@ -92,7 +93,7 @@ impl ConnState {
         key: ConnKey,
         ch: ConnectionHandle,
         conn: Connection,
-        kind: PathKind,
+        peer_addr: Option<PeerAddr>,
     ) -> Self {
         Self {
             key,
@@ -111,8 +112,9 @@ impl ConnState {
             healthy: true,
             rtt: Duration::ZERO,
             last_rx: None,
-            kind,
-            held: None,
+            kind: PathKind::Relay,
+            peer_addr,
+            linked: false,
         }
     }
 
@@ -159,21 +161,11 @@ impl ConnState {
             .unwrap_or(0)
     }
 
-    /// At establishment the connection takes its peer's health and RTT from `NetCore`
-    /// now (rule 12).
-    pub(super) fn seed_link(&mut self, (healthy, rtt): (bool, Duration)) {
-        self.healthy = healthy;
-        self.rtt = rtt;
-    }
-
-    /// The peer's address when the connection is direct: a path `NetCore` pings
-    /// (10-netcore.md › Contract).
-    pub(super) fn direct_addr(&self) -> Option<SocketAddr> {
-        let (_, q) = self
-            .quinn
-            .as_ref()
-            .filter(|_| self.kind == PathKind::Direct)?;
-        Some(q.remote_address())
+    /// The link's status of the peer: at establishment and on each `Status` (rule 12).
+    pub(super) fn seed_link(&mut self, status: &LinkStatus) {
+        self.kind = status.path().kind();
+        self.healthy = status.healthy();
+        self.rtt = status.path().rtt();
     }
 
     /// The link for the UI: path, RTT and health (rule 12).
@@ -204,6 +196,15 @@ impl ConnState {
         };
         conn.close(now, code, Bytes::from_static(why));
         self.fail(TransportError::Closed, out);
+    }
+
+    /// Closes an inbound connection whose TLS key is not its link peer's (15-link.md,
+    /// rule 16): no `accept` gets it.
+    pub(super) fn refuse_identity(&mut self, now: Instant, out: &mut Vec<Output>) {
+        if let Ok(conn) = self.live() {
+            conn.close(now, CLOSE_IDENTITY, Bytes::from_static(b"identity"));
+        }
+        self.fail(TransportError::IdentityMismatch, out);
     }
 
     /// The connection ended: every waiting request fails with `err`.

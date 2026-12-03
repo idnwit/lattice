@@ -10,6 +10,10 @@ use std::net::SocketAddr;
 /// Application close code of `CloseReason::Refused` (01-transport.md, Transport trait).
 pub(crate) const CLOSE_REFUSED: quinn_proto::VarInt = quinn_proto::VarInt::from_u32(1);
 
+/// Application close code of an inbound connection whose TLS key is not its link peer's
+/// (15-link.md, rule 16): the dialer reports `transport.identity_mismatch`.
+pub(crate) const CLOSE_IDENTITY: quinn_proto::VarInt = quinn_proto::VarInt::from_u32(2);
+
 /// The generic close: shutdown, `CloseReason::Done`, a connection no handle holds.
 pub(crate) const CLOSE_GENERIC: quinn_proto::VarInt = quinn_proto::VarInt::from_u32(0);
 
@@ -24,7 +28,7 @@ pub(crate) enum Input {
     Signal(Signal),
     /// `deadline()` passed.
     Timer,
-    /// The per-node change counter moved (rule 19): `NetCore`'s `NetworkChanged`.
+    /// The per-node change counter moved (rule 19): the link's `NetworkChanged`.
     NetworkChanged,
     /// A pulled transmit failed to send, other than `WouldBlock` (rule 7).
     SendFailed {

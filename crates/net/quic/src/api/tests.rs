@@ -9,6 +9,7 @@ use lattice_key::{NodeKey, SecretKeyBytes};
 use lattice_transport::{CloseReason, Conn, LinkStatus, PathInfo, PathKind, RecvStream};
 use quinn_proto::{Dir, Side, StreamId};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::mpsc;
 
 /// Long enough for a read to start waiting; it is then cancelled.
@@ -168,7 +169,6 @@ async fn many_network_changes_reach_the_node_as_one() {
         cmd,
         local_id: id,
         network,
-        home: None,
         dropped,
     });
     for _ in 0..100 {

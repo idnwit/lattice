@@ -2,12 +2,17 @@
 
 use lattice_key::NodeKey;
 use quinn_proto::crypto::{CryptoError, HmacKey};
-use quinn_proto::{ConnectionId, ConnectionIdGenerator, EndpointConfig};
+use quinn_proto::{
+    ConnectionId, ConnectionIdGenerator, EndpointConfig, HashedConnectionIdGenerator,
+};
 use std::sync::Arc;
 use std::time::Duration;
 
 /// blake3 `derive_key` context of the stateless reset key (rule 15).
 const RESET_CONTEXT: &str = "lattice/1 quic stateless reset";
+
+/// blake3 `derive_key` context of the connection ID key (rule 24).
+const CID_CONTEXT: &str = "lattice/1 quic connection id";
 
 /// Length of a connection ID from [`SeededCids`]; quinn-proto's default length.
 const CID_LEN: usize = 8;
@@ -20,16 +25,18 @@ pub(crate) struct Seeds {
     pub(crate) rng: [u8; 32],
     /// The connection ID generator factory.
     pub(crate) cids: [u8; 32],
-    /// `NetCore`'s `REGISTER` and probe nonces (10-netcore.md › State).
-    pub(crate) nonces: [u8; 32],
-    /// The `LinkCore`'s draws: boot id, ephemerals, indexes (16-link-handshake.md, rule 7).
+    /// The `LinkCore`'s draws: boot id, ephemerals, indexes, `REGISTER` and probe nonces
+    /// (16-link-handshake.md, rule 7).
     pub(crate) link: [u8; 32],
 }
 
 /// The endpoint config: a reset key derived from the node key, and with `seeds` a seeded
-/// RNG and connection ID generator.
+/// RNG and connection ID generator. Without, quinn-proto's hashed generator under a key
+/// derived from the node key (rule 24).
 pub(crate) fn endpoint_config(key: &NodeKey, seeds: Option<Seeds>) -> EndpointConfig {
     let mut cfg = EndpointConfig::new(Arc::new(ResetKey::derive(key)));
+    let cid_key = cid_key(key);
+    cfg.cid_generator(move || Box::new(HashedConnectionIdGenerator::from_key(cid_key)));
     // The socket demuxes relay and QUIC by the first byte (RFC 7983; 01-transport.md, Paths
     // rule 1): a peer must never clear the QUIC bit of a packet to us (RFC 9287).
     cfg.grease_quic_bit(false);
@@ -39,6 +46,19 @@ pub(crate) fn endpoint_config(key: &NodeKey, seeds: Option<Seeds>) -> EndpointCo
         cfg.cid_generator(move || Box::new(SeededCids::new(cids)));
     }
     cfg
+}
+
+/// The key of quinn-proto's hashed connection IDs, stable per node key (rule 24). Its
+/// `validate` drops a short-header packet whose ID another key made. With a random key a
+/// restarted node would drop its peers' old packets instead of resetting them (rule 15).
+fn cid_key(key: &NodeKey) -> u64 {
+    let sig = key.sign(CID_CONTEXT.as_bytes()).to_bytes();
+    let derived = blake3::derive_key(CID_CONTEXT, &sig);
+    let mut head = [0u8; 8];
+    for (out, b) in head.iter_mut().zip(derived) {
+        *out = b;
+    }
+    u64::from_le_bytes(head)
 }
 
 /// The stateless reset HMAC key, stable per node key (rule 15): a restarted node resets
@@ -127,6 +147,16 @@ mod tests {
         assert!(b.verify(b"cid", &sig).is_ok());
         assert!(c.verify(b"cid", &sig).is_err());
         assert!(a.verify(b"other", &sig).is_err());
+    }
+
+    /// Rule 15 needs it: a restarted node must accept its old IDs to reset them.
+    #[test]
+    fn production_cids_validate_across_a_restart() {
+        let before = HashedConnectionIdGenerator::from_key(cid_key(&key(1))).generate_cid();
+        let after = HashedConnectionIdGenerator::from_key(cid_key(&key(1)));
+        let other = HashedConnectionIdGenerator::from_key(cid_key(&key(2)));
+        assert!(after.validate(&before).is_ok());
+        assert!(other.validate(&before).is_err());
     }
 
     #[test]

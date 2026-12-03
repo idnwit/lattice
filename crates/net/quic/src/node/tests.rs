@@ -1,4 +1,4 @@
-//! Harness tests of the 12-node.md invariants that hold without `NetCore` (M2.14(b)).
+//! Harness tests of the 12-node.md invariants on direct link peers (M2.14(b)).
 
 use super::harness::Harness;
 use super::{Cmd, ConnKey, Input, Signal};
@@ -28,14 +28,19 @@ pub(super) fn stream(v: Option<Value>) -> NewStream {
     }
 }
 
-/// A dials B and B accepts: both sides' connections.
+/// A reaches B, dials it, and B accepts: both sides' connections.
 pub(super) fn connected(h: &mut Harness) -> (NewConn, NewConn) {
-    let (peer, addr) = (h.peers[B].id, h.peers[B].addr);
-    h.cmd(A, Cmd::AddPeer { peer, addr });
-    let accept = h.cmd(B, Cmd::Accept);
-    let dial = h.cmd(A, Cmd::Connect { peer });
-    let a = conn(h.wait(A, dial, LIMIT));
-    let b = conn(h.wait(B, accept, LIMIT));
+    connect(h, A, B)
+}
+
+/// Side `i` reaches side `j`, dials it, and `j` accepts (15-link.md, rule 19).
+pub(super) fn connect(h: &mut Harness, i: usize, j: usize) -> (NewConn, NewConn) {
+    h.reach(i, j).expect("reached");
+    let accept = h.cmd(j, Cmd::Accept);
+    let peer = h.peers[j].id;
+    let dial = h.cmd(i, Cmd::Connect { peer });
+    let a = conn(h.wait(i, dial, LIMIT));
+    let b = conn(h.wait(j, accept, LIMIT));
     (a, b)
 }
 

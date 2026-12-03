@@ -1998,7 +1998,6 @@ dependencies = [
  "futures-util",
  "lattice-key",
  "lattice-link",
- "lattice-relay-proto",
  "lattice-transport",
  "proptest",
  "quinn-proto",

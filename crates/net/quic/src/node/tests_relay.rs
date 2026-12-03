@@ -1,57 +1,44 @@
-//! Harness tests through an in-process `RelayEngine` (12-node.md, rules 8–13 and
-//! invariants 2–5, 11, 15; 10-netcore.md, invariant 13: S4 and S11).
+//! Harness tests through an in-process `MemRelay` (12-node.md, rules 8–13 and invariants
+//! 2, 4, 5, 15; 15-link.md, rules 15–19).
 
 use super::harness::{Harness, relay_addr};
-use super::tests::{A, B, LIMIT, conn, read, streams, write};
-use super::{Cmd, ConnKey, Input, Signal};
-use crate::msg::{NewConn, NewStream, Value};
-use lattice_relay_proto::{MsgKind, ProbeAnswer, RelayMsg, decode};
+use super::tests::{A, B, connect, read, streams, write};
+use super::tests_lifecycle::crossed;
+use super::{ConnKey, Input};
+use crate::msg::{Cmd, NewConn, NewStream, Value};
+use lattice_link::harness::frames;
 use lattice_transport::PathKind;
-use proptest::prelude::*;
-use proptest::test_runner::{Config, RngSeed};
+use std::net::SocketAddr;
 use std::time::Duration;
 
-/// A dials B through relay `R` and B accepts.
+/// A reaches B through relay `R`, dials it, and B accepts.
 pub(super) fn relay_connected(h: &mut Harness) -> (NewConn, NewConn) {
     h.run_for(Duration::from_millis(100));
-    let peer = h.peers[B].id;
-    let accept = h.cmd(B, Cmd::Accept);
-    let dial = h.cmd(A, Cmd::Connect { peer });
-    let a = conn(h.wait(A, dial, LIMIT));
-    let b = conn(h.wait(B, accept, LIMIT));
+    let (a, b) = connect(h, A, B);
     assert_eq!(a.link.path().kind(), PathKind::Relay);
     (a, b)
 }
 
-/// The datagrams side `i` sent from index `from` on, as (destination, message kind). A
-/// `SEND` of a peer ping has the kind of its payload, `0x30` or `0x31`.
-pub(super) fn sent_kinds(
-    h: &Harness,
-    i: usize,
-    from: usize,
-) -> Vec<(std::net::SocketAddr, Option<u8>)> {
-    let kind = |b: &[u8]| {
-        let first = b.first().copied().filter(|k| *k < 0x40);
-        let inner = b.get(lattice_relay_proto::SEND_HEADER_LEN).copied();
-        match inner {
-            Some(k @ 0x30..=0x3F) if first == kind(MsgKind::Send) => Some(k),
-            _ => first,
-        }
-    };
+/// The QUIC packet in a `SEND`, if `bytes` is one; link frames (`0x33`–`0x37`) are not.
+pub(super) fn quic_in_send(bytes: &[u8]) -> Option<&[u8]> {
+    let quic = frames::inner(bytes);
+    (frames::is_send(bytes) && quic.first().is_some_and(|k| *k >= 0x40)).then_some(quic)
+}
+
+/// The destinations of the QUIC packets in `SEND`s side `i` sent from index `from` on.
+pub(super) fn quic_sends(h: &Harness, i: usize, from: usize) -> Vec<SocketAddr> {
     h.sent[i][from..]
         .iter()
-        .map(|(to, b)| (*to, kind(b)))
+        .filter(|(_, b)| quic_in_send(b).is_some())
+        .map(|(to, _)| *to)
         .collect()
 }
 
-pub(super) fn kind(k: MsgKind) -> Option<u8> {
-    Some(k as u8)
-}
-
-/// Whether side `i` sees the other side as healthy.
+/// Whether side `i`'s link sees the other side as healthy.
 pub(super) fn healthy(h: &Harness, i: usize) -> bool {
-    let peer = h.peers[1 - i].id;
-    h.peers[i].node.netcore.peer_healthy(peer).unwrap_or(true)
+    let link = &h.peers[i].node.link;
+    let peer = link.peer_of(&h.peers[1 - i].id).expect("a link peer");
+    link.status(peer).is_none_or(|s| s.healthy())
 }
 
 /// Invariant 2: one side only receives a bulk stream for 60 s, so it sends ACK-only
@@ -76,28 +63,16 @@ fn an_ack_only_send_never_stalls() {
 #[test]
 fn a_poke_pings_every_connection() {
     let mut h = Harness::with_relay(0);
-    let (a, _) = relay_connected(&mut h);
-    let peer = h.peers[B].id;
-    let dial = h.cmd(
-        A,
-        Cmd::DialRelay {
-            peer,
-            via: None,
-            limit: LIMIT,
-        },
-    );
-    let second = conn(h.wait(A, dial, LIMIT));
-    assert_ne!(second.key, a.key);
+    h.run_for(Duration::from_millis(100));
+    let [dialed, inbound, _, _] = crossed(&mut h);
+    assert_ne!(dialed.key, inbound.key);
     h.run_for(Duration::from_millis(500));
     assert!(healthy(&h, A), "quiet and healthy");
-    // A round's REG_OK pokes (10-netcore.md, rule 5).
+    // A `REG_OK` pokes the peers routed through its relay (13-path-control.md, rule 19).
     h.input(A, Input::NetworkChanged);
     let before = h.sent[A].len();
     h.run_for(2 * h.delay + Duration::from_millis(1));
-    let sends = sent_kinds(&h, A, before)
-        .iter()
-        .filter(|(_, k)| *k == kind(MsgKind::Send))
-        .count();
+    let sends = quic_sends(&h, A, before).len();
     assert!(sends >= 2, "one PING per connection, got {sends}");
 }
 
@@ -133,7 +108,7 @@ fn read_on(_h: &mut Harness, key: ConnKey, s: NewStream) -> ConnKey {
 }
 
 /// Invariant 5, scenario S11: the worker streams at its congestion window when the deck's
-/// network drops, and the deck holds typed input. When the worker's first `PEER_PONG` shows
+/// network drops, and the deck holds typed input. When the worker's first `PONG` shows
 /// the deck back, it fires its backed-off PTO at once (the warp, 12-node.md › Busy peer);
 /// the probes pass its window, the deck's ACK of them makes it declare its lost packets
 /// lost, and its data flows again within the S11 TTR. Without the warp: 8.13 s (its PTO).
@@ -176,145 +151,22 @@ fn a_busy_sender_recovers_on_the_peers_ack() {
     h.take(A, typed);
 }
 
-/// Rule 9: the relay probe goes out on the node's socket, and the relay's `COOKIE` answers
-/// it there.
+/// 01-transport.md, Path invariant 5; 15-link.md, rule 17: every QUIC packet to a relay
+/// peer goes in a `SEND` to the relay its session runs on, never raw to the peer.
 #[test]
-fn a_relay_answers_the_probe_on_the_node_socket() {
-    let mut h = Harness::with_relay(0);
-    h.run_for(Duration::from_millis(100));
+fn quic_to_a_relay_peer_goes_through_its_relay() {
+    let mut h = Harness::with_relay(1);
+    let (a, b) = relay_connected(&mut h);
     let before = h.sent[A].len();
-    let probe = h.cmd(
-        A,
-        Cmd::Probe {
-            at: relay_addr(0),
-            limit: LIMIT,
-        },
-    );
-    let got = h.wait(A, probe, LIMIT);
-    let relay_id = h.relays[0].home().relay_id().expect("pinned");
-    assert_eq!(got, Some(Value::Probe(Some(ProbeAnswer::Relay(relay_id)))));
-    let kinds = sent_kinds(&h, A, before);
-    assert!(
-        kinds.contains(&(relay_addr(0), kind(MsgKind::Register))),
-        "the probe"
-    );
-}
-
-/// Invariant 11, rules 8–9; specs/02-connectivity.md, rule 19a step 4: both race legs go out
-/// on the node's one socket, and the losing leg stops at the win.
-#[test]
-fn one_socket_carries_both_race_legs() {
-    let mut h = Harness::new();
-    let (peer, at) = (h.peers[B].id, h.peers[B].addr);
-    let before = h.sent[A].len();
-    let _accept = h.cmd(B, Cmd::Accept);
-    let probe = h.cmd(A, Cmd::Probe { at, limit: LIMIT });
-    let direct = h.cmd(A, Cmd::DialAt { peer, addr: at });
-    conn(h.wait(A, direct, LIMIT));
-    let kinds = sent_kinds(&h, A, before);
-    assert!(kinds.contains(&(at, kind(MsgKind::Register))), "the probe");
-    assert!(
-        kinds.iter().any(|(to, k)| *to == at && k.is_none()),
-        "the QUIC Initial"
-    );
-    // The direct leg won: the race drops the probe's future.
-    h.input(A, Input::Signal(Signal::Cancelled { call: probe }));
+    let (sa, _) = streams(&mut h, a.key, b.key);
     assert_eq!(
-        h.take(A, probe),
-        Some(Value::Probe(None)),
-        "every request gets a reply"
+        write(&mut h, A, sa, &[1u8; 3000]),
+        Some(Value::Done(Ok(())))
     );
-    let won = h.sent[A].len();
-    h.run_for(LIMIT);
-    let late = sent_kinds(&h, A, won)
-        .iter()
-        .filter(|(_, k)| *k == kind(MsgKind::Register))
-        .count();
-    assert_eq!(late, 0, "no probe after the win");
-}
-
-#[test]
-fn a_cookie_from_an_unprobed_address_is_dropped() {
-    let mut h = Harness::with_relay(0);
-    let probe = h.cmd(
-        A,
-        Cmd::Probe {
-            at: relay_addr(7),
-            limit: Duration::from_secs(1),
-        },
-    );
-    let n = match &h.sent[A].last() {
-        Some((_, b)) => match decode(b) {
-            Ok(RelayMsg::Register { nonce, .. }) => nonce,
-            other => panic!("want the probe, got {other:?}"),
-        },
-        None => panic!("nothing sent"),
-    };
-    let mut cookie = Vec::new();
-    let relay_id = h.relays[0].home().relay_id();
-    lattice_relay_proto::encode(
-        &RelayMsg::Cookie {
-            cookie: [1; 16],
-            nonce: n,
-            relay_id,
-        },
-        &mut cookie,
-    );
-    h.input(
-        A,
-        Input::Datagram {
-            from: relay_addr(0),
-            bytes: cookie.as_slice().into(),
-        },
-    );
-    assert_eq!(
-        h.take(A, probe),
-        None,
-        "from R, not from the probed address"
-    );
-    assert_eq!(
-        h.wait(A, probe, Duration::from_secs(2)),
-        Some(Value::Probe(None))
-    );
-}
-
-proptest! {
-    #![proptest_config(Config {
-        cases: 16,
-        rng_seed: RngSeed::Fixed(0x0a7e_5e17),
-        ..Config::default()
-    })]
-
-    /// Invariant 3: every `SEND` goes through the route `NetCore` held when it was pulled,
-    /// whatever the route changes between writes.
-    #[test]
-    fn packets_follow_the_cores_latest_route(moves in proptest::collection::vec(0u8..3, 1..12)) {
-        let mut h = Harness::with_relay(1);
-        let (a, b) = relay_connected(&mut h);
-        let (sa, _) = streams(&mut h, a.key, b.key);
-        let peer = h.peers[B].id;
-        let x = relay_addr(1);
-        let relay_id = h.relays[1].home().relay_id().expect("pinned");
-        h.peers[A].node.netcore.acquire(x, relay_id).expect("free");
-        h.run_for(Duration::from_millis(100));
-        // Both registrations hold a token: every route is usable as set.
-        let registered = h.peers[A].node.relay_statuses().iter().filter(|s| {
-            matches!(s.registration(), lattice_link::Registration::Registered { .. })
-        }).count();
-        prop_assert_eq!(registered, 2);
-        for m in moves {
-            let to = if m == 0 { x } else { relay_addr(0) };
-            h.peers[A].node.netcore.set_route(peer, to);
-            let want = Some(to);
-            let before = h.sent[A].len();
-            let w = h.cmd(A, Cmd::Write { conn: a.key, stream: sa.id, bytes: vec![1u8; 3000].into() });
-            for (dest, k) in sent_kinds(&h, A, before) {
-                if k == kind(MsgKind::Send) {
-                    prop_assert_eq!(Some(dest), want);
-                }
-            }
-            h.take(A, w);
-            h.run_for(Duration::from_millis(50));
-        }
-    }
+    let to_b = h.peers[B].addr;
+    let sent = &h.sent[A][before..];
+    assert!(sent.iter().all(|(to, _)| *to != to_b), "nothing raw to B");
+    let sends = quic_sends(&h, A, before);
+    assert!(!sends.is_empty());
+    assert!(sends.iter().all(|to| *to == relay_addr(0)), "{sends:?}");
 }

@@ -48,9 +48,12 @@ async fn read_to_end(rx: &mut impl RecvStream) -> Vec<u8> {
 #[tokio::test]
 async fn direct_localhost_echo_on_a_bi_stream() {
     let (worker, worker_link) = node(1).await;
-    let (deck, _deck_link) = node(2).await;
+    let (deck, deck_link) = node(2).await;
     let (worker_id, deck_id) = (worker.local_id(), deck.local_id());
-    deck.add_peer(worker_id, worker_link.local_addr()).await;
+    deck_link
+        .reach(worker_id, worker_link.local_addr(), None)
+        .await
+        .unwrap();
 
     let server = tokio::spawn(async move {
         let (peer, conn) = worker.accept().await.unwrap();
@@ -84,22 +87,22 @@ async fn direct_localhost_echo_on_a_bi_stream() {
 }
 
 #[tokio::test]
-async fn wrong_node_id_is_refused() {
+async fn wrong_node_id_is_unreachable() {
+    // 15-link.md, rule 19: the link handshake runs to the expected key; the worker holds
+    // another, so no session forms and `connect` fails at once.
     let (worker, worker_link) = node(1).await;
-    let (deck, _deck_link) = node(2).await;
+    let (deck, deck_link) = node(2).await;
     let impostor_id = key(3).node_id();
     // The deck expects key 3 at the worker's address; the worker holds key 1.
-    deck.add_peer(impostor_id, worker_link.local_addr()).await;
+    let reached = deck_link.reach(impostor_id, worker_link.local_addr(), None);
+    let reached = tokio::time::timeout(STEP, reached).await.unwrap();
+    assert_eq!(reached.err(), Some(TransportError::Unreachable));
     let server = tokio::spawn(async move { worker.accept().await });
 
     let got = tokio::time::timeout(STEP, deck.connect(impostor_id))
         .await
         .unwrap();
-    assert_eq!(got.err(), Some(TransportError::IdentityMismatch));
-    assert_eq!(
-        TransportError::IdentityMismatch.code(),
-        "transport.identity_mismatch"
-    );
+    assert_eq!(got.err(), Some(TransportError::Unreachable));
     // The failed handshake never surfaces as an accepted connection.
     assert!(
         tokio::time::timeout(Duration::from_millis(300), server)
@@ -118,9 +121,12 @@ async fn unknown_peer_is_unreachable() {
 #[tokio::test]
 async fn datagrams_roundtrip_and_connect_reuses_the_connection() {
     let (worker, worker_link) = node(1).await;
-    let (deck, _deck_link) = node(2).await;
+    let (deck, deck_link) = node(2).await;
     let worker_id = worker.local_id();
-    deck.add_peer(worker_id, worker_link.local_addr()).await;
+    deck_link
+        .reach(worker_id, worker_link.local_addr(), None)
+        .await
+        .unwrap();
 
     let server = tokio::spawn(async move {
         let (_peer, conn) = worker.accept().await.unwrap();
@@ -159,11 +165,14 @@ async fn datagrams_roundtrip_and_connect_reuses_the_connection() {
 async fn direct_lan_binds_any_address_and_reports_both_node_ids() {
     let (server, server_link) =
         start(LinkConfig::direct_lan(key(1), "0.0.0.0:0".parse().unwrap())).await;
-    let (client, _client_link) =
+    let (client, client_link) =
         start(LinkConfig::direct_lan(key(2), "0.0.0.0:0".parse().unwrap())).await;
     let port = server_link.local_addr().port();
     let addr: SocketAddr = ([127, 0, 0, 1], port).into();
-    client.add_peer(server.local_id(), addr).await;
+    client_link
+        .reach(server.local_id(), addr, None)
+        .await
+        .unwrap();
     let accept = tokio::spawn(async move { server.accept().await.map(|(peer, _)| peer) });
     let conn = client.connect(key(1).node_id()).await.unwrap();
     assert_eq!(conn.remote_id(), key(1).node_id());
@@ -181,9 +190,12 @@ async fn first_exchange(conn: &impl Conn) -> Result<Option<usize>, TransportErro
 #[tokio::test]
 async fn a_refused_peer_fails_with_refused_instead_of_hanging() {
     let (worker, worker_link) = node(1).await;
-    let (deck, _deck_link) = node(2).await;
+    let (deck, deck_link) = node(2).await;
     let worker_id = worker.local_id();
-    deck.add_peer(worker_id, worker_link.local_addr()).await;
+    deck_link
+        .reach(worker_id, worker_link.local_addr(), None)
+        .await
+        .unwrap();
 
     let server = tokio::spawn(async move {
         let (_peer, conn) = worker.accept().await.unwrap();
@@ -224,8 +236,8 @@ async fn a_shutdown_before_exit_tells_the_peer_at_once() {
     let deck_id = deck.local_id();
     let deck_addr = deck_link.local_addr();
     run_and_exit(move || async move {
-        let (worker, _worker_link) = node(1).await;
-        worker.add_peer(deck_id, deck_addr).await;
+        let (worker, worker_link) = node(1).await;
+        worker_link.reach(deck_id, deck_addr, None).await.unwrap();
         let conn = worker.connect(deck_id).await.unwrap();
         let (mut tx, mut rx) = conn.open_bi().await.unwrap();
         tx.write_all(b"hello").await.unwrap();
@@ -270,9 +282,12 @@ async fn a_shutdown_before_exit_tells_the_peer_at_once() {
 async fn a_network_change_keeps_the_connection() {
     // 12-node.md, rule 19: the change reaches the node; direct mode keeps its connections.
     let (worker, worker_link) = node(1).await;
-    let (deck, _deck_link) = node(2).await;
+    let (deck, deck_link) = node(2).await;
     let worker_id = worker.local_id();
-    deck.add_peer(worker_id, worker_link.local_addr()).await;
+    deck_link
+        .reach(worker_id, worker_link.local_addr(), None)
+        .await
+        .unwrap();
     let server = tokio::spawn(async move {
         let (_peer, conn) = worker.accept().await.unwrap();
         let (mut tx, mut rx) = conn.accept_bi().await.unwrap();

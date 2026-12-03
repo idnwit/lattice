@@ -1,7 +1,7 @@
 //! The connection handle (12-node.md, rules 12, 18 and 20).
 
+use super::call;
 use super::stream::streams;
-use super::{IfDropped, call};
 use crate::msg::{Cmd, ConnKey, Shown, Value};
 use crate::owner::{Call, CmdTx, ConnParts};
 use bytes::Bytes;
@@ -78,7 +78,7 @@ impl QuicConn {
         &self,
         cmd: Cmd,
     ) -> Result<(super::QuicSend, super::QuicRecv), TransportError> {
-        match call(&self.shared.cmd, cmd, IfDropped::Run).await? {
+        match call(&self.shared.cmd, cmd).await? {
             Value::Stream(r) => r.map(streams),
             _ => Err(TransportError::Closed),
         }
@@ -112,7 +112,6 @@ impl Conn for QuicConn {
                 bytes,
             },
             reply: None,
-            cancel: None,
         };
         match self.shared.cmd.try_send(call) {
             Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => Ok(()),
@@ -123,7 +122,7 @@ impl Conn for QuicConn {
     /// Not cancel-safe: no caller cancels it (rule 17).
     async fn recv_datagram(&self) -> Result<Bytes, TransportError> {
         let conn = self.shared.key;
-        match call(&self.shared.cmd, Cmd::RecvDatagram { conn }, IfDropped::Run).await? {
+        match call(&self.shared.cmd, Cmd::RecvDatagram { conn }).await? {
             Value::Datagram(r) => r,
             _ => Err(TransportError::Closed),
         }

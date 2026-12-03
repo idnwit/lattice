@@ -2,8 +2,8 @@
 //! rules 5–11; D53).
 //!
 //! One task with one deadline, `PAIR_TIMEOUT`: decode the invite, wait for this worker's
-//! own contact, dial the deck at the invite's contact by the dial rule
-//! (`QuicTransport::dial_at`; specs/02-connectivity.md, rule 19a), then run the round trip
+//! own contact, reach the deck at the invite's contact by the dial flow (`LinkHandle::reach`;
+//! specs/02-connectivity.md, rule 19b), connect on its session, then run the round trip
 //! ([`lattice_worker::pair`]). The code holds the secret: it is never logged.
 
 use std::net::SocketAddr;
@@ -19,7 +19,7 @@ use tokio::sync::watch;
 use tokio::time::{Instant, timeout_at};
 
 use crate::files::WorkerFiles;
-use crate::pins::{PinChange, Pins, after_dial};
+use crate::pins::{Pins, reach_pinned};
 
 /// What pairing needs from the running daemon; published once the transport is bound.
 ///
@@ -133,24 +133,18 @@ impl Pairing {
         Ok(Contact::new(me, at))
     }
 
-    /// Dials the deck at `contact` by the dial rule with the pin of its `host:port`; keeps a
-    /// pin learned through an opened dial, and drops the pin of a `host:port` where the deck
-    /// answered directly (rules 19a, 21 and 21a).
+    /// Reaches the deck at `contact` with the pin of its `host:port`, then connects on the
+    /// session (rules 19b, 21 and 21a; 15-link.md, rule 19).
     async fn dial(&self, contact: &Contact) -> Result<lattice_quic::QuicConn, &'static str> {
         let addr = resolve(contact.at(), self.link.local_addr()).await?;
         let host = contact.at().to_string();
-        let pin = self.pins.get(&host).await;
-        let dialed = self
-            .transport
-            .dial_at(contact.node(), addr, pin)
+        reach_pinned(&self.link, &self.pins, &host, contact.node(), addr)
             .await
             .map_err(|e: TransportError| e.code())?;
-        let change = after_dial(dialed.learned(), dialed.path());
-        if let PinChange::Set(id) = change {
-            tracing::info!(relay = %contact.at(), relay_id = %id, "deck relay pinned on first contact");
-        }
-        self.pins.apply(&host, change).await;
-        Ok(dialed.into_conn())
+        self.transport
+            .connect(contact.node())
+            .await
+            .map_err(|e| e.code())
     }
 }
 
