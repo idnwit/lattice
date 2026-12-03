@@ -136,8 +136,10 @@ impl LinkCore {
                 self.outputs.push_back(LinkOutput::Reply { call, reply });
             }
             LinkCall::SetHome(relay) => {
+                let old = self.regs.home();
                 if self.regs.set_home(relay) {
                     tracing::info!(relay = ?relay.map(|r| r.addr()), "home relay set");
+                    self.home_moved(old);
                 }
                 // A cleared home registration no peer path uses ends now (15-link.md › Handle).
                 self.prune_regs();

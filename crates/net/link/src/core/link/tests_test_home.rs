@@ -179,3 +179,65 @@ fn test_home_on_a_stopped_registration_fails_at_once() {
     );
     assert_eq!(got.unwrap().unwrap_err().code(), "relay.id_changed");
 }
+
+/// Runs `SetHome(relay)` on node `i` during a pending test: the test's answer in the same
+/// step, `None` while it still pends.
+fn set_home_mid_test(
+    p: &mut Pipe,
+    i: usize,
+    relay: Option<HomeRelay>,
+) -> Option<Result<Duration, RelayTestError>> {
+    p.command(i, test_call(), LinkCall::TestHome);
+    assert_eq!(test_home_pending(p, i, 10 * MS), None, "the test pends");
+    p.command(i, CallId::new(900), LinkCall::SetHome(relay));
+    p.outputs(i).into_iter().find_map(|o| match o {
+        LinkOutput::Reply {
+            call,
+            reply: LinkReply::Tested(r),
+        } if call == test_call() => Some(r),
+        _ => None,
+    })
+}
+
+/// Rule 28: relay `none` set while a test pends fails it at once with `link.no_home`.
+#[test]
+fn test_home_pending_when_home_is_cleared_fails_no_home() {
+    let (mut p, a, relay) = registered();
+    p.set_filter(move |f| {
+        if f.from == relay {
+            Fate::Drop
+        } else {
+            Fate::Deliver
+        }
+    });
+    let got = set_home_mid_test(&mut p, a, None);
+    assert_eq!(got, Some(Err(RelayTestError::NoHome)));
+    assert_eq!(got.unwrap().unwrap_err().code(), "link.no_home");
+}
+
+/// Rule 28: a home moved to another relay while a test pends fails it at once with
+/// `relay.timeout`: the tested relay can no longer answer, and the new home's `REG_OK`
+/// never ends it.
+#[test]
+fn test_home_pending_when_home_moves_fails_timeout() {
+    let (mut p, a, relay) = registered();
+    p.add_relay(51);
+    let (other, other_id) = p.relay(1).unwrap();
+    p.set_filter(move |f| {
+        if f.from == relay {
+            Fate::Drop
+        } else {
+            Fate::Deliver
+        }
+    });
+    let got = set_home_mid_test(&mut p, a, Some(HomeRelay::new(other, other_id)));
+    assert_eq!(got, Some(Err(RelayTestError::Timeout)));
+    assert_eq!(got.unwrap().unwrap_err().code(), "relay.timeout");
+    // The new home registers; no second answer comes for the ended test.
+    assert_eq!(test_home_pending(&mut p, a, RELAY_TEST_TIMEOUT), None);
+    let status = p.core(a).unwrap().relay_statuses()[0];
+    assert!(matches!(
+        status.registration(),
+        Registration::Registered { .. }
+    ));
+}
