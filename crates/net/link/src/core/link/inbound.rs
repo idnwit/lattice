@@ -111,7 +111,12 @@ impl LinkCore {
         let Some(node) = found else {
             return false;
         };
-        !self.budget.replayed_tag(init.ephemeral()) && self.budget.take_trusted(now, node)
+        let taken =
+            !self.budget.replayed_tag(init.ephemeral()) && self.budget.take_trusted(now, node);
+        if taken {
+            self.work.trusted = self.work.trusted.saturating_add(1);
+        }
+        taken
     }
 
     /// Rule 15: the cookie of `origin`, sealed to the `mac1` it answers. No state.
