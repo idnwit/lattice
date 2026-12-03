@@ -25,14 +25,14 @@ JetBrains Mono 11px, `bg/2`, 1px `line/strong` border with 2px bottom, `r/3`, pa
 
 - Height `row/md`, `bg/1`, 1px `line/strong`, `r/3`. Mono font for machine values (worker name, paths).
 - Focus: border becomes `accent`. No glow, no outline.
-- Hover: border `fg/dim`. TBD: no token for it in `tokens.json`; open question for owner (see Interaction states).
-- An error border (`state/error`) wins over hover.
+- Hover: border `fg/dim` (`tokens.json` › color `fg/dim`).
+- An error border (`state/error`) wins over focus and hover.
 - Always wrapped in a `<label>`.
 
 ## Toggle (switch)
 
 30×16 track, 12px knob `fg`. On: track `accent`, knob right. Off: track `line/strong`.
-Hover: border `fg/dim`. TBD: no token for it in `tokens.json`; open question for owner (see Interaction states).
+Hover: border `fg/dim` (`tokens.json` › color `fg/dim`).
 Role `switch` with `aria-checked` and an `aria-label` naming the target.
 
 ## Segmented control
@@ -218,8 +218,8 @@ Rules:
 | Worker card action (`+ Session`, `+ Agent`) | default, hover, focus, pressed, disabled + reason (e.g. `Worker asleep`) |
 | Session row, tool tab, tab | default, hover, focus, pressed, selected (per the component's own mark) |
 | Menu row (context menu, App menu, palette result) | default, hover `bg/2`, focus, pressed, selected `bg/3`, disabled + reason |
-| Toggle, input | default, hover (border `line/strong` to `fg/dim`: TBD token), focus (border `accent`, per Input), disabled + reason |
+| Toggle, input | default, hover (border `line/strong` to `fg/dim`), focus (border `accent`, per Input), disabled + reason |
 
-TBD (still open): hover border for inputs and toggles has no token. The proposed value is `fg/dim`, which is implemented; `tokens.json` has no entry for it. Question for owner: keep `fg/dim` as a new token, or use `line/strong` (no change)?
+Hover border for inputs and toggles is `fg/dim`, the existing `tokens.json` color (`#838C93`, "Meta, hints"). Confirmed by the owner; no new token.
 
 Action result (patterns.md › Inline action result): only the caller sets `pending`, then `done` or `failed`. The library does not set pending on press, so a caller that never reports leaves no result line.
