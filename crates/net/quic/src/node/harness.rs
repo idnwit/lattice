@@ -133,6 +133,15 @@ impl Harness {
         Self::build(Some(relays[0].home()), relays)
     }
 
+    /// [`Self::with_relay`] with both sides behind per-destination NATs, which no punch
+    /// crosses: the pair stays on the relay (13-path-control.md, Limitations 9).
+    pub(super) fn relay_only() -> Self {
+        let mut h = Self::with_relay(0);
+        h.behind_nat(0, Mapping::PerDestination);
+        h.behind_nat(1, Mapping::PerDestination);
+        h
+    }
+
     fn build(home: Option<HomeRelay>, relays: Vec<MemRelay>) -> Self {
         let epoch = Instant::now();
         Self {

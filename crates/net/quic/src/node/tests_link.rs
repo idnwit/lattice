@@ -75,7 +75,7 @@ fn an_unauthenticated_initial_opens_no_connection() {
 /// stateless reset goes back to it through the relay and ends its old connection.
 #[test]
 fn a_stateless_reset_reaches_a_relay_peer() {
-    let mut h = Harness::with_relay(0);
+    let mut h = Harness::relay_only();
     let (a, b) = relay_connected(&mut h);
     let (sa, _) = streams(&mut h, a.key, b.key);
     let mark = h.sent[B].len();
@@ -85,10 +85,10 @@ fn a_stateless_reset_reaches_a_relay_peer() {
     // The restarted side's register, then the surviving side's next ping (rule 51).
     let bound = 2 * RELAY_RTT + TICK + 3 * RELAY_RTT;
     assert!(h.now - start <= bound, "reset after {:?}", h.now - start);
-    let to_a = h.peers[A].addr;
+    let to_a = h.public_ip(A);
     let raw = h.sent[B][mark..]
         .iter()
-        .filter(|(to, _)| *to == to_a)
+        .filter(|(to, _)| to.ip() == to_a)
         .count();
     assert_eq!(raw, 0, "nothing raw to A");
     let quic = h.sent[B][mark..]
