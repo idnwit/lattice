@@ -379,13 +379,29 @@ impl LinkCore {
         let Some(peer) = self.peers.get_mut(&node) else {
             return;
         };
+        // 16-link-handshake.md, rule 37: the new address answered; the peer is there.
+        let moved = peer.moving == Some((path, t)) && peer.paths.contains(&path);
+        if moved {
+            peer.moving = None;
+            peer.current = Some(path);
+        }
         let ping = peer.probes.entry(path).or_default();
-        if ping.sent != Some(t) && !made {
+        if ping.sent != Some(t) && !made && !moved {
             return;
         }
         ping.answered(rtt);
-        let poke = was_dead && peer.connections > 0;
+        let poke = (was_dead || moved) && peer.connections > 0;
         self.report(node, poke);
+    }
+
+    /// 16-link-handshake.md, rule 37: `node` handshook from the new direct `path`. A `PING`
+    /// goes there now; its exact `t` back in a sealed `PONG` from `path` makes it current.
+    pub(super) fn validate(&mut self, now: Duration, node: NodeId, path: Path) {
+        let t = self.stamp(now);
+        if let Some(peer) = self.peers.get_mut(&node) {
+            peer.moving = Some((path, t));
+        }
+        self.ping(now, node, path);
     }
 
     /// Rule 19 after a `REG_OK` at `relay`: the held peers routed through it are pinged and

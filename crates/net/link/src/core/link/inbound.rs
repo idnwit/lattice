@@ -5,7 +5,7 @@ use super::crypto::{open_cookie, seal_cookie};
 use super::noise;
 use super::origin::{Origin, Path};
 use super::peers::Meet;
-use super::session::{Born, Opened, Session};
+use super::session::{Born, Opened, Role, Session};
 use super::{INIT_QUIET, LinkCore, LinkOutput, LinkReply, Slot};
 use lattice_key::NodeId;
 use lattice_relay_proto::{
@@ -317,6 +317,11 @@ impl LinkCore {
             return;
         };
         let (node, path, hello) = (s.node(), s.path(), s.hello());
+        let ours = s.role() == Role::Initiator;
+        let known = self
+            .peers
+            .get(&node)
+            .is_some_and(|p| p.paths.contains(&path));
         let Ok(statik) = node.x25519_public() else {
             return;
         };
@@ -350,27 +355,43 @@ impl LinkCore {
             self.refuse_dials(node);
             return;
         };
-        self.adopt(node, path);
+        self.adopt(now, node, path, (ours, known));
         self.report(node, poke);
         self.finish_dials(node, addr, path);
         self.answer_waits(now);
     }
 
-    /// A confirmed session's handshake `path` becomes `node`'s current path when it has
-    /// none, or its current one is gone or dead (13-path-control.md, rule 21): after a
-    /// restart the re-handshake path carries the traffic. A rekey keeps a live current path,
-    /// unless it failed there: our `INIT`s went on the direct current path and the relay, and
-    /// the first session to confirm, authenticated, came through the relay (rule 23).
-    fn adopt(&mut self, node: NodeId, path: Path) {
+    /// A confirmed session's handshake `path` and `node`'s current path (13-path-control.md,
+    /// rule 21; rules 23, 37). `ours`: we initiated it; `known`: `path` was a path before.
+    /// - A direct `path` that was no path: a handshake source is not proof, since a copy of
+    ///   an `INIT` may come from anywhere. It is pinged now and becomes current on the sealed
+    ///   `PONG` with that exact `t` from it (`on_pong`); with no current path, at once.
+    /// - Otherwise it becomes current when the current path is gone or dead (a restart), or
+    ///   when our own re-handshake on the direct current path and the relay confirmed
+    ///   through the relay first (it failed on the direct path, rule 23).
+    pub(super) fn adopt(
+        &mut self,
+        now: Duration,
+        node: NodeId,
+        path: Path,
+        (ours, known): (bool, bool),
+    ) {
         let Some(peer) = self.peers.get_mut(&node) else {
             return;
         };
+        if matches!(path, Path::Direct(_)) && !known && peer.current.is_some() {
+            self.validate(now, node, path);
+            return;
+        }
         let live = peer.current.is_some_and(|c| {
             peer.paths.contains(&c) && !peer.probes.get(&c).is_some_and(|p| p.dead())
         });
-        let failed =
-            matches!(path, Path::Relay(_)) && peer.init_on.is_some_and(|d| peer.current == Some(d));
-        peer.init_on = None;
+        let failed = ours
+            && matches!(path, Path::Relay(_))
+            && peer.init_on.is_some_and(|d| peer.current == Some(d));
+        if ours {
+            peer.init_on = None;
+        }
         if !live || failed {
             peer.current = Some(path);
         }
