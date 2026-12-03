@@ -77,15 +77,25 @@ Sans-IO `LinkCore`, one caller: `Node`, in the owner task. Every call takes `&mu
 
 ## Handle
 
-`LinkHandle` (in `lattice-link`) serves the node's operator: `set_home`, the home and per-relay statuses, `reach(contact, pin) -> Reached{relay_id, kind}`, `trust(Vec<NodeId>)`, `local_addr`, `advertise_ip`. Bins hold it: `latticed` and the deck keep the pins and the relay config.
+`LinkHandle` (in `lattice-link`) serves the node's operator: `set_home`, `clear_home`, `test_home`, `set_direct`, the home and per-relay statuses, `reach(contact, pin) -> Reached{relay_id, kind}`, `trust(Vec<NodeId>)`, `local_addr`, `advertise_ip`. Bins hold it: `latticed` and the deck keep the pins and the relay config.
 
 `trust` replaces the trusted set (16-link-handshake.md, rules 11, 14, 32). Over `MAX_TRUSTED` = 256 NodeIds it fails and keeps the previous set; it never truncates, so which peers are trusted never depends on list order. Bins push the host's full paired list, `worker/decks` in `latticed` and `deck/workers` in the deck, at start and on every change of that list; hosts never reach `lattice-link` (.rules/architecture.md). Check: `trust_replaces_the_trusted_set` (`lattice-link`), `the_trusted_set_follows_the_paired_decks` (`latticed`), `the_trusted_set_follows_the_paired_workers` (deck).
+
+Deck controls (specs/10-settings.md, rules 29a, 30, 30a; specs/02-connectivity.md, rules 20a, 25–28; proposed):
+
+- `set_home(relay)` and `clear_home()` change the home relay live, between `none` and a relay too. `clear_home` ends the home registration. While a dial or a peer path uses it, it stays as an extra registration (16-link-handshake.md, rule 47) until unused. Both return once the statuses show the change (12-node.md, rule 19); `false` when the node is gone.
+- `home()` is a `watch::Receiver<Option<RelayStatus>>` on every node: `None` while there is no home relay. So a node bound without a relay can `set_home` later, and its host watches the same receiver. It moves only when the home status did (12-node.md, rule 19). `relay_statuses()` lists the home relay first when there is one; `RelayStatus::is_home` marks it.
+- `RelayStatus::rtt()` is the latest relay RTT sample (01-transport.md, Relay rule 30). `RelayStatus::last_ack()` is when the last `PONG` or accepted `REG_OK` came, in the link's monotonic clock. Only another `last_ack` of the same node compares with it. Each `PONG` and `REG_OK` changes it, so the home watch moves on each. The deck stamps its own clock at each change and shows the age as `Last keepalive`.
+- `test_home() -> Result<Duration, RelayTestError>` runs `Test relay` (specs/02-connectivity.md, rule 28): a `KEEPALIVE` to the home relay at once, or a `REGISTER` when unregistered. It answers the RTT of the next `PONG` or `REG_OK`. The core's timer fails it with `relay.timeout` after `RELAY_TEST_TIMEOUT` = 5 s. A stopped home registration fails at once with its code (`relay.id_changed`, `relay.no_id`); no home relay, at once with `link.no_home`; a gone node, with `transport.closed`.
+- `set_direct(Direct)` turns direct paths on or off live; `LinkConfig::with_direct` sets it at bind. Default `Direct::On`. Behavior: 13-path-control.md, rule 37.
+
+Check: `a_cleared_home_ends_its_registration`, `a_cleared_home_used_by_a_peer_stays_an_extra`, `a_direct_only_node_can_set_a_home_later`, `a_keepalive_pong_gives_the_relay_rtt`, `a_late_pong_gives_no_rtt_sample`, `each_pong_moves_last_ack`, `test_home_answers_the_pong_rtt`, `test_home_registers_when_unregistered`, `test_home_times_out_on_the_core_timer`, `test_home_without_a_home_fails_at_once`, `test_home_on_a_stopped_registration_fails_at_once` (`lattice-link` core), `the_home_watch_exists_without_a_relay`, `test_home_reaches_the_port` (`lattice-link` handle).
 
 Chosen over growing `Transport`: hosts need only `connect`, `accept` and `LinkStatus`, and relay config in the contract would put relays above L1 again. `Transport::network_changed` stays in the contract; the deck host calls it.
 
 `LinkHandle` holds a bounded `mpsc::Sender<LinkCall>` with a oneshot per call, and `watch` receivers. The other ends, the `LinkPort`, go to the one owner task. `lattice_link::bind(LinkConfig)` binds the socket and returns `(LinkParts, LinkHandle)`. `QuicTransport::start(parts)` spawns the owner.
 
-Since step 6 every `PortCall` carries one `LinkCall` (`Reach`, `SetHome`, `Trust`), which `Node` passes to `LinkCore::command`. Relay status watches sit on the `LinkPort`: the owner publishes `LinkCore`'s statuses there, and the home watch moves only on a change. Steps 4 and 5 sent `SetHome` to `NetCore`; step 6 deleted `NetCore`. Config errors keep their kind with a link code: `link.non_loopback_bind` (was `quic.non_loopback_bind`).
+Since step 6 every `PortCall` carries one `LinkCall` (`Reach`, `SetHome`, `Trust`; later `TestHome`, `SetDirect`), which `Node` passes to `LinkCore::command`. Relay status watches sit on the `LinkPort`: the owner publishes `LinkCore`'s statuses there, and the home watch moves only on a change. Steps 4 and 5 sent `SetHome` to `NetCore`; step 6 deleted `NetCore`. Config errors keep their kind with a link code: `link.non_loopback_bind` (was `quic.non_loopback_bind`).
 
 ## Owner model
 
