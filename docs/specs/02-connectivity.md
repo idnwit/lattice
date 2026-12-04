@@ -69,14 +69,14 @@ Each paired worker shows a status indicator on its rail entry (design-system com
 
 | Status | Link states | Hue | Glyph | Label |
 |---|---|---|---|---|
-| connected | up | green, `online` | dot (direct) or ring (relay) | `connected` |
-| connecting | connecting, stalled | yellow, `waiting` | bar | `connecting` or `stalled` |
-| offline | lost, refused (`transport.refused`) | red, `error` | square | `offline` or `refused` |
+| connected | up | green (`status/live`), `online` | dot (direct) or ring (relay) | `connected` |
+| connecting | connecting, stalled | yellow (`status/wait`), `waiting` | bar | `connecting` or `stalled` |
+| offline | lost, refused (`transport.refused`) | red (`status/alert`), `error` | square | `offline` or `refused` |
 
 1. Every status has a distinct shape and a text label, never hue alone (design-change.md, Design invariants: "State = shape + hue. Never hue alone").
 2. The selected worker's status line shows its state in text, for example `gpu-02 · stalled · last seen 12 s ago`. TBD: exact label wording?
 3. A stalled or offline worker keeps its last tree on screen, with the stalled marker (03-sessions.md, rule 35). Its tree actions are refused with `deck.offline` (rule 12; architecture/02-sync.md › Shared UI state, rule 5).
-4. `stalled` stays a status of its own: it shows yellow, not red. TBD: rule 12 and FR8 send actions and input on a stalled link; are tree actions on a stalled worker refused (rule 3), or sent?
+4. `stalled` stays a status of its own: it shows yellow (`status/wait`), not red (`status/alert`). TBD: rule 12 and FR8 send actions and input on a stalled link; are tree actions on a stalled worker refused (rule 3), or sent?
 
 This changes the `connecting` glyph from the idle ring to the `waiting` bar, and an unreachable worker from the dim ring to the `error` square. TBD: update the canvas and simulator to match (design-change.md)?
 
