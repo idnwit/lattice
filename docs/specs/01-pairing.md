@@ -238,7 +238,7 @@ Active worker (desktop deck, proposed):
 9. On start the active worker is the most recently paired one. With no paired worker there is none.
 10. A press on a rail entry makes that worker active. The deck links to it as in rule 7. A press on the active entry changes nothing.
 11. The workspace shows the active worker's sessions. `+ Session` and the `+` menu create on it (03-sessions.md, rule 1).
-12. The active entry shows selected (components.md › Worker rail). No other entry does.
+12. The rail shows the page on screen as selected (components.md › Worker rail). The workers and Settings are pages: the active worker is selected while the workspace shows, and the gear is selected while Settings shows. No other entry is selected. Proposed.
 13. Each worker keeps its own tabs and panes (proposed). On a switch the deck closes the old link, hides the old worker's tabs, and shows the new worker's. Nothing is dropped. When a worker turns active again, its tabs return as they were: same tabs, panes, focus and active tab. Its first `worker/apps` state then removes the panes whose instances ended meanwhile and reattaches the ones no pane shows (03-sessions.md, rule 7 and Reattach). The Settings tab is the deck's, not a worker's: it stays across a switch (10-settings.md, rule 16).
 TBD: `⌘1–9` selects a rail entry (components.md › Worker rail); same rule as a press?
 
