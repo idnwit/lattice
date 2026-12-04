@@ -50,8 +50,8 @@ Details: [architecture/04-worker.md](../architecture/04-worker.md), [05-deck.md]
 | Device list | Signed hash chain of the user's nodes. The only authority ("account") |
 | Deck | The user's control center: a node that shows and steers workers (macOS, iOS). Not "terminal": that word means a PTY view |
 | Worker | A machine running `latticed` + `latticed-proc`, in the device list. Named (`build-01`) |
-| Active worker | The worker a deck links to and shows. Picked on the rail; on start, the most recently paired one (specs/01 › UI) |
-| Worker → tab order | What belongs to what on a deck: worker → workspace/project → session → tab. Each worker keeps its own tabs; a switch of the active worker hides them, never drops them (specs/01 › UI rule 13). TBD: what is the project level between worker and session? |
+| Active worker | The worker a deck links to and shows. Picked on the rail; on start, the most recently paired one (specs/01 › UI). Device-local: each deck keeps its own choice (proposed) |
+| Worker → tab order | What belongs to what on a deck: worker → workspace/project → session → tab. Each worker keeps its own tabs, in `worker/workspaces` (proposed); a switch of the active worker hides them, never drops them (specs/01 › UI rule 13). TBD: what is the project level between worker and session? |
 | Stream | Ordered, signed log of changes plus snapshots. Kinds: Log, State, Series, Doc |
 | Action | A request from a reader to a stream owner. Effects return as changes |
 | App | One Rust crate that builds into a runner (worker) and a viewer (deck). Default app of a new pane: `terminal` |
@@ -74,6 +74,7 @@ Details: [architecture/04-worker.md](../architecture/04-worker.md), [05-deck.md]
 | NetCore | The sans-IO connection core of a node: relay registrations, peer routes, peer pings and path selection. Events in, actions out (D55, D58; architecture/10-netcore.md) |
 | Suspect round | A relay registration re-registering at once after a network change, a wake, a send failure, a dead relay path, or a new observed address, until its `REG_OK`. Its `RelayClient` retries after 1, 2, 4, then every 5 s (D55, D58) |
 | TTR | Time to recover: from a working network on the deck until input reaches the worker and a screen update reaches the deck (specs/02 › Fast recovery) |
+| Remote view | What a deck is (proposed): it shows the worker's shared UI state (`worker/workspaces`) and changes it only by actions. The deck holds only device-local state: focused pane, scroll, window size, active worker. It cannot edit offline (architecture/02-sync.md › Shared UI state) |
 | Session | Named, persistent workspace on one worker (`api-server`). Holds tabs, port forwards, agents |
 | Tab | Ordered child of a session. Holds a split tree of panes |
 | Pane | One leaf in a tab. Shows the viewer of one app instance: shell, agent, browser, or file viewer. Id `tab.pane` (`1.2`) |

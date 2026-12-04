@@ -6,7 +6,7 @@ Owns: session model, layout, persistence, pane types.
 ## Summary
 
 A session is a named, persistent workspace on one worker. It survives deck disconnects.
-Layout syncs between the user's devices (user Doc, E2E), so a session reopens identically on any device.
+Sessions, tabs, panes and layouts live on the worker (proposed). Every deck is a remote view of them, so a session looks the same on any device.
 
 ## Model
 
@@ -19,7 +19,7 @@ Pane    *─1 AppInstance
 
 ## Behavior
 
-1. `+ Session` (`⌘T`) creates a session on the selected worker: the active worker (01-pairing.md, UI rules 9–12). Sessions, tabs and panes belong to their worker: a switch of the active worker hides them and brings them back as they were (01-pairing.md, UI rule 13).
+1. `+ Session` (`⌘T`) creates a session on the selected worker: the active worker (01-pairing.md, UI rules 9–12). Sessions, tabs and panes belong to their worker and live on it, in `worker/workspaces` (proposed). A switch of the active worker makes the deck subscribe to the new worker's stream. The old worker's sessions are hidden, and they come back as they were (01-pairing.md, UI rule 13).
 2. A tab holds a split tree. Split right `⌘D`, split down `⌘⇧D`. Close pane `⌘W`.
 3. A pane may target a different worker than its session ("Split onto worker gpu-02…"). TBD: confirm ownership rules for such panes.
 4. A pane shows the viewer of one app instance. Common: `terminal` (shell), `coding_agent`, browser, file viewer. See [architecture/06-apps.md](../architecture/06-apps.md).
@@ -51,7 +51,19 @@ A restarted deck shows the instances still running on its worker ([D59](../archi
 25. Reattach keeps the active tab. On an empty workspace the first reattached tab is active.
 26. Reattach skips an instance whose package the deck does not hold. TBD: open it with the viewer of the deck's package for the same app id?
 
+TBD: with tabs on the worker (Remote view), does the worker run reattach into `worker/workspaces` once, instead of each deck?
+
 UI: canvas artboard "Reattach". In the simulator, Machines › Decks › `Restart` restarts a deck with no saved layout.
+
+### Remote view (proposed)
+
+The worker owns the shared UI state; the deck shows it (architecture/02-sync.md › Shared UI state).
+
+27. A deck reads sessions, tabs, panes (instance ids, positions, splits) and layouts from the worker's `worker/workspaces` stream. Every deck linked to that worker shows the same ones.
+28. A deck changes them only by an action to the worker. The change shows once it returns in the stream.
+29. A deck keeps only device-local state: focused pane, scroll, window size, and its active worker.
+30. A deck with no link to the worker refuses edits. It shows a message and queues nothing. TBD: the message text and its place (design-change.md)?
+31. A `latticed` restart keeps the shared UI state (architecture/04-worker.md, Principle rule 2).
 
 ## Mobile
 
@@ -74,7 +86,7 @@ Removed in M2.9 (D53): the deck is GUI-only, and the `lattice` CLI has only `add
 | Session field | Example |
 |---|---|
 | name | `api-server` |
-| worker | `build-01` |
+| worker | `build-01`. The session lives on it, in `worker/workspaces` (proposed) |
 | tabs | ordered list with split trees |
 | ports | see 04 |
 | subtitle | `zsh · cargo · vite`, `claude-code needs approval` |

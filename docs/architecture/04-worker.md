@@ -18,7 +18,9 @@ Pattern: dtach/abduco minimalism for the process daemon. tmux/zellij/shpool keep
 ## Principle
 
 1. `latticed-proc` keeps as much history as its budget allows, so a runner can always rebuild.
-2. `latticed` keeps no app state on disk. Restore reads only journals.
+2. `latticed` keeps the worker's shared UI state on disk (proposed), so a restart restores it: the `worker/workspaces` stream (02-sync.md › Shared UI state). It keeps no app state on disk. Instances still come only from journals.
+   TBD: path and format of the shared UI state on disk?
+   TBD: after a worker reboot the journals are gone; what happens to the panes whose instances no longer exist?
 3. A runner trims its journal at clean points, so history stays small (06-apps.md › Clean points).
 
 ## Journal

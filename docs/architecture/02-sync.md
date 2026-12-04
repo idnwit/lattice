@@ -30,9 +30,9 @@ Blob     { blake3_hash, ciphertext }                             // verified str
 | Kind | Writer | Change | Snapshot | Compaction | Used for |
 |---|---|---|---|---|---|
 | `Log` | single | append entry | optional checkpoint | drop by age/size; never coalesce | TBD: still needed? Raw PTY bytes stay in the instance journal on the worker (04-worker.md) |
-| `State` | single | delta of a typed state (06-apps.md › State), with `version` | full state | queue of the last 1024 deltas; older readers get the full state | app instance state, `worker/apps` |
+| `State` | single | delta of a typed state (06-apps.md › State), with `version` | full state | queue of the last 1024 deltas; older readers get the full state | app instance state, `worker/apps`, `worker/workspaces` |
 | `Series` | single | batch of points | rollups | downsample old points to coarser buckets | cpu/mem, latency, custom metrics |
-| `Doc` | multi | CRDT update bytes (Loro) | CRDT snapshot | merge, then snapshot | device config, layouts, app settings |
+| `Doc` | multi | CRDT update bytes (Loro) | CRDT snapshot | merge, then snapshot | user settings only: `user/meta` (proposed) |
 
 Raw PTY bytes stay on the worker, in the instance journal (04-worker.md). Decks get the parsed state only.
 
@@ -61,6 +61,20 @@ Rules:
 4. Actions are typed per stream schema. Owners validate and may reject.
 5. Unknown message types return `Error{unsupported}`. They never close the connection.
 
+## Shared UI state (proposed)
+
+The worker owns all shared UI state. A deck is a remote view of it. Every deck shows the same thing.
+
+1. Each worker serves one `State` stream, `worker/workspaces`, schema version `1`. It holds that worker's workspace list, sessions, tabs, panes (instance ids, positions, splits), and layouts (07-layouts.md).
+2. Only the worker writes `worker/workspaces`. A deck subscribes to it and sends actions. A deck never writes it.
+3. The worker keeps this state on disk, so a `latticed` restart restores it (04-worker.md, Principle rule 2).
+4. A deck keeps only device-local state: focused pane, scroll, window size, and its active worker (specs/01-pairing.md, UI rules 9–13).
+5. A deck without a link to the worker cannot edit. It refuses the action, shows a message, and queues nothing.
+
+TBD: the action set of `worker/workspaces` (create, rename, close session; open, close, move tab; split, close, resize pane; set layout)?
+TBD: the message a refused offline edit shows, and where (design-change.md)?
+TBD: is "without a link" the link states `connecting` and `lost` only, or `stalled` too (specs/02-connectivity.md, Link states)?
+
 ## Encryption
 
 - On a live connection, QUIC already encrypts end-to-end. Payloads may travel in clear inside it.
@@ -69,7 +83,8 @@ Rules:
 ## Multi-device `Doc` sync
 
 - Each device appends Loro updates to its own log. Devices exchange logs with `Subscribe{have}` like any stream.
-- The meta tree (Loro movable tree) holds config, layouts, app settings, workspace state. Large values are blobs referenced by hash.
+- The meta tree (Loro movable tree) holds config and app settings. Large values are blobs referenced by hash.
+- Layouts and workspace state leave the meta tree. They move to the worker's `worker/workspaces` stream (proposed, Shared UI state).
 - Devices sync directly when both are online. When not, an optional ciphertext store relays (infrastructure.md).
 - Why Loro: Rust core, WASM build, movable tree without cycles, stable 1.x. Rejected: iroh-docs (no E2E), Automerge + Keyhive (alpha), Willow (immature).
 
@@ -78,11 +93,12 @@ Rules:
 | Thing | Streams |
 |---|---|
 | Apps and instances on a worker | `worker/apps` State · actions `create`, `close` (06-apps.md) |
+| Workspaces, sessions, tabs, panes, layouts on a worker | `worker/workspaces` State, schema version `1` · actions TBD (proposed, Shared UI state) |
 | Worker config | `worker/config` State: resolved values, sources, `read_at`. No actions in v1 (specs/10-settings.md) |
 | Shell (`terminal` instance) | `inst/<iid>/state` State (screen, scrollback) · actions `input`, `resize` |
 | claude-code (`coding_agent` instance) | TBD after M1 |
 | Worker health (`metrics` instance) | `inst/<iid>/state` State (rollups) · TBD: keep `Series` or fold it into typed state? |
-| User settings | `user/meta` Doc |
+| User settings | `user/meta` Doc: config and app settings only (proposed) |
 
 ## Open questions
 
