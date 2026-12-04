@@ -2,7 +2,7 @@
 name = "lattice-key"
 description = "NodeId and node key (ed25519): sign, verify, encode; X25519 image and link tag. No I/O."
 readme = "README.md"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true

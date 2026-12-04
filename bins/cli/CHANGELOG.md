@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1](https://github.com/idnwit/lattice/compare/lattice-v0.1.0...lattice-v0.1.1) - 2026-12-04
+
+### Other
+
+- updated the following local packages: lattice-sync-proto, lattice-files, lattice-control
+
 ## [0.1.0](https://github.com/idnwit/lattice/releases/tag/lattice-v0.1.0) - 2026-12-01
 
 ### Added

@@ -2,7 +2,7 @@
 name = "lattice"
 description = "Peer-to-peer terminal: workers run processes, decks show and steer them."
 readme = "README.md"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true

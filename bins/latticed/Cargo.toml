@@ -2,7 +2,7 @@
 name = "latticed"
 description = "Worker connectivity daemon: wires lattice-quic, the worker host, and the WASM package loader. Ships no app."
 readme = "README.md"
-version = "0.1.0"
+version = "0.2.0"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true

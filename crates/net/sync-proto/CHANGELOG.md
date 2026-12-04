@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1](https://github.com/idnwit/lattice/compare/lattice-sync-proto-v0.1.0...lattice-sync-proto-v0.1.1) - 2026-12-04
+
+### Other
+
+- *(sync-proto)* fuzz the pair request decoder
+
 ## [0.1.0](https://github.com/idnwit/lattice/releases/tag/lattice-sync-proto-v0.1.0) - 2026-12-01
 
 ### Added

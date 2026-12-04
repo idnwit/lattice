@@ -2,7 +2,7 @@
 name = "lattice-control"
 description = "Worker control socket codec (specs/11) and worker config model (specs/10): config.toml keys, canonical host, relay URL, precedence. Sans-IO."
 readme = "README.md"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true

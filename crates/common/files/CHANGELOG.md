@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1](https://github.com/idnwit/lattice/compare/lattice-files-v0.1.0...lattice-files-v0.1.1) - 2026-12-04
+
+### Fixed
+
+- *(deck)* serialize every write to deck/settings.toml
+
 ## [0.1.0](https://github.com/idnwit/lattice/releases/tag/lattice-files-v0.1.0) - 2026-12-01
 
 ### Added

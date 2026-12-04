@@ -2,7 +2,7 @@
 name = "lattice-files"
 description = "Private data dirs: the exclusive dir lock and atomic file writes under it. Sync std and flock."
 readme = "README.md"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
