@@ -215,6 +215,7 @@ fn refusal_codes_are_stable() {
         (UiError::InvalidName, "ui.invalid_name"),
         (UiError::InvalidFolder, "ui.invalid_folder"),
         (UiError::BadIndex, "ui.bad_index"),
+        (UiError::NotEmpty, "ui.not_empty"),
     ];
     for (err, code) in cases {
         assert_eq!(err.code(), code, "case={err:?}");

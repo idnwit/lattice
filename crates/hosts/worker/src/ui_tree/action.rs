@@ -20,7 +20,7 @@ pub enum Action {
         /// The new name; not blank.
         name: String,
     },
-    /// `workspace.delete`: removes it with its sessions and tabs.
+    /// `workspace.delete`: removes an empty workspace (02-sync.md, rule 13).
     WorkspaceDelete {
         /// The workspace.
         workspace: WorkspaceId,
@@ -39,7 +39,7 @@ pub enum Action {
         /// The new name; not blank.
         name: String,
     },
-    /// `session.close`: removes it with its tabs.
+    /// `session.close`: removes an empty session (02-sync.md, rule 13).
     SessionClose {
         /// The session.
         session: SessionId,

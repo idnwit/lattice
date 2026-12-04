@@ -167,7 +167,11 @@ impl UiTree {
     }
 
     fn ws_delete(&mut self, id: WorkspaceId) -> Result<(), UiError> {
-        self.workspaces.remove(self.ws_at(id)?);
+        let w = self.ws_at(id)?;
+        if !self.workspaces[w].sessions.is_empty() {
+            return Err(UiError::NotEmpty);
+        }
+        self.workspaces.remove(w);
         Ok(())
     }
 
@@ -179,6 +183,9 @@ impl UiTree {
 
     fn session_close(&mut self, id: SessionId) -> Result<(), UiError> {
         let (w, s) = self.session_at(id)?;
+        if !self.workspaces[w].sessions[s].tabs.is_empty() {
+            return Err(UiError::NotEmpty);
+        }
         self.workspaces[w].sessions.remove(s);
         Ok(())
     }
