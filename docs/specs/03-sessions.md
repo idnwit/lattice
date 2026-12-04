@@ -21,7 +21,7 @@ Pane    *─1 AppInstance
 
 1. `+ Session` (`⌘T`) creates a session on the selected worker: the active worker (01-pairing.md, UI rules 9–12). Sessions, tabs and panes belong to their worker and live on it, in `worker/workspaces` (proposed). A switch of the active worker changes only which worker's sessions show (rule 34; 01-pairing.md, UI rule 13).
 2. A tab holds a split tree. Split right `⌘D`, split down `⌘⇧D`. Close pane `⌘W`.
-3. A pane shows an instance on its session's worker only (proposed). A layout never spans workers, so a slot names no worker (architecture/07-layouts.md). TBD: the canvas shows "Split onto worker gpu-02…"; remove it from the canvas?
+3. A pane belongs to a tab on one worker (proposed).
 4. A pane shows the viewer of one app instance. Common: `terminal` (shell), `coding_agent`, browser, file viewer. See [architecture/06-apps.md](../architecture/06-apps.md).
 5. Pane id is `<tab>.<pane>` (`1.2`), shown in its header.
 6. PTYs live on the worker. Closing a deck never kills them.
@@ -67,8 +67,10 @@ The worker owns the shared UI state; the deck shows it (architecture/02-sync.md 
 32. The tree is one hierarchy per worker: worker → workspace → session → tab → slot. Each tab's layout belongs to exactly one worker.
 33. The worker manages its tree: create, rename, close, reorder. The deck shows a change only after the worker confirms it (rule 28).
 34. The deck keeps the `worker/workspaces` stream of every connected worker subscribed, not only the active worker's. A switch changes only which tree shows: no resubscribe, no reload, no reattach.
-35. A worker that loses its link keeps its last tree on the deck, marked stalled. Its actions are refused (rule 30). TBD: how does the deck mark a stalled tree (design-change.md)?
+35. A stalled or offline worker keeps its last tree on the deck, marked stalled. Its actions are refused with `deck.offline` (rule 30; 02-connectivity.md › Worker status; proposed). TBD: how does the deck mark a stalled tree (design-change.md)?
 36. The deck keeps a viewer, subscribed to `inst/<iid>/state`, for every tab of every connected worker, shown or hidden.
+37. A workspace is a list of sessions. It stands for one folder on the worker (proposed).
+38. A shell created in a session of a workspace starts in that workspace's folder (proposed). TBD: field name and path rules?
 
 TBD: memory threshold and freeze order? A later optimisation: under memory pressure the deck freezes the least recently used tabs, like a browser. A frozen tab resubscribes with a snapshot when it shows again.
 
