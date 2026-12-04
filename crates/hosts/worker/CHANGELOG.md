@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1](https://github.com/idnwit/lattice/compare/lattice-worker-v0.1.0...lattice-worker-v0.1.1) - 2026-12-04
+
+### Added
+
+- *(worker)* refuse deleting a non-empty workspace or session
+- *(worker)* shared ui tree with typed actions in workspaces.toml
+- *(latticed)* the link trusts the paired decks
+
 ## [0.1.0](https://github.com/idnwit/lattice/releases/tag/lattice-worker-v0.1.0) - 2026-12-01
 
 ### Added

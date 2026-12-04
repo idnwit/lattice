@@ -2,7 +2,7 @@
 name = "lattice-quic"
 description = "One sans-IO node over quinn-proto: relay and direct paths under one virtual address. Implements lattice-transport."
 readme = "README.md"
-version = "0.1.0"
+version = "0.2.0"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
