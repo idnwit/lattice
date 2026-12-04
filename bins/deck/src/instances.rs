@@ -15,6 +15,9 @@
 //!   instance no pane shows, with a viewer from its package ([`apps`]; specs/03-sessions.md,
 //!   rules 20–26).
 //!
+//! - Switch: each worker keeps its viewers and tabs; a switch parks the old worker's and
+//!   brings the new one's back ([`park`]; specs/01-pairing.md, UI rule 13).
+//!
 //! Viewers live here, not in the link: they outlast a link that ends. Without a link,
 //! `create` fails with `deck.offline`, input is dropped, and closes wait for the next link.
 //! Input while stalled or down shows in its pane's notice ([`Notices`];
@@ -28,6 +31,7 @@ use lattice_app::view::{DynViewer, UiEvent};
 use lattice_app::{AppId, AppsAction, InstanceId, ReplicaEvent};
 use lattice_builtin_apps::Builtin;
 use lattice_deck_core::{LinkPhase, Notices, PaneId, StateUpdate, WorkerLink, input_label};
+use lattice_key::NodeId;
 use lattice_quic::QuicConn;
 use lattice_sync_proto::{ActionId, Message, StreamId};
 use lattice_wasm::{Engine, Limits, WasmViewer, WasmViewerModule};
@@ -37,6 +41,7 @@ use crate::resubscribe::code;
 use crate::workspace::Workspace;
 
 mod apps;
+mod park;
 
 /// Pane code of a `create` sent while no link is up.
 const OFFLINE: &str = "deck.offline";
@@ -73,6 +78,8 @@ pub(crate) struct Instances {
     notices: Notices,
     /// The link came up and its first `worker/apps` state is still due: reattach then.
     reattach: bool,
+    /// The other workers' viewers, trees and closes, kept for their return ([`park`]).
+    parked: BTreeMap<NodeId, park::Parked>,
 }
 
 impl Instances {
@@ -88,6 +95,7 @@ impl Instances {
             phase: LinkPhase::Connecting,
             notices: Notices::default(),
             reattach: false,
+            parked: BTreeMap::new(),
         }
     }
 
@@ -160,17 +168,6 @@ impl Instances {
                 .ws
                 .update(|w| w.failed(pane, LINK_LOST.to_owned()));
         }
-    }
-
-    /// Another worker becomes the active one: the old worker's instances leave the panes.
-    pub(crate) fn forget(&mut self) {
-        self.unlinked();
-        self.viewers.clear();
-        self.closes.clear();
-        self.notices = Notices::default();
-        self.show_notices();
-        self.shared.trees.update(BTreeMap::clear);
-        self.shared.ws.update(|w| w.instances(&[]));
     }
 
     /// Next message on the link; never resolves without one.

@@ -116,6 +116,36 @@ fn a_rail_press_switches_the_active_worker() -> Result<(), Box<dyn Error>> {
     )
 }
 
+/// specs/01-pairing.md, UI rule 13: each worker keeps its own tabs. A switch hides the
+/// old worker's tabs and brings them back when it turns active again. With no worker
+/// reachable each create fails, so each tab stays as a failed pane.
+#[test]
+fn a_switch_keeps_each_workers_tabs() -> Result<(), Box<dyn Error>> {
+    in_data_dir(
+        "a_switch_keeps_each_workers_tabs",
+        &[("workers", TWO_WORKERS)],
+        || {
+            let mut app = start()?;
+            app.wait_for("text:/^gpu-02 · /")?;
+            app.press("role:button[Terminal]")?;
+            app.wait_for("role:tab[terminal]")?;
+            app.press("role:tab[B1]")?;
+            app.wait_for("text:/^build-01 · /")?;
+            app.wait_for_gone("role:tab[terminal]", Duration::from_secs(2))?;
+            app.press("role:button[Echo]")?;
+            app.wait_for("role:tab[echo]")?;
+            app.press("role:tab[G2]")?;
+            app.wait_for("text:/^gpu-02 · /")?;
+            app.wait_for("role:tab[terminal]")?;
+            app.wait_for_gone("role:tab[echo]", Duration::from_secs(2))?;
+            app.press("role:tab[B1]")?;
+            app.wait_for("role:tab[echo]")?;
+            app.wait_for_gone("role:tab[terminal]", Duration::from_secs(2))?;
+            Ok(())
+        },
+    )
+}
+
 /// specs/01-pairing.md, UI rule 10: a press on the active entry changes nothing; an open
 /// Settings tab stays.
 #[test]
