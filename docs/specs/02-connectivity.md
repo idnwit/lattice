@@ -69,7 +69,7 @@ Each paired worker shows a status indicator on its rail entry (design-system com
 
 | Status | Link states | Hue | Glyph | Label |
 |---|---|---|---|---|
-| connected | up | green (`status/live`), `online` | dot (direct) or ring (relay) | `connected` |
+| connected | up | green (`status/live`), `online` | dot (direct) or ring (relay), both green | `connected` |
 | connecting | connecting, stalled | yellow (`status/wait`), `waiting` | bar | `connecting` or `stalled` |
 | offline | lost, refused (`transport.refused`) | red (`status/alert`), `error` | square | `offline` or `refused` |
 
