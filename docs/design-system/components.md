@@ -75,7 +75,7 @@ Row 3: agent chips — running: `agent/bg` fill, `agent/fg` text, diamond; idle:
 ## Worker rail
 
 Vertical list of 2-letter monograms (`B1`, `G2`, `MM`) plus `∗` (all workers). Each shows a state glyph and a `waiting` count badge. `⌘1–9` selects.
-A worker entry's state glyph is its connection status: connected, connecting, or offline, each a distinct shape and hue: connected `status/live` (green, filled square), connecting or stalled `status/wait` (amber, bar), offline `status/alert` (red, error square) (proposed; specs/02-connectivity.md › Worker status).
+A worker entry's state glyph is its connection status: connected, connecting, or offline, each a distinct shape and hue: connected `status/live` (green: filled dot for direct, ring for relay), connecting or stalled `status/wait` (amber, bar), offline `status/alert` (red, error square) (proposed; specs/02-connectivity.md › Worker status).
 The Settings button (`gear` icon, same size as a rail entry, `r/6`, `aria-label="Settings"`) is pinned to the bottom, below a 1px `line` divider `sp/6` wide. Active (Settings tab focused): `bg/2` + 1px `line/strong` border + 2px left bar in `fg/muted` (≥ 3:1 non-text contrast on `bg/0`). Never `accent`: accent marks focus, cursor and primary action only. The active worker's entry uses the same selected look (Interaction states).
 
 ## Port row
