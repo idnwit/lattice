@@ -12,6 +12,9 @@ The worker host: what `latticed` runs between the network and the PTYs.
 - Decides which NodeIds may connect: the `worker/decks` file, followed by one task and written
   by merge ([`PeerPolicy`], [`AllowlistFollower`], [`Allowlist`], [`DecksFile`]).
 - Runs the worker side of pairing ([`pair`]; `lattice add-deck`, D53).
+- Owns the shared UI tree, worker → workspace → session → tab → slot ([`UiTree`]), its
+  actions ([`Action`]) and its file `worker/workspaces.toml` ([`UiStore`]); 02-sync.md ›
+  Shared UI state (proposed). Not yet served as the `worker/workspaces` stream.
 
 Not responsible for:
 
@@ -39,6 +42,7 @@ Owner specs: `docs/architecture/04-worker.md` and `docs/architecture/02-sync.md`
 | [`WorkerStream`] | `worker/apps` and `inst/<iid>/state`. |
 | [`PeerPolicy`], [`AllowlistFollower`], [`Allowlist`], [`DecksFile`] | Which NodeIds may connect. |
 | [`pair`], [`PairedDeck`], [`WorkerCard`] | Worker side of pairing. |
+| [`UiTree`], [`Action`], [`Layout`], [`UiStore`] | Shared UI tree: sans-IO core, actions, one layout per tab, the TOML file. |
 
 ## Usage
 
@@ -63,4 +67,9 @@ WorkerHost::new(transport, proc, PeerPolicy::allow_list(Vec::new()), apps, loade
 - [`PairError`]: `Denied`, `Timeout`, `Transport`, `Protocol`, `Allowlist`.
   [`PairError::code`] gives `pair.denied`, `pair.timeout`, `pair.allowlist`, or the inner code.
 
-Neither error holds secrets or peer bytes.
+- [`UiError`]: a refused tree action (`workspace.not_found`, `session.not_found`,
+  `tab.not_found`, `proc.not_found`, `layout.invalid`, `ui.invalid_name`, `ui.invalid_folder`,
+  `ui.bad_index`). [`UiFileError`]: `ui.io`, `ui.parse`, `ui.schema`, `ui.invalid`,
+  `ui.encode`. [`StoreError`] is either.
+
+None of these errors holds secrets or peer bytes.

@@ -23,6 +23,8 @@ lattice-transport.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util"] }
+# `worker/workspaces.toml`, read and written (02-sync.md › Shared UI state, rule 11).
+toml = { workspace = true, features = ["display"] }
 tracing.workspace = true
 
 [dev-dependencies]
