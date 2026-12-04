@@ -69,7 +69,7 @@ WorkerHost::new(transport, proc, PeerPolicy::allow_list(Vec::new()), apps, loade
 
 - [`UiError`]: a refused tree action (`workspace.not_found`, `session.not_found`,
   `tab.not_found`, `proc.not_found`, `layout.invalid`, `ui.invalid_name`, `ui.invalid_folder`,
-  `ui.bad_index`). [`UiFileError`]: `ui.io`, `ui.parse`, `ui.schema`, `ui.invalid`,
+  `ui.bad_index`, `ui.not_empty`). [`UiFileError`]: `ui.io`, `ui.parse`, `ui.schema`, `ui.invalid`,
   `ui.encode`. [`StoreError`] is either.
 
 None of these errors holds secrets or peer bytes.

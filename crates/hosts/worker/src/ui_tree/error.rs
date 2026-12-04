@@ -29,6 +29,9 @@ pub enum UiError {
     /// A move target index is past the end of its list.
     #[error("index out of range")]
     BadIndex,
+    /// A workspace with sessions or a session with tabs cannot be deleted (rule 13).
+    #[error("not empty")]
+    NotEmpty,
 }
 
 impl UiError {
@@ -43,6 +46,7 @@ impl UiError {
             Self::InvalidName => "ui.invalid_name",
             Self::InvalidFolder => "ui.invalid_folder",
             Self::BadIndex => "ui.bad_index",
+            Self::NotEmpty => "ui.not_empty",
         }
     }
 }

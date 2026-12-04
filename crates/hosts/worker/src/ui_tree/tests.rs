@@ -145,7 +145,7 @@ fn each_applied_action_raises_the_version_by_one() {
         },
         Action::TabClose { tab: f.t2 },
         Action::SessionClose { session: f.s1 },
-        Action::WorkspaceDelete { workspace: f.b },
+        Action::WorkspaceDelete { workspace: f.a },
     ];
     let mut tree = f.tree;
     for action in cases {
@@ -194,20 +194,41 @@ fn renames_change_only_the_name() {
 }
 
 #[test]
-fn deleting_a_workspace_removes_its_sessions_and_tabs() {
+fn an_empty_workspace_or_session_is_deleted() {
     let mut f = fixture();
-    ok(&mut f.tree, Action::WorkspaceDelete { workspace: f.a });
+    ok(&mut f.tree, Action::SessionClose { session: f.s2 });
+    assert_eq!(session_names(&f.tree, 0), ["s1"]);
+    ok(&mut f.tree, Action::WorkspaceDelete { workspace: f.b });
     assert_eq!(f.tree.workspaces().len(), 1);
-    assert_eq!(f.tree.workspaces()[0].id(), f.b);
-    let gone = f.tree.apply(Action::TabClose { tab: f.t1 }, &running(&[]));
-    assert_eq!(gone, Err(UiError::TabNotFound));
+    assert_eq!(f.tree.workspaces()[0].id(), f.a);
 }
 
+/// 02-sync.md › Shared UI state, rule 13.
 #[test]
-fn closing_a_session_or_a_tab_removes_it() {
+fn deleting_a_non_empty_workspace_or_session_is_refused_with_ui_not_empty() {
+    let f = fixture();
+    let cases = [
+        Action::WorkspaceDelete { workspace: f.a },
+        Action::SessionClose { session: f.s1 },
+    ];
+    for action in cases {
+        let mut tree = f.tree.clone();
+        let name = action.name();
+        let err = tree.apply(action, &running(&[1, 2, 3])).unwrap_err();
+        assert_eq!(err, UiError::NotEmpty, "case={name}");
+        assert_eq!(err.code(), "ui.not_empty", "case={name}");
+        assert_eq!(tree, f.tree, "case={name}: tree and version unchanged");
+    }
+}
+
+/// 02-sync.md › Shared UI state, rule 13: a tab is a leaf.
+#[test]
+fn a_tab_closes_without_an_empty_check() {
     let mut f = fixture();
     ok(&mut f.tree, Action::TabClose { tab: f.t1 });
     assert_eq!(tab_names(&f.tree, 0, 0), ["t2"]);
+    ok(&mut f.tree, Action::TabClose { tab: f.t2 });
+    assert!(tab_names(&f.tree, 0, 0).is_empty());
     ok(&mut f.tree, Action::SessionClose { session: f.s1 });
     assert_eq!(session_names(&f.tree, 0), ["s2"]);
 }
