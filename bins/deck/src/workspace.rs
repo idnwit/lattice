@@ -18,13 +18,18 @@
 //!   pane already seen; a `closing` one does not (specs/03-sessions.md, rules 20–26).
 //! - Settings is a tab of one pane that never splits; a second open focuses it
 //!   (specs/10-settings.md, rule 16; [`settings`]).
+//! - Tabs belong to their worker: [`Workspace::tabs`] are the active worker's, the others
+//!   wait parked; a switch discards nothing (specs/01-pairing.md, UI rule 13; [`workers`]).
 //!
 //! TBD: move to `lattice-deck-core` with layouts as data (07-layouts.md).
+
+use std::collections::BTreeMap;
 
 use lattice_app::InstancePhase;
 use lattice_builtin_apps::Builtin;
 use lattice_deck_core::PaneId;
 use lattice_deck_ui::workspace::{Axis, SplitNode};
+use lattice_key::NodeId;
 
 /// An app the deck can open: id and display name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,13 +101,16 @@ pub(crate) enum CloseAsk {
     Nothing,
 }
 
-/// Every tab, the active one, and the pane waiting for a close confirmation.
+/// The active worker's tabs, the active one, the pane waiting for a close confirmation,
+/// and the other workers' tabs, parked.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Workspace {
     pub(crate) tabs: Vec<Tab>,
     pub(crate) active: usize,
     pub(crate) confirming: Option<PaneId>,
+    /// Counts tabs over every worker: a pane id names one pane.
     next_tab: u16,
+    parked: BTreeMap<NodeId, workers::Parked>,
 }
 
 impl Workspace {
@@ -211,7 +219,6 @@ impl Workspace {
         }
     }
 
-    /// Focuses pane `id` (and its tab).
     /// Sets the TTY (0) or Visual (1) mode of pane `id`, wherever it is.
     pub(crate) fn set_mode(&mut self, id: PaneId, mode: usize) {
         if let Some(pane) = self.tabs.iter_mut().find_map(|t| leaf_mut(&mut t.root, id)) {
@@ -219,6 +226,7 @@ impl Workspace {
         }
     }
 
+    /// Focuses pane `id` (and its tab).
     pub(crate) fn focus(&mut self, id: PaneId) {
         if let Some(i) = self.tabs.iter().position(|t| has(&t.root, id))
             && let Some(tab) = self.tabs.get_mut(i)
@@ -306,57 +314,6 @@ impl Workspace {
         }
     }
 
-    /// Reattach (specs/03-sessions.md, rules 20–26): a new tab for each `listed` instance
-    /// that no pane shows, in `iid` order, except a `closing` one. The active tab stays.
-    /// Returns the new panes and their instances.
-    pub(crate) fn reattach(&mut self, listed: &[(u64, InstancePhase, App)]) -> Vec<(PaneId, u64)> {
-        let mut new: Vec<&(u64, InstancePhase, App)> = listed
-            .iter()
-            .filter(|(iid, phase, _)| *phase != InstancePhase::Closing && !self.is_shown(*iid))
-            .collect();
-        new.sort_by_key(|(iid, _, _)| *iid);
-        new.dedup_by_key(|(iid, _, _)| *iid);
-        let mut opened = Vec::new();
-        for (iid, phase, app) in new {
-            let content = Content::Live {
-                app: app.clone(),
-                iid: *iid,
-                seen: true,
-                failed: *phase == InstancePhase::Failed,
-            };
-            if let Some(id) = self.push_tab(app.name.clone(), content) {
-                opened.push((id, *iid));
-            }
-        }
-        opened
-    }
-
-    /// The create of pane `id` gave `iid`, which another pane already shows (reattached
-    /// first): pane `id` goes and the other pane takes focus (specs/03-sessions.md, rule 22).
-    /// False when no other pane shows `iid`.
-    pub(crate) fn shown_elsewhere(&mut self, id: PaneId, iid: u64) -> bool {
-        let other = self
-            .tabs
-            .iter()
-            .flat_map(|t| t.root.leaves())
-            .find(|p| p.id != id && shows(p, iid))
-            .map(|p| p.id);
-        let Some(other) = other else {
-            return false;
-        };
-        self.remove(id);
-        self.focus(other);
-        true
-    }
-
-    /// Whether a pane shows instance `iid` (live or closing).
-    fn is_shown(&self, iid: u64) -> bool {
-        self.tabs
-            .iter()
-            .flat_map(|t| t.root.leaves())
-            .any(|p| shows(p, iid))
-    }
-
     /// Removes pane `id`; its tab goes with its last pane.
     pub(crate) fn remove(&mut self, id: PaneId) {
         if self.confirming == Some(id) {
@@ -384,12 +341,6 @@ impl Workspace {
     }
 }
 
-/// Whether pane `p` shows instance `iid` (live or closing).
-fn shows(p: &Pane, iid: u64) -> bool {
-    matches!(&p.content,
-        Content::Live { iid: i, .. } | Content::Closing { iid: i, .. } if *i == iid)
-}
-
 fn has(node: &SplitNode<Pane>, id: PaneId) -> bool {
     node.leaves().iter().any(|p| p.id == id)
 }
@@ -412,7 +363,9 @@ fn for_each_leaf(node: &mut SplitNode<Pane>, f: &mut dyn FnMut(&mut Pane)) {
     }
 }
 
+mod reattach;
 mod settings;
+mod workers;
 
 #[cfg(test)]
 mod tests;

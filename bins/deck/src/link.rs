@@ -111,7 +111,7 @@ async fn run(
         };
         match exit {
             Exit::Switch(w) => {
-                inst.forget();
+                inst.switch(worker.as_ref().map(PairedWorker::id), w.id());
                 worker = Some(w);
             }
             Exit::Quit => return,
