@@ -19,7 +19,7 @@ Pane    *─1 AppInstance
 
 ## Behavior
 
-1. `+ Session` (`⌘T`) creates a session on the selected worker: the active worker (01-pairing.md, UI rules 9–12).
+1. `+ Session` (`⌘T`) creates a session on the selected worker: the active worker (01-pairing.md, UI rules 9–12). Sessions, tabs and panes belong to their worker: a switch of the active worker hides them and brings them back as they were (01-pairing.md, UI rule 13).
 2. A tab holds a split tree. Split right `⌘D`, split down `⌘⇧D`. Close pane `⌘W`.
 3. A pane may target a different worker than its session ("Split onto worker gpu-02…"). TBD: confirm ownership rules for such panes.
 4. A pane shows the viewer of one app instance. Common: `terminal` (shell), `coding_agent`, browser, file viewer. See [architecture/06-apps.md](../architecture/06-apps.md).
@@ -45,7 +45,7 @@ A restarted deck shows the instances still running on its worker ([D59](../archi
 
 20. When a link to the worker comes up, the deck reads the first `worker/apps` state it gets. Each listed instance that no pane shows opens in a new tab.
 21. Reattached tabs open in `iid` order, the creation order: the worker assigns ascending `iid`s. Each tab is named after its app, as from the `+` menu.
-22. Reattach runs on every link-up, reconnects included. An instance already shown never gets a second tab: one this deck created, one closing, or one reattached before. A create whose result names an instance a pane already shows drops its own pane and focuses that one.
+22. Reattach runs on every link-up, reconnects and a switch back to a worker included. An instance already shown never gets a second tab: one this deck created, one closing, or one reattached before. A create whose result names an instance a pane already shows drops its own pane and focuses that one.
 23. Reattach skips an instance in phase `closing`. A `failed` instance opens marked failed (rules 16–18).
 24. A reattached pane is a live pane: it closes as in rules 13 and 14, and its shell's exit closes it (rule 7).
 25. Reattach keeps the active tab. On an empty workspace the first reattached tab is active.
