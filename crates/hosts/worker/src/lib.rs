@@ -15,6 +15,7 @@ mod spawn;
 mod streams;
 #[cfg(test)]
 mod test_app;
+mod ui_tree;
 mod wire;
 
 pub use apps::{AppsEffect, AppsRunner, Installed, PackageLoader, RunnerFactory, StateSync};
@@ -30,3 +31,7 @@ pub use proc_client::ProcClient;
 pub use runner::{DynRunner, Input, Mode, Step, hosted};
 pub use session::{PeerSession, SessionEffect};
 pub use streams::WorkerStream;
+pub use ui_tree::{
+    Action, Created, Layout, MAX_LAYOUT_DEPTH, Node, Session, SessionId, SplitDir, StoreError, Tab,
+    TabId, UI_TREE_FILE, UiError, UiFileError, UiStore, UiTree, Workspace, WorkspaceId,
+};
