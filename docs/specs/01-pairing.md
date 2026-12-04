@@ -236,10 +236,11 @@ Add worker dialog (desktop deck):
 Active worker (desktop deck, proposed):
 
 9. On start the active worker is the most recently paired one. With no paired worker there is none.
-10. A press on a rail entry makes that worker active. The deck links to it as in rule 7. A press on the active entry changes nothing.
+10. A press on a rail entry makes that worker active. Without a link to it, the deck links to it as in rule 7. A press on the active entry changes nothing.
 11. The workspace shows the active worker's sessions. `+ Session` and the `+` menu create on it (03-sessions.md, rule 1).
 12. The active entry shows selected (components.md › Worker rail). No other entry does.
-13. Each worker keeps its own tabs and panes, in its `worker/workspaces` stream (proposed; architecture/02-sync.md › Shared UI state). On a switch the deck closes the old link and subscribes to the new worker's stream. It hides the old worker's tabs and shows the new worker's. Nothing is dropped. When a worker turns active again, its tabs return as they were: same tabs, panes and active tab from the worker, and the same focus from the deck. Its first `worker/apps` state then removes the panes whose instances ended meanwhile and reattaches the ones no pane shows (03-sessions.md, rule 7 and Reattach). The Settings tab is the deck's, not a worker's: it stays across a switch (10-settings.md, rule 16).
+13. Each worker keeps its own tabs and panes, in its `worker/workspaces` stream (proposed; architecture/02-sync.md › Shared UI state). A switch shows the other worker's tree and hides the old one. It closes no link and drops nothing: no resubscribe, no reload, no reattach. Every connected worker's stream and viewers stay live (03-sessions.md › Remote view). When a worker turns active again, its tabs show as the worker holds them now, with the same focus from the deck. Reattach runs on each worker's link-up, in the background, not on a switch (03-sessions.md, rule 22). The Settings tab is the deck's, not a worker's: it stays across a switch (10-settings.md, rule 16).
+TBD: does the deck link to every paired worker at start, or only to the ones made active since?
 TBD: `⌘1–9` selects a rail entry (components.md › Worker rail); same rule as a press?
 
 Canvas: "Desktop — Add worker · invite flow · no worker · link states". The simulator runs the same flow.

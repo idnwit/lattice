@@ -70,6 +70,11 @@ The worker owns all shared UI state. A deck is a remote view of it. Every deck s
 3. The worker keeps this state on disk, so a `latticed` restart restores it (04-worker.md, Principle rule 2).
 4. A deck keeps only device-local state: focused pane, scroll, window size, and its active worker (specs/01-pairing.md, UI rules 9–13).
 5. A deck without a link to the worker cannot edit. It refuses the action, shows a message, and queues nothing.
+6. The tree is one hierarchy per worker: worker → workspace → session → tab → slot. A layout belongs to one tab of one worker and never spans workers (07-layouts.md).
+7. The worker manages its tree: create, rename, close, reorder. A deck shows a change only after the worker confirms it in the stream.
+8. A deck keeps the `worker/workspaces` stream of every connected worker subscribed, not only the active worker's. A switch of the active worker changes only which tree shows: no resubscribe, no reload.
+9. A worker that loses its link keeps its last tree on the deck, marked stalled. Its actions are refused (rule 5).
+10. A deck keeps a viewer for every tab of every connected worker (specs/03-sessions.md › Remote view).
 
 TBD: the action set of `worker/workspaces` (create, rename, close session; open, close, move tab; split, close, resize pane; set layout)?
 TBD: the message a refused offline edit shows, and where (design-change.md)?
