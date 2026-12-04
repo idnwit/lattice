@@ -11,7 +11,7 @@ Sessions, tabs, panes and layouts live on the worker (proposed). Every deck is a
 ## Model
 
 ```
-Worker 1─* Session 1─* Tab 1─1 SplitTree *─ Pane
+Worker 1─* Workspace 1─* Session 1─* Tab 1─1 SplitTree *─ Pane   (pane = layout slot)
 Session 1─* PortForward
 Session 1─* AppInstance 0─* Process
 Pane    *─1 AppInstance
@@ -19,9 +19,9 @@ Pane    *─1 AppInstance
 
 ## Behavior
 
-1. `+ Session` (`⌘T`) creates a session on the selected worker: the active worker (01-pairing.md, UI rules 9–12). Sessions, tabs and panes belong to their worker and live on it, in `worker/workspaces` (proposed). A switch of the active worker makes the deck subscribe to the new worker's stream. The old worker's sessions are hidden, and they come back as they were (01-pairing.md, UI rule 13).
+1. `+ Session` (`⌘T`) creates a session on the selected worker: the active worker (01-pairing.md, UI rules 9–12). Sessions, tabs and panes belong to their worker and live on it, in `worker/workspaces` (proposed). A switch of the active worker changes only which worker's sessions show (rule 34; 01-pairing.md, UI rule 13).
 2. A tab holds a split tree. Split right `⌘D`, split down `⌘⇧D`. Close pane `⌘W`.
-3. A pane may target a different worker than its session ("Split onto worker gpu-02…"). TBD: confirm ownership rules for such panes.
+3. A pane shows an instance on its session's worker only (proposed). A layout never spans workers, so a slot names no worker (architecture/07-layouts.md). TBD: the canvas shows "Split onto worker gpu-02…"; remove it from the canvas?
 4. A pane shows the viewer of one app instance. Common: `terminal` (shell), `coding_agent`, browser, file viewer. See [architecture/06-apps.md](../architecture/06-apps.md).
 5. Pane id is `<tab>.<pane>` (`1.2`), shown in its header.
 6. PTYs live on the worker. Closing a deck never kills them.
@@ -45,7 +45,7 @@ A restarted deck shows the instances still running on its worker ([D59](../archi
 
 20. When a link to the worker comes up, the deck reads the first `worker/apps` state it gets. Each listed instance that no pane shows opens in a new tab.
 21. Reattached tabs open in `iid` order, the creation order: the worker assigns ascending `iid`s. Each tab is named after its app, as from the `+` menu.
-22. Reattach runs on every link-up, reconnects and a switch back to a worker included. An instance already shown never gets a second tab: one this deck created, one closing, or one reattached before. A create whose result names an instance a pane already shows drops its own pane and focuses that one.
+22. Reattach runs on every link-up of each connected worker, reconnects included, in the background. A switch of the active worker does not run it. An instance already shown never gets a second tab: one this deck created, one closing, or one reattached before. A create whose result names an instance a pane already shows drops its own pane and focuses that one.
 23. Reattach skips an instance in phase `closing`. A `failed` instance opens marked failed (rules 16–18).
 24. A reattached pane is a live pane: it closes as in rules 13 and 14, and its shell's exit closes it (rule 7).
 25. Reattach keeps the active tab. On an empty workspace the first reattached tab is active.
@@ -64,6 +64,13 @@ The worker owns the shared UI state; the deck shows it (architecture/02-sync.md 
 29. A deck keeps only device-local state: focused pane, scroll, window size, and its active worker.
 30. A deck with no link to the worker refuses edits. It shows a message and queues nothing. TBD: the message text and its place (design-change.md)?
 31. A `latticed` restart keeps the shared UI state (architecture/04-worker.md, Principle rule 2).
+32. The tree is one hierarchy per worker: worker → workspace → session → tab → slot. Each tab's layout belongs to exactly one worker.
+33. The worker manages its tree: create, rename, close, reorder. The deck shows a change only after the worker confirms it (rule 28).
+34. The deck keeps the `worker/workspaces` stream of every connected worker subscribed, not only the active worker's. A switch changes only which tree shows: no resubscribe, no reload, no reattach.
+35. A worker that loses its link keeps its last tree on the deck, marked stalled. Its actions are refused (rule 30). TBD: how does the deck mark a stalled tree (design-change.md)?
+36. The deck keeps a viewer, subscribed to `inst/<iid>/state`, for every tab of every connected worker, shown or hidden.
+
+TBD: memory threshold and freeze order? A later optimisation: under memory pressure the deck freezes the least recently used tabs, like a browser. A frozen tab resubscribes with a snapshot when it shows again.
 
 ## Mobile
 
