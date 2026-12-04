@@ -54,7 +54,7 @@ Loss detection (D55, D58):
 | lost | square (error) | `build-01 · reconnecting · <error code>` |
 | no worker | dim ring (offline) | `no worker` |
 
-A paired worker that is not the active one shows offline (M1 links one worker).
+The deck links to every paired worker when it starts, not only the active one (proposed, owner). Each has its own link and state.
 Canvas: "Desktop — Add worker · invite flow · no worker · link states" (frames 7–8) and "Mobile — Terminal · link stalled → lost".
 
 `stalled` text: `<worker> · stalled · <path>`, where `<path>` is `direct` or `relay`. It drops the RTT: a stalled link has no alive path, so no sample (D58). It reuses the `waiting` bar. The bar differs in shape from the dot, ring and square, so hue never carries the state alone.
@@ -62,6 +62,23 @@ Canvas: "Desktop — Add worker · invite flow · no worker · link states" (fra
 Retry display: each dial after a loss shows `connecting` (ring) until it opens or fails. During the wait before it, the link shows `lost` with the last code. So a failing worker alternates `reconnecting · <code>` and `connecting`. Simulator: `Drop link` shows `reconnecting · transport.closed` for 2 s, then `connecting`, then up.
 
 Transitions: connecting → up when the link opens. up → stalled when the transport reports the peer not healthy; stalled → up when it reports it healthy again. up or stalled → lost when the connection ends. lost → connecting after the wait (rules 8–10a). FSM: [architecture/10-netcore.md](../architecture/10-netcore.md) › Link.
+
+### Worker status (proposed)
+
+Each paired worker shows a status indicator on its rail entry (design-system components.md › Worker rail). It has three states.
+
+| Status | Link states | Hue | Glyph | Label |
+|---|---|---|---|---|
+| connected | up | green, `online` | dot (direct) or ring (relay) | `connected` |
+| connecting | connecting, stalled | yellow, `waiting` | bar | `connecting` or `stalled` |
+| offline | lost, refused (`transport.refused`) | red, `error` | square | `offline` or `refused` |
+
+1. Every status has a distinct shape and a text label, never hue alone (design-change.md, Design invariants: "State = shape + hue. Never hue alone").
+2. The selected worker's status line shows its state in text, for example `gpu-02 · stalled · last seen 12 s ago`. TBD: exact label wording?
+3. A stalled or offline worker keeps its last tree on screen, with the stalled marker (03-sessions.md, rule 35). Its tree actions are refused with `deck.offline` (rule 12; architecture/02-sync.md › Shared UI state, rule 5).
+4. `stalled` stays a status of its own: it shows yellow, not red. TBD: rule 12 and FR8 send actions and input on a stalled link; are tree actions on a stalled worker refused (rule 3), or sent?
+
+This changes the `connecting` glyph from the idle ring to the `waiting` bar, and an unreachable worker from the dim ring to the `error` square. TBD: update the canvas and simulator to match (design-change.md)?
 
 ### Fast recovery (D55)
 

@@ -51,7 +51,7 @@ Details: [architecture/04-worker.md](../architecture/04-worker.md), [05-deck.md]
 | Deck | The user's control center: a node that shows and steers workers (macOS, iOS). Not "terminal": that word means a PTY view |
 | Worker | A machine running `latticed` + `latticed-proc`, in the device list. Named (`build-01`) |
 | Active worker | The worker whose tree a deck shows. Picked on the rail; on start, the most recently paired one (specs/01 › UI). Device-local: each deck keeps its own choice. A switch changes only which tree shows: every connected worker stays subscribed, nothing reloads (proposed) |
-| Worker → tab order | One hierarchy per worker: worker → workspace → session → tab → slot (proposed). Each worker keeps its own tree, in `worker/workspaces`. A layout never spans workers. A switch of the active worker hides a tree, never drops it (specs/01 › UI rule 13). TBD: what does a workspace hold besides its sessions? |
+| Worker → tab order | One hierarchy per worker: worker → workspace → session → tab → slot (proposed). Each worker keeps its own tree, in `worker/workspaces`. A layout never spans workers. A switch of the active worker hides a tree, never drops it (specs/01 › UI rule 13). A workspace is a list of sessions and stands for one folder on the worker (proposed, specs/03 › Remote view). |
 | Stream | Ordered, signed log of changes plus snapshots. Kinds: Log, State, Series, Doc |
 | Action | A request from a reader to a stream owner. Effects return as changes |
 | App | One Rust crate that builds into a runner (worker) and a viewer (deck). Default app of a new pane: `terminal` |
