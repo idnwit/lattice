@@ -76,7 +76,11 @@ The worker owns all shared UI state. A deck is a remote view of it. Every deck s
 9. A stalled or offline worker keeps its last tree on the deck, marked stalled. Its actions are refused with `deck.offline` (rule 5; proposed).
 10. A deck keeps a viewer for every tab of every connected worker (specs/03-sessions.md › Remote view).
 
-TBD: the action set of `worker/workspaces` (create, rename, close session; open, close, move tab; split, close, resize pane; set layout)?
+11. On disk (proposed): `worker/workspaces.toml`, next to `config.toml` and `decks`, under the `worker/` lock (mode 0700, exclusive `flock`). Each change is written atomically: a synced temporary file (mode 0600) renamed over the old one. A missing file is an empty tree. Format: TOML, `schema = 1`, then `version` and `next_id`, then `[[workspace]]` (`id`, `name`, `folder`), `[[workspace.session]]` (`id`, `name`), `[[workspace.session.tab]]` (`id`, `name`), and one `layout` table per tab: a 07-layouts `Node` tagged by `kind` (`split`, `tabs`, `stack`, `grid`, `slot`; a `slot` names `app`, `widget` and `iid`). An unknown `schema` fails the load with `ui.schema`, an invalid tree with `ui.invalid`.
+12. Actions (proposed): `workspace.create`, `workspace.rename`, `workspace.delete`, `session.create`, `session.rename`, `session.close`, `session.move`, `tab.create`, `tab.rename`, `tab.close`, `tab.move`, `tab.set_layout`. A workspace is a folder path and an ordered list of sessions; a session an ordered list of tabs; a tab has exactly one layout. Deleting a workspace or closing a session removes what it holds from the tree; no instance closes. Each success raises the tree's `version` by 1. A refused action changes nothing. Refusal codes: `workspace.not_found`, `session.not_found`, `tab.not_found`, `proc.not_found` (a slot names an iid the worker does not run; checked by `tab.create` and `tab.set_layout`), `layout.invalid`, `ui.invalid_name`, `ui.invalid_folder`, `ui.bad_index`.
+
+TBD: pane actions (split, close, resize) beyond `tab.set_layout`?
+TBD: `ForEach`, `props` and `platform` of the 07-layouts model in the stored tree?
 TBD: the message a refused offline edit shows, and where (design-change.md)?
 Stalled stays a status of its own and shows yellow (owner, proposed; specs/02-connectivity.md › Worker status). TBD: are tree actions refused while stalled, or sent as FR8 sends input?
 
@@ -98,7 +102,7 @@ Stalled stays a status of its own and shows yellow (owner, proposed; specs/02-co
 | Thing | Streams |
 |---|---|
 | Apps and instances on a worker | `worker/apps` State · actions `create`, `close` (06-apps.md) |
-| Workspaces, sessions, tabs, panes, layouts on a worker | `worker/workspaces` State, schema version `1` · actions TBD (proposed, Shared UI state) |
+| Workspaces, sessions, tabs, panes, layouts on a worker | `worker/workspaces` State, schema version `1` · actions in Shared UI state, rule 12 (proposed) |
 | Worker config | `worker/config` State: resolved values, sources, `read_at`. No actions in v1 (specs/10-settings.md) |
 | Shell (`terminal` instance) | `inst/<iid>/state` State (screen, scrollback) · actions `input`, `resize` |
 | claude-code (`coding_agent` instance) | TBD after M1 |
