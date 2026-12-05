@@ -37,7 +37,7 @@ QUIC sees one stable virtual peer address per NodeId. The node picks the real pa
    - Every path of a peer is pinged every 1 s. A path is alive from its first `PEER_PONG` and dead after 2 missed pings.
    - The pure `select` fails over when the current path dies, and upgrades after 2 better rounds; relay and direct are entries in one list (13-path-control.md › Selector).
    - A punched direct path comes only from a candidate list the peer's node key signed (13-path-control.md, rules 32–34; D63).
-   - The home relay registration and its keepalive never stop, until a relay id error (Relay rules 26–28). Extra registrations end as Connect sequence step 7 says.
+   - The home relay registration and its keepalive never stop. Extra registrations end as Connect sequence step 7 says.
 5. **No duplicate window**: each packet goes on one path only: the one `select` returned.
 6. **No path reset**: a switch never calls `Connection::path_changed`. It pokes the connection instead (12-node.md, rules 13–14).
 7. **MTU**: quinn's UDP payload is fixed at 1200 bytes, with PMTUD off. A packet plus the 41-byte `SEND` header is 1241 bytes, so it fits the relay path. PMTUD cannot see path changes.
@@ -58,11 +58,11 @@ The first byte demultiplexes. `0x00–0x2F` = relay message. `0x30–0x3F` = pee
 The peer control range changes the first-byte split of the `lattice-relay-proto` codec, which read all of `0x00–0x3F` as relay before M2.16. The relay binary does not change: it forwards `SEND` payloads unread and drops a raw `0x30–0x3F` datagram (rule 5).
 
 ```
-REGISTER   [0x01][node_id 32][nonce 16][ts 8][sig 64][cookie 16]   sig = ed25519(relay_id || nonce || ts || cookie)
+REGISTER   [0x01][node_id 32][nonce 16][ts 8][sig 64][cookie 16]   sig = ed25519(nonce || ts || cookie), node key (D65)
 REG_OK     [0x02][token 8][observed addr 18][ttl 2][nonce 16]   nonce echoes the REGISTER
 KEEPALIVE  [0x03][token 8][pad 10]                      pad is zero; as long as PONG
 PONG       [0x04][observed addr 18]                      detects NAT rebinding
-COOKIE     [0x05][cookie 16][nonce 16][relay_id 32]          answers a REGISTER without a valid cookie
+COOKIE     [0x05][cookie 16][nonce 16]                answers a REGISTER without a valid cookie (D65: no relay_id)
 SEND       [0x10][token 8][dst node_id 32][QUIC packet or peer control]
 RECV       [0x11][src node_id 32][QUIC packet or peer control]
 PEER_PING  [0x30][t 8]                                  peer control, 13-path-control.md
@@ -85,7 +85,6 @@ Fields:
 | `observed addr` | 16-byte IPv6 address (IPv4 as v4-mapped `::ffff:a.b.c.d`), then a 2-byte port |
 | `addr` (`CANDIDATES`) | As `observed addr`. At most 8; port 0, unspecified, multicast and IPv4 broadcast IPs refuse the whole message. `sig` and `seq`: 13-path-control.md, rules 27, 32–33 |
 | `pad` | Zero bytes on send. The relay ignores their value, not their length |
-| `relay_id` | The relay's ed25519 public key, 32 bytes (rule 24) |
 
 Bytes after the fixed fields of a fixed-size message are ignored. Later versions may append fields there.
 
@@ -111,18 +110,19 @@ Rules:
 18. Cookie (return routability): a `REGISTER` whose cookie is not valid for its source address gets a `COOKIE` and changes nothing. A sender with a spoofed address never sees the cookie, so it never creates relay state.
 19. Cookie = first 16 bytes of `blake3::keyed_hash(secret, bucket || ip 16 || port 2)`. `bucket` = `unix_secs / 30`, 8 bytes big-endian. `ip` is the v4-mapped IPv6 form. A cookie is valid in its bucket and the next one. All-zero means no cookie. Each relay process draws a random 32-byte secret at start.
 20. Rate limit, after a valid cookie: each source (an IPv4 address or an IPv6 /48) gets at most 10 `REGISTER` per second, burst 20 (proposed). One limiter, keyed by /48: a site cannot multiply its budget, or the relay's signature checks, by rotating its /64s. Excess is dropped, and a refusal writes no state. A v4-mapped IPv6 address is its IPv4 source. The relay tracks at most 65,536 sources (proposed). When it is full, a new source evicts the least recently used one. So holding many buckets never locks a new source out. Nodes behind one IPv4 address (carrier-grade NAT) share its budget. TBD: does the relay need a per-node tier for carrier-grade NAT?
-21. `COOKIE` is 65 bytes, smaller than the 137-byte `REGISTER`, so it cannot amplify. It echoes the `REGISTER` nonce. A relay from before rule 24 sends 33 bytes, without `relay_id`.
+21. `COOKIE` is 33 bytes, smaller than the 137-byte `REGISTER`, so it cannot amplify. It echoes the `REGISTER` nonce. Bytes past the fixed fields are ignored (Fields, above).
 22. The client keeps the cookie of a `COOKIE` whose nonce matches its last `REGISTER`, and sends a `REGISTER` with it at once. This holds registered or not. It reuses the cookie until the relay sends a new one. A late, duplicate or spoofed `COOKIE` is ignored.
-23. No relay reply is bigger than the request that caused it: `COOKIE` 65 and `REG_OK` 45 answer a 137-byte `REGISTER`, and `PONG` 19 answers a 19-byte `KEEPALIVE`. A spoofed source never gets more bytes than the sender spent.
+23. No relay reply is bigger than the request that caused it: `COOKIE` 33 and `REG_OK` 45 answer a 137-byte `REGISTER`, and `PONG` 19 answers a 19-byte `KEEPALIVE`. A spoofed source never gets more bytes than the sender spent.
 
-Rules 24–28 are implemented (M2.8): `lattice-relay-proto` (`RelayClient`, `RelayEngine`) and `lattice-quic`. Rule 29 is implemented (M2.13): `lattice-relay-proto` (`encode_probe`, `probe_answer`) and `lattice-quic`.
+Relay ids are removed (D65). The relay is an untrusted channel; the node key is the identity.
 
-24. Relay id pin (D50): `COOKIE` carries the relay's id, appended after the fixed fields. `relay_id` is present only when the body after the type byte is at least 64 bytes (65 bytes in total). A shorter `COOKIE` (33 to 64 bytes) has no id; bytes past the fixed fields are then ignored. The client reads the id only from a `COOKIE` whose nonce matches its last `REGISTER` (rule 22).
-25. A client with no expected id for the relay signs over an all-zero `relay_id` and always sends an all-zero cookie. So the relay answers `COOKIE` before it checks the signature (rule 17). A re-pin clears the expected id and the cached cookie of that relay.
-26. The client compares the id in a `COOKIE` with its expected id: the host's pin for that relay `host:port`, which the host passes in (D54). No expected id: it pins this one (specs/02-connectivity.md, rule 21). A `COOKIE` with no id and no expected id: `relay.no_id`. A `COOKIE` with no id to a client with an expected id is used as in rule 22 (proposed: a relay from before rule 24).
-27. The client signs every `REGISTER` after the pin over the expected id. The relay drops a `REGISTER` signed over another id (rule 17).
-28. A `COOKIE` with another id is treated as spoofed: the client ignores it, keeps its cookie, and keeps retrying (rule 13). After a mismatched `COOKIE` the client sends the next `REGISTER` at once, without the 5 s wait, so `ID_MISMATCH_LIMIT` attempts fit inside the 5 s connect budget (Connect sequence step 3). Only after `ID_MISMATCH_LIMIT` = 3 (proposed) consecutive `REGISTER` attempts that bring only mismatched ids and no `REG_OK` does it stop and report `relay.id_changed`, or `relay.id_mismatch` for a peer's relay. A `REG_OK` resets the count.
-29. Relay probe (specs/02-connectivity.md, rule 19a): a `REGISTER` with all-zero `node_id`, `sig` and `cookie`, a fresh nonce, and the wall clock `ts`. It tells whether `host:port` is a relay and names no node. The relay checks freshness, then the cookie, and the all-zero cookie gets a `COOKIE` with its id (rules 18 and 24). Neither field is read, and no relay state is made. A QUIC endpoint drops the probe by its first byte. The probe is 137 bytes and its `COOKIE` 65, so rule 23 holds.
+24. The relay has no id. `COOKIE` carries no `relay_id` (rule 21). A relay id in a `COOKIE` is ignored. No pin, no `relay.no_id`.
+25. A client with no cookie sends `REGISTER` with the all-zero cookie. The relay answers `COOKIE` before it checks the signature (rule 17).
+26. Removed with D65: the expected relay id, the per-relay pin, and the re-pin of a relay.
+27. The client signs every `REGISTER` with its node key over `nonce || ts || cookie` (layout above). The relay verifies it with `node_id`. A `REGISTER` signed over other bytes fails the check (rule 17). The signature binds no relay address: a `REGISTER` replayed to another relay binds the node there, which costs that node denial of service only. Content stays sealed (03-identity-security.md).
+28. Removed with D65: `relay.id_changed` and `relay.id_mismatch`. A `COOKIE` is used only as in rule 22. Silence or refusal retries as in rule 13, with no id counter.
+29. Relay probe (specs/02-connectivity.md, rule 19a): a `REGISTER` with all-zero `node_id`, `sig` and `cookie`, a fresh nonce, and the wall clock `ts`. It tells whether `host:port` is a relay and names no node. The relay checks freshness, then the cookie, and the all-zero cookie gets a `COOKIE`. Neither field is read, and no relay state is made. A QUIC endpoint drops the probe by its first byte. The probe is 137 bytes and its `COOKIE` 33, so rule 23 holds.
+
 30. Relay RTT and last answer (specs/02-connectivity.md, rules 25, 26; proposed). The client keeps the time of its last `KEEPALIVE`. The next `PONG` gives an RTT sample: the time between them. A `PONG` later than `RTT_SAMPLE_MAX` = 5 s gives none. The client keeps the latest sample, and the time of the last `PONG` or accepted `REG_OK` (`last_ack`). A `KEEPALIVE` sent on demand (`Test relay`, specs/02-connectivity.md, rule 28) counts as any other and leaves the 25 s schedule unchanged.
 
 ## Relay invariants
@@ -138,9 +138,9 @@ Checks per [.rules/verification.md](../../.rules/verification.md).
 7. A `REGISTER` without a valid cookie for its source creates no relay state. Check: tests `register_without_a_valid_cookie_gets_one_and_changes_nothing`, `a_cookie_is_bound_to_its_address_and_two_buckets`, known-answer test `the_cookie_matches_the_rule_19_vector`.
 8. A flood from one key or one source never blocks another node from registering. Check: tests `a_register_flood_from_one_key_never_blocks_another_node`, `a_flooding_source_is_rate_limited`, `a_source_over_its_rate_gets_no_reg_ok`, `an_ipv6_slash_48_is_one_source`, `a_full_source_table_evicts_the_idle_most_source`, `a_refused_register_creates_no_source_state`.
 9. No relay reply is bigger than its request (rule 23). Check: tests `no_reply_is_bigger_than_its_request`, `a_short_keepalive_gets_no_pong`.
-10. A client never sends a valid `REGISTER` for a relay id other than its expected id, and never adopts an id from a `COOKIE` whose nonce does not match (rules 24–28; D54). Check: tests `a_peer_relay_cookie_against_the_pin_is_a_mismatch`, `a_cookie_without_an_id_and_no_pin_is_refused`, `a_stale_cookie_never_sets_the_pin`, `a_client_without_an_id_sends_an_all_zero_cookie`, `a_dial_through_a_relay_with_another_id_fails_with_relay_id_mismatch` (`lattice-quic`); the link's dial flow since D64 step 6: `a_cookie_with_another_id_sends_no_register`, `a_learned_id_needs_a_session_through_that_relay`, `a_relay_without_an_id_fails_unreachable` (`lattice-link`); the worker's pins: `an_opened_dial_sets_or_drops_the_pin`, `the_pin_follows_the_host_until_a_direct_win` (`latticed`). Uncovered since D64 step 6: a re-pin clearing the cached cookie (rule 25) and a held registration under another id refusing the dial (`Regs::acquire`). TBD: `LinkCore` tests.
-11. `COOKIE` decodes with `relay_id` exactly when it is 65 bytes or longer; 33 to 64 bytes decode without it; fewer than 33 bytes fails with `CodecError::Truncated`. Check: proptest `every_message_roundtrips` with and without `relay_id`; test `cookie_lengths_33_34_64_65_decode_as_specified`; fuzz target `relay_decode`. TBD: where do the seeds of those lengths live, given that `fuzz/corpus/` is not checked in?
-12. A single mismatched `COOKIE` never stops registration; only `ID_MISMATCH_LIMIT` consecutive mismatched attempts with no `REG_OK` do (rule 28). Check: proptest `a_single_mismatched_cookie_never_stops_registration`; test `three_mismatched_attempts_report_id_changed`.
+10. A client signs every `REGISTER` with its node key over `nonce || ts || cookie` and nothing else: no relay id, no relay address (rule 27). The relay accepts that signature and drops a `REGISTER` signed over other bytes. A client with no cookie sends the all-zero cookie (rule 25). A dial through a relay that does not know the node fails `transport.unreachable` and ends the registration it made (rule 28). Check: tests `register_signs_nonce_ts_and_cookie_with_the_node_key`, `a_cookie_for_the_last_register_is_used_at_once` (`lattice-relay-proto` client), `a_register_signed_over_nonce_ts_cookie_is_accepted`, `the_relay_address_is_not_signed`, `register_with_a_bad_signature_is_dropped` (engine), `a_dial_through_a_relay_without_the_node_fails_unreachable` and `a_home_relay_registers_without_an_id` (`lattice-quic`).
+11. `COOKIE` is 33 bytes (type, cookie 16, nonce 16). Bytes after the fixed fields are ignored, so a `COOKIE` from a relay that still appends an id decodes the same; fewer than 33 bytes fails with `CodecError::Truncated`. Check: proptest `every_message_roundtrips`; tests `cookie_is_33_bytes_and_a_tail_is_ignored`, `every_message_has_its_spec_layout`, `the_relay_cookie_is_33_bytes` (`lattice-link`), `a_cookie_with_a_tail_still_answers_the_probe` (`lattice-link`); fuzz target `relay_decode`. TBD: where do the seeds of those lengths live, given that `fuzz/corpus/` is not checked in?
+12. Removed with D65: the mismatched-`COOKIE` count (`ID_MISMATCH_LIMIT`). A client never stops registering (Paths rule 4).
 13. A relay probe carries no node identity: `node_id`, `sig` and `cookie` are all zero, and a relay answers it with a `COOKIE` carrying its id (rule 29). Check: test `a_probe_carries_no_node_identity`.
 
 ## Path invariants
@@ -150,16 +150,16 @@ Checks per [.rules/verification.md](../../.rules/verification.md).
 3. Removed with D58: the duplicate window.
 4. A relay datagram is accepted only from a relay the node holds or is attempting a registration at (Paths rule 10). Check: `a_cookie_from_another_address_is_dropped` (`lattice-link`) covers the `COOKIE`. A `RECV` from an unregistered relay is uncovered since D64 step 6. TBD: a `LinkCore` test.
 5. A reply to a peer on a relay path goes through the relay that delivered that peer's last `RECV` (Connect sequence step 6). Check: `quic_to_a_relay_peer_goes_through_its_relay` (`lattice-quic`), `a_replayed_data_moves_no_path` (`lattice-link`). The choice between two relays of one peer is uncovered since D64 step 6. TBD: a `LinkCore` test.
-6. An extra registration is kept while a dial or a peer path uses it. The client then drops it, and the relay's token expires within `ttl` (16-link-handshake.md, rule 47). The home registration never ends, until a relay id error (Relay rules 26–28; step 7). Check: `peers_on_different_home_relays_connect`; the end is uncovered since D64 step 6; the relay side is Relay invariant 4 (`expired_token_is_refused`). Planned: a simulation test that the extra registration ends within `ttl` of its last close.
+6. An extra registration is kept while a dial or a peer path uses it. The client then drops it, and the relay's token expires within `ttl` (16-link-handshake.md, rule 47). The home registration never ends (step 7). Check: `peers_on_different_home_relays_connect`; the end is uncovered since D64 step 6; the relay side is Relay invariant 4 (`expired_token_is_refused`). Planned: a simulation test that the extra registration ends within `ttl` of its last close.
 7. Dial rule (specs/02-connectivity.md, rule 19a). Superseded by D64: the race and these tests went in 15-link.md › Steps, step 6; the dial flow tests of 16-link-handshake.md replace them. The end-to-end tests below still run, on `LinkHandle::reach`. Check, one test per branch (`lattice-quic`):
    - The own home relay is dialed through the home registration, with no probe: `a_home_relay_is_dialed_without_a_race`.
-   - A relay's `COOKIE` wins; the dial goes through it and returns the id for the pin: `a_peer_relay_dial_pins_on_first_contact`.
+   - A relay's `COOKIE` wins; the dial registers there and goes through it: `no_register_before_a_cookie` (`lattice-link`).
    - A node's handshake wins at once, with no probe wait: `a_direct_node_wins_the_race_at_once`.
-   - A direct win ignores a relay pin for that `host:port` and reports a direct path, so the host drops the pin: `a_direct_win_ignores_a_relay_pin`.
+   - A direct win reports a direct path: `a_direct_answer_at_the_host_is_a_direct_session` (`lattice-link`).
    - A `COOKIE` from another source, or with another nonce, is dropped: `a_cookie_from_another_address_is_dropped`.
    - A relay that answers only a later probe still wins: `a_relay_that_answers_a_later_probe_wins`.
    - Neither leg within `DIAL_BUDGET` fails with `transport.unreachable`: `a_silent_address_fails_unreachable_at_the_budget`.
-   - A relay leg that never registers fails and returns no id: `a_failed_relay_dial_learns_no_pin`.
+   - A relay leg that never registers fails with `transport.unreachable`: `a_dial_through_a_relay_without_the_node_fails_unreachable`.
    - End to end: `a_relay_worker_pairs_with_a_relay_deck_on_another_relay_and_links`, `a_relay_worker_pairs_with_a_relay_deck_on_the_same_relay_and_links` (`lattice-deck`); `a_terminal_runs_over_the_relay`, `a_paired_instance_survives_a_latticed_restart_over_the_relay` (`lattice-deck-core`).
 8. A punched direct path comes only from a candidate list the peer sent (amended by D64: a session record, not a signed list; 13-path-control.md, rule 32); losing it falls back to the relay on the same connection. Check: 13-path-control.md, invariants 7–10.
 
@@ -183,7 +183,7 @@ D64 replaces this paragraph: `lattice-link` sends a contact one flight of an ano
 
 1. Every node registers with its own home relay on start and keeps that registration alive. Relay `none`: no home registration; the node is reached at `ip:port`. `none` governs only the home relay: a node with `none` may still register at a peer's relay to dial it (step 3).
 2. The dialer learns the target's contact `udp://<node id>@host:port` (specs/01-pairing.md › Contact) from pairing (`deck/workers`, specs/01-pairing.md) or the user Doc (M2.6). The dial rule races a relay probe against a direct QUIC Initial (specs/02-connectivity.md, rule 19a). Steps 3–7 hold when the relay wins; when the node wins, the dialer keeps its direct connection.
-3. The dialer registers at the target's relay, unless it is registered there already. It registers with its pin for that canonical `host:port`, else pins on first contact (Relay rules 25–28; D54). The host keeps the pins and passes the one for the contact to `dial_at`; the transport keeps none. It then sends QUIC Initial via `SEND`. Traffic flows on the relay at once. `connect` waits at most 5 s for the registration, then fails. A dial by the dial rule counts these 5 s (`DIAL_BUDGET`) from the start of its race: the race, the registration and the handshake share them. Failure precedence: any relay id mismatch seen during the attempt gives `relay.id_mismatch`; otherwise `transport.unreachable`.
+3. The dialer registers at the target's relay, unless it is registered there already. It signs with its node key (Relay rule 27); a relay has no id to check (D65). It then sends QUIC Initial via `SEND`. Traffic flows on the relay at once. `connect` waits at most 5 s for the registration, then fails. A dial by the dial rule counts these 5 s (`DIAL_BUDGET`) from the start of its race: the race, the registration and the handshake share them. A dial that does not reach the node fails with `transport.unreachable`.
 4. Once the peer is connected over the link (D64; 16-link-handshake.md, rule 38), both sides send their candidates as `CANDIDATES` session records, and both send `PEER_PING`s to each other's candidates every `PUNCH_INTERVAL` = 100 ms for `PUNCH_BUDGET` = 5 s (13-path-control.md, rules 26–31; proposed).
 5. A node takes a `CANDIDATES` only from the peer's link session, with a new `seq` (13-path-control.md, rule 32). A `PEER_PONG` from a candidate makes it a direct path entry; `select` upgrades to it after 2 better rounds (rules 21–22, 31). The relay stays registered as backup.
 6. The target answers a peer through the relay that delivered that peer's `RECV`. Different home relays are normal.
@@ -267,4 +267,4 @@ Not in v1. Design kept open:
 - Path switches are invisible to quinn: input waits 2–3 s for a failover, then retransmits (13-path-control.md › Limitations).
 - A send error returned to quinn ends the connection driver. The socket must swallow it (10-netcore.md, bug FR1).
 - Relay abuse (amplification, DoS): address-bound tokens now, rate limits later.
-- Relay id pin is trust on first use: see [03-identity-security.md](03-identity-security.md) › Threat notes.
+- The relay has no id and no pin (D65): see [03-identity-security.md](03-identity-security.md) › Threat notes.

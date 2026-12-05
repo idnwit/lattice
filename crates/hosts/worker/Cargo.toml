@@ -15,6 +15,7 @@ lattice-app.workspace = true
 # Atomic writes of `worker/decks` (specs/01-pairing.md, Files).
 lattice-files.workspace = true
 lattice-package.workspace = true
+lattice-conn.workspace = true
 lattice-key.workspace = true
 lattice-proc-ipc.workspace = true
 lattice-state.workspace = true

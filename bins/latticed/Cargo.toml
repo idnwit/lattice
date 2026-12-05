@@ -21,7 +21,7 @@ lattice-package.workspace = true
 # The link's handle: relay config, statuses, trust, the bound address (15-link.md › Handle).
 lattice-link.workspace = true
 lattice-quic.workspace = true
-# Invite and `Contact` of `AddDeck` (specs/01-pairing.md).
+# Connect info, `Contact` and pair-key of `Pair` (specs/01-pairing.md).
 lattice-sync-proto.workspace = true
 # The Transport trait and TransportError for pairing and relay status.
 lattice-transport.workspace = true
@@ -38,8 +38,6 @@ tracing-subscriber.workspace = true
 # `tests/apps_wasm.rs`: echo's package through the apps runner.
 lattice-app-echo.workspace = true
 lattice-builtin-apps.workspace = true
-# `UdpRelay` for the pin test on `reach` (15-link.md › Harness).
-lattice-link = { workspace = true, features = ["harness"] }
 lattice-state.workspace = true
 # Paused time for the control request timeout test.
 tokio = { workspace = true, features = ["test-util"] }

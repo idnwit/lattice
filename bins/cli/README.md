@@ -1,26 +1,25 @@
 # lattice
 
-The `lattice` CLI on a worker: pair with a deck, and show or change the worker config.
+The `lattice` CLI on a worker: open a pairing for a deck, and show or change the worker config.
 
 ## Responsibilities
 
-- `lattice add-deck`: read an invite code from stdin and send one `AddDeck` to the running
-  `latticed` over its control socket. The daemon pairs (D53; `docs/specs/01-pairing.md` › CLI
-  rules 1–3; `docs/specs/11-control-socket.md`).
+- `lattice pair`: send one `Pair` to the running `latticed` over its control socket and print
+  the connect info it answers. The daemon opens the pairing and serves the deck (D53, D66;
+  `docs/specs/01-pairing.md` › CLI rules 1–2; `docs/specs/11-control-socket.md`).
 - `lattice config list|get|set|reset|edit`: the worker config (`docs/specs/10-settings.md` ›
   CLI, rules 41–46).
 
 Not responsible for:
 
-- Pairing itself, or any relay registration. `latticed` dials the deck on its own transport.
+- Pairing itself, or any relay registration. `latticed` serves the deck that pastes the connect info.
 - The deck. It runs on workers only; the deck is GUI-only (`docs/specs/01-pairing.md` › CLI).
 
 ## Design
 
 - Every command sends one request over `<data dir>/worker/latticed.sock` and reads one reply.
-- `add_deck`: the code is a secret. It is read from stdin only, never from `argv`, and never
-  printed or logged. On a tty the prompt is `Invite code:`. The CLI decodes the invite first and
-  prints the deck's short id and contact.
+- `pair`: the connect info holds the pair-key, a one-time secret. The CLI prints it on stdout
+  only, never logs it, and exits at once. The pairing stays open until its TTL (300 s).
 - `config`: with `latticed` running, the daemon answers. With no daemon, `list` and `get` read
   the file and the environment (flags not shown); `set`, `reset` and `edit` take the `worker/`
   lock and write the file atomically themselves (rule 34).
@@ -32,7 +31,7 @@ Not responsible for:
 ## Usage
 
 ```text
-echo <code> | lattice add-deck [--name <worker name>]
+lattice pair [--name <worker name>]
 lattice config list
 lattice config get relay.addr
 lattice config set relay.addr udp://relay.example.com:7400
@@ -41,7 +40,7 @@ lattice config edit
 ```
 
 `--name` defaults to `name` in `config.toml`, else the host name. Keys: `relay.addr`,
-`relay.id`, `relay.pinned_for`, `listen.addr`, `name`.
+`listen.addr`, `name`.
 
 | Env var | Effect |
 |---|---|
@@ -57,13 +56,13 @@ A failure exits 1 and prints one line on stderr, `error: <code>: <detail>`:
 
 ```text
 error: config.unknown_key: foo.bar
-error: config.invalid_value: relay.addr: expected none or udp://[<relay id>@]<host>:<port>, host in lower case
+error: config.invalid_value: relay.addr: expected none or udp://<host>:<port>, host in lower case
 error: config.invalid_value: listen.addr: expected <ip>:<port>
 ```
 
 
-- `pair.invalid_code`, `pair.denied`, `pair.timeout`: the invite or the deck refused, with a hint.
-- `worker.not_running`: `add-deck` needs a running `latticed`.
+- `pair.timeout`, `relay.timeout`, ...: `latticed` could not open a pairing, with a hint.
+- `worker.not_running`: `pair` needs a running `latticed`.
 - `worker.busy`: `latticed` closed with no reply, or another process holds the `worker/` lock.
 - `control.timeout`: no reply within 20 s (`docs/specs/11-control-socket.md` › rules 12–13).
 - `config.*` (`config.unknown_key`, `config.invalid_value`, `config.conflict`, ...): a refused

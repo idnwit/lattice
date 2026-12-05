@@ -16,28 +16,30 @@ fn contact(at: &str) -> Contact {
     Contact::new(deck(), at.parse().unwrap())
 }
 
-fn invite(at: &str) -> Invite {
-    Invite::new(contact(at), PairSecret::new([7; 32]))
+fn info(at: &str) -> ConnectInfo {
+    ConnectInfo::new(contact(at), PairId::new([3; 16]), PairKey::new([7; 32]))
 }
 
 proptest! {
     /// specs/01-pairing.md, Invariant 1.
     #[test]
-    fn invite_code_roundtrips(contact in arb_contact(), secret in any::<[u8; 32]>()) {
-        let inv = Invite::new(contact.clone(), PairSecret::new(secret));
-        prop_assert_eq!(inv.deck(), contact.node());
-        let code = inv.encode();
-        prop_assert!(code.starts_with(INVITE_PREFIX));
-        prop_assert!(code.len() <= INVITE_CODE_MAX);
-        prop_assert_eq!(Invite::decode(&code), Ok(inv.clone()));
-        prop_assert_eq!(Invite::decode(&format!(" {}\n", code.to_uppercase())), Ok(inv));
+    fn connect_info_roundtrips(
+        contact in arb_contact(),
+        id in any::<[u8; 16]>(),
+        key in any::<[u8; 32]>(),
+    ) {
+        let info = ConnectInfo::new(contact.clone(), PairId::new(id), PairKey::new(key));
+        prop_assert_eq!(info.worker(), contact.node());
+        let code = info.encode();
+        prop_assert!(code.len() <= CONNECT_INFO_MAX);
+        prop_assert_eq!(ConnectInfo::decode(&code), Ok(info.clone()));
+        prop_assert_eq!(ConnectInfo::decode(&format!(" {}\n", code.to_uppercase())), Ok(info));
     }
 
-    /// No panic on any code text.
+    /// No panic on any text.
     #[test]
-    fn invite_decode_never_panics(text in ".{0,1100}") {
-        drop(Invite::decode(&text));
-        drop(Invite::decode(&format!("{INVITE_PREFIX}{text}")));
+    fn connect_info_decode_never_panics(text in ".{0,1100}") {
+        drop(ConnectInfo::decode(&text));
     }
 
     /// specs/01-pairing.md, Invariant 4: any bytes on a pairing stream.
@@ -53,9 +55,10 @@ proptest! {
 fn a_pair_request_roundtrips_through_a_pairing_frame() {
     for contact in [contact("10.0.0.2:7441"), contact("relay.example.com:7400")] {
         let msg = Message::PairRequest {
-            secret: PairSecret::new([1; 32]),
+            pair_id: PairId::new([2; 16]),
+            deck_id: contact.node(),
             name: "build-01".to_owned(),
-            contact,
+            mac: PairMac::new([9; 32]),
         };
         let mut wire = Vec::new();
         encode(&msg, &mut wire).unwrap();
@@ -77,7 +80,7 @@ fn a_pairing_frame_over_4_kib_is_refused_unread() {
     assert_eq!(at_max.next(), Ok(None), "a body at the limit is read");
 }
 
-/// specs/01-pairing.md, Invite code: the removed messages' tags decode as unsupported.
+/// specs/01-pairing.md, Connect info: the removed messages' tags decode as unsupported.
 #[test]
 fn retired_pairing_tags_are_unsupported_and_never_sent() {
     for retired in [Message::RetiredPairDenied, Message::RetiredPairDone] {
@@ -96,7 +99,7 @@ fn retired_pairing_tags_are_unsupported_and_never_sent() {
 
 /// specs/01-pairing.md, Invariant 8: a 253-byte host still fits the 1024-byte code limit.
 #[test]
-fn an_invite_with_a_max_length_contact_fits_the_code_limit() {
+fn connect_info_with_a_max_length_contact_fits_the_limit() {
     let host = format!(
         "{}.{}.{}.{}",
         "a".repeat(63),
@@ -106,25 +109,29 @@ fn an_invite_with_a_max_length_contact_fits_the_code_limit() {
     );
     assert_eq!(host.len(), 253);
     let at = format!("{host}:65535");
-    let inv = Invite::new(contact(&at), PairSecret::new([0xff; 32]));
+    let inv = ConnectInfo::new(
+        contact(&at),
+        PairId::new([0xff; 16]),
+        PairKey::new([0xff; 32]),
+    );
     let code = inv.encode();
-    assert!(code.len() <= INVITE_CODE_MAX, "len={}", code.len());
-    assert_eq!(Invite::decode(&code), Ok(inv));
+    assert!(code.len() <= CONNECT_INFO_MAX, "len={}", code.len());
+    assert_eq!(ConnectInfo::decode(&code), Ok(inv));
 }
 
 #[test]
-fn invite_code_rejects_trailing_bytes() {
-    let inv = invite("10.0.0.2:9");
+fn connect_info_rejects_trailing_bytes() {
+    let inv = info("10.0.0.2:9");
     let mut bytes = postcard::to_allocvec(&inv).unwrap();
     bytes.push(0);
-    let mut code = INVITE_PREFIX.to_owned();
+    let mut code = String::new();
     base32_encode(&bytes, &mut code);
-    assert_eq!(Invite::decode(&code), Err(InviteError::Malformed));
+    assert_eq!(ConnectInfo::decode(&code), Err(ConnectInfoError));
 }
 
 /// specs/01-pairing.md, Invariant 1: a non-canonical relay host fails the whole code.
 #[test]
-fn an_invite_with_a_non_canonical_host_is_invalid() {
+fn connect_info_with_a_non_canonical_host_is_invalid() {
     #[derive(serde::Serialize)]
     enum Scheme {
         Udp,
@@ -132,49 +139,48 @@ fn an_invite_with_a_non_canonical_host_is_invalid() {
     #[derive(serde::Serialize)]
     struct Wire(Scheme, NodeId, String, u16);
     #[derive(serde::Serialize)]
-    struct Raw(Wire, PairSecret);
+    struct Raw(Wire, PairId, PairKey);
     let raw = Raw(
         Wire(Scheme::Udp, deck(), "Relay.Example.com".to_owned(), 7400),
-        PairSecret::new([7; 32]),
+        PairId::new([3; 16]),
+        PairKey::new([7; 32]),
     );
-    let mut code = INVITE_PREFIX.to_owned();
+    let mut code = String::new();
     base32_encode(&postcard::to_allocvec(&raw).unwrap(), &mut code);
     assert_eq!(
-        Invite::decode(&code).map_err(|e| e.code()),
+        ConnectInfo::decode(&code).map_err(|e| e.code()),
         Err("pair.invalid_code")
     );
 }
 
 #[test]
-fn bad_invite_codes_are_refused() {
-    let good = invite("10.0.0.2:9").encode();
-    let body = &good[INVITE_PREFIX.len()..];
+fn bad_connect_info_is_refused() {
+    let good = info("10.0.0.2:9").encode();
     let cases = [
-        ("empty", String::new(), InviteError::Prefix),
-        (
-            "other version",
-            format!("lattice2:{body}"),
-            InviteError::Prefix,
-        ),
-        (
-            "not base32",
-            format!("{INVITE_PREFIX}{body}!"),
-            InviteError::Malformed,
-        ),
-        (
-            "truncated",
-            good[..good.len() - 8].to_owned(),
-            InviteError::Malformed,
-        ),
-        (
-            "too long",
-            format!("{INVITE_PREFIX}{}", "a".repeat(INVITE_CODE_MAX)),
-            InviteError::Malformed,
-        ),
+        ("empty", String::new()),
+        ("not base32", format!("{good}!")),
+        ("old prefix", format!("lattice1:{good}")),
+        ("truncated", good[..good.len() - 8].to_owned()),
+        ("too long", "a".repeat(CONNECT_INFO_MAX + 1)),
     ];
-    for (name, code, want) in cases {
-        assert_eq!(Invite::decode(&code), Err(want), "case={name}");
+    for (name, code) in cases {
+        assert_eq!(
+            ConnectInfo::decode(&code),
+            Err(ConnectInfoError),
+            "case={name}"
+        );
     }
+}
+
+/// specs/01-pairing.md, Connect info: no prefix and no version.
+#[test]
+fn connect_info_has_no_prefix() {
+    let code = info("10.0.0.2:9").encode();
+    assert!(!code.contains(':'), "code={code}");
+    assert!(
+        code.bytes()
+            .all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b))
+    );
 }
 
 #[test]
@@ -196,22 +202,33 @@ fn base32_matches_rfc4648_vectors() {
     }
 }
 
+/// specs/01-pairing.md, Invariant 16.
 #[test]
-fn secrets_compare_by_value_and_never_print() {
-    let a = PairSecret::new([1; 32]);
-    let mut other = [1; 32];
-    other[31] = 2;
-    assert!(a.matches(&PairSecret::new([1; 32])));
-    assert!(!a.matches(&PairSecret::new(other)));
-    let shown = format!("{a:?} {:?}", invite("10.0.0.2:9"));
+fn the_pair_key_is_redacted_in_debug() {
+    let key = PairKey::new([1; 32]);
+    let shown = format!("{key:?} {:?}", info("10.0.0.2:9"));
     assert!(!shown.contains("[1, 1"), "shown={shown}");
     assert!(shown.contains("redacted"), "shown={shown}");
 }
 
 #[test]
+fn a_pair_key_compares_by_value() {
+    let mut other = [1; 32];
+    other[31] = 2;
+    let a = PairKey::new([1; 32]);
+    assert!(a.matches(&PairKey::new([1; 32])));
+    assert!(!a.matches(&PairKey::new(other)));
+}
+
+#[test]
+fn a_pair_id_prints_as_a_uuid() {
+    let id = PairId::new([0xab; 16]);
+    assert_eq!(id.to_string(), "abababab-abab-abab-abab-abababababab");
+}
+
+#[test]
 fn error_codes_are_stable_and_namespaced() {
-    assert_eq!(InviteError::Prefix.code(), "pair.invalid_code");
-    assert_eq!(InviteError::Malformed.code(), "pair.invalid_code");
+    assert_eq!(ConnectInfoError.code(), "pair.invalid_code");
 }
 
 #[test]
@@ -231,22 +248,19 @@ fn base32_decoding_is_canonical_only() {
 }
 
 #[test]
-fn an_invite_code_with_stray_bits_is_malformed() {
+fn connect_info_with_stray_bits_is_malformed() {
     // The first of these whose code ends with spare bits (not every payload length does).
     let inv = ["10.0.0.2:9", "10.0.0.2:300", "10.0.0.2:20000"]
         .into_iter()
-        .map(invite)
-        .find(|i| !((i.encode().len() - INVITE_PREFIX.len()) * 5).is_multiple_of(8))
+        .map(info)
+        .find(|i| !(i.encode().len() * 5).is_multiple_of(8))
         .expect("one payload length leaves spare bits");
     let good = inv.encode();
     // Set the lowest spare bit of the last symbol: same bytes, another spelling.
     let last = good.as_bytes()[good.len() - 1];
-    let v = BASE32.iter().position(|&s| s == last).unwrap();
-    let mut stray = good[..good.len() - 1].to_owned();
-    stray.push(char::from(BASE32[v | 1]));
-    assert_ne!(stray, good);
-    assert_eq!(Invite::decode(&stray), Err(InviteError::Malformed));
-    assert_eq!(Invite::decode(&good), Ok(inv));
+    let bumped = char::from(BASE32[BASE32.iter().position(|&c| c == last).unwrap() | 1]);
+    let bad = format!("{}{bumped}", &good[..good.len() - 1]);
+    assert_eq!(ConnectInfo::decode(&bad), Err(ConnectInfoError));
 }
 
 #[test]
@@ -275,15 +289,13 @@ fn peer_names_drop_controls_and_format_chars_and_are_capped() {
 fn the_pair_request_fuzz_seeds_decode_to_pair_requests() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../fuzz/seeds/pair_request_decode");
-    let seeds = [
-        ("direct", contact("10.0.0.2:7441"), "build-01"),
-        ("relay", contact("relay.example.com:7400"), "ci-runner"),
-    ];
-    for (file, contact, name) in seeds {
+    let seeds = [("direct", "build-01"), ("relay", "ci-runner")];
+    for (file, name) in seeds {
         let msg = Message::PairRequest {
-            secret: PairSecret::new([1; 32]),
+            pair_id: PairId::new([2; 16]),
+            deck_id: deck(),
             name: name.to_owned(),
-            contact,
+            mac: PairMac::new([9; 32]),
         };
         let mut wire = Vec::new();
         encode(&msg, &mut wire).unwrap();

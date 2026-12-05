@@ -4,8 +4,7 @@
 use std::rc::Rc;
 
 use lattice_deck_ui::components::{
-    ActionState, AddWorkerActions, ButtonKind, add_worker_dialog, button, rail_settings,
-    worker_rail,
+    AddWorkerActions, ButtonKind, add_worker_dialog, button, rail_settings, worker_rail,
 };
 use lattice_deck_ui::style::body;
 use lattice_deck_ui::tokens::{color, row, space};
@@ -46,16 +45,16 @@ pub(crate) fn rail(link: Signal<LinkState>, pairing: Pairing, gear: Gear) -> Vie
 /// The Add worker dialog while it shows.
 pub(crate) fn dialog(pairing: Pairing) -> AnyElement {
     let actions = AddWorkerActions {
-        on_copy: Rc::new(move || pairing.copy()),
+        on_add: Rc::new(move |text: String| pairing.add(&text)),
         on_close: Rc::new(move || pairing.close()),
-        on_renew: Rc::new(move || pairing.renew()),
-        // The clipboard answer is async; the result line stays idle until it is wired.
-        copy: ActionState::new(),
     };
+    // The pasted text outlives a redraw of the dialog.
+    let draft = signal(String::new());
     dynamic(move || {
-        pairing
-            .dialog
-            .with(|d| d.shown().then(|| add_worker_dialog(&d.view(), &actions)))
+        pairing.dialog.with(|d| {
+            d.shown()
+                .then(|| add_worker_dialog(&d.view(), &actions, draft))
+        })
     })
 }
 

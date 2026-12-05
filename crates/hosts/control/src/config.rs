@@ -5,20 +5,13 @@ use std::fmt;
 use std::net::SocketAddr;
 use std::str::FromStr;
 
-use lattice_key::NodeId;
-
-use crate::relay::{Pin, RelayAddr};
-use lattice_sync_proto::HostPort;
+use crate::relay::RelayAddr;
 
 /// A worker config key (specs/10-settings.md, Worker config table).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Key {
     /// `relay.addr`: home relay URL or `none`.
     RelayAddr,
-    /// `relay.id`: pinned relay id, 64 hex digits.
-    RelayId,
-    /// `relay.pinned_for`: relay `host:port` that `relay.id` belongs to.
-    RelayPinnedFor,
     /// `listen.addr`: UDP listen address.
     ListenAddr,
     /// `name`: worker name.
@@ -27,20 +20,12 @@ pub enum Key {
 
 impl Key {
     /// Every key, in the order `lattice config list` prints them.
-    pub const ALL: [Self; 5] = [
-        Self::RelayAddr,
-        Self::RelayId,
-        Self::RelayPinnedFor,
-        Self::ListenAddr,
-        Self::Name,
-    ];
+    pub const ALL: [Self; 3] = [Self::RelayAddr, Self::ListenAddr, Self::Name];
 
     /// The dotted key name.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::RelayAddr => "relay.addr",
-            Self::RelayId => "relay.id",
-            Self::RelayPinnedFor => "relay.pinned_for",
             Self::ListenAddr => "listen.addr",
             Self::Name => "name",
         }
@@ -50,9 +35,7 @@ impl Key {
     /// (specs/10-settings.md, rules 29 and 46).
     fn expected(self) -> &'static str {
         match self {
-            Self::RelayAddr => "none or udp://[<relay id>@]<host>:<port>, host in lower case",
-            Self::RelayId => "64 hex digits",
-            Self::RelayPinnedFor => "<host>:<port>, host in lower case",
+            Self::RelayAddr => "none or udp://<host>:<port>, host in lower case",
             Self::ListenAddr => "<ip>:<port>",
             Self::Name => "a non-blank name without control characters",
         }
@@ -114,8 +97,6 @@ impl ConfigError {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ConfigFile {
     relay_addr: Option<RelayAddr>,
-    relay_id: Option<NodeId>,
-    pinned_for: Option<HostPort>,
     listen_addr: Option<SocketAddr>,
     name: Option<String>,
 }
@@ -146,6 +127,11 @@ impl ConfigFile {
     }
 
     fn set_toml(&mut self, name: &str, value: &toml::Value) -> Result<(), ConfigError> {
+        // D65 (specs/10-settings.md, rule 31b): the relay id pin is gone. Old lines are read
+        // and ignored, and the next write drops them.
+        if matches!(name, "relay.id" | "relay.pinned_for") {
+            return Ok(());
+        }
         let key: Key = name.parse()?;
         let text = value.as_str().ok_or(ConfigError::InvalidValue(key))?;
         self.set(key, text)
@@ -160,23 +146,16 @@ impl ConfigFile {
         let bad = ConfigError::InvalidValue(key);
         match key {
             Key::RelayAddr => self.relay_addr = Some(value.parse().map_err(|_| bad)?),
-            Key::RelayId => self.relay_id = Some(value.parse().map_err(|_| bad)?),
-            Key::RelayPinnedFor => self.pinned_for = Some(value.parse().map_err(|_| bad)?),
             Key::ListenAddr => self.listen_addr = Some(value.parse().map_err(|_| bad)?),
             Key::Name => self.name = Some(valid_name(value).ok_or(bad)?),
         }
         Ok(())
     }
 
-    /// Removes `key`. Removing `relay.id` also removes `relay.pinned_for` (rule 44).
+    /// Removes `key`.
     pub fn reset(&mut self, key: Key) {
         match key {
             Key::RelayAddr => self.relay_addr = None,
-            Key::RelayId => {
-                self.relay_id = None;
-                self.pinned_for = None;
-            }
-            Key::RelayPinnedFor => self.pinned_for = None,
             Key::ListenAddr => self.listen_addr = None,
             Key::Name => self.name = None,
         }
@@ -186,8 +165,6 @@ impl ConfigFile {
     pub fn get(&self, key: Key) -> Option<String> {
         match key {
             Key::RelayAddr => self.relay_addr.as_ref().map(ToString::to_string),
-            Key::RelayId => self.relay_id.as_ref().map(ToString::to_string),
-            Key::RelayPinnedFor => self.pinned_for.as_ref().map(ToString::to_string),
             Key::ListenAddr => self.listen_addr.as_ref().map(ToString::to_string),
             Key::Name => self.name.clone(),
         }
@@ -205,11 +182,6 @@ impl ConfigFile {
         self.name.as_deref()
     }
 
-    /// The stored pin, when both halves are set.
-    pub(crate) fn pin(&self) -> Option<Pin> {
-        Some(Pin::new(self.relay_id?, self.pinned_for.clone()?))
-    }
-
     /// The file text: `name` first, then the `[relay]` and `[listen]` tables.
     pub fn to_toml(&self) -> String {
         let mut out = String::new();
@@ -217,10 +189,7 @@ impl ConfigFile {
             line(&mut out, "name", name);
         }
         for (table, keys) in [
-            (
-                "relay",
-                &[Key::RelayAddr, Key::RelayId, Key::RelayPinnedFor][..],
-            ),
+            ("relay", &[Key::RelayAddr][..]),
             ("listen", &[Key::ListenAddr][..]),
         ] {
             let set: Vec<(Key, String)> = keys
@@ -277,15 +246,49 @@ mod tests {
 
     #[test]
     fn the_spec_example_parses_and_roundtrips() {
-        let text = format!(
-            "name = \"build-01\"\n\n[relay]\naddr = \"udp://relay.example.com:7400\"\n\
-             id = \"{ID}\"\npinned_for = \"relay.example.com:7400\"\n\n[listen]\naddr = \"0.0.0.0:7441\"\n"
-        );
-        let file = ConfigFile::parse(&text).unwrap();
+        let text = "name = \"build-01\"\n\n[relay]\naddr = \"udp://relay.example.com:7400\"\n\n\
+                    [listen]\naddr = \"0.0.0.0:7441\"\n";
+        let file = ConfigFile::parse(text).unwrap();
         assert_eq!(file.get(Key::Name).as_deref(), Some("build-01"));
-        assert_eq!(file.get(Key::RelayId).as_deref(), Some(ID));
         assert_eq!(file.to_toml(), text);
         assert_eq!(ConfigFile::parse(&file.to_toml()).unwrap(), file);
+    }
+
+    /// D65, specs/10-settings.md rule 31b: `relay.id` and `relay.pinned_for` lines of an old
+    /// file are ignored on read, and gone from the next write.
+    #[test]
+    fn old_pin_lines_are_ignored_on_read() {
+        let old = format!(
+            "[relay]\naddr = \"udp://relay.example.com:7400\"\nid = \"{ID}\"\n\
+             pinned_for = \"relay.example.com:7400\"\n"
+        );
+        let file = ConfigFile::parse(&old).unwrap();
+        assert_eq!(
+            file.get(Key::RelayAddr).as_deref(),
+            Some("udp://relay.example.com:7400")
+        );
+        assert_eq!(
+            file.to_toml(),
+            "[relay]\naddr = \"udp://relay.example.com:7400\"\n"
+        );
+        for gone in ["relay.id", "relay.pinned_for"] {
+            assert_eq!(
+                gone.parse::<Key>(),
+                Err(ConfigError::UnknownKey(gone.to_owned()))
+            );
+        }
+    }
+
+    /// D65, rule 38: a URL with `<id>@` is `config.invalid_value`, in the file and on `set`.
+    #[test]
+    fn a_relay_url_with_an_id_is_an_invalid_value() {
+        let url = format!("udp://{ID}@relay.example.com:7400");
+        let err = ConfigFile::default().set(Key::RelayAddr, &url).unwrap_err();
+        assert_eq!(err, ConfigError::InvalidValue(Key::RelayAddr));
+        assert_eq!(err.code(), "config.invalid_value");
+        let file = format!("[relay]\naddr = \"{url}\"\n");
+        let got = ConfigFile::parse(&file).unwrap_err();
+        assert_eq!(got.code(), "config.invalid_value");
     }
 
     #[test]
@@ -310,11 +313,6 @@ mod tests {
             ),
             (
                 "[relay]\naddr = \"udp://Relay.example.com:7400\"",
-                "config.invalid_value",
-            ),
-            ("[relay]\nid = \"abc\"", "config.invalid_value"),
-            (
-                "[relay]\npinned_for = \"relay.example.com\"",
                 "config.invalid_value",
             ),
         ];
@@ -344,15 +342,7 @@ mod tests {
         let cases = [
             (
                 ConfigFile::default().set(Key::RelayAddr, "udp://Relay.example.com:7400"),
-                "config.invalid_value: relay.addr: expected none or udp://[<relay id>@]<host>:<port>, host in lower case",
-            ),
-            (
-                ConfigFile::default().set(Key::RelayId, "abc"),
-                "config.invalid_value: relay.id: expected 64 hex digits",
-            ),
-            (
-                ConfigFile::default().set(Key::RelayPinnedFor, "relay.example.com"),
-                "config.invalid_value: relay.pinned_for: expected <host>:<port>, host in lower case",
+                "config.invalid_value: relay.addr: expected none or udp://<host>:<port>, host in lower case",
             ),
             (
                 ConfigFile::default().set(Key::ListenAddr, "nope"),
@@ -378,18 +368,6 @@ mod tests {
         for (got, want) in cases {
             assert_eq!(got.unwrap_err().to_string(), want);
         }
-    }
-
-    #[test]
-    fn resetting_relay_id_also_removes_pinned_for() {
-        let mut file = ConfigFile::default();
-        file.set(Key::RelayId, ID).unwrap();
-        file.set(Key::RelayPinnedFor, "relay.example.com:7400")
-            .unwrap();
-        file.set(Key::RelayAddr, "none").unwrap();
-        file.reset(Key::RelayId);
-        assert_eq!(file.get(Key::RelayPinnedFor), None);
-        assert_eq!(file.get(Key::RelayAddr).as_deref(), Some("none"));
     }
 
     #[test]

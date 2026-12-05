@@ -1,7 +1,6 @@
 //! Wire messages (02-sync.md, Wire messages table).
 
-use crate::contact::Contact;
-use crate::pair::PairSecret;
+use crate::pair::{PairId, PairMac};
 use crate::stream::{Have, Seq, StreamId, StreamInfo};
 use lattice_key::{NodeId, Signature};
 use serde::{Deserialize, Serialize};
@@ -150,19 +149,21 @@ pub enum Message {
         /// The bytes; the receiver verifies the hash.
         bytes: Vec<u8>,
     },
-    /// Worker → deck, the first and only frame of a pairing connection (specs/01-pairing.md,
-    /// rule 8). The deck reads the worker NodeId from TLS, never from here.
+    /// Deck → worker, the first and only frame of a pairing connection (specs/01-pairing.md,
+    /// rule 7). The worker reads the peer NodeId from TLS and refuses a `deck_id` that differs.
     PairRequest {
-        /// The invite's secret.
-        secret: PairSecret,
-        /// Worker display name (`build-01`).
+        /// Names the open pairing.
+        pair_id: PairId,
+        /// The deck's NodeId (its public key): tells the worker where to save.
+        deck_id: NodeId,
+        /// Deck display name (`mac-studio`).
         name: String,
-        /// Where the deck reaches the worker.
-        contact: Contact,
+        /// Keyed hash under the pair-key over the three fields above.
+        mac: PairMac,
     },
-    /// Deck → worker: the secret was valid and the deck saved the worker (rule 9).
+    /// Worker → deck: the request was valid and the worker saved the deck (rule 9).
     PairOk {
-        /// Deck display name.
+        /// Worker display name.
         name: String,
     },
     /// Reserved tag 16 of the removed `PairDenied` (D53). Never sent; decodes as
@@ -173,7 +174,7 @@ pub enum Message {
     RetiredPairDone,
 }
 
-/// Tags of removed messages: never reused (specs/01-pairing.md, Invite code).
+/// Tags of removed messages: never reused (specs/01-pairing.md, Connect info).
 pub(crate) const RETIRED_TAGS: [u32; 2] = [16, 17];
 
 impl Message {

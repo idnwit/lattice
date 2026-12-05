@@ -1,6 +1,5 @@
 //! `client` unit tests.
 
-mod pin;
 mod retry;
 mod rtt;
 
@@ -57,7 +56,7 @@ fn token_of(c: &RelayClient) -> Option<Token> {
 
 #[test]
 fn keepalive_every_25_seconds_after_registration() {
-    let mut c = RelayClient::new(Some(id(0)));
+    let mut c = RelayClient::new();
     assert!(!c.is_registered());
     sent(&mut c, NONCE);
     let Some(ClientEvent::Registered { observed }) =
@@ -67,16 +66,17 @@ fn keepalive_every_25_seconds_after_registration() {
     };
     assert_eq!(observed.addr(), SocketAddr::from(([203, 0, 113, 5], 4000)));
     assert!(c.is_registered());
-    assert_eq!(c.next_deadline(), Some(KEEPALIVE_INTERVAL));
+    assert_eq!(c.next_deadline(), KEEPALIVE_INTERVAL);
     let mut out = Vec::new();
     assert!(!c.poll_keepalive(Duration::from_secs(24), &mut out));
     assert!(c.poll_keepalive(KEEPALIVE_INTERVAL, &mut out));
 }
 
+/// Relay rule 27 (D65): `sig` is the node key over `nonce || ts || cookie`. No relay id.
 #[test]
-fn register_signs_relay_id_nonce_ts_and_cookie() {
-    let (relay, node) = (id(0), node(1));
-    let mut c = RelayClient::new(Some(relay));
+fn register_signs_nonce_ts_and_cookie_with_the_node_key() {
+    let node = node(1);
+    let mut c = RelayClient::new();
     let mut out = Vec::new();
     c.register(&node, [1; 16], 42, &mut out);
     c.on_datagram(Duration::ZERO, &cookie_msg([9; 16], [1; 16]));
@@ -92,17 +92,23 @@ fn register_signs_relay_id_nonce_ts_and_cookie() {
     else {
         panic!("expected REGISTER");
     };
-    let mut signed = relay.as_bytes().to_vec();
-    signed.extend_from_slice(&nonce);
+    let mut signed = nonce.to_vec();
     signed.extend_from_slice(&ts.to_be_bytes());
     signed.extend_from_slice(&cookie);
     assert_eq!((node_id, ts, cookie), (node.node_id(), 42, [9; 16]));
+    assert_eq!(out.len(), 137);
     assert_eq!(node_id.verify(&signed, &sig), Ok(()));
+    let mut with_prefix = [0; 32].to_vec();
+    with_prefix.extend_from_slice(&signed);
+    assert!(
+        node_id.verify(&with_prefix, &sig).is_err(),
+        "no relay id prefix"
+    );
 }
 
 #[test]
 fn send_needs_registration() {
-    let mut c = RelayClient::new(Some(id(0)));
+    let mut c = RelayClient::new();
     let mut out = Vec::new();
     assert_eq!(c.wrap_send(id(1), &[0x40], &mut out), None);
     sent(&mut c, NONCE);
@@ -113,14 +119,14 @@ fn send_needs_registration() {
 
 #[test]
 fn a_reg_ok_without_a_register_is_ignored() {
-    let mut c = RelayClient::new(Some(id(0)));
+    let mut c = RelayClient::new();
     assert_eq!(c.on_datagram(Duration::ZERO, &reg_ok(NONCE, 1)), None);
     assert!(!c.is_registered());
 }
 
 #[test]
 fn client_reregisters_after_sixty_seconds_of_silence() {
-    let mut c = RelayClient::new(Some(id(0)));
+    let mut c = RelayClient::new();
     assert!(c.poll_register(Duration::ZERO));
     assert!(!c.poll_register(Duration::from_millis(999)));
     assert!(c.poll_register(REGISTER_FAST));
@@ -133,7 +139,7 @@ fn client_reregisters_after_sixty_seconds_of_silence() {
     c.on_datagram(REGISTER_RETRY, &reg_ok(NONCE, 1));
     assert!(!c.poll_register(REGISTER_RETRY));
     let silent_until = REGISTER_RETRY + SILENCE_LIMIT;
-    assert_eq!(c.next_deadline(), Some(REGISTER_RETRY + KEEPALIVE_INTERVAL));
+    assert_eq!(c.next_deadline(), REGISTER_RETRY + KEEPALIVE_INTERVAL);
     let mut out = Vec::new();
     assert!(c.poll_keepalive(REGISTER_RETRY + KEEPALIVE_INTERVAL, &mut out));
     assert!(c.is_registered());
@@ -145,7 +151,7 @@ fn client_reregisters_after_sixty_seconds_of_silence() {
 
 #[test]
 fn pong_from_the_same_address_keeps_the_registration_alive() {
-    let mut c = RelayClient::new(Some(id(0)));
+    let mut c = RelayClient::new();
     sent(&mut c, NONCE);
     c.on_datagram(Duration::ZERO, &reg_ok(NONCE, 1));
     assert_eq!(
@@ -159,13 +165,13 @@ fn pong_from_the_same_address_keeps_the_registration_alive() {
 /// Rule 16.
 #[test]
 fn a_pong_with_a_new_address_reregisters_at_once() {
-    let mut c = RelayClient::new(Some(id(0)));
+    let mut c = RelayClient::new();
     sent(&mut c, NONCE);
     c.on_datagram(Duration::ZERO, &reg_ok(NONCE, 1));
     let t30 = Duration::from_secs(30);
     let moved = c.on_datagram(t30, &pong(4001));
     assert!(matches!(moved, Some(ClientEvent::AddrChanged { .. })));
-    assert!(c.next_deadline() <= Some(t30), "register is due now");
+    assert!(c.next_deadline() <= t30, "register is due now");
     assert!(c.poll_register(t30));
     sent(&mut c, [8; 16]);
     c.on_datagram(t30, &reg_ok([8; 16], 2));
@@ -175,7 +181,7 @@ fn a_pong_with_a_new_address_reregisters_at_once() {
 
 #[test]
 fn recv_yields_the_packet_range() {
-    let mut c = RelayClient::new(Some(id(0)));
+    let mut c = RelayClient::new();
     let mut wire = Vec::new();
     encode(
         &RelayMsg::Recv {
@@ -190,21 +196,10 @@ fn recv_yields_the_packet_range() {
     assert_eq!((src, wire.get(packet)), (id(1), Some(&[0x40, 7, 8][..])));
 }
 
-/// A `COOKIE` from relay `id(0)`, the id every pinned client here expects.
+/// A `COOKIE` (33 bytes, D65: no relay id).
 fn cookie_msg(cookie: [u8; 16], nonce: [u8; 16]) -> Vec<u8> {
-    cookie_from(Some(id(0)), cookie, nonce)
-}
-
-fn cookie_from(relay_id: Option<NodeId>, cookie: [u8; 16], nonce: [u8; 16]) -> Vec<u8> {
     let mut wire = Vec::new();
-    encode(
-        &RelayMsg::Cookie {
-            cookie,
-            nonce,
-            relay_id,
-        },
-        &mut wire,
-    );
+    encode(&RelayMsg::Cookie { cookie, nonce }, &mut wire);
     wire
 }
 
@@ -218,7 +213,7 @@ fn cookie_in(register: &[u8]) -> Option<[u8; 16]> {
 /// Rule 22.
 #[test]
 fn a_cookie_for_the_last_register_is_used_at_once() {
-    let mut c = RelayClient::new(Some(id(0)));
+    let mut c = RelayClient::new();
     let mut out = Vec::new();
     assert!(c.poll_register(Duration::ZERO));
     c.register(&node(1), [1; 16], 1, &mut out);
@@ -233,7 +228,7 @@ fn a_cookie_for_the_last_register_is_used_at_once() {
         c.on_datagram(t, &cookie_msg([9; 16], [1; 16])),
         Some(ClientEvent::RegisterDue)
     );
-    assert_eq!(c.next_deadline(), Some(t), "due now, not after the retry");
+    assert_eq!(c.next_deadline(), t, "due now, not after the retry");
     assert!(c.poll_register(t));
     out.clear();
     c.register(&node(1), [2; 16], 1, &mut out);
@@ -244,7 +239,7 @@ fn a_cookie_for_the_last_register_is_used_at_once() {
 /// not after [`REGISTER_RETRY`], and the token stays until its `REG_OK`.
 #[test]
 fn a_cookie_while_registered_reregisters_at_once() {
-    let mut c = RelayClient::new(Some(id(0)));
+    let mut c = RelayClient::new();
     sent(&mut c, NONCE);
     c.on_datagram(Duration::ZERO, &reg_ok(NONCE, 1));
     let t = Duration::from_secs(30);
@@ -257,10 +252,7 @@ fn a_cookie_while_registered_reregisters_at_once() {
         c.on_datagram(t1, &cookie_msg([9; 16], [2; 16])),
         Some(ClientEvent::RegisterDue)
     );
-    assert!(
-        c.next_deadline() <= Some(t1),
-        "due now, not after the retry"
-    );
+    assert!(c.next_deadline() <= t1, "due now, not after the retry");
     assert!(c.poll_register(t1));
     assert!(c.is_registered(), "the token stays");
     out.clear();
@@ -273,7 +265,7 @@ fn a_cookie_while_registered_reregisters_at_once() {
 /// Rule 22: a duplicate `COOKIE` for a `REGISTER` already answered costs nothing.
 #[test]
 fn a_duplicate_cookie_is_ignored() {
-    let mut c = RelayClient::new(Some(id(0)));
+    let mut c = RelayClient::new();
     let mut out = Vec::new();
     assert!(c.poll_register(Duration::ZERO));
     c.register(&node(1), [1; 16], 1, &mut out);

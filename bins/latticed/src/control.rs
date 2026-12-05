@@ -126,7 +126,7 @@ where
     };
     let reply = match incoming {
         Incoming::Request(req) => {
-            // `Debug` of `AddDeck` redacts the code.
+            // `Debug` of `Pair` shows no secret.
             tracing::debug!(request = ?req, "control request");
             let Some(reply) = handler(req).await else {
                 return;

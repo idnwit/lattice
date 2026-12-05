@@ -6,7 +6,6 @@
     clippy::cast_possible_truncation
 )]
 
-use super::dial::DIAL_BUDGET;
 use super::tests::{DATA, INIT, Pipe, RESP, inner, kind, reach, reach_at, sent};
 use super::*;
 use crate::harness::Fate;
@@ -31,19 +30,16 @@ fn dialer_and_relayed() -> (Pipe, usize, usize, usize) {
     (p, r, a, b)
 }
 
-/// Invariant 14, rules 43–44, 46: a probe and an `INIT` in one flight; a signed `REGISTER`
-/// only after the relay's `COOKIE`; the session through the relay reports the learned id.
+/// Invariant 14, rules 43–44: a probe and an `INIT` in one flight; a signed `REGISTER`
+/// only after the relay's `COOKIE`.
 #[test]
 fn no_register_before_a_cookie() {
     let (mut p, r, a, b) = dialer_and_relayed();
-    let (relay, relay_id) = p.relay(r).unwrap();
+    let relay = p.relay(r).unwrap();
     let a_addr = p.addr(a).unwrap();
     let start = p.log().len();
-    let reached = reach_at(&mut p, a, b, relay, None).unwrap();
-    assert_eq!(
-        (reached.kind(), reached.relay_id()),
-        (PathKind::Relay, Some(relay_id))
-    );
+    let reached = reach_at(&mut p, a, b, relay).unwrap();
+    assert_eq!(reached.kind(), PathKind::Relay);
     let log = &p.log()[start..];
     let first_cookie = log
         .iter()
@@ -62,38 +58,15 @@ fn no_register_before_a_cookie() {
     assert_eq!(flight, [0x01, INIT], "case=probe and INIT in one flight");
 }
 
-/// Rules 44, 50: a `COOKIE` with another relay id than the pin: no signed `REGISTER`, and
-/// the dial fails with `relay.id_mismatch` at its budget.
+/// Rule 45: a valid `RESP` at `host:port` means the node answers there itself: the session
+/// is direct.
 #[test]
-fn a_cookie_with_another_id_sends_no_register() {
-    let (mut p, r, a, b) = dialer_and_relayed();
-    let relay = p.relay(r).unwrap().0;
-    let a_addr = p.addr(a).unwrap();
-    let pin = crate::harness::key(77).node_id();
-    let start = p.now();
-    let result = reach_at(&mut p, a, b, relay, Some(pin));
-    assert_eq!(result, Err(TransportError::RelayIdMismatch));
-    assert!(p.now() >= start + DIAL_BUDGET);
-    assert!(
-        !p.log()
-            .iter()
-            .any(|f| f.from == a_addr && signed_register(&f.bytes))
-    );
-}
-
-/// Invariant 14, rule 45: a valid `RESP` at a pinned `host:port` means the node answers
-/// there itself: the session is direct and `Reached` reports the pin wrong.
-#[test]
-fn a_direct_answer_at_a_pinned_host_reports_the_pin_wrong() {
+fn a_direct_answer_at_the_host_is_a_direct_session() {
     let mut p = Pipe::new();
     let (a, b) = (p.add_node(1, None), p.add_node(2, None));
-    let pin = crate::harness::key(77).node_id();
     let addr = p.addr(b).unwrap();
-    let reached = reach_at(&mut p, a, b, addr, Some(pin)).unwrap();
-    assert_eq!(
-        (reached.kind(), reached.relay_id()),
-        (PathKind::Direct, None)
-    );
+    let reached = reach_at(&mut p, a, b, addr).unwrap();
+    assert_eq!(reached.kind(), PathKind::Direct);
 }
 
 /// Invariant 14, rule 48: no QUIC before a session; the first QUIC goes right behind a
@@ -128,12 +101,9 @@ fn a_dial_at_the_home_relay_goes_through_send() {
     let mut p = Pipe::new();
     let r = p.add_relay(50);
     let (a, b) = (p.add_node(1, Some(r)), p.add_node(2, Some(r)));
-    let relay = p.relay(r).unwrap().0;
-    let reached = reach_at(&mut p, a, b, relay, None).unwrap();
-    assert_eq!(
-        (reached.kind(), reached.relay_id()),
-        (PathKind::Relay, None)
-    );
+    let relay = p.relay(r).unwrap();
+    let reached = reach_at(&mut p, a, b, relay).unwrap();
+    assert_eq!(reached.kind(), PathKind::Relay);
     let now = p.now();
     p.session(a, CallId::new(5), p.id(b).unwrap());
     let out = p.outputs(a);
@@ -194,62 +164,39 @@ fn a_session_without_a_handshake_is_unreachable() {
     );
 }
 
-/// Rule 50: a relay that sends no id in its `COOKIE` fails the dial with
-/// `transport.unreachable`; only a mismatch has its own code.
+/// D65: a `COOKIE` with bytes after its fixed fields (an older relay that still appends an
+/// id) answers a probe like a 33-byte one.
 #[test]
-fn a_relay_without_an_id_fails_unreachable() {
+fn a_cookie_with_a_tail_still_answers_the_probe() {
     let (mut p, r, a, b) = dialer_and_relayed();
-    let relay = p.relay(r).unwrap().0;
+    let relay = p.relay(r).unwrap();
     let a_addr = p.addr(a).unwrap();
-    p.set_filter(move |f| match decode(&f.bytes) {
-        Ok(RelayMsg::Cookie { cookie, nonce, .. }) if f.to == a_addr => {
-            let mut out = Vec::new();
-            let msg = RelayMsg::Cookie {
-                cookie,
-                nonce,
-                relay_id: None,
-            };
-            lattice_relay_proto::encode(&msg, &mut out);
+    p.set_filter(move |f| {
+        if f.to == a_addr && is_cookie(&f.bytes) {
+            let mut out = f.bytes.clone();
+            out.extend_from_slice(&[0xEE; 32]);
             Fate::Rewrite(out)
+        } else {
+            Fate::Deliver
         }
-        _ => Fate::Deliver,
     });
-    assert_eq!(
-        reach_at(&mut p, a, b, relay, None),
-        Err(TransportError::Unreachable)
-    );
+    let reached = reach_at(&mut p, a, b, relay).unwrap();
+    assert_eq!(reached.kind(), PathKind::Relay);
 }
 
-/// Rule 46: a relay id learned from one relay's `COOKIE` is reported only when the session
-/// ran through that relay; here the peer's own handshake through our home relay wins.
+/// Rule 43: a relay answers a probe with a 33-byte `COOKIE` that names no id.
 #[test]
-fn a_learned_id_needs_a_session_through_that_relay() {
-    let mut p = Pipe::new();
-    let (home, other) = (p.add_relay(50), p.add_relay(51));
-    let a = p.add_node(1, Some(home));
-    let b = p.add_node(2, None);
-    p.run_for(Duration::from_secs(1));
-    let (home_addr, other_addr) = (p.relay(home).unwrap().0, p.relay(other).unwrap().0);
-    let (a_id, b_id) = (p.id(a).unwrap(), p.id(b).unwrap());
-    let reach = |node, addr| LinkCall::Reach {
-        node,
-        addr,
-        pin: None,
-    };
-    p.command(a, CallId::new(1), reach(b_id, other_addr));
-    p.run_for(Duration::from_millis(100));
-    p.command(b, CallId::new(2), reach(a_id, home_addr));
-    p.run_for(Duration::from_secs(2));
-    let reached = p.outputs(a).into_iter().find_map(|o| match o {
-        LinkOutput::Reply {
-            reply: LinkReply::Reached(r),
-            ..
-        } => Some(r),
-        _ => None,
-    });
-    let reached = reached.unwrap().unwrap();
-    assert_eq!(reached.kind(), PathKind::Relay);
-    assert_eq!(reached.relay_id(), None, "case=learned at another relay");
+fn the_relay_cookie_is_33_bytes() {
+    let (mut p, r, a, b) = dialer_and_relayed();
+    let relay = p.relay(r).unwrap();
+    let a_addr = p.addr(a).unwrap();
+    reach_at(&mut p, a, b, relay).unwrap();
+    let cookie = p
+        .log()
+        .iter()
+        .find(|f| f.to == a_addr && is_cookie(&f.bytes))
+        .unwrap();
+    assert_eq!(cookie.bytes.len(), 33);
 }
 
 /// Rule 43: a `COOKIE` counts only from the probed `host:port`; one from another source
@@ -261,7 +208,7 @@ fn a_cookie_from_another_address_is_dropped() {
     let b = p.add_node(2, Some(r));
     let a = p.add_node(1, None);
     p.run_for(Duration::from_secs(1));
-    let (relay, other) = (p.relay(r).unwrap().0, p.relay(s).unwrap().0);
+    let (relay, other) = (p.relay(r).unwrap(), p.relay(s).unwrap());
     let a_addr = p.addr(a).unwrap();
     p.set_filter(move |f| {
         if f.to == a_addr && is_cookie(&f.bytes) {
@@ -271,15 +218,7 @@ fn a_cookie_from_another_address_is_dropped() {
         }
     });
     let node = p.id(b).unwrap();
-    p.command(
-        a,
-        CallId::new(1),
-        LinkCall::Reach {
-            node,
-            addr: relay,
-            pin: None,
-        },
-    );
+    p.command(a, CallId::new(1), LinkCall::Reach { node, addr: relay });
     p.run_for(Duration::from_millis(50));
     let cookie = p
         .log()

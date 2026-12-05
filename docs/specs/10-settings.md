@@ -2,7 +2,7 @@
 
 Status: draft
 Owns: the settings registry, scopes and precedence, the settings editor, the worker config file and its `worker/config` stream, the `lattice config` CLI, the relay prompt, release channels and per-binary updates of `install.sh`.
-Implemented (M2.11, partial): Worker config, CLI, and Install, in `lattice-control`, `latticed`, `lattice`, and `install.sh`. The first-contact pin (rules 39–40) landed with M2.8. The deck reads its Connectivity keys `relay` and `relay_id` from `deck/settings.toml` and writes the pin (M2.13, rules 29a–29b). The editor write of `relay` and `direct` (rule 29c) is in `lattice-deck-core`. The Mac deck shows Settings › Connectivity as a tab, applies edits live, and runs Test relay and Re-pin (`lattice-deck`, rules 16–31). Planned: the registry, the other sections, and the `worker/config` stream (rule 15).
+Implemented (M2.11, partial): Worker config, CLI, and Install, in `lattice-control`, `latticed`, `lattice`, and `install.sh`. The deck reads its Connectivity keys `relay` and `direct` from `deck/settings.toml` (M2.13, rules 29a–29b). The editor write of `relay` and `direct` (rule 29c) is in `lattice-deck-core`. The Mac deck shows Settings › Connectivity as a tab, applies edits live, and runs Test relay (`lattice-deck`, rules 16–31). The relay id pin, its keys and `Re-pin` are removed (D65, rules 31–31b, 37–40). Planned: the registry, the other sections, and the `worker/config` stream (rule 15).
 Link behavior and relay status: [02-connectivity.md](02-connectivity.md). Relay mechanism: [architecture/01-transport.md](../architecture/01-transport.md). Decision: D51.
 
 ## Summary
@@ -16,7 +16,7 @@ The deck edits settings in a Settings tab. The worker edits its file with `latti
 ### Registry
 
 1. Every setting has a schema in the registry. A key without a schema is never applied.
-2. Platform keys use the namespace `lattice.` (`lattice.connectivity.relay`). Each app declares its keys in `app.toml` `[settings.<name>]` (architecture/06-apps.md, Manifest). Its namespace is its app id (`dev.lattice.terminal.font_size`).
+2. Platform keys use the namespace `lattice.` (`lattice.connectivity.direct`). Each app declares its keys in `app.toml` `[settings.<name>]` (architecture/06-apps.md, Manifest). Its namespace is its app id (`dev.lattice.terminal.font_size`).
 3. A key name segment matches `[a-z][a-z0-9_]*` (proposed).
 4. Schema fields: see Data › Schema fields. `type`, `default`, `scope`, `title`, and `description` are required.
 5. The host validates every write against the schema before it stores it. An invalid value is not stored. The editor row shows the error inline.
@@ -58,26 +58,23 @@ TBD: the mobile entry point to Settings (sessions drawer?).
 
 | Key | Type | Default | Scope | Meaning |
 |---|---|---|---|---|
-| `lattice.connectivity.relay` | string, pattern `udp://[<64 hex>@]<host>:<port>` or `none`; host canonical (01-pairing.md › Contact) | `none` | user, device override | Home relay of this deck: its own contact point, for invites and pairing (02-connectivity.md, Relay). A link to a worker takes that worker's path (02-connectivity.md, rule 19c) |
-| `lattice.connectivity.relay_id` | `map<string,string>`, relay `host:port` → 64 hex digits | empty | device | Relay ids pinned on first contact: the home relay's and each worker relay's the deck dialed through (D54). Read-only, with `Re-pin` |
 | `lattice.connectivity.direct` | bool | `true` | user, device override | Upgrade a link to a direct path by hole punching (02-connectivity.md, rule 2). Off: no direct path at all (owner). Links stay on a relay, and the relay you dial through still sees your IP. A worker without a relay is unreachable. With relay `none` too, this deck has no path (rule 30a) |
 | `lattice.connectivity.advertise_ip` | optional string, IP address | empty = auto | device | IP offered for the direct path. `LATTICE_ADVERTISE_IP` overrides it |
 | `lattice.connectivity.listen_port` | optional int 1024–65535 | empty = the OS picks | device | Local UDP port |
 
-29. Every relay URL, from any source (worker file, `--relay`, `LATTICE_RELAY`, deck setting), uses the canonical host of 01-pairing.md › Contact. Pins and URLs compare by canonical `host:port`. A non-canonical host fails with `config.invalid_value` (worker) or `settings.pattern_mismatch` (deck). The deck pin is keyed by the relay it pins. For each relay it registers at, home or a worker's, the deck uses the entry of `lattice.connectivity.relay_id` whose `host:port` equals that relay's (D54). An id inside the relay URL always wins over the map for the home relay.
-29a. The deck reads `relay` and `relay_id` from `deck/settings.toml` at start: `[device]` over `[user]` over the default (rules 11–12). TOML dotted keys name the setting (`lattice.connectivity.relay = "udp://relay.example.com:7400"`). A change of the resolved `relay` applies live, between `none` and a relay too (owner; proposed). The deck re-registers at the new relay at once; a change to `none` ends the home registration. Links that ran through the old home registration stall briefly, then redial (02-connectivity.md, rule 20a). Sessions stay on the workers. TBD: does the deck watch `deck/settings.toml` for hand edits, as `latticed` watches its file (rule 35)?
-29b. A value that fails its schema is not applied (rule 7): the deck logs `settings.pattern_mismatch` or `settings.invalid` and resolves the next scope down. A file that is not TOML is logged as `settings.parse`, and every key takes its default (proposed). The deck writes the file only to add or remove a pin (rules 31 and 31a) and for an editor write (rule 29c), and never while it cannot parse it.
-29c. The editor writes `relay` and `direct` to `deck/settings.toml`, in the table of the selected scope: `[user]` or `[device]` (rules 11 and 21; proposed). A write follows rule 6, keeps every other key and table, and follows the file rules of 01-pairing.md › Files. An invalid value is never written (rule 5). The deck writes the dotted key `lattice.connectivity.<key>` under the scope header. A key held in another form (a `[user.lattice.connectivity]` table, an inline table) is left to the user: the write fails with `settings.invalid`, and the file stays (proposed).
-30. The Connectivity page starts with the read-only Status block (02-connectivity.md, Relay status) and a secondary `Test relay` button. Test relay states: 02-connectivity.md, rule 28.
-30a. `relay` = `none` together with `direct` = `false` is allowed, and the write is stored (owner; proposed). The deck then has no path: no relay and no direct path. The Status block Registration row shows `no connection` in `error` with the error square, so shape and hue both carry the state (02-connectivity.md, rule 25a). The Contact row reads `— none`. A notice names the cause and the fix: set a home relay, or turn `direct` on. Links to workers without a relay show `no connection`.
-31. Only the relay id pin writes `relay_id` (02-connectivity.md, rule 21). The editor shows only the entry of the current relay. TBD: show the worker relays' entries too, each with its own `Re-pin`? `Re-pin` removes the entry of the current relay; the next contact pins again (01-transport.md, Relay rule 25).
-31a. Re-pin of a worker's relay. A link that fails with `relay.id_mismatch` offers `Re-pin` (02-connectivity.md, rule 23). It removes the `relay_id` entry of that worker's contact `host:port`. The next dial pins again on first contact (02-connectivity.md, rules 21 and 21a). A re-pin changes no contact: the worker stays paired. The deck also removes an entry itself when a direct dial wins at its `host:port` (02-connectivity.md, rule 19a). Implemented: the removal (`lattice-deck-core`, `remove_pin`). TBD: where does `Re-pin` show (status bar, worker card, or the Settings entry list), and how does it look? It needs a design change (`.rules/design-change.md`).
-31b. Migration: a `deck/workers` line in the M2.9 form holds the worker relay's id in its old contact. Reading it adds that id as the entry of that `host:port`, unless an entry exists (01-pairing.md › Files).
+29. Every relay URL, from any source (worker file, `--relay`, `LATTICE_RELAY`), uses the canonical host of 01-pairing.md › Contact and has no relay id (D65). URLs compare by canonical `host:port`. A non-canonical host, or an `<id>@` form, fails with `config.invalid_value` (worker) or `settings.pattern_mismatch` (deck).
+29a. Removed with D66: the deck has no relay setting.
+29b. Removed with D66.
+29c. Removed with D66.
+30. Removed with D66: the Connectivity page has no relay Status block or `Test relay`.
+30a. Removed with D66.
+31. Removed with D65: no relay id pin, no `relay_id` map, no `Re-pin`.
+31a. Removed with D65. A relay change needs no re-pin: a contact changes only when its relay `host:port` changes (rule 22).
+31b. Removed with D65. Old `relay_id` entries and `relay.id` / `relay.pinned_for` lines are ignored on read.
 
 TBD: entries no `deck/workers` line and no home relay use stay. Drop them, and when (on start, on worker removal)?
 
 The relay default is `none` until a public relay exists. TBD: public relay host, and does the default then change?
-Known limitation (owner): an invite open across a deck relay change is not handled. It stays open with the old contact. A worker that uses it fails with `transport.unreachable` (cannot connect); the user makes a new invite.
 Known limitation (owner): links on the old home registration get no special handling. They behave as the transport does: they stall, then redial (rule 29a).
 
 ### Worker config
@@ -90,37 +87,32 @@ Known limitation (owner): links on the old home registration get no special hand
    - `connect()` succeeds but the socket closes with no reply: `worker.busy`.
    - `install.sh` never locks or writes `config.toml` itself (rule 51).
    - Every writer writes a temporary file in the same dir, syncs it, then renames it over the old file, then syncs the dir (01-pairing.md › Files).
-   - Inside `latticed`, one task owns the file: the worker-files owner. Control requests, reloads (rule 35) and the pin (rule 39) reach it as commands on a bounded queue. It runs them one at a time, in queue order. Once it ended, every request fails at once and none waits; the CLI then reports `worker.busy`. An ended owner (a panic, for example) never comes back, so `latticed` logs `worker.files_ended` (proposed) and exits non-zero; its service manager restarts it (rule 55).
+   - Inside `latticed`, one task owns the file: the worker-files owner. Control requests and reloads (rule 35) reach it as commands on a bounded queue. It runs them one at a time, in queue order. Once it ended, every request fails at once and none waits; the CLI then reports `worker.busy`. An ended owner (a panic, for example) never comes back, so `latticed` logs `worker.files_ended` (proposed) and exits non-zero; its service manager restarts it (rule 55).
 35. `latticed` watches the file. A changed `relay.addr` applies live: `latticed` re-registers at the new relay, no restart. A changed `listen.addr` needs a restart (proposed); `latticed` logs `config.restart_needed`.
 36. A file that fails to parse or validate at start makes `latticed` exit with the error code. On a live reload, `latticed` keeps the last valid values and logs the code (proposed).
-37. The worker pin is keyed by the relay it pins: `relay.id` plus `relay.pinned_for = "host:port"`. `latticed` uses the pin only when `relay.pinned_for` equals the `host:port` of the resolved relay URL, from any source (flag, environment, file, live reload). Otherwise it ignores the pin and pins again on first contact.
-38. An id inside the relay URL (`udp://<id>@host:port`) is an explicit pin and always wins. `latticed` then never writes `relay.id`.
-39. `latticed` writes `relay.id` and `relay.pinned_for` when it pins a relay id (02-connectivity.md, rule 21).
-40. On `relay.id_changed`, `latticed` logs the code and the hint `re-pin with lattice config reset relay.id; paired decks keep working` (01-pairing.md, rule 22). When `relay.addr` names the id (rule 38), the hint is instead `the id in relay.addr is not this relay's: is it a node address? a relay URL names the relay id`. Paired decks must pair again only when `relay.addr` names another relay (rule 43).
+37. Removed with D65: the worker pin, `relay.pinned_for`.
+38. Removed with D65: `udp://<id>@host:port` is not accepted. A relay URL is `udp://host:port`.
+39. Removed with D65: `latticed` writes no relay id.
+40. Removed with D65: no `relay.id_changed` hint. Relay key changes need no action.
 
 | Key | Flag | Environment | Default | Meaning |
 |---|---|---|---|---|
 | `relay.addr` | `--relay` (proposed) | `LATTICE_RELAY` | `none` | Home relay URL or `none` |
-| `relay.id` | — | — | empty | Pinned relay id, 64 hex digits |
-| `relay.pinned_for` | — | — | empty | Relay `host:port` that `relay.id` belongs to |
 | `listen.addr` | `--listen` | — | `0.0.0.0:7441` | UDP listen address |
-| `name` | — | — | the host name | Worker name. `lattice add-deck --name` overrides it for one pairing |
+| `name` | — | — | the host name | Worker name. `lattice pair --name` overrides it for one pairing |
 
 ```toml
 name = "build-01"
 
 [relay]
 addr = "udp://relay.example.com:7400"
-id = "b41d…09ae"                       # 64 hex digits, written by the pin
-pinned_for = "relay.example.com:7400"
 
 [listen]
 addr = "0.0.0.0:7441"
 ```
 
 TBD: a relay-mode node carries no direct path until ROADMAP M2.5. So a worker with a relay is reachable only through it, and a change between `none` and a relay (rule 35) logs `config.restart_needed`. Apply that change live once direct paths land?
-An unpinned relay URL registers and pins on first contact (rule 39). A relay that sends no id stops registration with `relay.no_id` (02-connectivity.md, rule 24); there is no direct fallback. `latticed` keeps running, unreachable through that relay, until the user pins or changes the relay.
-TBD: on `relay.no_id` or `relay.id_changed`, should `latticed` keep running unreachable (current code), or fail the start?
+A relay has no id (D65): `latticed` registers at the URL's `host:port`, and a relay key change or reinstall needs no action. A relay that does not answer keeps the registration retrying (01-transport.md, Relay rule 13); there is no direct fallback. `latticed` keeps running, unreachable through that relay, until the relay answers or the user changes it.
 TBD: a relay host that does not resolve at start fails the start. Retry instead, for a boot before the network is up?
 TBD: `latticed` polls the file every 1 s for rule 35. Which reload latency does the spec want?
 TBD: a failed read or write of `config.toml` reports `config.io`. Which code?
@@ -132,8 +124,8 @@ On a deck the worker keys show as `lattice.worker.<key>` (`lattice.worker.relay.
 
 41. `lattice config list` prints every key with its resolved value and source. When `<data dir>/worker/latticed.sock` answers, the CLI sends `ConfigList` (11-control-socket.md › Messages), and the values and sources (`flag`, `env`, `file`, `default`) come from the running daemon. Otherwise the CLI shows only `env`, `file`, and `default` as it sees them, and prints `latticed not running: flags not shown`.
 42. `lattice config get <key>` prints the resolved value. It sends `ConfigGet{key}` when the socket answers, else follows the fallback of rule 41.
-43. `lattice config set <key> <value>` sends `ConfigSet{key, value}` when the daemon answers, else validates and writes the file itself (rule 34). `set relay.addr` to another relay `host:port`, or between a relay and `none`, prints: `relay changed: paired decks must pair again (lattice add-deck)`. v1 has no address update (01-pairing.md, rule 22). A change of the id alone (`udp://<id>@` on the same `host:port`) is a re-pin and prints nothing: no contact changed.
-44. `lattice config reset <key>` removes the key from the file (`ConfigReset{key}` when the daemon answers); the default applies (proposed). `reset relay.id` also removes `relay.pinned_for`; the next contact pins again.
+43. `lattice config set <key> <value>` sends `ConfigSet{key, value}` when the daemon answers, else validates and writes the file itself (rule 34). `set relay.addr` to another relay `host:port`, or between a relay and `none`, prints: `relay changed: paired decks must pair again (lattice pair)`. v1 has no address update (01-pairing.md, rule 22).
+44. `lattice config reset <key>` removes the key from the file (`ConfigReset{key}` when the daemon answers); the default applies (proposed). `relay.id` is removed with D65: `reset relay.id` fails with `config.unknown_key`.
 45. `lattice config edit` opens a copy in `$EDITOR` and records the file's blake3 hash. With the daemon running it sends `ConfigReplace{toml, base_hash}`; `latticed` replaces the file only when the copy validates and the file still has `base_hash`. Without a daemon the CLI does the same check on disk. A changed file fails with `config.conflict`; an invalid copy prints its error. Either way the old file stays.
 46. An unknown key fails with `config.unknown_key`. An invalid value fails with `config.invalid_value`. A file that is not TOML fails with `config.parse`. The file stays unchanged, and the command exits 1.
    - A failure prints one line on stderr: `error: <code>: <detail>`. The detail names the key, and for an invalid value the form it expects (table below). The code stays first and unchanged.
@@ -143,9 +135,8 @@ On a deck the worker keys show as `lattice.worker.<key>` (`lattice.worker.relay.
 | Failure | Output |
 |---|---|
 | `lattice config set foo.bar 1` | `error: config.unknown_key: foo.bar` |
-| `lattice config set relay.addr nope` | `error: config.invalid_value: relay.addr: expected none or udp://[<relay id>@]<host>:<port>, host in lower case` |
-| `lattice config set relay.id abc` | `error: config.invalid_value: relay.id: expected 64 hex digits` |
-| `lattice config set relay.pinned_for x` | `error: config.invalid_value: relay.pinned_for: expected <host>:<port>, host in lower case` |
+| `lattice config set relay.addr nope` | `error: config.invalid_value: relay.addr: expected none or udp://<host>:<port>, host in lower case` |
+| `lattice config set relay.id abc` | `error: config.unknown_key: relay.id` |
 | `lattice config set listen.addr nope` | `error: config.invalid_value: listen.addr: expected <ip>:<port>` |
 | `lattice config set name " "` | `error: config.invalid_value: name: expected a non-blank name without control characters` |
 | `lattice config set name w1`, file holds a bad `listen.addr` | `error: config.invalid_value: listen.addr: expected <ip>:<port> (in <path>)` |
@@ -248,11 +239,11 @@ Error codes are proposed. Other codes: `settings.unknown_key`, `settings.invalid
 
 Checks per [.rules/verification.md](../../.rules/verification.md). Implemented in `lattice-control` (M2.11), `lattice-deck-core` (M2.13), and `lattice` (6).
 
-1. A pin for another relay `host:port` is ignored (rules 29 and 37). Check: tests `a_pin_for_another_host_is_ignored`, `a_deck_pin_applies_only_to_its_relay`.
-2. An explicit id in the relay URL is never overwritten by a first-contact pin (rule 38). Check: test `an_explicit_id_is_never_overwritten`.
+1. A relay URL has no id: `udp://<id>@host:port` is refused (rules 29 and 38), and old `relay.id`, `relay.pinned_for` and `relay_id` entries are ignored on read (rule 31b). Check: tests `a_relay_url_with_an_id_is_refused`, `a_relay_url_with_an_id_is_an_invalid_value`, `old_pin_lines_are_ignored_on_read`, `old_pin_lines_are_ignored_and_never_written` (`latticed`), `a_relay_id_form_is_refused_and_an_old_map_is_ignored` (`lattice-deck-core`), `the_relay_id_form_and_keys_are_refused` (`lattice`, `latticed`).
+2. Removed with D65 (the explicit relay id).
 3. Writes to `config.toml` are serialized: only the `flock` holder writes, and inside `latticed` its one owner runs them in queue order (rule 34). No request waits forever once that owner ended. Check: type (`ConfigStore` takes `&mut self`; clippy `disallowed_types`), tests `config_writes_are_serialized`, `concurrent_writes_stay_serialized_and_in_order`, `calls_fail_and_never_hang_once_the_owner_ends`, `the_owner_end_is_seen_after_a_panic_or_the_last_handle`.
-4. A deck pin write keeps every other key of `deck/settings.toml`, and never overwrites an existing entry or a file it cannot parse (rules 29b, 31). Check: test `a_deck_pin_write_keeps_the_other_keys`.
-5. A deck pin removal removes only the entry of its `host:port`, keeps every other key and entry, and never touches a file it cannot parse (rules 29b, 31a). Check: test `a_deck_pin_removal_keeps_the_other_keys`.
+4. Removed with D65 (the deck pin write).
+5. Removed with D65 (the deck pin removal).
 6. A refused `lattice config` command prints one line that starts with its stable code and names the key, with or without a daemon, and exits 1 (rule 46). Check: tests `errors_name_the_key_and_the_expected_form`, `without_a_daemon_the_cli_writes_the_file_under_the_lock`, `with_a_daemon_the_cli_goes_through_the_socket`.
 7. An editor write of `relay` or `direct` keeps every other key and table of `deck/settings.toml`, and never touches a file it cannot parse (rules 29b, 29c; proposed). Check: tests `an_editor_write_keeps_the_other_keys`, `a_key_in_another_form_is_never_rewritten`.
 

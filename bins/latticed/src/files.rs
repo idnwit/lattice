@@ -11,10 +11,9 @@
 
 use std::path::Path;
 
-use lattice_control::{ConfigError, Reply, Request, Resolved};
+use lattice_control::{Reply, Request, Resolved};
 use lattice_files::DirLock;
 use lattice_key::NodeId;
-use lattice_sync_proto::HostPort;
 use lattice_worker::DecksFile;
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -33,12 +32,6 @@ enum Cmd {
     },
     /// Reread `config.toml` (specs/10-settings.md, rule 35).
     Reload { reply: oneshot::Sender<()> },
-    /// Write the relay id pin (specs/10-settings.md, rule 39).
-    Pin {
-        at: HostPort,
-        id: NodeId,
-        reply: oneshot::Sender<Result<bool, ConfigError>>,
-    },
     /// Add a paired deck to `worker/decks` (specs/01-pairing.md, rule 11).
     AddDeck {
         deck: NodeId,
@@ -94,16 +87,6 @@ impl WorkerFiles {
     /// Rereads `config.toml` when it changed; `false` once the owner ended.
     pub(crate) async fn reload(&self) -> bool {
         self.ask(|reply| Cmd::Reload { reply }).await.is_some()
-    }
-
-    /// Writes the first-contact pin ([`ConfigStore::pin_first_contact`]); `None` once the
-    /// owner ended.
-    pub(crate) async fn pin_first_contact(
-        &self,
-        at: HostPort,
-        id: NodeId,
-    ) -> Option<Result<bool, ConfigError>> {
-        self.ask(|reply| Cmd::Pin { at, id, reply }).await
     }
 
     /// Adds `deck` named `name` to `worker/decks` ([`DecksFile::add`]).
@@ -202,9 +185,6 @@ impl Owner {
             Cmd::Reload { reply } => {
                 self.config.reload();
                 reply.send(()).is_ok()
-            }
-            Cmd::Pin { at, id, reply } => {
-                reply.send(self.config.pin_first_contact(&at, id)).is_ok()
             }
             Cmd::AddDeck { deck, name, reply } => reply.send(self.decks.add(deck, &name)).is_ok(),
         };

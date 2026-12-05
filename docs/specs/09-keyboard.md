@@ -58,8 +58,6 @@ Active only while the Settings tab has focus (10-settings.md › Editor).
 | `⌘F` | Focus search |
 | `⌘⇧S` | Toggle scope: User ⇄ This deck |
 | `⌘⇧,` | Open the TOML view of the selected scope |
-| `⌘⇧T` | Test relay (Connectivity page) |
-| `⌘⇧R` | Re-pin the current relay's id (Connectivity page; proposed) |
 | `⌘⇧C` | Copy the `lattice config set` command (worker page) |
 | `⌘⌫` | Reset the focused row to the next scope down (proposed). Only when a row has focus and no text field is being edited |
 | `↑` `↓` | Move in the tree (tree has focus) |

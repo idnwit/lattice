@@ -108,12 +108,6 @@ async fn calls_fail_and_never_hang_once_the_owner_ends() {
     let calls = async {
         assert_eq!(files.control(Request::ConfigList).await, None);
         assert!(!files.reload().await);
-        assert_eq!(
-            files
-                .pin_first_contact("r.example.com:7400".parse().unwrap(), id(1))
-                .await,
-            None
-        );
         let err = files.add_deck(id(2), "d".into()).await.unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe);
     };

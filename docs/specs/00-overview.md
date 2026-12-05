@@ -29,7 +29,7 @@ Platform design: [../architecture/README.md](../architecture/README.md).
 |---|---|---|
 | `latticed-proc` | Worker | Frozen process daemon. Owns PTYs and children, raw output ring. Never restarts |
 | `latticed` | Worker | Upgradable connectivity daemon and apps runner. Transport, sync, VT emulation, app instances, hooks, files, SSH endpoint. It runs the worker side of pairing and serves the control socket `worker/latticed.sock` (specs/11) |
-| `lattice` CLI | Worker | `lattice add-deck` (specs/01, CLI) and `lattice config` (specs/10). Talks to the running `latticed`. No deck commands: the deck is GUI-only (D53). TBD: where `lo <file>` and the app/layout dev tools (06-apps.md) live |
+| `lattice` CLI | Worker | `lattice pair` (specs/01, CLI) and `lattice config` (specs/10). Talks to the running `latticed`. No deck commands: the deck is GUI-only (D53). TBD: where `lo <file>` and the app/layout dev tools (06-apps.md) live |
 | Deck | macOS and iOS (v1), web (later) | Rust core (transport, sync, layouts) + NSH UI. 100% Rust |
 | Relay | Public (ours) or self-hosted | UDP forwarder: registration, first path, hole-punch coordination, fallback. Each node picks its home relay. Sees ciphertext only |
 | Ciphertext store | Later, optional | Mailbox/backup for device sync while peers are offline |
@@ -53,6 +53,7 @@ Details: [architecture/04-worker.md](../architecture/04-worker.md), [05-deck.md]
 | Active worker | The worker whose tree a deck shows. Picked on the rail; on start, the most recently paired one (specs/01 › UI). Device-local: each deck keeps its own choice. A switch changes only which tree shows: every connected worker stays subscribed, nothing reloads (proposed) |
 | Worker → tab order | One hierarchy per worker: worker → workspace → session → tab → slot (proposed). Each worker keeps its own tree, in `worker/workspaces`. A layout never spans workers. A switch of the active worker hides a tree, never drops it (specs/01 › UI rule 13). A workspace is a list of sessions and stands for one folder on the worker (proposed, specs/03 › Remote view). |
 | Stream | Ordered, signed log of changes plus snapshots. Kinds: Log, State, Series, Doc |
+| Log file | One rotating file per source (`app`, `worker`, `proc`) in the data dir under `logs/`. See [12-logs.md](12-logs.md) |
 | Action | A request from a reader to a stream owner. Effects return as changes |
 | App | One Rust crate that builds into a runner (worker) and a viewer (deck). Default app of a new pane: `terminal` |
 | Package | Built app: manifest, runner, viewer. Identified by its blake3 hash. Immutable |
@@ -85,10 +86,9 @@ Details: [architecture/04-worker.md](../architecture/04-worker.md), [05-deck.md]
 | View | How an agent pane renders: TTY, Visual, Zoom, Mirrored |
 | Port forward | Mapping `worker:remote → deck localhost:local`, owned by a session |
 | Extension | User-facing name for a `files`-kind app that opens file types or links |
-| Invite | One-time pairing offer from the deck GUI: deck contact (which names the deck NodeId), secret. The deck expires it after 5 minutes. Given to `lattice add-deck` on stdin (D47, D53) |
+| Connect info | One-time pairing offer from `lattice pair` on a worker: the worker's contact (which names its NodeId), a `pair-id` (UUID) and a random one-time pair-key. The worker expires it after `PAIR_TTL` (D66). Pasted into the deck. See specs/01 |
 | Allowlist | The decks a worker serves (`worker/decks`). M1 stand-in for the device list |
 | Home relay | The relay a node registers at and keeps alive, set as `udp://host:port`, or `none` for direct only (D49) |
-| Relay id | The relay's ed25519 public key. Signed into `REGISTER`; pinned on first contact (D50) |
 | Public address | A node's contact once registered at its home relay: `udp://<node id>@<relay host>:<relay port>` (D54). Shown as `relay.example.com:7400 · 7f3a…c91e` |
 | Dial rule | How a dialer reaches a contact's `host:port`. Until D64: a race of a relay probe and a direct QUIC Initial (specs/02 rule 19a; D54). From D64: the link sends a relay leg and an `INIT` in one flight, then runs the link handshake, relay first (architecture/16-link-handshake.md › Dial flow) |
 | Link handshake | Noise_IK, framed as WireGuard's (`INIT`, `RESP`, `COOKIE_REPLY` under load): proves both NodeIds before any QUIC packet; `accept` yields a verified NodeId. Link control then travels in session records (D64; architecture/16-link-handshake.md) |
@@ -114,3 +114,4 @@ Details: [architecture/04-worker.md](../architecture/04-worker.md), [05-deck.md]
 | 09 | [Keyboard](09-keyboard.md) |
 | 10 | [Settings](10-settings.md) |
 | 11 | [Worker control socket](11-control-socket.md) |
+| 12 | [Logs](12-logs.md) |

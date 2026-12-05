@@ -48,7 +48,7 @@ fn a_cleared_home_ends_its_registration() {
     let r = p.add_relay(50);
     let a = p.add_node(1, Some(r));
     p.run_for(SEC);
-    let (relay, _) = p.relay(r).unwrap();
+    let relay = p.relay(r).unwrap();
     assert!(p.core(a).unwrap().relay_statuses()[0].is_home());
     set_home(&mut p, a, None);
     assert_eq!(p.core(a).unwrap().relay_statuses(), Vec::new());
@@ -64,7 +64,7 @@ fn a_cleared_home_used_by_a_peer_stays_an_extra() {
     let (mut p, r, a, b) = relay_pair();
     p.run_for(3 * SEC);
     set_home(&mut p, a, None);
-    let (relay, _) = p.relay(r).unwrap();
+    let relay = p.relay(r).unwrap();
     let all = p.core(a).unwrap().relay_statuses();
     assert_eq!(all.len(), 1, "case=kept: {all:?}");
     assert_eq!(all[0].relay(), relay);
@@ -90,8 +90,8 @@ fn a_direct_only_node_can_set_a_home_later() {
     let a = p.add_node(1, None);
     p.run_for(SEC);
     assert_eq!(p.core(a).unwrap().relay_statuses(), Vec::new());
-    let (relay, id) = p.relay(r).unwrap();
-    set_home(&mut p, a, Some(HomeRelay::new(relay, id)));
+    let relay = p.relay(r).unwrap();
+    set_home(&mut p, a, Some(HomeRelay::new(relay)));
     let all = p.core(a).unwrap().relay_statuses();
     assert!(all[0].is_home() && all[0].relay() == relay, "{all:?}");
     p.run_for(SEC);

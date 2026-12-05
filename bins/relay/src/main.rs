@@ -9,6 +9,9 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::net::UdpSocket;
+use tokio::sync::mpsc;
+
+mod status;
 
 /// How often expired registrations and nonces are dropped (01-transport.md, Relay
 /// rules 1 and 7: expiry is checked on every datagram too, so this only bounds memory).
@@ -40,6 +43,10 @@ struct Args {
     /// Relay key file. Created on first run.
     #[arg(long)]
     key: PathBuf,
+    /// Status page address (HTTP, `GET /`). Off unless set. Bind loopback and tunnel to it:
+    /// the page lists node ids and addresses.
+    #[arg(long)]
+    status: Option<SocketAddr>,
 }
 
 #[tokio::main]
@@ -48,29 +55,52 @@ async fn main() -> anyhow::Result<()> {
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
     let args = Args::parse();
-    let key = load_or_create_key(&args.key)?;
+    // D65: the relay has no id, so nothing reads this key. Still loaded and created, so an
+    // existing deployment keeps its `--key` volume. TBD: does the relay still need a key file?
+    load_or_create_key(&args.key)?;
     let sock = UdpSocket::bind(args.listen)
         .await
         .with_context(|| format!("bind {}", args.listen))?;
-    tracing::info!(addr = %sock.local_addr()?, relay_id = %key.node_id(), "relay listening");
+    tracing::info!(addr = %sock.local_addr()?, "relay listening");
     let mut tokens = TokenSource::open()?;
     // Each relay process draws a fresh cookie secret (01-transport, Relay rule 19).
     let cookie_secret = tokens.secret()?;
-    let engine = RelayEngine::new(key.node_id(), DEFAULT_TTL, cookie_secret);
-    serve(sock, engine, tokens).await
+    let engine = RelayEngine::new(DEFAULT_TTL, cookie_secret);
+    let (tx, rx) = mpsc::channel(STATUS_QUEUE);
+    if let Some(listen) = args.status {
+        let header = status::Header {
+            version: version(),
+            udp: sock.local_addr()?,
+        };
+        tokio::spawn(async move {
+            if let Err(e) = status::serve(listen, header, tx).await {
+                tracing::error!(error = %e, "status page stopped");
+            }
+        });
+    }
+    serve(sock, engine, tokens, rx).await
 }
+
+/// Status requests waiting for the serve loop (bins/relay/README.md, Status page).
+const STATUS_QUEUE: usize = 16;
 
 /// Receives datagrams, runs the engine, sends its output. Expires on a timer.
 async fn serve(
     sock: UdpSocket,
     mut engine: RelayEngine,
     mut tokens: TokenSource,
+    mut status: mpsc::Receiver<status::Request>,
 ) -> anyhow::Result<()> {
     let start = Instant::now();
     let mut buf = vec![0u8; MAX_DATAGRAM];
     let mut tick = tokio::time::interval(TICK);
     loop {
         tokio::select! {
+            Some(reply) = status.recv() => {
+                if reply.send(engine.peers(now(start))).is_err() {
+                    tracing::debug!("status reader gone");
+                }
+            }
             got = sock.recv_from(&mut buf) => {
                 // A public relay keeps serving: an ICMP-driven error on one datagram
                 // (e.g. a port unreachable on some OSes) must not stop it.

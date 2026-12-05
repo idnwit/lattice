@@ -1,4 +1,4 @@
-exports = ["transport", "sync-proto", "quic", "relay-proto", "link"]
+exports = ["transport", "sync-proto", "quic", "relay-proto", "link", "conn"]
 [[brick]]
 name = "transport"
 members = ["path:transport/"]
@@ -29,6 +29,10 @@ name = "link-session"
 members = ["path:link-session/"]
 desc = "sans-IO link session crypto: Noise_IK on snow with its own resolver, mac1, mac2, cookies, the handshake budget, sessions and the replay window (D64)"
 
+[[brick]]
+name = "conn"
+members = ["path:conn/"]
+
 [[rule]]
 from = "quic"
 to = "transport"
@@ -58,6 +62,21 @@ reason = "sessions build and read the link frames of the relay wire (INIT, RESP,
 from = "link"
 to = "link-session"
 reason = "the link runs its handshakes and sessions on the session crypto"
+
+[[rule]]
+from = "conn"
+to = "link"
+reason = "connect reaches a contact through the link's dial flow (LinkHandle::reach)"
+
+[[rule]]
+from = "conn"
+to = "transport"
+reason = "connect opens a Transport connection; errors are TransportError"
+
+[[rule]]
+from = "conn"
+to = "sync-proto"
+reason = "the pair request, connect info and contact are sync wire types"
 
 [[link]]
 from = "quic"
@@ -100,3 +119,21 @@ from = "link"
 to = "link-session"
 kinds = ["reexports"]
 reason = "LinkCore takes the session crate's Entropy; lattice-link re-exports it"
+
+[[link]]
+from = "conn"
+to = "link"
+kinds = ["uses"]
+reason = "LinkHandle::reach dials the worker; the link punches by setting"
+
+[[link]]
+from = "conn"
+to = "transport"
+kinds = ["uses"]
+reason = "Transport, Conn and TransportError"
+
+[[link]]
+from = "conn"
+to = "sync-proto"
+kinds = ["uses"]
+reason = "Contact, PairId, PairKey, PairMac and the pairing frames"

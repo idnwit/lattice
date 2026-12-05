@@ -5,7 +5,7 @@ use std::rc::Rc;
 use nsh_core::prelude::*;
 
 use crate::components::{ButtonKind, Status, button, state_glyph};
-use crate::style::{FOCUS_BAR, HAIRLINE, body, hrow, meta, mono, typed};
+use crate::style::{FOCUS_BAR, HAIRLINE, body, hrow, meta, typed};
 use crate::tokens::{color, radius, row, space, state, typo};
 
 /// Control column (components.md › Settings row: 320px). Not a token.
@@ -179,25 +179,6 @@ pub(crate) fn field_border(invalid: bool, hovered: bool, focused: bool) -> Rgba 
         (false, false, true) => color::FG_DIM,
         (false, false, false) => color::LINE_STRONG,
     }
-}
-
-/// Read-only value: dashed `line/strong` box on `bg/0`, lock, mono `fg/term`.
-///
-/// TBD: the `lock` icon (tokens.md › Icons) has no drawing in this crate yet; the label
-/// says `read-only` to assistive tech, the dashed border shows it.
-pub(crate) fn read_only_value(name: &str, value: &str) -> View {
-    hrow(space::SP_2)
-        .flex_1()
-        .min_w(px(0.0))
-        .h(px(row::ROW_MD))
-        .px(px(space::SP_2))
-        .rounded(px(radius::R_3))
-        .border(px(HAIRLINE))
-        .border_dashed()
-        .border_color(color::LINE_STRONG)
-        .bg(color::BG_0)
-        .label(format!("{name}, read-only: {value}"))
-        .child(mono(value.to_owned(), color::FG_TERM).truncate())
 }
 
 #[cfg(test)]

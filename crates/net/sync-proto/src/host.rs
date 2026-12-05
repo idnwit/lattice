@@ -94,7 +94,7 @@ impl fmt::Display for Host {
     }
 }
 
-/// A canonical host and a non-zero port: what pins and relay URLs compare by
+/// A canonical host and a non-zero port: what relay URLs compare by
 /// (specs/10-settings.md, rules 29 and 37).
 ///
 /// Text form `host:port`; an IPv6 host is bracketed (`[2001:db8::1]:7400`).

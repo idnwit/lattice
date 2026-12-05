@@ -15,7 +15,7 @@ The relay protocol: one UDP socket, first byte demultiplexes.
 - The server side: [`RelayEngine`] owns the token table (`token → (node_id, src addr, expiry)`)
   and turns one datagram into what to send.
 - The client side: [`RelayClient`] registers, keeps alive, wraps `SEND` and unwraps `RECV`.
-- The relay probe of the dial rule: [`encode_probe`], [`probe_answer`] (Relay rule 29).
+- The relay probe of the dial rule: [`encode_probe`], [`is_probe_answer`] (Relay rule 29).
 
 Owner specs: `docs/architecture/01-transport.md` › Relay wire format;
 `docs/architecture/08-infrastructure.md` › Relay.
@@ -40,8 +40,8 @@ Not responsible for:
 - [`RelayClient`] is the registration FSM for one relay. On each deadline the driver calls
   [`RelayClient::poll_register`] (then [`RelayClient::register`]) and
   [`RelayClient::poll_keepalive`]. [`RelayClient::on_datagram`] yields a [`ClientEvent`].
-- A client never stops registering, except on a relay id error ([`IdError`]; Relay rules 26
-  and 28). Without a pin it learns the id from the first `COOKIE` (Relay rules 25–26).
+- A client never stops registering. A relay has no id (D65): it signs `nonce || ts || cookie`
+  with the node key and uses a `COOKIE` only as Relay rule 22 says.
 - Timings: [`KEEPALIVE_INTERVAL`], [`REGISTER_RETRY`], [`SILENCE_LIMIT`], [`DEFAULT_TTL`].
 - Link frames are peer control (`0x33`–`0x37`). [`LinkMsg::decode`] borrows a `DATA`'s sealed
   record from the datagram and refuses one shorter than [`DATA_MIN_LEN`]; [`SessionIndex`]
@@ -73,10 +73,9 @@ use lattice_relay_proto::{
 };
 use std::time::Duration;
 
-let relay_key = NodeKey::from_secret(SecretKeyBytes::new([1; 32]));
 let node_key = NodeKey::from_secret(SecretKeyBytes::new([2; 32]));
-let mut relay = RelayEngine::new(relay_key.node_id(), DEFAULT_TTL, [3; 32]);
-let mut client = RelayClient::new(Some(relay_key.node_id()));
+let mut relay = RelayEngine::new(DEFAULT_TTL, [3; 32]);
+let mut client = RelayClient::new();
 
 let mut out = Vec::new();
 client.register(&node_key, [4; 16], 1_700_000_000, &mut out);

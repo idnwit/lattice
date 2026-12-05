@@ -9,7 +9,7 @@ The worker control socket codec and the worker config model. Sans-IO.
 - Parses and edits `config.toml` ([`ConfigFile`], [`Key`]) and hashes it for `ConfigReplace`
   ([`file_hash`]).
 - Resolves each key by precedence: flag > env > file > default ([`Layers`], [`Resolved`]).
-- Models the home relay and its id pin ([`RelayAddr`], [`RelayPlan`], [`RelayId`], [`Pin`]).
+- Models the home relay URL ([`RelayAddr`]): `udp://<host>:<port>` or `none`, no relay id (D65).
 - Names where the socket and the file live ([`SOCKET_FILE`], [`CONFIG_ENV`], [`config_path`]).
 
 Shared by `latticed`, which serves the socket and owns `config.toml`, and the `lattice` CLI,
@@ -23,13 +23,13 @@ Not responsible for:
 ## Design
 
 Owner specs: `docs/specs/11-control-socket.md` (socket, messages, limits) and
-`docs/specs/10-settings.md` › Worker config (`config.toml`, precedence, relay pin).
+`docs/specs/10-settings.md` › Worker config (`config.toml`, precedence).
 
 | Item | Role |
 |---|---|
 | [`ConfigFile`], [`Key`], [`ConfigError`] | The file, its keys, and the error codes. |
 | [`Layers`], [`Resolved`], [`Entry`], [`Source`] | Flag > env > file > default. |
-| [`RelayAddr`], [`RelayPlan`], [`RelayId`], [`Pin`] | The home relay and its id pin. |
+| [`RelayAddr`] | The home relay URL. |
 | [`Request`], [`Reply`], [`RequestReader`], [`ReplyReader`] | One request, one reply. |
 | [`SOCKET_FILE`], [`CONFIG_ENV`], [`config_path`] | Where the socket and the file live. |
 
@@ -39,7 +39,7 @@ order is the wire tag: append only.
 ## Usage
 
 ```rust
-use lattice_control::{ConfigFile, Key, Layers, RelayPlan, Source};
+use lattice_control::{ConfigFile, Key, Layers, RelayAddr, Source};
 
 let mut file = ConfigFile::parse("[relay]\naddr = \"udp://relay.example.com:7400\"\n")?;
 file.set(Key::Name, "build-01")?;
@@ -47,7 +47,7 @@ let resolved = Layers::new("host".to_owned())
     .env(Key::RelayAddr, "none")?
     .resolve(&file);
 assert_eq!(resolved.entry(Key::RelayAddr).map(|e| e.source()), Some(Source::Env));
-assert_eq!(*resolved.relay(), RelayPlan::None);
+assert_eq!(*resolved.relay(), RelayAddr::None);
 # Ok::<(), lattice_control::ConfigError>(())
 ```
 

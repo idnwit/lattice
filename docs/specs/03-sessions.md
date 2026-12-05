@@ -28,7 +28,7 @@ Pane    *─1 AppInstance
 7. A shell that exits (`exit`, `Ctrl-D`, crash) closes its pane at once, with no confirmation. TBD: the canvas shows `exited 1 · 12m ago` in the session row; drop it, or keep a short notice?
 8. `Kill session` is destructive and needs confirmation.
 9. Tab and session glyph = state of the busiest pane (see design-system tokens.md › State).
-10. CLI: `lattice session <name>` attaches from the worker shell. Dropped (D53): the `lattice` CLI has only `add-deck` and `config`.
+10. CLI: `lattice session <name>` attaches from the worker shell. Dropped (D53): the `lattice` CLI has only `pair` and `config` (D66).
 11. The `+` new-tab menu lists the installed apps. Picking one sends `create` and opens a new tab with that instance. No params form in v1. M1 PoC apps: `Echo`, `Terminal`.
 12. Split right and split down open an empty pane with an app picker (the same list as `+`). Nothing is created until the user picks an app. Closing an empty pane needs no confirmation. The empty pane shows the idle ring and `empty` in its header, and the list under `Open in this pane`. On mobile, `+` in the pane switcher opens an `Add pane` sheet with the same list.
 13. Closing a pane by the user asks for confirmation: the instance stops and its history is deleted. The question is an inline card in the pane: `Close` (danger, `↵`) and `Cancel` (`esc`). A tab close asks once for all its panes. Canvas artboard: "Close pane · confirmation".
@@ -88,7 +88,7 @@ The first deck build shows only the workspace: tabs, splits, the `+` menu, and a
 
 ## Attach and probe (CLI)
 
-Removed in M2.9 (D53): the deck is GUI-only, and the `lattice` CLI has only `add-deck` and `config`. M1 shipped them (ROADMAP M1.7, M1.8).
+Removed in M2.9 (D53): the deck is GUI-only, and the `lattice` CLI has only `pair` and `config` (D66). M1 shipped them (ROADMAP M1.7, M1.8).
 
 ## Data
 

@@ -22,9 +22,9 @@ use lattice_deck_ui::workspace::{
 use nsh_core::element::desktop::{current_window, window as app_window};
 use nsh_core::prelude::*;
 
+use crate::add_worker::AddWorkerDialog;
 use crate::connectivity::ConnShared;
 use crate::instances::InstanceCmd;
-use crate::invite::InviteDialog;
 use crate::link::Shared;
 use crate::pairing::Pairing;
 use crate::queue::{Cmd, CmdTx};
@@ -199,20 +199,18 @@ pub fn DeckApp() -> impl IntoElement {
     let settings = SettingsUi {
         scope: signal(EditScope::User),
         conn,
-        link: shared.link,
         tx: stored(conn_tx),
     };
     let deck = Deck {
         shared,
         cmds,
         pairing: Pairing {
-            dialog: signal(InviteDialog::default()),
+            dialog: signal(AddWorkerDialog::default()),
             workers: signal(list),
             active: signal(active),
             files: stored(files),
             cmds,
             endpoint: stored(endpoint),
-            task: stored(None),
             owner: Owner::current(),
         },
         settings,

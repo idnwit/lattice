@@ -30,7 +30,9 @@ deny = [
     { name = "lattice-quic", wrappers = ["latticed", "lattice-deck"] },
     # The link under the QUIC node (D64), and its handle in the bins (15-link.md › Edges,
     # step 5). Hosts, contracts and the UI never reach it.
-    { name = "lattice-link", wrappers = ["latticed", "lattice-deck", "lattice-quic"] },
+    { name = "lattice-link", wrappers = ["latticed", "lattice-conn", "lattice-deck", "lattice-quic"] },
+    # The connection layer (D66): the hosts that pair and connect. Binaries reach it through them.
+    { name = "lattice-conn", wrappers = ["lattice-deck", "lattice-deck-core", "lattice-worker"] },
     # Interface listing for the LAN candidates (13-path-control.md, rule 26; D64 step 7), written
     # from the `cargo tree`: only the link's socket shell lists interfaces.
     { name = "if-addrs", wrappers = ["lattice-link"] },
@@ -71,6 +73,8 @@ deny = [
     { name = "tokio", wrappers = [
         "lattice",
         "latticed",
+        # `connect` resolves the contact's host (lookup only).
+        "lattice-conn",
         "lattice-deck",
         "lattice-deck-core",
         # The socket shell only, outside its sans-IO `core` (15-link.md, step 4).
@@ -102,6 +106,7 @@ deny = [
     # Wire contracts: never the UI library or control beyond what it needs.
     { name = "lattice-transport", wrappers = [
         "latticed",
+        "lattice-conn",
         "lattice-deck",
         "lattice-deck-core",
         "lattice-link",
@@ -111,6 +116,7 @@ deny = [
     { name = "lattice-sync-proto", wrappers = [
         "lattice",
         "latticed",
+        "lattice-conn",
         "lattice-control",
         "lattice-deck",
         "lattice-deck-core",

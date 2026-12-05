@@ -10,18 +10,19 @@ The deck: the native control center UI, built with NSH in pure-Rust mode.
 - One WASM viewer per live pane (D42), drawn by the view-tree interpreter
   (`docs/architecture/05-deck.md` › View-tree protocol).
 - Hold the app list (`lattice-builtin-apps`) and serve packages to the worker (D44).
-- The deck side of pairing behind the Add worker dialog (D53; `docs/specs/01-pairing.md`).
+- The deck side of pairing behind the Add worker dialog: a paste field for the connect info
+  (D66; `docs/specs/01-pairing.md`).
 - The link to the active worker over one deck transport (D54; `docs/specs/02-connectivity.md`).
 - Reattach: on each link-up, a tab for each worker instance no pane shows
   (`docs/specs/03-sessions.md` › Reattach).
 - Settings › Connectivity as a tab (`⌘,` or the rail gear): edits stored to
-  `deck/settings.toml`, applied live to the transport, Status, Test relay and Re-pin
-  (`docs/specs/10-settings.md`, rules 16–31b).
+  `deck/settings.toml`, applied live to the transport (`docs/specs/10-settings.md`,
+  rules 16–25). The deck has no relay setting and no relay Status block (D66).
 - One deck per data dir: the `flock` on `<data dir>/deck` (`docs/specs/11-control-socket.md` › rule 2).
 
 Not responsible for:
 
-- A CLI. The deck is GUI-only; `lattice add-deck` runs on the worker (D53).
+- A CLI. The deck is GUI-only; `lattice pair` runs on the worker (D66).
 - App params. It creates with empty params and links no app crate (D46).
 - Workspace data types, files and components shared with other hosts: `lattice-deck-core` and
   `lattice-deck-ui` own them.
@@ -42,13 +43,11 @@ Modules:
 - `queue`: the link task's bounded command queue; what each command does on a full queue
   (`docs/specs/02-connectivity.md`, rule 12a).
 - `notice`: a pane's input notice; `os`: OS network changes and wakes (macOS).
-- `pairing`, `invite`: the Add worker dialog and the deck side of pairing.
-- `net`: the deck transport from the relay and direct settings, live changes to both, its
-  contact, and link dials.
-- `connectivity`: the connectivity owner: stores edits, applies them to `net`, tracks the
-  home registration, runs Test relay, publishes the Status block.
-- `settings`: the Settings tab over that owner; `settings::model` maps settings and status
-  to the page, `settings::text` holds its own strings.
+- `pairing`, `add_worker`: the Add worker dialog and the deck side of pairing.
+- `net`: the deck transport (direct only, no relay), live `direct` changes, pairing and link
+  dials through `lattice-conn`.
+- `connectivity`: the connectivity owner: stores edits and applies them to `net`.
+- `settings`: the Settings tab over that owner; `settings::model` maps settings to the page, `settings::text` holds its own strings.
 - `rail`, `status`: the worker rail and the link state.
 - `data`: the data dir. `interp`: the view-tree interpreter. `root`: the shell.
 

@@ -92,22 +92,9 @@ reason = "lattice config and add-deck: control requests, or config.toml itself w
 
 [[link]]
 from = "cli"
-to = "net/sync-proto"
-kinds = ["uses"]
-reason = "add-deck decodes the invite to print the deck and its contact"
-
-[[link]]
-from = "cli"
 to = "common/files"
 kinds = ["uses"]
 reason = "lattice config with no daemon: the worker/ dir lock and atomic writes (specs/10 rule 34)"
-
-[[link]]
-from = "cli"
-to = "common/key"
-kinds = ["uses"]
-scope = "test"
-reason = "add-deck tests build the deck key of a test invite"
 
 [[link]]
 from = "latticed"
@@ -373,11 +360,23 @@ scope = "test"
 reason = "the deck host's relay and restart e2e bind the link under the QUIC node"
 
 [[link]]
-from = "latticed"
-to = "net/quic"
+from = "hosts"
+to = "net/conn"
+kinds = ["uses"]
+reason = "the deck host runs the pair request round trip and the worker host checks its mac through lattice-conn"
+
+[[link]]
+from = "deck"
+to = "net/conn"
+kinds = ["uses"]
+reason = "connects to workers, for pairing and links, through the one connect method"
+
+[[link]]
+from = "cli"
+to = "hosts/control"
 kinds = ["uses"]
 scope = "test"
-reason = "the pin tests reach and connect over loopback"
+reason = "lattice pair tests serve a fake control socket with the wire types"
 
 [[rule]]
 from = "tag:bin"

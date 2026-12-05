@@ -1,51 +1,47 @@
-//! `AddDeck` on the control socket: the worker side of pairing (specs/01-pairing.md,
-//! rules 5–11; D53).
+//! `Pair` on the control socket: the worker side of pairing (specs/01-pairing.md, rules 1–4;
+//! D66).
 //!
-//! One task with one deadline, `PAIR_TIMEOUT`: decode the invite, wait for this worker's
-//! own contact, reach the deck at the invite's contact by the dial flow (`LinkHandle::reach`;
-//! specs/02-connectivity.md, rule 19b), connect on its session, then run the round trip
-//! ([`lattice_worker::pair`]). The code holds the secret: it is never logged.
+//! One task with one deadline, `PAIR_TIMEOUT`: wait for the transport, wait for this worker's
+//! own contact, make a `pair-id` and a pair-key, open the pairing (it replaces the open one)
+//! and answer with the connect info. The deck connects to this worker; the host serves it
+//! ([`lattice_worker::serve_pairing`]). The connect info holds the pair-key: never logged.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use lattice_control::{RelayPlan, Reply};
+use lattice_control::{RelayAddr, Reply};
+use lattice_key::NodeId;
 use lattice_link::{LinkHandle, Registration, RelayStatus};
-use lattice_quic::QuicTransport;
-use lattice_sync_proto::{Contact, HostPort, Invite, PAIR_TIMEOUT};
-use lattice_transport::{Transport, TransportError};
-use lattice_worker::{PairedDeck, WorkerCard};
+use lattice_sync_proto::{ConnectInfo, Contact, HostPort, PAIR_TIMEOUT, PairId, PairKey};
 use tokio::sync::watch;
 use tokio::time::{Instant, timeout_at};
 
 use crate::files::WorkerFiles;
-use crate::pins::{Pins, reach_pinned};
 
 /// What pairing needs from the running daemon; published once the transport is bound.
-///
-/// The ids of the decks' relays, pinned on first contact, live in [`Pins`] for the life of
-/// `latticed` (specs/02-connectivity.md, rule 21; D54).
 pub(crate) struct Pairing {
-    transport: Arc<QuicTransport>,
-    /// The node's address, advertised IP and home relay status.
+    /// This worker's NodeId.
+    me: NodeId,
+    /// The node's address and advertised IP.
     link: LinkHandle,
-    pins: Pins,
     /// The config, and the owner that writes the allowlist `worker/decks`.
     files: WorkerFiles,
     /// The home registration's status; `None` in direct mode.
     home: watch::Receiver<Option<RelayStatus>>,
+    /// The pairing owner the host serves from.
+    open: lattice_worker::Pairing,
 }
 
 /// The daemon's pairing state as the control socket sees it: `None` until bound.
 pub(crate) type PairingSlot = watch::Receiver<Option<Arc<Pairing>>>;
 
-/// Answers `AddDeck{code, name}`: `Paired{deck, name, contact}` or `Failed{code}`.
-pub(crate) async fn add_deck(slot: PairingSlot, code: String, name: Option<String>) -> Reply {
+/// Answers `Pair{name}`: `Connect{info}` or `Failed{code}`.
+pub(crate) async fn pair(slot: PairingSlot, name: Option<String>) -> Reply {
     let deadline = Instant::now() + PAIR_TIMEOUT;
-    match run(slot, &code, name, deadline).await {
+    match run(slot, name, deadline).await {
         Ok(reply) => reply,
         Err(code) => {
-            tracing::info!(code, "pairing failed");
+            tracing::info!(code, "pairing not opened");
             Reply::failed(code)
         }
     }
@@ -53,11 +49,9 @@ pub(crate) async fn add_deck(slot: PairingSlot, code: String, name: Option<Strin
 
 async fn run(
     mut slot: PairingSlot,
-    code: &str,
     name: Option<String>,
     deadline: Instant,
 ) -> Result<Reply, &'static str> {
-    let invite = Invite::decode(code).map_err(|e| e.code())?;
     // The guard of `wait_for` is dropped at the end of this statement, before any await.
     let pairing = match timeout_at(deadline, slot.wait_for(Option::is_some)).await {
         Ok(Ok(p)) => p.clone(),
@@ -65,87 +59,73 @@ async fn run(
         Err(_) => return Err("pair.timeout"),
     };
     let pairing = pairing.ok_or("pair.timeout")?;
-    pairing.pair(&invite, name, deadline).await
+    pairing.open(name, deadline).await
 }
 
 impl Pairing {
-    /// Pairing over the bound `transport` and its `link`, writing the allowlist through
-    /// `files`.
-    pub(crate) fn new(transport: Arc<QuicTransport>, link: LinkHandle, files: WorkerFiles) -> Self {
+    /// Pairing for the node `me` over its `link`, writing the allowlist through `files` (the
+    /// host's `open` handle saves with the same owner).
+    pub(crate) fn new(
+        me: NodeId,
+        link: LinkHandle,
+        files: WorkerFiles,
+        open: lattice_worker::Pairing,
+    ) -> Self {
         let home = link.home();
         Self {
-            transport,
+            me,
             link,
-            pins: Pins::spawn(),
             files,
             home,
+            open,
         }
     }
 
-    async fn pair(
-        &self,
-        invite: &Invite,
-        name: Option<String>,
-        deadline: Instant,
-    ) -> Result<Reply, &'static str> {
-        let deck = invite.deck();
-        // Rule 6: no request before this worker has its own contact.
-        let contact = self.own_contact(invite.contact(), deadline).await?;
+    /// Rules 1–4: needs the own contact first, then opens the pairing and answers with the
+    /// connect info.
+    async fn open(&self, name: Option<String>, deadline: Instant) -> Result<Reply, &'static str> {
+        let contact = self.own_contact(deadline).await?;
         let name = name.unwrap_or_else(|| self.files.current().name().to_owned());
-        tracing::info!(%deck, via = %invite.contact(), "pairing with deck");
-        // Rule 7: dial the deck, pinned to its NodeId, on a new connection.
-        let conn = timeout_at(deadline, self.dial(invite.contact()))
+        let (id, key) = random_pair()?;
+        let info = ConnectInfo::new(contact.clone(), id, key.clone());
+        self.open
+            .open(id, key, name)
             .await
-            .map_err(|_| "pair.timeout")??;
-        let me = WorkerCard { name, contact };
-        let save = |deck: PairedDeck| self.files.add_deck(deck.id, deck.name);
-        let paired = lattice_worker::pair(&conn, invite, &me, save, deadline)
-            .await
-            .map_err(|e| e.code())?;
-        Ok(Reply::Paired {
-            deck: paired.id,
-            name: paired.name,
-            contact: invite.contact().clone(),
+            .map_err(|()| "worker.busy")?;
+        tracing::info!(contact = %contact, pair_id = %id, "pairing opened");
+        Ok(Reply::Connect {
+            info: info.encode(),
         })
     }
 
-    /// This worker's contact: its public address once registered, or its `ip:port` with
-    /// relay `none` (specs/02-connectivity.md, rules 17–18; D54).
-    async fn own_contact(
-        &self,
-        deck: &Contact,
-        deadline: Instant,
-    ) -> Result<Contact, &'static str> {
-        let me = self.transport.local_id();
-        if let RelayPlan::Relay { at, .. } = self.files.current().relay()
+    /// This worker's contact: its public address once registered, or its `ip:port` on the
+    /// default route with relay `none` (specs/02-connectivity.md, rules 17–18; D54).
+    async fn own_contact(&self, deadline: Instant) -> Result<Contact, &'static str> {
+        if let RelayAddr::Relay { at } = self.files.current().relay()
             && self.home.borrow().is_some()
         {
             registered(self.home.clone(), deadline).await?;
-            return Ok(Contact::new(me, at.clone()));
+            return Ok(Contact::new(self.me, at.clone()));
         }
-        let toward = deck.at().host().ip();
         let ip = self
             .link
-            .advertise_ip(toward)
+            .advertise_ip(None)
             .map_err(|_| "transport.unreachable")?;
         let port = self.link.local_addr().port();
         let at = HostPort::from_addr(SocketAddr::new(ip, port)).map_err(|_| "transport.io")?;
-        Ok(Contact::new(me, at))
+        Ok(Contact::new(self.me, at))
     }
+}
 
-    /// Reaches the deck at `contact` with the pin of its `host:port`, then connects on the
-    /// session (rules 19b, 21 and 21a; 15-link.md, rule 19).
-    async fn dial(&self, contact: &Contact) -> Result<lattice_quic::QuicConn, &'static str> {
-        let addr = resolve(contact.at(), self.link.local_addr()).await?;
-        let host = contact.at().to_string();
-        reach_pinned(&self.link, &self.pins, &host, contact.node(), addr)
-            .await
-            .map_err(|e: TransportError| e.code())?;
-        self.transport
-            .connect(contact.node())
-            .await
-            .map_err(|e| e.code())
-    }
+/// A fresh pair-id (UUID bytes) and pair-key from the OS RNG: nothing derives them.
+fn random_pair() -> Result<(PairId, PairKey), &'static str> {
+    use std::io::Read;
+    let mut id = [0u8; 16];
+    let mut key = [0u8; 32];
+    let mut urandom = std::fs::File::open("/dev/urandom").map_err(|_| "pair.rng")?;
+    urandom.read_exact(&mut id).map_err(|_| "pair.rng")?;
+    urandom.read_exact(&mut key).map_err(|_| "pair.rng")?;
+    Ok((PairId::new(id), PairKey::new(key)))
 }
 
 /// Waits for `REG_OK` at the home relay.
@@ -157,7 +137,6 @@ async fn registered(
         let status = *home.borrow_and_update();
         match status.map(|s| s.registration()) {
             Some(Registration::Registered { .. }) => return Ok(()),
-            Some(Registration::Failed(e)) => return Err(e.code()),
             Some(Registration::Registering) | None => {}
         }
         match timeout_at(deadline, home.changed()).await {
@@ -168,46 +147,5 @@ async fn registered(
     }
 }
 
-/// The first address, in resolver order, of the deck's `host:port` in the family of
-/// `local`, the transport's socket (specs/02-connectivity.md, rule 19a step 1;
-/// `transport.unresolved` when there is none).
-async fn resolve(at: &HostPort, local: SocketAddr) -> Result<SocketAddr, &'static str> {
-    let host = at.host().to_string();
-    let mut addrs = tokio::net::lookup_host((host.as_str(), at.port()))
-        .await
-        .map_err(|_| "transport.unresolved")?;
-    addrs
-        .find(|a| a.is_ipv4() == local.is_ipv4())
-        .ok_or("transport.unresolved")
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use lattice_key::{NodeKey, SecretKeyBytes};
-    use lattice_sync_proto::PairSecret;
-
-    fn code() -> String {
-        let deck = NodeKey::from_secret(SecretKeyBytes::new([4; 32])).node_id();
-        let contact = Contact::new(deck, "127.0.0.1:9".parse().unwrap());
-        Invite::new(contact, PairSecret::new([1; 32])).encode()
-    }
-
-    /// specs/01-pairing.md, CLI table: `pair.invalid_code`.
-    #[tokio::test]
-    async fn a_malformed_code_is_invalid() {
-        let (_tx, slot) = watch::channel(None);
-        let reply = add_deck(slot, "lattice1:zz".to_owned(), None).await;
-        assert_eq!(reply, Reply::failed("pair.invalid_code"));
-    }
-
-    /// specs/01-pairing.md, rule 5: one deadline, `PAIR_TIMEOUT`, from the request on.
-    #[tokio::test(start_paused = true)]
-    async fn a_daemon_that_never_binds_times_out() {
-        let (_tx, slot) = watch::channel(None);
-        let started = Instant::now();
-        let reply = add_deck(slot, code(), None).await;
-        assert_eq!(reply, Reply::failed("pair.timeout"));
-        assert_eq!(started.elapsed(), PAIR_TIMEOUT);
-    }
-}
+mod tests;

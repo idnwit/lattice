@@ -2,7 +2,7 @@
 //! the RTT of the answer (specs/02-connectivity.md, rule 28; 15-link.md › Handle).
 
 use super::{CallId, LinkCore, LinkOutput, LinkReply};
-use crate::core::relay::{Registration, RelayStatus, RelayTestError};
+use crate::core::relay::RelayTestError;
 use crate::core::same_endpoint;
 use lattice_relay_proto::ClientEvent;
 use std::net::SocketAddr;
@@ -21,16 +21,12 @@ pub(super) struct HomeTest {
 }
 
 impl LinkCore {
-    /// [`super::LinkCall::TestHome`]: relay `none` and a stopped registration fail at once;
-    /// otherwise a `KEEPALIVE` goes now, or a `REGISTER` while unregistered, and the next
+    /// [`super::LinkCall::TestHome`]: relay `none` fails at once; otherwise a `KEEPALIVE` goes now, or a `REGISTER` while unregistered, and the next
     /// answer of the home relay ends the test.
     pub(super) fn test_home(&mut self, now: Duration, call: CallId) {
         let Some(home) = self.regs.home() else {
             return self.tested(call, Err(RelayTestError::NoHome));
         };
-        if let Some(Registration::Failed(e)) = self.home_status().map(|s| s.registration()) {
-            return self.tested(call, Err(RelayTestError::Stopped(e)));
-        }
         match self.regs.keepalive_now(now, home) {
             Some(keepalive) => self.transmits.push_back(keepalive),
             None => {
@@ -46,7 +42,7 @@ impl LinkCore {
     }
 
     /// A registration's `event` from `relay`: the home relay's `PONG` or `REG_OK` answers
-    /// every pending test; its stop fails them with its code.
+    /// every pending test.
     pub(super) fn home_heard(&mut self, now: Duration, relay: SocketAddr, event: &ClientEvent) {
         if self.home_tests.is_empty() || !self.regs.home().is_some_and(|h| same_endpoint(h, relay))
         {
@@ -60,12 +56,8 @@ impl LinkCore {
                 _ => None,
             }
         };
-        let stopped = match self.home_status().map(|s| s.registration()) {
-            Some(Registration::Failed(e)) => Some(Err(RelayTestError::Stopped(e))),
-            _ => None,
-        };
         for test in std::mem::take(&mut self.home_tests) {
-            match stopped.or_else(|| answer(test.sent)) {
+            match answer(test.sent) {
                 Some(result) => self.tested(test.call, result),
                 None => self.home_tests.push(test),
             }
@@ -74,8 +66,7 @@ impl LinkCore {
 
     /// The home relay changed from `old`: relay `none` fails the pending tests with
     /// `link.no_home`, another relay with `relay.timeout`, since the tested relay can no
-    /// longer answer them (rule 28). A new id at the same address keeps them: the new
-    /// registration's `REG_OK` answers them.
+    /// longer answer them (rule 28). The same address keeps them.
     pub(super) fn home_moved(&mut self, old: Option<SocketAddr>) {
         let error = match self.regs.home() {
             None => RelayTestError::NoHome,
@@ -96,10 +87,6 @@ impl LinkCore {
                 self.home_tests.push(test);
             }
         }
-    }
-
-    fn home_status(&self) -> Option<RelayStatus> {
-        self.regs.statuses().into_iter().find(RelayStatus::is_home)
     }
 
     fn tested(&mut self, call: CallId, result: Result<Duration, RelayTestError>) {

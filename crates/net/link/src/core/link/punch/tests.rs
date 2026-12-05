@@ -29,8 +29,8 @@ fn pair(ma: Mapping, mb: Mapping, held: bool) -> (Pipe, usize, usize) {
     let b = p.add_node_behind(2, Some(r), mb);
     let a = p.add_node_behind(1, Some(r), ma);
     p.run_for(SEC);
-    let (relay, _) = p.relay(r).unwrap();
-    reach_at(&mut p, a, b, relay, None).unwrap();
+    let relay = p.relay(r).unwrap();
+    reach_at(&mut p, a, b, relay).unwrap();
     p.run_for(Duration::from_millis(100));
     if held {
         hold(&mut p, a, b);

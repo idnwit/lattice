@@ -9,7 +9,7 @@ fn ms(n: u64) -> Duration {
 
 /// A client registered at 0 with token 1.
 fn registered() -> RelayClient {
-    let mut c = RelayClient::new(Some(id(0)));
+    let mut c = RelayClient::new();
     sent(&mut c, NONCE);
     assert!(c.on_datagram(Duration::ZERO, &reg_ok(NONCE, 1)).is_some());
     c
@@ -52,7 +52,7 @@ fn a_second_pong_keeps_the_sample() {
 /// Rule 30: an accepted `REG_OK` is an answer; an unmatched one is not.
 #[test]
 fn an_accepted_reg_ok_is_the_last_answer() {
-    let mut c = RelayClient::new(Some(id(0)));
+    let mut c = RelayClient::new();
     assert_eq!(c.last_ack(), None);
     sent(&mut c, NONCE);
     c.on_datagram(ms(10), &reg_ok([9; 16], 1));
@@ -65,7 +65,7 @@ fn an_accepted_reg_ok_is_the_last_answer() {
 /// any other, and leaves the 25 s schedule. Unregistered, none goes.
 #[test]
 fn keepalive_now_sends_at_once_and_keeps_the_schedule() {
-    let mut idle = RelayClient::new(Some(id(0)));
+    let mut idle = RelayClient::new();
     assert!(!idle.keepalive_now(ms(5), &mut Vec::new()));
     let mut c = registered();
     let mut out = Vec::new();
@@ -74,7 +74,7 @@ fn keepalive_now_sends_at_once_and_keeps_the_schedule() {
         crate::decode(&out),
         Ok(RelayMsg::Keepalive { .. })
     ));
-    assert_eq!(c.next_deadline(), Some(KEEPALIVE_INTERVAL), "schedule kept");
+    assert_eq!(c.next_deadline(), KEEPALIVE_INTERVAL, "schedule kept");
     c.on_datagram(Duration::from_secs(3) + ms(20), &pong(4000));
     assert_eq!(c.rtt(), Some(ms(20)));
 }

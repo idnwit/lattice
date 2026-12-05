@@ -3,14 +3,15 @@ use proptest::prelude::*;
 use super::*;
 use crate::resolve::Source;
 
-fn node(seed: u8) -> NodeId {
+fn node(seed: u8) -> lattice_key::NodeId {
     lattice_key::NodeKey::from_secret(lattice_key::SecretKeyBytes::new([seed; 32])).node_id()
 }
 
-/// specs/01-pairing.md, Invariant 8: an invite with a 253-byte relay host goes through.
+/// specs/01-pairing.md, Invariant 1: connect info with a 253-byte relay host fits the 1024-byte
+/// `Connect` reply.
 #[test]
-fn an_add_deck_with_a_max_length_contact_fits() {
-    use lattice_sync_proto::{Contact, INVITE_CODE_MAX, Invite, PairSecret};
+fn a_connect_reply_with_a_max_length_contact_fits() {
+    use lattice_sync_proto::{CONNECT_INFO_MAX, ConnectInfo, Contact, PairId, PairKey};
     let host = format!(
         "{}.{}.{}.{}",
         "a".repeat(63),
@@ -21,16 +22,15 @@ fn an_add_deck_with_a_max_length_contact_fits() {
     assert_eq!(host.len(), 253);
     let at = format!("{host}:65535").parse().unwrap();
     let contact = Contact::new(node(4), at);
-    let code = Invite::new(contact, PairSecret::new([0xff; 32])).encode();
-    assert!(code.len() <= INVITE_CODE_MAX, "len={}", code.len());
-    let req = Request::AddDeck {
-        code: code.clone(),
-        name: Some("x".repeat(64)),
-    };
+    let info =
+        ConnectInfo::new(contact, PairId::new([0xff; 16]), PairKey::new([0xff; 32])).encode();
+    assert!(info.len() <= CONNECT_INFO_MAX, "len={}", info.len());
+    let reply = Reply::Connect { info };
     let mut wire = Vec::new();
-    encode_request(&req, &mut wire).unwrap();
-    assert_eq!(read_request(&wire), Ok(Some(Incoming::Request(req))));
-    assert!(Invite::decode(&code).is_ok());
+    encode_reply(&reply, &mut wire).unwrap();
+    let mut r = ReplyReader::new();
+    r.push(&wire);
+    assert_eq!(r.next().unwrap(), Some(reply));
 }
 
 fn read_request(bytes: &[u8]) -> Result<Option<Incoming>, ControlError> {
@@ -41,8 +41,7 @@ fn read_request(bytes: &[u8]) -> Result<Option<Incoming>, ControlError> {
 
 fn every_request() -> Vec<Request> {
     vec![
-        Request::AddDeck {
-            code: "lattice1:abc".to_owned(),
+        Request::Pair {
             name: Some("w".to_owned()),
         },
         Request::ConfigList,
@@ -93,13 +92,8 @@ fn replies_roundtrip() {
             entries: vec![Entry::new("name".to_owned(), "w".to_owned(), Source::File)],
         },
         Reply::failed("config.unknown_key"),
-        Reply::Paired {
-            deck: node(4),
-            name: "mbp".to_owned(),
-            contact: "udp://{deck}@relay.example.com:7400"
-                .replace("{deck}", &node(4).to_string())
-                .parse()
-                .unwrap(),
+        Reply::Connect {
+            info: "mzxw6ytb".to_owned(),
         },
     ];
     for reply in cases {
@@ -163,13 +157,15 @@ fn trailing_bytes_are_malformed() {
     assert_eq!(read_request(&wire), Err(ControlError::Malformed));
 }
 
+/// The connect info holds the pair-key: `Debug` of the reply never shows it.
 #[test]
-fn add_deck_debug_never_shows_the_code() {
-    let req = Request::AddDeck {
-        code: "lattice1:SECRET".to_owned(),
-        name: None,
+fn connect_debug_never_shows_the_info() {
+    let reply = Reply::Connect {
+        info: "SECRETINFO".to_owned(),
     };
-    assert!(!format!("{req:?}").contains("SECRET"));
+    assert!(!format!("{reply:?}").contains("SECRETINFO"));
+    let req = Request::Pair { name: None };
+    assert_eq!(format!("{req:?}"), "Pair { name: None }");
 }
 
 proptest! {

@@ -92,7 +92,7 @@ Config calls are not events: `set_home`, `acquire`, `release`, `route`, `route_d
 
 13. Every registration that is not stopped is suspect (`RelayClient::suspect`): a `REGISTER` goes out at once, and its retry wait restarts at `REGISTER_FAST`. Every path of every peer gets a `PEER_PING` at once (13-path-control.md, rule 18). A `REG_OK` matching either of the last 2 nonces is accepted, so one more network change inside a relay RTT never voids the answer. The older one installs its token but keeps the retries; only the newer one ends them. Accepted risk: OS events faster than about 10 per second each send a `REGISTER`, and hit the relay's per-source limit (Relay rule 20).
 14. Retries: the client's first retry waits `REGISTER_FAST` (1 s). Each unanswered retry doubles the wait, up to `REGISTER_RETRY` (5 s, Relay rule 13). The `REG_OK` of the newest `REGISTER` ends the retries; the next suspect starts again at `REGISTER_FAST`. A slow relay is thus never cut off, and no RTT sample is needed.
-15. A registration stopped on a relay id error stays stopped (Relay rules 26–28). A network change never resumes it.
+15. Removed with D65: a registration never stops on a relay id error. Registrations retry (Relay rule 13).
 16. Paths are not marked dead, and `healthy` and routes do not change. Only missed pings (rule 10) decide `healthy`.
 
 ### `SendFailed`

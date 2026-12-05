@@ -131,15 +131,15 @@ Wording: [specs/02-connectivity.md](../specs/02-connectivity.md) › Device sync
 
 ## Relay RTT level
 
+Not drawn by the deck since D66 (it has no home relay); kept for a later use of the glyph.
+
 `signal-bars` glyph + `mono/meta`: `relay rtt · 23ms`. Four levels, filled-bar count + hue (tokens.md › Relay RTT level): `rtt/good` 3 bars, `rtt/fair` 2, `rtt/poor` 1, `rtt/down` empty bars with a cross. Never a dot or ring: those mean link type. The down level reads `relay · down` or the registration state (`registering`, `failed · <code>`). `aria-label` names the level and the value.
 
 ## Status notice (proposed)
 
-One line inside the Connectivity Status block, under the peers. Shape of the Link notice, on `bg/0` so it stands off the `bg/1` block. Content: state glyph + text, no action. The glyph carries the kind: `waiting` bar for a warning (a live relay change), `error` square for a stop (`relay.id_changed`, no path: relay none with direct off). Texts: specs/02-connectivity.md, rule 25b.
+Not drawn by the deck since D66 (no relay Status block); kept for a later use.
 
-## Test relay result (proposed)
-
-A Status block row labelled `Test relay`: RTT level glyph + `relay ok · 38ms` + `at 10:14:02` in `fg/dim`, or `error` square + `failed · <code>` + time. While a test runs, the button is disabled and shows a spinner + `Testing…`. With relay `none` the button is disabled. States: specs/02-connectivity.md, rule 28.
+One line inside the Connectivity Status block, under the peers. Shape of the Link notice, on `bg/0` so it stands off the `bg/1` block. Content: state glyph + text, no action. The glyph carries the kind: `waiting` bar for a warning (a live relay change), `error` square for a stop (no path: relay none with direct off). Texts: specs/02-connectivity.md, rule 25b.
 
 ## Link chip
 
@@ -177,7 +177,7 @@ States:
 
 ## Invite command
 
-Mono 12px, `bg/0` + `line`, `r/4`, padding `sp/3`, wraps anywhere. Text `echo lattice1:… | lattice add-deck` (proposed; specs/01 UI rule 5) with the accent `❯` before it. `Copy` beside it. Replaces the 6-character pairing code (D47).
+Mono 12px, `bg/0` + `line`, `r/4`, padding `sp/3`, wraps anywhere. Text such as `lattice config set <key> <value>` with the accent `❯` before it. `Copy` beside it. No longer used by Add worker (D66): the deck pastes connect info instead of copying a command.
 
 ## Progress meter
 

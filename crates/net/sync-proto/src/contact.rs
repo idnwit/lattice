@@ -98,7 +98,7 @@ impl Contact {
 }
 
 /// A node id's first and last 4 hex digits: `7f3a…c91e`.
-pub fn short_id(node: &NodeId) -> String {
+fn short_id(node: &NodeId) -> String {
     let hex = node.to_string();
     let head: String = hex.chars().take(SHORT_DIGITS).collect();
     let tail: String = hex

@@ -9,8 +9,9 @@ The upgradable worker daemon: composition root of the worker host, QUIC and the 
 - Connect to `latticed-proc` and run the worker host (`lattice-worker`) over it.
 - Admit only decks in the allowlist `worker/decks` (`docs/specs/01-pairing.md` › rules 12–15).
   The file is followed, and a removed deck's connections close.
-- Pair: `lattice add-deck` sends `AddDeck` on the control socket, and this process dials the
-  deck on its running transport (D53; `docs/specs/01-pairing.md` › rules 5–11).
+- Pair: `lattice pair` sends `Pair` on the control socket; this process opens a pairing and
+  answers connect info, then serves the deck that connects with it (D66;
+  `docs/specs/01-pairing.md` › rules 1–11a).
 - Load app packages (D44): verify a package a deck sends, compile its runner (`lattice-wasm`),
   and cache it in `<data dir>/worker/packages/<hash>.lpkg` so restore finds it after a restart.
 - Own `config.toml` while it runs and serve the control socket (`docs/specs/10-settings.md`,
@@ -42,13 +43,13 @@ config.toml, latticed.sock}`. One worker-files thread (`files`) owns `config.tom
 writes of `worker/decks`; others send it commands (`docs/specs/10-settings.md` › rule 34).
 
 Modules: `config` (the config store), `control` (the socket), `files` (the owner thread),
-`packages` (the cache), `pair` (`AddDeck`), `relay` (live relay changes and the relay id pin),
+`packages` (the cache), `pair` (`Pair`), `relay` (live relay changes),
 `runtime` (the private runtime dir).
 
 ## Usage
 
 ```text
-latticed [--listen <addr>] [--relay <udp://[<id>@]host:port | none>] [--proc-sock <path>]
+latticed [--listen <addr>] [--relay <udp://host:port | none>] [--proc-sock <path>]
 ```
 
 | Input | Effect |

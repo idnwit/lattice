@@ -43,7 +43,7 @@ Contract tests are `#[ignore = "contract: …"]`. Implementing a body un-ignores
 | `lattice-relay` | bin | implemented, tested (UDP loop over `RelayEngine`, localhost exchange test) | 08-infrastructure |
 | `lattice-deck-ui` | ui | implemented, tested (components, layouts, workspace pieces; gallery and PoC headless tests) | 05-deck, design-system, specs/03-sessions |
 | `lattice-deck` | bin | M1 PoC shell (tabs, splits, `+` menu, app picker, close confirmation, mobile pager); WASM viewers and the view-tree interpreter; links no app crate | 05-deck, specs/03-sessions |
-| `lattice` | bin | implemented (`add-deck`, `config`; requests over the control socket) | specs/01-pairing, specs/10-settings, specs/11-control-socket |
+| `lattice` | bin | implemented (`pair`, `config`; requests over the control socket) | specs/01-pairing, specs/10-settings, specs/11-control-socket |
 
 ## App instances (D23–D35)
 

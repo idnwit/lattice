@@ -8,7 +8,7 @@ Owns: the boundary between `lattice-link` and `lattice-quic`, the link API and h
 `lattice-link` creates and authenticates peer connections itself: a Noise_IK handshake framed as WireGuard's proves both NodeIds, and `accept` yields a verified NodeId.
 It dials relay first, then punches to direct (D63), and falls back to the relay. A contact with no relay is reached directly, with the same handshake.
 Its API is datagram-level and path-agnostic: send and receive by link peer, path status per peer, and a handle for the node's relay config.
-`lattice-quic` opens QUIC only over a link peer, multiplexes streams and keeps TLS as a second layer. It names no relay, pin, probe or path.
+`lattice-quic` opens QUIC only over a link peer, multiplexes streams and keeps TLS as a second layer. It names no relay, probe or path.
 One owner task runs both cores (D56). The D54 dial race goes. This is a behavior change, delivered as feature PRs with tests first.
 
 ## Layers
@@ -18,7 +18,7 @@ hosts ───────────► lattice-transport  Transport / Conn: 
                          ▲ implements
 bins ──► lattice-quic    quinn-proto over link peers: connections, streams, TLS, reset key
    │                     │ PeerAddr, bytes, LinkStatus
-   └───► lattice-link    handshake, relays, pins, pings, paths, select, candidates, punching
+   └───► lattice-link    handshake, relays, pings, paths, select, candidates, punching
                          │ datagrams
          lattice-relay-proto  relay wire, RelayClient, PeerMsg (sans-IO)
 ```
@@ -32,7 +32,7 @@ Bins wire both adapters from step 5: `lattice-link` for the node's relay config 
 | `lattice-link` owns | From |
 |---|---|
 | `NetCore` with its tests, steps 1–5; deleted in step 6, `LinkCore` holds its rules | `lattice-quic` `core::netcore` |
-| Registrations, relay id checks, relay statuses, the home relay | `netcore/relays.rs`, `api.rs` (`HomeRelayHandle`, `relay_statuses`) |
+| Registrations, relay statuses, the home relay | `netcore/relays.rs`, `api.rs` (`HomeRelayHandle`, `relay_statuses`) |
 | Handshake, sessions, cookies, link peers, `PeerAddr`s (16-link-handshake.md); the session crypto in `lattice-link-session` | `core/vaddr.rs`, new |
 | Dial flow, classification, `DIAL_BUDGET`, `Reached` (was `Dialed`) | `node/relay.rs`, `api/at.rs`; `api/race.rs` is deleted |
 | Demux, `SEND`/`RECV` wrap, admission | `node/route.rs`, `Node::known_source` |
@@ -77,7 +77,7 @@ Sans-IO `LinkCore`, one caller: `Node`, in the owner task. Every call takes `&mu
 
 ## Handle
 
-`LinkHandle` (in `lattice-link`) serves the node's operator: `set_home`, `clear_home`, `test_home`, `set_direct`, the home and per-relay statuses, `reach(contact, pin) -> Reached{relay_id, kind}`, `trust(Vec<NodeId>)`, `local_addr`, `advertise_ip`. Bins hold it: `latticed` and the deck keep the pins and the relay config.
+`LinkHandle` (in `lattice-link`) serves the node's operator: `set_home`, `clear_home`, `test_home`, `set_direct`, the home and per-relay statuses, `reach(node, addr) -> Reached{peer, kind}`, `trust(Vec<NodeId>)`, `local_addr`, `advertise_ip`. Bins hold it: `latticed` and the deck keep the relay config.
 
 `trust` replaces the trusted set (16-link-handshake.md, rules 11, 14, 32). Over `MAX_TRUSTED` = 256 NodeIds it fails and keeps the previous set; it never truncates, so which peers are trusted never depends on list order. Bins push the host's full paired list, `worker/decks` in `latticed` and `deck/workers` in the deck, at start and on every change of that list; hosts never reach `lattice-link` (.rules/architecture.md). Check: `trust_replaces_the_trusted_set` (`lattice-link`), `the_trusted_set_follows_the_paired_decks` (`latticed`), `the_trusted_set_follows_the_paired_workers` (deck).
 
@@ -86,7 +86,7 @@ Deck controls (specs/10-settings.md, rules 29a, 30, 30a; specs/02-connectivity.m
 - `set_home(relay)` and `clear_home()` change the home relay live, between `none` and a relay too. `clear_home` ends the home registration. While a dial or a peer path uses it, it stays as an extra registration (16-link-handshake.md, rule 47) until unused. Both return once the statuses show the change (12-node.md, rule 19); `false` when the node is gone.
 - `home()` is a `watch::Receiver<Option<RelayStatus>>` on every node: `None` while there is no home relay. So a node bound without a relay can `set_home` later, and its host watches the same receiver. It moves only when the home status did (12-node.md, rule 19). `relay_statuses()` lists the home relay first when there is one; `RelayStatus::is_home` marks it.
 - `RelayStatus::rtt()` is the latest relay RTT sample (01-transport.md, Relay rule 30). `RelayStatus::last_ack()` is when the last `PONG` or accepted `REG_OK` came, in the link's monotonic clock. Only another `last_ack` of the same node compares with it. Each `PONG` and `REG_OK` changes it, so the home watch moves on each. The deck stamps its own clock at each change and shows the age as `Last keepalive`.
-- `test_home() -> Result<Duration, RelayTestError>` runs `Test relay` (specs/02-connectivity.md, rule 28): a `KEEPALIVE` to the home relay at once, or a `REGISTER` when unregistered. It answers the time from the call to the home relay's next `PONG` or `REG_OK`; an answer to an older `KEEPALIVE` counts too. The core's timer fails it with `relay.timeout` after `RELAY_TEST_TIMEOUT` = 5 s. A stopped home registration fails at once with its code (`relay.id_changed`, `relay.no_id`); no home relay, at once with `link.no_home`; a gone node, with `transport.closed`.
+- `test_home() -> Result<Duration, RelayTestError>` runs `Test relay` (specs/02-connectivity.md, rule 28): a `KEEPALIVE` to the home relay at once, or a `REGISTER` when unregistered. It answers the time from the call to the home relay's next `PONG` or `REG_OK`; an answer to an older `KEEPALIVE` counts too. The core's timer fails it with `relay.timeout` after `RELAY_TEST_TIMEOUT` = 5 s. No home relay fails at once with `link.no_home`; a gone node, with `transport.closed`.
 - `set_direct(Direct)` turns direct paths on or off live; `LinkConfig::with_direct` sets it at bind. Default `Direct::On`. Behavior: 13-path-control.md, rule 37.
 
 Check: `a_keepalive_pong_gives_the_relay_rtt`, `a_late_pong_gives_no_rtt_sample`, `a_second_pong_keeps_the_sample`, `an_accepted_reg_ok_is_the_last_answer`, `keepalive_now_sends_at_once_and_keeps_the_schedule` (`lattice-relay-proto` client); `a_cleared_home_ends_its_registration`, `a_cleared_home_used_by_a_peer_stays_an_extra`, `a_direct_only_node_can_set_a_home_later`, `a_keepalive_pong_gives_the_relay_rtt`, `each_pong_moves_last_ack`, `test_home_answers_the_pong_rtt`, `test_home_registers_when_unregistered`, `test_home_times_out_on_the_core_timer`, `test_home_without_a_home_fails_at_once`, `test_home_on_a_stopped_registration_fails_at_once`, `relay_test_error_codes_are_stable_and_namespaced` (`lattice-link` core); `the_home_watch_exists_without_a_relay`, `test_home_reaches_the_port`, `set_direct_reaches_the_port` (`lattice-link` handle). `direct` off: 13-path-control.md › Test plan, rule 37.
@@ -136,6 +136,27 @@ Chosen: `snow` for the handshake, built without its default resolver. A `CryptoR
 
 `boringtun`'s WireGuard was rejected: it is tied to IP tunnels and its own key types. The step-3 check passed (open question 8), so the fallback, our own Noise_IK on the same primitives, is not built. Our resolver is checked against the cacophony vector for `Noise_IK_25519_ChaChaPoly_BLAKE2s` that `snow` ships.
 
+## Connection layer (D66)
+
+Status: proposed. Crate `lattice-conn`, between the handler and `lattice-quic`.
+
+| Layer | Crate | Role |
+|---|---|---|
+| Handler | per feature (pairing, sync, apps) | Takes a connection. Names no relay, path or key |
+| Connection | `lattice-conn` (new) | `connect(target, identity) -> Connection`. Signs requests with the key the identity holds. Uses the link's punch by setting |
+| QUIC | `lattice-quic` | QUIC over a link peer. Unchanged |
+| Link | `lattice-link` | Noise_IK link peer; relay first, then direct by punch (D63). Unchanged; the dial race stays out of this layer |
+
+Rules (proposed):
+1. `target` is a `Contact` (01-pairing.md › Contact). It names the worker NodeId, which TLS and the link handshake pin.
+2. `identity` is one of two forms. `Pair{pair_id, pair_key}`: the one-time pair-key of connect info, used only to pair. `Deck{deck_id, deck_key}`: the deck's private key, used for every later connect. `pair_id` is a UUID (16 random bytes). `deck_id` is a function of the deck's public key: the NodeId itself.
+3. The library picks the scheme from the key the sender proves with. Under `Pair`, a MAC: BLAKE3 keyed hash under the pair-key over a context string, then the length-prefixed fields of the request. Under `Deck`, an ed25519 signature by the deck private key. The pair-key is random and derives from nothing. The receiver reads `pair_id` or `deck_id` first, loads the record that names (the open pairing, or the allowlist entry), and checks the signature against it. A check compares in constant time.
+4. A pairing is a `connect` with a `Pair` identity: the one request is `PairRequest{pair_id, deck_id, name, mac}`. A paired connect is a `connect` with a `Deck` identity. There is no third form, and no secret travels as such.
+5. The punch to direct is automatic: `lattice.connectivity.direct` (10-settings.md) decides it. The connection layer adds no option and no punching code.
+6. A `pair_id` or `deck_id` that the receiver does not know is refused as `transport.refused`, with nothing written.
+7. The deck signs no worker reply. The worker's identity is pinned by the link and TLS to the NodeId in the contact.
+8. Scope of the first version: the library exposes `Identity`, the `mac`/ed25519 sign and verify of a request (`Signer`, `verify_pair`, `verify_deck`) and `connect`. A paired connect is authenticated by the deck key in the link handshake and TLS; per-message signing of sync traffic is TBD.
+
 ## Edges
 
 | Step | `brickie` (`net` level unless named) | `deny.toml` |
@@ -145,7 +166,7 @@ Chosen: `snow` for the handshake, built without its default resolver. A `CryptoR
 | 3 | brick `link-session`; rules and links `link-session -> relay-proto`, `link -> link-session` (uses, and reexports for `Entropy`) | `lattice-link-session`: wrappers `lattice-link`. `lattice-relay-proto`: add `lattice-link-session`. New bans, written from the step-3 `cargo tree` and kept in step with it: `snow` and `chacha20poly1305` wrappers `lattice-link-session`; `blake2` adds `lattice-link-session`. `snow` without its default resolver uses neither. `aes-gcm` and `x25519-dalek` must not appear: a ban with no wrapper checks it. `sha2` keeps the users the tree had before the link (`ed25519-dalek`, `cranelift-codegen`, `nsh-core`, `nsh-updater`); the link adds none |
 | 4 (done on branch `feat/link-step4`) | — | `tokio`: add `lattice-link` (its first tokio code, the socket shell) |
 | 5 (done on branch `feat/link-step5`) | export `link`; root links `latticed -> net/link`, `deck -> net/link`; `hosts -> net/link` `--scope test` (`deck-core` relay and restart tests). `Node` builds its `LinkCore` with `LinkCore::with_os` or `with_seed`, so `quic` names no `link-session` item | `lattice-link`: add `latticed`, `lattice-deck` |
-| 6 (done on branch `feat/link-step6`) | `quic -> relay-proto`: rule and link go, test scope included. Root link `latticed -> net/quic` `--scope test` (the pin tests). `lattice-quic`'s node tests that build relay frames get them from `lattice-link`'s `harness` feature | `lattice-relay-proto`: wrappers `lattice-link`, `lattice-relay` |
+| 6 (done on branch `feat/link-step6`) | `quic -> relay-proto`: rule and link go, test scope included. `lattice-quic`'s node tests that build relay frames get them from `lattice-link`'s `harness` feature | `lattice-relay-proto`: wrappers `lattice-link`, `lattice-relay` |
 
 `quinn-proto` stays `lattice-quic` only, so the link never reaches QUIC. The link's `core` module imports no tokio, socket or clock (test `core_has_no_io_imports`) and takes the strict-tier lints. Step 1 moved the code unchanged, so it does not deny them: `peer.rs` divides `TICK` and the moved tests use plain arithmetic. Decided by the owner: from step 3, new link code takes the strict tier, and moved step-1 code stays untouched. Each new module root (`core/link.rs`, `harness.rs`) carries `#![deny(clippy::indexing_slicing, clippy::arithmetic_side_effects, clippy::cast_possible_truncation)]`; `core/netcore` and `core/vaddr` kept the base set until step 6 deleted them. `lattice-link-session` takes the strict tier crate-wide and has its own no-I/O test (`crate_has_no_io_imports`). Budget: 1,350 lines at step 1; 4,000 lines from step 2 (owner sign-off; open question 6); from step 3, 6,000 lines through M2.5, re-measured after M2.5 (owner sign-off; open question 11). `lattice-link-session`: 1,350 lines, its size at the split plus about 15%. Both in `scripts/check-budgets.sh` and the Budgets rows of .rules/architecture.md.
 

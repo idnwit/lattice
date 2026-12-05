@@ -229,11 +229,7 @@ impl Harness {
             .first()
             .map_or(self.peers[j].addr, MemRelay::addr);
         let node = self.peers[j].id;
-        let call = LinkCall::Reach {
-            node,
-            addr,
-            pin: None,
-        };
+        let call = LinkCall::Reach { node, addr };
         let id = self.cmd(i, Cmd::Link(call));
         match self.wait(i, id, Duration::from_secs(10)) {
             Some(Value::Link(LinkReply::Reached(r))) => r,

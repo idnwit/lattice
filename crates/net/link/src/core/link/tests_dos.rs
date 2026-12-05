@@ -83,10 +83,10 @@ fn relay_trio(trust: bool) -> (Pipe, usize, usize, usize) {
 #[test]
 fn a_trusted_peer_reconnects_through_a_flooded_relay() {
     let (mut p, r, a, b) = relay_trio(true);
-    let relay = p.relay(r).unwrap().0;
+    let relay = p.relay(r).unwrap();
     flood_via(&mut p, b, relay, 40);
     p.run_for(Duration::from_millis(20));
-    let reached = reach_at(&mut p, a, b, relay, None).unwrap();
+    let reached = reach_at(&mut p, a, b, relay).unwrap();
     assert_eq!(reached.kind(), PathKind::Relay);
     assert_eq!(p.core(b).unwrap().work().trusted, 1);
 }
@@ -96,10 +96,10 @@ fn a_trusted_peer_reconnects_through_a_flooded_relay() {
 #[test]
 fn an_untrusted_key_never_takes_the_trusted_share() {
     let (mut p, r, a, b) = relay_trio(false);
-    let relay = p.relay(r).unwrap().0;
+    let relay = p.relay(r).unwrap();
     flood_via(&mut p, b, relay, 40);
     p.run_for(Duration::from_millis(20));
-    assert!(reach_at(&mut p, a, b, relay, None).is_ok());
+    assert!(reach_at(&mut p, a, b, relay).is_ok());
     assert_eq!(p.core(b).unwrap().work().trusted, 0);
     assert!(
         !sent(&p, COOKIE_REPLY).is_empty(),
@@ -112,7 +112,7 @@ fn an_untrusted_key_never_takes_the_trusted_share() {
 #[test]
 fn a_replayed_tag_falls_through_to_the_proven_share() {
     let (mut p, r, a, b) = relay_trio(true);
-    let relay = p.relay(r).unwrap().0;
+    let relay = p.relay(r).unwrap();
     // Catch one tagged INIT from a to b on its way through the relay.
     p.set_filter(move |f| {
         if super::tests::kind(f) == INIT && f.from == relay {
@@ -127,7 +127,6 @@ fn a_replayed_tag_falls_through_to_the_proven_share() {
         LinkCall::Reach {
             node: p.id(b).unwrap(),
             addr: relay,
-            pin: None,
         },
     );
     p.run_for(Duration::from_millis(100));
@@ -160,12 +159,12 @@ fn a_replayed_tag_falls_through_to_the_proven_share() {
 #[test]
 fn a_tag_check_tries_only_the_sources_keys() {
     let (mut p, r, a, b) = relay_trio(true);
-    let relay = p.relay(r).unwrap().0;
+    let relay = p.relay(r).unwrap();
     flood_via(&mut p, b, relay, 40);
     p.run_for(Duration::from_millis(20));
     let tags = p.core(b).unwrap().work().tags;
     assert_eq!(tags, 0, "case=raw INITs from unknown addresses");
-    assert!(reach_at(&mut p, a, b, relay, None).is_ok());
+    assert!(reach_at(&mut p, a, b, relay).is_ok());
     assert_eq!(
         p.core(b).unwrap().work().tags,
         1,

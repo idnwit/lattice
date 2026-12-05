@@ -7,14 +7,10 @@ use std::time::Duration;
 
 mod answer;
 mod event;
-pub use event::{ClientEvent, IdError};
+pub use event::ClientEvent;
 
 /// Keepalive period. Many home NATs drop UDP mappings after ~30 s (01, Relay rule 3).
 pub const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(25);
-
-/// Consecutive `REGISTER` attempts that bring only mismatched relay ids before the client
-/// stops (01-transport.md, Relay rule 28; proposed). A `REG_OK` resets the count.
-pub const ID_MISMATCH_LIMIT: u8 = 3;
 
 /// Re-register when no `REG_OK` or `PONG` came for this long (01, Relay rule 13).
 pub const SILENCE_LIMIT: Duration = Duration::from_secs(60);
@@ -27,25 +23,20 @@ pub const REGISTER_RETRY: Duration = Duration::from_secs(5);
 /// Relay rule 30; specs/02-connectivity.md, rule 26; proposed).
 pub const RTT_SAMPLE_MAX: Duration = Duration::from_secs(5);
 
-/// Registration FSM for one relay. Never stops registering (01, Paths rule 4), except on a
-/// relay id error (Relay rules 26 and 28). It owns the registration's one retry timer.
+/// Registration FSM for one relay. Never stops registering (01, Paths rule 4). It owns the
+/// registration's one retry timer.
 ///
 /// Driver loop: on each deadline call [`RelayClient::poll_register`] (then
 /// [`RelayClient::register`] when it says so) and [`RelayClient::poll_keepalive`]. On a
 /// network change, a wake, a send failure or a dead path, call [`RelayClient::suspect`].
 #[derive(Debug)]
 pub struct RelayClient {
-    /// The pin, or the id in a peer's address. `None` until a `COOKIE` brings one (rule 26).
-    expected: Option<NodeId>,
     state: State,
     /// Nonces of the last two `REGISTER`s, newest first. A `REG_OK` for either counts; a
     /// `COOKIE` only for the newest (rules 15, 22; 10-netcore.md, rule 13).
     nonces: [Option<[u8; 16]>; 2],
-    /// Cookie for the next `REGISTER`; all-zero until the relay sends one (rules 18, 22),
-    /// and while no id is expected (rule 25).
+    /// Cookie for the next `REGISTER`; all-zero until the relay sends one (rules 18, 22, 25).
     cookie: [u8; 16],
-    /// `COOKIE`s with another relay id since the last `REG_OK` (rule 28).
-    mismatches: u8,
     /// The wait after the next due `REGISTER`: [`REGISTER_FAST`], doubling up to
     /// [`REGISTER_RETRY`]. [`RelayClient::suspect`] restarts it.
     wait: Duration,
@@ -71,23 +62,23 @@ enum State {
         /// `REG_OK` (10-netcore.md, rule 4).
         retry_at: Option<Duration>,
     },
-    /// A relay id error: nothing is sent any more.
-    Stopped(IdError),
+}
+
+impl Default for RelayClient {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl RelayClient {
-    /// A client for a relay whose key is `expected`: the pin or the id in a peer's address.
-    /// `None` learns the id from the first `COOKIE` (Relay rules 25–26). Starts
-    /// unregistered, with a `REGISTER` due at once.
-    pub fn new(expected: Option<NodeId>) -> Self {
+    /// A client for one relay. Starts unregistered, with a `REGISTER` due at once.
+    pub fn new() -> Self {
         Self {
-            expected,
             state: State::Unregistered {
                 retry_at: Duration::ZERO,
             },
             nonces: [None; 2],
             cookie: [0; 16],
-            mismatches: 0,
             wait: REGISTER_FAST,
             keepalive_at: None,
             rtt: None,
@@ -124,44 +115,23 @@ impl RelayClient {
         matches!(self.state, State::Registered { .. })
     }
 
-    /// The relay id this client registers with: expected, or learned from a `COOKIE`.
-    pub fn relay_id(&self) -> Option<NodeId> {
-        self.expected
-    }
-
-    /// The relay id error that stopped this client, if any.
-    pub fn stopped(&self) -> Option<IdError> {
-        match self.state {
-            State::Stopped(e) => Some(e),
-            State::Unregistered { .. } | State::Registered { .. } => None,
-        }
-    }
-
-    /// `COOKIE`s with another relay id since the last `REG_OK` (Relay rule 28).
-    pub fn id_mismatches(&self) -> u8 {
-        self.mismatches
-    }
-
     /// Our public address as the relay saw it in the last `REG_OK`, while registered.
     pub fn observed(&self) -> Option<ObservedAddr> {
         match self.state {
             State::Registered { observed, .. } => Some(observed),
-            State::Unregistered { .. } | State::Stopped(_) => None,
+            State::Unregistered { .. } => None,
         }
     }
 
     /// Builds a signed `REGISTER`. `nonce` and `ts` (UNIX seconds) come from the driver.
     /// A `REG_OK` echoing this `nonce` or the one before is accepted afterwards (rule 15).
     ///
-    /// Without an expected id it signs over an all-zero `relay_id` and sends an all-zero
-    /// cookie, so the relay answers `COOKIE` before it checks the signature (rule 25).
+    /// The signature is by the node key over `nonce || ts || cookie` (rule 27; D65). Without a
+    /// cookie it sends the all-zero one, so the relay answers `COOKIE` first (rule 25).
     pub fn register(&mut self, key: &NodeKey, nonce: [u8; 16], ts: u64, out: &mut Vec<u8>) {
         self.nonces = [Some(nonce), self.nonces[0]];
-        let (relay_id, cookie) = match self.expected {
-            Some(id) => (*id.as_bytes(), self.cookie),
-            None => ([0; 32], [0; 16]),
-        };
-        let sig = key.sign(&register_signed(&relay_id, nonce, ts, cookie));
+        let cookie = self.cookie;
+        let sig = key.sign(&register_signed(nonce, ts, cookie));
         encode(
             &RelayMsg::Register {
                 node_id: key.node_id(),
@@ -191,7 +161,7 @@ impl RelayClient {
                 *retry = Some(next);
                 true
             }
-            State::Unregistered { .. } | State::Registered { .. } | State::Stopped(_) => false,
+            State::Unregistered { .. } | State::Registered { .. } => false,
         };
         if due {
             self.wait = self.wait.saturating_mul(2).min(REGISTER_RETRY);
@@ -202,12 +172,10 @@ impl RelayClient {
     /// The registration may be dead: a network change, a wake, a local send failure, or a
     /// dead relay path (10-netcore.md, rules 11, 13, 18). A `REGISTER` is due now, and the
     /// waits restart at [`REGISTER_FAST`]. The token stays until the matching `REG_OK`.
-    /// Never after a stop.
     pub fn suspect(&mut self, now: Duration) {
         match &mut self.state {
             State::Unregistered { retry_at } => *retry_at = now,
             State::Registered { retry_at, .. } => *retry_at = Some(now),
-            State::Stopped(_) => return,
         }
         self.wait = REGISTER_FAST;
     }
@@ -217,15 +185,11 @@ impl RelayClient {
         match self.state {
             State::Unregistered { .. } => true,
             State::Registered { retry_at, .. } => retry_at.is_some(),
-            State::Stopped(_) => false,
         }
     }
 
     /// Handles a relay datagram from the relay address. Bad datagrams are dropped silently.
     pub fn on_datagram(&mut self, now: Duration, bytes: &[u8]) -> Option<ClientEvent> {
-        if self.stopped().is_some() {
-            return None;
-        }
         match decode(bytes).ok()? {
             RelayMsg::RegOk {
                 token,
@@ -234,11 +198,7 @@ impl RelayClient {
                 ..
             } => self.on_reg_ok(now, token, observed, nonce),
             RelayMsg::Pong { observed: seen } => self.on_pong(now, seen),
-            RelayMsg::Cookie {
-                cookie,
-                nonce,
-                relay_id,
-            } => self.on_cookie(now, cookie, nonce, relay_id),
+            RelayMsg::Cookie { cookie, nonce } => self.on_cookie(now, cookie, nonce),
             RelayMsg::Recv { src, .. } => Some(ClientEvent::Packet {
                 src,
                 packet: RECV_HEADER_LEN..bytes.len(),
@@ -277,9 +237,8 @@ impl RelayClient {
     }
 
     /// Next time [`RelayClient::poll_register`] or [`RelayClient::poll_keepalive`] must run.
-    /// `None` once stopped.
-    pub fn next_deadline(&self) -> Option<Duration> {
-        Some(match self.state {
+    pub fn next_deadline(&self) -> Duration {
+        match self.state {
             State::Unregistered { retry_at } => retry_at,
             State::Registered {
                 next_keepalive,
@@ -290,8 +249,7 @@ impl RelayClient {
                 let due = next_keepalive.min(last_heard.saturating_add(SILENCE_LIMIT));
                 retry_at.map_or(due, |at| due.min(at))
             }
-            State::Stopped(_) => return None,
-        })
+        }
     }
 
     /// Makes the next `REGISTER` due at `now`, registered or not. The wait stays.
@@ -299,7 +257,6 @@ impl RelayClient {
         match &mut self.state {
             State::Unregistered { retry_at } => *retry_at = now,
             State::Registered { retry_at, .. } => *retry_at = Some(now),
-            State::Stopped(_) => {}
         }
     }
 
@@ -308,7 +265,6 @@ impl RelayClient {
         match self.state {
             State::Unregistered { retry_at } => Some(retry_at),
             State::Registered { retry_at, .. } => retry_at,
-            State::Stopped(_) => None,
         }
     }
 

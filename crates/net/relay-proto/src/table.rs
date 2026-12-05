@@ -12,6 +12,10 @@ pub(crate) struct Registration {
     node_id: NodeId,
     addr: SocketAddr,
     expires: Duration,
+    /// When the binding was made (status page, bins/relay README).
+    since: Duration,
+    /// When the last `KEEPALIVE` from the bound address arrived, or the binding time.
+    last_keepalive: Duration,
 }
 
 impl Registration {
@@ -23,6 +27,21 @@ impl Registration {
     /// Source address bound to the token.
     pub(crate) fn addr(&self) -> SocketAddr {
         self.addr
+    }
+
+    /// Binding time.
+    pub(crate) fn since(&self) -> Duration {
+        self.since
+    }
+
+    /// Last `KEEPALIVE` from the bound address (or the binding time).
+    pub(crate) fn last_keepalive(&self) -> Duration {
+        self.last_keepalive
+    }
+
+    /// Expiry time on the relay's monotonic clock.
+    pub(crate) fn expires(&self) -> Duration {
+        self.expires
     }
 
     fn live(&self, now: Duration) -> bool {
@@ -69,6 +88,8 @@ impl TokenTable {
                 node_id,
                 addr,
                 expires,
+                since: now,
+                last_keepalive: now,
             },
         );
     }
@@ -110,7 +131,16 @@ impl TokenTable {
     pub(crate) fn refresh(&mut self, token: Token, now: Duration, ttl: Duration) {
         if let Some(r) = self.by_token.get_mut(&token) {
             r.expires = now.saturating_add(ttl);
+            r.last_keepalive = now;
         }
+    }
+
+    /// Every live registration, in node-id order.
+    pub(crate) fn live_all(&self, now: Duration) -> impl Iterator<Item = &Registration> {
+        self.by_node
+            .values()
+            .filter_map(move |t| self.by_token.get(t))
+            .filter(move |r| r.live(now))
     }
 
     /// Drops expired entries. Call on a timer.

@@ -5,9 +5,9 @@
 mod config;
 mod control;
 mod files;
+mod logs;
 mod packages;
 mod pair;
-mod pins;
 mod relay;
 mod runtime;
 mod trust;
@@ -25,6 +25,7 @@ use lattice_control::{Key, Layers, RELAY_ENV, Request};
 use lattice_files::{DirLock, LockError};
 use lattice_key::{NodeKey, SecretKeyBytes};
 use lattice_quic::QuicTransport;
+use lattice_transport::Transport as _;
 use lattice_worker::{BootEpoch, DecksFile, PeerPolicy, ProcClient, WorkerHost};
 
 use files::WorkerFiles;
@@ -53,7 +54,7 @@ struct Args {
     /// UDP address to listen on (`listen.addr`; default `0.0.0.0:7441`).
     #[arg(long)]
     listen: Option<String>,
-    /// Home relay URL `udp://[<id>@]host:port` or `none` (`relay.addr`; beats
+    /// Home relay URL `udp://host:port` or `none` (`relay.addr`; beats
     /// `$LATTICE_RELAY` and the config file).
     #[arg(long)]
     relay: Option<String>,
@@ -64,11 +65,10 @@ struct Args {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
-        .init();
+    let data = data_dir()?;
+    init_logs(&data)?;
     let args = Args::parse();
-    let worker = data_dir()?.join("worker");
+    let worker = data.join("worker");
     let layers = layers(args.relay.as_deref(), args.listen.as_deref())?;
     let proc_sock = args
         .proc_sock
@@ -76,6 +76,29 @@ async fn main() -> anyhow::Result<()> {
     // The runtime dir holds `proc.sock`: refused unless private (specs/01-pairing.md, Files).
     runtime_dir()?;
     serve(&worker, layers, &proc_sock).await
+}
+
+/// Stderr as before (`RUST_LOG`), plus `<data dir>/logs/worker.log` at `logs::FILE_LEVEL` (specs/12-logs.md).
+fn init_logs(data: &Path) -> anyhow::Result<()> {
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::util::SubscriberInitExt;
+    use tracing_subscriber::{EnvFilter, Layer, filter::filter_fn, fmt};
+
+    let dir = private_dir(&data.join("logs"))?;
+    let file = logs::LogDir::new(&dir, logs::SOURCE, logs::MAX_BYTES);
+    let stderr = fmt::layer().with_filter(EnvFilter::from_default_env());
+    let to_file = fmt::layer()
+        .event_format(logs::LineFormat)
+        .with_ansi(false)
+        .with_writer(file)
+        .with_filter(filter_fn(|meta| {
+            logs::passes(logs::Level::from_tracing(meta.level()), logs::FILE_LEVEL)
+        }));
+    tracing_subscriber::registry()
+        .with(stderr)
+        .with(to_file)
+        .init();
+    Ok(())
 }
 
 /// The flag and environment layers of the worker config (specs/10-settings.md, rule 33).
@@ -119,7 +142,7 @@ async fn serve(worker: &Path, layers: Layers, proc_sock: &Path) -> anyhow::Resul
     // 2. Key.
     let key = load_or_create_key(&worker.join("node.key"))?;
     // 3. Control socket: served from now on; config requests need nothing below, and
-    // `AddDeck` waits for the transport (step 5).
+    // `Pair` waits for the transport (step 5).
     let listener = control::bind(&worker.join(lattice_control::SOCKET_FILE))?;
     let (pairing, slot) = watch::channel(None);
     tokio::spawn(control::serve(
@@ -137,10 +160,10 @@ async fn serve(worker: &Path, layers: Layers, proc_sock: &Path) -> anyhow::Resul
     })?;
     // 5. The link and QUIC, at the configured home relay or direct.
     let resolved = files.current();
-    let (config, home) = relay::link_config(key, &resolved).await?;
+    let config = relay::link_config(key, &resolved).await?;
     let (parts, link) = lattice_link::bind(config).await?;
     let transport = Arc::new(QuicTransport::start(parts)?);
-    tokio::spawn(relay::follow(files.clone(), link.clone(), resolved, home));
+    tokio::spawn(relay::follow(files.clone(), link.clone(), resolved));
     let addr = link.local_addr();
     // Follows edits of the allowlist file; revoked decks' connections close (rule 13).
     let (policy, follower) = PeerPolicy::allow_file(decks);
@@ -149,18 +172,36 @@ async fn serve(worker: &Path, layers: Layers, proc_sock: &Path) -> anyhow::Resul
     if let Some(paired) = policy.paired() {
         tokio::spawn(trust::follow(link.clone(), paired));
     }
-    // Pairing is served from now on (specs/01-pairing.md, rule 5).
-    let ready = pair::Pairing::new(transport.clone(), link, files);
-    pairing.send_replace(Some(Arc::new(ready)));
+    let open = serve_pairing(&files, link, transport.local_id(), &pairing);
     let engine = lattice_wasm::engine().map_err(|e| anyhow::anyhow!(e.code()))?;
     // 6. Install the cached packages.
     let cache = private_dir(&worker.join("packages"))?;
     let loader = packages::package_loader(engine, cache.clone());
     let apps = packages::cached_packages(&cache, &loader, epoch);
-    let host = WorkerHost::new(transport, proc, policy, apps, loader);
+    let host = WorkerHost::new(transport, proc, policy, apps, loader).with_pairing(open);
     // 7. Serve.
     tracing::info!(%addr, "worker listening; allowlisted decks only");
     run_host(host, owner_ended).await
+}
+
+/// Pairing is served from now on (specs/01-pairing.md, rules 1–4; D66): a deck that pairs is
+/// saved to `worker/decks`, and the host serves its connection. Publishes the control
+/// socket's side to `slot` and returns the host's.
+fn serve_pairing(
+    files: &WorkerFiles,
+    link: lattice_link::LinkHandle,
+    worker: lattice_key::NodeId,
+    slot: &watch::Sender<Option<Arc<pair::Pairing>>>,
+) -> lattice_worker::Pairing {
+    let save_files = files.clone();
+    let save: lattice_worker::SaveFn = Arc::new(move |deck, name| {
+        let files = save_files.clone();
+        Box::pin(async move { files.add_deck(deck, name).await })
+    });
+    let open = lattice_worker::Pairing::spawn(save);
+    let ready = pair::Pairing::new(worker, link, files.clone(), open.clone());
+    slot.send_replace(Some(Arc::new(ready)));
+    open
 }
 
 /// Serves until the transport closes, or fails once the worker-files owner ended: a dead
@@ -179,16 +220,16 @@ async fn run_host(
     }
 }
 
-/// The control socket's handler: `AddDeck` pairs, config requests go to the worker-files
+/// The control socket's handler: `Pair` opens a pairing, config requests go to the worker-files
 /// owner.
 fn handler(
     files: WorkerFiles,
     slot: pair::PairingSlot,
 ) -> impl Fn(Request) -> control::ReplyFuture + Send + Sync + 'static {
     move |req| match req {
-        Request::AddDeck { code, name } => {
+        Request::Pair { name } => {
             let slot = slot.clone();
-            Box::pin(async move { Some(pair::add_deck(slot, code, name).await) })
+            Box::pin(async move { Some(pair::pair(slot, name).await) })
         }
         req => {
             let files = files.clone();

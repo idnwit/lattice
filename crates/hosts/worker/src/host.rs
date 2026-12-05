@@ -16,6 +16,7 @@ mod core;
 
 use crate::apps::{AppsRunner, PackageLoader};
 use crate::error::WorkerError;
+use crate::pairing::Pairing;
 use crate::policy::PeerPolicy;
 use crate::proc_client::ProcClient;
 use lattice_proc_ipc::{Reply, Request};
@@ -32,6 +33,7 @@ pub struct WorkerHost<T> {
     policy: PeerPolicy,
     apps: AppsRunner,
     loader: PackageLoader,
+    pairing: Option<Pairing>,
 }
 
 impl<T> std::fmt::Debug for WorkerHost<T> {
@@ -58,7 +60,16 @@ impl<T: Transport + 'static> WorkerHost<T> {
             policy,
             apps,
             loader,
+            pairing: None,
         }
+    }
+
+    /// Serves pairings through `pairing`: an unknown NodeId is served as a pairing while one
+    /// is open, and refused at once otherwise (specs/01-pairing.md, rule 8).
+    #[must_use]
+    pub fn with_pairing(mut self, pairing: Pairing) -> Self {
+        self.pairing = Some(pairing);
+        self
     }
 
     /// Runs until the transport closes.
@@ -75,6 +86,7 @@ impl<T: Transport + 'static> WorkerHost<T> {
             policy,
             mut apps,
             loader,
+            pairing,
         } = self;
         let worker = transport.local_id();
         proc.send(&Request::List).await?;
@@ -92,7 +104,7 @@ impl<T: Transport + 'static> WorkerHost<T> {
         let (events, mut inbox) = mpsc::channel(EVENT_QUEUE);
         // Revoked decks' connections close (rule 13): the caller runs the policy's
         // `AllowlistFollower`.
-        let mut accept = tokio::spawn(conn::accept_loop(transport, policy, events));
+        let mut accept = tokio::spawn(conn::accept_loop(transport, policy, events, pairing));
         loop {
             tokio::select! {
                 ev = inbox.recv() => core.on_event(ev).await?,

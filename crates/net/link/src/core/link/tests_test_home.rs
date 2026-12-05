@@ -10,9 +10,8 @@
 use super::home::RELAY_TEST_TIMEOUT;
 use super::tests::Pipe;
 use super::*;
-use crate::core::relay::{Registration, RelayError};
+use crate::core::relay::Registration;
 use crate::harness::Fate;
-use lattice_key::{NodeKey, SecretKeyBytes};
 
 const SEC: Duration = Duration::from_secs(1);
 const MS: Duration = Duration::from_millis(1);
@@ -51,7 +50,7 @@ fn registered() -> (Pipe, usize, SocketAddr) {
     p.add_relay(50);
     let a = p.add_node(1, Some(0));
     p.run_for(SEC);
-    let (relay, _) = p.relay(0).unwrap();
+    let relay = p.relay(0).unwrap();
     (p, a, relay)
 }
 
@@ -81,7 +80,7 @@ fn test_home_registers_when_unregistered() {
     let mut p = Pipe::new();
     p.add_relay(50);
     let a = p.add_node(1, None);
-    let (relay, id) = p.relay(0).unwrap();
+    let relay = p.relay(0).unwrap();
     // The relay stays silent until the test, so the home stays unregistered.
     p.set_filter(move |f| {
         if f.from == relay {
@@ -90,7 +89,7 @@ fn test_home_registers_when_unregistered() {
             Fate::Deliver
         }
     });
-    super::tests_home::set_home(&mut p, a, Some(HomeRelay::new(relay, id)));
+    super::tests_home::set_home(&mut p, a, Some(HomeRelay::new(relay)));
     p.run_for(3 * SEC);
     let status = p.core(a).unwrap().relay_statuses()[0];
     assert_eq!(status.registration(), Registration::Registering);
@@ -157,29 +156,6 @@ fn test_home_without_a_home_fails_at_once() {
     assert_eq!(got.unwrap().unwrap_err().code(), "link.no_home");
 }
 
-/// Rule 28: a stopped home registration fails at once with its own code.
-#[test]
-fn test_home_on_a_stopped_registration_fails_at_once() {
-    let mut p = Pipe::new();
-    p.add_relay(50);
-    let a = p.add_node(1, None);
-    let (relay, _) = p.relay(0).unwrap();
-    let other = NodeKey::from_secret(SecretKeyBytes::new([77; 32])).node_id();
-    super::tests_home::set_home(&mut p, a, Some(HomeRelay::new(relay, other)));
-    p.run_for(120 * SEC);
-    let status = p.core(a).unwrap().relay_statuses()[0];
-    assert_eq!(
-        status.registration(),
-        Registration::Failed(RelayError::IdChanged)
-    );
-    let got = test_home(&mut p, a, Duration::ZERO);
-    assert_eq!(
-        got,
-        Some(Err(RelayTestError::Stopped(RelayError::IdChanged)))
-    );
-    assert_eq!(got.unwrap().unwrap_err().code(), "relay.id_changed");
-}
-
 /// Runs `SetHome(relay)` on node `i` during a pending test: the test's answer in the same
 /// step, `None` while it still pends.
 fn set_home_mid_test(
@@ -222,7 +198,7 @@ fn test_home_pending_when_home_is_cleared_fails_no_home() {
 fn test_home_pending_when_home_moves_fails_timeout() {
     let (mut p, a, relay) = registered();
     p.add_relay(51);
-    let (other, other_id) = p.relay(1).unwrap();
+    let other = p.relay(1).unwrap();
     p.set_filter(move |f| {
         if f.from == relay {
             Fate::Drop
@@ -230,7 +206,7 @@ fn test_home_pending_when_home_moves_fails_timeout() {
             Fate::Deliver
         }
     });
-    let got = set_home_mid_test(&mut p, a, Some(HomeRelay::new(other, other_id)));
+    let got = set_home_mid_test(&mut p, a, Some(HomeRelay::new(other)));
     assert_eq!(got, Some(Err(RelayTestError::Timeout)));
     assert_eq!(got.unwrap().unwrap_err().code(), "relay.timeout");
     // The new home registers; no second answer comes for the ended test.

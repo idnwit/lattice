@@ -7,10 +7,10 @@ Pairing over it: [01-pairing.md](01-pairing.md). Config over it: [10-settings.md
 ## Summary
 
 Only the process that holds a node key uses it (D53). On a worker that is `latticed`.
-The `lattice` CLI (`add-deck`, `config`) sends one request over a Unix socket in the data dir and gets one reply.
+The `lattice` CLI (`pair`, `config`) sends one request over a Unix socket in the data dir and gets one reply.
 One `latticed` and one deck GUI run per data dir.
 
-Implemented: rules 1, 3–13 and the `Config*` messages (M2.11), `AddDeck` and rule 2 (M2.9), in `lattice-control`, `latticed`, `lattice`, and `lattice-deck`. TBD: rule 2 says the second deck focuses the first; it only exits for now (Open questions).
+Implemented: rules 1, 3–13 and the `Config*` messages (M2.11), `AddDeck` (M2.9, replaced by `Pair` with D66) and rule 2 (M2.9), in `lattice-control`, `latticed`, `lattice`, and `lattice-deck`. TBD: rule 2 says the second deck focuses the first; it only exits for now (Open questions).
 
 ## Behavior
 
@@ -44,7 +44,7 @@ Implemented: rules 1, 3–13 and the `Config*` messages (M2.11), `AddDeck` and r
 
 | Request (CLI → `latticed`) | Reply | Use |
 |---|---|---|
-| `AddDeck{code: String (≤ 1024 bytes), name: Option<String>}` | `Paired{deck: NodeId, name: String, contact: Contact}` or `Failed{code}` | `lattice add-deck` (01-pairing.md, CLI) |
+| `Pair{name: Option<String>}` | `Connect{info: String (≤ 1024 bytes)}` or `Failed{code}` | `lattice pair` (01-pairing.md, CLI; D66) |
 | `ConfigList` | `Config{entries: [{key, value, source}]}` | `lattice config list` (10-settings.md, rule 41) |
 | `ConfigGet{key: String}` | `Config{entries}` with one entry, or `Failed{config.unknown_key}` | `lattice config get` |
 | `ConfigSet{key: String, value: String}` | `Config{entries}` with the new entry, or `Failed{config.unknown_key \| config.invalid_value}` | `lattice config set` (10-settings.md, rule 43) |
@@ -53,7 +53,7 @@ Implemented: rules 1, 3–13 and the `Config*` messages (M2.11), `AddDeck` and r
 
 - `source` is one of `flag`, `env`, `file`, `default`.
 - `base_hash` is the blake3 hash of the file the CLI read.
-- The `code` field of `AddDeck` carries the invite secret: `latticed` never logs it.
+- The `info` field of `Connect` carries the pair-key: `latticed` never logs it.
 - `Failed{code}` holds only the stable code, no detail. Postcard has no optional trailing field: a new field changes the frame, and an older CLI reads it as `control.malformed`. So the CLI renders the detail from its own request (10-settings.md, rule 46). TBD: carry a detail on the wire, behind a new version byte (rule 6)?
 
 ### Codes

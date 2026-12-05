@@ -20,5 +20,5 @@ printf '\nDigest (pull by digest to pin this exact build):\n\n'
 printf '```\n%s@%s\n```\n\n' "$IMAGE" "$DIGEST"
 printf '```sh\ndocker pull %s\n' "$first"
 printf 'docker run -d -p 7400:7400/udp -v lattice-relay:/data %s\n```\n\n' "$first"
-printf 'Keep the `lattice-relay` volume: the relay key in `/data/relay.key` defines its NodeId.\n'
+printf 'Keep the `lattice-relay` volume: it holds `/data/relay.key`. The key defines no identity (D65); nodes need nothing when it changes.\n'
 printf '<!-- /relay-image -->\n'

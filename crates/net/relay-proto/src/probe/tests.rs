@@ -2,16 +2,11 @@
 
 use super::*;
 use crate::Token;
-use crate::codec::{RelayMsg, decode, encode};
+use crate::codec::{RelayMsg, encode};
 use crate::engine::{DEFAULT_TTL, EngineOutput, Now, RelayEngine};
-use lattice_key::{NodeKey, SecretKeyBytes};
 use std::time::Duration;
 
-fn relay_id() -> NodeId {
-    NodeKey::from_secret(SecretKeyBytes::new([7; 32])).node_id()
-}
-
-/// Relay invariant 13: a probe names no node, and a relay answers it with its id.
+/// Relay invariant 13: a probe names no node, and a relay answers it with a 33-byte `COOKIE`.
 #[test]
 fn a_probe_carries_no_node_identity() {
     let mut out = Vec::new();
@@ -22,42 +17,34 @@ fn a_probe_carries_no_node_identity() {
     assert_eq!(node_id, &[0; 32][..], "no node id");
     assert_eq!(nonce, &[3; 16][..]);
     assert_eq!(sig_and_cookie, &[0; 80][..], "no signature, no cookie");
-    let mut relay = RelayEngine::new(relay_id(), DEFAULT_TTL, [42; 32]);
+    let mut relay = RelayEngine::new(DEFAULT_TTL, [42; 32]);
     let src = "192.0.2.1:4000".parse().unwrap();
     let now = Now::new(Duration::ZERO, 1);
     let EngineOutput::Reply(t) = relay.handle(now, src, &out, Token::from_bytes([1; 8])) else {
         panic!("the relay must answer a probe");
     };
     assert_eq!(t.dst(), src);
-    assert_eq!(
-        probe_answer(t.bytes(), &[[9; 16], [3; 16]]),
-        Some(ProbeAnswer::Relay(relay_id()))
-    );
+    assert_eq!(t.bytes().len(), 33, "rule 21");
+    assert!(is_probe_answer(t.bytes(), &[[9; 16], [3; 16]]));
 }
 
 /// Rule 19a step 4: only a `COOKIE` that echoes a probe's nonce answers it.
 #[test]
 fn only_a_cookie_with_a_probe_nonce_answers() {
-    let cookie = |nonce, relay_id| {
+    let cookie = |nonce| {
         let mut out = Vec::new();
-        let msg = RelayMsg::Cookie {
-            cookie: [5; 16],
-            nonce,
-            relay_id,
-        };
-        encode(&msg, &mut out);
+        encode(
+            &RelayMsg::Cookie {
+                cookie: [5; 16],
+                nonce,
+            },
+            &mut out,
+        );
         out
     };
     let nonces = [[1; 16], [2; 16]];
-    let with_id = cookie([2; 16], Some(relay_id()));
-    assert_eq!(
-        probe_answer(&with_id, &nonces),
-        Some(ProbeAnswer::Relay(relay_id()))
-    );
-    let no_id = cookie([1; 16], None);
-    assert_eq!(probe_answer(&no_id, &nonces), Some(ProbeAnswer::RelayNoId));
-    let other = cookie([3; 16], Some(relay_id()));
-    assert_eq!(probe_answer(&other, &nonces), None, "another nonce");
-    assert_eq!(probe_answer(&[0x40, 1, 2], &nonces), None, "QUIC");
-    assert!(decode(&with_id).is_ok());
+    assert!(is_probe_answer(&cookie([2; 16]), &nonces));
+    assert!(is_probe_answer(&cookie([1; 16]), &nonces));
+    assert!(!is_probe_answer(&cookie([3; 16]), &nonces), "another nonce");
+    assert!(!is_probe_answer(&[0x40, 1, 2], &nonces), "QUIC");
 }

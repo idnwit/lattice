@@ -182,7 +182,7 @@ pub async fn bind(cfg: LinkConfig) -> Result<(LinkParts, LinkHandle), TransportE
     let local_addr = socket.local_addr().map_err(io)?;
     let first = cfg
         .home
-        .map(|h| RelayStatus::home(h.addr(), h.relay_id(), Registration::Registering));
+        .map(|h| RelayStatus::home(h.addr(), Registration::Registering));
     let (all_tx, all) = watch::channel(first.into_iter().collect());
     let (home_tx, home) = watch::channel(first);
     let (calls_tx, calls) = mpsc::channel(CALL_CAPACITY);
@@ -240,22 +240,16 @@ impl LinkHandle {
         )
     }
 
-    /// Reaches `node` at a contact's resolved `host:port` with the host's pin for it, if any
-    /// (16-link-handshake.md, rules 42–50): a session `Transport::connect` then uses
-    /// (15-link.md, rule 19). The link keeps no contact or pin past the call.
+    /// Reaches `node` at a contact's resolved `host:port` (16-link-handshake.md, rules 42–50):
+    /// a session `Transport::connect` then uses (15-link.md, rule 19). The link keeps no
+    /// contact past the call.
     ///
     /// # Errors
     ///
-    /// `relay.id_mismatch` when the relay at `addr` shows another id than `pin`, else
-    /// `transport.unreachable` at the dial budget; [`TransportError::Closed`] when the
-    /// node is gone.
-    pub async fn reach(
-        &self,
-        node: NodeId,
-        addr: SocketAddr,
-        pin: Option<NodeId>,
-    ) -> Result<Reached, TransportError> {
-        match self.ask(LinkCall::Reach { node, addr, pin }).await? {
+    /// `transport.unreachable` at the dial budget; [`TransportError::Closed`] when the node
+    /// is gone.
+    pub async fn reach(&self, node: NodeId, addr: SocketAddr) -> Result<Reached, TransportError> {
+        match self.ask(LinkCall::Reach { node, addr }).await? {
             LinkReply::Reached(r) => r,
             LinkReply::Trusted(_)
             | LinkReply::HomeSet
@@ -290,8 +284,7 @@ impl LinkHandle {
         wait.await.map_err(|_| TransportError::Closed)
     }
 
-    /// The home registration's status, updated on each change: the relay id once pinned
-    /// (specs/10-settings.md, rule 39), a relay id error. `None` while there is no home
+    /// The home registration's status, updated on each change. `None` while there is no home
     /// relay; the watch lives as long as the node, across [`Self::set_home`] and
     /// [`Self::clear_home`] (15-link.md › Handle).
     pub fn home(&self) -> watch::Receiver<Option<RelayStatus>> {

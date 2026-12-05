@@ -2,8 +2,8 @@
 // Binaries may print (.rules/engineering.md, Lints).
 #![allow(clippy::print_stdout)]
 
-mod add_deck;
 mod config;
+mod pair;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -37,9 +37,8 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Cmd {
-    /// Pair this worker with a deck. Reads the invite code from stdin:
-    /// `echo <code> | lattice add-deck`, or type it at the prompt.
-    AddDeck {
+    /// Open a pairing and print the connect info to paste into the deck.
+    Pair {
         /// This worker's name, shown on the deck. Default: `name` in `config.toml`, else
         /// the host name.
         #[arg(long)]
@@ -71,7 +70,7 @@ async fn main() -> ExitCode {
 async fn run(cmd: Cmd) -> anyhow::Result<()> {
     let dir = data_dir()?;
     match cmd {
-        Cmd::AddDeck { name } => add_deck::run(name, &dir).await,
+        Cmd::Pair { name } => pair::run(name, &dir).await,
         Cmd::Config { cmd } => config::run(cmd, &dir).await,
     }
 }

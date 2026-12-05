@@ -208,7 +208,7 @@ One tag table serves every message:
   6. Install the cached packages.
   7. Serve.
 - Between steps 1 and 2, `latticed` reads `config.toml`; an invalid file exits with its code (specs/10-settings.md, rule 36). The control socket serves from step 3 on. Step 5 binds at the configured home relay, or direct.
-- `AddDeck` on the control socket waits for step 5: pairing dials the deck on the bound transport (specs/01-pairing.md, rules 5–7).
+- `Pair` on the control socket waits for step 5: the pairing is served on the bound transport (specs/01-pairing.md, rules 1–9; D66).
 - The `terminal` runner holds a VT emulator behind `trait Emulator`. Uses `vt100` (pure Rust, no I/O, builds for `wasm32-unknown-unknown`); evaluate `libghostty-vt` later. Not covered yet: concealed text (`SGR 8`), strikeout, buffered synchronized updates.
 - Publishes one stream per state tree, `inst/<iid>/<tree>` (02-sync.md). Decks get the current tree, then changes.
 - **Restart recovery**: `List`, then per journal: new runner from `meta`, `start` with effects dropped, `Subscribe{from_off: start_off}`, replay to `end_off`, then live.
