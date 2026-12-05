@@ -1,4 +1,4 @@
-//! Headless runs of the Add worker dialog (patterns.md › Add worker; specs/01-pairing.md,
+//! Headless runs of the Add worker dialog (patterns.md › Add worker; specs/core/01-connectivity.md,
 //! UI; D66): a paste field, `Add`, and a status line.
 
 use std::error::Error;

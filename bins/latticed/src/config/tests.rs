@@ -102,7 +102,7 @@ fn replace_with_the_right_hash_keeps_the_text() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-/// D65, specs/10-settings.md, rules 31b and 37–40: `relay.id` and `relay.pinned_for` lines
+/// D65, specs/features/settings.md, rules 31b and 37–40: `relay.id` and `relay.pinned_for` lines
 /// of an old file are ignored; nothing writes them again.
 #[test]
 fn old_pin_lines_are_ignored_and_never_written() {
@@ -134,7 +134,7 @@ fn old_pin_lines_are_ignored_and_never_written() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-/// D65, specs/10-settings.md, rules 38 and 44: a relay URL with an id and the removed keys
+/// D65, specs/features/settings.md, rules 38 and 44: a relay URL with an id and the removed keys
 /// are refused, and the file stays.
 #[test]
 fn the_relay_id_form_and_keys_are_refused() {

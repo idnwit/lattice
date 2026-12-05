@@ -1,4 +1,4 @@
-//! The deck's worker list file `deck/workers` (specs/01-pairing.md, Files). Sans-IO.
+//! The deck's worker list file `deck/workers` (specs/core/01-connectivity.md, Files). Sans-IO.
 //!
 //! One worker per line: `<contact> <name>`, contact in text form
 //! (`udp://<node id>@<host>:<port>`, D54), in pairing order: the last line is the most
@@ -6,7 +6,7 @@
 //!
 //! Migration: an M2.9 line `<node id> <old contact> <name>` still reads, with the old
 //! contact `udp://<relay id>@<host>:<port>` or `<ip>:<port>`. The relay id is dropped
-//! (specs/10-settings.md, rule 31b; D65). The next write uses the new form.
+//! (specs/features/settings.md, rule 31b; D65). The next write uses the new form.
 
 use lattice_key::NodeId;
 use lattice_sync_proto::{Contact, HostPort, one_line_name};
@@ -15,7 +15,7 @@ use crate::pair::PairedWorker;
 
 /// First line written to a new file.
 const HEADER: &str =
-    "# Workers this deck paired with (specs/01-pairing.md). One per line: <contact> <name>";
+    "# Workers this deck paired with (specs/core/01-connectivity.md). One per line: <contact> <name>";
 
 /// The paired workers, oldest first.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -51,7 +51,7 @@ impl WorkerList {
     }
 
     /// Adds `worker` last; a worker paired again replaces its line by NodeId and moves last
-    /// with its new contact and name (specs/01-pairing.md, rule 9).
+    /// with its new contact and name (specs/core/01-connectivity.md, rule 9).
     pub fn add(&mut self, worker: PairedWorker) {
         self.workers.retain(|w| w.id() != worker.id());
         self.workers.push(PairedWorker {
@@ -65,7 +65,7 @@ impl WorkerList {
         &self.workers
     }
 
-    /// The most recently paired worker: the M1 active worker (specs/01-pairing.md, UI).
+    /// The most recently paired worker: the M1 active worker (specs/core/01-connectivity.md, UI).
     pub fn latest(&self) -> Option<&PairedWorker> {
         self.workers.last()
     }
@@ -103,7 +103,7 @@ fn parse_m2_9<'a>(id: &str, rest: &'a str) -> Option<(Contact, &'a str)> {
 }
 
 /// Two-letter rail monogram: first and last character of the name, upper case
-/// (specs/01-pairing.md, Data; `build-01` → `B1`).
+/// (specs/core/01-connectivity.md, Data; `build-01` → `B1`).
 pub fn monogram(name: &str) -> String {
     let mut chars = name.chars().filter(|c| c.is_alphanumeric());
     let first = chars.next();
@@ -159,7 +159,7 @@ mod tests {
         );
     }
 
-    /// specs/01-pairing.md, Invariant 12: M2.9 lines read as the same worker.
+    /// specs/core/01-connectivity.md, Invariant 12: M2.9 lines read as the same worker.
     #[test]
     fn an_m2_9_worker_line_still_reads() {
         let (w, relay) = (id(1), id(9));

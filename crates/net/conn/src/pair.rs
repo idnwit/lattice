@@ -1,4 +1,4 @@
-//! The pair request: its mac, and the deck's round trip (specs/01-pairing.md, rules 7–10).
+//! The pair request: its mac, and the deck's round trip (specs/core/01-connectivity.md, rules 7–10).
 
 use lattice_key::NodeId;
 use lattice_sync_proto::{

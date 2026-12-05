@@ -1,4 +1,4 @@
-//! The deck's relay test on `harness::Pipe` (specs/02-connectivity.md, rule 28;
+//! The deck's relay test on `harness::Pipe` (specs/core/01-connectivity.md, rule 28;
 //! 15-link.md › Handle).
 
 #![allow(

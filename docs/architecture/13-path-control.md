@@ -111,7 +111,7 @@ The signed form `[0x32][dst node_id 32][seq 8][n 1][addr 18 × n][sig 64]` of br
 34. So only `P`'s session puts an address on the candidate list, and only a candidate becomes a direct path (rule 31). A forged, replayed or out-of-order `CANDIDATES` never adds a path.
 35. A dead direct path that is not `current` is removed. Its address stays a candidate until the next list.
 36. Each side punches alone, as it selects alone (rule 24). A peer with only a direct connection, or a node with relay `none` and only direct peers, never punches.
-37. `direct` off (specs/10-settings.md, `lattice.connectivity.direct`; owner; proposed). `LinkHandle::set_direct(Direct::Off)` applies at once; `LinkConfig::with_direct` binds with it off. While it is off:
+37. `direct` off (specs/features/settings.md, `lattice.connectivity.direct`; owner; proposed). `LinkHandle::set_direct(Direct::Off)` applies at once; `LinkConfig::with_direct` binds with it off. While it is off:
     - a dial sends no direct `INIT`, only the relay probe, and a direct `RESP` never wins (16-link-handshake.md, rule 43);
     - no `INIT` goes out on a direct path, and a raw `INIT` is dropped (16-link-handshake.md, rule 40);
     - no `CANDIDATES` goes out, and a received one is dropped, unacked;

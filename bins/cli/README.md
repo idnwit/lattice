@@ -6,14 +6,14 @@ The `lattice` CLI on a worker: open a pairing for a deck, and show or change the
 
 - `lattice pair`: send one `Pair` to the running `latticed` over its control socket and print
   the connect info it answers. The daemon opens the pairing and serves the deck (D53, D66;
-  `docs/specs/01-pairing.md` › CLI rules 1–2; `docs/specs/11-control-socket.md`).
-- `lattice config list|get|set|reset|edit`: the worker config (`docs/specs/10-settings.md` ›
+  `docs/specs/core/01-connectivity.md` › CLI rules 1–2; `docs/specs/core/00-system-model.md`).
+- `lattice config list|get|set|reset|edit`: the worker config (`docs/specs/features/settings.md` ›
   CLI, rules 41–46).
 
 Not responsible for:
 
 - Pairing itself, or any relay registration. `latticed` serves the deck that pastes the connect info.
-- The deck. It runs on workers only; the deck is GUI-only (`docs/specs/01-pairing.md` › CLI).
+- The deck. It runs on workers only; the deck is GUI-only (`docs/specs/core/01-connectivity.md` › CLI).
 
 ## Design
 
@@ -64,9 +64,9 @@ error: config.invalid_value: listen.addr: expected <ip>:<port>
 - `pair.timeout`, `relay.timeout`, ...: `latticed` could not open a pairing, with a hint.
 - `worker.not_running`: `pair` needs a running `latticed`.
 - `worker.busy`: `latticed` closed with no reply, or another process holds the `worker/` lock.
-- `control.timeout`: no reply within 20 s (`docs/specs/11-control-socket.md` › rules 12–13).
+- `control.timeout`: no reply within 20 s (`docs/specs/core/00-system-model.md` › rules 12–13).
 - `config.*` (`config.unknown_key`, `config.invalid_value`, `config.conflict`, ...): a refused
-  config change, with the key and the expected form (`docs/specs/10-settings.md` › rule 46).
+  config change, with the key and the expected form (`docs/specs/features/settings.md` › rule 46).
   The daemon's `Failed{code}` holds only the code, so the CLI explains it from the request it
   sent and the file on disk, in the daemon's order (key, file, value). A file error names its
   path. A refused `edit` keeps the old file.

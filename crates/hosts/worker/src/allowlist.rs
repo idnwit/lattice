@@ -1,4 +1,4 @@
-//! The worker's allowlist file `worker/decks` (specs/01-pairing.md, Files). Sans-IO.
+//! The worker's allowlist file `worker/decks` (specs/core/01-connectivity.md, Files). Sans-IO.
 //!
 //! One deck per line: `<node id> <name>`. `#` lines and blank lines are ignored. M1 stand-in
 //! for the signed device list (M2.6).
@@ -10,7 +10,7 @@ use lattice_sync_proto::one_line_name;
 
 /// First line written to a new file.
 const HEADER: &str =
-    "# Decks this worker serves (specs/01-pairing.md). One per line: <node id> <name>";
+    "# Decks this worker serves (specs/core/01-connectivity.md). One per line: <node id> <name>";
 
 /// The decks a worker serves, with their names.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -54,7 +54,7 @@ impl Allowlist {
     }
 
     /// Adds `deck`, or renames it when it is already listed. The name is cleaned like any
-    /// peer-sent name (specs/01-pairing.md, Data).
+    /// peer-sent name (specs/core/01-connectivity.md, Data).
     pub fn add(&mut self, deck: NodeId, name: &str) {
         self.decks.insert(deck, one_line_name(name));
     }

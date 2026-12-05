@@ -1,4 +1,4 @@
-//! The deck side of pairing behind the Add worker dialog (specs/01-pairing.md, Pairing flow;
+//! The deck side of pairing behind the Add worker dialog (specs/core/01-connectivity.md, Pairing flow;
 //! D66).
 //!
 //! The deck transport ([`DeckNet`]) is bound at start. `Add` parses the pasted connect info
@@ -37,7 +37,7 @@ pub(crate) type Ready = Option<Result<Rc<Endpoint>, String>>;
 pub(crate) struct Pairing {
     pub(crate) dialog: Signal<AddWorkerDialog>,
     pub(crate) workers: Signal<WorkerList>,
-    /// The worker the link dials and the rail selects (specs/01-pairing.md, UI rules 9–12).
+    /// The worker the link dials and the rail selects (specs/core/01-connectivity.md, UI rules 9–12).
     pub(crate) active: Signal<ActiveWorker>,
     /// `<data dir>/deck`; `None` when it cannot be made.
     pub(crate) files: Stored<Option<DeckFiles>>,

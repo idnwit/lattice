@@ -74,7 +74,7 @@ jobs:
       - run: scripts/check-proc-deps.sh
 
   # Release scripts on fakes: the rolling `stable` release and install.sh's per-binary
-  # updates (D62; docs/specs/10-settings.md, Install).
+  # updates (D62; docs/specs/features/install-update.md).
   release-scripts:
     name: release-scripts
     runs-on: ubuntu-latest

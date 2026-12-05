@@ -31,7 +31,7 @@ use lattice_worker::{BootEpoch, DecksFile, PeerPolicy, ProcClient, WorkerHost};
 use files::WorkerFiles;
 use tokio::sync::watch;
 
-/// Overrides the data dir (specs/01-pairing.md, Files).
+/// Overrides the data dir (specs/core/01-connectivity.md, Files).
 const DATA_DIR_ENV: &str = "LATTICE_DATA_DIR";
 
 /// `--version`: the build version (D62).
@@ -73,12 +73,12 @@ async fn main() -> anyhow::Result<()> {
     let proc_sock = args
         .proc_sock
         .unwrap_or_else(|| ProcClient::default_path(runtime::uid()));
-    // The runtime dir holds `proc.sock`: refused unless private (specs/01-pairing.md, Files).
+    // The runtime dir holds `proc.sock`: refused unless private (specs/core/01-connectivity.md, Files).
     runtime_dir()?;
     serve(&worker, layers, &proc_sock).await
 }
 
-/// Stderr as before (`RUST_LOG`), plus `<data dir>/logs/worker.log` at `logs::FILE_LEVEL` (specs/12-logs.md).
+/// Stderr as before (`RUST_LOG`), plus `<data dir>/logs/worker.log` at `logs::FILE_LEVEL` (specs/features/logs.md).
 fn init_logs(data: &Path) -> anyhow::Result<()> {
     use tracing_subscriber::layer::SubscriberExt;
     use tracing_subscriber::util::SubscriberInitExt;
@@ -101,7 +101,7 @@ fn init_logs(data: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The flag and environment layers of the worker config (specs/10-settings.md, rule 33).
+/// The flag and environment layers of the worker config (specs/features/settings.md, rule 33).
 fn layers(relay: Option<&str>, listen: Option<&str>) -> anyhow::Result<Layers> {
     let mut layers = Layers::new(host_name());
     if let Some(value) = std::env::var_os(RELAY_ENV) {
@@ -130,11 +130,11 @@ async fn serve(worker: &Path, layers: Layers, proc_sock: &Path) -> anyhow::Resul
     // Versions of this boot start here, above every version of an earlier boot
     // (06-apps.md, Sync to viewers rules 10–12).
     let epoch = BootEpoch::from_unix_millis(unix_millis());
-    // Start order (04-worker.md, `latticed`; specs/11-control-socket.md, rule 1).
+    // Start order (04-worker.md, `latticed`; specs/core/00-system-model.md, rule 1).
     // 1. Lock: one latticed per data dir, held until the process ends.
     let lock = DirLock::acquire(worker, runtime::uid()).map_err(lock_error)?;
     files::remove_leftovers(&lock, worker);
-    // An invalid config file fails the start (specs/10-settings.md, rule 36).
+    // An invalid config file fails the start (specs/features/settings.md, rule 36).
     let store = config::ConfigStore::load(config::config_path(worker), layers, lock)?;
     let decks = worker.join("decks");
     let (files, owner_ended) = WorkerFiles::start(store, DecksFile::new(decks.clone()))
@@ -184,7 +184,7 @@ async fn serve(worker: &Path, layers: Layers, proc_sock: &Path) -> anyhow::Resul
     run_host(host, owner_ended).await
 }
 
-/// Pairing is served from now on (specs/01-pairing.md, rules 1–4; D66): a deck that pairs is
+/// Pairing is served from now on (specs/core/01-connectivity.md, rules 1–4; D66): a deck that pairs is
 /// saved to `worker/decks`, and the host serves its connection. Publishes the control
 /// socket's side to `slot` and returns the host's.
 fn serve_pairing(
@@ -206,7 +206,7 @@ fn serve_pairing(
 
 /// Serves until the transport closes, or fails once the worker-files owner ended: a dead
 /// owner fails every config request for good, so `latticed` exits and the service manager
-/// restarts it (specs/10-settings.md, rule 34).
+/// restarts it (specs/features/settings.md, rule 34).
 async fn run_host(
     host: WorkerHost<Arc<QuicTransport>>,
     owner_ended: files::OwnerEnded,
@@ -275,7 +275,7 @@ fn unix_millis() -> u64 {
         .unwrap_or_default()
 }
 
-/// The data dir (specs/01-pairing.md, Files): `$LATTICE_DATA_DIR`, else the OS data dir.
+/// The data dir (specs/core/01-connectivity.md, Files): `$LATTICE_DATA_DIR`, else the OS data dir.
 /// `lattice-deck-core` callers resolve the same dir.
 fn data_dir() -> anyhow::Result<PathBuf> {
     if let Some(dir) = std::env::var_os(DATA_DIR_ENV) {
@@ -306,7 +306,7 @@ pub(crate) fn private_dir(dir: &Path) -> anyhow::Result<PathBuf> {
 
 /// Reads the node key, or creates it with mode 0600 when the file is missing. A file that
 /// is not exactly 32 bytes fails with `worker.bad_key` and is never overwritten
-/// (specs/11-control-socket.md, rule 1 step 2). Never logs the bytes.
+/// (specs/core/00-system-model.md, rule 1 step 2). Never logs the bytes.
 fn load_or_create_key(path: &Path) -> anyhow::Result<NodeKey> {
     use std::os::unix::fs::OpenOptionsExt;
     let mut bytes = [0u8; 32];
@@ -358,7 +358,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// specs/11-control-socket.md, Invariant 5.
+    /// specs/core/00-system-model.md, Invariant 5.
     #[tokio::test]
     async fn a_second_latticed_exits_already_running() {
         let dir = std::env::temp_dir().join(format!("latticed-twice-{}", std::process::id()));
@@ -377,7 +377,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// specs/11-control-socket.md, Invariant 5: the lock, not timing, picks one daemon.
+    /// specs/core/00-system-model.md, Invariant 5: the lock, not timing, picks one daemon.
     #[test]
     fn two_concurrent_latticed_starts_leave_one_running() {
         let dir = std::env::temp_dir().join(format!("latticed-race-{}", std::process::id()));

@@ -9,10 +9,10 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-# Hash of `worker/decks` before a merged write (specs/01-pairing.md, rule 13).
+# Hash of `worker/decks` before a merged write (specs/core/01-connectivity.md, rule 13).
 blake3.workspace = true
 lattice-app.workspace = true
-# Atomic writes of `worker/decks` (specs/01-pairing.md, Files).
+# Atomic writes of `worker/decks` (specs/core/01-connectivity.md, Files).
 lattice-files.workspace = true
 lattice-package.workspace = true
 lattice-conn.workspace = true

@@ -138,7 +138,7 @@ impl Procs {
         }
     }
 
-    /// `lattice pair`: the connect info it prints (D66; specs/01-pairing.md, CLI rule 1).
+    /// `lattice pair`: the connect info it prints (D66; specs/core/01-connectivity.md, CLI rule 1).
     fn pair_cli(&self, out: &Path) -> String {
         let mut cli = Command::new(out.join("lattice"));
         let done = env(&mut cli, &self.dir)

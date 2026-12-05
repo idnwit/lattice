@@ -1,4 +1,4 @@
-//! The editor's write of `direct` (specs/10-settings.md, Connectivity (deck), rule 6). Sans-IO.
+//! The editor's write of `direct` (specs/features/settings.md, Connectivity (deck), rule 6). Sans-IO.
 //!
 //! A write edits one line under the `[user]` or `[device]` header, the dotted key
 //! `lattice.connectivity.<key>`, so every other line and comment stays. A value equal to

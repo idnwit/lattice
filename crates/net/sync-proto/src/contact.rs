@@ -1,8 +1,8 @@
 //! How peers reach a node: [`Contact`], the address `udp://<node id>@<host>:<port>`
-//! (specs/01-pairing.md, Contact; D54).
+//! (specs/core/01-connectivity.md, Contact; D54).
 //!
 //! The node id is always the node addressed. `host:port` is where to send: the node's home
-//! relay or the node itself; the address does not say which (specs/02-connectivity.md,
+//! relay or the node itself; the address does not say which (specs/core/01-connectivity.md,
 //! rule 19a).
 
 use std::fmt;

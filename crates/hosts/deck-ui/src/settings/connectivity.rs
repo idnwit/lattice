@@ -1,4 +1,4 @@
-//! Settings › Connectivity (patterns.md › Settings; specs/10-settings.md, Connectivity (deck);
+//! Settings › Connectivity (patterns.md › Settings; specs/features/settings.md, Connectivity (deck);
 //! canvas "Settings · Connectivity"). Texts follow the canvas.
 
 use std::rc::Rc;

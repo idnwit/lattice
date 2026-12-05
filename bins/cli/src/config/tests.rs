@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// specs/10-settings.md, rule 43: only another relay `host:port` asks to pair again.
+/// specs/features/settings.md, rule 43: only another relay `host:port` asks to pair again.
 #[test]
 fn only_another_relay_is_a_relay_change() {
     let cases = [
@@ -48,7 +48,7 @@ fn scratch_file(name: &str, bytes: &[u8]) -> PathBuf {
     path
 }
 
-/// specs/10-settings.md, rule 46: `Failed{code}` is explained in the daemon's order: the key,
+/// specs/features/settings.md, rule 46: `Failed{code}` is explained in the daemon's order: the key,
 /// then the file, then the value. A bad key in the file never takes the blame for a bad
 /// request key, and a file error names its path.
 #[test]

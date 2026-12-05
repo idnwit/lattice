@@ -1,5 +1,5 @@
 //! The deck's relay test: a `KEEPALIVE` at once, or a `REGISTER` while unregistered, and
-//! the RTT of the answer (specs/02-connectivity.md, rule 28; 15-link.md › Handle).
+//! the RTT of the answer (specs/core/01-connectivity.md, rule 28; 15-link.md › Handle).
 
 use super::{CallId, LinkCore, LinkOutput, LinkReply};
 use crate::core::relay::RelayTestError;
@@ -8,7 +8,7 @@ use lattice_relay_proto::ClientEvent;
 use std::net::SocketAddr;
 use std::time::Duration;
 
-/// A relay test with no answer this long fails `relay.timeout` (specs/02-connectivity.md,
+/// A relay test with no answer this long fails `relay.timeout` (specs/core/01-connectivity.md,
 /// rule 28; proposed).
 pub(super) const RELAY_TEST_TIMEOUT: Duration = Duration::from_secs(5);
 

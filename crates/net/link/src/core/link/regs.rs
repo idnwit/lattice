@@ -127,7 +127,7 @@ impl Regs {
         self.home
     }
 
-    /// Registers at `relay` from now on, or at no home relay (specs/10-settings.md,
+    /// Registers at `relay` from now on, or at no home relay (specs/features/settings.md,
     /// rules 29a, 35). `None` ends the home registration: it stays as an extra until
     /// [`Regs::prune`] finds it unused (15-link.md › Handle). Returns whether the home
     /// changed.
@@ -159,7 +159,7 @@ impl Regs {
         true
     }
 
-    /// Every registration's status, the home relay first (specs/02-connectivity.md, Relay
+    /// Every registration's status, the home relay first (specs/core/01-connectivity.md, Relay
     /// status).
     pub(super) fn statuses(&self) -> Vec<RelayStatus> {
         let is_home = |r: &Reg| self.home.is_some_and(|h| same_endpoint(h, r.addr));
@@ -176,7 +176,7 @@ impl Regs {
         }
     }
 
-    /// A `KEEPALIVE` to `addr` now, while registered there (specs/02-connectivity.md,
+    /// A `KEEPALIVE` to `addr` now, while registered there (specs/core/01-connectivity.md,
     /// rule 28).
     pub(super) fn keepalive_now(&mut self, now: Duration, addr: SocketAddr) -> Option<Transmit> {
         let reg = self.get_mut(addr)?;
@@ -189,7 +189,7 @@ impl Regs {
             })
     }
 
-    /// A `REGISTER` to `addr` is due now (specs/02-connectivity.md, rule 28).
+    /// A `REGISTER` to `addr` is due now (specs/core/01-connectivity.md, rule 28).
     pub(super) fn register_now(&mut self, now: Duration, addr: SocketAddr) {
         if let Some(reg) = self.get_mut(addr) {
             reg.client.suspect(now);

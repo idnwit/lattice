@@ -1,4 +1,4 @@
-//! The deck side of pairing (specs/01-pairing.md, rules 5–11a; D66).
+//! The deck side of pairing (specs/core/01-connectivity.md, rules 5–11a; D66).
 //!
 //! The user pastes connect info; [`parse_connect_info`] checks it. The caller connects to the
 //! worker with `lattice_conn::connect` (the one connect method; the link punches by the
@@ -23,7 +23,7 @@ use lattice_transport::{CloseReason, Conn};
 pub struct PairedWorker {
     /// The worker's address, from the connect info.
     pub contact: Contact,
-    /// Its display name, from `PairOk`, cleaned (specs/01-pairing.md, Data).
+    /// Its display name, from `PairOk`, cleaned (specs/core/01-connectivity.md, Data).
     pub name: String,
 }
 
@@ -34,7 +34,7 @@ impl PairedWorker {
     }
 }
 
-/// The popup's state (specs/01-pairing.md, Data › Pairing states (deck popup)).
+/// The popup's state (specs/core/01-connectivity.md, Data › Pairing states (deck popup)).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PairPhase {
     /// Paste field and `Add`.

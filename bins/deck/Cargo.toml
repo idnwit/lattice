@@ -15,7 +15,7 @@ lattice-builtin-apps.workspace = true
 lattice-conn.workspace = true
 lattice-deck-core.workspace = true
 lattice-deck-ui.workspace = true
-# `DirLock`: one deck per data dir (specs/11-control-socket.md, rule 2).
+# `DirLock`: one deck per data dir (specs/core/00-system-model.md, rule 2).
 lattice-files.workspace = true
 lattice-key.workspace = true
 lattice-package.workspace = true

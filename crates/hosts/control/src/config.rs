@@ -1,4 +1,4 @@
-//! `worker/config.toml`: keys, validation, and the file text (specs/10-settings.md,
+//! `worker/config.toml`: keys, validation, and the file text (specs/features/settings.md,
 //! Worker config).
 
 use std::fmt;
@@ -7,7 +7,7 @@ use std::str::FromStr;
 
 use crate::relay::RelayAddr;
 
-/// A worker config key (specs/10-settings.md, Worker config table).
+/// A worker config key (specs/features/settings.md, Worker config table).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Key {
     /// `relay.addr`: home relay URL or `none`.
@@ -32,7 +32,7 @@ impl Key {
     }
 
     /// The form a value must take: the reason of [`ConfigError::InvalidValue`]
-    /// (specs/10-settings.md, rules 29 and 46).
+    /// (specs/features/settings.md, rules 29 and 46).
     fn expected(self) -> &'static str {
         match self {
             Self::RelayAddr => "none or udp://<host>:<port>, host in lower case",
@@ -59,7 +59,7 @@ impl fmt::Display for Key {
     }
 }
 
-/// A config file, value, or key was refused (specs/10-settings.md, rule 46).
+/// A config file, value, or key was refused (specs/features/settings.md, rule 46).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ConfigError {
     /// The text is not TOML.
@@ -127,7 +127,7 @@ impl ConfigFile {
     }
 
     fn set_toml(&mut self, name: &str, value: &toml::Value) -> Result<(), ConfigError> {
-        // D65 (specs/10-settings.md, rule 31b): the relay id pin is gone. Old lines are read
+        // D65 (specs/features/settings.md, rule 31b): the relay id pin is gone. Old lines are read
         // and ignored, and the next write drops them.
         if matches!(name, "relay.id" | "relay.pinned_for") {
             return Ok(());
@@ -254,7 +254,7 @@ mod tests {
         assert_eq!(ConfigFile::parse(&file.to_toml()).unwrap(), file);
     }
 
-    /// D65, specs/10-settings.md rule 31b: `relay.id` and `relay.pinned_for` lines of an old
+    /// D65, specs/features/settings.md rule 31b: `relay.id` and `relay.pinned_for` lines of an old
     /// file are ignored on read, and gone from the next write.
     #[test]
     fn old_pin_lines_are_ignored_on_read() {
@@ -336,7 +336,7 @@ mod tests {
         );
     }
 
-    /// specs/10-settings.md, rule 46: one line names the code, the key, and the expected form.
+    /// specs/features/settings.md, rule 46: one line names the code, the key, and the expected form.
     #[test]
     fn errors_name_the_key_and_the_expected_form() {
         let cases = [

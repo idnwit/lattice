@@ -11,9 +11,9 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
-# `lattice config`: control requests and config.toml (specs/10, specs/11).
+# `lattice config`: control requests and config.toml (specs/features/settings.md, specs/core/00-system-model.md).
 lattice-control.workspace = true
-# `lattice config` with no daemon: the `worker/` dir lock and atomic writes (specs/10, rule 34).
+# `lattice config` with no daemon: the `worker/` dir lock and atomic writes (specs/features/settings.md, rule 34).
 lattice-files.workspace = true
 # `lattice config`: getuid for the worker dir lock.
 rustix.workspace = true

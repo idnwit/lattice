@@ -1,4 +1,4 @@
-//! Log files of the worker: one rotating file under `<data dir>/logs/` (docs/specs/12-logs.md).
+//! Log files of the worker: one rotating file under `<data dir>/logs/` (docs/specs/features/logs.md).
 //!
 //! No lock: each line is one `append` call, opened in append mode, so the file needs no owner
 //! task. Rotation is a rename. A failed write drops its line (rule 13).

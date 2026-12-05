@@ -1,4 +1,4 @@
-//! The deck root: failed panes and tab glyphs (specs/03-sessions.md, Behavior 16–17).
+//! The deck root: failed panes and tab glyphs (specs/features/workspaces-sessions.md, Behavior 16–17).
 
 use super::pane::{INSTANCE_FAILED, header, notice};
 use super::*;

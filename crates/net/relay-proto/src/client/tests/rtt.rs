@@ -1,5 +1,5 @@
 //! The relay RTT and the last answer (01-transport.md, Relay rule 30;
-//! specs/02-connectivity.md, rules 25, 26, 28).
+//! specs/core/01-connectivity.md, rules 25, 26, 28).
 
 use super::*;
 
@@ -61,7 +61,7 @@ fn an_accepted_reg_ok_is_the_last_answer() {
     assert_eq!(c.last_ack(), Some(ms(30)));
 }
 
-/// specs/02-connectivity.md, rule 28: a `KEEPALIVE` on demand goes at once, samples as
+/// specs/core/01-connectivity.md, rule 28: a `KEEPALIVE` on demand goes at once, samples as
 /// any other, and leaves the 25 s schedule. Unregistered, none goes.
 #[test]
 fn keepalive_now_sends_at_once_and_keeps_the_schedule() {

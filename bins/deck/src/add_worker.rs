@@ -1,4 +1,4 @@
-//! The Add worker dialog as data (specs/01-pairing.md, Data › Pairing states (deck popup),
+//! The Add worker dialog as data (specs/core/01-connectivity.md, Data › Pairing states (deck popup),
 //! UI rules 2–7; patterns.md › Add worker). Sans-IO: the pairing task ([`crate::pairing`])
 //! reports the dial's result to it, the views draw [`AddWorkerDialog::view`].
 //!

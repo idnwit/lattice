@@ -1,4 +1,4 @@
-//! Input notice counting (specs/02-connectivity.md › Input notice).
+//! Input notice counting (specs/core/01-connectivity.md › Input notice).
 
 use std::time::Duration;
 

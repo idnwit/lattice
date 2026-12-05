@@ -13,14 +13,14 @@ lattice-app.workspace = true
 # The one connect method and the pair request round trip (D66).
 lattice-conn.workspace = true
 lattice-key.workspace = true
-# Atomic writes of `deck/workers` and `deck/settings.toml` (specs/01-pairing.md, Files).
+# Atomic writes of `deck/workers` and `deck/settings.toml` (specs/core/01-connectivity.md, Files).
 lattice-files.workspace = true
 lattice-state.workspace = true
 lattice-sync-proto.workspace = true
 lattice-transport.workspace = true
 serde.workspace = true
 thiserror.workspace = true
-# Reads `deck/settings.toml` (specs/10-settings.md, rule 29a).
+# Reads `deck/settings.toml` (specs/features/settings.md, rule 29a).
 toml.workspace = true
 # Bounded `mpsc` from `LinkCaller`s to the link owner (architecture.md › Ownership: no locks).
 tokio.workspace = true

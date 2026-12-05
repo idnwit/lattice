@@ -149,7 +149,7 @@ pub enum Message {
         /// The bytes; the receiver verifies the hash.
         bytes: Vec<u8>,
     },
-    /// Deck → worker, the first and only frame of a pairing connection (specs/01-pairing.md,
+    /// Deck → worker, the first and only frame of a pairing connection (specs/core/01-connectivity.md,
     /// rule 7). The worker reads the peer NodeId from TLS and refuses a `deck_id` that differs.
     PairRequest {
         /// Names the open pairing.
@@ -174,7 +174,7 @@ pub enum Message {
     RetiredPairDone,
 }
 
-/// Tags of removed messages: never reused (specs/01-pairing.md, Connect info).
+/// Tags of removed messages: never reused (specs/core/01-connectivity.md, Connect info).
 pub(crate) const RETIRED_TAGS: [u32; 2] = [16, 17];
 
 impl Message {

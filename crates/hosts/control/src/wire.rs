@@ -1,4 +1,4 @@
-//! Control socket messages and framing (specs/11-control-socket.md, rules 6–8, Messages).
+//! Control socket messages and framing (specs/core/00-system-model.md, rules 6–8, Messages).
 //!
 //! The CLI sends one version byte, then one frame; `latticed` answers one frame. A frame is
 //! a big-endian `u32` length, then a postcard body of at most [`MAX_CONTROL_FRAME`] bytes.
@@ -25,7 +25,7 @@ const REQUEST_TAGS: u32 = 6;
 /// A CLI request. Variant order is the wire tag: append only.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Request {
-    /// `lattice pair` (specs/01-pairing.md, CLI; D66): open a pairing and answer with its
+    /// `lattice pair` (specs/core/01-connectivity.md, CLI; D66): open a pairing and answer with its
     /// connect info.
     Pair {
         /// The worker name for this pairing.
@@ -89,7 +89,7 @@ pub enum Reply {
         /// The code.
         code: String,
     },
-    /// `Pair` opened a pairing: the connect info to paste into the deck (specs/01-pairing.md,
+    /// `Pair` opened a pairing: the connect info to paste into the deck (specs/core/01-connectivity.md,
     /// Connect info). It holds the pair-key: never logged, and `Debug` redacts it.
     Connect {
         /// The connect info text, at most [`lattice_sync_proto::CONNECT_INFO_MAX`] bytes.

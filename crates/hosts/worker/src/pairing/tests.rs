@@ -1,4 +1,4 @@
-//! The worker's pairing server (specs/01-pairing.md, Invariants 2, 3, 5–9, 13).
+//! The worker's pairing server (specs/core/01-connectivity.md, Invariants 2, 3, 5–9, 13).
 
 #![expect(clippy::disallowed_types, reason = "test fake")]
 

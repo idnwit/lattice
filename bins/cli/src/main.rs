@@ -11,7 +11,7 @@ use std::process::ExitCode;
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 
-/// Overrides the data dir (specs/01-pairing.md, Files).
+/// Overrides the data dir (specs/core/01-connectivity.md, Files).
 const DATA_DIR_ENV: &str = "LATTICE_DATA_DIR";
 
 /// `--version`: the build version (D62).
@@ -75,7 +75,7 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
     }
 }
 
-/// The data dir (specs/01-pairing.md, Files): `$LATTICE_DATA_DIR`, else the OS data dir.
+/// The data dir (specs/core/01-connectivity.md, Files): `$LATTICE_DATA_DIR`, else the OS data dir.
 /// `latticed` and the deck resolve the same dir.
 fn data_dir() -> anyhow::Result<PathBuf> {
     if let Some(dir) = std::env::var_os(DATA_DIR_ENV) {

@@ -22,8 +22,8 @@ Not responsible for:
 
 ## Design
 
-Owner specs: `docs/specs/11-control-socket.md` (socket, messages, limits) and
-`docs/specs/10-settings.md` › Worker config (`config.toml`, precedence).
+Owner specs: `docs/specs/core/00-system-model.md` (socket, messages, limits) and
+`docs/specs/features/settings.md` › Worker config (`config.toml`, precedence).
 
 | Item | Role |
 |---|---|

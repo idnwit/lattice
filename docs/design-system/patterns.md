@@ -1,6 +1,6 @@
 # Patterns
 
-Screen-level layouts. Each section names its canvas artboard. Behavior lives in `docs/specs/`.
+Screen-level layouts. Each section names its canvas artboard. Behavior lives in `docs/specs/ui/`.
 
 ## Desktop workspace — artboard "Desktop / Web — Advanced workspace"
 
@@ -10,16 +10,16 @@ Screen-level layouts. Each section names its canvas artboard. Behavior lives in 
 │ B1   │ worker card  │ ┌ pane 1.1 ────────┬ pane 1.2 ──────────┐ │ Files Git  │
 │ G2   │ + Session ⌘T │ │ shell            │ agent (TTY/Visual) │ │ Ports      │
 │ MM   │ + Agent ⌘⇧A  │ │                  ├ pane 1.3 ──────────┤ │ Agents     │
-│ ∗    │ SESSIONS     │ │                  │ logs (other worker)│ │            │
+│ ∗    │ SESSIONS     │ │                  │ logs               │ │            │
 │      │ rows+agents  │ └──────────────────┴────────────────────┘ │            │
 └ status bar 22: worker · link · path › tab › pane · ⇄ ports · ▍ waiting · utf-8 · cols×rows · shell ┘
 ```
 
 - Left: worker rail + worker-scoped panel (`⌘B` hides). Sleeping worker shows "Asleep. Sessions restore when it wakes." + `Wake`.
-- Center: tabs; each tab holds a split tree of panes. Panes may target different workers.
+- Center: tabs; each tab holds a split tree of panes on one worker. Layouts never span workers.
 - Right: tools (`Files ⌘⇧E`, `Git ⌘⇧G`, `Ports ⌘⇧P`, `Agents`). Fluid: wraps below the center on narrow widths.
 - Status bar always shows the focused pane's worker, link type, latency, and pending approvals.
-- Failed instance pane (specs/03-sessions.md, Behavior 16–18): header error glyph + `instance.failed` meta, body `<App> failed` centered over `bg/0`. The same note layout as a failed create.
+- Failed instance pane ([specs/ui/02-workspace.md](../specs/ui/workspace.md)): header error glyph + `instance.failed` meta, body `<App> failed` centered over `bg/0`. The same note layout as a failed create.
   TBD: canvas artboard for a failed instance pane. Does it keep the last screen of the instance, or show only the note?
 
 ## Agent views — artboards "Agent session · Visual ⇄ Terminal", "Agent pane in a split"
@@ -72,8 +72,8 @@ Same model, thumb-first. All rows ≥ 44px. Radius `r/12` on sheets.
 | Screen | Shape |
 |---|---|
 | Terminal | App bar (`☰` region switcher, session, worker, link, `⇄n`) · tabs · pane switcher ("pane 1/3", swipe ⇆) · terminal · global approval card · extra keys · input |
-| Region switcher | `☰` opens a bottom sheet headed `Show`: `Sessions`, `Workspace`, `Tools`, 44px rows, current one `bg/3`. A pick shows the region and hides the sheet (specs/03 › Mobile) |
-| Tab actions | Long-press a tab pill: sheet with the tab's items; `Force kill` last, danger style (specs/03 rule 15) |
+| Region switcher | `☰` opens a bottom sheet headed `Show`: `Sessions`, `Workspace`, `Tools`, 44px rows, current one `bg/3`. A pick shows the region and hides the sheet ([specs/ui/00](../specs/ui/navigation-shell.md)) |
+| Tab actions | Long-press a tab pill: sheet with the tab's items; `Force kill` last, danger style ([specs/ui/02](../specs/ui/workspace.md)) |
 | Sessions drawer | Sessions grouped by worker · `+ New` · WORKERS (n/m online) · `Add worker` |
 | Tools sheet | Bottom sheet over dimmed terminal: Ports / Git / Files / Agents |
 | Add worker (proposed, D66) | Bottom sheet, `r/12`, 16px gutter: header + close · "Paste the connect info from `lattice pair`:" · paste field · `Add` (primary, full width) · status. Opens from the drawer `Add worker` |
@@ -83,11 +83,11 @@ Same model, thumb-first. All rows ≥ 44px. Radius `r/12` on sheets.
 
 Splits become swipeable pages on mobile. Live ports open in the in-app browser; long-press copies the URL.
 
-TBD: Mobile Add worker is a proposal (D47 names no iOS UI). Sheet or full screen, and what confirms `Copy`?
+TBD: Mobile Add worker is a proposal. Sheet or full screen?
 
 ## Settings — artboards "Settings registry", "Settings tab", "Settings · Connectivity", "Settings · worker", "Raw settings.toml", "Mobile — Settings", "Mobile — Settings · Connectivity"
 
-Behavior: [specs/10-settings.md](../specs/10-settings.md). Opens as a tab (`sliders` icon, `Settings`) in the tab bar.
+Behavior: [specs/ui/05-settings.md](../specs/ui/settings.md). Opens as a tab (`sliders` icon, `Settings`) in the tab bar.
 
 ```
 ┌ tabs: api-server · Settings ─────────────────────────────────────────────────┐
@@ -103,12 +103,12 @@ Behavior: [specs/10-settings.md](../specs/10-settings.md). Opens as a tab (`slid
 ```
 
 - Header bar `bg/1`: search Input (with `⌘F` kbd), scope Segmented control, scope note (`Not synced yet` / `Overrides User on this deck only`), `{}` secondary button.
-- Tree `bg/1`, rows `row/sm`. Selected node: `bg/3` + 2px `fg/muted` left; the bar turns `accent` only while the tree has keyboard focus (specs/10 rule 22). Worker nodes carry their link glyph; app nodes carry an `error` count when a value fails.
+- Tree `bg/1`, rows `row/sm`. Selected node: `bg/3` + 2px `fg/muted` left; the bar turns `accent` only while the tree has keyboard focus. Worker nodes carry their link glyph; app nodes carry an `error` count when a value fails.
 - Content: section `label` heads over Settings rows. Worker pages start with the Read-only notice.
 - No Status block on the deck since D66 (no home relay). The canvas artboards "Settings · Connectivity" and "· states" still draw it (TBD: redraw).
 - Connectivity rows: Upgrade to direct path (`User`), Advertise IP and Listen port (`This deck`, placeholder `auto`).
 - Mobile: list of grouped sections (Deck, Workers, Apps; `r/12` cards, rows at least `row/touch`) → drill-down page per section. No TOML view.
-- TOML view: read-only in v1 (specs/10 rule 26, D51). No `Save`.
+- TOML view: read-only in v1. No `Save`.
 
 ## Add worker (desktop, D66) — the canvas artboard "Desktop — Add worker · invite flow · no worker · link states" still shows the old flow (TBD: redraw)
 
@@ -173,4 +173,4 @@ Examples:
 |---|---|
 | `+ Session` (worker asleep) | `Worker asleep. Wake it first.` |
 
-TBD (still open): which spec owns the disabled-reason strings (specs/01, specs/02, specs/03)? Not yet in specs/
+TBD: exact disabled-reason strings for each screen. `docs/specs/ui/` owns them.

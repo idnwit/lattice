@@ -46,12 +46,12 @@ impl TransportError {
 /// Why a node closes a connection on purpose. The peer sees it as a [`TransportError`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CloseReason {
-    /// The peer is not allowed here (specs/01-pairing.md, rule 12). The peer's streams fail
+    /// The peer is not allowed here (specs/core/01-connectivity.md, rule 12). The peer's streams fail
     /// with [`TransportError::Refused`].
     Refused,
     /// This side is done with the connection: the generic close, as
     /// [`Transport::shutdown`] sends. The peer's streams fail with [`TransportError::Closed`]
-    /// (01-transport.md, Transport trait rule 2; specs/01-pairing.md, rule 11).
+    /// (01-transport.md, Transport trait rule 2; specs/core/01-connectivity.md, rule 11).
     Done,
 }
 
@@ -79,7 +79,7 @@ pub trait Transport: Send + Sync {
     fn shutdown(&self) -> impl Future<Output = ()> + Send;
 
     /// The host saw an OS network change or a wake. Never blocks; changes coalesce
-    /// (10-netcore.md › Contract; specs/02-connectivity.md, FR2).
+    /// (10-netcore.md › Contract; specs/core/01-connectivity.md, FR2).
     fn network_changed(&self);
 }
 

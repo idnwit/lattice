@@ -1,4 +1,4 @@
-//! `lattice config` end to end (specs/10-settings.md, rules 34, 41–46; specs/11, rules 1, 13).
+//! `lattice config` end to end (specs/features/settings.md, rules 34, 41–46; specs/core/00-system-model.md, rules 1, 13).
 //!
 //! Real processes: the `lattice` CLI, and for the daemon cases `latticed-proc` and
 //! `latticed` on 127.0.0.1, each in its own scratch data dir.

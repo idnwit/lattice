@@ -1,5 +1,5 @@
 //! The home relay of `latticed`: the transport mode at start and live relay changes
-//! (specs/10-settings.md, rule 35; specs/02-connectivity.md, Relay). A relay has no id (D65).
+//! (specs/features/settings.md, rule 35; specs/core/01-connectivity.md, Relay). A relay has no id (D65).
 
 use std::net::SocketAddr;
 

@@ -24,7 +24,7 @@ Not responsible for:
 
 ## Design
 
-Owner specs: `docs/architecture/15-link.md` › Connection layer; `docs/specs/01-pairing.md`.
+Owner specs: `docs/architecture/15-link.md` › Connection layer; `docs/specs/core/01-connectivity.md`.
 The mac covers a context string and every field of the request, length-prefixed, so changing
 any field fails it. Checks compare in constant time.
 

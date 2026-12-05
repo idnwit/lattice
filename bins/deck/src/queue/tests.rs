@@ -1,4 +1,4 @@
-//! The command queue on a full queue (specs/02-connectivity.md, rule 12a).
+//! The command queue on a full queue (specs/core/01-connectivity.md, rule 12a).
 
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};

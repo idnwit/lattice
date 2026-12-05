@@ -20,7 +20,7 @@ fn direct_resolves_device_over_user_over_true() {
     assert_eq!(s.stored(Scope::Device).direct(), Some(true));
 }
 
-/// D66, specs/10-settings.md, rules 29a and 31b: the deck has no relay setting. Old `relay`
+/// D66, specs/features/settings.md, rules 29a and 31b: the deck has no relay setting. Old `relay`
 /// and `relay_id` keys read as nothing and change no value.
 #[test]
 fn old_relay_keys_are_ignored() {

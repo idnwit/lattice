@@ -241,7 +241,7 @@ fn run_and_exit<F: std::future::Future<Output = ()>>(work: impl FnOnce() -> F + 
 
 #[tokio::test]
 async fn a_shutdown_before_exit_tells_the_peer_at_once() {
-    // 01-transport.md, Transport trait rules 3–4; specs/01-pairing.md rule 9.
+    // 01-transport.md, Transport trait rules 3–4; specs/core/01-connectivity.md rule 9.
     let (deck, deck_link) = node(2).await;
     let deck_id = deck.local_id();
     let deck_addr = deck_link.local_addr();

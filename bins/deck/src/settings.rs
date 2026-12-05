@@ -1,9 +1,9 @@
 //! The Settings tab: the Connectivity page over the connectivity owner
-//! (specs/10-settings.md, rules 16–25).
+//! (specs/features/settings.md, rules 16–25).
 //!
 //! The view holds only UI state: the scope switch. Every action goes to the owner's queue
 //! ([`crate::connectivity`]); the page draws what the owner publishes. `⌘⇧S` binds while the
-//! tab shows (specs/09-keyboard.md › Settings).
+//! tab shows (specs/ui/keyboard.md › Settings).
 
 pub(crate) mod model;
 pub(crate) mod text;
@@ -16,7 +16,7 @@ use nsh_core::prelude::*;
 use crate::connectivity::{ConnCmd, ConnShared, ConnTx};
 use model::{Key, rows_of, scope_of};
 
-/// Toggle scope: User ⇄ This deck (specs/09-keyboard.md › Settings).
+/// Toggle scope: User ⇄ This deck (specs/ui/keyboard.md › Settings).
 const SCOPE_KEY: &str = "mod+shift+s";
 
 /// What the Settings tab reads and writes. `Copy`.

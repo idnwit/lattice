@@ -1,5 +1,5 @@
-//! `lattice pair` against a fake `latticed` socket (specs/01-pairing.md, CLI rules 1–2;
-//! specs/11-control-socket.md, Messages).
+//! `lattice pair` against a fake `latticed` socket (specs/core/01-connectivity.md, CLI rules 1–2;
+//! specs/core/00-system-model.md, Messages).
 
 // Inside a `cfg(test)` module so the helpers get the test lint allowances (clippy.toml).
 #[cfg(test)]

@@ -1,5 +1,5 @@
 //! Headless run of the worker rail: its selected entry and its Settings button
-//! (components.md › Worker rail, Interaction states; specs/10-settings.md, rules 17–18).
+//! (components.md › Worker rail, Interaction states; specs/features/settings.md, rules 17–18).
 
 use std::error::Error;
 

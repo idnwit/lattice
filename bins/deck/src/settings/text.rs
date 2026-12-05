@@ -4,7 +4,7 @@
 //! Visible text follows the spec where the canvas differs; where the spec gives none, the
 //! canvas's ("Settings · Connectivity · states").
 
-/// The Settings tab's name in the tab bar (specs/10-settings.md, rule 16).
+/// The Settings tab's name in the tab bar (specs/features/settings.md, rule 16).
 pub(crate) const TAB: &str = "Settings";
 
 /// `direct`'s schema default, after `modified · default` (rule 24; key table).

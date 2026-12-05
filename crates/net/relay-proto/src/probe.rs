@@ -1,4 +1,4 @@
-//! The relay probe of the dial rule (01-transport.md, Relay rule 29; specs/02-connectivity.md,
+//! The relay probe of the dial rule (01-transport.md, Relay rule 29; specs/core/01-connectivity.md,
 //! rule 19a): is a contact's `host:port` a relay? Sans-IO.
 //!
 //! A probe is a `REGISTER` with all-zero `node_id`, `sig` and `cookie`. It names no node. A

@@ -1,4 +1,4 @@
-//! Headless renders of the deck shell, each in its own data dir (specs/01-pairing.md, UI).
+//! Headless renders of the deck shell, each in its own data dir (specs/core/01-connectivity.md, UI).
 //!
 //! `DeckApp` reads `LATTICE_DATA_DIR`. Setting it in-process is `unsafe` (edition 2024), so
 //! each test reruns this binary for itself with the variable set ([`in_data_dir`]).
@@ -98,7 +98,7 @@ fn a_paired_worker_shows_on_the_rail_and_the_app_picker_opens() -> Result<(), Bo
     )
 }
 
-/// specs/01-pairing.md, UI rules 9–12: the latest worker is active on start; a press on
+/// specs/core/01-connectivity.md, UI rules 9–12: the latest worker is active on start; a press on
 /// another rail entry makes it active, selected, and the one the link dials.
 #[test]
 fn a_rail_press_switches_the_active_worker() -> Result<(), Box<dyn Error>> {
@@ -119,7 +119,7 @@ fn a_rail_press_switches_the_active_worker() -> Result<(), Box<dyn Error>> {
     )
 }
 
-/// specs/01-pairing.md, UI rule 13: each worker keeps its own tabs. A switch hides the
+/// specs/core/01-connectivity.md, UI rule 13: each worker keeps its own tabs. A switch hides the
 /// old worker's tabs and brings them back when it turns active again. With no worker
 /// reachable each create fails, so each tab stays as a failed pane.
 #[test]
@@ -149,7 +149,7 @@ fn a_switch_keeps_each_workers_tabs() -> Result<(), Box<dyn Error>> {
     )
 }
 
-/// specs/01-pairing.md, UI rule 10: a press on the active entry changes nothing; an open
+/// specs/core/01-connectivity.md, UI rule 10: a press on the active entry changes nothing; an open
 /// Settings tab stays.
 #[test]
 fn a_press_on_the_active_entry_keeps_settings_open() -> Result<(), Box<dyn Error>> {
@@ -193,7 +193,7 @@ fn the_rail_gear_opens_settings() -> Result<(), Box<dyn Error>> {
     })
 }
 
-/// specs/09-keyboard.md › Settings: `⌘⇧S` toggles the scope; an edit then writes to `This
+/// specs/ui/keyboard.md › Settings: `⌘⇧S` toggles the scope; an edit then writes to `This
 /// deck`.
 #[test]
 fn mod_shift_s_toggles_the_scope() -> Result<(), Box<dyn Error>> {

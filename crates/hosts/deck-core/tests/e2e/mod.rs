@@ -122,7 +122,7 @@ fn env<'a>(cmd: &'a mut Command, dir: &Path) -> &'a mut Command {
         .env("SHELL", "/bin/sh")
         // The shell outlives the dir by a moment on hang-up: no history file to write.
         .env("HISTFILE", "/dev/null")
-        // The worker's contact is `127.0.0.1:<port>` (specs/01-pairing.md, Addresses).
+        // The worker's contact is `127.0.0.1:<port>` (specs/core/01-connectivity.md, Addresses).
         .env("LATTICE_ADVERTISE_IP", "127.0.0.1")
         .env_remove("LATTICE_RELAY")
         .env_remove("LATTICE_CONFIG")
@@ -211,7 +211,7 @@ impl Daemons {
     /// The deck side of pairing: `lattice pair` prints connect info, the deck connects to the
     /// worker through `lattice-conn` on `link` and `transport`, and pairs. Returns the worker
     /// the deck saved. Checks the worker allowlisted the deck, and that the connect info is
-    /// single use (specs/01-pairing.md, CLI rule 1, rules 9 and 11).
+    /// single use (specs/core/01-connectivity.md, CLI rule 1, rules 9 and 11).
     pub(crate) async fn pair(&self, transport: &QuicTransport, link: &LinkHandle) -> PairedWorker {
         let mut cli = Command::new(self.out.join("lattice"));
         env(&mut cli, &self.dir)

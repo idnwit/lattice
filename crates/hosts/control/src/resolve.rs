@@ -1,4 +1,4 @@
-//! Precedence per key: flag > environment > file > default (specs/10-settings.md, rule 33).
+//! Precedence per key: flag > environment > file > default (specs/features/settings.md, rule 33).
 
 use std::fmt;
 use std::net::SocketAddr;
@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{ConfigError, ConfigFile, Key};
 use crate::relay::RelayAddr;
 
-/// Default `listen.addr` (specs/10-settings.md, Worker config table).
+/// Default `listen.addr` (specs/features/settings.md, Worker config table).
 pub const DEFAULT_LISTEN: SocketAddr =
     SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), 7441);
 

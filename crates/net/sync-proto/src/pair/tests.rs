@@ -21,7 +21,7 @@ fn info(at: &str) -> ConnectInfo {
 }
 
 proptest! {
-    /// specs/01-pairing.md, Invariant 1.
+    /// specs/core/01-connectivity.md, Invariant 1.
     #[test]
     fn connect_info_roundtrips(
         contact in arb_contact(),
@@ -42,7 +42,7 @@ proptest! {
         drop(ConnectInfo::decode(&text));
     }
 
-    /// specs/01-pairing.md, Invariant 4: any bytes on a pairing stream.
+    /// specs/core/01-connectivity.md, Invariant 4: any bytes on a pairing stream.
     #[test]
     fn pair_request_decode_never_panics(bytes in proptest::collection::vec(any::<u8>(), 0..6000)) {
         let mut dec = FrameDecoder::with_max(PAIR_FRAME_MAX);
@@ -68,7 +68,7 @@ fn a_pair_request_roundtrips_through_a_pairing_frame() {
     }
 }
 
-/// specs/01-pairing.md, Invariant 4: the length prefix alone refuses a long body.
+/// specs/core/01-connectivity.md, Invariant 4: the length prefix alone refuses a long body.
 #[test]
 fn a_pairing_frame_over_4_kib_is_refused_unread() {
     let len = u32::try_from(PAIR_FRAME_MAX + 1).unwrap();
@@ -80,7 +80,7 @@ fn a_pairing_frame_over_4_kib_is_refused_unread() {
     assert_eq!(at_max.next(), Ok(None), "a body at the limit is read");
 }
 
-/// specs/01-pairing.md, Connect info: the removed messages' tags decode as unsupported.
+/// specs/core/01-connectivity.md, Connect info: the removed messages' tags decode as unsupported.
 #[test]
 fn retired_pairing_tags_are_unsupported_and_never_sent() {
     for retired in [Message::RetiredPairDenied, Message::RetiredPairDone] {
@@ -97,7 +97,7 @@ fn retired_pairing_tags_are_unsupported_and_never_sent() {
     }
 }
 
-/// specs/01-pairing.md, Invariant 8: a 253-byte host still fits the 1024-byte code limit.
+/// specs/core/01-connectivity.md, Invariant 8: a 253-byte host still fits the 1024-byte code limit.
 #[test]
 fn connect_info_with_a_max_length_contact_fits_the_limit() {
     let host = format!(
@@ -129,7 +129,7 @@ fn connect_info_rejects_trailing_bytes() {
     assert_eq!(ConnectInfo::decode(&code), Err(ConnectInfoError));
 }
 
-/// specs/01-pairing.md, Invariant 1: a non-canonical relay host fails the whole code.
+/// specs/core/01-connectivity.md, Invariant 1: a non-canonical relay host fails the whole code.
 #[test]
 fn connect_info_with_a_non_canonical_host_is_invalid() {
     #[derive(serde::Serialize)]
@@ -172,7 +172,7 @@ fn bad_connect_info_is_refused() {
     }
 }
 
-/// specs/01-pairing.md, Connect info: no prefix and no version.
+/// specs/core/01-connectivity.md, Connect info: no prefix and no version.
 #[test]
 fn connect_info_has_no_prefix() {
     let code = info("10.0.0.2:9").encode();
@@ -202,7 +202,7 @@ fn base32_matches_rfc4648_vectors() {
     }
 }
 
-/// specs/01-pairing.md, Invariant 16.
+/// specs/core/01-connectivity.md, Invariant 16.
 #[test]
 fn the_pair_key_is_redacted_in_debug() {
     let key = PairKey::new([1; 32]);

@@ -1,0 +1,74 @@
+# Install and update
+
+Status: draft
+Owns: installer behavior, release channels, per-binary updates, worker relay bootstrap, and user services.
+Composes `../core/00-system-model.md`, `../core/01-connectivity.md`, and `../core/02-sync-protocol.md`; it must not redefine their semantics.
+
+## Design
+
+The installer downloads verified binaries, preserves existing configuration, and updates only changed components.
+
+- `stable` is the default channel; `dev` is the rolling development channel.
+- `stable` falls back to `dev` only while no stable `versions.txt` exists.
+- Every asset has a matching `.sha256` file.
+- A failed download or checksum changes nothing already installed.
+- Worker install asks for a relay only when needed.
+- Existing `config.toml` is never changed.
+- Worker services start `latticed-proc` before `latticed`.
+- `latticed-proc` upgrades in place when the running daemon supports it.
+
+## Details
+
+### Relay bootstrap
+
+- IU-1. `install.sh worker` and `install.sh all` ask for a relay through `/dev/tty` when no flag or environment answer exists.
+- IU-2. The choices are `none` and a self-hosted `udp://host:port` URL. `none` is the default.
+- IU-3. `--relay` or `LATTICE_RELAY` supplies the answer without asking.
+- IU-4. An invalid relay asks again on a terminal and fails with `config.invalid_value` otherwise.
+- IU-5. The installer creates the data directory using the same resolution as `latticed`.
+- IU-6. A missing `config.toml` receives `relay.addr` through `lattice config set`.
+- IU-7. An existing `config.toml` is left unchanged. The installer prints the current value and warns about an ignored request.
+- IU-8. `--dry-run` prints the relay it would write and asks nothing.
+
+### Channels and binary updates
+
+- IU-9. `--version stable|dev` or `LATTICE_VERSION` selects the channel. `latest` means `stable`.
+- IU-10. A 404 for `stable/versions.txt` uses `dev` with a warning. Other fetch errors stop the install.
+- IU-11. `versions.txt` holds one `<package> <build version>` line per binary.
+- IU-12. A required package missing from `versions.txt` fails the install.
+- IU-13. Each installed binary reports its build version as the second field of `<binary> --version`.
+- IU-14. An equal installed version is kept. Any other outcome downloads and replaces that binary.
+- IU-15. A missing, failing, slow, or unparsable `--version` result counts as a different version.
+- IU-16. The installer downloads every required asset before replacing any binary.
+- IU-17. Every downloaded asset must match its `.sha256` before use.
+- IU-18. The deck has no reliable `--version` contract. `install.sh deck` always replaces `Lattice.app`.
+- IU-19. `--dry-run` uses no network and prints installed versions plus conditional actions.
+
+Asset names are `<package>-<target>.tar.gz`, except `lattice-deck-aarch64-apple-darwin.zip`.
+
+| Binary | Package |
+|---|---|
+| `latticed` | `latticed` |
+| `latticed-proc` | `latticed-proc` |
+| `lattice` | `lattice` |
+| `lattice-relay` | `lattice-relay` |
+| `Lattice.app` | `lattice-deck` |
+
+### User services
+
+- IU-20. Worker install registers `latticed-proc` and `latticed` as user services.
+- IU-21. Linux uses `systemctl --user`; macOS uses LaunchAgents.
+- IU-22. `latticed-proc` starts before `latticed`.
+- IU-23. `--no-service` skips service installation and prints manual start instructions.
+- IU-24. A replaced `latticed-proc` remains available as `latticed-proc.prev`.
+- IU-25. A running `latticed-proc` upgrades in place when supported. Its pid, children, and PTYs survive.
+- IU-26. A daemon too old for in-place upgrade requires a restart and ends sessions.
+- IU-27. `latticed` restarts when it or `latticed-proc` changed, or when `latticed-proc` upgraded.
+- IU-28. A missing service manager warns and continues like `--no-service`.
+
+### Open questions
+
+- TBD: Should one binary be pinnable to an explicit version?
+- TBD: What are the final unit names, file locations, and log locations?
+- TBD: Should user services start before login where the OS supports it?
+- TBD: Should `install.sh all` offer the installed relay as the worker relay?

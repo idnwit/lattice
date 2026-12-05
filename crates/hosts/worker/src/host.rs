@@ -65,7 +65,7 @@ impl<T: Transport + 'static> WorkerHost<T> {
     }
 
     /// Serves pairings through `pairing`: an unknown NodeId is served as a pairing while one
-    /// is open, and refused at once otherwise (specs/01-pairing.md, rule 8).
+    /// is open, and refused at once otherwise (specs/core/01-connectivity.md, rule 8).
     #[must_use]
     pub fn with_pairing(mut self, pairing: Pairing) -> Self {
         self.pairing = Some(pairing);

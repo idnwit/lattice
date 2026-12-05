@@ -12,22 +12,22 @@ publish.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 lattice-app.workspace = true
-# Control socket codec and config.toml (specs/10, specs/11).
+# Control socket codec and config.toml (specs/features/settings.md, specs/core/00-system-model.md).
 lattice-control.workspace = true
-# The `worker/` dir lock and atomic writes of config.toml (specs/11, rule 1 step 1).
+# The `worker/` dir lock and atomic writes of config.toml (specs/core/00-system-model.md, rule 1 step 1).
 lattice-files.workspace = true
 lattice-key.workspace = true
 lattice-package.workspace = true
 # The link's handle: relay config, statuses, trust, the bound address (15-link.md › Handle).
 lattice-link.workspace = true
 lattice-quic.workspace = true
-# Connect info, `Contact` and pair-key of `Pair` (specs/01-pairing.md).
+# Connect info, `Contact` and pair-key of `Pair` (specs/core/01-connectivity.md).
 lattice-sync-proto.workspace = true
 # The Transport trait and TransportError for pairing and relay status.
 lattice-transport.workspace = true
 lattice-wasm.workspace = true
 lattice-worker.workspace = true
-# getuid: the per-user runtime dir (specs/01-pairing.md, Files).
+# getuid: the per-user runtime dir (specs/core/01-connectivity.md, Files).
 rustix.workspace = true
 # `io-util`: control socket reads and writes.
 tokio = { workspace = true, features = ["io-util"] }

@@ -1,7 +1,7 @@
 # 14 — Proc state and in-place upgrade (L0 worker)
 
 Status: Proposed (D60). All numbers are proposed.
-Owns: how `latticed-proc` stores its journals and process table (`lattice-proc-state`), and how a new `latticed-proc` binary takes over a running one without ending a process. Amends 04-worker.md › Journal (storage only; the journal model is unchanged) and specs/10-settings.md rule 57. Keeps D11: `latticed-proc` still never restarts; it replaces its own image.
+Owns: how `latticed-proc` stores its journals and process table (`lattice-proc-state`), and how a new `latticed-proc` binary takes over a running one without ending a process. Amends 04-worker.md › Journal (storage only; the journal model is unchanged) and specs/features/settings.md rule 57. Keeps D11: `latticed-proc` still never restarts; it replaces its own image.
 
 ## Summary
 
@@ -85,7 +85,7 @@ install.sh                 latticed-proc (old image, pid P)        new binary
 ```
 
 11. `latticed-proc --version` prints `latticed-proc <version>`, its build version (rule 20). `Reply::Hello` adds an optional tag `proc_version` (string) with the same build version. Older daemons omit it; `latticed` and the upgrade command read that as "unknown, older".
-12. Same version: the installer does nothing to `latticed-proc`. The installer runs `latticed-proc upgrade` whenever the daemon runs ([specs/10](../specs/10-settings.md) rule 57), so a rerun retries a failed upgrade. The command compares `Hello.proc_version` with its own build version, the whole string, and stops when they are equal. A build of another commit differs in its `+<sha>`, so it upgrades. `upgrade --force` upgrades anyway: local builds without a sha share a version.
+12. Same version: the installer does nothing to `latticed-proc`. The installer runs `latticed-proc upgrade` whenever the daemon runs ([specs/features/settings.md](../specs/features/settings.md) rule 57), so a rerun retries a failed upgrade. The command compares `Hello.proc_version` with its own build version, the whole string, and stops when they are equal. A build of another commit differs in its `+<sha>`, so it upgrades. `upgrade --force` upgrades anyway: local builds without a sha share a version.
 13. Different version: `latticed-proc upgrade`, run from the new binary, sends `Hello`, then `Upgrade{path}` (new request type, feature bit `UPGRADE`; v1 messages do not change). `path` is the new binary's absolute path. It then waits up to 10 s for a `Hello` with the new version. The socket is per user and `0600`; any same-user client may upgrade. Exit status: 0 upgraded or equal, 1 failed (the old daemon still serves), 2 the daemon has no `UPGRADE` feature, 3 no daemon answers.
 14. The daemon checks first: it runs `path --check-layout <LAYOUT_VERSION>` as a child, 5 s timeout. Exit 0 means the new binary reads this layout. A relative `path` or a failed check answers `Error{upgrade, "proc.upgrade: <reason>"}` (a new error code, sent only in answer to `Upgrade`) and the daemon keeps running. No process is touched.
 15. Then the daemon answers `Upgrading`, sends each client its queued replies (up to 1 s each) and closes it, clears `FD_CLOEXEC` on the listen socket, every region fd and every PTY master, and calls `execve(path, ["latticed-proc", "--resume", listen, regions…])` with its own environment. `execve` keeps the PID and the children. PTY input still queued in the old image is dropped. If `execve` fails, the old image sets `FD_CLOEXEC` again and keeps serving; the failed `execve` leaves `SIGPIPE` at its default, so the daemon writes to clients with `MSG_NOSIGNAL` (Linux) or on `SO_NOSIGPIPE` sockets (macOS).
@@ -98,7 +98,7 @@ install.sh                 latticed-proc (old image, pid P)        new binary
 
 20. `latticed-proc` has its own version, as every crate has (D62): `version` in `bins/latticed-proc/Cargo.toml`, `X.Y.Z`. It started at `1.0.0`. Its build version is `X.Y.Z+<sha>`, where `<sha>` is `LATTICE_BUILD_SHA`: the first 12 hex digits of the commit, set by CI for every build. A build without it, such as a local `cargo build`, has the plain `X.Y.Z`.
 21. release-plz bumps it like every crate: for a change to `bins/latticed-proc/`, and for a release of `lattice-proc-ipc` or `lattice-proc-state` (and through `lattice-proc-ipc`, `lattice-proc-wire`). Nobody bumps it by hand. TBD: a change that reaches the daemon only through the root `Cargo.toml` or `Cargo.lock` (a `rustix` bump) gets no release-plz bump; how should such a change release `latticed-proc`?
-22. Each release tags `latticed-proc-vX.Y.Z` and ships `latticed-proc-<target>.tar.gz` alone. The rolling `stable` and `dev` releases carry it beside the other binaries ([specs/10](../specs/10-settings.md) › Install).
+22. Each release tags `latticed-proc-vX.Y.Z` and ships `latticed-proc-<target>.tar.gz` alone. The rolling `stable` and `dev` releases carry it beside the other binaries ([specs/features/settings.md](../specs/features/settings.md) › Install).
 
 ## First upgrade
 
@@ -117,7 +117,7 @@ The daemons running today (`PROTOCOL_VERSION` 1, no `UPGRADE` feature) cannot `e
 - `bins/latticed-proc/AGENTS.md`: the same list; the daemon may `execve` itself on `Upgrade`; release-plz bumps its own version (rule 21, D62).
 - `.rules/engineering.md` › Commits and PRs: versions are never bumped by hand, `latticed-proc`'s included (rules 20–22, D62).
 - 04-worker.md › Journal: storage moves to regions; rule 6 ("journals live in memory") still holds; sizing rows follow rules 4–8 here.
-- specs/10-settings.md rule 57: re-install upgrades `latticed-proc` in place when its build version differs (rules 11–19).
+- specs/features/settings.md rule 57: re-install upgrades `latticed-proc` in place when its build version differs (rules 11–19).
 
 ## Open
 

@@ -1,4 +1,4 @@
-//! The worker side of pairing (specs/01-pairing.md, rules 1–10; D66).
+//! The worker side of pairing (specs/core/01-connectivity.md, rules 1–10; D66).
 //!
 //! One owner task holds at most one open pairing: its pair-id, its one-time pair-key, its
 //! expiry and the worker name for it. Everything else reaches it through a [`Pairing`]
@@ -21,7 +21,7 @@ use lattice_transport::{CloseReason, Conn, RecvStream, SendStream};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, timeout};
 
-/// Pairing connections served at once (specs/01-pairing.md, rule 8; proposed).
+/// Pairing connections served at once (specs/core/01-connectivity.md, rule 8; proposed).
 pub const MAX_PAIRING_CONNS: usize = 8;
 
 /// Commands queued for the owner. A full queue makes the asker wait.

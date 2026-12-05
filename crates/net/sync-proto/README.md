@@ -10,7 +10,7 @@ Sync wire protocol between nodes: messages and their framing.
 - Define [`Contact`], the address `udp://<node id>@host:port` that reaches a node, with
   canonical hosts ([`Host`], [`HostPort`]; D54).
 
-Owner specs: `docs/architecture/02-sync.md` › Wire messages; `docs/specs/01-pairing.md` ›
+Owner specs: `docs/architecture/02-sync.md` › Wire messages; `docs/specs/core/01-connectivity.md` ›
 Connect info, Contact.
 
 Not responsible for:

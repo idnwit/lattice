@@ -48,9 +48,9 @@ pub(crate) const MOBILE_SIZE: (f32, f32) = (390.0, 844.0);
 const SESSIONS_W: f32 = 288.0;
 /// Right panel width (canvas: 300).
 const TOOLS_W: f32 = 300.0;
-/// Toggles the sessions panel (specs/09-keyboard.md: `⌘B`).
+/// Toggles the sessions panel (specs/ui/keyboard.md: `⌘B`).
 const SESSIONS_KEY: &str = "mod+b";
-/// Toggles the tools panel. TBD: chord in specs/09-keyboard.md.
+/// Toggles the tools panel. TBD: chord in specs/ui/keyboard.md.
 const TOOLS_KEY: &str = "alt+mod+b";
 
 /// Size of the window when it opens on a desktop.

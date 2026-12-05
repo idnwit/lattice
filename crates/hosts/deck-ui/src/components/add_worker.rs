@@ -1,4 +1,4 @@
-//! The Add worker dialog (patterns.md › Add worker; specs/01-pairing.md, UI rules 2–7; D66):
+//! The Add worker dialog (patterns.md › Add worker; specs/core/01-connectivity.md, UI rules 2–7; D66):
 //! a paste field for the connect info, `Add`, and a status line.
 
 use std::rc::Rc;

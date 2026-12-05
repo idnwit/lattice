@@ -1,4 +1,4 @@
-//! The deck's one transport (specs/01-pairing.md, rules 6–11; specs/02-connectivity.md, rule
+//! The deck's one transport (specs/core/01-connectivity.md, rules 6–11; specs/core/01-connectivity.md, rule
 //! 19b; D66). No NSH: the pairing and link tasks drive it.
 //!
 //! [`DeckNet::bind`] binds a direct-only transport: the deck has no home relay and registers
@@ -88,7 +88,7 @@ impl DeckNet {
 
     /// Pairs with the worker `info` names: connects through the one connect method, runs the
     /// pair request within `PAIR_TIMEOUT`, and saves the worker before it returns
-    /// (specs/01-pairing.md, rules 6–11a).
+    /// (specs/core/01-connectivity.md, rules 6–11a).
     ///
     /// # Errors
     ///

@@ -226,10 +226,10 @@ pub enum LinkCall {
     },
     /// Replace the trusted set (rules 14, 32).
     Trust(Vec<NodeId>),
-    /// Register at this relay from now on, or at none (specs/10-settings.md, rules 29a,
+    /// Register at this relay from now on, or at none (specs/features/settings.md, rules 29a,
     /// 35; 15-link.md › Handle).
     SetHome(Option<HomeRelay>),
-    /// Test the home relay now: the RTT of its next answer (specs/02-connectivity.md,
+    /// Test the home relay now: the RTT of its next answer (specs/core/01-connectivity.md,
     /// rule 28).
     TestHome,
     /// Turn direct paths on or off (13-path-control.md, rule 37).
@@ -307,7 +307,7 @@ pub enum LinkOutput {
         reply: LinkReply,
     },
     /// Every registration's status, the home relay first when there is one
-    /// ([`RelayStatus::is_home`]), after a change (specs/02-connectivity.md, Relay status).
+    /// ([`RelayStatus::is_home`]), after a change (specs/core/01-connectivity.md, Relay status).
     Relays(Vec<RelayStatus>),
 }
 
@@ -377,7 +377,7 @@ pub struct LinkCore {
     lan: Vec<SocketAddr>,
     /// The `seq` of our last new candidate list (13-path-control.md, rule 33).
     cand_seq: u64,
-    /// Relay tests waiting for the home relay's answer (specs/02-connectivity.md, rule 28).
+    /// Relay tests waiting for the home relay's answer (specs/core/01-connectivity.md, rule 28).
     home_tests: Vec<home::HomeTest>,
     /// Direct paths on or off (13-path-control.md, rule 37).
     direct: Direct,

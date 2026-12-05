@@ -5,7 +5,7 @@
 //! udp://…`, and the `lattice pair` CLI. The deck is in-process (`lattice-deck-core` over a
 //! direct-only QUIC transport, as the deck GUI binds it): it registers at no relay (D66),
 //! connects to the worker's contact, which is the relay, through `lattice-conn`, and pairs
-//! there (specs/02-connectivity.md, rule 19b). The direct-mode flow is in `restart.rs`; the
+//! there (specs/core/01-connectivity.md, rule 19b). The direct-mode flow is in `restart.rs`; the
 //! shared helpers in `e2e/`.
 
 // Inside `cfg(test)` modules so the helpers get the test lint allowances (clippy.toml).

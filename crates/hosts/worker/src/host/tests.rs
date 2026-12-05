@@ -247,7 +247,7 @@ async fn start() -> (Deck, Worker) {
     (deck, worker)
 }
 
-/// specs/01-pairing.md, rule 12: a refused deck sees its connection end, not a hang.
+/// specs/core/01-connectivity.md, rule 12: a refused deck sees its connection end, not a hang.
 #[tokio::test]
 async fn unpaired_deck_cannot_open_a_stream() {
     let (mut deck_end, conn, worker) = spawn_host(PeerPolicy::allow_list(vec![id(9)])).await;

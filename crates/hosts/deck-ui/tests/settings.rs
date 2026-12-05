@@ -1,5 +1,5 @@
 //! Headless runs of Settings › Connectivity: the direct switch and the scope switch
-//! (specs/10-settings.md, rules 22–25, Connectivity (deck); D66).
+//! (specs/features/settings.md, rules 22–25, Connectivity (deck); D66).
 
 #![allow(
     dead_code,

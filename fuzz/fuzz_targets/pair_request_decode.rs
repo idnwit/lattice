@@ -1,4 +1,4 @@
-//! Pairing stream decoder: no panic on any bytes, split anywhere (specs/01-pairing.md,
+//! Pairing stream decoder: no panic on any bytes, split anywhere (specs/core/01-connectivity.md,
 //! Invariant 4).
 //!
 //! The first byte picks the read size, so one input also covers split frames.

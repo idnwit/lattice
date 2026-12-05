@@ -1,4 +1,4 @@
-//! `Pair` on the control socket (specs/01-pairing.md, rules 1–4).
+//! `Pair` on the control socket (specs/core/01-connectivity.md, rules 1–4).
 
 use super::*;
 use crate::config::ConfigStore;

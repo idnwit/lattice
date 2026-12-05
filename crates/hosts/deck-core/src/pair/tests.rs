@@ -1,4 +1,4 @@
-//! The deck's pairing round trip against a scripted worker (specs/01-pairing.md, rules 5–11a;
+//! The deck's pairing round trip against a scripted worker (specs/core/01-connectivity.md, rules 5–11a;
 //! Invariants 1, 2, 7, 8).
 
 #![expect(clippy::disallowed_types, reason = "test fake")]

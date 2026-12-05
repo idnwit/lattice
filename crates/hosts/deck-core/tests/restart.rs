@@ -4,7 +4,7 @@
 //! Real processes on 127.0.0.1: `latticed-proc`, `latticed` (relay `none`) twice, and the
 //! `lattice pair` CLI. The deck is in-process (`lattice-deck-core` over QUIC, as the deck
 //! GUI runs it): it takes the connect info the CLI prints, connects to the worker, pairs,
-//! saves the worker's contact, and links there (specs/01-pairing.md, Pairing flow). The deck
+//! saves the worker's contact, and links there (specs/core/01-connectivity.md, Pairing flow). The deck
 //! keeps the version it held before the restart and resumes with it (06-apps.md, Sync to
 //! viewers rules 3–5, 10–11). The same flow over a relay is in `relay.rs`; the shared helpers
 //! in `e2e/`.

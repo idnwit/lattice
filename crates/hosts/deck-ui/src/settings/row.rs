@@ -1,4 +1,4 @@
-//! Settings row (components.md › Settings row; specs/10-settings.md, rules 23–25).
+//! Settings row (components.md › Settings row; specs/features/settings.md, rules 23–25).
 
 use std::rc::Rc;
 

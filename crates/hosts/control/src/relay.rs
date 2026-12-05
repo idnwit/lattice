@@ -1,4 +1,4 @@
-//! The home relay URL (specs/10-settings.md, rule 29; specs/02-connectivity.md, rule 21).
+//! The home relay URL (specs/features/settings.md, rule 29; specs/core/01-connectivity.md, rule 21).
 //! A relay has no id (D65): the URL is `udp://<host>:<port>` or `none`.
 
 use std::fmt;
@@ -13,7 +13,7 @@ const NONE: &str = "none";
 
 /// The value of `relay.addr`: `udp://<host>:<port>` or `none`.
 ///
-/// The host is canonical (specs/01-pairing.md, Contact). An `<id>@` form is refused (D65).
+/// The host is canonical (specs/core/01-connectivity.md, Contact). An `<id>@` form is refused (D65).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RelayAddr {
     /// Direct only: no home relay.
@@ -79,7 +79,7 @@ mod tests {
         }
     }
 
-    /// D65, specs/10-settings.md rule 38: a relay URL with `<id>@` is refused, a 64 hex id
+    /// D65, specs/features/settings.md rule 38: a relay URL with `<id>@` is refused, a 64 hex id
     /// included.
     #[test]
     fn a_relay_url_with_an_id_is_refused() {

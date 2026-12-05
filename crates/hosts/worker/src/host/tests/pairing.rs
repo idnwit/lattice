@@ -1,4 +1,4 @@
-//! Pairing through the host's accept loop (specs/01-pairing.md, rules 7–10; Invariant 5).
+//! Pairing through the host's accept loop (specs/core/01-connectivity.md, rules 7–10; Invariant 5).
 
 use super::*;
 use crate::Pairing;

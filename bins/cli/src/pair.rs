@@ -1,4 +1,4 @@
-//! `lattice pair` (specs/01-pairing.md, CLI rules 1–2; D66).
+//! `lattice pair` (specs/core/01-connectivity.md, CLI rules 1–2; D66).
 //!
 //! One `Pair` goes to `latticed`, which opens a pairing and answers connect info. The CLI
 //! prints it on stdout and exits. The connect info holds the pair-key: it is printed only

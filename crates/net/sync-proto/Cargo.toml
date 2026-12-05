@@ -16,7 +16,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 postcard = { workspace = true, features = ["use-std"] }
-# Connect info and pairing frame properties (specs/01-pairing.md, Invariants 1 and 4).
+# Connect info and pairing frame properties (specs/core/01-connectivity.md, Invariants 1 and 4).
 proptest.workspace = true
 
 [lints]

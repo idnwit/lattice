@@ -1,4 +1,4 @@
-//! The connectivity owner's state, sans-IO (specs/10-settings.md, rules 24–25 and
+//! The connectivity owner's state, sans-IO (specs/features/settings.md, rules 24–25 and
 //! Connectivity (deck); verification.md › Sans-IO cores).
 //!
 //! [`ConnCore`] takes the user's commands and the file and transport results, and answers

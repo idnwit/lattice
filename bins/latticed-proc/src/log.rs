@@ -1,4 +1,4 @@
-//! Log file of the daemon: `<data dir>/logs/proc.log` (docs/specs/12-logs.md).
+//! Log file of the daemon: `<data dir>/logs/proc.log` (docs/specs/features/logs.md).
 //!
 //! A copy of the pure logic of `bins/latticed/src/logs.rs` (spec 12, proc copy note). Keep the
 //! two in sync. std only: this crate may depend on nothing else (`scripts/check-proc-deps.sh`).

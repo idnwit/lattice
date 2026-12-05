@@ -1,7 +1,7 @@
 //! Link states: the `stalled` glyph and text on the rail, the status bar, the mobile app bar
 //! and the Link chip, and the Link notice on desktop and mobile (canvas: "Desktop — Add
 //! worker · invite flow · no worker · link states", frames 7–8; "Mobile — Terminal · link
-//! stalled → lost"; specs/02-connectivity.md › Link states, Input notice).
+//! stalled → lost"; specs/core/01-connectivity.md › Link states, Input notice).
 //!
 //! `LATTICE_GALLERY=link cargo run -p lattice-deck-ui --example gallery`.
 

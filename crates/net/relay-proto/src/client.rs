@@ -20,7 +20,7 @@ pub const REGISTER_FAST: Duration = Duration::from_secs(1);
 /// Longest wait between unanswered `REGISTER`s (Relay rule 13).
 pub const REGISTER_RETRY: Duration = Duration::from_secs(5);
 /// A `PONG` later than this after its `KEEPALIVE` gives no RTT sample (01-transport.md,
-/// Relay rule 30; specs/02-connectivity.md, rule 26; proposed).
+/// Relay rule 30; specs/core/01-connectivity.md, rule 26; proposed).
 pub const RTT_SAMPLE_MAX: Duration = Duration::from_secs(5);
 
 /// Registration FSM for one relay. Never stops registering (01, Paths rule 4). It owns the

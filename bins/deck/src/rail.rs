@@ -1,5 +1,5 @@
 //! Worker views: the rail, the Add worker dialog, and the unpaired workspace
-//! (specs/01-pairing.md, UI; patterns.md › Add worker).
+//! (specs/core/01-connectivity.md, UI; patterns.md › Add worker).
 
 use std::rc::Rc;
 
@@ -13,7 +13,7 @@ use nsh_core::prelude::*;
 use crate::pairing::Pairing;
 use crate::status::{LinkState, rail_items};
 
-/// The rail's Settings button (specs/10-settings.md, rules 17–18).
+/// The rail's Settings button (specs/features/settings.md, rules 17–18).
 #[derive(Clone)]
 pub(crate) struct Gear {
     /// The Settings tab shows.
@@ -23,7 +23,7 @@ pub(crate) struct Gear {
 }
 
 /// The worker rail: one entry per paired worker, a press makes it active, `+` opens Add
-/// worker, the gear at the bottom opens Settings (specs/01-pairing.md, UI rules 1, 10–12).
+/// worker, the gear at the bottom opens Settings (specs/core/01-connectivity.md, UI rules 1, 10–12).
 pub(crate) fn rail(link: Signal<LinkState>, pairing: Pairing, gear: Gear) -> View {
     view().flex_none().child(dynamic(move || {
         let items = pairing
@@ -58,7 +58,7 @@ pub(crate) fn dialog(pairing: Pairing) -> AnyElement {
     })
 }
 
-/// The workspace with no paired worker (specs/01-pairing.md, UI rule 8).
+/// The workspace with no paired worker (specs/core/01-connectivity.md, UI rule 8).
 pub(crate) fn no_worker(pairing: Pairing) -> View {
     view()
         .flex_1()

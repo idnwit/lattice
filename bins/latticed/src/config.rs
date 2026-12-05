@@ -1,4 +1,4 @@
-//! `worker/config.toml`, owned by `latticed` (specs/10-settings.md, Worker config).
+//! `worker/config.toml`, owned by `latticed` (specs/features/settings.md, Worker config).
 //!
 //! `latticed` is the only writer while it runs (rule 34): the store holds the `worker/` dir
 //! lock, and its one owner, the worker-files thread (`crate::files`), calls it through
@@ -16,7 +16,7 @@ use lattice_files::{DirLock, read_or_empty};
 use tokio::sync::watch;
 
 /// How often the file is checked for changes. TBD: the spec sets no reload latency
-/// (specs/10-settings.md, rule 35). Is 1 s right?
+/// (specs/features/settings.md, rule 35). Is 1 s right?
 pub(crate) const CONFIG_POLL: Duration = Duration::from_secs(1);
 
 /// `$LATTICE_CONFIG`, else `<worker dir>/config.toml` (rule 32).
@@ -61,7 +61,7 @@ impl ConfigStore {
         self.resolved.subscribe()
     }
 
-    /// Answers one control request (specs/11-control-socket.md, Messages). Blocking: only
+    /// Answers one control request (specs/core/00-system-model.md, Messages). Blocking: only
     /// the worker-files thread calls it.
     pub(crate) fn handle(&mut self, req: Request) -> Reply {
         let result = match req {

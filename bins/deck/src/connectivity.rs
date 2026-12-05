@@ -1,5 +1,5 @@
 //! The connectivity owner: one task on the NSH engine thread owns the deck's Connectivity
-//! settings as applied (specs/10-settings.md, rules 24–25; architecture.md › Ownership: no
+//! settings as applied (specs/features/settings.md, rules 24–25; architecture.md › Ownership: no
 //! locks). The deck has no relay setting and no relay Status block (D66).
 //!
 //! Views reach it only through its bounded queue ([`ConnTx`]); it writes the signals in

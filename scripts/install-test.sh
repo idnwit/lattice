@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for install.sh channels and per-binary updates (docs/specs/10-settings.md, Install
+# Tests for install.sh channels and per-binary updates (docs/specs/features/install-update.md
 # rules 53a-53h) against a release mirror on disk (LATTICE_RELEASES_URL=file://...), served
 # by a fake `curl` that answers HTTP codes, with fake binaries that print their `--version`.
 # Linux x86_64, worker and relay, --no-service.

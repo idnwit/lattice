@@ -7,7 +7,7 @@ fn node(seed: u8) -> lattice_key::NodeId {
     lattice_key::NodeKey::from_secret(lattice_key::SecretKeyBytes::new([seed; 32])).node_id()
 }
 
-/// specs/01-pairing.md, Invariant 1: connect info with a 253-byte relay host fits the 1024-byte
+/// specs/core/01-connectivity.md, Invariant 1: connect info with a 253-byte relay host fits the 1024-byte
 /// `Connect` reply.
 #[test]
 fn a_connect_reply_with_a_max_length_contact_fits() {
@@ -105,7 +105,7 @@ fn replies_roundtrip() {
     }
 }
 
-/// specs/11-control-socket.md, Invariant 2 (codec half; the daemon half is in `latticed`).
+/// specs/core/00-system-model.md, Invariant 2 (codec half; the daemon half is in `latticed`).
 #[test]
 fn an_unknown_control_request_is_unsupported() {
     // Tag 6 (the first unknown one), then a 2-byte varint tag 200.
@@ -130,7 +130,7 @@ fn another_version_byte_is_reported() {
     assert_eq!(read_request(&[]), Ok(None));
 }
 
-/// specs/11-control-socket.md, Invariant 3 (codec half).
+/// specs/core/00-system-model.md, Invariant 3 (codec half).
 #[test]
 fn an_oversized_control_frame_fails_on_its_prefix() {
     let len = u32::try_from(MAX_CONTROL_FRAME + 1).unwrap();
@@ -169,7 +169,7 @@ fn connect_debug_never_shows_the_info() {
 }
 
 proptest! {
-    /// specs/11-control-socket.md, Invariant 1.
+    /// specs/core/00-system-model.md, Invariant 1.
     #[test]
     fn control_decode_never_panics(bytes in proptest::collection::vec(any::<u8>(), 0..512)) {
         let mut req = RequestReader::new();
@@ -186,7 +186,7 @@ proptest! {
 }
 
 /// `Failed{code}` keeps its v1 bytes: tag 1, then the code. Postcard has no optional trailing
-/// field, so the CLI renders the detail itself (specs/11-control-socket.md, Messages).
+/// field, so the CLI renders the detail itself (specs/core/00-system-model.md, Messages).
 #[test]
 fn a_failed_reply_holds_only_the_code() {
     let mut wire = Vec::new();

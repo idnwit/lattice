@@ -13,7 +13,7 @@ fn parse(text: &str) -> DeckSettings {
     DeckSettings::parse(text).unwrap()
 }
 
-/// specs/10-settings.md, Invariant 7: an editor write keeps every other key, table, old
+/// specs/features/settings.md, Invariant 7: an editor write keeps every other key, table, old
 /// relay key and comment, and never touches a file it cannot parse.
 #[test]
 fn an_editor_write_keeps_the_other_keys() {

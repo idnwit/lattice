@@ -1,4 +1,4 @@
-//! Pairing contract (specs/01-pairing.md, Pairing flow; D66): connect info and the pair
+//! Pairing contract (specs/core/01-connectivity.md, Pairing flow; D66): connect info and the pair
 //! request.
 //!
 //! `lattice pair` on a worker prints [`ConnectInfo`]: the worker's [`Contact`], a [`PairId`]
@@ -20,19 +20,19 @@ pub const PAIR_KEY_LEN: usize = 32;
 /// Bytes of a [`PairId`]: a UUID.
 pub const PAIR_ID_LEN: usize = 16;
 
-/// Longest connect info text, in bytes: the `Pair` reply limit (specs/11-control-socket.md,
-/// Messages). A contact with a 253-byte relay host fits (specs/01-pairing.md, Invariant 1).
+/// Longest connect info text, in bytes: the `Pair` reply limit (specs/core/00-system-model.md,
+/// Messages). A contact with a 253-byte relay host fits (specs/core/01-connectivity.md, Invariant 1).
 pub const CONNECT_INFO_MAX: usize = 1024;
 
-/// How long the worker keeps a pairing open (specs/01-pairing.md, rule 3). The connect info
+/// How long the worker keeps a pairing open (specs/core/01-connectivity.md, rule 3). The connect info
 /// carries no expiry: only the worker enforces it.
 pub const PAIR_TTL: Duration = Duration::from_secs(300);
 
 /// Bound on one pairing connection: the worker's wait for `PairRequest`, the deck's wait for
-/// `PairOk` (specs/01-pairing.md, rule 8; proposed).
+/// `PairOk` (specs/core/01-connectivity.md, rule 8; proposed).
 pub const PAIR_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Longest pairing stream frame body: 4 KiB (specs/01-pairing.md, Limits; proposed). Use it
+/// Longest pairing stream frame body: 4 KiB (specs/core/01-connectivity.md, Limits; proposed). Use it
 /// with [`crate::FrameDecoder::with_max`].
 pub const PAIR_FRAME_MAX: usize = 4 * 1024;
 
@@ -131,7 +131,7 @@ fn ct_eq(a: &[u8; PAIR_KEY_LEN], b: &[u8; PAIR_KEY_LEN]) -> bool {
         == 0
 }
 
-/// A worker's one-time offer to pair (specs/01-pairing.md, Connect info).
+/// A worker's one-time offer to pair (specs/core/01-connectivity.md, Connect info).
 ///
 /// Field order is the postcard layout: contact, pair-id, pair-key. The contact names the
 /// worker (D54). No prefix, no version.
@@ -236,7 +236,7 @@ fn symbol(v: u32) -> char {
     BASE32.get(i).map_or('a', |&c| char::from(c))
 }
 
-/// Longest peer-sent name kept, in characters (specs/01-pairing.md, Data; proposed).
+/// Longest peer-sent name kept, in characters (specs/core/01-connectivity.md, Data; proposed).
 pub const NAME_MAX_CHARS: usize = 64;
 
 /// Unicode format characters (general category Cf, Unicode 16): bidi overrides, zero-width
@@ -269,7 +269,7 @@ fn is_format(c: char) -> bool {
     FORMAT_CHARS.iter().any(|&(lo, hi)| (lo..=hi).contains(&c))
 }
 
-/// A name a peer sent, safe for a one-line record and a terminal (specs/01-pairing.md, Data):
+/// A name a peer sent, safe for a one-line record and a terminal (specs/core/01-connectivity.md, Data):
 /// control characters become spaces, format characters go, then it is trimmed and cut to
 /// [`NAME_MAX_CHARS`].
 pub fn one_line_name(name: &str) -> String {

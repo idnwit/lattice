@@ -1,4 +1,4 @@
-//! Resubscribing a link that just opened (specs/02-connectivity.md, Reconnect rule 11). It
+//! Resubscribing a link that just opened (specs/core/01-connectivity.md, Reconnect rule 11). It
 //! needs only the link, not [`crate::instances::Instances`], so the link task keeps serving
 //! commands under the dial's deadline meanwhile (10-netcore.md › Link, rule 6).
 

@@ -4,7 +4,7 @@ fn parse(text: &str) -> DeckSettings {
     DeckSettings::parse(text).unwrap()
 }
 
-/// specs/10-settings.md, rules 21 and 24: no stored key shows the default, unmodified.
+/// specs/features/settings.md, rules 21 and 24: no stored key shows the default, unmodified.
 #[test]
 fn an_empty_file_shows_the_defaults_unmodified() {
     let rows = rows_of(&parse(""), EditScope::User, RowErrors::default());

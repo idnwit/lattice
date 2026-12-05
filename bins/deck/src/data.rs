@@ -1,4 +1,4 @@
-//! Where the deck keeps its files, and small OS lookups (specs/01-pairing.md, Files).
+//! Where the deck keeps its files, and small OS lookups (specs/core/01-connectivity.md, Files).
 
 use std::path::{Path, PathBuf};
 
@@ -6,7 +6,7 @@ use lattice_deck_core::{DeckFiles, WorkerList};
 use lattice_files::{DirLock, LockError};
 
 /// Takes the exclusive `flock` on `<data dir>/deck`: one deck GUI per data dir
-/// (specs/11-control-socket.md, rule 2). The caller keeps the returned lock for the life of
+/// (specs/core/00-system-model.md, rule 2). The caller keeps the returned lock for the life of
 /// the process; dropping it frees the dir. `data` overrides the data dir; `None` resolves
 /// it as the deck does (`$LATTICE_DATA_DIR`, else the OS data dir).
 ///
@@ -22,7 +22,7 @@ pub fn hold_deck_dir(data: Option<PathBuf>) -> Result<DirLock, &'static str> {
 }
 
 /// Prepares and locks `dir` as `latticed` does `worker/` (rule 1 step 1), then removes the
-/// temporary files a crashed deck left there (specs/01-pairing.md, Files).
+/// temporary files a crashed deck left there (specs/core/01-connectivity.md, Files).
 fn lock(dir: &Path) -> Result<DirLock, &'static str> {
     let uid = rustix::process::getuid().as_raw();
     let lock = DirLock::acquire(dir, uid).map_err(|e| match e {
@@ -53,7 +53,7 @@ pub(crate) fn paired_workers(files: Option<&DeckFiles>) -> WorkerList {
     }
 }
 
-/// Overrides the data dir (specs/01-pairing.md, Files).
+/// Overrides the data dir (specs/core/01-connectivity.md, Files).
 const DATA_DIR_ENV: &str = "LATTICE_DATA_DIR";
 
 /// `<data dir>/deck`; `None` when it cannot be made (the deck then runs unpaired).
@@ -99,7 +99,7 @@ pub(crate) fn host_name() -> String {
 mod tests {
     use super::*;
 
-    /// specs/11-control-socket.md, Invariant 6.
+    /// specs/core/00-system-model.md, Invariant 6.
     #[test]
     fn a_second_deck_exits_already_running() {
         let root = std::env::temp_dir().join(format!("lattice-deck-lock-{}", std::process::id()));
@@ -112,7 +112,7 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    /// specs/01-pairing.md, Files: the deck removes crash leftovers once it holds `deck/`.
+    /// specs/core/01-connectivity.md, Files: the deck removes crash leftovers once it holds `deck/`.
     #[test]
     fn leftovers_are_removed_when_the_deck_locks_its_dir() {
         let root = std::env::temp_dir().join(format!("lattice-deck-left-{}", std::process::id()));

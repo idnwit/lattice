@@ -81,12 +81,12 @@ Sans-IO `LinkCore`, one caller: `Node`, in the owner task. Every call takes `&mu
 
 `trust` replaces the trusted set (16-link-handshake.md, rules 11, 14, 32). Over `MAX_TRUSTED` = 256 NodeIds it fails and keeps the previous set; it never truncates, so which peers are trusted never depends on list order. Bins push the host's full paired list, `worker/decks` in `latticed` and `deck/workers` in the deck, at start and on every change of that list; hosts never reach `lattice-link` (.rules/architecture.md). Check: `trust_replaces_the_trusted_set` (`lattice-link`), `the_trusted_set_follows_the_paired_decks` (`latticed`), `the_trusted_set_follows_the_paired_workers` (deck).
 
-Deck controls (specs/10-settings.md, rules 29a, 30, 30a; specs/02-connectivity.md, rules 20a, 25–28; proposed):
+Deck controls (specs/features/settings.md, rules 29a, 30, 30a; specs/core/01-connectivity.md, rules 20a, 25–28; proposed):
 
 - `set_home(relay)` and `clear_home()` change the home relay live, between `none` and a relay too. `clear_home` ends the home registration. While a dial or a peer path uses it, it stays as an extra registration (16-link-handshake.md, rule 47) until unused. Both return once the statuses show the change (12-node.md, rule 19); `false` when the node is gone.
 - `home()` is a `watch::Receiver<Option<RelayStatus>>` on every node: `None` while there is no home relay. So a node bound without a relay can `set_home` later, and its host watches the same receiver. It moves only when the home status did (12-node.md, rule 19). `relay_statuses()` lists the home relay first when there is one; `RelayStatus::is_home` marks it.
 - `RelayStatus::rtt()` is the latest relay RTT sample (01-transport.md, Relay rule 30). `RelayStatus::last_ack()` is when the last `PONG` or accepted `REG_OK` came, in the link's monotonic clock. Only another `last_ack` of the same node compares with it. Each `PONG` and `REG_OK` changes it, so the home watch moves on each. The deck stamps its own clock at each change and shows the age as `Last keepalive`.
-- `test_home() -> Result<Duration, RelayTestError>` runs `Test relay` (specs/02-connectivity.md, rule 28): a `KEEPALIVE` to the home relay at once, or a `REGISTER` when unregistered. It answers the time from the call to the home relay's next `PONG` or `REG_OK`; an answer to an older `KEEPALIVE` counts too. The core's timer fails it with `relay.timeout` after `RELAY_TEST_TIMEOUT` = 5 s. No home relay fails at once with `link.no_home`; a gone node, with `transport.closed`.
+- `test_home() -> Result<Duration, RelayTestError>` runs `Test relay` (specs/core/01-connectivity.md, rule 28): a `KEEPALIVE` to the home relay at once, or a `REGISTER` when unregistered. It answers the time from the call to the home relay's next `PONG` or `REG_OK`; an answer to an older `KEEPALIVE` counts too. The core's timer fails it with `relay.timeout` after `RELAY_TEST_TIMEOUT` = 5 s. No home relay fails at once with `link.no_home`; a gone node, with `transport.closed`.
 - `set_direct(Direct)` turns direct paths on or off live; `LinkConfig::with_direct` sets it at bind. Default `Direct::On`. Behavior: 13-path-control.md, rule 37.
 
 Check: `a_keepalive_pong_gives_the_relay_rtt`, `a_late_pong_gives_no_rtt_sample`, `a_second_pong_keeps_the_sample`, `an_accepted_reg_ok_is_the_last_answer`, `keepalive_now_sends_at_once_and_keeps_the_schedule` (`lattice-relay-proto` client); `a_cleared_home_ends_its_registration`, `a_cleared_home_used_by_a_peer_stays_an_extra`, `a_direct_only_node_can_set_a_home_later`, `a_keepalive_pong_gives_the_relay_rtt`, `each_pong_moves_last_ack`, `test_home_answers_the_pong_rtt`, `test_home_registers_when_unregistered`, `test_home_times_out_on_the_core_timer`, `test_home_without_a_home_fails_at_once`, `test_home_on_a_stopped_registration_fails_at_once`, `relay_test_error_codes_are_stable_and_namespaced` (`lattice-link` core); `the_home_watch_exists_without_a_relay`, `test_home_reaches_the_port`, `set_direct_reaches_the_port` (`lattice-link` handle). `direct` off: 13-path-control.md › Test plan, rule 37.
@@ -117,7 +117,7 @@ One owner task for both cores (D56): `Node` holds `LinkCore` as a field and drai
 | TLS raw public key | `lattice-quic` | ALPN `lattice/1`; must equal the link NodeId |
 | Stateless reset key | `lattice-quic` | `lattice/1 quic stateless reset` |
 
-Both crates hold one immutable `Arc<NodeKey>`. The invite secret stays a pairing secret (specs/01-pairing.md); the link never sees it.
+Both crates hold one immutable `Arc<NodeKey>`. The invite secret stays a pairing secret (specs/core/01-connectivity.md); the link never sees it.
 
 ## Crypto crate
 

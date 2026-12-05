@@ -20,7 +20,8 @@ Workflow: PR-only to `main`, rebase merge, Conventional Commits on every commit,
 | `docs/README.md` | Docs index |
 | `docs/ROADMAP.md` | Milestones M1–M4, scope, exit criteria |
 | `docs/architecture/` | Platform design: transport, sync, identity, worker, deck, apps, layouts. Decision log |
-| `docs/specs/` | Feature specs. Source of truth for user-visible behavior |
+| `docs/specs/` | Normative contracts: three core specs plus `features/` |
+| `docs/specs/ui/` | User-facing screens, flows, interactions, states, copy, and chords |
 | `docs/design-system/` | Lattice design system: tokens, components, patterns |
 | `docs/design-system/tokens.json` | Machine-readable tokens. Code imports from here |
 | `docs/images/` | README screenshots, rendered from the design canvas. Re-render when the canvas changes |

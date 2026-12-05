@@ -1,4 +1,4 @@
-//! The deck's key and worker list in `<data dir>/deck` (specs/01-pairing.md, Files).
+//! The deck's key and worker list in `<data dir>/deck` (specs/core/01-connectivity.md, Files).
 //!
 //! Sync file I/O: call these at start-up or off the hot path; the files are tiny. The deck
 //! GUI calls [`DeckFiles::save_workers`] on its engine thread once per pairing: a short
@@ -21,7 +21,7 @@ pub struct DeckFiles {
 
 impl DeckFiles {
     /// The deck dir at `dir`, `<data dir>/deck` (created with mode 0700). The binaries
-    /// resolve the data dir (specs/01-pairing.md, Files): it depends on the OS.
+    /// resolve the data dir (specs/core/01-connectivity.md, Files): it depends on the OS.
     ///
     /// # Errors
     ///
@@ -45,7 +45,7 @@ impl DeckFiles {
     }
 
     /// The worker list; empty when the file does not exist yet. The relay id of an M2.9
-    /// line is dropped (specs/10-settings.md, rule 31b; D65).
+    /// line is dropped (specs/features/settings.md, rule 31b; D65).
     ///
     /// # Errors
     ///
@@ -60,9 +60,9 @@ impl DeckFiles {
     }
 
     /// Writes the worker list durably with `lattice_files::write_atomic`: a unique temporary
-    /// file, synced, renamed over the old one, then the dir synced (specs/01-pairing.md,
+    /// file, synced, renamed over the old one, then the dir synced (specs/core/01-connectivity.md,
     /// Files). The deck is the only writer: the binary holds the `flock` on `deck/`
-    /// (specs/11-control-socket.md, rule 2).
+    /// (specs/core/00-system-model.md, rule 2).
     ///
     /// # Errors
     ///
@@ -86,7 +86,7 @@ impl DeckFiles {
         self.dir.join("workers")
     }
 
-    /// The Connectivity settings from `deck/settings.toml` (specs/10-settings.md, rule 29a).
+    /// The Connectivity settings from `deck/settings.toml` (specs/features/settings.md, rule 29a).
     /// A missing file gives the defaults; an unreadable or invalid one is logged and gives
     /// the defaults too (rule 29b).
     pub fn settings(&self) -> DeckSettings {
@@ -103,7 +103,7 @@ impl DeckFiles {
         })
     }
 
-    /// Writes an editor value to `scope` of `deck/settings.toml` (specs/10-settings.md, rule
+    /// Writes an editor value to `scope` of `deck/settings.toml` (specs/features/settings.md, rule
     /// 29c), keeping every other line. A write that changes nothing writes nothing.
     ///
     /// # Errors
@@ -123,7 +123,7 @@ impl DeckFiles {
     }
 
     /// Held by every write to `deck/settings.toml` for its read-modify-write, so writes from
-    /// any thread of the deck never lose one another (specs/01-pairing.md, Files).
+    /// any thread of the deck never lose one another (specs/core/01-connectivity.md, Files).
     fn settings_lock(&self) -> std::io::Result<lattice_files::FileLock> {
         lattice_files::FileLock::exclusive(&self.dir.join(".settings.toml.lock"))
     }
@@ -196,7 +196,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// specs/10-settings.md, rule 6: an editor write reaches the file and reads back; an
+    /// specs/features/settings.md, rule 6: an editor write reaches the file and reads back; an
     /// unparsable file stays as it is.
     #[test]
     fn an_editor_write_reaches_settings_toml_and_reads_back() {
@@ -218,7 +218,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// specs/01-pairing.md › Files: the deck serializes its writes to `settings.toml`.
+    /// specs/core/01-connectivity.md › Files: the deck serializes its writes to `settings.toml`.
     /// Editor writes from two threads at once leave one valid file and no temporary file.
     #[test]
     fn concurrent_settings_writes_leave_a_valid_file() {
@@ -251,7 +251,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// D65, specs/10-settings.md, rule 31b: the relay id of an M2.9 line is dropped and seeds
+    /// D65, specs/features/settings.md, rule 31b: the relay id of an M2.9 line is dropped and seeds
     /// nothing.
     #[test]
     fn an_m2_9_relay_id_is_dropped() {

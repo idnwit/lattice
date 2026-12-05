@@ -1,5 +1,5 @@
 //! A node's relays as its operator sees them: where it registers and how that registration
-//! stands (01-transport.md, Connect sequence; specs/02-connectivity.md, Relay). Moved from
+//! stands (01-transport.md, Connect sequence; specs/core/01-connectivity.md, Relay). Moved from
 //! `lattice-transport` (15-link.md, open question 4).
 
 use std::net::SocketAddr;
@@ -12,7 +12,7 @@ pub struct HomeRelay {
 }
 
 impl HomeRelay {
-    /// A relay at `addr`. A relay has no id (D65; specs/02-connectivity.md, rule 21).
+    /// A relay at `addr`. A relay has no id (D65; specs/core/01-connectivity.md, rule 21).
     pub fn new(addr: SocketAddr) -> Self {
         Self { addr }
     }
@@ -23,7 +23,7 @@ impl HomeRelay {
     }
 }
 
-/// Why a relay test gave no RTT (specs/02-connectivity.md, rule 28; 15-link.md › Handle).
+/// Why a relay test gave no RTT (specs/core/01-connectivity.md, rule 28; 15-link.md › Handle).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RelayTestError {
     /// No home relay: relay `none`.
@@ -58,7 +58,7 @@ impl std::fmt::Display for RelayTestError {
 
 impl std::error::Error for RelayTestError {}
 
-/// Where one registration stands (specs/02-connectivity.md, Relay status).
+/// Where one registration stands (specs/core/01-connectivity.md, Relay status).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Registration {
     /// No `REG_OK` yet, or the registration lapsed; `REGISTER` is being retried.
@@ -81,7 +81,7 @@ pub struct RelayStatus {
 }
 
 impl RelayStatus {
-    /// The status of an extra registration at `relay`: a peer's relay (specs/02-connectivity.md,
+    /// The status of an extra registration at `relay`: a peer's relay (specs/core/01-connectivity.md,
     /// rule 20).
     pub fn new(relay: SocketAddr, registration: Registration) -> Self {
         Self {
@@ -126,14 +126,14 @@ impl RelayStatus {
     }
 
     /// The latest relay RTT sample: a `KEEPALIVE` to the next `PONG`, within
-    /// `RTT_SAMPLE_MAX` (specs/02-connectivity.md, rule 26). `None` before the first.
+    /// `RTT_SAMPLE_MAX` (specs/core/01-connectivity.md, rule 26). `None` before the first.
     pub fn rtt(&self) -> Option<Duration> {
         self.rtt
     }
 
     /// When the last `PONG` or accepted `REG_OK` came, in the link's monotonic clock: it
     /// compares only with another `last_ack` of the same link. Each answer moves it, so the
-    /// home watch publishes each one (specs/02-connectivity.md, rule 25). `None` before the
+    /// home watch publishes each one (specs/core/01-connectivity.md, rule 25). `None` before the
     /// first.
     pub fn last_ack(&self) -> Option<Duration> {
         self.last_ack

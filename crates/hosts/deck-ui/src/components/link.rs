@@ -1,5 +1,5 @@
 //! Link chip and Link notice (components.md › Link chip, Link notice;
-//! specs/02-connectivity.md › Link states, Input notice).
+//! specs/core/01-connectivity.md › Link states, Input notice).
 
 use nsh_core::prelude::*;
 

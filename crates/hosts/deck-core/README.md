@@ -28,8 +28,8 @@ Not responsible for:
 
 ## Design
 
-Owner specs: `docs/architecture/05-deck.md`, `docs/specs/03-sessions.md`,
-`docs/specs/02-connectivity.md`.
+Owner specs: `docs/architecture/05-deck.md`, `docs/specs/features/workspaces-sessions.md`,
+`docs/specs/core/01-connectivity.md`.
 
 | Item | Role |
 |---|---|
@@ -40,16 +40,16 @@ Owner specs: `docs/architecture/05-deck.md`, `docs/specs/03-sessions.md`,
 | [`DeckState`] | Workers and their links; what views render. |
 | [`PaneId`] | `<tab>.<pane>` ids (`1.2`). |
 | [`Status`] | State glyph values and busiest-child priority. |
-| [`parse_connect_info`], [`pair_worker`] | The deck side of pairing: connect info in, a saved [`PairedWorker`] out (`docs/specs/01-pairing.md`, D66). |
+| [`parse_connect_info`], [`pair_worker`] | The deck side of pairing: connect info in, a saved [`PairedWorker`] out (`docs/specs/core/01-connectivity.md`, D66). |
 | [`PairPhase`] | The Add worker popup's state: `Idle`, `Dialing`, `Paired`, `Ended`. |
-| [`Backoff`] | Waits between dials of a lost worker (`docs/specs/02-connectivity.md` › Reconnect). |
+| [`Backoff`] | Waits between dials of a lost worker (`docs/specs/core/01-connectivity.md` › Reconnect). |
 | [`Link`], [`LinkPhase`], [`LinkEvent`], [`LinkAction`], [`InputFate`] | The deck's one reconnect supervisor, sans-IO (`docs/architecture/10-netcore.md` › Link (deck)). |
-| [`Notices`], [`Notice`], [`input_label`] | Each pane's input notice while the link is stalled or down (`docs/specs/02-connectivity.md`). |
+| [`Notices`], [`Notice`], [`input_label`] | Each pane's input notice while the link is stalled or down (`docs/specs/core/01-connectivity.md`). |
 | [`DeckFiles`], [`WorkerList`] | The deck key and the paired workers in `<data dir>/deck`. |
 | [`ActiveWorker`] | The worker the deck links to and shows: the latest on start, then the rail's pick. |
-| [`DeckSettings`], [`DeckRelay`], [`Stored`] | Connectivity keys of `deck/settings.toml` (`docs/specs/10-settings.md`, rules 29–29c; D65). |
-| [`write_setting`], [`Setting`], [`Scope`] | The editor's write of `relay` and `direct` to one scope (`docs/specs/10-settings.md`, rule 29c). |
-| [`status_block`], [`HomeTracker`], [`RelayTest`], [`StatusBlock`] | The Settings › Connectivity Status block, sans-IO (`docs/specs/02-connectivity.md`, rules 25–28). |
+| [`DeckSettings`], [`DeckRelay`], [`Stored`] | Connectivity keys of `deck/settings.toml` (`docs/specs/features/settings.md`, rules 29–29c; D65). |
+| [`write_setting`], [`Setting`], [`Scope`] | The editor's write of `relay` and `direct` to one scope (`docs/specs/features/settings.md`, rule 29c). |
+| [`status_block`], [`HomeTracker`], [`RelayTest`], [`StatusBlock`] | The Settings › Connectivity Status block, sans-IO (`docs/specs/core/01-connectivity.md`, rules 25–28). |
 
 ## Usage
 
@@ -72,5 +72,5 @@ link.subscribe("inst/1/state".parse().unwrap()).await?;
 
 ## Invariants
 
-- The deck saves a worker only after `PairOk` (`docs/specs/01-pairing.md`, Invariant 2).
+- The deck saves a worker only after `PairOk` (`docs/specs/core/01-connectivity.md`, Invariant 2).
 - The deck has no relay setting and no pairing server (D66).

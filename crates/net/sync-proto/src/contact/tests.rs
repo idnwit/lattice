@@ -28,7 +28,7 @@ pub(crate) fn arb_contact() -> impl Strategy<Value = Contact> {
 }
 
 proptest! {
-    /// specs/01-pairing.md, Invariant 1: the text form round-trips.
+    /// specs/core/01-connectivity.md, Invariant 1: the text form round-trips.
     #[test]
     fn contact_text_roundtrips(c in arb_contact()) {
         let text = c.to_string();

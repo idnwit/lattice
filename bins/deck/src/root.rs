@@ -1,9 +1,9 @@
-//! The deck's root: the M1 PoC shell (D40, D41; specs/03-sessions.md, M1 PoC deck).
+//! The deck's root: the M1 PoC shell (D40, D41; specs/features/workspaces-sessions.md, M1 PoC deck).
 //!
 //! Workspace only: tabs, splits, the `+` menu of built-in apps, the empty-pane app picker,
 //! the close confirmation, and a status line for the local worker link. Each live pane draws
 //! its instance's view tree ([`crate::interp`]). `⌘,` and the rail's gear open the Settings
-//! tab ([`crate::settings`]; specs/10-settings.md, rules 16–18). On a phone-width window the workspace shows
+//! tab ([`crate::settings`]; specs/features/settings.md, rules 16–18). On a phone-width window the workspace shows
 //! the focused pane only, with a pager over it (`pane n/m`).
 
 use std::collections::BTreeMap;
@@ -40,9 +40,9 @@ use pane::{pane_status, pane_view, title};
 const DESKTOP_SIZE: (f32, f32) = (1440.0, 900.0);
 /// Mobile canvas size (artboards "Mobile — …").
 const MOBILE_SIZE: (f32, f32) = (390.0, 844.0);
-/// Opens the `+` menu (specs/09-keyboard.md: `⌘T`).
+/// Opens the `+` menu (specs/ui/keyboard.md: `⌘T`).
 const NEW_TAB_KEY: &str = "mod+t";
-/// Opens or focuses the Settings tab (specs/09-keyboard.md: `⌘,`).
+/// Opens or focuses the Settings tab (specs/ui/keyboard.md: `⌘,`).
 const SETTINGS_KEY: &str = "mod+,";
 
 /// Size of the window when it opens on a desktop.
@@ -110,7 +110,7 @@ impl Deck {
         }
     }
 
-    /// `⌘,` or the gear: the Settings tab, opened or focused (specs/10-settings.md, rule 16).
+    /// `⌘,` or the gear: the Settings tab, opened or focused (specs/features/settings.md, rule 16).
     fn open_settings(self) {
         let mut opened = None;
         self.ws(|w| opened = w.open_settings());

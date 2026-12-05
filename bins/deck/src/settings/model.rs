@@ -1,4 +1,4 @@
-//! What Settings › Connectivity shows, as data (specs/10-settings.md, rules 21, 24–25). No
+//! What Settings › Connectivity shows, as data (specs/features/settings.md, rules 21, 24–25). No
 //! NSH, no I/O.
 //!
 //! [`rows_of`] gives the Path row of a scope. The deck has no relay setting and no relay

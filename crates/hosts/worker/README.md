@@ -29,7 +29,7 @@ Not responsible for:
 ## Design
 
 Owner specs: `docs/architecture/04-worker.md` and `docs/architecture/02-sync.md`; pairing in
-`docs/specs/01-pairing.md`.
+`docs/specs/core/01-connectivity.md`.
 
 | Item | Role |
 |---|---|

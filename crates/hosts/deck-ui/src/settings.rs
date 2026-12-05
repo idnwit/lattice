@@ -1,4 +1,4 @@
-//! The Settings tab (patterns.md › Settings; specs/10-settings.md, rules 20–25): header
+//! The Settings tab (patterns.md › Settings; specs/features/settings.md, rules 20–25): header
 //! with the scope switch, the section tree, and the Connectivity page.
 
 mod connectivity;
@@ -21,7 +21,7 @@ const CONTENT_MAX: f32 = 820.0;
 /// Segment height (components.md › Segmented control: 24px). Not a token.
 const SEGMENT_H: f32 = 24.0;
 
-/// The scope the editor writes (specs/10-settings.md, rule 10).
+/// The scope the editor writes (specs/features/settings.md, rule 10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditScope {
     /// `User`.

@@ -1,4 +1,4 @@
-//! Settings › Connectivity with fixture data (specs/10-settings.md, Connectivity (deck); D66).
+//! Settings › Connectivity with fixture data (specs/features/settings.md, Connectivity (deck); D66).
 //!
 //! `LATTICE_GALLERY=settings cargo run -p lattice-deck-ui --example gallery`. `mod+e` makes
 //! the disk refuse writes. The page has the Path row only: the deck has no relay setting and

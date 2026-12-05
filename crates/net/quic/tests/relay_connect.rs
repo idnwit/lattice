@@ -101,7 +101,7 @@ async fn connect_without_a_reachable_relay_is_unreachable() {
     assert!(started.elapsed() < Duration::from_millis(500), "at once");
 }
 
-/// specs/10-settings.md, rule 35: a new home relay applies on the live transport.
+/// specs/core/01-connectivity.md › Paths: a new home relay applies on the live transport.
 #[tokio::test]
 async fn a_home_relay_change_re_registers_without_rebinding() {
     // The worker starts at a relay that never answers, then moves to a live one.
@@ -140,7 +140,7 @@ fn serve_one(worker: QuicTransport) {
     });
 }
 
-/// D49, specs/02-connectivity.md rules 19–20: a dialer registers at the target's relay and
+/// D49, specs/core/01-connectivity.md rules 19–20: a dialer registers at the target's relay and
 /// connects there; peers on different home relays connect (16-link-handshake.md, rules
 /// 43–47).
 #[tokio::test]
@@ -171,7 +171,7 @@ async fn peers_on_different_home_relays_connect() {
     conn.close(CloseReason::Refused);
 }
 
-/// specs/02-connectivity.md rule 21, 01-transport.md Relay rule 25 (D65): a home relay
+/// specs/core/01-connectivity.md rule 21, 01-transport.md Relay rule 25 (D65): a home relay
 /// needs no id; the first `COOKIE` starts the registration.
 #[tokio::test]
 async fn a_home_relay_registers_without_an_id() {
@@ -189,7 +189,7 @@ async fn a_home_relay_registers_without_an_id() {
         .unwrap();
     assert!(got.last_ack().is_some(), "the REG_OK is an answer");
     assert_eq!(got.rtt(), None, "no KEEPALIVE yet");
-    // specs/02-connectivity.md, rule 28: `Test relay` over the real socket and relay.
+    // specs/core/01-connectivity.md, rule 28: `Test relay` over the real socket and relay.
     let tested = worker_link.test_home().await.unwrap();
     let sampled = status.wait_for(|s| s.is_some_and(|s| s.rtt().is_some()));
     let now = tokio::time::timeout(Duration::from_secs(5), sampled)

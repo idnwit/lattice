@@ -1,4 +1,4 @@
-//! `lattice-conn` unit tests (specs/01-pairing.md, Invariants 7, 11, 16; 15-link.md ›
+//! `lattice-conn` unit tests (specs/core/01-connectivity.md, Invariants 7, 11, 16; 15-link.md ›
 //! Connection layer, rules 2–4 and 6).
 
 use super::*;

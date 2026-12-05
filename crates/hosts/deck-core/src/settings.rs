@@ -1,5 +1,5 @@
 //! The deck's Connectivity settings in `deck/settings.toml` until the settings registry
-//! exists (specs/10-settings.md, rules 11 and 12; D66). Sans-IO.
+//! exists (specs/features/settings.md, rules 11 and 12; D66). Sans-IO.
 //!
 //! Read: `lattice.connectivity.direct`, `[device]` over `[user]` over the default. The deck
 //! has no relay setting (D66): an old `lattice.connectivity.relay` or `relay_id` key is
@@ -12,7 +12,7 @@ pub use write::{Setting, write_setting};
 /// Key path of the direct path switch under a scope table.
 const DIRECT: [&str; 3] = ["lattice", "connectivity", "direct"];
 
-/// A scope the editor writes to (specs/10-settings.md, rules 10, 11 and 21).
+/// A scope the editor writes to (specs/features/settings.md, rules 10, 11 and 21).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
     /// `User`: the `[user]` table. On the deck until the `user/meta` Doc exists (rule 11).

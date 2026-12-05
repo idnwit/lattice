@@ -1,4 +1,4 @@
-//! `Pair` on the control socket: the worker side of pairing (specs/01-pairing.md, rules 1–4;
+//! `Pair` on the control socket: the worker side of pairing (specs/core/01-connectivity.md, rules 1–4;
 //! D66).
 //!
 //! One task with one deadline, `PAIR_TIMEOUT`: wait for the transport, wait for this worker's
@@ -99,7 +99,7 @@ impl Pairing {
     }
 
     /// This worker's contact: its public address once registered, or its `ip:port` on the
-    /// default route with relay `none` (specs/02-connectivity.md, rules 17–18; D54).
+    /// default route with relay `none` (specs/core/01-connectivity.md, rules 17–18; D54).
     async fn own_contact(&self, deadline: Instant) -> Result<Contact, &'static str> {
         if let RelayAddr::Relay { at } = self.files.current().relay()
             && self.home.borrow().is_some()

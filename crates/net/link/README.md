@@ -21,7 +21,7 @@ adapter that `lattice-quic` runs over (D64).
   `advertise_ip`. The
   handle reaches the owner task through the [`LinkPort`].
 - [`HomeRelay`], [`RelayStatus`], [`Registration`]: where a node registers
-  and how each registration stands (`docs/specs/02-connectivity.md` › Relay status; moved
+  and how each registration stands (`docs/specs/core/01-connectivity.md` › Relay status; moved
   from `lattice-transport`).
 - [`LinkSocket`]: the socket shell, the node's one UDP socket on tokio. It binds, receives,
   and sorts each send into [`Sent`]: done, `WouldBlock` (the owner holds the datagram) or a

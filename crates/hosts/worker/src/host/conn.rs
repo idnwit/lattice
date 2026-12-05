@@ -54,7 +54,7 @@ pub(super) async fn accept_loop<T: Transport + 'static>(
             }
         };
         if !policy.permits(&peer).await {
-            // An unknown NodeId may pair while a pairing is open (specs/01-pairing.md, rule 8).
+            // An unknown NodeId may pair while a pairing is open (specs/core/01-connectivity.md, rule 8).
             if let Some(pairing) = &pairing
                 && pairing.is_open().await
             {
@@ -86,7 +86,7 @@ pub(super) fn accept_ended(
 }
 
 /// One deck connection: the first bi stream it opens is the control stream. It closes as
-/// refused once the policy drops `peer` (specs/01-pairing.md, rule 13).
+/// refused once the policy drops `peer` (specs/core/01-connectivity.md, rule 13).
 async fn serve<C: Conn>(
     conn: C,
     id: ConnId,

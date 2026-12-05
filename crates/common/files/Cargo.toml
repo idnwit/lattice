@@ -9,7 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-# flock and O_NOFOLLOW opens on the locked dir (specs/11, rule 1 step 1).
+# flock and O_NOFOLLOW opens on the locked dir (specs/core/00-system-model.md, rule 1 step 1).
 rustix.workspace = true
 thiserror.workspace = true
 

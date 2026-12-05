@@ -82,7 +82,7 @@ impl LinkConfig {
     /// Direct-only mode on any address, LAN included (ROADMAP M1.6, M1.7).
     ///
     /// Security: use it only behind a host that checks every peer: the worker's allowlist
-    /// (specs/01-pairing.md, rule 12), or a deck that accepts only pairing connections and
+    /// (specs/core/01-connectivity.md, rule 12), or a deck that accepts only pairing connections and
     /// checks their secret.
     pub fn direct_lan(key: NodeKey, bind: SocketAddr) -> Self {
         Self {
@@ -210,13 +210,13 @@ pub async fn bind(cfg: LinkConfig) -> Result<(LinkParts, LinkHandle), TransportE
 
 impl LinkHandle {
     /// Registers at `relay` from now on, on the same socket, also on a node bound without
-    /// one (specs/10-settings.md, rules 29a, 35). Returns once the statuses show it; `false`
+    /// one (specs/features/settings.md, rules 29a, 35). Returns once the statuses show it; `false`
     /// when the node is gone.
     pub async fn set_home(&self, relay: HomeRelay) -> bool {
         self.home_to(Some(relay)).await
     }
 
-    /// Ends the home registration: relay `none` (specs/10-settings.md, rule 29a). While a
+    /// Ends the home registration: relay `none` (specs/features/settings.md, rule 29a). While a
     /// dial or a peer path uses it, it stays as an extra registration (15-link.md › Handle).
     /// Returns once the statuses show it; `false` when the node is gone.
     pub async fn clear_home(&self) -> bool {
@@ -258,7 +258,7 @@ impl LinkHandle {
         }
     }
 
-    /// Runs `Test relay` (specs/02-connectivity.md, rule 28): a `KEEPALIVE` to the home
+    /// Runs `Test relay` (specs/core/01-connectivity.md, rule 28): a `KEEPALIVE` to the home
     /// relay at once, or a `REGISTER` while unregistered. Answers the time to the home
     /// relay's next `PONG` or `REG_OK`.
     ///
@@ -293,7 +293,7 @@ impl LinkHandle {
 
     /// Every relay registration's status, the home relay first when there is one
     /// ([`RelayStatus::is_home`]); empty with no home relay until a dial registers at a
-    /// peer's relay (specs/02-connectivity.md, Relay status).
+    /// peer's relay (specs/core/01-connectivity.md, Relay status).
     pub fn relay_statuses(&self) -> Vec<RelayStatus> {
         self.all.borrow().clone()
     }
@@ -322,7 +322,7 @@ impl LinkHandle {
 
     /// The IP a peer reaches this node at: the interface that routes to `toward` (the
     /// default route for `None`), unless [`ADVERTISE_ENV`](crate::ADVERTISE_ENV) names one
-    /// (specs/01-pairing.md, Addresses).
+    /// (specs/core/01-connectivity.md, Addresses).
     ///
     /// # Errors
     ///

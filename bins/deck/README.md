@@ -6,19 +6,19 @@ The deck: the native control center UI, built with NSH in pure-Rust mode.
 
 - The M1 PoC shell (D40) over `lattice-deck-ui`: tabs, splits, the `+` menu and the app picker
   of the built-in apps, the close confirmation, and a link status line
-  (`docs/specs/03-sessions.md` › M1 PoC deck).
+  (`docs/specs/features/workspaces-sessions.md` › M1 PoC deck).
 - One WASM viewer per live pane (D42), drawn by the view-tree interpreter
   (`docs/architecture/05-deck.md` › View-tree protocol).
 - Hold the app list (`lattice-builtin-apps`) and serve packages to the worker (D44).
 - The deck side of pairing behind the Add worker dialog: a paste field for the connect info
-  (D66; `docs/specs/01-pairing.md`).
-- The link to the active worker over one deck transport (D54; `docs/specs/02-connectivity.md`).
+  (D66; `docs/specs/core/01-connectivity.md`).
+- The link to the active worker over one deck transport (D54; `docs/specs/core/01-connectivity.md`).
 - Reattach: on each link-up, a tab for each worker instance no pane shows
-  (`docs/specs/03-sessions.md` › Reattach).
+  (`docs/specs/features/workspaces-sessions.md` › Reattach).
 - Settings › Connectivity as a tab (`⌘,` or the rail gear): edits stored to
-  `deck/settings.toml`, applied live to the transport (`docs/specs/10-settings.md`,
+  `deck/settings.toml`, applied live to the transport (`docs/specs/features/settings.md`,
   rules 16–25). The deck has no relay setting and no relay Status block (D66).
-- One deck per data dir: the `flock` on `<data dir>/deck` (`docs/specs/11-control-socket.md` › rule 2).
+- One deck per data dir: the `flock` on `<data dir>/deck` (`docs/specs/core/00-system-model.md` › rule 2).
 
 Not responsible for:
 
@@ -41,7 +41,7 @@ Modules:
 - `workspace`: tabs, split trees, panes and focus, as data.
 - `link`: the link to the active worker; `instances`: the viewers over it, and reattach.
 - `queue`: the link task's bounded command queue; what each command does on a full queue
-  (`docs/specs/02-connectivity.md`, rule 12a).
+  (`docs/specs/core/01-connectivity.md`, rule 12a).
 - `notice`: a pane's input notice; `os`: OS network changes and wakes (macOS).
 - `pairing`, `add_worker`: the Add worker dialog and the deck side of pairing.
 - `net`: the deck transport (direct only, no relay), live `direct` changes, pairing and link
@@ -77,7 +77,7 @@ let _deck_lock = lattice_deck::hold_deck_dir(None)?;
 # Ok::<(), &'static str>(())
 ```
 
-TBD: should a second deck focus the first instance (`docs/specs/11-control-socket.md` › Open questions)?
+TBD: should a second deck focus the first instance (`docs/specs/core/00-system-model.md` › Open questions)?
 
 ## Errors
 

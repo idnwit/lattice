@@ -1,6 +1,6 @@
 //! One pane of the deck's workspace: frame, header, close confirmation, its content (a
-//! view tree or a message), and its input notice (specs/03-sessions.md, Behavior 16–17;
-//! specs/02-connectivity.md › Input notice).
+//! view tree or a message), and its input notice (specs/features/workspaces-sessions.md, Behavior 16–17;
+//! specs/core/01-connectivity.md › Input notice).
 
 use std::rc::Rc;
 
@@ -15,7 +15,7 @@ use nsh_core::prelude::*;
 use super::{Deck, apps};
 use crate::workspace::{Content, Pane, Workspace};
 
-/// Code shown on the pane of a `failed` instance (specs/03-sessions.md, Behavior 17).
+/// Code shown on the pane of a `failed` instance (specs/features/workspaces-sessions.md, Behavior 17).
 pub(super) const INSTANCE_FAILED: &str = "instance.failed";
 
 pub(super) fn pane_status(c: &Content) -> Status {
