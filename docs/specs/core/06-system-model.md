@@ -46,18 +46,21 @@ Each layer composes the one below; none redefines a lower one.
 
 ```mermaid
 sequenceDiagram
-    user->>worker: lattice pair
-    worker->>user: connect info {contact, id, pair-key}
-    user->>deck: paste into deck
-    deck->>worker: PairRequest+MAC — pinned to worker key
-    worker->>worker: verify, save key
-    worker->>deck: PairOk — deck saves worker key
+    user->>deck: start pairing
+    deck->>user: command carrying the deck's public key
+    user->>worker: paste and run command via lattice shell CLI
+    Note over worker: worker pins the deck's public key
+    worker->>user: connect info {worker's public key + its chains}
+    user->>deck: paste connect info
+    Note over deck: deck pins the worker's public key
 ```
 
-- SM-7. The user copies connect info from worker to deck; nothing else is manual.
-- SM-8. The pair-key is random, single-use, time-bounded, and never crosses the wire.
-- SM-9. After pairing, each side stores the other's identity key permanently.
-- SM-10. Setup needs no open ports, copied SSH keys, or manual forwarding.
+- SM-7. Pairing is exactly two manual copies: a command deck→worker, then connect info worker→deck.
+- SM-8. Public keys are not secrets; copying them between machines the user controls is the authentication.
+- SM-9. Each side pins the other's identity key permanently before any packet flows.
+- SM-10. The pinned set is the node's full trust database; a node connects only to pinned peers.
+- SM-11. Connections authenticate purely by pinned keys; the handshake check is owned by [02-reliable.md](02-reliable.md).
+- SM-12. Setup needs no open ports, copied SSH keys, or manual forwarding.
 
 ## A session's lifecycle
 
@@ -75,20 +78,20 @@ sequenceDiagram
     latticed-proc->>deck: resync from cursors, resume exactly
 ```
 
-- SM-11. `latticed-proc` owns process lifetime; nothing above it can kill a process.
-- SM-12. A reconnecting deck resumes from stream cursors, not from scratch.
-- SM-13. A worker reboot loses processes; no survival is guaranteed across reboot.
+- SM-13. `latticed-proc` owns process lifetime; nothing above it can kill a process.
+- SM-14. A reconnecting deck resumes from stream cursors, not from scratch.
+- SM-15. A worker reboot loses processes; no survival is guaranteed across reboot.
 
 ## Apps
 
 An app is one WASM package with two sides: a runner and a viewer.
 
-- SM-14. The runner executes on the worker and owns and mutates the instance's state.
-- SM-15. The viewer executes on the deck, renders state, and sends user intent.
-- SM-16. Runner state is a typed-delta tree synced owner→replica per [04-sync-protocol.md](04-sync-protocol.md).
-- SM-17. User intent travels as rpc calls per [03-rpc.md](03-rpc.md).
-- SM-18. v1 ships built-in apps only, and built-ins are trusted.
-- SM-19. Each app instance is isolated state; no memory, state, or processes are shared.
+- SM-16. The runner executes on the worker and owns and mutates the instance's state.
+- SM-17. The viewer executes on the deck, renders state, and sends user intent.
+- SM-18. Runner state is a typed-delta tree synced owner→replica per [04-sync-protocol.md](04-sync-protocol.md).
+- SM-19. User intent travels as rpc calls per [03-rpc.md](03-rpc.md).
+- SM-20. v1 ships built-in apps only, and built-ins are trusted.
+- SM-21. Each app instance is isolated state; no memory, state, or processes are shared.
 
 Capabilities are host services the runner and viewer use; contracts live in `../app_sdk/`, per-app behavior in [../apps/](../apps/).
 
@@ -102,9 +105,9 @@ Capabilities are host services the runner and viewer use; contracts live in `../
 
 Every node component (`latticed`, `latticed-proc`, deck, relay) writes structured logs; exact formats are implementation detail, not spec.
 
-- SM-20. Logs persist locally and stay retrievable after restart, including for crash investigation.
-- SM-21. Worker logs are retrievable remotely from decks.
-- SM-22. Retention and rotation are bounded by code constants.
+- SM-22. Logs persist locally and stay retrievable after restart, including for crash investigation.
+- SM-23. Worker logs are retrievable remotely from decks.
+- SM-24. Retention and rotation are bounded by code constants.
 
 ## Open questions
 
