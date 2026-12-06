@@ -3,9 +3,9 @@
 | Area | Start here |
 |---|---|
 | Roadmap and milestones | [ROADMAP.md](ROADMAP.md) |
-| System contract and glossary | [specs/core/00-system-model.md](specs/core/00-system-model.md) |
+| System contract and glossary | [specs/core/06-system-model.md](specs/core/06-system-model.md) |
 | Connectivity contract | [specs/core/01-connectivity.md](specs/core/01-connectivity.md) |
-| Sync protocol contract | [specs/core/02-sync-protocol.md](specs/core/02-sync-protocol.md) |
+| Sync protocol contract | [specs/core/04-sync-protocol.md](specs/core/04-sync-protocol.md) |
 | Product, app, SDK, and UI contracts | [specs/](specs/) |
 | Platform architecture | [architecture/README.md](architecture/README.md), [decisions](architecture/decisions.md) |
 | UI/UX behavior | [specs/ui/README.md](specs/ui/README.md) |

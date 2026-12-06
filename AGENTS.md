@@ -44,6 +44,7 @@ Conflict between them? Stop and ask. Do not pick one silently.
 
 - [.rules/response-style.md](.rules/response-style.md) — how to reply in chat: terse, payload exact.
 - [.rules/docs-style.md](.rules/docs-style.md) — how to write docs and specs.
+- [.rules/spec-organization.md](.rules/spec-organization.md) — spec size, layering, references, reading order.
 - [.rules/design-change.md](.rules/design-change.md) — process for any UI/UX change.
 - [.rules/engineering.md](.rules/engineering.md) — code, Rust, testing, commits.
 - [.rules/spec-first.md](.rules/spec-first.md) — specs before code; how to update them.

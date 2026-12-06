@@ -75,7 +75,7 @@ Row 3: agent chips — running: `agent/bg` fill, `agent/fg` text, diamond; idle:
 ## Worker rail
 
 Vertical list of 2-letter monograms (`B1`, `G2`, `MM`) plus `∗` (all workers). Each shows a state glyph and a `waiting` count badge. `⌘1–9` selects.
-A worker entry's state glyph is its connection status: connected, connecting, or offline, each a distinct shape and hue: connected `status/live` (green: filled dot for direct, ring for relay), connecting or stalled `status/wait` (amber, bar), offline `status/alert` (red, error square) (proposed; [specs/ui/01-pairing-connectivity.md](../specs/ui/pairing-connectivity.md)).
+A worker entry's state glyph is its connection status: connected, connecting, or offline, each a distinct shape and hue: connected `status/live` (green: filled dot for direct, ring for relay), connecting or stalled `status/wait` (amber, bar), offline `status/alert` (red, error square) (proposed; [specs/ui/pairing-connectivity.md](../specs/ui/01-pairing-connectivity.md)).
 The Settings button (`gear` icon, same size as a rail entry, `r/6`, `aria-label="Settings"`) is pinned to the bottom, below a 1px `line` divider `sp/6` wide. Active (Settings tab focused): `bg/2` + 1px `line/strong` border + 2px left bar in `fg/muted` (≥ 3:1 non-text contrast on `bg/0`). Never `accent`: accent marks focus, cursor and primary action only. The active worker's entry uses the same selected look (Interaction states).
 
 ## Port row
@@ -127,7 +127,7 @@ Row variant in lists: `waiting/bg` fill.
 | waiting bar | `sync · syncing` + what | Push in progress |
 | error square | `sync · offline` | P2P still works, list may be stale |
 
-Wording: [specs/ui/01-pairing-connectivity.md](../specs/ui/pairing-connectivity.md) › Sync states.
+Wording: [specs/ui/navigation-shell.md](../specs/ui/00-navigation-shell.md).
 
 ## Relay RTT level
 
@@ -139,7 +139,7 @@ Not drawn by the deck since D66 (it has no home relay); kept for a later use of 
 
 Not drawn by the deck since D66 (no relay Status block); kept for a later use.
 
-One line inside the Connectivity Status block, under the peers. Shape of the Link notice, on `bg/0` so it stands off the `bg/1` block. Content: state glyph + text, no action. The glyph carries the kind: `waiting` bar for a warning (a live relay change), `error` square for a stop (no path: relay none with direct off). Texts: [specs/ui/01-pairing-connectivity.md](../specs/ui/pairing-connectivity.md).
+One line inside the Connectivity Status block, under the peers. Shape of the Link notice, on `bg/0` so it stands off the `bg/1` block. Content: state glyph + text, no action. The glyph carries the kind: `waiting` bar for a warning (a live relay change), `error` square for a stop (no path: relay none with direct off). Texts: [specs/ui/pairing-connectivity.md](../specs/ui/01-pairing-connectivity.md).
 
 ## Link chip
 
@@ -148,7 +148,7 @@ A `stalled` link shows the `waiting` bar + `stalled · relay`, with no RTT.
 
 ## Link notice
 
-One line in a pane, above its input. `bg/1`, 1px `line/strong`, `r/3` (mobile `r/12`), margin `sp/2`, padding `sp/2` × `sp/3`, text 12px `fg` (mobile 13px; desktop 12px is not a token). Content: state glyph + text + the last 3 inputs in `mono/meta` `fg/muted`. Lost variant ends with a ghost `Dismiss` (mobile ≥ 44px). Texts and rules: [specs/ui/01-pairing-connectivity.md](../specs/ui/pairing-connectivity.md) › Input notices.
+One line in a pane, above its input. `bg/1`, 1px `line/strong`, `r/3` (mobile `r/12`), margin `sp/2`, padding `sp/2` × `sp/3`, text 12px `fg` (mobile 13px; desktop 12px is not a token). Content: state glyph + text + the last 3 inputs in `mono/meta` `fg/muted`. Lost variant ends with a ghost `Dismiss` (mobile ≥ 44px). Texts and rules: [specs/ui/pairing-connectivity.md](../specs/ui/01-pairing-connectivity.md) › Input notices.
 
 ## Settings row
 
@@ -159,7 +159,7 @@ Grid `minmax(0, 1fr) 320px`, gap `sp/6`, padding `sp/3` (`sp/4` left), bottom `l
 | Title | `body`, `fg`, 600, after a dim breadcrumb (`Terminal › `) |
 | Key id | `mono/meta` (`dev.lattice.terminal.font_size`). Selectable |
 | Description | `body`, `fg/muted` |
-| Control | Per type ([specs/ui/05-settings.md](../specs/ui/settings.md)): Toggle, stepper, dropdown, Input, chips. Height `row/md` |
+| Control | Per type ([specs/ui/05-settings.md](../specs/ui/05-settings.md)): Toggle, stepper, dropdown, Input, chips. Height `row/md` |
 | Scope tag | Optional `label`-style chip (`User`, `This deck`) on rows that allow a device override |
 
 States:

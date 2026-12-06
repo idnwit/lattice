@@ -30,14 +30,14 @@ Accent is user-selectable: `#5CC8E8` (default), `#E8A33D`, `#9BE36B`, `#B48CFF`.
 | online | `#46C46E` | filled dot 7–8px | Worker reachable, direct P2P |
 | relay | `#46C46E` | hollow ring, 1.5–2px stroke | Reachable via relay |
 | agent | `#B48CFF` | diamond (square rotated 45°) 6–7px | Agent running |
-| waiting | `#E8A33D` | vertical bar 3×10px | Needs input or approval. Link `stalled` ([specs/ui/01-pairing-connectivity.md](../specs/ui/pairing-connectivity.md)) |
+| waiting | `#E8A33D` | vertical bar 3×10px | Needs input or approval. Link `stalled` ([specs/ui/pairing-connectivity.md](../specs/ui/01-pairing-connectivity.md)) |
 | error | `#F26D6D` | filled square 7–8px | Exit ≠ 0, link lost |
 | offline | `#6B747B` | hollow ring, dim | Worker asleep |
 | idle | `#838C93` | hollow ring | Agent idle |
 
 TBD: the canvas labels offline `#5A6369` but draws its ring in `#6B747B`. Which is canonical?
 
-Relay RTT level ([specs/ui/01-pairing-connectivity.md](../specs/ui/pairing-connectivity.md)). Glyph: 3 signal bars, so it never looks like a link dot or ring. Each level differs in the number of filled bars, not only hue. Unfilled bars are 1px outlines in `fg/dim` (5.5:1 on `bg/1`, above the 3:1 non-text minimum). Thresholds 50 ms and 150 ms are proposed.
+Relay RTT level ([specs/ui/pairing-connectivity.md](../specs/ui/01-pairing-connectivity.md)). Glyph: 3 signal bars, so it never looks like a link dot or ring. Each level differs in the number of filled bars, not only hue. Unfilled bars are 1px outlines in `fg/dim` (5.5:1 on `bg/1`, above the 3:1 non-text minimum). Thresholds 50 ms and 150 ms are proposed.
 
 | Level | Hex | Glyph | Meaning |
 |---|---|---|---|

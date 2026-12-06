@@ -13,8 +13,8 @@ Specs in `docs/specs/` own behavior. Code implements them. Tests prove them.
 ## Rules
 
 - A spec rule is numbered and testable. "Fast" is not a rule. "Reconnect within 2 s" is.
-- Every spec has `## Design` then `## Details`. Both follow the visual RFC standard in `docs-style.md`.
+- Every spec is one flat document: abstract, then topic sections. It follows the visual RFC standard in `docs-style.md` and the organization rules in `spec-organization.md`.
 - Mark open points as `TBD: <question>`. Do not code past a `TBD` without asking.
 - Status `draft` may change freely. Status `stable` changes need a note in the PR description.
-- Specs for components in `verification.md` scope get a `### Invariants` section inside `## Details`. Each invariant names its check. Tests and proofs link to the invariant; they never restate it.
+- Specs for components in `verification.md` scope get an Invariants section. Each invariant names its check. Tests and proofs link to the invariant; they never restate it.
 - Keep specs and design system in sync: specs say *what happens*, design system says *how it looks*.
