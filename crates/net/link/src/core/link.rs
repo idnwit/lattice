@@ -217,33 +217,29 @@ impl std::error::Error for LinkError {}
 /// A `LinkHandle` request (15-link.md › Handle); step 3 has these two.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinkCall {
-    /// Reach `node` at a contact's resolved `host:port`, with the host's pin for it
-    /// (rules 42–50).
+    /// Reach `node` at a contact's resolved `host:port` (rules 42–50).
     Reach {
         /// The contact's NodeId.
         node: NodeId,
         /// The contact's `host:port`, resolved.
         addr: SocketAddr,
-        /// The relay id the host pinned for `addr`, if any.
-        pin: Option<NodeId>,
     },
     /// Replace the trusted set (rules 14, 32).
     Trust(Vec<NodeId>),
-    /// Register at this relay from now on, or at none (specs/10-settings.md, rules 29a,
+    /// Register at this relay from now on, or at none (specs/features/settings.md, rules 29a,
     /// 35; 15-link.md › Handle).
     SetHome(Option<HomeRelay>),
-    /// Test the home relay now: the RTT of its next answer (specs/02-connectivity.md,
+    /// Test the home relay now: the RTT of its next answer (specs/core/01-connectivity.md,
     /// rule 28).
     TestHome,
     /// Turn direct paths on or off (13-path-control.md, rule 37).
     SetDirect(Direct),
 }
 
-/// What a dial reached (rules 45–46).
+/// What a dial reached (rule 45).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Reached {
     peer: PeerAddr,
-    relay_id: Option<NodeId>,
     kind: PathKind,
 }
 
@@ -253,14 +249,8 @@ impl Reached {
         self.peer
     }
 
-    /// The relay id a `COOKIE` taught for an unpinned `host:port`; the host decides whether
-    /// to pin it (rule 46).
-    pub fn relay_id(&self) -> Option<NodeId> {
-        self.relay_id
-    }
-
     /// The path the session took. [`PathKind::Direct`] means the node answered at
-    /// `host:port` itself: a pin for it is wrong (rule 45).
+    /// `host:port` itself (rule 45).
     pub fn kind(&self) -> PathKind {
         self.kind
     }
@@ -317,7 +307,7 @@ pub enum LinkOutput {
         reply: LinkReply,
     },
     /// Every registration's status, the home relay first when there is one
-    /// ([`RelayStatus::is_home`]), after a change (specs/02-connectivity.md, Relay status).
+    /// ([`RelayStatus::is_home`]), after a change (specs/core/01-connectivity.md, Relay status).
     Relays(Vec<RelayStatus>),
 }
 
@@ -387,7 +377,7 @@ pub struct LinkCore {
     lan: Vec<SocketAddr>,
     /// The `seq` of our last new candidate list (13-path-control.md, rule 33).
     cand_seq: u64,
-    /// Relay tests waiting for the home relay's answer (specs/02-connectivity.md, rule 28).
+    /// Relay tests waiting for the home relay's answer (specs/core/01-connectivity.md, rule 28).
     home_tests: Vec<home::HomeTest>,
     /// Direct paths on or off (13-path-control.md, rule 37).
     direct: Direct,

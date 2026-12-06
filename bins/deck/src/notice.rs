@@ -1,4 +1,4 @@
-//! A pane's input notice (specs/02-connectivity.md › Input notice; components.md › Link
+//! A pane's input notice (specs/core/01-connectivity.md › Input notice; components.md › Link
 //! notice). The link task owns the counts ([`lattice_deck_core::Notices`]); this draws them.
 
 use std::collections::BTreeMap;

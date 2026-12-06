@@ -68,7 +68,7 @@ impl LinkStatus {
         self.path
     }
 
-    /// False while the peer is stalled (specs/02-connectivity.md, FR7); the connection lives.
+    /// False while the peer is stalled (specs/core/01-connectivity.md, FR7); the connection lives.
     pub fn healthy(&self) -> bool {
         self.healthy
     }

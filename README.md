@@ -35,7 +35,7 @@ The same sessions on a phone: terminal with a key bar, and the agent view with o
 
 | Area | Start here |
 |---|---|
-| Product and glossary | [docs/specs/00-overview.md](docs/specs/00-overview.md) |
+| Product and glossary | [docs/specs/core/00-system-model.md](docs/specs/core/00-system-model.md) |
 | Platform architecture | [docs/architecture/README.md](docs/architecture/README.md) |
 | Feature specs | [docs/specs/](docs/specs/) |
 | Design system | [docs/design-system/README.md](docs/design-system/README.md) |
@@ -58,7 +58,7 @@ curl -fsSL https://raw.githubusercontent.com/idnwit/lattice/main/install.sh | sh
 | `deck` | `Lattice.app` into `~/Applications` | macOS arm64 |
 | `all` | all of the above that the platform has | |
 
-Options: `--version stable|dev` (default `stable`), `--bin-dir DIR`, `--app-dir DIR`, `--dry-run`, `--relay URL|none` (the worker's home relay; asked on the terminal otherwise), `--no-service` (skip the worker's user services). See [docs/specs/10-settings.md](docs/specs/10-settings.md), Install. The relay also ships as an image:
+Options: `--version stable|dev` (default `stable`), `--bin-dir DIR`, `--app-dir DIR`, `--dry-run`, `--relay URL|none` (the worker's home relay; asked on the terminal otherwise), `--no-service` (skip the worker's user services). See [docs/specs/features/settings.md](docs/specs/features/settings.md), Install. The relay also ships as an image:
 
 ```sh
 docker run -d -p 7400:7400/udp -v lattice-relay:/data ghcr.io/idnwit/lattice-relay:latest

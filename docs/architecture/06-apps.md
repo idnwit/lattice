@@ -159,7 +159,7 @@ Code: `crates/apps/app`. Reducers live in the interface trait, not here.
 | `close{iid}` | Stop the instance, then delete it and its journal |
 | `kill{iid}` | Send `SIGKILL` to every process of the instance. The close then completes |
 
-1. A deck creates an instance from the `+` new-tab menu or a split (specs/03-sessions.md).
+1. A deck creates an instance from the `+` new-tab menu or a split (specs/features/workspaces-sessions.md).
 2. The worker validates params, assigns `iid`, and sends `Open{iid, meta, budget}` to `latticed-proc`. `meta` holds app id, package hash, and params.
    App id (proposed): reverse-DNS, ≤ 128 bytes, two or more labels of `[a-z0-9-]` joined by `.`. Journal id = `iid` as 8 big-endian bytes. Budget (proposed): 16 MiB.
 3. Then the runner gets `start`. Invalid params get `ActionResult{err}`, and no journal opens.
@@ -168,7 +168,7 @@ Code: `crates/apps/app`. Reducers live in the interface trait, not here.
    M1 sends it as full states only: every change is one `Snapshot` of the whole record list at a new version.
 5. `close` sends `SIGHUP` to every process of the instance and waits until all have exited. Then it sends `Drop{iid}`.
    A process whose `Spawned` is still due counts as live; it gets the signal when `Spawned` arrives.
-6. The instance shows `closing` until `Drop` succeeds. It never escalates by itself; the user can send `kill` (specs/03-sessions.md).
+6. The instance shows `closing` until `Drop` succeeds. It never escalates by itself; the user can send `kill` (specs/features/workspaces-sessions.md).
 7. A runner ends its own instance with `ctx.finish()`. The host then closes it as in rule 5, with no confirmation.
 8. `terminal` calls `finish` when its shell exits (`exit`, `Ctrl-D`, crash). The pane closes.
 9. A process started by hand inside a shell belongs to the shell's `terminal` instance. No app attaches to it.
@@ -278,7 +278,7 @@ journal_mb = 16
 [widgets]
 names = ["terminal"]             # named views for layouts
 
-[settings.font_size]             # one table per setting (specs/10-settings.md, Registry)
+[settings.font_size]             # one table per setting (specs/features/settings.md, Registry)
 type = "int"
 min = 8
 max = 32
@@ -288,7 +288,7 @@ title = "Font size"
 description = "Terminal font size in points."
 ```
 
-`[settings.<name>]` registers the key `<app id>.<name>` (`dev.lattice.terminal.font_size`). Fields, types, and scopes: [specs/10-settings.md](../specs/10-settings.md) › Data. The scope `worker` is platform-only. An app reads only its own namespace. TBD: the host call that reads settings, and whether runners or only viewers get it.
+`[settings.<name>]` registers the key `<app id>.<name>` (`dev.lattice.terminal.font_size`). Fields, types, and scopes: [specs/features/settings.md](../specs/features/settings.md) › Data. The scope `worker` is platform-only. An app reads only its own namespace. TBD: the host call that reads settings, and whether runners or only viewers get it.
 
 ## Kinds
 

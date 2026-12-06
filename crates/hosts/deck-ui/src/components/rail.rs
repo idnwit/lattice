@@ -1,5 +1,5 @@
 //! Worker rail: one entry per worker, `+` for Add worker, the Settings gear at the bottom
-//! (components.md › Worker rail; specs/10-settings.md, rule 18).
+//! (components.md › Worker rail; specs/features/settings.md, rule 18).
 
 use std::rc::Rc;
 
@@ -66,7 +66,7 @@ pub fn worker_rail(
         .child(badge("⌘1–9", color::FG_DIM))
 }
 
-/// The rail's Settings button (components.md › Worker rail; specs/10-settings.md, rule 18):
+/// The rail's Settings button (components.md › Worker rail; specs/features/settings.md, rule 18):
 /// a 1px `line` divider `sp/6` wide, then the `gear` the size of a rail entry. Active (the
 /// Settings tab shows): `bg/2`, `line/strong` border and a 2px `fg/muted` left bar, never
 /// `accent`. Chain it after [`worker_rail`] to pin it to the rail bottom.

@@ -1,6 +1,6 @@
 //! `worker/apps` on the deck: a create's result makes its pane live, panes follow the
 //! instance list, and the first list after each link-up reattaches the instances no pane
-//! shows (specs/03-sessions.md, rules 20–26).
+//! shows (specs/features/workspaces-sessions.md, rules 20–26).
 //!
 //! A reattached pane gets its viewer before any subscribe. A subscribe that fails ends the
 //! link; the next link-up resubscribes every viewer ([`Instances::held`]), these included.

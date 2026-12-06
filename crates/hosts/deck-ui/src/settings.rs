@@ -1,18 +1,15 @@
-//! The Settings tab (patterns.md › Settings; specs/10-settings.md, rules 20–30a): header
+//! The Settings tab (patterns.md › Settings; specs/features/settings.md, rules 20–25): header
 //! with the scope switch, the section tree, and the Connectivity page.
 
 mod connectivity;
 mod row;
-mod status;
 
 use std::rc::Rc;
 
 use nsh_core::prelude::*;
 
 pub use connectivity::{ConnectivityActions, ConnectivityRows, connectivity_page};
-pub use status::{
-    Mark, PeerChip, RttLevel, StatusLine, StatusNote, StatusTone, StatusView, TestState,
-};
+pub(crate) use row::text_field;
 
 use crate::style::{FOCUS_BAR, HAIRLINE, body, hrow, meta, selected_state};
 use crate::tokens::{color, radius, space};
@@ -24,7 +21,7 @@ const CONTENT_MAX: f32 = 820.0;
 /// Segment height (components.md › Segmented control: 24px). Not a token.
 const SEGMENT_H: f32 = 24.0;
 
-/// The scope the editor writes (specs/10-settings.md, rule 10).
+/// The scope the editor writes (specs/features/settings.md, rule 10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditScope {
     /// `User`.

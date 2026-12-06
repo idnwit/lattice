@@ -38,7 +38,7 @@ fn non_loopback_bind_is_refused() {
 /// The handle answers what the owner answers; a gone owner fails every call.
 #[tokio::test]
 async fn the_handle_reaches_the_port_until_it_is_gone() {
-    let relay = HomeRelay::unpinned("127.0.0.1:9".parse().unwrap());
+    let relay = HomeRelay::new("127.0.0.1:9".parse().unwrap());
     let cfg = LinkConfig::relay(key(1), relay, "127.0.0.1:0".parse().unwrap());
     let (mut parts, handle) = bind(cfg).await.unwrap();
     assert_ne!(handle.local_addr().port(), 0, "a :0 bind resolves");
@@ -73,21 +73,17 @@ async fn the_handle_reaches_the_port_until_it_is_gone() {
 /// The home watch changes only when the home status did (12-node.md, rule 19).
 #[tokio::test]
 async fn publish_moves_the_home_watch_only_on_a_change() {
-    let relay = HomeRelay::unpinned("127.0.0.1:9".parse().unwrap());
+    let relay = HomeRelay::new("127.0.0.1:9".parse().unwrap());
     let cfg = LinkConfig::relay(key(1), relay, "127.0.0.1:0".parse().unwrap());
     let (parts, handle) = bind(cfg).await.unwrap();
     let mut home = handle.home();
     let same = handle.relay_statuses();
-    let other = RelayStatus::new(
-        "127.0.0.1:8".parse().unwrap(),
-        None,
-        Registration::Registering,
-    );
+    let other = RelayStatus::new("127.0.0.1:8".parse().unwrap(), Registration::Registering);
     parts.port.publish([same.clone(), vec![other]].concat());
     assert!(!home.has_changed().unwrap(), "the home status is the same");
     assert_eq!(handle.relay_statuses().len(), 2);
     let observed = "127.0.0.1:7".parse().unwrap();
-    let registered = RelayStatus::home(relay.addr(), None, Registration::Registered { observed });
+    let registered = RelayStatus::home(relay.addr(), Registration::Registered { observed });
     parts.port.publish(vec![registered]);
     assert!(home.has_changed().unwrap());
     assert_eq!(*home.borrow_and_update(), Some(registered));
@@ -102,10 +98,10 @@ async fn the_home_watch_exists_without_a_relay() {
     let mut home = handle.home();
     assert_eq!(*home.borrow_and_update(), None);
     let at = "127.0.0.1:9".parse().unwrap();
-    let set = RelayStatus::home(at, None, Registration::Registering);
+    let set = RelayStatus::home(at, Registration::Registering);
     parts.port.publish(vec![set]);
     assert_eq!(*home.borrow_and_update(), Some(set));
-    let extra = RelayStatus::new(at, None, Registration::Registering);
+    let extra = RelayStatus::new(at, Registration::Registering);
     parts.port.publish(vec![extra]);
     assert!(home.has_changed().unwrap());
     assert_eq!(*home.borrow_and_update(), None, "an extra is no home");

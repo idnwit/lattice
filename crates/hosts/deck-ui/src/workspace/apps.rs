@@ -1,5 +1,5 @@
 //! App choices: the `+` new-tab menu and the empty-pane app picker
-//! (specs/03-sessions.md, Behavior 11–12; D40).
+//! (specs/features/workspaces-sessions.md, Behavior 11–12; D40).
 
 use std::rc::Rc;
 

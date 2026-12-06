@@ -100,8 +100,13 @@ fn git_props(branch: &str, changes: &[lattice_deck_ui::components::Change], desk
         on_message: Rc::new(move |m| desk.message.set(m)),
         on_commit: Rc::new(move || desk.commit()),
         on_push: Rc::new(move || {
-            desk.ahead.set(0);
-            pushed.done("Pushed");
+            pushed.pending("Pushing");
+            if desk.ahead.get_untracked() == 0 {
+                pushed.failed("git.nothing_to_push", "Nothing to push.");
+            } else {
+                desk.ahead.set(0);
+                pushed.done("Pushed");
+            }
         }),
         push,
     }

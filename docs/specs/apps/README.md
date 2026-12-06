@@ -1,0 +1,41 @@
+# App specs
+
+Status: draft
+Owns: the index of app specs and their place in the spec taxonomy.
+
+Abstract: Specs have four layers. This directory is the `apps/` layer.
+
+| Layer | Location | Covers |
+|---|---|---|
+| core | [../core/06-system-model.md](../core/06-system-model.md), [../core/01-connectivity.md](../core/01-connectivity.md), [../core/04-sync-protocol.md](../core/04-sync-protocol.md) | Nodes, sync, ownership |
+| app_sdk | [../app_sdk/](../app_sdk/) | Native capabilities, runner SDK, viewer SDK, manifest permissions |
+| apps | here, one file per app | The design and implementation contract of one app |
+| ui | [../ui/](../ui/) | Screens, interactions, gestures, copy |
+
+1. A built-in app is an ordinary app on the same SDK as third-party apps (06-apps.md › v1 scope).
+2. An app spec pins what the app does: its manifest, params, state shape, capability use, and lifecycle.
+3. An app spec never covers native capability internals (they live in [../app_sdk/](../app_sdk/)) and never covers screen-level UX. That lives in `docs/specs/ui/`.
+4. Facts an app spec needs from a capability are references, not copies. The capability file owns them.
+
+## Index
+
+| Spec | App | Id | Kind |
+|---|---|---|---|
+| [terminal-shell.md](01-terminal-shell.md) | Terminal shell | `dev.lattice.terminal` | `terminal` |
+| [files-manager.md](03-files-manager.md) | Files manager | TBD | `files` |
+| [file-viewer.md](04-file-viewer.md) | File viewers and editors | TBD | `files` |
+| [port-forwarding.md](05-port-forwarding.md) | Port forwarding | TBD | TBD |
+| [coding-agent.md](02-coding-agent.md) | Coding agent | TBD | `coding_agent` |
+
+TBD: what are the app ids for the built-ins beyond `dev.lattice.terminal`? Candidates: `dev.lattice.files`, `dev.lattice.ports`, `dev.lattice.coding-agent`.
+
+## Sources
+
+1. App model, state, interface, manifest, lifecycle: [../../architecture/06-apps.md](../../architecture/06-apps.md).
+2. Capability contracts (`dev.lattice.fs`, `dev.lattice.ports`, `dev.lattice.deck.ports`, `dev.lattice.kv`): [../app_sdk/](../app_sdk/).
+3. Product interaction contracts: [../ui/](../ui/).
+
+## Open questions
+
+- TBD: the capabilities draft uses the `project` entity; merged specs use `workspace`. Which term binds capability scopes?
+- TBD: does each built-in app get one spec, or do the file extensions share one with the files manager?

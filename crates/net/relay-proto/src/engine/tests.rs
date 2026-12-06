@@ -5,6 +5,7 @@ use crate::codec::{RelayMsg, decode, encode};
 use lattice_key::{NodeKey, SecretKeyBytes};
 
 mod peer;
+mod peers;
 mod register;
 
 const SECRET: [u8; 32] = [42; 32];
@@ -14,7 +15,7 @@ fn key(seed: u8) -> NodeKey {
 }
 
 fn engine(ttl: Duration) -> RelayEngine {
-    RelayEngine::new(key(0).node_id(), ttl, SECRET)
+    RelayEngine::new(ttl, SECRET)
 }
 
 /// Fresh wall clock for `ts = 1`.
@@ -22,12 +23,23 @@ fn at(mono: Duration) -> Now {
     Now::new(mono, 1)
 }
 
-fn wire(relay: NodeId, node: &NodeKey, nonce: [u8; 16], ts: u64, cookie: [u8; 16]) -> Vec<u8> {
+fn wire(node: &NodeKey, nonce: [u8; 16], ts: u64, cookie: [u8; 16]) -> Vec<u8> {
+    wire_signed(node, nonce, ts, cookie, &register_signed(nonce, ts, cookie))
+}
+
+/// A `REGISTER` whose signature covers `signed`, not necessarily the spec bytes.
+fn wire_signed(
+    node: &NodeKey,
+    nonce: [u8; 16],
+    ts: u64,
+    cookie: [u8; 16],
+    signed: &[u8],
+) -> Vec<u8> {
     let msg = RelayMsg::Register {
         node_id: node.node_id(),
         nonce,
         ts,
-        sig: node.sign(&register_signed(relay.as_bytes(), nonce, ts, cookie)),
+        sig: node.sign(signed),
         cookie,
     };
     let mut out = Vec::new();
@@ -44,7 +56,7 @@ fn register_wire(
     src: SocketAddr,
     unix: u64,
 ) -> Vec<u8> {
-    wire(e.relay_id, node, nonce, ts, e.cookies.issue(src, unix))
+    wire(node, nonce, ts, e.cookies.issue(src, unix))
 }
 
 fn register(engine: &mut RelayEngine, node: &NodeKey, src: SocketAddr, tok: Token) -> Token {
@@ -218,11 +230,46 @@ fn stale_register_is_dropped() {
 fn register_with_a_bad_signature_is_dropped() {
     let mut engine = engine(DEFAULT_TTL);
     let src = SocketAddr::from(([192, 0, 2, 1], 1));
-    // Signed for another relay.
+    // Signed over other bytes than `nonce || ts || cookie`: the old layout with a 32-byte
+    // relay id in front (D50), and a different nonce.
     let cookie = engine.cookies.issue(src, 1);
-    let wire = wire(key(7).node_id(), &key(1), [1; 16], 1, cookie);
+    let mut old = vec![7; 32];
+    old.extend_from_slice(&register_signed([1; 16], 1, cookie));
+    let other = register_signed([2; 16], 1, cookie);
+    for (name, signed) in [("relay id prefix", old), ("other nonce", other)] {
+        let wire = wire_signed(&key(1), [1; 16], 1, cookie, &signed);
+        let out = engine.handle(at(Duration::ZERO), src, &wire, Token::from_bytes([1; 8]));
+        assert_eq!(out, EngineOutput::Drop, "case={name}");
+    }
+}
+
+/// Relay rules 27 and 17 (D65): the node key signs `nonce || ts || cookie`, and that is all.
+#[test]
+fn a_register_signed_over_nonce_ts_cookie_is_accepted() {
+    let mut engine = engine(DEFAULT_TTL);
+    let (a, src) = (key(1), SocketAddr::from(([192, 0, 2, 1], 1)));
+    let cookie = engine.cookies.issue(src, 1);
+    let mut signed = [3u8; 16].to_vec();
+    signed.extend_from_slice(&1u64.to_be_bytes());
+    signed.extend_from_slice(&cookie);
+    let wire = wire_signed(&a, [3; 16], 1, cookie, &signed);
     let out = engine.handle(at(Duration::ZERO), src, &wire, Token::from_bytes([1; 8]));
-    assert_eq!(out, EngineOutput::Drop);
+    assert!(is_reg_ok(&out));
+}
+
+/// Rule 27: the relay address is not signed. One signature shape works at every relay: two
+/// relays (different secrets, so different cookies) accept the node, each over its own cookie.
+#[test]
+fn the_relay_address_is_not_signed() {
+    let a = key(1);
+    let src = SocketAddr::from(([192, 0, 2, 1], 1));
+    for secret in [[1u8; 32], [2u8; 32]] {
+        let mut relay = RelayEngine::new(DEFAULT_TTL, secret);
+        let cookie = relay.cookies.issue(src, 1);
+        let wire = wire(&a, [4; 16], 1, cookie);
+        let out = relay.handle(at(Duration::ZERO), src, &wire, Token::from_bytes([1; 8]));
+        assert!(is_reg_ok(&out), "secret {}", secret[0]);
+    }
 }
 
 #[test]

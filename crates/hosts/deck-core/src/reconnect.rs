@@ -1,4 +1,4 @@
-//! When to dial a lost worker again (specs/02-connectivity.md, Reconnect rules 8–10a), and the
+//! When to dial a lost worker again (specs/core/01-connectivity.md, Reconnect rules 8–10a), and the
 //! deck `Link` FSM that decides it (10-netcore.md › Link). Sans-IO: the caller dials, polls
 //! `Conn::status_changed` and sleeps for the delay it gets.
 
@@ -37,7 +37,7 @@ impl Backoff {
     }
 }
 
-/// Where the link to a worker stands (specs/02-connectivity.md › Link states).
+/// Where the link to a worker stands (specs/core/01-connectivity.md › Link states).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkPhase {
     /// A dial is running.

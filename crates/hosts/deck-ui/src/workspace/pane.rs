@@ -1,5 +1,5 @@
 //! Pane frame, pane header, and the close confirmation
-//! (components.md › Pane header; specs/03-sessions.md, Behavior 13).
+//! (components.md › Pane header; specs/features/workspaces-sessions.md, Behavior 13).
 
 use std::rc::Rc;
 

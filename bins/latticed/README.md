@@ -7,14 +7,15 @@ The upgradable worker daemon: composition root of the worker host, QUIC and the 
 - Load or create the node key and bind QUIC: at the home relay, or direct on `0.0.0.0:7441`
   with relay `none`.
 - Connect to `latticed-proc` and run the worker host (`lattice-worker`) over it.
-- Admit only decks in the allowlist `worker/decks` (`docs/specs/01-pairing.md` › rules 12–15).
+- Admit only decks in the allowlist `worker/decks` (`docs/specs/core/01-connectivity.md` › rules 12–15).
   The file is followed, and a removed deck's connections close.
-- Pair: `lattice add-deck` sends `AddDeck` on the control socket, and this process dials the
-  deck on its running transport (D53; `docs/specs/01-pairing.md` › rules 5–11).
+- Pair: `lattice pair` sends `Pair` on the control socket; this process opens a pairing and
+  answers connect info, then serves the deck that connects with it (D66;
+  `docs/specs/core/01-connectivity.md` › rules 1–11a).
 - Load app packages (D44): verify a package a deck sends, compile its runner (`lattice-wasm`),
   and cache it in `<data dir>/worker/packages/<hash>.lpkg` so restore finds it after a restart.
-- Own `config.toml` while it runs and serve the control socket (`docs/specs/10-settings.md`,
-  `docs/specs/11-control-socket.md`).
+- Own `config.toml` while it runs and serve the control socket (`docs/specs/features/settings.md`,
+  `docs/specs/core/00-system-model.md`).
 
 Not responsible for:
 
@@ -25,11 +26,11 @@ Not responsible for:
 
 ## Design
 
-Owner spec: `docs/architecture/04-worker.md` › `latticed`. Start order (`docs/specs/11-control-socket.md` › rule 1):
+Owner spec: `docs/architecture/04-worker.md` › `latticed`. Start order (`docs/specs/core/00-system-model.md` › rule 1):
 
 1. Lock `worker/`: one `latticed` per data dir, held for the whole life of the process.
    Remove leftover temporary files, load `config.toml` (an invalid file fails the start,
-   `docs/specs/10-settings.md` › rule 36), and start the worker-files owner with the lock.
+   `docs/specs/features/settings.md` › rule 36), and start the worker-files owner with the lock.
 2. Load the node key.
 3. Serve the control socket `worker/latticed.sock`.
 4. Connect to `latticed-proc`.
@@ -37,18 +38,18 @@ Owner spec: `docs/architecture/04-worker.md` › `latticed`. Start order (`docs/
 6. Install the cached packages.
 7. Serve until the transport closes.
 
-Files (`docs/specs/01-pairing.md` › Files): `<data dir>/worker/{node.key, decks, packages/,
+Files (`docs/specs/core/01-connectivity.md` › Files): `<data dir>/worker/{node.key, decks, packages/,
 config.toml, latticed.sock}`. One worker-files thread (`files`) owns `config.toml` and the
-writes of `worker/decks`; others send it commands (`docs/specs/10-settings.md` › rule 34).
+writes of `worker/decks`; others send it commands (`docs/specs/features/settings.md` › rule 34).
 
 Modules: `config` (the config store), `control` (the socket), `files` (the owner thread),
-`packages` (the cache), `pair` (`AddDeck`), `relay` (live relay changes and the relay id pin),
+`packages` (the cache), `pair` (`Pair`), `relay` (live relay changes),
 `runtime` (the private runtime dir).
 
 ## Usage
 
 ```text
-latticed [--listen <addr>] [--relay <udp://[<id>@]host:port | none>] [--proc-sock <path>]
+latticed [--listen <addr>] [--relay <udp://host:port | none>] [--proc-sock <path>]
 ```
 
 | Input | Effect |
@@ -57,7 +58,7 @@ latticed [--listen <addr>] [--relay <udp://[<id>@]host:port | none>] [--proc-soc
 | `--relay` | Home relay (`relay.addr`); beats `$LATTICE_RELAY` and the config file |
 | `--proc-sock` | `latticed-proc` socket; default `$LATTICE_PROC_SOCK`, else `proc.sock` in the runtime dir |
 | `LATTICE_DATA_DIR` | Data dir; else `~/Library/Application Support/lattice` (macOS), `$XDG_DATA_HOME/lattice`, or `~/.local/share/lattice` |
-| `LATTICE_RELAY` | Home relay, below `--relay` (`docs/specs/10-settings.md` › rule 33) |
+| `LATTICE_RELAY` | Home relay, below `--relay` (`docs/specs/features/settings.md` › rule 33) |
 | `LATTICE_CONFIG` | Path of `config.toml` instead of `worker/config.toml` |
 | `XDG_RUNTIME_DIR`, `TMPDIR` | Runtime dir: `$XDG_RUNTIME_DIR/lattice`, else `$TMPDIR/lattice-<uid>`, else `/tmp/lattice-<uid>` |
 | `RUST_LOG` | Log filter (`tracing-subscriber`) |

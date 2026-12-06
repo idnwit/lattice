@@ -1,12 +1,10 @@
-//! Control socket messages and framing (specs/11-control-socket.md, rules 6–8, Messages).
+//! Control socket messages and framing (specs/core/00-system-model.md, rules 6–8, Messages).
 //!
 //! The CLI sends one version byte, then one frame; `latticed` answers one frame. A frame is
 //! a big-endian `u32` length, then a postcard body of at most [`MAX_CONTROL_FRAME`] bytes.
 
 use std::fmt;
 
-use lattice_key::NodeId;
-use lattice_sync_proto::Contact;
 use serde::{Deserialize, Serialize};
 
 use crate::resolve::Entry;
@@ -27,11 +25,9 @@ const REQUEST_TAGS: u32 = 6;
 /// A CLI request. Variant order is the wire tag: append only.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Request {
-    /// `lattice add-deck` (specs/01-pairing.md, CLI). `code` holds the invite secret.
-    AddDeck {
-        /// The invite code, at most [`lattice_sync_proto::INVITE_CODE_MAX`] bytes. Never
-        /// logged.
-        code: String,
+    /// `lattice pair` (specs/core/01-connectivity.md, CLI; D66): open a pairing and answer with its
+    /// connect info.
+    Pair {
         /// The worker name for this pairing.
         name: Option<String>,
     },
@@ -64,14 +60,9 @@ pub enum Request {
 }
 
 impl fmt::Debug for Request {
-    // The invite code is a secret (.rules/engineering.md, Security): never printed.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::AddDeck { name, .. } => f
-                .debug_struct("AddDeck")
-                .field("code", &"<redacted>")
-                .field("name", name)
-                .finish(),
+            Self::Pair { name } => f.debug_struct("Pair").field("name", name).finish(),
             Self::ConfigList => f.write_str("ConfigList"),
             Self::ConfigGet { key } => f.debug_struct("ConfigGet").field("key", key).finish(),
             Self::ConfigSet { key, value } => f
@@ -86,7 +77,7 @@ impl fmt::Debug for Request {
 }
 
 /// The reply of `latticed`. Variant order is the wire tag: append only.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Reply {
     /// Resolved entries: all of them, or the one the request named.
     Config {
@@ -98,15 +89,25 @@ pub enum Reply {
         /// The code.
         code: String,
     },
-    /// `AddDeck` paired: the deck is in the allowlist (specs/01-pairing.md, rule 11).
-    Paired {
-        /// The deck's NodeId: the one the invite named and TLS pinned.
-        deck: NodeId,
-        /// The deck's name, from `PairOk`, cleaned (specs/01-pairing.md, Data).
-        name: String,
-        /// Where the worker reached the deck: the invite's contact.
-        contact: Contact,
+    /// `Pair` opened a pairing: the connect info to paste into the deck (specs/core/01-connectivity.md,
+    /// Connect info). It holds the pair-key: never logged, and `Debug` redacts it.
+    Connect {
+        /// The connect info text, at most [`lattice_sync_proto::CONNECT_INFO_MAX`] bytes.
+        info: String,
     },
+}
+
+impl fmt::Debug for Reply {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Config { entries } => f.debug_struct("Config").field("entries", entries).finish(),
+            Self::Failed { code } => f.debug_struct("Failed").field("code", code).finish(),
+            Self::Connect { .. } => f
+                .debug_struct("Connect")
+                .field("info", &"<redacted>")
+                .finish(),
+        }
+    }
 }
 
 impl Reply {

@@ -10,7 +10,7 @@ use super::{
 };
 use crate::core::same_endpoint;
 use lattice_key::NodeId;
-use lattice_relay_proto::{LinkMsg, ProbeAnswer, encode_probe, probe_answer};
+use lattice_relay_proto::{LinkMsg, encode_probe, is_probe_answer};
 use lattice_transport::{PathKind, TransportError};
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -41,8 +41,6 @@ enum Leg {
     Probing,
     /// A `COOKIE` matched: registered or registering here (rule 44).
     Relay(SocketAddr),
-    /// No relay leg: the `COOKIE` refused it.
-    Off,
 }
 
 /// One running `reach` (rules 42–50).
@@ -51,16 +49,12 @@ pub(super) struct Dial {
     call: CallId,
     node: NodeId,
     addr: SocketAddr,
-    pin: Option<NodeId>,
     start: Duration,
     leg: Leg,
     /// The nonces of our probes, for the `COOKIE` that answers one.
     nonces: Vec<[u8; 16]>,
     /// The retries sent so far (rule 28).
     tries: usize,
-    error: Option<TransportError>,
-    /// The relay id a `COOKIE` taught for an unpinned `host:port` (rule 46).
-    learned: Option<NodeId>,
 }
 
 impl Dial {
@@ -80,7 +74,7 @@ impl Dial {
     pub(super) fn relay(&self) -> Option<SocketAddr> {
         match self.leg {
             Leg::Relay(a) => Some(a),
-            Leg::Home(_) | Leg::Probing | Leg::Off => None,
+            Leg::Home(_) | Leg::Probing => None,
         }
     }
 }
@@ -126,7 +120,7 @@ impl LinkCore {
     /// A `LinkHandle` request (15-link.md › Handle), answered by [`LinkOutput::Reply`].
     pub fn command(&mut self, now: Duration, call: CallId, request: LinkCall) {
         match request {
-            LinkCall::Reach { node, addr, pin } => self.reach(now, call, node, addr, pin),
+            LinkCall::Reach { node, addr } => self.reach(now, call, node, addr),
             LinkCall::Trust(nodes) => {
                 let trusted = match self.peers.trust(&self.key, nodes) {
                     Ok(()) => Trusted::Replaced,
@@ -191,7 +185,6 @@ impl LinkCore {
         match path {
             Path::Direct(_) => Ready::Now(peer.addr),
             Path::Relay(r) if self.regs.registered(r) => Ready::Now(peer.addr),
-            Path::Relay(r) if self.regs.stopped(r).is_some() => Ready::Never,
             Path::Relay(_) => Ready::AfterRegOk,
         }
     }
@@ -215,14 +208,7 @@ impl LinkCore {
 
     /// Rules 42–43: the home relay waits for its `REG_OK`; any other `host:port` gets one
     /// flight, a probe and an `INIT`. A NodeId refused by rule 4 fails at once.
-    fn reach(
-        &mut self,
-        now: Duration,
-        call: CallId,
-        node: NodeId,
-        addr: SocketAddr,
-        pin: Option<NodeId>,
-    ) {
+    fn reach(&mut self, now: Duration, call: CallId, node: NodeId, addr: SocketAddr) {
         if node.x25519_public().is_err() || node == self.key.node_id() {
             let reply = LinkReply::Reached(Err(TransportError::Unreachable));
             self.outputs.push_back(LinkOutput::Reply { call, reply });
@@ -233,13 +219,10 @@ impl LinkCore {
             call,
             node,
             addr: Path::direct(addr).addr(),
-            pin,
             start: now,
             leg: home.map_or(Leg::Probing, Leg::Home),
             nonces: Vec::new(),
             tries: 0,
-            error: None,
-            learned: None,
         };
         if let Some(peer) = self.peers.get_mut(&node) {
             peer.dial_until = Some(dial.end());
@@ -258,7 +241,6 @@ impl LinkCore {
                 }
             }
             Leg::Probing => self.probe(now, dial),
-            Leg::Off => {}
         }
         if !matches!(dial.leg, Leg::Home(_)) {
             self.send_init(now, dial.node, Path::Direct(dial.addr));
@@ -279,38 +261,18 @@ impl LinkCore {
         });
     }
 
-    /// Rule 44: a `COOKIE` answering a dial's probe. With a pin, the dial registers only
-    /// when the relay id equals it; without one, with the `COOKIE`'s id.
+    /// Rule 44: a `COOKIE` answering a dial's probe. The dial registers at that relay: a
+    /// relay has no id to check (D65).
     pub(super) fn probe_answered(&mut self, _now: Duration, from: SocketAddr, bytes: &[u8]) {
-        let mut dials = std::mem::take(&mut self.dials);
-        for dial in &mut dials {
-            if dial.leg != Leg::Probing || !same_endpoint(dial.addr, from) {
-                continue;
-            }
-            let Some(answer) = probe_answer(bytes, &dial.nonces) else {
-                continue;
-            };
-            let id = match (answer, dial.pin) {
-                (ProbeAnswer::Relay(id), Some(pin)) if id != pin => {
-                    Err(TransportError::RelayIdMismatch)
-                }
-                (ProbeAnswer::Relay(id), _) => Ok(id),
-                (ProbeAnswer::RelayNoId, Some(_)) => Err(TransportError::RelayIdMismatch),
-                // Rule 50: only a mismatch has its own code.
-                (ProbeAnswer::RelayNoId, None) => Err(TransportError::Unreachable),
-            };
-            match id.and_then(|id| self.regs.acquire(dial.addr, id).map(|()| id)) {
-                Ok(id) => {
-                    dial.leg = Leg::Relay(dial.addr);
-                    dial.learned = dial.pin.is_none().then_some(id);
-                }
-                Err(e) => {
-                    dial.leg = Leg::Off;
-                    dial.error = Some(e);
-                }
+        for dial in &mut self.dials {
+            if dial.leg == Leg::Probing
+                && same_endpoint(dial.addr, from)
+                && is_probe_answer(bytes, &dial.nonces)
+            {
+                self.regs.acquire(dial.addr);
+                dial.leg = Leg::Relay(dial.addr);
             }
         }
-        self.dials.append(&mut dials);
     }
 
     /// The relay at `path` registered: its dials send their `INIT` through `SEND` now
@@ -321,7 +283,7 @@ impl LinkCore {
             .iter()
             .filter(|d| match d.leg {
                 Leg::Home(r) | Leg::Relay(r) => Path::relay(r) == path,
-                Leg::Probing | Leg::Off => false,
+                Leg::Probing => false,
             })
             .map(|d| d.node)
             .collect();
@@ -335,12 +297,8 @@ impl LinkCore {
         let dials = std::mem::take(&mut self.dials);
         for mut dial in dials {
             if now >= dial.end() {
-                let stopped = dial.relay().and_then(|r| self.regs.stopped(r));
-                // Rule 50: `relay.id_mismatch`, else `transport.unreachable`.
-                let error = match dial.error.or(stopped) {
-                    Some(TransportError::RelayIdMismatch) => TransportError::RelayIdMismatch,
-                    _ => TransportError::Unreachable,
-                };
+                // Rule 50: `transport.unreachable`.
+                let error = TransportError::Unreachable;
                 tracing::debug!(node = %dial.node, ?error, "link dial failed at its budget");
                 let reply = LinkReply::Reached(Err(error));
                 self.outputs.push_back(LinkOutput::Reply {
@@ -365,19 +323,11 @@ impl LinkCore {
             .partition(|d| d.node == node);
         self.dials = rest;
         for dial in done {
-            let (kind, relay_id) = match path {
-                Path::Direct(_) => (PathKind::Direct, None),
-                // Rule 46: only a session through the relay that taught the id.
-                Path::Relay(_) => {
-                    let through = matches!(dial.leg, Leg::Relay(r) if Path::relay(r) == path);
-                    (PathKind::Relay, dial.learned.filter(|_| through))
-                }
+            let kind = match path {
+                Path::Direct(_) => PathKind::Direct,
+                Path::Relay(_) => PathKind::Relay,
             };
-            let reached = Reached {
-                peer,
-                relay_id,
-                kind,
-            };
+            let reached = Reached { peer, kind };
             let reply = LinkReply::Reached(Ok(reached));
             self.outputs.push_back(LinkOutput::Reply {
                 call: dial.call,

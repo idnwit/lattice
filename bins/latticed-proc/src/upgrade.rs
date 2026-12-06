@@ -40,12 +40,20 @@ impl Server {
         }
         self.reply(i, Some(Reply::Upgrading));
         self.close_clients();
-        eprintln!(
-            "latticed-proc: execve: {}; still the old image",
-            self.exec(path)
+        let why = self.exec(path);
+        eprintln!("latticed-proc: execve: {why}; still the old image");
+        crate::log::write(
+            crate::log::Level::Error,
+            module_path!(),
+            &format!("execve {}: {why}; still the old image", path.display()),
         );
         if let Err(e) = self.set_cloexec(FdFlags::CLOEXEC) {
             eprintln!("latticed-proc: FD_CLOEXEC: {e}");
+            crate::log::write(
+                crate::log::Level::Error,
+                module_path!(),
+                &format!("FD_CLOEXEC: {e}"),
+            );
         }
         None
     }
@@ -61,6 +69,11 @@ impl Server {
                 .and_then(|()| send(sock, &c.out));
             if let Err(e) = sent {
                 eprintln!("latticed-proc: upgrade: a client lost its last replies: {e}");
+                crate::log::write(
+                    crate::log::Level::Warn,
+                    module_path!(),
+                    &format!("upgrade: a client lost its last replies: {e}"),
+                );
             }
         }
         for s in self.journals.values_mut() {

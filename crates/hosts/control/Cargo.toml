@@ -1,6 +1,6 @@
 [package]
 name = "lattice-control"
-description = "Worker control socket codec (specs/11) and worker config model (specs/10): config.toml keys, canonical host, relay URL, precedence. Sans-IO."
+description = "Worker control socket codec (specs/core/00-system-model.md) and worker config model (specs/features/settings.md): config.toml keys, canonical host, relay URL, precedence. Sans-IO."
 readme = "README.md"
 version = "0.1.1"
 edition.workspace = true
@@ -9,15 +9,15 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-# `ConfigReplace.base_hash` (specs/11, Messages).
+# `ConfigReplace.base_hash` (specs/core/00-system-model.md, Messages).
 blake3.workspace = true
 lattice-key.workspace = true
-# Canonical hosts and `Contact` in the `Paired` reply (specs/01-pairing.md, Contact).
+# Canonical hosts and `HostPort` of the relay URL (specs/core/01-connectivity.md, Contact).
 lattice-sync-proto.workspace = true
 postcard.workspace = true
 serde.workspace = true
 thiserror.workspace = true
-# Parses `config.toml` (specs/10, Worker config).
+# Parses `config.toml` (specs/features/settings.md, Worker config).
 toml.workspace = true
 
 [dev-dependencies]

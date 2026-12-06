@@ -1,7 +1,7 @@
-//! `lattice config list|get|set|reset|edit` (specs/10-settings.md, rules 41–46).
+//! `lattice config list|get|set|reset|edit` (specs/features/settings.md, rules 41–46).
 //!
 //! Each command sends one request over `<data dir>/worker/latticed.sock` when `latticed`
-//! answers (specs/11-control-socket.md). With no daemon, `list` and `get` read the file
+//! answers (specs/core/00-system-model.md). With no daemon, `list` and `get` read the file
 //! and the environment; `set`, `reset` and `edit` take the `worker/` lock and write the
 //! file themselves (rule 34).
 
@@ -18,7 +18,7 @@ use lattice_files::{DirLock, LockError, read_or_empty};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 
-/// `PAIR_TIMEOUT` + 5 s: the longest wait for a reply (specs/11-control-socket.md, rule 12;
+/// `PAIR_TIMEOUT` + 5 s: the longest wait for a reply (specs/core/00-system-model.md, rule 12;
 /// proposed).
 const REPLY_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -120,20 +120,15 @@ async fn set(paths: &Paths, key: String, value: String) -> anyhow::Result<()> {
     .await?;
     if parsed == Key::RelayAddr && relay_changed(before.as_deref(), after.first().map(Entry::value))
     {
-        println!("relay changed: paired decks must pair again (lattice add-deck)");
+        println!("relay changed: paired decks must pair again (lattice pair)");
     }
     Ok(())
 }
 
-/// Rule 43: the relay `host:port` changed, or a relay became `none` or the reverse. A new id
-/// on the same `host:port` is a re-pin, which changes no contact.
+/// Rule 43: the relay URL changed: another `host:port`, or a relay became `none` or the
+/// reverse. A relay URL has no id (D65), so the URL is the whole of it.
 fn relay_changed(before: Option<&str>, after: Option<&str>) -> bool {
-    /// `host:port` of a relay URL, or the value itself (`none`).
-    fn target(v: &str) -> &str {
-        v.strip_prefix("udp://")
-            .map_or(v, |rest| rest.rsplit_once('@').map_or(rest, |(_, at)| at))
-    }
-    before.map(target) != after.map(target)
+    before != after
 }
 
 /// The resolved value of `key` as the daemon or the file has it.
@@ -248,7 +243,7 @@ fn entries(reply: Reply, req: &Request, file: &Path) -> anyhow::Result<Vec<Entry
     match reply {
         Reply::Config { entries } => Ok(entries),
         Reply::Failed { code } => Err(anyhow::anyhow!("{}", explain(&code, req.into(), file))),
-        Reply::Paired { .. } => Err(anyhow::anyhow!("control.malformed: not a config reply")),
+        Reply::Connect { .. } => Err(anyhow::anyhow!("control.malformed: not a config reply")),
     }
 }
 
@@ -274,15 +269,15 @@ impl<'a> From<&'a Request> for Sent<'a> {
             Request::ConfigReset { key } => Self::Reset { key },
             Request::ConfigGet { key } => Self::Get { key },
             Request::ConfigReplace { toml, .. } => Self::Replace { toml },
-            Request::ConfigList | Request::AddDeck { .. } => Self::Other,
+            Request::ConfigList | Request::Pair { .. } => Self::Other,
         }
     }
 }
 
-/// `Failed{code}` holds only the code (specs/11-control-socket.md, Messages). The CLI names
+/// `Failed{code}` holds only the code (specs/core/00-system-model.md, Messages). The CLI names
 /// the cause from what it knows, checked in the daemon's order: the key it sent, then the
 /// file on disk for `set` and `reset`, then the value or the new text it sent
-/// (specs/10-settings.md, rule 46). The first check that fails with `code` explains it;
+/// (specs/features/settings.md, rule 46). The first check that fails with `code` explains it;
 /// else the bare code.
 fn explain(code: &str, sent: Sent<'_>, file: &Path) -> String {
     if code == ConfigError::Conflict.code() {
@@ -351,13 +346,13 @@ fn print(entries: &[Entry], bare: bool) {
 /// # Errors
 ///
 /// `worker.busy` when the socket closes with no reply, `control.timeout` after
-/// [`REPLY_TIMEOUT`] (specs/11-control-socket.md, rules 12–13).
+/// [`REPLY_TIMEOUT`] (specs/core/00-system-model.md, rules 12–13).
 pub(crate) async fn ask(socket: &Path, req: &Request) -> anyhow::Result<Option<Reply>> {
     let mut stream = match UnixStream::connect(socket).await {
         Ok(stream) => stream,
         Err(e)
             // InvalidInput: a path too long for a socket, where `latticed` never serves
-            // (specs/11-control-socket.md, rule 5).
+            // (specs/core/00-system-model.md, rule 5).
             if matches!(
                 e.kind(),
                 std::io::ErrorKind::NotFound

@@ -1,4 +1,4 @@
-//! Writing the allowlist file `worker/decks` (specs/01-pairing.md, rule 13, Files). Sync:
+//! Writing the allowlist file `worker/decks` (specs/core/01-connectivity.md, rule 13, Files). Sync:
 //! the worker-files owner of `latticed` runs it on its own thread.
 //!
 //! The file is the source of truth; the user may edit it. A write rereads it, records its
@@ -132,7 +132,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// specs/01-pairing.md, rule 13: a hand edit during a write is merged, not lost.
+    /// specs/core/01-connectivity.md, rule 13: a hand edit during a write is merged, not lost.
     #[test]
     fn a_hand_edit_during_a_write_is_merged() {
         let dir = scratch("cas");

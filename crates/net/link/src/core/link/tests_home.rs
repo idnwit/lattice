@@ -1,5 +1,5 @@
 //! The deck's controls on `harness::Pipe`: the home relay to `none` and back, live
-//! (15-link.md › Handle; specs/10-settings.md, rule 29a; specs/02-connectivity.md,
+//! (15-link.md › Handle; specs/core/01-connectivity.md › Paths;
 //! rule 20a).
 
 #![allow(
@@ -40,7 +40,7 @@ fn sent_to(p: &Pipe, i: usize, to: SocketAddr) -> usize {
         .count()
 }
 
-/// specs/10-settings.md, rule 29a: a change to `none` ends the home registration: no
+/// specs/core/01-connectivity.md › Paths: a change to `none` ends the home registration: no
 /// status, no `KEEPALIVE`, no `REGISTER` there any more.
 #[test]
 fn a_cleared_home_ends_its_registration() {
@@ -48,7 +48,7 @@ fn a_cleared_home_ends_its_registration() {
     let r = p.add_relay(50);
     let a = p.add_node(1, Some(r));
     p.run_for(SEC);
-    let (relay, _) = p.relay(r).unwrap();
+    let relay = p.relay(r).unwrap();
     assert!(p.core(a).unwrap().relay_statuses()[0].is_home());
     set_home(&mut p, a, None);
     assert_eq!(p.core(a).unwrap().relay_statuses(), Vec::new());
@@ -64,7 +64,7 @@ fn a_cleared_home_used_by_a_peer_stays_an_extra() {
     let (mut p, r, a, b) = relay_pair();
     p.run_for(3 * SEC);
     set_home(&mut p, a, None);
-    let (relay, _) = p.relay(r).unwrap();
+    let relay = p.relay(r).unwrap();
     let all = p.core(a).unwrap().relay_statuses();
     assert_eq!(all.len(), 1, "case=kept: {all:?}");
     assert_eq!(all[0].relay(), relay);
@@ -81,7 +81,7 @@ fn a_cleared_home_used_by_a_peer_stays_an_extra() {
     assert_eq!(kept.len(), 1, "case=still kept while the path is: {kept:?}");
 }
 
-/// specs/10-settings.md, rule 29a: `none` to a relay, live: a node bound without a relay
+/// specs/core/01-connectivity.md › Paths: `none` to a relay, live: a node bound without a relay
 /// registers at once and shows it as its home.
 #[test]
 fn a_direct_only_node_can_set_a_home_later() {
@@ -90,8 +90,8 @@ fn a_direct_only_node_can_set_a_home_later() {
     let a = p.add_node(1, None);
     p.run_for(SEC);
     assert_eq!(p.core(a).unwrap().relay_statuses(), Vec::new());
-    let (relay, id) = p.relay(r).unwrap();
-    set_home(&mut p, a, Some(HomeRelay::new(relay, id)));
+    let relay = p.relay(r).unwrap();
+    set_home(&mut p, a, Some(HomeRelay::new(relay)));
     let all = p.core(a).unwrap().relay_statuses();
     assert!(all[0].is_home() && all[0].relay() == relay, "{all:?}");
     p.run_for(SEC);
@@ -102,7 +102,7 @@ fn a_direct_only_node_can_set_a_home_later() {
     ));
 }
 
-/// specs/02-connectivity.md, rules 25–26: the home status shows the RTT of a `KEEPALIVE`
+/// specs/core/01-connectivity.md, rules 25–26: the home status shows the RTT of a `KEEPALIVE`
 /// and its `PONG`, and that `PONG` moves `last_ack` and is published.
 #[test]
 fn a_keepalive_pong_gives_the_relay_rtt() {

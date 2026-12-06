@@ -132,8 +132,8 @@ fn s5_long_outage() {
     p.clear_filter();
     let start = p.now();
     p.feed(a, Input::NetworkChanged);
-    let (relay, _) = p.relay(r).unwrap();
-    reach_at(&mut p, a, b, relay, None).expect("reached again");
+    let relay = p.relay(r).unwrap();
+    reach_at(&mut p, a, b, relay).expect("reached again");
     assert!(p.now() - start <= Duration::from_secs(2), "case=TTR");
 }
 
@@ -266,14 +266,13 @@ fn s12_change_while_connecting() {
     let b = p.add_node(2, Some(r));
     let a = p.add_node(1, Some(r));
     p.run_for(Duration::from_secs(1));
-    let (relay, _) = p.relay(r).unwrap();
+    let relay = p.relay(r).unwrap();
     p.command(
         a,
         CallId::new(9),
         LinkCall::Reach {
             node: p.id(b).unwrap(),
             addr: relay,
-            pin: None,
         },
     );
     p.run_for(Duration::from_millis(5));

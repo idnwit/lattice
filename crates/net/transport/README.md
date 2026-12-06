@@ -49,6 +49,6 @@ async fn ping<T: Transport>(t: &T, peer: lattice_key::NodeId) -> Result<(), latt
 ## Errors
 
 [`TransportError`] never holds peer bytes. Each variant has a stable [`TransportError::code`]
-(`transport.unreachable`, `relay.id_mismatch`, ...).
+(`transport.unreachable`, `transport.identity_mismatch`, ...).
 After [`Conn::status_changed`] returns `Err`, the connection is over: each later call returns
 `Err` at once.

@@ -35,6 +35,7 @@ lattice-sync-proto = { path = "crates/net/sync-proto" }
 lattice-link-session = { path = "crates/net/link-session" }
 lattice-link = { path = "crates/net/link" }
 lattice-quic = { path = "crates/net/quic" }
+lattice-conn = { path = "crates/net/conn" }
 lattice-worker = { path = "crates/hosts/worker" }
 lattice-deck-core = { path = "crates/hosts/deck-core" }
 lattice-deck-ui = { path = "crates/hosts/deck-ui" }

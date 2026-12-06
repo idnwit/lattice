@@ -51,11 +51,10 @@ pub(super) fn reach_at(
     i: usize,
     j: usize,
     addr: SocketAddr,
-    pin: Option<NodeId>,
 ) -> Result<Reached, TransportError> {
     let call = CallId::new(p.now().as_nanos() as u64);
     let node = p.id(j).unwrap();
-    p.command(i, call, LinkCall::Reach { node, addr, pin });
+    p.command(i, call, LinkCall::Reach { node, addr });
     for _ in 0..80 {
         p.run_for(Duration::from_millis(100));
         for out in p.outputs(i) {
@@ -75,7 +74,7 @@ pub(super) fn reach_at(
 /// `reach` from `i` to `j` at `j`'s own address.
 pub(super) fn reach(p: &mut Pipe, i: usize, j: usize) -> Result<Reached, TransportError> {
     let addr = p.addr(j).unwrap();
-    reach_at(p, i, j, addr, None)
+    reach_at(p, i, j, addr)
 }
 
 /// The `PeerAddr` node `i` gave node `j`.
@@ -450,7 +449,6 @@ fn cross(delay: Duration, skew: Duration) -> (Pipe, usize, usize) {
         LinkCall::Reach {
             node: b_id,
             addr: b_addr,
-            pin: None,
         },
     );
     p.run_for(skew);
@@ -460,7 +458,6 @@ fn cross(delay: Duration, skew: Duration) -> (Pipe, usize, usize) {
         LinkCall::Reach {
             node: a_id,
             addr: a_addr,
-            pin: None,
         },
     );
     p.run_for(Duration::from_secs(1));
@@ -559,7 +556,6 @@ fn the_api_drives_two_cores_by_hand() {
     let reach = LinkCall::Reach {
         node: b_id,
         addr: addrs[1],
-        pin: None,
     };
     cores[0].command(now, CallId::new(1), reach);
     let mut reached = None;

@@ -75,7 +75,7 @@ Row 3: agent chips — running: `agent/bg` fill, `agent/fg` text, diamond; idle:
 ## Worker rail
 
 Vertical list of 2-letter monograms (`B1`, `G2`, `MM`) plus `∗` (all workers). Each shows a state glyph and a `waiting` count badge. `⌘1–9` selects.
-A worker entry's state glyph is its connection status: connected, connecting, or offline, each a distinct shape and hue: connected `status/live` (green: filled dot for direct, ring for relay), connecting or stalled `status/wait` (amber, bar), offline `status/alert` (red, error square) (proposed; specs/02-connectivity.md › Worker status).
+A worker entry's state glyph is its connection status: connected, connecting, or offline, each a distinct shape and hue: connected `status/live` (green: filled dot for direct, ring for relay), connecting or stalled `status/wait` (amber, bar), offline `status/alert` (red, error square) (proposed; [specs/ui/pairing-connectivity.md](../specs/ui/01-pairing-connectivity.md)).
 The Settings button (`gear` icon, same size as a rail entry, `r/6`, `aria-label="Settings"`) is pinned to the bottom, below a 1px `line` divider `sp/6` wide. Active (Settings tab focused): `bg/2` + 1px `line/strong` border + 2px left bar in `fg/muted` (≥ 3:1 non-text contrast on `bg/0`). Never `accent`: accent marks focus, cursor and primary action only. The active worker's entry uses the same selected look (Interaction states).
 
 ## Port row
@@ -127,19 +127,19 @@ Row variant in lists: `waiting/bg` fill.
 | waiting bar | `sync · syncing` + what | Push in progress |
 | error square | `sync · offline` | P2P still works, list may be stale |
 
-Wording: [specs/02-connectivity.md](../specs/02-connectivity.md) › Device sync.
+Wording: [specs/ui/navigation-shell.md](../specs/ui/00-navigation-shell.md).
 
 ## Relay RTT level
+
+Not drawn by the deck since D66 (it has no home relay); kept for a later use of the glyph.
 
 `signal-bars` glyph + `mono/meta`: `relay rtt · 23ms`. Four levels, filled-bar count + hue (tokens.md › Relay RTT level): `rtt/good` 3 bars, `rtt/fair` 2, `rtt/poor` 1, `rtt/down` empty bars with a cross. Never a dot or ring: those mean link type. The down level reads `relay · down` or the registration state (`registering`, `failed · <code>`). `aria-label` names the level and the value.
 
 ## Status notice (proposed)
 
-One line inside the Connectivity Status block, under the peers. Shape of the Link notice, on `bg/0` so it stands off the `bg/1` block. Content: state glyph + text, no action. The glyph carries the kind: `waiting` bar for a warning (a live relay change), `error` square for a stop (`relay.id_changed`, no path: relay none with direct off). Texts: specs/02-connectivity.md, rule 25b.
+Not drawn by the deck since D66 (no relay Status block); kept for a later use.
 
-## Test relay result (proposed)
-
-A Status block row labelled `Test relay`: RTT level glyph + `relay ok · 38ms` + `at 10:14:02` in `fg/dim`, or `error` square + `failed · <code>` + time. While a test runs, the button is disabled and shows a spinner + `Testing…`. With relay `none` the button is disabled. States: specs/02-connectivity.md, rule 28.
+One line inside the Connectivity Status block, under the peers. Shape of the Link notice, on `bg/0` so it stands off the `bg/1` block. Content: state glyph + text, no action. The glyph carries the kind: `waiting` bar for a warning (a live relay change), `error` square for a stop (no path: relay none with direct off). Texts: [specs/ui/pairing-connectivity.md](../specs/ui/01-pairing-connectivity.md).
 
 ## Link chip
 
@@ -148,7 +148,7 @@ A `stalled` link shows the `waiting` bar + `stalled · relay`, with no RTT.
 
 ## Link notice
 
-One line in a pane, above its input. `bg/1`, 1px `line/strong`, `r/3` (mobile `r/12`), margin `sp/2`, padding `sp/2` × `sp/3`, text 12px `fg` (mobile 13px; desktop 12px is not a token). Content: state glyph + text + the last 3 inputs in `mono/meta` `fg/muted`. Lost variant ends with a ghost `Dismiss` (mobile ≥ 44px). Texts and rules: specs/02-connectivity.md › Fast recovery, Input notice.
+One line in a pane, above its input. `bg/1`, 1px `line/strong`, `r/3` (mobile `r/12`), margin `sp/2`, padding `sp/2` × `sp/3`, text 12px `fg` (mobile 13px; desktop 12px is not a token). Content: state glyph + text + the last 3 inputs in `mono/meta` `fg/muted`. Lost variant ends with a ghost `Dismiss` (mobile ≥ 44px). Texts and rules: [specs/ui/pairing-connectivity.md](../specs/ui/01-pairing-connectivity.md) › Input notices.
 
 ## Settings row
 
@@ -159,7 +159,7 @@ Grid `minmax(0, 1fr) 320px`, gap `sp/6`, padding `sp/3` (`sp/4` left), bottom `l
 | Title | `body`, `fg`, 600, after a dim breadcrumb (`Terminal › `) |
 | Key id | `mono/meta` (`dev.lattice.terminal.font_size`). Selectable |
 | Description | `body`, `fg/muted` |
-| Control | Per type (specs/10-settings.md › Types): Toggle, stepper, dropdown, Input, chips. Height `row/md` |
+| Control | Per type ([specs/ui/05-settings.md](../specs/ui/05-settings.md)): Toggle, stepper, dropdown, Input, chips. Height `row/md` |
 | Scope tag | Optional `label`-style chip (`User`, `This deck`) on rows that allow a device override |
 
 States:
@@ -177,7 +177,7 @@ States:
 
 ## Invite command
 
-Mono 12px, `bg/0` + `line`, `r/4`, padding `sp/3`, wraps anywhere. Text `echo lattice1:… | lattice add-deck` (proposed; specs/01 UI rule 5) with the accent `❯` before it. `Copy` beside it. Replaces the 6-character pairing code (D47).
+Mono 12px, `bg/0` + `line`, `r/4`, padding `sp/3`, wraps anywhere. Text such as `lattice config set <key> <value>` with the accent `❯` before it. `Copy` beside it. No longer used by Add worker (D66): the deck pastes connect info instead of copying a command.
 
 ## Progress meter
 

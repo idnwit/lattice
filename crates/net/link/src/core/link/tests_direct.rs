@@ -92,8 +92,8 @@ fn direct_off_sends_no_candidates_and_never_punches() {
     let a = p.add_node(1, Some(r));
     set_direct(&mut p, a, Direct::Off);
     p.run_for(SEC);
-    let (relay, _) = p.relay(r).unwrap();
-    let reached = reach_at(&mut p, a, b, relay, None).unwrap();
+    let relay = p.relay(r).unwrap();
+    let reached = reach_at(&mut p, a, b, relay).unwrap();
     assert_eq!(reached.kind(), PathKind::Relay);
     p.run_for(Duration::from_millis(100));
     let (pa, pb) = (peer(&mut p, b, a).unwrap(), reached.peer());
@@ -146,15 +146,7 @@ fn direct_off_dials_a_non_relay_contact_unreachable() {
     let call = CallId::new(903);
     let node = p.id(b).unwrap();
     let addr = p.addr(b).unwrap();
-    p.command(
-        a,
-        call,
-        LinkCall::Reach {
-            node,
-            addr,
-            pin: None,
-        },
-    );
+    p.command(a, call, LinkCall::Reach { node, addr });
     set_direct(&mut p, a, Direct::Off);
     p.run_for(15 * SEC);
     assert!(!sent(&p, RESP).is_empty(), "case=the peer answered");
@@ -210,15 +202,7 @@ fn direct_off_drops_an_unconfirmed_direct_responder_session() {
     let node = p.id(b).unwrap();
     let addr = p.addr(b).unwrap();
     let call = CallId::new(904);
-    p.command(
-        a,
-        call,
-        LinkCall::Reach {
-            node,
-            addr,
-            pin: None,
-        },
-    );
+    p.command(a, call, LinkCall::Reach { node, addr });
     // The raw `INIT` arrives and is answered; `a`'s `CONFIRM` is still on its way.
     p.run_for(Duration::from_millis(15));
     assert_eq!(sent(&p, RESP).len(), 1, "case=the RESP went");

@@ -11,13 +11,15 @@ publish.workspace = true
 [dependencies]
 lattice-app.workspace = true
 lattice-builtin-apps.workspace = true
+# The one connect method for pairing and links (D66).
+lattice-conn.workspace = true
 lattice-deck-core.workspace = true
 lattice-deck-ui.workspace = true
-# `DirLock`: one deck per data dir (specs/11-control-socket.md, rule 2).
+# `DirLock`: one deck per data dir (specs/core/00-system-model.md, rule 2).
 lattice-files.workspace = true
 lattice-key.workspace = true
 lattice-package.workspace = true
-# The link's handle: relay config, statuses, trust, the bound address (15-link.md › Handle).
+# The link's handle: direct setting, trust, the bound address (15-link.md › Handle).
 lattice-link.workspace = true
 lattice-quic.workspace = true
 lattice-state.workspace = true

@@ -42,7 +42,7 @@ fn names(dir: &Path) -> Vec<String> {
         .collect()
 }
 
-/// specs/10-settings.md, Invariant 3 and rule 34: writes queued together run one at a
+/// specs/features/settings.md, Invariant 3 and rule 34: writes queued together run one at a
 /// time, in queue order. Each reply sees its own write, and the last one stays.
 #[tokio::test]
 async fn concurrent_writes_stay_serialized_and_in_order() {
@@ -67,7 +67,7 @@ async fn concurrent_writes_stay_serialized_and_in_order() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-/// specs/01-pairing.md, rule 13: concurrent pairings each land in `worker/decks`, beside
+/// specs/core/01-connectivity.md, rule 13: concurrent pairings each land in `worker/decks`, beside
 /// config writes, and no temporary file stays.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_adds_keep_every_deck_and_leave_no_temporary_file() {
@@ -108,12 +108,6 @@ async fn calls_fail_and_never_hang_once_the_owner_ends() {
     let calls = async {
         assert_eq!(files.control(Request::ConfigList).await, None);
         assert!(!files.reload().await);
-        assert_eq!(
-            files
-                .pin_first_contact("r.example.com:7400".parse().unwrap(), id(1))
-                .await,
-            None
-        );
         let err = files.add_deck(id(2), "d".into()).await.unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe);
     };
@@ -133,7 +127,7 @@ async fn calls_fail_and_never_hang_once_the_owner_ends() {
     assert_eq!(watcher, Ok(()), "the config poll stops");
 }
 
-/// specs/10-settings.md, rule 34: `serve` sees the end of the owner thread, a panic
+/// specs/features/settings.md, rule 34: `serve` sees the end of the owner thread, a panic
 /// included, and exits.
 #[tokio::test]
 async fn the_owner_end_is_seen_after_a_panic_or_the_last_handle() {
@@ -154,7 +148,7 @@ async fn the_owner_end_is_seen_after_a_panic_or_the_last_handle() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-/// specs/01-pairing.md, Files: `latticed` removes crash leftovers in `worker/` and
+/// specs/core/01-connectivity.md, Files: `latticed` removes crash leftovers in `worker/` and
 /// `worker/packages/` once it holds the lock.
 #[test]
 fn leftovers_are_removed_at_start() {

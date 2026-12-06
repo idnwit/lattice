@@ -10,7 +10,7 @@ mod wire;
 
 pub use config::{ConfigError, ConfigFile, Key};
 pub use files::{CONFIG_ENV, SOCKET_FILE, config_path};
-pub use relay::{Pin, RelayAddr, RelayId, RelayPlan};
+pub use relay::RelayAddr;
 pub use resolve::{DEFAULT_LISTEN, Entry, Layers, RELAY_ENV, Resolved, Source};
 pub use wire::{
     CONTROL_VERSION, ControlError, Incoming, MAX_CONTROL_FRAME, Reply, ReplyReader, Request,

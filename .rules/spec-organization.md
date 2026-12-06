@@ -1,0 +1,25 @@
+# Spec organization
+
+Specs exist so a human product owner can review them, and so coding agents have ground truth to implement and verify against. A spec the owner cannot review in minutes is a failed spec.
+
+## Rules
+
+1. **One file, one concern.** The `Owns:` line names exactly one contract. Two concerns in one file split into two files.
+2. **Two A4 pages maximum.** Text alone fits one page (~60 lines); total file including diagrams and tables fits two pages — mechanically enforced as ≤ 120 lines per file. Past the budget, split into child files in the same folder; the parent keeps the abstract and links.
+3. **Abstract first.** Every spec opens with an abstract of at most 5 sentences: what it is, what it owns, what it composes. The product owner reviews by reading abstracts top-down, drilling into one leaf at a time.
+4. **Define once, reference forever.** An enum, constant, state machine, error code, or wire format lives normatively in exactly one file. Everywhere else links. A copied normative statement is a review defect — fix it before anything else.
+5. **References point downward only.** The dependency chain is `core ← app_sdk ← apps ← ui`; `operations` composes `core` only. A layer never links upward, never restates upward or sideways. `core` references nothing outside itself.
+6. **Numbered reading order.** Files in each spec folder carry a two-digit prefix (`01-…`, `02-…`) in reading order — foundational first. Within `core` the prefix also encodes the stack order.
+7. **Written for human review.** Structural diagrams are mermaid, never ASCII art (docs-style rule 21a); screen wireframes stay ASCII. If a rule cannot be shown visually, rewrite it until it can. Reviewers never decode prose walls.
+8. **Simplest form that is complete.** Load-bearing rules are never dropped to fit the budget — compression targets prose and duplication first. But when a mechanism is genuinely undecided, `TBD: <question>` beats invented detail.
+9. **Constants live in code.** Exact numbers are `code const` entries in the spec's constants table. The spec owns the constraint between values when interop depends on it (e.g. `MAX_DATAGRAM` ≥ 1200), never the value itself.
+
+## Machine enforcement
+
+`scripts/check-docs-density.sh` enforces prose density and single-claim rules. Extend it or sibling scripts to enforce, per spec folder:
+
+- ≤ 120 lines per file
+- reverse links: no file in `core/` links to `app_sdk/`/`apps/`/`ui/`; no file in `app_sdk/` links to `apps/`/`ui/`; `apps/` never links to `ui/`
+- numbered prefix present on every spec file except `README.md`
+
+A rule that cannot be machine-checked dies — rule 10 of docs-style ("split past ~200 lines") was ignored for months until enforcement existed.

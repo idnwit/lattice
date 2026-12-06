@@ -1,0 +1,102 @@
+# RPC and channels
+
+Status: draft
+Owns: call semantics, stream lifecycle, framing, and the channel-id registry for all inter-node traffic
+
+Abstract: RPC defines how peers use the streams that [02-reliable.md](02-reliable.md) provides. A call is one bidirectional stream: request, response, close. Long-lived traffic uses named channels, each a stream opened for an id from the single registry this spec owns.
+
+Cancellation, timeout, and backpressure add no machinery here. They fall out of stream close, caller policy, and flow control. Everything above 02-reliable.md speaks this layer's language.
+
+Two stream patterns, nothing else:
+
+| Pattern | Lifetime | Stream carries | Used for |
+|---|---|---|---|
+| One-shot call | one request, one response, close | exactly 2 messages | request/reply work |
+| Named channel | open-ended | framed messages per owner spec | sync, logs, tty, … |
+
+```mermaid
+sequenceDiagram
+    participant C as Caller
+    participant S as Callee
+    C->>S: open stream, write call header, write request, finish send
+    S->>C: write response, finish send
+    Note over C,S: stream fully closed
+```
+
+```mermaid
+sequenceDiagram
+    participant A as Peer A
+    participant B as Peer B
+    A->>B: open stream, write channel header carrying channel-id N
+    loop channel lifetime
+        A->>B: framed messages
+        B->>A: framed messages
+    end
+    Note over A,B: both sides finish to end the channel instance
+```
+
+Numbered rules:
+
+- RPC-1: A call or channel runs on one stream of the reliable connection to a specific `peer_id`, opened via the connect/accept contract of [02-reliable.md](02-reliable.md).
+- RPC-2: A call is exactly one bidirectional stream; the stream is the call.
+- RPC-3: There is no connection-level request routing and no multiplexed message ids.
+- RPC-4: Cancellation is closing or resetting the stream; no cancel message exists.
+- RPC-5: Either side may cancel a call or channel at any time.
+- RPC-6: Timeouts are the caller's own policy; this spec defines no timeout machinery.
+- RPC-7: Backpressure is stream flow control alone; this spec adds no mechanism.
+- RPC-8: A channel is a stream opened for a channel-id from the registry below.
+- RPC-9: The registry in this spec is the only source of channel-ids; other specs reference rows, never assign ids.
+- RPC-10: The count of concurrent calls and channels to one peer is bounded by the stream limit of [02-reliable.md](02-reliable.md).
+
+## Stream header
+
+- RPC-11: The first frame on every stream is a header identifying the stream's purpose.
+- RPC-12: The header is either a call header naming the target method or a channel header carrying the channel-id as u32.
+- RPC-13: A callee reads the header before any other frame and rejects a malformed header by resetting the stream.
+- RPC-14: The exact header encoding is a code-level detail in postcard form; this spec owns only the two cases and their payloads.
+
+## Framing
+
+- RPC-15: Each message on a stream is one length-prefixed frame.
+- RPC-16: Payloads encode as postcard.
+- RPC-17: A one-shot call writes exactly one request frame after the call header and reads exactly one response frame.
+
+| Constant | Meaning | Value |
+|---|---|---|
+| `FRAME_LEN_BYTES` | length-prefix width | code const |
+| `MAX_FRAME_LEN` | largest accepted frame | code const |
+
+## Close and cancel semantics
+
+| Event | Initiator does | Peer observes |
+|---|---|---|
+| call: request sent | finish send side after the request frame | end of send direction |
+| call: response sent | finish send side after the response frame | end of send direction |
+| caller cancel | reset stream | reset, partial data discarded |
+| callee failure | reset stream | reset before response frame |
+| channel end-of-use | finish own send direction | end of that direction |
+
+- RPC-18: A call's stream is fully closed when both directions finish; a reset on either side aborts the call.
+- RPC-19: A caller treats a stream that closes or resets before the response frame as call failure.
+- RPC-20: A channel is long-lived; either side may finish its send direction to signal end-of-use, and the channel instance is done when both directions finish.
+- RPC-21: No error-code taxonomy exists in this layer; application errors travel inside responses.
+
+## Channel-id registry
+
+The canonical table. Columns: id, name, owner spec, direction, lifetime.
+
+| id | name | owner spec | direction | lifetime |
+|---|---|---|---|---|
+| TBD | TBD: sync streams | [04-sync-protocol.md](04-sync-protocol.md) | bidirectional | per session |
+| TBD | TBD: logs | TBD | TBD | TBD |
+| TBD | TBD: tty | TBD | TBD | TBD |
+
+- RPC-22: Ids are assigned by editing this registry; lowest free id wins.
+- RPC-23: A peer opening an unknown channel-id resets the stream.
+- RPC-24: Two simultaneous opens of the same channel-id yield two independent channels.
+
+## Open questions
+
+- TBD: do app-defined channels exist, and if so how are their ids allocated?
+- TBD: what are the final ids, names, directions, and lifetimes of the sync, logs, and tty channels?
+- TBD: who may open each channel, one peer or both?

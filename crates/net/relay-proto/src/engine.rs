@@ -62,10 +62,24 @@ impl Now {
     }
 }
 
+/// One live registration as the status page shows it. Ages, not timestamps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeerInfo {
+    /// The registered node.
+    pub node_id: NodeId,
+    /// The source address the node registered from.
+    pub addr: SocketAddr,
+    /// Time since the binding was made.
+    pub since: Duration,
+    /// Time since the last `KEEPALIVE` (the relay's only timing signal; RTT is measured by nodes).
+    pub last_keepalive: Duration,
+    /// Time until the binding expires without a keepalive.
+    pub expires_in: Duration,
+}
+
 /// Sans-IO relay. Owns the token table. Never reads packet contents.
 #[derive(Debug)]
 pub struct RelayEngine {
-    relay_id: NodeId,
     ttl: Duration,
     table: TokenTable,
     guard: ReplayGuard,
@@ -85,14 +99,13 @@ struct Register {
 }
 
 impl RelayEngine {
-    /// A relay with key `relay_id` granting registrations for `ttl` ([`DEFAULT_TTL`] in production).
+    /// A relay granting registrations for `ttl` ([`DEFAULT_TTL`] in production). It has no id (D65).
     /// `cookie_secret` comes from the driver's RNG, fresh per process (rule 19).
     ///
     /// `ttl` is cut to whole seconds, at most `u16::MAX`: the relay enforces what `REG_OK` says.
-    pub fn new(relay_id: NodeId, ttl: Duration, cookie_secret: [u8; 32]) -> Self {
+    pub fn new(ttl: Duration, cookie_secret: [u8; 32]) -> Self {
         let secs = ttl.as_secs().min(u64::from(u16::MAX));
         Self {
-            relay_id,
             ttl: Duration::from_secs(secs),
             table: TokenTable::new(),
             guard: ReplayGuard::default(),
@@ -148,6 +161,20 @@ impl RelayEngine {
         }
     }
 
+    /// Live registrations for the status page, in node-id order. Read only: no state changes.
+    pub fn peers(&self, now: Now) -> Vec<PeerInfo> {
+        self.table
+            .live_all(now.mono)
+            .map(|r| PeerInfo {
+                node_id: r.node_id(),
+                addr: r.addr(),
+                since: now.mono.saturating_sub(r.since()),
+                last_keepalive: now.mono.saturating_sub(r.last_keepalive()),
+                expires_in: r.expires().saturating_sub(now.mono),
+            })
+            .collect()
+    }
+
     /// Drops expired registrations, replay entries and idle rate buckets. Call on a timer.
     pub fn on_tick(&mut self, now: Now) {
         self.table.expire(now.mono);
@@ -169,14 +196,11 @@ impl RelayEngine {
         if !self.cookies.valid(src, now.unix_secs, reg.cookie) {
             // Rule 18: no state for an unproven address, only a cookie back to it.
             let cookie = self.cookies.issue(src, now.unix_secs);
-            let (nonce, relay_id) = (reg.nonce, Some(self.relay_id));
-            // Rule 24: the id rides along, so a client without a pin learns it.
             return reply(
                 src,
                 &RelayMsg::Cookie {
                     cookie,
-                    nonce,
-                    relay_id,
+                    nonce: reg.nonce,
                 },
             );
         }
@@ -186,7 +210,7 @@ impl RelayEngine {
         {
             return EngineOutput::Drop;
         }
-        let signed = register_signed(self.relay_id.as_bytes(), reg.nonce, reg.ts, reg.cookie);
+        let signed = register_signed(reg.nonce, reg.ts, reg.cookie);
         if reg.node_id.verify(&signed, &reg.sig).is_err() {
             return EngineOutput::Drop;
         }
@@ -265,20 +289,14 @@ fn is_fresh(unix_secs: u64, ts: u64) -> bool {
     unix_secs.abs_diff(ts) <= REGISTER_WINDOW_SECS
 }
 
-/// Length of what a `REGISTER` signs: relay_id 32 + nonce 16 + ts 8 + cookie 16.
-const REGISTER_SIGNED_LEN: usize = 72;
+/// Length of what a `REGISTER` signs: nonce 16 + ts 8 + cookie 16.
+const REGISTER_SIGNED_LEN: usize = 40;
 
-/// The bytes a `REGISTER` signs: `relay_id || nonce || ts || cookie` (`ts` big-endian).
-/// The cookie is signed so nobody can swap in their own (rule 17). A client without an
-/// expected id signs over all-zero `relay_id` bytes (rule 25).
-pub(crate) fn register_signed(
-    relay_id: &[u8; 32],
-    nonce: [u8; 16],
-    ts: u64,
-    cookie: [u8; 16],
-) -> Vec<u8> {
+/// The bytes a `REGISTER` signs: `nonce || ts || cookie` (`ts` big-endian), by the node key
+/// (rule 27; D65). The cookie is signed so nobody can swap in their own (rule 17). No relay
+/// address or id is signed.
+pub(crate) fn register_signed(nonce: [u8; 16], ts: u64, cookie: [u8; 16]) -> Vec<u8> {
     let mut signed = Vec::with_capacity(REGISTER_SIGNED_LEN);
-    signed.extend_from_slice(relay_id);
     signed.extend_from_slice(&nonce);
     signed.extend_from_slice(&ts.to_be_bytes());
     signed.extend_from_slice(&cookie);

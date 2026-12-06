@@ -1,4 +1,4 @@
-//! Who may connect (03-identity-security.md, Access control rule 1; specs/01-pairing.md,
+//! Who may connect (03-identity-security.md, Access control rule 1; specs/core/01-connectivity.md,
 //! rules 12–13 and 15).
 //!
 //! With the allowlist file, one task owns its cache and its rereads: the
@@ -15,11 +15,11 @@ use tokio::time::Instant;
 
 use crate::allowlist::Allowlist;
 
-/// How often the allowlist file is reread for edits (specs/01-pairing.md, rule 15: a
+/// How often the allowlist file is reread for edits (specs/core/01-connectivity.md, rule 15: a
 /// revocation applies within 2 s; proposed). Polling also sees editors that save by rename.
 pub const ALLOWLIST_POLL: Duration = Duration::from_secs(1);
 
-/// An unknown NodeId rereads the file at most this often (specs/01-pairing.md, rule 13;
+/// An unknown NodeId rereads the file at most this often (specs/core/01-connectivity.md, rule 13;
 /// proposed).
 pub const UNKNOWN_REREAD: Duration = Duration::from_secs(1);
 
@@ -235,7 +235,7 @@ mod tests {
         assert!(!policy.permits(&id(2)).await);
     }
 
-    /// specs/01-pairing.md, rule 13: an added line applies without a restart, and an
+    /// specs/core/01-connectivity.md, rule 13: an added line applies without a restart, and an
     /// unknown NodeId rereads at most once per second.
     #[tokio::test]
     async fn an_unknown_node_rereads_the_file_at_most_once_per_second() {
@@ -289,7 +289,7 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
     }
 
-    /// specs/01-pairing.md, Invariant 10 (policy half; the connection half is in host tests).
+    /// specs/core/01-connectivity.md, Invariant 10 (policy half; the connection half is in host tests).
     #[tokio::test]
     async fn a_deleted_allowlist_line_is_refused_and_never_rewritten() {
         let path = scratch("revoke");

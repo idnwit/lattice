@@ -29,7 +29,7 @@ impl ProcClient {
         lattice_proc_ipc::default_socket_path(uid)
     }
 
-    /// The per-user runtime dir of user `uid`, shared by both daemons (specs/01-pairing.md,
+    /// The per-user runtime dir of user `uid`, shared by both daemons (specs/core/01-connectivity.md,
     /// Files): `proc.sock` lives there.
     pub fn runtime_dir(uid: u32) -> std::path::PathBuf {
         lattice_proc_ipc::runtime_dir(uid)

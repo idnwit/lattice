@@ -5,8 +5,8 @@ Private data dirs: the exclusive dir lock and atomic file writes under it.
 ## Responsibilities
 
 - Lock a data dir so only one process writes it: one `latticed` per `worker/` dir, one deck per
-  `deck/` dir (`docs/specs/11-control-socket.md` › rules 1–2).
-- Write files atomically (`docs/specs/10-settings.md` › rule 34; `docs/specs/01-pairing.md` › Files).
+  `deck/` dir (`docs/specs/core/00-system-model.md` › rules 1–2).
+- Write files atomically (`docs/specs/features/settings.md` › rule 34; `docs/specs/core/01-connectivity.md` › Files).
 - Clean up temporary files that crashed writers left behind.
 
 Shared by `latticed`, the `lattice` CLI, the worker host, the deck host and the deck.

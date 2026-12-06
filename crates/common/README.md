@@ -13,7 +13,7 @@ A library composite at L0 tagged `base` ([BRICKIE.md](../../BRICKIE.md)). Every 
 Not responsible for:
 
 - Networking, runtimes or sockets: contract and base crates never depend on `tokio`, `quinn` or sockets ([.rules/architecture.md](../../.rules/architecture.md) rule 3).
-- Where keys and files live on disk: the binaries and hosts choose the paths ([specs/01-pairing](../../docs/specs/01-pairing.md) › Files).
+- Where keys and files live on disk: the binaries and hosts choose the paths ([specs/01-pairing](../../docs/specs/core/01-connectivity.md) › Files).
 
 ## Children
 
@@ -30,4 +30,4 @@ All four are exported. The only inner rule is `state -> state-macros`: `lattice_
 
 - Synced state and deltas: [02-sync](../../docs/architecture/02-sync.md), [06-apps](../../docs/architecture/06-apps.md).
 - Node identity: [03-identity-security](../../docs/architecture/03-identity-security.md).
-- Data-dir rules: [specs/11-control-socket](../../docs/specs/11-control-socket.md) rules 1–2, [specs/10-settings](../../docs/specs/10-settings.md) rule 34.
+- Data-dir rules: [specs/11-control-socket](../../docs/specs/core/00-system-model.md) rules 1–2, [specs/10-settings](../../docs/specs/features/settings.md) rule 34.

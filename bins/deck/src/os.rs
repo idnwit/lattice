@@ -1,4 +1,4 @@
-//! OS network changes and wakes (specs/02-connectivity.md › Loss detection, FR2, FR6;
+//! OS network changes and wakes (specs/core/01-connectivity.md › Loss detection, FR2, FR6;
 //! 10-netcore.md › Placement).
 //!
 //! macOS: NSH's `network()` follows Network.framework's path monitor (`nw_path_monitor`),
@@ -9,7 +9,7 @@
 //! `Transport::network_changed` and feeds `Link`; changes it has not read yet coalesce. The
 //! latch is never queued, so a full command queue loses no change. iOS: M2.7.
 //!
-//! TBD (specs/02-connectivity.md): `network()` changes only with the link kind, `expensive`
+//! TBD (specs/core/01-connectivity.md): `network()` changes only with the link kind, `expensive`
 //! or `constrained`, so a Wi-Fi → Wi-Fi switch with no offline gap is not seen.
 
 use nsh_core::platform::Network;

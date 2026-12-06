@@ -1,4 +1,4 @@
-//! The Settings tab in the workspace (specs/10-settings.md, rules 16–18).
+//! The Settings tab in the workspace (specs/features/settings.md, rules 16–18).
 //!
 //! Settings opens as a tab of one pane, as a file tab does. A second open focuses that tab.
 //! It never splits: the tab shows the settings editor only.
@@ -49,7 +49,7 @@ mod tests {
         }
     }
 
-    /// specs/10-settings.md, rule 16: a tab; a second open focuses it.
+    /// specs/features/settings.md, rule 16: a tab; a second open focuses it.
     #[test]
     fn settings_opens_as_a_tab_and_a_second_open_focuses_it() {
         let mut ws = Workspace::default();

@@ -132,16 +132,6 @@ fn every_message_has_its_spec_layout() {
             RelayMsg::Cookie {
                 cookie: [4; 16],
                 nonce: [7; 16],
-                relay_id: Some(b),
-            },
-            cat(&[&[0x05], &[4; 16], &[7; 16], b.as_bytes()]),
-        ),
-        (
-            "cookie without relay_id",
-            RelayMsg::Cookie {
-                cookie: [4; 16],
-                nonce: [7; 16],
-                relay_id: None,
             },
             cat(&[&[0x05], &[4; 16], &[7; 16]]),
         ),
@@ -192,7 +182,7 @@ fn every_message_has_its_spec_layout() {
     assert_eq!(SEND_HEADER_LEN, 1 + 8 + 32);
     assert_eq!(RECV_HEADER_LEN, 1 + 32);
     // Rule 21: COOKIE never outweighs the REGISTER it answers.
-    assert_eq!((1 + 16 + 16 + 32, 1 + 32 + 16 + 8 + 64 + 16), (65, 137));
+    assert_eq!((1 + 16 + 16, 1 + 32 + 16 + 8 + 64 + 16), (33, 137));
 }
 
 #[test]
@@ -206,28 +196,27 @@ fn bytes_after_a_fixed_size_message_are_ignored() {
     assert_eq!(decode(&wire), Ok(msg));
 }
 
-/// Relay invariant 11: `relay_id` is read exactly from 65 bytes on; 33 to 64 bytes carry
-/// none and their tail is ignored; fewer than 33 bytes are truncated.
+/// Relay invariant 11 (D65): `COOKIE` is 33 bytes. Bytes after the fixed fields are ignored,
+/// so a `COOKIE` from a relay that still appends an id decodes the same; fewer than 33
+/// bytes are truncated.
 #[test]
-fn cookie_lengths_33_34_64_65_decode_as_specified() {
-    let relay = id(3);
+fn cookie_is_33_bytes_and_a_tail_is_ignored() {
     let head = cat(&[&[0x05], &[4; 16], &[7; 16]]);
-    let with = |tail: &[u8]| cat(&[&head, tail]);
-    let cookie = |relay_id| {
+    let cookie = || {
         Ok(RelayMsg::Cookie {
             cookie: [4; 16],
             nonce: [7; 16],
-            relay_id,
         })
     };
-    let id_bytes = relay.as_bytes();
-    let cases: [(&str, Vec<u8>, Result<RelayMsg<'_>, CodecError>); 6] = [
+    let mut encoded = Vec::new();
+    encode(&decode(&head).expect("33 bytes decode"), &mut encoded);
+    assert_eq!(encoded, head);
+    assert_eq!(encoded.len(), 33);
+    let cases: [(&str, Vec<u8>, Result<RelayMsg<'_>, CodecError>); 4] = [
         ("32", head[..32].to_vec(), Err(CodecError::Truncated)),
-        ("33", head.clone(), cookie(None)),
-        ("34", with(&[0xEE]), cookie(None)),
-        ("64", with(&id_bytes[..31]), cookie(None)),
-        ("65", with(id_bytes), cookie(Some(relay))),
-        ("66", with(&cat(&[id_bytes, &[0xEE]])), cookie(Some(relay))),
+        ("33", head.clone(), cookie()),
+        ("34", cat(&[&head, &[0xEE]]), cookie()),
+        ("65", cat(&[&head, id(3).as_bytes()]), cookie()),
     ];
     for (name, wire, want) in cases {
         assert_eq!(wire.len().to_string(), name, "case={name}");

@@ -149,6 +149,7 @@ fn a_failed_resume_runs_the_previous_binary_once() {
     // fd 97 is not open: the duplicate fails, so the region check fails.
     let status = Command::new(&new)
         .args(["--resume", "97"])
+        .env("LATTICE_DATA_DIR", &dir)
         .status()
         .unwrap();
     assert!(status.success(), "the script ran in its place: {status}");
@@ -157,6 +158,7 @@ fn a_failed_resume_runs_the_previous_binary_once() {
     write_exec(&prev, &bin);
     let out = Command::new(&prev)
         .args(["--resume", "97"])
+        .env("LATTICE_DATA_DIR", &dir)
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));

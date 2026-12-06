@@ -1,5 +1,5 @@
 //! The worker's shared UI tree: worker → workspace → session → tab → slot
-//! (02-sync.md › Shared UI state, rules 6, 7, 11 and 12; specs/03-sessions.md › Remote view).
+//! (02-sync.md › Shared UI state, rules 6, 7, 11 and 12; specs/features/workspaces-sessions.md › Remote view).
 //! Sans-IO: one owner applies [`Action`]s through `&mut self`; [`UiStore`] persists it.
 
 mod action;

@@ -1,7 +1,7 @@
 # 11 — Recovery scenarios (L1)
 
 Status: draft
-Owns: the timestamped event sequences that prove fast recovery, and the TTR each one shows. Rules: [10-netcore.md](10-netcore.md). Requirements: [specs/02-connectivity.md](../specs/02-connectivity.md) › Fast recovery.
+Owns: the timestamped event sequences that prove fast recovery, and the TTR each one shows. Rules: [10-netcore.md](10-netcore.md). Requirements: [specs/core/01-connectivity.md](../specs/core/01-connectivity.md) › Fast recovery.
 
 ## Summary
 
@@ -101,7 +101,7 @@ At −180000 the QUIC idle timeout (`SURVIVE_OUTAGE`) ended the connection on bo
 | t | Event | Actions | State |
 |---|---|---|---|
 | 0 | `NetworkChanged` (NetCore and `Link`) | `Send{R, REGISTER}`; `Link`: backoff reset, dial | connecting |
-| 20 | Dial resolved the worker contact (specs/02-connectivity.md, rule 19a step 1). It names `R`, the home relay: no race | — | waits for `REG_OK` |
+| 20 | Dial resolved the worker contact (specs/core/01-connectivity.md, rule 19a step 1). It names `R`, the home relay: no race | — | waits for `REG_OK` |
 | 60 | `Recv{R, REG_OK}` (after the `COOKIE` at 30) | QUIC Initial via `SEND` *(assumed)* | — |
 | 180 | Handshake done *(assumed)* | Resubscribe at the held versions (02-sync.md, rule 1) | up |
 | 240 | Missing deltas *(assumed)* | — | screen updated |
@@ -109,7 +109,7 @@ At −180000 the QUIC idle timeout (`SURVIVE_OUTAGE`) ended the connection on bo
 
 TTR 0.3 s. Pings do not change it: a new connection recovers by its handshake. A worker on another relay adds the race and a registration there until D64 step 6: about 4 relay RTTs more.
 
-D64 (16-link-handshake.md, rules 20, 25, 47): the peer was unheld once the connection ended, so the session's keys died 180 s after its last handshake, so the dial runs the link handshake after the `REG_OK`: `INIT` via `SEND` at 60, `RESP` at 120, then `CONFIRM` and the QUIC Initial at 120. Every later row moves by one deck–worker RTT: handshake done 240, missing deltas 300, echo 360. TTR 0.36 s ≤ 2 s. On another relay, the dial sends an anonymous probe and an `INIT` in one flight, and registers there only after a `COOKIE` with the pinned id (rules 43–44). Without an OS event the dial waits for the backoff, up to `RECONNECT_MAX` (specs/02-connectivity.md, FR5).
+D64 (16-link-handshake.md, rules 20, 25, 47): the peer was unheld once the connection ended, so the session's keys died 180 s after its last handshake, so the dial runs the link handshake after the `REG_OK`: `INIT` via `SEND` at 60, `RESP` at 120, then `CONFIRM` and the QUIC Initial at 120. Every later row moves by one deck–worker RTT: handshake done 240, missing deltas 300, echo 360. TTR 0.36 s ≤ 2 s. On another relay, the dial sends an anonymous probe and an `INIT` in one flight, and registers there only after a `COOKIE` with the pinned id (rules 43–44). Without an OS event the dial waits for the backoff, up to `RECONNECT_MAX` (specs/core/01-connectivity.md, FR5).
 
 ## S6 Sleep of 10 min, then wake (FR6) — `s6_sleep_wake`
 

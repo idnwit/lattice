@@ -14,35 +14,31 @@ fn unix_secs() -> u64 {
         .as_secs()
 }
 
-async fn spawn_relay(relay: &NodeKey) -> SocketAddr {
+async fn spawn_relay() -> SocketAddr {
     let sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let addr = sock.local_addr().unwrap();
-    let engine = RelayEngine::new(relay.node_id(), DEFAULT_TTL, [7; 32]);
+    let engine = RelayEngine::new(DEFAULT_TTL, [7; 32]);
     let tokens = TokenSource::open().unwrap();
-    tokio::spawn(async move { serve(sock, engine, tokens).await });
+    let (_status_tx, status_rx) = tokio::sync::mpsc::channel(1);
+    tokio::spawn(async move { serve(sock, engine, tokens, status_rx).await });
     addr
 }
 
 /// A node socket registered at `relay`: REGISTER, COOKIE, REGISTER with the cookie, REG_OK.
-async fn registered(
-    relay: SocketAddr,
-    relay_key: &NodeKey,
-    node: &NodeKey,
-) -> (UdpSocket, RelayClient) {
+async fn registered(relay: SocketAddr, node: &NodeKey) -> (UdpSocket, RelayClient) {
     let sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let mut client = RelayClient::new(None);
+    let mut client = RelayClient::new();
     let mut buf = [0u8; 2048];
     let seed = node.node_id().as_bytes()[0];
 
-    // Rule 18: the first REGISTER carries no cookie and gets a COOKIE. Without a pin the
-    // client learns the relay id from it (rules 24–26).
+    // Rule 18: the first REGISTER carries no cookie and gets a COOKIE (33 bytes, no id).
     let mut out = Vec::new();
     client.register(node, [seed; 16], unix_secs(), &mut out);
     sock.send_to(&out, relay).await.unwrap();
     let n = recv(&sock, &mut buf).await;
+    assert_eq!(n, 33, "COOKIE");
     let event = client.on_datagram(Duration::ZERO, &buf[..n]);
-    let relay_id = relay_key.node_id();
-    assert_eq!(event, Some(ClientEvent::IdLearned { relay_id }), "COOKIE");
+    assert_eq!(event, Some(ClientEvent::RegisterDue), "COOKIE");
 
     // Rule 22: register again at once, with the cookie and a new nonce.
     out.clear();
@@ -64,11 +60,10 @@ async fn recv(sock: &UdpSocket, buf: &mut [u8]) -> usize {
 
 #[tokio::test]
 async fn two_nodes_exchange_a_packet_through_the_relay() {
-    let relay_key = key(100);
-    let relay = spawn_relay(&relay_key).await;
+    let relay = spawn_relay().await;
     let (a, b) = (key(1), key(2));
-    let (a_sock, a_client) = registered(relay, &relay_key, &a).await;
-    let (b_sock, mut b_client) = registered(relay, &relay_key, &b).await;
+    let (a_sock, a_client) = registered(relay, &a).await;
+    let (b_sock, mut b_client) = registered(relay, &b).await;
 
     let mut out = Vec::new();
     a_client

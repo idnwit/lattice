@@ -1,4 +1,4 @@
-//! `lattice config` end to end (specs/10-settings.md, rules 34, 41–46; specs/11, rules 1, 13).
+//! `lattice config` end to end (specs/features/settings.md, rules 34, 41–46; specs/core/00-system-model.md, rules 1, 13).
 //!
 //! Real processes: the `lattice` CLI, and for the daemon cases `latticed-proc` and
 //! `latticed` on 127.0.0.1, each in its own scratch data dir.
@@ -127,6 +127,33 @@ mod config {
         (out.join("latticed-proc"), out.join("latticed"))
     }
 
+    /// D65, rules 38 and 44: a relay URL with an id and the removed keys fail, and the file
+    /// stays.
+    #[test]
+    fn the_relay_id_form_and_keys_are_refused() {
+        let s = Scratch::new("noid");
+        let id = "7f".repeat(32);
+        let with_id = format!("udp://{id}@relay.example.com:7400");
+        let form = "error: config.invalid_value: relay.addr: expected none or \
+                    udp://<host>:<port>, host in lower case\n";
+        for (args, want) in [
+            (&["set", "relay.addr", with_id.as_str()][..], form),
+            (
+                &["set", "relay.id", "7f"][..],
+                "error: config.unknown_key: relay.id\n",
+            ),
+            (
+                &["reset", "relay.pinned_for"][..],
+                "error: config.unknown_key: relay.pinned_for\n",
+            ),
+        ] {
+            let out = s.lattice(args);
+            assert_eq!(out.status.code(), Some(1), "case={args:?}");
+            assert_eq!(stderr(&out), want, "case={args:?}");
+        }
+        assert!(!s.file().exists(), "nothing written");
+    }
+
     /// Rules 34, 41–43, 46 without a daemon.
     #[test]
     fn without_a_daemon_the_cli_writes_the_file_under_the_lock() {
@@ -148,7 +175,7 @@ mod config {
             (
                 &["set", "relay.addr", "udp://Relay.example.com:7400"][..],
                 "error: config.invalid_value: relay.addr: expected none or \
-                 udp://[<relay id>@]<host>:<port>, host in lower case\n",
+                 udp://<host>:<port>, host in lower case\n",
             ),
             (
                 &["set", "colour", "red"][..],
@@ -286,13 +313,16 @@ mod config {
         );
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_lattice"));
         s.env(&mut cmd)
-            .env("EDITOR", "printf '[relay]\\nid = \"abc\"\\n' >")
+            .env(
+                "EDITOR",
+                "printf '[relay]\\naddr = \"udp://abc@relay.example.com:7400\"\\n' >",
+            )
             .args(["config", "edit"]);
         let out = cmd.output().unwrap();
         assert_eq!(out.status.code(), Some(1));
         assert_eq!(
             stderr(&out),
-            "error: config.invalid_value: relay.id: expected 64 hex digits; the old file stays\n"
+            "error: config.invalid_value: relay.addr: expected none or udp://<host>:<port>, host in lower case; the old file stays\n"
         );
 
         // Rule 46: a file the daemon cannot read is named, with its path.

@@ -20,7 +20,7 @@ pub(crate) fn package_loader(engine: lattice_wasm::Engine, cache: PathBuf) -> Pa
     Arc::new(move |hash, bytes| {
         let installed = load_package(&engine, hash, bytes)?;
         let file = cache.join(format!("{hash}.{PACKAGE_EXT}"));
-        // Mode 0600, synced, renamed, dir synced (specs/01-pairing.md, Files).
+        // Mode 0600, synced, renamed, dir synced (specs/core/01-connectivity.md, Files).
         if let Err(e) = lattice_files::write_atomic(&file, bytes) {
             tracing::warn!(%hash, error = %e, "package not cached; restore after a restart will fail");
         }

@@ -1,8 +1,8 @@
 //! How peers reach a node: [`Contact`], the address `udp://<node id>@<host>:<port>`
-//! (specs/01-pairing.md, Contact; D54).
+//! (specs/core/01-connectivity.md, Contact; D54).
 //!
 //! The node id is always the node addressed. `host:port` is where to send: the node's home
-//! relay or the node itself; the address does not say which (specs/02-connectivity.md,
+//! relay or the node itself; the address does not say which (specs/core/01-connectivity.md,
 //! rule 19a).
 
 use std::fmt;
@@ -98,7 +98,7 @@ impl Contact {
 }
 
 /// A node id's first and last 4 hex digits: `7f3a…c91e`.
-pub fn short_id(node: &NodeId) -> String {
+fn short_id(node: &NodeId) -> String {
     let hex = node.to_string();
     let head: String = hex.chars().take(SHORT_DIGITS).collect();
     let tail: String = hex

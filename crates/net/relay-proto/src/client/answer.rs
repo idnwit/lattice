@@ -1,17 +1,13 @@
 //! The client's answers to the relay's `REG_OK`, `COOKIE` and `PONG` (01-transport.md,
-//! Relay rules 15, 16, 22, 24–28, 30).
+//! Relay rules 15, 16, 22, 30).
 
-use super::{
-    ClientEvent, ID_MISMATCH_LIMIT, IdError, KEEPALIVE_INTERVAL, RTT_SAMPLE_MAX, RelayClient, State,
-};
+use super::{ClientEvent, KEEPALIVE_INTERVAL, RTT_SAMPLE_MAX, RelayClient, State};
 use crate::codec::{ObservedAddr, Token};
-use lattice_key::NodeId;
 use std::time::Duration;
 
 impl RelayClient {
     /// Rule 15: only the `REG_OK` of one of the last two `REGISTER`s. The older one installs
-    /// its token and keeps the retries; the newer one replaces the token and ends them. Both
-    /// reset the mismatch count (rule 28).
+    /// its token and keeps the retries; the newer one replaces the token and ends them..
     pub(super) fn on_reg_ok(
         &mut self,
         now: Duration,
@@ -31,7 +27,6 @@ impl RelayClient {
             }
             _ => return None,
         };
-        self.mismatches = 0;
         self.last_ack = Some(now);
         self.state = State::Registered {
             token,
@@ -43,45 +38,20 @@ impl RelayClient {
         Some(ClientEvent::Registered { observed })
     }
 
-    /// Rules 22 and 24–28: a `COOKIE` for the last `REGISTER`. The id is read only here,
-    /// after the nonce matched.
+    /// Rule 22: a `COOKIE` for the last `REGISTER`. It is kept, and a `REGISTER` with it is
+    /// due now. Any other nonce is ignored.
     pub(super) fn on_cookie(
         &mut self,
         now: Duration,
         cookie: [u8; 16],
         nonce: [u8; 16],
-        relay_id: Option<NodeId>,
     ) -> Option<ClientEvent> {
         if self.nonces[0] != Some(nonce) {
             return None;
         }
-        let event = match (self.expected, relay_id) {
-            (None, None) => return Some(self.stop(IdError::Missing)),
-            (None, Some(id)) => {
-                self.expected = Some(id);
-                ClientEvent::IdLearned { relay_id: id }
-            }
-            (Some(want), Some(id)) if want != id => {
-                // Treated as spoofed: the cookie is not kept (rule 28).
-                self.mismatches = self.mismatches.saturating_add(1);
-                if self.mismatches >= ID_MISMATCH_LIMIT {
-                    return Some(self.stop(IdError::Mismatched));
-                }
-                self.register_now(now);
-                return Some(ClientEvent::RegisterDue);
-            }
-            // The expected id, or a relay from before rule 24 that sends none.
-            (Some(_), _) => ClientEvent::RegisterDue,
-        };
         self.cookie = cookie;
         self.register_now(now);
-        Some(event)
-    }
-
-    pub(super) fn stop(&mut self, error: IdError) -> ClientEvent {
-        self.state = State::Stopped(error);
-        self.nonces = [None; 2];
-        ClientEvent::Stopped(error)
+        Some(ClientEvent::RegisterDue)
     }
 
     /// Rule 16: a `PONG` with a new observed address makes the registration suspect,

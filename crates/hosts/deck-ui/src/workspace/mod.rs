@@ -1,6 +1,6 @@
 //! Workspace components for the deck: tab bar with the `+` menu, split
 //! tree, pane frame and header, the empty-pane app picker, and the close
-//! confirmation (specs/03-sessions.md, Behavior 2 and 11–14; D40).
+//! confirmation (specs/features/workspaces-sessions.md, Behavior 2 and 11–14; D40).
 
 mod apps;
 mod pane;
@@ -14,7 +14,7 @@ pub use tabs::{TabBar, TabItem};
 
 use nsh_core::prelude::on_key;
 
-/// Split right (specs/09-keyboard.md: `⌘D`).
+/// Split right (specs/ui/keyboard.md: `⌘D`).
 pub(crate) const SPLIT_RIGHT_KEY: &str = "mod+d";
 /// Split down (`⌘⇧D`).
 pub(crate) const SPLIT_DOWN_KEY: &str = "shift+mod+d";

@@ -22,7 +22,7 @@ Not responsible for:
 | Child | Crate | Responsibility |
 |---|---|---|
 | `worker` | [`lattice-worker`](worker/README.md) | Worker host: proc daemon client, journals, apps runner, state streams, serves deck connections |
-| `control` | [`lattice-control`](control/README.md) | Control socket codec (specs/11) and `config.toml` model (specs/10). Sans-IO |
+| `control` | [`lattice-control`](control/README.md) | Control socket codec (specs/core/00-system-model.md) and `config.toml` model (specs/features/settings.md). Sans-IO |
 | `proc` | composite: [`proc`](proc/README.md) | The frozen process daemon's libraries: proc IPC v1 (`lattice-proc-wire`, `lattice-proc-ipc`) and the regions that hold its journals (`lattice-proc-state`, D60) |
 | `deck-core` | [`lattice-deck-core`](deck-core/README.md) | Deck host: worker links, pairing, instance replicas. No UI |
 | `deck-ui` | [`lattice-deck-ui`](deck-ui/README.md) | NSH UI library: tokens, components, workspace, layouts (D39, D42) |

@@ -19,17 +19,18 @@ fn register_times(c: &mut RelayClient, from: Duration, until: Duration) -> Vec<D
             nonce = nonce.wrapping_add(1);
             sent(c, [nonce; 16]);
         }
-        match c.next_deadline() {
-            Some(d) if d > now => now = d,
-            _ => break,
+        let next = c.next_deadline();
+        if next <= now {
+            break;
         }
+        now = next;
     }
     got
 }
 
 /// A client registered at 0 with token 1.
 fn registered() -> RelayClient {
-    let mut c = RelayClient::new(Some(id(0)));
+    let mut c = RelayClient::new();
     assert!(c.poll_register(Duration::ZERO));
     sent(&mut c, NONCE);
     c.on_datagram(Duration::ZERO, &reg_ok(NONCE, 1));
@@ -39,7 +40,7 @@ fn registered() -> RelayClient {
 /// Relay rule 13, 10-netcore.md rule 14: unanswered, the waits are 1, 2, 4, 5, 5 s.
 #[test]
 fn unanswered_registers_wait_1_2_4_5_5_s() {
-    let mut c = RelayClient::new(Some(id(0)));
+    let mut c = RelayClient::new();
     assert!(c.retrying(), "a new client registers");
     let got = register_times(&mut c, Duration::ZERO, secs(17.5));
     let want = [0.0, 1.0, 3.0, 7.0, 12.0, 17.0].map(secs);
@@ -90,7 +91,7 @@ fn a_reg_ok_matching_either_of_the_last_2_nonces_is_accepted() {
         ("older than 2", &[1], 1),
     ];
     for (name, answers, want) in cases {
-        let mut c = RelayClient::new(Some(id(0)));
+        let mut c = RelayClient::new();
         for n in 1..=3u8 {
             sent(&mut c, [n; 16]);
         }
@@ -118,18 +119,6 @@ fn a_new_observed_address_is_suspect_once() {
     assert!(!c.poll_register(t + secs(0.5)), "no restart while retrying");
     assert!(c.poll_register(t + secs(1.0)));
     assert_eq!(token_of(&c), Some(Token::from_bytes([1; 8])));
-}
-
-/// Relay rules 26–28: a stopped client stays stopped; suspect sends nothing.
-#[test]
-fn a_stopped_client_ignores_suspect() {
-    let mut c = RelayClient::new(None);
-    sent(&mut c, [1; 16]);
-    c.on_datagram(Duration::ZERO, &cookie_from(None, [9; 16], [1; 16]));
-    assert_eq!(c.stopped(), Some(IdError::Missing));
-    c.suspect(secs(1.0));
-    assert!(!c.retrying());
-    assert_eq!(c.next_deadline(), None);
 }
 
 /// Rule 15: a `REG_OK` for the older of the last 2 nonces installs its token, but only the

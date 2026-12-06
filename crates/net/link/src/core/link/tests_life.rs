@@ -146,7 +146,6 @@ fn a_new_session_pokes_held_connections() {
         LinkCall::Reach {
             node: p.id(b).unwrap(),
             addr: b_addr,
-            pin: None,
         },
     );
     p.run_for(Duration::from_secs(1));

@@ -1,16 +1,12 @@
-//! End to end (ROADMAP M2.13; D54): a worker in relay mode pairs with a deck in relay mode
-//! through local `lattice-relay`s, then the deck links to it.
+//! End to end (D66): the deck pairs with a worker through `lattice pair`, then links to it.
 //!
-//! Real processes on 127.0.0.1: `lattice-relay` (one or two), `latticed-proc`, `latticed
-//! --relay udp://…`, and `lattice add-deck`. The deck is this crate's [`DeckNet`], bound from
-//! a `deck/settings.toml` with `lattice.connectivity.relay`, serving pairings with
-//! `lattice-deck-core` as the GUI does. The binaries are built with `cargo build` first.
-
-#![expect(clippy::disallowed_types, reason = "test fake")]
+//! Real processes on 127.0.0.1: `lattice-relay`, `latticed-proc`, `latticed --relay udp://…`,
+//! and the `lattice pair` CLI. The deck is this crate's [`DeckNet`]: direct only, registered
+//! at no relay, as the GUI binds it. It connects to the worker's contact (the worker's relay)
+//! through the one connect method. The binaries are built with `cargo build` first.
 
 use super::*;
-use lattice_deck_core::{PairingServer, PendingInvite, random_secret, serve_pairings};
-use lattice_sync_proto::{Invite, PAIR_TIMEOUT};
+use lattice_sync_proto::HostPort;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
@@ -142,94 +138,59 @@ impl Procs {
         }
     }
 
-    /// `lattice add-deck` with `code` on stdin; its output once it exits.
-    fn add_deck(&self, out: &Path, code: &str) -> tokio::task::JoinHandle<std::process::Output> {
+    /// `lattice pair`: the connect info it prints (D66; specs/core/01-connectivity.md, CLI rule 1).
+    fn pair_cli(&self, out: &Path) -> String {
         let mut cli = Command::new(out.join("lattice"));
-        env(&mut cli, &self.dir)
-            .args(["add-deck", "--name", "build-01"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped());
-        let mut child = cli.spawn().unwrap();
-        let mut stdin = child.stdin.take().unwrap();
-        std::io::Write::write_all(&mut stdin, format!("{code}\n").as_bytes()).unwrap();
-        drop(stdin);
-        tokio::task::spawn_blocking(move || child.wait_with_output().unwrap())
+        let done = env(&mut cli, &self.dir)
+            .args(["pair", "--name", "build-01"])
+            .stdout(Stdio::piped())
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "lattice pair failed");
+        String::from_utf8(done.stdout).unwrap().trim().to_owned()
     }
 }
 
-/// The deck: `deck/settings.toml` names `relay`; the transport binds from it.
-async fn deck(procs: &Procs, relay: &HostPort) -> DeckNet {
+/// The deck: no relay, a fresh data dir; the transport binds direct only.
+async fn deck(procs: &Procs) -> DeckNet {
     let files = DeckFiles::at(procs.dir.join("deck-data/deck")).unwrap();
-    let settings = format!("[user]\nlattice.connectivity.relay = \"udp://{relay}\"\n");
-    std::fs::write(procs.dir.join("deck-data/deck/settings.toml"), settings).unwrap();
     DeckNet::bind(files).await.unwrap()
 }
 
-/// Pairs through `lattice add-deck`: the worker the deck saved.
-async fn pair(procs: &Procs, out: &Path, net: &DeckNet) -> PairedWorker {
-    let contact = timeout(STEP, net.contact()).await.unwrap().unwrap();
-    let mut invite = PendingInvite::new(random_secret().unwrap());
-    invite.registered(contact);
-    let code = invite.code().unwrap();
-    let saved = std::sync::Mutex::new(None);
-    let (mut server, _invites) = PairingServer::new(
-        "test-deck".to_owned(),
-        |w: &PairedWorker| {
-            *saved.lock().unwrap() = Some(w.clone());
-            Ok(())
-        },
-        |_: &PairedWorker| {},
-    );
-    server.set_invite(invite);
-    let cli = procs.add_deck(out, &code);
-    let sleep = || tokio::time::sleep(PAIR_TIMEOUT);
-    let done = tokio::select! {
-        e = serve_pairings(net.transport().as_ref(), server, sleep) => panic!("deck stopped: {e:?}"),
-        done = cli => done.unwrap(),
-    };
-    let text = String::from_utf8_lossy(&done.stdout).into_owned();
-    assert!(done.status.success(), "add-deck failed: {text}");
-    saved
-        .into_inner()
-        .unwrap()
-        .expect("the deck saved the worker")
-}
-
-/// Pairs, checks both addresses are relay addresses, links, and checks the pins.
-async fn relay_deck_pairs_and_links(name: &str, separate_relays: bool) {
+/// D66: pair through `lattice pair`, link through the worker's relay, and check nothing about
+/// a relay was written on the deck. The connect info is single use.
+#[tokio::test]
+async fn a_direct_deck_pairs_with_a_relay_worker_and_links() {
     let out = build();
-    let mut procs = Procs::new(name);
-    let worker_relay = procs.relay(&out, "worker-relay").await;
-    let deck_relay = if separate_relays {
-        procs.relay(&out, "deck-relay").await
-    } else {
-        worker_relay.clone()
-    };
-    procs.worker(&out, &worker_relay).await;
-    let net = deck(&procs, &deck_relay).await;
+    let mut procs = Procs::new("pair");
+    let relay = procs.relay(&out, "worker-relay").await;
+    procs.worker(&out, &relay).await;
+    let net = deck(&procs).await;
 
-    let contact = timeout(STEP, net.contact()).await.unwrap().unwrap();
+    let text = procs.pair_cli(&out);
+    let info = lattice_deck_core::parse_connect_info(&text).unwrap();
     assert_eq!(
-        contact.at(),
-        &deck_relay,
-        "relay first: the deck hands out its relay"
-    );
-    let code = {
-        let mut i = PendingInvite::new(random_secret().unwrap());
-        i.registered(contact.clone());
-        i.code().unwrap()
-    };
-    assert_eq!(
-        Invite::decode(&code).unwrap().deck(),
-        net.transport.local_id()
-    );
-
-    let worker = pair(&procs, &out, &net).await;
-    assert_eq!(
-        worker.contact.at(),
-        &worker_relay,
+        info.contact().at(),
+        &relay,
         "the worker hands out its relay"
     );
+
+    // A wrong pair-key is refused and leaves the pairing open.
+    let wrong = ConnectInfo::new(
+        info.contact().clone(),
+        info.pair_id(),
+        lattice_sync_proto::PairKey::new([1; 32]),
+    );
+    let denied = timeout(STEP, net.pair(&wrong)).await.unwrap();
+    assert_eq!(denied.unwrap_err(), "pair.denied");
+
+    let worker = timeout(STEP, net.pair(&info)).await.unwrap().unwrap();
+    assert!(!worker.name.is_empty(), "the worker sent its name");
+    assert_eq!(worker.contact.at(), &relay);
+
+    // The same connect info a second time: used.
+    let again = timeout(STEP, net.pair(&info)).await.unwrap();
+    assert_eq!(again.unwrap_err(), "pair.denied");
 
     let deadline = Instant::now() + STEP;
     let link = loop {
@@ -240,19 +201,8 @@ async fn relay_deck_pairs_and_links(name: &str, separate_relays: bool) {
     };
     assert_eq!(link.path().kind(), lattice_transport::PathKind::Relay);
 
-    let settings = net.files.settings();
-    assert!(settings.pin(&deck_relay).is_some(), "home relay pinned");
-    assert!(settings.pin(&worker_relay).is_some(), "worker relay pinned");
-}
-
-/// D54: deck and worker on different relays; each registers at the other's to dial.
-#[tokio::test]
-async fn a_relay_worker_pairs_with_a_relay_deck_on_another_relay_and_links() {
-    relay_deck_pairs_and_links("two", true).await;
-}
-
-/// D54: deck and worker share one relay; the deck dials through its home registration.
-#[tokio::test]
-async fn a_relay_worker_pairs_with_a_relay_deck_on_the_same_relay_and_links() {
-    relay_deck_pairs_and_links("one", false).await;
+    // D66: the deck keeps no relay setting and writes none.
+    let settings = procs.dir.join("deck-data/deck/settings.toml");
+    let text = std::fs::read_to_string(settings).unwrap_or_default();
+    assert!(!text.contains("relay"), "no relay written: {text}");
 }

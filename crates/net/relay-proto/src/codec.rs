@@ -109,7 +109,7 @@ impl ObservedAddr {
 /// decode as [`CodecError::UnknownType`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RelayMsg<'a> {
-    /// Node → relay. `sig = ed25519(relay_id || nonce || ts || cookie)`.
+    /// Node → relay. `sig = ed25519(nonce || ts || cookie)` by the node key (D65).
     Register {
         /// Registering node.
         node_id: NodeId,
@@ -150,8 +150,6 @@ pub enum RelayMsg<'a> {
         cookie: [u8; 16],
         /// Nonce of the `REGISTER` this answers.
         nonce: [u8; 16],
-        /// The relay's key (rule 24). `None`: a relay from before rule 24 (33 to 64 bytes).
-        relay_id: Option<NodeId>,
     },
     /// Node → relay: forward `packet` to `dst`.
     Send {
@@ -224,11 +222,7 @@ pub fn encode(msg: &RelayMsg<'_>, out: &mut Vec<u8>) {
             put(MsgKind::Keepalive, &[&token.to_bytes(), &pad], out);
         }
         RelayMsg::Pong { observed } => put(MsgKind::Pong, &[&addr_bytes(*observed)], out),
-        RelayMsg::Cookie {
-            cookie,
-            nonce,
-            relay_id,
-        } => put_cookie(cookie, nonce, relay_id.as_ref(), out),
+        RelayMsg::Cookie { cookie, nonce } => put(MsgKind::Cookie, &[cookie, nonce], out),
         RelayMsg::Send { token, dst, packet } => {
             put(
                 MsgKind::Send,
@@ -246,12 +240,6 @@ pub(crate) fn put(kind: MsgKind, parts: &[&[u8]], out: &mut Vec<u8>) {
     for part in parts {
         out.extend_from_slice(part);
     }
-}
-
-/// `COOKIE`: `relay_id` follows the fixed fields when present (rule 24).
-fn put_cookie(cookie: &[u8; 16], nonce: &[u8; 16], relay_id: Option<&NodeId>, out: &mut Vec<u8>) {
-    let id = relay_id.map_or(&[][..], |id| id.as_bytes().as_slice());
-    put(MsgKind::Cookie, &[cookie, nonce, id], out);
 }
 
 /// Decodes one relay datagram. Never panics on any input (fuzz target).
@@ -286,7 +274,11 @@ pub fn decode(bytes: &[u8]) -> Result<RelayMsg<'_>, CodecError> {
         MsgKind::Pong => RelayMsg::Pong {
             observed: r.addr()?,
         },
-        MsgKind::Cookie => cookie(&mut r)?,
+        // Bytes after the fixed fields are ignored (D65: a relay id from an older relay too).
+        MsgKind::Cookie => RelayMsg::Cookie {
+            cookie: r.array()?,
+            nonce: r.array()?,
+        },
         MsgKind::Send => RelayMsg::Send {
             token: r.token()?,
             dst: r.node_id()?,
@@ -298,25 +290,6 @@ pub fn decode(bytes: &[u8]) -> Result<RelayMsg<'_>, CodecError> {
         },
     })
 }
-
-/// `COOKIE` after its type byte. Rule 24: the id is there only when its 32 bytes are
-/// (65 bytes in total).
-fn cookie<'a>(r: &mut Reader<'_>) -> Result<RelayMsg<'a>, CodecError> {
-    let (cookie, nonce) = (r.array()?, r.array()?);
-    let relay_id = if r.0.len() >= RELAY_ID_LEN {
-        Some(r.node_id()?)
-    } else {
-        None
-    };
-    Ok(RelayMsg::Cookie {
-        cookie,
-        nonce,
-        relay_id,
-    })
-}
-
-/// Bytes of `COOKIE.relay_id` (rule 24).
-const RELAY_ID_LEN: usize = 32;
 
 /// Bytes `RECV` puts before the QUIC packet: type 1 + src 32.
 pub(crate) const RECV_HEADER_LEN: usize = 33;

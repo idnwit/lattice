@@ -11,7 +11,7 @@ The worker host: what `latticed` runs between the network and the PTYs.
 - Serves deck connections that arrive through `lattice_transport::Transport` ([`WorkerHost`]).
 - Decides which NodeIds may connect: the `worker/decks` file, followed by one task and written
   by merge ([`PeerPolicy`], [`AllowlistFollower`], [`Allowlist`], [`DecksFile`]).
-- Runs the worker side of pairing ([`pair`]; `lattice add-deck`, D53).
+- Runs the worker side of pairing: [`Pairing`] holds the one open pairing, [`serve_pairing`] serves a deck that connects with its connect info (`lattice pair`, D66).
 - Owns the shared UI tree, worker → workspace → session → tab → slot ([`UiTree`]), its
   actions ([`Action`]) and its file `worker/workspaces.toml` ([`UiStore`]); 02-sync.md ›
   Shared UI state (proposed). Not yet served as the `worker/workspaces` stream.
@@ -29,7 +29,7 @@ Not responsible for:
 ## Design
 
 Owner specs: `docs/architecture/04-worker.md` and `docs/architecture/02-sync.md`; pairing in
-`docs/specs/01-pairing.md`.
+`docs/specs/core/01-connectivity.md`.
 
 | Item | Role |
 |---|---|
@@ -41,7 +41,7 @@ Owner specs: `docs/architecture/04-worker.md` and `docs/architecture/02-sync.md`
 | [`Installed`], [`PackageLoader`] | How a package a deck sends becomes runnable. |
 | [`WorkerStream`] | `worker/apps` and `inst/<iid>/state`. |
 | [`PeerPolicy`], [`AllowlistFollower`], [`Allowlist`], [`DecksFile`] | Which NodeIds may connect. |
-| [`pair`], [`PairedDeck`], [`WorkerCard`] | Worker side of pairing. |
+| [`Pairing`], [`serve_pairing`], [`PairDeny`] | Worker side of pairing: the open pairing and its per-connection handler. |
 | [`UiTree`], [`Action`], [`Layout`], [`UiStore`] | Shared UI tree: sans-IO core, actions, one layout per tab, the TOML file. |
 
 ## Usage
@@ -64,8 +64,8 @@ WorkerHost::new(transport, proc, PeerPolicy::allow_list(Vec::new()), apps, loade
 
 - [`WorkerError`]: `Proc` (socket failed or closed), `Ipc` (frame not parsed), `Transport`.
   [`WorkerError::code`] gives a stable code (`worker.proc`, or the inner error's code).
-- [`PairError`]: `Denied`, `Timeout`, `Transport`, `Protocol`, `Allowlist`.
-  [`PairError::code`] gives `pair.denied`, `pair.timeout`, `pair.allowlist`, or the inner code.
+- [`PairDeny`]: why a pair request was refused (`pair.not_open`, `pair.wrong_pairing`,
+  `pair.bad_mac`). The deck sees only a close; the code is for logs.
 
 - [`UiError`]: a refused tree action (`workspace.not_found`, `session.not_found`,
   `tab.not_found`, `proc.not_found`, `layout.invalid`, `ui.invalid_name`, `ui.invalid_folder`,
