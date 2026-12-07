@@ -5,7 +5,7 @@ Owns: the design and implementation contract of the built-in terminal app.
 
 Abstract: the terminal app runs one login shell in a PTY on a worker and syncs the screen to decks. Process spawning, operations, and lifecycle follow [../app_sdk/03-process.md](../app_sdk/03-process.md). State syncs as a typed-delta tree per [../core/04-sync-protocol.md](../core/04-sync-protocol.md), and input travels as rpc per [../core/03-rpc.md](../core/03-rpc.md).
 
-- UX: `docs/specs/ui/02-workspace.md`.
+- UX: `docs/specs/ui/01-workspace.md`.
 - Crate: `crates/apps/terminal`.
 
 ```mermaid

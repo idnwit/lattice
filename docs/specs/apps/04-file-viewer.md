@@ -3,7 +3,7 @@
 Status: draft
 Owns: the design and implementation contract of the built-in file extensions: viewers and editors that open one file.
 
-Abstract: a file extension is a `files`-kind app in which one instance views or edits one file of a project. File bytes never enter WASM when a host view can draw them, per [../app_sdk/01-view-tree.md](../app_sdk/01-view-tree.md). UX lives in `docs/specs/ui/04-files-ports-ide.md`.
+Abstract: a file extension is a `files`-kind app in which one instance views or edits one file of a project. File bytes never enter WASM when a host view can draw them, per [../app_sdk/01-view-tree.md](../app_sdk/01-view-tree.md). User interaction follows the generic mechanisms of the ui layer.
 
 ```mermaid
 flowchart LR

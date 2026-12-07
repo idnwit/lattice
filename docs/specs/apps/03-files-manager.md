@@ -3,7 +3,7 @@
 Status: draft
 Owns: the design and implementation contract of the built-in file tree app.
 
-Abstract: the files manager is the tree view of one project's files on a worker. It is an ordinary app on the file-system contract of [../app_sdk/04-fs.md](../app_sdk/04-fs.md): it holds no file bytes itself and never sees absolute paths. UX lives in `docs/specs/ui/04-files-ports-ide.md`.
+Abstract: the files manager is the tree view of one project's files on a worker. It is an ordinary app on the file-system contract of [../app_sdk/04-fs.md](../app_sdk/04-fs.md): it holds no file bytes itself and never sees absolute paths. User interaction follows the generic mechanisms of the ui layer.
 
 ```mermaid
 flowchart LR

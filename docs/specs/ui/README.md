@@ -1,54 +1,32 @@
-# Product UI specs
+# UI
 
 Status: draft
-Owns: concrete screens, flows, interactions, visual states, chords, gestures, and UI copy.
+Owns: the generic interaction frame of the deck — how the system's UI operates, plus the mechanisms apps use to extend it.
 
-Abstract: product UI specs describe what the user sees and does. They compose the core UI model, built-in apps, and native capabilities.
+Abstract: this layer specifies the deck UI generically — chrome regions, workspace manipulation, input resolution, feedback presentation, and app-extensibility mechanisms. It never contains application-specific content: what a terminal, agent, or file viewer does inside a pane lives in `../apps/` specs or is implementation-time detail. No rule here depends on which apps are installed.
 
-```text
-core/05-ui-model.md
-  ↓ layout philosophy
-apps/*.md
-  ↓ app behavior
-ui/*.md
-  ↓ concrete interaction contract
-design-system/
-  ↓ visual primitives
-```
+1. Core specs own transport, sync, identity, and the ui-model abstraction; this layer binds them to user-facing behavior.
+2. App-facing contracts live in [../app_sdk/](../app_sdk/); this layer owns only what the user sees and does.
+3. Design tokens live in [../../design-system/tokens.json](../../design-system/tokens.json); these files name tokens, never hard-code values.
 
-| File | Owns |
+## Documents
+
+| Document | Subject |
 |---|---|
-| [00-navigation-shell.md](00-navigation-shell.md) | Shell chrome, worker rail, panels, regions, and status surfaces |
-| [01-pairing-connectivity.md](01-pairing-connectivity.md) | Pairing, link-state presentation, recovery, and offline input |
-| [02-workspace.md](02-workspace.md) | Sessions, tabs, panes, splits, reattach, and workspace behavior |
-| [03-agent-experience.md](03-agent-experience.md) | Agent lifecycle, views, approvals, overview, and media input |
-| [04-files-ports-ide.md](04-files-ports-ide.md) | File tree, viewers, browser panes, ports, and IDE access |
-| [05-settings.md](05-settings.md) | Settings editor, scopes, worker configuration, and CLI copy |
-| [06-logs.md](06-logs.md) | Log viewer behavior |
-| [07-keyboard.md](07-keyboard.md) | Canonical chords and platform mapping |
+| [00-frame.md](00-frame.md) | Shell chrome regions, constraints, command palette, single instance, mobile mapping |
+| [01-workspace.md](01-workspace.md) | Sessions, tabs, panes: creation, manipulation, focus, reattach, mobile adaptation |
+| [02-input.md](02-input.md) | Canonical chrome chords, platform mapping, conflict resolution, focus chain |
+| [03-feedback.md](03-feedback.md) | Connection-state presentation, sync indicator, input-loss notices, empty states |
+| [04-extensibility.md](04-extensibility.md) | How apps reach the user: panes, chrome fragments, host views, settings, effects, chords |
 
-## Boundary
+## Dependency rules
 
-| Layer | Owns |
-|---|---|
-| [../core/05-ui-model.md](../core/05-ui-model.md) | Layout philosophy and product navigation abstraction |
-| [../app_sdk/](../app_sdk/) | Capability contracts exposed to app code |
-| [../apps/](../apps/) | Built-in app behavior |
-| This folder | Screens, interaction flows, state copy, gestures, and chords |
-| [../../design-system/](../../design-system/) | Tokens, visual primitives, components, and reusable patterns |
-| [../../architecture/](../../architecture/) | Implementation mechanics |
-
-## Rules
-
-1. UI specs do not redefine protocol, ownership, or synchronization semantics.
-2. UI specs do not redefine native capability contracts.
-3. UI specs name concrete actions, states, and copy.
-4. Mobile behavior lives beside the corresponding desktop flow.
-5. Chord tables live only in [07-keyboard.md](07-keyboard.md).
-6. Visual primitives link to `docs/design-system/` instead of copying tokens.
-7. Unresolved interaction choices use `TBD: <question>`.
+1. Every document here composes `../core/` and `../app_sdk/` contracts only.
+2. No document may restate core or contract rules; it links them.
+3. Documents reference each other freely within this layer.
+4. Application-specific behavior never enters this layer; it belongs to `../apps/` specs.
+5. Lower layers (`core`, `app_sdk`) never reference this layer.
 
 ## Open questions
 
-- TBD: which UI specs need ASCII wireframes beyond the core layout model?
-- TBD: how much exact copy belongs here versus the design-system content guidelines?
+- TBD: how much of the mobile mapping belongs here versus in per-platform implementation detail?

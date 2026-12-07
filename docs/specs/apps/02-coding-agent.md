@@ -3,7 +3,7 @@
 Status: draft
 Owns: the design and implementation contract of the built-in coding agent app (claude-code, codex), including the agent state machine (`working`, `waiting`, `idle`, `done`, `error`).
 
-Abstract: one `coding_agent` instance wraps one agent CLI process on a worker and reduces its output into structured typed state. Process behavior follows [../app_sdk/03-process.md](../app_sdk/03-process.md); state syncs per [../core/04-sync-protocol.md](../core/04-sync-protocol.md) and intent travels as rpc per [../core/03-rpc.md](../core/03-rpc.md). Screens and interactions live in `docs/specs/ui/03-agent-experience.md`.
+Abstract: one `coding_agent` instance wraps one agent CLI process on a worker and reduces its output into structured typed state. Process behavior follows [../app_sdk/03-process.md](../app_sdk/03-process.md); state syncs per [../core/04-sync-protocol.md](../core/04-sync-protocol.md) and intent travels as rpc per [../core/03-rpc.md](../core/03-rpc.md). User interaction follows the generic mechanisms of the ui layer.
 
 The platform treats the agent as an app like any other and never special-cases it.
 
@@ -30,7 +30,7 @@ flowchart LR
 
 ## Agent states
 
-This spec is the single owner of agent state semantics; `docs/specs/ui/03-agent-experience.md` references them.
+This spec is the single owner of agent state semantics; every surface presenting them references this spec.
 
 | State | Meaning |
 |---|---|

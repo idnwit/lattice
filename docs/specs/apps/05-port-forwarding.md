@@ -3,7 +3,7 @@
 Status: draft
 Owns: the design and implementation contract of the built-in ports app.
 
-Abstract: the ports app manages forwards between a worker and a deck. It is an ordinary app on the port contract of [../app_sdk/06-ports.md](../app_sdk/06-ports.md), which owns declared ports, detected listeners, forward lifecycle, and deck listeners. UX lives in `docs/specs/ui/04-files-ports-ide.md`.
+Abstract: the ports app manages forwards between a worker and a deck. It is an ordinary app on the port contract of [../app_sdk/06-ports.md](../app_sdk/06-ports.md), which owns declared ports, detected listeners, forward lifecycle, and deck listeners. User interaction follows the generic mechanisms of the ui layer.
 
 ```mermaid
 flowchart LR

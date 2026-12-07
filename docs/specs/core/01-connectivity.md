@@ -42,7 +42,7 @@ Every peer address has one unified form `peer_id@<chain>`, direct and relayed al
 - CX-26: `send` has no error return — datagrams to a peer with no usable chain are dropped silently, and the state machine is how upper layers learn reachability.
 
 ## Connection state (per peer)
-Connectivity owns connection quality, so it exposes state upward; presentation is owned by the UI layer's pairing-connectivity spec.
+Connectivity owns connection quality, so it exposes state upward; presentation is owned by the ui layer.
 
 - CX-9: Confirmed traffic is any valid data or pong datagram received from the peer on any chain.
 - CX-10: State is read-only and informational; it never gates `send`, which accepts datagrams in every state.

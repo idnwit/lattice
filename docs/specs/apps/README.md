@@ -10,11 +10,11 @@ Abstract: Specs have four layers. This directory is the `apps/` layer.
 | core | [../core/06-system-model.md](../core/06-system-model.md), [../core/01-connectivity.md](../core/01-connectivity.md), [../core/04-sync-protocol.md](../core/04-sync-protocol.md) | Nodes, sync, ownership |
 | app_sdk | [../app_sdk/](../app_sdk/) | Native capabilities, runner SDK, viewer SDK, manifest permissions |
 | apps | here, one file per app | The design and implementation contract of one app |
-| ui | `docs/specs/ui/` | Screens, interactions, gestures, copy |
+| ui | `docs/specs/ui/` | The generic interaction frame and the mechanisms apps extend it with |
 
 1. A built-in app is an ordinary app on the same SDK as third-party apps (06-apps.md › v1 scope).
 2. An app spec pins what the app does: its manifest, params, state shape, capability use, and lifecycle.
-3. An app spec never covers native capability internals (they live in [../app_sdk/](../app_sdk/)) and never covers screen-level UX. That lives in `docs/specs/ui/`.
+3. An app spec never covers native capability internals (they live in [../app_sdk/](../app_sdk/)); user interaction follows the generic mechanisms of the ui layer, and app-specific presentation detail is implementation-time.
 4. Facts an app spec needs from a capability are references, not copies. The capability file owns them.
 
 ## Index
