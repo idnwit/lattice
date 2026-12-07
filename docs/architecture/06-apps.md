@@ -195,15 +195,15 @@ The deck holds installed packages. A worker caches packages by hash.
 3. Then it starts the instance. The deck sees one `create` with a longer `starting`.
 4. A deck that lacks the viewer of an instance fetches the package from the worker by hash.
 5. Instances of different versions of one app run side by side.
-6. Built-in apps are packages like any other: built from `crates/apps/`, embedded in the deck, fetched by workers on first use (D44).
+6. Built-in apps are packages like any other: built from `crates/apps/`, embedded in the deck, provisioned automatically to paired workers, and fetched on demand when a pane-mode create names a missing hash (D44).
 7. M1 implementation:
    - Package = postcard of `{manifest, runner}` (`lattice-package`); id = blake3 of those bytes.
    - `lattice-builtin-apps`' `build.rs` builds every `crates/apps/*/` crate with an `app.toml` to wasm32 and embeds the packages. The deck's `+` menu lists them.
    - The deck answers `BlobRequest` while it waits for its `create` result. Creates for one hash wait together. A deck that leaves hands the request to the next waiting deck.
-   - The worker checks the hash, compiles the runner (`lattice-wasm`), and caches the bytes in `$TMPDIR/lattice/packages/<hash>.lpkg`. At start it installs every cached package before restore.
+   - The worker checks the hash, compiles the runner (`lattice-wasm`), and caches the bytes in the durable worker data directory. At start it installs every cached package before restore.
    - A wrong hash or a module that does not load answers `worker.package_unavailable`. A blob nobody asked for is dropped.
 
-TBD: cache eviction policy for unused packages on a worker? A data dir that survives reboots (the cache is in `$TMPDIR`)? Chunking for packages over one 1 MiB frame? Compiling off the core task?
+TBD: cache eviction policy for unused packages on a worker? Chunking for packages over one 1 MiB frame? Compiling off the core task?
 
 ## Sync to viewers
 

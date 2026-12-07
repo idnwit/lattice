@@ -19,13 +19,15 @@ Abstract: Specs have four layers. This directory is the `apps/` layer.
 
 ## Index
 
-| Spec | App | Id | Kind |
-|---|---|---|---|
-| [01-terminal-shell.md](01-terminal-shell.md) | Terminal shell | `dev.lattice.terminal` | `terminal` |
-| [03-files-manager.md](03-files-manager.md) | Files manager | TBD | `files` |
-| [04-file-viewer.md](04-file-viewer.md) | File viewers and editors | TBD | `files` |
-| [05-port-forwarding.md](05-port-forwarding.md) | Port forwarding | TBD | TBD |
-| [02-coding-agent.md](02-coding-agent.md) | Coding agent | TBD | `coding_agent` |
+| Spec | App | Id | Kind | Instance mode |
+|---|---|---|---|---|
+| [01-terminal-shell.md](01-terminal-shell.md) | Terminal shell | `dev.lattice.terminal` | `terminal` | `pane` |
+| [02-coding-agent.md](02-coding-agent.md) | Coding agent | TBD | `coding_agent` | `pane` |
+| [03-files-manager.md](03-files-manager.md) | Files manager | TBD | `files` | `project` |
+| [04-file-viewer.md](04-file-viewer.md) | File viewers and editors | TBD | `files` | `pane` |
+| [05-port-forwarding.md](05-port-forwarding.md) | Port forwarding | TBD | TBD | `project` |
+
+Child spec: [01-terminal-gridscreen.md](01-terminal-gridscreen.md) owns the terminal `GridScreen` domain type; it is not an app.
 
 TBD: what are the app ids for the built-ins beyond `dev.lattice.terminal`? Candidates: `dev.lattice.files`, `dev.lattice.ports`, `dev.lattice.coding-agent`.
 
@@ -37,5 +39,4 @@ TBD: what are the app ids for the built-ins beyond `dev.lattice.terminal`? Candi
 
 ## Open questions
 
-- TBD: the capabilities draft uses the `project` entity; merged specs use `workspace`. Which term binds capability scopes?
 - TBD: does each built-in app get one spec, or do the file extensions share one with the files manager?

@@ -3,7 +3,7 @@
 Status: draft
 Owns: the design and implementation contract of the built-in file extensions: viewers and editors that open one file.
 
-Abstract: a file extension is a `files`-kind app in which one instance views or edits one file of a project. File bytes never enter WASM when a host view can draw them, per [../app_sdk/01-view-tree.md](../app_sdk/01-view-tree.md). User interaction follows the generic mechanisms of the ui layer.
+Abstract: a file extension is a `files`-kind app in which one instance views or edits one file of a project. File bytes never enter WASM when a host view can draw them, per [../app_sdk/01-view-tree.md](../app_sdk/01-view-tree.md). User interaction follows the generic mechanisms of the ui layer; its instance mode is `pane` per [../app_sdk/00-instance-modes.md](../app_sdk/00-instance-modes.md).
 
 ```mermaid
 flowchart LR
@@ -41,7 +41,7 @@ Methods, errors, size limits, and `FileRef` semantics are owned by [../app_sdk/0
 | Code editor | read-write | `read_text(p)`; save with `write(path, bytes, if_match)` |
 
 1. Read-only extensions hold no worker-side state beyond the path in their params.
-2. File content shown in a viewer lives in the typed state tree per FS-21 of [../app_sdk/04-fs.md](../app_sdk/04-fs.md).
+2. File content shown in a viewer lives in the typed state tree per FS-20 of [../app_sdk/04-fs.md](../app_sdk/04-fs.md).
 3. Host-view bytes never enter WASM per [../app_sdk/01-view-tree.md](../app_sdk/01-view-tree.md).
 
 ## Open-with resolution

@@ -43,11 +43,12 @@ flowchart LR
 
 ## Open
 
-- EF-16: The target of `open` is either a URI or a project-relative path.
+- EF-16: The target of `open` is either a URI or a path relative to the invoking instance's bound project.
 - EF-17: The deck host owns handler selection for the target.
 - EF-18: The effect is fire and forget, and the app receives no credentials or host details in return.
 - EF-19: Lattice IDE integration is built by composing ports forwarding with the `open` effect, not by a dedicated contract.
 - EF-20: The host may present a confirmation for project-relative paths whose resolution is ambiguous.
+- EF-24: An instance without a project binding may open URI targets only; project-relative targets are invalid.
 
 ## Data-flow boundary
 

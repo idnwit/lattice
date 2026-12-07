@@ -105,3 +105,5 @@ The canonical table. Columns: id, name, owner spec, direction, lifetime.
 - TBD: do app-defined channels exist, and if so how are their ids allocated?
 - TBD: what are the final ids, names, directions, and lifetimes of the sync, logs, and tty channels?
 - TBD: who may open each channel, one peer or both?
+- TBD: should streams support compression? Candidate: zstd level 1 streaming per direction, flushed after each frame.
+- TBD: is compression-oracle exposure acceptable when terminal output mixes attacker-controlled text and secrets?

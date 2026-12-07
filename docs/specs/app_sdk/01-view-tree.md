@@ -3,7 +3,7 @@
 Status: draft
 Owns: the viewer-facing rendering contract: tree shape, widgets, keys, text styling, reconciliation, rendering purity, and host-rendered native views whose bytes never enter WASM.
 
-Abstract: a viewer renders synced state and environment values into a declarative view tree that the deck interprets as native views. State syncs as typed-delta trees per [../core/04-sync-protocol.md](../core/04-sync-protocol.md), and input and intent travel as rpc calls per [../core/03-rpc.md](../core/03-rpc.md). Host views are opaque payloads the deck renders natively so file, media, and browser bytes never enter WASM; v1 apps are built-in and trusted, so no permission machinery exists.
+Abstract: a viewer renders state and environment into a declarative tree interpreted as native views. State syncs per [../core/04-sync-protocol.md](../core/04-sync-protocol.md), while input and intent travel per [../core/03-rpc.md](../core/03-rpc.md). Host views keep bytes outside WASM; surfaces follow [01-view-tree-surfaces.md](01-view-tree-surfaces.md); environment follows [10-focus-composition.md](10-focus-composition.md); trusted v1 needs no permission machinery.
 
 ```mermaid
 flowchart LR
@@ -76,12 +76,6 @@ flowchart LR
 - TBD: Which exact Unicode width tables and emoji sequences apply?
 
 ## Host views
-
-```mermaid
-flowchart LR
-    appears["appears"] --> alloc["host allocates native resource"]; updates["updates"] --> repl["payload replaced or reapplied"]
-    leaves["leaves tree"] --> rel["host releases resource"]
-```
 
 - VT-15: The viewer emits serializable data only and never receives native handles, file descriptors, browser objects, or media frames.
 - VT-16: Host views compose inside the normal tree, and their input events travel through the typed input-event contract.

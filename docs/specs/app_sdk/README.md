@@ -3,7 +3,7 @@
 Status: draft
 Owns: the boundary between the Lattice platform and app authors.
 
-Abstract: the app SDK is the set of capability contracts app code uses. One flat file per capability domain — each covers both the runner side (on the worker) and the viewer side (on the deck) of its concern. v1 ships built-in trusted apps only, so no permission machinery exists here.
+Abstract: the app SDK is the set of capability contracts app code uses. One file covers one capability contract, with child files when the budget forces a split. v1 ships built-in trusted apps only, so no permission machinery exists here.
 
 ```text
 app crate
@@ -20,7 +20,9 @@ app crate
 
 | Document | App-facing subject |
 |---|---|
+| [00-instance-modes.md](00-instance-modes.md) | Pane, project, and worker instance activation, cardinality, binding, lifecycle |
 | [01-view-tree.md](01-view-tree.md) | Viewer rendering contract and host-rendered views |
+| [01-view-tree-surfaces.md](01-view-tree-surfaces.md) | UI surface registry and tree partition |
 | [02-input-events.md](02-input-events.md) | Input event kinds, delivery, viewer responses |
 | [03-process.md](03-process.md) | Spawn templates, process lifecycle, instance termination |
 | [04-fs.md](04-fs.md) | Project identity, root binding, file methods, paths, `FileRef` |
@@ -28,12 +30,15 @@ app crate
 | [06-ports.md](06-ports.md) | Declared ports, detected listeners, forwards, deck listeners |
 | [07-settings.md](07-settings.md) | App-declared settings, scopes, control types, error codes |
 | [08-effects.md](08-effects.md) | Viewer-invoked deck-local effects: clipboard, notify, open |
-| [09-extensions.md](09-extensions.md) | Deck-chrome extension points and manifest contributions |
+| [09-extensions.md](09-extensions.md) | Deck-chrome extension fragment shapes and manifest contributions |
+| [10-focus-composition.md](10-focus-composition.md) | Device-local render environment and focus-based extension visibility |
+| [11-instance-directory.md](11-instance-directory.md) | Worker instance metadata stream and extension-only viewer discovery |
+| [12-package-provisioning.md](12-package-provisioning.md) | Built-in package transfer, worker cache, and version selection |
 
 ## Dependency rules
 
-1. Every contract here composes `../core/` specs only.
-2. No contract may restate core protocol rules; it links them.
+1. Every contract composes `../core/` specs rather than redefining them.
+2. Cross-references inside `app_sdk/` navigate ownership; they never copy rules.
 3. Apps and product UI reference these contracts; they never redefine them.
 
 ## Open questions

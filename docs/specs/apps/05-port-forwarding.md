@@ -9,8 +9,8 @@ Abstract: the ports app manages forwards between a worker and a deck. It is an o
 flowchart LR
     worker["worker"] -- "project listener rows" --> synced["synced state (same on every deck)"]
     deck["deck"] -- "listener engine" --> local["deck-local forward state (this deck only, never sent to the worker)"]
-    viewer["viewer"] -- "rpc: enable / disable / toggle / open-all" --> engine["deck listener engine"]
-    viewer -- "rpc: pin / remap" --> runner["runner"] --> kv["worker KV (shared intent)"]
+    viewer["viewer"] -- "deck-local host call: enable / disable / toggle / open-all" --> engine["deck listener engine"]
+    viewer -- "worker rpc: pin / remap" --> runner["runner"] --> kv["worker KV (durable app data)"]
 ```
 
 Design requirement: forwarding works in both directions.
@@ -24,10 +24,11 @@ Design requirement: forwarding works in both directions.
 |---|---|
 | Id | TBD: `dev.lattice.ports-app`? Note: `dev.lattice.ports` names the port contract, not the app |
 | Kind | TBD |
+| Instance mode | `project` per [../app_sdk/00-instance-modes.md](../app_sdk/00-instance-modes.md) |
 | Spawn | none |
 | Contracts | [../app_sdk/06-ports.md](../app_sdk/06-ports.md), [../app_sdk/05-kv.md](../app_sdk/05-kv.md) |
 
-1. Forward intent (pins, remaps) belongs to the session and syncs through the runner.
+1. Pins and remaps belong to the bound project; the runner stores them durably in worker KV and mirrors them into synced state.
 2. The local binding belongs to the deck per [../app_sdk/06-ports.md](../app_sdk/06-ports.md).
 3. v1 serves trusted built-ins, so the app declares no permissions.
 
@@ -38,9 +39,9 @@ Lifecycle methods, port forms, states, and conflict semantics are owned by [../a
 1. Detected listeners are candidates; pinned forwards are configured intent per PT-27 of [../app_sdk/06-ports.md](../app_sdk/06-ports.md).
 2. Enabling all applies only to non-conflicting candidates; disabling all applies to every active forward of this interface.
 3. The local port defaults to the remote port; an explicit local port remaps per [../app_sdk/06-ports.md](../app_sdk/06-ports.md).
-4. Pins and remaps are app data: the runner persists them to worker-scope KV per [../app_sdk/05-kv.md](../app_sdk/05-kv.md).
+4. Pins and remaps are app data: the runner persists them to worker-located project-bound KV per [../app_sdk/05-kv.md](../app_sdk/05-kv.md).
 5. The app never duplicates the enabled-forward set in KV per PT-28 of [../app_sdk/06-ports.md](../app_sdk/06-ports.md).
-6. The runner reads its pins back from worker KV after a restart.
+6. The runner reads its pins back from worker-located project-bound KV after a restart.
 
 ## Reverse forwarding (deck to worker)
 

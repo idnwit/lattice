@@ -1,0 +1,57 @@
+# Package provisioning
+
+Status: draft
+Owns: built-in package identity, transfer from paired decks, worker cache durability, and version selection for v1.
+
+Abstract: workers ship no app packages. Built-in packages are embedded in decks, provisioned automatically to paired workers, and cached durably so eager scoped reconciliation does not depend on a later user open. Packages are immutable content-addressed WASM bundles.
+
+```mermaid
+sequenceDiagram
+    participant D as paired deck
+    participant W as worker
+    D->>W: package manifest inventory
+    D->>W: missing package bytes
+    W->>W: verify hash and persist cache
+    W->>W: reconcile scoped instances
+```
+
+## Package identity
+
+- PP-1: A package contains one manifest, one runner module when present, and one viewer module.
+- PP-2: A package identifier is the lowercase hex content hash of its canonical package bytes.
+- PP-3: Package bytes are immutable; a changed build has a different identifier.
+- PP-4: One package declares one application id, version, and instance mode.
+- PP-5: v1 accepts built-in trusted packages only.
+- PP-6: A package changing the instance mode of an existing application id is invalid in v1.
+
+## Worker cache
+
+- PP-7: The worker ships with no app packages.
+- PP-8: The worker stores accepted packages in durable worker storage.
+- PP-9: The cache survives `latticed` restart and worker reboot.
+- PP-10: A package whose bytes or hash are unavailable is unavailable for reconciliation.
+- PP-11: Cache eviction never removes a package required by an existing desired scope.
+
+## Provisioning
+
+- PP-12: A paired deck automatically offers its built-in package inventory after connecting, and the worker records it as desired inventory.
+- PP-13: The worker requests only missing package bytes.
+- PP-14: The worker verifies the content hash before installing bytes into its cache.
+- PP-15: Provisioning is platform behavior and requires no user open intent.
+- PP-16: v1 defines no user-initiated install or uninstall flow.
+- TBD: which rpc methods and byte-transport frames carry inventory and package bytes?
+
+## Version selection
+
+- PP-17: The worker selects at most one package version for one application id at a time.
+- PP-18: Scoped singleton keys use application id rather than package identifier per [00-instance-modes.md](00-instance-modes.md).
+- PP-19: Higher manifest versions win selection; equal versions compare package identifiers lexicographically.
+- PP-20: Replacing the selected package restarts affected scoped instances.
+- PP-21: Pane-mode instances already running continue with their original package until they close.
+
+## Deck viewer availability
+
+- PP-22: Decks embed built-in viewer modules.
+- PP-23: A deck lacking a viewer may fetch the selected package from the worker by hash.
+- PP-24: Viewer fetch never causes the worker to treat a package as desired.
+- TBD: what are the cache size limit, eviction policy for unused packages, and transfer chunking rules?

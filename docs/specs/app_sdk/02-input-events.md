@@ -9,7 +9,7 @@ Abstract: user input enters a viewer as typed events keyed to a view node. The v
 flowchart LR
     input["native input"] --> event["typed event"] --> viewer["viewer"]
     viewer -- "rpc intent" --> runner["worker runner (../core/03-rpc.md)"]
-    viewer -- "deck-local host call" --> hostcall["deck-local effects (08-effects)"]
+    viewer -- "deck-local host call" --> hostcall["deck-local capabilities (effects, ports)"]
 ```
 
 - IE-1: Events reference the target view node by key per [01-view-tree.md](01-view-tree.md).
@@ -42,7 +42,7 @@ flowchart LR
 - IE-12: Key identity is a portable key name plus independent modifier flags, never a platform bitfield.
 - IE-13: Terminal viewers turn key events into rpc intent, and the runner normally turns that intent into process writes.
 - IE-14: The viewer never echoes input locally; echo appears only after process output becomes committed state.
-- IE-15: Product chords are captured before app input when the product shell owns them, per the ui input spec `docs/specs/ui/02-input.md`.
+- IE-15: Product chords are captured before app input when the product shell owns them.
 - IE-16: TBD: how are text input, IME composition, dead keys, and key repeat represented?
 
 ## Resize flow
@@ -71,7 +71,7 @@ flowchart LR
 ## Input-loss reporting
 
 - IE-26: When input cannot be delivered, the error detail identifies the rejected input class well enough for product UI to name it.
-- IE-27: Presentation of input loss belongs to product UI per the ui input spec `docs/specs/ui/02-input.md`, not to this spec.
+- IE-27: Presentation of input loss belongs to product UI, not to this spec.
 
 ## Open questions
 

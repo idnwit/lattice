@@ -5,7 +5,7 @@ Owns: owner-to-replica state replication: messages, resume, typed deltas, orderi
 
 Abstract: sync replicates state from one owner (the worker, for everything inside it) to replicas (decks). The owner→replica-only scope concerns state; `hello`/`resync` are channel control messages, not state writes. Upstream intent and actions are ordinary rpc calls owned by apps, not this spec.
 
-The protocol frames four message types on one binary channel of [03-rpc.md](03-rpc.md); one channel carries exactly one sync stream, no multiplexing. State is a tree of typed nodes, deltas are typed ops addressed by path, and one mechanism serves all use cases — no Log/State/Series/Doc stream-kind distinction exists at this layer.
+The protocol frames four message types on one binary channel of [03-rpc.md](03-rpc.md); one channel carries exactly one sync stream, no multiplexing. State is a tree of universal primitive or app-owned domain nodes; no Log/State/Series/Doc stream-kind distinction exists.
 
 ```mermaid
 flowchart TB
@@ -25,12 +25,12 @@ sequenceDiagram
     end
 ```
 
-The central idea: recursive composition of typed deltas — a delta op is a path plus one typed op, apply walks the path and invokes the node's own op, so a tree of any depth syncs with no per-structure code. Example: path `[session, title]`, op `insert(0, "fix")`.
+The central idea: recursive composition of typed deltas — a delta op is a path plus one typed op, apply walks the path and invokes the node's own op. Example: path `[session, title]`, op `insert(0, "fix")`.
 
 - SP-1: The owner is the single writer of a stream; replicas never write shared state.
 - SP-2: Ops inside one delta batch apply strictly in order, each path interpreted against the state produced by earlier ops.
 - SP-3: Apply is a pure function of `(state, batch)`; an implementation whose result depends on anything else is invalid.
-- SP-4: Type definitions and apply logic live in one shared Rust crate both sides use.
+- SP-4: Type definitions and apply logic are shared by owner and replica implementations.
 - SP-5: No cross-stream ordering exists; streams are fully independent.
 - SP-6: Within one stream, `seq` increments by exactly 1 per delta, giving a total order.
 - SP-7: This spec supersedes the wire model of [../../architecture/02-sync.md](../../architecture/02-sync.md); the `Ack` flow control is dropped because backpressure belongs to the rpc/QUIC layer.
@@ -49,7 +49,7 @@ Framed on the channel per [03-rpc.md](03-rpc.md); exact encoding postcard per th
 - SP-8: The channel instance is the stream: the replica opens the channel and `hello` names the stream the owner serves.
 - SP-9: Concrete stream instances (workspace tree, terminal output, …) are registered by app and product specs, not here.
 - SP-32: Stream names are path-like `/`-separated segments, unique per owner while live.
-- SP-33: A stream is live while its owning instance lives; the owner closing the instance ends the stream by closing the channel.
+- SP-33: A stream is live while its owning instance or worker scope lives; ending that owner ends the stream by closing the channel.
 - SP-34: The owner receiving `hello` for a stream it does not serve closes (resets) the channel.
 
 ## Initial load and resume
@@ -68,7 +68,7 @@ Framed on the channel per [03-rpc.md](03-rpc.md); exact encoding postcard per th
 
 ## Typed delta model
 
-State is a tree of typed nodes; primitive types v1 are `number` (f64), `string`, `bool`, `null`, `list`, `map`, `object` (object = fixed-schema record; map = dynamic keys). `null` is a valid leaf value anywhere a value is expected; optionality in objects and maps is expressed by absent keys or explicit `null` — both are valid states, schema owners decide meaning.
+Primitive types v1 are `number` (f64), `string`, `bool`, `null`, `list`, `map`, and `object`. `null` is a valid leaf anywhere a value is expected; optionality is absent keys or explicit `null` as the schema owner decides.
 
 | Type | Delta ops | Index/key meaning | Invalid cases |
 |---|---|---|---|
@@ -77,10 +77,7 @@ State is a tree of typed nodes; primitive types v1 are `number` (f64), `string`,
 | list | `insert(idx, v)`, `remove(idx)`, `set(idx, v)` | `idx` = position after earlier ops in batch | out of range → corruption → desync |
 | map | `set(key, v)`, `remove(key)` | `key` = dynamic key | removing an absent key is corruption → desync |
 | object | `set(field, v)` | `field` = fixed schema field | unknown field → corruption → desync |
-
-| Change in `{sessions: map{ "s1": {tabs: list[ {title, …} ]}}}` | Emitted op | Forbidden instead |
-|---|---|---|
-| `title` of tab `0` of `"s1"` becomes `"new"` | path `["sessions", "s1", "tabs", 0]` + object op `set("title", "new")` | `set` replacing `"s1"` or `sessions` |
+| domain | one opaque patch payload | defined by the domain type | unknown type, bad version, or invalid patch → corruption → desync |
 
 - SP-19: A delta op is a path from the tree root plus one typed op; apply walks the path and invokes the target node's op.
 - SP-20: A path is an ordered list of tagged segments, each a string key (object field or map key) or a numeric index (list position).
@@ -92,9 +89,17 @@ State is a tree of typed nodes; primitive types v1 are `number` (f64), `string`,
 - SP-26: A batch applies atomically: if any op is corrupt the whole batch is void, no partial application survives, and the replica desyncs.
 - SP-27: Moving a subtree is `remove` plus `insert` in one batch, ordered by the batch rule; no dedicated move op exists in v1.
 
+## Domain types
+
+- SP-38: A domain type has a versioned type name and exactly one owning app or capability spec.
+- SP-39: A domain node is opaque to generic path resolution; a path may target it but never descends inside it.
+- SP-40: The owner of a domain type defines its canonical snapshot encoding, patch encoding, pure apply, validation, and bounds.
+- SP-41: Domain-type corruption, unsupported versions, unknown types, and bound violations are corruption → desync.
+- TBD: how are domain type versions negotiated when owner and replica implementations differ?
+
 ## Boundedness
 
-- SP-28: Every node type's state must be bounded, and the owning stream type trims inside its own deltas — a scrollback list drops old entries as list `remove` ops.
+- SP-28: Every node type's state must be bounded, and the owning stream type trims inside its own deltas.
 - SP-29: The owner must emit trimming ops so the snapshot payload always fits `MAX_SNAPSHOT_BYTES`; violating this is an owner bug, not a replica fault.
 - SP-30: `MAX_SNAPSHOT_BYTES` is at most `MAX_FRAME_LEN` of [03-rpc.md](03-rpc.md); no chunking exists in v1.
 - SP-37: Every frame, including delta payloads, must fit `MAX_FRAME_LEN` of [03-rpc.md](03-rpc.md); an owner emitting a larger op is an owner bug, not a replica fault.
@@ -113,7 +118,3 @@ State is a tree of typed nodes; primitive types v1 are `number` (f64), `string`,
 - INV-SP-1: After applying the same snapshot and delta sequence, owner and replica hold identical state. TBD: which test proves this?
 - INV-SP-2: A replica resumed from journal-only deltas reaches the same state as one resumed from snapshot. TBD: which test proves this?
 - INV-SP-3: Snapshot size stays within `MAX_SNAPSHOT_BYTES` under bounded trimming. TBD: which test proves this?
-
-## Open questions
-
-- TBD: how does the type set version or extend — new primitive types, or collaborative types like Doc, in later versions?

@@ -3,7 +3,7 @@
 Status: draft
 Owns: the app-facing contract for declaring settings and receiving resolved values, including scopes, control types, and error codes.
 
-Abstract: apps declare typed settings in their manifest and read only resolved values in their own namespace. Resolution precedence is device, user, then schema default. Product editing and screen behavior stay in `docs/specs/ui/settings.md`.
+Abstract: apps declare typed settings in their manifest and read only resolved values in their own namespace. Resolution precedence is device, user, then schema default. Product editing and screen behavior belong to product UI.
 
 ```mermaid
 flowchart TB
@@ -33,7 +33,7 @@ description = "Terminal font size in points."
 ```
 
 - ST-7. `[settings.<name>]` registers `<app id>.<name>`.
-- ST-8. A name segment matches `[a-z][a-z0-9_]*`, proposed.
+- ST-8. A name segment matches `[a-z][a-z0-9_]*`.
 - ST-9. Required fields are `type`, `default`, `scope`, `title`, and `description`.
 - ST-10. Optional schema fields are `min`, `max`, `values`, `pattern`, and `optional`.
 - TBD: Can a setting name contain multiple segments?

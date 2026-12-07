@@ -72,12 +72,13 @@ argv = ["npm", "run", "dev", "--", "--port", "{port.web}"]
 | `live` | The local listener is bound and available |
 | `off` | No local listener is active |
 | `conflict` | The requested local port is unavailable, so the forward is inactive |
-- PT-24: The local port defaults to the remote worker port.
-- PT-25: An explicit local port remaps the forward.
-- PT-26: Each row exposes `port`, `enabled`, `state`, and `connections`.
-- PT-27: Detected listeners are candidates, while pins, remaps, ordering, and display metadata are app data.
-- PT-28: Apps must not duplicate the enabled-forward set in KV.
-- PT-29: On deck restart, the engine binds its stored enabled set again.
+- PT-24: Forward lifecycle methods are deck-local host calls to the listener engine, never worker rpc.
+- PT-25: The local port defaults to the remote worker port.
+- PT-26: An explicit local port remaps the forward.
+- PT-27: Each row exposes `port`, `enabled`, `state`, and `connections`.
+- PT-28: Detected listeners are candidates, while pins, remaps, ordering, and display metadata are app data.
+- PT-29: Apps must not duplicate the enabled-forward set in KV.
+- PT-30: On deck restart, the engine binds its stored enabled set again.
 
 ```mermaid
 sequenceDiagram
@@ -86,8 +87,8 @@ sequenceDiagram
     worker-->>deck: bytes
     deck-->>client: bytes
 ```
-- PT-30: One accepted local connection produces one tunneled byte connection.
-- PT-31: All tunnel and proxy targets resolve only to worker loopback.
+- PT-31: One accepted local connection produces one tunneled byte connection.
+- PT-32: All tunnel and proxy targets resolve only to worker loopback.
 
 ## Platform availability
 | Platform | Browser forwarding |
@@ -95,9 +96,11 @@ sequenceDiagram
 | macOS 14+ | Available |
 | iOS 17+ | Available |
 | iOS 15–16 | In-app browser forwarding unavailable |
-- PT-32: On iOS, listeners are foreground-only.
-- PT-33: When the deck returns to the foreground, listeners bind again.
-- PT-34: Detection alone never creates or enables a forward.
+- PT-33: On iOS, listeners are foreground-only.
+- PT-34: When the deck returns to the foreground, listeners bind again.
+- PT-35: Detection alone never creates or enables a forward.
+- PT-36: Project listener detection is unavailable to an instance without a project binding.
+- PT-37: A worker-mode instance may use its declared ports and browser `Port` forms for its own process tree.
 
 ## Open questions
 - TBD: What are the port-name charset, length limit, and maximum count?

@@ -3,7 +3,7 @@
 Status: draft
 Owns: product UI philosophy, shell layout abstraction, navigation regions, desktop and mobile layout mapping, and interaction principles.
 
-Abstract: Lattice UI is a terminal-first remote workspace with a stable shell. Workers are the primary navigation boundary, and apps replace only pane content. Desktop is keyboard-first and mobile thumb-first, sharing one semantic layout.
+Abstract: Lattice UI is a terminal-first remote workspace with a stable shell. Workers are the primary navigation boundary, and apps reach chrome only through defined surfaces. Desktop is keyboard-first and mobile thumb-first, sharing one semantic layout.
 
 ```text
 ┌────────────────────────────────────────────────────────────┐
@@ -18,9 +18,9 @@ Abstract: Lattice UI is a terminal-first remote workspace with a stable shell. W
 ```
 
 1. Workers are the primary navigation boundary.
-2. Workspaces or projects group sessions (final relationship unresolved).
+2. Projects group sessions; the workspace is the region rendering the active tab, not a hierarchy object.
 3. Sessions contain tabs, and tabs contain pane layouts.
-4. A pane hosts one app viewer; the platform owns only shell chrome.
+4. A pane hosts one app viewer; app chrome presence uses defined surfaces only.
 5. The deck renders confirmed worker state and never predicts shared state.
 6. Desktop is keyboard-first and mobile thumb-first and equally capable, sharing one semantic layout rather than one pixel layout.
 7. Empty, loading, offline, failed, and degraded states are first-class UI states.
@@ -34,15 +34,14 @@ Abstract: Lattice UI is a terminal-first remote workspace with a stable shell. W
 | Worker rail | Worker selection and status | Worker monogram, link state |
 | Worker panel | Worker-scoped objects | Sessions, agents, worker actions |
 | Workspace | Active tab and panes | Terminal, editor, browser |
-| Tools panel | Contextual tools, following session or pane context | Files, Git, Ports, Agents |
+| Tools panel | Contextual compact tools | Files, Git, Ports, Agents |
 | Status bar | Focus and connection context | Pane id, path, RTT, approvals |
 
 On desktop all regions render at once, as in the opening diagram. The rail selects the visible worker, the workspace shows only that worker's tabs, and the status bar explains focus, connectivity, and pending attention.
 
 ```mermaid
 flowchart TB
-    worker --> wp["workspace or project — TBD: workspace or project?"]
-    wp --> session --> tab --> layout --> pane --> viewer["app instance viewer"]
+    worker --> project --> session --> tab --> layout --> pane --> viewer["app instance viewer"]
 ```
 
 ## Mobile layout
@@ -105,7 +104,6 @@ Exact visual treatment belongs to `docs/design-system/`. Exact screen copy belon
 
 ## Open questions
 
-- TBD: does `project` replace `workspace`, or are they separate entities?
 - TBD: does an all-workers rail entry exist?
 - TBD: which objects appear in the title bar on mobile?
 - TBD: how are desktop panel widths persisted per device?

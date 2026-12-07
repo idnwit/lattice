@@ -38,7 +38,7 @@ env = { NODE_ENV = "development" }
 
 - PR-8. Template `argv` is fixed by the manifest.
 - PR-9. Runner input never concatenates unrestricted strings into `argv`.
-- PR-10. The default working directory is the bound project root per [04-fs.md](04-fs.md).
+- PR-10. The default working directory of a project-bound instance is the bound project root per [04-fs.md](04-fs.md); for a worker-mode instance it is a platform-owned per-instance scratch directory.
 - PR-11. A runner chooses only among declared templates at runtime.
 - TBD: Does an empty explicit `cwd` param override the project-root default?
 - TBD: Does a template declare `io = pty | pipes | none`?
@@ -99,7 +99,7 @@ env = { NODE_ENV = "development" }
 - PR-29. `close` sends `SIGHUP` to every process of the instance.
 - PR-30. The host waits until all instance processes exit.
 - PR-31. `kill` sends `SIGKILL`; it is a distinct explicit action.
-- PR-32. A failed instance remains visible until user-requested close or kill.
+- PR-32. A failed instance remains visible until termination or mode-specific reconciliation.
 - PR-33. A runner can request its own termination; terminal uses this when its shell exits.
 - TBD: What host call or state-node mechanism carries a runner's termination request?
 - TBD: Which close and kill errors are exposed to app clients?

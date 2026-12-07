@@ -3,22 +3,51 @@
 Status: draft
 Owns: the user-facing presentation and behavior of the generic mechanisms by which apps extend the shell.
 
-Abstract: the shell is a pure generic interaction frame, and extending the UI means composing the mechanisms in this file, never growing app-specific branches. An app reaches the user through workspace panes, chrome extension fragments, host-rendered views, schema-driven settings, transient effects, and contributed chords, and no mechanism names or special-cases any app. Each mechanism is owned contract-side by [../app_sdk/](../app_sdk/); this file owns only what the user sees and does with each.
+Abstract: the shell is a pure generic interaction frame, and extending the UI means composing the mechanisms in this file, never growing app-specific branches. An app reaches the user through workspace panes, chrome extension fragments, host-rendered views, schema-driven settings and transient effects, and no mechanism names or special-cases any app. Each mechanism is owned contract-side by [../app_sdk/](../app_sdk/); this file owns only what the user sees and does with each.
 
-```mermaid
-flowchart LR
-    app["app instance"] -- "render()" --> tree["view tree"]
-    tree -- "main surface nodes" --> pane["workspace pane"]
-    tree -- "@ext/<point> fragment" --> chrome["chrome areas: statusbar, tray"]
-    tree -- "host-view payload" --> host["host-rendered pane content"]
-    app -- "manifest [settings]" --> settings["platform settings editor"]
-    app -- "invoke(effect)" --> fx["transient deck effects"]
-    app -- "manifest chords" --> chords["chord resolution"]
+## Extension regions
+
+```text
+┌────────────────────────────────────────────────────────────────────────────────┐
+│ title bar — platform chrome                                                    │
+├────────┬──────────────┬───────────────────────────────────────┬────────────────┤
+│ rail   │ worker panel │ workspace                             │ tools panel    │
+│        │ [E] compact  │ ┌───────────────────────────────────┐ │ [D] compact    │
+│        │ fragments    │ │ tab bar — platform chrome         │ │ fragments      │
+│        │              │ ├──────────────────┬────────────────┤ │                │
+│        │              │ │ [A] main surface │ [A] host view  │ │                │
+│        │              │ │ view-tree rows   │ browser/media  │ │                │
+│        │              │ │ widgets, text    │ payload        │ │                │
+│        │              │ ├──────────────────┴────────────────┤ │                │
+│        │              │ │ [A] another pane placement        │ │                │
+│        │              │ │ same instance, same tree          │ │                │
+│        │              │ └───────────────────────────────────┘ │                │
+│        │              │                                       │                │
+│        │              │ panes split / move / resize           │                │
+│        │              │                                       │                │
+│        │              │ [A] app-extensible pane content       │                │
+│        │              │                                       │                │
+│        │              │                                       │                │
+├────────┴──────────────┴───────────────────────────────────────┴────────────────┤
+│ status bar — platform context · [B] app compact fragments                      │
+└────────────────────────────────────────────────────────────────────────────────┘
+ outside shell: [C] OS tray fragments · transient effects; settings placement TBD
 ```
+
+| Region or mechanism | App contribution |
+|---|---|
+| [A] — workspace pane content | Main-surface view-tree nodes, including host-view payloads |
+| [B] — status bar | Compact `@ext/statusbar` fragments |
+| [C] — OS system tray | `@ext/tray` fragments |
+| Settings editor | Schema-declared controls, never raw view-tree nodes |
+| Transient effect presentation | Effect confirmation or system notification only |
+| [D] — tools panel | Compact `@ext/tools` fragments composed by focus context |
+| [E] — worker panel | Compact `@ext/workerpanel` fragments inside platform worker content |
+| Title bar, rail, pane chrome | No app-defined contribution in v1 |
 
 ## Workspace panes
 
-Workspace panes are the primary surface: every app instance renders its view tree into panes the user manipulates with the workspace methods in [01-workspace.md](01-workspace.md).
+Workspace panes are the primary surface: when an instance main surface is placed, it renders into panes the user manipulates with the workspace methods in [01-workspace.md](01-workspace.md).
 
 - XT-1: The frame guarantees each instance isolation, so one instance never draws into or reads another instance's pane.
 - XT-2: The frame renders only confirmed state, so pane content never shows predicted or optimistic app output.
@@ -27,18 +56,20 @@ Workspace panes are the primary surface: every app instance renders its view tre
 
 ## Chrome extension points
 
-Extension points are regions of deck chrome where an instance holds persistent compact presence, declared contract-side in [../app_sdk/09-extensions.md](../app_sdk/09-extensions.md).
+Extension points are regions of deck chrome where an instance holds persistent compact presence, declared contract-side in [../app_sdk/09-extensions.md](../app_sdk/09-extensions.md). Focus-driven composition and empty-region behavior follow [05-focus-composition.md](05-focus-composition.md).
 
 | Point | Where the user sees it |
 |---|---|
+| `tools` | Compact section inside the tools panel |
+| `workerpanel` | Compact section inside the worker panel |
 | `statusbar` | Compact item inside the status bar region of the shell |
 | `tray` | System tray icon with a flat menu |
 
 - XT-5: Fragments present compact: chrome owns sizing, tone, and spacing, and the fragment contributes content only.
 - XT-6: A fragment looks and behaves as chrome, never as a miniature layout or a second workspace.
-- XT-7: When several instances contribute to one point, each instance presents as its own compact item.
-- XT-8: Activating a fragment item sends ordinary input events to the contributing instance, and nothing else distinguishes it from chrome.
-- XT-9: Fragment presence dies with its instance, so terminating the instance removes its items without user action.
+- XT-7: Chrome items do not require a workspace pane placement.
+- XT-8: Activating a fragment item sends ordinary input events to the contributing instance.
+- XT-9: Terminating an instance removes its contributed entries without asking the user to clean them up.
 - XT-10: A deck lacking a chrome area shows nothing for that point, and the user sees no error or placeholder.
 
 ## Host-rendered views
@@ -73,18 +104,7 @@ Effects are fire-and-forget deck-local actions per [../app_sdk/08-effects.md](..
 - XT-20: Effect presentation is chrome-owned and uniform across apps, including consent prompts and rate-limit feedback.
 - XT-21: Effects never appear in any pane, never synchronize, and leave no visible residue once presented.
 
-## Chord contribution
-
-Apps declare chords in their manifest, and resolution of every chord lives in [02-input.md](02-input.md).
-
-- XT-22: An app's chords are active exactly when one of its panes holds focus.
-- XT-23: The user discovers contributed chords through the same visible UI paths as platform chords.
-- XT-24: Conflicts resolve by the focus-aware rules in [02-input.md](02-input.md), never by app identity.
-
 ## Open questions
 
 - TBD: how are items ordered when several instances share one chrome point, and may the user reorder or hide them?
-- TBD: which generic affordances beyond zoom and open-externally apply to every host-rendered view?
-- TBD: does the user see any indication when a deck drops a fragment for a chrome area it lacks?
 - TBD: how does the settings editor present a setting whose stored value is invalid and therefore unapplied?
-- TBD: may contributed chords appear in the command palette, and how are they namespaced visually?

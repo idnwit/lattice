@@ -17,12 +17,13 @@ flowchart LR
 |---|---|
 | Id | TBD: `dev.lattice.files`? |
 | Kind | `files` |
+| Instance mode | `project` per [../app_sdk/00-instance-modes.md](../app_sdk/00-instance-modes.md) |
 | Spawn | none: no process of its own |
 | Contracts | [../app_sdk/04-fs.md](../app_sdk/04-fs.md), [../app_sdk/05-kv.md](../app_sdk/05-kv.md) |
 
 1. Paths are `RelPath`s relative to the project root per [../app_sdk/04-fs.md](../app_sdk/04-fs.md).
 2. The runner state holds shared intent: the expanded set and the selection.
-3. The runner persists the expanded set to worker KV per [../app_sdk/05-kv.md](../app_sdk/05-kv.md).
+3. The runner persists the expanded set to worker-located project-bound KV per [../app_sdk/05-kv.md](../app_sdk/05-kv.md).
 4. File operations are rpc calls whose effects return through later `read_dir` results; the app never applies them locally.
 5. Opening a file creates an instance of the resolved extension ([04-file-viewer.md](04-file-viewer.md)).
 6. The tree itself never renders file contents.
@@ -41,7 +42,7 @@ Methods, errors, and limits are owned by [../app_sdk/04-fs.md](../app_sdk/04-fs.
 
 1. Expanding a directory adds it to the expanded set; collapsing removes it.
 2. The runner commits `read_dir` entries for each expanded directory into the typed state tree per [../core/04-sync-protocol.md](../core/04-sync-protocol.md).
-3. File content shown in a viewer lives in the typed state tree per FS-21 of [../app_sdk/04-fs.md](../app_sdk/04-fs.md).
+3. File content shown in a viewer lives in the typed state tree per FS-20 of [../app_sdk/04-fs.md](../app_sdk/04-fs.md).
 4. TBD: how the runner learns of worker-side changes is an open question of [../app_sdk/04-fs.md](../app_sdk/04-fs.md).
 
 ## Actions

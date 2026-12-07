@@ -19,6 +19,7 @@ flowchart LR
 |---|---|
 | Id | TBD: `dev.lattice.coding-agent`? |
 | Kind | `coding_agent` |
+| Instance mode | `pane` per [../app_sdk/00-instance-modes.md](../app_sdk/00-instance-modes.md) |
 | Spawn | the agent CLI through a template of [../app_sdk/03-process.md](../app_sdk/03-process.md); exact argv TBD per agent |
 | Views | TTY view and Visual view, independent |
 
@@ -77,8 +78,8 @@ Agent instance state may expose:
 | Property | Terminal shell | Coding agent |
 |---|---|---|
 | Process | Login shell | Agent CLI |
-| State | Screen and scrollback | Structured agent state plus TTY |
-| Durable history | Synced scrollback | The agent's own session files |
+| State | Visible screen | Structured agent state plus TTY |
+| Durable history | Private paged scrollback | The agent's own session files |
 | Finish | Shell exit ends the instance | TBD: does agent exit end the instance? |
 
 ## Open questions
