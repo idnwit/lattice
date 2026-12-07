@@ -68,7 +68,6 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     deck->>latticed: connect — relay or direct per connectivity
-    Note over deck,latticed: QUIC up, authenticated
     deck->>latticed: open app instance, attach — actions
     latticed->>latticed-proc: spawn shell
     latticed-proc->>latticed: output, exit
