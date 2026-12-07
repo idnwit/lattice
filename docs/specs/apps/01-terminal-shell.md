@@ -64,7 +64,7 @@ Declared in `src/api.rs` (`TerminalApi`). Input intent reaches the runner as rpc
 
 ## Settings
 
-One key: `dev.lattice.terminal.font_size`, int, 8–32, default 13, scope `user`, per [../app_sdk/settings.md](../app_sdk/08-settings.md).
+One key: `dev.lattice.terminal.font_size`, int, 8–32, default 13, scope `user`, per [../app_sdk/07-settings.md](../app_sdk/07-settings.md).
 
 ## Open questions
 
@@ -73,4 +73,4 @@ One key: `dev.lattice.terminal.font_size`, int, 8–32, default 13, scope `user`
 - TBD: does an empty explicit `cwd` override the project-root default (see [../app_sdk/03-process.md](../app_sdk/03-process.md))?
 - TBD: what are the scrollback row cap and the trim policy?
 - TBD: does the app lose emulator modes (cursor keys, bracketed paste, title) across a trim, and is a resize nudge after restore enough?
-- TBD: does terminal copy and paste use the clipboard contract of [../app_sdk/09-clipboard.md](../app_sdk/09-clipboard.md)?
+- TBD: does terminal copy and paste use the clipboard effect of [../app_sdk/08-effects.md](../app_sdk/08-effects.md)?

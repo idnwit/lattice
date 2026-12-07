@@ -3,7 +3,7 @@
 Status: draft
 Owns: the settings editor screens, scope editing UX, validation copy presentation, worker config display, and settings CLI copy.
 
-Abstract: the settings editor is the product surface for typed configuration, and apps never own this screen. The capability contract for scopes, control types, resolution, and error codes lives in [../app_sdk/08-settings.md](../app_sdk/08-settings.md). This spec defines what the user sees and does: editor structure, row states, and copy; canonical chords live in [07-keyboard.md](07-keyboard.md).
+Abstract: the settings editor is the product surface for typed configuration, and apps never own this screen. The capability contract for scopes, control types, resolution, and error codes lives in [../app_sdk/07-settings.md](../app_sdk/07-settings.md). This spec defines what the user sees and does: editor structure, row states, and copy; canonical chords live in [07-keyboard.md](07-keyboard.md).
 
 ```mermaid
 flowchart BT
@@ -49,13 +49,13 @@ The Settings tab has a search field, a scope picker (`User` or `This deck`), a `
 | This deck | Device-local override, with the note `Overrides User on this deck only` |
 | Worker | Stored on the worker, read-only on deck |
 
-- SE-10. Scope meaning, precedence, and fallthrough follow [../app_sdk/08-settings.md](../app_sdk/08-settings.md).
+- SE-10. Scope meaning, precedence, and fallthrough follow [../app_sdk/07-settings.md](../app_sdk/07-settings.md).
 - SE-11. The editor offers only device and user scopes as write targets.
 
 ## Setting rows
 
 - SE-12. Each row shows title, key id, description, and control.
-- SE-13. Control types and their validation error codes are defined in [../app_sdk/08-settings.md](../app_sdk/08-settings.md).
+- SE-13. Control types and their validation error codes are defined in [../app_sdk/07-settings.md](../app_sdk/07-settings.md).
 
 The same control types render as:
 

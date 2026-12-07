@@ -90,4 +90,4 @@ Agent instance state may expose:
 - TBD: what image size and format limits apply?
 - TBD: how does an agent declare support for voice input?
 - TBD: what is the checkpoint or rewind mechanism?
-- TBD: which app_sdk contracts does the agent app use, such as [../app_sdk/04-fs.md](../app_sdk/04-fs.md) for `files_touched` display, [../app_sdk/09-clipboard.md](../app_sdk/09-clipboard.md), or [../app_sdk/10-notify.md](../app_sdk/10-notify.md)?
+- TBD: which app_sdk contracts does the agent app use, such as [../app_sdk/04-fs.md](../app_sdk/04-fs.md) for `files_touched` display or [../app_sdk/08-effects.md](../app_sdk/08-effects.md) for clipboard and notification effects?

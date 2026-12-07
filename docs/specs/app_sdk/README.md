@@ -20,17 +20,15 @@ app crate
 
 | Document | App-facing subject |
 |---|---|
-| [04-fs.md](04-fs.md) | Project identity, root binding, file methods, paths, `FileRef` |
-| [03-process.md](03-process.md) | Spawn templates, process lifecycle, instance termination |
-| [05-kv.md](05-kv.md) | Key-value storage: worker-durable and deck-local scopes |
-| [06-ports.md](06-ports.md) | Declared ports, detected listeners, forwards, deck listeners |
-| [08-settings.md](08-settings.md) | App-declared settings, scopes, control types, error codes |
-| [07-secrets.md](07-secrets.md) | Per-instance generated secrets and spawn substitution |
 | [01-view-tree.md](01-view-tree.md) | Viewer rendering contract and host-rendered views |
 | [02-input-events.md](02-input-events.md) | Input event kinds, delivery, viewer responses |
-| [09-clipboard.md](09-clipboard.md) | Clipboard access on the viewing deck |
-| [10-notify.md](10-notify.md) | System notifications on the viewing deck |
-| [11-ide.md](11-ide.md) | Opening project paths in an IDE on the viewing deck |
+| [03-process.md](03-process.md) | Spawn templates, process lifecycle, instance termination |
+| [04-fs.md](04-fs.md) | Project identity, root binding, file methods, paths, `FileRef` |
+| [05-kv.md](05-kv.md) | Key-value storage: worker-durable and deck-local scopes |
+| [06-ports.md](06-ports.md) | Declared ports, detected listeners, forwards, deck listeners |
+| [07-settings.md](07-settings.md) | App-declared settings, scopes, control types, error codes |
+| [08-effects.md](08-effects.md) | Viewer-invoked deck-local effects: clipboard, notify, open |
+| [09-extensions.md](09-extensions.md) | Deck-chrome extension points and manifest contributions |
 
 ## Dependency rules
 

@@ -9,7 +9,7 @@ Abstract: user input enters a viewer as typed events keyed to a view node. The v
 flowchart LR
     input["native input"] --> event["typed event"] --> viewer["viewer"]
     viewer -- "rpc intent" --> runner["worker runner (../core/03-rpc.md)"]
-    viewer -- "deck-local host call" --> hostcall["clipboard, notify, ide"]
+    viewer -- "deck-local host call" --> hostcall["deck-local effects (08-effects)"]
 ```
 
 - IE-1: Events reference the target view node by key per [01-view-tree.md](01-view-tree.md).

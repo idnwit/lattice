@@ -61,6 +61,9 @@ Numbered rules:
 - RPC-15: Each message on a stream is one length-prefixed frame.
 - RPC-16: Payloads encode as postcard.
 - RPC-17: A one-shot call writes exactly one request frame after the call header and reads exactly one response frame.
+- RPC-27: A streamed-response call instead reads one metadata frame followed by an unbounded byte payload occupying the rest of the callee's send direction, terminated by finish.
+- RPC-28: The method contract of the callee decides whether a call is one-shot or streamed-response; the caller knows the variant before dialing.
+- RPC-29: A caller of a streamed response must tolerate partial delivery; recovery is restarting the call, and mid-stream resume does not exist.
 
 | Constant | Meaning | Value |
 |---|---|---|

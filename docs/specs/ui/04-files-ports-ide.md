@@ -3,7 +3,7 @@
 Status: draft
 Owns: file browsing screens, viewer flows, browser pane UX, port forward UI flows, and IDE access UX.
 
-Abstract: files, ports, and IDE access are workspace-adjacent tools whose capability contracts live in the app sdk. File methods, limits, and `FileRef` are owned by [../app_sdk/04-fs.md](../app_sdk/04-fs.md); forward lifecycle, port states, and browser connectivity by [../app_sdk/06-ports.md](../app_sdk/06-ports.md); IDE opening by [../app_sdk/11-ide.md](../app_sdk/11-ide.md). This spec defines only what the user sees and does; canonical chords live in [07-keyboard.md](07-keyboard.md).
+Abstract: files, ports, and IDE access are workspace-adjacent tools whose capability contracts live in the app sdk. File methods, limits, and `FileRef` are owned by [../app_sdk/04-fs.md](../app_sdk/04-fs.md); forward lifecycle, port states, and browser connectivity by [../app_sdk/06-ports.md](../app_sdk/06-ports.md); IDE opening is composition of port forwarding, the `open` effect of [../app_sdk/08-effects.md](../app_sdk/08-effects.md), and extension surfaces rather than a contract of its own. This spec defines only what the user sees and does; canonical chords live in [07-keyboard.md](07-keyboard.md).
 
 ```mermaid
 flowchart LR
@@ -82,7 +82,7 @@ Built-ins:
 
 ## IDE access UX
 
-- FP-31. Desktop IDEs connect to a worker over SSH through the Lattice tunnel per [../app_sdk/11-ide.md](../app_sdk/11-ide.md).
+- FP-31. Desktop IDEs connect to a worker over SSH through the Lattice tunnel, and the deck opens them through the `open` effect of [../app_sdk/08-effects.md](../app_sdk/08-effects.md).
 - FP-32. First use asks `Allow SSH access to build-01?` with choices `Cancel` and `Enable & open in VS Code`.
 - FP-33. Each worker shows the host alias `<worker>.lattice`.
 - FP-34. Removing the device revokes the grant.

@@ -98,8 +98,7 @@ flowchart LR
 
 - VT-20: `FileRef` follows the current file version, and the host reloads when the etag changes.
 - VT-21: The browser page keeps a real localhost origin where supported, and storage never crosses views, workers, or instances.
-- VT-22: A secret-bearing browser path such as `?token={secret}` must never leak the secret to the viewer; the resolution mechanism is unresolved.
-- TBD: How does a secret-bearing browser path reach the deck host safely?
+- VT-22: The platform injects no secrets into browser paths, and an app that spawns an authenticated service owns its tokens itself, which a runner may generate in app code.
 - TBD: Which formats and byte limits apply, what browser controls exist, and which host-view state survives reconciliation?
 
 ## Viewer memory

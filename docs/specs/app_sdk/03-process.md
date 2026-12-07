@@ -3,7 +3,7 @@
 Status: draft
 Owns: the app-facing process contract: spawn templates, process operations, lifecycle, and instance termination.
 
-Abstract: a runner drives processes only through declared manifest templates and host calls. Process output reaches viewers only as committed app state in the typed-delta tree of [../core/04-sync-protocol.md](../core/04-sync-protocol.md). Port and secret substitution rules live in [06-ports.md](06-ports.md) and [07-secrets.md](07-secrets.md).
+Abstract: a runner drives processes only through declared manifest templates and host calls. Process output reaches viewers only as committed app state in the typed-delta tree of [../core/04-sync-protocol.md](../core/04-sync-protocol.md). Port substitution rules live in [06-ports.md](06-ports.md).
 
 ```mermaid
 flowchart LR
@@ -15,7 +15,7 @@ flowchart LR
 
 - PR-1. A process belongs to exactly one app instance.
 - PR-2. A runner spawns only commands declared in manifest `[[spawn]]` templates.
-- PR-3. Template arguments are fixed except typed parameter, port, and secret holes.
+- PR-3. Template arguments are fixed except typed parameter and port holes.
 - PR-4. Process output returns into app state, never directly to viewers.
 - PR-5. `latticed` restart does not kill worker processes.
 - PR-6. Closing an instance stops its processes and then removes the instance.
@@ -27,14 +27,13 @@ flowchart LR
 [[spawn]]
 name = "server"
 argv = ["npm", "run", "dev", "--", "--port", "{port.web}"]
-env = { TOKEN = "{secret.token}" }
+env = { NODE_ENV = "development" }
 ```
 
 | Hole | Source | Rules |
 |---|---|---|
 | `$SHELL` | Worker login shell | Only legacy shell expansion; fallback `/bin/sh` |
 | `{port.<name>}` | Allocated manifest port | Per [06-ports.md](06-ports.md) |
-| `{secret.<name>}` | Generated instance secret | Per [07-secrets.md](07-secrets.md) |
 | params holes | Typed create params | TBD: What are the exact syntax and validation rules? |
 
 - PR-8. Template `argv` is fixed by the manifest.
@@ -83,7 +82,7 @@ env = { TOKEN = "{secret.token}" }
 - PR-24. A normal app has a worker runner.
 - PR-25. Manifest `runner = "none"` creates a viewer-only app.
 - PR-26. A viewer-only instance has no worker runner WASM store.
-- PR-27. Its project binding, declared ports, and generated secrets survive restart.
+- PR-27. Its project binding and declared ports survive restart.
 - PR-28. Its create params remain visible through platform instance metadata.
 - TBD: Can a viewer-only instance spawn processes later or is process use impossible?
 
