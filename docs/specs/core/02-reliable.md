@@ -82,6 +82,9 @@ sequenceDiagram
 - RL-17: Errors at this layer are exactly two kinds: handshake authentication failure (`Auth`) and unreachable peer (`Unreachable`).
 - RL-18: An authenticated peer that cannot complete the QUIC handshake reports `Unreachable`, not a new error kind.
 - RL-19: Concurrent stream count is bounded by `MAX_STREAMS`, enforced via QUIC's own stream limits.
+- RL-20: When the simultaneous-dial resolution of RL-11 and RL-12 closes one of the two connections, every stream open on the closed connection is reset and its caller observes failure per the failure semantics of the layer above.
+- RL-21: A handshake that does not complete within `HANDSHAKE_TIMEOUT` fails as `Unreachable`.
+- RL-22: This layer never gates dialing on connectivity's `state(peer_id)`; reachability emerges from datagram delivery, and `HANDSHAKE_TIMEOUT` is the failure detector.
 
 Decision: v1 has no pre-QUIC gate; the pinned-set check rejects unpinned peers at handshake, so residual exposure is only crypto-CPU cost before rejection.
 

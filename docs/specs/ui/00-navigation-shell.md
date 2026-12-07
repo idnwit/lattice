@@ -3,7 +3,7 @@
 Status: draft
 Owns: app chrome, worker rail, panels, tab area, status surfaces, chrome-level sync indicator, and platform navigation.
 
-Abstract: this file is the source of truth for deck chrome on desktop and mobile. Canonical chords live in [keyboard.md](07-keyboard.md).
+Abstract: this file is the source of truth for deck chrome on desktop and mobile. Canonical chords live in [07-keyboard.md](07-keyboard.md).
 
 The deck shell is stable chrome around app-hosted panes.
 
@@ -57,12 +57,12 @@ TBD: does the `∗` all-workers rail entry exist? No behavior is specified.
 - The sync indicator shows `sync · up to date`, `sync · syncing`, or `sync · offline`.
 - Pending approvals surface through the status bar and Agents badge.
 
-Link-state meanings and offline input notices live in [pairing-connectivity.md](01-pairing-connectivity.md). The sync indicator copy above is owned here.
+Link-state meanings and offline input notices live in [01-pairing-connectivity.md](01-pairing-connectivity.md). The sync indicator copy above is owned here.
 
 ## Empty states
 
 - With no paired worker, the workspace shows `No worker yet.` and `Add worker`.
-- `Add worker` opens the pairing dialog from [pairing-connectivity.md](01-pairing-connectivity.md).
+- `Add worker` opens the pairing dialog from [01-pairing-connectivity.md](01-pairing-connectivity.md).
 
 TBD: should the title bar also expose `Add worker`, as older canvas art suggests?
 

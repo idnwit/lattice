@@ -3,7 +3,7 @@
 Status: draft
 Owns: the app-facing process contract: spawn templates, process operations, lifecycle, and instance termination.
 
-Abstract: a runner drives processes only through declared manifest templates and host calls. Process output reaches viewers only as committed app state in the typed-delta tree of [../core/04-sync-protocol.md](../core/04-sync-protocol.md). Port and secret substitution rules live in [ports.md](06-ports.md) and [secrets.md](07-secrets.md).
+Abstract: a runner drives processes only through declared manifest templates and host calls. Process output reaches viewers only as committed app state in the typed-delta tree of [../core/04-sync-protocol.md](../core/04-sync-protocol.md). Port and secret substitution rules live in [06-ports.md](06-ports.md) and [07-secrets.md](07-secrets.md).
 
 ```mermaid
 flowchart LR
@@ -33,13 +33,13 @@ env = { TOKEN = "{secret.token}" }
 | Hole | Source | Rules |
 |---|---|---|
 | `$SHELL` | Worker login shell | Only legacy shell expansion; fallback `/bin/sh` |
-| `{port.<name>}` | Allocated manifest port | Per [ports.md](06-ports.md) |
-| `{secret.<name>}` | Generated instance secret | Per [secrets.md](07-secrets.md) |
+| `{port.<name>}` | Allocated manifest port | Per [06-ports.md](06-ports.md) |
+| `{secret.<name>}` | Generated instance secret | Per [07-secrets.md](07-secrets.md) |
 | params holes | Typed create params | TBD: What are the exact syntax and validation rules? |
 
 - PR-8. Template `argv` is fixed by the manifest.
 - PR-9. Runner input never concatenates unrestricted strings into `argv`.
-- PR-10. The default working directory is the bound project root per [fs.md](04-fs.md).
+- PR-10. The default working directory is the bound project root per [04-fs.md](04-fs.md).
 - PR-11. A runner chooses only among declared templates at runtime.
 - TBD: Does an empty explicit `cwd` param override the project-root default?
 - TBD: Does a template declare `io = pty | pipes | none`?

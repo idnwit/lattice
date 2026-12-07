@@ -14,7 +14,7 @@ flowchart TB
 - SC-2. The worker generates 32 random bytes at instance creation.
 - SC-3. The value lives in instance metadata, never in synchronized state.
 - SC-4. Runner and viewer WASM receive no generated-secret read API.
-- SC-5. Spawn templates use `{secret.<name>}` in `env` or `argv` per [process.md](03-process.md).
+- SC-5. Spawn templates use `{secret.<name>}` in `env` or `argv` per [03-process.md](03-process.md).
 - SC-6. Environment variables are preferred because process arguments are locally visible.
 - SC-7. User-named secrets are outside this contract.
 

@@ -3,7 +3,7 @@
 Status: draft
 Owns: file browsing screens, viewer flows, browser pane UX, port forward UI flows, and IDE access UX.
 
-Abstract: files, ports, and IDE access are workspace-adjacent tools whose capability contracts live in the app sdk. File methods, limits, and `FileRef` are owned by [../app_sdk/fs.md](../app_sdk/04-fs.md); forward lifecycle, port states, and browser connectivity by [../app_sdk/ports.md](../app_sdk/06-ports.md); IDE opening by [../app_sdk/ide.md](../app_sdk/11-ide.md). This spec defines only what the user sees and does; canonical chords live in [keyboard.md](07-keyboard.md).
+Abstract: files, ports, and IDE access are workspace-adjacent tools whose capability contracts live in the app sdk. File methods, limits, and `FileRef` are owned by [../app_sdk/04-fs.md](../app_sdk/04-fs.md); forward lifecycle, port states, and browser connectivity by [../app_sdk/06-ports.md](../app_sdk/06-ports.md); IDE opening by [../app_sdk/11-ide.md](../app_sdk/11-ide.md). This spec defines only what the user sees and does; canonical chords live in [07-keyboard.md](07-keyboard.md).
 
 ```mermaid
 flowchart LR
@@ -31,7 +31,7 @@ flowchart LR
 - FP-6. `lo <file>` in a worker shell opens the file in a new deck tab.
 - FP-7. Terminal URL hover offers `Open in browser tab ↵`, `Open browser to the Right`, `Open browser Below`, and `Copy link`.
 - FP-8. Image hover shows a preview card with name, dimensions, and size, and Space opens the image fullscreen.
-- FP-9. Large-file limits and binary detection follow [../app_sdk/fs.md](../app_sdk/04-fs.md).
+- FP-9. Large-file limits and binary detection follow [../app_sdk/04-fs.md](../app_sdk/04-fs.md).
 
 ## Extensions
 
@@ -65,7 +65,7 @@ Built-ins:
 ## Browser pane UX
 
 - FP-19. The address bar shows route and target, such as `⇄ build-01 localhost:3000/peers`.
-- FP-20. Requests go through the session's port forward per [../app_sdk/ports.md](../app_sdk/06-ports.md).
+- FP-20. Requests go through the session's port forward per [../app_sdk/06-ports.md](../app_sdk/06-ports.md).
 
 ## Port forward UI
 
@@ -77,12 +77,12 @@ Built-ins:
 - FP-26. Enabled forwards return when the session reopens on any device.
 - FP-27. Opening a localhost link forwards the port automatically when needed.
 - FP-28. The session row shows `⇄ n` for enabled forwards, and the status bar shows `⇄ n ports`.
-- FP-29. Forward states `live`, `off`, and `conflict` and their meaning are defined in [../app_sdk/ports.md](../app_sdk/06-ports.md).
+- FP-29. Forward states `live`, `off`, and `conflict` and their meaning are defined in [../app_sdk/06-ports.md](../app_sdk/06-ports.md).
 - FP-30. On mobile, live ports open in the in-app browser, and long-press copies the URL.
 
 ## IDE access UX
 
-- FP-31. Desktop IDEs connect to a worker over SSH through the Lattice tunnel per [../app_sdk/ide.md](../app_sdk/11-ide.md).
+- FP-31. Desktop IDEs connect to a worker over SSH through the Lattice tunnel per [../app_sdk/11-ide.md](../app_sdk/11-ide.md).
 - FP-32. First use asks `Allow SSH access to build-01?` with choices `Cancel` and `Enable & open in VS Code`.
 - FP-33. Each worker shows the host alias `<worker>.lattice`.
 - FP-34. Removing the device revokes the grant.

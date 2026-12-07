@@ -3,7 +3,7 @@
 Status: draft
 Owns: agent lifecycle UX, views, hook rendering, approvals, run panel, overview, and media input presentation.
 
-Abstract: agent UX is the deck-side presentation of one worker-side coding-agent CLI process. State-machine semantics live in [../apps/coding-agent.md](../apps/02-coding-agent.md); this file owns how states render. Canonical chords live in [keyboard.md](07-keyboard.md).
+Abstract: agent UX is the deck-side presentation of one worker-side coding-agent CLI process. State-machine semantics live in [../apps/02-coding-agent.md](../apps/02-coding-agent.md); this file owns how states render. Canonical chords live in [07-keyboard.md](07-keyboard.md).
 
 ```mermaid
 flowchart TB

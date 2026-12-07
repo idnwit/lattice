@@ -12,7 +12,7 @@ flowchart LR
     viewer -- "deck-local host call" --> hostcall["clipboard, notify, ide"]
 ```
 
-- IE-1: Events reference the target view node by key per [ui/view-tree.md](ui/view-tree.md).
+- IE-1: Events reference the target view node by key per [01-view-tree.md](01-view-tree.md).
 - IE-2: Viewers never receive raw platform event objects.
 - IE-3: Viewer intent for shared state travels as rpc calls per [../core/03-rpc.md](../core/03-rpc.md).
 - IE-4: Viewers never optimistically mutate shared state; confirmed state arrives per [../core/04-sync-protocol.md](../core/04-sync-protocol.md).
@@ -42,7 +42,7 @@ flowchart LR
 - IE-12: Key identity is a portable key name plus independent modifier flags, never a platform bitfield.
 - IE-13: Terminal viewers turn key events into rpc intent, and the runner normally turns that intent into process writes.
 - IE-14: The viewer never echoes input locally; echo appears only after process output becomes committed state.
-- IE-15: Product chords are captured before app input when the product shell owns them, per [../ui/keyboard.md](../ui/07-keyboard.md).
+- IE-15: Product chords are captured before app input when the product shell owns them, per the ui keyboard spec `docs/specs/ui/07-keyboard.md`.
 - IE-16: TBD: how are text input, IME composition, dead keys, and key repeat represented?
 
 ## Resize flow
@@ -71,7 +71,7 @@ flowchart LR
 ## Input-loss reporting
 
 - IE-26: When input cannot be delivered, the error detail identifies the rejected input class well enough for product UI to name it.
-- IE-27: Presentation of input loss belongs to product UI per [../ui/keyboard.md](../ui/07-keyboard.md), not to this spec.
+- IE-27: Presentation of input loss belongs to product UI per the ui keyboard spec `docs/specs/ui/07-keyboard.md`, not to this spec.
 
 ## Open questions
 

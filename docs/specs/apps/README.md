@@ -10,7 +10,7 @@ Abstract: Specs have four layers. This directory is the `apps/` layer.
 | core | [../core/06-system-model.md](../core/06-system-model.md), [../core/01-connectivity.md](../core/01-connectivity.md), [../core/04-sync-protocol.md](../core/04-sync-protocol.md) | Nodes, sync, ownership |
 | app_sdk | [../app_sdk/](../app_sdk/) | Native capabilities, runner SDK, viewer SDK, manifest permissions |
 | apps | here, one file per app | The design and implementation contract of one app |
-| ui | [../ui/](../ui/) | Screens, interactions, gestures, copy |
+| ui | `docs/specs/ui/` | Screens, interactions, gestures, copy |
 
 1. A built-in app is an ordinary app on the same SDK as third-party apps (06-apps.md › v1 scope).
 2. An app spec pins what the app does: its manifest, params, state shape, capability use, and lifecycle.
@@ -21,11 +21,11 @@ Abstract: Specs have four layers. This directory is the `apps/` layer.
 
 | Spec | App | Id | Kind |
 |---|---|---|---|
-| [terminal-shell.md](01-terminal-shell.md) | Terminal shell | `dev.lattice.terminal` | `terminal` |
-| [files-manager.md](03-files-manager.md) | Files manager | TBD | `files` |
-| [file-viewer.md](04-file-viewer.md) | File viewers and editors | TBD | `files` |
-| [port-forwarding.md](05-port-forwarding.md) | Port forwarding | TBD | TBD |
-| [coding-agent.md](02-coding-agent.md) | Coding agent | TBD | `coding_agent` |
+| [01-terminal-shell.md](01-terminal-shell.md) | Terminal shell | `dev.lattice.terminal` | `terminal` |
+| [03-files-manager.md](03-files-manager.md) | Files manager | TBD | `files` |
+| [04-file-viewer.md](04-file-viewer.md) | File viewers and editors | TBD | `files` |
+| [05-port-forwarding.md](05-port-forwarding.md) | Port forwarding | TBD | TBD |
+| [02-coding-agent.md](02-coding-agent.md) | Coding agent | TBD | `coding_agent` |
 
 TBD: what are the app ids for the built-ins beyond `dev.lattice.terminal`? Candidates: `dev.lattice.files`, `dev.lattice.ports`, `dev.lattice.coding-agent`.
 
@@ -33,7 +33,7 @@ TBD: what are the app ids for the built-ins beyond `dev.lattice.terminal`? Candi
 
 1. App model, state, interface, manifest, lifecycle: [../../architecture/06-apps.md](../../architecture/06-apps.md).
 2. Capability contracts (`dev.lattice.fs`, `dev.lattice.ports`, `dev.lattice.deck.ports`, `dev.lattice.kv`): [../app_sdk/](../app_sdk/).
-3. Product interaction contracts: [../ui/](../ui/).
+3. Product interaction contracts: `docs/specs/ui/`.
 
 ## Open questions
 

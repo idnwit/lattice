@@ -20,17 +20,17 @@ app crate
 
 | Document | App-facing subject |
 |---|---|
-| [fs.md](04-fs.md) | Project identity, root binding, file methods, paths, `FileRef` |
-| [process.md](03-process.md) | Spawn templates, process lifecycle, instance termination |
-| [kv.md](05-kv.md) | Key-value storage: worker-durable and deck-local scopes |
-| [ports.md](06-ports.md) | Declared ports, detected listeners, forwards, deck listeners |
-| [settings.md](08-settings.md) | App-declared settings, scopes, control types, error codes |
-| [secrets.md](07-secrets.md) | Per-instance generated secrets and spawn substitution |
-| [view-tree.md](01-view-tree.md) | Viewer rendering contract and host-rendered views |
-| [input-events.md](02-input-events.md) | Input event kinds, delivery, viewer responses |
-| [clipboard.md](09-clipboard.md) | Clipboard access on the viewing deck |
-| [notify.md](10-notify.md) | System notifications on the viewing deck |
-| [ide.md](11-ide.md) | Opening project paths in an IDE on the viewing deck |
+| [04-fs.md](04-fs.md) | Project identity, root binding, file methods, paths, `FileRef` |
+| [03-process.md](03-process.md) | Spawn templates, process lifecycle, instance termination |
+| [05-kv.md](05-kv.md) | Key-value storage: worker-durable and deck-local scopes |
+| [06-ports.md](06-ports.md) | Declared ports, detected listeners, forwards, deck listeners |
+| [08-settings.md](08-settings.md) | App-declared settings, scopes, control types, error codes |
+| [07-secrets.md](07-secrets.md) | Per-instance generated secrets and spawn substitution |
+| [01-view-tree.md](01-view-tree.md) | Viewer rendering contract and host-rendered views |
+| [02-input-events.md](02-input-events.md) | Input event kinds, delivery, viewer responses |
+| [09-clipboard.md](09-clipboard.md) | Clipboard access on the viewing deck |
+| [10-notify.md](10-notify.md) | System notifications on the viewing deck |
+| [11-ide.md](11-ide.md) | Opening project paths in an IDE on the viewing deck |
 
 ## Dependency rules
 

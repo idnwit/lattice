@@ -3,7 +3,7 @@
 Status: draft
 Owns: the design and implementation contract of the built-in file extensions: viewers and editors that open one file.
 
-Abstract: a file extension is a `files`-kind app in which one instance views or edits one file of a project. File bytes never enter WASM when a host view can draw them, per [../app_sdk/view-tree.md](../app_sdk/01-view-tree.md). UX lives in [../ui/files-ports-ide.md](../ui/04-files-ports-ide.md).
+Abstract: a file extension is a `files`-kind app in which one instance views or edits one file of a project. File bytes never enter WASM when a host view can draw them, per [../app_sdk/01-view-tree.md](../app_sdk/01-view-tree.md). UX lives in `docs/specs/ui/04-files-ports-ide.md`.
 
 ```mermaid
 flowchart LR
@@ -16,7 +16,7 @@ flowchart LR
 
 | Extension | File types | Reads through | Writes |
 |---|---|---|---|
-| Code editor | `.rs`, `.py`, `.swift`, `.toml`, `.ts`, `.json`, `.md`, `.csv` | `read_text` per [../app_sdk/fs.md](../app_sdk/04-fs.md) | `write(path, bytes, if_match)` |
+| Code editor | `.rs`, `.py`, `.swift`, `.toml`, `.ts`, `.json`, `.md`, `.csv` | `read_text` per [../app_sdk/04-fs.md](../app_sdk/04-fs.md) | `write(path, bytes, if_match)` |
 | Markdown viewer | `.md` | `read_text` | none |
 | Image viewer | `.png`, `.jpg`, `.gif`, `.webp`, `.svg` | `View::image(FileRef::latest(p))` | none |
 | Audio player | `.wav`, `.mp3`, `.flac`, `.ogg` | `View::media(.., kind)` with `FileRef` | none |
@@ -25,14 +25,14 @@ flowchart LR
 
 1. Markdown, image, audio, and video viewers are defaults for their listed types.
 2. An explicit open-with choice overrides the default.
-3. Media extensions need no WASM byte path: the host view follows the file and fetches bytes outside WASM per [../app_sdk/fs.md](../app_sdk/04-fs.md).
-4. The code editor writes with `if_match`: a stale etag fails with `changed` and changes nothing per [../app_sdk/fs.md](../app_sdk/04-fs.md).
+3. Media extensions need no WASM byte path: the host view follows the file and fetches bytes outside WASM per [../app_sdk/04-fs.md](../app_sdk/04-fs.md).
+4. The code editor writes with `if_match`: a stale etag fails with `changed` and changes nothing per [../app_sdk/04-fs.md](../app_sdk/04-fs.md).
 5. A worker-side change after open requires explicit conflict resolution.
-6. Browser requests use the session forward defined by [port-forwarding.md](05-port-forwarding.md).
+6. Browser requests use the session forward defined by [05-port-forwarding.md](05-port-forwarding.md).
 
 ## Contract use
 
-Methods, errors, size limits, and `FileRef` semantics are owned by [../app_sdk/fs.md](../app_sdk/04-fs.md) and are not restated here.
+Methods, errors, size limits, and `FileRef` semantics are owned by [../app_sdk/04-fs.md](../app_sdk/04-fs.md) and are not restated here.
 
 | Extension | Shape | Sketch |
 |---|---|---|
@@ -41,8 +41,8 @@ Methods, errors, size limits, and `FileRef` semantics are owned by [../app_sdk/f
 | Code editor | read-write | `read_text(p)`; save with `write(path, bytes, if_match)` |
 
 1. Read-only extensions hold no worker-side state beyond the path in their params.
-2. File content shown in a viewer lives in the typed state tree per FS-21 of [../app_sdk/fs.md](../app_sdk/04-fs.md).
-3. Host-view bytes never enter WASM per [../app_sdk/view-tree.md](../app_sdk/01-view-tree.md).
+2. File content shown in a viewer lives in the typed state tree per FS-21 of [../app_sdk/04-fs.md](../app_sdk/04-fs.md).
+3. Host-view bytes never enter WASM per [../app_sdk/01-view-tree.md](../app_sdk/01-view-tree.md).
 
 ## Open-with resolution
 

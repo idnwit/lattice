@@ -27,11 +27,11 @@ sequenceDiagram
 
 - PC-2: Pairing trust facts and the canonical flow come from [../core/06-system-model.md](../core/06-system-model.md#pairing-in-essence); this file owns presentation only.
 - PC-3: Connection and path semantics come from [../core/01-connectivity.md](../core/01-connectivity.md) and [../core/02-reliable.md](../core/02-reliable.md).
-- PC-3: Session lifecycle facts come from [../core/06-system-model.md](../core/06-system-model.md#a-sessions-lifecycle).
-- PC-3: Stream recovery comes from [../core/04-sync-protocol.md](../core/04-sync-protocol.md).
-- PC-3: Confirmed-state rendering comes from [../core/05-ui-model.md](../core/05-ui-model.md).
-- PC-3: Relay bootstrap behavior and copy live in [../operations/install-update.md](../operations/01-install-update.md#relay-bootstrap).
-- PC-3: Chrome-level sync copy lives in [navigation-shell.md](00-navigation-shell.md).
+- PC-4: Session lifecycle facts come from [../core/06-system-model.md](../core/06-system-model.md#a-sessions-lifecycle).
+- PC-5: Stream recovery comes from [../core/04-sync-protocol.md](../core/04-sync-protocol.md).
+- PC-6: Confirmed-state rendering comes from [../core/05-ui-model.md](../core/05-ui-model.md).
+- PC-7: Relay bootstrap behavior and copy live in [../operations/01-install-update.md](../operations/01-install-update.md#relay-bootstrap).
+- PC-8: Chrome-level sync copy lives in [00-navigation-shell.md](00-navigation-shell.md).
 
 ## Add worker — desktop
 
@@ -52,8 +52,7 @@ sequenceDiagram
 
 ## Add worker — mobile
 
-- PC-15: Mobile opens `Add worker` from the sessions drawer.
-- PC-16: The mobile flow contains a header, the command step with copy control, the paste field, action, and status line.
+- PC-15: Mobile opens `Add worker` from the sessions drawer with the same two steps as desktop.
 - PC-17: A sheet presentation uses `r/12`, `sp/4` gutters, and a full-width `Add` control.
 
 ## Pairing feedback
@@ -90,16 +89,16 @@ Core owns the semantics of `connecting`, `up`, `stalled`, and `lost`. This secti
 | `stalled` | `<worker> · stalled · <path>` |
 | `lost` | `<worker> · reconnecting · <error code>` |
 
-- PC-18: A relay path appends ` · via <relay host>` to the status-bar copy. PC-19: A stalled link shows no RTT.
+- PC-18: A relay path appends ` · via <relay host>` to the status-bar copy.
+- PC-19: A stalled link shows no RTT.
 
 ## Asleep worker
 
-- PC-20: A platform-reported asleep worker uses the hollow dim ring from `offline` and the label `asleep`. PC-21: The worker panel shows `Asleep. Sessions restore when it wakes.`
+- PC-20: A platform-reported asleep worker uses the hollow dim ring from `offline` and the label `asleep`.
+- PC-21: The worker panel shows `Asleep. Sessions restore when it wakes.`
 - PC-22: The worker panel offers `Wake`.
 
 ## Input-loss notices
-
-The platform owns delivery, queueing, and refusal outcomes. This section owns notice placement, copy, and dismissal.
 
 | Platform report | Notice copy | Action |
 |---|---|---|
@@ -111,8 +110,9 @@ The platform owns delivery, queueing, and refusal outcomes. This section owns no
 - PC-24: The notice never enters terminal output.
 - PC-25: The notice joins the last three input labels with ` · `.
 - PC-26: Additional inputs add ` · …` after the third label.
-- PC-27: Input labels come from [keyboard.md](07-keyboard.md#input-loss-labels).
-- PC-28: A not-delivered notice remains across reconnect until `Dismiss`. PC-29: Closing the instance discards its notice state.
+- PC-27: Input labels come from [07-keyboard.md](07-keyboard.md#input-loss-labels).
+- PC-28: A not-delivered notice remains across reconnect until `Dismiss`.
+- PC-29: Closing the instance discards its notice state.
 
 ## Open questions
 

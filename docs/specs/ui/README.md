@@ -18,14 +18,14 @@ design-system/
 
 | File | Owns |
 |---|---|
-| [navigation-shell.md](00-navigation-shell.md) | Shell chrome, worker rail, panels, regions, and status surfaces |
-| [pairing-connectivity.md](01-pairing-connectivity.md) | Pairing, link-state presentation, recovery, and offline input |
-| [workspace.md](02-workspace.md) | Sessions, tabs, panes, splits, reattach, and workspace behavior |
-| [agent-experience.md](03-agent-experience.md) | Agent lifecycle, views, approvals, overview, and media input |
-| [files-ports-ide.md](04-files-ports-ide.md) | File tree, viewers, browser panes, ports, and IDE access |
-| [settings.md](05-settings.md) | Settings editor, scopes, worker configuration, and CLI copy |
-| [logs.md](06-logs.md) | Log viewer behavior |
-| [keyboard.md](07-keyboard.md) | Canonical chords and platform mapping |
+| [00-navigation-shell.md](00-navigation-shell.md) | Shell chrome, worker rail, panels, regions, and status surfaces |
+| [01-pairing-connectivity.md](01-pairing-connectivity.md) | Pairing, link-state presentation, recovery, and offline input |
+| [02-workspace.md](02-workspace.md) | Sessions, tabs, panes, splits, reattach, and workspace behavior |
+| [03-agent-experience.md](03-agent-experience.md) | Agent lifecycle, views, approvals, overview, and media input |
+| [04-files-ports-ide.md](04-files-ports-ide.md) | File tree, viewers, browser panes, ports, and IDE access |
+| [05-settings.md](05-settings.md) | Settings editor, scopes, worker configuration, and CLI copy |
+| [06-logs.md](06-logs.md) | Log viewer behavior |
+| [07-keyboard.md](07-keyboard.md) | Canonical chords and platform mapping |
 
 ## Boundary
 
@@ -44,7 +44,7 @@ design-system/
 2. UI specs do not redefine native capability contracts.
 3. UI specs name concrete actions, states, and copy.
 4. Mobile behavior lives beside the corresponding desktop flow.
-5. Chord tables live only in [keyboard.md](07-keyboard.md).
+5. Chord tables live only in [07-keyboard.md](07-keyboard.md).
 6. Visual primitives link to `docs/design-system/` instead of copying tokens.
 7. Unresolved interaction choices use `TBD: <question>`.
 

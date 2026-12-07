@@ -3,7 +3,7 @@
 Status: draft
 Owns: user-facing behavior of sessions, tabs, panes, splits, reattach, and the mobile workspace.
 
-Abstract: the workspace is the worker-owned navigation tree rendered on the deck, defined in [../core/05-ui-model.md](../core/05-ui-model.md); the deck never mutates shared state, every intent becomes a worker action and renders only after confirmation. This spec covers what the user sees and does: creating, splitting, closing, and moving panes, reattach after reconnect, and mobile adaptations. Sync mechanics live in [../core/04-sync-protocol.md](../core/04-sync-protocol.md); chords live in [keyboard.md](07-keyboard.md).
+Abstract: the workspace is the worker-owned navigation tree rendered on the deck, defined in [../core/05-ui-model.md](../core/05-ui-model.md); the deck never mutates shared state, every intent becomes a worker action and renders only after confirmation. This spec covers what the user sees and does: creating, splitting, closing, and moving panes, reattach after reconnect, and mobile adaptations. Sync mechanics live in [../core/04-sync-protocol.md](../core/04-sync-protocol.md); chords live in [07-keyboard.md](07-keyboard.md).
 
 Orientation only — hierarchy, regions, and interaction principles are owned by [../core/05-ui-model.md](../core/05-ui-model.md).
 
@@ -99,7 +99,7 @@ Example: `zsh · cargo · vite` or `claude-code needs approval`.
 - WS-34: Sessions are grouped by worker in the drawer.
 - WS-35: Files can open as tabs or as panes in the current tab.
 
-The region switcher itself belongs to [navigation-shell.md](00-navigation-shell.md).
+The region switcher itself belongs to [00-navigation-shell.md](00-navigation-shell.md).
 
 ## Open questions
 

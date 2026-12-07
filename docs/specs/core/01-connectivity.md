@@ -16,19 +16,22 @@ Every peer address has one unified form `peer_id@<chain>`, direct and relayed al
 | Chain form | Meaning |
 |---|---|
 | `peer_id@/ip4/<ip>/udp/<port>` (`ip6` likewise) | direct: the machine's own UDP endpoint |
-| `peer_id@/ip4/<ip>/udp/<port>/relay` | relayed: the endpoint is a relay forwarding to the peer; `relay` is the terminal marker |
+| `peer_id@/ip4/<ip>/udp/<port>/relay` | relayed: a relay forwarding to the peer; `relay` is the terminal marker |
 
 - CX-1: Relayed is not a different kind of address but a chain that happens to traverse a relay; conn_id is relay-internal machinery and never appears in an external address.
 - CX-2: A peer may carry multiple chains — LAN, public, relay — and every chain is a path candidate.
 - CX-3: The layer learns a peer's chains from pair-time contact info, addr-exchange during hole punching, and configuration.
-- CX-4: A relay is optional — a peer with a usable direct chain is reachable without one — and a peer is unreachable only when no usable chain exists, unreachable being the only error condition.
-
+- CX-4: A relay is optional — a peer with a usable direct chain is reachable without one — and a peer is unreachable only when no usable chain exists.
+- CX-28: A direct chain is usable when `up`; a relay chain is usable when the relay connection is live and discovery yields a conn_id for the peer.
+- CX-29: Chains are deduplicated by endpoint elements at install.
 ## Interface upward
 | Item | Contract |
 |---|---|
 | Address | `peer_id` only; never IP, port, or conn_id |
+| `add_chains(peer_id, chains)` | installs or replaces the peer's chain set; pairing, configuration, and addr-exchange feed chains in through it |
+| remove peer | drops the peer's chains and all state |
 | `send(peer_id, bytes)` | fire-and-forget, UDP semantics |
-| receive | `(peer_id, bytes)` unordered, duplicated, or lost |
+| receive | `(peer_id, bytes)` as discrete units, possibly reordered, duplicated, or lost |
 | `path(peer_id)` | read-only `relayed \| direct`, derived from whether the selected chain traverses a relay; no control |
 | `state(peer_id)` | read-only `connecting \| up \| stalled \| lost`; no control |
 
@@ -36,9 +39,10 @@ Every peer address has one unified form `peer_id@<chain>`, direct and relayed al
 - CX-6: One ping per `PING_INTERVAL` per chain per peer serves latency measurement, NAT keepalive, and hole-punch probe at once; no separate probe type exists.
 - CX-7: A pong is sent on the same chain on which its ping arrived, and each chain's liveness is measured independently on its receive direction.
 - CX-8: Selection picks the lowest smoothed RTT among the peer's up chains.
+- CX-26: `send` has no error return — datagrams to a peer with no usable chain are dropped silently, and the state machine is how upper layers learn reachability.
 
 ## Connection state (per peer)
-Connectivity owns connection quality, so it exposes state upward; presentation is owned by [../ui/01-pairing-connectivity.md](../ui/01-pairing-connectivity.md).
+Connectivity owns connection quality, so it exposes state upward; presentation is owned by the UI layer's pairing-connectivity spec.
 
 - CX-9: Confirmed traffic is any valid data or pong datagram received from the peer on any chain.
 - CX-10: State is read-only and informational; it never gates `send`, which accepts datagrams in every state.
@@ -47,24 +51,23 @@ Connectivity owns connection quality, so it exposes state upward; presentation i
 |---|---|---|
 | connecting | initial; no traffic confirmed yet | up (first confirmed traffic), lost (`LOST_TIMEOUT` unconfirmed or no usable chain) |
 | up | traffic confirmed within `FRESH_WINDOW` | stalled (pong misses pass `STALL_THRESHOLD`), lost (`LOST_TIMEOUT` unconfirmed) |
-| stalled | pongs missing beyond `STALL_THRESHOLD` while traffic flows and the chain is not dead | up (fresh confirmation), lost (`LOST_TIMEOUT` unconfirmed) |
-| lost | no traffic confirmed for `LOST_TIMEOUT`, or no usable chain exists | connecting (a usable chain appears) |
-
+| stalled | pongs on the selected chain missing beyond `STALL_THRESHOLD` while traffic flows and the chain is not dead | up (fresh confirmation), lost (`LOST_TIMEOUT` unconfirmed) |
+| lost | no traffic confirmed for `LOST_TIMEOUT`, or no usable chain exists | connecting (any chain becomes usable — a condition, not an event) |
 ## Peer identity and relay contract
 | Message | Content | Reply |
 |---|---|---|
-| connect | `peer_id` + signature | `conn_id: u32` + sender's observed external address |
+| connect | `peer_id` + fresh random nonce + signature over it | `conn_id: u32` + sender's observed external address |
 | discovery | target `peer_id` | target's `conn_id` or not-found |
 | forward | request: dest `conn_id: u32` + bytes; delivery: src `conn_id: u32` + bytes | — |
 
 - CX-11: `peer_id` is a one-to-one encoding of the public key; `encode` and its inverse exist, and the concrete format is a code const.
-- CX-12: At `connect` the peer signs a connect-time challenge with its private key; the relay derives the public key from the sent `peer_id`, verifies the signature, and rejects the connection on failure.
-- CX-13: Forward-request carries the destination conn_id; delivery toward the receiver carries the source conn_id alongside the payload.
-- CX-14: The receiver maps conn_id→peer_id using its own discovery results.
+- CX-12: The connect request carries the nonce and its signature together, so verification needs no extra round trip; the relay derives the public key from the sent `peer_id`, verifies the signature, and rejects the connection on failure.
+- CX-13: Forward-request carries the destination conn_id, delivery toward the receiver carries the source conn_id alongside the payload, and the receiver maps conn_id→peer_id using its own discovery results.
 - CX-15: The relay copies payload bytes verbatim and never inspects them.
 - CX-16: A conn_id is relay-assigned, unique per live registration, and invalidated when that registration disconnects; after the node's own relay reconnect all discoveries are re-run.
-- CX-17: While using a relay, the node keeps the registration alive with a refresh every `RELAY_KEEPALIVE`, independent of per-peer pings.
-- TBD: exact challenge construction?
+- CX-17: While using a relay, the node refreshes the registration every `RELAY_KEEPALIVE` with a lightweight refresh that keeps conn_id stable, independent of per-peer pings.
+- CX-27: A conn_id is meaningful only within the one relay connection it was issued or learned on; discovery results and forwarded-datagram peer attribution are scoped by that relay connection, never globally.
+- CX-30: The node adopts the observed external address from its connect reply as a direct-chain candidate for itself and carries it in addr-exchange payloads.
 
 ## Wire format
 | Tag | Type | Body |
@@ -74,7 +77,7 @@ Connectivity owns connection quality, so it exposes state upward; presentation i
 | 2 | pong | echoed seq + timestamp |
 | 3 | addr-exchange | sender's chains in the unified chain format |
 
-- CX-18: The first payload byte is a connectivity-internal type tag on both relayed and direct chains, stripped before delivery upward and not counted against `MAX_DATAGRAM`; unknown tags are dropped.
+- CX-18: The first payload byte is a connectivity-internal type tag on both relayed and direct chains, counted within `MAX_DATAGRAM` so upper payload capacity is `MAX_DATAGRAM` − 1, stripped before delivery upward; unknown tags are dropped.
 - CX-19: Ping, pong, and addr-exchange are accepted only from sources already associated with the peer: its relay conn_id or an endpoint of its announced chains.
 - CX-20: The ping timestamp comes from a monotonic clock, is echoed verbatim in the pong, and is never wall clock.
 
@@ -89,24 +92,22 @@ Connectivity owns connection quality, so it exposes state upward; presentation i
 | down | initial state of a direct chain; `PONG_TIMEOUT` without pong | punching (addr-exchange), up (any pong revives) |
 | punching | addr-exchange received, no direct pong yet | up (first pong), down (`PONG_TIMEOUT`) |
 | up | first pong received on direct chain | down (`PONG_TIMEOUT`) |
-
 ## Session bootstrap
 ```mermaid
 sequenceDiagram
     A->>Relay: connect
     B->>Relay: connect
-    Note over A,B: reply: conn_id + observed addr#59; then discovery(B) → conn_id_B
+    Note over A,B: reply: conn_id + observed addr, then discovery(B) → conn_id_B
     A->>B: addr-ex fwd, both ways (answered to source conn_id, CX-25)
     A->>B: ping direct — ping IS the punch
     B->>A: pong — direct chain up
 ```
 
 - CX-25: The responder answers addr-exchange directly to the source conn_id; it needs no discovery of its own.
-
 ## Constants
 | Name | Meaning | Value |
 |---|---|---|
-| `MAX_DATAGRAM` | max upper payload bytes per datagram; fits upper-layer handshake datagrams | code const |
+| `MAX_DATAGRAM` | max wire datagram bytes, type tag included; upper payload capacity `MAX_DATAGRAM` − 1 must fit upper-layer handshake datagrams | code const |
 | `PING_INTERVAL`, `PONG_TIMEOUT`, `RELAY_KEEPALIVE` | ping cadence, direct-down timeout, relay refresh | code consts |
 | `RTT_SAMPLES`, `RTT_MARGIN`, `SWITCH_HOLDDOWN`, `FRESH_WINDOW`, `STALL_THRESHOLD`, `LOST_TIMEOUT` | selection and peer-state tuning | code consts |
 

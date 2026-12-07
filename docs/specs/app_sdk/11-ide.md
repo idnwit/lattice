@@ -14,7 +14,7 @@ flowchart LR
 ```
 
 - ID-1: The effect is local to the viewing deck.
-- ID-2: The path is relative to the calling instance's project root per [fs.md](04-fs.md).
+- ID-2: The path is relative to the calling instance's project root per [04-fs.md](04-fs.md).
 - ID-3: The host owns SSH grant prompting, IDE selection, and URI construction.
 - ID-4: The app never receives SSH credentials or worker connection details.
 - ID-5: IDE access implies terminal-equivalent power and requires explicit user approval.
@@ -27,7 +27,7 @@ flowchart LR
 |---|---|
 | `open(path: RelPath)` | Open `path` of the instance's project in an IDE on this deck |
 
-- ID-8: `path` follows the project `RelPath` rules of [fs.md](04-fs.md), and the empty path opens the project root.
+- ID-8: `path` follows the project `RelPath` rules of [04-fs.md](04-fs.md), and the empty path opens the project root.
 - ID-9: Absolute paths are impossible in the API, and the host must preserve project confinement when resolving.
 - ID-10: Calls are fire and forget.
 - ID-11: TBD: does opening a file support line and column positions?

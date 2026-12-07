@@ -54,6 +54,7 @@ Numbered rules:
 - RPC-12: The header is either a call header naming the target method or a channel header carrying the channel-id as u32.
 - RPC-13: A callee reads the header before any other frame and rejects a malformed header by resetting the stream.
 - RPC-14: The exact header encoding is a code-level detail in postcard form; this spec owns only the two cases and their payloads.
+- RPC-25: The stream header is itself one length-prefixed frame, framed exactly like every other message on the stream, so the callee can frame the stream before parsing anything.
 
 ## Framing
 
@@ -93,6 +94,7 @@ The canonical table. Columns: id, name, owner spec, direction, lifetime.
 
 - RPC-22: Ids are assigned by editing this registry; lowest free id wins.
 - RPC-23: A peer opening an unknown channel-id resets the stream.
+- RPC-26: A well-formed call header naming a method the callee does not serve resets that stream and the call fails; method names are namespaced and owned by the spec that registers the channel-id.
 - RPC-24: Two simultaneous opens of the same channel-id yield two independent channels.
 
 ## Open questions

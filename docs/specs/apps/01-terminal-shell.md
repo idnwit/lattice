@@ -3,9 +3,9 @@
 Status: draft
 Owns: the design and implementation contract of the built-in terminal app.
 
-Abstract: the terminal app runs one login shell in a PTY on a worker and syncs the screen to decks. Process spawning, operations, and lifecycle follow [../app_sdk/process.md](../app_sdk/03-process.md). State syncs as a typed-delta tree per [../core/04-sync-protocol.md](../core/04-sync-protocol.md), and input travels as rpc per [../core/03-rpc.md](../core/03-rpc.md).
+Abstract: the terminal app runs one login shell in a PTY on a worker and syncs the screen to decks. Process spawning, operations, and lifecycle follow [../app_sdk/03-process.md](../app_sdk/03-process.md). State syncs as a typed-delta tree per [../core/04-sync-protocol.md](../core/04-sync-protocol.md), and input travels as rpc per [../core/03-rpc.md](../core/03-rpc.md).
 
-- UX: [../ui/workspace.md](../ui/02-workspace.md).
+- UX: `docs/specs/ui/02-workspace.md`.
 - Crate: `crates/apps/terminal`.
 
 ```mermaid
@@ -20,12 +20,12 @@ flowchart LR
 |---|---|
 | Id | `dev.lattice.terminal` |
 | Kind | `terminal` |
-| Spawn | one template: `argv = ["$SHELL", "-l"]` per [../app_sdk/process.md](../app_sdk/03-process.md) |
+| Spawn | one template: `argv = ["$SHELL", "-l"]` per [../app_sdk/03-process.md](../app_sdk/03-process.md) |
 | Params | `cwd`, `cols`, `rows` (zero or absent = 80 × 24) |
 | State | `screen` (rows, cursor, size, title), `scrollback` |
 | Errors | `no_shell`, `bad_size` |
 
-1. The shell starts in the default working directory of [../app_sdk/process.md](../app_sdk/03-process.md).
+1. The shell starts in the default working directory of [../app_sdk/03-process.md](../app_sdk/03-process.md).
 2. The runner ends the instance when the shell exits (`exit`, `Ctrl-D`, crash), and the pane closes.
 3. A process started by hand inside the shell belongs to this instance, and no other app attaches to it.
 4. The runner holds the VT emulator as private memory outside the synced state tree.
@@ -51,7 +51,7 @@ Declared in `src/api.rs` (`TerminalApi`). Input intent reaches the runner as rpc
 
 | Field | Default | Meaning |
 |---|---|---|
-| `cwd` | empty | Working directory of the shell; empty means the default of [../app_sdk/process.md](../app_sdk/03-process.md) |
+| `cwd` | empty | Working directory of the shell; empty means the default of [../app_sdk/03-process.md](../app_sdk/03-process.md) |
 | `cols` | 80 (`DEFAULT_COLS`) | Columns until the first resize; a zero side falls back to the default |
 | `rows` | 24 (`DEFAULT_ROWS`) | Rows until the first resize; a zero side falls back to the default |
 
@@ -70,7 +70,7 @@ One key: `dev.lattice.terminal.font_size`, int, 8–32, default 13, scope `user`
 
 - TBD: what is the default `shell`?
 - TBD: must the emulator size match the PTY size the worker spawns with, and what params type does `app.toml` declare?
-- TBD: does an empty explicit `cwd` override the project-root default (see [../app_sdk/process.md](../app_sdk/03-process.md))?
+- TBD: does an empty explicit `cwd` override the project-root default (see [../app_sdk/03-process.md](../app_sdk/03-process.md))?
 - TBD: what are the scrollback row cap and the trim policy?
 - TBD: does the app lose emulator modes (cursor keys, bracketed paste, title) across a trim, and is a resize nudge after restore enough?
-- TBD: does terminal copy and paste use the clipboard contract of [../app_sdk/clipboard.md](../app_sdk/09-clipboard.md)?
+- TBD: does terminal copy and paste use the clipboard contract of [../app_sdk/09-clipboard.md](../app_sdk/09-clipboard.md)?

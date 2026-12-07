@@ -32,8 +32,6 @@ Inside a worker: `latticed` owns connectivity, sync, and apps; `latticed-proc` o
 
 ## Layer stack
 
-Each layer composes the one below; none redefines a lower one.
-
 | Layer | Spec | Gives |
 |---|---|---|
 | Connectivity | [01-connectivity.md](01-connectivity.md) | Peer identity, datagrams, relay-or-direct, hole-punching |
@@ -41,6 +39,8 @@ Each layer composes the one below; none redefines a lower one.
 | RPC | [03-rpc.md](03-rpc.md) | rpc-call-per-stream, named channels |
 | Sync | [04-sync-protocol.md](04-sync-protocol.md) | Streams syncing state and journals |
 | UI model | [05-ui-model.md](05-ui-model.md) | Layout abstraction decks render |
+
+Each layer composes the one below; none redefines a lower one.
 
 ## Pairing, in essence
 
@@ -66,20 +66,19 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
-    deck->>relay: connect
-    relay->>latticed: relayed
+    deck->>latticed: connect — relay or direct per connectivity
     Note over deck,latticed: QUIC up, authenticated
-    deck->>latticed: open session — actions
+    deck->>latticed: open app instance, attach — actions
     latticed->>latticed-proc: spawn shell
     latticed-proc->>latticed: output, exit
-    latticed-proc->>deck: stream deltas, confirmed state
-    Note over deck,latticed-proc: ✕ network drops ✕ — deck keeps last state visible, processes keep running, journals grow
+    latticed->>deck: snapshot/delta, confirmed state
+    Note over deck,latticed: ✕ network drops ✕ — deck keeps last state visible, processes keep running, journals grow
     deck->>latticed: reconnect
-    latticed-proc->>deck: resync from cursors, resume exactly
+    latticed->>deck: journal replay or snapshot, resume exactly
 ```
 
 - SM-13. `latticed-proc` owns process lifetime; nothing above it can kill a process.
-- SM-14. A reconnecting deck resumes from stream cursors, not from scratch.
+- SM-14. A reconnecting deck resumes via journal replay or snapshot per [04-sync-protocol.md](04-sync-protocol.md).
 - SM-15. A worker reboot loses processes; no survival is guaranteed across reboot.
 
 ## Apps
@@ -93,13 +92,13 @@ An app is one WASM package with two sides: a runner and a viewer.
 - SM-20. v1 ships built-in apps only, and built-ins are trusted.
 - SM-21. Each app instance is isolated state; no memory, state, or processes are shared.
 
-Capabilities are host services the runner and viewer use; contracts live in `../app_sdk/`, per-app behavior in [../apps/](../apps/).
+Capabilities are host services the runner and viewer use; contracts live in the app_sdk specs, per-app behavior in the apps specs.
 
 | Capability | Contract |
 |---|---|
-| Files, key-value, secrets, settings | [fs](../app_sdk/04-fs.md), [kv](../app_sdk/05-kv.md), [secrets](../app_sdk/07-secrets.md), [settings](../app_sdk/08-settings.md) |
-| Processes, ports | [process](../app_sdk/03-process.md), [ports](../app_sdk/06-ports.md) |
-| View tree, input events, clipboard, notify | [view-tree](../app_sdk/01-view-tree.md), [input-events](../app_sdk/02-input-events.md), [clipboard](../app_sdk/09-clipboard.md), [notify](../app_sdk/10-notify.md) |
+| Files, key-value, secrets, settings | app_sdk fs, kv, secrets, settings |
+| Processes, ports | app_sdk process, ports |
+| View tree, input events, clipboard, notify | app_sdk view-tree, input-events, clipboard, notify |
 
 ## Logs
 
@@ -115,3 +114,7 @@ Every node component (`latticed`, `latticed-proc`, deck, relay) writes structure
 - TBD: What does the user see when pairing fails — one error or several?
 - TBD: Is pairing revocable per-node, or only by wiping paired state?
 - TBD: How are third-party store apps sandboxed and permissioned?
+- TBD: Does the pinned set persist across node restart, and where?
+- TBD: Does a relay have its own keypair identity, or none by design?
+- TBD: Can a deck pin another deck (deck-to-deck)?
+- TBD: What does a deck observe for in-flight streams when a worker reboots?

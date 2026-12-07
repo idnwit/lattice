@@ -71,7 +71,7 @@ for p in files:
         if is_structural:
             flush(i)
             # rule 20: numbered rule lines are a single sentence
-            m = re.match(r'^[-*] ([A-Z]{2,3}-\d+)\. (.*)', s)
+            m = re.match(r'^[-*] ([A-Z]{2,3}-\d+)[.:] (.*)', s)
             if m and sentences(m.group(2)) > 1:
                 violations.append(
                     f"{p}:{i}: rule {m.group(1)} has more than one sentence (rule 20)")

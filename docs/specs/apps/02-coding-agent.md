@@ -3,7 +3,7 @@
 Status: draft
 Owns: the design and implementation contract of the built-in coding agent app (claude-code, codex), including the agent state machine (`working`, `waiting`, `idle`, `done`, `error`).
 
-Abstract: one `coding_agent` instance wraps one agent CLI process on a worker and reduces its output into structured typed state. Process behavior follows [../app_sdk/process.md](../app_sdk/03-process.md); state syncs per [../core/04-sync-protocol.md](../core/04-sync-protocol.md) and intent travels as rpc per [../core/03-rpc.md](../core/03-rpc.md). Screens and interactions live in [../ui/agent-experience.md](../ui/03-agent-experience.md).
+Abstract: one `coding_agent` instance wraps one agent CLI process on a worker and reduces its output into structured typed state. Process behavior follows [../app_sdk/03-process.md](../app_sdk/03-process.md); state syncs per [../core/04-sync-protocol.md](../core/04-sync-protocol.md) and intent travels as rpc per [../core/03-rpc.md](../core/03-rpc.md). Screens and interactions live in `docs/specs/ui/03-agent-experience.md`.
 
 The platform treats the agent as an app like any other and never special-cases it.
 
@@ -19,7 +19,7 @@ flowchart LR
 |---|---|
 | Id | TBD: `dev.lattice.coding-agent`? |
 | Kind | `coding_agent` |
-| Spawn | the agent CLI through a template of [../app_sdk/process.md](../app_sdk/03-process.md); exact argv TBD per agent |
+| Spawn | the agent CLI through a template of [../app_sdk/03-process.md](../app_sdk/03-process.md); exact argv TBD per agent |
 | Views | TTY view and Visual view, independent |
 
 1. Structured events describe prompts, tools, plans, permissions, and completion.
@@ -30,7 +30,7 @@ flowchart LR
 
 ## Agent states
 
-This spec is the single owner of agent state semantics; [../ui/agent-experience.md](../ui/03-agent-experience.md) references them.
+This spec is the single owner of agent state semantics; `docs/specs/ui/03-agent-experience.md` references them.
 
 | State | Meaning |
 |---|---|
@@ -90,4 +90,4 @@ Agent instance state may expose:
 - TBD: what image size and format limits apply?
 - TBD: how does an agent declare support for voice input?
 - TBD: what is the checkpoint or rewind mechanism?
-- TBD: which app_sdk contracts does the agent app use, such as [../app_sdk/fs.md](../app_sdk/04-fs.md) for `files_touched` display, [../app_sdk/clipboard.md](../app_sdk/09-clipboard.md), or [../app_sdk/notify.md](../app_sdk/10-notify.md)?
+- TBD: which app_sdk contracts does the agent app use, such as [../app_sdk/04-fs.md](../app_sdk/04-fs.md) for `files_touched` display, [../app_sdk/09-clipboard.md](../app_sdk/09-clipboard.md), or [../app_sdk/10-notify.md](../app_sdk/10-notify.md)?

@@ -59,6 +59,6 @@ TBD: does export include rotated files?
 
 ## Relationship to other files
 
-- Settings may expose log-related app settings through [settings.md](05-settings.md).
-- Workspace panes can host log viewers through [workspace.md](02-workspace.md).
-- Chords for log viewer actions belong in [keyboard.md](07-keyboard.md) once defined.
+- Settings may expose log-related app settings through [05-settings.md](05-settings.md).
+- Workspace panes can host log viewers through [02-workspace.md](02-workspace.md).
+- Chords for log viewer actions belong in [07-keyboard.md](07-keyboard.md) once defined.
