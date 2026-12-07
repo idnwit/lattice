@@ -61,6 +61,7 @@ sequenceDiagram
 - SM-10. The pinned set is the node's full trust database; a node connects only to pinned peers.
 - SM-11. Connections authenticate purely by pinned keys; the handshake check is owned by [02-reliable.md](02-reliable.md).
 - SM-12. Setup needs no open ports, copied SSH keys, or manual forwarding.
+- SM-25. The deck is always the dialer: workers never initiate connections to decks, and the worker needs no deck chains.
 
 ## A session's lifecycle
 
