@@ -14,10 +14,12 @@ use std::time::Duration;
 
 use lattice_app::{AppId, AppsAction, InstanceId, InstancePhase, InstanceRecord, Replica};
 use lattice_app_terminal::{Input, TermParams, TermState, TerminalApiClient};
-use lattice_deck_core::{PairedWorker, PairingServer, PendingInvite, StateUpdate, WorkerLink};
+use lattice_deck_core::{
+    PAIR_TIMEOUT, PairedWorker, StateUpdate, WorkerLink, pair_worker, parse_connect_info,
+};
 use lattice_key::{NodeKey, SecretKeyBytes};
+use lattice_link::LinkHandle;
 use lattice_quic::{QuicConn, QuicTransport};
-use lattice_sync_proto::Contact;
 use tokio::time::{Instant, timeout_at};
 
 /// Upper bound for one step (a debug build compiles the terminal runner at boot).
@@ -120,7 +122,7 @@ fn env<'a>(cmd: &'a mut Command, dir: &Path) -> &'a mut Command {
         .env("SHELL", "/bin/sh")
         // The shell outlives the dir by a moment on hang-up: no history file to write.
         .env("HISTFILE", "/dev/null")
-        // The worker's contact is `127.0.0.1:<port>` (specs/01-pairing.md, Addresses).
+        // The worker's contact is `127.0.0.1:<port>` (specs/core/01-connectivity.md, Addresses).
         .env("LATTICE_ADVERTISE_IP", "127.0.0.1")
         .env_remove("LATTICE_RELAY")
         .env_remove("LATTICE_CONFIG")
@@ -206,57 +208,59 @@ impl Daemons {
         worker.wait().unwrap();
     }
 
-    /// The deck side of pairing: an invite for `contact` (the deck's, on `transport`), then
-    /// `lattice add-deck` with the code on stdin. Returns the worker the deck saved. Checks
-    /// both sides hold the other (specs/01-pairing.md, CLI rules 2–3, rule 9).
-    pub(crate) async fn pair(&self, transport: &QuicTransport, contact: Contact) -> PairedWorker {
-        let saved = std::sync::Mutex::new(None);
-        let (mut server, _invites) = PairingServer::new(
-            "test-deck".to_owned(),
-            |w: &PairedWorker| {
-                *saved.lock().unwrap() = Some(w.clone());
-                Ok(())
-            },
-            |_: &PairedWorker| {},
-        );
-        let secret = lattice_sync_proto::PairSecret::new([3; 32]);
-        let mut invite = PendingInvite::new(secret);
-        invite.registered(contact);
-        let code = invite.code().unwrap();
-        server.set_invite(invite);
+    /// The deck side of pairing: `lattice pair` prints connect info, the deck connects to the
+    /// worker through `lattice-conn` on `link` and `transport`, and pairs. Returns the worker
+    /// the deck saved. Checks the worker allowlisted the deck, and that the connect info is
+    /// single use (specs/core/01-connectivity.md, CLI rule 1, rules 9 and 11).
+    pub(crate) async fn pair(&self, transport: &QuicTransport, link: &LinkHandle) -> PairedWorker {
         let mut cli = Command::new(self.out.join("lattice"));
         env(&mut cli, &self.dir)
-            .args(["add-deck", "--name", "build-01"])
-            .stdin(Stdio::piped())
+            .args(["pair", "--name", "build-01"])
             .stdout(Stdio::piped());
         let mut cli = Killed(cli.spawn().unwrap());
-        // The code goes on stdin only (CLI rule 1).
-        let mut stdin = cli.0.stdin.take().unwrap();
-        std::io::Write::write_all(&mut stdin, format!("{code}\n").as_bytes()).unwrap();
-        drop(stdin);
-        let sleep = || tokio::time::sleep(lattice_sync_proto::PAIR_TIMEOUT);
-        let status = tokio::select! {
-            e = lattice_deck_core::serve_pairings(transport, server, sleep) => panic!("deck stopped: {e:?}"),
-            status = tokio::time::timeout(STEP, cli.exited()) => status.expect("add-deck did not exit"),
-        };
-        // It printed a few lines and exited: the pipe holds them all.
+        let status = tokio::time::timeout(STEP, cli.exited())
+            .await
+            .expect("lattice pair did not exit");
         let mut text = String::new();
         let mut stdout = cli.0.stdout.take().unwrap();
         std::io::Read::read_to_string(&mut stdout, &mut text).unwrap();
-        assert!(status.success(), "add-deck failed: {text}");
-        let worker = saved
-            .into_inner()
-            .unwrap()
-            .expect("the deck saved the worker");
-        assert!(
-            text.contains("paired with deck \"test-deck\""),
-            "out={text}"
-        );
+        assert!(status.success(), "lattice pair failed: {text}");
+        let info = parse_connect_info(&text).expect("connect info on stdout");
+
+        async fn try_pair(
+            link: &LinkHandle,
+            transport: &QuicTransport,
+            info: &lattice_sync_proto::ConnectInfo,
+            deck: lattice_key::NodeId,
+        ) -> Result<Result<PairedWorker, String>, String> {
+            let conn = lattice_conn::connect(link, transport, info.contact())
+                .await
+                .map_err(|e| e.code().to_owned())?;
+            let sleep = tokio::time::sleep(PAIR_TIMEOUT);
+            Ok(pair_worker(&conn, info, deck, "test-deck", |_| Ok(()), sleep).await)
+        }
+        let deck = deck_key().node_id();
+        let worker = loop {
+            // The daemon may still bind or register: connect until it answers.
+            match try_pair(link, transport, &info, deck).await {
+                Ok(Ok(worker)) => break worker,
+                Ok(Err(code)) => panic!("pairing refused: {code}"),
+                Err(_) => tokio::time::sleep(Duration::from_millis(200)).await,
+            }
+        };
         assert_eq!(worker.name, "build-01");
         let decks = std::fs::read_to_string(self.dir.join("data/worker/decks")).unwrap();
         assert!(
             decks.contains(&deck_key().node_id().to_string()),
             "allowlisted"
+        );
+        let again = try_pair(link, transport, &info, deck)
+            .await
+            .expect("connects again");
+        assert_eq!(
+            again.unwrap_err(),
+            "pair.denied",
+            "the pair-key is single use"
         );
         worker
     }

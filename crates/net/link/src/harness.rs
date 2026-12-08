@@ -217,9 +217,9 @@ impl Pipe {
         self.nodes.get(i).map(|n| n.addr)
     }
 
-    /// Relay `r`'s address and id.
-    pub fn relay(&self, r: usize) -> Option<(SocketAddr, NodeId)> {
-        self.relays.get(r).map(|r| (r.addr(), r.id()))
+    /// Relay `r`'s address.
+    pub fn relay(&self, r: usize) -> Option<SocketAddr> {
+        self.relays.get(r).map(MemRelay::addr)
     }
 
     /// The virtual time.

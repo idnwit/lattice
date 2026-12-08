@@ -113,6 +113,8 @@ pub fn start(name: &str) -> (Daemon, Conn) {
     let sock = dir.join("proc.sock");
     let child = Command::new(env!("CARGO_BIN_EXE_latticed-proc"))
         .env(SOCKET_ENV, &sock)
+        // The daemon's file log (spec 12) goes to the test dir, never to the user's data dir.
+        .env("LATTICE_DATA_DIR", &dir)
         .spawn()
         .unwrap();
     let daemon = Daemon { child, dir };

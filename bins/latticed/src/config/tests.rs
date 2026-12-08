@@ -76,13 +76,7 @@ fn refused_requests_leave_the_file_unchanged() {
             },
             "config.parse",
         ),
-        (
-            Request::AddDeck {
-                code: "c".into(),
-                name: None,
-            },
-            "control.unsupported",
-        ),
+        (Request::Pair { name: None }, "control.unsupported"),
     ];
     for (req, want) in cases {
         let name = format!("{req:?}");
@@ -108,59 +102,79 @@ fn replace_with_the_right_hash_keeps_the_text() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-fn relay_id(seed: u8) -> NodeId {
-    lattice_key::NodeKey::from_secret(lattice_key::SecretKeyBytes::new([seed; 32])).node_id()
-}
-
-/// specs/10-settings.md, rule 39: the first contact writes `relay.id` and
-/// `relay.pinned_for`, and the resolved plan uses the pin from then on.
+/// D65, specs/features/settings.md, rules 31b and 37–40: `relay.id` and `relay.pinned_for` lines
+/// of an old file are ignored; nothing writes them again.
 #[test]
-fn first_contact_writes_the_pin() {
+fn old_pin_lines_are_ignored_and_never_written() {
     let (root, mut store) = store("pin");
     let path = root.join("worker/config.toml");
-    std::fs::write(&path, "[relay]\naddr = \"udp://relay.example.com:7400\"\n").unwrap();
-    store.reload();
-    let at: HostPort = "relay.example.com:7400".parse().unwrap();
-    assert_eq!(store.pin_first_contact(&at, relay_id(5)), Ok(true));
-    let text = std::fs::read_to_string(&path).unwrap();
-    let want = format!(
+    let old = format!(
         "[relay]\naddr = \"udp://relay.example.com:7400\"\nid = \"{}\"\npinned_for = \"relay.example.com:7400\"\n",
-        relay_id(5)
+        "ab".repeat(32)
     );
-    assert_eq!(text, want);
-    let pinned = lattice_control::RelayId::Pinned(relay_id(5));
-    assert!(
-        matches!(store.current().relay(), lattice_control::RelayPlan::Relay { id, .. } if *id == pinned)
-    );
+    std::fs::write(&path, &old).unwrap();
+    store.reload();
+    let relay = store.current().relay().clone();
+    assert_eq!(relay.to_string(), "udp://relay.example.com:7400");
     assert_eq!(
-        store.pin_first_contact(&at, relay_id(6)),
-        Ok(false),
-        "never re-pinned"
+        std::fs::read_to_string(&path).unwrap(),
+        old,
+        "reload writes nothing"
+    );
+    let got = entries(store.handle(Request::ConfigSet {
+        key: "name".into(),
+        value: "w".into(),
+    }));
+    assert_eq!(got.len(), 1);
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        text, "name = \"w\"\n\n[relay]\naddr = \"udp://relay.example.com:7400\"\n",
+        "the next write drops the old lines"
     );
     std::fs::remove_dir_all(root).unwrap();
 }
 
-/// specs/10-settings.md, rules 37–38: no pin over an explicit id, and none for a relay
-/// the config no longer names.
+/// D65, specs/features/settings.md, rules 38 and 44: a relay URL with an id and the removed keys
+/// are refused, and the file stays.
 #[test]
-fn first_contact_never_overwrites_or_pins_another_relay() {
+fn the_relay_id_form_and_keys_are_refused() {
     let (root, mut store) = store("pin-refused");
     let path = root.join("worker/config.toml");
-    let at: HostPort = "relay.example.com:7400".parse().unwrap();
-    let explicit = format!(
-        "[relay]\naddr = \"udp://{}@relay.example.com:7400\"\n",
-        relay_id(1)
-    );
-    let other = "[relay]\naddr = \"udp://other.example.com:7400\"\n".to_owned();
-    for (name, text) in [("explicit id", explicit), ("another relay", other)] {
-        std::fs::write(&path, &text).unwrap();
-        store.reload();
-        assert_eq!(
-            store.pin_first_contact(&at, relay_id(5)),
-            Ok(false),
-            "case={name}"
-        );
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "case={name}");
+    std::fs::write(&path, "name = \"a\"\n").unwrap();
+    let with_id = format!("udp://{}@relay.example.com:7400", "ab".repeat(32));
+    let cases = [
+        (
+            Request::ConfigSet {
+                key: "relay.addr".into(),
+                value: with_id,
+            },
+            "config.invalid_value",
+        ),
+        (
+            Request::ConfigSet {
+                key: "relay.id".into(),
+                value: "ab".repeat(32),
+            },
+            "config.unknown_key",
+        ),
+        (
+            Request::ConfigReset {
+                key: "relay.id".into(),
+            },
+            "config.unknown_key",
+        ),
+        (
+            Request::ConfigReset {
+                key: "relay.pinned_for".into(),
+            },
+            "config.unknown_key",
+        ),
+    ];
+    for (req, want) in cases {
+        let name = format!("{req:?}");
+        assert_eq!(store.handle(req), Reply::failed(want), "case={name}");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text, "name = \"a\"\n", "case={name}");
     }
     std::fs::remove_dir_all(root).unwrap();
 }

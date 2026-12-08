@@ -1,0 +1,92 @@
+# 01 — Workspace
+
+Status: draft
+Owns: user-facing manipulation of the workspace — creation, split, close, move, resize, focus, reattach, and mobile adaptation — generic across all app types.
+
+Abstract: the workspace is the user-visible surface of the layout hierarchy owned by [../core/05-ui-model.md](../core/05-ui-model.md); this spec defines only how the user manipulates it, never its structure. The workspace interaction invariant: the deck never mutates shared state, every user intent becomes a worker action, and the workspace renders only confirmed state — no rule here depends on what runs inside a pane. Sync mechanics live in [../core/04-sync-protocol.md](../core/04-sync-protocol.md); chords live in `02-input.md`.
+
+## The interaction invariant
+
+- WS-1: The deck never applies a workspace edit locally; it sends an intent and renders the confirmed result.
+- WS-2: Every manipulation in this spec follows WS-1, with no exceptions.
+- WS-3: With no usable worker link, edits are refused with a message and nothing is queued.
+- WS-4: The last confirmed layout stays visible while a link is stalled or offline.
+
+## Creation
+
+The user creates three kinds of objects: sessions, tabs, and panes. What a pane then hosts is chosen from the installed apps, independent of the workspace mechanics. Instance-mode terms follow [../app_sdk/00-instance-modes.md](../app_sdk/00-instance-modes.md).
+
+- WS-5: `+ Session` creates a session on the active worker.
+- WS-6: `+` in the tab bar opens the new-tab menu of installed apps.
+- WS-7: `+` in a pane switcher opens an app picker.
+- WS-8: Choosing an entry sends the create or attach intent of its instance mode, and the tab or pane appears only when confirmed.
+- WS-9: A pane with no content shows the empty state and an `Open in this pane` action.
+- WS-10: Closing an empty pane needs no confirmation.
+
+## Manipulating panes
+
+The manipulation set is split, close, move, and resize; each follows the interaction invariant.
+
+- WS-11: Split right and split down create empty panes with app pickers.
+- WS-12: A pane id is `<tab>.<pane>` and appears in its header.
+- WS-13: A pane belongs to one worker; layouts never span workers.
+- WS-14: Moving a pane reorders or re-nests it within its tab only after confirmation.
+- WS-15: Resizing a pane updates the rendered divider only after confirmation.
+- WS-16: Closing the last pane placement of a pane-mode instance asks confirmation with inline `Close` and `Cancel` because that close intent also ends the instance.
+- WS-17: Closing a tab asks once for all its panes.
+- WS-18: After close confirmation, the pane shows `closing` until deletion is confirmed.
+- WS-19: Destructive kill actions need confirmation and are owned by `03-feedback`-adjacent session menus; the workspace owns only their layout result.
+- WS-20: Closing the deck never destroys pane content, which lives on the worker.
+- WS-21: Closing a project-mode or worker-mode attachment removes only its placement; the instance keeps running.
+
+## Reattach after reconnect
+
+Reattach runs when a worker link comes up, including reconnects. The user sees the confirmed state render in place — nothing they had open is lost visually.
+
+- WS-22: Panes already shown before the disconnect re-render their confirmed state; none close or reset.
+- WS-23: Reattach restores exactly confirmed placement records and never infers placements from live instances.
+- WS-24: Restored placements appear in confirmed workspace order and use the app name.
+- WS-25: A placement whose instance is closing, missing, or incompatible shows platform state rather than creating a replacement instance.
+- WS-26: The previously active tab stays active when it still exists.
+
+## Focus model
+
+- WS-27: Exactly one pane per workspace holds focus and receives input.
+- WS-28: Focus moves between panes of the active tab and never crosses tabs implicitly.
+- WS-29: The focused pane carries a visible focus treatment distinct from selection.
+- WS-30: Focus, scroll position, and active tab are device-local and survive reattach.
+- WS-31: Focus switches to the newly created pane only when the user created it deliberately.
+
+## Disconnected and stale content
+
+`03-feedback` owns state semantics and copy; this spec owns only the pane-level presentation.
+
+- WS-32: A pane whose link is stalled keeps its last confirmed content visible, dimmed, with a stalled border treatment.
+- WS-33: A pane whose worker is offline keeps its last confirmed content visible and refuses input.
+- WS-34: Content state uses shape plus hue plus text, never hue alone.
+- WS-35: A failed pane keeps its content visible until the user closes it.
+
+## Mobile workspace
+
+Mobile shows one pane at a time; the manipulation set is unchanged and remapped to gestures.
+
+- WS-36: Splits become swipeable pages, and the switcher shows position as `pane n/m`.
+- WS-37: `+` in the pane switcher opens an `Add pane` sheet.
+- WS-38: A long-press on a tab opens tab actions in a sheet.
+- WS-39: Destructive entries sit last in sheets with danger styling.
+- WS-40: Drag manipulation of dividers is absent; resize is a fixed set of page arrangements (TBD: which arrangements?).
+- WS-41: Sessions are grouped by worker in the drawer.
+
+## Illustrative example
+
+Example only, not normative: a terminal app filling a pane — the workspace treats it identically to any other app; only the viewer inside differs.
+
+## Open questions
+
+- TBD: how does the picker distinguish creating a pane-mode instance from attaching to an existing one?
+- TBD: what is the exact resize gesture set on desktop and mobile?
+- TBD: what is the maximum number of panes per tab?
+- TBD: what are the exact dimmed and border treatments for stalled panes — tokens or new entries?
+- TBD: does moving a pane across tabs within one session exist, or only within a tab?
+- TBD: what happens to focus when the focused pane closes?
+- TBD: what are the mobile page arrangements for WS-40?

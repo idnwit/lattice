@@ -12,16 +12,16 @@
 //!   ([`Workspace::instances`]). Nothing here closes a failed instance.
 //!
 //! - Reattach: the first `worker/apps` state after each link-up opens a tab for each listed
-//!   instance no pane shows, with a viewer from its package ([`apps`]; specs/03-sessions.md,
+//!   instance no pane shows, with a viewer from its package ([`apps`]; specs/features/workspaces-sessions.md,
 //!   rules 20–26).
 //!
 //! - Switch: each worker keeps its viewers and tabs; a switch parks the old worker's and
-//!   brings the new one's back ([`park`]; specs/01-pairing.md, UI rule 13).
+//!   brings the new one's back ([`park`]; specs/core/01-connectivity.md, UI rule 13).
 //!
 //! Viewers live here, not in the link: they outlast a link that ends. Without a link,
 //! `create` fails with `deck.offline`, input is dropped, and closes wait for the next link.
 //! Input while stalled or down shows in its pane's notice ([`Notices`];
-//! specs/02-connectivity.md › Input notice).
+//! specs/core/01-connectivity.md › Input notice).
 //!
 //! The deck never sees PTY bytes: only state and deltas.
 
@@ -132,7 +132,7 @@ impl Instances {
     }
 
     /// What a new link resubscribes to: each live viewer's instance at the version it holds
-    /// (specs/02-connectivity.md, Reconnect rule 11).
+    /// (specs/core/01-connectivity.md, Reconnect rule 11).
     pub(crate) fn held(&self) -> Vec<(u64, Option<u64>)> {
         self.viewers
             .iter()

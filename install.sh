@@ -14,13 +14,13 @@
 # otherwise), --no-service (do not install the worker services).
 # Each binary has its own version: a binary whose `--version` equals the channel's
 # versions.txt is kept, every other one is downloaded and its sha256 checked. The deck is
-# always replaced (docs/specs/10-settings.md, Install rules 53a-53h; D62).
+# always replaced (docs/specs/features/install-update.md rules 53a-53h; D62).
 # Env: LATTICE_VERSION, LATTICE_BIN_DIR, LATTICE_APP_DIR, LATTICE_RELAY (flags win);
 # LATTICE_RELEASES_URL (a mirror laid out like GitHub releases).
 # Worker: the relay goes into config.toml through `lattice config set relay.addr` (an existing
 # config.toml is never changed), then latticed-proc and latticed run as user services:
 # systemd user units lattice-proc.service and lattice-daemon.service on Linux, LaunchAgents
-# dev.lattice.proc and dev.lattice.daemon on macOS (docs/specs/10-settings.md, Install).
+# dev.lattice.proc and dev.lattice.daemon on macOS (docs/specs/features/install-update.md).
 # A running latticed-proc of another build version becomes the new binary in place, without
 # ending a session; the replaced binary stays as latticed-proc.prev (docs/architecture/14-proc-state.md).
 # latticed restarts only when it or latticed-proc was replaced, or latticed-proc upgraded.
@@ -178,9 +178,9 @@ run() {
   [ "$dry_run" = 1 ] || "$@"
 }
 
-# --- Worker relay (docs/specs/10-settings.md, Install rules 47-53) ---
+# --- Worker relay (docs/specs/features/install-update.md rules 47-53) ---
 
-# The data dir, resolved as latticed resolves it (docs/specs/01-pairing.md, Files).
+# The data dir, resolved as latticed resolves it (docs/specs/core/01-connectivity.md, Files).
 data_dir() {
   if [ -n "${LATTICE_DATA_DIR:-}" ]; then echo "$LATTICE_DATA_DIR"
   elif [ "$os" = Darwin ]; then echo "${HOME}/Library/Application Support/lattice"
@@ -248,9 +248,9 @@ configure_relay() {
   done
 }
 
-# --- Worker services (docs/specs/10-settings.md, User services rules 54-58) ---
+# --- Worker services (docs/specs/features/install-update.md rules 54-58) ---
 # Two units: a latticed restart must never take latticed-proc and its PTYs with it.
-# TBD: unit and agent names, file and log locations (docs/specs/10-settings.md, Install).
+# TBD: unit and agent names, file and log locations (docs/specs/features/install-update.md).
 PROC_UNIT="lattice-proc.service"
 DAEMON_UNIT="lattice-daemon.service"
 PROC_LABEL="dev.lattice.proc"
@@ -283,7 +283,7 @@ systemd_unit() {
   cat <<UNIT
 [Unit]
 Description=$1
-Documentation=https://github.com/idnwit/lattice/blob/main/docs/specs/10-settings.md
+Documentation=https://github.com/idnwit/lattice/blob/main/docs/specs/features/install-update.md
 StartLimitIntervalSec=60
 StartLimitBurst=5$3
 
@@ -602,5 +602,5 @@ if [ "$want_worker" = 1 ]; then
   configure_relay
   # Rule 56: --no-service prints how to start both daemons by hand.
   if [ "$no_service" = 1 ]; then manual_start; else services_install; fi
-  echo "see docs/specs/01-pairing.md to pair a deck"
+  echo "see docs/specs/core/01-connectivity.md to pair a deck"
 fi

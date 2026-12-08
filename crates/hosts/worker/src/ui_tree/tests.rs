@@ -1,4 +1,4 @@
-//! 02-sync.md › Shared UI state, rules 6, 7 and 12; specs/03-sessions.md, rules 32, 33, 37.
+//! 02-sync.md › Shared UI state, rules 6, 7 and 12; specs/features/workspaces-sessions.md, rules 32, 33, 37.
 
 use super::*;
 

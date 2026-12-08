@@ -2,9 +2,7 @@
 //! sans-IO pipes, and [`UdpRelay`], the same engine on a UDP socket, as `lattice-relay`
 //! drives it.
 
-use super::key;
 use crate::core::relay::HomeRelay;
-use lattice_key::NodeId;
 use lattice_relay_proto::{DEFAULT_TTL, EngineOutput, Now, RelayEngine, SEND_HEADER_LEN, Token};
 use std::net::SocketAddr;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -13,7 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// Paths rule 7).
 const MAX_DATAGRAM: usize = 1_200 + SEND_HEADER_LEN;
 
-/// An in-process relay with the key of `seed`.
+/// An in-process relay; `seed` draws its cookie secret.
 pub struct MemRelay {
     engine: RelayEngine,
     addr: SocketAddr,
@@ -22,10 +20,10 @@ pub struct MemRelay {
 }
 
 impl MemRelay {
-    /// A relay at `addr` with the key of `seed`.
+    /// A relay at `addr`; `seed` draws its cookie secret.
     pub fn new(addr: SocketAddr, seed: u8) -> Self {
         Self {
-            engine: RelayEngine::new(key(seed).node_id(), DEFAULT_TTL, [seed; 32]),
+            engine: RelayEngine::new(DEFAULT_TTL, [seed; 32]),
             addr,
             seed,
             tokens: 0,
@@ -37,20 +35,15 @@ impl MemRelay {
         self.addr
     }
 
-    /// Its relay id.
-    pub(super) fn id(&self) -> NodeId {
-        key(self.seed).node_id()
-    }
-
-    /// Its home relay config, pinned.
+    /// Its home relay config.
     pub fn home(&self) -> HomeRelay {
-        HomeRelay::new(self.addr, self.id())
+        HomeRelay::new(self.addr)
     }
 
     /// A process restart: every registration and token is forgotten (S8).
     pub fn restart(&mut self) {
         let secret = [self.seed.wrapping_add(1); 32];
-        self.engine = RelayEngine::new(self.id(), DEFAULT_TTL, secret);
+        self.engine = RelayEngine::new(DEFAULT_TTL, secret);
     }
 
     /// Handles one datagram at `now`, wall clock `unix_secs`: its answer or forward, if any.
@@ -81,7 +74,7 @@ pub struct UdpRelay {
 }
 
 impl UdpRelay {
-    /// Binds `bind` and relays there with the key of `seed`. Panics in the task on a
+    /// Binds `bind` and relays there; `seed` draws its cookie secret. Panics in the task on a
     /// datagram over `MAX_DATAGRAM`: a test that sends one fails.
     ///
     /// # Errors
@@ -106,17 +99,12 @@ impl UdpRelay {
             }
         });
         Ok(Self {
-            home: HomeRelay::new(addr, key(seed).node_id()),
+            home: HomeRelay::new(addr),
         })
     }
 
-    /// Its home relay config, pinned.
+    /// Its home relay config.
     pub fn home(&self) -> HomeRelay {
         self.home
-    }
-
-    /// Its address.
-    pub fn addr(&self) -> SocketAddr {
-        self.home.addr()
     }
 }

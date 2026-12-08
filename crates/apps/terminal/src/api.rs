@@ -11,7 +11,7 @@ pub(crate) const DEFAULT_COLS: u16 = 80;
 pub(crate) const DEFAULT_ROWS: u16 = 24;
 
 /// Params of `create`. The default (empty params): the worker's default cwd (`$HOME`) at
-/// 80 by 24. TBD: default `shell` (specs/03-sessions.md rule 12)?
+/// 80 by 24. TBD: default `shell` (specs/features/workspaces-sessions.md rule 12)?
 ///
 /// `cols` and `rows` size the emulator until the first `Resize`; zero or absent means
 /// `DEFAULT_COLS` by `DEFAULT_ROWS` (80 by 24). TBD: must match the PTY size `latticed-proc`

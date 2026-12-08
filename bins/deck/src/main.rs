@@ -10,8 +10,8 @@ fn main() -> std::process::ExitCode {
     const MOBILE: (i32, i32) = (390, 844);
 
     logs();
-    // One deck per data dir (specs/11-control-socket.md, rule 2).
-    // TBD: focus the first instance (specs/11-control-socket.md, Open questions)?
+    // One deck per data dir (specs/core/00-system-model.md, rule 2).
+    // TBD: focus the first instance (specs/core/00-system-model.md, Open questions)?
     // `main` owns the lock: the dir stays held until the process ends.
     let _deck_lock = match lattice_deck::hold_deck_dir(None) {
         Ok(lock) => lock,

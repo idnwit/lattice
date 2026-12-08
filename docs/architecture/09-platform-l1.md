@@ -43,7 +43,7 @@ Contract tests are `#[ignore = "contract: …"]`. Implementing a body un-ignores
 | `lattice-relay` | bin | implemented, tested (UDP loop over `RelayEngine`, localhost exchange test) | 08-infrastructure |
 | `lattice-deck-ui` | ui | implemented, tested (components, layouts, workspace pieces; gallery and PoC headless tests) | 05-deck, design-system, specs/03-sessions |
 | `lattice-deck` | bin | M1 PoC shell (tabs, splits, `+` menu, app picker, close confirmation, mobile pager); WASM viewers and the view-tree interpreter; links no app crate | 05-deck, specs/03-sessions |
-| `lattice` | bin | implemented (`add-deck`, `config`; requests over the control socket) | specs/01-pairing, specs/10-settings, specs/11-control-socket |
+| `lattice` | bin | implemented (`pair`, `config`; requests over the control socket) | specs/01-pairing, specs/10-settings, specs/11-control-socket |
 
 ## App instances (D23–D35)
 
@@ -65,7 +65,7 @@ Deck ⇄ QUIC ⇄ `latticed` (terminal runner) ⇄ `latticed-proc` ⇄ shell, on
 
 Restore check: stop `latticed` and start it again. Shells keep running; instances rebuild from their journals.
 
-A deck that disconnects leaves its instances running (persistent by design). On each link-up the deck reattaches them: every instance in `worker/apps` that no pane shows opens in a new tab, in `iid` order ([specs/03-sessions.md](../specs/03-sessions.md) › Reattach). The user closes a stale one with `⌘W`, as any other pane.
+A deck that disconnects leaves its instances running (persistent by design). On each link-up the deck reattaches them: every instance in `worker/apps` that no pane shows opens in a new tab, in `iid` order ([specs/features/workspaces-sessions.md](../specs/features/workspaces-sessions.md) › Reattach). The user closes a stale one with `⌘W`, as any other pane.
 
 
 

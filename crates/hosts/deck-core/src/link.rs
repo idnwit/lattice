@@ -78,7 +78,7 @@ impl<T: Transport> DeckHost<T> {
 impl<C: Conn> WorkerLink<C> {
     /// Opens the control stream on `conn`, a connection to `worker` that TLS pinned, and
     /// exchanges `Hello` as `local`. For a connection dialed by the dial rule
-    /// (specs/02-connectivity.md, rule 19a).
+    /// (specs/core/01-connectivity.md, rule 19a).
     ///
     /// # Errors
     ///

@@ -43,7 +43,7 @@ fn addr() -> impl Strategy<Value = ObservedAddr> {
 #[derive(Debug, Clone)]
 enum Owned {
     Register(NodeId, [u8; 16], u64, [u8; 64], [u8; 16]),
-    Cookie([u8; 16], [u8; 16], Option<NodeId>),
+    Cookie([u8; 16], [u8; 16]),
     RegOk(Token, ObservedAddr, u16, [u8; 16]),
     Keepalive(Token),
     Pong(ObservedAddr),
@@ -61,10 +61,9 @@ impl Owned {
                 sig: Signature::from_bytes(*sig),
                 cookie: *cookie,
             },
-            Self::Cookie(cookie, nonce, relay_id) => RelayMsg::Cookie {
+            Self::Cookie(cookie, nonce) => RelayMsg::Cookie {
                 cookie: *cookie,
                 nonce: *nonce,
-                relay_id: *relay_id,
             },
             Self::RegOk(token, observed, ttl, nonce) => RelayMsg::RegOk {
                 token: *token,
@@ -97,13 +96,7 @@ fn message() -> impl Strategy<Value = Owned> {
             any::<[u8; 16]>()
         )
             .prop_map(|(n, nonce, ts, sig, c)| Owned::Register(n, nonce, ts, sig, c)),
-        // With and without `relay_id` (Relay invariant 11).
-        (
-            any::<[u8; 16]>(),
-            any::<[u8; 16]>(),
-            proptest::option::of(node_id())
-        )
-            .prop_map(|(c, n, id)| Owned::Cookie(c, n, id)),
+        (any::<[u8; 16]>(), any::<[u8; 16]>()).prop_map(|(c, n)| Owned::Cookie(c, n)),
         (token(), addr(), any::<u16>(), any::<[u8; 16]>())
             .prop_map(|(t, a, ttl, n)| Owned::RegOk(t, a, ttl, n)),
         token().prop_map(Owned::Keepalive),

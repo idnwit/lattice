@@ -93,7 +93,7 @@ A spawned process must see a terminal it can drive, and nothing of the daemons' 
 | Var | Value | Why |
 |---|---|---|
 | `TERM` | `xterm-256color` (proposed) | The `terminal` emulator (`vt100`) implements the xterm control sequences, 256 colors included. Set even when the daemon has no tty |
-| `COLORTERM` | `truecolor` (proposed) | The emulator keeps 24-bit SGR colors, and the viewers draw them (specs/03-sessions.md, Attach rule 14) |
+| `COLORTERM` | `truecolor` (proposed) | The emulator keeps 24-bit SGR colors, and the viewers draw them (specs/features/workspaces-sessions.md, Attach rule 14) |
 | `LATTICE_INSTANCE_ID` | the `iid` | Structured events, below |
 
 TBD: per-template env in `[[spawn]]`, once an app needs a different `TERM`?
@@ -101,7 +101,7 @@ TBD: drop other vars of the terminal that started the daemon (`TERM_PROGRAM`, `T
 
 ## Local IPC (`latticed` ⇄ `latticed-proc`)
 
-- Unix socket `proc.sock` in the per-user runtime dir (specs/01-pairing.md, Files), mode 0700, peer uid check (`SO_PEERCRED` / `getpeereid`).
+- Unix socket `proc.sock` in the per-user runtime dir (specs/core/01-connectivity.md, Files), mode 0700, peer uid check (`SO_PEERCRED` / `getpeereid`).
 - `LATTICE_PROC_SOCK` overrides the path (proposed, experiment).
 - The daemon creates the directory with mode 0700. It refuses to start if a daemon already answers on the socket.
 - Frame: `u32 len | u16 type | u16 flags | TLV payload (u16 tag, u32 len, bytes)`.
@@ -199,7 +199,7 @@ One tag table serves every message:
 ## `latticed`
 
 - Runs one runner per app instance (06-apps.md). Built-in runners are native in M1; WASM from M4.
-- Start order (specs/11-control-socket.md, rule 1):
+- Start order (specs/core/00-system-model.md, rule 1):
   1. Lock: prepare `worker/` (mode 0700, no symlink, own uid) and take the exclusive `flock` on it. Taken: exit with `worker.already_running`.
   2. Key: load `worker/node.key`. Not 32 bytes: exit with `worker.bad_key`, never overwrite it.
   3. Control socket: unlink a stale `worker/latticed.sock`, bind it.
@@ -207,8 +207,8 @@ One tag table serves every message:
   5. Bind QUIC.
   6. Install the cached packages.
   7. Serve.
-- Between steps 1 and 2, `latticed` reads `config.toml`; an invalid file exits with its code (specs/10-settings.md, rule 36). The control socket serves from step 3 on. Step 5 binds at the configured home relay, or direct.
-- `AddDeck` on the control socket waits for step 5: pairing dials the deck on the bound transport (specs/01-pairing.md, rules 5–7).
+- Between steps 1 and 2, `latticed` reads `config.toml`; an invalid file exits with its code (specs/features/settings.md, rule 36). The control socket serves from step 3 on. Step 5 binds at the configured home relay, or direct.
+- `Pair` on the control socket waits for step 5: the pairing is served on the bound transport (specs/core/01-connectivity.md, rules 1–9; D66).
 - The `terminal` runner holds a VT emulator behind `trait Emulator`. Uses `vt100` (pure Rust, no I/O, builds for `wasm32-unknown-unknown`); evaluate `libghostty-vt` later. Not covered yet: concealed text (`SGR 8`), strikeout, buffered synchronized updates.
 - Publishes one stream per state tree, `inst/<iid>/<tree>` (02-sync.md). Decks get the current tree, then changes.
 - **Restart recovery**: `List`, then per journal: new runner from `meta`, `start` with effects dropped, `Subscribe{from_off: start_off}`, replay to `end_off`, then live.

@@ -21,14 +21,6 @@ pub enum TransportError {
     /// ([`CloseReason::Refused`]).
     #[error("refused by peer")]
     Refused,
-    /// A dial through a peer's relay met another relay id than the dialer's pin for it
-    /// (specs/02-connectivity.md, rule 23).
-    #[error("relay id mismatch")]
-    RelayIdMismatch,
-    /// A relay answered with no relay id, and the dialer holds no pin for it
-    /// (specs/02-connectivity.md, rules 19a and 24).
-    #[error("relay sent no id")]
-    RelayNoId,
     /// A datagram exceeds the path limit.
     #[error("datagram too large")]
     DatagramTooLarge,
@@ -45,8 +37,6 @@ impl TransportError {
             Self::IdentityMismatch => "transport.identity_mismatch",
             Self::Closed => "transport.closed",
             Self::Refused => "transport.refused",
-            Self::RelayIdMismatch => "relay.id_mismatch",
-            Self::RelayNoId => "relay.no_id",
             Self::DatagramTooLarge => "transport.datagram_too_large",
             Self::Io(_) => "transport.io",
         }
@@ -56,12 +46,12 @@ impl TransportError {
 /// Why a node closes a connection on purpose. The peer sees it as a [`TransportError`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CloseReason {
-    /// The peer is not allowed here (specs/01-pairing.md, rule 12). The peer's streams fail
+    /// The peer is not allowed here (specs/core/01-connectivity.md, rule 12). The peer's streams fail
     /// with [`TransportError::Refused`].
     Refused,
     /// This side is done with the connection: the generic close, as
     /// [`Transport::shutdown`] sends. The peer's streams fail with [`TransportError::Closed`]
-    /// (01-transport.md, Transport trait rule 2; specs/01-pairing.md, rule 11).
+    /// (01-transport.md, Transport trait rule 2; specs/core/01-connectivity.md, rule 11).
     Done,
 }
 
@@ -89,7 +79,7 @@ pub trait Transport: Send + Sync {
     fn shutdown(&self) -> impl Future<Output = ()> + Send;
 
     /// The host saw an OS network change or a wake. Never blocks; changes coalesce
-    /// (10-netcore.md › Contract; specs/02-connectivity.md, FR2).
+    /// (10-netcore.md › Contract; specs/core/01-connectivity.md, FR2).
     fn network_changed(&self);
 }
 

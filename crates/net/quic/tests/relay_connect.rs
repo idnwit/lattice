@@ -67,10 +67,7 @@ async fn echo_via_relay(at: &str) {
         let _closed = conn.accept_bi().await;
     });
 
-    deck_link
-        .reach(worker_id, relay.addr(), None)
-        .await
-        .unwrap();
+    deck_link.reach(worker_id, relay.addr()).await.unwrap();
     let conn = deck.connect(worker_id).await.unwrap();
     assert_eq!(conn.remote_id(), worker_id);
     assert_eq!(
@@ -91,11 +88,11 @@ async fn echo_via_relay(at: &str) {
 async fn connect_without_a_reachable_relay_is_unreachable() {
     // A bound socket that never answers stands in for a dead relay.
     let silent = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let relay = HomeRelay::new(silent.local_addr().unwrap(), key(100).node_id());
+    let relay = HomeRelay::new(silent.local_addr().unwrap());
     let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
     let (deck, deck_link) = start(LinkConfig::relay(key(2), relay, bind)).await;
     let started = Instant::now();
-    let reached = deck_link.reach(key(1).node_id(), relay.addr(), None).await;
+    let reached = deck_link.reach(key(1).node_id(), relay.addr()).await;
     assert_eq!(reached.unwrap_err(), TransportError::Unreachable);
     assert!(started.elapsed() < Duration::from_secs(7));
     let started = Instant::now();
@@ -104,12 +101,12 @@ async fn connect_without_a_reachable_relay_is_unreachable() {
     assert!(started.elapsed() < Duration::from_millis(500), "at once");
 }
 
-/// specs/10-settings.md, rule 35: a new home relay applies on the live transport.
+/// specs/core/01-connectivity.md › Paths: a new home relay applies on the live transport.
 #[tokio::test]
 async fn a_home_relay_change_re_registers_without_rebinding() {
     // The worker starts at a relay that never answers, then moves to a live one.
     let silent = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let dead = HomeRelay::new(silent.local_addr().unwrap(), key(101).node_id());
+    let dead = HomeRelay::new(silent.local_addr().unwrap());
     let live = spawn_relay_keyed("127.0.0.1:0", 102).await;
     let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
     let (worker, worker_link) = start(LinkConfig::relay(key(1), dead, bind)).await;
@@ -122,7 +119,7 @@ async fn a_home_relay_change_re_registers_without_rebinding() {
         let (_peer, conn) = worker.accept().await.unwrap();
         let _closed = conn.accept_bi().await;
     });
-    deck_link.reach(worker_id, live.addr(), None).await.unwrap();
+    deck_link.reach(worker_id, live.addr()).await.unwrap();
     let conn = deck.connect(worker_id).await.unwrap();
     assert_eq!(conn.remote_id(), worker_id);
 }
@@ -143,7 +140,7 @@ fn serve_one(worker: QuicTransport) {
     });
 }
 
-/// D49, specs/02-connectivity.md rules 19–20: a dialer registers at the target's relay and
+/// D49, specs/core/01-connectivity.md rules 19–20: a dialer registers at the target's relay and
 /// connects there; peers on different home relays connect (16-link-handshake.md, rules
 /// 43–47).
 #[tokio::test]
@@ -156,10 +153,9 @@ async fn peers_on_different_home_relays_connect() {
     let (worker, _worker_link) = start(LinkConfig::relay(key(1), worker_home, bind)).await;
     let (deck, deck_link) = start(LinkConfig::relay(key(2), deck_home, bind)).await;
     let worker_id = worker.local_id();
-    let worker_relay_id = worker_home.relay_id().unwrap();
     serve_one(worker);
     let reached = deck_link
-        .reach(worker_id, worker_home.addr(), Some(worker_relay_id))
+        .reach(worker_id, worker_home.addr())
         .await
         .unwrap();
     assert_eq!(reached.kind(), PathKind::Relay);
@@ -175,14 +171,13 @@ async fn peers_on_different_home_relays_connect() {
     conn.close(CloseReason::Refused);
 }
 
-/// specs/02-connectivity.md rule 21, 01-transport.md Relay rules 25–26: an unpinned home
-/// relay pins the id of its first `COOKIE` and registers.
+/// specs/core/01-connectivity.md rule 21, 01-transport.md Relay rule 25 (D65): a home relay
+/// needs no id; the first `COOKIE` starts the registration.
 #[tokio::test]
-async fn an_unpinned_node_pins_the_relay_id_on_first_contact() {
+async fn a_home_relay_registers_without_an_id() {
     let relay = spawn_relay_keyed("127.0.0.1:0", 112).await;
     let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
-    let unpinned = HomeRelay::unpinned(relay.addr());
-    let (worker, worker_link) = start(LinkConfig::relay(key(1), unpinned, bind)).await;
+    let (worker, worker_link) = start(LinkConfig::relay(key(1), relay, bind)).await;
     let mut status = worker_link.home();
     let registered = status.wait_for(|s| {
         s.is_some_and(|s| matches!(s.registration(), Registration::Registered { .. }))
@@ -192,10 +187,9 @@ async fn an_unpinned_node_pins_the_relay_id_on_first_contact() {
         .unwrap()
         .unwrap()
         .unwrap();
-    assert_eq!(got.relay_id(), relay.relay_id());
     assert!(got.last_ack().is_some(), "the REG_OK is an answer");
     assert_eq!(got.rtt(), None, "no KEEPALIVE yet");
-    // specs/02-connectivity.md, rule 28: `Test relay` over the real socket and relay.
+    // specs/core/01-connectivity.md, rule 28: `Test relay` over the real socket and relay.
     let tested = worker_link.test_home().await.unwrap();
     let sampled = status.wait_for(|s| s.is_some_and(|s| s.rtt().is_some()));
     let now = tokio::time::timeout(Duration::from_secs(5), sampled)
@@ -208,20 +202,17 @@ async fn an_unpinned_node_pins_the_relay_id_on_first_contact() {
     let (deck, deck_link) = start(LinkConfig::relay(key(2), relay, bind)).await;
     let worker_id = worker.local_id();
     serve_one(worker);
-    deck_link
-        .reach(worker_id, relay.addr(), None)
-        .await
-        .unwrap();
+    deck_link.reach(worker_id, relay.addr()).await.unwrap();
     assert_eq!(
         deck.connect(worker_id).await.unwrap().remote_id(),
         worker_id
     );
 }
 
-/// specs/02-connectivity.md rule 23: a peer's relay that shows another id than the pin
-/// fails the dial with `relay.id_mismatch` at its budget (16-link-handshake.md, rule 50).
+/// 16-link-handshake.md, rule 50 (D65): a peer's relay that does not know the node fails the
+/// dial with `transport.unreachable` at its budget, and the registration there ends.
 #[tokio::test]
-async fn a_dial_through_a_relay_with_another_id_fails_with_relay_id_mismatch() {
+async fn a_dial_through_a_relay_without_the_node_fails_unreachable() {
     let (worker_home, deck_home) = (
         spawn_relay_keyed("127.0.0.1:0", 113).await,
         spawn_relay_keyed("127.0.0.1:0", 114).await,
@@ -229,14 +220,12 @@ async fn a_dial_through_a_relay_with_another_id_fails_with_relay_id_mismatch() {
     let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
     let (_deck, deck_link) = start(LinkConfig::relay(key(2), deck_home, bind)).await;
     let started = Instant::now();
-    let reached = deck_link.reach(
-        key(1).node_id(),
-        worker_home.addr(),
-        Some(key(99).node_id()),
-    );
-    let err = reached.await.unwrap_err();
-    assert_eq!(err, TransportError::RelayIdMismatch);
-    assert_eq!(err.code(), "relay.id_mismatch");
+    let err = deck_link
+        .reach(key(1).node_id(), worker_home.addr())
+        .await
+        .unwrap_err();
+    assert_eq!(err, TransportError::Unreachable);
+    assert_eq!(err.code(), "transport.unreachable");
     assert!(started.elapsed() < Duration::from_secs(7));
     let ended = async {
         while deck_link.relay_statuses().len() > 1 {
@@ -245,5 +234,5 @@ async fn a_dial_through_a_relay_with_another_id_fails_with_relay_id_mismatch() {
     };
     tokio::time::timeout(Duration::from_secs(2), ended)
         .await
-        .expect("no registration at the mismatched relay");
+        .expect("no registration at the relay after the failed dial");
 }

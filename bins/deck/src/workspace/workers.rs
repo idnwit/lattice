@@ -1,4 +1,4 @@
-//! Tabs belong to their worker (specs/01-pairing.md, UI rule 13).
+//! Tabs belong to their worker (specs/core/01-connectivity.md, UI rule 13).
 //!
 //! The workspace shows the active worker's tabs; the other workers' wait here, parked, as
 //! they were. A switch parks the shown set and brings the new worker's back, discarding

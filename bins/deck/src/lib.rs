@@ -1,10 +1,10 @@
 #![doc = include_str!("../README.md")]
 
+mod add_worker;
 mod connectivity;
 mod data;
 mod instances;
 mod interp;
-mod invite;
 mod link;
 mod net;
 mod notice;

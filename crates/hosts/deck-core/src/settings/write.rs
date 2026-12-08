@@ -1,21 +1,19 @@
-//! The editor's write of `relay` and `direct` (specs/10-settings.md, rule 29c). Sans-IO.
+//! The editor's write of `direct` (specs/features/settings.md, Connectivity (deck), rule 6). Sans-IO.
 //!
 //! A write edits one line under the `[user]` or `[device]` header, the dotted key
 //! `lattice.connectivity.<key>`, so every other line and comment stays. A value equal to
 //! the next scope down removes the line instead (rule 6). The result must parse and equal
 //! the old file with only that key changed; otherwise nothing is written.
 
-use super::{DeckRelay, DeckSettings, Scope, SettingsError};
+use super::{DeckSettings, Scope, SettingsError};
 
 /// The tables above a Connectivity key, under a scope table.
 const PATH: [&str; 2] = ["lattice", "connectivity"];
 
-/// One Connectivity value the editor writes (rule 29c). Typed, so an invalid value never
-/// reaches the file (rule 5): a relay URL is checked when it parses into [`DeckRelay`].
+/// One Connectivity value the editor writes. Typed, so an invalid value never reaches the
+/// file (rule 5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Setting {
-    /// `lattice.connectivity.relay`.
-    Relay(DeckRelay),
     /// `lattice.connectivity.direct`.
     Direct(bool),
 }
@@ -24,7 +22,6 @@ impl Setting {
     /// The key under `lattice.connectivity`.
     fn key(&self) -> &'static str {
         match self {
-            Self::Relay(_) => "relay",
             Self::Direct(_) => "direct",
         }
     }
@@ -32,16 +29,13 @@ impl Setting {
     /// The TOML value.
     fn value(&self) -> toml::Value {
         match self {
-            Self::Relay(relay) => toml::Value::String(relay.to_string()),
             Self::Direct(on) => toml::Value::Boolean(*on),
         }
     }
 
-    /// The value as TOML text. A canonical relay URL holds no quote or backslash (rule 29),
-    /// and the read-back check refuses any text that parses to another value.
+    /// The value as TOML text.
     fn text(&self) -> String {
         match self {
-            Self::Relay(relay) => format!("\"{relay}\""),
             Self::Direct(on) => on.to_string(),
         }
     }
@@ -52,20 +46,16 @@ impl Setting {
         let user = current.stored(Scope::User);
         let below_device = scope == Scope::Device;
         match self {
-            Self::Relay(relay) => {
-                let user = user.relay().filter(|_| below_device);
-                user.unwrap_or(&DeckRelay::None) == relay
-            }
             Self::Direct(on) => user.direct().filter(|_| below_device).unwrap_or(true) == *on,
         }
     }
 }
 
-/// `text` with `value` written to `scope` (rule 29c).
+/// `text` with `value` written to `scope` .
 ///
 /// # Errors
 ///
-/// [`SettingsError::Parse`] when `text` is not TOML (it is never written, rule 29b);
+/// [`SettingsError::Parse`] when `text` is not TOML (it is never written);
 /// [`SettingsError::Invalid`] when the key is held in a form this edit cannot change.
 pub fn write_setting(text: &str, scope: Scope, value: &Setting) -> Result<String, SettingsError> {
     let mut want: toml::Table = toml::from_str(text).map_err(|_| SettingsError::Parse)?;

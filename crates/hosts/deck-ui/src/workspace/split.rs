@@ -1,4 +1,4 @@
-//! Split tree: layouts are data (specs/03-sessions.md, Model). Gutters are
+//! Split tree: layouts are data (specs/features/workspaces-sessions.md, Model). Gutters are
 //! 1px of `line` showing through.
 
 use nsh_core::prelude::*;

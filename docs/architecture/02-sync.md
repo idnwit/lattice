@@ -68,13 +68,13 @@ The worker owns all shared UI state. A deck is a remote view of it. Every deck s
 1. Each worker serves one `State` stream, `worker/workspaces`, schema version `1`. It holds that worker's workspace list, sessions, tabs, panes (instance ids, positions, splits), and layouts (07-layouts.md).
 2. Only the worker writes `worker/workspaces`. A deck subscribes to it and sends actions. A deck never writes it.
 3. The worker keeps this state on disk, so a `latticed` restart restores it (04-worker.md, Principle rule 2).
-4. A deck keeps only device-local state: focused pane, scroll, window size, and its active worker (specs/01-pairing.md, UI rules 9–13).
+4. A deck keeps only device-local state: focused pane, scroll, window size, and its active worker (specs/core/01-connectivity.md, UI rules 9–13).
 5. A deck without a link to the worker cannot edit. It refuses the action, shows a message, and queues nothing.
 6. The tree is one hierarchy per worker: worker → workspace → session → tab → slot. A layout belongs to one tab of one worker and never spans workers (07-layouts.md).
 7. The worker manages its tree: create, rename, close, reorder. A deck shows a change only after the worker confirms it in the stream.
 8. A deck keeps the `worker/workspaces` stream of every connected worker subscribed, not only the active worker's. A switch of the active worker changes only which tree shows: no resubscribe, no reload.
 9. A stalled or offline worker keeps its last tree on the deck, marked stalled. Its actions are refused with `deck.offline` (rule 5; proposed).
-10. A deck keeps a viewer for every tab of every connected worker (specs/03-sessions.md › Remote view).
+10. A deck keeps a viewer for every tab of every connected worker (specs/features/workspaces-sessions.md › Remote view).
 
 11. On disk (proposed): `worker/workspaces.toml`, next to `config.toml` and `decks`, under the `worker/` lock (mode 0700, exclusive `flock`). Each change is written atomically: a synced temporary file (mode 0600) renamed over the old one. A missing file is an empty tree. Format: TOML, `schema = 1`, then `version` and `next_id`, then `[[workspace]]` (`id`, `name`, `folder`), `[[workspace.session]]` (`id`, `name`), `[[workspace.session.tab]]` (`id`, `name`), and one `layout` table per tab: a 07-layouts `Node` tagged by `kind` (`split`, `tabs`, `stack`, `grid`, `slot`; a `slot` names `app`, `widget` and `iid`). An unknown `schema` fails the load with `ui.schema`, an invalid tree with `ui.invalid`.
 12. Actions (proposed): `workspace.create`, `workspace.rename`, `workspace.delete`, `session.create`, `session.rename`, `session.close`, `session.move`, `tab.create`, `tab.rename`, `tab.close`, `tab.move`, `tab.set_layout`. A workspace is a folder path and an ordered list of sessions; a session an ordered list of tabs; a tab has exactly one layout. Each success raises the tree's `version` by 1. A refused action changes nothing. Refusal codes: `workspace.not_found`, `session.not_found`, `tab.not_found`, `proc.not_found` (a slot names an iid the worker does not run; checked by `tab.create` and `tab.set_layout`), `layout.invalid`, `ui.invalid_name`, `ui.invalid_folder`, `ui.bad_index`, `ui.not_empty` (rule 13).
@@ -83,7 +83,7 @@ The worker owns all shared UI state. A deck is a remote view of it. Every deck s
 TBD: pane actions (split, close, resize) beyond `tab.set_layout`?
 TBD: `ForEach`, `props` and `platform` of the 07-layouts model in the stored tree?
 TBD: the message a refused offline edit shows, and where (design-change.md)?
-Stalled stays a status of its own and shows yellow (owner, proposed; specs/02-connectivity.md › Worker status). TBD: are tree actions refused while stalled, or sent as FR8 sends input?
+Stalled stays a status of its own and shows yellow (owner, proposed; specs/core/01-connectivity.md › Worker status). TBD: are tree actions refused while stalled, or sent as FR8 sends input?
 
 ## Encryption
 
@@ -104,7 +104,7 @@ Stalled stays a status of its own and shows yellow (owner, proposed; specs/02-co
 |---|---|
 | Apps and instances on a worker | `worker/apps` State · actions `create`, `close` (06-apps.md) |
 | Workspaces, sessions, tabs, panes, layouts on a worker | `worker/workspaces` State, schema version `1` · actions in Shared UI state, rule 12 (proposed) |
-| Worker config | `worker/config` State: resolved values, sources, `read_at`. No actions in v1 (specs/10-settings.md) |
+| Worker config | `worker/config` State: resolved values, sources, `read_at`. No actions in v1 (specs/features/settings.md) |
 | Shell (`terminal` instance) | `inst/<iid>/state` State (screen, scrollback) · actions `input`, `resize` |
 | claude-code (`coding_agent` instance) | TBD after M1 |
 | Worker health (`metrics` instance) | `inst/<iid>/state` State (rollups) · TBD: keep `Series` or fold it into typed state? |

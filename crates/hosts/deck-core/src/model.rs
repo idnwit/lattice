@@ -89,7 +89,7 @@ impl WorkerEntry {
 
 /// Everything views render. Updated by link events; read by the UI.
 ///
-/// Sessions, tabs, and split trees land with the session spec work (specs/03-sessions.md)
+/// Sessions, tabs, and split trees land with the session spec work (specs/features/workspaces-sessions.md)
 /// and the layout engine (07-layouts.md).
 #[derive(Debug, Default)]
 pub struct DeckState {

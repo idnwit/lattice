@@ -6,12 +6,12 @@ Sync wire protocol between nodes: messages and their framing.
 
 - Define every sync wire message ([`Message`]) and its framing ([`encode`], [`FrameDecoder`]).
 - Define stream addressing and cursors: [`StreamId`], [`StreamKind`], [`Seq`], [`Have`].
-- Define the pairing contract: the [`Invite`], its code and its [`PairSecret`] (D53).
+- Define the pairing contract: the [`ConnectInfo`] (contact, [`PairId`], [`PairKey`]) and the [`PairMac`] of a pair request (D66).
 - Define [`Contact`], the address `udp://<node id>@host:port` that reaches a node, with
   canonical hosts ([`Host`], [`HostPort`]; D54).
 
-Owner specs: `docs/architecture/02-sync.md` › Wire messages; `docs/specs/01-pairing.md` ›
-Invite code, Contact.
+Owner specs: `docs/architecture/02-sync.md` › Wire messages; `docs/specs/core/01-connectivity.md` ›
+Connect info, Contact.
 
 Not responsible for:
 
@@ -50,22 +50,22 @@ assert!(matches!(dec.next(), Ok(None)));
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-An invite code round-trips through [`Invite::encode`] and [`Invite::decode`]:
+Connect info round-trips through [`ConnectInfo::encode`] and [`ConnectInfo::decode`]:
 
 ```rust
 use lattice_key::{NodeKey, SecretKeyBytes};
-use lattice_sync_proto::{Contact, HostPort, Invite, PairSecret};
+use lattice_sync_proto::{ConnectInfo, Contact, HostPort, PairId, PairKey};
 
-let deck = NodeKey::from_secret(SecretKeyBytes::new([1; 32])).node_id();
+let worker = NodeKey::from_secret(SecretKeyBytes::new([1; 32])).node_id();
 let at = HostPort::from_addr("192.0.2.1:4433".parse()?)?;
-let invite = Invite::new(Contact::new(deck, at), PairSecret::new([2; 32]));
-let code = invite.encode();
-assert_eq!(Invite::decode(&code)?, invite);
+let info = ConnectInfo::new(Contact::new(worker, at), PairId::new([3; 16]), PairKey::new([2; 32]));
+let code = info.encode();
+assert_eq!(ConnectInfo::decode(&code)?, info);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 ## Errors
 
 - [`FrameError`] ends a channel: framing is lost (`sync.too_long`, `sync.malformed`).
-- [`InviteError`] is `pair.invalid_code` either way.
+- [`ConnectInfoError`] is `pair.invalid_code`.
 - [`StreamIdError`], [`ContactError`], [`HostError`]: text that does not parse.

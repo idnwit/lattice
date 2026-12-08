@@ -97,17 +97,17 @@ No reply is bigger than its request: `RESP` 89 and `COOKIE_REPLY` 61 answer a 18
 
 ## Dial flow
 
-`LinkHandle::reach(contact, pin)`, or `Transport::connect(NodeId)` (15-link.md, rule 19). Replaces specs/02-connectivity.md, rule 19a (D54 race) at step 6.
+`LinkHandle::reach(node, addr)`, or `Transport::connect(NodeId)` (15-link.md, rule 19). Replaces specs/core/01-connectivity.md, rule 19a (D54 race) at step 6.
 
 42. Resolve `host` once (rule 19a step 1). Own home relay: wait for its `REG_OK`, then the handshake through `SEND`.
-43. Any other `host:port`, pinned or not, gets one flight (owner decision): an anonymous relay probe (Relay rule 29) and an `INIT`. A relay answers only the probe; the node only the `INIT`. With `direct` off the flight is the probe alone, and a `RESP` from `host:port` is dropped. So a `host:port` that is not a relay fails `transport.unreachable` at `DIAL_BUDGET` (13-path-control.md, rule 37; proposed).
-44. A `COOKIE` continues on the relay. With a pin, the dialer registers only when the `COOKIE`'s relay id equals the pin; another id counts as a mismatch (Relay rule 28). Without one, it registers with the `COOKIE`'s id. Then the handshake runs through `SEND`. So a signed `REGISTER` goes only to an address that answered as a relay, as under D54.
-45. A valid `RESP` means the node answers at `host:port`, directly or through something that forwards for it. The session is direct; the relay leg stops; no pin is learned; `Reached` reports a pin for that `host:port` as wrong, since the dialer no longer uses it as a relay (specs/02-connectivity.md, rule 21a).
-46. A pin learned from a `COOKIE` is reported in `Reached` once the session through that relay is confirmed. The host decides whether to keep it.
+43. Any other `host:port` gets one flight (owner decision): an anonymous relay probe (Relay rule 29) and an `INIT`. A relay answers only the probe; the node only the `INIT`. With `direct` off the flight is the probe alone, and a `RESP` from `host:port` is dropped. So a `host:port` that is not a relay fails `transport.unreachable` at `DIAL_BUDGET` (13-path-control.md, rule 37; proposed).
+44. A `COOKIE` that echoes the probe's nonce continues on the relay: the dialer registers there, with no id to check (D65). Then the handshake runs through `SEND`. So a signed `REGISTER` goes only to an address that answered as a relay, as under D54.
+45. A valid `RESP` means the node answers at `host:port`, directly or through something that forwards for it. The session is direct and the relay leg stops (specs/core/01-connectivity.md, rule 19b step 2a).
+46. Removed with D65: a relay id learned from a `COOKIE` is no longer reported in `Reached`.
 47. A session's relay path sends only while its registration holds a token. After `NetworkChanged`, `connect` waits for the registration's `REG_OK`. An extra registration that ended while the session lives is acquired and registered again first.
 48. No QUIC packet goes out before a session, so one NodeId never has two QUIC legs.
 49. Through a relay, candidates and punching start once the peer is connected (rule 38); `select` upgrades to a direct path and falls back to the relay.
-50. Failure codes: a relay id mismatch gives `relay.id_mismatch`; anything else at the budget gives `transport.unreachable`. A key other than the contact's at `host:port` fails `mac1` there, so it looks unreachable (owner decision, 15-link.md, open question 9).
+50. Failure codes: a dial that does not reach the node at the budget gives `transport.unreachable`. A key other than the contact's at `host:port` fails `mac1` there, so it looks unreachable (owner decision, 15-link.md, open question 9).
 
 ## Exposure
 
@@ -127,7 +127,7 @@ No reply is bigger than its request: `RESP` 89 and `COOKIE_REPLY` 61 answer a 18
 
 ## Future wire changes
 
-- The `REGISTER` signature covers `relay_id`, `nonce`, `ts` and `cookie` with no context prefix (01-transport.md). `CANDIDATES` signs under `lattice/1 candidates`. A prefix for `REGISTER` changes the wire for relays and clients at once, so it waits for the next wire version.
+- The `REGISTER` signature covers `nonce`, `ts` and `cookie` with no context prefix (01-transport.md). `CANDIDATES` signs under `lattice/1 candidates`. A prefix for `REGISTER` changes the wire for relays and clients at once, so it waits for the next wire version.
 
 ## Invariants
 
@@ -146,7 +146,7 @@ Checks per [.rules/verification.md](../../.rules/verification.md). Module: `latt
 11. Every retransmit ends: a dial at `DIAL_BUDGET`, a re-handshake when the peer is no longer held, at the latest at QUIC's idle timeout (rules 28–30). Check: `a_lost_resp_is_retried_from_the_init_until_the_budget`.
 12. A completed handshake pokes the peer's connections on both sides (rule 27). Check (`lattice-quic`): `a_new_session_pokes_both_sides`.
 13. A restart of either side resets every surviving peer's old connection within `TICK` plus 3 RTTs after its `REG_OK`, also on a punched direct path in relay mode (rules 23, 51–52). Check (`lattice-quic`): `a_restarted_acceptor_resets_two_decks`, `a_restarted_dialer_resets_the_old_connection`; with D64 step 7, `a_restart_on_a_punched_path_recovers_through_the_relay`. End to end: `a_paired_instance_survives_a_latticed_restart_over_the_relay` (`lattice-deck-core`).
-14. Dial flow (specs/02-connectivity.md, rule 19b): no QUIC before a session; a signed `REGISTER` only after a matching `COOKIE`; a `RESP` at a pinned `host:port` reports the pin wrong (rules 43–48). Check: `no_quic_before_a_session`, `no_register_before_a_cookie`, `a_direct_answer_at_a_pinned_host_reports_the_pin_wrong`; `latticed` (step 6): `the_pin_follows_the_host_until_a_direct_win`.
+14. Dial flow (specs/core/01-connectivity.md, rule 19b): no QUIC before a session; a signed `REGISTER` only after a matching `COOKIE`; a `RESP` at `host:port` makes the session direct (rules 43–48). Check: `no_quic_before_a_session`, `no_register_before_a_cookie`, `a_direct_answer_at_the_host_is_a_direct_session`.
 15. Punching only for connected peers, within 13-path-control.md, rule 30's volume. Check: `a_grace_peer_never_punches`, proptest `punch_volume_stays_bounded`.
 16. An outage across the rekey moment recovers on the old keys (rules 24–25; S13). Check (`lattice-quic`): `an_outage_across_the_rekey_keeps_the_session`.
 17. An `INIT` whose `static` is not the image of its NodeId is dropped before any peer state; `accept` yields the NodeId whose key ran the handshake (rule 7). Check: `an_init_whose_static_is_not_its_node_id_is_dropped`.

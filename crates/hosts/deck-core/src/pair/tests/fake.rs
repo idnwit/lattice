@@ -1,63 +1,37 @@
-//! An in-memory transport that hands out scripted worker connections.
+//! A scripted worker connection for the deck's pairing round trip.
 
 #![expect(clippy::disallowed_types, reason = "test fake")]
 
 use super::*;
 
-/// How a connection was closed, if it was.
+/// How the connection was closed, if it was.
 pub(super) type Closed = Arc<Mutex<Option<CloseReason>>>;
 
-/// One scripted worker connection: its NodeId, deck ← worker, deck → worker, close slot.
-pub(super) type Scripted = (NodeId, DuplexStream, DuplexStream, Closed);
+/// The deck's end of one connection: `open_bi` hands out the pipes once.
+pub(super) struct FakeConn {
+    pub(super) pipes: Mutex<Option<(DuplexStream, DuplexStream)>>,
+    pub(super) closed: Closed,
+}
 
-/// Hands out the scripted worker connections sent on its channel; closes with it.
-pub(super) struct Workers(pub(super) tokio::sync::Mutex<mpsc::UnboundedReceiver<Scripted>>);
-pub(super) struct Accepted(NodeId, Mutex<Option<(DuplexStream, DuplexStream)>>, Closed);
 pub(super) struct PipeSend(Option<DuplexStream>);
 pub(super) struct PipeRecv(DuplexStream);
 
-impl Transport for Workers {
-    type Conn = Accepted;
-
-    async fn connect(&self, _peer: NodeId) -> Result<Accepted, TransportError> {
-        Err(TransportError::Unreachable)
-    }
-
-    async fn accept(&self) -> Result<(NodeId, Accepted), TransportError> {
-        let next = self.0.lock().await.recv().await;
-        match next {
-            Some((peer, r, w, closed)) => {
-                Ok((peer, Accepted(peer, Mutex::new(Some((r, w))), closed)))
-            }
-            None => Err(TransportError::Closed),
-        }
-    }
-
-    fn local_id(&self) -> NodeId {
-        id(1)
-    }
-
-    async fn shutdown(&self) {}
-
-    fn network_changed(&self) {}
-}
-
-impl Conn for Accepted {
+impl Conn for FakeConn {
     type Send = PipeSend;
     type Recv = PipeRecv;
 
     async fn open_bi(&self) -> Result<(PipeSend, PipeRecv), TransportError> {
-        Err(TransportError::Closed)
-    }
-
-    async fn accept_bi(&self) -> Result<(PipeSend, PipeRecv), TransportError> {
         let (r, w) = self
-            .1
+            .pipes
             .lock()
             .unwrap()
             .take()
             .ok_or(TransportError::Closed)?;
         Ok((PipeSend(Some(w)), PipeRecv(r)))
+    }
+
+    async fn accept_bi(&self) -> Result<(PipeSend, PipeRecv), TransportError> {
+        Err(TransportError::Closed)
     }
 
     fn send_datagram(&self, _bytes: Bytes) -> Result<(), TransportError> {
@@ -77,11 +51,11 @@ impl Conn for Accepted {
     }
 
     fn remote_id(&self) -> NodeId {
-        self.0
+        NodeKey::from_secret(SecretKeyBytes::new([1; 32])).node_id()
     }
 
     fn close(&self, reason: CloseReason) {
-        *self.2.lock().unwrap() = Some(reason);
+        *self.closed.lock().unwrap() = Some(reason);
     }
 }
 

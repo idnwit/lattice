@@ -6,6 +6,7 @@ use lattice_transport::{CloseReason, Conn, RecvStream, SendStream, Transport, Tr
 use tokio::sync::mpsc;
 
 use crate::error::WorkerError;
+use crate::pairing::{Pairing, serve_pairing};
 use crate::policy::PeerPolicy;
 
 /// Messages queued per deck before it counts as too slow and is disconnected.
@@ -34,11 +35,13 @@ pub(super) enum Event {
     Closed { conn: ConnId },
 }
 
-/// Accepts decks until the transport closes; one task per permitted connection.
+/// Accepts decks until the transport closes; one task per permitted connection. A peer the
+/// policy refuses is a pairing connection while `pairing` has one open.
 pub(super) async fn accept_loop<T: Transport + 'static>(
     transport: T,
     policy: PeerPolicy,
     events: mpsc::Sender<Event>,
+    pairing: Option<Pairing>,
 ) -> Result<(), TransportError> {
     let mut next: ConnId = 0;
     loop {
@@ -51,6 +54,15 @@ pub(super) async fn accept_loop<T: Transport + 'static>(
             }
         };
         if !policy.permits(&peer).await {
+            // An unknown NodeId may pair while a pairing is open (specs/core/01-connectivity.md, rule 8).
+            if let Some(pairing) = &pairing
+                && pairing.is_open().await
+            {
+                tracing::info!(?peer, "pairing connection");
+                let pairing = pairing.clone();
+                tokio::spawn(async move { serve_pairing(conn, peer, &pairing).await });
+                continue;
+            }
             tracing::warn!(?peer, "connection refused by policy");
             // Dropping `conn` would not close it: the transport keeps it for reuse (D4).
             conn.close(CloseReason::Refused);
@@ -74,7 +86,7 @@ pub(super) fn accept_ended(
 }
 
 /// One deck connection: the first bi stream it opens is the control stream. It closes as
-/// refused once the policy drops `peer` (specs/01-pairing.md, rule 13).
+/// refused once the policy drops `peer` (specs/core/01-connectivity.md, rule 13).
 async fn serve<C: Conn>(
     conn: C,
     id: ConnId,
@@ -110,7 +122,10 @@ async fn serve<C: Conn>(
         tracing::debug!(conn = id, "core gone before the close event");
     }
     tracing::info!(conn = id, "deck disconnected");
-    drop(conn);
+    // The control stream is the link: once it ends no task accepts another on this
+    // connection, so it must not survive in either reuse table (D4). Close it; the deck's
+    // next connect dials fresh.
+    conn.close(CloseReason::Done);
 }
 
 /// Decodes frames into events until EOF or a framing error.

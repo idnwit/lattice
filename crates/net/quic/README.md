@@ -68,7 +68,7 @@ let (parts, worker_link) = lattice_link::bind(LinkConfig::direct(worker, bind)?)
 let worker = QuicTransport::start(parts)?;
 let (parts, deck_link) = lattice_link::bind(LinkConfig::direct(deck, bind)?).await?;
 let deck = QuicTransport::start(parts)?;
-deck_link.reach(worker.local_id(), worker_link.local_addr(), None).await?;
+deck_link.reach(worker.local_id(), worker_link.local_addr()).await?;
 let conn = deck.connect(worker.local_id()).await?;
 # Ok(()) }
 ```

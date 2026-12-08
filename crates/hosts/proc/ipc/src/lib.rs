@@ -28,7 +28,7 @@ pub const SOCKET_ENV: &str = "LATTICE_PROC_SOCK";
 /// Name of the socket file in the runtime dir.
 const SOCKET_FILE: &str = "proc.sock";
 
-/// The per-user runtime dir both daemons share (specs/01-pairing.md, Files). It holds
+/// The per-user runtime dir both daemons share (specs/core/01-connectivity.md, Files). It holds
 /// `proc.sock` and `worker.addr`.
 ///
 /// `$XDG_RUNTIME_DIR/lattice` when set, else `$TMPDIR/lattice-<uid>`, else

@@ -56,7 +56,7 @@ async fn one_request_gets_one_reply() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// specs/11-control-socket.md, Invariant 2.
+/// specs/core/00-system-model.md, Invariant 2.
 #[tokio::test]
 async fn an_unknown_control_request_is_unsupported() {
     let dir = scratch("unsup");
@@ -89,7 +89,7 @@ async fn another_version_gets_control_version() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// specs/11-control-socket.md, Invariant 3.
+/// specs/core/00-system-model.md, Invariant 3.
 #[tokio::test]
 async fn an_oversized_control_frame_closes_the_connection() {
     let dir = scratch("big");
@@ -102,7 +102,7 @@ async fn an_oversized_control_frame_closes_the_connection() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// specs/11-control-socket.md, Invariant 4.
+/// specs/core/00-system-model.md, Invariant 4.
 #[tokio::test]
 async fn a_control_peer_with_another_uid_is_refused() {
     let dir = scratch("uid");
@@ -112,7 +112,7 @@ async fn a_control_peer_with_another_uid_is_refused() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// specs/11-control-socket.md, Invariant 5 (stale socket half).
+/// specs/core/00-system-model.md, Invariant 5 (stale socket half).
 #[tokio::test]
 async fn a_stale_control_socket_is_replaced() {
     let dir = scratch("stale");
@@ -139,7 +139,7 @@ fn a_socket_path_over_the_limit_fails() {
     );
 }
 
-/// specs/11-control-socket.md, Invariant 7: a fifth connection closes at once, with no
+/// specs/core/00-system-model.md, Invariant 7: a fifth connection closes at once, with no
 /// reply; one that ends frees its slot.
 #[tokio::test]
 async fn extra_connections_close_without_a_reply() {

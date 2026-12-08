@@ -1,13 +1,12 @@
-//! The deck's worker list file `deck/workers` (specs/01-pairing.md, Files). Sans-IO.
+//! The deck's worker list file `deck/workers` (specs/core/01-connectivity.md, Files). Sans-IO.
 //!
 //! One worker per line: `<contact> <name>`, contact in text form
 //! (`udp://<node id>@<host>:<port>`, D54), in pairing order: the last line is the most
 //! recently paired worker, the M1 active one.
 //!
 //! Migration: an M2.9 line `<node id> <old contact> <name>` still reads, with the old
-//! contact `udp://<relay id>@<host>:<port>` or `<ip>:<port>`. The relay id seeds the pin of
-//! that `host:port` ([`legacy_pins`]; specs/10-settings.md, rule 31b). The next write uses
-//! the new form.
+//! contact `udp://<relay id>@<host>:<port>` or `<ip>:<port>`. The relay id is dropped
+//! (specs/features/settings.md, rule 31b; D65). The next write uses the new form.
 
 use lattice_key::NodeId;
 use lattice_sync_proto::{Contact, HostPort, one_line_name};
@@ -15,8 +14,7 @@ use lattice_sync_proto::{Contact, HostPort, one_line_name};
 use crate::pair::PairedWorker;
 
 /// First line written to a new file.
-const HEADER: &str =
-    "# Workers this deck paired with (specs/01-pairing.md). One per line: <contact> <name>";
+const HEADER: &str = "# Workers this deck paired with (specs/core/01-connectivity.md). One per line: <contact> <name>";
 
 /// The paired workers, oldest first.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -52,7 +50,7 @@ impl WorkerList {
     }
 
     /// Adds `worker` last; a worker paired again replaces its line by NodeId and moves last
-    /// with its new contact and name (specs/01-pairing.md, rule 9).
+    /// with its new contact and name (specs/core/01-connectivity.md, rule 9).
     pub fn add(&mut self, worker: PairedWorker) {
         self.workers.retain(|w| w.id() != worker.id());
         self.workers.push(PairedWorker {
@@ -66,7 +64,7 @@ impl WorkerList {
         &self.workers
     }
 
-    /// The most recently paired worker: the M1 active worker (specs/01-pairing.md, UI).
+    /// The most recently paired worker: the M1 active worker (specs/core/01-connectivity.md, UI).
     pub fn latest(&self) -> Option<&PairedWorker> {
         self.workers.last()
     }
@@ -95,7 +93,7 @@ fn parse_m2_9<'a>(id: &str, rest: &'a str) -> Option<(Contact, &'a str)> {
     let node = id.parse::<NodeId>().ok()?;
     let (old, name) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
     let at = match old.strip_prefix("udp://") {
-        // `udp://<relay id>@<host>:<port>`: the relay id is dropped and pinned again.
+        // `udp://<relay id>@<host>:<port>`: the relay id is dropped (D65).
         Some(relay) => relay.split_once('@')?.1,
         None => old,
     };
@@ -103,21 +101,8 @@ fn parse_m2_9<'a>(id: &str, rest: &'a str) -> Option<(Contact, &'a str)> {
     Some((Contact::new(node, at), name))
 }
 
-/// The relay ids of the M2.9 lines in `text`, keyed by their relay `host:port`
-/// (specs/10-settings.md, rule 31b).
-pub(crate) fn legacy_pins(text: &str) -> Vec<(HostPort, NodeId)> {
-    text.lines()
-        .filter_map(|line| {
-            let mut words = line.split_whitespace();
-            words.next()?.parse::<NodeId>().ok()?;
-            let (relay, at) = words.next()?.strip_prefix("udp://")?.split_once('@')?;
-            Some((at.parse().ok()?, relay.parse().ok()?))
-        })
-        .collect()
-}
-
 /// Two-letter rail monogram: first and last character of the name, upper case
-/// (specs/01-pairing.md, Data; `build-01` → `B1`).
+/// (specs/core/01-connectivity.md, Data; `build-01` → `B1`).
 pub fn monogram(name: &str) -> String {
     let mut chars = name.chars().filter(|c| c.is_alphanumeric());
     let first = chars.next();
@@ -173,7 +158,7 @@ mod tests {
         );
     }
 
-    /// specs/01-pairing.md, Invariant 12: M2.9 lines read as the same worker.
+    /// specs/core/01-connectivity.md, Invariant 12: M2.9 lines read as the same worker.
     #[test]
     fn an_m2_9_worker_line_still_reads() {
         let (w, relay) = (id(1), id(9));

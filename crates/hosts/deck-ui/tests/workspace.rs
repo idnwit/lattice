@@ -1,5 +1,5 @@
 //! Headless runs of the workspace PoC: `+` menu, splits with the app
-//! picker, and closing with a confirmation (specs/03-sessions.md, Behavior 11–13).
+//! picker, and closing with a confirmation (specs/features/workspaces-sessions.md, Behavior 11–13).
 
 #![allow(
     dead_code,

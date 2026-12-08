@@ -1,4 +1,4 @@
-//! `direct` off and on, live (13-path-control.md, rule 37; specs/10-settings.md,
+//! `direct` off and on, live (13-path-control.md, rule 37; specs/features/settings.md,
 //! `lattice.connectivity.direct`).
 
 use super::origin::Path;

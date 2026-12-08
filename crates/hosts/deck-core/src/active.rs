@@ -1,4 +1,4 @@
-//! The deck's active worker (specs/01-pairing.md, UI rules 9–12). Sans-IO.
+//! The deck's active worker (specs/core/01-connectivity.md, UI rules 9–12). Sans-IO.
 
 use lattice_key::NodeId;
 

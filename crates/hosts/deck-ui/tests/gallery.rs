@@ -135,6 +135,10 @@ fn desktop_commit_moves_staged_files_into_history() -> Result<(), Box<dyn Error>
     app.wait_for("role:button[Commit 0 files]")?;
     app.press("role:button[Push]")?;
     app.wait_for("text:↑0 ↓0")?;
+    // A push with nothing ahead fails: the line keeps its code (patterns.md › Inline action
+    // result).
+    app.press("role:button[Push]")?;
+    app.wait_for("text:failed · git.nothing_to_push Nothing to push.")?;
     Ok(())
 }
 

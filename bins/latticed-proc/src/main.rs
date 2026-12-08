@@ -6,6 +6,7 @@
 
 mod client;
 mod fanout;
+mod log;
 mod procs;
 mod pty;
 mod requests;
@@ -61,10 +62,20 @@ fn main() -> ExitCode {
 /// Serves on a new socket, or with `--resume` args in the image after an upgrade; then
 /// `latticed-proc.prev` when a region fails its check (rules 16–17).
 fn start(resume: Option<&[OsString]>) -> ExitCode {
+    log::write(
+        log::Level::Info,
+        module_path!(),
+        &format!("start version={}", version()),
+    );
     // Linux: the child subreaper. It survives `execve`; setting it again is harmless.
     #[cfg(target_os = "linux")]
     if let Err(e) = rustix::process::set_child_subreaper(Some(rustix::process::getpid())) {
         eprintln!("latticed-proc: PR_SET_CHILD_SUBREAPER: {e}");
+        log::write(
+            log::Level::Error,
+            module_path!(),
+            &format!("PR_SET_CHILD_SUBREAPER: {e}"),
+        );
         return ExitCode::FAILURE;
     }
     let server = match resume {
@@ -74,6 +85,11 @@ fn start(resume: Option<&[OsString]>) -> ExitCode {
         }
         Some(args) => upgrade::resume(args).map_err(|why| {
             eprintln!("latticed-proc: resume: {why}; trying latticed-proc.prev");
+            log::write(
+                log::Level::Warn,
+                module_path!(),
+                &format!("resume: {why}; trying latticed-proc.prev"),
+            );
             format!("latticed-proc.prev: {}", upgrade::exec_prev(args))
         }),
     };
@@ -81,6 +97,7 @@ fn start(resume: Option<&[OsString]>) -> ExitCode {
         Ok(Ok(())) => ExitCode::SUCCESS,
         Ok(Err(why)) | Err(why) => {
             eprintln!("latticed-proc: {why}");
+            log::write(log::Level::Error, module_path!(), &why);
             ExitCode::FAILURE
         }
     }

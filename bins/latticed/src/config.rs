@@ -1,4 +1,4 @@
-//! `worker/config.toml`, owned by `latticed` (specs/10-settings.md, Worker config).
+//! `worker/config.toml`, owned by `latticed` (specs/features/settings.md, Worker config).
 //!
 //! `latticed` is the only writer while it runs (rule 34): the store holds the `worker/` dir
 //! lock, and its one owner, the worker-files thread (`crate::files`), calls it through
@@ -13,12 +13,10 @@ use lattice_control::{
     ConfigError, ConfigFile, Entry, Key, Layers, Reply, Request, Resolved, file_hash,
 };
 use lattice_files::{DirLock, read_or_empty};
-use lattice_key::NodeId;
-use lattice_sync_proto::HostPort;
 use tokio::sync::watch;
 
 /// How often the file is checked for changes. TBD: the spec sets no reload latency
-/// (specs/10-settings.md, rule 35). Is 1 s right?
+/// (specs/features/settings.md, rule 35). Is 1 s right?
 pub(crate) const CONFIG_POLL: Duration = Duration::from_secs(1);
 
 /// `$LATTICE_CONFIG`, else `<worker dir>/config.toml` (rule 32).
@@ -63,7 +61,7 @@ impl ConfigStore {
         self.resolved.subscribe()
     }
 
-    /// Answers one control request (specs/11-control-socket.md, Messages). Blocking: only
+    /// Answers one control request (specs/core/00-system-model.md, Messages). Blocking: only
     /// the worker-files thread calls it.
     pub(crate) fn handle(&mut self, req: Request) -> Reply {
         let result = match req {
@@ -76,7 +74,7 @@ impl ConfigStore {
             }),
             Request::ConfigReplace { toml, base_hash } => self.replace(&toml, &base_hash),
             // Pairing over the socket lands with D53 (ROADMAP M2.9).
-            Request::AddDeck { .. } => return Reply::failed("control.unsupported"),
+            Request::Pair { .. } => return Reply::failed("control.unsupported"),
         };
         match result {
             Ok(entries) => Reply::Config { entries },
@@ -116,34 +114,6 @@ impl ConfigStore {
         self.write(toml.as_bytes())?;
         self.apply(&file);
         Ok(self.current().entries().to_vec())
-    }
-
-    /// Writes `relay.id` and `relay.pinned_for` after the first contact with the relay at
-    /// `at` showed `id` (specs/10-settings.md, rule 39). Blocking: only the worker-files
-    /// thread calls it.
-    ///
-    /// Decided on the file as it is now, between two queued writes: only while the resolved
-    /// relay is still `at` with no id (`RelayPlan::pin_on_first_contact`). So an explicit
-    /// id or an existing pin is never overwritten (rule 38), and a pin learned for a relay
-    /// the config left since is dropped. Returns whether the pin was written.
-    pub(crate) fn pin_first_contact(
-        &mut self,
-        at: &HostPort,
-        id: NodeId,
-    ) -> Result<bool, ConfigError> {
-        let mut file = parse(&self.read()?)?;
-        let plan = self.layers.resolve(&file).relay().clone();
-        let Some(pin) = plan.pin_on_first_contact(id) else {
-            return Ok(false);
-        };
-        if pin.pinned_for() != at {
-            return Ok(false);
-        }
-        file.set(Key::RelayId, &pin.id().to_string())?;
-        file.set(Key::RelayPinnedFor, &pin.pinned_for().to_string())?;
-        self.write(file.to_toml().as_bytes())?;
-        self.apply(&file);
-        Ok(true)
     }
 
     /// Re-reads the file when it changed (rule 35). A bad file keeps the last valid

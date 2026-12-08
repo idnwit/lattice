@@ -8,7 +8,7 @@ use super::{Cmd, ConnKey, Input, Signal, Value};
 use lattice_transport::{CloseReason, LinkStatus, TransportError};
 use std::time::Duration;
 
-/// `SURVIVE_OUTAGE`, the QUIC idle timeout (10-netcore.md › Timers; specs/02, FR5).
+/// `SURVIVE_OUTAGE`, the QUIC idle timeout (10-netcore.md › Timers; specs/core/01-connectivity.md, FR5).
 const SURVIVE_OUTAGE: Duration = Duration::from_secs(120);
 
 /// The link status side `i` last published for `conn`, else the one its connection

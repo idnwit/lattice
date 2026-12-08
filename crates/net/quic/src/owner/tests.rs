@@ -70,7 +70,7 @@ async fn finish<T: Send + 'static>(
 async fn reach(a: &mut Owner, b: &mut Owner, link: &LinkHandle, tb: &Arc<QuicTransport>) {
     let (b_id, b_addr) = (tb.local_id(), addr_of(b));
     let link = link.clone();
-    let reached = finish(a, b, async move { link.reach(b_id, b_addr, None).await }).await;
+    let reached = finish(a, b, async move { link.reach(b_id, b_addr).await }).await;
     reached.unwrap();
 }
 

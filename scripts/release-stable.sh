@@ -1,5 +1,5 @@
 #!/bin/sh
-# Refreshes the rolling `stable` release (D62; docs/specs/10-settings.md, Install rule 53h):
+# Refreshes the rolling `stable` release (D62; docs/specs/features/install-update.md rule 53h):
 # for each binary package, the assets of its newest release `<package>-vX.Y.Z`, and
 # versions.txt with one `<package> <build version>` line each. Creates `stable` when missing.
 #   scripts/release-stable.sh [FILE...]   # FILEs (install.sh) are uploaded too

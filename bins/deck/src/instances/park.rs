@@ -1,4 +1,4 @@
-//! A switch of the active worker (specs/01-pairing.md, UI rule 13): the old worker's
+//! A switch of the active worker (specs/core/01-connectivity.md, UI rule 13): the old worker's
 //! viewers, view trees and waiting closes park with its tabs, and the new worker's come
 //! back. When its link comes up the deck resubscribes each parked viewer at the version it
 //! holds ([`Instances::held`]), so its panes return as they were. Instance ids are per

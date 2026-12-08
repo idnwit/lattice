@@ -1,4 +1,4 @@
-//! The runtime dir of `latticed` (specs/01-pairing.md, Files).
+//! The runtime dir of `latticed` (specs/core/01-connectivity.md, Files).
 
 use std::path::{Path, PathBuf};
 
@@ -9,7 +9,7 @@ pub(crate) fn uid() -> u32 {
     rustix::process::getuid().as_raw()
 }
 
-/// The per-user runtime dir, shared with `latticed-proc` (specs/01-pairing.md, Files).
+/// The per-user runtime dir, shared with `latticed-proc` (specs/core/01-connectivity.md, Files).
 /// Created with mode 0700 if missing; refused unless private to this user.
 pub(crate) fn runtime_dir() -> anyhow::Result<PathBuf> {
     let dir = crate::private_dir(&lattice_worker::ProcClient::runtime_dir(uid()))?;

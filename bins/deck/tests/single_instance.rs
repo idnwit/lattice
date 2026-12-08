@@ -1,4 +1,4 @@
-//! specs/11-control-socket.md, rule 2 and Invariant 6: one deck per data dir.
+//! specs/core/00-system-model.md, rule 2 and Invariant 6: one deck per data dir.
 
 #[test]
 fn a_second_deck_on_one_data_dir_is_already_running() {

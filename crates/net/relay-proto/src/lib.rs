@@ -14,18 +14,18 @@ mod table;
 
 pub use candidates::{Candidates, MAX_CANDIDATES};
 pub use client::{
-    ClientEvent, ID_MISMATCH_LIMIT, IdError, KEEPALIVE_INTERVAL, REGISTER_FAST, REGISTER_RETRY,
-    RTT_SAMPLE_MAX, RelayClient, SILENCE_LIMIT,
+    ClientEvent, KEEPALIVE_INTERVAL, REGISTER_FAST, REGISTER_RETRY, RTT_SAMPLE_MAX, RelayClient,
+    SILENCE_LIMIT,
 };
 pub use codec::{
     CodecError, Datagram, MsgKind, ObservedAddr, RelayMsg, SEND_HEADER_LEN, Token, classify,
     decode, encode,
 };
-pub use engine::{DEFAULT_TTL, EngineOutput, Now, RelayEngine, Transmit};
+pub use engine::{DEFAULT_TTL, EngineOutput, Now, PeerInfo, RelayEngine, Transmit};
 pub use link::{
     AEAD_TAG_LEN, COOKIE_REPLY_LEN, DATA_MIN_LEN, INIT_LEN, LinkCookieReply, LinkData, LinkInit,
     LinkMsg, LinkResp, RESP_LEN, SessionIndex, UNKNOWN_INDEX_LEN,
 };
 pub use peer::PeerMsg;
-pub use probe::{ProbeAnswer, encode_probe, probe_answer};
+pub use probe::{encode_probe, is_probe_answer};
 pub use record::LinkRecord;

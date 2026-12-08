@@ -1,5 +1,5 @@
 //! Headless runs of the link states: the `stalled` glyph and text, the Link chip, and the
-//! Link notice (specs/02-connectivity.md › Link states, Input notice; components.md).
+//! Link notice (specs/core/01-connectivity.md › Link states, Input notice; components.md).
 
 #![allow(
     dead_code,

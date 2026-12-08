@@ -17,19 +17,13 @@ use crate::settings::model::Key;
 /// What one waiting command stands for: a newer one of the same slot replaces it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Slot {
-    Relay(lattice_deck_core::Scope),
     Direct(lattice_deck_core::Scope),
-    Test,
-    Repin,
     ClearErrors,
 }
 
 fn slot(cmd: &ConnCmd) -> Slot {
     match cmd {
-        ConnCmd::Relay(scope, _) | ConnCmd::Reset(scope, Key::Relay) => Slot::Relay(*scope),
         ConnCmd::Direct(scope, _) | ConnCmd::Reset(scope, Key::Direct) => Slot::Direct(*scope),
-        ConnCmd::Test => Slot::Test,
-        ConnCmd::Repin => Slot::Repin,
         ConnCmd::ClearErrors => Slot::ClearErrors,
     }
 }
@@ -124,10 +118,9 @@ mod tests {
     fn a_newer_command_replaces_its_slot_and_goes_last() {
         let mut line = VecDeque::new();
         let cmds = [
-            ConnCmd::Relay(Scope::User, "udp://a.example.com:7400".to_owned()),
             ConnCmd::Direct(Scope::User, false),
-            ConnCmd::Test,
-            ConnCmd::Reset(Scope::User, Key::Relay),
+            ConnCmd::ClearErrors,
+            ConnCmd::Reset(Scope::User, Key::Direct),
             ConnCmd::Direct(Scope::Device, true),
             ConnCmd::Direct(Scope::User, true),
         ];
@@ -135,8 +128,7 @@ mod tests {
             coalesce(&mut line, cmd);
         }
         let want = [
-            ConnCmd::Test,
-            ConnCmd::Reset(Scope::User, Key::Relay),
+            ConnCmd::ClearErrors,
             ConnCmd::Direct(Scope::Device, true),
             ConnCmd::Direct(Scope::User, true),
         ];

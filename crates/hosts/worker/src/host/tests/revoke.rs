@@ -1,4 +1,4 @@
-//! specs/01-pairing.md, Invariant 10: revocation by editing `worker/decks`.
+//! specs/core/01-connectivity.md, Invariant 10: revocation by editing `worker/decks`.
 
 use super::*;
 use crate::allowlist::Allowlist;

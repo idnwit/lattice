@@ -1,4 +1,4 @@
-//! The input notice of each pane (specs/02-connectivity.md › Input notice). Sans-IO: the
+//! The input notice of each pane (specs/core/01-connectivity.md › Input notice). Sans-IO: the
 //! link owner feeds inputs and link phases; views render [`Notice`]s.
 //!
 //! Per pane (keyed by instance id) the deck keeps two lists: inputs in flight, sent since the
@@ -11,7 +11,7 @@ use lattice_app::view::EventKind;
 
 use crate::reconnect::LinkPhase;
 
-/// Inputs a notice lists under its text (specs/02-connectivity.md › Input notice).
+/// Inputs a notice lists under its text (specs/core/01-connectivity.md › Input notice).
 const NOTICE_INPUTS: usize = 3;
 
 /// How an empty submit shows in the list.
@@ -210,7 +210,7 @@ impl Notices {
 }
 
 /// The label of a UI event that is input, `None` for one that is not (a resize).
-/// TBD (specs/02-connectivity.md › Input notice): key and press labels in the canvas.
+/// TBD (specs/core/01-connectivity.md › Input notice): key and press labels in the canvas.
 pub fn input_label(kind: &EventKind) -> Option<String> {
     match kind {
         EventKind::Submit(text) => Some(text.clone()),

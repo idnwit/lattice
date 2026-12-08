@@ -1,15 +1,14 @@
 //! The link's relay registrations: the home relay and the relays its dials registered at
 //! after a matching `COOKIE` (16-link-handshake.md, rules 41–47; 01-transport.md, Relay
-//! rules 12–28). Each `RelayClient` owns its retry timer.
+//! rules 12–22). Each `RelayClient` owns its retry timer.
 
 use super::origin::{Origin, Path};
 use super::{Delivery, LinkCore, Transmit};
 use crate::core::FailKind;
-use crate::core::relay::{HomeRelay, Registration, RelayError, RelayStatus};
+use crate::core::relay::{HomeRelay, Registration, RelayStatus};
 use crate::core::same_endpoint;
 use lattice_key::NodeId;
-use lattice_relay_proto::{ClientEvent, Datagram, IdError, RelayClient, classify};
-use lattice_transport::TransportError;
+use lattice_relay_proto::{ClientEvent, Datagram, RelayClient, classify};
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -28,23 +27,19 @@ pub(super) struct Regs {
 }
 
 impl Reg {
-    /// The UI status. `home` picks the code of a mismatch: the home relay's pin changed, or
-    /// a peer's address disagrees (specs/02-connectivity.md, rules 22–23).
+    /// The UI status.
     fn status(&self, home: bool) -> RelayStatus {
         let c = &self.client;
-        let registration = match (c.stopped(), c.observed()) {
-            (Some(IdError::Missing), _) => Registration::Failed(RelayError::NoId),
-            (Some(IdError::Mismatched), _) if home => Registration::Failed(RelayError::IdChanged),
-            (Some(IdError::Mismatched), _) => Registration::Failed(RelayError::IdMismatch),
-            (None, Some(observed)) => Registration::Registered {
+        let registration = match c.observed() {
+            Some(observed) => Registration::Registered {
                 observed: observed.addr(),
             },
-            (None, None) => Registration::Registering,
+            None => Registration::Registering,
         };
         let status = if home {
-            RelayStatus::home(self.addr, c.relay_id(), registration)
+            RelayStatus::home(self.addr, registration)
         } else {
-            RelayStatus::new(self.addr, c.relay_id(), registration)
+            RelayStatus::new(self.addr, registration)
         };
         status.with_ack(c.rtt(), c.last_ack())
     }
@@ -56,7 +51,7 @@ impl Regs {
             .iter()
             .map(|h| Reg {
                 addr: h.addr(),
-                client: RelayClient::new(h.relay_id()),
+                client: RelayClient::new(),
             })
             .collect();
         Self {
@@ -78,21 +73,13 @@ impl Regs {
         self.get(relay).is_some_and(|r| r.client.is_registered())
     }
 
-    /// A registration at `addr` for relay `id`, after its `COOKIE` (rule 44). One held
-    /// there with another id refuses.
-    pub(super) fn acquire(&mut self, addr: SocketAddr, id: NodeId) -> Result<(), TransportError> {
-        match self.get(addr) {
-            Some(reg) if reg.client.relay_id().is_some_and(|held| held != id) => {
-                Err(TransportError::RelayIdMismatch)
-            }
-            Some(_) => Ok(()),
-            None => {
-                self.list.push(Reg {
-                    addr,
-                    client: RelayClient::new(Some(id)),
-                });
-                Ok(())
-            }
+    /// A registration at `addr`, after its `COOKIE` (rule 44). One held there stays.
+    pub(super) fn acquire(&mut self, addr: SocketAddr) {
+        if self.get(addr).is_none() {
+            self.list.push(Reg {
+                addr,
+                client: RelayClient::new(),
+            });
         }
     }
 
@@ -115,10 +102,7 @@ impl Regs {
     }
 
     pub(super) fn deadline(&self) -> Option<Duration> {
-        self.list
-            .iter()
-            .filter_map(|r| r.client.next_deadline())
-            .min()
+        self.list.iter().map(|r| r.client.next_deadline()).min()
     }
 
     /// 10-netcore.md, rule 18: an unreachable send makes a registration suspect.
@@ -143,7 +127,7 @@ impl Regs {
         self.home
     }
 
-    /// Registers at `relay` from now on, or at no home relay (specs/10-settings.md,
+    /// Registers at `relay` from now on, or at no home relay (specs/features/settings.md,
     /// rules 29a, 35). `None` ends the home registration: it stays as an extra until
     /// [`Regs::prune`] finds it unused (15-link.md › Handle). Returns whether the home
     /// changed.
@@ -154,36 +138,28 @@ impl Regs {
         }
     }
 
-    /// The same relay with the same id changes nothing; an extra at the new address becomes
-    /// the home registration when its id fits.
+    /// The same relay changes nothing; an extra at the new address becomes the home
+    /// registration.
     fn move_home(&mut self, relay: HomeRelay) -> bool {
-        let id = relay.relay_id();
-        if let Some(home) = self.home.and_then(|h| self.get(h))
-            && same_endpoint(home.addr, relay.addr())
-            && id.is_some()
-            && id == home.client.relay_id()
-        {
+        if self.home.is_some_and(|h| same_endpoint(h, relay.addr())) {
             return false;
         }
         let old = self.home.replace(relay.addr());
-        self.list.retain(|r| {
-            let at_old = old.is_some_and(|o| same_endpoint(o, r.addr));
-            let fits = id.is_none_or(|id| r.client.relay_id() == Some(id));
-            !at_old && !(same_endpoint(r.addr, relay.addr()) && !fits)
-        });
+        self.list
+            .retain(|r| !old.is_some_and(|o| same_endpoint(o, r.addr)));
         if self.get(relay.addr()).is_none() {
             self.list.insert(
                 0,
                 Reg {
                     addr: relay.addr(),
-                    client: RelayClient::new(id),
+                    client: RelayClient::new(),
                 },
             );
         }
         true
     }
 
-    /// Every registration's status, the home relay first (specs/02-connectivity.md, Relay
+    /// Every registration's status, the home relay first (specs/core/01-connectivity.md, Relay
     /// status).
     pub(super) fn statuses(&self) -> Vec<RelayStatus> {
         let is_home = |r: &Reg| self.home.is_some_and(|h| same_endpoint(h, r.addr));
@@ -200,7 +176,7 @@ impl Regs {
         }
     }
 
-    /// A `KEEPALIVE` to `addr` now, while registered there (specs/02-connectivity.md,
+    /// A `KEEPALIVE` to `addr` now, while registered there (specs/core/01-connectivity.md,
     /// rule 28).
     pub(super) fn keepalive_now(&mut self, now: Duration, addr: SocketAddr) -> Option<Transmit> {
         let reg = self.get_mut(addr)?;
@@ -213,19 +189,11 @@ impl Regs {
             })
     }
 
-    /// A `REGISTER` to `addr` is due now (specs/02-connectivity.md, rule 28).
+    /// A `REGISTER` to `addr` is due now (specs/core/01-connectivity.md, rule 28).
     pub(super) fn register_now(&mut self, now: Duration, addr: SocketAddr) {
         if let Some(reg) = self.get_mut(addr) {
             reg.client.suspect(now);
         }
-    }
-
-    /// The relay error of a stopped registration at `addr`.
-    pub(super) fn stopped(&self, addr: SocketAddr) -> Option<TransportError> {
-        Some(match self.get(addr)?.client.stopped()? {
-            IdError::Mismatched => TransportError::RelayIdMismatch,
-            IdError::Missing => TransportError::RelayNoId,
-        })
     }
 }
 
@@ -286,13 +254,7 @@ impl LinkCore {
                 }
             }
             ClientEvent::Registered { .. } => self.registered(now, relay),
-            ClientEvent::Stopped(e) => {
-                tracing::debug!(%relay, error = ?e, "link registration stopped")
-            }
-            ClientEvent::RegisterDue
-            | ClientEvent::IdLearned { .. }
-            | ClientEvent::AddrChanged { .. }
-            | ClientEvent::Pong => {}
+            ClientEvent::RegisterDue | ClientEvent::AddrChanged { .. } | ClientEvent::Pong => {}
         }
         None
     }

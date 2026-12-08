@@ -31,11 +31,11 @@ pub(crate) const ALPN: &[u8] = b"lattice/1";
 pub(crate) const SERVER_NAME: &str = "lattice";
 
 /// QUIC keep-alive, well below [`SURVIVE_OUTAGE`]: peer pings never reach quinn-proto
-/// (specs/02-connectivity.md, Loss detection; 10-netcore.md › Timers; proposed).
+/// (specs/core/01-connectivity.md, Loss detection; 10-netcore.md › Timers; proposed).
 const KEEP_ALIVE: Duration = Duration::from_secs(5);
 
 /// The QUIC idle timeout: a connection with no packet for this long ends, so an outage
-/// this long keeps it (specs/02-connectivity.md, FR5; 10-netcore.md › Timers; D55;
+/// this long keeps it (specs/core/01-connectivity.md, FR5; 10-netcore.md › Timers; D55;
 /// proposed).
 pub(crate) const SURVIVE_OUTAGE: Duration = Duration::from_secs(120);
 

@@ -9,14 +9,13 @@ The deck host: everything a deck does except drawing.
 - Keeps one [`Replica`] per visible app instance: full state plus deltas.
 - Holds the model views render: workers, links, panes, state glyphs ([`DeckState`],
   [`PaneId`], [`Status`]).
-- Runs the deck side of pairing with one in-memory invite ([`PendingInvite`],
-  [`serve_pairings`]; D53).
+- Runs the deck side of pairing: parses pasted connect info and runs the pair request round
+  trip on a connection to the worker ([`parse_connect_info`], [`pair_worker`], [`PairPhase`];
+  D66).
 - Supervises reconnects, sans-IO ([`Link`], [`Backoff`]), and the per-pane input notice
   ([`Notices`]).
 - Reads and writes `<data dir>/deck`: the deck key, paired workers, and the Connectivity keys
   of `deck/settings.toml` ([`DeckFiles`], [`WorkerList`], [`DeckSettings`]).
-- Models the Settings › Connectivity Status block: the home registration, `Test relay`
-  ([`status_block`]).
 
 macOS and iOS share this crate unchanged. Only the views in `lattice-deck` differ.
 
@@ -29,8 +28,8 @@ Not responsible for:
 
 ## Design
 
-Owner specs: `docs/architecture/05-deck.md`, `docs/specs/03-sessions.md`,
-`docs/specs/02-connectivity.md`.
+Owner specs: `docs/architecture/05-deck.md`, `docs/specs/features/workspaces-sessions.md`,
+`docs/specs/core/01-connectivity.md`.
 
 | Item | Role |
 |---|---|
@@ -41,17 +40,15 @@ Owner specs: `docs/architecture/05-deck.md`, `docs/specs/03-sessions.md`,
 | [`DeckState`] | Workers and their links; what views render. |
 | [`PaneId`] | `<tab>.<pane>` ids (`1.2`). |
 | [`Status`] | State glyph values and busiest-child priority. |
-| [`PendingInvite`], [`InvitePhase`] | The deck's one invite and its states. |
-| [`PairingServer`], [`serve_pairings`] | The deck side of pairing (`docs/specs/01-pairing.md`, D53). |
-| [`Invites`], [`InviteChange`] | Commands to the invite's owner, the serving task. |
-| [`Backoff`] | Waits between dials of a lost worker (`docs/specs/02-connectivity.md` › Reconnect). |
+| [`parse_connect_info`], [`pair_worker`] | The deck side of pairing: connect info in, a saved [`PairedWorker`] out (`docs/specs/core/01-connectivity.md`, D66). |
+| [`PairPhase`] | The Add worker popup's state: `Idle`, `Dialing`, `Paired`, `Ended`. |
+| [`Backoff`] | Waits between dials of a lost worker (`docs/specs/core/01-connectivity.md` › Reconnect). |
 | [`Link`], [`LinkPhase`], [`LinkEvent`], [`LinkAction`], [`InputFate`] | The deck's one reconnect supervisor, sans-IO (`docs/architecture/10-netcore.md` › Link (deck)). |
-| [`Notices`], [`Notice`], [`input_label`] | Each pane's input notice while the link is stalled or down (`docs/specs/02-connectivity.md`). |
+| [`Notices`], [`Notice`], [`input_label`] | Each pane's input notice while the link is stalled or down (`docs/specs/core/01-connectivity.md`). |
 | [`DeckFiles`], [`WorkerList`] | The deck key and the paired workers in `<data dir>/deck`. |
 | [`ActiveWorker`] | The worker the deck links to and shows: the latest on start, then the rail's pick. |
-| [`DeckSettings`], [`DeckRelay`], [`Stored`], [`add_pin`], [`remove_pin`] | Connectivity keys of `deck/settings.toml` and relay id pins (`docs/specs/10-settings.md`, rules 29–31a; D54). |
-| [`write_setting`], [`Setting`], [`Scope`] | The editor's write of `relay` and `direct` to one scope (`docs/specs/10-settings.md`, rule 29c). |
-| [`status_block`], [`HomeTracker`], [`RelayTest`], [`StatusBlock`] | The Settings › Connectivity Status block, sans-IO (`docs/specs/02-connectivity.md`, rules 25–28). |
+| [`DeckSettings`], [`Stored`] | Connectivity keys of `deck/settings.toml` (`docs/specs/features/settings.md`, rules 29–29c; D65). |
+| [`write_setting`], [`Setting`], [`Scope`] | The editor's write of `relay` and `direct` to one scope (`docs/specs/features/settings.md`, rule 29c). |
 
 ## Usage
 
@@ -70,12 +67,9 @@ link.subscribe("inst/1/state".parse().unwrap()).await?;
 - [`DeckError`]: `Transport`, `Remote` (`deck.remote`), `Protocol` ([`DeckError::code`]).
 - [`SettingsError`]: `settings.parse`, `settings.invalid` (also a key held in a form the
   editor write cannot change).
-- [`PairDeny`]: why a `PairRequest` was refused; a log code only, the worker sees a close.
-- [`PairingGone`]: every [`Invites`] handle gets it once the serving task returns or drops.
+- [`pair_worker`] returns a stable code: `pair.denied`, `pair.timeout`, the transport's, or the one the save returned.
 
 ## Invariants
 
-- One invite at a time; the first valid `PairRequest` wins its secret
-  (`docs/specs/01-pairing.md`, Invariant 3).
-- [`serve_pairings`] serves at most [`MAX_PAIRING_CONNS`] connections at once and only while
-  the invite is `Waiting`; others close as refused.
+- The deck saves a worker only after `PairOk` (`docs/specs/core/01-connectivity.md`, Invariant 2).
+- The deck has no relay setting and no pairing server (D66).

@@ -69,7 +69,7 @@ fn a_swapped_cookie_breaks_the_signature() {
     };
 
     // The victim's first REGISTER: zero cookie, answered by a COOKIE, never recorded.
-    let first = wire(engine.relay_id, &victim, [1; 16], 1, [0; 16]);
+    let first = wire(&victim, [1; 16], 1, [0; 16]);
     let out = engine.handle(at(Duration::ZERO), home, &first, Token::from_bytes([1; 8]));
     assert!(!is_reg_ok(&out));
     steal(&mut engine, &first, "zero cookie");
@@ -92,7 +92,7 @@ fn register_without_a_valid_cookie_gets_one_and_changes_nothing() {
     let a = key(1);
     let src = addr(1, 1);
     for (name, cookie) in [("none", [0; 16]), ("forged", [9; 16])] {
-        let w = wire(engine.relay_id, &a, [5; 16], 1, cookie);
+        let w = wire(&a, [5; 16], 1, cookie);
         let out = engine.handle(at(Duration::ZERO), src, &w, Token::from_bytes([1; 8]));
         let EngineOutput::Reply(t) = out else {
             panic!("expected COOKIE, case={name}");
@@ -101,7 +101,6 @@ fn register_without_a_valid_cookie_gets_one_and_changes_nothing() {
         let want = RelayMsg::Cookie {
             cookie: engine.cookies.issue(src, 1),
             nonce: [5; 16],
-            relay_id: Some(engine.relay_id),
         };
         assert_eq!(decode(t.bytes()), Ok(want), "case={name}");
     }
@@ -202,9 +201,9 @@ fn no_reply_is_bigger_than_its_request() {
     };
     let mut cases = Vec::new();
 
-    let bare = wire(engine.relay_id, &a, [1; 16], 1, [0; 16]);
+    let bare = wire(&a, [1; 16], 1, [0; 16]);
     let out = engine.handle(at(Duration::ZERO), v6, &bare, Token::from_bytes([1; 8]));
-    cases.push(("COOKIE", size(&out), bare.len(), 65));
+    cases.push(("COOKIE", size(&out), bare.len(), 33));
 
     let reg = register_wire(&engine, &a, [2; 16], 1, v6, 1);
     let out = engine.handle(at(Duration::ZERO), v6, &reg, Token::from_bytes([2; 8]));

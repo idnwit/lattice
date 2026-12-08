@@ -13,7 +13,7 @@ fn uid() -> u32 {
     rustix::process::getuid().as_raw()
 }
 
-/// specs/10-settings.md, Invariant 3: only the `flock` holder writes.
+/// specs/features/settings.md, Invariant 3: only the `flock` holder writes.
 #[test]
 fn config_writes_are_serialized() {
     let root = scratch("serial");
@@ -92,7 +92,7 @@ fn names(dir: &Path) -> Vec<String> {
     names
 }
 
-/// specs/01-pairing.md, Files: writes in flight never share a temporary file.
+/// specs/core/01-connectivity.md, Files: writes in flight never share a temporary file.
 #[test]
 fn writes_in_flight_get_unique_temporary_names() {
     let dir = scratch("unique");
@@ -152,7 +152,7 @@ fn a_write_into_a_missing_dir_fails_and_leaves_nothing() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// specs/01-pairing.md, Files: the lock holder removes crash leftovers of any pid, and
+/// specs/core/01-connectivity.md, Files: the lock holder removes crash leftovers of any pid, and
 /// nothing else.
 #[test]
 fn stale_temporary_files_are_removed_under_the_lock() {
@@ -183,7 +183,7 @@ fn stale_temporary_files_are_removed_under_the_lock() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-/// specs/01-pairing.md, Files: a `FileLock` waits for the one held, in this process too.
+/// specs/core/01-connectivity.md, Files: a `FileLock` waits for the one held, in this process too.
 #[test]
 fn a_file_lock_waits_for_the_holder() {
     let dir = scratch("file-lock");

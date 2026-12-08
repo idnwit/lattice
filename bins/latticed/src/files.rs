@@ -1,5 +1,5 @@
 //! The worker-files owner: one thread owns `worker/config.toml` and the writes of
-//! `worker/decks` (specs/10-settings.md, rule 34; specs/01-pairing.md, rule 13 and Files).
+//! `worker/decks` (specs/features/settings.md, rule 34; specs/core/01-connectivity.md, rule 13 and Files).
 //!
 //! `.rules/architecture.md` › Ownership: the thread reaches the [`ConfigStore`] and the
 //! [`DecksFile`] through `&mut`. Everyone else holds a [`WorkerFiles`] handle: it sends a
@@ -7,14 +7,13 @@
 //! reply. The thread runs one command at a time, in queue order, so writes are serialized.
 //! The sync file I/O runs on this thread, never on the async workers. Once the thread ended,
 //! every call fails at once; none waits forever. [`OwnerEnded`] tells `serve` that it ended
-//! (a panic included), and `latticed` then exits (specs/10-settings.md, rule 34).
+//! (a panic included), and `latticed` then exits (specs/features/settings.md, rule 34).
 
 use std::path::Path;
 
-use lattice_control::{ConfigError, Reply, Request, Resolved};
+use lattice_control::{Reply, Request, Resolved};
 use lattice_files::DirLock;
 use lattice_key::NodeId;
-use lattice_sync_proto::HostPort;
 use lattice_worker::DecksFile;
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -26,20 +25,14 @@ const FILES_QUEUE: usize = 16;
 /// One request to the owner, with its reply.
 #[derive(Debug)]
 enum Cmd {
-    /// A config request of the control socket (specs/11-control-socket.md, Messages).
+    /// A config request of the control socket (specs/core/00-system-model.md, Messages).
     Control {
         req: Request,
         reply: oneshot::Sender<Reply>,
     },
-    /// Reread `config.toml` (specs/10-settings.md, rule 35).
+    /// Reread `config.toml` (specs/features/settings.md, rule 35).
     Reload { reply: oneshot::Sender<()> },
-    /// Write the relay id pin (specs/10-settings.md, rule 39).
-    Pin {
-        at: HostPort,
-        id: NodeId,
-        reply: oneshot::Sender<Result<bool, ConfigError>>,
-    },
-    /// Add a paired deck to `worker/decks` (specs/01-pairing.md, rule 11).
+    /// Add a paired deck to `worker/decks` (specs/core/01-connectivity.md, rule 11).
     AddDeck {
         deck: NodeId,
         name: String,
@@ -96,16 +89,6 @@ impl WorkerFiles {
         self.ask(|reply| Cmd::Reload { reply }).await.is_some()
     }
 
-    /// Writes the first-contact pin ([`ConfigStore::pin_first_contact`]); `None` once the
-    /// owner ended.
-    pub(crate) async fn pin_first_contact(
-        &self,
-        at: HostPort,
-        id: NodeId,
-    ) -> Option<Result<bool, ConfigError>> {
-        self.ask(|reply| Cmd::Pin { at, id, reply }).await
-    }
-
     /// Adds `deck` named `name` to `worker/decks` ([`DecksFile::add`]).
     ///
     /// # Errors
@@ -153,7 +136,7 @@ fn spawn_owner(run: impl FnOnce() + Send + 'static) -> std::io::Result<OwnerEnde
 }
 
 /// Removes the temporary files a crashed writer left in `worker/` and `worker/packages/`
-/// (specs/01-pairing.md, Files). `lock` holds `worker/`. A failure is logged: a leftover only
+/// (specs/core/01-connectivity.md, Files). `lock` holds `worker/`. A failure is logged: a leftover only
 /// takes one temporary name.
 pub(crate) fn remove_leftovers(lock: &DirLock, worker: &Path) {
     for dir in [worker.to_owned(), worker.join("packages")] {
@@ -169,7 +152,7 @@ pub(crate) fn remove_leftovers(lock: &DirLock, worker: &Path) {
     }
 }
 
-/// Polls the config file and applies valid changes (specs/10-settings.md, rule 35). Returns
+/// Polls the config file and applies valid changes (specs/features/settings.md, rule 35). Returns
 /// once the owner ended.
 pub(crate) async fn watch_config(files: WorkerFiles) {
     loop {
@@ -202,9 +185,6 @@ impl Owner {
             Cmd::Reload { reply } => {
                 self.config.reload();
                 reply.send(()).is_ok()
-            }
-            Cmd::Pin { at, id, reply } => {
-                reply.send(self.config.pin_first_contact(&at, id)).is_ok()
             }
             Cmd::AddDeck { deck, name, reply } => reply.send(self.decks.add(deck, &name)).is_ok(),
         };

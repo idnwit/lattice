@@ -105,7 +105,7 @@ impl DirLock {
 }
 
 /// The exclusive `flock` on a lock file, held for one read-modify-write of the file it
-/// guards (specs/01-pairing.md, Files: a writing process serializes its writes). Each
+/// guards (specs/core/01-connectivity.md, Files: a writing process serializes its writes). Each
 /// [`FileLock::exclusive`] opens the file anew, so it also excludes the other threads of
 /// this process. Released when dropped.
 #[derive(Debug)]
@@ -146,7 +146,7 @@ fn is_tmp_name(name: &str) -> bool {
 /// belongs to a write in flight or to a crash of a process with this pid.
 const TMP_TRIES: u32 = 64;
 
-/// Writes `bytes` to `path` atomically (specs/10-settings.md, rule 34; specs/01-pairing.md,
+/// Writes `bytes` to `path` atomically (specs/features/settings.md, rule 34; specs/core/01-connectivity.md,
 /// Files): a fresh temporary file in the same dir (mode 0600), synced, renamed over the old
 /// file, then the dir synced. [`write_tmp`] then [`TmpFile::commit`].
 ///

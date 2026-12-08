@@ -1,4 +1,4 @@
-//! The link task's command queue (specs/02-connectivity.md, rule 12a; architecture.md ›
+//! The link task's command queue (specs/core/01-connectivity.md, rule 12a; architecture.md ›
 //! Ownership: no locks).
 //!
 //! The views hold [`CmdTx`]; the link task owns [`Cmds`]. Views send from NSH callbacks on the
@@ -24,7 +24,7 @@ use tokio::sync::{mpsc, watch};
 use crate::instances::InstanceCmd;
 use crate::os::{OsSeen, Seen};
 
-/// Commands the queue holds (specs/02-connectivity.md, rule 12a).
+/// Commands the queue holds (specs/core/01-connectivity.md, rule 12a).
 pub(crate) const CMD_QUEUE: usize = 256;
 
 /// What the link task does next.

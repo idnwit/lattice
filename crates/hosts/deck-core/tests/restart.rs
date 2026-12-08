@@ -2,13 +2,12 @@
 //! and the instance survives.
 //!
 //! Real processes on 127.0.0.1: `latticed-proc`, `latticed` (relay `none`) twice, and the
-//! `lattice add-deck` CLI. The deck is in-process (`lattice-deck-core` over QUIC, as the deck
-//! GUI runs it): it makes an invite, serves the pairing, saves the worker's contact, and
-//! reaches the worker there, then connects (specs/01-pairing.md, Invite flow). The deck keeps the version it
-//! held before the restart and resumes with it (06-apps.md, Sync to viewers rules 3–5,
-//! 10–11). The same flow over a relay is in `relay.rs`; the shared helpers in `e2e/`.
-
-#![expect(clippy::disallowed_types, reason = "test fake")]
+//! `lattice pair` CLI. The deck is in-process (`lattice-deck-core` over QUIC, as the deck
+//! GUI runs it): it takes the connect info the CLI prints, connects to the worker, pairs,
+//! saves the worker's contact, and links there (specs/core/01-connectivity.md, Pairing flow). The deck
+//! keeps the version it held before the restart and resumes with it (06-apps.md, Sync to
+//! viewers rules 3–5, 10–11). The same flow over a relay is in `relay.rs`; the shared helpers
+//! in `e2e/`.
 
 // Inside `cfg(test)` modules so the helpers get the test lint allowances (clippy.toml).
 #[cfg(test)]
@@ -22,7 +21,6 @@ mod restart {
     use lattice_deck_core::{DeckHost, PairedWorker, WorkerLink};
     use lattice_link::{LinkConfig, LinkHandle};
     use lattice_quic::{QuicConn, QuicTransport};
-    use lattice_sync_proto::{Contact, HostPort};
     use tokio::time::Instant;
 
     use crate::e2e::{Daemons, Relay, STEP, close, deck_key, resume_after_restart, run_terminal};
@@ -50,7 +48,7 @@ mod restart {
         let deadline = Instant::now() + STEP;
         loop {
             let (transport, link) = bind().await;
-            if link.reach(worker.id(), addr, None).await.is_ok() {
+            if link.reach(worker.id(), addr).await.is_ok() {
                 let host = DeckHost::new(transport);
                 let open = host.open_link(worker.id());
                 if let Ok(Ok(link)) = tokio::time::timeout(Duration::from_secs(5), open).await {
@@ -68,10 +66,7 @@ mod restart {
         daemons.start_worker().await;
         // The deck side of pairing at a fresh endpoint.
         let (transport, link) = bind().await;
-        let at = HostPort::from_addr(link.local_addr()).unwrap();
-        let worker = daemons
-            .pair(&transport, Contact::new(deck_key().node_id(), at))
-            .await;
+        let worker = daemons.pair(&transport, &link).await;
         drop(transport);
         let want = format!("127.0.0.1:{}", daemons.port);
         assert_eq!(

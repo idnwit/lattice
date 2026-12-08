@@ -1768,8 +1768,6 @@ dependencies = [
  "clap",
  "lattice-control",
  "lattice-files",
- "lattice-key",
- "lattice-sync-proto",
  "rustix",
  "tokio",
  "tracing-subscriber",
@@ -1841,6 +1839,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-conn"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "lattice-key",
+ "lattice-link",
+ "lattice-sync-proto",
+ "lattice-transport",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "lattice-control"
 version = "0.1.1"
 dependencies = [
@@ -1860,6 +1871,7 @@ version = "0.2.0"
 dependencies = [
  "lattice-app",
  "lattice-builtin-apps",
+ "lattice-conn",
  "lattice-deck-core",
  "lattice-deck-ui",
  "lattice-files",
@@ -1889,6 +1901,7 @@ dependencies = [
  "lattice-app",
  "lattice-app-terminal",
  "lattice-builtin-apps",
+ "lattice-conn",
  "lattice-files",
  "lattice-key",
  "lattice-link",
@@ -2097,6 +2110,7 @@ dependencies = [
  "blake3",
  "bytes",
  "lattice-app",
+ "lattice-conn",
  "lattice-files",
  "lattice-key",
  "lattice-package",

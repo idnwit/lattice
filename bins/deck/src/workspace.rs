@@ -1,4 +1,4 @@
-//! The PoC workspace as data: tabs, split trees, panes, focus (D40; specs/03-sessions.md,
+//! The PoC workspace as data: tabs, split trees, panes, focus (D40; specs/features/workspaces-sessions.md,
 //! Behavior 2, 7, 11–14). No NSH, no I/O: the root draws it and the link acts on what the
 //! operations return.
 //!
@@ -12,14 +12,14 @@
 //! - A live pane goes away when its instance leaves `worker/apps` (shell exit, close done).
 //!   Only an instance seen in the list once can leave it.
 //! - A live pane whose instance is `failed` stays, marked failed, until the user closes it
-//!   (specs/03-sessions.md, Behavior 16–18).
+//!   (specs/features/workspaces-sessions.md, Behavior 16–18).
 //! - A tab whose last pane goes away goes too.
 //! - Reattach: each listed instance no pane shows opens a new tab, in `iid` order, as a live
-//!   pane already seen; a `closing` one does not (specs/03-sessions.md, rules 20–26).
+//!   pane already seen; a `closing` one does not (specs/features/workspaces-sessions.md, rules 20–26).
 //! - Settings is a tab of one pane that never splits; a second open focuses it
-//!   (specs/10-settings.md, rule 16; [`settings`]).
+//!   (specs/features/settings.md, rule 16; [`settings`]).
 //! - Tabs belong to their worker: [`Workspace::tabs`] are the active worker's, the others
-//!   wait parked; a switch discards nothing (specs/01-pairing.md, UI rule 13; [`workers`]).
+//!   wait parked; a switch discards nothing (specs/core/01-connectivity.md, UI rule 13; [`workers`]).
 //!
 //! TBD: move to `lattice-deck-core` with layouts as data (07-layouts.md).
 
@@ -67,7 +67,7 @@ pub(crate) enum Content {
     Closing { app: App, iid: u64 },
     /// `create` failed with this code.
     Failed { app: App, code: String },
-    /// The Settings tab's one pane (specs/10-settings.md, rule 16).
+    /// The Settings tab's one pane (specs/features/settings.md, rule 16).
     Settings,
 }
 

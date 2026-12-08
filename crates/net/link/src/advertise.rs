@@ -1,8 +1,8 @@
-//! Which local IP a peer reaches us at (specs/01-pairing.md, Addresses).
+//! Which local IP a peer reaches us at (specs/core/01-connectivity.md, Addresses).
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 
-/// Overrides the detected IP (specs/01-pairing.md, Addresses).
+/// Overrides the detected IP (specs/core/01-connectivity.md, Addresses).
 pub const ADVERTISE_ENV: &str = "LATTICE_ADVERTISE_IP";
 
 /// Destination for the default-route lookup: TEST-NET-1 (RFC 5737), port discard.

@@ -2,8 +2,8 @@
 // Binaries may print (.rules/engineering.md, Lints).
 #![allow(clippy::print_stdout)]
 
-mod add_deck;
 mod config;
+mod pair;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -11,7 +11,7 @@ use std::process::ExitCode;
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 
-/// Overrides the data dir (specs/01-pairing.md, Files).
+/// Overrides the data dir (specs/core/01-connectivity.md, Files).
 const DATA_DIR_ENV: &str = "LATTICE_DATA_DIR";
 
 /// `--version`: the build version (D62).
@@ -37,9 +37,8 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Cmd {
-    /// Pair this worker with a deck. Reads the invite code from stdin:
-    /// `echo <code> | lattice add-deck`, or type it at the prompt.
-    AddDeck {
+    /// Open a pairing and print the connect info to paste into the deck.
+    Pair {
         /// This worker's name, shown on the deck. Default: `name` in `config.toml`, else
         /// the host name.
         #[arg(long)]
@@ -71,12 +70,12 @@ async fn main() -> ExitCode {
 async fn run(cmd: Cmd) -> anyhow::Result<()> {
     let dir = data_dir()?;
     match cmd {
-        Cmd::AddDeck { name } => add_deck::run(name, &dir).await,
+        Cmd::Pair { name } => pair::run(name, &dir).await,
         Cmd::Config { cmd } => config::run(cmd, &dir).await,
     }
 }
 
-/// The data dir (specs/01-pairing.md, Files): `$LATTICE_DATA_DIR`, else the OS data dir.
+/// The data dir (specs/core/01-connectivity.md, Files): `$LATTICE_DATA_DIR`, else the OS data dir.
 /// `latticed` and the deck resolve the same dir.
 fn data_dir() -> anyhow::Result<PathBuf> {
     if let Some(dir) = std::env::var_os(DATA_DIR_ENV) {

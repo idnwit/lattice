@@ -1,4 +1,4 @@
-//! The control socket `worker/latticed.sock` (specs/11-control-socket.md, rules 3–11).
+//! The control socket `worker/latticed.sock` (specs/core/00-system-model.md, rules 3–11).
 //!
 //! One request, one reply, then close. Peers of another uid, a wrong version byte, an
 //! oversized or malformed frame, or a slow sender never stop the daemon.
@@ -126,7 +126,7 @@ where
     };
     let reply = match incoming {
         Incoming::Request(req) => {
-            // `Debug` of `AddDeck` redacts the code.
+            // `Debug` of `Pair` shows no secret.
             tracing::debug!(request = ?req, "control request");
             let Some(reply) = handler(req).await else {
                 return;

@@ -99,8 +99,8 @@ pub(super) fn relay_pair() -> (Pipe, usize, usize, usize) {
     let b = p.add_node(2, Some(r));
     let a = p.add_node(1, Some(r));
     p.run_for(Duration::from_secs(1));
-    let (relay, _) = p.relay(r).unwrap();
-    let reached = super::tests::reach_at(&mut p, a, b, relay, None).unwrap();
+    let relay = p.relay(r).unwrap();
+    let reached = super::tests::reach_at(&mut p, a, b, relay).unwrap();
     p.run_for(Duration::from_millis(100));
     let pb = peer(&mut p, b, a).unwrap();
     let now = p.now();
@@ -164,11 +164,11 @@ fn a_home_change_publishes_the_statuses_before_its_reply() {
         registered[0].registration(),
         Registration::Registered { .. }
     ));
-    let (to, id) = p.relay(s).unwrap();
+    let to = p.relay(s).unwrap();
     p.command(
         a,
         CallId::new(7),
-        LinkCall::SetHome(Some(HomeRelay::new(to, id))),
+        LinkCall::SetHome(Some(HomeRelay::new(to))),
     );
     let outs = p.outputs(a);
     let relays = outs

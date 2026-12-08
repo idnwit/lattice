@@ -1,16 +1,16 @@
-//! Canonical hosts (specs/01-pairing.md, Contact) and `host:port` pairs: the relay part of a
-//! [`crate::Contact`] and of every relay URL (specs/10-settings.md, rule 29).
+//! Canonical hosts (specs/core/01-connectivity.md, Contact) and `host:port` pairs: the relay part of a
+//! [`crate::Contact`] and of every relay URL (specs/core/01-connectivity.md › Contact and connect info).
 
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::str::FromStr;
 
-/// Longest DNS name, in bytes (specs/01-pairing.md, Contact).
+/// Longest DNS name, in bytes (specs/core/01-connectivity.md, Contact).
 const MAX_NAME: usize = 253;
 /// Longest DNS label, in bytes.
 const MAX_LABEL: usize = 63;
 
-/// A host in canonical form: a DNS name or an IP literal (specs/01-pairing.md, Contact).
+/// A host in canonical form: a DNS name or an IP literal (specs/core/01-connectivity.md, Contact).
 ///
 /// - DNS name: LDH labels of 1–63 bytes, no leading or trailing hyphen, lower case, no
 ///   trailing dot, at most 253 bytes. A last label of only digits (`127.1`) is refused.
@@ -94,8 +94,8 @@ impl fmt::Display for Host {
     }
 }
 
-/// A canonical host and a non-zero port: what pins and relay URLs compare by
-/// (specs/10-settings.md, rules 29 and 37).
+/// A canonical host and a non-zero port: what relay URLs compare by
+/// (specs/core/01-connectivity.md › Contact and connect info).
 ///
 /// Text form `host:port`; an IPv6 host is bracketed (`[2001:db8::1]:7400`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]

@@ -1,14 +1,12 @@
-//! ROADMAP M2.13 and M1.9 over a relay: a terminal runs end to end through a local
+//! ROADMAP M2.13 and M1.9 over the worker's relay: a terminal runs end to end through a local
 //! `lattice-relay`, and an instance survives a `latticed` restart there.
 //!
 //! Real processes on 127.0.0.1: `lattice-relay`, `latticed-proc`, `latticed --relay
-//! udp://…`, and the `lattice add-deck` CLI. The deck is in-process (`lattice-deck-core` over
-//! a relay-mode QUIC transport registered at the same relay, as the deck GUI binds it with
-//! `lattice.connectivity.relay`): its contact is the relay, it serves the pairing there, and
-//! it reaches the worker through its home registration (specs/02-connectivity.md, rule 19b).
-//! The direct-mode flow is in `restart.rs`; the shared helpers in `e2e/`.
-
-#![expect(clippy::disallowed_types, reason = "test fake")]
+//! udp://…`, and the `lattice pair` CLI. The deck is in-process (`lattice-deck-core` over a
+//! direct-only QUIC transport, as the deck GUI binds it): it registers at no relay (D66),
+//! connects to the worker's contact, which is the relay, through `lattice-conn`, and pairs
+//! there (specs/core/01-connectivity.md, rule 19b). The direct-mode flow is in `restart.rs`; the
+//! shared helpers in `e2e/`.
 
 // Inside `cfg(test)` modules so the helpers get the test lint allowances (clippy.toml).
 #[cfg(test)]
@@ -21,9 +19,8 @@ mod relay {
 
     use lattice_app::InstancePhase;
     use lattice_deck_core::{PairedWorker, WorkerLink};
-    use lattice_link::{HomeRelay, LinkConfig, LinkHandle, Registration};
+    use lattice_link::{LinkConfig, LinkHandle};
     use lattice_quic::{QuicConn, QuicTransport};
-    use lattice_sync_proto::{Contact, HostPort};
     use lattice_transport::{PathKind, Transport};
     use tokio::time::Instant;
 
@@ -34,37 +31,30 @@ mod relay {
     /// Typed after the restart; the shell prints `again-42`.
     const SECOND: &[u8] = b"echo again-$((40+2))\r";
 
-    /// A paired worker and the deck that holds it: one relay-mode transport for the whole
-    /// test, as the deck keeps one registration per relay.
+    /// A paired worker and the deck that holds it: one direct-only transport for the whole
+    /// test. The deck registers at no relay (D66): it reaches the worker's relay contact.
     struct RelayDeck {
         transport: QuicTransport,
-        /// The node's relay status; it reaches the worker.
+        /// The node's handle; it reaches the worker.
         link: LinkHandle,
         relay: SocketAddr,
         worker: PairedWorker,
     }
 
     impl RelayDeck {
-        /// Binds the deck at `relay`, waits for its registration, and pairs with the worker
-        /// over the relay. Both contacts are the relay's `host:port`.
+        /// Binds the deck direct only and pairs with the worker through its relay contact.
         async fn pair(daemons: &Daemons) -> Self {
             let relay = daemons.relay.expect("a local relay");
             let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
-            let config = LinkConfig::relay(deck_key(), HomeRelay::unpinned(relay), bind);
+            let config = LinkConfig::direct_lan(deck_key(), bind);
             let (parts, link) = lattice_link::bind(config).await.unwrap();
             let transport = QuicTransport::start(parts).unwrap();
-            let mut status = link.home();
-            let registered = status.wait_for(|s| {
-                s.is_some_and(|s| matches!(s.registration(), Registration::Registered { .. }))
-            });
-            tokio::time::timeout(STEP, registered)
-                .await
-                .unwrap()
-                .unwrap();
-            let at = HostPort::from_addr(relay).unwrap();
-            let contact = Contact::new(deck_key().node_id(), at.clone());
-            let worker = daemons.pair(&transport, contact).await;
-            assert_eq!(worker.contact.at(), &at, "the worker hands out its relay");
+            let worker = daemons.pair(&transport, &link).await;
+            assert_eq!(
+                worker.contact.at().to_string(),
+                relay.to_string(),
+                "the worker hands out its relay"
+            );
             Self {
                 transport,
                 link,
@@ -79,7 +69,7 @@ mod relay {
             let id = self.worker.id();
             let deadline = Instant::now() + STEP;
             loop {
-                let reach = self.link.reach(id, self.relay, None);
+                let reach = self.link.reach(id, self.relay);
                 if let Ok(Ok(reached)) = tokio::time::timeout(Duration::from_secs(10), reach).await
                     && let Ok(conn) = self.transport.connect(id).await
                 {

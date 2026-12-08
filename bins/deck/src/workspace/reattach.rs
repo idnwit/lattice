@@ -1,4 +1,4 @@
-//! Reattach on the workspace (specs/03-sessions.md, rules 20–26): a tab for each listed
+//! Reattach on the workspace (specs/features/workspaces-sessions.md, rules 20–26): a tab for each listed
 //! instance no pane shows, and a create that names an instance already shown.
 
 use lattice_app::InstancePhase;
@@ -7,7 +7,7 @@ use lattice_deck_core::PaneId;
 use super::{App, Content, Pane, Workspace};
 
 impl Workspace {
-    /// Reattach (specs/03-sessions.md, rules 20–26): a new tab for each `listed` instance
+    /// Reattach (specs/features/workspaces-sessions.md, rules 20–26): a new tab for each `listed` instance
     /// that no pane shows, in `iid` order, except a `closing` one. The active tab stays.
     /// Returns the new panes and their instances.
     pub(crate) fn reattach(&mut self, listed: &[(u64, InstancePhase, App)]) -> Vec<(PaneId, u64)> {
@@ -33,7 +33,7 @@ impl Workspace {
     }
 
     /// The create of pane `id` gave `iid`, which another pane already shows (reattached
-    /// first): pane `id` goes and the other pane takes focus (specs/03-sessions.md, rule 22).
+    /// first): pane `id` goes and the other pane takes focus (specs/features/workspaces-sessions.md, rule 22).
     /// False when no other pane shows `iid`.
     pub(crate) fn shown_elsewhere(&mut self, id: PaneId, iid: u64) -> bool {
         let other = self

@@ -1,8 +1,10 @@
-//! Pairing contract (specs/01-pairing.md, Invite flow; D53): the invite and its secret.
+//! Pairing contract (specs/core/01-connectivity.md, Pairing flow; D66): connect info and the pair
+//! request.
 //!
-//! The deck makes an [`Invite`] and shows it as `echo <code> | lattice add-deck`. The
-//! worker's `latticed` decodes it, dials the deck at its [`Contact`], and proves the
-//! [`PairSecret`] in `Message::PairRequest`. The deck answers `Message::PairOk`.
+//! `lattice pair` on a worker prints [`ConnectInfo`]: the worker's [`Contact`], a [`PairId`]
+//! and a random one-time [`PairKey`]. The deck connects and sends
+//! `Message::PairRequest{pair_id, deck_id, name, mac}`, where `mac` ([`PairMac`]) is a keyed
+//! hash under the pair-key. The worker answers `Message::PairOk`.
 
 use std::fmt;
 use std::time::Duration;
@@ -12,142 +14,203 @@ use serde::{Deserialize, Serialize};
 
 use crate::contact::Contact;
 
-/// Prefix of an invite code; the `1` is the format version.
-pub const INVITE_PREFIX: &str = "lattice1:";
+/// Bytes of a [`PairKey`] and a [`PairMac`].
+pub const PAIR_KEY_LEN: usize = 32;
 
-/// Bytes of a [`PairSecret`].
-pub const PAIR_SECRET_LEN: usize = 32;
+/// Bytes of a [`PairId`]: a UUID.
+pub const PAIR_ID_LEN: usize = 16;
 
-/// Longest invite code, in bytes: the `AddDeck` code limit (specs/11-control-socket.md,
-/// Messages). A code with a 253-byte relay host fits (specs/01-pairing.md, Invariant 8).
-pub const INVITE_CODE_MAX: usize = 1024;
+/// Longest connect info text, in bytes: the `Pair` reply limit (specs/core/00-system-model.md,
+/// Messages). A contact with a 253-byte relay host fits (specs/core/01-connectivity.md, Invariant 1).
+pub const CONNECT_INFO_MAX: usize = 1024;
 
-/// How long the deck keeps an invite open (specs/01-pairing.md, rule 3). The code carries
-/// no expiry: only the deck enforces it.
-pub const INVITE_TTL: Duration = Duration::from_secs(300);
+/// How long the worker keeps a pairing open (specs/core/01-connectivity.md, rule 3). The connect info
+/// carries no expiry: only the worker enforces it.
+pub const PAIR_TTL: Duration = Duration::from_secs(300);
 
-/// Bound on one pairing: the worker's task end to end, the deck's wait for `PairRequest`
-/// per connection (specs/01-pairing.md, rules 4–5; proposed).
+/// Bound on one pairing connection: the worker's wait for `PairRequest`, the deck's wait for
+/// `PairOk` (specs/core/01-connectivity.md, rule 8; proposed).
 pub const PAIR_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Longest pairing stream frame body: 4 KiB (specs/01-pairing.md, Limits rule 25;
-/// proposed). Use it with [`crate::FrameDecoder::with_max`].
+/// Longest pairing stream frame body: 4 KiB (specs/core/01-connectivity.md, Limits; proposed). Use it
+/// with [`crate::FrameDecoder::with_max`].
 pub const PAIR_FRAME_MAX: usize = 4 * 1024;
 
 /// RFC 4648 base32 alphabet, lower case.
 const BASE32: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
 
-/// The one-time secret of an invite. `Debug` never shows it.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PairSecret([u8; PAIR_SECRET_LEN]);
+/// Names an open pairing: 16 random bytes, shown as a UUID.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PairId([u8; PAIR_ID_LEN]);
 
-impl PairSecret {
-    /// Wraps secret bytes from the OS RNG.
-    pub fn new(bytes: [u8; PAIR_SECRET_LEN]) -> Self {
+impl PairId {
+    /// Wraps id bytes from the OS RNG.
+    pub fn new(bytes: [u8; PAIR_ID_LEN]) -> Self {
         Self(bytes)
     }
 
-    /// Compares in constant time, so timing does not leak how many bytes match.
-    pub fn matches(&self, other: &PairSecret) -> bool {
-        self.0
-            .iter()
-            .zip(other.0.iter())
-            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
-            == 0
+    /// The raw bytes.
+    pub fn as_bytes(&self) -> &[u8; PAIR_ID_LEN] {
+        &self.0
     }
 }
 
-impl fmt::Debug for PairSecret {
+impl fmt::Display for PairId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("PairSecret(<redacted>)")
+        for (i, b) in self.0.iter().enumerate() {
+            if matches!(i, 4 | 6 | 8 | 10) {
+                f.write_str("-")?;
+            }
+            write!(f, "{b:02x}")?;
+        }
+        Ok(())
     }
 }
 
-/// A deck's one-time offer to pair (specs/01-pairing.md, Invite code).
+impl fmt::Debug for PairId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "PairId({self})")
+    }
+}
+
+/// The random one-time key of connect info: 32 bytes from the OS RNG, derived from nothing.
+/// It is the one-time secret and keys the [`PairMac`]. `Debug` never shows it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairKey([u8; PAIR_KEY_LEN]);
+
+impl PairKey {
+    /// Wraps key bytes from the OS RNG.
+    pub fn new(bytes: [u8; PAIR_KEY_LEN]) -> Self {
+        Self(bytes)
+    }
+
+    /// The raw bytes, for keying a hash. Never log them.
+    pub fn as_bytes(&self) -> &[u8; PAIR_KEY_LEN] {
+        &self.0
+    }
+
+    /// Compares in constant time, so timing does not leak how many bytes match.
+    pub fn matches(&self, other: &PairKey) -> bool {
+        ct_eq(&self.0, &other.0)
+    }
+}
+
+impl fmt::Debug for PairKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("PairKey(<redacted>)")
+    }
+}
+
+/// The keyed hash a `PairRequest` carries to prove the pair-key (15-link.md › Connection
+/// layer, rule 3). `lattice-conn` makes and checks it.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairMac([u8; PAIR_KEY_LEN]);
+
+impl PairMac {
+    /// Wraps mac bytes.
+    pub fn new(bytes: [u8; PAIR_KEY_LEN]) -> Self {
+        Self(bytes)
+    }
+
+    /// Compares in constant time.
+    pub fn matches(&self, other: &PairMac) -> bool {
+        ct_eq(&self.0, &other.0)
+    }
+}
+
+impl fmt::Debug for PairMac {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("PairMac(..)")
+    }
+}
+
+fn ct_eq(a: &[u8; PAIR_KEY_LEN], b: &[u8; PAIR_KEY_LEN]) -> bool {
+    a.iter()
+        .zip(b.iter())
+        .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+        == 0
+}
+
+/// A worker's one-time offer to pair (specs/core/01-connectivity.md, Connect info).
 ///
-/// Field order is the postcard layout: contact, secret. The contact names the deck (D54).
+/// Field order is the postcard layout: contact, pair-id, pair-key. The contact names the
+/// worker (D54). No prefix, no version.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Invite {
+pub struct ConnectInfo {
     contact: Contact,
-    secret: PairSecret,
+    pair_id: PairId,
+    pair_key: PairKey,
 }
 
-/// An invite code that does not decode: `pair.invalid_code` either way.
+/// Connect info that does not decode: not canonical base32, too long, trailing bytes, or a
+/// malformed payload (a non-canonical host included). `pair.invalid_code` all the same.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum InviteError {
-    /// No `lattice1:` prefix: another format or another version.
-    #[error("not a lattice1 invite")]
-    Prefix,
-    /// Not canonical base32, too long, trailing bytes, or a malformed payload (a
-    /// non-canonical host included).
-    #[error("malformed invite")]
-    Malformed,
-}
+#[error("malformed connect info")]
+pub struct ConnectInfoError;
 
-impl InviteError {
-    /// Stable code for logs and the CLI.
+impl ConnectInfoError {
+    /// Stable code for logs and the UI.
     pub fn code(&self) -> &'static str {
         "pair.invalid_code"
     }
 }
 
-impl Invite {
-    /// An invite from the deck at `contact`.
-    pub fn new(contact: Contact, secret: PairSecret) -> Self {
-        Self { contact, secret }
+impl ConnectInfo {
+    /// Connect info for the worker at `contact`.
+    pub fn new(contact: Contact, pair_id: PairId, pair_key: PairKey) -> Self {
+        Self {
+            contact,
+            pair_id,
+            pair_key,
+        }
     }
 
-    /// The deck to dial and pin: the node of the contact.
-    pub fn deck(&self) -> NodeId {
+    /// The worker to dial and pin: the node of the contact.
+    pub fn worker(&self) -> NodeId {
         self.contact.node()
     }
 
-    /// The deck's address.
+    /// The worker's address.
     pub fn contact(&self) -> &Contact {
         &self.contact
     }
 
-    /// The secret to prove in `PairRequest`.
-    pub fn secret(&self) -> &PairSecret {
-        &self.secret
+    /// Names the open pairing.
+    pub fn pair_id(&self) -> PairId {
+        self.pair_id
     }
 
-    /// `lattice1:` + base32 of the postcard payload. Holds the secret: never log it.
+    /// The one-time key. Never log it.
+    pub fn pair_key(&self) -> &PairKey {
+        &self.pair_key
+    }
+
+    /// Base32 of the postcard payload. Holds the pair-key: never log it.
     pub fn encode(&self) -> String {
         // Every field encodes: the contact was validated when it was built.
         let bytes = postcard::to_allocvec(self).unwrap_or_default();
-        let mut out = String::with_capacity(
-            INVITE_PREFIX
-                .len()
-                .saturating_add(bytes.len().saturating_mul(2)),
-        );
-        out.push_str(INVITE_PREFIX);
+        let mut out = String::with_capacity(bytes.len().saturating_mul(2));
         base32_encode(&bytes, &mut out);
         out
     }
 
-    /// Parses a code made by [`Invite::encode`]. Case and surrounding spaces are ignored.
+    /// Parses text made by [`ConnectInfo::encode`]. Case and surrounding spaces are ignored.
     ///
     /// # Errors
     ///
-    /// [`InviteError`] when the prefix, the base32, or the payload is wrong.
-    pub fn decode(code: &str) -> Result<Self, InviteError> {
+    /// [`ConnectInfoError`] when the base32 or the payload is wrong.
+    pub fn decode(code: &str) -> Result<Self, ConnectInfoError> {
         let code = code.trim();
-        if code.len() > INVITE_CODE_MAX {
-            return Err(InviteError::Malformed);
+        if code.len() > CONNECT_INFO_MAX {
+            return Err(ConnectInfoError);
         }
-        let prefix = code.get(..INVITE_PREFIX.len()).ok_or(InviteError::Prefix)?;
-        if !prefix.eq_ignore_ascii_case(INVITE_PREFIX) {
-            return Err(InviteError::Prefix);
-        }
-        let body = code.get(INVITE_PREFIX.len()..).unwrap_or_default();
-        let bytes = base32_decode(body).ok_or(InviteError::Malformed)?;
-        let (invite, rest) =
-            postcard::take_from_bytes::<Invite>(&bytes).map_err(|_| InviteError::Malformed)?;
+        let bytes = base32_decode(code).ok_or(ConnectInfoError)?;
+        let (info, rest) =
+            postcard::take_from_bytes::<ConnectInfo>(&bytes).map_err(|_| ConnectInfoError)?;
         if !rest.is_empty() {
-            return Err(InviteError::Malformed);
+            return Err(ConnectInfoError);
         }
-        Ok(invite)
+        Ok(info)
     }
 }
 
@@ -173,7 +236,7 @@ fn symbol(v: u32) -> char {
     BASE32.get(i).map_or('a', |&c| char::from(c))
 }
 
-/// Longest peer-sent name kept, in characters (specs/01-pairing.md, Data; proposed).
+/// Longest peer-sent name kept, in characters (specs/core/01-connectivity.md, Data; proposed).
 pub const NAME_MAX_CHARS: usize = 64;
 
 /// Unicode format characters (general category Cf, Unicode 16): bidi overrides, zero-width
@@ -206,7 +269,7 @@ fn is_format(c: char) -> bool {
     FORMAT_CHARS.iter().any(|&(lo, hi)| (lo..=hi).contains(&c))
 }
 
-/// A name a peer sent, safe for a one-line record and a terminal (specs/01-pairing.md, Data):
+/// A name a peer sent, safe for a one-line record and a terminal (specs/core/01-connectivity.md, Data):
 /// control characters become spaces, format characters go, then it is trimmed and cut to
 /// [`NAME_MAX_CHARS`].
 pub fn one_line_name(name: &str) -> String {

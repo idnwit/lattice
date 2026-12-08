@@ -1,5 +1,5 @@
 //! The active worker's link state, and the worker rail built from the worker list
-//! (specs/02-connectivity.md, Link states; specs/01-pairing.md, UI rule 1). Sans-IO.
+//! (specs/core/01-connectivity.md, Link states; specs/core/01-connectivity.md, UI rule 1). Sans-IO.
 
 use lattice_deck_core::{ActiveWorker, LinkPhase, WorkerList, monogram};
 use lattice_deck_ui::components::{RailItem, Status};

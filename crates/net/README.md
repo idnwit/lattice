@@ -10,7 +10,7 @@ A library composite at L0 tagged `platform` ([BRICKIE.md](../../BRICKIE.md)). Th
 - The link under QUIC: relay registrations, peer pings and paths (`NetCore`), link peers (`LinkCore`), virtual peer addresses, the UDP socket shell (D64).
 - The QUIC adapter: one sans-IO node per process over `quinn-proto`, run by one owner task (D56).
 - The relay UDP wire and the sans-IO relay engine, shared by the QUIC node and the relay binary.
-- The node-to-node sync wire: messages, framing, the pairing invite.
+- The node-to-node sync wire: messages, framing, the pairing connect info.
 
 Not responsible for:
 
@@ -24,7 +24,7 @@ Not responsible for:
 |---|---|---|
 | `transport` | [`lattice-transport`](transport/README.md) | `Transport` and `Conn` traits, `PathInfo`, `LinkStatus`. Sans-IO contract |
 | `relay-proto` | [`lattice-relay-proto`](relay-proto/README.md) | Relay UDP wire codec, token table, relay engine, client registration, peer ping. Sans-IO |
-| `sync-proto` | [`lattice-sync-proto`](sync-proto/README.md) | Sync wire messages (Hello, Subscribe, Change, Action), pairing invite, stream framing. Sans-IO |
+| `sync-proto` | [`lattice-sync-proto`](sync-proto/README.md) | Sync wire messages (Hello, Subscribe, Change, Action), pairing connect info, stream framing. Sans-IO |
 | `link` | [`lattice-link`](link/README.md) | Sans-IO `LinkCore` (relay registrations, sessions, link peers and their `PeerAddr`s, pings, the dial flow), the UDP socket shell under the QUIC node and the `LinkHandle` (D64) |
 | `quic` | [`lattice-quic`](quic/README.md) | Sans-IO `Node` over `quinn-proto`, QUIC only over the link's peers, one owner task per node; implements `Transport` |
 

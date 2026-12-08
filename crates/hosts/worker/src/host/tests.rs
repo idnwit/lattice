@@ -104,7 +104,10 @@ impl Conn for FakeConn {
     }
 
     fn close(&self, reason: CloseReason) {
-        *self.0.lock().unwrap() = (None, Some(reason));
+        // Idempotent like the real conn: a second close after a lost connection is a no-op.
+        let mut guard = self.0.lock().unwrap();
+        let reason = guard.1.get_or_insert(reason);
+        *guard = (None, Some(*reason));
     }
 }
 
@@ -207,6 +210,14 @@ type Worker = tokio::task::JoinHandle<Result<(), WorkerError>>;
 
 /// A running host with the Echo app and a fake daemon; one deck (`id(2)`) connects.
 async fn spawn_host(policy: PeerPolicy) -> (DuplexStream, Shared, Worker) {
+    spawn_host_with(policy, None).await
+}
+
+/// [`spawn_host`], serving pairings through `pairing` when given.
+async fn spawn_host_with(
+    policy: PeerPolicy,
+    pairing: Option<crate::Pairing>,
+) -> (DuplexStream, Shared, Worker) {
     let (ours, theirs) = UnixStream::pair().unwrap();
     tokio::spawn(fake_daemon(theirs));
     let proc = ProcClient::handshake(ours).await.unwrap();
@@ -215,7 +226,10 @@ async fn spawn_host(policy: PeerPolicy) -> (DuplexStream, Shared, Worker) {
     let (worker_end, deck_end) = tokio::io::duplex(64 * 1024);
     let transport = OneDeck::new(worker_end);
     let conn = transport.1.clone();
-    let host = WorkerHost::new(transport, proc, policy, apps, echo_loader());
+    let mut host = WorkerHost::new(transport, proc, policy, apps, echo_loader());
+    if let Some(pairing) = pairing {
+        host = host.with_pairing(pairing);
+    }
     (deck_end, conn, tokio::spawn(host.run()))
 }
 
@@ -236,7 +250,7 @@ async fn start() -> (Deck, Worker) {
     (deck, worker)
 }
 
-/// specs/01-pairing.md, rule 12: a refused deck sees its connection end, not a hang.
+/// specs/core/01-connectivity.md, rule 12: a refused deck sees its connection end, not a hang.
 #[tokio::test]
 async fn unpaired_deck_cannot_open_a_stream() {
     let (mut deck_end, conn, worker) = spawn_host(PeerPolicy::allow_list(vec![id(9)])).await;
@@ -391,5 +405,6 @@ async fn an_instance_action_answers_with_its_reply_or_its_app_error() {
     worker.abort();
 }
 
+mod pairing;
 mod proc_end;
 mod revoke;

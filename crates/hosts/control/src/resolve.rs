@@ -1,4 +1,4 @@
-//! Precedence per key: flag > environment > file > default (specs/10-settings.md, rule 33).
+//! Precedence per key: flag > environment > file > default (specs/features/settings.md, rule 33).
 
 use std::fmt;
 use std::net::SocketAddr;
@@ -6,9 +6,9 @@ use std::net::SocketAddr;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{ConfigError, ConfigFile, Key};
-use crate::relay::{RelayAddr, RelayPlan};
+use crate::relay::RelayAddr;
 
-/// Default `listen.addr` (specs/10-settings.md, Worker config table).
+/// Default `listen.addr` (specs/features/settings.md, Worker config table).
 pub const DEFAULT_LISTEN: SocketAddr =
     SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), 7441);
 
@@ -96,8 +96,6 @@ impl Layers {
             .find_map(ConfigFile::relay_addr)
             .cloned()
             .unwrap_or(RelayAddr::None);
-        // `relay.id` and `relay.pinned_for` live only in the file (Worker config table).
-        let relay = RelayPlan::new(&relay, file.pin().as_ref());
         let listen = layers
             .into_iter()
             .find_map(ConfigFile::listen_addr)
@@ -128,11 +126,10 @@ impl Layers {
         Entry::new(key.as_str().to_owned(), value, source)
     }
 
-    /// The default of `key` in text form; empty for "no value".
+    /// The default of `key` in text form.
     fn default(&self, key: Key) -> String {
         match key {
             Key::RelayAddr => RelayAddr::None.to_string(),
-            Key::RelayId | Key::RelayPinnedFor => String::new(),
             Key::ListenAddr => DEFAULT_LISTEN.to_string(),
             Key::Name => self.default_name.clone(),
         }
@@ -173,7 +170,7 @@ impl Entry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Resolved {
     entries: Vec<Entry>,
-    relay: RelayPlan,
+    relay: RelayAddr,
     listen: SocketAddr,
     name: String,
 }
@@ -189,8 +186,8 @@ impl Resolved {
         self.entries.iter().find(|e| e.key == key.as_str())
     }
 
-    /// The home relay and the id to register with.
-    pub fn relay(&self) -> &RelayPlan {
+    /// The home relay.
+    pub fn relay(&self) -> &RelayAddr {
         &self.relay
     }
 
@@ -251,7 +248,7 @@ mod tests {
                 "case={name}"
             );
         }
-        assert_eq!(*flag.resolve(&file).relay(), RelayPlan::None);
+        assert_eq!(*flag.resolve(&file).relay(), RelayAddr::None);
     }
 
     #[test]
@@ -263,7 +260,6 @@ mod tests {
             ("0.0.0.0:7441".to_owned(), Source::Default)
         );
         assert_eq!(source(&r, Key::Name), ("box".to_owned(), Source::Default));
-        assert_eq!(source(&r, Key::RelayId), (String::new(), Source::Default));
         assert_eq!(r.listen(), DEFAULT_LISTEN);
         assert_eq!(r.name(), "box");
     }

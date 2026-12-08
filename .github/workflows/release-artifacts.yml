@@ -11,7 +11,7 @@ name: release artifacts
 #   this workflow per binary tag.
 # - dispatch without `tag`: builds everything, publishes nothing (a dry run from a branch).
 #
-# Assets (docs/specs/10-settings.md, Install): <package>-<target>.tar.gz for latticed,
+# Assets (docs/specs/features/install-update.md): <package>-<target>.tar.gz for latticed,
 # latticed-proc, lattice and lattice-relay, and lattice-deck-aarch64-apple-darwin.zip, each
 # with a `.sha256`; plus versions.txt, one `<package> <build version>` line per binary.
 # Every build sets LATTICE_BUILD_SHA (12 hex digits of the commit): `--version` prints
