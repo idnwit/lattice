@@ -104,7 +104,10 @@ impl Conn for FakeConn {
     }
 
     fn close(&self, reason: CloseReason) {
-        *self.0.lock().unwrap() = (None, Some(reason));
+        // Idempotent like the real conn: a second close after a lost connection is a no-op.
+        let mut guard = self.0.lock().unwrap();
+        let reason = guard.1.get_or_insert(reason);
+        *guard = (None, Some(*reason));
     }
 }
 

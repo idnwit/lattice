@@ -122,7 +122,10 @@ async fn serve<C: Conn>(
         tracing::debug!(conn = id, "core gone before the close event");
     }
     tracing::info!(conn = id, "deck disconnected");
-    drop(conn);
+    // The control stream is the link: once it ends no task accepts another on this
+    // connection, so it must not survive in either reuse table (D4). Close it; the deck's
+    // next connect dials fresh.
+    conn.close(CloseReason::Done);
 }
 
 /// Decodes frames into events until EOF or a framing error.
