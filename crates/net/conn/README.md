@@ -5,7 +5,7 @@ the signing of requests by the key the caller holds.
 
 ## Responsibilities
 
-- [`connect`]: resolve a worker's [`Contact`], reach it through the link's dial flow
+- [`connect`]: resolve a worker's [`lattice_sync_proto::Contact`], reach it through the link's dial flow
   (`LinkHandle::reach`, which punches to direct by the `direct` setting), and open the
   transport connection pinned to the worker NodeId.
 - [`Identity`]: `Pair{pair_id, pair_key}` (the one-time key of connect info, used to pair) or

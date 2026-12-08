@@ -14,8 +14,7 @@ use lattice_sync_proto::{Contact, HostPort, one_line_name};
 use crate::pair::PairedWorker;
 
 /// First line written to a new file.
-const HEADER: &str =
-    "# Workers this deck paired with (specs/core/01-connectivity.md). One per line: <contact> <name>";
+const HEADER: &str = "# Workers this deck paired with (specs/core/01-connectivity.md). One per line: <contact> <name>";
 
 /// The paired workers, oldest first.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

@@ -47,9 +47,8 @@ Owner specs: `docs/architecture/05-deck.md`, `docs/specs/features/workspaces-ses
 | [`Notices`], [`Notice`], [`input_label`] | Each pane's input notice while the link is stalled or down (`docs/specs/core/01-connectivity.md`). |
 | [`DeckFiles`], [`WorkerList`] | The deck key and the paired workers in `<data dir>/deck`. |
 | [`ActiveWorker`] | The worker the deck links to and shows: the latest on start, then the rail's pick. |
-| [`DeckSettings`], [`DeckRelay`], [`Stored`] | Connectivity keys of `deck/settings.toml` (`docs/specs/features/settings.md`, rules 29–29c; D65). |
+| [`DeckSettings`], [`Stored`] | Connectivity keys of `deck/settings.toml` (`docs/specs/features/settings.md`, rules 29–29c; D65). |
 | [`write_setting`], [`Setting`], [`Scope`] | The editor's write of `relay` and `direct` to one scope (`docs/specs/features/settings.md`, rule 29c). |
-| [`status_block`], [`HomeTracker`], [`RelayTest`], [`StatusBlock`] | The Settings › Connectivity Status block, sans-IO (`docs/specs/core/01-connectivity.md`, rules 25–28). |
 
 ## Usage
 

@@ -25,7 +25,7 @@ pub use allowlist::Allowlist;
 pub use decks_file::DecksFile;
 pub use error::WorkerError;
 pub use host::WorkerHost;
-pub use pairing::{ConnSlot, MAX_PAIRING_CONNS, Pairing, SaveFn, serve_pairing};
+pub use pairing::{ConnSlot, MAX_PAIRING_CONNS, PairDeny, Pairing, SaveFn, serve_pairing};
 pub use policy::{ALLOWLIST_POLL, AllowlistFollower, PeerPolicy, UNKNOWN_REREAD};
 pub use proc_client::ProcClient;
 pub use runner::{DynRunner, Input, Mode, Step, hosted};
