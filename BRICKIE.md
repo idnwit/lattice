@@ -1,6 +1,6 @@
 # BRICKIE.md — Architecture as a zoomable map
 
-A design philosophy for structuring a codebase with [brickie](https://github.com/idnwit/brickie) composites. It applies to any Rust workspace. It builds on OOP, KISS and DRY. Repo-specific rules stay in `.rules/architecture.md`.
+A design philosophy for structuring a codebase with [brickie](https://github.com/idnwit/brickie) composites, applicable to any Rust workspace and building on OOP, KISS and DRY. Repo-specific rules stay in `.rules/architecture.md`.
 
 ## The idea
 
@@ -63,7 +63,28 @@ In brickie terms, a level is one `brickie.toml`. A region is a composite brick w
 18. **Every brick has a `README.md` that is the single source of its root module docs.**
     - A crate brick: `README.md` in the crate folder, `readme = "README.md"` in its `Cargo.toml`, and the crate root (`lib.rs` or `main.rs`) starts with `#![doc = include_str!("../README.md")]` and has no other `//!`.
     - A composite: `README.md` next to its `brickie.toml`, with what the box does at its level and a table of its children, one line of responsibility each.
-    - Skeleton: a one-line summary; responsibilities and what the brick is not responsible for; design (key types, data flow, invariants) linking docs and decisions instead of copying them; usage examples that compile as doctests; errors and invariants where they apply. `brickie llms.txt` › Documenting a brick has the doctest rules.
+    - Skeleton: a one-line summary; a short **Quick start** or **Interface** section showing real usage of the public API; responsibilities and what the brick is not responsible for; design (key types, data flow, invariants) linking docs and decisions instead of copying them; errors and invariants where they apply. Because the README is included as crate documentation, usage examples must compile as doctests whenever the crate is meant to be used from Rust. `brickie llms.txt` › Documenting a brick has the doctest rules.
+
+### Leaf crate shape
+
+19. **The crate root is an index, not an implementation pile.**
+    - Once a crate has more than one implementation responsibility, `lib.rs` contains only module declarations, selective re-exports, and small type glue.
+    - A reader must see the crate's major parts from its file tree before opening the files.
+20. **Modules are private by default.**
+    - Use `mod wire;` plus `pub use wire::RelayFrame` for a small flat API.
+    - Use `pub mod` only when the module namespace itself is intended public API.
+21. **One file, one responsibility.**
+    - Split by concept when responsibilities become invisible; do not wait for the line budget.
+    - The file-size budget is a backstop, not permission to hide unrelated concepts in one file.
+22. **The README owns the design and the entry-point usage.**
+    - A leaf crate has no module-level `//!` docs outside the crate root's included README.
+    - The README is crate documentation, so it must open with enough usage context for a caller: a concise quick start, an interface map, or both.
+    - Show real public API usage; do not show imaginary ideal APIs. If implementation is still a typed placeholder, say so and show composition-only usage.
+    - A contract crate README must include a minimal compiling mock implementation of its central traits. The mock makes the interface shape, associated types, inputs, outputs, and error paths visible; it is documentation, not production behavior.
+    - Public item docs state local contracts, inputs, outputs, errors, and invariants; they do not duplicate the brick design.
+23. **Tests follow the code they prove.**
+    - Unit tests live beside their module; integration and cross-crate composition tests live in `tests/`.
+    - Move inline tests to a sibling `tests.rs` when they obscure the implementation.
 
 ## Smells
 
@@ -77,7 +98,12 @@ In brickie terms, a level is one `brickie.toml`. A region is a composite brick w
 | Same-layer siblings that depend on each other | Split the layer, or merge the boxes |
 | A test-only edge that goes up a level | Move the test to the upper box, or a `--scope test` link with its reason |
 | A stale description after a refactor | Update it in the same PR |
-| Module docs in `//!` beside an included `README.md`, or a brick with no README | Fold the `//!` into the README (rule 18) |
+| A README with design but no caller-facing usage | Add a concise quick start or interface map using the real public API (rules 18 and 22) |
+| A contract README with only call-side examples | Add a minimal compiling mock implementation of the central traits (rule 22) |
+| Module docs in `//!` beside an included `README.md`, or a brick with no README | Fold the `//!` into the README (rules 18 and 22) |
+| A crate root mixing unrelated implementation responsibilities | Split private modules; keep the root as an index (rules 19–20) |
+| Major crate parts invisible from the file tree | Rename or split files so the tree inventories the crate (rule 19) |
+| `pub mod` used only for namespacing convenience | Make the module private and re-export the intended small API (rule 20) |
 
 ## Working with brickie
 
@@ -99,3 +125,5 @@ In brickie terms, a level is one `brickie.toml`. A region is a composite brick w
 - [ ] No upward edge and no cycle; test-only exceptions are scoped and justified.
 - [ ] No shared box with a single user.
 - [ ] Every brick has a current `README.md`; each crate root includes it as its only module docs.
+- [ ] Each crate root is an index; major implementation parts are visible as focused private modules.
+- [ ] Public modules are intentional API namespaces; otherwise modules are private with selective re-exports.

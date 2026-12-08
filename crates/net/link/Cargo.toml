@@ -1,6 +1,6 @@
 [package]
-name = "lattice-link"
-description = "Authenticated peer connectivity under QUIC: relay registrations, sessions, link peers and pings (sans-IO core)."
+name = "lattice-link-contract"
+description = "Datagram and peer-link contracts for the greenfield transport"
 readme = "README.md"
 version = "0.1.0"
 edition.workspace = true
@@ -8,26 +8,8 @@ rust-version.workspace = true
 repository.workspace = true
 publish.workspace = true
 
-[features]
-# Test-only support for `lattice-quic`'s and the bins' tests: `Pipe`, `MemRelay`, `UdpRelay`
-# and frame helpers (15-link.md › Harness). Enabled only by dev-dependencies.
-harness = []
-
 [dependencies]
-# The socket shell's LAN candidates (13-path-control.md, rule 26). Never in `core`.
-if-addrs.workspace = true
-lattice-key.workspace = true
-# The session crypto: Noise_IK, macs, cookies, the handshake budget, sessions (D64).
-lattice-link-session.workspace = true
-lattice-relay-proto.workspace = true
-lattice-transport.workspace = true
-# The socket shell: the node's one UDP socket (15-link.md, step 4). Never in `core`.
-tokio.workspace = true
-tracing.workspace = true
-
-# Test-only: `LinkCore` property tests (16-link-handshake.md › Invariants).
-[dev-dependencies]
-proptest.workspace = true
-
+bytes.workspace = true
+thiserror.workspace = true
 [lints]
 workspace = true

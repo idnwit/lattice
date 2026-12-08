@@ -1,83 +1,175 @@
-# lattice-link
+# `lattice-link-contract`
 
-Peer connectivity under QUIC: relay registrations, sessions, link peers and pings. The L1
-adapter that `lattice-quic` runs over (D64).
+Datagram and peer-link contracts: the boundary that lets reliable transports compose over UDP, loopback or test links.
 
 ## Responsibilities
 
-- [`LinkCore`]: the sans-IO link of D64 (16-link-handshake.md). It owns the relay
-  registrations (home plus each reached peer's relay) and drives the Noise_IK handshakes,
-  `mac1`, `mac2` and cookies, the handshake shares and the sessions of
-  `lattice-link-session`. It owns the `tag` check, link peers with their [`PeerAddr`]s,
-  holds, grace and eviction, rekeys and key life, `UNKNOWN_INDEX`, and the dial flow
-  ([`LinkCall::Reach`]: a probe and an `INIT` in one flight, `REGISTER` only after a
-  matching `COOKIE`). Held peers get pings as session records, with RTT, health and pokes
-  (13-path-control.md). [`Entropy`] is the OS in production and a seed in tests.
-- [`MAX_PEERS`], [`FailKind`]: the peer bound and the kind of a send error.
-- [`bind`] and [`LinkHandle`]: the bins' side of the link (15-link.md › Handle). `bind`
-  takes a [`LinkConfig`] (relay, direct, or direct on the LAN), binds the socket and returns
-  the [`LinkParts`] that `QuicTransport::start` runs on, with a cloneable handle:
-  `reach`, `set_home`, `home` and `relay_statuses`, `trust`, `local_addr` and
-  `advertise_ip`. The
-  handle reaches the owner task through the [`LinkPort`].
-- [`HomeRelay`], [`RelayStatus`], [`Registration`]: where a node registers
-  and how each registration stands (`docs/specs/core/01-connectivity.md` › Relay status; moved
-  from `lattice-transport`).
-- [`LinkSocket`]: the socket shell, the node's one UDP socket on tokio. It binds, receives,
-  and sorts each send into [`Sent`]: done, `WouldBlock` (the owner holds the datagram) or a
-  failure with its error kind (a lost packet, 12-node.md, rule 7). The owner loop of
-  `lattice-quic` drives it (15-link.md, step 4).
+- Raw endpoint-keyed datagram I/O contract: `DatagramIo` with `Transmit`, `DatagramEvent`, `SendOutcome` and `LinkIoError`.
+- Authenticated peer-keyed link contract: `PeerLink` with `LinkInput`, `LinkOutput` and `LinkError`.
+- Shared identity and addressing types: `NodeId`, `Contact`, `CallId`, `LinkStatus`.
 
-Owner docs: `docs/architecture/15-link.md` (crate boundary, steps),
-`docs/architecture/16-link-handshake.md`, `docs/architecture/13-path-control.md`.
+## Not responsible for
 
-Not responsible for:
-
-- QUIC. Only `lattice-quic` names `quinn-proto` types; its `Node` is the one caller of
-  [`LinkCore`] (D56), and its owner task drains the [`LinkPort`].
-- The relay wire and the registration FSM: `lattice-relay-proto`.
-- The session crypto: the `CryptoResolver` on `snow`, the handshake messages, the handshake
-  budget, sessions and their replay window live in `lattice-link-session`.
-- Clocks and randomness, and I/O beyond the socket shell. Every event carries `now` and
-  `wall`; the owner task of `lattice-quic` drives the [`LinkSocket`].
-
-Since D64 step 6 every datagram the node reads goes through [`LinkCore`], and QUIC runs only
-over link peers (15-link.md, rules 15–19). Since step 7 (M2.5) each peer has a path list
-and a current path that `select` picks every tick (13-path-control.md, rules 21–25):
-connected peers swap `CANDIDATES` records and punch to direct paths, and fall back to the
-relay when one dies (rules 26–36). QUIC sees one [`PeerAddr`] and never learns the path.
-[`Lan`] lists the LAN candidates in the socket shell (`if-addrs`, rule 26); the owner hands
-them to [`LinkCore::set_lan`].
+- No implementation: no sockets, no encryption, no handshakes, no retransmission.
+- No runtime policy: no executor, no timers of its own, no threading.
+- No reliable-stream semantics; those live in `lattice-reliable-contract`.
 
 ## Design
 
-- One caller, one event at a time through `&mut self`: [`LinkCore::handle`] takes an
-  [`Input`] and returns a [`Delivery`] for QUIC from a link peer;
-  [`LinkCore::poll_transmit`] and [`LinkCore::poll_output`] drain what it wants sent and
-  told; [`LinkCore::deadline`] says when to call it again. `command` and `session` take a
-  [`CallId`] that the answer names.
-- The `core` module imports no async runtime, socket or clock (test
-  `core_has_no_io_imports`; .rules/verification.md, rule 2). The async socket shell lives
-  apart, in the `socket` module. Its `link` module root denies indexing, unchecked
-  arithmetic and truncating casts (15-link.md › Edges, strict tier).
+Two layers of contract, both sans-IO:
 
-Feature `harness` (dev-dependencies only) adds `harness::Pipe`, a fake datagram pipe between
-`LinkCore`s with in-process `RelayEngine`s, delays, drops, rewrites and send errors;
-`harness::MemRelay` and `harness::UdpRelay`, an in-memory and a real UDP relay; and
-`harness::frames`, relay frame helpers for `lattice-quic`'s node tests (15-link.md ›
-Harness).
+- `DatagramIo` is the raw nonblocking datagram plane, keyed by socket endpoint. It never blocks: sends report `SendOutcome::WouldBlock` under backpressure and `DatagramEvent::Writable` signals recovery.
+- `PeerLink` sits above it, keyed by authenticated `NodeId`. The owner drives it as a state machine: inputs arrive through `handle(now, wall_ms, input)`, outputs are drained with `poll_output`, and `deadline` tells the owner when the next timer input is due. Time is always an explicit parameter, never read from a clock.
 
-## Usage
+Data flow: the owner feeds `LinkInput` (`IoReady`, `Timer`, `NetworkChanged`, `LocalAddrs`) into the engine; the engine emits `LinkOutput` — authenticated peer datagrams, `LinkStatus` health transitions, dial completions keyed by `CallId`, and out-of-band errors.
+
+Invariants:
+
+- `DatagramIo` implementations are nonblocking and owned by exactly one driver.
+- `PeerLink: Send`; all time passes in as arguments, so tests control the clock.
+- `NodeId` wraps exactly 32 identity bytes and exposes canonical `AsRef<[u8]>`/`TryFrom<&[u8]>` conversions; `Contact` describes only initial reachability.
+- Every error variant exposes a stable machine-readable `code()` string; the strings are API.
+
+## Interface
+
+| Need | Use |
+|---|---|
+| Raw datagram in/out | `DatagramIo` with `Transmit`, `DatagramEvent`, `SendOutcome` |
+| Authenticated peer datagrams | `PeerLink` with `LinkInput`, `LinkOutput` |
+| Peer identity, reachability, health | `NodeId`, `Contact`, `CallId`, `LinkStatus` |
+| Failure classes | `LinkIoError`, `LinkError` (stable `code()` strings) |
+
+Minimal mock implementations show the implementor-facing shape of both contracts.
+
+### Mock raw datagram I/O
 
 ```rust
-use lattice_key::{NodeKey, SecretKeyBytes};
-use lattice_link::{Entropy, Input, LinkCore};
-use std::sync::Arc;
-use std::time::Duration;
+# use lattice_link_contract::{
+#     DatagramEvent, DatagramIo, LinkIoError, SendOutcome, Transmit,
+# };
+# use std::collections::VecDeque;
+# use std::net::SocketAddr;
+struct MockIo {
+    local: SocketAddr,
+    inbox: VecDeque<DatagramEvent>,
+    sent: Vec<Transmit>,
+}
 
-let key = Arc::new(NodeKey::from_secret(SecretKeyBytes::new([1; 32])));
-let mut core = LinkCore::new(key, None, Entropy::Seeded([7; 32])).expect("a boot id");
-let delivered = core.handle(Duration::ZERO, 1_700_000_000_000, Input::NetworkChanged);
-assert!(delivered.is_none());
-assert!(core.poll_transmit(Duration::ZERO).is_none(), "no relay, no peer: nothing to send");
+impl DatagramIo for MockIo {
+    fn local_addr(&self) -> SocketAddr {
+        self.local
+    }
+
+    fn try_recv(&mut self) -> Result<Option<DatagramEvent>, LinkIoError> {
+        Ok(self.inbox.pop_front())
+    }
+
+    fn try_send(&mut self, transmit: &Transmit) -> Result<SendOutcome, LinkIoError> {
+        self.sent.push(transmit.clone());
+        Ok(SendOutcome::Sent)
+    }
+}
+
+let endpoint: SocketAddr = "127.0.0.1:9000".parse().expect("endpoint");
+let mut io = MockIo {
+    local: endpoint,
+    inbox: VecDeque::new(),
+    sent: Vec::new(),
+};
+let outcome = io.try_send(&Transmit::new(endpoint, vec![1, 2, 3].into()));
+assert_eq!(outcome, Ok(SendOutcome::Sent));
 ```
+
+### Mock peer link
+
+```rust
+# use bytes::Bytes;
+# use lattice_link_contract::{
+#     CallId, Contact, LinkError, LinkInput, LinkOutput, LinkStatus, NodeId, PeerLink,
+# };
+# use std::collections::VecDeque;
+# use std::time::Duration;
+struct MockPeerLink {
+    local: NodeId,
+    outputs: VecDeque<LinkOutput>,
+    next_call: u64,
+}
+
+impl PeerLink for MockPeerLink {
+    fn local_id(&self) -> NodeId {
+        self.local
+    }
+
+    fn handle(&mut self, _now: Duration, _wall_ms: u64, input: LinkInput) {
+        match input {
+            LinkInput::IoReady | LinkInput::Timer | LinkInput::NetworkChanged => {}
+            LinkInput::LocalAddrs(_) => {}
+        }
+    }
+
+    fn poll_output(&mut self) -> Option<LinkOutput> {
+        self.outputs.pop_front()
+    }
+
+    fn open(
+        &mut self,
+        _now: Duration,
+        _wall_ms: u64,
+        peer: NodeId,
+        _contact: Contact,
+    ) -> Result<CallId, LinkError> {
+        let call = CallId::new(self.next_call);
+        self.next_call = self.next_call.wrapping_add(1);
+        self.outputs.push_back(LinkOutput::Dial {
+            call,
+            peer,
+            result: Ok(()),
+        });
+        self.outputs.push_back(LinkOutput::Status {
+            peer,
+            status: LinkStatus::Connecting,
+        });
+        Ok(call)
+    }
+
+    fn send(
+        &mut self,
+        _now: Duration,
+        _wall_ms: u64,
+        peer: NodeId,
+        bytes: &[u8],
+    ) -> Result<(), LinkError> {
+        self.outputs.push_back(LinkOutput::Datagram {
+            peer,
+            bytes: Bytes::copy_from_slice(bytes),
+        });
+        Ok(())
+    }
+
+    fn deadline(&self) -> Option<Duration> {
+        None
+    }
+}
+
+let mut link = MockPeerLink {
+    local: NodeId::from_bytes([1; 32]),
+    outputs: VecDeque::new(),
+    next_call: 1,
+};
+let peer = NodeId::from_bytes([2; 32]);
+let call = link
+    .open(Duration::ZERO, 0, peer, Contact::Auto)
+    .expect("mock open");
+assert_eq!(call.get(), 1);
+assert!(matches!(
+    link.poll_output(),
+    Some(LinkOutput::Dial { .. })
+));
+```
+
+Consumers compose generically over the traits, so tests can substitute loopback or fake links.
+
+## Current limitations
+
+- Greenfield skeleton: `LinkError::Unimplemented` marks parts not implemented yet.
+- No wire types: framing and encryption formats are defined by implementations, not here.

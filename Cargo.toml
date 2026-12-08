@@ -1,103 +1,39 @@
 [workspace]
 resolver = "3"
-# One crate per folder under a composite. `hosts` nests the `proc` composite, whose folder is
-# not a crate, so its crates are listed by name.
 members = [
-    "bins/*",
-    "crates/apps/*",
-    "crates/common/*",
-    "crates/net/*",
-    "crates/hosts/control",
-    "crates/hosts/deck-core",
-    "crates/hosts/deck-ui",
-    "crates/hosts/worker",
-    "crates/hosts/proc/*",
+    "crates/libs/hole-punching",
+    "crates/net/link",
+    "crates/net/reliable",
+    "crates/net/relay",
+    "crates/net/impls/relay/udp",
+    "crates/net/impls/link/crypto",
+    "crates/net/impls/link/hybrid-engine",
+    "crates/net/impls/link/hybrid",
+    "crates/net/impls/link/udp",
+    "crates/net/impls/link/loopback",
+    "crates/net/impls/reliable/quic",
 ]
 
 [workspace.package]
-# No `version`: each crate has its own, bumped by release-plz (D62, release-plz.toml).
 edition = "2024"
 rust-version = "1.97"
 repository = "https://github.com/idnwit/lattice"
 publish = false
 
 [workspace.dependencies]
-# Internal crates (map in .rules/architecture.md; edges in brickie.toml and crates/*/brickie.toml).
-lattice-key = { path = "crates/common/key" }
-lattice-files = { path = "crates/common/files" }
-lattice-control = { path = "crates/hosts/control" }
-lattice-proc-wire = { path = "crates/hosts/proc/wire" }
-lattice-proc-ipc = { path = "crates/hosts/proc/ipc" }
-lattice-proc-state = { path = "crates/hosts/proc/state" }
-lattice-transport = { path = "crates/net/transport" }
-lattice-relay-proto = { path = "crates/net/relay-proto" }
-lattice-sync-proto = { path = "crates/net/sync-proto" }
-lattice-link-session = { path = "crates/net/link-session" }
-lattice-link = { path = "crates/net/link" }
-lattice-quic = { path = "crates/net/quic" }
-lattice-conn = { path = "crates/net/conn" }
-lattice-worker = { path = "crates/hosts/worker" }
-lattice-deck-core = { path = "crates/hosts/deck-core" }
-lattice-deck-ui = { path = "crates/hosts/deck-ui" }
-lattice-state = { path = "crates/common/state" }
-lattice-state-macros = { path = "crates/common/state-macros" }
-lattice-app = { path = "crates/apps/app" }
-lattice-app-guest = { path = "crates/apps/app-guest" }
-lattice-wasm = { path = "crates/apps/wasm" }
-lattice-package = { path = "crates/apps/package" }
-lattice-builtin-apps = { path = "crates/apps/builtin-apps" }
-lattice-app-macros = { path = "crates/apps/app-macros" }
-lattice-app-echo = { path = "crates/apps/echo" }
-lattice-app-terminal = { path = "crates/apps/terminal" }
-
-# External crates. Each has a reason in the PR that adds it.
-anyhow = "1"
 bytes = "1"
-# `string`: `--version` is the build version, made at run time (D62).
-clap = { version = "4", features = ["derive", "string"] }
-ed25519-dalek = "2"
-# X25519 image of the node key and its alias checks (16-link-handshake.md, rules 2 and 4);
-# the same 4.x that ed25519-dalek already pulls in.
-curve25519-dalek = { version = "4", default-features = false }
-# Keyed BLAKE2s for the link `tag` (16-link-handshake.md, rule 11; D64).
-blake2 = { version = "0.10", default-features = false }
-# Constant-time `tag` comparison and wiping link secrets (D64 step 2); both already in the tree
-# through ed25519-dalek and digest.
-subtle = { version = "2", default-features = false }
-zeroize = { version = "1", default-features = false, features = ["derive"] }
-# Noise_IK for the link handshake (16-link-handshake.md, rule 7; D64). No default resolver: the
-# link's own `CryptoResolver` gives it X25519, ChaChaPoly and BLAKE2s (15-link.md › Crypto
-# crate). At least 0.10.3: RUSTSEC-2024-0011 and RUSTSEC-2026-0626 are fixed there.
-snow = { version = "0.10.3", default-features = false }
-# ChaCha20-Poly1305 for the link's Noise cipher and `DATA` records, XChaCha20-Poly1305 for its
-# cookies (16-link-handshake.md, rules 10 and 12). No `alloc`, no `getrandom`: sealing is in place.
-chacha20poly1305 = { version = "0.10", default-features = false }
-# The link's LAN candidates: interfaces that are up, at start and on each network change
-# (13-path-control.md, rule 26; 12-node.md, rule 19a). Its only unix dependency is libc.
-if-addrs = "0.15"
-proc-macro2 = "1"
-proptest = "1"
-quote = "1"
-syn = { version = "2", features = ["full"] }
-postcard = { version = "1", default-features = false, features = ["alloc"] }
-# WASM host for app runners (D42, D43). Core wasm only: no component model, no WASI.
-wasmtime = { version = "=51.0.0", default-features = false, features = ["cranelift", "runtime", "std"] }
-quinn-proto = { version = "=0.11.19", default-features = false, features = ["rustls", "rustls-ring"] }
-# One-shot call tickets in crates without tokio (contract and base crates, architecture.md › Ownership rule 4).
-futures-channel = { version = "0.3", default-features = false, features = ["alloc"] }
-futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
-rustix = { version = "1", features = ["process", "pty", "termios", "event", "fs", "net"] }
-serde = { version = "1", features = ["derive"] }
 thiserror = "2"
-# Package hashes (06-apps.md, Distribution; D44).
-blake3 = { version = "=1.8.7", default-features = false, features = ["std"] }
-# app.toml, read at build time only.
-toml = { version = "=1.2.2", default-features = false, features = ["parse", "serde"] }
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
-# Base lint set from .rules/engineering.md (Lints). Every crate sets `[lints] workspace = true`.
+lattice-link-contract = { path = "crates/net/link" }
+lattice-reliable-contract = { path = "crates/net/reliable" }
+lattice-hole-punching = { path = "crates/libs/hole-punching" }
+lattice-relay = { path = "crates/net/relay" }
+lattice-link-crypto = { path = "crates/net/impls/link/crypto" }
+lattice-hybrid-engine = { path = "crates/net/impls/link/hybrid-engine" }
+lattice-link-loopback = { path = "crates/net/impls/link/loopback" }
+lattice-relay-udp = { path = "crates/net/impls/relay/udp" }
+lattice-reliable-quic = { path = "crates/net/impls/reliable/quic" }
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "deny"
@@ -115,8 +51,6 @@ let_underscore_must_use = "deny"
 large_futures = "deny"
 undocumented_unsafe_blocks = "deny"
 too_many_lines = "deny"
-# No locks (.rules/architecture.md, Ownership: no locks); types in clippy.toml.
 disallowed_types = "deny"
 disallowed_methods = "deny"
 await_holding_invalid_type = "deny"
-

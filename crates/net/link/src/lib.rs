@@ -1,20 +1,9 @@
 #![doc = include_str!("../README.md")]
 
-mod advertise;
-mod core;
-mod handle;
-#[cfg(any(test, feature = "harness"))]
-pub mod harness;
-mod lan;
-mod socket;
+mod datagram;
+mod peer_link;
+mod types;
 
-pub use crate::advertise::ADVERTISE_ENV;
-pub use crate::core::link::{
-    CallId, Delivery, Direct, Entropy, Input, LinkCall, LinkCore, LinkError, LinkOutput, LinkReply,
-    MAX_TRUSTED, PeerAddr, Reached, Transmit, Trusted,
-};
-pub use crate::core::relay::{HomeRelay, Registration, RelayStatus, RelayTestError};
-pub use crate::core::{FailKind, MAX_PEERS};
-pub use crate::handle::{ConfigError, LinkConfig, LinkHandle, LinkParts, LinkPort, PortCall, bind};
-pub use crate::lan::Lan;
-pub use crate::socket::{LinkSocket, Sent};
+pub use datagram::{DatagramEvent, DatagramIo, FailKind, LinkIoError, SendOutcome, Transmit};
+pub use peer_link::{LinkError, LinkInput, LinkOutput, PeerLink};
+pub use types::{CallId, Contact, LinkStatus, NodeId};

@@ -1,0 +1,6 @@
+exports = ["udp"]
+
+[[brick]]
+name = "udp"
+members = ["path:udp/"]
+desc = "Relay server wiring over UDP-style datagram links"
