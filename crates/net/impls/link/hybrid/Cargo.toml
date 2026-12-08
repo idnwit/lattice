@@ -1,0 +1,23 @@
+[package]
+name = "lattice-link-hybrid"
+description = "Generic wiring from DatagramIo plus HybridEngine to PeerLink"
+readme = "README.md"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+lattice-link-contract.workspace = true
+lattice-hybrid-engine.workspace = true
+[dev-dependencies]
+bytes = { workspace = true }
+lattice-link-loopback.workspace = true
+lattice-relay-udp.workspace = true
+lattice-relay.workspace = true
+lattice-reliable-contract.workspace = true
+lattice-reliable-quic.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,18 @@
+[package]
+name = "lattice-hybrid-engine"
+description = "Node-wide sans-IO hybrid peer-link engine"
+readme = "README.md"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytes.workspace = true
+lattice-link-contract.workspace = true
+lattice-relay.workspace = true
+lattice-hole-punching.workspace = true
+lattice-link-crypto.workspace = true
+[lints]
+workspace = true

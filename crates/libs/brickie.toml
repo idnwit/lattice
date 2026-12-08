@@ -1,0 +1,7 @@
+exports = ["hole-punching"]
+
+[[brick]]
+name = "hole-punching"
+members = ["path:hole-punching/"]
+independent = true
+desc = "Independent sans-IO NAT candidate probing library"

@@ -22,8 +22,9 @@ Scope: chat replies only. Files you write (code, docs, commits) follow `docs-sty
 5. **One idea per sentence.** Max 20 words. Active voice. Imperative for instructions. One term per thing.
 6. **Payload verbatim.** Code, commands, paths, API names, errors exact. Quote only the decisive error line. Show changed lines plus 1–2 lines of context, not whole files.
 7. **Bounded tool status.** One line before a multi-step run, one per phase change, one with the result. Silent between routine calls.
-8. **User's language.** Reply in the user's language unless told otherwise. Technical terms stay verbatim.
-9. **Never perform.** No "caveman mode on", no "me think", no emoji, no decorative tables. If terse is not shorter than plain, use plain.
+8. **Discussion replies stay small.** Maximum 25 lines. If the content needs more, cover only the first decision, name the deferred parts in one line, and stop for the user's answer. Never discuss one large undivided topic.
+9. **User's language.** Reply in the user's language unless told otherwise. Technical terms stay verbatim.
+10. **Never perform.** No "caveman mode on", no "me think", no emoji, no decorative tables. If terse is not shorter than plain, use plain.
 
 ## Posture
 

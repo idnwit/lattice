@@ -1,0 +1,42 @@
+exports = ["relay", "link", "reliable"]
+
+[[brick]]
+name = "relay"
+path = "relay"
+desc = "Relay server implementations"
+
+[[brick]]
+name = "link"
+path = "link"
+desc = "Peer-link and datagram-link implementations"
+
+[[brick]]
+name = "reliable"
+path = "reliable"
+desc = "Reliable transport implementations"
+
+[[rule]]
+from = "link"
+to = "relay"
+scope = "test"
+reason = "link wiring tests compose the UDP-style relay implementation"
+
+[[rule]]
+from = "link"
+to = "reliable"
+scope = "test"
+reason = "link wiring tests compose the QUIC reliable implementation"
+
+[[link]]
+from = "link"
+to = "relay"
+kinds = ["uses"]
+scope = "test"
+reason = "loopback end-to-end test drives the relay implementation"
+
+[[link]]
+from = "link"
+to = "reliable"
+kinds = ["uses"]
+scope = "test"
+reason = "loopback composition test instantiates reliable QUIC"

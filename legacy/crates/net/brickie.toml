@@ -1,0 +1,139 @@
+exports = ["transport", "sync-proto", "quic", "relay-proto", "link", "conn"]
+[[brick]]
+name = "transport"
+members = ["path:transport/"]
+desc = "Transport and Conn traits, PathInfo, LinkStatus (sans-IO contract)"
+
+[[brick]]
+name = "relay-proto"
+members = ["path:relay-proto/"]
+desc = "Relay UDP wire codec, token table, relay engine, client registration and peer ping (sans-IO)"
+
+[[brick]]
+name = "sync-proto"
+members = ["path:sync-proto/"]
+desc = "Node-to-node sync wire messages (Hello, Subscribe, Change, Action), pairing invite, stream framing (sans-IO)"
+
+[[brick]]
+name = "quic"
+members = ["path:quic/"]
+desc = "sans-IO Node over quinn-proto, QUIC only over the link's peers, one owner task per node; implements Transport"
+
+[[brick]]
+name = "link"
+members = ["path:link/"]
+desc = "sans-IO LinkCore (relay registrations, sessions, link peers and their PeerAddrs, pings, the dial flow), the relay types, the UDP socket shell under the QUIC node and the LinkHandle the bins hold (D64)"
+
+[[brick]]
+name = "link-session"
+members = ["path:link-session/"]
+desc = "sans-IO link session crypto: Noise_IK on snow with its own resolver, mac1, mac2, cookies, the handshake budget, sessions and the replay window (D64)"
+
+[[brick]]
+name = "conn"
+members = ["path:conn/"]
+
+[[rule]]
+from = "quic"
+to = "transport"
+reason = "the QUIC node implements the Transport contract"
+
+[[rule]]
+from = "link"
+to = "relay-proto"
+reason = "the link registers with relays, pings peers and wraps SEND/RECV"
+
+[[rule]]
+from = "link"
+to = "transport"
+reason = "the link reports errors in the transport contract's TransportError"
+
+[[rule]]
+from = "quic"
+to = "link"
+reason = "the QUIC node runs over the link"
+
+[[rule]]
+from = "link-session"
+to = "relay-proto"
+reason = "sessions build and read the link frames of the relay wire (INIT, RESP, DATA)"
+
+[[rule]]
+from = "link"
+to = "link-session"
+reason = "the link runs its handshakes and sessions on the session crypto"
+
+[[rule]]
+from = "conn"
+to = "link"
+reason = "connect reaches a contact through the link's dial flow (LinkHandle::reach)"
+
+[[rule]]
+from = "conn"
+to = "transport"
+reason = "connect opens a Transport connection; errors are TransportError"
+
+[[rule]]
+from = "conn"
+to = "sync-proto"
+reason = "the pair request, connect info and contact are sync wire types"
+
+[[link]]
+from = "quic"
+to = "transport"
+kinds = ["uses", "implements"]
+reason = "implements Transport and Conn"
+
+[[link]]
+from = "link"
+to = "relay-proto"
+kinds = ["uses"]
+reason = "registers with relays, pings peers, wraps SEND and unwraps RECV"
+
+[[link]]
+from = "link"
+to = "transport"
+kinds = ["uses"]
+reason = "TransportError; the relay types moved into the link (D64 step 5)"
+
+[[link]]
+from = "quic"
+to = "link"
+kinds = ["uses"]
+reason = "runs QUIC over link peers: every datagram through LinkCore, connect on its sessions"
+
+[[link]]
+from = "link-session"
+to = "relay-proto"
+kinds = ["uses"]
+reason = "encodes INIT, RESP and DATA, reads SessionIndex"
+
+[[link]]
+from = "link"
+to = "link-session"
+kinds = ["uses"]
+reason = "handshakes, cookies, the handshake budget and sessions"
+
+[[link]]
+from = "link"
+to = "link-session"
+kinds = ["reexports"]
+reason = "LinkCore takes the session crate's Entropy; lattice-link re-exports it"
+
+[[link]]
+from = "conn"
+to = "link"
+kinds = ["uses"]
+reason = "LinkHandle::reach dials the worker; the link punches by setting"
+
+[[link]]
+from = "conn"
+to = "transport"
+kinds = ["uses"]
+reason = "Transport, Conn and TransportError"
+
+[[link]]
+from = "conn"
+to = "sync-proto"
+kinds = ["uses"]
+reason = "Contact, PairId, PairKey, PairMac and the pairing frames"

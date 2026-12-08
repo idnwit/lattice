@@ -1,0 +1,61 @@
+exports = ["crypto", "hybrid-engine", "hybrid", "udp", "loopback"]
+
+[[brick]]
+name = "crypto"
+members = ["path:crypto/"]
+desc = "Noise control-session boundary"
+
+[[brick]]
+name = "hybrid-engine"
+members = ["path:hybrid-engine/"]
+desc = "Node-wide sans-IO hybrid peer-link engine"
+
+[[brick]]
+name = "hybrid"
+members = ["path:hybrid/"]
+desc = "Generic wiring from DatagramIo plus HybridEngine to PeerLink"
+
+[[brick]]
+name = "udp"
+members = ["path:udp/"]
+desc = "UDP DatagramIo adapter"
+
+[[brick]]
+name = "loopback"
+members = ["path:loopback/"]
+desc = "Deterministic in-memory DatagramIo adapter"
+
+[[rule]]
+from = "hybrid-engine"
+to = "crypto"
+reason = "the hybrid engine delegates control-session cryptography"
+
+[[rule]]
+from = "hybrid"
+to = "hybrid-engine"
+reason = "hybrid wiring drives the sans-IO hybrid engine"
+
+[[rule]]
+from = "hybrid"
+to = "loopback"
+scope = "test"
+reason = "hybrid wiring tests use the deterministic loopback adapter"
+
+[[link]]
+from = "hybrid-engine"
+to = "crypto"
+kinds = ["uses"]
+reason = "NoiseControl is a component boundary of the engine"
+
+[[link]]
+from = "hybrid"
+to = "hybrid-engine"
+kinds = ["uses"]
+reason = "LinkHybrid owns and drives HybridEngine"
+
+[[link]]
+from = "hybrid"
+to = "loopback"
+kinds = ["uses"]
+scope = "test"
+reason = "loopback end-to-end wiring test"

@@ -19,17 +19,16 @@ Workflow: PR-only to `main`, rebase merge, Conventional Commits on every commit,
 |---|---|
 | `docs/README.md` | Docs index |
 | `docs/ROADMAP.md` | Milestones M1–M4, scope, exit criteria |
-| `docs/architecture/` | Platform design: transport, sync, identity, worker, deck, apps, layouts. Decision log |
+| `docs/architecture/` | Platform design reference from the legacy implementation; transport restart decisions are not yet promoted here |
 | `docs/specs/` | Normative contracts: three core specs plus `features/` |
 | `docs/specs/ui/` | User-facing screens, flows, interactions, states, copy, and chords |
 | `docs/design-system/` | Lattice design system: tokens, components, patterns |
 | `docs/design-system/tokens.json` | Machine-readable tokens. Code imports from here |
 | `docs/images/` | README screenshots, rendered from the design canvas. Re-render when the canvas changes |
 | `.rules/` | Working rules. All apply, always |
-| `bins/` | Binaries, one crate each: `latticed`, `latticed-proc`, `deck`, `cli`, `relay`. Leaf bricks at L0 |
-| `crates/` | Library crates, one folder per composite: `hosts`, `net`, `apps`, `common`. Each is a composite brick with its own `brickie.toml` and `README.md`; one crate per leaf brick |
-| `crates/apps/{echo,terminal}` | Built-in apps, one crate each (marked by `app.toml`), built to WASM packages (D44) |
-| `brickie.toml` | Crate graph, root level (binaries and composites); nested `crates/*/brickie.toml` hold each composite's crates. Edit only with `brickie design` |
+| `crates/net/` | Active greenfield transport workspace crates. Contracts and sans-IO engines first; adapters wire them |
+| `legacy/` | Frozen pre-restart implementation. Reference only, not a workspace member, not expected to compile in place |
+| `brickie.toml` | Crate graph, root level; nested `crates/*/brickie.toml` hold each composite's crates. Edit only with `brickie design` |
 | `BRICKIE.md` | Design philosophy for the crate graph: architecture as a zoomable map (OOP, KISS, DRY) |
 
 ## Sources of truth
@@ -64,17 +63,15 @@ Build, run and test locally through `cargo gc` (`.rules/engineering.md`, Rust).
 
 ```sh
 brickie check --measure --format short
-cargo deny check bans   # deny.toml `wrappers`: which crate may use which
-scripts/check-proc-deps.sh   # latticed-proc uses only lattice-proc-ipc, lattice-proc-state and rustix
-scripts/check-budgets.sh   # per-crate line budgets, tests excluded
-scripts/release-stable-test.sh && scripts/install-test.sh   # the rolling stable release and install.sh updates, on fakes (D62)
+cargo deny check bans   # greenfield bans-only guard; legacy wrapper rules moved with legacy/deny.toml
+# Legacy proc/budget/release checks live in legacy/scripts and do not apply to the greenfield skeleton.
 ```
 
 Later, as each lands: `cargo deny check` (advisories, licenses), proptest with `PROPTEST_RNG_SEED`.
 
 ## Agent notes
 
-- A nested `AGENTS.md` adds to and overrides this one for its directory (`bins/latticed-proc`; planned: `crates/hosts/proc/ipc`).
+- Nested `AGENTS.md` files under `legacy/` apply only when reading or adapting that legacy code.
 - Scratch output goes to `.generated/<slug>/` (gitignored). Delete it when done.
 - Git worktrees (e.g. `.claude/worktrees/`, gitignored) are temporary. When the work in one is merged or cherry-picked, remove it: check `git -C <path> status` is clean and `git cherry <target> <branch>` shows nothing unpicked, then `git worktree remove <path>`, `git worktree prune`, and `git branch -D <branch>`. Never leave a finished worktree or its branch behind.
 

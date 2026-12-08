@@ -1,0 +1,6 @@
+exports = ["quic"]
+
+[[brick]]
+name = "quic"
+members = ["path:quic/"]
+desc = "QUIC implementation of the reliable contract"

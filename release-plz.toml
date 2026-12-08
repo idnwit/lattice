@@ -1,38 +1,10 @@
-# Per-crate versions (docs/architecture/decisions.md, D62). Never published to crates.io:
+# Per-crate versions for the greenfield workspace. Never published to crates.io:
 # versions come from git tags `<package>-vX.Y.Z`.
-# Keys: https://release-plz.dev/docs/config
-#
-# Every crate is released: a change to a library patch-bumps it and, through the dependency
-# graph, every binary that uses it. Libraries get a tag and a changelog only; the five
-# binaries also get a GitHub release, which release-plz.yml hands to release-artifacts.yml.
-# A crate with no tag yet is released at its current version (the first run tags them all).
 [workspace]
 git_only = true
 changelog_update = true
 git_tag_enable = true
 git_tag_name = "{{ package }}-v{{ version }}"
 git_release_enable = false
-# Binaries cannot be checked, and nothing is published for others to build on.
 semver_check = false
-# Release only when the release PR is merged, not on every push.
 release_always = false
-
-[[package]]
-name = "latticed"
-git_release_enable = true
-
-[[package]]
-name = "latticed-proc"
-git_release_enable = true
-
-[[package]]
-name = "lattice"
-git_release_enable = true
-
-[[package]]
-name = "lattice-deck"
-git_release_enable = true
-
-[[package]]
-name = "lattice-relay"
-git_release_enable = true
