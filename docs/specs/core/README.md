@@ -18,7 +18,7 @@ flowchart BT
 
 | # | Document | Owns |
 |---|---|---|
-| 01 | [01-connectivity.md](01-connectivity.md) | Peer identity, `peer_id@chain` addressing, datagram service, relay contract, hole-punching, path selection, connection states |
+| 01 | [01-connectivity.md](01-connectivity.md) | Peer identity, `peer_id@chain` addressing, datagram service, relay contract, Noise-protected control metadata, hole-punching, path selection, connection states |
 | 02 | [02-reliable.md](02-reliable.md) | QUIC over connectivity: authentication, encryption, one connection per peer pair, streams |
 | 03 | [03-rpc.md](03-rpc.md) | rpc-call-per-stream, named channels, stream header, close/cancel semantics |
 | 04 | [04-sync-protocol.md](04-sync-protocol.md) | Typed-delta state sync: snapshot, journal resume, granular nested ops, corruption-desync |

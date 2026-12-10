@@ -3,7 +3,7 @@
 Status: draft
 Owns: authenticated, encrypted, ordered byte streams between two peers, as one QUIC connection per peer pair.
 
-Abstract: Reliable turns connectivity's lossy datagram service into ordered, reliable, encrypted streams. It runs standard QUIC over connectivity's virtual UDP transport. One connection per peer pair survives all path switching below, because connectivity never changes a peer's virtual address.
+Abstract: Reliable turns connectivity's lossy datagram service into ordered, reliable, encrypted streams by running standard QUIC over connectivity's virtual UDP transport. One connection per peer pair survives all path switching below because connectivity never changes a peer's virtual address. Connectivity authenticates its own control metadata and admits payload only for an attributed peer; QUIC TLS remains the data-plane authentication and encryption layer.
 
 Peer identity is owned by connectivity: a peer is a keypair, and `peer_id` encodes the public key. This layer owns only the certificate check during the QUIC handshake.
 
@@ -85,8 +85,9 @@ sequenceDiagram
 - RL-20: When the simultaneous-dial resolution of RL-11 and RL-12 closes one of the two connections, every stream open on the closed connection is reset and its caller observes failure per the failure semantics of the layer above.
 - RL-21: A handshake that does not complete within `HANDSHAKE_TIMEOUT` fails as `Unreachable`.
 - RL-22: This layer never gates dialing on connectivity's `state(peer_id)`; reachability emerges from datagram delivery, and `HANDSHAKE_TIMEOUT` is the failure detector.
+- RL-23: QUIC packets satisfy connectivity's upper-payload first-byte classification through the QUIC fixed bit, with no additional connectivity tag on payload datagrams.
 
-Decision: v1 has no pre-QUIC gate; the pinned-set check rejects unpinned peers at handshake, so residual exposure is only crypto-CPU cost before rejection.
+Decision: connectivity drops upper-layer payload before control-session confirmation because peer attribution and path ownership belong to connectivity. This is not a replacement for QUIC authentication: TLS still verifies the peer key and pinned set before any stream opens. Residual exposure before QUIC authentication is bounded to ciphertext admission and crypto-CPU cost.
 
 ## Stream semantics
 

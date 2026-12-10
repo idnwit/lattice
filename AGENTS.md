@@ -7,7 +7,7 @@ Entry point for AI agents and humans working in this repo. Read this first, then
 **Lattice** — a peer-to-peer terminal for engineers who live in the shell.
 Two node types: **workers** (run processes: `latticed-proc` + `latticed`) and **decks** (control centers: macOS and iOS; web later). 100% Rust, UI on NSH.
 Nodes talk E2E-encrypted over QUIC, relay-first then direct. No trusted server.
-Everything syncs as streams (Log, State, Series, Doc). Features are WASM **apps** on a generic platform; **layouts** are data.
+Shared state syncs as typed state trees with snapshots, deltas, and bounded journal resume. Features are WASM **apps** on a generic platform; **layouts** are data.
 Coding agents (claude-code, codex, …) run on workers and show as **TTY** or **Visual** views.
 
 Repo: https://github.com/idnwit/lattice · crate `lattice` (Rust, edition 2024). Early stage: specs lead, code follows.
@@ -18,9 +18,9 @@ Workflow: PR-only to `main`, rebase merge, Conventional Commits on every commit,
 | Path | What |
 |---|---|
 | `docs/README.md` | Docs index |
-| `docs/ROADMAP.md` | Milestones M1–M4, scope, exit criteria |
+| `docs/ROADMAP.md` | Milestones R1–R9, scope, exit criteria |
 | `docs/architecture/` | Platform design reference from the legacy implementation; transport restart decisions are not yet promoted here |
-| `docs/specs/` | Normative contracts: three core specs plus `features/` |
+| `docs/specs/` | Normative contracts: `core/`, `app_sdk/`, `apps/`, `ui/`, and `operations/` |
 | `docs/specs/ui/` | User-facing screens, flows, interactions, states, copy, and chords |
 | `docs/design-system/` | Lattice design system: tokens, components, patterns |
 | `docs/design-system/tokens.json` | Machine-readable tokens. Code imports from here |
