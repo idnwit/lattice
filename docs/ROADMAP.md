@@ -1,131 +1,275 @@
 # Roadmap
 
 Status: draft
-Owns: milestone order, milestone scope, and exit criteria. Behavior lives in [specs/](specs/); design lives in [architecture/](architecture/).
+Owns: build order, milestone scope, and exit criteria.
+Behavior lives in [specs/](specs/); implementation design lives in [architecture/](architecture/).
 
-## Summary
+This roadmap replaces the pre-greenfield M1–M4 plan. The old implementation plan is archived in [../legacy/ROADMAP.md](../legacy/ROADMAP.md).
 
-Four milestones, each one a working product slice:
+## Milestones
 
-1. **M1** Platform frame, app instances, and the terminal app over a direct link.
-2. **M2** Relay (per-node home relay), hole punching, real pairing, settings, iOS deck.
-3. **M3** First coding agent: Claude Code.
-4. **M4** WASM runtime for runners and viewers, with node metrics as the first example.
+```mermaid
+flowchart LR
+    r1[R1 Transport platform] --> r2[R2 RPC and pairing]
+    r2 --> r3[R3 Data-sync platform]
+    r3 --> r4[R4 UI platform]
+    r4 --> r5[R5 WASM app platform]
+    r5 --> r6[R6 First complete PoC]
+    r6 --> r7[R7 Worker stats app]
+    r6 --> r8[R8 File manager app]
+    r6 --> r9[R9 Terminal app]
+```
 
-Each milestone ends with an end-to-end test of its exit criteria.
-Work order inside a milestone follows [architecture/09-platform-l1.md](architecture/09-platform-l1.md): bottom-up, one PR per crate or per sans-IO core.
+| Milestone | Product slice | Status |
+|---|---|---|
+| R1 | Transport platform | in progress: walking skeleton landed |
+| R2 | RPC, streams, and CLI-based pairing | todo |
+| R3 | Data-sync platform | todo |
+| R4 | UI platform and WASM-generated UI demo | todo |
+| R5 | WASM runtime, app runtime, and app SDK | todo |
+| R6 | First complete deck-relay-worker PoC | todo |
+| R7 | Worker stats app | blocked: app and metrics specs missing |
+| R8 | Project and file manager app | todo |
+| R9 | Pane and terminal app | todo |
 
-## M1 — Platform frame, app instances, terminal app, direct link
+R7, R8, and R9 are priority order, not hard dependencies on one another.
 
-Goal: a macOS deck creates a `terminal` app instance on a worker over QUIC on plain UDP. Restarting `latticed` never kills the shell and restores the instance.
-The instance model and create API ship here (D27). Runners and viewers, `terminal` included, are WASM packages already (D42, D44).
+## Build rules
 
-M1 is a temporary step away from D2 (relay first). The worker dials the deck `ip:port` from the invite, and the deck dials the worker `ip:port` it learned while pairing. M2 restores D2.
+1. Build bottom-up: contracts, sans-IO cores, adapters, composition roots, then apps.
+2. Keep important protocol decisions out of I/O adapters.
+3. Prove each milestone with an end-to-end test before expanding scope.
+4. Treat `legacy/` as reference material, not as a compatibility constraint.
+5. Keep platform capabilities in the lowest layer that can own them.
+6. Do not build app-specific features before their platform dependencies.
+7. Do not code past a missing or contradictory spec; write or fix the spec first.
 
-Status values: `done` (exit criteria met and tested), `partial` (code landed, a criterion is open), `todo`.
+## R1 — Transport platform
 
-| # | Goal | Crates | Done when | Status |
-|---|---|---|---|---|
-| M1.1 | Proc IPC v1 codec: TLV, `Hello`, journals (`Open`, `Trim`, `Drop`), spawn, write, resize, subscribe, gap, exit | `lattice-proc-ipc` | Its 6 contract tests pass. Golden v1 fixtures and a fuzz target exist | done: golden v1, proptest properties, `fuzz/` target `proc_ipc_decode` (nightly) |
-| M1.2 | Process daemon: PTYs, per-instance journals with budget and trim, fan-out, poll loop, unix socket | `latticed-proc` | A test client opens a journal, spawns `sh`, writes, and reads back. Journal tests pass across eviction and trim. Proptest covers the journal | done |
-| M1.3 | Sync wire: postcard frames with `u32` length, `Hello`, `Subscribe`, `Change`, `Action` | `lattice-sync-proto` | Its 3 contract tests pass, including split reads | done |
-| M1.4 | Local worker host: proc client, journal subscriptions, sessions, sync session to decks | `lattice-worker` | Its contract tests pass against a real `latticed-proc`, with no network | done |
-| M1.4a | App SDK: synced types and `#[derive(Synced)]` (copied from `realtime-workspace`). Done: laws and postcard roundtrips pass under proptest | `lattice-state`, `lattice-state-macros` | Type laws hold under proptest: apply after commit, rollback, one encoding | done |
-| M1.4b | Apps runner: `worker/apps`, `create`/`close`, params validation, state stream with a 1024-delta queue, `terminal` app | `lattice-worker`, `lattice-sync-proto` | `create{terminal}` opens a journal and a shell. `close` waits for exit, then drops it. Two instances never read each other's state. A shell `exit` closes the instance | done (WASM runner, D42) |
-| M1.4c | Restore from journals: rebuild runners from `meta`, replay with effects dropped, `clear` trims, `Gap` marks `degraded` | `lattice-worker` | After a `latticed` restart every instance returns with the same `iid` and screen. Replay writes nothing to a PTY | done: restore and replay unit-tested; `a_paired_instance_survives_a_latticed_restart` (`crates/hosts/deck-core/tests/restart.rs`) |
-| M1.5 | Direct-only transport: quinn on a plain UDP socket, TLS bound to the ed25519 node key, NodeId pinning | `lattice-quic`, `lattice-transport` | Two local processes echo on a bi stream. A wrong NodeId is refused | done |
-| M1.6 | One-shot pairing by invite command (D47) | `lattice`, `latticed`, `lattice-worker`, `lattice-deck` | See [M1.6 pairing](#m16-pairing) | done, then replaced by M2.9 (D53): the deck-side CLI is removed |
-| M1.7 | Headless deck core: worker link, session and pane model, create and close client, state subscriptions | `lattice-deck-core` | A `terminal` instance on worker B is created and used from machine A over a LAN | done: link, create/close, subscriptions; checked over a LAN address on one host. Its CLI client is removed (D53) |
-| M1.8 | macOS deck: `DeckState` replaces fixtures; terminal widget, input, resize, worker status | `lattice-deck` | Tabs and split panes work. `vim` and `htop` render correctly | done: tabs, splits, terminal viewer, resize, worker status with reconnect; `vim` and `htop` screens checked with a CLI client that D53 removes |
-| M1.9 | Model proof: `latticed` restarts mid-session; the instance restores; the deck reconnects and replays from its offset | all | An end-to-end test shows the process and its instance survive. Output is complete, except ranges reported as a gap | done: `an_instance_survives_a_latticed_restart`, now `a_paired_instance_survives_a_latticed_restart` (pairs through the M2.9 flow first; `crates/hosts/deck-core/tests/restart.rs`), and over a relay `a_paired_instance_survives_a_latticed_restart_over_the_relay` (`tests/relay.rs`) |
+Goal: authenticated peers exchange datagrams and reliable streams over relay-first connectivity.
 
-### M1.6 pairing
+Contract stack: [specs/core/01-connectivity.md](specs/core/01-connectivity.md) and [specs/core/02-reliable.md](specs/core/02-reliable.md).
 
-M1 shipped this flow (D47). M2.9 replaces it with the single-owner, one-round-trip flow of [specs/core/01-connectivity.md](specs/core/01-connectivity.md) (D53). The list below records M1.
+| Step | Scope | Done when |
+|---|---|---|
+| R1.1 | Link and reliable contracts | Contract types, errors, and mock implementations compile as doctests |
+| R1.2 | Relay primitive | Sans-IO client and server implement signed connect, discovery, scoped conn_ids, forwarding, refresh, and opaque payload copying |
+| R1.3 | Noise control sessions | `snow` implements peer control sessions with identity binding and replay protection |
+| R1.4 | UDP and loopback adapters | The same engine runs over UDP and deterministic loopback links |
+| R1.5 | Hybrid peer-link engine | Authenticated control metadata and peer datagrams pass through relay with spoof resistance |
+| R1.6 | Hole punching | Direct candidates are exchanged encrypted, probed, validated by authenticated pong, measured, and selected |
+| R1.7 | QUIC reliable transport | Streams, datagrams, path-switch events, and peer verification work over `PeerLink` as one non-migrating connection per peer pair |
 
-1. The deck's `+` on the worker rail opens `Add worker`: the command, `Copy`, and the pairing status.
-2. The invite carries the deck NodeId, the deck `ip:port`, a 32-byte one-time secret, and an expiry 5 minutes ahead.
-3. The worker pins the deck NodeId when it dials. The deck takes the worker NodeId from the TLS handshake.
-4. A valid secret: the deck replies `PairOk`; the worker adds the deck to its allowlist and confirms with `PairDone`; only then the deck saves the worker.
-5. `latticed` serves only allowlisted decks, on `0.0.0.0:7441`. The allowlist persists in the data dir.
+Exit criteria:
 
-Differences from the full flow in M2.6:
+1. Two configured peers connect through a relay with authenticated control sessions.
+2. Relay routing uses signed connect, discovery, and connection-scoped conn_ids.
+3. A malicious relay cannot read or forge ping, pong, addr-exchange, or metadata plaintext.
+4. The peers establish a direct candidate when the loopback NAT model allows it.
+5. A reliable stream round-trip succeeds over the selected path.
+6. Relayed frames from non-relay endpoints are rejected.
+7. The end-to-end tests run without real network access.
 
-- M1 uses a full-entropy secret inside a pinned TLS session, so it needs no PAKE.
-- M1 keeps local files (allowlist, worker list). The signed device list and the content key replace them in M2.6.
-- No `lattice unpair` in M1: delete the line from the allowlist file.
+Current state: contracts, relay primitive, hybrid wiring, UDP, loopback, and composition tests exist. Normative relay registration semantics, Noise, real punching policy, path selection, and QUIC remain open.
 
-Tests still in the tree: `pair_secret_is_single_use`, `invite_code_roundtrips`, `unpaired_deck_cannot_open_a_stream`, `allowlist_survives_latticed_restart`. M2.9 dropped the expiry; a wrong secret is checked inside `deck_saves_before_pair_ok`.
+## R2 — RPC, streams, and CLI-based pairing
 
-### Blocking questions
+Goal: nodes expose control and data channels through the RPC model, then pair a deck and worker through CLI-driven manual exchange.
 
-From [architecture/09-platform-l1.md](architecture/09-platform-l1.md). All settled for M1:
+Contract stack: [specs/core/03-rpc.md](specs/core/03-rpc.md), [specs/core/06-system-model.md](specs/core/06-system-model.md), [specs/core/01-connectivity.md](specs/core/01-connectivity.md), and [specs/core/02-reliable.md](specs/core/02-reliable.md).
 
-| Question | Settled in |
-|---|---|
-| NodeId text form | D48 |
-| Invite code encoding, `lattice unpair` | [specs/core/01-connectivity.md](specs/core/01-connectivity.md) |
-| IPC v1 type codes, TLV tag table, byte order, max frame length | [architecture/04-worker.md](architecture/04-worker.md) › Wire encoding (v1): big-endian, 1 MiB |
-| Width of `ProcId` on the wire | [architecture/04-worker.md](architecture/04-worker.md) › Wire encoding (v1): tag `0x0D`, `u64` |
-| Ring capacity per process | Replaced by per-instance journals with a byte budget (D26; [architecture/04-worker.md](architecture/04-worker.md) › Journal) |
-| Sync frame byte order, max frame length, stream id charset | [architecture/02-sync.md](architecture/02-sync.md) › Model and › Wire messages: `u32` big-endian, 1 MiB, `[a-z0-9._-]` segments |
-| Default journal budget per instance | [architecture/04-worker.md](architecture/04-worker.md) › Journal: `DEFAULT_JOURNAL_BUDGET` = 16 MiB |
+| Step | Scope | Done when |
+|---|---|---|
+| R2.1 | RPC call model | One call maps to one reliable stream with correct header, close, reset, and cancellation semantics |
+| R2.2 | Framing | Length-prefixed postcard frames enforce bounded frame size and malformed-header reset |
+| R2.3 | Named channels | Long-lived streams use channel-ids from the registry, with lifecycle and backpressure inherited from flow control |
+| R2.4 | Method namespace | Callable methods are namespaced and unknown methods reset the stream |
+| R2.5 | Pairing protocol | Pairing follows the two-manual-copy, pin-before-packets, deck-dials-worker model |
+| R2.6 | CLI harness | CLI commands can pair protocol test nodes, inspect state, and drive test connections without needing R6 product binaries |
 
-### Out of scope for M1
+Exit criteria:
 
-Relay, hole punching, PAKE, device list, content keys, iOS deck, WASM runtime for runners and viewers.
+1. A CLI-driven harness pairs one deck identity and one worker identity through one relay.
+2. The paired nodes establish an authenticated transport connection.
+3. A test RPC round-trip succeeds and cancellation propagates correctly.
+4. A named channel survives reconnect within defined limits.
+5. Unknown methods, malformed headers, and oversized frames fail as specified.
 
-## M2 — Relay and real connectivity
+TBD: exact CLI command names and output format.
 
-Goal: deck and worker behind different NATs connect at once through the relay, then upgrade to direct.
+## R3 — Data-sync platform
 
-| # | Goal | Crates | Status |
-|---|---|---|---|
-| M2.1 | Relay codec, token table, relay engine, client registration FSM (sans-IO) | `lattice-relay-proto` | done: codec proptest and fuzz target `relay_decode`; `PUNCH_REQ` dropped until M2.5 |
-| M2.2 | Public UDP relay binary. It forwards ciphertext and never decrypts | `lattice-relay` | done: `lattice-relay --key <file> [--listen 0.0.0.0:7400]`; two nodes exchange a packet over localhost |
-| M2.3 | Magic socket: relay and direct paths under one virtual address | `lattice-quic` | partial: relay path, virtual addresses, 1200-byte MTU; `connect_via_relay_then_echo_on_a_bi_stream` passes. Replaced by the `Node` of M2.14(b)/(c) (D56). The direct path lands with M2.5, which follows M2.14(b) |
-| M2.4 | `PathSelector`: relay first, direct after a probe, back to relay after a direct silence | `lattice-transport` | done, then superseded by D58: never driven by the socket, and its silence rule falls back on every idle link. Deleted in M2.16 |
-| M2.5 | Hole punching: candidate exchange (end to end as link session records; no punch nonce, D63, amended by D64); the direct path as a second entry under `select`, kept alive by the peer ping (D58) | `lattice-relay-proto`, `lattice-link`, `lattice-quic` | done on branch `feat/link-step7` (D64 step 7; 13-path-control.md › Direct paths, rules 21–36): `lattice-relay-proto` keeps the `CANDIDATES` `0x04` and `CANDIDATES_ACK` `0x05` records and deletes `SignedCandidates` (`0x32`); `lattice-link` holds per peer a path list and `current`, `select` and the better count, `CANDIDATES` exchange with acks and resends, punch rounds for connected peers, direct paths from punch `PONG`s, the LAN list (`if-addrs`, `Lan`); `lattice-quic` only passes the LAN list on and keeps one `PeerAddr` per peer. Tests: the 13-path-control.md test plan (selector, candidates, rounds), proptests `no_upgrade_without_2_better_rounds`, `select_is_pure`, `current_is_alive_while_some_path_is`, `packets_follow_the_cores_latest_route`, `punch_volume_stays_bounded`; two-`Node` harness behind simulated NATs: `two_relay_nodes_punch_to_a_direct_path`, `losing_the_direct_path_falls_back_to_relay_without_dropping_the_session` (relay, punched direct, relay within 3 s, direct again, one stream throughout), `a_port_preserving_nat_reset_returns_to_direct`, `per_destination_nats_stay_on_the_relay`, `a_switch_keeps_quinns_rtt`, `an_injected_candidate_answering_pings_never_carries_quic`, `a_restart_on_a_punched_path_recovers_through_the_relay`. Open: a real-network check across two NATs; IPv6 dual stack and port mapping (rule 26) |
-| M2.6 | Signed device list and content key ([architecture/03-identity-security.md](architecture/03-identity-security.md)); the M1 allowlist and worker list migrate into it. PAKE stays a TBD there | identity crate (new) | todo |
-| M2.7 | iOS deck: QR scan, network changes, path switches | `lattice-deck` | todo |
-| M2.8 | Per-node home relay (D49): each node registers at its own relay; public address; the dialer registers at the target's relay; several registrations per socket. Relay id pin by trust on first use, `COOKIE` carries `relay_id` (D50) | `lattice-relay-proto`, `lattice-relay`, `lattice-quic`, `lattice-transport` | partial: `COOKIE` carries `relay_id`; `RelayClient` learns, pins and checks it (`ID_MISMATCH_LIMIT`); the `Node` holds the home registration plus one per dialed peer's relay (`add_peer_relay`); `latticed` registers unpinned and writes `relay.id` + `relay.pinned_for`. `latticed` feeds the deck's `Contact` to `add_peer_relay` when it pairs (M2.9). The deck's relay setting and pin landed with M2.13. A node with relay `none` dials a peer's relay on its one transport and registers only there (`a_direct_node_registers_only_at_a_dialed_relay`) |
-| M2.9 | Pairing per D53: invite `{deck, Contact, secret}` (before D54) without expiry; one round trip `PairRequest` → `PairOk`; `latticed` pairs and serves `worker/latticed.sock` (`AddDeck`, `ConfigList`, `ConfigGet`); `lattice add-deck` reads the code from stdin; `deck/workers` stores `(NodeId, Contact)` (before D54). Removes `latticed add-deck`, `lattice invite`, `lattice attach`, `lattice probe`, `worker.addr`, the lock files ([specs/core/01-connectivity.md](specs/core/01-connectivity.md)) | `lattice-sync-proto`, `lattice-control`, `lattice-transport`, `lattice-quic`, `lattice-deck-core`, `lattice-deck`, `lattice-worker`, `latticed`, `lattice` | done: invite codec and `Contact` (canonical host moved to `lattice-sync-proto`), `PairingServer`/`serve_pairings` on the deck, `lattice_worker::pair` and `AddDeck` in `latticed`, `worker/decks` merged writes and revocation, `deck/` lock, `lattice add-deck` on stdin. The address form changed with M2.13 (D54). fuzz target `pair_request_decode` (nightly) |
-| M2.10 | Relay status: registration state, public address, relay RTT from `KEEPALIVE`→`PONG`, RTT levels, link chips `via <relay>`, `Test relay` ([specs/core/01-connectivity.md](specs/core/01-connectivity.md) › Relay status) | `lattice-relay-proto`, `lattice-quic`, `lattice-deck` | partial: registration state per registration as data (`QuicTransport::relay_statuses`, `HomeRelayHandle::status`; `LinkHandle::relay_statuses` and `home` since D64 step 5). Todo: the relay RTT (`RelayStatus` has none), the deck UI, `Test relay`, last keepalive age |
-| M2.11 | Worker config: `config.toml` with `latticed` as its only writer, live relay reload, the `worker/config` State stream, `lattice config` (`ConfigList`, `ConfigGet`, `ConfigSet`, `ConfigReset`, `ConfigReplace`), the relay prompt and the user services in `install.sh` (specs/features/settings.md rules 47–58) ([specs/features/settings.md](specs/features/settings.md) › Worker config) | `lattice-control`, `latticed`, `lattice`, `lattice-quic`, `install.sh` | partial: `config.toml`, the control socket, `lattice config`, relay-to-relay live reload, `install.sh`. The first-contact pin landed with M2.8. Todo: the `worker/config` stream |
-| M2.12 | Settings registry, scopes, and the deck Settings tab (desktop and mobile), read-only worker pages from `worker/config`, `app.toml` `[settings]` (D51) | `lattice-deck`, `lattice-deck-ui`, `lattice-app`, `lattice-package` | todo |
-| M2.13 | One address form (D54): `Contact` = `udp://<node id>@<host>:<port>`, relay id pinned per relay `host:port`; invite `{contact, secret}`; `deck/workers` lines `<contact> <name>` (M2.9 lines still read); relay first: the deck reads `lattice.connectivity.relay` and `relay_id` from `deck/settings.toml`, registers, and serves invites and links on one transport; the dial rule (a race of a relay probe and a direct QUIC Initial) | `lattice-sync-proto`, `lattice-transport`, `lattice-quic`, `lattice-control`, `lattice-deck-core`, `lattice-deck`, `latticed`, `lattice` | done: `Contact`, `QuicTransport::dial_at` and its race (anonymous relay probe, `DIAL_BUDGET`), `DeckSettings`/`add_pin`/`remove_pin`, the M2.9 pin seed, `DeckNet` in the deck, end-to-end tests `a_relay_worker_pairs_with_a_relay_deck_on_*_and_links` (`lattice-deck`), and over one relay with a terminal `a_terminal_runs_over_the_relay`, `a_paired_instance_survives_a_latticed_restart_over_the_relay` (`lattice-deck-core` `tests/relay.rs`). Open: the `Re-pin` UI for a worker relay (specs/features/settings.md rule 31a), unused pin entries, live relay change on the deck |
-| M2.14 | Fast recovery (D55) on a sans-IO `Node` over `quinn-proto`, run by one owner task per node (D56) ([architecture/10-netcore.md](architecture/10-netcore.md), [architecture/12-node.md](architecture/12-node.md), [specs/core/01-connectivity.md](specs/core/01-connectivity.md) › Fast recovery). Order: (a) FR1: today's `MagicSocket` turns every send error into loss (`send_outcome`), test `socket::tests::a_send_error_is_packet_loss`; lands with the no-lock rule PR. (b) `Node` over `quinn-proto` with a plain UDP socket (direct mode) and its thin tokio owner loop, behind the unchanged `Transport`/`Conn`; handle rules (cancel-safe `read`, close `watch` and drop oneshots, async `set`/`add_peer_relay`, coalesced `network_changed`, pulled transmits); the two-`Node` harness with seeded RNG, connection IDs and `CryptoProvider`; harness test `a_send_error_never_ends_the_connection`. (c) `NetCore` inside `Node`: registrations, routes, suspect and rebind rounds, stall probes, wake detection, ack-eliciting tracking, scenarios S1–S8 and S10–S12 (S11 with `a_busy_sender_recovers_on_the_peers_ack`); one socket per node for both race legs (drop the per-dial transports of M2.13); delete `MagicSocket`, `socket/wait.rs` and the `conn.rs` maps; move `latticed`'s relay pins into `Node`; remove the `quinn` dependency; the network lock exceptions end here. (d) Poke (`Connection::ping`), `Conn::status_changed` (a tokio `watch` inside `lattice-quic`), `Transport::network_changed`, QUIC idle timeout 120 s, stable stateless-reset key. (e) Deck `Link` (up, stalled, lost), the `stalled` glyph and text and the input notice (specs/core/01-connectivity.md › Link states, Input notice), and macOS `NWPathMonitor` and wake. Unblocked: the canvas and simulator show `stalled`, approved by the owner (design-change.md). Follows M2.16, so `healthy` and the RTT come from pings. In direct mode a connection is a pinged path too (M2.16), so a dead peer shows `stalled` 2–3 s after it fails (10-netcore.md › Contract). iOS events land with M2.7 | `lattice-relay-proto`, `lattice-transport`, `lattice-quic`, `lattice-deck-core`, `lattice-deck`, `latticed` | partial: (a) done in the tree. (b) done in the tree for direct mode: `Node` (`lattice-quic` `src/node`), owner loop (`src/owner.rs`), handles (`src/handle.rs`), the two-`Node` harness (`src/node/harness.rs`, no `RelayEngine` yet) with seeded RNG and connection IDs, the stable stateless-reset key; direct mode (relay `none`) of `QuicTransport` runs on it, relay mode stays on `MagicSocket`. Tests: `a_send_error_never_ends_the_connection`, `a_cancelled_read_keeps_its_bytes`, `repeated_cancelled_reads_leave_one_request`, `a_cancelled_dial_closes_its_connection`, `a_cancelled_open_resets_its_stream`, `close_survives_a_full_command_channel`, `a_clone_close_then_drop_closes_once`, `many_network_changes_reach_the_node_as_one`, `the_last_handle_drop_drains_like_shutdown`, `a_restarted_node_resets_the_old_connection`, `the_same_inputs_give_the_same_outputs`. (c) done: `NetCore` (`lattice-quic` `src/netcore`) inside the `Node` in both modes on one socket (relay probe included), poke by `Connection::ping` (ahead of (d)), async `set`/`add_peer_relay`, `relay_statuses` from a `watch`, `latticed`'s pins in the `Node` keyed by the contact's `host:port` (`RelayPin::Kept`; the deck passes its own, `RelayPin::Given`), a lost race leg's probe stops at once, relay mode takes QUIC only from virtual or dialed addresses with migration off, `quinn`, `MagicSocket` and the per-dial transports deleted, QUIC bit greasing off for the first-byte demux. Tests: the 10-netcore.md invariants and S1–S8, S10–S12 (`netcore` module), harness with `RelayEngine` (`an_ack_only_send_never_stalls`, `a_poke_pings_every_connection`, `packets_follow_the_cores_latest_route`, `a_relay_outage_recovers_on_the_same_connection`, `a_relay_restart_recovers_on_the_same_connection`, `one_socket_carries_both_race_legs`, `a_cookie_from_an_unprobed_address_is_dropped`, `a_raw_replay_from_another_address_never_moves_a_relay_connection`, `an_accepted_relay_connection_is_tracked`, `a_home_change_publishes_the_statuses_before_its_reply`, proptest `a_send_error_never_yields_a_quinn_error`; `tests/dial_pins.rs`). S11 runs on unpatched quinn-proto (D61; the D57 fork is gone): a peer's return fires a busy sender's backed-off PTO at once, so `a_busy_sender_recovers_on_the_peers_ack` passes (1.1 s; 8.13 s without the warp); `two_busy_senders_recover_together` recovers both blocked peers together (1.16 s). (d) done: `LinkStatus` and `Conn::status_changed` in `lattice-transport` (`Err` with the connection's error once it ended; 01-transport.md, Transport trait rule 5), backed in `lattice-quic` by one `watch` per connection that carries `NetCore`'s `healthy` and the end; `Transport::network_changed` on the trait; QUIC idle timeout `SURVIVE_OUTAGE` = 120 s, keep-alive 5 s; poke by `Connection::ping` and the stable stateless-reset key were already in place from (b)/(c) (`a_poke_pings_every_connection`, `a_restarted_node_resets_the_old_connection`). Tests: `a_stall_publishes_unhealthy_then_healthy`, `a_closed_connection_publishes_its_end`, `a_silent_peer_ends_at_survive_outage`, `status_changed_starts_with_the_current_value`, `status_changed_reports_the_end`. A relay ↔ direct path change in the status waits for M2.5 (no direct route yet). (e) done in the tree: `Link` in `lattice-deck-core` (`reconnect.rs`, extends `Backoff`; sans-IO, events in, `Dial`/`Wait` out) is the deck's only reconnect supervisor; `Notices` (`notice.rs`) counts each pane's inputs in flight and not delivered ("in flight" = sent since the stall began, owner); `WorkerLink::conn`. `lattice-deck`: the link task (`link.rs`) runs `Link`, polls `status_changed` on a clone of the connection while up or stalled (`Err` ends it), dials and resubscribes under one `CONNECT_TIMEOUT` while serving commands (`resubscribe.rs`), and turns each OS change (`Cmd::Os`, deduped in the task) into `Transport::network_changed`; `LinkState::Stalled` (`waiting` bar, `<worker> · stalled · <path>`) on the rail and status bar; the pane notice with `Dismiss` (`notice.rs`); macOS OS events from NSH's `network()` and `wake_count()` (`os.rs`, no new dependency). `lattice-deck-ui`: `link_chip`, `link_notice`; gallery `LATTICE_GALLERY=link` (rail, status bar, mobile app bar, chip, notices). Tests: `every_transition_of_the_table_while_down`, `every_transition_of_the_table_while_linked`, `network_change_resets_the_backoff_and_dials_at_once`, `a_network_change_while_connecting_redials_at_once`, `a_stall_never_redials_while_the_connection_lives`, `stalled_is_never_down`, `input_while_stalled_is_sent`, `input_while_lost_is_refused_never_queued`, `a_lost_link_waits_the_backoff_then_dials`, `an_ended_connection_stops_status_polling`, `late_events_change_nothing`; the `notice` tests; deck `status` and `os` tests; `tests/link.rs` (headless: no RTT while stalled, Dismiss only when lost, a 44px mobile Dismiss). Open: the deck's mobile PoC has no app bar yet, so its link state shows only in the gallery; a Wi-Fi → Wi-Fi switch with no offline gap is not seen (specs/core/01-connectivity.md TBD); the real-Mac check. Open: the seeded `CryptoProvider` (12-node.md TBD). Done when: the 10-netcore.md and 12-node.md invariants pass, S1–S8 and S10–S12 pass as event-sequence tests, and on a real Mac a Wi-Fi switch keeps a `terminal` pane on the same connection with no reload |
-| M2.15 | No-lock migration outside the network (D56), after M2.14(c), in the order of .rules/architecture.md › Lock exceptions: (1) WASM runner, control `Semaphore`/`JoinSet`, `DECK_LOCK` move to single owners (the `tls` `AtomicBool` went with M2.14(c)); (2) cross-task calls become `mpsc` plus `oneshot`; (3) deck pairing gets one owner task; (4) worker files get one owner task, and the other `write_atomic` copies (`lattice-deck-core` `src/files.rs`, `lattice-worker` `src/decks_file.rs`, `latticed` `src/packages.rs`) switch to `lattice-files`; (5) the deck's unbounded channels become bounded `mpsc` | `lattice-wasm`, `lattice-worker`, `latticed`, `lattice-control`, `lattice-files`, `lattice-deck-core`, `lattice-deck`, `lattice-quic` | done: (1) done: `DynRunner::snapshot` takes `&mut self` and `WasmRunner` owns its store (no `Mutex`; `is_dead` reads the guest's dead flag); the control accept loop owns its connection tasks in a `JoinSet` and closes a fifth connection without a reply (no `Semaphore`); `hold_deck_dir` returns the `DirLock` and the deck's `main` keeps it (no `OnceLock`). A runner that traps in its snapshot now fails its instance (`AppsRunner::state_sync` returns the `worker/apps` effects). Tests: `a_runner_that_traps_in_snapshot_is_dead`, `a_snapshot_trap_fails_the_instance`, `extra_connections_close_without_a_reply` (specs/core/00-system-model.md Invariant 7), `a_second_deck_on_one_data_dir_is_already_running`. (2) done: a call ticket is a `futures-channel` oneshot (`lattice-app`, no `Mutex`); `LinkCaller`s send calls on a bounded `mpsc` (256) to the link owner, which owns the `CallQueue` end (`lattice-deck-core`, no `Mutex`). A call on a full queue settles `NotConnected` (06-apps.md, Interface rule 3a; TBD: bound and error). Tests: `a_dropped_resolver_wakes_the_waiting_task_with_unknown`, `a_call_on_a_full_queue_settles_not_connected`, `a_dropped_queue_never_leaves_a_caller_waiting`. (3) done: `serve_pairings` takes the `PairingServer` by value and owns the invite (no `Mutex`); the deck's invite task sends `Invites` commands (set, change) on a bounded `mpsc` (4) with oneshot replies. A full queue makes the caller wait; once the serving task ended every command fails `deck.pairing_endpoint` (specs/core/01-connectivity.md, rule 3a, Invariant 13), and a `Paired` dialog ignores later reports. Tests: `a_replaced_invite_refuses_a_request_in_flight_with_the_old_secret`, `the_owner_answers_while_every_connection_is_in_flight`, `calls_fail_and_never_hang_once_the_owner_ends`, `a_full_queue_waits_for_the_owner`, `a_paired_invite_never_shows_ended`. (4) done: one worker-files thread in `latticed` owns `ConfigStore` (`&mut self`, no `Mutex`) and the `worker/decks` writes (`DecksFile::add` takes `&mut self`, no `Mutex`); control requests, reloads, the relay id pin and pairing's allowlist write reach it as commands on a bounded `mpsc` (16; TBD: bound) with oneshot replies, run in queue order. Once it ended every call fails at once (control: no reply, so `worker.busy`), and `serve` sees its end and exits with `worker.files_ended`, so the service manager restarts `latticed`. Crash leftovers of temporary files are removed right after the `flock` (`DirLock::remove_stale_tmp`; `worker/`, `worker/packages/`, `deck/`). `lattice_worker::pair` saves through a closure the caller passes. The allowlist cache and its rereads belong to one `AllowlistFollower` task (`PeerPolicy::allow_file` returns it; `latticed` spawns it): an unknown NodeId sends a `Reread` request (bounded `mpsc`, 16; TBD: bound) with a oneshot, and uses the cache alone once the task ended. The three `write_atomic` copies (`lattice-deck-core` `files.rs`, `lattice-worker` `decks_file.rs`, `latticed` `packages.rs`) are gone: all writers use `lattice-files` `write_atomic`, or `write_tmp` and `TmpFile::commit` for the merged allowlist write. Its temporary names are unique without a counter: `.<name>.<pid>.<n>.tmp`, created exclusively (`O_EXCL`), the next `n` on a name in use; so no `AtomicU64` and no counter field. Every write is now mode 0600, synced, renamed, then the dir synced (specs/core/01-connectivity.md, Files): `config.toml` gained the dir sync and unique names, the package cache gained mode 0600, both syncs and unique names. `lattice-worker` and `lattice-deck-core` joined the `lattice-files` wrappers in `deny.toml`. Tests: `concurrent_writes_stay_serialized_and_in_order`, `concurrent_adds_keep_every_deck_and_leave_no_temporary_file`, `calls_fail_and_never_hang_once_the_owner_ends` (specs/features/settings.md Invariant 3), `a_reread_request_answers_after_the_follower_read_the_file`, `permits_never_hangs_once_the_follower_ended` (specs/core/01-connectivity.md Invariant 14), `writes_in_flight_get_unique_temporary_names`, `a_dropped_temporary_file_is_removed_and_the_target_stays`, `a_leftover_temporary_file_is_skipped_never_reused` (specs/core/01-connectivity.md Invariant 15). (5) done: the deck's link command queue is a bounded `mpsc` (`CMD_QUEUE` = 256, proposed; TBD: bound) behind `CmdTx` (`lattice-deck` `src/queue.rs`); every engine-thread send is a `try_send`, so no sender blocks (specs/core/01-connectivity.md, rule 12a). On a full queue `create`, `close` and a worker switch go to `send_or_later`: a task under the root's owner waits for room, so none is lost. Input, a resize and `Dismiss` are dropped with a warning (TBD: a notice for dropped input?). OS changes left the queue for a `watch` latch that counts changes, so they coalesce and a full queue loses none. Tests: `close_and_worker_on_a_full_queue_wait_for_room_and_are_never_lost`, `a_waiting_send_gives_its_command_back_once_the_link_task_ended`, `input_resize_and_dismiss_on_a_full_queue_are_dropped`, `os_changes_on_a_full_queue_coalesce_into_one_network_change`, `a_change_back_to_the_first_value_is_still_a_network_change`, `no_sync_sender_blocks_on_a_full_queue`, `queued_commands_keep_their_order`. M2.15 is complete: no temporary lock exception is left, and clippy `disallowed_types` at `deny` passes on the workspace with only the permanent exceptions |
-| M2.16 | Peer ping and path selector (D58; [architecture/13-path-control.md](architecture/13-path-control.md)). Order after M2.14(d): (1) M2.16: the ping over the relay path replaces the QUIC-traffic stall check, so `healthy` and the RTT come from pings; (2) M2.14(e): deck `Link` and UI with `stalled`; (3) M2.5: the direct path uses `select`. Scope: `PEER_PING`/`PEER_PONG` `0x30`/`0x31` inside `SEND`/`RECV`, and the first-byte split of the `lattice-relay-proto` codec; one 1 s node tick (pings), relay timers at their own times; per path `rtts[3]`, `missed`, `better`; `healthy` from pings; `PathInfo.rtt` = min of the last 3 samples; `REG_OK` and `NetworkChanged` ping at once; a dead relay path re-registers at once; QUIC keep-alive unchanged at 5 s; `select` as a pure function with unit tests over a path list. Deleted: the D55 stall check (`STALL_SILENCE`, `STALL_IDLE`, `unanswered_since`, `Tick.sent`, ack-eliciting tracking), the stall probes (`STALL_PROBE`, `PROBE_LOSS`, the poke on a relay `PONG`), and `PathSelector` (`crates/net/transport/src/path.rs`, `tests/path_sim.rs`) with its idle-fallback bug. A peer has one relay path until M2.5, so end-to-end switching waits for M2.5 | `lattice-relay-proto`, `lattice-quic`, `lattice-transport` | done in the tree: `PeerMsg` and the first-byte split (`lattice-relay-proto` `src/peer.rs`); one path per peer, the 1 s tick, `healthy` and the RTT from pings, a direct connection pinged as a path too (`lattice-quic` `src/core/netcore/path.rs`, `src/core/netcore/peer.rs`); `select` and its constants are parked until M2.5 (13-path-control.md); deleted: the stall check and stall probes (`netcore/stall.rs`, the ack-eliciting tracking in `node/route.rs`), `RelayClient::keepalive_now`, `PathSelector` and `tests/path_sim.rs`. Tests: the 13-path-control.md test plan, proptests `latency_is_known_while_a_path_is_alive`, no-flapping and `select` purity proptests (parked with the selector until M2.5), `every_peer_message_roundtrips`; S1–S8, S10–S12 on the new timelines; harness `a_stall_publishes_unhealthy_then_healthy` (stalled within 3 s, healthy with the RTT on recovery). Open: 13-path-control.md › Open questions |
+Goal: replicated app and node state synchronizes as typed state trees over RPC channels.
 
-Done when: losing the direct path falls back to relay without dropping the session. A deck and a worker on different home relays pair and connect. The M1 allowlist migrates into the device list.
+Contract stack: [specs/core/04-sync-protocol.md](specs/core/04-sync-protocol.md) and [specs/core/03-rpc.md](specs/core/03-rpc.md).
 
-## M3 — First coding agent: Claude Code
+| Step | Scope | Done when |
+|---|---|---|
+| R3.1 | Typed state tree | Primitive and versioned domain nodes have precise types, validation, bounds, and pure apply semantics |
+| R3.2 | Snapshot and journal model | Consumers can join from snapshots and resume from bounded journal offsets |
+| R3.3 | Sans-IO sync engine | Replication logic is deterministic and independent of transport I/O |
+| R3.4 | Corruption and desync detection | Gaps, type mismatch, unknown domain versions, and bound violations produce defined desync behavior |
+| R3.5 | Storage boundary | Durable journals and snapshots have explicit ownership and atomic writes |
+| R3.6 | Sync-over-RPC binding | One RPC channel carries exactly one sync stream using `hello`, `snapshot`, `delta`, and `resync` |
 
-Goal: a Claude Code process on a worker shows as a TTY or Visual view, with approvals from the deck. Behavior: [specs/features/agent-experience.md](specs/features/agent-experience.md).
+Exit criteria:
 
-1. The deck creates a `coding_agent` instance (D23, D24). TBD: hook event capture, under D26 (restore only from `latticed-proc`).
-2. Our own status escape sequence (D17) reports agent state.
-3. TTY view embeds the `terminal` widget. Visual view shows plan, diffs, and approvals.
-4. Agents overview, run panel, and composer.
+1. Two replicas converge after concurrent changes in a deterministic test.
+2. A disconnected replica resumes from journal-only deltas when its watermark is covered.
+3. A replica whose journal window is missed receives a snapshot and converges.
+4. Corruption or desync produces the specified `resync` recovery path.
+5. The sync core passes invariant and property tests.
 
-- TBD: hook event schema for Claude Code?
-- TBD: does a Visual-mode message write into PTY stdin or a side channel?
-- TBD: where are "Always" approvals stored, and how are they revoked? D25 rules out shared app data.
-- TBD: M3 before M4 means the Claude Code runner ships native behind the `Runner` trait, then ports to WASM in M4. Swap M3 and M4?
+The sync core remains transport-agnostic; only the binding in R3.6 knows RPC.
 
-## M4 — WASM runtime for runners and viewers
+## R4 — UI platform and WASM-generated UI demo
 
-Goal: runners and viewers run as WASM, one sandbox per instance (D25). The `metrics` app proves the model. Design: [architecture/06-apps.md](architecture/06-apps.md).
+Goal: the deck can render a view tree, deliver input, and host one demo UI produced by WASM.
 
-1. WIT world `lattice:app@1`, `app.toml` manifest, permissions.
-2. Worker WASM host behind the `Runner` trait: wasmtime, one `Store` per instance, epoch deadlines, `ResourceLimiter`.
-3. Deck app host: wasmtime on macOS. iOS uses an interpreter (decisions.md Q6).
-4. View tree to NSH interpreter (D14) and the v1 host widget set.
-5. `Series` stream kind for metrics.
-6. `metrics` app: an instance with no process. The runner samples CPU, memory, and GPU; the viewer renders charts.
-7. `lattice app build`, `lattice app install`, `lattice app reload`.
-8. Port Claude Code to WASM, if M3 shipped it native. The `terminal` runner is WASM already (D42).
+Contract stack: [specs/core/05-ui-model.md](specs/core/05-ui-model.md), [specs/app_sdk/01-view-tree.md](specs/app_sdk/01-view-tree.md), [specs/app_sdk/02-input-events.md](specs/app_sdk/02-input-events.md), the relevant concrete flows in [specs/ui/](specs/ui/), and [design-system/](design-system/).
 
-- TBD: WIT world v1 host widget set and versioning scheme (decisions.md Q7)?
-- TBD: wasmtime component model with WASI 0.3 on worker and deck (decisions.md Q8)?
+| Step | Scope | Done when |
+|---|---|---|
+| R4.1 | View-tree contract | Views, surfaces, layout data, and updates have precise types |
+| R4.2 | Input contract | Keyboard, pointer, focus, and intent events have precise types |
+| R4.3 | Deck renderer | The deck renders the contract without app-specific hacks |
+| R4.4 | Shell frame | Worker rail, worker panel, workspace, tools panel, and status bar use the same model |
+| R4.5 | Demo WASM UI | A demo WASM module emits a view tree and handles input |
+| R4.6 | UI data bridge | View state updates flow through sync replicas and input intents flow through RPC calls |
+
+Exit criteria:
+
+1. The deck renders a non-trivial demo UI generated by WASM.
+2. Input reaches the demo logic as an RPC intent and produces a visible confirmed-state update.
+3. The demo uses only public view-tree and input contracts.
+4. Empty, loading, offline, failed, and degraded states are represented.
+5. The temporary demo host is isolated behind a boundary that R5 can replace.
+
+## R5 — WASM runtime, app runtime, and app SDK
+
+Goal: features run as isolated WASM apps on a stable extension platform.
+
+Contract stack: [specs/app_sdk/](specs/app_sdk/).
+
+| Step | Scope | Done when |
+|---|---|---|
+| R5.1 | WASM runtime | The host runs modules with memory, time, and execution limits |
+| R5.2 | Package provisioning | Built-in package metadata, versioning, provenance, transfer, cache, and selection follow the provisioning contract |
+| R5.3 | App runtime | Instances have lifecycle, ownership, activation, reconciliation, cardinality, and failure isolation |
+| R5.4 | Instance modes and directory | Pane, project, worker, and extension-only instances follow the mode and discovery contracts |
+| R5.5 | Capability adapters | Apps reach process, filesystem, key-value, ports, settings, and effects through contracts |
+| R5.6 | Runner and viewer SDK | App authors use one typed SDK for worker logic and deck UI |
+| R5.7 | Surface and focus composition | Deck chrome, app surfaces, extensions, and focus visibility compose through declared contracts |
+| R5.8 | Sample test package | A built-in or test-only package exercises the complete SDK boundary without opening third-party install scope |
+
+Exit criteria:
+
+1. A sample WASM app starts, renders UI, handles input, and stops cleanly.
+2. A crashing app cannot crash the worker, deck, or another app.
+3. The sample app uses only declared capabilities.
+4. The R4 demo moves from the temporary host onto this runtime.
+5. Package transfer and cache behavior match the provisioning contract.
+
+## R6 — First complete deck-relay-worker PoC
+
+Goal: one complete product slice proves the platform end to end.
+
+| Step | Scope | Done when |
+|---|---|---|
+| R6.1 | Relay binary | A relay runs with configuration, structured logs, and bounded state |
+| R6.2 | Worker binary | A worker runs transport, RPC, sync, and app runtime services |
+| R6.3 | Deck binary | A deck runs pairing, transport, RPC, sync, UI shell, and app hosting |
+| R6.4 | Composition configuration | The three nodes can start from documented local configuration |
+| R6.5 | Demo app package | One demo app exercises UI, RPC, sync, and runtime isolation |
+| R6.6 | Reconnect proof | Nodes reconnect and recover state after controlled process restarts |
+| R6.7 | Local diagnostics | Structured logs persist locally, survive restart, and are retrievable within the system-model scope |
+
+Exit criteria:
+
+1. A fresh setup starts relay, worker, and deck locally.
+2. The deck and worker pair successfully through the relay.
+3. The connection reaches a visible connected state in the deck.
+4. The demo app opens and responds to input.
+5. Restarting one node does not corrupt the session or app state.
+
+This milestone proves connectivity first. It does not require the terminal, file manager, or worker stats apps.
+
+## R7 — Worker stats app
+
+Goal: the worker app surface gains its first useful operational app.
+
+Spec prerequisite: no worker-stats app spec or metrics capability contract exists yet. R7 cannot start until those specs land.
+
+| Step | Scope | Done when |
+|---|---|---|
+| R7.1 | Metrics spec | The metrics capability, exact metric set, retention, staleness, and worker-stats app behavior are specified |
+| R7.2 | Worker instance model | Worker-level activation and cardinality follow the app SDK contract |
+| R7.3 | Metrics capability | The worker exposes the specified metrics through a typed interface |
+| R7.4 | Metrics synchronization | Metrics replicate as typed sync state or versioned domain nodes |
+| R7.5 | Worker stats viewer | The deck renders current and historical worker metrics |
+| R7.6 | Degraded states | Missing, stale, and partial metrics are visible without silent failure |
+
+Exit criteria:
+
+1. The user opens worker stats for a connected worker.
+2. Metrics update live without blocking other apps.
+3. Gaps and stale data are visible after a reconnect.
+4. Exact metric coverage matches the app spec.
+
+TBD: exact metric set and retention window.
+
+## R8 — Project and file manager app
+
+Goal: project-scoped instances gain file browsing and management.
+
+Contract stack: [specs/app_sdk/00-instance-modes.md](specs/app_sdk/00-instance-modes.md), [specs/app_sdk/04-fs.md](specs/app_sdk/04-fs.md), [specs/app_sdk/05-kv.md](specs/app_sdk/05-kv.md), [specs/apps/03-files-manager.md](specs/apps/03-files-manager.md), and [specs/apps/04-file-viewer.md](specs/apps/04-file-viewer.md).
+
+| Step | Scope | Done when |
+|---|---|---|
+| R8.1 | Project record lifecycle | Projects can be created or seeded, listed, opened, and removed through a specified owner |
+| R8.2 | Project instance model | Project activation, binding, reconciliation, and cardinality follow the app SDK contract |
+| R8.3 | Filesystem capability | Apps use explicit file methods, paths, references, and errors |
+| R8.4 | File manager app | The app browses project state through the SDK only |
+| R8.5 | File viewer integration | Files open through the specified extension/open-with resolution in a viewer surface |
+| R8.6 | Mutation operations | Create, rename, move, delete, or write operations follow the app spec and return typed errors |
+
+Exit criteria:
+
+1. The user opens a project and browses its file tree.
+2. The user opens a file in a viewer surface.
+3. Spec-defined file operations succeed or return typed errors.
+4. Paths outside the project boundary are rejected.
+
+TBD: which mutation operations are included in the first file-manager slice.
+
+## R9 — Pane and terminal app
+
+Goal: pane instances gain the terminal app, completing the core shell workflow.
+
+Contract stack: [specs/core/06-system-model.md](specs/core/06-system-model.md), [specs/app_sdk/00-instance-modes.md](specs/app_sdk/00-instance-modes.md), [specs/app_sdk/03-process.md](specs/app_sdk/03-process.md), [specs/app_sdk/07-settings.md](specs/app_sdk/07-settings.md), [specs/apps/01-terminal-shell.md](specs/apps/01-terminal-shell.md), and [specs/apps/01-terminal-gridscreen.md](specs/apps/01-terminal-gridscreen.md).
+
+| Step | Scope | Done when |
+|---|---|---|
+| R9.1 | Pane instance model | Pane activation, focus, reconciliation, and cardinality follow the app SDK contract |
+| R9.2 | Process capability | The worker owns process spawning, input, resize, exit, and lifecycle events |
+| R9.3 | Restart matrix | `latticed-proc`, `latticed`, runner, and worker restart behavior is implemented exactly as specified without claiming runner-private scrollback recovery that the specs do not define |
+| R9.4 | Sync journal resume | `GridScreen` state resumes through snapshot or bounded journal replay per sync |
+| R9.5 | Terminal grid model | Grid state, `GridPatch` operations, scrollback boundary, and cursor semantics are deterministic |
+| R9.6 | Terminal app | The terminal app composes process, grid, input, settings, and viewer contracts |
+| R9.7 | Shell workflow | Panes can host shells with correct input, output, resize, and close behavior |
+
+Exit criteria:
+
+1. The user opens a shell in a pane on a connected worker.
+2. Interactive shell input and output work end to end.
+3. Resize and close propagate correctly.
+4. Restart and reconnect behavior matches the terminal, process, and system-model specs.
+5. A terminal workload such as a full-screen TUI renders without contract violations.
+
+## Open questions
+
+- TBD: which parts of install, update, and service management enter R6?
+- TBD: which operations-log viewer or remote retrieval slice follows R6?
+- TBD: when does iOS support enter the roadmap?
+- TBD: when do coding-agent and port-forwarding apps enter after the terminal app?
+- TBD: when does Noise anti-DoS hardening beyond the simple control-session profile enter the roadmap?
