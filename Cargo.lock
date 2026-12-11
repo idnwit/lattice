@@ -473,7 +473,7 @@ dependencies = [
 
 [[package]]
 name = "lattice"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "getrandom 0.4.4",
  "lattice-identity",
@@ -606,7 +606,7 @@ dependencies = [
 
 [[package]]
 name = "lattice-relay"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "thiserror",
