@@ -3,7 +3,7 @@
 Status: draft
 Owns: the generic interaction frame of the deck — how the system's UI operates, plus the mechanisms apps use to extend it.
 
-Abstract: this layer specifies the deck UI generically — chrome regions, workspace manipulation, input resolution, feedback presentation, and app-extensibility mechanisms. It never contains application-specific content: what a terminal, agent, or file viewer does inside a pane lives in `../apps/` specs or is implementation-time detail. No rule here depends on which apps are installed.
+Abstract: this layer specifies the deck UI generically — chrome regions, workspace manipulation, input resolution, feedback presentation, and app-extensibility mechanisms. It never contains application-specific content: what a terminal, agent, or file viewer does inside a pane lives in the apps layer or is implementation-time detail. No rule here depends on which apps are installed.
 
 1. Core specs own transport, sync, identity, and the ui-model abstraction; this layer binds them to user-facing behavior.
 2. App-facing contracts live in [../app_sdk/](../app_sdk/); this layer owns only what the user sees and does.
@@ -25,7 +25,7 @@ Abstract: this layer specifies the deck UI generically — chrome regions, works
 1. Every document here composes `../core/` and `../app_sdk/` contracts only.
 2. No document may restate core or contract rules; it links them.
 3. Documents reference each other freely within this layer.
-4. Application-specific behavior never enters this layer; it belongs to `../apps/` specs.
+4. Application-specific behavior never enters this layer.
 5. Lower layers (`core`, `app_sdk`) never reference this layer.
 
 ## Open questions

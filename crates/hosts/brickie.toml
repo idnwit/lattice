@@ -1,0 +1,5 @@
+exports = ["node"]
+[[brick]]
+name = "node"
+members = ["path:node/"]
+desc = "Reusable pairing-validated node runtime composition"

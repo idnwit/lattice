@@ -29,7 +29,9 @@ flowchart LR
 | `Resize` | Terminal or sized host surface | Columns and rows |
 
 - IE-7: Event enums append new variants only.
-- IE-8: TBD: can old viewers ignore unknown event variants without failing decode?
+- IE-8: The host never sends variants outside the negotiated vocabulary version.
+- IE-28: An undecodable event is dropped and reported per input-loss rules, never fatal to the viewer.
+- IE-30: Event payloads are bounded byte sequences whose maximum length follows [15-wasm-runtime.md](15-wasm-runtime.md).
 
 ## Press and submit
 
@@ -40,6 +42,7 @@ flowchart LR
 ## Terminal keys
 
 - IE-12: Key identity is a portable key name plus independent modifier flags, never a platform bitfield.
+- IE-29: A key event carries one bounded-length key name and the boolean modifier flags `shift`, `ctrl`, `alt`, and `meta`.
 - IE-13: Terminal viewers turn key events into rpc intent, and the runner normally turns that intent into process writes.
 - IE-14: The viewer never echoes input locally; echo appears only after process output becomes committed state.
 - IE-15: Product chords are captured before app input when the product shell owns them.

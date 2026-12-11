@@ -18,25 +18,55 @@ flowchart LR
 - ID-3: The worker is the sole writer, and deck writes do not exist.
 - ID-4: Stream resume, snapshot, and boundedness follow [../core/04-sync-protocol.md](../core/04-sync-protocol.md).
 - ID-5: Removing an instance removes its directory entry in the same stream state.
+- ID-20: `hello` for `/instances` carries `schema_version` 1 per [../core/04-sync-state.md](../core/04-sync-state.md).
 
 ## Instance record
 
-| Field | Meaning |
-|---|---|
-| `iid` | Opaque worker-scoped instance identifier |
-| `app` | Application id |
-| `package` | Opaque identifier of the package selected by the worker |
-| `mode` | `pane`, `project`, or `worker` |
-| `project` | Opaque project identifier for project-bound instances, otherwise absent |
-| `phase` | `starting`, `running`, `degraded`, `failed`, or `closing` |
-| `params` | Canonical encoded create parameters, possibly empty |
-| `extension_points` | Sorted declared extension point names from the manifest |
+The root is a primitive `map` node whose keys are instance ids and whose values are `Instance` objects; all nodes are primitive types of [../core/04-sync-state.md](../core/04-sync-state.md), with no domain types in v1.
 
-- ID-6: Instance and project identifiers use the same opaque encoding as [10-focus-composition.md](10-focus-composition.md).
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `app` | string | required | Application id |
+| `package` | string | required | Opaque identifier of the package selected by the worker |
+| `mode` | string | required | Instance mode per the vocabulary of [00-instance-modes.md](00-instance-modes.md) |
+| `project` | string | optional | Project identifier `prj` of [04-fs.md](04-fs.md) for project-bound instances, otherwise cleared |
+| `phase` | string | required | Lifecycle phase per the vocabulary of [03-process.md](03-process.md) |
+| `params` | string | required | Canonical encoded create parameters, empty string when absent |
+| `extension_points` | list of string | required | Sorted declared extension point names from the manifest |
+
+- ID-21: The map key is the instance id `iid`; the record object never duplicates it.
+- ID-22: Required fields are never cleared; `clear` of a required field is corruption per sync rules.
+- ID-23: `project` is the only optional field and is removed only by `clear` per the replacement rules of [../core/04-sync-state.md](../core/04-sync-state.md).
+- ID-24: A `mode` or `phase` value outside its owner vocabulary is corruption per sync rules.
+- ID-6: Instance and project identifiers in this stream are the same values that [10-focus-composition.md](10-focus-composition.md) references opaquely.
 - ID-7: Directory records never contain absolute worker paths, secrets, process output, or app state.
 - ID-8: A record is present while the instance exists, including `failed` and `closing` phases.
 - ID-9: Placement facts never appear in the directory; workspace state owns placements.
 - TBD: what is the exact serialized schema and size bound of `params`?
+
+## Identifier encoding
+
+This is an internal wire-format decision, not a product fact.
+
+- ID-25: An `iid` or project id on the wire is exactly 32 lowercase hexadecimal characters (`0-9a-f`), naming 128 bits of worker-allocated opaque id.
+- ID-26: Any other string in an id position is corruption per sync rules.
+
+## Instance state streams
+
+- ID-19: Every app instance state stream is named `/instances/<iid>/state`, where `<iid>` is the directory instance id in the encoding of ID-25.
+- ID-27: `hello` for `/instances/<iid>/state` carries the `schema_version` defined by the owning app spec; version 1 unless that spec says otherwise.
+- ID-28: The root node type and schema of `/instances/<iid>/state` belong to the owning app spec, not to this spec.
+- ID-29: A deck learns which app state schema family applies from the directory record's `app` field plus the spec of that application id.
+
+## Bounds
+
+| Constant | Meaning | Value |
+|---|---|---|
+| `IDIR_MAX_INSTANCES` | max entries in the directory map | code const |
+| `IDIR_MAX_APP_BYTES` | max bytes of `app` | code const |
+| `IDIR_MAX_PACKAGE_BYTES` | max bytes of `package` | code const |
+| `IDIR_MAX_PARAMS_BYTES` | max bytes of `params` | code const |
+| `IDIR_MAX_EXTENSION_POINTS` | max entries in `extension_points` | code const |
 
 ## Deck subscription
 

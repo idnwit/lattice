@@ -5,8 +5,14 @@ Owns: the normative contract taxonomy for Lattice.
 
 Specs define what must hold. Architecture explains implementation. The design system explains visual primitives.
 
-```text
-core ← app_sdk ← apps ← product ui
+Arrows point from a composing layer to the layer it references.
+
+```mermaid
+flowchart LR
+    apps --> app_sdk --> core
+    ui --> app_sdk
+    apps --> core
+    ui --> core
 ```
 
 | Layer | Owns | Must not define |
@@ -29,7 +35,7 @@ core ← app_sdk ← apps ← product ui
 1. `core` depends on no other spec layer.
 2. `app_sdk` composes `core` only.
 3. `apps` compose `core` and `app_sdk`.
-4. `ui` composes `core` and `apps`.
+4. `ui` composes `core` and `app_sdk`.
 5. No layer may redefine a lower layer; references point downward only.
 6. A missing primitive belongs in the lowest layer that can own it.
 

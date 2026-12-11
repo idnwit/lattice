@@ -10,9 +10,9 @@ publish.workspace = true
 
 [dependencies]
 bytes.workspace = true
+lattice-identity.workspace = true
 lattice-link-contract.workspace = true
 lattice-relay.workspace = true
-lattice-hole-punching.workspace = true
 lattice-link-crypto.workspace = true
 [lints]
 workspace = true

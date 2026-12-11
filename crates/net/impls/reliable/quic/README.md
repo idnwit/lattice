@@ -1,14 +1,22 @@
 # `lattice-reliable-quic`
 
-QUIC reliable transport boundary.
+QUIC implementation of the reliable transport contract over any authenticated `PeerLink`.
 
 ## Responsibilities
 
-- Implements the reliable transport contract over any `PeerLink`.
+- TLS 1.3 mutual authentication with RFC 7250 raw ed25519 public keys and ALPN `lattice/1`.
+- Client-side pinning of the dialed `NodeId`, mandatory client keys on the server side, and a post-handshake check that the TLS key equals the peer attributed by `PeerLink`.
+- One QUIC connection per peer, simultaneous-dial resolution, handshake timeout, redial of dropped dialer connections, orderly streams, finish/reset, connection close and shutdown.
+- Fixed-size virtual UDP mapping: each `NodeId` receives one internal virtual `SocketAddr`; QUIC migration and path MTU discovery are disabled.
+- Stateless-reset and connection-ID validation keys are stable per node key, while connection-ID nonces are fresh per process.
+- Owner-driven sans-IO pumping of commands, link outputs, QUIC events, retransmission timers, redial timers and bounded datagrams.
+- Resource hardening: bidirectional streams only (unidirectional streams disabled), per-stream and per-connection receive windows bounded, inbound handshakes capped per peer and endpoint-wide with silent drops.
 
 ## Not responsible for
 
-- UDP, relay, candidates or hole punching; those live below the `PeerLink` boundary.
+- UDP, relay selection, candidates, hole punching, Noise sessions or peer pinning policy; those live below the `PeerLink` boundary.
+- Runtime ownership. The composition root drives monotonic time and link inputs.
+- Peer identities above the byte-stream contract.
 
 ## Design
 
@@ -16,54 +24,88 @@ Key types:
 
 | Type | Role |
 |---|---|
-| `ReliableQuic<L>` | Transport shell owning one authenticated peer link |
-| `QuicConn` | Connection implementing the reliable connection contract |
-| `QuicSendStream` / `QuicRecvStream` | Stream halves of one connection |
+| `ReliableQuic<L>` | single owner object; implements the contract and exposes `drive`, `handle_link_input`, `deadline`, command-activity sleep and link-error observation |
+| `ReliableQuicHandle` | cloneable async command facade usable while the owner object is driven |
+| `QuicConn` | connection command handle implementing the reliable connection contract |
+| `QuicSendStream` / `QuicRecvStream` | stream-half command handles |
+| `QuicIdentity` | local `NodeId` plus a raw ed25519 signing closure, normally `NodeKey::sign` |
+| `QuicCore<L>` | internal sans-IO owner of the link, `quinn_proto::Endpoint`, connections and virtual addresses |
 
 Data flow:
 
-1. The composition root constructs `ReliableQuic` over a concrete `PeerLink`.
-2. The shell exposes the link through `link`, `link_mut` and `into_link` for the single owner driver.
-3. `connect` and `accept` produce `QuicConn`; connections open streams and datagrams.
+1. Contract operations send bounded `tokio::sync::mpsc` commands and await `oneshot` replies.
+2. Every accepted command also puts at most one item in a one-slot `std::sync::mpsc::sync_channel` wake signal. `ReliableQuic::wait_for_command_activity` lets the synchronous owner sleep without fixed command latency; a full slot merely coalesces duplicate wakes.
+3. The owner core is the only mutable state owner. It uses no mutex, cell, or refcounted mutable cell. The one shared atomic is the `network_changed` flag: facades set it, the core drains it once per pump, so a full command channel can never lose or reorder the notification and duplicates are harmless.
+4. The owner pumps `PeerLink` outputs into quinn-proto and pumps quinn transmits back into `PeerLink::send`. `LinkOutput::Error` outputs are not hidden: their monotonic count is exposed through `ReliableQuic::link_error_count` for the composition root.
+5. Every outbound datagram is admitted only when its first byte has the QUIC fixed bit `0x40` and its length is at most `MAX_DATAGRAM`.
+6. The owner supplies monotonic `Duration` values externally; they are converted through the constructor's injected epoch `Instant` for quinn-proto.
 
-Invariants:
+Hardening constants:
 
-- The shell never knows whether its link is UDP-backed or loopback-backed.
-- `local_id` always delegates to the owned peer link.
+| Constant | Value | Bound |
+|---|---|---|
+| `MAX_LIVE_CONNS_PER_PEER` | 2 | live half-open/established connection states per attributed peer; exactly the simultaneous-dial pair |
+| `MAX_CONNECTION_STATES` | 64 | connection states endpoint-wide; caps worst-case receive buffering near 64 MiB |
+| `STREAM_RECEIVE_WINDOW` | 64 KiB | per-stream receive buffering |
+| `CONNECTION_RECEIVE_WINDOW` | 1 MiB | connection-wide receive buffering across all streams |
+
+An inbound Initial over either cap is silently dropped: answering every Initial would be unbounded refusal amplification under a flood.
 
 ## Interface
 
-The QUIC state machine is still a typed placeholder. The only real usage today is composition: handing any authenticated `PeerLink` to the shell and driving it as the single owner. The hidden stub below stands in for a concrete link implementation.
-
 ```rust
-# use lattice_link_contract::{CallId, Contact, LinkError, LinkOutput, PeerLink};
-# struct StubLink;
-# impl PeerLink for StubLink {
-#     fn local_id(&self) -> NodeId { NodeId::from_bytes([5; 32]) }
-#     fn handle(&mut self, _: Duration, _: u64, _: LinkInput) {}
-#     fn poll_output(&mut self) -> Option<LinkOutput> { None }
-#     fn open(&mut self, _: Duration, _: u64, _: NodeId, _: Contact) -> Result<CallId, LinkError> {
-#         Ok(CallId::new(1))
-#     }
-#     fn send(&mut self, _: Duration, _: u64, _: NodeId, _: &[u8]) -> Result<(), LinkError> {
-#         Ok(())
-#     }
-#     fn deadline(&self) -> Option<Duration> { None }
-# }
-use lattice_link_contract::{LinkInput, NodeId};
+use ed25519_dalek::{Signer as _, SigningKey};
+use lattice_link_contract::{
+    Chain, LinkError, LinkInput, LinkOutput, NodeId, PathKind, PeerLink, PeerState,
+};
 use lattice_reliable_contract::ReliableTransport;
-use lattice_reliable_quic::ReliableQuic;
-use std::time::Duration;
+use lattice_reliable_quic::{QuicIdentity, ReliableQuic};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-let mut transport = ReliableQuic::new(StubLink);
-transport.link_mut().handle(Duration::ZERO, 0, LinkInput::IoReady);
-assert_eq!(transport.local_id(), NodeId::from_bytes([5; 32]));
-let _link = transport.into_link();
+#[derive(Debug)]
+struct StubLink {
+    node: NodeId,
+}
+
+impl PeerLink for StubLink {
+    fn local_id(&self) -> NodeId { self.node }
+    fn pin(&mut self, _: Duration, _: NodeId) -> Result<(), LinkError> { Ok(()) }
+    fn unpin(&mut self, _: Duration, _: NodeId) {}
+    fn add_chains(&mut self, _: Duration, _: NodeId, _: &[Chain]) -> Result<(), LinkError> {
+        Ok(())
+    }
+    fn remove_peer(&mut self, _: Duration, _: NodeId) {}
+    fn send(&mut self, _: Duration, _: NodeId, _: &[u8]) {}
+    fn path(&self, _: NodeId) -> Option<PathKind> { None }
+    fn state(&self, _: NodeId) -> Option<PeerState> { None }
+    fn handle(&mut self, _: Duration, _: LinkInput) {}
+    fn poll_output(&mut self) -> Option<LinkOutput> { None }
+    fn deadline(&self) -> Option<Duration> { None }
+}
+
+let key = SigningKey::from_bytes(&[5; 32]);
+let node = NodeId::from_bytes(key.verifying_key().to_bytes());
+let identity = QuicIdentity::new(node, Arc::new(move |msg| key.sign(msg).to_bytes()));
+let mut transport = ReliableQuic::with_identity(StubLink { node }, identity, Instant::now())
+    .expect("valid identity");
+let handle = transport.handle();
+assert_eq!(handle.local_id(), node);
+
+// The composition root owns scheduling. In a real loop it waits for I/O or
+// `transport.deadline()`, feeds the matching link input, and drives monotonic time.
+transport.handle_link_input(Duration::ZERO, LinkInput::IoReady);
+transport.drive(Duration::ZERO);
 ```
 
-`connect`, `accept` and all stream operations return `ReliableError::Unimplemented` until QUIC lands.
+In production composition the signer closure is normally `Arc::new(move |msg| node_key.sign(msg))`, using `lattice-link-crypto::NodeKey::sign`; this crate intentionally does not depend on the Noise crypto implementation brick.
 
 ## Current limitations
 
-- QUIC is intentionally unimplemented; the type currently proves composition and returns typed `Unimplemented` errors.
-- `QuicConn::remote_id` returns a zero placeholder `NodeId`.
+- `PeerLink` pin membership is not directly queryable. Server-side pinning is therefore inherited from connectivity attribution: a real link must only emit datagrams for pinned, authenticated peers. QUIC still performs mutual raw-key verification and verifies TLS identity against that attribution.
+- QUIC has no empty-stream announcement. `accept_bi` becomes ready when the peer's first stream frame arrives (data, finish, or reset), which is standard QUIC behavior.
+- TLS 1.3 mutual authentication has an inherent client-side race: a dialing client can locally complete its handshake before the server's post-handshake attribution close arrives. Accept never yields a mismatched connection; a dial that wins that race fails immediately afterward instead of retroactively changing the already-returned `connect` result.
+- `finish` and `reset` are synchronous contract operations implemented as best-effort bounded command submission. Handle-local double-ending is rejected, but a racing connection close can be reported after the synchronous operation has already returned `Ok`.
+- Reads copy each pulled chunk through the command channel rather than sharing buffers; this preserves the no-shared-mutable-memory rule but is not zero-copy.
+- Inbound handshakes are count-capped but not rate-limited: below the caps, endpoint CPU per Initial is still attacker-influenced, and the specification marks rate hardening as implementation scope outside the normative contract.
+- Path switching is invariant by construction because the link-facing virtual address never changes; the hybrid real-link integration tests prove an established connection and streams survive relay-to-direct switching.

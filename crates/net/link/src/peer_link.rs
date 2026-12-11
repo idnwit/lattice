@@ -1,7 +1,15 @@
-use crate::types::{CallId, Contact, LinkStatus, NodeId};
+use crate::types::{NodeId, PeerState};
+use crate::{Chain, PathKind};
 use bytes::Bytes;
 use std::net::SocketAddr;
 use std::time::Duration;
+
+/// Maximum connectivity payload bytes accepted by `send` (code const, CX-49).
+///
+/// A payload larger than this is silently dropped. The value is the
+/// conservative v1 default so datagrams fit the IPv6 minimum MTU after
+/// link, control-session and upper-layer framing overhead.
+pub const MAX_DATAGRAM: usize = 1200;
 
 /// Inputs a peer-link owner can deliver.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,23 +34,14 @@ pub enum LinkOutput {
         /// Datagram bytes.
         bytes: Bytes,
     },
-    /// Peer health changed.
+    /// Peer connection state changed.
     Status {
         /// Peer identity.
         peer: NodeId,
-        /// New health state.
-        status: LinkStatus,
+        /// New connection state.
+        state: PeerState,
     },
-    /// A dial/open request completed.
-    Dial {
-        /// Call identifier.
-        call: CallId,
-        /// Peer identity.
-        peer: NodeId,
-        /// Completion result.
-        result: Result<(), LinkError>,
-    },
-    /// Local link processing failed outside one send call.
+    /// Local link processing failed outside one operation call.
     Error {
         /// Failure class.
         error: LinkError,
@@ -50,29 +49,19 @@ pub enum LinkOutput {
 }
 
 /// Peer-link errors.
+///
+/// Only operations that can fail expose these: `pin` and `add_chains`.
+/// `send` is fire-and-forget and never fails (CX-26, CX-49).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum LinkError {
-    /// The peer is unknown to this link.
-    #[error("no peer")]
-    NoPeer,
-    /// The peer has no confirmed control session.
-    #[error("no session")]
-    NoSession,
-    /// The link is closed.
-    #[error("link closed")]
-    Closed,
-    /// Randomness or entropy generation failed.
-    #[error("entropy unavailable")]
-    Entropy,
+    /// The peer identity is not a valid connectivity identity (CX-44): its
+    /// ed25519 public key is not a canonical encoding, is small-order, or is
+    /// outside the main subgroup.
+    #[error("invalid peer identity")]
+    InvalidPeer,
     /// Underlying datagram I/O failed.
     #[error("link io failed")]
     Io,
-    /// The outbound queue is full; retry later.
-    #[error("link would block")]
-    WouldBlock,
-    /// This part of the greenfield skeleton is not implemented yet.
-    #[error("unimplemented")]
-    Unimplemented,
 }
 
 impl LinkError {
@@ -80,45 +69,75 @@ impl LinkError {
     #[must_use]
     pub const fn code(&self) -> &'static str {
         match self {
-            Self::NoPeer => "link.no_peer",
-            Self::NoSession => "link.no_session",
-            Self::Closed => "link.closed",
-            Self::Entropy => "link.entropy",
+            Self::InvalidPeer => "link.invalid_peer",
             Self::Io => "link.io",
-            Self::WouldBlock => "link.would_block",
-            Self::Unimplemented => "link.unimplemented",
         }
     }
 }
 
 /// Authenticated peer-keyed datagram service used by reliable transports.
+///
+/// Initiation is implicit: installing a pin or a chain for a peer starts
+/// control-session initiation; there is no open call. All operations key
+/// peers by `NodeId` only — never by IP, port, or relay conn_id (I-1).
 pub trait PeerLink: Send {
     /// Local node identity.
     fn local_id(&self) -> NodeId;
 
+    /// Installs the peer trust pin used by control-session admission.
+    ///
+    /// # Errors
+    ///
+    /// [`LinkError::InvalidPeer`] when `peer` is not a valid connectivity
+    /// identity (CX-44).
+    fn pin(&mut self, now: Duration, peer: NodeId) -> Result<(), LinkError>;
+
+    /// Removes the peer trust pin.
+    fn unpin(&mut self, now: Duration, peer: NodeId);
+
+    /// Installs or replaces the peer's externally supplied chain set.
+    ///
+    /// Implementations deduplicate with [`crate::dedupe_chains`] (CX-29).
+    /// Runtime-learned addr-exchange chains are connectivity-internal state
+    /// layered over this set, never input to it (CX-47).
+    ///
+    /// # Errors
+    ///
+    /// [`LinkError::InvalidPeer`] when `peer` is not a valid connectivity
+    /// identity (CX-44).
+    fn add_chains(
+        &mut self,
+        now: Duration,
+        peer: NodeId,
+        chains: &[Chain],
+    ) -> Result<(), LinkError>;
+
+    /// Drops the peer's chains and runtime state without removing its pin.
+    fn remove_peer(&mut self, now: Duration, peer: NodeId);
+
+    /// Sends one raw upper-layer datagram to a peer, fire-and-forget.
+    ///
+    /// UDP semantics (CX-26): datagrams to an unknown, unpinned or chainless
+    /// peer are dropped silently, as is a payload larger than
+    /// [`MAX_DATAGRAM`] (CX-49). The state machine is how upper layers learn
+    /// reachability.
+    fn send(&mut self, now: Duration, peer: NodeId, bytes: &[u8]);
+
+    /// Whether the peer's selected chain traverses a relay.
+    ///
+    /// Returns no value for a peer with no installed runtime state (CX-48).
+    fn path(&self, peer: NodeId) -> Option<PathKind>;
+
+    /// The peer's connection state.
+    ///
+    /// Returns no value for a peer with no installed runtime state (CX-48).
+    fn state(&self, peer: NodeId) -> Option<PeerState>;
+
     /// Delivers one owner input.
-    fn handle(&mut self, now: Duration, wall_ms: u64, input: LinkInput);
+    fn handle(&mut self, now: Duration, input: LinkInput);
 
     /// Takes the next peer-link output.
     fn poll_output(&mut self) -> Option<LinkOutput>;
-
-    /// Starts or refreshes a peer association.
-    fn open(
-        &mut self,
-        now: Duration,
-        wall_ms: u64,
-        peer: NodeId,
-        contact: Contact,
-    ) -> Result<CallId, LinkError>;
-
-    /// Sends one raw upper-layer datagram to a peer.
-    fn send(
-        &mut self,
-        now: Duration,
-        wall_ms: u64,
-        peer: NodeId,
-        bytes: &[u8],
-    ) -> Result<(), LinkError>;
 
     /// Next monotonic deadline the owner should wait for.
     fn deadline(&self) -> Option<Duration>;
@@ -130,11 +149,19 @@ mod tests {
 
     #[test]
     fn link_error_codes_are_stable() {
-        assert_eq!(LinkError::NoPeer.code(), "link.no_peer", "case=no_peer");
-        assert_eq!(
-            LinkError::Unimplemented.code(),
-            "link.unimplemented",
-            "case=unimplemented"
-        );
+        let cases: &[(LinkError, &str)] = &[
+            (LinkError::InvalidPeer, "link.invalid_peer"),
+            (LinkError::Io, "link.io"),
+        ];
+        for (error, code) in cases {
+            assert_eq!(error.code(), *code, "case={code}");
+        }
+    }
+
+    #[test]
+    fn max_datagram_is_a_positive_code_const() {
+        const {
+            assert!(MAX_DATAGRAM >= 1200);
+        }
     }
 }

@@ -3,9 +3,12 @@
 #
 # - Rule 19: no prose paragraph over 3 sentences. Prose lines are lines outside headings,
 #   tables, bullets, numbered lists, blockquotes, code blocks, `TBD:` lines, and the
-#   `Status:`/`Owns:` header lines. A paragraph is a run of consecutive prose lines.
+#   `Status:`/`Owns:`/`Abstract:` header lines. A paragraph is a run of consecutive prose
+#   lines. The single leading `Abstract:` line is exempt because spec-organization rule 3
+#   explicitly allows it up to 5 sentences.
 # - Rule 20: a numbered spec rule (e.g. `- CX-12. …`, `- SP-105. …`, `1. …` rule lines)
 #   is a single sentence.
+# - spec-organization rule 2: no file over 120 lines.
 #
 # Sentences are counted as `.`, `!` or `?` followed by whitespace or end of text.
 # Abbreviations with a trailing dot inside backticks or links do not count.
@@ -40,11 +43,16 @@ def sentences(text):
 
 violations = []
 for p in files:
+    with open(p) as fh:
+        nlines = sum(1 for _ in fh)
+    if nlines > 120:
+        violations.append(
+            f"{p}: {nlines} lines (max 120, spec-organization rule 2)")
     inblock = False
     para = []
     start = 0
 
-    def flush(last):
+    def flush():
         if not para:
             return
         n = sentences(' '.join(para))
@@ -58,34 +66,38 @@ for p in files:
         s = line.strip()
         if s.startswith('```'):
             inblock = not inblock
-            flush(i)
+            flush()
             continue
         if inblock:
             continue
         is_structural = (
             not s
-            or s.startswith(('#', '|', '>', 'TBD', 'Owns:', 'Status:'))
+            or s.startswith(('#', '|', '>', 'TBD', 'Owns:', 'Status:', 'Abstract:'))
             or re.match(r'^[-*] ', s)
             or re.match(r'^\d+\. ', s)
         )
         if is_structural:
-            flush(i)
+            flush()
             # rule 20: numbered rule lines are a single sentence
-            m = re.match(r'^[-*] ([A-Z]{2,3}-\d+)[.:] (.*)', s)
-            if m and sentences(m.group(2)) > 1:
+            m = re.match(r'^[-*] ([A-Z][A-Z0-9]*-\d+)[.:] (.*)', s)
+            rule = m.groups() if m else None
+            if rule is None:
+                m = re.match(r'^(\d+)\. (.*)', s)
+                rule = m.groups() if m else None
+            if rule and sentences(rule[1]) > 1:
                 violations.append(
-                    f"{p}:{i}: rule {m.group(1)} has more than one sentence (rule 20)")
+                    f"{p}:{i}: rule {rule[0]} has more than one sentence (rule 20)")
             continue
         if not para:
             start = i
         para.append(s)
-    flush(i if files else 0)
+    flush()
 
 if violations:
     print("docs density violations:")
     for v in violations:
         print(f"  {v}")
-    print(f"\n{len(violations)} violation(s). See .rules/docs-style.md rules 19 and 20.")
+    print(f"\n{len(violations)} violation(s). See .rules/docs-style.md rules 19 and 20 and .rules/spec-organization.md rule 2.")
     sys.exit(1)
 print(f"docs density OK: {len(files)} file(s) checked")
 EOF

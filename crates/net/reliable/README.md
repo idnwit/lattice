@@ -5,55 +5,56 @@ Reliable stream transport contract over authenticated peer links. Contains no QU
 ## Responsibilities
 
 - Connect/accept contract: `ReliableTransport` opens or reuses the one connection to a peer and accepts inbound connections.
-- Connection contract: `ReliableConn` opens and accepts bidirectional streams, receives unreliable datagrams, and closes with a `CloseReason`.
-- Stream halves: `ReliableSendStream` and `ReliableRecvStream` with flow-controlled writes and end-of-stream reads.
-- Local outbound scheduling hints: `StreamPriority`; close and failure types: `CloseReason`, `ReliableError`.
+- Connection contract: `ReliableConn` opens and accepts bidirectional streams and closes with a `CloseReason`.
+- Stream halves: `ReliableSendStream` and `ReliableRecvStream` with flow-controlled writes, graceful finish, write-side reset, and end-of-stream reads.
+- Close and failure types: `CloseReason`, `ReliableError`.
 
 ## Not responsible for
 
 - No implementation: no QUIC, no congestion control, no cryptography, no sockets.
 - No runtime: all operations are futures the caller's executor drives; the contract picks no executor.
 - No peer-link management; the authenticated datagram plane lives in `lattice-link-contract`.
+- No unreliable datagrams on reliable connections; streams only.
+- No stream prioritization; the contract exposes no scheduling hints.
 
 ## Design
 
-The contract is async and peer-keyed. `ReliableTransport` is the entry point: `connect` opens or reuses the single connection per peer, `accept` yields `(NodeId, conn)` pairs, and `network_changed` propagates OS network changes so implementations can migrate paths.
+The contract is async and peer-keyed. `ReliableTransport` is the entry point: `connect` opens or reuses the single connection per peer, `accept` yields `(NodeId, conn)` pairs, and `network_changed` propagates OS network changes so implementations can migrate paths. Connecting to `local_id` fails immediately with `Refused` without network traffic. Once `shutdown` begins, pending connect and accept operations fail `Closed`.
 
-A `ReliableConn` multiplexes bidirectional streams. `open_bi` and `accept_bi` each return a send/recv pair. Unreliable datagrams remain available through `recv_datagram` for traffic that must not pay head-of-line blocking.
+A `ReliableConn` multiplexes bidirectional streams. `open_bi` and `accept_bi` each return a send/recv pair.
 
-Data flow: bytes written with `write_all` are flow-controlled; `finish` ends a stream cleanly; reads return `Ok(None)` at end of stream. `set_priority` retunes the local outbound scheduler per stream.
+Data flow: bytes written with `write_all` are flow-controlled; `finish` ends a stream cleanly; `reset` tears down the write side immediately, dropping unsent bytes; reads return `Ok(None)` at end of stream.
 
 Invariants:
 
 - One connection per peer: `connect` reuses rather than duplicates.
-- `StreamPriority` is a local outbound scheduling hint, not a wire ordering guarantee; larger values schedule before smaller ones (`INPUT` > `CONTROL` > `NORMAL` > `BULK`).
 - `ReliableError` never carries secret peer bytes.
 - Every error variant exposes a stable machine-readable `code()` string; the strings are API.
-- Peer identity is verified: `remote_id` is the authenticated `NodeId`, and a mismatch fails with `IdentityMismatch`.
+- Peer identity is verified: `remote_id` is the authenticated `NodeId`; handshake authentication failure surfaces as `Auth`.
 
 ## Interface
 
 | Need | Use |
 |---|---|
 | Open/accept peer connections | `ReliableTransport` (`connect`, `accept`, `shutdown`, `network_changed`) |
-| Multiplex streams, datagrams, close | `ReliableConn` (`open_bi`, `accept_bi`, `recv_datagram`, `close`) |
-| Write/read stream halves | `ReliableSendStream`, `ReliableRecvStream` |
-| Scheduling hint, close reason, failures | `StreamPriority`, `CloseReason`, `ReliableError` (stable `code()` strings) |
+| Multiplex streams, close | `ReliableConn` (`open_bi`, `accept_bi`, `close`) |
+| Write/read stream halves | `ReliableSendStream` (`write_all`, `finish`, `reset`), `ReliableRecvStream` |
+| Close reason, failures | `CloseReason`, `ReliableError` (stable `code()` strings) |
 
-A minimal mock implementation shows the implementor-facing shape, including associated types and future-returning methods. It completes immediately and reports `Unimplemented` where no inbound or datagram behavior exists:
+A minimal mock implementation shows the implementor-facing shape, including associated types and future-returning methods. It completes immediately and reports `Closed` where no inbound behavior exists:
 
 ```rust
-# use bytes::Bytes;
 # use lattice_link_contract::NodeId;
 # use lattice_reliable_contract::{
 #     CloseReason, ReliableConn, ReliableError, ReliableRecvStream, ReliableSendStream,
-#     ReliableTransport, StreamPriority,
+#     ReliableTransport,
 # };
 # use std::future::Future;
 #[derive(Default)]
 struct MockSend {
     writes: Vec<Vec<u8>>,
     finished: bool,
+    reset: bool,
 }
 
 impl ReliableSendStream for MockSend {
@@ -70,7 +71,8 @@ impl ReliableSendStream for MockSend {
         Ok(())
     }
 
-    fn set_priority(&mut self, _priority: StreamPriority) -> Result<(), ReliableError> {
+    fn reset(&mut self) -> Result<(), ReliableError> {
+        self.reset = true;
         Ok(())
     }
 }
@@ -114,15 +116,11 @@ impl ReliableConn for MockConn {
     fn accept_bi(
         &self,
     ) -> impl Future<Output = Result<(Self::Send, Self::Recv), ReliableError>> + Send {
-        async { Err(ReliableError::Unimplemented) }
+        async { Err(ReliableError::Closed) }
     }
 
     fn remote_id(&self) -> NodeId {
         self.remote
-    }
-
-    fn recv_datagram(&self) -> impl Future<Output = Result<Bytes, ReliableError>> + Send {
-        async { Err(ReliableError::Unimplemented) }
     }
 
     fn close(&self, _reason: CloseReason) {}
@@ -143,7 +141,7 @@ impl ReliableTransport for MockTransport {
     }
 
     fn accept(&self) -> impl Future<Output = Result<(NodeId, Self::Conn), ReliableError>> + Send {
-        async { Err(ReliableError::Unimplemented) }
+        async { Err(ReliableError::Closed) }
     }
 
     fn local_id(&self) -> NodeId {
@@ -169,5 +167,4 @@ Consumers compose generically over the traits, so tests can substitute fake tran
 
 ## Current limitations
 
-- Greenfield skeleton: `ReliableError::Unimplemented` marks parts not implemented yet.
 - No stream types beyond bidirectional streams; unidirectional streams are not part of the contract yet.

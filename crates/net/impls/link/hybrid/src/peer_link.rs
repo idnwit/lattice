@@ -1,7 +1,7 @@
 use crate::link::LinkHybrid;
 use lattice_hybrid_engine::HybridInput;
 use lattice_link_contract::{
-    CallId, Contact, DatagramIo, LinkError, LinkInput, LinkOutput, NodeId, PeerLink,
+    Chain, DatagramIo, LinkError, LinkInput, LinkOutput, NodeId, PathKind, PeerLink, PeerState,
 };
 use std::time::Duration;
 
@@ -13,10 +13,54 @@ where
         self.engine().local_id()
     }
 
-    fn handle(&mut self, now: Duration, _wall_ms: u64, input: LinkInput) {
+    fn pin(&mut self, now: Duration, peer: NodeId) -> Result<(), LinkError> {
+        self.engine_mut().pin(now, peer)?;
+        self.pump_reporting();
+        Ok(())
+    }
+
+    fn unpin(&mut self, now: Duration, peer: NodeId) {
+        self.engine_mut().unpin(now, peer);
+        self.pump_reporting();
+    }
+
+    fn add_chains(
+        &mut self,
+        now: Duration,
+        peer: NodeId,
+        chains: &[Chain],
+    ) -> Result<(), LinkError> {
+        self.engine_mut().add_chains(now, peer, chains)?;
+        self.pump_reporting();
+        Ok(())
+    }
+
+    fn remove_peer(&mut self, now: Duration, peer: NodeId) {
+        self.engine_mut().remove_peer(now, peer);
+        self.pump_reporting();
+    }
+
+    fn send(&mut self, now: Duration, peer: NodeId, bytes: &[u8]) {
+        self.engine_mut().send_payload(now, peer, bytes);
+        self.pump_reporting();
+    }
+
+    fn path(&self, peer: NodeId) -> Option<PathKind> {
+        self.engine().path(peer)
+    }
+
+    fn state(&self, peer: NodeId) -> Option<PeerState> {
+        self.engine().state(peer)
+    }
+
+    fn handle(&mut self, now: Duration, input: LinkInput) {
         match input {
-            LinkInput::IoReady => {}
-            LinkInput::Timer => self.engine_mut().handle(HybridInput::Timer { now }),
+            // IoReady carries the owner's current monotonic time too: feeding
+            // it as a timer observation is harmless before deadlines and lets
+            // rate-limit windows advance even when no separate timer fired.
+            LinkInput::IoReady | LinkInput::Timer => {
+                self.engine_mut().handle(HybridInput::Timer { now });
+            }
             LinkInput::NetworkChanged => self
                 .engine_mut()
                 .handle(HybridInput::NetworkChanged { now }),
@@ -24,37 +68,11 @@ where
                 self.engine_mut().handle(HybridInput::LocalAddrs(addrs))
             }
         }
-        if let Err(error) = self.pump() {
-            self.push_output(LinkOutput::Error { error });
-        }
+        self.pump_reporting();
     }
 
     fn poll_output(&mut self) -> Option<LinkOutput> {
         self.pop_output()
-    }
-
-    fn open(
-        &mut self,
-        _now: Duration,
-        _wall_ms: u64,
-        peer: NodeId,
-        contact: Contact,
-    ) -> Result<CallId, LinkError> {
-        let call = self.engine_mut().open(peer, contact)?;
-        self.pump()?;
-        Ok(call)
-    }
-
-    fn send(
-        &mut self,
-        _now: Duration,
-        _wall_ms: u64,
-        peer: NodeId,
-        bytes: &[u8],
-    ) -> Result<(), LinkError> {
-        self.engine_mut().send_payload(peer, bytes)?;
-        self.pump()?;
-        Ok(())
     }
 
     fn deadline(&self) -> Option<Duration> {

@@ -27,7 +27,9 @@ flowchart LR
 
 - VT-6: Events name nodes by key.
 - VT-7: Reusing a key for a different widget kind replaces that subtree.
-- TBD: What key encoding and maximum length does the ABI use, and does the root have a reserved key or a null parent?
+- VT-24: A key is a UTF-8 string unique within one tree, with a bounded maximum byte length.
+- VT-25: Exactly one root node exists per tree, encoded as the single node with a null parent reference.
+- TBD: What is the exact maximum key length?
 
 ## Reconciliation
 
@@ -53,12 +55,15 @@ flowchart LR
 | `Text` | Styled single text block | text, tone |
 | `Lines` | Monospace styled rows | runs, cursor |
 | `Terminal` | Keyboard-taking terminal grid | rows, cursor |
-| `Button` | Press action | TBD: Which properties are required? |
-| `Input` | One-line input that submits and clears | TBD: Which properties are required? |
+| `Button` | Press action | label text, enabled flag |
+| `Input` | One-line input that submits and clears | placeholder text, enabled flag |
 
 - VT-10: Widget enums and input events append new variants only, and existing variant indexes never change.
 - VT-11: Planned additions include list, table, markdown, diff, toggle, chart, image, media, and browser, none stable in v0.
-- TBD: What are the exact v0 properties, how is vocabulary version negotiated, and what does a deck show when it lacks a widget?
+- VT-26: The first demo requires only `Column`, `Row`, `Text`, `Button`, and `Input`; other kinds may remain unimplemented.
+- VT-27: A deck that meets an unknown widget kind or unsupported vocabulary version fails closed with a placeholder subtree and never crashes.
+- VT-28: The tree declares its vocabulary version, and the host rejects versions outside its accepted range before interpreting nodes.
+- TBD: How is vocabulary version negotiated, and what exact placeholder does a deck show when it lacks a widget?
 
 ## Text runs, tones, and monospace cells
 

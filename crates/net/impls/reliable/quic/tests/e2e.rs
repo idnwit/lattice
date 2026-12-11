@@ -1,0 +1,698 @@
+#![expect(missing_docs, reason = "integration test crate")]
+#![expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "deterministic test harness failures are test failures"
+)]
+
+use bytes::Bytes;
+use ed25519_dalek::{Signer as _, SigningKey};
+use lattice_link_contract::{
+    Chain, LinkError, LinkInput, LinkOutput, MAX_DATAGRAM, NodeId, PathKind, PeerLink, PeerState,
+};
+use lattice_reliable_contract::{
+    ReliableConn, ReliableRecvStream, ReliableSendStream, ReliableTransport,
+};
+use lattice_reliable_quic::{
+    ALPN, HANDSHAKE_TIMEOUT, IDLE_TIMEOUT, KEEPALIVE_INTERVAL, MAX_STREAMS, QuicIdentity,
+    REDIAL_INTERVAL, ReliableQuic,
+};
+use std::collections::{BTreeSet, VecDeque};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::task::{Context, Poll, Waker};
+use std::time::{Duration, Instant};
+
+#[derive(Debug)]
+struct MemoryLink {
+    id: NodeId,
+    pinned: BTreeSet<NodeId>,
+    outbox: VecDeque<(NodeId, Bytes)>,
+    inbox: VecDeque<(NodeId, Bytes)>,
+    inputs: Vec<LinkInput>,
+}
+
+impl MemoryLink {
+    fn new(id: NodeId) -> Self {
+        Self {
+            id,
+            pinned: BTreeSet::new(),
+            outbox: VecDeque::new(),
+            inbox: VecDeque::new(),
+            inputs: Vec::new(),
+        }
+    }
+
+    fn take_out(&mut self) -> Option<(NodeId, Bytes)> {
+        self.outbox.pop_front()
+    }
+
+    fn deliver(&mut self, peer: NodeId, bytes: Bytes) {
+        self.inbox.push_back((peer, bytes));
+    }
+}
+
+impl PeerLink for MemoryLink {
+    fn local_id(&self) -> NodeId {
+        self.id
+    }
+
+    fn pin(&mut self, _now: Duration, peer: NodeId) -> Result<(), LinkError> {
+        self.pinned.insert(peer);
+        Ok(())
+    }
+
+    fn unpin(&mut self, _now: Duration, peer: NodeId) {
+        self.pinned.remove(&peer);
+    }
+
+    fn add_chains(
+        &mut self,
+        _now: Duration,
+        _peer: NodeId,
+        _chains: &[Chain],
+    ) -> Result<(), LinkError> {
+        Ok(())
+    }
+
+    fn remove_peer(&mut self, _now: Duration, _peer: NodeId) {}
+
+    fn send(&mut self, _now: Duration, peer: NodeId, bytes: &[u8]) {
+        if self.pinned.contains(&peer) {
+            self.outbox.push_back((peer, Bytes::copy_from_slice(bytes)));
+        }
+    }
+
+    fn path(&self, _peer: NodeId) -> Option<PathKind> {
+        None
+    }
+
+    fn state(&self, _peer: NodeId) -> Option<PeerState> {
+        None
+    }
+
+    fn handle(&mut self, _now: Duration, input: LinkInput) {
+        self.inputs.push(input);
+    }
+
+    fn poll_output(&mut self) -> Option<LinkOutput> {
+        self.inbox
+            .pop_front()
+            .map(|(peer, bytes)| LinkOutput::Datagram { peer, bytes })
+    }
+
+    fn deadline(&self) -> Option<Duration> {
+        None
+    }
+}
+
+fn waker() -> Waker {
+    Waker::noop().clone()
+}
+
+fn poll_once<F: Future + ?Sized>(future: &mut Pin<Box<F>>) -> Poll<F::Output> {
+    let waker = waker();
+    let mut cx = Context::from_waker(&waker);
+    future.as_mut().poll(&mut cx)
+}
+
+fn identity(seed: u8) -> (QuicIdentity, NodeId) {
+    let key = SigningKey::from_bytes(&[seed; 32]);
+    let node = NodeId::from_bytes(key.verifying_key().to_bytes());
+    (
+        QuicIdentity::new(node, Arc::new(move |msg| key.sign(msg).to_bytes())),
+        node,
+    )
+}
+
+fn node(seed: u8, epoch: Instant) -> (ReliableQuic<MemoryLink>, NodeId) {
+    let (id, node) = identity(seed);
+    (
+        ReliableQuic::with_identity(MemoryLink::new(node), id, epoch).expect("valid identity"),
+        node,
+    )
+}
+
+fn transfer(a: &mut ReliableQuic<MemoryLink>, b: &mut ReliableQuic<MemoryLink>) -> bool {
+    let a_id = a.local_id();
+    let b_id = b.local_id();
+    let mut moved = false;
+    while let Some((to, bytes)) = a.link_mut().take_out() {
+        assert_eq!(bytes[0] & 0x40, 0x40, "case=a_fixed_bit");
+        assert!(bytes.len() <= MAX_DATAGRAM, "case=a_size");
+        if to == b_id {
+            b.link_mut().deliver(a_id, bytes);
+            moved = true;
+        }
+    }
+    while let Some((to, bytes)) = b.link_mut().take_out() {
+        assert_eq!(bytes[0] & 0x40, 0x40, "case=b_fixed_bit");
+        assert!(bytes.len() <= MAX_DATAGRAM, "case=b_size");
+        if to == a_id {
+            a.link_mut().deliver(b_id, bytes);
+            moved = true;
+        }
+    }
+    moved
+}
+
+fn pump_pair(
+    a: &mut ReliableQuic<MemoryLink>,
+    b: &mut ReliableQuic<MemoryLink>,
+    now: Duration,
+    rounds: usize,
+) {
+    for _ in 0..rounds {
+        a.drive(now);
+        b.drive(now);
+        transfer(a, b);
+    }
+    a.drive(now);
+    b.drive(now);
+}
+
+fn run_pair<F: Future>(
+    future: F,
+    a: &mut ReliableQuic<MemoryLink>,
+    b: &mut ReliableQuic<MemoryLink>,
+    now: &mut Duration,
+) -> F::Output {
+    let mut future = Box::pin(future);
+    for _ in 0..200 {
+        if let Poll::Ready(value) = poll_once(&mut future) {
+            return value;
+        }
+        *now = now.saturating_add(Duration::from_millis(20));
+        pump_pair(a, b, *now, 2);
+    }
+    panic!("pair future did not complete");
+}
+
+fn pair(
+    seed_a: u8,
+    seed_b: u8,
+) -> (
+    ReliableQuic<MemoryLink>,
+    ReliableQuic<MemoryLink>,
+    NodeId,
+    NodeId,
+) {
+    let epoch = Instant::now();
+    let (mut a, a_id) = node(seed_a, epoch);
+    let (mut b, b_id) = node(seed_b, epoch);
+    a.link_mut().pin(Duration::ZERO, b_id).unwrap();
+    b.link_mut().pin(Duration::ZERO, a_id).unwrap();
+    (a, b, a_id, b_id)
+}
+
+#[test]
+fn constructor_rejects_an_identity_mismatched_link() {
+    let (quic_identity, _id) = identity(17);
+    let (_other, other_id) = identity(18);
+    let result =
+        ReliableQuic::with_identity(MemoryLink::new(other_id), quic_identity, Instant::now());
+    assert!(
+        matches!(result, Err(lattice_reliable_contract::ReliableError::Auth)),
+        "case=constructor_identity"
+    );
+}
+
+#[test]
+fn exported_spec_constants_are_stable() {
+    assert_eq!(ALPN, b"lattice/1", "case=alpn");
+    assert_eq!(HANDSHAKE_TIMEOUT, Duration::from_secs(10), "case=handshake");
+    assert_eq!(REDIAL_INTERVAL, Duration::from_secs(1), "case=redial");
+    assert_eq!(KEEPALIVE_INTERVAL, Duration::from_secs(5), "case=keepalive");
+    assert_eq!(IDLE_TIMEOUT, Duration::from_secs(120), "case=idle");
+    assert_eq!(MAX_STREAMS, 128, "case=streams");
+}
+
+#[test]
+fn handshake_echo_both_directions_finish_and_reset() {
+    let (mut a, mut b, _a_id, b_id) = pair(1, 2);
+    let mut now = Duration::ZERO;
+    let ha = a.handle();
+    let hb = b.handle();
+
+    let conn_a = run_pair(ha.connect(b_id), &mut a, &mut b, &mut now).expect("connect");
+    assert_eq!(conn_a.remote_id(), b_id, "case=connect_remote");
+    let (accepted, conn_b) = run_pair(hb.accept(), &mut a, &mut b, &mut now).expect("accept");
+    assert_eq!(accepted, a.local_id(), "case=accept_peer");
+
+    let (mut a_send, mut a_recv) =
+        run_pair(conn_a.open_bi(), &mut a, &mut b, &mut now).expect("open");
+    // QUIC has no empty-stream announcement: the peer learns of the stream
+    // when its first frame carries data, finish, or reset.
+    run_pair(a_send.write_all(b"hello"), &mut a, &mut b, &mut now).expect("write_ab");
+    let (mut b_send, mut b_recv) =
+        run_pair(conn_b.accept_bi(), &mut a, &mut b, &mut now).expect("accept_bi");
+    let mut buf = [0; 32];
+    let n = run_pair(b_recv.read(&mut buf), &mut a, &mut b, &mut now)
+        .expect("read_ab")
+        .expect("some_ab");
+    assert_eq!(&buf[..n], b"hello", "case=echo_ab");
+
+    run_pair(b_send.write_all(b"world"), &mut a, &mut b, &mut now).expect("write_ba");
+    let n = run_pair(a_recv.read(&mut buf), &mut a, &mut b, &mut now)
+        .expect("read_ba")
+        .expect("some_ba");
+    assert_eq!(&buf[..n], b"world", "case=echo_ba");
+
+    a_send.finish().expect("finish");
+    let end = run_pair(b_recv.read(&mut buf), &mut a, &mut b, &mut now).expect("read_finish");
+    assert_eq!(end, None, "case=finish_eof");
+    let end_again =
+        run_pair(b_recv.read(&mut buf), &mut a, &mut b, &mut now).expect("read_finish_again");
+    assert_eq!(end_again, None, "case=finish_eof_repeat");
+
+    let (mut c_send, c_recv) =
+        run_pair(conn_a.open_bi(), &mut a, &mut b, &mut now).expect("open_reset");
+    run_pair(c_send.write_all(b"drop"), &mut a, &mut b, &mut now).expect("write_reset");
+    let (_bs, mut br) =
+        run_pair(conn_b.accept_bi(), &mut a, &mut b, &mut now).expect("accept_reset");
+    c_send.reset().expect("reset");
+    assert_eq!(
+        c_send.finish(),
+        Err(lattice_reliable_contract::ReliableError::Closed),
+        "case=double_end"
+    );
+    let first = run_pair(br.read(&mut buf), &mut a, &mut b, &mut now);
+    if first == Ok(Some(4)) {
+        assert_eq!(&buf[..4], b"drop", "case=reset_prefix");
+        let outcome = run_pair(br.read(&mut buf), &mut a, &mut b, &mut now);
+        assert_eq!(
+            outcome,
+            Err(lattice_reliable_contract::ReliableError::Closed),
+            "case=peer_reset"
+        );
+    } else {
+        assert_eq!(
+            first,
+            Err(lattice_reliable_contract::ReliableError::Closed),
+            "case=peer_reset_immediate"
+        );
+    }
+    let _ = c_recv;
+}
+
+#[test]
+fn self_connect_is_refused_and_unpinned_times_out() {
+    let epoch = Instant::now();
+    let (mut a, a_id) = node(3, epoch);
+    let (_id, b_id) = identity(4);
+    let h = a.handle();
+    assert!(
+        matches!(
+            futures_poll_once_connect(&h, a_id),
+            Some(Err(lattice_reliable_contract::ReliableError::Refused))
+        ),
+        "case=self"
+    );
+    a.drive(Duration::ZERO);
+    assert!(a.link_mut().take_out().is_none(), "case=self_no_network");
+
+    let mut now = Duration::ZERO;
+    let connect = h.connect(b_id);
+    let mut connect = Box::pin(connect);
+    assert!(poll_once(&mut connect).is_pending(), "case=pending");
+    for _ in 0..60 {
+        now = now.saturating_add(Duration::from_millis(200));
+        a.drive(now);
+        if let Poll::Ready(result) = poll_once(&mut connect) {
+            assert!(
+                matches!(
+                    result,
+                    Err(lattice_reliable_contract::ReliableError::Unreachable)
+                ),
+                "case=timeout"
+            );
+            return;
+        }
+    }
+    panic!("unpinned handshake never timed out");
+}
+
+fn futures_poll_once_connect(
+    h: &lattice_reliable_quic::ReliableQuicHandle,
+    peer: NodeId,
+) -> Option<Result<lattice_reliable_quic::QuicConn, lattice_reliable_contract::ReliableError>> {
+    let mut future = Box::pin(h.connect(peer));
+    match poll_once(&mut future) {
+        Poll::Ready(result) => Some(result),
+        Poll::Pending => None,
+    }
+}
+
+#[test]
+fn repeated_connect_reuses_the_single_connection() {
+    let (mut a, mut b, _a_id, b_id) = pair(14, 15);
+    let mut now = Duration::ZERO;
+    let ha = a.handle();
+    let hb = b.handle();
+    let first = run_pair(ha.connect(b_id), &mut a, &mut b, &mut now).expect("first_connect");
+    let second = run_pair(ha.connect(b_id), &mut a, &mut b, &mut now).expect("second_connect");
+    assert_eq!(first.remote_id(), second.remote_id(), "case=same_peer");
+    let (_peer, _inbound) = run_pair(hb.accept(), &mut a, &mut b, &mut now).expect("one_accept");
+
+    let mut second_accept = Box::pin(hb.accept());
+    assert!(
+        poll_once(&mut second_accept).is_pending(),
+        "case=accept_waiting"
+    );
+    for _ in 0..10 {
+        now = now.saturating_add(Duration::from_millis(20));
+        pump_pair(&mut a, &mut b, now, 1);
+        assert!(
+            poll_once(&mut second_accept).is_pending(),
+            "case=no_duplicate"
+        );
+    }
+}
+
+#[test]
+fn simultaneous_dial_resolves_to_one_usable_connection() {
+    let (mut a, mut b, a_id, b_id) = pair(1, 2);
+    let mut now = Duration::ZERO;
+    let ha = a.handle();
+    let hb = b.handle();
+    let mut fa = Box::pin(ha.connect(b_id));
+    let mut fb = Box::pin(hb.connect(a_id));
+    let mut done_a = None;
+    let mut done_b = None;
+    let (ra, rb) = loop {
+        if done_a.is_none()
+            && let Poll::Ready(result) = poll_once(&mut fa)
+        {
+            done_a = Some(result);
+        }
+        if done_b.is_none()
+            && let Poll::Ready(result) = poll_once(&mut fb)
+        {
+            done_b = Some(result);
+        }
+        if done_a.is_some() && done_b.is_some() {
+            let Some(ra) = done_a.take() else {
+                unreachable!()
+            };
+            let Some(rb) = done_b.take() else {
+                unreachable!()
+            };
+            break (ra, rb);
+        }
+        now = now.saturating_add(Duration::from_millis(20));
+        pump_pair(&mut a, &mut b, now, 2);
+        if now > Duration::from_secs(5) {
+            panic!("simultaneous dial did not complete");
+        }
+    };
+    let ca = ra.expect("a connect");
+    let cb = rb.expect("b connect");
+    assert_eq!(ca.remote_id(), b_id, "case=a_peer");
+    assert_eq!(cb.remote_id(), a_id, "case=b_peer");
+
+    // Whichever duplicate survived, the handles returned by the resolution carry streams.
+    let (mut send, _recv) =
+        run_pair(ca.open_bi(), &mut a, &mut b, &mut now).expect("open_after_resolution");
+    run_pair(send.write_all(b"winner"), &mut a, &mut b, &mut now).expect("write_after_resolution");
+    let (_bs, mut br) =
+        run_pair(cb.accept_bi(), &mut a, &mut b, &mut now).expect("accept_after_resolution");
+    let mut buf = [0; 16];
+    let n = run_pair(br.read(&mut buf), &mut a, &mut b, &mut now)
+        .expect("read_after_resolution")
+        .expect("some_after_resolution");
+    assert_eq!(&buf[..n], b"winner", "case=winner_stream");
+}
+
+fn transfer_force(a: &mut ReliableQuic<MemoryLink>, b: &mut ReliableQuic<MemoryLink>) {
+    let a_id = a.local_id();
+    let b_id = b.local_id();
+    while let Some((to, bytes)) = a.link_mut().take_out() {
+        b.link_mut().deliver(to, bytes);
+    }
+    while let Some((to, bytes)) = b.link_mut().take_out() {
+        a.link_mut().deliver(to, bytes);
+    }
+    let _ = (a_id, b_id);
+}
+
+#[test]
+fn tls_identity_mismatch_maps_to_auth() {
+    let epoch = Instant::now();
+    let (mut a, _a_id) = node(5, epoch);
+    let (mut b, _b_id) = node(6, epoch);
+    let (_c_identity, c_id) = identity(7);
+    // The harness deliberately misattributes B's datagrams as C. A real PeerLink
+    // must never do this; the test proves QUIC catches it if the invariant breaks.
+    a.link_mut().pin(Duration::ZERO, c_id).unwrap();
+    b.link_mut().pin(Duration::ZERO, c_id).unwrap();
+    let h = a.handle();
+    let mut now = Duration::ZERO;
+    let mut connect = Box::pin(h.connect(c_id));
+    for _ in 0..200 {
+        if let Poll::Ready(result) = poll_once(&mut connect) {
+            assert!(
+                matches!(result, Err(lattice_reliable_contract::ReliableError::Auth)),
+                "case=auth"
+            );
+            return;
+        }
+        now = now.saturating_add(Duration::from_millis(20));
+        a.drive(now);
+        b.drive(now);
+        transfer_force(&mut a, &mut b);
+    }
+    panic!("misattributed handshake did not finish");
+}
+
+fn transfer_with_server_misattribution(
+    a: &mut ReliableQuic<MemoryLink>,
+    c: &mut ReliableQuic<MemoryLink>,
+    c_id: NodeId,
+    wrong_id: NodeId,
+) {
+    while let Some((to, bytes)) = a.link_mut().take_out() {
+        if to == c_id {
+            c.link_mut().deliver(wrong_id, bytes);
+        }
+    }
+    while let Some((to, bytes)) = c.link_mut().take_out() {
+        if to == wrong_id {
+            a.link_mut().deliver(c_id, bytes);
+        }
+    }
+}
+
+fn pump_misattributed(
+    a: &mut ReliableQuic<MemoryLink>,
+    c: &mut ReliableQuic<MemoryLink>,
+    now: &mut Duration,
+    c_id: NodeId,
+    wrong_id: NodeId,
+) {
+    *now = now.saturating_add(Duration::from_millis(20));
+    a.drive(*now);
+    c.drive(*now);
+    transfer_with_server_misattribution(a, c, c_id, wrong_id);
+}
+
+#[test]
+fn post_handshake_tls_identity_must_match_link_attribution() {
+    let epoch = Instant::now();
+    let (mut a, _a_id) = node(20, epoch);
+    let (mut c, c_id) = node(21, epoch);
+    let (_wrong_identity, wrong_id) = identity(22);
+    a.link_mut().pin(Duration::ZERO, c_id).unwrap();
+    c.link_mut().pin(Duration::ZERO, wrong_id).unwrap();
+    let ha = a.handle();
+    let hc = c.handle();
+    let mut now = Duration::ZERO;
+    let mut connect = Box::pin(ha.connect(c_id));
+    let mut accept = Box::pin(hc.accept());
+    assert!(poll_once(&mut accept).is_pending(), "case=accept_waiting");
+    let mut connected = None;
+
+    for _ in 0..240 {
+        if connected.is_none()
+            && let Poll::Ready(result) = poll_once(&mut connect)
+        {
+            connected = Some(result);
+        }
+        pump_misattributed(&mut a, &mut c, &mut now, c_id, wrong_id);
+        if connected.is_some() {
+            break;
+        }
+    }
+    assert!(
+        poll_once(&mut accept).is_pending(),
+        "case=no_misattributed_accept"
+    );
+    let Some(result) = connected else {
+        panic!("misattributed post-handshake identity did not finish");
+    };
+    let conn = match result {
+        Ok(conn) => conn,
+        Err(error) => {
+            assert_eq!(
+                error,
+                lattice_reliable_contract::ReliableError::Auth,
+                "case=post_handshake_connect_auth"
+            );
+            return;
+        }
+    };
+    for _ in 0..80 {
+        pump_misattributed(&mut a, &mut c, &mut now, c_id, wrong_id);
+    }
+    let mut open = Box::pin(conn.open_bi());
+    for _ in 0..20 {
+        if let Poll::Ready(result) = poll_once(&mut open) {
+            assert!(result.is_err(), "case=post_handshake_conn_fails");
+            return;
+        }
+        pump_misattributed(&mut a, &mut c, &mut now, c_id, wrong_id);
+    }
+    panic!("post-handshake identity close did not reach the client");
+}
+
+#[test]
+fn dialer_redials_after_established_connection_drops() {
+    let (mut a, mut b, _a_id, b_id) = pair(8, 9);
+    let mut now = Duration::ZERO;
+    let ha = a.handle();
+    let hb = b.handle();
+    let ca = run_pair(ha.connect(b_id), &mut a, &mut b, &mut now).expect("connect");
+    let (_peer, cb) = run_pair(hb.accept(), &mut a, &mut b, &mut now).expect("accept");
+    cb.close(lattice_reliable_contract::CloseReason::Done);
+    // Let the close reach A, then let REDIAL_INTERVAL expire and the new handshake run.
+    for _ in 0..120 {
+        now = now.saturating_add(Duration::from_millis(50));
+        pump_pair(&mut a, &mut b, now, 1);
+    }
+    let (_peer, _cb2) = run_pair(hb.accept(), &mut a, &mut b, &mut now).expect("redial_accept");
+    assert_eq!(ca.remote_id(), b_id, "case=original_peer");
+}
+
+#[test]
+fn reliable_bytes_survive_deterministic_datagram_loss() {
+    let (mut a, mut b, _a_id, b_id) = pair(12, 13);
+    let mut now = Duration::ZERO;
+    let ha = a.handle();
+    let hb = b.handle();
+    let conn_a = run_pair(ha.connect(b_id), &mut a, &mut b, &mut now).expect("connect");
+    let (_peer, conn_b) = run_pair(hb.accept(), &mut a, &mut b, &mut now).expect("accept");
+    let (mut send, _recv) = run_pair(conn_a.open_bi(), &mut a, &mut b, &mut now).expect("open");
+
+    let mut write = Box::pin(send.write_all(b"lost-but-retransmitted"));
+    assert!(poll_once(&mut write).is_pending(), "case=write_sent");
+    a.drive(now);
+    let mut dropped = 0;
+    while let Some((_to, _bytes)) = a.link_mut().take_out() {
+        dropped += 1;
+    }
+    assert!(dropped > 0, "case=dropped_data_flight");
+    assert!(poll_once(&mut write).is_ready(), "case=write_local_done");
+
+    let (_send_b, mut recv_b) =
+        run_pair(conn_b.accept_bi(), &mut a, &mut b, &mut now).expect("accept_after_loss");
+    let mut buf = [0; 64];
+    let n = run_pair(recv_b.read(&mut buf), &mut a, &mut b, &mut now)
+        .expect("read_after_loss")
+        .expect("some_after_loss");
+    assert_eq!(&buf[..n], b"lost-but-retransmitted", "case=retransmitted");
+}
+
+#[test]
+fn network_changed_is_forwarded_to_the_peer_link() {
+    let epoch = Instant::now();
+    let (mut a, _a_id) = node(16, epoch);
+    let h = a.handle();
+    h.network_changed();
+    a.drive(Duration::ZERO);
+    assert!(
+        a.link().inputs.contains(&LinkInput::NetworkChanged),
+        "case=network_changed"
+    );
+}
+
+#[test]
+fn network_changed_survives_a_full_command_channel() {
+    let epoch = Instant::now();
+    let (mut a, _a_id) = node(16, epoch);
+    let h = a.handle();
+    // Saturate the bounded command channel (capacity 64) with pending accepts.
+    // A channel-based notification would be dropped here; the coalesced signal
+    // must still reach the peer link on the next drive.
+    let mut pending = Vec::new();
+    for _ in 0..64 {
+        let mut accept = Box::pin(h.accept());
+        assert!(poll_once(&mut accept).is_pending(), "case=accept_queued");
+        pending.push(accept);
+    }
+    h.network_changed();
+    ReliableTransport::network_changed(&a);
+    a.drive(Duration::ZERO);
+    assert!(
+        a.link().inputs.contains(&LinkInput::NetworkChanged),
+        "case=delivered_despite_full_channel"
+    );
+    drop(pending);
+}
+
+#[test]
+fn shutdown_fails_pending_connect_and_accept() {
+    let epoch = Instant::now();
+    let (mut a, _a_id) = node(10, epoch);
+    let (_id, b_id) = identity(11);
+    let h = a.handle();
+    let mut connect = Box::pin(h.connect(b_id));
+    let mut accept = Box::pin(h.accept());
+    let mut shutdown = Box::pin(h.shutdown());
+    assert!(poll_once(&mut connect).is_pending(), "case=connect_pending");
+    assert!(poll_once(&mut accept).is_pending(), "case=accept_pending");
+    assert!(
+        poll_once(&mut shutdown).is_pending(),
+        "case=shutdown_pending"
+    );
+
+    let mut connect_done = None;
+    let mut accept_done = None;
+    let mut shutdown_done = false;
+    let mut now = Duration::ZERO;
+    for _ in 0..100 {
+        a.drive(now);
+        if connect_done.is_none()
+            && let Poll::Ready(result) = poll_once(&mut connect)
+        {
+            connect_done = Some(result);
+        }
+        if accept_done.is_none()
+            && let Poll::Ready(result) = poll_once(&mut accept)
+        {
+            accept_done = Some(result);
+        }
+        if !shutdown_done && let Poll::Ready(()) = poll_once(&mut shutdown) {
+            shutdown_done = true;
+        }
+        if connect_done.is_some() && accept_done.is_some() && shutdown_done {
+            break;
+        }
+        now = now.saturating_add(Duration::from_millis(50));
+    }
+    assert!(
+        matches!(
+            connect_done,
+            Some(Err(lattice_reliable_contract::ReliableError::Closed))
+        ),
+        "case=connect_closed"
+    );
+    assert!(
+        matches!(
+            accept_done,
+            Some(Err(lattice_reliable_contract::ReliableError::Closed))
+        ),
+        "case=accept_closed"
+    );
+    assert!(shutdown_done, "case=shutdown_done");
+}

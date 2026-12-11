@@ -39,6 +39,9 @@ flowchart LR
 3. Metadata state is small and exists only for chrome, input behavior, and history paging.
 4. The runner strips control characters from `title`.
 5. The runner truncates `title` at `MAX_TITLE_BYTES` on a UTF-8 boundary.
+6. This spec owns the schema of `/instances/<iid>/state` for app `dev.lattice.terminal`, and `hello` for that stream carries `schema_version` 1 per [../core/04-sync-state.md](../core/04-sync-state.md).
+7. Every field in the state table below is required, and `clear` of any of them is corruption per sync rules.
+8. No optional fields exist in schema version 1; additions append as optional fields in a later schema version.
 
 | Field | Type | Meaning |
 |---|---|---|

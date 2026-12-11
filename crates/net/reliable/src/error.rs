@@ -4,9 +4,9 @@ pub enum ReliableError {
     /// The peer is unreachable on every path.
     #[error("peer unreachable")]
     Unreachable,
-    /// The peer identity did not match the requested node.
-    #[error("peer identity mismatch")]
-    IdentityMismatch,
+    /// Handshake authentication failed: wrong key or unpinned peer.
+    #[error("authentication failed")]
+    Auth,
     /// The connection or stream is closed.
     #[error("closed")]
     Closed,
@@ -16,9 +16,6 @@ pub enum ReliableError {
     /// Socket or endpoint failure.
     #[error("io: {0}")]
     Io(String),
-    /// This part of the greenfield skeleton is not implemented yet.
-    #[error("unimplemented")]
-    Unimplemented,
 }
 
 impl ReliableError {
@@ -27,11 +24,10 @@ impl ReliableError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::Unreachable => "reliable.unreachable",
-            Self::IdentityMismatch => "reliable.identity_mismatch",
+            Self::Auth => "reliable.auth",
             Self::Closed => "reliable.closed",
             Self::Refused => "reliable.refused",
             Self::Io(_) => "reliable.io",
-            Self::Unimplemented => "reliable.unimplemented",
         }
     }
 }
@@ -42,10 +38,11 @@ mod tests {
 
     #[test]
     fn error_codes_are_stable() {
+        assert_eq!(ReliableError::Auth.code(), "reliable.auth", "case=auth");
         assert_eq!(
-            ReliableError::Unimplemented.code(),
-            "reliable.unimplemented",
-            "case=code"
+            ReliableError::Closed.code(),
+            "reliable.closed",
+            "case=closed"
         );
     }
 }

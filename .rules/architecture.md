@@ -4,6 +4,10 @@ Crate layering, forbidden edges, ownership, and size budgets. `brickie.toml` and
 
 The legacy implementation under `legacy/` is reference material only. Legacy crate names, budgets, scripts, and architecture documents do not describe the active greenfield workspace unless explicitly ported here.
 
+## Prime directive
+
+**Simple contracts, bounded complexity.** Always build by encapsulating each hard problem inside one bounded domain behind the smallest honest contract. Complexity may move inward or downward into an implementation box, never outward or upward into callers, shared contracts, or neighbouring boxes. This principle overrides convenience abstractions and shared “god” interfaces.
+
 ## Capability tree
 
 1. Domain roots expose **what** the system can do, not **how** it is implemented.
@@ -13,26 +17,25 @@ The legacy implementation under `legacy/` is reference material only. Legacy cra
 5. The folder tree is the architecture tree. Brickie mirrors it as closely as possible.
 6. Composition roots choose implementation leaves. Contracts do not change when production and tests choose different leaves.
 
-Current greenfield shape:
+Network-domain shape:
 
 ```text
-crates/
-├─ libs/
-│  └─ hole-punching/              independent sans-IO NAT probing library
-└─ net/
-   ├─ link/                       peer-link contract
-   ├─ reliable/                   reliable transport contract
-   ├─ relay/                      shared sans-IO relay wire, client and server engines
-   └─ impls/
-      ├─ relay/udp/               UDP relay implementation
-      ├─ link/
-      │  ├─ crypto/               Noise control-session boundary
-      │  ├─ hybrid-engine/        sans-IO hybrid peer-link engine
-      │  ├─ hybrid/               generic PeerLink implementation wiring
-      │  ├─ udp/                  UDP datagram adapter
-      │  └─ loopback/             deterministic in-memory datagram adapter
-      └─ reliable/
-         └─ quic/                 QUIC reliable transport implementation
+crates/net/
+├─ identity/                    node identity keys and validation
+├─ link/                        peer-link contract
+├─ reliable/                    reliable transport contract
+├─ relay/                       shared sans-IO relay wire, client and server engines
+├─ rpc/                         shared RPC framing, channels, and method dispatch
+└─ impls/
+   ├─ relay/udp/               UDP relay implementation
+   ├─ link/
+   │  ├─ crypto/               Noise control-session boundary
+   │  ├─ hybrid-engine/        sans-IO hybrid peer-link engine
+   │  ├─ hybrid/               generic PeerLink implementation wiring
+   │  ├─ udp/                  UDP datagram adapter
+   │  └─ loopback/             deterministic in-memory datagram adapter
+   └─ reliable/
+      └─ quic/                 QUIC reliable transport implementation
 ```
 
 
@@ -52,7 +55,7 @@ Leaf crates follow [BRICKIE.md](../BRICKIE.md) › Leaf crate shape. In short: c
 
 2. No cycles at any zoom level.
 3. Trust boundaries are missing edges. If a crate must not see something, it has no dependency path to it.
-4. `crates/libs/` contains domain-independent reusable libraries. They must not know Lattice identities, contracts, relay semantics, QUIC, or product policy.
+4. `lib` in the diagram means a named, single-purpose reusable library, never a generic `crates/libs/` collection. It must not know Lattice identities, contracts, relay semantics, QUIC, or product policy.
 5. Contract crates contain semantics, types, traits, and errors only. They do not depend on implementations, sockets, runtimes, or concrete cryptography.
 6. A shared sans-IO protocol may live at the domain root when it is a domain primitive used by multiple sides, such as `net/relay`.
 7. Add a trait only at a real I/O, ownership, or protocol boundary. No god-traits and no pass-through wrappers.
@@ -87,7 +90,7 @@ Enforced by clippy `disallowed_types`, `disallowed_methods`, and `await_holding_
 | Budget | Limit | Enforced by |
 |---|---|---|
 | Function | ≤ 60 lines | clippy `too_many_lines` |
-| File | ≤ 400 lines | review; automated check TBD |
+| File | ≤ 400 production lines, tests excluded | review; automated check TBD |
 | Cognitive complexity | ≤ 15 | brickie `[[complexity]]` |
 
 A crate that outgrows its responsibility should split by capability/mechanism rather than raise budgets silently. Legacy crate-specific line budgets moved with `legacy/` and are not active greenfield gates.

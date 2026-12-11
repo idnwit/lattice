@@ -1,34 +1,47 @@
 #![doc = include_str!("../README.md")]
 
 use lattice_link_contract::{DatagramEvent, DatagramIo, LinkIoError, SendOutcome, Transmit};
-use lattice_relay::{RelayFrame, RelayPeerId, RelayServerEngine};
+use std::time::Duration;
+
+use lattice_relay::{RejectAllVerifier, RelayFrame, RelayPeerId, RelayServerEngine, RelayVerifier};
 
 /// Generic relay-server wiring over raw datagram I/O.
 #[derive(Debug)]
-pub struct RelayServer<D: DatagramIo, P> {
+pub struct RelayServer<D, P, V = RejectAllVerifier, N = lattice_relay::ZeroNonceFill> {
     io: D,
-    engine: RelayServerEngine<P>,
+    engine: RelayServerEngine<P, V, N>,
 }
 
-impl<D, P> RelayServer<D, P>
+impl<D, P, V, N> RelayServer<D, P, V, N>
 where
     D: DatagramIo,
     P: RelayPeerId,
+    V: RelayVerifier<P>,
+    N: lattice_relay::NonceFill,
 {
     /// Creates relay wiring from a raw datagram link.
     #[must_use]
-    pub const fn new(io: D, engine: RelayServerEngine<P>) -> Self {
+    pub const fn new(io: D, engine: RelayServerEngine<P, V, N>) -> Self {
         Self { io, engine }
     }
 
     /// Relay server engine.
     #[must_use]
-    pub const fn engine(&self) -> &RelayServerEngine<P> {
+    pub const fn engine(&self) -> &RelayServerEngine<P, V, N> {
         &self.engine
     }
 
-    /// Moves all currently available datagrams through the relay engine.
-    pub fn pump(&mut self) -> Result<usize, LinkIoError> {
+    /// Mutable relay server engine, for explicit disconnect/ejection policy.
+    #[must_use]
+    pub const fn engine_mut(&mut self) -> &mut RelayServerEngine<P, V, N> {
+        &mut self.engine
+    }
+
+    /// Moves all currently available datagrams through the relay engine at `now`.
+    ///
+    /// The caller owns the monotonic clock; the same input drives registration
+    /// and challenge expiry.
+    pub fn pump(&mut self, now: Duration) -> Result<usize, LinkIoError> {
         let mut handled: usize = 0;
         loop {
             let event = match self.io.try_recv()? {
@@ -41,13 +54,96 @@ where
             let Ok(frame) = RelayFrame::<P>::decode(&bytes) else {
                 continue;
             };
-            for action in self.engine.handle(from, frame) {
+            for action in self.engine.handle_at(from, frame, now) {
                 let transmit = Transmit::new(action.to(), action.bytes().clone());
-                if matches!(self.io.try_send(&transmit), Ok(SendOutcome::Sent)) {
-                    handled = handled.saturating_add(1);
+                match self.io.try_send(&transmit)? {
+                    SendOutcome::Sent => handled = handled.saturating_add(1),
+                    // A full nonblocking socket is ordinary UDP loss for the
+                    // relay engine; only real send-side I/O errors propagate.
+                    SendOutcome::WouldBlock => {}
                 }
             }
         }
         Ok(handled)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+
+    fn addr(port: u16) -> SocketAddr {
+        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port)
+    }
+
+    struct FakeIo {
+        inbound: VecDeque<DatagramEvent>,
+        send: Result<SendOutcome, LinkIoError>,
+    }
+
+    impl FakeIo {
+        fn one_hello(send: Result<SendOutcome, LinkIoError>) -> Self {
+            let frame = RelayFrame::<[u8; 32]>::ConnectHello { peer: [1; 32] }.encode();
+            Self {
+                inbound: VecDeque::from([DatagramEvent::Datagram {
+                    from: addr(9_001),
+                    bytes: frame,
+                }]),
+                send,
+            }
+        }
+    }
+
+    impl DatagramIo for FakeIo {
+        fn local_addr(&self) -> SocketAddr {
+            addr(9_000)
+        }
+
+        fn try_recv(&mut self) -> Result<Option<DatagramEvent>, LinkIoError> {
+            Ok(self.inbound.pop_front())
+        }
+
+        fn try_send(&mut self, _transmit: &Transmit) -> Result<SendOutcome, LinkIoError> {
+            self.send.clone()
+        }
+    }
+
+    fn server_with(send: Result<SendOutcome, LinkIoError>) -> RelayServer<FakeIo, [u8; 32]> {
+        RelayServer::new(
+            FakeIo::one_hello(send),
+            RelayServerEngine::<[u8; 32]>::new(),
+        )
+    }
+
+    #[test]
+    fn local_mock_closure_composes_through_the_blanket_impl() {
+        // Wiring mock, not authentication: a local accept-all closure that
+        // performs no signature check. Production composition installs
+        // `lattice-link-crypto`'s `relay_proof_decision`.
+        let accept_all =
+            |_: &[u8; 32], _: &[u8; 32], _: &[u8; 64]| lattice_relay::VerifyDecision::Accept;
+        let io = FakeIo::one_hello(Ok(SendOutcome::Sent));
+        let engine = lattice_relay::RelayServerEngine::with_verifier(
+            lattice_relay::RelayServerConfig::default(),
+            accept_all,
+            lattice_relay::ZeroNonceFill,
+        );
+        let mut server = RelayServer::new(io, engine);
+        assert_eq!(server.pump(Duration::ZERO), Ok(1), "case=challenge_sent");
+    }
+
+    #[test]
+    fn send_error_is_propagated_but_wouldblock_is_udp_loss() {
+        let mut failing = server_with(Err(LinkIoError::Closed));
+        assert_eq!(
+            failing.pump(Duration::ZERO),
+            Err(LinkIoError::Closed),
+            "case=send_error_propagates"
+        );
+
+        let mut full = server_with(Ok(SendOutcome::WouldBlock));
+        assert_eq!(full.pump(Duration::ZERO), Ok(0), "case=wouldblock_is_loss");
     }
 }

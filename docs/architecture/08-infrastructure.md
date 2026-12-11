@@ -1,6 +1,6 @@
 # 08 — Infrastructure
 
-Status: draft
+Status: legacy reference (pre-greenfield) — archived design reference, not normative. Where this doc conflicts with [../specs/](../specs/), the specs win. Former status: draft
 Owns: hosted services. All are untrusted with content.
 
 ## Summary

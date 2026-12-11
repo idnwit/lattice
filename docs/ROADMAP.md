@@ -54,11 +54,11 @@ Contract stack: [specs/core/01-connectivity.md](specs/core/01-connectivity.md) a
 |---|---|---|
 | R1.1 | Link and reliable contracts | Contract types, errors, and mock implementations compile as doctests |
 | R1.2 | Relay primitive | Sans-IO client and server implement signed connect, discovery, scoped conn_ids, forwarding, refresh, and opaque payload copying |
-| R1.3 | Noise control sessions | `snow` implements peer control sessions with identity binding and replay protection |
+| R1.3 | Noise control sessions | `snow` implements pinned-peer control sessions with identity binding, canonical key validation, replay protection, and bounded handshake cost |
 | R1.4 | UDP and loopback adapters | The same engine runs over UDP and deterministic loopback links |
 | R1.5 | Hybrid peer-link engine | Authenticated control metadata and peer datagrams pass through relay with spoof resistance |
 | R1.6 | Hole punching | Direct candidates are exchanged encrypted, probed, validated by authenticated pong, measured, and selected |
-| R1.7 | QUIC reliable transport | Streams, datagrams, path-switch events, and peer verification work over `PeerLink` as one non-migrating connection per peer pair |
+| R1.7 | QUIC reliable transport | `quinn-proto` owner-loop streams, datagrams, path-switch events, and peer verification work over `PeerLink` as one non-migrating connection per peer pair |
 
 Exit criteria:
 
@@ -84,7 +84,7 @@ Contract stack: [specs/core/03-rpc.md](specs/core/03-rpc.md), [specs/core/06-sys
 | R2.2 | Framing | Length-prefixed postcard frames enforce bounded frame size and malformed-header reset |
 | R2.3 | Named channels | Long-lived streams use channel-ids from the registry, with lifecycle and backpressure inherited from flow control |
 | R2.4 | Method namespace | Callable methods are namespaced and unknown methods reset the stream |
-| R2.5 | Pairing protocol | Pairing follows the two-manual-copy, pin-before-packets, deck-dials-worker model |
+| R2.5 | Pairing protocol | Pairing follows the two-manual-copy, versioned-JSON, pin-before-packets, deck-dials-worker model with pinned peers persisted in `config.toml` |
 | R2.6 | CLI harness | CLI commands can pair protocol test nodes, inspect state, and drive test connections without needing R6 product binaries |
 
 Exit criteria:
@@ -126,7 +126,7 @@ The sync core remains transport-agnostic; only the binding in R3.6 knows RPC.
 
 Goal: the deck can render a view tree, deliver input, and host one demo UI produced by WASM.
 
-Contract stack: [specs/core/05-ui-model.md](specs/core/05-ui-model.md), [specs/app_sdk/01-view-tree.md](specs/app_sdk/01-view-tree.md), [specs/app_sdk/02-input-events.md](specs/app_sdk/02-input-events.md), the relevant concrete flows in [specs/ui/](specs/ui/), and [design-system/](design-system/).
+Contract stack: [specs/core/05-ui-model.md](specs/core/05-ui-model.md), [specs/app_sdk/01-view-tree.md](specs/app_sdk/01-view-tree.md), [specs/app_sdk/02-input-events.md](specs/app_sdk/02-input-events.md), [specs/app_sdk/15-wasm-runtime.md](specs/app_sdk/15-wasm-runtime.md), [specs/app_sdk/11-instance-directory.md](specs/app_sdk/11-instance-directory.md), [specs/app_sdk/13-platform-methods.md](specs/app_sdk/13-platform-methods.md), [specs/app_sdk/14-workspace.md](specs/app_sdk/14-workspace.md), the relevant concrete flows in [specs/ui/](specs/ui/), and [design-system/](design-system/).
 
 | Step | Scope | Done when |
 |---|---|---|
@@ -134,7 +134,7 @@ Contract stack: [specs/core/05-ui-model.md](specs/core/05-ui-model.md), [specs/a
 | R4.2 | Input contract | Keyboard, pointer, focus, and intent events have precise types |
 | R4.3 | Deck renderer | The deck renders the contract without app-specific hacks |
 | R4.4 | Shell frame | Worker rail, worker panel, workspace, tools panel, and status bar use the same model |
-| R4.5 | Demo WASM UI | A demo WASM module emits a view tree and handles input |
+| R4.5 | Demo WASM UI | A narrow WASI/WIT runtime slice executes a demo module that emits a view tree and handles input |
 | R4.6 | UI data bridge | View state updates flow through sync replicas and input intents flow through RPC calls |
 
 Exit criteria:
@@ -153,12 +153,12 @@ Contract stack: [specs/app_sdk/](specs/app_sdk/).
 
 | Step | Scope | Done when |
 |---|---|---|
-| R5.1 | WASM runtime | The host runs modules with memory, time, and execution limits |
+| R5.1 | WASM runtime | The host runs WASI/WIT modules with memory, time, and execution limits |
 | R5.2 | Package provisioning | Built-in package metadata, versioning, provenance, transfer, cache, and selection follow the provisioning contract |
 | R5.3 | App runtime | Instances have lifecycle, ownership, activation, reconciliation, cardinality, and failure isolation |
 | R5.4 | Instance modes and directory | Pane, project, worker, and extension-only instances follow the mode and discovery contracts |
 | R5.5 | Capability adapters | Apps reach process, filesystem, key-value, ports, settings, and effects through contracts |
-| R5.6 | Runner and viewer SDK | App authors use one typed SDK for worker logic and deck UI |
+| R5.6 | Runner and viewer SDK | App authors use one typed WASI/WIT SDK for worker logic and deck UI |
 | R5.7 | Surface and focus composition | Deck chrome, app surfaces, extensions, and focus visibility compose through declared contracts |
 | R5.8 | Sample test package | A built-in or test-only package exercises the complete SDK boundary without opening third-party install scope |
 
@@ -178,10 +178,10 @@ Goal: one complete product slice proves the platform end to end.
 |---|---|---|
 | R6.1 | Relay binary | A relay runs with configuration, structured logs, and bounded state |
 | R6.2 | Worker binary | A worker runs transport, RPC, sync, and app runtime services |
-| R6.3 | Deck binary | A deck runs pairing, transport, RPC, sync, UI shell, and app hosting |
-| R6.4 | Composition configuration | The three nodes can start from documented local configuration |
+| R6.3 | Deck harness | A Linux deck harness runs pairing, transport, RPC, sync, UI shell, and app hosting, with screenshot capture available for GUI verification |
+| R6.4 | Compose development environment | Relay, worker, and Linux deck harness run in Docker Compose, with host `target/` build artifacts mounted into the nodes |
 | R6.5 | Demo app package | One demo app exercises UI, RPC, sync, and runtime isolation |
-| R6.6 | Reconnect proof | Nodes reconnect and recover state after controlled process restarts |
+| R6.6 | Restart proof | Deck, `latticed`, and relay restarts reconnect cleanly; demo state may reset but snapshot/delta/resync behavior remains correct |
 | R6.7 | Local diagnostics | Structured logs persist locally, survive restart, and are retrievable within the system-model scope |
 
 Exit criteria:
@@ -190,7 +190,7 @@ Exit criteria:
 2. The deck and worker pair successfully through the relay.
 3. The connection reaches a visible connected state in the deck.
 4. The demo app opens and responds to input.
-5. Restarting one node does not corrupt the session or app state.
+5. Restarting the deck, `latticed`, or relay does not corrupt the session, channels, or sync replicas.
 
 This milestone proves connectivity first. It does not require the terminal, file manager, or worker stats apps.
 
@@ -268,7 +268,7 @@ Exit criteria:
 
 ## Open questions
 
-- TBD: which parts of install, update, and service management enter R6?
+- TBD: which parts of install, update, and service management enter after the Docker Compose development PoC?
 - TBD: which operations-log viewer or remote retrieval slice follows R6?
 - TBD: when does iOS support enter the roadmap?
 - TBD: when do coding-agent and port-forwarding apps enter after the terminal app?

@@ -1,0 +1,40 @@
+[package]
+name = "lattice-node"
+description = "Reusable pairing-validated node runtime composition"
+readme = "README.md"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+testkit = ["lattice-rpc/testkit"]
+
+[dependencies]
+bytes.workspace = true
+getrandom.workspace = true
+lattice-hybrid-engine.workspace = true
+lattice-identity.workspace = true
+lattice-link-contract.workspace = true
+lattice-link-hybrid.workspace = true
+lattice-link-udp.workspace = true
+lattice-pairing.workspace = true
+lattice-reliable-contract.workspace = true
+lattice-reliable-quic.workspace = true
+lattice-rpc.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
+
+[[test]]
+name = "testkit"
+path = "tests/testkit.rs"
+required-features = ["testkit"]

@@ -15,12 +15,13 @@ Abstract: Specs have four layers. This directory is the `apps/` layer.
 1. A built-in app is an ordinary app on the same SDK as third-party apps (06-apps.md › v1 scope).
 2. An app spec pins what the app does: its manifest, params, state shape, capability use, and lifecycle.
 3. An app spec never covers native capability internals (they live in [../app_sdk/](../app_sdk/)); user interaction follows the generic mechanisms of the ui layer, and app-specific presentation detail is implementation-time.
-4. Facts an app spec needs from a capability are references, not copies. The capability file owns them.
+4. Facts an app spec needs from a capability are references to the owning capability file, never copies.
 
 ## Index
 
 | Spec | App | Id | Kind | Instance mode |
 |---|---|---|---|---|
+| [00-demo.md](00-demo.md) | Demo app | `dev.lattice.demo` | `demo` | `worker` |
 | [01-terminal-shell.md](01-terminal-shell.md) | Terminal shell | `dev.lattice.terminal` | `terminal` | `pane` |
 | [02-coding-agent.md](02-coding-agent.md) | Coding agent | TBD | `coding_agent` | `pane` |
 | [03-files-manager.md](03-files-manager.md) | Files manager | TBD | `files` | `project` |
@@ -33,7 +34,7 @@ TBD: what are the app ids for the built-ins beyond `dev.lattice.terminal`? Candi
 
 ## Sources
 
-1. App model, state, interface, manifest, lifecycle: [../../architecture/06-apps.md](../../architecture/06-apps.md).
+1. App model, state, interface, manifest, lifecycle (legacy implementation-design reference; the specs here are normative): [../../architecture/06-apps.md](../../architecture/06-apps.md).
 2. Capability contracts (`dev.lattice.fs`, `dev.lattice.ports`, `dev.lattice.deck.ports`, `dev.lattice.kv`): [../app_sdk/](../app_sdk/).
 3. Product interaction contracts: `docs/specs/ui/`.
 

@@ -1,4 +1,4 @@
-exports = ["link", "reliable", "relay", "impls"]
+exports = ["link", "reliable", "relay", "impls", "identity", "rpc"]
 
 [[brick]]
 name = "link"
@@ -20,6 +20,16 @@ name = "impls"
 path = "impls"
 desc = "Network capability implementations grouped by capability and mechanism"
 
+[[brick]]
+name = "rpc"
+members = ["path:rpc/"]
+desc = "RPC framing, calls, channels, and method dispatch shared protocol"
+
+[[brick]]
+name = "identity"
+members = ["path:identity/"]
+desc = "Node identity keys, validation, and public-key conversion"
+
 [[rule]]
 from = "reliable"
 to = "link"
@@ -39,6 +49,37 @@ reason = "QUIC implements the reliable contract"
 from = "impls"
 to = "relay"
 reason = "hybrid and relay implementations use the shared relay protocol"
+
+[[rule]]
+from = "rpc"
+to = "reliable"
+kinds = ["uses"]
+reason = "RPC frames calls and channels over reliable streams"
+
+[[rule]]
+from = "rpc"
+to = "link"
+kinds = ["uses"]
+reason = "RPC exposes peer identity in connect and accept APIs"
+
+[[rule]]
+from = "identity"
+to = "link"
+kinds = ["uses"]
+reason = "identity uses the NodeId vocabulary owned by the link contract"
+
+[[rule]]
+from = "impls"
+to = "identity"
+kinds = ["uses"]
+reason = "Noise crypto uses node identity primitives"
+
+[[rule]]
+from = "rpc"
+to = "reliable"
+kinds = ["implements"]
+scope = "test"
+reason = "RPC tests may implement the reliable contract with deterministic fakes"
 
 [[link]]
 from = "reliable"
@@ -63,3 +104,34 @@ from = "impls"
 to = "relay"
 kinds = ["uses"]
 reason = "implementations use relay client/server engines and wire frames"
+
+[[link]]
+from = "rpc"
+to = "reliable"
+kinds = ["uses"]
+reason = "RPC opens and accepts reliable bidirectional streams"
+
+[[link]]
+from = "rpc"
+to = "link"
+kinds = ["uses"]
+reason = "RpcPeer APIs identify peers by NodeId"
+
+[[link]]
+from = "identity"
+to = "link"
+kinds = ["uses"]
+reason = "NodeKey public identity is a NodeId"
+
+[[link]]
+from = "impls"
+to = "identity"
+kinds = ["uses"]
+reason = "Noise crypto consumes NodeKey and identity conversion"
+
+[[link]]
+from = "rpc"
+to = "reliable"
+kinds = ["implements"]
+scope = "test"
+reason = "RPC tests implement reliable stream and connection contracts with deterministic fakes"

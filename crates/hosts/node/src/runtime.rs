@@ -1,0 +1,480 @@
+use crate::block_on::{block_on, block_on_deadline};
+use crate::conn::NodeConn;
+use crate::error::{NodeError, NodeOpError};
+use crate::status::{PeerStatus, StatusMap};
+use lattice_hybrid_engine::{HybridConfig, HybridEngine, HybridEntropy, HybridInput};
+use lattice_link_contract::{DatagramIo, LinkInput, NodeId, PeerLink};
+use lattice_link_hybrid::LinkHybrid;
+use lattice_link_udp::UdpIo;
+use lattice_pairing::{Config, load_config, load_or_create_identity};
+use lattice_reliable_contract::ReliableTransport;
+use lattice_reliable_quic::{QuicIdentity, ReliableQuic, ReliableQuicHandle, SignFn};
+use lattice_rpc::RpcPeer;
+use std::collections::BTreeSet;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+use tokio::sync::watch;
+
+use crate::config::NodeOptions;
+
+/// Maximum idle owner-loop wait. Command submissions can wake the owner sooner.
+pub(crate) const NODE_TICK: Duration = Duration::from_millis(10);
+/// Minimum sleep even for an already-expired timer, preventing a busy loop.
+pub(crate) const MIN_OWNER_WAIT: Duration = Duration::from_millis(1);
+
+type NodeLink = LinkHybrid<UdpIo>;
+type Transport = ReliableQuic<NodeLink>;
+
+/// Namespace for node runtime construction.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NodeRuntime;
+
+/// Running node facade owned by the caller.
+///
+/// The handle is synchronous and small: connect/RPC helpers, read-only peer
+/// snapshots, identity, and shutdown. It exposes no mutable transport interior.
+pub struct NodeHandle {
+    local_id: NodeId,
+    rpc: RpcPeer<ReliableQuicHandle>,
+    status: watch::Receiver<StatusMap>,
+    link_errors: watch::Receiver<u64>,
+    stop: watch::Sender<bool>,
+    owner: Option<JoinHandle<()>>,
+    #[cfg(feature = "testkit")]
+    testkit_accept: Option<JoinHandle<()>>,
+}
+
+impl NodeRuntime {
+    /// Loads pairing state, installs the complete startup snapshot, and starts
+    /// the transport owner thread.
+    ///
+    /// The configuration must already exist and be valid. It is never
+    /// reloaded. Startup ordering is strict: all pins and all configured chains
+    /// are installed in the sans-IO engine before the engine is attached to
+    /// UDP or QUIC can emit or admit peer payload.
+    pub fn start(options: &NodeOptions) -> Result<NodeHandle, NodeError> {
+        let config = load_config(options.data_dir())?;
+        let key = load_or_create_identity(options.data_dir())?;
+        let mut engine = HybridEngine::from_key(
+            key.clone(),
+            HybridConfig {
+                relay: options.relay(),
+            },
+            entropy_source()?,
+        );
+        install_startup(&mut engine, &config)?;
+        let io = UdpIo::bind(options.bind())?;
+        install_local_candidate(&mut engine, options.bind(), io.local_addr());
+        let epoch = Instant::now();
+        let transport = build_transport(engine, io, key, epoch)?;
+        spawn_runtime(transport, config, epoch)
+    }
+}
+
+impl NodeHandle {
+    /// Local connectivity identity.
+    #[must_use]
+    pub const fn local_id(&self) -> NodeId {
+        self.local_id
+    }
+
+    /// Connects to `peer` and returns a synchronous RPC facade.
+    pub fn connect(&self, peer: NodeId) -> Result<NodeConn, lattice_rpc::RpcError> {
+        block_on(self.rpc.connect(peer)).map(NodeConn::new)
+    }
+
+    /// Connects to `peer` with a caller-local deadline.
+    ///
+    /// Deadline expiry drops only the local connect wait. It is not wire-level
+    /// cancellation and no connection is returned on expiry; the intended
+    /// short-lived probe pattern is to report the deadline and shut down the
+    /// probe node, letting transport teardown abandon any in-flight dial.
+    pub fn connect_with_timeout(
+        &self,
+        peer: NodeId,
+        timeout: Duration,
+    ) -> Result<NodeConn, NodeOpError> {
+        block_on_deadline(self.rpc.connect(peer), timeout)
+            .ok_or(NodeOpError::Deadline)?
+            .map(NodeConn::new)
+            .map_err(NodeOpError::Rpc)
+    }
+
+    /// Latest connectivity status of one pinned peer, when present locally.
+    #[must_use]
+    pub fn peer_status(&self, peer: NodeId) -> Option<PeerStatus> {
+        self.status.borrow().get(&peer).copied()
+    }
+
+    /// Latest immutable status snapshot for all startup-pinned peers.
+    #[must_use]
+    pub fn status_snapshot(&self) -> StatusMap {
+        self.status.borrow().clone()
+    }
+
+    /// Monotonic count of link error reports observed by the owner.
+    ///
+    /// Ordinary UDP datagram loss is silent and is not counted. The underlying
+    /// link reports persistent receive-side I/O failure and other out-of-band
+    /// processing failures; a nonzero value is historical evidence, while
+    /// continued growth means new failures are still being observed.
+    #[must_use]
+    pub fn link_error_count(&self) -> u64 {
+        *self.link_errors.borrow()
+    }
+
+    /// Gracefully closes QUIC, stops the owner loop, and joins its thread.
+    ///
+    /// Calling it more than once is harmless. Individual stream failures do
+    /// not affect this owner lifecycle operation.
+    pub fn shutdown(&mut self) -> Result<(), NodeError> {
+        let Some(owner) = self.owner.take() else {
+            return Ok(());
+        };
+        block_on(self.rpc.shutdown());
+        let stopped = self.stop.send(true).is_ok();
+        #[cfg(feature = "testkit")]
+        let joined = {
+            let mut joined = owner.join().is_ok();
+            if let Some(accept) = self.testkit_accept.take() {
+                joined &= accept.join().is_ok();
+            }
+            joined
+        };
+        #[cfg(not(feature = "testkit"))]
+        let joined = owner.join().is_ok();
+        if stopped && joined {
+            Ok(())
+        } else {
+            Err(NodeError::OwnerJoin)
+        }
+    }
+}
+
+impl Drop for NodeHandle {
+    fn drop(&mut self) {
+        match self.shutdown() {
+            Ok(()) | Err(_) => {}
+        }
+    }
+}
+
+fn entropy_source() -> Result<impl FnMut() -> HybridEntropy, NodeError> {
+    let mut fresh = [0_u8; 12];
+    getrandom::fill(&mut fresh).map_err(|error| NodeError::Entropy(error.to_string()))?;
+    let boot = u64::from_be_bytes(first_eight(&fresh));
+    let session_base = u32::from_be_bytes(last_four(&fresh));
+    let mut counter = 0_u32;
+    Ok(move || {
+        counter = counter.wrapping_add(1);
+        let mut candidate = [0_u8; 4];
+        let fresh = getrandom::fill(&mut candidate).ok().map(|()| candidate);
+        HybridEntropy::os(
+            os_fill,
+            boot,
+            session_candidate(session_base, counter, fresh),
+        )
+    })
+}
+
+fn first_eight(bytes: &[u8; 12]) -> [u8; 8] {
+    let mut out = [0_u8; 8];
+    out.copy_from_slice(&bytes[..8]);
+    out
+}
+
+fn last_four(bytes: &[u8; 12]) -> [u8; 4] {
+    let mut out = [0_u8; 4];
+    out.copy_from_slice(&bytes[8..]);
+    out
+}
+
+fn session_candidate(session_base: u32, counter: u32, fresh: Option<[u8; 4]>) -> u32 {
+    fresh.map_or_else(
+        // Noise entropy uses the same fallible OS source and fails the
+        // initiation when the failure is persistent. This fallback only avoids
+        // fabricating an error channel the entropy draw type cannot carry.
+        || session_base.wrapping_add(counter),
+        u32::from_be_bytes,
+    )
+}
+
+fn os_fill(out: &mut [u8]) -> bool {
+    getrandom::fill(out).is_ok()
+}
+
+fn install_startup(engine: &mut HybridEngine, config: &Config) -> Result<(), NodeError> {
+    let pins = config.startup_pins();
+    for pin in &pins {
+        engine.pin(Duration::ZERO, pin.peer_id)?;
+    }
+    for pin in &pins {
+        engine.add_chains(Duration::ZERO, pin.peer_id, &pin.chains)?;
+    }
+    Ok(())
+}
+
+fn install_local_candidate(engine: &mut HybridEngine, bind: SocketAddr, actual: SocketAddr) {
+    if let Some(candidate) = direct_candidate(bind, actual) {
+        engine.handle(HybridInput::LocalAddrs(vec![candidate]));
+    }
+}
+
+fn direct_candidate(bind: SocketAddr, actual: SocketAddr) -> Option<SocketAddr> {
+    (!bind.ip().is_unspecified()).then_some(actual)
+}
+
+fn build_transport(
+    engine: HybridEngine,
+    io: UdpIo,
+    key: lattice_identity::NodeKey,
+    epoch: Instant,
+) -> Result<Transport, NodeError> {
+    let local = key.node_id();
+    let signer_key = key.clone();
+    let sign: SignFn = Arc::new(move |message| signer_key.sign(message));
+    let identity = QuicIdentity::new(local, sign);
+    let link = LinkHybrid::new(io, engine);
+    Ok(ReliableQuic::with_identity(link, identity, epoch)?)
+}
+
+fn spawn_runtime(
+    mut transport: Transport,
+    config: Config,
+    epoch: Instant,
+) -> Result<NodeHandle, NodeError> {
+    let peers = pinned_peers(&config);
+    let initial = snapshot_of(&transport, &peers);
+    let (status_tx, status_rx) = watch::channel(initial);
+    let (link_error_tx, link_error_rx) = watch::channel(transport.link_error_count());
+    let (stop_tx, stop_rx) = watch::channel(false);
+    let rpc_handle = transport.handle();
+    let owner = thread::Builder::new()
+        .name("lattice-node-owner".to_owned())
+        .spawn(move || {
+            owner_loop(
+                &mut transport,
+                peers,
+                epoch,
+                status_tx,
+                link_error_tx,
+                stop_rx,
+            );
+        })
+        .map_err(NodeError::Spawn)?;
+    let rpc = RpcPeer::new(rpc_handle.clone());
+    #[cfg(feature = "testkit")]
+    let testkit_accept = match crate::testkit::spawn_server(RpcPeer::new(rpc_handle.clone())) {
+        Ok(accept) => accept,
+        Err(error) => {
+            stop_spawned_owner(&stop_tx, owner);
+            return Err(error);
+        }
+    };
+    Ok(NodeHandle {
+        local_id: rpc_handle.local_id(),
+        rpc,
+        status: status_rx,
+        link_errors: link_error_rx,
+        stop: stop_tx,
+        owner: Some(owner),
+        #[cfg(feature = "testkit")]
+        testkit_accept: Some(testkit_accept),
+    })
+}
+
+fn stop_spawned_owner(stop: &watch::Sender<bool>, owner: JoinHandle<()>) {
+    match stop.send(true) {
+        Ok(_) | Err(_) => {}
+    }
+    match owner.join() {
+        Ok(()) | Err(_) => {}
+    }
+}
+
+fn pinned_peers(config: &Config) -> BTreeSet<NodeId> {
+    config
+        .startup_pins()
+        .into_iter()
+        .map(|pin| pin.peer_id)
+        .collect()
+}
+
+fn snapshot_of(transport: &Transport, peers: &BTreeSet<NodeId>) -> StatusMap {
+    peers
+        .iter()
+        .map(|peer| {
+            let status = PeerStatus {
+                state: transport.link().state(*peer),
+                path: transport.link().path(*peer),
+            };
+            (*peer, status)
+        })
+        .collect()
+}
+
+fn owner_loop(
+    transport: &mut Transport,
+    peers: BTreeSet<NodeId>,
+    epoch: Instant,
+    status_tx: watch::Sender<StatusMap>,
+    link_error_tx: watch::Sender<u64>,
+    stop: watch::Receiver<bool>,
+) {
+    let mut published = snapshot_of(transport, &peers);
+    let mut published_link_errors = transport.link_error_count();
+    while !*stop.borrow() {
+        let now = epoch.elapsed();
+        transport.handle_link_input(now, LinkInput::IoReady);
+        transport.drive(now);
+        let current = snapshot_of(transport, &peers);
+        if current != published {
+            if status_tx.send(current.clone()).is_err() {
+                break;
+            }
+            published = current;
+        }
+        let link_errors = transport.link_error_count();
+        if link_errors != published_link_errors {
+            if link_error_tx.send(link_errors).is_err() {
+                break;
+            }
+            published_link_errors = link_errors;
+        }
+        let wait = owner_wait_duration(epoch.elapsed(), transport.deadline());
+        transport.wait_for_command_activity(wait);
+    }
+}
+
+fn owner_wait_duration(now: Duration, deadline: Option<Duration>) -> Duration {
+    let timer_wait = deadline.map_or(NODE_TICK, |deadline| {
+        deadline.saturating_sub(now).min(NODE_TICK)
+    });
+    timer_wait.max(MIN_OWNER_WAIT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lattice_hybrid_engine::{HybridOutput, PAYLOAD_BIT};
+    use lattice_link_contract::Chain;
+    use lattice_pairing::{Config, PeerPin, Role};
+    use std::net::{IpAddr, Ipv4Addr};
+
+    fn addr(port: u16) -> SocketAddr {
+        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port)
+    }
+
+    #[test]
+    fn local_candidate_only_for_nonzero_ip_bind() {
+        assert_eq!(
+            direct_candidate(addr(0), addr(45_000)),
+            Some(addr(45_000)),
+            "case=nonzero_ip"
+        );
+        assert_eq!(
+            direct_candidate(
+                SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 9_001),
+                addr(45_001),
+            ),
+            None,
+            "case=wildcard"
+        );
+    }
+
+    #[test]
+    fn startup_installs_every_pin_before_chains() {
+        let a = lattice_identity::NodeKey::from_seed([2; 32]).node_id();
+        let b = lattice_identity::NodeKey::from_seed([3; 32]).node_id();
+        let chain = Chain::direct(addr(40_000));
+        let mut config = Config::new(Role::Deck, Vec::new(), None).expect("config");
+        config
+            .upsert_peer(
+                PeerPin::new(
+                    a,
+                    None,
+                    vec![lattice_link_contract::PeerAddr::new(a, chain)],
+                )
+                .expect("pin a"),
+            )
+            .expect("upsert a");
+        config
+            .upsert_peer(
+                PeerPin::new(
+                    b,
+                    None,
+                    vec![lattice_link_contract::PeerAddr::new(b, chain)],
+                )
+                .expect("pin b"),
+            )
+            .expect("upsert b");
+        let mut engine = HybridEngine::from_key(
+            lattice_identity::NodeKey::from_seed([1; 32]),
+            HybridConfig { relay: addr(9_000) },
+            entropy_source().expect("test entropy"),
+        );
+        install_startup(&mut engine, &config).expect("startup pins");
+        assert_eq!(
+            engine.state(a),
+            Some(lattice_link_contract::PeerState::Connecting)
+        );
+        assert_eq!(
+            engine.state(b),
+            Some(lattice_link_contract::PeerState::Connecting)
+        );
+        let mut transmits = 0_usize;
+        while let Some(output) = engine.poll_output() {
+            if let HybridOutput::Transmit(transmit) = output {
+                transmits = transmits.saturating_add(1);
+                assert!(
+                    transmit
+                        .bytes()
+                        .first()
+                        .is_some_and(|first| first & PAYLOAD_BIT == 0),
+                    "case=no_peer_payload_before_quic_construction"
+                );
+            }
+        }
+        assert!(transmits > 0, "case=control_initiation_queued");
+    }
+
+    #[test]
+    fn owner_wait_is_timer_adaptive_and_never_zero() {
+        assert_eq!(
+            owner_wait_duration(Duration::ZERO, None),
+            NODE_TICK,
+            "case=idle_cap"
+        );
+        assert_eq!(
+            owner_wait_duration(Duration::ZERO, Some(Duration::from_millis(4))),
+            Duration::from_millis(4),
+            "case=future_deadline"
+        );
+        assert_eq!(
+            owner_wait_duration(Duration::from_millis(9), Some(Duration::from_millis(3))),
+            MIN_OWNER_WAIT,
+            "case=expired_deadline_floor"
+        );
+    }
+
+    #[test]
+    fn entropy_session_candidates_use_fresh_bytes_per_draw() {
+        assert_eq!(
+            session_candidate(9, 1, Some([1, 2, 3, 4])),
+            u32::from_be_bytes([1, 2, 3, 4]),
+            "case=fresh_bytes_used"
+        );
+        assert_ne!(
+            session_candidate(9, 1, Some([0, 0, 0, 1])),
+            session_candidate(9, 1, Some([0, 0, 0, 2])),
+            "case=candidate_changes_with_draw"
+        );
+        assert_eq!(
+            session_candidate(9, 3, None),
+            12,
+            "case=os_failure_fallback"
+        );
+    }
+}

@@ -1,6 +1,6 @@
 # 12 — Node and owner loop (L1)
 
-Status: draft
+Status: legacy reference (pre-greenfield) — archived design reference, not normative. Where this doc conflicts with [../specs/](../specs/), the specs win. Former status: draft
 Owns: the sans-IO `Node` (NetCore, quinn-proto endpoint and connections, tables), the tokio owner loop around it, the handle rules, the test harness. Decisions: D55, D56, D58, D61. NetCore rules: [10-netcore.md](10-netcore.md).
 
 ## Summary

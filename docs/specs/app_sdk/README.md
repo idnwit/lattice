@@ -14,7 +14,7 @@ app crate
 1. Core specs own transport, sync, and identity; this layer owns only contracts exposed to app code.
 2. Runner state syncs to viewers per [../core/04-sync-protocol.md](../core/04-sync-protocol.md); viewer intent travels as rpc per [../core/03-rpc.md](../core/03-rpc.md).
 3. Built-in apps compose these contracts; they do not define new platform primitives.
-4. Implementation mechanics stay in [../../architecture/](../../architecture/).
+4. Implementation mechanics stay in [../../architecture/](../../architecture/) (legacy implementation-design reference; the specs here are normative).
 
 ## Contracts
 
@@ -34,6 +34,9 @@ app crate
 | [10-focus-composition.md](10-focus-composition.md) | Device-local render environment and focus-based extension visibility |
 | [11-instance-directory.md](11-instance-directory.md) | Worker instance metadata stream and extension-only viewer discovery |
 | [12-package-provisioning.md](12-package-provisioning.md) | Built-in package transfer, worker cache, and version selection |
+| [13-platform-methods.md](13-platform-methods.md) | Namespace registry for platform RPC methods |
+| [14-workspace.md](14-workspace.md) | Worker-owned workspace, session, tab, and pane-placement state |
+| [15-wasm-runtime.md](15-wasm-runtime.md) | WASM ABI contract: versioned worlds, export lifecycle, encoding boundary, sandbox, failure classes |
 
 ## Dependency rules
 

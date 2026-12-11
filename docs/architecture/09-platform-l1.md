@@ -1,6 +1,6 @@
 # 09 — Platform layer 1
 
-Status: draft
+Status: legacy reference (pre-greenfield) — archived design reference, not normative. Where this doc conflicts with [../specs/](../specs/), the specs win. Former status: draft
 Owns: the layer-1 crate map, skeleton status, contract tests, and open TBDs that block implementation.
 
 ## Summary

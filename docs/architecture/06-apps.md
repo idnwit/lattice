@@ -1,6 +1,6 @@
 # 06 — Apps
 
-Status: draft — **in v1**
+Status: legacy reference (pre-greenfield) — archived design reference, not normative. Where this doc conflicts with [../specs/](../specs/), the specs win. Former status: draft — **in v1**
 Owns: app crate model, typed state and deltas, runner and viewer, app instances, create and close, app distribution, restore and clean points, manifest, permissions, runtimes.
 
 ## Summary
