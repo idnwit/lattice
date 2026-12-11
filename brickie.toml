@@ -1,8 +1,3 @@
-[[brick]]
-name = "libs"
-tags = ["lib", "base"]
-path = "crates/libs"
-desc = "Domain-independent reusable libraries"
 
 [[brick]]
 name = "net"
@@ -10,18 +5,151 @@ tags = ["lib", "platform"]
 path = "crates/net"
 desc = "Network capabilities, shared protocols, and implementations"
 
+[[brick]]
+name = "pairing"
+members = ["path:crates/pairing/"]
+tags = ["lib"]
+desc = "Peer payload validation, pairing config, and identity persistence"
+
+[[brick]]
+name = "hosts"
+tags = ["lib"]
+path = "crates/hosts"
+desc = "Reusable node runtime composition and process hosts"
+
+[[brick]]
+name = "cli"
+members = ["path:bins/cli/"]
+tags = ["bin"]
+desc = "Development harness composition root for pairing, relay, node, and probes"
+
 [[complexity]]
 bricks = "*"
 cognitive = 15
 lines = 60
 
 [[rule]]
-from = "net"
-to = "libs"
-reason = "network implementations may use independent shared libraries"
+from = "pairing"
+to = "net"
+kinds = ["uses"]
+reason = "pairing validates connectivity identities and persists pins for network startup"
+
+[[rule]]
+from = "hosts"
+to = "pairing"
+kinds = ["uses"]
+reason = "node runtime loads validated pairing config and identity before startup"
+
+[[rule]]
+from = "hosts"
+to = "net"
+kinds = ["uses"]
+reason = "node runtime composes connectivity, reliable transport, RPC, and implementation leaves"
+
+[[rule]]
+from = "cli"
+to = "pairing"
+kinds = ["uses"]
+reason = "development CLI composes validated pairing config, payload, and identity behavior"
+
+[[rule]]
+from = "cli"
+to = "hosts"
+kinds = ["uses"]
+reason = "development CLI composes the reusable node runtime for run and probe commands"
+
+[[rule]]
+from = "cli"
+to = "net"
+kinds = ["uses"]
+reason = "development CLI composes network contracts, test fixtures, and concrete UDP relay implementations"
 
 [[link]]
-from = "net"
-to = "libs/hole-punching"
+from = "pairing"
+to = "net/link"
 kinds = ["uses"]
-reason = "the hybrid engine delegates candidate probing"
+reason = "pairing validates NodeId, Chain, and PeerAddr text forms"
+
+[[link]]
+from = "pairing"
+to = "net/identity"
+kinds = ["uses"]
+reason = "pairing validates peer identities and stores NodeKey seeds"
+
+[[link]]
+from = "hosts"
+to = "pairing"
+kinds = ["uses"]
+reason = "startup loads Config, startup pins, and identity through lattice-pairing"
+
+[[link]]
+from = "hosts"
+to = "net/link"
+kinds = ["uses"]
+reason = "runtime exposes peer state and drives PeerLink inputs"
+
+[[link]]
+from = "hosts"
+to = "net/rpc"
+kinds = ["uses"]
+reason = "runtime exposes typed RPC access and optional protocol test fixtures"
+
+[[link]]
+from = "hosts"
+to = "net/impls"
+kinds = ["uses"]
+reason = "production runtime composes concrete UDP, hybrid, and QUIC implementations"
+
+[[link]]
+from = "hosts"
+to = "net/identity"
+kinds = ["uses"]
+reason = "runtime shares the controlled zeroizing node key across Noise and QUIC identity boundaries"
+
+[[link]]
+from = "hosts"
+to = "net/reliable"
+kinds = ["uses"]
+reason = "node exposes reliable lifecycle errors and drives the reliable transport handle contract"
+
+[[link]]
+from = "cli"
+to = "pairing"
+kinds = ["uses"]
+reason = "pairing commands load, validate, render, and atomically persist config and identity"
+
+[[link]]
+from = "cli"
+to = "hosts/node"
+kinds = ["uses"]
+reason = "node run and probe commands start lattice-node with the development testkit enabled"
+
+[[link]]
+from = "cli"
+to = "net/link"
+kinds = ["uses"]
+reason = "CLI validates NodeId and renders probe connectivity states"
+
+[[link]]
+from = "cli"
+to = "net/relay"
+kinds = ["uses"]
+reason = "relay run constructs RelayServerEngine with production verification budgets"
+
+[[link]]
+from = "cli"
+to = "net/rpc"
+kinds = ["uses"]
+reason = "probes use protocol test fixture request and response types"
+
+[[link]]
+from = "cli"
+to = "net/impls"
+kinds = ["uses"]
+reason = "composition root selects concrete UDP relay I/O and relay proof cryptography"
+
+[[link]]
+from = "cli"
+to = "net/identity"
+kinds = ["uses"]
+reason = "probe validates peer arguments as connectivity identities before dialing"

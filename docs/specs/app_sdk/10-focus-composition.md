@@ -45,7 +45,7 @@ flowchart LR
 - FC-11: `RenderEnv` changes never mutate synchronized state.
 - FC-12: Different decks may render different extension trees for one instance because their focus contexts differ.
 - FC-13: Rendering remains pure for identical state and environment per [01-view-tree.md](01-view-tree.md).
-- TBD: what is the exact serialized encoding of instance and project references in `RenderEnv`?
+- FC-14: `RenderEnv` crosses the WASM ABI as the render-environment record of [15-wasm-runtime.md](15-wasm-runtime.md).
 
 ## Extension visibility
 

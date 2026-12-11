@@ -3,7 +3,7 @@
 Status: draft
 Owns: user-facing manipulation of the workspace — creation, split, close, move, resize, focus, reattach, and mobile adaptation — generic across all app types.
 
-Abstract: the workspace is the user-visible surface of the layout hierarchy owned by [../core/05-ui-model.md](../core/05-ui-model.md); this spec defines only how the user manipulates it, never its structure. The workspace interaction invariant: the deck never mutates shared state, every user intent becomes a worker action, and the workspace renders only confirmed state — no rule here depends on what runs inside a pane. Sync mechanics live in [../core/04-sync-protocol.md](../core/04-sync-protocol.md); chords live in `02-input.md`.
+Abstract: the workspace is the user-visible surface of the layout hierarchy owned by [../core/05-ui-model.md](../core/05-ui-model.md); this spec defines only how the user manipulates it, never its structure, and rules marked later-slice are product vision waiting on worker methods outside the first contract slice of [../app_sdk/14-workspace.md](../app_sdk/14-workspace.md). The workspace interaction invariant: the deck never mutates shared state, every user intent becomes a worker action, and the workspace renders only confirmed state — no rule here depends on what runs inside a pane. Sync mechanics live in [../core/04-sync-protocol.md](../core/04-sync-protocol.md); chords live in `02-input.md`.
 
 ## The interaction invariant
 
@@ -25,15 +25,15 @@ The user creates three kinds of objects: sessions, tabs, and panes. What a pane 
 
 ## Manipulating panes
 
-The manipulation set is split, close, move, and resize; each follows the interaction invariant.
+The manipulation set is split, close, move, and resize; each follows the interaction invariant. Split, move, resize, and tab close are later-slice manipulations: the first slice supports flat ordered placements and placement detach only, so their worker methods are later-slice methods per [../app_sdk/14-workspace.md](../app_sdk/14-workspace.md), not PoC.
 
-- WS-11: Split right and split down create empty panes with app pickers.
+- WS-11: Split right and split down create empty panes with app pickers (later slice).
 - WS-12: A pane id is `<tab>.<pane>` and appears in its header.
 - WS-13: A pane belongs to one worker; layouts never span workers.
-- WS-14: Moving a pane reorders or re-nests it within its tab only after confirmation.
-- WS-15: Resizing a pane updates the rendered divider only after confirmation.
+- WS-14: Moving a pane reorders or re-nests it within its tab only after confirmation (later slice).
+- WS-15: Resizing a pane updates the rendered divider only after confirmation (later slice).
 - WS-16: Closing the last pane placement of a pane-mode instance asks confirmation with inline `Close` and `Cancel` because that close intent also ends the instance.
-- WS-17: Closing a tab asks once for all its panes.
+- WS-17: Closing a tab asks once for all its panes (later slice).
 - WS-18: After close confirmation, the pane shows `closing` until deletion is confirmed.
 - WS-19: Destructive kill actions need confirmation and are owned by `03-feedback`-adjacent session menus; the workspace owns only their layout result.
 - WS-20: Closing the deck never destroys pane content, which lives on the worker.
@@ -68,9 +68,9 @@ Reattach runs when a worker link comes up, including reconnects. The user sees t
 
 ## Mobile workspace
 
-Mobile shows one pane at a time; the manipulation set is unchanged and remapped to gestures.
+Mobile shows one pane at a time; the manipulation set is unchanged and remapped to gestures. Pagination of split panes follows split timing and is therefore later-slice, not PoC.
 
-- WS-36: Splits become swipeable pages, and the switcher shows position as `pane n/m`.
+- WS-36: Splits become swipeable pages, and the switcher shows position as `pane n/m` (later slice).
 - WS-37: `+` in the pane switcher opens an `Add pane` sheet.
 - WS-38: A long-press on a tab opens tab actions in a sheet.
 - WS-39: Destructive entries sit last in sheets with danger styling.

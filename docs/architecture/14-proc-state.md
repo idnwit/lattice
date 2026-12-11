@@ -1,6 +1,6 @@
 # 14 — Proc state and in-place upgrade (L0 worker)
 
-Status: Proposed (D60). All numbers are proposed.
+Status: legacy reference (pre-greenfield) — archived design reference, not normative. Where this doc conflicts with [../specs/](../specs/), the specs win. Former status: Proposed (D60). All numbers are proposed.
 Owns: how `latticed-proc` stores its journals and process table (`lattice-proc-state`), and how a new `latticed-proc` binary takes over a running one without ending a process. Amends 04-worker.md › Journal (storage only; the journal model is unchanged) and specs/features/settings.md rule 57. Keeps D11: `latticed-proc` still never restarts; it replaces its own image.
 
 ## Summary

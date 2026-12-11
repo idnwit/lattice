@@ -9,7 +9,17 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-thiserror.workspace = true
+blake2.workspace = true
+chacha20poly1305.workspace = true
+curve25519-dalek.workspace = true
+ed25519-dalek.workspace = true
+lattice-identity.workspace = true
 lattice-link-contract.workspace = true
+lattice-relay.workspace = true
+snow = { workspace = true, default-features = false }
+subtle.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true
+
 [lints]
 workspace = true

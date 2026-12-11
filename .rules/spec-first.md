@@ -6,7 +6,7 @@ Specs in `docs/specs/` own behavior. Code implements them. Tests prove them.
 
 1. Find the owning spec (`Owns:` line at the top of each file).
 2. Behavior missing or wrong? Edit the spec first, in the same change as the code.
-3. New concept? Add it to the glossary in `00-system-model.md`.
+3. New concept? Add it to the glossary in `docs/specs/core/06-system-model.md`.
 4. UI-visible change? Follow `design-change.md` too.
 5. Crate topology change? Follow `architecture.md` too.
 

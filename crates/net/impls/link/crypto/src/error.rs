@@ -4,7 +4,8 @@ pub enum NoiseError {
     /// Wire bytes are malformed.
     #[error("malformed noise frame")]
     Malformed,
-    /// The initiator identity does not match its Noise static key.
+    /// The initiator identity does not match its Noise static key, or the claimed node is
+    /// not a valid connectivity identity (docs/specs/core/01-connectivity.md, CX-44).
     #[error("invalid identity")]
     InvalidIdentity,
     /// Noise handshake failed.
@@ -16,15 +17,9 @@ pub enum NoiseError {
     /// The counter is replayed or outside the replay window.
     #[error("replayed counter")]
     Replay,
-    /// The destination session is unknown.
-    #[error("unknown session")]
-    UnknownSession,
     /// The session counters are exhausted.
     #[error("counter exhausted")]
     CounterExhausted,
-    /// This greenfield boundary is not implemented yet.
-    #[error("unimplemented")]
-    Unimplemented,
 }
 
 impl NoiseError {
@@ -37,10 +32,14 @@ impl NoiseError {
             Self::HandshakeFailed => "noise.handshake_failed",
             Self::DecryptFailed => "noise.decrypt_failed",
             Self::Replay => "noise.replay",
-            Self::UnknownSession => "noise.unknown_session",
             Self::CounterExhausted => "noise.counter_exhausted",
-            Self::Unimplemented => "noise.unimplemented",
         }
+    }
+}
+
+impl From<lattice_identity::IdentityError> for NoiseError {
+    fn from(_: lattice_identity::IdentityError) -> Self {
+        Self::InvalidIdentity
     }
 }
 
@@ -50,11 +49,16 @@ mod tests {
 
     #[test]
     fn error_codes_are_stable() {
-        assert_eq!(NoiseError::Malformed.code(), "noise.malformed", "case=code");
-        assert_eq!(
-            NoiseError::Unimplemented.code(),
-            "noise.unimplemented",
-            "case=unimplemented"
-        );
+        let cases = [
+            (NoiseError::Malformed, "noise.malformed"),
+            (NoiseError::InvalidIdentity, "noise.invalid_identity"),
+            (NoiseError::HandshakeFailed, "noise.handshake_failed"),
+            (NoiseError::DecryptFailed, "noise.decrypt_failed"),
+            (NoiseError::Replay, "noise.replay"),
+            (NoiseError::CounterExhausted, "noise.counter_exhausted"),
+        ];
+        for (err, code) in cases {
+            assert_eq!(err.code(), code, "case={code}");
+        }
     }
 }

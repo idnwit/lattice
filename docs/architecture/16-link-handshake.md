@@ -1,6 +1,6 @@
 # 16 — Link handshake, sessions, link peers and the dial flow (L1)
 
-Status: draft (D64, proposed). All numbers are proposed.
+Status: legacy reference (pre-greenfield) — archived design reference, not normative. Where this doc conflicts with [../specs/](../specs/), the specs win. Former status: draft (D64, proposed). All numbers are proposed.
 Owns: the link handshake (Noise_IK as WireGuard), its DoS defense, link sessions and their records, link peers and their `PeerAddr`s, admission, re-handshakes, the dial flow. Crate boundary and API: [15-link.md](15-link.md). Paths and punching: [13-path-control.md](13-path-control.md) (D58, D63).
 
 ## Summary

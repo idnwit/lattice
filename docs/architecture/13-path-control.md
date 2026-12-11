@@ -1,6 +1,6 @@
 # 13 — Path control: peer ping and path selector (L1)
 
-Status: Accepted (D58, D63). All numbers are proposed.
+Status: legacy reference (pre-greenfield) — archived design reference, not normative. Where this doc conflicts with [../specs/](../specs/), the specs win. Former status: Accepted (D58, D63). All numbers are proposed.
 Owns: the peer ping, path liveness and RTT, peer health, the path selector, and direct paths: candidates and punching (M2.5). Runs inside `LinkCore` in `lattice-link` ([15-link.md](15-link.md)), which replaced `NetCore` ([10-netcore.md](10-netcore.md)) in D64 step 6: the path list, `select`, candidates, the `seq` guard and punch rounds never live in `lattice-quic`. Replaces the QUIC-traffic stall check and the stall probes of D55, the earlier 01-transport.md › Paths rules 4–6, and the M2.4 `PathSelector` (deleted in ROADMAP M2.16).
 
 ## Summary

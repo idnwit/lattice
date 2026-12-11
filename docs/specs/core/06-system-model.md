@@ -44,16 +44,7 @@ Each layer composes the one below; none redefines a lower one.
 
 ## Pairing, in essence
 
-```mermaid
-sequenceDiagram
-    user->>deck: start pairing
-    deck->>user: command carrying the deck's public key
-    user->>worker: paste and run command via lattice shell CLI
-    Note over worker: worker pins the deck's public key
-    worker->>user: connect info {worker's public key + its chains}
-    user->>deck: paste connect info
-    Note over deck: deck pins the worker's public key
-```
+The concrete payload, validation, persistence, and CLI contract behind this section is owned by [07-pairing.md](07-pairing.md).
 
 - SM-7. Pairing is exactly two manual copies: a command deck→worker, then connect info worker→deck.
 - SM-8. Public keys are not secrets; copying them between machines the user controls is the authentication.
@@ -61,7 +52,13 @@ sequenceDiagram
 - SM-10. The pinned set is the node's full trust database; a node connects only to pinned peers.
 - SM-11. Connections authenticate purely by pinned keys; the handshake check is owned by [02-reliable.md](02-reliable.md).
 - SM-12. Setup needs no open ports, copied SSH keys, or manual forwarding.
-- SM-25. The deck is always the dialer: workers never initiate connections to decks, and the worker needs no deck chains.
+- SM-25. The deck is always the dialer: workers never initiate connections to decks, and the worker needs no deck chains; an empty worker-side deck pin is inbound-only, not a dial candidate set.
+- SM-26. Both manual copy directions use the versioned JSON peer payload owned by [07-pairing.md](07-pairing.md).
+- SM-27. Payload validation, pinning, and the `config.toml` peer schema are owned by [07-pairing.md](07-pairing.md).
+- SM-28. The pairing CLI contract is owned by [07-pairing.md](07-pairing.md).
+- SM-29. The pinned-peer set persists in the node's `config.toml` per [07-pairing.md](07-pairing.md).
+- SM-30. Runtime-learned chain updates are connectivity state and never rewrite the pinned pairing entry.
+- SM-31. Node role, advertised chains, and the pinned-peer set come from `config.toml` per [07-pairing.md](07-pairing.md), and pairing changes apply at node start.
 
 ## A session's lifecycle
 
@@ -111,10 +108,8 @@ Every node component (`latticed`, `latticed-proc`, deck, relay) writes structure
 ## Open questions
 
 - TBD: How many workers may one deck hold active sessions with at once?
-- TBD: What does the user see when pairing fails — one error or several?
-- TBD: Is pairing revocable per-node, or only by wiping paired state?
+- Pairing open questions — failure presentation, revocation — are owned by [07-pairing.md](07-pairing.md).
 - TBD: How are third-party store apps sandboxed and permissioned?
-- TBD: Does the pinned set persist across node restart, and where?
 - TBD: Does a relay have its own keypair identity, or none by design?
 - TBD: Can a deck pin another deck (deck-to-deck)?
 - TBD: What does a deck observe for in-flight streams when a worker reboots?

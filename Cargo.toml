@@ -1,7 +1,6 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/libs/hole-punching",
     "crates/net/link",
     "crates/net/reliable",
     "crates/net/relay",
@@ -12,6 +11,11 @@ members = [
     "crates/net/impls/link/udp",
     "crates/net/impls/link/loopback",
     "crates/net/impls/reliable/quic",
+    "crates/net/rpc",
+    "crates/pairing",
+    "crates/net/identity",
+    "crates/hosts/node",
+    "bins/cli",
 ]
 
 [workspace.package]
@@ -23,16 +27,38 @@ publish = false
 [workspace.dependencies]
 bytes = "1"
 thiserror = "2"
+blake3 = "1"
+quinn-proto = { version = "=0.11.19", features = ["rustls"] }
+rand = "0.10"
+getrandom = "0.4"
+tokio = { version = "1", default-features = false, features = ["sync"] }
+blake2 = "0.10"
+chacha20poly1305 = "0.10"
+curve25519-dalek = "4"
+ed25519-dalek = "2"
+snow = "=0.10.3"
+subtle = "2"
+zeroize = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+postcard = "1"
+toml = "0.8"
+tempfile = "3"
 
+lattice-identity = { path = "crates/net/identity" }
 lattice-link-contract = { path = "crates/net/link" }
 lattice-reliable-contract = { path = "crates/net/reliable" }
-lattice-hole-punching = { path = "crates/libs/hole-punching" }
 lattice-relay = { path = "crates/net/relay" }
 lattice-link-crypto = { path = "crates/net/impls/link/crypto" }
 lattice-hybrid-engine = { path = "crates/net/impls/link/hybrid-engine" }
+lattice-link-hybrid = { path = "crates/net/impls/link/hybrid" }
 lattice-link-loopback = { path = "crates/net/impls/link/loopback" }
+lattice-link-udp = { path = "crates/net/impls/link/udp" }
 lattice-relay-udp = { path = "crates/net/impls/relay/udp" }
 lattice-reliable-quic = { path = "crates/net/impls/reliable/quic" }
+lattice-rpc = { path = "crates/net/rpc" }
+lattice-pairing = { path = "crates/pairing" }
+lattice-node = { path = "crates/hosts/node" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

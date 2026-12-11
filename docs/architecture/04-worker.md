@@ -1,6 +1,6 @@
 # 04 — Worker
 
-Status: draft
+Status: legacy reference (pre-greenfield) — archived design reference, not normative. Where this doc conflicts with [../specs/](../specs/), the specs win. Former status: draft
 Owns: worker daemons, instance journals, local IPC, process lifecycle, structured event capture.
 App instances, runners, and restore: [06-apps.md](06-apps.md).
 
@@ -199,7 +199,7 @@ One tag table serves every message:
 ## `latticed`
 
 - Runs one runner per app instance (06-apps.md). Built-in runners are native in M1; WASM from M4.
-- Start order (specs/core/00-system-model.md, rule 1):
+- Start order (specs/core/06-system-model.md, rule 1):
   1. Lock: prepare `worker/` (mode 0700, no symlink, own uid) and take the exclusive `flock` on it. Taken: exit with `worker.already_running`.
   2. Key: load `worker/node.key`. Not 32 bytes: exit with `worker.bad_key`, never overwrite it.
   3. Control socket: unlink a stale `worker/latticed.sock`, bind it.

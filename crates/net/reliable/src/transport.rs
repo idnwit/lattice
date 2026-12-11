@@ -1,6 +1,5 @@
 use crate::error::ReliableError;
-use crate::types::{CloseReason, StreamPriority};
-use bytes::Bytes;
+use crate::types::CloseReason;
 use lattice_link_contract::NodeId;
 use std::future::Future;
 
@@ -10,12 +9,17 @@ pub trait ReliableTransport: Send {
     type Conn: ReliableConn;
 
     /// Opens or reuses the one connection to `peer`.
+    ///
+    /// Connecting to `local_id` fails immediately with `Refused` without
+    /// network traffic. A pending connect fails `Closed` once shutdown begins.
     fn connect(
         &self,
         peer: NodeId,
     ) -> impl Future<Output = Result<Self::Conn, ReliableError>> + Send;
 
     /// Accepts the next inbound connection.
+    ///
+    /// A pending accept fails `Closed` once shutdown begins.
     fn accept(&self) -> impl Future<Output = Result<(NodeId, Self::Conn), ReliableError>> + Send;
 
     /// Local node identity.
@@ -48,9 +52,6 @@ pub trait ReliableConn: Send {
     /// Verified peer identity.
     fn remote_id(&self) -> NodeId;
 
-    /// Receives one unreliable datagram when the reliable transport supports it.
-    fn recv_datagram(&self) -> impl Future<Output = Result<Bytes, ReliableError>> + Send;
-
     /// Closes the connection with `reason`.
     fn close(&self, reason: CloseReason);
 }
@@ -64,8 +65,11 @@ pub trait ReliableSendStream: Send {
     /// Ends the stream cleanly.
     fn finish(&mut self) -> Result<(), ReliableError>;
 
-    /// Changes local outbound scheduling priority.
-    fn set_priority(&mut self, priority: StreamPriority) -> Result<(), ReliableError>;
+    /// Resets the write side immediately; unsent bytes are dropped.
+    ///
+    /// After reset, further writes and `finish` fail with `Closed`.
+    /// Resetting an already-closed or already-reset stream fails `Closed`.
+    fn reset(&mut self) -> Result<(), ReliableError>;
 }
 
 /// Read half of a reliable stream.

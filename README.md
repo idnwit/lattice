@@ -25,7 +25,7 @@ The active workspace contains the greenfield network transport skeleton under [`
 | Area | Start here |
 |---|---|
 | Specs | [docs/specs/](docs/specs/) |
-| Platform architecture reference | [docs/architecture/](docs/architecture/) |
+| Legacy design reference plus active greenfield notes | [docs/architecture/](docs/architecture/) |
 | Design system | [docs/design-system/](docs/design-system/) |
 | Working rules | [AGENTS.md](AGENTS.md), [.rules/](.rules/) |
 

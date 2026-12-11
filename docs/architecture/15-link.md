@@ -1,6 +1,6 @@
 # 15 — Link: authenticated peer connectivity under QUIC (L1)
 
-Status: draft (D64, proposed). All numbers are proposed.
+Status: legacy reference (pre-greenfield) — archived design reference, not normative. Where this doc conflicts with [../specs/](../specs/), the specs win. Former status: draft (D64, proposed). All numbers are proposed.
 Owns: the boundary between `lattice-link` and `lattice-quic`, the link API and handle, QUIC over link peers, the owner model, edges, the shared harness, the delivery steps. Handshake, peers and dial flow: [16-link-handshake.md](16-link-handshake.md). NetCore: [10-netcore.md](10-netcore.md). `Node`: [12-node.md](12-node.md). Paths and punching: [13-path-control.md](13-path-control.md) (D58, D63).
 
 ## Summary

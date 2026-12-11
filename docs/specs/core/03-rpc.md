@@ -53,22 +53,22 @@ Numbered rules:
 - RPC-11: The first frame on every stream is a header identifying the stream's purpose.
 - RPC-12: The header is either a call header naming the target method or a channel header carrying the channel-id as u32.
 - RPC-13: A callee reads the header before any other frame and rejects a malformed header by resetting the stream.
-- RPC-14: The exact header encoding is a code-level detail in postcard form; this spec owns only the two cases and their payloads.
+- RPC-14: The header is the postcard encoding of enum `StreamHeader` with exactly these variants in this order — `0 = Call { method: string }`, `1 = Channel { channel_id: u32 }` — normative byte-for-byte for independent implementations, and a callee sends no header back on a call stream.
 - RPC-25: The stream header is itself one length-prefixed frame, framed exactly like every other message on the stream, so the callee can frame the stream before parsing anything.
 
 ## Framing
 
-- RPC-15: Each message on a stream is one length-prefixed frame.
+- RPC-15: Each message on a stream is one frame — a `FRAME_LEN_BYTES`-wide u32 big-endian length prefix counting payload bytes only, excluding the prefix itself, then exactly that many payload bytes — and a frame announcing more than `MAX_FRAME_LEN` payload bytes resets the stream.
 - RPC-16: Payloads encode as postcard.
-- RPC-17: A one-shot call writes exactly one request frame after the call header and reads exactly one response frame.
-- RPC-27: A streamed-response call instead reads one metadata frame followed by an unbounded byte payload occupying the rest of the callee's send direction, terminated by finish.
+- RPC-17: A one-shot call writes exactly one request frame after the call header and reads exactly one response frame, each carrying only the method contract's postcard payload with no generic RPC envelope, method id, or error wrapper at this layer.
+- RPC-27: A streamed-response call instead reads one metadata frame — framed like any other frame, its postcard schema owned by the method contract — followed by raw payload bytes occupying the rest of the callee's send direction, terminated by finish.
 - RPC-28: The method contract of the callee decides whether a call is one-shot or streamed-response; the caller knows the variant before dialing.
 - RPC-29: A caller of a streamed response must tolerate partial delivery; recovery is restarting the call, and mid-stream resume does not exist.
 
 | Constant | Meaning | Value |
 |---|---|---|
-| `FRAME_LEN_BYTES` | length-prefix width | code const |
-| `MAX_FRAME_LEN` | largest accepted frame | code const |
+| `FRAME_LEN_BYTES` | length-prefix width, u32 big-endian | 4 |
+| `MAX_FRAME_LEN` | largest accepted frame payload in bytes | 1 MiB (1048576) |
 
 ## Close and cancel semantics
 
@@ -87,23 +87,26 @@ Numbered rules:
 
 ## Channel-id registry
 
-The canonical table. Columns: id, name, owner spec, direction, lifetime.
+The canonical table. Columns: id, name, owner spec, opened by, direction, lifetime.
 
-| id | name | owner spec | direction | lifetime |
-|---|---|---|---|---|
-| TBD | TBD: sync streams | [04-sync-protocol.md](04-sync-protocol.md) | bidirectional | per session |
-| TBD | TBD: logs | TBD | TBD | TBD |
-| TBD | TBD: tty | TBD | TBD | TBD |
+| id | name | owner spec | opened by | direction | lifetime |
+|---|---|---|---|---|---|
+| 0 | sync | [04-sync-protocol.md](04-sync-protocol.md) | replica | bidirectional | one channel instance per sync stream |
+| 1 | test | [08-rpc-testkit.md](08-rpc-testkit.md) | either peer | bidirectional | test-only mode only, gated per RT-1 |
+| TBD | TBD: logs | TBD | TBD | TBD | TBD |
+| TBD | TBD: tty | TBD | TBD | TBD | TBD |
 
 - RPC-22: Ids are assigned by editing this registry; lowest free id wins.
 - RPC-23: A peer opening an unknown channel-id resets the stream.
-- RPC-26: A well-formed call header naming a method the callee does not serve resets that stream and the call fails; method names are namespaced and owned by the spec that registers the channel-id.
+- RPC-26: A well-formed call header naming a method the callee does not serve resets that stream and the call fails; method names are namespaced and owned by method-registry specs outside this layer, never by channel-id registrations.
 - RPC-24: Two simultaneous opens of the same channel-id yield two independent channels.
+- RPC-30: The registry's opened-by column names an application role (such as `replica`), not a transport concept: the RPC layer routes every channel stream to the channel-id's owner regardless of which peer opened it, and the owner spec or channel factory enforces the opened-by rule by resetting violating streams.
+- RPC-34: Finish of a send direction is legal only at a frame boundary; a finish mid-frame is a protocol failure, and the receiving side treats the stream or call as aborted, exactly as if reset.
+- RPC-31: A channel instance is bound to its connection; the instance dies with the connection, and reconnecting peers open a fresh instance.
+- RPC-32: v1 has no app-defined channel-ids; every id in use is a registry row.
+- RPC-33: v1 streams are uncompressed; compression is deferred.
 
 ## Open questions
 
-- TBD: do app-defined channels exist, and if so how are their ids allocated?
-- TBD: what are the final ids, names, directions, and lifetimes of the sync, logs, and tty channels?
-- TBD: who may open each channel, one peer or both?
-- TBD: should streams support compression? Candidate: zstd level 1 streaming per direction, flushed after each frame.
-- TBD: is compression-oracle exposure acceptable when terminal output mixes attacker-controlled text and secrets?
+- TBD: what are the final ids, names, directions, and lifetimes of the logs and tty channels?
+- TBD: should streams support compression, and is compression-oracle exposure acceptable when terminal output mixes attacker-controlled text and secrets?

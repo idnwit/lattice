@@ -1,6 +1,6 @@
 # 07 — Layouts
 
-Status: draft
+Status: legacy reference (pre-greenfield) — archived design reference, not normative. Where this doc conflicts with [../specs/](../specs/), the specs win. Former status: draft
 Owns: layout data model, matching, generation.
 
 ## Summary

@@ -8,12 +8,12 @@ Docs are short, complete, and scannable. Write for an engineer who will implemen
 2. **Lead with the rule, then the reason.** One line each when possible.
 3. **Plain grammar.** Full sentences, but no filler. Unlike chat, keep articles: docs persist.
 4. **Max 20 words per sentence.** Active voice. Present tense. "Worker sends X", not "X will be sent".
-5. **One term per concept.** Use the glossary in `docs/specs/core/00-system-model.md`. Add new terms there first.
+5. **One term per concept.** Use the glossary in `docs/specs/core/06-system-model.md`. Add new terms there first.
 6. **Tables for enumerations** (tokens, states, keys, fields). Prose for behavior and reasons.
 7. **Exact values.** Hex, px, ms, ports, key chords. Never "about" or "small".
 8. **Mark unknowns.** `TBD: <question>` inline. Never invent a value to fill a gap.
 9. **No duplication.** Link to the owning doc instead of copying. Tokens live only in `tokens.json` and `tokens.md`.
-10. **Small files.** One topic per file. Split past ~200 lines.
+10. **Small files.** One topic per file. Split past ~200 lines. Spec files use the stricter ≤120-line budget of `.rules/spec-organization.md` rule 2.
 11. **Repo-relative links.** Never absolute filesystem paths.
 12. **No decoration.** No emoji, no marketing tone, no "simply" or "just".
 13. **Every spec is one flat document.** An abstract, then sections by topic — no Design/Details split.

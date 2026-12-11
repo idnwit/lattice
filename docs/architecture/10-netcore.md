@@ -1,6 +1,6 @@
 # 10 — NetCore and fast recovery (L1)
 
-Status: draft
+Status: legacy reference (pre-greenfield) — archived design reference, not normative. Where this doc conflicts with [../specs/](../specs/), the specs win. Former status: draft
 Owns: NetCore (the sans-IO connection core of a node), its events, actions, timers and routes; the deck `Link` FSM. Peer ping, path liveness, health, the selector and direct paths (signed candidates, punching): [13-path-control.md](13-path-control.md) (D58, D63). The `Node` and owner loop that run it: [12-node.md](12-node.md). User-visible requirements: [specs/core/01-connectivity.md](../specs/core/01-connectivity.md) › Fast recovery. Decision: D55.
 
 ## Summary

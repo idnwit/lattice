@@ -1,52 +1,106 @@
-use lattice_reliable_contract::{
-    ReliableError, ReliableRecvStream, ReliableSendStream, StreamPriority,
-};
+use crate::command::{Command, CommandSender, StreamKey};
+use bytes::Bytes;
+use lattice_reliable_contract::{ReliableError, ReliableRecvStream, ReliableSendStream};
+use tokio::sync::oneshot;
 
-/// Placeholder reliable send stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SendState {
+    Open,
+    Finished,
+    Reset,
+}
+
+/// Write half of one bidirectional QUIC stream.
 #[derive(Debug)]
-pub struct QuicSendStream;
+pub struct QuicSendStream {
+    tx: CommandSender,
+    key: StreamKey,
+    state: SendState,
+}
+
+impl QuicSendStream {
+    pub(crate) const fn new(tx: CommandSender, key: StreamKey) -> Self {
+        Self {
+            tx,
+            key,
+            state: SendState::Open,
+        }
+    }
+
+    fn ensure_open(&self) -> Result<(), ReliableError> {
+        match self.state {
+            SendState::Open => Ok(()),
+            SendState::Finished | SendState::Reset => Err(ReliableError::Closed),
+        }
+    }
+}
 
 impl ReliableSendStream for QuicSendStream {
-    async fn write_all(&mut self, _bytes: &[u8]) -> Result<(), ReliableError> {
-        Err(ReliableError::Unimplemented)
+    async fn write_all(&mut self, bytes: &[u8]) -> Result<(), ReliableError> {
+        self.ensure_open()?;
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(Command::Write {
+                stream: self.key,
+                bytes: Bytes::copy_from_slice(bytes),
+                reply,
+            })
+            .await
+            .map_err(|_| ReliableError::Closed)?;
+        rx.await.map_err(|_| ReliableError::Closed)?
     }
 
     fn finish(&mut self) -> Result<(), ReliableError> {
-        Err(ReliableError::Unimplemented)
+        self.ensure_open()?;
+        self.tx
+            .try_send(Command::Finish { stream: self.key })
+            .map_err(|_| ReliableError::Closed)?;
+        self.state = SendState::Finished;
+        Ok(())
     }
 
-    fn set_priority(&mut self, _priority: StreamPriority) -> Result<(), ReliableError> {
-        Err(ReliableError::Unimplemented)
+    fn reset(&mut self) -> Result<(), ReliableError> {
+        self.ensure_open()?;
+        self.tx
+            .try_send(Command::Reset { stream: self.key })
+            .map_err(|_| ReliableError::Closed)?;
+        self.state = SendState::Reset;
+        Ok(())
     }
 }
 
-/// Placeholder reliable receive stream.
+/// Read half of one bidirectional QUIC stream.
 #[derive(Debug)]
-pub struct QuicRecvStream;
+pub struct QuicRecvStream {
+    tx: CommandSender,
+    key: StreamKey,
+}
+
+impl QuicRecvStream {
+    pub(crate) const fn new(tx: CommandSender, key: StreamKey) -> Self {
+        Self { tx, key }
+    }
+}
 
 impl ReliableRecvStream for QuicRecvStream {
-    async fn read(&mut self, _buf: &mut [u8]) -> Result<Option<usize>, ReliableError> {
-        Err(ReliableError::Unimplemented)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn placeholder_streams_return_unimplemented() {
-        let mut send = QuicSendStream;
-        assert_eq!(
-            send.finish().unwrap_err(),
-            ReliableError::Unimplemented,
-            "case=finish"
-        );
-        assert_eq!(
-            send.set_priority(StreamPriority::INPUT).unwrap_err(),
-            ReliableError::Unimplemented,
-            "case=priority"
-        );
-        let _recv = QuicRecvStream;
+    async fn read(&mut self, buf: &mut [u8]) -> Result<Option<usize>, ReliableError> {
+        if buf.is_empty() {
+            return Ok(Some(0));
+        }
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(Command::Read {
+                stream: self.key,
+                len: buf.len(),
+                reply,
+            })
+            .await
+            .map_err(|_| ReliableError::Closed)?;
+        let Some(bytes) = rx.await.map_err(|_| ReliableError::Closed)?? else {
+            return Ok(None);
+        };
+        let len = bytes.len().min(buf.len());
+        buf[..len].copy_from_slice(&bytes[..len]);
+        Ok(Some(len))
     }
 }

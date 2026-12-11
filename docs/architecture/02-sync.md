@@ -1,6 +1,6 @@
 # 02 — Sync (L2)
 
-Status: draft
+Status: legacy reference (pre-greenfield) — archived design reference, not normative. Where this doc conflicts with [../specs/](../specs/), the specs win. Former status: draft
 Owns: the generic data model (state, changes, actions, snapshots), stream kinds, wire messages, compaction.
 
 ## Summary

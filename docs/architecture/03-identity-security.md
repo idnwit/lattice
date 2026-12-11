@@ -1,6 +1,6 @@
 # 03 — Identity and security
 
-Status: draft
+Status: legacy reference (pre-greenfield) — archived design reference, not normative. Where this doc conflicts with [../specs/](../specs/), the specs win. Former status: draft
 Owns: node keys, device list, content keys, access control, pairing crypto.
 
 ## Summary

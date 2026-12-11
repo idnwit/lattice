@@ -13,6 +13,7 @@ lattice-link-contract.workspace = true
 lattice-relay.workspace = true
 
 [dev-dependencies]
+bytes.workspace = true
 lattice-link-loopback.workspace = true
 
 [lints]

@@ -1,6 +1,6 @@
 # 11 — Recovery scenarios (L1)
 
-Status: draft
+Status: legacy reference (pre-greenfield) — archived design reference, not normative. Where this doc conflicts with [../specs/](../specs/), the specs win. Former status: draft
 Owns: the timestamped event sequences that prove fast recovery, and the TTR each one shows. Rules: [10-netcore.md](10-netcore.md). Requirements: [specs/core/01-connectivity.md](../specs/core/01-connectivity.md) › Fast recovery.
 
 ## Summary

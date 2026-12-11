@@ -6,4 +6,4 @@ mod types;
 
 pub use error::ReliableError;
 pub use transport::{ReliableConn, ReliableRecvStream, ReliableSendStream, ReliableTransport};
-pub use types::{CloseReason, StreamPriority};
+pub use types::CloseReason;

@@ -1,7 +1,9 @@
 # Architecture — Lattice platform
 
-Status: draft (proposed, under discussion)
+Status: legacy reference (pre-greenfield), except where noted below.
 Owns: system layering, component boundaries, cross-cutting principles.
+
+> **Read this first.** Documents 01–16 and [decisions.md](decisions.md) are **pre-greenfield legacy reference**: they describe the archived implementation design and are **not normative**. The normative contracts live in [../specs/](../specs/); where a legacy document conflicts with the specs, the specs win. The only active greenfield architecture document here is [17-dev-compose.md](17-dev-compose.md).
 
 ## Summary
 
@@ -54,6 +56,14 @@ Product features are **apps** on top of a generic platform.
 ```
 
 ## Documents
+
+Active greenfield architecture:
+
+| # | Doc | Owns |
+|---|---|---|
+| 17 | [dev-compose.md](17-dev-compose.md) | Greenfield Docker Compose development topology for relay, worker, and Linux deck harness |
+
+Legacy reference (pre-greenfield, not normative — [../specs/](../specs/) win on conflict):
 
 | # | Doc | Owns |
 |---|---|---|

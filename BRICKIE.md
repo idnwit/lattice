@@ -14,6 +14,10 @@ In brickie terms, a level is one `brickie.toml`. A region is a composite brick w
 
 ## Rules
 
+### Complexity containment
+
+0. **Simple contracts, bounded complexity.** Every hard problem is encapsulated inside one bounded domain behind the smallest honest contract. Complexity may move inward or downward into an implementation box, never outward or upward into callers, shared contracts, or neighbouring boxes. If a contract grows complex, split the domain; if an implementation grows complex, deepen the box rather than widening its interface.
+
 ### Levels
 
 1. **One level, one abstraction.** Typical levels:

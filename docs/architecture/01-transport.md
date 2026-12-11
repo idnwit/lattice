@@ -1,6 +1,6 @@
 # 01 — Transport (L1)
 
-Status: draft
+Status: legacy reference (pre-greenfield) — archived design reference, not normative. Where this doc conflicts with [../specs/](../specs/), the specs win. Former status: draft
 Owns: how two nodes connect, the relay wire format, path selection, channel layout.
 
 ## Summary
@@ -188,7 +188,7 @@ D64 replaces this paragraph: `lattice-link` sends a contact one flight of an ano
 5. A node takes a `CANDIDATES` only from the peer's link session, with a new `seq` (13-path-control.md, rule 32). A `PEER_PONG` from a candidate makes it a direct path entry; `select` upgrades to it after 2 better rounds (rules 21–22, 31). The relay stays registered as backup.
 6. The target answers a peer through the relay that delivered that peer's `RECV`. Different home relays are normal.
 7. A node holds one registration per relay it uses: its home relay, plus each target's relay. An extra registration lives while a connection through it is open (proposed). Then the node stops its keepalives and the relay expires it after `ttl`.
-8. One registration per NodeId per relay. Only the process that holds a node key registers or dials with it: `latticed` on a worker, the deck GUI on a deck. The worker CLI hands pairing to `latticed` over its control socket (D53; specs/core/00-system-model.md).
+8. One registration per NodeId per relay. Only the process that holds a node key registers or dials with it: `latticed` on a worker, the deck GUI on a deck. The worker CLI hands pairing to `latticed` over its control socket (D53; specs/core/06-system-model.md).
 
 ## Hole punching
 
