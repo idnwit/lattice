@@ -22,8 +22,8 @@ flowchart LR
 
 | Milestone | Product slice | Status |
 |---|---|---|
-| R1 | Transport platform | in progress: walking skeleton landed |
-| R2 | RPC, streams, and CLI-based pairing | todo |
+| R1 | Transport platform | done: authenticated hybrid relay/direct transport and QUIC landed |
+| R2 | RPC, streams, and CLI-based pairing | done: RPC, pairing persistence, node runtime, and CLI probe harness landed |
 | R3 | Data-sync platform | todo |
 | R4 | UI platform and WASM-generated UI demo | todo |
 | R5 | WASM runtime, app runtime, and app SDK | todo |
@@ -70,7 +70,7 @@ Exit criteria:
 6. Relayed frames from non-relay endpoints are rejected.
 7. The end-to-end tests run without real network access.
 
-Current state: contracts, relay primitive, hybrid wiring, UDP, loopback, and composition tests exist. Normative relay registration semantics, Noise, real punching policy, path selection, and QUIC remain open.
+Current state: done. Authenticated Noise control sessions, relay registration and discovery, direct candidate exchange and punching, path selection, QUIC streams, integration tests, and hardening regressions pass. The remaining relay conn_id rotation mitigation is an explicit connectivity-spec TBD, not an R1 blocker.
 
 ## R2 — RPC, streams, and CLI-based pairing
 
@@ -95,7 +95,7 @@ Exit criteria:
 4. A named channel survives reconnect within defined limits.
 5. Unknown methods, malformed headers, and oversized frames fail as specified.
 
-TBD: exact CLI command names and output format.
+Current state: done. The `lattice` dev CLI implements pairing, node runtime, relay runtime, and status/echo/stream/channel probes; RPC channel reconnect semantics are fresh-instance semantics per RPC-31, not transparent stream resume.
 
 ## R3 — Data-sync platform
 
