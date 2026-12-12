@@ -33,6 +33,7 @@ members = [
     "crates/hosts/deck-model",
     "crates/hosts/deck-ui",
     "bins/cli",
+    "bins/deck",
 ]
 
 [workspace.package]
@@ -62,6 +63,7 @@ postcard = "1"
 wit-bindgen = "=0.63.0"
 proptest = "1"
 toml = "0.8"
+clap = { version = "4", features = ["derive"] }
 tempfile = "3"
 
 lattice-identity = { path = "crates/net/identity" }
