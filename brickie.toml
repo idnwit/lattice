@@ -41,6 +41,12 @@ tags = ["lib"]
 path = "crates/apps"
 desc = "Built-in WASM app packages and shared app logic"
 
+[[brick]]
+name = "deck"
+members = ["path:bins/deck/"]
+tags = ["bin"]
+desc = "Temporary Linux deck harness composition root with deterministic mock viewer feed"
+
 [[complexity]]
 bricks = "*"
 cognitive = 15
@@ -120,6 +126,18 @@ kinds = ["uses"]
 reason = "the wasm engine adapter enforces the app runtime contract"
 
 [[rule]]
+from = "deck"
+to = "hosts"
+kinds = ["uses"]
+reason = "the temporary Linux harness composes the deck model and NSH adapter host crates"
+
+[[rule]]
+from = "deck"
+to = "app-sdk"
+kinds = ["uses"]
+reason = "the deterministic mock feed emits contract view-tree bytes and consumes canonical input-event bytes"
+
+[[rule]]
 from = "hosts"
 to = "sync"
 kinds = ["uses"]
@@ -131,6 +149,12 @@ to = "sync"
 kinds = ["implements"]
 scope = "test"
 reason = "app-host tests implement sync schema and validator traits with deterministic fixtures"
+
+[[rule]]
+from = "deck"
+to = "sync"
+kinds = ["uses"]
+reason = "the temporary harness fixture feed constructs sync state snapshots before the real sync bridge exists"
 
 [[link]]
 from = "pairing"
@@ -281,6 +305,30 @@ kinds = ["uses"]
 reason = "wasm-engine validates with contract helpers, bounds, and order guards"
 
 [[link]]
+from = "deck"
+to = "hosts/deck-model"
+kinds = ["uses"]
+reason = "the harness owns DeckModel and applies mock snapshots and routed input"
+
+[[link]]
+from = "deck"
+to = "hosts/deck-ui"
+kinds = ["uses"]
+reason = "the harness mounts the generic NSH deck renderer"
+
+[[link]]
+from = "deck"
+to = "app-sdk/view-tree"
+kinds = ["uses"]
+reason = "the deterministic mock viewer encodes nontrivial vocabulary-v0 view trees"
+
+[[link]]
+from = "deck"
+to = "app-sdk/input-events"
+kinds = ["uses"]
+reason = "the mock feed decodes canonical input-event bytes at the temporary host boundary"
+
+[[link]]
 from = "hosts"
 to = "sync/state"
 kinds = ["uses"]
@@ -316,3 +364,15 @@ to = "sync/state"
 kinds = ["implements"]
 scope = "test"
 reason = "app-host unit tests implement ObjectSchema and StreamValidator for scripted state"
+
+[[link]]
+from = "deck"
+to = "app-sdk/workspace"
+kinds = ["uses"]
+reason = "the harness fixture workspace and instance-directory state use workspace schema types"
+
+[[link]]
+from = "deck"
+to = "sync/state"
+kinds = ["uses"]
+reason = "the deterministic harness fixtures construct validated sync state nodes"
