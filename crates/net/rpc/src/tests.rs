@@ -1150,3 +1150,365 @@ mod pm10_bounds {
         server.join().expect("server thread").expect("serve");
     }
 }
+
+mod prefix_routing {
+    use super::*;
+    use crate::MethodRouter;
+    use crate::call::StreamedResponseWriter;
+
+    fn spawn_router_server(
+        server: RpcConn<FakeConn>,
+        router: MethodRouter<FakeSend>,
+    ) -> JoinHandle<Result<(), RpcError>> {
+        spawn_server(async move {
+            let incoming = server.accept().await?;
+            let Incoming::Call(call) = incoming else {
+                panic!("case=expected-call");
+            };
+            router.dispatch(call).await
+        })
+    }
+
+    fn method_echo_router() -> MethodRouter<FakeSend> {
+        let mut router = MethodRouter::new();
+        router
+            .register_unary_typed_prefix("app.", |method, _request: u8| async move { Ok(method) });
+        router
+    }
+
+    #[test]
+    fn unary_prefix_handler_receives_full_method_string() {
+        let (client, server) = conn_pair();
+        let server = spawn_router_server(server, method_echo_router());
+        block_on(async {
+            let response: String = client
+                .unary_call("app.7.3.open", &1_u8)
+                .await
+                .expect("prefix call");
+            assert_eq!(response, "app.7.3.open", "case=full-method");
+        });
+        server.join().expect("server thread").expect("serve prefix");
+    }
+
+    #[test]
+    fn exact_registration_wins_over_prefix() {
+        let (client, server) = conn_pair();
+        let mut router = method_echo_router();
+        router.register_unary_typed("app.1.open", |_request: u8| async move {
+            Ok("exact".to_owned())
+        });
+        let server = spawn_router_server(server, router);
+        block_on(async {
+            let exact: String = client
+                .unary_call("app.1.open", &1_u8)
+                .await
+                .expect("exact call");
+            assert_eq!(exact, "exact", "case=exact-priority");
+        });
+        server.join().expect("server thread").expect("serve exact");
+
+        let (client, server) = conn_pair();
+        let mut router = method_echo_router();
+        router.register_unary_typed("app.1.open", |_request: u8| async move {
+            Ok("exact".to_owned())
+        });
+        let server = spawn_router_server(server, router);
+        block_on(async {
+            let prefixed: String = client
+                .unary_call("app.2.open", &1_u8)
+                .await
+                .expect("prefix call");
+            assert_eq!(prefixed, "app.2.open", "case=prefix-fallback");
+        });
+        server
+            .join()
+            .expect("server thread")
+            .expect("serve fallback");
+    }
+
+    #[test]
+    fn longest_matching_prefix_wins() {
+        let (client, server) = conn_pair();
+        let mut router = MethodRouter::new();
+        router.register_unary_typed_prefix("app.", |_method, _request: u8| async move {
+            Ok("short".to_owned())
+        });
+        router.register_unary_typed_prefix("app.special.", |_method, _request: u8| async move {
+            Ok("long".to_owned())
+        });
+        let server = spawn_router_server(server, router);
+        block_on(async {
+            let response: String = client
+                .unary_call("app.special.1.open", &1_u8)
+                .await
+                .expect("long prefix call");
+            assert_eq!(response, "long", "case=longest-prefix");
+        });
+        server.join().expect("server thread").expect("serve long");
+
+        let (client, server) = conn_pair();
+        let mut router = MethodRouter::new();
+        router.register_unary_typed_prefix("app.special.", |_method, _request: u8| async move {
+            Ok("long".to_owned())
+        });
+        router.register_unary_typed_prefix("app.", |_method, _request: u8| async move {
+            Ok("short".to_owned())
+        });
+        let server = spawn_server(async move {
+            for _ in 0..2 {
+                let incoming = server.accept().await?;
+                let Incoming::Call(call) = incoming else {
+                    panic!("case=expected-call");
+                };
+                router.dispatch(call).await?;
+            }
+            Ok(())
+        });
+        block_on(async {
+            let longest: String = client
+                .unary_call("app.special.1.open", &1_u8)
+                .await
+                .expect("long prefix call");
+            assert_eq!(longest, "long", "case=longest-order-independent");
+            let short: String = client
+                .unary_call("app.other.open", &1_u8)
+                .await
+                .expect("short prefix call");
+            assert_eq!(short, "short", "case=shorter-prefix");
+        });
+        server.join().expect("server thread").expect("serve both");
+    }
+
+    #[test]
+    fn dot_boundary_rejects_arbitrary_string_prefix() {
+        let (client, server) = conn_pair();
+        let server = spawn_router_server(server, method_echo_router());
+        block_on(async {
+            let error = client
+                .unary_call::<u8, u8>("apple.1.open", &1)
+                .await
+                .expect_err("boundary violation must not match");
+            assert!(
+                matches!(error, RpcError::Reliable(ReliableError::Closed)),
+                "case=boundary-reset"
+            );
+        });
+        let error = server
+            .join()
+            .expect("server thread")
+            .expect_err("apple must not match app.");
+        assert!(
+            matches!(error, RpcError::UnknownMethod(ref method) if method == "apple.1.open"),
+            "case=boundary-unknown"
+        );
+    }
+
+    #[test]
+    fn dotless_prefix_still_respects_dot_boundary() {
+        let (client, server) = conn_pair();
+        let mut router = MethodRouter::new();
+        router.register_unary_typed_prefix("app", |method, _request: u8| async move { Ok(method) });
+        let server = spawn_router_server(server, router);
+        block_on(async {
+            let matched: String = client
+                .unary_call("app.1.open", &1_u8)
+                .await
+                .expect("dot boundary match");
+            assert_eq!(matched, "app.1.open", "case=dotless-match");
+        });
+        server
+            .join()
+            .expect("server thread")
+            .expect("serve dotless");
+
+        let (client, server) = conn_pair();
+        let mut router = MethodRouter::new();
+        router.register_unary_typed_prefix("app", |method, _request: u8| async move { Ok(method) });
+        let server = spawn_router_server(server, router);
+        block_on(async {
+            let error = client
+                .unary_call::<u8, u8>("apple.1.open", &1)
+                .await
+                .expect_err("apple must not match app");
+            assert!(
+                matches!(error, RpcError::Reliable(ReliableError::Closed)),
+                "case=dotless-boundary-reset"
+            );
+        });
+        let error = server
+            .join()
+            .expect("server thread")
+            .expect_err("apple must not match app");
+        assert!(
+            matches!(error, RpcError::UnknownMethod(_)),
+            "case=dotless-unknown"
+        );
+    }
+
+    #[test]
+    fn no_matching_prefix_unknowns_and_resets() {
+        let (client, server) = conn_pair();
+        let server = spawn_router_server(server, method_echo_router());
+        block_on(async {
+            let error = client
+                .unary_call::<u8, u8>("sync.peek", &1)
+                .await
+                .expect_err("unmatched method");
+            assert!(
+                matches!(error, RpcError::Reliable(ReliableError::Closed)),
+                "case=no-match-reset"
+            );
+        });
+        let error = server
+            .join()
+            .expect("server thread")
+            .expect_err("unknown method");
+        assert!(
+            matches!(error, RpcError::UnknownMethod(ref method) if method == "sync.peek"),
+            "case=no-match-unknown"
+        );
+    }
+
+    #[test]
+    fn prefix_handler_error_resets_stream_and_propagates() {
+        let (client, server) = conn_pair();
+        let mut router = MethodRouter::new();
+        router.register_unary_prefix("app.", |_method, _request| async move {
+            Err(RpcError::InvalidState {
+                operation: "fixture failure",
+            })
+        });
+        let server = spawn_router_server(server, router);
+        block_on(async {
+            let error = client
+                .unary_call::<u8, u8>("app.1.open", &1)
+                .await
+                .expect_err("handler error call");
+            assert!(
+                matches!(error, RpcError::Reliable(ReliableError::Closed)),
+                "case=error-reset"
+            );
+        });
+        let error = server
+            .join()
+            .expect("server thread")
+            .expect_err("handler error propagates");
+        assert!(
+            matches!(error, RpcError::InvalidState { operation } if operation == "fixture failure"),
+            "case=error-propagation"
+        );
+    }
+
+    #[test]
+    fn streamed_prefix_handler_serves_full_method_and_payload() {
+        let (client, server) = conn_pair();
+        let mut router = MethodRouter::new();
+        router.register_streamed_typed_prefix(
+            "app.",
+            |method, _request: u8, writer: &mut StreamedResponseWriter<FakeSend>| {
+                Box::pin(async move {
+                    writer.write_metadata(&method).await?;
+                    writer.write_payload(b"payload").await?;
+                    writer.finish()?;
+                    Ok(())
+                })
+            },
+        );
+        let server = spawn_router_server(server, router);
+        block_on(async {
+            let mut response = client
+                .streamed_call::<_, String>("app.9.2.tail", &1_u8)
+                .await
+                .expect("streamed prefix call");
+            assert_eq!(
+                response.metadata(),
+                "app.9.2.tail",
+                "case=streamed-full-method"
+            );
+            let mut payload = Vec::new();
+            let mut buf = [0_u8; 4];
+            while let Some(n) = response.read_payload(&mut buf).await.expect("payload") {
+                payload.extend_from_slice(&buf[..n]);
+            }
+            assert_eq!(payload, b"payload", "case=streamed-payload");
+        });
+        server
+            .join()
+            .expect("server thread")
+            .expect("serve streamed prefix");
+    }
+
+    #[test]
+    fn streamed_prefix_handler_error_resets_and_propagates() {
+        let (client, server) = conn_pair();
+        let mut router = MethodRouter::new();
+        router.register_streamed_prefix(
+            "app.",
+            |_method, _request, _writer: &mut StreamedResponseWriter<FakeSend>| {
+                Box::pin(async move {
+                    Err(RpcError::InvalidState {
+                        operation: "streamed fixture failure",
+                    })
+                })
+            },
+        );
+        let server = spawn_router_server(server, router);
+        block_on(async {
+            let error = match client.streamed_call::<u8, u8>("app.1.tail", &1).await {
+                Err(error) => error,
+                Ok(_) => panic!("case=streamed-error-accepted"),
+            };
+            assert!(
+                matches!(error, RpcError::Reliable(ReliableError::Closed)),
+                "case=streamed-error-reset"
+            );
+        });
+        let error = server
+            .join()
+            .expect("server thread")
+            .expect_err("streamed error propagates");
+        assert!(
+            matches!(error, RpcError::InvalidState { operation } if operation == "streamed fixture failure"),
+            "case=streamed-error-propagation"
+        );
+    }
+
+    #[test]
+    fn re_registering_prefix_replaces_handler() {
+        let (client, server) = conn_pair();
+        let mut router = MethodRouter::new();
+        router.register_unary_typed_prefix("app.", |_method, _request: u8| async move {
+            Ok("first".to_owned())
+        });
+        router.register_unary_typed_prefix("app.", |_method, _request: u8| async move {
+            Ok("second".to_owned())
+        });
+        let server = spawn_router_server(server, router);
+        block_on(async {
+            let response: String = client
+                .unary_call("app.1.open", &1_u8)
+                .await
+                .expect("re-registered call");
+            assert_eq!(response, "second", "case=prefix-replace");
+        });
+        server
+            .join()
+            .expect("server thread")
+            .expect("serve replace");
+    }
+
+    #[test]
+    fn missing_request_on_prefix_method_fails_dispatch() {
+        let (client, server) = conn_pair();
+        let server = spawn_router_server(server, method_echo_router());
+        block_on(write_raw_call(&client, "app.1.open", &[]));
+        let error = server
+            .join()
+            .expect("server thread")
+            .expect_err("missing prefix request frame");
+        assert!(
+            matches!(error, RpcError::MissingRequest),
+            "case=prefix-missing-request"
+        );
+    }
+}
