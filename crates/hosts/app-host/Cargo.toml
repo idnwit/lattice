@@ -1,0 +1,20 @@
+[package]
+name = "lattice-app-host"
+description = "Worker-side app instance host mediation and lifecycle transactions"
+readme = "README.md"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+lattice-sync-owner.workspace = true
+lattice-sync-state.workspace = true
+lattice-wasm-engine.workspace = true
+lattice-wasm-runtime.workspace = true
+lattice-workspace.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

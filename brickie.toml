@@ -119,6 +119,19 @@ to = "app-sdk"
 kinds = ["uses"]
 reason = "the wasm engine adapter enforces the app runtime contract"
 
+[[rule]]
+from = "hosts"
+to = "sync"
+kinds = ["uses"]
+reason = "app-host owns sync owner state streams and commits typed state batches"
+
+[[rule]]
+from = "hosts"
+to = "sync"
+kinds = ["implements"]
+scope = "test"
+reason = "app-host tests implement sync schema and validator traits with deterministic fixtures"
+
 [[link]]
 from = "pairing"
 to = "net/link"
@@ -266,3 +279,28 @@ from = "hosts"
 to = "app-sdk/wasm-runtime"
 kinds = ["uses"]
 reason = "wasm-engine validates with contract helpers, bounds, and order guards"
+
+[[link]]
+from = "hosts"
+to = "sync/state"
+kinds = ["uses"]
+reason = "app-host decodes canonical nodes and constructs root-set batches"
+
+[[link]]
+from = "hosts"
+to = "sync/owner"
+kinds = ["uses"]
+reason = "app-host owns Owner stream registration and atomic commits"
+
+[[link]]
+from = "hosts"
+to = "app-sdk/workspace"
+kinds = ["uses"]
+reason = "app-host projects instance records into the workspace directory schema and stream names"
+
+[[link]]
+from = "hosts"
+to = "sync/state"
+kinds = ["implements"]
+scope = "test"
+reason = "app-host unit tests implement ObjectSchema and StreamValidator for scripted state"

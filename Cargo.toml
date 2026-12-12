@@ -28,6 +28,7 @@ members = [
     "crates/sync/channel",
     "crates/hosts/node",
     "crates/hosts/wasm-engine",
+    "crates/hosts/app-host",
     "bins/cli",
 ]
 
@@ -83,6 +84,7 @@ lattice-sync-owner = { path = "crates/sync/owner" }
 lattice-sync-replica = { path = "crates/sync/replica" }
 lattice-node = { path = "crates/hosts/node" }
 lattice-wasm-runtime = { path = "crates/app-sdk/wasm-runtime" }
+lattice-wasm-engine = { path = "crates/hosts/wasm-engine" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

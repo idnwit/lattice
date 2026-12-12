@@ -869,6 +869,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-app-host"
+version = "0.1.0"
+dependencies = [
+ "lattice-sync-owner",
+ "lattice-sync-state",
+ "lattice-wasm-engine",
+ "lattice-wasm-runtime",
+ "lattice-workspace",
+ "thiserror",
+]
+
+[[package]]
 name = "lattice-demo-common"
 version = "0.1.0"
 dependencies = [
