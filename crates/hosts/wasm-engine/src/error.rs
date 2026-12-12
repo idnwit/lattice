@@ -10,8 +10,10 @@ use thiserror::Error;
 /// input-contract variant delegates to the stable
 /// [`WasmRuntimeError::code`] of the contract crate.
 ///
-/// Variants never carry guest byte payloads. The only guest-authored content
-/// is the validated, bounded error string of [`WasmEngineError::AppError`].
+/// Variants never carry unbounded guest-authored data. Forbidden-import
+/// diagnostic names are length-bounded and hashed when necessary; the only
+/// other guest-authored content is the validated, bounded error string of
+/// [`WasmEngineError::AppError`].
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum WasmEngineError {
     /// Bytes do not compile as a WASM component.
