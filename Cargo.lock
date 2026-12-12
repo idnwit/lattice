@@ -896,6 +896,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-deck-model"
+version = "0.1.0"
+dependencies = [
+ "lattice-input-events",
+ "lattice-sync-state",
+ "lattice-view-tree",
+ "lattice-workspace",
+ "thiserror",
+]
+
+[[package]]
 name = "lattice-demo-common"
 version = "0.1.0"
 dependencies = [

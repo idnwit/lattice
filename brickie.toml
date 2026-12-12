@@ -123,7 +123,7 @@ reason = "the wasm engine adapter enforces the app runtime contract"
 from = "hosts"
 to = "sync"
 kinds = ["uses"]
-reason = "app-host owns sync owner state streams and commits typed state batches"
+reason = "app-host owns sync owner state streams and commits typed state batches; deck-model ingests validated sync state Node snapshots"
 
 [[rule]]
 from = "hosts"
@@ -284,7 +284,7 @@ reason = "wasm-engine validates with contract helpers, bounds, and order guards"
 from = "hosts"
 to = "sync/state"
 kinds = ["uses"]
-reason = "app-host decodes canonical nodes and constructs root-set batches"
+reason = "app-host decodes canonical nodes and constructs root-set batches; deck-model extracts workspace and directory facts from validated sync Nodes"
 
 [[link]]
 from = "hosts"
@@ -294,9 +294,21 @@ reason = "app-host owns Owner stream registration and atomic commits"
 
 [[link]]
 from = "hosts"
+to = "app-sdk/view-tree"
+kinds = ["uses"]
+reason = "deck-model applies the VE-29 gate"
+
+[[link]]
+from = "hosts"
+to = "app-sdk/input-events"
+kinds = ["uses"]
+reason = "deck-model encodes canonical viewer input events"
+
+[[link]]
+from = "hosts"
 to = "app-sdk/workspace"
 kinds = ["uses"]
-reason = "app-host projects instance records into the workspace directory schema and stream names"
+reason = "app-host projects instance records into the workspace directory schema and stream names; deck-model projects validated workspace and instance-directory Node snapshots"
 
 [[link]]
 from = "hosts"

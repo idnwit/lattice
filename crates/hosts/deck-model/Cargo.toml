@@ -1,0 +1,19 @@
+[package]
+name = "lattice-deck-model"
+description = "Sans-IO deck workspace, surface, baseline, shell-frame, and input routing model"
+readme = "README.md"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+lattice-input-events.workspace = true
+lattice-sync-state.workspace = true
+lattice-view-tree.workspace = true
+lattice-workspace.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
