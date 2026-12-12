@@ -376,3 +376,16 @@ from = "deck"
 to = "sync/state"
 kinds = ["uses"]
 reason = "the deterministic harness fixtures construct validated sync state nodes"
+
+[[link]]
+from = "hosts"
+to = "sync/replica"
+kinds = ["uses"]
+reason = "deck-bridge owns one Replica subscription per rendered app instance"
+
+[[link]]
+from = "hosts"
+to = "sync/wire"
+kinds = ["uses"]
+scope = "test"
+reason = "deck-bridge tests encode deterministic sync snapshot frames"
