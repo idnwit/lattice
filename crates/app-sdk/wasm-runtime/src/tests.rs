@@ -1,0 +1,827 @@
+use lattice_input_events::IE_MAX_EVENT_BYTES;
+use lattice_sync_state::{Node, Registry, SyncStateError, encode_node};
+
+use crate::{
+    APP_WIT_V1, Action, ENVELOPE_HEADROOM_BYTES, FIRST_REJECTED_WIT_VERSION, FailureClass,
+    IntentResult, MAX_ACTIONS, MAX_CALL_FUEL, MAX_CALL_TIME_MS, MAX_CONSECUTIVE_RUNNER_FAILURES,
+    MAX_ERROR_BYTES, MAX_GUEST_MEMORY_BYTES, MAX_INTENT_BYTES, MAX_METHOD_BYTES, MAX_PARAMS_BYTES,
+    MAX_STATE_BYTES, MAX_VIEWER_TRAPS, MIN_ACCEPTED_WIT_VERSION, PackageVersion, RenderEnv,
+    RunnerCompletion, RunnerExport, RunnerInvocationOrder, RunnerStage, ViewerExport,
+    ViewerInvocationOrder, WasmRuntimeError, World, decode_intent_result, decode_state_bytes,
+    encode_intent_result, validate_action_segment, validate_actions, validate_guest_error,
+    validate_handle_event_bytes, validate_init_params_v1, validate_intent, validate_render_env,
+    validate_state_bytes,
+};
+
+const ID_A: &str = "00000000000000000000000000000000";
+const ID_B: &str = "11111111111111111111111111111111";
+
+fn env() -> RenderEnv {
+    RenderEnv {
+        instance: ID_A.to_owned(),
+        project: Some(ID_B.to_owned()),
+        focused_instance: Some(ID_B.to_owned()),
+        focused_project: Some(ID_B.to_owned()),
+    }
+}
+
+fn action(method: &str, payload_len: usize) -> Action {
+    Action {
+        method: method.to_owned(),
+        payload: vec![0; payload_len],
+    }
+}
+
+fn ready_runner() -> RunnerInvocationOrder {
+    let mut order = RunnerInvocationOrder::new();
+    order.begin(RunnerExport::Init).expect("begin init");
+    order
+        .finish(RunnerExport::Init, RunnerCompletion::Success)
+        .expect("finish init");
+    order.begin(RunnerExport::State).expect("begin state");
+    order
+        .finish(RunnerExport::State, RunnerCompletion::Success)
+        .expect("finish state");
+    order
+        .start_transaction_succeeded()
+        .expect("start transaction succeeds");
+    order
+}
+
+#[test]
+fn wit_snapshot_is_byte_identical_to_wa1() {
+    let spec = include_str!("../../../../docs/specs/app_sdk/15-wasm-runtime-wit.md");
+    let start = spec
+        .find("```wit\n")
+        .map(|index| index + "```wit\n".len())
+        .expect("WA-1 wit code block exists");
+    let end = spec[start..]
+        .find("\n```")
+        .map(|index| start + index + 1)
+        .expect("WA-1 wit code block ends");
+    assert_eq!(APP_WIT_V1, &spec[start..end], "case=wa1-byte-identical");
+}
+
+#[test]
+fn bound_constants_have_the_chosen_contract_values() {
+    let cases = [
+        ("state", MAX_STATE_BYTES, 1_048_448),
+        ("intent", MAX_INTENT_BYTES, 65_536),
+        ("params", MAX_PARAMS_BYTES, 4096),
+        ("method", MAX_METHOD_BYTES, 256),
+        ("error", MAX_ERROR_BYTES, 4096),
+        ("actions", MAX_ACTIONS, 64),
+        ("headroom", ENVELOPE_HEADROOM_BYTES, 64),
+        ("guest-memory", MAX_GUEST_MEMORY_BYTES, 64 * 1024 * 1024),
+    ];
+    for (name, got, want) in cases {
+        assert_eq!(got, want, "case={name}");
+    }
+    assert_eq!(MAX_CALL_FUEL, 1_000_000_000, "case=fuel");
+    assert_eq!(MAX_CALL_TIME_MS, 1000, "case=time-ms");
+    assert_eq!(MAX_CONSECUTIVE_RUNNER_FAILURES, 3, "case=runner-failures");
+    assert_eq!(MAX_VIEWER_TRAPS, 3, "case=viewer-traps");
+}
+
+#[test]
+fn world_names_exports_and_failure_codes_are_exact() {
+    assert_eq!(World::Viewer.name(), "viewer", "case=viewer-name");
+    assert_eq!(World::Runner.name(), "runner", "case=runner-name");
+    assert_eq!(
+        World::from_name("viewer"),
+        Some(World::Viewer),
+        "case=viewer-parse"
+    );
+    assert_eq!(
+        World::from_name("runner"),
+        Some(World::Runner),
+        "case=runner-parse"
+    );
+    assert_eq!(World::from_name("Viewer"), None, "case=case-sensitive");
+    assert_eq!(
+        World::Viewer.required_exports_v1(),
+        &["load", "render", "handle"],
+        "case=viewer-exports"
+    );
+    assert_eq!(
+        World::Runner.required_exports_v1(),
+        &["init", "load", "intent", "state"],
+        "case=runner-exports"
+    );
+    let classes = [
+        (FailureClass::Trap, "trap"),
+        (FailureClass::Dead, "dead"),
+        (FailureClass::InvalidEncoding, "invalid-encoding"),
+        (FailureClass::AppError, "app-error"),
+    ];
+    for (class, want) in classes {
+        assert_eq!(class.code(), want, "case={want}");
+    }
+}
+
+#[test]
+fn wr4_version_acceptance_boundaries_are_exact() {
+    let cases = [
+        ("zero", PackageVersion::new(0, 0, 0), false),
+        ("before-one", PackageVersion::new(0, 999, 999), false),
+        ("minimum", MIN_ACCEPTED_WIT_VERSION, true),
+        ("one-minor", PackageVersion::new(1, 1, 0), true),
+        ("one-high", PackageVersion::new(1, 999, 999), true),
+        ("first-rejected", FIRST_REJECTED_WIT_VERSION, false),
+        ("after-two", PackageVersion::new(2, 0, 1), false),
+    ];
+    for (name, version, want) in cases {
+        assert_eq!(version.accepted_by_v1_host(), want, "case={name}");
+    }
+    assert_eq!(
+        MIN_ACCEPTED_WIT_VERSION.to_string(),
+        "1.0.0",
+        "case=min-display"
+    );
+    assert_eq!(
+        FIRST_REJECTED_WIT_VERSION.to_string(),
+        "2.0.0",
+        "case=max-display"
+    );
+}
+
+#[test]
+fn state_bytes_accept_bound_and_reject_one_past_it() {
+    let boundary = vec![0; MAX_STATE_BYTES];
+    assert_eq!(validate_state_bytes(&boundary), Ok(()), "case=boundary");
+    let oversized = vec![0; MAX_STATE_BYTES + 1];
+    assert_eq!(
+        validate_state_bytes(&oversized),
+        Err(WasmRuntimeError::Bound {
+            what: "state-bytes"
+        }),
+        "case=oversized"
+    );
+}
+
+#[test]
+fn state_decode_requires_canonical_valid_root_node() {
+    let registry = Registry::new();
+    let encoded = encode_node(&Node::Null);
+    assert_eq!(encoded, &[0], "case=null-golden");
+    assert_eq!(
+        decode_state_bytes(&encoded, &registry),
+        Ok(Node::Null),
+        "case=valid"
+    );
+    let cases: &[(&str, &[u8])] = &[
+        ("empty", &[]),
+        ("trailing", &[0, 0]),
+        ("unknown-variant", &[8]),
+        ("noncanonical-varint", &[0x80, 0x00]),
+    ];
+    for (name, bytes) in cases {
+        assert!(
+            matches!(
+                decode_state_bytes(bytes, &registry),
+                Err(WasmRuntimeError::InvalidState(_))
+            ),
+            "case={name}"
+        );
+    }
+}
+
+#[test]
+fn v1_init_params_must_be_exactly_empty() {
+    assert_eq!(validate_init_params_v1(&[]), Ok(()), "case=empty");
+    for (name, bytes) in [
+        ("one", vec![0]),
+        ("boundary", vec![0; MAX_PARAMS_BYTES]),
+        ("oversized", vec![0; MAX_PARAMS_BYTES + 1]),
+    ] {
+        assert_eq!(
+            validate_init_params_v1(&bytes),
+            Err(WasmRuntimeError::NonEmptyInitParams),
+            "case={name}"
+        );
+    }
+}
+
+#[test]
+fn action_segment_grammar_is_pm1_final_segment_only() {
+    for name in ["a", "0", "abc_def9", &"a".repeat(MAX_METHOD_BYTES)] {
+        assert_eq!(validate_action_segment(name), Ok(()), "case=valid:{name}");
+    }
+    let invalid = [
+        "_a",
+        "A",
+        "a-b",
+        "a.b",
+        "å",
+        "app.echo.instance.action",
+        &"a".repeat(MAX_METHOD_BYTES + 1),
+    ];
+    for name in invalid {
+        assert!(
+            validate_action_segment(name).is_err(),
+            "case=invalid:{name}"
+        );
+    }
+    assert_eq!(
+        validate_action_segment(""),
+        Err(WasmRuntimeError::EmptyMethod),
+        "case=empty"
+    );
+    assert_eq!(
+        validate_action_segment("_a"),
+        Err(WasmRuntimeError::InvalidMethodSegment),
+        "case=underscore-start"
+    );
+    assert_eq!(
+        validate_action_segment(&"a".repeat(MAX_METHOD_BYTES + 1)),
+        Err(WasmRuntimeError::Bound {
+            what: "method-bytes"
+        }),
+        "case=oversized"
+    );
+}
+
+#[test]
+fn intent_payload_accepts_bound_and_rejects_one_past_it() {
+    let boundary = vec![0; MAX_INTENT_BYTES];
+    assert_eq!(validate_intent("run", &boundary), Ok(()), "case=boundary");
+    let oversized = vec![0; MAX_INTENT_BYTES + 1];
+    assert_eq!(
+        validate_intent("run", &oversized),
+        Err(WasmRuntimeError::Bound {
+            what: "intent-bytes"
+        }),
+        "case=oversized"
+    );
+    assert_eq!(
+        validate_intent("bad.method", &boundary),
+        Err(WasmRuntimeError::InvalidMethodSegment),
+        "case=method-first"
+    );
+}
+
+#[test]
+fn action_list_enforces_count_and_each_action() {
+    let boundary = vec![action("run", MAX_INTENT_BYTES); MAX_ACTIONS];
+    assert_eq!(validate_actions(&boundary), Ok(()), "case=boundary");
+    let too_many = vec![action("run", 0); MAX_ACTIONS + 1];
+    assert_eq!(
+        validate_actions(&too_many),
+        Err(WasmRuntimeError::Bound { what: "actions" }),
+        "case=too-many"
+    );
+    let bad_payload = [action("run", MAX_INTENT_BYTES + 1)];
+    assert_eq!(
+        validate_actions(&bad_payload),
+        Err(WasmRuntimeError::Bound {
+            what: "intent-bytes"
+        }),
+        "case=bad-payload"
+    );
+    let bad_method = [action("", 0)];
+    assert_eq!(
+        validate_actions(&bad_method),
+        Err(WasmRuntimeError::EmptyMethod),
+        "case=bad-method"
+    );
+}
+
+#[test]
+fn handle_event_bytes_use_input_event_bound() {
+    let boundary = vec![0; IE_MAX_EVENT_BYTES];
+    assert_eq!(
+        validate_handle_event_bytes(&boundary),
+        Ok(()),
+        "case=boundary"
+    );
+    let oversized = vec![0; IE_MAX_EVENT_BYTES + 1];
+    assert_eq!(
+        validate_handle_event_bytes(&oversized),
+        Err(WasmRuntimeError::Bound {
+            what: "event-bytes"
+        }),
+        "case=oversized"
+    );
+}
+
+#[test]
+fn guest_error_accepts_bound_and_rejects_one_past_it() {
+    let boundary = "x".repeat(MAX_ERROR_BYTES);
+    assert_eq!(validate_guest_error(&boundary), Ok(()), "case=boundary");
+    assert_eq!(validate_guest_error(""), Ok(()), "case=empty-valid");
+    let oversized = "x".repeat(MAX_ERROR_BYTES + 1);
+    assert_eq!(
+        validate_guest_error(&oversized),
+        Err(WasmRuntimeError::Bound {
+            what: "error-bytes"
+        }),
+        "case=oversized"
+    );
+}
+
+#[test]
+fn render_env_accepts_valid_id25_and_rejects_each_invalid_field() {
+    assert_eq!(validate_render_env(&env()), Ok(()), "case=all-valid");
+    let mut absent = env();
+    absent.project = None;
+    absent.focused_instance = None;
+    absent.focused_project = None;
+    assert_eq!(validate_render_env(&absent), Ok(()), "case=absent-valid");
+
+    let cases = [
+        ("instance", "instance"),
+        ("project", "project"),
+        ("focused_instance", "focused_instance"),
+        ("focused_project", "focused_project"),
+    ];
+    for (field, want) in cases {
+        let mut invalid = env();
+        match field {
+            "instance" => invalid.instance = "not-an-id".to_owned(),
+            "project" => invalid.project = Some("not-an-id".to_owned()),
+            "focused_instance" => invalid.focused_instance = Some("not-an-id".to_owned()),
+            "focused_project" => invalid.focused_project = Some("not-an-id".to_owned()),
+            _ => unreachable!("fixed case table"),
+        }
+        assert_eq!(
+            validate_render_env(&invalid),
+            Err(WasmRuntimeError::InvalidIdEncoding { field: want }),
+            "case={field}"
+        );
+    }
+
+    let mut uppercase = env();
+    uppercase.instance = ID_A.replace('0', "A");
+    assert!(
+        matches!(
+            validate_render_env(&uppercase),
+            Err(WasmRuntimeError::InvalidIdEncoding { field: "instance" })
+        ),
+        "case=uppercase-instance"
+    );
+}
+
+#[test]
+fn intent_result_golden_bytes_are_exact() {
+    let cases: &[(&str, IntentResult, &[u8])] = &[
+        ("ok", IntentResult::Ok, &[0]),
+        ("empty-error", IntentResult::Error(String::new()), &[1, 0]),
+        (
+            "one-error",
+            IntentResult::Error("a".to_owned()),
+            &[1, 1, b'a'],
+        ),
+        (
+            "hello-error",
+            IntentResult::Error("hello".to_owned()),
+            &[1, 5, b'h', b'e', b'l', b'l', b'o'],
+        ),
+    ];
+    for (name, value, want) in cases {
+        assert_eq!(encode_intent_result(value), *want, "case={name}");
+        assert_eq!(decode_intent_result(want), Ok(value.clone()), "case={name}");
+    }
+}
+
+#[test]
+fn intent_result_enforces_error_string_bound() {
+    let boundary = IntentResult::Error("x".repeat(MAX_ERROR_BYTES));
+    let encoded = encode_intent_result(&boundary);
+    assert_eq!(
+        decode_intent_result(&encoded),
+        Ok(boundary),
+        "case=boundary"
+    );
+    let oversized = IntentResult::Error("x".repeat(MAX_ERROR_BYTES + 1));
+    let encoded = encode_intent_result(&oversized);
+    assert_eq!(
+        decode_intent_result(&encoded),
+        Err(WasmRuntimeError::Bound {
+            what: "error-bytes"
+        }),
+        "case=oversized"
+    );
+}
+
+#[test]
+fn intent_result_rejects_malformed_trailing_and_noncanonical_bytes() {
+    let cases: &[(&str, &[u8])] = &[
+        ("empty", &[]),
+        ("unknown-variant", &[2]),
+        ("trailing-after-ok", &[0, 0]),
+        ("truncated-error", &[1]),
+        ("missing-error-byte", &[1, 1]),
+        ("noncanonical-variant-zero", &[0x80, 0x00]),
+        ("noncanonical-empty-string-length", &[1, 0x80, 0x00]),
+    ];
+    for (name, bytes) in cases {
+        assert_eq!(
+            decode_intent_result(bytes),
+            Err(WasmRuntimeError::Decode),
+            "case={name}"
+        );
+    }
+}
+
+#[test]
+fn viewer_invocations_serialize_and_require_initial_load_completion() {
+    let mut order = ViewerInvocationOrder::new();
+    assert_eq!(
+        order.begin(ViewerExport::Render),
+        Err(WasmRuntimeError::ViewerLoadRequired),
+        "case=render-before-load"
+    );
+    order.begin(ViewerExport::Load).expect("begin load");
+    assert_eq!(
+        order.begin(ViewerExport::Handle),
+        Err(WasmRuntimeError::InvocationBusy),
+        "case=nested-handle"
+    );
+    assert_eq!(
+        order.finish_ok(ViewerExport::Render),
+        Err(WasmRuntimeError::InvocationMismatch),
+        "case=wrong-finish"
+    );
+    order.finish_ok(ViewerExport::Load).expect("finish load");
+    assert!(order.initial_load_completed(), "case=load-completed");
+    order.begin(ViewerExport::Render).expect("begin render");
+    order
+        .finish_err(ViewerExport::Render)
+        .expect("finish render");
+    order.begin(ViewerExport::Handle).expect("begin handle");
+    assert_eq!(order.active(), Some(ViewerExport::Handle), "case=active");
+}
+
+#[test]
+fn viewer_failed_load_still_counts_as_completion_for_ordering() {
+    let mut order = ViewerInvocationOrder::new();
+    order.begin(ViewerExport::Load).expect("begin load");
+    order.finish_err(ViewerExport::Load).expect("finish load");
+    assert!(
+        order.initial_load_completed(),
+        "case=completion-not-success"
+    );
+    assert_eq!(
+        order.begin(ViewerExport::Render),
+        Ok(()),
+        "case=render-after-completion"
+    );
+}
+
+#[test]
+fn runner_start_is_exactly_one_init_or_load_and_serializes() {
+    let mut order = RunnerInvocationOrder::new();
+    assert_eq!(order.stage(), RunnerStage::Created, "case=created");
+    assert_eq!(
+        order.begin(RunnerExport::Intent),
+        Err(WasmRuntimeError::RunnerStartRequired),
+        "case=intent-first"
+    );
+    assert_eq!(
+        order.begin(RunnerExport::State),
+        Err(WasmRuntimeError::RunnerStartRequired),
+        "case=state-first"
+    );
+    order.begin(RunnerExport::Init).expect("begin init");
+    assert_eq!(order.active(), Some(RunnerExport::Init), "case=active");
+    assert_eq!(
+        order.begin(RunnerExport::State),
+        Err(WasmRuntimeError::InvocationBusy),
+        "case=nested-state"
+    );
+    order
+        .finish(RunnerExport::Init, RunnerCompletion::Trap)
+        .expect("finish init trap");
+    assert_eq!(order.stage(), RunnerStage::Closed, "case=closed");
+    assert_eq!(
+        order.begin(RunnerExport::Load),
+        Err(WasmRuntimeError::RunnerInstanceClosed),
+        "case=no-second-start"
+    );
+}
+
+#[test]
+fn runner_intent_waits_for_successful_start_transaction() {
+    let mut order = RunnerInvocationOrder::new();
+    order
+        .begin(RunnerExport::Load)
+        .expect("begin recovery load");
+    order
+        .finish(RunnerExport::Load, RunnerCompletion::Success)
+        .expect("finish load");
+    assert_eq!(
+        order.stage(),
+        RunnerStage::StartExportSucceeded,
+        "case=start-export"
+    );
+    assert_eq!(
+        order.begin(RunnerExport::Init),
+        Err(WasmRuntimeError::RunnerStartAlreadyUsed),
+        "case=second-start"
+    );
+    assert_eq!(
+        order.begin(RunnerExport::Intent),
+        Err(WasmRuntimeError::RunnerStartTransactionIncomplete),
+        "case=intent-before-state"
+    );
+    order.begin(RunnerExport::State).expect("begin state");
+    order
+        .finish(RunnerExport::State, RunnerCompletion::Success)
+        .expect("finish state");
+    order
+        .start_transaction_succeeded()
+        .expect("start transaction succeeds");
+    assert_eq!(order.stage(), RunnerStage::Ready, "case=ready");
+    order.begin(RunnerExport::Intent).expect("begin intent");
+}
+
+#[test]
+fn runner_start_transaction_can_fail_only_after_state_read() {
+    let mut order = RunnerInvocationOrder::new();
+    assert_eq!(
+        order.start_transaction_succeeded(),
+        Err(WasmRuntimeError::RunnerStartTransactionIncomplete),
+        "case=success-too-early"
+    );
+    order.begin(RunnerExport::Init).expect("begin init");
+    order
+        .finish(RunnerExport::Init, RunnerCompletion::Success)
+        .expect("finish init");
+    order.begin(RunnerExport::State).expect("begin state");
+    order
+        .finish(RunnerExport::State, RunnerCompletion::Success)
+        .expect("finish state");
+    order
+        .start_transaction_failed()
+        .expect("host validation may fail transaction");
+    assert_eq!(order.stage(), RunnerStage::Closed, "case=closed");
+    assert_eq!(
+        order.begin(RunnerExport::Intent),
+        Err(WasmRuntimeError::RunnerInstanceClosed),
+        "case=no-intent-after-close"
+    );
+}
+
+#[test]
+fn consecutive_intents_without_state_are_rejected() {
+    let mut order = ready_runner();
+    order.begin(RunnerExport::Intent).expect("begin intent");
+    order
+        .finish(RunnerExport::Intent, RunnerCompletion::Success)
+        .expect("finish intent");
+    assert_eq!(
+        order.stage(),
+        RunnerStage::IntentCompleted,
+        "case=intent-completed"
+    );
+    assert_eq!(
+        order.begin(RunnerExport::Intent),
+        Err(WasmRuntimeError::RunnerIntentStateRequired),
+        "case=second-intent-without-state"
+    );
+    assert_eq!(
+        order.finish_intent_transaction(),
+        Err(WasmRuntimeError::RunnerIntentTransactionIncomplete),
+        "case=boundary-before-state"
+    );
+    assert_eq!(
+        order.begin(RunnerExport::State),
+        Ok(()),
+        "case=exactly-state-next"
+    );
+}
+
+#[test]
+fn second_intent_before_explicit_transaction_boundary_is_rejected() {
+    let mut order = ready_runner();
+    order.begin(RunnerExport::Intent).expect("begin intent");
+    order
+        .finish(RunnerExport::Intent, RunnerCompletion::Success)
+        .expect("finish intent");
+    order.begin(RunnerExport::State).expect("begin state");
+    order
+        .finish(RunnerExport::State, RunnerCompletion::Success)
+        .expect("finish state");
+    assert_eq!(
+        order.stage(),
+        RunnerStage::IntentStateRead,
+        "case=intent-state-read"
+    );
+    assert_eq!(
+        order.begin(RunnerExport::Intent),
+        Err(WasmRuntimeError::RunnerIntentTransactionIncomplete),
+        "case=boundary-open-intent"
+    );
+    assert_eq!(
+        order.begin(RunnerExport::State),
+        Err(WasmRuntimeError::RunnerIntentTransactionIncomplete),
+        "case=boundary-open-second-state"
+    );
+    order
+        .finish_intent_transaction()
+        .expect("finish ordering boundary");
+    assert_eq!(order.stage(), RunnerStage::Ready, "case=ready");
+    assert_eq!(
+        order.begin(RunnerExport::Intent),
+        Ok(()),
+        "case=intent-after-boundary"
+    );
+}
+
+#[test]
+fn guest_app_error_in_intent_still_requires_state() {
+    let mut order = ready_runner();
+    order.begin(RunnerExport::Intent).expect("begin intent");
+    order
+        .finish(RunnerExport::Intent, RunnerCompletion::AppError)
+        .expect("finish app error");
+    assert_eq!(
+        order.stage(),
+        RunnerStage::IntentCompleted,
+        "case=app-error-completes-intent"
+    );
+    assert_eq!(
+        order.begin(RunnerExport::Intent),
+        Err(WasmRuntimeError::RunnerIntentStateRequired),
+        "case=state-still-required"
+    );
+    order.begin(RunnerExport::State).expect("begin state");
+    order
+        .finish(RunnerExport::State, RunnerCompletion::Success)
+        .expect("finish state");
+    order
+        .finish_intent_transaction()
+        .expect("finish ordering boundary");
+    assert_eq!(
+        order.begin(RunnerExport::Intent),
+        Ok(()),
+        "case=intent-after-error-transaction"
+    );
+}
+
+#[test]
+fn trap_in_intent_closes_component_guard() {
+    let mut order = ready_runner();
+    order.begin(RunnerExport::Intent).expect("begin intent");
+    order
+        .finish(RunnerExport::Intent, RunnerCompletion::Trap)
+        .expect("finish trap");
+    assert_eq!(order.stage(), RunnerStage::Closed, "case=closed");
+    assert_eq!(
+        order.begin(RunnerExport::State),
+        Err(WasmRuntimeError::RunnerInstanceClosed),
+        "case=no-state-after-trap"
+    );
+}
+
+#[test]
+fn trap_in_post_intent_state_closes_component_guard() {
+    let mut order = ready_runner();
+    order.begin(RunnerExport::Intent).expect("begin intent");
+    order
+        .finish(RunnerExport::Intent, RunnerCompletion::Success)
+        .expect("finish intent");
+    order.begin(RunnerExport::State).expect("begin state");
+    order
+        .finish(RunnerExport::State, RunnerCompletion::Trap)
+        .expect("finish state trap");
+    assert_eq!(order.stage(), RunnerStage::Closed, "case=closed");
+    assert_eq!(
+        order.begin(RunnerExport::Intent),
+        Err(WasmRuntimeError::RunnerInstanceClosed),
+        "case=no-intent-after-state-trap"
+    );
+}
+
+#[test]
+fn guest_app_error_in_init_or_load_closes_before_state() {
+    for (name, export) in [("init", RunnerExport::Init), ("load", RunnerExport::Load)] {
+        let mut order = RunnerInvocationOrder::new();
+        order.begin(export).expect("begin start export");
+        order
+            .finish(export, RunnerCompletion::AppError)
+            .expect("finish start app error");
+        assert_eq!(order.stage(), RunnerStage::Closed, "case={name}-closed");
+        assert_eq!(
+            order.begin(RunnerExport::State),
+            Err(WasmRuntimeError::RunnerInstanceClosed),
+            "case={name}-no-state"
+        );
+    }
+}
+
+#[test]
+fn dead_runner_closes_component_guard() {
+    let mut order = ready_runner();
+    order.begin(RunnerExport::Intent).expect("begin intent");
+    order.mark_dead();
+    assert_eq!(order.active(), None, "case=active-cleared");
+    assert_eq!(order.stage(), RunnerStage::Closed, "case=closed");
+    assert_eq!(
+        order.begin(RunnerExport::State),
+        Err(WasmRuntimeError::RunnerInstanceClosed),
+        "case=dead-closed"
+    );
+}
+
+#[test]
+fn state_has_no_app_error_completion() {
+    let mut order = ready_runner();
+    order.begin(RunnerExport::State).expect("begin state");
+    assert_eq!(
+        order.finish(RunnerExport::State, RunnerCompletion::AppError),
+        Err(WasmRuntimeError::InvalidRunnerCompletion),
+        "case=state-app-error"
+    );
+    assert_eq!(
+        order.active(),
+        Some(RunnerExport::State),
+        "case=active-preserved"
+    );
+}
+
+#[test]
+fn stable_validation_error_codes_are_exact() {
+    let cases = [
+        (WasmRuntimeError::Decode, "wasm_runtime.decode"),
+        (
+            WasmRuntimeError::Bound {
+                what: "state-bytes",
+            },
+            "wasm_runtime.bound",
+        ),
+        (
+            WasmRuntimeError::NonEmptyInitParams,
+            "wasm_runtime.nonempty_init_params",
+        ),
+        (WasmRuntimeError::EmptyMethod, "wasm_runtime.empty_method"),
+        (
+            WasmRuntimeError::InvalidMethodSegment,
+            "wasm_runtime.invalid_method_segment",
+        ),
+        (
+            WasmRuntimeError::InvalidIdEncoding { field: "instance" },
+            "wasm_runtime.invalid_id_encoding",
+        ),
+        (
+            WasmRuntimeError::InvalidState(SyncStateError::Decode),
+            "wasm_runtime.invalid_state",
+        ),
+    ];
+    for (error, want) in cases {
+        assert_eq!(error.code(), want, "case={want}");
+    }
+}
+
+#[test]
+fn stable_lifecycle_error_codes_are_exact() {
+    let cases = [
+        (
+            WasmRuntimeError::InvocationBusy,
+            "wasm_runtime.invocation_busy",
+        ),
+        (
+            WasmRuntimeError::NoActiveInvocation,
+            "wasm_runtime.no_active_invocation",
+        ),
+        (
+            WasmRuntimeError::InvocationMismatch,
+            "wasm_runtime.invocation_mismatch",
+        ),
+        (
+            WasmRuntimeError::ViewerLoadRequired,
+            "wasm_runtime.viewer_load_required",
+        ),
+        (
+            WasmRuntimeError::RunnerStartRequired,
+            "wasm_runtime.runner_start_required",
+        ),
+        (
+            WasmRuntimeError::RunnerStartAlreadyUsed,
+            "wasm_runtime.runner_start_already_used",
+        ),
+        (
+            WasmRuntimeError::RunnerStartTransactionIncomplete,
+            "wasm_runtime.runner_start_transaction_incomplete",
+        ),
+        (
+            WasmRuntimeError::RunnerIntentStateRequired,
+            "wasm_runtime.runner_intent_state_required",
+        ),
+        (
+            WasmRuntimeError::RunnerIntentTransactionIncomplete,
+            "wasm_runtime.runner_intent_transaction_incomplete",
+        ),
+        (
+            WasmRuntimeError::InvalidRunnerCompletion,
+            "wasm_runtime.invalid_runner_completion",
+        ),
+        (
+            WasmRuntimeError::RunnerInstanceClosed,
+            "wasm_runtime.runner_instance_closed",
+        ),
+    ];
+    for (error, want) in cases {
+        assert_eq!(error.code(), want, "case={want}");
+    }
+}

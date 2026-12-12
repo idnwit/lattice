@@ -1,0 +1,131 @@
+use std::fmt;
+
+/// Lowest manifest-declared `lattice:app` version accepted by a v1 host.
+pub const MIN_ACCEPTED_WIT_VERSION: PackageVersion = PackageVersion::new(1, 0, 0);
+
+/// First manifest-declared `lattice:app` version refused by a v1 host.
+pub const FIRST_REJECTED_WIT_VERSION: PackageVersion = PackageVersion::new(2, 0, 0);
+
+/// One numeric semantic version of the WIT package `lattice:app`.
+///
+/// The type models only the ordered numeric release core `major.minor.patch`.
+/// Pre-release and build identifiers are outside this contract slice, and
+/// manifest parsing is package-provisioning behavior outside this crate.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PackageVersion {
+    major: u64,
+    minor: u64,
+    patch: u64,
+}
+
+impl PackageVersion {
+    /// Builds one numeric semantic version.
+    pub const fn new(major: u64, minor: u64, patch: u64) -> Self {
+        Self {
+            major,
+            minor,
+            patch,
+        }
+    }
+
+    /// Whether a v1 host accepts this manifest-declared version under WR-4:
+    /// `>=1.0.0` and `<2.0.0`.
+    pub const fn accepted_by_v1_host(self) -> bool {
+        self.major == 1
+    }
+}
+
+impl fmt::Display for PackageVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
+    }
+}
+
+/// One WIT world of package `lattice:app` (WR-2).
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
+pub enum World {
+    /// The pure viewer world.
+    Viewer,
+    /// The state-owning runner world.
+    Runner,
+}
+
+impl World {
+    /// The exact world name in the WIT snapshot.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Viewer => "viewer",
+            Self::Runner => "runner",
+        }
+    }
+
+    /// Parses an exact v1 world name, or returns `None` for anything else.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "viewer" => Some(Self::Viewer),
+            "runner" => Some(Self::Runner),
+            _ => None,
+        }
+    }
+
+    /// Export names required of every v1 component targeting this world.
+    pub const fn required_exports_v1(self) -> &'static [&'static str] {
+        match self {
+            Self::Viewer => &["load", "render", "handle"],
+            Self::Runner => &["init", "load", "intent", "state"],
+        }
+    }
+}
+
+/// Typed WIT render-environment record of WA-6 and FC-30.
+///
+/// Construction is unchecked because this is a boundary representation. Use
+/// [`crate::validate_render_env`] before relying on the ID-25 references.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RenderEnv {
+    /// ID-25 identity of the instance being rendered.
+    pub instance: String,
+    /// Optional ID-25 project binding of the instance being rendered.
+    pub project: Option<String>,
+    /// Optional ID-25 instance in the deck-local focus context.
+    pub focused_instance: Option<String>,
+    /// Optional ID-25 project in the deck-local focus context.
+    pub focused_project: Option<String>,
+}
+
+/// Typed WIT action returned by viewer `handle`.
+///
+/// Construction is unchecked because this is a boundary representation. Use
+/// [`crate::validate_actions`] before dispatching the actions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Action {
+    /// Final `<action>` method segment only, never the full wire method.
+    pub method: String,
+    /// App-owned opaque payload bytes.
+    pub payload: Vec<u8>,
+}
+
+/// Stable WASM guest failure class of WR-26.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
+pub enum FailureClass {
+    /// Guest trapped or exhausted memory, fuel, or time.
+    Trap,
+    /// Instance is dead and refuses further calls until reloaded.
+    Dead,
+    /// Bytes fail contract validation.
+    InvalidEncoding,
+    /// Guest returned a declared error string.
+    AppError,
+}
+
+impl FailureClass {
+    /// The exact stable failure-class string of the runtime spec.
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Trap => "trap",
+            Self::Dead => "dead",
+            Self::InvalidEncoding => "invalid-encoding",
+            Self::AppError => "app-error",
+        }
+    }
+}

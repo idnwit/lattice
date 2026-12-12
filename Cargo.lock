@@ -799,6 +799,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-wasm-runtime"
+version = "0.1.0"
+dependencies = [
+ "lattice-input-events",
+ "lattice-sync-state",
+ "lattice-workspace",
+ "postcard",
+ "serde",
+ "thiserror",
+]
+
+[[package]]
 name = "lattice-workspace"
 version = "0.1.0"
 dependencies = [

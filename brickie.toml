@@ -93,7 +93,7 @@ reason = "sync channel tests may implement the reliable contract with determinis
 from = "app-sdk"
 to = "sync"
 kinds = ["uses", "implements"]
-reason = "app workspace contracts implement sync object schemas, stream validators, and whole-tree validation"
+reason = "app-sdk contracts implement sync object schemas and validate canonical state trees"
 
 [[link]]
 from = "pairing"
@@ -223,4 +223,4 @@ reason = "sync channel tests use reliable error and stream types in deterministi
 from = "app-sdk"
 to = "sync/state"
 kinds = ["uses", "implements"]
-reason = "workspace contracts implement Node object schemas and stream validators"
+reason = "workspace contracts implement Node object schemas and stream validators; wasm-runtime decodes canonical root state nodes"

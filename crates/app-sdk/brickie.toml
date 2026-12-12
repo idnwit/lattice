@@ -1,4 +1,4 @@
-exports = ["view-tree", "input-events", "workspace"]
+exports = ["view-tree", "input-events", "workspace", "wasm-runtime"]
 [[brick]]
 name = "view-tree"
 members = ["path:view-tree/"]
@@ -14,14 +14,43 @@ name = "workspace"
 members = ["path:workspace/"]
 desc = "Instance-directory and workspace schemas, validators, stream names, and workspace RPC encoding"
 
+[[brick]]
+name = "wasm-runtime"
+members = ["path:wasm-runtime/"]
+desc = "WASM app ABI contract, validation, and invocation ordering"
+
 [[rule]]
 from = "input-events"
 to = "view-tree"
 kinds = ["uses"]
 reason = "input event target keys use the view-tree key shape"
 
+[[rule]]
+from = "wasm-runtime"
+to = "input-events"
+kinds = ["uses"]
+reason = "runtime contract reuses the input-event byte bound"
+
+[[rule]]
+from = "wasm-runtime"
+to = "workspace"
+kinds = ["uses"]
+reason = "runtime render environments validate ID-25 references with workspace helpers"
+
 [[link]]
 from = "input-events"
 to = "view-tree"
 kinds = ["uses"]
 reason = "input validation enforces the view-tree key byte bound"
+
+[[link]]
+from = "wasm-runtime"
+to = "input-events"
+kinds = ["uses"]
+reason = "handle input bytes are bounded by IE_MAX_EVENT_BYTES"
+
+[[link]]
+from = "wasm-runtime"
+to = "workspace"
+kinds = ["uses"]
+reason = "RenderEnv instance and project ids use is_valid_id_encoding"
