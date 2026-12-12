@@ -1,0 +1,38 @@
+[[brick]]
+name = "common"
+members = ["path:common/"]
+desc = "Pure demo state, intent, view, and input logic"
+
+[[brick]]
+name = "runner"
+members = ["path:runner/"]
+desc = "WASM runner world guest for the built-in demo app"
+
+[[brick]]
+name = "viewer"
+members = ["path:viewer/"]
+desc = "WASM viewer world guest for the built-in demo app"
+
+[[rule]]
+from = "runner"
+to = "common"
+kinds = ["uses"]
+reason = "the runner guest delegates all state and intent behavior to pure demo logic"
+
+[[rule]]
+from = "viewer"
+to = "common"
+kinds = ["uses"]
+reason = "the viewer guest delegates all rendering and input behavior to pure demo logic"
+
+[[link]]
+from = "runner"
+to = "common"
+kinds = ["uses"]
+reason = "runner exports call lattice-demo-common"
+
+[[link]]
+from = "viewer"
+to = "common"
+kinds = ["uses"]
+reason = "viewer exports call lattice-demo-common"

@@ -5,6 +5,9 @@ members = [
     "crates/app-sdk/input-events",
     "crates/app-sdk/workspace",
     "crates/app-sdk/wasm-runtime",
+    "crates/apps/demo/common",
+    "crates/apps/demo/runner",
+    "crates/apps/demo/viewer",
     "crates/net/link",
     "crates/net/reliable",
     "crates/net/relay",
@@ -24,6 +27,7 @@ members = [
     "crates/sync/replica",
     "crates/sync/channel",
     "crates/hosts/node",
+    "crates/hosts/wasm-engine",
     "bins/cli",
 ]
 
@@ -51,6 +55,7 @@ zeroize = { version = "1", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 postcard = "1"
+wit-bindgen = "=0.63.0"
 proptest = "1"
 toml = "0.8"
 tempfile = "3"
@@ -71,11 +76,13 @@ lattice-pairing = { path = "crates/pairing" }
 lattice-view-tree = { path = "crates/app-sdk/view-tree" }
 lattice-input-events = { path = "crates/app-sdk/input-events" }
 lattice-workspace = { path = "crates/app-sdk/workspace" }
+lattice-demo-common = { path = "crates/apps/demo/common" }
 lattice-sync-state = { path = "crates/sync/state" }
 lattice-sync-wire = { path = "crates/sync/wire" }
 lattice-sync-owner = { path = "crates/sync/owner" }
 lattice-sync-replica = { path = "crates/sync/replica" }
 lattice-node = { path = "crates/hosts/node" }
+lattice-wasm-runtime = { path = "crates/app-sdk/wasm-runtime" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

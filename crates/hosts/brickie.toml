@@ -1,5 +1,10 @@
-exports = ["node"]
+exports = ["node", "wasm-engine"]
 [[brick]]
 name = "node"
 members = ["path:node/"]
 desc = "Reusable pairing-validated node runtime composition"
+
+[[brick]]
+name = "wasm-engine"
+members = ["path:wasm-engine/"]
+desc = "Wasmtime host engine adapter for the app WASM runtime contract"
