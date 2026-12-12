@@ -1,6 +1,9 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/app-sdk/view-tree",
+    "crates/app-sdk/input-events",
+    "crates/app-sdk/workspace",
     "crates/net/link",
     "crates/net/reliable",
     "crates/net/relay",
@@ -64,6 +67,7 @@ lattice-relay-udp = { path = "crates/net/impls/relay/udp" }
 lattice-reliable-quic = { path = "crates/net/impls/reliable/quic" }
 lattice-rpc = { path = "crates/net/rpc" }
 lattice-pairing = { path = "crates/pairing" }
+lattice-view-tree = { path = "crates/app-sdk/view-tree" }
 lattice-sync-state = { path = "crates/sync/state" }
 lattice-sync-wire = { path = "crates/sync/wire" }
 lattice-sync-owner = { path = "crates/sync/owner" }

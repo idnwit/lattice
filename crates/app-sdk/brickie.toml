@@ -1,0 +1,27 @@
+exports = ["view-tree", "input-events", "workspace"]
+[[brick]]
+name = "view-tree"
+members = ["path:view-tree/"]
+desc = "View-tree schema, validation, encoding, surfaces, and reconciliation"
+
+[[brick]]
+name = "input-events"
+members = ["path:input-events/"]
+desc = "Input-event schema, validation, and encoding"
+
+[[brick]]
+name = "workspace"
+members = ["path:workspace/"]
+desc = "Instance-directory and workspace schemas, validators, stream names, and workspace RPC encoding"
+
+[[rule]]
+from = "input-events"
+to = "view-tree"
+kinds = ["uses"]
+reason = "input event target keys use the view-tree key shape"
+
+[[link]]
+from = "input-events"
+to = "view-tree"
+kinds = ["uses"]
+reason = "input validation enforces the view-tree key byte bound"

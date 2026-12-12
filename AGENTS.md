@@ -26,7 +26,12 @@ Workflow: PR-only to `main`, rebase merge, Conventional Commits on every commit,
 | `docs/design-system/tokens.json` | Machine-readable tokens. Code imports from here |
 | `docs/images/` | README screenshots, rendered from the design canvas. Re-render when the canvas changes |
 | `.rules/` | Working rules. All apply, always |
-| `crates/net/` | Active greenfield transport workspace crates. Contracts and sans-IO engines first; adapters wire them |
+| `crates/net/` | Active greenfield transport crates. Contracts and sans-IO engines first; adapters wire them |
+| `crates/sync/` | Active greenfield data-sync crates: state, wire, owner, replica, channel |
+| `crates/app-sdk/` | App-facing contract crates shared by deck, worker, and app guests |
+| `crates/pairing/` | Pairing payload, config, and identity persistence crate |
+| `crates/hosts/` | Reusable host runtime crates |
+| `bins/` | Binaries, one crate each; currently the `cli` development harness |
 | `legacy/` | Frozen pre-restart implementation. Reference only, not a workspace member, not expected to compile in place |
 | `brickie.toml` | Crate graph, root level; nested `crates/*/brickie.toml` hold each composite's crates. Edit only with `brickie design` |
 | `BRICKIE.md` | Design philosophy for the crate graph: architecture as a zoomable map (OOP, KISS, DRY) |
