@@ -100,8 +100,9 @@ Input intents are semantic. The runner encodes them into PTY bytes using current
 ## Recovery
 
 1. Visible `GridScreen` state is not a complete emulator checkpoint.
-2. Emulator recovery after runner restart is therefore a separate private-memory problem.
-3. TBD: what exact degraded recovery contract applies when runner-private emulator memory is lost?
+2. A runner restart reconstructs emulator state from committed terminal state plus the process output tail or an app-declared emulator checkpoint, per [../app_sdk/03-process.md](../app_sdk/03-process.md#recovery-journal).
+3. If the retained journal and checkpoint cannot reconstruct the exact screen, the instance enters `degraded` or `failed`; the terminal never invents replacement screen contents.
+4. TBD: what is the terminal emulator checkpoint format and retained output-tail bound?
 
 ## Settings
 

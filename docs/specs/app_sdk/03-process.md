@@ -64,9 +64,17 @@ env = { NODE_ENV = "development" }
 - PR-16. Raw process output does not synchronize to viewers.
 - PR-17. The runner converts output and exit events into its typed-delta state tree per [../core/04-sync-protocol.md](../core/04-sync-protocol.md).
 - PR-18. Journal retention, trimming, and resume follow [../core/04-sync-protocol.md](../core/04-sync-protocol.md).
-- TBD: How do output and exit events reach the runner now that reducer hooks are gone?
-- TBD: How does a restarted runner recover private memory that process state depends on?
 - TBD: Should standard output and standard error be distinct process streams?
+
+## Recovery journal
+
+- PR-34. The worker keeps a bounded canonical output journal for every live process session; the journal is a platform input for recovery, not synchronized viewer state.
+- PR-35. Every journal record carries process id, process-session epoch, contiguous sequence, event kind, and payload or status.
+- PR-36. A runner restart rebuilds private runtime state from committed app state plus the retained output tail or a checkpoint declared by the app spec.
+- PR-37. If retained output cannot reconstruct the exact private state and no valid checkpoint exists, the host marks the runner failed or degraded; it never fabricates a guessed state.
+- PR-38. A runner restart inside a live owner does not change the sync stream incarnation; an owner restart allocates a new incarnation and makes replicas resynchronize from a snapshot.
+- PR-39. A process restart creates a new process-session epoch; output from the old epoch never replays into the new process.
+- TBD: What are the exact journal record schema, checkpoint format, bounds, and delivery ordering between `latticed-proc`, the worker host, and the runner?
 
 ## Process ownership
 
