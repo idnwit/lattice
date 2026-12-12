@@ -1,0 +1,18 @@
+# lattice-deck-model
+
+Sans-IO deck shell model for R4.3 and R4.4.
+
+The crate ingests validated `/workspace` and `/instances` schema-version-1 state snapshots, applies encoded view trees through the VE-29 two-phase gate, keeps per-instance reconciliation baselines, projects structural surfaces, composes a minimal desktop shell frame, and routes shell input either to device-local chrome or to canonical input-event bytes.
+
+It owns no rendering, networking, threads, timers, or WASM runtime. Those boundaries belong to `lattice-deck-ui` and the temporary `deck` harness.
+
+## Interface
+
+- `DeckModel::upsert_worker` installs worker chrome metadata or merges it into the existing worker; the first worker becomes active. Because the worker id is the identity key, re-upserting never wipes workspace, directory, viewer baselines, or focus context.
+- `DeckModel::set_link` mutates only the link state of one worker; every other piece of worker state survives link transitions.
+- `ingest_workspace` and `ingest_directory` accept schema-version-1 sync `Node` snapshots as a whole or preserve the prior snapshot.
+- `apply_view_tree` implements the VE-29 two-phase gate and returns `Accepted`, `Incompatible`, or `Malformed` without hiding that distinction from the host.
+- `shell_frame` projects title bar, rail, workspace placements, and eligible extension fragments into one value consumed by the UI adapter.
+- `route_input` returns `InputRoute::Chrome` after device-local chrome mutation or `InputRoute::Viewer` with canonical input-event bytes. Disabled, absent, incompatible, malformed, wrong-surface, and wrong-widget targets are rejected before any bytes exist. Viewer input is additionally refused while the worker link is unusable (anything but `Direct` or `Relay`), when the target instance has no live (`running` or `degraded`) directory record, and when the target lives in a focus-ineligible, undeclared, or shape-invalid extension fragment. Extension fragments are validated against the structural shape rules of `docs/specs/app_sdk/09-extensions.md`; the numeric depth and item caps are not enforced because the spec leaves their values unspecified.
+
+The model is deterministic and sans-IO. Callers own viewer rendering, sync replication, network order, clocks, and persistence.

@@ -1,0 +1,23 @@
+#![doc = include_str!("../README.md")]
+
+mod error;
+mod extract;
+mod frame;
+mod input;
+mod model;
+mod notice;
+mod surface;
+mod types;
+
+#[cfg(test)]
+mod tests;
+
+pub use error::{DeckInputError, DeckModelError};
+pub use frame::{
+    ExtensionFragment, PlacementContent, PlacementFrame, SessionFrame, ShellFrame, TabFrame,
+    TitleBarFrame, WorkerRailEntry, WorkspaceFrame,
+};
+pub use input::{ChromeInput, InputRoute, ShellInput, ViewerInput};
+pub use model::{DeckModel, ViewTreeApply};
+pub use notice::{InputNotice, NoticeKind};
+pub use types::{LinkState, ShellSurface, WorkerConfig, WorkerId};

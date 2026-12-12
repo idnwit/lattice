@@ -1,4 +1,4 @@
-exports = ["node", "wasm-engine", "app-host"]
+exports = ["node", "wasm-engine", "app-host", "deck-model"]
 [[brick]]
 name = "node"
 members = ["path:node/"]
@@ -25,3 +25,8 @@ from = "app-host"
 to = "wasm-engine"
 kinds = ["uses"]
 reason = "runner factory implementation instantiates CompiledRunner artifacts"
+
+[[brick]]
+name = "deck-model"
+members = ["path:deck-model/"]
+desc = "Sans-IO deck workspace, surface, baseline, shell-frame, and input routing model"

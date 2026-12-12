@@ -1,0 +1,870 @@
+use std::collections::BTreeMap;
+
+use lattice_input_events::{InputEvent, decode_event};
+use lattice_sync_state::{Node, ObjectNode};
+use lattice_view_tree::{DiffOp, Tone, ViewNode, ViewTree, Widget, encode_tree};
+use lattice_workspace::InstanceId;
+
+use crate::{
+    ChromeInput, DeckInputError, DeckModel, LinkState, PlacementContent, ShellInput, ShellSurface,
+    ViewTreeApply, ViewerInput, WorkerConfig, WorkerId,
+};
+
+const IID: &str = "0123456789abcdef0123456789abcdef";
+const IID_FAILED: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+fn object(type_name: &str, fields: &[(&str, Node)]) -> Node {
+    Node::Object(ObjectNode {
+        type_name: type_name.to_owned(),
+        fields: fields
+            .iter()
+            .map(|(name, node)| ((*name).to_owned(), node.clone()))
+            .collect(),
+    })
+}
+
+fn record(phase: &str, mode: &str, points: &[&str]) -> Node {
+    object(
+        "instance",
+        &[
+            ("app", Node::string("demo")),
+            ("package", Node::string("pkg")),
+            ("mode", Node::string(mode)),
+            ("phase", Node::string(phase)),
+            ("params", Node::string("")),
+            (
+                "extension_points",
+                Node::List(points.iter().map(|point| Node::string(point)).collect()),
+            ),
+        ],
+    )
+}
+
+fn instance_record(phase: &str) -> Node {
+    record(phase, "worker", &["statusbar", "tools", "workerpanel"])
+}
+
+fn directory() -> Node {
+    Node::Map(BTreeMap::from([
+        (IID.to_owned(), instance_record("running")),
+        (IID_FAILED.to_owned(), instance_record("failed")),
+    ]))
+}
+
+fn placement(id: &str, instance: &str) -> Node {
+    object(
+        "placement",
+        &[
+            ("id", Node::string(id)),
+            ("instance", Node::string(instance)),
+            ("surface", Node::string("main")),
+        ],
+    )
+}
+
+fn workspace() -> Node {
+    object(
+        "workspace",
+        &[(
+            "sessions",
+            Node::List(vec![object(
+                "session",
+                &[
+                    ("id", Node::string("s1")),
+                    ("title", Node::string("Session")),
+                    (
+                        "tabs",
+                        Node::List(vec![object(
+                            "tab",
+                            &[
+                                ("id", Node::string("t1")),
+                                ("title", Node::string("Tab")),
+                                (
+                                    "placements",
+                                    Node::List(vec![
+                                        placement("p-live", IID),
+                                        placement("p-failed", IID_FAILED),
+                                        placement("p-missing", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
+                                    ]),
+                                ),
+                            ],
+                        )]),
+                    ),
+                ],
+            )]),
+        )],
+    )
+}
+
+fn worker_id() -> WorkerId {
+    WorkerId::new("worker-a").expect("valid worker id")
+}
+
+fn instance() -> InstanceId {
+    InstanceId::new(IID).expect("valid constant iid")
+}
+
+fn model() -> DeckModel {
+    let mut model = DeckModel::default();
+    let worker = worker_id();
+    model.upsert_worker(WorkerConfig::new(
+        worker.clone(),
+        "build-01",
+        LinkState::Direct,
+    ));
+    model
+        .ingest_workspace(&worker, &workspace())
+        .expect("workspace fixture is valid");
+    model
+        .ingest_directory(&worker, &directory())
+        .expect("directory fixture is valid");
+    model
+}
+
+fn node(key: &str, parent: Option<&str>, widget: Widget) -> ViewNode {
+    ViewNode {
+        key: key.to_owned(),
+        parent: parent.map(str::to_owned),
+        widget,
+    }
+}
+
+fn column(gap: u32, grow: bool) -> Widget {
+    Widget::Column { gap, grow }
+}
+
+fn row(gap: u32, grow: bool) -> Widget {
+    Widget::Row { gap, grow }
+}
+
+fn text(text: &str, tone: Tone) -> Widget {
+    Widget::Text {
+        text: text.to_owned(),
+        tone,
+    }
+}
+
+fn button(label: &str, enabled: bool) -> Widget {
+    Widget::Button {
+        label: label.to_owned(),
+        enabled,
+    }
+}
+
+fn input(placeholder: &str, enabled: bool) -> Widget {
+    Widget::Input {
+        placeholder: placeholder.to_owned(),
+        enabled,
+    }
+}
+
+fn demo_tree() -> ViewTree {
+    ViewTree {
+        vocabulary_version: 0,
+        nodes: vec![
+            node("root", None, column(1, true)),
+            node("hero", Some("root"), text("hello", Tone::Default)),
+            node("press", Some("root"), button("Press", true)),
+            node("disabled", Some("root"), button("Disabled", false)),
+            node("field", Some("root"), input("type", true)),
+            node("@ext/tools", Some("root"), column(1, false)),
+            node("tools-text", Some("@ext/tools"), text("tool", Tone::Muted)),
+            node("@ext/workerpanel", Some("root"), column(1, false)),
+            node(
+                "wp-text",
+                Some("@ext/workerpanel"),
+                text("worker", Tone::Muted),
+            ),
+            node("@ext/statusbar", Some("root"), row(1, false)),
+            node(
+                "status-text",
+                Some("@ext/statusbar"),
+                text("status", Tone::Muted),
+            ),
+            node("@ext/unknown", Some("root"), column(1, false)),
+            node(
+                "unknown-text",
+                Some("@ext/unknown"),
+                text("nowhere", Tone::Muted),
+            ),
+        ],
+    }
+}
+
+fn apply_demo(model: &mut DeckModel) {
+    let bytes = encode_tree(&demo_tree());
+    let applied = model
+        .apply_view_tree(&worker_id(), &instance(), &bytes)
+        .expect("worker exists");
+    assert!(matches!(applied, ViewTreeApply::Accepted { .. }));
+}
+
+#[test]
+fn malformed_preserves_the_accepted_baseline_and_shell_content() {
+    let mut model = model();
+    apply_demo(&mut model);
+    let before = model.shell_frame();
+    let baseline = model
+        .viewer_baseline(&instance())
+        .expect("accepted baseline")
+        .clone();
+
+    let applied = model
+        .apply_view_tree(&worker_id(), &instance(), b"")
+        .expect("worker exists");
+
+    assert_eq!(applied, ViewTreeApply::Malformed);
+    assert_eq!(model.viewer_baseline(&instance()), Some(&baseline));
+    assert_eq!(model.shell_frame(), before);
+}
+
+#[test]
+fn incompatible_clears_the_baseline_and_the_next_tree_reconciles_from_empty() {
+    let mut model = model();
+    apply_demo(&mut model);
+    let incompatible = [1, 0];
+    let applied = model
+        .apply_view_tree(&worker_id(), &instance(), &incompatible)
+        .expect("worker exists");
+    assert_eq!(
+        applied,
+        ViewTreeApply::Incompatible {
+            vocabulary_version: 1
+        }
+    );
+    assert!(model.viewer_baseline(&instance()).is_none());
+    assert!(matches!(
+        model.shell_frame().workspace().sessions()[0].tabs()[0].placements()[0].content(),
+        PlacementContent::Incompatible {
+            vocabulary_version: 1
+        }
+    ));
+
+    let bytes = encode_tree(&demo_tree());
+    let reapplied = model
+        .apply_view_tree(&worker_id(), &instance(), &bytes)
+        .expect("worker exists");
+    let ViewTreeApply::Accepted { diff } = reapplied else {
+        panic!("tree is accepted after incompatibility")
+    };
+    assert!(
+        diff.ops.iter().all(|op| matches!(
+            op,
+            DiffOp::CreateNode { .. } | DiffOp::ArrangeChildren { .. }
+        )),
+        "after a cleared baseline there are no updates or destructions: {diff:?}"
+    );
+}
+
+#[test]
+fn surface_projection_separates_surfaces_and_drops_unknown_extensions() {
+    let mut model = model();
+    apply_demo(&mut model);
+    let keys = |surface| {
+        let nodes = model
+            .surface_nodes(&instance(), surface)
+            .expect("surface exists");
+        nodes
+            .iter()
+            .map(|node| node.key.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        keys(ShellSurface::Main),
+        ["root", "hero", "press", "disabled", "field"].map(str::to_owned)
+    );
+    assert_eq!(
+        keys(ShellSurface::Tools),
+        ["@ext/tools", "tools-text"].map(str::to_owned)
+    );
+    assert_eq!(
+        keys(ShellSurface::WorkerPanel),
+        ["@ext/workerpanel", "wp-text"].map(str::to_owned)
+    );
+    assert_eq!(
+        keys(ShellSurface::StatusBar),
+        ["@ext/statusbar", "status-text"].map(str::to_owned)
+    );
+    for surface in [
+        ShellSurface::Main,
+        ShellSurface::Tools,
+        ShellSurface::WorkerPanel,
+        ShellSurface::StatusBar,
+        ShellSurface::Tray,
+    ] {
+        let nodes = model
+            .surface_nodes(&instance(), surface)
+            .unwrap_or_default();
+        assert!(
+            !nodes
+                .iter()
+                .any(|node| node.key.starts_with("@ext/unknown") || node.key == "unknown-text")
+        );
+    }
+}
+
+#[test]
+fn shell_frame_projects_fragments_and_placement_absence() {
+    let mut model = model();
+    apply_demo(&mut model);
+    let frame = model.shell_frame();
+    assert_eq!(frame.title_bar().worker_title(), "build-01");
+    assert_eq!(frame.worker_panel().len(), 1);
+    assert_eq!(frame.tools_panel().len(), 1);
+    assert_eq!(frame.status_bar().len(), 1);
+    let placements = frame.workspace().sessions()[0].tabs()[0].placements();
+    assert!(matches!(
+        placements[0].content(),
+        PlacementContent::Ready { .. }
+    ));
+    assert!(matches!(
+        placements[1].content(),
+        PlacementContent::FailedInstance { .. }
+    ));
+    assert_eq!(placements[2].content(), &PlacementContent::AbsentInstance);
+}
+
+#[test]
+fn disabled_and_wrong_surface_input_produces_no_event() {
+    let mut model = model();
+    apply_demo(&mut model);
+    for (key, want) in [
+        ("disabled", DeckInputError::Disabled),
+        ("hero", DeckInputError::UnsupportedEvent),
+        ("missing", DeckInputError::AbsentTarget),
+    ] {
+        let got = model.route_input(ShellInput::Viewer(ViewerInput::new(
+            instance(),
+            ShellSurface::Main,
+            key,
+            InputEvent::Press,
+        )));
+        assert_eq!(
+            got.err().map(|error| error.code()),
+            Some(want.code()),
+            "key={key}"
+        );
+    }
+    let wrong_surface = model.route_input(ShellInput::Viewer(ViewerInput::new(
+        instance(),
+        ShellSurface::Tools,
+        "press",
+        InputEvent::Press,
+    )));
+    assert_eq!(
+        wrong_surface.err().map(|error| error.code()),
+        Some(DeckInputError::AbsentTarget.code())
+    );
+}
+
+#[test]
+fn enabled_press_and_submit_encode_canonical_viewer_events() {
+    let mut model = model();
+    apply_demo(&mut model);
+    for (key, event) in [
+        ("press", InputEvent::Press),
+        (
+            "field",
+            InputEvent::Submit {
+                text: "hello".to_owned(),
+            },
+        ),
+    ] {
+        let routed = model
+            .route_input(ShellInput::Viewer(ViewerInput::new(
+                instance(),
+                ShellSurface::Main,
+                key,
+                event.clone(),
+            )))
+            .expect("enabled input routes");
+        let crate::InputRoute::Viewer {
+            instance: got_iid,
+            bytes,
+        } = routed
+        else {
+            panic!("viewer input encoded")
+        };
+        assert_eq!(got_iid, instance());
+        let decoded = decode_event(&bytes).expect("canonical bytes decode");
+        assert_eq!(decoded.key, key);
+        assert_eq!(decoded.event, event);
+    }
+}
+
+#[test]
+fn chrome_worker_selection_is_device_local() {
+    let mut model = model();
+    let second = WorkerId::new("worker-b").expect("valid worker id");
+    model.upsert_worker(WorkerConfig::new(
+        second.clone(),
+        "laptop",
+        LinkState::Relay,
+    ));
+    let routed = model.route_input(ShellInput::Chrome(ChromeInput::SelectWorker(second)));
+    assert!(matches!(routed, Ok(crate::InputRoute::Chrome(_))));
+    let frame = model.shell_frame();
+    assert_eq!(frame.title_bar().worker_title(), "laptop");
+    assert_eq!(
+        frame
+            .workers()
+            .iter()
+            .filter(|worker| worker.active())
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn model_error_codes_are_stable() {
+    for (error, want) in [
+        (
+            crate::DeckModelError::InvalidWorkspaceSnapshot,
+            "deck.invalid_workspace_snapshot",
+        ),
+        (
+            crate::DeckModelError::InvalidDirectorySnapshot,
+            "deck.invalid_directory_snapshot",
+        ),
+        (crate::DeckModelError::UnknownWorker, "deck.unknown_worker"),
+        (
+            crate::DeckModelError::UnknownInstance,
+            "deck.unknown_instance",
+        ),
+        (
+            crate::DeckModelError::ReconcileFailed(lattice_view_tree::ViewTreeError::RootCount),
+            "deck.reconcile_failed",
+        ),
+    ] {
+        assert_eq!(error.code(), want);
+    }
+    for (error, want) in [
+        (DeckInputError::LinkUnusable, "deck.input_link_unusable"),
+        (
+            DeckInputError::InstanceNotLive,
+            "deck.input_instance_not_live",
+        ),
+    ] {
+        assert_eq!(error.code(), want);
+    }
+}
+
+/// Tree with pressable extension content in every declared point.
+fn ext_tree() -> ViewTree {
+    ViewTree {
+        vocabulary_version: 0,
+        nodes: vec![
+            node("root", None, column(1, true)),
+            node("press", Some("root"), button("Press", true)),
+            node("@ext/tools", Some("root"), column(1, false)),
+            node("tool-btn", Some("@ext/tools"), button("Tool", true)),
+            node("@ext/statusbar", Some("root"), row(1, false)),
+            node("status-btn", Some("@ext/statusbar"), button("Status", true)),
+            node("@ext/tray", Some("root"), column(1, false)),
+            node("tray-icon", Some("@ext/tray"), text("icon", Tone::Muted)),
+            node("tray-item", Some("@ext/tray"), button("Item", true)),
+        ],
+    }
+}
+
+fn apply_tree(model: &mut DeckModel, iid: &str, tree: &ViewTree) {
+    let instance = InstanceId::new(iid).expect("valid constant iid");
+    let bytes = encode_tree(tree);
+    let applied = model
+        .apply_view_tree(&worker_id(), &instance, &bytes)
+        .expect("worker exists");
+    assert!(matches!(applied, ViewTreeApply::Accepted { .. }));
+}
+
+fn press(iid: &str, surface: ShellSurface, key: &str) -> ShellInput {
+    ShellInput::Viewer(ViewerInput::new(
+        InstanceId::new(iid).expect("valid constant iid"),
+        surface,
+        key,
+        InputEvent::Press,
+    ))
+}
+
+fn model_with_directory(directory: Node) -> DeckModel {
+    let mut model = DeckModel::default();
+    let worker = worker_id();
+    model.upsert_worker(WorkerConfig::new(
+        worker.clone(),
+        "build-01",
+        LinkState::Direct,
+    ));
+    model
+        .ingest_workspace(&worker, &workspace())
+        .expect("workspace fixture is valid");
+    model
+        .ingest_directory(&worker, &directory)
+        .expect("directory fixture is valid");
+    model
+}
+
+#[test]
+fn set_link_updates_only_the_link_and_preserves_all_worker_state() {
+    let mut model = model();
+    apply_demo(&mut model);
+    let routed = model.route_input(ShellInput::Chrome(ChromeInput::FocusPlacement {
+        placement_id: "p-live".to_owned(),
+    }));
+    assert!(routed.is_ok());
+    let before = model.shell_frame();
+    let baseline = model
+        .viewer_baseline(&instance())
+        .expect("accepted baseline")
+        .clone();
+
+    model
+        .set_link(&worker_id(), LinkState::Relay)
+        .expect("worker exists");
+
+    let after = model.shell_frame();
+    assert_eq!(after.title_bar().link(), LinkState::Relay);
+    assert_eq!(model.viewer_baseline(&instance()), Some(&baseline));
+    assert_eq!(after.workspace(), before.workspace());
+    assert_eq!(after.tools_panel(), before.tools_panel());
+    assert_eq!(after.worker_panel(), before.worker_panel());
+    assert_eq!(after.status_bar(), before.status_bar());
+
+    assert_eq!(
+        model.set_link(
+            &WorkerId::new("missing").expect("valid worker id"),
+            LinkState::Direct
+        ),
+        Err(crate::DeckModelError::UnknownWorker)
+    );
+}
+
+#[test]
+fn reupserting_a_worker_merges_metadata_without_wiping_state() {
+    let mut model = model();
+    apply_demo(&mut model);
+    let baseline = model
+        .viewer_baseline(&instance())
+        .expect("accepted baseline")
+        .clone();
+
+    model.upsert_worker(WorkerConfig::new(
+        worker_id(),
+        "renamed",
+        LinkState::Connecting,
+    ));
+
+    let frame = model.shell_frame();
+    assert_eq!(frame.title_bar().worker_title(), "renamed");
+    assert_eq!(frame.title_bar().link(), LinkState::Connecting);
+    assert_eq!(model.viewer_baseline(&instance()), Some(&baseline));
+    assert!(matches!(
+        frame.workspace().sessions()[0].tabs()[0].placements()[0].content(),
+        PlacementContent::Ready { .. }
+    ));
+}
+
+#[test]
+fn unusable_link_refuses_viewer_input_and_usable_link_admits_it() {
+    let mut model = model();
+    apply_demo(&mut model);
+    for link in [LinkState::Offline, LinkState::Error, LinkState::Connecting] {
+        model.set_link(&worker_id(), link).expect("worker exists");
+        let got = model.route_input(press(IID, ShellSurface::Main, "press"));
+        assert_eq!(got, Err(DeckInputError::LinkUnusable), "link={link:?}");
+    }
+    for link in [LinkState::Direct, LinkState::Relay] {
+        model.set_link(&worker_id(), link).expect("worker exists");
+        let got = model.route_input(press(IID, ShellSurface::Main, "press"));
+        assert!(
+            matches!(got, Ok(crate::InputRoute::Viewer { .. })),
+            "link={link:?}"
+        );
+    }
+}
+
+#[test]
+fn non_live_or_missing_instance_records_refuse_viewer_input() {
+    let mut model = model();
+    apply_tree(&mut model, IID_FAILED, &demo_tree());
+    assert_eq!(
+        model.route_input(press(IID_FAILED, ShellSurface::Main, "press")),
+        Err(DeckInputError::InstanceNotLive)
+    );
+
+    // No directory record at all: the model cannot prove liveness, so the
+    // fail-closed boundary refuses.
+    let orphan = "cccccccccccccccccccccccccccccccc";
+    assert_eq!(
+        model.route_input(press(orphan, ShellSurface::Main, "press")),
+        Err(DeckInputError::InstanceNotLive)
+    );
+}
+
+#[test]
+fn focus_ineligible_extension_input_is_absent() {
+    let directory = Node::Map(BTreeMap::from([(
+        IID.to_owned(),
+        record("running", "pane", &["tools"]),
+    )]));
+    let mut model = model_with_directory(directory);
+    apply_tree(&mut model, IID, &ext_tree());
+
+    // A pane-mode instance without focus is ineligible: nothing renders.
+    assert_eq!(
+        model.route_input(press(IID, ShellSurface::Tools, "tool-btn")),
+        Err(DeckInputError::AbsentTarget)
+    );
+    assert!(model.shell_frame().tools_panel().is_empty());
+
+    // Focusing the instance placement makes the same input routable.
+    let routed = model.route_input(ShellInput::Chrome(ChromeInput::FocusPlacement {
+        placement_id: "p-live".to_owned(),
+    }));
+    assert!(routed.is_ok());
+    assert!(matches!(
+        model.route_input(press(IID, ShellSurface::Tools, "tool-btn")),
+        Ok(crate::InputRoute::Viewer { .. })
+    ));
+}
+
+#[test]
+fn undeclared_extension_input_is_absent() {
+    let directory = Node::Map(BTreeMap::from([(
+        IID.to_owned(),
+        record("running", "worker", &["statusbar"]),
+    )]));
+    let mut model = model_with_directory(directory);
+    apply_tree(&mut model, IID, &ext_tree());
+    assert_eq!(
+        model.route_input(press(IID, ShellSurface::Tools, "tool-btn")),
+        Err(DeckInputError::AbsentTarget)
+    );
+}
+
+fn tray_directory() -> Node {
+    Node::Map(BTreeMap::from([(
+        IID.to_owned(),
+        record("running", "worker", &["tray"]),
+    )]))
+}
+
+fn tree_with_tray(mut tray_nodes: Vec<ViewNode>) -> ViewTree {
+    let mut nodes = vec![
+        node("root", None, column(1, true)),
+        node("press", Some("root"), button("Press", true)),
+    ];
+    nodes.append(&mut tray_nodes);
+    ViewTree {
+        vocabulary_version: 0,
+        nodes,
+    }
+}
+
+#[test]
+fn valid_tray_fragment_routes_menu_input() {
+    let mut model = model_with_directory(tray_directory());
+    apply_tree(&mut model, IID, &ext_tree());
+    assert!(matches!(
+        model.route_input(press(IID, ShellSurface::Tray, "tray-item")),
+        Ok(crate::InputRoute::Viewer { .. })
+    ));
+}
+
+#[test]
+fn tray_shape_violations_render_nothing_and_refuse_input() {
+    let cases: Vec<(&str, Vec<ViewNode>)> = vec![
+        (
+            "root is not a column",
+            vec![
+                node("@ext/tray", Some("root"), row(1, false)),
+                node("tray-icon", Some("@ext/tray"), text("icon", Tone::Muted)),
+                node("tray-item", Some("@ext/tray"), button("Item", true)),
+            ],
+        ),
+        (
+            "first child is not the text icon",
+            vec![
+                node("@ext/tray", Some("root"), column(1, false)),
+                node("tray-item", Some("@ext/tray"), button("Item", true)),
+                node("tray-icon", Some("@ext/tray"), text("icon", Tone::Muted)),
+            ],
+        ),
+        (
+            "a menu entry is not a button",
+            vec![
+                node("@ext/tray", Some("root"), column(1, false)),
+                node("tray-icon", Some("@ext/tray"), text("icon", Tone::Muted)),
+                node(
+                    "tray-item",
+                    Some("@ext/tray"),
+                    text("not a button", Tone::Muted),
+                ),
+            ],
+        ),
+        (
+            "a nested submenu column exists below the root",
+            vec![
+                node("@ext/tray", Some("root"), column(1, false)),
+                node("tray-icon", Some("@ext/tray"), text("icon", Tone::Muted)),
+                node("tray-item", Some("@ext/tray"), button("Item", true)),
+                node("tray-sub", Some("@ext/tray"), column(1, false)),
+                node("tray-nested", Some("tray-sub"), button("Nested", true)),
+            ],
+        ),
+    ];
+    for (case, tray_nodes) in cases {
+        let mut model = model_with_directory(tray_directory());
+        apply_tree(&mut model, IID, &tree_with_tray(tray_nodes));
+        assert_eq!(
+            model.route_input(press(IID, ShellSurface::Tray, "tray-item")),
+            Err(DeckInputError::AbsentTarget),
+            "case: {case}"
+        );
+    }
+}
+
+#[test]
+fn shape_invalid_extension_fragments_render_nothing() {
+    // A Column below the statusbar root violates the statusbar shape.
+    // An Input inside the tools fragment violates EX-13 everywhere.
+    let tree = ViewTree {
+        vocabulary_version: 0,
+        nodes: vec![
+            node("root", None, column(1, true)),
+            node("press", Some("root"), button("Press", true)),
+            node("@ext/tools", Some("root"), column(1, false)),
+            node("tool-field", Some("@ext/tools"), input("type", true)),
+            node("@ext/statusbar", Some("root"), row(1, false)),
+            node("status-col", Some("@ext/statusbar"), column(1, false)),
+            node(
+                "status-text",
+                Some("status-col"),
+                text("status", Tone::Muted),
+            ),
+        ],
+    };
+    let mut model = model();
+    apply_tree(&mut model, IID, &tree);
+    let frame = model.shell_frame();
+    assert!(frame.tools_panel().is_empty());
+    assert!(frame.status_bar().is_empty());
+    assert_eq!(
+        model.route_input(press(IID, ShellSurface::Tools, "tool-field")),
+        Err(DeckInputError::AbsentTarget)
+    );
+}
+
+#[test]
+fn view_trees_for_instances_outside_the_directory_are_refused_and_not_tracked() {
+    let mut model = model();
+    let orphan = InstanceId::new("cccccccccccccccccccccccccccccccc").expect("valid iid");
+    let bytes = encode_tree(&demo_tree());
+    assert_eq!(
+        model.apply_view_tree(&worker_id(), &orphan, &bytes),
+        Err(crate::DeckModelError::UnknownInstance)
+    );
+    assert!(model.viewer_baseline(&orphan).is_none());
+    assert_eq!(model.tracked_viewers(), 0);
+}
+
+#[test]
+fn directory_replacement_discards_baselines_of_departed_instances() {
+    let mut model = model();
+    apply_demo(&mut model);
+    assert_eq!(model.tracked_viewers(), 1);
+    let only_failed = Node::Map(BTreeMap::from([(
+        IID_FAILED.to_owned(),
+        instance_record("failed"),
+    )]));
+    model
+        .ingest_directory(&worker_id(), &only_failed)
+        .expect("directory fixture is valid");
+    assert_eq!(model.tracked_viewers(), 0);
+    assert!(model.viewer_baseline(&instance()).is_none());
+}
+
+fn submit(iid: &str, text: &str) -> ShellInput {
+    ShellInput::Viewer(ViewerInput::new(
+        InstanceId::new(iid).expect("valid constant iid"),
+        ShellSurface::Main,
+        "input",
+        InputEvent::Submit {
+            text: text.to_owned(),
+        },
+    ))
+}
+
+fn placement_notice(model: &DeckModel) -> Option<crate::InputNotice> {
+    model.shell_frame().workspace().sessions()[0].tabs()[0].placements()[0]
+        .notice()
+        .cloned()
+}
+
+#[test]
+fn refused_input_leaves_a_notice_until_dismissed() {
+    let mut model = model();
+    apply_demo(&mut model);
+    model
+        .set_link(&worker_id(), LinkState::Offline)
+        .expect("worker exists");
+    assert_eq!(
+        model.route_input(submit(IID, "")),
+        Err(DeckInputError::LinkUnusable)
+    );
+    let notice = placement_notice(&model).expect("refusal is visible");
+    assert_eq!(notice.kind(), crate::NoticeKind::LinkLost);
+    assert_eq!(notice.count(), 1);
+    assert_eq!(notice.labels(), ["(empty line)"]);
+
+    // The notice survives a reconnect (FB-13).
+    model
+        .set_link(&worker_id(), LinkState::Direct)
+        .expect("worker exists");
+    assert!(placement_notice(&model).is_some());
+
+    model
+        .route_input(ShellInput::Chrome(ChromeInput::DismissNotice {
+            instance: instance(),
+        }))
+        .expect("dismiss is chrome behavior");
+    assert!(placement_notice(&model).is_none());
+}
+
+#[test]
+fn notice_keeps_the_last_three_labels_and_flags_overflow() {
+    let mut model = model();
+    apply_demo(&mut model);
+    // An absent node key is refused with a stable code, not a link loss.
+    for key in ["a", "b", "c", "d"] {
+        let got = model.route_input(press(IID, ShellSurface::Main, key));
+        assert_eq!(got, Err(DeckInputError::AbsentTarget));
+    }
+    let notice = placement_notice(&model).expect("refusal is visible");
+    assert_eq!(
+        notice.kind(),
+        crate::NoticeKind::Refused {
+            code: "deck.input_absent_target"
+        }
+    );
+    assert_eq!(notice.count(), 4);
+    assert_eq!(notice.labels(), ["b", "c", "d"]);
+    assert!(notice.more());
+}
+
+#[test]
+fn accepted_input_and_unknown_instances_leave_no_notice() {
+    let mut model = model();
+    apply_demo(&mut model);
+    assert!(
+        model
+            .route_input(press(IID, ShellSurface::Main, "press"))
+            .is_ok()
+    );
+    assert!(placement_notice(&model).is_none());
+    let orphan = "cccccccccccccccccccccccccccccccc";
+    assert!(
+        model
+            .route_input(press(orphan, ShellSurface::Main, "press"))
+            .is_err()
+    );
+    assert_eq!(model.tracked_notices(), 0);
+}
