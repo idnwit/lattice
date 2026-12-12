@@ -12,6 +12,7 @@ use crate::{
     validate_handle_event_bytes, validate_init_params_v1, validate_intent, validate_render_env,
     validate_state_bytes,
 };
+use crate::{AppIntentMethod, parse_app_intent_method};
 
 const ID_A: &str = "00000000000000000000000000000000";
 const ID_B: &str = "11111111111111111111111111111111";
@@ -760,6 +761,10 @@ fn stable_validation_error_codes_are_exact() {
             "wasm_runtime.invalid_method_segment",
         ),
         (
+            WasmRuntimeError::InvalidWireMethod,
+            "wasm_runtime.invalid_wire_method",
+        ),
+        (
             WasmRuntimeError::InvalidIdEncoding { field: "instance" },
             "wasm_runtime.invalid_id_encoding",
         ),
@@ -824,4 +829,120 @@ fn stable_lifecycle_error_codes_are_exact() {
     for (error, want) in cases {
         assert_eq!(error.code(), want, "case={want}");
     }
+}
+
+#[test]
+fn app_intent_method_parses_valid_wire_methods() {
+    let parsed = parse_app_intent_method(&format!("app.echo.{ID_A}.echo")).expect("valid");
+    assert_eq!(
+        parsed,
+        AppIntentMethod {
+            app_id: "echo".to_owned(),
+            iid: lattice_workspace::InstanceId::new(ID_A).expect("valid id"),
+            action: "echo".to_owned(),
+        },
+        "case=single-app-id"
+    );
+
+    let parsed =
+        parse_app_intent_method(&format!("app.vendor2.sub_app.deep9.{ID_B}.run_1")).expect("valid");
+    assert_eq!(parsed.app_id, "vendor2.sub_app.deep9", "case=multi-segment");
+    assert_eq!(parsed.iid.as_str(), ID_B, "case=multi-segment");
+    assert_eq!(parsed.action, "run_1", "case=multi-segment");
+
+    let parsed = parse_app_intent_method(&format!("app.0.{ID_A}.0")).expect("valid");
+    assert_eq!(parsed.app_id, "0", "case=digit-start");
+    assert_eq!(parsed.action, "0", "case=digit-start");
+}
+
+#[test]
+fn app_intent_method_rejects_structure_violations() {
+    for (name, method) in [
+        ("empty", String::new()),
+        ("missing-action", format!("app.echo.{ID_A}")),
+        ("missing-iid-and-action", "app.echo".to_owned()),
+        ("namespace-only", "app".to_owned()),
+        ("wrong-namespace", format!("test.echo.{ID_A}.run")),
+        ("uppercase-namespace", format!("App.echo.{ID_A}.run")),
+        ("leading-dot", format!(".app.echo.{ID_A}.run")),
+        ("trailing-dot", format!("app.echo.{ID_A}.run.")),
+        ("empty-middle-segment", format!("app..echo.{ID_A}.run")),
+        ("double-dot-before-iid", format!("app.echo..{ID_A}.run")),
+    ] {
+        assert_eq!(
+            parse_app_intent_method(&method),
+            Err(WasmRuntimeError::InvalidWireMethod),
+            "case={name}"
+        );
+    }
+}
+
+#[test]
+fn app_intent_method_rejects_bad_app_id_grammar() {
+    for (name, method) in [
+        ("uppercase", format!("app.Echo.{ID_A}.run")),
+        ("hyphen", format!("app.my-app.{ID_A}.run")),
+        ("underscore-start", format!("app._echo.{ID_A}.run")),
+        ("nonascii", format!("app.{id}.{ID_A}.run", id = "\u{e5}cho")),
+        ("multi-uppercase", format!("app.echo.Core.{ID_A}.run")),
+    ] {
+        assert_eq!(
+            parse_app_intent_method(&method),
+            Err(WasmRuntimeError::InvalidMethodSegment),
+            "case={name}"
+        );
+    }
+}
+
+#[test]
+fn app_intent_method_rejects_invalid_iid() {
+    for (name, iid) in [
+        ("too-short", "0".repeat(31)),
+        ("too-long", "0".repeat(33)),
+        ("uppercase-hex", "A".repeat(32)),
+        ("nonhex", "g".repeat(32)),
+        ("underscore", "_".repeat(32)),
+    ] {
+        let method = format!("app.echo.{iid}.run");
+        assert_eq!(
+            parse_app_intent_method(&method),
+            Err(WasmRuntimeError::InvalidIdEncoding { field: "iid" }),
+            "case={name}"
+        );
+    }
+}
+
+#[test]
+fn app_intent_method_validates_action_last() {
+    let long_action = "a".repeat(MAX_METHOD_BYTES + 1);
+    let method = format!("app.echo.{ID_A}.{long_action}");
+    assert_eq!(
+        parse_app_intent_method(&method),
+        Err(WasmRuntimeError::Bound {
+            what: "method-bytes"
+        }),
+        "case=over-bound-action"
+    );
+    let method = format!("app.echo.{ID_A}.Run");
+    assert_eq!(
+        parse_app_intent_method(&method),
+        Err(WasmRuntimeError::InvalidMethodSegment),
+        "case=uppercase-action"
+    );
+    let method = format!("app.echo.{ID_A}._run");
+    assert_eq!(
+        parse_app_intent_method(&method),
+        Err(WasmRuntimeError::InvalidMethodSegment),
+        "case=underscore-start-action"
+    );
+}
+
+#[test]
+fn app_intent_method_has_no_app_id_length_bound() {
+    let long_id = "a".repeat(MAX_METHOD_BYTES * 4);
+    let method = format!("app.{long_id}.{ID_A}.run");
+    assert!(
+        parse_app_intent_method(&method).is_ok(),
+        "case=long-app-id-pm11-app-owned"
+    );
 }

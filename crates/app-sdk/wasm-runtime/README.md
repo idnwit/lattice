@@ -40,6 +40,20 @@ events, and guest error strings. [`decode_state_bytes`] additionally decodes
 the canonical complete root state node through a caller-supplied sync schema
 registry; app-owned schema meaning stays outside this crate.
 
+## Wire methods
+
+[`parse_app_intent_method`] parses one app intent wire method under PM-7 and
+PM-8 of `docs/specs/app_sdk/13-platform-methods.md`: the shape
+`app.<app-id>.<iid>.<action>`, where `<action>` is the final segment,
+`<iid>` the penultimate segment (validated as ID-25), and `<app-id>` one or
+more nonempty PM-1 segments joined canonically with `.`. The returned
+[`AppIntentMethod`] carries the canonical application id, a validated
+`InstanceId`, and the action segment. The final action segment is validated
+with the same helper guests face (`MAX_METHOD_BYTES` per PM-11), while the
+application id carries no byte bound here because PM-11 leaves that bound to
+the owning app specification. Structural failures report the stable
+`wasm_runtime.invalid_wire_method` code.
+
 ## IntentResult
 
 [`IntentResult`] variant order is normative and append-only: `0 = Ok` and
