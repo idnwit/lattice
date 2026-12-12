@@ -1,0 +1,26 @@
+[package]
+name = "lattice-sync-channel"
+description = "Binding of owner and replica engines to RPC channel streams"
+readme = "README.md"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+lattice-reliable-contract.workspace = true
+lattice-rpc.workspace = true
+lattice-sync-owner.workspace = true
+lattice-sync-replica.workspace = true
+lattice-sync-wire.workspace = true
+bytes.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros"] }
+
+[dev-dependencies]
+lattice-link-contract.workspace = true
+lattice-sync-state.workspace = true
+
+[lints]
+workspace = true

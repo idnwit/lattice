@@ -24,7 +24,7 @@ flowchart LR
 |---|---|---|
 | R1 | Transport platform | done: authenticated hybrid relay/direct transport and QUIC landed |
 | R2 | RPC, streams, and CLI-based pairing | done: RPC, pairing persistence, node runtime, and CLI probe harness landed |
-| R3 | Data-sync platform | todo |
+| R3 | Data-sync platform | done: typed state tree, wire codec, owner/replica engines, memory journal boundary, and RPC channel binding landed |
 | R4 | UI platform and WASM-generated UI demo | todo |
 | R5 | WASM runtime, app runtime, and app SDK | todo |
 | R6 | First complete deck-relay-worker PoC | todo |
@@ -109,16 +109,18 @@ Contract stack: [specs/core/04-sync-protocol.md](specs/core/04-sync-protocol.md)
 | R3.2 | Snapshot and journal model | Consumers can join from snapshots and resume from bounded journal offsets |
 | R3.3 | Sans-IO sync engine | Replication logic is deterministic and independent of transport I/O |
 | R3.4 | Corruption and desync detection | Gaps, type mismatch, unknown domain versions, and bound violations produce defined desync behavior |
-| R3.5 | Storage boundary | Durable journals and snapshots have explicit ownership and atomic writes |
+| R3.5 | Storage boundary | Journal ownership sits behind an explicit storage boundary; R3 uses memory-only state and journal storage while durable journal and snapshot writes wait for the worker host spec |
 | R3.6 | Sync-over-RPC binding | One RPC channel carries exactly one sync stream using `hello`, `snapshot`, `delta`, and `resync` |
 
 Exit criteria:
 
-1. Two replicas converge after concurrent changes in a deterministic test.
+1. Two replicas converge after interleaved owner changes in a deterministic test.
 2. A disconnected replica resumes from journal-only deltas when its watermark is covered.
 3. A replica whose journal window is missed receives a snapshot and converges.
 4. Corruption or desync produces the specified `resync` recovery path.
 5. The sync core passes invariant and property tests.
+
+Current state: done. `lattice-sync-state`, `lattice-sync-wire`, `lattice-sync-owner`, `lattice-sync-replica`, and `lattice-sync-channel` implement the sync core and RPC binding. Deterministic integration tests cover two-replica convergence, journal resume, snapshot fallback, corruption/resync, reset precedence, transport failure cleanup, and bounded overflow; fixed-seed proptests cover canonical encoding, apply determinism/atomicity, journal eviction/resume, and resync convergence. R3 storage is memory-only behind the owner journal boundary; durable ownership is deferred to the worker host milestone.
 
 The sync core remains transport-agnostic; only the binding in R3.6 knows RPC.
 

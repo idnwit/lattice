@@ -18,11 +18,11 @@ flowchart TB
 sequenceDiagram
     participant R as Replica (deck)
     participant O as Owner (worker)
-    R->>O: hello(stream, schema_version, last_seq)
-    alt journal covers last_seq
+    R->>O: hello(stream, incarnation, schema_version, last_seq)
+    alt journal covers last_seq in incarnation
         O->>R: delta(last_seq+1 …) missing deltas only
-    else journal trimmed or last_seq = 0
-        O->>R: snapshot(seq, payload)
+    else incarnation mismatch, journal trimmed, or last_seq = 0
+        O->>R: snapshot(seq, incarnation, payload)
         O->>R: delta(seq+1 …) live
     end
 ```
@@ -46,7 +46,7 @@ Framed on the channel per [03-rpc.md](03-rpc.md); exact encoding postcard per th
 | Message | Direction | Carries | Meaning |
 |---|---|---|---|
 | `hello(stream, incarnation, schema_version, last_seq)` | replica → owner | stream name + u64 + u32 + u64 | channel open; `last_seq` = highest contiguous applied seq in `incarnation`, `0` = nothing applied |
-| `snapshot(seq, payload)` | owner → replica | watermark seq + full state tree | complete state at `seq` |
+| `snapshot(seq, incarnation, payload)` | owner → replica | watermark seq + owner incarnation + full state tree | complete state at `seq` in `incarnation` |
 | `delta(seq, ops)` | owner → replica | u64 seq + op batch | consecutive seq per stream |
 | `resync` | replica → owner | — | declares desync, requests fresh snapshot |
 
@@ -54,6 +54,23 @@ Framed on the channel per [03-rpc.md](03-rpc.md); exact encoding postcard per th
 - SP-9: Concrete stream instances (workspace tree, terminal output, …) are registered by app and product specs, not here.
 - SP-32: Stream names are path-like `/`-separated segments, unique per owner while live.
 - SP-33: A stream is live while its owning instance or worker scope lives; ending that owner ends the stream by closing the channel.
+- SP-83: A stream name is exactly one leading `/` followed by one or more non-empty segments joined by single `/` characters, with no trailing slash.
+- SP-84: A stream-name segment is lowercase ASCII letters, digits, `-`, and `_`, starting with a letter or digit.
+- SP-85: A stream name is at most `MAX_STREAM_NAME_BYTES` long, and a `hello` violating SP-83, SP-84, or this bound resets the channel as an incompatible peer.
+- SP-95: The `incarnation` of a `snapshot` is the owner's current stream incarnation at emission.
+- SP-96: A valid snapshot is the only way a replica learns or adopts an incarnation.
+- SP-97: A `delta` carries no incarnation because continuity is established per channel and channels are never reused.
+- SP-98: Incarnation `0` in a replica `hello` means the replica holds no confirmed incarnation.
+
+## Wire encoding
+
+- SP-86: Channel messages encode as enum `SyncMessage` with exactly these variants in this order — `0 = hello { stream: string, incarnation: u64, schema_version: u32, last_seq: u64 }`, `1 = snapshot { seq: u64, incarnation: u64, payload: bytes }`, `2 = delta { seq: u64, ops: bytes }`, `3 = resync` — normative byte-for-byte for independent implementations.
+- SP-101: Canonical postcard means minimal varints and no trailing bytes, and a non-canonical encoding is malformed and resets the channel.
+- SP-87: The `payload` of `snapshot` is the canonical encoding of the state tree and the `ops` of `delta` the canonical encoding of the op batch, both per [04-sync-state.md](04-sync-state.md).
+
+| Constant | Meaning | Value |
+|---|---|---|
+| `MAX_STREAM_NAME_BYTES` | largest stream name in bytes | code const |
 
 ## Failure classes
 

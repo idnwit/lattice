@@ -1,0 +1,109 @@
+exports = ["state", "wire", "owner", "replica", "channel"]
+[[brick]]
+name = "state"
+members = ["path:state/"]
+desc = "Pure replicated state tree: node types, paths, ops, validation, canonical encoding"
+
+[[brick]]
+name = "wire"
+members = ["path:wire/"]
+desc = "SyncMessage postcard envelope codec for sync channels"
+
+[[brick]]
+name = "owner"
+members = ["path:owner/"]
+desc = "Sans-IO owner engine: journal, snapshots, hello and resync handling"
+
+[[brick]]
+name = "replica"
+members = ["path:replica/"]
+desc = "Sans-IO replica engine: phases, watermark, desync detection"
+
+[[brick]]
+name = "channel"
+members = ["path:channel/"]
+desc = "Binding of owner and replica engines to RPC channel streams"
+
+[[rule]]
+from = "owner"
+to = "wire"
+reason = "the owner engine emits and parses wire messages"
+
+[[rule]]
+from = "owner"
+to = "state"
+reason = "the owner applies ops to its authoritative state tree"
+
+[[rule]]
+from = "replica"
+to = "wire"
+reason = "the replica engine parses and emits wire messages"
+
+[[rule]]
+from = "replica"
+to = "state"
+reason = "the replica applies ops to its replicated state tree"
+
+[[rule]]
+from = "channel"
+to = "owner"
+reason = "the channel binding drives the owner engine"
+
+[[rule]]
+from = "channel"
+to = "replica"
+reason = "the channel binding drives the replica engine"
+
+[[rule]]
+from = "channel"
+to = "wire"
+reason = "the channel binding frames wire messages on RPC streams"
+
+[[rule]]
+from = "channel"
+to = "state"
+kinds = ["uses"]
+scope = "test"
+reason = "channel integration tests may construct state fixtures"
+
+[[link]]
+from = "owner"
+to = "wire"
+reason = "owner emits snapshot and delta messages and parses hello and resync"
+
+[[link]]
+from = "owner"
+to = "state"
+reason = "owner applies op batches to the authoritative tree"
+
+[[link]]
+from = "replica"
+to = "wire"
+reason = "replica parses snapshot and delta and emits hello and resync"
+
+[[link]]
+from = "replica"
+to = "state"
+reason = "replica applies op batches to the replicated tree"
+
+[[link]]
+from = "channel"
+to = "owner"
+reason = "channel binding owns owner engine instances per served stream"
+
+[[link]]
+from = "channel"
+to = "replica"
+reason = "channel binding owns replica engine instances per subscription"
+
+[[link]]
+from = "channel"
+to = "wire"
+reason = "channel binding encodes and decodes framed SyncMessage payloads"
+
+[[link]]
+from = "channel"
+to = "state"
+kinds = ["uses"]
+scope = "test"
+reason = "channel integration tests construct state ops and schema fixtures"
