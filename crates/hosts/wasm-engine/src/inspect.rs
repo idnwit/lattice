@@ -254,3 +254,24 @@ fn is_type_only_instance(engine: &Engine, instance: &ComponentInstance) -> bool 
     }
     any
 }
+
+#[cfg(test)]
+mod tests {
+    use super::bounded_import_name;
+
+    #[test]
+    fn short_import_name_is_unchanged() {
+        assert_eq!(bounded_import_name("evil"), "evil");
+    }
+
+    #[test]
+    fn long_import_name_is_bounded_on_utf8_boundary_and_hashed() {
+        let mut name = "x".repeat(127);
+        name.push('é');
+        name.push_str(&"y".repeat(128));
+        let bounded = bounded_import_name(&name);
+        assert!(bounded.len() < 160, "case=bounded len={}", bounded.len());
+        assert!(bounded.starts_with(&"x".repeat(127)), "case=prefix");
+        assert!(bounded.contains("#fnv1a64:"), "case=hash");
+    }
+}

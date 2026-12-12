@@ -19,8 +19,8 @@ pub(crate) struct HostState {
     pub(crate) limits: InstanceResourceLimits,
 }
 
-/// Exact v1 resource limiter for the one top-level component instance in a
-/// store.
+/// Resource limiter for the adapter policy of one top-level component
+/// instance in a store.
 ///
 /// Wasmtime's `StoreLimits::memory_size` is documented as a per-memory cap:
 /// with several memories it can be multiplied. This limiter therefore allows
@@ -193,7 +193,7 @@ impl WasmEngine {
     /// Compilation happens once per component; the returned artifact
     /// instantiates any number of independent runner instances. Inspection
     /// rejects every runtime import fail-closed and validates the exact
-    /// required v1 export set of the runner world before instantiation.
+    /// required v1 export signatures of the runner world before instantiation.
     ///
     /// # Errors
     ///
@@ -274,9 +274,19 @@ pub(crate) fn new_store(
 /// for that one case.
 pub(crate) fn classify_instantiation_error(error: wasmtime::Error) -> WasmEngineError {
     let is_resource_failure = error.chain().any(|cause| {
-        cause.downcast_ref::<wasmtime::Trap>().is_some()
+        if cause.downcast_ref::<wasmtime::Trap>().is_some()
             || cause.downcast_ref::<ResourceLimitExceeded>().is_some()
-            || cause.to_string().starts_with("resource limit exceeded")
+        {
+            return true;
+        }
+        let message = cause.to_string();
+        message
+            .strip_prefix("resource limit exceeded: ")
+            .is_some_and(|resource| {
+                resource.starts_with("instance count too high")
+                    || resource.starts_with("table count too high")
+                    || resource.starts_with("memory count too high")
+            })
     });
     if is_resource_failure {
         WasmEngineError::Trap

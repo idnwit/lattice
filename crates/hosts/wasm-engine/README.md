@@ -75,16 +75,18 @@ never disarms time enforcement while an artifact or instance remains.
 Memory and cardinality use wasmtime's store-level `ResourceLimiter`
 semantics. This adapter creates exactly one top-level component instance in
 each store, so those limits are the aggregate for that component instance,
-including every nested core instance it creates. The exact v1 cardinalities
+including every nested core instance it creates. The adapter cardinalities
 are one core instance, one table, and one linear memory per store; tables
 are additionally capped at 1024 elements each. Wasmtime documents its
 convenience `StoreLimits::memory_size` as a per-memory cap, which could be
 multiplied by multiple memories. Lattice instead allows only one memory in
 the whole store and disables the multi-memory proposal during compilation,
 so `memory_bytes` is exact both per memory and in aggregate. The limiter is
-consulted for initial memory/table allocation as well as growth. Exceeding
-any limit ends instantiation or invocation as a catchable `trap`, never the
-host (WR-24).
+consulted for initial memory/table allocation as well as growth. These are
+guest-resource caps reported through `ResourceLimiter`; wasmtime's own host
+metadata and embedder allocations are outside that interface. Exceeding any
+limit ends instantiation or invocation as a catchable `trap`, never the host
+(WR-24).
 
 ## Failure semantics
 
