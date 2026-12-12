@@ -35,6 +35,12 @@ tags = ["lib", "platform"]
 path = "crates/app-sdk"
 desc = "App-facing contracts shared by deck, worker, and app guests"
 
+[[brick]]
+name = "apps"
+tags = ["lib"]
+path = "crates/apps"
+desc = "Built-in WASM app packages and shared app logic"
+
 [[complexity]]
 bricks = "*"
 cognitive = 15
@@ -94,6 +100,24 @@ from = "app-sdk"
 to = "sync"
 kinds = ["uses", "implements"]
 reason = "app-sdk contracts implement sync object schemas and validate canonical state trees"
+
+[[rule]]
+from = "apps"
+to = "app-sdk"
+kinds = ["uses"]
+reason = "demo viewers and runners use app-facing view, input, and ABI contracts"
+
+[[rule]]
+from = "apps"
+to = "sync"
+kinds = ["uses", "implements"]
+reason = "demo shared logic encodes state and implements sync object schema and stream validator traits"
+
+[[rule]]
+from = "hosts"
+to = "app-sdk"
+kinds = ["uses"]
+reason = "the wasm engine adapter enforces the app runtime contract"
 
 [[link]]
 from = "pairing"
@@ -224,3 +248,21 @@ from = "app-sdk"
 to = "sync/state"
 kinds = ["uses", "implements"]
 reason = "workspace contracts implement Node object schemas and stream validators; wasm-runtime decodes canonical root state nodes"
+
+[[link]]
+from = "apps"
+to = "app-sdk"
+kinds = ["uses"]
+reason = "demo app builds view trees and decodes input events through app-sdk contracts"
+
+[[link]]
+from = "apps"
+to = "sync"
+kinds = ["uses", "implements"]
+reason = "demo app encodes demo_state and implements its object schema and stream validator"
+
+[[link]]
+from = "hosts"
+to = "app-sdk/wasm-runtime"
+kinds = ["uses"]
+reason = "wasm-engine validates with contract helpers, bounds, and order guards"

@@ -1,0 +1,4 @@
+[[brick]]
+name = "demo"
+path = "demo"
+desc = "Built-in dev.lattice.demo app guest packages"

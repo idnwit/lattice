@@ -1,0 +1,17 @@
+[package]
+name = "lattice-wasm-engine"
+description = "Wasmtime host engine adapter for the Lattice app WASM runtime contract"
+readme = "README.md"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+lattice-wasm-runtime.workspace = true
+thiserror.workspace = true
+wasmtime = { version = "=51.0.1", default-features = false, features = ["std", "cranelift", "runtime", "component-model"] }
+
+[lints]
+workspace = true

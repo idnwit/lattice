@@ -1,0 +1,12 @@
+[package]
+name = "fixture-componentize"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+wit-component = "=0.262.0"
+
+[profile.release]
+opt-level = 1
