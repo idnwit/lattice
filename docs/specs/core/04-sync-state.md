@@ -60,8 +60,8 @@ Primitive types v1 are `number` (f64), `string`, `bool`, `null`, `list`, `map`, 
 - SP-94: Object and domain type names are schema identifiers, not user data, so they carry their own `MAX_TYPE_NAME_BYTES` bound distinct from map keys and object field names.
 - SP-91: A node tree is at most `MAX_NODE_DEPTH` deep and at most `MAX_NODES` nodes in total, decode rejects a deeper tree before recursing into it, and a violating payload is corruption → desync.
 - SP-76: NaN is never valid in a number node or payload, and an owner producing one is an owner bug while a received NaN is corruption → desync.
-- SP-77: Number equality is equality of the IEEE-754 bit pattern after canonicalizing `-0.0` to `+0.0` at the decode and validation boundary.
-- SP-78: A number encodes as its canonical little-endian IEEE-754 bits, so equal numbers encode to identical bytes.
+- SP-77: In-memory number equality is equality of the IEEE-754 bit pattern after canonicalizing `-0.0` to `+0.0` at the decode and validation boundary.
+- SP-78: A number encodes as its canonical little-endian IEEE-754 bits with `-0.0` always emitted as `+0.0`, so a wire encoding carrying `-0.0` is non-canonical and rejected as corruption → desync, and equal numbers encode to identical bytes.
 - SP-79: Enum `Node` encodes with exactly these variants in this order — `0 = null`, `1 = bool(bool)`, `2 = number(f64)`, `3 = string(string)`, `4 = list(seq)`, `5 = map(map)`, `6 = object { type_name: string, fields: map }`, `7 = domain { type_name: string, version: u32, payload: bytes }` — normative byte-for-byte for independent implementations.
 - SP-80: Enum `Segment` encodes with exactly these variants in this order — `0 = key(string)`, `1 = index(u32)` — normative byte-for-byte.
 - SP-81: Enum `Op` encodes with exactly these variants in this order — `0 = set(node)`, `1 = insert_text { at: u32, text: string }`, `2 = delete_text { at: u32, len: u32 }`, `3 = list_insert { idx: u32, node: node }`, `4 = list_remove { idx: u32 }`, `5 = list_set { idx: u32, node: node }`, `6 = map_set { key: string, node: node }`, `7 = map_remove { key: string }`, `8 = object_set { field: string, node: node }`, `9 = object_clear { field: string }`, `10 = domain_patch { payload: bytes }` — normative byte-for-byte.
@@ -77,7 +77,12 @@ Primitive types v1 are `number` (f64), `string`, `bool`, `null`, `list`, `map`, 
 
 ## Stream-family validation
 
-- SP-116: A stream family may register exactly one whole-tree validator over the complete state tree; it is a pure deterministic function of the tree and never reads mutable external state, runs on the complete resulting tree after snapshot decode and after atomic batch application — never on embedded op payload subtrees, never on intermediate states inside a batch — and a rejection is corruption → desync.
+- SP-116: A stream family is the set of stream names whose versioned root schema is owned by one spec.
+- SP-118: The stream family's schema registry maps each served `schema_version` to at most one whole-tree validator.
+- SP-119: `hello.schema_version` selects the registered validator, when present, for the channel lifetime per SP-55.
+- SP-120: A whole-tree validator is a pure deterministic function of the complete state tree and never reads mutable external state.
+- SP-121: The validator runs after snapshot decode and atomic batch application, never on intermediate batch states or embedded payload subtrees.
+- SP-122: Validator rejection is corruption → desync.
 - SP-117: The whole-tree validator may express cross-node invariants; its scan is bounded by the tree bounds of SP-91 because it runs only on trees that already passed structural validation.
 
 ## Constants

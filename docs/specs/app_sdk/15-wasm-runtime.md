@@ -3,12 +3,12 @@
 Status: draft
 Owns: the platform-neutral WASM ABI contract for apps: package identity, versioned worlds, export lifecycle, data encoding boundary, capability evolution, sandbox semantics, and failure classes.
 
-Abstract: apps compile to WASM components with WIT-described interfaces, one package carrying separate viewer and runner worlds. State and intent payloads are bounded opaque bytes whose schema the app spec owns; trees and events follow [01-view-tree.md](01-view-tree.md) and [02-input-events.md](02-input-events.md). Capabilities are additive granted imports only, ambient authority never exists, and toolchain choices stay outside this spec.
+Abstract: apps compile to WASM components with WIT-described interfaces, one package carrying separate viewer and runner worlds. State and intent payloads are bounded opaque bytes whose schema the app spec owns; trees and events follow [01-view-tree-encoding.md](01-view-tree-encoding.md) and [02-input-events.md](02-input-events.md). The exact WIT text and ABI value bounds live in [15-wasm-runtime-wit.md](15-wasm-runtime-wit.md), and host mediation of runner state into sync commits and RPC responses lives in [15-wasm-runtime-host.md](15-wasm-runtime-host.md). Capabilities are additive granted imports only, ambient authority never exists, and toolchain choices stay outside this spec.
 
 ```mermaid
 flowchart LR
     pkg["package lattice:app"] --> viewer["world viewer: load, render, handle"]
-    pkg --> runner["world runner: init, intent, state"]
+    pkg --> runner["world runner: init, load, intent, state"]
     viewer -- "host translates actions to rpc intent" --> core["../core/03-rpc.md"]
     runner -- "state out" --> sync["../core/04-sync-protocol.md"]
 ```
@@ -17,72 +17,104 @@ flowchart LR
 
 - WR-1: The WIT package id is `lattice:app`, versioned by semantic version.
 - WR-2: Each version defines exactly two worlds: `viewer` and `runner`.
-- WR-3: One component may implement one or both worlds.
-- WR-4: A host accepts a version range and refuses components outside it.
-- WR-5: World definitions append or add interfaces only; existing exports never change shape within a major version.
-- WR-6: TBD: what is the exact version range the v1 host accepts?
+- WR-3: Each module of a package targets exactly one world: the viewer module targets `viewer`, the runner module targets `runner`.
+- WR-4: The v1 host accepts manifest-declared `lattice:app` versions `>=1.0.0` and `<2.0.0` per [12-package-provisioning.md](12-package-provisioning.md) and refuses everything outside that range.
+- WR-5: Later minor versions may only add exports or interfaces, and existing exports never change shape within a major version.
+- WR-6: Refusal is fail-closed: a component outside the version range, missing or mistyping a required export, or requiring any ungranted import never instantiates, and a v1 host ignores exports it does not know.
 
 ## World exports
 
-| World | Export | Input | Output |
-|---|---|---|---|
-| `viewer` | `load` | Full state bytes | None or error |
-| `viewer` | `render` | Render-environment record | Encoded view tree |
-| `viewer` | `handle` | Encoded input event | Action list or error |
-| `runner` | `init` | Create-parameter bytes | None or error |
-| `runner` | `intent` | Method name plus payload bytes | None or error |
-| `runner` | `state` | None | Full state bytes |
+The exact WIT text of both worlds is owned by [15-wasm-runtime-wit.md](15-wasm-runtime-wit.md).
 
 - WR-7: Viewer exports are pure; they perform no I/O and no host mutation.
-- WR-8: `handle` returns viewer actions; each action is a method name plus bounded payload bytes, and the host translates them into rpc intent per [../core/03-rpc.md](../core/03-rpc.md).
+- WR-8: `handle` returns viewer actions carrying an action segment and bounded payload bytes.
+- WR-44: The action segment is only the final `<action>` of PM-7 of [13-platform-methods.md](13-platform-methods.md), never the full wire method.
+- WR-45: The deck host adds the viewer instance's application id and `iid` when forming the wire method.
 - WR-9: Viewers never mutate shared state directly.
 - WR-10: Full-state load and full-state read are the v1 contract; delta application is a later additive version.
 - WR-11: The host may discard and re-create a viewer instance at any time, reloading full state.
-- WR-30: Runner create parameters are opaque bytes owned by the app spec; they are not serialized shared state.
-- WR-31: Runner `state` output and viewer `load` input are the canonical snapshot encoding of the owning instance state stream root.
+- WR-30: In schema/ABI v1 runner `init` params are exactly zero bytes because non-empty create parameters are undefined, and they are not serialized shared state.
+- WR-31: Runner `state` output and runner or viewer `load` input are the canonical encoding of the complete root `Node` of the owning instance state stream.
 - WR-32: The host invokes viewer `load` once after instantiation and again after every committed state update.
-- WR-33: The render-environment record is the WIT representation of `RenderEnv` from [10-focus-composition.md](10-focus-composition.md), with instance and project references encoded as their directory identifier strings or absent.
+
+## Invocation order and liveness
+
+- WR-33: Invocations of one instance serialize strictly: never concurrent, never nested, never re-entrant.
+- WR-34: Viewer `load` completes before any other export of that viewer instance runs.
+- WR-59: The host invokes `render` after every successful `load` and whenever `RenderEnv` changes, except that it may skip render while neither a main-surface placement nor a focus-visible extension surface exists, and then render the latest state with the current environment when one appears.
+- WR-41: The host invokes exactly one of runner `init` for a new instance or runner `load` for recovery, and that invocation is first.
+- WR-42: Recovery `load` receives the last committed canonical state bytes.
+- WR-43: No other runner export runs before the initialization or recovery transaction succeeds per [15-wasm-runtime-host.md](15-wasm-runtime-host.md).
+- WR-35: `state` reflects exactly the effects of all successful intent transactions in their invocation order.
+- WR-36: The host invokes `handle` exactly once per delivered input event, in input order per [02-input-events.md](02-input-events.md).
+- WR-46: The host sends actions returned by one `handle` invocation in list order.
+- WR-47: For one instance, the host awaits each intent response or reset before sending the next intent.
+- WR-48: Intents for different instances carry no ordering requirement.
+- WR-37: Every invocation is fuel-bounded, so a non-terminating guest ends as a trap, never as a host hang.
 
 ## Data encoding boundary
 
-- WR-12: State and intent payloads are opaque byte sequences with a bounded maximum length.
-- WR-13: The payload schema belongs to each app's own spec; the platform never inspects payload content.
-- WR-14: View-tree nodes encode per [01-view-tree.md](01-view-tree.md); input events encode per [02-input-events.md](02-input-events.md).
+- WR-12: State, intent, parameter, event, tree, and action payloads are opaque byte sequences bounded per [15-wasm-runtime-wit.md](15-wasm-runtime-wit.md).
+- WR-13: App-owned payload schemas belong to each app's own spec, and the platform never inspects their application meaning.
+- WR-14: View-tree nodes encode per [01-view-tree-encoding.md](01-view-tree-encoding.md); input events encode per [02-input-events.md](02-input-events.md).
+- WR-60: Bytes returned by `render` enter the VE-29 two-phase gate of [01-view-tree-encoding.md](01-view-tree-encoding.md), so oversized, malformed, or incompatible tree bytes follow VE handling rather than ABI `invalid-encoding`.
 - WR-15: Bytes crossing the ABI copy; neither side shares memory or passes handles.
-- WR-16: TBD: what are the exact byte limits for state, intent, and tree payloads?
+- WR-16: Values the platform interprets are typed WIT and values the app owns are opaque bytes, partitioned per [15-wasm-runtime-wit.md](15-wasm-runtime-wit.md).
 
 ## Capability evolution
 
 - WR-17: Capabilities are optional WIT imports a component declares; the host supplies only what it grants.
 - WR-18: New capability interfaces are additive in minor versions; a component without them still runs.
 - WR-19: A component importing an ungranted capability fails to instantiate with a clear error.
-- WR-20: v1 ships no capability imports: no process, filesystem, key-value, port, settings, or effect interfaces.
+- WR-20: No capability import exists in v1: no process, filesystem, key-value, port, settings, or effect interfaces.
 - WR-21: Ambient authority is forbidden: nothing is available unless explicitly imported and granted.
 
 ## Sandbox and resource limits
 
 - WR-22: v1 imports no WASI filesystem, socket, or clock interfaces.
-- WR-23: The host enforces memory, execution-time, and payload-size limits per invocation.
+- WR-23: The host enforces `MAX_GUEST_MEMORY_BYTES` per instance and `MAX_CALL_FUEL` with `MAX_CALL_TIME_MS` per invocation.
 - WR-24: Exceeding a limit terminates the invocation, never the host.
-- WR-25: TBD: what are the exact memory and time budgets per export?
+- WR-25: Fuel is the deterministic execution bound; the wall-clock limit is host hardening only.
+
+| Constant | Meaning | Value |
+|---|---|---|
+| `MAX_GUEST_MEMORY_BYTES` | largest linear memory of one component instance | code const |
+| `MAX_CALL_FUEL` | fuel budget of one export invocation | code const |
+| `MAX_CALL_TIME_MS` | wall-clock backstop of one export invocation | code const |
+| `MAX_CONSECUTIVE_RUNNER_FAILURES` | re-instantiation budget for consecutive runner transaction failures | code const |
+| `MAX_VIEWER_TRAPS` | cumulative trap budget of one logical viewer component instance | code const |
+
+## Guest diagnostics
+
+- WR-38: v1 has no guest diagnostic channel: no console, standard output, or logging import exists.
+- WR-39: The error string of a failed result is the only guest-authored diagnostic, bounded by `MAX_ERROR_BYTES` of [15-wasm-runtime-wit.md](15-wasm-runtime-wit.md).
+- WR-40: Trap diagnostics are host-generated and name the failure class.
 
 ## Failure semantics
 
 | Failure | Meaning | Host behavior |
 |---|---|---|
-| `trap` | Guest trapped or exceeded resources | Mark instance dead; surface error |
+| `trap` | Guest trapped or exhausted memory, fuel, or time | Mark component instance dead; recovery follows transaction or viewer policy |
 | `dead` | Instance marked dead | Refuse further calls until reloaded |
-| `invalid-encoding` | Bytes fail contract decode | Reject; never crash the host |
-| `app-error` | Guest returned a declared error | Surface to product UI as data |
+| `invalid-encoding` | Bytes fail contract validation | Reject; never crash the host |
+| `app-error` | Guest returned a declared error string | Handled by the transaction or viewer policy |
 
 - WR-26: Error classes are stable across versions; new classes append only.
-- WR-27: A trapped viewer never corrupts shared state, because state mutation flows only through runner intent.
-- WR-28: A dead instance is recoverable by host re-instantiation with the last committed state.
-- WR-29: TBD: how are consecutive trap counts escalated to product UI?
+- WR-27: A viewer app-error or trap never affects shared state.
+- WR-49: A viewer `load` or `handle` failure or a `render` trap renders the affected surface as a failed or unavailable placeholder.
+- WR-50: The host never retries identical viewer state or input in a loop.
+- WR-51: Viewer recovery may follow later committed state, changed environment, or explicit host recreation.
+- WR-52: Viewer re-creation after traps remains bounded by `MAX_VIEWER_TRAPS`.
+- WR-56: The viewer trap count is cumulative for the logical viewer component instance of VT-29 of [01-view-tree.md](01-view-tree.md), persists across WASM re-instantiations, and is never reset by successful viewer exports.
+- WR-57: Each viewer trap, including a `render` trap, increments the viewer trap count once.
+- WR-58: At `MAX_VIEWER_TRAPS` the host stops viewer re-creation and keeps the failed placeholder.
+- WR-28: A dead runner instance with committed state recovers by host re-instantiation followed by the recovery transaction.
+- WR-29: Only a successful initialization, recovery, or intent transaction resets the runner failure count.
+- WR-53: Every failed runner transaction increments that count once.
+- WR-54: A successful `init` or `intent` export never resets the count when its containing transaction fails.
+- WR-55: At `MAX_CONSECUTIVE_RUNNER_FAILURES` the host stops re-instantiating and the runner enters phase `failed` per [03-process.md](03-process.md).
 
 ## Open questions
 
-- TBD: what is the exact WIT text of the v1 worlds?
-- TBD: how does the host detect liveness, and are exports re-entrant?
-- TBD: which later version introduces delta state and which encoding?
-- TBD: what logging or diagnostics may a guest emit without a capability?
+- TBD: which later version introduces delta state, and what bytes does viewer `load` receive for a viewer-only instance with no runner-owned state stream?
+- TBD: should a later version reset the viewer trap budget after a stability window?

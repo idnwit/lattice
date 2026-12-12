@@ -8,13 +8,31 @@ Abstract: platform RPC methods use typed, namespaced method names. This file all
 
 ## Namespace rules
 
-- PM-1: A method name is lowercase ASCII segments separated by dots, with the first segment allocated only by this registry.
+- PM-1: A method name consists of dot-separated segments matching this shape.
+
+| Part | Rule |
+|---|---|
+| Every segment's characters | Lowercase ASCII letters, digits, and `_` |
+| Every segment's start | A letter or digit |
+| First segment | Allocated only by this registry |
+
 - PM-2: A method name must not encode secrets, raw user input, or unbounded data; such data belongs in the framed payload.
 - PM-3: The owning capability spec defines the exact method name, payload type, response type, and application errors for every method in its namespace.
 - PM-4: Test methods live only under `test`; their conformance contract and test-only mode are owned by [../core/08-rpc-testkit.md](../core/08-rpc-testkit.md).
 - PM-5: App-specific intent methods use the namespace allocated by their owning app specification rather than a generic catch-all method when the platform needs routing or inspection.
 - PM-6: A namespace row does not make a method available; availability begins only when the owning spec defines the method contract.
-- PM-7: App-specific intent methods use `app.<app id>.<action>` so platform namespaces and app ids cannot collide.
+- PM-7: An app intent wire method has the shape `app.<app-id>.<iid>.<action>`.
+
+| Placeholder | Rule |
+|---|---|
+| `<app-id>` | One or more nonempty PM-1 segments |
+| `<iid>` | Exactly one ID-25 encoding of [11-instance-directory.md](11-instance-directory.md) |
+| `<action>` | One nonempty PM-1 segment |
+
+- PM-8: Parsing is unambiguous because `<action>` is the final segment and `<iid>` is the penultimate segment.
+- PM-9: A grammatically invalid app intent method, or one whose application id and `iid` do not resolve, is unserved and resets under RPC-26 of [../core/03-rpc.md](../core/03-rpc.md).
+- PM-10: The full wire method `app.<app-id>.<iid>.<action>`, framed as the method string of the `StreamHeader::Call` header frame per RPC-14 and RPC-25 of [../core/03-rpc.md](../core/03-rpc.md), must fit within one `MAX_FRAME_LEN` frame of [../core/03-rpc.md](../core/03-rpc.md); an owning app spec whose wire method cannot meet this bound is invalid.
+- PM-11: The `<action>` segment is bounded by `MAX_METHOD_BYTES` of [15-wasm-runtime-wit.md](15-wasm-runtime-wit.md), and the application id is bounded and owned by the owning app specification rather than this registry.
 
 ## Registry
 

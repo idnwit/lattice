@@ -25,7 +25,7 @@ flowchart LR
 | R1 | Transport platform | done: authenticated hybrid relay/direct transport and QUIC landed |
 | R2 | RPC, streams, and CLI-based pairing | done: RPC, pairing persistence, node runtime, and CLI probe harness landed |
 | R3 | Data-sync platform | done: typed state tree, wire codec, owner/replica engines, memory journal boundary, and RPC channel binding landed |
-| R4 | UI platform and WASM-generated UI demo | todo |
+| R4 | UI platform and WASM-generated UI demo | in progress |
 | R5 | WASM runtime, app runtime, and app SDK | todo |
 | R6 | First complete deck-relay-worker PoC | todo |
 | R7 | Worker stats app | blocked: app and metrics specs missing |
@@ -136,7 +136,7 @@ Contract stack: [specs/core/05-ui-model.md](specs/core/05-ui-model.md), [specs/a
 | R4.2 | Input contract | Keyboard, pointer, focus, and intent events have precise types |
 | R4.3 | Deck renderer | The deck renders the contract without app-specific hacks |
 | R4.4 | Shell frame | Worker rail, worker panel, workspace, tools panel, and status bar use the same model |
-| R4.5 | Demo WASM UI | A narrow WASI/WIT runtime slice executes a demo module that emits a view tree and handles input |
+| R4.5 | Demo WASM UI | A narrow WIT component-model runtime slice executes a demo module that emits a view tree and handles input |
 | R4.6 | UI data bridge | View state updates flow through sync replicas and input intents flow through RPC calls |
 
 Exit criteria:
@@ -147,6 +147,8 @@ Exit criteria:
 4. Empty, loading, offline, failed, and degraded states are represented.
 5. The temporary demo host is isolated behind a boundary that R5 can replace.
 
+Current state: in progress. Normative view-tree, input-event, workspace, instance-directory, method-routing, and v1 WASM ABI contracts plus the contract-only `lattice-view-tree`, `lattice-input-events`, and `lattice-workspace` crates are present; the WASM engine, worker host, deck renderer, shell harness, and demo guests are not implemented yet.
+
 ## R5 — WASM runtime, app runtime, and app SDK
 
 Goal: features run as isolated WASM apps on a stable extension platform.
@@ -155,7 +157,7 @@ Contract stack: [specs/app_sdk/](specs/app_sdk/).
 
 | Step | Scope | Done when |
 |---|---|---|
-| R5.1 | WASM runtime | The host runs WASI/WIT modules with memory, time, and execution limits |
+| R5.1 | WASM runtime | The host runs WIT component-model modules with memory, time, and execution limits |
 | R5.2 | Package provisioning | Built-in package metadata, versioning, provenance, transfer, cache, and selection follow the provisioning contract |
 | R5.3 | App runtime | Instances have lifecycle, ownership, activation, reconciliation, cardinality, and failure isolation |
 | R5.4 | Instance modes and directory | Pane, project, worker, and extension-only instances follow the mode and discovery contracts |

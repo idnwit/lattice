@@ -57,6 +57,7 @@ Abstract: this child of [04-sync-protocol.md](04-sync-protocol.md) owns how a re
 stateDiagram-v2
     [*] --> AwaitingSnapshot: hello sent
     AwaitingSnapshot --> Live: first snapshot or contiguous delta applied
+    AwaitingSnapshot --> ResyncPending: corruption or impossible delta pattern
     Live --> ResyncPending: seq gap, watermark mismatch, or corruption
     ResyncPending --> Live: fresh snapshot applied
     ResyncPending --> [*]: attempts exhausted — close channel, report failure
@@ -97,7 +98,7 @@ stateDiagram-v2
 | `JOURNAL_BYTES` | max total canonical ops payload bytes of the per-stream journal | code const |
 | `MAX_BATCH_OPS` | max ops in one delta batch | code const |
 | `MAX_SNAPSHOT_BYTES` | largest accepted snapshot payload | 1,048,512 bytes |
-| `RESYNC_MAX_ATTEMPTS` | max consecutive resyncs per channel before failure | 3 |
+| `RESYNC_MAX_ATTEMPTS` | max consecutive resyncs per channel before failure (replica-local tuning, not wire-required) | code const |
 | `REPLICA_QUEUE_LEN` | max live queued messages per replica | code const |
 | `REPLICA_QUEUE_BYTES` | max live queued canonical ops payload bytes per replica | code const |
 

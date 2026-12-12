@@ -65,7 +65,7 @@ Framed on the channel per [03-rpc.md](03-rpc.md); exact encoding postcard per th
 ## Wire encoding
 
 - SP-86: Channel messages encode as enum `SyncMessage` with exactly these variants in this order — `0 = hello { stream: string, incarnation: u64, schema_version: u32, last_seq: u64 }`, `1 = snapshot { seq: u64, incarnation: u64, payload: bytes }`, `2 = delta { seq: u64, ops: bytes }`, `3 = resync` — normative byte-for-byte for independent implementations.
-- SP-101: Canonical postcard means minimal varints and no trailing bytes, and a non-canonical encoding is malformed and resets the channel.
+- SP-101: A channel message violating canonical postcard rule RPC-35 of [03-rpc.md](03-rpc.md) resets the sync channel.
 - SP-87: The `payload` of `snapshot` is the canonical encoding of the state tree and the `ops` of `delta` the canonical encoding of the op batch, both per [04-sync-state.md](04-sync-state.md).
 
 | Constant | Meaning | Value |

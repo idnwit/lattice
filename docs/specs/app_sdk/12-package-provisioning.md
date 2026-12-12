@@ -23,6 +23,9 @@ sequenceDiagram
 - PP-4: One package declares one application id, version, and instance mode.
 - PP-5: v1 accepts built-in trusted packages only.
 - PP-6: A package changing the instance mode of an existing application id is invalid in v1.
+- PP-25: The manifest records the WIT package id and version used by WR-4 of [15-wasm-runtime.md](15-wasm-runtime.md); component bytes need not carry that identity.
+- PP-26: The module file name `viewer.wasm` targets the `viewer` world, and the module file name `runner.wasm` targets the `runner` world.
+- PP-27: Until canonical package bytes are specified, a host embedding a built-in package supplies the manifest-declared application id, application version, WIT package id/version, and module bytes to the runtime as verified metadata.
 
 ## Worker cache
 
@@ -40,6 +43,7 @@ sequenceDiagram
 - PP-15: Provisioning is platform behavior and requires no user open intent.
 - PP-16: v1 defines no user-initiated install or uninstall flow.
 - TBD: which rpc methods and byte-transport frames carry inventory and package bytes?
+- TBD: what is the canonical package byte/container encoding whose blake3 hash forms the package identifier?
 
 ## Version selection
 

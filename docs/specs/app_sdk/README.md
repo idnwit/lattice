@@ -22,6 +22,7 @@ app crate
 |---|---|
 | [00-instance-modes.md](00-instance-modes.md) | Pane, project, and worker instance activation, cardinality, binding, lifecycle |
 | [01-view-tree.md](01-view-tree.md) | Viewer rendering contract and host-rendered views |
+| [01-view-tree-encoding.md](01-view-tree-encoding.md) | Serialized view-tree schema, validation, versioning, reconciliation |
 | [01-view-tree-surfaces.md](01-view-tree-surfaces.md) | UI surface registry and tree partition |
 | [02-input-events.md](02-input-events.md) | Input event kinds, delivery, viewer responses |
 | [03-process.md](03-process.md) | Spawn templates, process lifecycle, instance termination |
@@ -36,7 +37,15 @@ app crate
 | [12-package-provisioning.md](12-package-provisioning.md) | Built-in package transfer, worker cache, and version selection |
 | [13-platform-methods.md](13-platform-methods.md) | Namespace registry for platform RPC methods |
 | [14-workspace.md](14-workspace.md) | Worker-owned workspace, session, tab, and pane-placement state |
+| [14-workspace-rpc.md](14-workspace-rpc.md) | Exact workspace RPC payloads, responses, and errors |
 | [15-wasm-runtime.md](15-wasm-runtime.md) | WASM ABI contract: versioned worlds, export lifecycle, encoding boundary, sandbox, failure classes |
+| [15-wasm-runtime-wit.md](15-wasm-runtime-wit.md) | Exact v1 WIT worlds and ABI byte/count bounds |
+| [15-wasm-runtime-host.md](15-wasm-runtime-host.md) | Host mediation of runner state into sync commits and uniform intent RPC responses |
+
+## Availability
+
+- The process, filesystem, key-value, ports, settings, and effects capability contracts are not exposed through the `lattice:app@1.0.0` ABI, as a direct consequence of WR-20 of [15-wasm-runtime.md](15-wasm-runtime.md) and WA-2 of [15-wasm-runtime-wit.md](15-wasm-runtime-wit.md).
+- They are future capability/RPC contracts until an exact transport and version exists for them, and this boundary restates v1 rather than adding a product feature.
 
 ## Dependency rules
 

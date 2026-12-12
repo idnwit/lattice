@@ -23,7 +23,7 @@ flowchart LR
 - FC-1: Focus context is device-local workspace focus, not input focus.
 - FC-2: Each worker has an independent focus context.
 - FC-3: A focus context names at most one focused instance.
-- FC-4: `focused_project` is the focused instance's project binding, or empty when either is absent.
+- FC-4: `focused_project` is the focused instance's project binding, or absent when either is absent.
 - FC-5: Product UI owns the concrete rules that produce or clear focus context.
 - FC-6: Focus composition never uses project stickiness or inference when no focused instance exists.
 
@@ -45,7 +45,7 @@ flowchart LR
 - FC-11: `RenderEnv` changes never mutate synchronized state.
 - FC-12: Different decks may render different extension trees for one instance because their focus contexts differ.
 - FC-13: Rendering remains pure for identical state and environment per [01-view-tree.md](01-view-tree.md).
-- FC-14: `RenderEnv` crosses the WASM ABI as the render-environment record of [15-wasm-runtime.md](15-wasm-runtime.md).
+- FC-30: `RenderEnv` crosses the WASM ABI as the render-environment record of [15-wasm-runtime-wit.md](15-wasm-runtime-wit.md).
 
 ## Extension visibility
 
@@ -59,7 +59,7 @@ Visibility rules apply only to extension surfaces defined by [01-view-tree-surfa
 
 - FC-14: Live means the instance phase is `running` or `degraded`.
 - FC-15: The eligibility table is exhaustive.
-- FC-16: Empty references never compare equal to instance or project references.
+- FC-16: Absent references never compare equal to instance or project references.
 - FC-17: Eligibility is evaluated independently for each extension fragment.
 - FC-18: An ineligible fragment renders as absent even when the instance tree contains its subtree.
 - FC-19: An eligible but empty fragment also renders as absent.

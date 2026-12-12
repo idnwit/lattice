@@ -1,0 +1,89 @@
+# WASM runtime host mediation
+
+Status: draft
+Owns: host mediation between runner WASM exports, sync publication of instance state, RPC intent routing, and intent responses.
+
+Abstract: this child of [15-wasm-runtime.md](15-wasm-runtime.md) defines how the host turns runner export transactions into committed instance state and RPC responses. The WASM ABI contract, invocation order, and failure classes stay in the parent. State tree, delta ops, and canonical encoding follow [../core/04-sync-state.md](../core/04-sync-state.md), replication follows [../core/04-sync-protocol.md](../core/04-sync-protocol.md), and call semantics follow [../core/03-rpc.md](../core/03-rpc.md).
+
+## State validation
+
+- WH-1: Before any commit the host validates runner state bytes by decoding the complete root `Node` per WR-31 of the parent.
+- WH-2: Invalid, oversized, or schema-rejected state bytes never commit, and no partial or corrupt state reaches sync.
+- WH-22: Validation applies byte bounds, schema, and the whole-tree validator registered for the schema version the instance stream serves.
+- WH-35: Invalid state encoding, recovery byte mismatch, and post-error mutation are `invalid-encoding` guest-contract failures that fail their transaction and follow the existing failure-count and re-instantiation rules.
+- WH-40: In an intent transaction, host failure to commit selected valid state is a host bug outside guest error classes, never charges guest failure counts or causes guest re-instantiation, publishes no partial state, and resets the call without `IntentResult`.
+
+## Runner transactions
+
+| Transaction | Required sequence | Success condition |
+|---|---|---|
+| initialization | `init` success → one `state` → validation → tip-0 registration | Valid tip-0 state is registered |
+| recovery | `load` success → one `state` → validation → equality check | Post-load bytes exactly equal the committed input |
+| intent | `intent` result → one `state` → validation → commit or no-commit decision and any selected commit | A valid success or valid no-mutation guest error reaches that outcome |
+
+- WH-3: Initialization is not successful for recovery or trap-budget purposes until valid tip-0 state is registered as the initial committed state.
+- WH-4: Recovery succeeds only when post-load `state` bytes exactly equal the committed bytes passed to `load`.
+- WH-23: An intent transaction succeeds only after post-intent state validation and the completed commit or no-commit outcome.
+- WH-5: Recovery `load` receives only committed state and never init parameters, so needed create input must be encoded inside committed state.
+- WH-6: The host never invokes `load` when no committed state exists.
+- WH-7: After a failed initialization transaction leaves no committed state, re-instantiation retries `init` and never `load`.
+- WH-24: After a failed recovery transaction, re-instantiation retries recovery from the last committed state.
+- WH-25: After a failed intent transaction, re-instantiation performs recovery rather than retrying that intent.
+- WH-26: Initialization and recovery retries are bounded by `MAX_CONSECUTIVE_RUNNER_FAILURES` of the parent.
+- WH-34: A guest error in `init` or `load` fails that transaction before `state` runs.
+
+## Pre-initial-state window
+
+- WH-27: Tip-0 registration completes before the directory record may enter phase `running`.
+- WH-28: The directory record may enter phase `degraded` only after phase `running`.
+- WH-29: First observation of `running` or `degraded` therefore means the instance state stream is registered.
+- WH-18: Before tip-0 registration the host does not serve the instance state stream, and a deck `hello` is refused per SP-34 of [../core/04-sync-resume.md](../core/04-sync-resume.md).
+- WH-19: A placement may render an absent-state placeholder during that window.
+- WH-36: An SP-34 refusal before registration is not stream corruption.
+- WH-20: When an attachment needs the instance state stream, the deck establishes or refreshes that subscription when the directory phase becomes `running` or `degraded` per ID-19 of [11-instance-directory.md](11-instance-directory.md), SP-8 of [../core/04-sync-protocol.md](../core/04-sync-protocol.md), and SP-60 of [../core/04-sync-resume.md](../core/04-sync-resume.md).
+- WH-30: When attachment need and a live phase remain after an SP-34 refusal, the deck creates a fresh subscription.
+- WH-31: Replacement-subscription timing is a deck implementation detail.
+- WH-21: Viewer `load` is invoked only with validated committed state.
+- WH-37: Before initial state exists the host renders a non-app placeholder.
+
+## Intent dispatch
+
+| Wire method and lifecycle condition | Worker host behavior |
+|---|---|
+| Invalid PM-7 grammar, unavailable method, or no exact application-id plus `iid` match | Reset the one-shot stream as unserved, never invoking a guest |
+| Exact match with a payload longer than `MAX_INTENT_BYTES` | Reset the one-shot stream before dispatch, never invoking or charging a guest |
+| Exact match, directory phase `running` or `degraded`, and a live serialized WASM-runner component | Dispatch to that one instance, including an unknown but well-formed action; `degraded` is live but impaired |
+| Exact match with directory phase `starting`, `failed`, or `closing`, a viewer-only or otherwise runnerless instance, or no live component | Reset the one-shot stream as unserved and never queue |
+
+- WH-8: The worker host validates PM-7 grammar and resolves the wire method's application id and `iid` to exactly one instance before dispatch.
+- WH-32: The host invokes runner `intent` with only the final action segment and the opaque payload bytes.
+- WH-33: Because action semantics are app-owned, a well-formed unknown action reaches the guest and yields the WA-14 guest error.
+- WH-42: An over-`MAX_INTENT_BYTES` payload is a caller-side ABI-bound violation, produces no `IntentResult`, and never increments the runner failure count.
+- WH-9: After every completed `intent` invocation the host invokes `state` once, in the same serialized order the parent requires.
+- WH-10: When `intent` succeeded and valid canonical state bytes differ from the last committed bytes, the host commits exactly one delta batch containing exactly one root `set` op with an empty path per SP-43 of [../core/04-sync-state.md](../core/04-sync-state.md), carrying the complete new state and advancing the stream seq once.
+- WH-11: State bytes identical to the last committed bytes commit nothing.
+- WH-12: The wholesale root replacement of WH-10 is the v1 full-state ABI mapping and an explicit wholesale replacement per SP-24 of [../core/04-sync-state.md](../core/04-sync-state.md).
+- WH-13: An error result from `intent` permits no observable state mutation.
+- WH-38: Differing post-error state bytes are post-error mutation and commit nothing.
+
+## Intent RPC response
+
+- WH-14: The response payload is the canonical postcard enum `IntentResult` with exactly these variants in this order — `0 = ok` carrying no payload, `1 = error(string)` — append-only per [../core/04-sync-state.md](../core/04-sync-state.md), with the error string bounded by `MAX_ERROR_BYTES` of [15-wasm-runtime-wit.md](15-wasm-runtime-wit.md).
+
+| Intent transaction outcome | One-shot wire outcome |
+|---|---|
+| Valid success with changed valid state committed | `IntentResult::ok` |
+| Valid success with unchanged valid state | `IntentResult::ok` |
+| Valid guest error with unchanged valid state | `IntentResult::error` carrying that error string |
+| Trap, invalid encoding, or post-error mutation | Reset without `IntentResult` |
+| Host failure to commit selected valid state | Reset without `IntentResult`; host bug outside guest error classes |
+
+- WH-15: The host sends `IntentResult` only after the transaction outcome in the table is known.
+- WH-39: When commit is selected, the host completes the WH-10 commit before sending `IntentResult::ok`.
+- WH-41: Caller cancellation by reset or close before the response never rolls back an already-dispatched intent transaction or commit; it only suppresses the caller-visible `IntentResult`.
+- WH-16: An intent call is a one-shot call carrying exactly one response frame per [../core/03-rpc.md](../core/03-rpc.md), even though viewer actions receive no correlated callback into the viewer instance in v1.
+- WH-17: App specs reference `IntentResult` for their intent methods rather than defining per-method response enums.
+
+## Open questions
+
+- TBD: which later version introduces finer-grained delta state, and does `IntentResult` stay unchanged then?
