@@ -26,6 +26,10 @@ pub enum WasmRuntimeError {
     /// A guest-facing action segment violates the PM-1 segment grammar.
     #[error("action segment violates PM-1 grammar")]
     InvalidMethodSegment,
+    /// An app intent wire method violates the PM-7 structure: fewer than
+    /// four segments, a first segment other than `app`, or empty segments.
+    #[error("app intent wire method violates PM-7 structure")]
+    InvalidWireMethod,
     /// An instance or project reference violates the ID-25 encoding.
     #[error("invalid ID-25 encoding in {field}")]
     InvalidIdEncoding {
@@ -85,6 +89,7 @@ impl WasmRuntimeError {
             Self::NonEmptyInitParams => "wasm_runtime.nonempty_init_params",
             Self::EmptyMethod => "wasm_runtime.empty_method",
             Self::InvalidMethodSegment => "wasm_runtime.invalid_method_segment",
+            Self::InvalidWireMethod => "wasm_runtime.invalid_wire_method",
             Self::InvalidIdEncoding { .. } => "wasm_runtime.invalid_id_encoding",
             Self::InvalidState(_) => "wasm_runtime.invalid_state",
             Self::InvocationBusy => "wasm_runtime.invocation_busy",
