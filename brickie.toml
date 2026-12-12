@@ -296,7 +296,7 @@ reason = "app-host owns Owner stream registration and atomic commits"
 from = "hosts"
 to = "app-sdk/view-tree"
 kinds = ["uses"]
-reason = "deck-model applies the VE-29 gate"
+reason = "deck-model applies the VE-29 gate and deck-ui interprets vocabulary-v0 widgets"
 
 [[link]]
 from = "hosts"
