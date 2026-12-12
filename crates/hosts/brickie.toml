@@ -1,4 +1,4 @@
-exports = ["node", "wasm-engine", "app-host", "deck-model"]
+exports = ["node", "wasm-engine", "app-host", "deck-model", "deck-ui"]
 [[brick]]
 name = "node"
 members = ["path:node/"]
@@ -30,3 +30,19 @@ reason = "runner factory implementation instantiates CompiledRunner artifacts"
 name = "deck-model"
 members = ["path:deck-model/"]
 desc = "Sans-IO deck workspace, surface, baseline, shell-frame, and input routing model"
+
+[[brick]]
+name = "deck-ui"
+members = ["path:deck-ui/"]
+desc = "NSH adapter: generated tokens, generic v0 view-tree interpreter, and minimal desktop chrome"
+
+[[rule]]
+from = "deck-ui"
+to = "deck-model"
+reason = "the NSH adapter renders deck-model shell frames and forwards routed input decisions"
+
+[[link]]
+from = "deck-ui"
+to = "deck-model"
+kinds = ["uses"]
+reason = "deck_shell consumes ShellFrame and emits ShellInput values routed by deck-model"
