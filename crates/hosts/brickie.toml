@@ -1,4 +1,4 @@
-exports = ["node", "wasm-engine"]
+exports = ["node", "wasm-engine", "app-host"]
 [[brick]]
 name = "node"
 members = ["path:node/"]
@@ -8,3 +8,20 @@ desc = "Reusable pairing-validated node runtime composition"
 name = "wasm-engine"
 members = ["path:wasm-engine/"]
 desc = "Wasmtime host engine adapter for the app WASM runtime contract"
+
+[[brick]]
+name = "app-host"
+members = ["path:app-host/"]
+desc = "Worker-side app instance host mediation and lifecycle transactions"
+
+[[rule]]
+from = "app-host"
+to = "wasm-engine"
+kinds = ["uses"]
+reason = "app-host instantiates compiled runner components through the wasm engine adapter"
+
+[[link]]
+from = "app-host"
+to = "wasm-engine"
+kinds = ["uses"]
+reason = "runner factory implementation instantiates CompiledRunner artifacts"
