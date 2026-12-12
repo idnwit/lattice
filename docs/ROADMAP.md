@@ -147,7 +147,7 @@ Exit criteria:
 4. Empty, loading, offline, failed, and degraded states are represented.
 5. The temporary demo host is isolated behind a boundary that R5 can replace.
 
-Current state: in progress. Normative view-tree, input-event, workspace, instance-directory, method-routing, and v1 WASM ABI contracts plus the contract-only `lattice-view-tree`, `lattice-input-events`, and `lattice-workspace` crates are present; the WASM engine, worker host, deck renderer, shell harness, and demo guests are not implemented yet.
+Current state: in progress. Normative contracts plus `lattice-view-tree`, `lattice-input-events`, `lattice-workspace`, `lattice-wasm-runtime`, the wasmtime `lattice-wasm-engine`, and built-in demo runner/viewer guests are present; the worker host, deck renderer, shell harness, and UI data bridge are not implemented yet.
 
 ## R5 — WASM runtime, app runtime, and app SDK
 
