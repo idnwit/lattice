@@ -29,6 +29,12 @@ tags = ["lib", "platform"]
 path = "crates/sync"
 desc = "Owner-to-replica state replication over RPC channels"
 
+[[brick]]
+name = "app-sdk"
+tags = ["lib", "platform"]
+path = "crates/app-sdk"
+desc = "App-facing contracts shared by deck, worker, and app guests"
+
 [[complexity]]
 bricks = "*"
 cognitive = 15
@@ -82,6 +88,12 @@ to = "net"
 kinds = ["implements"]
 scope = "test"
 reason = "sync channel tests may implement the reliable contract with deterministic fakes"
+
+[[rule]]
+from = "app-sdk"
+to = "sync"
+kinds = ["uses", "implements"]
+reason = "app workspace contracts implement sync object schemas, stream validators, and whole-tree validation"
 
 [[link]]
 from = "pairing"
@@ -206,3 +218,9 @@ to = "net/reliable"
 kinds = ["uses"]
 scope = "test"
 reason = "sync channel tests use reliable error and stream types in deterministic fakes"
+
+[[link]]
+from = "app-sdk"
+to = "sync/state"
+kinds = ["uses", "implements"]
+reason = "workspace contracts implement Node object schemas and stream validators"

@@ -579,6 +579,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-input-events"
+version = "0.1.0"
+dependencies = [
+ "lattice-view-tree",
+ "postcard",
+ "serde",
+ "thiserror",
+]
+
+[[package]]
 name = "lattice-link-contract"
 version = "0.1.0"
 dependencies = [
@@ -774,6 +784,25 @@ dependencies = [
 name = "lattice-sync-wire"
 version = "0.1.0"
 dependencies = [
+ "postcard",
+ "serde",
+ "thiserror",
+]
+
+[[package]]
+name = "lattice-view-tree"
+version = "0.1.0"
+dependencies = [
+ "postcard",
+ "serde",
+ "thiserror",
+]
+
+[[package]]
+name = "lattice-workspace"
+version = "0.1.0"
+dependencies = [
+ "lattice-sync-state",
  "postcard",
  "serde",
  "thiserror",
