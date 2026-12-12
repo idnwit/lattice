@@ -12,6 +12,7 @@ It implements `docs/specs/core/03-rpc.md` without a transport implementation or 
 - Registry mirror: channel 0 `sync`; channel 1 `test` behind `testkit`.
 - Thin generic adapters over `ReliableTransport` and `ReliableConn`.
 - Explicit method registration and dispatch.
+- Dot-boundary prefix registration for open-ended namespaces such as `app.<app-id>.<iid>.<action>`.
 - Testkit handlers for `test.echo` and `test.stream`.
 
 ## Not responsible for
@@ -92,6 +93,15 @@ assert_eq!(frame.len(), 4 + header.len());
 
 Drive calls on the caller's executor.
 Pass accepted calls to `MethodRouter::dispatch` and channels to their owner spec.
+
+## Method routing
+
+- Exact registrations (`register_unary`, `register_streamed`, and typed variants) always win.
+- Otherwise the longest registered prefix handles the call.
+- Prefixes match at dot boundaries only: `app` and `app.` match `app.1.open` but never `apple.x`.
+- Prefix handlers (`register_unary_prefix`, `register_streamed_prefix`, and typed variants) receive the full method string so they can parse and resolve open-ended methods.
+- Re-registering the same method or prefix replaces its handler.
+- Unmatched methods reset the stream and fail with `RpcError::UnknownMethod`, same as before.
 
 ## Cancellation and close
 

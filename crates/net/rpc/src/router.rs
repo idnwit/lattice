@@ -22,19 +22,52 @@ type StreamedHandler<S> = Box<
         + Sync,
 >;
 
+type UnaryPrefixHandler =
+    Box<dyn Fn(String, Bytes) -> RpcBoxFuture<'static, Result<Bytes, RpcError>> + Send + Sync>;
+type StreamedPrefixHandler<S> = Box<
+    dyn for<'a> Fn(
+            String,
+            Bytes,
+            &'a mut StreamedResponseWriter<S>,
+        ) -> RpcBoxFuture<'a, Result<(), RpcError>>
+        + Send
+        + Sync,
+>;
+
 enum MethodHandler<S: ReliableSendStream> {
     Unary(UnaryHandler),
     Streamed(StreamedHandler<S>),
 }
 
+enum PrefixHandler<S: ReliableSendStream> {
+    Unary(UnaryPrefixHandler),
+    Streamed(StreamedPrefixHandler<S>),
+}
+
+/// Returns true when `prefix` matches `method` at a dot boundary.
+///
+/// A prefix matches when the method starts with it and the match ends at a
+/// namespace boundary: the method equals the prefix, the prefix itself ends
+/// with `.`, or the next method character is `.`. This keeps `app` and `app.`
+/// from matching `apple.x` while both match `app.1.open`.
+fn prefix_matches(prefix: &str, method: &str) -> bool {
+    if !method.starts_with(prefix) {
+        return false;
+    }
+    method.len() == prefix.len() || prefix.ends_with('.') || method.as_bytes()[prefix.len()] == b'.'
+}
+
 /// Method registry and one-stream dispatcher.
 ///
 /// Registration is explicit; there is no connection-level routing or envelope.
-/// Dispatching one call owns that call's stream halves. The router itself owns
-/// no tasks, locks, or buffers, so callers can dispatch concurrent streams on
-/// independent tasks.
+/// Exact registrations take priority; otherwise the longest registered
+/// dot-boundary namespace prefix handles the call and receives the full method
+/// string. Dispatching one call owns that call's stream halves. The router
+/// itself owns no tasks, locks, or buffers, so callers can dispatch concurrent
+/// streams on independent tasks.
 pub struct MethodRouter<S: ReliableSendStream> {
     handlers: HashMap<String, MethodHandler<S>>,
+    prefixes: Vec<(String, PrefixHandler<S>)>,
 }
 
 impl<S: ReliableSendStream + 'static> Default for MethodRouter<S> {
@@ -49,6 +82,7 @@ impl<S: ReliableSendStream + 'static> MethodRouter<S> {
     pub fn new() -> Self {
         Self {
             handlers: HashMap::new(),
+            prefixes: Vec::new(),
         }
     }
 
@@ -132,6 +166,117 @@ impl<S: ReliableSendStream + 'static> MethodRouter<S> {
         });
     }
 
+    /// Registers a raw one-shot handler for a dot-boundary method prefix.
+    ///
+    /// Open-ended namespaces such as `app.<app-id>.<iid>.<action>` register one
+    /// prefix (for example `app.`) instead of every concrete method. The
+    /// handler receives the full method string plus the exact postcard request
+    /// payload. Exact registrations take priority over prefixes; among matching
+    /// prefixes the longest wins. Matching is dot-boundary aware: `app` and
+    /// `app.` match `app.1.open` but never `apple.x`. Re-registering the same
+    /// prefix replaces its handler.
+    pub fn register_unary_prefix<F, Fut>(&mut self, prefix: &str, handler: F)
+    where
+        F: Fn(String, Bytes) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<Bytes, RpcError>> + Send + 'static,
+    {
+        let erased = Box::new(move |method: String, request: Bytes| {
+            let future = handler(method, request);
+            Box::pin(future) as RpcBoxFuture<'static, Result<Bytes, RpcError>>
+        });
+        self.insert_prefix(prefix.to_owned(), PrefixHandler::Unary(erased));
+    }
+
+    /// Registers a typed one-shot handler for a dot-boundary method prefix.
+    ///
+    /// The handler receives the full method string plus the decoded request.
+    pub fn register_unary_typed_prefix<Req, Resp, F, Fut>(&mut self, prefix: &str, handler: F)
+    where
+        Req: DeserializeOwned,
+        Resp: Serialize,
+        F: Fn(String, Req) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<Resp, RpcError>> + Send + 'static,
+    {
+        self.register_unary_prefix(prefix, move |method, request| {
+            let decoded = decode_postcard::<Req>(request.as_ref());
+            let future = decoded.map(|request| handler(method, request));
+            async move {
+                let response = future?.await?;
+                encode_postcard(&response)
+            }
+        });
+    }
+
+    /// Registers a raw streamed-response handler for a dot-boundary method prefix.
+    ///
+    /// The handler receives the full method string, the exact postcard request
+    /// payload, and the writer, under the same writer-borrowing rules as
+    /// [`Self::register_streamed`].
+    pub fn register_streamed_prefix<F>(&mut self, prefix: &str, handler: F)
+    where
+        F: for<'a> Fn(
+                String,
+                Bytes,
+                &'a mut StreamedResponseWriter<S>,
+            ) -> RpcBoxFuture<'a, Result<(), RpcError>>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.insert_prefix(
+            prefix.to_owned(),
+            PrefixHandler::Streamed(Box::new(handler)),
+        );
+    }
+
+    /// Registers a typed streamed-response handler for a dot-boundary method prefix.
+    ///
+    /// The handler receives the full method string plus the decoded request.
+    pub fn register_streamed_typed_prefix<Req, F>(&mut self, prefix: &str, handler: F)
+    where
+        Req: DeserializeOwned,
+        F: for<'a> Fn(
+                String,
+                Req,
+                &'a mut StreamedResponseWriter<S>,
+            ) -> RpcBoxFuture<'a, Result<(), RpcError>>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.register_streamed_prefix(
+            prefix,
+            move |method, request, writer| match decode_postcard::<Req>(request.as_ref()) {
+                Ok(request) => handler(method, request, writer),
+                Err(error) => Box::pin(async move { Err(error) }),
+            },
+        );
+    }
+
+    fn insert_prefix(&mut self, prefix: String, handler: PrefixHandler<S>) {
+        if let Some(entry) = self.prefixes.iter_mut().find(|(key, _)| *key == prefix) {
+            entry.1 = handler;
+        } else {
+            self.prefixes.push((prefix, handler));
+        }
+    }
+
+    fn resolve(&self, method: &str) -> Option<Resolved<'_, S>> {
+        if let Some(handler) = self.handlers.get(method) {
+            return Some(Resolved::Exact(handler));
+        }
+        let mut best: Option<&(String, PrefixHandler<S>)> = None;
+        for entry in &self.prefixes {
+            if !prefix_matches(entry.0.as_str(), method) {
+                continue;
+            }
+            if best.is_none_or(|current| entry.0.len() > current.0.len()) {
+                best = Some(entry);
+            }
+        }
+        best.map(|(_, handler)| Resolved::Prefix(handler))
+    }
+
     /// Dispatches one inbound call to its registered method.
     ///
     /// Unknown methods and malformed request sequences reset the stream. A
@@ -146,7 +291,7 @@ impl<S: ReliableSendStream + 'static> MethodRouter<S> {
             mut send,
             mut recv,
         } = call;
-        let Some(handler) = self.handlers.get(method.as_str()) else {
+        let Some(resolved) = self.resolve(method.as_str()) else {
             reset_best_effort(&mut send);
             return Err(RpcError::UnknownMethod(method));
         };
@@ -163,11 +308,26 @@ impl<S: ReliableSendStream + 'static> MethodRouter<S> {
                 return Err(error);
             }
         };
-        match handler {
-            MethodHandler::Unary(handler) => dispatch_unary(send, request, handler).await,
-            MethodHandler::Streamed(handler) => dispatch_streamed(send, request, handler).await,
+        match resolved {
+            Resolved::Exact(MethodHandler::Unary(handler)) => {
+                dispatch_unary(send, request, handler).await
+            }
+            Resolved::Exact(MethodHandler::Streamed(handler)) => {
+                dispatch_streamed(send, request, handler).await
+            }
+            Resolved::Prefix(PrefixHandler::Unary(handler)) => {
+                dispatch_unary_prefix(send, method, request, handler).await
+            }
+            Resolved::Prefix(PrefixHandler::Streamed(handler)) => {
+                dispatch_streamed_prefix(send, method, request, handler).await
+            }
         }
     }
+}
+
+enum Resolved<'a, S: ReliableSendStream> {
+    Exact(&'a MethodHandler<S>),
+    Prefix(&'a PrefixHandler<S>),
 }
 
 async fn dispatch_unary<S: ReliableSendStream>(
@@ -193,6 +353,50 @@ async fn dispatch_unary<S: ReliableSendStream>(
     Ok(())
 }
 
+async fn dispatch_unary_prefix<S: ReliableSendStream>(
+    mut send: S,
+    method: String,
+    request: Bytes,
+    handler: &UnaryPrefixHandler,
+) -> Result<(), RpcError> {
+    let response = match handler(method, request).await {
+        Ok(response) => response,
+        Err(error) => {
+            reset_best_effort(&mut send);
+            return Err(error);
+        }
+    };
+    if let Err(error) = write_frame(&mut send, response.as_ref()).await {
+        reset_best_effort(&mut send);
+        return Err(error);
+    }
+    if let Err(error) = send.finish() {
+        reset_best_effort(&mut send);
+        return Err(error.into());
+    }
+    Ok(())
+}
+
+async fn dispatch_streamed_prefix<S: ReliableSendStream>(
+    send: S,
+    method: String,
+    request: Bytes,
+    handler: &StreamedPrefixHandler<S>,
+) -> Result<(), RpcError> {
+    let mut writer = StreamedResponseWriter::new(send);
+    if let Err(error) = handler(method, request, &mut writer).await {
+        writer.reset_best_effort();
+        return Err(error);
+    }
+    if writer.is_open() {
+        writer.reset_best_effort();
+        return Err(RpcError::InvalidState {
+            operation: "finish streamed response",
+        });
+    }
+    Ok(())
+}
+
 async fn dispatch_streamed<S: ReliableSendStream>(
     send: S,
     request: Bytes,
@@ -210,4 +414,34 @@ async fn dispatch_streamed<S: ReliableSendStream>(
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::prefix_matches;
+
+    #[test]
+    fn prefix_match_requires_dot_boundary() {
+        for (prefix, method, want) in [
+            ("app.", "app.1.open", true),
+            ("app.", "app.", true),
+            ("app.", "apple.1.open", false),
+            ("app.", "appx", false),
+            ("app.", "other", false),
+            ("app", "app.1.open", true),
+            ("app", "app", true),
+            ("app", "apple.1.open", false),
+            ("app", "appx.y", false),
+            ("app.1.", "app.1.open", true),
+            ("app.1.", "app.2.open", false),
+            ("app.1.", "app.1", false),
+            ("app.1.", "app.10.open", false),
+        ] {
+            assert_eq!(
+                prefix_matches(prefix, method),
+                want,
+                "case={prefix}|{method}"
+            );
+        }
+    }
 }
