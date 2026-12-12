@@ -23,6 +23,12 @@ members = ["path:bins/cli/"]
 tags = ["bin"]
 desc = "Development harness composition root for pairing, relay, node, and probes"
 
+[[brick]]
+name = "sync"
+tags = ["lib", "platform"]
+path = "crates/sync"
+desc = "Owner-to-replica state replication over RPC channels"
+
 [[complexity]]
 bricks = "*"
 cognitive = 15
@@ -63,6 +69,19 @@ from = "cli"
 to = "net"
 kinds = ["uses"]
 reason = "development CLI composes network contracts, test fixtures, and concrete UDP relay implementations"
+
+[[rule]]
+from = "sync"
+to = "net"
+kinds = ["uses"]
+reason = "the sync channel binding frames messages over RPC channels"
+
+[[rule]]
+from = "sync"
+to = "net"
+kinds = ["implements"]
+scope = "test"
+reason = "sync channel tests may implement the reliable contract with deterministic fakes"
 
 [[link]]
 from = "pairing"
@@ -153,3 +172,37 @@ from = "cli"
 to = "net/identity"
 kinds = ["uses"]
 reason = "probe validates peer arguments as connectivity identities before dialing"
+
+[[link]]
+from = "sync"
+to = "net/rpc"
+kinds = ["uses"]
+reason = "sync channels are framed on RPC channel-id 0 streams"
+
+[[link]]
+from = "sync"
+to = "net/reliable"
+kinds = ["uses"]
+scope = "prod"
+reason = "sync channel binding drives reliable stream halves"
+
+[[link]]
+from = "sync"
+to = "net/link"
+kinds = ["uses"]
+scope = "test"
+reason = "sync channel tests address fake peers by connectivity NodeId"
+
+[[link]]
+from = "sync"
+to = "net/reliable"
+kinds = ["implements"]
+scope = "test"
+reason = "sync channel tests implement reliable streams with deterministic fakes"
+
+[[link]]
+from = "sync"
+to = "net/reliable"
+kinds = ["uses"]
+scope = "test"
+reason = "sync channel tests use reliable error and stream types in deterministic fakes"

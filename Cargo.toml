@@ -14,6 +14,11 @@ members = [
     "crates/net/rpc",
     "crates/pairing",
     "crates/net/identity",
+    "crates/sync/state",
+    "crates/sync/wire",
+    "crates/sync/owner",
+    "crates/sync/replica",
+    "crates/sync/channel",
     "crates/hosts/node",
     "bins/cli",
 ]
@@ -42,6 +47,7 @@ zeroize = { version = "1", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 postcard = "1"
+proptest = "1"
 toml = "0.8"
 tempfile = "3"
 
@@ -58,6 +64,10 @@ lattice-relay-udp = { path = "crates/net/impls/relay/udp" }
 lattice-reliable-quic = { path = "crates/net/impls/reliable/quic" }
 lattice-rpc = { path = "crates/net/rpc" }
 lattice-pairing = { path = "crates/pairing" }
+lattice-sync-state = { path = "crates/sync/state" }
+lattice-sync-wire = { path = "crates/sync/wire" }
+lattice-sync-owner = { path = "crates/sync/owner" }
+lattice-sync-replica = { path = "crates/sync/replica" }
 lattice-node = { path = "crates/hosts/node" }
 
 [workspace.lints.rust]
