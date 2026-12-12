@@ -276,3 +276,41 @@ impl RunnerInstance {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{WasmEngine, engine::arm_invocation};
+
+    use super::*;
+
+    const RUNNER: &[u8] = include_bytes!("../fixtures/bin/runner.component.wasm");
+
+    #[test]
+    fn epoch_interrupt_survives_engine_and_compiled_artifact_drop() {
+        let limits = EngineLimits {
+            call_time_ms: 10,
+            ..EngineLimits::default()
+        };
+        let compiled = {
+            let engine = WasmEngine::new(limits).expect("engine with small time limit");
+            let compiled = engine.compile_runner(RUNNER).expect("runner compiles");
+            drop(engine);
+            compiled
+        };
+        let mut instance = compiled.instantiate().expect("runner instantiates");
+        drop(compiled);
+
+        arm_invocation(&mut instance.store, instance.limits).expect("invocation arms");
+        let result = instance.bindings.call_load(&mut instance.store, b"loop");
+        let error = result.expect_err("infinite loop must trap");
+        assert!(
+            error.chain().any(|cause| {
+                matches!(
+                    cause.downcast_ref::<wasmtime::Trap>(),
+                    Some(wasmtime::Trap::Interrupt)
+                )
+            }),
+            "expected epoch interrupt rather than fuel exhaustion: {error:?}"
+        );
+    }
+}
