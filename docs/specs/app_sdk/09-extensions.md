@@ -88,4 +88,5 @@ point = "workerpanel"
 - TBD: how are items ordered when multiple apps contribute to one point, and may the user reorder or hide them?
 - TBD: may a tray icon express attention state such as a badge count or alert tone, and who owns that vocabulary?
 - TBD: what happens to fragments when a session moves between decks with different chrome capabilities?
+- TBD: what numeric values do `MAX_STATUSBAR_DEPTH`, `MAX_PANEL_DEPTH`, and `MAX_TRAY_MENU_ITEMS` take? Until the values exist, implementations enforce only the structural shape rules of EX-10 through EX-14.
 - TBD: should a later version add keyboard focus and activation for extension fragments?
