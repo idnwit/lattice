@@ -28,7 +28,7 @@ The state model follows the typed-app design of `realtime-workspace` (RFC-0005 Â
 2. The platform stays generic: apps, instances, journals, states, actions, layouts, host widgets. It never special-cases an app.
 3. Host widgets are native NSH elements (e.g. `terminal`, `diff`, `table`). Viewers compose them; they never draw pixels.
 4. Every user command is an action of the app interface. No side channels.
-5. Runners and viewers are WASM from the M1 PoC (D42), with ABI v0 = core wasm + postcard (D43). Built-in apps live in `crates/apps/` (one folder per app, marked by its `app.toml`) and ship inside the deck; the worker ships none (D44).
+5. Runners and viewers are WASM from the M1 PoC (D42). The normative ABI is the component-model/WIT contract of [../specs/app_sdk/15-wasm-runtime.md](../specs/app_sdk/15-wasm-runtime.md); the core-wasm/postcard ABI of D43 is superseded. Built-in apps live in `crates/apps/` (one folder per app, marked by its `app.toml`) and ship inside the deck; the worker ships none (D44).
 
 ## App crate
 
@@ -326,7 +326,7 @@ No permission lets an instance read another instance.
 - Worker and desktop: wasmtime (`lattice-wasm`), one `Store` and one module instance per app instance. Fuel per call (proposed 1e9) and a memory cap (proposed 64 MiB) via `ResourceLimiter`. TBD: epoch deadlines when timers land.
 - Web (later): browser WASM.
 - iOS (sideloaded): viewers use an interpreter (wasmtime Pulley or wasmi), because iOS forbids JIT.
-- Interface v0 (D43): core wasm + postcard, no imports. The guest (`lattice-app-guest`, `export_runner!`) runs the whole runner core: draft, commit, rollback, effects. The host only copies bytes.
+- Interface: the normative v1 interface is the component-model/WIT contract of [../specs/app_sdk/15-wasm-runtime.md](../specs/app_sdk/15-wasm-runtime.md). The core-wasm/postcard export details below are the superseded D43 design, kept only as historical reference.
 
 | Runner export | Signature | Does |
 |---|---|---|

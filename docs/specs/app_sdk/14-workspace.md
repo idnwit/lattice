@@ -1,7 +1,7 @@
 # Workspace state
 
 Status: draft
-Owns: worker-owned workspace, session, tab, and pane-placement state plus the RPC actions that manipulate it.
+Owns: worker-owned workspace, session, tab, and pane-placement state plus workspace action semantics.
 
 Abstract: the worker is the sole owner of shared workspace state. Decks render confirmed replicas and send workspace intents as RPC calls; device-local focus and scroll never enter this state. The first contract slice supports the PoC shape of one or more sessions containing ordered tabs and flat ordered pane placements; split geometry and advanced rearrangement are explicitly deferred.
 
@@ -22,14 +22,14 @@ flowchart TB
 
 ## Schema
 
-The root is a primitive `object` node; all nodes are primitive types of [../core/04-sync-state.md](../core/04-sync-state.md), with no domain types in v1.
+The root is a primitive `object` node of type `workspace`; all nodes are primitive types of [../core/04-sync-state.md](../core/04-sync-state.md), with no domain types in v1. Object type names are schema identifiers under SP-94.
 
-| Object | Fields |
+| Object type | Fields |
 |---|---|
-| root `Workspace` | `sessions`: list of `Session` |
-| `Session` | `id`: string, `title`: string, `tabs`: list of `Tab` |
-| `Tab` | `id`: string, `title`: string, `placements`: list of `Placement` |
-| `Placement` | `id`: string, `instance`: string, `surface`: string |
+| `workspace` (root) | `sessions`: list of `session` objects |
+| `session` | `id`: string, `title`: string, `tabs`: list of `tab` objects |
+| `tab` | `id`: string, `title`: string, `placements`: list of `placement` objects |
+| `placement` | `id`: string, `instance`: string, `surface`: string |
 
 - WSPC-20: Every field in the schema table is required, and `clear` of any of them is corruption per sync rules.
 - WSPC-21: No optional fields exist in schema version 1; additions append as optional fields in a later schema version.
@@ -41,6 +41,7 @@ The root is a primitive `object` node; all nodes are primitive types of [../core
 - WSPC-6: Session, tab, and placement `id` values are opaque bounded worker-allocated strings, while `instance` values carry exactly the `iid` encoding owned by [11-instance-directory.md](11-instance-directory.md).
 - WSPC-7: `surface` is `main` in the first slice; extension surfaces follow their own contracts and do not use workspace placements.
 - WSPC-8: A placement is an attachment to an existing instance and never the instance itself.
+- WSPC-35: One instance may attach in several tabs at once, while `(tab, instance)` uniqueness forbids only a second attachment to the same tab.
 - WSPC-9: A placement may reference a worker, project, or pane mode instance; lifecycle consequences follow [00-instance-modes.md](00-instance-modes.md).
 - WSPC-10: The first layout model is a flat ordered placement list per tab; split trees, resize geometry, move operations, and cross-tab moves are not part of this slice.
 - TBD: what domain type and schema represent split geometry when split layout enters scope?
@@ -59,24 +60,38 @@ All bounds are per [../core/04-sync-state.md](../core/04-sync-state.md) constant
 | `WSPC_MAX_SURFACE_BYTES` | max bytes of `surface` | code const |
 
 - WSPC-27: The worker trims or rejects actions so the tree always stays within these bounds, per the owner-trimming rule of sync.
+- WSPC-28: `WSPC_MAX_ID_BYTES` is at least 32 bytes so it covers the `iid` encoding of ID-25 in [11-instance-directory.md](11-instance-directory.md).
+
+## Whole-tree validation
+
+- WSPC-29: The `/workspace` schema registry maps schema version 1 to the whole-tree validator table below per SP-116 of [../core/04-sync-state.md](../core/04-sync-state.md).
+
+| Check | Rule |
+|---|---|
+| root | object type `workspace` |
+| list elements | exact object types `session`, `tab`, `placement` at their schema positions |
+| fields | all required, exact primitive kinds of the schema table |
+| ids | unique within their record type across one workspace |
+| attachments | `(tab, instance)` pairs unique across one workspace |
+| `instance` | valid `iid` encoding per ID-25 of [11-instance-directory.md](11-instance-directory.md) |
+| `surface` | exactly `main` in schema version 1 |
+| bounds | every constant of the bounds table holds |
+
+- WSPC-30: The validator never checks that `Placement.instance` exists in `/instances`, because SP-120 makes validation a pure function of one tree.
+- WSPC-31: Workspace owner action validation enforces `Placement.instance` existence in `/instances` at write time, while sync validation enforces encoding and shape only.
+- WSPC-32: When the directory record of a placement's instance is absent or `failed`, the deck keeps rendering the placement as an absent or failed surface and never drops it, because workspace state never replicates directory metadata.
 
 ## RPC actions
 
-Method names use the `workspace` namespace allocated by [13-platform-methods.md](13-platform-methods.md).
-
-| Method | Request | Response |
-|---|---|---|
-| `workspace.session.create` | `title` | `session id` |
-| `workspace.tab.create` | `session id`, `title` | `tab id` |
-| `workspace.placement.attach` | `tab id`, `instance id` | `placement id` |
-| `workspace.placement.detach` | `placement id` | empty |
+Method names use the `workspace` namespace allocated by [13-platform-methods.md](13-platform-methods.md), and exact request, response, and error schemas live in [14-workspace-rpc.md](14-workspace-rpc.md).
 
 - WSPC-11: The worker validates referenced sessions, tabs, placements, and instances before applying an action.
 - WSPC-12: A successful action is authoritative only after the corresponding confirmed workspace delta or snapshot reaches the deck.
 - WSPC-13: `placement.attach` never creates an instance; app creation and attach intent resolution are separate app-runtime behavior.
 - WSPC-14: `placement.detach` removes only the placement; instance lifecycle consequences follow [00-instance-modes.md](00-instance-modes.md).
 - WSPC-15: Session close, tab close, split, move, resize, and placement deletion beyond `placement.detach` are later-slice methods, not part of the PoC.
-- TBD: what error variants distinguish missing records, incompatible surfaces, closing instances, and duplicate attachments?
+- WSPC-33: Attach validation uses the `/instances` state observed at the worker's serialized workspace-action arbitration point.
+- WSPC-34: An instance may close or fail immediately after a successful attach, and the placement renders absent or failed per WSPC-32.
 
 ## PoC subset
 

@@ -53,13 +53,14 @@ Numbered rules:
 - RPC-11: The first frame on every stream is a header identifying the stream's purpose.
 - RPC-12: The header is either a call header naming the target method or a channel header carrying the channel-id as u32.
 - RPC-13: A callee reads the header before any other frame and rejects a malformed header by resetting the stream.
-- RPC-14: The header is the postcard encoding of enum `StreamHeader` with exactly these variants in this order — `0 = Call { method: string }`, `1 = Channel { channel_id: u32 }` — normative byte-for-byte for independent implementations, and a callee sends no header back on a call stream.
+- RPC-14: The header is the canonical postcard encoding of enum `StreamHeader` with exactly these variants in this order — `0 = Call { method: string }`, `1 = Channel { channel_id: u32 }` — normative byte-for-byte for independent implementations, and a callee sends no header back on a call stream.
 - RPC-25: The stream header is itself one length-prefixed frame, framed exactly like every other message on the stream, so the callee can frame the stream before parsing anything.
 
 ## Framing
 
 - RPC-15: Each message on a stream is one frame — a `FRAME_LEN_BYTES`-wide u32 big-endian length prefix counting payload bytes only, excluding the prefix itself, then exactly that many payload bytes — and a frame announcing more than `MAX_FRAME_LEN` payload bytes resets the stream.
-- RPC-16: Payloads encode as postcard.
+- RPC-16: Payloads encode as canonical postcard per RPC-35.
+- RPC-35: Canonical postcard means minimal varints and no trailing bytes.
 - RPC-17: A one-shot call writes exactly one request frame after the call header and reads exactly one response frame, each carrying only the method contract's postcard payload with no generic RPC envelope, method id, or error wrapper at this layer.
 - RPC-27: A streamed-response call instead reads one metadata frame — framed like any other frame, its postcard schema owned by the method contract — followed by raw payload bytes occupying the rest of the callee's send direction, terminated by finish.
 - RPC-28: The method contract of the callee decides whether a call is one-shot or streamed-response; the caller knows the variant before dialing.

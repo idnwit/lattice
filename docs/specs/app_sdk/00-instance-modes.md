@@ -38,7 +38,7 @@ instance_mode = "pane"
 - IM-6: A pane-mode instance starts only after an explicit create or open intent.
 - IM-7: Several instances of one pane-mode app may coexist on one worker.
 - IM-8: A pane-mode instance binds exactly one project at creation per [04-fs.md](04-fs.md).
-- IM-9: Create params belong to the explicit create intent and are non-secret metadata visible to attached decks.
+- IM-9: When a later schema defines non-empty create params, they belong to the explicit create intent and are non-secret metadata visible to attached decks.
 - IM-10: Close, kill, finish, failure, and process ownership follow [03-process.md](03-process.md).
 - IM-11: A pane placement is an attachment to an instance, not the instance itself.
 - IM-12: Closing the last pane placement of a pane-mode instance closes that instance.

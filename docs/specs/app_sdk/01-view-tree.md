@@ -1,9 +1,9 @@
 # View tree
 
 Status: draft
-Owns: the viewer-facing rendering contract: tree shape, widgets, keys, text styling, reconciliation, rendering purity, and host-rendered native views whose bytes never enter WASM.
+Owns: the viewer-facing rendering contract: tree shape, widgets, keys, text styling, rendering purity, and host-rendered native views whose bytes never enter WASM.
 
-Abstract: a viewer renders state and environment into a declarative tree interpreted as native views. State syncs per [../core/04-sync-protocol.md](../core/04-sync-protocol.md), while input and intent travel per [../core/03-rpc.md](../core/03-rpc.md). Host views keep bytes outside WASM; surfaces follow [01-view-tree-surfaces.md](01-view-tree-surfaces.md); environment follows [10-focus-composition.md](10-focus-composition.md); trusted v1 needs no permission machinery.
+Abstract: a viewer renders state and environment into a declarative tree interpreted as native views. State syncs per [../core/04-sync-protocol.md](../core/04-sync-protocol.md), while input and intent travel per [../core/03-rpc.md](../core/03-rpc.md). Serialization, bounds, versioning, and the reconciliation algorithm follow [01-view-tree-encoding.md](01-view-tree-encoding.md); surfaces follow [01-view-tree-surfaces.md](01-view-tree-surfaces.md); environment follows [10-focus-composition.md](10-focus-composition.md). Host views keep bytes outside WASM, and trusted v1 needs no permission machinery.
 
 ```mermaid
 flowchart LR
@@ -26,25 +26,16 @@ flowchart LR
 | `widget` | Widget kind and properties |
 
 - VT-6: Events name nodes by key.
-- VT-7: Reusing a key for a different widget kind replaces that subtree.
-- VT-24: A key is a UTF-8 string unique within one tree, with a bounded maximum byte length.
-- VT-25: Exactly one root node exists per tree, encoded as the single node with a null parent reference.
-- TBD: What is the exact maximum key length?
+- VT-24: A key is a UTF-8 string unique within one tree, bounded by `MAX_NODE_KEY_BYTES` of [01-view-tree-encoding.md](01-view-tree-encoding.md).
+- VT-25: Exactly one root node exists per tree, encoded as the single node with an absent parent reference.
 
 ## Reconciliation
 
-| Changed input | Host behavior |
-|---|---|
-| Same keys, parents, kinds, container props | Update properties in place |
-| Key added | Create element |
-| Key removed | Destroy element |
-| Parent changed | Move or recreate element |
-| Widget kind changed | Recreate element |
-| Container props changed | Recreate affected container |
+The exact shape-diff algorithm and its action table live in [01-view-tree-encoding.md](01-view-tree-encoding.md).
 
+- VT-7: Reusing a key for a different widget kind replaces that subtree.
 - VT-8: In-place updates preserve focus, selection, scroll, and text drafts where meaningful.
 - VT-9: Viewers keep keys stable across small state changes and never key reorderable user content by list index.
-- TBD: Which container properties force recreation for each layout widget?
 
 ## Widget vocabulary v0
 
@@ -53,19 +44,17 @@ flowchart LR
 | `Column` | Vertical layout | gap token step, grow behavior |
 | `Row` | Horizontal layout | gap token step, grow behavior |
 | `Text` | Styled single text block | text, tone |
-| `Lines` | Monospace styled rows | runs, cursor |
-| `Terminal` | Keyboard-taking terminal grid | rows, cursor |
 | `Button` | Press action | label text, enabled flag |
 | `Input` | One-line input that submits and clears | placeholder text, enabled flag |
 
 - VT-10: Widget enums and input events append new variants only, and existing variant indexes never change.
-- VT-11: Planned additions include list, table, markdown, diff, toggle, chart, image, media, and browser, none stable in v0.
-- VT-26: The first demo requires only `Column`, `Row`, `Text`, `Button`, and `Input`; other kinds may remain unimplemented.
-- VT-27: A deck that meets an unknown widget kind or unsupported vocabulary version fails closed with a placeholder subtree and never crashes.
-- VT-28: The tree declares its vocabulary version, and the host rejects versions outside its accepted range before interpreting nodes.
-- TBD: How is vocabulary version negotiated, and what exact placeholder does a deck show when it lacks a widget?
+- VT-11: Planned additions include `Lines`, `Terminal`, list, table, markdown, diff, toggle, chart, image, media, and browser, none serialized in v0.
+- VT-26: The v0 serialized schema covers exactly `Column`, `Row`, `Text`, `Button`, and `Input` per [01-view-tree-encoding.md](01-view-tree-encoding.md).
+- VT-27: Version declaration, acceptance ranges, and fail-closed behavior follow [01-view-tree-encoding.md](01-view-tree-encoding.md).
 
-## Text runs, tones, and monospace cells
+## Text runs, tones, and monospace cells (later vocabulary)
+
+This section is a draft future contract for later rich-text widgets; it is not serialized or required in vocabulary v0.
 
 - VT-12: A run has text, a tone, optional background tone, and style flags `bold`, `dim`, `italic`, `underline`.
 - VT-13: Tones are design-token roles, and `Rgb` applies only to data-derived terminal colors, never product colors.
@@ -80,7 +69,9 @@ flowchart LR
 - VT-14: Monospace rows keep this grid, matching terminal-grid rendering rather than proportional text.
 - TBD: Which exact Unicode width tables and emoji sequences apply?
 
-## Host views
+## Host views (later vocabulary)
+
+This section is a draft future contract for later host-view widgets; it is not serialized or required in vocabulary v0.
 
 - VT-15: The viewer emits serializable data only and never receives native handles, file descriptors, browser objects, or media frames.
 - VT-16: Host views compose inside the normal tree, and their input events travel through the typed input-event contract.
@@ -100,6 +91,13 @@ flowchart LR
 - VT-22: The platform injects no secrets into browser paths, and an app that spawns an authenticated service owns its tokens itself, which a runner may generate in app code.
 - TBD: Which formats and byte limits apply, what browser controls exist, and which host-view state survives reconciliation?
 
+## Viewer attachment
+
+- VT-29: One deck creates at most one viewer component instance for one app instance, independent of how many placements display its main surface on that deck.
+- VT-30: All main-surface placements of one app instance on one deck render output of the same viewer component instance.
+- VT-31: The reconciliation baseline belongs to that viewer component instance.
+- VT-32: Input events from a focused placement of one app instance route to its viewer component instance on that deck, keyed by target node.
+
 ## Viewer memory
 
 - VT-23: A viewer may hold transient UI memory outside the tree; it never synchronizes, never becomes shared truth, and dies with the viewer instance.
@@ -107,7 +105,7 @@ flowchart LR
 
 ## Open questions
 
-- TBD: What is the exact serialized `ViewTree` schema and host-view envelope, and how large may one tree be?
+- TBD: What is the host-view envelope schema?
 - TBD: How are accessibility labels and roles expressed for widgets and host views?
 - TBD: How does a viewer request focus, selection, or scroll restoration, and are layout constraints widget properties or a separate type?
 - TBD: Which host views are interactive, what events do they emit, and can they be captured, copied, printed, or opened externally?

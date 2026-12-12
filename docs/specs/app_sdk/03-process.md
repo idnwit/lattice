@@ -83,7 +83,7 @@ env = { NODE_ENV = "development" }
 - PR-25. Manifest `runner = "none"` creates a viewer-only app.
 - PR-26. A viewer-only instance has no worker runner WASM store.
 - PR-27. Its project binding and declared ports survive restart.
-- PR-28. Its create params remain visible through platform instance metadata.
+- PR-28. When a later schema defines non-empty create params, they remain visible through platform instance metadata.
 - TBD: Can a viewer-only instance spawn processes later or is process use impossible?
 
 ## Instance lifecycle

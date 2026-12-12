@@ -22,7 +22,7 @@ flowchart LR
 
 ## Instance record
 
-The root is a primitive `map` node whose keys are instance ids and whose values are `Instance` objects; all nodes are primitive types of [../core/04-sync-state.md](../core/04-sync-state.md), with no domain types in v1.
+The root is a primitive `map` node whose keys are instance ids and whose values are objects of type `instance`; all nodes are primitive types of [../core/04-sync-state.md](../core/04-sync-state.md), with no domain types in v1. Object type names are schema identifiers under SP-94.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
@@ -35,14 +35,14 @@ The root is a primitive `map` node whose keys are instance ids and whose values 
 | `extension_points` | list of string | required | Sorted declared extension point names from the manifest |
 
 - ID-21: The map key is the instance id `iid`; the record object never duplicates it.
-- ID-22: Required fields are never cleared; `clear` of a required field is corruption per sync rules.
 - ID-23: `project` is the only optional field and is removed only by `clear` per the replacement rules of [../core/04-sync-state.md](../core/04-sync-state.md).
-- ID-24: A `mode` or `phase` value outside its owner vocabulary is corruption per sync rules.
 - ID-6: Instance and project identifiers in this stream are the same values that [10-focus-composition.md](10-focus-composition.md) references opaquely.
 - ID-7: Directory records never contain absolute worker paths, secrets, process output, or app state.
 - ID-8: A record is present while the instance exists, including `failed` and `closing` phases.
 - ID-9: Placement facts never appear in the directory; workspace state owns placements.
-- TBD: what is the exact serialized schema and size bound of `params`?
+- ID-30: In schema version 1 `params` is always the empty string.
+- ID-31: The encoding of non-empty create parameters is undefined in schema version 1, so a worker never writes a non-empty `params` in version 1.
+- ID-32: The byte bound of `params` is `IDIR_MAX_PARAMS_BYTES` even when later schema versions define a non-empty encoding.
 
 ## Identifier encoding
 
@@ -50,6 +50,23 @@ This is an internal wire-format decision, not a product fact.
 
 - ID-25: An `iid` or project id on the wire is exactly 32 lowercase hexadecimal characters (`0-9a-f`), naming 128 bits of worker-allocated opaque id.
 - ID-26: Any other string in an id position is corruption per sync rules.
+
+## Whole-tree validation
+
+- ID-34: The `/instances` stream family registers exactly one whole-tree validator per schema version per SP-116 of [../core/04-sync-state.md](../core/04-sync-state.md), selected at `hello` by the carried schema version, and the table below is the schema-version-1 validator.
+
+| Check | Rule |
+|---|---|
+| root | primitive `map` node |
+| keys | each a valid `iid` encoding per ID-25 |
+| values | object type `instance` |
+| fields | required fields present, `project` optional, exact primitive kinds of the record table |
+| `project` | valid project id encoding per ID-25 when present |
+| `mode` | in the vocabulary of [00-instance-modes.md](00-instance-modes.md) |
+| `phase` | in the vocabulary of [03-process.md](03-process.md) |
+| `params` | empty in schema version 1 |
+| `extension_points` | byte-wise lexicographically sorted and duplicate-free |
+| bounds | every constant of the bounds table holds |
 
 ## Instance state streams
 
@@ -74,6 +91,7 @@ This is an internal wire-format decision, not a product fact.
 - ID-11: Changing the composition-selected worker may drop the prior subscription after per-worker focus context is preserved.
 - ID-12: Directory replication never creates, closes, or restarts an instance.
 - ID-13: Directory replication never creates a workspace placement.
+- ID-33: A deck rendering workspace placements needs this subscription because application ids resolve only through directory records per [14-workspace.md](14-workspace.md).
 
 ## Extension-only viewers
 
@@ -93,6 +111,8 @@ An extension-only viewer is a deck-local viewer attachment created only to evalu
 
 ## Open questions
 
+- TBD: what encoding carries non-empty create parameters inside a UTF-8 string field, and does it require schema version 2?
 - TBD: does the directory include titles, attention counts, or other platform metadata needed by workspace chrome?
 - TBD: may decks keep inactive-worker directory subscriptions warm for faster switching?
+- TBD: is an `iid` stable across scoped-singleton runner restarts and package updates, or do placements rebind to a replacement record?
 - TBD: what limits apply to instance count, record size, and extension-only viewer count?
