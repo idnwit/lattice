@@ -881,6 +881,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-deck-bridge"
+version = "0.1.0"
+dependencies = [
+ "lattice-input-events",
+ "lattice-sync-replica",
+ "lattice-sync-state",
+ "lattice-sync-wire",
+ "lattice-view-tree",
+ "lattice-wasm-engine",
+ "lattice-wasm-runtime",
+ "lattice-workspace",
+ "thiserror",
+]
+
+[[package]]
 name = "lattice-demo-common"
 version = "0.1.0"
 dependencies = [

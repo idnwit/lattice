@@ -29,6 +29,7 @@ members = [
     "crates/hosts/node",
     "crates/hosts/wasm-engine",
     "crates/hosts/app-host",
+    "crates/hosts/deck-bridge",
     "bins/cli",
 ]
 

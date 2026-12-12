@@ -1,0 +1,25 @@
+[package]
+name = "lattice-deck-bridge"
+description = "Deck-side per-instance replica, viewer rendering, and input intent mediation"
+readme = "README.md"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+lattice-input-events.workspace = true
+lattice-sync-replica.workspace = true
+lattice-sync-state.workspace = true
+lattice-view-tree.workspace = true
+lattice-wasm-engine.workspace = true
+lattice-wasm-runtime.workspace = true
+lattice-workspace.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+lattice-sync-wire.workspace = true
+
+[lints]
+workspace = true
