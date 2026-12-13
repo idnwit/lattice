@@ -16,8 +16,10 @@ flowchart LR
     r4 --> r5[R5 WASM app platform]
     r5 --> r6[R6 First complete PoC]
     r6 --> r9[R9 Terminal app]
-    r9 -.->|then| r7[R7 Worker stats app]
-    r7 -.->|then| r8[R8 File manager app]
+    r6 --> r7[R7 Worker stats app]
+    r6 --> r8[R8 File manager app]
+    r9 -.->|then| r7
+    r7 -.->|then| r8
 ```
 
 | Milestone | Product slice | Status |
@@ -32,7 +34,6 @@ flowchart LR
 | R7 | Worker stats app | todo (after R9) |
 | R8 | File manager app and remaining project operations | todo (after R7) |
 
-After R5 the order is R5, R6, R9, R7, then R8.
 R9, R7, and R8 each depend on R6; their order among themselves is priority, not a hard dependency.
 
 ## Build rules
@@ -227,6 +228,8 @@ R6.8 follows [specs/app_sdk/14-project.md](specs/app_sdk/14-project.md), [specs/
 An app opened in a session binds that session's project.
 
 TBD: which project and session screen layout and copy does R6.8 build? They wait for the owner's mockup choice.
+
+TBD: where are the configured worker roots of FS-10 of [specs/app_sdk/04-fs.md](specs/app_sdk/04-fs.md) set, and what is their default? Until they are defined, every `project.create` fails per PJ-31, so R6.8 cannot exit.
 
 This milestone proves connectivity first. It does not require the terminal, file manager, or worker stats apps.
 

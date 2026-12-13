@@ -58,9 +58,6 @@ sequenceDiagram
 - IR-17: Record removal per ID-5 of [11-instance-directory.md](11-instance-directory.md) follows the `ok` response once the close completes.
 - IR-18: `instance.close` on an instance already in phase `closing` returns `ok`.
 - IR-19: `instance.create` validates `project` against the worker's project set.
-- IR-21: The worker's project set is the set of records in its `/projects` stream of [14-project.md](14-project.md).
-- IR-22: A deck creating a pane-mode instance for a session passes that session's `project` as `project`.
-- IR-23: Attaching a pane-mode instance to a session of another project fails with `project_mismatch`, per WSPC-39 of [14-workspace.md](14-workspace.md).
 
 Tests that run before project records exist seed a fixture project in the worker's project set.
 
@@ -73,3 +70,6 @@ Tests that run before project records exist seed a fixture project in the worker
 | 5 | Directory below `IDIR_MAX_INSTANCES` | `limit_reached` |
 
 - IR-20: `instance.create` evaluates the checks in ascending order and returns the first failure.
+- IR-21: The worker's project set is the set of records in its `/projects` stream of [14-project.md](14-project.md).
+- IR-22: A deck creating a pane-mode instance for a session passes that session's `project` as `project`.
+- IR-23: Attach-time project matching is owned by WSPC-39 of [14-workspace.md](14-workspace.md).
