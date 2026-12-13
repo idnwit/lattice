@@ -32,6 +32,7 @@ Workflow: PR-only to `main`, rebase merge, Conventional Commits on every commit,
 | `crates/pairing/` | Pairing payload, config, and identity persistence crate |
 | `crates/hosts/` | Reusable host runtime crates |
 | `bins/` | Binaries, one crate each; currently the `cli` development harness |
+| `docker/` | Compose development environment: relay, worker, and deck on host-built binaries; `docker/dev.sh smoke` ([architecture/17-dev-compose.md](docs/architecture/17-dev-compose.md)) |
 | `legacy/` | Frozen pre-restart implementation. Reference only, not a workspace member, not expected to compile in place |
 | `brickie.toml` | Crate graph, root level; nested `crates/*/brickie.toml` hold each composite's crates. Edit only with `brickie design` |
 | `BRICKIE.md` | Design philosophy for the crate graph: architecture as a zoomable map (OOP, KISS, DRY) |

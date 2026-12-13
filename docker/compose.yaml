@@ -1,0 +1,93 @@
+# Compose development environment (docs/architecture/17-dev-compose.md).
+# Run it through docker/dev.sh, which owns every variable below (DC-19).
+
+name: lattice-dev
+
+x-node: &node
+  image: lattice-dev-base
+  build:
+    context: .
+    dockerfile: node.Dockerfile
+    target: base
+    args:
+      BASE_IMAGE: ${LATTICE_BASE_IMAGE:?run through docker/dev.sh}
+  init: true
+  restart: "no"
+  environment:
+    # PAIR-15: `lattice` and the nodes resolve their data dir from here.
+    LATTICE_DATA_DIR: /var/lib/lattice
+    PATH: /target/${LATTICE_PROFILE:?run through docker/dev.sh}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+services:
+  relay:
+    <<: *node
+    # RB-5: the relay reads no environment variable, so it gets PATH only.
+    environment:
+      PATH: /target/${LATTICE_PROFILE}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    # RB-3: explicit log dir on the service's own volume (DC-6).
+    command: >-
+      lattice-relay
+      --listen ${LATTICE_RELAY_IP:?run through docker/dev.sh}:${LATTICE_RELAY_PORT:?run through docker/dev.sh}
+      --log-dir /var/lib/lattice/logs
+    volumes:
+      - ${LATTICE_TARGET_DIR:?run through docker/dev.sh}:/target:ro
+      - relay-data:/var/lib/lattice
+    networks:
+      lattice:
+        ipv4_address: ${LATTICE_RELAY_IP}
+
+  worker:
+    <<: *node
+    # LD-1: logs land in <data_dir>/logs/ (LG table).
+    command: >-
+      lattice-node-entry
+      latticed --data-dir /var/lib/lattice
+      run --bind ${LATTICE_WORKER_IP:?run through docker/dev.sh}:${LATTICE_WORKER_PORT:?run through docker/dev.sh}
+    volumes:
+      - ${LATTICE_TARGET_DIR}:/target:ro
+      - worker-data:/var/lib/lattice
+    networks:
+      lattice:
+        ipv4_address: ${LATTICE_WORKER_IP}
+    depends_on:
+      - relay
+
+  deck:
+    <<: *node
+    image: lattice-dev-deck
+    build:
+      context: .
+      dockerfile: node.Dockerfile
+      target: deck
+      args:
+        BASE_IMAGE: ${LATTICE_BASE_IMAGE}
+    # DC-15: the GPUI deck under Xvfb. LATTICE_DECK_ARGS carries the deck's
+    # own flags, empty while the deck runs its in-process demo worker.
+    command: >-
+      lattice-node-entry --xvfb
+      lattice-deck ${LATTICE_DECK_ARGS:-}
+    # A restart must not find the previous Xvfb's lock and socket.
+    tmpfs:
+      - /tmp
+    volumes:
+      - ${LATTICE_TARGET_DIR}:/target:ro
+      - deck-data:/var/lib/lattice
+      - ${LATTICE_CAPTURE_DIR:?run through docker/dev.sh}:/capture
+    networks:
+      lattice:
+        ipv4_address: ${LATTICE_DECK_IP:?run through docker/dev.sh}
+    depends_on:
+      - relay
+
+# DC-1, DC-6: one named volume per node data dir.
+volumes:
+  relay-data:
+  worker-data:
+  deck-data:
+
+# DC-3, DC-7: one network, fixed IPv4 addresses.
+networks:
+  lattice:
+    ipam:
+      config:
+        - subnet: ${LATTICE_SUBNET:?run through docker/dev.sh}
