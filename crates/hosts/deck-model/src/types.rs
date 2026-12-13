@@ -2,6 +2,8 @@ use std::fmt;
 
 use lattice_workspace::InstanceId;
 
+use crate::link::LinkState;
+
 /// Maximum bytes of the harness-local worker id spelling.
 pub(crate) const MAX_WORKER_ID_BYTES: usize = 64;
 
@@ -56,47 +58,13 @@ impl WorkerConfig {
     }
 
     /// Link state.
-    pub(crate) fn link(&self) -> LinkState {
-        self.link
+    pub(crate) fn link(&self) -> &LinkState {
+        &self.link
     }
 
     /// Replaces the link state without touching any other worker state.
     pub(crate) fn set_link(&mut self, link: LinkState) {
         self.link = link;
-    }
-}
-
-/// Worker link presentation state; every variant has a distinct shape plus hue.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LinkState {
-    /// Reachable over a direct path.
-    Direct,
-    /// Reachable through a relay.
-    Relay,
-    /// Connecting or stalled.
-    Connecting,
-    /// Not reachable.
-    Error,
-    /// Asleep or otherwise offline.
-    Offline,
-}
-
-impl LinkState {
-    /// Whether viewer input may flow over the link: exactly the normally
-    /// connected states. `Connecting`, `Error`, and `Offline` are unusable.
-    pub(crate) fn usable(self) -> bool {
-        matches!(self, Self::Direct | Self::Relay)
-    }
-
-    /// Short lowercase presentation label.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Direct => "direct",
-            Self::Relay => "relay",
-            Self::Connecting => "connecting",
-            Self::Error => "unreachable",
-            Self::Offline => "offline",
-        }
     }
 }
 
@@ -189,14 +157,28 @@ impl InstanceRecord {
 /// Device-local focus context of one worker.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FocusContext {
+    placement: Option<String>,
     instance: Option<InstanceId>,
     project: Option<InstanceId>,
 }
 
 impl FocusContext {
     /// Builds a context whose project is exactly the focused instance binding.
-    pub(crate) fn new(instance: Option<InstanceId>, project: Option<InstanceId>) -> Self {
-        Self { instance, project }
+    pub(crate) fn new(
+        placement: Option<String>,
+        instance: Option<InstanceId>,
+        project: Option<InstanceId>,
+    ) -> Self {
+        Self {
+            placement,
+            instance,
+            project,
+        }
+    }
+
+    /// Focused placement id (WS-27).
+    pub(crate) fn placement(&self) -> Option<&str> {
+        self.placement.as_deref()
     }
 
     /// Focused instance.

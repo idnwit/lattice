@@ -46,7 +46,7 @@ pub fn deck_shell(frame: impl IntoReactive<ShellFrame>, on_input: InputSink) -> 
             let frame = title.get();
             title_bar(
                 frame.title_bar().worker_title().to_owned(),
-                frame.title_bar().link(),
+                frame.title_bar().link().cloned(),
             )
         }))
         .child(
@@ -325,7 +325,7 @@ fn placement_header(placement: ReadSignal<PlacementFrame>, on_input: InputSink) 
 fn placement_title(placement: &PlacementFrame) -> String {
     match placement.content() {
         PlacementContent::Ready { app, .. } => app.to_owned(),
-        PlacementContent::FailedInstance { app } => format!("{app} failed"),
+        PlacementContent::FailedInstance { app, .. } => format!("{app} failed"),
         PlacementContent::AbsentInstance => "missing instance".to_owned(),
         PlacementContent::Incompatible { .. } => "incompatible UI".to_owned(),
         PlacementContent::Empty => "loading".to_owned(),
@@ -363,24 +363,20 @@ fn short_instance(id: &str) -> String {
 fn status_region(frame: Reactive<ShellFrame>, on_input: InputSink) -> View {
     let fragments = frame.clone();
     let link = frame.clone();
-    status_bar(move || link.get().title_bar().link())
-        .child(dynamic(move || {
-            let frame = frame.get();
-            meta(format!(
-                "{} · {}",
-                frame.title_bar().worker_title(),
-                fragment_count(frame.status_bar().len())
-            ))
-            .into_element()
-        }))
-        .child(spacer())
-        .child(each(
-            move || fragments.get().status_bar().to_vec(),
-            |fragment: &ExtensionFragment| fragment.instance().as_str().to_owned(),
-            move |fragment, _| {
-                extension_fragment(fragment, ShellSurface::StatusBar, on_input.clone())
-            },
-        ))
+    status_bar(move || {
+        let frame = link.get();
+        let title = frame.title_bar();
+        title.link().cloned().zip(title.status_copy())
+    })
+    .child(dynamic(move || {
+        meta(fragment_count(frame.get().status_bar().len())).into_element()
+    }))
+    .child(spacer())
+    .child(each(
+        move || fragments.get().status_bar().to_vec(),
+        |fragment: &ExtensionFragment| fragment.instance().as_str().to_owned(),
+        move |fragment, _| extension_fragment(fragment, ShellSurface::StatusBar, on_input.clone()),
+    ))
 }
 
 /// `1 fragment`, `2 fragments`.
