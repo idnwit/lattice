@@ -63,4 +63,4 @@ Draft keys are length-encoded lineages of node keys and widget variants. A submi
 
 ## Status
 
-The NSH adapter `lattice-deck-ui` stays until WP4b removes it with its harness. TBD: IME and cursor movement in `Input`, letter spacing, scrolling, panel widths, and a hairline token.
+The `lattice-deck` binary (`bins/deck`) composes this view with `lattice-deck-session`. TBD: IME and cursor movement in `Input`, letter spacing, scrolling, panel widths, and a hairline token.

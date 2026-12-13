@@ -1,86 +1,72 @@
 #![doc = include_str!("../README.md")]
 
-#[cfg(target_os = "linux")]
+mod demo_worker;
 mod fixtures;
-#[cfg(target_os = "linux")]
-mod mock;
+mod host;
+#[cfg(test)]
+mod tests;
 
-/// The GTK 4 harness body; compiled only where NSH platform validation exists.
-#[cfg(target_os = "linux")]
-mod harness {
-    use std::rc::Rc;
+use std::error::Error;
+use std::process::ExitCode;
 
-    use crate::mock::{DemoViewer, MockHost};
-    use clap::Parser;
-    use lattice_deck_model::ShellInput;
-    use lattice_deck_ui::{Delivery, InputSink, deck_shell};
-    use nsh_core::prelude::*;
+use clap::Parser;
+use gpui::{AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
+use lattice_rpc::RpcConn;
 
-    /// Temporary Linux deck harness arguments.
-    #[derive(Debug, Parser)]
-    #[command(
-        name = "lattice-deck",
-        about = "Run the temporary Lattice deck harness"
-    )]
-    struct Args {
-        /// Initial window width in points.
-        #[arg(long, default_value_t = 1280)]
-        width: i32,
-        /// Initial window height in points.
-        #[arg(long, default_value_t = 800)]
-        height: i32,
+/// GPUI deck arguments.
+#[derive(Debug, Parser)]
+#[command(
+    name = "lattice-deck",
+    about = "Run the Lattice deck with the in-process demo worker"
+)]
+struct Args {
+    /// Initial window width in points.
+    #[arg(long, default_value_t = 1280.0)]
+    width: f32,
+    /// Initial window height in points.
+    #[arg(long, default_value_t = 800.0)]
+    height: f32,
+}
+
+fn main() -> ExitCode {
+    let args = Args::parse();
+    match run(&args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("lattice-deck: {error}");
+            ExitCode::FAILURE
+        }
     }
+}
 
-    #[component]
-    fn HarnessApp() -> impl IntoElement {
-        let initial_host = MockHost::new(DemoViewer::new());
-        let initial_frame = initial_host.frame();
-        let host = stored(initial_host);
-        let frame = signal(initial_frame);
-        let on_input: InputSink = Rc::new(move |input: ShellInput| {
-            host.with(|host| {
-                let routed = host.input(input);
-                // The refusal notice lives in the frame, so it is republished
-                // on refusal too.
-                frame.set(host.frame());
-                match routed {
-                    Ok(()) => Delivery::Accepted,
-                    Err(_refusal) => Delivery::Refused,
-                }
-            })
+/// Connects to the demo worker and runs the deck window until the app quits.
+fn run(args: &Args) -> Result<(), Box<dyn Error>> {
+    let rpc = demo_worker::connect()?;
+    let watch = RpcConn::new(rpc.conn().clone());
+    let deck = host::DeckHost::new(rpc)?;
+    let window_size = size(px(args.width), px(args.height));
+    gpui_platform::application().run(move |cx| {
+        let host = host::start(deck, watch, cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                None,
+                window_size,
+                cx,
+            ))),
+            ..WindowOptions::default()
+        };
+        let opened = cx.open_window(options, move |_, cx| {
+            cx.new(|cx| host::deck_view(&host, cx))
         });
-        nsh_core::element::desktop::window()
-            .id("main")
-            .title("Lattice")
-            .content(move || deck_shell(frame, on_input.clone()))
-    }
-
-    /// Runs the harness window until it closes.
-    pub(super) fn run() -> impl std::process::Termination {
-        let args = Args::parse();
-        nsh_platform_linux::run_app(
-            nsh_platform_linux::AppSource::Rust(nsh_platform_linux::Root::of::<HarnessApp>()),
-            nsh_platform_linux::AppOptions {
-                title: "Lattice".to_owned(),
-                app_id: "dev.lattice.DeckHarness".to_owned(),
-                size: (args.width, args.height),
-                ..Default::default()
-            },
-        )
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn main() -> impl std::process::Termination {
-    harness::run()
-}
-
-/// The harness has no renderer outside Linux; fail loudly instead of breaking
-/// workspace builds on other platforms.
-#[cfg(not(target_os = "linux"))]
-fn main() -> std::process::ExitCode {
-    eprintln!(
-        "lattice-deck: the deck harness runs on Linux only (GTK 4 / NSH platform validation)"
-    );
-    std::process::ExitCode::FAILURE
+        cx.spawn(async move |cx| {
+            if let Err(error) = opened.await {
+                eprintln!("lattice-deck: cannot open the deck window: {error}");
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
+        // One window: closing it ends the deck.
+        cx.on_window_closed(|cx, _| cx.quit()).detach();
+    });
+    Ok(())
 }

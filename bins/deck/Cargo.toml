@@ -1,6 +1,6 @@
 [package]
 name = "lattice-deck"
-description = "Temporary Linux deck harness composition root with a deterministic mock viewer feed"
+description = "GPUI deck composition root running the WASM demo app against a temporary in-process demo worker"
 readme = "README.md"
 version = "0.1.0"
 edition.workspace = true
@@ -8,18 +8,32 @@ rust-version.workspace = true
 repository.workspace = true
 publish.workspace = true
 
-# The harness body is compiled on Linux only, so every dependency it uses is
-# Linux-only too; other platforms build an empty stub binary.
-[target.'cfg(target_os = "linux")'.dependencies]
+[dependencies]
 clap.workspace = true
+gpui = { version = "=0.3.0", default-features = false }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["x11", "wayland"] }
+lattice-app-host.workspace = true
+lattice-app-service.workspace = true
+lattice-deck-gpui.workspace = true
 lattice-deck-model.workspace = true
-lattice-deck-ui.workspace = true
-lattice-input-events.workspace = true
+lattice-deck-session.workspace = true
+lattice-demo-package.workspace = true
+lattice-link-contract.workspace = true
+lattice-reliable-contract.workspace = true
+lattice-reliable-memory.workspace = true
+lattice-rpc.workspace = true
 lattice-sync-state.workspace = true
-lattice-view-tree.workspace = true
+lattice-wasm-engine.workspace = true
 lattice-workspace.workspace = true
-nsh-core = { version = "=0.8.1", default-features = false }
-nsh-platform-linux = { version = "=0.8.1", default-features = false }
+tokio.workspace = true
+
+[dev-dependencies]
+gpui = { version = "=0.3.0", default-features = false, features = ["test-support"] }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["test-support"] }
+gpui_renderer_wgpu = { version = "=0.3.0", features = ["test-support"] }
+lattice-demo-common.workspace = true
+lattice-input-events.workspace = true
+lattice-view-tree.workspace = true
 
 [lints]
 workspace = true

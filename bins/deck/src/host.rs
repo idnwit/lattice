@@ -1,0 +1,190 @@
+//! Deck side of the binary: the `DeckSession` owner on the GPUI main thread.
+//!
+//! The session lives in a GPUI entity. Its driver tasks run on GPUI's
+//! background executor; one foreground task waits on `DeckSession::ready`,
+//! pumps, and pushes each changed frame into the `DeckView`.
+
+use std::error::Error;
+use std::future::{Future, poll_fn};
+use std::pin::pin;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::task::Poll;
+
+use gpui::{App, AppContext as _, Context, Entity, WeakEntity};
+use lattice_deck_gpui::{DeckView, Delivery, InputSink, SinkReply};
+use lattice_deck_model::{LinkPath, LinkState, ShellFrame, ShellInput, WorkerId};
+use lattice_deck_session::{DeckSession, DeckViewer};
+use lattice_demo_package::{APP_ID, SCHEMA_VERSION, VIEWER_COMPONENT, demo_registry};
+use lattice_reliable_memory::MemoryConn;
+use lattice_rpc::RpcConn;
+use lattice_wasm_engine::{EngineLimits, WasmEngine};
+use tokio::sync::mpsc;
+
+use crate::fixtures;
+
+/// Worker id and title of the demo worker in the deck chrome.
+const DEMO_WORKER: &str = "demo-worker";
+
+/// Pending pump-loop wakeups; one covers any number of inputs.
+const KICK_QUEUE_LEN: usize = 1;
+
+/// Owner of the deck session and the handle of the view it feeds.
+pub(crate) struct DeckHost {
+    session: DeckSession<MemoryConn>,
+    view: Option<WeakEntity<DeckView>>,
+    kick: Option<mpsc::Sender<()>>,
+}
+
+impl DeckHost {
+    /// A session over `rpc` with the deck-local viewer table and the fixture
+    /// workspace.
+    ///
+    /// # Errors
+    ///
+    /// The viewer component does not compile or the fixture is invalid.
+    pub(crate) fn new(rpc: RpcConn<MemoryConn>) -> Result<Self, Box<dyn Error>> {
+        let worker = WorkerId::new(DEMO_WORKER).ok_or("demo worker id is bounded")?;
+        // The in-process pair has one direct path and measures no RTT.
+        let link = LinkState::Connected {
+            path: LinkPath::Direct,
+            rtt_ms: 0,
+        };
+        let mut session = DeckSession::new(rpc, worker, DEMO_WORKER, link);
+        let engine = WasmEngine::new(EngineLimits::default())?;
+        let viewer = engine.compile_viewer(VIEWER_COMPONENT)?;
+        // Deck-local built-in viewer table until R5 package provisioning (PP-28).
+        session.register_viewer(
+            APP_ID,
+            DeckViewer {
+                factory: Arc::new(viewer),
+                schema_version: SCHEMA_VERSION,
+                registry: demo_registry,
+            },
+        );
+        session.ingest_workspace(&fixtures::workspace())?;
+        Ok(Self {
+            session,
+            view: None,
+            kick: None,
+        })
+    }
+
+    /// The current shell frame.
+    pub(crate) fn frame(&self) -> ShellFrame {
+        self.session.frame()
+    }
+
+    /// Routes one input and pumps, so its queued intents start at once.
+    pub(crate) fn input(
+        &mut self,
+        input: ShellInput,
+        cx: &mut Context<Self>,
+    ) -> (Delivery, ShellFrame) {
+        // A refusal is recorded as the instance's notice inside the frame.
+        let delivery = match self.session.input(input) {
+            Ok(_) => Delivery::Accepted,
+            Err(_) => Delivery::Refused,
+        };
+        self.session.pump();
+        self.spawn_tasks(cx);
+        self.kick();
+        (delivery, self.session.frame())
+    }
+
+    /// Applies available sync frames and call outcomes; pushes a changed frame.
+    fn step(&mut self, cx: &mut Context<Self>) {
+        let changed = self.session.pump();
+        self.spawn_tasks(cx);
+        if changed {
+            self.push(self.session.frame(), cx);
+        }
+    }
+
+    /// Marks the worker link offline after the connection ended.
+    fn offline(&mut self, code: &'static str, cx: &mut Context<Self>) {
+        // The session worker is always known to its own model.
+        drop(self.session.set_link(LinkState::Offline { code }));
+        self.push(self.session.frame(), cx);
+    }
+
+    fn spawn_tasks(&mut self, cx: &mut Context<Self>) {
+        for task in self.session.take_tasks() {
+            cx.background_executor().spawn(task).detach();
+        }
+    }
+
+    /// Makes the pump loop poll `DeckSession::ready` again: a pump outside
+    /// the loop may start a call or consume a source whose wakeup the loop's
+    /// last poll registered.
+    fn kick(&self) {
+        if let Some(kick) = &self.kick {
+            // `Full`: a kick is already pending, which covers this one.
+            // `Closed`: the loop is gone with the app.
+            kick.try_send(()).ok();
+        }
+    }
+
+    fn push(&self, frame: ShellFrame, cx: &mut Context<Self>) {
+        if let Some(view) = self.view.as_ref().and_then(WeakEntity::upgrade) {
+            view.update(cx, |view, cx| view.set_frame(frame, cx));
+        }
+    }
+}
+
+/// Moves `host` into an entity and starts its pump loop and link watch.
+///
+/// `watch` is a second handle on the session's connection.
+pub(crate) fn start(host: DeckHost, watch: RpcConn<MemoryConn>, cx: &mut App) -> Entity<DeckHost> {
+    let (kick, mut kicked) = mpsc::channel(KICK_QUEUE_LEN);
+    let host = cx.new(|_| DeckHost {
+        kick: Some(kick),
+        ..host
+    });
+    let pumped = host.clone();
+    cx.spawn(async move |cx| {
+        loop {
+            poll_fn(|task| {
+                if kicked.poll_recv(task).is_ready() {
+                    return Poll::Ready(());
+                }
+                // `ready` is cancel-safe, so a fresh future per poll loses nothing.
+                pumped.update(cx, |host, _| pin!(host.session.ready()).poll(task))
+            })
+            .await;
+            pumped.update(cx, DeckHost::step);
+        }
+    })
+    .detach();
+    let watched = host.clone();
+    cx.spawn(async move |cx| {
+        let code = loop {
+            match watch.accept().await {
+                // The R4 worker opens nothing toward the deck; drop it.
+                Ok(incoming) => drop(incoming),
+                Err(error) => break error.code(),
+            }
+        };
+        watched.update(cx, |host, cx| host.offline(code, cx));
+    })
+    .detach();
+    host
+}
+
+/// Builds the `DeckView` over `host` and registers it as the frame target.
+pub(crate) fn deck_view(host: &Entity<DeckHost>, cx: &mut Context<DeckView>) -> DeckView {
+    let weak = cx.weak_entity();
+    let frame = host.update(cx, |host, _| {
+        host.view = Some(weak);
+        host.frame()
+    });
+    let routed = host.clone();
+    let sink: InputSink = Rc::new(move |input, cx| {
+        let (delivery, frame) = routed.update(cx, |host, cx| host.input(input, cx));
+        SinkReply {
+            delivery,
+            frame: Some(frame),
+        }
+    });
+    DeckView::new(frame, sink)
+}

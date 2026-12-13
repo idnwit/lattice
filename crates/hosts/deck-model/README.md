@@ -4,7 +4,7 @@ Sans-IO deck shell model for R4.3 and R4.4.
 
 The crate ingests validated `/workspace` and `/instances` schema-version-1 state snapshots, applies encoded view trees through the VE-29 two-phase gate, keeps per-instance reconciliation baselines, projects structural surfaces, composes a minimal desktop shell frame, and routes shell input either to device-local chrome or to canonical input-event bytes.
 
-It owns no rendering, networking, threads, timers, or WASM runtime. Those boundaries belong to `lattice-deck-ui` and the temporary `deck` harness.
+It owns no rendering, networking, threads, timers, or WASM runtime. Those boundaries belong to the GPUI adapter `lattice-deck-gpui`, `lattice-deck-session`, and the `lattice-deck` binary.
 
 ## Interface
 
