@@ -44,6 +44,8 @@ sequenceDiagram
 | `invalid_request` | both | A decodable request breaks PKR-4 or PKR-5 |
 | `cache_full` | `pkg.inventory` | Caching the inventory's missing packages would exceed `PKG_MAX_CACHED_PACKAGES` of [12-package-provisioning.md](12-package-provisioning.md) |
 
+- PKR-16: A `pkg.inventory` answered with `error` leaves the worker's desired inventory unchanged.
+
 ## Transfer rules
 
 - PKR-10: One `pkg.get` response frame carries exactly one whole package.

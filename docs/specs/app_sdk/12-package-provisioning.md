@@ -100,6 +100,7 @@ sequenceDiagram
 - PP-43: The deck offers its inventory through `pkg.inventory`.
 - PP-44: Each new inventory replaces the worker's desired inventory, so the latest wins.
 - PP-45: The worker requests each missing package from the deck through `pkg.get`.
+- PP-58: The worker requests and installs only packages in its current desired inventory, so bytes arriving after a newer inventory dropped their package are discarded.
 
 ## Viewer resolution
 
