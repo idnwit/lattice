@@ -140,3 +140,21 @@ fn focus_and_notice_follow_the_model() {
     );
     assert_eq!(notice.labels, "increment");
 }
+
+#[test]
+fn unavailable_viewer_shows_the_interim_copy_with_an_empty_body() {
+    let mut fixture = ready();
+    fixture
+        .model
+        .set_viewer_unavailable(&crate::fixtures::worker(), &crate::fixtures::iid(0), true)
+        .expect("known instance");
+    let pane = describe_pane(&fixture.placement(0));
+    assert_eq!(pane.header.title, "Viewer unavailable");
+    assert_eq!(
+        pane.body,
+        PaneBody::Placeholder {
+            title: "Viewer unavailable",
+            detail: ""
+        }
+    );
+}
