@@ -57,6 +57,7 @@ pub struct OwnerRouter {
     next_channel: u64,
     events_tx: mpsc::Sender<OwnerEvent>,
     events_rx: mpsc::Receiver<OwnerEvent>,
+    peeked_event: Option<OwnerEvent>,
     routes: BTreeMap<ChannelId, OwnerRoute>,
 }
 
@@ -75,8 +76,35 @@ impl OwnerRouter {
             next_channel: 1,
             events_tx,
             events_rx,
+            peeked_event: None,
             routes: BTreeMap::new(),
         }
+    }
+
+    /// Waits until [`Self::pump`] can make progress, so hosts need not poll.
+    ///
+    /// Resolves when a channel driver delivered an inbound event, or when a
+    /// parked output found queue space (it is handed over here). Cancel-safe:
+    /// use it as one arm of the host's `select!`, then pump. Output produced
+    /// by local `Owner` mutation is the host's own wakeup; pump after it.
+    pub async fn ready(&mut self) {
+        if self.peeked_event.is_some() {
+            return;
+        }
+        let parked = self
+            .routes
+            .iter_mut()
+            .find(|(_, route)| route.parked.is_some());
+        if let Some((_, route)) = parked {
+            if let Ok(permit) = route.commands.reserve().await
+                && let Some(command) = route.parked.take()
+            {
+                permit.send(command);
+            }
+            // A closed queue is detected and closed at the next pump.
+            return;
+        }
+        self.peeked_event = self.events_rx.recv().await;
     }
 
     /// Number of live local channel routes.
@@ -164,7 +192,11 @@ impl OwnerRouter {
     fn pump_inbound(&mut self, owner: &mut Owner) -> Result<usize, SyncChannelError> {
         let mut count: usize = 0;
         loop {
-            let event = match self.events_rx.try_recv() {
+            let next = match self.peeked_event.take() {
+                Some(event) => Ok(event),
+                None => self.events_rx.try_recv(),
+            };
+            let event = match next {
                 Ok(event) => event,
                 Err(mpsc::error::TryRecvError::Empty) => break,
                 Err(mpsc::error::TryRecvError::Disconnected) => {
