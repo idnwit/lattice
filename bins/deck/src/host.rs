@@ -10,16 +10,19 @@ use std::pin::pin;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::task::Poll;
+use std::thread;
+use std::time::Duration;
 
 use gpui::{App, AppContext as _, Context, Entity, WeakEntity};
+use lattice_app_package::Package;
 use lattice_deck_gpui::{DeckView, Delivery, InputSink, SinkReply};
 use lattice_deck_model::{LinkPath, LinkState, ShellFrame, ShellInput, WorkerId};
-use lattice_deck_session::{DeckSession, DeckViewer};
-use lattice_demo_package::{APP_ID, SCHEMA_VERSION, VIEWER_COMPONENT, demo_registry};
+use lattice_deck_session::{AppSchema, DeckSession, DeckTask, ViewerPackages};
+use lattice_demo_package::{APP_ID, PACKAGE_BYTES, SCHEMA_VERSION, demo_registry};
 use lattice_reliable_memory::MemoryConn;
 use lattice_rpc::RpcConn;
 use lattice_wasm_engine::{EngineLimits, WasmEngine};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 use crate::fixtures;
 
@@ -39,12 +42,12 @@ pub(crate) struct DeckHost {
 }
 
 impl DeckHost {
-    /// A session over `rpc` with the deck-local viewer table and the fixture
-    /// workspace.
+    /// A session over `rpc` that embeds the demo package (PP-22) and ingests
+    /// the fixture workspace.
     ///
     /// # Errors
     ///
-    /// The viewer component does not compile or the fixture is invalid.
+    /// The engine, the embedded package, or the fixture is invalid.
     pub(crate) fn new(rpc: RpcConn<MemoryConn>) -> Result<Self, Box<dyn Error>> {
         let worker = WorkerId::new(DEMO_WORKER).ok_or("demo worker id is bounded")?;
         // Asserted, not measured: the in-process pair has one direct path,
@@ -53,18 +56,21 @@ impl DeckHost {
             path: LinkPath::Direct,
             rtt_ms: 0,
         };
-        let mut session = DeckSession::new(rpc, worker, DEMO_WORKER, link);
         let engine = WasmEngine::new(EngineLimits::default())?;
-        let viewer = engine.compile_viewer(VIEWER_COMPONENT)?;
-        // Deck-local built-in viewer table until R5 package provisioning (interim; PP-46 replaces it).
-        session.register_viewer(
+        let compile = Box::new(move |module: &[u8]| {
+            let viewer = engine.compile_viewer(module).ok()?;
+            Some(Arc::new(viewer) as _)
+        });
+        let mut viewers = ViewerPackages::new(compile, Box::new(sleep));
+        viewers.register_schema(
             APP_ID,
-            DeckViewer {
-                factory: Arc::new(viewer),
+            AppSchema {
                 schema_version: SCHEMA_VERSION,
                 registry: demo_registry,
             },
         );
+        viewers.embed(Package::decode(PACKAGE_BYTES)?);
+        let mut session = DeckSession::new(rpc, worker, DEMO_WORKER, link, viewers);
         session.ingest_workspace(&fixtures::workspace())?;
         Ok(Self {
             shown: session.frame(),
@@ -143,6 +149,26 @@ impl DeckHost {
             view.update(cx, |view, cx| view.set_frame(frame, cx));
         }
     }
+}
+
+/// A viewer fetch deadline (PP-68) on its own thread: session tasks run on
+/// GPUI's executor, which has no timer reachable before the app starts.
+fn sleep(duration: Duration) -> DeckTask {
+    let (done, fired) = oneshot::channel::<()>();
+    let spawned = thread::Builder::new()
+        .name("fetch-deadline".to_owned())
+        .spawn(move || {
+            thread::sleep(duration);
+            // A dropped receiver means the fetch already finished.
+            done.send(()).ok();
+        });
+    Box::pin(async move {
+        // Without a timer thread the deadline never fires; the fetch then
+        // ends only with its call.
+        if spawned.is_err() || fired.await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    })
 }
 
 /// Moves `host` into an entity and starts its pump loop and link watch.

@@ -14,7 +14,10 @@ mod common;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
-use common::{Task, directory, memory_pair, object, poll_tasks, record, run_until};
+use common::{
+    Task, directory, memory_pair, no_deadline, object, package_of, poll_tasks, record, run_until,
+    viewer_packages,
+};
 use lattice_deck_bridge::{ViewerDriver, ViewerFactory};
 use lattice_deck_model::{LinkPath, LinkState, PlacementContent, WorkerId};
 use lattice_deck_session::{DeckSession, DeckViewer};
@@ -198,12 +201,7 @@ fn deck(
     crash_viewer: &[u8],
     calls: SyncSender<()>,
 ) -> DeckSession<MemoryConn> {
-    let worker = WorkerId::new("worker-a").expect("worker id");
-    let link = LinkState::Connected {
-        path: LinkPath::Direct,
-        rtt_ms: 1,
-    };
-    let mut session = DeckSession::new(rpc, worker, "build-01", link);
+    let mut viewers = viewer_packages(no_deadline());
     let engine = WasmEngine::new(EngineLimits::default()).expect("engine");
     let demo = engine
         .compile_viewer(VIEWER_COMPONENT)
@@ -215,7 +213,8 @@ fn deck(
     let factories: [(&str, Arc<dyn ViewerFactory>); 2] =
         [(APP_ID, Arc::new(demo)), (CRASH_APP, Arc::new(crash))];
     for (app, factory) in factories {
-        session.register_viewer(
+        viewers.register_viewer(
+            package_of(app),
             app,
             DeckViewer {
                 factory,
@@ -224,6 +223,12 @@ fn deck(
             },
         );
     }
+    let worker = WorkerId::new("worker-a").expect("worker id");
+    let link = LinkState::Connected {
+        path: LinkPath::Direct,
+        rtt_ms: 1,
+    };
+    let mut session = DeckSession::new(rpc, worker, "build-01", link, viewers);
     session.ingest_workspace(&workspace()).expect("workspace");
     session
 }

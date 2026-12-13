@@ -21,7 +21,7 @@ GPUI deck binary for R4 ([D67](../../docs/architecture/decisions.md)). It runs t
 - `demo_worker` is the R4 boundary of exit criterion 5: the deck sees only `connect()`. R6 replaces it with a real node connection.
 - The demo instance is a worker singleton with the constant id `DEMO_IID` and incarnation 1. R5 allocates ids (ID-25).
 - The deck ingests a fixture `/workspace`; `/instances` and the instance state are synced for real.
-- The viewer comes from a deck-local built-in table until R5 package provisioning (interim; PP-46 replaces it).
+- The deck embeds the demo package and selects its viewer by the directory record's package id (PP-46). The demo worker projects that canonical id but serves no `pkg` methods; the deck's `pkg.inventory` offer is reset and ignored until WP9 wires provisioning.
 
 ## Run and capture
 

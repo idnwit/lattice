@@ -18,7 +18,10 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::task::{Context, Waker};
 
-use common::{Task, directory, memory_pair, object, poll_tasks, run_until};
+use common::{
+    Task, directory, memory_pair, no_deadline, object, package_of, poll_tasks, run_until,
+    viewer_packages,
+};
 use lattice_deck_model::{
     ChromeInput, ExtensionFragment, LinkPath, LinkState, PlacementContent, ShellInput, WorkerId,
 };
@@ -66,7 +69,7 @@ fn iid(value: &str) -> InstanceId {
 fn record(app: &str, mode: &str, project: Option<&str>, phase: &str, points: &[&str]) -> Node {
     let mut fields = vec![
         ("app", Node::string(app)),
-        ("package", Node::string("fixture-package")),
+        ("package", Node::string(&package_of(app).to_string())),
         ("mode", Node::string(mode)),
         ("phase", Node::string(phase)),
         ("params", Node::string("")),
@@ -220,11 +223,12 @@ impl World {
             path: LinkPath::Direct,
             rtt_ms: 1,
         };
-        let mut deck = DeckSession::new(deck_rpc, worker_id, "build-01", link);
+        let mut viewers = viewer_packages(no_deadline());
         let engine = WasmEngine::new(EngineLimits::default()).expect("engine");
         let viewer = Arc::new(engine.compile_viewer(ECHO_VIEWER).expect("echo viewer"));
         for app in [ALPHA, BETA, BAD] {
-            deck.register_viewer(
+            viewers.register_viewer(
+                package_of(app),
                 app,
                 DeckViewer {
                     factory: viewer.clone(),
@@ -233,6 +237,7 @@ impl World {
                 },
             );
         }
+        let mut deck = DeckSession::new(deck_rpc, worker_id, "build-01", link, viewers);
         deck.ingest_workspace(&workspace()).expect("workspace");
         Self {
             deck,

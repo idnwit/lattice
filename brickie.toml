@@ -510,3 +510,9 @@ from = "hosts"
 to = "app-sdk/package"
 kinds = ["uses"]
 reason = "package-cache verifies and indexes packages with Package::decode_verified, PackageId, and the cache bounds; app-host reconciles selected Manifest and PackageId values and derives ID-36 iids from InstanceMode"
+
+[[link]]
+from = "deck"
+to = "app-sdk/package"
+kinds = ["uses"]
+reason = "DeckHost decodes the embedded demo package into a Package for its viewer sources"

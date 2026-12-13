@@ -1,10 +1,11 @@
 //! The deck session owner: model, directory replica, and attached instances.
 
+mod attach;
+
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use lattice_deck_bridge::{DeckBridge, InputError, ViewerFactory};
+use lattice_deck_bridge::InputError;
 use lattice_deck_model::{
     DeckModel, DeckModelError, InputRoute, LinkState, ShellFrame, ShellInput, WorkerConfig,
     WorkerId,
@@ -13,7 +14,7 @@ use lattice_input_events::decode_event;
 use lattice_reliable_contract::ReliableConn;
 use lattice_rpc::RpcConn;
 use lattice_sync_replica::{Replica, ReplicaConfig, ResumePoint};
-use lattice_sync_state::{Node, Registry};
+use lattice_sync_state::Node;
 use lattice_wasm_runtime::RenderEnv;
 use lattice_workspace::{
     INSTANCES_STREAM, InstanceId, instance_state_stream_name, instances_registry_v1,
@@ -21,27 +22,15 @@ use lattice_workspace::{
 
 use crate::directory::{Entry, entries};
 use crate::error::{InputOutcome, SessionInputError};
+use crate::fetch::{Fetches, offer_inventory};
 use crate::link::LinkSlot;
 use crate::queue::{INTENT_QUEUE_FULL, intent_label};
 use crate::slot::InstanceSlot;
 use crate::task::{DeckTask, call_intent, open_link};
+use crate::viewers::{AppSchema, ViewerPackages};
 
 /// Schema version of `/instances` (ID-20).
 const DIRECTORY_SCHEMA_VERSION: u32 = 1;
-
-/// One entry of the deck-local built-in viewer table (interim; PP-46 replaces it).
-///
-/// `registry` is a constructor so every replica owns an independent schema
-/// registry, as in the worker's app package.
-#[derive(Clone)]
-pub struct DeckViewer {
-    /// Factory of independent viewer component instances.
-    pub factory: Arc<dyn ViewerFactory>,
-    /// Schema version of the app's instance-state stream family (ID-27).
-    pub schema_version: u32,
-    /// Constructor of the instance-state schema registry.
-    pub registry: fn() -> Registry,
-}
 
 /// Deck binding of one worker connection.
 ///
@@ -53,7 +42,9 @@ pub struct DeckSession<C> {
     rpc: RpcConn<C>,
     worker: WorkerId,
     model: DeckModel,
-    viewers: BTreeMap<String, DeckViewer>,
+    viewers: ViewerPackages,
+    /// Viewer package fetches of this connection (PP-66..69).
+    fetches: Fetches,
     directory: Replica,
     directory_link: LinkSlot,
     directory_seen: Option<ResumePoint>,
@@ -68,12 +59,15 @@ pub struct DeckSession<C> {
 }
 
 impl<C> DeckSession<C> {
-    /// Adds one entry to the deck-local viewer table (interim; PP-46 replaces it).
-    ///
-    /// Register before the directory names the application; an instance
-    /// seen without a viewer stays unavailable until it re-enters `/instances`.
-    pub fn register_viewer(&mut self, app_id: impl Into<String>, viewer: DeckViewer) {
-        self.viewers.insert(app_id.into(), viewer);
+    /// The deck's viewer sources, the deck cache included (PP-63).
+    pub const fn viewers(&self) -> &ViewerPackages {
+        &self.viewers
+    }
+
+    /// Ends the session and hands back its viewer sources, so the next
+    /// connection reuses every cached package (PP-65).
+    pub fn into_viewers(self) -> ViewerPackages {
+        self.viewers
     }
 
     /// Ingests one `/workspace` snapshot into the model.
@@ -126,17 +120,26 @@ impl<C> DeckSession<C>
 where
     C: ReliableConn + Clone + Sync + 'static,
 {
-    /// Creates the session for worker `id` and its `/instances` subscription
-    /// task; `title` and `link` are the worker's chrome metadata.
-    pub fn new(rpc: RpcConn<C>, id: WorkerId, title: impl Into<String>, link: LinkState) -> Self {
+    /// Creates the session for worker `id`, its `/instances` subscription
+    /// task, and the `pkg.inventory` offer of the embedded packages (PP-12);
+    /// `title` and `link` are the worker's chrome metadata.
+    pub fn new(
+        rpc: RpcConn<C>,
+        id: WorkerId,
+        title: impl Into<String>,
+        link: LinkState,
+        viewers: ViewerPackages,
+    ) -> Self {
         let mut model = DeckModel::default();
         model.upsert_worker(WorkerConfig::new(id.clone(), title, link));
         let (directory_link, task) = open_link(RpcConn::new(rpc.conn().clone()));
+        let offer = offer_inventory(RpcConn::new(rpc.conn().clone()), &viewers.embedded());
         Self {
             rpc,
             worker: id,
             model,
-            viewers: BTreeMap::new(),
+            viewers,
+            fetches: Fetches::default(),
             directory: directory_replica(),
             directory_link,
             directory_seen: None,
@@ -144,7 +147,7 @@ where
             attachments_stale: false,
             env_stale: false,
             instances: BTreeMap::new(),
-            tasks: vec![task],
+            tasks: vec![task, offer],
         }
     }
 
@@ -178,9 +181,11 @@ where
         self.directory_link
             .pump_with(&mut self.directory, Replica::handle, Replica::poll_output);
         let mut changed = self.sync_directory();
+        changed |= self.finish_fetch();
         if std::mem::take(&mut self.attachments_stale) {
             self.reconcile_attachments();
         }
+        self.start_fetch();
         self.resubscribe_closed();
         for (iid, slot) in &mut self.instances {
             slot.pump_replica();
@@ -206,6 +211,7 @@ where
     fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         // Poll every source so each registers the waker before sleeping.
         let mut ready = self.directory_link.poll_ready(cx).is_ready();
+        ready |= self.fetches.poll_ready(cx).is_ready();
         for slot in self.instances.values_mut() {
             ready |= slot.poll_ready(cx).is_ready();
         }
@@ -334,41 +340,12 @@ where
         let Some(slot) = self.instances.get_mut(iid) else {
             return;
         };
-        let Some(replica) = self
-            .viewers
-            .get(&slot.app)
-            .and_then(|viewer| state_replica(iid, viewer))
-        else {
+        let Some(replica) = state_replica(iid, slot.schema) else {
             return;
         };
         let (link, task) = open_link(RpcConn::new(self.rpc.conn().clone()));
         self.tasks.push(task);
         slot.resubscribe(replica, link);
-    }
-
-    fn attach(&mut self, iid: InstanceId, entry: &Entry) {
-        let Some(viewer) = self.viewers.get(&entry.app) else {
-            // PP-48: no table entry renders the unavailable placeholder.
-            drop(self.model.set_viewer_unavailable(&self.worker, &iid, true));
-            return;
-        };
-        let bridge = state_replica(&iid, viewer).and_then(|replica| {
-            DeckBridge::new(
-                &entry.app,
-                iid.clone(),
-                replica,
-                Arc::clone(&viewer.factory),
-            )
-            .ok()
-        });
-        let Some(bridge) = bridge else {
-            drop(self.model.set_viewer_unavailable(&self.worker, &iid, true));
-            return;
-        };
-        let (link, task) = open_link(RpcConn::new(self.rpc.conn().clone()));
-        self.tasks.push(task);
-        self.instances
-            .insert(iid, InstanceSlot::new(entry.app.clone(), bridge, link));
     }
 }
 
@@ -415,12 +392,12 @@ fn directory_replica() -> Replica {
     .expect("`/instances` is a valid stream name")
 }
 
-/// A fresh `/instances/<iid>/state` replica for one table entry.
-fn state_replica(iid: &InstanceId, viewer: &DeckViewer) -> Option<Replica> {
+/// A fresh `/instances/<iid>/state` replica with the app's state schema.
+fn state_replica(iid: &InstanceId, schema: AppSchema) -> Option<Replica> {
     Replica::new(ReplicaConfig {
         stream: instance_state_stream_name(iid),
-        schema_version: viewer.schema_version,
-        registry: (viewer.registry)(),
+        schema_version: schema.schema_version,
+        registry: (schema.registry)(),
     })
     .ok()
 }

@@ -12,6 +12,7 @@ use lattice_sync_replica::{Phase, Replica};
 
 use crate::link::LinkSlot;
 use crate::queue::IntentQueue;
+use crate::viewers::AppSchema;
 
 /// Consecutive fresh state subscriptions without reaching `Live` (WH-31:
 /// resubscription timing is deck policy).
@@ -25,8 +26,8 @@ pub(crate) struct InstanceSlot {
     pub(crate) bridge: DeckBridge,
     pub(crate) link: LinkSlot,
     pub(crate) queue: IntentQueue,
-    /// Viewer table key the bridge was built from.
-    pub(crate) app: String,
+    /// State schema of the attached viewer's app, for resubscription.
+    pub(crate) schema: AppSchema,
     /// Last seen directory phase was `running` or `degraded`.
     pub(crate) live: bool,
     /// Fresh subscriptions since the state replica was last `Live`.
@@ -39,12 +40,12 @@ pub(crate) struct InstanceSlot {
 }
 
 impl InstanceSlot {
-    pub(crate) fn new(app: String, bridge: DeckBridge, link: LinkSlot) -> Self {
+    pub(crate) fn new(schema: AppSchema, bridge: DeckBridge, link: LinkSlot) -> Self {
         Self {
             bridge,
             link,
             queue: IntentQueue::default(),
-            app,
+            schema,
             live: true,
             resubscribes: 0,
             unavailable_shown: false,
