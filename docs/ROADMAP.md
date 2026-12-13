@@ -181,18 +181,21 @@ Contract stack: [specs/app_sdk/](specs/app_sdk/).
 | R5.2 | Package provisioning | Built-in package metadata, versioning, provenance, transfer, cache, and selection follow the provisioning contract |
 | R5.3 | App runtime | Instances have lifecycle, ownership, activation, reconciliation, cardinality, and failure isolation |
 | R5.4 | Instance modes and directory | Pane, project, worker, and extension-only instances follow the mode and discovery contracts |
-| R5.5 | Capability adapters | Apps reach process, filesystem, key-value, ports, settings, and effects through contracts |
-| R5.6 | Runner and viewer SDK | App authors use one typed WASI/WIT SDK for worker logic and deck UI |
+| R5.5 | Capability grant path | The host refuses manifest capability sections and ungranted imports fail-closed; concrete capability adapters move to R7–R9 |
+| R5.6 | Runner and viewer SDK | App authors use one typed WIT-only SDK on `wasm32-unknown-unknown`, with no WASI imports per WR-22, for worker logic and deck UI |
 | R5.7 | Surface and focus composition | Deck chrome, app surfaces, extensions, and focus visibility compose through declared contracts |
-| R5.8 | Sample test package | A built-in or test-only package exercises the complete SDK boundary without opening third-party install scope |
+| R5.8 | Sample test package | A test-only pane-mode package, never embedded in a shipping deck, exercises the complete SDK boundary without opening third-party install scope |
 
 Exit criteria:
 
-1. A sample WASM app starts, renders UI, handles input, and stops cleanly.
+1. A sample pane-mode WASM app starts through `instance.create`, renders UI, handles input, and stops cleanly on `instance.close` or when its last placement closes.
 2. A crashing app cannot crash the worker, deck, or another app.
-3. The sample app uses only declared capabilities.
+3. The sample app declares and uses no capabilities, and none are granted.
 4. The R4 demo moves from the temporary host onto this runtime.
 5. Package transfer and cache behavior match the provisioning contract.
+
+Scoped instances, such as the worker-mode demo, stop only with worker shutdown in R5, per IM-26 of [specs/app_sdk/00-instance-modes.md](specs/app_sdk/00-instance-modes.md).
+R5 creates pane-mode instances through RPC only; the pane-mode app picker UI is deferred to R6.
 
 ## R6 — First complete deck-relay-worker PoC
 
@@ -202,7 +205,7 @@ Goal: one complete product slice proves the platform end to end.
 |---|---|---|
 | R6.1 | Relay binary | A relay runs with configuration, structured logs, and bounded state |
 | R6.2 | Worker binary | A worker runs transport, RPC, sync, and app runtime services |
-| R6.3 | Deck harness | A Linux deck harness runs pairing, transport, RPC, sync, UI shell, and app hosting, with screenshot capture available for GUI verification |
+| R6.3 | Deck harness | A Linux deck harness runs pairing, transport, RPC, sync, UI shell, app hosting, and a pane-mode app picker, with screenshot capture available for GUI verification |
 | R6.4 | Compose development environment | Relay, worker, and Linux deck harness run in Docker Compose, with host `target/` build artifacts mounted into the nodes |
 | R6.5 | Demo app package | One demo app exercises UI, RPC, sync, and runtime isolation |
 | R6.6 | Restart proof | Deck, `latticed`, and relay restarts reconnect cleanly; demo state may reset but snapshot/delta/resync behavior remains correct |
