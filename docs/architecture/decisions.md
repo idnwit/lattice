@@ -329,7 +329,7 @@ Decision.
 8. Deck targets, in order: macOS and Linux desktop first; iOS through GPUI next; web later.
 9. When iOS enters the roadmap stays open ([../ROADMAP.md](../ROADMAP.md) › Open questions).
 10. 100% Rust stays; the product has no JS or TS.
-11. The NSH `bins/deck` harness and the NSH adapter in `lattice-deck-ui` are temporary; the GPUI deck replaces them.
+11. The NSH `bins/deck` harness and the NSH adapter in `lattice-deck-ui` were temporary; the GPUI deck replaced them in R4 (WP4b).
 
 Reference PoC (non-normative). Lattice follows these patterns of the reference; it copies no contract from it.
 
@@ -355,19 +355,19 @@ Consequences.
 
 - Supersedes the NSH part of D7, D14, the NSH part of D20 and D39, and open question 5. D14's TSX-plugin rejection is moot.
 - Amends D6: the deck adds Linux desktop. Android stays not planned; the reference's Android proof needs an unmerged GPUI backend.
-- The GTK 4 dev headers in the Linux gates serve only the temporary NSH harness.
+- The Linux gates install `libfontconfig1-dev`, `libxkbcommon-dev`, and `libxkbcommon-x11-dev` for the GPUI deck binary; GTK 4 left with the NSH harness.
 - D21's pin reason (NSH 0.7) lapses; the pin itself stays until changed deliberately.
 
 Open points.
 
-- TBD: which Linux system packages and display server (X11, Wayland, or a virtual framebuffer for CI) does the GPUI deck need? Found for WP4a: the adapter library and its headless tests need no system package. A windowed Linux deck (`gpui_platform` features `x11`, `wayland`) needs `libxkbcommon-dev`, `libxkbcommon-x11-dev`, and `libfontconfig1-dev`.
+- ~~TBD: which Linux system packages and display server does the GPUI deck need?~~ Resolved in WP4b: the adapter library and its headless tests need no system package. The `lattice-deck` binary enables `gpui_platform` features `x11` and `wayland` and builds with `libfontconfig1-dev`, `libxkbcommon-dev`, and `libxkbcommon-x11-dev`. It runs on X11 or Wayland; CI builds and tests it without a display server.
 - ~~TBD: does `gpui` 0.3 build on the pinned toolchain (D21), or does the pin move?~~ Resolved: `gpui` 0.3.0 builds on the pinned 1.100.0; the pin stays.
-- TBD: does Lattice depend on `gpui_platform` 0.3 directly, as the reference does? Interim: only the adapter's tests do, for the headless test platform.
-- ~~TBD: which crate holds the GPUI adapter: a new brick, or `lattice-deck-ui` rewritten?~~ Resolved: a new brick `hosts/deck-gpui` (`lattice-deck-gpui`) next to `lattice-deck-ui`. Reason: the migration runs in parallel, and WP4b removes the NSH adapter with its harness.
+- ~~TBD: does Lattice depend on `gpui_platform` 0.3 directly, as the reference does?~~ Resolved in WP4b: only the `lattice-deck` binary, for the window platform, and the adapter's tests, for the headless test platform. Library crates never do.
+- ~~TBD: which crate holds the GPUI adapter: a new brick, or `lattice-deck-ui` rewritten?~~ Resolved: a new brick `hosts/deck-gpui` (`lattice-deck-gpui`). Reason: the migration ran in parallel; WP4b removed `lattice-deck-ui` with its harness.
 - TBD: how is the iOS deck packaged and signed with GPUI (D6 says sideloaded)?
 - TBD: which WASM runtime runs viewer guests on iOS (open question 6)?
 - TBD: does the GPUI adapter draw terminal rows itself, and at what throughput?
-- TBD: how does the GPUI deck capture screenshots for GUI verification (17-dev-compose.md, DC-4)? Found for WP4a: `gpui` test support renders a window offscreen through the `wgpu` headless renderer to an RGBA image, with no display server. It needs a Vulkan driver; Mesa lavapipe works.
+- ~~TBD: how does the GPUI deck capture screenshots for GUI verification (17-dev-compose.md, DC-4)?~~ Resolved in WP4b: `gpui` test support renders a window offscreen through the `wgpu` headless renderer to an RGBA image, with no display server. It needs a Vulkan driver; Mesa lavapipe works. The `lattice-deck` capture test writes proof screenshots of the running deck to [../screenshots/](../screenshots/).
 
 Why. One Rust renderer covers desktop and mobile; the reference renders WASM-produced UI through GPUI on desktop and has GPUI proofs on iOS and Android. The view tree and `lattice-deck-model` stay renderer-agnostic, so the renderer stays a replaceable adapter.
 

@@ -14,7 +14,7 @@ The whole project is 100% Rust; D67 supersedes the NSH UI of D7, and NSH stateme
 | Order | Platform | UI backend | Notes |
 |---|---|---|---|
 | first | macOS | GPUI | Desktop views. TBD: minimum macOS version under GPUI? |
-| first | Linux desktop | GPUI | Desktop views. TBD: which system packages and display server? |
+| first | Linux desktop | GPUI | Desktop views. X11 or Wayland; build packages in D67 › Open points |
 | next | iOS / iPadOS | GPUI | Mobile views. Sideloaded (own signing), not App Store. When it enters: ROADMAP TBD. TBD: GPUI packaging and signing? |
 | later | Web | TBD: which renderer for the web deck? | Needs WebTransport relay (transport.md › Web) |
 | no | Windows, Android | — | Not planned |
@@ -22,6 +22,30 @@ The whole project is 100% Rust; D67 supersedes the NSH UI of D7, and NSH stateme
 macOS, Linux, and iOS share one deck core and one app crate. Only the views differ: desktop workspace vs mobile screens (design-system patterns).
 
 ## Structure
+
+R4 deck binary (greenfield, D67):
+
+```mermaid
+flowchart TD
+    bin["lattice-deck (bin): GPUI window, wiring"] --> gpui["lattice-deck-gpui: DeckView"]
+    bin --> session["lattice-deck-session: DeckSession"]
+    bin --> worker["demo_worker (temporary): connect()"]
+    session --> model["lattice-deck-model"]
+    gpui --> model
+    worker --> service["lattice-app-service + lattice-app-host"]
+```
+
+1. The GPUI main thread owns `DeckSession`; `DeckView` input goes through it.
+2. Session driver tasks run on GPUI's background executor.
+3. A foreground task waits on `DeckSession::ready`, pumps, and pushes each changed frame into `DeckView`.
+4. The deck sees the worker only through `connect() -> RpcConn<MemoryConn>`.
+5. Behind `connect()`, `demo_worker` serves `AppService` on its own threads over a `lattice-reliable-memory` pair.
+6. `demo_worker` starts the demo app as a worker singleton with a constant instance id and incarnation 1.
+7. R5 allocates instance ids (ID-25); R6 replaces `connect()` with a real node connection.
+8. The deck ingests a fixture `/workspace` that places the demo instance; `/instances` and instance state are synced for real.
+9. A closed connection sets the worker link to `offline`.
+
+Legacy NSH structure (historical):
 
 ```
 lattice-deck (bin)                 thin NSH shell: window, wiring, live links (historical)
@@ -42,7 +66,7 @@ later in deck core
  └─ view-tree interpreter          view-tree nodes → lattice-deck-ui components
 ```
 
-The tree above is the legacy NSH structure. TBD: which crate holds the GPUI adapter (D67 › Open points)?
+The tree above is the legacy NSH structure. The GPUI adapter lives in `lattice-deck-gpui` (D67 › Open points).
 
 Components take props (plain structs) and report events through closures. They read no global state, fixtures, or network, and no name is app-specific (`styled_lines` serves terminals, logs, and diffs). The deck composes the shell from them; the view-tree interpreter (`lattice-deck`, `interp`) draws each pane from its viewer's tree. M1 PoC: the deck runs viewers itself (`link`); TBD: move the app host and layout engine to `lattice-deck-core`.
 
@@ -51,7 +75,7 @@ Components take props (plain structs) and report events through closures. They r
 1. **Pure Rust only.** No JS, no TS.
 2. **Terminal**: the deck receives the parsed terminal state (screen, scrollback), not PTY bytes (06-apps.md › Sync to viewers). It draws styled rows (`styled_lines`). Key input goes out as the `input` action. TBD: does the GPUI adapter draw terminal rows itself, and at what throughput?
 3. **Theme**: map `tokens.json` into the GPUI adapter's styles (colors, Inter / JetBrains Mono, spacing, radii). Dark only in v1.
-4. **UI library**: `lattice-deck-ui` holds every component (tokens, buttons, tabs, pane header, styled lines, inputs, panels) and the desktop and mobile layouts. Its `examples/gallery` shows the wiring with fixture data. The deck and, later, the view-tree interpreter use it. App crates do not depend on it: viewers are WASM and emit view trees.
+4. **UI library** (historical NSH; `lattice-deck-ui` was removed in R4): `lattice-deck-ui` held every component (tokens, buttons, tabs, pane header, styled lines, inputs, panels) and the desktop and mobile layouts. Its source stays under `legacy/` for reference. App crates never depended on a UI library: viewers are WASM and emit view trees.
 5. **All feature UI comes from apps**: viewers are WASM from the M1 PoC (D42) and emit our view tree; the GPUI adapter maps it to GPUI elements (D67).
 6. Native look differs per platform. Tokens apply; pixels may not match the canvas exactly.
 
