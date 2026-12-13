@@ -31,6 +31,10 @@ sequenceDiagram
 - PP-9: The cache survives `latticed` restart and worker reboot.
 - PP-10: A package whose bytes or hash are unavailable is unavailable for reconciliation.
 - PP-11: Cache eviction never removes a package required by an existing desired scope.
+- PP-52: A worker opens a cache directory only when it is empty or carries the worker's cache marker.
+- PP-53: One worker process owns a cache directory at a time.
+- PP-54: The worker deletes only its own temporary files and package files that fail an install check.
+- PP-55: A package file the worker cannot read stays on disk and is unavailable per PP-10.
 
 ## Provisioning
 
