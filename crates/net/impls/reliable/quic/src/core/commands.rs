@@ -146,6 +146,9 @@ impl<L: PeerLink> QuicCore<L> {
             let _unused = reply.send(Err(ReliableError::Closed));
             return;
         }
+        // Waiters whose accept future was dropped hold no receiver; forget
+        // them so cancelled accepts never accumulate.
+        self.acceptors.retain(|waiter| !waiter.is_closed());
         self.acceptors.push_back(reply);
         self.serve_acceptors();
     }
@@ -168,7 +171,11 @@ impl<L: PeerLink> QuicCore<L> {
                 self.accepted.push_front(key);
                 return;
             };
-            let _unused = reply.send(Ok(ConnTicket { key, peer }));
+            // A waiter cancelled since registering gets nothing; the
+            // connection goes back to the front for the next waiter.
+            if reply.send(Ok(ConnTicket { key, peer })).is_err() {
+                self.accepted.push_front(key);
+            }
         }
     }
 

@@ -731,3 +731,21 @@ fn shutdown_fails_pending_connect_and_accept() {
     );
     assert!(shutdown_done, "case=shutdown_done");
 }
+
+/// A dropped accept future never consumes a connection: the next accept
+/// receives it, and the cancelled waiter is skipped.
+#[test]
+fn a_cancelled_accept_loses_no_connection() {
+    let (mut a, mut b, a_id, b_id) = pair(12, 13);
+    let mut now = Duration::ZERO;
+    let ha = a.handle();
+    let hb = b.handle();
+    let mut cancelled = Box::pin(hb.accept());
+    assert!(poll_once(&mut cancelled).is_pending(), "case=registered");
+    pump_pair(&mut a, &mut b, now, 1);
+    drop(cancelled);
+    let _conn = run_pair(ha.connect(b_id), &mut a, &mut b, &mut now).expect("connect");
+    let (peer, _accepted) =
+        run_pair(hb.accept(), &mut a, &mut b, &mut now).expect("accept after cancel");
+    assert_eq!(peer, a_id, "case=connection_kept");
+}
