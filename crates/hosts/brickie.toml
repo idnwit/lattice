@@ -109,6 +109,13 @@ to = "deck-model"
 kinds = ["uses"]
 reason = "the GPUI adapter renders deck-model shell frames and forwards routed input decisions"
 
+[[rule]]
+from = "deck-session"
+to = "deck-bridge"
+kinds = ["implements"]
+scope = "test"
+reason = "deck-session tests wrap a viewer factory to count viewer instantiations"
+
 [[link]]
 from = "deck-bridge"
 to = "wasm-engine"
@@ -166,3 +173,10 @@ from = "deck-gpui"
 to = "deck-model"
 kinds = ["uses"]
 reason = "DeckView renders ShellFrame and emits ShellInput values routed by deck-model"
+
+[[link]]
+from = "deck-session"
+to = "deck-bridge"
+kinds = ["implements"]
+scope = "test"
+reason = "viewer_trap counts crash viewer instantiations through a ViewerFactory wrapper"

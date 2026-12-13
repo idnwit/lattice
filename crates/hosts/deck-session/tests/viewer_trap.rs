@@ -1,6 +1,6 @@
 //! Viewer trap isolation on one deck (R5 exit check 2): a test-only viewer
 //! whose `render` or `load` always traps sits beside the real demo viewer. Its
-//! placement shows the failed placeholder (WR-49) and stays failed after
+//! placement shows the unavailable placeholder (WR-49) and stays there after
 //! `MAX_VIEWER_TRAPS` (WR-58); the demo placement keeps rendering.
 #![expect(
     clippy::expect_used,
@@ -12,8 +12,10 @@
 mod common;
 
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 use common::{Task, directory, memory_pair, object, poll_tasks, record, run_until};
+use lattice_deck_bridge::{ViewerDriver, ViewerFactory};
 use lattice_deck_model::{LinkPath, LinkState, PlacementContent, WorkerId};
 use lattice_deck_session::{DeckSession, DeckViewer};
 use lattice_demo_package::{APP_ID, SCHEMA_VERSION, VIEWER_COMPONENT, demo_registry};
@@ -23,7 +25,7 @@ use lattice_sync_channel::OwnerRouter;
 use lattice_sync_owner::{Owner, StreamSpec};
 use lattice_sync_state::{Batch, DeltaOp, Node, Op, Path};
 use lattice_view_tree::Widget;
-use lattice_wasm_engine::{EngineLimits, WasmEngine};
+use lattice_wasm_engine::{CompiledViewer, EngineLimits, WasmEngine, WasmEngineError};
 use lattice_wasm_runtime::MAX_VIEWER_TRAPS;
 use lattice_workspace::{
     INSTANCES_STREAM, InstanceId, instance_state_stream_name, instances_registry_v1,
@@ -174,7 +176,28 @@ fn workspace() -> Node {
     object("workspace", &[("sessions", Node::List(vec![session]))])
 }
 
-fn deck(rpc: RpcConn<MemoryConn>, crash_viewer: &[u8]) -> DeckSession<MemoryConn> {
+/// Viewer factory that reports every instantiation of the crash viewer.
+struct CountingFactory {
+    inner: CompiledViewer,
+    calls: SyncSender<()>,
+}
+
+impl ViewerFactory for CountingFactory {
+    fn instantiate_viewer(&self) -> Result<Box<dyn ViewerDriver>, WasmEngineError> {
+        // A full channel means far more calls than any assertion expects,
+        // which the count check still catches; dropping the report is safe.
+        match self.calls.try_send(()) {
+            Ok(()) | Err(_) => {}
+        }
+        self.inner.instantiate_viewer()
+    }
+}
+
+fn deck(
+    rpc: RpcConn<MemoryConn>,
+    crash_viewer: &[u8],
+    calls: SyncSender<()>,
+) -> DeckSession<MemoryConn> {
     let worker = WorkerId::new("worker-a").expect("worker id");
     let link = LinkState::Connected {
         path: LinkPath::Direct,
@@ -182,12 +205,20 @@ fn deck(rpc: RpcConn<MemoryConn>, crash_viewer: &[u8]) -> DeckSession<MemoryConn
     };
     let mut session = DeckSession::new(rpc, worker, "build-01", link);
     let engine = WasmEngine::new(EngineLimits::default()).expect("engine");
-    for (app, bytes) in [(APP_ID, VIEWER_COMPONENT), (CRASH_APP, crash_viewer)] {
-        let factory = engine.compile_viewer(bytes).expect("viewer");
+    let demo = engine
+        .compile_viewer(VIEWER_COMPONENT)
+        .expect("demo viewer");
+    let crash = CountingFactory {
+        inner: engine.compile_viewer(crash_viewer).expect("crash viewer"),
+        calls,
+    };
+    let factories: [(&str, Arc<dyn ViewerFactory>); 2] =
+        [(APP_ID, Arc::new(demo)), (CRASH_APP, Arc::new(crash))];
+    for (app, factory) in factories {
         session.register_viewer(
             app,
             DeckViewer {
-                factory: Arc::new(factory),
+                factory,
                 schema_version: SCHEMA_VERSION,
                 registry: demo_registry,
             },
@@ -199,6 +230,10 @@ fn deck(rpc: RpcConn<MemoryConn>, crash_viewer: &[u8]) -> DeckSession<MemoryConn
 
 struct World {
     deck: DeckSession<MemoryConn>,
+    /// Instantiation reports of the crash viewer factory.
+    calls: Receiver<()>,
+    /// Crash viewer instantiations seen so far.
+    created: u32,
     deck_tasks: Vec<Task>,
     worker: Worker,
 }
@@ -206,8 +241,11 @@ struct World {
 impl World {
     fn new(crash_viewer: &[u8]) -> Self {
         let (deck_rpc, worker_rpc) = memory_pair();
+        let (calls_tx, calls) = sync_channel(64);
         Self {
-            deck: deck(deck_rpc, crash_viewer),
+            deck: deck(deck_rpc, crash_viewer, calls_tx),
+            calls,
+            created: 0,
             deck_tasks: Vec::new(),
             worker: Worker::new(worker_rpc),
         }
@@ -220,6 +258,9 @@ impl World {
         }
         poll_tasks(&mut self.deck_tasks);
         self.deck.pump();
+        while self.calls.try_recv().is_ok() {
+            self.created += 1;
+        }
     }
 
     fn settle(&mut self) {
@@ -268,8 +309,8 @@ impl World {
     }
 }
 
-/// One trapping viewer beside the demo: its placement shows the failed
-/// placeholder and stays failed; the demo placement keeps rendering.
+/// One trapping viewer beside the demo: its placement shows the unavailable
+/// placeholder and keeps it; the demo placement keeps rendering.
 fn trap_fails_only_its_placement(crash_viewer: &[u8]) {
     let mut world = World::new(crash_viewer);
     world.until_demo_shows("Count: 0");
@@ -279,17 +320,29 @@ fn trap_fails_only_its_placement(crash_viewer: &[u8]) {
     });
     assert!(world.deck.is_attached(&iid(CRASH_IID)), "case=attached");
 
-    // WR-51: each new committed position re-creates the viewer once, until
-    // WR-58 stops re-creation at the trap budget.
-    for count in 1..=MAX_VIEWER_TRAPS {
-        world.worker.set_state(CRASH_IID, f64::from(count));
+    assert_eq!(world.created, 1, "case=first-instance");
+
+    // WR-51: each new committed position re-creates the viewer once; every
+    // instance traps once (WR-57).
+    for round in 1..MAX_VIEWER_TRAPS {
+        world.worker.set_state(CRASH_IID, f64::from(round));
+        run_until(&format!("re-created-{round}"), || {
+            world.step();
+            world.created == round + 1
+        });
         world.settle();
-        world.assert_crash_failed(&format!("trap-{count}"));
+        world.assert_crash_failed(&format!("trap-{round}"));
     }
 
+    // WR-58: at the budget a new position re-creates nothing.
+    world
+        .worker
+        .set_state(CRASH_IID, f64::from(MAX_VIEWER_TRAPS));
     world.worker.set_state(DEMO_IID, 5.0);
     world.until_demo_shows("Count: 5");
-    world.assert_crash_failed("after-demo-update");
+    world.settle();
+    assert_eq!(world.created, MAX_VIEWER_TRAPS, "case=budget-stops");
+    world.assert_crash_failed("after-budget");
 }
 
 #[test]
