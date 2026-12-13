@@ -12,7 +12,7 @@ Abstract: this child of [14-workspace.md](14-workspace.md) defines the byte-exac
 
 | Method | Request record | `ok` payload |
 |---|---|---|
-| `workspace.session.create` | `{ title: string }` | `string` containing the session id |
+| `workspace.session.create` | `{ project: string, title: string }` | `string` containing the session id |
 | `workspace.tab.create` | `{ session: string, title: string }` | `string` containing the tab id |
 | `workspace.placement.attach` | `{ tab: string, instance: string }` | `string` containing the placement id |
 | `workspace.placement.detach` | `{ placement: string }` | unit, with no bytes after the variant tag |
@@ -25,7 +25,7 @@ Abstract: this child of [14-workspace.md](14-workspace.md) defines the byte-exac
 
 ## Errors
 
-- WSR-7: Enum `WorkspaceError` encodes with exactly these variants in this order, normative byte-for-byte and append-only per [../core/04-sync-state.md](../core/04-sync-state.md) — `0 = unknown_session`, `1 = unknown_tab`, `2 = unknown_placement`, `3 = unknown_instance`, `4 = instance_closing`, `5 = incompatible_surface`, `6 = duplicate_attachment`, `7 = bounds_exceeded`.
+- WSR-7: Enum `WorkspaceError` encodes with exactly these variants in this order, normative byte-for-byte and append-only per [../core/04-sync-state.md](../core/04-sync-state.md) — `0 = unknown_session`, `1 = unknown_tab`, `2 = unknown_placement`, `3 = unknown_instance`, `4 = instance_closing`, `5 = incompatible_surface`, `6 = duplicate_attachment`, `7 = bounds_exceeded`, `8 = unknown_project`, `9 = project_mismatch`.
 
 | Variant | Rejection meaning |
 |---|---|
@@ -37,6 +37,8 @@ Abstract: this child of [14-workspace.md](14-workspace.md) defines the byte-exac
 | `incompatible_surface` | The instance's app does not serve the implicit `main` surface |
 | `duplicate_attachment` | The target tab already holds a placement of that instance |
 | `bounds_exceeded` | Applying the action would exceed the workspace bounds |
+| `unknown_project` | Referenced project id is absent from `/projects` |
+| `project_mismatch` | A pane-mode instance's project differs from the target session's project, per WSPC-39 |
 
 - WSR-8: `duplicate_attachment` is judged per `(tab, instance)` pair.
 - WSR-17: One instance may hold placements in several tabs at once.
@@ -46,8 +48,9 @@ Abstract: this child of [14-workspace.md](14-workspace.md) defines the byte-exac
 | 1 | First missing reference in request-field order | Every method |
 | 2 | `instance_closing` | `workspace.placement.attach` |
 | 3 | `incompatible_surface` | `workspace.placement.attach` |
-| 4 | `duplicate_attachment` | `workspace.placement.attach` |
-| 5 | `bounds_exceeded` | `workspace.session.create`, `workspace.tab.create`, `workspace.placement.attach` |
+| 4 | `project_mismatch` | `workspace.placement.attach` |
+| 5 | `duplicate_attachment` | `workspace.placement.attach` |
+| 6 | `bounds_exceeded` | `workspace.session.create`, `workspace.tab.create`, `workspace.placement.attach` |
 
 - WSR-9: Validation deterministically evaluates the rows in ascending order and returns the first applicable failure.
 - WSR-14: Each worker workspace owner serializes validation and any resulting application of every action as one atomic step across all workspace RPC streams, preventing interleaving or partial application.
@@ -58,12 +61,14 @@ Abstract: this child of [14-workspace.md](14-workspace.md) defines the byte-exac
 | Overlong title, or a create action whose result violates stream bounds | `bounds_exceeded` |
 | `instance` value violating ID-25 encoding or naming no present `/instances` record | `unknown_instance` |
 | Session, tab, or placement reference naming no present record, including an overbound opaque id | Corresponding `unknown_*` |
+| `project` value violating ID-25 encoding or naming no present `/projects` record | `unknown_project` |
 
 - WSR-10: The v1 attach request has no surface field because its surface is implicitly `main`.
 - WSR-11: `incompatible_surface` never fires in schema version 1 because SF-2 of [01-view-tree-surfaces.md](01-view-tree-surfaces.md) makes `main` structural for every instance.
 - WSR-18: The `incompatible_surface` variant index stays reserved for later schema versions that add a surface field.
 - WSR-12: `placement.attach` rejects only `closing` among present lifecycle phases in v1.
 - WSR-13: Other present lifecycle phases may attach in v1 and render their own state.
+- WSR-22: `project_mismatch` applies only to pane-mode instances in v1.
 
 ## Cancellation
 

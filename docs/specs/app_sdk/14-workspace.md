@@ -3,7 +3,7 @@
 Status: draft
 Owns: worker-owned workspace, session, tab, and pane-placement state plus workspace action semantics.
 
-Abstract: the worker is the sole owner of shared workspace state. Decks render confirmed replicas and send workspace intents as RPC calls; device-local focus and scroll never enter this state. The first contract slice supports the PoC shape of one or more sessions containing ordered tabs and flat ordered pane placements; split geometry and advanced rearrangement are explicitly deferred.
+Abstract: the worker is the sole owner of shared workspace state, and every session belongs to one project of [14-project.md](14-project.md). Decks render confirmed replicas and send workspace intents as RPC calls; device-local focus and scroll never enter this state. The first contract slice supports the PoC shape of one or more sessions containing ordered tabs and flat ordered pane placements; split geometry and advanced rearrangement are explicitly deferred.
 
 ```mermaid
 flowchart TB
@@ -27,7 +27,7 @@ The root is a primitive `object` node of type `workspace`; all nodes are primiti
 | Object type | Fields |
 |---|---|
 | `workspace` (root) | `sessions`: list of `session` objects |
-| `session` | `id`: string, `title`: string, `tabs`: list of `tab` objects |
+| `session` | `id`: string, `project`: string, `title`: string, `tabs`: list of `tab` objects |
 | `tab` | `id`: string, `title`: string, `placements`: list of `placement` objects |
 | `placement` | `id`: string, `instance`: string, `surface`: string |
 
@@ -38,6 +38,8 @@ The root is a primitive `object` node of type `workspace`; all nodes are primiti
 - WSPC-24: `Placement.instance` is the `iid` key of a record in the worker's `/instances` directory stream of [11-instance-directory.md](11-instance-directory.md).
 - WSPC-25: The application id of a placement is resolved only through the referenced `/instances` directory record; workspace state never duplicates directory metadata.
 - WSPC-26: `Placement.surface` is a bounded surface name string.
+- WSPC-36: `Session.project` is the id of a record in the worker's `/projects` stream of [14-project.md](14-project.md).
+- WSPC-37: No v1 action changes the `project` of an existing session.
 - WSPC-6: Session, tab, and placement `id` values are opaque bounded worker-allocated strings, while `instance` values carry exactly the `iid` encoding owned by [11-instance-directory.md](11-instance-directory.md).
 - WSPC-7: `surface` is `main` in the first slice; extension surfaces follow their own contracts and do not use workspace placements.
 - WSPC-8: A placement is an attachment to an existing instance and never the instance itself.
@@ -74,23 +76,26 @@ All bounds are per [../core/04-sync-state.md](../core/04-sync-state.md) constant
 | ids | unique within their record type across one workspace |
 | attachments | `(tab, instance)` pairs unique across one workspace |
 | `instance` | valid `iid` encoding per ID-25 of [11-instance-directory.md](11-instance-directory.md) |
+| `project` | valid project id encoding per ID-25 of [11-instance-directory.md](11-instance-directory.md) |
 | `surface` | exactly `main` in schema version 1 |
 | bounds | every constant of the bounds table holds |
 
 - WSPC-30: The validator never checks that `Placement.instance` exists in `/instances`, because SP-120 makes validation a pure function of one tree.
 - WSPC-31: Workspace owner action validation enforces `Placement.instance` existence in `/instances` at write time, while sync validation enforces encoding and shape only.
+- WSPC-38: Workspace owner action validation enforces `Session.project` existence in `/projects` at write time, while sync validation enforces its encoding only.
 - WSPC-32: When the directory record of a placement's instance is absent or `failed`, the deck keeps rendering the placement as an absent or failed surface and never drops it, because workspace state never replicates directory metadata.
 
 ## RPC actions
 
 Method names use the `workspace` namespace allocated by [13-platform-methods.md](13-platform-methods.md), and exact request, response, and error schemas live in [14-workspace-rpc.md](14-workspace-rpc.md).
 
-- WSPC-11: The worker validates referenced sessions, tabs, placements, and instances before applying an action.
+- WSPC-11: The worker validates referenced projects, sessions, tabs, placements, and instances before applying an action.
 - WSPC-12: A successful action is authoritative only after the corresponding confirmed workspace delta or snapshot reaches the deck.
 - WSPC-13: `placement.attach` never creates an instance; app creation and attach intent resolution are separate app-runtime behavior.
 - WSPC-14: `placement.detach` removes only the placement; instance lifecycle consequences follow [00-instance-modes.md](00-instance-modes.md).
 - WSPC-15: Session close, tab close, split, move, resize, and placement deletion beyond `placement.detach` are later-slice methods, not part of the PoC.
-- WSPC-33: Attach validation uses the `/instances` state observed at the worker's serialized workspace-action arbitration point.
+- WSPC-33: Action validation uses the `/instances` and `/projects` state observed at the worker's serialized workspace-action arbitration point.
+- WSPC-39: `placement.attach` rejects a pane-mode instance whose directory `project` differs from the `project` of the target tab's session.
 - WSPC-34: An instance may close or fail immediately after a successful attach, and the placement renders absent or failed per WSPC-32.
 
 ## PoC subset
@@ -98,3 +103,8 @@ Method names use the `workspace` namespace allocated by [13-platform-methods.md]
 - WSPC-16: The first PoC needs only one worker, one session, one tab, and one visible placement, but the schema does not hard-code that cardinality.
 - WSPC-17: Active tab, active worker, focus, and scroll position remain device-local even when only one tab exists.
 - WSPC-18: The deck may render empty workspace states before any session exists.
+
+## Open questions
+
+- TBD: may a session be renamed or moved to another project, and what happens to its instances?
+- TBD: may a project-mode instance of one project attach in a session of another project?

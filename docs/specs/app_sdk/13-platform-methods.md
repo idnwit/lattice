@@ -45,6 +45,7 @@ Abstract: platform RPC methods use typed, namespaced method names. This file all
 | `kv` | [05-kv.md](05-kv.md) | key-value storage methods |
 | `ports` | [06-ports.md](06-ports.md) | port declaration, detection, and forwarding control |
 | `settings` | [07-settings.md](07-settings.md) | settings read and write methods |
+| `project` | [14-project.md](14-project.md), [14-project-rpc.md](14-project-rpc.md) | project record creation |
 | `pkg` | [12-package-provisioning.md](12-package-provisioning.md), [12-package-rpc.md](12-package-rpc.md) | package inventory, transfer, cache, and selection |
 | `workspace` | [14-workspace.md](14-workspace.md) | workspace, session, tab, pane, and placement actions |
 | `app` | owning app specs | app-specific intent methods |
@@ -59,6 +60,7 @@ Abstract: platform RPC methods use typed, namespaced method names. This file all
 | `instance.close` | [00-instance-rpc.md](00-instance-rpc.md) |
 | `pkg.inventory` | [12-package-rpc.md](12-package-rpc.md) |
 | `pkg.get` | [12-package-rpc.md](12-package-rpc.md) |
+| `project.create` | [14-project-rpc.md](14-project-rpc.md) |
 | `workspace.session.create` | [14-workspace-rpc.md](14-workspace-rpc.md) |
 | `workspace.tab.create` | [14-workspace-rpc.md](14-workspace-rpc.md) |
 | `workspace.placement.attach` | [14-workspace-rpc.md](14-workspace-rpc.md) |
