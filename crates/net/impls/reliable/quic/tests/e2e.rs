@@ -731,6 +731,32 @@ fn shutdown_fails_a_connect_waiting_for_a_redial() {
     );
 }
 
+// Stream semantics of 02-reliable.md: a dropped pending read consumes no
+// bytes; the next read on the stream returns them.
+#[test]
+fn a_dropped_read_loses_no_bytes() {
+    let (mut a, mut b, _a_id, b_id) = pair(27, 28);
+    let mut now = Duration::ZERO;
+    let ha = a.handle();
+    let hb = b.handle();
+    let conn_a = run_pair(ha.connect(b_id), &mut a, &mut b, &mut now).expect("connect");
+    let (_peer, conn_b) = run_pair(hb.accept(), &mut a, &mut b, &mut now).expect("accept");
+    let (mut a_send, _a_recv) = run_pair(conn_a.open_bi(), &mut a, &mut b, &mut now).expect("open");
+    run_pair(a_send.write_all(b"kept"), &mut a, &mut b, &mut now).expect("write");
+    let (_b_send, mut b_recv) =
+        run_pair(conn_b.accept_bi(), &mut a, &mut b, &mut now).expect("accept_bi");
+    let mut buf = [0; 16];
+    {
+        let mut dropped = Box::pin(b_recv.read(&mut buf));
+        assert!(poll_once(&mut dropped).is_pending(), "case=read_submitted");
+    }
+    pump_pair(&mut a, &mut b, now, 4);
+    let n = run_pair(b_recv.read(&mut buf), &mut a, &mut b, &mut now)
+        .expect("read")
+        .expect("bytes");
+    assert_eq!(&buf[..n], b"kept", "case=bytes_kept");
+}
+
 #[test]
 fn reliable_bytes_survive_deterministic_datagram_loss() {
     let (mut a, mut b, _a_id, b_id) = pair(12, 13);
