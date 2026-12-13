@@ -41,10 +41,12 @@ app crate
 | [15-wasm-runtime.md](15-wasm-runtime.md) | WASM ABI contract: versioned worlds, export lifecycle, encoding boundary, sandbox, failure classes |
 | [15-wasm-runtime-wit.md](15-wasm-runtime-wit.md) | Exact v1 WIT worlds and ABI byte/count bounds |
 | [15-wasm-runtime-host.md](15-wasm-runtime-host.md) | Host mediation of runner state into sync commits and uniform intent RPC responses |
+| [16-metrics.md](16-metrics.md) | Worker metric set, sampling, retention, gaps, staleness, `/metrics` stream |
+| [16-metrics-encoding.md](16-metrics-encoding.md) | `metrics_history` domain encoding, patch, validation, byte budget |
 
 ## Availability
 
-- The process, filesystem, key-value, ports, settings, and effects capability contracts are not exposed through the `lattice:app@1.0.0` ABI, as a direct consequence of WR-20 of [15-wasm-runtime.md](15-wasm-runtime.md) and WA-2 of [15-wasm-runtime-wit.md](15-wasm-runtime-wit.md).
+- The process, filesystem, key-value, ports, settings, effects, and metrics capability contracts are not exposed through the `lattice:app@1.0.0` ABI, as a direct consequence of WR-20 of [15-wasm-runtime.md](15-wasm-runtime.md) and WA-2 of [15-wasm-runtime-wit.md](15-wasm-runtime-wit.md).
 - They are future capability/RPC contracts until an exact transport and version exists for them, and this boundary restates v1 rather than adding a product feature.
 
 ## Dependency rules

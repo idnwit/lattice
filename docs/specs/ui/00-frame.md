@@ -52,6 +52,12 @@ Examples of tool contributions: file status, version-control summaries, port row
 - FR-5: Switching workers hides one session tree and shows another; nothing is discarded.
 - FR-6: Workers keep separate session trees; worker switching changes visibility, never ownership or lifecycle.
 - FR-7: A worker entry shows a monogram and its connection state.
+- FR-25: A worker entry offers that worker's installed worker-mode apps that have a main surface.
+- FR-26: Choosing one of those apps sends its attach intent per [../app_sdk/00-instance-modes.md](../app_sdk/00-instance-modes.md).
+- FR-27: The attached main surface opens as a workspace placement of that worker once confirmed.
+- FR-28: The rail lists these apps generically and never names or special-cases one app.
+- TBD: which gesture and chord open the worker-app list from a worker entry, and what is its copy?
+- TBD: does opening an app that already has a placement focus that placement instead of adding one?
 
 ## Device-local chrome
 

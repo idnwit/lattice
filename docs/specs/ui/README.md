@@ -13,7 +13,7 @@ Abstract: this layer specifies the deck UI generically — chrome regions, works
 
 | Document | Subject |
 |---|---|
-| [00-frame.md](00-frame.md) | Shell chrome regions, constraints, command palette, single instance, mobile mapping |
+| [00-frame.md](00-frame.md) | Shell chrome regions, constraints, worker-rail app entry, command palette, single instance, mobile mapping |
 | [01-workspace.md](01-workspace.md) | Sessions, tabs, panes: creation, manipulation, focus, reattach, mobile adaptation |
 | [02-input.md](02-input.md) | Canonical chrome chords, platform mapping, conflict resolution, focus chain |
 | [03-feedback.md](03-feedback.md) | Connection-state presentation, sync indicator, input-loss notices, empty states |
