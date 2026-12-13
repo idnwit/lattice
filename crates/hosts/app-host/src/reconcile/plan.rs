@@ -74,21 +74,24 @@ pub fn plan_last_placement_closed(actual: &Actual, iid: &InstanceId) -> Option<H
 
 /// Plans one explicit pane-mode create (IM-6, IR-11) with an `iid` from
 /// 128 injected random bits, running the IR-20 checks in table order.
+///
+/// `project` is the wire string; one that violates ID-25 names no project
+/// in the set, so it fails check 4 like any other unknown project.
 pub fn plan_create(
     desired: &Desired,
     projects: &BTreeSet<ProjectId>,
     actual: &Actual,
     app_id: &str,
-    project: &ProjectId,
+    project: &str,
     random: [u8; 16],
 ) -> Result<HostAction, CreateRefusal> {
     let selected = desired.get(app_id).ok_or(CreateRefusal::UnknownApp)?;
     if selected.mode != InstanceMode::Pane {
         return Err(CreateRefusal::NotPaneMode);
     }
-    if !projects.contains(project) {
-        return Err(CreateRefusal::UnknownProject);
-    }
+    let project = ProjectId::new(project)
+        .filter(|project| projects.contains(project))
+        .ok_or(CreateRefusal::UnknownProject)?;
     if actual.len() >= IDIR_MAX_INSTANCES {
         return Err(CreateRefusal::LimitReached);
     }
@@ -102,7 +105,7 @@ pub fn plan_create(
             app_id,
             package: selected.package,
             mode: InstanceMode::Pane,
-            project: Some(project),
+            project: Some(&project),
         },
     ))
 }

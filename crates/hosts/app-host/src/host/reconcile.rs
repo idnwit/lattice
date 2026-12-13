@@ -66,7 +66,7 @@ impl AppHost {
     pub fn create_pane_instance(
         &mut self,
         app_id: &str,
-        project: &ProjectId,
+        project: &str,
         random: [u8; 16],
         incarnation: NonZeroU64,
     ) -> Result<InstanceId, CreateError> {
