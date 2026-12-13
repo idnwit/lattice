@@ -4,6 +4,7 @@
 
 mod args;
 mod error;
+mod folders;
 mod serve;
 mod signals;
 mod start;
