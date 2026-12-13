@@ -90,7 +90,7 @@ Decision: connectivity drops upper-layer payload before control-session confirma
 | Operation | Guarantee |
 |---|---|
 | open bidirectional stream | independent of other streams; no cross-stream ordering |
-| write/read | ordered, reliable bytes within the stream |
+| write/read | ordered, reliable bytes within the stream; a dropped pending read consumes no bytes |
 | close | graceful finish; buffered bytes delivered |
 | reset | immediate teardown; unsent bytes dropped |
 

@@ -65,6 +65,7 @@ Numbered rules:
 - RPC-27: A streamed-response call instead reads one metadata frame — framed like any other frame, its postcard schema owned by the method contract — followed by raw payload bytes occupying the rest of the callee's send direction, terminated by finish.
 - RPC-28: The method contract of the callee decides whether a call is one-shot or streamed-response; the caller knows the variant before dialing.
 - RPC-29: A caller of a streamed response must tolerate partial delivery; recovery is restarting the call, and mid-stream resume does not exist.
+- RPC-36: Dropping a pending frame read loses no bytes, so the next read resumes the same frame.
 
 | Constant | Meaning | Value |
 |---|---|---|
