@@ -52,7 +52,9 @@ more nonempty PM-1 segments joined canonically with `.`. The returned
 with the same helper guests face (`MAX_METHOD_BYTES` per PM-11), while the
 application id carries no byte bound here because PM-11 leaves that bound to
 the owning app specification. Structural failures report the stable
-`wasm_runtime.invalid_wire_method` code.
+`wasm_runtime.invalid_wire_method` code. [`is_valid_app_id`] applies the
+same application-id grammar alone, for manifests that name an application
+id outside any wire method.
 
 ## IntentResult
 

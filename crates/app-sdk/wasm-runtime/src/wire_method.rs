@@ -33,6 +33,15 @@ fn is_valid_pm1_segment(segment: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
 }
 
+/// Whether `app_id` is an application id of PM-7: one or more nonempty PM-1
+/// segments joined by `.`.
+///
+/// The check carries no byte bound because PM-11 leaves that bound to the
+/// owning app specification.
+pub fn is_valid_app_id(app_id: &str) -> bool {
+    app_id.split('.').all(is_valid_pm1_segment)
+}
+
 /// Parses one app intent wire method under PM-7, PM-8, and PM-11.
 ///
 /// The method splits on `.` exactly: every segment must be nonempty, the
