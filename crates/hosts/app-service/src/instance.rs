@@ -4,12 +4,13 @@
 use std::num::NonZeroU64;
 
 use bytes::Bytes;
-use lattice_app_host::{AppHost, CloseRefusal, CreateError, CreateRefusal};
+use lattice_app_host::{AppHost, CloseError, CloseRefusal, CreateError, CreateRefusal};
 use lattice_reliable_contract::ReliableSendStream;
 use lattice_rpc::{MethodRouter, RpcError};
 use lattice_workspace::{
     InstanceCloseRequest, InstanceCloseResponse, InstanceCreateRequest, InstanceCreateResponse,
     InstanceError, InstanceId, METHOD_INSTANCE_CLOSE, METHOD_INSTANCE_CREATE, decode_canonical,
+    encode_canonical,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -111,7 +112,12 @@ pub(crate) fn create(
         let error = match created {
             Ok(iid) => return Some(InstanceCreateResponse::Ok(iid.as_str().to_owned())),
             Err(CreateError::Refused(CreateRefusal::IidTaken)) => continue,
-            Err(CreateError::Refused(refusal)) => create_error(refusal),
+            Err(CreateError::Refused(CreateRefusal::UnknownApp)) => InstanceError::UnknownApp,
+            Err(CreateError::Refused(CreateRefusal::NotPaneMode)) => InstanceError::NotPaneMode,
+            Err(CreateError::Refused(CreateRefusal::UnknownProject)) => {
+                InstanceError::UnknownProject
+            }
+            Err(CreateError::Refused(CreateRefusal::LimitReached)) => InstanceError::LimitReached,
             Err(CreateError::Host(_)) => return None,
         };
         return Some(InstanceCreateResponse::Error(error));
@@ -121,32 +127,54 @@ pub(crate) fn create(
 
 /// Commits the close of one pane-mode instance (IR-13, IR-16) and returns
 /// the response plus the instance to finish once the answer is released
-/// (IR-17).
+/// (IR-17). A failed `closing` commit leaves the instance unchanged and
+/// resets the call (`None`, RPC-19).
 pub(crate) fn begin_close(
     host: &mut AppHost,
     request: &InstanceCloseRequest,
-) -> (InstanceCloseResponse, Option<InstanceId>) {
+) -> (Option<InstanceCloseResponse>, Option<InstanceId>) {
+    let refused = |error| (Some(InstanceCloseResponse::Error(error)), None);
     match host.begin_pane_close(&request.iid) {
-        Ok(iid) => (InstanceCloseResponse::Ok, Some(iid)),
-        Err(CloseRefusal::UnknownInstance) => (
-            InstanceCloseResponse::Error(InstanceError::UnknownInstance),
-            None,
-        ),
-        Err(CloseRefusal::NotPaneMode) => (
-            InstanceCloseResponse::Error(InstanceError::NotPaneMode),
-            None,
-        ),
+        Ok(iid) => (Some(InstanceCloseResponse::Ok), Some(iid)),
+        Err(CloseError::Refused(CloseRefusal::UnknownInstance)) => {
+            refused(InstanceError::UnknownInstance)
+        }
+        Err(CloseError::Refused(CloseRefusal::NotPaneMode)) => refused(InstanceError::NotPaneMode),
+        Err(CloseError::Host(_)) => (None, None),
     }
 }
 
-/// The IR-10 error of one create refusal other than an `iid` collision.
-const fn create_error(refusal: CreateRefusal) -> InstanceError {
-    match refusal {
-        CreateRefusal::UnknownApp => InstanceError::UnknownApp,
-        CreateRefusal::NotPaneMode => InstanceError::NotPaneMode,
-        CreateRefusal::UnknownProject => InstanceError::UnknownProject,
-        CreateRefusal::LimitReached | CreateRefusal::IidTaken => InstanceError::LimitReached,
-    }
+/// Answers one instance call: commits, routes the commit, releases the
+/// answer, then finishes an accepted close (IR-16, IR-17).
+///
+/// The answer is always released and an accepted close always finishes,
+/// even when `route` fails; the first routing error is returned afterwards,
+/// so no instance is left in phase `closing`.
+pub(crate) fn settle<E>(
+    host: &mut AppHost,
+    entropy: &mut Entropy,
+    request: InstanceRequest,
+    mut route: impl FnMut(&mut AppHost) -> Result<(), E>,
+) -> Result<(), E> {
+    let (response, finish) = match request.call {
+        InstanceCall::Create(call) => {
+            let response = create(host, &call, entropy);
+            (response.map(|ok| encode_canonical(&ok)), None)
+        }
+        InstanceCall::Close(call) => {
+            let (response, finish) = begin_close(host, &call);
+            (response.map(|ok| encode_canonical(&ok)), finish)
+        }
+    };
+    let routed = route(host);
+    // A dropped receiver means the caller cancelled; the commit stands.
+    drop(request.reply.send(response.map(Bytes::from)));
+    let Some(iid) = finish else {
+        return routed;
+    };
+    host.finish_close(&iid);
+    let finished = route(host);
+    routed.and(finished)
 }
 
 /// Draws one random `iid` and one incarnation candidate; `None` when the
@@ -160,3 +188,6 @@ fn draw(entropy: &mut Entropy) -> Option<([u8; 16], u64)> {
     let incarnation = rest.first_chunk::<8>()?;
     Some((*iid, u64::from_le_bytes(*incarnation)))
 }
+
+#[cfg(test)]
+mod tests;

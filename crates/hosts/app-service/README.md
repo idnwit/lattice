@@ -39,8 +39,10 @@ sync channel driver, and calls `pump()` from the one owner loop.
 |---|---|---|
 | Non-canonical request | Reset in the handler; the owner never sees it | IR-9 |
 | `instance.create` | `AppHost::create_pane_instance` with a random `iid` and incarnation; IR-20 refusals map to `InstanceError` | IR-11, IR-20 |
-| Random `iid` already taken | Draw again, at most `MAX_IID_DRAWS` (4) times | ID-25 |
+| Random `iid` already taken, or a zero incarnation | Draw again, at most `MAX_IID_DRAWS` (4) times | ID-25 |
 | Host failure, entropy failure, draws spent | Reset: no instance exists | RPC-19 |
+| `closing` commit fails | Reset; the instance keeps its phase | IR-16, RPC-19 |
+| Sync routing fails mid-call | The answer is still released and an accepted close still finishes; the error returns from `pump` afterwards | IR-17 |
 | `instance.close` | Commit phase `closing`, answer `ok`, then retire the runner and stream and remove the record; a bound replica channel resets | IR-16, IR-17, SP-104 |
 | Close of an absent, invalid, or scoped `iid` | `unknown_instance` or `not_pane_mode` | IR-10, IR-14 |
 
