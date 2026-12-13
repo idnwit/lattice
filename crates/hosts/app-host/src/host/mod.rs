@@ -1,10 +1,13 @@
 //! Synchronous owner-centered app host.
 
 mod intent;
+mod reconcile;
 mod recover;
 mod start;
 
-use std::collections::BTreeMap;
+pub use reconcile::ActionOutcome;
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use lattice_sync_owner::{Owner, StreamSpec};
 use lattice_sync_state::Node;
@@ -14,10 +17,11 @@ use lattice_workspace::{
     instances_registry_v1,
 };
 
-use crate::directory::{InstancePhase, worker_instance_record};
+use crate::directory::{InstancePhase, instance_record};
 use crate::error::AppHostError;
-use crate::package::{AppPackage, validate_package};
-use crate::slot::InstanceSlot;
+use crate::package::{AppPackage, DesiredPackage, validate_package};
+use crate::reconcile::{Desired, ProjectId};
+use crate::slot::{InstanceShape, InstanceSlot};
 use crate::state_batch::root_set_batch;
 use crate::status::InstanceStatus;
 
@@ -29,6 +33,12 @@ pub struct AppHost {
     owner: Owner,
     packages: BTreeMap<String, AppPackage>,
     instances: BTreeMap<String, InstanceSlot>,
+    /// Latest selected desired packages (PP-44) by application id.
+    desired: BTreeMap<String, DesiredPackage>,
+    /// Latest selection view of `desired` for the reconciler.
+    selection: Desired,
+    /// Latest worker project set.
+    projects: BTreeSet<ProjectId>,
     directory_error: Option<lattice_sync_owner::OwnerError>,
     host_error: Option<AppHostError>,
 }
@@ -50,6 +60,9 @@ impl AppHost {
             owner,
             packages: BTreeMap::new(),
             instances: BTreeMap::new(),
+            desired: BTreeMap::new(),
+            selection: Desired::new(),
+            projects: BTreeSet::new(),
             directory_error: None,
             host_error: None,
         })
@@ -67,18 +80,18 @@ impl AppHost {
         Ok(())
     }
 
-    /// Starts one instance with empty v1 create params.
+    /// Starts one instance outside reconciliation with empty v1 create
+    /// params, projected as worker mode with no project.
+    ///
+    /// The reconciler never touches such an instance. Scoped instances start
+    /// through [`Self::reconcile`]; this path remains for the temporary deck
+    /// demo worker.
     pub fn start_instance(
         &mut self,
         app_id: &str,
         iid: InstanceId,
         incarnation: u64,
     ) -> Result<(), AppHostError> {
-        if incarnation == 0 {
-            return Err(AppHostError::Owner(
-                lattice_sync_owner::OwnerError::ZeroIncarnation,
-            ));
-        }
         let package =
             self.packages
                 .get(app_id)
@@ -86,6 +99,27 @@ impl AppHost {
                 .ok_or_else(|| AppHostError::UnknownPackage {
                     app_id: app_id.to_owned(),
                 })?;
+        self.start_slot(
+            &package,
+            iid,
+            incarnation,
+            InstanceShape::unreconciled_worker(),
+        )
+    }
+
+    /// Inserts a `starting` slot, commits it, and runs initialization.
+    fn start_slot(
+        &mut self,
+        package: &AppPackage,
+        iid: InstanceId,
+        incarnation: u64,
+        shape: InstanceShape,
+    ) -> Result<(), AppHostError> {
+        if incarnation == 0 {
+            return Err(AppHostError::Owner(
+                lattice_sync_owner::OwnerError::ZeroIncarnation,
+            ));
+        }
         let key = iid.as_str().to_owned();
         if self.instances.contains_key(&key) {
             return Err(AppHostError::DuplicateInstance { iid: key });
@@ -93,14 +127,14 @@ impl AppHost {
         if self.instances.len() >= IDIR_MAX_INSTANCES {
             return Err(AppHostError::TooManyInstances);
         }
-        self.insert_starting_slot(&package, &key);
+        self.insert_starting_slot(package, &key, shape, incarnation);
         if let Err(error) = self.commit_directory() {
             // No runner or stream exists yet; removing the slot keeps the
             // iid and capacity unconsumed, matching the unchanged directory.
             self.instances.remove(&key);
             return Err(AppHostError::Owner(error));
         }
-        self.run_initialization_attempts(&iid, &package, incarnation, &key)
+        self.run_initialization_attempts(&iid, package, incarnation, &key)
     }
 
     /// Handles one platform intent method. `None` is the RPC reset outcome.
@@ -138,6 +172,7 @@ impl AppHost {
             package_id: slot.package_id.clone(),
             phase: slot.phase,
             failure_count: slot.failure_count,
+            incarnation: slot.incarnation,
             has_live_runner: slot.runner.as_ref().is_some_and(|runner| !runner.is_dead()),
             stream_name: instance_state_stream_name(&InstanceId::new(iid)?),
         })
@@ -273,7 +308,7 @@ impl AppHost {
                 };
                 (
                     iid.clone(),
-                    worker_instance_record(&slot.app_id, &slot.package_id, phase),
+                    instance_record(&slot.app_id, &slot.package_id, &slot.shape, phase),
                 )
             })
             .collect();

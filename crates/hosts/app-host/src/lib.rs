@@ -4,6 +4,7 @@ mod directory;
 mod error;
 mod host;
 mod package;
+mod reconcile;
 mod runner;
 mod slot;
 mod state_batch;
@@ -11,8 +12,12 @@ mod status;
 
 pub use directory::{InstancePhase, worker_instance_record};
 pub use error::AppHostError;
-pub use host::AppHost;
-pub use package::AppPackage;
+pub use host::{ActionOutcome, AppHost};
+pub use package::{AppPackage, DesiredPackage};
+pub use reconcile::{
+    Actual, ActualInstance, CreateRefusal, Desired, DesiredApp, HostAction, ProjectId, StopReason,
+    desired, pane_iid, plan, plan_create, plan_last_placement_closed, scoped_iid,
+};
 pub use runner::{RunnerDriver, RunnerFactory};
 pub use status::InstanceStatus;
 
