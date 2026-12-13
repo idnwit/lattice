@@ -29,7 +29,7 @@ The root is a primitive `map` node whose keys are instance ids and whose values 
 | `app` | string | required | Application id |
 | `package` | string | required | Opaque identifier of the package selected by the worker |
 | `mode` | string | required | Instance mode per the vocabulary of [00-instance-modes.md](00-instance-modes.md) |
-| `project` | string | optional | Project identifier `prj` of [04-fs.md](04-fs.md) for project-bound instances, otherwise cleared |
+| `project` | string | optional | Project id of [14-project.md](14-project.md) for project-bound instances, otherwise cleared |
 | `phase` | string | required | Lifecycle phase per the vocabulary of [03-process.md](03-process.md) |
 | `params` | string | required | Canonical encoded create parameters, empty string when absent |
 | `extension_points` | list of string | required | Sorted declared extension point names from the manifest |

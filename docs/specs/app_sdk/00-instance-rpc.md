@@ -45,7 +45,7 @@ sequenceDiagram
 | `unknown_instance` | `iid` violates ID-25 or names no present `/instances` record; a close retried after removal returns it by design |
 | `not_pane_mode` | `app` or the instance of `iid` uses a scoped mode |
 | `limit_reached` | The directory already holds `IDIR_MAX_INSTANCES` records |
-| `unknown_project` | `project` names no project record the worker holds, per FS-7 of [04-fs.md](04-fs.md) |
+| `unknown_project` | `project` names no record in the worker's `/projects` stream of [14-project.md](14-project.md) |
 
 ## Semantics
 
@@ -58,8 +58,11 @@ sequenceDiagram
 - IR-17: Record removal per ID-5 of [11-instance-directory.md](11-instance-directory.md) follows the `ok` response once the close completes.
 - IR-18: `instance.close` on an instance already in phase `closing` returns `ok`.
 - IR-19: `instance.create` validates `project` against the worker's project set.
+- IR-21: The worker's project set is the set of records in its `/projects` stream of [14-project.md](14-project.md).
+- IR-22: A deck creating a pane-mode instance for a session passes that session's `project` as `project`.
+- IR-23: Attaching a pane-mode instance to a session of another project fails with `project_mismatch`, per WSPC-39 of [14-workspace.md](14-workspace.md).
 
-Until project records exist, tests seed a fixture project in the worker's project set; real project records replace the fixture.
+Tests that run before project records exist seed a fixture project in the worker's project set.
 
 | Order | `instance.create` check | Outcome |
 |---|---|---|

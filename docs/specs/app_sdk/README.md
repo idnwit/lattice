@@ -27,7 +27,7 @@ app crate
 | [01-view-tree-surfaces.md](01-view-tree-surfaces.md) | UI surface registry and tree partition |
 | [02-input-events.md](02-input-events.md) | Input event kinds, delivery, viewer responses |
 | [03-process.md](03-process.md) | Spawn templates, process lifecycle, instance termination |
-| [04-fs.md](04-fs.md) | Project identity, root binding, file methods, paths, `FileRef` |
+| [04-fs.md](04-fs.md) | Project root binding, file methods, paths, `FileRef` |
 | [05-kv.md](05-kv.md) | Key-value storage: worker-durable and deck-local scopes |
 | [06-ports.md](06-ports.md) | Declared ports, detected listeners, forwards, deck listeners |
 | [07-settings.md](07-settings.md) | App-declared settings, scopes, control types, error codes |
@@ -39,6 +39,8 @@ app crate
 | [12-package-manifest.md](12-package-manifest.md) | v1 manifest fields and fail-closed validation |
 | [12-package-rpc.md](12-package-rpc.md) | Exact `pkg` RPC payloads, errors, and package byte bound |
 | [13-platform-methods.md](13-platform-methods.md) | Namespace registry for platform RPC methods |
+| [14-project.md](14-project.md) | Worker-owned project records, project ids, `/projects` stream |
+| [14-project-rpc.md](14-project-rpc.md) | Exact `project` RPC payloads, responses, and errors |
 | [14-workspace.md](14-workspace.md) | Worker-owned workspace, session, tab, and pane-placement state |
 | [14-workspace-rpc.md](14-workspace-rpc.md) | Exact workspace RPC payloads, responses, and errors |
 | [15-wasm-runtime.md](15-wasm-runtime.md) | WASM ABI contract: versioned worlds, export lifecycle, encoding boundary, sandbox, failure classes |
