@@ -12,7 +12,7 @@ Generic relay-server wiring over UDP-style datagram links.
 ## Not responsible
 
 - Does not own a socket type, runtime, task, timer, or clock.
-- Does not decide verification, forwarding, conn_id, or registration policy; that lives in `lattice-relay`.
+- Does not decide verification, forwarding, conn_id, or registration policy; that lives in `lattice-relay-proto`.
 - Does not authenticate peers itself and provides no verifier. Production composition must install a real ed25519 `RelayVerifier`; the default `RejectAllVerifier` accepts nothing, and any accept-all mock must never leave test code.
 - Does not retransmit or queue; malformed frames and partial or would-block sends drop.
 - Cannot infer UDP connection loss by itself; the owner must call `disconnect_endpoint` when its connection abstraction closes.
@@ -31,7 +31,7 @@ Loopback shows the wiring without sockets. The verifier below is a local accept-
 use bytes::Bytes;
 use lattice_link_contract::{DatagramIo, Transmit};
 use lattice_link_loopback::LoopbackNetwork;
-use lattice_relay::{RelayFrame, RelayServerConfig, RelayServerEngine, VerifyDecision};
+use lattice_relay_proto::{RelayFrame, RelayServerConfig, RelayServerEngine, VerifyDecision};
 use lattice_relay_udp::RelayServer;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;

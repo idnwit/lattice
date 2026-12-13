@@ -10,7 +10,7 @@ publish.workspace = true
 
 [dependencies]
 lattice-link-contract.workspace = true
-lattice-relay.workspace = true
+lattice-relay-proto.workspace = true
 
 [dev-dependencies]
 bytes.workspace = true

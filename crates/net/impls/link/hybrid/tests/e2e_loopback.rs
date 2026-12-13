@@ -15,7 +15,7 @@ use lattice_link_contract::{
 };
 use lattice_link_hybrid::LinkHybrid;
 use lattice_link_loopback::LoopbackNetwork;
-use lattice_relay::{RelayServerConfig, RelayServerEngine};
+use lattice_relay_proto::{RelayServerConfig, RelayServerEngine};
 use lattice_relay_udp::RelayServer;
 use lattice_reliable_contract::ReliableTransport;
 use lattice_reliable_quic::ReliableQuic;
@@ -305,7 +305,7 @@ fn relayed_pair_learns_direct_candidates_and_migrates_to_direct() {
     type Server = RelayServer<
         lattice_link_loopback::LoopbackIo,
         NodeId,
-        fn(&NodeId, &[u8; 32], &[u8; 64]) -> lattice_relay::VerifyDecision,
+        fn(&NodeId, &[u8; 32], &[u8; 64]) -> lattice_relay_proto::VerifyDecision,
         Box<dyn FnMut(&mut [u8; 32])>,
     >;
     let relay_addr = endpoint(10_400);
@@ -325,7 +325,8 @@ fn relayed_pair_learns_direct_candidates_and_migrates_to_direct() {
         network.bind(relay_addr, 16),
         RelayServerEngine::with_verifier(
             RelayServerConfig::default(),
-            accept_all_proofs as fn(&NodeId, &[u8; 32], &[u8; 64]) -> lattice_relay::VerifyDecision,
+            accept_all_proofs
+                as fn(&NodeId, &[u8; 32], &[u8; 64]) -> lattice_relay_proto::VerifyDecision,
             Box::new(nonce_fill),
         ),
     );

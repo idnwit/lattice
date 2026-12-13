@@ -8,7 +8,7 @@ use lattice_link_contract::{
     Chain, LinkError, MAX_DATAGRAM, NodeId, PathKind, PeerState, dedupe_chains,
 };
 use lattice_link_crypto::{NoiseControl, sign_relay_proof};
-use lattice_relay::{BoxedRelaySigner, RelayClientEngine, RelayFrame};
+use lattice_relay_proto::{BoxedRelaySigner, RelayClientEngine, RelayFrame};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::SocketAddr;
 use std::sync::Arc;

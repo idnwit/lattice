@@ -10,7 +10,7 @@
 use bytes::Bytes;
 use lattice_link_contract::{DatagramEvent, DatagramIo, Transmit};
 use lattice_link_loopback::{LoopbackIo, LoopbackNetwork};
-use lattice_relay::{
+use lattice_relay_proto::{
     RelayClientEngine, RelayClientOutput, RelayFrame, RelayServerConfig, RelayServerEngine,
     VerifyDecision,
 };

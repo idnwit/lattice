@@ -2,7 +2,7 @@ use crate::error::CliError;
 use crate::output::Output;
 use lattice_link_crypto::relay_proof_decision;
 use lattice_link_udp::UdpIo;
-use lattice_relay::{RelayServerConfig, RelayServerEngine};
+use lattice_relay_proto::{RelayServerConfig, RelayServerEngine};
 use lattice_relay_udp::RelayServer;
 use std::io::Write as _;
 use std::net::SocketAddr;
@@ -29,7 +29,7 @@ pub(crate) fn run(listen: SocketAddr) -> Result<Output, CliError> {
     }
 }
 
-fn os_nonce_fill(out: &mut [u8; lattice_relay::RELAY_NONCE_BYTES]) {
+fn os_nonce_fill(out: &mut [u8; lattice_relay_proto::RELAY_NONCE_BYTES]) {
     if let Err(error) = getrandom::fill(out) {
         let mut stderr = std::io::stderr().lock();
         let _ignored = writeln!(

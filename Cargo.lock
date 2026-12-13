@@ -3468,7 +3468,7 @@ dependencies = [
  "lattice-link-udp",
  "lattice-node",
  "lattice-pairing",
- "lattice-relay",
+ "lattice-relay-proto",
  "lattice-relay-udp",
  "lattice-rpc",
  "serde_json",
@@ -3731,7 +3731,7 @@ dependencies = [
  "lattice-identity",
  "lattice-link-contract",
  "lattice-link-crypto",
- "lattice-relay",
+ "lattice-relay-proto",
 ]
 
 [[package]]
@@ -3773,7 +3773,7 @@ dependencies = [
  "ed25519-dalek",
  "lattice-identity",
  "lattice-link-contract",
- "lattice-relay",
+ "lattice-relay-proto",
  "snow",
  "subtle",
  "thiserror 2.0.21",
@@ -3790,7 +3790,7 @@ dependencies = [
  "lattice-identity",
  "lattice-link-contract",
  "lattice-link-loopback",
- "lattice-relay",
+ "lattice-relay-proto",
  "lattice-relay-udp",
  "lattice-reliable-contract",
  "lattice-reliable-quic",
@@ -3888,7 +3888,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "lattice-relay"
+name = "lattice-relay-proto"
 version = "0.1.0"
 dependencies = [
  "bytes",
@@ -3902,7 +3902,7 @@ dependencies = [
  "bytes",
  "lattice-link-contract",
  "lattice-link-loopback",
- "lattice-relay",
+ "lattice-relay-proto",
 ]
 
 [[package]]

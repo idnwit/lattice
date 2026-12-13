@@ -1,5 +1,5 @@
 [package]
-name = "lattice-relay"
+name = "lattice-relay-proto"
 description = "Sans-IO relay wire codec and client/server engines"
 readme = "README.md"
 version = "0.1.0"

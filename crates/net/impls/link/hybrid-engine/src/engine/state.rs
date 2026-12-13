@@ -4,7 +4,7 @@ use bytes::Bytes;
 use lattice_identity::NodeKey;
 use lattice_link_contract::{Chain, NodeId, PeerState, dedupe_chains};
 use lattice_link_crypto::{ControlSession, Entropy, Hello, InitiatorHandshake, NoiseControl};
-use lattice_relay::{BoxedRelaySigner, RelayClientEngine};
+use lattice_relay_proto::{BoxedRelaySigner, RelayClientEngine};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use std::net::SocketAddr;

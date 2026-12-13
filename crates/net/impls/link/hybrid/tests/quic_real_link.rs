@@ -14,7 +14,7 @@ use lattice_link_contract::{
 };
 use lattice_link_hybrid::LinkHybrid;
 use lattice_link_loopback::{LoopbackIo, LoopbackNetwork};
-use lattice_relay::{RelayServerConfig, RelayServerEngine, VerifyDecision};
+use lattice_relay_proto::{RelayServerConfig, RelayServerEngine, VerifyDecision};
 use lattice_relay_udp::RelayServer;
 use lattice_reliable_contract::{
     ReliableConn, ReliableRecvStream, ReliableSendStream, ReliableTransport,

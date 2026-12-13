@@ -16,7 +16,7 @@ lattice-link-crypto.workspace = true
 lattice-link-udp.workspace = true
 lattice-node = { workspace = true, features = ["testkit"] }
 lattice-pairing.workspace = true
-lattice-relay.workspace = true
+lattice-relay-proto.workspace = true
 lattice-relay-udp.workspace = true
 lattice-rpc = { workspace = true, features = ["testkit"] }
 
