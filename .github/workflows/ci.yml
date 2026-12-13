@@ -38,6 +38,8 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+      - name: Install GTK4 (deck harness)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
   test:
@@ -47,6 +49,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: Install GTK4 (deck harness)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev
       - run: cargo test --workspace --all-features --locked
 
   deny:
@@ -67,6 +71,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: Install GTK4 (deck harness)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev
       - run: cargo doc --workspace --no-deps --all-features --locked
 
   ci-ok:

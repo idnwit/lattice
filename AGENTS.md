@@ -65,6 +65,7 @@ cargo gc test --workspace --all-features --locked
 ```
 
 Build, run and test locally through `cargo gc` (`.rules/engineering.md`, Rust).
+On Linux the workspace gates need GTK4 dev headers for the `bins/deck` harness (`libgtk-4-dev`); CI installs them.
 
 ```sh
 brickie check --measure --format short
