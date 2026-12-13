@@ -1,4 +1,4 @@
-# `lattice-relay`
+# `lattice-relay-proto`
 
 Shared sans-IO relay protocol primitive for the network domain.
 
@@ -16,7 +16,7 @@ Shared sans-IO relay protocol primitive for the network domain.
 Peer identity is generic. A type only needs canonical byte conversion (`AsRef<[u8]>`, `TryFrom<&[u8]>`, `Clone`, `Ord`, `'static`); the blanket `RelayPeerId` implementation covers it. Cryptography and randomness are likewise external: the server mints challenges through an injected `NonceFill` and verifies proofs through an injected `RelayVerifier` before installing any registration; the client answers challenges through an injected `RelaySigner`. This example uses an explicit test verifier/signer pair, not real authentication:
 
 ```rust
-use lattice_relay::{
+use lattice_relay_proto::{
     RelayClientEngine, RelayClientOutput, RelayFrame, RelayServerConfig,
     RelayServerEngine, VerifyDecision,
 };

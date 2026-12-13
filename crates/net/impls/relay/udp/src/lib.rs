@@ -3,11 +3,13 @@
 use lattice_link_contract::{DatagramEvent, DatagramIo, LinkIoError, SendOutcome, Transmit};
 use std::time::Duration;
 
-use lattice_relay::{RejectAllVerifier, RelayFrame, RelayPeerId, RelayServerEngine, RelayVerifier};
+use lattice_relay_proto::{
+    RejectAllVerifier, RelayFrame, RelayPeerId, RelayServerEngine, RelayVerifier,
+};
 
 /// Generic relay-server wiring over raw datagram I/O.
 #[derive(Debug)]
-pub struct RelayServer<D, P, V = RejectAllVerifier, N = lattice_relay::ZeroNonceFill> {
+pub struct RelayServer<D, P, V = RejectAllVerifier, N = lattice_relay_proto::ZeroNonceFill> {
     io: D,
     engine: RelayServerEngine<P, V, N>,
 }
@@ -17,7 +19,7 @@ where
     D: DatagramIo,
     P: RelayPeerId,
     V: RelayVerifier<P>,
-    N: lattice_relay::NonceFill,
+    N: lattice_relay_proto::NonceFill,
 {
     /// Creates relay wiring from a raw datagram link.
     #[must_use]
@@ -123,12 +125,12 @@ mod tests {
         // performs no signature check. Production composition installs
         // `lattice-link-crypto`'s `relay_proof_decision`.
         let accept_all =
-            |_: &[u8; 32], _: &[u8; 32], _: &[u8; 64]| lattice_relay::VerifyDecision::Accept;
+            |_: &[u8; 32], _: &[u8; 32], _: &[u8; 64]| lattice_relay_proto::VerifyDecision::Accept;
         let io = FakeIo::one_hello(Ok(SendOutcome::Sent));
-        let engine = lattice_relay::RelayServerEngine::with_verifier(
-            lattice_relay::RelayServerConfig::default(),
+        let engine = lattice_relay_proto::RelayServerEngine::with_verifier(
+            lattice_relay_proto::RelayServerConfig::default(),
             accept_all,
-            lattice_relay::ZeroNonceFill,
+            lattice_relay_proto::ZeroNonceFill,
         );
         let mut server = RelayServer::new(io, engine);
         assert_eq!(server.pump(Duration::ZERO), Ok(1), "case=challenge_sent");

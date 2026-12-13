@@ -1,6 +1,6 @@
 //! Shared wiring-test mocks for the `lattice-link-hybrid` integration tests.
 
-use lattice_relay::{RELAY_NONCE_BYTES, RELAY_SIGNATURE_BYTES, VerifyDecision};
+use lattice_relay_proto::{RELAY_NONCE_BYTES, RELAY_SIGNATURE_BYTES, VerifyDecision};
 
 /// Wiring mock, not authentication: accepts every proof without checking it.
 ///

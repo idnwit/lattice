@@ -88,7 +88,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 lattice-identity = { path = "crates/net/identity" }
 lattice-link-contract = { path = "crates/net/link" }
 lattice-reliable-contract = { path = "crates/net/reliable" }
-lattice-relay = { path = "crates/net/relay" }
+lattice-relay-proto = { path = "crates/net/relay" }
 lattice-link-crypto = { path = "crates/net/impls/link/crypto" }
 lattice-hybrid-engine = { path = "crates/net/impls/link/hybrid-engine" }
 lattice-link-hybrid = { path = "crates/net/impls/link/hybrid" }

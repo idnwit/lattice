@@ -2,7 +2,7 @@ use bytes::Bytes;
 use lattice_identity::x25519_public;
 use lattice_link_contract::Transmit;
 use lattice_link_contract::{LinkError, MAX_DATAGRAM, NodeId};
-use lattice_relay::RelayTransmit;
+use lattice_relay_proto::RelayTransmit;
 
 /// Outer control type byte for a Noise initiation frame.
 pub const TAG_INIT: u8 = 0x00;

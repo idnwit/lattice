@@ -15,7 +15,7 @@ curve25519-dalek.workspace = true
 ed25519-dalek.workspace = true
 lattice-identity.workspace = true
 lattice-link-contract.workspace = true
-lattice-relay.workspace = true
+lattice-relay-proto.workspace = true
 snow = { workspace = true, default-features = false }
 subtle.workspace = true
 thiserror.workspace = true

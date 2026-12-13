@@ -7,12 +7,14 @@ use bytes::Bytes;
 use lattice_identity::NodeKey;
 use lattice_link_contract::{Chain, LinkError, MAX_DATAGRAM, NodeId, PathKind, PeerState};
 use lattice_link_crypto::{ControlRecord, Entropy, Hello, NoiseControl};
-use lattice_relay::{RELAY_CONNECT_RETRY, RelayFrame};
+use lattice_relay_proto::{RELAY_CONNECT_RETRY, RelayFrame};
 use std::net::SocketAddr;
 use std::time::Duration;
 
 use lattice_link_crypto::relay_proof_decision;
-use lattice_relay::{ConnectRejectReason, RELAY_KEEPALIVE, RelayServerConfig, RelayServerEngine};
+use lattice_relay_proto::{
+    ConnectRejectReason, RELAY_KEEPALIVE, RelayServerConfig, RelayServerEngine,
+};
 
 fn key(seed: u8) -> NodeKey {
     NodeKey::from_seed([seed; 32])
@@ -924,14 +926,15 @@ fn nonce_fill() -> impl FnMut(&mut [u8; 32]) {
 
 type TestRelay = RelayServerEngine<
     NodeId,
-    fn(&NodeId, &[u8; 32], &[u8; 64]) -> lattice_relay::VerifyDecision,
+    fn(&NodeId, &[u8; 32], &[u8; 64]) -> lattice_relay_proto::VerifyDecision,
     Box<dyn FnMut(&mut [u8; 32])>,
 >;
 
 fn relay_server() -> TestRelay {
     RelayServerEngine::with_verifier(
         RelayServerConfig::default(),
-        relay_proof_decision as fn(&NodeId, &[u8; 32], &[u8; 64]) -> lattice_relay::VerifyDecision,
+        relay_proof_decision
+            as fn(&NodeId, &[u8; 32], &[u8; 64]) -> lattice_relay_proto::VerifyDecision,
         Box::new(nonce_fill()),
     )
 }

@@ -69,7 +69,7 @@ pub fn verify_relay_proof(
 /// Production relay verifier as a plain function: ed25519 connect proofs
 /// over the exact CX-12 preimage, strict verification, nothing else accepted.
 ///
-/// This is the real authentication composition for `lattice-relay`'s
+/// This is the real authentication composition for `lattice-relay-proto`'s
 /// verification boundary, the inverse of [`sign_relay_proof`]. Pass it
 /// by name to `RelayServerEngine::with_verifier` — the relay crate's blanket
 /// impl makes any such function a `RelayVerifier`. It is stateless and
@@ -79,11 +79,11 @@ pub fn relay_proof_decision(
     peer: &NodeId,
     nonce: &[u8; RELAY_NONCE_BYTES],
     signature: &[u8; RELAY_SIGNATURE_BYTES],
-) -> lattice_relay::VerifyDecision {
+) -> lattice_relay_proto::VerifyDecision {
     if verify_relay_proof(peer, nonce, signature) {
-        lattice_relay::VerifyDecision::Accept
+        lattice_relay_proto::VerifyDecision::Accept
     } else {
-        lattice_relay::VerifyDecision::Reject
+        lattice_relay_proto::VerifyDecision::Reject
     }
 }
 
@@ -193,7 +193,7 @@ mod tests {
         );
         assert_eq!(
             relay_proof_decision(&weak, &nonce, &signature),
-            lattice_relay::VerifyDecision::Reject,
+            lattice_relay_proto::VerifyDecision::Reject,
             "case=decision rejects"
         );
     }
@@ -224,7 +224,7 @@ mod tests {
 
     #[test]
     fn relay_proof_decision_is_the_protocol_verifier() {
-        use lattice_relay::VerifyDecision;
+        use lattice_relay_proto::VerifyDecision;
         let key = NodeKey::from_seed(SEED);
         let nonce = [7u8; 32];
         let signature = sign_relay_proof(&key, &nonce);
@@ -245,7 +245,7 @@ mod tests {
     /// the CX-12 challenge-response in between.
     #[test]
     fn ed25519_composition_registers_through_real_engines() {
-        use lattice_relay::{
+        use lattice_relay_proto::{
             RelayClientEngine, RelayClientOutput, RelayFrame, RelayServerConfig, RelayServerEngine,
         };
         use std::net::SocketAddr;

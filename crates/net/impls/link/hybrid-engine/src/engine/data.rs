@@ -5,7 +5,7 @@ use crate::addrs::{MAX_ADDR_CHAINS, decode_chains};
 use crate::measure::{ChainMeas, DirectState};
 use lattice_link_contract::{Chain, NodeId, dedupe_chains};
 use lattice_link_crypto::ControlRecord;
-use lattice_relay::{DiscoveryResult, RELAY_CONNECT_RETRY, RelayClientOutput};
+use lattice_relay_proto::{DiscoveryResult, RELAY_CONNECT_RETRY, RelayClientOutput};
 use std::net::SocketAddr;
 use std::time::Duration;
 
