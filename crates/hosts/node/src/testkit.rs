@@ -1,27 +1,27 @@
 use crate::block_on::block_on;
+use crate::conn::NodeConn;
 use crate::error::NodeError;
+use crate::incoming::{Incoming, NodeConnIncoming, NodeIncoming};
 use lattice_reliable_contract::{CloseReason, ReliableRecvStream, ReliableSendStream};
-use lattice_reliable_quic::{QuicConn, QuicSendStream};
+use lattice_reliable_quic::QuicSendStream;
 use lattice_rpc::testkit::install_test_methods;
-use lattice_rpc::{Channel, Incoming, MethodRouter, RpcConn, RpcError, RpcPeer, TEST_CHANNEL_ID};
+use lattice_rpc::{Channel, MethodRouter, RpcError, TEST_CHANNEL_ID};
 use std::sync::Arc;
 use std::sync::mpsc::{TrySendError, sync_channel};
 use std::thread;
 
 type Router = MethodRouter<QuicSendStream>;
-type TestRpc = RpcPeer<lattice_reliable_quic::ReliableQuicHandle>;
-type TestConn = RpcConn<QuicConn>;
 
-/// Starts the independent testkit accept thread.
+/// Starts the testkit serving thread over the node's inbound stream.
 ///
 /// Connection and stream serving threads are bounded by the reliable
 /// transport's connection and stream limits. Their individual failures are
 /// contained and never stop the node owner loop.
-pub(crate) fn spawn_server(rpc: TestRpc) -> Result<thread::JoinHandle<()>, NodeError> {
+pub(crate) fn spawn_server(incoming: Incoming) -> Result<thread::JoinHandle<()>, NodeError> {
     let router = Arc::new(test_router());
     thread::Builder::new()
         .name("lattice-node-testkit-accept".to_owned())
-        .spawn(move || accept_connections(rpc, router))
+        .spawn(move || accept_connections(incoming, router))
         .map_err(NodeError::Spawn)
 }
 
@@ -31,10 +31,9 @@ fn test_router() -> Router {
     router
 }
 
-fn accept_connections(rpc: TestRpc, router: Arc<Router>) {
-    // Any accept failure ends this auxiliary server loop. Retrying a persistent
-    // failure would spin because every failed accept command wakes the owner.
-    while let Ok((_peer, conn)) = block_on(rpc.accept()) {
+fn accept_connections(mut incoming: Incoming, router: Arc<Router>) {
+    // The stream ends at shutdown or on an accept failure, never retried.
+    while let Some((_peer, conn)) = block_on(incoming.next()) {
         spawn_connection(conn, Arc::clone(&router));
     }
 }
@@ -61,21 +60,27 @@ where
     }
 }
 
-fn spawn_connection(conn: TestConn, router: Arc<Router>) {
-    if let Err(conn) = spawn_job("lattice-node-testkit-conn", conn, move |conn| {
-        accept_streams(conn, router);
-    }) {
+fn spawn_connection(mut conn: NodeConn, router: Arc<Router>) {
+    let streams = match conn.incoming() {
+        Ok(streams) => streams,
+        Err(_) => return conn.close(CloseReason::Refused),
+    };
+    if spawn_job("lattice-node-testkit-conn", streams, move |streams| {
+        accept_streams(streams, router);
+    })
+    .is_err()
+    {
         conn.close(CloseReason::Refused);
     }
 }
 
-fn accept_streams(conn: TestConn, router: Arc<Router>) {
-    // Any accept failure closes this connection-scoped serving loop rather
+fn accept_streams(mut streams: NodeConnIncoming, router: Arc<Router>) {
+    // Any accept failure ends this connection-scoped serving loop rather
     // than retrying instantly and spinning owner activity notifications.
-    while let Ok(incoming) = block_on(conn.accept()) {
+    while let Some(incoming) = block_on(streams.next()) {
         match incoming {
-            Incoming::Call(call) => spawn_call(Arc::clone(&router), call),
-            Incoming::Channel(channel) => spawn_channel(channel),
+            NodeIncoming::Call(call) => spawn_call(Arc::clone(&router), call),
+            NodeIncoming::Channel(channel) => spawn_channel(channel),
         }
     }
 }

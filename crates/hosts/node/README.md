@@ -35,7 +35,7 @@ Startup requires an existing valid `config.toml` in the data directory. The iden
 - `NodeHandle::link_error_count` returns the monotonic count of link error reports observed by the owner.
 - `NodeHandle::shutdown` gracefully closes QUIC, stops the owner loop, and joins its thread.
 
-## Inbound accept (R6 contract, not yet implemented)
+## Inbound accept (R6 contract)
 
 Production binaries such as `latticed` (LD-7 to LD-10 of `docs/specs/operations/05-latticed.md`) need inbound serving without the `testkit` feature. The contract below is normative for that work; the existing testkit server becomes one consumer of it.
 
@@ -77,3 +77,35 @@ Ordinary UDP datagram loss is silent and is not counted as a link error. The hyb
 The testkit uses one accept thread, one thread per accepted connection, and one thread per accepted call or channel at PoC scale. Fan-out is finite because QUIC caps connection states endpoint-wide at 64, live connections per peer at 2, and concurrent bidirectional streams per connection at 128. If serving-thread creation or handoff fails, the connection is closed or the stream is reset rather than leaving the opener silently hanging.
 
 The identity seed is shared between the Noise hybrid engine and QUIC through a controlled `NodeKey` clone in `lattice-identity`. Both copies are independently zeroized on drop and no unzeroized seed copy is exposed.
+
+## Inbound accept implementation
+
+```rust,no_run
+use lattice_node::{NodeIncoming, NodeOptions, NodeRuntime};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
+
+# async fn example() -> Result<(), Box<dyn std::error::Error>> {
+let any = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 9000);
+let mut node = NodeRuntime::start(&NodeOptions::new(PathBuf::from("/tmp/w"), any, any))?;
+let mut incoming = node.incoming()?;
+while let Some((_peer, mut conn)) = incoming.next().await {
+    let mut streams = conn.incoming()?;
+    while let Some(item) = streams.next().await {
+        match item {
+            NodeIncoming::Call(call) => drop(call.method().len()), // route, then dispatch
+            NodeIncoming::Channel(_channel) => {}
+        }
+    }
+}
+# Ok(())
+# }
+```
+
+`Incoming` and `NodeConnIncoming` each keep their in-flight accept future inside the stream, so dropping a `next()` call loses no connection or stream. Single-consumer misuse fails with `NodeOpError::Taken`. `NodeIncoming` is `lattice_rpc::Incoming` over the QUIC streams.
+
+`Incoming` re-checks the startup-pinned set and closes any other peer as `Refused`. Connectivity already drops unpinned peers (CX-42), so this check is a second gate.
+
+Dropping a stream refuses nothing. Connections and streams that are not taken stay inside the transport's bounds until shutdown or until the peer goes idle.
+
+The testkit server consumes the stream only through the explicit `NodeHandle::serve_testkit`, which `lattice node run` calls. This keeps the production API testable in `--all-features` builds while testkit and production serving stay mutually exclusive on one node.

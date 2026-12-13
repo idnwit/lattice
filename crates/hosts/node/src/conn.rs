@@ -1,5 +1,6 @@
 use crate::block_on::{block_on, block_on_deadline};
 use crate::error::NodeOpError;
+use crate::incoming::NodeConnIncoming;
 use bytes::Bytes;
 use lattice_link_contract::NodeId;
 use lattice_reliable_contract::CloseReason;
@@ -14,11 +15,26 @@ use std::time::Duration;
 /// connectivity or QUIC transport internals.
 pub struct NodeConn {
     inner: RpcConn<QuicConn>,
+    incoming_taken: bool,
 }
 
 impl NodeConn {
     pub(crate) const fn new(inner: RpcConn<QuicConn>) -> Self {
-        Self { inner }
+        Self {
+            inner,
+            incoming_taken: false,
+        }
+    }
+
+    /// Takes this connection's single stream of inbound calls and channels.
+    ///
+    /// A second call fails with [`NodeOpError::Taken`].
+    pub fn incoming(&mut self) -> Result<NodeConnIncoming, NodeOpError> {
+        if self.incoming_taken {
+            return Err(NodeOpError::Taken);
+        }
+        self.incoming_taken = true;
+        Ok(NodeConnIncoming::new(self.inner.conn().clone()))
     }
 
     /// Verified remote peer identity.

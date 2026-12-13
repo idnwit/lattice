@@ -29,6 +29,9 @@ pub enum NodeError {
     /// The owner thread exited by panic or could not be joined cleanly.
     #[error("node owner thread did not join cleanly")]
     OwnerJoin,
+    /// Testkit serving could not take the already-taken inbound stream.
+    #[error("node inbound stream already taken")]
+    IncomingTaken,
 }
 
 /// Failure of one deadline-aware node operation.
@@ -46,4 +49,7 @@ pub enum NodeOpError {
     /// The caller-provided deadline elapsed before the operation completed.
     #[error("node operation deadline elapsed")]
     Deadline,
+    /// The single-consumer inbound stream was already taken.
+    #[error("inbound stream already taken")]
+    Taken,
 }

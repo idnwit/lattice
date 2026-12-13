@@ -1,6 +1,7 @@
 use crate::block_on::{block_on, block_on_deadline};
 use crate::conn::NodeConn;
 use crate::error::{NodeError, NodeOpError};
+use crate::incoming::Incoming;
 use crate::status::{PeerStatus, StatusMap};
 use lattice_hybrid_engine::{HybridConfig, HybridEngine, HybridEntropy, HybridInput};
 use lattice_link_contract::{DatagramIo, LinkInput, NodeId, PeerLink};
@@ -33,17 +34,20 @@ pub struct NodeRuntime;
 
 /// Running node facade owned by the caller.
 ///
-/// The handle is synchronous and small: connect/RPC helpers, read-only peer
-/// snapshots, identity, and shutdown. It exposes no mutable transport interior.
+/// The handle is synchronous and small: connect/RPC helpers, the inbound
+/// connection stream, read-only peer snapshots, identity, and shutdown. It
+/// exposes no mutable transport interior.
 pub struct NodeHandle {
     local_id: NodeId,
     rpc: RpcPeer<ReliableQuicHandle>,
+    pins: BTreeSet<NodeId>,
     status: watch::Receiver<StatusMap>,
     link_errors: watch::Receiver<u64>,
     stop: watch::Sender<bool>,
     owner: Option<JoinHandle<()>>,
-    #[cfg(feature = "testkit")]
-    testkit_accept: Option<JoinHandle<()>>,
+    incoming_taken: bool,
+    /// Testkit serving threads; each ends once the transport closes.
+    workers: Vec<JoinHandle<()>>,
 }
 
 impl NodeRuntime {
@@ -102,6 +106,31 @@ impl NodeHandle {
             .map_err(NodeOpError::Rpc)
     }
 
+    /// Takes the node's single stream of authenticated inbound connections.
+    ///
+    /// Until it is taken, inbound connections wait in the transport. A
+    /// second call fails with [`NodeOpError::Taken`].
+    pub fn incoming(&mut self) -> Result<Incoming, NodeOpError> {
+        if self.incoming_taken {
+            return Err(NodeOpError::Taken);
+        }
+        self.incoming_taken = true;
+        Ok(Incoming::new(
+            self.rpc.transport().clone(),
+            self.pins.clone(),
+        ))
+    }
+
+    /// Serves the protocol test fixtures on the inbound connection stream
+    /// (RT-1 explicit test-only mode). Takes [`Self::incoming`].
+    #[cfg(feature = "testkit")]
+    pub fn serve_testkit(&mut self) -> Result<(), NodeError> {
+        let incoming = self.incoming().map_err(|_| NodeError::IncomingTaken)?;
+        let server = crate::testkit::spawn_server(incoming)?;
+        self.workers.push(server);
+        Ok(())
+    }
+
     /// Latest connectivity status of one pinned peer, when present locally.
     #[must_use]
     pub fn peer_status(&self, peer: NodeId) -> Option<PeerStatus> {
@@ -130,22 +159,17 @@ impl NodeHandle {
     /// Calling it more than once is harmless. Individual stream failures do
     /// not affect this owner lifecycle operation.
     pub fn shutdown(&mut self) -> Result<(), NodeError> {
-        let Some(owner) = self.owner.take() else {
-            return Ok(());
-        };
-        block_on(self.rpc.shutdown());
-        let stopped = self.stop.send(true).is_ok();
-        #[cfg(feature = "testkit")]
-        let joined = {
-            let mut joined = owner.join().is_ok();
-            if let Some(accept) = self.testkit_accept.take() {
-                joined &= accept.join().is_ok();
-            }
-            joined
-        };
-        #[cfg(not(feature = "testkit"))]
-        let joined = owner.join().is_ok();
-        if stopped && joined {
+        let mut clean = true;
+        if let Some(owner) = self.owner.take() {
+            // RL-25: pending accepts fail with `Closed`, ending every stream.
+            block_on(self.rpc.shutdown());
+            clean &= self.stop.send(true).is_ok();
+            clean &= owner.join().is_ok();
+        }
+        for worker in self.workers.drain(..) {
+            clean &= worker.join().is_ok();
+        }
+        if clean {
             Ok(())
         } else {
             Err(NodeError::OwnerJoin)
@@ -246,6 +270,7 @@ fn spawn_runtime(
     epoch: Instant,
 ) -> Result<NodeHandle, NodeError> {
     let peers = pinned_peers(&config);
+    let pins = peers.clone();
     let initial = snapshot_of(&transport, &peers);
     let (status_tx, status_rx) = watch::channel(initial);
     let (link_error_tx, link_error_rx) = watch::channel(transport.link_error_count());
@@ -264,34 +289,17 @@ fn spawn_runtime(
             );
         })
         .map_err(NodeError::Spawn)?;
-    let rpc = RpcPeer::new(rpc_handle.clone());
-    #[cfg(feature = "testkit")]
-    let testkit_accept = match crate::testkit::spawn_server(RpcPeer::new(rpc_handle.clone())) {
-        Ok(accept) => accept,
-        Err(error) => {
-            stop_spawned_owner(&stop_tx, owner);
-            return Err(error);
-        }
-    };
     Ok(NodeHandle {
         local_id: rpc_handle.local_id(),
-        rpc,
+        rpc: RpcPeer::new(rpc_handle),
+        pins,
         status: status_rx,
         link_errors: link_error_rx,
         stop: stop_tx,
         owner: Some(owner),
-        #[cfg(feature = "testkit")]
-        testkit_accept: Some(testkit_accept),
+        incoming_taken: false,
+        workers: Vec::new(),
     })
-}
-
-fn stop_spawned_owner(stop: &watch::Sender<bool>, owner: JoinHandle<()>) {
-    match stop.send(true) {
-        Ok(_) | Err(_) => {}
-    }
-    match owner.join() {
-        Ok(()) | Err(_) => {}
-    }
 }
 
 fn pinned_peers(config: &Config) -> BTreeSet<NodeId> {
