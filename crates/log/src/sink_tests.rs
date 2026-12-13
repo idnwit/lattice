@@ -1,9 +1,11 @@
 use super::LineSink;
 use crate::limits::LOG_MAX_LINE_BYTES;
 use crate::worker::Msg;
-use std::sync::mpsc::sync_channel;
+use std::io::Write;
+use std::sync::mpsc::{TrySendError, sync_channel};
 use std::thread;
 use std::time::Duration;
+use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::{Registry, fmt};
 
@@ -54,11 +56,14 @@ fn a_full_buffer_drops_lines_instead_of_blocking() {
 #[test]
 fn a_line_after_shutdown_is_dropped() {
     let (tx, rx) = sync_channel(CAPACITY);
+    let sink = LineSink::new(tx, LOG_MAX_LINE_BYTES);
     drop(rx);
-    let subscriber = Registry::default().with(
-        fmt::layer()
-            .json()
-            .with_writer(LineSink::new(tx, LOG_MAX_LINE_BYTES)),
-    );
-    tracing::subscriber::with_default(subscriber, || tracing::info!("nobody listens"));
+    let mut writer = sink.make_writer();
+    writer.write_all(b"{}\n").unwrap();
+    // Dropping the writer sends; with the writer thread gone it must neither panic nor block.
+    drop(writer);
+    assert!(matches!(
+        sink.tx.try_send(Msg::Shutdown),
+        Err(TrySendError::Disconnected(_))
+    ));
 }

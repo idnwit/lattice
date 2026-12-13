@@ -101,7 +101,7 @@ fn subscriber(
     (Dispatch::new(subscriber), tx, rx)
 }
 
-/// Prepares the directory and active file, then starts the writer thread draining `rx`.
+/// Checks the directory and every owned file, then starts the writer thread draining `rx`.
 fn start(
     dir: &Path,
     component: Component,
@@ -110,7 +110,10 @@ fn start(
     rx: Receiver<Msg>,
 ) -> Result<LogGuard, InitError> {
     owner_only::prepare_dir(dir)?;
-    owner_only::check_file(&component.path(dir, 0))?;
+    // Every owned name, rotated ones included: rotation renames and deletes them (LG-17, LG-18).
+    for index in 0..limits.max_files.max(1) {
+        owner_only::check_file(&component.path(dir, index))?;
+    }
     let file = RotatingFile::open(dir, component, limits).map_err(InitError::Io)?;
     let worker = thread::Builder::new()
         .name("lattice-log".to_owned())

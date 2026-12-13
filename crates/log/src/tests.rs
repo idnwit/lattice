@@ -120,15 +120,20 @@ fn a_restart_appends_to_the_active_file_and_counts_its_size() {
 #[test]
 fn rotation_never_touches_foreign_files() {
     let dir = tempfile::tempdir().unwrap();
+    // Names next to the owned pattern: a glob-style delete would catch them.
     let foreign = [
         "notes.txt",
-        "relay.log.bak",
-        "relay.x.log",
-        "relay.0.log",
-        "relay-old.log",
-        "worker.log",
-        "worker.1.log",
-        "relay.9.log",
+        "relay.9.jsonl",
+        "relay.3.jsonl",
+        "relay.0.jsonl",
+        "relay.x.jsonl",
+        "relay.1.jsonl.bak",
+        "relay.jsonl.bak",
+        "relay-old.jsonl",
+        "relayx.1.jsonl",
+        "worker.jsonl",
+        "worker.1.jsonl",
+        "relay.log",
     ];
     for name in foreign {
         fs::write(dir.path().join(name), name).unwrap();
@@ -251,10 +256,14 @@ fn files_are_named_after_the_component_with_jsonl() {
 
 #[test]
 fn the_bounds_follow_lg_23_and_lg_24() {
+    use crate::limits::{LOG_BUFFER_LINES, LOG_BUFFER_MAX_BYTES};
     use crate::limits::{LOG_FILE_MAX_BYTES, LOG_MAX_FILES, LOG_MAX_LINE_BYTES};
     assert_eq!(LOG_FILE_MAX_BYTES, 8 * 1024 * 1024);
     assert_eq!(LOG_MAX_FILES, 8);
     assert!(u64::try_from(LOG_MAX_LINE_BYTES).unwrap() < LOG_FILE_MAX_BYTES);
+    // The writer queue's worst case is stated, not open-ended.
+    assert_eq!(LOG_BUFFER_MAX_BYTES, 16 * 1024 * 1024);
+    assert!(LOG_BUFFER_LINES.checked_mul(LOG_MAX_LINE_BYTES).unwrap() <= LOG_BUFFER_MAX_BYTES);
 }
 
 const SMALL_LINE: usize = 512;
@@ -321,6 +330,42 @@ fn a_restart_drops_a_torn_last_line_before_appending() {
     assert_eq!(fs::read_to_string(&active).unwrap(), "{\"a\":1}\n0000\n");
 }
 
+#[test]
+fn a_failed_reopen_after_rotation_drops_lines_and_keeps_history() {
+    let dir = tempfile::tempdir().unwrap();
+    // 4 lines per file: after 0..12, .2 = 0..4, .1 = 4..8, active = 8..12.
+    let mut file = RotatingFile::open(dir.path(), component(), limits(20, 4)).unwrap();
+    write_seqs(&mut file, 0..12);
+    // Line 12 rotates and the fresh active file fails to open, then 13 and 14 fail to.
+    file.faults.fail_opens = 3;
+    for seq in 12..18 {
+        let result = file.write_line(&line(seq)).and_then(|()| file.flush());
+        assert_eq!(result.is_ok(), seq >= 15, "seq={seq}");
+    }
+    let c = component();
+    assert_eq!(seqs(&c.path(dir.path(), 3)), [0, 1, 2, 3]);
+    assert_eq!(seqs(&c.path(dir.path(), 2)), [4, 5, 6, 7]);
+    assert_eq!(seqs(&c.path(dir.path(), 1)), [8, 9, 10, 11]);
+    assert_eq!(seqs(&c.path(dir.path(), 0)), [15, 16, 17]);
+}
+
+#[test]
+fn a_failed_write_is_truncated_back_to_the_last_whole_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut file = RotatingFile::open(dir.path(), component(), limits(1024, 4)).unwrap();
+    write_seqs(&mut file, 0..2);
+    file.faults.short_write = Some(3);
+    assert!(
+        file.write_line(&line(2))
+            .and_then(|()| file.flush())
+            .is_err()
+    );
+    let active = component().path(dir.path(), 0);
+    assert_eq!(fs::read_to_string(&active).unwrap(), "0000\n0001\n");
+    write_seqs(&mut file, 3..4);
+    assert_eq!(seqs(&active), [0, 1, 3]);
+}
+
 #[cfg(unix)]
 mod unix {
     use super::*;
@@ -364,6 +409,33 @@ mod unix {
         fs::write(&active, "").unwrap();
         fs::set_permissions(&active, fs::Permissions::from_mode(0o644)).unwrap();
         assert_eq!(build_code(&logs), Err("log.permissions"));
+    }
+
+    #[test]
+    fn a_rotated_file_with_loose_permissions_or_a_symlink_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let logs = root.path().join("logs");
+        build_code(&logs).unwrap();
+        let rotated = component().path(&logs, 3);
+        fs::write(&rotated, "").unwrap();
+        fs::set_permissions(&rotated, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(build_code(&logs), Err("log.permissions"));
+        fs::remove_file(&rotated).unwrap();
+        let target = root.path().join("elsewhere");
+        fs::write(&target, "keep").unwrap();
+        symlink(&target, &rotated).unwrap();
+        assert_eq!(build_code(&logs), Err("log.symlink"));
+        assert_eq!(fs::read_to_string(&target).unwrap(), "keep");
+    }
+
+    #[test]
+    fn the_writer_never_follows_a_symlinked_active_file() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("elsewhere");
+        fs::write(&target, "keep").unwrap();
+        symlink(&target, component().path(root.path(), 0)).unwrap();
+        assert!(RotatingFile::open(root.path(), component(), limits(20, 3)).is_err());
+        assert_eq!(fs::read_to_string(&target).unwrap(), "keep");
     }
 
     #[test]

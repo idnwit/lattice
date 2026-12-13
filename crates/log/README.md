@@ -23,17 +23,17 @@ A line is at most `LOG_MAX_LINE_BYTES`, LF included (LG-19). A larger event keep
 
 ## Bounds
 
-Code constants in `src/limits.rs`, named as in the spec's Constants table: `LOG_FILE_MAX_BYTES` (8 MiB), `LOG_MAX_FILES` (8, the active file included, so 64 MiB per component, LG-24), `LOG_MAX_LINE_BYTES` (64 KiB, below the file bound by a compile-time check, LG-23), and `LOG_DEFAULT_LEVEL` (`INFO`). `LOG_BUFFER_LINES` (4096) bounds the writer queue.
+Code constants in `src/limits.rs`, named as in the spec's Constants table: `LOG_FILE_MAX_BYTES` (8 MiB), `LOG_MAX_FILES` (8, the active file included, so 64 MiB per component, LG-24), `LOG_MAX_LINE_BYTES` (16 KiB, below the file bound by a compile-time check, LG-23), and `LOG_DEFAULT_LEVEL` (`INFO`). `LOG_BUFFER_LINES` (1024) bounds the writer queue, so it holds at most `LOG_BUFFER_MAX_BYTES` (16 MiB), also checked at compile time.
 
 ## Files and rotation
 
 A component owns exactly `<component>.jsonl`, the active file, and `<component>.<k>.jsonl` for `k` in `1..LOG_MAX_FILES`, with `1` the newest rotated file (LG-1). Before a line would grow the active file past `LOG_FILE_MAX_BYTES`, the file at index `LOG_MAX_FILES - 1` is deleted, the others shift up one index from oldest to newest, and a fresh active file starts (LG-9 to LG-11). No other file in the directory is ever renamed or deleted.
 
-`init` creates the directory when absent (LG-2). The directory is created `0700` and files `0600`; an existing directory or active file that others can access, or that is a symbolic link, fails startup with `log.permissions` or `log.symlink` (LG-3, LG-17, LG-18). A restart appends to the active file and counts its size (LG-4); a torn last line a crash left is cut first, so no object spans lines (LG-5, LG-21).
+`init` creates the directory when absent (LG-2). The directory is created `0700` and files `0600`; an existing directory or any owned file, rotated ones included, that others can access or that is a symbolic link fails startup with `log.permissions` or `log.symlink` (LG-3, LG-17, LG-18). On Unix the writer also opens files with `O_NOFOLLOW`. A restart appends to the active file and counts its size (LG-4); a torn last line a crash left is cut first, so no object spans lines (LG-5, LG-21).
 
 ## Non-blocking writer and drop policy
 
-A logging thread formats the event, bounds it, and hands the line to a bounded channel of `LOG_BUFFER_LINES` lines; one writer thread owns the file and flushes whenever the channel runs empty. When the channel is full, the new line is dropped at once: logging never waits for the disk. Lines are also dropped after the guard is dropped, and dropped lines are not counted. A write error after start is reported once on stderr and never stops the component (LG-13).
+A logging thread formats the event, bounds it, and hands the line to a bounded channel of `LOG_BUFFER_LINES` lines; one writer thread owns the file and flushes whenever the channel runs empty. When the channel is full, the new line is dropped at once: logging never waits for the disk. Lines are also dropped after the guard is dropped, and dropped lines are not counted. A write error after start is reported once on stderr and never stops the component (LG-13): a failed write is cut back to the last whole line and its batch is dropped; a failed open after rotation drops lines until a later open succeeds; a failed delete or rename stops rotation for the rest of the process and drops lines that would pass the file bound, so a persisting fault never deletes more history.
 
 ## Installation
 
@@ -41,4 +41,4 @@ A logging thread formats the event, bounds it, and hands the line to a bounded c
 
 ## Dependencies
 
-`tracing-subscriber` (features `fmt`, `json`, `std`) formats the lines; `serde_json`, already one of its dependencies, re-renders oversized ones. `tracing-appender` is not used: its rolling appender rotates by time only, so it cannot bound files by size, and the size-bounded writer here needs only a bounded `std` channel and one thread.
+`tracing-subscriber` (features `fmt`, `json`, `std`) formats the lines; `serde_json`, already one of its dependencies, re-renders oversized ones. `libc` (Unix only, already in the lockfile) supplies the `O_NOFOLLOW` flag. `tracing-appender` is not used: its rolling appender rotates by time only, so it cannot bound files by size, and the size-bounded writer here needs only a bounded `std` channel and one thread.
