@@ -1,17 +1,13 @@
 //! The single-owner worker app service.
 
-use bytes::Bytes;
 use lattice_app_host::AppHost;
 use lattice_reliable_contract::{ReliableRecvStream, ReliableSendStream};
 use lattice_rpc::{Channel, MethodRouter};
 use lattice_sync_channel::{OwnerChannel, OwnerPump, OwnerRouter, SyncChannelError};
 use tokio::sync::mpsc;
 
-use lattice_workspace::encode_canonical;
-
 use crate::instance::{
-    Entropy, INSTANCE_RPC_QUEUE_LEN, InstanceCall, InstanceRequest, begin_close, create,
-    os_entropy, register_handlers,
+    Entropy, INSTANCE_RPC_QUEUE_LEN, InstanceRequest, os_entropy, register_handlers, settle,
 };
 use crate::intent::{APP_INTENT_QUEUE_LEN, IntentRequest, register_handler};
 
@@ -160,32 +156,18 @@ impl AppService {
         Ok(pump)
     }
 
-    /// Answers one instance call after its commit is routed. A close
-    /// answers once phase `closing` is committed, then retires the
-    /// instance and removes its record (IR-16, IR-17).
+    /// Answers one instance call after its commit is routed; see
+    /// [`settle`] for the close order and routing failures.
     fn answer_instance_call(
         &mut self,
         request: InstanceRequest,
         pump: &mut ServicePump,
     ) -> Result<(), SyncChannelError> {
-        let (response, finish) = match request.call {
-            InstanceCall::Create(call) => {
-                let response = create(&mut self.host, &call, &mut self.entropy);
-                (response.map(|ok| encode_canonical(&ok)), None)
-            }
-            InstanceCall::Close(call) => {
-                let (response, finish) = begin_close(&mut self.host, &call);
-                (Some(encode_canonical(&response)), finish)
-            }
-        };
-        pump.add_sync(self.router.pump(self.host.owner_mut())?);
-        // A dropped receiver means the caller cancelled; the commit stands.
-        drop(request.reply.send(response.map(Bytes::from)));
-        if let Some(iid) = finish {
-            self.host.finish_close(&iid);
-            pump.add_sync(self.router.pump(self.host.owner_mut())?);
-        }
-        Ok(())
+        let router = &mut self.router;
+        settle(&mut self.host, &mut self.entropy, request, |host| {
+            pump.add_sync(router.pump(host.owner_mut())?);
+            Ok(())
+        })
     }
 
     /// Resolves when [`Self::pump`] has work: a queued intent or sync event.

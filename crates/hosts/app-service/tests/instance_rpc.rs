@@ -355,6 +355,16 @@ fn create_draws_again_when_the_random_iid_is_taken() {
 }
 
 #[test]
+fn sp73_create_draws_again_on_a_zero_incarnation() {
+    // Seed 0 fills the incarnation bytes with zero; the redraw uses seed 9.
+    let mut world = World::new(seeded(vec![0, 9]));
+    let iid = world.created(PANE_APP);
+    assert_eq!(iid.as_str(), "09".repeat(16));
+    let status = world.service.host().instance_status(iid.as_str());
+    assert_eq!(status.map(|s| s.incarnation), Some(0x0909_0909_0909_0909));
+}
+
+#[test]
 fn ir9_malformed_requests_and_entropy_failure_reset_the_call() {
     let mut world = World::new(seeded(vec![7]));
     let mut trailing = encode_canonical(&InstanceCreateRequest {
