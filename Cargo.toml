@@ -7,6 +7,7 @@ members = [
     "crates/app-sdk/wasm-runtime",
     "crates/app-sdk/guest",
     "crates/app-sdk/package",
+    "crates/app-sdk/package-build",
     "crates/apps/demo/common",
     "crates/apps/demo/runner",
     "crates/apps/demo/viewer",
@@ -109,6 +110,7 @@ lattice-deck-bridge = { path = "crates/hosts/deck-bridge" }
 lattice-demo-package = { path = "crates/apps/demo/package" }
 lattice-app-service = { path = "crates/hosts/app-service" }
 lattice-app-package = { path = "crates/app-sdk/package" }
+lattice-app-package-build = { path = "crates/app-sdk/package-build" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
