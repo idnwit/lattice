@@ -4,6 +4,7 @@
 //! last placement (IM-12).
 #![expect(
     clippy::expect_used,
+    clippy::panic,
     reason = "deterministic test harness failures are test failures"
 )]
 
@@ -12,15 +13,17 @@ use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use lattice_app_host::{
-    AppHost, AppHostError, AppPackage, DesiredPackage, HostAction, InstancePhase, ProjectId,
-    RunnerDriver, RunnerFactory, StopReason, scoped_iid,
+    AppHost, AppHostError, AppPackage, CreateError, DesiredPackage, HostAction, InstancePhase,
+    ProjectId, RunnerDriver, RunnerFactory, StopReason, scoped_iid,
 };
 use lattice_app_package::{InstanceMode, Manifest, PackageId, Runner};
-use lattice_sync_owner::OwnerError;
-use lattice_sync_state::{Node, Registry, encode_node};
+use lattice_sync_owner::{OwnerError, StreamSpec};
+use lattice_sync_state::{Node, Registry, StreamValidator, encode_node};
 use lattice_wasm_engine::WasmEngineError;
 use lattice_wasm_runtime::MAX_CONSECUTIVE_RUNNER_FAILURES;
-use lattice_workspace::{INSTANCES_STREAM, InstanceId, instance_state_stream_name};
+use lattice_workspace::{
+    INSTANCES_STREAM, InstanceId, instance_state_stream_name, instances_registry_v1,
+};
 
 const WORKER_APP: &str = "dev.test.worker";
 const PROJECT_APP: &str = "dev.test.project";
@@ -341,4 +344,88 @@ fn reconcile_never_touches_an_instance_started_outside_it() {
             .is_empty()
     );
     assert_eq!(field(&host, &demo, "phase"), Some(Node::string("running")));
+}
+
+/// Rejects every directory root holding a record in phase `starting`.
+struct NoStartingRecords;
+
+impl StreamValidator for NoStartingRecords {
+    fn validate(&self, root: &Node) -> bool {
+        let Node::Map(records) = root else {
+            return false;
+        };
+        !records.values().any(|record| {
+            matches!(record, Node::Object(object)
+                if object.fields.get("phase") == Some(&Node::string("starting")))
+        })
+    }
+}
+
+/// Re-registers `/instances` with its current state so that every later
+/// commit showing a `starting` record fails.
+fn fail_starting_commits(host: &mut AppHost) {
+    let current = host
+        .owner()
+        .state(INSTANCES_STREAM)
+        .cloned()
+        .expect("directory");
+    let owner = host.owner_mut();
+    assert!(owner.remove_stream(INSTANCES_STREAM));
+    owner
+        .register_stream(StreamSpec::memory(
+            INSTANCES_STREAM,
+            2,
+            1,
+            current,
+            instances_registry_v1().with_stream_validator(NoStartingRecords),
+        ))
+        .expect("directory re-registers at a fresh incarnation");
+}
+
+/// Every directory record has a host instance behind it.
+fn assert_every_record_has_an_instance(host: &AppHost) {
+    let Some(Node::Map(records)) = host.owner().state(INSTANCES_STREAM) else {
+        panic!("directory missing");
+    };
+    for iid in records.keys() {
+        assert!(
+            host.instance_status(iid).is_some(),
+            "record {iid} has no instance"
+        );
+    }
+}
+
+#[test]
+fn create_reports_a_failed_starting_commit_and_leaves_no_instance() {
+    let mut host = AppHost::new().expect("host");
+    let pane = package(PANE_APP, InstanceMode::Pane, "1.0.0", false);
+    host.reconcile(&[pane], projects(&[P1]), &mut counter(1));
+    fail_starting_commits(&mut host);
+    let created = host.create_pane_instance(PANE_APP, &prj(P1), [4; 16], counter(5)());
+    assert!(
+        matches!(created, Err(CreateError::Host(AppHostError::Owner(_)))),
+        "no instance exists, so create must fail: {created:?}"
+    );
+    assert!(host.actual_instances().is_empty());
+    assert_every_record_has_an_instance(&host);
+}
+
+#[test]
+fn replace_with_a_failed_starting_commit_never_leaves_a_record_without_an_instance() {
+    let mut host = AppHost::new().expect("host");
+    let mut incarnations = counter(1);
+    let old = package(WORKER_APP, InstanceMode::Worker, "1.0.0", false);
+    let new = package(WORKER_APP, InstanceMode::Worker, "1.1.0", false);
+    host.reconcile(&[old], projects(&[]), &mut incarnations);
+    fail_starting_commits(&mut host);
+    let applied = host.reconcile(&[new], projects(&[]), &mut incarnations);
+    assert_eq!(applied.len(), 1);
+    assert!(matches!(applied[0].1, Err(AppHostError::Owner(_))));
+    assert_every_record_has_an_instance(&host);
+    let status = host.instance_status(worker_iid().as_str()).expect("kept");
+    assert_eq!(status.phase, InstancePhase::Failed);
+    assert_eq!(
+        field(&host, &worker_iid(), "phase"),
+        Some(Node::string("failed"))
+    );
 }

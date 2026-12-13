@@ -5,6 +5,8 @@ use lattice_sync_state::SyncStateError;
 use lattice_wasm_engine::WasmEngineError;
 use thiserror::Error;
 
+use crate::reconcile::CreateRefusal;
+
 /// Failure of package registration, instance start, or host-owned sync mediation.
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum AppHostError {
@@ -34,6 +36,12 @@ pub enum AppHostError {
         /// Instance id encoding.
         iid: String,
     },
+    /// No instance with this id exists in this host.
+    #[error("instance `{iid}` does not exist")]
+    UnknownInstance {
+        /// Instance id encoding.
+        iid: String,
+    },
     /// The `/instances` directory already carries `IDIR_MAX_INSTANCES` entries.
     #[error("instance directory is at the IDIR_MAX_INSTANCES bound")]
     TooManyInstances,
@@ -59,6 +67,7 @@ impl AppHostError {
             Self::InvalidPackage { reason, .. } => reason,
             Self::UnknownPackage { .. } => "app_host.unknown_package",
             Self::DuplicateInstance { .. } => "app_host.duplicate_instance",
+            Self::UnknownInstance { .. } => "app_host.unknown_instance",
             Self::TooManyInstances => "app_host.too_many_instances",
             Self::InvalidStateEncoding(_) | Self::RecoveryMismatch => "invalid-encoding",
             Self::Runner(error) => error.code(),
@@ -77,7 +86,19 @@ impl AppHostError {
             | Self::InvalidPackage { .. }
             | Self::UnknownPackage { .. }
             | Self::TooManyInstances
-            | Self::DuplicateInstance { .. } => false,
+            | Self::DuplicateInstance { .. }
+            | Self::UnknownInstance { .. } => false,
         }
     }
+}
+
+/// Failure of an explicit pane-mode create.
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+pub enum CreateError {
+    /// A check of IR-20 refused the create.
+    #[error("instance create refused: {0:?}")]
+    Refused(CreateRefusal),
+    /// The host could not create the instance, so none exists.
+    #[error(transparent)]
+    Host(AppHostError),
 }
