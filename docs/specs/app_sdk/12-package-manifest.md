@@ -47,6 +47,7 @@ Authors write TOML; the canonical record of the canonical-record section is what
 - MF-12: Every field of `Manifest` is required, including `instance_mode` and `runner`.
 - MF-13: The build step writes the IM-2 default `pane` explicitly when the TOML omits `instance_mode`.
 - MF-14: `extensions` is sorted byte-wise ascending by `point`.
+- MF-22: The build step sorts authored extension points byte-wise, so the extension-order check fails only on input the build step did not produce.
 
 ## Sections invalid in v1
 
@@ -59,17 +60,20 @@ Authors write TOML; the canonical record of the canonical-record section is what
 
 - MF-15: A manifest containing any section of this table is invalid.
 - MF-16: Rejecting these sections is the v1 proof of the fail-closed grant path.
+- MF-21: The field-set check exempts the sections of this table, so the capability-section check reports them.
 
 ## Validation
 
 - MF-17: A worker never installs a package whose manifest fails any check of this table.
 - MF-18: A deck never loads a viewer from a package whose manifest fails any check of this table.
 - MF-19: Validation is fail-closed: the first failed check invalidates the whole package.
+- MF-23: The build step runs the types check after the capability-section check and before every later check of this table.
 
 | Check | Invalid when | Owning rule |
 |---|---|---|
-| Field set | Any key or section outside the field table is present | MF-1 |
+| Field set | Any key or section outside the field table and the invalid-section table is present | MF-1, MF-21 |
 | Capability sections | Any section of the invalid-section table is present | MF-15 |
+| Types | A required field is missing, or a field has the wrong type or spelling | MF-12, MF-23 |
 | Canonical form | The record is not canonical | MF-8, PP-37 of [12-package-provisioning.md](12-package-provisioning.md) |
 | `id` | Malformed or over its bound | MF-3, MF-7 |
 | `version` | Not a semantic version | MF-4 |
@@ -77,7 +81,7 @@ Authors write TOML; the canonical record of the canonical-record section is what
 | Scoped mode | `project` or `worker` with `runner` `none` | IM-4 |
 | Runner module | Runner module presence mismatches `runner` | MF-6 |
 | Extension point | `point` names an unknown point | EX-19 |
-| Extension order | `extensions` is unsorted | MF-14 |
+| Extension order | `extensions` is unsorted | MF-14, MF-22 |
 | Duplicate extension | Two entries name one point | EX-23 |
 | Viewer-only extensions | `runner` `none` with any extension entry | EX-26 |
 | Mode change | The application id already exists with another instance mode | PP-6 |
