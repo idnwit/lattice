@@ -1,13 +1,16 @@
-//! Temporary demo host: an in-process worker serving the WASM demo app.
+//! Temporary demo host: an in-process worker running the real worker app
+//! runtime.
 //!
 //! This is the boundary of R4 exit criterion 5. The deck sees only
-//! [`connect`], which returns one RPC connection end. R5 moves the demo onto
-//! the real app runtime and allocates instance ids (ID-25); R6 replaces
+//! [`connect`], which returns one RPC connection end. R6 replaces
 //! [`connect`] with a real node connection to a paired worker.
 //!
-//! Behind the boundary, one OS thread owns an `AppService` with the demo
-//! package and serves it over a `lattice-reliable-memory` pair. The demo runs
-//! as a worker singleton with the constant [`DEMO_IID`] and incarnation 1.
+//! Behind the boundary, one OS thread owns a `WorkerRuntime` over a memory
+//! package cache and serves it over a `lattice-reliable-memory` pair. The
+//! worker ships no package (PP-7): the deck offers its built-in demo package
+//! through `pkg.inventory`, the worker pulls it through `pkg.get`, and
+//! reconciliation starts the demo as its worker-mode singleton (IM-34) at
+//! the ID-36 `iid`. The demo stops only with the worker (IM-26).
 
 use std::error::Error;
 use std::future::Future;
@@ -16,25 +19,20 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
+use std::time::Instant;
 
-use lattice_app_host::{AppHost, AppPackage};
-use lattice_app_service::AppService;
-use lattice_demo_package::{
-    APP_ID, CANONICAL_PACKAGE_ID, RUNNER_COMPONENT, SCHEMA_VERSION, demo_registry,
-};
+use lattice_app_host::scoped_iid;
+use lattice_app_package::InstanceMode;
+use lattice_app_runtime::{StateSchema, WorkerRuntime};
+use lattice_demo_package::{APP_ID, SCHEMA_VERSION, demo_registry};
 use lattice_link_contract::NodeId;
+use lattice_package_cache::{MemoryStore, PackageCache};
 use lattice_reliable_contract::CloseReason;
 use lattice_reliable_memory::{MemoryConn, MemoryRecvStream, MemorySendStream, conn_pair};
 use lattice_rpc::{Incoming, MethodRouter, RpcConn};
 use lattice_wasm_engine::{EngineLimits, WasmEngine};
 use lattice_workspace::InstanceId;
 use tokio::sync::mpsc;
-
-/// Instance id of the demo worker singleton (temporary; R5 uses ID-25).
-pub(crate) const DEMO_IID: &str = "de300000000000000000000000000001";
-
-/// Incarnation of the demo instance: the host starts it once.
-const DEMO_INCARNATION: u64 = 1;
 
 /// Accepted calls and channels waiting for the owner loop.
 const INCOMING_QUEUE_LEN: usize = 16;
@@ -88,17 +86,28 @@ impl Drop for CloseOnDrop {
     }
 }
 
-/// The demo instance id.
-#[expect(
-    clippy::expect_used,
-    reason = "DEMO_IID is a compile-time 32-character lowercase hexadecimal constant, so ID-25 validation is total"
-)]
+/// The demo's worker-mode singleton `iid` (ID-36).
 pub(crate) fn demo_iid() -> InstanceId {
-    InstanceId::new(DEMO_IID).expect("DEMO_IID is 32 lowercase hexadecimal characters")
+    scoped_iid(InstanceMode::Worker, APP_ID, None)
 }
 
 /// Runs the worker until the connection ends or the worker fails.
 fn serve(rpc: RpcConn<MemoryConn>) {
+    // Drives the fetch-deadline timer of `WorkerRuntime::ready` (PKR-17) on
+    // its own thread; the owner loop only enters its context.
+    let timer = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .thread_name("demo-worker-timer")
+        .enable_time()
+        .build();
+    let timer = match timer {
+        Ok(timer) => timer,
+        Err(error) => {
+            eprintln!("lattice-deck: demo worker timer failed to start: {error}");
+            return;
+        }
+    };
+    let _context = timer.enter();
     match Worker::start(rpc) {
         Ok(worker) => {
             if let Err(error) = worker.run() {
@@ -122,31 +131,34 @@ impl Wake for Unpark {
     }
 }
 
-/// The single owner of the app service and its driver futures.
+/// The single owner of the worker runtime and its driver futures.
 struct Worker {
-    service: AppService,
+    runtime: WorkerRuntime<MemoryStore>,
     methods: Rc<MethodRouter<MemorySendStream>>,
     incoming: mpsc::Receiver<Accepted>,
+    /// The worker's calls toward the deck: its `pkg.get` pulls (PP-45).
+    to_deck: RpcConn<MemoryConn>,
     tasks: Vec<Task>,
 }
 
 impl Worker {
     fn start(rpc: RpcConn<MemoryConn>) -> Result<Self, Box<dyn Error>> {
         let engine = WasmEngine::new(EngineLimits::default())?;
-        let runner = engine.compile_runner(RUNNER_COMPONENT)?;
-        let mut host = AppHost::new()?;
-        host.register_package(AppPackage {
-            app_id: APP_ID.to_owned(),
-            package_id: CANONICAL_PACKAGE_ID.to_owned(),
-            schema_version: SCHEMA_VERSION,
-            registry: demo_registry,
-            runner_factory: Arc::new(runner),
-        })?;
-        host.start_instance(APP_ID, demo_iid(), DEMO_INCARNATION)?;
-        let service = AppService::new(host);
+        // The in-process worker keeps no durable state: R6 gives the real
+        // worker its durable cache directory (PP-8).
+        let (cache, _discarded) = PackageCache::open(MemoryStore::new())?;
+        let mut runtime = WorkerRuntime::new(cache, engine)?;
+        runtime.register_schema(
+            APP_ID,
+            StateSchema {
+                schema_version: SCHEMA_VERSION,
+                registry: demo_registry,
+            },
+        );
         let mut methods = MethodRouter::new();
-        service.register(&mut methods);
+        runtime.register(&mut methods, NodeId::from_bytes(DECK_NODE));
         let (incoming_tx, incoming) = mpsc::channel(INCOMING_QUEUE_LEN);
+        let to_deck = RpcConn::new(rpc.conn().clone());
         let accept: Task = Box::pin(async move {
             // The loop ends when the connection closes; dropping the sender
             // then ends the owner loop.
@@ -157,9 +169,10 @@ impl Worker {
             }
         });
         Ok(Self {
-            service,
+            runtime,
             methods: Rc::new(methods),
             incoming,
+            to_deck,
             tasks: vec![accept],
         })
     }
@@ -172,13 +185,23 @@ impl Worker {
         loop {
             self.tasks
                 .retain_mut(|task| task.as_mut().poll(&mut cx).is_pending());
-            let accepted = match self.accept(&mut cx) {
-                Some(accepted) => accepted,
-                None => return Ok(()),
+            let Some(accepted) = self.accept(&mut cx) else {
+                return Ok(());
             };
-            self.service.pump()?;
-            let ready = pin!(self.service.ready()).poll(&mut cx).is_ready();
-            if !ready && accepted == 0 {
+            let pump = self.runtime.pump(Instant::now())?;
+            for (action, outcome) in &pump.reconciled {
+                if let Err(error) = outcome {
+                    eprintln!("lattice-deck: demo worker could not apply {action:?}: {error}");
+                }
+            }
+            let fetching = pump.packages.fetch.is_some();
+            if let Some(fetch) = pump.packages.fetch {
+                let conn = RpcConn::new(self.to_deck.conn().clone());
+                self.tasks
+                    .push(Box::pin(self.runtime.fetch_task(conn, fetch)));
+            }
+            let ready = pin!(self.runtime.ready()).poll(&mut cx).is_ready();
+            if !ready && accepted == 0 && !fetching {
                 thread::park();
             }
         }
@@ -198,7 +221,7 @@ impl Worker {
                     }));
                 }
                 Poll::Ready(Some(Incoming::Channel(channel))) => {
-                    match self.service.accept_sync(channel) {
+                    match self.runtime.accept_sync(channel) {
                         Ok(driver) => self.tasks.push(Box::pin(async move {
                             // The channel end is observed by the owner router.
                             drop(driver.serve().await);

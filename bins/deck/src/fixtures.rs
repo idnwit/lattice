@@ -6,7 +6,7 @@
 
 use lattice_sync_state::{Node, ObjectNode};
 
-use crate::demo_worker::DEMO_IID;
+use crate::demo_worker::demo_iid;
 
 fn object(type_name: &str, fields: &[(&str, Node)]) -> Node {
     Node::Object(ObjectNode {
@@ -24,7 +24,7 @@ pub(crate) fn workspace() -> Node {
         "placement",
         &[
             ("id", Node::string("placement-1")),
-            ("instance", Node::string(DEMO_IID)),
+            ("instance", Node::string(demo_iid().as_str())),
             ("surface", Node::string("main")),
         ],
     );

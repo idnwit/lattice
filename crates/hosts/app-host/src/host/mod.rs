@@ -84,8 +84,8 @@ impl AppHost {
     /// params, projected as worker mode with no project.
     ///
     /// The reconciler never touches such an instance. Scoped instances start
-    /// through [`Self::reconcile`]; this path remains for the temporary deck
-    /// demo worker.
+    /// through [`Self::reconcile`]; this path remains for host tests that
+    /// run one runner without provisioning.
     pub fn start_instance(
         &mut self,
         app_id: &str,

@@ -23,7 +23,7 @@ macOS, Linux, and iOS share one deck core and one app crate. Only the views diff
 
 ## Structure
 
-R4 deck binary (greenfield, D67):
+R4 deck binary (greenfield, D67), running the demo on the R5 worker runtime:
 
 ```mermaid
 flowchart TD
@@ -32,16 +32,16 @@ flowchart TD
     bin --> worker["demo_worker (temporary): connect()"]
     session --> model["lattice-deck-model"]
     gpui --> model
-    worker --> service["lattice-app-service + lattice-app-host"]
+    worker --> runtime["lattice-app-runtime: WorkerRuntime"]
 ```
 
 1. The GPUI main thread owns `DeckSession`; `DeckView` input goes through it.
 2. Session driver tasks run on GPUI's background executor.
 3. A foreground task waits on `DeckSession::ready`, pumps, and pushes each changed frame into `DeckView`.
 4. The deck sees the worker only through `connect() -> RpcConn<MemoryConn>`.
-5. Behind `connect()`, `demo_worker` serves `AppService` on its own threads over a `lattice-reliable-memory` pair.
-6. `demo_worker` starts the demo app as a worker singleton with a constant instance id and incarnation 1.
-7. R5 allocates instance ids (ID-25); R6 replaces `connect()` with a real node connection.
+5. Behind `connect()`, `demo_worker` serves a `WorkerRuntime` on its own thread over a `lattice-reliable-memory` pair.
+6. The deck offers its embedded demo package; the worker pulls it, caches it in memory, and reconciles the demo as its worker singleton at the ID-36 `iid`.
+7. R6 replaces `connect()` with a real node connection and a durable worker cache.
 8. The deck ingests a fixture `/workspace` that places the demo instance; `/instances` and instance state are synced for real.
 9. A closed connection sets the worker link to `offline`.
 

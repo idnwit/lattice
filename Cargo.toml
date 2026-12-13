@@ -118,6 +118,7 @@ lattice-app-package = { path = "crates/app-sdk/package" }
 lattice-app-package-build = { path = "crates/app-sdk/package-build" }
 lattice-package-cache = { path = "crates/hosts/package-cache" }
 lattice-package-service = { path = "crates/hosts/package-service" }
+lattice-app-runtime = { path = "crates/hosts/app-runtime" }
 lattice-sample-package = { path = "crates/apps/sample/package" }
 
 [workspace.lints.rust]

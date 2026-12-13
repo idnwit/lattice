@@ -54,9 +54,10 @@ host.start_instance("demo", iid, 1)?;
 - [`AppHost::reconcile`] is how instances start: it replaces the desired
   inventory and project set, plans through the sans-IO reconciler, and
   applies the planned actions (see Reconciliation).
-- `start_instance` remains for the temporary deck demo worker. It uses empty
-  v1 params, projects a worker-mode record with no project and no extension
-  points, and is never touched by reconciliation.
+- `start_instance` remains for host tests that run one runner without
+  provisioning. It uses empty v1 params, projects a worker-mode record with
+  no project and no extension points, and is never touched by
+  reconciliation.
 - `handle_intent_method` parses PM-7 methods, resolves exactly one live
   running or degraded instance, rejects over-`MAX_INTENT_BYTES` payloads
   before dispatch, passes only the final action segment to the runner, and
