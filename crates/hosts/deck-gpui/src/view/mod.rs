@@ -1,0 +1,157 @@
+//! The GPUI deck view: owns the latest shell frame and device-local input drafts.
+
+mod draft;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+
+use gpui::{App, Context, FocusHandle, IntoElement, KeyDownEvent, Render, Window};
+use lattice_deck_model::{ShellFrame, ShellInput, ShellSurface, ViewerInput};
+use lattice_input_events::InputEvent;
+use lattice_workspace::InstanceId;
+
+use crate::render;
+use draft::{DraftEdit, edit_draft};
+
+/// Host verdict on one emitted input.
+///
+/// A submitted draft is cleared only after `Accepted`; a `Refused` input keeps
+/// the typed text so nothing the user wrote is lost.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    /// The input was routed.
+    Accepted,
+    /// The input was refused and not delivered.
+    Refused,
+}
+
+/// Host callback receiving every chrome or viewer input for routing through
+/// `DeckModel::route_input`.
+///
+/// It runs while the `DeckView` is being updated: push the next frame with
+/// `cx.defer` or after the callback returns, never from inside it.
+pub type InputSink = Rc<dyn Fn(ShellInput, &mut App) -> Delivery>;
+
+/// GPUI view rendering one `ShellFrame`.
+///
+/// The view is a generic interpreter: it holds no app logic and no
+/// app-specific branch, and every intent goes to the host as `ShellInput`.
+pub struct DeckView {
+    frame: ShellFrame,
+    on_input: InputSink,
+    inputs: Inputs,
+}
+
+impl DeckView {
+    /// A view showing `frame`; `on_input` receives every user input.
+    pub fn new(frame: ShellFrame, on_input: InputSink) -> Self {
+        Self {
+            frame,
+            on_input,
+            inputs: Inputs::default(),
+        }
+    }
+
+    /// Replaces the shown frame and schedules a redraw.
+    pub fn set_frame(&mut self, frame: ShellFrame, cx: &mut Context<Self>) {
+        self.frame = frame;
+        cx.notify();
+    }
+
+    /// Sends one input to the host and redraws.
+    pub(crate) fn emit(&mut self, input: ShellInput, cx: &mut Context<Self>) -> Delivery {
+        let sink = Rc::clone(&self.on_input);
+        let delivery = sink(input, cx);
+        cx.notify();
+        delivery
+    }
+
+    /// Edits the draft of `target` and submits it on enter (IN `Submit`).
+    pub(crate) fn key_down(
+        &mut self,
+        target: &InputTarget,
+        event: &KeyDownEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let draft = self.inputs.drafts.entry(target.scope.clone()).or_default();
+        match edit_draft(draft, &event.keystroke) {
+            DraftEdit::Submit => {
+                let text = draft.clone();
+                let input = ShellInput::Viewer(ViewerInput::new(
+                    target.instance.clone(),
+                    target.surface,
+                    target.key.clone(),
+                    InputEvent::Submit { text },
+                ));
+                if self.emit(input, cx) == Delivery::Accepted {
+                    self.inputs.drafts.remove(&target.scope);
+                }
+                cx.stop_propagation();
+            }
+            DraftEdit::Changed => {
+                cx.notify();
+                cx.stop_propagation();
+            }
+            DraftEdit::Ignored => {}
+        }
+    }
+}
+
+impl Render for DeckView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.inputs.seen.clear();
+        let element = render::shell(
+            &self.frame,
+            &mut render::Ui {
+                inputs: &mut self.inputs,
+                window,
+                cx,
+            },
+        );
+        self.inputs.retain_seen();
+        element
+    }
+}
+
+/// Address of one rendered `Input` node.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct InputTarget {
+    /// Device-local identity: surface, instance, and node lineage.
+    pub(crate) scope: String,
+    /// Target instance.
+    pub(crate) instance: InstanceId,
+    /// Surface the node lives in.
+    pub(crate) surface: ShellSurface,
+    /// View-node key.
+    pub(crate) key: String,
+}
+
+/// Drafts and focus handles of the inputs rendered by the last frame.
+#[derive(Default)]
+pub(crate) struct Inputs {
+    drafts: BTreeMap<String, String>,
+    focus: BTreeMap<String, FocusHandle>,
+    seen: BTreeSet<String>,
+}
+
+impl Inputs {
+    /// Focus handle and draft of the input at `scope`, marking it rendered.
+    pub(crate) fn field(&mut self, scope: &str, cx: &App) -> (FocusHandle, String) {
+        self.seen.insert(scope.to_owned());
+        let handle = self
+            .focus
+            .entry(scope.to_owned())
+            .or_insert_with(|| cx.focus_handle())
+            .clone();
+        let draft = self.drafts.get(scope).cloned().unwrap_or_default();
+        (handle, draft)
+    }
+
+    /// Drops drafts and handles of inputs the last frame did not render, which
+    /// bounds both maps by the rendered inputs.
+    fn retain_seen(&mut self) {
+        let seen = &self.seen;
+        self.drafts.retain(|scope, _| seen.contains(scope));
+        self.focus.retain(|scope, _| seen.contains(scope));
+    }
+}

@@ -1,4 +1,4 @@
-exports = ["node", "wasm-engine", "app-host", "deck-model", "deck-ui", "deck-bridge", "app-service", "deck-session"]
+exports = ["node", "wasm-engine", "app-host", "deck-model", "deck-ui", "deck-bridge", "app-service", "deck-session", "deck-gpui"]
 [[brick]]
 name = "node"
 members = ["path:node/"]
@@ -50,6 +50,11 @@ desc = "Worker binding of the app host to app intent RPC and sync channels"
 name = "deck-session"
 members = ["path:deck-session/"]
 desc = "Deck binding of the deck model and per-instance bridges to sync replicas and intent RPC"
+
+[[brick]]
+name = "deck-gpui"
+members = ["path:deck-gpui/"]
+desc = "GPUI adapter: generated tokens, generic v0 view-tree rendering, desktop chrome, and pane states"
 
 [[rule]]
 from = "deck-ui"
@@ -108,6 +113,12 @@ kinds = ["uses"]
 scope = "test"
 reason = "the end-to-end test builds the worker app host it wraps"
 
+[[rule]]
+from = "deck-gpui"
+to = "deck-model"
+kinds = ["uses"]
+reason = "the GPUI adapter renders deck-model shell frames and forwards routed input decisions"
+
 [[link]]
 from = "deck-ui"
 to = "deck-model"
@@ -165,3 +176,9 @@ to = "app-host"
 kinds = ["uses"]
 scope = "test"
 reason = "e2e_demo registers the demo package and starts its instance"
+
+[[link]]
+from = "deck-gpui"
+to = "deck-model"
+kinds = ["uses"]
+reason = "DeckView renders ShellFrame and emits ShellInput values routed by deck-model"

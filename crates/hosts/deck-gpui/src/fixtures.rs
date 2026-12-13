@@ -1,0 +1,241 @@
+//! Test fixtures: shell frames produced by a real `DeckModel`.
+
+use std::collections::BTreeMap;
+
+use lattice_deck_model::{
+    DeckModel, LinkPath, LinkState, PlacementFrame, ShellFrame, WorkerConfig, WorkerId,
+};
+use lattice_sync_state::{Node, ObjectNode};
+use lattice_view_tree::{Tone, ViewNode, ViewTree, Widget, encode_tree};
+use lattice_workspace::InstanceId;
+
+/// Instance ids by fixture slot.
+pub(crate) const IIDS: [&str; 3] = [
+    "0123456789abcdef0123456789abcdef",
+    "1123456789abcdef0123456789abcdef",
+    "2123456789abcdef0123456789abcdef",
+];
+
+pub(crate) fn iid(slot: usize) -> InstanceId {
+    InstanceId::new(IIDS[slot]).expect("fixture ids are 32 lowercase hex characters")
+}
+
+pub(crate) fn worker() -> WorkerId {
+    WorkerId::new("b1").expect("literal id is bounded")
+}
+
+pub(crate) fn direct() -> LinkState {
+    LinkState::Connected {
+        path: LinkPath::Direct,
+        rtt_ms: 18,
+    }
+}
+
+/// A deck model with one worker and one placement per `(slot, phase)`.
+pub(crate) struct Fixture {
+    pub(crate) model: DeckModel,
+}
+
+impl Fixture {
+    /// Placements `placement-<slot>` referencing each listed instance; `phase`
+    /// `None` leaves the instance out of the directory (absent).
+    pub(crate) fn new(instances: &[(usize, Option<&str>)]) -> Self {
+        let mut model = DeckModel::default();
+        model.upsert_worker(WorkerConfig::new(worker(), "b1", direct()));
+        model
+            .ingest_workspace(&worker(), &workspace(instances))
+            .expect("fixture workspace is schema v1");
+        model
+            .ingest_directory(&worker(), &directory(instances))
+            .expect("fixture directory is schema v1");
+        Self { model }
+    }
+
+    /// Applies `nodes` as the accepted tree of `slot`.
+    pub(crate) fn tree(&mut self, slot: usize, nodes: Vec<ViewNode>) -> &mut Self {
+        let bytes = encode_tree(&ViewTree {
+            vocabulary_version: 0,
+            nodes,
+        });
+        self.model
+            .apply_view_tree(&worker(), &iid(slot), &bytes)
+            .expect("fixture instance is in the directory");
+        self
+    }
+
+    /// Applies a tree declaring the unaccepted vocabulary version 1.
+    pub(crate) fn incompatible(&mut self, slot: usize) -> &mut Self {
+        let bytes = encode_tree(&ViewTree {
+            vocabulary_version: 1,
+            nodes: Vec::new(),
+        });
+        self.model
+            .apply_view_tree(&worker(), &iid(slot), &bytes)
+            .expect("fixture instance is in the directory");
+        self
+    }
+
+    /// Sets the worker link.
+    pub(crate) fn link(&mut self, link: LinkState) -> &mut Self {
+        self.model
+            .set_link(&worker(), link)
+            .expect("fixture worker exists");
+        self
+    }
+
+    pub(crate) fn frame(&self) -> ShellFrame {
+        self.model.shell_frame()
+    }
+
+    /// The `index`-th placement of the first tab.
+    pub(crate) fn placement(&self, index: usize) -> PlacementFrame {
+        self.frame().workspace().sessions()[0].tabs()[0].placements()[index].clone()
+    }
+}
+
+/// A demo tree with every v0 widget plus worker-panel, tools, and status-bar fragments.
+pub(crate) fn demo_nodes() -> Vec<ViewNode> {
+    vec![
+        node("root", None, Widget::Column { gap: 2, grow: true }),
+        node("title", Some("root"), text("Counter", Tone::Default)),
+        node("count", Some("root"), text("count 0", Tone::Muted)),
+        node(
+            "actions",
+            Some("root"),
+            Widget::Row {
+                gap: 2,
+                grow: false,
+            },
+        ),
+        node("increment", Some("actions"), button("Increment", true)),
+        node("disabled", Some("actions"), button("Disabled", false)),
+        node(
+            "field",
+            Some("root"),
+            Widget::Input {
+                placeholder: "Submit text".to_owned(),
+                enabled: true,
+            },
+        ),
+        node(
+            "@ext/workerpanel",
+            Some("root"),
+            Widget::Column {
+                gap: 1,
+                grow: false,
+            },
+        ),
+        node(
+            "w-title",
+            Some("@ext/workerpanel"),
+            text("Worker", Tone::Default),
+        ),
+        node(
+            "@ext/tools",
+            Some("root"),
+            Widget::Column {
+                gap: 1,
+                grow: false,
+            },
+        ),
+        node("tool-press", Some("@ext/tools"), button("Tool", true)),
+        node(
+            "@ext/statusbar",
+            Some("root"),
+            Widget::Row {
+                gap: 1,
+                grow: false,
+            },
+        ),
+        node(
+            "s-count",
+            Some("@ext/statusbar"),
+            text("count 0", Tone::Muted),
+        ),
+    ]
+}
+
+pub(crate) fn node(key: &str, parent: Option<&str>, widget: Widget) -> ViewNode {
+    ViewNode {
+        key: key.to_owned(),
+        parent: parent.map(str::to_owned),
+        widget,
+    }
+}
+
+fn text(value: &str, tone: Tone) -> Widget {
+    Widget::Text {
+        text: value.to_owned(),
+        tone,
+    }
+}
+
+fn button(label: &str, enabled: bool) -> Widget {
+    Widget::Button {
+        label: label.to_owned(),
+        enabled,
+    }
+}
+
+fn object(type_name: &str, fields: Vec<(&str, Node)>) -> Node {
+    Node::Object(ObjectNode {
+        type_name: type_name.to_owned(),
+        fields: fields
+            .into_iter()
+            .map(|(name, node)| (name.to_owned(), node))
+            .collect(),
+    })
+}
+
+fn directory(instances: &[(usize, Option<&str>)]) -> Node {
+    let records = instances.iter().filter_map(|(slot, phase)| {
+        let phase = (*phase)?;
+        let points = ["statusbar", "tools", "workerpanel"].map(Node::string);
+        let record = object(
+            "instance",
+            vec![
+                ("app", Node::string("demo")),
+                ("package", Node::string("demo-package")),
+                ("mode", Node::string("worker")),
+                ("phase", Node::string(phase)),
+                ("params", Node::string("")),
+                ("extension_points", Node::List(points.to_vec())),
+            ],
+        );
+        Some((IIDS[*slot].to_owned(), record))
+    });
+    Node::Map(records.collect::<BTreeMap<_, _>>())
+}
+
+fn workspace(instances: &[(usize, Option<&str>)]) -> Node {
+    let placements = instances
+        .iter()
+        .map(|(slot, _)| {
+            object(
+                "placement",
+                vec![
+                    ("id", Node::string(&format!("placement-{slot}"))),
+                    ("instance", Node::string(IIDS[*slot])),
+                    ("surface", Node::string("main")),
+                ],
+            )
+        })
+        .collect();
+    let tab = object(
+        "tab",
+        vec![
+            ("id", Node::string("tab-1")),
+            ("title", Node::string("Demo")),
+            ("placements", Node::List(placements)),
+        ],
+    );
+    let session = object(
+        "session",
+        vec![
+            ("id", Node::string("session-1")),
+            ("title", Node::string("Session")),
+            ("tabs", Node::List(vec![tab])),
+        ],
+    );
+    object("workspace", vec![("sessions", Node::List(vec![session]))])
+}

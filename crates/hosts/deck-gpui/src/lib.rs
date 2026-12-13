@@ -1,0 +1,13 @@
+#![doc = include_str!("../README.md")]
+
+mod describe;
+#[cfg(test)]
+mod fixtures;
+mod render;
+pub mod tokens;
+mod view;
+
+#[cfg(test)]
+mod tests;
+
+pub use view::{DeckView, Delivery, InputSink};

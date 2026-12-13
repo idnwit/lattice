@@ -1,0 +1,170 @@
+//! Generic vocabulary-v0 view-tree description.
+//!
+//! Turns one projected surface into a nested element description. Every
+//! widget goes through the same mapping; no branch names an app or a key.
+
+use std::collections::BTreeMap;
+
+use gpui::Rgba;
+use lattice_view_tree::{Tone, ViewNode, Widget};
+
+use crate::tokens::{SPACE_SCALE, color};
+
+/// Main axis of a container.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Axis {
+    /// `Column`.
+    Vertical,
+    /// `Row`.
+    Horizontal,
+}
+
+/// One described view node.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct NodeDesc {
+    /// View-node key, the target of its input events.
+    pub(crate) key: String,
+    /// Length-encoded lineage of keys and widget variants: the identity of
+    /// device-local state such as input drafts.
+    pub(crate) lineage: String,
+    /// Widget description.
+    pub(crate) kind: NodeKind,
+}
+
+/// Widget description.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum NodeKind {
+    /// `Column` or `Row`.
+    Stack {
+        /// Main axis.
+        axis: Axis,
+        /// Gap in points, resolved through the VE-7 spacing scale.
+        gap: f32,
+        /// Claims leftover main-axis space (VE-9).
+        grow: bool,
+        /// Children in tree order.
+        children: Vec<NodeDesc>,
+    },
+    /// `Text`.
+    Text {
+        /// Text content.
+        text: String,
+        /// Hue of its tone.
+        hue: Rgba,
+    },
+    /// `Button`.
+    Button {
+        /// Label.
+        label: String,
+        /// Whether it emits `Press`.
+        enabled: bool,
+    },
+    /// `Input`.
+    Input {
+        /// Placeholder.
+        placeholder: String,
+        /// Whether it emits `Submit`.
+        enabled: bool,
+    },
+}
+
+/// Describes one projected surface in tree order.
+///
+/// A node whose parent is absent from the projection is a local surface root.
+pub(crate) fn describe_tree(nodes: &[ViewNode]) -> Vec<NodeDesc> {
+    let index: BTreeMap<&str, &ViewNode> =
+        nodes.iter().map(|node| (node.key.as_str(), node)).collect();
+    let mut children: BTreeMap<&str, Vec<&ViewNode>> = BTreeMap::new();
+    let mut roots = Vec::new();
+    for node in nodes {
+        match node.parent.as_deref() {
+            Some(parent) if index.contains_key(parent) => {
+                children.entry(parent).or_default().push(node);
+            }
+            _ => roots.push(node),
+        }
+    }
+    roots
+        .into_iter()
+        .map(|node| describe_node(node, "", &children))
+        .collect()
+}
+
+fn describe_node(
+    node: &ViewNode,
+    parent_lineage: &str,
+    children: &BTreeMap<&str, Vec<&ViewNode>>,
+) -> NodeDesc {
+    let lineage = format!(
+        "{parent_lineage}/{}:{}:{}",
+        variant(&node.widget),
+        node.key.len(),
+        node.key
+    );
+    let kind = match &node.widget {
+        Widget::Column { gap, grow } | Widget::Row { gap, grow } => NodeKind::Stack {
+            axis: match node.widget {
+                Widget::Row { .. } => Axis::Horizontal,
+                _ => Axis::Vertical,
+            },
+            gap: gap_points(*gap),
+            grow: *grow,
+            children: children
+                .get(node.key.as_str())
+                .into_iter()
+                .flatten()
+                .map(|child| describe_node(child, &lineage, children))
+                .collect(),
+        },
+        Widget::Text { text, tone } => NodeKind::Text {
+            text: text.clone(),
+            hue: match tone {
+                Tone::Default => color::FG,
+                Tone::Muted => color::FG_MUTED,
+            },
+        },
+        Widget::Button { label, enabled } => NodeKind::Button {
+            label: label.clone(),
+            enabled: *enabled,
+        },
+        Widget::Input {
+            placeholder,
+            enabled,
+        } => NodeKind::Input {
+            placeholder: placeholder.clone(),
+            enabled: *enabled,
+        },
+    };
+    NodeDesc {
+        key: node.key.clone(),
+        lineage,
+        kind,
+    }
+}
+
+/// VE-7 spacing ordinal to points: `0` is no gap, `n` is the `n`-th scale step.
+fn gap_points(ordinal: u32) -> f32 {
+    if ordinal == 0 {
+        return 0.0;
+    }
+    let index = usize::try_from(ordinal.saturating_sub(1)).unwrap_or(usize::MAX);
+    SPACE_SCALE
+        .get(index)
+        .or_else(|| SPACE_SCALE.last())
+        .copied()
+        .unwrap_or(0.0)
+}
+
+fn variant(widget: &Widget) -> u8 {
+    match widget {
+        Widget::Column { .. } => 0,
+        Widget::Row { .. } => 1,
+        Widget::Text { .. } => 2,
+        Widget::Button { .. } => 3,
+        Widget::Input { .. } => 4,
+    }
+}
+
+#[cfg(test)]
+#[path = "tree_tests.rs"]
+mod tests;
