@@ -32,13 +32,31 @@ const ROUND_SLEEP: Duration = Duration::from_micros(200);
 /// Selector of the demo increment button on the main surface.
 const INCREMENT: &str = "main:demo.increment";
 
-/// A connected deck: the host, its connection probe, and the worker behind it.
+/// A connected deck: the host, its link watch, and a connection probe.
 fn connect() -> (DeckHost, RpcConn<MemoryConn>, RpcConn<MemoryConn>) {
-    let rpc = demo_worker::connect().expect("demo worker starts");
+    deck_over(demo_worker::connect().expect("demo worker starts"))
+}
+
+fn deck_over(rpc: RpcConn<MemoryConn>) -> (DeckHost, RpcConn<MemoryConn>, RpcConn<MemoryConn>) {
     let watch = RpcConn::new(rpc.conn().clone());
     let probe = RpcConn::new(rpc.conn().clone());
     let deck = DeckHost::new(rpc).expect("deck host builds");
     (deck, watch, probe)
+}
+
+/// A test window over a started host; returns the shown-frame reader inputs.
+fn open(deck: DeckHost, watch: RpcConn<MemoryConn>) -> (Entity<DeckHost>, VisualTestContext) {
+    let mut app = TestAppContext::single();
+    let host: Entity<DeckHost> = app.update(|cx| host::start(deck, watch, cx));
+    let window = app.add_window(|_, cx| host::deck_view(&host, cx));
+    let cx = VisualTestContext::from_window(window.into(), &app);
+    (host, cx)
+}
+
+/// The frame the view shows, after the scheduler parks.
+fn shown(host: &Entity<DeckHost>, cx: &mut VisualTestContext) -> ShellFrame {
+    cx.run_until_parked();
+    host.read_with(cx, |host, _| host.shown().clone())
 }
 
 fn placement(frame: &ShellFrame) -> &PlacementFrame {
@@ -63,8 +81,13 @@ fn counts(value: &'static str) -> impl Fn(&ShellFrame) -> bool {
     move |frame| shown_count(frame).as_deref() == Some(value)
 }
 
+/// The link a closed in-process connection reports (`ReliableError::code`).
+const CLOSED: LinkState = LinkState::Offline {
+    code: "reliable.closed",
+};
+
 fn offline(frame: &ShellFrame) -> bool {
-    matches!(placement(frame).link(), LinkState::Offline { .. })
+    placement(frame).link() == &CLOSED
 }
 
 /// Runs `step` and checks the host frame until `done`, at most `MAX_ROUNDS`.
@@ -88,24 +111,43 @@ fn wait(case: &str, mut step: impl FnMut() -> ShellFrame, done: impl Fn(&ShellFr
 
 #[test]
 fn a_click_on_increment_reaches_the_worker_and_shows_count_1() {
-    let mut app = TestAppContext::single();
     let (deck, watch, _probe) = connect();
-    let host: Entity<DeckHost> = app.update(|cx| host::start(deck, watch, cx));
-    let window = app.add_window(|_, cx| host::deck_view(&host, cx));
-    let mut cx = VisualTestContext::from_window(window.into(), &app);
-    let frame = |cx: &mut VisualTestContext| {
-        cx.run_until_parked();
-        host.read_with(cx, |host, _| host.frame())
-    };
-    wait("count-0", || frame(&mut cx), counts("Count: 0"));
+    let (host, mut cx) = open(deck, watch);
+    wait("count-0", || shown(&host, &mut cx), counts("Count: 0"));
 
     let bounds = cx.debug_bounds(INCREMENT).expect("increment is rendered");
     cx.simulate_click(bounds.center(), Modifiers::none());
-    wait("count-1", || frame(&mut cx), counts("Count: 1"));
+    wait("count-1", || shown(&host, &mut cx), counts("Count: 1"));
     assert!(
-        placement(&frame(&mut cx)).notice().is_none(),
+        placement(&shown(&host, &mut cx)).notice().is_none(),
         "case=no-refusal"
     );
+}
+
+#[test]
+fn a_closed_connection_shows_the_worker_offline_with_its_code() {
+    let (deck, watch, probe) = connect();
+    let (host, mut cx) = open(deck, watch);
+    wait("count-0", || shown(&host, &mut cx), counts("Count: 0"));
+
+    probe.close(CloseReason::Done);
+    wait("offline", || shown(&host, &mut cx), offline);
+    let frame = shown(&host, &mut cx);
+    assert_eq!(frame.title_bar().link(), Some(&CLOSED), "case=title-bar");
+    assert_eq!(
+        shown_count(&frame).as_deref(),
+        Some("Count: 0"),
+        "case=kept"
+    );
+}
+
+#[test]
+fn a_panicking_worker_closes_the_connection_and_shows_offline() {
+    let rpc = demo_worker::spawn_worker(|_rpc| panic!("injected demo worker failure"))
+        .expect("worker thread starts");
+    let (deck, watch, _probe) = deck_over(rpc);
+    let (host, mut cx) = open(deck, watch);
+    wait("offline", || shown(&host, &mut cx), offline);
 }
 
 /// Renders the running deck offscreen through the `wgpu` headless renderer
@@ -132,7 +174,7 @@ fn headless_capture() {
         .expect("headless window opens");
     let frame = |cx: &mut HeadlessAppContext| {
         cx.run_until_parked();
-        cx.update(|cx| host.read(cx).frame())
+        cx.update(|cx| host.read(cx).shown().clone())
     };
     wait("count-0", || frame(&mut cx), counts("Count: 0"));
 
