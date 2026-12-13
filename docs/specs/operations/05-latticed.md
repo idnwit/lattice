@@ -49,14 +49,17 @@ sequenceDiagram
 | `config.toml` | PAIR-13 to PAIR-21, PAIR-36 to PAIR-42 | durable, atomic per PAIR-18 |
 | identity key file | PAIR-23 | durable |
 | `logs/` | [02-logs.md](02-logs.md) | durable, bounded |
-| project store | app SDK project records, PJ-37 to PJ-43 | durable, atomic per PAIR-18 |
-| package cache | app SDK package provisioning, PP-8 | durable |
+| project store | app SDK project records spec | durable, atomic per PAIR-18 |
+| package cache | app SDK package provisioning spec | durable |
+| worker KV store | app SDK key-value spec | durable; TBD: which file layout and write atomicity? |
+| instance records and instance state | app SDK instance directory spec | TBD: durable across `latticed` restart in R6? |
 | sync journals and snapshots | SP-88 of [../core/04-sync-resume.md](../core/04-sync-resume.md) | memory only |
 
 - LD-14: A `latticed` restart serves every stream under a fresh incarnation, so each deck replica receives a snapshot (SP-64).
 - LD-15: Durable stores load before the daemon accepts any connection.
 - TBD: is the `/workspace` stream durable across a `latticed` restart, or does reattach start from an empty workspace? (open owner question)
-- TBD: ID-35 keeps an `iid` stable across `latticed` restart, which needs durable instance records; does R6 persist them, or does POC-DECISIONS O4 relax ID-35 for the demo?
+- TBD: the instance directory spec keeps an `iid` stable across `latticed` restart, which needs durable instance records; does R6 persist them, or does POC-DECISIONS O4 relax that rule? (owner question)
+- TBD: the demo app spec forbids a `latticed` restart from silently resetting committed demo state, while POC-DECISIONS O4 allows the reset; which holds for R6? (owner question)
 - TBD: does `latticed` lock its data dir against a second live instance?
 
 ## Exit behavior
@@ -65,6 +68,8 @@ sequenceDiagram
 - LD-17: Startup config and identity failures use the PAIR error classes of [../core/07-pairing.md](../core/07-pairing.md).
 - LD-18: `SIGINT` or `SIGTERM` closes every connection gracefully, flushes the log, and exits zero.
 - LD-19: `latticed` prints nothing to stdout while it runs.
+- LD-20: A log directory or log file that cannot be created or opened at start is a `latticed.io` startup failure.
+- LD-21: A log write failure after start follows LG-13 of [02-logs.md](02-logs.md) and never stops the daemon.
 
 | Code | Meaning |
 |---|---|
@@ -72,7 +77,7 @@ sequenceDiagram
 | `latticed.role` | the config role is not `"worker"` |
 | `latticed.bind` | the bind socket cannot be bound |
 | `latticed.store` | a durable store fails to load at start |
-| `latticed.io` | log directory, socket, or other fatal I/O failure |
+| `latticed.io` | log directory or log file unusable at start, or socket or other fatal I/O failure |
 
 ## Open questions
 

@@ -16,7 +16,7 @@ Abstract: `lattice-relay` is the product relay binary named in the install table
 - RB-1: `<socket-addr>` follows DCLI-1 of [03-dev-cli.md](03-dev-cli.md): an IP-literal UDP socket address with a nonzero port.
 - RB-2: `--listen` is required.
 - RB-3: `--log-dir` names the log directory of [02-logs.md](02-logs.md), and the relay never derives one from a data dir.
-- RB-4: Without `--log-dir`, the relay writes the same JSON lines of [02-logs.md](02-logs.md) to stderr.
+- RB-4: Without `--log-dir`, the relay writes the JSON lines of [02-logs.md](02-logs.md) to stdout, keeping stderr for exit lines.
 - RB-5: The relay reads no config file and no environment variable.
 
 ## State and bounds
@@ -47,13 +47,15 @@ Abstract: `lattice-relay` is the product relay binary named in the install table
 
 - RB-14: Failures write `<code>: <message>` followed by LF to stderr and exit nonzero, per DCLI-19 of [03-dev-cli.md](03-dev-cli.md).
 - RB-15: `SIGINT` or `SIGTERM` ends the relay with exit status zero after it flushes its log.
-- RB-16: The relay prints nothing to stdout while it runs.
+- RB-16: With `--log-dir`, the relay prints nothing to stdout while it runs.
+- RB-19: A log directory or log file that cannot be created or opened at start is a `relay.io` startup failure.
+- RB-20: A log write failure after start follows LG-13 of [02-logs.md](02-logs.md) and never stops the relay.
 
 | Code | Meaning |
 |---|---|
 | `relay.usage` | argument grammar or value errors |
 | `relay.bind` | the listen socket cannot be bound |
-| `relay.io` | log directory, socket, or operating-system entropy failure after start |
+| `relay.io` | log directory or log file unusable at start, or socket or operating-system entropy failure |
 
 ## Logs
 

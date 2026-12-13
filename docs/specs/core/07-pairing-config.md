@@ -41,7 +41,7 @@ TBD: may `host` in `[relay] addr` be a DNS name, and if so, does the node resolv
 - PAIR-24: The identity key is created on first use with owner-only file permissions, and a Unix file with looser permissions is an `identity.io` failure.
 - PAIR-25: A corrupt or malformed identity key fails explicitly as `identity.corrupt`; the node never silently regenerates it.
 - PAIR-26: Runtime-learned chain updates never rewrite pinned entries; see [06-system-model.md](06-system-model.md) SM-30.
-- PAIR-42: Every rewrite of `config.toml` preserves the `[relay]` table unchanged.
+- PAIR-42: A pairing command that rewrites `config.toml` keeps its `[relay]` table unchanged.
 
 ```toml
 [node]
