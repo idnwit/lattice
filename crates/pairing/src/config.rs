@@ -4,6 +4,7 @@ use lattice_identity::x25519_public;
 use lattice_link_contract::{Chain, NodeId, PeerAddr};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use std::net::SocketAddr;
 
 /// The role of the local node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,8 +113,12 @@ pub struct Config {
     role: Role,
     name: Option<String>,
     chains: Vec<Chain>,
+    relay: Option<SocketAddr>,
     peers: Vec<PeerPin>,
 }
+
+/// The only scheme of `[relay] addr` (PAIR-37).
+const RELAY_SCHEME: &str = "udp://";
 
 impl Config {
     /// Builds an empty configuration for `role`, advertised `chains`, and
@@ -127,6 +132,7 @@ impl Config {
             role,
             name,
             chains,
+            relay: None,
             peers: Vec::new(),
         };
         config.validate()?;
@@ -150,6 +156,14 @@ impl Config {
     #[must_use]
     pub fn chains(&self) -> &[Chain] {
         &self.chains
+    }
+
+    /// The optional `[relay] addr` endpoint (PAIR-36); `None` configures no
+    /// relay, so registration does not run (PAIR-39). It is local transport
+    /// configuration and never enters a peer payload (PAIR-40).
+    #[must_use]
+    pub const fn relay(&self) -> Option<SocketAddr> {
+        self.relay
     }
 
     /// Pinned peers in configured order.
@@ -223,6 +237,9 @@ impl Config {
                 name: self.name.clone(),
                 chains: self.chains.iter().map(Chain::to_text).collect(),
             },
+            relay: self.relay.map(|addr| RawRelay {
+                addr: format!("{RELAY_SCHEME}{addr}"),
+            }),
             peers: self
                 .peers
                 .iter()
@@ -274,10 +291,15 @@ impl Config {
             }
             peers.push(PeerPin::new(peer_id, raw_peer.name, addresses)?);
         }
+        let relay = raw
+            .relay
+            .map(|relay| parse_relay(&relay.addr))
+            .transpose()?;
         let config = Self {
             role: raw.node.role,
             name: raw.node.name,
             chains,
+            relay,
             peers,
         };
         config.validate()?;
@@ -285,10 +307,28 @@ impl Config {
     }
 }
 
+/// Parses `udp://host:port` with an IP-literal host and a nonzero port
+/// (PAIR-37); anything else is `config.parse` (PAIR-38).
+///
+/// A DNS host is refused until the PAIR-37 open question on names is
+/// decided.
+fn parse_relay(text: &str) -> Result<SocketAddr> {
+    let addr: SocketAddr = text
+        .strip_prefix(RELAY_SCHEME)
+        .and_then(|rest| rest.parse().ok())
+        .ok_or(PairingError::ConfigParse)?;
+    if addr.port() == 0 {
+        return Err(PairingError::ConfigParse);
+    }
+    Ok(addr)
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawConfig {
     node: RawNode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    relay: Option<RawRelay>,
     #[serde(default)]
     peers: Vec<RawPeer>,
 }
@@ -300,6 +340,12 @@ struct RawNode {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     name: Option<String>,
     chains: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawRelay {
+    addr: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
