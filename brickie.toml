@@ -47,6 +47,12 @@ members = ["path:bins/deck/"]
 tags = ["bin"]
 desc = "GPUI deck composition root with the temporary in-process demo worker"
 
+[[brick]]
+name = "log"
+members = ["path:crates/log/"]
+tags = ["lib"]
+desc = "Local structured JSON-lines logging with bounded rotation"
+
 [[complexity]]
 bricks = "*"
 cognitive = 15
