@@ -9,7 +9,8 @@ pub enum PackageError {
     /// Canonical package bytes exceed `MAX_PACKAGE_BYTES` (PKR-15).
     #[error("package exceeds MAX_PACKAGE_BYTES")]
     TooLarge,
-    /// Bytes do not decode as the package record, or carry trailing bytes.
+    /// Bytes do not decode as the package record; trailing bytes are
+    /// [`PackageError::NonCanonical`] instead.
     #[error("package bytes are malformed")]
     Malformed,
     /// Bytes decode but their re-encoding differs (PP-37, MF-8).

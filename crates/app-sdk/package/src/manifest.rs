@@ -90,6 +90,23 @@ impl Manifest {
         runner: Runner,
         extensions: Vec<String>,
     ) -> Result<Self, PackageError> {
+        Self::try_new_checked(id, version, api, instance_mode, runner, extensions, |_| {
+            Ok(())
+        })
+    }
+
+    /// [`Manifest::try_new`] with `runner_module` run at the MF-6 row of the
+    /// validation table: after the scoped-mode check, before the extension
+    /// checks.
+    pub(crate) fn try_new_checked(
+        id: String,
+        version: &str,
+        api: &str,
+        instance_mode: InstanceMode,
+        runner: Runner,
+        extensions: Vec<String>,
+        runner_module: impl FnOnce(Runner) -> Result<(), PackageError>,
+    ) -> Result<Self, PackageError> {
         if !is_valid_app_id(&id) || id.len() > IDIR_MAX_APP_BYTES {
             return Err(PackageError::InvalidAppId);
         }
@@ -98,6 +115,7 @@ impl Manifest {
         if instance_mode.is_scoped() && runner == Runner::None {
             return Err(PackageError::ScopedModeWithoutRunner);
         }
+        runner_module(runner)?;
         validate_extensions(&extensions, runner)?;
         Ok(Self {
             id,
@@ -182,13 +200,14 @@ fn validate_extensions(points: &[String], runner: Runner) -> Result<(), PackageE
     {
         return Err(PackageError::UnknownExtensionPoint);
     }
-    for pair in points.windows(2) {
-        let [earlier, later] = pair else { continue };
-        match earlier.cmp(later) {
-            Ordering::Less => {}
-            Ordering::Equal => return Err(PackageError::DuplicateExtension),
-            Ordering::Greater => return Err(PackageError::UnsortedExtensions),
-        }
+    if !points.is_sorted() {
+        return Err(PackageError::UnsortedExtensions);
+    }
+    if points
+        .windows(2)
+        .any(|pair| matches!(pair, [earlier, later] if earlier == later))
+    {
+        return Err(PackageError::DuplicateExtension);
     }
     if runner == Runner::None && !points.is_empty() {
         return Err(PackageError::ExtensionsWithoutRunner);
