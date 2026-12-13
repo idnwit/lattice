@@ -1,4 +1,4 @@
-use crate::command::{Command, CommandActivity, CommandSender, ConnTicket};
+use crate::command::{Command, CommandActivity, CommandSender, ConnTicket, WakeFn};
 use crate::core::QuicCore;
 use crate::identity::{COMMAND_CAPACITY, QuicIdentity};
 use crate::signal::NetworkChanged;
@@ -44,11 +44,36 @@ impl<L: PeerLink> ReliableQuic<L> {
         identity: QuicIdentity,
         epoch: Instant,
     ) -> Result<Self, ReliableError> {
+        Self::build(link, identity, epoch, None)
+    }
+
+    /// Like [`Self::with_identity`], and every accepted command or network
+    /// change also rings `wake`, so an owner blocked on its own readiness
+    /// source sees facade activity at once (LD-13).
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::with_identity`].
+    pub fn with_identity_and_wake(
+        link: L,
+        identity: QuicIdentity,
+        epoch: Instant,
+        wake: WakeFn,
+    ) -> Result<Self, ReliableError> {
+        Self::build(link, identity, epoch, Some(wake))
+    }
+
+    fn build(
+        link: L,
+        identity: QuicIdentity,
+        epoch: Instant,
+        wake: Option<WakeFn>,
+    ) -> Result<Self, ReliableError> {
         if identity.node() != link.local_id() {
             return Err(ReliableError::Auth);
         }
         let (raw_tx, rx) = mpsc::channel(COMMAND_CAPACITY);
-        let (activity, activity_rx) = CommandActivity::new();
+        let (activity, activity_rx) = CommandActivity::new(wake);
         let tx = CommandSender::new(raw_tx, activity);
         let network_changed = NetworkChanged::new();
         let core = QuicCore::new(link, identity, epoch, rx, network_changed.clone())?;
@@ -234,6 +259,7 @@ where
 
     fn network_changed(&self) {
         self.network_changed.set();
+        self.tx.wake();
     }
 }
 
@@ -273,5 +299,6 @@ impl ReliableTransport for ReliableQuicHandle {
 
     fn network_changed(&self) {
         self.network_changed.set();
+        self.tx.wake();
     }
 }

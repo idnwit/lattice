@@ -34,7 +34,7 @@ Key types:
 Data flow:
 
 1. Contract operations send bounded `tokio::sync::mpsc` commands and await `oneshot` replies.
-2. Every accepted command also puts at most one item in a one-slot `std::sync::mpsc::sync_channel` wake signal. `ReliableQuic::wait_for_command_activity` lets the synchronous owner sleep without fixed command latency; a full slot merely coalesces duplicate wakes.
+2. Every accepted command and every network change also puts at most one item in a one-slot `std::sync::mpsc::sync_channel` wake signal. `ReliableQuic::wait_for_command_activity` lets the synchronous owner sleep without fixed command latency; a full slot merely coalesces duplicate wakes. An owner that blocks on its own readiness source, such as UDP socket readiness, passes a `WakeFn` to `ReliableQuic::with_identity_and_wake`; the same events ring it too.
 3. The owner core is the only mutable state owner. It uses no mutex, cell, or refcounted mutable cell. The one shared atomic is the `network_changed` flag: facades set it, the core drains it once per pump, so a full command channel can never lose or reorder the notification and duplicates are harmless.
 4. The owner pumps `PeerLink` outputs into quinn-proto and pumps quinn transmits back into `PeerLink::send`. `LinkOutput::Error` outputs are not hidden: their monotonic count is exposed through `ReliableQuic::link_error_count` for the composition root.
 5. Every outbound datagram is admitted only when its first byte has the QUIC fixed bit `0x40` and its length is at most `MAX_DATAGRAM`.

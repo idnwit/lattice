@@ -10,6 +10,7 @@ mod streams;
 mod tls;
 mod transport;
 
+pub use command::WakeFn;
 pub use conn::QuicConn;
 pub use identity::{
     ALPN, HANDSHAKE_TIMEOUT, IDLE_TIMEOUT, KEEPALIVE_INTERVAL, MAX_STREAMS, QuicIdentity,
