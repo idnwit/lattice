@@ -2432,6 +2432,7 @@ dependencies = [
  "bytes",
  "lattice-link-contract",
  "lattice-reliable-contract",
+ "lattice-reliable-memory",
  "postcard",
  "serde",
  "thiserror",

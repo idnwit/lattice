@@ -81,6 +81,13 @@ kinds = ["implements"]
 scope = "test"
 reason = "RPC tests may implement the reliable contract with deterministic fakes"
 
+[[rule]]
+from = "rpc"
+to = "impls"
+kinds = ["uses"]
+scope = "test"
+reason = "RPC tests drive the protocol over the in-memory reliable connection pair"
+
 [[link]]
 from = "reliable"
 to = "link"
@@ -135,3 +142,10 @@ to = "reliable"
 kinds = ["implements"]
 scope = "test"
 reason = "RPC tests implement reliable stream and connection contracts with deterministic fakes"
+
+[[link]]
+from = "rpc"
+to = "impls"
+kinds = ["uses"]
+scope = "test"
+reason = "RPC tests use lattice-reliable-memory connection pairs"
