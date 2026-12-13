@@ -45,7 +45,7 @@ host.start_instance("demo", iid, 1)?;
 
 - [`AppPackage`] is immutable package wiring: application id, package id,
   instance-state schema version, a registry constructor, and a factory for
-  independent runner instances. [`CompiledRunner`] implements the factory
+  independent runner instances. [`CompiledRunner`](lattice_wasm_engine::CompiledRunner) implements the factory
   port directly; tests can substitute a deterministic scripted factory.
 - [`AppHost`] registers `/instances` at schema version 1, incarnation 1,
   tip 0 with an empty root map. It registers each runner state stream as
