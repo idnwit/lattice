@@ -19,7 +19,9 @@ futures it returns and passes `now` into `pump`, as both services expect.
   workspace starts empty. Construction fails with `RuntimeError` when the
   host cannot register its streams or the random source fails.
   `with_entropy(cache, engine, entropy)` injects the random source of the
-  `/workspace` and reconcile incarnations (SP-73).
+  `/instances`, `/workspace`, and reconcile incarnations (SP-73): every
+  runtime is a fresh owner lifetime, so a restarted worker serves each
+  stream under a fresh incarnation (SP-88, LD-14).
 - `register_schema(app_id, StateSchema)` names an app's state schema; an
   app without one serves schema version 1 with no validator (ID-27,
   SP-118).

@@ -74,25 +74,27 @@ impl<S: PackageStore> WorkerRuntime<S> {
     }
 
     /// Like [`Self::new`], with an injected random source for the
-    /// `/workspace` and reconcile incarnations; it must be random, never a
+    /// `/instances`, `/workspace`, and reconcile incarnations; it must be random, never a
     /// per-process counter (SP-73). A source that fails during a reconcile
     /// defers it (see [`Self::pump`]).
     ///
-    /// The first draw is the `/workspace` incarnation: the workspace is
-    /// memory-only, so every runtime is a fresh owner lifetime (SP-64,
-    /// SP-88).
+    /// The first two draws are the `/instances` and `/workspace`
+    /// incarnations: both streams are memory-only, so every runtime is a
+    /// fresh owner lifetime (SP-64, SP-88, LD-14).
     ///
     /// # Errors
     ///
     /// The app host failed to register `/instances` or `/workspace`, or the
-    /// random source failed to draw the `/workspace` incarnation.
+    /// random source failed to draw the `/instances` or `/workspace`
+    /// incarnation.
     pub fn with_entropy(
         cache: PackageCache<S>,
         engine: WasmEngine,
         mut entropy: Entropy,
     ) -> Result<Self, RuntimeError> {
-        let mut apps = AppService::new(AppHost::new()?);
-        let incarnation = workspace_incarnation(&mut entropy)?;
+        let instances = fresh_incarnation(&mut entropy)?;
+        let mut apps = AppService::new(AppHost::with_incarnation(instances)?);
+        let incarnation = fresh_incarnation(&mut entropy)?;
         let workspace = Workspace::new(apps.host_mut(), incarnation)?;
         Ok(Self {
             packages: PackageService::new(WorkerPackages::new(cache)),
@@ -287,12 +289,12 @@ const MAX_RETRY_BACKOFF: Duration = Duration::from_secs(1);
 /// Unreachable: [`incarnations`] draws one value per possible action.
 const FALLBACK_INCARNATION: NonZeroU64 = NonZeroU64::MAX;
 
-/// Draws attempted for a nonzero `/workspace` incarnation; a zero draw
+/// Draws attempted for a nonzero stream incarnation; a zero draw
 /// from a working source has odds of 2^-64.
 const MAX_INCARNATION_DRAWS: usize = 4;
 
-/// A fresh random `/workspace` incarnation from `entropy` (SP-64, SP-73).
-fn workspace_incarnation(entropy: &mut Entropy) -> Result<NonZeroU64, RuntimeError> {
+/// A fresh random stream incarnation from `entropy` (SP-64, SP-73).
+pub(crate) fn fresh_incarnation(entropy: &mut Entropy) -> Result<NonZeroU64, RuntimeError> {
     for _ in 0..MAX_INCARNATION_DRAWS {
         let mut bytes = [0_u8; 8];
         if !entropy(&mut bytes) {

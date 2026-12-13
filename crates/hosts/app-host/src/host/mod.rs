@@ -8,6 +8,7 @@ mod start;
 pub use reconcile::ActionOutcome;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU64;
 
 use lattice_sync_owner::{Owner, StreamSpec};
 use lattice_sync_state::{Batch, Node};
@@ -25,7 +26,9 @@ use crate::slot::{InstanceShape, InstanceSlot};
 use crate::state_batch::root_set_batch;
 use crate::status::InstanceStatus;
 
-const DIRECTORY_INCARNATION: u64 = 1;
+/// The `/instances` incarnation of [`AppHost::new`]: a host whose replicas
+/// never outlive it, such as an in-process demo or a test.
+const SINGLE_LIFETIME_INCARNATION: NonZeroU64 = NonZeroU64::MIN;
 const DIRECTORY_SCHEMA_VERSION: u32 = 1;
 
 /// Synchronous worker app host owning sync streams and runner slots.
@@ -44,13 +47,25 @@ pub struct AppHost {
 }
 
 impl AppHost {
-    /// Creates a host and registers empty `/instances` at tip 0.
+    /// Creates a host and registers empty `/instances` at tip 0 under
+    /// incarnation 1.
+    ///
+    /// Only for a host whose replicas never outlive it, such as an
+    /// in-process demo or a test: a worker process that restarts uses
+    /// [`Self::with_incarnation`] (SP-64, SP-73).
     pub fn new() -> Result<Self, AppHostError> {
+        Self::with_incarnation(SINGLE_LIFETIME_INCARNATION)
+    }
+
+    /// Creates a host and registers empty `/instances` at tip 0 under
+    /// `incarnation`, which must be fresh for this owner lifetime: random or
+    /// a durable epoch, never reused after a restart (SP-73, SP-88).
+    pub fn with_incarnation(incarnation: NonZeroU64) -> Result<Self, AppHostError> {
         let mut owner = Owner::new();
         owner
             .register_stream(StreamSpec::memory(
                 INSTANCES_STREAM,
-                DIRECTORY_INCARNATION,
+                incarnation.get(),
                 DIRECTORY_SCHEMA_VERSION,
                 Node::Map(BTreeMap::new()),
                 instances_registry_v1(),

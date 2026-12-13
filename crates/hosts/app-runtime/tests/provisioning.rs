@@ -239,15 +239,16 @@ fn a_canonical_manifest_carrying_a_capability_section_is_refused() {
     assert!(cache.get(&id).is_none(), "case=not-cached");
 }
 
-/// A random source that fails its first `failures` draws, then yields
-/// distinct nonzero bytes.
-/// A source that answers its first draw, the `/workspace` incarnation,
-/// then fails `failures` draws, then answers.
+/// A source that answers its first two draws, the `/instances` and
+/// `/workspace` incarnations, then fails `failures` draws, then answers
+/// with distinct nonzero bytes.
 fn flaky_entropy(mut failures: u32) -> lattice_app_service::Entropy {
     let mut next = 0_u8;
-    let mut first = true;
+    let mut construction_draws = 2_u8;
     Box::new(move |out| {
-        if !std::mem::take(&mut first) && failures > 0 {
+        if construction_draws > 0 {
+            construction_draws -= 1;
+        } else if failures > 0 {
             failures -= 1;
             return false;
         }
@@ -259,8 +260,9 @@ fn flaky_entropy(mut failures: u32) -> lattice_app_service::Entropy {
     })
 }
 
-// SP-73: the `/workspace` incarnation comes from the injected source, so a
-// failed source fails construction instead of registering the stream.
+// SP-73: the `/instances` and `/workspace` incarnations come from the
+// injected source, so a failed source fails construction instead of
+// registering the streams.
 #[test]
 fn a_failed_random_source_fails_construction() {
     let (cache, _) = PackageCache::open(MemoryStore::new()).expect("cache");
