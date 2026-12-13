@@ -3,7 +3,7 @@
 Status: legacy reference (pre-greenfield), except where noted below.
 Owns: system layering, component boundaries, cross-cutting principles.
 
-> **Read this first.** Documents 01–16 and [decisions.md](decisions.md) are **pre-greenfield legacy reference**: they describe the archived implementation design and are **not normative**. The normative contracts live in [../specs/](../specs/); where a legacy document conflicts with the specs, the specs win. The only active greenfield architecture document here is [17-dev-compose.md](17-dev-compose.md). Exception in the log: D67 in [decisions.md](decisions.md) (GPUI deck renderer) is a current owner decision from 2026-12-13.
+> **Read this first.** Documents 01–16 and [decisions.md](decisions.md) are **pre-greenfield legacy reference**: they describe the archived implementation design and are **not normative**. The normative contracts live in [../specs/](../specs/); where a legacy document conflicts with the specs, the specs win. The only active greenfield architecture document here is [17-dev-compose.md](17-dev-compose.md). Exception: D67 in [decisions.md](decisions.md) (GPUI deck renderer) is a current owner decision from 2026-12-13, and the D67-derived GPUI statements in [05-deck.md](05-deck.md), [06-apps.md](06-apps.md), and [10-netcore.md](10-netcore.md) are current too.
 
 ## Summary
 

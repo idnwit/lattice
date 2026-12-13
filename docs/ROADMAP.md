@@ -149,14 +149,14 @@ Exit criteria:
 
 Reference PoC (non-normative): https://github.com/idnwit/wasm-apps-mvp
 
-Reference PoC mapping. Lattice specs win on conflict; the reference supplies patterns, not contracts.
+Reference PoC mapping. The reference is non-normative; where it differs, Lattice specs apply.
 
 | Reference pattern | Lattice step | Lattice contract |
 |---|---|---|
 | Split guest model (PT-0004) | R4.5 | Runner guest on the worker, viewer guest on the deck ([specs/app_sdk/15-wasm-runtime.md](specs/app_sdk/15-wasm-runtime.md)) |
 | Runtime port (PT-0005) | R4.5 | `lattice-wasm-runtime` port with the wasmtime `lattice-wasm-engine` ([specs/app_sdk/15-wasm-runtime.md](specs/app_sdk/15-wasm-runtime.md)) |
 | Minimal delta session (PT-0006) | R4.6 | Lattice sync replica ([specs/core/04-sync-protocol.md](specs/core/04-sync-protocol.md)) |
-| Action request and result | R4.6 | Lattice RPC intents ([specs/core/03-rpc.md](specs/core/03-rpc.md)) |
+| Action request and result (PT-0006) | R4.6 | Lattice RPC intents ([specs/core/03-rpc.md](specs/core/03-rpc.md)) |
 | Scene to GPUI renderer (PT-0003, `ui-gpui`) | R4.3 | Lattice view tree ([specs/app_sdk/01-view-tree.md](specs/app_sdk/01-view-tree.md)) |
 
 The NSH `bins/deck` harness is temporary; the GPUI deck replaces it.

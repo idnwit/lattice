@@ -44,7 +44,7 @@ Workflow: PR-only to `main`, rebase merge, Conventional Commits on every commit,
 
 Conflict between them? Stop and ask. Do not pick one silently.
 
-Reference implementation (non-normative): https://github.com/idnwit/wasm-apps-mvp — the GPUI plus WASM PoC the deck follows ([docs/architecture/decisions.md](docs/architecture/decisions.md), D67). It is not a source of truth. Lattice specs win on any difference; never treat a difference as a conflict to resolve.
+Reference implementation (non-normative): https://github.com/idnwit/wasm-apps-mvp — the GPUI plus WASM PoC the deck follows ([docs/architecture/decisions.md](docs/architecture/decisions.md), D67). It is not a source of truth: the reference is non-normative; where it differs, Lattice specs apply.
 
 ## Rules (read all)
 
