@@ -246,3 +246,128 @@ fn replica_queue_bounds_are_stable() {
         "case=frame-bound"
     );
 }
+
+/// Raw owner side: answers `hello` with `frames`, then ends its send side
+/// cleanly (`finish`) or abruptly (drop), and returns what it reads next.
+fn spawn_raw_owner(
+    rpc: RpcConn<MemoryConn>,
+    frames: Vec<Vec<u8>>,
+    finish: bool,
+) -> JoinHandle<Result<Option<SyncMessage>, lattice_rpc::RpcError>> {
+    thread::spawn(move || {
+        block_on(async {
+            let Incoming::Channel(channel) = rpc.accept().await.expect("accept") else {
+                panic!("case=expected-channel");
+            };
+            let (mut writer, mut reader) = channel.split();
+            let hello = reader.read_message().await.expect("read").expect("hello");
+            assert!(
+                matches!(decode_message(&hello), Ok(SyncMessage::Hello { .. })),
+                "case=hello"
+            );
+            for frame in frames {
+                writer.write_message(&frame).await.expect("write frame");
+            }
+            if finish {
+                writer.finish().expect("finish");
+            } else {
+                drop(writer);
+            }
+            let next = reader.read_message().await?;
+            Ok(next.map(|frame| decode_message(&frame).expect("canonical frame")))
+        })
+    })
+}
+
+#[test]
+fn bad_frame_then_peer_finish_ends_in_reset() {
+    let (owner_rpc, replica_rpc) = rpc_pair();
+    let owner_side = spawn_raw_owner(owner_rpc, vec![vec![0xff]], true);
+    let mut replica = replica();
+    let end = block_on(lattice_sync_channel::serve_replica(
+        &replica_rpc,
+        &mut replica,
+    ));
+    assert!(
+        matches!(end, Ok(ServeEnd::Reset)),
+        "case=serve-end got={end:?}"
+    );
+    let next = owner_side.join().expect("owner side");
+    assert!(next.is_err(), "case=stream-reset got={next:?}");
+}
+
+#[test]
+fn resync_is_written_before_a_read_error_ends_the_channel() {
+    let (owner_rpc, replica_rpc) = rpc_pair();
+    let gap = encode_message(&SyncMessage::Delta {
+        seq: 1,
+        ops: vec![0],
+    });
+    let owner_side = spawn_raw_owner(owner_rpc, vec![gap], false);
+    let mut replica = replica();
+    let end = block_on(lattice_sync_channel::serve_replica(
+        &replica_rpc,
+        &mut replica,
+    ));
+    assert!(end.is_err(), "case=read-error got={end:?}");
+    let next = owner_side.join().expect("owner side");
+    assert!(
+        matches!(next, Ok(Some(SyncMessage::Resync))),
+        "case=resync-first got={next:?}"
+    );
+    assert_eq!(replica.phase(), Phase::Idle, "case=closed");
+}
+
+#[test]
+fn external_link_waits_on_ready_and_resets_after_a_bad_frame_then_finish() {
+    let (owner_rpc, replica_rpc) = rpc_pair();
+    let owner_side = spawn_raw_owner(owner_rpc, vec![vec![0xff]], true);
+    let mut replica = replica();
+    let (driver, mut link) = block_on(open_replica_channel(&replica_rpc)).expect("open");
+    let replica_driver = thread::spawn(move || block_on(driver.serve()));
+    block_on(async {
+        loop {
+            link.pump(&mut replica);
+            if link.is_closed() {
+                break;
+            }
+            link.ready().await;
+        }
+    });
+    let end = replica_driver.join().expect("driver");
+    assert!(
+        matches!(end, Ok(ServeEnd::Reset)),
+        "case=serve-end got={end:?}"
+    );
+    assert!(
+        owner_side.join().expect("owner side").is_err(),
+        "case=stream-reset"
+    );
+    assert_eq!(replica.phase(), Phase::Idle, "case=closed");
+}
+
+#[test]
+fn router_and_service_ready_resolve_on_an_inbound_hello() {
+    let mut owner = owner();
+    let mut router = OwnerRouter::new();
+    let (owner_rpc, replica_rpc) = rpc_pair();
+    let (seen_tx, _seen_rx) = sync_channel(1);
+    let _subscriber = spawn_raw_subscriber(replica_rpc, seen_tx);
+    let _driver = accept_owner_channel(&owner_rpc, &mut router, &mut owner);
+    block_on(router.ready());
+    let pumped = router.pump(&mut owner).expect("pump");
+    assert!(pumped.events >= 1, "case=router-hello got={pumped:?}");
+
+    let mut service = lattice_sync_channel::OwnerService::new(self::owner());
+    let (owner_rpc, replica_rpc) = rpc_pair();
+    let (seen_tx, _seen_rx) = sync_channel(1);
+    let _subscriber = spawn_raw_subscriber(replica_rpc, seen_tx);
+    let Incoming::Channel(channel) = block_on(owner_rpc.accept()).expect("accept") else {
+        panic!("case=expected-channel");
+    };
+    let driver = service.accept_channel(channel).expect("sync channel");
+    let _driver = thread::spawn(move || block_on(driver.serve()));
+    block_on(service.ready());
+    let pumped = service.pump().expect("pump");
+    assert!(pumped.events >= 1, "case=service-hello got={pumped:?}");
+}

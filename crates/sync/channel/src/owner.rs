@@ -71,6 +71,13 @@ impl OwnerService {
         self.router.accept_channel(&mut self.owner, channel)
     }
 
+    /// Waits until [`Self::pump`] can make progress.
+    ///
+    /// See [`OwnerRouter::ready`].
+    pub async fn ready(&mut self) {
+        self.router.ready().await;
+    }
+
     /// Drains queued inbound events, then routes owner outputs in engine order.
     ///
     /// See [`OwnerRouter::pump`].

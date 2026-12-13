@@ -1,11 +1,11 @@
 use lattice_reliable_contract::{ReliableConn, ReliableRecvStream, ReliableSendStream};
 use lattice_rpc::{ChannelReader, ChannelWriter, RpcConn, RpcError, SYNC_CHANNEL_ID};
-use lattice_sync_replica::Replica;
+use lattice_sync_replica::{Replica, ReplicaInput};
 use tokio::sync::mpsc;
 
 use crate::error::SyncChannelError;
 use crate::replica_link::{
-    REPLICA_COMMAND_QUEUE_LEN, REPLICA_FRAME_QUEUE_LEN, ReplicaCommand, ReplicaLink,
+    Inbound, REPLICA_COMMAND_QUEUE_LEN, REPLICA_FRAME_QUEUE_LEN, ReplicaCommand, ReplicaLink,
 };
 
 /// How one replica-side channel serving ended.
@@ -37,17 +37,20 @@ where
     if replica.is_failed() {
         return Ok(ServeEnd::Failed);
     }
-    let (driver, mut link) = open_replica_channel(conn).await?;
-    let relay = async {
-        loop {
-            link.pump(replica);
-            if link.is_closed() {
-                return;
-            }
-            link.ready().await;
+    let (mut driver, mut link) = open_replica_channel(conn).await?;
+    // One loop drives both halves: every driver step follows a full link
+    // pump, so each frame's outputs are routed before the next step.
+    let end = loop {
+        link.pump(replica);
+        match driver.step().await {
+            Ok(None) => {}
+            Ok(Some(end)) => break Ok(end),
+            Err(error) => break Err(error),
         }
     };
-    let (end, ()) = tokio::join!(driver.serve(), relay);
+    if !link.is_closed() {
+        replica.handle(ReplicaInput::ChannelClosed);
+    }
     end
 }
 
@@ -73,6 +76,7 @@ where
         frames: frames_tx,
         commands: commands_rx,
         pending: None,
+        ended: None,
     };
     Ok((driver, ReplicaLink::new(frames_rx, commands_tx)))
 }
@@ -88,13 +92,18 @@ enum Step {
 ///
 /// This is not a task and owns no hidden thread. It talks to its
 /// [`ReplicaLink`] only through bounded queues and always keeps serving
-/// commands while a frame waits for queue space.
+/// commands while a frame waits for queue space. Peer EOF and read errors
+/// travel to the link behind every earlier frame; the driver acts on them
+/// only when the link acknowledges, after the outputs of every forwarded
+/// frame reached the wire.
 pub struct ReplicaChannel<S, R> {
     writer: ChannelWriter<S>,
     reader: ChannelReader<R>,
-    frames: mpsc::Sender<Vec<u8>>,
+    frames: mpsc::Sender<Inbound>,
     commands: mpsc::Receiver<ReplicaCommand>,
-    pending: Option<Vec<u8>>,
+    pending: Option<Inbound>,
+    /// How reading ended: clean EOF or the read error, once observed.
+    ended: Option<Result<(), RpcError>>,
 }
 
 impl<S, R> ReplicaChannel<S, R>
@@ -109,25 +118,32 @@ where
     /// dropped link finishes the send direction and reports `ServiceClosed`.
     pub async fn serve(mut self) -> Result<ServeEnd, SyncChannelError> {
         loop {
-            let step = tokio::select! {
-                biased;
-                command = self.commands.recv() => Step::Command(command),
-                permit = self.frames.reserve(), if self.pending.is_some() => {
-                    Step::Forwarded(match (permit, self.pending.take()) {
-                        (Ok(permit), Some(frame)) => {
-                            permit.send(frame);
-                            true
-                        }
-                        (Ok(_), None) => true,
-                        (Err(_), _) => false,
-                    })
-                }
-                frame = self.reader.read_message(), if self.pending.is_none() => Step::Frame(frame),
-            };
-            if let Some(end) = self.handle(step).await? {
+            if let Some(end) = self.step().await? {
                 return Ok(end);
             }
         }
+    }
+
+    /// Performs one command write, frame hand-over, or read.
+    pub(crate) async fn step(&mut self) -> Result<Option<ServeEnd>, SyncChannelError> {
+        let step = tokio::select! {
+            biased;
+            command = self.commands.recv() => Step::Command(command),
+            permit = self.frames.reserve(), if self.pending.is_some() => {
+                Step::Forwarded(match (permit, self.pending.take()) {
+                    (Ok(permit), Some(inbound)) => {
+                        permit.send(inbound);
+                        true
+                    }
+                    (Ok(_), None) => true,
+                    (Err(_), _) => false,
+                })
+            }
+            frame = self.reader.read_message(), if self.pending.is_none() && self.ended.is_none() => {
+                Step::Frame(frame)
+            }
+        };
+        self.handle(step).await
     }
 
     async fn handle(&mut self, step: Step) -> Result<Option<ServeEnd>, SyncChannelError> {
@@ -139,14 +155,14 @@ where
             }
             Step::Forwarded(true) => Ok(None),
             Step::Frame(Ok(Some(frame))) => {
-                self.pending = Some(frame.to_vec());
+                self.pending = Some(Inbound::Frame(frame.to_vec()));
                 Ok(None)
             }
-            Step::Frame(Ok(None)) => {
-                self.writer.finish()?;
-                Ok(Some(ServeEnd::PeerFinished))
+            Step::Frame(end) => {
+                self.ended = Some(end.map(drop));
+                self.pending = Some(Inbound::End);
+                Ok(None)
             }
-            Step::Frame(Err(error)) => Err(error.into()),
         }
     }
 
@@ -167,6 +183,15 @@ where
                 self.writer.finish()?;
                 Ok(Some(ServeEnd::Failed))
             }
+            ReplicaCommand::EndAcked => match self.ended.take() {
+                Some(Ok(())) => {
+                    self.writer.finish()?;
+                    Ok(Some(ServeEnd::PeerFinished))
+                }
+                Some(Err(error)) => Err(error.into()),
+                // The link acknowledges only an end this driver forwarded.
+                None => Ok(None),
+            },
         }
     }
 }

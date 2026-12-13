@@ -26,6 +26,19 @@ pub(crate) enum ReplicaCommand {
     Reset,
     /// Finish the send direction (`ReplicaOutput::Failed`).
     Finish,
+    /// Every frame before the driver's end of input was handled and its
+    /// outputs routed ahead of this command; the driver may now act on EOF
+    /// or its read error.
+    EndAcked,
+}
+
+/// One inbound item from the driver, in transport order.
+#[derive(Debug)]
+pub(crate) enum Inbound {
+    /// One raw frame.
+    Frame(Vec<u8>),
+    /// Reading ended (EOF or a read error kept by the driver).
+    End,
 }
 
 /// Work performed by one synchronous replica-link pump.
@@ -60,16 +73,16 @@ enum Stage {
 /// before the next frame, then `ChannelClosed` once.
 #[derive(Debug)]
 pub struct ReplicaLink {
-    frames: mpsc::Receiver<Vec<u8>>,
+    frames: mpsc::Receiver<Inbound>,
     commands: mpsc::Sender<ReplicaCommand>,
     parked: Option<ReplicaCommand>,
-    peeked: Option<Option<Vec<u8>>>,
+    peeked: Option<Option<Inbound>>,
     stage: Stage,
 }
 
 impl ReplicaLink {
     pub(crate) const fn new(
-        frames: mpsc::Receiver<Vec<u8>>,
+        frames: mpsc::Receiver<Inbound>,
         commands: mpsc::Sender<ReplicaCommand>,
     ) -> Self {
         Self {
@@ -120,17 +133,23 @@ impl ReplicaLink {
         pump
     }
 
-    /// Waits until a pump can make progress: a parked command was accepted,
-    /// or an input is available. Returns at once when the link is closed.
-    pub(crate) async fn ready(&mut self) {
+    /// Waits until [`Self::pump`] can make progress, so hosts need not poll.
+    ///
+    /// Resolves when a parked command found queue space (it is handed over
+    /// here) or an input is available; at once when the link is closed or a
+    /// pump is already due. Cancel-safe: use it as one arm of the host's
+    /// `select!`, then pump.
+    pub async fn ready(&mut self) {
         if self.stage == Stage::Closed {
             return;
         }
-        if let Some(command) = self.parked.take() {
-            // A send error means the driver ended; its dropped frame queue
-            // then yields `ChannelClosed` at the next pump.
-            match self.commands.send(command).await {
-                Ok(()) | Err(_) => {}
+        if self.parked.is_some() {
+            // A reserve error means the driver ended; its dropped frame queue
+            // then yields `ChannelClosed` at a later pump.
+            if let Ok(permit) = self.commands.reserve().await
+                && let Some(command) = self.parked.take()
+            {
+                permit.send(command);
             }
             return;
         }
@@ -191,17 +210,32 @@ impl ReplicaLink {
             }
             Stage::Ending => Some(ReplicaInput::ChannelClosed),
             Stage::Closed => None,
-            Stage::Open => match self.peeked.take() {
-                Some(Some(frame)) => Some(ReplicaInput::Frame(frame)),
-                Some(None) => Some(ReplicaInput::ChannelClosed),
-                None => match self.frames.try_recv() {
-                    Ok(frame) => Some(ReplicaInput::Frame(frame)),
-                    Err(mpsc::error::TryRecvError::Empty) => None,
-                    Err(mpsc::error::TryRecvError::Disconnected) => {
-                        Some(ReplicaInput::ChannelClosed)
-                    }
-                },
-            },
+            Stage::Open => {
+                let inbound = match self.peeked.take() {
+                    Some(inbound) => inbound,
+                    None => match self.frames.try_recv() {
+                        Ok(inbound) => Some(inbound),
+                        Err(mpsc::error::TryRecvError::Empty) => return None,
+                        Err(mpsc::error::TryRecvError::Disconnected) => None,
+                    },
+                };
+                match inbound {
+                    Some(Inbound::Frame(frame)) => Some(ReplicaInput::Frame(frame)),
+                    Some(Inbound::End) => self.acknowledge_end(),
+                    None => Some(ReplicaInput::ChannelClosed),
+                }
+            }
+        }
+    }
+
+    /// Routes the end acknowledgement behind every earlier output; the close
+    /// is delivered once it is queued.
+    fn acknowledge_end(&mut self) -> Option<ReplicaInput> {
+        self.stage = Stage::Ending;
+        if self.try_route(ReplicaCommand::EndAcked) {
+            Some(ReplicaInput::ChannelClosed)
+        } else {
+            None
         }
     }
 }

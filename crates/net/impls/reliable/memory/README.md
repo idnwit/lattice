@@ -31,7 +31,7 @@ Data flow:
 4. `finish` sends an end marker; the reader returns `Ok(None)` after the buffered bytes.
 5. `reset` sends a reset marker; the reader fails `Closed` before any buffered bytes. Dropping an open send half delivers the buffered bytes, then fails the reader `Closed`.
 
-Accept broker thread: `accept_bi` takes `&self`, but receiving needs `&mut`. With no locks allowed, each end runs one plain OS thread that owns its inbound queue and pairs accept requests with inbound streams. The thread exits when all handles of its own end, or of the peer end, are dropped. A cancelled `accept_bi` loses no stream. The thread needs no async runtime; the crate uses Tokio only for its `sync` primitives.
+Accept broker thread: `accept_bi` takes `&self`, but receiving needs `&mut`. With no locks allowed, each end runs one plain OS thread that owns its inbound queue and pairs accept requests with inbound streams. The thread exits only when every handle (clones included) of its own end, or every handle of the peer end, is dropped; `close` does not stop it. An `accept_bi` cancelled before the broker hands it a stream loses nothing: the stream goes to the next accept. `accept_bi` is not cancel-safe after hand-over: dropping its future between the hand-over and its completion drops that stream, which the peer then sees as an aborted stream. The thread needs no async runtime; the crate uses Tokio only for its `sync` primitives.
 
 Invariants:
 
@@ -61,4 +61,5 @@ async fn ping() -> Result<(), lattice_reliable_contract::ReliableError> {
 
 ## Current limitations
 
-- One broker thread per end; a pair costs two OS threads until dropped.
+- One broker thread per end; a pair costs two OS threads until every handle of an end is dropped.
+- `accept_bi` is not cancel-safe once the broker has handed it a stream.

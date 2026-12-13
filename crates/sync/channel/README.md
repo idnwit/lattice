@@ -36,8 +36,16 @@ threads or async tasks and drive every value explicitly.
   when the replica is embedded (for example a deck bridge exposing
   `handle_replica_input` and `poll_replica_output`). The link yields
   `ChannelOpened`, frames in transport order with each frame's outputs routed
-  before the next frame, then `ChannelClosed` once. `serve_replica` is this
-  pair joined in one future.
+  before the next frame, then `ChannelClosed` once. Peer EOF and read errors
+  travel behind every earlier frame; the driver acts on them only after the
+  link acknowledges, so every forwarded frame's outputs (a `resync`, a reset)
+  reach the wire first, exactly as the sequential `serve_replica` did.
+  `ReplicaLink::ready` is the cancel-safe wakeup: await it, then pump.
+  `serve_replica` drives both halves in one loop, a full link pump before
+  every driver step.
+- [`OwnerRouter::ready`] (and [`OwnerService::ready`]) is the cancel-safe
+  owner-side wakeup: it resolves on an inbound channel event or when a parked
+  output finds queue space. Local `Owner` mutation is the host's own wakeup.
 
 ## Compiling replica-side shape
 
@@ -68,10 +76,19 @@ async fn attach<C: ReliableConn>(
     replica: &mut Replica,
 ) -> Result<(), SyncChannelError> {
     let (driver, mut link) = open_replica_channel(rpc).await?;
-    // Hand `driver.serve()` to a thread or task, then from the replica owner:
-    link.pump(replica);
-    drop(driver);
-    Ok(())
+    // Run `driver.serve()` on a thread or task of the host's choice; it must
+    // outlive the loop below. Here it is simply joined with the owner loop.
+    let pump = async {
+        loop {
+            link.pump(replica);
+            if link.is_closed() {
+                return;
+            }
+            link.ready().await;
+        }
+    };
+    let (end, ()) = tokio::join!(driver.serve(), pump);
+    end.map(drop)
 }
 ```
 
@@ -178,10 +195,10 @@ in this crate.
 
 ## Current limitations
 
-The service is deliberately synchronous and does not expose a wakeup handle.
-A production host must integrate `pump()` with its existing owner-loop wakeups
-(for example, after channel-driver activity or local `apply` calls). That
-integration belongs to `crates/hosts`, not to this leaf binding.
+Pumping is deliberately synchronous. A production host awaits `ready()` in
+its owner loop alongside its own inputs and pumps after either, including
+after local `apply` calls. That integration belongs to `crates/hosts`, not to
+this leaf binding.
 
 There is no owner-initiated graceful close for one individual channel because
 `lattice_sync_owner::OwnerOutput` currently has only `Message` and `Reset`.
