@@ -63,7 +63,8 @@ That is the open owner question of `docs/specs/operations/05-latticed.md`.
 
 `ProjectStore::load(data_dir)` reads `PRJ_STORE_FILE` (`projects.toml`),
 one `[[projects]]` table per record with `id`, `name`, and `folder`. An
-absent file is an empty map (PJ-43). A file that is unreadable, does not
+absent file is an empty map (PJ-43). It reads at most
+`PRJ_STORE_MAX_BYTES` (PJ-44). A file that is larger, unreadable, does not
 parse, holds a duplicate id, or fails `validate_projects_v1` is a
 `ProjectStoreError` and the worker stops (PJ-42).
 

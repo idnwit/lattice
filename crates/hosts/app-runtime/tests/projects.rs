@@ -13,7 +13,8 @@ use std::sync::Arc;
 
 use common::{World, built_in, runtime, runtime_with_entropy};
 use lattice_app_runtime::{
-    FolderCheck, FolderProbe, PRJ_STORE_FILE, ProjectStore, WorkerRuntime, canonical_dir,
+    FolderCheck, FolderProbe, PRJ_STORE_FILE, PRJ_STORE_MAX_BYTES, ProjectStore, WorkerRuntime,
+    canonical_dir,
 };
 use lattice_app_service::Entropy;
 use lattice_package_cache::{MemoryStore, PackageCache};
@@ -181,6 +182,22 @@ fn a_corrupt_store_fails_to_load() {
         std::fs::write(dir.path().join(PRJ_STORE_FILE), text).expect("write");
         assert!(ProjectStore::load(dir.path()).is_err(), "case={name}");
     }
+}
+
+// PJ-44: a store past PRJ_STORE_MAX_BYTES stops start, even when its
+// records would parse.
+#[test]
+fn an_oversized_store_fails_to_load() {
+    let dir = tempfile::tempdir().expect("data dir");
+    let record = format!("[[projects]]\nid = \"{STORED}\"\nname = \"w\"\nfolder = \"/w\"\n");
+    let padding = "#".repeat(PRJ_STORE_MAX_BYTES);
+    std::fs::write(
+        dir.path().join(PRJ_STORE_FILE),
+        format!("{record}{padding}\n"),
+    )
+    .expect("write");
+    let error = ProjectStore::load(dir.path()).expect_err("oversized");
+    assert_eq!(error.code(), "project_store.too_large", "case=too large");
 }
 
 // SP-123, PJ-41: a restarted worker serves the same records under a fresh
