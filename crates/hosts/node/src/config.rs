@@ -11,7 +11,16 @@ use std::path::{Path, PathBuf};
 pub struct NodeOptions {
     data_dir: PathBuf,
     bind: SocketAddr,
-    relay: SocketAddr,
+    relay: Relay,
+}
+
+/// Where the relay endpoint comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Relay {
+    /// An explicit endpoint, such as the development `--relay` (DCLI-3).
+    Explicit(SocketAddr),
+    /// The startup config's `[relay] addr`; absent means none (PAIR-39).
+    Configured,
 }
 
 impl NodeOptions {
@@ -22,7 +31,20 @@ impl NodeOptions {
         Self {
             data_dir,
             bind,
-            relay,
+            relay: Relay::Explicit(relay),
+        }
+    }
+
+    /// Like [`Self::new`], with the relay endpoint read from the startup
+    /// config snapshot's optional `[relay] addr` (PAIR-36, PAIR-41). Without
+    /// one the node registers with no relay (PAIR-39) and reaches peers over
+    /// direct chains only.
+    #[must_use]
+    pub const fn configured(data_dir: PathBuf, bind: SocketAddr) -> Self {
+        Self {
+            data_dir,
+            bind,
+            relay: Relay::Configured,
         }
     }
 
@@ -38,9 +60,9 @@ impl NodeOptions {
         self.bind
     }
 
-    /// Configured relay endpoint.
+    /// Source of the relay endpoint.
     #[must_use]
-    pub(crate) const fn relay(&self) -> SocketAddr {
+    pub(crate) const fn relay(&self) -> Relay {
         self.relay
     }
 }

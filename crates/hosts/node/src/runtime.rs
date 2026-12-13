@@ -18,7 +18,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
-use crate::config::NodeOptions;
+use crate::config::{NodeOptions, Relay};
 
 /// Maximum idle owner-loop wait. Command submissions can wake the owner sooner.
 pub(crate) const NODE_TICK: Duration = Duration::from_millis(10);
@@ -61,13 +61,16 @@ impl NodeRuntime {
     pub fn start(options: &NodeOptions) -> Result<NodeHandle, NodeError> {
         let config = load_config(options.data_dir())?;
         let key = load_or_create_identity(options.data_dir())?;
-        let mut engine = HybridEngine::from_key(
-            key.clone(),
-            HybridConfig {
-                relay: options.relay(),
-            },
-            entropy_source()?,
-        );
+        let relay = match options.relay() {
+            Relay::Explicit(relay) => Some(relay),
+            Relay::Configured => config.relay(),
+        };
+        let mut engine = match relay {
+            Some(relay) => {
+                HybridEngine::from_key(key.clone(), HybridConfig { relay }, entropy_source()?)
+            }
+            None => HybridEngine::without_relay(key.clone(), entropy_source()?),
+        };
         install_startup(&mut engine, &config)?;
         let io = UdpIo::bind(options.bind())?;
         install_local_candidate(&mut engine, options.bind(), io.local_addr());
