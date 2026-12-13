@@ -3,7 +3,9 @@
 Worker binding of one `lattice-app-host::AppHost` to the two wire surfaces of
 `docs/specs/app_sdk/15-wasm-runtime-host.md`: app intent calls under the
 `app` method prefix (PM-7) and the sync channels serving `/instances` and
-every `/instances/<iid>/state` stream.
+every `/instances/<iid>/state` stream. It also serves the pane-mode
+lifecycle methods `instance.create` and `instance.close` of
+`docs/specs/app_sdk/00-instance-rpc.md`.
 
 The service owns the host, one `lattice-sync-channel::OwnerRouter`, and a
 bounded intent queue of `(method, payload, oneshot reply)`. It owns no
@@ -13,12 +15,15 @@ sync channel driver, and calls `pump()` from the one owner loop.
 
 ## Interface
 
-- `AppService::new(host)` wraps a host; `host_mut()` registers packages and
-  starts instances.
+- `AppService::new(host)` wraps a host; `host_mut()` registers packages,
+  reconciles, and starts instances. New pane `iid`s and state-stream
+  incarnations come from the OS random source (SP-73);
+  `AppService::with_entropy(host, entropy)` injects a deterministic source
+  for tests.
 - `register(&mut MethodRouter)` installs the `app` unary prefix handler.
   The handler forwards the full method and raw payload and answers with the
   canonical `IntentResult` bytes; a host `None` resets the call (PM-9,
-  WH-14).
+  WH-14). It also installs `instance.create` and `instance.close`.
 - `accept_sync(channel)` returns the explicit `OwnerChannel` driver.
 - `pump()` is synchronous and nonblocking: it routes sync events, then
   answers up to `APP_INTENT_QUEUE_LEN` queued intents. Each commit happens
@@ -27,6 +32,20 @@ sync channel driver, and calls `pump()` from the one owner loop.
   the deck first (WH-44).
 - `ready().await` is the cancel-safe wakeup for queued intents and sync
   events.
+
+## Instance methods
+
+| Call | Owner action | Rule |
+|---|---|---|
+| Non-canonical request | Reset in the handler; the owner never sees it | IR-9 |
+| `instance.create` | `AppHost::create_pane_instance` with a random `iid` and incarnation; IR-20 refusals map to `InstanceError` | IR-11, IR-20 |
+| Random `iid` already taken | Draw again, at most `MAX_IID_DRAWS` (4) times | ID-25 |
+| Host failure, entropy failure, draws spent | Reset: no instance exists | RPC-19 |
+| `instance.close` | Commit phase `closing`, answer `ok`, then retire the runner and stream and remove the record; a bound replica channel resets | IR-16, IR-17, SP-104 |
+| Close of an absent, invalid, or scoped `iid` | `unknown_instance` or `not_pane_mode` | IR-10, IR-14 |
+
+The project set is the host's reconciled set. R5 has no project records,
+so tests reconcile one fixture project (ROADMAP R5).
 
 ## Owner loop
 
@@ -60,7 +79,8 @@ where
 
 ## Bounds
 
-The private `APP_INTENT_QUEUE_LEN` (64) bounds intents between handlers and
-the owner. A full
+The private `APP_INTENT_QUEUE_LEN` (64) bounds intents and
+`INSTANCE_RPC_QUEUE_LEN` (16) bounds instance calls between handlers and
+the owner; one pump answers at most that many of each. A full
 queue backpressures handlers with `send().await`; nothing is dropped. Sync
 queue bounds belong to `lattice-sync-channel`.

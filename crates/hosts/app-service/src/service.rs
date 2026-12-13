@@ -1,11 +1,18 @@
 //! The single-owner worker app service.
 
+use bytes::Bytes;
 use lattice_app_host::AppHost;
 use lattice_reliable_contract::{ReliableRecvStream, ReliableSendStream};
 use lattice_rpc::{Channel, MethodRouter};
 use lattice_sync_channel::{OwnerChannel, OwnerPump, OwnerRouter, SyncChannelError};
 use tokio::sync::mpsc;
 
+use lattice_workspace::encode_canonical;
+
+use crate::instance::{
+    Entropy, INSTANCE_RPC_QUEUE_LEN, InstanceCall, InstanceRequest, begin_close, create,
+    os_entropy, register_handlers,
+};
 use crate::intent::{APP_INTENT_QUEUE_LEN, IntentRequest, register_handler};
 
 /// Work performed by one [`AppService::pump`].
@@ -13,6 +20,8 @@ use crate::intent::{APP_INTENT_QUEUE_LEN, IntentRequest, register_handler};
 pub struct ServicePump {
     /// Intent calls answered or reset.
     pub intents: usize,
+    /// `instance.create` and `instance.close` calls answered or reset.
+    pub instance_calls: usize,
     /// Inbound sync channel events handed to the owner engine.
     pub sync_events: usize,
     /// Owner outputs routed to sync channel drivers.
@@ -37,19 +46,36 @@ pub struct AppService {
     intents: mpsc::Receiver<IntentRequest>,
     sender: mpsc::Sender<IntentRequest>,
     pending: Option<IntentRequest>,
+    instance_calls: mpsc::Receiver<InstanceRequest>,
+    instance_sender: mpsc::Sender<InstanceRequest>,
+    pending_instance: Option<InstanceRequest>,
+    entropy: Entropy,
 }
 
 impl AppService {
     /// Wraps a host; register packages and start instances through
-    /// [`Self::host_mut`].
+    /// [`Self::host_mut`]. New pane-mode `iid`s and state-stream
+    /// incarnations come from the operating-system random source (SP-73).
     pub fn new(host: AppHost) -> Self {
+        Self::with_entropy(host, os_entropy())
+    }
+
+    /// Wraps a host with an injected random source for `iid`s and
+    /// state-stream incarnations; it must be random, never a per-process
+    /// counter (SP-73).
+    pub fn with_entropy(host: AppHost, entropy: Entropy) -> Self {
         let (sender, intents) = mpsc::channel(APP_INTENT_QUEUE_LEN);
+        let (instance_sender, instance_calls) = mpsc::channel(INSTANCE_RPC_QUEUE_LEN);
         Self {
             host,
             router: OwnerRouter::new(),
             intents,
             sender,
             pending: None,
+            instance_calls,
+            instance_sender,
+            pending_instance: None,
+            entropy,
         }
     }
 
@@ -66,7 +92,8 @@ impl AppService {
         &mut self.host
     }
 
-    /// Registers the `app` unary prefix on `router`.
+    /// Registers the `app` unary prefix, `instance.create`, and
+    /// `instance.close` on `router`.
     ///
     /// Dispatch accepted calls through that router on any executor; each
     /// handler awaits this service's answer.
@@ -75,6 +102,7 @@ impl AppService {
         S: ReliableSendStream + 'static,
     {
         register_handler(router, self.sender.clone());
+        register_handlers(router, &self.instance_sender);
     }
 
     /// Accepts one inbound sync channel and returns its explicit driver.
@@ -122,25 +150,67 @@ impl AppService {
             drop(request.reply.send(result));
             pump.intents = pump.intents.saturating_add(1);
         }
+        while pump.instance_calls < INSTANCE_RPC_QUEUE_LEN {
+            let Some(request) = self.next_instance_call() else {
+                break;
+            };
+            self.answer_instance_call(request, &mut pump)?;
+            pump.instance_calls = pump.instance_calls.saturating_add(1);
+        }
         Ok(pump)
+    }
+
+    /// Answers one instance call after its commit is routed. A close
+    /// answers once phase `closing` is committed, then retires the
+    /// instance and removes its record (IR-16, IR-17).
+    fn answer_instance_call(
+        &mut self,
+        request: InstanceRequest,
+        pump: &mut ServicePump,
+    ) -> Result<(), SyncChannelError> {
+        let (response, finish) = match request.call {
+            InstanceCall::Create(call) => {
+                let response = create(&mut self.host, &call, &mut self.entropy);
+                (response.map(|ok| encode_canonical(&ok)), None)
+            }
+            InstanceCall::Close(call) => {
+                let (response, finish) = begin_close(&mut self.host, &call);
+                (Some(encode_canonical(&response)), finish)
+            }
+        };
+        pump.add_sync(self.router.pump(self.host.owner_mut())?);
+        // A dropped receiver means the caller cancelled; the commit stands.
+        drop(request.reply.send(response.map(Bytes::from)));
+        if let Some(iid) = finish {
+            self.host.finish_close(&iid);
+            pump.add_sync(self.router.pump(self.host.owner_mut())?);
+        }
+        Ok(())
     }
 
     /// Resolves when [`Self::pump`] has work: a queued intent or sync event.
     ///
     /// Cancel-safe; local host mutation is the caller's own wakeup.
     pub async fn ready(&mut self) {
-        if self.pending.is_some() {
+        if self.pending.is_some() || self.pending_instance.is_some() {
             return;
         }
         tokio::select! {
             biased;
-            // The service holds a sender, so the queue never reports closed.
+            // The service holds both senders, so neither queue reports closed.
             request = self.intents.recv() => self.pending = request,
+            request = self.instance_calls.recv() => self.pending_instance = request,
             () = self.router.ready() => {}
         }
     }
 
     fn next_intent(&mut self) -> Option<IntentRequest> {
         self.pending.take().or_else(|| self.intents.try_recv().ok())
+    }
+
+    fn next_instance_call(&mut self) -> Option<InstanceRequest> {
+        self.pending_instance
+            .take()
+            .or_else(|| self.instance_calls.try_recv().ok())
     }
 }
