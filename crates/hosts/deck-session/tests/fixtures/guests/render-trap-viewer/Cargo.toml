@@ -1,0 +1,16 @@
+[package]
+name = "fixture-render-trap-viewer"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = "=0.63.0"
+
+[profile.release]
+opt-level = 1
+debug = false
