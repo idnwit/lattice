@@ -1,4 +1,4 @@
-exports = ["view-tree", "input-events", "workspace", "wasm-runtime"]
+exports = ["view-tree", "input-events", "workspace", "wasm-runtime", "guest"]
 [[brick]]
 name = "view-tree"
 members = ["path:view-tree/"]
@@ -19,6 +19,11 @@ name = "wasm-runtime"
 members = ["path:wasm-runtime/"]
 desc = "WASM app ABI contract, validation, and invocation ordering"
 
+[[brick]]
+name = "guest"
+members = ["path:guest/"]
+desc = "Guest SDK: Runner and Viewer traits, export macros, and the WIT export boundary"
+
 [[rule]]
 from = "input-events"
 to = "view-tree"
@@ -37,6 +42,18 @@ to = "workspace"
 kinds = ["uses"]
 reason = "runtime render environments validate ID-25 references with workspace helpers"
 
+[[rule]]
+from = "guest"
+to = "view-tree"
+kinds = ["uses", "reexports"]
+reason = "the guest SDK encodes viewer trees and re-exports the view-tree contract to apps"
+
+[[rule]]
+from = "guest"
+to = "input-events"
+kinds = ["uses", "reexports"]
+reason = "the guest SDK decodes input events and re-exports the input-event contract to apps"
+
 [[link]]
 from = "input-events"
 to = "view-tree"
@@ -54,3 +71,15 @@ from = "wasm-runtime"
 to = "workspace"
 kinds = ["uses"]
 reason = "RenderEnv instance and project ids use is_valid_id_encoding"
+
+[[link]]
+from = "guest"
+to = "view-tree"
+kinds = ["uses", "reexports"]
+reason = "Viewer::render returns ViewTree; the SDK runs encode_tree and re-exports lattice-view-tree"
+
+[[link]]
+from = "guest"
+to = "input-events"
+kinds = ["uses", "reexports"]
+reason = "the viewer glue runs decode_event and re-exports lattice-input-events"

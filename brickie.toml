@@ -109,12 +109,6 @@ reason = "app-sdk contracts implement sync object schemas and validate canonical
 
 [[rule]]
 from = "apps"
-to = "app-sdk"
-kinds = ["uses"]
-reason = "demo viewers and runners use app-facing view, input, and ABI contracts"
-
-[[rule]]
-from = "apps"
 to = "sync"
 kinds = ["uses", "implements"]
 reason = "demo shared logic encodes state and implements sync object schema and stream validator traits"
@@ -174,6 +168,12 @@ from = "deck"
 to = "apps"
 kinds = ["uses"]
 reason = "the temporary demo worker and the deck viewer table load the built-in demo package"
+
+[[rule]]
+from = "apps"
+to = "app-sdk"
+kinds = ["uses", "implements"]
+reason = "demo viewers and runners use app-facing view, input, and ABI contracts and implement the guest SDK Runner and Viewer traits"
 
 [[link]]
 from = "pairing"
@@ -304,12 +304,6 @@ from = "app-sdk"
 to = "sync/state"
 kinds = ["uses", "implements"]
 reason = "workspace contracts implement Node object schemas and stream validators; wasm-runtime decodes canonical root state nodes"
-
-[[link]]
-from = "apps"
-to = "app-sdk"
-kinds = ["uses"]
-reason = "demo app builds view trees and decodes input events through app-sdk contracts"
 
 [[link]]
 from = "apps"
@@ -490,3 +484,9 @@ from = "deck"
 to = "sync/channel"
 kinds = ["uses"]
 reason = "the temporary demo worker runs the OwnerChannel drivers AppService returns"
+
+[[link]]
+from = "apps"
+to = "app-sdk"
+kinds = ["uses", "implements"]
+reason = "demo app builds view trees and decodes input events through app-sdk contracts; its guests implement lattice-app-guest Runner and Viewer"

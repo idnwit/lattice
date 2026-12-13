@@ -5,6 +5,7 @@ members = [
     "crates/app-sdk/input-events",
     "crates/app-sdk/workspace",
     "crates/app-sdk/wasm-runtime",
+    "crates/app-sdk/guest",
     "crates/apps/demo/common",
     "crates/apps/demo/runner",
     "crates/apps/demo/viewer",
@@ -94,6 +95,7 @@ lattice-sync-owner = { path = "crates/sync/owner" }
 lattice-sync-replica = { path = "crates/sync/replica" }
 lattice-node = { path = "crates/hosts/node" }
 lattice-wasm-runtime = { path = "crates/app-sdk/wasm-runtime" }
+lattice-app-guest = { path = "crates/app-sdk/guest" }
 lattice-wasm-engine = { path = "crates/hosts/wasm-engine" }
 lattice-deck-model = { path = "crates/hosts/deck-model" }
 lattice-deck-session = { path = "crates/hosts/deck-session" }

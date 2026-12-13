@@ -3476,6 +3476,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-app-guest"
+version = "0.1.0"
+dependencies = [
+ "lattice-input-events",
+ "lattice-sync-state",
+ "lattice-view-tree",
+ "wit-bindgen 0.63.0",
+]
+
+[[package]]
 name = "lattice-app-host"
 version = "0.1.0"
 dependencies = [
