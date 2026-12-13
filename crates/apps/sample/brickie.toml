@@ -1,0 +1,15 @@
+exports = ["package"]
+[[brick]]
+name = "runner"
+members = ["path:runner/"]
+desc = "WASM runner world guest of the test-only sample pane app"
+
+[[brick]]
+name = "viewer"
+members = ["path:viewer/"]
+desc = "WASM viewer world guest of the test-only sample pane app"
+
+[[brick]]
+name = "package"
+members = ["path:package/"]
+desc = "Committed runner and viewer components and identity of the test-only sample pane app"
