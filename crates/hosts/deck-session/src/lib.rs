@@ -3,8 +3,10 @@
 mod directory;
 mod error;
 mod fetch;
+mod jobs;
 mod link;
 mod queue;
+mod serve;
 mod session;
 mod slot;
 mod task;
@@ -12,6 +14,10 @@ mod viewers;
 
 pub use error::{InputOutcome, SessionInputError};
 pub use queue::{DECK_INTENT_QUEUE_LEN, INTENT_APP_ERROR, INTENT_QUEUE_FULL, INTENT_RESET};
+pub use serve::DeckPackages;
 pub use session::DeckSession;
 pub use task::DeckTask;
-pub use viewers::{AppSchema, CompileViewer, DeckViewer, FetchTimer, ViewerPackages};
+pub use viewers::{
+    AppSchema, CompileViewer, DECK_MAX_CACHE_BYTES, DECK_MAX_CACHED_PACKAGES, DeckViewer,
+    FetchTimer, SendViewerFactory, ViewerPackages,
+};

@@ -5,6 +5,7 @@ mod attach;
 use std::collections::BTreeMap;
 use std::task::{Context, Poll};
 
+use lattice_app_package::Package;
 use lattice_deck_bridge::InputError;
 use lattice_deck_model::{
     DeckModel, DeckModelError, InputRoute, LinkState, ShellFrame, ShellInput, WorkerConfig,
@@ -22,12 +23,13 @@ use lattice_workspace::{
 
 use crate::directory::{Entry, entries};
 use crate::error::{InputOutcome, SessionInputError};
-use crate::fetch::{Fetches, offer_inventory};
+use crate::fetch::offer_inventory;
+use crate::jobs::Jobs;
 use crate::link::LinkSlot;
 use crate::queue::{INTENT_QUEUE_FULL, intent_label};
 use crate::slot::InstanceSlot;
 use crate::task::{DeckTask, call_intent, open_link};
-use crate::viewers::{AppSchema, ViewerPackages};
+use crate::viewers::{AppSchema, SendViewerFactory, ViewerPackages};
 
 /// Schema version of `/instances` (ID-20).
 const DIRECTORY_SCHEMA_VERSION: u32 = 1;
@@ -43,8 +45,10 @@ pub struct DeckSession<C> {
     worker: WorkerId,
     model: DeckModel,
     viewers: ViewerPackages,
-    /// Viewer package fetches of this connection (PP-66..69).
-    fetches: Fetches,
+    /// Viewer package fetches of this connection (PP-66..69, PP-77).
+    fetches: Jobs<(Package, usize)>,
+    /// Viewer compiles of this connection, off the owner (PP-76).
+    compiles: Jobs<SendViewerFactory>,
     directory: Replica,
     directory_link: LinkSlot,
     directory_seen: Option<ResumePoint>,
@@ -139,7 +143,8 @@ where
             worker: id,
             model,
             viewers,
-            fetches: Fetches::default(),
+            fetches: Jobs::default(),
+            compiles: Jobs::default(),
             directory: directory_replica(),
             directory_link,
             directory_seen: None,
@@ -181,11 +186,11 @@ where
         self.directory_link
             .pump_with(&mut self.directory, Replica::handle, Replica::poll_output);
         let mut changed = self.sync_directory();
-        changed |= self.finish_fetch();
+        changed |= self.finish_jobs();
         if std::mem::take(&mut self.attachments_stale) {
             self.reconcile_attachments();
         }
-        self.start_fetch();
+        self.start_jobs();
         self.resubscribe_closed();
         for (iid, slot) in &mut self.instances {
             slot.pump_replica();
@@ -212,6 +217,7 @@ where
         // Poll every source so each registers the waker before sleeping.
         let mut ready = self.directory_link.poll_ready(cx).is_ready();
         ready |= self.fetches.poll_ready(cx).is_ready();
+        ready |= self.compiles.poll_ready(cx).is_ready();
         for slot in self.instances.values_mut() {
             ready |= slot.poll_ready(cx).is_ready();
         }

@@ -9,6 +9,7 @@ use std::future::{Future, poll_fn};
 use std::pin::pin;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::mpsc::{RecvTimeoutError, sync_channel};
 use std::task::Poll;
 use std::thread;
 use std::time::Duration;
@@ -17,10 +18,12 @@ use gpui::{App, AppContext as _, Context, Entity, WeakEntity};
 use lattice_app_package::Package;
 use lattice_deck_gpui::{DeckView, Delivery, InputSink, SinkReply};
 use lattice_deck_model::{LinkPath, LinkState, ShellFrame, ShellInput, WorkerId};
-use lattice_deck_session::{AppSchema, DeckSession, DeckTask, ViewerPackages};
+use lattice_deck_session::{
+    AppSchema, CompileViewer, DeckPackages, DeckSession, DeckTask, ViewerPackages,
+};
 use lattice_demo_package::{APP_ID, PACKAGE_BYTES, SCHEMA_VERSION, demo_registry};
-use lattice_reliable_memory::MemoryConn;
-use lattice_rpc::RpcConn;
+use lattice_reliable_memory::{MemoryConn, MemorySendStream};
+use lattice_rpc::{Incoming, MethodRouter, RpcConn};
 use lattice_wasm_engine::{EngineLimits, WasmEngine};
 use tokio::sync::{mpsc, oneshot};
 
@@ -35,6 +38,8 @@ const KICK_QUEUE_LEN: usize = 1;
 /// Owner of the deck session and the handle of the view it feeds.
 pub(crate) struct DeckHost {
     session: DeckSession<MemoryConn>,
+    /// Methods the worker calls on the deck: `pkg.get` (PP-74).
+    methods: Rc<MethodRouter<MemorySendStream>>,
     view: Option<WeakEntity<DeckView>>,
     /// The frame last handed to the view.
     shown: ShellFrame,
@@ -57,11 +62,14 @@ impl DeckHost {
             rtt_ms: 0,
         };
         let engine = WasmEngine::new(EngineLimits::default())?;
-        let compile = Box::new(move |module: &[u8]| {
+        let compile: CompileViewer = Arc::new(move |module: &[u8]| {
             let viewer = engine.compile_viewer(module).ok()?;
             Some(Arc::new(viewer) as _)
         });
-        let mut viewers = ViewerPackages::new(compile, Box::new(sleep));
+        let embedded = DeckPackages::new([&Package::decode(PACKAGE_BYTES)?]);
+        let mut methods = MethodRouter::new();
+        embedded.register(&mut methods);
+        let mut viewers = ViewerPackages::new(compile, Box::new(sleep), embedded);
         viewers.register_schema(
             APP_ID,
             AppSchema {
@@ -69,12 +77,12 @@ impl DeckHost {
                 registry: demo_registry,
             },
         );
-        viewers.embed(Package::decode(PACKAGE_BYTES)?);
         let mut session = DeckSession::new(rpc, worker, DEMO_WORKER, link, viewers);
         session.ingest_workspace(&fixtures::workspace())?;
         Ok(Self {
             shown: session.frame(),
             session,
+            methods: Rc::new(methods),
             view: None,
             kick: None,
         })
@@ -153,16 +161,22 @@ impl DeckHost {
 
 /// A viewer fetch deadline (PP-68) on its own thread: session tasks run on
 /// GPUI's executor, which has no timer reachable before the app starts.
+///
+/// Dropping the future, as a finished fetch does, ends the thread at once.
 fn sleep(duration: Duration) -> DeckTask {
     let (done, fired) = oneshot::channel::<()>();
+    let (cancel, cancelled) = sync_channel::<()>(0);
     let spawned = thread::Builder::new()
         .name("fetch-deadline".to_owned())
         .spawn(move || {
-            thread::sleep(duration);
-            // A dropped receiver means the fetch already finished.
-            done.send(()).ok();
+            if cancelled.recv_timeout(duration) == Err(RecvTimeoutError::Timeout) {
+                // A dropped receiver means the fetch already finished.
+                done.send(()).ok();
+            }
         });
     Box::pin(async move {
+        // Held until the deadline fires or the fetch drops this future.
+        let _cancel = cancel;
         // Without a timer thread the deadline never fires; the fetch then
         // ends only with its call.
         if spawned.is_err() || fired.await.is_err() {
@@ -196,11 +210,20 @@ pub(crate) fn start(host: DeckHost, watch: RpcConn<MemoryConn>, cx: &mut App) ->
     })
     .detach();
     let watched = host.clone();
+    let methods = Rc::clone(&host.read(cx).methods);
     cx.spawn(async move |cx| {
         let code = loop {
             match watch.accept().await {
-                // The R4 worker opens nothing toward the deck; drop it.
-                Ok(incoming) => drop(incoming),
+                Ok(Incoming::Call(call)) => {
+                    let methods = Rc::clone(&methods);
+                    cx.spawn(async move |_| {
+                        // A failed dispatch resets that call only.
+                        drop(methods.dispatch(call).await);
+                    })
+                    .detach();
+                }
+                // The deck serves no sync channel; dropping it ends it.
+                Ok(Incoming::Channel(channel)) => drop(channel),
                 Err(error) => break error.code(),
             }
         };

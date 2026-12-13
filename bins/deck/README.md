@@ -14,14 +14,14 @@ GPUI deck binary for R4 ([D67](../../docs/architecture/decisions.md)). It runs t
 1. `DeckView` input goes to the session through the `InputSink`; the reply carries the next frame.
 2. Session driver tasks run on GPUI's background executor.
 3. One foreground task waits on `DeckSession::ready` or an input kick, pumps, and pushes changed frames with `DeckView::set_frame`.
-4. A second foreground task watches the connection; when it closes, the worker link turns `offline`.
+4. A second foreground task accepts the worker's calls, dispatching `pkg.get` to the embedded packages, and turns the worker link `offline` when the connection closes.
 
 ## Temporary parts
 
 - `demo_worker` is the R4 boundary of exit criterion 5: the deck sees only `connect()`. R6 replaces it with a real node connection.
 - The demo instance is a worker singleton with the constant id `DEMO_IID` and incarnation 1. R5 allocates ids (ID-25).
 - The deck ingests a fixture `/workspace`; `/instances` and the instance state are synced for real.
-- The deck embeds the demo package and selects its viewer by the directory record's package id (PP-46). The demo worker projects that canonical id but serves no `pkg` methods; the deck's `pkg.inventory` offer is reset and ignored until WP9 wires provisioning.
+- The deck embeds the demo package and selects its viewer by the directory record's package id (PP-46). The demo worker projects that canonical id but serves no `pkg` methods; the deck's `pkg.inventory` offer is reset and ignored until WP9 wires provisioning. The deck answers the worker's `pkg.get` for its embedded package (PP-74).
 
 ## Run and capture
 

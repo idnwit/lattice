@@ -44,7 +44,7 @@ desc = "Worker binding of the app host to app intent RPC and sync channels"
 [[brick]]
 name = "deck-session"
 members = ["path:deck-session/"]
-desc = "Deck binding of the deck model and per-instance bridges to sync replicas and intent RPC"
+desc = "Deck binding of the deck model and per-instance bridges to sync replicas and intent RPC, and the deck role of the pkg methods"
 
 [[brick]]
 name = "deck-gpui"
@@ -59,7 +59,7 @@ desc = "Worker package cache: verified content-addressed install, PP-41 bounds, 
 [[brick]]
 name = "package-service"
 members = ["path:package-service/"]
-desc = "Binding of the pkg inventory and transfer methods: the worker desired inventory and cache provisioning, and the deck built-in package offer and viewer fetch"
+desc = "Worker binding of the pkg inventory and transfer methods: the desired inventory, cache provisioning, and pkg.get serving"
 
 [[rule]]
 from = "deck-bridge"

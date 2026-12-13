@@ -1,5 +1,5 @@
-//! Viewer selection by package id and the viewer fetches of one session
-//! (PP-46, PP-48, PP-49, PP-59..69).
+//! Viewer selection by package id, and the viewer fetches and compiles of
+//! one session (PP-46, PP-48, PP-49, PP-59..77).
 
 use std::sync::Arc;
 
@@ -20,53 +20,74 @@ impl<C> DeckSession<C>
 where
     C: ReliableConn + Clone + Sync + 'static,
 {
-    /// Applies a finished viewer fetch; returns whether attachments change.
-    pub(super) fn finish_fetch(&mut self) -> bool {
-        let Some(fetched) = self.fetches.take_finished() else {
-            return false;
-        };
-        if let Some(package) = fetched {
-            self.viewers.install(package);
+    /// Applies a finished fetch or compile; returns whether attachments
+    /// change.
+    pub(super) fn finish_jobs(&mut self) -> bool {
+        let mut finished = false;
+        if let Some(fetch) = self.fetches.take_finished() {
+            finished = true;
+            if let Some((package, len)) = fetch.result {
+                // PP-70: only a package matching the asking record is cached.
+                let matches = package.manifest().id() == fetch.app;
+                if !matches || !self.viewers.install(package, len) {
+                    self.fetches.fail(fetch.id);
+                }
+            }
+        }
+        if let Some(compile) = self.compiles.take_finished() {
+            finished = true;
+            self.viewers
+                .compiled(compile.id, &compile.app, compile.result);
         }
         // Waiting instances attach, or a failure shows the placeholder.
-        self.attachments_stale = true;
-        true
+        self.attachments_stale |= finished;
+        finished
     }
 
-    /// Starts the next waiting viewer fetch when none is in flight (PP-66).
-    pub(super) fn start_fetch(&mut self) {
-        let Some(id) = self.fetches.next() else {
-            return;
-        };
-        let deadline = self.viewers.timer(PKG_FETCH_DEADLINE);
-        let rpc = RpcConn::new(self.rpc.conn().clone());
-        let (reply, task) = fetch_package(rpc, id, deadline);
-        self.fetches.start(id, reply);
-        self.tasks.push(task);
+    /// Starts the next waiting fetch and compile when none is in flight
+    /// (PP-66, PP-76).
+    pub(super) fn start_jobs(&mut self) {
+        if let Some((id, app)) = self.fetches.next() {
+            let deadline = self.viewers.timer(PKG_FETCH_DEADLINE);
+            let rpc = RpcConn::new(self.rpc.conn().clone());
+            let (reply, task) = fetch_package(rpc, id, deadline);
+            self.fetches.start(id, app, reply);
+            self.tasks.push(task);
+        }
+        if let Some((id, app)) = self.compiles.next() {
+            match self.viewers.compile_task(&id) {
+                Some((reply, task)) => {
+                    self.compiles.start(id, app, reply);
+                    self.tasks.push(task);
+                }
+                None => self.compiles.fail(id),
+            }
+        }
     }
 
     /// The ready viewer of a record's package (PP-46), or `None` while its
-    /// fetch is pending (PP-62) or after the unavailable placeholder is set.
+    /// fetch or compile is pending (PP-62) or after the unavailable
+    /// placeholder is set.
     fn viewer_for(&mut self, iid: &InstanceId, entry: &Entry) -> Option<DeckViewer> {
-        let lookup = match PackageId::parse(&entry.package) {
-            Ok(id) if self.fetches.failed(&id) => Lookup::Unavailable,
-            Ok(id) => match self.viewers.lookup(&entry.app, &id) {
-                Lookup::Missing => {
-                    self.fetches.request(id);
-                    return None;
-                }
-                lookup => lookup,
-            },
-            Err(_) => Lookup::Unavailable,
+        let Ok(id) = PackageId::parse(&entry.package) else {
+            return self.unavailable(iid);
         };
-        match lookup {
-            Lookup::Ready(viewer) => Some(viewer),
-            Lookup::Missing | Lookup::Unavailable => {
-                // PP-48: render the unavailable placeholder.
-                drop(self.model.set_viewer_unavailable(&self.worker, iid, true));
-                None
-            }
+        if self.fetches.failed(&id) || self.compiles.failed(&id) {
+            return self.unavailable(iid);
         }
+        let pending = match self.viewers.lookup(&entry.app, &id) {
+            Lookup::Ready(viewer) => return Some(viewer),
+            Lookup::Missing => self.fetches.request(id, &entry.app),
+            Lookup::Compile => self.compiles.request(id, &entry.app),
+            Lookup::Unavailable => false,
+        };
+        if pending { None } else { self.unavailable(iid) }
+    }
+
+    /// PP-48: renders the unavailable placeholder.
+    fn unavailable(&mut self, iid: &InstanceId) -> Option<DeckViewer> {
+        drop(self.model.set_viewer_unavailable(&self.worker, iid, true));
+        None
     }
 
     pub(super) fn attach(&mut self, iid: InstanceId, entry: &Entry) {

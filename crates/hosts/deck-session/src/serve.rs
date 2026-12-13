@@ -1,15 +1,23 @@
-//! The deck side of the `pkg` methods: built-in packages offered and served.
+//! The deck's embedded packages: offered in `pkg.inventory` and served to
+//! the worker's `pkg.get` (PP-22, PP-45, PP-58, PP-74, PP-75).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use bytes::Bytes;
 use lattice_app_package::{
-    GetRequest, GetResponse, InventoryRequest, METHOD_GET, Package, PackageId, PkgError,
+    GetRequest, GetResponse, METHOD_GET, Package, PackageId, PkgError, decode_canonical,
+    encode_canonical,
 };
 use lattice_reliable_contract::ReliableSendStream;
-use lattice_rpc::MethodRouter;
+use lattice_rpc::{MethodRouter, RpcError};
 
-use crate::call::{decode_request, encode_response};
+/// One embedded package: decoded for viewer resolution, encoded to serve.
+#[derive(Debug)]
+struct Embedded {
+    package: Package,
+    bytes: Vec<u8>,
+}
 
 /// The deck's built-in packages (PP-22): the inventory it offers and the
 /// bytes it serves to `pkg.get`.
@@ -17,7 +25,7 @@ use crate::call::{decode_request, encode_response};
 /// Immutable after construction; handlers share it read-only.
 #[derive(Clone, Debug)]
 pub struct DeckPackages {
-    packages: Arc<BTreeMap<PackageId, Vec<u8>>>,
+    packages: Arc<BTreeMap<PackageId, Embedded>>,
 }
 
 impl DeckPackages {
@@ -27,7 +35,11 @@ impl DeckPackages {
             .into_iter()
             .map(|package| {
                 let bytes = package.encode();
-                (PackageId::of_bytes(&bytes), bytes)
+                let embedded = Embedded {
+                    package: package.clone(),
+                    bytes,
+                };
+                (package.id(), embedded)
             })
             .collect();
         Self {
@@ -40,9 +52,9 @@ impl DeckPackages {
         self.packages.keys().copied().collect()
     }
 
-    /// The `pkg.inventory` request offering every built-in package (PP-43).
-    pub fn inventory(&self) -> InventoryRequest {
-        InventoryRequest::of(&self.ids())
+    /// The embedded package `id`, decoded.
+    pub(crate) fn package(&self, id: &PackageId) -> Option<&Package> {
+        self.packages.get(id).map(|embedded| &embedded.package)
     }
 
     /// Answers one `pkg.get` from the built-in packages.
@@ -56,20 +68,27 @@ impl DeckPackages {
         };
         self.packages
             .get(&id)
-            .map_or(GetResponse::Error(PkgError::UnknownPackage), |bytes| {
-                GetResponse::Ok(bytes.clone())
+            .map_or(GetResponse::Error(PkgError::UnknownPackage), |embedded| {
+                GetResponse::Ok(embedded.bytes.clone())
             })
     }
 
-    /// Registers the deck's `pkg.get` handler on `router`.
+    /// Registers the deck's `pkg.get` handler on `router`, the router of the
+    /// calls the worker opens toward the deck (PP-74).
+    ///
+    /// A request that fails canonical decoding resets the call (PKR-8).
     pub fn register<S>(&self, router: &mut MethodRouter<S>)
     where
         S: ReliableSendStream + 'static,
     {
         let packages = self.clone();
         router.register_unary(METHOD_GET, move |payload| {
-            let answer = decode_request(&payload).map(|request| packages.get(&request));
-            async move { answer.map(|response| encode_response(&response)) }
+            let answer = decode_canonical::<GetRequest>(&payload)
+                .map(|request| Bytes::from(encode_canonical(&packages.get(&request))))
+                .map_err(|_| RpcError::InvalidState {
+                    operation: "pkg request decode",
+                });
+            async move { answer }
         });
     }
 }
@@ -96,14 +115,14 @@ mod tests {
     }
 
     #[test]
-    fn deck_get_answers_per_pkr_4_9_and_11() {
+    fn deck_get_answers_per_pp_74_pp_75_and_pkr_11() {
         let built_in = package();
         let deck = DeckPackages::new([&built_in]);
         assert_eq!(deck.ids(), [built_in.id()], "case=ids");
         assert_eq!(
-            deck.inventory().validate(),
-            Ok(vec![built_in.id()]),
-            "case=inventory"
+            deck.package(&built_in.id()),
+            Some(&built_in),
+            "case=decoded"
         );
         let GetResponse::Ok(bytes) = deck.get(&GetRequest::of(&built_in.id())) else {
             panic!("case=served");
