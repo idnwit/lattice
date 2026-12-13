@@ -382,6 +382,9 @@ mod tests {
         fn state(&self, _: NodeId) -> Option<PeerState> {
             None
         }
+        fn rtt(&self, _: NodeId) -> Option<Duration> {
+            None
+        }
         fn handle(&mut self, _: Duration, input: LinkInput) {
             self.inputs.push(input);
         }

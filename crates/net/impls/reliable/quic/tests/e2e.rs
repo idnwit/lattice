@@ -93,6 +93,10 @@ impl PeerLink for MemoryLink {
         None
     }
 
+    fn rtt(&self, _peer: NodeId) -> Option<Duration> {
+        None
+    }
+
     fn handle(&mut self, _now: Duration, input: LinkInput) {
         self.inputs.push(input);
     }

@@ -133,6 +133,12 @@ pub trait PeerLink: Send {
     /// Returns no value for a peer with no installed runtime state (CX-48).
     fn state(&self, peer: NodeId) -> Option<PeerState>;
 
+    /// Smoothed RTT of the peer's selected chain (CX-21).
+    ///
+    /// Returns no value while no chain is selected or the selected chain
+    /// has no RTT sample (CX-68).
+    fn rtt(&self, peer: NodeId) -> Option<Duration>;
+
     /// Delivers one owner input.
     fn handle(&mut self, now: Duration, input: LinkInput);
 

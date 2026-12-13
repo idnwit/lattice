@@ -50,7 +50,7 @@ Addressing follows the connectivity spec (CX-1, CX-2, CX-11, CX-29):
 | Raw datagram in/out | `DatagramIo` with `Transmit`, `DatagramEvent`, `SendOutcome` |
 | Authenticated peer datagrams | `PeerLink` with `LinkInput`, `LinkOutput` |
 | Trust and reachability | `pin`, `unpin`, `add_chains`, `remove_peer` |
-| Peer identity, state, path | `NodeId`, `PeerState`, `PathKind` |
+| Peer identity, state, path, RTT | `NodeId`, `PeerState`, `PathKind`, `PeerLink::rtt` (CX-68) |
 | Chain and peer-address text forms | `Chain`, `PeerAddr`, `dedupe_chains` |
 | Failure classes | `LinkIoError`, `LinkError`, `NodeIdHexError`, `ChainParseError`, `PeerAddrParseError` (stable `code()` strings) |
 | Payload budget | `MAX_DATAGRAM` |
@@ -196,6 +196,10 @@ impl PeerLink for MockPeerLink {
 
     fn state(&self, peer: NodeId) -> Option<PeerState> {
         self.pinned.contains_key(&peer).then_some(PeerState::Connecting)
+    }
+
+    fn rtt(&self, _peer: NodeId) -> Option<Duration> {
+        None
     }
 
     fn handle(&mut self, _now: Duration, input: LinkInput) {
