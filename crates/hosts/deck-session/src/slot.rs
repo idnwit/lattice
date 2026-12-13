@@ -31,6 +31,9 @@ pub(crate) struct InstanceSlot {
     pub(crate) live: bool,
     /// Fresh subscriptions since the state replica was last `Live`.
     resubscribes: u32,
+    /// The model already shows the unavailable placeholder for a viewer
+    /// failure; cleared once the viewer is ready again.
+    unavailable_shown: bool,
 }
 
 impl InstanceSlot {
@@ -42,6 +45,7 @@ impl InstanceSlot {
             app,
             live: true,
             resubscribes: 0,
+            unavailable_shown: false,
         }
     }
 
@@ -90,16 +94,13 @@ impl InstanceSlot {
         worker: &WorkerId,
         iid: &InstanceId,
     ) -> bool {
-        // WR-49: a failed `load` or re-creation shows the failed
-        // placeholder; other refresh outcomes are visible through `render`.
-        if matches!(
-            self.bridge.refresh_state(),
-            StateRefresh::LoadFailed { .. }
-                | StateRefresh::InstantiationFailed { .. }
-                | StateRefresh::TrapBudgetExhausted { .. }
-        ) {
-            return model.set_viewer_unavailable(worker, iid, true).is_ok();
+        // WR-49: committed state without a ready viewer means a failed
+        // `load`, `render`, or re-creation; show the unavailable placeholder.
+        let refresh = self.bridge.refresh_state();
+        if refresh != StateRefresh::NoCommittedState && !self.bridge.viewer_ready() {
+            return self.show_unavailable(model, worker, iid);
         }
+        self.unavailable_shown = false;
         if !self.bridge.render_pending() {
             return false;
         }
@@ -120,14 +121,29 @@ impl InstanceSlot {
                     nodes: Vec::new(),
                 }))
             }
-            // WR-49: a `render` trap shows the failed placeholder until a
-            // later accepted tree replaces it (WR-51).
+            // WR-49: a `render` trap shows the unavailable placeholder until
+            // a later accepted or incompatible tree replaces it (WR-51).
             Ok(RenderOutcome::RenderFailed { .. }) => {
-                return model.set_viewer_unavailable(worker, iid, true).is_ok();
+                return self.show_unavailable(model, worker, iid);
             }
             Ok(_) | Err(_) => None,
         };
         bytes.is_some_and(|bytes| model.apply_view_tree(worker, iid, &bytes).is_ok())
+    }
+
+    /// Marks the unavailable placeholder once per viewer failure; returns
+    /// whether the model changed.
+    fn show_unavailable(
+        &mut self,
+        model: &mut DeckModel,
+        worker: &WorkerId,
+        iid: &InstanceId,
+    ) -> bool {
+        if self.unavailable_shown {
+            return false;
+        }
+        self.unavailable_shown = model.set_viewer_unavailable(worker, iid, true).is_ok();
+        self.unavailable_shown
     }
 
     /// Ready when the link can pump or the in-flight call finished.
