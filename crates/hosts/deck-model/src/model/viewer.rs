@@ -8,6 +8,8 @@ use crate::error::DeckModelError;
 pub(super) struct ViewerModel {
     pub(super) baseline: Option<ViewTree>,
     pub(super) incompatible: Option<u32>,
+    /// This deck has no viewer for the instance (PP-30).
+    pub(super) unavailable: bool,
 }
 
 impl ViewerModel {
@@ -18,6 +20,7 @@ impl ViewerModel {
         let diff =
             diff_trees(self.baseline.as_ref(), &tree).map_err(DeckModelError::ReconcileFailed)?;
         self.incompatible = None;
+        self.unavailable = false;
         self.baseline = Some(tree);
         Ok(diff)
     }
@@ -64,6 +67,7 @@ mod tests {
         let mut viewer = ViewerModel {
             baseline: Some(invalid.clone()),
             incompatible: Some(7),
+            unavailable: false,
         };
         let result = viewer.accept(root_tree());
         assert!(matches!(result, Err(DeckModelError::ReconcileFailed(_))));
@@ -76,6 +80,7 @@ mod tests {
         let mut viewer = ViewerModel {
             baseline: None,
             incompatible: Some(7),
+            unavailable: false,
         };
         let diff = viewer.accept(root_tree()).expect("valid tree reconciles");
         assert!(!diff.ops.is_empty());
