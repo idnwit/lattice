@@ -1,6 +1,6 @@
 use crate::codec::{decode_postcard, encode_postcard};
 use crate::error::RpcError;
-use crate::wire::{read_frame, write_frame};
+use crate::wire::{FrameReader, write_frame};
 use bytes::Bytes;
 use lattice_reliable_contract::{ReliableRecvStream, ReliableSendStream};
 use serde::{Serialize, de::DeserializeOwned};
@@ -111,19 +111,26 @@ impl<S: ReliableSendStream> ChannelWriter<S> {
 /// Owned read half of one channel instance.
 pub struct ChannelReader<R> {
     recv: R,
+    /// The frame a dropped `read_message` left half read (RPC-36).
+    frame: FrameReader,
 }
 
 impl<R: ReliableRecvStream> ChannelReader<R> {
     pub(crate) fn new(recv: R) -> Self {
-        Self { recv }
+        Self {
+            recv,
+            frame: FrameReader::default(),
+        }
     }
 
     /// Reads the next raw frame payload; `Ok(None)` is peer finish.
     ///
     /// The payload length is capped before allocation. Finish in the middle of
-    /// a frame is a protocol failure.
+    /// a frame is a protocol failure. Cancel-safe when the stream's own reads
+    /// are: a dropped call loses no bytes and the next call resumes the frame
+    /// (RPC-36).
     pub async fn read_message(&mut self) -> Result<Option<Bytes>, RpcError> {
-        read_frame(&mut self.recv).await
+        self.frame.read(&mut self.recv).await
     }
 
     /// Reads and postcard-decodes the next owner-spec message.
