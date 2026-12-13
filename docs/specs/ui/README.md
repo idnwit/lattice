@@ -19,6 +19,7 @@ Abstract: this layer specifies the deck UI generically — chrome regions, works
 | [03-feedback.md](03-feedback.md) | Connection-state presentation, sync indicator, input-loss notices, empty states |
 | [04-extensibility.md](04-extensibility.md) | How apps reach the user: panes, chrome fragments, host views, settings, effects, chords |
 | [05-focus-composition.md](05-focus-composition.md) | Focus context states and focus-driven composition of extension regions |
+| [06-reconnect.md](06-reconnect.md) | Deck connect retry backoff and worker-binding rebuild on a new connection |
 
 ## Dependency rules
 
