@@ -7,7 +7,7 @@ use crate::error::DeckInputError;
 use crate::input::{ChromeInput, InputRoute, ShellInput, ViewerInput};
 use crate::notice::{input_label, notice_kind};
 use crate::surface::{
-    declares, eligible, find_placement, project_surface, valid_fragment, validate_widget_event,
+    declares, find_placement, project_surface, valid_fragment, validate_widget_event,
 };
 use crate::types::{FocusContext, ShellSurface};
 
@@ -53,12 +53,7 @@ impl DeckModel {
                     .ok_or(DeckInputError::UnknownChromeTarget)?;
                 let instance = find_placement(&worker.workspace, placement_id)
                     .ok_or(DeckInputError::UnknownChromeTarget)?;
-                let project = worker
-                    .directory
-                    .get(&instance)
-                    .and_then(|record| record.project().cloned());
-                worker.focus =
-                    FocusContext::new(Some(placement_id.clone()), Some(instance), project);
+                worker.focus = FocusContext::new(Some(placement_id.clone()), Some(instance));
             }
         }
         Ok(InputRoute::Chrome(chrome))
@@ -89,9 +84,7 @@ impl DeckModel {
         // that are focus-ineligible, undeclared, or shape-invalid render as
         // absent, so their nodes are absent input targets.
         if input.surface() != ShellSurface::Main {
-            if !eligible(input.instance(), record, &worker.focus)
-                || !declares(record, input.surface())
-            {
+            if !worker.eligible(input.instance(), record) || !declares(record, input.surface()) {
                 return Err(DeckInputError::AbsentTarget);
             }
             if valid_fragment(nodes.clone(), input.surface()).is_none() {

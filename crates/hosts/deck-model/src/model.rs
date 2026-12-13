@@ -12,9 +12,10 @@ use crate::frame::{
 };
 use crate::link::LinkState;
 use crate::notice::{InputNotice, NoticeKind};
-use crate::surface::{declares, eligible, fragment_has_content, project_surface, valid_fragment};
+use crate::surface::{declares, fragment_has_content, project_surface, valid_fragment};
 use crate::types::{FocusContext, InstanceRecord, ShellSurface, WorkerConfig, WorkerId};
 
+mod env;
 mod host;
 mod route;
 mod viewer;
@@ -308,10 +309,10 @@ impl DeckModel {
         let Some(worker) = self.active() else {
             return Vec::new();
         };
-        worker
+        let mut fragments: Vec<ExtensionFragment> = worker
             .directory
             .iter()
-            .filter(|(instance, record)| eligible(instance, record, &worker.focus))
+            .filter(|(instance, record)| worker.eligible(instance, record))
             .filter(|(_, record)| declares(record, surface))
             .filter_map(|(instance, record)| {
                 let nodes = self.surface_nodes(instance, surface)?;
@@ -324,7 +325,11 @@ impl DeckModel {
                     )
                 })
             })
-            .collect()
+            .collect();
+        // EX-36: app id, then instance id. The directory already iterates in
+        // instance-id order and the sort is stable.
+        fragments.sort_by(|a, b| a.app().as_bytes().cmp(b.app().as_bytes()));
+        fragments
     }
 }
 
