@@ -14,7 +14,7 @@ cargo build --release --locked \
     --target-dir "$WORK/componentize"
 ENCODER="$WORK/componentize/release/fixture-componentize"
 
-for guest in render-trap-viewer; do
+for guest in render-trap-viewer load-trap-viewer; do
     # Remap host paths so panic locations do not embed this machine's layout.
     (
         cd "guests/$guest"

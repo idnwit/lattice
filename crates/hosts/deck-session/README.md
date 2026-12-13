@@ -70,7 +70,7 @@ where
 |---|---|---|
 | Instance enters `/instances` live, app in table | Attach a bridge and open its state link | WH-20, PP-46 (interim: by app id) |
 | Instance live, app not in table | Mark the placement unavailable | PP-48 |
-| Viewer `render` traps | Mark the placement unavailable until an accepted tree | WR-49, WR-51 |
+| Viewer `load` fails or `render` traps | Mark the placement unavailable until an accepted tree | WR-49, WR-51 |
 | Instance leaves `/instances` | Drop bridge, link, and waiting intents | WS-47, WH-50 |
 | Viewer emits intents | Queue FIFO, one call in flight | WR-47, WH-46 |
 | Queue already holds `DECK_INTENT_QUEUE_LEN` | Refuse with `intent.queue_full` | WH-47, WH-48 |

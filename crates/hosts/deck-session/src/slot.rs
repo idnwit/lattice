@@ -2,7 +2,7 @@
 
 use std::task::{Context, Poll};
 
-use lattice_deck_bridge::{DeckBridge, RenderOutcome};
+use lattice_deck_bridge::{DeckBridge, RenderOutcome, StateRefresh};
 use lattice_deck_model::{DeckModel, WorkerId};
 use lattice_view_tree::{ViewTree, encode_tree};
 use lattice_wasm_runtime::RenderEnv;
@@ -90,8 +90,16 @@ impl InstanceSlot {
         worker: &WorkerId,
         iid: &InstanceId,
     ) -> bool {
-        // The refresh outcome is visible later through `render`.
-        drop(self.bridge.refresh_state());
+        // WR-49: a failed `load` or re-creation shows the failed
+        // placeholder; other refresh outcomes are visible through `render`.
+        if matches!(
+            self.bridge.refresh_state(),
+            StateRefresh::LoadFailed { .. }
+                | StateRefresh::InstantiationFailed { .. }
+                | StateRefresh::TrapBudgetExhausted { .. }
+        ) {
+            return model.set_viewer_unavailable(worker, iid, true).is_ok();
+        }
         if !self.bridge.render_pending() {
             return false;
         }
