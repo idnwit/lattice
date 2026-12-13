@@ -145,6 +145,21 @@ fn open_refuses_a_non_empty_directory_without_the_marker() {
 }
 
 #[test]
+fn a_crashed_marker_creation_does_not_block_the_next_open() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let leftover = format!("{MARKER}.tmp");
+    fs::write(temp.path().join(&leftover), b"lattice-pack").expect("leftover");
+    let store = FsStore::open(temp.path()).expect("store");
+    let (_, discarded) = PackageCache::open(store).expect("open");
+    assert!(discarded.iter().all(|item| item.reason().removes()));
+    assert_eq!(names(temp.path()), BTreeSet::from([MARKER.to_owned()]));
+    assert_eq!(
+        fs::read(temp.path().join(MARKER)).expect("marker"),
+        b"lattice-package-cache 1\n"
+    );
+}
+
+#[test]
 fn open_refuses_an_unknown_marker_format() {
     let temp = tempfile::tempdir().expect("tempdir");
     fs::write(temp.path().join(MARKER), b"lattice-package-cache 99\n").expect("marker");

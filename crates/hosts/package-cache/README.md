@@ -23,8 +23,8 @@ version selection: the `pkg` services and the reconciler drive it.
 - [`PackageCache::open`] rebuilds the index from the store (PP-9). It
   re-verifies every item in name order and returns each item it does not
   index as a [`Discarded`]. It removes only leftover temporary files and
-  package files that fail an install check (PP-56); foreign items and
-  unreadable packages stay stored (PP-57).
+  package files that fail verification (PP-56); foreign, unreadable,
+  mode-conflicting, and over-bound items stay stored (PP-38, PP-57).
 - [`PackageCache::read`] returns cached bytes for `pkg.get` after
   re-checking their hash (PKR-11). Bytes that fail are removed; a read
   error only drops the package from the index (PP-57).
@@ -41,6 +41,7 @@ Every [`CacheError`] has a stable [`code`](CacheError::code).
 ```text
 <cache directory>/
 ├─ .lattice-package-cache               marker: "lattice-package-cache 1\n", locked
+├─ .lattice-package-cache.tmp           marker being created, removed on open
 ├─ <64 lowercase hex package id>        canonical package bytes
 └─ .<id>.tmp.<pid>.<n>                  in-flight write, removed on open
 ```
