@@ -41,7 +41,7 @@ Contract tests are `#[ignore = "contract: …"]`. Implementing a body un-ignores
 | `latticed-proc` | bin (frozen) | implemented, tested (end-to-end daemon test, in-place upgrade test) | 04-worker, 14-proc-state |
 | `latticed` | bin | implemented (ships no app; WASM package loader and cache) | 04-worker, 06-apps |
 | `lattice-relay` | bin | implemented, tested (UDP loop over `RelayEngine`, localhost exchange test) | 08-infrastructure |
-| `lattice-deck-ui` | ui | implemented, tested (components, layouts, workspace pieces; gallery and PoC headless tests) | 05-deck, design-system, specs/03-sessions |
+| `lattice-deck-ui` | ui | historical NSH; removed in R4 (D67), source under `legacy/` | 05-deck, design-system, specs/03-sessions |
 | `lattice-deck` | bin | M1 PoC shell (tabs, splits, `+` menu, app picker, close confirmation, mobile pager); WASM viewers and the view-tree interpreter; links no app crate | 05-deck, specs/03-sessions |
 | `lattice` | bin | implemented (`pair`, `config`; requests over the control socket) | specs/01-pairing, specs/10-settings, specs/11-control-socket |
 
@@ -95,7 +95,7 @@ Bottom-up, one PR per crate or per sans-IO core (architecture.md, Brickie):
 4. `lattice-sync-proto` framing.
 5. `lattice-quic` `Node`, its owner loop, and `QuicTransport`.
 6. `lattice-worker` session and host; `latticed` wiring.
-7. `lattice-deck-core` links and model; `lattice-deck` composes `lattice-deck-ui` over `DeckState`.
+7. `lattice-deck-core` links and model; `lattice-deck` composed `lattice-deck-ui` over `DeckState` (historical NSH; the R4 GPUI deck is in [05-deck.md](05-deck.md)).
 
 ## Contract tests
 

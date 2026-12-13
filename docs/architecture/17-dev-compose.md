@@ -11,7 +11,7 @@ Abstract: the first PoC runs relay, worker, and a Linux deck harness as Docker C
 |---|---|---|
 | `relay` | Untrusted relay node | Runs the relay binary with bounded local state |
 | `worker` | Worker node | Runs the worker-side transport, RPC, sync, and app-runtime composition |
-| `deck` | Linux deck harness | Runs deck pairing, transport, RPC, sync, UI shell, and app hosting. The target UI is the GPUI deck ([decisions.md](decisions.md), D67); the NSH `bins/deck` harness is temporary |
+| `deck` | Linux deck harness | Runs deck pairing, transport, RPC, sync, UI shell, and app hosting. The UI is the GPUI deck `bins/deck` ([decisions.md](decisions.md), D67) |
 
 ## Filesystem layout
 
