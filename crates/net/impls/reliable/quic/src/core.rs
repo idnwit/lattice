@@ -41,6 +41,8 @@ pub(crate) struct QuicCore<L: PeerLink> {
     acceptors: VecDeque<Reply<ConnTicket>>,
     wanted: BTreeSet<NodeId>,
     redial: BTreeMap<NodeId, Duration>,
+    /// Connects waiting for a peer's re-dialed connection (RL-27).
+    redial_waiters: BTreeMap<NodeId, Vec<Reply<ConnTicket>>>,
     shutdown: bool,
     shutdown_started: Option<Duration>,
     shutdown_waiters: Vec<oneshot::Sender<()>>,
@@ -90,6 +92,7 @@ impl<L: PeerLink> QuicCore<L> {
             acceptors: VecDeque::new(),
             wanted: BTreeSet::new(),
             redial: BTreeMap::new(),
+            redial_waiters: BTreeMap::new(),
             shutdown: false,
             shutdown_started: None,
             shutdown_waiters: Vec::new(),
