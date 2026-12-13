@@ -1,3 +1,4 @@
+exports = ["demo"]
 [[brick]]
 name = "demo"
 path = "demo"

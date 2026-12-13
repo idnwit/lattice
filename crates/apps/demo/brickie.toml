@@ -1,3 +1,4 @@
+exports = ["package", "common"]
 [[brick]]
 name = "common"
 members = ["path:common/"]
