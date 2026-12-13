@@ -66,12 +66,13 @@ fn main() -> ExitCode {
 /// the app quits.
 fn run(args: Args) -> Result<(), Box<dyn Error>> {
     let data_dir = startup::data_dir(args.data_dir)?;
-    let (mut node, worker) = startup::start(data_dir, args.bind, args.relay, args.worker)?;
+    let (node, worker) = startup::start(data_dir, args.bind, args.relay, args.worker)?;
     let id = WorkerId::new(&worker.peer.to_hex()).ok_or("peer id fits a worker id")?;
     let deck = host::DeckHost::new(id, worker.title, args.relay.ip().to_string())?;
     let uplink = startup::uplink(&node, worker.peer);
     let window_size = size(px(args.width), px(args.height));
     gpui_platform::application().run(move |cx| {
+        startup::shut_down_on_quit(node, cx);
         let host = host::start(deck, uplink, cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -94,6 +95,5 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
         // One window: closing it ends the deck.
         cx.on_window_closed(|cx, _| cx.quit()).detach();
     });
-    node.shutdown()?;
     Ok(())
 }
