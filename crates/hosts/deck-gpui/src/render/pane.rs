@@ -23,6 +23,7 @@ pub(crate) fn pane(desc: &PaneDesc, ui: &mut Ui) -> Stateful<Div> {
     let target = SurfaceTarget {
         instance: desc.instance.clone(),
         surface: ShellSurface::Main,
+        placement: Some(desc.id.clone()),
     };
     let content = div()
         .flex()

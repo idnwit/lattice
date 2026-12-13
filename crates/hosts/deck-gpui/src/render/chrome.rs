@@ -26,6 +26,8 @@ pub(crate) fn title_bar(title: &TitleBarFrame) -> Div {
         .bg(color::BG_1)
         .border_b(px(HAIRLINE))
         .border_color(color::LINE)
+        // TBD: which identity copy does the title bar show? `lattice` and
+        // `/ <worker>` are interim copy carried over from `lattice-deck-ui`.
         .child(typed("lattice", typo::MONO_UI, color::FG))
         .child(meta(format!("/ {}", title.worker_title())))
         .child(div().flex_1())
@@ -163,6 +165,7 @@ fn extension_fragment(
     let target = SurfaceTarget {
         instance: fragment.instance().clone(),
         surface: surface_kind,
+        placement: None,
     };
     let nodes = describe_tree(fragment.nodes());
     div()
@@ -196,6 +199,9 @@ pub(crate) fn monogram(title: &str) -> String {
 }
 
 /// `1 fragment`, `2 fragments`.
+///
+/// TBD: does the status bar show a fragment count, and with which copy? No
+/// spec owns it; it is interim copy carried over from `lattice-deck-ui`.
 pub(crate) fn fragment_count(count: usize) -> String {
     match count {
         1 => "1 fragment".to_owned(),

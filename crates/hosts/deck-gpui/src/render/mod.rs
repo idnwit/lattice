@@ -36,6 +36,8 @@ pub(crate) struct Ui<'a, 'c> {
 /// The whole desktop frame of `docs/specs/ui/00-frame.md`.
 pub(crate) fn shell(frame: &ShellFrame, ui: &mut Ui) -> Div {
     let tools = frame.tools_panel();
+    // TBD: which section labels do the worker and tools panels use? `Worker`
+    // and `Tools` are interim; 00-frame.md names the regions only.
     let middle = div()
         .flex()
         .flex_row()
@@ -81,6 +83,8 @@ fn workspace(workspace: &WorkspaceFrame, ui: &mut Ui) -> Div {
         .min_w(px(0.0))
         .min_h(px(0.0));
     if workspace.sessions().is_empty() {
+        // TBD: what is the FB-20 empty-state copy of the workspace? `No
+        // workspace` and its detail are interim copy from `lattice-deck-ui`.
         return region.child(empty_state(
             "No workspace",
             "Placements appear here when the worker publishes them",
