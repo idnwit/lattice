@@ -341,6 +341,15 @@ impl<S: PackageStore + 'static> World<S> {
         panic!("case={case} timed out");
     }
 
+    /// Steps until `count` packages are cached. The pump that installs a
+    /// package also reconciles it, so its app is then known to the host
+    /// and `instance.create` cannot race provisioning (IR: `unknown_app`).
+    pub(crate) fn until_provisioned(&mut self, count: usize) {
+        self.until("provisioned", |world| {
+            world.worker.runtime.packages().cache().len() == count
+        });
+    }
+
     /// Steps a fixed number of rounds so in-flight work lands.
     pub(crate) fn settle(&mut self) {
         for _ in 0..200 {
