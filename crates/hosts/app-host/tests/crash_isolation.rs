@@ -12,7 +12,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use lattice_app_host::{AppHost, AppPackage, InstancePhase};
-use lattice_demo_package::{APP_ID, PACKAGE_ID, RUNNER_COMPONENT, SCHEMA_VERSION, demo_registry};
+use lattice_demo_package::{
+    APP_ID, CANONICAL_PACKAGE_ID, RUNNER_COMPONENT, SCHEMA_VERSION, demo_registry,
+};
 use lattice_sync_state::{Node, Registry};
 use lattice_wasm_engine::{EngineLimits, WasmEngine};
 use lattice_wasm_runtime::{IntentResult, MAX_CALL_TIME_MS, MAX_CONSECUTIVE_RUNNER_FAILURES};
@@ -45,7 +47,7 @@ fn shared_host() -> AppHost {
     let mut host = AppHost::new().expect("host");
     host.register_package(AppPackage {
         app_id: APP_ID.to_owned(),
-        package_id: PACKAGE_ID.to_owned(),
+        package_id: CANONICAL_PACKAGE_ID.to_owned(),
         schema_version: SCHEMA_VERSION,
         registry: demo_registry,
         runner_factory: Arc::new(demo),

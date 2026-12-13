@@ -19,7 +19,9 @@ use bytes::Bytes;
 use lattice_app_host::{AppHost, AppPackage};
 use lattice_app_service::AppService;
 use lattice_demo_common::decode_demo_state;
-use lattice_demo_package::{APP_ID, PACKAGE_ID, RUNNER_COMPONENT, SCHEMA_VERSION, demo_registry};
+use lattice_demo_package::{
+    APP_ID, CANONICAL_PACKAGE_ID, RUNNER_COMPONENT, SCHEMA_VERSION, demo_registry,
+};
 use lattice_link_contract::NodeId;
 use lattice_reliable_memory::{MemoryConn, MemoryRecvStream, MemorySendStream, conn_pair};
 use lattice_rpc::{Incoming, MethodRouter, RpcConn, RpcError};
@@ -48,7 +50,7 @@ fn demo_host() -> AppHost {
     let mut host = AppHost::new().expect("host");
     host.register_package(AppPackage {
         app_id: APP_ID.to_owned(),
-        package_id: PACKAGE_ID.to_owned(),
+        package_id: CANONICAL_PACKAGE_ID.to_owned(),
         schema_version: SCHEMA_VERSION,
         registry: demo_registry,
         runner_factory: Arc::new(runner),
