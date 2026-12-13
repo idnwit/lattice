@@ -1,0 +1,302 @@
+use lattice_app_package::{InstanceMode, Package, PackageError, Runner};
+
+use crate::{BuildError, build_package, manifest_from_toml};
+
+/// The worked example of `docs/specs/app_sdk/12-package-manifest.md`.
+const SPEC_EXAMPLE: &str = r#"
+id = "dev.lattice.example"
+version = "0.1.0"
+api = "lattice:app@1.0.0"
+instance_mode = "worker"
+runner = "wasm"
+
+[[extensions]]
+point = "workerpanel"
+"#;
+
+/// The head of a valid manifest; cases append to it.
+const HEAD: &str = r#"
+id = "dev.lattice.example"
+version = "0.1.0"
+api = "lattice:app@1.0.0"
+"#;
+
+fn with_head(rest: &str) -> String {
+    format!("{HEAD}{rest}")
+}
+
+#[test]
+fn spec_example_converts_field_by_field() {
+    let manifest = manifest_from_toml(SPEC_EXAMPLE).expect("spec example is valid");
+    assert_eq!(manifest.id(), "dev.lattice.example");
+    assert_eq!(manifest.version().to_string(), "0.1.0");
+    assert_eq!(manifest.api(), "lattice:app@1.0.0");
+    assert_eq!(manifest.instance_mode(), InstanceMode::Worker);
+    assert_eq!(manifest.runner(), Runner::Wasm);
+    assert_eq!(manifest.extension_points(), ["workerpanel".to_owned()]);
+}
+
+#[test]
+fn omitted_instance_mode_is_written_as_pane_mf_13() {
+    let manifest = manifest_from_toml(&with_head("runner = \"none\"\n")).expect("valid");
+    assert_eq!(manifest.instance_mode(), InstanceMode::Pane);
+    assert_eq!(manifest.runner(), Runner::None);
+}
+
+#[test]
+fn every_instance_mode_and_runner_spelling_converts() {
+    let cases = [
+        ("pane", "wasm", InstanceMode::Pane, Runner::Wasm),
+        ("project", "wasm", InstanceMode::Project, Runner::Wasm),
+        ("worker", "wasm", InstanceMode::Worker, Runner::Wasm),
+        ("pane", "none", InstanceMode::Pane, Runner::None),
+    ];
+    for (mode, runner, want_mode, want_runner) in cases {
+        let text = with_head(&format!(
+            "instance_mode = \"{mode}\"\nrunner = \"{runner}\"\n"
+        ));
+        let manifest = manifest_from_toml(&text).expect("valid");
+        assert_eq!(
+            (manifest.instance_mode(), manifest.runner()),
+            (want_mode, want_runner),
+            "case={mode}/{runner}"
+        );
+    }
+}
+
+#[test]
+fn authored_extensions_are_sorted_byte_wise_mf_14() {
+    let text = with_head(
+        "runner = \"wasm\"\n[[extensions]]\npoint = \"workerpanel\"\n\
+         [[extensions]]\npoint = \"statusbar\"\n[[extensions]]\npoint = \"tools\"\n",
+    );
+    let manifest = manifest_from_toml(&text).expect("valid");
+    assert_eq!(
+        manifest.extension_points(),
+        ["statusbar", "tools", "workerpanel"].map(str::to_owned)
+    );
+}
+
+fn assert_refused(cases: &[(&str, String, BuildError)]) {
+    for (name, text, want) in cases {
+        assert_eq!(manifest_from_toml(text), Err(*want), "case={name}");
+    }
+}
+
+/// Cases appended to [`HEAD`]: name, rest of the manifest, expected error.
+fn head_cases(
+    cases: &[(&'static str, &str, BuildError)],
+) -> Vec<(&'static str, String, BuildError)> {
+    cases
+        .iter()
+        .map(|(name, rest, want)| (*name, with_head(rest), *want))
+        .collect()
+}
+
+#[test]
+fn toml_syntax_and_field_set_violations_are_refused_mf_1() {
+    use BuildError::{Syntax, UnknownField};
+    assert_refused(&[("syntax", "id = ".to_owned(), Syntax)]);
+    assert_refused(&head_cases(&[
+        (
+            "duplicate key",
+            "runner = \"wasm\"\nrunner = \"wasm\"\n",
+            Syntax,
+        ),
+        (
+            "unknown key",
+            "runner = \"wasm\"\nname = \"x\"\n",
+            UnknownField,
+        ),
+        (
+            "unknown table",
+            "runner = \"wasm\"\n[package]\nx = 1\n",
+            UnknownField,
+        ),
+        (
+            "unknown extension key",
+            "runner = \"wasm\"\n[[extensions]]\npoint = \"tools\"\nicon = \"x\"\n",
+            UnknownField,
+        ),
+        (
+            "field set before capability",
+            "runner = \"wasm\"\nname = \"x\"\n[permissions]\n",
+            UnknownField,
+        ),
+    ]));
+}
+
+#[test]
+fn capability_sections_are_refused_mf_15() {
+    use BuildError::CapabilitySection;
+    assert_refused(&head_cases(&[
+        (
+            "spawn",
+            "runner = \"wasm\"\n[[spawn]]\ncmd = \"sh\"\n",
+            CapabilitySection,
+        ),
+        (
+            "settings",
+            "runner = \"wasm\"\n[settings.theme]\nkind = \"x\"\n",
+            CapabilitySection,
+        ),
+        (
+            "ports",
+            "runner = \"wasm\"\n[ports.web]\nport = 80\n",
+            CapabilitySection,
+        ),
+        (
+            "dotted ports",
+            "runner = \"wasm\"\nports.web = 80\n",
+            CapabilitySection,
+        ),
+        (
+            "permissions",
+            "runner = \"wasm\"\n[permissions]\n",
+            CapabilitySection,
+        ),
+    ]));
+}
+
+#[test]
+fn missing_or_mistyped_fields_are_refused_mf_12() {
+    use BuildError::InvalidField;
+    assert_refused(&[
+        (
+            "missing id",
+            fields_text(None, "\"0.1.0\"", "1.0.0"),
+            InvalidField,
+        ),
+        (
+            "version type",
+            fields_text(Some("a.b"), "1", "1.0.0"),
+            InvalidField,
+        ),
+        ("missing runner", HEAD.to_owned(), InvalidField),
+    ]);
+    assert_refused(&head_cases(&[
+        (
+            "unknown mode",
+            "instance_mode = \"global\"\nrunner = \"wasm\"\n",
+            InvalidField,
+        ),
+        ("unknown runner", "runner = \"js\"\n", InvalidField),
+        (
+            "extensions type",
+            "runner = \"wasm\"\nextensions = \"tools\"\n",
+            InvalidField,
+        ),
+    ]));
+}
+
+/// A manifest with a WASM runner; `version` is raw TOML, `api` the
+/// `lattice:app` version text.
+fn fields_text(id: Option<&str>, version: &str, api: &str) -> String {
+    let id = id.map(|id| format!("id = \"{id}\"\n")).unwrap_or_default();
+    format!("{id}version = {version}\napi = \"lattice:app@{api}\"\nrunner = \"wasm\"\n")
+}
+
+#[test]
+fn contract_checks_refuse_pre_release_api_and_bad_fields_mf_20() {
+    use PackageError::{InvalidApi, InvalidAppId, InvalidVersion, UnsupportedApi};
+    let cases = [
+        (
+            "pre-release api",
+            "a.b",
+            "\"0.1.0\"",
+            "1.1.0-rc.1",
+            UnsupportedApi,
+        ),
+        (
+            "api out of range",
+            "a.b",
+            "\"0.1.0\"",
+            "2.0.0",
+            UnsupportedApi,
+        ),
+        ("api malformed", "a.b", "\"0.1.0\"", "1", InvalidApi),
+        ("app id", "Dev..x", "\"0.1.0\"", "1.0.0", InvalidAppId),
+        ("version", "a.b", "\"1.0\"", "1.0.0", InvalidVersion),
+    ];
+    for (name, id, version, api, want) in cases {
+        let text = fields_text(Some(id), version, api);
+        assert_eq!(
+            manifest_from_toml(&text),
+            Err(BuildError::Package(want)),
+            "case={name}"
+        );
+    }
+}
+
+#[test]
+fn contract_checks_refuse_bad_modes_and_extensions() {
+    use BuildError::Package as Contract;
+    use PackageError::{
+        DuplicateExtension, ExtensionsWithoutRunner, ScopedModeWithoutRunner, UnknownExtensionPoint,
+    };
+    assert_refused(&head_cases(&[
+        (
+            "scoped without runner",
+            "instance_mode = \"worker\"\nrunner = \"none\"\n",
+            Contract(ScopedModeWithoutRunner),
+        ),
+        (
+            "unknown point",
+            "runner = \"wasm\"\n[[extensions]]\npoint = \"sidebar\"\n",
+            Contract(UnknownExtensionPoint),
+        ),
+        (
+            "duplicate point",
+            "runner = \"wasm\"\n[[extensions]]\npoint = \"tray\"\n[[extensions]]\npoint = \"tray\"\n",
+            Contract(DuplicateExtension),
+        ),
+        (
+            "viewer-only extension",
+            "runner = \"none\"\n[[extensions]]\npoint = \"tray\"\n",
+            Contract(ExtensionsWithoutRunner),
+        ),
+    ]));
+}
+
+#[test]
+fn capability_section_fails_before_contract_checks_mf_19() {
+    let text = "id = \"Bad\"\nversion = \"x\"\napi = \"lattice:app@1.0.0-rc.1\"\nrunner = \"wasm\"\n[[spawn]]\n";
+    assert_eq!(manifest_from_toml(text), Err(BuildError::CapabilitySection));
+}
+
+#[test]
+fn built_package_round_trips_through_decode_verified() {
+    let package = build_package(SPEC_EXAMPLE, Some(b"runner".to_vec()), b"viewer".to_vec())
+        .expect("valid package");
+    let bytes = package.encode();
+    let decoded = Package::decode_verified(&bytes, &package.id()).expect("verifies");
+    assert_eq!(decoded, package);
+    assert_eq!(decoded.runner(), Some(b"runner".as_slice()));
+    assert_eq!(decoded.viewer(), b"viewer");
+}
+
+#[test]
+fn runner_module_presence_must_match_the_manifest_mf_6() {
+    let viewer_only = with_head("runner = \"none\"\n");
+    let cases = [
+        ("wasm without module", SPEC_EXAMPLE.to_owned(), None),
+        ("none with module", viewer_only, Some(b"runner".to_vec())),
+    ];
+    for (name, text, runner) in cases {
+        assert_eq!(
+            build_package(&text, runner, b"viewer".to_vec()),
+            Err(BuildError::Package(PackageError::RunnerMismatch)),
+            "case={name}"
+        );
+    }
+}
+
+#[test]
+fn package_errors_keep_their_contract_code() {
+    let error = BuildError::Package(PackageError::UnsupportedApi);
+    assert_eq!(error.code(), PackageError::UnsupportedApi.code());
+    assert_eq!(
+        BuildError::CapabilitySection.code(),
+        "package_build.capability_section"
+    );
+}

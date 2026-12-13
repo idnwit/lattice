@@ -3517,6 +3517,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-app-package-build"
+version = "0.1.0"
+dependencies = [
+ "lattice-app-package",
+ "serde",
+ "thiserror 2.0.21",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "lattice-app-service"
 version = "0.1.0"
 dependencies = [

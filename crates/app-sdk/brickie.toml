@@ -1,4 +1,4 @@
-exports = ["view-tree", "input-events", "workspace", "wasm-runtime", "guest", "package"]
+exports = ["view-tree", "input-events", "workspace", "wasm-runtime", "guest", "package", "package-build"]
 [[brick]]
 name = "view-tree"
 members = ["path:view-tree/"]
@@ -28,6 +28,11 @@ desc = "Guest SDK: Runner and Viewer traits, export macros, and the WIT export b
 name = "package"
 members = ["path:package/"]
 desc = "Package contract: canonical manifest and package bytes, package ids, validation, and version selection"
+
+[[brick]]
+name = "package-build"
+members = ["path:package-build/"]
+desc = "Package build step: authored TOML manifest plus modules into canonical package bytes"
 
 [[rule]]
 from = "input-events"
@@ -71,6 +76,12 @@ to = "workspace"
 kinds = ["uses"]
 reason = "manifest application ids fit the instance-directory app bound"
 
+[[rule]]
+from = "package-build"
+to = "package"
+kinds = ["uses"]
+reason = "the build step validates and encodes packages through the package contract"
+
 [[link]]
 from = "input-events"
 to = "view-tree"
@@ -112,3 +123,9 @@ from = "package"
 to = "workspace"
 kinds = ["uses"]
 reason = "Manifest enforces IDIR_MAX_APP_BYTES (MF-7)"
+
+[[link]]
+from = "package-build"
+to = "package"
+kinds = ["uses"]
+reason = "build_package returns a Package from Manifest::try_new and Package::try_new"
