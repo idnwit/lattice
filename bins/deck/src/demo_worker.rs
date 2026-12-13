@@ -48,21 +48,42 @@ type Accepted = Incoming<MemorySendStream, MemoryRecvStream>;
 
 /// Starts the demo worker on its own thread and returns the deck's end.
 ///
-/// The worker closes the connection when it fails, so the deck sees the
-/// link go offline.
+/// The worker closes the connection when it stops, fails, or panics, so the
+/// deck sees the link go offline.
 ///
 /// # Errors
 ///
 /// The memory pair or the worker thread could not be created.
 pub(crate) fn connect() -> Result<RpcConn<MemoryConn>, Box<dyn Error>> {
+    spawn_worker(serve)
+}
+
+/// Runs `body` on the worker thread over the worker end of a fresh pair.
+///
+/// The connection closes when `body` returns or unwinds.
+pub(crate) fn spawn_worker(
+    body: impl FnOnce(RpcConn<MemoryConn>) + Send + 'static,
+) -> Result<RpcConn<MemoryConn>, Box<dyn Error>> {
     let (deck, worker) = conn_pair(
         NodeId::from_bytes(DECK_NODE),
         NodeId::from_bytes(WORKER_NODE),
     )?;
     thread::Builder::new()
         .name("demo-worker".to_owned())
-        .spawn(move || serve(RpcConn::new(worker)))?;
+        .spawn(move || {
+            let _closes = CloseOnDrop(RpcConn::new(worker.clone()));
+            body(RpcConn::new(worker));
+        })?;
     Ok(RpcConn::new(deck))
+}
+
+/// Closes the connection when the worker thread ends, unwinding included.
+struct CloseOnDrop(RpcConn<MemoryConn>);
+
+impl Drop for CloseOnDrop {
+    fn drop(&mut self) {
+        self.0.close(CloseReason::Done);
+    }
 }
 
 /// The demo instance id.
@@ -76,7 +97,6 @@ pub(crate) fn demo_iid() -> InstanceId {
 
 /// Runs the worker until the connection ends or the worker fails.
 fn serve(rpc: RpcConn<MemoryConn>) {
-    let closer = RpcConn::new(rpc.conn().clone());
     match Worker::start(rpc) {
         Ok(worker) => {
             if let Err(error) = worker.run() {
@@ -85,7 +105,6 @@ fn serve(rpc: RpcConn<MemoryConn>) {
         }
         Err(error) => eprintln!("lattice-deck: demo worker failed to start: {error}"),
     }
-    closer.close(CloseReason::Done);
 }
 
 /// Wakes the worker thread when any of its futures can progress.

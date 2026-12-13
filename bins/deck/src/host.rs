@@ -33,6 +33,8 @@ const KICK_QUEUE_LEN: usize = 1;
 pub(crate) struct DeckHost {
     session: DeckSession<MemoryConn>,
     view: Option<WeakEntity<DeckView>>,
+    /// The frame last handed to the view.
+    shown: ShellFrame,
     kick: Option<mpsc::Sender<()>>,
 }
 
@@ -45,7 +47,8 @@ impl DeckHost {
     /// The viewer component does not compile or the fixture is invalid.
     pub(crate) fn new(rpc: RpcConn<MemoryConn>) -> Result<Self, Box<dyn Error>> {
         let worker = WorkerId::new(DEMO_WORKER).ok_or("demo worker id is bounded")?;
-        // The in-process pair has one direct path and measures no RTT.
+        // Asserted, not measured: the in-process pair has one direct path,
+        // and nothing measures its RTT, so the chrome shows 0 ms.
         let link = LinkState::Connected {
             path: LinkPath::Direct,
             rtt_ms: 0,
@@ -64,15 +67,17 @@ impl DeckHost {
         );
         session.ingest_workspace(&fixtures::workspace())?;
         Ok(Self {
+            shown: session.frame(),
             session,
             view: None,
             kick: None,
         })
     }
 
-    /// The current shell frame.
-    pub(crate) fn frame(&self) -> ShellFrame {
-        self.session.frame()
+    /// The frame last handed to the view.
+    #[cfg(test)]
+    pub(crate) fn shown(&self) -> &ShellFrame {
+        &self.shown
     }
 
     /// Routes one input and pumps, so its queued intents start at once.
@@ -89,7 +94,9 @@ impl DeckHost {
         self.session.pump();
         self.spawn_tasks(cx);
         self.kick();
-        (delivery, self.session.frame())
+        // The view shows this frame from the sink reply.
+        self.shown = self.session.frame();
+        (delivery, self.shown.clone())
     }
 
     /// Applies available sync frames and call outcomes; pushes a changed frame.
@@ -97,7 +104,7 @@ impl DeckHost {
         let changed = self.session.pump();
         self.spawn_tasks(cx);
         if changed {
-            self.push(self.session.frame(), cx);
+            self.show(cx);
         }
     }
 
@@ -105,7 +112,7 @@ impl DeckHost {
     fn offline(&mut self, code: &'static str, cx: &mut Context<Self>) {
         // The session worker is always known to its own model.
         drop(self.session.set_link(LinkState::Offline { code }));
-        self.push(self.session.frame(), cx);
+        self.show(cx);
     }
 
     fn spawn_tasks(&mut self, cx: &mut Context<Self>) {
@@ -125,7 +132,13 @@ impl DeckHost {
         }
     }
 
-    fn push(&self, frame: ShellFrame, cx: &mut Context<Self>) {
+    /// Hands the current frame to the view when it differs from the shown one.
+    fn show(&mut self, cx: &mut Context<Self>) {
+        let frame = self.session.frame();
+        if frame == self.shown {
+            return;
+        }
+        self.shown = frame.clone();
         if let Some(view) = self.view.as_ref().and_then(WeakEntity::upgrade) {
             view.update(cx, |view, cx| view.set_frame(frame, cx));
         }
@@ -176,7 +189,8 @@ pub(crate) fn deck_view(host: &Entity<DeckHost>, cx: &mut Context<DeckView>) -> 
     let weak = cx.weak_entity();
     let frame = host.update(cx, |host, _| {
         host.view = Some(weak);
-        host.frame()
+        host.shown = host.session.frame();
+        host.shown.clone()
     });
     let routed = host.clone();
     let sink: InputSink = Rc::new(move |input, cx| {
