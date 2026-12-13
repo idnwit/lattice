@@ -28,7 +28,7 @@ flowchart LR
 | R4 | UI platform and WASM-generated UI demo | in progress |
 | R5 | WASM runtime, app runtime, and app SDK | todo |
 | R6 | First complete deck-relay-worker PoC | todo |
-| R7 | Worker stats app | blocked: app and metrics specs missing |
+| R7 | Worker stats app | todo (after R6) |
 | R8 | Project and file manager app | todo |
 | R9 | Pane and terminal app | todo |
 
@@ -216,11 +216,13 @@ This milestone proves connectivity first. It does not require the terminal, file
 
 Goal: the worker app surface gains its first useful operational app.
 
-Spec prerequisite: no worker-stats app spec or metrics capability contract exists yet. R7 cannot start until those specs land.
+Contract stack: [specs/app_sdk/00-instance-modes.md](specs/app_sdk/00-instance-modes.md), [specs/app_sdk/16-metrics.md](specs/app_sdk/16-metrics.md), [specs/app_sdk/16-metrics-encoding.md](specs/app_sdk/16-metrics-encoding.md), and [specs/apps/06-worker-stats.md](specs/apps/06-worker-stats.md).
+
+The v1 metric set is per-CPU usage, memory and swap, disk usage per mount, and load average. The worker samples every 5 s and keeps 1 h (720 samples) in memory only. Readings go stale after 3 missed samples (15 s); Linux workers only.
 
 | Step | Scope | Done when |
 |---|---|---|
-| R7.1 | Metrics spec | The metrics capability, exact metric set, retention, staleness, and worker-stats app behavior are specified |
+| R7.1 | Metrics spec | done: metric set, retention, staleness, and app behavior are specified in the contract stack |
 | R7.2 | Worker instance model | Worker-level activation and cardinality follow the app SDK contract |
 | R7.3 | Metrics capability | The worker exposes the specified metrics through a typed interface |
 | R7.4 | Metrics synchronization | Metrics replicate as typed sync state or versioned domain nodes |
@@ -234,7 +236,7 @@ Exit criteria:
 3. Gaps and stale data are visible after a reconnect.
 4. Exact metric coverage matches the app spec.
 
-TBD: exact metric set and retention window.
+Open spec questions that gate R7.3 and R7.5 live in the contract stack, including the ABI path from `/metrics` to the viewer.
 
 ## R8 — Project and file manager app
 
