@@ -3,6 +3,7 @@
 mod bounds;
 mod id;
 mod instance_rpc;
+mod project;
 mod rpc;
 mod schema;
 mod streams;
@@ -20,6 +21,11 @@ pub use id::{ID_LEN, InstanceId, is_valid_id_encoding};
 pub use instance_rpc::{
     InstanceCloseRequest, InstanceCloseResponse, InstanceCreateRequest, InstanceCreateResponse,
     InstanceError, METHOD_INSTANCE_CLOSE, METHOD_INSTANCE_CREATE,
+};
+pub use project::{
+    METHOD_PROJECT_CREATE, PRJ_MAX_FOLDER_BYTES, PRJ_MAX_NAME_BYTES, PRJ_MAX_PROJECTS,
+    PROJECTS_STREAM, ProjectCreateRequest, ProjectCreateResponse, ProjectError,
+    projects_registry_v1, validate_projects_v1,
 };
 pub use rpc::{
     METHOD_PLACEMENT_ATTACH, METHOD_PLACEMENT_DETACH, METHOD_SESSION_CREATE, METHOD_TAB_CREATE,
