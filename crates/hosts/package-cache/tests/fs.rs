@@ -78,7 +78,7 @@ fn install_writes_one_file_named_by_id_and_no_temporary_file() {
     );
 }
 
-/// The cache marker file of PP-52.
+/// The cache marker file of PP-54.
 const MARKER: &str = ".lattice-package-cache";
 
 #[test]
@@ -120,7 +120,7 @@ fn corrupt_file_on_disk_discarded_on_open() {
         .iter()
         .map(|item| item.reason().removes())
         .collect();
-    assert_eq!(removed, [true, true, false], "PP-54");
+    assert_eq!(removed, [true, true, false], "PP-56");
     assert_eq!(cache.iter().map(|(id, _)| *id).collect::<Vec<_>>(), vec![a]);
     assert_eq!(
         names(temp.path()),

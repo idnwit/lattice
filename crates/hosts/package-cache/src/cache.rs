@@ -48,7 +48,7 @@ pub enum Installed {
 /// Why [`PackageCache::open`] discarded one stored item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiscardReason {
-    /// The item is not the cache's; it stays untouched (PP-54).
+    /// The item is not the cache's; it stays untouched (PP-56).
     Foreign,
     /// The item is a leftover temporary file; it is removed.
     Temp,
@@ -63,9 +63,9 @@ pub enum DiscardReason {
 }
 
 impl DiscardReason {
-    /// Whether open removes the item (PP-54): only temporary files and
+    /// Whether open removes the item (PP-56): only temporary files and
     /// package files that fail an install check. Foreign and unreadable
-    /// items stay stored (PP-55).
+    /// items stay stored (PP-57).
     pub fn removes(self) -> bool {
         !matches!(self, Self::Foreign | Self::Unreadable)
     }
@@ -106,7 +106,7 @@ impl<S: PackageStore> PackageCache<S> {
     ///
     /// Every stored item is re-verified. Items that are not indexed are
     /// returned; only temporary files and packages failing an install check
-    /// are removed from the store (PP-54, PP-55).
+    /// are removed from the store (PP-56, PP-57).
     ///
     /// # Errors
     ///
@@ -194,7 +194,7 @@ impl<S: PackageStore> PackageCache<S> {
     /// # Errors
     ///
     /// [`CacheError::Storage`] when the store fails, keeping the stored
-    /// bytes (PP-55), or [`CacheError::Invalid`] when the bytes no longer
+    /// bytes (PP-57), or [`CacheError::Invalid`] when the bytes no longer
     /// hash to `id`, removing them. Either way the package leaves the index
     /// and becomes unavailable (PP-10).
     pub fn read(&mut self, id: &PackageId) -> Result<Option<Vec<u8>>, CacheError> {
@@ -204,7 +204,7 @@ impl<S: PackageStore> PackageCache<S> {
         match self.store.read(id, MAX_PACKAGE_BYTES) {
             Ok(bytes) if PackageId::of_bytes(&bytes) == *id => Ok(Some(bytes)),
             Err(error) => {
-                // PP-55: unreadable bytes stay stored for the next open.
+                // PP-57: unreadable bytes stay stored for the next open.
                 self.index.forget(id);
                 Err(CacheError::Storage(error))
             }
