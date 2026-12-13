@@ -45,6 +45,13 @@ impl NodeConn {
         RpcConn::new(self.inner.conn().clone())
     }
 
+    /// The async RPC connection behind this facade, for callers that run
+    /// their own executor.
+    #[must_use]
+    pub fn into_rpc(self) -> RpcConn<QuicConn> {
+        self.inner
+    }
+
     /// Verified remote peer identity.
     #[must_use]
     pub fn remote_id(&self) -> NodeId {

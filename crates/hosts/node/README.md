@@ -34,7 +34,8 @@ Startup requires an existing valid `config.toml` in the data directory. The iden
 - `NodeConn::{unary_call, streamed_call, open_channel}` and their timeout variants are synchronous typed helpers over RPC.
 - `NodeConn::rpc` returns the connection's asynchronous `RpcConn` for calls opened from the caller's executor.
 - `NodeConn::close` passes through fire-and-forget reliable connection close.
-- `NodeHandle::peer_status` and `status_snapshot` return the latest read-only state/path snapshots published by the owner loop.
+- `NodeHandle::dialer` returns a clonable async `NodeDialer` for callers with their own executor; its `connect` waits for an RL-15 re-dial instead of dialing (RL-27). `NodeConn::into_rpc` hands over the async `RpcConn`.
+- `NodeHandle::peer_status` and `status_snapshot` return the latest read-only state, path, and RTT (CX-68) snapshots published by the owner loop; `status_watch` wakes on each new snapshot.
 - `NodeHandle::link_error_count` returns the monotonic count of link error reports observed by the owner.
 - `NodeHandle::owner_wakeups` returns the monotonic count of owner-loop wakeups (LD-13).
 - `NodeHandle::shutdown` gracefully closes QUIC, stops the owner loop, and joins its thread.
