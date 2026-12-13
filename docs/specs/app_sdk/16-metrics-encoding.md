@@ -27,16 +27,17 @@ Load    { one: u32, five: u32, fifteen: u32 }
 
 | Field | Rule |
 |---|---|
-| `started_at` | Per MX-9 of [16-metrics.md](16-metrics.md) |
+| `started_at` | Per MX-15 of [16-metrics.md](16-metrics.md) |
 | `mounts` | Mount-point paths, append-only within one incarnation |
 | `samples` | Oldest first |
-| `tick` | Tick index per MX-8 |
-| `cpu` | `None` when the whole CPU metric is missing |
+| `tick` | Tick index per MX-14 |
+| `cpu` | `None` when the whole CPU metric is missing, including the first sample per MX-7 |
 | `disks[i]` | Reading of `mounts[i]`; `None` when missing |
 | `load` | Hundredths per the metric table of [16-metrics.md](16-metrics.md) |
 
 - MXE-5: `Option` and `seq` encode as postcard options and sequences.
 - MXE-6: The payload is canonical: equal histories encode to identical bytes.
+- MXE-14: A sample with no present CPU value encodes `cpu` as `None`, never as `Some` of an all-`None` list.
 
 ## Patch payload
 
@@ -48,7 +49,7 @@ Pure apply runs these steps in order.
 
 1. Append `new_mounts` to `mounts`.
 2. Append `sample` to `samples`.
-3. Remove every sample whose tick is at most `sample.tick − MX_HISTORY_TICKS`.
+3. Remove every sample whose tick is at most `sample.tick − MX_HISTORY_TICKS`, using saturating subtraction so nothing is removed while `sample.tick < MX_HISTORY_TICKS`.
 
 - MXE-7: Apply is a pure deterministic function of the old payload and the patch.
 - MXE-8: The owner emits exactly one patch per taken sample.
@@ -64,7 +65,9 @@ Pure apply runs these steps in order.
 | `samples` | At most `MX_HISTORY_TICKS` entries |
 | `tick` | Strictly increasing |
 | window | Last tick minus first tick below `MX_HISTORY_TICKS` |
-| `cpu` | At most `MX_MAX_CORES` entries, each at most 10000 |
+| `cpu` | At most `MX_MAX_CPUS` entries, each at most 10000; `Some` holds at least one present value |
+| `cpu_truncated` | When set, `cpu` is `Some` with exactly `MX_MAX_CPUS` entries |
+| `disks_truncated` | When set, `mounts` and `disks` each hold exactly `MX_MAX_MOUNTS` entries |
 | `mem` | `used` and `available` each at most `total` |
 | `swap`, `disks[i]` | `used` at most `total` |
 | `disks` | Length at most the `mounts` length |
@@ -81,16 +84,16 @@ The snapshot must fit `MAX_SNAPSHOT_BYTES` (1,048,512 bytes) of [../core/04-sync
 | `started_at`, sample count | `12` |
 | Domain node envelope | `64` |
 
-- MXE-10: `MX_HISTORY_TICKS × (80 + 3 × MX_MAX_CORES + 21 × MX_MAX_MOUNTS)` plus the mount table, header, and envelope is at most `MAX_SNAPSHOT_BYTES`.
+- MXE-10: `MX_HISTORY_TICKS × (80 + 3 × MX_MAX_CPUS + 21 × MX_MAX_MOUNTS)` plus the mount table, header, and envelope is at most `MAX_SNAPSHOT_BYTES`.
 - MXE-11: The bound constants are code consts chosen to satisfy MXE-10.
-- MXE-12: `MX_MAX_CORES` and `MX_MAX_MOUNTS` are below 16384, so each sequence length fits a 2-byte varint.
+- MXE-12: `MX_MAX_CPUS` and `MX_MAX_MOUNTS` are below 16384, so each sequence length fits a 2-byte varint.
 - MXE-13: One patch is at most one sample plus `new_mounts`, which fits `MAX_FRAME_LEN` of [../core/03-rpc.md](../core/03-rpc.md).
 
 Illustration only, not normative: 256 CPUs, 16 mounts, and 256-byte paths give 852,480 sample bytes plus 4,130 table bytes.
 
 | Constant | Meaning | Value |
 |---|---|---|
-| `MX_MAX_CORES` | Most CPU entries in one sample | code const |
+| `MX_MAX_CPUS` | Most CPU entries in one sample | code const |
 | `MX_MAX_MOUNTS` | Most entries in `mounts` | code const |
 | `MX_MAX_MOUNT_PATH_BYTES` | Largest mount-point path | code const |
 
