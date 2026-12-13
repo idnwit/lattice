@@ -41,6 +41,7 @@ sequenceDiagram
 - LD-11: `latticed` never serves the test fixtures of [../core/08-rpc-testkit.md](../core/08-rpc-testkit.md) (RT-1).
 - LD-12: `latticed` never dials a deck (SM-25).
 - LD-13: `latticed` blocks until a datagram, a command, or a timer deadline is due, and never polls on a fixed tick.
+- LD-25: A datagram flood never stops `latticed` from serving commands, timers, or a stop signal.
 
 ## Data dir layout
 
