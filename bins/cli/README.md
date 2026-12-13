@@ -18,4 +18,4 @@ lattice [--data-dir <path>] node probe --relay <socket-addr> --peer <peer-id> ch
 
 Successful probes print exactly the single result lines specified by `docs/specs/operations/03-dev-cli.md`. `relay run` and `node run` print nothing while serving. `pair add` prints a restart-required warning after the atomic config write.
 
-`PROBE_TIMEOUT` is 15 seconds: long enough for loopback loss simulation and relay registration in development runs, short enough for a failing harness invocation to terminate promptly. The harness has no tokio runtime, live reload, or control socket.
+`PROBE_TIMEOUT` is 15 seconds: long enough for loopback loss simulation and relay registration in development runs, short enough for a failing harness invocation to terminate promptly. `relay run` serves on `lattice-relay-udp`'s `UdpRelayLoop`, the same non-busy event loop as the product `lattice-relay` binary, inside a current-thread tokio runtime; it holds no other runtime. The harness has no live reload or control socket.

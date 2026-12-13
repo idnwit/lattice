@@ -13,12 +13,12 @@ getrandom.workspace = true
 lattice-identity.workspace = true
 lattice-link-contract.workspace = true
 lattice-link-crypto.workspace = true
-lattice-link-udp.workspace = true
 lattice-node = { workspace = true, features = ["testkit"] }
 lattice-pairing.workspace = true
 lattice-relay-proto.workspace = true
 lattice-relay-udp.workspace = true
 lattice-rpc = { workspace = true, features = ["testkit"] }
+tokio = { workspace = true, features = ["rt"] }
 
 [dev-dependencies]
 serde_json.workspace = true

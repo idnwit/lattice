@@ -1,20 +1,22 @@
 # `lattice-relay-udp`
 
-Generic relay-server wiring over UDP-style datagram links.
+Generic relay-server wiring over UDP-style datagram links, and `UdpRelayLoop`, the one relay event loop that the `lattice-relay` binary and the development `lattice relay run` share (`docs/specs/operations/04-relay.md` RB-11 to RB-13).
 
 ## Responsibilities
 
 - Drives the sans-IO `RelayServerEngine` over any `DatagramIo` implementation.
 - `pump` drains currently available datagrams, decodes relay frames, feeds source endpoint plus frame to the engine, and sends resulting transmits.
+- `UdpRelayLoop` owns one tokio UDP socket and the loop's monotonic clock. Each turn blocks on the first of a shutdown future, socket readiness, or the engine's `next_deadline`; it never polls on a tick, so an idle relay never wakes (RB-11, RB-12). `wakeups()` counts turns, so tests prove idleness without measuring CPU time.
 - Exposes `engine_mut` so the owner can apply explicit connection disconnect/ejection policy.
 - Verifier-agnostic: the proof verifier is injected by the owner. The production verifier is `lattice-link-crypto`'s `relay_proof_decision`, composed by the binary that owns keys; tests inject their own mocks. This crate ships no accept-all verifier.
 
 ## Not responsible
 
-- Does not own a socket type, runtime, task, timer, or clock.
+- `RelayServer` owns no socket type, runtime, task, timer, or clock. `UdpRelayLoop` owns a socket and a clock but no runtime: the caller runs it inside a tokio runtime with I/O and time enabled, and decides when to stop through the shutdown future (signals stay with the binary).
 - Does not decide verification, forwarding, conn_id, or registration policy; that lives in `lattice-relay-proto`.
 - Does not authenticate peers itself and provides no verifier. Production composition must install a real ed25519 `RelayVerifier`; the default `RejectAllVerifier` accepts nothing, and any accept-all mock must never leave test code.
-- Does not retransmit or queue; malformed frames and partial or would-block sends drop.
+- Does not retransmit or queue; malformed frames and partial or would-block sends drop. In `UdpRelayLoop` a send that fails for one destination, and ICMP feedback about one earlier send, are datagram loss too: they affect only their own request (RB-13). Only a failure of the socket itself ends the loop.
+- Never logs payload bytes (LG-15): a dropped datagram is a `DEBUG` event with its source, length, and error class (RB-18).
 - Cannot infer UDP connection loss by itself; the owner must call `disconnect_endpoint` when its connection abstraction closes.
 
 ## Design

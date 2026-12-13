@@ -1,6 +1,6 @@
 [package]
 name = "lattice-relay-udp"
-description = "Relay server wiring over UDP-style datagram links"
+description = "Relay server wiring over UDP-style datagram links and the UDP relay event loop"
 readme = "README.md"
 version = "0.1.0"
 edition.workspace = true
@@ -9,12 +9,15 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+bytes.workspace = true
 lattice-link-contract.workspace = true
 lattice-relay-proto.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "time"] }
+tracing.workspace = true
 
 [dev-dependencies]
-bytes.workspace = true
 lattice-link-loopback.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt", "time"] }
 
 [lints]
 workspace = true
