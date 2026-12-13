@@ -6,6 +6,7 @@ members = [
     "crates/app-sdk/workspace",
     "crates/app-sdk/wasm-runtime",
     "crates/app-sdk/guest",
+    "crates/app-sdk/package",
     "crates/apps/demo/common",
     "crates/apps/demo/runner",
     "crates/apps/demo/viewer",
@@ -51,6 +52,7 @@ publish = false
 bytes = "1"
 thiserror = "2"
 blake3 = "1"
+semver = "1"
 quinn-proto = { version = "=0.11.19", features = ["rustls"] }
 rand = "0.10"
 getrandom = "0.4"

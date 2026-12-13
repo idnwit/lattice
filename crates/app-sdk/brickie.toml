@@ -1,4 +1,4 @@
-exports = ["view-tree", "input-events", "workspace", "wasm-runtime", "guest"]
+exports = ["view-tree", "input-events", "workspace", "wasm-runtime", "guest", "package"]
 [[brick]]
 name = "view-tree"
 members = ["path:view-tree/"]
@@ -23,6 +23,11 @@ desc = "WASM app ABI contract, validation, and invocation ordering"
 name = "guest"
 members = ["path:guest/"]
 desc = "Guest SDK: Runner and Viewer traits, export macros, and the WIT export boundary"
+
+[[brick]]
+name = "package"
+members = ["path:package/"]
+desc = "Package contract: canonical manifest and package bytes, package ids, validation, and version selection"
 
 [[rule]]
 from = "input-events"
@@ -54,6 +59,18 @@ to = "input-events"
 kinds = ["uses", "reexports"]
 reason = "the guest SDK decodes input events and re-exports the input-event contract to apps"
 
+[[rule]]
+from = "package"
+to = "wasm-runtime"
+kinds = ["uses"]
+reason = "package manifests validate application ids and api versions with the runtime contract"
+
+[[rule]]
+from = "package"
+to = "workspace"
+kinds = ["uses"]
+reason = "manifest application ids fit the instance-directory app bound"
+
 [[link]]
 from = "input-events"
 to = "view-tree"
@@ -83,3 +100,15 @@ from = "guest"
 to = "input-events"
 kinds = ["uses", "reexports"]
 reason = "the viewer glue runs decode_event and re-exports lattice-input-events"
+
+[[link]]
+from = "package"
+to = "wasm-runtime"
+kinds = ["uses"]
+reason = "Manifest uses is_valid_app_id and the WR-4 version bounds"
+
+[[link]]
+from = "package"
+to = "workspace"
+kinds = ["uses"]
+reason = "Manifest enforces IDIR_MAX_APP_BYTES (MF-7)"
