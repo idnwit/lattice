@@ -9,15 +9,17 @@ use lattice_log::{LogGuard, Stderr};
 use lattice_relay_proto::{RELAY_NONCE_BYTES, RelayServerEngine};
 use lattice_relay_udp::UdpRelayLoop;
 use std::io::Write as _;
+use std::rc::Rc;
 
 /// Log file component name: the binary's name (LG-1).
 const LOG_COMPONENT: &str = "lattice-relay";
 
-/// Serves until `SIGINT` or `SIGTERM` (`Ok`) or a fatal failure (`Err`). The log guard drops
-/// before this returns, so every accepted line is flushed before the exit line (RB-15).
+/// Serves until `SIGINT` or `SIGTERM` (`Ok`) or a fatal failure (`Err`). The log stops before
+/// this returns, so accepted lines are flushed before the exit line (RB-15); a stuck output is
+/// waited for at most `lattice-log`'s stop bound.
 pub(crate) fn run(args: &ServeArgs) -> Result<(), RelayError> {
-    let guard = init_log(args)?;
-    let result = serve(args);
+    let guard = Rc::new(init_log(args)?);
+    let result = serve(args, &guard);
     match &result {
         Ok(()) => tracing::info!("relay stopped"),
         Err(error) => tracing::error!(
@@ -26,7 +28,7 @@ pub(crate) fn run(args: &ServeArgs) -> Result<(), RelayError> {
             "relay failed"
         ),
     }
-    drop(guard);
+    guard.stop();
     result
 }
 
@@ -40,21 +42,21 @@ fn init_log(args: &ServeArgs) -> Result<LogGuard, RelayError> {
     guard.map_err(|error| RelayError::io(format!("{}: {error}", error.code())))
 }
 
-fn serve(args: &ServeArgs) -> Result<(), RelayError> {
+fn serve(args: &ServeArgs, log: &Rc<LogGuard>) -> Result<(), RelayError> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_io()
         .enable_time()
         .build()
         .map_err(|error| RelayError::io(format!("runtime: {error}")))?;
-    runtime.block_on(serve_async(args))
+    runtime.block_on(serve_async(args, Rc::clone(log)))
 }
 
-async fn serve_async(args: &ServeArgs) -> Result<(), RelayError> {
+async fn serve_async(args: &ServeArgs, log: Rc<LogGuard>) -> Result<(), RelayError> {
     let stop = StopSignals::install()?;
     let engine = RelayServerEngine::<NodeId, _, _>::with_verifier(
         bounds::config(),
         relay_proof_decision,
-        os_nonce_fill,
+        move |out: &mut [u8; RELAY_NONCE_BYTES]| os_nonce_fill(out, &log),
     );
     let mut relay = UdpRelayLoop::bind(args.listen, engine)
         .await
@@ -119,10 +121,12 @@ impl StopSignals {
 }
 
 /// Challenge nonces from operating-system entropy (CX-12). The engine's fill is infallible, so
-/// an entropy failure ends the process at once with a `relay.io` exit line (RB-14).
-fn os_nonce_fill(out: &mut [u8; RELAY_NONCE_BYTES]) {
+/// an entropy failure stops the log, so the fatal line is flushed (RB-17), and ends the process
+/// at once with a `relay.io` exit line (RB-14).
+fn os_nonce_fill(out: &mut [u8; RELAY_NONCE_BYTES], log: &LogGuard) {
     if let Err(error) = getrandom::fill(out) {
         tracing::error!(code = "relay.io", "operating-system entropy unavailable");
+        log.stop();
         let mut stderr = std::io::stderr().lock();
         // Err: stderr is gone; the nonzero exit status still reports the failure.
         let _ignored = writeln!(
