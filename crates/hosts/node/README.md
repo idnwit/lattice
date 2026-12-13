@@ -35,6 +35,21 @@ Startup requires an existing valid `config.toml` in the data directory. The iden
 - `NodeHandle::link_error_count` returns the monotonic count of link error reports observed by the owner.
 - `NodeHandle::shutdown` gracefully closes QUIC, stops the owner loop, and joins its thread.
 
+## Inbound accept (R6 contract, not yet implemented)
+
+Production binaries such as `latticed` (LD-7 to LD-10 of `docs/specs/operations/05-latticed.md`) need inbound serving without the `testkit` feature. The contract below is normative for that work; the existing testkit server becomes one consumer of it.
+
+1. `NodeHandle::incoming()` returns the node's one `Incoming` stream of authenticated inbound connections, each item a `(NodeId, NodeConn)`.
+2. The stream is single-consumer: the first call takes it, and every later call fails with a `NodeOpError`.
+3. The API is available without any cargo feature.
+4. `NodeConn::incoming()` returns that connection's stream of inbound `NodeIncoming::{Call, Channel}` items, again single-consumer per connection.
+5. A `Call` exposes its method name before the caller reads the request, so a router can reset an unknown method per RPC-26.
+6. Both streams are asynchronous and cancel-safe, and waiting on them never busy-polls the owner loop.
+7. Backpressure comes from the reliable transport's existing bounds: 64 connection states endpoint-wide, 2 live connections per peer, and 128 concurrent bidirectional streams per connection.
+8. An accept failure ends the stream instead of retrying, so a persistent failure cannot spin the owner.
+9. `NodeHandle::shutdown` ends every stream after pending accepts fail with `Closed` per RL-25.
+10. A node built with `testkit` serves its fixtures through this same stream, so production and testkit serving are mutually exclusive on one node.
+
 Timeout expiry is a caller-local wait boundary, never wire cancellation. A timed-out read may already have consumed later bytes inside the transport, so the intended probe pattern is simple: report the deadline, close the connection when available, and do not reuse that timed-out stream or channel. Short-lived probes can alternatively shut down the whole probe node.
 
 The explicit `testkit` feature forwards `lattice-rpc/testkit` and serves the protocol fixtures `test.echo`, `test.stream`, and test channel-id 1 accept-side echo. Production binaries must not enable this feature.
