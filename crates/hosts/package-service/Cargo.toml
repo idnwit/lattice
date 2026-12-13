@@ -1,0 +1,27 @@
+[package]
+name = "lattice-package-service"
+description = "Binding of the pkg inventory and transfer methods: the worker desired inventory and cache provisioning, and the deck built-in package offer and viewer fetch"
+readme = "README.md"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+lattice-app-package.workspace = true
+lattice-link-contract.workspace = true
+lattice-package-cache.workspace = true
+lattice-reliable-contract.workspace = true
+lattice-rpc.workspace = true
+bytes.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros"] }
+
+[dev-dependencies]
+lattice-reliable-memory.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

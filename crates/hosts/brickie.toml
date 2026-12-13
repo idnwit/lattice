@@ -1,4 +1,4 @@
-exports = ["node", "wasm-engine", "app-host", "deck-model", "deck-bridge", "app-service", "deck-session", "deck-gpui", "package-cache"]
+exports = ["node", "wasm-engine", "app-host", "deck-model", "deck-bridge", "app-service", "deck-session", "deck-gpui", "package-cache", "package-service"]
 [[brick]]
 name = "node"
 members = ["path:node/"]
@@ -55,6 +55,11 @@ desc = "GPUI adapter: generated tokens, generic v0 view-tree rendering, desktop 
 name = "package-cache"
 members = ["path:package-cache/"]
 desc = "Worker package cache: verified content-addressed install, PP-41 bounds, and a durable filesystem store"
+
+[[brick]]
+name = "package-service"
+members = ["path:package-service/"]
+desc = "Binding of the pkg inventory and transfer methods: the worker desired inventory and cache provisioning, and the deck built-in package offer and viewer fetch"
 
 [[rule]]
 from = "deck-bridge"
@@ -121,6 +126,12 @@ kinds = ["implements"]
 scope = "test"
 reason = "deck-session tests wrap a viewer factory to count viewer instantiations"
 
+[[rule]]
+from = "package-service"
+to = "package-cache"
+kinds = ["uses"]
+reason = "the worker pkg service installs fetched packages into and serves them from the package cache"
+
 [[link]]
 from = "deck-bridge"
 to = "wasm-engine"
@@ -185,3 +196,9 @@ to = "deck-bridge"
 kinds = ["implements"]
 scope = "test"
 reason = "viewer_trap counts crash viewer instantiations through a ViewerFactory wrapper"
+
+[[link]]
+from = "package-service"
+to = "package-cache"
+kinds = ["uses"]
+reason = "WorkerPackages owns one PackageCache: missing, install, read"
