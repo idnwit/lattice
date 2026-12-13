@@ -28,6 +28,7 @@ members = [
     "crates/net/impls/reliable/memory",
     "crates/net/rpc",
     "crates/pairing",
+    "crates/log",
     "crates/net/identity",
     "crates/sync/state",
     "crates/sync/wire",
@@ -79,6 +80,8 @@ proptest = "1"
 toml = "0.8"
 clap = { version = "4", features = ["derive"] }
 tempfile = "3"
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "json", "std"] }
 
 lattice-identity = { path = "crates/net/identity" }
 lattice-link-contract = { path = "crates/net/link" }
