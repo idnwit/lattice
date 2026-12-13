@@ -1,0 +1,28 @@
+#!/bin/sh
+# Regenerates the committed demo components in components/.
+# Requires the pinned toolchain from rust-toolchain.toml with the
+# wasm32-unknown-unknown target: rustup target add wasm32-unknown-unknown
+set -eu
+cd "$(dirname "$0")"
+PACKAGE_DIR="$PWD"
+ROOT="$(cd ../../../.. && pwd)"
+WORK="$ROOT/.generated/demo-package"
+
+# Reuse the wasm-engine fixture encoder: wit-component =0.262.0, own lockfile.
+cargo build --release --locked \
+    --manifest-path "$ROOT/crates/hosts/wasm-engine/fixtures/componentize/Cargo.toml" \
+    --target-dir "$WORK/componentize"
+ENCODER="$WORK/componentize/release/fixture-componentize"
+
+# Remap host paths so panic locations do not embed this machine's layout.
+cd "$ROOT"
+CARGO_TARGET_DIR="$WORK/guests" \
+RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$ROOT=/lattice" \
+    cargo build --release --locked --target wasm32-unknown-unknown \
+    -p lattice-demo-runner -p lattice-demo-viewer
+
+for world in runner viewer; do
+    "$ENCODER" \
+        "$WORK/guests/wasm32-unknown-unknown/release/lattice_demo_$world.wasm" \
+        "$PACKAGE_DIR/components/$world.component.wasm"
+done
