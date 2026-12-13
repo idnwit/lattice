@@ -34,6 +34,8 @@ pub(crate) struct InstanceSlot {
     /// The model already shows the unavailable placeholder for a viewer
     /// failure; cleared once the viewer is ready again.
     unavailable_shown: bool,
+    /// Environment of the last render; a change re-renders (WR-59, FC-10).
+    env: Option<RenderEnv>,
 }
 
 impl InstanceSlot {
@@ -46,6 +48,7 @@ impl InstanceSlot {
             live: true,
             resubscribes: 0,
             unavailable_shown: false,
+            env: None,
         }
     }
 
@@ -83,9 +86,10 @@ impl InstanceSlot {
         )
     }
 
-    /// Reloads moved committed state and applies the rendered tree.
+    /// Reloads moved committed state and applies the tree rendered with `env`.
     ///
-    /// Only confirmed replica state ever renders; accepted and incompatible
+    /// Renders when state moved or `env` differs from the last render. Only
+    /// confirmed replica state ever renders; accepted and incompatible
     /// outcomes reach the model through the same VE-29 gate. Returns whether
     /// the model changed.
     pub(crate) fn render_into(
@@ -93,6 +97,7 @@ impl InstanceSlot {
         model: &mut DeckModel,
         worker: &WorkerId,
         iid: &InstanceId,
+        env: RenderEnv,
     ) -> bool {
         // WR-49: committed state without a ready viewer means a failed
         // `load`, `render`, or re-creation; show the unavailable placeholder.
@@ -101,19 +106,12 @@ impl InstanceSlot {
             return self.show_unavailable(model, worker, iid);
         }
         self.unavailable_shown = false;
-        if !self.bridge.render_pending() {
+        if !self.bridge.render_pending() && self.env.as_ref() == Some(&env) {
             return false;
         }
-        // TBD: focus context is not exposed by the deck model yet; worker-mode
-        // demo instances carry no project, so the environment names only the
-        // instance.
-        let env = RenderEnv {
-            instance: iid.as_str().to_owned(),
-            project: None,
-            focused_instance: None,
-            focused_project: None,
-        };
-        let bytes = match self.bridge.render(&env) {
+        let rendered = self.bridge.render(&env);
+        self.env = Some(env);
+        let bytes = match rendered {
             Ok(RenderOutcome::Accepted { .. }) => self.bridge.baseline().map(encode_tree),
             Ok(RenderOutcome::Incompatible { vocabulary_version }) => {
                 Some(encode_tree(&ViewTree {

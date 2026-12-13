@@ -14,6 +14,7 @@ use lattice_reliable_contract::ReliableConn;
 use lattice_rpc::RpcConn;
 use lattice_sync_replica::{Replica, ReplicaConfig, ResumePoint};
 use lattice_sync_state::{Node, Registry};
+use lattice_wasm_runtime::RenderEnv;
 use lattice_workspace::{
     INSTANCES_STREAM, InstanceId, instance_state_stream_name, instances_registry_v1,
 };
@@ -56,6 +57,10 @@ pub struct DeckSession<C> {
     directory: Replica,
     directory_link: LinkSlot,
     directory_seen: Option<ResumePoint>,
+    /// Records of the last ingested directory snapshot.
+    records: BTreeMap<InstanceId, Entry>,
+    /// The directory or workspace moved since attachments were last reconciled.
+    attachments_stale: bool,
     instances: BTreeMap<InstanceId, InstanceSlot>,
     tasks: Vec<DeckTask>,
 }
@@ -74,8 +79,12 @@ impl<C> DeckSession<C> {
     /// # Errors
     ///
     /// The model's snapshot validation error.
+    ///
+    /// Viewer attachments follow the new placements at the next pump.
     pub fn ingest_workspace(&mut self, root: &Node) -> Result<(), DeckModelError> {
-        self.model.ingest_workspace(&self.worker, root)
+        self.model.ingest_workspace(&self.worker, root)?;
+        self.attachments_stale = true;
+        Ok(())
     }
 
     /// Replaces the worker link state shown by the model.
@@ -129,6 +138,8 @@ where
             directory: directory_replica(),
             directory_link,
             directory_seen: None,
+            records: BTreeMap::new(),
+            attachments_stale: false,
             instances: BTreeMap::new(),
             tasks: vec![task],
         }
@@ -157,10 +168,14 @@ where
         self.directory_link
             .pump_with(&mut self.directory, Replica::handle, Replica::poll_output);
         let mut changed = self.sync_directory();
+        if std::mem::take(&mut self.attachments_stale) {
+            self.reconcile_attachments();
+        }
         self.resubscribe_closed();
         for (iid, slot) in &mut self.instances {
             slot.pump_replica();
-            changed |= slot.render_into(&mut self.model, &self.worker, iid);
+            let env = render_env(&self.model, &self.worker, iid);
+            changed |= slot.render_into(&mut self.model, &self.worker, iid, env);
             changed |= finish_call(slot, &mut self.model, &self.worker, iid);
             if let Some(intent) = slot.queue.next_to_send() {
                 let (reply, task) = call_intent(RpcConn::new(self.rpc.conn().clone()), &intent);
@@ -184,7 +199,7 @@ where
         for slot in self.instances.values_mut() {
             ready |= slot.poll_ready(cx).is_ready();
         }
-        if ready || !self.tasks.is_empty() {
+        if ready || self.attachments_stale || !self.tasks.is_empty() {
             Poll::Ready(())
         } else {
             Poll::Pending
@@ -236,7 +251,7 @@ where
         SessionInputError::Viewer(error)
     }
 
-    /// Ingests a moved directory and attaches or detaches instances.
+    /// Ingests a moved directory into the model and the record table.
     fn sync_directory(&mut self) -> bool {
         let position = self.directory.resume_point();
         let Some(root) = self.directory.state().cloned() else {
@@ -249,9 +264,25 @@ where
             return false;
         }
         self.directory_seen = Some(position);
-        let records = entries(&root);
-        // WS-47: leaving `/instances` drops the bridge, link, and queue.
-        self.instances.retain(|iid, _| records.contains_key(iid));
+        self.records = entries(&root);
+        self.attachments_stale = true;
+        true
+    }
+
+    /// Attaches or detaches viewers so exactly the instances the model needs
+    /// a viewer for keep one (ID-14..17).
+    fn reconcile_attachments(&mut self) {
+        // WS-47: leaving `/instances` drops the bridge, link, and queue; so
+        // does losing the last reason for a viewer (ID-17).
+        let (model, worker) = (&self.model, &self.worker);
+        self.instances
+            .retain(|iid, _| model.needs_viewer(worker, iid));
+        let records: Vec<(InstanceId, Entry)> = self
+            .records
+            .iter()
+            .filter(|(iid, _)| self.model.needs_viewer(&self.worker, iid))
+            .map(|(iid, entry)| (iid.clone(), entry.clone()))
+            .collect();
         for (iid, entry) in records {
             match self.instances.get_mut(&iid) {
                 None if entry.live => self.attach(iid, &entry),
@@ -267,7 +298,6 @@ where
                 }
             }
         }
-        true
     }
 
     /// Replaces closed state links of live instances (WH-30).
@@ -321,6 +351,19 @@ where
         self.tasks.push(task);
         self.instances
             .insert(iid, InstanceSlot::new(entry.app.clone(), bridge, link));
+    }
+}
+
+/// The `RenderEnv` of one attached instance (FC-9): computed on the deck from
+/// the directory record and the worker's focus context, never fetched.
+fn render_env(model: &DeckModel, worker: &WorkerId, iid: &InstanceId) -> RenderEnv {
+    let scope = model.render_scope(worker, iid).unwrap_or_default();
+    let spell = |id: Option<&InstanceId>| id.map(|id| id.as_str().to_owned());
+    RenderEnv {
+        instance: iid.as_str().to_owned(),
+        project: spell(scope.project()),
+        focused_instance: spell(scope.focused_instance()),
+        focused_project: spell(scope.focused_project()),
     }
 }
 

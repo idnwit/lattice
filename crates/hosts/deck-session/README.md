@@ -19,6 +19,8 @@ one-shot replies are the only way back.
   (interim app-id table, pending PP-46 viewer selection by package id). A `DeckViewer` carries the viewer factory plus the app's state
   schema version and registry constructor, which the instance replica needs.
 - `ingest_workspace` and `set_link` feed the model; `frame()` projects it.
+  Workspace placements and directory records decide which instances get a
+  viewer (`DeckModel::needs_viewer`).
 - `input(ShellInput)` routes through the model. Viewer input reaches the
   bridge, and its intents enter the instance queue. Refusals are recorded as
   the instance's not-delivered notice.
@@ -68,7 +70,9 @@ where
 
 | Event | Session action | Rule |
 |---|---|---|
-| Instance enters `/instances` live, app in table | Attach a bridge and open its state link | WH-20, PP-46 (interim: by app id) |
+| Live instance the model needs a viewer for (placed, or extension-only), app in table | Attach a bridge and open its state link | WH-20, ID-14, PP-46 (interim: by app id) |
+| Extension-only instance stops being live or loses its points | Drop bridge, link, and waiting intents | ID-17 |
+| State moved or `RenderEnv` changed | Render with the deck-local `RenderEnv` | WR-59, FC-9, FC-10 |
 | Instance live, app not in table | Mark the placement unavailable | PP-48 |
 | Committed state but no ready viewer: `load` or `render` failed, or the trap budget is spent | Show the unavailable placeholder until an accepted or incompatible tree | WR-49, WR-51, WR-58 |
 | Instance leaves `/instances` | Drop bridge, link, and waiting intents | WS-47, WH-50 |
@@ -85,8 +89,6 @@ retried (WH-49).
 
 - A closed state or directory link is not reopened; resubscription timing is
   deck policy (WH-30, WH-31) and lands with reconnect handling.
-- `RenderEnv` names only the instance; focus context and project binding
-  are not threaded through yet.
 - `/workspace` is not subscribed; hosts ingest it themselves.
 - TBD: a viewer `handle` trap retires the viewer, so the same rule shows the
   unavailable placeholder, but no fixture test covers it yet. Should a
