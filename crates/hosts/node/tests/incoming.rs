@@ -1,0 +1,203 @@
+#![expect(missing_docs, reason = "integration test crate")]
+#![expect(
+    clippy::expect_used,
+    reason = "test failures are explicit harness failures"
+)]
+
+use lattice_link_contract::{Chain, NodeId, PeerAddr};
+use lattice_node::{NodeHandle, NodeIncoming, NodeOpError, NodeOptions, NodeRuntime};
+use lattice_pairing::{Config, PeerPin, Role, load_or_create_identity, save_config};
+use lattice_reliable_quic::QuicSendStream;
+use lattice_rpc::{MethodRouter, RpcError};
+use std::future::Future;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::path::Path;
+use std::pin::pin;
+use std::task::{Context, Poll, Waker};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// Hang backstop for one loopback operation, not a latency bound.
+const OP_DEADLINE: Duration = Duration::from_secs(10);
+
+fn loopback(port: u16) -> SocketAddr {
+    SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port)
+}
+
+fn free_ports<const N: usize>() -> [u16; N] {
+    let sockets: Vec<UdpSocket> = (0..N)
+        .map(|_| UdpSocket::bind(loopback(0)).expect("reserve udp port"))
+        .collect();
+    let ports: Vec<u16> = sockets
+        .iter()
+        .map(|socket| socket.local_addr().expect("reserved local addr").port())
+        .collect();
+    ports.try_into().expect("exact port count")
+}
+
+/// Polls a future on this thread until ready or `limit` elapses; the node
+/// owner thread makes the progress.
+fn wait<F: Future>(future: F, limit: Duration) -> Option<F::Output> {
+    let mut future = pin!(future);
+    let mut context = Context::from_waker(Waker::noop());
+    let started = Instant::now();
+    loop {
+        if let Poll::Ready(output) = future.as_mut().poll(&mut context) {
+            return Some(output);
+        }
+        if started.elapsed() >= limit {
+            return None;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// One node directory pinning exactly `peers`, each at its loopback port.
+fn write_config(dir: &Path, peers: &[(NodeId, u16)]) {
+    let mut config = Config::new(Role::Deck, Vec::new(), None).expect("valid deck config");
+    for (peer, port) in peers {
+        let chain = Chain::direct(loopback(*port));
+        let pin = PeerPin::new(*peer, None, vec![PeerAddr::new(*peer, chain)]).expect("pin");
+        config.upsert_peer(pin).expect("pin usable");
+    }
+    save_config(dir, &config).expect("write config");
+}
+
+struct Pair {
+    _dirs: [tempfile::TempDir; 2],
+    dialer: NodeHandle,
+    acceptor: NodeHandle,
+    dialer_id: NodeId,
+    acceptor_id: NodeId,
+}
+
+/// Starts a dialer and an acceptor; the acceptor pins the dialer only when
+/// `paired` is true, otherwise it pins an unrelated peer.
+fn pair(paired: bool) -> Pair {
+    let dirs = [
+        tempfile::tempdir().expect("dialer dir"),
+        tempfile::tempdir().expect("acceptor dir"),
+    ];
+    let dialer_id = load_or_create_identity(dirs[0].path())
+        .expect("dialer identity")
+        .node_id();
+    let acceptor_id = load_or_create_identity(dirs[1].path())
+        .expect("acceptor identity")
+        .node_id();
+    let [dialer_port, acceptor_port, relay, other_port] = free_ports();
+    write_config(dirs[0].path(), &[(acceptor_id, acceptor_port)]);
+    let trusted = if paired {
+        dialer_id
+    } else {
+        lattice_identity::NodeKey::from_seed([77; 32]).node_id()
+    };
+    let trusted_port = if paired { dialer_port } else { other_port };
+    write_config(dirs[1].path(), &[(trusted, trusted_port)]);
+    let start = |dir: &Path, port| {
+        NodeRuntime::start(&NodeOptions::new(
+            dir.to_path_buf(),
+            loopback(port),
+            loopback(relay),
+        ))
+        .expect("start node")
+    };
+    let dialer = start(dirs[0].path(), dialer_port);
+    let acceptor = start(dirs[1].path(), acceptor_port);
+    Pair {
+        _dirs: dirs,
+        dialer,
+        acceptor,
+        dialer_id,
+        acceptor_id,
+    }
+}
+
+fn ping_router() -> MethodRouter<QuicSendStream> {
+    let mut router = MethodRouter::new();
+    router.register_unary_typed("node.ping", |n: u32| async move {
+        Ok::<u32, RpcError>(n.wrapping_add(1))
+    });
+    router
+}
+
+#[test]
+fn a_paired_peer_is_accepted_with_its_identity_and_served_end_to_end() {
+    let mut pair = pair(true);
+    let mut incoming = pair.acceptor.incoming().expect("take incoming");
+    assert!(
+        matches!(pair.acceptor.incoming(), Err(NodeOpError::Taken)),
+        "case=single_consumer"
+    );
+    let conn = pair
+        .dialer
+        .connect_with_timeout(pair.acceptor_id, OP_DEADLINE)
+        .expect("dial paired acceptor");
+    let (peer, mut accepted) = wait(incoming.next(), OP_DEADLINE)
+        .expect("accept in time")
+        .expect("paired peer accepted");
+    assert_eq!(peer, pair.dialer_id, "case=peer_identity");
+    assert_eq!(accepted.remote_id(), pair.dialer_id, "case=conn_identity");
+    let mut streams = accepted.incoming().expect("take connection streams");
+    assert!(
+        matches!(accepted.incoming(), Err(NodeOpError::Taken)),
+        "case=single_consumer_per_connection"
+    );
+    let server = thread::spawn(move || {
+        let Some(Some(NodeIncoming::Call(call))) = wait(streams.next(), OP_DEADLINE) else {
+            panic!("expected one call");
+        };
+        assert_eq!(call.method(), "node.ping", "case=method_before_request");
+        wait(ping_router().dispatch(call), OP_DEADLINE)
+            .expect("dispatch in time")
+            .expect("served");
+    });
+    let answer: u32 = conn
+        .unary_call_with_timeout("node.ping", &41_u32, OP_DEADLINE)
+        .expect("rpc over accepted connection");
+    assert_eq!(answer, 42, "case=served_rpc");
+    server.join().expect("server thread");
+    pair.dialer.shutdown().expect("dialer shutdown");
+    pair.acceptor.shutdown().expect("acceptor shutdown");
+    assert!(
+        matches!(wait(incoming.next(), OP_DEADLINE), Some(None)),
+        "case=stream_ends_after_shutdown"
+    );
+}
+
+#[test]
+fn an_unpaired_peer_is_never_yielded() {
+    let mut pair = pair(false);
+    let mut incoming = pair.acceptor.incoming().expect("take incoming");
+    let dial = pair
+        .dialer
+        .connect_with_timeout(pair.acceptor_id, Duration::from_secs(2));
+    assert!(dial.is_err(), "case=dial_refused");
+    assert!(
+        wait(incoming.next(), Duration::from_millis(200)).is_none(),
+        "case=nothing_yielded"
+    );
+    pair.dialer.shutdown().expect("dialer shutdown");
+    pair.acceptor.shutdown().expect("acceptor shutdown");
+}
+
+#[test]
+fn a_cancelled_next_loses_no_connection() {
+    let mut pair = pair(true);
+    let mut incoming = pair.acceptor.incoming().expect("take incoming");
+    assert!(
+        wait(incoming.next(), Duration::from_millis(20)).is_none(),
+        "case=cancelled_while_waiting"
+    );
+    let _conn = pair
+        .dialer
+        .connect_with_timeout(pair.acceptor_id, OP_DEADLINE)
+        .expect("dial paired acceptor");
+    let accepted = wait(incoming.next(), OP_DEADLINE).expect("accept after cancel");
+    assert_eq!(
+        accepted.map(|(peer, _conn)| peer),
+        Some(pair.dialer_id),
+        "case=connection_kept"
+    );
+    pair.dialer.shutdown().expect("dialer shutdown");
+    pair.acceptor.shutdown().expect("acceptor shutdown");
+}

@@ -294,6 +294,8 @@ fn connect_error(error: NodeOpError) -> CliError {
     match error {
         NodeOpError::Deadline => CliError::timeout("probe connect deadline elapsed"),
         NodeOpError::Rpc(error) => CliError::connect(error.to_string()),
+        // Probes never take an inbound stream.
+        other @ NodeOpError::Taken => CliError::io(other.to_string()),
     }
 }
 
@@ -301,6 +303,8 @@ fn operation_error(error: NodeOpError) -> CliError {
     match error {
         NodeOpError::Deadline => CliError::timeout("probe operation deadline elapsed"),
         NodeOpError::Rpc(error) => CliError::protocol(error.to_string()),
+        // Probes never take an inbound stream.
+        other @ NodeOpError::Taken => CliError::io(other.to_string()),
     }
 }
 

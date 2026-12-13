@@ -207,6 +207,11 @@ fn testkit_echo_method_and_channel_echo_finish_semantics_work_end_to_end() {
 
     let mut a = NodeRuntime::start(&options(dir_a.path(), port_a, relay)).expect("start a");
     let mut b = NodeRuntime::start(&options(dir_b.path(), port_b, relay)).expect("start b");
+    b.serve_testkit().expect("b serves the testkit");
+    assert!(
+        matches!(b.incoming(), Err(NodeOpError::Taken)),
+        "case=testkit_and_production_serving_exclusive"
+    );
     let conn = a.connect(id_b).expect("connect b");
     assert_eq!(conn.remote_id(), id_b, "case=connect_remote");
     wait_for_direct_up(&a, id_b);

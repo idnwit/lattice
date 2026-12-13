@@ -12,7 +12,8 @@ pub(crate) fn run(
 ) -> Result<Output, CliError> {
     let data_dir = crate::resolve_data_dir(data_dir)?;
     let options = NodeOptions::new(data_dir, bind, relay);
-    let _node = NodeRuntime::start(&options).map_err(node_start_error)?;
+    let mut node = NodeRuntime::start(&options).map_err(node_start_error)?;
+    node.serve_testkit().map_err(node_start_error)?;
     loop {
         thread::park();
     }
