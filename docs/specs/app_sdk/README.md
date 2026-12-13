@@ -35,7 +35,8 @@ app crate
 | [09-extensions.md](09-extensions.md) | Deck-chrome extension fragment shapes and manifest contributions |
 | [10-focus-composition.md](10-focus-composition.md) | Device-local render environment and focus-based extension visibility |
 | [11-instance-directory.md](11-instance-directory.md) | Worker instance metadata stream and extension-only viewer discovery |
-| [12-package-provisioning.md](12-package-provisioning.md) | Built-in package identity, canonical bytes, transfer, worker cache, version selection, viewer resolution |
+| [12-package-provisioning.md](12-package-provisioning.md) | Built-in package identity, canonical bytes, transfer, worker cache, version selection |
+| [12-package-viewer.md](12-package-viewer.md) | Deck viewer resolution, fetch by hash, and deck cache |
 | [12-package-manifest.md](12-package-manifest.md) | v1 manifest fields and fail-closed validation |
 | [12-package-rpc.md](12-package-rpc.md) | Exact `pkg` RPC payloads, errors, and package byte bound |
 | [13-platform-methods.md](13-platform-methods.md) | Namespace registry for platform RPC methods |

@@ -40,7 +40,7 @@ sequenceDiagram
 
 | Variant | Method | Rejection meaning |
 |---|---|---|
-| `unknown_package` | `pkg.get` | The callee holds no package with the requested id, or a worker callee may not serve it per PP-50 of [12-package-provisioning.md](12-package-provisioning.md) |
+| `unknown_package` | `pkg.get` | The callee holds no package with the requested id, or a worker callee may not serve it per PP-50 of [12-package-viewer.md](12-package-viewer.md) |
 | `invalid_request` | both | A decodable request breaks PKR-4 or PKR-5 |
 | `cache_full` | `pkg.inventory` | Caching the inventory's missing packages would exceed `PKG_MAX_CACHED_PACKAGES` of [12-package-provisioning.md](12-package-provisioning.md) |
 
@@ -61,7 +61,7 @@ sequenceDiagram
 |---|---|---|
 | `MAX_PACKAGE_BYTES` | largest canonical package byte sequence | code const |
 | `PKG_MAX_INVENTORY` | largest `packages` list of one `pkg.inventory` request | code const |
-| `PKG_FETCH_DEADLINE` | longest wait for the response of one worker `pkg.get` | 30 s |
+| `PKG_FETCH_DEADLINE` | longest wait for the response of one outgoing `pkg.get`, worker or deck | 30 s |
 
 - PKR-13: The encoded `pkg.get` `ok` response of a `MAX_PACKAGE_BYTES` package fits one `MAX_FRAME_LEN` frame of [../core/03-rpc.md](../core/03-rpc.md).
 - PKR-14: The encoded `pkg.inventory` request of `PKG_MAX_INVENTORY` identifiers fits one `MAX_FRAME_LEN` frame.
