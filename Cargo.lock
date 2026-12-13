@@ -3889,7 +3889,7 @@ dependencies = [
 
 [[package]]
 name = "lattice-relay"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "clap",
@@ -3908,7 +3908,7 @@ dependencies = [
 
 [[package]]
 name = "lattice-relay-proto"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "bytes",
  "thiserror 2.0.21",
