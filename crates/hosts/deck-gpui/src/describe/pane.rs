@@ -60,10 +60,13 @@ pub(crate) enum PaneBody {
     Placeholder {
         /// Condition, stated once (FB-21).
         title: &'static str,
-        /// Detail line.
+        /// Detail line; empty draws none.
         detail: &'static str,
     },
 }
+
+/// Interim unavailable-viewer copy (01-workspace TBD on PP-30).
+const UNAVAILABLE: &str = "Viewer unavailable";
 
 /// Short instance ids are the first 8 characters.
 const SHORT_INSTANCE: usize = 8;
@@ -111,6 +114,8 @@ fn title(content: &PlacementContent) -> String {
         PlacementContent::AbsentInstance => "missing instance".to_owned(),
         PlacementContent::Incompatible { .. } => "incompatible UI".to_owned(),
         PlacementContent::Empty => "loading".to_owned(),
+        // PP-30: interim copy per the 01-workspace TBD; no app-specific text.
+        PlacementContent::Unavailable { .. } => UNAVAILABLE.to_owned(),
     }
 }
 
@@ -120,6 +125,11 @@ fn body(content: &PlacementContent) -> PaneBody {
         PlacementContent::Empty => PaneBody::Placeholder {
             title: "Loading",
             detail: "The viewer has not produced an accepted tree",
+        },
+        // TBD (01-workspace): PP-30 placeholder copy; the body stays empty.
+        PlacementContent::Unavailable { .. } => PaneBody::Placeholder {
+            title: UNAVAILABLE,
+            detail: "",
         },
         PlacementContent::AbsentInstance => PaneBody::Placeholder {
             title: "Instance unavailable",

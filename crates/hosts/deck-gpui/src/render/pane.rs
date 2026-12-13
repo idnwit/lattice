@@ -159,5 +159,7 @@ pub(crate) fn empty_state(title: &str, detail: &str) -> Div {
         .gap(px(space::SP_2))
         .p(px(space::SP_6))
         .child(body(title.to_owned(), color::FG_MUTED))
-        .child(meta(detail.to_owned()))
+        .when(!detail.is_empty(), |state| {
+            state.child(meta(detail.to_owned()))
+        })
 }
