@@ -1,4 +1,5 @@
-//! DEMO-9 proof: the demo guests use only public view-tree and input contracts.
+//! DEMO-9 proof: the demo guests use only public view-tree, input-event, and
+//! synchronized state-node contracts (`docs/specs/apps/00-demo.md`).
 //!
 //! Reads `cargo metadata` for the workspace and checks every direct, non-dev
 //! `lattice-*` dependency of the demo guest crates against an allow list.
@@ -62,7 +63,7 @@ fn non_dev_lattice_deps(package: &Value) -> Vec<&str> {
 }
 
 #[test]
-fn demo_guests_use_only_public_view_tree_and_input_contracts_demo_9() {
+fn demo_guests_use_only_public_view_tree_input_and_state_contracts_demo_9() {
     let metadata = workspace_metadata();
     let packages = metadata["packages"].as_array().expect("packages array");
     for guest in GUEST_CRATES {

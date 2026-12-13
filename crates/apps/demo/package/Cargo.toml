@@ -7,12 +7,13 @@ edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 publish.workspace = true
-include = ["src/**", "components/*.component.wasm", "README.md"]
+include = ["src/**", "components/*.component.wasm", "components/SOURCE_HASH", "README.md"]
 
 [dependencies]
 lattice-demo-common.workspace = true
 
 [dev-dependencies]
+blake3.workspace = true
 serde_json.workspace = true
 
 [lints]

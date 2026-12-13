@@ -32,9 +32,10 @@ package record from `APP_ID`, `PACKAGE_ID`, `SCHEMA_VERSION`, and
 - `demo_registry` is re-exported from `lattice-demo-common`, the same
   schema the runner guest validates against.
 - `components/` holds the `lattice:app@1.0.0` components built from
-  `lattice-demo-runner` and `lattice-demo-viewer`.
-- A test reads `cargo metadata` and proves DEMO-9: the guest crates depend
-  only on `lattice-view-tree`, `lattice-input-events`, `lattice-sync-state`,
+  `lattice-demo-runner` and `lattice-demo-viewer`. Once they become package
+  files, PP-26 names them `runner.wasm` and `viewer.wasm`.
+- A test reads `cargo metadata` and proves DEMO-9 (view-tree, input-event,
+  and state-node contracts only): the guest crates depend only on `lattice-view-tree`, `lattice-input-events`, `lattice-sync-state`,
   and `lattice-demo-common`. The guests read the WIT snapshot from
   `crates/app-sdk/wasm-runtime/wit` by path; they have no Cargo edge to
   `lattice-wasm-runtime`.
@@ -53,6 +54,14 @@ with the `wit-component = =0.262.0` encoder from
 clean rebuild is byte-identical. Scratch output goes to
 `.generated/demo-package/`.
 
-Regenerate and commit the components whenever the demo guests, the demo
-common logic, or the WIT snapshot change. Tests check the component preamble
-and a size bound only; they do not rebuild the components.
+The script appends its flags to any existing `RUSTFLAGS`. It then records
+`components/SOURCE_HASH`: a BLAKE3 hash over every file under the demo
+`common`, `runner`, and `viewer` crates, `lattice-view-tree`,
+`lattice-input-events`, `lattice-sync-state`, the WIT snapshot directory, and
+`rust-toolchain.toml`. Each file contributes its repo-relative path, a NUL
+byte, its length as u64 little-endian, and its bytes, in sorted path order.
+`Cargo.lock` is not hashed, so dependency bumps need a manual regen.
+
+The `source_hash` test recomputes that hash offline and fails with
+`run crates/apps/demo/package/regen.sh` when sources drift. Other tests check
+the component preamble and a size bound; no test rebuilds the components.
