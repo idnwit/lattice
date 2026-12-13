@@ -55,6 +55,20 @@ Core owns the semantics of `connecting`, `up`, `stalled`, and `lost`; this secti
 - FB-14: An in-flight notice clears itself when the link recovers; it has no action.
 - FB-15: Closing the instance discards its notice state.
 
+## Intent failure notices
+
+A failed app intent reuses the input-refusal report above; this section owns its codes. Intent outcomes follow [../app_sdk/15-wasm-runtime-host.md](../app_sdk/15-wasm-runtime-host.md).
+
+| Intent outcome | `<error code>` |
+|---|---|
+| `IntentResult::error` | `intent.app_error` |
+| Call reset without `IntentResult` | `intent.reset` |
+| Intent refused at a full deck intent queue | `intent.queue_full` |
+
+- FB-24: A failed intent shows the input-refusal notice of its instance with the code of this table.
+- FB-25: The notice label of a failed intent is its `<action>` segment.
+- FB-26: A failed intent changes no shown app content, because shown content always comes from the confirmed replica.
+
 ## Asleep or unreachable worker
 
 - FB-16: A platform-reported asleep worker uses the `offline` state-token glyph, a hollow dim ring, and the label `asleep`.

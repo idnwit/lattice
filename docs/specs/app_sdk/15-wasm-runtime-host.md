@@ -84,6 +84,22 @@ Abstract: this child of [15-wasm-runtime.md](15-wasm-runtime.md) defines how the
 - WH-41: Caller cancellation by reset or close before the response never rolls back an already-dispatched intent transaction or commit; it only suppresses the caller-visible `IntentResult`.
 - WH-16: An intent call is a one-shot call carrying exactly one response frame per [../core/03-rpc.md](../core/03-rpc.md), even though viewer actions receive no correlated callback into the viewer instance in v1.
 - WH-17: App specs reference `IntentResult` for their intent methods rather than defining per-method response enums.
+- WH-44: `IntentResult::ok` may arrive at the deck before the delta carrying its commit, because the call and the state stream are different streams.
+- WH-45: The deck acknowledges `IntentResult::ok` without waiting for that delta, and shown state still comes only from the replica.
+
+## Deck intent queue
+
+WR-47 of [15-wasm-runtime.md](15-wasm-runtime.md) keeps one intent call in flight per instance; this section bounds the intents waiting behind it.
+
+| Constant | Meaning | Value |
+|---|---|---|
+| `DECK_INTENT_QUEUE_LEN` | max intents of one instance waiting behind its in-flight call | code const |
+
+- WH-46: Waiting intents of one instance are sent in FIFO order, one after each response or reset.
+- WH-47: At most `DECK_INTENT_QUEUE_LEN` intents wait per instance.
+- WH-48: An intent arriving at a full queue is refused and never sent, and the UI layer reports the refusal.
+- WH-49: The deck never retries a refused, reset, or failed intent.
+- WH-50: Dropping an instance's viewer attachment discards its waiting intents unsent.
 
 ## Open questions
 
