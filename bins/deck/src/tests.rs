@@ -1,6 +1,8 @@
 //! Binary-level tests: the GPUI deck over the real demo worker, with the real
 //! WASM viewer and runner. Every wait is bounded.
 
+mod node;
+
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::pin;
@@ -20,17 +22,23 @@ use lattice_app_package::{
 use lattice_deck_gpui::Delivery;
 use lattice_deck_model::{
     LinkState, PlacementContent, PlacementFrame, ShellFrame, ShellInput, ShellSurface, ViewerInput,
+    WorkerId,
 };
 use lattice_demo_common::{KEY_COUNT, KEY_INCREMENT};
 use lattice_demo_package::{CANONICAL_PACKAGE_ID, PACKAGE_BYTES};
 use lattice_input_events::InputEvent;
-use lattice_reliable_contract::CloseReason;
+use lattice_link_contract::{NodeId, PathKind, PeerState};
+use lattice_node::{PeerStatus, StatusMap};
+use lattice_reliable_contract::{CloseReason, ReliableConn};
 use lattice_reliable_memory::MemoryConn;
 use lattice_rpc::RpcConn;
 use lattice_view_tree::Widget;
+use tokio::sync::watch;
 
-use crate::demo_worker::{self, demo_iid};
+use crate::demo_worker::{self, WORKER_NODE};
+use crate::fixtures::demo_iid;
 use crate::host::{self, DeckHost};
+use crate::uplink::{DialFuture, Uplink};
 
 /// Upper bound of wait rounds; one round parks the GPUI test scheduler and
 /// sleeps `ROUND_SLEEP` for the worker thread.
@@ -40,29 +48,73 @@ const ROUND_SLEEP: Duration = Duration::from_micros(200);
 /// Selector of the demo increment button on the main surface.
 const INCREMENT: &str = "main:demo.increment";
 
-/// A connected deck: the host, its link watch, and a connection probe.
-fn connect() -> (DeckHost, RpcConn<MemoryConn>, RpcConn<MemoryConn>) {
+/// Worker id and title of the in-process demo worker in the deck chrome.
+const DEMO_WORKER: &str = "demo-worker";
+
+/// An unbound deck host, its memory uplink, and a connection probe.
+fn connect() -> (
+    DeckHost<MemoryConn>,
+    Uplink<MemoryConn>,
+    RpcConn<MemoryConn>,
+) {
     deck_over(demo_worker::connect().expect("demo worker starts"))
 }
 
-fn deck_over(rpc: RpcConn<MemoryConn>) -> (DeckHost, RpcConn<MemoryConn>, RpcConn<MemoryConn>) {
-    let watch = RpcConn::new(rpc.conn().clone());
+fn deck_over(
+    rpc: RpcConn<MemoryConn>,
+) -> (
+    DeckHost<MemoryConn>,
+    Uplink<MemoryConn>,
+    RpcConn<MemoryConn>,
+) {
     let probe = RpcConn::new(rpc.conn().clone());
-    let deck = DeckHost::new(rpc).expect("deck host builds");
-    (deck, watch, probe)
+    let worker = WorkerId::new(DEMO_WORKER).expect("bounded worker id");
+    let deck = DeckHost::new(worker, DEMO_WORKER, "relay").expect("deck host builds");
+    (deck, memory_uplink(rpc), probe)
 }
 
-/// A test window over a started host; returns the shown-frame reader inputs.
-fn open(deck: DeckHost, watch: RpcConn<MemoryConn>) -> (Entity<DeckHost>, VisualTestContext) {
+/// The in-process pair has one direct path and nothing measures it: the
+/// uplink yields `rpc` once, then never again, with a fixed `up` status.
+fn memory_uplink(rpc: RpcConn<MemoryConn>) -> Uplink<MemoryConn> {
+    let peer = NodeId::from_bytes(WORKER_NODE);
+    let status = PeerStatus {
+        state: Some(PeerState::Up),
+        path: Some(PathKind::Direct),
+        rtt: Some(Duration::ZERO),
+    };
+    let (_status_tx, status_rx) = watch::channel(StatusMap::from([(peer, status)]));
+    let mut once = Some(rpc);
+    Uplink {
+        peer,
+        dial: Box::new(move || -> DialFuture<MemoryConn> {
+            match once.take() {
+                Some(rpc) => Box::pin(async move { Ok(rpc) }),
+                None => Box::pin(std::future::pending()),
+            }
+        }),
+        status: status_rx,
+    }
+}
+
+/// A test window over a started host.
+fn open<C>(deck: DeckHost<C>, uplink: Uplink<C>) -> (Entity<DeckHost<C>>, VisualTestContext)
+where
+    C: ReliableConn + Clone + Sync + 'static,
+    C::Send: 'static,
+{
     let mut app = TestAppContext::single();
-    let host: Entity<DeckHost> = app.update(|cx| host::start(deck, watch, cx));
+    let host: Entity<DeckHost<C>> = app.update(|cx| host::start(deck, uplink, cx));
     let window = app.add_window(|_, cx| host::deck_view(&host, cx));
     let cx = VisualTestContext::from_window(window.into(), &app);
     (host, cx)
 }
 
 /// The frame the view shows, after the scheduler parks.
-fn shown(host: &Entity<DeckHost>, cx: &mut VisualTestContext) -> ShellFrame {
+fn shown<C>(host: &Entity<DeckHost<C>>, cx: &mut VisualTestContext) -> ShellFrame
+where
+    C: ReliableConn + Clone + Sync + 'static,
+    C::Send: 'static,
+{
     cx.run_until_parked();
     host.read_with(cx, |host, _| host.shown().clone())
 }
@@ -119,8 +171,8 @@ fn wait(case: &str, mut step: impl FnMut() -> ShellFrame, done: impl Fn(&ShellFr
 
 #[test]
 fn a_click_on_increment_reaches_the_worker_and_shows_count_1() {
-    let (deck, watch, _probe) = connect();
-    let (host, mut cx) = open(deck, watch);
+    let (deck, uplink, _probe) = connect();
+    let (host, mut cx) = open(deck, uplink);
     wait("count-0", || shown(&host, &mut cx), counts("Count: 0"));
 
     let bounds = cx.debug_bounds(INCREMENT).expect("increment is rendered");
@@ -134,8 +186,8 @@ fn a_click_on_increment_reaches_the_worker_and_shows_count_1() {
 
 #[test]
 fn a_closed_connection_shows_the_worker_offline_with_its_code() {
-    let (deck, watch, probe) = connect();
-    let (host, mut cx) = open(deck, watch);
+    let (deck, uplink, probe) = connect();
+    let (host, mut cx) = open(deck, uplink);
     wait("count-0", || shown(&host, &mut cx), counts("Count: 0"));
 
     probe.close(CloseReason::Done);
@@ -153,8 +205,8 @@ fn a_closed_connection_shows_the_worker_offline_with_its_code() {
 fn a_panicking_worker_closes_the_connection_and_shows_offline() {
     let rpc = demo_worker::spawn_worker(|_rpc| panic!("injected demo worker failure"))
         .expect("worker thread starts");
-    let (deck, watch, _probe) = deck_over(rpc);
-    let (host, mut cx) = open(deck, watch);
+    let (deck, uplink, _probe) = deck_over(rpc);
+    let (host, mut cx) = open(deck, uplink);
     wait("offline", || shown(&host, &mut cx), offline);
 }
 
@@ -192,8 +244,8 @@ fn the_worker_pulls_the_embedded_demo_package_from_the_deck() {
         pulled_tx.send(answer.ok()).expect("test waits");
     })
     .expect("worker thread starts");
-    let (deck, watch, _probe) = deck_over(rpc);
-    let (_host, cx) = open(deck, watch);
+    let (deck, uplink, _probe) = deck_over(rpc);
+    let (_host, cx) = open(deck, uplink);
     for _ in 0..MAX_ROUNDS {
         cx.run_until_parked();
         if let Ok(answer) = pulled.try_recv() {
@@ -226,8 +278,8 @@ fn headless_capture() {
         Arc::new(()),
         gpui_platform::current_headless_renderer,
     );
-    let (deck, watch, probe) = connect();
-    let host = cx.update(|cx| host::start(deck, watch, cx));
+    let (deck, uplink, probe) = connect();
+    let host = cx.update(|cx| host::start(deck, uplink, cx));
     let window = cx
         .open_window(size(px(1280.0), px(800.0)), |_, cx| {
             cx.new(|cx| host::deck_view(&host, cx))

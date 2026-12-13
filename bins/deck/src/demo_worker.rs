@@ -1,16 +1,15 @@
-//! Temporary demo host: an in-process worker running the real worker app
-//! runtime.
+//! Test-only demo worker: the real worker app runtime on its own thread,
+//! served over an in-process memory pair or over a real `lattice-node`.
 //!
-//! This is the boundary of R4 exit criterion 5. The deck sees only
-//! [`connect`], which returns one RPC connection end. R6 replaces
-//! [`connect`] with a real node connection to a paired worker.
+//! The deck binary dials a real worker through `lattice-node`; this module
+//! keeps the R4 in-process worker for binary tests only (R6.3).
 //!
-//! Behind the boundary, one OS thread owns a `WorkerRuntime` over a memory
-//! package cache and serves it over a `lattice-reliable-memory` pair. The
+//! One OS thread owns a `WorkerRuntime` over a memory package cache. The
 //! worker ships no package (PP-7): the deck offers its built-in demo package
 //! through `pkg.inventory`, the worker pulls it through `pkg.get`, and
 //! reconciliation starts the demo as its worker-mode singleton (IM-34) at
-//! the ID-36 `iid`. The demo stops only with the worker (IM-26).
+//! the ID-36 `iid`. The runtime outlives each connection, so a deck that
+//! reconnects finds the same state.
 
 use std::error::Error;
 use std::future::Future;
@@ -21,41 +20,45 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 use std::time::Instant;
 
-use lattice_app_host::scoped_iid;
-use lattice_app_package::InstanceMode;
 use lattice_app_runtime::{StateSchema, WorkerRuntime};
 use lattice_demo_package::{APP_ID, SCHEMA_VERSION, demo_registry};
 use lattice_link_contract::NodeId;
+use lattice_node::NodeHandle;
 use lattice_package_cache::{MemoryStore, PackageCache};
-use lattice_reliable_contract::CloseReason;
-use lattice_reliable_memory::{MemoryConn, MemoryRecvStream, MemorySendStream, conn_pair};
+use lattice_reliable_contract::{CloseReason, ReliableConn};
+use lattice_reliable_memory::{MemoryConn, conn_pair};
+use lattice_reliable_quic::QuicConn;
 use lattice_rpc::{Incoming, MethodRouter, RpcConn};
 use lattice_wasm_engine::{EngineLimits, WasmEngine};
-use lattice_workspace::InstanceId;
 use tokio::sync::mpsc;
 
 /// Accepted calls and channels waiting for the owner loop.
 const INCOMING_QUEUE_LEN: usize = 16;
 
+/// New connections waiting for the owner loop.
+const CONNECTION_QUEUE_LEN: usize = 4;
+
 /// Node id of the deck end of the in-process pair.
-const DECK_NODE: [u8; 32] = [1; 32];
+pub(crate) const DECK_NODE: [u8; 32] = [1; 32];
 
 /// Node id of the worker end of the in-process pair.
-const WORKER_NODE: [u8; 32] = [2; 32];
+pub(crate) const WORKER_NODE: [u8; 32] = [2; 32];
 
 type Task = Pin<Box<dyn Future<Output = ()>>>;
-type Accepted = Incoming<MemorySendStream, MemoryRecvStream>;
 
 /// Starts the demo worker on its own thread and returns the deck's end.
 ///
 /// The worker closes the connection when it stops, fails, or panics, so the
 /// deck sees the link go offline.
-///
-/// # Errors
-///
-/// The memory pair or the worker thread could not be created.
 pub(crate) fn connect() -> Result<RpcConn<MemoryConn>, Box<dyn Error>> {
-    spawn_worker(serve)
+    spawn_worker(|rpc| {
+        let (connections, source) = mpsc::channel(1);
+        connections.try_send(rpc).ok();
+        // One connection only: the source ends after it.
+        drop(connections);
+        let (_kill, kill) = mpsc::channel(1);
+        serve(source, kill, NodeId::from_bytes(DECK_NODE), Vec::new());
+    })
 }
 
 /// Runs `body` on the worker thread over the worker end of a fresh pair.
@@ -77,6 +80,44 @@ pub(crate) fn spawn_worker(
     Ok(RpcConn::new(deck))
 }
 
+/// A demo worker serving every deck connection its node accepts.
+///
+/// Dropping it stops the worker thread, which then shuts its node down.
+pub(crate) struct NodeWorker {
+    kill: mpsc::Sender<()>,
+}
+
+impl NodeWorker {
+    /// Closes the worker's current deck connection, as a crash of that
+    /// connection would; the runtime and its state stay.
+    pub(crate) fn kill_connection(&self) {
+        self.kill.try_send(()).ok();
+    }
+}
+
+/// Serves the demo over `node`'s inbound connections from `deck`.
+pub(crate) fn serve_node(mut node: NodeHandle, deck: NodeId) -> Result<NodeWorker, Box<dyn Error>> {
+    let mut incoming = node.incoming()?;
+    let (kill_tx, kill) = mpsc::channel(1);
+    thread::Builder::new()
+        .name("demo-node-worker".to_owned())
+        .spawn(move || {
+            let (connections, source) = mpsc::channel::<RpcConn<QuicConn>>(CONNECTION_QUEUE_LEN);
+            let forward: Task = Box::pin(async move {
+                while let Some((_peer, conn)) = incoming.next().await {
+                    if connections.send(conn.into_rpc()).await.is_err() {
+                        return;
+                    }
+                }
+            });
+            serve(source, kill, deck, vec![forward]);
+            // The node ends with the worker; a failed join is a test failure
+            // elsewhere, so its result is not needed here.
+            drop(node.shutdown());
+        })?;
+    Ok(NodeWorker { kill: kill_tx })
+}
+
 /// Closes the connection when the worker thread ends, unwinding included.
 struct CloseOnDrop(RpcConn<MemoryConn>);
 
@@ -86,13 +127,16 @@ impl Drop for CloseOnDrop {
     }
 }
 
-/// The demo's worker-mode singleton `iid` (ID-36).
-pub(crate) fn demo_iid() -> InstanceId {
-    scoped_iid(InstanceMode::Worker, APP_ID, None)
-}
-
-/// Runs the worker until the connection ends or the worker fails.
-fn serve(rpc: RpcConn<MemoryConn>) {
+/// Runs the worker until its connection source and every connection end,
+/// or the worker fails.
+fn serve<C>(
+    connections: mpsc::Receiver<RpcConn<C>>,
+    kill: mpsc::Receiver<()>,
+    deck: NodeId,
+    tasks: Vec<Task>,
+) where
+    C: ReliableConn + Clone + Sync + 'static,
+{
     // Drives the fetch-deadline timer of `WorkerRuntime::ready` (PKR-17) on
     // its own thread; the owner loop only enters its context.
     let timer = tokio::runtime::Builder::new_multi_thread()
@@ -108,7 +152,7 @@ fn serve(rpc: RpcConn<MemoryConn>) {
         }
     };
     let _context = timer.enter();
-    match Worker::start(rpc) {
+    match Worker::start(connections, kill, deck, tasks) {
         Ok(worker) => {
             if let Err(error) = worker.run() {
                 eprintln!("lattice-deck: demo worker stopped: {error}");
@@ -132,20 +176,33 @@ impl Wake for Unpark {
 }
 
 /// The single owner of the worker runtime and its driver futures.
-struct Worker {
+struct Worker<C: ReliableConn> {
     runtime: WorkerRuntime<MemoryStore>,
-    methods: Rc<MethodRouter<MemorySendStream>>,
-    incoming: mpsc::Receiver<Accepted>,
-    /// The worker's calls toward the deck: its `pkg.get` pulls (PP-45).
-    to_deck: RpcConn<MemoryConn>,
+    methods: Rc<MethodRouter<C::Send>>,
+    /// New deck connections; `None` once the source ended.
+    connections: Option<mpsc::Receiver<RpcConn<C>>>,
+    incoming: mpsc::Receiver<Incoming<C::Send, C::Recv>>,
+    /// Dropped with the connection source, so `incoming` ends with the last
+    /// connection.
+    incoming_tx: Option<mpsc::Sender<Incoming<C::Send, C::Recv>>>,
+    kill: mpsc::Receiver<()>,
+    /// The current deck connection: the worker's `pkg.get` pulls (PP-45).
+    to_deck: Option<RpcConn<C>>,
     tasks: Vec<Task>,
 }
 
-impl Worker {
-    fn start(rpc: RpcConn<MemoryConn>) -> Result<Self, Box<dyn Error>> {
+impl<C> Worker<C>
+where
+    C: ReliableConn + Clone + Sync + 'static,
+{
+    fn start(
+        connections: mpsc::Receiver<RpcConn<C>>,
+        kill: mpsc::Receiver<()>,
+        deck: NodeId,
+        tasks: Vec<Task>,
+    ) -> Result<Self, Box<dyn Error>> {
         let engine = WasmEngine::new(EngineLimits::default())?;
-        // The in-process worker keeps no durable state: R6 gives the real
-        // worker its durable cache directory (PP-8).
+        // The demo worker keeps no durable state across worker restarts.
         let (cache, _discarded) = PackageCache::open(MemoryStore::new())?;
         let mut runtime = WorkerRuntime::new(cache, engine)?;
         runtime.register_schema(
@@ -156,24 +213,17 @@ impl Worker {
             },
         );
         let mut methods = MethodRouter::new();
-        runtime.register(&mut methods, NodeId::from_bytes(DECK_NODE));
+        runtime.register(&mut methods, deck);
         let (incoming_tx, incoming) = mpsc::channel(INCOMING_QUEUE_LEN);
-        let to_deck = RpcConn::new(rpc.conn().clone());
-        let accept: Task = Box::pin(async move {
-            // The loop ends when the connection closes; dropping the sender
-            // then ends the owner loop.
-            while let Ok(next) = rpc.accept().await {
-                if incoming_tx.send(next).await.is_err() {
-                    return;
-                }
-            }
-        });
         Ok(Self {
             runtime,
             methods: Rc::new(methods),
+            connections: Some(connections),
             incoming,
-            to_deck,
-            tasks: vec![accept],
+            incoming_tx: Some(incoming_tx),
+            kill,
+            to_deck: None,
+            tasks,
         })
     }
 
@@ -185,6 +235,17 @@ impl Worker {
         loop {
             self.tasks
                 .retain_mut(|task| task.as_mut().poll(&mut cx).is_pending());
+            let attached = self.attach(&mut cx);
+            match self.kill.poll_recv(&mut cx) {
+                Poll::Ready(Some(())) => {
+                    if let Some(conn) = self.to_deck.take() {
+                        conn.close(CloseReason::Done);
+                    }
+                }
+                // The test dropped its handle: the worker stops.
+                Poll::Ready(None) => return Ok(()),
+                Poll::Pending => {}
+            }
             let Some(accepted) = self.accept(&mut cx) else {
                 return Ok(());
             };
@@ -195,20 +256,52 @@ impl Worker {
                 }
             }
             let fetching = pump.packages.fetch.is_some();
-            if let Some(fetch) = pump.packages.fetch {
-                let conn = RpcConn::new(self.to_deck.conn().clone());
+            if let Some(fetch) = pump.packages.fetch
+                && let Some(to_deck) = &self.to_deck
+            {
+                let conn = RpcConn::new(to_deck.conn().clone());
                 self.tasks
                     .push(Box::pin(self.runtime.fetch_task(conn, fetch)));
             }
             let ready = pin!(self.runtime.ready()).poll(&mut cx).is_ready();
-            if !ready && accepted == 0 && !fetching {
+            if !ready && accepted == 0 && attached == 0 && !fetching {
                 thread::park();
             }
         }
     }
 
+    /// Serves each new deck connection; returns how many arrived.
+    fn attach(&mut self, cx: &mut Context<'_>) -> usize {
+        let mut attached = 0;
+        while let Some(source) = &mut self.connections {
+            let rpc = match source.poll_recv(cx) {
+                Poll::Ready(Some(rpc)) => rpc,
+                Poll::Ready(None) => {
+                    self.connections = None;
+                    self.incoming_tx = None;
+                    break;
+                }
+                Poll::Pending => break,
+            };
+            if let Some(sink) = self.incoming_tx.clone() {
+                let accepting = RpcConn::new(rpc.conn().clone());
+                self.tasks.push(Box::pin(async move {
+                    // The loop ends when the connection closes.
+                    while let Ok(next) = accepting.accept().await {
+                        if sink.send(next).await.is_err() {
+                            return;
+                        }
+                    }
+                }));
+            }
+            self.to_deck = Some(rpc);
+            attached += 1;
+        }
+        attached
+    }
+
     /// Turns accepted calls and channels into driver futures; `None` once
-    /// the connection is gone.
+    /// the connection source and every connection ended.
     fn accept(&mut self, cx: &mut Context<'_>) -> Option<usize> {
         let mut accepted = 0;
         loop {
