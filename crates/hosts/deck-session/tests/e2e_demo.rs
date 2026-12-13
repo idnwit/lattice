@@ -240,6 +240,11 @@ impl World {
     /// worker, as an RL-15 re-dial delivers it (RC rebuild steps).
     fn reconnect(&mut self) {
         self.deck_rpc.close(CloseReason::Done);
+        self.rebind();
+    }
+
+    /// Rebinds the deck on a new connection to the same worker.
+    fn rebind(&mut self) {
         let (deck_rpc, worker_rpc) = memory_pair();
         self.worker.attach(worker_rpc);
         let accepting = RpcConn::new(deck_rpc.conn().clone());
@@ -411,6 +416,32 @@ fn a_rebind_keeps_shown_state_and_round_trips_on_the_new_connection() {
     });
     assert_eq!(world.offers().len(), 1, "case=re-offered");
     assert_eq!(world.worker.tip(), Some(2), "case=two-commits");
+}
+
+// RC-8, RC-11: a deck that pumped through the outage keeps its retained
+// state replica, so input right after the rebind reaches the viewer and its
+// intent round-trips on the new connection.
+#[test]
+fn input_right_after_a_rebind_that_followed_an_outage_is_delivered() {
+    let mut world = World::new();
+    world.until("first-frame", |world| {
+        shown_count(&world.deck).as_deref() == Some("Count: 0")
+    });
+    world.deck.input(press(KEY_INCREMENT)).expect("press");
+    world.until("count-1", |world| {
+        shown_count(&world.deck).as_deref() == Some("Count: 1")
+    });
+
+    world.deck_rpc.close(CloseReason::Done);
+    world.settle();
+    world.rebind();
+    world
+        .deck
+        .input(press(KEY_INCREMENT))
+        .expect("press after rebind");
+    world.until("count-2", |world| {
+        shown_count(&world.deck).as_deref() == Some("Count: 2")
+    });
 }
 
 fn schema_only(timer: FetchTimer) -> ViewerPackages {
