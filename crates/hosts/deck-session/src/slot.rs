@@ -112,6 +112,11 @@ impl InstanceSlot {
                     nodes: Vec::new(),
                 }))
             }
+            // WR-49: a `render` trap shows the failed placeholder until a
+            // later accepted tree replaces it (WR-51).
+            Ok(RenderOutcome::RenderFailed { .. }) => {
+                return model.set_viewer_unavailable(worker, iid, true).is_ok();
+            }
             Ok(_) | Err(_) => None,
         };
         bytes.is_some_and(|bytes| model.apply_view_tree(worker, iid, &bytes).is_ok())
