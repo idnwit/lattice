@@ -43,6 +43,7 @@ instance_mode = "pane"
 - IM-11: A pane placement is an attachment to an instance, not the instance itself.
 - IM-12: Closing the last pane placement of a pane-mode instance closes that instance.
 - IM-13: Zero placements are transient for pane mode rather than a persistent state.
+- IM-44: The v1 explicit create and close intents are `instance.create` and `instance.close` of [00-instance-rpc.md](00-instance-rpc.md).
 
 ## Scoped modes
 
@@ -107,10 +108,11 @@ instance_mode = "pane"
 |---|---|---|
 | User opens app content | May create a new instance | Attaches to the scope singleton |
 | User closes a placement | Last placement closes the instance; otherwise only the placement closes | Placement closes; desired instance remains |
-| Runner exits | Finish or failure per [03-process.md](03-process.md) | Supervisor restarts with bounded exponential backoff |
+| Runner exits | Finish or failure per [03-process.md](03-process.md) | v1: phase `failed` once the re-instantiation budget is spent, per WR-55 of [15-wasm-runtime.md](15-wasm-runtime.md) |
 | `latticed` restarts | Restore follows process journal rules | Desired scopes are restored or reconciled |
 | Worker reboots | No survival guarantee | Fresh desired-running instances are created when available |
 | Project record is removed | Bound instance closes | Desired scope ends and the instance closes |
 | Package update | No hot migration guarantee | Scoped instances restart on the updated package |
 | Second deck opens same content | Attaches according to workspace state | Attaches to the same scope singleton |
 
+- TBD: when process-using apps land, do scoped runners restart with bounded exponential backoff instead of staying `failed`?

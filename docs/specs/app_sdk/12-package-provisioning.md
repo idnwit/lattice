@@ -3,14 +3,14 @@
 Status: draft
 Owns: built-in package identity, transfer from paired decks, worker cache durability, and version selection for v1.
 
-Abstract: workers ship no app packages. Built-in packages are embedded in decks, provisioned automatically to paired workers, and cached durably so eager scoped reconciliation does not depend on a later user open. Packages are immutable content-addressed WASM bundles.
+Abstract: workers ship no app packages. Built-in packages are embedded in decks, provisioned automatically to paired workers, and cached durably so eager scoped reconciliation does not depend on a later user open. Packages are immutable content-addressed WASM bundles. The manifest lives in [12-package-manifest.md](12-package-manifest.md), and the `pkg` method payloads in [12-package-rpc.md](12-package-rpc.md).
 
 ```mermaid
 sequenceDiagram
     participant D as paired deck
     participant W as worker
-    D->>W: package manifest inventory
-    D->>W: missing package bytes
+    D->>W: pkg.inventory
+    W->>D: pkg.get for each missing package
     W->>W: verify hash and persist cache
     W->>W: reconcile scoped instances
 ```
@@ -25,7 +25,17 @@ sequenceDiagram
 - PP-6: A package changing the instance mode of an existing application id is invalid in v1.
 - PP-25: The manifest records the WIT package id and version used by WR-4 of [15-wasm-runtime.md](15-wasm-runtime.md); component bytes need not carry that identity.
 - PP-26: The module file name `viewer.wasm` targets the `viewer` world, and the module file name `runner.wasm` targets the `runner` world.
-- PP-27: Until canonical package bytes are specified, a host embedding a built-in package supplies the manifest-declared application id, application version, WIT package id/version, and module bytes to the runtime as verified metadata.
+- PP-27: A host takes the application id, application version, WIT package id and version, and module bytes only from verified canonical package bytes.
+
+| Canonical package field | Type | Meaning |
+|---|---|---|
+| `manifest` | TBD | The package manifest of [12-package-manifest.md](12-package-manifest.md) |
+| `runner` | option of bytes | The `runner.wasm` module, absent when the manifest declares `runner = "none"` |
+| `viewer` | bytes | The `viewer.wasm` module |
+
+- PP-32: Canonical package bytes are the canonical postcard encoding of the record above, fields in table order, per RPC-35 of [../core/03-rpc.md](../core/03-rpc.md).
+- PP-33: The content hash of PP-2 is blake3, so a package identifier is the 64 lowercase hex characters of a 32-byte blake3 hash.
+- TBD: is the `manifest` field the UTF-8 TOML text or a typed postcard record?
 
 ## Worker cache
 
@@ -34,6 +44,7 @@ sequenceDiagram
 - PP-9: The cache survives `latticed` restart and worker reboot.
 - PP-10: A package whose bytes or hash are unavailable is unavailable for reconciliation.
 - PP-11: Cache eviction never removes a package required by an existing desired scope.
+- PP-34: v1 workers never evict cached packages.
 
 ## Provisioning
 
@@ -42,8 +53,8 @@ sequenceDiagram
 - PP-14: The worker verifies the content hash before installing bytes into its cache.
 - PP-15: Provisioning is platform behavior and requires no user open intent.
 - PP-16: v1 defines no user-initiated install or uninstall flow.
-- TBD: which rpc methods and byte-transport frames carry inventory and package bytes?
-- TBD: what is the canonical package byte/container encoding whose blake3 hash forms the package identifier?
+- PP-35: The deck offers its inventory through `pkg.inventory` of [12-package-rpc.md](12-package-rpc.md).
+- PP-36: The worker requests each missing package from the deck through `pkg.get` of [12-package-rpc.md](12-package-rpc.md).
 
 ## Version selection
 
@@ -59,17 +70,19 @@ sequenceDiagram
 - PP-23: A deck lacking a viewer may fetch the selected package from the worker by hash.
 - PP-24: Viewer fetch never causes the worker to treat a package as desired.
 
-## Interim viewer resolution
+## Viewer resolution
 
-Interim rule until R5 package provisioning ships: the deck resolves viewers from a deck-local built-in table.
-
-| Directory record `app` | Deck behavior |
+| Directory record `package` | Deck behavior |
 |---|---|
-| In the built-in viewer table | Attach that table entry's viewer to the instance |
-| Not in the table | Render the unavailable placeholder and attach no viewer |
+| Embedded in the deck | Attach that package's viewer |
+| Not embedded | Fetch the package from the worker per PP-23, then attach its viewer |
+| Fetch fails or verification fails | Render the unavailable placeholder and attach no viewer |
 
-- PP-28: The deck resolves a viewer by the directory record's application id in its deck-local built-in table.
-- PP-29: The table never synchronizes to the worker.
-- PP-30: A missing application id never fetches a package.
-- PP-31: PP-22 through PP-24 replace this interim rule when provisioning ships.
-- TBD: what are the cache size limit, eviction policy for unused packages, and transfer chunking rules?
+- PP-28: The deck selects a viewer by the directory record's package identifier.
+- PP-29: Viewer selection never synchronizes to the worker.
+- PP-30: A package the deck cannot obtain and verify renders the unavailable placeholder.
+- PP-31: The deck fetches a missing viewer package through `pkg.get` of [12-package-rpc.md](12-package-rpc.md).
+
+## Open questions
+
+- TBD: what cache size limit applies to the worker package cache once eviction exists?

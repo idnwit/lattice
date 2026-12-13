@@ -42,6 +42,7 @@ flowchart LR
 - EX-14: A fragment violating its point's shape constraints renders nothing.
 - EX-15: Text sizing, tone, and spacing inside chrome areas are deck-chrome decisions.
 - EX-16: Fragments carry content, never chrome layout.
+- EX-34: v1 enforces only the structural rules of the shape table, EX-12, and EX-13, and no numeric bound of the constants table.
 
 ## Manifest declaration
 
@@ -55,6 +56,9 @@ flowchart LR
 - EX-24: The deck validates declaration and fragment shape before rendering chrome.
 - EX-25: v1 restricts extension contributions to built-in trusted apps.
 - EX-26: A manifest with `runner = "none"` and any `[[extensions]]` entry is invalid.
+- EX-35: Several instances of one app at one point show one item per instance.
+- EX-36: Items at one point order ascending by application id, then by instance id, byte-wise.
+- EX-37: v1 offers no user reordering of extension items.
 
 ```toml
 [[extensions]]
@@ -84,9 +88,8 @@ point = "workerpanel"
 
 ## Open questions
 
-- TBD: how do multiple instances of one app share one point — one item per instance, or one merged item per app?
-- TBD: how are items ordered when multiple apps contribute to one point, and may the user reorder or hide them?
+- TBD: may the user hide extension items?
 - TBD: may a tray icon express attention state such as a badge count or alert tone, and who owns that vocabulary?
 - TBD: what happens to fragments when a session moves between decks with different chrome capabilities?
-- TBD: what numeric values do `MAX_STATUSBAR_DEPTH`, `MAX_PANEL_DEPTH`, and `MAX_TRAY_MENU_ITEMS` take? Until the values exist, implementations enforce only the structural shape rules of EX-10 through EX-14.
+- TBD: what numeric values do `MAX_STATUSBAR_DEPTH`, `MAX_PANEL_DEPTH`, and `MAX_TRAY_MENU_ITEMS` take? Until then EX-34 applies.
 - TBD: should a later version add keyboard focus and activation for extension fragments?

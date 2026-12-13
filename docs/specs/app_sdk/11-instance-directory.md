@@ -50,6 +50,9 @@ This is an internal wire-format decision, not a product fact.
 
 - ID-25: An `iid` or project id on the wire is exactly 32 lowercase hexadecimal characters (`0-9a-f`), naming 128 bits of worker-allocated opaque id.
 - ID-26: Any other string in an id position is corruption per sync rules.
+- ID-35: An `iid` stays stable across package update and `latticed` restart.
+- ID-36: A scoped instance's `iid` derives from its singleton key of [00-instance-modes.md](00-instance-modes.md).
+- ID-37: A package update or `latticed` restart starts `/instances/<iid>/state` under a new stream incarnation per [../core/04-sync-resume.md](../core/04-sync-resume.md).
 
 ## Whole-tree validation
 
@@ -114,5 +117,4 @@ An extension-only viewer is a deck-local viewer attachment created only to evalu
 - TBD: what encoding carries non-empty create parameters inside a UTF-8 string field, and does it require schema version 2?
 - TBD: does the directory include titles, attention counts, or other platform metadata needed by workspace chrome?
 - TBD: may decks keep inactive-worker directory subscriptions warm for faster switching?
-- TBD: is an `iid` stable across scoped-singleton runner restarts and package updates, or do placements rebind to a replacement record?
 - TBD: what limits apply to instance count, record size, and extension-only viewer count?
