@@ -389,3 +389,10 @@ to = "sync/wire"
 kinds = ["uses"]
 scope = "test"
 reason = "deck-bridge tests encode deterministic sync snapshot frames"
+
+[[link]]
+from = "sync"
+to = "net/impls"
+kinds = ["uses"]
+scope = "test"
+reason = "sync channel integration tests bind engines over lattice-reliable-memory connection pairs"

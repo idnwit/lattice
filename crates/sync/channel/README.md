@@ -22,9 +22,22 @@ threads or async tasks and drive every value explicitly.
   much work one pump performed.
 - [`OwnerService::owner_mut`] is the external apply/registration boundary.
   Mutate the engine only from the service owner thread or task, then pump.
+- [`OwnerRouter`] is the routing half of `OwnerService` for hosts that own
+  their `Owner` themselves (for example an app host). `accept_channel(&mut
+  owner, channel)` and `pump(&mut owner)` borrow the engine per call; always
+  lend the same engine. `OwnerService` is exactly `{ owner, router }`.
 - [`serve_replica`] opens one fresh sync RPC channel and serves it for one
   persistent `&mut lattice_sync_replica::Replica` until [`ServeEnd`]. It never
   reconnects; whether and when to call it again is host policy.
+- [`open_replica_channel`] is the replica-side mirror of `accept_channel`: it
+  opens one fresh sync channel and returns an explicit [`ReplicaChannel`]
+  driver plus a synchronous [`ReplicaLink`]. The replica owner calls
+  `ReplicaLink::pump(&mut replica)`, or `pump_with(&mut owner, handle, poll)`
+  when the replica is embedded (for example a deck bridge exposing
+  `handle_replica_input` and `poll_replica_output`). The link yields
+  `ChannelOpened`, frames in transport order with each frame's outputs routed
+  before the next frame, then `ChannelClosed` once. `serve_replica` is this
+  pair joined in one future.
 
 ## Compiling replica-side shape
 
@@ -39,6 +52,26 @@ async fn subscribe<C: ReliableConn>(
     replica: &mut Replica,
 ) -> Result<ServeEnd, SyncChannelError> {
     serve_replica(rpc, replica).await
+}
+```
+
+An externally owned replica uses the link instead of a borrow:
+
+```rust,no_run
+use lattice_reliable_contract::ReliableConn;
+use lattice_rpc::RpcConn;
+use lattice_sync_channel::{open_replica_channel, SyncChannelError};
+use lattice_sync_replica::Replica;
+
+async fn attach<C: ReliableConn>(
+    rpc: &RpcConn<C>,
+    replica: &mut Replica,
+) -> Result<(), SyncChannelError> {
+    let (driver, mut link) = open_replica_channel(rpc).await?;
+    // Hand `driver.serve()` to a thread or task, then from the replica owner:
+    link.pump(replica);
+    drop(driver);
+    Ok(())
 }
 ```
 
@@ -76,6 +109,16 @@ polling newer owner output. Catchup is not silently discarded because a queue
 is full. Parking one channel head-of-line-blocks later owner output until
 capacity returns; this simple global ordering is intentional in R3.
 
+`REPLICA_FRAME_QUEUE_LEN` equals `OWNER_COMMAND_QUEUE_LEN`, so one owner
+catchup burst fits between a replica driver and its link; more input
+backpressures transport reads. `REPLICA_COMMAND_QUEUE_LEN` is
+`RESYNC_MAX_ATTEMPTS + 2`: one `hello`, the resync burst, and one terminal
+reset or finish. Replica commands are in-band and ordered, matching the old
+sequential `serve_replica`: output written before a reset stays written. A
+full command queue parks one command and stops feeding input until it is
+accepted. The driver keeps serving commands while a frame waits for link
+queue space, so the two queues cannot deadlock.
+
 `OWNER_EVENT_QUEUE_LEN` is `RESYNC_MAX_ATTEMPTS + 2` (currently 5): one
 `hello`, the bounded consecutive `resync` burst, and one close. This is burst
 capacity, not an all-time peer message bound. The bound is service-wide, so
@@ -89,6 +132,10 @@ primitives and need no Tokio runtime; the tests drive futures with a small
 no-runtime `block_on`. Tokio `select!` is biased first toward reset and then
 toward already routed output, making driver progress deterministic for a fixed
 input arrival order.
+
+Unit tests keep a private fault-injecting fake (dropped deltas, failing reads
+and writes). Tests in `tests/` bind externally owned engines over
+`lattice-reliable-memory` connection pairs.
 
 ## Close and reset behavior
 
@@ -111,7 +158,9 @@ input arrival order.
   queued message not yet written to the transport, and no clean finish is
   attempted. Bytes already written before the signal wins the biased select
   cannot be withdrawn, matching stream-reset semantics.
-- `serve_replica` returns `ServeEnd::PeerFinished` after clean EOF,
+- A `ReplicaChannel` whose link was dropped finishes its send direction and
+  reports `ServiceClosed`, mirroring an owner channel whose service is gone.
+- `serve_replica` and `ReplicaChannel::serve` return `ServeEnd::PeerFinished` after clean EOF,
   `ServeEnd::Reset` after the replica resets an incompatible peer, and
   `ServeEnd::Failed` when the replica exhausts its resync budget. Confirmed
   state and the resume point remain in the persistent `Replica` value.
@@ -122,7 +171,8 @@ input arrival order.
 they send decoded inbound events to the service and receive encoded outbound
 commands from it. `OwnerService::pump` mutates the engine and routing tables.
 The replica side is even narrower: one `serve_replica` future exclusively
-borrows the persistent replica for one channel lifetime. There are no std or
+borrows the persistent replica for one channel lifetime, or the replica owner
+pumps a `ReplicaLink` while the driver runs elsewhere. There are no std or
 Tokio locks, atomics, unbounded channels, hidden tasks, or background threads
 in this crate.
 

@@ -2445,6 +2445,7 @@ dependencies = [
  "bytes",
  "lattice-link-contract",
  "lattice-reliable-contract",
+ "lattice-reliable-memory",
  "lattice-rpc",
  "lattice-sync-owner",
  "lattice-sync-replica",

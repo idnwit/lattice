@@ -20,6 +20,7 @@ tokio = { workspace = true, features = ["macros"] }
 
 [dev-dependencies]
 lattice-link-contract.workspace = true
+lattice-reliable-memory.workspace = true
 lattice-sync-state.workspace = true
 
 [lints]
