@@ -3,7 +3,7 @@
 Status: legacy reference (pre-greenfield), except where noted below.
 Owns: system layering, component boundaries, cross-cutting principles.
 
-> **Read this first.** Documents 01–16 and [decisions.md](decisions.md) are **pre-greenfield legacy reference**: they describe the archived implementation design and are **not normative**. The normative contracts live in [../specs/](../specs/); where a legacy document conflicts with the specs, the specs win. The only active greenfield architecture document here is [17-dev-compose.md](17-dev-compose.md).
+> **Read this first.** Documents 01–16 and [decisions.md](decisions.md) are **pre-greenfield legacy reference**: they describe the archived implementation design and are **not normative**. The normative contracts live in [../specs/](../specs/); where a legacy document conflicts with the specs, the specs win. The only active greenfield architecture document here is [17-dev-compose.md](17-dev-compose.md). Exception in the log: D67 in [decisions.md](decisions.md) (GPUI deck renderer) is a current owner decision from 2026-12-13.
 
 ## Summary
 
@@ -71,7 +71,7 @@ Legacy reference (pre-greenfield, not normative — [../specs/](../specs/) win o
 | 02 | [sync.md](02-sync.md) | L2: stream model, messages, compaction |
 | 03 | [identity-security.md](03-identity-security.md) | Keys, device list, content keys, ACL, pairing crypto |
 | 04 | [worker.md](04-worker.md) | Process daemon, connectivity daemon, IPC, hooks |
-| 05 | [deck.md](05-deck.md) | Deck core, NSH UI, platforms |
+| 05 | [deck.md](05-deck.md) | Deck core, GPUI UI (D67; NSH historical), platforms |
 | 06 | [apps.md](06-apps.md) | App model, instances, runner and viewer, create API, restore, manifest, permissions |
 | 07 | [layouts.md](07-layouts.md) | Layout data model and generation |
 | 08 | [infrastructure.md](08-infrastructure.md) | Relay, discovery, optional ciphertext store |

@@ -11,7 +11,7 @@ Abstract: the first PoC runs relay, worker, and a Linux deck harness as Docker C
 |---|---|---|
 | `relay` | Untrusted relay node | Runs the relay binary with bounded local state |
 | `worker` | Worker node | Runs the worker-side transport, RPC, sync, and app-runtime composition |
-| `deck` | Linux deck harness | Runs deck pairing, transport, RPC, sync, UI shell, and app hosting |
+| `deck` | Linux deck harness | Runs deck pairing, transport, RPC, sync, UI shell, and app hosting. The target UI is the GPUI deck ([decisions.md](decisions.md), D67); the NSH `bins/deck` harness is temporary |
 
 ## Filesystem layout
 
@@ -26,6 +26,7 @@ Abstract: the first PoC runs relay, worker, and a Linux deck harness as Docker C
 - DC-3: The compose network models one untrusted relay and direct container reachability; NAT behavior is controlled by tests rather than implied by Docker networking.
 - DC-4: GUI verification uses screenshot capture from the Linux deck harness when interactive inspection is unavailable.
 - TBD: which base image and GUI capture mechanism the Linux deck harness uses.
+- TBD: which system packages and display server (X11, Wayland, or a virtual framebuffer) does the GPUI deck need in the container?
 
 ## Iteration loop
 

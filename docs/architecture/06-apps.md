@@ -26,7 +26,7 @@ The state model follows the typed-app design of `realtime-workspace` (RFC-0005 Â
 
 1. Built-in features are apps on the same API as third-party apps: `terminal`, `coding_agent` (claude-code, codex), `files`, `ports`, `git`, `metrics`.
 2. The platform stays generic: apps, instances, journals, states, actions, layouts, host widgets. It never special-cases an app.
-3. Host widgets are native NSH elements (e.g. `terminal`, `diff`, `table`). Viewers compose them; they never draw pixels.
+3. Host widgets are elements the deck renderer draws, GPUI elements per D67 (e.g. `terminal`, `diff`, `table`). Viewers compose them; they never draw pixels.
 4. Every user command is an action of the app interface. No side channels.
 5. Runners and viewers are WASM from the M1 PoC (D42). The normative ABI is the component-model/WIT contract of [../specs/app_sdk/15-wasm-runtime.md](../specs/app_sdk/15-wasm-runtime.md); the core-wasm/postcard ABI of D43 is superseded. Built-in apps live in `crates/apps/` (one folder per app, marked by its `app.toml`) and ship inside the deck; the worker ships none (D44).
 

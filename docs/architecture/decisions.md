@@ -1,6 +1,7 @@
 # Decisions
 
 Status: legacy reference (pre-greenfield) — archived design reference, not normative. Where this doc conflicts with [../specs/](../specs/), the specs win.
+Exception: D67 (GPUI deck renderer, 2026-12-13) is a current owner decision for the greenfield deck.
 
 Status per entry: `proposed` (needs owner OK) · `accepted` (owner agreed) · `rejected`.
 Research date: 2026-11. Re-check versions before implementation.
@@ -15,21 +16,21 @@ Research date: 2026-11. Re-check versions before implementation.
 | D4 | One QUIC connection per peer pair; one stream per process | proposed | No cross-session head-of-line blocking | 01 |
 | D5 | Terminal output v1 = reliable stream; datagram screen-state mode later | proposed | Simple first | 01, 02 |
 | D6 | Platforms: worker macOS + Linux; deck macOS and iOS in v1 (iOS sideloaded), web later; no Windows | accepted | Native first removes WebTransport, JS trust, Safari limits. iOS shares the whole deck core; only views differ | 05 |
-| D7 | 100% Rust. Deck UI on NSH (pure-Rust mode, native views) | accepted | Owner choice; one language | 05 |
+| D7 | 100% Rust. Deck UI on NSH (pure-Rust mode, native views) | accepted; NSH part superseded by D67 (GPUI); 100% Rust stays | Owner choice; one language | 05 |
 | D8 | One sync model: per-writer signed log + snapshot; kinds Log / State / Series / Doc | proposed | Covers terminal, events, metrics, config | 02 |
 | D9 | Loro CRDT for multi-writer Doc | proposed | Rust + movable tree, stable 1.x | 02 |
 | D10 | Identity = signed device list + shared content key (HPKE-sealed). No MLS in v1 | proposed | Single user, < 10 devices | 03 |
 | D11 | Worker = `latticed-proc` (frozen) + `latticed` (upgradable) | accepted | Upgrade never kills processes | 04 |
 | D12 | VT emulator in `latticed`, not `latticed-proc` | proposed | Emulator fixes must not restart the frozen daemon | 04 |
 | D13 | Apps = WASM (runner + pure viewer emitting our view tree) **from v1**. Built-in features (terminal, coding_agent, files, ports, git, metrics) are WASM apps on the same API. M1 runs a native `terminal` runner behind the same `Runner` trait until M4 | accepted | One extension path; dogfood the API; agents can build apps | 06 |
-| D14 | Our own view-tree → NSH interpreter. Do not use NSH TSX plugins | proposed | NSH plugins are TSX/QuickJS only; conflicts with 100% Rust | 05, 06 |
+| D14 | Our own view-tree → NSH interpreter. Do not use NSH TSX plugins | superseded by D67: the view tree goes to a GPUI adapter | NSH plugins are TSX/QuickJS only; conflicts with 100% Rust | 05, 06 |
 | D15 | Layouts are data; generators may emit them | proposed | Safe for agent-authored layouts | 07 |
 | D16 | Agent-built apps: coding agents follow our docs + `lattice` CLI to build and deploy apps | accepted | Owner intent ("shape it by asking") | 06 |
 | D17 | Own status escape sequence (not herdr OSC 7501) | accepted | herdr is reference only | 04 |
 | D18 | Hosted = public UDP relay only; rate limits later. Ciphertext store optional, later | accepted | No account server | 08 |
 | D19 | Sync payload encoding = postcard, `u32` length-prefixed frames | accepted | 100% Rust; compact; serde. Cross-language not needed | 02 |
-| D20 | Layer 1 crate graph per `brickie.toml`: `lattice-key` (base) holds `NodeId`; sync wire messages in `lattice-sync-proto`; NSH lives in `lattice-deck` only (amended by D39) | accepted | Same-row crates cannot share `NodeId`; NSH is I/O with one user | 09 |
-| D21 | Toolchain pinned in `rust-toolchain.toml` (1.100.0); MSRV 1.97 | accepted | NSH 0.7 needs rustc ≥ 1.97 | 05 |
+| D20 | Layer 1 crate graph per `brickie.toml`: `lattice-key` (base) holds `NodeId`; sync wire messages in `lattice-sync-proto`; NSH lives in `lattice-deck` only (amended by D39) | accepted; NSH part superseded by D67 | Same-row crates cannot share `NodeId`; NSH is I/O with one user | 09 |
+| D21 | Toolchain pinned in `rust-toolchain.toml` (1.100.0); MSRV 1.97 | accepted; the NSH reason lapses with D67 (D67 › Consequences) | NSH 0.7 needs rustc ≥ 1.97 | 05 |
 | D22 | App = **runner** (worker) + **viewer** (deck). Replaces "worker part / view part" | accepted | Owner naming; the runner is not optional | 06 |
 | D23 | Decks create **app instances** with `create{app, package, params}` on `worker/apps`; `close` stops, waits for exit, then deletes. Every process belongs to one instance | accepted | One entry point; apps without processes (metrics) | 06 |
 | D24 | No auto-attach by argv or events. An agent typed in a shell stays part of its `terminal` instance | accepted | Agents open from the UI only | 06, specs/features/agent-experience.md |
@@ -47,7 +48,7 @@ Research date: 2026-11. Re-check versions before implementation.
 | D36 | Reducers are typed methods of an app-defined interface trait (`#[lattice_app::interface]`): the app chooses params, result, and error. The macro generates the action enum, the runner adapter, and a typed client with tickets, as `realtime-workspace` `#[rtf::interface]` | accepted | Simple, typed end to end; the platform moves opaque bytes | 06 |
 | D37 | Hooks (`start`, `on_output`, `on_exit`, `on_gap`, `resumed`, `wake`) stay in the fixed `App` trait; only `on_output`, `on_exit`, `on_gap` replay | accepted | System events are the platform's; actions are the app's | 06 |
 | D38 | `Res` of a reducer is a reply to the caller only: not stored, not replayed, never needed to render. App errors cross the wire as `{code, detail}` | accepted | State is the only source of views (as RFC-0005 TA-20) | 02, 06 |
-| D39 | NSH lives in `lattice-deck`, the UI library `lattice-deck-ui` (components + desktop and mobile layouts, examples show the wiring), and the `viewer` feature of app crates through `lattice-deck-ui`. Interim until viewers are WASM with a view tree (M4) | accepted | Owner: viewers belong to their app; one component library | 05, 06 |
+| D39 | NSH lives in `lattice-deck`, the UI library `lattice-deck-ui` (components + desktop and mobile layouts, examples show the wiring), and the `viewer` feature of app crates through `lattice-deck-ui`. Interim until viewers are WASM with a view tree (M4) | accepted; NSH part superseded by D67 | Owner: viewers belong to their app; one component library | 05, 06 |
 | D40 | M1 PoC deck = workspace only (tabs, splits, `+` menu with Echo and Terminal). A split opens an app picker, never a default app | accepted | Simplest PoC; platform not biased to the terminal | specs/features/workspaces-sessions.md |
 | D41 | Mobile layout shows one region at a time (left panel, workspace, right panel) with a self-hiding switcher; desktop toggles panels beside the workspace | accepted | Owner | specs/features/workspaces-sessions.md, 05 |
 | D42 | Runners and viewers are WASM already in the M1 PoC, including `terminal`. Supersedes the native interim of D13/D27 and the native-viewer part of D39. `lattice-deck-ui` stays the component and layout library the deck's view-tree interpreter draws with | accepted | Owner: one path for every app from the first build | 05, 06 |
@@ -75,6 +76,7 @@ Research date: 2026-11. Re-check versions before implementation.
 | D64 | Connectivity layer `lattice-link` ([15-link.md](15-link.md), [16-link-handshake.md](16-link-handshake.md)): it creates and authenticates peer connections with a Noise_IK handshake framed as WireGuard's (`mac1`, `mac2` and cookies under load; static X25519 key = image of the node key, so the contact and invite stay). Link control (pings, `CANDIDATES`) travels in session records. A contact other than the home relay gets one flight of an anonymous relay probe and an `INIT`; a signed `REGISTER` follows only a cookie whose relay id equals the pin. Then punching for connected peers (D63), back to relay. Owns `NetCore`, registrations, peers and their addresses, paths, punching, the UDP socket and a `LinkHandle` for bins. `lattice-quic` opens QUIC only over link peers, keeps TLS, and names no relay, pin, probe or path. One owner task (D56). Supersedes the D54 dial race; amends D63. Details below | proposed | Owner. Connectivity and QUIC change for different reasons; the path layer must not depend on QUIC (D63) | 15, 01, 10, 12, 13, specs/core/01-connectivity.md |
 | D65 | Node-owned identity; the relay is an untrusted channel. A node's ed25519 node key is its only identity (NodeId). Relays have no id, no pin and no `relay.id` state. `REGISTER` is signed over `nonce`, `ts` and `cookie` with the node key. Pairing exchanges NodeId and contact; each side stores the other's NodeId and trusts it. Supersedes the relay-id parts of D50 and D54 (pin, `relay_id` map, `udp://<id>@` form), and the re-pin path of D53 and D49. Removes `relay.id_changed`, `relay.id_mismatch`, `relay.no_id` | proposed | Owner. A relay reinstall or key change broke pairs with no node change; the relay carries only sealed bytes, so its identity guards nothing. Cost: a wrong relay can refuse or delay a node (denial of service and metadata only; 03) | 01, 02, 03, 10, specs/core/01-connectivity.md, specs/core/01-connectivity.md, specs/features/settings.md |
 | D66 | Worker-issued pairing on one connection method. `lattice pair` on a worker makes a `pair-id` (UUID) and a random one-time pair-key (32 bytes from the OS RNG, single use, `PAIR_TTL` 300 s; derived from nothing) and prints connect info `{contact (worker), pair-id, pair-key}`: no prefix, no version. The deck pastes it and connects through the connection library `lattice-conn` ([15-link.md](15-link.md) › Connection layer). Pairing and every later connect use the same `connect` call; the library picks the scheme from the key the sender proves with: the pair-key (a keyed hash, so the key never crosses the wire) or the deck private key (ed25519). The request carries `deck_id`, so the worker knows where to save; `deck_id` is a function of the deck's public key, and is the NodeId itself. The receiver reads `pair-id` or `deck-id` to pick the record that verifies. After pairing each side stores the other's public key; later connects use the key pair, not the pair-key. The stack is handler → `lattice-conn` → `lattice-quic` → `lattice-link`; the link punches to direct by the `lattice.connectivity.direct` setting (D63). The deck makes no invite, keeps no relay setting and registers at no relay (D65). Supersedes D47, the deck-issued invite flow of D53 (its single-owner rule stays: only `latticed` pairs), the invite and `lattice.connectivity.relay` parts of D54, and the pairing exchange of D65 (NodeIds are still trusted) | proposed | Owner. One method for pairing and later connects, one code path for the handshake and the punch. The reply to a pairing rides the connection the deck opened. Cost: the pair-key is on the user's clipboard for up to 300 s; a leak in that window lets a third party pair once (the user sees an unexpected deck in the allowlist) | 15, 16, 01, 03, specs/core/01-connectivity.md, specs/core/01-connectivity.md, specs/features/settings.md, specs/core/06-system-model.md |
+| D67 | Deck renderer = a GPUI adapter (Rust, `gpui` 0.3 from crates.io) that draws the Lattice view tree. App UI logic stays in WASM viewer guests (split guest model). `lattice-deck-model` stays the renderer-agnostic sans-IO core. Targets: macOS and Linux desktop first, iOS through GPUI later, web later. Supersedes the NSH parts of D7, D14, D20, D39 | accepted | Owner decision 2026-12-13. One Rust renderer for desktop and mobile, proven by the reference PoC https://github.com/idnwit/wasm-apps-mvp | 05, 06 |
 
 ## Rejected options
 
@@ -311,13 +313,71 @@ Consequences.
 
 Why. The path layer authenticates with the keys peers already trust, on a handshake design with a long record (WireGuard), so candidates, paths and endpoint answers no longer wait on QUIC, and callers never pick a path.
 
+## D67 — GPUI deck renderer over the view tree
+
+Context. D7 put the deck UI on NSH; the R4 harness (`bins/deck` with the NSH adapter `lattice-deck-ui`) is validated only on GTK 4 under X11/Xvfb. The project owner decided on 2026-12-13 to move the deck UI to GPUI plus WASM, following the reference PoC [wasm-apps-mvp](https://github.com/idnwit/wasm-apps-mvp).
+
+Decision.
+
+1. The deck renderer is a GPUI adapter, written in Rust, on `gpui` 0.3 from crates.io.
+2. The adapter draws the Lattice view tree ([../specs/app_sdk/01-view-tree.md](../specs/app_sdk/01-view-tree.md)) and emits Lattice input events ([../specs/app_sdk/02-input-events.md](../specs/app_sdk/02-input-events.md)).
+3. The adapter holds no app logic and no app-specific branches.
+4. App UI logic stays in WASM viewer guests on the deck.
+5. App state logic stays in WASM runner guests on the worker.
+6. Rules 4 and 5 are the split guest model of [../specs/app_sdk/15-wasm-runtime.md](../specs/app_sdk/15-wasm-runtime.md): one package, a viewer world and a runner world.
+7. `lattice-deck-model` stays the renderer-agnostic sans-IO core; it never names GPUI.
+8. Deck targets, in order: macOS and Linux desktop first; iOS through GPUI next; web later.
+9. When iOS enters the roadmap stays open ([../ROADMAP.md](../ROADMAP.md) › Open questions).
+10. 100% Rust stays; the product has no JS or TS.
+11. The NSH `bins/deck` harness and the NSH adapter in `lattice-deck-ui` are temporary; the GPUI deck replaces them.
+
+Reference PoC (non-normative). Lattice follows these patterns of the reference; it copies no contract from it.
+
+| Pattern | Reference source |
+|---|---|
+| Renderer is a dumb interpreter of a data tree; it forwards intents verbatim and diffs consecutive trees | `docs/rfcs/pt-0003-scene-contract.md`, `crates/adapters/ui-gpui/` |
+| Split guest model: authoritative logic guest on the host, pure view guest on the client | `docs/rfcs/pt-0004-split-guest-model.md` |
+| Runtime port: `instantiate` and `call`, with limits, over interchangeable runtimes | `docs/rfcs/pt-0005-wasm-runtime-port.md` |
+| Minimal delta session: fold deltas into a replica, rerun the view, diff the tree | `docs/rfcs/pt-0006-minimal-delta-session.md`, `crates/kits/app-client/` |
+| GPUI on mobile | `mobile/ios-demo/` (crates.io `gpui`), `mobile/android-demo/` (vendored backend) |
+| Versions | `Cargo.toml`: `gpui = "0.3"`, `gpui_platform = "0.3"` |
+
+Where Lattice differs from the reference.
+
+| Concern | Reference | Lattice |
+|---|---|---|
+| UI data | Scene JSON (PT-0003) | Lattice view tree and its encoding ([../specs/app_sdk/01-view-tree-encoding.md](../specs/app_sdk/01-view-tree-encoding.md)) |
+| State to the client | WebSocket rooms, `changes` broadcast | Lattice sync replicas over QUIC and RPC ([../specs/core/04-sync-protocol.md](../specs/core/04-sync-protocol.md)) |
+| Client actions | `action` and `action_result` frames | RPC intents ([../specs/core/03-rpc.md](../specs/core/03-rpc.md)) |
+| Conflict | — | Lattice specs win over the reference |
+
+Consequences.
+
+- Supersedes the NSH part of D7, D14, the NSH part of D20 and D39, and open question 5. D14's TSX-plugin rejection is moot.
+- Amends D6: the deck adds Linux desktop. Android stays not planned; the reference's Android proof needs an unmerged GPUI backend.
+- The GTK 4 dev headers in the Linux gates serve only the temporary NSH harness.
+- D21's pin reason (NSH 0.7) lapses; the pin itself stays until changed deliberately.
+
+Open points.
+
+- TBD: which Linux system packages and display server (X11, Wayland, or a virtual framebuffer for CI) does the GPUI deck need?
+- TBD: does `gpui` 0.3 build on the pinned toolchain (D21), or does the pin move?
+- TBD: does Lattice depend on `gpui_platform` 0.3 directly, as the reference does?
+- TBD: which crate holds the GPUI adapter: a new brick, or `lattice-deck-ui` rewritten?
+- TBD: how is the iOS deck packaged and signed with GPUI (D6 says sideloaded)?
+- TBD: which WASM runtime runs viewer guests on iOS (open question 6)?
+- TBD: does the GPUI adapter draw terminal rows itself, and at what throughput?
+- TBD: how does the GPUI deck capture screenshots for GUI verification (17-dev-compose.md, DC-4)?
+
+Why. One Rust renderer covers desktop and mobile; the reference renders WASM-produced UI through GPUI on desktop and has GPUI proofs on iOS and Android. The view tree and `lattice-deck-model` stay renderer-agnostic, so the renderer stays a replaceable adapter.
+
 ## Open questions
 
 1. Name of our status escape sequence and its payload format (D17).
 2. UDP-blocked networks: add a TCP/WebSocket relay path later?
 3. ~~Relay federation: deck and worker on different home relays?~~ Resolved by D49.
 4. Recovery when every deck is lost: offer a recovery key?
-5. NSH: iOS sideload packaging on a device; Terminal element throughput and token colors. (Plain `cargo` build and the iOS simulator are verified.)
+5. ~~NSH: iOS sideload packaging on a device; Terminal element throughput and token colors.~~ Superseded by D67; the GPUI questions live in D67 › Open points.
 6. iOS viewers: interpreter (Pulley / wasmi) on device, or run on worker?
 7. WIT world v1: exact host widget set and versioning scheme.
 8. App runtime on worker and deck: wasmtime component model (WASI 0.3) confirmed?
@@ -326,7 +386,8 @@ Why. The path layer authenticates with the keys peers already trust, on a handsh
 
 - Own transport: Tailscale NAT traversal https://tailscale.com/blog/how-nat-traversal-works/ · iroh on multipath https://iroh.computer/blog/iroh-on-QUIC-multipath · noq https://iroh.computer/blog/noq-announcement , https://docs.rs/crate/noq/1.2.0 · RFC 7983 demux
 - WebTransport (for later web): https://caniuse.com/webtransport · https://developer.mozilla.org/en-US/docs/Web/API/WebTransportDatagramDuplexStream/maxDatagramSize
-- NSH: https://nsh.dev/ · https://nsh.dev/docs/platforms.md · https://nsh.dev/elements/terminal.md · https://nsh.dev/docs/sandbox-and-capabilities.md
+- NSH (superseded by D67, historical): https://nsh.dev/ · https://nsh.dev/docs/platforms.md · https://nsh.dev/elements/terminal.md · https://nsh.dev/docs/sandbox-and-capabilities.md
 - Sync: mosh SSP https://mosh.org/mosh-paper.pdf · Loro https://loro.dev/blog/v1.0 · iroh-docs https://github.com/n0-computer/iroh-docs · Keyhive https://www.inkandswitch.com/keyhive/notebook/
 - Worker: shpool https://github.com/shell-pool/shpool · systemd fd store https://systemd.io/FILE_DESCRIPTOR_STORE · Claude Code hooks https://code.claude.com/docs/en/hooks
+- GPUI deck (D67): https://crates.io/crates/gpui · reference PoC (non-normative) https://github.com/idnwit/wasm-apps-mvp
 - Apps: herdr https://herdr.dev/ · Zellij permissions https://zellij.dev/documentation/plugin-api-permissions · WASI 0.3 https://bytecodealliance.org/articles/WASI-0.3 · Pulley https://docs.wasmtime.dev/examples-pulley.html

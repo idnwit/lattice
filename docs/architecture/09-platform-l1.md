@@ -67,7 +67,7 @@ Restore check: stop `latticed` and start it again. Shells keep running; instance
 
 A deck that disconnects leaves its instances running (persistent by design). On each link-up the deck reattaches them: every instance in `worker/apps` that no pane shows opens in a new tab, in `iid` order ([specs/features/workspaces-sessions.md](../specs/features/workspaces-sessions.md) › Reattach). The user closes a stale one with `⌘W`, as any other pane.
 
-
+Historical run targets (legacy NSH deck, superseded by D67). The GPUI deck replaces these commands. TBD: the GPUI deck's run, gallery, and iOS simulator commands.
 
 | Target | Command | Notes |
 |---|---|---|
@@ -77,13 +77,13 @@ A deck that disconnects leaves its instances running (persistent by design). On 
 | macOS, workspace PoC | `LATTICE_GALLERY=poc cargo run -p lattice-deck-ui --example gallery` | `+` menu, `⌘D` / `⌘⇧D` splits with the app picker, `⌘W` with a confirmation |
 | iOS simulator | `cd bins/deck && nsh run --target ios --device "iPhone 16 Pro"` | Needs the `nsh` CLI 0.7.0 to match `nsh-core =0.7.0` (the v0.7.0 release `install.sh`; brew installs latest), Xcode, an iOS runtime |
 
-Interactive flows run on the real platforms with `nsh test nsh.json --target macos|ios`, steps on stdin (`await app.press("role:tab[db-shell]")`, `await app.screenshot("x.png")`).
-The iOS test host builds QuickJS (nsh tooling, not the product). It needs `BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios_sim="--sysroot=$(xcrun --sdk iphonesimulator --show-sdk-path)"`.
+Historical: interactive flows ran on the real platforms with `nsh test nsh.json --target macos|ios`, steps on stdin (`await app.press("role:tab[db-shell]")`, `await app.screenshot("x.png")`).
+The iOS test host built QuickJS (nsh tooling, not the product). It needed `BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios_sim="--sysroot=$(xcrun --sdk iphonesimulator --show-sdk-path)"`.
 
-The gallery runs on the platforms the same way: `cd crates/hosts/deck-ui && nsh test nsh.json --target macos`. Its `nsh.json` points `"rust"` at `examples/gallery`, a harness crate (own empty workspace, not a member) that mounts the example's `Gallery` root: the nsh CLI mounts roots from a library only.
+The gallery ran on the platforms the same way: `cd crates/hosts/deck-ui && nsh test nsh.json --target macos`. Its `nsh.json` points `"rust"` at `examples/gallery`, a harness crate (own empty workspace, not a member) that mounts the example's `Gallery` root: the nsh CLI mounts roots from a library only.
 
-NSH 0.7 uses window model v2: the host window never shows, so `DeckApp` and `Gallery` declare their own `window()`.
-The `nsh` CLI finds the root through `nsh.json` (`"root"`) and the crate's `#[native_module]`.
+NSH 0.7 used window model v2: the host window never showed, so `DeckApp` and `Gallery` declared their own `window()`.
+The `nsh` CLI found the root through `nsh.json` (`"root"`) and the crate's `#[native_module]`.
 
 ## Implementation order
 
