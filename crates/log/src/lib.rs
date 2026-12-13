@@ -11,7 +11,7 @@ mod sink;
 mod worker;
 
 pub use error::InitError;
-pub use init::{LogGuard, Stderr, init};
+pub use init::{LogGuard, Stderr, init, init_stdout};
 pub use limits::LOG_DIR_NAME;
 
 #[cfg(test)]

@@ -49,6 +49,7 @@ members = [
     "crates/hosts/workspace-owner",
     "bins/cli",
     "bins/deck",
+    "bins/relay",
 ]
 
 [workspace.package]
@@ -99,6 +100,7 @@ lattice-reliable-quic = { path = "crates/net/impls/reliable/quic" }
 lattice-reliable-memory = { path = "crates/net/impls/reliable/memory" }
 lattice-rpc = { path = "crates/net/rpc" }
 lattice-pairing = { path = "crates/pairing" }
+lattice-log = { path = "crates/log" }
 lattice-view-tree = { path = "crates/app-sdk/view-tree" }
 lattice-input-events = { path = "crates/app-sdk/input-events" }
 lattice-workspace = { path = "crates/app-sdk/workspace" }

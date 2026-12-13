@@ -53,6 +53,12 @@ members = ["path:crates/log/"]
 tags = ["lib"]
 desc = "Local structured JSON-lines logging with bounded rotation"
 
+[[brick]]
+name = "relay"
+members = ["path:bins/relay/"]
+tags = ["bin"]
+desc = "Product relay binary composing the UDP relay loop, ed25519 proof verifier, and logs"
+
 [[complexity]]
 bricks = "*"
 cognitive = 15
@@ -187,6 +193,18 @@ to = "net"
 kinds = ["uses"]
 scope = "test"
 reason = "contract tests assert byte bounds against RPC frame limits at compile time"
+
+[[rule]]
+from = "relay"
+to = "net"
+kinds = ["uses"]
+reason = "the relay binary composes the UDP relay loop, the relay engine, and the ed25519 proof verifier"
+
+[[rule]]
+from = "relay"
+to = "log"
+kinds = ["uses"]
+reason = "the relay binary writes its structured JSON-lines log"
 
 [[link]]
 from = "pairing"
@@ -548,3 +566,34 @@ from = "deck"
 to = "hosts/package-service"
 kinds = ["uses"]
 reason = "the temporary demo worker reads the next Fetch from RuntimePump"
+
+[[link]]
+from = "relay"
+to = "log"
+kinds = ["uses"]
+reason = "serve installs lattice-log file or stdout JSON-lines logging"
+
+[[link]]
+from = "relay"
+to = "net/relay"
+kinds = ["uses"]
+reason = "bounds build RelayServerConfig; serve constructs RelayServerEngine"
+
+[[link]]
+from = "relay"
+to = "net/impls"
+kinds = ["uses"]
+reason = "serve runs UdpRelayLoop with the relay_proof_decision verifier"
+
+[[link]]
+from = "relay"
+to = "net/link"
+kinds = ["uses"]
+reason = "the engine's peer type is NodeId; RB-9 checks MAX_DATAGRAM"
+
+[[link]]
+from = "relay"
+to = "net/identity"
+kinds = ["uses"]
+scope = "test"
+reason = "end-to-end tests sign connect proofs with NodeKey"

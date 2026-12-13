@@ -6,7 +6,7 @@ use crate::naming::Component;
 use crate::owner_only;
 use crate::rotate::RotatingFile;
 use crate::sink::LineSink;
-use crate::worker::{self, Msg};
+use crate::worker::{self, LineOutput, Msg, StdoutLines};
 use std::io;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
@@ -63,6 +63,20 @@ pub fn init(dir: &Path, component: &str, stderr: Stderr) -> Result<LogGuard, Ini
     start(dir, component, limits, tx, rx)
 }
 
+/// Installs the process-wide `tracing` subscriber writing the same JSON lines as [`init`] to
+/// stdout instead of a file, for a component that was given no log directory (RB-4 of
+/// `docs/specs/operations/04-relay.md`). Nothing goes to stderr but a write-failure notice.
+///
+/// Lines pass the same bounded channel, line bound, and drop policy; a failed stdout write is
+/// reported once on stderr and never stops the component (LG-13).
+pub fn init_stdout() -> Result<LogGuard, InitError> {
+    let limits = Limits::DEFAULT;
+    let (dispatch, tx, rx) = subscriber(Stderr::Off, limits.max_line_bytes, LOG_BUFFER_LINES);
+    tracing::dispatcher::set_global_default(dispatch)
+        .map_err(|_already_set| InitError::AlreadyInitialized)?;
+    spawn_writer(tx, rx, StdoutLines(io::stdout()))
+}
+
 /// Builds the subscriber and starts its writer thread without installing it.
 #[cfg(test)]
 pub(crate) fn build(
@@ -115,9 +129,18 @@ fn start(
         owner_only::check_file(&component.path(dir, index))?;
     }
     let file = RotatingFile::open(dir, component, limits).map_err(InitError::Io)?;
+    spawn_writer(tx, rx, file)
+}
+
+/// Starts the writer thread draining `rx` into `output`.
+fn spawn_writer(
+    tx: SyncSender<Msg>,
+    rx: Receiver<Msg>,
+    output: impl LineOutput + Send + 'static,
+) -> Result<LogGuard, InitError> {
     let worker = thread::Builder::new()
         .name("lattice-log".to_owned())
-        .spawn(move || worker::run(rx, file))
+        .spawn(move || worker::run(rx, output))
         .map_err(InitError::Io)?;
     Ok(LogGuard {
         tx,
