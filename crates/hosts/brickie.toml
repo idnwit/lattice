@@ -1,4 +1,4 @@
-exports = ["node", "wasm-engine", "app-host", "deck-model", "deck-bridge", "app-service", "deck-session", "deck-gpui", "package-cache", "package-service"]
+exports = ["node", "wasm-engine", "app-host", "deck-model", "deck-bridge", "app-service", "deck-session", "deck-gpui", "package-cache", "package-service", "app-runtime"]
 [[brick]]
 name = "node"
 members = ["path:node/"]
@@ -60,6 +60,11 @@ desc = "Worker package cache: verified content-addressed install, PP-41 bounds, 
 name = "package-service"
 members = ["path:package-service/"]
 desc = "Worker binding of the pkg inventory and transfer methods: the desired inventory, cache provisioning, and pkg.get serving"
+
+[[brick]]
+name = "app-runtime"
+members = ["path:app-runtime/"]
+desc = "Worker app runtime: package provisioning feeding instance reconciliation, intents, and sync"
 
 [[rule]]
 from = "deck-bridge"
@@ -132,6 +137,56 @@ to = "package-cache"
 kinds = ["uses"]
 reason = "the worker pkg service installs fetched packages into and serves them from the package cache"
 
+[[rule]]
+from = "app-runtime"
+to = "app-service"
+kinds = ["uses"]
+reason = "the runtime owns the app service that serves intents, instance calls, and sync"
+
+[[rule]]
+from = "app-runtime"
+to = "package-service"
+kinds = ["uses"]
+reason = "the runtime owns the worker pkg service that provisions packages"
+
+[[rule]]
+from = "app-runtime"
+to = "app-host"
+kinds = ["uses"]
+reason = "the runtime reconciles the app host from the provisioned packages"
+
+[[rule]]
+from = "app-runtime"
+to = "wasm-engine"
+kinds = ["uses"]
+reason = "the runtime compiles each provisioned runner component once"
+
+[[rule]]
+from = "app-runtime"
+to = "package-cache"
+kinds = ["uses"]
+reason = "the runtime opens over a worker package cache and its store"
+
+[[rule]]
+from = "app-runtime"
+to = "deck-session"
+kinds = ["uses"]
+scope = "test"
+reason = "runtime end-to-end tests run a real deck session as the peer"
+
+[[rule]]
+from = "app-runtime"
+to = "deck-model"
+kinds = ["uses"]
+scope = "test"
+reason = "runtime end-to-end tests read deck shell frames and build viewer input"
+
+[[rule]]
+from = "app-runtime"
+to = "app-host"
+kinds = ["implements"]
+reason = "the runtime wires a refused-runner factory for components the engine rejects"
+
 [[link]]
 from = "deck-bridge"
 to = "wasm-engine"
@@ -202,3 +257,53 @@ from = "package-service"
 to = "package-cache"
 kinds = ["uses"]
 reason = "WorkerPackages owns one PackageCache: missing, install, read"
+
+[[link]]
+from = "app-runtime"
+to = "app-service"
+kinds = ["uses"]
+reason = "WorkerRuntime owns AppService: register, accept_sync, pump, ready"
+
+[[link]]
+from = "app-runtime"
+to = "package-service"
+kinds = ["uses"]
+reason = "WorkerRuntime owns PackageService and reads cached packages through WorkerPackages"
+
+[[link]]
+from = "app-runtime"
+to = "app-host"
+kinds = ["uses"]
+reason = "WorkerRuntime wires DesiredPackage values and calls AppHost::reconcile"
+
+[[link]]
+from = "app-runtime"
+to = "wasm-engine"
+kinds = ["uses"]
+reason = "Wiring compiles runners with WasmEngine and keeps refused compile errors"
+
+[[link]]
+from = "app-runtime"
+to = "package-cache"
+kinds = ["uses"]
+reason = "WorkerRuntime::new takes a PackageCache over any PackageStore"
+
+[[link]]
+from = "app-runtime"
+to = "deck-session"
+kinds = ["uses"]
+scope = "test"
+reason = "e2e tests drive DeckSession, DeckPackages, and ViewerPackages against the runtime"
+
+[[link]]
+from = "app-runtime"
+to = "deck-model"
+kinds = ["uses"]
+scope = "test"
+reason = "e2e tests read PlacementContent and build ViewerInput"
+
+[[link]]
+from = "app-runtime"
+to = "app-host"
+kinds = ["implements"]
+reason = "RefusedRunner implements RunnerFactory to fail instantiation with the compile error (WR-19)"

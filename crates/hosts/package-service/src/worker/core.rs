@@ -231,6 +231,18 @@ impl<S: PackageStore> WorkerPackages<S> {
         &self.cache
     }
 
+    /// Reads one cached package, for the reconciler that wires it.
+    ///
+    /// Unlike [`Self::get`], this never checks the desired or selected set.
+    /// A read failure drops the package from the cache index (PP-57).
+    ///
+    /// # Errors
+    ///
+    /// The cache read failure.
+    pub fn read(&mut self, id: &PackageId) -> Result<Option<Vec<u8>>, CacheError> {
+        self.cache.read(id)
+    }
+
     /// Closes the core and returns its cache.
     pub fn into_cache(self) -> PackageCache<S> {
         self.cache

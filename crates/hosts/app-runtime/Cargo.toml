@@ -1,0 +1,42 @@
+[package]
+name = "lattice-app-runtime"
+description = "Worker app runtime: package provisioning feeding instance reconciliation, intents, and sync"
+readme = "README.md"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+getrandom.workspace = true
+lattice-app-host.workspace = true
+lattice-app-package.workspace = true
+lattice-app-service.workspace = true
+lattice-link-contract.workspace = true
+lattice-package-cache.workspace = true
+lattice-package-service.workspace = true
+lattice-reliable-contract.workspace = true
+lattice-rpc.workspace = true
+lattice-sync-channel.workspace = true
+lattice-sync-state.workspace = true
+lattice-wasm-engine.workspace = true
+tokio = { workspace = true, features = ["macros"] }
+
+[dev-dependencies]
+lattice-app-package-build.workspace = true
+lattice-deck-model.workspace = true
+lattice-deck-session.workspace = true
+lattice-demo-common.workspace = true
+lattice-demo-package.workspace = true
+lattice-input-events.workspace = true
+lattice-reliable-memory.workspace = true
+lattice-sample-package.workspace = true
+lattice-view-tree.workspace = true
+lattice-wasm-runtime.workspace = true
+lattice-workspace.workspace = true
+bytes.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

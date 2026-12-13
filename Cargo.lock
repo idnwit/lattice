@@ -3527,6 +3527,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-app-runtime"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "getrandom 0.4.4",
+ "lattice-app-host",
+ "lattice-app-package",
+ "lattice-app-package-build",
+ "lattice-app-service",
+ "lattice-deck-model",
+ "lattice-deck-session",
+ "lattice-demo-common",
+ "lattice-demo-package",
+ "lattice-input-events",
+ "lattice-link-contract",
+ "lattice-package-cache",
+ "lattice-package-service",
+ "lattice-reliable-contract",
+ "lattice-reliable-memory",
+ "lattice-rpc",
+ "lattice-sample-package",
+ "lattice-sync-channel",
+ "lattice-sync-state",
+ "lattice-view-tree",
+ "lattice-wasm-engine",
+ "lattice-wasm-runtime",
+ "lattice-workspace",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "lattice-app-service"
 version = "0.1.0"
 dependencies = [
