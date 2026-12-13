@@ -92,15 +92,14 @@ impl<L: PeerLink> QuicCore<L> {
             .conns
             .iter_mut()
             .find(|(_, state)| state.attributed == peer && state.dialed && state.lost.is_none());
-        let redialing = self.wanted.contains(&peer);
         if let Some((key, state)) = outbound {
-            let ticket = ConnTicket { key: *key, peer };
             if state.ready {
-                let _unused = reply.send(Ok(ticket));
-            } else if redialing {
+                let _unused = reply.send(Ok(ConnTicket { key: *key, peer }));
+            } else if state.redialed {
                 // RL-27: a failed re-dial attempt does not fail this connect.
-                self.redial_waiters.entry(peer).or_default().push(reply);
+                self.wait_for_redial(peer, reply);
             } else {
+                // A connect joining the first dial shares its outcome.
                 state.dialers.push(reply);
             }
             return;
@@ -109,9 +108,9 @@ impl<L: PeerLink> QuicCore<L> {
             let _unused = reply.send(Ok(ConnTicket { key, peer }));
             return;
         }
-        if redialing {
+        if self.wanted.contains(&peer) {
             // RL-27: the scheduled re-dial serves this connect; no own dial.
-            self.redial_waiters.entry(peer).or_default().push(reply);
+            self.wait_for_redial(peer, reply);
             return;
         }
         // An inbound handshake does not suppress an explicit dial: both sides may
@@ -129,6 +128,13 @@ impl<L: PeerLink> QuicCore<L> {
                 let _unused = reply.send(Err(error));
             }
         }
+    }
+
+    /// Queues a connect for the re-dialed connection, forgetting cancelled ones.
+    fn wait_for_redial(&mut self, peer: NodeId, reply: Reply<ConnTicket>) {
+        let waiters = self.redial_waiters.entry(peer).or_default();
+        waiters.retain(|waiter| !waiter.is_closed());
+        waiters.push(reply);
     }
 
     fn established_inbound(&self, peer: NodeId) -> Option<ConnKey> {
