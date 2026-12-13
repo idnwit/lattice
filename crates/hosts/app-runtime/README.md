@@ -17,9 +17,9 @@ futures it returns and passes `now` into `pump`, as both services expect.
 - `WorkerRuntime::new(cache, engine)` builds the runtime over an opened
   `PackageCache`. Nothing runs before a deck offers its inventory, and the
   workspace starts empty. Construction fails with `RuntimeError` when the
-  host cannot register its streams or the OS random source fails.
-  `with_entropy(cache, engine, entropy)` injects the random source of
-  reconcile incarnations (SP-73).
+  host cannot register its streams or the random source fails.
+  `with_entropy(cache, engine, entropy)` injects the random source of the
+  `/workspace` and reconcile incarnations (SP-73).
 - `register_schema(app_id, StateSchema)` names an app's state schema; an
   app without one serves schema version 1 with no validator (ID-27,
   SP-118).
@@ -35,10 +35,6 @@ futures it returns and passes `now` into `pump`, as both services expect.
   the available set changed, then answers intents, instance calls, and sync
   traffic. Its `RuntimePump::packages.fetch` is the next `pkg.get` to run
   through `fetch_task(conn, fetch)`.
-- `last_placement_closed(iid)` closes a pane-mode instance whose last
-  placement closed (IM-12): record and state stream retire, the package
-  stays (PP-21). Scoped instances are untouched (IM-22). The runtime's
-  own `workspace.placement.detach` applies it (WSPC-14).
 - `ready().await` is the cancel-safe wakeup for traffic, local host
   mutation, and a deferred reconcile retry; it needs a tokio timer for the
   fetch deadline (PKR-17) and the retry.
@@ -51,10 +47,10 @@ futures it returns and passes `now` into `pump`, as both services expect.
 | Queue | `WORKSPACE_RPC_QUEUE_LEN` (16) calls between handlers and the owner; one pump answers at most that many |
 | Validation | `WorkspaceOwner::handle` against the committed `/instances` root and the `set_projects` set (WSPC-33, IR-21) |
 | Commit | One batch per applied action on the host's sync owner; a failed commit resets the call (RPC-19) |
-| Detach of the last placement | `AppHost::last_placement_closed` (IM-12, IM-22) |
+| Detach of the last placement | `AppHost::last_placement_closed`: a pane instance closes, its record and state stream retire, its package stays (IM-12, IM-22, PP-21); the detach is the only IM-12 source |
 | Answer | Released after the pump routes the commit, even when routing fails (WSR-19) |
 
-`/workspace` registers at a random incarnation from the OS source and
+`/workspace` registers at the first draw of the random source and
 is memory-only (SP-88). TBD: is it durable across a `latticed` restart?
 That is the open owner question of `docs/specs/operations/05-latticed.md`.
 

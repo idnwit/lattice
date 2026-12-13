@@ -9,8 +9,8 @@ pub enum RuntimeError {
     /// The app host failed to register `/instances` or `/workspace`.
     #[error("app host failure: {0}")]
     Host(#[from] AppHostError),
-    /// The operating-system random source failed to draw the `/workspace`
-    /// incarnation (SP-73).
+    /// The random source failed to draw the `/workspace` incarnation
+    /// (SP-73).
     #[error("the random source failed")]
     Entropy,
 }
