@@ -452,6 +452,27 @@ fn ir20_create_checks_run_in_table_order() {
             Err(CreateRefusal::NotPaneMode),
         ),
         row(
+            "unknown app before an invalid project encoding",
+            "dev.test.nope",
+            "not-a-project-id",
+            &full,
+            Err(CreateRefusal::UnknownApp),
+        ),
+        row(
+            "scoped app before an invalid project encoding",
+            WORKER_APP,
+            "not-a-project-id",
+            &full,
+            Err(CreateRefusal::NotPaneMode),
+        ),
+        row(
+            "invalid project encoding is an unknown project",
+            PANE_APP,
+            "not-a-project-id",
+            &full,
+            Err(CreateRefusal::UnknownProject),
+        ),
+        row(
             "unknown project before limit",
             PANE_APP,
             unknown,
@@ -486,7 +507,7 @@ fn ir20_create_checks_run_in_table_order() {
             &projects,
             case.actual,
             case.app,
-            &prj(case.project),
+            case.project,
             [5; 16],
         );
         assert_eq!(got, case.want, "case={}", case.name);

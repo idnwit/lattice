@@ -298,7 +298,7 @@ fn im12_pane_instances_close_with_their_last_placement_and_keep_their_package() 
     );
     let one = NonZeroU64::new(99).expect("nonzero");
     let iid = host
-        .create_pane_instance(PANE_APP, &prj(P1), [3; 16], one)
+        .create_pane_instance(PANE_APP, P1, [3; 16], one)
         .expect("created");
     assert_eq!(field(&host, &iid, "mode"), Some(Node::string("pane")));
     assert_eq!(field(&host, &iid, "project"), Some(Node::string(P1)));
@@ -401,7 +401,7 @@ fn create_reports_a_failed_starting_commit_and_leaves_no_instance() {
     let pane = package(PANE_APP, InstanceMode::Pane, "1.0.0", false);
     host.reconcile(&[pane], projects(&[P1]), &mut counter(1));
     fail_starting_commits(&mut host);
-    let created = host.create_pane_instance(PANE_APP, &prj(P1), [4; 16], counter(5)());
+    let created = host.create_pane_instance(PANE_APP, P1, [4; 16], counter(5)());
     assert!(
         matches!(created, Err(CreateError::Host(AppHostError::Owner(_)))),
         "no instance exists, so create must fail: {created:?}"
@@ -473,7 +473,7 @@ fn ir16_ir17_ir18_close_commits_closing_then_removes_and_retires() {
     let pane = package(PANE_APP, InstanceMode::Pane, "1.0.0", false);
     host.reconcile(&[pane], projects(&[P1]), &mut counter(1));
     let iid = host
-        .create_pane_instance(PANE_APP, &prj(P1), [5; 16], NonZeroU64::MIN)
+        .create_pane_instance(PANE_APP, P1, [5; 16], NonZeroU64::MIN)
         .expect("created");
     let stream = instance_state_stream_name(&iid);
 
