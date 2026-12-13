@@ -174,6 +174,8 @@ impl DeckModel {
             TreeDecode::Incompatible { vocabulary_version } => {
                 viewer.baseline = None;
                 viewer.incompatible = Some(vocabulary_version);
+                // Like an accepted tree, a gated tree proves a working viewer.
+                viewer.unavailable = false;
                 Ok(ViewTreeApply::Incompatible { vocabulary_version })
             }
             TreeDecode::Malformed(_) => Ok(ViewTreeApply::Malformed),

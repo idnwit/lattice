@@ -1104,6 +1104,24 @@ fn unavailable_viewer_shows_the_unavailable_placeholder() {
     );
 }
 
+#[test]
+fn incompatible_tree_clears_the_unavailable_viewer_flag() {
+    let mut model = model();
+    model
+        .set_viewer_unavailable(&worker_id(), &instance(), true)
+        .expect("known instance");
+    model
+        .apply_view_tree(&worker_id(), &instance(), &[1, 0])
+        .expect("worker exists");
+    assert_eq!(
+        placement_content(&model),
+        PlacementContent::Incompatible {
+            vocabulary_version: 1
+        },
+        "case=recovered-viewer-incompatible"
+    );
+}
+
 fn placement_content(model: &DeckModel) -> PlacementContent {
     model.shell_frame().workspace().sessions()[0].tabs()[0].placements()[0]
         .content()
