@@ -28,7 +28,7 @@ flowchart LR
 | R2 | RPC, streams, and CLI-based pairing | done: RPC, pairing persistence, node runtime, and CLI probe harness landed |
 | R3 | Data-sync platform | done: typed state tree, wire codec, owner/replica engines, memory journal boundary, and RPC channel binding landed |
 | R4 | UI platform and WASM-generated UI demo | done: view-tree and input contracts, WASM demo runner/viewer, worker app host and service, deck session bridge, and the GPUI deck binary landed |
-| R5 | WASM runtime, app runtime, and app SDK | todo |
+| R5 | WASM runtime, app runtime, and app SDK | done: WASM engine limits, package provisioning and cache, reconciled instance runtime, guest SDK, the test-only sample pane package, and the deck demo on the worker app runtime landed |
 | R6 | First complete deck-relay-worker PoC | todo |
 | R9 | Pane and terminal app | todo (after R6) |
 | R7 | Worker stats app | todo (after R9) |
@@ -199,6 +199,14 @@ Exit criteria:
 Scoped instances, such as the worker-mode demo, stop only with worker shutdown in R5, per IM-26 of [specs/app_sdk/00-instance-modes.md](specs/app_sdk/00-instance-modes.md).
 R5 creates pane-mode instances through RPC only; the pane-mode app picker UI is deferred to R6.
 R5 has no project records, so R5 tests seed a fixture project in the worker's project set, and `instance.create` validates against that set; R6.8 replaces the fixture with real project records.
+
+Current state: done. `lattice-app-runtime` composes `lattice-package-service` provisioning with `lattice-app-host` reconciliation and `lattice-app-service`; the test-only `dev.lattice.sample` package uses only `lattice-app-guest`. Proof per exit criterion:
+
+1. `crates/hosts/app-runtime/tests/e2e.rs` `sample_pane_instance_creates_renders_handles_input_and_closes` creates the sample through `instance.create`, renders it in a deck session, answers input with `IntentResult::ok` and a re-render, and on `instance.close` removes the record, retires the stream, and finishes the drivers. Last-placement close (IM-12) is proven at the host by `crates/hosts/app-host/tests/reconcile.rs` `im12_pane_instances_close_with_their_last_placement_and_keep_their_package`.
+2. `crates/hosts/app-runtime/tests/crash.rs` fails a looping, memory-growing, or panicking sample intent after `MAX_CONSECUTIVE_RUNNER_FAILURES` while the demo keeps answering, and a sample viewer trap fails only its placement; `crates/hosts/app-host/tests/crash_isolation.rs` and `crates/hosts/deck-session/tests/viewer_trap.rs` cover the host and deck halves.
+3. `crates/apps/sample/package/tests/capabilities.rs` refuses every MF-15 section added to the sample manifest; `crates/hosts/app-runtime/tests/provisioning.rs` `a_runner_importing_an_ungranted_capability_never_runs` proves WR-19 and WA-2 through the runtime; `crates/apps/sample/package/tests/dependencies.rs` proves the guests depend only on the SDK and no shipping deck reaches the sample.
+4. `bins/deck` runs the demo through `WorkerRuntime` provisioning and reconciliation on `CANONICAL_PACKAGE_ID`; `a_click_on_increment_reaches_the_worker_and_shows_count_1` passes, `crates/hosts/app-runtime/tests/e2e.rs` `provisioning_reconciles_the_demo_singleton_on_its_canonical_package` checks the singleton, and `docs/screenshots/r5-2026-12-14-deck-runtime-demo-count-1.png` shows it.
+5. `crates/hosts/package-service/tests/e2e.rs` covers PP-13 with PP-9, PP-14, PP-23, PP-24, and PP-50; `crates/hosts/package-cache/tests/fs.rs` `cache_survives_reopen` covers PP-9; `crates/app-sdk/package/src/tests.rs` `higher_version_wins` covers PP-19; `crates/hosts/deck-session/tests/e2e_demo.rs` covers deck viewer fetches; `crates/hosts/app-runtime/tests/provisioning.rs` repeats PP-19 and PP-9 with PP-13 through the runtime.
 
 ## R6 — First complete deck-relay-worker PoC
 

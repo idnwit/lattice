@@ -17,4 +17,5 @@ This directory collects user-visible proof screenshots for the PoC.
 |---|---|
 | `r4-2026-12-13-deck-wasm-demo-count-1.png` | GPUI deck, real WASM demo viewer and runner, count 1 after one increment over RPC |
 | `r4-2026-12-13-deck-wasm-demo-offline.png` | The same deck after its worker connection closed: worker link `offline`, pane dimmed |
+| `r5-2026-12-14-deck-runtime-demo-count-1.png` | The same deck with the demo provisioned and reconciled by the worker app runtime at its ID-36 singleton iid, count 1 |
 | `deck-r4-mock-shell.png` | Historical: the removed NSH harness with its deterministic mock viewer, before D67 |
