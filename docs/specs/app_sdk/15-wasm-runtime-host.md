@@ -104,3 +104,4 @@ WR-47 of [15-wasm-runtime.md](15-wasm-runtime.md) keeps one intent call in fligh
 ## Open questions
 
 - TBD: which later version introduces finer-grained delta state, and does `IntentResult` stay unchanged then?
+- TBD: should a transient host-side start failure per WH-43 leave a scoped instance `failed` until its package changes per PP-52 of [12-package-provisioning.md](12-package-provisioning.md), or should reconciliation retry it?
