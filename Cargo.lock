@@ -3803,6 +3803,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-package-service"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "lattice-app-package",
+ "lattice-link-contract",
+ "lattice-package-cache",
+ "lattice-reliable-contract",
+ "lattice-reliable-memory",
+ "lattice-rpc",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "lattice-pairing"
 version = "0.1.0"
 dependencies = [
