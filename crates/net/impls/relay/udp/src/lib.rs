@@ -53,13 +53,25 @@ where
     /// Moves all currently available datagrams through the relay engine at `now`.
     ///
     /// The caller owns the monotonic clock; the same input drives registration
-    /// and challenge expiry.
+    /// and challenge expiry. Unbounded: `UdpRelayLoop` pumps in bounded batches instead.
     pub fn pump(&mut self, now: Duration) -> Result<usize, LinkIoError> {
-        let mut handled: usize = 0;
-        loop {
-            let event = match self.io.try_recv()? {
-                Some(event) => event,
-                None => break,
+        self.pump_batch(now, usize::MAX).map(|batch| batch.sent())
+    }
+
+    /// Moves at most `max_datagrams` available datagrams through the engine at `now`, so a
+    /// flood cannot hold the caller: it returns to its own events and a fresh clock.
+    pub(crate) fn pump_batch(
+        &mut self,
+        now: Duration,
+        max_datagrams: usize,
+    ) -> Result<PumpBatch, LinkIoError> {
+        let mut sent: usize = 0;
+        for _ in 0..max_datagrams {
+            let Some(event) = self.io.try_recv()? else {
+                return Ok(PumpBatch {
+                    sent,
+                    drained: true,
+                });
             };
             let DatagramEvent::Datagram { from, bytes } = event else {
                 continue;
@@ -75,14 +87,38 @@ where
             for action in self.engine.handle_at(from, frame, now) {
                 let transmit = Transmit::new(action.to(), action.bytes().clone());
                 match self.io.try_send(&transmit)? {
-                    SendOutcome::Sent => handled = handled.saturating_add(1),
+                    SendOutcome::Sent => sent = sent.saturating_add(1),
                     // A full nonblocking socket is ordinary UDP loss for the
                     // relay engine; only real send-side I/O errors propagate.
                     SendOutcome::WouldBlock => {}
                 }
             }
         }
-        Ok(handled)
+        Ok(PumpBatch {
+            sent,
+            drained: false,
+        })
+    }
+}
+
+/// What one [`RelayServer::pump_batch`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PumpBatch {
+    sent: usize,
+    drained: bool,
+}
+
+impl PumpBatch {
+    /// Engine replies accepted by the link as sent.
+    #[must_use]
+    pub(crate) const fn sent(self) -> usize {
+        self.sent
+    }
+
+    /// Whether the link ran out of datagrams; `false` means the batch bound stopped it.
+    #[must_use]
+    pub(crate) const fn drained(self) -> bool {
+        self.drained
     }
 }
 
@@ -163,5 +199,18 @@ mod tests {
 
         let mut full = server_with(Ok(SendOutcome::WouldBlock));
         assert_eq!(full.pump(Duration::ZERO), Ok(0), "case=wouldblock_is_loss");
+    }
+
+    #[test]
+    fn a_batch_stops_at_its_bound_and_leaves_the_rest_queued() {
+        let mut io = FakeIo::one_hello(Ok(SendOutcome::Sent));
+        let hello = io.inbound[0].clone();
+        io.inbound = std::iter::repeat_n(hello, 5).collect();
+        let mut server = RelayServer::new(io, RelayServerEngine::<[u8; 32]>::new());
+        let batch = server.pump_batch(Duration::ZERO, 2).unwrap();
+        assert!(!batch.drained(), "case=bounded");
+        assert_eq!(server.io().inbound.len(), 3, "case=rest_queued");
+        let rest = server.pump_batch(Duration::ZERO, 8).unwrap();
+        assert!(rest.drained(), "case=drained");
     }
 }

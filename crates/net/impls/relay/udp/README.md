@@ -6,7 +6,7 @@ Generic relay-server wiring over UDP-style datagram links, and `UdpRelayLoop`, t
 
 - Drives the sans-IO `RelayServerEngine` over any `DatagramIo` implementation.
 - `pump` drains currently available datagrams, decodes relay frames, feeds source endpoint plus frame to the engine, and sends resulting transmits.
-- `UdpRelayLoop` owns one tokio UDP socket and the loop's monotonic clock. Each turn blocks on the first of a shutdown future, socket readiness, or the engine's `next_deadline`; it never polls on a tick, so an idle relay never wakes (RB-11, RB-12). `wakeups()` counts turns, so tests prove idleness without measuring CPU time.
+- `UdpRelayLoop` owns one tokio UDP socket and the loop's monotonic clock. Each turn blocks on the first of a shutdown future, socket readiness, or the engine's `next_deadline`; it never polls on a tick, so an idle relay never wakes (RB-11, RB-12). A turn handles at most `MAX_DATAGRAMS_PER_TURN` (64) datagrams through `pump_batch`, refreshes its clock, and yields to the runtime when the socket is not drained, so a flood never hides a stop signal or freezes expiry. `wakeups()` counts turns, so tests prove idleness without measuring CPU time.
 - Exposes `engine_mut` so the owner can apply explicit connection disconnect/ejection policy.
 - Verifier-agnostic: the proof verifier is injected by the owner. The production verifier is `lattice-link-crypto`'s `relay_proof_decision`, composed by the binary that owns keys; tests inject their own mocks. This crate ships no accept-all verifier.
 

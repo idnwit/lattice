@@ -7,6 +7,11 @@ use lattice_relay_proto::{NonceFill, RelayPeerId, RelayServerEngine, RelayVerifi
 use std::net::SocketAddr;
 use tokio::time::Instant;
 
+/// Most datagrams one loop turn handles before it checks shutdown and refreshes its clock, so a
+/// flood never hides a stop signal (RB-15) or freezes expiry (RB-11). 64 keeps a turn short
+/// while amortizing the readiness check.
+pub(crate) const MAX_DATAGRAMS_PER_TURN: usize = 64;
+
 /// The relay serving one UDP socket: it sleeps until a datagram arrives or the engine's
 /// earliest expiry is due, never on a fixed tick.
 #[derive(Debug)]
@@ -59,7 +64,7 @@ where
     /// Each turn blocks on the first of: `shutdown`, socket readiness, or the engine's
     /// earliest registration or challenge expiry (RB-11). No deadline and no datagram means
     /// no wakeup at all (RB-12). A malformed or refused datagram is dropped by the pump and
-    /// never ends the loop (RB-13).
+    /// never ends the loop (RB-13). A turn handles at most `MAX_DATAGRAMS_PER_TURN` (64) datagrams.
     pub async fn run(&mut self, shutdown: impl Future<Output = ()>) -> Result<(), LinkIoError> {
         let mut shutdown = std::pin::pin!(shutdown);
         loop {
@@ -78,7 +83,12 @@ where
             let now = self.epoch.elapsed();
             if let Wake::Readable(ready) = wake {
                 ready.map_err(|error| LinkIoError::Io(error.kind().to_string()))?;
-                self.server.pump(now)?;
+                let batch = self.server.pump_batch(now, MAX_DATAGRAMS_PER_TURN)?;
+                if !batch.drained() {
+                    // The socket stays readable, so `select!` alone would never yield: hand the
+                    // thread back so the runtime drives timers and signals before the next turn.
+                    tokio::task::yield_now().await;
+                }
             }
             self.server.engine_mut().expire(now);
         }
