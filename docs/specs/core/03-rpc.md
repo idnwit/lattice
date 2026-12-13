@@ -66,6 +66,7 @@ Numbered rules:
 - RPC-28: The method contract of the callee decides whether a call is one-shot or streamed-response; the caller knows the variant before dialing.
 - RPC-29: A caller of a streamed response must tolerate partial delivery; recovery is restarting the call, and mid-stream resume does not exist.
 - RPC-36: Dropping a pending frame read loses no bytes, so the next read resumes the same frame.
+- RPC-37: A frame read that fails leaves its stream out of frame sync, so every later read on that stream fails too.
 
 | Constant | Meaning | Value |
 |---|---|---|
