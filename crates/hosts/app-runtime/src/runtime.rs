@@ -5,7 +5,7 @@ use std::future::Future;
 use std::num::NonZeroU64;
 use std::time::{Duration, Instant};
 
-use lattice_app_host::{ActionOutcome, AppHost, AppHostError, HostAction, ProjectId};
+use lattice_app_host::{ActionOutcome, AppHost, HostAction, ProjectId};
 use lattice_app_package::PackageId;
 use lattice_app_service::{AppService, Entropy, ServicePump};
 use lattice_link_contract::NodeId;
@@ -17,7 +17,9 @@ use lattice_sync_channel::{OwnerChannel, SyncChannelError};
 use lattice_wasm_engine::WasmEngine;
 use lattice_workspace::InstanceId;
 
+use crate::error::RuntimeError;
 use crate::wiring::{StateSchema, Wiring};
+use crate::workspace::Workspace;
 
 /// Work performed by one [`WorkerRuntime::pump`].
 #[derive(Debug, Default)]
@@ -29,10 +31,13 @@ pub struct RuntimePump {
     pub reconciled: Vec<ActionOutcome>,
     /// Intent, instance, and sync work.
     pub service: ServicePump,
+    /// `workspace.*` calls answered or reset.
+    pub workspace_calls: usize,
 }
 
 /// The worker app runtime: provisioning feeds reconciliation (PP-12,
-/// IM-17), and the app service serves intents, instance calls, and sync.
+/// IM-17), the app service serves intents, instance calls, and sync, and
+/// the `/workspace` owner serves the `workspace.*` methods (WSPC-1).
 ///
 /// One owner holds it and calls [`Self::pump`] after [`Self::ready`]
 /// resolves. Like [`PackageService::pump`], a pump does synchronous cache
@@ -41,6 +46,7 @@ pub struct RuntimePump {
 pub struct WorkerRuntime<S> {
     packages: PackageService<S>,
     apps: AppService,
+    workspace: Workspace,
     wiring: Wiring,
     projects: BTreeSet<ProjectId>,
     /// Available packages at the last reconcile; `None` forces one.
@@ -57,12 +63,14 @@ pub struct WorkerRuntime<S> {
 
 impl<S: PackageStore> WorkerRuntime<S> {
     /// A runtime over an opened worker cache that compiles runners with
-    /// `engine`. Nothing runs until a deck offers its inventory.
+    /// `engine`. Nothing runs until a deck offers its inventory; the
+    /// workspace starts empty (WSPC-18).
     ///
     /// # Errors
     ///
-    /// The app host failed to register `/instances`.
-    pub fn new(cache: PackageCache<S>, engine: WasmEngine) -> Result<Self, AppHostError> {
+    /// The app host failed to register `/instances` or `/workspace`, or the
+    /// random source failed.
+    pub fn new(cache: PackageCache<S>, engine: WasmEngine) -> Result<Self, RuntimeError> {
         Self::with_entropy(cache, engine, Box::new(|out| getrandom::fill(out).is_ok()))
     }
 
@@ -71,17 +79,25 @@ impl<S: PackageStore> WorkerRuntime<S> {
     /// (SP-73). A source that fails defers the reconcile (see
     /// [`Self::pump`]).
     ///
+    /// The `/workspace` incarnation always comes from the operating-system
+    /// random source: the workspace is memory-only, so every runtime is a
+    /// fresh owner lifetime (SP-64, SP-88).
+    ///
     /// # Errors
     ///
-    /// The app host failed to register `/instances`.
+    /// The app host failed to register `/instances` or `/workspace`, or the
+    /// operating-system random source failed.
     pub fn with_entropy(
         cache: PackageCache<S>,
         engine: WasmEngine,
         entropy: Entropy,
-    ) -> Result<Self, AppHostError> {
+    ) -> Result<Self, RuntimeError> {
+        let mut apps = AppService::new(AppHost::new()?);
+        let workspace = Workspace::new(apps.host_mut(), workspace_incarnation()?)?;
         Ok(Self {
             packages: PackageService::new(WorkerPackages::new(cache)),
-            apps: AppService::new(AppHost::new()?),
+            apps,
+            workspace,
             wiring: Wiring::new(engine),
             projects: BTreeSet::new(),
             reconciled: None,
@@ -98,9 +114,9 @@ impl<S: PackageStore> WorkerRuntime<S> {
     ///
     /// The record and state stream retire at once (ID-5, SP-104), the
     /// package stays (PP-21), and [`Self::ready`] resolves so the next
-    /// pump routes the retirement to channels. R5 has no worker-side
-    /// `/workspace`, so the owner calls this directly; R6 drives it from
-    /// `workspace.placement.detach` (WSPC-14).
+    /// pump routes the retirement to channels. The runtime's own
+    /// `workspace.placement.detach` applies the same close (WSPC-14); this
+    /// entry point serves an owner that removes placements itself.
     pub fn last_placement_closed(&mut self, iid: &InstanceId) -> Option<HostAction> {
         let action = self.apps.host_mut().last_placement_closed(iid);
         self.local_work |= action.is_some();
@@ -125,13 +141,15 @@ impl<S: PackageStore> WorkerRuntime<S> {
     }
 
     /// Registers the `pkg` methods for calls from `deck`, plus the `app`
-    /// intent prefix, `instance.create`, and `instance.close`, on `router`.
+    /// intent prefix, `instance.create`, `instance.close`, and the
+    /// `workspace.*` methods, on `router`.
     pub fn register<T>(&self, router: &mut MethodRouter<T>, deck: NodeId)
     where
         T: ReliableSendStream + 'static,
     {
         self.packages.register(router, deck);
         self.apps.register(router);
+        self.workspace.register(router);
     }
 
     /// Accepts one inbound sync channel and returns its driver.
@@ -151,8 +169,11 @@ impl<S: PackageStore> WorkerRuntime<S> {
     }
 
     /// Answers `pkg` calls and applies fetch results, reconciles when the
-    /// available packages changed, then answers intents, instance calls,
-    /// and sync traffic.
+    /// available packages changed, applies queued `workspace.*` calls, then
+    /// answers intents, instance calls, and sync traffic.
+    ///
+    /// Workspace answers are released after their commits are routed to
+    /// sync channels, and even when that routing fails (WSR-19).
     ///
     /// Available packages are the desired inventory's cached ones (PP-10).
     /// A reconcile whose random source fails is deferred: [`Self::ready`]
@@ -165,11 +186,14 @@ impl<S: PackageStore> WorkerRuntime<S> {
         self.local_work = false;
         let packages = self.packages.pump(now);
         let reconciled = self.reconcile_if_changed(now);
-        let service = self.apps.pump()?;
+        let settled = self.workspace.pump(self.apps.host_mut(), &self.projects);
+        let service = self.apps.pump();
+        let workspace_calls = settled.release();
         Ok(RuntimePump {
             packages,
             reconciled,
-            service,
+            service: service?,
+            workspace_calls,
         })
     }
 
@@ -203,6 +227,7 @@ impl<S: PackageStore> WorkerRuntime<S> {
         tokio::select! {
             () = self.packages.ready() => {}
             () = self.apps.ready() => {}
+            () = self.workspace.ready() => {}
             () = retry => {}
         }
     }
@@ -276,6 +301,22 @@ const MAX_RETRY_BACKOFF: Duration = Duration::from_secs(1);
 
 /// Unreachable: [`incarnations`] draws one value per possible action.
 const FALLBACK_INCARNATION: NonZeroU64 = NonZeroU64::MAX;
+
+/// Draws attempted for a nonzero `/workspace` incarnation; a zero draw
+/// from a working source has odds of 2^-64.
+const MAX_INCARNATION_DRAWS: usize = 4;
+
+/// A fresh random `/workspace` incarnation (SP-64, SP-73).
+fn workspace_incarnation() -> Result<NonZeroU64, RuntimeError> {
+    for _ in 0..MAX_INCARNATION_DRAWS {
+        let mut bytes = [0_u8; 8];
+        getrandom::fill(&mut bytes).map_err(|_| RuntimeError::Entropy)?;
+        if let Some(incarnation) = NonZeroU64::new(u64::from_le_bytes(bytes)) {
+            return Ok(incarnation);
+        }
+    }
+    Err(RuntimeError::Entropy)
+}
 
 /// `count` nonzero state-stream incarnations from `entropy` (SP-73,
 /// ID-37); `None` when the source failed.

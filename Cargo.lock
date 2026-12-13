@@ -3549,13 +3549,16 @@ dependencies = [
  "lattice-rpc",
  "lattice-sample-package",
  "lattice-sync-channel",
+ "lattice-sync-replica",
  "lattice-sync-state",
  "lattice-view-tree",
  "lattice-wasm-engine",
  "lattice-wasm-runtime",
  "lattice-workspace",
+ "lattice-workspace-owner",
  "serde",
  "tempfile",
+ "thiserror 2.0.21",
  "tokio",
 ]
 
