@@ -169,9 +169,9 @@ fn two_sample_instances_coexist_with_independent_state() {
     );
 }
 
-// IM-12: closing the last placement of a pane instance closes it. R5 has
-// no worker-side `/workspace`, so the test plays the owner that observes
-// the placement removal; R6 drives it from `workspace.placement.detach`.
+// IM-12: closing the last placement of a pane instance closes it. Here the
+// test plays an owner that removes the placement itself; `workspace.rs`
+// drives the same close through `workspace.placement.detach`.
 #[test]
 fn closing_the_last_sample_placement_stops_the_sample_and_keeps_its_package() {
     let mut world = provisioned();

@@ -1,0 +1,159 @@
+//! The worker `/workspace` stream and its `workspace.*` methods
+//! (`docs/specs/app_sdk/14-workspace.md`, `14-workspace-rpc.md`).
+
+use std::collections::BTreeSet;
+use std::num::NonZeroU64;
+
+use bytes::Bytes;
+use lattice_app_host::{AppHost, AppHostError, ProjectId};
+use lattice_reliable_contract::ReliableSendStream;
+use lattice_rpc::{MethodRouter, RpcError};
+use lattice_workspace::{INSTANCES_STREAM, WORKSPACE_STREAM};
+use lattice_workspace_owner::{Observed, WORKSPACE_METHODS, WorkspaceCall, WorkspaceOwner};
+use tokio::sync::{mpsc, oneshot};
+
+/// Capacity of the workspace call queue from RPC handlers to the owner.
+///
+/// Worker-local backpressure bound, not a wire constant: a full queue makes
+/// further handlers await space (`send().await`). One pump answers at most
+/// this many calls.
+pub(crate) const WORKSPACE_RPC_QUEUE_LEN: usize = 16;
+
+/// One decoded workspace call waiting for the owner.
+struct WorkspaceRequest {
+    call: WorkspaceCall,
+    /// Canonical response bytes, or `None` to reset the call.
+    reply: oneshot::Sender<Option<Bytes>>,
+}
+
+/// Answers whose commits are applied but not yet routed to sync channels.
+pub(crate) struct Settled(Vec<(oneshot::Sender<Option<Bytes>>, Option<Bytes>)>);
+
+impl Settled {
+    /// Releases every answer; returns how many calls were answered or reset.
+    pub(crate) fn release(self) -> usize {
+        let count = self.0.len();
+        for (reply, response) in self.0 {
+            // A dropped receiver means the caller cancelled; the applied
+            // action stands (WSR-19, WSR-20).
+            drop(reply.send(response));
+        }
+        count
+    }
+}
+
+/// The worker `/workspace` owner bound to its RPC methods: the core, the
+/// bounded call queue, and the one call `ready` took off it.
+pub(crate) struct Workspace {
+    core: WorkspaceOwner,
+    calls: mpsc::Receiver<WorkspaceRequest>,
+    sender: mpsc::Sender<WorkspaceRequest>,
+    pending: Option<WorkspaceRequest>,
+}
+
+impl Workspace {
+    /// An empty workspace registered on `host` at `incarnation`, which also
+    /// scopes its ids (WSPC-18, SP-64).
+    pub(crate) fn new(host: &mut AppHost, incarnation: NonZeroU64) -> Result<Self, AppHostError> {
+        let core = WorkspaceOwner::new(incarnation.get());
+        host.register_platform_stream(core.stream_spec(incarnation.get()))?;
+        let (sender, calls) = mpsc::channel(WORKSPACE_RPC_QUEUE_LEN);
+        Ok(Self {
+            core,
+            calls,
+            sender,
+            pending: None,
+        })
+    }
+
+    /// Registers every `workspace.*` method on `router`. A request that is
+    /// not canonical postcard resets before it reaches the owner (WSR-16).
+    pub(crate) fn register<T>(&self, router: &mut MethodRouter<T>)
+    where
+        T: ReliableSendStream + 'static,
+    {
+        for method in WORKSPACE_METHODS {
+            let sender = self.sender.clone();
+            router.register_unary(method, move |payload: Bytes| {
+                forward(
+                    sender.clone(),
+                    method,
+                    WorkspaceCall::decode(method, &payload),
+                )
+            });
+        }
+    }
+
+    /// Resolves when a call waits. Cancel-safe.
+    pub(crate) async fn ready(&mut self) {
+        if self.pending.is_none() {
+            // The workspace holds a sender, so the queue never reports closed.
+            self.pending = self.calls.recv().await;
+        }
+    }
+
+    /// Applies up to [`WORKSPACE_RPC_QUEUE_LEN`] queued calls, one atomic
+    /// step each (WSR-14), against the `/instances` state and `projects`
+    /// seen at that step (WSPC-33, IR-21).
+    ///
+    /// A detach that leaves an instance with no placement closes it on
+    /// `host` (IM-12); the host leaves scoped instances running (IM-22).
+    /// Release the returned answers after routing the commits.
+    pub(crate) fn pump(&mut self, host: &mut AppHost, projects: &BTreeSet<ProjectId>) -> Settled {
+        let mut settled = Vec::new();
+        while settled.len() < WORKSPACE_RPC_QUEUE_LEN {
+            let Some(request) = self.next_call() else {
+                break;
+            };
+            let response = self.apply(host, projects, &request.call);
+            settled.push((request.reply, response));
+        }
+        Settled(settled)
+    }
+
+    /// One call's response bytes, or `None` when its commit failed and the
+    /// call resets (RPC-19).
+    fn apply(
+        &mut self,
+        host: &mut AppHost,
+        projects: &BTreeSet<ProjectId>,
+        call: &WorkspaceCall,
+    ) -> Option<Bytes> {
+        let directory = host.owner().state(INSTANCES_STREAM).cloned();
+        let has_project =
+            |id: &str| ProjectId::new(id).is_some_and(|project| projects.contains(&project));
+        let observed = Observed::new(directory.as_ref(), &has_project);
+        let handled = self
+            .core
+            .handle(call, &observed, |batch| {
+                host.commit_platform_stream(WORKSPACE_STREAM, batch)
+            })
+            .ok()?;
+        if let Some(iid) = handled.last_placement_closed() {
+            // `None`: a scoped instance keeps running (IM-22).
+            drop(host.last_placement_closed(iid));
+        }
+        Some(Bytes::from(handled.answer().encode()))
+    }
+
+    fn next_call(&mut self) -> Option<WorkspaceRequest> {
+        self.pending.take().or_else(|| self.calls.try_recv().ok())
+    }
+}
+
+/// Hands one decoded call to the owner and awaits its answer. Every outcome
+/// without response bytes resets the call stream.
+async fn forward(
+    sender: mpsc::Sender<WorkspaceRequest>,
+    method: &'static str,
+    call: Option<WorkspaceCall>,
+) -> Result<Bytes, RpcError> {
+    let reset = || RpcError::UnknownMethod(method.to_owned());
+    let call = call.ok_or_else(reset)?;
+    let (reply, response) = oneshot::channel();
+    sender
+        .send(WorkspaceRequest { call, reply })
+        .await
+        .map_err(|_| reset())?;
+    response.await.ok().flatten().ok_or_else(reset)
+}

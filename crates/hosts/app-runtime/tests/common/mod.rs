@@ -372,11 +372,21 @@ impl<S: PackageStore + 'static> World<S> {
         answer.flatten()
     }
 
+    /// A fresh RPC handle on the deck side of the connection.
+    pub(crate) fn deck_rpc(&self) -> RpcConn<MemoryConn> {
+        RpcConn::new(self.deck_rpc.conn().clone())
+    }
+
     /// `instance.create` of `app` in the fixture project.
     pub(crate) fn create(&mut self, app: &str) -> InstanceCreateResponse {
+        self.create_in(app, PROJECT)
+    }
+
+    /// `instance.create` of `app` in `project`.
+    pub(crate) fn create_in(&mut self, app: &str, project: &str) -> InstanceCreateResponse {
         let request = InstanceCreateRequest {
             app: app.to_owned(),
-            project: PROJECT.to_owned(),
+            project: project.to_owned(),
         };
         let bytes = self
             .call(METHOD_INSTANCE_CREATE, encode_canonical(&request))

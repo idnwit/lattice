@@ -3,7 +3,8 @@
 Worker app runtime: the composition that turns provisioned packages into
 running instances. It owns one `lattice-package-service::PackageService`
 over the worker package cache, one `lattice-app-service::AppService` over
-the worker `AppHost`, and the `WasmEngine` that compiles runners. Packages
+the worker `AppHost`, the `WasmEngine` that compiles runners, and the
+worker `/workspace` owner of `lattice-workspace-owner`. Packages
 a deck offers through `pkg.inventory` reach the cache through `pkg.get`;
 every change of the available set reconciles the host (PP-12 through PP-15,
 IM-15 through IM-17).
@@ -14,30 +15,48 @@ futures it returns and passes `now` into `pump`, as both services expect.
 ## Interface
 
 - `WorkerRuntime::new(cache, engine)` builds the runtime over an opened
-  `PackageCache`. Nothing runs before a deck offers its inventory.
+  `PackageCache`. Nothing runs before a deck offers its inventory, and the
+  workspace starts empty. Construction fails with `RuntimeError` when the
+  host cannot register its streams or the OS random source fails.
   `with_entropy(cache, engine, entropy)` injects the random source of
   reconcile incarnations (SP-73).
 - `register_schema(app_id, StateSchema)` names an app's state schema; an
   app without one serves schema version 1 with no validator (ID-27,
   SP-118).
 - `set_projects(set)` replaces the worker project set used by pane
-  creation and project-mode reconciliation. R5 has no project records, so
-  callers seed a fixture project (ROADMAP R5).
+  creation, project-mode reconciliation, and workspace validation. Until
+  project records land, callers seed a fixture project (ROADMAP R5).
 - `register(router, deck)` installs `pkg.inventory`, `pkg.get`, the `app`
-  intent prefix, `instance.create`, and `instance.close` for calls from
-  `deck`. `accept_sync(channel)` returns the sync channel driver.
+  intent prefix, `instance.create`, `instance.close`, and the four
+  `workspace.*` methods for calls from `deck`. `accept_sync(channel)`
+  returns the sync channel driver, which serves `/instances`, every
+  instance state stream, and `/workspace`.
 - `pump(now)` answers `pkg` calls and applies fetch results, reconciles when
   the available set changed, then answers intents, instance calls, and sync
   traffic. Its `RuntimePump::packages.fetch` is the next `pkg.get` to run
   through `fetch_task(conn, fetch)`.
 - `last_placement_closed(iid)` closes a pane-mode instance whose last
   placement closed (IM-12): record and state stream retire, the package
-  stays (PP-21). Scoped instances are untouched (IM-22). R5 has no
-  worker-side `/workspace`, so the owner calls it; R6 drives it from
-  `workspace.placement.detach` (WSPC-14).
+  stays (PP-21). Scoped instances are untouched (IM-22). The runtime's
+  own `workspace.placement.detach` applies it (WSPC-14).
 - `ready().await` is the cancel-safe wakeup for traffic, local host
   mutation, and a deferred reconcile retry; it needs a tokio timer for the
   fetch deadline (PKR-17) and the retry.
+
+## Workspace
+
+| Step | Rule |
+|---|---|
+| Non-canonical request | Reset in the handler; the owner never sees it (WSR-16) |
+| Queue | `WORKSPACE_RPC_QUEUE_LEN` (16) calls between handlers and the owner; one pump answers at most that many |
+| Validation | `WorkspaceOwner::handle` against the committed `/instances` root and the `set_projects` set (WSPC-33, IR-21) |
+| Commit | One batch per applied action on the host's sync owner; a failed commit resets the call (RPC-19) |
+| Detach of the last placement | `AppHost::last_placement_closed` (IM-12, IM-22) |
+| Answer | Released after the pump routes the commit, even when routing fails (WSR-19) |
+
+`/workspace` registers at a random incarnation from the OS source and
+is memory-only (SP-88). TBD: is it durable across a `latticed` restart?
+That is the open owner question of `docs/specs/operations/05-latticed.md`.
 
 ## Reconciliation
 
