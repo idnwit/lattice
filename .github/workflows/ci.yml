@@ -51,6 +51,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Install GPUI system libraries (deck)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev
+      # Fetch every target's dependencies: the demo guest dependency test runs
+      # `cargo metadata --offline` over the wasm32 closure, which a host-only
+      # build never downloads.
+      - run: cargo fetch --locked
       - run: cargo test --workspace --all-features --locked
 
   deny:
