@@ -16,25 +16,30 @@ mod common;
 
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::mpsc::sync_channel;
 use std::time::Duration;
 
 use bytes::Bytes;
 use common::{
-    DEMO_SCHEMA, IID, Task, demo_session, iid, memory_pair, no_deadline, notice_of,
-    placement_content, poll_tasks, press, run_until, session_with, shown_count, shown_note, submit,
-    viewer_packages,
+    DEMO_SCHEMA, IID, Task, demo_package, engine_compile, iid, memory_pair, no_deadline, notice_of,
+    placement_content, poll_tasks, press, run_until, session_with, shown_count, shown_note,
+    sources, submit, viewer_packages,
 };
 use lattice_app_host::{AppHost, AppPackage};
 use lattice_app_package::{
-    GetRequest, GetResponse, InventoryRequest, InventoryResponse, METHOD_GET, METHOD_INVENTORY,
-    PKG_FETCH_DEADLINE, PackageId, decode_canonical, encode_canonical,
+    GetRequest, GetResponse, InstanceMode, InventoryRequest, InventoryResponse, METHOD_GET,
+    METHOD_INVENTORY, Manifest, PKG_FETCH_DEADLINE, Package, PackageId, PkgError, Runner,
+    decode_canonical, encode_canonical,
 };
 use lattice_app_service::AppService;
 use lattice_deck_model::PlacementContent;
-use lattice_deck_session::{DeckSession, FetchTimer, ViewerPackages};
+use lattice_deck_session::{
+    CompileViewer, DeckPackages, DeckSession, FetchTimer, SendViewerFactory, ViewerPackages,
+};
 use lattice_demo_common::{KEY_INCREMENT, KEY_NOTE_INPUT};
 use lattice_demo_package::{
-    APP_ID, CANONICAL_PACKAGE_ID, PACKAGE_BYTES, RUNNER_COMPONENT, SCHEMA_VERSION, demo_registry,
+    APP_ID, CANONICAL_PACKAGE_ID, PACKAGE_BYTES, RUNNER_COMPONENT, SCHEMA_VERSION,
+    VIEWER_COMPONENT, demo_registry,
 };
 use lattice_reliable_memory::{MemoryConn, MemoryRecvStream, MemorySendStream};
 use lattice_rpc::{Incoming, MethodRouter, RpcConn, RpcError};
@@ -63,17 +68,19 @@ struct Worker {
     gets: mpsc::Receiver<String>,
     /// Package lists of every `pkg.inventory` offer.
     offers: mpsc::Receiver<Vec<String>>,
+    /// Calls toward the deck, as PP-45 pulls make them.
+    to_deck: RpcConn<MemoryConn>,
     tasks: Vec<Task>,
 }
 
 impl Worker {
-    fn new(rpc: RpcConn<MemoryConn>, serve: Serve) -> Self {
+    fn new(rpc: RpcConn<MemoryConn>, serve: Serve, package_id: &str) -> Self {
         let engine = WasmEngine::new(EngineLimits::default()).expect("engine");
         let runner = engine.compile_runner(RUNNER_COMPONENT).expect("runner");
         let mut host = AppHost::new().expect("host");
         host.register_package(AppPackage {
             app_id: APP_ID.to_owned(),
-            package_id: CANONICAL_PACKAGE_ID.to_owned(),
+            package_id: package_id.to_owned(),
             schema_version: SCHEMA_VERSION,
             registry: demo_registry,
             runner_factory: Arc::new(runner),
@@ -103,6 +110,7 @@ impl Worker {
             async { Ok(Bytes::from(encode_canonical(&InventoryResponse::Ok))) }
         });
         let (incoming_tx, incoming) = mpsc::channel(16);
+        let to_deck = RpcConn::new(rpc.conn().clone());
         let accept: Task = Box::pin(async move {
             while let Ok(next) = rpc.accept().await {
                 if incoming_tx.send(next).await.is_err() {
@@ -117,6 +125,7 @@ impl Worker {
             seen: Vec::new(),
             gets,
             offers,
+            to_deck,
             tasks: vec![accept],
         }
     }
@@ -156,32 +165,92 @@ impl Worker {
 struct World {
     deck: DeckSession<MemoryConn>,
     deck_rpc: RpcConn<MemoryConn>,
+    /// The deck host's router for calls the worker opens: `pkg.get`.
+    deck_methods: Rc<MethodRouter<MemorySendStream>>,
+    deck_incoming: mpsc::Receiver<Incoming<MemorySendStream, MemoryRecvStream>>,
     deck_tasks: Vec<Task>,
     worker: Worker,
 }
 
 impl World {
-    /// A deck embedding the demo package.
+    /// A deck embedding the demo package, which its host serves (PP-74).
     fn new() -> Self {
-        let (deck_rpc, worker_rpc) = memory_pair();
-        let probe = RpcConn::new(deck_rpc.conn().clone());
-        Self {
-            deck: demo_session(deck_rpc),
-            deck_rpc: probe,
-            deck_tasks: Vec::new(),
-            worker: Worker::new(worker_rpc, Serve::Bytes(PACKAGE_BYTES.to_vec())),
-        }
+        Self::embedding(engine_compile())
+    }
+
+    /// A deck embedding the demo package that compiles with `compile`.
+    fn embedding(compile: CompileViewer) -> Self {
+        let mut viewers = sources(compile, no_deadline(), &[demo_package()]);
+        viewers.register_schema(APP_ID, DEMO_SCHEMA);
+        let embedded = DeckPackages::new([&demo_package()]);
+        let serve = Serve::Bytes(PACKAGE_BYTES.to_vec());
+        Self::wire(viewers, &embedded, serve, CANONICAL_PACKAGE_ID)
     }
 
     /// A deck over `viewers` and a worker answering `pkg.get` with `serve`.
     fn connect(viewers: ViewerPackages, serve: Serve) -> Self {
+        Self::wire(viewers, &DeckPackages::new([]), serve, CANONICAL_PACKAGE_ID)
+    }
+
+    /// A deck over `viewers` whose host serves `embedded`, and a worker
+    /// projecting `package_id` that answers `pkg.get` with `serve`.
+    fn wire(
+        viewers: ViewerPackages,
+        embedded: &DeckPackages,
+        serve: Serve,
+        package_id: &str,
+    ) -> Self {
         let (deck_rpc, worker_rpc) = memory_pair();
         let probe = RpcConn::new(deck_rpc.conn().clone());
+        let mut methods = MethodRouter::new();
+        embedded.register(&mut methods);
+        let accepting = RpcConn::new(deck_rpc.conn().clone());
+        let (incoming_tx, deck_incoming) = mpsc::channel(16);
+        let accept: Task = Box::pin(async move {
+            while let Ok(next) = accepting.accept().await {
+                if incoming_tx.send(next).await.is_err() {
+                    return;
+                }
+            }
+        });
         Self {
             deck: session_with(deck_rpc, viewers),
             deck_rpc: probe,
-            deck_tasks: Vec::new(),
-            worker: Worker::new(worker_rpc, serve),
+            deck_methods: Rc::new(methods),
+            deck_incoming,
+            deck_tasks: vec![accept],
+            worker: Worker::new(worker_rpc, serve, package_id),
+        }
+    }
+
+    /// One `pkg.get` the worker sends to the deck (PP-45).
+    fn worker_pulls(&mut self, id: &str) -> GetResponse {
+        let (tx, mut rx) = oneshot::channel();
+        let rpc = RpcConn::new(self.worker.to_deck.conn().clone());
+        let request = encode_canonical(&GetRequest { id: id.to_owned() });
+        self.worker.tasks.push(Box::pin(async move {
+            drop(tx.send(rpc.unary_call_bytes(METHOD_GET, &request).await));
+        }));
+        let mut answer = None;
+        run_until("worker-pull", || {
+            self.step();
+            answer = rx.try_recv().ok();
+            answer.is_some()
+        });
+        let bytes = answer.expect("answered").expect("served");
+        decode_canonical(&bytes).expect("canonical answer")
+    }
+
+    /// Accepts the calls the worker opens toward the deck.
+    fn accept_deck_calls(&mut self) {
+        while let Ok(next) = self.deck_incoming.try_recv() {
+            let Incoming::Call(call) = next else {
+                panic!("the worker opens calls only");
+            };
+            let methods = Rc::clone(&self.deck_methods);
+            self.deck_tasks.push(Box::pin(async move {
+                drop(methods.dispatch(call).await);
+            }));
         }
     }
 
@@ -203,6 +272,7 @@ impl World {
 
     fn step(&mut self) {
         self.worker.step();
+        self.accept_deck_calls();
         for task in self.deck.take_tasks() {
             self.deck_tasks.push(task);
         }
@@ -409,4 +479,72 @@ fn unanswered_fetch_fails_at_the_deadline() {
     );
     fire.send(true).expect("fire");
     world.until("pp-68-placeholder", unavailable);
+}
+
+#[test]
+fn the_worker_pulls_an_offered_package_from_the_deck_pp_74_pp_75() {
+    let mut world = World::new();
+    world.until("offered", |world| shown_count(&world.deck).is_some());
+    assert_eq!(
+        world.offers(),
+        [vec![CANONICAL_PACKAGE_ID.to_owned()]],
+        "case=offer"
+    );
+    let GetResponse::Ok(bytes) = world.worker_pulls(CANONICAL_PACKAGE_ID) else {
+        panic!("case=pp-74-served");
+    };
+    assert_eq!(bytes, PACKAGE_BYTES, "case=canonical-bytes");
+    let other = PackageId::of_bytes(b"not embedded").to_string();
+    assert_eq!(
+        world.worker_pulls(&other),
+        GetResponse::Error(PkgError::UnknownPackage),
+        "case=pp-75"
+    );
+}
+
+#[test]
+fn pump_never_compiles_a_viewer_inline_pp_76() {
+    let (compiled_tx, compiled) = sync_channel::<()>(8);
+    let inner = engine_compile();
+    let compile: CompileViewer = Arc::new(move |module: &[u8]| -> Option<SendViewerFactory> {
+        compiled_tx.try_send(()).expect("compile reports");
+        inner(module)
+    });
+    let mut world = World::embedding(compile);
+    let mut total = 0;
+    run_until("compiled-first-frame", || {
+        world.worker.step();
+        world.accept_deck_calls();
+        for task in world.deck.take_tasks() {
+            world.deck_tasks.push(task);
+        }
+        poll_tasks(&mut world.deck_tasks);
+        total += compiled.try_iter().count();
+        world.deck.pump();
+        assert_eq!(compiled.try_iter().count(), 0, "case=no-compile-in-pump");
+        shown_count(&world.deck).as_deref() == Some("Count: 0")
+    });
+    assert_eq!(total, 1, "case=compiled-once");
+}
+
+#[test]
+fn a_fetched_package_of_another_app_is_never_cached_pp_70() {
+    let manifest = Manifest::try_new(
+        "dev.lattice.other".to_owned(),
+        "0.1.0",
+        "lattice:app@1.0.0",
+        InstanceMode::Pane,
+        Runner::None,
+        Vec::new(),
+    )
+    .expect("valid manifest");
+    let other = Package::try_new(manifest, None, VIEWER_COMPONENT.to_vec()).expect("package");
+    let id = other.id();
+    let serve = Serve::Bytes(other.encode());
+    let viewers = schema_only(no_deadline());
+    let mut world = World::wire(viewers, &DeckPackages::new([]), serve, &id.to_string());
+    world.until("pp-59-placeholder", unavailable);
+    world.settle();
+    assert!(!world.deck.viewers().is_cached(&id), "case=pp-70-uncached");
+    assert_eq!(world.gets(), [id.to_string()], "case=one-fetch");
 }

@@ -15,11 +15,13 @@ use std::thread;
 use std::time::Duration;
 
 use lattice_app_package::{Package, PackageId};
-use lattice_deck_bridge::ViewerFactory;
 use lattice_deck_model::{
     LinkPath, LinkState, PlacementContent, ShellInput, ShellSurface, ViewerInput, WorkerId,
 };
-use lattice_deck_session::{AppSchema, DeckSession, FetchTimer, ViewerPackages};
+use lattice_deck_session::{
+    AppSchema, CompileViewer, DeckPackages, DeckSession, FetchTimer, SendViewerFactory,
+    ViewerPackages,
+};
 use lattice_demo_common::{KEY_COUNT, KEY_NOTE};
 use lattice_demo_package::{
     APP_ID, CANONICAL_PACKAGE_ID, PACKAGE_BYTES, SCHEMA_VERSION, demo_registry,
@@ -91,17 +93,29 @@ pub(crate) fn no_deadline() -> FetchTimer {
     Box::new(|_| Box::pin(std::future::pending()))
 }
 
-/// Empty viewer sources that compile with the real engine and fetch
-/// through `timer`.
-pub(crate) fn viewer_packages(timer: FetchTimer) -> ViewerPackages {
+/// A compiler over the real engine.
+pub(crate) fn engine_compile() -> CompileViewer {
     let engine = WasmEngine::new(EngineLimits::default()).expect("engine");
-    ViewerPackages::new(
-        Box::new(move |module| {
-            let viewer = engine.compile_viewer(module).ok()?;
-            Some(Arc::new(viewer) as Arc<dyn ViewerFactory>)
-        }),
-        timer,
-    )
+    Arc::new(move |module| {
+        let viewer = engine.compile_viewer(module).ok()?;
+        Some(Arc::new(viewer) as SendViewerFactory)
+    })
+}
+
+/// Viewer sources over `embedded` that compile with `compile` and fetch
+/// through `timer`.
+pub(crate) fn sources(
+    compile: CompileViewer,
+    timer: FetchTimer,
+    embedded: &[Package],
+) -> ViewerPackages {
+    ViewerPackages::new(compile, timer, DeckPackages::new(embedded))
+}
+
+/// Viewer sources without embedded packages that compile with the real
+/// engine and fetch through `timer`.
+pub(crate) fn viewer_packages(timer: FetchTimer) -> ViewerPackages {
+    sources(engine_compile(), timer, &[])
 }
 
 /// A connected deck session over `viewers` with the fixture workspace
@@ -123,9 +137,8 @@ pub(crate) fn session_with(
 /// A connected deck session that embeds the real demo package (PP-22) and
 /// knows the demo state schema, with a fixture workspace placing `IID`.
 pub(crate) fn demo_session(rpc: RpcConn<MemoryConn>) -> DeckSession<MemoryConn> {
-    let mut viewers = viewer_packages(no_deadline());
+    let mut viewers = sources(engine_compile(), no_deadline(), &[demo_package()]);
     viewers.register_schema(APP_ID, DEMO_SCHEMA);
-    viewers.embed(demo_package());
     session_with(rpc, viewers)
 }
 

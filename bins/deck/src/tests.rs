@@ -1,20 +1,28 @@
 //! Binary-level tests: the GPUI deck over the real demo worker, with the real
 //! WASM viewer and runner. Every wait is bounded.
 
+use std::future::Future;
 use std::path::PathBuf;
+use std::pin::pin;
 use std::sync::Arc;
-use std::thread;
+use std::sync::mpsc::sync_channel;
+use std::task::{Context, Poll, Wake, Waker};
+use std::thread::{self, Thread};
 use std::time::Duration;
 
 use gpui::{
     AppContext as _, Entity, HeadlessAppContext, Modifiers, TestAppContext, VisualTestContext, px,
     size,
 };
+use lattice_app_package::{
+    GetRequest, GetResponse, METHOD_GET, decode_canonical, encode_canonical,
+};
 use lattice_deck_gpui::Delivery;
 use lattice_deck_model::{
     LinkState, PlacementContent, PlacementFrame, ShellFrame, ShellInput, ShellSurface, ViewerInput,
 };
 use lattice_demo_common::{KEY_COUNT, KEY_INCREMENT};
+use lattice_demo_package::{CANONICAL_PACKAGE_ID, PACKAGE_BYTES};
 use lattice_input_events::InputEvent;
 use lattice_reliable_contract::CloseReason;
 use lattice_reliable_memory::MemoryConn;
@@ -148,6 +156,59 @@ fn a_panicking_worker_closes_the_connection_and_shows_offline() {
     let (deck, watch, _probe) = deck_over(rpc);
     let (host, mut cx) = open(deck, watch);
     wait("offline", || shown(&host, &mut cx), offline);
+}
+
+/// Wakes the parked worker test thread.
+struct Unpark(Thread);
+
+impl Wake for Unpark {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
+/// Runs `future` to completion on the calling worker thread.
+fn block_on<F: Future>(future: F) -> F::Output {
+    let waker = Waker::from(Arc::new(Unpark(thread::current())));
+    let mut cx = Context::from_waker(&waker);
+    let mut future = pin!(future);
+    loop {
+        if let Poll::Ready(output) = future.as_mut().poll(&mut cx) {
+            return output;
+        }
+        thread::park_timeout(ROUND_SLEEP);
+    }
+}
+
+// PP-74: the deck host serves its embedded package to the worker's pull.
+#[test]
+fn the_worker_pulls_the_embedded_demo_package_from_the_deck() {
+    let (pulled_tx, pulled) = sync_channel(1);
+    let rpc = demo_worker::spawn_worker(move |rpc| {
+        let request = encode_canonical(&GetRequest {
+            id: CANONICAL_PACKAGE_ID.to_owned(),
+        });
+        let answer = block_on(rpc.unary_call_bytes(METHOD_GET, &request));
+        pulled_tx.send(answer.ok()).expect("test waits");
+    })
+    .expect("worker thread starts");
+    let (deck, watch, _probe) = deck_over(rpc);
+    let (_host, cx) = open(deck, watch);
+    for _ in 0..MAX_ROUNDS {
+        cx.run_until_parked();
+        if let Ok(answer) = pulled.try_recv() {
+            let bytes = answer.expect("pkg.get answered");
+            let response: GetResponse = decode_canonical(&bytes).expect("canonical answer");
+            assert_eq!(
+                response,
+                GetResponse::Ok(PACKAGE_BYTES.to_vec()),
+                "case=served"
+            );
+            return;
+        }
+        thread::sleep(ROUND_SLEEP);
+    }
+    panic!("case=pull timed out");
 }
 
 /// Renders the running deck offscreen through the `wgpu` headless renderer

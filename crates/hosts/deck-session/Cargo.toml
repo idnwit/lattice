@@ -1,6 +1,6 @@
 [package]
 name = "lattice-deck-session"
-description = "Deck binding of the deck model and per-instance bridges to sync replicas and intent RPC"
+description = "Deck binding of the deck model and per-instance bridges to sync replicas and intent RPC, and the deck role of the pkg methods"
 readme = "README.md"
 version = "0.1.0"
 edition.workspace = true
@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+bytes.workspace = true
 lattice-app-package.workspace = true
 lattice-deck-bridge.workspace = true
 lattice-deck-model.workspace = true
@@ -25,7 +26,6 @@ thiserror.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
-bytes.workspace = true
 lattice-app-host.workspace = true
 lattice-app-service.workspace = true
 lattice-demo-common.workspace = true

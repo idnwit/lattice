@@ -1,6 +1,6 @@
 [package]
 name = "lattice-package-service"
-description = "Binding of the pkg inventory and transfer methods: the worker desired inventory and cache provisioning, and the deck built-in package offer and viewer fetch"
+description = "Worker binding of the pkg inventory and transfer methods: the desired inventory, cache provisioning, and pkg.get serving"
 readme = "README.md"
 version = "0.1.0"
 edition.workspace = true

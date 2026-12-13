@@ -1,6 +1,6 @@
-//! In-process end to end: a deck offering built-in packages and a worker
-//! provisioning its durable cache, over one `lattice-reliable-memory`
-//! connection. One thread polls every future with a no-op waker; every wait
+//! In-process end to end: a small fake deck offering built-in packages and
+//! a worker provisioning its durable cache, over one `lattice-reliable-memory`
+//! connection. The real deck side lives in `lattice-deck-session`. One thread polls every future with a no-op waker; every wait
 //! is bounded.
 #![expect(
     clippy::expect_used,
@@ -8,26 +8,24 @@
     reason = "deterministic test harness failures are test failures"
 )]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 use std::time::Instant;
 
 use bytes::Bytes;
 use lattice_app_package::{
-    GetRequest, GetResponse, InstanceMode, METHOD_GET, METHOD_INVENTORY, Manifest,
-    PKG_FETCH_DEADLINE, Package, PackageError, PackageId, PkgError, Runner, decode_canonical,
-    encode_canonical,
+    GetRequest, GetResponse, InstanceMode, InventoryRequest, InventoryResponse, METHOD_GET,
+    METHOD_INVENTORY, Manifest, PKG_FETCH_DEADLINE, Package, PackageError, PackageId, PkgError,
+    Runner, decode_canonical, encode_canonical,
 };
 use lattice_link_contract::NodeId;
 use lattice_package_cache::{CacheError, FsStore, Installed, PackageCache};
-use lattice_package_service::{
-    DeckPackages, Fetch, FetchError, FetchOutcome, PackageService, WorkerPackages, fetch_verified,
-    offer_inventory,
-};
+use lattice_package_service::{Fetch, FetchError, FetchOutcome, PackageService, WorkerPackages};
 use lattice_reliable_memory::{MemoryConn, MemoryRecvStream, MemorySendStream, conn_pair};
 use lattice_rpc::{Incoming, MethodRouter, RpcConn};
 use tokio::sync::{mpsc, oneshot};
@@ -59,6 +57,74 @@ fn package(n: usize) -> Package {
     .expect("valid manifest");
     Package::try_new(manifest, Some(b"runner".to_vec()), n.to_le_bytes().to_vec())
         .expect("valid package")
+}
+
+/// Fake deck: built-in packages it offers and serves through `pkg.get`.
+#[derive(Clone)]
+struct DeckPackages {
+    packages: Arc<BTreeMap<PackageId, Vec<u8>>>,
+}
+
+impl DeckPackages {
+    fn new<'a>(packages: impl IntoIterator<Item = &'a Package>) -> Self {
+        let packages = packages
+            .into_iter()
+            .map(|package| (package.id(), package.encode()))
+            .collect();
+        Self {
+            packages: Arc::new(packages),
+        }
+    }
+
+    fn ids(&self) -> Vec<PackageId> {
+        self.packages.keys().copied().collect()
+    }
+
+    fn get(&self, request: &GetRequest) -> GetResponse {
+        let id = match request.validate() {
+            Ok(id) => id,
+            Err(error) => return GetResponse::Error(error),
+        };
+        self.packages
+            .get(&id)
+            .map_or(GetResponse::Error(PkgError::UnknownPackage), |bytes| {
+                GetResponse::Ok(bytes.clone())
+            })
+    }
+
+    fn register(&self, router: &mut Router) {
+        let packages = self.clone();
+        router.register_unary(METHOD_GET, move |payload: Bytes| {
+            let request: GetRequest = decode_canonical(&payload).expect("canonical request");
+            let response = packages.get(&request);
+            async move { Ok(Bytes::from(encode_canonical(&response))) }
+        });
+    }
+}
+
+/// The deck's `pkg.inventory` call.
+async fn offer_inventory(
+    rpc: &RpcConn<MemoryConn>,
+    request: &InventoryRequest,
+) -> Result<(), FetchError> {
+    let bytes = rpc
+        .unary_call_bytes(METHOD_INVENTORY, &encode_canonical(request))
+        .await?;
+    match decode_canonical(&bytes)? {
+        InventoryResponse::Ok => Ok(()),
+        InventoryResponse::Error(error) => Err(FetchError::Rejected(error)),
+    }
+}
+
+/// The deck's viewer fetch: `pkg.get`, then PKR-12 verification.
+async fn fetch_verified(rpc: &RpcConn<MemoryConn>, id: &PackageId) -> Result<Package, FetchError> {
+    let bytes = rpc
+        .unary_call_bytes(METHOD_GET, &encode_canonical(&GetRequest::of(id)))
+        .await?;
+    match decode_canonical(&bytes)? {
+        GetResponse::Ok(package) => Ok(Package::decode_verified(&package, id)?),
+        GetResponse::Error(error) => Err(FetchError::Rejected(error)),
+    }
 }
 
 fn poll_tasks(tasks: &mut Vec<Task>) {
@@ -211,7 +277,7 @@ impl World {
     }
 
     fn offer(&mut self, ids: &[PackageId]) -> Result<(), FetchError> {
-        let request = lattice_app_package::InventoryRequest::of(ids);
+        let request = InventoryRequest::of(ids);
         self.deck_call(move |rpc| Box::pin(async move { offer_inventory(&rpc, &request).await }))
     }
 
@@ -410,7 +476,7 @@ fn malformed_requests_reset_and_bad_ids_are_invalid_requests() {
         });
         assert!(reset.is_err(), "case={method}-reset got={reset:?}");
     }
-    let mut bad = lattice_app_package::InventoryRequest::of(&deck.ids());
+    let mut bad = InventoryRequest::of(&deck.ids());
     bad.packages.push("ZZ".to_owned());
     let answer =
         world.deck_call(move |rpc| Box::pin(async move { offer_inventory(&rpc, &bad).await }));

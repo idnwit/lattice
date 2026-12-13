@@ -1,9 +1,8 @@
-//! Outgoing `pkg` calls and the shared incoming-request decode.
+//! The worker's outgoing `pkg.get` call and the shared incoming-request decode.
 
 use bytes::Bytes;
 use lattice_app_package::{
-    GetRequest, GetResponse, InventoryRequest, InventoryResponse, METHOD_GET, METHOD_INVENTORY,
-    Package, PackageId, decode_canonical, encode_canonical,
+    GetRequest, GetResponse, METHOD_GET, PackageId, decode_canonical, encode_canonical,
 };
 use lattice_reliable_contract::ReliableConn;
 use lattice_rpc::{RpcConn, RpcError};
@@ -11,29 +10,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::FetchError;
 
-/// Offers `request` through `pkg.inventory` (PP-12, PP-43).
-///
-/// # Errors
-///
-/// [`FetchError::Rejected`] for a worker `error` answer, otherwise the call
-/// or decode failure.
-pub async fn offer_inventory<C: ReliableConn>(
-    conn: &RpcConn<C>,
-    request: &InventoryRequest,
-) -> Result<(), FetchError> {
-    let bytes = conn
-        .unary_call_bytes(METHOD_INVENTORY, &encode_canonical(request))
-        .await?;
-    match decode_canonical(&bytes)? {
-        InventoryResponse::Ok => Ok(()),
-        InventoryResponse::Error(error) => Err(FetchError::Rejected(error)),
-    }
-}
-
 /// Requests the bytes of `id` through `pkg.get`, unverified.
 ///
-/// The worker passes them to its cache's verified install; a deck uses
-/// [`fetch_verified`] instead.
+/// The worker passes them to its cache's verified install.
 ///
 /// # Errors
 ///
@@ -50,22 +29,6 @@ pub(crate) async fn fetch_package<C: ReliableConn>(
         GetResponse::Ok(package) => Ok(package),
         GetResponse::Error(error) => Err(FetchError::Rejected(error)),
     }
-}
-
-/// Fetches the package `id` from a worker by hash and verifies it before
-/// use (PP-23, PP-49, PKR-12).
-///
-/// # Errors
-///
-/// Any `pkg.get` call failure, or [`FetchError::Invalid`] when the bytes
-/// fail PP-14 or PP-37; the caller then renders the unavailable
-/// placeholder (PP-48).
-pub async fn fetch_verified<C: ReliableConn>(
-    conn: &RpcConn<C>,
-    id: &PackageId,
-) -> Result<Package, FetchError> {
-    let bytes = fetch_package(conn, id).await?;
-    Ok(Package::decode_verified(&bytes, id)?)
 }
 
 /// Decodes one incoming request payload.

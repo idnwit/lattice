@@ -1,12 +1,12 @@
 # lattice-package-service
 
-Binding of the `pkg` methods of `docs/specs/app_sdk/12-package-rpc.md` to
-the provisioning rules of `docs/specs/app_sdk/12-package-provisioning.md`.
+Worker binding of the `pkg` methods of `docs/specs/app_sdk/12-package-rpc.md`
+to the provisioning rules of `docs/specs/app_sdk/12-package-provisioning.md`.
 A deck offers its built-in packages through `pkg.inventory`; the worker
 records the latest offer as its desired inventory, requests each missing
 package back through `pkg.get`, and installs it into its
-`lattice-package-cache` only after verification. A deck lacking a viewer
-fetches the package from the worker by hash.
+`lattice-package-cache` only after verification. The worker also answers a
+deck's viewer fetch by hash (PP-50).
 
 ## Shape
 
@@ -46,11 +46,8 @@ fetches the package from the worker by hash.
   synchronous cache I/O, so its owner runs where blocking is allowed. The
   `pkg.inventory` handler refuses an over-bound list from its length
   prefix before decoding entries (PKR-19).
-- [`DeckPackages`] is the deck side: its built-in packages, the inventory
-  it offers, and its `pkg.get` handler.
-- [`offer_inventory`] and [`fetch_verified`] are the deck's
-  outgoing calls. [`fetch_verified`] runs PKR-12 before a deck uses
-  viewer bytes (PP-23, PP-49).
+- The deck side of the `pkg` methods (its offer, its `pkg.get` answers,
+  and viewer fetches) lives in `lattice-deck-session`.
 
 A request that fails canonical decoding resets the call and never answers
 a `PkgError` (PKR-8). Every [`FetchError`] has a stable
@@ -59,26 +56,11 @@ a `PkgError` (PKR-8). Every [`FetchError`] has a stable
 ## Usage
 
 ```rust,no_run
-use lattice_app_package::Package;
 use lattice_link_contract::NodeId;
 use lattice_package_cache::{MemoryStore, PackageCache};
-use lattice_package_service::{DeckPackages, PackageService, WorkerPackages, offer_inventory};
+use lattice_package_service::{PackageService, WorkerPackages};
 use lattice_reliable_contract::ReliableConn;
-use lattice_rpc::{MethodRouter, RpcConn};
-
-async fn deck_connects<C: ReliableConn>(
-    rpc: &RpcConn<C>,
-    built_in: &[Package],
-    router: &mut MethodRouter<C::Send>,
-) -> Result<(), Box<dyn std::error::Error>>
-where
-    C::Send: 'static,
-{
-    let packages = DeckPackages::new(built_in);
-    packages.register(router);
-    offer_inventory(rpc, &packages.inventory()).await?;
-    Ok(())
-}
+use lattice_rpc::MethodRouter;
 
 fn worker_accepts<C: ReliableConn>(
     deck: NodeId,
