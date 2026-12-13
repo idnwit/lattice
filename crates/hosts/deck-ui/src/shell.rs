@@ -331,7 +331,8 @@ fn placement_title(placement: &PlacementFrame) -> String {
         PlacementContent::AbsentInstance => "missing instance".to_owned(),
         PlacementContent::Incompatible { .. } => "incompatible UI".to_owned(),
         PlacementContent::Empty => "loading".to_owned(),
-        PlacementContent::Unavailable { app } => format!("{app} unavailable"),
+        // PP-30: interim copy per the 01-workspace TBD; no app-specific text.
+        PlacementContent::Unavailable { .. } => "Viewer unavailable".to_owned(),
     }
 }
 
@@ -341,9 +342,8 @@ fn placement_notice(placement: &PlacementFrame) -> View {
         PlacementContent::Empty => {
             empty_state("Loading", "The viewer has not produced an accepted tree")
         }
-        PlacementContent::Unavailable { .. } => {
-            empty_state("Viewer unavailable", "This deck has no viewer for this app")
-        }
+        // TBD (01-workspace): PP-30 placeholder copy; the body stays empty.
+        PlacementContent::Unavailable { .. } => empty_state("Viewer unavailable", ""),
         PlacementContent::AbsentInstance => empty_state(
             "Instance unavailable",
             "The placement remains while its directory record is absent",
