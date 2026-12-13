@@ -47,8 +47,11 @@ host.start_instance("demo", iid, 1)?;
   instance-state schema version, a registry constructor, and a factory for
   independent runner instances. [`CompiledRunner`](lattice_wasm_engine::CompiledRunner) implements the factory
   port directly; tests can substitute a deterministic scripted factory.
-- [`AppHost`] registers `/instances` at schema version 1, incarnation 1,
-  tip 0 with an empty root map. It registers each runner state stream as
+- [`AppHost`] registers `/instances` at schema version 1, tip 0 with an
+  empty root map. `AppHost::with_incarnation` takes the incarnation, which
+  a restarting worker draws fresh per owner lifetime (SP-73, SP-88);
+  `AppHost::new` uses incarnation 1 for hosts whose replicas never outlive
+  them, such as tests and an in-process demo. It registers each runner state stream as
   `/instances/<iid>/state` at tip 0 after `init`, exactly one `state` call,
   and canonical schema decoding succeed.
 - [`AppHost::reconcile`] is how instances start: it replaces the desired
