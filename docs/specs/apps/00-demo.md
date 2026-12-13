@@ -59,7 +59,7 @@ Method names follow [../app_sdk/13-platform-methods.md](../app_sdk/13-platform-m
 ## Viewer
 
 - DEMO-8: The main surface shows the current count, current note, increment and decrement buttons, a reset button, and a one-line note input.
-- DEMO-9: The viewer uses only public view-tree and input contracts.
+- DEMO-9: The demo uses only public view-tree, input-event, and synchronized state-node contracts of [../core/04-sync-state.md](../core/04-sync-state.md).
 - DEMO-10: Loading, offline, failed, and empty states come from platform and product UI contracts rather than app-specific hidden state.
 
 ## Capability boundary
