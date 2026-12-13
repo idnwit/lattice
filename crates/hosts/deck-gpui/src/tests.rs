@@ -9,13 +9,13 @@ use lattice_deck_model::{ChromeInput, DeckModel, ShellInput, ShellSurface, Viewe
 use lattice_input_events::InputEvent;
 
 use crate::fixtures::{Fixture, apply_tree, demo_nodes, demo_with_field, iid, worker};
-use crate::{DeckView, Delivery};
+use crate::{DeckView, Delivery, SinkReply};
 
 /// Inputs a test can buffer before draining.
 const SINK_CAPACITY: usize = 64;
 
 /// A window over a live `DeckModel`: the sink routes each input through the
-/// model, records it, and answers with the model's verdict.
+/// model, records it, and answers with the model's verdict and next frame.
 struct Harness {
     cx: VisualTestContext,
     view: Entity<DeckView>,
@@ -32,10 +32,16 @@ impl Harness {
         let route = model.clone();
         let sink = Rc::new(move |input: ShellInput, cx: &mut gpui::App| {
             sender.try_send(input.clone()).expect("test sink has room");
-            match route.update(cx, |model, _| model.route_input(input)) {
-                Ok(_) => Delivery::Accepted,
-                Err(_) => Delivery::Refused,
-            }
+            route.update(cx, |model, _| {
+                let delivery = match model.route_input(input) {
+                    Ok(_) => Delivery::Accepted,
+                    Err(_) => Delivery::Refused,
+                };
+                SinkReply {
+                    delivery,
+                    frame: Some(model.shell_frame()),
+                }
+            })
         });
         let window = app.add_window(|_, _| DeckView::new(frame, sink));
         let view = window.entity(&app).expect("window root is a DeckView");
@@ -49,7 +55,8 @@ impl Harness {
         }
     }
 
-    /// Pushes the model's current frame into the view, as a host does after routing.
+    /// Pushes the model's current frame into the view, as a host does for a
+    /// frame that arrives outside input handling.
     fn sync(&mut self) {
         let model = self.model.clone();
         self.view.update(&mut self.cx, |view, cx| {
@@ -145,6 +152,40 @@ fn toggling_enabled_keeps_the_draft_in_place() {
     harness.click("main:field");
     harness.cx.simulate_keystrokes("enter");
     assert_eq!(harness.drain(), [submit("hello")]);
+}
+
+#[test]
+fn the_frame_returned_by_the_sink_is_shown_after_routing() {
+    let mut fixture = ready();
+    fixture.link(lattice_deck_model::LinkState::Offline { code: "x" });
+    let mut harness = Harness::new(fixture);
+    assert!(!harness.rendered("dismiss:main:0123456789abcdef0123456789abcdef"));
+    harness.click("main:increment");
+    assert!(
+        harness.rendered("dismiss:main:0123456789abcdef0123456789abcdef"),
+        "the refusal notice comes back in the reply frame, with no set_frame call"
+    );
+}
+
+#[test]
+fn a_deferred_set_frame_shows_an_asynchronous_frame() {
+    let mut fixture = ready();
+    fixture.link(lattice_deck_model::LinkState::Offline { code: "x" });
+    let mut harness = Harness::new(fixture);
+    harness.model.update(&mut harness.cx, |model, _| {
+        // A refused press records the notice the deferred frame carries.
+        let _refused =
+            model.route_input(viewer(ShellSurface::Main, "increment", InputEvent::Press));
+    });
+    let (view, model) = (harness.view.clone(), harness.model.clone());
+    harness.cx.update(|_, app| {
+        app.defer(move |app| {
+            let frame = model.read(app).shell_frame();
+            view.update(app, |view, cx| view.set_frame(frame, cx));
+        });
+    });
+    harness.cx.run_until_parked();
+    assert!(harness.rendered("dismiss:main:0123456789abcdef0123456789abcdef"));
 }
 
 #[test]
@@ -262,7 +303,10 @@ fn headless_capture() {
             std::sync::Arc::new(()),
             gpui_platform::current_headless_renderer,
         );
-        let sink: crate::InputSink = Rc::new(|_, _| Delivery::Accepted);
+        let sink: crate::InputSink = Rc::new(|_, _| SinkReply {
+            delivery: Delivery::Accepted,
+            frame: None,
+        });
         let window = cx
             .open_window(size(px(1280.0), px(800.0)), |_, cx| {
                 cx.new(|_| DeckView::new(frame, sink))

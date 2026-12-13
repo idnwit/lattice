@@ -10,4 +10,4 @@ mod view;
 #[cfg(test)]
 mod tests;
 
-pub use view::{DeckView, Delivery, InputSink};
+pub use view::{DeckView, Delivery, InputSink, SinkReply};

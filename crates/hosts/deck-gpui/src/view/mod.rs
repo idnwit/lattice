@@ -25,12 +25,22 @@ pub enum Delivery {
     Refused,
 }
 
+/// Host answer to one input: the delivery verdict and, when routing changed
+/// the deck model, the frame to show next.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SinkReply {
+    /// Delivery verdict of the input.
+    pub delivery: Delivery,
+    /// Frame after routing; `DeckView` shows it once the sink returns.
+    pub frame: Option<ShellFrame>,
+}
+
 /// Host callback receiving every chrome or viewer input for routing through
 /// `DeckModel::route_input`.
 ///
-/// It runs while the `DeckView` is being updated: push the next frame with
-/// `cx.defer` or after the callback returns, never from inside it.
-pub type InputSink = Rc<dyn Fn(ShellInput, &mut App) -> Delivery>;
+/// The sink runs while the `DeckView` is being updated, so it never touches
+/// the view: it returns the next frame in its `SinkReply` instead.
+pub type InputSink = Rc<dyn Fn(ShellInput, &mut App) -> SinkReply>;
 
 /// GPUI view rendering one `ShellFrame`.
 ///
@@ -53,17 +63,24 @@ impl DeckView {
     }
 
     /// Replaces the shown frame and schedules a redraw.
+    ///
+    /// For frames that arrive outside input handling, such as sync updates:
+    /// call it from a spawned task or a `cx.defer` callback, never from
+    /// inside the `InputSink`.
     pub fn set_frame(&mut self, frame: ShellFrame, cx: &mut Context<Self>) {
         self.frame = frame;
         cx.notify();
     }
 
-    /// Sends one input to the host and redraws.
+    /// Sends one input to the host, shows the frame it returns, and redraws.
     pub(crate) fn emit(&mut self, input: ShellInput, cx: &mut Context<Self>) -> Delivery {
         let sink = Rc::clone(&self.on_input);
-        let delivery = sink(input, cx);
+        let reply = sink(input, cx);
+        if let Some(frame) = reply.frame {
+            self.frame = frame;
+        }
         cx.notify();
-        delivery
+        reply.delivery
     }
 
     /// Edits the draft of `target` and submits it on enter (IN `Submit`).
