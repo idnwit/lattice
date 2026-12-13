@@ -70,15 +70,34 @@ impl ReliableSendStream for QuicSendStream {
 }
 
 /// Read half of one bidirectional QUIC stream.
+///
+/// Reads are cancel-safe: a dropped read keeps its submitted request, and
+/// the next read takes that answer first, so no bytes are lost.
 #[derive(Debug)]
 pub struct QuicRecvStream {
     tx: CommandSender,
     key: StreamKey,
+    /// The answer of a read whose future was dropped after submitting it.
+    pending: Option<oneshot::Receiver<Result<Option<Bytes>, ReliableError>>>,
+    /// Answered bytes a smaller later buffer could not take yet.
+    leftover: Bytes,
 }
 
 impl QuicRecvStream {
     pub(crate) const fn new(tx: CommandSender, key: StreamKey) -> Self {
-        Self { tx, key }
+        Self {
+            tx,
+            key,
+            pending: None,
+            leftover: Bytes::new(),
+        }
+    }
+
+    /// Copies kept bytes into `buf`; the rest stays kept.
+    fn take_leftover(&mut self, buf: &mut [u8]) -> usize {
+        let len = self.leftover.len().min(buf.len());
+        buf[..len].copy_from_slice(&self.leftover.split_to(len));
+        len
     }
 }
 
@@ -87,20 +106,30 @@ impl ReliableRecvStream for QuicRecvStream {
         if buf.is_empty() {
             return Ok(Some(0));
         }
-        let (reply, rx) = oneshot::channel();
-        self.tx
-            .send(Command::Read {
-                stream: self.key,
-                len: buf.len(),
-                reply,
-            })
-            .await
-            .map_err(|_| ReliableError::Closed)?;
-        let Some(bytes) = rx.await.map_err(|_| ReliableError::Closed)?? else {
+        if !self.leftover.is_empty() {
+            return Ok(Some(self.take_leftover(buf)));
+        }
+        if self.pending.is_none() {
+            let (reply, rx) = oneshot::channel();
+            self.tx
+                .send(Command::Read {
+                    stream: self.key,
+                    len: buf.len(),
+                    reply,
+                })
+                .await
+                .map_err(|_| ReliableError::Closed)?;
+            self.pending = Some(rx);
+        }
+        let Some(pending) = self.pending.as_mut() else {
+            return Err(ReliableError::Closed);
+        };
+        let answer = pending.await;
+        self.pending = None;
+        let Some(bytes) = answer.map_err(|_| ReliableError::Closed)?? else {
             return Ok(None);
         };
-        let len = bytes.len().min(buf.len());
-        buf[..len].copy_from_slice(&bytes[..len]);
-        Ok(Some(len))
+        self.leftover = bytes;
+        Ok(Some(self.take_leftover(buf)))
     }
 }
