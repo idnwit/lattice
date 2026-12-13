@@ -29,6 +29,13 @@ flowchart TB
 - PJ-11: Snapshot, delta, resume, boundedness, and corruption handling follow [../core/04-sync-protocol.md](../core/04-sync-protocol.md).
 - PJ-12: `hello` for `/projects` carries `schema_version` 1 per [../core/04-sync-state.md](../core/04-sync-state.md).
 - PJ-13: Project records are durable on the worker and survive `latticed` restart.
+- PJ-37: The worker keeps every project record in one store file named `PRJ_STORE_FILE` in its data dir of [../core/07-pairing-config.md](../core/07-pairing-config.md).
+- PJ-38: Every store write is atomic in the PAIR-18 way: a temporary file in the same directory, fully written, then renamed over the old file.
+- PJ-39: The worker publishes a `/projects` delta only after the store write that holds it succeeded.
+- PJ-40: A failed store write fails the action and leaves both the store and `/projects` unchanged.
+- PJ-41: After a `latticed` restart, the worker loads the store and serves `/projects` by snapshot under a fresh incarnation per SP-123 of [../core/04-sync-resume.md](../core/04-sync-resume.md).
+- PJ-42: A store file that fails to parse or fails the whole-tree validation below stops `latticed` at start, and the worker never silently discards it.
+- PJ-43: An absent store file is an empty project map.
 - PJ-14: Decks list projects only by replicating `/projects`, so no list method exists.
 - PJ-15: Reads use the stream because a confirmed replica is the single read path, as for `/workspace`.
 
@@ -58,6 +65,7 @@ The root is a primitive `map` node whose keys are project ids and whose values a
 | `PRJ_MAX_PROJECTS` | max records in the `/projects` map | code const |
 | `PRJ_MAX_NAME_BYTES` | max bytes of `name` | code const |
 | `PRJ_MAX_FOLDER_BYTES` | max bytes of `folder` | code const |
+| `PRJ_STORE_FILE` | filename of the project store in the worker data dir | code const |
 
 - PJ-23: The worker rejects actions so the map always stays within these bounds.
 
