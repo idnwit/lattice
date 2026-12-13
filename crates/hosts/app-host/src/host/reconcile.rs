@@ -8,13 +8,13 @@ use lattice_app_package::PackageId;
 use lattice_workspace::{InstanceId, instance_state_stream_name};
 
 use crate::directory::InstancePhase;
-use crate::error::AppHostError;
+use crate::error::{AppHostError, CreateError};
 use crate::package::DesiredPackage;
 use crate::reconcile::{
     Actual, ActualInstance, CreateRefusal, HostAction, ProjectId, desired, pane_iid, plan,
     plan_create, plan_last_placement_closed,
 };
-use crate::slot::InstanceShape;
+use crate::slot::{InstanceShape, InstanceSlot};
 
 use super::AppHost;
 
@@ -26,7 +26,9 @@ impl AppHost {
     /// applies the reconciling actions in order (IM-15, PP-44).
     ///
     /// Each start and replace draws one fresh state-stream incarnation from
-    /// `incarnations` (SP-73, ID-37). Reconciling again with the same inputs
+    /// `incarnations` (ID-37). The source must be random or a durable epoch,
+    /// never a per-process counter: a restarted worker would reuse its
+    /// values for the same streams and break SP-73. Reconciling again with the same inputs
     /// yields no actions.
     pub fn reconcile(
         &mut self,
@@ -58,14 +60,16 @@ impl AppHost {
     /// Creates one pane-mode instance on the selected package (IM-6, IR-11)
     /// with an `iid` from 128 injected random bits.
     ///
-    /// A start failure still creates the instance, in phase `failed`.
+    /// A start failure after the `starting` record commits still creates
+    /// the instance, in phase `failed`. Any earlier failure leaves no
+    /// instance and returns the error.
     pub fn create_pane_instance(
         &mut self,
         app_id: &str,
         project: &ProjectId,
         random: [u8; 16],
         incarnation: NonZeroU64,
-    ) -> Result<InstanceId, CreateRefusal> {
+    ) -> Result<InstanceId, CreateError> {
         let action = plan_create(
             &self.selection,
             &self.projects,
@@ -73,13 +77,25 @@ impl AppHost {
             app_id,
             project,
             random,
-        )?;
+        )
+        .map_err(CreateError::Refused)?;
         let iid = pane_iid(random);
-        match self.apply_action(&action, &mut || incarnation) {
-            Err(AppHostError::TooManyInstances) => Err(CreateRefusal::LimitReached),
-            Err(AppHostError::DuplicateInstance { .. }) => Err(CreateRefusal::IidTaken),
-            Ok(()) | Err(_) => Ok(iid),
+        let outcome = self.apply_action(&action, &mut || incarnation);
+        if self.instances.contains_key(iid.as_str()) {
+            return Ok(iid);
         }
+        Err(match outcome {
+            Err(AppHostError::TooManyInstances) => {
+                CreateError::Refused(CreateRefusal::LimitReached)
+            }
+            Err(AppHostError::DuplicateInstance { .. }) => {
+                CreateError::Refused(CreateRefusal::IidTaken)
+            }
+            Err(error) => CreateError::Host(error),
+            Ok(()) => CreateError::Host(AppHostError::UnknownInstance {
+                iid: iid.as_str().to_owned(),
+            }),
+        })
     }
 
     /// Closes a pane-mode instance whose last placement closed (IM-12).
@@ -127,17 +143,24 @@ impl AppHost {
                     .instances
                     .get(iid.as_str())
                     .map(|slot| (slot.app_id.clone(), slot.shape.clone()))
-                    .ok_or_else(|| AppHostError::UnknownPackage {
-                        app_id: String::new(),
+                    .ok_or_else(|| AppHostError::UnknownInstance {
+                        iid: iid.as_str().to_owned(),
                     })?;
                 let package = self.wiring(&app_id, *package)?;
                 shape.reconciled = Some(package.id());
                 shape.extension_points = package.manifest().extension_points().to_vec();
                 // PP-20, ID-35, ID-37: the old runner and stream incarnation
                 // retire, and the same iid restarts on the new package.
-                self.retire_instance(iid);
+                let previous = self.instances.remove(iid.as_str());
+                self.owner.remove_stream(&instance_state_stream_name(iid));
                 let incarnation = incarnations().get();
-                self.start_slot(package.runtime(), iid.clone(), incarnation, shape)
+                let outcome = self.start_slot(package.runtime(), iid.clone(), incarnation, shape);
+                if let Some(previous) =
+                    previous.filter(|_| !self.instances.contains_key(iid.as_str()))
+                {
+                    self.keep_failed_after_replace(iid, previous);
+                }
+                outcome
             }
             HostAction::Start {
                 iid,
@@ -181,6 +204,19 @@ impl AppHost {
             self.directory_error = Some(error);
         }
         self.retire_instance(iid);
+        if let Err(error) = self.commit_directory() {
+            self.directory_error = Some(error);
+        }
+    }
+
+    /// Keeps the retired slot as `failed` when the replacement never
+    /// committed its `starting` record, so the directory record that still
+    /// names this `iid` always has an instance behind it.
+    fn keep_failed_after_replace(&mut self, iid: &InstanceId, mut previous: InstanceSlot) {
+        previous.runner = None;
+        previous.committed_state.clear();
+        previous.phase = InstancePhase::Failed;
+        self.instances.insert(iid.as_str().to_owned(), previous);
         if let Err(error) = self.commit_directory() {
             self.directory_error = Some(error);
         }

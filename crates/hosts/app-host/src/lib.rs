@@ -11,7 +11,7 @@ mod state_batch;
 mod status;
 
 pub use directory::{InstancePhase, worker_instance_record};
-pub use error::AppHostError;
+pub use error::{AppHostError, CreateError};
 pub use host::{ActionOutcome, AppHost};
 pub use package::{AppPackage, DesiredPackage};
 pub use reconcile::{
