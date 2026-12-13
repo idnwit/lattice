@@ -93,18 +93,23 @@ impl OwnerRouter {
         }
         let parked = self
             .routes
-            .iter_mut()
-            .find(|(_, route)| route.parked.is_some());
-        if let Some((_, route)) = parked {
-            if let Ok(permit) = route.commands.reserve().await
-                && let Some(command) = route.parked.take()
-            {
-                permit.send(command);
-            }
-            // A closed queue is detected and closed at the next pump.
+            .values_mut()
+            .find(|route| route.parked.is_some());
+        let Some(route) = parked else {
+            self.peeked_event = self.events_rx.recv().await;
             return;
+        };
+        // Other channels' events stay live while this route waits for space.
+        tokio::select! {
+            biased;
+            event = self.events_rx.recv() => self.peeked_event = event,
+            permit = route.commands.reserve() => {
+                if let (Ok(permit), Some(command)) = (permit, route.parked.take()) {
+                    permit.send(command);
+                }
+                // A closed queue is detected and closed at the next pump.
+            }
         }
-        self.peeked_event = self.events_rx.recv().await;
     }
 
     /// Number of live local channel routes.
