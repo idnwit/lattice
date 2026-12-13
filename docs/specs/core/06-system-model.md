@@ -99,7 +99,7 @@ Capabilities are host services the runner and viewer use; contracts live in the 
 
 ## Logs
 
-Every node component (`latticed`, `latticed-proc`, deck, relay) writes structured logs; exact formats are implementation detail, not spec.
+Every node component (`latticed`, `latticed-proc`, deck, relay) writes structured logs; the on-disk format, location, and rotation are operational contracts outside core.
 
 - SM-22. Logs persist locally and stay retrievable after restart, including for crash investigation.
 - SM-23. Worker logs are retrievable remotely from decks.

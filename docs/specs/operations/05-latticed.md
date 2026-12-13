@@ -1,0 +1,80 @@
+# Worker daemon
+
+Status: draft
+Owns: the `latticed run` command line, worker serving behavior, the worker data dir layout, and daemon exit behavior.
+Composes [../core/07-pairing-config.md](../core/07-pairing-config.md), [../core/03-rpc.md](../core/03-rpc.md), and [../core/04-sync-resume.md](../core/04-sync-resume.md); it does not redefine their contracts.
+
+Abstract: `latticed` is the worker daemon of [../core/06-system-model.md](../core/06-system-model.md). `latticed run` loads the worker config once, binds one UDP socket, registers with the configured relay, and serves every pinned deck. This spec owns its command line, inbound serving, data dir layout, and exit behavior. App, project, and package semantics stay in the app SDK specs.
+
+```mermaid
+sequenceDiagram
+    participant D as deck
+    participant R as lattice-relay
+    participant W as latticed
+    W->>W: load config.toml snapshot, identity, stores
+    W->>R: register per CX-62 when [relay] addr is set
+    D->>W: connect via relay or direct
+    D->>W: calls and channels
+    W->>W: dispatch each to its registered service
+```
+
+## Command line
+
+| Command | Effect |
+|---|---|
+| `latticed [--data-dir <path>] run --bind <socket-addr>` | serves the worker until a stop signal or a fatal failure |
+| `latticed --version` | prints `latticed <build version>` per IU-13 and exits zero |
+
+- LD-1: The data dir resolves per PAIR-15 of [../core/07-pairing-config.md](../core/07-pairing-config.md).
+- LD-2: `--bind` is required and follows DCLI-1 and DCLI-4 of [03-dev-cli.md](03-dev-cli.md).
+- LD-3: `latticed run` requires an existing valid config whose `[node] role` is `"worker"`.
+- LD-4: The relay endpoint comes only from `[relay] addr`, and `latticed` has no `--relay` flag.
+- LD-5: `latticed` snapshots its config at start and never reloads it, so pairing changes apply at the next start (PAIR-30).
+- LD-6: Identity creation and corruption follow PAIR-24 and PAIR-25.
+
+## Inbound serving
+
+- LD-7: `latticed` accepts every authenticated inbound connection, and only pinned peers authenticate (SM-10).
+- LD-8: Each inbound call and channel is dispatched to its registered service independently of the others.
+- LD-9: One failed call, channel, or connection never stops the daemon or other peers' traffic.
+- LD-10: A call for a method no service registers resets its stream per RPC-26 of [../core/03-rpc.md](../core/03-rpc.md).
+- LD-11: `latticed` never serves the test fixtures of [../core/08-rpc-testkit.md](../core/08-rpc-testkit.md) (RT-1).
+- LD-12: `latticed` never dials a deck (SM-25).
+- LD-13: `latticed` blocks until a datagram, a command, or a timer deadline is due, and never polls on a fixed tick.
+
+## Data dir layout
+
+| Entry | Owner | Durability |
+|---|---|---|
+| `config.toml` | PAIR-13 to PAIR-21, PAIR-36 to PAIR-42 | durable, atomic per PAIR-18 |
+| identity key file | PAIR-23 | durable |
+| `logs/` | [02-logs.md](02-logs.md) | durable, bounded |
+| project store | app SDK project records, PJ-37 to PJ-43 | durable, atomic per PAIR-18 |
+| package cache | app SDK package provisioning, PP-8 | durable |
+| sync journals and snapshots | SP-88 of [../core/04-sync-resume.md](../core/04-sync-resume.md) | memory only |
+
+- LD-14: A `latticed` restart serves every stream under a fresh incarnation, so each deck replica receives a snapshot (SP-64).
+- LD-15: Durable stores load before the daemon accepts any connection.
+- TBD: is the `/workspace` stream durable across a `latticed` restart, or does reattach start from an empty workspace? (open owner question)
+- TBD: ID-35 keeps an `iid` stable across `latticed` restart, which needs durable instance records; does R6 persist them, or does POC-DECISIONS O4 relax ID-35 for the demo?
+- TBD: does `latticed` lock its data dir against a second live instance?
+
+## Exit behavior
+
+- LD-16: Failures write `<code>: <message>` followed by LF to stderr and exit nonzero, per DCLI-19 of [03-dev-cli.md](03-dev-cli.md).
+- LD-17: Startup config and identity failures use the PAIR error classes of [../core/07-pairing.md](../core/07-pairing.md).
+- LD-18: `SIGINT` or `SIGTERM` closes every connection gracefully, flushes the log, and exits zero.
+- LD-19: `latticed` prints nothing to stdout while it runs.
+
+| Code | Meaning |
+|---|---|
+| `latticed.usage` | argument grammar or value errors |
+| `latticed.role` | the config role is not `"worker"` |
+| `latticed.bind` | the bind socket cannot be bound |
+| `latticed.store` | a durable store fails to load at start |
+| `latticed.io` | log directory, socket, or other fatal I/O failure |
+
+## Open questions
+
+- TBD: should `latticed run` default `--bind` so user services (IU-20) need no flag?
+- TBD: which `latticed-proc` contract joins this daemon when process-using apps land (R9)?

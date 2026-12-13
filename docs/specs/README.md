@@ -21,6 +21,7 @@ flowchart LR
 | [app_sdk/](app_sdk/) | Capability contracts exposed to app code, one flat file per domain | Transport, identity, sync mechanics |
 | [apps/](apps/) | Behavior of built-in apps | New platform capabilities, wire protocols, shell UX |
 | [ui/](ui/) | Concrete screens, flows, interactions, copy, gestures, and chords | Protocols, app behavior, visual tokens |
+| [operations/](operations/) | Binaries, install, logs, and operational behavior of nodes | Transport, sync, app capabilities, product UI |
 
 ## Reading order
 
