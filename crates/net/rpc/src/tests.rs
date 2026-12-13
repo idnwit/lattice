@@ -514,6 +514,52 @@ fn frame_reader_rejects_oversize_before_allocating_payload() {
     });
 }
 
+/// A receive stream that hands out one byte per read, each after one
+/// pending poll, as a transport round trip does.
+struct Trickle {
+    bytes: std::collections::VecDeque<u8>,
+    yielded: bool,
+}
+
+impl ReliableRecvStream for Trickle {
+    async fn read(&mut self, buf: &mut [u8]) -> Result<Option<usize>, ReliableError> {
+        std::future::poll_fn(|cx| {
+            if self.yielded {
+                self.yielded = false;
+                return Poll::Ready(());
+            }
+            self.yielded = true;
+            cx.waker().wake_by_ref();
+            Poll::Pending
+        })
+        .await;
+        let Some(byte) = self.bytes.pop_front() else {
+            return Ok(None);
+        };
+        buf[0] = byte;
+        Ok(Some(1))
+    }
+}
+
+// RPC-36: a dropped frame read loses no bytes; the next read resumes it.
+#[test]
+fn a_dropped_channel_read_resumes_the_same_frame() {
+    let frame = crate::codec::encode_frame(b"hello").expect("frame");
+    let mut reader = crate::channel::ChannelReader::new(Trickle {
+        bytes: frame.as_ref().iter().copied().collect(),
+        yielded: false,
+    });
+    let mut cx = Context::from_waker(Waker::noop());
+    for polls in [2, 3, 3] {
+        let mut read = Box::pin(reader.read_message());
+        for _ in 0..polls {
+            assert!(read.as_mut().poll(&mut cx).is_pending(), "case=mid-frame");
+        }
+    }
+    let frame = block_on(reader.read_message()).expect("resumed frame");
+    assert_eq!(frame.as_deref(), Some(&b"hello"[..]), "case=resumed");
+}
+
 #[cfg(not(feature = "testkit"))]
 #[test]
 fn test_channel_requires_explicit_testkit_feature() {

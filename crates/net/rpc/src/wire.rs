@@ -15,50 +15,60 @@ pub(crate) async fn write_frame<S: ReliableSendStream>(
 pub(crate) async fn read_frame<R: ReliableRecvStream>(
     recv: &mut R,
 ) -> Result<Option<Bytes>, RpcError> {
-    let Some(len) = read_len(recv).await? else {
-        return Ok(None);
-    };
-    if len > MAX_FRAME_LEN {
-        return Err(RpcError::FrameOversize { len });
-    }
-    if len == 0 {
-        return Ok(Some(Bytes::new()));
-    }
-    // `len` is capped before this allocation.
-    let mut payload = vec![0_u8; len];
-    read_exact_or_truncated(recv, &mut payload).await?;
-    Ok(Some(Bytes::from(payload)))
+    FrameReader::default().read(recv).await
 }
 
-async fn read_len<R: ReliableRecvStream>(recv: &mut R) -> Result<Option<usize>, RpcError> {
-    let mut prefix = [0_u8; FRAME_LEN_BYTES];
-    let mut filled = 0;
-    while filled < FRAME_LEN_BYTES {
-        let read = recv.read(&mut prefix[filled..]).await?;
-        match read {
-            None if filled == 0 => return Ok(None),
-            None => return Err(RpcError::FrameTruncated),
-            Some(0) => return Err(RpcError::ZeroLengthRead),
-            Some(n) => filled += n,
-        }
-    }
-    Ok(Some(u32::from_be_bytes(prefix) as usize))
+/// The frame being read, kept across dropped reads (RPC-36).
+///
+/// Every byte a completed stream read returned lands here, so a read future
+/// dropped between stream reads loses nothing; the next call resumes.
+#[derive(Debug, Default)]
+pub(crate) struct FrameReader {
+    prefix: [u8; FRAME_LEN_BYTES],
+    prefix_filled: usize,
+    /// Allocated once the prefix is complete and its length is capped.
+    payload: Option<Vec<u8>>,
+    payload_filled: usize,
 }
 
-async fn read_exact_or_truncated<R: ReliableRecvStream>(
-    recv: &mut R,
-    buf: &mut [u8],
-) -> Result<(), RpcError> {
-    let mut filled = 0;
-    while filled < buf.len() {
-        let read = recv.read(&mut buf[filled..]).await?;
-        match read {
-            None => return Err(RpcError::FrameTruncated),
-            Some(0) => return Err(RpcError::ZeroLengthRead),
-            Some(n) => filled += n,
+impl FrameReader {
+    /// Reads the rest of the current frame; `Ok(None)` is finish at a frame
+    /// boundary.
+    pub(crate) async fn read<R: ReliableRecvStream>(
+        &mut self,
+        recv: &mut R,
+    ) -> Result<Option<Bytes>, RpcError> {
+        while self.payload.is_none() {
+            let read = recv.read(&mut self.prefix[self.prefix_filled..]).await?;
+            match read {
+                None if self.prefix_filled == 0 => return Ok(None),
+                None => return Err(RpcError::FrameTruncated),
+                Some(0) => return Err(RpcError::ZeroLengthRead),
+                Some(n) => self.prefix_filled += n,
+            }
+            if self.prefix_filled == FRAME_LEN_BYTES {
+                let len = u32::from_be_bytes(self.prefix) as usize;
+                if len > MAX_FRAME_LEN {
+                    return Err(RpcError::FrameOversize { len });
+                }
+                // `len` is capped before this allocation.
+                self.payload = Some(vec![0_u8; len]);
+            }
         }
+        while let Some(payload) = self.payload.as_mut()
+            && self.payload_filled < payload.len()
+        {
+            let read = recv.read(&mut payload[self.payload_filled..]).await?;
+            match read {
+                None => return Err(RpcError::FrameTruncated),
+                Some(0) => return Err(RpcError::ZeroLengthRead),
+                Some(n) => self.payload_filled += n,
+            }
+        }
+        let payload = self.payload.take().unwrap_or_default();
+        *self = Self::default();
+        Ok(Some(Bytes::from(payload)))
     }
-    Ok(())
 }
 
 /// Best-effort stream reset after a protocol or transport failure.
