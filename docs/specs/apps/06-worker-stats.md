@@ -54,7 +54,7 @@ The viewer shows every metric of [../app_sdk/16-metrics.md](../app_sdk/16-metric
 | Load | `one`, `five`, `fifteen` | `one`, `five`, `fifteen` |
 
 - WSTAT-11: The history axis spans the 1 h window ending at the latest applied sample.
-- WSTAT-12: Each metric draws gaps per MX-24 to MX-27 of [../app_sdk/16-metrics.md](../app_sdk/16-metrics.md).
+- WSTAT-12: Each metric draws gaps per MX-30 to MX-33 of [../app_sdk/16-metrics.md](../app_sdk/16-metrics.md).
 - WSTAT-13: A restart gap and a missed-tick gap use the same gap presentation.
 - WSTAT-14: Chart form, layout, and scaling are implementation-time presentation detail.
 - TBD: what unit formatting applies to byte values: binary units (KiB, MiB, GiB) or decimal units?
@@ -68,17 +68,17 @@ State is shape plus hue plus text, never hue alone. Shapes and hues are tokens o
 |---|---|---|---|
 | loading | No `/metrics` snapshot applied yet | Platform loading presentation | TBD |
 | empty | Snapshot applied and `samples` empty | Platform empty state, no recovery action | TBD |
-| current | Latest reading current per MX-29 | Value in `fg` | None |
-| partial | Latest sample is partial per MX-17 | Missing values per the missing row; other values unchanged | None |
-| missing | No reading in retained history per MX-31 | No number and no chart mark | TBD |
-| stale | Latest reading stale per MX-29 | Last value at `DISABLED_OPACITY` with the bar shape in `status/wait` | TBD |
+| current | Latest reading current per MX-35 | Value in `fg` | None |
+| partial | Latest sample is partial per MX-23 | Missing values per the missing row; other values unchanged | None |
+| missing | No reading in retained history per MX-38 | No number and no chart mark | TBD |
+| stale | Latest reading stale per MX-35 | TBD: which shape-plus-hue treatment marks a stale value, pending the design canvas? | TBD |
 | offline | Worker link not `up` | Platform pane treatment for the link state | Platform link label |
 | failed | Viewer `load` or `render` failure | Failed placeholder per WR-49 of [../app_sdk/15-wasm-runtime.md](../app_sdk/15-wasm-runtime.md) | Platform failed label |
-| unsupported | Worker does not offer `/metrics` per MX-43 | Platform empty-state pattern, no recovery action | TBD |
+| unsupported | Worker does not offer `/metrics` per MX-46 | Platform empty-state pattern, no recovery action | TBD |
 
 - WSTAT-15: A missing value never renders as zero.
 - WSTAT-16: The stale state applies per metric value, so one stale value never marks the others stale.
-- WSTAT-17: While offline, values keep their own stale or current state under MX-30.
+- WSTAT-17: While offline, values keep their own stale or current state under MX-37.
 - WSTAT-18: On a non-Linux worker the viewer shows the unsupported state instead of any metric.
 
 ## Open questions

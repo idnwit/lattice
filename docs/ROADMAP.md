@@ -218,7 +218,7 @@ Goal: the worker app surface gains its first useful operational app.
 
 Contract stack: [specs/app_sdk/00-instance-modes.md](specs/app_sdk/00-instance-modes.md), [specs/app_sdk/16-metrics.md](specs/app_sdk/16-metrics.md), [specs/app_sdk/16-metrics-encoding.md](specs/app_sdk/16-metrics-encoding.md), and [specs/apps/06-worker-stats.md](specs/apps/06-worker-stats.md).
 
-The v1 metric set is per-CPU usage, memory and swap, disk usage per mount, and load average. The worker samples every 5 s and keeps 1 h (720 samples) in memory only. Readings go stale after 3 missed samples (15 s); Linux workers only.
+The v1 metric set is CPU per logical CPU, memory and swap, disk usage per mount, and load average. The worker samples every 5 s and keeps 1 h (720 samples) in memory only. Readings go stale after 3 missed samples (20 s without a newer sample). Linux workers only; non-Linux workers show the unsupported state.
 
 | Step | Scope | Done when |
 |---|---|---|
