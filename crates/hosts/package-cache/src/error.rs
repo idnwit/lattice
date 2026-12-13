@@ -44,6 +44,15 @@ pub enum CacheError {
     /// The package store failed to list, read, write, or remove.
     #[error("package storage failed")]
     Storage(#[source] io::Error),
+    /// The directory is neither empty nor marked as a cache (PP-52).
+    #[error("directory is not a package cache")]
+    NotCacheDirectory,
+    /// The cache marker names an unknown format version (PP-52).
+    #[error("unsupported package cache format")]
+    UnsupportedFormat,
+    /// Another process owns the cache directory (PP-53).
+    #[error("package cache is locked by another process")]
+    Locked,
 }
 
 impl CacheError {
@@ -55,6 +64,9 @@ impl CacheError {
             Self::Full(CacheBound::Packages) => "package_cache.full_packages",
             Self::Full(CacheBound::Bytes) => "package_cache.full_bytes",
             Self::Storage(_) => "package_cache.storage",
+            Self::NotCacheDirectory => "package_cache.not_cache_directory",
+            Self::UnsupportedFormat => "package_cache.unsupported_format",
+            Self::Locked => "package_cache.locked",
         }
     }
 }

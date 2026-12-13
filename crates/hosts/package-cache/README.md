@@ -21,11 +21,13 @@ version selection: the `pkg` services and the reconciler drive it.
   (PP-38). Installing a cached package again answers
   [`Installed::AlreadyCached`].
 - [`PackageCache::open`] rebuilds the index from the store (PP-9). It
-  re-verifies every item in name order and removes foreign, unreadable,
-  invalid, mode-conflicting, and over-bound items, returning each as a
-  [`Discarded`]. Normal operation never writes the last two.
+  re-verifies every item in name order and returns each item it does not
+  index as a [`Discarded`]. It removes only leftover temporary files and
+  package files that fail an install check (PP-54); foreign items and
+  unreadable packages stay stored (PP-55).
 - [`PackageCache::read`] returns cached bytes for `pkg.get` after
-  re-checking their hash (PKR-11); bytes that fail leave the cache.
+  re-checking their hash (PKR-11). Bytes that fail are removed; a read
+  error only drops the package from the index (PP-55).
 - [`PackageCache::missing`] answers PP-13: the inventory identifiers not
   cached yet, or [`CacheBound::Packages`] when caching them all would
   exceed the packages bound (PKR-9 `cache_full`).
@@ -38,20 +40,25 @@ Every [`CacheError`] has a stable [`code`](CacheError::code).
 
 ```text
 <cache directory>/
+├─ .lattice-package-cache               marker: "lattice-package-cache 1\n", locked
 ├─ <64 lowercase hex package id>        canonical package bytes
 └─ .<id>.tmp.<pid>.<n>                  in-flight write, removed on open
 ```
 
+[`FsStore::open`] marks a missing or empty directory and refuses any
+other unmarked one (PP-52), so a misconfigured path is never touched. It
+holds an exclusive lock on the marker until it drops; a second opener
+gets [`CacheError::Locked`] (PP-53). Only regular files with UTF-8 names
+can be the cache's; symlinks, directories, and other names are foreign.
 A write creates the temporary file exclusively, writes and fsyncs it,
-renames it over the final name, then fsyncs the directory. One
-[`FsStore`] owns its directory; two processes sharing one directory are
-unsupported.
+renames it over the final name, then fsyncs the directory.
 
 ## Ownership
 
-One owner task drives a cache through `&mut self`. Nothing is shared and
-nothing locks (`.rules/architecture.md` › Ownership: no locks); other
-tasks reach the cache by message.
+One owner task drives a cache through `&mut self`. Nothing is shared in
+memory and nothing locks in-process (`.rules/architecture.md` ›
+Ownership: no locks); other tasks reach the cache by message. The marker
+file lock is inter-process exclusion, which that rule allows.
 
 ## Usage
 

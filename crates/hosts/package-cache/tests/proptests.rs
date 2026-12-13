@@ -29,6 +29,7 @@ enum Op {
     InstallTampered(usize),
     CorruptOnDisk(usize),
     PlantForeign(u8),
+    PlantTemp(usize, u8),
     Reopen,
 }
 
@@ -38,6 +39,7 @@ fn op() -> impl Strategy<Value = Op> {
         1 => (0..POOL.len()).prop_map(Op::InstallTampered),
         1 => (0..POOL.len()).prop_map(Op::CorruptOnDisk),
         1 => any::<u8>().prop_map(Op::PlantForeign),
+        1 => (0..POOL.len(), any::<u8>()).prop_map(|(index, tag)| Op::PlantTemp(index, tag)),
         2 => Just(Op::Reopen),
     ]
 }
@@ -97,7 +99,14 @@ fn one_mode_per_app(cache: &PackageCache<FsStore>) -> bool {
     })
 }
 
-fn reopen(cache: PackageCache<FsStore>, directory: &Path) -> PackageCache<FsStore> {
+/// The cache marker file of PP-52.
+const MARKER: &str = ".lattice-package-cache";
+
+fn reopen(
+    cache: PackageCache<FsStore>,
+    directory: &Path,
+    foreign: &BTreeSet<String>,
+) -> PackageCache<FsStore> {
     drop(cache);
     let oracle = valid_files(directory);
     let store = FsStore::open(directory).expect("store");
@@ -112,8 +121,13 @@ fn reopen(cache: PackageCache<FsStore>, directory: &Path) -> PackageCache<FsStor
                 .into_owned()
         })
         .collect();
-    let kept: BTreeSet<String> = oracle.keys().map(ToString::to_string).collect();
-    assert_eq!(names, kept, "open removes every invalid or foreign file");
+    let mut kept: BTreeSet<String> = oracle.keys().map(ToString::to_string).collect();
+    kept.extend(foreign.iter().cloned());
+    kept.insert(MARKER.to_owned());
+    assert_eq!(
+        names, kept,
+        "open removes invalid packages and temporary files, never foreign files"
+    );
     cache
 }
 
@@ -124,6 +138,7 @@ fn run(ops: &[Op]) {
     let (mut cache, _) =
         PackageCache::open(FsStore::open(directory).expect("store")).expect("open");
     let mut corrupted = BTreeSet::new();
+    let mut foreign = BTreeSet::new();
     for op in ops {
         match op {
             Op::Install(index) => {
@@ -149,7 +164,13 @@ fn run(ops: &[Op]) {
                 }
             }
             Op::PlantForeign(tag) => {
-                fs::write(directory.join(format!(".junk{tag}")), [*tag]).expect("foreign");
+                let name = format!(".junk{tag}");
+                fs::write(directory.join(&name), [*tag]).expect("foreign");
+                foreign.insert(name);
+            }
+            Op::PlantTemp(index, tag) => {
+                let name = format!(".{}.tmp.9.{tag}", pool[*index].0);
+                fs::write(directory.join(name), [*tag]).expect("temp");
             }
             Op::Reopen => {
                 let survivors: BTreeSet<PackageId> = cache
@@ -157,7 +178,7 @@ fn run(ops: &[Op]) {
                     .map(|(id, _)| *id)
                     .filter(|id| !corrupted.contains(id))
                     .collect();
-                cache = reopen(cache, directory);
+                cache = reopen(cache, directory, &foreign);
                 let after: BTreeSet<PackageId> = cache.iter().map(|(id, _)| *id).collect();
                 assert_eq!(after, survivors, "reopen loses only corrupted packages");
                 corrupted.clear();
