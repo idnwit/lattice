@@ -6,11 +6,11 @@ use thiserror::Error;
 /// Failure to build a [`crate::WorkerRuntime`].
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum RuntimeError {
-    /// The app host failed to register `/instances` or `/workspace`.
+    /// The app host failed to register `/instances`, `/workspace`, or
+    /// `/projects`.
     #[error("app host failure: {0}")]
     Host(#[from] AppHostError),
-    /// The random source failed to draw the `/workspace` incarnation
-    /// (SP-73).
+    /// The random source failed to draw a stream incarnation (SP-73).
     #[error("the random source failed")]
     Entropy,
 }

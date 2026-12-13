@@ -25,9 +25,12 @@ futures it returns and passes `now` into `pump`, as both services expect.
 - `register_schema(app_id, StateSchema)` names an app's state schema; an
   app without one serves schema version 1 with no validator (ID-27,
   SP-118).
+- `with_projects(store)` serves a loaded `ProjectStore`: `/projects`
+  by snapshot under a fresh incarnation (PJ-41, SP-123) and
+  `project.create`; its ids become the project set.
 - `set_projects(set)` replaces the worker project set used by pane
-  creation, project-mode reconciliation, and workspace validation. Until
-  project records land, callers seed a fixture project (ROADMAP R5).
+  creation, project-mode reconciliation, and workspace validation; tests
+  without a store seed a fixture project (ROADMAP R5).
 - `register(router, deck)` installs `pkg.inventory`, `pkg.get`, the `app`
   intent prefix, `instance.create`, `instance.close`, and the four
   `workspace.*` methods for calls from `deck`. `accept_sync(channel)`
@@ -55,6 +58,21 @@ futures it returns and passes `now` into `pump`, as both services expect.
 `/workspace` registers at the first draw of the random source and
 is memory-only (SP-88). TBD: is it durable across a `latticed` restart?
 That is the open owner question of `docs/specs/operations/05-latticed.md`.
+
+## Projects
+
+`ProjectStore::load(data_dir)` reads `PRJ_STORE_FILE` (`projects.toml`),
+one `[[projects]]` table per record with `id`, `name`, and `folder`. An
+absent file is an empty map (PJ-43). A file that is unreadable, does not
+parse, holds a duplicate id, or fails `validate_projects_v1` is a
+`ProjectStoreError` and the worker stops (PJ-42).
+
+`project.create` queues like the workspace methods and the pump checks the
+PJR-9 rows in order, so the folder checks run where blocking is allowed.
+Row 6 needs the configured worker roots of FS-10, an open owner question:
+until it is decided every folder is denied (PJ-31), so no call writes the
+store yet. The atomic store write (PJ-38 to PJ-40) and row 7 land with the
+roots.
 
 ## Reconciliation
 

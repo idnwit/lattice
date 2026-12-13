@@ -19,12 +19,15 @@ lattice-package-service.workspace = true
 lattice-reliable-contract.workspace = true
 lattice-rpc.workspace = true
 lattice-sync-channel.workspace = true
+lattice-sync-owner.workspace = true
 lattice-sync-state.workspace = true
 lattice-wasm-engine.workspace = true
 lattice-workspace.workspace = true
 lattice-workspace-owner.workspace = true
 bytes.workspace = true
+serde.workspace = true
 thiserror.workspace = true
+toml.workspace = true
 tokio = { workspace = true, features = ["macros", "time"] }
 
 [dev-dependencies]
@@ -39,7 +42,6 @@ lattice-sample-package.workspace = true
 lattice-sync-replica.workspace = true
 lattice-view-tree.workspace = true
 lattice-wasm-runtime.workspace = true
-serde.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt"] }
 

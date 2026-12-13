@@ -1,0 +1,9 @@
+//! Worker project records: the durable store (PJ-37 to PJ-43), the
+//! `/projects` stream, and `project.create` (PJR-1 to PJR-11).
+
+mod create;
+mod service;
+mod store;
+
+pub(crate) use service::Projects;
+pub use store::{PRJ_STORE_FILE, ProjectStore, ProjectStoreError};

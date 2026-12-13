@@ -3549,6 +3549,7 @@ dependencies = [
  "lattice-rpc",
  "lattice-sample-package",
  "lattice-sync-channel",
+ "lattice-sync-owner",
  "lattice-sync-replica",
  "lattice-sync-state",
  "lattice-view-tree",
@@ -3560,6 +3561,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "toml 0.8.23",
 ]
 
 [[package]]
