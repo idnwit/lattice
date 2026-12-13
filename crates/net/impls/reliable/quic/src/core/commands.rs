@@ -105,14 +105,7 @@ impl<L: PeerLink> QuicCore<L> {
             }
             return;
         }
-        let established_inbound = self
-            .conns
-            .iter()
-            .find(|(_, state)| {
-                state.attributed == peer && !state.dialed && state.ready && state.lost.is_none()
-            })
-            .map(|(key, _)| *key);
-        if let Some(key) = established_inbound {
+        if let Some(key) = self.established_inbound(peer) {
             let _unused = reply.send(Ok(ConnTicket { key, peer }));
             return;
         }
@@ -136,6 +129,15 @@ impl<L: PeerLink> QuicCore<L> {
                 let _unused = reply.send(Err(error));
             }
         }
+    }
+
+    fn established_inbound(&self, peer: NodeId) -> Option<ConnKey> {
+        self.conns
+            .iter()
+            .find(|(_, state)| {
+                state.attributed == peer && !state.dialed && state.ready && state.lost.is_none()
+            })
+            .map(|(key, _)| *key)
     }
 
     pub(super) fn start_connect(
