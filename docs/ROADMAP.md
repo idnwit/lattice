@@ -134,7 +134,7 @@ Contract stack: [specs/core/05-ui-model.md](specs/core/05-ui-model.md), [specs/a
 |---|---|---|
 | R4.1 | View-tree contract | Views, surfaces, layout data, and updates have precise types |
 | R4.2 | Input contract | Keyboard, pointer, focus, and intent events have precise types |
-| R4.3 | Deck renderer | The deck renders the contract without app-specific hacks |
+| R4.3 | Deck renderer | A GPUI adapter over `lattice-deck-model` renders the contract without app-specific hacks ([architecture/decisions.md](architecture/decisions.md), D67) |
 | R4.4 | Shell frame | Worker rail, worker panel, workspace, tools panel, and status bar use the same model |
 | R4.5 | Demo WASM UI | A narrow WIT component-model runtime slice executes a demo module that emits a view tree and handles input |
 | R4.6 | UI data bridge | View state updates flow through sync replicas and input intents flow through RPC calls |
@@ -146,6 +146,20 @@ Exit criteria:
 3. The demo uses only public view-tree and input contracts.
 4. Empty, loading, offline, failed, and degraded states are represented.
 5. The temporary demo host is isolated behind a boundary that R5 can replace.
+
+Reference PoC (non-normative): https://github.com/idnwit/wasm-apps-mvp
+
+Reference PoC mapping. Lattice specs win on conflict; the reference supplies patterns, not contracts.
+
+| Reference pattern | Lattice step | Lattice contract |
+|---|---|---|
+| Split guest model (PT-0004) | R4.5 | Runner guest on the worker, viewer guest on the deck ([specs/app_sdk/15-wasm-runtime.md](specs/app_sdk/15-wasm-runtime.md)) |
+| Runtime port (PT-0005) | R4.5 | `lattice-wasm-runtime` port with the wasmtime `lattice-wasm-engine` ([specs/app_sdk/15-wasm-runtime.md](specs/app_sdk/15-wasm-runtime.md)) |
+| Minimal delta session (PT-0006) | R4.6 | Lattice sync replica ([specs/core/04-sync-protocol.md](specs/core/04-sync-protocol.md)) |
+| Action request and result | R4.6 | Lattice RPC intents ([specs/core/03-rpc.md](specs/core/03-rpc.md)) |
+| Scene to GPUI renderer (PT-0003, `ui-gpui`) | R4.3 | Lattice view tree ([specs/app_sdk/01-view-tree.md](specs/app_sdk/01-view-tree.md)) |
+
+The NSH `bins/deck` harness is temporary; the GPUI deck replaces it.
 
 Current state: in progress. Normative contracts plus `lattice-view-tree`, `lattice-input-events`, `lattice-workspace`, `lattice-wasm-runtime`, the wasmtime `lattice-wasm-engine`, and built-in demo runner/viewer guests are present; the worker host, deck renderer, shell harness, and UI data bridge are not implemented yet.
 

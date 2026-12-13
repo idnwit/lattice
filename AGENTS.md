@@ -5,7 +5,7 @@ Entry point for AI agents and humans working in this repo. Read this first, then
 ## Project
 
 **Lattice** — a peer-to-peer terminal for engineers who live in the shell.
-Two node types: **workers** (run processes: `latticed-proc` + `latticed`) and **decks** (control centers: macOS and iOS; web later). 100% Rust, UI on NSH.
+Two node types: **workers** (run processes: `latticed-proc` + `latticed`) and **decks** (control centers: macOS and Linux desktop first, iOS next; web later). 100% Rust, deck UI on GPUI (D67).
 Nodes talk E2E-encrypted over QUIC, relay-first then direct. No trusted server.
 Shared state syncs as typed state trees with snapshots, deltas, and bounded journal resume. Features are WASM **apps** on a generic platform; **layouts** are data.
 Coding agents (claude-code, codex, …) run on workers and show as **TTY** or **Visual** views.
@@ -44,6 +44,8 @@ Workflow: PR-only to `main`, rebase merge, Conventional Commits on every commit,
 
 Conflict between them? Stop and ask. Do not pick one silently.
 
+Reference implementation (non-normative): https://github.com/idnwit/wasm-apps-mvp — the GPUI plus WASM PoC the deck follows ([docs/architecture/decisions.md](docs/architecture/decisions.md), D67). It is not a source of truth. Lattice specs win on any difference; never treat a difference as a conflict to resolve.
+
 ## Rules (read all)
 
 - [.rules/response-style.md](.rules/response-style.md) — how to reply in chat: terse, payload exact.
@@ -65,7 +67,7 @@ cargo gc test --workspace --all-features --locked
 ```
 
 Build, run and test locally through `cargo gc` (`.rules/engineering.md`, Rust).
-On Linux the workspace gates need GTK4 dev headers for the `bins/deck` harness (`libgtk-4-dev`); CI installs them.
+On Linux the workspace gates need GTK4 dev headers for the `bins/deck` harness (`libgtk-4-dev`); CI installs them. That harness runs on NSH and is temporary: the GPUI deck replaces it (D67).
 
 ```sh
 brickie check --measure --format short
@@ -84,7 +86,7 @@ Later, as each lands: `cargo deny check` (advisories, licenses), proptest with `
 ## Hard rules
 
 - English only in repo files.
-- 100% Rust. No JS/TS in the product (NSH pure-Rust mode, no TSX).
+- 100% Rust. No JS/TS in the product.
 - Never invent product facts. Unknown → write `TBD:` with the question.
 - Never hard-code a color, size, or timing that exists in `tokens.json`.
 - State is shape + hue, never hue alone.
