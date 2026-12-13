@@ -1,6 +1,8 @@
 //! R5 exit checks 3 and 5 through the runtime: what a deck offers is what
 //! runs, the selected version is the higher one, a reopened cache transfers
-//! nothing, and a runner importing an ungranted capability never runs.
+//! nothing, a runner importing an ungranted capability never runs, a
+//! manifest carrying a capability section never decodes, and a failed
+//! random source only defers reconciliation.
 #![expect(
     clippy::expect_used,
     clippy::panic,
@@ -12,12 +14,15 @@ mod common;
 
 use std::fs;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
-use common::{World, built_in, demo_iid, runtime};
+use common::{World, built_in, demo_iid, runtime, runtime_with_entropy};
 use lattice_app_host::{AppHostError, InstancePhase};
-use lattice_app_package::{Package, PackageId};
+use lattice_app_package::{
+    InstanceMode, Package, PackageError, PackageId, Runner, encode_canonical,
+};
 use lattice_app_package_build::build_package;
-use lattice_package_cache::{FsStore, MemoryStore, PackageCache};
+use lattice_package_cache::{CacheError, FsStore, MemoryStore, PackageCache};
 use lattice_sample_package::{APP_ID, CANONICAL_PACKAGE_ID, RUNNER_COMPONENT, VIEWER_COMPONENT};
 use lattice_wasm_engine::WasmEngineError;
 
@@ -158,4 +163,134 @@ fn a_runner_importing_an_ungranted_capability_never_runs() {
             .contains(&canonical),
         "case=only-offered-packages-are-desired"
     );
+}
+
+/// The canonical manifest record of MF-8, fields in table order, with an
+/// optional MF-15 `[[spawn]]` section appended where a v1 manifest ends.
+#[derive(serde::Serialize)]
+struct ManifestRecord {
+    id: String,
+    version: String,
+    api: String,
+    instance_mode: InstanceMode,
+    runner: Runner,
+    extensions: Vec<String>,
+}
+
+#[derive(serde::Serialize)]
+struct ManifestWithSpawn {
+    manifest: ManifestRecord,
+    spawn: Vec<String>,
+}
+
+#[derive(serde::Serialize)]
+struct PackageRecord<M> {
+    manifest: M,
+    runner: Option<Vec<u8>>,
+    viewer: Vec<u8>,
+}
+
+fn sample_record() -> ManifestRecord {
+    ManifestRecord {
+        id: APP_ID.to_owned(),
+        version: "0.1.0".to_owned(),
+        api: "lattice:app@1.0.0".to_owned(),
+        instance_mode: InstanceMode::Pane,
+        runner: Runner::Wasm,
+        extensions: Vec::new(),
+    }
+}
+
+fn package_bytes<M: serde::Serialize>(manifest: M) -> Vec<u8> {
+    encode_canonical(&PackageRecord {
+        manifest,
+        runner: Some(RUNNER_COMPONENT.to_vec()),
+        viewer: VIEWER_COMPONENT.to_vec(),
+    })
+}
+
+// MF-15, MF-16, PP-37: the canonical manifest record has no capability
+// field, so a package whose manifest carries a section fails decoding even
+// with a matching hash; the worker cache and the reconciler only accept
+// bytes that pass `decode_verified`.
+#[test]
+fn a_canonical_manifest_carrying_a_capability_section_is_refused() {
+    // Control: the mirror record is exactly the committed sample package.
+    let plain = package_bytes(sample_record());
+    assert_eq!(plain, lattice_sample_package::PACKAGE_BYTES, "case=mirror");
+
+    let spawning = package_bytes(ManifestWithSpawn {
+        manifest: sample_record(),
+        spawn: vec!["sh".to_owned()],
+    });
+    let id = PackageId::of_bytes(&spawning);
+    let refused = Package::decode_verified(&spawning, &id);
+    assert!(
+        matches!(
+            refused,
+            Err(PackageError::Malformed | PackageError::NonCanonical)
+        ),
+        "case=refused: {refused:?}"
+    );
+    let (mut cache, _) = PackageCache::open(MemoryStore::new()).expect("cache");
+    assert!(
+        matches!(cache.install(&id, &spawning), Err(CacheError::Invalid(_))),
+        "case=cache-refuses"
+    );
+    assert!(cache.get(&id).is_none(), "case=not-cached");
+}
+
+/// A random source that fails its first `failures` draws, then yields
+/// distinct nonzero bytes.
+fn flaky_entropy(mut failures: u32) -> lattice_app_service::Entropy {
+    let mut next = 0_u8;
+    Box::new(move |out| {
+        if failures > 0 {
+            failures -= 1;
+            return false;
+        }
+        for byte in out.iter_mut() {
+            next = next.wrapping_add(1).max(1);
+            *byte = next;
+        }
+        true
+    })
+}
+
+// SP-73: a failed random source defers the reconcile, and the runtime
+// wakes itself to retry; no other traffic is needed.
+#[test]
+fn a_failed_random_source_defers_the_reconcile_and_wakes_to_retry() {
+    let (cache, _) = PackageCache::open(MemoryStore::new()).expect("cache");
+    let mut world = World::connect(
+        runtime_with_entropy(cache, flaky_entropy(1)),
+        &[demo_package()],
+    );
+    // The pump that caches the package attempts the reconcile, which fails.
+    provisioned(&mut world, 1);
+    assert_eq!(world.worker.phase(&demo_iid()), None, "case=deferred");
+
+    // From here only the runtime's own wake drives it.
+    let timer = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .expect("timer");
+    let runtime = &mut world.worker.runtime;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while runtime_phase(runtime) != Some(InstancePhase::Running) {
+        assert!(Instant::now() < deadline, "case=retry timed out");
+        timer
+            .block_on(async { tokio::time::timeout(Duration::from_secs(2), runtime.ready()).await })
+            .expect("case=ready wakes for the retry");
+        runtime.pump(Instant::now()).expect("pump");
+    }
+}
+
+fn runtime_phase<S: lattice_package_cache::PackageStore>(
+    runtime: &lattice_app_runtime::WorkerRuntime<S>,
+) -> Option<InstancePhase> {
+    runtime
+        .host()
+        .instance_status(demo_iid().as_str())
+        .map(|status| status.phase)
 }

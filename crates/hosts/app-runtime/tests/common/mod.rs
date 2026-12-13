@@ -20,6 +20,7 @@ use bytes::Bytes;
 use lattice_app_host::{InstancePhase, ProjectId, scoped_iid};
 use lattice_app_package::{InstanceMode, Package};
 use lattice_app_runtime::{StateSchema, WorkerRuntime};
+use lattice_app_service::Entropy;
 use lattice_deck_model::{
     LinkPath, LinkState, PlacementContent, ShellInput, ShellSurface, ViewerInput, WorkerId,
 };
@@ -105,7 +106,19 @@ pub(crate) fn built_in() -> Vec<Package> {
 /// fixture project.
 pub(crate) fn runtime<S: PackageStore>(cache: PackageCache<S>) -> WorkerRuntime<S> {
     let engine = WasmEngine::new(EngineLimits::default()).expect("engine");
-    let mut runtime = WorkerRuntime::new(cache, engine).expect("runtime");
+    configured(WorkerRuntime::new(cache, engine).expect("runtime"))
+}
+
+/// Like [`runtime`], drawing reconcile incarnations from `entropy`.
+pub(crate) fn runtime_with_entropy<S: PackageStore>(
+    cache: PackageCache<S>,
+    entropy: Entropy,
+) -> WorkerRuntime<S> {
+    let engine = WasmEngine::new(EngineLimits::default()).expect("engine");
+    configured(WorkerRuntime::with_entropy(cache, engine, entropy).expect("runtime"))
+}
+
+fn configured<S: PackageStore>(mut runtime: WorkerRuntime<S>) -> WorkerRuntime<S> {
     runtime.register_schema(
         lattice_demo_package::APP_ID,
         StateSchema {
