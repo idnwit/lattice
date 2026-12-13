@@ -28,6 +28,8 @@ fn pair(data_dir: &Path, payload: &str) -> lattice_pairing::Result<()> {
 
 Construction and mutation are fallible and enforce exactly the invariants of `Config::parse` — worker nodes advertise at least one chain and no configuration carries more than `MAX_CONFIG_CHAINS` (16), the optional `[node] name` follows the pairing name rules and becomes the `lattice pair` payload name (PAIR-34), and a deck's pinned peers always carry dialable addresses (PAIR-8/9/16) — so a valid in-memory configuration always roundtrips through `config.toml`. `upsert_and_save_config` validates, serializes, and atomically persists the candidate before memory changes: a failed write never diverges memory from disk.
 
+The optional `[relay] addr` (PAIR-36 to PAIR-42) is `Config::relay()`: a `udp://host:port` string with an IP-literal host and a nonzero port, anything else `config.parse`. A DNS host is refused until the PAIR-37 open question is decided. The relay endpoint never enters a rendered payload, and every rewrite keeps it.
+
 Identity creation uses direct fallible OS randomness (`identity.io` on failure) and never exposes an empty or partial `identity.key`: the seed is written to an owner-only temporary file, fsynced, and published by an atomic hard-link-if-absent, so concurrent creators either win the link or read the winner and crash recovery never sees a truncated final file. Generated and read seed buffers are zeroized. An existing Unix identity key file with looser than owner-only permissions is an `identity.io` failure (PAIR-24).
 
 Stable failure classes are available as `PairingError::code()` (`pair.json`, `config.duplicate`, `identity.corrupt`, and the other classes in `docs/specs/core/07-pairing.md`).

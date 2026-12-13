@@ -16,3 +16,6 @@ pub use error::{PairingError, Result};
 pub use identity::{IDENTITY_KEY_FILE, load_or_create_identity};
 pub use payload::{MAX_PAIR_PAYLOAD_BYTES, parse_payload, render_config_payload};
 pub use store::{CONFIG_FILE, load_config, save_config, upsert_and_save_config};
+
+#[cfg(test)]
+mod tests_relay;
