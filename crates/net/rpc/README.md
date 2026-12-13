@@ -8,6 +8,7 @@ It implements `docs/specs/core/03-rpc.md` without a transport implementation or 
 - Frame codec: u32 big-endian length prefix and 1 MiB maximum payload, length capped before allocation.
 - Strict postcard stream headers, with `Call = 0` before `Channel = 1`.
 - One-shot calls: header, request frame, caller finish, response frame, callee finish.
+- Raw-byte one-shot calls (`unary_call_bytes`) for methods whose payloads are opaque bytes, such as app intents.
 - Streamed calls: metadata frame, then raw payload bytes until callee finish.
 - Registry mirror: channel 0 `sync`; channel 1 `test` behind `testkit`.
 - Thin generic adapters over `ReliableTransport` and `ReliableConn`.

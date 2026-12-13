@@ -3,6 +3,7 @@ use crate::channel::Channel;
 use crate::codec::{SYNC_CHANNEL_ID, StreamHeader, TEST_CHANNEL_ID, decode_header, encode_header};
 use crate::error::RpcError;
 use crate::wire::{read_frame, reset_best_effort, write_frame};
+use bytes::Bytes;
 use lattice_link_contract::NodeId;
 use lattice_reliable_contract::{
     CloseReason, ReliableConn, ReliableRecvStream, ReliableSendStream, ReliableTransport,
@@ -118,6 +119,26 @@ impl<C: ReliableConn> RpcConn<C> {
     {
         let mut call = self.start_unary_call(method, request).await?;
         call.response().await
+    }
+
+    /// Performs a complete one-shot call whose frames carry raw bytes.
+    ///
+    /// The request frame payload is `request` exactly and the response frame
+    /// payload is returned exactly. Methods whose contract defines opaque
+    /// payload bytes, such as app intents, use this instead of postcard
+    /// encoding a wrapper value. Cancellation and timeouts are as for
+    /// [`Self::unary_call`].
+    pub async fn unary_call_bytes(&self, method: &str, request: &[u8]) -> Result<Bytes, RpcError> {
+        let mut call = self.open_call(method).await?;
+        if let Err(error) = call.write_request_bytes(request).await {
+            cancel_best_effort(&mut call);
+            return Err(error);
+        }
+        if let Err(error) = call.finish_request() {
+            cancel_best_effort(&mut call);
+            return Err(error);
+        }
+        call.response_bytes().await
     }
 
     /// Opens a streamed-response call and reads its typed metadata frame.

@@ -2,6 +2,7 @@ use crate::channel::Channel;
 use crate::codec::{decode_postcard, encode_postcard};
 use crate::error::RpcError;
 use crate::wire::{read_frame, read_one_frame_then_fin, reset_best_effort, write_frame};
+use bytes::Bytes;
 use lattice_reliable_contract::{ReliableRecvStream, ReliableSendStream};
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -68,6 +69,13 @@ impl<S: ReliableSendStream, R: ReliableRecvStream> OutgoingCall<S, R> {
         write_frame(&mut self.send, payload.as_ref()).await
     }
 
+    /// Writes `request` as the exact request frame payload, without postcard
+    /// encoding and without finishing the send direction.
+    pub async fn write_request_bytes(&mut self, request: &[u8]) -> Result<(), RpcError> {
+        self.require_state(CallState::Open, "write request")?;
+        write_frame(&mut self.send, request).await
+    }
+
     /// Finishes the caller send direction at the request frame boundary.
     pub fn finish_request(&mut self) -> Result<(), RpcError> {
         self.require_state(CallState::Open, "finish request")?;
@@ -83,6 +91,13 @@ impl<S: ReliableSendStream, R: ReliableRecvStream> OutgoingCall<S, R> {
             read_one_frame_then_fin(&mut self.recv, RpcError::MissingResponse, "unary response")
                 .await?;
         decode_postcard(frame.as_ref())
+    }
+
+    /// Reads the exactly-one-frame unary response as raw bytes and requires
+    /// peer finish.
+    pub async fn response_bytes(&mut self) -> Result<Bytes, RpcError> {
+        self.require_state(CallState::RequestFinished, "read response")?;
+        read_one_frame_then_fin(&mut self.recv, RpcError::MissingResponse, "unary response").await
     }
 
     /// Reads the streamed-response metadata frame and returns the raw payload reader.
