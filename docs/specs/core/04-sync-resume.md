@@ -36,7 +36,7 @@ Abstract: this child of [04-sync-protocol.md](04-sync-protocol.md) owns how a re
 - SP-15: Correctness never depends on journal retention; the snapshot is the universal fallback.
 - SP-17: When the owner emits a snapshot at watermark W it discards queued or unsent deltas with `seq ≤ W` for that replica.
 - SP-18: The replica ignores any `delta` with `seq` at or below its currently applied watermark.
-- SP-88: Owner journals and snapshots are memory-only behind the storage boundary, so every owner restart breaks continuity and allocates a fresh incarnation per SP-64.
+- SP-88: Until durable journal storage lands, owner journals and snapshots are memory-only behind the storage boundary, so every owner restart breaks continuity and allocates a fresh incarnation per SP-64.
 - SP-123: Durable state a stream exposes, such as worker project records, lives in a store its stream contract owns, and a restarted owner serves it by snapshot under the fresh incarnation.
 
 ## Owner hello response

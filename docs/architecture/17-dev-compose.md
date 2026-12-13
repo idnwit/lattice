@@ -31,10 +31,9 @@ Abstract: the first PoC runs relay, worker, and a Linux deck harness as Docker C
 
 ## Base image
 
-- DC-8: The base image has the same glibc version as the host that built `target/`, so mounted binaries resolve their glibc symbols.
-- DC-9: The reference build host is Ubuntu 24.04 with glibc 2.39, so the default base image is `ubuntu:24.04`.
-- DC-10: A host on another distribution overrides the base image with its own distribution release, never with an older glibc.
-- DC-11: The `deck` image adds the GPUI runtime libraries `libfontconfig1`, `libxkbcommon0`, and `libxkbcommon-x11-0`, plus `xvfb`, `libvulkan1`, and `mesa-vulkan-drivers` for DC-15 and DC-16.
+- DC-8: The base image's glibc is at least the glibc of the host that built `target/`, so mounted binaries resolve their glibc symbols.
+- DC-9: The base image is configurable, and any image whose glibc is at least the build host's satisfies DC-8.
+- DC-10: The `deck` image adds the GPUI runtime libraries `libfontconfig1`, `libxkbcommon0`, and `libxkbcommon-x11-0`, plus `xvfb`, `libvulkan1`, and `mesa-vulkan-drivers` for DC-15 and DC-16.
 
 ## Service commands
 
@@ -65,10 +64,10 @@ sequenceDiagram
     O->>D: restart service
 ```
 
-- DC-12: Pairing runs the `lattice` CLI inside each container through `docker compose exec`, against that container's data dir.
-- DC-13: Both node services restart after pairing, because pins apply only at the next node start (PAIR-30).
-- DC-14: `[relay] addr` of worker and deck names the `relay` service address (PAIR-36).
-- DC-19: The worker advertises its direct chain `/ip4/<worker ip>/udp/<port>` and its relayed chain `/ip4/<relay ip>/udp/<port>/relay`.
+- DC-11: Pairing runs the `lattice` CLI inside each container through `docker compose exec`, against that container's data dir.
+- DC-12: Both node services restart after pairing, because pins apply only at the next node start (PAIR-30).
+- DC-13: `[relay] addr` of worker and deck names the `relay` service address (PAIR-36).
+- DC-14: The worker advertises its direct chain `/ip4/<worker ip>/udp/<port>` and its relayed chain `/ip4/<relay ip>/udp/<port>/relay`.
 - TBD: which command writes `[relay] addr` into a compose node's config? It waits on the `lattice config set` question of [../specs/core/07-pairing-config.md](../specs/core/07-pairing-config.md).
 
 ## Deck GUI capture

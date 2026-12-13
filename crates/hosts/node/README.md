@@ -45,7 +45,7 @@ Production binaries such as `latticed` (LD-7 to LD-10 of `docs/specs/operations/
 4. `NodeConn::incoming()` returns that connection's stream of inbound `NodeIncoming::{Call, Channel}` items, again single-consumer per connection.
 5. A `Call` exposes its method name before the caller reads the request, so a router can reset an unknown method per RPC-26.
 6. Both streams are asynchronous and cancel-safe, and waiting on them never busy-polls the owner loop.
-7. Backpressure comes from the reliable transport's existing bounds: 64 connection states endpoint-wide, 2 live connections per peer, and 128 concurrent bidirectional streams per connection.
+7. Backpressure comes from the reliable transport's existing connection and stream bounds (`MAX_STREAMS` of RL-18 and the QUIC endpoint connection limits), never from a queue in this crate.
 8. An accept failure ends the stream instead of retrying, so a persistent failure cannot spin the owner.
 9. `NodeHandle::shutdown` ends every stream after pending accepts fail with `Closed` per RL-25.
 10. A node built with `testkit` serves its fixtures through this same stream, so production and testkit serving are mutually exclusive on one node.

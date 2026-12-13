@@ -27,7 +27,9 @@ flowchart LR
 
 - LG-1: Each component writes only its own files, named after its binary as `<component>.jsonl`.
 - LG-2: A component creates its log directory at start when it is absent.
-- LG-3: A log directory that cannot be created or written is a startup failure of the component.
+- LG-3: A log directory or active log file that cannot be created or opened at start is a startup failure of the component.
+- LG-17: The log directory and every log file are owner-only, like the identity key file of PAIR-24.
+- LG-18: A log directory or log file that is a symbolic link is refused as a startup failure.
 - LG-4: A restarted component appends to its existing active file, so logs before the restart stay readable.
 
 ## Line format
@@ -44,6 +46,9 @@ flowchart LR
 
 - LG-7: Extra top-level keys are allowed, and readers ignore unknown keys.
 - LG-8: A component writes events at `LOG_DEFAULT_LEVEL` and above.
+- LG-19: A line is at most `LOG_MAX_LINE_BYTES`, including its LF.
+- LG-20: An event over that bound has its `fields` values truncated and carries the top-level key `"truncated": true`.
+- LG-21: A reader skips an invalid last line of a file, because a crash may leave it partly written.
 
 ## Rotation and retention
 
@@ -55,17 +60,22 @@ flowchart LR
 ## Failure and redaction
 
 - LG-13: A failed log write after start never stops the component.
-- LG-14: Logs never contain the identity key or any secret key material (PAIR-22).
+- LG-14: Logs never contain the identity key or any other key material (PAIR-22).
+- LG-22: Logs never contain pairing payload text (PAIR-27), only the peer id it names.
 - LG-15: Relay logs never contain forwarded payload bytes, because the relay copies them blind (CX-15).
 - LG-16: Logs never contain RPC payload bytes or synchronized state values, because they carry user content.
 
 ## Constants
 
-| Constant | Meaning | Value | Justification |
-|---|---|---|---|
-| `LOG_FILE_MAX_BYTES` | largest active or rotated file | 8 MiB (8388608) | small enough to open in an editor, large enough for hours of `INFO` events |
-| `LOG_MAX_FILES` | active file plus rotated files kept per component | 8 | bounds disk use at 64 MiB per component while keeping several restarts of history |
-| `LOG_DEFAULT_LEVEL` | lowest level written | `INFO` | `DEBUG` and `TRACE` volume would rotate crash context away |
+| Constant | Meaning | Value |
+|---|---|---|
+| `LOG_FILE_MAX_BYTES` | largest active or rotated file | code const |
+| `LOG_MAX_FILES` | active file plus rotated files kept per component | code const |
+| `LOG_MAX_LINE_BYTES` | largest line, LF included | code const |
+| `LOG_DEFAULT_LEVEL` | lowest level written | code const |
+
+- LG-23: `LOG_MAX_LINE_BYTES` is smaller than `LOG_FILE_MAX_BYTES`, so every rotated file holds at least one whole line.
+- LG-24: `LOG_FILE_MAX_BYTES × LOG_MAX_FILES` is the per-component disk bound that SM-24 requires.
 
 ## Open questions
 
