@@ -1014,6 +1014,36 @@ mod prefix_routing {
     }
 
     #[test]
+    fn raw_unary_call_carries_exact_request_and_response_bytes() {
+        let (client, server) = conn_pair();
+        let mut router = MethodRouter::new();
+        router.register_unary_prefix("app", |method, request: bytes::Bytes| async move {
+            let mut response = method.into_bytes();
+            response.extend_from_slice(&request);
+            Ok(bytes::Bytes::from(response))
+        });
+        let server = spawn_router_server(server, router);
+        block_on(async {
+            let response = client
+                .unary_call_bytes("app.7.3.open", &[])
+                .await
+                .expect("raw call");
+            assert_eq!(response.as_ref(), b"app.7.3.open", "case=zero-byte-request");
+        });
+        server.join().expect("server thread").expect("serve raw");
+        let (client, server) = conn_pair();
+        let server = spawn_router_server(server, echo_bytes_router());
+        block_on(async {
+            let response = client
+                .unary_call_bytes("test.echo", &[0, 1, 2])
+                .await
+                .expect("raw echo");
+            assert_eq!(response.as_ref(), &[0, 1, 2], "case=raw-echo");
+        });
+        server.join().expect("server thread").expect("serve echo");
+    }
+
+    #[test]
     fn exact_registration_wins_over_prefix() {
         let (client, server) = conn_pair();
         let mut router = method_echo_router();
