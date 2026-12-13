@@ -360,14 +360,14 @@ Consequences.
 
 Open points.
 
-- TBD: which Linux system packages and display server (X11, Wayland, or a virtual framebuffer for CI) does the GPUI deck need?
-- TBD: does `gpui` 0.3 build on the pinned toolchain (D21), or does the pin move?
-- TBD: does Lattice depend on `gpui_platform` 0.3 directly, as the reference does?
-- TBD: which crate holds the GPUI adapter: a new brick, or `lattice-deck-ui` rewritten?
+- TBD: which Linux system packages and display server (X11, Wayland, or a virtual framebuffer for CI) does the GPUI deck need? Found for WP4a: the adapter library and its headless tests need no system package. A windowed Linux deck (`gpui_platform` features `x11`, `wayland`) needs `libxkbcommon-dev`, `libxkbcommon-x11-dev`, and `libfontconfig1-dev`.
+- ~~TBD: does `gpui` 0.3 build on the pinned toolchain (D21), or does the pin move?~~ Resolved: `gpui` 0.3.0 builds on the pinned 1.100.0; the pin stays.
+- TBD: does Lattice depend on `gpui_platform` 0.3 directly, as the reference does? Interim: only the adapter's tests do, for the headless test platform.
+- ~~TBD: which crate holds the GPUI adapter: a new brick, or `lattice-deck-ui` rewritten?~~ Resolved: a new brick `hosts/deck-gpui` (`lattice-deck-gpui`) next to `lattice-deck-ui`. Reason: the migration runs in parallel, and WP4b removes the NSH adapter with its harness.
 - TBD: how is the iOS deck packaged and signed with GPUI (D6 says sideloaded)?
 - TBD: which WASM runtime runs viewer guests on iOS (open question 6)?
 - TBD: does the GPUI adapter draw terminal rows itself, and at what throughput?
-- TBD: how does the GPUI deck capture screenshots for GUI verification (17-dev-compose.md, DC-4)?
+- TBD: how does the GPUI deck capture screenshots for GUI verification (17-dev-compose.md, DC-4)? Found for WP4a: `gpui` test support renders a window offscreen through the `wgpu` headless renderer to an RGBA image, with no display server. It needs a Vulkan driver; Mesa lavapipe works.
 
 Why. One Rust renderer covers desktop and mobile; the reference renders WASM-produced UI through GPUI on desktop and has GPUI proofs on iOS and Android. The view tree and `lattice-deck-model` stay renderer-agnostic, so the renderer stays a replaceable adapter.
 
