@@ -31,8 +31,10 @@ The v1 set is exactly these metrics; no other metric exists in v1.
 - MX-5: The first sample of a history has every CPU value missing because no previous counter read exists.
 - MX-6: `/proc/meminfo` kibibyte values convert to bytes by multiplying by 1024.
 - MX-7: A mount is identified by its mount-point path as the worker sees it.
-- TBD: which mounts are included? Proposed: block-device-backed filesystems only, one entry per device, first mount point wins; are tmpfs, overlay, and network filesystems excluded?
-- TBD: is exposing mount-point paths acceptable, given [04-fs.md](04-fs.md) hides absolute paths from apps?
+- MX-39: Disk metrics include only mounts whose source is a block device.
+- MX-40: Pseudo, tmpfs, overlay, and network filesystems are excluded because they have no block-device source.
+- MX-41: Each block device yields one mount entry, keyed by the first mount point in `/proc/self/mountinfo` order.
+- MX-42: Mount-point paths are exposed as the user-facing identity of a mount, because the worker and its decks belong to the same owner.
 
 ## Sampling and timestamps
 
@@ -91,9 +93,10 @@ The v1 set is exactly these metrics; no other metric exists in v1.
 | Worker platform | Metrics |
 |---|---|
 | Linux | Available |
-| Any other | TBD |
+| Any other | Unavailable |
 
-- TBD: what does a non-Linux worker do with `/metrics`: leave it unserved, or serve an explicit unsupported marker?
+- MX-43: A non-Linux worker does not offer the `/metrics` stream.
+- MX-44: A non-Linux worker neither samples nor retains metrics.
 
 ## Open questions
 
