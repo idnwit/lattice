@@ -123,7 +123,7 @@ reason = "the wasm engine adapter enforces the app runtime contract"
 from = "deck"
 to = "hosts"
 kinds = ["uses"]
-reason = "the GPUI deck composes the deck model, session, and GPUI adapter, and its temporary demo worker composes the app service, app host, and wasm engine"
+reason = "the GPUI deck composes the deck model, session, and GPUI adapter, and its temporary demo worker composes the worker app runtime"
 
 [[rule]]
 from = "deck"
@@ -426,21 +426,15 @@ reason = "DeckHost owns DeckSession and runs its driver tasks on GPUI executors"
 
 [[link]]
 from = "deck"
-to = "hosts/app-service"
-kinds = ["uses"]
-reason = "the temporary demo worker serves AppService over RPC"
-
-[[link]]
-from = "deck"
 to = "hosts/app-host"
 kinds = ["uses"]
-reason = "the temporary demo worker registers the demo package and starts its singleton instance"
+reason = "the temporary demo worker derives the demo singleton iid with scoped_iid (ID-36)"
 
 [[link]]
 from = "deck"
 to = "hosts/wasm-engine"
 kinds = ["uses"]
-reason = "the deck compiles the demo viewer and the demo worker compiles the demo runner"
+reason = "the deck compiles the demo viewer and the demo worker hands its runtime a WasmEngine"
 
 [[link]]
 from = "deck"
@@ -516,3 +510,35 @@ from = "deck"
 to = "app-sdk/package"
 kinds = ["uses"]
 reason = "DeckHost decodes the embedded demo package into a Package for its viewer sources"
+
+[[link]]
+from = "hosts"
+to = "apps/sample"
+kinds = ["uses"]
+scope = "test"
+reason = "app-runtime tests provision the committed sample package"
+
+[[link]]
+from = "hosts"
+to = "app-sdk/package-build"
+kinds = ["uses"]
+scope = "test"
+reason = "app-runtime tests build sample package variants with another version or runner"
+
+[[link]]
+from = "deck"
+to = "hosts/app-runtime"
+kinds = ["uses"]
+reason = "the temporary demo worker runs the demo through WorkerRuntime provisioning and reconciliation"
+
+[[link]]
+from = "deck"
+to = "hosts/package-cache"
+kinds = ["uses"]
+reason = "the temporary demo worker opens a memory package cache"
+
+[[link]]
+from = "deck"
+to = "hosts/package-service"
+kinds = ["uses"]
+reason = "the temporary demo worker reads the next Fetch from RuntimePump"
