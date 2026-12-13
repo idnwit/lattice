@@ -15,6 +15,8 @@ futures it returns and passes `now` into `pump`, as both services expect.
 
 - `WorkerRuntime::new(cache, engine)` builds the runtime over an opened
   `PackageCache`. Nothing runs before a deck offers its inventory.
+  `with_entropy(cache, engine, entropy)` injects the random source of
+  reconcile incarnations (SP-73).
 - `register_schema(app_id, StateSchema)` names an app's state schema; an
   app without one serves schema version 1 with no validator (ID-27,
   SP-118).
@@ -28,8 +30,14 @@ futures it returns and passes `now` into `pump`, as both services expect.
   the available set changed, then answers intents, instance calls, and sync
   traffic. Its `RuntimePump::packages.fetch` is the next `pkg.get` to run
   through `fetch_task(conn, fetch)`.
-- `ready().await` is the cancel-safe wakeup; it needs a tokio timer for the
-  fetch deadline (PKR-17).
+- `last_placement_closed(iid)` closes a pane-mode instance whose last
+  placement closed (IM-12): record and state stream retire, the package
+  stays (PP-21). Scoped instances are untouched (IM-22). R5 has no
+  worker-side `/workspace`, so the owner calls it; R6 drives it from
+  `workspace.placement.detach` (WSPC-14).
+- `ready().await` is the cancel-safe wakeup for traffic, local host
+  mutation, and a deferred reconcile retry; it needs a tokio timer for the
+  fetch deadline (PKR-17) and the retry.
 
 ## Reconciliation
 
@@ -54,8 +62,9 @@ flowchart LR
 - Selection among the wired packages is PP-17 through PP-19; the selected
   set is what `pkg.get` also serves (PP-50).
 - Each scoped start or replace draws a fresh state-stream incarnation from
-  the operating-system random source (SP-73, ID-37). When the source fails,
-  the reconcile waits for the next pump.
+  the random source (SP-73, ID-37). When the source fails, the reconcile
+  is deferred and `ready` wakes for its retry, the delay doubling from
+  10 ms to 1 s.
 
 ## Usage
 

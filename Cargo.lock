@@ -3554,6 +3554,7 @@ dependencies = [
  "lattice-wasm-engine",
  "lattice-wasm-runtime",
  "lattice-workspace",
+ "serde",
  "tempfile",
  "tokio",
 ]

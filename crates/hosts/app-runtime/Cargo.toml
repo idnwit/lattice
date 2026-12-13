@@ -21,7 +21,8 @@ lattice-rpc.workspace = true
 lattice-sync-channel.workspace = true
 lattice-sync-state.workspace = true
 lattice-wasm-engine.workspace = true
-tokio = { workspace = true, features = ["macros"] }
+lattice-workspace.workspace = true
+tokio = { workspace = true, features = ["macros", "time"] }
 
 [dev-dependencies]
 lattice-app-package-build.workspace = true
@@ -34,9 +35,10 @@ lattice-reliable-memory.workspace = true
 lattice-sample-package.workspace = true
 lattice-view-tree.workspace = true
 lattice-wasm-runtime.workspace = true
-lattice-workspace.workspace = true
 bytes.workspace = true
+serde.workspace = true
 tempfile.workspace = true
+tokio = { workspace = true, features = ["rt"] }
 
 [lints]
 workspace = true

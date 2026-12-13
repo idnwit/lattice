@@ -3,11 +3,11 @@
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::num::NonZeroU64;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use lattice_app_host::{ActionOutcome, AppHost, AppHostError, ProjectId};
+use lattice_app_host::{ActionOutcome, AppHost, AppHostError, HostAction, ProjectId};
 use lattice_app_package::PackageId;
-use lattice_app_service::{AppService, ServicePump};
+use lattice_app_service::{AppService, Entropy, ServicePump};
 use lattice_link_contract::NodeId;
 use lattice_package_cache::{PackageCache, PackageStore};
 use lattice_package_service::{Fetch, PackageService, PkgPump, WorkerPackages};
@@ -15,6 +15,7 @@ use lattice_reliable_contract::{ReliableConn, ReliableRecvStream, ReliableSendSt
 use lattice_rpc::{Channel, MethodRouter, RpcConn};
 use lattice_sync_channel::{OwnerChannel, SyncChannelError};
 use lattice_wasm_engine::WasmEngine;
+use lattice_workspace::InstanceId;
 
 use crate::wiring::{StateSchema, Wiring};
 
@@ -44,6 +45,14 @@ pub struct WorkerRuntime<S> {
     projects: BTreeSet<ProjectId>,
     /// Available packages at the last reconcile; `None` forces one.
     reconciled: Option<BTreeSet<PackageId>>,
+    /// Random source of reconcile incarnations (SP-73).
+    entropy: Entropy,
+    /// When a reconcile deferred by a failed random source retries.
+    retry_at: Option<Instant>,
+    /// The delay before the next deferred retry, doubling to its cap.
+    backoff: Duration,
+    /// Local host mutation awaits its pump.
+    local_work: bool,
 }
 
 impl<S: PackageStore> WorkerRuntime<S> {
@@ -54,13 +63,48 @@ impl<S: PackageStore> WorkerRuntime<S> {
     ///
     /// The app host failed to register `/instances`.
     pub fn new(cache: PackageCache<S>, engine: WasmEngine) -> Result<Self, AppHostError> {
+        Self::with_entropy(cache, engine, Box::new(|out| getrandom::fill(out).is_ok()))
+    }
+
+    /// Like [`Self::new`], with an injected random source for reconcile
+    /// incarnations; it must be random, never a per-process counter
+    /// (SP-73). A source that fails defers the reconcile (see
+    /// [`Self::pump`]).
+    ///
+    /// # Errors
+    ///
+    /// The app host failed to register `/instances`.
+    pub fn with_entropy(
+        cache: PackageCache<S>,
+        engine: WasmEngine,
+        entropy: Entropy,
+    ) -> Result<Self, AppHostError> {
         Ok(Self {
             packages: PackageService::new(WorkerPackages::new(cache)),
             apps: AppService::new(AppHost::new()?),
             wiring: Wiring::new(engine),
             projects: BTreeSet::new(),
             reconciled: None,
+            entropy,
+            retry_at: None,
+            backoff: MIN_RETRY_BACKOFF,
+            local_work: false,
         })
+    }
+
+    /// The last placement of `iid` closed (IM-12): a pane-mode instance
+    /// closes. Returns the stop applied, or `None` for a scoped instance,
+    /// whose placements never close it (IM-22), or an unknown `iid`.
+    ///
+    /// The record and state stream retire at once (ID-5, SP-104), the
+    /// package stays (PP-21), and [`Self::ready`] resolves so the next
+    /// pump routes the retirement to channels. R5 has no worker-side
+    /// `/workspace`, so the owner calls this directly; R6 drives it from
+    /// `workspace.placement.detach` (WSPC-14).
+    pub fn last_placement_closed(&mut self, iid: &InstanceId) -> Option<HostAction> {
+        let action = self.apps.host_mut().last_placement_closed(iid);
+        self.local_work |= action.is_some();
+        action
     }
 
     /// Names the state schema of `app_id`; an app without one serves
@@ -77,6 +121,7 @@ impl<S: PackageStore> WorkerRuntime<S> {
     pub fn set_projects(&mut self, projects: BTreeSet<ProjectId>) {
         self.projects = projects;
         self.reconciled = None;
+        self.local_work = true;
     }
 
     /// Registers the `pkg` methods for calls from `deck`, plus the `app`
@@ -110,15 +155,16 @@ impl<S: PackageStore> WorkerRuntime<S> {
     /// and sync traffic.
     ///
     /// Available packages are the desired inventory's cached ones (PP-10).
-    /// A reconcile without fresh incarnations is skipped and retried on the
-    /// next pump.
+    /// A reconcile whose random source fails is deferred: [`Self::ready`]
+    /// resolves at its retry, with a delay doubling from 10 ms to 1 s.
     ///
     /// # Errors
     ///
     /// A sync routing failure of [`AppService::pump`].
     pub fn pump(&mut self, now: Instant) -> Result<RuntimePump, SyncChannelError> {
+        self.local_work = false;
         let packages = self.packages.pump(now);
-        let reconciled = self.reconcile_if_changed();
+        let reconciled = self.reconcile_if_changed(now);
         let service = self.apps.pump()?;
         Ok(RuntimePump {
             packages,
@@ -140,12 +186,24 @@ impl<S: PackageStore> WorkerRuntime<S> {
         self.packages.fetch_task(conn, fetch)
     }
 
-    /// Resolves when [`Self::pump`] has work. Needs a tokio timer for the
-    /// fetch deadline (PKR-17). Cancel-safe.
+    /// Resolves when [`Self::pump`] has work: traffic, local host
+    /// mutation, or a deferred reconcile retry. Needs a tokio timer for the
+    /// fetch deadline (PKR-17) and the retry. Cancel-safe.
     pub async fn ready(&mut self) {
+        if self.local_work {
+            return;
+        }
+        let retry_at = self.retry_at;
+        let retry = async move {
+            match retry_at {
+                Some(at) => tokio::time::sleep_until(at.into()).await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
             () = self.packages.ready() => {}
             () = self.apps.ready() => {}
+            () = retry => {}
         }
     }
 
@@ -174,9 +232,12 @@ impl<S: PackageStore> WorkerRuntime<S> {
             .collect()
     }
 
-    fn reconcile_if_changed(&mut self) -> Vec<ActionOutcome> {
+    fn reconcile_if_changed(&mut self, now: Instant) -> Vec<ActionOutcome> {
         let available = self.available();
         if self.reconciled.as_ref() == Some(&available) {
+            return Vec::new();
+        }
+        if self.retry_at.is_some_and(|at| now < at) {
             return Vec::new();
         }
         let core = self.packages.core_mut();
@@ -189,9 +250,13 @@ impl<S: PackageStore> WorkerRuntime<S> {
         let bound = desired
             .len()
             .saturating_mul(self.projects.len().saturating_add(1));
-        let Some(mut drawn) = incarnations(bound) else {
+        let Some(mut drawn) = incarnations(&mut self.entropy, bound) else {
+            self.retry_at = Some(now + self.backoff);
+            self.backoff = self.backoff.saturating_mul(2).min(MAX_RETRY_BACKOFF);
             return Vec::new();
         };
+        self.retry_at = None;
+        self.backoff = MIN_RETRY_BACKOFF;
         core.set_selected(selected);
         let mut next = || drawn.pop().unwrap_or(FALLBACK_INCARNATION);
         let outcomes = self
@@ -203,16 +268,24 @@ impl<S: PackageStore> WorkerRuntime<S> {
     }
 }
 
+/// The first delay before a deferred reconcile retries.
+const MIN_RETRY_BACKOFF: Duration = Duration::from_millis(10);
+
+/// The cap of the doubling retry delay.
+const MAX_RETRY_BACKOFF: Duration = Duration::from_secs(1);
+
 /// Unreachable: [`incarnations`] draws one value per possible action.
 const FALLBACK_INCARNATION: NonZeroU64 = NonZeroU64::MAX;
 
-/// `count` nonzero state-stream incarnations from the operating-system
-/// random source (SP-73, ID-37); `None` when the source failed.
-fn incarnations(count: usize) -> Option<Vec<NonZeroU64>> {
+/// `count` nonzero state-stream incarnations from `entropy` (SP-73,
+/// ID-37); `None` when the source failed.
+fn incarnations(entropy: &mut Entropy, count: usize) -> Option<Vec<NonZeroU64>> {
     let mut drawn = Vec::with_capacity(count);
     while drawn.len() < count {
         let mut bytes = [0_u8; 8];
-        getrandom::fill(&mut bytes).ok()?;
+        if !entropy(&mut bytes) {
+            return None;
+        }
         drawn.extend(NonZeroU64::new(u64::from_le_bytes(bytes)));
     }
     Some(drawn)
