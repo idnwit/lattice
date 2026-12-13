@@ -30,6 +30,7 @@ Startup requires an existing valid `config.toml` in the data directory. The iden
 - `NodeHandle::local_id` returns the local connectivity identity.
 - `NodeHandle::connect` and `connect_with_timeout` open or reuse the reliable RPC connection to one peer.
 - `NodeConn::{unary_call, streamed_call, open_channel}` and their timeout variants are synchronous typed helpers over RPC.
+- `NodeConn::rpc` returns the connection's asynchronous `RpcConn` for calls opened from the caller's executor.
 - `NodeConn::close` passes through fire-and-forget reliable connection close.
 - `NodeHandle::peer_status` and `status_snapshot` return the latest read-only state/path snapshots published by the owner loop.
 - `NodeHandle::link_error_count` returns the monotonic count of link error reports observed by the owner.
@@ -56,7 +57,7 @@ The explicit `testkit` feature forwards `lattice-rpc/testkit` and serves the pro
 
 ## Runtime design
 
-Complexity stays inside this host brick. `NodeOptions` is the entire construction input: data directory, UDP bind endpoint, and relay endpoint. A nonzero-IP bind endpoint is supplied as the direct local candidate after the socket is bound; wildcard binds supply none.
+Complexity stays inside this host brick. `NodeOptions` is the entire construction input: data directory, UDP bind endpoint, and relay source. A nonzero-IP bind endpoint is supplied as the direct local candidate after the socket is bound; wildcard binds supply none.
 
 No interface enumeration exists here. The single owner thread drives `ReliableQuic<LinkHybrid<UdpIo>>`; there is no tokio runtime feature or dependency. Public synchronous helpers use a tiny local polling helper over the transport's bounded tokio synchronization commands.
 
@@ -66,7 +67,7 @@ UDP, peer, stream, and fixture failures are contained to their operation or serv
 
 ## Pairing and addressing limits
 
-The relay endpoint is mandatory in this PoC API because `NodeOptions` and the hybrid runtime configuration have no relay-less mode. The endpoint's reachability is not validated at construction; direct paths can still be used when connectivity proves them.
+`NodeOptions::new` takes an explicit relay endpoint, as the development `--relay` does (DCLI-3). `NodeOptions::configured` reads the startup config's optional `[relay] addr` instead (PAIR-36, LD-4); without one the node runs `HybridEngine::without_relay`, registers nowhere (PAIR-39), and reaches peers over direct chains only. The endpoint's reachability is not validated at construction; direct paths can still be used when connectivity proves them.
 
 Local `[node] chains` remain pairing advertisement payload data in this PoC. The runtime does not install them as local connectivity input, rewrite them, or validate them against `--bind`; callers must keep advertised chains operationally consistent with the socket or external address they intend peers to dial. Configured chains on pinned peers are installed as remote dialing evidence.
 

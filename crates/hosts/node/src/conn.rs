@@ -37,6 +37,14 @@ impl NodeConn {
         Ok(NodeConnIncoming::new(self.inner.conn().clone()))
     }
 
+    /// The asynchronous RPC handle of this connection, for callers that
+    /// open calls from their own executor, such as a worker's `pkg.get`
+    /// toward the deck that offered the package (PP-45).
+    #[must_use]
+    pub fn rpc(&self) -> RpcConn<QuicConn> {
+        RpcConn::new(self.inner.conn().clone())
+    }
+
     /// Verified remote peer identity.
     #[must_use]
     pub fn remote_id(&self) -> NodeId {
