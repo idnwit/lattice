@@ -159,9 +159,9 @@ Reference PoC mapping. The reference is non-normative; where it differs, Lattice
 | Action request and result (PT-0006) | R4.6 | Lattice RPC intents ([specs/core/03-rpc.md](specs/core/03-rpc.md)) |
 | Scene to GPUI renderer (PT-0003, `ui-gpui`) | R4.3 | Lattice view tree ([specs/app_sdk/01-view-tree.md](specs/app_sdk/01-view-tree.md)) |
 
-The NSH `bins/deck` harness is temporary; the GPUI deck replaces it.
+The GPUI deck binary `bins/deck` replaced the NSH harness: it runs the WASM demo over the temporary demo worker ([architecture/05-deck.md](architecture/05-deck.md)).
 
-Current state: in progress. Normative contracts plus `lattice-view-tree`, `lattice-input-events`, `lattice-workspace`, `lattice-wasm-runtime`, the wasmtime `lattice-wasm-engine`, and built-in demo runner/viewer guests are present; the worker host, deck renderer, shell harness, and UI data bridge are not implemented yet.
+Current state: in progress. Normative contracts plus `lattice-view-tree`, `lattice-input-events`, `lattice-workspace`, `lattice-wasm-runtime`, the wasmtime `lattice-wasm-engine`, and built-in demo runner/viewer guests are present. The worker app host and service, the GPUI deck renderer, the deck session bridge, and the `bins/deck` GPUI binary with its temporary demo worker are implemented.
 
 ## R5 — WASM runtime, app runtime, and app SDK
 
