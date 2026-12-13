@@ -1,63 +1,32 @@
 #![doc = include_str!("../README.md")]
+#![forbid(unsafe_code)]
 
-use std::sync::{Mutex, MutexGuard};
+use lattice_app_guest::sync_state::Node;
+use lattice_app_guest::{Runner, export_runner};
+use lattice_demo_common::{DemoError, RunnerLogic};
 
-use lattice_demo_common::RunnerLogic;
+/// The demo runner: SDK adapter over the pure [`RunnerLogic`].
+#[derive(Default)]
+struct DemoRunner(RunnerLogic);
 
-mod bindings {
-    wit_bindgen::generate!({
-        world: "runner",
-        path: "../../../app-sdk/wasm-runtime/wit",
-    });
-}
+impl Runner for DemoRunner {
+    type Error = DemoError;
 
-use bindings::Guest;
-
-struct Component;
-
-#[expect(
-    clippy::disallowed_types,
-    reason = "WIT exports are static functions; the component instance is single-threaded, host invocation ordering serializes calls, and this mutex is the sole owner boundary for guest state"
-)]
-static STATE: Mutex<RunnerLogic> = Mutex::new(RunnerLogic::new());
-
-fn lock_state() -> Result<MutexGuard<'static, RunnerLogic>, String> {
-    STATE
-        .lock()
-        .map_err(|_| "demo runner state lock poisoned".to_owned())
-}
-
-impl Guest for Component {
-    fn init(params: Vec<u8>) -> Result<(), String> {
-        let mut state = lock_state()?;
-        state.init(&params).map_err(|error| error.to_string())
+    fn init(&mut self, params: &[u8]) -> Result<(), DemoError> {
+        self.0.init(params)
     }
 
-    fn load(bytes: Vec<u8>) -> Result<(), String> {
-        let mut state = lock_state()?;
-        state.load(&bytes).map_err(|error| error.to_string())
+    fn load(&mut self, state: &[u8]) -> Result<(), DemoError> {
+        self.0.load(state)
     }
 
-    fn intent(method: String, payload: Vec<u8>) -> Result<(), String> {
-        let mut state = lock_state()?;
-        state
-            .intent(&method, &payload)
-            .map_err(|error| error.to_string())
+    fn intent(&mut self, method: &str, payload: &[u8]) -> Result<(), DemoError> {
+        self.0.intent(method, payload)
     }
 
-    fn state() -> Vec<u8> {
-        match STATE.lock() {
-            Ok(state) => state.state_bytes(),
-            Err(_) => Vec::new(),
-        }
+    fn state(&self) -> Node {
+        self.0.state().to_node()
     }
 }
 
-// The generated component-export ABI is the one unavoidable unsafe boundary;
-// wit-bindgen owns its exact symbol names and canonical low-level representations.
-#[allow(unsafe_code)]
-mod exported {
-    use super::{Component, bindings};
-
-    bindings::export!(Component with_types_in bindings);
-}
+export_runner!(DemoRunner);

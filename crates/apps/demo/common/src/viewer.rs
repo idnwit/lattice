@@ -1,4 +1,4 @@
-use lattice_input_events::{InputEvent, decode_event};
+use lattice_input_events::{InputEvent, InputEventRecord, decode_event};
 use lattice_view_tree::{Tone, ViewNode, ViewTree, Widget, encode_tree};
 
 use crate::error::DemoError;
@@ -86,6 +86,14 @@ impl ViewerLogic {
     /// non-canonical, or invalid under the input-event contract.
     pub fn handle(&self, bytes: &[u8]) -> Result<Vec<DemoAction>, DemoError> {
         let record = decode_event(bytes).map_err(|_| DemoError::InvalidInputEvent)?;
+        Ok(self.handle_record(&record))
+    }
+
+    /// Translates one decoded input event into zero or one demo actions.
+    ///
+    /// Relevant button presses and note submissions produce one action in
+    /// list order. Every other event is ignored with an empty list.
+    pub fn handle_record(&self, record: &InputEventRecord) -> Vec<DemoAction> {
         let action = match (&record.event, record.key.as_str()) {
             (InputEvent::Press, KEY_INCREMENT) => {
                 Some(DemoAction::new(METHOD_INCREMENT, Vec::new()))
@@ -100,10 +108,11 @@ impl ViewerLogic {
             )),
             _ => None,
         };
-        Ok(action.into_iter().collect())
+        action.into_iter().collect()
     }
 
-    fn tree(&self) -> ViewTree {
+    /// The view tree for the current state, widget vocabulary version 0.
+    pub fn tree(&self) -> ViewTree {
         let root = KEY_ROOT.to_owned();
         let controls = KEY_CONTROLS.to_owned();
         ViewTree {

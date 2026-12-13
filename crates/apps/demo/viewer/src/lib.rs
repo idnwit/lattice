@@ -1,67 +1,34 @@
 #![doc = include_str!("../README.md")]
+#![forbid(unsafe_code)]
 
-use std::sync::{Mutex, MutexGuard};
+use lattice_app_guest::input_events::InputEventRecord;
+use lattice_app_guest::view_tree::ViewTree;
+use lattice_app_guest::{Action, RenderEnv, Viewer, export_viewer};
+use lattice_demo_common::{DemoError, ViewerLogic};
 
-use lattice_demo_common::ViewerLogic;
+/// The demo viewer: SDK adapter over the pure [`ViewerLogic`].
+#[derive(Default)]
+struct DemoViewer(ViewerLogic);
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "wit-bindgen generates the fixed ABI support function signature"
-)]
-mod bindings {
-    wit_bindgen::generate!({
-        world: "viewer",
-        path: "../../../app-sdk/wasm-runtime/wit",
-    });
-}
+impl Viewer for DemoViewer {
+    type Error = DemoError;
 
-use bindings::{Action, Guest, RenderEnv};
-
-struct Component;
-
-#[expect(
-    clippy::disallowed_types,
-    reason = "WIT exports are static functions; the component instance is single-threaded, host invocation ordering serializes calls, and this mutex is the sole owner boundary for guest state"
-)]
-static STATE: Mutex<ViewerLogic> = Mutex::new(ViewerLogic::new());
-
-fn lock_state() -> Result<MutexGuard<'static, ViewerLogic>, String> {
-    STATE
-        .lock()
-        .map_err(|_| "demo viewer state lock poisoned".to_owned())
-}
-
-impl Guest for Component {
-    fn load(bytes: Vec<u8>) -> Result<(), String> {
-        let mut state = lock_state()?;
-        state.load(&bytes).map_err(|error| error.to_string())
+    fn load(&mut self, state: &[u8]) -> Result<(), DemoError> {
+        self.0.load(state)
     }
 
-    fn render(_env: RenderEnv) -> Vec<u8> {
-        match STATE.lock() {
-            Ok(state) => state.render(),
-            Err(_) => Vec::new(),
-        }
+    fn render(&self, _env: &RenderEnv) -> ViewTree {
+        self.0.tree()
     }
 
-    fn handle(event: Vec<u8>) -> Result<Vec<Action>, String> {
-        let state = lock_state()?;
-        let actions = state.handle(&event).map_err(|error| error.to_string())?;
-        Ok(actions
+    fn handle(&self, event: &InputEventRecord) -> Result<Vec<Action>, DemoError> {
+        Ok(self
+            .0
+            .handle_record(event)
             .into_iter()
-            .map(|action| Action {
-                method: action.method().to_owned(),
-                payload: action.payload().to_vec(),
-            })
+            .map(|action| Action::new(action.method(), action.payload().to_vec()))
             .collect())
     }
 }
 
-// The generated component-export ABI is the one unavoidable unsafe boundary;
-// wit-bindgen owns its exact symbol names and canonical low-level representations.
-#[allow(unsafe_code)]
-mod exported {
-    use super::{Component, bindings};
-
-    bindings::export!(Component with_types_in bindings);
-}
+export_viewer!(DemoViewer);
