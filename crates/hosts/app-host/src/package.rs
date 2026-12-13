@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use lattice_app_package::{Manifest, PackageId};
 use lattice_sync_state::Registry;
 use lattice_wasm_runtime::parse_app_intent_method;
 use lattice_workspace::{IDIR_MAX_APP_BYTES, IDIR_MAX_PACKAGE_BYTES};
@@ -46,4 +47,53 @@ pub(crate) fn validate_package(package: &AppPackage) -> Result<(), AppHostError>
         });
     }
     Ok(())
+}
+
+/// One desired package with its runtime wiring (PP-44).
+///
+/// The application id and directory package id come from the verified
+/// manifest and package id, so they cannot disagree with the wiring.
+#[derive(Clone)]
+pub struct DesiredPackage {
+    id: PackageId,
+    manifest: Manifest,
+    runtime: AppPackage,
+}
+
+impl DesiredPackage {
+    /// Wires one verified package to its state schema and runner factory.
+    pub fn new(
+        id: PackageId,
+        manifest: Manifest,
+        schema_version: u32,
+        registry: fn() -> Registry,
+        runner_factory: Arc<dyn RunnerFactory>,
+    ) -> Self {
+        let runtime = AppPackage {
+            app_id: manifest.id().to_owned(),
+            package_id: id.to_string(),
+            schema_version,
+            registry,
+            runner_factory,
+        };
+        Self {
+            id,
+            manifest,
+            runtime,
+        }
+    }
+
+    /// The package identifier.
+    pub const fn id(&self) -> PackageId {
+        self.id
+    }
+
+    /// The validated manifest.
+    pub(crate) const fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    pub(crate) const fn runtime(&self) -> &AppPackage {
+        &self.runtime
+    }
 }

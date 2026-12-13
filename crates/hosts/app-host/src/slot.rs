@@ -1,18 +1,47 @@
 //! Internal instance slot and guest transaction outcome state.
 
-use lattice_sync_state::Registry;
+use lattice_app_package::{InstanceMode, PackageId};
 
 use crate::directory::InstancePhase;
+use crate::package::AppPackage;
+use crate::reconcile::ProjectId;
 use crate::runner::RunnerDriver;
 
 pub(crate) struct InstanceSlot {
     pub(crate) app_id: String,
     pub(crate) package_id: String,
-    pub(crate) schema_registry: fn() -> Registry,
+    /// Package wiring the instance runs; recovery stays on it (PP-21).
+    pub(crate) package: AppPackage,
+    pub(crate) shape: InstanceShape,
+    pub(crate) incarnation: u64,
     pub(crate) phase: InstancePhase,
     pub(crate) runner: Option<Box<dyn RunnerDriver>>,
     pub(crate) committed_state: Vec<u8>,
     pub(crate) failure_count: u32,
+}
+
+/// Mode, binding, and reconciliation identity of one instance.
+#[derive(Clone, Debug)]
+pub(crate) struct InstanceShape {
+    pub(crate) mode: InstanceMode,
+    pub(crate) project: Option<ProjectId>,
+    pub(crate) extension_points: Vec<String>,
+    /// Selected package id; `None` for an instance started outside
+    /// reconciliation, which the reconciler never touches.
+    pub(crate) reconciled: Option<PackageId>,
+}
+
+impl InstanceShape {
+    /// The shape of `AppHost::start_instance`: an unreconciled worker-mode
+    /// instance with no project and no extension points.
+    pub(crate) const fn unreconciled_worker() -> Self {
+        Self {
+            mode: InstanceMode::Worker,
+            project: None,
+            extension_points: Vec::new(),
+            reconciled: None,
+        }
+    }
 }
 
 pub(crate) struct StartedRunner {

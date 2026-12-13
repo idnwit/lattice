@@ -8,18 +8,26 @@ use lattice_workspace::{InstanceId, instance_state_stream_name};
 use crate::directory::InstancePhase;
 use crate::error::AppHostError;
 use crate::package::AppPackage;
-use crate::slot::{InstanceSlot, StartedRunner};
+use crate::slot::{InstanceShape, InstanceSlot, StartedRunner};
 
 use super::AppHost;
 
 impl AppHost {
-    pub(super) fn insert_starting_slot(&mut self, package: &AppPackage, key: &str) {
+    pub(super) fn insert_starting_slot(
+        &mut self,
+        package: &AppPackage,
+        key: &str,
+        shape: InstanceShape,
+        incarnation: u64,
+    ) {
         self.instances.insert(
             key.to_owned(),
             InstanceSlot {
                 app_id: package.app_id.clone(),
                 package_id: package.package_id.clone(),
-                schema_registry: package.registry,
+                package: package.clone(),
+                shape,
+                incarnation,
                 phase: InstancePhase::Starting,
                 runner: None,
                 committed_state: Vec::new(),

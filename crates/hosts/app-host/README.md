@@ -51,9 +51,12 @@ host.start_instance("demo", iid, 1)?;
   tip 0 with an empty root map. It registers each runner state stream as
   `/instances/<iid>/state` at tip 0 after `init`, exactly one `state` call,
   and canonical schema decoding succeed.
-- `start_instance` uses empty v1 params and projects a worker-mode directory
-  record with no project and no extension points. Project binding, modes,
-  non-empty params, and close are outside this focused slice.
+- [`AppHost::reconcile`] is how instances start: it replaces the desired
+  inventory and project set, plans through the sans-IO reconciler, and
+  applies the planned actions (see Reconciliation).
+- `start_instance` remains for the temporary deck demo worker. It uses empty
+  v1 params, projects a worker-mode record with no project and no extension
+  points, and is never touched by reconciliation.
 - `handle_intent_method` parses PM-7 methods, resolves exactly one live
   running or degraded instance, rejects over-`MAX_INTENT_BYTES` payloads
   before dispatch, passes only the final action segment to the runner, and
@@ -67,6 +70,42 @@ host.start_instance("demo", iid, 1)?;
 - Directory changes are likewise committed as one root `set` batch whose
   complete root map is projected from host-owned instance slots and validated
   by `instances_registry_v1`.
+
+## Reconciliation
+
+The `reconcile` module is a pure planner of
+`docs/specs/app_sdk/00-instance-modes.md` (IM-12 to IM-27). It owns no
+runner, stream, clock, or randomness.
+
+| Input | Meaning |
+|---|---|
+| [`Desired`] | PP-17 selection: one package and mode per application id |
+| project set | Worker [`ProjectId`]s; tests seed a fixture project |
+| [`Actual`] | Reconciled instances with package, mode, binding, and phase |
+
+- [`plan`] returns stops, then replaces, then starts, each group in `iid`
+  order.
+- A scoped singleton sits at its ID-36 [`scoped_iid`], so one scope never
+  holds two instances.
+- A package change yields `Replace`: the same `iid` restarts under a new
+  state-stream incarnation and the old one retires (PP-20, ID-35, ID-37).
+- A `failed` instance on its selected package stays failed (WR-55).
+- Pane instances never start in [`plan`]. [`plan_create`] runs the IR-20
+  checks with an `iid` from injected random bits, and
+  [`plan_last_placement_closed`] closes on the last placement (IM-12).
+
+```rust
+use std::collections::BTreeSet;
+
+use lattice_app_host::{Actual, Desired, HostAction, plan};
+
+let actions: Vec<HostAction> = plan(&Desired::new(), &BTreeSet::new(), &Actual::new());
+assert!(actions.is_empty());
+```
+
+`AppHost` applies each action. A start or replace draws a nonzero
+incarnation from the caller's source (SP-73). A stop commits phase
+`closing`, retires the stream, and removes the record (IR-16, ID-5).
 
 ## Recovery
 

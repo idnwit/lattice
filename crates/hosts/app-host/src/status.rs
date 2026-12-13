@@ -13,6 +13,8 @@ pub struct InstanceStatus {
     pub phase: InstancePhase,
     /// Consecutive failed runner transactions.
     pub failure_count: u32,
+    /// Incarnation of the instance state stream (ID-37).
+    pub incarnation: u64,
     /// Whether a non-dead runner object is present.
     pub has_live_runner: bool,
     /// Instance state stream name.

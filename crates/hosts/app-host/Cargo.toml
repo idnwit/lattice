@@ -9,6 +9,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+blake3.workspace = true
+lattice-app-package.workspace = true
 lattice-sync-owner.workspace = true
 lattice-sync-state.workspace = true
 lattice-wasm-engine.workspace = true
@@ -18,6 +20,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 lattice-demo-package.workspace = true
+proptest.workspace = true
 
 [lints]
 workspace = true

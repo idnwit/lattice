@@ -3489,12 +3489,15 @@ dependencies = [
 name = "lattice-app-host"
 version = "0.1.0"
 dependencies = [
+ "blake3",
+ "lattice-app-package",
  "lattice-demo-package",
  "lattice-sync-owner",
  "lattice-sync-state",
  "lattice-wasm-engine",
  "lattice-wasm-runtime",
  "lattice-workspace",
+ "proptest",
  "thiserror 2.0.21",
 ]
 

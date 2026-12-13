@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 13c1ca765292fd557c70d9723187dc846fe44eb887e7b0df619bc8ea2526ddf9 # shrinks to desired = {"dev.p.a": DesiredApp { package: PackageId([45, 58, 222, 223, 241, 27, 97, 241, 76, 136, 110, 53, 175, 160, 54, 115, 109, 205, 135, 167, 77, 39, 181, 193, 81, 2, 37, 208, 245, 146, 226, 19]), mode: Worker }}, projects = {}, mut actual = {}

@@ -1,0 +1,195 @@
+//! Applying reconciliation actions: scoped starts, package replacement,
+//! pane creation, and closes.
+
+use std::collections::BTreeSet;
+use std::num::NonZeroU64;
+
+use lattice_app_package::PackageId;
+use lattice_workspace::{InstanceId, instance_state_stream_name};
+
+use crate::directory::InstancePhase;
+use crate::error::AppHostError;
+use crate::package::DesiredPackage;
+use crate::reconcile::{
+    Actual, ActualInstance, CreateRefusal, HostAction, ProjectId, desired, pane_iid, plan,
+    plan_create, plan_last_placement_closed,
+};
+use crate::slot::InstanceShape;
+
+use super::AppHost;
+
+/// One applied action and its host outcome.
+pub type ActionOutcome = (HostAction, Result<(), AppHostError>);
+
+impl AppHost {
+    /// Replaces the desired inventory and project set, then plans and
+    /// applies the reconciling actions in order (IM-15, PP-44).
+    ///
+    /// Each start and replace draws one fresh state-stream incarnation from
+    /// `incarnations` (SP-73, ID-37). Reconciling again with the same inputs
+    /// yields no actions.
+    pub fn reconcile(
+        &mut self,
+        packages: &[DesiredPackage],
+        projects: BTreeSet<ProjectId>,
+        incarnations: &mut impl FnMut() -> NonZeroU64,
+    ) -> Vec<ActionOutcome> {
+        self.selection = desired(packages.iter().map(|p| (p.id(), p.manifest())));
+        self.desired = packages
+            .iter()
+            .filter(|p| {
+                self.selection
+                    .get(p.manifest().id())
+                    .is_some_and(|selected| selected.package == p.id())
+            })
+            .map(|p| (p.manifest().id().to_owned(), p.clone()))
+            .collect();
+        self.projects = projects;
+        let actions = plan(&self.selection, &self.projects, &self.actual_instances());
+        actions
+            .into_iter()
+            .map(|action| {
+                let outcome = self.apply_action(&action, incarnations);
+                (action, outcome)
+            })
+            .collect()
+    }
+
+    /// Creates one pane-mode instance on the selected package (IM-6, IR-11)
+    /// with an `iid` from 128 injected random bits.
+    ///
+    /// A start failure still creates the instance, in phase `failed`.
+    pub fn create_pane_instance(
+        &mut self,
+        app_id: &str,
+        project: &ProjectId,
+        random: [u8; 16],
+        incarnation: NonZeroU64,
+    ) -> Result<InstanceId, CreateRefusal> {
+        let action = plan_create(
+            &self.selection,
+            &self.projects,
+            &self.actual_instances(),
+            app_id,
+            project,
+            random,
+        )?;
+        let iid = pane_iid(random);
+        match self.apply_action(&action, &mut || incarnation) {
+            Err(AppHostError::TooManyInstances) => Err(CreateRefusal::LimitReached),
+            Err(AppHostError::DuplicateInstance { .. }) => Err(CreateRefusal::IidTaken),
+            Ok(()) | Err(_) => Ok(iid),
+        }
+    }
+
+    /// Closes a pane-mode instance whose last placement closed (IM-12).
+    ///
+    /// Scoped instances keep running (IM-22); the applied action, if any,
+    /// is returned.
+    pub fn last_placement_closed(&mut self, iid: &InstanceId) -> Option<HostAction> {
+        let action = plan_last_placement_closed(&self.actual_instances(), iid)?;
+        self.close_instance(iid);
+        Some(action)
+    }
+
+    /// The instances under reconciliation, keyed by `iid`.
+    ///
+    /// Instances started by [`Self::start_instance`] are not listed.
+    pub fn actual_instances(&self) -> Actual {
+        self.instances
+            .iter()
+            .filter_map(|(key, slot)| {
+                let package = slot.shape.reconciled?;
+                let instance = ActualInstance {
+                    app_id: slot.app_id.clone(),
+                    package,
+                    mode: slot.shape.mode,
+                    project: slot.shape.project.clone(),
+                    phase: slot.phase,
+                };
+                Some((InstanceId::new(key)?, instance))
+            })
+            .collect()
+    }
+
+    fn apply_action(
+        &mut self,
+        action: &HostAction,
+        incarnations: &mut impl FnMut() -> NonZeroU64,
+    ) -> Result<(), AppHostError> {
+        match action {
+            HostAction::Stop { iid, .. } => {
+                self.close_instance(iid);
+                Ok(())
+            }
+            HostAction::Replace { iid, package } => {
+                let (app_id, mut shape) = self
+                    .instances
+                    .get(iid.as_str())
+                    .map(|slot| (slot.app_id.clone(), slot.shape.clone()))
+                    .ok_or_else(|| AppHostError::UnknownPackage {
+                        app_id: String::new(),
+                    })?;
+                let package = self.wiring(&app_id, *package)?;
+                shape.reconciled = Some(package.id());
+                shape.extension_points = package.manifest().extension_points().to_vec();
+                // PP-20, ID-35, ID-37: the old runner and stream incarnation
+                // retire, and the same iid restarts on the new package.
+                self.retire_instance(iid);
+                let incarnation = incarnations().get();
+                self.start_slot(package.runtime(), iid.clone(), incarnation, shape)
+            }
+            HostAction::Start {
+                iid,
+                app_id,
+                package,
+                mode,
+                project,
+            } => {
+                let package = self.wiring(app_id, *package)?;
+                let shape = InstanceShape {
+                    mode: *mode,
+                    project: project.clone(),
+                    extension_points: package.manifest().extension_points().to_vec(),
+                    reconciled: Some(package.id()),
+                };
+                let incarnation = incarnations().get();
+                self.start_slot(package.runtime(), iid.clone(), incarnation, shape)
+            }
+        }
+    }
+
+    /// The desired wiring of `package`, the selection for `app_id`.
+    fn wiring(&self, app_id: &str, package: PackageId) -> Result<DesiredPackage, AppHostError> {
+        self.desired
+            .get(app_id)
+            .filter(|wiring| wiring.id() == package)
+            .cloned()
+            .ok_or_else(|| AppHostError::UnknownPackage {
+                app_id: app_id.to_owned(),
+            })
+    }
+
+    /// Commits phase `closing`, retires the runner and state stream, then
+    /// commits the record removal (IR-16, IR-17, ID-5).
+    fn close_instance(&mut self, iid: &InstanceId) {
+        let Some(slot) = self.instances.get_mut(iid.as_str()) else {
+            return;
+        };
+        slot.phase = InstancePhase::Closing;
+        if let Err(error) = self.commit_directory() {
+            self.directory_error = Some(error);
+        }
+        self.retire_instance(iid);
+        if let Err(error) = self.commit_directory() {
+            self.directory_error = Some(error);
+        }
+    }
+
+    /// Drops the slot and its runner and retires the state stream
+    /// incarnation, without a directory commit.
+    fn retire_instance(&mut self, iid: &InstanceId) {
+        self.instances.remove(iid.as_str());
+        self.owner.remove_stream(&instance_state_stream_name(iid));
+    }
+}
