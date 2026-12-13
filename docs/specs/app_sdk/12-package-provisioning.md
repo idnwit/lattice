@@ -44,7 +44,8 @@ sequenceDiagram
 
 - PP-17: The worker selects at most one package version for one application id at a time.
 - PP-18: Scoped singleton keys use application id rather than package identifier per [00-instance-modes.md](00-instance-modes.md).
-- PP-19: Higher manifest versions win selection; equal versions compare package identifiers lexicographically.
+- PP-19: The higher manifest version wins selection by semantic-version precedence.
+- PP-51: Among versions of equal precedence, the lexicographically greatest package identifier wins.
 - PP-20: Replacing the selected package restarts affected scoped instances.
 - PP-21: Pane-mode instances already running continue with their original package until they close.
 

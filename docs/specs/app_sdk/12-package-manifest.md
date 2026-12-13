@@ -36,6 +36,7 @@ Authors write TOML; the canonical record of the canonical-record section is what
 - MF-5: `api` names the WIT package id and version as `lattice:app@<semantic version>`.
 - MF-6: The package `runner` module is present exactly when `runner` is `wasm`, and absent exactly when it is `none`.
 - MF-7: `id` fits `IDIR_MAX_APP_BYTES` of [11-instance-directory.md](11-instance-directory.md), because the directory record carries it.
+- MF-20: A host refuses an `api` whose semantic version carries a pre-release identifier, even inside the WR-4 range of [15-wasm-runtime.md](15-wasm-runtime.md).
 
 ## Canonical record
 
@@ -72,7 +73,7 @@ Authors write TOML; the canonical record of the canonical-record section is what
 | Canonical form | The record is not canonical | MF-8, PP-37 of [12-package-provisioning.md](12-package-provisioning.md) |
 | `id` | Malformed or over its bound | MF-3, MF-7 |
 | `version` | Not a semantic version | MF-4 |
-| `api` | Malformed or outside the accepted range | MF-5, WR-4 |
+| `api` | Malformed, pre-release, or outside the accepted range | MF-5, MF-20, WR-4 |
 | Scoped mode | `project` or `worker` with `runner` `none` | IM-4 |
 | Runner module | Runner module presence mismatches `runner` | MF-6 |
 | Extension point | `point` names an unknown point | EX-19 |
