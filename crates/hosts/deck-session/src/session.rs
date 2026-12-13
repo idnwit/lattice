@@ -157,6 +157,7 @@ where
         self.directory_link
             .pump_with(&mut self.directory, Replica::handle, Replica::poll_output);
         let mut changed = self.sync_directory();
+        self.resubscribe_closed();
         for (iid, slot) in &mut self.instances {
             slot.pump_replica();
             changed |= slot.render_into(&mut self.model, &self.worker, iid);
@@ -244,19 +245,57 @@ where
         if self.directory_seen == Some(position) {
             return false;
         }
-        self.directory_seen = Some(position);
         if self.model.ingest_directory(&self.worker, &root).is_err() {
             return false;
         }
+        self.directory_seen = Some(position);
         let records = entries(&root);
         // WS-47: leaving `/instances` drops the bridge, link, and queue.
         self.instances.retain(|iid, _| records.contains_key(iid));
         for (iid, entry) in records {
-            if entry.live && !self.instances.contains_key(&iid) {
-                self.attach(iid, &entry);
+            match self.instances.get_mut(&iid) {
+                None if entry.live => self.attach(iid, &entry),
+                None => {}
+                Some(slot) => {
+                    let revived = entry.live && !slot.live;
+                    slot.live = entry.live;
+                    if revived {
+                        // WH-20: becoming live again refreshes the subscription.
+                        slot.reset_resubscribes();
+                        self.resubscribe(&iid);
+                    }
+                }
             }
         }
         true
+    }
+
+    /// Replaces closed state links of live instances (WH-30).
+    fn resubscribe_closed(&mut self) {
+        let closed: Vec<InstanceId> = self
+            .instances
+            .iter_mut()
+            .filter_map(|(iid, slot)| slot.needs_resubscribe().then(|| iid.clone()))
+            .collect();
+        for iid in closed {
+            self.resubscribe(&iid);
+        }
+    }
+
+    fn resubscribe(&mut self, iid: &InstanceId) {
+        let Some(slot) = self.instances.get_mut(iid) else {
+            return;
+        };
+        let Some(replica) = self
+            .viewers
+            .get(&slot.app)
+            .and_then(|viewer| state_replica(iid, viewer))
+        else {
+            return;
+        };
+        let (link, task) = open_link(RpcConn::new(self.rpc.conn().clone()));
+        self.tasks.push(task);
+        slot.resubscribe(replica, link);
     }
 
     fn attach(&mut self, iid: InstanceId, entry: &Entry) {
@@ -265,12 +304,7 @@ where
             drop(self.model.set_viewer_unavailable(&self.worker, &iid, true));
             return;
         };
-        let replica = Replica::new(ReplicaConfig {
-            stream: instance_state_stream_name(&iid),
-            schema_version: viewer.schema_version,
-            registry: (viewer.registry)(),
-        });
-        let bridge = replica.ok().and_then(|replica| {
+        let bridge = state_replica(&iid, viewer).and_then(|replica| {
             DeckBridge::new(
                 &entry.app,
                 iid.clone(),
@@ -285,7 +319,8 @@ where
         };
         let (link, task) = open_link(RpcConn::new(self.rpc.conn().clone()));
         self.tasks.push(task);
-        self.instances.insert(iid, InstanceSlot::new(bridge, link));
+        self.instances
+            .insert(iid, InstanceSlot::new(entry.app.clone(), bridge, link));
     }
 }
 
@@ -317,4 +352,14 @@ fn directory_replica() -> Replica {
         registry: instances_registry_v1(),
     })
     .expect("`/instances` is a valid stream name")
+}
+
+/// A fresh `/instances/<iid>/state` replica for one table entry.
+fn state_replica(iid: &InstanceId, viewer: &DeckViewer) -> Option<Replica> {
+    Replica::new(ReplicaConfig {
+        stream: instance_state_stream_name(iid),
+        schema_version: viewer.schema_version,
+        registry: (viewer.registry)(),
+    })
+    .ok()
 }
