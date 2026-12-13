@@ -4,9 +4,10 @@ Pure contract crate for Lattice app packages: the v1 manifest record, the
 canonical package bytes, package identifiers, fail-closed validation, and
 version selection. Implements `docs/specs/app_sdk/12-package-manifest.md`,
 the identity, canonical-byte, cache-bound, and selection rules of
-`docs/specs/app_sdk/12-package-provisioning.md`, and the byte bounds of
-`docs/specs/app_sdk/12-package-rpc.md`. The crate owns no cache, no
-transfer, no TOML parsing, no I/O, clocks, or randomness.
+`docs/specs/app_sdk/12-package-provisioning.md`, and the byte bounds and
+canonical `pkg` payloads of `docs/specs/app_sdk/12-package-rpc.md`. The
+crate owns no cache, no transfer, no TOML parsing, no I/O, clocks, or
+randomness.
 
 ## Shape
 
@@ -31,6 +32,13 @@ transfer, no TOML parsing, no I/O, clocks, or randomness.
 - [`select`] picks at most one package per application id: the higher
   version by semantic-version precedence wins, and equal versions fall to
   the lexicographically greater package identifier (PP-17, PP-19).
+- The `pkg` wire payloads: [`InventoryRequest`], [`InventoryResponse`],
+  [`GetRequest`], [`GetResponse`], and [`PkgError`] with the exact
+  variant indices of PKR-6 and PKR-9, under [`METHOD_INVENTORY`] and
+  [`METHOD_GET`]. [`decode_canonical`] re-encodes and requires byte
+  equality (PKR-1); its [`PkgCodecError`] is the reset outcome of PKR-8.
+  `validate` on a request parses every identifier (PKR-4) and bounds the
+  inventory (PKR-5), answering [`PkgError::InvalidRequest`].
 
 The TOML manifest is author-side input; the build step converts it into
 a [`Manifest`] and owns the field-set, capability-section, and IM-2
