@@ -9,6 +9,7 @@ fn status_rendering_is_exact() {
             Some(PeerStatus {
                 state: Some(PeerState::Connecting),
                 path: None,
+                rtt: None,
             }),
             "ok status connecting none\n",
         ),
@@ -16,6 +17,7 @@ fn status_rendering_is_exact() {
             Some(PeerStatus {
                 state: Some(PeerState::Up),
                 path: Some(PathKind::Direct),
+                rtt: None,
             }),
             "ok status up direct\n",
         ),
@@ -23,6 +25,7 @@ fn status_rendering_is_exact() {
             Some(PeerStatus {
                 state: Some(PeerState::Stalled),
                 path: Some(PathKind::Relayed),
+                rtt: None,
             }),
             "ok status stalled relayed\n",
         ),
@@ -30,6 +33,7 @@ fn status_rendering_is_exact() {
             Some(PeerStatus {
                 state: Some(PeerState::Lost),
                 path: None,
+                rtt: None,
             }),
             "ok status lost none\n",
         ),

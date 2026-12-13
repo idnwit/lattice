@@ -1,4 +1,5 @@
 use lattice_link_contract::{PathKind, PeerState};
+use std::time::Duration;
 
 /// Latest read-only connectivity view of one pinned peer.
 ///
@@ -11,6 +12,8 @@ pub struct PeerStatus {
     pub state: Option<PeerState>,
     /// Selected path kind, when connectivity has selected a path.
     pub path: Option<PathKind>,
+    /// Smoothed RTT of the selected path, once measured (CX-68).
+    pub rtt: Option<Duration>,
 }
 
 /// Immutable snapshot map of startup-pinned peers to their latest connectivity status.

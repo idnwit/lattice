@@ -234,3 +234,70 @@ fn a_cancelled_stream_next_loses_no_call() {
     pair.dialer.shutdown().expect("dialer shutdown");
     pair.acceptor.shutdown().expect("acceptor shutdown");
 }
+
+/// Waits for the dialer's view of the acceptor to satisfy `done`.
+fn wait_status(pair: &Pair, done: impl Fn(&lattice_node::PeerStatus) -> bool) -> bool {
+    let started = Instant::now();
+    while started.elapsed() < OP_DEADLINE {
+        if pair
+            .dialer
+            .peer_status(pair.acceptor_id)
+            .is_some_and(|status| done(&status))
+        {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    false
+}
+
+// CX-68: the published status carries the selected path's measured RTT.
+#[test]
+fn peer_status_reports_the_measured_rtt_once_up() {
+    let mut pair = pair(true);
+    let _conn = pair
+        .dialer
+        .connect_with_timeout(pair.acceptor_id, OP_DEADLINE)
+        .expect("dial paired acceptor");
+    let measured = wait_status(&pair, |status| {
+        status.state == Some(lattice_link_contract::PeerState::Up) && status.rtt.is_some()
+    });
+    assert!(
+        measured,
+        "case=rtt_published status={:?}",
+        pair.dialer.peer_status(pair.acceptor_id)
+    );
+    pair.dialer.shutdown().expect("dialer shutdown");
+    pair.acceptor.shutdown().expect("acceptor shutdown");
+}
+
+// RL-27 through the node: after the acceptor closes, the dialer's next
+// connect waits for the transport's re-dial and returns the new connection.
+#[test]
+fn the_async_dialer_returns_the_redialed_connection_after_a_close() {
+    let mut pair = pair(true);
+    let mut incoming = pair.acceptor.incoming().expect("take incoming");
+    let dialer = pair.dialer.dialer();
+    let first = wait(dialer.connect(pair.acceptor_id), OP_DEADLINE)
+        .expect("dial in time")
+        .expect("dial paired acceptor")
+        .into_rpc();
+    let (_peer, accepted) = wait(incoming.next(), OP_DEADLINE)
+        .expect("accept in time")
+        .expect("first accepted");
+    accepted.close(lattice_reliable_contract::CloseReason::Done);
+    assert!(
+        wait(first.accept(), OP_DEADLINE).is_some_and(|accepted| accepted.is_err()),
+        "case=first_closed"
+    );
+    let again = wait(dialer.connect(pair.acceptor_id), OP_DEADLINE)
+        .expect("re-dial in time")
+        .expect("re-dialed connection");
+    assert_eq!(again.remote_id(), pair.acceptor_id, "case=same_peer");
+    let (peer, _second) = wait(incoming.next(), OP_DEADLINE)
+        .expect("second accept in time")
+        .expect("re-dial accepted");
+    assert_eq!(peer, pair.dialer_id, "case=redialed_by_dialer");
+    pair.dialer.shutdown().expect("dialer shutdown");
+    pair.acceptor.shutdown().expect("acceptor shutdown");
+}

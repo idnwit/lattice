@@ -53,6 +53,28 @@ pub struct NodeHandle {
     workers: Vec<JoinHandle<()>>,
 }
 
+/// Clonable async dialer of one running node.
+///
+/// It holds only a command handle to the transport owner, so it is cheap to
+/// move into a task; dials fail `Closed` once the node shuts down (RL-25).
+#[derive(Clone)]
+pub struct NodeDialer {
+    transport: ReliableQuicHandle,
+}
+
+impl NodeDialer {
+    /// Connects to `peer`, or reuses its connection (RL-1).
+    ///
+    /// While the transport re-dials `peer`, the call waits for that re-dial
+    /// and fails only with `Auth` or `Closed` (RL-26, RL-27).
+    pub async fn connect(&self, peer: NodeId) -> Result<NodeConn, lattice_rpc::RpcError> {
+        RpcPeer::new(self.transport.clone())
+            .connect(peer)
+            .await
+            .map(NodeConn::new)
+    }
+}
+
 impl NodeRuntime {
     /// Loads pairing state, installs the complete startup snapshot, and starts
     /// the transport owner thread.
@@ -120,6 +142,24 @@ impl NodeHandle {
             .ok_or(NodeOpError::Deadline)?
             .map(NodeConn::new)
             .map_err(NodeOpError::Rpc)
+    }
+
+    /// A clonable async dialer over this node's transport.
+    ///
+    /// Its connect waits for an RL-15 re-dial instead of dialing (RL-27).
+    #[must_use]
+    pub fn dialer(&self) -> NodeDialer {
+        NodeDialer {
+            transport: self.rpc.transport().clone(),
+        }
+    }
+
+    /// A receiver of every status snapshot the owner publishes.
+    ///
+    /// `changed().await` wakes on each new snapshot without polling.
+    #[must_use]
+    pub fn status_watch(&self) -> watch::Receiver<StatusMap> {
+        self.status.clone()
     }
 
     /// Takes the node's single stream of authenticated inbound connections.
@@ -347,6 +387,7 @@ fn snapshot_of(transport: &Transport, peers: &BTreeSet<NodeId>) -> StatusMap {
             let status = PeerStatus {
                 state: transport.link().state(*peer),
                 path: transport.link().path(*peer),
+                rtt: transport.link().rtt(*peer),
             };
             (*peer, status)
         })
