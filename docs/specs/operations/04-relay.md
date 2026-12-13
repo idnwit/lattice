@@ -16,7 +16,7 @@ Abstract: `lattice-relay` is the product relay binary named in the install table
 - RB-1: `<socket-addr>` follows DCLI-1 of [03-dev-cli.md](03-dev-cli.md): an IP-literal UDP socket address with a nonzero port.
 - RB-2: `--listen` is required.
 - RB-3: `--log-dir` names the log directory of [02-logs.md](02-logs.md), and the relay never derives one from a data dir.
-- RB-4: Without `--log-dir`, the relay writes the JSON lines of [02-logs.md](02-logs.md) to stdout, keeping stderr for exit lines.
+- RB-4: Without `--log-dir`, the relay writes the JSON lines of [02-logs.md](02-logs.md) to stdout, keeping stderr for exit lines and log write-failure notices (RB-20).
 - RB-5: The relay reads no config file and no environment variable.
 
 ## State and bounds
