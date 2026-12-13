@@ -1,0 +1,203 @@
+//! Shared deterministic harness: one thread polls every future round-robin
+//! with a no-op waker; the deck session and the worker side are pumped
+//! between rounds. Every wait is bounded.
+#![allow(
+    dead_code,
+    reason = "each integration test binary uses a different subset"
+)]
+
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::task::{Context, Poll, Waker};
+use std::thread;
+use std::time::Duration;
+
+use lattice_deck_model::{
+    LinkPath, LinkState, PlacementContent, ShellInput, ShellSurface, ViewerInput, WorkerId,
+};
+use lattice_deck_session::{DeckSession, DeckViewer};
+use lattice_demo_common::{KEY_COUNT, KEY_NOTE};
+use lattice_demo_package::{APP_ID, SCHEMA_VERSION, VIEWER_COMPONENT, demo_registry};
+use lattice_input_events::InputEvent;
+use lattice_link_contract::NodeId;
+use lattice_reliable_memory::{MemoryConn, conn_pair};
+use lattice_rpc::RpcConn;
+use lattice_sync_state::{Node, ObjectNode};
+use lattice_view_tree::Widget;
+use lattice_wasm_engine::{EngineLimits, WasmEngine};
+use lattice_workspace::InstanceId;
+
+pub(crate) const IID: &str = "0123456789abcdef0123456789abcdef";
+pub(crate) const MAX_STEPS: usize = 20_000;
+
+pub(crate) type Task = Pin<Box<dyn Future<Output = ()>>>;
+
+pub(crate) fn iid() -> InstanceId {
+    InstanceId::new(IID).expect("valid iid")
+}
+
+/// Polls every task once; finished tasks are dropped.
+pub(crate) fn poll_tasks(tasks: &mut Vec<Task>) {
+    let mut cx = Context::from_waker(Waker::noop());
+    tasks.retain_mut(|task| task.as_mut().poll(&mut cx) == Poll::Pending);
+}
+
+/// Runs `step` until it returns true, at most `MAX_STEPS` rounds.
+pub(crate) fn run_until(case: &str, mut step: impl FnMut() -> bool) {
+    for _ in 0..MAX_STEPS {
+        if step() {
+            return;
+        }
+        thread::sleep(Duration::from_micros(100));
+    }
+    panic!("case={case} timed out");
+}
+
+pub(crate) fn memory_pair() -> (RpcConn<MemoryConn>, RpcConn<MemoryConn>) {
+    let (deck, worker) =
+        conn_pair(NodeId::from_bytes([1; 32]), NodeId::from_bytes([2; 32])).expect("pair");
+    (RpcConn::new(deck), RpcConn::new(worker))
+}
+
+/// A connected deck session with the real demo viewer in its table and a
+/// fixture workspace placing `IID`.
+pub(crate) fn demo_session(rpc: RpcConn<MemoryConn>) -> DeckSession<MemoryConn> {
+    let worker = WorkerId::new("worker-a").expect("worker id");
+    let link = LinkState::Connected {
+        path: LinkPath::Direct,
+        rtt_ms: 1,
+    };
+    let mut session = DeckSession::new(rpc, worker, "build-01", link);
+    let engine = WasmEngine::new(EngineLimits::default()).expect("engine");
+    let viewer = engine.compile_viewer(VIEWER_COMPONENT).expect("viewer");
+    session.register_viewer(
+        APP_ID,
+        DeckViewer {
+            factory: Arc::new(viewer),
+            schema_version: SCHEMA_VERSION,
+            registry: demo_registry,
+        },
+    );
+    session.ingest_workspace(&workspace()).expect("workspace");
+    session
+}
+
+/// Sync-state object node helper.
+pub(crate) fn object(type_name: &str, fields: &[(&str, Node)]) -> Node {
+    Node::Object(ObjectNode {
+        type_name: type_name.to_owned(),
+        fields: fields
+            .iter()
+            .map(|(name, node)| ((*name).to_owned(), node.clone()))
+            .collect(),
+    })
+}
+
+/// Fixture `/workspace`: one placement of `IID` (temporary, ROADMAP R4).
+pub(crate) fn workspace() -> Node {
+    let placement = object(
+        "placement",
+        &[
+            ("id", Node::string("placement-1")),
+            ("instance", Node::string(IID)),
+            ("surface", Node::string("main")),
+        ],
+    );
+    let tab = object(
+        "tab",
+        &[
+            ("id", Node::string("tab-1")),
+            ("title", Node::string("Demo")),
+            ("placements", Node::List(vec![placement])),
+        ],
+    );
+    let session = object(
+        "session",
+        &[
+            ("id", Node::string("session-1")),
+            ("title", Node::string("Demo session")),
+            ("tabs", Node::List(vec![tab])),
+        ],
+    );
+    object("workspace", &[("sessions", Node::List(vec![session]))])
+}
+
+/// One schema-v1 directory record.
+pub(crate) fn record(app: &str, phase: &str) -> Node {
+    object(
+        "instance",
+        &[
+            ("app", Node::string(app)),
+            ("package", Node::string("fixture-package")),
+            ("mode", Node::string("worker")),
+            ("phase", Node::string(phase)),
+            ("params", Node::string("")),
+            ("extension_points", Node::List(Vec::new())),
+        ],
+    )
+}
+
+pub(crate) fn directory(records: &[(&str, Node)]) -> Node {
+    Node::Map(
+        records
+            .iter()
+            .map(|(iid, record)| ((*iid).to_owned(), record.clone()))
+            .collect::<BTreeMap<_, _>>(),
+    )
+}
+
+pub(crate) fn placement_content<C>(session: &DeckSession<C>) -> PlacementContent {
+    session.frame().workspace().sessions()[0].tabs()[0].placements()[0]
+        .content()
+        .clone()
+}
+
+/// Text of one demo text node in the shown placement, when it is ready.
+pub(crate) fn shown_text<C>(session: &DeckSession<C>, key: &str) -> Option<String> {
+    let PlacementContent::Ready { nodes, .. } = placement_content(session) else {
+        return None;
+    };
+    nodes
+        .into_iter()
+        .find(|node| node.key == key)
+        .and_then(|node| match node.widget {
+            Widget::Text { text, .. } => Some(text),
+            _ => None,
+        })
+}
+
+pub(crate) fn shown_count<C>(session: &DeckSession<C>) -> Option<String> {
+    shown_text(session, KEY_COUNT)
+}
+
+pub(crate) fn shown_note<C>(session: &DeckSession<C>) -> Option<String> {
+    shown_text(session, KEY_NOTE)
+}
+
+pub(crate) fn press(key: &str) -> ShellInput {
+    ShellInput::Viewer(ViewerInput::new(
+        iid(),
+        ShellSurface::Main,
+        key,
+        InputEvent::Press,
+    ))
+}
+
+pub(crate) fn submit(key: &str, text: &str) -> ShellInput {
+    ShellInput::Viewer(ViewerInput::new(
+        iid(),
+        ShellSurface::Main,
+        key,
+        InputEvent::Submit {
+            text: text.to_owned(),
+        },
+    ))
+}
+
+pub(crate) fn notice_of<C>(session: &DeckSession<C>) -> Option<lattice_deck_model::InputNotice> {
+    session.frame().workspace().sessions()[0].tabs()[0].placements()[0]
+        .notice()
+        .cloned()
+}
