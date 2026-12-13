@@ -39,6 +39,8 @@ randomness.
   equality (PKR-1); its [`PkgCodecError`] is the reset outcome of PKR-8.
   `validate` on a request parses every identifier (PKR-4) and bounds the
   inventory (PKR-5), answering [`PkgError::InvalidRequest`].
+  [`InventoryRequest::precheck`] reads only the list length prefix, so an
+  over-bound inventory is refused before its entries are decoded (PKR-19).
 
 The TOML manifest is author-side input; the build step converts it into
 a [`Manifest`] and owns the field-set, capability-section, and IM-2
@@ -78,6 +80,7 @@ assert_eq!(selected.get("dev.lattice.example"), Some(&id));
 | [`PKG_MAX_INVENTORY`] | 256 | PKR-5, PKR-14 |
 | [`PKG_MAX_CACHED_PACKAGES`] | 1,024 | PP-40, PP-41 |
 | [`PKG_MAX_CACHE_BYTES`] | 256 MiB | PP-39, PP-41 |
+| [`PKG_FETCH_DEADLINE`] | 30 s | PKR-17, PKR-20 |
 
 PP-39, PP-40, PKR-13, and PKR-14 are compile-time assertions in the
 crate tests; the last two check against the RPC `MAX_FRAME_LEN`, so the
