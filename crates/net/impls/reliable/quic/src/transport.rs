@@ -4,7 +4,7 @@ use crate::identity::{COMMAND_CAPACITY, QuicIdentity};
 use crate::signal::NetworkChanged;
 use crate::{QuicConn, handle_connection};
 use lattice_link_contract::{LinkInput, NodeId, PeerLink};
-use lattice_reliable_contract::{ReliableError, ReliableTransport};
+use lattice_reliable_contract::{CloseReason, ReliableError, ReliableTransport};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
@@ -140,11 +140,56 @@ async fn accept_with(tx: &CommandSender) -> Result<(NodeId, QuicConn), ReliableE
     tx.send(Command::Accept { reply })
         .await
         .map_err(|_| ReliableError::Closed)?;
-    let ConnTicket { key, peer } = rx.await.map_err(|_| ReliableError::Closed)??;
+    let mut wait = AcceptWait {
+        tx: tx.clone(),
+        rx: Some(rx),
+    };
+    let ConnTicket { key, peer } = wait.recv().await?;
     Ok((
         peer,
         handle_connection(tx.clone(), ConnTicket { key, peer }),
     ))
+}
+
+/// An accept reply wait that returns an unread hand-off on drop.
+///
+/// Dropping the accept future after the owner sent the ticket would
+/// otherwise lose that connection; the guard sends it back instead.
+struct AcceptWait {
+    tx: CommandSender,
+    rx: Option<oneshot::Receiver<Result<ConnTicket, ReliableError>>>,
+}
+
+impl AcceptWait {
+    async fn recv(&mut self) -> Result<ConnTicket, ReliableError> {
+        let Some(rx) = self.rx.as_mut() else {
+            return Err(ReliableError::Closed);
+        };
+        let result = rx.await.map_err(|_| ReliableError::Closed);
+        self.rx = None;
+        result?
+    }
+}
+
+impl Drop for AcceptWait {
+    fn drop(&mut self) {
+        let Some(mut rx) = self.rx.take() else {
+            return;
+        };
+        rx.close();
+        if let Ok(Ok(ticket)) = rx.try_recv() {
+            let conn = ticket.key;
+            // A full command queue cannot take the requeue; refusing the
+            // connection is the fallback so it never stays open unserved.
+            // Both are best effort, as every synchronous close is.
+            if self.tx.try_send(Command::Requeue { conn }).is_err() {
+                let _unused = self.tx.try_send(Command::Close {
+                    conn,
+                    reason: CloseReason::Refused,
+                });
+            }
+        }
+    }
 }
 
 async fn shutdown_with(tx: &CommandSender) {

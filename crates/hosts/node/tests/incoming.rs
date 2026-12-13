@@ -201,3 +201,36 @@ fn a_cancelled_next_loses_no_connection() {
     pair.dialer.shutdown().expect("dialer shutdown");
     pair.acceptor.shutdown().expect("acceptor shutdown");
 }
+
+/// Retention itself is proven RED-first by the `Retained` unit test; over
+/// real QUIC an idle cancel cannot land inside the header read.
+#[test]
+fn a_cancelled_stream_next_loses_no_call() {
+    let mut pair = pair(true);
+    let mut incoming = pair.acceptor.incoming().expect("take incoming");
+    let conn = pair
+        .dialer
+        .connect_with_timeout(pair.acceptor_id, OP_DEADLINE)
+        .expect("dial paired acceptor");
+    let (_peer, mut accepted) = wait(incoming.next(), OP_DEADLINE)
+        .expect("accept in time")
+        .expect("paired peer accepted");
+    let mut streams = accepted.incoming().expect("take connection streams");
+    assert!(
+        wait(streams.next(), Duration::from_millis(20)).is_none(),
+        "case=cancelled_while_waiting"
+    );
+    let caller = thread::spawn(move || {
+        conn.unary_call_with_timeout::<_, u32>("node.ping", &1_u32, OP_DEADLINE)
+            .expect("call answered")
+    });
+    let Some(Some(NodeIncoming::Call(call))) = wait(streams.next(), OP_DEADLINE) else {
+        panic!("call lost after a cancelled next");
+    };
+    wait(ping_router().dispatch(call), OP_DEADLINE)
+        .expect("dispatch in time")
+        .expect("served");
+    assert_eq!(caller.join().expect("caller thread"), 2, "case=served");
+    pair.dialer.shutdown().expect("dialer shutdown");
+    pair.acceptor.shutdown().expect("acceptor shutdown");
+}

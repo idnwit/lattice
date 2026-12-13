@@ -93,6 +93,11 @@ pub(crate) enum Command {
     Accept {
         reply: Reply<ConnTicket>,
     },
+    /// A connection handed to an accept waiter that was dropped before it
+    /// read the hand-off; it goes back to the front of the accept queue.
+    Requeue {
+        conn: ConnKey,
+    },
     OpenBi {
         conn: ConnKey,
         reply: Reply<StreamKey>,

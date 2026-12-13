@@ -749,3 +749,21 @@ fn a_cancelled_accept_loses_no_connection() {
         run_pair(hb.accept(), &mut a, &mut b, &mut now).expect("accept after cancel");
     assert_eq!(peer, a_id, "case=connection_kept");
 }
+
+/// A waiter dropped after the owner already handed it a connection, but
+/// before it read the hand-off, returns that connection to the next accept.
+#[test]
+fn an_accept_cancelled_after_hand_off_loses_no_connection() {
+    let (mut a, mut b, a_id, b_id) = pair(14, 15);
+    let mut now = Duration::ZERO;
+    let ha = a.handle();
+    let hb = b.handle();
+    let mut cancelled = Box::pin(hb.accept());
+    assert!(poll_once(&mut cancelled).is_pending(), "case=registered");
+    let _conn = run_pair(ha.connect(b_id), &mut a, &mut b, &mut now).expect("connect");
+    pump_pair(&mut a, &mut b, now, 2);
+    drop(cancelled);
+    let (peer, _accepted) =
+        run_pair(hb.accept(), &mut a, &mut b, &mut now).expect("accept after hand-off");
+    assert_eq!(peer, a_id, "case=connection_returned");
+}
