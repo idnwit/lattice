@@ -51,6 +51,7 @@ sequenceDiagram
 - PP-19: The higher manifest version wins selection by semantic-version precedence.
 - PP-51: Among versions of equal precedence, the lexicographically greatest package identifier wins.
 - PP-20: Replacing the selected package restarts affected scoped instances.
+- PP-52: PP-20 also restarts a `failed` scoped instance with a fresh WR-55 failure count of [15-wasm-runtime.md](15-wasm-runtime.md).
 - PP-21: Pane-mode instances already running continue with their original package until they close.
 
 ## Deck viewer availability
