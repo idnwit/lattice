@@ -24,6 +24,11 @@ where
     /// state subscription reopen with their retained replicas, so each
     /// `hello` resumes from its watermark (RC-8). Shown content stays until
     /// the new replicas confirm state (RC-11).
+    ///
+    /// RC step 3 is partial: the session has no `/workspace` or `/projects`
+    /// replica yet, so the caller keeps feeding them through
+    /// [`Self::ingest_workspace`] and nothing reopens here until WP7 wires
+    /// those subscriptions.
     pub fn rebind(&mut self, rpc: RpcConn<C>) {
         self.tasks.clear();
         self.fetches = Jobs::default();
