@@ -57,7 +57,8 @@ Core owns the semantics of `connecting`, `up`, `stalled`, and `lost`; this secti
 
 ## Asleep or unreachable worker
 
-- FB-16: A platform-reported asleep worker uses the hollow dim ring from `offline` and the label `asleep`.
+- FB-16: A platform-reported asleep worker uses the `offline` state-token glyph, a hollow dim ring, and the label `asleep`.
+- FB-23: The `offline` label of a `lost` link keeps its error square; only the asleep presentation uses the dim ring.
 - FB-17: The asleep presentation carries the panel copy `Asleep. Sessions restore when it wakes.`
 - FB-18: The asleep presentation offers a `Wake` action.
 - FB-19: State is shape plus hue, never hue alone.
@@ -70,6 +71,7 @@ Core owns the semantics of `connecting`, `up`, `stalled`, and `lost`; this secti
 
 ## Open questions
 
+- TBD: What is the asleep status-bar copy? Interim: `<peer> · asleep`.
 - TBD: What are the exact `<error code>` renderings in status-bar and refusal-notice copy?
 - TBD: What is the `Wake` mechanism and its feedback presentation?
 - TBD: How are keystrokes grouped into the `<n>` count of loss notices?

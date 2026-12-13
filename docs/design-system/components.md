@@ -55,6 +55,15 @@ Text tabs `Files · Git · Ports · Agents`. Active = `fg` + `inset 0 -2px 0 acc
 
 Height 26–28, mono 11px, `bg/1`. Content: state glyph, pane id (`1.2`), worker, cwd, process (`· cargo watch`), optional agent name in `agent` color.
 Focused pane: 1px `accent` ring. Others recede to `fg/muted`. No close buttons — `⌘W`.
+Focus ring: `focus.pane` (inset, `accent`). It sits inside the pane border, so a state border never hides it.
+
+| Pane state | Treatment (interim, specs/ui/01-workspace.md WS-32–WS-46) |
+|---|---|
+| stalled | Content at `DISABLED_OPACITY`. 1px `status/wait` pane border. Header: bar in `status/wait` + `stalled` |
+| offline, connecting, asleep | Content at `DISABLED_OPACITY`. Header: the link glyph + label (specs/ui/03-feedback.md) |
+| failed | Last accepted content at full opacity. Header: `error` square + `<app> failed` |
+
+TBD: `DISABLED_OPACITY` is the only opacity token. Does stale content need its own dim token?
 
 ## Session row
 

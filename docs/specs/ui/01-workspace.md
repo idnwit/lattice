@@ -65,6 +65,11 @@ Reattach runs when a worker link comes up, including reconnects. The user sees t
 - WS-33: A pane whose worker is offline keeps its last confirmed content visible and refuses input.
 - WS-34: Content state uses shape plus hue plus text, never hue alone.
 - WS-35: A failed pane keeps its content visible until the user closes it.
+- WS-42: A failed pane's content is its last accepted tree, marked with the error square and a failed label.
+- WS-43: A failed pane whose last tree was incompatible keeps only the placeholder of [../app_sdk/01-view-tree-encoding.md](../app_sdk/01-view-tree-encoding.md) VE-18.
+- WS-44: A stalled link keeps pane input flowing, and `03-feedback` reports that input as in flight.
+- WS-45: A pane whose link is connecting or asleep takes the offline treatment of WS-33.
+- WS-46: A stale pane header shows the link glyph and label of `03-feedback`.
 
 ## Mobile workspace
 
@@ -86,7 +91,8 @@ Example only, not normative: a terminal app filling a pane — the workspace tre
 - TBD: how does the picker distinguish creating a pane-mode instance from attaching to an existing one?
 - TBD: what is the exact resize gesture set on desktop and mobile?
 - TBD: what is the maximum number of panes per tab?
-- TBD: what are the exact dimmed and border treatments for stalled panes — tokens or new entries?
+- TBD: what is the failed-pane label copy? Interim: `<app> failed`.
+- TBD: are the interim stale treatments in `docs/design-system/components.md` › Pane header final, or do they need new tokens?
 - TBD: does moving a pane across tabs within one session exist, or only within a tab?
 - TBD: what happens to focus when the focused pane closes?
 - TBD: what are the mobile page arrangements for WS-40?
