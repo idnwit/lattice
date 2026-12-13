@@ -28,6 +28,21 @@ impl PackageVersion {
         }
     }
 
+    /// The major release number.
+    pub const fn major(self) -> u64 {
+        self.major
+    }
+
+    /// The minor release number.
+    pub const fn minor(self) -> u64 {
+        self.minor
+    }
+
+    /// The patch release number.
+    pub const fn patch(self) -> u64 {
+        self.patch
+    }
+
     /// Whether a v1 host accepts this manifest-declared version under WR-4:
     /// `>=1.0.0` and `<2.0.0`.
     pub const fn accepted_by_v1_host(self) -> bool {

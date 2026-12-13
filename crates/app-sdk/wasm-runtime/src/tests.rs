@@ -12,7 +12,7 @@ use crate::{
     validate_handle_event_bytes, validate_init_params_v1, validate_intent, validate_render_env,
     validate_state_bytes,
 };
-use crate::{AppIntentMethod, parse_app_intent_method};
+use crate::{AppIntentMethod, is_valid_app_id, parse_app_intent_method};
 
 const ID_A: &str = "00000000000000000000000000000000";
 const ID_B: &str = "11111111111111111111111111111111";
@@ -892,6 +892,32 @@ fn app_intent_method_rejects_bad_app_id_grammar() {
             "case={name}"
         );
     }
+}
+
+#[test]
+fn app_id_grammar_matches_pm7_app_id_placeholder() {
+    for (name, app_id, want) in [
+        ("one-segment", "echo", true),
+        ("dotted", "dev.lattice.example", true),
+        ("digit-start", "0.x_1", true),
+        ("empty", "", false),
+        ("empty-segment", "dev..example", false),
+        ("trailing-dot", "dev.", false),
+        ("uppercase", "Echo", false),
+        ("hyphen", "my-app", false),
+        ("underscore-start", "_echo", false),
+    ] {
+        assert_eq!(is_valid_app_id(app_id), want, "case={name}");
+    }
+}
+
+#[test]
+fn package_version_exposes_its_numeric_core() {
+    let version = PackageVersion::new(1, 2, 3);
+    assert_eq!(
+        (version.major(), version.minor(), version.patch()),
+        (1, 2, 3)
+    );
 }
 
 #[test]

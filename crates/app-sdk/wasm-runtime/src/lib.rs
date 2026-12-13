@@ -32,5 +32,5 @@ pub use validate::{
     validate_handle_event_bytes, validate_init_params_v1, validate_intent, validate_render_env,
     validate_state_bytes,
 };
-pub use wire_method::{AppIntentMethod, parse_app_intent_method};
+pub use wire_method::{AppIntentMethod, is_valid_app_id, parse_app_intent_method};
 pub use wit::APP_WIT_V1;
