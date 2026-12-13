@@ -29,13 +29,15 @@ sequenceDiagram
 
 | Canonical package field | Type | Meaning |
 |---|---|---|
-| `manifest` | TBD | The package manifest of [12-package-manifest.md](12-package-manifest.md) |
+| `manifest` | record | The package manifest of [12-package-manifest.md](12-package-manifest.md) |
 | `runner` | option of bytes | The `runner.wasm` module, absent when the manifest declares `runner = "none"` |
 | `viewer` | bytes | The `viewer.wasm` module |
 
 - PP-32: Canonical package bytes are the canonical postcard encoding of the record above, fields in table order, per RPC-35 of [../core/03-rpc.md](../core/03-rpc.md).
 - PP-33: The content hash of PP-2 is blake3, so a package identifier is the 64 lowercase hex characters of a 32-byte blake3 hash.
-- TBD: is the `manifest` field the UTF-8 TOML text or a typed postcard record?
+- PP-37: The `manifest` field is a canonical postcard record under the PP-32 encoding rules, so the package identifier covers it canonically.
+- PP-38: Authors write the manifest as TOML, and a build step converts it into that record.
+- PP-39: TOML manifest text never appears in package bytes or on the wire.
 
 ## Worker cache
 

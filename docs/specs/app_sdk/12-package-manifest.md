@@ -27,12 +27,12 @@ point = "workerpanel"
 | `runner` | string | `wasm` or `none` | MF-6, PR-24 and PR-25 of [03-process.md](03-process.md) |
 | `[[extensions]]` | array of tables | Extension point contributions | EX-17 through EX-26 of [09-extensions.md](09-extensions.md) |
 
-- MF-1: A v1 manifest declares its fields from the table above.
+- MF-1: A v1 manifest holds only the fields of the table above.
 - MF-2: Each field keeps the meaning of its owning rule, and this file never redefines it.
 - MF-3: `id` is one or more nonempty PM-1 segments joined by `.`, as PM-7 of [13-platform-methods.md](13-platform-methods.md) requires.
 - MF-4: `version` is a semantic version string.
 - MF-5: `api` names the WIT package id and version as `lattice:app@<semantic version>`.
-- MF-6: `runner = "wasm"` means the package carries a runner module, and `runner = "none"` means it carries none.
+- MF-6: The package `runner` module is present exactly when the manifest declares `runner = "wasm"`, and absent exactly when it declares `runner = "none"`.
 - MF-7: `id` fits `IDIR_MAX_APP_BYTES` of [11-instance-directory.md](11-instance-directory.md), because the directory record carries it.
 
 ## Sections invalid in v1
@@ -55,13 +55,14 @@ point = "workerpanel"
 
 | Check | Invalid when | Owning rule |
 |---|---|---|
+| Field set | Any key or section outside the field table is present | MF-1 |
 | Capability sections | Any section of the invalid-section table is present | MF-8 |
 | `id` | Missing, malformed, or over its bound | MF-3, MF-7 |
 | `version` | Missing or not a semantic version | MF-4 |
 | `api` | Missing, malformed, or outside the accepted range | MF-5, WR-4 |
 | `instance_mode` | Outside the vocabulary | IM-1 |
 | Scoped mode | `project` or `worker` with `runner = "none"` | IM-4 |
-| Runner module | `runner = "wasm"` without a runner module, or `runner = "none"` with one | MF-6 |
+| Runner module | Runner module presence mismatches the declared `runner` value | MF-6 |
 | Extension point | `point` names an unknown point | EX-19 |
 | Duplicate extension | Two entries name one point | EX-23 |
 | Viewer-only extensions | `runner = "none"` with any `[[extensions]]` entry | EX-26 |
@@ -70,5 +71,4 @@ point = "workerpanel"
 ## Open questions
 
 - TBD: is `runner` required, or does an absent `runner` mean `wasm`?
-- TBD: are keys outside the field table, such as `name`, `kinds`, `[params]`, or `[limits]`, invalid or ignored in v1?
 - TBD: which manifest fields does a later version add for capabilities, and how are they granted?
