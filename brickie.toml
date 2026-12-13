@@ -59,6 +59,12 @@ members = ["path:bins/relay/"]
 tags = ["bin"]
 desc = "Product relay binary composing the UDP relay loop, ed25519 proof verifier, and logs"
 
+[[brick]]
+name = "latticed"
+members = ["path:bins/latticed/"]
+tags = ["bin"]
+desc = "Worker daemon composition root: pinned-deck serving with the worker app runtime, durable stores, logs, and signals"
+
 [[complexity]]
 bricks = "*"
 cognitive = 15
@@ -205,6 +211,49 @@ from = "relay"
 to = "log"
 kinds = ["uses"]
 reason = "the relay binary writes its structured JSON-lines log"
+
+[[rule]]
+from = "latticed"
+to = "hosts"
+kinds = ["uses"]
+reason = "the worker daemon composes the node runtime, the worker app runtime, the package cache, and the wasm engine"
+
+[[rule]]
+from = "latticed"
+to = "pairing"
+kinds = ["uses"]
+reason = "the worker daemon loads the validated config snapshot and checks its role"
+
+[[rule]]
+from = "latticed"
+to = "log"
+kinds = ["uses"]
+reason = "the worker daemon writes the local JSON-lines log of 02-logs"
+
+[[rule]]
+from = "latticed"
+to = "net"
+kinds = ["uses"]
+reason = "the worker daemon routes RPC calls over the QUIC connections of its pinned decks"
+
+[[rule]]
+from = "latticed"
+to = "apps"
+kinds = ["uses"]
+reason = "the worker daemon registers the built-in demo app's state schema (DEMO-20)"
+
+[[rule]]
+from = "latticed"
+to = "app-sdk"
+kinds = ["uses"]
+scope = "test"
+reason = "daemon tests encode package, workspace, instance, and project RPC payloads as a deck"
+
+[[rule]]
+from = "latticed"
+to = "sync"
+kinds = ["uses"]
+reason = "the worker daemon serves the runtime's sync owner channels; tests follow /projects and /instances with deck replicas"
 
 [[link]]
 from = "pairing"
@@ -597,3 +646,103 @@ to = "net/identity"
 kinds = ["uses"]
 scope = "test"
 reason = "end-to-end tests sign connect proofs with NodeKey"
+
+[[link]]
+from = "latticed"
+to = "hosts/node"
+kinds = ["uses"]
+reason = "run starts NodeRuntime with NodeOptions::configured and serves NodeHandle::incoming"
+
+[[link]]
+from = "latticed"
+to = "hosts/app-runtime"
+kinds = ["uses"]
+reason = "WorkerRuntime serves each pinned deck; ProjectStore loads the durable project store"
+
+[[link]]
+from = "latticed"
+to = "hosts/package-cache"
+kinds = ["uses"]
+reason = "the package cache opens over FsStore at packages/ (LD-22)"
+
+[[link]]
+from = "latticed"
+to = "hosts/wasm-engine"
+kinds = ["uses"]
+reason = "WasmEngine compiles provisioned runners for the runtime"
+
+[[link]]
+from = "latticed"
+to = "hosts/deck-session"
+kinds = ["uses"]
+scope = "test"
+reason = "the deck-role test client serves pkg.get from DeckPackages"
+
+[[link]]
+from = "latticed"
+to = "pairing"
+kinds = ["uses"]
+reason = "load_config reads the config snapshot; tests write configs with save_config"
+
+[[link]]
+from = "latticed"
+to = "log"
+kinds = ["uses"]
+reason = "lattice_log::init opens the daemon log at start (LD-20)"
+
+[[link]]
+from = "latticed"
+to = "net/link"
+kinds = ["uses"]
+reason = "connections are keyed by the verified deck NodeId"
+
+[[link]]
+from = "latticed"
+to = "net/rpc"
+kinds = ["uses"]
+reason = "each connection dispatches calls through its MethodRouter"
+
+[[link]]
+from = "latticed"
+to = "net/impls"
+kinds = ["uses"]
+reason = "connections and sync channels are QUIC streams of lattice-reliable-quic"
+
+[[link]]
+from = "latticed"
+to = "apps"
+kinds = ["uses"]
+reason = "the demo package supplies its state schema registry (DEMO-20); tests offer the demo and sample packages"
+
+[[link]]
+from = "latticed"
+to = "app-sdk"
+kinds = ["uses"]
+scope = "test"
+reason = "tests encode pkg.inventory, workspace, instance, and project payloads"
+
+[[link]]
+from = "latticed"
+to = "sync/channel"
+kinds = ["uses"]
+reason = "the daemon serves each OwnerChannel driver the runtime accepts and logs SyncChannelError codes"
+
+[[link]]
+from = "latticed"
+to = "sync"
+kinds = ["uses"]
+scope = "test"
+reason = "tests open replica channels and read replica state"
+
+[[link]]
+from = "latticed"
+to = "hosts/package-service"
+kinds = ["uses"]
+reason = "the runtime pump returns the pkg.get Fetch the daemon routes to the offering deck"
+
+[[link]]
+from = "latticed"
+to = "net/identity"
+kinds = ["uses"]
+scope = "test"
+reason = "test helpers read pinned peer ids from NodeKey identities"

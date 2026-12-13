@@ -1,0 +1,119 @@
+//! The startup steps of LD-23, in order, then serving and shutdown.
+
+use crate::args::RunArgs;
+use crate::error::DaemonError;
+use crate::serve;
+use crate::signals::StopSignals;
+use lattice_app_runtime::{ProjectStore, StateSchema, WorkerRuntime};
+use lattice_log::{LOG_DIR_NAME, LogGuard, Stderr};
+use lattice_node::{NodeOptions, NodeRuntime};
+use lattice_package_cache::{FsStore, PackageCache};
+use lattice_pairing::{Config, Role, load_config};
+use lattice_wasm_engine::{EngineLimits, WasmEngine};
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+
+/// Log file component name: the binary's name (LG-1).
+const LOG_COMPONENT: &str = "latticed";
+
+/// The package cache entry of the data dir (LD-22).
+const PACKAGE_DIR: &str = "packages";
+
+/// The worker runtime over the durable package cache.
+pub(crate) type Runtime = WorkerRuntime<FsStore>;
+
+/// Runs the startup steps, serves until a stop signal (`Ok`) or a fatal
+/// failure (`Err`), and flushes the log before returning (LD-18).
+pub(crate) fn run(args: &RunArgs) -> Result<(), DaemonError> {
+    let data_dir = resolve_data_dir(args)?;
+    let config = load_config(&data_dir).map_err(|error| DaemonError::pairing(&error))?;
+    if config.role() != Role::Worker {
+        return Err(DaemonError::role());
+    }
+    let guard = init_log(&data_dir)?;
+    let result = start_and_serve(&data_dir, &config, args.bind);
+    match &result {
+        Ok(()) => tracing::info!("latticed stopped"),
+        Err(error) => tracing::error!(
+            code = error.code(),
+            detail = error.message(),
+            "latticed failed"
+        ),
+    }
+    drop(guard);
+    result
+}
+
+/// LD-1, PAIR-15: `--data-dir`, then the environment.
+fn resolve_data_dir(args: &RunArgs) -> Result<PathBuf, DaemonError> {
+    args.data_dir
+        .clone()
+        .or_else(lattice_pairing::data_dir)
+        .ok_or_else(|| DaemonError::usage("no data dir: pass --data-dir or set LATTICE_DATA_DIR"))
+}
+
+/// Step 2: a log directory or file unusable at start is `latticed.io`
+/// (LD-20, LG-3).
+fn init_log(data_dir: &Path) -> Result<LogGuard, DaemonError> {
+    lattice_log::init(&data_dir.join(LOG_DIR_NAME), LOG_COMPONENT, Stderr::Off)
+        .map_err(|error| DaemonError::io(format!("{}: {error}", error.code())))
+}
+
+/// Steps 3 to 5, then shutdown: connections close before the node stops.
+fn start_and_serve(data_dir: &Path, config: &Config, bind: SocketAddr) -> Result<(), DaemonError> {
+    let runtime = open_runtime(data_dir)?;
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .enable_time()
+        .build()
+        .map_err(|error| DaemonError::io(format!("runtime: {error}")))?;
+    let stop = {
+        let _context = executor.enter();
+        StopSignals::install()?
+    };
+    let options = NodeOptions::configured(data_dir.to_path_buf(), bind);
+    let mut node = NodeRuntime::start(&options).map_err(DaemonError::node)?;
+    tracing::info!(
+        peer = %node.local_id(),
+        bind = %bind,
+        relay = config.relay().is_some(),
+        "latticed started"
+    );
+    let served = serve::serve(&executor, &mut node, runtime, stop);
+    // Dropping the executor drops every connection task first.
+    drop(executor);
+    let closed = node
+        .shutdown()
+        .map_err(|error| DaemonError::io(format!("node shutdown: {error}")));
+    served.and(closed)
+}
+
+/// Step 3: the durable stores load before any connection (LD-15).
+fn open_runtime(data_dir: &Path) -> Result<Runtime, DaemonError> {
+    let store_error =
+        |code: &str, error: &dyn std::fmt::Display| DaemonError::store(format!("{code}: {error}"));
+    let projects =
+        ProjectStore::load(data_dir).map_err(|error| store_error(error.code(), &error))?;
+    let packages = FsStore::open(data_dir.join(PACKAGE_DIR))
+        .map_err(|error| store_error(error.code(), &error))?;
+    let (cache, discarded) =
+        PackageCache::open(packages).map_err(|error| store_error(error.code(), &error))?;
+    for entry in &discarded {
+        tracing::warn!(reason = ?entry.reason(), "package cache entry discarded");
+    }
+    let engine = WasmEngine::new(EngineLimits::default())
+        .map_err(|error| DaemonError::io(format!("wasm engine: {error}")))?;
+    let mut runtime = WorkerRuntime::new(cache, engine)
+        .map_err(|error| DaemonError::io(format!("{}: {error}", error.code())))?;
+    // DEMO-20: the built-in demo app's state schema.
+    runtime.register_schema(
+        lattice_demo_package::APP_ID,
+        StateSchema {
+            schema_version: lattice_demo_package::SCHEMA_VERSION,
+            registry: lattice_demo_package::demo_registry,
+        },
+    );
+    runtime
+        .with_projects(projects)
+        .map_err(|error| DaemonError::io(format!("{}: {error}", error.code())))
+}

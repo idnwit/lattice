@@ -50,6 +50,7 @@ members = [
     "bins/cli",
     "bins/deck",
     "bins/relay",
+    "bins/latticed",
 ]
 
 [workspace.package]

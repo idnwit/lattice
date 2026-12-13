@@ -4103,6 +4103,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "latticed"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "lattice-app-package",
+ "lattice-app-runtime",
+ "lattice-deck-session",
+ "lattice-demo-package",
+ "lattice-link-contract",
+ "lattice-log",
+ "lattice-node",
+ "lattice-package-cache",
+ "lattice-pairing",
+ "lattice-reliable-quic",
+ "lattice-rpc",
+ "lattice-sample-package",
+ "lattice-sync-channel",
+ "lattice-sync-replica",
+ "lattice-sync-state",
+ "lattice-wasm-engine",
+ "lattice-workspace",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
