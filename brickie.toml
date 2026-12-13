@@ -175,6 +175,13 @@ to = "app-sdk"
 kinds = ["uses", "implements"]
 reason = "demo viewers and runners use app-facing view, input, and ABI contracts and implement the guest SDK Runner and Viewer traits"
 
+[[rule]]
+from = "app-sdk"
+to = "net"
+kinds = ["uses"]
+scope = "test"
+reason = "contract tests assert byte bounds against RPC frame limits at compile time"
+
 [[link]]
 from = "pairing"
 to = "net/link"
@@ -490,3 +497,10 @@ from = "apps"
 to = "app-sdk"
 kinds = ["uses", "implements"]
 reason = "demo app builds view trees and decodes input events through app-sdk contracts; its guests implement lattice-app-guest Runner and Viewer"
+
+[[link]]
+from = "app-sdk"
+to = "net/rpc"
+kinds = ["uses"]
+scope = "test"
+reason = "package tests assert PKR-13 and PKR-14 against MAX_FRAME_LEN"

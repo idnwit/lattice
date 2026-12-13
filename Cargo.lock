@@ -3499,6 +3499,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-app-package"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "lattice-rpc",
+ "lattice-wasm-runtime",
+ "lattice-workspace",
+ "postcard",
+ "proptest",
+ "semver",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "lattice-app-service"
 version = "0.1.0"
 dependencies = [
