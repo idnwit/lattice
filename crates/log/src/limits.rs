@@ -25,6 +25,11 @@ pub(crate) const LOG_DEFAULT_LEVEL: Level = Level::INFO;
 /// implementation bound outside the spec's table.
 pub(crate) const LOG_BUFFER_LINES: usize = 1024;
 
+/// Longest a stop waits for the writer to flush, so a stuck output (a full stdout pipe nobody
+/// reads, a hung disk) never hangs the component's exit. An implementation bound outside the
+/// spec's table.
+pub(crate) const LOG_STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Worst-case bytes the writer queue holds: [`LOG_BUFFER_LINES`] full-size lines.
 pub(crate) const LOG_BUFFER_MAX_BYTES: usize = 16 * 1024 * 1024;
 

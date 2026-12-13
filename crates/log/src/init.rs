@@ -1,7 +1,7 @@
 //! Process-wide installation: the subscriber, the writer thread, and the guard.
 
 use crate::InitError;
-use crate::limits::{LOG_BUFFER_LINES, LOG_DEFAULT_LEVEL, Limits};
+use crate::limits::{LOG_BUFFER_LINES, LOG_DEFAULT_LEVEL, LOG_STOP_WAIT, Limits};
 use crate::naming::Component;
 use crate::owner_only;
 use crate::rotate::RotatingFile;
@@ -9,8 +9,9 @@ use crate::sink::LineSink;
 use crate::worker::{self, LineOutput, Msg, StdoutLines};
 use std::io;
 use std::path::Path;
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 use tracing::Dispatch;
 use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::layer::SubscriberExt;
@@ -26,24 +27,56 @@ pub enum Stderr {
     Human,
 }
 
-/// Keeps the writer thread alive. Dropping it flushes accepted lines and stops the thread;
-/// later events are dropped. Hold it until the process exits.
+/// Keeps the writer thread alive. Dropping it (or [`LogGuard::stop`]) flushes accepted lines
+/// and stops the thread, waiting at most `LOG_STOP_WAIT` (2 s); later events are dropped.
+/// Hold it until the process exits.
 #[must_use = "dropping the guard stops writing the log file"]
 pub struct LogGuard {
     tx: SyncSender<Msg>,
+    /// Disconnects when the writer thread ends.
+    done: Receiver<()>,
     worker: Option<JoinHandle<()>>,
+}
+
+impl LogGuard {
+    /// Asks the writer to flush and stop, and waits at most `LOG_STOP_WAIT` for it. Returns
+    /// whether the writer finished; `false` means its output is stuck (a full stdout pipe, a
+    /// hung disk) and the unflushed lines are abandoned so the component can still exit.
+    /// Later calls return at once.
+    pub fn stop(&self) -> bool {
+        let deadline = Instant::now() + LOG_STOP_WAIT;
+        let mut shutdown = Msg::Shutdown;
+        loop {
+            match self.tx.try_send(shutdown) {
+                // Disconnected: the writer already ended.
+                Ok(()) | Err(TrySendError::Disconnected(_)) => break,
+                Err(TrySendError::Full(back)) if Instant::now() < deadline => {
+                    shutdown = back;
+                    thread::sleep(STOP_POLL);
+                }
+                Err(TrySendError::Full(_)) => return false,
+            }
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        !matches!(self.done.recv_timeout(left), Err(RecvTimeoutError::Timeout))
+    }
 }
 
 impl Drop for LogGuard {
     fn drop(&mut self) {
-        // Err: the writer already stopped after its last flush; nothing is left to flush.
-        self.tx.send(Msg::Shutdown).ok();
-        if let Some(worker) = self.worker.take() {
+        let finished = self.stop();
+        if let Some(worker) = self.worker.take()
+            && finished
+        {
             // Err: the writer panicked; its file handle is closed and no lines can be saved.
             worker.join().ok();
         }
+        // Not finished: the stuck writer thread is detached and ends with the process.
     }
 }
+
+/// How often a stop retries handing `Shutdown` to a full queue.
+const STOP_POLL: Duration = Duration::from_millis(1);
 
 /// Installs the process-wide `tracing` subscriber writing JSON lines at `INFO` and above to
 /// `<dir>/<component>.jsonl`, creating `dir` owner-only if absent, with size-based rotation
@@ -138,12 +171,22 @@ fn spawn_writer(
     rx: Receiver<Msg>,
     output: impl LineOutput + Send + 'static,
 ) -> Result<LogGuard, InitError> {
+    let (done_tx, done) = sync_channel::<()>(0);
     let worker = thread::Builder::new()
         .name("lattice-log".to_owned())
-        .spawn(move || worker::run(rx, output))
+        .spawn(move || {
+            worker::run(rx, output);
+            // Ending the thread drops `done_tx`, which is the signal.
+            drop(done_tx);
+        })
         .map_err(InitError::Io)?;
     Ok(LogGuard {
         tx,
+        done,
         worker: Some(worker),
     })
 }
+
+#[cfg(test)]
+#[path = "init_tests.rs"]
+mod tests;
