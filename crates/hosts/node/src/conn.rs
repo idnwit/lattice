@@ -224,11 +224,6 @@ impl NodeChannel {
             .map_err(NodeOpError::Rpc)
     }
 
-    /// Reads and postcard-decodes the next channel message.
-    pub fn read_postcard<T: DeserializeOwned>(&mut self) -> Result<Option<T>, RpcError> {
-        block_on(self.reader.read_postcard())
-    }
-
     /// Reads and postcard-decodes the next channel message with a caller-local deadline.
     pub fn read_postcard_with_timeout<T: DeserializeOwned>(
         &mut self,
