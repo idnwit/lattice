@@ -37,8 +37,9 @@ enum Step {
 /// Explicit async driver of one accepted owner-side sync channel.
 ///
 /// This is not a task and owns no hidden thread. The caller chooses where to
-/// drive or spawn it. It communicates with its [`crate::OwnerService`] only
-/// through the bounded queues created by [`crate::OwnerService::accept_channel`].
+/// drive or spawn it. It communicates with its [`crate::OwnerRouter`] (directly
+/// or inside [`crate::OwnerService`]) only through the bounded queues created
+/// by [`crate::OwnerRouter::accept_channel`].
 pub struct OwnerChannel<S, R> {
     channel: ChannelId,
     writer: ChannelWriter<S>,
