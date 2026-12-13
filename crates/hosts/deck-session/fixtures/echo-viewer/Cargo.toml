@@ -1,0 +1,19 @@
+[package]
+name = "fixture-echo-viewer"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Test fixture only: its own workspace, never a member of the Lattice one.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+lattice-view-tree = { path = "../../../../app-sdk/view-tree" }
+wit-bindgen = "=0.63.0"
+
+[profile.release]
+opt-level = 1
+debug = false
