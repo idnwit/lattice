@@ -65,7 +65,8 @@ impl DeckModel {
                     .directory
                     .get(&instance)
                     .and_then(|record| record.project().cloned());
-                worker.focus = FocusContext::new(Some(instance), project);
+                worker.focus =
+                    FocusContext::new(Some(placement_id.clone()), Some(instance), project);
             }
         }
         Ok(InputRoute::Chrome(chrome))

@@ -1,18 +1,19 @@
 use lattice_view_tree::ViewNode;
 use lattice_workspace::InstanceId;
 
+use crate::link::{LinkState, PaneStaleness};
 use crate::notice::InputNotice;
-use crate::types::{LinkState, WorkerId};
+use crate::types::WorkerId;
 
 /// Title-bar projection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TitleBarFrame {
     worker_title: String,
-    link: LinkState,
+    link: Option<LinkState>,
 }
 
 impl TitleBarFrame {
-    pub(crate) fn new(worker_title: String, link: LinkState) -> Self {
+    pub(crate) fn new(worker_title: String, link: Option<LinkState>) -> Self {
         Self { worker_title, link }
     }
 
@@ -21,9 +22,16 @@ impl TitleBarFrame {
         &self.worker_title
     }
 
-    /// Active worker link state, offline when no worker exists.
-    pub fn link(&self) -> LinkState {
+    /// Active worker link state, `None` when no worker exists.
+    pub fn link(&self) -> Option<&LinkState> {
+        self.link.as_ref()
+    }
+
+    /// FB status-bar copy of the active worker, `None` when no worker exists.
+    pub fn status_copy(&self) -> Option<String> {
         self.link
+            .as_ref()
+            .map(|link| link.status_copy(&self.worker_title))
     }
 }
 
@@ -57,8 +65,8 @@ impl WorkerRailEntry {
     }
 
     /// Link state.
-    pub fn link(&self) -> LinkState {
-        self.link
+    pub fn link(&self) -> &LinkState {
+        &self.link
     }
 
     /// Whether this is the active worker.
@@ -119,10 +127,16 @@ pub enum PlacementContent {
     Empty,
     /// The placement references no live directory record.
     AbsentInstance,
-    /// The directory record exists and is failed.
+    /// The directory record exists and is failed; its last accepted
+    /// main-surface content stays visible (WS-35, WS-42).
     FailedInstance {
         /// Application id resolved through the directory.
         app: String,
+        /// Last accepted main-surface nodes; empty when none exist or the
+        /// last tree was incompatible.
+        nodes: Vec<ViewNode>,
+        /// Unaccepted version of the last tree, whose placeholder stays (WS-43).
+        incompatible: Option<u32>,
     },
     /// The latest compatible-gate result is an unaccepted vocabulary version.
     Incompatible {
@@ -145,6 +159,8 @@ pub struct PlacementFrame {
     instance: InstanceId,
     content: PlacementContent,
     notice: Option<InputNotice>,
+    focused: bool,
+    link: LinkState,
 }
 
 impl PlacementFrame {
@@ -153,13 +169,32 @@ impl PlacementFrame {
         instance: InstanceId,
         content: PlacementContent,
         notice: Option<InputNotice>,
+        focused: bool,
+        link: LinkState,
     ) -> Self {
         Self {
             id,
             instance,
             content,
             notice,
+            focused,
+            link,
         }
+    }
+
+    /// Whether this placement holds the device-local pane focus (WS-27, WS-29).
+    pub fn focused(&self) -> bool {
+        self.focused
+    }
+
+    /// Link state of the worker that owns this placement (WS-13).
+    pub fn link(&self) -> &LinkState {
+        &self.link
+    }
+
+    /// Stale treatment of this placement's content (WS-32, WS-33, WS-45).
+    pub fn staleness(&self) -> PaneStaleness {
+        self.link.staleness()
     }
 
     /// Not-delivered input notice of the referenced instance, if any.

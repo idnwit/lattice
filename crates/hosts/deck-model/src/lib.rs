@@ -4,6 +4,7 @@ mod error;
 mod extract;
 mod frame;
 mod input;
+mod link;
 mod model;
 mod notice;
 mod surface;
@@ -18,6 +19,7 @@ pub use frame::{
     TitleBarFrame, WorkerRailEntry, WorkspaceFrame,
 };
 pub use input::{ChromeInput, InputRoute, ShellInput, ViewerInput};
+pub use link::{LinkMark, LinkPath, LinkState, PaneStaleness};
 pub use model::{DeckModel, ViewTreeApply};
 pub use notice::{InputNotice, NoticeKind};
-pub use types::{LinkState, ShellSurface, WorkerConfig, WorkerId};
+pub use types::{ShellSurface, WorkerConfig, WorkerId};

@@ -10,9 +10,10 @@ use crate::frame::{
     ExtensionFragment, PlacementContent, PlacementFrame, SessionFrame, ShellFrame, TabFrame,
     TitleBarFrame, WorkerRailEntry, WorkspaceFrame,
 };
+use crate::link::LinkState;
 use crate::notice::InputNotice;
 use crate::surface::{declares, eligible, fragment_has_content, project_surface, valid_fragment};
-use crate::types::{FocusContext, InstanceRecord, LinkState, ShellSurface, WorkerConfig, WorkerId};
+use crate::types::{FocusContext, InstanceRecord, ShellSurface, WorkerConfig, WorkerId};
 
 mod route;
 mod viewer;
@@ -197,7 +198,7 @@ impl DeckModel {
                 WorkerRailEntry::new(
                     worker.config.id().clone(),
                     worker.config.title().to_owned(),
-                    worker.config.link(),
+                    worker.config.link().clone(),
                     self.active_worker.as_ref() == Some(worker.config.id()),
                 )
             })
@@ -206,9 +207,7 @@ impl DeckModel {
             .active()
             .map(|worker| worker.config.title().to_owned())
             .unwrap_or_default();
-        let link = self
-            .active()
-            .map_or(LinkState::Offline, |worker| worker.config.link());
+        let link = self.active().map(|worker| worker.config.link().clone());
         let workspace = self.workspace_frame();
         let worker_panel = self.fragments(ShellSurface::WorkerPanel);
         let tools = self.fragments(ShellSurface::Tools);
@@ -277,6 +276,8 @@ impl DeckModel {
                                             placement.instance.clone(),
                                             placement_content(worker, &placement.instance),
                                             worker.notices.get(&placement.instance).cloned(),
+                                            worker.focus.placement() == Some(placement.id.as_str()),
+                                            worker.config.link().clone(),
                                         )
                                     })
                                     .collect(),
@@ -317,25 +318,28 @@ fn placement_content(worker: &WorkerModel, instance: &InstanceId) -> PlacementCo
     let Some(record) = worker.directory.get(instance) else {
         return PlacementContent::AbsentInstance;
     };
+    let viewer = worker.viewers.get(instance);
+    let incompatible = viewer.and_then(|viewer| viewer.incompatible);
+    // An incompatible tree cleared the baseline (VE-20), so no nodes remain.
+    let nodes = viewer
+        .and_then(|viewer| viewer.baseline.as_ref())
+        .and_then(|tree| project_surface(tree, ShellSurface::Main).ok())
+        .filter(|nodes| fragment_has_content(nodes));
     if record.phase() == crate::types::InstancePhase::Failed {
         return PlacementContent::FailedInstance {
             app: record.app().to_owned(),
+            nodes: nodes.unwrap_or_default(),
+            incompatible,
         };
     }
-    let Some(viewer) = worker.viewers.get(instance) else {
-        return PlacementContent::Empty;
-    };
-    if let Some(vocabulary_version) = viewer.incompatible {
+    if let Some(vocabulary_version) = incompatible {
         return PlacementContent::Incompatible { vocabulary_version };
     }
-    let Some(tree) = viewer.baseline.as_ref() else {
-        return PlacementContent::Empty;
-    };
-    match project_surface(tree, ShellSurface::Main) {
-        Ok(nodes) if fragment_has_content(&nodes) => PlacementContent::Ready {
+    match nodes {
+        Some(nodes) => PlacementContent::Ready {
             app: record.app().to_owned(),
             nodes,
         },
-        _ => PlacementContent::Empty,
+        None => PlacementContent::Empty,
     }
 }

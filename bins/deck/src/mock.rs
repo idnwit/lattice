@@ -1,7 +1,7 @@
 //! Deterministic mock viewer and host-side input pump.
 
 use lattice_deck_model::{
-    DeckInputError, DeckModel, InputRoute, LinkState, ShellInput, WorkerConfig, WorkerId,
+    DeckInputError, DeckModel, InputRoute, LinkPath, LinkState, ShellInput, WorkerConfig, WorkerId,
 };
 use lattice_input_events::{InputEvent, InputEventRecord, decode_event};
 use lattice_view_tree::{Tone, ViewNode, ViewTree, Widget, encode_tree};
@@ -125,7 +125,11 @@ impl<V: Viewer> MockHost<V> {
         model.upsert_worker(WorkerConfig::new(
             worker.clone(),
             "mock-worker",
-            LinkState::Direct,
+            // The in-process mock has no transport, so no RTT is measured.
+            LinkState::Connected {
+                path: LinkPath::Direct,
+                rtt_ms: 0,
+            },
         ));
         model
             .ingest_workspace(&worker, &workspace())

@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use lattice_deck_model::{LinkState, ShellInput, WorkerRailEntry};
+use lattice_deck_model::{LinkMark, LinkState, ShellInput, WorkerRailEntry};
 use nsh_core::prelude::*;
 
 use crate::style::{FOCUS_BAR, HAIRLINE, body, hrow, label, meta, spacer};
@@ -10,27 +10,31 @@ use crate::tokens::{color, opacity, radius, row, space, state, typo};
 use crate::tree::Delivery;
 
 /// A state glyph: shape and hue together, never hue alone.
-pub(crate) fn state_glyph(link: LinkState) -> Text {
-    let (glyph, tint) = match link {
-        LinkState::Direct => ("●", state::ONLINE),
-        LinkState::Relay => ("○", state::RELAY),
-        LinkState::Connecting => ("▬", state::WAITING),
-        LinkState::Error => ("■", state::ERROR),
+pub(crate) fn state_glyph(link: &LinkState) -> Text {
+    mark_glyph(link.mark())
+}
+
+fn mark_glyph(mark: LinkMark) -> Text {
+    let (glyph, tint) = match mark {
+        LinkMark::FilledDot => ("●", color::STATUS_LIVE),
+        LinkMark::HollowRing => ("○", color::STATUS_LIVE),
+        LinkMark::Bar => ("▮", color::STATUS_WAIT),
+        LinkMark::ErrorSquare => ("■", color::STATUS_ALERT),
         // tokens.json names the offline shape `ring-dim`: a dotted ring keeps
         // it shape-distinct from the solid relay ring while using only the
         // existing offline hue token.
-        LinkState::Offline => ("◌", state::OFFLINE),
+        LinkMark::DimRing => ("◌", state::OFFLINE),
     };
     meta(glyph).text_color(tint)
 }
 
 /// Alert glyph of not-delivered notices: the error square in the alert hue.
 pub(crate) fn alert_glyph() -> Text {
-    state_glyph(LinkState::Error)
+    mark_glyph(LinkMark::ErrorSquare)
 }
 
 /// Title bar with global identity and active-worker link context.
-pub(crate) fn title_bar(worker: String, link: LinkState) -> View {
+pub(crate) fn title_bar(worker: String, link: Option<LinkState>) -> View {
     hrow(space::SP_3)
         .flex_none()
         .h(px(row::ROW_MD))
@@ -54,11 +58,12 @@ pub(crate) fn title_bar(worker: String, link: LinkState) -> View {
         )
         .child(meta(format!("/ {worker}")))
         .child(spacer())
-        .child(
-            hrow(space::SP_2)
-                .child(state_glyph(link))
+        .child(match link {
+            Some(link) => hrow(space::SP_2)
+                .child(state_glyph(&link))
                 .child(meta(link.label()).text_color(color::FG_MUTED)),
-        )
+            None => view(),
+        })
 }
 
 pub(crate) fn worker_row(
@@ -150,9 +155,9 @@ pub(crate) fn empty_state(title: &'static str, detail: &'static str) -> View {
         .child(meta(detail))
 }
 
-/// Status bar shell. It is always visible; the link glyph and label follow
-/// the reactive link state.
-pub(crate) fn status_bar(link: impl IntoReactive<LinkState>) -> View {
+/// Status bar shell. It is always visible; the link glyph and FB status-bar
+/// copy follow the reactive link state.
+pub(crate) fn status_bar(link: impl IntoReactive<Option<(LinkState, String)>>) -> View {
     let link = link.into_reactive();
     let glyph_link = link.clone();
     hrow(space::SP_3)
@@ -162,10 +167,13 @@ pub(crate) fn status_bar(link: impl IntoReactive<LinkState>) -> View {
         .bg(color::BG_1)
         .border_t(px(HAIRLINE))
         .border_color(color::LINE)
-        .child(dynamic(move || {
-            state_glyph(glyph_link.get()).into_element()
+        .child(dynamic(move || match glyph_link.get() {
+            Some((link, _)) => state_glyph(&link).into_element(),
+            None => view().into_element(),
         }))
-        .child(dynamic(move || meta(link.get().label()).into_element()))
+        .child(dynamic(move || {
+            meta(link.get().map(|(_, copy)| copy).unwrap_or_default()).into_element()
+        }))
 }
 
 /// Section label used inside extension panels.

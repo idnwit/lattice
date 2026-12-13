@@ -6,8 +6,8 @@ use lattice_view_tree::{DiffOp, Tone, ViewNode, ViewTree, Widget, encode_tree};
 use lattice_workspace::InstanceId;
 
 use crate::{
-    ChromeInput, DeckInputError, DeckModel, LinkState, PlacementContent, ShellInput, ShellSurface,
-    ViewTreeApply, ViewerInput, WorkerConfig, WorkerId,
+    ChromeInput, DeckInputError, DeckModel, LinkPath, LinkState, PaneStaleness, PlacementContent,
+    ShellInput, ShellSurface, ViewTreeApply, ViewerInput, WorkerConfig, WorkerId,
 };
 
 const IID: &str = "0123456789abcdef0123456789abcdef";
@@ -96,6 +96,28 @@ fn workspace() -> Node {
     )
 }
 
+fn direct() -> LinkState {
+    LinkState::Connected {
+        path: LinkPath::Direct,
+        rtt_ms: 18,
+    }
+}
+
+fn relay() -> LinkState {
+    LinkState::Connected {
+        path: LinkPath::Relay {
+            host: "relay.example".to_owned(),
+        },
+        rtt_ms: 64,
+    }
+}
+
+fn offline() -> LinkState {
+    LinkState::Offline {
+        code: "reliable.unreachable",
+    }
+}
+
 fn worker_id() -> WorkerId {
     WorkerId::new("worker-a").expect("valid worker id")
 }
@@ -107,11 +129,7 @@ fn instance() -> InstanceId {
 fn model() -> DeckModel {
     let mut model = DeckModel::default();
     let worker = worker_id();
-    model.upsert_worker(WorkerConfig::new(
-        worker.clone(),
-        "build-01",
-        LinkState::Direct,
-    ));
+    model.upsert_worker(WorkerConfig::new(worker.clone(), "build-01", direct()));
     model
         .ingest_workspace(&worker, &workspace())
         .expect("workspace fixture is valid");
@@ -396,11 +414,7 @@ fn enabled_press_and_submit_encode_canonical_viewer_events() {
 fn chrome_worker_selection_is_device_local() {
     let mut model = model();
     let second = WorkerId::new("worker-b").expect("valid worker id");
-    model.upsert_worker(WorkerConfig::new(
-        second.clone(),
-        "laptop",
-        LinkState::Relay,
-    ));
+    model.upsert_worker(WorkerConfig::new(second.clone(), "laptop", relay()));
     let routed = model.route_input(ShellInput::Chrome(ChromeInput::SelectWorker(second)));
     assert!(matches!(routed, Ok(crate::InputRoute::Chrome(_))));
     let frame = model.shell_frame();
@@ -488,11 +502,7 @@ fn press(iid: &str, surface: ShellSurface, key: &str) -> ShellInput {
 fn model_with_directory(directory: Node) -> DeckModel {
     let mut model = DeckModel::default();
     let worker = worker_id();
-    model.upsert_worker(WorkerConfig::new(
-        worker.clone(),
-        "build-01",
-        LinkState::Direct,
-    ));
+    model.upsert_worker(WorkerConfig::new(worker.clone(), "build-01", direct()));
     model
         .ingest_workspace(&worker, &workspace())
         .expect("workspace fixture is valid");
@@ -517,13 +527,29 @@ fn set_link_updates_only_the_link_and_preserves_all_worker_state() {
         .clone();
 
     model
-        .set_link(&worker_id(), LinkState::Relay)
+        .set_link(&worker_id(), relay())
         .expect("worker exists");
 
     let after = model.shell_frame();
-    assert_eq!(after.title_bar().link(), LinkState::Relay);
+    assert_eq!(after.title_bar().link(), Some(&relay()));
     assert_eq!(model.viewer_baseline(&instance()), Some(&baseline));
-    assert_eq!(after.workspace(), before.workspace());
+    // Placements carry the link for their stale treatment (WS-32); every
+    // other placement field is unchanged.
+    let placements = |frame: &crate::ShellFrame| {
+        frame.workspace().sessions()[0].tabs()[0]
+            .placements()
+            .iter()
+            .map(|p| {
+                (
+                    p.id().to_owned(),
+                    p.content().clone(),
+                    p.notice().cloned(),
+                    p.focused(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(placements(&after), placements(&before));
     assert_eq!(after.tools_panel(), before.tools_panel());
     assert_eq!(after.worker_panel(), before.worker_panel());
     assert_eq!(after.status_bar(), before.status_bar());
@@ -531,7 +557,7 @@ fn set_link_updates_only_the_link_and_preserves_all_worker_state() {
     assert_eq!(
         model.set_link(
             &WorkerId::new("missing").expect("valid worker id"),
-            LinkState::Direct
+            direct()
         ),
         Err(crate::DeckModelError::UnknownWorker)
     );
@@ -554,7 +580,7 @@ fn reupserting_a_worker_merges_metadata_without_wiping_state() {
 
     let frame = model.shell_frame();
     assert_eq!(frame.title_bar().worker_title(), "renamed");
-    assert_eq!(frame.title_bar().link(), LinkState::Connecting);
+    assert_eq!(frame.title_bar().link(), Some(&LinkState::Connecting));
     assert_eq!(model.viewer_baseline(&instance()), Some(&baseline));
     assert!(matches!(
         frame.workspace().sessions()[0].tabs()[0].placements()[0].content(),
@@ -566,13 +592,21 @@ fn reupserting_a_worker_merges_metadata_without_wiping_state() {
 fn unusable_link_refuses_viewer_input_and_usable_link_admits_it() {
     let mut model = model();
     apply_demo(&mut model);
-    for link in [LinkState::Offline, LinkState::Error, LinkState::Connecting] {
-        model.set_link(&worker_id(), link).expect("worker exists");
+    for link in [offline(), LinkState::Asleep, LinkState::Connecting] {
+        model
+            .set_link(&worker_id(), link.clone())
+            .expect("worker exists");
         let got = model.route_input(press(IID, ShellSurface::Main, "press"));
         assert_eq!(got, Err(DeckInputError::LinkUnusable), "link={link:?}");
     }
-    for link in [LinkState::Direct, LinkState::Relay] {
-        model.set_link(&worker_id(), link).expect("worker exists");
+    // WS-44: a stalled link keeps input flowing.
+    let stalled = LinkState::Stalled {
+        path: LinkPath::Direct,
+    };
+    for link in [direct(), relay(), stalled] {
+        model
+            .set_link(&worker_id(), link.clone())
+            .expect("worker exists");
         let got = model.route_input(press(IID, ShellSurface::Main, "press"));
         assert!(
             matches!(got, Ok(crate::InputRoute::Viewer { .. })),
@@ -804,7 +838,7 @@ fn refused_input_leaves_a_notice_until_dismissed() {
     let mut model = model();
     apply_demo(&mut model);
     model
-        .set_link(&worker_id(), LinkState::Offline)
+        .set_link(&worker_id(), offline())
         .expect("worker exists");
     assert_eq!(
         model.route_input(submit(IID, "")),
@@ -817,7 +851,7 @@ fn refused_input_leaves_a_notice_until_dismissed() {
 
     // The notice survives a reconnect (FB-13).
     model
-        .set_link(&worker_id(), LinkState::Direct)
+        .set_link(&worker_id(), direct())
         .expect("worker exists");
     assert!(placement_notice(&model).is_some());
 
@@ -867,4 +901,151 @@ fn accepted_input_and_unknown_instances_leave_no_notice() {
             .is_err()
     );
     assert_eq!(model.tracked_notices(), 0);
+}
+
+fn placements(model: &DeckModel) -> Vec<crate::PlacementFrame> {
+    model.shell_frame().workspace().sessions()[0].tabs()[0]
+        .placements()
+        .to_vec()
+}
+
+fn focus(model: &mut DeckModel, placement_id: &str) {
+    model
+        .route_input(ShellInput::Chrome(ChromeInput::FocusPlacement {
+            placement_id: placement_id.to_owned(),
+        }))
+        .expect("placement exists");
+}
+
+#[test]
+fn failed_placement_keeps_its_last_accepted_content() {
+    let mut model = model();
+    apply_tree(&mut model, IID_FAILED, &demo_tree());
+    let PlacementContent::FailedInstance {
+        app,
+        nodes,
+        incompatible,
+    } = placements(&model)[1].content().clone()
+    else {
+        panic!("failed record maps to FailedInstance");
+    };
+    assert_eq!(app, "demo");
+    assert_eq!(incompatible, None);
+    let want = model
+        .surface_nodes(
+            &InstanceId::new(IID_FAILED).expect("valid iid"),
+            ShellSurface::Main,
+        )
+        .expect("accepted main surface");
+    assert_eq!(nodes, want, "WS-35: content stays visible");
+}
+
+#[test]
+fn failed_placement_after_an_incompatible_tree_keeps_only_the_placeholder() {
+    let mut model = model();
+    apply_tree(&mut model, IID_FAILED, &demo_tree());
+    let iid = InstanceId::new(IID_FAILED).expect("valid iid");
+    model
+        .apply_view_tree(&worker_id(), &iid, &[1, 0])
+        .expect("instance is in the directory");
+    assert_eq!(
+        placements(&model)[1].content(),
+        &PlacementContent::FailedInstance {
+            app: "demo".to_owned(),
+            nodes: Vec::new(),
+            incompatible: Some(1),
+        }
+    );
+}
+
+#[test]
+fn incompatible_tree_replaces_ready_content_with_the_placeholder() {
+    let mut model = model();
+    apply_demo(&mut model);
+    model
+        .apply_view_tree(&worker_id(), &instance(), &[1, 0])
+        .expect("instance is in the directory");
+    assert_eq!(
+        placements(&model)[0].content(),
+        &PlacementContent::Incompatible {
+            vocabulary_version: 1
+        },
+        "VE-18 and VE-20: no stale Ready content"
+    );
+}
+
+#[test]
+fn exactly_the_focused_placement_carries_the_focus_flag() {
+    let mut model = model();
+    assert!(placements(&model).iter().all(|p| !p.focused()));
+    focus(&mut model, "p-failed");
+    let focused: Vec<_> = placements(&model)
+        .iter()
+        .filter(|p| p.focused())
+        .map(|p| p.id().to_owned())
+        .collect();
+    assert_eq!(focused, ["p-failed"]);
+    focus(&mut model, "p-live");
+    let focused: Vec<_> = placements(&model)
+        .iter()
+        .filter(|p| p.focused())
+        .map(|p| p.id().to_owned())
+        .collect();
+    assert_eq!(focused, ["p-live"]);
+}
+
+#[test]
+fn stale_links_keep_pane_content_and_focus_with_a_stale_treatment() {
+    let mut model = model();
+    apply_demo(&mut model);
+    focus(&mut model, "p-live");
+    let live = placements(&model);
+    assert_eq!(live[0].staleness(), PaneStaleness::Live);
+    let cases = [
+        (
+            LinkState::Stalled {
+                path: LinkPath::Direct,
+            },
+            PaneStaleness::Stalled,
+        ),
+        (offline(), PaneStaleness::Offline),
+        (LinkState::Connecting, PaneStaleness::Offline),
+        (LinkState::Asleep, PaneStaleness::Offline),
+    ];
+    for (link, want) in cases {
+        model
+            .set_link(&worker_id(), link.clone())
+            .expect("worker exists");
+        let stale = placements(&model);
+        for (before, after) in live.iter().zip(&stale) {
+            assert_eq!(after.staleness(), want, "case={link:?}");
+            assert_eq!(after.link(), &link, "case={link:?}");
+            assert_eq!(after.content(), before.content(), "case={link:?}");
+            assert_eq!(after.focused(), before.focused(), "case={link:?}");
+        }
+    }
+}
+
+#[test]
+fn title_bar_carries_the_feedback_status_copy() {
+    let mut model = model();
+    assert_eq!(
+        model.shell_frame().title_bar().status_copy().as_deref(),
+        Some("build-01 · direct · 18ms")
+    );
+    model
+        .set_link(&worker_id(), offline())
+        .expect("worker exists");
+    let frame = model.shell_frame();
+    assert_eq!(
+        frame.title_bar().link().map(LinkState::label),
+        Some("offline")
+    );
+    assert_eq!(
+        frame.title_bar().status_copy().as_deref(),
+        Some("build-01 · reconnecting · reliable.unreachable")
+    );
+    let empty = DeckModel::default().shell_frame();
+    assert_eq!(empty.title_bar().link(), None);
+    assert_eq!(empty.title_bar().status_copy(), None);
 }
