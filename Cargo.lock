@@ -3489,6 +3489,7 @@ dependencies = [
 name = "lattice-app-host"
 version = "0.1.0"
 dependencies = [
+ "lattice-demo-package",
  "lattice-sync-owner",
  "lattice-sync-state",
  "lattice-wasm-engine",
