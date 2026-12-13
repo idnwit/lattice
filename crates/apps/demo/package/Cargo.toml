@@ -1,0 +1,19 @@
+[package]
+name = "lattice-demo-package"
+description = "Committed runner and viewer components of the built-in demo app"
+readme = "README.md"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+include = ["src/**", "components/*.component.wasm", "README.md"]
+
+[dependencies]
+lattice-demo-common.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

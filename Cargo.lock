@@ -2226,6 +2226,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-demo-package"
+version = "0.1.0"
+dependencies = [
+ "lattice-demo-common",
+ "serde_json",
+]
+
+[[package]]
 name = "lattice-demo-runner"
 version = "0.1.0"
 dependencies = [
