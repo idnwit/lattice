@@ -82,7 +82,7 @@ impl HybridEngine {
     }
 
     pub(crate) fn start(&mut self, now: Duration) {
-        if self.relay_started {
+        if self.relay_started || !self.relay_enabled {
             return;
         }
         self.relay_started = true;

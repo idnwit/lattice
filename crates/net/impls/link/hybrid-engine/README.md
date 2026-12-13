@@ -10,7 +10,7 @@ Node-wide sans-IO hybrid peer-link engine.
 - Encrypted per-chain ping/pong: latency measurement, NAT keepalive and punch probe in one frame (CX-6), same-chain pong answers (CX-7), monotonic saturating-nanosecond timestamps (CX-55).
 - Per-chain liveness and smoothed-RTT measurement, direct-chain down detection and relay fallback (CX-23), RTT path selection with margin and holddown hysteresis (CX-8, CX-21).
 - Per-peer connection states `Connecting`/`Up`/`Stalled`/`Lost` driven by confirmed traffic (CX-9), published only on transitions.
-- Eager relay-client registration, discovery and forwarding for the one configured relay endpoint (CX-62), independent of peer initiation.
+- Eager relay-client registration, discovery and forwarding for the one configured relay endpoint (CX-62), independent of peer initiation. `HybridEngine::without_relay` builds an engine with no relay endpoint (PAIR-39): it never registers, discovers, or forwards, and peers connect over direct chains only.
 - Binary addr-exchange over the authenticated session: exact-parsing private codec, bounded to `MAX_ADDR_CHAINS` (16), with own chains built from caller-supplied local addresses, the relay-observed external endpoint (CX-30) and the relayed chain at the configured relay.
 - Runtime-learned direct candidates and authenticated INIT arrival-route evidence layered over the externally supplied chain set (CX-47, CX-56), authenticated hole punching where the encrypted ping is the punch, and the `punching` direct-chain state.
 - Deterministic chain failover during initiation: later viable chains are tried in order when earlier ones exhaust their bounded retry budget.

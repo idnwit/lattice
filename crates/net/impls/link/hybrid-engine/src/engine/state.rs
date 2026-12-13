@@ -275,6 +275,9 @@ pub struct HybridEngine {
     pub(crate) local: NodeId,
     pub(crate) key: Arc<NodeKey>,
     pub(crate) relay_client: RelayClientEngine<NodeId, BoxedRelaySigner>,
+    /// Whether a relay endpoint is configured; `false` keeps the relay
+    /// client idle for the engine's life (PAIR-39).
+    pub(crate) relay_enabled: bool,
     pub(crate) relay_started: bool,
     /// Monotonic time a rejected or otherwise disconnected relay registration
     /// may be restarted on the relay client's connect-retry budget (CX-62).
@@ -309,6 +312,7 @@ impl fmt::Debug for HybridEngine {
         f.debug_struct("HybridEngine")
             .field("local", &self.local)
             .field("relay_client", &self.relay_client)
+            .field("relay_enabled", &self.relay_enabled)
             .field("relay_started", &self.relay_started)
             .field("noise", &self.noise)
             .field("pins", &self.pins)

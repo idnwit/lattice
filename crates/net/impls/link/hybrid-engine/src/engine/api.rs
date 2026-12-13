@@ -26,17 +26,43 @@ impl HybridEngine {
     where
         E: FnMut() -> HybridEntropy + Send + 'static,
     {
+        let mut engine = Self::build(key, config.relay, true, entropy);
+        // CX-62: a configured relay is node connectivity infrastructure, not a
+        // peer-initiated side effect. Queue registration eagerly even before
+        // pins, chains, or outbound session attempts exist.
+        engine.start(Duration::ZERO);
+        engine
+    }
+
+    /// Creates an engine with no relay endpoint (PAIR-39): it never
+    /// registers, discovers, or forwards through a relay, so peers connect
+    /// over direct chains only. `entropy` is as for [`Self::from_key`].
+    #[must_use]
+    pub fn without_relay<E>(key: NodeKey, entropy: E) -> Self
+    where
+        E: FnMut() -> HybridEntropy + Send + 'static,
+    {
+        // The unspecified address is never a datagram source, so relay
+        // routing never matches it; `relay_enabled` keeps the client idle.
+        Self::build(key, SocketAddr::from(([0, 0, 0, 0], 0)), false, entropy)
+    }
+
+    fn build<E>(key: NodeKey, relay: SocketAddr, relay_enabled: bool, entropy: E) -> Self
+    where
+        E: FnMut() -> HybridEntropy + Send + 'static,
+    {
         let key = Arc::new(key);
         let local = key.node_id();
         let signer_key = Arc::clone(&key);
-        let mut engine = Self {
+        Self {
             local,
             key,
             relay_client: RelayClientEngine::new(
                 local,
-                config.relay,
+                relay,
                 BoxedRelaySigner::new(move |nonce| sign_relay_proof(&signer_key, nonce)),
             ),
+            relay_enabled,
             relay_started: false,
             relay_retry_at: None,
             local_addrs: Vec::new(),
@@ -51,12 +77,7 @@ impl HybridEngine {
             next_hello_counter: 0,
             boot: 0,
             now: Duration::ZERO,
-        };
-        // CX-62: a configured relay is node connectivity infrastructure, not a
-        // peer-initiated side effect. Queue registration eagerly even before
-        // pins, chains, or outbound session attempts exist.
-        engine.start(Duration::ZERO);
-        engine
+        }
     }
 
     /// Local node identity.
