@@ -11,7 +11,9 @@ use lattice_app_package::PackageId;
 pub enum StoreEntry {
     /// An item whose name is exactly the text form of a package identifier.
     Package(PackageId),
-    /// Any other item, such as a leftover temporary file.
+    /// A temporary file this store left behind, such as after a crash.
+    Temp(String),
+    /// Any other item: not written by the cache and never removed (PP-54).
     Foreign(String),
 }
 

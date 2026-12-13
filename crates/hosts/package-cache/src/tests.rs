@@ -341,3 +341,75 @@ fn storage_failure_leaves_the_index_unchanged() {
     assert!(cache.is_empty());
     assert_eq!(cache.bytes(), 0);
 }
+
+/// A store whose reads fail with a transient I/O error while
+/// `failing_reads` is nonzero, counting down.
+struct FlakyReads {
+    inner: MemoryStore,
+    honest_reads: usize,
+    failing_reads: usize,
+}
+
+impl PackageStore for FlakyReads {
+    fn list(&mut self) -> io::Result<Vec<StoreEntry>> {
+        self.inner.list()
+    }
+    fn read(&mut self, id: &PackageId, limit: usize) -> io::Result<Vec<u8>> {
+        if let Some(left) = self.honest_reads.checked_sub(1) {
+            self.honest_reads = left;
+            return self.inner.read(id, limit);
+        }
+        if let Some(left) = self.failing_reads.checked_sub(1) {
+            self.failing_reads = left;
+            return Err(io::Error::other("transient"));
+        }
+        self.inner.read(id, limit)
+    }
+    fn write(&mut self, id: &PackageId, bytes: &[u8]) -> io::Result<()> {
+        self.inner.write(id, bytes)
+    }
+    fn remove(&mut self, entry: &StoreEntry) -> io::Result<()> {
+        self.inner.remove(entry)
+    }
+}
+
+#[test]
+fn unreadable_item_on_open_stays_stored_and_unavailable() {
+    let (a, a_bytes) = pane("dev.lattice.a", "1.0.0");
+    let mut inner = MemoryStore::new();
+    inner.write(&a, &a_bytes).expect("write");
+    let store = FlakyReads {
+        inner,
+        honest_reads: 0,
+        failing_reads: 1,
+    };
+    let (cache, discarded) = PackageCache::open(store).expect("open");
+    assert_eq!(discarded.len(), 1);
+    assert_eq!(discarded[0].reason(), DiscardReason::Unreadable);
+    assert!(cache.get(&a).is_none(), "PP-55: unavailable");
+
+    let (reopened, discarded) = PackageCache::open(cache.into_store()).expect("reopen");
+    assert!(discarded.is_empty());
+    assert!(reopened.get(&a).is_some(), "PP-55: the file stayed on disk");
+}
+
+#[test]
+fn transient_read_error_keeps_the_stored_bytes() {
+    let (a, a_bytes) = pane("dev.lattice.a", "1.0.0");
+    let mut inner = MemoryStore::new();
+    inner.write(&a, &a_bytes).expect("write");
+    let store = FlakyReads {
+        inner,
+        honest_reads: 1,
+        failing_reads: 1,
+    };
+    let (mut cache, _) = PackageCache::open(store).expect("open");
+    let refused = cache.read(&a);
+    assert!(
+        matches!(refused, Err(CacheError::Storage(_))),
+        "{refused:?}"
+    );
+    assert!(cache.get(&a).is_none(), "PP-55: unavailable");
+    let (mut reopened, _) = PackageCache::open(cache.into_store()).expect("reopen");
+    assert_eq!(reopened.read(&a).expect("read"), Some(a_bytes));
+}

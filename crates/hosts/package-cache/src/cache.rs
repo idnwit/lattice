@@ -48,8 +48,10 @@ pub enum Installed {
 /// Why [`PackageCache::open`] discarded one stored item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiscardReason {
-    /// The item name is not a package identifier.
+    /// The item is not the cache's; it stays untouched (PP-54).
     Foreign,
+    /// The item is a leftover temporary file; it is removed.
+    Temp,
     /// The store failed to read the item.
     Unreadable,
     /// The bytes fail verification for the identifier they are named by.
@@ -60,7 +62,17 @@ pub enum DiscardReason {
     Full(CacheBound),
 }
 
-/// One stored item that [`PackageCache::open`] removed instead of indexing.
+impl DiscardReason {
+    /// Whether open removes the item (PP-54): only temporary files and
+    /// package files that fail an install check. Foreign and unreadable
+    /// items stay stored (PP-55).
+    pub fn removes(self) -> bool {
+        !matches!(self, Self::Foreign | Self::Unreadable)
+    }
+}
+
+/// One stored item that [`PackageCache::open`] did not index; it is removed
+/// exactly when [`DiscardReason::removes`] holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Discarded {
     entry: StoreEntry,
@@ -92,8 +104,9 @@ pub struct PackageCache<S> {
 impl<S: PackageStore> PackageCache<S> {
     /// Opens a cache over `store` and rebuilds the index from it (PP-9).
     ///
-    /// Every stored item is re-verified. Items that fail are removed from
-    /// the store and returned, so the cache holds only valid packages.
+    /// Every stored item is re-verified. Items that are not indexed are
+    /// returned; only temporary files and packages failing an install check
+    /// are removed from the store (PP-54, PP-55).
     ///
     /// # Errors
     ///
@@ -114,10 +127,12 @@ impl<S: PackageStore> PackageCache<S> {
         let mut discarded = Vec::new();
         for entry in entries {
             if let Err(reason) = cache.restore(&entry) {
-                // A failed removal leaves the item outside the index; the
-                // next write of that name replaces it, and the next open
-                // retries the removal.
-                let _ignored = cache.store.remove(&entry);
+                if reason.removes() {
+                    // A failed removal leaves the item outside the index;
+                    // the next write of that name replaces it, and the next
+                    // open retries the removal.
+                    let _ignored = cache.store.remove(&entry);
+                }
                 discarded.push(Discarded { entry, reason });
             }
         }
@@ -126,8 +141,10 @@ impl<S: PackageStore> PackageCache<S> {
 
     /// Re-verifies one stored item and indexes it.
     fn restore(&mut self, entry: &StoreEntry) -> Result<(), DiscardReason> {
-        let StoreEntry::Package(id) = entry else {
-            return Err(DiscardReason::Foreign);
+        let id = match entry {
+            StoreEntry::Package(id) => id,
+            StoreEntry::Temp(_) => return Err(DiscardReason::Temp),
+            StoreEntry::Foreign(_) => return Err(DiscardReason::Foreign),
         };
         let bytes = self
             .store
@@ -176,23 +193,29 @@ impl<S: PackageStore> PackageCache<S> {
     ///
     /// # Errors
     ///
-    /// [`CacheError::Storage`] when the store fails, or
-    /// [`CacheError::Invalid`] when the bytes no longer hash to `id`. Either
-    /// way the package leaves the cache and becomes unavailable (PP-10).
+    /// [`CacheError::Storage`] when the store fails, keeping the stored
+    /// bytes (PP-55), or [`CacheError::Invalid`] when the bytes no longer
+    /// hash to `id`, removing them. Either way the package leaves the index
+    /// and becomes unavailable (PP-10).
     pub fn read(&mut self, id: &PackageId) -> Result<Option<Vec<u8>>, CacheError> {
         if self.index.get(id).is_none() {
             return Ok(None);
         }
-        let checked = match self.store.read(id, MAX_PACKAGE_BYTES) {
-            Ok(bytes) if PackageId::of_bytes(&bytes) == *id => return Ok(Some(bytes)),
-            Ok(_) => CacheError::Invalid(PackageError::HashMismatch),
-            Err(error) => CacheError::Storage(error),
-        };
-        self.index.forget(id);
-        // The package already left the index; a failed removal leaves a
-        // file that the next open re-verifies and discards.
-        let _ignored = self.store.remove(&StoreEntry::Package(*id));
-        Err(checked)
+        match self.store.read(id, MAX_PACKAGE_BYTES) {
+            Ok(bytes) if PackageId::of_bytes(&bytes) == *id => Ok(Some(bytes)),
+            Err(error) => {
+                // PP-55: unreadable bytes stay stored for the next open.
+                self.index.forget(id);
+                Err(CacheError::Storage(error))
+            }
+            Ok(_) => {
+                self.index.forget(id);
+                // The package already left the index; a failed removal
+                // leaves a file that the next open re-verifies and removes.
+                let _ignored = self.store.remove(&StoreEntry::Package(*id));
+                Err(CacheError::Invalid(PackageError::HashMismatch))
+            }
+        }
     }
 
     /// The distinct inventory identifiers not cached yet, to request through
