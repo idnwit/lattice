@@ -386,11 +386,11 @@ fn unreadable_item_on_open_stays_stored_and_unavailable() {
     let (cache, discarded) = PackageCache::open(store).expect("open");
     assert_eq!(discarded.len(), 1);
     assert_eq!(discarded[0].reason(), DiscardReason::Unreadable);
-    assert!(cache.get(&a).is_none(), "PP-55: unavailable");
+    assert!(cache.get(&a).is_none(), "PP-57: unavailable");
 
     let (reopened, discarded) = PackageCache::open(cache.into_store()).expect("reopen");
     assert!(discarded.is_empty());
-    assert!(reopened.get(&a).is_some(), "PP-55: the file stayed on disk");
+    assert!(reopened.get(&a).is_some(), "PP-57: the file stayed on disk");
 }
 
 #[test]
@@ -409,7 +409,7 @@ fn transient_read_error_keeps_the_stored_bytes() {
         matches!(refused, Err(CacheError::Storage(_))),
         "{refused:?}"
     );
-    assert!(cache.get(&a).is_none(), "PP-55: unavailable");
+    assert!(cache.get(&a).is_none(), "PP-57: unavailable");
     let (mut reopened, _) = PackageCache::open(cache.into_store()).expect("reopen");
     assert_eq!(reopened.read(&a).expect("read"), Some(a_bytes));
 }

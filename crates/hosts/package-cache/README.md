@@ -23,11 +23,11 @@ version selection: the `pkg` services and the reconciler drive it.
 - [`PackageCache::open`] rebuilds the index from the store (PP-9). It
   re-verifies every item in name order and returns each item it does not
   index as a [`Discarded`]. It removes only leftover temporary files and
-  package files that fail an install check (PP-54); foreign items and
-  unreadable packages stay stored (PP-55).
+  package files that fail an install check (PP-56); foreign items and
+  unreadable packages stay stored (PP-57).
 - [`PackageCache::read`] returns cached bytes for `pkg.get` after
   re-checking their hash (PKR-11). Bytes that fail are removed; a read
-  error only drops the package from the index (PP-55).
+  error only drops the package from the index (PP-57).
 - [`PackageCache::missing`] answers PP-13: the inventory identifiers not
   cached yet, or [`CacheBound::Packages`] when caching them all would
   exceed the packages bound (PKR-9 `cache_full`).
@@ -46,9 +46,9 @@ Every [`CacheError`] has a stable [`code`](CacheError::code).
 ```
 
 [`FsStore::open`] marks a missing or empty directory and refuses any
-other unmarked one (PP-52), so a misconfigured path is never touched. It
+other unmarked one (PP-54), so a misconfigured path is never touched. It
 holds an exclusive lock on the marker until it drops; a second opener
-gets [`CacheError::Locked`] (PP-53). Only regular files with UTF-8 names
+gets [`CacheError::Locked`] (PP-55). Only regular files with UTF-8 names
 can be the cache's; symlinks, directories, and other names are foreign.
 A write creates the temporary file exclusively, writes and fsyncs it,
 renames it over the final name, then fsyncs the directory.

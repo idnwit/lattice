@@ -13,7 +13,7 @@ use crate::store::{PackageStore, StoreEntry};
 /// Temporary-name attempts before a write gives up.
 const TEMP_ATTEMPTS: u32 = 16;
 
-/// The cache marker file name (PP-52).
+/// The cache marker file name (PP-54).
 const MARKER_FILE: &str = ".lattice-package-cache";
 
 /// The cache marker content: the format version of this layout.
@@ -26,7 +26,7 @@ const MARKER_CONTENT: &[u8] = b"lattice-package-cache 1\n";
 /// final name, and the directory is fsynced. A crash leaves either the old
 /// state or the whole file, plus at most a temporary file that the next
 /// [`crate::PackageCache::open`] removes. The store holds an exclusive lock
-/// on its marker file until it drops (PP-53).
+/// on its marker file until it drops (PP-55).
 #[derive(Debug)]
 pub struct FsStore {
     directory: PathBuf,
@@ -38,7 +38,7 @@ impl FsStore {
     /// Opens the store at `directory`, creating it when missing.
     ///
     /// A missing or empty directory gets the cache marker. A directory with
-    /// the marker opens; any other directory is refused (PP-52).
+    /// the marker opens; any other directory is refused (PP-54).
     ///
     /// # Errors
     ///
@@ -151,7 +151,7 @@ impl PackageStore for FsStore {
     }
 }
 
-/// Marks an empty directory as a cache; refuses any other (PP-52).
+/// Marks an empty directory as a cache; refuses any other (PP-54).
 fn create_marker(directory: &Path) -> Result<File, CacheError> {
     let mut items = fs::read_dir(directory).map_err(CacheError::Storage)?;
     if items.next().is_some() {
@@ -200,7 +200,7 @@ fn check_marker(marker: &File) -> Result<(), CacheError> {
 }
 
 /// Names one directory item: only regular files with UTF-8 names can be
-/// the cache's (PP-54).
+/// the cache's (PP-56).
 fn classify(name: &OsStr, regular: bool) -> StoreEntry {
     let Some(text) = name.to_str().filter(|_| regular) else {
         return StoreEntry::Foreign(name.to_string_lossy().into_owned());

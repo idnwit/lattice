@@ -44,13 +44,13 @@ pub enum CacheError {
     /// The package store failed to list, read, write, or remove.
     #[error("package storage failed")]
     Storage(#[source] io::Error),
-    /// The directory is neither empty nor marked as a cache (PP-52).
+    /// The directory is neither empty nor marked as a cache (PP-54).
     #[error("directory is not a package cache")]
     NotCacheDirectory,
-    /// The cache marker names an unknown format version (PP-52).
+    /// The cache marker names an unknown format version (PP-54).
     #[error("unsupported package cache format")]
     UnsupportedFormat,
-    /// Another process owns the cache directory (PP-53).
+    /// Another process owns the cache directory (PP-55).
     #[error("package cache is locked by another process")]
     Locked,
 }

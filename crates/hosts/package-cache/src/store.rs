@@ -13,7 +13,7 @@ pub enum StoreEntry {
     Package(PackageId),
     /// A temporary file this store left behind, such as after a crash.
     Temp(String),
-    /// Any other item: not written by the cache and never removed (PP-54).
+    /// Any other item: not written by the cache and never removed (PP-56).
     Foreign(String),
 }
 

@@ -99,7 +99,7 @@ fn one_mode_per_app(cache: &PackageCache<FsStore>) -> bool {
     })
 }
 
-/// The cache marker file of PP-52.
+/// The cache marker file of PP-54.
 const MARKER: &str = ".lattice-package-cache";
 
 fn reopen(
