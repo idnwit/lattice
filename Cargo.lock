@@ -2222,6 +2222,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-deck-session"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "lattice-app-host",
+ "lattice-app-service",
+ "lattice-deck-bridge",
+ "lattice-deck-model",
+ "lattice-demo-common",
+ "lattice-demo-package",
+ "lattice-input-events",
+ "lattice-link-contract",
+ "lattice-reliable-contract",
+ "lattice-reliable-memory",
+ "lattice-rpc",
+ "lattice-sync-channel",
+ "lattice-sync-owner",
+ "lattice-sync-replica",
+ "lattice-sync-state",
+ "lattice-view-tree",
+ "lattice-wasm-engine",
+ "lattice-wasm-runtime",
+ "lattice-workspace",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "lattice-deck-ui"
 version = "0.1.0"
 dependencies = [
