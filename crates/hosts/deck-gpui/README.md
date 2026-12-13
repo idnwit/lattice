@@ -8,22 +8,36 @@ It depends on `gpui =0.3.0` with default features disabled, so the library needs
 
 ## Interface
 
-`DeckView` is a GPUI view over one `ShellFrame`. The host builds it with `DeckView::new(frame, on_input)` and pushes each new frame with `set_frame`. `on_input` is an `InputSink`: it receives every chrome or viewer input as `ShellInput`, routes it through `DeckModel::route_input`, and answers with a `Delivery`.
+`DeckView` is a GPUI view over one `ShellFrame`, built with `DeckView::new(frame, on_input)`. `on_input` is an `InputSink`, `Rc<dyn Fn(ShellInput, &mut App) -> SinkReply>`. It receives every chrome or viewer input, routes it through `DeckModel::route_input`, and returns a `SinkReply { delivery, frame }`. The view shows `frame` after the sink returns.
 
 ```rust,ignore
 use std::rc::Rc;
 use gpui::AppContext as _;
-use lattice_deck_gpui::{DeckView, Delivery};
+use lattice_deck_gpui::{DeckView, Delivery, SinkReply};
 
-let view = cx.new(|_| {
-    DeckView::new(model.shell_frame(), Rc::new(|input, _cx| {
-        // Route `input` through the deck model; push the next frame after returning.
-        Delivery::Accepted
+let route = model.clone(); // Entity<DeckModel>
+let view = cx.new(|cx| {
+    let frame = model.read(cx).shell_frame();
+    DeckView::new(frame, Rc::new(move |input, cx| {
+        route.update(cx, |model, _| SinkReply {
+            delivery: match model.route_input(input) {
+                Ok(_) => Delivery::Accepted,
+                Err(_) => Delivery::Refused,
+            },
+            frame: Some(model.shell_frame()),
+        })
     }))
 });
 ```
 
-The sink runs while the view is being updated. Push the next frame with `cx.defer` or after the callback returns, never from inside it.
+The sink runs while the view is being updated, so it never touches the view. Frames that arrive outside input handling, such as sync updates, go through `set_frame` from a spawned task or a `cx.defer` callback:
+
+```rust,ignore
+cx.defer(move |cx| {
+    let frame = model.read(cx).shell_frame();
+    view.update(cx, |view, cx| view.set_frame(frame, cx));
+});
+```
 
 ## Design
 
