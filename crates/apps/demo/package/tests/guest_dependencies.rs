@@ -5,13 +5,16 @@
 //! Reads `cargo metadata` for the workspace and checks every direct, non-dev
 //! `lattice-*` dependency of the demo guest crates against an allow list. A
 //! second check proves the guest exports come from the SDK, never from a
-//! direct `wit-bindgen` dependency.
+//! direct `wit-bindgen` dependency. A third walks the resolved normal
+//! dependency closure for `wasm32-unknown-unknown`, so no other `lattice-*`
+//! crate enters the components transitively, the SDK's edges included.
 
 #![expect(
     clippy::expect_used,
     reason = "test helpers fail loudly when cargo metadata is unavailable or malformed"
 )]
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::Command;
 
@@ -40,16 +43,18 @@ const ALLOWED_LATTICE_DEPS: [&str; 5] = [
     "lattice-demo-common",
 ];
 
+/// Target the committed components are built for.
+const GUEST_TARGET: &str = "wasm32-unknown-unknown";
+
 fn workspace_metadata() -> Value {
+    cargo_metadata(&["--no-deps"])
+}
+
+fn cargo_metadata(extra: &[&str]) -> Value {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../Cargo.toml");
     let output = Command::new(env!("CARGO"))
-        .args([
-            "metadata",
-            "--format-version",
-            "1",
-            "--no-deps",
-            "--offline",
-        ])
+        .args(["metadata", "--format-version", "1", "--offline"])
+        .args(extra)
         .arg("--manifest-path")
         .arg(manifest)
         .output()
@@ -124,5 +129,63 @@ fn demo_guests_export_through_the_guest_sdk_not_wit_bindgen() {
             deps.contains(&GUEST_SDK),
             "case={guest} does not depend on {GUEST_SDK}"
         );
+    }
+}
+
+/// Package id to (name, normal dependency ids) from a resolved graph.
+fn normal_graph(metadata: &Value) -> BTreeMap<&str, (&str, Vec<&str>)> {
+    let names: BTreeMap<&str, &str> = metadata["packages"]
+        .as_array()
+        .expect("packages array")
+        .iter()
+        .filter_map(|package| Some((package["id"].as_str()?, package["name"].as_str()?)))
+        .collect();
+    let nodes = metadata["resolve"]["nodes"]
+        .as_array()
+        .expect("resolve nodes");
+    nodes
+        .iter()
+        .filter_map(|node| {
+            let id = node["id"].as_str()?;
+            let deps = node["deps"]
+                .as_array()?
+                .iter()
+                .filter(|dep| {
+                    dep["dep_kinds"]
+                        .as_array()
+                        .is_some_and(|kinds| kinds.iter().any(|kind| kind["kind"].is_null()))
+                })
+                .filter_map(|dep| dep["pkg"].as_str())
+                .collect();
+            Some((id, (*names.get(id)?, deps)))
+        })
+        .collect()
+}
+
+#[test]
+fn demo_guest_dependency_closure_stays_inside_demo_9_allow_list() {
+    let metadata = cargo_metadata(&["--filter-platform", GUEST_TARGET]);
+    let graph = normal_graph(&metadata);
+    for guest in GUEST_CRATES {
+        let mut stack: Vec<&str> = graph
+            .iter()
+            .filter(|(_, (name, _))| *name == guest)
+            .map(|(id, _)| *id)
+            .collect();
+        assert_eq!(stack.len(), 1, "case={guest} resolves to one package");
+        let mut seen = BTreeSet::new();
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            let (name, deps) = graph.get(id).expect("resolved node exists");
+            assert!(
+                *name == guest
+                    || !name.starts_with("lattice-")
+                    || ALLOWED_LATTICE_DEPS.contains(name),
+                "case={guest} reaches non-public lattice crate {name}"
+            );
+            stack.extend(deps.iter().copied());
+        }
     }
 }
