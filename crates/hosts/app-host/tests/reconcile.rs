@@ -13,8 +13,8 @@ use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use lattice_app_host::{
-    AppHost, AppHostError, AppPackage, CloseRefusal, CreateError, DesiredPackage, HostAction,
-    InstancePhase, ProjectId, RunnerDriver, RunnerFactory, StopReason, scoped_iid,
+    AppHost, AppHostError, AppPackage, CloseError, CloseRefusal, CreateError, DesiredPackage,
+    HostAction, InstancePhase, ProjectId, RunnerDriver, RunnerFactory, StopReason, scoped_iid,
 };
 use lattice_app_package::{InstanceMode, Manifest, PackageId, Runner};
 use lattice_sync_owner::{OwnerError, StreamSpec};
@@ -458,7 +458,11 @@ fn ir10_ir14_explicit_close_refuses_unknown_and_scoped_instances() {
         ),
     ];
     for (name, iid, want) in cases {
-        assert_eq!(host.begin_pane_close(iid), Err(want), "case={name}");
+        assert_eq!(
+            host.begin_pane_close(iid),
+            Err(CloseError::Refused(want)),
+            "case={name}"
+        );
     }
     assert_eq!(
         field(&host, &worker_iid(), "phase"),
@@ -493,7 +497,63 @@ fn ir16_ir17_ir18_close_commits_closing_then_removes_and_retires() {
     assert_eq!(host.instance_status(iid.as_str()), None);
     assert_eq!(
         host.begin_pane_close(iid.as_str()),
-        Err(CloseRefusal::UnknownInstance),
+        Err(CloseError::Refused(CloseRefusal::UnknownInstance)),
         "IR-10: a close retried after removal"
+    );
+}
+
+/// Rejects every directory root holding a record in phase `closing`.
+struct NoClosingRecords;
+
+impl StreamValidator for NoClosingRecords {
+    fn validate(&self, root: &Node) -> bool {
+        let Node::Map(records) = root else {
+            return false;
+        };
+        !records.values().any(|record| {
+            matches!(record, Node::Object(object)
+                if object.fields.get("phase") == Some(&Node::string("closing")))
+        })
+    }
+}
+
+#[test]
+fn ir16_a_failed_closing_commit_refuses_the_close_and_keeps_the_instance() {
+    let mut host = AppHost::new().expect("host");
+    let pane = package(PANE_APP, InstanceMode::Pane, "1.0.0", false);
+    host.reconcile(&[pane], projects(&[P1]), &mut counter(1));
+    let iid = host
+        .create_pane_instance(PANE_APP, P1, [6; 16], NonZeroU64::MIN)
+        .expect("created");
+    let current = host
+        .owner()
+        .state(INSTANCES_STREAM)
+        .cloned()
+        .expect("directory");
+    let owner = host.owner_mut();
+    assert!(owner.remove_stream(INSTANCES_STREAM));
+    owner
+        .register_stream(StreamSpec::memory(
+            INSTANCES_STREAM,
+            2,
+            1,
+            current,
+            instances_registry_v1().with_stream_validator(NoClosingRecords),
+        ))
+        .expect("directory re-registers at a fresh incarnation");
+
+    let got = host.begin_pane_close(iid.as_str());
+    assert!(matches!(got, Err(CloseError::Host(_))), "got={got:?}");
+    assert_eq!(field(&host, &iid, "phase"), Some(Node::string("running")));
+    let status = host.instance_status(iid.as_str()).expect("kept");
+    assert_eq!(
+        status.phase,
+        InstancePhase::Running,
+        "memory matches the record"
+    );
+    host.finish_close(&iid);
+    assert!(
+        record(&host, &iid).is_some(),
+        "finish needs a committed close"
     );
 }

@@ -8,7 +8,7 @@ use lattice_app_package::{InstanceMode, PackageId};
 use lattice_workspace::{InstanceId, instance_state_stream_name};
 
 use crate::directory::InstancePhase;
-use crate::error::{AppHostError, CreateError};
+use crate::error::{AppHostError, CloseError, CreateError};
 use crate::package::DesiredPackage;
 use crate::reconcile::{
     Actual, ActualInstance, CloseRefusal, CreateRefusal, HostAction, ProjectId, desired, pane_iid,
@@ -114,16 +114,15 @@ impl AppHost {
     ///
     /// The runner and state stream stay until [`Self::finish_close`]
     /// completes the close, so a caller can answer between the two (IR-17).
-    pub fn begin_pane_close(&mut self, iid: &str) -> Result<InstanceId, CloseRefusal> {
-        let iid = InstanceId::new(iid).ok_or(CloseRefusal::UnknownInstance)?;
-        let slot = self
-            .instances
-            .get(iid.as_str())
-            .ok_or(CloseRefusal::UnknownInstance)?;
+    pub fn begin_pane_close(&mut self, iid: &str) -> Result<InstanceId, CloseError> {
+        let unknown = CloseError::Refused(CloseRefusal::UnknownInstance);
+        let iid = InstanceId::new(iid).ok_or_else(|| unknown.clone())?;
+        let slot = self.instances.get(iid.as_str()).ok_or(unknown)?;
         if slot.shape.mode != InstanceMode::Pane {
-            return Err(CloseRefusal::NotPaneMode);
+            return Err(CloseError::Refused(CloseRefusal::NotPaneMode));
         }
-        self.mark_closing(&iid);
+        self.mark_closing(&iid)
+            .map_err(|error| CloseError::Host(AppHostError::Owner(error)))?;
         Ok(iid)
     }
 
@@ -135,12 +134,8 @@ impl AppHost {
             .instances
             .get(iid.as_str())
             .is_some_and(|slot| slot.phase == InstancePhase::Closing);
-        if !closing {
-            return;
-        }
-        self.retire_instance(iid);
-        if let Err(error) = self.commit_directory() {
-            self.directory_error = Some(error);
+        if closing {
+            self.retire_and_remove(iid);
         }
     }
 
@@ -231,21 +226,43 @@ impl AppHost {
 
     /// Commits phase `closing`, retires the runner and state stream, then
     /// commits the record removal (IR-16, IR-17, ID-5).
+    ///
+    /// A failed `closing` commit is recorded and the planned stop still
+    /// retires the instance.
     fn close_instance(&mut self, iid: &InstanceId) {
-        self.mark_closing(iid);
-        self.finish_close(iid);
-    }
-
-    /// Commits phase `closing` for a present instance; an instance already
-    /// `closing` commits nothing (IR-18).
-    fn mark_closing(&mut self, iid: &InstanceId) {
-        let Some(slot) = self.instances.get_mut(iid.as_str()) else {
-            return;
-        };
-        if slot.phase == InstancePhase::Closing {
+        if !self.instances.contains_key(iid.as_str()) {
             return;
         }
-        slot.phase = InstancePhase::Closing;
+        if let Err(error) = self.mark_closing(iid) {
+            self.directory_error = Some(error);
+        }
+        self.retire_and_remove(iid);
+    }
+
+    /// Commits phase `closing` for a present instance, then marks the slot,
+    /// so a failed commit leaves the slot and the record unchanged (IR-16).
+    /// An instance already `closing` commits nothing (IR-18).
+    fn mark_closing(&mut self, iid: &InstanceId) -> Result<(), lattice_sync_owner::OwnerError> {
+        let key = iid.as_str();
+        if self
+            .instances
+            .get(key)
+            .is_none_or(|slot| slot.phase == InstancePhase::Closing)
+        {
+            return Ok(());
+        }
+        let projection = self.directory_projection_with(Some((key, InstancePhase::Closing)));
+        self.commit_directory_projection(projection)?;
+        if let Some(slot) = self.instances.get_mut(key) {
+            slot.phase = InstancePhase::Closing;
+        }
+        Ok(())
+    }
+
+    /// Retires the runner and stream incarnation, then commits the record
+    /// removal (ID-5, SP-104).
+    fn retire_and_remove(&mut self, iid: &InstanceId) {
+        self.retire_instance(iid);
         if let Err(error) = self.commit_directory() {
             self.directory_error = Some(error);
         }
