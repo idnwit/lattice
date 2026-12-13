@@ -8,6 +8,8 @@ mod session;
 mod state;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_relayless;
 mod wire;
 
 pub use state::{HybridEngine, HybridEntropy};
