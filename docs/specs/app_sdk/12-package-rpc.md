@@ -36,20 +36,19 @@ sequenceDiagram
 
 ## Errors
 
-- PKR-9: Enum `PkgError` encodes with exactly these variants in this order, normative byte-for-byte and append-only — `0 = unknown_package`, `1 = invalid_request`.
+- PKR-9: Enum `PkgError` encodes with exactly these variants in this order, normative byte-for-byte and append-only — `0 = unknown_package`, `1 = invalid_request`, `2 = cache_full`.
 
-| Variant | Rejection meaning |
-|---|---|
-| `unknown_package` | The callee holds no package with the requested id |
-| `invalid_request` | A decodable request breaks PKR-4 or PKR-5 |
+| Variant | Method | Rejection meaning |
+|---|---|---|
+| `unknown_package` | `pkg.get` | The callee holds no package with the requested id, or a worker callee may not serve it per PP-50 of [12-package-provisioning.md](12-package-provisioning.md) |
+| `invalid_request` | both | A decodable request breaks PKR-4 or PKR-5 |
+| `cache_full` | `pkg.inventory` | Caching the inventory's missing packages would exceed `PKG_MAX_CACHED_PACKAGES` of [12-package-provisioning.md](12-package-provisioning.md) |
 
 ## Transfer rules
 
 - PKR-10: One `pkg.get` response frame carries exactly one whole package.
 - PKR-11: A callee never answers `pkg.get` with bytes whose blake3 hash differs from the requested id.
-- PKR-12: A receiver verifies the hash of returned bytes against the requested id before use, per PP-14 of [12-package-provisioning.md](12-package-provisioning.md).
-- PKR-13: A receiver drops returned bytes whose hash differs from the requested id.
-- PKR-14: A worker answering `pkg.get` from its cache never records the package as desired, per PP-24 of [12-package-provisioning.md](12-package-provisioning.md).
+- PKR-12: A receiver uses returned bytes only after they pass PP-14 and PP-37 of [12-package-provisioning.md](12-package-provisioning.md).
 
 ## Constants
 
@@ -58,9 +57,9 @@ sequenceDiagram
 | `MAX_PACKAGE_BYTES` | largest canonical package byte sequence | code const |
 | `PKG_MAX_INVENTORY` | largest `packages` list of one `pkg.inventory` request | code const |
 
-- PKR-15: The encoded `pkg.get` `ok` response of a `MAX_PACKAGE_BYTES` package fits one `MAX_FRAME_LEN` frame of [../core/03-rpc.md](../core/03-rpc.md).
-- PKR-16: The encoded `pkg.inventory` request of `PKG_MAX_INVENTORY` identifiers fits one `MAX_FRAME_LEN` frame.
-- PKR-17: A package whose canonical bytes exceed `MAX_PACKAGE_BYTES` is invalid and never transfers.
+- PKR-13: The encoded `pkg.get` `ok` response of a `MAX_PACKAGE_BYTES` package fits one `MAX_FRAME_LEN` frame of [../core/03-rpc.md](../core/03-rpc.md).
+- PKR-14: The encoded `pkg.inventory` request of `PKG_MAX_INVENTORY` identifiers fits one `MAX_FRAME_LEN` frame.
+- PKR-15: A package whose canonical bytes exceed `MAX_PACKAGE_BYTES` is invalid and never transfers.
 
 ## Open questions
 

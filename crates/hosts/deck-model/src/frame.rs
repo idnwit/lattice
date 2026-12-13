@@ -143,7 +143,7 @@ pub enum PlacementContent {
         /// Declared unaccepted version.
         vocabulary_version: u32,
     },
-    /// This deck has no viewer for the instance's application (PP-30).
+    /// This deck has no viewer for the instance's application (PP-48).
     Unavailable {
         /// Application id resolved through the directory.
         app: String,

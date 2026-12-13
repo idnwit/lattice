@@ -56,7 +56,7 @@ impl DeckHost {
         let mut session = DeckSession::new(rpc, worker, DEMO_WORKER, link);
         let engine = WasmEngine::new(EngineLimits::default())?;
         let viewer = engine.compile_viewer(VIEWER_COMPONENT)?;
-        // Deck-local built-in viewer table until R5 package provisioning (PP-28).
+        // Deck-local built-in viewer table until R5 package provisioning (interim; PP-46 replaces it).
         session.register_viewer(
             APP_ID,
             DeckViewer {
