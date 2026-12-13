@@ -6,8 +6,10 @@ stream-name helpers, identifier encoding, and the canonical postcard
 workspace and instance RPC payloads. Implements the wire contracts of
 `docs/specs/app_sdk/11-instance-directory.md`,
 `docs/specs/app_sdk/14-workspace.md`,
-`docs/specs/app_sdk/14-workspace-rpc.md`, and
-`docs/specs/app_sdk/00-instance-rpc.md` over the primitive tree types of
+`docs/specs/app_sdk/14-workspace-rpc.md`,
+`docs/specs/app_sdk/00-instance-rpc.md`,
+`docs/specs/app_sdk/14-project.md`, and
+`docs/specs/app_sdk/14-project-rpc.md` over the primitive tree types of
 `lattice-sync-state`. The crate owns no ownership or action semantics, no
 instance lifecycle, no replication, no I/O, clocks, randomness,
 networking, or UI toolkit.
@@ -27,6 +29,18 @@ networking, or UI toolkit.
   implementations of the record tables. [`instances_registry_v1`] and
   [`workspace_registry_v1`] assemble each stream family's schema-version-1
   registry including its whole-tree validator (SP-116).
+
+## Projects
+
+[`PROJECTS_STREAM`] is `/projects` (PJ-8). [`projects_registry_v1`],
+with the `project` object schema, and [`validate_projects_v1`] are its
+schema-version-1 registry and whole-tree validation (PJ-24): a map keyed by
+ID-25 project ids, `project` objects with exactly `name` and `folder`, a
+textually absolute `folder`, and the bounds [`PRJ_MAX_PROJECTS`] (256),
+[`PRJ_MAX_NAME_BYTES`] (256), and [`PRJ_MAX_FOLDER_BYTES`] (4096). The
+validator never reads the disk (PJ-25). [`ProjectCreateRequest`],
+[`ProjectCreateResponse`], and [`ProjectError`] are the canonical
+`project.create` payloads of PJR-1 to PJR-8.
 
 ## Whole-tree validation
 
