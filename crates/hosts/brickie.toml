@@ -66,6 +66,11 @@ name = "app-runtime"
 members = ["path:app-runtime/"]
 desc = "Worker app runtime: package provisioning feeding instance reconciliation, intents, and sync"
 
+[[brick]]
+name = "workspace-owner"
+members = ["path:workspace-owner/"]
+desc = "Sans-IO worker /workspace owner: typed workspace tree, WSR action validation, and delta batches"
+
 [[rule]]
 from = "deck-bridge"
 to = "wasm-engine"
@@ -187,6 +192,12 @@ to = "app-host"
 kinds = ["implements"]
 reason = "the runtime wires a refused-runner factory for components the engine rejects"
 
+[[rule]]
+from = "app-runtime"
+to = "workspace-owner"
+kinds = ["uses"]
+reason = "the runtime owns the worker /workspace owner core and serves its RPC actions"
+
 [[link]]
 from = "deck-bridge"
 to = "wasm-engine"
@@ -307,3 +318,9 @@ from = "app-runtime"
 to = "app-host"
 kinds = ["implements"]
 reason = "RefusedRunner implements RunnerFactory to fail instantiation with the compile error (WR-19)"
+
+[[link]]
+from = "app-runtime"
+to = "workspace-owner"
+kinds = ["uses"]
+reason = "WorkerRuntime drives WorkspaceOwner::handle and registers its stream"

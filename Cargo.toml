@@ -46,6 +46,7 @@ members = [
     "crates/hosts/package-cache",
     "crates/hosts/package-service",
     "crates/hosts/app-runtime",
+    "crates/hosts/workspace-owner",
     "bins/cli",
     "bins/deck",
 ]
@@ -123,6 +124,7 @@ lattice-app-package-build = { path = "crates/app-sdk/package-build" }
 lattice-package-cache = { path = "crates/hosts/package-cache" }
 lattice-package-service = { path = "crates/hosts/package-service" }
 lattice-app-runtime = { path = "crates/hosts/app-runtime" }
+lattice-workspace-owner = { path = "crates/hosts/workspace-owner" }
 lattice-sample-package = { path = "crates/apps/sample/package" }
 
 [workspace.lints.rust]
