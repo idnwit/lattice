@@ -3888,6 +3888,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-relay"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "clap",
+ "getrandom 0.4.4",
+ "lattice-identity",
+ "lattice-link-contract",
+ "lattice-link-crypto",
+ "lattice-log",
+ "lattice-relay-proto",
+ "lattice-relay-udp",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "lattice-relay-proto"
 version = "0.1.0"
 dependencies = [

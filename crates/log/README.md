@@ -1,6 +1,6 @@
 # lattice-log
 
-Local structured logging for the relay, the worker (`latticed`), and the deck: one process-wide `tracing` subscriber that writes JSON lines to a rotating file. It implements the local log file contract of `docs/specs/operations/02-logs.md` (LG-1 to LG-24) for SM-22 and SM-24. No network.
+Local structured logging for the relay, the worker (`latticed`), and the deck: one process-wide `tracing` subscriber that writes JSON lines to a rotating file, or to stdout. It implements the local log file contract of `docs/specs/operations/02-logs.md` (LG-1 to LG-24) for SM-22 and SM-24. No network.
 
 ```rust,no_run
 use lattice_log::{LOG_DIR_NAME, Stderr, init};
@@ -37,7 +37,7 @@ A logging thread formats the event, bounds it, and hands the line to a bounded c
 
 ## Installation
 
-`init` installs the global `tracing` default and returns a `LogGuard`. A second call in the same process fails with `InitError::AlreadyInitialized` (`log.already_initialized`) before touching any file, and the first installation keeps running. Component names are 1 to 32 characters of `[a-z0-9-]` starting with a letter (`log.component`); other I/O failures are `log.io`. Redaction (LG-14 to LG-16) is the callers' duty: this crate writes what it is given.
+`init` installs the global `tracing` default and returns a `LogGuard`. `init_stdout` installs the same subscriber, line bound, and drop policy but writes the JSON lines to stdout, for a component given no log directory (`lattice-relay` without `--log-dir`, RB-4 of `docs/specs/operations/04-relay.md`); a failed stdout write is reported once on stderr and never stops the component (LG-13). A second call in the same process fails with `InitError::AlreadyInitialized` (`log.already_initialized`) before touching any file, and the first installation keeps running. Component names are 1 to 32 characters of `[a-z0-9-]` starting with a letter (`log.component`); other I/O failures are `log.io`. Redaction (LG-14 to LG-16) is the callers' duty: this crate writes what it is given.
 
 ## Dependencies
 
