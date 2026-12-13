@@ -22,6 +22,12 @@ pub enum FetchError {
     /// The returned bytes fail PP-14 or PP-37 (PKR-12).
     #[error(transparent)]
     Invalid(#[from] PackageError),
+    /// No response arrived within `PKG_FETCH_DEADLINE` (PKR-17).
+    #[error("pkg fetch deadline passed")]
+    Deadline,
+    /// The fetch task was dropped before it finished.
+    #[error("pkg fetch abandoned")]
+    Abandoned,
 }
 
 impl FetchError {
@@ -34,6 +40,8 @@ impl FetchError {
             Self::Rejected(PkgError::InvalidRequest) => "pkg.invalid_request",
             Self::Rejected(PkgError::CacheFull) => "pkg.cache_full",
             Self::Invalid(error) => error.code(),
+            Self::Deadline => "pkg.fetch_deadline",
+            Self::Abandoned => "pkg.fetch_abandoned",
         }
     }
 }

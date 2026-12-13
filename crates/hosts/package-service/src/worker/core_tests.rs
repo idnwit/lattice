@@ -1,10 +1,11 @@
 //! Event-sequence tests of the worker provisioning core.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
 
 use lattice_app_package::{
-    GetRequest, GetResponse, InstanceMode, InventoryRequest, InventoryResponse, Manifest, Package,
-    PackageError, PackageId, PkgError, Runner,
+    GetRequest, GetResponse, InstanceMode, InventoryRequest, InventoryResponse, Manifest,
+    PKG_FETCH_DEADLINE, Package, PackageError, PackageId, PkgError, Runner,
 };
 use lattice_link_contract::NodeId;
 use lattice_package_cache::{CacheError, Installed, MemoryStore, PackageCache};
@@ -52,14 +53,15 @@ fn drain(
     core: &mut WorkerPackages<MemoryStore>,
     served: &BTreeMap<PackageId, Vec<u8>>,
 ) -> Vec<Fetch> {
+    let now = Instant::now();
     let mut fetches = Vec::new();
-    while let Some(fetch) = core.next_fetch() {
-        assert_eq!(core.next_fetch(), None, "case=one-in-flight");
+    while let Some(fetch) = core.next_fetch(now) {
+        assert_eq!(core.next_fetch(now), None, "case=one-in-flight");
         let bytes = served
             .get(&fetch.id())
             .cloned()
             .ok_or(FetchError::Rejected(PkgError::UnknownPackage));
-        drop(core.fetched(fetch.id(), bytes));
+        drop(core.fetched(fetch, bytes));
         fetches.push(fetch);
     }
     fetches
@@ -126,6 +128,7 @@ fn rejected_inventories_leave_the_desired_inventory_unchanged() {
 
 #[test]
 fn only_missing_packages_are_fetched() {
+    let now = Instant::now();
     let packages = [package(1), package(2), package(3)];
     let mut core = worker_with(&packages[..1]);
     core.inventory(deck(1), &InventoryRequest::of(&ids(&packages)));
@@ -138,21 +141,26 @@ fn only_missing_packages_are_fetched() {
     assert_eq!(core.cache().len(), 3, "case=all-cached");
 
     core.inventory(deck(1), &InventoryRequest::of(&ids(&packages)));
-    assert_eq!(core.next_fetch(), None, "case=second-offer-fetches-nothing");
+    assert_eq!(
+        core.next_fetch(now),
+        None,
+        "case=second-offer-fetches-nothing"
+    );
 }
 
 #[test]
 fn verified_bytes_install_and_corrupt_bytes_are_refused() {
+    let now = Instant::now();
     let (a, b) = (package(1), package(2));
     let mut core = worker_with(&[]);
     core.inventory(deck(1), &InventoryRequest::of(&[a.0, b.0]));
     let mut outcomes = Vec::new();
-    while let Some(fetch) = core.next_fetch() {
+    while let Some(fetch) = core.next_fetch(now) {
         let mut bytes = served(&[a.clone(), b.clone()])[&fetch.id()].clone();
         if fetch.id() == b.0 {
             bytes[0] ^= 1;
         }
-        outcomes.push((fetch.id(), core.fetched(fetch.id(), Ok(bytes))));
+        outcomes.push((fetch.id(), core.fetched(fetch, Ok(bytes))));
     }
     for (id, outcome) in outcomes {
         if id == a.0 {
@@ -177,14 +185,15 @@ fn verified_bytes_install_and_corrupt_bytes_are_refused() {
 
 #[test]
 fn bytes_for_a_package_a_newer_inventory_dropped_are_discarded() {
+    let now = Instant::now();
     let (a, b, c) = (package(1), package(2), package(3));
     let mut core = worker_with(&[]);
     core.inventory(deck(1), &InventoryRequest::of(&[a.0, b.0]));
-    let in_flight = core.next_fetch().expect("first fetch");
+    let in_flight = core.next_fetch(now).expect("first fetch");
     core.inventory(deck(1), &InventoryRequest::of(&[c.0]));
-    assert_eq!(core.next_fetch(), None, "case=one-in-flight");
+    assert_eq!(core.next_fetch(now), None, "case=one-in-flight");
     let bytes = served(&[a.clone(), b.clone()])[&in_flight.id()].clone();
-    let outcome = core.fetched(in_flight.id(), Ok(bytes));
+    let outcome = core.fetched(in_flight, Ok(bytes));
     assert!(
         matches!(outcome, FetchOutcome::Stale),
         "case=stale got={outcome:?}"
@@ -199,20 +208,21 @@ fn bytes_for_a_package_a_newer_inventory_dropped_are_discarded() {
 
 #[test]
 fn a_failed_fetch_leaves_the_package_unavailable() {
+    let now = Instant::now();
     let a = package(1);
     let mut core = worker_with(&[]);
     core.inventory(deck(1), &InventoryRequest::of(&[a.0]));
-    let fetch = core.next_fetch().expect("fetch");
+    let fetch = core.next_fetch(now).expect("fetch");
     let failure = FetchError::Rpc(RpcError::MissingResponse);
-    let outcome = core.fetched(fetch.id(), Err(failure));
+    let outcome = core.fetched(fetch, Err(failure));
     assert!(matches!(outcome, FetchOutcome::Failed(_)), "case=failed");
     assert!(core.cache().is_empty(), "case=unavailable");
-    // PKR open question: retry timing is TBD, so nothing retries until the
-    // next inventory.
-    assert_eq!(core.next_fetch(), None, "case=no-retry");
+    // Retry timing is an open PKR question: a failure in the same inventory
+    // waits for the next offer; a re-offer while in flight retries (PKR-18).
+    assert_eq!(core.next_fetch(now), None, "case=no-retry");
     core.inventory(deck(1), &InventoryRequest::of(&[a.0]));
     assert_eq!(
-        core.next_fetch().map(|f| f.id()),
+        core.next_fetch(now).map(|f| f.id()),
         Some(a.0),
         "case=next-offer"
     );
@@ -240,13 +250,14 @@ fn get_serves_only_cached_packages_that_are_desired_or_selected() {
 
 #[test]
 fn get_never_makes_a_package_desired() {
+    let now = Instant::now();
     let (a, b) = (package(1), package(2));
     let mut core = worker_with(&[a.clone(), b.clone()]);
     core.inventory(deck(1), &InventoryRequest::of(&[a.0]));
     core.set_selected(BTreeSet::from([b.0]));
     assert_eq!(get(&mut core, &b.0), GetResponse::Ok(b.1), "case=served");
     assert_eq!(core.desired(), &BTreeSet::from([a.0]), "case=desired-kept");
-    assert_eq!(core.next_fetch(), None, "case=no-fetch");
+    assert_eq!(core.next_fetch(now), None, "case=no-fetch");
 }
 
 #[test]
@@ -257,4 +268,75 @@ fn get_with_an_invalid_id_is_an_invalid_request() {
     };
     let answer = core.get(&request);
     assert_eq!(answer, GetResponse::Error(PkgError::InvalidRequest));
+}
+
+// PKR-17: an unanswered fetch fails at its deadline and the next proceeds.
+#[test]
+fn an_unanswered_fetch_fails_at_the_deadline_and_the_next_proceeds() {
+    let now = Instant::now();
+    let (a, b) = (package(1), package(2));
+    let mut core = worker_with(&[]);
+    core.inventory(deck(1), &InventoryRequest::of(&[a.0, b.0]));
+    let first = core.next_fetch(now).expect("first");
+    assert_eq!(
+        core.deadline(),
+        Some(now + PKG_FETCH_DEADLINE),
+        "case=deadline"
+    );
+    let early = now + PKG_FETCH_DEADLINE - Duration::from_millis(1);
+    assert!(core.expire(early).is_none(), "case=early");
+    assert_eq!(core.next_fetch(early), None, "case=still-in-flight");
+    let due = now + PKG_FETCH_DEADLINE;
+    let expired = core.expire(due);
+    assert!(
+        matches!(expired, Some((id, FetchOutcome::Failed(FetchError::Deadline))) if id == first.id()),
+        "case=expired got={expired:?}"
+    );
+    let next = core.next_fetch(due).expect("next");
+    assert_ne!(next.id(), first.id(), "case=next-package");
+    // The late answer of the expired fetch never frees the next one.
+    drop(core.fetched(first, Err(FetchError::Abandoned)));
+    assert_eq!(core.next_fetch(due), None, "case=late-result-keeps-slot");
+    assert_eq!(
+        core.deadline(),
+        Some(due + PKG_FETCH_DEADLINE),
+        "case=next-deadline"
+    );
+}
+
+// PKR-18: a package re-offered while in flight is fetched again on failure.
+#[test]
+fn a_reoffered_package_is_fetched_again_after_its_fetch_fails() {
+    let now = Instant::now();
+    let (a, b) = (package(1), package(2));
+    let mut core = worker_with(&[]);
+    core.inventory(deck(1), &InventoryRequest::of(&[a.0]));
+    let first = core.next_fetch(now).expect("first");
+    core.inventory(deck(2), &InventoryRequest::of(&[a.0, b.0]));
+    drop(core.fetched(first, Err(FetchError::Abandoned)));
+    let mut refetched = Vec::new();
+    while let Some(fetch) = core.next_fetch(now) {
+        refetched.push((fetch.source(), fetch.id()));
+        drop(core.fetched(fetch, Err(FetchError::Abandoned)));
+    }
+    let mut want = vec![(deck(2), a.0), (deck(2), b.0)];
+    want.sort();
+    refetched.sort();
+    assert_eq!(refetched, want, "case=refetched-once");
+}
+
+// PKR-18 also through the deadline path.
+#[test]
+fn a_reoffered_package_is_fetched_again_after_its_deadline() {
+    let now = Instant::now();
+    let a = package(1);
+    let mut core = worker_with(&[]);
+    core.inventory(deck(1), &InventoryRequest::of(&[a.0]));
+    assert!(core.next_fetch(now).is_some(), "case=first");
+    core.inventory(deck(1), &InventoryRequest::of(&[a.0]));
+    drop(core.expire(now + PKG_FETCH_DEADLINE));
+    let again = core
+        .next_fetch(now + PKG_FETCH_DEADLINE)
+        .map(|fetch| fetch.id());
+    assert_eq!(again, Some(a.0), "case=refetched");
 }

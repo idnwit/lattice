@@ -20,12 +20,16 @@ fetches the package from the worker by hash.
     (PKR-16).
   - [`WorkerPackages::next_fetch`] yields one [`Fetch`] at a time, to the
     deck of the latest offer (PP-45). One fetch in flight bounds received
-    package bytes to one package.
+    package bytes to one package. The caller injects the clock:
+    [`WorkerPackages::expire`] fails a fetch unanswered for
+    `PKG_FETCH_DEADLINE` so the next one proceeds (PKR-17). Each fetch
+    carries a serial, so a late answer never frees its successor's slot.
   - [`WorkerPackages::fetched`] discards bytes of a package the latest
-    offer dropped (PP-58) and installs the rest through the cache's
+    offer dropped (PP-45) and installs the rest through the cache's
     verified install (PP-14, PP-37, PP-41). A failure leaves the package
-    unavailable (PP-10); nothing retries until the next offer, because
-    retry timing is an open PKR question.
+    unavailable (PP-10). A package a newer offer re-offered while in
+    flight is fetched again (PKR-18); otherwise nothing retries until the
+    next offer, because retry timing is an open PKR question.
   - [`WorkerPackages::get`] serves a cached package only when it is
     desired or selected (PP-50), and never changes the desired inventory
     (PP-24). Selection belongs to the reconciler, which sets it through
@@ -35,7 +39,13 @@ fetches the package from the worker by hash.
   methods on the router of one deck connection, handlers reach the owner
   through a bounded queue, [`PackageService::pump`] answers them and
   returns the next [`Fetch`], and [`PackageService::fetch_task`] is the
-  future that performs it and queues its result.
+  future that performs it and queues its result. A fetch task dropped
+  early queues [`FetchError::Abandoned`], so a cancelled task never holds
+  the slot; the deadline covers a full queue. [`PackageService::ready`]
+  also wakes at the deadline and needs a tokio timer. `pump` does
+  synchronous cache I/O, so its owner runs where blocking is allowed. The
+  `pkg.inventory` handler refuses an over-bound list from its length
+  prefix before decoding entries (PKR-19).
 - [`DeckPackages`] is the deck side: its built-in packages, the inventory
   it offers, and its `pkg.get` handler.
 - [`offer_inventory`] and [`fetch_verified`] are the deck's
@@ -80,7 +90,7 @@ where
     let (cache, _discarded) = PackageCache::open(MemoryStore::new())?;
     let service = PackageService::new(WorkerPackages::new(cache));
     service.register(router, deck);
-    // Owner loop: `service.ready().await`, then `service.pump()`; run
+    // Owner loop: `service.ready().await`, then `service.pump(now)`; run
     // `service.fetch_task(conn_to_deck, fetch)` for each returned fetch.
     Ok(service)
 }

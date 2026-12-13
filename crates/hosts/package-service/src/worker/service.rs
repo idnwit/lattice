@@ -1,6 +1,7 @@
 //! The single-owner worker binding of [`WorkerPackages`] to `pkg` RPC.
 
 use std::future::Future;
+use std::time::Instant;
 
 use lattice_app_package::{
     GetRequest, GetResponse, InventoryRequest, InventoryResponse, METHOD_GET, METHOD_INVENTORY,
@@ -40,7 +41,7 @@ enum Request {
 
 /// One finished fetch waiting for the owner.
 struct FetchResult {
-    id: PackageId,
+    fetch: Fetch,
     result: Result<Vec<u8>, FetchError>,
 }
 
@@ -108,9 +109,14 @@ impl<S: PackageStore> PackageService<S> {
     {
         let sender = self.request_sender.clone();
         router.register_unary(METHOD_INVENTORY, move |payload| {
+            // PKR-19: an over-bound list prefix answers before any decode.
+            let early = InventoryRequest::precheck(&payload).err();
             let decoded = decode_request::<InventoryRequest>(&payload);
             let sender = sender.clone();
             async move {
+                if let Some(error) = early {
+                    return Ok(encode_response(&InventoryResponse::Error(error)));
+                }
                 let (reply, answer) = oneshot::channel();
                 let request = decoded?;
                 submit(
@@ -150,22 +156,35 @@ impl<S: PackageStore> PackageService<S> {
     where
         C: ReliableConn,
     {
-        let sender = self.result_sender.clone();
+        let mut guard = FetchGuard {
+            sender: Some(self.result_sender.clone()),
+            fetch,
+        };
         async move {
             let result = fetch_package(&conn, &fetch.id()).await;
-            let id = fetch.id();
-            // The service holds a receiver while it lives; a closed queue
-            // means the owner is gone and the result has no reader.
-            drop(sender.send(FetchResult { id, result }).await);
+            if let Some(sender) = guard.sender.clone() {
+                // The service holds a receiver while it lives; a closed
+                // queue means the owner is gone and the result has no
+                // reader.
+                drop(sender.send(FetchResult { fetch, result }).await);
+            }
+            guard.disarm();
         }
     }
 
-    /// Answers queued calls, applies fetch results, and plans the next fetch;
-    /// never blocks.
+    /// Answers queued calls, applies fetch results, expires the fetch in
+    /// flight at `now` (PKR-17), and plans the next fetch.
+    ///
+    /// It never awaits, but it does synchronous cache I/O: a served
+    /// `pkg.get` reads up to `MAX_PACKAGE_BYTES`, and an install writes and
+    /// fsyncs one package. `lattice-package-cache` is synchronous by design
+    /// and this service owns no executor, so the owner calls `pump` from a
+    /// context allowed to block, such as a dedicated owner thread, never on
+    /// a shared async worker thread.
     ///
     /// At most `PKG_REQUEST_QUEUE_LEN` calls are answered per pump; more
     /// stay queued and keep [`Self::ready`] resolved.
-    pub fn pump(&mut self) -> PkgPump {
+    pub fn pump(&mut self, now: Instant) -> PkgPump {
         let mut pump = PkgPump::default();
         while let Some(work) = self.next_work(pump.answered) {
             match work {
@@ -173,28 +192,39 @@ impl<S: PackageStore> PackageService<S> {
                     self.answer(request);
                     pump.answered = pump.answered.saturating_add(1);
                 }
-                Work::Result(FetchResult { id, result }) => {
-                    pump.outcomes.push((id, self.core.fetched(id, result)));
+                Work::Result(FetchResult { fetch, result }) => {
+                    let outcome = self.core.fetched(fetch, result);
+                    pump.outcomes.push((fetch.id(), outcome));
                 }
             }
         }
-        pump.fetch = self.core.next_fetch();
+        pump.outcomes.extend(self.core.expire(now));
+        pump.fetch = self.core.next_fetch(now);
         pump
     }
 
-    /// Resolves when [`Self::pump`] has work: a queued call or fetch result.
+    /// Resolves when [`Self::pump`] has work: a queued call, a fetch result,
+    /// or the deadline of the fetch in flight (PKR-17). Needs a tokio timer.
     ///
     /// Cancel-safe.
     pub async fn ready(&mut self) {
         if self.pending.is_some() {
             return;
         }
+        let deadline = self.core.deadline();
+        let expiry = async move {
+            match deadline {
+                Some(deadline) => tokio::time::sleep_until(deadline.into()).await,
+                None => std::future::pending().await,
+            }
+        };
         // The service holds a sender of each queue, so neither reports
         // closed.
         tokio::select! {
             biased;
             result = self.results.recv() => self.pending = result.map(Work::Result),
             request = self.requests.recv() => self.pending = request.map(Work::Request),
+            () = expiry => {}
         }
     }
 
@@ -227,6 +257,41 @@ impl<S: PackageStore> PackageService<S> {
             return None;
         }
         self.requests.try_recv().ok().map(Work::Request)
+    }
+}
+
+/// Reports [`FetchError::Abandoned`] when a fetch task drops before its
+/// result is queued, so its slot never stays in flight.
+struct FetchGuard {
+    /// `None` once the task queued its own result.
+    sender: Option<mpsc::Sender<FetchResult>>,
+    fetch: Fetch,
+}
+
+impl FetchGuard {
+    /// The task queued its own result; dropping reports nothing.
+    fn disarm(&mut self) {
+        self.sender = None;
+    }
+}
+
+impl Drop for FetchGuard {
+    fn drop(&mut self) {
+        let Some(sender) = self.sender.take() else {
+            return;
+        };
+        let abandoned = FetchResult {
+            fetch: self.fetch,
+            result: Err(FetchError::Abandoned),
+        };
+        match sender.try_send(abandoned) {
+            Ok(()) => {}
+            // A full queue holds another result; the fetch then fails at
+            // its deadline instead (PKR-17).
+            Err(mpsc::error::TrySendError::Full(_)) => {}
+            // The owner is gone; nothing is left to free.
+            Err(mpsc::error::TrySendError::Closed(_)) => {}
+        }
     }
 }
 
