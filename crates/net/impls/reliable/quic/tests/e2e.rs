@@ -649,6 +649,88 @@ fn dialer_redials_after_established_connection_drops() {
     assert_eq!(ca.remote_id(), b_id, "case=original_peer");
 }
 
+/// Drives only `a`, so nothing reaches its peer, for `span`.
+fn drive_alone(a: &mut ReliableQuic<MemoryLink>, now: &mut Duration, span: Duration) {
+    let end = now.saturating_add(span);
+    while *now < end {
+        *now = now.saturating_add(Duration::from_millis(100));
+        a.drive(*now);
+        while a.link_mut().take_out().is_some() {}
+    }
+}
+
+// RL-15: a dial that fails `Unreachable` is re-dialed without another connect.
+#[test]
+fn an_unreachable_dial_is_redialed_until_the_peer_answers() {
+    let (mut a, mut b, _a_id, b_id) = pair(21, 22);
+    let mut now = Duration::ZERO;
+    let ha = a.handle();
+    let hb = b.handle();
+    let mut connect = Box::pin(ha.connect(b_id));
+    assert!(poll_once(&mut connect).is_pending(), "case=dialing");
+    drive_alone(&mut a, &mut now, HANDSHAKE_TIMEOUT.saturating_mul(2));
+    assert!(
+        matches!(
+            poll_once(&mut connect),
+            Poll::Ready(Err(lattice_reliable_contract::ReliableError::Unreachable))
+        ),
+        "case=first_dial_unreachable"
+    );
+    let (peer, _conn) = run_pair(hb.accept(), &mut a, &mut b, &mut now).expect("redial_accept");
+    assert_eq!(peer, a.local_id(), "case=redialed_by_a");
+}
+
+// RL-27: connect under re-dial waits past `HANDSHAKE_TIMEOUT` for the re-dial.
+#[test]
+fn connect_under_redial_waits_for_the_redialed_connection() {
+    let (mut a, mut b, _a_id, b_id) = pair(23, 24);
+    let mut now = Duration::ZERO;
+    let ha = a.handle();
+    let hb = b.handle();
+    let _first = run_pair(ha.connect(b_id), &mut a, &mut b, &mut now).expect("connect");
+    let (_peer, cb) = run_pair(hb.accept(), &mut a, &mut b, &mut now).expect("accept");
+    cb.close(lattice_reliable_contract::CloseReason::Done);
+    for _ in 0..5 {
+        now = now.saturating_add(Duration::from_millis(20));
+        pump_pair(&mut a, &mut b, now, 1);
+    }
+    let mut again = Box::pin(ha.connect(b_id));
+    assert!(poll_once(&mut again).is_pending(), "case=submitted");
+    drive_alone(&mut a, &mut now, HANDSHAKE_TIMEOUT.saturating_mul(2));
+    assert!(poll_once(&mut again).is_pending(), "case=waits_for_redial");
+    let conn = run_pair(again, &mut a, &mut b, &mut now).expect("redialed");
+    assert_eq!(conn.remote_id(), b_id, "case=redialed_peer");
+    let (_peer, _cb2) = run_pair(hb.accept(), &mut a, &mut b, &mut now).expect("redial_accept");
+}
+
+// RL-25: shutdown fails a connect that waits for a re-dial.
+#[test]
+fn shutdown_fails_a_connect_waiting_for_a_redial() {
+    let (mut a, mut b, _a_id, b_id) = pair(25, 26);
+    let mut now = Duration::ZERO;
+    let ha = a.handle();
+    let mut connect = Box::pin(ha.connect(b_id));
+    assert!(poll_once(&mut connect).is_pending(), "case=dialing");
+    drive_alone(&mut a, &mut now, HANDSHAKE_TIMEOUT.saturating_mul(2));
+    assert!(poll_once(&mut connect).is_ready(), "case=first_dial_done");
+    let mut waiting = Box::pin(ha.connect(b_id));
+    assert!(poll_once(&mut waiting).is_pending(), "case=waiting");
+    a.drive(now);
+    let mut shutdown = Box::pin(ha.shutdown());
+    assert!(
+        poll_once(&mut shutdown).is_pending(),
+        "case=shutdown_queued"
+    );
+    pump_pair(&mut a, &mut b, now, 1);
+    assert!(
+        matches!(
+            poll_once(&mut waiting),
+            Poll::Ready(Err(lattice_reliable_contract::ReliableError::Closed))
+        ),
+        "case=waiter_closed"
+    );
+}
+
 #[test]
 fn reliable_bytes_survive_deterministic_datagram_loss() {
     let (mut a, mut b, _a_id, b_id) = pair(12, 13);

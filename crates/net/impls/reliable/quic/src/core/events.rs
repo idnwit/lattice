@@ -54,6 +54,8 @@ impl<L: PeerLink> QuicCore<L> {
                 conn.close(at, CLOSE_REFUSED, Bytes::from_static(b"handshake timeout"));
             }
         }
+        // A local close emits no loss event, so the timeout schedules RL-15.
+        self.schedule_redial(peer, now);
         self.complete_deferred(peer, now);
     }
 
@@ -251,6 +253,9 @@ impl<L: PeerLink> QuicCore<L> {
             for reply in state.dialers.drain(..) {
                 let _unused = reply.send(Ok(ticket));
             }
+            for reply in self.redial_waiters.remove(&peer).unwrap_or_default() {
+                let _unused = reply.send(Ok(ticket));
+            }
             if !state.dialed && !self.accepted.contains(&key) {
                 self.accepted.push_back(key);
             }
@@ -337,18 +342,23 @@ impl<L: PeerLink> QuicCore<L> {
         self.accepted.retain(|accepted| *accepted != key);
         if dialing && error == ReliableError::Auth {
             // A re-dial must not retry authentication with unchanged credentials.
-            self.wanted.remove(&peer);
-            self.redial.remove(&peer);
+            self.stop_redial(peer, ReliableError::Auth);
         }
+        self.schedule_redial(peer, now);
+        self.complete_deferred(peer, now);
+    }
+
+    /// Schedules the RL-15 re-dial of a wanted peer left without a live connection.
+    fn schedule_redial(&mut self, peer: NodeId, now: Duration) {
         let has_live = self
             .conns
             .values()
-            .any(|state| state.key != key && state.attributed == peer && state.lost.is_none());
+            .any(|state| state.attributed == peer && state.lost.is_none());
         if self.wanted.contains(&peer) && !has_live && !self.shutdown {
             self.redial
-                .insert(peer, now.saturating_add(REDIAL_INTERVAL));
+                .entry(peer)
+                .or_insert_with(|| now.saturating_add(REDIAL_INTERVAL));
         }
-        self.complete_deferred(peer, now);
     }
 
     pub(super) fn remove_drained(&mut self, key: ConnKey) {

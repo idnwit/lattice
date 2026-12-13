@@ -92,10 +92,14 @@ impl<L: PeerLink> QuicCore<L> {
             .conns
             .iter_mut()
             .find(|(_, state)| state.attributed == peer && state.dialed && state.lost.is_none());
+        let redialing = self.wanted.contains(&peer);
         if let Some((key, state)) = outbound {
             let ticket = ConnTicket { key: *key, peer };
             if state.ready {
                 let _unused = reply.send(Ok(ticket));
+            } else if redialing {
+                // RL-27: a failed re-dial attempt does not fail this connect.
+                self.redial_waiters.entry(peer).or_default().push(reply);
             } else {
                 state.dialers.push(reply);
             }
@@ -112,11 +116,18 @@ impl<L: PeerLink> QuicCore<L> {
             let _unused = reply.send(Ok(ConnTicket { key, peer }));
             return;
         }
+        if redialing {
+            // RL-27: the scheduled re-dial serves this connect; no own dial.
+            self.redial_waiters.entry(peer).or_default().push(reply);
+            return;
+        }
         // An inbound handshake does not suppress an explicit dial: both sides may
         // dial simultaneously, and RL-10/RL-11 resolve the duplicate only after
         // both handshakes complete.
         match self.start_connect(peer, now) {
             Ok(key) => {
+                // RL-15: an `Unreachable` dial is re-dialed like a drop.
+                self.wanted.insert(peer);
                 if let Some(state) = self.conns.get_mut(&key) {
                     state.dialers.push(reply);
                 }
@@ -195,9 +206,17 @@ impl<L: PeerLink> QuicCore<L> {
         let at = self.at(now);
         if let Some(state) = self.conns.get_mut(&key) {
             let peer = state.attributed;
-            self.wanted.remove(&peer);
-            self.redial.remove(&peer);
             Self::close_conn(state, at, reason);
+            self.stop_redial(peer, ReliableError::Closed);
+        }
+    }
+
+    /// Ends re-dialing `peer` (RL-26) and fails its waiting connects.
+    pub(super) fn stop_redial(&mut self, peer: NodeId, error: ReliableError) {
+        self.wanted.remove(&peer);
+        self.redial.remove(&peer);
+        for reply in self.redial_waiters.remove(&peer).unwrap_or_default() {
+            let _unused = reply.send(Err(error.clone()));
         }
     }
 
@@ -222,6 +241,12 @@ impl<L: PeerLink> QuicCore<L> {
                 Self::close_conn(state, at, CloseReason::Done);
             }
             for reply in self.acceptors.drain(..) {
+                let _unused = reply.send(Err(ReliableError::Closed));
+            }
+            for reply in std::mem::take(&mut self.redial_waiters)
+                .into_values()
+                .flatten()
+            {
                 let _unused = reply.send(Err(ReliableError::Closed));
             }
         }

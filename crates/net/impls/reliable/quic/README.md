@@ -6,7 +6,7 @@ QUIC implementation of the reliable transport contract over any authenticated `P
 
 - TLS 1.3 mutual authentication with RFC 7250 raw ed25519 public keys and ALPN `lattice/1`.
 - Client-side pinning of the dialed `NodeId`, mandatory client keys on the server side, and a post-handshake check that the TLS key equals the peer attributed by `PeerLink`.
-- One QUIC connection per peer, simultaneous-dial resolution, handshake timeout, redial of dropped dialer connections, orderly streams, finish/reset, connection close and shutdown.
+- One QUIC connection per peer, simultaneous-dial resolution, handshake timeout, redial of dropped or `Unreachable` dialer connections (RL-15, RL-26) with connects waiting for the redial (RL-27), orderly streams, finish/reset, connection close and shutdown.
 - Fixed-size virtual UDP mapping: each `NodeId` receives one internal virtual `SocketAddr`; QUIC migration and path MTU discovery are disabled.
 - Stateless-reset and connection-ID validation keys are stable per node key, while connection-ID nonces are fresh per process.
 - Owner-driven sans-IO pumping of commands, link outputs, QUIC events, retransmission timers, redial timers and bounded datagrams.

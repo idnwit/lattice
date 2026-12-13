@@ -12,6 +12,8 @@ pub trait ReliableTransport: Send {
     ///
     /// Connecting to `local_id` fails immediately with `Refused` without
     /// network traffic. A pending connect fails `Closed` once shutdown begins.
+    /// A connect to a peer under re-dial waits for the re-dialed connection
+    /// and starts no dial of its own (RL-27).
     fn connect(
         &self,
         peer: NodeId,
