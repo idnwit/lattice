@@ -57,7 +57,16 @@ sequenceDiagram
 - IR-16: The `instance.close` `ok` response means the close is committed and the directory record shows phase `closing`.
 - IR-17: Record removal per ID-5 of [11-instance-directory.md](11-instance-directory.md) follows the `ok` response once the close completes.
 - IR-18: `instance.close` on an instance already in phase `closing` returns `ok`.
+- IR-19: `instance.create` validates `project` against the worker's project set.
 
-## Open questions
+Until project records exist, tests seed a fixture project in the worker's project set; real project records replace the fixture.
 
-- TBD: in which order does `instance.create` evaluate its error checks when several apply?
+| Order | `instance.create` check | Outcome |
+|---|---|---|
+| 1 | Canonical postcard decode | Stream reset per IR-9 |
+| 2 | `app` has a selected package | `unknown_app` |
+| 3 | `app` uses pane mode | `not_pane_mode` |
+| 4 | `project` is in the worker's project set | `unknown_project` |
+| 5 | Directory below `IDIR_MAX_INSTANCES` | `limit_reached` |
+
+- IR-20: `instance.create` evaluates the checks in ascending order and returns the first failure.
