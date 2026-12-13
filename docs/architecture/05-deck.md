@@ -24,9 +24,9 @@ macOS, Linux, and iOS share one deck core and one app crate. Only the views diff
 ## Structure
 
 ```
-lattice-deck (bin)                 thin GPUI shell: window, wiring, live links (was NSH)
+lattice-deck (bin)                 thin NSH shell: window, wiring, live links (historical)
  ├─ lattice-deck-core              host: worker links, replicas, sessions model. No UI
- └─ lattice-deck-ui                component + layout library (was NSH; GPUI per D67)
+ └─ lattice-deck-ui                component + layout library (historical NSH)
      ├─ tokens                     generated from docs/design-system/tokens.json
      ├─ components                 state glyph, buttons, styled lines, approval card,
      │                             worker / git / ports / files / tool tabs, chrome, mobile pieces
@@ -41,6 +41,8 @@ later in deck core
  ├─ app host (wasmtime)            runs app viewers (WASM) → view trees
  └─ view-tree interpreter          view-tree nodes → lattice-deck-ui components
 ```
+
+The tree above is the legacy NSH structure. TBD: which crate holds the GPUI adapter (D67 › Open points)?
 
 Components take props (plain structs) and report events through closures. They read no global state, fixtures, or network, and no name is app-specific (`styled_lines` serves terminals, logs, and diffs). The deck composes the shell from them; the view-tree interpreter (`lattice-deck`, `interp`) draws each pane from its viewer's tree. M1 PoC: the deck runs viewers itself (`link`); TBD: move the app host and layout engine to `lattice-deck-core`.
 
