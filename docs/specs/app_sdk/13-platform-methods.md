@@ -39,15 +39,30 @@ Abstract: platform RPC methods use typed, namespaced method names. This file all
 | Namespace | Owning contract | Purpose |
 |---|---|---|
 | `test` | [../core/08-rpc-testkit.md](../core/08-rpc-testkit.md) | protocol conformance methods |
-| `instance` | [00-instance-modes.md](00-instance-modes.md) | app instance lifecycle and activation |
+| `instance` | [00-instance-modes.md](00-instance-modes.md), [00-instance-rpc.md](00-instance-rpc.md) | app instance lifecycle and activation |
 | `process` | [03-process.md](03-process.md) | process spawn, input, resize, signal, and lifecycle control |
 | `fs` | [04-fs.md](04-fs.md) | project filesystem methods |
 | `kv` | [05-kv.md](05-kv.md) | key-value storage methods |
 | `ports` | [06-ports.md](06-ports.md) | port declaration, detection, and forwarding control |
 | `settings` | [07-settings.md](07-settings.md) | settings read and write methods |
-| `pkg` | [12-package-provisioning.md](12-package-provisioning.md) | package inventory, transfer, cache, and selection |
+| `pkg` | [12-package-provisioning.md](12-package-provisioning.md), [12-package-rpc.md](12-package-rpc.md) | package inventory, transfer, cache, and selection |
 | `workspace` | [14-workspace.md](14-workspace.md) | workspace, session, tab, pane, and placement actions |
 | `app` | owning app specs | app-specific intent methods |
+
+## Defined methods
+
+- PM-12: This table indexes every defined platform method outside `test` and `app` together with its owning contract.
+
+| Method | Owning contract |
+|---|---|
+| `instance.create` | [00-instance-rpc.md](00-instance-rpc.md) |
+| `instance.close` | [00-instance-rpc.md](00-instance-rpc.md) |
+| `pkg.inventory` | [12-package-rpc.md](12-package-rpc.md) |
+| `pkg.get` | [12-package-rpc.md](12-package-rpc.md) |
+| `workspace.session.create` | [14-workspace-rpc.md](14-workspace-rpc.md) |
+| `workspace.tab.create` | [14-workspace-rpc.md](14-workspace-rpc.md) |
+| `workspace.placement.attach` | [14-workspace-rpc.md](14-workspace-rpc.md) |
+| `workspace.placement.detach` | [14-workspace-rpc.md](14-workspace-rpc.md) |
 
 ## Open questions
 

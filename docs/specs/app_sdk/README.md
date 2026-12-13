@@ -21,6 +21,7 @@ app crate
 | Document | App-facing subject |
 |---|---|
 | [00-instance-modes.md](00-instance-modes.md) | Pane, project, and worker instance activation, cardinality, binding, lifecycle |
+| [00-instance-rpc.md](00-instance-rpc.md) | Exact `instance` RPC payloads, responses, and errors |
 | [01-view-tree.md](01-view-tree.md) | Viewer rendering contract and host-rendered views |
 | [01-view-tree-encoding.md](01-view-tree-encoding.md) | Serialized view-tree schema, validation, versioning, reconciliation |
 | [01-view-tree-surfaces.md](01-view-tree-surfaces.md) | UI surface registry and tree partition |
@@ -34,7 +35,9 @@ app crate
 | [09-extensions.md](09-extensions.md) | Deck-chrome extension fragment shapes and manifest contributions |
 | [10-focus-composition.md](10-focus-composition.md) | Device-local render environment and focus-based extension visibility |
 | [11-instance-directory.md](11-instance-directory.md) | Worker instance metadata stream and extension-only viewer discovery |
-| [12-package-provisioning.md](12-package-provisioning.md) | Built-in package transfer, worker cache, and version selection |
+| [12-package-provisioning.md](12-package-provisioning.md) | Built-in package identity, canonical bytes, transfer, worker cache, version selection, viewer resolution |
+| [12-package-manifest.md](12-package-manifest.md) | v1 manifest fields and fail-closed validation |
+| [12-package-rpc.md](12-package-rpc.md) | Exact `pkg` RPC payloads, errors, and package byte bound |
 | [13-platform-methods.md](13-platform-methods.md) | Namespace registry for platform RPC methods |
 | [14-workspace.md](14-workspace.md) | Worker-owned workspace, session, tab, and pane-placement state |
 | [14-workspace-rpc.md](14-workspace-rpc.md) | Exact workspace RPC payloads, responses, and errors |
