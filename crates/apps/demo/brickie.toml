@@ -13,6 +13,11 @@ name = "viewer"
 members = ["path:viewer/"]
 desc = "WASM viewer world guest for the built-in demo app"
 
+[[brick]]
+name = "package"
+members = ["path:package/"]
+desc = "Committed runner and viewer components and identity of the built-in demo app"
+
 [[rule]]
 from = "runner"
 to = "common"
@@ -25,6 +30,12 @@ to = "common"
 kinds = ["uses"]
 reason = "the viewer guest delegates all rendering and input behavior to pure demo logic"
 
+[[rule]]
+from = "package"
+to = "common"
+kinds = ["reexports"]
+reason = "the package re-exports the demo state registry hosts need to validate runner state"
+
 [[link]]
 from = "runner"
 to = "common"
@@ -36,3 +47,9 @@ from = "viewer"
 to = "common"
 kinds = ["uses"]
 reason = "viewer exports call lattice-demo-common"
+
+[[link]]
+from = "package"
+to = "common"
+kinds = ["reexports"]
+reason = "package re-exports lattice-demo-common demo_registry"
