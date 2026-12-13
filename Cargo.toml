@@ -44,6 +44,7 @@ members = [
     "crates/hosts/deck-gpui",
     "crates/hosts/package-cache",
     "crates/hosts/package-service",
+    "crates/hosts/app-runtime",
     "bins/cli",
     "bins/deck",
 ]
@@ -116,6 +117,8 @@ lattice-app-service = { path = "crates/hosts/app-service" }
 lattice-app-package = { path = "crates/app-sdk/package" }
 lattice-app-package-build = { path = "crates/app-sdk/package-build" }
 lattice-package-cache = { path = "crates/hosts/package-cache" }
+lattice-package-service = { path = "crates/hosts/package-service" }
+lattice-sample-package = { path = "crates/apps/sample/package" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -34,6 +34,8 @@ deck's viewer fetch by hash (PP-50).
     desired or selected (PP-50), and never changes the desired inventory
     (PP-24). Selection belongs to the reconciler, which sets it through
     [`WorkerPackages::set_selected`].
+  - [`WorkerPackages::read`] hands the reconciler the bytes of one cached
+    package to wire; it never answers a deck.
 - [`PackageService`] is the worker's single-owner binding, shaped like
   `lattice-app-service`: [`PackageService::register`] installs both
   methods on the router of one deck connection, handlers reach the owner
