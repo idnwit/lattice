@@ -16,5 +16,8 @@ lattice-wasm-runtime.workspace = true
 lattice-workspace.workspace = true
 thiserror.workspace = true
 
+[dev-dependencies]
+lattice-demo-package.workspace = true
+
 [lints]
 workspace = true

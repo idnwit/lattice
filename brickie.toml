@@ -403,7 +403,7 @@ from = "hosts"
 to = "apps/demo"
 kinds = ["uses"]
 scope = "test"
-reason = "app-service and deck-session tests use lattice-demo-package and lattice-demo-common"
+reason = "app-host, app-service, and deck-session tests use lattice-demo-package and lattice-demo-common"
 
 [[link]]
 from = "deck"
