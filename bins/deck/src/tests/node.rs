@@ -201,3 +201,15 @@ fn a_killed_connection_shows_offline_and_the_redial_rebuilds_the_session() {
     cx.simulate_click(bounds.center(), Modifiers::none());
     wait("count-2", &host, &mut cx, counts("Count: 2"));
 }
+
+#[test]
+fn quitting_the_app_shuts_the_deck_node_down() {
+    let Pair { deck, worker, .. } = pair();
+    let status = deck.status_watch();
+    let app = gpui::TestAppContext::single();
+    app.update(|cx| startup::shut_down_on_quit(deck, cx));
+    assert!(status.has_changed().is_ok(), "case=running");
+    app.quit();
+    assert!(status.has_changed().is_err(), "case=shut_down");
+    drop(worker);
+}

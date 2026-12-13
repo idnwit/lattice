@@ -92,6 +92,21 @@ pub(crate) fn uplink(node: &NodeHandle, peer: NodeId) -> Uplink<QuicConn> {
     }
 }
 
+/// Shuts `node` down when the app quits, which on macOS never returns from
+/// the run loop.
+pub(crate) fn shut_down_on_quit(node: NodeHandle, cx: &mut gpui::App) {
+    let mut node = Some(node);
+    cx.on_app_quit(move |_| {
+        if let Some(mut node) = node.take()
+            && let Err(error) = node.shutdown()
+        {
+            eprintln!("lattice-deck: node shutdown: {error}");
+        }
+        async {}
+    })
+    .detach();
+}
+
 fn dial(dialer: NodeDialer, peer: NodeId) -> DialFuture<QuicConn> {
     Box::pin(async move {
         dialer
