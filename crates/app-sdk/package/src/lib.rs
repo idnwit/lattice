@@ -14,7 +14,8 @@ mod rpc_tests;
 mod tests;
 
 pub use bounds::{
-    MAX_PACKAGE_BYTES, PKG_MAX_CACHE_BYTES, PKG_MAX_CACHED_PACKAGES, PKG_MAX_INVENTORY,
+    MAX_PACKAGE_BYTES, PKG_FETCH_DEADLINE, PKG_MAX_CACHE_BYTES, PKG_MAX_CACHED_PACKAGES,
+    PKG_MAX_INVENTORY,
 };
 pub use error::PackageError;
 pub use id::{PACKAGE_ID_LEN, PackageId};

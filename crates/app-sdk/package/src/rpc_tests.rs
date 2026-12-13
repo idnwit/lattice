@@ -171,3 +171,39 @@ fn largest_payloads_fit_one_frame() {
 fn codec_error_code_is_stable() {
     assert_eq!(PkgCodecError::Decode.code(), "pkg_rpc.decode");
 }
+
+// PKR-19: the length prefix alone decides an over-bound inventory.
+#[test]
+fn an_over_bound_length_prefix_is_rejected_before_decoding() {
+    let at_bound = encode_canonical(&InventoryRequest::of(&[id(1)]));
+    assert_eq!(InventoryRequest::precheck(&at_bound), Ok(()), "case=small");
+    let mut over = encode_canonical(&(PKG_MAX_INVENTORY + 1));
+    over.extend([1, b'a']);
+    assert_eq!(
+        InventoryRequest::precheck(&over),
+        Err(PkgError::InvalidRequest),
+        "case=over-prefix-garbage-entries"
+    );
+    let huge = encode_canonical(&u64::MAX);
+    assert_eq!(
+        InventoryRequest::precheck(&huge),
+        Err(PkgError::InvalidRequest),
+        "case=huge"
+    );
+    assert_eq!(
+        InventoryRequest::precheck(&[]),
+        Ok(()),
+        "case=empty-left-to-decode"
+    );
+    let exact = encode_canonical(&PKG_MAX_INVENTORY);
+    assert_eq!(
+        InventoryRequest::precheck(&exact),
+        Ok(()),
+        "case=exact-bound"
+    );
+}
+
+// PKR-20: the deadline carries one largest package at 64 KiB/s.
+const _: () = assert!(
+    (crate::MAX_PACKAGE_BYTES as u64).div_ceil(64 * 1024) <= crate::PKG_FETCH_DEADLINE.as_secs()
+);

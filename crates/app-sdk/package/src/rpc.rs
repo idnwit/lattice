@@ -38,6 +38,24 @@ impl InventoryRequest {
         }
     }
 
+    /// Checks the encoded list length prefix of a `pkg.inventory` payload
+    /// before any entry is decoded (PKR-19), so an over-bound list is never
+    /// materialized.
+    ///
+    /// A payload without a readable prefix passes; canonical decoding then
+    /// rejects it (PKR-8).
+    ///
+    /// # Errors
+    ///
+    /// [`PkgError::InvalidRequest`] when the prefix exceeds
+    /// `PKG_MAX_INVENTORY` (PKR-5).
+    pub fn precheck(payload: &[u8]) -> Result<(), PkgError> {
+        match postcard::take_from_bytes::<u64>(payload) {
+            Ok((len, _)) if len > PKG_MAX_INVENTORY as u64 => Err(PkgError::InvalidRequest),
+            _ => Ok(()),
+        }
+    }
+
     /// The offered identifiers, in request order.
     ///
     /// # Errors
