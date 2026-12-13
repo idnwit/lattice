@@ -34,6 +34,7 @@ members = [
     "crates/hosts/deck-bridge",
     "crates/hosts/deck-model",
     "crates/hosts/deck-ui",
+    "crates/hosts/app-service",
     "bins/cli",
     "bins/deck",
 ]
@@ -95,6 +96,11 @@ lattice-wasm-runtime = { path = "crates/app-sdk/wasm-runtime" }
 lattice-wasm-engine = { path = "crates/hosts/wasm-engine" }
 lattice-deck-model = { path = "crates/hosts/deck-model" }
 lattice-deck-ui = { path = "crates/hosts/deck-ui" }
+lattice-sync-channel = { path = "crates/sync/channel" }
+lattice-app-host = { path = "crates/hosts/app-host" }
+lattice-deck-bridge = { path = "crates/hosts/deck-bridge" }
+lattice-demo-package = { path = "crates/apps/demo/package" }
+lattice-app-service = { path = "crates/hosts/app-service" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

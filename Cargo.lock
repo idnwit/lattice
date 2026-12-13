@@ -2160,6 +2160,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-app-service"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "lattice-app-host",
+ "lattice-demo-common",
+ "lattice-demo-package",
+ "lattice-link-contract",
+ "lattice-reliable-contract",
+ "lattice-reliable-memory",
+ "lattice-rpc",
+ "lattice-sync-channel",
+ "lattice-sync-replica",
+ "lattice-sync-state",
+ "lattice-wasm-engine",
+ "lattice-wasm-runtime",
+ "lattice-workspace",
+ "tokio",
+]
+
+[[package]]
 name = "lattice-deck"
 version = "0.1.0"
 dependencies = [
