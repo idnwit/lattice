@@ -2,6 +2,7 @@
 
 mod bounds;
 mod id;
+mod instance_rpc;
 mod rpc;
 mod schema;
 mod streams;
@@ -16,6 +17,10 @@ pub use bounds::{
     WSPC_MAX_SURFACE_BYTES, WSPC_MAX_TABS, WSPC_MAX_TITLE_BYTES,
 };
 pub use id::{ID_LEN, InstanceId, is_valid_id_encoding};
+pub use instance_rpc::{
+    InstanceCloseRequest, InstanceCloseResponse, InstanceCreateRequest, InstanceCreateResponse,
+    InstanceError, METHOD_INSTANCE_CLOSE, METHOD_INSTANCE_CREATE,
+};
 pub use rpc::{
     METHOD_PLACEMENT_ATTACH, METHOD_PLACEMENT_DETACH, METHOD_SESSION_CREATE, METHOD_TAB_CREATE,
     PlacementAttachRequest, PlacementAttachResponse, PlacementDetachRequest,

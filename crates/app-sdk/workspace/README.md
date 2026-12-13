@@ -3,10 +3,11 @@
 Pure contract crate for the worker instance directory and the workspace
 state stream: object schemas, schema-version-1 whole-tree validators,
 stream-name helpers, identifier encoding, and the canonical postcard
-workspace RPC payloads. Implements the wire contracts of
+workspace and instance RPC payloads. Implements the wire contracts of
 `docs/specs/app_sdk/11-instance-directory.md`,
-`docs/specs/app_sdk/14-workspace.md`, and
-`docs/specs/app_sdk/14-workspace-rpc.md` over the primitive tree types of
+`docs/specs/app_sdk/14-workspace.md`,
+`docs/specs/app_sdk/14-workspace-rpc.md`, and
+`docs/specs/app_sdk/00-instance-rpc.md` over the primitive tree types of
 `lattice-sync-state`. The crate owns no ownership or action semantics, no
 instance lifecycle, no replication, no I/O, clocks, randomness,
 networking, or UI toolkit.
@@ -52,6 +53,16 @@ emits canonical postcard; [`decode_canonical`] decodes, re-encodes, and
 requires byte equality, rejecting malformed, trailing, and non-canonical
 bytes as malformed requests (WSR-6). Semantic validation order (WSR-9) is
 worker-owner behavior and lives outside this crate.
+
+## Instance RPC
+
+The `instance.create` and `instance.close` payloads of
+`docs/specs/app_sdk/00-instance-rpc.md` follow the same canonical codec:
+[`InstanceCreateRequest`] and [`InstanceCloseRequest`] encode fields in
+table order, and [`InstanceCreateResponse`] and [`InstanceCloseResponse`]
+carry [`InstanceError`], whose variant indices `0..=4` are fixed and
+append-only (IR-10). The IR-20 check order and close semantics are
+worker-owner behavior.
 
 ## Errors
 
