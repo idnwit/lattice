@@ -45,7 +45,7 @@ desc = "Built-in WASM app packages and shared app logic"
 name = "deck"
 members = ["path:bins/deck/"]
 tags = ["bin"]
-desc = "GPUI deck composition root with the temporary in-process demo worker"
+desc = "GPUI deck composition root dialing its paired worker over lattice-node"
 
 [[brick]]
 name = "log"
@@ -141,7 +141,7 @@ reason = "the wasm engine adapter enforces the app runtime contract"
 from = "deck"
 to = "hosts"
 kinds = ["uses"]
-reason = "the GPUI deck composes the deck model, session, and GPUI adapter, and its temporary demo worker composes the worker app runtime"
+reason = "the GPUI deck composes the deck model, session, GPUI adapter, and lattice-node; its test demo worker composes the worker app runtime"
 
 [[rule]]
 from = "deck"
@@ -179,7 +179,7 @@ reason = "host tests load the committed demo components and its shared logic"
 from = "deck"
 to = "net"
 kinds = ["uses"]
-reason = "the deck and its temporary demo worker talk RPC over an in-process reliable connection"
+reason = "the deck talks RPC to its worker over lattice-node QUIC; its test demo worker also uses an in-process reliable pair"
 
 [[rule]]
 from = "deck"
@@ -254,6 +254,12 @@ from = "latticed"
 to = "sync"
 kinds = ["uses"]
 reason = "the worker daemon serves the runtime's sync owner channels; tests follow /projects and /instances with deck replicas"
+
+[[rule]]
+from = "deck"
+to = "pairing"
+kinds = ["uses"]
+reason = "the deck reads its pinned worker from the pairing config and data dir"
 
 [[link]]
 from = "pairing"
@@ -746,3 +752,22 @@ to = "net/identity"
 kinds = ["uses"]
 scope = "test"
 reason = "test helpers read pinned peer ids from NodeKey identities"
+
+[[link]]
+from = "deck"
+to = "pairing"
+kinds = ["uses"]
+reason = "startup loads config.toml, resolves the data dir (PAIR-15), and selects the pinned worker"
+
+[[link]]
+from = "deck"
+to = "hosts/node"
+kinds = ["uses"]
+reason = "the deck starts lattice-node, dials its worker through NodeDialer, and follows PeerStatus; the test demo worker serves a node's inbound connections"
+
+[[link]]
+from = "deck"
+to = "net/identity"
+kinds = ["uses"]
+scope = "test"
+reason = "deck tests derive valid peer ids from NodeKey seeds"

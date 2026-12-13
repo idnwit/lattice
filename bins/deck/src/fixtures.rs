@@ -4,9 +4,16 @@
 //! yet, so it ingests this snapshot itself. `/instances` and the instance
 //! state are synced from the worker for real.
 
+use lattice_app_host::scoped_iid;
+use lattice_app_package::InstanceMode;
+use lattice_demo_package::APP_ID;
 use lattice_sync_state::{Node, ObjectNode};
+use lattice_workspace::InstanceId;
 
-use crate::demo_worker::demo_iid;
+/// The demo's worker-mode singleton `iid` (ID-36).
+pub(crate) fn demo_iid() -> InstanceId {
+    scoped_iid(InstanceMode::Worker, APP_ID, None)
+}
 
 /// The project every fixture session belongs to (WSPC-36).
 const FIXTURE_PROJECT: &str = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
