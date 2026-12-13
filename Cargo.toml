@@ -80,6 +80,7 @@ proptest = "1"
 toml = "0.8"
 clap = { version = "4", features = ["derive"] }
 tempfile = "3"
+libc = "0.2"
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "json", "std"] }
 
