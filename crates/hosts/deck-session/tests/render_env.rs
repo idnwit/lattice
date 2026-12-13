@@ -13,7 +13,10 @@
 
 mod common;
 
+use std::future::Future;
+use std::pin::pin;
 use std::sync::Arc;
+use std::task::{Context, Waker};
 
 use common::{Task, directory, memory_pair, object, poll_tasks, run_until};
 use lattice_deck_model::{
@@ -90,6 +93,11 @@ fn demo_state(note: &str) -> Node {
 
 /// `/workspace` with one tab placing `IID_A` and `IID_B`.
 fn workspace() -> Node {
+    workspace_placing(&[("p-a", IID_A), ("p-b", IID_B)])
+}
+
+/// `/workspace` with one tab holding `placements` as (placement id, iid).
+fn workspace_placing(placements: &[(&str, &str)]) -> Node {
     let placement = |id: &str, instance: &str| {
         object(
             "placement",
@@ -107,7 +115,12 @@ fn workspace() -> Node {
             ("title", Node::string("Tab")),
             (
                 "placements",
-                Node::List(vec![placement("p-a", IID_A), placement("p-b", IID_B)]),
+                Node::List(
+                    placements
+                        .iter()
+                        .map(|(id, instance)| placement(id, instance))
+                        .collect(),
+                ),
             ),
         ],
     );
@@ -484,5 +497,49 @@ fn a_shape_invalid_fragment_renders_nothing_while_others_render() {
         order(frame.status_bar()),
         [(BAD, IID_BAD), (BETA, IID_W)].map(|(app, iid)| (app.to_owned(), iid.to_owned())),
         "case=statusbar"
+    );
+}
+
+#[test]
+fn a_detached_pane_viewer_leaves_no_fragment() {
+    let initial = directory(&[(IID_A, record(ALPHA, "pane", None, "running", &["tools"]))]);
+    let mut world = World::new(initial, &[IID_A]);
+    world.focus("p-a");
+    let focused = format!("p=-;fi={IID_A};fp=-");
+    world.wait_env("pane-fragment", World::tools_env, IID_A, &focused);
+    // ID-38: without its placement the pane instance loses its viewer, and
+    // nothing that viewer rendered may stay on screen.
+    world
+        .deck
+        .ingest_workspace(&workspace_placing(&[]))
+        .expect("workspace");
+    world.until("detached", |world| !world.deck.is_attached(&iid(IID_A)));
+    world.settle();
+    assert!(
+        world.deck.frame().tools_panel().is_empty(),
+        "case=no-frozen-fragment"
+    );
+}
+
+#[test]
+fn a_focus_change_wakes_the_session() {
+    let mut world = World::new(env_directory(PROJECT_2, "running"), &[IID_A, IID_B, IID_W]);
+    world.wait_env(
+        "shown",
+        World::main_env,
+        IID_A,
+        &format!("p={PROJECT_1};fi=-;fp=-"),
+    );
+    world.settle();
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(
+        pin!(world.deck.ready()).poll(&mut cx).is_pending(),
+        "case=idle"
+    );
+    world.focus("p-a");
+    // FC-10: the re-render waits on the next pump, so the owner must wake.
+    assert!(
+        pin!(world.deck.ready()).poll(&mut cx).is_ready(),
+        "case=woken"
     );
 }

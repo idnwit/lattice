@@ -256,3 +256,20 @@ fn model_with_phase(phase: &str) -> DeckModel {
         record("a.app", "worker", None, phase, &["tools"]),
     )])
 }
+
+#[test]
+fn a_detached_viewer_shows_no_fragment() {
+    let mut model = model(vec![(
+        PLACED,
+        record("a.app", "pane", None, "running", &["tools"]),
+    )]);
+    apply_tools(&mut model, PLACED);
+    focus_placed(&mut model);
+    assert_eq!(
+        tools_order(&model),
+        [format!("a.app/{PLACED}")],
+        "case=shown"
+    );
+    model.detach_viewer(&worker(), &iid(PLACED));
+    assert!(tools_order(&model).is_empty(), "case=detached");
+}

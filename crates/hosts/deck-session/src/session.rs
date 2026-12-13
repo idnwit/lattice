@@ -61,6 +61,8 @@ pub struct DeckSession<C> {
     records: BTreeMap<InstanceId, Entry>,
     /// The directory or workspace moved since attachments were last reconciled.
     attachments_stale: bool,
+    /// Chrome input may have changed `RenderEnv`; the next pump re-renders.
+    env_stale: bool,
     instances: BTreeMap<InstanceId, InstanceSlot>,
     tasks: Vec<DeckTask>,
 }
@@ -140,12 +142,16 @@ where
             directory_seen: None,
             records: BTreeMap::new(),
             attachments_stale: false,
+            env_stale: false,
             instances: BTreeMap::new(),
             tasks: vec![task],
         }
     }
 
     /// Routes one shell input; viewer input becomes queued intents.
+    ///
+    /// Chrome input such as a focus change wakes [`Self::ready`], because its
+    /// re-render (FC-10) happens in the next [`Self::pump`].
     ///
     /// # Errors
     ///
@@ -156,7 +162,10 @@ where
             .route_input(input)
             .map_err(SessionInputError::Route)?
         {
-            InputRoute::Chrome(_) => Ok(InputOutcome::Chrome),
+            InputRoute::Chrome(_) => {
+                self.env_stale = true;
+                Ok(InputOutcome::Chrome)
+            }
             InputRoute::Viewer { instance, bytes } => self.deliver(&instance, &bytes),
         }
     }
@@ -165,6 +174,7 @@ where
     ///
     /// Returns whether the shell frame may have changed.
     pub fn pump(&mut self) -> bool {
+        self.env_stale = false;
         self.directory_link
             .pump_with(&mut self.directory, Replica::handle, Replica::poll_output);
         let mut changed = self.sync_directory();
@@ -199,7 +209,7 @@ where
         for slot in self.instances.values_mut() {
             ready |= slot.poll_ready(cx).is_ready();
         }
-        if ready || self.attachments_stale || !self.tasks.is_empty() {
+        if ready || self.attachments_stale || self.env_stale || !self.tasks.is_empty() {
             Poll::Ready(())
         } else {
             Poll::Pending
@@ -274,9 +284,17 @@ where
     fn reconcile_attachments(&mut self) {
         // WS-47: leaving `/instances` drops the bridge, link, and queue; so
         // does losing the last reason for a viewer (ID-17).
-        let (model, worker) = (&self.model, &self.worker);
-        self.instances
-            .retain(|iid, _| model.needs_viewer(worker, iid));
+        let detached: Vec<InstanceId> = self
+            .instances
+            .keys()
+            .filter(|iid| !self.model.needs_viewer(&self.worker, iid))
+            .cloned()
+            .collect();
+        for iid in detached {
+            self.instances.remove(&iid);
+            // Nothing a detached viewer rendered stays on screen.
+            self.model.detach_viewer(&self.worker, &iid);
+        }
         let records: Vec<(InstanceId, Entry)> = self
             .records
             .iter()
