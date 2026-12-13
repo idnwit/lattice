@@ -3660,6 +3660,8 @@ name = "lattice-demo-package"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "lattice-app-package",
+ "lattice-app-package-build",
  "lattice-demo-common",
  "serde_json",
 ]

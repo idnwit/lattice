@@ -30,3 +30,8 @@ done
 # Record the source hash the drift test (tests/source_hash.rs) checks.
 LATTICE_DEMO_WRITE_SOURCE_HASH=1 \
     cargo test --locked -p lattice-demo-package --test source_hash
+
+# Convert manifest.toml plus the components into the canonical package and
+# its identifier, which the drift test (tests/package_artifact.rs) checks.
+LATTICE_DEMO_WRITE_PACKAGE=1 \
+    cargo test --locked -p lattice-demo-package --test package_artifact
