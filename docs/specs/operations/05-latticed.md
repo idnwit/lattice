@@ -50,17 +50,31 @@ sequenceDiagram
 | identity key file | PAIR-23 | durable |
 | `logs/` | [02-logs.md](02-logs.md) | durable, bounded |
 | project store | app SDK project records spec | durable, atomic per PAIR-18 |
-| package cache | app SDK package provisioning spec | durable |
+| `packages/` | package cache of the app SDK package provisioning spec | durable |
 | worker KV store | app SDK key-value spec | durable; TBD: which file layout and write atomicity? |
 | instance records and instance state | app SDK instance directory spec | TBD: durable across `latticed` restart in R6? |
 | sync journals and snapshots | SP-88 of [../core/04-sync-resume.md](../core/04-sync-resume.md) | memory only |
 
 - LD-14: A `latticed` restart serves every stream under a fresh incarnation, so each deck replica receives a snapshot (SP-64).
 - LD-15: Durable stores load before the daemon accepts any connection.
+- LD-22: The package cache lives in the data dir entry `packages/`.
 - TBD: is the `/workspace` stream durable across a `latticed` restart, or does reattach start from an empty workspace? (open owner question)
 - TBD: the instance directory spec keeps an `iid` stable across `latticed` restart, which needs durable instance records; does R6 persist them, or does POC-DECISIONS O4 relax that rule? (owner question)
 - TBD: the demo app spec forbids a `latticed` restart from silently resetting committed demo state, while POC-DECISIONS O4 allows the reset; which holds for R6? (owner question)
 - TBD: does `latticed` lock its data dir against a second live instance?
+
+## Startup
+
+| Step | Action | Failure |
+|---|---|---|
+| 1 | resolve the data dir and load `config.toml` | PAIR class (LD-17) or `latticed.role` |
+| 2 | create or open the log of [02-logs.md](02-logs.md) | `latticed.io` (LD-20) |
+| 3 | load the project store and open the package cache | `latticed.store` |
+| 4 | load or create the identity key (LD-6), bind the socket, and start the node | PAIR class, `latticed.bind`, or `latticed.io` |
+| 5 | accept connections | none: failures after start follow LD-9 |
+
+- LD-23: `latticed` runs the startup steps in table order and stops at the first failure.
+- LD-24: A config or role failure leaves the data dir unchanged, because no step before step 2 writes.
 
 ## Exit behavior
 
