@@ -102,10 +102,10 @@ while let Some((_peer, mut conn)) = incoming.next().await {
 # }
 ```
 
-`Incoming` and `NodeConnIncoming` each keep their in-flight accept future inside the stream, so dropping a `next()` call loses no connection or stream. Single-consumer misuse fails with `NodeOpError::Taken`. `NodeIncoming` is `lattice_rpc::Incoming` over the QUIC streams.
+`Incoming` and `NodeConnIncoming` each keep their in-flight accept future inside the stream, so dropping a `next()` call loses no connection or stream. This matters most for `NodeConnIncoming`, whose accept reads the stream header after the transport accept. Single-consumer misuse fails with `NodeOpError::Taken`. `NodeIncoming` is `lattice_rpc::Incoming` over the QUIC streams.
 
 `Incoming` re-checks the startup-pinned set and closes any other peer as `Refused`. Connectivity already drops unpinned peers (CX-42), so this check is a second gate.
 
-Dropping a stream refuses nothing. Connections and streams that are not taken stay inside the transport's bounds until shutdown or until the peer goes idle.
+Dropping a stream refuses nothing. Connections and streams that are not taken stay inside the transport's bounds until shutdown or until the peer closes them; QUIC keepalives (RL-14) keep an idle connection open, so an idle peer does not end them.
 
 The testkit server consumes the stream only through the explicit `NodeHandle::serve_testkit`, which `lattice node run` calls. This keeps the production API testable in `--all-features` builds while testkit and production serving stay mutually exclusive on one node.

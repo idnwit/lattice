@@ -13,7 +13,30 @@ use std::collections::BTreeSet;
 use std::future::Future;
 use std::pin::Pin;
 
-type Pending<T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;
+type Pending<T> = Pin<Box<dyn Future<Output = T> + Send>>;
+
+/// One in-flight future kept across cancellation of the call awaiting it.
+///
+/// RPC stream accept reads the header after the transport accept, so a fresh
+/// future per call would lose a stream whose header read was interrupted.
+struct Retained<T> {
+    pending: Option<Pending<T>>,
+}
+
+impl<T> Retained<T> {
+    const fn new() -> Self {
+        Self { pending: None }
+    }
+
+    /// Awaits the kept future, starting one with `start` only when none is
+    /// in flight. Cancel-safe: a dropped call leaves the future kept.
+    async fn run(&mut self, start: impl FnOnce() -> Pending<T>) -> T {
+        let pending = self.pending.get_or_insert_with(start);
+        let output = pending.as_mut().await;
+        self.pending = None;
+        output
+    }
+}
 
 /// One inbound call or channel on an accepted connection.
 pub type NodeIncoming = lattice_rpc::Incoming<QuicSendStream, QuicRecvStream>;
@@ -22,7 +45,7 @@ pub type NodeIncoming = lattice_rpc::Incoming<QuicSendStream, QuicRecvStream>;
 pub struct Incoming {
     transport: ReliableQuicHandle,
     pins: BTreeSet<NodeId>,
-    pending: Option<Pending<(NodeId, RpcConn<QuicConn>)>>,
+    pending: Retained<Result<(NodeId, RpcConn<QuicConn>), RpcError>>,
     ended: bool,
 }
 
@@ -31,7 +54,7 @@ impl Incoming {
         Self {
             transport,
             pins,
-            pending: None,
+            pending: Retained::new(),
             ended: false,
         }
     }
@@ -44,13 +67,11 @@ impl Incoming {
     /// after any accept failure, which is never retried. Cancel-safe.
     pub async fn next(&mut self) -> Option<(NodeId, NodeConn)> {
         while !self.ended {
-            let transport = &self.transport;
-            let pending = self.pending.get_or_insert_with(|| {
-                let rpc = RpcPeer::new(transport.clone());
-                Box::pin(async move { rpc.accept().await })
-            });
-            let accepted = pending.as_mut().await;
-            self.pending = None;
+            let rpc = RpcPeer::new(self.transport.clone());
+            let accepted = self
+                .pending
+                .run(|| Box::pin(async move { rpc.accept().await }))
+                .await;
             match accepted {
                 Ok((peer, conn)) if self.pins.contains(&peer) => {
                     return Some((peer, NodeConn::new(conn)));
@@ -66,7 +87,7 @@ impl Incoming {
 /// Single stream of inbound calls and channels on one connection.
 pub struct NodeConnIncoming {
     conn: QuicConn,
-    pending: Option<Pending<NodeIncoming>>,
+    pending: Retained<Result<NodeIncoming, RpcError>>,
     ended: bool,
 }
 
@@ -74,7 +95,7 @@ impl NodeConnIncoming {
     pub(crate) const fn new(conn: QuicConn) -> Self {
         Self {
             conn,
-            pending: None,
+            pending: Retained::new(),
             ended: false,
         }
     }
@@ -88,13 +109,11 @@ impl NodeConnIncoming {
         if self.ended {
             return None;
         }
-        let conn = &self.conn;
-        let pending = self.pending.get_or_insert_with(|| {
-            let rpc = RpcConn::new(conn.clone());
-            Box::pin(async move { rpc.accept().await })
-        });
-        let accepted = pending.as_mut().await;
-        self.pending = None;
+        let rpc = RpcConn::new(self.conn.clone());
+        let accepted = self
+            .pending
+            .run(|| Box::pin(async move { rpc.accept().await }))
+            .await;
         match accepted {
             Ok(incoming) => Some(incoming),
             Err(_) => {
@@ -102,5 +121,50 @@ impl NodeConnIncoming {
                 None
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::task::{Context, Poll, Waker};
+    use tokio::sync::oneshot;
+
+    fn poll_once<F: Future>(future: Pin<&mut F>) -> Poll<F::Output> {
+        future.poll(&mut Context::from_waker(Waker::noop()))
+    }
+
+    /// A two-step accept, like a transport accept then a header read: the
+    /// first step's value is consumed before the second step completes.
+    fn two_step(first: oneshot::Receiver<u8>, second: oneshot::Receiver<u8>) -> Pending<(u8, u8)> {
+        Box::pin(async move {
+            let a = first.await.unwrap_or(0);
+            let b = second.await.unwrap_or(0);
+            (a, b)
+        })
+    }
+
+    #[test]
+    fn a_cancelled_run_keeps_the_partly_done_future() {
+        let mut retained = Retained::new();
+        let (first_tx, first) = oneshot::channel();
+        let (second_tx, second) = oneshot::channel();
+        first_tx.send(7).expect("first step ready");
+        {
+            let mut call = Box::pin(retained.run(|| two_step(first, second)));
+            assert!(
+                poll_once(call.as_mut()).is_pending(),
+                "case=mid_second_step"
+            );
+        }
+        second_tx.send(9).expect("second step ready");
+        let (_unused_tx, fresh_first) = oneshot::channel();
+        let (_unused_tx2, fresh_second) = oneshot::channel();
+        let mut call = Box::pin(retained.run(|| two_step(fresh_first, fresh_second)));
+        assert_eq!(
+            poll_once(call.as_mut()),
+            Poll::Ready((7, 9)),
+            "case=first_step_value_kept"
+        );
     }
 }

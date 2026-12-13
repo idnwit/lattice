@@ -12,6 +12,7 @@ impl<L: PeerLink> QuicCore<L> {
         match command {
             Command::Connect { peer, reply } => self.connect_command(now, peer, reply),
             Command::Accept { reply } => self.accept_command(reply),
+            Command::Requeue { conn } => self.requeue_command(conn),
             Command::OpenBi { conn, reply } => self.conn_command(conn, reply, ConnState::open_bi),
             Command::AcceptBi { conn, reply } => {
                 self.conn_command(conn, reply, ConnState::accept_bi);
@@ -151,6 +152,17 @@ impl<L: PeerLink> QuicCore<L> {
         self.acceptors.retain(|waiter| !waiter.is_closed());
         self.acceptors.push_back(reply);
         self.serve_acceptors();
+    }
+
+    fn requeue_command(&mut self, key: ConnKey) {
+        let live = self
+            .conns
+            .get(&key)
+            .is_some_and(|state| state.lost.is_none() && state.peer.is_some());
+        if live && !self.accepted.contains(&key) {
+            self.accepted.push_front(key);
+            self.serve_acceptors();
+        }
     }
 
     pub(super) fn serve_acceptors(&mut self) {
