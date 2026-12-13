@@ -164,5 +164,15 @@ pub enum CreateRefusal {
     IidTaken,
 }
 
+/// Refusal of an explicit pane-mode close (IR-10, IR-14).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloseRefusal {
+    /// The `iid` violates ID-25 or names no present record (IR-10
+    /// `unknown_instance`).
+    UnknownInstance,
+    /// The instance uses a scoped mode (IR-14 `not_pane_mode`).
+    NotPaneMode,
+}
+
 #[cfg(test)]
 mod tests;

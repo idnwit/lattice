@@ -107,6 +107,14 @@ assert!(actions.is_empty());
 incarnation from the caller's source (SP-73). A stop commits phase
 `closing`, retires the stream, and removes the record (IR-16, ID-5).
 
+An explicit `instance.close` splits that stop in two so the caller can
+answer in between: `begin_pane_close` refuses an invalid or absent `iid`
+(`CloseRefusal::UnknownInstance`) and a scoped instance
+(`CloseRefusal::NotPaneMode`, IR-14), then commits phase `closing`, or
+nothing when the instance is already closing (IR-16, IR-18).
+`finish_close` retires the runner and the stream incarnation and removes
+the record (IR-17, SP-104).
+
 ## Recovery
 
 A guest failure-class transaction (WR-26) increments the instance's

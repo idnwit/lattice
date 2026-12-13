@@ -13,8 +13,8 @@ use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use lattice_app_host::{
-    AppHost, AppHostError, AppPackage, CreateError, DesiredPackage, HostAction, InstancePhase,
-    ProjectId, RunnerDriver, RunnerFactory, StopReason, scoped_iid,
+    AppHost, AppHostError, AppPackage, CloseRefusal, CreateError, DesiredPackage, HostAction,
+    InstancePhase, ProjectId, RunnerDriver, RunnerFactory, StopReason, scoped_iid,
 };
 use lattice_app_package::{InstanceMode, Manifest, PackageId, Runner};
 use lattice_sync_owner::{OwnerError, StreamSpec};
@@ -427,5 +427,73 @@ fn replace_with_a_failed_starting_commit_never_leaves_a_record_without_an_instan
     assert_eq!(
         field(&host, &worker_iid(), "phase"),
         Some(Node::string("failed"))
+    );
+}
+
+#[test]
+fn ir10_ir14_explicit_close_refuses_unknown_and_scoped_instances() {
+    let mut host = AppHost::new().expect("host");
+    let worker = package(WORKER_APP, InstanceMode::Worker, "1.0.0", false);
+    host.reconcile(&[worker], projects(&[P1]), &mut counter(1));
+    host.register_package(AppPackage {
+        app_id: "demo".to_owned(),
+        package_id: "demo@1".to_owned(),
+        schema_version: 1,
+        registry: Registry::new,
+        runner_factory: Arc::new(TestFactory { traps: false }),
+    })
+    .expect("registered");
+    let demo = InstanceId::new("de300000000000000000000000000001").expect("valid");
+    host.start_instance("demo", demo.clone(), 1)
+        .expect("started");
+    let scoped = worker_iid();
+    let cases = [
+        ("bad-encoding", "not-an-iid", CloseRefusal::UnknownInstance),
+        ("absent", P1, CloseRefusal::UnknownInstance),
+        ("scoped", scoped.as_str(), CloseRefusal::NotPaneMode),
+        (
+            "unreconciled-worker",
+            demo.as_str(),
+            CloseRefusal::NotPaneMode,
+        ),
+    ];
+    for (name, iid, want) in cases {
+        assert_eq!(host.begin_pane_close(iid), Err(want), "case={name}");
+    }
+    assert_eq!(
+        field(&host, &worker_iid(), "phase"),
+        Some(Node::string("running")),
+        "IM-26: a refused close leaves the scoped instance running"
+    );
+}
+
+#[test]
+fn ir16_ir17_ir18_close_commits_closing_then_removes_and_retires() {
+    let mut host = AppHost::new().expect("host");
+    let pane = package(PANE_APP, InstanceMode::Pane, "1.0.0", false);
+    host.reconcile(&[pane], projects(&[P1]), &mut counter(1));
+    let iid = host
+        .create_pane_instance(PANE_APP, &prj(P1), [5; 16], NonZeroU64::MIN)
+        .expect("created");
+    let stream = instance_state_stream_name(&iid);
+
+    assert_eq!(host.begin_pane_close(iid.as_str()), Ok(iid.clone()));
+    assert_eq!(field(&host, &iid, "phase"), Some(Node::string("closing")));
+    let tip = host.owner().tip(INSTANCES_STREAM);
+    assert_eq!(
+        host.begin_pane_close(iid.as_str()),
+        Ok(iid.clone()),
+        "IR-18"
+    );
+    assert_eq!(host.owner().tip(INSTANCES_STREAM), tip, "IR-18: no commit");
+
+    host.finish_close(&iid);
+    assert_eq!(record(&host, &iid), None, "ID-5");
+    assert_eq!(host.owner().state(&stream), None, "SP-104");
+    assert_eq!(host.instance_status(iid.as_str()), None);
+    assert_eq!(
+        host.begin_pane_close(iid.as_str()),
+        Err(CloseRefusal::UnknownInstance),
+        "IR-10: a close retried after removal"
     );
 }
