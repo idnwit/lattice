@@ -343,16 +343,24 @@ where
         }
     }
 
+    /// Subscribes again on the current connection. The retained replica
+    /// resumes from its watermark (RC-8), so its confirmed state keeps
+    /// serving input; only a terminally failed one is replaced (SP-115).
     fn resubscribe(&mut self, iid: &InstanceId) {
         let Some(slot) = self.instances.get_mut(iid) else {
             return;
         };
-        let Some(replica) = state_replica(iid, slot.schema) else {
-            return;
+        let fresh = if slot.bridge.replica().is_failed() {
+            let Some(replica) = state_replica(iid, slot.schema) else {
+                return;
+            };
+            Some(replica)
+        } else {
+            None
         };
         let (link, task) = open_link(RpcConn::new(self.rpc.conn().clone()));
         self.tasks.push(task);
-        slot.resubscribe(replica, link);
+        slot.resubscribe(fresh, link);
     }
 }
 

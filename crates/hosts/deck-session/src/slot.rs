@@ -53,10 +53,16 @@ impl InstanceSlot {
         }
     }
 
-    /// Replaces the state subscription with a fresh replica and link
-    /// (WH-20, WH-30); the viewer and its baseline stay (VT-31).
-    pub(crate) fn resubscribe(&mut self, replica: Replica, link: LinkSlot) {
-        self.bridge.replace_replica(replica);
+    /// Subscribes again over `link` (WH-20, WH-30): with `fresh`, which
+    /// replaces a failed replica, else with the retained replica so its
+    /// `hello` resumes; the viewer and its baseline stay (VT-31).
+    pub(crate) fn resubscribe(&mut self, fresh: Option<Replica>, link: LinkSlot) {
+        match fresh {
+            Some(replica) => self.bridge.replace_replica(replica),
+            None => self
+                .bridge
+                .handle_replica_input(ReplicaInput::ChannelClosed),
+        }
         self.link = link;
         self.resubscribes = self.resubscribes.saturating_add(1);
     }
