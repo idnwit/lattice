@@ -260,6 +260,8 @@ Recommendation: manual local setup first; macOS deck only if the PoC is product-
 
 Decision: Use manual development setup through Docker Compose. Build artifacts are produced in the host `target/` tree, that tree is mounted into the compose nodes, and the relay, worker, and Linux deck harness run as compose services. The Linux deck may be screenshot-tested when GUI verification is needed.
 
+Amended 2026-12-13 (owner): the deck UI is GPUI, not NSH ([architecture/decisions.md](architecture/decisions.md), D67). Deck targets are macOS and Linux desktop first. The NSH `bins/deck` harness is temporary until the GPUI deck replaces it.
+
 ### O3. What logging scope is required for R6?
 
 Options:

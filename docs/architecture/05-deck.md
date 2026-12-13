@@ -6,26 +6,27 @@ Owns: deck core, UI layer, platform targets.
 ## Summary
 
 A **deck** is the user's control center: the node that shows and steers workers.
-It is a Rust core plus a UI built with **NSH** (https://nsh.dev, pure-Rust mode, native views).
-The whole project is 100% Rust.
+It is a Rust core plus a UI drawn by a **GPUI** adapter (`gpui` 0.3, D67) that interprets the Lattice view tree.
+The whole project is 100% Rust; D67 supersedes the NSH UI of D7, and NSH statements below are marked historical.
 
 ## Targets
 
 | Order | Platform | UI backend | Notes |
 |---|---|---|---|
-| v1 | macOS 14+ | NSH → AppKit | Desktop views |
-| v1 | iOS / iPadOS 15+ | NSH → UIKit | Mobile views. Sideloaded (own signing), not App Store |
-| later | Web | NSH → DOM + WASM core | Needs WebTransport relay (transport.md › Web) |
+| first | macOS | GPUI | Desktop views. TBD: minimum macOS version under GPUI? |
+| first | Linux desktop | GPUI | Desktop views. TBD: which system packages and display server? |
+| next | iOS / iPadOS | GPUI | Mobile views. Sideloaded (own signing), not App Store. When it enters: ROADMAP TBD. TBD: GPUI packaging and signing? |
+| later | Web | TBD: which renderer for the web deck? | Needs WebTransport relay (transport.md › Web) |
 | no | Windows, Android | — | Not planned |
 
-macOS and iOS share one deck core and one app crate. Only the views differ: desktop workspace vs mobile screens (design-system patterns).
+macOS, Linux, and iOS share one deck core and one app crate. Only the views differ: desktop workspace vs mobile screens (design-system patterns).
 
 ## Structure
 
 ```
-lattice-deck (bin)                 thin NSH shell: window, wiring, live links
+lattice-deck (bin)                 thin GPUI shell: window, wiring, live links (was NSH)
  ├─ lattice-deck-core              host: worker links, replicas, sessions model. No UI
- └─ lattice-deck-ui                component + layout library (NSH, pure Rust)
+ └─ lattice-deck-ui                component + layout library (was NSH; GPUI per D67)
      ├─ tokens                     generated from docs/design-system/tokens.json
      ├─ components                 state glyph, buttons, styled lines, approval card,
      │                             worker / git / ports / files / tool tabs, chrome, mobile pieces
@@ -43,13 +44,13 @@ later in deck core
 
 Components take props (plain structs) and report events through closures. They read no global state, fixtures, or network, and no name is app-specific (`styled_lines` serves terminals, logs, and diffs). The deck composes the shell from them; the view-tree interpreter (`lattice-deck`, `interp`) draws each pane from its viewer's tree. M1 PoC: the deck runs viewers itself (`link`); TBD: move the app host and layout engine to `lattice-deck-core`.
 
-## NSH usage
+## Renderer usage (GPUI, D67)
 
-1. **Pure-Rust app template only.** No TSX, no QuickJS.
-2. **Terminal**: the deck receives the parsed terminal state (screen, scrollback), not PTY bytes (06-apps.md › Sync to viewers). It draws styled rows (`styled_lines`). Key input goes out as the `input` action. TBD: can the NSH `Terminal` element render from a grid, or do we keep our own row view?
-3. **Theme**: map `tokens.json` into NSH theme tokens (colors, Inter / JetBrains Mono, spacing, radii). Dark only in v1.
+1. **Pure Rust only.** No JS, no TS.
+2. **Terminal**: the deck receives the parsed terminal state (screen, scrollback), not PTY bytes (06-apps.md › Sync to viewers). It draws styled rows (`styled_lines`). Key input goes out as the `input` action. TBD: does the GPUI adapter draw terminal rows itself, and at what throughput?
+3. **Theme**: map `tokens.json` into the GPUI adapter's styles (colors, Inter / JetBrains Mono, spacing, radii). Dark only in v1.
 4. **UI library**: `lattice-deck-ui` holds every component (tokens, buttons, tabs, pane header, styled lines, inputs, panels) and the desktop and mobile layouts. Its `examples/gallery` shows the wiring with fixture data. The deck and, later, the view-tree interpreter use it. App crates do not depend on it: viewers are WASM and emit view trees.
-5. **All feature UI comes from apps**: viewers are WASM from the M1 PoC (D42) and emit our view tree; our interpreter maps it to NSH elements. NSH plugins are TSX-only. We do not use them.
+5. **All feature UI comes from apps**: viewers are WASM from the M1 PoC (D42) and emit our view tree; the GPUI adapter maps it to GPUI elements (D67).
 6. Native look differs per platform. Tokens apply; pixels may not match the canvas exactly.
 
 ## View-tree protocol
@@ -74,8 +75,7 @@ Components take props (plain structs) and report events through closures. They r
 
 ## Risks
 
-- NSH is young (v0.7.0, pinned `=0.7.0`). API churn expected. NSH stays inside `lattice-deck` and `lattice-deck-ui` (D39).
-- Verified 2026-11-25 with NSH 0.7.0: plain `cargo build` and `cargo run` work on macOS; the iOS simulator runs through the `nsh` CLI (09-platform-l1.md).
-- The NSH `Terminal` element uses its own ANSI palette, not our tokens. `styled_lines` draws styled text runs instead.
-- TBD: verify sideload (development / ad-hoc) `.ipa` packaging for iOS.
-- TBD: Terminal element VT coverage and throughput under heavy output.
+- GPUI 0.3 is pre-1.0. API churn expected. GPUI stays inside the deck renderer adapter; `lattice-deck-model` never names it (D67).
+- TBD: verify sideload (development / ad-hoc) `.ipa` packaging for iOS with GPUI.
+- TBD: terminal VT coverage and throughput under heavy output in the GPUI adapter.
+- Historical (NSH, superseded by D67): NSH 0.7.0 was pinned `=0.7.0` and verified on macOS and the iOS simulator on 2026-11-25. Its `Terminal` element used its own ANSI palette, so `styled_lines` drew styled runs instead.

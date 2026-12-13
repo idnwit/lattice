@@ -19,7 +19,7 @@ Every scenario is a test that feeds a timestamped event sequence. No test simula
 | `RelayClient` (one per registration) | `lattice-relay-proto` | sans-IO, existing |
 | `Node` and owner loop ([12-node.md](12-node.md)) | `lattice-quic` | `Node`: sans-IO over `quinn-proto` 0.11.19. Owner loop: thin tokio shell (D56) |
 | `Link` | `lattice-deck-core` (`reconnect.rs`) | sans-IO, extends `Backoff` |
-| OS events (`NWPathMonitor`, wake) | `lattice-deck` (`os.rs`, macOS), through NSH's `network()` and `wake_count()` | I/O |
+| OS events (`NWPathMonitor`, wake) | `lattice-deck` (`os.rs`, macOS), through NSH's `network()` and `wake_count()` (historical; NSH superseded by D67). TBD: which source feeds network and wake events in the GPUI deck? | I/O |
 
 `NetCore` needs `lattice-relay-proto`, which `lattice-transport` may not reach (.rules/architecture.md, rule 1). D64 gives it its own crate, `lattice-link`, between `lattice-relay-proto` and `lattice-quic`, with the link handshake, the peers, the path selector and the punch rounds (13-path-control.md › Selector, Direct paths). Step 1 moved it there; the rest lands in later steps.
 
