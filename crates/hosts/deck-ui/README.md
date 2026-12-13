@@ -11,3 +11,12 @@ It is pure Rust NSH (`nsh-core =0.8.1`, default features disabled). It contains 
 `deck_shell(frame, on_input)` is the shell entry point. `frame` is a reactive `ShellFrame` from `lattice-deck-model`; `on_input` receives every chrome or viewer input as `ShellInput` for the caller to route back through the model. `view_tree(nodes, on_event)` is the generic vocabulary-v0 interpreter used for main and extension surfaces.
 
 The interpreter keys rows by length-encoded lineage and widget variant. Same-variant property changes update in place, sibling reorder reuses rows, and a key, parent, or variant change recreates the affected descendant lineage. Disabled widgets are both visually inactive and semantically unable to emit events.
+
+## Status
+
+This NSH adapter is temporary; decision D67 replaces it with a GPUI adapter
+over the same `lattice-deck-model` frames. It renders failed-pane content
+(WS-42) and the failed header label. TBD: the pane focus ring (WS-29,
+`focus.pane`), stale-pane dim and `status/wait` border (WS-32, WS-33), and the
+link glyph in stale headers (WS-46) are exposed by `PlacementFrame` but drawn
+only by the GPUI adapter.

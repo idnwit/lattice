@@ -250,7 +250,9 @@ fn tab_view(tab: ReadSignal<lattice_deck_model::TabFrame>, on_input: InputSink) 
 fn placement_view(placement: ReadSignal<PlacementFrame>, on_input: InputSink) -> View {
     let nodes_placement = placement;
     let nodes = move || match nodes_placement.get().content() {
-        PlacementContent::Ready { nodes, .. } => nodes.clone(),
+        PlacementContent::Ready { nodes, .. } | PlacementContent::FailedInstance { nodes, .. } => {
+            nodes.clone()
+        }
         _ => Vec::new(),
     };
     let event_placement = placement;
@@ -342,6 +344,10 @@ fn placement_notice(placement: &PlacementFrame) -> View {
             "Instance unavailable",
             "The placement remains while its directory record is absent",
         ),
+        // WS-42: a failed pane keeps its last accepted content visible; the
+        // header carries the failed label. Only a pane with no content left
+        // falls back to the empty state.
+        PlacementContent::FailedInstance { nodes, .. } if !nodes.is_empty() => view(),
         PlacementContent::FailedInstance { .. } => empty_state(
             "Instance failed",
             "The placement remains so the failure stays visible",
