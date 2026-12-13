@@ -8,7 +8,7 @@ use lattice_view_tree::{ViewTree, encode_tree};
 use lattice_wasm_runtime::RenderEnv;
 use lattice_workspace::InstanceId;
 
-use lattice_sync_replica::{Phase, Replica};
+use lattice_sync_replica::{Phase, Replica, ReplicaInput};
 
 use crate::link::LinkSlot;
 use crate::queue::IntentQueue;
@@ -59,6 +59,15 @@ impl InstanceSlot {
         self.bridge.replace_replica(replica);
         self.link = link;
         self.resubscribes = self.resubscribes.saturating_add(1);
+    }
+
+    /// Moves the state subscription to a new connection's `link`, keeping
+    /// the replica so its `hello` resumes from the watermark (RC-8).
+    pub(crate) fn rebind(&mut self, link: LinkSlot) {
+        self.bridge
+            .handle_replica_input(ReplicaInput::ChannelClosed);
+        self.link = link;
+        self.resubscribes = 0;
     }
 
     /// Whether a live instance lost its state link and may subscribe again.

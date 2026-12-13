@@ -1,0 +1,54 @@
+//! Rebuild of the binding on a new worker connection (RC rebuild steps).
+
+use lattice_reliable_contract::ReliableConn;
+use lattice_rpc::RpcConn;
+use lattice_sync_replica::ReplicaInput;
+
+use super::DeckSession;
+use crate::fetch::offer_inventory;
+use crate::jobs::Jobs;
+use crate::queue::INTENT_RESET;
+use crate::task::open_link;
+
+impl<C> DeckSession<C>
+where
+    C: ReliableConn + Clone + Sync + 'static,
+{
+    /// Rebuilds this binding on a new connection to the same worker, as an
+    /// RL-15 re-dial delivers it (`docs/specs/ui/06-reconnect.md`).
+    ///
+    /// Unstarted tasks, viewer fetches, and waiting intents of the old
+    /// connection are dropped; a dropped intent is reported as
+    /// `intent.reset` and never re-sent (RC-10, FB-24). The embedded
+    /// packages are offered again (PP-12). `/instances` and every attached
+    /// state subscription reopen with their retained replicas, so each
+    /// `hello` resumes from its watermark (RC-8). Shown content stays until
+    /// the new replicas confirm state (RC-11).
+    pub fn rebind(&mut self, rpc: RpcConn<C>) {
+        self.tasks.clear();
+        self.fetches = Jobs::default();
+        self.rpc = rpc;
+        self.tasks.push(offer_inventory(
+            RpcConn::new(self.rpc.conn().clone()),
+            &self.viewers.embedded(),
+        ));
+        self.directory.handle(ReplicaInput::ChannelClosed);
+        let (link, task) = open_link(RpcConn::new(self.rpc.conn().clone()));
+        self.directory_link = link;
+        self.tasks.push(task);
+        for (iid, slot) in &mut self.instances {
+            for label in slot.queue.drop_waiting() {
+                // The instance is in the directory, so recording succeeds.
+                drop(
+                    self.model
+                        .record_refusal(&self.worker, iid, INTENT_RESET, &label),
+                );
+            }
+            let (link, task) = open_link(RpcConn::new(self.rpc.conn().clone()));
+            self.tasks.push(task);
+            slot.rebind(link);
+        }
+        // Viewers that failed to fetch on the old connection may fetch again.
+        self.attachments_stale = true;
+    }
+}

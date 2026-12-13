@@ -91,6 +91,15 @@ impl IntentQueue {
         Some((done.label, done.done?))
     }
 
+    /// Drops every waiting intent and returns their notice labels; the
+    /// in-flight call ends with its connection (RC-10).
+    pub(crate) fn drop_waiting(&mut self) -> Vec<String> {
+        self.waiting
+            .drain(..)
+            .map(|intent| intent_label(&intent))
+            .collect()
+    }
+
     /// Next intent to send, only while no call is in flight (WH-46).
     pub(crate) fn next_to_send(&mut self) -> Option<AppIntent> {
         if self.in_flight.is_some() {
