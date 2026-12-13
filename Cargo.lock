@@ -2229,6 +2229,7 @@ dependencies = [
 name = "lattice-demo-package"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "lattice-demo-common",
  "serde_json",
 ]

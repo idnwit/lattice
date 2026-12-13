@@ -17,7 +17,7 @@ ENCODER="$WORK/componentize/release/fixture-componentize"
 # Remap host paths so panic locations do not embed this machine's layout.
 cd "$ROOT"
 CARGO_TARGET_DIR="$WORK/guests" \
-RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$ROOT=/lattice" \
+RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$ROOT=/lattice" \
     cargo build --release --locked --target wasm32-unknown-unknown \
     -p lattice-demo-runner -p lattice-demo-viewer
 
@@ -26,3 +26,7 @@ for world in runner viewer; do
         "$WORK/guests/wasm32-unknown-unknown/release/lattice_demo_$world.wasm" \
         "$PACKAGE_DIR/components/$world.component.wasm"
 done
+
+# Record the source hash the drift test (tests/source_hash.rs) checks.
+LATTICE_DEMO_WRITE_SOURCE_HASH=1 \
+    cargo test --locked -p lattice-demo-package --test source_hash
