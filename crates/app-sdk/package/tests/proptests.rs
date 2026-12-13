@@ -99,4 +99,18 @@ proptest! {
             prop_assert_eq!(decoded.encode(), bytes);
         }
     }
+
+    #[test]
+    fn decode_never_panics_on_damaged_tails(
+        package in package(),
+        cut in any::<prop::sample::Index>(),
+        tail in proptest::collection::vec(any::<u8>(), 0..32),
+    ) {
+        let mut bytes = package.encode();
+        bytes.truncate(cut.index(bytes.len() + 1));
+        bytes.extend_from_slice(&tail);
+        if let Ok(decoded) = Package::decode(&bytes) {
+            prop_assert_eq!(decoded.encode(), bytes);
+        }
+    }
 }

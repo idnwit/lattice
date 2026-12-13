@@ -192,6 +192,30 @@ const MF_CASES: &[MfCase] = &[
 ];
 
 #[test]
+fn mf_checks_fail_in_table_order() {
+    let cases: [MfCase; 2] = [
+        (
+            "runner-module-before-extension-point",
+            |r| {
+                r.runner = None;
+                r.extensions = vec!["sidebar".to_owned()];
+            },
+            PackageError::RunnerMismatch,
+        ),
+        (
+            "order-before-duplicate",
+            |r| r.extensions = ["tools", "tools", "statusbar"].map(str::to_owned).to_vec(),
+            PackageError::UnsortedExtensions,
+        ),
+    ];
+    for (name, mutate, want) in cases {
+        let mut raw = RawPackage::valid();
+        mutate(&mut raw);
+        assert_eq!(Package::decode(&raw.bytes()), Err(want), "case={name}");
+    }
+}
+
+#[test]
 fn mf_validation_table_rejects_each_row() {
     for &(name, mutate, want) in MF_CASES {
         let mut raw = RawPackage::valid();

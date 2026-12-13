@@ -31,9 +31,7 @@ impl Package {
         runner: Option<Vec<u8>>,
         viewer: Vec<u8>,
     ) -> Result<Self, PackageError> {
-        if (manifest.runner() == Runner::Wasm) != runner.is_some() {
-            return Err(PackageError::RunnerMismatch);
-        }
+        check_runner_module(manifest.runner(), runner.is_some())?;
         let package = Self {
             manifest,
             runner,
@@ -72,7 +70,16 @@ impl Package {
             extensions,
         } = wire.manifest;
         let points = extensions.into_iter().map(|entry| entry.point).collect();
-        let manifest = Manifest::try_new(id, &version, &api, instance_mode, runner, points)?;
+        let module_present = wire.runner.is_some();
+        let manifest = Manifest::try_new_checked(
+            id,
+            &version,
+            &api,
+            instance_mode,
+            runner,
+            points,
+            |runner| check_runner_module(runner, module_present),
+        )?;
         Self::try_new(manifest, wire.runner, wire.viewer)
     }
 
@@ -161,6 +168,14 @@ impl WireManifest {
                 .collect(),
         }
     }
+}
+
+/// MF-6: the runner module is present exactly when `runner` is `wasm`.
+fn check_runner_module(runner: Runner, module_present: bool) -> Result<(), PackageError> {
+    if (runner == Runner::Wasm) != module_present {
+        return Err(PackageError::RunnerMismatch);
+    }
+    Ok(())
 }
 
 #[expect(
