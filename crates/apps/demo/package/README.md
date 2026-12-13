@@ -60,12 +60,20 @@ clean rebuild is byte-identical. Scratch output goes to
 `.generated/demo-package/`.
 
 The script appends its flags to any existing `RUSTFLAGS`. It then records
-`components/SOURCE_HASH`: a BLAKE3 hash over every file under the demo
-`common`, `runner`, and `viewer` crates, `lattice-app-guest`, `lattice-view-tree`,
-`lattice-input-events`, `lattice-sync-state`, the WIT snapshot directory, and
-`rust-toolchain.toml`. Each file contributes its repo-relative path, a NUL
-byte, its length as u64 little-endian, and its bytes, in sorted path order.
-`Cargo.lock` is not hashed, so dependency bumps need a manual regen.
+`components/SOURCE_HASH`, a BLAKE3 hash over two parts:
+
+1. Every file under the demo `common`, `runner`, and `viewer` crates,
+   `lattice-app-guest`, `lattice-view-tree`, `lattice-input-events`,
+   `lattice-sync-state`, the WIT snapshot directory, the encoder fixture,
+   the root `Cargo.toml`, `rust-toolchain.toml`, and `.cargo/config.toml`
+   when present. Each file contributes its repo-relative path, a NUL byte,
+   its length as u64 little-endian, and its bytes, in sorted path order.
+2. The bytes `lock` and NUL, then one sorted line per package in the
+   guests' non-dev `wasm32-unknown-unknown` dependency closure:
+   `name@version source`, with `path` as the source of path packages.
+
+Only that closure of `Cargo.lock` is hashed, so unrelated lockfile changes
+need no regen.
 
 The `source_hash` test recomputes that hash offline and fails with
 `run crates/apps/demo/package/regen.sh` when sources drift. Other tests check
