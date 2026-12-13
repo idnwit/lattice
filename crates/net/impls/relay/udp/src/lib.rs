@@ -1,5 +1,10 @@
 #![doc = include_str!("../README.md")]
 
+mod tokio_udp;
+mod udp_loop;
+
+pub use udp_loop::UdpRelayLoop;
+
 use lattice_link_contract::{DatagramEvent, DatagramIo, LinkIoError, SendOutcome, Transmit};
 use std::time::Duration;
 
@@ -25,6 +30,12 @@ where
     #[must_use]
     pub const fn new(io: D, engine: RelayServerEngine<P, V, N>) -> Self {
         Self { io, engine }
+    }
+
+    /// Datagram link the server reads and writes.
+    #[must_use]
+    pub(crate) const fn io(&self) -> &D {
+        &self.io
     }
 
     /// Relay server engine.
@@ -53,8 +64,13 @@ where
             let DatagramEvent::Datagram { from, bytes } = event else {
                 continue;
             };
-            let Ok(frame) = RelayFrame::<P>::decode(&bytes) else {
-                continue;
+            let frame = match RelayFrame::<P>::decode(&bytes) {
+                Ok(frame) => frame,
+                Err(error) => {
+                    // Never the payload bytes (LG-15): source, length, and class only.
+                    tracing::debug!(%from, len = bytes.len(), code = error.code(), "relay datagram dropped");
+                    continue;
+                }
             };
             for action in self.engine.handle_at(from, frame, now) {
                 let transmit = Transmit::new(action.to(), action.bytes().clone());

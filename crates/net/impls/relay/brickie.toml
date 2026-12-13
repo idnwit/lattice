@@ -3,4 +3,4 @@ exports = ["udp"]
 [[brick]]
 name = "udp"
 members = ["path:udp/"]
-desc = "Relay server wiring over UDP-style datagram links"
+desc = "Relay server wiring over UDP-style datagram links and the non-busy UDP relay event loop"

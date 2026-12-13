@@ -3465,7 +3465,6 @@ dependencies = [
  "lattice-identity",
  "lattice-link-contract",
  "lattice-link-crypto",
- "lattice-link-udp",
  "lattice-node",
  "lattice-pairing",
  "lattice-relay-proto",
@@ -3473,6 +3472,7 @@ dependencies = [
  "lattice-rpc",
  "serde_json",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -3903,6 +3903,8 @@ dependencies = [
  "lattice-link-contract",
  "lattice-link-loopback",
  "lattice-relay-proto",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
