@@ -53,7 +53,7 @@ Every presentation rule is in `describe` and is tested without a window. Window 
 |---|---|
 | ready | The interpreted main surface |
 | loading, missing, incompatible | One non-interactive placeholder |
-| unavailable | Header and placeholder `Viewer unavailable`, empty body (interim copy, PP-30) |
+| unavailable | Header and placeholder `Viewer unavailable`, empty body (interim copy, PP-48) |
 | failed | Last accepted tree at full opacity; header error square and `<app> failed` (WS-42) |
 | stalled | Content at `DISABLED_OPACITY`, 1px `status/wait` border, header link bar and `stalled` (WS-32, WS-46) |
 | offline, connecting, asleep | Content at `DISABLED_OPACITY`, header link glyph and label (WS-33, WS-45, WS-46) |

@@ -33,7 +33,7 @@ impl DeckModel {
         Ok(())
     }
 
-    /// Marks whether this deck has no viewer for one instance (PP-28, PP-30).
+    /// Marks whether this deck has no viewer for one instance (PP-46, PP-48).
     ///
     /// An unavailable viewer renders the unavailable placeholder in place of
     /// any tree until it is cleared or an accepted tree arrives.

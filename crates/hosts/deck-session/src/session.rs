@@ -28,7 +28,7 @@ use crate::task::{DeckTask, call_intent, open_link};
 /// Schema version of `/instances` (ID-20).
 const DIRECTORY_SCHEMA_VERSION: u32 = 1;
 
-/// One entry of the deck-local built-in viewer table (PP-28).
+/// One entry of the deck-local built-in viewer table (interim; PP-46 replaces it).
 ///
 /// `registry` is a constructor so every replica owns an independent schema
 /// registry, as in the worker's app package.
@@ -61,7 +61,7 @@ pub struct DeckSession<C> {
 }
 
 impl<C> DeckSession<C> {
-    /// Adds one entry to the deck-local viewer table (PP-28).
+    /// Adds one entry to the deck-local viewer table (interim; PP-46 replaces it).
     ///
     /// Register before the directory names the application; an instance
     /// seen without a viewer stays unavailable until it re-enters `/instances`.
@@ -300,7 +300,7 @@ where
 
     fn attach(&mut self, iid: InstanceId, entry: &Entry) {
         let Some(viewer) = self.viewers.get(&entry.app) else {
-            // PP-30: no table entry renders the unavailable placeholder.
+            // PP-48: no table entry renders the unavailable placeholder.
             drop(self.model.set_viewer_unavailable(&self.worker, &iid, true));
             return;
         };

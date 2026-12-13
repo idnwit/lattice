@@ -42,7 +42,7 @@ instance_mode = "pane"
 - IM-10: Close, kill, finish, failure, and process ownership follow [03-process.md](03-process.md).
 - IM-11: A pane placement is an attachment to an instance, not the instance itself.
 - IM-12: Closing the last pane placement of a pane-mode instance closes that instance.
-- IM-13: A pane-mode instance closes when its placement count drops to zero.
+- IM-13: A pane-mode instance that has not yet held a placement stays open until an explicit close.
 - IM-44: The v1 explicit create and close intents are `instance.create` and `instance.close` of [00-instance-rpc.md](00-instance-rpc.md).
 
 ## Scoped modes

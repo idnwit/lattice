@@ -16,7 +16,7 @@ one-shot replies are the only way back.
 - `DeckSession::new(rpc, id, title, link)` creates the session and the `/instances`
   subscription task.
 - `register_viewer(app_id, DeckViewer)` fills the deck-local viewer table
-  (PP-28). A `DeckViewer` carries the viewer factory plus the app's state
+  (interim app-id table, pending PP-46 viewer selection by package id). A `DeckViewer` carries the viewer factory plus the app's state
   schema version and registry constructor, which the instance replica needs.
 - `ingest_workspace` and `set_link` feed the model; `frame()` projects it.
 - `input(ShellInput)` routes through the model. Viewer input reaches the
@@ -68,8 +68,8 @@ where
 
 | Event | Session action | Rule |
 |---|---|---|
-| Instance enters `/instances` live, app in table | Attach a bridge and open its state link | WH-20, PP-28 |
-| Instance live, app not in table | Mark the placement unavailable | PP-30 |
+| Instance enters `/instances` live, app in table | Attach a bridge and open its state link | WH-20, PP-46 (interim: by app id) |
+| Instance live, app not in table | Mark the placement unavailable | PP-48 |
 | Instance leaves `/instances` | Drop bridge, link, and waiting intents | WS-47, WH-50 |
 | Viewer emits intents | Queue FIFO, one call in flight | WR-47, WH-46 |
 | Queue already holds `DECK_INTENT_QUEUE_LEN` | Refuse with `intent.queue_full` | WH-47, WH-48 |

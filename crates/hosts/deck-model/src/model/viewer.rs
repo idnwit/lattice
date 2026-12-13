@@ -8,7 +8,7 @@ use crate::error::DeckModelError;
 pub(super) struct ViewerModel {
     pub(super) baseline: Option<ViewTree>,
     pub(super) incompatible: Option<u32>,
-    /// This deck has no viewer for the instance (PP-30).
+    /// This deck has no viewer for the instance (PP-48).
     pub(super) unavailable: bool,
 }
 

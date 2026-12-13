@@ -9,7 +9,7 @@ Abstract: this child of [00-instance-modes.md](00-instance-modes.md) defines the
 sequenceDiagram
     participant D as deck
     participant W as worker
-    D->>W: instance.create { app }
+    D->>W: instance.create { app, project }
     W-->>D: ok(iid)
     W-->>D: /instances record appears
     D->>W: instance.close { iid }
@@ -25,39 +25,39 @@ sequenceDiagram
 
 | Method | Request record | `ok` payload |
 |---|---|---|
-| `instance.create` | `{ app: string }` | `string` containing the new `iid` |
+| `instance.create` | `{ app: string, project: string }` | `string` containing the new `iid` |
 | `instance.close` | `{ iid: string }` | unit, with no bytes after the variant tag |
 
 - IR-4: `app` is an application id per MF-3 of [12-package-manifest.md](12-package-manifest.md).
 - IR-5: The returned and requested `iid` use the encoding of ID-25 of [11-instance-directory.md](11-instance-directory.md).
-- IR-6: Every method response is a method-specific enum whose variant `0 = ok` carries the table's ok payload and whose variant `1 = error` carries `InstanceError`, normative byte-for-byte.
-- IR-7: Method response enums are append-only, and existing variant indices never change or recycle.
-- IR-8: A request that fails canonical postcard or type-shape decoding resets the call stream per [../core/03-rpc.md](../core/03-rpc.md) and never produces an `InstanceError` response.
+- IR-6: `project` is required and names the project the new pane-mode instance binds per IM-8 of [00-instance-modes.md](00-instance-modes.md).
+- IR-7: Every method response is a method-specific enum whose variant `0 = ok` carries the table's ok payload and whose variant `1 = error` carries `InstanceError`, normative byte-for-byte.
+- IR-8: Method response enums are append-only, and existing variant indices never change or recycle.
+- IR-9: A request that fails canonical postcard or type-shape decoding resets the call stream per [../core/03-rpc.md](../core/03-rpc.md) and never produces an `InstanceError` response.
 
 ## Errors
 
-- IR-9: Enum `InstanceError` encodes with exactly these variants in this order, normative byte-for-byte and append-only — `0 = unknown_app`, `1 = unknown_instance`, `2 = not_pane_mode`, `3 = limit_reached`.
+- IR-10: Enum `InstanceError` encodes with exactly these variants in this order, normative byte-for-byte and append-only — `0 = unknown_app`, `1 = unknown_instance`, `2 = not_pane_mode`, `3 = limit_reached`, `4 = unknown_project`.
 
 | Variant | Rejection meaning |
 |---|---|
 | `unknown_app` | The worker has no selected package for `app` |
-| `unknown_instance` | `iid` violates ID-25 or names no present `/instances` record, including a removed one |
+| `unknown_instance` | `iid` violates ID-25 or names no present `/instances` record; a close retried after removal returns it by design |
 | `not_pane_mode` | `app` or the instance of `iid` uses a scoped mode |
 | `limit_reached` | The directory already holds `IDIR_MAX_INSTANCES` records |
+| `unknown_project` | `project` names no project record the worker holds, per FS-7 of [04-fs.md](04-fs.md) |
 
 ## Semantics
 
-- IR-10: `instance.create` starts one new pane-mode instance on the worker's selected package for `app`, per IM-6 of [00-instance-modes.md](00-instance-modes.md).
-- IR-11: `instance.create` never creates a workspace placement, keeping creation separate from attachment as WSPC-13 of [14-workspace.md](14-workspace.md) does.
-- IR-12: `instance.close` closes one pane-mode instance per PR-6 of [03-process.md](03-process.md).
-- IR-13: `instance.close` on a scoped instance returns `not_pane_mode`, per IM-26 of [00-instance-modes.md](00-instance-modes.md).
-- IR-14: The directory record of a closed instance leaves `/instances` per ID-5 of [11-instance-directory.md](11-instance-directory.md).
-- IR-16: The `instance.close` `ok` response means the close is committed and the directory record shows phase `closing`.
-- IR-17: Record removal follows the `ok` response once the close completes.
-- IR-18: `instance.close` on an instance already in phase `closing` returns `ok`.
-- IR-19: A created instance closes when its last placement closes, per IM-12 and IM-13 of [00-instance-modes.md](00-instance-modes.md).
+- IR-11: `instance.create` starts one new pane-mode instance on the worker's selected package for `app`, per IM-6 of [00-instance-modes.md](00-instance-modes.md).
+- IR-12: `instance.create` never creates a workspace placement, keeping creation separate from attachment as WSPC-13 of [14-workspace.md](14-workspace.md) does.
+- IR-13: `instance.close` closes one pane-mode instance per PR-6 of [03-process.md](03-process.md).
+- IR-14: `instance.close` on a scoped instance returns `not_pane_mode`, per IM-26 of [00-instance-modes.md](00-instance-modes.md).
 - IR-15: `instance.create` is the only create intent v1 defines.
+- IR-16: The `instance.close` `ok` response means the close is committed and the directory record shows phase `closing`.
+- IR-17: Record removal per ID-5 of [11-instance-directory.md](11-instance-directory.md) follows the `ok` response once the close completes.
+- IR-18: `instance.close` on an instance already in phase `closing` returns `ok`.
 
 ## Open questions
 
-- TBD: which project does an instance created by `instance.create` bind under IM-8, while the request carries no project?
+- TBD: in which order does `instance.create` evaluate its error checks when several apply?
