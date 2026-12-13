@@ -5,7 +5,7 @@ use lattice_workspace::InstanceId;
 
 use crate::DeckInputError;
 use crate::extract::WorkspaceData;
-use crate::types::{FocusContext, InstanceMode, InstanceRecord, ShellSurface};
+use crate::types::{InstanceMode, InstanceRecord, ShellSurface};
 use lattice_view_tree::{ViewTree, Widget, partition_surfaces};
 
 pub(crate) fn find_placement(workspace: &WorkspaceData, placement_id: &str) -> Option<InstanceId> {
@@ -38,18 +38,20 @@ pub(crate) fn project_surface(
         .collect())
 }
 
+/// FC eligibility table; absent references never compare equal (FC-16).
 pub(crate) fn eligible(
     instance: &InstanceId,
     record: &InstanceRecord,
-    focus: &FocusContext,
+    focused_instance: Option<&InstanceId>,
+    focused_project: Option<&InstanceId>,
 ) -> bool {
     if !record.phase().live() {
         return false;
     }
     match record.mode() {
         InstanceMode::Worker => true,
-        InstanceMode::Project => record.project().is_some() && record.project() == focus.project(),
-        InstanceMode::Pane => focus.instance() == Some(instance),
+        InstanceMode::Project => record.project().is_some() && record.project() == focused_project,
+        InstanceMode::Pane => focused_instance == Some(instance),
     }
 }
 

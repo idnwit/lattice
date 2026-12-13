@@ -155,24 +155,22 @@ impl InstanceRecord {
 }
 
 /// Device-local focus context of one worker.
+///
+/// It stores only the focused placement and instance; the focused project is
+/// derived from the current directory record (FC-4), so a rebinding is never
+/// stale.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FocusContext {
     placement: Option<String>,
     instance: Option<InstanceId>,
-    project: Option<InstanceId>,
 }
 
 impl FocusContext {
-    /// Builds a context whose project is exactly the focused instance binding.
-    pub(crate) fn new(
-        placement: Option<String>,
-        instance: Option<InstanceId>,
-        project: Option<InstanceId>,
-    ) -> Self {
+    /// Builds a context focused on one placement and its instance.
+    pub(crate) fn new(placement: Option<String>, instance: Option<InstanceId>) -> Self {
         Self {
             placement,
             instance,
-            project,
         }
     }
 
@@ -185,10 +183,43 @@ impl FocusContext {
     pub(crate) fn instance(&self) -> Option<&InstanceId> {
         self.instance.as_ref()
     }
+}
 
-    /// Project of the focused instance.
-    pub(crate) fn project(&self) -> Option<&InstanceId> {
+/// Deck-local `RenderEnv` facts of one instance besides its own identity
+/// (FC-9): its project binding and its worker's focus context.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RenderScope {
+    project: Option<InstanceId>,
+    focused_instance: Option<InstanceId>,
+    focused_project: Option<InstanceId>,
+}
+
+impl RenderScope {
+    pub(crate) fn new(
+        project: Option<InstanceId>,
+        focused_instance: Option<InstanceId>,
+        focused_project: Option<InstanceId>,
+    ) -> Self {
+        Self {
+            project,
+            focused_instance,
+            focused_project,
+        }
+    }
+
+    /// Project binding of the rendered instance, from its directory record.
+    pub fn project(&self) -> Option<&InstanceId> {
         self.project.as_ref()
+    }
+
+    /// Focus-context instance of the worker (FC-3).
+    pub fn focused_instance(&self) -> Option<&InstanceId> {
+        self.focused_instance.as_ref()
+    }
+
+    /// Project binding of the focus-context instance (FC-4).
+    pub fn focused_project(&self) -> Option<&InstanceId> {
+        self.focused_project.as_ref()
     }
 }
 
