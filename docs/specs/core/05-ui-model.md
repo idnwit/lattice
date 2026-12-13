@@ -18,7 +18,7 @@ Abstract: Lattice UI is a terminal-first remote workspace with a stable shell. W
 ```
 
 1. Workers are the primary navigation boundary.
-2. Sessions belong to workers; projects bind instances and never group workspace sessions in v1.
+2. Every session belongs to exactly one project of one worker, nesting worker, project, session, tab, then pane.
 3. Sessions contain tabs, and tabs contain pane layouts.
 4. A pane hosts one app viewer; app chrome presence uses defined surfaces only.
 5. The deck renders confirmed worker state and never predicts shared state.
