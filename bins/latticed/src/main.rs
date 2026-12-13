@@ -3,6 +3,7 @@
 #![allow(clippy::print_stdout)]
 
 mod args;
+mod decks;
 mod error;
 mod folders;
 mod serve;

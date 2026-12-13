@@ -2,6 +2,7 @@
 //! runtime; each connection's calls and sync channels are served on their
 //! own tasks.
 
+use crate::decks::Decks;
 use crate::error::DaemonError;
 use crate::signals::StopSignals;
 use crate::start::Runtime;
@@ -9,7 +10,6 @@ use lattice_link_contract::NodeId;
 use lattice_node::{Incoming, NodeConn, NodeConnIncoming, NodeHandle, NodeIncoming};
 use lattice_reliable_quic::{QuicConn, QuicRecvStream, QuicSendStream};
 use lattice_rpc::{Channel, MethodRouter, RpcConn};
-use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Instant;
 use tokio::sync::mpsc;
@@ -45,9 +45,12 @@ struct Owner {
     runtime: Runtime,
     incoming: Incoming,
     /// The latest connection of each deck, for the worker's `pkg.get`.
-    decks: BTreeMap<NodeId, RpcConn<QuicConn>>,
+    decks: Decks<NodeId, RpcConn<QuicConn>>,
     channels: mpsc::Receiver<SyncChannel>,
     channel_sender: mpsc::Sender<SyncChannel>,
+    /// Connections whose stream ended, by generation, to prune `decks`.
+    ended: mpsc::Receiver<(NodeId, u64)>,
+    ended_sender: mpsc::Sender<(NodeId, u64)>,
 }
 
 /// One owner wakeup.
@@ -55,18 +58,22 @@ enum Event {
     Stop,
     Connection(Option<(NodeId, NodeConn)>),
     Channel(Option<SyncChannel>),
+    Ended(Option<(NodeId, u64)>),
     Ready,
 }
 
 impl Owner {
     fn new(runtime: Runtime, incoming: Incoming) -> Self {
         let (channel_sender, channels) = mpsc::channel(CHANNEL_QUEUE_LEN);
+        let (ended_sender, ended) = mpsc::channel(CHANNEL_QUEUE_LEN);
         Self {
             runtime,
             incoming,
-            decks: BTreeMap::new(),
+            decks: Decks::new(),
             channels,
             channel_sender,
+            ended,
+            ended_sender,
         }
     }
 
@@ -78,6 +85,7 @@ impl Owner {
                 () = stop.recv() => Event::Stop,
                 next = self.incoming.next() => Event::Connection(next),
                 next = self.channels.recv() => Event::Channel(next),
+                next = self.ended.recv() => Event::Ended(next),
                 () = self.runtime.ready() => Event::Ready,
             };
             match event {
@@ -87,8 +95,9 @@ impl Owner {
                     return Err(DaemonError::io("the inbound connection stream ended"));
                 }
                 Event::Channel(Some(channel)) => self.on_channel(channel),
-                // The owner holds a sender, so the queue never closes.
-                Event::Channel(None) => {}
+                Event::Ended(Some((peer, generation))) => self.decks.ended(&peer, generation),
+                // The owner holds both senders, so the queues never close.
+                Event::Channel(None) | Event::Ended(None) => {}
                 Event::Ready => self.on_ready(),
             }
         }
@@ -105,10 +114,17 @@ impl Owner {
         };
         let mut router = MethodRouter::new();
         self.runtime.register(&mut router, peer);
-        self.decks.insert(peer, conn.rpc());
+        let generation = self.decks.insert(peer, conn.rpc());
         tracing::info!(%peer, "deck connected");
         let channels = self.channel_sender.clone();
-        tokio::task::spawn_local(serve_connection(peer, streams, Rc::new(router), channels));
+        let ended = self.ended_sender.clone();
+        tokio::task::spawn_local(async move {
+            serve_connection(peer, streams, Rc::new(router), channels).await;
+            // The owner may be stopping; nothing is left to prune then.
+            match ended.send((peer, generation)).await {
+                Ok(()) | Err(_) => {}
+            }
+        });
     }
 
     /// One sync channel: the runtime refuses any other channel id.
