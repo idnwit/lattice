@@ -1,0 +1,522 @@
+//! Owner rules of `14-workspace.md` and `14-workspace-rpc.md`, driven
+//! through a real sync `Owner` so every batch must commit and match the
+//! typed tree.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use lattice_sync_owner::Owner;
+use lattice_sync_state::{Batch, Node, ObjectNode, validate_tree};
+use lattice_workspace::{
+    InstanceId, METHOD_SESSION_CREATE, PlacementAttachRequest, PlacementDetachRequest,
+    SessionCreateRequest, SessionCreateResponse, TabCreateRequest, WORKSPACE_STREAM,
+    WSPC_MAX_ID_BYTES, WSPC_MAX_PLACEMENTS, WSPC_MAX_SESSIONS, WSPC_MAX_TABS, WSPC_MAX_TITLE_BYTES,
+    WorkspaceError, encode_canonical, validate_workspace_v1, workspace_registry_v1,
+};
+
+use crate::model::{Model, Placement, Session, Tab};
+use crate::{
+    Handled, Observed, WORKSPACE_METHODS, WORKSPACE_SCHEMA_VERSION, WorkspaceCall, WorkspaceOwner,
+};
+
+const PROJECT: &str = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
+const OTHER_PROJECT: &str = "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b";
+const ABSENT_PROJECT: &str = "7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c";
+const PANE: &str = "0000000000000000000000000000000a";
+const PANE_OTHER: &str = "0000000000000000000000000000000b";
+const PROJECT_MODE_OTHER: &str = "0000000000000000000000000000000c";
+const WORKER_MODE: &str = "0000000000000000000000000000000d";
+const CLOSING_OTHER: &str = "0000000000000000000000000000000e";
+const ABSENT_IID: &str = "0000000000000000000000000000000f";
+const INCARNATION: u64 = 0x1234;
+
+fn record(mode: &str, phase: &str, project: Option<&str>) -> Node {
+    let mut fields = BTreeMap::from([
+        ("app".to_owned(), Node::string("dev.lattice.sample")),
+        ("package".to_owned(), Node::string("pkg")),
+        ("mode".to_owned(), Node::string(mode)),
+        ("phase".to_owned(), Node::string(phase)),
+        ("params".to_owned(), Node::string("")),
+        ("extension_points".to_owned(), Node::List(Vec::new())),
+    ]);
+    if let Some(project) = project {
+        fields.insert("project".to_owned(), Node::string(project));
+    }
+    Node::Object(ObjectNode {
+        type_name: "instance".to_owned(),
+        fields,
+    })
+}
+
+fn directory() -> Node {
+    Node::Map(BTreeMap::from([
+        (PANE.to_owned(), record("pane", "running", Some(PROJECT))),
+        (
+            PANE_OTHER.to_owned(),
+            record("pane", "running", Some(OTHER_PROJECT)),
+        ),
+        (
+            PROJECT_MODE_OTHER.to_owned(),
+            record("project", "running", Some(OTHER_PROJECT)),
+        ),
+        (WORKER_MODE.to_owned(), record("worker", "failed", None)),
+        (
+            CLOSING_OTHER.to_owned(),
+            record("pane", "closing", Some(OTHER_PROJECT)),
+        ),
+    ]))
+}
+
+/// A workspace core beside a real sync owner serving `/workspace`.
+struct Fixture {
+    core: WorkspaceOwner,
+    owner: Owner,
+    directory: Node,
+    projects: BTreeSet<String>,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        Self::seeded(Model::default())
+    }
+
+    fn seeded(model: Model) -> Self {
+        let core = WorkspaceOwner::seeded(INCARNATION, model);
+        let mut owner = Owner::new();
+        owner
+            .register_stream(core.stream_spec(INCARNATION))
+            .expect("register /workspace");
+        Self {
+            core,
+            owner,
+            directory: directory(),
+            projects: BTreeSet::from([PROJECT.to_owned(), OTHER_PROJECT.to_owned()]),
+        }
+    }
+
+    fn tip(&self) -> u64 {
+        self.owner.tip(WORKSPACE_STREAM).expect("registered")
+    }
+
+    fn call(&mut self, call: WorkspaceCall) -> Handled {
+        let tip = self.tip();
+        let projects = self.projects.clone();
+        let has_project = move |id: &str| projects.contains(id);
+        let observed = Observed::new(Some(&self.directory), &has_project);
+        let owner = &mut self.owner;
+        let handled = self
+            .core
+            .handle(&call, &observed, |batch: &Batch| {
+                owner.apply(WORKSPACE_STREAM, batch)
+            })
+            .expect("commit");
+        let state = self.owner.state(WORKSPACE_STREAM).expect("state");
+        assert_eq!(state, &self.core.root(), "case=owner-matches-core");
+        assert!(validate_workspace_v1(state), "case=valid-tree");
+        let advanced = self.tip() - tip;
+        let want = u64::from(handled.answer().error().is_none());
+        assert_eq!(advanced, want, "case=one-batch-per-applied-action");
+        handled
+    }
+
+    fn session(&mut self, project: &str, title: &str) -> Result<String, WorkspaceError> {
+        outcome(
+            self.call(WorkspaceCall::SessionCreate(SessionCreateRequest {
+                project: project.to_owned(),
+                title: title.to_owned(),
+            })),
+        )
+    }
+
+    fn tab(&mut self, session: &str, title: &str) -> Result<String, WorkspaceError> {
+        outcome(self.call(WorkspaceCall::TabCreate(TabCreateRequest {
+            session: session.to_owned(),
+            title: title.to_owned(),
+        })))
+    }
+
+    fn attach(&mut self, tab: &str, instance: &str) -> Result<String, WorkspaceError> {
+        outcome(
+            self.call(WorkspaceCall::PlacementAttach(PlacementAttachRequest {
+                tab: tab.to_owned(),
+                instance: instance.to_owned(),
+            })),
+        )
+    }
+
+    fn detach(&mut self, placement: &str) -> (Result<String, WorkspaceError>, Option<InstanceId>) {
+        let handled = self.call(WorkspaceCall::PlacementDetach(PlacementDetachRequest {
+            placement: placement.to_owned(),
+        }));
+        let closed = handled.last_placement_closed().cloned();
+        (outcome(handled), closed)
+    }
+
+    /// One session of [`PROJECT`] with one tab; returns the tab id.
+    fn one_tab(&mut self) -> String {
+        let session = self.session(PROJECT, "s").expect("session");
+        self.tab(&session, "t").expect("tab")
+    }
+}
+
+fn outcome(handled: Handled) -> Result<String, WorkspaceError> {
+    match handled.answer().error() {
+        Some(error) => Err(error),
+        None => Ok(handled.answer().created().unwrap_or_default().to_owned()),
+    }
+}
+
+// --- session.create (WSPC-36, WSR-15) ---
+
+#[test]
+fn session_create_in_a_known_project_binds_the_project() {
+    let mut fx = Fixture::new();
+    let id = fx.session(PROJECT, "Build").expect("created");
+    let Node::Object(root) = fx.core.root() else {
+        panic!("root object");
+    };
+    let Some(Node::List(sessions)) = root.fields.get("sessions") else {
+        panic!("sessions list");
+    };
+    let Some(Node::Object(session)) = sessions.first() else {
+        panic!("one session");
+    };
+    assert_eq!(session.fields.get("id"), Some(&Node::string(&id)));
+    assert_eq!(session.fields.get("project"), Some(&Node::string(PROJECT)));
+    assert_eq!(session.fields.get("title"), Some(&Node::string("Build")));
+}
+
+#[test]
+fn session_create_names_no_absent_or_malformed_project() {
+    let mut fx = Fixture::new();
+    for project in [ABSENT_PROJECT, "", "not-a-project", &PROJECT.to_uppercase()] {
+        assert_eq!(
+            fx.session(project, "s"),
+            Err(WorkspaceError::UnknownProject),
+            "case={project}"
+        );
+    }
+}
+
+#[test]
+fn unknown_project_precedes_bounds_exceeded() {
+    let mut fx = Fixture::new();
+    let long = "t".repeat(WSPC_MAX_TITLE_BYTES + 1);
+    assert_eq!(
+        fx.session(ABSENT_PROJECT, &long),
+        Err(WorkspaceError::UnknownProject)
+    );
+    assert_eq!(
+        fx.session(PROJECT, &long),
+        Err(WorkspaceError::BoundsExceeded)
+    );
+}
+
+#[test]
+fn sessions_stop_at_wspc_max_sessions() {
+    let mut fx = Fixture::new();
+    for index in 0..WSPC_MAX_SESSIONS {
+        assert!(fx.session(PROJECT, "s").is_ok(), "case={index}");
+    }
+    assert_eq!(
+        fx.session(PROJECT, "s"),
+        Err(WorkspaceError::BoundsExceeded)
+    );
+}
+
+// --- tab.create ---
+
+#[test]
+fn tab_create_needs_a_present_session() {
+    let mut fx = Fixture::new();
+    let session = fx.session(PROJECT, "s").expect("session");
+    assert!(fx.tab(&session, "t").is_ok());
+    let overbound = "s".repeat(WSPC_MAX_ID_BYTES + 1);
+    for id in ["absent", overbound.as_str()] {
+        assert_eq!(
+            fx.tab(id, "t"),
+            Err(WorkspaceError::UnknownSession),
+            "case={id}"
+        );
+    }
+    for index in 1..WSPC_MAX_TABS {
+        assert!(fx.tab(&session, "t").is_ok(), "case={index}");
+    }
+    assert_eq!(fx.tab(&session, "t"), Err(WorkspaceError::BoundsExceeded));
+}
+
+// --- placement.attach (WSR-9 order) ---
+
+#[test]
+fn attach_reports_the_first_missing_reference_in_field_order() {
+    let mut fx = Fixture::new();
+    let tab = fx.one_tab();
+    assert_eq!(fx.attach("absent", "bad"), Err(WorkspaceError::UnknownTab));
+    for instance in [ABSENT_IID, "bad", &PANE.to_uppercase()] {
+        assert_eq!(
+            fx.attach(&tab, instance),
+            Err(WorkspaceError::UnknownInstance),
+            "case={instance}"
+        );
+    }
+}
+
+#[test]
+fn attach_checks_closing_then_project_then_duplicate() {
+    let mut fx = Fixture::new();
+    let tab = fx.one_tab();
+    // A closing pane of another project fails `instance_closing` first.
+    assert_eq!(
+        fx.attach(&tab, CLOSING_OTHER),
+        Err(WorkspaceError::InstanceClosing)
+    );
+    // WSPC-39: a pane-mode instance of another project.
+    assert_eq!(
+        fx.attach(&tab, PANE_OTHER),
+        Err(WorkspaceError::ProjectMismatch)
+    );
+    let placement = fx.attach(&tab, PANE).expect("attach");
+    assert!(!placement.is_empty());
+    assert_eq!(
+        fx.attach(&tab, PANE),
+        Err(WorkspaceError::DuplicateAttachment)
+    );
+}
+
+#[test]
+fn project_mismatch_applies_only_to_pane_mode() {
+    let mut fx = Fixture::new();
+    let tab = fx.one_tab();
+    // WSR-22: scoped instances of another project attach; WSR-13: a failed
+    // phase attaches and renders its own state.
+    assert!(fx.attach(&tab, PROJECT_MODE_OTHER).is_ok());
+    assert!(fx.attach(&tab, WORKER_MODE).is_ok());
+}
+
+#[test]
+fn one_instance_attaches_in_several_tabs() {
+    let mut fx = Fixture::new();
+    let first = fx.one_tab();
+    let session = fx.session(PROJECT, "s2").expect("session");
+    let second = fx.tab(&session, "t2").expect("tab");
+    assert!(fx.attach(&first, PANE).is_ok());
+    assert!(fx.attach(&second, PANE).is_ok(), "WSR-17");
+}
+
+#[test]
+fn placements_stop_at_wspc_max_placements() {
+    let mut fx = Fixture::new();
+    let tab = fx.one_tab();
+    let iids: Vec<String> = (0..=WSPC_MAX_PLACEMENTS)
+        .map(|index| format!("{:032x}", 0x100 + index))
+        .collect();
+    let Node::Map(records) = &mut fx.directory else {
+        panic!("directory map");
+    };
+    for iid in &iids {
+        records.insert(iid.clone(), record("worker", "running", None));
+    }
+    for iid in iids.iter().take(WSPC_MAX_PLACEMENTS) {
+        assert!(fx.attach(&tab, iid).is_ok(), "case={iid}");
+    }
+    let last = iids.last().expect("one over the bound");
+    assert_eq!(fx.attach(&tab, last), Err(WorkspaceError::BoundsExceeded));
+}
+
+/// One session of [`PROJECT`] with `WSPC_MAX_TABS` full tabs, each placing
+/// every iid of `iids` once.
+fn full_model(iids: &[String]) -> Model {
+    let tabs = (0..WSPC_MAX_TABS)
+        .map(|t| Tab {
+            id: format!("t{t}"),
+            title: String::new(),
+            placements: iids
+                .iter()
+                .enumerate()
+                .map(|(p, iid)| Placement {
+                    id: format!("p{t}-{p}"),
+                    instance: iid.clone(),
+                })
+                .collect(),
+        })
+        .collect();
+    Model {
+        sessions: vec![Session {
+            id: "s0".to_owned(),
+            project: PROJECT.to_owned(),
+            title: String::new(),
+            tabs,
+        }],
+    }
+}
+
+#[test]
+fn a_tree_over_the_sync_node_bound_is_bounds_exceeded() {
+    // 64 tabs of 64 placements is within the WSPC bounds but exceeds the
+    // sync tree bounds, so the owner trims by rejection (WSPC-27, SP-29).
+    let iids: Vec<String> = (0..WSPC_MAX_PLACEMENTS)
+        .map(|index| format!("{:032x}", 0x100 + index))
+        .collect();
+    let registry = workspace_registry_v1();
+    let mut model = full_model(&iids);
+    // Drop trailing placements until the tree fits the sync bounds.
+    let mut removed = None;
+    while validate_tree(&model.to_node(), &registry).is_err() {
+        let tabs = &mut model.sessions.first_mut().expect("session").tabs;
+        let tab = tabs
+            .iter_mut()
+            .rev()
+            .find(|tab| !tab.placements.is_empty())
+            .expect("a placement left");
+        let placement = tab.placements.pop().expect("non-empty");
+        removed = Some((tab.id.clone(), placement));
+    }
+    let (tab, placement) = removed.expect("the full tree exceeds the sync bounds");
+    let mut over = model.clone();
+    let at = over.tab(&tab).expect("tab");
+    over.tab_at_mut(at)
+        .expect("tab")
+        .placements
+        .push(placement.clone());
+    assert!(validate_workspace_v1(&over.to_node()), "case=within-wspc");
+    assert!(
+        validate_tree(&over.to_node(), &registry).is_err(),
+        "case=over-sync"
+    );
+
+    let mut fx = Fixture::seeded(model);
+    let Node::Map(records) = &mut fx.directory else {
+        panic!("directory map");
+    };
+    for iid in &iids {
+        records.insert(iid.clone(), record("worker", "running", None));
+    }
+    assert_eq!(
+        fx.attach(&tab, &placement.instance),
+        Err(WorkspaceError::BoundsExceeded)
+    );
+}
+
+// --- placement.detach (WSPC-14, IM-12) ---
+
+#[test]
+fn detach_reports_the_instance_left_without_placements() {
+    let mut fx = Fixture::new();
+    let first = fx.one_tab();
+    let session = fx.session(PROJECT, "s2").expect("session");
+    let second = fx.tab(&session, "t2").expect("tab");
+    let a = fx.attach(&first, PANE).expect("attach");
+    let b = fx.attach(&second, PANE).expect("attach");
+    assert_eq!(
+        fx.detach("absent"),
+        (Err(WorkspaceError::UnknownPlacement), None)
+    );
+    assert_eq!(fx.detach(&a), (Ok(String::new()), None), "case=not-last");
+    assert_eq!(
+        fx.detach(&a),
+        (Err(WorkspaceError::UnknownPlacement), None),
+        "case=gone"
+    );
+    let last = InstanceId::new(PANE).expect("iid");
+    assert_eq!(fx.detach(&b), (Ok(String::new()), Some(last)), "case=last");
+}
+
+// --- atomicity and ids (WSR-14, WSPC-6) ---
+
+#[test]
+fn a_failed_commit_leaves_the_workspace_unchanged() {
+    let mut fx = Fixture::new();
+    let before = fx.core.root();
+    let has_project = |id: &str| id == PROJECT;
+    let observed = Observed::new(Some(&fx.directory), &has_project);
+    let call = WorkspaceCall::SessionCreate(SessionCreateRequest {
+        project: PROJECT.to_owned(),
+        title: "s".to_owned(),
+    });
+    let failed = fx.core.handle(&call, &observed, |_| Err("store"));
+    assert_eq!(failed, Err("store"));
+    assert_eq!(fx.core.root(), before);
+    // The next allocated id is unaffected by the failure.
+    let id = fx.session(PROJECT, "s").expect("session");
+    assert_eq!(id, format!("s-{INCARNATION:016x}-0"));
+}
+
+#[test]
+fn allocated_ids_are_unique_bounded_and_epoch_scoped() {
+    let mut fx = Fixture::new();
+    let session = fx.session(PROJECT, "s").expect("session");
+    let tab = fx.tab(&session, "t").expect("tab");
+    let placement = fx.attach(&tab, PANE).expect("placement");
+    let ids = BTreeSet::from([session.clone(), tab.clone(), placement.clone()]);
+    assert_eq!(ids.len(), 3);
+    for id in [&session, &tab, &placement] {
+        assert!(id.len() <= WSPC_MAX_ID_BYTES, "case={id}");
+        assert!(id.contains(&format!("{INCARNATION:016x}")), "case={id}");
+    }
+}
+
+#[test]
+fn decode_resets_malformed_requests_and_unknown_methods() {
+    let request = SessionCreateRequest {
+        project: PROJECT.to_owned(),
+        title: "s".to_owned(),
+    };
+    let bytes = encode_canonical(&request);
+    assert_eq!(
+        WorkspaceCall::decode(METHOD_SESSION_CREATE, &bytes),
+        Some(WorkspaceCall::SessionCreate(request))
+    );
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    assert_eq!(
+        WorkspaceCall::decode(METHOD_SESSION_CREATE, &trailing),
+        None
+    );
+    assert_eq!(
+        WorkspaceCall::decode("workspace.session.rename", &bytes),
+        None
+    );
+}
+
+#[test]
+fn answers_encode_the_method_response_enums() {
+    let mut fx = Fixture::new();
+    let created = fx.call(WorkspaceCall::SessionCreate(SessionCreateRequest {
+        project: PROJECT.to_owned(),
+        title: String::new(),
+    }));
+    let id = created.answer().created().expect("created").to_owned();
+    assert_eq!(
+        created.answer().encode(),
+        encode_canonical(&SessionCreateResponse::Ok(id))
+    );
+    let refused = fx.call(WorkspaceCall::PlacementDetach(PlacementDetachRequest {
+        placement: "absent".to_owned(),
+    }));
+    // WSR-3: variant 1 = error, then WSR-7 index 2 = unknown_placement.
+    assert_eq!(refused.answer().encode(), [1, 2]);
+}
+
+#[test]
+fn the_stream_registers_as_workspace_schema_version_one() {
+    assert_eq!(WORKSPACE_SCHEMA_VERSION, 1, "WSPC-19");
+    let spec = WorkspaceOwner::new(INCARNATION).stream_spec(INCARNATION);
+    assert_eq!(spec.name, WORKSPACE_STREAM);
+    assert_eq!(spec.schema_version, WORKSPACE_SCHEMA_VERSION);
+    assert_eq!(spec.incarnation, INCARNATION);
+    assert_eq!(
+        WORKSPACE_METHODS,
+        [
+            "workspace.session.create",
+            "workspace.tab.create",
+            "workspace.placement.attach",
+            "workspace.placement.detach",
+        ]
+    );
+    for method in WORKSPACE_METHODS {
+        assert_eq!(
+            WorkspaceCall::decode(method, &[0xff]),
+            None,
+            "case={method}"
+        );
+    }
+}
