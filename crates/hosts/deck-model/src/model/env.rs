@@ -66,4 +66,13 @@ impl DeckModel {
         let mode_attaches = matches!(record.mode(), InstanceMode::Worker | InstanceMode::Project);
         mode_attaches && record.phase().live() && !record.extension_points().is_empty()
     }
+
+    /// Forgets the viewer state of one instance whose viewer the host
+    /// detached (ID-38): its baseline and markers, so none of its tree or
+    /// fragments is shown. Focus context is unchanged (FC-5).
+    pub fn detach_viewer(&mut self, worker: &WorkerId, instance: &InstanceId) {
+        if let Some(worker) = self.workers.get_mut(worker) {
+            worker.viewers.remove(instance);
+        }
+    }
 }
