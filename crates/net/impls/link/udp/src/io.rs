@@ -1,0 +1,180 @@
+//! `DatagramIo` over one UDP socket, plus the owner's readiness wait.
+
+use crate::wake::UdpWake;
+use bytes::Bytes;
+use lattice_link_contract::{DatagramEvent, DatagramIo, LinkIoError, SendOutcome, Transmit};
+use mio::{Events, Interest, Poll, Token};
+use std::io::ErrorKind;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// Most datagrams one owner turn receives before `try_recv` reports none, so
+/// a flood never starves commands, timers, or a stop signal (LD-25). 64
+/// matches the relay loop: a turn stays short while amortizing the wait.
+pub const MAX_DATAGRAMS_PER_TURN: usize = 64;
+
+/// Largest UDP payload, so no datagram is ever cut.
+const RECV_BUFFER_BYTES: usize = 65_535;
+/// Readiness events one wait collects: the socket and the wake.
+const EVENT_CAPACITY: usize = 4;
+const SOCKET: Token = Token(0);
+const WAKE: Token = Token(1);
+
+/// Nonblocking UDP implementation of raw datagram I/O.
+///
+/// The single owner drives it in turns: [`Self::wait`] blocks until the
+/// socket has input, a blocked send can resume, a [`UdpWake`] rings, or the
+/// timeout ends; then `try_recv` hands out at most
+/// [`MAX_DATAGRAMS_PER_TURN`] datagrams before the next wait.
+#[derive(Debug)]
+pub struct UdpIo {
+    socket: mio::net::UdpSocket,
+    local: SocketAddr,
+    poll: Poll,
+    events: Events,
+    waker: Arc<mio::Waker>,
+    /// Datagrams `try_recv` may still hand out this turn.
+    budget: usize,
+    /// The socket may hold unread datagrams, so the next wait must not block.
+    backlog: bool,
+    /// Write readiness is registered because a send would have blocked.
+    want_write: bool,
+}
+
+impl UdpIo {
+    /// Binds a nonblocking UDP socket and its readiness poller.
+    pub fn bind(addr: SocketAddr) -> Result<Self, LinkIoError> {
+        let std = std::net::UdpSocket::bind(addr).map_err(io_error)?;
+        std.set_nonblocking(true).map_err(io_error)?;
+        let local = std.local_addr().map_err(io_error)?;
+        let mut socket = mio::net::UdpSocket::from_std(std);
+        let poll = Poll::new().map_err(io_error)?;
+        poll.registry()
+            .register(&mut socket, SOCKET, Interest::READABLE)
+            .map_err(io_error)?;
+        let waker = Arc::new(mio::Waker::new(poll.registry(), WAKE).map_err(io_error)?);
+        Ok(Self {
+            socket,
+            local,
+            poll,
+            events: Events::with_capacity(EVENT_CAPACITY),
+            waker,
+            budget: MAX_DATAGRAMS_PER_TURN,
+            // Drain once before the first block, whatever arrived before it.
+            backlog: true,
+            want_write: false,
+        })
+    }
+
+    /// A cross-thread handle that ends this socket's [`Self::wait`].
+    #[must_use]
+    pub fn waker(&self) -> UdpWake {
+        UdpWake::new(Arc::clone(&self.waker))
+    }
+
+    /// Blocks until input, send readiness, a wake, or `timeout`, then starts
+    /// a new receive turn.
+    ///
+    /// `None` waits with no timeout. It returns at once while the last turn
+    /// left datagrams unread. A spurious return is harmless: the owner
+    /// re-checks its deadline and waits again.
+    ///
+    /// # Errors
+    ///
+    /// `Io` when the poller fails for a reason other than a signal.
+    pub fn wait(&mut self, timeout: Option<Duration>) -> Result<(), LinkIoError> {
+        self.budget = MAX_DATAGRAMS_PER_TURN;
+        if self.backlog {
+            return Ok(());
+        }
+        match self.poll.poll(&mut self.events, timeout) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::Interrupted => return Ok(()),
+            Err(error) => return Err(io_error(error)),
+        }
+        let mut writable = false;
+        for event in &self.events {
+            if event.token() == SOCKET {
+                // An error event surfaces through the next `recv_from`.
+                self.backlog |= event.is_readable() || event.is_error();
+                writable |= event.is_writable();
+            }
+        }
+        if writable {
+            self.set_write_interest(false)?;
+        }
+        Ok(())
+    }
+
+    fn set_write_interest(&mut self, want: bool) -> Result<(), LinkIoError> {
+        if self.want_write == want {
+            return Ok(());
+        }
+        let interest = if want {
+            Interest::READABLE | Interest::WRITABLE
+        } else {
+            Interest::READABLE
+        };
+        self.poll
+            .registry()
+            .reregister(&mut self.socket, SOCKET, interest)
+            .map_err(io_error)?;
+        self.want_write = want;
+        Ok(())
+    }
+}
+
+impl DatagramIo for UdpIo {
+    fn local_addr(&self) -> SocketAddr {
+        self.local
+    }
+
+    fn try_recv(&mut self) -> Result<Option<DatagramEvent>, LinkIoError> {
+        if self.budget == 0 {
+            // Unread datagrams wait for the next turn, which starts at once.
+            self.backlog = true;
+            return Ok(None);
+        }
+        let mut buf = vec![0; RECV_BUFFER_BYTES];
+        loop {
+            match self.socket.recv_from(&mut buf) {
+                Ok((len, from)) => {
+                    self.budget = self.budget.saturating_sub(1);
+                    buf.truncate(len);
+                    return Ok(Some(DatagramEvent::Datagram {
+                        from,
+                        bytes: Bytes::from(buf),
+                    }));
+                }
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(error) => {
+                    // Drained, or failed: either way the next datagram's
+                    // readiness ends a wait, so no turn spins on an error.
+                    self.backlog = false;
+                    if error.kind() == ErrorKind::WouldBlock {
+                        return Ok(None);
+                    }
+                    return Err(io_error(error));
+                }
+            }
+        }
+    }
+
+    fn try_send(&mut self, transmit: &Transmit) -> Result<SendOutcome, LinkIoError> {
+        match self.socket.send_to(transmit.bytes(), transmit.to()) {
+            Ok(_) => Ok(SendOutcome::Sent),
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                // The caller retries on its next turn; write readiness ends
+                // the wait for that turn once the socket drains.
+                self.set_write_interest(true)?;
+                Ok(SendOutcome::WouldBlock)
+            }
+            Err(error) => Err(io_error(error)),
+        }
+    }
+}
+
+fn io_error(error: std::io::Error) -> LinkIoError {
+    LinkIoError::Io(error.kind().to_string())
+}

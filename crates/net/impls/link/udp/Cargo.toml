@@ -11,6 +11,9 @@ publish.workspace = true
 [dependencies]
 bytes.workspace = true
 lattice-link-contract.workspace = true
+# Socket readiness for the owner's wait (LD-13). Crate-local because the
+# root manifest feeds the demo components' source hash.
+mio = { version = "1", features = ["net", "os-poll"] }
 
 [lints]
 workspace = true

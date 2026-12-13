@@ -12,6 +12,7 @@ Generic `DatagramIo` to `PeerLink` wiring.
 
 - Noise interpretation, path selection or QUIC.
 - Owning sockets or the reactor; the owner drives `handle`/`poll_output`.
+  `io_mut` lends the owner its `DatagramIo`, so it can block on that I/O's own readiness wait between pumps.
 
 ## Quick start
 
