@@ -81,7 +81,7 @@ sequenceDiagram
 - RL-24: `connect` to the local node's own identity fails immediately with `Refused`, without network traffic.
 - RL-25: When shutdown begins, pending connect and accept operations fail with `Closed`.
 - RL-26: Re-dialing a peer stops when the local side closes its connection, a dial fails `Auth`, or shutdown begins.
-- RL-27: `connect` to a peer under re-dial waits for the re-dialed connection and never starts a dial of its own.
+- RL-27: `connect` to a peer under re-dial waits for the re-dialed connection, or the one a simultaneous-dial resolution keeps, and never starts a dial of its own, while a `connect` issued during the first dial shares that dial's outcome.
 
 Decision: connectivity drops upper-layer payload before control-session confirmation because peer attribution and path ownership belong to connectivity. This is not a replacement for QUIC authentication: TLS still verifies the peer key and pinned set before any stream opens. Residual exposure before QUIC authentication is bounded to ciphertext admission and crypto-CPU cost.
 
