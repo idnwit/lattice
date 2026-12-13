@@ -10,29 +10,27 @@ package types, so apps never depend on hosts.
 
 ```rust
 use lattice_demo_package::{
-    APP_ID, CANONICAL_PACKAGE_ID, PACKAGE_BYTES, PACKAGE_ID, RUNNER_COMPONENT, SCHEMA_VERSION,
+    APP_ID, CANONICAL_PACKAGE_ID, PACKAGE_BYTES, RUNNER_COMPONENT, SCHEMA_VERSION,
     VIEWER_COMPONENT, demo_registry,
 };
 
 assert_eq!(APP_ID, "dev.lattice.demo");
 assert_eq!(SCHEMA_VERSION, 1);
-assert!(PACKAGE_ID.starts_with(APP_ID));
 assert!(!RUNNER_COMPONENT.is_empty() && !VIEWER_COMPONENT.is_empty());
 assert_eq!(CANONICAL_PACKAGE_ID.len(), 64);
 assert!(PACKAGE_BYTES.len() > RUNNER_COMPONENT.len() + VIEWER_COMPONENT.len());
 let _registry = demo_registry();
 ```
 
-A worker host compiles `RUNNER_COMPONENT` with its WASM engine and builds its
-package record from `APP_ID`, `PACKAGE_ID`, `SCHEMA_VERSION`, and
-`demo_registry`. A deck compiles `VIEWER_COMPONENT` the same way.
+A deck embeds `PACKAGE_BYTES` and offers it to its worker, which provisions
+and reconciles it (`lattice-app-runtime`) and validates the demo state with
+`SCHEMA_VERSION` and `demo_registry`. Host tests may still wire
+`RUNNER_COMPONENT` directly under `CANONICAL_PACKAGE_ID`.
 
 ## Design
 
 - `APP_ID` and `SCHEMA_VERSION` come from `docs/specs/apps/00-demo.md`
   (DEMO-13).
-- `PACKAGE_ID` is provisional: the app id plus this crate's version.
-  Hosts still register the demo under it.
 - `manifest.toml` is the authored manifest of
   `docs/specs/app_sdk/12-package-manifest.md`: worker mode, a WASM runner,
   `api` `lattice:app@1.0.0`, and no extension or capability section

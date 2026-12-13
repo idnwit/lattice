@@ -1,8 +1,7 @@
 use lattice_app_package::{Package, PackageId};
 
 use crate::{
-    APP_ID, CANONICAL_PACKAGE_ID, PACKAGE_BYTES, PACKAGE_ID, RUNNER_COMPONENT, SCHEMA_VERSION,
-    VIEWER_COMPONENT,
+    APP_ID, CANONICAL_PACKAGE_ID, PACKAGE_BYTES, RUNNER_COMPONENT, SCHEMA_VERSION, VIEWER_COMPONENT,
 };
 
 /// WASM binary magic followed by the component-model version and layer.
@@ -34,7 +33,6 @@ fn runner_and_viewer_are_distinct_components() {
 #[test]
 fn package_identity_matches_demo_spec_demo_13() {
     assert_eq!(APP_ID, "dev.lattice.demo");
-    assert!(PACKAGE_ID.starts_with(APP_ID));
     assert_eq!(SCHEMA_VERSION, 1);
 }
 
