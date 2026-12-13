@@ -2,323 +2,144 @@
 
 use crate::call::Incoming;
 use crate::codec::{MAX_FRAME_LEN, StreamHeader, encode_header};
-use crate::conn::{RpcConn, RpcPeer};
+use crate::conn::RpcConn;
 use crate::error::RpcError;
 use crate::wire::{read_frame, write_frame};
 use lattice_link_contract::NodeId;
 use lattice_reliable_contract::{
-    CloseReason, ReliableConn, ReliableError, ReliableRecvStream, ReliableSendStream,
-    ReliableTransport,
+    ReliableConn, ReliableError, ReliableRecvStream, ReliableSendStream,
 };
-use std::future::{self, Future};
+use lattice_reliable_memory::{
+    MemoryConn, MemoryRecvStream, MemorySendStream, conn_pair as memory_conn_pair,
+};
+use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, JoinHandle};
 
-const QUEUE_BOUND: usize = 16;
-
-#[derive(Debug)]
-enum StreamEvent {
-    Data(Vec<u8>),
-    Finish,
-    Reset,
+async fn direct_stream_pair() -> (StreamPair, StreamPair) {
+    let (a, b) = raw_conn_pair();
+    let local = a.open_bi().await.expect("open stream");
+    let remote = b.accept_bi().await.expect("accept stream");
+    (local, remote)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FakeSendState {
-    Open,
-    Finished,
-    Reset,
+type StreamPair = (MemorySendStream, MemoryRecvStream);
+
+fn raw_conn_pair() -> (MemoryConn, MemoryConn) {
+    memory_conn_pair(NodeId::from_bytes([1; 32]), NodeId::from_bytes([2; 32]))
+        .expect("memory connection pair")
 }
 
-struct FakeSend {
-    tx: SyncSender<StreamEvent>,
-    state: FakeSendState,
-}
-
-impl FakeSend {
-    fn write_now(&mut self, bytes: &[u8]) -> Result<(), ReliableError> {
-        if self.state != FakeSendState::Open {
-            return Err(ReliableError::Closed);
-        }
-        if bytes.is_empty() {
-            return Ok(());
-        }
-        self.tx
-            .send(StreamEvent::Data(bytes.to_vec()))
-            .map_err(|_| ReliableError::Closed)
-    }
-}
-
-impl ReliableSendStream for FakeSend {
-    fn write_all(
-        &mut self,
-        bytes: &[u8],
-    ) -> impl Future<Output = Result<(), ReliableError>> + Send {
-        let result = self.write_now(bytes);
-        future::ready(result)
-    }
-
-    fn finish(&mut self) -> Result<(), ReliableError> {
-        if self.state != FakeSendState::Open {
-            return Err(ReliableError::Closed);
-        }
-        self.tx
-            .send(StreamEvent::Finish)
-            .map_err(|_| ReliableError::Closed)?;
-        self.state = FakeSendState::Finished;
-        Ok(())
-    }
-
-    fn reset(&mut self) -> Result<(), ReliableError> {
-        if self.state != FakeSendState::Open {
-            return Err(ReliableError::Closed);
-        }
-        self.tx
-            .send(StreamEvent::Reset)
-            .map_err(|_| ReliableError::Closed)?;
-        self.state = FakeSendState::Reset;
-        Ok(())
-    }
-}
-
-struct FakeRecv {
-    rx: Receiver<StreamEvent>,
-    pending: Vec<u8>,
-}
-
-impl FakeRecv {
-    fn read_now(&mut self, buf: &mut [u8]) -> Result<Option<usize>, ReliableError> {
-        if buf.is_empty() {
-            return Ok(Some(0));
-        }
-        if self.pending.is_empty() {
-            match self.rx.recv() {
-                Ok(StreamEvent::Data(data)) => self.pending = data,
-                Ok(StreamEvent::Finish) => return Ok(None),
-                Ok(StreamEvent::Reset) => return Err(ReliableError::Closed),
-                Err(_) => return Err(ReliableError::Closed),
-            }
-        }
-        let len = self.pending.len().min(buf.len());
-        buf[..len].copy_from_slice(&self.pending[..len]);
-        self.pending.drain(..len);
-        Ok(Some(len))
-    }
-}
-
-impl ReliableRecvStream for FakeRecv {
-    fn read(
-        &mut self,
-        buf: &mut [u8],
-    ) -> impl Future<Output = Result<Option<usize>, ReliableError>> + Send {
-        let result = self.read_now(buf);
-        future::ready(result)
-    }
-}
-
-type FakeStreamPair = (FakeSend, FakeRecv);
-
-struct FakeConn {
-    remote: NodeId,
-    peer_incoming: SyncSender<FakeStreamPair>,
-    incoming_requests: SyncSender<SyncSender<FakeStreamPair>>,
-}
-
-impl FakeConn {
-    fn open_now(&self) -> Result<FakeStreamPair, ReliableError> {
-        let (to_remote_tx, to_remote_rx) = sync_channel(QUEUE_BOUND);
-        let (from_remote_tx, from_remote_rx) = sync_channel(QUEUE_BOUND);
-        let local = (
-            FakeSend {
-                tx: to_remote_tx,
-                state: FakeSendState::Open,
-            },
-            FakeRecv {
-                rx: from_remote_rx,
-                pending: Vec::new(),
-            },
-        );
-        let remote = (
-            FakeSend {
-                tx: from_remote_tx,
-                state: FakeSendState::Open,
-            },
-            FakeRecv {
-                rx: to_remote_rx,
-                pending: Vec::new(),
-            },
-        );
-        self.peer_incoming
-            .send(remote)
-            .map_err(|_| ReliableError::Closed)?;
-        Ok(local)
-    }
-
-    fn accept_now(&self) -> Result<FakeStreamPair, ReliableError> {
-        let (reply_tx, reply_rx) = sync_channel(1);
-        self.incoming_requests
-            .send(reply_tx)
-            .map_err(|_| ReliableError::Closed)?;
-        reply_rx.recv().map_err(|_| ReliableError::Closed)
-    }
-}
-
-impl ReliableConn for FakeConn {
-    type Send = FakeSend;
-    type Recv = FakeRecv;
-
-    fn open_bi(
-        &self,
-    ) -> impl Future<Output = Result<(Self::Send, Self::Recv), ReliableError>> + Send {
-        future::ready(self.open_now())
-    }
-
-    fn accept_bi(
-        &self,
-    ) -> impl Future<Output = Result<(Self::Send, Self::Recv), ReliableError>> + Send {
-        future::ready(self.accept_now())
-    }
-
-    fn remote_id(&self) -> NodeId {
-        self.remote
-    }
-
-    fn close(&self, _reason: CloseReason) {}
-}
-
-fn direct_stream_pair() -> (FakeStreamPair, FakeStreamPair) {
-    let (a_to_b_tx, a_to_b_rx) = sync_channel(QUEUE_BOUND);
-    let (b_to_a_tx, b_to_a_rx) = sync_channel(QUEUE_BOUND);
-    let a = (
-        FakeSend {
-            tx: a_to_b_tx,
-            state: FakeSendState::Open,
-        },
-        FakeRecv {
-            rx: b_to_a_rx,
-            pending: Vec::new(),
-        },
-    );
-    let b = (
-        FakeSend {
-            tx: b_to_a_tx,
-            state: FakeSendState::Open,
-        },
-        FakeRecv {
-            rx: a_to_b_rx,
-            pending: Vec::new(),
-        },
-    );
-    (a, b)
-}
-
-fn handoff_broker<T: Send + 'static>(incoming: Receiver<T>) -> SyncSender<SyncSender<T>> {
-    let (request_tx, request_rx) = sync_channel::<SyncSender<T>>(QUEUE_BOUND);
-    thread::spawn(move || {
-        while let Ok(reply) = request_rx.recv() {
-            let Ok(item) = incoming.recv() else {
-                break;
-            };
-            if reply.send(item).is_err() {
-                break;
-            }
-        }
-    });
-    request_tx
-}
-
-fn raw_conn_pair() -> (FakeConn, FakeConn) {
-    let (a_in_tx, a_in_rx) = sync_channel(QUEUE_BOUND);
-    let (b_in_tx, b_in_rx) = sync_channel(QUEUE_BOUND);
-    let a = FakeConn {
-        remote: NodeId::from_bytes([2; 32]),
-        peer_incoming: b_in_tx,
-        incoming_requests: handoff_broker(a_in_rx),
-    };
-    let b = FakeConn {
-        remote: NodeId::from_bytes([1; 32]),
-        peer_incoming: a_in_tx,
-        incoming_requests: handoff_broker(b_in_rx),
-    };
-    (a, b)
-}
-
-fn conn_pair() -> (RpcConn<FakeConn>, RpcConn<FakeConn>) {
+fn conn_pair() -> (RpcConn<MemoryConn>, RpcConn<MemoryConn>) {
     let (a, b) = raw_conn_pair();
     (RpcConn::new(a), RpcConn::new(b))
 }
 
-struct FakeTransport {
-    local: NodeId,
-    peer_incoming: SyncSender<FakeConn>,
-    incoming_requests: SyncSender<SyncSender<FakeConn>>,
-}
+/// Transport-level fake; only the testkit end-to-end fixture dials peers.
+#[cfg(feature = "testkit")]
+mod transport {
+    use super::raw_conn_pair;
+    use crate::conn::RpcPeer;
+    use lattice_link_contract::NodeId;
+    use lattice_reliable_contract::{ReliableConn, ReliableError, ReliableTransport};
+    use lattice_reliable_memory::MemoryConn;
+    use std::future::{self, Future};
+    use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+    use std::thread;
 
-impl FakeTransport {
-    fn connect_now(&self, peer: NodeId) -> Result<FakeConn, ReliableError> {
-        if peer == self.local {
-            return Err(ReliableError::Refused);
+    const QUEUE_BOUND: usize = 16;
+
+    fn handoff_broker<T: Send + 'static>(incoming: Receiver<T>) -> SyncSender<SyncSender<T>> {
+        let (request_tx, request_rx) = sync_channel::<SyncSender<T>>(QUEUE_BOUND);
+        thread::spawn(move || {
+            while let Ok(reply) = request_rx.recv() {
+                let Ok(item) = incoming.recv() else {
+                    break;
+                };
+                if reply.send(item).is_err() {
+                    break;
+                }
+            }
+        });
+        request_tx
+    }
+
+    pub(super) struct FakeTransport {
+        local: NodeId,
+        peer_incoming: SyncSender<MemoryConn>,
+        incoming_requests: SyncSender<SyncSender<MemoryConn>>,
+    }
+
+    impl FakeTransport {
+        fn connect_now(&self, peer: NodeId) -> Result<MemoryConn, ReliableError> {
+            if peer == self.local {
+                return Err(ReliableError::Refused);
+            }
+            let (local_conn, remote_conn) = raw_conn_pair();
+            self.peer_incoming
+                .send(remote_conn)
+                .map_err(|_| ReliableError::Closed)?;
+            Ok(local_conn)
         }
-        let (local_conn, remote_conn) = raw_conn_pair();
-        self.peer_incoming
-            .send(remote_conn)
-            .map_err(|_| ReliableError::Closed)?;
-        Ok(local_conn)
+
+        fn accept_now(&self) -> Result<(NodeId, MemoryConn), ReliableError> {
+            let (reply_tx, reply_rx) = sync_channel(1);
+            self.incoming_requests
+                .send(reply_tx)
+                .map_err(|_| ReliableError::Closed)?;
+            let conn = reply_rx.recv().map_err(|_| ReliableError::Closed)?;
+            Ok((conn.remote_id(), conn))
+        }
     }
 
-    fn accept_now(&self) -> Result<(NodeId, FakeConn), ReliableError> {
-        let (reply_tx, reply_rx) = sync_channel(1);
-        self.incoming_requests
-            .send(reply_tx)
-            .map_err(|_| ReliableError::Closed)?;
-        let conn = reply_rx.recv().map_err(|_| ReliableError::Closed)?;
-        Ok((conn.remote_id(), conn))
+    impl ReliableTransport for FakeTransport {
+        type Conn = MemoryConn;
+
+        fn connect(
+            &self,
+            peer: NodeId,
+        ) -> impl Future<Output = Result<Self::Conn, ReliableError>> + Send {
+            future::ready(self.connect_now(peer))
+        }
+
+        fn accept(
+            &self,
+        ) -> impl Future<Output = Result<(NodeId, Self::Conn), ReliableError>> + Send {
+            future::ready(self.accept_now())
+        }
+
+        fn local_id(&self) -> NodeId {
+            self.local
+        }
+
+        fn shutdown(&self) -> impl Future<Output = ()> + Send {
+            future::ready(())
+        }
+
+        fn network_changed(&self) {}
+    }
+
+    pub(super) fn transport_pair() -> (RpcPeer<FakeTransport>, RpcPeer<FakeTransport>) {
+        let (a_in_tx, a_in_rx) = sync_channel(QUEUE_BOUND);
+        let (b_in_tx, b_in_rx) = sync_channel(QUEUE_BOUND);
+        let a = FakeTransport {
+            local: NodeId::from_bytes([1; 32]),
+            peer_incoming: b_in_tx,
+            incoming_requests: handoff_broker(a_in_rx),
+        };
+        let b = FakeTransport {
+            local: NodeId::from_bytes([2; 32]),
+            peer_incoming: a_in_tx,
+            incoming_requests: handoff_broker(b_in_rx),
+        };
+        (RpcPeer::new(a), RpcPeer::new(b))
     }
 }
 
-impl ReliableTransport for FakeTransport {
-    type Conn = FakeConn;
-
-    fn connect(
-        &self,
-        peer: NodeId,
-    ) -> impl Future<Output = Result<Self::Conn, ReliableError>> + Send {
-        future::ready(self.connect_now(peer))
-    }
-
-    fn accept(&self) -> impl Future<Output = Result<(NodeId, Self::Conn), ReliableError>> + Send {
-        future::ready(self.accept_now())
-    }
-
-    fn local_id(&self) -> NodeId {
-        self.local
-    }
-
-    fn shutdown(&self) -> impl Future<Output = ()> + Send {
-        future::ready(())
-    }
-
-    fn network_changed(&self) {}
-}
-
-fn transport_pair() -> (RpcPeer<FakeTransport>, RpcPeer<FakeTransport>) {
-    let (a_in_tx, a_in_rx) = sync_channel(QUEUE_BOUND);
-    let (b_in_tx, b_in_rx) = sync_channel(QUEUE_BOUND);
-    let a = FakeTransport {
-        local: NodeId::from_bytes([1; 32]),
-        peer_incoming: b_in_tx,
-        incoming_requests: handoff_broker(a_in_rx),
-    };
-    let b = FakeTransport {
-        local: NodeId::from_bytes([2; 32]),
-        peer_incoming: a_in_tx,
-        incoming_requests: handoff_broker(b_in_rx),
-    };
-    (RpcPeer::new(a), RpcPeer::new(b))
-}
+#[cfg(feature = "testkit")]
+use transport::transport_pair;
 
 struct ThreadWaker(thread::Thread);
 
@@ -357,15 +178,15 @@ mod fixtures {
     use crate::MethodRouter;
     use crate::testkit::{EchoReq, EchoResp, StreamMeta, StreamReq, install_test_methods};
 
-    pub(super) fn test_router() -> MethodRouter<FakeSend> {
+    pub(super) fn test_router() -> MethodRouter<MemorySendStream> {
         let mut router = MethodRouter::new();
         install_test_methods(&mut router);
         router
     }
 
     pub(super) fn spawn_call_server(
-        server: RpcConn<FakeConn>,
-        router: MethodRouter<FakeSend>,
+        server: RpcConn<MemoryConn>,
+        router: MethodRouter<MemorySendStream>,
     ) -> JoinHandle<Result<(), RpcError>> {
         spawn_server(async move {
             let incoming = server.accept().await?;
@@ -554,7 +375,9 @@ fn unknown_method_resets_call_stream() {
         let Incoming::Call(call) = incoming else {
             panic!("case=expected-call");
         };
-        crate::MethodRouter::<FakeSend>::new().dispatch(call).await
+        crate::MethodRouter::<MemorySendStream>::new()
+            .dispatch(call)
+            .await
     });
     block_on(async {
         let error = client
@@ -664,7 +487,7 @@ fn channel_half_close_delivers_frames_then_eof() {
 #[test]
 fn frame_reader_rejects_mid_frame_finish() {
     block_on(async {
-        let ((mut send, _), (_, mut recv)) = direct_stream_pair();
+        let ((mut send, _), (_, mut recv)) = direct_stream_pair().await;
         send.write_all(&[0, 0]).await.expect("partial prefix");
         send.finish().expect("finish");
         let error = read_frame(&mut recv).await.expect_err("mid-frame fin");
@@ -678,7 +501,7 @@ fn frame_reader_rejects_mid_frame_finish() {
 #[test]
 fn frame_reader_rejects_oversize_before_allocating_payload() {
     block_on(async {
-        let ((mut send, _), (_, mut recv)) = direct_stream_pair();
+        let ((mut send, _), (_, mut recv)) = direct_stream_pair().await;
         let len = (MAX_FRAME_LEN + 1) as u32;
         send.write_all(&len.to_be_bytes())
             .await
@@ -707,13 +530,13 @@ fn test_channel_requires_explicit_testkit_feature() {
     });
 }
 
-fn echo_bytes_router() -> crate::MethodRouter<FakeSend> {
+fn echo_bytes_router() -> crate::MethodRouter<MemorySendStream> {
     let mut router = crate::MethodRouter::new();
     router.register_unary("test.echo", |request| async move { Ok(request) });
     router
 }
 
-async fn write_raw_call(client: &RpcConn<FakeConn>, method: &str, frames: &[&[u8]]) {
+async fn write_raw_call(client: &RpcConn<MemoryConn>, method: &str, frames: &[&[u8]]) {
     let (mut send, mut recv) = client.conn().open_bi().await.expect("open");
     let header = encode_header(&StreamHeader::Call {
         method: method.to_owned(),
@@ -971,7 +794,7 @@ fn outgoing_call_rejects_write_and_finish_after_finish() {
 fn streamed_writer_rejects_operations_after_finish_or_reset() {
     use crate::call::StreamedResponseWriter;
     block_on(async {
-        let ((send, _), _peer) = direct_stream_pair();
+        let ((send, _), _peer) = direct_stream_pair().await;
         let mut writer = StreamedResponseWriter::new(send);
         writer.write_metadata(&1_u8).await.expect("metadata");
         writer.finish().expect("finish");
@@ -995,7 +818,7 @@ fn streamed_writer_rejects_operations_after_finish_or_reset() {
             "case=reset-after-finish"
         );
 
-        let ((send, _), _peer) = direct_stream_pair();
+        let ((send, _), _peer) = direct_stream_pair().await;
         let mut writer = StreamedResponseWriter::new(send);
         writer.reset().expect("reset");
         let error = writer
@@ -1012,7 +835,7 @@ fn streamed_writer_rejects_operations_after_finish_or_reset() {
 #[test]
 fn channel_writer_rejects_operations_after_finish_or_reset() {
     block_on(async {
-        let ((send, _), _peer) = direct_stream_pair();
+        let ((send, _), _peer) = direct_stream_pair().await;
         let mut writer = crate::ChannelWriter::new(send);
         writer.write_message(b"x").await.expect("write");
         writer.finish().expect("finish");
@@ -1032,7 +855,7 @@ fn channel_writer_rejects_operations_after_finish_or_reset() {
             "case=reset-after-finish"
         );
 
-        let ((send, _), _peer) = direct_stream_pair();
+        let ((send, _), _peer) = direct_stream_pair().await;
         let mut writer = crate::ChannelWriter::new(send);
         writer.reset().expect("reset");
         let error = writer
@@ -1157,8 +980,8 @@ mod prefix_routing {
     use crate::call::StreamedResponseWriter;
 
     fn spawn_router_server(
-        server: RpcConn<FakeConn>,
-        router: MethodRouter<FakeSend>,
+        server: RpcConn<MemoryConn>,
+        router: MethodRouter<MemorySendStream>,
     ) -> JoinHandle<Result<(), RpcError>> {
         spawn_server(async move {
             let incoming = server.accept().await?;
@@ -1169,7 +992,7 @@ mod prefix_routing {
         })
     }
 
-    fn method_echo_router() -> MethodRouter<FakeSend> {
+    fn method_echo_router() -> MethodRouter<MemorySendStream> {
         let mut router = MethodRouter::new();
         router
             .register_unary_typed_prefix("app.", |method, _request: u8| async move { Ok(method) });
@@ -1405,7 +1228,7 @@ mod prefix_routing {
         let mut router = MethodRouter::new();
         router.register_streamed_typed_prefix(
             "app.",
-            |method, _request: u8, writer: &mut StreamedResponseWriter<FakeSend>| {
+            |method, _request: u8, writer: &mut StreamedResponseWriter<MemorySendStream>| {
                 Box::pin(async move {
                     writer.write_metadata(&method).await?;
                     writer.write_payload(b"payload").await?;
@@ -1444,7 +1267,7 @@ mod prefix_routing {
         let mut router = MethodRouter::new();
         router.register_streamed_prefix(
             "app.",
-            |_method, _request, _writer: &mut StreamedResponseWriter<FakeSend>| {
+            |_method, _request, _writer: &mut StreamedResponseWriter<MemorySendStream>| {
                 Box::pin(async move {
                     Err(RpcError::InvalidState {
                         operation: "streamed fixture failure",

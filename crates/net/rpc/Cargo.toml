@@ -20,5 +20,8 @@ serde.workspace = true
 postcard = { workspace = true, features = ["alloc"] }
 thiserror.workspace = true
 
+[dev-dependencies]
+lattice-reliable-memory.workspace = true
+
 [lints]
 workspace = true
