@@ -196,6 +196,7 @@ Exit criteria:
 
 Scoped instances, such as the worker-mode demo, stop only with worker shutdown in R5, per IM-26 of [specs/app_sdk/00-instance-modes.md](specs/app_sdk/00-instance-modes.md).
 R5 creates pane-mode instances through RPC only; the pane-mode app picker UI is deferred to R6.
+R5 has no project records (R8.1), so R5 tests seed a fixture project in the worker's project set, and `instance.create` validates against that set; R8 replaces the fixture with real project records.
 
 ## R6 — First complete deck-relay-worker PoC
 

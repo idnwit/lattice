@@ -51,7 +51,7 @@ This is an internal wire-format decision, not a product fact.
 - ID-25: An `iid` or project id on the wire is exactly 32 lowercase hexadecimal characters (`0-9a-f`), naming 128 bits of worker-allocated id that clients treat as opaque.
 - ID-26: Any other string in an id position is corruption per sync rules.
 - ID-35: An `iid` stays stable across package update and `latticed` restart.
-- ID-36: A scoped `iid` is the first 16 bytes of blake3(`lattice.iid.v1` ‖ app id ‖ scope key), where the scope key is the project id in project mode and empty in worker mode.
+- ID-36: A scoped `iid` is the first 16 bytes of blake3(`lattice.iid.v1` ‖ u8 `InstanceMode` tag of MF-9 of [12-package-manifest.md](12-package-manifest.md) ‖ u32-LE app id length ‖ app id ‖ u32-LE scope key length ‖ scope key), with the project id as scope key in project mode and empty in worker mode.
 - ID-37: A package update or `latticed` restart starts `/instances/<iid>/state` under a new stream incarnation per [../core/04-sync-resume.md](../core/04-sync-resume.md).
 
 ## Whole-tree validation
