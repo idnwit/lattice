@@ -73,6 +73,9 @@ export_runner!(Hello);
   single-threaded and WR-33 serializes every invocation. A nested access
   returns the error `guest state is busy`.
 - A module exports exactly one world. Invoke one export macro per `cdylib`.
+- A renamed dependency on this crate works. The export macros reach every
+  item through `$crate`; the fixed `::lattice_app_guest` runtime path of the
+  generated bindings resolves only inside this crate.
 
 ## Safety
 
