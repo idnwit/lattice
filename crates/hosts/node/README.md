@@ -27,6 +27,8 @@ Startup requires an existing valid `config.toml` in the data directory. The iden
 ## Interface
 
 - `NodeRuntime::start` constructs and starts the runtime.
+  `NodeRuntime::start_with_config` does the same from a config snapshot
+  the caller already loaded, so a daemon reads `config.toml` once (LD-5).
 - `NodeHandle::local_id` returns the local connectivity identity.
 - `NodeHandle::connect` and `connect_with_timeout` open or reuse the reliable RPC connection to one peer.
 - `NodeConn::{unary_call, streamed_call, open_channel}` and their timeout variants are synchronous typed helpers over RPC.

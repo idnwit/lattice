@@ -31,7 +31,7 @@ pub(crate) fn run(args: &RunArgs) -> Result<(), DaemonError> {
         return Err(DaemonError::role());
     }
     let guard = init_log(&data_dir)?;
-    let result = start_and_serve(&data_dir, &config, args.bind);
+    let result = start_and_serve(&data_dir, config, args.bind);
     match &result {
         Ok(()) => tracing::info!("latticed stopped"),
         Err(error) => tracing::error!(
@@ -60,7 +60,9 @@ fn init_log(data_dir: &Path) -> Result<LogGuard, DaemonError> {
 }
 
 /// Steps 3 to 5, then shutdown: connections close before the node stops.
-fn start_and_serve(data_dir: &Path, config: &Config, bind: SocketAddr) -> Result<(), DaemonError> {
+/// The node starts from step 1's `config` snapshot (LD-5).
+fn start_and_serve(data_dir: &Path, config: Config, bind: SocketAddr) -> Result<(), DaemonError> {
+    let relay = config.relay().is_some();
     let runtime = open_runtime(data_dir)?;
     let executor = tokio::runtime::Builder::new_current_thread()
         .enable_io()
@@ -72,11 +74,11 @@ fn start_and_serve(data_dir: &Path, config: &Config, bind: SocketAddr) -> Result
         StopSignals::install()?
     };
     let options = NodeOptions::configured(data_dir.to_path_buf(), bind);
-    let mut node = NodeRuntime::start(&options).map_err(DaemonError::node)?;
+    let mut node = NodeRuntime::start_with_config(&options, config).map_err(DaemonError::node)?;
     tracing::info!(
         peer = %node.local_id(),
         bind = %bind,
-        relay = config.relay().is_some(),
+        relay,
         "latticed started"
     );
     let served = serve::serve(&executor, &mut node, runtime, stop);
