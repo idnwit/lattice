@@ -26,6 +26,11 @@ pub(crate) enum LinkSlot {
 }
 
 impl LinkSlot {
+    /// Whether the channel ended or never opened.
+    pub(crate) const fn is_closed(&self) -> bool {
+        matches!(self, Self::Closed)
+    }
+
     /// Feeds available frames to `target` and routes its outputs.
     ///
     /// Returns the number of replica inputs handled. Never blocks.

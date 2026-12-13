@@ -140,6 +140,28 @@ impl Worker {
             .expect("directory commit");
     }
 
+    /// WH-43: the worker retires the state stream; its channels reset.
+    fn remove_state(&mut self) {
+        assert!(
+            self.owner
+                .remove_stream(&instance_state_stream_name(&iid())),
+            "case=stream-removed"
+        );
+    }
+
+    /// A restarted instance registers a fresh incarnation of its stream.
+    fn register_state(&mut self, incarnation: u64, count: f64) {
+        self.owner
+            .register_stream(StreamSpec::memory(
+                instance_state_stream_name(&iid()),
+                incarnation,
+                1,
+                demo_state(count, ""),
+                demo_registry(),
+            ))
+            .expect("state stream");
+    }
+
     fn set_state(&mut self, count: f64) {
         self.owner
             .apply(
@@ -370,4 +392,46 @@ fn intent_result_before_delta_is_handled() {
     second.send(Some(IntentResult::Ok)).expect("answer");
     world.settle();
     assert!(notice_of(&world.deck).is_none(), "case=still-no-notice");
+}
+
+#[test]
+fn instance_restarted_under_the_same_iid_shows_the_new_state() {
+    let mut world = World::running();
+    world.worker.set_state(5.0);
+    world.shown("Count: 5");
+    world.worker.remove_state();
+    world
+        .worker
+        .set_directory(directory(&[(IID, record(APP_ID, "failed"))]));
+    world.settle();
+    world.worker.register_state(2, 7.0);
+    world
+        .worker
+        .set_directory(directory(&[(IID, record(APP_ID, "running"))]));
+    world.shown("Count: 7");
+}
+
+#[test]
+fn closed_state_link_of_a_live_instance_resubscribes() {
+    let mut world = World::running();
+    world.shown("Count: 0");
+    world.worker.remove_state();
+    world.worker.register_state(2, 9.0);
+    world.shown("Count: 9");
+}
+
+#[test]
+fn detached_waiting_intents_are_never_sent() {
+    let mut world = World::running();
+    world.shown("Count: 0");
+    for _ in 0..3 {
+        world.deck.input(press(KEY_INCREMENT)).expect("press");
+    }
+    let (_, in_flight) = world.next_call();
+    world.worker.set_directory(directory(&[]));
+    world.until("detached", |world| !world.deck.is_attached(&iid()));
+    drop(in_flight.send(Some(IntentResult::Ok)));
+    world.settle();
+    // WH-50: the two waiting intents died with the attachment.
+    assert!(world.worker.calls.try_recv().is_err(), "case=never-sent");
 }

@@ -8,8 +8,14 @@ use lattice_view_tree::{ViewTree, encode_tree};
 use lattice_wasm_runtime::RenderEnv;
 use lattice_workspace::InstanceId;
 
+use lattice_sync_replica::{Phase, Replica};
+
 use crate::link::LinkSlot;
 use crate::queue::IntentQueue;
+
+/// Consecutive fresh state subscriptions without reaching `Live` (WH-31:
+/// resubscription timing is deck policy).
+const MAX_RESUBSCRIBES: u32 = 3;
 
 /// Viewer attachment of one live instance with a deck-local viewer.
 ///
@@ -19,15 +25,49 @@ pub(crate) struct InstanceSlot {
     pub(crate) bridge: DeckBridge,
     pub(crate) link: LinkSlot,
     pub(crate) queue: IntentQueue,
+    /// Viewer table key the bridge was built from.
+    pub(crate) app: String,
+    /// Last seen directory phase was `running` or `degraded`.
+    pub(crate) live: bool,
+    /// Fresh subscriptions since the state replica was last `Live`.
+    resubscribes: u32,
 }
 
 impl InstanceSlot {
-    pub(crate) fn new(bridge: DeckBridge, link: LinkSlot) -> Self {
+    pub(crate) fn new(app: String, bridge: DeckBridge, link: LinkSlot) -> Self {
         Self {
             bridge,
             link,
             queue: IntentQueue::default(),
+            app,
+            live: true,
+            resubscribes: 0,
         }
+    }
+
+    /// Replaces the state subscription with a fresh replica and link
+    /// (WH-20, WH-30); the viewer and its baseline stay (VT-31).
+    pub(crate) fn resubscribe(&mut self, replica: Replica, link: LinkSlot) {
+        self.bridge.replace_replica(replica);
+        self.link = link;
+        self.resubscribes = self.resubscribes.saturating_add(1);
+    }
+
+    /// Whether a live instance lost its state link and may subscribe again.
+    ///
+    /// At most `MAX_RESUBSCRIBES` fresh subscriptions follow each other
+    /// without the replica reaching `Live`, so a refusing worker cannot
+    /// drive a tight loop; the next live directory transition resets it.
+    pub(crate) fn needs_resubscribe(&mut self) -> bool {
+        if self.bridge.replica().phase() == Phase::Live {
+            self.resubscribes = 0;
+        }
+        self.live && self.link.is_closed() && self.resubscribes < MAX_RESUBSCRIBES
+    }
+
+    /// A non-live to live directory transition always resubscribes.
+    pub(crate) fn reset_resubscribes(&mut self) {
+        self.resubscribes = 0;
     }
 
     /// Feeds state-stream frames to the bridge's replica.
