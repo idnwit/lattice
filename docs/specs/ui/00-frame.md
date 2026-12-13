@@ -57,7 +57,7 @@ Examples of tool contributions: file status, version-control summaries, port row
 - FR-27: The attached main surface opens as a workspace placement of that worker once confirmed.
 - FR-28: The rail lists these apps generically and never names or special-cases one app.
 - TBD: which gesture and chord open the worker-app list from a worker entry, and what is its copy?
-- TBD: does opening an app that already has a placement focus that placement instead of adding one?
+- FR-29: Choosing an app that already has a placement on that worker focuses that placement instead of adding one, because worker-mode apps are singletons.
 
 ## Device-local chrome
 

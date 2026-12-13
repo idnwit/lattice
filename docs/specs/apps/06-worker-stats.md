@@ -15,13 +15,13 @@ flowchart LR
 
 | Item | Value |
 |---|---|
-| Id | TBD: `dev.lattice.stats`? |
-| Kind | TBD: `stats`? |
+| Id | `dev.lattice.stats` |
+| Kind | `stats` |
 | Instance mode | `worker` per [../app_sdk/00-instance-modes.md](../app_sdk/00-instance-modes.md) |
 | Runner | WASM |
 | Viewer | WASM |
 | Contracts | [../app_sdk/16-metrics.md](../app_sdk/16-metrics.md) |
-| Platforms | Linux workers; other platforms TBD |
+| Platforms | Linux workers; other workers show the unsupported state |
 
 ## Activation
 
@@ -74,11 +74,12 @@ State is shape plus hue plus text, never hue alone. Shapes and hues are tokens o
 | stale | Latest reading stale per MX-29 | Last value at `DISABLED_OPACITY` with the bar shape in `status/wait` | TBD |
 | offline | Worker link not `up` | Platform pane treatment for the link state | Platform link label |
 | failed | Viewer `load` or `render` failure | Failed placeholder per WR-49 of [../app_sdk/15-wasm-runtime.md](../app_sdk/15-wasm-runtime.md) | Platform failed label |
-| unsupported | Worker is not Linux | TBD | TBD |
+| unsupported | Worker does not offer `/metrics` per MX-43 | Platform empty-state pattern, no recovery action | TBD |
 
 - WSTAT-15: A missing value never renders as zero.
 - WSTAT-16: The stale state applies per metric value, so one stale value never marks the others stale.
 - WSTAT-17: While offline, values keep their own stale or current state under MX-30.
+- WSTAT-18: On a non-Linux worker the viewer shows the unsupported state instead of any metric.
 
 ## Open questions
 

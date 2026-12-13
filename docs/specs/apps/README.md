@@ -27,11 +27,11 @@ Abstract: Specs have four layers. This directory is the `apps/` layer.
 | [03-files-manager.md](03-files-manager.md) | Files manager | TBD | `files` | `project` |
 | [04-file-viewer.md](04-file-viewer.md) | File viewers and editors | TBD | `files` | `pane` |
 | [05-port-forwarding.md](05-port-forwarding.md) | Port forwarding | TBD | TBD | `project` |
-| [06-worker-stats.md](06-worker-stats.md) | Worker stats | TBD | TBD | `worker` |
+| [06-worker-stats.md](06-worker-stats.md) | Worker stats | `dev.lattice.stats` | `stats` | `worker` |
 
 Child spec: [01-terminal-gridscreen.md](01-terminal-gridscreen.md) owns the terminal `GridScreen` domain type; it is not an app.
 
-TBD: what are the app ids for the built-ins beyond `dev.lattice.terminal`? Candidates: `dev.lattice.files`, `dev.lattice.ports`, `dev.lattice.coding-agent`, `dev.lattice.stats`.
+TBD: what are the app ids for the built-ins beyond `dev.lattice.terminal` and `dev.lattice.stats`? Candidates: `dev.lattice.files`, `dev.lattice.ports`, `dev.lattice.coding-agent`.
 
 ## Sources
 
