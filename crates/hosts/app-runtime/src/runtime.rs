@@ -63,6 +63,9 @@ pub struct WorkerRuntime<S> {
     backoff: Duration,
     /// Local host mutation awaits its pump.
     local_work: bool,
+    /// A fetch pulled by a pump that then failed, handed out by the next
+    /// pump instead of being dropped.
+    held_fetch: Option<Fetch>,
 }
 
 impl<S: PackageStore> WorkerRuntime<S> {
@@ -113,6 +116,7 @@ impl<S: PackageStore> WorkerRuntime<S> {
             retry_at: None,
             backoff: MIN_RETRY_BACKOFF,
             local_work: false,
+            held_fetch: None,
         })
     }
 
@@ -199,15 +203,17 @@ impl<S: PackageStore> WorkerRuntime<S> {
     ///
     /// # Errors
     ///
-    /// A sync routing failure of [`AppService::pump`].
+    /// A sync routing failure of [`AppService::pump`]. A fetch this pump
+    /// already pulled is kept and handed out by the next pump.
     pub fn pump(&mut self, now: Instant) -> Result<RuntimePump, SyncChannelError> {
         self.local_work = false;
-        let packages = self.packages.pump(now);
+        let mut packages = self.packages.pump(now);
         let reconciled = self.reconcile_if_changed(now);
         let settled = self.workspace.pump(self.apps.host_mut(), &self.projects);
         let project_calls = self.project_records.as_mut().map_or(0, Projects::pump);
         let service = self.apps.pump();
         let workspace_calls = settled.release();
+        packages.fetch = carry_fetch(packages.fetch, &mut self.held_fetch, &service);
         Ok(RuntimePump {
             packages,
             reconciled,
@@ -360,4 +366,54 @@ fn incarnations(entropy: &mut Entropy, count: usize) -> Option<Vec<NonZeroU64>> 
         drawn.extend(NonZeroU64::new(u64::from_le_bytes(bytes)));
     }
     Some(drawn)
+}
+
+/// The fetch a pump hands out: on `Err` the `pulled` fetch is held for the
+/// next pump; on `Ok` a held fetch goes out first and a `pulled` one waits
+/// its turn. The package core has one fetch in flight, so both are rare.
+fn carry_fetch<F, T, E>(
+    pulled: Option<F>,
+    held: &mut Option<F>,
+    result: &Result<T, E>,
+) -> Option<F> {
+    if result.is_err() {
+        if pulled.is_some() {
+            *held = pulled;
+        }
+        return None;
+    }
+    match held.take() {
+        Some(first) => {
+            *held = pulled;
+            Some(first)
+        }
+        None => pulled,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::carry_fetch;
+
+    // A fetch pulled by a pump that then fails is held, not dropped, and
+    // the next pump hands it out.
+    #[test]
+    fn a_failed_pump_holds_its_pulled_fetch_for_the_next() {
+        let mut held = None;
+        let failed: Result<(), ()> = Err(());
+        assert_eq!(
+            carry_fetch(Some(7), &mut held, &failed),
+            None,
+            "case=failed"
+        );
+        assert_eq!(held, Some(7), "case=held");
+        let ok: Result<(), ()> = Ok(());
+        assert_eq!(
+            carry_fetch(None, &mut held, &ok),
+            Some(7),
+            "case=handed out"
+        );
+        assert_eq!(held, None, "case=taken");
+        assert_eq!(carry_fetch(Some(8), &mut held, &ok), Some(8), "case=fresh");
+    }
 }
