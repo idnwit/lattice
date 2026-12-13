@@ -70,7 +70,7 @@ where
 |---|---|---|
 | Instance enters `/instances` live, app in table | Attach a bridge and open its state link | WH-20, PP-46 (interim: by app id) |
 | Instance live, app not in table | Mark the placement unavailable | PP-48 |
-| Viewer `load` fails or `render` traps | Mark the placement unavailable until an accepted tree | WR-49, WR-51 |
+| Committed state but no ready viewer: `load` or `render` failed, or the trap budget is spent | Show the unavailable placeholder until an accepted or incompatible tree | WR-49, WR-51, WR-58 |
 | Instance leaves `/instances` | Drop bridge, link, and waiting intents | WS-47, WH-50 |
 | Viewer emits intents | Queue FIFO, one call in flight | WR-47, WH-46 |
 | Queue already holds `DECK_INTENT_QUEUE_LEN` | Refuse with `intent.queue_full` | WH-47, WH-48 |
@@ -88,3 +88,6 @@ retried (WH-49).
 - `RenderEnv` names only the instance; focus context and project binding
   are not threaded through yet.
 - `/workspace` is not subscribed; hosts ingest it themselves.
+- TBD: a viewer `handle` trap retires the viewer, so the same rule shows the
+  unavailable placeholder, but no fixture test covers it yet. Should a
+  `handle` failure also add an input notice (WR-49)?
