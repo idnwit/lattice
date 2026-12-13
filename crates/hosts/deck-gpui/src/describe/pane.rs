@@ -107,6 +107,9 @@ pub(crate) fn describe_pane(placement: &PlacementFrame) -> PaneDesc {
 /// Header title.
 ///
 /// TBD: the failed label copy is open in 01-workspace.md; interim `<app> failed`.
+/// TBD: which header titles do absent, incompatible, and loading panes use?
+/// No spec owns them; `missing instance`, `incompatible UI`, and `loading` are
+/// interim copy carried over from `lattice-deck-ui`.
 fn title(content: &PlacementContent) -> String {
     match content {
         PlacementContent::Ready { app, .. } => app.clone(),
@@ -119,6 +122,11 @@ fn title(content: &PlacementContent) -> String {
     }
 }
 
+/// Pane body.
+///
+/// TBD: which placeholder copy do loading (XT-13), absent (WS-48), and failed
+/// panes without a tree use? No spec owns these titles and detail lines; they
+/// are interim copy carried over from `lattice-deck-ui`.
 fn body(content: &PlacementContent) -> PaneBody {
     match content {
         PlacementContent::Ready { nodes, .. } => PaneBody::Tree(describe_tree(nodes)),
@@ -153,6 +161,9 @@ fn body(content: &PlacementContent) -> PaneBody {
 }
 
 /// VE-18 placeholder: one non-interactive element.
+///
+/// TBD: what is the VE-18 placeholder copy? `Unsupported UI version` and its
+/// detail lines are interim copy carried over from `lattice-deck-ui`.
 fn incompatible(version: u32) -> PaneBody {
     PaneBody::Placeholder {
         title: "Unsupported UI version",

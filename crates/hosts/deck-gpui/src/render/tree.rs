@@ -21,14 +21,23 @@ pub(crate) struct SurfaceTarget {
     pub(crate) instance: InstanceId,
     /// Surface of the nodes.
     pub(crate) surface: ShellSurface,
+    /// Placement showing a main surface; `None` for extension fragments.
+    ///
+    /// One instance may attach in several tabs (WSPC-35), so each placement
+    /// keeps its own drafts and focus.
+    pub(crate) placement: Option<String>,
 }
 
 impl SurfaceTarget {
+    /// Device-local identity of one node: surface, instance, length-encoded
+    /// placement id, and node lineage.
     fn scope(&self, desc: &NodeDesc) -> String {
+        let placement = self.placement.as_deref().unwrap_or_default();
         format!(
-            "{}/{}{}",
+            "{}/{}/{}:{placement}{}",
             surface_name(self.surface),
             self.instance.as_str(),
+            placement.len(),
             desc.lineage
         )
     }
@@ -192,4 +201,27 @@ fn caret() -> Div {
         .w(px(HAIRLINE))
         .h(px(typo::BODY.line))
         .bg(color::ACCENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::describe::tree::describe_tree;
+    use crate::fixtures::{demo_nodes, iid};
+
+    #[test]
+    fn placements_of_one_instance_keep_separate_scopes() {
+        let nodes = describe_tree(&demo_nodes());
+        let target = |placement: Option<&str>| SurfaceTarget {
+            instance: iid(0),
+            surface: ShellSurface::Main,
+            placement: placement.map(str::to_owned),
+        };
+        let scopes: Vec<_> = [Some("tab-1.a"), Some("tab-2.a"), None]
+            .into_iter()
+            .map(|placement| target(placement).scope(&nodes[0]))
+            .collect();
+        assert_ne!(scopes[0], scopes[1]);
+        assert_ne!(scopes[0], scopes[2]);
+    }
 }
