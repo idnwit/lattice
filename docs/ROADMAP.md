@@ -15,9 +15,9 @@ flowchart LR
     r3 --> r4[R4 UI platform]
     r4 --> r5[R5 WASM app platform]
     r5 --> r6[R6 First complete PoC]
-    r6 --> r7[R7 Worker stats app]
-    r6 --> r8[R8 File manager app]
     r6 --> r9[R9 Terminal app]
+    r9 -.->|then| r7[R7 Worker stats app]
+    r7 -.->|then| r8[R8 File manager app]
 ```
 
 | Milestone | Product slice | Status |
@@ -28,11 +28,12 @@ flowchart LR
 | R4 | UI platform and WASM-generated UI demo | done: view-tree and input contracts, WASM demo runner/viewer, worker app host and service, deck session bridge, and the GPUI deck binary landed |
 | R5 | WASM runtime, app runtime, and app SDK | todo |
 | R6 | First complete deck-relay-worker PoC | todo |
-| R7 | Worker stats app | todo (after R6) |
-| R8 | Project and file manager app | todo |
-| R9 | Pane and terminal app | todo |
+| R9 | Pane and terminal app | todo (after R6) |
+| R7 | Worker stats app | todo (after R9) |
+| R8 | File manager app and remaining project operations | todo (after R7) |
 
-R7, R8, and R9 are priority order, not hard dependencies on one another.
+After R5 the order is R5, R6, R9, R7, then R8.
+R9, R7, and R8 each depend on R6; their order among themselves is priority, not a hard dependency.
 
 ## Build rules
 
@@ -196,7 +197,7 @@ Exit criteria:
 
 Scoped instances, such as the worker-mode demo, stop only with worker shutdown in R5, per IM-26 of [specs/app_sdk/00-instance-modes.md](specs/app_sdk/00-instance-modes.md).
 R5 creates pane-mode instances through RPC only; the pane-mode app picker UI is deferred to R6.
-R5 has no project records (R8.1), so R5 tests seed a fixture project in the worker's project set, and `instance.create` validates against that set; R8 replaces the fixture with real project records.
+R5 has no project records, so R5 tests seed a fixture project in the worker's project set, and `instance.create` validates against that set; R6.8 replaces the fixture with real project records.
 
 ## R6 — First complete deck-relay-worker PoC
 
@@ -211,6 +212,7 @@ Goal: one complete product slice proves the platform end to end.
 | R6.5 | Demo app package | One demo app exercises UI, RPC, sync, and runtime isolation |
 | R6.6 | Restart proof | Deck, `latticed`, and relay restarts reconnect cleanly; demo state may reset but snapshot/delta/resync behavior remains correct |
 | R6.7 | Local diagnostics | Structured logs persist locally, survive restart, and are retrievable within the system-model scope |
+| R6.8 | Projects and sessions | The worker owns project records and `/projects`; `project.create` and project-bound `workspace.session.create` work; the deck has project and session screens beside the pane-mode app picker |
 
 Exit criteria:
 
@@ -219,8 +221,40 @@ Exit criteria:
 3. The connection reaches a visible connected state in the deck.
 4. The demo app opens and responds to input.
 5. Restarting the deck, `latticed`, or relay does not corrupt the session, channels, or sync replicas.
+6. The user creates a project on the worker, creates a session in it, and opens an app in that session.
+
+R6.8 follows [specs/app_sdk/14-project.md](specs/app_sdk/14-project.md), [specs/app_sdk/14-workspace.md](specs/app_sdk/14-workspace.md), and [specs/app_sdk/00-instance-rpc.md](specs/app_sdk/00-instance-rpc.md).
+An app opened in a session binds that session's project.
+
+TBD: which project and session screen layout and copy does R6.8 build? They wait for the owner's mockup choice.
 
 This milestone proves connectivity first. It does not require the terminal, file manager, or worker stats apps.
+
+## R9 — Pane and terminal app
+
+Goal: pane instances gain the terminal app, completing the core shell workflow.
+
+R9 follows R6 directly and builds on R6.8 project records: a terminal opened in a session binds that session's project and starts in its folder per PR-10 of [specs/app_sdk/03-process.md](specs/app_sdk/03-process.md).
+
+Contract stack: [specs/core/06-system-model.md](specs/core/06-system-model.md), [specs/app_sdk/00-instance-modes.md](specs/app_sdk/00-instance-modes.md), [specs/app_sdk/03-process.md](specs/app_sdk/03-process.md), [specs/app_sdk/07-settings.md](specs/app_sdk/07-settings.md), [specs/apps/01-terminal-shell.md](specs/apps/01-terminal-shell.md), and [specs/apps/01-terminal-gridscreen.md](specs/apps/01-terminal-gridscreen.md).
+
+| Step | Scope | Done when |
+|---|---|---|
+| R9.1 | Pane instance model | Pane activation, focus, reconciliation, and cardinality follow the app SDK contract |
+| R9.2 | Process capability | The worker owns process spawning, input, resize, exit, and lifecycle events |
+| R9.3 | Restart matrix | `latticed-proc`, `latticed`, runner, and worker restart behavior is implemented exactly as specified without claiming runner-private scrollback recovery that the specs do not define |
+| R9.4 | Sync journal resume | `GridScreen` state resumes through snapshot or bounded journal replay per sync |
+| R9.5 | Terminal grid model | Grid state, `GridPatch` operations, scrollback boundary, and cursor semantics are deterministic |
+| R9.6 | Terminal app | The terminal app composes process, grid, input, settings, and viewer contracts |
+| R9.7 | Shell workflow | Panes can host shells with correct input, output, resize, and close behavior |
+
+Exit criteria:
+
+1. The user opens a shell in a pane on a connected worker.
+2. Interactive shell input and output work end to end.
+3. Resize and close propagate correctly.
+4. Restart and reconnect behavior matches the terminal, process, and system-model specs.
+5. A terminal workload such as a full-screen TUI renders without contract violations.
 
 ## R7 — Worker stats app
 
@@ -248,15 +282,15 @@ Exit criteria:
 
 Open spec questions that gate R7.3 and R7.5 live in the contract stack, including the ABI path from `/metrics` to the viewer.
 
-## R8 — Project and file manager app
+## R8 — File manager app and remaining project operations
 
 Goal: project-scoped instances gain file browsing and management.
 
-Contract stack: [specs/app_sdk/00-instance-modes.md](specs/app_sdk/00-instance-modes.md), [specs/app_sdk/04-fs.md](specs/app_sdk/04-fs.md), [specs/app_sdk/05-kv.md](specs/app_sdk/05-kv.md), [specs/apps/03-files-manager.md](specs/apps/03-files-manager.md), and [specs/apps/04-file-viewer.md](specs/apps/04-file-viewer.md).
+Contract stack: [specs/app_sdk/00-instance-modes.md](specs/app_sdk/00-instance-modes.md), [specs/app_sdk/14-project.md](specs/app_sdk/14-project.md), [specs/app_sdk/04-fs.md](specs/app_sdk/04-fs.md), [specs/app_sdk/05-kv.md](specs/app_sdk/05-kv.md), [specs/apps/03-files-manager.md](specs/apps/03-files-manager.md), and [specs/apps/04-file-viewer.md](specs/apps/04-file-viewer.md).
 
 | Step | Scope | Done when |
 |---|---|---|
-| R8.1 | Project record lifecycle | Projects can be created or seeded, listed, opened, and removed through a specified owner |
+| R8.1 | Remaining project operations | Project removal and any further project operations follow the project spec; creation and listing landed in R6.8 |
 | R8.2 | Project instance model | Project activation, binding, reconciliation, and cardinality follow the app SDK contract |
 | R8.3 | Filesystem capability | Apps use explicit file methods, paths, references, and errors |
 | R8.4 | File manager app | The app browses project state through the SDK only |
@@ -271,30 +305,6 @@ Exit criteria:
 4. Paths outside the project boundary are rejected.
 
 TBD: which mutation operations are included in the first file-manager slice.
-
-## R9 — Pane and terminal app
-
-Goal: pane instances gain the terminal app, completing the core shell workflow.
-
-Contract stack: [specs/core/06-system-model.md](specs/core/06-system-model.md), [specs/app_sdk/00-instance-modes.md](specs/app_sdk/00-instance-modes.md), [specs/app_sdk/03-process.md](specs/app_sdk/03-process.md), [specs/app_sdk/07-settings.md](specs/app_sdk/07-settings.md), [specs/apps/01-terminal-shell.md](specs/apps/01-terminal-shell.md), and [specs/apps/01-terminal-gridscreen.md](specs/apps/01-terminal-gridscreen.md).
-
-| Step | Scope | Done when |
-|---|---|---|
-| R9.1 | Pane instance model | Pane activation, focus, reconciliation, and cardinality follow the app SDK contract |
-| R9.2 | Process capability | The worker owns process spawning, input, resize, exit, and lifecycle events |
-| R9.3 | Restart matrix | `latticed-proc`, `latticed`, runner, and worker restart behavior is implemented exactly as specified without claiming runner-private scrollback recovery that the specs do not define |
-| R9.4 | Sync journal resume | `GridScreen` state resumes through snapshot or bounded journal replay per sync |
-| R9.5 | Terminal grid model | Grid state, `GridPatch` operations, scrollback boundary, and cursor semantics are deterministic |
-| R9.6 | Terminal app | The terminal app composes process, grid, input, settings, and viewer contracts |
-| R9.7 | Shell workflow | Panes can host shells with correct input, output, resize, and close behavior |
-
-Exit criteria:
-
-1. The user opens a shell in a pane on a connected worker.
-2. Interactive shell input and output work end to end.
-3. Resize and close propagate correctly.
-4. Restart and reconnect behavior matches the terminal, process, and system-model specs.
-5. A terminal workload such as a full-screen TUI renders without contract violations.
 
 ## Open questions
 
