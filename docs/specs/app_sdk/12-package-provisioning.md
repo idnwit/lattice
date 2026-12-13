@@ -58,4 +58,18 @@ sequenceDiagram
 - PP-22: Decks embed built-in viewer modules.
 - PP-23: A deck lacking a viewer may fetch the selected package from the worker by hash.
 - PP-24: Viewer fetch never causes the worker to treat a package as desired.
+
+## Interim viewer resolution
+
+Interim rule until R5 package provisioning ships: the deck resolves viewers from a deck-local built-in table.
+
+| Directory record `app` | Deck behavior |
+|---|---|
+| In the built-in viewer table | Attach that table entry's viewer to the instance |
+| Not in the table | Render the unavailable placeholder and attach no viewer |
+
+- PP-28: The deck resolves a viewer by the directory record's application id in its deck-local built-in table.
+- PP-29: The table never synchronizes to the worker.
+- PP-30: A missing application id never fetches a package.
+- PP-31: PP-22 through PP-24 replace this interim rule when provisioning ships.
 - TBD: what are the cache size limit, eviction policy for unused packages, and transfer chunking rules?

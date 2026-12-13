@@ -48,6 +48,8 @@ Reattach runs when a worker link comes up, including reconnects. The user sees t
 - WS-24: Restored placements appear in confirmed workspace order and use the app name.
 - WS-25: A placement whose instance is closing, missing, or incompatible shows platform state rather than creating a replacement instance.
 - WS-26: The previously active tab stays active when it still exists.
+- WS-47: When an instance leaves `/instances` of [../app_sdk/11-instance-directory.md](../app_sdk/11-instance-directory.md), the deck drops its viewer attachment and instance-state subscription.
+- WS-48: A placement of an instance absent from `/instances` shows the absent-instance placeholder.
 
 ## Focus model
 
