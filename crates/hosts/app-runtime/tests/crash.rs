@@ -32,6 +32,7 @@ const SAMPLE: usize = 1;
 fn placed() -> (World<MemoryStore>, InstanceId) {
     let (cache, _) = PackageCache::open(MemoryStore::new()).expect("cache");
     let mut world = World::connect(runtime(cache), &built_in());
+    world.until_provisioned(2);
     world.until("demo-running", |world| {
         world.worker.phase(&demo_iid()) == Some(InstancePhase::Running)
     });

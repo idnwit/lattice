@@ -30,6 +30,7 @@ fn memory_world() -> World<MemoryStore> {
 /// Provisions both packages and waits until the demo singleton runs.
 fn provisioned() -> World<MemoryStore> {
     let mut world = memory_world();
+    world.until_provisioned(2);
     world.until("demo-running", |world| {
         world.worker.phase(&demo_iid()) == Some(InstancePhase::Running)
     });

@@ -58,14 +58,12 @@ fn memory_world(embedded: &[Package]) -> World<MemoryStore> {
     World::connect(runtime(cache), embedded)
 }
 
-/// Waits until every offered package is cached.
+/// Waits until every offered package is cached and reconciled.
 fn provisioned<S: lattice_package_cache::PackageStore + 'static>(
     world: &mut World<S>,
     count: usize,
 ) {
-    world.until("provisioned", |world| {
-        world.worker.runtime.packages().cache().len() == count
-    });
+    world.until_provisioned(count);
 }
 
 // PP-19: with two versions of one app desired, the higher one is selected,
