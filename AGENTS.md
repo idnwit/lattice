@@ -67,7 +67,7 @@ cargo gc test --workspace --all-features --locked
 ```
 
 Build, run and test locally through `cargo gc` (`.rules/engineering.md`, Rust).
-On Linux the workspace gates need GTK4 dev headers for the `bins/deck` harness (`libgtk-4-dev`); CI installs them. That harness runs on NSH and is temporary: the GPUI deck replaces it (D67).
+On Linux the workspace gates need the GPUI system libraries for the `bins/deck` GPUI deck (D67): `libfontconfig1-dev`, `libxkbcommon-dev`, and `libxkbcommon-x11-dev`. CI installs them.
 
 ```sh
 brickie check --measure --format short
