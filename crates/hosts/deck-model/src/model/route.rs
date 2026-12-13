@@ -5,7 +5,7 @@ use lattice_input_events::{InputEventRecord, encode_event, validate_event};
 use super::DeckModel;
 use crate::error::DeckInputError;
 use crate::input::{ChromeInput, InputRoute, ShellInput, ViewerInput};
-use crate::notice::{InputNotice, input_label, notice_kind};
+use crate::notice::{input_label, notice_kind};
 use crate::surface::{
     declares, eligible, find_placement, project_surface, valid_fragment, validate_widget_event,
 };
@@ -27,15 +27,7 @@ impl DeckModel {
                     && let Some(worker) = self.active_mut()
                     && worker.directory.contains_key(&instance)
                 {
-                    let kind = notice_kind(error);
-                    match worker.notices.get_mut(&instance) {
-                        Some(notice) => notice.record(kind, label),
-                        None => {
-                            worker
-                                .notices
-                                .insert(instance, InputNotice::new(kind, label));
-                        }
-                    }
+                    worker.record_notice(&instance, notice_kind(error), label);
                 }
                 routed
             }

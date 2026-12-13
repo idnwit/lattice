@@ -331,6 +331,7 @@ fn placement_title(placement: &PlacementFrame) -> String {
         PlacementContent::AbsentInstance => "missing instance".to_owned(),
         PlacementContent::Incompatible { .. } => "incompatible UI".to_owned(),
         PlacementContent::Empty => "loading".to_owned(),
+        PlacementContent::Unavailable { app } => format!("{app} unavailable"),
     }
 }
 
@@ -339,6 +340,9 @@ fn placement_notice(placement: &PlacementFrame) -> View {
         PlacementContent::Ready { .. } => view(),
         PlacementContent::Empty => {
             empty_state("Loading", "The viewer has not produced an accepted tree")
+        }
+        PlacementContent::Unavailable { .. } => {
+            empty_state("Viewer unavailable", "This deck has no viewer for this app")
         }
         PlacementContent::AbsentInstance => empty_state(
             "Instance unavailable",

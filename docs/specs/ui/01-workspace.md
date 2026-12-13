@@ -94,6 +94,7 @@ Example only, not normative: a terminal app filling a pane — the workspace tre
 - TBD: what is the exact resize gesture set on desktop and mobile?
 - TBD: what is the maximum number of panes per tab?
 - TBD: what is the failed-pane label copy? Interim: `<app> failed`.
+- TBD: what is the unavailable-viewer placeholder copy of PP-30? Interim: `Viewer unavailable`.
 - TBD: are the interim stale treatments in `docs/design-system/components.md` › Pane header final, or do they need new tokens?
 - TBD: does moving a pane across tabs within one session exist, or only within a tab?
 - TBD: what happens to focus when the focused pane closes?

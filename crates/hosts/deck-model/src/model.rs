@@ -11,10 +11,11 @@ use crate::frame::{
     TitleBarFrame, WorkerRailEntry, WorkspaceFrame,
 };
 use crate::link::LinkState;
-use crate::notice::InputNotice;
+use crate::notice::{InputNotice, NoticeKind};
 use crate::surface::{declares, eligible, fragment_has_content, project_surface, valid_fragment};
 use crate::types::{FocusContext, InstanceRecord, ShellSurface, WorkerConfig, WorkerId};
 
+mod host;
 mod route;
 mod viewer;
 
@@ -56,6 +57,17 @@ impl WorkerModel {
             viewers: BTreeMap::new(),
             notices: BTreeMap::new(),
             focus: FocusContext::default(),
+        }
+    }
+
+    /// Folds one not-delivered input or intent into the instance notice.
+    fn record_notice(&mut self, instance: &InstanceId, kind: NoticeKind, label: String) {
+        match self.notices.get_mut(instance) {
+            Some(notice) => notice.record(kind, label),
+            None => {
+                self.notices
+                    .insert(instance.clone(), InputNotice::new(kind, label));
+            }
         }
     }
 }
@@ -330,6 +342,11 @@ fn placement_content(worker: &WorkerModel, instance: &InstanceId) -> PlacementCo
             app: record.app().to_owned(),
             nodes: nodes.unwrap_or_default(),
             incompatible,
+        };
+    }
+    if viewer.is_some_and(|viewer| viewer.unavailable) {
+        return PlacementContent::Unavailable {
+            app: record.app().to_owned(),
         };
     }
     if let Some(vocabulary_version) = incompatible {

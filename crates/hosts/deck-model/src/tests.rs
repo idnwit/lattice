@@ -6,8 +6,8 @@ use lattice_view_tree::{DiffOp, Tone, ViewNode, ViewTree, Widget, encode_tree};
 use lattice_workspace::InstanceId;
 
 use crate::{
-    ChromeInput, DeckInputError, DeckModel, LinkPath, LinkState, PaneStaleness, PlacementContent,
-    ShellInput, ShellSurface, ViewTreeApply, ViewerInput, WorkerConfig, WorkerId,
+    ChromeInput, DeckInputError, DeckModel, DeckModelError, LinkPath, LinkState, PaneStaleness,
+    PlacementContent, ShellInput, ShellSurface, ViewTreeApply, ViewerInput, WorkerConfig, WorkerId,
 };
 
 const IID: &str = "0123456789abcdef0123456789abcdef";
@@ -1048,4 +1048,61 @@ fn title_bar_carries_the_feedback_status_copy() {
     let empty = DeckModel::default().shell_frame();
     assert_eq!(empty.title_bar().link(), None);
     assert_eq!(empty.title_bar().status_copy(), None);
+}
+
+#[test]
+fn host_refusal_joins_the_refused_notice_with_its_code() {
+    let mut model = model();
+    apply_demo(&mut model);
+    model
+        .record_refusal(&worker_id(), &instance(), "intent.app_error", "increment")
+        .expect("known instance");
+    model
+        .record_refusal(&worker_id(), &instance(), "intent.reset", "set_note")
+        .expect("known instance");
+    let notice = placement_notice(&model).expect("refusal is visible");
+    assert_eq!(
+        notice.kind(),
+        crate::NoticeKind::Refused {
+            code: "intent.reset"
+        }
+    );
+    assert_eq!(notice.count(), 2);
+    assert_eq!(notice.labels(), ["increment", "set_note"]);
+    // FB-26: the shown content is untouched.
+    assert!(matches!(
+        placement_content(&model),
+        PlacementContent::Ready { .. }
+    ));
+    let orphan = InstanceId::new("cccccccccccccccccccccccccccccccc").expect("valid id");
+    assert_eq!(
+        model.record_refusal(&worker_id(), &orphan, "intent.reset", "x"),
+        Err(DeckModelError::UnknownInstance)
+    );
+}
+
+#[test]
+fn unavailable_viewer_shows_the_unavailable_placeholder() {
+    let mut model = model();
+    model
+        .set_viewer_unavailable(&worker_id(), &instance(), true)
+        .expect("known instance");
+    assert!(
+        matches!(placement_content(&model), PlacementContent::Unavailable { app } if app == "demo"),
+        "case=unavailable"
+    );
+    model
+        .set_viewer_unavailable(&worker_id(), &instance(), false)
+        .expect("known instance");
+    assert_eq!(
+        placement_content(&model),
+        PlacementContent::Empty,
+        "case=cleared"
+    );
+}
+
+fn placement_content(model: &DeckModel) -> PlacementContent {
+    model.shell_frame().workspace().sessions()[0].tabs()[0].placements()[0]
+        .content()
+        .clone()
 }
