@@ -188,7 +188,7 @@ Contract stack: [specs/app_sdk/](specs/app_sdk/).
 
 Exit criteria:
 
-1. A sample pane-mode WASM app starts through `instance.create`, renders UI, handles input, and stops cleanly on `instance.close` or when its last placement closes.
+1. A sample pane-mode WASM app starts through `instance.create` in a project the worker knows, renders UI, handles input, and stops cleanly on `instance.close` or when its last placement closes.
 2. A crashing app cannot crash the worker, deck, or another app.
 3. The sample app declares and uses no capabilities, and none are granted.
 4. The R4 demo moves from the temporary host onto this runtime.
