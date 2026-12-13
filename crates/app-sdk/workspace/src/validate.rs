@@ -238,12 +238,17 @@ fn valid_session(
         return false;
     };
     if object.type_name != "session"
-        || !only_fields(object, &["id", "title", "tabs"])
+        || !only_fields(object, &["id", "project", "title", "tabs"])
         || !required_kind(object, "id", NodeKind::String)
+        || !required_kind(object, "project", NodeKind::String)
         || !required_kind(object, "title", NodeKind::String)
         || !required_kind(object, "tabs", NodeKind::List)
         || !valid_title(object)
         || !matches!(field(object, "id").and_then(string), Some(id) if valid_id(id))
+        // WSPC-29 `project` row: encoding only, never existence (WSPC-38).
+        || !field(object, "project")
+            .and_then(string)
+            .is_some_and(is_valid_id_encoding)
     {
         return false;
     }

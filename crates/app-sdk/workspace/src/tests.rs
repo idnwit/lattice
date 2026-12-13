@@ -15,6 +15,7 @@ use crate::{INSTANCES_STREAM, WORKSPACE_STREAM, instances_registry_v1, workspace
 
 const IID_A: &str = "0123456789abcdef0123456789abcdef";
 const IID_B: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const PROJECT: &str = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
 
 fn object(type_name: &str, fields: &[(&str, Node)]) -> Node {
     Node::Object(ObjectNode {
@@ -70,10 +71,15 @@ fn tab(id: &str, placements: Vec<Node>) -> Node {
 }
 
 fn session(id: &str, tabs: Vec<Node>) -> Node {
+    session_in(id, PROJECT, tabs)
+}
+
+fn session_in(id: &str, project: &str, tabs: Vec<Node>) -> Node {
     object(
         "session",
         &[
             ("id", Node::string(id)),
+            ("project", Node::string(project)),
             ("title", Node::string("")),
             ("tabs", Node::List(tabs)),
         ],
@@ -174,6 +180,8 @@ fn workspace_error_variant_indices_have_golden_bytes() {
         WorkspaceError::IncompatibleSurface,
         WorkspaceError::DuplicateAttachment,
         WorkspaceError::BoundsExceeded,
+        WorkspaceError::UnknownProject,
+        WorkspaceError::ProjectMismatch,
     ];
     for (index, error) in variants.into_iter().enumerate() {
         assert_eq!(encode_canonical(&error), [index as u8], "index={index}");
@@ -184,9 +192,10 @@ fn workspace_error_variant_indices_have_golden_bytes() {
 fn request_records_encode_fields_in_table_order() {
     assert_eq!(
         encode_canonical(&SessionCreateRequest {
+            project: "p".to_owned(),
             title: "hi".to_owned()
         }),
-        [2, 104, 105]
+        [1, 112, 2, 104, 105]
     );
     assert_eq!(
         encode_canonical(&TabCreateRequest {
@@ -271,6 +280,7 @@ fn every_payload_roundtrips_canonically() {
     }
 
     roundtrip(SessionCreateRequest {
+        project: PROJECT.to_owned(),
         title: "session".to_owned(),
     });
     roundtrip(TabCreateRequest {
@@ -286,6 +296,10 @@ fn every_payload_roundtrips_canonically() {
     });
     roundtrip(SessionCreateResponse::Ok("s".to_owned()));
     roundtrip(SessionCreateResponse::Error(WorkspaceError::BoundsExceeded));
+    roundtrip(SessionCreateResponse::Error(WorkspaceError::UnknownProject));
+    roundtrip(PlacementAttachResponse::Error(
+        WorkspaceError::ProjectMismatch,
+    ));
     roundtrip(TabCreateResponse::Ok("t".to_owned()));
     roundtrip(TabCreateResponse::Error(WorkspaceError::UnknownSession));
     roundtrip(PlacementAttachResponse::Ok("p".to_owned()));
@@ -554,13 +568,28 @@ fn workspace_rejects_wrong_element_types() {
 fn workspace_rejects_missing_and_extra_fields() {
     let broken_session = object(
         "session",
-        &[("id", Node::string("s")), ("title", Node::string(""))],
+        &[
+            ("id", Node::string("s")),
+            ("project", Node::string(PROJECT)),
+            ("title", Node::string("")),
+        ],
     );
     assert!(!validate_workspace_v1(&workspace(vec![broken_session])));
+    // WSPC-20, WSPC-36: `project` is required.
+    let no_project = object(
+        "session",
+        &[
+            ("id", Node::string("s")),
+            ("title", Node::string("")),
+            ("tabs", Node::List(vec![])),
+        ],
+    );
+    assert!(!validate_workspace_v1(&workspace(vec![no_project])));
     let extra_session = object(
         "session",
         &[
             ("id", Node::string("s")),
+            ("project", Node::string(PROJECT)),
             ("title", Node::string("")),
             ("tabs", Node::List(vec![])),
             ("extra", Node::Null),
@@ -600,6 +629,32 @@ fn workspace_enforces_instance_encoding_and_surface() {
         )]);
         assert!(!validate_workspace_v1(&tree), "surface={surface}");
     }
+}
+
+// WSPC-29 `project` row: a valid ID-25 encoding, never an existence check
+// (WSPC-38).
+#[test]
+fn workspace_enforces_project_encoding() {
+    let wrong_kind = object(
+        "session",
+        &[
+            ("id", Node::string("s")),
+            ("project", Node::List(vec![])),
+            ("title", Node::string("")),
+            ("tabs", Node::List(vec![])),
+        ],
+    );
+    assert!(!validate_workspace_v1(&workspace(vec![wrong_kind])));
+    for project in ["", "not-a-project", &"A".repeat(32), &"a".repeat(33)] {
+        let tree = workspace(vec![session_in("s", project, vec![])]);
+        assert!(!validate_workspace_v1(&tree), "project={project}");
+    }
+    // Two sessions may share one project; any valid encoding passes.
+    let tree = workspace(vec![
+        session_in("s1", IID_B, vec![]),
+        session_in("s2", IID_B, vec![]),
+    ]);
+    assert!(validate_workspace_v1(&tree));
 }
 
 #[test]
@@ -671,6 +726,7 @@ fn workspace_enforces_bounds() {
         "session",
         &[
             ("id", Node::string("s")),
+            ("project", Node::string(PROJECT)),
             (
                 "title",
                 Node::string(&"t".repeat(crate::WSPC_MAX_TITLE_BYTES + 1)),
@@ -720,6 +776,15 @@ fn schema_units_expose_the_version_one_contract() {
     );
     assert_eq!(crate::WorkspaceSchema.type_name(), "workspace");
     assert_eq!(crate::SessionSchema.type_name(), "session");
+    assert_eq!(
+        crate::SessionSchema.fields(),
+        &[
+            ("id", FieldType::Required(NodeKind::String)),
+            ("project", FieldType::Required(NodeKind::String)),
+            ("title", FieldType::Required(NodeKind::String)),
+            ("tabs", FieldType::Required(NodeKind::List)),
+        ]
+    );
     assert_eq!(crate::TabSchema.type_name(), "tab");
     assert_eq!(crate::PlacementSchema.type_name(), "placement");
     assert_eq!(crate::INSTANCE_MODES, ["pane", "project", "worker"]);
@@ -747,7 +812,11 @@ fn registries_accept_valid_trees_and_reject_violations() {
     // Structural violations reject before the whole-tree validator.
     let missing_field = object(
         "session",
-        &[("id", Node::string("s")), ("title", Node::string(""))],
+        &[
+            ("id", Node::string("s")),
+            ("project", Node::string(PROJECT)),
+            ("title", Node::string("")),
+        ],
     );
     assert!(validate_tree(&workspace(vec![missing_field]), &workspace_registry_v1()).is_err());
 }

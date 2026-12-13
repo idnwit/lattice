@@ -44,6 +44,8 @@ const DEMO_IID: &str = "00000000000000000000000000000001";
 const CRASH_IID: &str = "00000000000000000000000000000002";
 const DEMO_PLACEMENT: usize = 0;
 const CRASH_PLACEMENT: usize = 1;
+/// The project every fixture session belongs to (WSPC-36).
+const FIXTURE_PROJECT: &str = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
 
 fn iid(text: &str) -> InstanceId {
     InstanceId::new(text).expect("valid iid")
@@ -172,6 +174,7 @@ fn workspace() -> Node {
         "session",
         &[
             ("id", Node::string("session-1")),
+            ("project", Node::string(FIXTURE_PROJECT)),
             ("title", Node::string("Crash session")),
             ("tabs", Node::List(vec![tab])),
         ],
