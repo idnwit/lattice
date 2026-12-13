@@ -51,6 +51,9 @@ sequenceDiagram
 - PKR-10: One `pkg.get` response frame carries exactly one whole package.
 - PKR-11: A callee never answers `pkg.get` with bytes whose blake3 hash differs from the requested id.
 - PKR-12: A receiver uses returned bytes only after they pass PP-14 and PP-37 of [12-package-provisioning.md](12-package-provisioning.md).
+- PKR-17: A worker fails its `pkg.get` for a missing package when no response arrives within `PKG_FETCH_DEADLINE`, then requests the next missing package; this is caller timeout policy per RPC-6 of [../core/03-rpc.md](../core/03-rpc.md).
+- PKR-18: A missing package re-offered by a newer inventory while its `pkg.get` is in flight is requested again when that call fails and the package is still desired.
+- PKR-19: A worker answers `invalid_request` to a `pkg.inventory` whose list length prefix exceeds `PKG_MAX_INVENTORY` without decoding its entries.
 
 ## Constants
 
@@ -58,10 +61,12 @@ sequenceDiagram
 |---|---|---|
 | `MAX_PACKAGE_BYTES` | largest canonical package byte sequence | code const |
 | `PKG_MAX_INVENTORY` | largest `packages` list of one `pkg.inventory` request | code const |
+| `PKG_FETCH_DEADLINE` | longest wait for the response of one worker `pkg.get` | 30 s |
 
 - PKR-13: The encoded `pkg.get` `ok` response of a `MAX_PACKAGE_BYTES` package fits one `MAX_FRAME_LEN` frame of [../core/03-rpc.md](../core/03-rpc.md).
 - PKR-14: The encoded `pkg.inventory` request of `PKG_MAX_INVENTORY` identifiers fits one `MAX_FRAME_LEN` frame.
 - PKR-15: A package whose canonical bytes exceed `MAX_PACKAGE_BYTES` is invalid and never transfers.
+- PKR-20: `PKG_FETCH_DEADLINE` carries one `MAX_PACKAGE_BYTES` response at 64 KiB/s in 16 s, with margin for relay paths.
 
 ## Open questions
 
