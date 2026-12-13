@@ -143,7 +143,10 @@ pub enum PlacementContent {
         /// Declared unaccepted version.
         vocabulary_version: u32,
     },
-    /// This deck has no viewer for the instance's application (PP-48).
+    /// No usable viewer: this deck has none for the instance's application
+    /// (PP-48), or its viewer failed `load` or trapped in `render` (WR-49).
+    /// The instance itself may still be live; directory failure is
+    /// [`Self::FailedInstance`].
     Unavailable {
         /// Application id resolved through the directory.
         app: String,

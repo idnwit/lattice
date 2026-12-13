@@ -1,5 +1,5 @@
 //! Viewer trap isolation on one deck (R5 exit check 2): a test-only viewer
-//! whose `render` always traps sits beside the real demo viewer. Its
+//! whose `render` or `load` always traps sits beside the real demo viewer. Its
 //! placement shows the failed placeholder (WR-49) and stays failed after
 //! `MAX_VIEWER_TRAPS` (WR-58); the demo placement keeps rendering.
 #![expect(
@@ -32,6 +32,8 @@ use tokio::sync::mpsc;
 
 /// Test-only render-trap viewer; see `fixtures/README.md`.
 const RENDER_TRAP_VIEWER: &[u8] = include_bytes!("fixtures/bin/render-trap-viewer.component.wasm");
+/// Test-only load-trap viewer; see `fixtures/README.md`.
+const LOAD_TRAP_VIEWER: &[u8] = include_bytes!("fixtures/bin/load-trap-viewer.component.wasm");
 const CRASH_APP: &str = "dev.lattice.crash";
 const DEMO_IID: &str = "00000000000000000000000000000001";
 const CRASH_IID: &str = "00000000000000000000000000000002";
@@ -172,7 +174,7 @@ fn workspace() -> Node {
     object("workspace", &[("sessions", Node::List(vec![session]))])
 }
 
-fn deck(rpc: RpcConn<MemoryConn>) -> DeckSession<MemoryConn> {
+fn deck(rpc: RpcConn<MemoryConn>, crash_viewer: &[u8]) -> DeckSession<MemoryConn> {
     let worker = WorkerId::new("worker-a").expect("worker id");
     let link = LinkState::Connected {
         path: LinkPath::Direct,
@@ -180,7 +182,7 @@ fn deck(rpc: RpcConn<MemoryConn>) -> DeckSession<MemoryConn> {
     };
     let mut session = DeckSession::new(rpc, worker, "build-01", link);
     let engine = WasmEngine::new(EngineLimits::default()).expect("engine");
-    for (app, bytes) in [(APP_ID, VIEWER_COMPONENT), (CRASH_APP, RENDER_TRAP_VIEWER)] {
+    for (app, bytes) in [(APP_ID, VIEWER_COMPONENT), (CRASH_APP, crash_viewer)] {
         let factory = engine.compile_viewer(bytes).expect("viewer");
         session.register_viewer(
             app,
@@ -202,10 +204,10 @@ struct World {
 }
 
 impl World {
-    fn new() -> Self {
+    fn new(crash_viewer: &[u8]) -> Self {
         let (deck_rpc, worker_rpc) = memory_pair();
         Self {
-            deck: deck(deck_rpc),
+            deck: deck(deck_rpc, crash_viewer),
             deck_tasks: Vec::new(),
             worker: Worker::new(worker_rpc),
         }
@@ -266,9 +268,10 @@ impl World {
     }
 }
 
-#[test]
-fn viewer_render_trap_fails_only_its_placement() {
-    let mut world = World::new();
+/// One trapping viewer beside the demo: its placement shows the failed
+/// placeholder and stays failed; the demo placement keeps rendering.
+fn trap_fails_only_its_placement(crash_viewer: &[u8]) {
+    let mut world = World::new(crash_viewer);
     world.until_demo_shows("Count: 0");
     run_until("first-trap", || {
         world.step();
@@ -287,4 +290,14 @@ fn viewer_render_trap_fails_only_its_placement() {
     world.worker.set_state(DEMO_IID, 5.0);
     world.until_demo_shows("Count: 5");
     world.assert_crash_failed("after-demo-update");
+}
+
+#[test]
+fn viewer_render_trap_fails_only_its_placement() {
+    trap_fails_only_its_placement(RENDER_TRAP_VIEWER);
+}
+
+#[test]
+fn viewer_load_trap_fails_only_its_placement() {
+    trap_fails_only_its_placement(LOAD_TRAP_VIEWER);
 }

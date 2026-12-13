@@ -10,6 +10,7 @@ and the workspace never builds them.
   exact `lattice:app@1.0.0` viewer world from
   `crates/app-sdk/wasm-runtime/wit`. `load` accepts any state and `handle`
   returns no actions, but every `render` panics.
+- `guests/load-trap-viewer/` — the same world, but every `load` panics.
 - `bin/` — the committed `.component.wasm` artifacts the tests embed.
 - `regen.sh` — regeneration pipeline.
 
