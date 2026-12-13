@@ -330,6 +330,9 @@ fn shell_frame_projects_fragments_and_placement_absence() {
     assert_eq!(frame.worker_panel().len(), 1);
     assert_eq!(frame.tools_panel().len(), 1);
     assert_eq!(frame.status_bar().len(), 1);
+    assert_eq!(frame.tools_panel()[0].app(), "demo", "case=fragment-app");
+    let session = &frame.workspace().sessions()[0];
+    assert_eq!((session.id(), session.title()), ("s1", "Session"));
     let placements = frame.workspace().sessions()[0].tabs()[0].placements();
     assert!(matches!(
         placements[0].content(),
