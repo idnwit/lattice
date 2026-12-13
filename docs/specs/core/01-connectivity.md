@@ -37,6 +37,7 @@ Every peer address has one unified form `peer_id@<chain>`, direct and relayed al
 | receive | `(peer_id, bytes)` as discrete units, possibly reordered, duplicated, or lost |
 | `path(peer_id)` | read-only `relayed \| direct`, derived from whether the selected chain traverses a relay; no control |
 | `state(peer_id)` | read-only `connecting \| up \| stalled \| lost`; no control |
+| `rtt(peer_id)` | read-only smoothed RTT of the selected chain (CX-21); no control |
 
 - CX-6: One ping per `PING_INTERVAL` per chain per peer serves latency measurement, NAT keepalive, and hole-punch probe at once; no separate probe type exists.
 - CX-7: A pong is sent on the same chain on which its ping arrived, and each chain's liveness is measured independently on its receive direction.
@@ -45,6 +46,7 @@ Every peer address has one unified form `peer_id@<chain>`, direct and relayed al
 - CX-47: Runtime-learned addr-exchange chains are connectivity-internal state layered over the externally supplied set rather than input to `add_chains`.
 - CX-48: `state` and `path` return no value for a peer with no installed runtime state.
 - CX-49: A `send` payload larger than `MAX_DATAGRAM` is silently dropped.
+- CX-68: `rtt` returns no value while no chain is selected or the selected chain has no RTT sample.
 
 ## Connection state (per peer)
 Connectivity owns connection quality, so it exposes state upward; presentation is owned by the ui layer.

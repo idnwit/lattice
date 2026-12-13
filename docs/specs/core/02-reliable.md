@@ -65,11 +65,11 @@ sequenceDiagram
 | first connect/accept to a peer | create the single connection |
 | connection exists | reuse it for all streams |
 | handshake auth failure | error `Auth`; no retry with same credentials |
-| peer unreachable | error `Unreachable` |
+| peer unreachable | error `Unreachable`; dialer re-dials every `REDIAL_INTERVAL` |
 | connection drop | dialer re-dials every `REDIAL_INTERVAL` |
 
 - RL-14: Connections are long-lived; QUIC keep-alive is enabled so idle connections survive.
-- RL-15: When a connection drops, the dialer side re-dials; no other retry logic exists.
+- RL-15: When a dialed connection drops or a dial fails `Unreachable`, the dialer side re-dials; no other retry logic exists.
 - RL-16: Connection-establishment failure classes at this layer are exactly two kinds: handshake authentication failure (`Auth`) and unreachable peer (`Unreachable`); stream and lifecycle operations may additionally surface the operational errors `Closed`, `Refused`, and `Io`.
 - RL-17: An authenticated peer that cannot complete the QUIC handshake reports `Unreachable`, not a new error kind.
 - RL-18: Concurrent stream count is bounded by `MAX_STREAMS`, enforced via QUIC's own stream limits.
@@ -80,6 +80,8 @@ sequenceDiagram
 - RL-23: The TLS ALPN is exactly `lattice/1`; a handshake offering any other ALPN fails.
 - RL-24: `connect` to the local node's own identity fails immediately with `Refused`, without network traffic.
 - RL-25: When shutdown begins, pending connect and accept operations fail with `Closed`.
+- RL-26: Re-dialing a peer stops when the local side closes its connection, a dial fails `Auth`, or shutdown begins.
+- RL-27: `connect` to a peer under re-dial waits for the re-dialed connection and never starts a dial of its own.
 
 Decision: connectivity drops upper-layer payload before control-session confirmation because peer attribution and path ownership belong to connectivity. This is not a replacement for QUIC authentication: TLS still verifies the peer key and pinned set before any stream opens. Residual exposure before QUIC authentication is bounded to ciphertext admission and crypto-CPU cost.
 
@@ -105,7 +107,7 @@ Decision: connectivity drops upper-layer payload before control-session confirma
 | Name | Meaning | Value |
 |---|---|---|
 | `HANDSHAKE_TIMEOUT` | max time for the QUIC/TLS handshake | code const |
-| `REDIAL_INTERVAL` | cadence of re-dial attempts after a connection drop | code const |
+| `REDIAL_INTERVAL` | cadence of re-dial attempts after a drop or an `Unreachable` dial | code const |
 | `MAX_STREAMS` | max concurrent streams per connection | code const |
 | `ALPN` | TLS application-layer protocol selector | `lattice/1` |
 | `KEEPALIVE_INTERVAL` | QUIC keep-alive cadence for idle connections | code const |
