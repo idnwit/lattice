@@ -2402,6 +2402,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-reliable-memory"
+version = "0.1.0"
+dependencies = [
+ "lattice-link-contract",
+ "lattice-reliable-contract",
+ "tokio",
+]
+
+[[package]]
 name = "lattice-reliable-quic"
 version = "0.1.0"
 dependencies = [

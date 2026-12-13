@@ -1,0 +1,17 @@
+[package]
+name = "lattice-reliable-memory"
+description = "In-process bounded implementation of the reliable connection contract"
+readme = "README.md"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+lattice-link-contract.workspace = true
+lattice-reliable-contract.workspace = true
+tokio = { workspace = true, features = ["macros"] }
+
+[lints]
+workspace = true

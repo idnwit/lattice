@@ -1,6 +1,11 @@
-exports = ["quic"]
+exports = ["quic", "memory"]
 
 [[brick]]
 name = "quic"
 members = ["path:quic/"]
 desc = "QUIC implementation of the reliable contract"
+
+[[brick]]
+name = "memory"
+members = ["path:memory/"]
+desc = "In-process bounded reliable connection pair for tests and demo hosts"
