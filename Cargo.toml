@@ -33,7 +33,6 @@ members = [
     "crates/hosts/app-host",
     "crates/hosts/deck-bridge",
     "crates/hosts/deck-model",
-    "crates/hosts/deck-ui",
     "crates/hosts/app-service",
     "crates/hosts/deck-session",
     "crates/hosts/deck-gpui",
@@ -97,7 +96,8 @@ lattice-node = { path = "crates/hosts/node" }
 lattice-wasm-runtime = { path = "crates/app-sdk/wasm-runtime" }
 lattice-wasm-engine = { path = "crates/hosts/wasm-engine" }
 lattice-deck-model = { path = "crates/hosts/deck-model" }
-lattice-deck-ui = { path = "crates/hosts/deck-ui" }
+lattice-deck-session = { path = "crates/hosts/deck-session" }
+lattice-deck-gpui = { path = "crates/hosts/deck-gpui" }
 lattice-sync-channel = { path = "crates/sync/channel" }
 lattice-app-host = { path = "crates/hosts/app-host" }
 lattice-deck-bridge = { path = "crates/hosts/deck-bridge" }
