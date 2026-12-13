@@ -57,7 +57,7 @@ pub(crate) async fn fetch_package<C: ReliableConn>(
 ///
 /// # Errors
 ///
-/// Any [`fetch_package`] failure, or [`FetchError::Invalid`] when the bytes
+/// Any `pkg.get` call failure, or [`FetchError::Invalid`] when the bytes
 /// fail PP-14 or PP-37; the caller then renders the unavailable
 /// placeholder (PP-48).
 pub async fn fetch_verified<C: ReliableConn>(
