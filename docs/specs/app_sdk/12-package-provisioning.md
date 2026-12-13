@@ -56,7 +56,7 @@ sequenceDiagram
 
 ## Deck viewer availability
 
-Decks embed built-in viewers, fetch missing ones by hash, and keep a deck cache; PP-22 through PP-24 and PP-46 through PP-50 live in [12-package-viewer.md](12-package-viewer.md).
+Decks embed built-in viewers, fetch missing ones by hash, and keep a deck cache; PP-22 through PP-24 and PP-46 through PP-49 live in [12-package-viewer.md](12-package-viewer.md).
 
 ## Module identity
 
@@ -98,6 +98,7 @@ Decks embed built-in viewers, fetch missing ones by hash, and keep a deck cache;
 - PP-43: The deck offers its inventory through `pkg.inventory`.
 - PP-44: Each new inventory replaces the worker's desired inventory, so the latest wins.
 - PP-45: The worker requests each missing package of its current desired inventory from the deck through `pkg.get`, and discards bytes whose package a newer inventory dropped.
+- PP-50: A worker serves `pkg.get` only for a package it currently selects or desires.
 
 ## Open questions
 

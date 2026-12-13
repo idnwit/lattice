@@ -40,7 +40,7 @@ sequenceDiagram
 
 | Variant | Method | Rejection meaning |
 |---|---|---|
-| `unknown_package` | `pkg.get` | The callee holds no package with the requested id, or a worker callee may not serve it per PP-50 of [12-package-viewer.md](12-package-viewer.md) |
+| `unknown_package` | `pkg.get` | The callee holds no package with the requested id, or a worker callee may not serve it per PP-50 of [12-package-provisioning.md](12-package-provisioning.md) |
 | `invalid_request` | both | A decodable request breaks PKR-4 or PKR-5 |
 | `cache_full` | `pkg.inventory` | Caching the inventory's missing packages would exceed `PKG_MAX_CACHED_PACKAGES` of [12-package-provisioning.md](12-package-provisioning.md) |
 
