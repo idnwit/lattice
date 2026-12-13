@@ -32,6 +32,7 @@ Core owns the semantics of `connecting`, `up`, `stalled`, and `lost`; this secti
 
 - FB-4: A relay path appends ` · via <relay host>` to the status-bar copy.
 - FB-5: A stalled link shows no RTT.
+- FB-27: An `up` link whose path or RTT connectivity does not report yet presents as `connecting`.
 - FB-6: Every surface showing peer state uses this mapping verbatim — no surface invents its own labels, shapes, or hues.
 
 ## Sync indicator

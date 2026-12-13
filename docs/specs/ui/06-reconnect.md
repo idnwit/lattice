@@ -9,6 +9,7 @@ Abstract: a deck holds one worker binding per worker connection: its replicas, v
 stateDiagram-v2
     [*] --> connecting
     connecting --> rebuilding: connection up
+    connecting --> lost: dial fails Unreachable
     rebuilding --> bound: binding rebuilt
     bound --> lost: connection lost
     rebuilding --> lost: connection lost
@@ -18,16 +19,18 @@ stateDiagram-v2
 ## Re-dial and state mapping
 
 - RC-1: The reliable layer re-dials a dropped connection per RL-15 of [../core/02-reliable.md](../core/02-reliable.md), and the deck adds no retry loop, timer, or dialer of its own.
-- RC-16: The deck binding state follows the core connection state of [../core/01-connectivity.md](../core/01-connectivity.md) per the table below.
+- RC-16: The deck binding state follows its worker connection and the core connection state of [../core/01-connectivity.md](../core/01-connectivity.md) per the table below.
 
-| Binding state | Core state | Binding |
-|---|---|---|
-| `connecting` | `connecting` | none yet |
-| `rebuilding` | `up` or `stalled` | rebuild steps below in progress |
-| `bound` | `up` or `stalled` | every rebuild step done |
-| `lost` | `lost` | old binding dropped; waits for RL-15 |
+| Binding state | Connection | Core state | Binding |
+|---|---|---|---|
+| `connecting` | first dial in flight | any | none yet |
+| `rebuilding` | open | any | rebuild steps below in progress |
+| `bound` | open | any | every rebuild step done |
+| `lost` | closed, or first dial failed | any | old binding dropped; waits for RL-15 |
 
 - RC-17: A `stalled` connection keeps its binding, because channels live as long as their connection (RPC-31).
+- RC-18: A core `lost` peer keeps its binding while its connection stays open, because RL-14 keeps it alive.
+- RC-19: The deck learns of the re-dialed connection by calling `connect`, which waits per RL-27.
 
 ## Rebuild on a new connection
 
@@ -49,6 +52,8 @@ Every channel and call of the old connection is gone per RPC-31 of [../core/03-r
 ## Presentation
 
 - RC-13: Connection state during the outage presents per the connection-state table of [03-feedback.md](03-feedback.md).
+- RC-20: While its connection is open, the worker link presents the core state and path.
+- RC-21: Without an open connection, the worker link presents `lost` with the reliable error code of the close or the failed dial.
 - RC-14: Intents lost with the old connection present per FB-13 and FB-14 of [03-feedback.md](03-feedback.md).
 - RC-15: Placements restore per WS-22 to WS-26 of [01-workspace.md](01-workspace.md).
 
