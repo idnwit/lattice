@@ -1,4 +1,4 @@
-exports = ["node", "wasm-engine", "app-host", "deck-model", "deck-ui", "deck-bridge"]
+exports = ["node", "wasm-engine", "app-host", "deck-model", "deck-ui", "deck-bridge", "app-service", "deck-session"]
 [[brick]]
 name = "node"
 members = ["path:node/"]
@@ -41,6 +41,16 @@ name = "deck-bridge"
 members = ["path:deck-bridge/"]
 desc = "Deck-side per-instance replica, viewer rendering, and input intent mediation"
 
+[[brick]]
+name = "app-service"
+members = ["path:app-service/"]
+desc = "Worker binding of the app host to app intent RPC and sync channels"
+
+[[brick]]
+name = "deck-session"
+members = ["path:deck-session/"]
+desc = "Deck binding of the deck model and per-instance bridges to sync replicas and intent RPC"
+
 [[rule]]
 from = "deck-ui"
 to = "deck-model"
@@ -51,6 +61,52 @@ from = "deck-bridge"
 to = "wasm-engine"
 kinds = ["uses"]
 reason = "deck-bridge instantiates compiled viewer components through the wasm engine adapter"
+
+[[rule]]
+from = "app-service"
+to = "app-host"
+kinds = ["uses"]
+reason = "the app service owns and drives one app host"
+
+[[rule]]
+from = "app-service"
+to = "wasm-engine"
+kinds = ["uses"]
+scope = "test"
+reason = "app-service tests compile the real demo runner component"
+
+[[rule]]
+from = "deck-session"
+to = "deck-bridge"
+kinds = ["uses"]
+reason = "the deck session owns one bridge per attached instance"
+
+[[rule]]
+from = "deck-session"
+to = "deck-model"
+kinds = ["uses"]
+reason = "the deck session owns the deck model and feeds it confirmed state"
+
+[[rule]]
+from = "deck-session"
+to = "wasm-engine"
+kinds = ["uses"]
+scope = "test"
+reason = "deck-session tests compile the real demo viewer component"
+
+[[rule]]
+from = "deck-session"
+to = "app-service"
+kinds = ["uses"]
+scope = "test"
+reason = "the in-process end-to-end test runs the worker app service as the peer"
+
+[[rule]]
+from = "deck-session"
+to = "app-host"
+kinds = ["uses"]
+scope = "test"
+reason = "the end-to-end test builds the worker app host it wraps"
 
 [[link]]
 from = "deck-ui"
@@ -63,3 +119,49 @@ from = "deck-bridge"
 to = "wasm-engine"
 kinds = ["uses"]
 reason = "viewer factory implementation instantiates CompiledViewer artifacts"
+
+[[link]]
+from = "app-service"
+to = "app-host"
+kinds = ["uses"]
+reason = "AppService wraps AppHost intents and its sync owner"
+
+[[link]]
+from = "app-service"
+to = "wasm-engine"
+kinds = ["uses"]
+scope = "test"
+reason = "tests compile RUNNER_COMPONENT through WasmEngine"
+
+[[link]]
+from = "deck-session"
+to = "deck-bridge"
+kinds = ["uses"]
+reason = "DeckSession drives DeckBridge replicas, renders, and input"
+
+[[link]]
+from = "deck-session"
+to = "deck-model"
+kinds = ["uses"]
+reason = "DeckSession routes input and applies trees, directories, and notices through DeckModel"
+
+[[link]]
+from = "deck-session"
+to = "wasm-engine"
+kinds = ["uses"]
+scope = "test"
+reason = "tests compile VIEWER_COMPONENT through WasmEngine"
+
+[[link]]
+from = "deck-session"
+to = "app-service"
+kinds = ["uses"]
+scope = "test"
+reason = "e2e_demo serves intents and sync through AppService"
+
+[[link]]
+from = "deck-session"
+to = "app-host"
+kinds = ["uses"]
+scope = "test"
+reason = "e2e_demo registers the demo package and starts its instance"

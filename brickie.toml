@@ -156,6 +156,13 @@ to = "sync"
 kinds = ["uses"]
 reason = "the temporary harness fixture feed constructs sync state snapshots before the real sync bridge exists"
 
+[[rule]]
+from = "hosts"
+to = "apps"
+kinds = ["uses"]
+scope = "test"
+reason = "host tests load the committed demo components and its shared logic"
+
 [[link]]
 from = "pairing"
 to = "net/link"
@@ -396,3 +403,16 @@ to = "net/impls"
 kinds = ["uses"]
 scope = "test"
 reason = "sync channel integration tests bind engines over lattice-reliable-memory connection pairs"
+
+[[link]]
+from = "hosts"
+to = "sync/channel"
+kinds = ["uses"]
+reason = "app-service routes owner sync channels; deck-session pumps replica links"
+
+[[link]]
+from = "hosts"
+to = "apps/demo"
+kinds = ["uses"]
+scope = "test"
+reason = "app-service and deck-session tests use lattice-demo-package and lattice-demo-common"
