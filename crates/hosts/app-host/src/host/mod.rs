@@ -226,7 +226,10 @@ impl AppHost {
     /// and `fail_start` with phase `failed`, keep that phase in host memory
     /// while the committed directory still shows the earlier phase. Only the
     /// `Running` transition of start commits through `directory_projection_with`
-    /// first, so a failed commit there leaves the slot unmarked.
+    /// first, before the slot receives its runner or committed state. A failed
+    /// commit there is a host failure (WH-43): the runner is dropped uncharged,
+    /// the instance state stream is removed, and the slot enters `failed`
+    /// through `fail_start`, which attempts the `failed` commit in turn.
     pub(super) fn commit_directory_projection(
         &mut self,
         projection: Node,

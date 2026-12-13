@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
+use lattice_sync_owner::{OwnerError, StreamSpec};
 use lattice_sync_state::{
     FieldType, Node, NodeKind, ObjectNode, ObjectSchema, Registry, StreamValidator, encode_node,
 };
@@ -9,7 +10,8 @@ use lattice_wasm_runtime::{
     IntentResult, MAX_CONSECUTIVE_RUNNER_FAILURES, MAX_INTENT_BYTES, WasmRuntimeError,
 };
 use lattice_workspace::{
-    INSTANCES_STREAM, InstanceId, instance_state_stream_name, validate_instance_directory_v1,
+    INSTANCES_STREAM, InstanceId, instance_state_stream_name, instances_registry_v1,
+    validate_instance_directory_v1,
 };
 
 use crate::{
@@ -81,6 +83,7 @@ struct ScriptedRunner {
     initialized: bool,
     init_error: Option<WasmEngineError>,
     init_failed: bool,
+    start_success_error: Option<WasmEngineError>,
     start_state_read: bool,
     start_succeeded: bool,
     awaiting_intent_state: bool,
@@ -96,6 +99,7 @@ impl ScriptedRunner {
             initialized: false,
             init_error: None,
             init_failed: false,
+            start_success_error: None,
             start_state_read: false,
             start_succeeded: false,
             awaiting_intent_state: false,
@@ -207,6 +211,10 @@ impl RunnerDriver for ScriptedRunner {
 
     fn start_transaction_succeeded(&mut self) -> Result<(), WasmEngineError> {
         if self.initialized && self.start_state_read && !self.start_succeeded && !self.dead {
+            if let Some(error) = self.start_success_error.clone() {
+                self.dead = true;
+                return Err(error);
+            }
             self.start_succeeded = true;
             Ok(())
         } else {
@@ -639,4 +647,149 @@ fn duplicate_or_invalid_packages_reject_before_registration() {
         host.register_package(invalid),
         Err(AppHostError::InvalidPackage { .. })
     ));
+}
+
+const OTHER_IID_TEXT: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+/// Directory validator that rejects, while `OTHER_IID_TEXT` is absent, the
+/// first instance in phase `running` and, when `reject_failed`, in phase
+/// `failed`, so those owner commits fail without changing state or tip.
+struct GatedDirectoryValidator {
+    reject_failed: bool,
+}
+
+impl StreamValidator for GatedDirectoryValidator {
+    fn validate(&self, root: &Node) -> bool {
+        if !validate_instance_directory_v1(root) {
+            return false;
+        }
+        let Node::Map(entries) = root else {
+            return false;
+        };
+        if entries.contains_key(OTHER_IID_TEXT) {
+            return true;
+        }
+        let phase = match entries.get(IID_TEXT) {
+            Some(Node::Object(record)) => record.fields.get("phase"),
+            _ => None,
+        };
+        match phase {
+            Some(Node::String(phase)) if phase == "running" => false,
+            Some(Node::String(phase)) if phase == "failed" => !self.reject_failed,
+            _ => true,
+        }
+    }
+}
+
+/// Replaces the empty `/instances` stream with one whose validator gates the
+/// first instance's later directory commits.
+fn gate_directory_commits(host: &mut AppHost, reject_failed: bool) {
+    let owner = host.owner_mut();
+    assert!(owner.remove_stream(INSTANCES_STREAM));
+    owner
+        .register_stream(StreamSpec::memory(
+            INSTANCES_STREAM,
+            2,
+            1,
+            Node::Map(BTreeMap::new()),
+            instances_registry_v1()
+                .with_stream_validator(GatedDirectoryValidator { reject_failed }),
+        ))
+        .expect("empty directory re-registers at a fresh incarnation");
+}
+
+fn assert_failed_without_runner_or_stream(host: &mut AppHost) {
+    let status = host.instance_status(IID_TEXT).expect("slot retained");
+    assert_eq!(status.phase, InstancePhase::Failed);
+    assert!(!status.has_live_runner, "case=runner-retired");
+    assert_eq!(status.failure_count, 0, "case=guest-not-charged");
+    assert_eq!(
+        host.owner().tip(&stream_name()),
+        None,
+        "case=stream-removed"
+    );
+    assert!(host.host_error().is_some(), "case=host-error-recorded");
+    assert_eq!(host.handle_intent_method(&method("increment"), &[]), None);
+}
+
+#[test]
+fn running_commit_failure_is_a_host_failure_that_removes_the_stream() {
+    let mut host = host_with(ScriptedRunner::new(state_bytes(0.0)));
+    gate_directory_commits(&mut host, true);
+    let error = host
+        .start_instance(APP_ID, iid(), 7)
+        .expect_err("running commit failure fails start");
+    assert!(
+        matches!(error, AppHostError::Owner(OwnerError::InvalidBatch(_))),
+        "case=owner-error"
+    );
+    assert_failed_without_runner_or_stream(&mut host);
+    assert_eq!(host.host_error(), Some(&error));
+    assert!(
+        host.directory_error().is_some(),
+        "case=sticky-directory-error"
+    );
+    assert_eq!(
+        directory_phase(&host, IID_TEXT).as_deref(),
+        Some("starting"),
+        "case=failed-commit-left-committed-directory"
+    );
+
+    let other = InstanceId::new(OTHER_IID_TEXT).expect("valid iid");
+    host.start_instance(APP_ID, other.clone(), 7)
+        .expect("a later start with a new iid succeeds");
+    assert_eq!(
+        host.owner().tip(&instance_state_stream_name(&other)),
+        Some(0)
+    );
+    assert_eq!(
+        host.instance_status(OTHER_IID_TEXT)
+            .expect("instance")
+            .phase,
+        InstancePhase::Running
+    );
+    assert!(host.directory_error().is_none());
+    assert_eq!(directory_phase(&host, IID_TEXT).as_deref(), Some("failed"));
+    assert_eq!(
+        directory_phase(&host, OTHER_IID_TEXT).as_deref(),
+        Some("running")
+    );
+}
+
+#[test]
+fn running_commit_failure_commits_failed_when_the_directory_recovers() {
+    let mut host = host_with(ScriptedRunner::new(state_bytes(0.0)));
+    gate_directory_commits(&mut host, false);
+    host.start_instance(APP_ID, iid(), 7)
+        .expect_err("running commit failure fails start");
+    assert_failed_without_runner_or_stream(&mut host);
+    assert!(host.directory_error().is_none());
+    assert_eq!(directory_phase(&host, IID_TEXT).as_deref(), Some("failed"));
+}
+
+#[test]
+fn post_registration_hook_failure_removes_stream_without_charging() {
+    for (name, hook_error) in [
+        (
+            "contract",
+            WasmEngineError::Contract(WasmRuntimeError::RunnerIntentTransactionIncomplete),
+        ),
+        ("trap", WasmEngineError::Trap),
+    ] {
+        let runner = ScriptedRunner {
+            start_success_error: Some(hook_error.clone()),
+            ..ScriptedRunner::new(state_bytes(0.0))
+        };
+        let mut host = host_with(runner);
+        let error = host
+            .start_instance(APP_ID, iid(), 7)
+            .expect_err("hook failure fails start");
+        assert_eq!(error, AppHostError::Runner(hook_error), "case={name}");
+        assert_failed_without_runner_or_stream(&mut host);
+        assert_eq!(
+            directory_phase(&host, IID_TEXT).as_deref(),
+            Some("failed"),
+            "case={name}"
+        );
+    }
 }

@@ -87,3 +87,10 @@ host-side engine or contract failure (never charged to the guest) leaves no
 live runner. Recovery never invokes `load` without committed state (WH-6).
 Init-time failures retry with a fresh component under the same bound before
 the instance is marked `failed`.
+
+A start failure after tip-0 registration, such as a failed commit of the
+`running` directory record, is a host failure (WH-43): the host drops the
+runner without charging the guest, removes the registered instance state
+stream so no orphan is served, records the host error, marks the instance
+`failed`, and attempts that directory commit. The slot never holds a runner
+or committed state before the `running` record commits.
