@@ -19,6 +19,7 @@ members = [
     "crates/net/impls/link/udp",
     "crates/net/impls/link/loopback",
     "crates/net/impls/reliable/quic",
+    "crates/net/impls/reliable/memory",
     "crates/net/rpc",
     "crates/pairing",
     "crates/net/identity",
@@ -78,6 +79,7 @@ lattice-link-loopback = { path = "crates/net/impls/link/loopback" }
 lattice-link-udp = { path = "crates/net/impls/link/udp" }
 lattice-relay-udp = { path = "crates/net/impls/relay/udp" }
 lattice-reliable-quic = { path = "crates/net/impls/reliable/quic" }
+lattice-reliable-memory = { path = "crates/net/impls/reliable/memory" }
 lattice-rpc = { path = "crates/net/rpc" }
 lattice-pairing = { path = "crates/pairing" }
 lattice-view-tree = { path = "crates/app-sdk/view-tree" }
