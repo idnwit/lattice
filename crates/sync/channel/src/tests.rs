@@ -1117,3 +1117,52 @@ fn public_bounds_owner_access_and_error_codes_are_stable() {
         "case=error-code"
     );
 }
+
+#[test]
+fn ready_hears_other_channels_while_a_route_is_parked() {
+    let (slow_client, slow_server) = conn_pair();
+    let _slow_channel = block_on(slow_client.open_channel(SYNC_CHANNEL_ID)).expect("open slow");
+    let Incoming::Channel(slow_server_channel) = block_on(slow_server.accept()).expect("accept")
+    else {
+        panic!("case=expected-channel");
+    };
+    let mut service = OwnerService::new(owner_with(&[("/main", 7)]));
+    // The slow driver is never served, so its route parks once the queue fills.
+    let slow_driver = service
+        .accept_channel(slow_server_channel)
+        .expect("accept slow");
+    service
+        .owner_mut()
+        .handle(
+            slow_driver.channel_id(),
+            OwnerInput::Message(hello("/main", 7, 0)),
+        )
+        .expect("hello input");
+    service.pump().expect("snapshot pump");
+    fill_overflow_output(&mut service);
+
+    let (client, server) = conn_pair();
+    let client_channel = block_on(client.open_channel(SYNC_CHANNEL_ID)).expect("open");
+    let Incoming::Channel(server_channel) = block_on(server.accept()).expect("accept") else {
+        panic!("case=expected-channel");
+    };
+    let driver = service.accept_channel(server_channel).expect("accept live");
+    let _driver_thread = thread::spawn(move || block_on(driver.serve()));
+    let (mut writer, _reader) = client_channel.split();
+    block_on(write_sync(&mut writer, &hello("/main", 7, 0)));
+
+    let deadline = Instant::now() + TEST_TIMEOUT;
+    {
+        let mut ready = std::pin::pin!(service.ready());
+        while poll_once(ready.as_mut()).is_pending() {
+            assert!(
+                Instant::now() < deadline,
+                "case=ready-stalled-by-parked-route"
+            );
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+    let pumped = service.pump().expect("pump");
+    assert!(pumped.events >= 1, "case=hello-handled got={pumped:?}");
+    drop(slow_driver);
+}
