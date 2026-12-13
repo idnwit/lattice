@@ -79,7 +79,7 @@ Visibility rules apply only to extension surfaces defined by [01-view-tree-surfa
 | Focus context clears | Only worker-mode fragments remain eligible |
 
 - FC-25: v1 evaluates only instances belonging to the composition-selected worker.
-- FC-26: Fragment ordering and user customization are unresolved and owned by [09-extensions.md](09-extensions.md).
+- FC-26: Fragment ordering and user customization follow EX-35, EX-36, and EX-37 of [09-extensions.md](09-extensions.md).
 - FC-27: When required focus context is absent, the app omits the affected controls.
 - FC-28: Focus fields in `RenderEnv` never alter main-surface nodes in v1.
 - FC-29: Focus references are render context only and never authorize project-scoped capabilities.

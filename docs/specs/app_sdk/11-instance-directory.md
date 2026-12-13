@@ -102,8 +102,7 @@ An extension-only viewer is a deck-local viewer attachment created only to evalu
 
 | Instance mode | Extension-only viewer attachment in v1 |
 |---|---|
-| `worker` | Attach while the instance is live and declares extension points |
-| `project` | Attach while the instance is live and declares extension points |
+| `worker` or `project` | Attach while the instance is live and declares extension points |
 | `pane` | No extension-only viewer; the focused main-surface viewer evaluates fragments |
 
 - ID-14: Live has the meaning assigned by [10-focus-composition.md](10-focus-composition.md).
@@ -111,6 +110,7 @@ An extension-only viewer is a deck-local viewer attachment created only to evalu
 - ID-16: An extension-only viewer never creates a main-surface placement.
 - ID-17: The deck detaches an extension-only viewer when the record disappears, the instance stops being live, or the mode-specific attachment condition ends.
 - ID-18: Viewer attachment policy is deck-local and never synchronizes back to the worker.
+- ID-38: A deck detaches any viewer whose instance has no workspace placement and fails the table above, per ID-17 and ID-18.
 
 ## Open questions
 
