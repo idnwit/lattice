@@ -45,4 +45,4 @@ Abstract: this child of [14-project.md](14-project.md) defines the byte-exact RP
 
 ## Cancellation
 
-- PJR-11: Cancellation follows WSR-19, WSR-20, and WSR-21 of [14-workspace-rpc.md](14-workspace-rpc.md), with the confirmed `/projects` delta authoritative per PJ-32 of [14-project.md](14-project.md).
+- PJR-11: Cancellation follows WSR-19, WSR-20, and WSR-21 of [14-workspace-rpc.md](14-workspace-rpc.md), reading project action for workspace action, `/projects` for the workspace delta, PJ-32 of [14-project.md](14-project.md) for WSPC-12, and PJR-10 for WSR-14.

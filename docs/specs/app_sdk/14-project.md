@@ -16,10 +16,9 @@ flowchart TB
 
 - PJ-1: The workspace hierarchy is worker, project, session, tab, then pane placement.
 - PJ-2: A project belongs to exactly one worker.
-- PJ-3: Every session belongs to exactly one project, per WSPC-36 of [14-workspace.md](14-workspace.md).
-- PJ-4: No session exists without a project.
+- PJ-3: Session membership in a project is owned by WSPC-36 of [14-workspace.md](14-workspace.md) and rule 2 of [../core/05-ui-model.md](../core/05-ui-model.md).
 - PJ-5: A pane-mode instance created in a session binds that session's project, per IR-22 of [00-instance-rpc.md](00-instance-rpc.md).
-- PJ-6: The project `folder` is the project root that [04-fs.md](04-fs.md) confines file access to.
+- PJ-6: The project `folder` is the project root per FS-7 of [04-fs.md](04-fs.md).
 - PJ-7: A process of a project-bound instance starts in the project folder by default, per PR-10 of [03-process.md](03-process.md).
 
 ## State stream
@@ -44,7 +43,9 @@ The root is a primitive `map` node whose keys are project ids and whose values a
 
 - PJ-16: The map key is the project id, and the record object never duplicates it.
 - PJ-17: Both fields are required, and `clear` of either is corruption per sync rules.
-- PJ-18: A project id uses the ID-25 encoding of [11-instance-directory.md](11-instance-directory.md), naming 16 opaque worker-allocated bytes.
+- PJ-18: A project id is 16 opaque worker-allocated raw bytes.
+- PJ-35: A project id travels on the wire in the ID-25 encoding of [11-instance-directory.md](11-instance-directory.md).
+- PJ-36: The project-mode scope key of ID-36 of [11-instance-directory.md](11-instance-directory.md) is the 16 raw bytes of the project id, never its hex encoding.
 - PJ-19: A project id is unique among the project records of one worker.
 - PJ-20: A project id never changes during the life of its record.
 - PJ-21: `folder` holds the canonical form defined by FS-8 of [04-fs.md](04-fs.md).
@@ -70,6 +71,7 @@ The root is a primitive `map` node whose keys are project ids and whose values a
 | keys | each a valid project id per ID-25 of [11-instance-directory.md](11-instance-directory.md) |
 | values | object type `project` |
 | fields | both required, exact primitive kinds of the record table |
+| `folder` | an absolute path, checked textually |
 | bounds | every constant of the bounds table holds |
 
 - PJ-25: The validator never inspects the folder on disk, because SP-120 makes validation a pure function of one tree.
@@ -84,6 +86,7 @@ Method names use the `project` namespace of [13-platform-methods.md](13-platform
 - PJ-29: Existence is required because the canonical form of FS-8 resolves an existing path.
 - PJ-30: `project.create` never creates, moves, or changes the folder on disk.
 - PJ-31: `project.create` refuses a folder outside the configured worker roots of FS-10 of [04-fs.md](04-fs.md).
+- TBD: where are the configured worker roots of FS-10 set, and what is their default? Until this is decided, PJ-31 refuses every folder and gates R6.
 - PJ-32: A successful create is authoritative only after the confirmed `/projects` delta reaches the deck.
 - PJ-33: A new project starts reconciliation of its project-mode instances per IM-29 of [00-instance-modes.md](00-instance-modes.md).
 - PJ-34: v1 defines no project rename or removal action.
@@ -93,7 +96,7 @@ Method names use the `project` namespace of [13-platform-methods.md](13-platform
 - TBD: which project and session screens, copy, and layout apply? They wait for the owner's pending mockup choice.
 - TBD: may `name` be empty, must names be unique per worker, and which characters are allowed?
 - TBD: may two project folders be equal or overlap, and may a later version create a missing folder?
-- TBD: where are the configured worker roots of FS-10 set, and what is their default?
+- TBD: what happens to a project whose folder vanishes or is replaced after creation?
 - TBD: how does a folder path that is not valid UTF-8 travel in a string field?
 - TBD: in which order does a deck display projects?
 - TBD: what do project rename and removal do to the project's sessions and instances (R8)?

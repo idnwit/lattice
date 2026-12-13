@@ -33,6 +33,8 @@ The root is a primitive `object` node of type `workspace`; all nodes are primiti
 
 - WSPC-20: Every field in the schema table is required, and `clear` of any of them is corruption per sync rules.
 - WSPC-21: No optional fields exist in schema version 1; additions append as optional fields in a later schema version.
+- WSPC-40: Schema version 1 is unreleased and is edited in place without a version bump until the first release.
+- WSPC-41: The `Session.project` edit changes the v1 `workspace.session.create` request bytes, and the `lattice-workspace` crate follows in R6.
 - WSPC-22: `id` values are unique within their record type in one workspace.
 - WSPC-23: `title` values are display strings and may be empty.
 - WSPC-24: `Placement.instance` is the `iid` key of a record in the worker's `/instances` directory stream of [11-instance-directory.md](11-instance-directory.md).
@@ -62,7 +64,7 @@ All bounds are per [../core/04-sync-state.md](../core/04-sync-state.md) constant
 | `WSPC_MAX_SURFACE_BYTES` | max bytes of `surface` | code const |
 
 - WSPC-27: The worker trims or rejects actions so the tree always stays within these bounds, per the owner-trimming rule of sync.
-- WSPC-28: `WSPC_MAX_ID_BYTES` is at least 32 bytes so it covers the `iid` encoding of ID-25 in [11-instance-directory.md](11-instance-directory.md).
+- WSPC-28: `WSPC_MAX_ID_BYTES` is at least 32 bytes so it covers the `iid` and `project` encodings of ID-25 in [11-instance-directory.md](11-instance-directory.md).
 
 ## Whole-tree validation
 
