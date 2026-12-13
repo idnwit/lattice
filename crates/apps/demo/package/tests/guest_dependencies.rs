@@ -1,8 +1,11 @@
 //! DEMO-9 proof: the demo guests use only public view-tree, input-event, and
-//! synchronized state-node contracts (`docs/specs/apps/00-demo.md`).
+//! synchronized state-node contracts (`docs/specs/apps/00-demo.md`), reached
+//! through the `lattice-app-guest` SDK that re-exports them.
 //!
 //! Reads `cargo metadata` for the workspace and checks every direct, non-dev
-//! `lattice-*` dependency of the demo guest crates against an allow list.
+//! `lattice-*` dependency of the demo guest crates against an allow list. A
+//! second check proves the guest exports come from the SDK, never from a
+//! direct `wit-bindgen` dependency.
 
 #![expect(
     clippy::expect_used,
@@ -21,8 +24,16 @@ const GUEST_CRATES: [&str; 3] = [
     "lattice-demo-common",
 ];
 
-/// Public contracts the guests may use, plus the demo's own pure logic crate.
-const ALLOWED_LATTICE_DEPS: [&str; 4] = [
+/// Guest crates that export a WIT world.
+const EXPORTING_CRATES: [&str; 2] = ["lattice-demo-runner", "lattice-demo-viewer"];
+
+/// The guest SDK owning the WIT export boundary.
+const GUEST_SDK: &str = "lattice-app-guest";
+
+/// Public contracts the guests may use, the guest SDK re-exporting them, and
+/// the demo's own pure logic crate.
+const ALLOWED_LATTICE_DEPS: [&str; 5] = [
+    "lattice-app-guest",
     "lattice-view-tree",
     "lattice-input-events",
     "lattice-sync-state",
@@ -51,15 +62,27 @@ fn workspace_metadata() -> Value {
     serde_json::from_slice(&output.stdout).expect("cargo metadata emits JSON")
 }
 
-fn non_dev_lattice_deps(package: &Value) -> Vec<&str> {
+fn non_dev_deps(package: &Value) -> Vec<&str> {
     package["dependencies"]
         .as_array()
         .expect("dependencies array")
         .iter()
         .filter(|dep| dep["kind"].as_str() != Some("dev"))
         .filter_map(|dep| dep["name"].as_str())
+        .collect()
+}
+
+fn non_dev_lattice_deps(package: &Value) -> Vec<&str> {
+    non_dev_deps(package)
+        .into_iter()
         .filter(|name| name.starts_with("lattice-"))
         .collect()
+}
+
+fn find_package<'a>(packages: &'a [Value], name: &str) -> Option<&'a Value> {
+    packages
+        .iter()
+        .find(|package| package["name"].as_str() == Some(name))
 }
 
 #[test]
@@ -67,9 +90,7 @@ fn demo_guests_use_only_public_view_tree_input_and_state_contracts_demo_9() {
     let metadata = workspace_metadata();
     let packages = metadata["packages"].as_array().expect("packages array");
     for guest in GUEST_CRATES {
-        let package = packages
-            .iter()
-            .find(|package| package["name"].as_str() == Some(guest))
+        let package = find_package(packages, guest)
             .unwrap_or_else(|| panic!("case={guest} missing from workspace"));
         for dep in non_dev_lattice_deps(package) {
             assert!(
@@ -77,5 +98,31 @@ fn demo_guests_use_only_public_view_tree_input_and_state_contracts_demo_9() {
                 "case={guest} uses non-public lattice crate {dep}"
             );
         }
+    }
+}
+
+#[test]
+fn demo_guests_export_through_the_guest_sdk_not_wit_bindgen() {
+    let metadata = workspace_metadata();
+    let packages = metadata["packages"].as_array().expect("packages array");
+    for guest in GUEST_CRATES {
+        let deps = non_dev_deps(
+            find_package(packages, guest)
+                .unwrap_or_else(|| panic!("case={guest} missing from workspace")),
+        );
+        assert!(
+            !deps.contains(&"wit-bindgen"),
+            "case={guest} depends on wit-bindgen directly"
+        );
+    }
+    for guest in EXPORTING_CRATES {
+        let deps = non_dev_deps(
+            find_package(packages, guest)
+                .unwrap_or_else(|| panic!("case={guest} missing from workspace")),
+        );
+        assert!(
+            deps.contains(&GUEST_SDK),
+            "case={guest} does not depend on {GUEST_SDK}"
+        );
     }
 }

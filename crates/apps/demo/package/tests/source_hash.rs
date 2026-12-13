@@ -13,10 +13,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Repo-relative files and directories compiled into the components.
-const SOURCE_ROOTS: [&str; 8] = [
+const SOURCE_ROOTS: [&str; 9] = [
     "crates/apps/demo/common",
     "crates/apps/demo/runner",
     "crates/apps/demo/viewer",
+    "crates/app-sdk/guest",
     "crates/app-sdk/view-tree",
     "crates/app-sdk/input-events",
     "crates/sync/state",

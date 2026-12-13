@@ -35,10 +35,15 @@ package record from `APP_ID`, `PACKAGE_ID`, `SCHEMA_VERSION`, and
   `lattice-demo-runner` and `lattice-demo-viewer`. Once they become package
   files, PP-26 names them `runner.wasm` and `viewer.wasm`.
 - A test reads `cargo metadata` and proves DEMO-9 (view-tree, input-event,
-  and state-node contracts only): the guest crates depend only on `lattice-view-tree`, `lattice-input-events`, `lattice-sync-state`,
-  and `lattice-demo-common`. The guests read the WIT snapshot from
-  `crates/app-sdk/wasm-runtime/wit` by path; they have no Cargo edge to
+  and state-node contracts only): the guest crates depend only on
+  `lattice-app-guest`, `lattice-view-tree`, `lattice-input-events`,
+  `lattice-sync-state`, and `lattice-demo-common`. The guest SDK re-exports
+  those contracts and reads the WIT snapshot from
+  `crates/app-sdk/wasm-runtime/wit` by path; nothing has a Cargo edge to
   `lattice-wasm-runtime`.
+- A second test proves the runner and viewer export through
+  `lattice-app-guest` and none of the guest crates depends on `wit-bindgen`
+  directly.
 
 ## Regeneration
 
@@ -56,7 +61,7 @@ clean rebuild is byte-identical. Scratch output goes to
 
 The script appends its flags to any existing `RUSTFLAGS`. It then records
 `components/SOURCE_HASH`: a BLAKE3 hash over every file under the demo
-`common`, `runner`, and `viewer` crates, `lattice-view-tree`,
+`common`, `runner`, and `viewer` crates, `lattice-app-guest`, `lattice-view-tree`,
 `lattice-input-events`, `lattice-sync-state`, the WIT snapshot directory, and
 `rust-toolchain.toml`. Each file contributes its repo-relative path, a NUL
 byte, its length as u64 little-endian, and its bytes, in sorted path order.

@@ -60,6 +60,17 @@ impl DemoState {
         self.note = note;
     }
 
+    /// The complete root state node of this state.
+    pub fn to_node(&self) -> Node {
+        let mut fields = BTreeMap::new();
+        fields.insert("count".to_owned(), number_node(self.count));
+        fields.insert("note".to_owned(), Node::string(&self.note));
+        Node::Object(ObjectNode {
+            type_name: DEMO_TYPE_NAME.to_owned(),
+            fields,
+        })
+    }
+
     fn is_valid(&self) -> bool {
         is_valid_count(self.count) && self.note.len() <= DEMO_MAX_NOTE_BYTES
     }
@@ -74,7 +85,7 @@ pub fn demo_registry() -> Registry {
 
 /// Canonical postcard `Node` encoding of one validated demo state.
 pub fn encode_demo_state(state: &DemoState) -> Vec<u8> {
-    encode_node(&demo_node(state))
+    encode_node(&state.to_node())
 }
 
 /// Decodes canonical complete committed state bytes and validates the exact
@@ -95,16 +106,6 @@ pub(crate) fn validate_demo_state(state: &DemoState) -> Result<(), DemoError> {
     } else {
         Err(DemoError::InvalidState)
     }
-}
-
-fn demo_node(state: &DemoState) -> Node {
-    let mut fields = BTreeMap::new();
-    fields.insert("count".to_owned(), number_node(state.count));
-    fields.insert("note".to_owned(), Node::string(&state.note));
-    Node::Object(ObjectNode {
-        type_name: DEMO_TYPE_NAME.to_owned(),
-        fields,
-    })
 }
 
 #[expect(

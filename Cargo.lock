@@ -3639,16 +3639,16 @@ dependencies = [
 name = "lattice-demo-runner"
 version = "0.1.0"
 dependencies = [
+ "lattice-app-guest",
  "lattice-demo-common",
- "wit-bindgen 0.63.0",
 ]
 
 [[package]]
 name = "lattice-demo-viewer"
 version = "0.1.0"
 dependencies = [
+ "lattice-app-guest",
  "lattice-demo-common",
- "wit-bindgen 0.63.0",
 ]
 
 [[package]]
