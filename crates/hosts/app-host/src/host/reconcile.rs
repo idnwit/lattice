@@ -4,15 +4,15 @@
 use std::collections::BTreeSet;
 use std::num::NonZeroU64;
 
-use lattice_app_package::PackageId;
+use lattice_app_package::{InstanceMode, PackageId};
 use lattice_workspace::{InstanceId, instance_state_stream_name};
 
 use crate::directory::InstancePhase;
 use crate::error::{AppHostError, CreateError};
 use crate::package::DesiredPackage;
 use crate::reconcile::{
-    Actual, ActualInstance, CreateRefusal, HostAction, ProjectId, desired, pane_iid, plan,
-    plan_create, plan_last_placement_closed,
+    Actual, ActualInstance, CloseRefusal, CreateRefusal, HostAction, ProjectId, desired, pane_iid,
+    plan, plan_create, plan_last_placement_closed,
 };
 use crate::slot::{InstanceShape, InstanceSlot};
 
@@ -108,6 +108,42 @@ impl AppHost {
         Some(action)
     }
 
+    /// Commits an explicit close of one pane-mode instance (IR-13): the
+    /// directory record shows phase `closing` (IR-16). A close of an
+    /// instance already `closing` succeeds without a commit (IR-18).
+    ///
+    /// The runner and state stream stay until [`Self::finish_close`]
+    /// completes the close, so a caller can answer between the two (IR-17).
+    pub fn begin_pane_close(&mut self, iid: &str) -> Result<InstanceId, CloseRefusal> {
+        let iid = InstanceId::new(iid).ok_or(CloseRefusal::UnknownInstance)?;
+        let slot = self
+            .instances
+            .get(iid.as_str())
+            .ok_or(CloseRefusal::UnknownInstance)?;
+        if slot.shape.mode != InstanceMode::Pane {
+            return Err(CloseRefusal::NotPaneMode);
+        }
+        self.mark_closing(&iid);
+        Ok(iid)
+    }
+
+    /// Completes a close begun by [`Self::begin_pane_close`]: retires the
+    /// runner and the state-stream incarnation and removes the record
+    /// (IR-17, ID-5, SP-104). Does nothing unless the instance is `closing`.
+    pub fn finish_close(&mut self, iid: &InstanceId) {
+        let closing = self
+            .instances
+            .get(iid.as_str())
+            .is_some_and(|slot| slot.phase == InstancePhase::Closing);
+        if !closing {
+            return;
+        }
+        self.retire_instance(iid);
+        if let Err(error) = self.commit_directory() {
+            self.directory_error = Some(error);
+        }
+    }
+
     /// The instances under reconciliation, keyed by `iid`.
     ///
     /// Instances started by [`Self::start_instance`] are not listed.
@@ -196,14 +232,20 @@ impl AppHost {
     /// Commits phase `closing`, retires the runner and state stream, then
     /// commits the record removal (IR-16, IR-17, ID-5).
     fn close_instance(&mut self, iid: &InstanceId) {
+        self.mark_closing(iid);
+        self.finish_close(iid);
+    }
+
+    /// Commits phase `closing` for a present instance; an instance already
+    /// `closing` commits nothing (IR-18).
+    fn mark_closing(&mut self, iid: &InstanceId) {
         let Some(slot) = self.instances.get_mut(iid.as_str()) else {
             return;
         };
-        slot.phase = InstancePhase::Closing;
-        if let Err(error) = self.commit_directory() {
-            self.directory_error = Some(error);
+        if slot.phase == InstancePhase::Closing {
+            return;
         }
-        self.retire_instance(iid);
+        slot.phase = InstancePhase::Closing;
         if let Err(error) = self.commit_directory() {
             self.directory_error = Some(error);
         }
