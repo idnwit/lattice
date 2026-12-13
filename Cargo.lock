@@ -3902,6 +3902,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-sample-package"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "lattice-app-package",
+ "lattice-app-package-build",
+ "serde_json",
+]
+
+[[package]]
+name = "lattice-sample-runner"
+version = "0.1.0"
+dependencies = [
+ "lattice-app-guest",
+]
+
+[[package]]
+name = "lattice-sample-viewer"
+version = "0.1.0"
+dependencies = [
+ "lattice-app-guest",
+]
+
+[[package]]
 name = "lattice-sync-channel"
 version = "0.1.0"
 dependencies = [

@@ -1,5 +1,10 @@
-exports = ["demo"]
+exports = ["demo", "sample"]
 [[brick]]
 name = "demo"
 path = "demo"
 desc = "Built-in dev.lattice.demo app guest packages"
+
+[[brick]]
+name = "sample"
+path = "sample"
+desc = "Test-only dev.lattice.sample pane app: SDK-only guests and committed package (ROADMAP R5.8)"

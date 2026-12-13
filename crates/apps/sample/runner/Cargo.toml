@@ -1,0 +1,18 @@
+[package]
+name = "lattice-sample-runner"
+description = "WASM runner-world guest of the test-only sample pane app"
+readme = "README.md"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+lattice-app-guest.workspace = true
+
+[lints]
+workspace = true
