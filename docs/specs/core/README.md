@@ -30,7 +30,8 @@ flowchart BT
 | 04b | [04-sync-resume.md](04-sync-resume.md) | Resume detail of 04: journal, snapshot consistency, replica phases, resync, boundedness |
 | 05 | [05-ui-model.md](05-ui-model.md) | Product UI philosophy, shell layout abstraction, interaction principles |
 | 06 | [06-system-model.md](06-system-model.md) | Capstone: node organization, pairing, apps, session lifecycle, logs |
-| 07 | [07-pairing.md](07-pairing.md) | Concrete pairing contract: peer payload, validation, pinned-peer persistence, development CLI |
+| 07 | [07-pairing.md](07-pairing.md) | Concrete pairing contract: peer payload, validation, development CLI, error classes |
+| 07a | [07-pairing-config.md](07-pairing-config.md) | Config detail of 07: `config.toml` schema including `[relay]`, data dir, pinned-peer persistence, identity key file |
 | 08 | [08-rpc-testkit.md](08-rpc-testkit.md) | Test-only RPC conformance fixtures and test channel profile |
 
 ## Dependency rules
