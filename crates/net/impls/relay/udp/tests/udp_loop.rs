@@ -176,3 +176,44 @@ async fn a_malformed_datagram_affects_only_itself() {
     };
     relay.run(client).await.unwrap();
 }
+
+/// Sends garbage to `to` from `FLOOD_THREADS` threads until `limit` passes.
+fn flood(to: SocketAddr, limit: Duration) {
+    for _ in 0..FLOOD_THREADS {
+        std::thread::spawn(move || {
+            let socket = std::net::UdpSocket::bind(loopback()).unwrap();
+            let end = std::time::Instant::now() + limit;
+            while std::time::Instant::now() < end {
+                // Err: a full socket buffer drops the datagram, which is what a flood does anyway.
+                socket.send_to(&[0xff], to).ok();
+            }
+        });
+    }
+}
+
+const FLOOD_THREADS: usize = 4;
+
+#[tokio::test]
+async fn a_flood_never_blocks_shutdown_or_expiry() {
+    let config = RelayServerConfig {
+        challenge_ttl: Duration::from_millis(50),
+        ..RelayServerConfig::default()
+    };
+    let mut relay = relay(config).await;
+    let addr = relay.local_addr();
+    let hello = UdpSocket::bind(loopback()).await.unwrap();
+    send(&hello, addr, RelayFrame::ConnectHello { peer: [5; 32] }).await;
+    flood(addr, Duration::from_secs(3));
+    let started = std::time::Instant::now();
+    relay.run(shutdown_after(IDLE)).await.unwrap();
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "case=rb_15_shutdown_seen elapsed={elapsed:?}"
+    );
+    assert_eq!(
+        relay.engine().pending_challenge_count(),
+        0,
+        "case=expired_during_flood"
+    );
+}
