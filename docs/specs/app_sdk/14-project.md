@@ -36,6 +36,7 @@ flowchart TB
 - PJ-41: After a `latticed` restart, the worker loads the store and serves `/projects` by snapshot under a fresh incarnation per SP-123 of [../core/04-sync-resume.md](../core/04-sync-resume.md).
 - PJ-42: A store file that fails to parse or fails the whole-tree validation below stops `latticed` at start, and the worker never silently discards it.
 - PJ-43: An absent store file is an empty project map.
+- PJ-44: `latticed` reads at most `PRJ_STORE_MAX_BYTES` of the store file, and a larger file stops it at start like PJ-42.
 - PJ-14: Decks list projects only by replicating `/projects`, so no list method exists.
 - PJ-15: Reads use the stream because a confirmed replica is the single read path, as for `/workspace`.
 
@@ -66,6 +67,7 @@ The root is a primitive `map` node whose keys are project ids and whose values a
 | `PRJ_MAX_NAME_BYTES` | max bytes of `name` | code const |
 | `PRJ_MAX_FOLDER_BYTES` | max bytes of `folder` | code const |
 | `PRJ_STORE_FILE` | filename of the project store in the worker data dir | code const |
+| `PRJ_STORE_MAX_BYTES` | max bytes of the store file; holds `PRJ_MAX_PROJECTS` records at their field bounds | code const |
 
 - PJ-23: The worker rejects actions so the map always stays within these bounds.
 
