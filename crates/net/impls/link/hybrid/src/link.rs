@@ -36,6 +36,12 @@ impl<D: DatagramIo> LinkHybrid<D> {
         }
     }
 
+    /// Raw datagram I/O, for the single owner to wait on its readiness
+    /// between pumps. Taking datagrams through it bypasses the engine.
+    pub const fn io_mut(&mut self) -> &mut D {
+        &mut self.io
+    }
+
     /// Sans-IO engine. Crate-internal: the `PeerLink` adapter is the only
     /// consumer; owners interact through the contract surface alone.
     #[must_use]
