@@ -1,0 +1,89 @@
+# lattice-app-guest
+
+Guest SDK for Lattice app components. An app crate implements [`Runner`] or
+[`Viewer`] on one type and exports it with [`export_runner!`] or
+[`export_viewer!`]. The SDK owns the `lattice:app@1.0.0` WIT boundary of
+`docs/specs/app_sdk/15-wasm-runtime-wit.md`, so app crates set
+`#![forbid(unsafe_code)]` and depend on no binding generator.
+
+Target: `wasm32-unknown-unknown`. The worlds import nothing: no WASI, no host
+function (WR-22, WA-2).
+
+## Usage
+
+```rust
+#![forbid(unsafe_code)]
+
+use lattice_app_guest::input_events::InputEventRecord;
+use lattice_app_guest::sync_state::Node;
+use lattice_app_guest::view_tree::{Tone, ViewNode, ViewTree, Widget};
+use lattice_app_guest::{Action, RenderEnv, Runner, Viewer, export_runner};
+
+#[derive(Default)]
+struct Hello;
+
+impl Runner for Hello {
+    type Error = &'static str;
+    fn init(&mut self, _params: &[u8]) -> Result<(), Self::Error> { Ok(()) }
+    fn load(&mut self, _state: &[u8]) -> Result<(), Self::Error> { Ok(()) }
+    fn intent(&mut self, _method: &str, _payload: &[u8]) -> Result<(), Self::Error> {
+        Err("unknown action")
+    }
+    fn state(&self) -> Node { Node::string("hello") }
+}
+
+#[derive(Default)]
+struct HelloView;
+
+impl Viewer for HelloView {
+    type Error = &'static str;
+    fn load(&mut self, _state: &[u8]) -> Result<(), Self::Error> { Ok(()) }
+    fn render(&self, env: &RenderEnv) -> ViewTree {
+        let text = format!("hello {}", env.instance());
+        let widget = Widget::Text { text, tone: Tone::Default };
+        let root = ViewNode { key: "root".to_owned(), parent: None, widget };
+        ViewTree { vocabulary_version: 0, nodes: vec![root] }
+    }
+    fn handle(&self, event: &InputEventRecord) -> Result<Vec<Action>, Self::Error> {
+        Ok(vec![Action::new("pressed", event.key.clone().into_bytes())])
+    }
+}
+
+// One world per module: the runner crate exports `Hello`, and a separate
+// viewer crate invokes `export_viewer!(HelloView);`.
+export_runner!(Hello);
+```
+
+## Design
+
+| Part | Owns |
+|---|---|
+| [`Runner`] | `init`, `load`, `intent` on raw bytes; `state` as a typed root `Node` the SDK encodes |
+| [`Viewer`] | `load` on raw bytes; `render` to a typed `ViewTree`; `handle` of a decoded `InputEventRecord` |
+| [`RenderEnv`], [`Action`] | Typed copies of the WIT `render-env` and `action` records |
+| `view_tree`, `input_events`, `sync_state` | Re-exported contract crates, so apps depend on this crate only |
+| State cell | The one app value of a component instance |
+| Export macros | The component exports and component-type section, expanded in the app crate |
+
+- Each app error becomes the guest error string through its `Display` text.
+- Event bytes failing the input-event contract return [`INVALID_INPUT_EVENT`]
+  before the app sees them.
+- The state cell starts empty and holds `T::default()` from the first
+  export. It is a `thread_local` `RefCell`: a component instance is
+  single-threaded and WR-33 serializes every invocation. A nested access
+  returns the error `guest state is busy`.
+- A module exports exactly one world. Invoke one export macro per `cdylib`.
+
+## Safety
+
+The only unsafe code is the `wit-bindgen` output in `src/abi.rs`, under the
+crate's single `#[allow(unsafe_code)]`. Its module documentation carries the
+SAFETY argument. The export macros expand `#[unsafe(export_name)]` functions
+in the app crate; `forbid(unsafe_code)` there does not fire on code from an
+external macro (`.rules/engineering.md`, Lints).
+
+## Regeneration
+
+Committed components built with this SDK, such as the demo package, record
+this crate in their source hash. Changing any file here requires their
+`regen.sh`.

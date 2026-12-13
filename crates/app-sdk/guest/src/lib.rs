@@ -1,0 +1,38 @@
+#![doc = include_str!("../README.md")]
+
+// Generated code names its runtime through `::lattice_app_guest`, so the same
+// path resolves inside this crate and in app crates expanding the macros.
+extern crate self as lattice_app_guest;
+
+// The one unsafe item of this crate: the generated WIT bindings. Their
+// SAFETY argument is the module documentation of `abi.rs`.
+#[allow(unsafe_code)]
+mod abi;
+mod cell;
+mod export;
+mod runner;
+mod viewer;
+
+#[cfg(test)]
+mod tests;
+
+pub use runner::Runner;
+pub use viewer::{Action, INVALID_INPUT_EVENT, RenderEnv, Viewer};
+
+/// View-tree contract: the [`ViewTree`](view_tree::ViewTree) a viewer renders.
+pub use lattice_view_tree as view_tree;
+
+/// Input-event contract: the [`InputEventRecord`](input_events::InputEventRecord) a viewer handles.
+pub use lattice_input_events as input_events;
+
+/// State-node contract: the root [`Node`](sync_state::Node) a runner owns.
+pub use lattice_sync_state as sync_state;
+
+/// Support for the export macros; not public API.
+#[doc(hidden)]
+pub mod __private {
+    pub use crate::abi::{runner, viewer};
+    pub use crate::runner::RunnerExport;
+    pub use crate::viewer::ViewerExport;
+    pub use wit_bindgen;
+}
