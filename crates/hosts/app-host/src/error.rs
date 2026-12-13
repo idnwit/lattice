@@ -5,7 +5,7 @@ use lattice_sync_state::SyncStateError;
 use lattice_wasm_engine::WasmEngineError;
 use thiserror::Error;
 
-use crate::reconcile::CreateRefusal;
+use crate::reconcile::{CloseRefusal, CreateRefusal};
 
 /// Failure of package registration, instance start, or host-owned sync mediation.
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
@@ -90,6 +90,17 @@ impl AppHostError {
             | Self::UnknownInstance { .. } => false,
         }
     }
+}
+
+/// Failure of an explicit pane-mode close.
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+pub enum CloseError {
+    /// The close is refused per IR-10 or IR-14.
+    #[error("instance close refused: {0:?}")]
+    Refused(CloseRefusal),
+    /// The `closing` record could not commit, so the instance is unchanged.
+    #[error(transparent)]
+    Host(AppHostError),
 }
 
 /// Failure of an explicit pane-mode create.
