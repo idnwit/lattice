@@ -1,0 +1,20 @@
+[package]
+name = "lattice-package-cache"
+description = "Worker package cache: verified content-addressed install, PP-41 bounds, and a durable filesystem store"
+readme = "README.md"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+lattice-app-package.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

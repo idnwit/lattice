@@ -3778,6 +3778,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-package-cache"
+version = "0.1.0"
+dependencies = [
+ "lattice-app-package",
+ "proptest",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "lattice-pairing"
 version = "0.1.0"
 dependencies = [

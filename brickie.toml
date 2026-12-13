@@ -504,3 +504,9 @@ to = "net/rpc"
 kinds = ["uses"]
 scope = "test"
 reason = "package tests assert PKR-13 and PKR-14 against MAX_FRAME_LEN"
+
+[[link]]
+from = "hosts"
+to = "app-sdk/package"
+kinds = ["uses"]
+reason = "package-cache verifies and indexes packages with Package::decode_verified, PackageId, and the cache bounds"

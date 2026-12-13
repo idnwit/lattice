@@ -5,5 +5,6 @@ Reusable host-side composition bricks: code that assembles platform capabilities
 | Brick | Responsibility |
 |---|---|
 | `node` | pairing-validated reusable node runtime composition |
+| `package-cache` | durable worker cache of verified app packages |
 
 `node` is a library, not the development CLI. Binaries remain thin composition roots and are added separately.
