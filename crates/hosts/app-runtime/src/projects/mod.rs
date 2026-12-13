@@ -7,4 +7,4 @@ mod store;
 
 pub use create::{FolderCheck, FolderProbe, canonical_dir};
 pub(crate) use service::Projects;
-pub use store::{PRJ_STORE_FILE, ProjectStore, ProjectStoreError};
+pub use store::{PRJ_STORE_FILE, PRJ_STORE_MAX_BYTES, ProjectStore, ProjectStoreError};
