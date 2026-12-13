@@ -95,3 +95,55 @@ fn valid_startup_loads_identity_and_publishes_startup_peer_snapshot() {
     node.shutdown().expect("clean shutdown");
     node.shutdown().expect("idempotent shutdown");
 }
+
+/// Startup turns settle well within this; it is not a latency bound.
+const SETTLE: Duration = Duration::from_millis(200);
+/// Idle window: a fixed 10 ms tick would wake the owner about 50 times.
+const IDLE_WINDOW: Duration = Duration::from_millis(500);
+
+// LD-13: with no peer, no relay, and no command, nothing is due, so the
+// owner blocks for the whole window and its wakeup count stays flat.
+#[test]
+fn an_idle_node_never_wakes_its_owner() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = Config::new(Role::Deck, Vec::new(), None).expect("valid deck config");
+    save_config(dir.path(), &config).expect("write config");
+    let mut node = NodeRuntime::start(&NodeOptions::configured(
+        dir.path().to_path_buf(),
+        loopback(0),
+    ))
+    .expect("start node");
+    std::thread::sleep(SETTLE);
+    let before = node.owner_wakeups();
+    std::thread::sleep(IDLE_WINDOW);
+    let idle = node.owner_wakeups().saturating_sub(before);
+    node.shutdown().expect("shutdown ends a blocked owner");
+    assert_eq!(idle, 0, "case=idle_wakeups");
+}
+
+// LD-13: timers still fire with no fixed tick: an unanswered handshake to a
+// pinned peer is retransmitted from its deadline alone.
+#[test]
+fn an_unanswered_handshake_is_retransmitted_by_its_timer() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let silent = UdpSocket::bind(loopback(0)).expect("silent peer");
+    let peer = NodeKey::from_seed([33; 32]).node_id();
+    let port = silent.local_addr().expect("silent addr").port();
+    let mut config = Config::new(Role::Deck, Vec::new(), None).expect("valid deck config");
+    pin_peer(&mut config, peer, port);
+    save_config(dir.path(), &config).expect("write config");
+    let mut node = NodeRuntime::start(&NodeOptions::configured(
+        dir.path().to_path_buf(),
+        loopback(0),
+    ))
+    .expect("start node");
+    silent
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("read timeout");
+    let mut buf = [0_u8; 2048];
+    let heard = (0..3)
+        .take_while(|_| silent.recv_from(&mut buf).is_ok())
+        .count();
+    node.shutdown().expect("shutdown");
+    assert_eq!(heard, 3, "case=initial_and_retransmits");
+}

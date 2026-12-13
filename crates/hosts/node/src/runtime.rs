@@ -6,10 +6,10 @@ use crate::status::{PeerStatus, StatusMap};
 use lattice_hybrid_engine::{HybridConfig, HybridEngine, HybridEntropy, HybridInput};
 use lattice_link_contract::{DatagramIo, LinkInput, NodeId, PeerLink};
 use lattice_link_hybrid::LinkHybrid;
-use lattice_link_udp::UdpIo;
+use lattice_link_udp::{UdpIo, UdpWake};
 use lattice_pairing::{Config, load_config, load_or_create_identity};
 use lattice_reliable_contract::ReliableTransport;
-use lattice_reliable_quic::{QuicIdentity, ReliableQuic, ReliableQuicHandle, SignFn};
+use lattice_reliable_quic::{QuicIdentity, ReliableQuic, ReliableQuicHandle, SignFn, WakeFn};
 use lattice_rpc::RpcPeer;
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
@@ -20,10 +20,11 @@ use tokio::sync::watch;
 
 use crate::config::{NodeOptions, Relay};
 
-/// Maximum idle owner-loop wait. Command submissions can wake the owner sooner.
-pub(crate) const NODE_TICK: Duration = Duration::from_millis(10);
 /// Minimum sleep even for an already-expired timer, preventing a busy loop.
 pub(crate) const MIN_OWNER_WAIT: Duration = Duration::from_millis(1);
+/// Pause after a failed readiness poll, so a broken poller cannot spin the
+/// owner. Never taken on the normal idle path (LD-13).
+pub(crate) const POLL_FAILURE_BACKOFF: Duration = Duration::from_millis(10);
 
 type NodeLink = LinkHybrid<UdpIo>;
 type Transport = ReliableQuic<NodeLink>;
@@ -43,7 +44,9 @@ pub struct NodeHandle {
     pins: BTreeSet<NodeId>,
     status: watch::Receiver<StatusMap>,
     link_errors: watch::Receiver<u64>,
+    wakeups: watch::Receiver<u64>,
     stop: watch::Sender<bool>,
+    wake: UdpWake,
     owner: Option<JoinHandle<()>>,
     incoming_taken: bool,
     /// Testkit serving threads; each ends once the transport closes.
@@ -84,8 +87,9 @@ impl NodeRuntime {
         let io = UdpIo::bind(options.bind())?;
         install_local_candidate(&mut engine, options.bind(), io.local_addr());
         let epoch = Instant::now();
+        let wake = io.waker();
         let transport = build_transport(engine, io, key, epoch)?;
-        spawn_runtime(transport, config, epoch)
+        spawn_runtime(transport, config, epoch, wake)
     }
 }
 
@@ -166,6 +170,15 @@ impl NodeHandle {
         *self.link_errors.borrow()
     }
 
+    /// Monotonic count of owner-loop wakeups.
+    ///
+    /// The owner wakes only for a datagram, a command, or a due timer
+    /// (LD-13), so an idle node with nothing due keeps this count flat.
+    #[must_use]
+    pub fn owner_wakeups(&self) -> u64 {
+        *self.wakeups.borrow()
+    }
+
     /// Gracefully closes QUIC, stops the owner loop, and joins its thread.
     ///
     /// Calling it more than once is harmless. Individual stream failures do
@@ -176,6 +189,7 @@ impl NodeHandle {
             // RL-25: pending accepts fail with `Closed`, ending every stream.
             block_on(self.rpc.shutdown());
             clean &= self.stop.send(true).is_ok();
+            self.wake.wake();
             clean &= owner.join().is_ok();
         }
         for worker in self.workers.drain(..) {
@@ -272,34 +286,36 @@ fn build_transport(
     let signer_key = key.clone();
     let sign: SignFn = Arc::new(move |message| signer_key.sign(message));
     let identity = QuicIdentity::new(local, sign);
+    let wake = io.waker();
+    let ring: WakeFn = Arc::new(move || wake.wake());
     let link = LinkHybrid::new(io, engine);
-    Ok(ReliableQuic::with_identity(link, identity, epoch)?)
+    Ok(ReliableQuic::with_identity_and_wake(
+        link, identity, epoch, ring,
+    )?)
 }
 
 fn spawn_runtime(
     mut transport: Transport,
     config: Config,
     epoch: Instant,
+    wake: UdpWake,
 ) -> Result<NodeHandle, NodeError> {
     let peers = pinned_peers(&config);
     let pins = peers.clone();
     let initial = snapshot_of(&transport, &peers);
     let (status_tx, status_rx) = watch::channel(initial);
     let (link_error_tx, link_error_rx) = watch::channel(transport.link_error_count());
+    let (wakeup_tx, wakeup_rx) = watch::channel(0);
     let (stop_tx, stop_rx) = watch::channel(false);
     let rpc_handle = transport.handle();
+    let publish = Publish {
+        status: status_tx,
+        link_errors: link_error_tx,
+        wakeups: wakeup_tx,
+    };
     let owner = thread::Builder::new()
         .name("lattice-node-owner".to_owned())
-        .spawn(move || {
-            owner_loop(
-                &mut transport,
-                peers,
-                epoch,
-                status_tx,
-                link_error_tx,
-                stop_rx,
-            );
-        })
+        .spawn(move || owner_loop(&mut transport, peers, epoch, &publish, &stop_rx))
         .map_err(NodeError::Spawn)?;
     Ok(NodeHandle {
         local_id: rpc_handle.local_id(),
@@ -307,7 +323,9 @@ fn spawn_runtime(
         pins,
         status: status_rx,
         link_errors: link_error_rx,
+        wakeups: wakeup_rx,
         stop: stop_tx,
+        wake,
         owner: Some(owner),
         incoming_taken: false,
         workers: Vec::new(),
@@ -335,44 +353,59 @@ fn snapshot_of(transport: &Transport, peers: &BTreeSet<NodeId>) -> StatusMap {
         .collect()
 }
 
+/// The owner's read-only publications to the handle.
+struct Publish {
+    status: watch::Sender<StatusMap>,
+    link_errors: watch::Sender<u64>,
+    wakeups: watch::Sender<u64>,
+}
+
+/// Drives the transport in turns: pump, publish, then block until a
+/// datagram, a command or network change, a stop, or the next deadline
+/// (LD-13). The socket caps one turn's datagrams (LD-25).
 fn owner_loop(
     transport: &mut Transport,
     peers: BTreeSet<NodeId>,
     epoch: Instant,
-    status_tx: watch::Sender<StatusMap>,
-    link_error_tx: watch::Sender<u64>,
-    stop: watch::Receiver<bool>,
+    publish: &Publish,
+    stop: &watch::Receiver<bool>,
 ) {
     let mut published = snapshot_of(transport, &peers);
     let mut published_link_errors = transport.link_error_count();
+    let mut wakeups = 0_u64;
     while !*stop.borrow() {
         let now = epoch.elapsed();
         transport.handle_link_input(now, LinkInput::IoReady);
         transport.drive(now);
         let current = snapshot_of(transport, &peers);
         if current != published {
-            if status_tx.send(current.clone()).is_err() {
+            if publish.status.send(current.clone()).is_err() {
                 break;
             }
             published = current;
         }
         let link_errors = transport.link_error_count();
         if link_errors != published_link_errors {
-            if link_error_tx.send(link_errors).is_err() {
+            if publish.link_errors.send(link_errors).is_err() {
                 break;
             }
             published_link_errors = link_errors;
         }
         let wait = owner_wait_duration(epoch.elapsed(), transport.deadline());
-        transport.wait_for_command_activity(wait);
+        if transport.link_mut().io_mut().wait(wait).is_err() {
+            thread::sleep(wait.map_or(POLL_FAILURE_BACKOFF, |wait| wait.min(POLL_FAILURE_BACKOFF)));
+        }
+        wakeups = wakeups.saturating_add(1);
+        if publish.wakeups.send(wakeups).is_err() {
+            break;
+        }
     }
 }
 
-fn owner_wait_duration(now: Duration, deadline: Option<Duration>) -> Duration {
-    let timer_wait = deadline.map_or(NODE_TICK, |deadline| {
-        deadline.saturating_sub(now).min(NODE_TICK)
-    });
-    timer_wait.max(MIN_OWNER_WAIT)
+/// How long the owner may block: until the next deadline, floored so an
+/// expired one cannot busy-loop, or with no timeout when nothing is due.
+fn owner_wait_duration(now: Duration, deadline: Option<Duration>) -> Option<Duration> {
+    deadline.map(|deadline| deadline.saturating_sub(now).max(MIN_OWNER_WAIT))
 }
 
 #[cfg(test)]
@@ -461,20 +494,25 @@ mod tests {
     }
 
     #[test]
-    fn owner_wait_is_timer_adaptive_and_never_zero() {
+    fn owner_wait_follows_the_deadline_and_never_ticks() {
         assert_eq!(
             owner_wait_duration(Duration::ZERO, None),
-            NODE_TICK,
-            "case=idle_cap"
+            None,
+            "case=nothing_due_blocks_without_timeout"
+        );
+        assert_eq!(
+            owner_wait_duration(Duration::ZERO, Some(Duration::from_secs(30))),
+            Some(Duration::from_secs(30)),
+            "case=far_deadline_uncapped"
         );
         assert_eq!(
             owner_wait_duration(Duration::ZERO, Some(Duration::from_millis(4))),
-            Duration::from_millis(4),
+            Some(Duration::from_millis(4)),
             "case=future_deadline"
         );
         assert_eq!(
             owner_wait_duration(Duration::from_millis(9), Some(Duration::from_millis(3))),
-            MIN_OWNER_WAIT,
+            Some(MIN_OWNER_WAIT),
             "case=expired_deadline_floor"
         );
     }

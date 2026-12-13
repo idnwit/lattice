@@ -36,6 +36,7 @@ Startup requires an existing valid `config.toml` in the data directory. The iden
 - `NodeConn::close` passes through fire-and-forget reliable connection close.
 - `NodeHandle::peer_status` and `status_snapshot` return the latest read-only state/path snapshots published by the owner loop.
 - `NodeHandle::link_error_count` returns the monotonic count of link error reports observed by the owner.
+- `NodeHandle::owner_wakeups` returns the monotonic count of owner-loop wakeups (LD-13).
 - `NodeHandle::shutdown` gracefully closes QUIC, stops the owner loop, and joins its thread.
 
 ## Inbound accept (R6 contract)
@@ -63,7 +64,16 @@ Complexity stays inside this host brick. `NodeOptions` is the entire constructio
 
 No interface enumeration exists here. The single owner thread drives `ReliableQuic<LinkHybrid<UdpIo>>`; there is no tokio runtime feature or dependency. Public synchronous helpers use a tiny local polling helper over the transport's bounded tokio synchronization commands.
 
-The owner sleeps at most 10 ms when idle, follows earlier QUIC/link timer deadlines, and never uses a zero-duration busy loop. Accepted transport commands ring a one-slot wake signal, so RPC command processing does not wait for the fixed idle tick. `lattice-reliable-quic` proves deterministically that an accepted command ends the owner's activity sleep. The loopback testkit test checks that ten sequential unary calls and ten sequential channel echoes each answer in order; its per-operation deadlines are hang backstops, not latency bounds.
+The owner has no fixed tick (LD-13). Each turn it pumps the transport, then blocks in `UdpIo::wait` until one of these ends the wait:
+
+| Event | Source |
+|---|---|
+| datagram, or a blocked send can resume | UDP socket readiness |
+| accepted command or network change | the transport's `WakeFn`, rung through `UdpWake` |
+| stop | `NodeHandle::shutdown` rings the same `UdpWake` |
+| next QUIC or link deadline | the wait's timeout; none when nothing is due |
+
+An expired deadline still waits `MIN_OWNER_WAIT` (1 ms), so the loop never spins. One turn receives at most `MAX_DATAGRAMS_PER_TURN` (64) datagrams, so a flood cannot starve commands, timers, or a stop (LD-25); the next turn then starts at once. `NodeHandle::owner_wakeups` counts turns: an idle node with nothing due keeps it flat, and the runtime test asserts zero wakeups over an idle window. The loopback testkit test checks that ten sequential unary calls and ten sequential channel echoes each answer in order; its per-operation deadlines are hang backstops, not latency bounds.
 
 UDP, peer, stream, and fixture failures are contained to their operation or serving thread. They do not stop the owner loop.
 
