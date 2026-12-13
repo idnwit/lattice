@@ -219,6 +219,41 @@ fn constructor_rejects_an_identity_mismatched_link() {
     );
 }
 
+/// An accepted facade command ends the owner's activity sleep; the owner never
+/// waits out its timeout to see a command.
+///
+/// The sleep timeout is far longer than the assertion limit, so only the wake
+/// signal can end the wait in time. No latency is measured: the limit is a
+/// discriminator between "woken" and "slept the full timeout".
+#[test]
+fn an_accepted_command_wakes_the_owner_activity_sleep() {
+    const SLEEP: Duration = Duration::from_secs(60);
+    const WOKEN_WITHIN: Duration = Duration::from_secs(30);
+    let (a, _a_id) = node(19, Instant::now());
+    let (_b, b_id) = identity(20);
+
+    let idle = Duration::from_millis(20);
+    let started = Instant::now();
+    a.wait_for_command_activity(idle);
+    assert!(started.elapsed() >= idle, "case=idle_sleep_waits");
+
+    let handle = a.handle();
+    let submitter = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(50));
+        let mut connect = Box::pin(handle.connect(b_id));
+        assert!(poll_once(&mut connect).is_pending(), "case=command_queued");
+    });
+    let started = Instant::now();
+    a.wait_for_command_activity(SLEEP);
+    let slept = started.elapsed();
+    submitter.join().expect("submitter thread");
+    assert!(
+        slept < WOKEN_WITHIN,
+        "case=command_wakes_owner slept_ms={}",
+        slept.as_millis()
+    );
+}
+
 #[test]
 fn exported_spec_constants_are_stable() {
     assert_eq!(ALPN, b"lattice/1", "case=alpn");

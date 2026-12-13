@@ -16,6 +16,10 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+/// Hang backstop for one loopback operation. It is not a latency bound: a
+/// healthy roundtrip takes milliseconds even in a loaded debug build.
+const OP_DEADLINE: Duration = Duration::from_secs(10);
+
 fn loopback(port: u16) -> SocketAddr {
     SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port)
 }
@@ -45,11 +49,7 @@ fn write_config(dir: &Path, peer: lattice_link_contract::NodeId, peer_port: u16)
 
 fn verify_echo_and_stream(conn: &NodeConn) {
     let response: EchoResp = conn
-        .unary_call_with_timeout(
-            "test.echo",
-            &EchoReq::new(b"ping".to_vec()),
-            Duration::from_millis(500),
-        )
+        .unary_call_with_timeout("test.echo", &EchoReq::new(b"ping".to_vec()), OP_DEADLINE)
         .expect("echo rpc");
     assert_eq!(
         response,
@@ -76,13 +76,13 @@ fn verify_echo_and_stream(conn: &NodeConn) {
         .streamed_call_with_timeout::<_, StreamMeta>(
             "test.stream",
             &StreamReq::new(0, 1),
-            Duration::from_millis(500),
+            OP_DEADLINE,
         )
         .expect("empty stream rpc");
     let mut one = [0_u8; 1];
     assert_eq!(
         empty_stream
-            .read_payload_with_timeout(&mut one, Duration::from_millis(500))
+            .read_payload_with_timeout(&mut one, OP_DEADLINE)
             .expect("empty stream eof"),
         None,
         "case=empty_stream_eof"
@@ -93,7 +93,7 @@ fn verify_echo_and_stream(conn: &NodeConn) {
 
 fn verify_channel_echo(conn: &NodeConn) {
     let mut channel = conn
-        .open_channel_with_timeout(TEST_CHANNEL_ID, Duration::from_millis(500))
+        .open_channel_with_timeout(TEST_CHANNEL_ID, OP_DEADLINE)
         .expect("open test channel");
     assert_eq!(channel.channel_id(), TEST_CHANNEL_ID, "case=channel_id");
     channel
@@ -103,7 +103,7 @@ fn verify_channel_echo(conn: &NodeConn) {
     channel.finish().expect("finish opener direction");
     assert_eq!(
         channel
-            .read_postcard_with_timeout::<String>(Duration::from_millis(500))
+            .read_postcard_with_timeout::<String>(OP_DEADLINE)
             .expect("read postcard echo"),
         Some("probe/0".to_owned()),
         "case=postcard_echo"
@@ -134,11 +134,17 @@ fn verify_channel_echo(conn: &NodeConn) {
     reset_channel.reset().expect("caller reset is independent");
 }
 
+/// Ten sequential unary calls and ten sequential channel echoes on one
+/// connection each answer in order with their own payload.
+///
+/// Prompt owner wakeup on command submission is proven deterministically by
+/// `lattice-reliable-quic`'s `an_accepted_command_wakes_the_owner_activity_sleep`.
+/// This loopback test is not a latency check: each roundtrip only has the
+/// generous `OP_DEADLINE`, a hang backstop that a loaded debug build never hits.
 fn verify_sequential_framed_throughput(conn: &NodeConn) {
-    let started = Instant::now();
     for index in 0..10_u8 {
         let response: EchoResp = conn
-            .unary_call("test.echo", &EchoReq::new(vec![index]))
+            .unary_call_with_timeout("test.echo", &EchoReq::new(vec![index]), OP_DEADLINE)
             .expect("sequential echo rpc");
         assert_eq!(
             response,
@@ -146,31 +152,22 @@ fn verify_sequential_framed_throughput(conn: &NodeConn) {
             "case=sequential_echo_{index}"
         );
     }
-    assert!(
-        started.elapsed() < Duration::from_millis(250),
-        "case=sequential_call_bound elapsed_ms={}",
-        started.elapsed().as_millis()
-    );
 
     let mut channel = conn
-        .open_channel(TEST_CHANNEL_ID)
+        .open_channel_with_timeout(TEST_CHANNEL_ID, OP_DEADLINE)
         .expect("open throughput channel");
-    let started = Instant::now();
     for index in 0..10_u8 {
         channel
-            .write_postcard(&index)
+            .write_postcard_with_timeout(&index, OP_DEADLINE)
             .expect("write throughput frame");
         assert_eq!(
-            channel.read_postcard::<u8>().expect("read throughput echo"),
+            channel
+                .read_postcard_with_timeout::<u8>(OP_DEADLINE)
+                .expect("read throughput echo"),
             Some(index),
             "case=sequential_channel_echo_{index}"
         );
     }
-    assert!(
-        started.elapsed() < Duration::from_millis(250),
-        "case=sequential_channel_bound elapsed_ms={}",
-        started.elapsed().as_millis()
-    );
     // A deadline drops only the local wait; the pending read may consume later
     // bytes, so this probe pattern intentionally does not reuse the channel.
     assert!(
@@ -183,7 +180,8 @@ fn verify_sequential_framed_throughput(conn: &NodeConn) {
 }
 
 fn wait_for_direct_up(node: &NodeHandle, peer: lattice_link_contract::NodeId) {
-    for _ in 0..50 {
+    let started = Instant::now();
+    while started.elapsed() < OP_DEADLINE {
         if let Some(status) = node.peer_status(peer)
             && status.state == Some(PeerState::Up)
             && status.path == Some(PathKind::Direct)

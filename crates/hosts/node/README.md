@@ -45,7 +45,7 @@ Complexity stays inside this host brick. `NodeOptions` is the entire constructio
 
 No interface enumeration exists here. The single owner thread drives `ReliableQuic<LinkHybrid<UdpIo>>`; there is no tokio runtime feature or dependency. Public synchronous helpers use a tiny local polling helper over the transport's bounded tokio synchronization commands.
 
-The owner sleeps at most 10 ms when idle, follows earlier QUIC/link timer deadlines, and never uses a zero-duration busy loop. Accepted transport commands ring a one-slot wake signal, so RPC command processing does not wait for the fixed idle tick. Loopback regression tests bound ten sequential unary calls and ten sequential channel echo roundtrips to less than 250 ms each; this is a test harness bound, not a latency guarantee.
+The owner sleeps at most 10 ms when idle, follows earlier QUIC/link timer deadlines, and never uses a zero-duration busy loop. Accepted transport commands ring a one-slot wake signal, so RPC command processing does not wait for the fixed idle tick. `lattice-reliable-quic` proves deterministically that an accepted command ends the owner's activity sleep. The loopback testkit test checks that ten sequential unary calls and ten sequential channel echoes each answer in order; its per-operation deadlines are hang backstops, not latency bounds.
 
 UDP, peer, stream, and fixture failures are contained to their operation or serving thread. They do not stop the owner loop.
 
