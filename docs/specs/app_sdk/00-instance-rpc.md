@@ -36,13 +36,14 @@ sequenceDiagram
 
 ## Errors
 
-- IR-9: Enum `InstanceError` encodes with exactly these variants in this order, normative byte-for-byte and append-only — `0 = unknown_app`, `1 = unknown_instance`, `2 = not_pane_mode`.
+- IR-9: Enum `InstanceError` encodes with exactly these variants in this order, normative byte-for-byte and append-only — `0 = unknown_app`, `1 = unknown_instance`, `2 = not_pane_mode`, `3 = limit_reached`.
 
 | Variant | Rejection meaning |
 |---|---|
 | `unknown_app` | The worker has no selected package for `app` |
-| `unknown_instance` | `iid` violates ID-25 or names no present `/instances` record |
+| `unknown_instance` | `iid` violates ID-25 or names no present `/instances` record, including a removed one |
 | `not_pane_mode` | `app` or the instance of `iid` uses a scoped mode |
+| `limit_reached` | The directory already holds `IDIR_MAX_INSTANCES` records |
 
 ## Semantics
 
@@ -51,12 +52,12 @@ sequenceDiagram
 - IR-12: `instance.close` closes one pane-mode instance per PR-6 of [03-process.md](03-process.md).
 - IR-13: `instance.close` on a scoped instance returns `not_pane_mode`, per IM-26 of [00-instance-modes.md](00-instance-modes.md).
 - IR-14: The directory record of a closed instance leaves `/instances` per ID-5 of [11-instance-directory.md](11-instance-directory.md).
+- IR-16: The `instance.close` `ok` response means the close is committed and the directory record shows phase `closing`.
+- IR-17: Record removal follows the `ok` response once the close completes.
+- IR-18: `instance.close` on an instance already in phase `closing` returns `ok`.
+- IR-19: A created instance closes when its last placement closes, per IM-12 and IM-13 of [00-instance-modes.md](00-instance-modes.md).
 - IR-15: `instance.create` is the only create intent v1 defines.
 
 ## Open questions
 
 - TBD: which project does an instance created by `instance.create` bind under IM-8, while the request carries no project?
-- TBD: does a pane-mode instance created by `instance.create` close when no placement ever attaches, given IM-13?
-- TBD: does the `instance.close` `ok` response confirm acceptance of the close or its completion?
-- TBD: what does `instance.close` return for an instance already in the `closing` phase?
-- TBD: does `instance.create` reject a create that would exceed `IDIR_MAX_INSTANCES` with a new error variant?
