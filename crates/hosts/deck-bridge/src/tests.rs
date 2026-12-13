@@ -8,7 +8,7 @@ use lattice_sync_state::{Node, Registry, encode_node};
 use lattice_sync_wire::{SyncMessage, encode_message};
 use lattice_view_tree::{DiffOp, Tone, ViewNode, ViewTree, Widget, encode_tree};
 use lattice_wasm_engine::WasmEngineError;
-use lattice_wasm_runtime::{Action, RenderEnv};
+use lattice_wasm_runtime::{Action, MAX_VIEWER_TRAPS, RenderEnv};
 use lattice_workspace::InstanceId;
 
 use crate::{
@@ -722,5 +722,66 @@ fn replace_replica_keeps_viewer_and_baseline_and_reloads_new_position() {
         drain_events(&events),
         vec![Observed::Load(encode_node(&state("two")))],
         "case=new-replica-state-loads-into-live-viewer"
+    );
+}
+
+#[test]
+fn viewer_traps_stop_re_creation_at_the_trap_budget() {
+    // WR-56 through WR-58: one spare trapping viewer proves the stop comes
+    // from the budget, not from an exhausted factory.
+    let (events_tx, events) = sync_channel(64);
+    let budget = usize::try_from(MAX_VIEWER_TRAPS).expect("small budget");
+    let viewers = (0..=budget)
+        .map(|_| {
+            ScriptedViewer::new(events_tx.clone()).with_renders(vec![Err(WasmEngineError::Trap)])
+        })
+        .collect();
+    let factory = scripted_factory(events_tx, viewers);
+    let mut bridge =
+        bridge_with(committed_replica("zero"), factory).expect("valid bridge identity constructs");
+
+    let mut instantiations = 0;
+    for round in 1..=MAX_VIEWER_TRAPS {
+        let outcome = bridge.render(&render_env()).expect("render outcome");
+        assert!(
+            matches!(outcome, RenderOutcome::RenderFailed { .. }),
+            "case=trap-{round} outcome={outcome:?}"
+        );
+        assert_eq!(bridge.viewer_trap_count(), round, "case=trap-{round}");
+        instantiations += drain_events(&events)
+            .iter()
+            .filter(|event| **event == Observed::Instantiated)
+            .count();
+        feed_snapshot(&mut bridge, u64::from(round), 1, &format!("s{round}"));
+    }
+    assert_eq!(instantiations, budget, "case=one-instance-per-trap");
+
+    assert!(
+        matches!(
+            bridge.refresh_state(),
+            StateRefresh::TrapBudgetExhausted { .. }
+        ),
+        "case=budget-exhausted"
+    );
+    let outcome = bridge.render(&render_env()).expect("render outcome");
+    // The same position is not retried (WR-50), so render reports that.
+    assert_eq!(
+        outcome,
+        RenderOutcome::Unavailable {
+            reason: ViewerUnavailable::LoadRetrySuppressed
+        },
+        "case=unavailable-after-budget"
+    );
+    feed_snapshot(&mut bridge, u64::from(MAX_VIEWER_TRAPS) + 1, 1, "later");
+    assert!(
+        matches!(
+            bridge.refresh_state(),
+            StateRefresh::TrapBudgetExhausted { .. }
+        ),
+        "case=later-position-exhausted"
+    );
+    assert!(
+        drain_events(&events).is_empty(),
+        "case=no-instantiation-after-budget"
     );
 }
