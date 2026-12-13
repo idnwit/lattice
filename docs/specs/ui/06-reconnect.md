@@ -60,3 +60,5 @@ Every channel and call of the old connection is gone per RPC-31 of [../core/03-r
 ## Open questions
 
 - TBD: does the deck offer a manual `Retry now` action while `lost`?
+- TBD: what copy and action does the deck show after a dial fails with an error RL-15 never re-dials, such as `Auth`?
+- TBD: what does the deck show when its data directory has no config or no pinned worker?
