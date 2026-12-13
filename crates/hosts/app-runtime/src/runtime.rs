@@ -17,6 +17,7 @@ use lattice_sync_channel::{OwnerChannel, SyncChannelError};
 use lattice_wasm_engine::WasmEngine;
 
 use crate::error::RuntimeError;
+use crate::projects::{ProjectStore, Projects};
 use crate::wiring::{StateSchema, Wiring};
 use crate::workspace::Workspace;
 
@@ -32,6 +33,8 @@ pub struct RuntimePump {
     pub service: ServicePump,
     /// `workspace.*` calls answered or reset.
     pub workspace_calls: usize,
+    /// `project.create` calls answered.
+    pub project_calls: usize,
 }
 
 /// The worker app runtime: provisioning feeds reconciliation (PP-12,
@@ -46,6 +49,8 @@ pub struct WorkerRuntime<S> {
     packages: PackageService<S>,
     apps: AppService,
     workspace: Workspace,
+    /// `/projects` and `project.create`, once [`Self::with_projects`] ran.
+    project_records: Option<Projects>,
     wiring: Wiring,
     projects: BTreeSet<ProjectId>,
     /// Available packages at the last reconcile; `None` forces one.
@@ -100,6 +105,7 @@ impl<S: PackageStore> WorkerRuntime<S> {
             packages: PackageService::new(WorkerPackages::new(cache)),
             apps,
             workspace,
+            project_records: None,
             wiring: Wiring::new(engine),
             projects: BTreeSet::new(),
             reconciled: None,
@@ -117,6 +123,23 @@ impl<S: PackageStore> WorkerRuntime<S> {
     /// saw first for each package.
     pub fn register_schema(&mut self, app_id: impl Into<String>, schema: StateSchema) {
         self.wiring.register_schema(app_id.into(), schema);
+    }
+
+    /// Serves the loaded project records: `/projects` under a fresh
+    /// incarnation, by snapshot (PJ-41, SP-123), and `project.create`
+    /// through [`Self::register`]. The store's ids become the project set,
+    /// replacing any [`Self::set_projects`] fixture.
+    ///
+    /// # Errors
+    ///
+    /// The host failed to register `/projects`, for instance a second
+    /// call, or the random source failed.
+    pub fn with_projects(mut self, store: ProjectStore) -> Result<Self, RuntimeError> {
+        let incarnation = fresh_incarnation(&mut self.entropy)?;
+        let records = Projects::new(self.apps.host_mut(), &store, incarnation)?;
+        self.project_records = Some(records);
+        self.set_projects(store.ids().clone());
+        Ok(self)
     }
 
     /// Replaces the worker project set that pane creation and project-mode
@@ -137,6 +160,9 @@ impl<S: PackageStore> WorkerRuntime<S> {
         self.packages.register(router, deck);
         self.apps.register(router);
         self.workspace.register(router);
+        if let Some(records) = &self.project_records {
+            records.register(router);
+        }
     }
 
     /// Accepts one inbound sync channel and returns its driver.
@@ -174,6 +200,7 @@ impl<S: PackageStore> WorkerRuntime<S> {
         let packages = self.packages.pump(now);
         let reconciled = self.reconcile_if_changed(now);
         let settled = self.workspace.pump(self.apps.host_mut(), &self.projects);
+        let project_calls = self.project_records.as_mut().map_or(0, Projects::pump);
         let service = self.apps.pump();
         let workspace_calls = settled.release();
         Ok(RuntimePump {
@@ -181,6 +208,7 @@ impl<S: PackageStore> WorkerRuntime<S> {
             reconciled,
             service: service?,
             workspace_calls,
+            project_calls,
         })
     }
 
@@ -211,10 +239,18 @@ impl<S: PackageStore> WorkerRuntime<S> {
                 None => std::future::pending().await,
             }
         };
+        let project_records = self.project_records.as_mut();
+        let project_records = async move {
+            match project_records {
+                Some(records) => records.ready().await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
             () = self.packages.ready() => {}
             () = self.apps.ready() => {}
             () = self.workspace.ready() => {}
+            () = project_records => {}
             () = retry => {}
         }
     }
