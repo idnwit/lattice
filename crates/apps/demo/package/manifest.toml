@@ -1,0 +1,7 @@
+# Authored manifest of the built-in demo app (docs/specs/apps/00-demo.md).
+# regen.sh converts it into components/demo.package (PP-35).
+id = "dev.lattice.demo"
+version = "0.1.0"
+api = "lattice:app@1.0.0"
+instance_mode = "worker"
+runner = "wasm"

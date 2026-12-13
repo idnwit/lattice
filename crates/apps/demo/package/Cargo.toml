@@ -1,18 +1,28 @@
 [package]
 name = "lattice-demo-package"
-description = "Committed runner and viewer components of the built-in demo app"
+description = "Authored manifest, committed components, and canonical package of the built-in demo app"
 readme = "README.md"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 publish.workspace = true
-include = ["src/**", "components/*.component.wasm", "components/SOURCE_HASH", "README.md"]
+include = [
+    "src/**",
+    "components/*.component.wasm",
+    "components/SOURCE_HASH",
+    "components/demo.package",
+    "components/demo.package.id",
+    "manifest.toml",
+    "README.md",
+]
 
 [dependencies]
 lattice-demo-common.workspace = true
 
 [dev-dependencies]
+lattice-app-package.workspace = true
+lattice-app-package-build.workspace = true
 blake3.workspace = true
 serde_json.workspace = true
 
