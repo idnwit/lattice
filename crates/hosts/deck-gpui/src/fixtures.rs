@@ -53,13 +53,7 @@ impl Fixture {
 
     /// Applies `nodes` as the accepted tree of `slot`.
     pub(crate) fn tree(&mut self, slot: usize, nodes: Vec<ViewNode>) -> &mut Self {
-        let bytes = encode_tree(&ViewTree {
-            vocabulary_version: 0,
-            nodes,
-        });
-        self.model
-            .apply_view_tree(&worker(), &iid(slot), &bytes)
-            .expect("fixture instance is in the directory");
+        apply_tree(&mut self.model, slot, nodes);
         self
     }
 
@@ -91,6 +85,30 @@ impl Fixture {
     pub(crate) fn placement(&self, index: usize) -> PlacementFrame {
         self.frame().workspace().sessions()[0].tabs()[0].placements()[index].clone()
     }
+}
+
+/// Applies `nodes` as the accepted tree of `slot` on `model`.
+pub(crate) fn apply_tree(model: &mut DeckModel, slot: usize, nodes: Vec<ViewNode>) {
+    let bytes = encode_tree(&ViewTree {
+        vocabulary_version: 0,
+        nodes,
+    });
+    model
+        .apply_view_tree(&worker(), &iid(slot), &bytes)
+        .expect("fixture instance is in the directory");
+}
+
+/// The demo tree with the `field` input enabled or disabled.
+pub(crate) fn demo_with_field(enabled: bool) -> Vec<ViewNode> {
+    demo_nodes()
+        .into_iter()
+        .map(|mut node| {
+            if let Widget::Input { enabled: on, .. } = &mut node.widget {
+                *on = enabled;
+            }
+            node
+        })
+        .collect()
 }
 
 /// A demo tree with every v0 widget plus worker-panel, tools, and status-bar fragments.

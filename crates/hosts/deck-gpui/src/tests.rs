@@ -8,7 +8,7 @@ use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext
 use lattice_deck_model::{ChromeInput, DeckModel, ShellInput, ShellSurface, ViewerInput};
 use lattice_input_events::InputEvent;
 
-use crate::fixtures::{Fixture, demo_nodes, iid, worker};
+use crate::fixtures::{Fixture, apply_tree, demo_nodes, demo_with_field, iid, worker};
 use crate::{DeckView, Delivery};
 
 /// Inputs a test can buffer before draining.
@@ -57,6 +57,13 @@ impl Harness {
             view.set_frame(frame, cx);
         });
         self.cx.run_until_parked();
+    }
+
+    /// Applies `nodes` to instance slot 0 in the model and shows the new frame.
+    fn retree(&mut self, nodes: Vec<lattice_view_tree::ViewNode>) {
+        self.model
+            .update(&mut self.cx, |model, _| apply_tree(model, 0, nodes));
+        self.sync();
     }
 
     fn click(&mut self, selector: &'static str) {
@@ -126,6 +133,18 @@ fn an_accepted_submit_clears_the_draft() {
     harness.cx.simulate_keystrokes("enter");
     harness.cx.simulate_keystrokes("enter");
     assert_eq!(harness.drain(), [submit("hi"), submit("")]);
+}
+
+#[test]
+fn toggling_enabled_keeps_the_draft_in_place() {
+    let mut harness = Harness::new(ready());
+    harness.click("main:field");
+    harness.cx.simulate_input("hello");
+    harness.retree(demo_with_field(false));
+    harness.retree(demo_with_field(true));
+    harness.click("main:field");
+    harness.cx.simulate_keystrokes("enter");
+    assert_eq!(harness.drain(), [submit("hello")]);
 }
 
 #[test]
