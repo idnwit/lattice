@@ -1,4 +1,4 @@
-exports = ["node", "wasm-engine", "app-host", "deck-model", "deck-ui", "deck-bridge", "app-service", "deck-session", "deck-gpui"]
+exports = ["node", "wasm-engine", "app-host", "deck-model", "deck-bridge", "app-service", "deck-session", "deck-gpui"]
 [[brick]]
 name = "node"
 members = ["path:node/"]
@@ -32,11 +32,6 @@ members = ["path:deck-model/"]
 desc = "Sans-IO deck workspace, surface, baseline, shell-frame, and input routing model"
 
 [[brick]]
-name = "deck-ui"
-members = ["path:deck-ui/"]
-desc = "NSH adapter: generated tokens, generic v0 view-tree interpreter, and minimal desktop chrome"
-
-[[brick]]
 name = "deck-bridge"
 members = ["path:deck-bridge/"]
 desc = "Deck-side per-instance replica, viewer rendering, and input intent mediation"
@@ -55,11 +50,6 @@ desc = "Deck binding of the deck model and per-instance bridges to sync replicas
 name = "deck-gpui"
 members = ["path:deck-gpui/"]
 desc = "GPUI adapter: generated tokens, generic v0 view-tree rendering, desktop chrome, and pane states"
-
-[[rule]]
-from = "deck-ui"
-to = "deck-model"
-reason = "the NSH adapter renders deck-model shell frames and forwards routed input decisions"
 
 [[rule]]
 from = "deck-bridge"
@@ -118,12 +108,6 @@ from = "deck-gpui"
 to = "deck-model"
 kinds = ["uses"]
 reason = "the GPUI adapter renders deck-model shell frames and forwards routed input decisions"
-
-[[link]]
-from = "deck-ui"
-to = "deck-model"
-kinds = ["uses"]
-reason = "deck_shell consumes ShellFrame and emits ShellInput values routed by deck-model"
 
 [[link]]
 from = "deck-bridge"
