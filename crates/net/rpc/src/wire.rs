@@ -29,12 +29,28 @@ pub(crate) struct FrameReader {
     /// Allocated once the prefix is complete and its length is capped.
     payload: Option<Vec<u8>>,
     payload_filled: usize,
+    /// A read failed, so the stream is out of frame sync for good (RPC-37).
+    failed: bool,
 }
 
 impl FrameReader {
     /// Reads the rest of the current frame; `Ok(None)` is finish at a frame
-    /// boundary.
+    /// boundary. After an error every later read fails.
     pub(crate) async fn read<R: ReliableRecvStream>(
+        &mut self,
+        recv: &mut R,
+    ) -> Result<Option<Bytes>, RpcError> {
+        if self.failed {
+            return Err(RpcError::InvalidState {
+                operation: "read after a failed frame read",
+            });
+        }
+        let result = self.read_frame(recv).await;
+        self.failed = result.is_err();
+        result
+    }
+
+    async fn read_frame<R: ReliableRecvStream>(
         &mut self,
         recv: &mut R,
     ) -> Result<Option<Bytes>, RpcError> {

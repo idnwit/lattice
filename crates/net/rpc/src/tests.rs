@@ -560,6 +560,33 @@ fn a_dropped_channel_read_resumes_the_same_frame() {
     assert_eq!(frame.as_deref(), Some(&b"hello"[..]), "case=resumed");
 }
 
+// RPC-37: a failed frame read never resyncs on the bytes after it.
+#[test]
+fn a_failed_channel_read_fails_every_later_read() {
+    block_on(async {
+        let ((mut send, _), (_, recv)) = direct_stream_pair().await;
+        let len = (MAX_FRAME_LEN + 1) as u32;
+        send.write_all(&len.to_be_bytes())
+            .await
+            .expect("oversize prefix");
+        let valid = crate::codec::encode_frame(b"ok").expect("frame");
+        send.write_all(valid.as_ref()).await.expect("valid frame");
+        let mut reader = crate::channel::ChannelReader::new(recv);
+        let first = reader.read_message().await.expect_err("oversize");
+        assert!(
+            matches!(first, RpcError::FrameOversize { .. }),
+            "case=oversize"
+        );
+        for attempt in 0..2 {
+            let later = reader.read_message().await.expect_err("poisoned");
+            assert!(
+                matches!(later, RpcError::InvalidState { .. }),
+                "case=poisoned_{attempt} got={later:?}"
+            );
+        }
+    });
+}
+
 #[cfg(not(feature = "testkit"))]
 #[test]
 fn test_channel_requires_explicit_testkit_feature() {
