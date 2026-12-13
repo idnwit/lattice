@@ -8,6 +8,8 @@ use lattice_sync_state::{Node, ObjectNode};
 
 use crate::demo_worker::demo_iid;
 
+/// The project every fixture session belongs to (WSPC-36).
+const FIXTURE_PROJECT: &str = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
 fn object(type_name: &str, fields: &[(&str, Node)]) -> Node {
     Node::Object(ObjectNode {
         type_name: type_name.to_owned(),
@@ -40,6 +42,7 @@ pub(crate) fn workspace() -> Node {
         "session",
         &[
             ("id", Node::string("session-1")),
+            ("project", Node::string(FIXTURE_PROJECT)),
             ("title", Node::string("Demo session")),
             ("tabs", Node::List(vec![tab])),
         ],

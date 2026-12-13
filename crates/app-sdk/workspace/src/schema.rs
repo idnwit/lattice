@@ -45,6 +45,7 @@ impl ObjectSchema for WorkspaceSchema {
 
 /// Object schema of one session: type `session`. Every field is required
 /// (WSPC-20); no optional fields exist in schema version 1 (WSPC-21).
+/// `project` names the session's project (WSPC-36).
 pub struct SessionSchema;
 
 impl ObjectSchema for SessionSchema {
@@ -55,6 +56,7 @@ impl ObjectSchema for SessionSchema {
     fn fields(&self) -> &'static [(&'static str, FieldType)] {
         &[
             ("id", FieldType::Required(NodeKind::String)),
+            ("project", FieldType::Required(NodeKind::String)),
             ("title", FieldType::Required(NodeKind::String)),
             ("tabs", FieldType::Required(NodeKind::List)),
         ]

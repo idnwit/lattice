@@ -35,10 +35,10 @@ networking, or UI toolkit.
 They re-check exact object types, field presence, and primitive kinds
 self-contained — even though structural validation in `lattice-sync-state`
 already enforces them through the registry — and add every cross-node
-invariant: map-key and `instance` id encoding, `mode` and `phase`
-vocabularies, empty `params` in v1, sorted duplicate-free
-`extension_points`, id uniqueness within record type, `surface` exactly
-`main`, and every stream bound constant. Bounds scans are bounded by the
+invariant: map-key, `instance`, and session `project` id encoding,
+`mode` and `phase` vocabularies, empty `params` in v1, sorted
+duplicate-free `extension_points`, id uniqueness within record type,
+`surface` exactly `main`, and every stream bound constant. Bounds scans are bounded by the
 structurally validated tree (SP-117). Neither validator checks that a
 placement's instance exists in `/instances` (WSPC-30); that is owner
 action validation, not sync validation.
@@ -48,7 +48,7 @@ action validation, not sync validation.
 Request records and per-method response enums encode as canonical
 postcard exactly per `14-workspace-rpc.md`: variant `0 = ok` carries the
 method's ok payload, variant `1 = error` carries [`WorkspaceError`], whose
-variant indices `0..=7` are fixed and append-only. [`encode_canonical`]
+variant indices `0..=9` are fixed and append-only. [`encode_canonical`]
 emits canonical postcard; [`decode_canonical`] decodes, re-encodes, and
 requires byte equality, rejecting malformed, trailing, and non-canonical
 bytes as malformed requests (WSR-6). Semantic validation order (WSR-9) is

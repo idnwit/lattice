@@ -9,6 +9,8 @@ use lattice_sync_state::{Node, ObjectNode};
 use lattice_view_tree::{Tone, ViewNode, ViewTree, Widget, encode_tree};
 use lattice_workspace::InstanceId;
 
+/// The project every fixture session belongs to (WSPC-36).
+const FIXTURE_PROJECT: &str = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
 /// Instance ids by fixture slot.
 pub(crate) const IIDS: [&str; 3] = [
     "0123456789abcdef0123456789abcdef",
@@ -251,6 +253,7 @@ fn workspace(instances: &[(usize, Option<&str>)]) -> Node {
         "session",
         vec![
             ("id", Node::string("session-1")),
+            ("project", Node::string(FIXTURE_PROJECT)),
             ("title", Node::string("Session")),
             ("tabs", Node::List(vec![tab])),
         ],

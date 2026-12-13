@@ -27,9 +27,12 @@ pub const METHOD_PLACEMENT_ATTACH: &str = "workspace.placement.attach";
 /// response [`PlacementDetachResponse`].
 pub const METHOD_PLACEMENT_DETACH: &str = "workspace.placement.detach";
 
-/// Request of `workspace.session.create` (WSR-2).
+/// Request of `workspace.session.create` (WSR-2, WSPC-41).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionCreateRequest {
+    /// Id of the project the session belongs to, in the encoding of ID-25
+    /// (WSPC-36).
+    pub project: String,
     /// Session title; a display string that may be empty (WSPC-23).
     pub title: String,
 }
@@ -105,7 +108,8 @@ pub enum PlacementDetachResponse {
 /// normative byte-for-byte and append-only: `0 = unknown_session`,
 /// `1 = unknown_tab`, `2 = unknown_placement`, `3 = unknown_instance`,
 /// `4 = instance_closing`, `5 = incompatible_surface`,
-/// `6 = duplicate_attachment`, `7 = bounds_exceeded`.
+/// `6 = duplicate_attachment`, `7 = bounds_exceeded`, `8 = unknown_project`,
+/// `9 = project_mismatch`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WorkspaceError {
     /// Referenced session id is absent.
@@ -124,6 +128,11 @@ pub enum WorkspaceError {
     DuplicateAttachment,
     /// Applying the action would exceed the workspace bounds.
     BoundsExceeded,
+    /// Referenced project id is absent from `/projects`.
+    UnknownProject,
+    /// A pane-mode instance's project differs from the target session's
+    /// project (WSPC-39).
+    ProjectMismatch,
 }
 
 /// Canonical-encoding failure of one workspace RPC payload.

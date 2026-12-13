@@ -37,6 +37,8 @@ use lattice_workspace::InstanceId;
 
 pub(crate) const IID: &str = "0123456789abcdef0123456789abcdef";
 pub(crate) const MAX_STEPS: usize = 20_000;
+/// The project every fixture session belongs to (WSPC-36).
+pub(crate) const FIXTURE_PROJECT: &str = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
 
 pub(crate) type Task = Pin<Box<dyn Future<Output = ()>>>;
 
@@ -175,6 +177,7 @@ pub(crate) fn workspace() -> Node {
         "session",
         &[
             ("id", Node::string("session-1")),
+            ("project", Node::string(FIXTURE_PROJECT)),
             ("title", Node::string("Demo session")),
             ("tabs", Node::List(vec![tab])),
         ],

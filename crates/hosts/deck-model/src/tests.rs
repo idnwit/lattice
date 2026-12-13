@@ -12,6 +12,8 @@ use crate::{
 
 const IID: &str = "0123456789abcdef0123456789abcdef";
 const IID_FAILED: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+/// The project every fixture session belongs to (WSPC-36).
+const FIXTURE_PROJECT: &str = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
 
 fn object(type_name: &str, fields: &[(&str, Node)]) -> Node {
     Node::Object(ObjectNode {
@@ -71,6 +73,7 @@ fn workspace() -> Node {
                 "session",
                 &[
                     ("id", Node::string("s1")),
+                    ("project", Node::string(FIXTURE_PROJECT)),
                     ("title", Node::string("Session")),
                     (
                         "tabs",

@@ -168,6 +168,7 @@ pub(crate) fn workspace(iids: &[&InstanceId]) -> Node {
         "session",
         &[
             ("id", Node::string("session-1")),
+            ("project", Node::string(PROJECT)),
             ("title", Node::string("Runtime session")),
             ("tabs", Node::List(vec![tab])),
         ],

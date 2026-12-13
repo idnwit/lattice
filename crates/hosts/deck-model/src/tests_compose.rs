@@ -17,6 +17,8 @@ const LOW: &str = "00000000000000000000000000000000";
 const HIGH: &str = "ffffffffffffffffffffffffffffffff";
 const PROJECT_X: &str = "0000000000000000000000000000000a";
 const PROJECT_Y: &str = "0000000000000000000000000000000b";
+/// The project every fixture session belongs to (WSPC-36).
+const FIXTURE_PROJECT: &str = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
 
 fn object(type_name: &str, fields: &[(&str, Node)]) -> Node {
     Node::Object(ObjectNode {
@@ -77,6 +79,7 @@ fn workspace() -> Node {
         "session",
         &[
             ("id", Node::string("s1")),
+            ("project", Node::string(FIXTURE_PROJECT)),
             ("title", Node::string("Session")),
             ("tabs", Node::List(vec![tab])),
         ],

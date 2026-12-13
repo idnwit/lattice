@@ -19,8 +19,8 @@ use std::sync::Arc;
 use std::task::{Context, Waker};
 
 use common::{
-    Task, directory, memory_pair, no_deadline, object, package_of, poll_tasks, run_until,
-    viewer_packages,
+    FIXTURE_PROJECT, Task, directory, memory_pair, no_deadline, object, package_of, poll_tasks,
+    run_until, viewer_packages,
 };
 use lattice_deck_model::{
     ChromeInput, ExtensionFragment, LinkPath, LinkState, PlacementContent, ShellInput, WorkerId,
@@ -131,6 +131,7 @@ fn workspace_placing(placements: &[(&str, &str)]) -> Node {
         "session",
         &[
             ("id", Node::string("session-1")),
+            ("project", Node::string(FIXTURE_PROJECT)),
             ("title", Node::string("Session")),
             ("tabs", Node::List(vec![tab])),
         ],
