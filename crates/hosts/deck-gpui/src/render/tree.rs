@@ -156,24 +156,24 @@ fn input(
         .border(px(HAIRLINE))
         .border_color(color::LINE_STRONG)
         .bg(color::BG_0);
+    // VT-8: marking the field rendered keeps its draft and focus handle while
+    // it is disabled, so toggling `enabled` is an in-place update (VE-24).
+    let (handle, draft) = ui.inputs.field(&scope, ui.cx);
+    let text = if draft.is_empty() {
+        body(placeholder.to_owned(), color::FG_DIM)
+    } else {
+        body(draft, color::FG)
+    };
     if !enabled {
         // TBD: inline disabled reason, same open question as the button.
-        return field
-            .opacity(opacity::DISABLED_OPACITY)
-            .child(body(placeholder.to_owned(), color::FG_DIM));
+        return field.opacity(opacity::DISABLED_OPACITY).child(text);
     }
-    let (handle, draft) = ui.inputs.field(&scope, ui.cx);
     let focused = handle.is_focused(ui.window);
     let target = InputTarget {
         scope,
         instance: target.instance.clone(),
         surface: target.surface,
         key: desc.key.clone(),
-    };
-    let text = if draft.is_empty() {
-        body(placeholder.to_owned(), color::FG_DIM)
-    } else {
-        body(draft, color::FG)
     };
     field
         .track_focus(&handle)
