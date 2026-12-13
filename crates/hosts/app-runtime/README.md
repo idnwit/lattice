@@ -25,7 +25,7 @@ futures it returns and passes `now` into `pump`, as both services expect.
 - `register_schema(app_id, StateSchema)` names an app's state schema; an
   app without one serves schema version 1 with no validator (ID-27,
   SP-118).
-- `with_projects(store)` serves a loaded `ProjectStore`: `/projects`
+- `with_projects(store, probe)` serves a loaded `ProjectStore`: `/projects`
   by snapshot under a fresh incarnation (PJ-41, SP-123) and
   `project.create`; its ids become the project set.
 - `set_projects(set)` replaces the worker project set used by pane
@@ -67,12 +67,15 @@ absent file is an empty map (PJ-43). A file that is unreadable, does not
 parse, holds a duplicate id, or fails `validate_projects_v1` is a
 `ProjectStoreError` and the worker stops (PJ-42).
 
-`project.create` queues like the workspace methods and the pump checks the
-PJR-9 rows in order, so the folder checks run where blocking is allowed.
-Row 6 needs the configured worker roots of FS-10, an open owner question:
-until it is decided every folder is denied (PJ-31), so no call writes the
-store yet. The atomic store write (PJ-38 to PJ-40) and row 7 land with the
-roots.
+`project.create` decodes and checks rows 2 to 5 of PJR-9 in the call's
+own handler; the folder checks go through the caller's `FolderProbe`,
+which reads the disk off the owner loop, for instance `canonical_dir` on a
+blocking pool bounded by `PRJ_FOLDER_CHECK_TIMEOUT` (PJR-12 to PJR-14). A
+slow folder therefore holds only its own call. Calls that pass queue for
+the owner's atomic step (PJR-10), which checks row 6: it needs the
+configured worker roots of FS-10, an open owner question, so until it is
+decided every folder is denied (PJ-31) and no call writes the store yet.
+The atomic store write (PJ-38 to PJ-40) and row 7 land with the roots.
 
 ## Reconciliation
 

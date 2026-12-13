@@ -50,7 +50,9 @@ until its durability question is decided.
 - The node owner loop still wakes on a 10 ms idle tick (`lattice-node`),
   so LD-13 holds for this loop but not yet for the transport below it.
 - A runtime pump compiles new runners and does cache I/O on the owner
-  thread, so it briefly delays the connection tasks.
+  thread, so it briefly delays the connection tasks. Project folder checks
+  run on the blocking pool, bounded by `PRJ_FOLDER_CHECK_TIMEOUT` (2 s,
+  PJR-13), so a hung folder holds only its own call.
 - `project.create` denies every folder until the FS-10 worker roots are
   decided (PJ-31).
 

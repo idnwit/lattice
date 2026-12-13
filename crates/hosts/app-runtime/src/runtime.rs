@@ -17,7 +17,7 @@ use lattice_sync_channel::{OwnerChannel, SyncChannelError};
 use lattice_wasm_engine::WasmEngine;
 
 use crate::error::RuntimeError;
-use crate::projects::{ProjectStore, Projects};
+use crate::projects::{FolderProbe, ProjectStore, Projects};
 use crate::wiring::{StateSchema, Wiring};
 use crate::workspace::Workspace;
 
@@ -127,16 +127,21 @@ impl<S: PackageStore> WorkerRuntime<S> {
 
     /// Serves the loaded project records: `/projects` under a fresh
     /// incarnation, by snapshot (PJ-41, SP-123), and `project.create`
-    /// through [`Self::register`]. The store's ids become the project set,
-    /// replacing any [`Self::set_projects`] fixture.
+    /// through [`Self::register`], whose folder checks go through `probe`
+    /// so they never block the owner (PJR-12). The store's ids become the
+    /// project set, replacing any [`Self::set_projects`] fixture.
     ///
     /// # Errors
     ///
     /// The host failed to register `/projects`, for instance a second
     /// call, or the random source failed.
-    pub fn with_projects(mut self, store: ProjectStore) -> Result<Self, RuntimeError> {
+    pub fn with_projects(
+        mut self,
+        store: ProjectStore,
+        probe: FolderProbe,
+    ) -> Result<Self, RuntimeError> {
         let incarnation = fresh_incarnation(&mut self.entropy)?;
-        let records = Projects::new(self.apps.host_mut(), &store, incarnation)?;
+        let records = Projects::new(self.apps.host_mut(), &store, incarnation, probe)?;
         self.project_records = Some(records);
         self.set_projects(store.ids().clone());
         Ok(self)

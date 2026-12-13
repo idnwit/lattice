@@ -114,6 +114,6 @@ fn open_runtime(data_dir: &Path) -> Result<Runtime, DaemonError> {
         },
     );
     runtime
-        .with_projects(projects)
+        .with_projects(projects, crate::folders::probe())
         .map_err(|error| DaemonError::io(format!("{}: {error}", error.code())))
 }

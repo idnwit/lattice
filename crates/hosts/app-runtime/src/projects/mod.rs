@@ -5,5 +5,6 @@ mod create;
 mod service;
 mod store;
 
+pub use create::{FolderCheck, FolderProbe, canonical_dir};
 pub(crate) use service::Projects;
 pub use store::{PRJ_STORE_FILE, ProjectStore, ProjectStoreError};

@@ -8,10 +8,13 @@
 
 mod common;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use common::{World, built_in, runtime, runtime_with_entropy};
-use lattice_app_runtime::{PRJ_STORE_FILE, ProjectStore, WorkerRuntime};
+use lattice_app_runtime::{
+    FolderCheck, FolderProbe, PRJ_STORE_FILE, ProjectStore, WorkerRuntime, canonical_dir,
+};
 use lattice_app_service::Entropy;
 use lattice_package_cache::{MemoryStore, PackageCache};
 use lattice_sample_package::APP_ID;
@@ -38,14 +41,29 @@ fn seed(dir: &Path, folder: &Path) {
     std::fs::write(dir.join(PRJ_STORE_FILE), text).expect("seed store");
 }
 
+/// The filesystem probe, run inline: tests have no blocking pool.
+fn inline_probe() -> FolderProbe {
+    Arc::new(|folder: PathBuf| Box::pin(async move { canonical_dir(&folder) }) as FolderCheck)
+}
+
 fn store_runtime(dir: &Path, entropy: Option<Entropy>) -> WorkerRuntime<MemoryStore> {
+    probed_runtime(dir, entropy, inline_probe())
+}
+
+fn probed_runtime(
+    dir: &Path,
+    entropy: Option<Entropy>,
+    probe: FolderProbe,
+) -> WorkerRuntime<MemoryStore> {
     let (cache, _) = PackageCache::open(MemoryStore::new()).expect("cache");
     let store = ProjectStore::load(dir).expect("store loads");
     let runtime = match entropy {
         Some(entropy) => runtime_with_entropy(cache, entropy),
         None => runtime(cache),
     };
-    runtime.with_projects(store).expect("projects registered")
+    runtime
+        .with_projects(store, probe)
+        .expect("projects registered")
 }
 
 /// A live deck replica of `/projects`: its incarnation and state.
@@ -241,4 +259,60 @@ fn project_create_checks_its_rows_in_order() {
     }
     let reset = world.call(METHOD_PROJECT_CREATE, vec![0xff]);
     assert_eq!(reset, None, "case=row1_reset");
+}
+
+// PJR-12, PJR-14: a folder check that never finishes holds only its own
+// call; the deck's other calls still complete.
+#[test]
+fn a_stuck_folder_check_delays_only_its_own_call() {
+    let dir = tempfile::tempdir().expect("data dir");
+    seed(dir.path(), dir.path());
+    let stuck: FolderProbe =
+        Arc::new(|_folder: PathBuf| Box::pin(std::future::pending()) as FolderCheck);
+    let mut world = World::connect(probed_runtime(dir.path(), None, stuck), &built_in());
+    let (tx, mut answer) = oneshot::channel();
+    let rpc = world.deck_rpc();
+    let request = encode_canonical(&ProjectCreateRequest {
+        name: "w".to_owned(),
+        folder: dir.path().display().to_string(),
+    });
+    world.deck_tasks.push(Box::pin(async move {
+        drop(
+            tx.send(
+                rpc.unary_call_bytes(METHOD_PROJECT_CREATE, &request)
+                    .await
+                    .ok(),
+            ),
+        );
+    }));
+    let session = SessionCreateRequest {
+        project: STORED.to_owned(),
+        title: "Build".to_owned(),
+    };
+    let bytes = world
+        .call(METHOD_SESSION_CREATE, encode_canonical(&session))
+        .expect("session answers while the folder check hangs");
+    let created: SessionCreateResponse = decode_canonical(&bytes).expect("canonical");
+    assert!(
+        matches!(created, SessionCreateResponse::Ok(_)),
+        "case=other call {created:?}"
+    );
+    world.settle();
+    assert!(answer.try_recv().is_err(), "case=stuck call still pending");
+}
+
+// PJR-13: the probe's verdict decides rows 4 and 5; a check that timed
+// out reports no directory and fails as invalid_folder.
+#[test]
+fn a_probe_without_a_directory_is_invalid_folder() {
+    let dir = tempfile::tempdir().expect("data dir");
+    let absent: FolderProbe = Arc::new(|_folder: PathBuf| Box::pin(async { None }) as FolderCheck);
+    let mut world = World::connect(probed_runtime(dir.path(), None, absent), &built_in());
+    let folder = dir.path().display().to_string();
+    let got = create(&mut world, "w", &folder);
+    assert_eq!(
+        got,
+        Some(ProjectCreateResponse::Error(ProjectError::InvalidFolder)),
+        "case=probe verdict"
+    );
 }
