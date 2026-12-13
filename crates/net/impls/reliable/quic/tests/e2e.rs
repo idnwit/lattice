@@ -16,7 +16,7 @@ use lattice_reliable_contract::{
 };
 use lattice_reliable_quic::{
     ALPN, HANDSHAKE_TIMEOUT, IDLE_TIMEOUT, KEEPALIVE_INTERVAL, MAX_STREAMS, QuicIdentity,
-    REDIAL_INTERVAL, ReliableQuic,
+    REDIAL_INTERVAL, ReliableQuic, WakeFn,
 };
 use std::collections::{BTreeSet, VecDeque};
 use std::future::Future;
@@ -252,6 +252,42 @@ fn an_accepted_command_wakes_the_owner_activity_sleep() {
         "case=command_wakes_owner slept_ms={}",
         slept.as_millis()
     );
+}
+
+/// A transport whose wake hook counts rings into a bounded channel.
+fn woken_node(seed: u8) -> (ReliableQuic<MemoryLink>, std::sync::mpsc::Receiver<()>) {
+    let (id, node) = identity(seed);
+    let (tx, rx) = std::sync::mpsc::sync_channel(64);
+    let wake: WakeFn = Arc::new(move || {
+        // A full ring buffer already proves a ring; more are not needed.
+        let _ignored = tx.try_send(());
+    });
+    let quic =
+        ReliableQuic::with_identity_and_wake(MemoryLink::new(node), id, Instant::now(), wake)
+            .expect("valid identity");
+    (quic, rx)
+}
+
+// LD-13: an owner blocked on its own readiness source sees commands at once.
+#[test]
+fn an_accepted_command_rings_the_wake_hook() {
+    let (a, rings) = woken_node(21);
+    let (_b, b_id) = identity(22);
+    assert!(rings.try_recv().is_err(), "case=no_ring_when_idle");
+    let handle = a.handle();
+    let mut connect = Box::pin(handle.connect(b_id));
+    assert!(poll_once(&mut connect).is_pending(), "case=command_queued");
+    assert!(rings.try_recv().is_ok(), "case=command_rings");
+}
+
+// LD-13: a network change is out-of-band, yet it must not wait for a timer.
+#[test]
+fn a_network_change_rings_the_wake_hook() {
+    let (a, rings) = woken_node(23);
+    a.handle().network_changed();
+    assert!(rings.try_recv().is_ok(), "case=handle_rings");
+    a.network_changed();
+    assert!(rings.try_recv().is_ok(), "case=owner_rings");
 }
 
 #[test]
