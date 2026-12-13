@@ -25,7 +25,7 @@ flowchart LR
 | R1 | Transport platform | done: authenticated hybrid relay/direct transport and QUIC landed |
 | R2 | RPC, streams, and CLI-based pairing | done: RPC, pairing persistence, node runtime, and CLI probe harness landed |
 | R3 | Data-sync platform | done: typed state tree, wire codec, owner/replica engines, memory journal boundary, and RPC channel binding landed |
-| R4 | UI platform and WASM-generated UI demo | in progress |
+| R4 | UI platform and WASM-generated UI demo | done: view-tree and input contracts, WASM demo runner/viewer, worker app host and service, deck session bridge, and the GPUI deck binary landed |
 | R5 | WASM runtime, app runtime, and app SDK | todo |
 | R6 | First complete deck-relay-worker PoC | todo |
 | R7 | Worker stats app | todo (after R6) |
@@ -161,7 +161,13 @@ Reference PoC mapping. The reference is non-normative; where it differs, Lattice
 
 The GPUI deck binary `bins/deck` replaced the NSH harness: it runs the WASM demo over the temporary demo worker ([architecture/05-deck.md](architecture/05-deck.md)).
 
-Current state: in progress. Normative contracts plus `lattice-view-tree`, `lattice-input-events`, `lattice-workspace`, `lattice-wasm-runtime`, the wasmtime `lattice-wasm-engine`, and built-in demo runner/viewer guests are present. The worker app host and service, the GPUI deck renderer, the deck session bridge, and the `bins/deck` GPUI binary with its temporary demo worker are implemented.
+Current state: done. `lattice-view-tree`, `lattice-input-events`, `lattice-workspace`, `lattice-wasm-runtime`, the wasmtime `lattice-wasm-engine`, the demo runner and viewer guests, the worker app host and app service, the deck model, session, and bridge, and the GPUI renderer `lattice-deck-gpui` are implemented. Proof per exit criterion:
+
+1. `docs/screenshots/r4-2026-12-13-deck-wasm-demo-count-1.png` shows the GPUI deck rendering the WASM demo UI.
+2. `crates/hosts/deck-session/tests/e2e_demo.rs` and the `bins/deck` click test drive input through an RPC intent to a confirmed count of 1.
+3. The demo guests use only the public view-tree and input contracts.
+4. Deck-model and GPUI tests cover empty, loading, absent, unavailable, incompatible, failed, stale, and offline panes; `docs/screenshots/r4-2026-12-13-deck-wasm-demo-offline.png` shows a real lost link.
+5. `bins/deck/src/demo_worker.rs` is the temporary demo host; the deck reaches it only through `connect()`, and R5/R6 replace it.
 
 ## R5 — WASM runtime, app runtime, and app SDK
 
