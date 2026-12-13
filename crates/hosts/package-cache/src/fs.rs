@@ -16,6 +16,9 @@ const TEMP_ATTEMPTS: u32 = 16;
 /// The cache marker file name (PP-54).
 const MARKER_FILE: &str = ".lattice-package-cache";
 
+/// The name a marker is written under before it is linked into place.
+const MARKER_TEMP: &str = ".lattice-package-cache.tmp";
+
 /// The cache marker content: the format version of this layout.
 const MARKER_CONTENT: &[u8] = b"lattice-package-cache 1\n";
 
@@ -113,6 +116,9 @@ impl PackageStore for FsStore {
     }
 
     fn read(&mut self, id: &PackageId, limit: usize) -> io::Result<Vec<u8>> {
+        // `open` follows a symlink swapped in after `list`; the directory
+        // lock makes that another owner's misuse, and the hash check still
+        // refuses foreign bytes.
         let file = File::open(self.path_of(&StoreEntry::Package(*id)))?;
         let cap = u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1);
         let mut bytes = Vec::new();
@@ -152,33 +158,45 @@ impl PackageStore for FsStore {
 }
 
 /// Marks an empty directory as a cache; refuses any other (PP-54).
+///
+/// The marker is written and fsynced under [`MARKER_TEMP`], then
+/// hard-linked to its final name, which never replaces an existing marker.
+/// A leftover [`MARKER_TEMP`] from a crashed creation does not count as
+/// content.
 fn create_marker(directory: &Path) -> Result<File, CacheError> {
-    let mut items = fs::read_dir(directory).map_err(CacheError::Storage)?;
-    if items.next().is_some() {
-        return Err(CacheError::NotCacheDirectory);
+    for item in fs::read_dir(directory).map_err(CacheError::Storage)? {
+        if item.map_err(CacheError::Storage)?.file_name() != MARKER_TEMP {
+            return Err(CacheError::NotCacheDirectory);
+        }
     }
+    let temp = directory.join(MARKER_TEMP);
     let path = directory.join(MARKER_FILE);
-    let created = OpenOptions::new()
+    let written = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&temp)
+        .and_then(|mut file| {
+            file.write_all(MARKER_CONTENT)
+                .and_then(|()| file.sync_all())
+        });
+    written.map_err(CacheError::Storage)?;
+    match fs::hard_link(&temp, &path) {
+        // A concurrent opener created the marker first; check_marker
+        // decides on its content.
+        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
+            return Err(CacheError::Storage(error));
+        }
+        _ => {}
+    }
+    fs::remove_file(&temp)
+        .and_then(|()| File::open(directory)?.sync_all())
+        .map_err(CacheError::Storage)?;
+    OpenOptions::new()
         .read(true)
         .write(true)
-        .create_new(true)
-        .open(&path);
-    let mut marker = match created {
-        Ok(marker) => marker,
-        // A concurrent opener created it first; its content decides.
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&path)
-            .map_err(CacheError::Storage)?,
-        Err(error) => return Err(CacheError::Storage(error)),
-    };
-    let durable = marker
-        .write_all(MARKER_CONTENT)
-        .and_then(|()| marker.sync_all())
-        .and_then(|()| File::open(directory)?.sync_all());
-    durable.map_err(CacheError::Storage)?;
-    Ok(marker)
+        .open(&path)
+        .map_err(CacheError::Storage)
 }
 
 /// Requires the marker to hold exactly [`MARKER_CONTENT`].
@@ -208,7 +226,7 @@ fn classify(name: &OsStr, regular: bool) -> StoreEntry {
     if let Ok(id) = PackageId::parse(text) {
         return StoreEntry::Package(id);
     }
-    if is_temp_name(text) {
+    if text == MARKER_TEMP || is_temp_name(text) {
         return StoreEntry::Temp(text.to_owned());
     }
     StoreEntry::Foreign(text.to_owned())

@@ -222,12 +222,16 @@ fn open_discards_mode_conflicts_and_over_bound_items() {
     .expect("open");
     assert_eq!(cache.len(), 2);
     assert_eq!(discarded.len(), 2);
+    assert!(
+        discarded.iter().all(|item| !item.reason().removes()),
+        "PP-38: open evicts no valid package"
+    );
     let kept: Vec<PackageId> = cache.iter().map(|(id, _)| *id).collect();
     assert!(
         !(kept.contains(&a) && kept.contains(&a2)),
         "PP-6 holds after open"
     );
-    assert_eq!(stored(cache).len(), 2);
+    assert_eq!(stored(cache).len(), 4, "PP-38: every valid file stays");
 }
 
 /// A store whose reads turn corrupt after `honest_reads` reads, as when

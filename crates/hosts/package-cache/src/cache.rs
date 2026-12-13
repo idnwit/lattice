@@ -45,7 +45,7 @@ pub enum Installed {
     AlreadyCached,
 }
 
-/// Why [`PackageCache::open`] discarded one stored item.
+/// Why [`PackageCache::open`] left one stored item out of the index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiscardReason {
     /// The item is not the cache's; it stays untouched (PP-56).
@@ -56,18 +56,20 @@ pub enum DiscardReason {
     Unreadable,
     /// The bytes fail verification for the identifier they are named by.
     Invalid(PackageError),
-    /// An earlier item holds the application id with another mode (PP-6).
+    /// An earlier item holds the application id with another mode (PP-6);
+    /// it stays stored (PP-38).
     ModeChange,
-    /// Keeping the item would exceed a cache bound (PP-41).
+    /// Indexing the item would exceed a cache bound (PP-41); it stays
+    /// stored (PP-38).
     Full(CacheBound),
 }
 
 impl DiscardReason {
     /// Whether open removes the item (PP-56): only temporary files and
-    /// package files that fail an install check. Foreign and unreadable
-    /// items stay stored (PP-57).
+    /// package files that fail verification. Every other item stays stored
+    /// (PP-38, PP-57).
     pub fn removes(self) -> bool {
-        !matches!(self, Self::Foreign | Self::Unreadable)
+        matches!(self, Self::Temp | Self::Invalid(_))
     }
 }
 
@@ -80,12 +82,12 @@ pub struct Discarded {
 }
 
 impl Discarded {
-    /// The removed item.
+    /// The item left out of the index.
     pub fn entry(&self) -> &StoreEntry {
         &self.entry
     }
 
-    /// Why it was removed.
+    /// Why it was left out, which also decides whether it was removed.
     pub fn reason(&self) -> DiscardReason {
         self.reason
     }
@@ -94,7 +96,7 @@ impl Discarded {
 /// The worker package cache: one store and the index of its verified
 /// packages.
 ///
-/// One owner drives it through `&mut self`; it holds no lock.
+/// One owner drives it through `&mut self`; it holds no in-process lock.
 #[derive(Debug)]
 pub struct PackageCache<S> {
     store: S,
@@ -105,8 +107,8 @@ impl<S: PackageStore> PackageCache<S> {
     /// Opens a cache over `store` and rebuilds the index from it (PP-9).
     ///
     /// Every stored item is re-verified. Items that are not indexed are
-    /// returned; only temporary files and packages failing an install check
-    /// are removed from the store (PP-56, PP-57).
+    /// returned; only temporary files and packages failing verification
+    /// are removed from the store (PP-38, PP-56, PP-57).
     ///
     /// # Errors
     ///

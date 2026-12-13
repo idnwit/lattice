@@ -33,7 +33,7 @@ sequenceDiagram
 - PP-11: Cache eviction never removes a package required by an existing desired scope.
 - PP-54: A worker opens a cache directory only when it is empty or carries the worker's cache marker.
 - PP-55: One worker process owns a cache directory at a time.
-- PP-56: The worker deletes only its own temporary files and package files that fail an install check.
+- PP-56: The worker deletes only its own temporary files and package files that fail PP-14 or PP-37 verification.
 - PP-57: A package file the worker cannot read stays on disk and is unavailable per PP-10.
 
 ## Provisioning
