@@ -36,6 +36,7 @@ members = [
     "crates/hosts/deck-ui",
     "crates/hosts/app-service",
     "crates/hosts/deck-session",
+    "crates/hosts/deck-gpui",
     "bins/cli",
     "bins/deck",
 ]

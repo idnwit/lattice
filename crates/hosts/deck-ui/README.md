@@ -19,4 +19,4 @@ over the same `lattice-deck-model` frames. It renders failed-pane content
 (WS-42) and the failed header label. TBD: the pane focus ring (WS-29,
 `focus.pane`), stale-pane dim and `status/wait` border (WS-32, WS-33), and the
 link glyph in stale headers (WS-46) are exposed by `PlacementFrame` but drawn
-only by the GPUI adapter.
+only by the GPUI adapter `lattice-deck-gpui`.

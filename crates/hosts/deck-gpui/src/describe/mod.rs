@@ -1,0 +1,9 @@
+//! Pure mapping from `lattice-deck-model` frames to renderable descriptions.
+//!
+//! Every presentation decision of the specs lives here, so it is testable
+//! without a window; `render` only turns descriptions into GPUI elements.
+
+pub(crate) mod glyph;
+pub(crate) mod notice;
+pub(crate) mod pane;
+pub(crate) mod tree;

@@ -1,0 +1,29 @@
+[package]
+name = "lattice-deck-gpui"
+description = "GPUI adapter for the Lattice deck model: tokens, generic v0 view-tree rendering, and desktop chrome"
+readme = "README.md"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui = { version = "=0.3.0", default-features = false }
+lattice-deck-model.workspace = true
+lattice-input-events.workspace = true
+lattice-view-tree.workspace = true
+lattice-workspace.workspace = true
+
+[build-dependencies]
+serde_json.workspace = true
+
+[dev-dependencies]
+gpui = { version = "=0.3.0", default-features = false, features = ["test-support"] }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["test-support"] }
+gpui_renderer_wgpu = { version = "=0.3.0", features = ["test-support"] }
+lattice-sync-state.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

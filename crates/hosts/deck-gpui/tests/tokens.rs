@@ -1,0 +1,77 @@
+//! The generated token module matches `docs/design-system/tokens.json`, read
+//! independently at test time.
+
+use std::error::Error;
+
+use lattice_deck_gpui::tokens::{TypeStyle, color, focus, font, opacity, row, typo};
+use serde_json::Value;
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+fn tokens() -> Result<Value, Box<dyn Error>> {
+    let raw = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../docs/design-system/tokens.json"
+    ))?;
+    Ok(serde_json::from_str(&raw)?)
+}
+
+fn hex(value: &str) -> Result<[f32; 3], Box<dyn Error>> {
+    let digits = value.trim_start_matches('#');
+    let channel = |at: usize| -> Result<f32, Box<dyn Error>> {
+        let pair = digits.get(at..at + 2).ok_or("short hex color")?;
+        Ok(f32::from(u8::from_str_radix(pair, 16)?) / 255.0)
+    };
+    Ok([channel(0)?, channel(2)?, channel(4)?])
+}
+
+fn number(json: &Value, path: &[&str]) -> Result<f32, Box<dyn Error>> {
+    let value = path.iter().fold(json, |node, key| &node[*key]);
+    Ok(value.as_f64().ok_or("not a number")? as f32)
+}
+
+#[test]
+fn colors_match_their_json_values() -> TestResult {
+    let json = tokens()?;
+    let cases = [
+        ("bg/0", color::BG_0),
+        ("accent", color::ACCENT),
+        ("status/wait", color::STATUS_WAIT),
+        ("line/subtle", color::LINE_SUBTLE),
+    ];
+    for (key, got) in cases {
+        let want = hex(json["color"][key]["value"].as_str().ok_or("color value")?)?;
+        assert_eq!([got.r, got.g, got.b], want, "case={key}");
+        assert_eq!(got.a, 1.0, "case={key}");
+    }
+    Ok(())
+}
+
+#[test]
+fn type_styles_use_the_first_family_of_their_stack() -> TestResult {
+    let json = tokens()?;
+    let body: TypeStyle = typo::BODY;
+    assert_eq!(body.family, font::SANS);
+    assert_eq!(body.size, number(&json, &["type", "body", "size"])?);
+    let stack = json["font"]["sans"].as_str().ok_or("font stack")?;
+    assert!(stack.starts_with(font::SANS));
+    let upper = json["type"]["label"]["case"].as_str() == Some("upper");
+    assert_eq!(typo::LABEL.upper, upper);
+    Ok(())
+}
+
+#[test]
+fn numbers_match_their_json_values() -> TestResult {
+    let json = tokens()?;
+    assert_eq!(row::ROW_SM, number(&json, &["row", "row/sm"])?);
+    assert_eq!(
+        opacity::DISABLED_OPACITY,
+        number(&json, &["opacity", "DISABLED_OPACITY", "value"])?
+    );
+    let pane = json["focus"]["pane"].as_str().ok_or("focus.pane")?;
+    assert!(
+        pane.contains(&format!(" {}px", focus::PANE_WIDTH)),
+        "pane={pane}"
+    );
+    Ok(())
+}
