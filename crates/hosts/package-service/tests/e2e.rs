@@ -14,11 +14,13 @@ use std::path::Path;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
+use std::time::Instant;
 
 use bytes::Bytes;
 use lattice_app_package::{
-    GetRequest, GetResponse, InstanceMode, METHOD_GET, METHOD_INVENTORY, Manifest, Package,
-    PackageError, PackageId, PkgError, Runner, decode_canonical, encode_canonical,
+    GetRequest, GetResponse, InstanceMode, METHOD_GET, METHOD_INVENTORY, Manifest,
+    PKG_FETCH_DEADLINE, Package, PackageError, PackageId, PkgError, Runner, decode_canonical,
+    encode_canonical,
 };
 use lattice_link_contract::NodeId;
 use lattice_package_cache::{CacheError, FsStore, Installed, PackageCache};
@@ -120,6 +122,8 @@ struct World {
     hold: bool,
     held: Vec<Fetch>,
     outcomes: Vec<(PackageId, FetchOutcome)>,
+    /// The injected clock; tests advance it explicitly.
+    now: Instant,
 }
 
 impl World {
@@ -138,6 +142,7 @@ impl World {
             hold: false,
             held: Vec::new(),
             outcomes: Vec::new(),
+            now: Instant::now(),
         }
     }
 
@@ -150,7 +155,7 @@ impl World {
     fn step(&mut self) {
         self.deck.step();
         self.worker.step();
-        let pump = self.service.pump();
+        let pump = self.service.pump(self.now);
         self.outcomes.extend(pump.outcomes);
         if let Some(fetch) = pump.fetch {
             assert_eq!(fetch.source(), deck_id(), "case=fetch-source");
@@ -311,7 +316,7 @@ fn corrupt_package_bytes_are_refused_and_the_cache_is_unchanged() {
     assert_eq!(dir_entries(dir.path()), before, "case=store");
 }
 
-// PP-44 with PP-58: the latest inventory wins; bytes of a package it
+// PP-44 with PP-45: the latest inventory wins; bytes of a package it
 // dropped are discarded, and only its own missing packages are fetched.
 #[test]
 fn the_latest_inventory_wins() {
@@ -415,5 +420,106 @@ fn malformed_requests_reset_and_bad_ids_are_invalid_requests() {
     );
     let code = answer.as_ref().map_err(FetchError::code);
     assert_eq!(code, Err("pkg.invalid_request"), "case=code");
+    let mut over = encode_canonical(&(lattice_app_package::PKG_MAX_INVENTORY + 1));
+    over.extend([0xff, 0xff]);
+    let early = world.deck_call(move |rpc| {
+        Box::pin(async move { rpc.unary_call_bytes(METHOD_INVENTORY, &over).await })
+    });
+    let early: lattice_app_package::InventoryResponse =
+        decode_canonical(&early.expect("answered, not reset")).expect("canonical");
+    assert_eq!(
+        early,
+        lattice_app_package::InventoryResponse::Error(PkgError::InvalidRequest),
+        "case=pkr-19"
+    );
     assert!(world.service.core().desired().is_empty(), "case=pkr-16");
+}
+
+fn outcome_of(world: &World, id: PackageId) -> Option<&FetchOutcome> {
+    world
+        .outcomes
+        .iter()
+        .find(|(got, _)| *got == id)
+        .map(|(_, outcome)| outcome)
+}
+
+// PKR-17: a deck that accepts a `pkg.get` and never answers fails that
+// fetch at the deadline, and the next missing package proceeds.
+#[test]
+fn a_silent_deck_fails_the_fetch_at_the_deadline_and_the_next_runs() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (silent, answered) = (package(1), package(2));
+    let deck = DeckPackages::new([&silent, &answered]);
+    let silent_id = silent.id();
+    let mut router = Router::new();
+    let honest = deck.clone();
+    router.register_unary(METHOD_GET, move |payload: Bytes| {
+        let request: GetRequest = decode_canonical(&payload).expect("canonical request");
+        let response = honest.get(&request);
+        let hang = request.validate() == Ok(silent_id);
+        async move {
+            if hang {
+                std::future::pending::<()>().await;
+            }
+            Ok(Bytes::from(encode_canonical(&response)))
+        }
+    });
+    let mut world = World::new(router, dir.path());
+    world.hold = true;
+    world.offer(&[silent_id, answered.id()]).expect("offer");
+    world.until("planned", |world| !world.held.is_empty());
+    let first = world.held.pop().expect("held");
+    world.hold = false;
+    if first.id() != silent_id {
+        // Order is by identifier; make the silent package go first.
+        world.start(first);
+        world.until("answered", |world| world.cached().len() == 1);
+    } else {
+        world.start(first);
+    }
+    world.until("silent-asked", |world| world.deck.calls(METHOD_GET) >= 1);
+    world.quiet();
+    assert!(
+        outcome_of(&world, silent_id).is_none(),
+        "case=still-waiting"
+    );
+
+    world.now += PKG_FETCH_DEADLINE;
+    world.until("next-ran", |world| world.cached().contains(&answered.id()));
+    let outcome = outcome_of(&world, silent_id).expect("outcome");
+    assert!(
+        matches!(outcome, FetchOutcome::Failed(FetchError::Deadline)),
+        "case=deadline got={outcome:?}"
+    );
+}
+
+// A fetch task dropped before it finishes frees its slot at once.
+#[test]
+fn a_dropped_fetch_task_lets_the_next_fetch_run() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (a, b) = (package(1), package(2));
+    let deck = DeckPackages::new([&a, &b]);
+    let mut world = World::serving(&deck, dir.path());
+    world.hold = true;
+    world.offer(&[a.id(), b.id()]).expect("offer");
+    world.until("planned", |world| !world.held.is_empty());
+    let first = world.held.pop().expect("held");
+    let rpc = RpcConn::new(world.worker_conn.clone());
+    let mut task: Task = Box::pin(world.service.fetch_task(rpc, first));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(task.as_mut().poll(&mut cx).is_pending(), "case=started");
+    drop(task);
+    world.hold = false;
+    world.until("next-ran", |world| world.cached().len() == 1);
+    let outcome = outcome_of(&world, first.id()).expect("outcome");
+    assert!(
+        matches!(outcome, FetchOutcome::Failed(FetchError::Abandoned)),
+        "case=abandoned got={outcome:?}"
+    );
+    let next = if first.id() == a.id() { b.id() } else { a.id() };
+    assert_eq!(
+        world.cached(),
+        BTreeSet::from([next]),
+        "case=next-installed"
+    );
 }
