@@ -41,7 +41,14 @@ Abstract: this child of [14-project.md](14-project.md) defines the byte-exact RP
 | 7 | `/projects` holds fewer than `PRJ_MAX_PROJECTS` records | `bounds_exceeded` |
 
 - PJR-9: Validation evaluates the rows in ascending order and returns the first failure.
-- PJR-10: Each worker serializes validation and any resulting application of every project action as one atomic step across all project RPC streams.
+- PJR-10: Each worker serializes rows 6 and 7 and any resulting application of every project action as one atomic step across all project RPC streams.
+- PJR-12: Rows 1 to 5 read only the request and the disk, so a worker may run them concurrently and outside that step.
+- PJR-13: A folder check of rows 4 and 5 that does not finish within `PRJ_FOLDER_CHECK_TIMEOUT` fails as `invalid_folder`.
+- PJR-14: A slow folder check delays only its own call, never other calls or other decks.
+
+| Constant | Meaning | Value |
+|---|---|---|
+| `PRJ_FOLDER_CHECK_TIMEOUT` | longest wait for the folder checks of rows 4 and 5 | code const |
 
 ## Cancellation
 
