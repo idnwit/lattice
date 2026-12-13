@@ -14,12 +14,16 @@ use std::task::{Context, Poll, Waker};
 use std::thread;
 use std::time::Duration;
 
+use lattice_app_package::{Package, PackageId};
+use lattice_deck_bridge::ViewerFactory;
 use lattice_deck_model::{
     LinkPath, LinkState, PlacementContent, ShellInput, ShellSurface, ViewerInput, WorkerId,
 };
-use lattice_deck_session::{DeckSession, DeckViewer};
+use lattice_deck_session::{AppSchema, DeckSession, FetchTimer, ViewerPackages};
 use lattice_demo_common::{KEY_COUNT, KEY_NOTE};
-use lattice_demo_package::{APP_ID, SCHEMA_VERSION, VIEWER_COMPONENT, demo_registry};
+use lattice_demo_package::{
+    APP_ID, CANONICAL_PACKAGE_ID, PACKAGE_BYTES, SCHEMA_VERSION, demo_registry,
+};
 use lattice_input_events::InputEvent;
 use lattice_link_contract::NodeId;
 use lattice_reliable_memory::{MemoryConn, conn_pair};
@@ -61,27 +65,68 @@ pub(crate) fn memory_pair() -> (RpcConn<MemoryConn>, RpcConn<MemoryConn>) {
     (RpcConn::new(deck), RpcConn::new(worker))
 }
 
-/// A connected deck session with the real demo viewer in its table and a
-/// fixture workspace placing `IID`.
-pub(crate) fn demo_session(rpc: RpcConn<MemoryConn>) -> DeckSession<MemoryConn> {
+/// The demo app's state schema (DEMO-13).
+pub(crate) const DEMO_SCHEMA: AppSchema = AppSchema {
+    schema_version: SCHEMA_VERSION,
+    registry: demo_registry,
+};
+
+/// The real demo package from its committed canonical bytes.
+pub(crate) fn demo_package() -> Package {
+    Package::decode(PACKAGE_BYTES).expect("committed demo package")
+}
+
+/// Package identifier a fixture record names for `app`: the real demo
+/// package for the demo app, a stand-in hash for test-only apps.
+pub(crate) fn package_of(app: &str) -> PackageId {
+    if app == APP_ID {
+        PackageId::parse(CANONICAL_PACKAGE_ID).expect("committed id")
+    } else {
+        PackageId::of_bytes(app.as_bytes())
+    }
+}
+
+/// A fetch timer that never fires.
+pub(crate) fn no_deadline() -> FetchTimer {
+    Box::new(|_| Box::pin(std::future::pending()))
+}
+
+/// Empty viewer sources that compile with the real engine and fetch
+/// through `timer`.
+pub(crate) fn viewer_packages(timer: FetchTimer) -> ViewerPackages {
+    let engine = WasmEngine::new(EngineLimits::default()).expect("engine");
+    ViewerPackages::new(
+        Box::new(move |module| {
+            let viewer = engine.compile_viewer(module).ok()?;
+            Some(Arc::new(viewer) as Arc<dyn ViewerFactory>)
+        }),
+        timer,
+    )
+}
+
+/// A connected deck session over `viewers` with the fixture workspace
+/// placing `IID`.
+pub(crate) fn session_with(
+    rpc: RpcConn<MemoryConn>,
+    viewers: ViewerPackages,
+) -> DeckSession<MemoryConn> {
     let worker = WorkerId::new("worker-a").expect("worker id");
     let link = LinkState::Connected {
         path: LinkPath::Direct,
         rtt_ms: 1,
     };
-    let mut session = DeckSession::new(rpc, worker, "build-01", link);
-    let engine = WasmEngine::new(EngineLimits::default()).expect("engine");
-    let viewer = engine.compile_viewer(VIEWER_COMPONENT).expect("viewer");
-    session.register_viewer(
-        APP_ID,
-        DeckViewer {
-            factory: Arc::new(viewer),
-            schema_version: SCHEMA_VERSION,
-            registry: demo_registry,
-        },
-    );
+    let mut session = DeckSession::new(rpc, worker, "build-01", link, viewers);
     session.ingest_workspace(&workspace()).expect("workspace");
     session
+}
+
+/// A connected deck session that embeds the real demo package (PP-22) and
+/// knows the demo state schema, with a fixture workspace placing `IID`.
+pub(crate) fn demo_session(rpc: RpcConn<MemoryConn>) -> DeckSession<MemoryConn> {
+    let mut viewers = viewer_packages(no_deadline());
+    viewers.register_schema(APP_ID, DEMO_SCHEMA);
+    viewers.embed(demo_package());
+    session_with(rpc, viewers)
 }
 
 /// Sync-state object node helper.
@@ -130,7 +175,7 @@ pub(crate) fn record(app: &str, phase: &str) -> Node {
         "instance",
         &[
             ("app", Node::string(app)),
-            ("package", Node::string("fixture-package")),
+            ("package", Node::string(&package_of(app).to_string())),
             ("mode", Node::string("worker")),
             ("phase", Node::string(phase)),
             ("params", Node::string("")),

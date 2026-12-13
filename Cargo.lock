@@ -3558,6 +3558,7 @@ dependencies = [
  "gpui_platform",
  "gpui_renderer_wgpu",
  "lattice-app-host",
+ "lattice-app-package",
  "lattice-app-service",
  "lattice-deck-gpui",
  "lattice-deck-model",
@@ -3623,6 +3624,7 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "lattice-app-host",
+ "lattice-app-package",
  "lattice-app-service",
  "lattice-deck-bridge",
  "lattice-deck-model",

@@ -10,6 +10,8 @@ use lattice_workspace::InstanceId;
 pub(crate) struct Entry {
     /// Application id (`app`).
     pub(crate) app: String,
+    /// Selected package identifier (`package`), parsed at viewer selection.
+    pub(crate) package: String,
     /// Phase `running` or `degraded` (ID-14, WH-20).
     pub(crate) live: bool,
 }
@@ -31,11 +33,15 @@ pub(crate) fn entries(root: &Node) -> BTreeMap<InstanceId, Entry> {
                 Some(Node::String(app)) => app.clone(),
                 _ => return None,
             };
+            let package = match object.fields.get("package") {
+                Some(Node::String(package)) => package.clone(),
+                _ => return None,
+            };
             let live = matches!(
                 object.fields.get("phase"),
                 Some(Node::String(phase)) if phase == "running" || phase == "degraded"
             );
-            Some((iid, Entry { app, live }))
+            Some((iid, Entry { app, package, live }))
         })
         .collect()
 }

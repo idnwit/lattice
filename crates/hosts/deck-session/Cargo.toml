@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+lattice-app-package.workspace = true
 lattice-deck-bridge.workspace = true
 lattice-deck-model.workspace = true
 lattice-input-events.workspace = true
