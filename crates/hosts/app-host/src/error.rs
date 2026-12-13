@@ -57,6 +57,12 @@ pub enum AppHostError {
     /// Owner registration or atomic commit failed.
     #[error("sync owner failure: {0}")]
     Owner(#[source] OwnerError),
+    /// The `/instances` stream family is written by the host alone.
+    #[error("stream `{name}` is reserved for the instance directory and state")]
+    ReservedStream {
+        /// Requested stream name.
+        name: String,
+    },
 }
 
 impl AppHostError {
@@ -72,6 +78,7 @@ impl AppHostError {
             Self::InvalidStateEncoding(_) | Self::RecoveryMismatch => "invalid-encoding",
             Self::Runner(error) => error.code(),
             Self::Owner(error) => error.code(),
+            Self::ReservedStream { .. } => "app_host.reserved_stream",
         }
     }
 
@@ -87,7 +94,8 @@ impl AppHostError {
             | Self::UnknownPackage { .. }
             | Self::TooManyInstances
             | Self::DuplicateInstance { .. }
-            | Self::UnknownInstance { .. } => false,
+            | Self::UnknownInstance { .. }
+            | Self::ReservedStream { .. } => false,
         }
     }
 }

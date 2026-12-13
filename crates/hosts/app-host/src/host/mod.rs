@@ -10,7 +10,7 @@ pub use reconcile::ActionOutcome;
 use std::collections::{BTreeMap, BTreeSet};
 
 use lattice_sync_owner::{Owner, StreamSpec};
-use lattice_sync_state::Node;
+use lattice_sync_state::{Batch, Node};
 use lattice_wasm_runtime::{IntentResult, MAX_INTENT_BYTES, parse_app_intent_method};
 use lattice_workspace::{
     IDIR_MAX_INSTANCES, INSTANCES_STREAM, InstanceId, instance_state_stream_name,
@@ -159,9 +159,40 @@ impl AppHost {
     /// `open_channel`, `handle`, and `poll_outbound` of the sans-IO owner.
     /// The host remains the sole writer of stream content: registering,
     /// removing, or applying batches through this borrow violates host
-    /// invariants and is outside the supported contract.
+    /// invariants and is outside the supported contract. Platform streams
+    /// go through [`Self::register_platform_stream`] and
+    /// [`Self::commit_platform_stream`].
     pub fn owner_mut(&mut self) -> &mut Owner {
         &mut self.owner
+    }
+
+    /// Registers one worker platform stream, such as `/workspace`, on the
+    /// owned sync owner, so the same channels serve it beside `/instances`.
+    ///
+    /// # Errors
+    ///
+    /// [`AppHostError::ReservedStream`] for `/instances` or a name below it,
+    /// or the owner's registration error.
+    pub fn register_platform_stream(&mut self, spec: StreamSpec) -> Result<(), AppHostError> {
+        reserve_check(&spec.name)?;
+        self.owner
+            .register_stream(spec)
+            .map_err(AppHostError::Owner)
+    }
+
+    /// Commits one batch to a platform stream; its writer validated it.
+    ///
+    /// # Errors
+    ///
+    /// [`AppHostError::ReservedStream`] for the `/instances` family, or the
+    /// owner's commit error, which leaves the stream unchanged.
+    pub fn commit_platform_stream(
+        &mut self,
+        name: &str,
+        batch: &Batch,
+    ) -> Result<(), AppHostError> {
+        reserve_check(name)?;
+        self.owner.apply(name, batch).map_err(AppHostError::Owner)
     }
 
     /// Read-only status of one instance id encoding.
@@ -314,4 +345,18 @@ impl AppHost {
             .collect();
         Node::Map(entries)
     }
+}
+
+/// Refuses the `/instances` stream family, which only the host writes.
+fn reserve_check(name: &str) -> Result<(), AppHostError> {
+    let reserved = name == INSTANCES_STREAM
+        || name
+            .strip_prefix(INSTANCES_STREAM)
+            .is_some_and(|rest| rest.starts_with('/'));
+    if reserved {
+        return Err(AppHostError::ReservedStream {
+            name: name.to_owned(),
+        });
+    }
+    Ok(())
 }

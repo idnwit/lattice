@@ -71,6 +71,11 @@ host.start_instance("demo", iid, 1)?;
 - Directory changes are likewise committed as one root `set` batch whose
   complete root map is projected from host-owned instance slots and validated
   by `instances_registry_v1`.
+- `register_platform_stream` and `commit_platform_stream` let a worker
+  platform stream such as `/workspace` share the host's sync owner, so one
+  sync channel serves it beside `/instances`. Its writer validates every
+  batch; the `/instances` family stays reserved to the host
+  (`AppHostError::ReservedStream`).
 
 ## Reconciliation
 
