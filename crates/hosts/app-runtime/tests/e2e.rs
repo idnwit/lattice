@@ -13,7 +13,7 @@
 mod common;
 
 use common::{World, built_in, demo_iid, press, runtime, workspace};
-use lattice_app_host::{HostAction, InstancePhase, StopReason};
+use lattice_app_host::InstancePhase;
 use lattice_app_package::PackageId;
 use lattice_deck_model::PlacementContent;
 use lattice_demo_common::{KEY_COUNT as DEMO_COUNT, KEY_INCREMENT};
@@ -166,68 +166,5 @@ fn two_sample_instances_coexist_with_independent_state() {
             .desired()
             .contains(&canonical),
         "case=desired"
-    );
-}
-
-// IM-12: closing the last placement of a pane instance closes it. Here the
-// test plays an owner that removes the placement itself; `workspace.rs`
-// drives the same close through `workspace.placement.detach`.
-#[test]
-fn closing_the_last_sample_placement_stops_the_sample_and_keeps_its_package() {
-    let mut world = provisioned();
-    let iid = world.create_ok(APP_ID);
-    let drivers_before = world.worker.drivers.len();
-    world
-        .deck
-        .ingest_workspace(&workspace(&[&iid]))
-        .expect("workspace");
-    world.until("sample-renders", |world| {
-        world.text(0, KEY_COUNT).as_deref() == Some("Count: 0")
-    });
-    assert!(world.worker.drivers.len() > drivers_before, "case=driver");
-
-    // The deck's placement goes away, then the worker learns it was the last.
-    world
-        .deck
-        .ingest_workspace(&workspace(&[]))
-        .expect("empty workspace");
-    // IM-22: a scoped instance never closes with a placement.
-    assert_eq!(
-        world.worker.runtime.last_placement_closed(&demo_iid()),
-        None,
-        "case=scoped-untouched"
-    );
-    assert_eq!(
-        world.worker.runtime.last_placement_closed(&iid),
-        Some(HostAction::Stop {
-            iid: iid.clone(),
-            reason: StopReason::LastPlacementClosed,
-        }),
-        "case=stop"
-    );
-    world.until("record-removed", |world| !world.worker.has_record(&iid));
-    assert!(
-        world
-            .worker
-            .runtime
-            .host()
-            .owner()
-            .state(&instance_state_stream_name(&iid))
-            .is_none(),
-        "case=stream-retired"
-    );
-    world.until("drivers-finish", |world| {
-        world.worker.drivers.len() == drivers_before && !world.deck.is_attached(&iid)
-    });
-    // PP-21: the package stays desired and cached; a new instance runs on it.
-    let canonical = PackageId::parse(CANONICAL_PACKAGE_ID).expect("id");
-    let packages = world.worker.runtime.packages();
-    assert!(packages.desired().contains(&canonical), "case=desired");
-    assert!(packages.cache().get(&canonical).is_some(), "case=cached");
-    let again = world.create_ok(APP_ID);
-    assert_eq!(world.worker.phase(&again), Some(InstancePhase::Running));
-    assert_eq!(
-        world.worker.phase(&demo_iid()),
-        Some(InstancePhase::Running)
     );
 }

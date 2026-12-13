@@ -22,9 +22,10 @@ use lattice_app_package::{
     InstanceMode, Package, PackageError, PackageId, Runner, encode_canonical,
 };
 use lattice_app_package_build::build_package;
+use lattice_app_runtime::{RuntimeError, WorkerRuntime};
 use lattice_package_cache::{CacheError, FsStore, MemoryStore, PackageCache};
 use lattice_sample_package::{APP_ID, CANONICAL_PACKAGE_ID, RUNNER_COMPONENT, VIEWER_COMPONENT};
-use lattice_wasm_engine::WasmEngineError;
+use lattice_wasm_engine::{EngineLimits, WasmEngine, WasmEngineError};
 
 /// A runtime-function-importing component from the wasm-engine fixtures:
 /// it imports `evil`, which v1 never grants (WR-19, WR-20, WA-2).
@@ -240,10 +241,13 @@ fn a_canonical_manifest_carrying_a_capability_section_is_refused() {
 
 /// A random source that fails its first `failures` draws, then yields
 /// distinct nonzero bytes.
+/// A source that answers its first draw, the `/workspace` incarnation,
+/// then fails `failures` draws, then answers.
 fn flaky_entropy(mut failures: u32) -> lattice_app_service::Entropy {
     let mut next = 0_u8;
+    let mut first = true;
     Box::new(move |out| {
-        if failures > 0 {
+        if !std::mem::take(&mut first) && failures > 0 {
             failures -= 1;
             return false;
         }
@@ -253,6 +257,16 @@ fn flaky_entropy(mut failures: u32) -> lattice_app_service::Entropy {
         }
         true
     })
+}
+
+// SP-73: the `/workspace` incarnation comes from the injected source, so a
+// failed source fails construction instead of registering the stream.
+#[test]
+fn a_failed_random_source_fails_construction() {
+    let (cache, _) = PackageCache::open(MemoryStore::new()).expect("cache");
+    let engine = WasmEngine::new(EngineLimits::default()).expect("engine");
+    let built = WorkerRuntime::with_entropy(cache, engine, Box::new(|_| false));
+    assert_eq!(built.err(), Some(RuntimeError::Entropy));
 }
 
 // SP-73: a failed random source defers the reconcile, and the runtime

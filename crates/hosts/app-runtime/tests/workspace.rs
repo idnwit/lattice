@@ -13,8 +13,9 @@ use std::collections::BTreeSet;
 
 use common::{PROJECT, World, built_in, demo_iid, runtime};
 use lattice_app_host::{InstancePhase, ProjectId};
+use lattice_app_package::PackageId;
 use lattice_package_cache::{MemoryStore, PackageCache};
-use lattice_sample_package::APP_ID;
+use lattice_sample_package::{APP_ID, CANONICAL_PACKAGE_ID, KEY_COUNT};
 use lattice_sync_channel::{ReplicaLink, open_replica_channel};
 use lattice_sync_replica::{Phase, Replica, ReplicaConfig};
 use lattice_workspace::{
@@ -150,16 +151,36 @@ fn attach_refuses_a_pane_instance_of_another_project() {
     );
 }
 
+/// Feeds the worker's committed `/workspace` to the deck model.
+fn show_worker_workspace(world: &mut World<MemoryStore>) {
+    let root = world
+        .worker
+        .runtime
+        .host()
+        .owner()
+        .state(WORKSPACE_STREAM)
+        .cloned()
+        .expect("/workspace registered");
+    world.deck.ingest_workspace(&root).expect("valid workspace");
+}
+
 // WSPC-14, IM-12: detaching the last placement of a pane instance closes
-// it; its record and state stream retire, and its package stays.
+// it; its record and state stream retire, its viewer drivers finish, and
+// its package stays (PP-21). The detach is the only IM-12 trigger.
 #[test]
 fn detaching_the_last_placement_stops_the_pane_instance() {
     let mut world = provisioned();
     let iid = sample_in(&mut world, PROJECT);
+    let drivers_before = world.worker.drivers.len();
     let first = tab(&mut world, PROJECT);
     let second = tab(&mut world, PROJECT);
     let a = attach_ok(&mut world, &first, &iid);
     let b = attach_ok(&mut world, &second, &iid);
+    show_worker_workspace(&mut world);
+    world.until("sample-renders", |world| {
+        world.text(0, KEY_COUNT).as_deref() == Some("Count: 0")
+    });
+    assert!(world.worker.drivers.len() > drivers_before, "case=driver");
 
     assert_eq!(detach(&mut world, &a), PlacementDetachResponse::Ok);
     world.settle();
@@ -178,11 +199,19 @@ fn detaching_the_last_placement_stops_the_pane_instance() {
             .is_none(),
         "case=stream-retired"
     );
+    show_worker_workspace(&mut world);
+    world.until("drivers-finish", |world| {
+        world.worker.drivers.len() == drivers_before && !world.deck.is_attached(&iid)
+    });
     assert_eq!(
         detach(&mut world, &b),
         PlacementDetachResponse::Error(WorkspaceError::UnknownPlacement)
     );
-    // PP-21: the package stays, so a new pane instance starts at once.
+    // PP-21: the package stays desired and cached; a new instance runs.
+    let canonical = PackageId::parse(CANONICAL_PACKAGE_ID).expect("id");
+    let packages = world.worker.runtime.packages();
+    assert!(packages.desired().contains(&canonical), "case=desired");
+    assert!(packages.cache().get(&canonical).is_some(), "case=cached");
     let again = sample_in(&mut world, PROJECT);
     assert_eq!(world.worker.phase(&again), Some(InstancePhase::Running));
 }

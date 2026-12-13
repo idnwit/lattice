@@ -5,7 +5,7 @@ use std::future::Future;
 use std::num::NonZeroU64;
 use std::time::{Duration, Instant};
 
-use lattice_app_host::{ActionOutcome, AppHost, HostAction, ProjectId};
+use lattice_app_host::{ActionOutcome, AppHost, ProjectId};
 use lattice_app_package::PackageId;
 use lattice_app_service::{AppService, Entropy, ServicePump};
 use lattice_link_contract::NodeId;
@@ -15,7 +15,6 @@ use lattice_reliable_contract::{ReliableConn, ReliableRecvStream, ReliableSendSt
 use lattice_rpc::{Channel, MethodRouter, RpcConn};
 use lattice_sync_channel::{OwnerChannel, SyncChannelError};
 use lattice_wasm_engine::WasmEngine;
-use lattice_workspace::InstanceId;
 
 use crate::error::RuntimeError;
 use crate::wiring::{StateSchema, Wiring};
@@ -74,26 +73,27 @@ impl<S: PackageStore> WorkerRuntime<S> {
         Self::with_entropy(cache, engine, Box::new(|out| getrandom::fill(out).is_ok()))
     }
 
-    /// Like [`Self::new`], with an injected random source for reconcile
-    /// incarnations; it must be random, never a per-process counter
-    /// (SP-73). A source that fails defers the reconcile (see
-    /// [`Self::pump`]).
+    /// Like [`Self::new`], with an injected random source for the
+    /// `/workspace` and reconcile incarnations; it must be random, never a
+    /// per-process counter (SP-73). A source that fails during a reconcile
+    /// defers it (see [`Self::pump`]).
     ///
-    /// The `/workspace` incarnation always comes from the operating-system
-    /// random source: the workspace is memory-only, so every runtime is a
-    /// fresh owner lifetime (SP-64, SP-88).
+    /// The first draw is the `/workspace` incarnation: the workspace is
+    /// memory-only, so every runtime is a fresh owner lifetime (SP-64,
+    /// SP-88).
     ///
     /// # Errors
     ///
     /// The app host failed to register `/instances` or `/workspace`, or the
-    /// operating-system random source failed.
+    /// random source failed to draw the `/workspace` incarnation.
     pub fn with_entropy(
         cache: PackageCache<S>,
         engine: WasmEngine,
-        entropy: Entropy,
+        mut entropy: Entropy,
     ) -> Result<Self, RuntimeError> {
         let mut apps = AppService::new(AppHost::new()?);
-        let workspace = Workspace::new(apps.host_mut(), workspace_incarnation()?)?;
+        let incarnation = workspace_incarnation(&mut entropy)?;
+        let workspace = Workspace::new(apps.host_mut(), incarnation)?;
         Ok(Self {
             packages: PackageService::new(WorkerPackages::new(cache)),
             apps,
@@ -106,21 +106,6 @@ impl<S: PackageStore> WorkerRuntime<S> {
             backoff: MIN_RETRY_BACKOFF,
             local_work: false,
         })
-    }
-
-    /// The last placement of `iid` closed (IM-12): a pane-mode instance
-    /// closes. Returns the stop applied, or `None` for a scoped instance,
-    /// whose placements never close it (IM-22), or an unknown `iid`.
-    ///
-    /// The record and state stream retire at once (ID-5, SP-104), the
-    /// package stays (PP-21), and [`Self::ready`] resolves so the next
-    /// pump routes the retirement to channels. The runtime's own
-    /// `workspace.placement.detach` applies the same close (WSPC-14); this
-    /// entry point serves an owner that removes placements itself.
-    pub fn last_placement_closed(&mut self, iid: &InstanceId) -> Option<HostAction> {
-        let action = self.apps.host_mut().last_placement_closed(iid);
-        self.local_work |= action.is_some();
-        action
     }
 
     /// Names the state schema of `app_id`; an app without one serves
@@ -306,11 +291,13 @@ const FALLBACK_INCARNATION: NonZeroU64 = NonZeroU64::MAX;
 /// from a working source has odds of 2^-64.
 const MAX_INCARNATION_DRAWS: usize = 4;
 
-/// A fresh random `/workspace` incarnation (SP-64, SP-73).
-fn workspace_incarnation() -> Result<NonZeroU64, RuntimeError> {
+/// A fresh random `/workspace` incarnation from `entropy` (SP-64, SP-73).
+fn workspace_incarnation(entropy: &mut Entropy) -> Result<NonZeroU64, RuntimeError> {
     for _ in 0..MAX_INCARNATION_DRAWS {
         let mut bytes = [0_u8; 8];
-        getrandom::fill(&mut bytes).map_err(|_| RuntimeError::Entropy)?;
+        if !entropy(&mut bytes) {
+            return Err(RuntimeError::Entropy);
+        }
         if let Some(incarnation) = NonZeroU64::new(u64::from_le_bytes(bytes)) {
             return Ok(incarnation);
         }

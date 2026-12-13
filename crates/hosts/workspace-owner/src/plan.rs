@@ -127,9 +127,6 @@ impl WorkspaceOwner {
             .tab_at_mut((s, t))
             .ok_or(WorkspaceError::UnknownPlacement)?
             .placements;
-        if p >= placements.len() {
-            return Err(WorkspaceError::UnknownPlacement);
-        }
         let removed = placements.remove(p);
         let unplaced = (!next.attaches(&removed.instance)).then_some(removed.instance);
         let op = DeltaOp::new(
