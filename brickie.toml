@@ -45,7 +45,7 @@ desc = "Built-in WASM app packages and shared app logic"
 name = "deck"
 members = ["path:bins/deck/"]
 tags = ["bin"]
-desc = "Temporary Linux deck harness composition root with deterministic mock viewer feed"
+desc = "GPUI deck composition root with the temporary in-process demo worker"
 
 [[complexity]]
 bricks = "*"
@@ -129,13 +129,13 @@ reason = "the wasm engine adapter enforces the app runtime contract"
 from = "deck"
 to = "hosts"
 kinds = ["uses"]
-reason = "the temporary Linux harness composes the deck model and NSH adapter host crates"
+reason = "the GPUI deck composes the deck model, session, and GPUI adapter, and its temporary demo worker composes the app service, app host, and wasm engine"
 
 [[rule]]
 from = "deck"
 to = "app-sdk"
 kinds = ["uses"]
-reason = "the deterministic mock feed emits contract view-tree bytes and consumes canonical input-event bytes"
+reason = "the deck fixture workspace uses workspace schema types; deck tests read view-tree nodes and build input events"
 
 [[rule]]
 from = "hosts"
@@ -154,7 +154,7 @@ reason = "app-host tests implement sync schema and validator traits with determi
 from = "deck"
 to = "sync"
 kinds = ["uses"]
-reason = "the temporary harness fixture feed constructs sync state snapshots before the real sync bridge exists"
+reason = "the temporary fixture workspace constructs sync state snapshots until the deck subscribes to /workspace"
 
 [[rule]]
 from = "hosts"
@@ -162,6 +162,18 @@ to = "apps"
 kinds = ["uses"]
 scope = "test"
 reason = "host tests load the committed demo components and its shared logic"
+
+[[rule]]
+from = "deck"
+to = "net"
+kinds = ["uses"]
+reason = "the deck and its temporary demo worker talk RPC over an in-process reliable connection"
+
+[[rule]]
+from = "deck"
+to = "apps"
+kinds = ["uses"]
+reason = "the temporary demo worker and the deck viewer table load the built-in demo package"
 
 [[link]]
 from = "pairing"
@@ -315,25 +327,7 @@ reason = "wasm-engine validates with contract helpers, bounds, and order guards"
 from = "deck"
 to = "hosts/deck-model"
 kinds = ["uses"]
-reason = "the harness owns DeckModel and applies mock snapshots and routed input"
-
-[[link]]
-from = "deck"
-to = "hosts/deck-ui"
-kinds = ["uses"]
-reason = "the harness mounts the generic NSH deck renderer"
-
-[[link]]
-from = "deck"
-to = "app-sdk/view-tree"
-kinds = ["uses"]
-reason = "the deterministic mock viewer encodes nontrivial vocabulary-v0 view trees"
-
-[[link]]
-from = "deck"
-to = "app-sdk/input-events"
-kinds = ["uses"]
-reason = "the mock feed decodes canonical input-event bytes at the temporary host boundary"
+reason = "DeckHost reads ShellFrame, routes ShellInput, and sets the worker link state"
 
 [[link]]
 from = "hosts"
@@ -351,7 +345,7 @@ reason = "app-host owns Owner stream registration and atomic commits"
 from = "hosts"
 to = "app-sdk/view-tree"
 kinds = ["uses"]
-reason = "deck-model applies the VE-29 gate and deck-ui interprets vocabulary-v0 widgets"
+reason = "deck-model applies the VE-29 gate and deck-gpui interprets vocabulary-v0 widgets"
 
 [[link]]
 from = "hosts"
@@ -376,13 +370,13 @@ reason = "app-host unit tests implement ObjectSchema and StreamValidator for scr
 from = "deck"
 to = "app-sdk/workspace"
 kinds = ["uses"]
-reason = "the harness fixture workspace and instance-directory state use workspace schema types"
+reason = "the demo worker and fixture workspace use InstanceId and workspace schema types"
 
 [[link]]
 from = "deck"
 to = "sync/state"
 kinds = ["uses"]
-reason = "the deterministic harness fixtures construct validated sync state nodes"
+reason = "the temporary fixture workspace constructs a validated sync state node"
 
 [[link]]
 from = "hosts"
@@ -416,3 +410,83 @@ to = "apps/demo"
 kinds = ["uses"]
 scope = "test"
 reason = "app-service and deck-session tests use lattice-demo-package and lattice-demo-common"
+
+[[link]]
+from = "deck"
+to = "hosts/deck-gpui"
+kinds = ["uses"]
+reason = "the deck window mounts DeckView and answers its InputSink"
+
+[[link]]
+from = "deck"
+to = "hosts/deck-session"
+kinds = ["uses"]
+reason = "DeckHost owns DeckSession and runs its driver tasks on GPUI executors"
+
+[[link]]
+from = "deck"
+to = "hosts/app-service"
+kinds = ["uses"]
+reason = "the temporary demo worker serves AppService over RPC"
+
+[[link]]
+from = "deck"
+to = "hosts/app-host"
+kinds = ["uses"]
+reason = "the temporary demo worker registers the demo package and starts its singleton instance"
+
+[[link]]
+from = "deck"
+to = "hosts/wasm-engine"
+kinds = ["uses"]
+reason = "the deck compiles the demo viewer and the demo worker compiles the demo runner"
+
+[[link]]
+from = "deck"
+to = "net/rpc"
+kinds = ["uses"]
+reason = "the deck session and demo worker exchange RPC calls and channels"
+
+[[link]]
+from = "deck"
+to = "net/impls"
+kinds = ["uses"]
+reason = "the temporary demo worker connects through a lattice-reliable-memory pair"
+
+[[link]]
+from = "deck"
+to = "net/reliable"
+kinds = ["uses"]
+reason = "the demo worker closes the connection on failure with a CloseReason"
+
+[[link]]
+from = "deck"
+to = "net/link"
+kinds = ["uses"]
+reason = "the in-process pair names both ends with NodeIds"
+
+[[link]]
+from = "deck"
+to = "apps/demo"
+kinds = ["uses"]
+reason = "the deck and demo worker load the demo package; tests read demo view keys"
+
+[[link]]
+from = "deck"
+to = "app-sdk/view-tree"
+kinds = ["uses"]
+scope = "test"
+reason = "the binary test reads the rendered demo count text node"
+
+[[link]]
+from = "deck"
+to = "app-sdk/input-events"
+kinds = ["uses"]
+scope = "test"
+reason = "the capture test builds a canonical press input"
+
+[[link]]
+from = "deck"
+to = "sync/channel"
+kinds = ["uses"]
+reason = "the temporary demo worker runs the OwnerChannel drivers AppService returns"
