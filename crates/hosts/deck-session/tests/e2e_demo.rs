@@ -41,6 +41,7 @@ use lattice_demo_package::{
     APP_ID, CANONICAL_PACKAGE_ID, PACKAGE_BYTES, RUNNER_COMPONENT, SCHEMA_VERSION,
     VIEWER_COMPONENT, demo_registry,
 };
+use lattice_reliable_contract::CloseReason;
 use lattice_reliable_memory::{MemoryConn, MemoryRecvStream, MemorySendStream};
 use lattice_rpc::{Incoming, MethodRouter, RpcConn, RpcError};
 use lattice_wasm_engine::{EngineLimits, WasmEngine};
@@ -62,6 +63,7 @@ struct Worker {
     service: AppService,
     methods: Rc<MethodRouter<MemorySendStream>>,
     incoming: mpsc::Receiver<Incoming<MemorySendStream, MemoryRecvStream>>,
+    incoming_tx: mpsc::Sender<Incoming<MemorySendStream, MemoryRecvStream>>,
     /// Methods of accepted calls outside the `pkg` namespace.
     seen: Vec<String>,
     /// Package ids of every `pkg.get` call.
@@ -111,23 +113,24 @@ impl Worker {
         });
         let (incoming_tx, incoming) = mpsc::channel(16);
         let to_deck = RpcConn::new(rpc.conn().clone());
-        let accept: Task = Box::pin(async move {
-            while let Ok(next) = rpc.accept().await {
-                if incoming_tx.send(next).await.is_err() {
-                    return;
-                }
-            }
-        });
+        let accept = accept_into(rpc, incoming_tx.clone());
         Self {
             service,
             methods: Rc::new(methods),
             incoming,
+            incoming_tx,
             seen: Vec::new(),
             gets,
             offers,
             to_deck,
             tasks: vec![accept],
         }
+    }
+
+    /// Serves a new deck connection with the same service and state.
+    fn attach(&mut self, rpc: RpcConn<MemoryConn>) {
+        self.to_deck = RpcConn::new(rpc.conn().clone());
+        self.tasks.push(accept_into(rpc, self.incoming_tx.clone()));
     }
 
     fn step(&mut self) {
@@ -162,12 +165,27 @@ impl Worker {
     }
 }
 
+/// Forwards every accepted call and channel of `rpc` into `sink`.
+fn accept_into(
+    rpc: RpcConn<MemoryConn>,
+    sink: mpsc::Sender<Incoming<MemorySendStream, MemoryRecvStream>>,
+) -> Task {
+    Box::pin(async move {
+        while let Ok(next) = rpc.accept().await {
+            if sink.send(next).await.is_err() {
+                return;
+            }
+        }
+    })
+}
+
 struct World {
     deck: DeckSession<MemoryConn>,
     deck_rpc: RpcConn<MemoryConn>,
     /// The deck host's router for calls the worker opens: `pkg.get`.
     deck_methods: Rc<MethodRouter<MemorySendStream>>,
     deck_incoming: mpsc::Receiver<Incoming<MemorySendStream, MemoryRecvStream>>,
+    deck_incoming_tx: mpsc::Sender<Incoming<MemorySendStream, MemoryRecvStream>>,
     deck_tasks: Vec<Task>,
     worker: Worker,
 }
@@ -205,22 +223,30 @@ impl World {
         let mut methods = MethodRouter::new();
         embedded.register(&mut methods);
         let accepting = RpcConn::new(deck_rpc.conn().clone());
-        let (incoming_tx, deck_incoming) = mpsc::channel(16);
-        let accept: Task = Box::pin(async move {
-            while let Ok(next) = accepting.accept().await {
-                if incoming_tx.send(next).await.is_err() {
-                    return;
-                }
-            }
-        });
+        let (deck_incoming_tx, deck_incoming) = mpsc::channel(16);
+        let accept = accept_into(accepting, deck_incoming_tx.clone());
         Self {
             deck: session_with(deck_rpc, viewers),
             deck_rpc: probe,
             deck_methods: Rc::new(methods),
             deck_incoming,
+            deck_incoming_tx,
             deck_tasks: vec![accept],
             worker: Worker::new(worker_rpc, serve, package_id),
         }
+    }
+
+    /// Closes the connection and rebinds the deck on a new one to the same
+    /// worker, as an RL-15 re-dial delivers it (RC rebuild steps).
+    fn reconnect(&mut self) {
+        self.deck_rpc.close(CloseReason::Done);
+        let (deck_rpc, worker_rpc) = memory_pair();
+        self.worker.attach(worker_rpc);
+        let accepting = RpcConn::new(deck_rpc.conn().clone());
+        self.deck_tasks
+            .push(accept_into(accepting, self.deck_incoming_tx.clone()));
+        self.deck_rpc = RpcConn::new(deck_rpc.conn().clone());
+        self.deck.rebind(deck_rpc);
     }
 
     /// One `pkg.get` the worker sends to the deck (PP-45).
@@ -359,6 +385,34 @@ fn demo_round_trips_from_deck_press_to_worker_commit_and_back() {
 }
 
 /// Viewer sources that know the demo state schema but hold no package.
+// RC-11: shown state survives the rebind; RC step 2 re-offers the embedded
+// package; an intent round-trips over the new connection.
+#[test]
+fn a_rebind_keeps_shown_state_and_round_trips_on_the_new_connection() {
+    let mut world = World::new();
+    world.until("first-frame", |world| {
+        shown_count(&world.deck).as_deref() == Some("Count: 0")
+    });
+    world.deck.input(press(KEY_INCREMENT)).expect("press");
+    world.until("count-1", |world| {
+        shown_count(&world.deck).as_deref() == Some("Count: 1")
+    });
+    assert_eq!(world.offers().len(), 1, "case=first-offer");
+
+    world.reconnect();
+    assert_eq!(
+        shown_count(&world.deck).as_deref(),
+        Some("Count: 1"),
+        "case=kept-until-confirmed"
+    );
+    world.deck.input(press(KEY_INCREMENT)).expect("press again");
+    world.until("count-2", |world| {
+        shown_count(&world.deck).as_deref() == Some("Count: 2")
+    });
+    assert_eq!(world.offers().len(), 1, "case=re-offered");
+    assert_eq!(world.worker.tip(), Some(2), "case=two-commits");
+}
+
 fn schema_only(timer: FetchTimer) -> ViewerPackages {
     let mut viewers = viewer_packages(timer);
     viewers.register_schema(APP_ID, DEMO_SCHEMA);

@@ -32,6 +32,13 @@ one-shot replies are the only way back.
   `/instances` subscription task, and the `pkg.inventory` offer of the
   embedded packages only (PP-12, PP-58). `into_viewers()` hands the sources
   back, so the next connection fetches no cached package again (PP-65).
+- `rebind(rpc)` rebuilds the binding on the next connection to the same
+  worker (`docs/specs/ui/06-reconnect.md`): it drops the old connection's
+  unstarted tasks, fetches, and waiting intents (RC-10, reported as
+  `intent.reset`), offers the embedded packages again, and reopens
+  `/instances` and every state subscription with the retained replicas,
+  so each resumes from its watermark (RC-8) and shown content stays until
+  new state is confirmed (RC-11).
 - `ingest_workspace` and `set_link` feed the model; `frame()` projects it.
   Workspace placements and directory records decide which instances get a
   viewer (`DeckModel::needs_viewer`).
@@ -118,8 +125,9 @@ retried (WH-49).
 
 ## Current limitations
 
-- A closed state or directory link is not reopened; resubscription timing is
-  deck policy (WH-30, WH-31) and lands with reconnect handling.
+- On a live connection a closed directory link is not reopened; a closed
+  state link resubscribes per WH-30 and WH-31. `rebind` reopens both on the
+  next connection.
 - `/workspace` is not subscribed; hosts ingest it themselves.
 - The deck cache lives in memory inside `ViewerPackages`; persistence across
   deck restarts is an open PP question. The session accepts no calls; the

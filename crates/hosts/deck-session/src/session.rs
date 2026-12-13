@@ -1,6 +1,7 @@
 //! The deck session owner: model, directory replica, and attached instances.
 
 mod attach;
+mod rebind;
 
 use std::collections::BTreeMap;
 use std::task::{Context, Poll};
