@@ -1,4 +1,4 @@
-exports = ["node", "wasm-engine", "app-host", "deck-model", "deck-bridge", "app-service", "deck-session", "deck-gpui"]
+exports = ["node", "wasm-engine", "app-host", "deck-model", "deck-bridge", "app-service", "deck-session", "deck-gpui", "package-cache"]
 [[brick]]
 name = "node"
 members = ["path:node/"]
@@ -50,6 +50,11 @@ desc = "Deck binding of the deck model and per-instance bridges to sync replicas
 name = "deck-gpui"
 members = ["path:deck-gpui/"]
 desc = "GPUI adapter: generated tokens, generic v0 view-tree rendering, desktop chrome, and pane states"
+
+[[brick]]
+name = "package-cache"
+members = ["path:package-cache/"]
+desc = "Worker package cache: verified content-addressed install, PP-41 bounds, and a durable filesystem store"
 
 [[rule]]
 from = "deck-bridge"
