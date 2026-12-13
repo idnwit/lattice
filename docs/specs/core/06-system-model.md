@@ -54,11 +54,11 @@ The concrete payload, validation, persistence, and CLI contract behind this sect
 - SM-12. Setup needs no open ports, copied SSH keys, or manual forwarding.
 - SM-25. The deck is always the dialer: workers never initiate connections to decks, and the worker needs no deck chains; an empty worker-side deck pin is inbound-only, not a dial candidate set.
 - SM-26. Both manual copy directions use the versioned JSON peer payload owned by [07-pairing.md](07-pairing.md).
-- SM-27. Payload validation, pinning, and the `config.toml` peer schema are owned by [07-pairing.md](07-pairing.md).
+- SM-27. Payload validation is owned by [07-pairing.md](07-pairing.md), and pinning and the `config.toml` peer schema by [07-pairing-config.md](07-pairing-config.md).
 - SM-28. The pairing CLI contract is owned by [07-pairing.md](07-pairing.md).
-- SM-29. The pinned-peer set persists in the node's `config.toml` per [07-pairing.md](07-pairing.md).
+- SM-29. The pinned-peer set persists in the node's `config.toml` per [07-pairing-config.md](07-pairing-config.md).
 - SM-30. Runtime-learned chain updates are connectivity state and never rewrite the pinned pairing entry.
-- SM-31. Node role, advertised chains, and the pinned-peer set come from `config.toml` per [07-pairing.md](07-pairing.md), and pairing changes apply at node start.
+- SM-31. Node role, advertised chains, and the pinned-peer set come from `config.toml` per [07-pairing-config.md](07-pairing-config.md), and pairing changes apply at node start.
 
 ## A session's lifecycle
 

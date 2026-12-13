@@ -1,9 +1,9 @@
 # 07 — Pairing
 
 Status: draft
-Owns: the peer payload format, validation, pinned-peer persistence, the minimal node configuration pairing needs, and the development pairing CLI contract.
+Owns: the peer payload format, its validation, the development pairing CLI contract, and the pairing error classes.
 
-Abstract: pairing is how two nodes come to trust each other, composed from the identity of [01-connectivity.md](01-connectivity.md) and the pinning rules of [06-system-model.md](06-system-model.md). This spec owns the concrete artifacts: one versioned JSON peer payload, its validation, the `config.toml` schema, and the minimal CLI shape for the proof-of-concept. Product UX beyond the CLI is not owned here.
+Abstract: pairing is how two nodes come to trust each other, composed from the identity of [01-connectivity.md](01-connectivity.md) and the pinning rules of [06-system-model.md](06-system-model.md). This spec owns the concrete artifacts: one versioned JSON peer payload, its validation, and the minimal CLI shape for the proof-of-concept. The `config.toml` schema, data dir, and pin persistence live in [07-pairing-config.md](07-pairing-config.md). Product UX beyond the CLI is not owned here.
 
 ```mermaid
 flowchart LR
@@ -36,40 +36,6 @@ One JSON object, carried as text through both manual copies of pairing.
 - PAIR-11: Text too malformed to parse as one bounded JSON object is a `pair.json` error.
 - PAIR-12: A payload whose `peer_id` equals the local node's own peer id is rejected as `pair.self`.
 
-## Node configuration
-
-Minimal proof-of-concept `config.toml` surface; not a general configuration spec.
-
-- PAIR-13: `[node] role` is exactly `"worker"` or `"deck"` and decides the node's role.
-- PAIR-14: `[node] chains` is a list of at most `MAX_CONFIG_CHAINS` bare chains the node advertises, nonempty for a worker, and optional `[node] name` follows the `name` rules of PAIR-10.
-- PAIR-15: The data dir is the global `--data-dir` when present, otherwise `$LATTICE_DATA_DIR`, otherwise `$XDG_DATA_HOME/lattice` or `~/.local/share/lattice` on Linux and `~/Library/Application Support/lattice` on macOS; the chosen path is the exact data directory.
-- PAIR-16: A `config.toml` that fails to parse or violates this schema, including peer entries unusable for the local role, is a `config.parse` error and the node refuses to start.
-
-## Pinning and persistence
-
-- PAIR-17: A node pins the peer in `config.toml` before any packet flows to or from that peer.
-- PAIR-18: Persisting the pin is atomic: the new `config.toml` is written to a temporary file in the same directory and renamed over the old one, fully written before the pin takes effect.
-- PAIR-19: The pinned set lives in `config.toml` as `[[peers]]` entries, each carrying `peer_id`, optional `name`, and `addresses`.
-- PAIR-20: A duplicate `peer_id` across entries is rejected when the config loads as `config.duplicate`.
-- PAIR-21: Re-pairing an already pinned peer updates its `name` and `addresses` while preserving the pin.
-- PAIR-22: The node's own private identity key is never stored in `config.toml`.
-- PAIR-23: The private identity key lives in an owner-only key file in the node data dir; the exact filename is `IDENTITY_KEY_FILE`, a code const.
-- PAIR-24: The identity key is created on first use with owner-only file permissions, and a Unix file with looser permissions is an `identity.io` failure.
-- PAIR-25: A corrupt or malformed identity key fails explicitly as `identity.corrupt`; the node never silently regenerates it.
-- PAIR-26: Runtime-learned chain updates never rewrite pinned entries; see [06-system-model.md](06-system-model.md) SM-30.
-
-```toml
-[node]
-role = "worker"
-name = "work worker"
-chains = ["chain", "…"]
-
-[[peers]]
-peer_id = "…"
-name = "work laptop"
-addresses = ["peer_id@chain", "…"]
-```
-
 ## Development CLI
 
 Minimal proof-of-concept shape; not the final product UX. The development CLI binary is `lattice`, whatever the crate or package name.
@@ -78,7 +44,7 @@ Minimal proof-of-concept shape; not the final product UX. The development CLI bi
 |---|---|
 | `lattice init --role worker\|deck [--chain chain]...` | creates a minimal config when absent |
 | `lattice pair` | prints the node's own payload as JSON text |
-| `lattice pair add <json>` | validates the payload, pins the peer, persists per PAIR-18 |
+| `lattice pair add <json>` | validates the payload, pins the peer, persists per PAIR-18 of [07-pairing-config.md](07-pairing-config.md) |
 
 - PAIR-27: `lattice pair` emits compact JSON in the fixed field order `version`, `peer_id`, optional `name`, `addresses`, followed by exactly one newline.
 - PAIR-28: `lattice pair` embeds the local peer id into the configured bare chains to form the `peer_id@chain` address entries.
@@ -110,8 +76,6 @@ Minimal proof-of-concept shape; not the final product UX. The development CLI bi
 | Constant | Meaning | Value |
 |---|---|---|
 | `MAX_PAIR_PAYLOAD_BYTES` | largest accepted payload text | code const |
-| `MAX_CONFIG_CHAINS` | largest advertised chain count in one configuration, keeping the rendered payload within `MAX_PAIR_PAYLOAD_BYTES` | code const |
-| `IDENTITY_KEY_FILE` | filename of the owner-only identity key file | code const |
 
 ## Open questions
 
