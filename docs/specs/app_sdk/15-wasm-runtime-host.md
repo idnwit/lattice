@@ -31,6 +31,7 @@ Abstract: this child of [15-wasm-runtime.md](15-wasm-runtime.md) defines how the
 - WH-25: After a failed intent transaction, re-instantiation performs recovery rather than retrying that intent.
 - WH-26: Initialization and recovery retries are bounded by `MAX_CONSECUTIVE_RUNNER_FAILURES` of the parent.
 - WH-34: A guest error in `init` or `load` fails that transaction before `state` runs.
+- WH-43: A start failure after tip-0 registration, including a failed initialization success hook or a failed commit of the `running` directory record, is a host failure outside guest error classes: the host discards the component, charges no guest failure count, retries nothing, removes the instance state stream so its incarnation retires and no committed state remains, and marks the instance `failed`.
 
 ## Pre-initial-state window
 
