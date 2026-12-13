@@ -267,7 +267,6 @@ impl World {
 }
 
 #[test]
-#[ignore = "RED: the deck session ignores render traps (WR-49)"]
 fn viewer_render_trap_fails_only_its_placement() {
     let mut world = World::new();
     world.until_demo_shows("Count: 0");
