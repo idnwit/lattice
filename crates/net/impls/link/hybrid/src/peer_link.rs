@@ -53,6 +53,10 @@ where
         self.engine().state(peer)
     }
 
+    fn rtt(&self, peer: NodeId) -> Option<Duration> {
+        self.engine().rtt(peer)
+    }
+
     fn handle(&mut self, now: Duration, input: LinkInput) {
         match input {
             // IoReady carries the owner's current monotonic time too: feeding

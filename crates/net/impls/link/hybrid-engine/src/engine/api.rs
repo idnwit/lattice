@@ -241,6 +241,16 @@ impl HybridEngine {
         })
     }
 
+    /// Smoothed RTT of the peer's selected chain (CX-21, CX-68).
+    ///
+    /// Absent while no chain is selected or the selected chain has no
+    /// pong sample yet.
+    #[must_use]
+    pub fn rtt(&self, peer: NodeId) -> Option<Duration> {
+        let entry = self.peers.get(&peer)?;
+        entry.meas.get(&entry.selected?)?.smoothed()
+    }
+
     /// The peer's last published connection state.
     #[must_use]
     pub fn state(&self, peer: NodeId) -> Option<PeerState> {

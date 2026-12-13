@@ -2461,6 +2461,36 @@ fn ping_cadence_pong_same_route_and_rtt_measurement() {
     assert!(a.poll_output().is_none(), "case=period_respected");
 }
 
+// CX-68: `rtt` is the selected chain's smoothed RTT, absent before a sample.
+#[test]
+fn rtt_reports_the_selected_chain_smoothed_rtt() {
+    let (mut a, a_addr, mut b, b_addr) = direct_pair();
+    let b_id = b.local_id();
+    while a.poll_output().is_some() {}
+    while b.poll_output().is_some() {}
+    timer(&mut a, 100);
+    let ping = next_transmit(&mut a);
+    assert_eq!(a.rtt(b_id), None, "case=no_sample_yet");
+    b.handle(HybridInput::Datagram {
+        from: a_addr,
+        bytes: ping,
+    });
+    let pong = next_transmit(&mut b);
+    timer(&mut a, 160);
+    a.handle(HybridInput::Datagram {
+        from: b_addr,
+        bytes: pong,
+    });
+    assert_eq!(a.path(b_id), Some(PathKind::Direct), "case=selected");
+    assert_eq!(
+        a.rtt(b_id),
+        Some(Duration::from_millis(60)),
+        "case=smoothed"
+    );
+    let stranger = NodeKey::from_seed([99; 32]).node_id();
+    assert_eq!(a.rtt(stranger), None, "case=unknown_peer");
+}
+
 #[test]
 fn pong_seq_must_match_pending_on_the_arrival_chain() {
     let (mut a, a_addr, mut b, b_addr) = direct_pair();

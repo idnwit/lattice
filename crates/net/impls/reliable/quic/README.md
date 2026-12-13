@@ -79,6 +79,7 @@ impl PeerLink for StubLink {
     fn send(&mut self, _: Duration, _: NodeId, _: &[u8]) {}
     fn path(&self, _: NodeId) -> Option<PathKind> { None }
     fn state(&self, _: NodeId) -> Option<PeerState> { None }
+    fn rtt(&self, _: NodeId) -> Option<Duration> { None }
     fn handle(&mut self, _: Duration, _: LinkInput) {}
     fn poll_output(&mut self) -> Option<LinkOutput> { None }
     fn deadline(&self) -> Option<Duration> { None }
