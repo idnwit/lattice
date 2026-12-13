@@ -3,7 +3,7 @@
 Status: draft
 Owns: built-in package identity, transfer from paired decks, worker cache durability, and version selection for v1.
 
-Abstract: workers ship no app packages. Built-in packages are embedded in decks, provisioned automatically to paired workers, and cached durably so eager scoped reconciliation does not depend on a later user open. Packages are immutable content-addressed WASM bundles. The manifest lives in [12-package-manifest.md](12-package-manifest.md), and the `pkg` method payloads in [12-package-rpc.md](12-package-rpc.md).
+Abstract: workers ship no app packages. Built-in packages are embedded in decks, provisioned automatically to paired workers, and cached durably so eager scoped reconciliation does not depend on a later user open. Packages are immutable content-addressed WASM bundles. The manifest lives in [12-package-manifest.md](12-package-manifest.md), the `pkg` method payloads in [12-package-rpc.md](12-package-rpc.md), and deck viewer resolution in [12-package-viewer.md](12-package-viewer.md).
 
 ```mermaid
 sequenceDiagram
@@ -56,16 +56,14 @@ sequenceDiagram
 
 ## Deck viewer availability
 
-- PP-22: Decks embed built-in viewer modules.
-- PP-23: A deck lacking a viewer may fetch the selected package from the worker by hash.
-- PP-24: Viewer fetch never causes the worker to treat a package as desired.
+Decks embed built-in viewers, fetch missing ones by hash, and keep a deck cache; PP-22 through PP-24 and PP-46 through PP-50 live in [12-package-viewer.md](12-package-viewer.md).
 
 ## Module identity
 
 - PP-25: The manifest records the WIT package id and version used by WR-4 of [15-wasm-runtime.md](15-wasm-runtime.md); component bytes need not carry that identity.
 - PP-26: The module file name `viewer.wasm` targets the `viewer` world, and the module file name `runner.wasm` targets the `runner` world.
 - PP-27: A host takes the application id, application version, WIT package id and version, and module bytes only from verified canonical package bytes.
-- PP-28 to PP-31: removed in R5, replaced by PP-46 through PP-49.
+- PP-28 to PP-31: removed in R5, replaced by PP-46 through PP-49 of [12-package-viewer.md](12-package-viewer.md).
 
 ## Canonical package bytes
 
@@ -100,20 +98,6 @@ sequenceDiagram
 - PP-43: The deck offers its inventory through `pkg.inventory`.
 - PP-44: Each new inventory replaces the worker's desired inventory, so the latest wins.
 - PP-45: The worker requests each missing package of its current desired inventory from the deck through `pkg.get`, and discards bytes whose package a newer inventory dropped.
-
-## Viewer resolution
-
-| Directory record `package` | Deck behavior |
-|---|---|
-| Embedded in the deck | Attach that package's viewer |
-| Not embedded | Fetch the package from the worker per PP-23, then attach its viewer |
-| Fetch fails or verification fails | Render the unavailable placeholder and attach no viewer |
-
-- PP-46: The deck selects a viewer by the directory record's package identifier.
-- PP-47: Viewer selection never synchronizes to the worker.
-- PP-48: A package the deck cannot obtain and verify renders the unavailable placeholder.
-- PP-49: The deck fetches a missing viewer package through `pkg.get`.
-- PP-50: A worker serves `pkg.get` only for a package it currently selects or desires.
 
 ## Open questions
 
