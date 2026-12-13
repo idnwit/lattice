@@ -500,6 +500,61 @@ fn simultaneous_dial_resolves_to_one_usable_connection() {
     assert_eq!(&buf[..n], b"winner", "case=winner_stream");
 }
 
+// RL-27: a second connect during an in-flight dial resolves with the
+// connection the duplicate resolution keeps, on both sides.
+#[test]
+fn a_second_connect_during_a_simultaneous_dial_resolves() {
+    let (mut a, mut b, a_id, b_id) = pair(1, 2);
+    let mut now = Duration::ZERO;
+    let ha = a.handle();
+    let hb = b.handle();
+    let mut futures = [
+        Box::pin(ha.connect(b_id)),
+        Box::pin(hb.connect(a_id)),
+        Box::pin(ha.connect(b_id)),
+        Box::pin(hb.connect(a_id)),
+    ];
+    let mut done: [Option<_>; 4] = [None, None, None, None];
+    while done.iter().any(Option::is_none) {
+        for (future, slot) in futures.iter_mut().zip(done.iter_mut()) {
+            if slot.is_none()
+                && let Poll::Ready(result) = poll_once(future)
+            {
+                *slot = Some(result);
+            }
+        }
+        now = now.saturating_add(Duration::from_millis(20));
+        pump_pair(&mut a, &mut b, now, 2);
+        assert!(now <= Duration::from_secs(5), "case=connects_hang");
+    }
+    for (index, result) in done.into_iter().flatten().enumerate() {
+        assert!(result.is_ok(), "case=connect_{index}_ok");
+    }
+}
+
+// RL-27: connects that join a first dial share its outcome.
+#[test]
+fn connects_joining_a_failed_first_dial_all_fail_unreachable() {
+    let (mut a, _b, _a_id, b_id) = pair(27, 28);
+    let mut now = Duration::ZERO;
+    let ha = a.handle();
+    let mut first = Box::pin(ha.connect(b_id));
+    assert!(poll_once(&mut first).is_pending(), "case=dialing");
+    a.drive(now);
+    let mut second = Box::pin(ha.connect(b_id));
+    assert!(poll_once(&mut second).is_pending(), "case=joined");
+    drive_alone(&mut a, &mut now, HANDSHAKE_TIMEOUT.saturating_mul(2));
+    for (name, future) in [("first", &mut first), ("second", &mut second)] {
+        assert!(
+            matches!(
+                poll_once(future),
+                Poll::Ready(Err(lattice_reliable_contract::ReliableError::Unreachable))
+            ),
+            "case={name}_unreachable"
+        );
+    }
+}
+
 fn transfer_force(a: &mut ReliableQuic<MemoryLink>, b: &mut ReliableQuic<MemoryLink>) {
     let a_id = a.local_id();
     let b_id = b.local_id();

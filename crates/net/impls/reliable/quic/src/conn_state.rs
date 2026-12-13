@@ -59,6 +59,8 @@ pub(crate) struct ConnState {
     pub(crate) attributed: NodeId,
     pub(crate) peer: Option<NodeId>,
     pub(crate) dialed: bool,
+    /// An RL-15 re-dial attempt rather than a dial a connect started.
+    pub(crate) redialed: bool,
     pub(crate) established: bool,
     pub(crate) ready: bool,
     pub(crate) lost: Option<ReliableError>,
@@ -84,6 +86,7 @@ impl ConnState {
             attributed,
             peer: None,
             dialed,
+            redialed: false,
             established: false,
             ready: false,
             lost: None,

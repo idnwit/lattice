@@ -539,6 +539,28 @@ mod tests {
         assert_eq!(count, 2, "case=never_lost");
     }
 
+    fn redial_waiting(core: &QuicCore<StubLink>) -> usize {
+        core.redial_waiters.values().map(Vec::len).sum()
+    }
+
+    // A connect cancelled while it waits for a re-dial is forgotten, so a
+    // dead peer never accumulates cancelled connects.
+    #[test]
+    fn cancelled_redial_waiters_are_pruned_on_push_and_tick() {
+        let now = Duration::ZERO;
+        let mut core = core(1);
+        let (_id, peer) = identity(2);
+        core.wanted.insert(peer);
+        for _ in 0..8 {
+            let (reply, receiver) = tokio::sync::oneshot::channel();
+            core.connect_command(now, peer, reply);
+            drop(receiver);
+        }
+        assert_eq!(redial_waiting(&core), 1, "case=pruned_on_push");
+        core.drive(now);
+        assert_eq!(redial_waiting(&core), 0, "case=pruned_on_tick");
+    }
+
     #[test]
     fn crypto_transport_errors_map_to_auth_only_while_dialing() {
         let error = ConnectionError::TransportError(quinn_proto::TransportError {

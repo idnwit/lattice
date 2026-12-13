@@ -65,6 +65,11 @@ impl<L: PeerLink> QuicCore<L> {
             .iter()
             .filter_map(|(peer, deadline)| (*deadline <= now).then_some(*peer))
             .collect();
+        // Connects cancelled while waiting for a re-dial never accumulate.
+        self.redial_waiters.retain(|_, waiters| {
+            waiters.retain(|waiter| !waiter.is_closed());
+            !waiters.is_empty()
+        });
         for peer in due {
             self.redial.remove(&peer);
             let live = self
@@ -74,9 +79,16 @@ impl<L: PeerLink> QuicCore<L> {
             if live || self.shutdown || !self.wanted.contains(&peer) {
                 continue;
             }
-            if self.start_connect(peer, now).is_err() {
-                self.redial
-                    .insert(peer, now.saturating_add(REDIAL_INTERVAL));
+            match self.start_connect(peer, now) {
+                Ok(key) => {
+                    if let Some(state) = self.conns.get_mut(&key) {
+                        state.redialed = true;
+                    }
+                }
+                Err(_) => {
+                    self.redial
+                        .insert(peer, now.saturating_add(REDIAL_INTERVAL));
+                }
             }
         }
     }
@@ -305,6 +317,8 @@ impl<L: PeerLink> QuicCore<L> {
         if let Some(state) = self.conns.get_mut(&loser) {
             moved.append(&mut state.dialers);
         }
+        // RL-27: connects waiting for a re-dial take the surviving connection too.
+        moved.extend(self.redial_waiters.remove(&peer).unwrap_or_default());
         if let Some(state) = self.conns.get_mut(&winner) {
             state.dialers.append(&mut moved);
             if !state.established {
