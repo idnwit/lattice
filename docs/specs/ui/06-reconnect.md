@@ -48,6 +48,7 @@ Every channel and call of the old connection is gone per RPC-31 of [../core/03-r
 - RC-10: Intents queued on the old connection are never re-sent on the new one, matching the input-loss report of [03-feedback.md](03-feedback.md).
 - RC-11: Viewers keep their last confirmed state on screen until the rebuilt replica confirms new state (WS-22).
 - RC-12: A rebuild step that fails on a live connection resets that connection, so recovery runs through RL-15.
+- RC-22: Any re-subscription of a closed state channel, during the outage or after it, reuses the retained replica unless SP-115 failed it, so viewer input never waits on a fresh snapshot.
 
 ## Presentation
 
