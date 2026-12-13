@@ -59,7 +59,16 @@ impl NodeRuntime {
     /// are installed in the sans-IO engine before the engine is attached to
     /// UDP or QUIC can emit or admit peer payload.
     pub fn start(options: &NodeOptions) -> Result<NodeHandle, NodeError> {
-        let config = load_config(options.data_dir())?;
+        Self::start_with_config(options, load_config(options.data_dir())?)
+    }
+
+    /// Like [`Self::start`], from a startup snapshot the caller already
+    /// loaded from `options`' data directory, so one process reads
+    /// `config.toml` once (LD-5). The file is not read again.
+    pub fn start_with_config(
+        options: &NodeOptions,
+        config: Config,
+    ) -> Result<NodeHandle, NodeError> {
         let key = load_or_create_identity(options.data_dir())?;
         let relay = match options.relay() {
             Relay::Explicit(relay) => Some(relay),

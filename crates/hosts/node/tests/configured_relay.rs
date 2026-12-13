@@ -76,3 +76,28 @@ fn a_configured_relay_receives_registration_and_an_absent_one_none() {
         assert_eq!(heard, configured, "case=configured_{configured}");
     }
 }
+
+// LD-5: a caller that already holds the startup snapshot hands it over;
+// the node never reads config.toml again.
+#[test]
+fn a_given_snapshot_is_used_without_reading_the_file() {
+    let dir = tempfile::tempdir().expect("dir");
+    load_or_create_identity(dir.path()).expect("identity");
+    let relay = UdpSocket::bind(loopback(0)).expect("fake relay");
+    let port = free_port();
+    write_config(
+        dir.path(),
+        port,
+        Some(relay.local_addr().expect("relay addr")),
+    );
+    let snapshot = lattice_pairing::load_config(dir.path()).expect("snapshot");
+    std::fs::remove_file(dir.path().join(CONFIG_FILE)).expect("drop file");
+    let mut node = NodeRuntime::start_with_config(
+        &NodeOptions::configured(dir.path().to_path_buf(), loopback(port)),
+        snapshot,
+    )
+    .expect("start from snapshot");
+    let heard = hears(&relay, Duration::from_millis(1_500));
+    node.shutdown().expect("shutdown");
+    assert!(heard, "case=snapshot relay used");
+}
