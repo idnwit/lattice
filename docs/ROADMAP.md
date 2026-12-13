@@ -212,6 +212,8 @@ Current state: done. `lattice-app-runtime` composes `lattice-package-service` pr
 
 Goal: one complete product slice proves the platform end to end.
 
+Contract stack: [specs/operations/04-relay.md](specs/operations/04-relay.md), [specs/operations/05-latticed.md](specs/operations/05-latticed.md), [specs/operations/02-logs.md](specs/operations/02-logs.md), [specs/core/07-pairing-config.md](specs/core/07-pairing-config.md), [specs/ui/06-reconnect.md](specs/ui/06-reconnect.md), and [architecture/17-dev-compose.md](architecture/17-dev-compose.md).
+
 | Step | Scope | Done when |
 |---|---|---|
 | R6.1 | Relay binary | A relay runs with configuration, structured logs, and bounded state |
