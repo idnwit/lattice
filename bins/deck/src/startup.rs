@@ -1,31 +1,44 @@
-//! Deck startup: the data dir, the pinned worker, and the node uplink.
+//! Deck startup: the data dir, the pinned workers, and the node uplinks.
 //!
-//! The deck reads the `config.toml` that `lattice pair` wrote (PAIR-15,
-//! PAIR-19), starts one `lattice-node`, and dials its pinned worker.
+//! The deck reads the `config.toml` that `lattice pair` or the deck's own
+//! add-worker surface wrote (PAIR-15, PAIR-19), starts one `lattice-node`, and
+//! binds every pinned worker independently.
 
 use std::error::Error;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
+use lattice_deck_model::WorkerId;
 use lattice_link_contract::NodeId;
-use lattice_node::{NodeConn, NodeDialer, NodeHandle, NodeOptions, NodeRuntime};
+use lattice_node::{NodeOptions, NodeRuntime};
 use lattice_pairing::{Config, Role, load_config};
-use lattice_reliable_contract::ReliableError;
-use lattice_reliable_quic::QuicConn;
-use lattice_rpc::RpcError;
 
-use crate::uplink::{DialFailure, DialFuture, Uplink};
+use crate::io::NodeIo;
 
 /// Characters of the peer id a worker without a pinned name shows.
 const SHORT_ID_LEN: usize = 12;
 
-/// The pinned worker the deck binds to.
+/// One pinned worker the deck binds to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PinnedWorker {
     /// Worker peer identity.
     pub(crate) peer: NodeId,
     /// Chrome title: the pinned name, else a short peer id.
     pub(crate) title: String,
+}
+
+/// The host version of a worker peer id: the canonical hex peer id.
+pub(crate) fn worker_id(peer: NodeId) -> Option<WorkerId> {
+    WorkerId::new(&peer.to_hex())
+}
+
+/// The startup and add-worker title rule: the pairing name, else the first
+/// 12 characters of the peer id hex.
+pub(crate) fn worker_title(peer: NodeId, name: Option<&str>) -> String {
+    name.map_or_else(
+        || peer.to_hex().chars().take(SHORT_ID_LEN).collect(),
+        str::to_owned,
+    )
 }
 
 /// The data dir of PAIR-15: `--data-dir`, else the environment default.
@@ -35,37 +48,36 @@ pub(crate) fn data_dir(explicit: Option<PathBuf>) -> Result<PathBuf, Box<dyn Err
         .ok_or_else(|| "no data dir: pass --data-dir or set LATTICE_DATA_DIR".into())
 }
 
-/// Selects the worker to bind: `wanted` when given, else the only pin.
+/// Lists every pinned worker and the explicitly selected active worker.
+///
+/// A valid deck config with zero pins yields an empty list: the host then
+/// shows the first-run empty state (AW-1, RC). `selected` must name a pinned
+/// worker; when absent the first pinned worker becomes active in the model.
 ///
 /// # Errors
 ///
-/// The config is not a deck's, names no such pin, or pins several workers
-/// without `wanted`.
-pub(crate) fn pinned_worker(
+/// The config is not a deck's or `selected` names no pinned worker.
+pub(crate) fn pinned_workers(
     config: &Config,
-    wanted: Option<NodeId>,
-) -> Result<PinnedWorker, Box<dyn Error>> {
+    selected: Option<NodeId>,
+) -> Result<(Vec<PinnedWorker>, Option<NodeId>), Box<dyn Error>> {
     if config.role() != Role::Deck {
         return Err("config.toml is not a deck config: [node] role must be \"deck\"".into());
     }
     let pins = config.peers();
-    let pin = match wanted {
-        Some(peer) => pins
-            .iter()
-            .find(|pin| pin.peer_id() == peer)
-            .ok_or("--worker names no pinned worker")?,
-        None => match pins {
-            [pin] => pin,
-            [] => return Err("no pinned worker: run `lattice pair` first".into()),
-            _ => return Err("several pinned workers: choose one with --worker".into()),
-        },
-    };
-    let peer = pin.peer_id();
-    let title = pin.name().map_or_else(
-        || peer.to_hex().chars().take(SHORT_ID_LEN).collect(),
-        str::to_owned,
-    );
-    Ok(PinnedWorker { peer, title })
+    if let Some(peer) = selected
+        && !pins.iter().any(|pin| pin.peer_id() == peer)
+    {
+        return Err("--worker names no pinned worker".into());
+    }
+    let workers = pins
+        .iter()
+        .map(|pin| PinnedWorker {
+            peer: pin.peer_id(),
+            title: worker_title(pin.peer_id(), pin.name()),
+        })
+        .collect();
+    Ok((workers, selected))
 }
 
 /// The relay endpoint: an explicit `--relay` overrides the config's
@@ -74,69 +86,43 @@ pub(crate) fn relay(explicit: Option<SocketAddr>, config: &Config) -> Option<Soc
     explicit.or(config.relay())
 }
 
-/// Loads the deck config, starts the node, and selects the worker.
+/// Everything a started deck needs before the GPUI application runs.
+pub(crate) struct Started {
+    /// The running node and its persistence boundary.
+    pub(crate) io: NodeIo,
+    /// Every pinned worker from the startup config snapshot.
+    pub(crate) workers: Vec<PinnedWorker>,
+    /// The explicit `--worker` selection, when given.
+    pub(crate) selected: Option<NodeId>,
+    /// The relay endpoint the node registers with, if any.
+    pub(crate) relay: Option<SocketAddr>,
+}
+
+/// Loads the deck config, starts the node, and lists every pinned worker.
 ///
-/// The node starts from the same config snapshot (LD-5); the returned relay
-/// is the one it registers with, if any.
+/// The node starts from the same config snapshot (LD-5); `--relay` remains a
+/// local transport override and does not rewrite `config.toml`.
 pub(crate) fn start(
     data_dir: PathBuf,
     bind: SocketAddr,
     explicit_relay: Option<SocketAddr>,
     wanted: Option<NodeId>,
-) -> Result<(NodeHandle, PinnedWorker, Option<SocketAddr>), Box<dyn Error>> {
+) -> Result<Started, Box<dyn Error>> {
     let config = load_config(&data_dir)?;
-    let worker = pinned_worker(&config, wanted)?;
+    let (workers, selected) = pinned_workers(&config, wanted)?;
     let relay = relay(explicit_relay, &config);
     let options = match explicit_relay {
-        Some(endpoint) => NodeOptions::new(data_dir, bind, endpoint),
-        None => NodeOptions::configured(data_dir, bind),
+        Some(endpoint) => NodeOptions::new(data_dir.clone(), bind, endpoint),
+        None => NodeOptions::configured(data_dir.clone(), bind),
     };
-    let node = NodeRuntime::start_with_config(&options, config)?;
-    Ok((node, worker, relay))
-}
-
-/// The uplink of `peer` through `node`: dials through its dialer, which
-/// waits for RL-15 re-dials (RL-27), and follows its status snapshots.
-pub(crate) fn uplink(node: &NodeHandle, peer: NodeId) -> Uplink<QuicConn> {
-    let dialer = node.dialer();
-    Uplink {
-        peer,
-        dial: Box::new(move || dial(dialer.clone(), peer)),
-        status: node.status_watch(),
-    }
-}
-
-/// Shuts `node` down when the app quits, which on macOS never returns from
-/// the run loop.
-pub(crate) fn shut_down_on_quit(node: NodeHandle, cx: &mut gpui::App) {
-    let mut node = Some(node);
-    cx.on_app_quit(move |_| {
-        if let Some(mut node) = node.take()
-            && let Err(error) = node.shutdown()
-        {
-            eprintln!("lattice-deck: node shutdown: {error}");
-        }
-        async {}
+    let node = NodeRuntime::start_with_config(&options, config.clone())?;
+    let io = NodeIo::new(data_dir, config, node);
+    Ok(Started {
+        io,
+        workers,
+        selected,
+        relay,
     })
-    .detach();
-}
-
-fn dial(dialer: NodeDialer, peer: NodeId) -> DialFuture<QuicConn> {
-    Box::pin(async move {
-        dialer
-            .connect(peer)
-            .await
-            .map(NodeConn::into_rpc)
-            .map_err(|error| dial_failure(&error))
-    })
-}
-
-/// RL-15 re-dials only an `Unreachable` dial; anything else is final.
-fn dial_failure(error: &RpcError) -> DialFailure {
-    match error {
-        RpcError::Reliable(ReliableError::Unreachable) => DialFailure::Redialed(error.code()),
-        _ => DialFailure::Final(error.code()),
-    }
 }
 
 #[cfg(test)]
@@ -191,51 +177,58 @@ mod tests {
     #[test]
     fn the_only_pin_is_the_worker_and_its_name_is_the_title() {
         let config = deck_with(&[(peer(7), Some("build box"))]);
-        let worker = pinned_worker(&config, None).expect("one pin");
-        assert_eq!(worker.peer, peer(7), "case=peer");
-        assert_eq!(worker.title, "build box", "case=title");
+        let (workers, selected) = pinned_workers(&config, None).expect("one pin");
+        assert_eq!(selected, None, "case=selected");
+        assert_eq!(workers.len(), 1, "case=len");
+        assert_eq!(workers[0].peer, peer(7), "case=peer");
+        assert_eq!(workers[0].title, "build box", "case=title");
     }
 
     #[test]
     fn an_unnamed_pin_shows_a_short_peer_id() {
         let config = deck_with(&[(peer(7), None)]);
-        let worker = pinned_worker(&config, None).expect("one pin");
+        let (workers, _) = pinned_workers(&config, None).expect("one pin");
         let short: String = peer(7).to_hex().chars().take(SHORT_ID_LEN).collect();
-        assert_eq!(worker.title, short, "case=short-id");
+        assert_eq!(workers[0].title, short, "case=short-id");
     }
 
     #[test]
-    fn several_pins_need_an_explicit_worker() {
+    fn every_pin_is_bound_and_an_explicit_worker_is_selected() {
         let config = deck_with(&[(peer(7), None), (peer(8), None)]);
-        assert!(pinned_worker(&config, None).is_err(), "case=ambiguous");
-        let worker = pinned_worker(&config, Some(peer(8))).expect("chosen");
-        assert_eq!(worker.peer, peer(8), "case=chosen");
+        let (workers, selected) = pinned_workers(&config, None).expect("all pins");
+        let peers: Vec<NodeId> = workers.iter().map(|worker| worker.peer).collect();
+        assert_eq!(peers, [peer(7), peer(8)], "case=all-pins");
+        assert_eq!(selected, None, "case=no-selection");
+        let (workers, selected) = pinned_workers(&config, Some(peer(8))).expect("chosen");
+        assert_eq!(workers.len(), 2, "case=still-all-pins");
+        assert_eq!(selected, Some(peer(8)), "case=selected");
         assert!(
-            pinned_worker(&config, Some(peer(9))).is_err(),
+            pinned_workers(&config, Some(peer(9))).is_err(),
             "case=unknown"
         );
-        assert!(pinned_worker(&deck_with(&[]), None).is_err(), "case=no-pin");
+    }
+
+    #[test]
+    fn zero_pins_is_a_valid_deck_startup() {
+        let (workers, selected) = pinned_workers(&deck_with(&[]), None).expect("empty deck");
+        assert!(workers.is_empty(), "case=workers");
+        assert_eq!(selected, None, "case=selected");
+        assert!(
+            pinned_workers(&deck_with(&[]), Some(peer(9))).is_err(),
+            "case=unknown-with-zero-pins"
+        );
     }
 
     #[test]
     fn a_worker_config_is_refused() {
         let chain = Chain::direct("192.0.2.1:9000".parse().expect("endpoint"));
         let config = Config::new(Role::Worker, vec![chain], None).expect("worker config");
-        assert!(pinned_worker(&config, None).is_err(), "case=role");
+        assert!(pinned_workers(&config, None).is_err(), "case=role");
     }
 
     #[test]
-    fn only_an_unreachable_dial_is_redialed() {
-        let unreachable = RpcError::Reliable(ReliableError::Unreachable);
-        assert_eq!(
-            dial_failure(&unreachable),
-            DialFailure::Redialed("reliable.unreachable"),
-            "case=unreachable"
-        );
-        let auth = RpcError::Reliable(ReliableError::Auth);
-        assert!(
-            matches!(dial_failure(&auth), DialFailure::Final(_)),
-            "case=auth"
-        );
+    fn worker_ids_are_the_canonical_peer_hex() {
+        let id = worker_id(peer(7)).expect("64-character hex fits");
+        assert_eq!(id.as_str(), peer(7).to_hex(), "case=worker-id");
     }
 }

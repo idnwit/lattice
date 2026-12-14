@@ -9,29 +9,62 @@ use crate::notice::{input_label, notice_kind};
 use crate::surface::{
     declares, find_placement, project_surface, valid_fragment, validate_widget_event,
 };
-use crate::types::{FocusContext, ShellSurface};
+use crate::types::{FocusContext, ShellSurface, WorkerId};
 
 impl DeckModel {
     /// Routes input either to chrome behavior or canonical viewer-event bytes.
     ///
     /// A refused viewer input is recorded as a not-delivered notice of its
     /// instance (FB-13) before the error is returned, so no refusal is silent.
+    /// Viewer input is scoped to the active worker; [`Self::route_input_for`]
+    /// routes it against an explicit worker instead.
     pub fn route_input(&mut self, input: ShellInput) -> Result<InputRoute, DeckInputError> {
         match input {
             ShellInput::Chrome(chrome) => self.route_chrome(chrome),
             ShellInput::Viewer(viewer) => {
-                let instance = viewer.instance().clone();
-                let label = input_label(&viewer);
-                let routed = self.route_viewer(viewer);
-                if let Err(error) = &routed
-                    && let Some(worker) = self.active_mut()
-                    && worker.directory.contains_key(&instance)
-                {
-                    worker.record_notice(&instance, notice_kind(error), label);
-                }
-                routed
+                let worker = self
+                    .active_worker
+                    .clone()
+                    .ok_or(DeckInputError::AbsentTarget)?;
+                self.route_viewer_for(&worker, viewer)
             }
         }
+    }
+
+    /// Routes one input with viewer events scoped to `worker`.
+    ///
+    /// Device-local chrome commands remain deck-wide and route exactly as
+    /// [`Self::route_input`] routes them. A viewer event validates against
+    /// `worker`'s link, directory, and viewed content, and any refusal notice
+    /// is recorded on that worker, never on whichever worker happens to be
+    /// active. This keeps concurrent worker sessions from routing one
+    /// session's input against another worker's state.
+    pub fn route_input_for(
+        &mut self,
+        worker: &WorkerId,
+        input: ShellInput,
+    ) -> Result<InputRoute, DeckInputError> {
+        match input {
+            ShellInput::Chrome(chrome) => self.route_chrome(chrome),
+            ShellInput::Viewer(viewer) => self.route_viewer_for(worker, viewer),
+        }
+    }
+
+    fn route_viewer_for(
+        &mut self,
+        worker: &WorkerId,
+        viewer: ViewerInput,
+    ) -> Result<InputRoute, DeckInputError> {
+        let instance = viewer.instance().clone();
+        let label = input_label(&viewer);
+        let routed = self.route_viewer(worker, viewer);
+        if let Err(error) = &routed
+            && let Some(model) = self.workers.get_mut(worker)
+            && model.directory.contains_key(&instance)
+        {
+            model.record_notice(&instance, notice_kind(error), label);
+        }
+        routed
     }
 
     fn route_chrome(&mut self, chrome: ChromeInput) -> Result<InputRoute, DeckInputError> {
@@ -80,8 +113,15 @@ impl DeckModel {
         Ok(InputRoute::Chrome(chrome))
     }
 
-    fn route_viewer(&self, input: ViewerInput) -> Result<InputRoute, DeckInputError> {
-        let worker = self.active().ok_or(DeckInputError::AbsentTarget)?;
+    fn route_viewer(
+        &self,
+        worker: &WorkerId,
+        input: ViewerInput,
+    ) -> Result<InputRoute, DeckInputError> {
+        let worker = self
+            .workers
+            .get(worker)
+            .ok_or(DeckInputError::AbsentTarget)?;
         if !worker.config.link().usable() {
             return Err(DeckInputError::LinkUnusable);
         }

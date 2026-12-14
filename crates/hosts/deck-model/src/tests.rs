@@ -949,6 +949,55 @@ fn notice_keeps_the_last_three_labels_and_flags_overflow() {
 }
 
 #[test]
+fn viewer_input_routes_against_the_named_worker_not_the_active_one() {
+    let mut model = model();
+    apply_demo(&mut model);
+    let second = WorkerId::new("worker-b").expect("valid worker id");
+    model.upsert_worker(WorkerConfig::new(second.clone(), "build-02", direct()));
+    model
+        .ingest_workspace(&second, &workspace())
+        .expect("workspace fixture is valid");
+    model
+        .ingest_directory(&second, &directory())
+        .expect("directory fixture is valid");
+    model.select_worker(&second).expect("known worker selects");
+
+    // Active worker-b has no accepted tree, but worker-a's viewer routes
+    // against worker-a's state while worker-b stays active.
+    let routed = model
+        .route_input_for(&worker_id(), press(IID, ShellSurface::Main, "press"))
+        .expect("worker-a viewer input routes");
+    assert!(
+        matches!(routed, crate::InputRoute::Viewer { .. }),
+        "case=scoped-route"
+    );
+
+    model
+        .set_link(&worker_id(), offline())
+        .expect("worker exists");
+    let refused = model.route_input_for(&worker_id(), press(IID, ShellSurface::Main, "press"));
+    assert_eq!(
+        refused,
+        Err(DeckInputError::LinkUnusable),
+        "case=scoped-refusal"
+    );
+    // FB-13: the refusal notice lands on worker-a, not the active worker-b.
+    model
+        .select_worker(&worker_id())
+        .expect("worker-a selects back");
+    assert_eq!(
+        placement_notice(&model).map(|notice| notice.kind()),
+        Some(crate::NoticeKind::LinkLost),
+        "case=notice-on-worker-a"
+    );
+    model.select_worker(&second).expect("worker-b selects");
+    assert!(
+        placement_notice(&model).is_none(),
+        "case=no-notice-on-worker-b"
+    );
+}
+
+#[test]
 fn accepted_input_and_unknown_instances_leave_no_notice() {
     let mut model = model();
     apply_demo(&mut model);

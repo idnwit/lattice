@@ -20,7 +20,10 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 use std::time::Instant;
 
-use lattice_app_runtime::{StateSchema, WorkerRuntime};
+use lattice_app_runtime::{
+    FolderCheck, FolderProbe, PRJ_STORE_FILE, ProjectRoots, ProjectStore, StateSchema,
+    WSPC_STORE_FILE, WorkerRuntime, WorkspaceStore, canonical_dir,
+};
 use lattice_demo_package::{APP_ID, SCHEMA_VERSION, demo_registry};
 use lattice_link_contract::NodeId;
 use lattice_node::NodeHandle;
@@ -29,8 +32,11 @@ use lattice_reliable_contract::{CloseReason, ReliableConn};
 use lattice_reliable_memory::{MemoryConn, conn_pair};
 use lattice_reliable_quic::QuicConn;
 use lattice_rpc::{Incoming, MethodRouter, RpcConn};
+use lattice_sync_state::encode_node;
 use lattice_wasm_engine::{EngineLimits, WasmEngine};
 use tokio::sync::mpsc;
+
+use crate::fixtures::{self, FIXTURE_PROJECT};
 
 /// Accepted calls and channels waiting for the owner loop.
 const INCOMING_QUEUE_LEN: usize = 16;
@@ -118,6 +124,21 @@ pub(crate) fn serve_node(mut node: NodeHandle, deck: NodeId) -> Result<NodeWorke
     Ok(NodeWorker { kill: kill_tx })
 }
 
+/// Writes the fixture `/workspace` and `/projects` stores a test worker
+/// loads at start.
+fn seeded_store_dir() -> Result<tempfile::TempDir, Box<dyn Error>> {
+    let dir = tempfile::tempdir()?;
+    std::fs::write(
+        dir.path().join(WSPC_STORE_FILE),
+        encode_node(&fixtures::workspace()),
+    )?;
+    let projects = format!(
+        "[[projects]]\nid = \"{FIXTURE_PROJECT}\"\nname = \"Demo project\"\nfolder = \"/work/demo\"\ncreated = 1\n"
+    );
+    std::fs::write(dir.path().join(PRJ_STORE_FILE), projects)?;
+    Ok(dir)
+}
+
 /// Closes the connection when the worker thread ends, unwinding included.
 struct CloseOnDrop(RpcConn<MemoryConn>);
 
@@ -189,6 +210,8 @@ struct Worker<C: ReliableConn> {
     /// The current deck connection: the worker's `pkg.get` pulls (PP-45).
     to_deck: Option<RpcConn<C>>,
     tasks: Vec<Task>,
+    /// Keeps the seeded store directory alive for the runtime.
+    _store_dir: tempfile::TempDir,
 }
 
 impl<C> Worker<C>
@@ -202,9 +225,22 @@ where
         tasks: Vec<Task>,
     ) -> Result<Self, Box<dyn Error>> {
         let engine = WasmEngine::new(EngineLimits::default())?;
-        // The demo worker keeps no durable state across worker restarts.
+        // The demo worker keeps no durable state across worker restarts,
+        // but its one run serves real workspace and project stores seeded
+        // with the demo fixture.
         let (cache, _discarded) = PackageCache::open(MemoryStore::new())?;
-        let mut runtime = WorkerRuntime::new(cache, engine)?;
+        let store_dir = seeded_store_dir()?;
+        let (workspace_store, workspace_tree) = WorkspaceStore::load(store_dir.path())?;
+        let project_store = ProjectStore::load(store_dir.path())?;
+        let probe: FolderProbe =
+            Arc::new(|folder| Box::pin(async move { canonical_dir(&folder) }) as FolderCheck);
+        let mut runtime =
+            WorkerRuntime::new_workspace_store(cache, engine, workspace_store, workspace_tree)?
+                .with_projects(
+                    project_store,
+                    probe,
+                    ProjectRoots::new(Vec::new(), Vec::new()),
+                )?;
         runtime.register_schema(
             APP_ID,
             StateSchema {
@@ -224,6 +260,7 @@ where
             kill,
             to_deck: None,
             tasks,
+            _store_dir: store_dir,
         })
     }
 
