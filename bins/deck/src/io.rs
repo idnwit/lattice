@@ -130,6 +130,8 @@ impl DeckIo<QuicConn> for NodeIo {
                     detail = error.message(),
                     "deck node shutdown failed"
                 );
+                // Keep an operator notice on stderr when the log sink itself is wedged.
+                eprintln!("{}: {}", error.code(), error.message());
             }
         }
     }

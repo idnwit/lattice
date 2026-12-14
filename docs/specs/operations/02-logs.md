@@ -64,7 +64,6 @@ flowchart LR
 - LG-22: Logs never contain pairing payload text (PAIR-27), only the peer id it names.
 - LG-15: Relay logs never contain forwarded payload bytes, because the relay copies them blind (CX-15).
 - LG-16: Logs never contain RPC payload bytes or synchronized state values, because they carry user content.
-- LG-25: A deck log directory or active log file unusable at start is a `deck.io` startup failure.
 
 ## Constants
 

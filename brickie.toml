@@ -264,6 +264,7 @@ reason = "the deck reads its pinned worker from the pairing config and data dir"
 [[rule]]
 from = "deck"
 to = "log"
+kinds = ["uses"]
 reason = "the deck binary writes its local structured JSON-lines log of 02-logs"
 
 [[link]]
