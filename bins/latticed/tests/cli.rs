@@ -223,3 +223,40 @@ fn a_stop_signal_exits_zero_with_a_flushed_log() {
         );
     }
 }
+
+// LD-15, WST-6: a corrupt workspace store stops the start.
+#[test]
+fn a_corrupt_workspace_store_is_latticed_store() {
+    let dir = tempfile::tempdir().expect("dir");
+    worker_config(dir.path(), free_port(), &[]);
+    std::fs::write(
+        dir.path().join(lattice_app_runtime::WSPC_STORE_FILE),
+        [0xff, 0x00, 0x13, 0x37],
+    )
+    .expect("write");
+    assert_eq!(
+        exit_code(&run_on(dir.path())),
+        "latticed.store",
+        "case=workspace store"
+    );
+}
+
+// FSR-3, LD-23: a configured project root that does not resolve to an
+// existing directory stops the start.
+#[test]
+fn an_unresolvable_project_root_is_latticed_roots() {
+    let dir = tempfile::tempdir().expect("dir");
+    worker_config(dir.path(), free_port(), &[]);
+    let missing = dir.path().join("missing").display().to_string();
+    let config = std::fs::read_to_string(dir.path().join("config.toml")).expect("config");
+    std::fs::write(
+        dir.path().join("config.toml"),
+        format!("{config}\n[worker]\nproject_roots = [\"{missing}\"]\n"),
+    )
+    .expect("write");
+    assert_eq!(
+        exit_code(&run_on(dir.path())),
+        "latticed.roots",
+        "case=missing root"
+    );
+}
