@@ -24,6 +24,9 @@ The project and session tree that sessions are created from lives in `07-project
 - WS-8: Choosing an entry sends the create or attach intent of its instance mode, and the tab or pane appears only when confirmed.
 - WS-9: A pane with no content shows the empty state and an `Open in this pane` action.
 - WS-10: Closing an empty pane needs no confirmation.
+- WS-50: The workspace renders the selected session of [07-projects.md](07-projects.md) and only its active tab.
+- WS-51: Activating a tab row selects that tab as device-local chrome.
+- WS-52: A selected session with no active tab shows a workspace empty state without a tab bar.
 
 ## Manipulating panes
 

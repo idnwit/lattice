@@ -6,13 +6,19 @@ use gpui::ClipboardItem;
 use lattice_deck_model::{ChromeInput, ShellInput};
 
 use super::{Harness, chrome, ready};
-use crate::fixtures::{FIXTURE_PROJECT, Fixture, projects_node, worker};
+use crate::fixtures::{
+    FIXTURE_PROJECT, Fixture, IIDS, projects_node, session_of, tab_of, worker, workspace_of,
+};
+use crate::render::WORKSPACE_EMPTY_SESSION_SELECTOR;
 use crate::render::project_create::{
     BOUNDS_REASON_SELECTOR, CLOSE_SCOPE, FOLDER_SCOPE, NAME_SCOPE, SUBMIT_SCOPE,
 };
 use crate::render::projects::{PROJECT_EMPTY_OPEN_SCOPE, PROJECT_OPEN_SCOPE};
 
 const OTHER_PROJECT: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const ADD_SESSION: &str = "project-add-session:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
+const PENDING_ROW: &str = "session-create-pending:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
+const ERROR_ROW: &str = "session-create-error:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
 const FIXTURE_PROJECT_SELECTOR: &str = "project:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
 const OTHER_PROJECT_SELECTOR: &str = "project:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
@@ -422,6 +428,271 @@ fn keyboard_enter_and_space_activate_close_and_submit() {
     }
 }
 
+fn fixture_with_project() -> Fixture {
+    let mut fixture = ready();
+    fixture.projects(&[(FIXTURE_PROJECT, "Demo project", "/work/demo", 1.0)]);
+    fixture
+}
+
+fn focus_scope_by_tab(harness: &mut Harness, scope: &str) {
+    for _ in 0..64 {
+        if harness.focused_scope().as_deref() == Some(scope) {
+            return;
+        }
+        harness.cx.simulate_keystrokes("tab");
+        harness.cx.run_until_parked();
+    }
+    panic!("case=focus-reachable:{scope}");
+}
+
+fn multi_session_fixture() -> Fixture {
+    let mut fixture = ready();
+    fixture.projects(&[(FIXTURE_PROJECT, "Demo project", "/work/demo", 1.0)]);
+    fixture.ingest_workspace(&workspace_of(vec![
+        session_of(
+            "session-1",
+            FIXTURE_PROJECT,
+            "First",
+            vec![tab_of("tab-1", "One", &[("placement-0", IIDS[0])])],
+        ),
+        session_of(
+            "session-2",
+            FIXTURE_PROJECT,
+            "Second",
+            vec![tab_of("tab-2", "Two", &[("placement-1", IIDS[0])])],
+        ),
+    ]));
+    fixture
+}
+
+fn multi_tab_fixture() -> Fixture {
+    let mut fixture = ready();
+    fixture.projects(&[(FIXTURE_PROJECT, "Demo project", "/work/demo", 1.0)]);
+    fixture.ingest_workspace(&workspace_of(vec![session_of(
+        "session-1",
+        FIXTURE_PROJECT,
+        "First",
+        vec![
+            tab_of("tab-1", "One", &[("placement-0", IIDS[0])]),
+            tab_of("tab-2", "Two", &[("placement-1", IIDS[0])]),
+        ],
+    )]));
+    fixture
+}
+
+#[test]
+fn plus_session_renders_only_under_known_project_rows() {
+    let mut fixture = ready();
+    fixture.projects(&[(OTHER_PROJECT, "Beta", "/work/beta", 2.0)]);
+    let mut harness = Harness::new(fixture);
+    assert!(
+        harness.rendered("project-add-session:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
+        "case=known-project-has-entry"
+    );
+    assert!(
+        !harness.rendered(ADD_SESSION),
+        "case=synthetic-row-has-no-entry"
+    );
+}
+
+#[test]
+fn clicking_plus_session_emits_bound_submit_and_shows_inline_states() {
+    let mut harness = Harness::new(fixture_with_project());
+    harness.drain();
+    harness.click(ADD_SESSION);
+    assert_eq!(
+        harness.drain(),
+        [chrome(ChromeInput::SubmitSessionCreate {
+            worker: worker(),
+            project: FIXTURE_PROJECT.to_owned(),
+        })],
+        "case=bound-create-command"
+    );
+    assert!(harness.rendered(PENDING_ROW), "case=pending-row");
+    assert!(
+        harness.rendered("session-create-pending-glyph:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"),
+        "case=pending-glyph"
+    );
+    assert!(!harness.rendered(ERROR_ROW), "case=no-error-while-pending");
+    assert!(
+        !harness.rendered("session:session-2"),
+        "case=no-optimistic-row"
+    );
+
+    harness.click(ADD_SESSION);
+    assert!(
+        harness.drain().is_empty(),
+        "case=pending-entry-emits-nothing"
+    );
+
+    harness.model.update(&mut harness.cx, |model, _| {
+        model.report_session_create_error(&worker(), FIXTURE_PROJECT, "session.bounds_exceeded");
+    });
+    harness.sync();
+    assert!(harness.rendered(ERROR_ROW), "case=error-row");
+    assert!(!harness.rendered(PENDING_ROW), "case=pending-cleared");
+    assert!(
+        harness.rendered("session-create-error-glyph:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"),
+        "case=error-glyph"
+    );
+
+    harness.click(ADD_SESSION);
+    assert_eq!(
+        harness.drain(),
+        [chrome(ChromeInput::SubmitSessionCreate {
+            worker: worker(),
+            project: FIXTURE_PROJECT.to_owned(),
+        })],
+        "case=resubmit-after-error"
+    );
+    assert!(harness.rendered(PENDING_ROW), "case=resubmit-pending");
+    assert!(!harness.rendered(ERROR_ROW), "case=resubmit-clears-error");
+}
+
+#[test]
+fn session_create_offline_click_shows_offline_error_inline() {
+    let mut fixture = fixture_with_project();
+    fixture.link(lattice_deck_model::LinkState::Offline { code: "down" });
+    let mut harness = Harness::new(fixture);
+    harness.click(ADD_SESSION);
+    assert_eq!(
+        harness.drain(),
+        [chrome(ChromeInput::SubmitSessionCreate {
+            worker: worker(),
+            project: FIXTURE_PROJECT.to_owned(),
+        })],
+        "case=emits-create-command"
+    );
+    assert!(harness.rendered(ERROR_ROW), "case=offline-error-row");
+    assert!(!harness.rendered(PENDING_ROW), "case=no-pending");
+}
+
+#[test]
+fn keyboard_enter_and_space_activate_plus_session() {
+    for key in ["enter", "space"] {
+        let mut harness = Harness::new(fixture_with_project());
+        harness.drain();
+        let scope = format!("chrome:project-add-session:{FIXTURE_PROJECT}");
+        focus_scope_by_tab(&mut harness, &scope);
+        harness.press(key);
+        assert_eq!(
+            harness.drain(),
+            [chrome(ChromeInput::SubmitSessionCreate {
+                worker: worker(),
+                project: FIXTURE_PROJECT.to_owned(),
+            })],
+            "case=key:{key}"
+        );
+        assert!(harness.rendered(PENDING_ROW), "case=key:{key}:pending");
+    }
+}
+
+#[test]
+fn session_rows_show_selected_treatment_and_clicking_selects_the_session() {
+    let mut harness = Harness::new(multi_session_fixture());
+    assert!(
+        harness.rendered("session-selected:session-1"),
+        "case=first-selected"
+    );
+    assert!(
+        !harness.rendered("session-selected:session-2"),
+        "case=second-not-selected"
+    );
+    assert!(
+        harness.rendered("tab-active:tab-1"),
+        "case=first-tab-active"
+    );
+    assert!(
+        harness.rendered("pane:placement-0"),
+        "case=first-pane-rendered"
+    );
+    assert!(
+        !harness.rendered("pane:placement-1"),
+        "case=unselected-session-pane-hidden"
+    );
+
+    harness.click("session:session-2");
+    assert_eq!(
+        harness.drain(),
+        [chrome(ChromeInput::SelectSession {
+            worker: worker(),
+            session_id: "session-2".to_owned(),
+        })],
+        "case=select-session-command"
+    );
+    assert!(
+        harness.rendered("session-selected:session-2"),
+        "case=second-selected"
+    );
+    assert!(
+        !harness.rendered("session-selected:session-1"),
+        "case=first-deselected"
+    );
+    assert!(
+        harness.rendered("tab-active:tab-2"),
+        "case=second-tab-active"
+    );
+    assert!(
+        harness.rendered("pane:placement-1"),
+        "case=second-pane-shown"
+    );
+    assert!(
+        !harness.rendered("pane:placement-0"),
+        "case=first-pane-hidden"
+    );
+}
+
+#[test]
+fn workspace_shows_only_selected_session_active_tab_and_tab_clicks_select() {
+    let mut harness = Harness::new(multi_tab_fixture());
+    assert!(harness.rendered("tab:tab-1"), "case=tab-row-1");
+    assert!(harness.rendered("tab:tab-2"), "case=tab-row-2");
+    assert!(harness.rendered("tab-active:tab-1"), "case=tab-1-active");
+    assert!(!harness.rendered("tab-active:tab-2"), "case=tab-2-inactive");
+    assert!(harness.rendered("pane:placement-0"), "case=tab-1-pane");
+    assert!(!harness.rendered("pane:placement-1"), "case=tab-2-hidden");
+
+    harness.click("tab:tab-2");
+    assert_eq!(
+        harness.drain(),
+        [chrome(ChromeInput::SelectTab {
+            worker: worker(),
+            tab_id: "tab-2".to_owned(),
+        })],
+        "case=select-tab-command"
+    );
+    assert!(harness.rendered("tab-active:tab-2"), "case=tab-2-active");
+    assert!(!harness.rendered("tab-active:tab-1"), "case=tab-1-inactive");
+    assert!(harness.rendered("pane:placement-1"), "case=tab-2-pane");
+    assert!(!harness.rendered("pane:placement-0"), "case=tab-1-hidden");
+}
+
+#[test]
+fn keyboard_activates_session_and_tab_rows() {
+    let mut harness = Harness::new(multi_session_fixture());
+    harness.drain();
+    focus_scope_by_tab(&mut harness, "chrome:session:session-2");
+    harness.press("enter");
+    assert_eq!(
+        harness.drain(),
+        [chrome(ChromeInput::SelectSession {
+            worker: worker(),
+            session_id: "session-2".to_owned(),
+        })],
+        "case=keyboard-session"
+    );
+    focus_scope_by_tab(&mut harness, "chrome:tab:tab-2");
+    harness.press("space");
+    assert_eq!(
+        harness.drain(),
+        [chrome(ChromeInput::SelectTab {
+            worker: worker(),
+            tab_id: "tab-2".to_owned(),
+        })],
+        "case=keyboard-tab"
+    );
+}
+
 #[test]
 fn over_bound_drafts_skip_submit_in_modal_tab_cycle() {
     let mut harness = Harness::new(ready());
@@ -454,4 +725,48 @@ fn over_bound_drafts_skip_submit_in_modal_tab_cycle() {
         Some(CLOSE_SCOPE),
         "case=backward-skips-submit"
     );
+}
+
+#[test]
+fn created_zero_tab_session_shows_workspace_empty_placeholder() {
+    let mut harness = Harness::new(fixture_with_project());
+    harness.drain();
+    harness.click(ADD_SESSION);
+    assert_eq!(
+        harness.drain(),
+        [chrome(ChromeInput::SubmitSessionCreate {
+            worker: worker(),
+            project: FIXTURE_PROJECT.to_owned(),
+        })],
+        "case=created-command"
+    );
+    harness.model.update(&mut harness.cx, |model, _| {
+        model.report_session_create_succeeded(&worker(), FIXTURE_PROJECT);
+        model
+            .ingest_workspace(
+                &worker(),
+                &workspace_of(vec![session_of(
+                    "s-new",
+                    FIXTURE_PROJECT,
+                    "Untitled",
+                    Vec::new(),
+                )]),
+            )
+            .expect("confirmed workspace");
+    });
+    harness.sync();
+    assert!(harness.rendered("session:s-new"), "case=session-row");
+    assert!(
+        harness.rendered("session-selected:s-new"),
+        "case=new-session-selected"
+    );
+    assert!(
+        harness.rendered(WORKSPACE_EMPTY_SESSION_SELECTOR),
+        "case=empty-session-placeholder"
+    );
+    assert!(
+        !harness.rendered("chrome:tab-bar"),
+        "case=dead-tab-bar-hidden"
+    );
+    assert!(!harness.rendered(PENDING_ROW), "case=create-settled");
 }

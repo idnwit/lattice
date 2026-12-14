@@ -232,14 +232,21 @@ pub struct TabFrame {
     id: String,
     title: String,
     placements: Vec<PlacementFrame>,
+    active: bool,
 }
 
 impl TabFrame {
-    pub(crate) fn new(id: String, title: String, placements: Vec<PlacementFrame>) -> Self {
+    pub(crate) fn new(
+        id: String,
+        title: String,
+        placements: Vec<PlacementFrame>,
+        active: bool,
+    ) -> Self {
         Self {
             id,
             title,
             placements,
+            active,
         }
     }
 
@@ -257,6 +264,12 @@ impl TabFrame {
     pub fn placements(&self) -> &[PlacementFrame] {
         &self.placements
     }
+
+    /// Whether this tab is the device-local active tab of its selected
+    /// session (PS-50..PS-55).
+    pub fn active(&self) -> bool {
+        self.active
+    }
 }
 
 /// One workspace session.
@@ -265,11 +278,17 @@ pub struct SessionFrame {
     id: String,
     title: String,
     tabs: Vec<TabFrame>,
+    selected: bool,
 }
 
 impl SessionFrame {
-    pub(crate) fn new(id: String, title: String, tabs: Vec<TabFrame>) -> Self {
-        Self { id, title, tabs }
+    pub(crate) fn new(id: String, title: String, tabs: Vec<TabFrame>, selected: bool) -> Self {
+        Self {
+            id,
+            title,
+            tabs,
+            selected,
+        }
     }
 
     /// Session id.
@@ -285,6 +304,12 @@ impl SessionFrame {
     /// Ordered tabs.
     pub fn tabs(&self) -> &[TabFrame] {
         &self.tabs
+    }
+
+    /// Whether this is the device-local selected session of the active
+    /// worker (PS-16, PS-50).
+    pub fn selected(&self) -> bool {
+        self.selected
     }
 }
 
@@ -302,5 +327,18 @@ impl WorkspaceFrame {
     /// Ordered sessions.
     pub fn sessions(&self) -> &[SessionFrame] {
         &self.sessions
+    }
+
+    /// The selected session, if the active worker has one.
+    pub fn selected_session(&self) -> Option<&SessionFrame> {
+        self.sessions.iter().find(|session| session.selected())
+    }
+
+    /// The selected session's active tab, if it has one.
+    pub fn active_tab(&self) -> Option<&TabFrame> {
+        self.selected_session()?
+            .tabs()
+            .iter()
+            .find(|tab| tab.active())
     }
 }

@@ -10,6 +10,7 @@ mod model;
 mod notice;
 mod project_create;
 mod projects;
+mod session_create;
 mod shell_frame;
 mod surface;
 mod types;
@@ -24,6 +25,8 @@ mod tests_compose;
 mod tests_project_create;
 #[cfg(test)]
 mod tests_projects;
+#[cfg(test)]
+mod tests_sessions;
 
 pub use add_worker::{AddWorkerDialogFrame, AddWorkerFrame, AddWorkerResultFrame};
 pub use error::{DeckInputError, DeckModelError};
@@ -39,5 +42,6 @@ pub use project_create::{ProjectCreateDialogFrame, ProjectCreateFields, ProjectC
 pub use projects::{
     KnownProjectRow, ProjectTree, ProjectTreeRow, ProjectTreeSession, UnknownProjectRow,
 };
+pub use session_create::SessionCreateFrame;
 pub use shell_frame::ShellFrame;
 pub use types::{RenderScope, ShellSurface, WorkerConfig, WorkerId};

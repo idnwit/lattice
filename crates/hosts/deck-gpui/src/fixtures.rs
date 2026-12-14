@@ -115,6 +115,14 @@ impl Fixture {
         self
     }
 
+    /// Ingests one schema-v1 `/workspace` snapshot into the fixture worker.
+    pub(crate) fn ingest_workspace(&mut self, root: &Node) -> &mut Self {
+        self.model
+            .ingest_workspace(&worker(), root)
+            .expect("fixture workspace is schema v1");
+        self
+    }
+
     pub(crate) fn frame(&self) -> ShellFrame {
         self.model.shell_frame()
     }
@@ -262,6 +270,49 @@ fn directory(instances: &[(usize, Option<&str>)]) -> Node {
         Some((IIDS[*slot].to_owned(), record))
     });
     Node::Map(records.collect::<BTreeMap<_, _>>())
+}
+
+/// One schema-v1 `/workspace` root carrying `sessions`.
+pub(crate) fn workspace_of(sessions: Vec<Node>) -> Node {
+    object("workspace", vec![("sessions", Node::List(sessions))])
+}
+
+/// One schema-v1 `session` node with `tabs`.
+pub(crate) fn session_of(id: &str, project: &str, title: &str, tabs: Vec<Node>) -> Node {
+    object(
+        "session",
+        vec![
+            ("id", Node::string(id)),
+            ("project", Node::string(project)),
+            ("title", Node::string(title)),
+            ("tabs", Node::List(tabs)),
+        ],
+    )
+}
+
+/// One schema-v1 `tab` node with `(placement, iid)` main-surface placements.
+pub(crate) fn tab_of(id: &str, title: &str, placements: &[(&str, &str)]) -> Node {
+    let placements = placements
+        .iter()
+        .map(|(placement_id, iid)| {
+            object(
+                "placement",
+                vec![
+                    ("id", Node::string(placement_id)),
+                    ("instance", Node::string(iid)),
+                    ("surface", Node::string("main")),
+                ],
+            )
+        })
+        .collect();
+    object(
+        "tab",
+        vec![
+            ("id", Node::string(id)),
+            ("title", Node::string(title)),
+            ("placements", Node::List(placements)),
+        ],
+    )
 }
 
 pub(crate) fn projects_node(records: &[(&str, &str, &str, f64)]) -> Node {

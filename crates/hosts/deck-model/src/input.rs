@@ -61,6 +61,34 @@ pub enum ChromeInput {
     /// `project.create` to the worker; the model never mutates shared state
     /// optimistically and never validates folders (PS-11, PS-12).
     SubmitProjectCreate(ProjectCreateFields),
+    /// Create one session inside a confirmed project of `worker` (PS-13,
+    /// PS-14, PS-38).
+    ///
+    /// The model gates the in-flight state per worker and project; the host
+    /// sends `workspace.session.create` without adding an optimistic row
+    /// (PS-15, PS-41..PS-48).
+    SubmitSessionCreate {
+        /// Worker whose project tree owns the project row.
+        worker: WorkerId,
+        /// Confirmed project id receiving the session.
+        project: String,
+    },
+    /// Select one confirmed session of `worker` as device-local chrome
+    /// (PS-16, PS-18, PS-56).
+    SelectSession {
+        /// Worker whose project tree owns the session row.
+        worker: WorkerId,
+        /// Confirmed session id.
+        session_id: String,
+    },
+    /// Select one tab of `worker`'s selected session as device-local chrome
+    /// (PS-56).
+    SelectTab {
+        /// Worker whose workspace owns the tab row.
+        worker: WorkerId,
+        /// Tab id within the selected session.
+        tab_id: String,
+    },
 }
 
 /// Viewer input addressed to one projected surface node.
