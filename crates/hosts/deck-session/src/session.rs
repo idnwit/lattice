@@ -2,6 +2,7 @@
 //! one worker connection, lent the deck-wide model and viewer sources.
 
 mod attach;
+mod create;
 mod new;
 mod platform;
 mod rebind;
@@ -19,6 +20,7 @@ use lattice_sync_state::Node;
 use lattice_wasm_runtime::RenderEnv;
 use lattice_workspace::InstanceId;
 
+use self::create::Creates;
 use crate::directory::Entry;
 use crate::error::{InputOutcome, SessionInputError};
 use crate::jobs::Jobs;
@@ -31,6 +33,11 @@ use crate::viewers::{SendViewerFactory, ViewerPackages};
 use lattice_app_package::Package;
 
 use self::platform::state_replica;
+
+pub use create::{
+    CreateError, CreateFailure, CreateId, CreatePhase, CreateRequest, CreateStartError,
+    CreateState, CreateTarget, MAX_ACTIVE_CREATES, MAX_TERMINAL_CREATES,
+};
 
 /// Deck binding of one worker connection.
 ///
@@ -65,6 +72,8 @@ pub struct DeckSession<C> {
     /// Chrome input may have changed `RenderEnv`; the next pump re-renders.
     env_stale: bool,
     instances: BTreeMap<InstanceId, InstanceSlot>,
+    /// Active and finished creation sequences of this session (AP-12).
+    pub(super) creates: Creates,
     tasks: Vec<DeckTask>,
 }
 
@@ -147,6 +156,7 @@ where
         changed |= self.sync_workspace(model);
         changed |= self.sync_projects(model);
         changed |= self.finish_jobs(viewers);
+        self.pump_creates(model);
         if std::mem::take(&mut self.attachments_stale) {
             self.reconcile_attachments(model, viewers);
         }
@@ -184,6 +194,7 @@ where
         }
         ready |= self.fetches.poll_ready(cx).is_ready();
         ready |= self.compiles.poll_ready(cx).is_ready();
+        ready |= self.creates_ready(cx);
         for slot in self.instances.values_mut() {
             ready |= slot.poll_ready(cx).is_ready();
         }

@@ -60,6 +60,10 @@ where
             self.tasks.push(task);
             slot.rebind(link);
         }
+        // Active creation sequences never resume across connections: every
+        // in-flight outcome becomes unknown transport-class (R6 conservative
+        // semantics), with known instance ids preserved in the failure.
+        self.fail_creates_transport();
         // Viewers that failed to fetch on the old connection may fetch again.
         self.attachments_stale = true;
     }

@@ -86,8 +86,56 @@ one-shot replies are the only way back.
   completion on a live connection; dropping them is reserved for connection
   teardown. `Ok`/`Rejected` are RPC-level answers only; authoritative effects
   still arrive through confirmed replicas (PJ-32, WSPC-12, IR-17). No outcome
-  is optimistic, nothing mutates the model, and nothing retries; action
-  sequencing on top of these primitives is WP10 follow-up work.
+  is optimistic, nothing mutates the model, and nothing retries. The
+  creation sequencer below is the first action sequencing on top of them.
+- `create_instance(CreateRequest)` starts one R6 create-then-attach
+  sequence of AP-7/AP-12 (`docs/specs/ui/08-app-picker.md`), headless: no
+  picker model, no rendering. `CreateRequest::new(app, project, target)`
+  validates the application id bounds and the ID-25 project encoding;
+  `CreateTarget::existing_tab` and `CreateTarget::new_tab` validate their
+  ids and title bounds; fields are private with getters. `ExistingTab`
+  skips tab creation; `NewTab` creates the instance, then the tab, then
+  the placement. Every next request waits for the previous effect in the
+  session-owned confirmed replicas — the instance record in `/instances`,
+  the tab and the placement in `/workspace` — never for the RPC answer
+  alone, and nothing ever mutates the model optimistically. Placement
+  confirmation requires the returned placement id in the target tab
+  attached to the created instance (`DeckModel::has_placement_for`).
+  Returned tab and placement ids must be nonempty and within
+  `WSPC_MAX_ID_BYTES`; a non-conforming id fails the sequence as
+  `CreateError::Unknown` rather than wedging a confirmation step.
+  `create_state(CreateId)` is the deterministic inspection snapshot for
+  the future picker surface (WP10) with getters for phase, known
+  instance/tab/placement, and the `CreateFailure` with its stable typed
+  error class (AP-9) and stage. `forget_create` drops retained terminal
+  entries. At most `MAX_ACTIVE_CREATES` sequences are active, further
+  starts are refused as `CreateStartError::Busy` (code
+  `deck.create_busy`) rather than queued without bound. At most
+  `MAX_TERMINAL_CREATES` terminal entries are retained; when exceeded,
+  the oldest terminal entries are pruned first. Active entries are never
+  pruned. Sequence ids are deterministic session ordinals.
+  Response-loss correlation is an unresolved protocol question (WSR-19
+  to WSR-21, recorded as a `TBD` in `docs/specs/ui/08-app-picker.md`), so
+  R6 semantics are conservative: a sequence never retries and never
+  guesses object ids after `Malformed`, `Transport`, or a closed receiver
+  — those fail the sequence as `CreateError::Unknown` at the current
+  stage, with an already known instance id preserved in the failure
+  state. A rebind fails every active sequence as transport-class;
+  sequences never resume or infer across connections. A sequence
+  compensating a typed attach rejection keeps that typed failure at
+  `Attach` instead, including across rebind.
+  AP-11 close-after-attachment-failure is implemented only in its safe
+  interpretation, pending owner confirmation of the ambiguous wording: a
+  definitive typed `Rejected` attach outcome auto-closes the created
+  instance exactly once; `Malformed`/`Transport` attach outcomes never
+  auto-close, because the placement may have been applied. While the
+  close is in flight (`CreatePhase::CloseInstance`), `create_state`
+  already exposes the typed attach failure at `Attach`; a rejected,
+  malformed, or transport-failed close outcome leaves that same failure
+  unchanged. Whether a rejected `workspace.tab.create` should close the
+  already created instance is likewise an open owner question; the
+  sequence conservatively keeps the instance and reports the typed
+  failure.
 
 ## Owner loop
 
@@ -179,7 +227,11 @@ retried (WH-49).
   exhausted the stream serves retained confirmed state until the next rebind.
 - The production `lattice-deck` host still uses `new_with_manual_workspace`
   and its fixture workspace; flipping it to the replicated constructor waits
-  for action sequencing and creation UI on top of `PlatformRpc`.
+  for the creation UI (WP10) on top of the creation sequencer.
+- A sequence waiting for a confirmed record, tab, or placement has no
+  confirmation timeout: it waits until the replica confirms or the
+  connection rebinds and fails it transport-class. Whether creation needs
+  a bounded wait is an open question for the picker UI slice.
 - The deck cache lives in memory inside the host-owned `ViewerPackages`;
   persistence across deck restarts is an open PP question. Cache reuse is
   across the worker connections of one deck, not across decks. The session

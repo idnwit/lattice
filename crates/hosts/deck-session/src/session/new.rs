@@ -7,6 +7,7 @@ use lattice_reliable_contract::ReliableConn;
 use lattice_rpc::RpcConn;
 
 use super::DeckSession;
+use super::create::Creates;
 use super::platform::{directory_config, projects_config, workspace_config};
 use crate::fetch::offer_inventory;
 use crate::jobs::Jobs;
@@ -76,6 +77,7 @@ where
             attachments_stale: false,
             env_stale: false,
             instances: BTreeMap::new(),
+            creates: Creates::default(),
             tasks,
         }
     }

@@ -31,3 +31,8 @@ Abstract: the app picker is the surface through which the user opens app content
 - TBD: what is the picker title and copy when opened in a pane versus in a tab?
 - TBD: what is the exact presentation and copy of platform-action failure in the picker?
 - TBD: how does the post-R6 picker distinguish creating a new instance from attaching to an existing one?
+- TBD: how does the deck correlate a creation call whose response is lost per WSR-19 to WSR-21 of [../app_sdk/14-workspace-rpc.md](../app_sdk/14-workspace-rpc.md)?
+- TBD: does AP-11 auto-close the instance when attachment fails with an unknown outcome instead of a typed rejection?
+- TBD: when `workspace.tab.create` is rejected after instance creation, does the deck close the created instance?
+- TBD: how long does the deck wait for a confirmed instance record, tab, or placement before failing the creation?
+- TBD: how many creation sequences may be active or retained, and what happens to active sequences on rebind?

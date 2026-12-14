@@ -18,6 +18,7 @@ use crate::types::{FocusContext, InstanceRecord, ShellSurface, WorkerConfig, Wor
 mod env;
 mod host;
 mod ingest;
+mod query;
 mod route;
 mod viewer;
 
