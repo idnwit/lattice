@@ -72,7 +72,7 @@ sequenceDiagram
 ```
 
 - DC-11: Pairing runs the `lattice` CLI inside each container through `docker compose exec`, against that container's data dir.
-- DC-12: Both node services restart after pairing, because pins apply only at the next node start (PAIR-30).
+- DC-12: Both node services restart after CLI pairing, because CLI-added pins apply only at the next node start (PAIR-30). A deck-product add-worker applies its deck-side pin live without a deck restart per [PAIR-51](../specs/core/07-pairing.md) and [AW-9](../specs/ui/09-add-worker.md).
 - DC-13: `[relay] addr` of worker and deck names the `relay` service address (PAIR-36).
 - DC-14: The worker advertises its direct chain `/ip4/<worker ip>/udp/<port>` and its relayed chain `/ip4/<relay ip>/udp/<port>/relay`.
 - DC-20: Until a CLI command writes `[relay] addr`, pairing appends the `[relay]` table right after `lattice init`.

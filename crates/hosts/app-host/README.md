@@ -89,7 +89,7 @@ runner, stream, clock, or randomness.
 | Input | Meaning |
 |---|---|
 | [`Desired`] | PP-17 selection: one package and mode per application id |
-| project set | Worker [`ProjectId`]s; tests seed a fixture project |
+| project set | Worker [`ProjectId`]s; the R6 runtime supplies real `/projects` records, while unit tests seed a fixture project |
 | [`Actual`] | Reconciled instances with package, mode, binding, and phase |
 
 - [`plan`] returns stops, then replaces, then starts, each group in `iid`

@@ -62,4 +62,4 @@ Every channel and call of the old connection is gone per RPC-31 of [../core/03-r
 
 - TBD: does the deck offer a manual `Retry now` action while `lost`?
 - TBD: what copy and action does the deck show after a dial fails with an error RL-15 never re-dials, such as `Auth`?
-- TBD: what does the deck show when its data directory has no config or an unreadable one? A valid config with no pinned worker shows the first-run empty state of `09-add-worker.md`.
+- Missing or unreadable deck config presentation is tracked in [09-add-worker.md](09-add-worker.md). A valid config with no pinned worker shows the first-run empty state.

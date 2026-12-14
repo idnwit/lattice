@@ -93,4 +93,4 @@ flowchart LR
 - TBD: should `⌘1–9` slot selection follow rail-press rules?
 - TBD: is the `⌘` to `Ctrl` mapping confirmed, and does it conflict with terminal control keys?
 - TBD: what is the right-panel toggle chord?
-- TBD: is there a chrome chord for the add-worker dialog of `09-add-worker.md`?
+- The add-worker dialog chord question is tracked in [09-add-worker.md](09-add-worker.md).

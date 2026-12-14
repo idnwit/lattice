@@ -3,11 +3,11 @@
 Status: draft
 Owns: worker-owned project records, project identity, the `/projects` stream, and project action semantics.
 
-Abstract: a project is a name plus a folder on one worker, and the worker is the sole owner of its project records. Every session lives inside exactly one project, and a pane-mode instance created in a session binds that session's project. Decks read projects from the `/projects` sync stream and create them through RPC actions. File access beneath the project folder follows [04-fs.md](04-fs.md).
+Abstract: a project is a name, folder, and creation ordinal on one worker. The worker is the sole owner of its project records. Every session lives inside exactly one project, and a pane-mode instance created in a session binds that session's project. Decks read projects from the `/projects` sync stream and create them through RPC actions. File access beneath the project folder follows [04-fs.md](04-fs.md).
 
 ```mermaid
 flowchart TB
-    worker["worker"] --> project["project {id, name, folder}"]
+    worker["worker"] --> project["project {id, name, folder, created}"]
     project --> session["session"] --> tab["tab"] --> placement["pane placement"]
     placement -.->|attaches| instance["app instance bound to the project"]
 ```

@@ -46,8 +46,9 @@ sync channel driver, and calls `pump()` from the one owner loop.
 | `instance.close` | Commit phase `closing`, answer `ok`, then retire the runner and stream and remove the record; a bound replica channel resets | IR-16, IR-17, SP-104 |
 | Close of an absent, invalid, or scoped `iid` | `unknown_instance` or `not_pane_mode` | IR-10, IR-14 |
 
-The project set is the host's reconciled set. R5 has no project records,
-so tests reconcile one fixture project (ROADMAP R5).
+The project set is the host's reconciled set. The R6 worker runtime
+supplies it from the real `/projects` records of
+`docs/specs/app_sdk/14-project.md`; unit tests seed one fixture project.
 
 ## Owner loop
 

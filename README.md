@@ -7,18 +7,18 @@ A peer-to-peer terminal for engineers who live in the shell.
 - Nodes talk end-to-end encrypted over QUIC, relay first, then direct.
 - Features are WASM apps. Layouts are data.
 
-> Early stage: specs lead, code follows. The repository is currently in a greenfield transport restart. The previous implementation is frozen in [`legacy/`](legacy/) as reference code and is not part of the Rust workspace.
+> Early stage: specs lead, code follows. The previous implementation is frozen in [`legacy/`](legacy/) as reference code and is not part of the Rust workspace.
 
 ## Current workspace
 
-The active workspace contains the greenfield network transport skeleton under [`crates/net/`](crates/net/):
+The active workspace contains the greenfield implementation across:
 
-- raw datagram contract: `DatagramIo`
-- peer datagram contract: `PeerLink`
-- sans-IO relay, punching, Noise-boundary, and hybrid engines
-- generic `link-hybrid` wiring
-- UDP and deterministic loopback adapters
-- a loopback relay/hybrid end-to-end wiring test
+- [`crates/net/`](crates/net/) — transport contracts, sans-IO engines, relay, RPC, and UDP/QUIC/hybrid adapters
+- [`crates/sync/`](crates/sync/) — typed state tree, wire codec, owner, replica, and channel bindings
+- [`crates/app-sdk/`](crates/app-sdk/) and [`crates/apps/`](crates/apps/) — app contracts, WASM runtime, and demo and sample packages
+- [`crates/hosts/`](crates/hosts/) — node runtime, app runtime/host/service, deck model/session/bridge/GPUI, and package cache/service
+- [`crates/pairing/`](crates/pairing/) and [`crates/log/`](crates/log/) — pairing/config/identity and local structured logging
+- [`bins/`](bins/) — `lattice` development CLI, `lattice-relay`, `latticed` worker daemon, and `lattice-deck` GPUI deck
 
 ## Docs
 
