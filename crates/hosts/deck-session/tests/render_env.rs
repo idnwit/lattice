@@ -19,13 +19,11 @@ use std::sync::Arc;
 use std::task::{Context, Waker};
 
 use common::{
-    FIXTURE_PROJECT, Task, directory, memory_pair, no_deadline, object, package_of, poll_tasks,
-    run_until, viewer_packages,
+    Deck, FIXTURE_PROJECT, Task, directory, memory_pair, no_deadline, object, package_of,
+    poll_tasks, run_until, viewer_packages,
 };
-use lattice_deck_model::{
-    ChromeInput, ExtensionFragment, LinkPath, LinkState, PlacementContent, ShellInput, WorkerId,
-};
-use lattice_deck_session::{DeckSession, DeckViewer};
+use lattice_deck_model::{ChromeInput, ExtensionFragment, PlacementContent, ShellInput};
+use lattice_deck_session::DeckViewer;
 use lattice_demo_package::{SCHEMA_VERSION, demo_registry};
 use lattice_reliable_memory::{MemoryConn, MemoryRecvStream, MemorySendStream};
 use lattice_rpc::{Incoming, RpcConn};
@@ -211,7 +209,7 @@ impl Worker {
 }
 
 struct World {
-    deck: DeckSession<MemoryConn>,
+    deck: Deck,
     deck_tasks: Vec<Task>,
     worker: Worker,
 }
@@ -219,11 +217,6 @@ struct World {
 impl World {
     fn new(initial: Node, iids: &[&str]) -> Self {
         let (deck_rpc, worker_rpc) = memory_pair();
-        let worker_id = WorkerId::new("worker-a").expect("worker id");
-        let link = LinkState::Connected {
-            path: LinkPath::Direct,
-            rtt_ms: 1,
-        };
         let mut viewers = viewer_packages(no_deadline());
         let engine = WasmEngine::new(EngineLimits::default()).expect("engine");
         let viewer = Arc::new(engine.compile_viewer(ECHO_VIEWER).expect("echo viewer"));
@@ -238,9 +231,7 @@ impl World {
                 },
             );
         }
-        let mut deck =
-            DeckSession::new_with_manual_workspace(deck_rpc, worker_id, "build-01", link, viewers);
-        deck.ingest_workspace(&workspace()).expect("workspace");
+        let deck = Deck::manual_with_workspace(deck_rpc, viewers, &workspace());
         Self {
             deck,
             deck_tasks: Vec::new(),

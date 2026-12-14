@@ -94,9 +94,8 @@ struct Compiled {
 
 /// The deck's viewer sources, selected by package identifier (PP-46).
 ///
-/// It outlives one worker connection: a session borrows it through
-/// `DeckSession::new` and hands it back through `DeckSession::into_viewers`,
-/// so a package fetched once is never fetched again (PP-65). Every map is
+/// It outlives one worker connection: the host owns it across sessions, so
+/// a package fetched once is never fetched again (PP-65). Every map is
 /// bounded: the cache by PP-71, compiled viewers and compile failures by
 /// the embedded, cached, and registered packages they belong to.
 pub struct ViewerPackages {

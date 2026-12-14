@@ -436,6 +436,64 @@ fn chrome_worker_selection_is_device_local() {
 }
 
 #[test]
+fn select_worker_moves_the_selection_and_preserves_per_worker_state() {
+    let mut model = model();
+    let first = worker_id();
+    let second = WorkerId::new("worker-b").expect("valid worker id");
+    model.upsert_worker(WorkerConfig::new(second.clone(), "laptop", relay()));
+    assert_eq!(model.active_worker(), Some(&first), "case=first-active");
+
+    model.select_worker(&second).expect("known worker selects");
+    assert_eq!(model.active_worker(), Some(&second), "case=selected");
+    assert_eq!(model.shell_frame().title_bar().worker_title(), "laptop");
+
+    // Selecting back restores the first worker's intact workspace state:
+    // per-worker state is never cleared by a selection change.
+    model
+        .select_worker(&first)
+        .expect("first worker selects back");
+    assert_eq!(model.active_worker(), Some(&first), "case=back");
+    let frame = model.shell_frame();
+    let placements: usize = frame
+        .workspace()
+        .sessions()
+        .iter()
+        .flat_map(|session| session.tabs())
+        .map(|tab| tab.placements().len())
+        .sum();
+    assert_eq!(placements, 3, "case=placements-preserved");
+
+    // Chrome routing reaches the same selection.
+    let routed = model.route_input(ShellInput::Chrome(ChromeInput::SelectWorker(
+        second.clone(),
+    )));
+    assert!(
+        matches!(routed, Ok(crate::InputRoute::Chrome(_))),
+        "case=routed"
+    );
+    assert_eq!(model.active_worker(), Some(&second), "case=routed-active");
+}
+
+#[test]
+fn select_worker_refuses_unknown_workers() {
+    let mut model = model();
+    let first = worker_id();
+    let unknown = WorkerId::new("worker-z").expect("valid worker id");
+    assert_eq!(
+        model.select_worker(&unknown),
+        Err(DeckModelError::UnknownWorker),
+        "case=unknown"
+    );
+    assert_eq!(model.active_worker(), Some(&first), "case=unchanged");
+    let routed = model.route_input(ShellInput::Chrome(ChromeInput::SelectWorker(unknown)));
+    assert_eq!(
+        routed,
+        Err(DeckInputError::UnknownChromeTarget),
+        "case=routed-unknown"
+    );
+}
+
+#[test]
 fn model_error_codes_are_stable() {
     for (error, want) in [
         (

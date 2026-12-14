@@ -153,6 +153,30 @@ impl DeckModel {
         }
     }
 
+    /// The active worker, when one is selected.
+    ///
+    /// The first upserted worker becomes active; [`Self::select_worker`]
+    /// moves the selection. An empty model has no active worker.
+    pub fn active_worker(&self) -> Option<&WorkerId> {
+        self.active_worker.as_ref()
+    }
+
+    /// Selects `worker` as the active worker without touching any other state.
+    ///
+    /// Workspace, directory, viewer baselines, notices, and focus context of
+    /// every worker survive every selection change.
+    ///
+    /// # Errors
+    ///
+    /// [`DeckModelError::UnknownWorker`] when the worker is unknown.
+    pub fn select_worker(&mut self, worker: &WorkerId) -> Result<(), DeckModelError> {
+        if !self.workers.contains_key(worker) {
+            return Err(DeckModelError::UnknownWorker);
+        }
+        self.active_worker = Some(worker.clone());
+        Ok(())
+    }
+
     /// Replaces one worker's link state without touching any other state.
     ///
     /// Workspace, directory, viewer baselines, and focus context survive every
