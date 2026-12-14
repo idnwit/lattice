@@ -64,7 +64,7 @@ pub(crate) fn deck_config(dir: &Path, worker: NodeId, port: u16) {
 /// Writes a project store holding [`STORED`] at `folder`.
 pub(crate) fn seed_projects(dir: &Path, folder: &Path) {
     let text = format!(
-        "[[projects]]\nid = \"{STORED}\"\nname = \"work\"\nfolder = \"{}\"\n",
+        "[[projects]]\nid = \"{STORED}\"\nname = \"work\"\nfolder = \"{}\"\ncreated = 1\n",
         folder.display()
     );
     std::fs::write(dir.join(lattice_app_runtime::PRJ_STORE_FILE), text).expect("seed store");

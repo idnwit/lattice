@@ -13,6 +13,12 @@ pub enum RuntimeError {
     /// The random source failed to draw a stream incarnation (SP-73).
     #[error("the random source failed")]
     Entropy,
+    /// The loaded workspace store tree does not parse into the typed
+    /// workspace model. Unreachable past `WorkspaceStore::load`, which
+    /// validates the whole tree; the variant exists so construction never
+    /// silently discards a store (WST-6).
+    #[error("the workspace store tree does not parse")]
+    WorkspaceTree,
 }
 
 impl RuntimeError {
@@ -21,6 +27,7 @@ impl RuntimeError {
         match self {
             Self::Host(error) => error.code(),
             Self::Entropy => "app_runtime.entropy",
+            Self::WorkspaceTree => "app_runtime.workspace_tree",
         }
     }
 }

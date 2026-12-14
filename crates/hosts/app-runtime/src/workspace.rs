@@ -8,9 +8,12 @@ use bytes::Bytes;
 use lattice_app_host::{AppHost, AppHostError, ProjectId};
 use lattice_reliable_contract::ReliableSendStream;
 use lattice_rpc::{MethodRouter, RpcError};
+use lattice_sync_state::Node;
 use lattice_workspace::{INSTANCES_STREAM, WORKSPACE_STREAM};
 use lattice_workspace_owner::{Observed, WORKSPACE_METHODS, WorkspaceCall, WorkspaceOwner};
 use tokio::sync::{mpsc, oneshot};
+
+use crate::workspace_store::WorkspaceStore;
 
 /// Capacity of the workspace call queue from RPC handlers to the owner.
 ///
@@ -43,9 +46,11 @@ impl Settled {
 }
 
 /// The worker `/workspace` owner bound to its RPC methods: the core, the
+/// durable store written before every delta when configured (WST-3), the
 /// bounded call queue, and the one call `ready` took off it.
 pub(crate) struct Workspace {
     core: WorkspaceOwner,
+    store: Option<WorkspaceStore>,
     calls: mpsc::Receiver<WorkspaceRequest>,
     sender: mpsc::Sender<WorkspaceRequest>,
     pending: Option<WorkspaceRequest>,
@@ -53,13 +58,53 @@ pub(crate) struct Workspace {
 
 impl Workspace {
     /// An empty workspace registered on `host` at `incarnation`, which also
-    /// scopes its ids (WSPC-18, SP-64).
+    /// scopes its ids (WSPC-18, SP-64). No store: the tree is memory-only,
+    /// for tests that do not exercise durability.
     pub(crate) fn new(host: &mut AppHost, incarnation: NonZeroU64) -> Result<Self, AppHostError> {
-        let core = WorkspaceOwner::new(incarnation.get());
+        Self::build(
+            host,
+            incarnation,
+            WorkspaceOwner::new(incarnation.get()),
+            None,
+        )
+    }
+
+    /// The workspace of the loaded store: `tree` is the stored tree of
+    /// WST-5, `None` when the absent store file means an empty workspace
+    /// (WST-7), and every later action writes `store` before its delta
+    /// publishes (WST-3, WST-9).
+    ///
+    /// # Errors
+    ///
+    /// [`crate::RuntimeError::WorkspaceTree`] for a store tree that does
+    /// not parse into the workspace model — impossible past
+    /// [`crate::WorkspaceStore::load`], which validates it — or the
+    /// [`AppHostError`] of the stream registration.
+    pub(crate) fn durable(
+        host: &mut AppHost,
+        incarnation: NonZeroU64,
+        store: WorkspaceStore,
+        tree: Option<&Node>,
+    ) -> Result<Self, crate::error::RuntimeError> {
+        let core = match tree {
+            Some(tree) => WorkspaceOwner::from_tree(incarnation.get(), tree)
+                .ok_or(crate::error::RuntimeError::WorkspaceTree)?,
+            None => WorkspaceOwner::new(incarnation.get()),
+        };
+        Ok(Self::build(host, incarnation, core, Some(store))?)
+    }
+
+    fn build(
+        host: &mut AppHost,
+        incarnation: NonZeroU64,
+        core: WorkspaceOwner,
+        store: Option<WorkspaceStore>,
+    ) -> Result<Self, AppHostError> {
         host.register_platform_stream(core.stream_spec(incarnation.get()))?;
         let (sender, calls) = mpsc::channel(WORKSPACE_RPC_QUEUE_LEN);
         Ok(Self {
             core,
+            store,
             calls,
             sender,
             pending: None,
@@ -123,10 +168,18 @@ impl Workspace {
         let has_project =
             |id: &str| ProjectId::new(id).is_some_and(|project| projects.contains(&project));
         let observed = Observed::new(directory.as_ref(), &has_project);
+        let store = self.store.clone();
         let handled = self
             .core
-            .handle(call, &observed, |batch| {
+            .handle(call, &observed, |batch, next| {
+                // WST-3, WST-4: the store write comes first, and its
+                // failure leaves both the store and `/workspace`
+                // unchanged.
+                if let Some(store) = &store {
+                    store.write(next)?;
+                }
                 host.commit_platform_stream(WORKSPACE_STREAM, batch)
+                    .map_err(std::io::Error::other)
             })
             .ok()?;
         if let Some(iid) = handled.last_placement_closed() {
