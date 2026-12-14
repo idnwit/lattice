@@ -20,9 +20,10 @@ where
     /// connection are dropped; a dropped intent is reported as
     /// `intent.reset` and never re-sent (RC-10, FB-24). The embedded
     /// packages are offered again (PP-12). `/instances`, `/workspace`,
-    /// `/projects`, and every attached state subscription reopen with their
-    /// retained replicas, so each `hello` resumes from its watermark (RC-8).
-    /// Shown content stays until the new replicas confirm state (RC-11).
+    /// `/projects`, and every attached state subscription reopen. Retained
+    /// replicas resume from their watermarks (RC-8); a terminally failed
+    /// platform replica becomes a fresh seeded subscription (SP-115). Shown
+    /// content stays until the new replicas confirm state (RC-11).
     ///
     /// A session built with the transitional manual-workspace constructor has
     /// no platform stream slots for `/workspace` and `/projects`; those hosts

@@ -62,44 +62,39 @@ impl<C> DeckSession<C> {
     }
 }
 
-/// The `/instances` replica.
-pub(super) fn directory_replica() -> Replica {
-    platform_replica(
+/// Configuration of the `/instances` replica.
+pub(super) fn directory_config() -> ReplicaConfig {
+    platform_config(
         INSTANCES_STREAM,
         DIRECTORY_SCHEMA_VERSION,
         instances_registry_v1(),
     )
 }
 
-/// The `/workspace` replica.
-pub(super) fn workspace_replica() -> Replica {
-    platform_replica(
+/// Configuration of the `/workspace` replica.
+pub(super) fn workspace_config() -> ReplicaConfig {
+    platform_config(
         WORKSPACE_STREAM,
         WORKSPACE_SCHEMA_VERSION,
         workspace_registry_v1(),
     )
 }
 
-/// The `/projects` replica.
-pub(super) fn projects_replica() -> Replica {
-    platform_replica(
+/// Configuration of the `/projects` replica.
+pub(super) fn projects_config() -> ReplicaConfig {
+    platform_config(
         PROJECTS_STREAM,
         PROJECTS_SCHEMA_VERSION,
         projects_registry_v1(),
     )
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "the stream names are the specification constants `/instances`, `/workspace`, and `/projects`, which satisfy SP-83..85, so replica construction cannot fail"
-)]
-fn platform_replica(stream: &str, schema_version: u32, registry: Registry) -> Replica {
-    Replica::new(ReplicaConfig {
+fn platform_config(stream: &str, schema_version: u32, registry: Registry) -> ReplicaConfig {
+    ReplicaConfig {
         stream: stream.to_owned(),
         schema_version,
         registry,
-    })
-    .expect("platform stream constants are valid stream names")
+    }
 }
 
 /// A fresh `/instances/<iid>/state` replica with the app's state schema.

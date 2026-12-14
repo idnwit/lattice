@@ -3683,6 +3683,7 @@ dependencies = [
  "lattice-sync-owner",
  "lattice-sync-replica",
  "lattice-sync-state",
+ "lattice-sync-wire",
  "lattice-view-tree",
  "lattice-wasm-engine",
  "lattice-wasm-runtime",

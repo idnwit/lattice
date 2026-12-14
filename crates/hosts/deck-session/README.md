@@ -54,7 +54,8 @@ one-shot replies are the only way back.
 - `pump() -> bool` is synchronous and nonblocking: it applies directory,
   workspace, and projects changes, feeds state frames to bridges, renders
   moved committed state into the model, reports finished calls and package
-  jobs, and starts the next queued call, fetch, and compile.
+  jobs, retries terminally failed platform replicas within a bounded budget
+  (SP-115), and starts the next queued call, fetch, and compile.
 - `take_tasks()` hands over new driver futures; `ready().await` is the
   cancel-safe wakeup.
 
@@ -131,9 +132,13 @@ retried (WH-49).
 
 ## Current limitations
 
-- On a live connection a closed directory link is not reopened; a closed
-  state link resubscribes per WH-30 and WH-31. `rebind` reopens both on the
-  next connection.
+- On a live connection a closed platform stream link (`/instances`,
+  `/workspace`, or `/projects`) is not reopened merely because it closed. A
+  terminally failed platform replica is retried as a fresh SP-115
+  subscription with a bounded in-connection budget; a closed state link
+  resubscribes per WH-30 and WH-31. `rebind` reopens all of them on the next
+  connection and resets the platform recovery budget. Once that budget is
+  exhausted the stream serves retained confirmed state until the next rebind.
 - The production `lattice-deck` host still uses `new_with_manual_workspace`
   and its fixture workspace; flipping it to the replicated constructor waits
   for project/session creation UI and platform RPC.
