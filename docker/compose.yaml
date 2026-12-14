@@ -61,11 +61,11 @@ services:
       target: deck
       args:
         BASE_IMAGE: ${LATTICE_BASE_IMAGE}
-    # DC-15: the GPUI deck under Xvfb. LATTICE_DECK_ARGS carries the deck's
-    # own flags, empty while the deck runs its in-process demo worker.
+    # DC-15: the GPUI deck under Xvfb, dialing its pinned worker with the
+    # relay of [relay] addr (DC-13). LATTICE_DECK_ARGS adds extra deck flags.
     command: >-
       lattice-node-entry --xvfb
-      lattice-deck ${LATTICE_DECK_ARGS:-}
+      lattice-deck --data-dir /var/lib/lattice ${LATTICE_DECK_ARGS:-}
     # A restart must not find the previous Xvfb's lock and socket.
     tmpfs:
       - /tmp
