@@ -70,9 +70,13 @@ impl<S: PackageStore> WorkerRuntime<S> {
         resolved
     }
 
-    /// Retries pending closes whose instances have no remaining placement
-    /// (IM-12); schedules the close retry deadline while any remain.
+    /// Retries pending closes while the close retry deadline passed;
+    /// last-placement closes cancel when a placement returns (IM-12,
+    /// IDR-23), while explicit finish closes always retry (IR-17).
     pub(super) fn retry_pending_closes(&mut self, now: Instant) -> usize {
+        if self.close_retry.blocked(now) {
+            return usize::from(self.has_pending_closes());
+        }
         let remaining = {
             let workspace = &self.workspace;
             self.apps

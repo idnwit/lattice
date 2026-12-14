@@ -985,8 +985,9 @@ fn idr12_closing_committed_removal_failure_keeps_closing_consistent() {
     );
 }
 
-// IR-17, IDR-12: a failed removal commit in finish_close keeps the closing
-// record and stream; a later finish_close retries it.
+// IR-17, IDR-20: a failed removal commit in finish_close keeps the closing
+// record and stream; its retry succeeds even while the instance still has a
+// placement (explicit closes are never cancelled by attachment).
 #[test]
 fn idr12_finish_close_removal_failure_is_retryable() {
     let mut host = AppHost::new().expect("host");
@@ -1017,9 +1018,9 @@ fn idr12_finish_close_removal_failure_is_retryable() {
     assert!(host.host_error().is_some(), "case=failure surfaced");
     re_register_directory(&mut host, 3, instances_registry_v1());
     assert_eq!(
-        host.retry_pending_closes(|_| false),
+        host.retry_pending_closes(|_| true),
         0,
-        "case=retry succeeds"
+        "case=attached explicit close still retries"
     );
     assert_eq!(record(&host, &iid), None, "case=record removed");
     assert_eq!(

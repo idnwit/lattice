@@ -33,6 +33,17 @@ use crate::status::InstanceStatus;
 const SINGLE_LIFETIME_INCARNATION: NonZeroU64 = NonZeroU64::MIN;
 const DIRECTORY_SCHEMA_VERSION: u32 = 1;
 
+/// Why a close is queued for retry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PendingClose {
+    /// A detach closed the last placement; cancelled if an attachment
+    /// returns before the retry (IM-12, IDR-23).
+    LastPlacement,
+    /// An explicit close removal failed; retried regardless of placements
+    /// (IR-17, IDR-20).
+    Finish,
+}
+
 /// Synchronous worker app host owning sync streams and runner slots.
 pub struct AppHost {
     owner: Owner,
@@ -51,9 +62,8 @@ pub struct AppHost {
     /// Stored facts awaiting restoration without a directory record yet
     /// (IDR-15, IDR-17); preserved by later store writes.
     pending_facts: BTreeMap<String, CreationFact>,
-    /// Last-placement closes whose store write or directory commit failed
-    /// and await retry.
-    pending_closes: BTreeSet<String>,
+    /// Closes whose store write or directory commit failed and await retry.
+    pending_closes: BTreeMap<String, PendingClose>,
 }
 
 impl AppHost {
@@ -92,7 +102,7 @@ impl AppHost {
             host_error: None,
             fact_sink: None,
             pending_facts: BTreeMap::new(),
-            pending_closes: BTreeSet::new(),
+            pending_closes: BTreeMap::new(),
         })
     }
 

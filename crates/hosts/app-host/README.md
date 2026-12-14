@@ -91,9 +91,10 @@ host.start_instance("demo", iid, 1)?;
   last-placement close still see them.
 - `retry_pending_closes` retries pending closes whose store write or
   directory commit failed, cancelling a last-placement close when a
-  placement still attaches the instance (IDR-20, IDR-23); `finish_close`
-  queues its failed removal for the same retry and `has_pending_closes`
-  reports whether any remain.
+  placement still attaches the instance (IDR-20, IDR-23); an explicit
+  `finish_close` removal failure is queued with its own reason and is
+  retried regardless of placements, and `has_pending_closes` reports
+  whether any remain.
 - `register_platform_stream` and `commit_platform_stream` let a worker
   platform stream such as `/workspace` share the host's sync owner, so one
   sync channel serves it beside `/instances`. Its writer validates every

@@ -16,7 +16,7 @@ use crate::reconcile::{
 };
 use crate::slot::{InstanceShape, InstanceSlot};
 
-use super::AppHost;
+use super::{AppHost, PendingClose};
 
 /// One applied action and its host outcome.
 pub type ActionOutcome = (HostAction, Result<(), AppHostError>);
@@ -115,30 +115,33 @@ impl AppHost {
             return Ok(None);
         };
         if let Err(error) = self.close_instance(iid) {
-            self.pending_closes.insert(iid.as_str().to_owned());
+            self.pending_closes
+                .insert(iid.as_str().to_owned(), PendingClose::LastPlacement);
             return Err(error);
         }
         Ok(Some(action))
     }
 
     /// Retries every pending close whose earlier store write or directory
-    /// commit failed; a close whose instance still has a placement is
-    /// cancelled (IM-12). Returns how many closes remain pending.
+    /// commit failed; a last-placement close whose instance still has a
+    /// placement is cancelled (IM-12, IDR-23), while an explicit finish
+    /// close is always retried (IR-17). Returns how many closes remain
+    /// pending.
     pub fn retry_pending_closes(&mut self, is_attached: impl Fn(&InstanceId) -> bool) -> usize {
-        let pending: Vec<InstanceId> = self
+        let pending: Vec<(InstanceId, PendingClose)> = self
             .pending_closes
             .iter()
-            .filter_map(|iid| InstanceId::new(iid))
+            .filter_map(|(iid, reason)| InstanceId::new(iid).map(|id| (id, *reason)))
             .collect();
         let mut remaining: usize = 0;
-        for iid in pending {
+        for (iid, reason) in pending {
             self.pending_closes.remove(iid.as_str());
-            if is_attached(&iid) {
+            if reason == PendingClose::LastPlacement && is_attached(&iid) {
                 continue;
             }
             if let Err(error) = self.close_instance(&iid) {
                 self.host_error = Some(error);
-                self.pending_closes.insert(iid.as_str().to_owned());
+                self.pending_closes.insert(iid.as_str().to_owned(), reason);
                 remaining = remaining.saturating_add(1);
             }
         }
@@ -194,7 +197,8 @@ impl AppHost {
         }
         if let Err(error) = self.commit_removal(iid) {
             let error = AppHostError::Owner(error);
-            self.pending_closes.insert(iid.as_str().to_owned());
+            self.pending_closes
+                .insert(iid.as_str().to_owned(), PendingClose::Finish);
             self.host_error = Some(error.clone());
             return Err(error);
         }
