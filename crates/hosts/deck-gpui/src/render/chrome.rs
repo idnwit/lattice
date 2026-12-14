@@ -158,15 +158,9 @@ fn rail_entry(entry: &WorkerRailEntry, ui: &mut Ui) -> Stateful<Div> {
         .child(glyph(link_glyph(entry.link().mark())))
 }
 
-/// Side panel with its section label and fragments, or its empty copy.
-pub(crate) fn panel(
-    name: &'static str,
-    width: f32,
-    fragments: &[ExtensionFragment],
-    surface: ShellSurface,
-    ui: &mut Ui,
-) -> Div {
-    let column = div()
+/// Base column of a side panel.
+pub(crate) fn panel_column(width: f32) -> Div {
+    div()
         .flex()
         .flex_col()
         .flex_none()
@@ -176,12 +170,21 @@ pub(crate) fn panel(
         .gap(px(space::SP_3))
         .bg(color::BG_1)
         .border_color(color::LINE)
-        .child(label(name))
-        .children(
-            fragments
-                .iter()
-                .map(|fragment| extension_fragment(fragment, surface, ui)),
-        );
+}
+
+/// Side panel with its section label and fragments, or its empty copy.
+pub(crate) fn panel(
+    name: &'static str,
+    width: f32,
+    fragments: &[ExtensionFragment],
+    surface: ShellSurface,
+    ui: &mut Ui,
+) -> Div {
+    let column = panel_column(width).child(label(name)).children(
+        fragments
+            .iter()
+            .map(|fragment| extension_fragment(fragment, surface, ui)),
+    );
     match surface {
         ShellSurface::Tools => column.border_l(px(HAIRLINE)),
         _ => column.border_r(px(HAIRLINE)),
@@ -189,7 +192,7 @@ pub(crate) fn panel(
 }
 
 /// One app-contributed fragment: its notice and its projected nodes.
-fn extension_fragment(
+pub(crate) fn extension_fragment(
     fragment: &ExtensionFragment,
     surface_kind: ShellSurface,
     ui: &mut Ui,

@@ -3,6 +3,7 @@
 use lattice_input_events::{InputEventRecord, encode_event, validate_event};
 
 use super::DeckModel;
+use crate::add_worker::AddWorkerState;
 use crate::error::DeckInputError;
 use crate::input::{ChromeInput, InputRoute, ShellInput, ViewerInput};
 use crate::notice::{input_label, notice_kind};
@@ -91,10 +92,10 @@ impl DeckModel {
             // submission, so both entries open the identical dialog (AW-3)
             // and a reopen while waiting keeps the waiting state (AW-21).
             ChromeInput::OpenAddWorker => {
-                self.add_worker = super::AddWorkerState::Dialog { error: None };
+                self.add_worker = AddWorkerState::Dialog { error: None };
             }
             ChromeInput::CloseAddWorker => {
-                self.add_worker = super::AddWorkerState::Closed;
+                self.add_worker = AddWorkerState::Closed;
             }
             // Submission and copy only route through to the host while their
             // surface is actually presented: the model never parses payloads,
@@ -103,22 +104,26 @@ impl DeckModel {
             // marks the in-flight state and clears any prior error; a second
             // submit while in flight is refused even after close and reopen.
             ChromeInput::SubmitAddWorkerPayload { .. } => {
-                if !matches!(self.add_worker, super::AddWorkerState::Dialog { .. }) {
+                if !matches!(self.add_worker, AddWorkerState::Dialog { .. }) {
                     return Err(DeckInputError::UnknownChromeTarget);
                 }
                 if self.add_worker_pending {
                     return Err(DeckInputError::Busy);
                 }
-                if let super::AddWorkerState::Dialog { error } = &mut self.add_worker {
+                if let AddWorkerState::Dialog { error } = &mut self.add_worker {
                     *error = None;
                 }
                 self.add_worker_pending = true;
             }
             ChromeInput::CopyAddWorkerDeckPayload => {
-                if !matches!(self.add_worker, super::AddWorkerState::Result { .. }) {
+                if !matches!(self.add_worker, AddWorkerState::Result { .. }) {
                     return Err(DeckInputError::UnknownChromeTarget);
                 }
             }
+            // Project-create dialog routing and submit gating (PS-22..PS-27).
+            ChromeInput::OpenProjectCreate => self.open_project_create()?,
+            ChromeInput::CloseProjectCreate => self.close_project_create(),
+            ChromeInput::SubmitProjectCreate(_) => self.gate_project_create_submit()?,
         }
         Ok(InputRoute::Chrome(chrome))
     }

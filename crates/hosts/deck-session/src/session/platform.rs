@@ -1,15 +1,20 @@
 //! Schema-version-1 platform replicas and confirmed snapshot ingestion.
 
 use lattice_deck_model::DeckModel;
+use lattice_reliable_contract::ReliableConn;
+use lattice_rpc::RpcConn;
 use lattice_sync_replica::{Replica, ReplicaConfig};
 use lattice_sync_state::Registry;
 use lattice_workspace::{
-    INSTANCES_STREAM, InstanceId, PROJECTS_STREAM, WORKSPACE_STREAM, instance_state_stream_name,
-    instances_registry_v1, projects_registry_v1, workspace_registry_v1,
+    INSTANCES_STREAM, InstanceId, PROJECTS_STREAM, ProjectCreateRequest, ProjectError,
+    WORKSPACE_STREAM, instance_state_stream_name, instances_registry_v1, projects_registry_v1,
+    workspace_registry_v1,
 };
 
 use super::DeckSession;
 use crate::directory::entries;
+use crate::platform::{CallReceiver, PlatformRpc};
+use crate::task::DeckTask;
 use crate::viewers::AppSchema;
 
 /// Schema version of `/instances` (ID-20).
@@ -20,6 +25,23 @@ const WORKSPACE_SCHEMA_VERSION: u32 = 1;
 
 /// Schema version of `/projects` (PJ-12).
 const PROJECTS_SCHEMA_VERSION: u32 = 1;
+
+impl<C> DeckSession<C>
+where
+    C: ReliableConn + Clone + Sync + 'static,
+{
+    /// Starts `project.create` on this worker's connection (PJR-3).
+    ///
+    /// Returns the outcome receiver and the [`DeckTask`] the host must spawn
+    /// on its executor. The session never mutates the model, retries, or
+    /// sequences the action; the host correlates the one outcome.
+    pub fn start_project_create(
+        &self,
+        request: ProjectCreateRequest,
+    ) -> (CallReceiver<String, ProjectError>, DeckTask) {
+        PlatformRpc::new(RpcConn::new(self.rpc.conn().clone())).project_create(request)
+    }
+}
 
 impl<C> DeckSession<C> {
     /// Ingests a moved directory into the model and the record table.

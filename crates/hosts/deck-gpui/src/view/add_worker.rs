@@ -106,7 +106,7 @@ impl DeckView {
         window.blur(cx);
     }
 
-    fn focus_scope(&mut self, scope: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn focus_scope(&mut self, scope: &str, window: &mut Window, cx: &mut Context<Self>) {
         let handle = self.inputs.focus_handle(scope, cx);
         handle.focus(window, cx);
     }
@@ -205,22 +205,27 @@ impl DeckView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let project_modal = self.project_create_surface != super::ProjectCreateView::Closed;
+        let add_worker_modal = self.add_worker_surface != AddWorkerView::Closed;
         if is_tab(&event.keystroke) {
-            if self.add_worker_surface == AddWorkerView::Closed {
-                if event.keystroke.modifiers.shift {
-                    window.focus_prev(cx);
-                } else {
-                    window.focus_next(cx);
-                }
-            } else {
+            if project_modal {
+                self.tab_project_create(event.keystroke.modifiers.shift, window, cx);
+            } else if add_worker_modal {
                 self.tab_add_worker(event.keystroke.modifiers.shift, window, cx);
+            } else if event.keystroke.modifiers.shift {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
             }
             cx.stop_propagation();
-        } else if event.keystroke.key == "escape"
-            && self.add_worker_surface != AddWorkerView::Closed
-        {
-            self.close_add_worker(cx);
-            cx.stop_propagation();
+        } else if event.keystroke.key == "escape" {
+            if project_modal {
+                self.close_project_create(cx);
+                cx.stop_propagation();
+            } else if add_worker_modal {
+                self.close_add_worker(cx);
+                cx.stop_propagation();
+            }
         }
     }
 
@@ -274,7 +279,7 @@ fn is_modal_scope(scope: &str) -> bool {
 }
 
 /// Whether `keystroke` is plain Tab or Shift-Tab.
-fn is_tab(keystroke: &Keystroke) -> bool {
+pub(super) fn is_tab(keystroke: &Keystroke) -> bool {
     keystroke.key == "tab"
         && !keystroke.modifiers.control
         && !keystroke.modifiers.alt
@@ -286,7 +291,7 @@ fn is_tab(keystroke: &Keystroke) -> bool {
 /// paste through `InputHandler`, which this interim field does not implement;
 /// reading the clipboard on the chord keeps paste functional until that
 /// handler lands.
-fn is_paste_chord(keystroke: &Keystroke) -> bool {
+pub(super) fn is_paste_chord(keystroke: &Keystroke) -> bool {
     keystroke.key == "v"
         && (keystroke.modifiers.control || keystroke.modifiers.platform)
         && !keystroke.modifiers.alt

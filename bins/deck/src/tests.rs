@@ -3,6 +3,7 @@
 
 mod logging_tests;
 mod node;
+mod projects;
 
 use std::collections::BTreeMap;
 use std::future::Future;

@@ -10,9 +10,11 @@
 //! status.
 
 mod add_worker;
+mod projects;
 mod start;
 mod workers;
 
+use projects::PendingProjectCreate;
 pub(crate) use start::{deck_view, start};
 use workers::WorkerBinding;
 
@@ -60,6 +62,8 @@ pub(crate) struct DeckHost<C: ReliableConn> {
     /// The frame last handed to the view.
     shown: ShellFrame,
     kick: Option<mpsc::Sender<()>>,
+    /// In-flight `project.create` calls, one per target worker.
+    project_create: BTreeMap<WorkerId, PendingProjectCreate>,
 }
 
 impl<C> DeckHost<C>
@@ -114,6 +118,7 @@ where
             methods: Rc::new(methods),
             view: None,
             kick: None,
+            project_create: BTreeMap::new(),
         })
     }
 
@@ -138,6 +143,12 @@ where
         self.workers
             .get(worker)
             .is_some_and(|binding| binding.session.is_some())
+    }
+
+    /// Whether `worker` has an in-flight project create in the host.
+    #[cfg(test)]
+    pub(crate) fn has_project_create(&self, worker: &WorkerId) -> bool {
+        self.project_create.contains_key(worker)
     }
 
     fn frame(&self) -> ShellFrame {
@@ -170,6 +181,7 @@ where
         match chrome {
             ChromeInput::SubmitAddWorkerPayload { payload } => self.submit_add_worker(&payload, cx),
             ChromeInput::CopyAddWorkerDeckPayload => self.copy_deck_payload(cx),
+            ChromeInput::SubmitProjectCreate(fields) => self.submit_project_create(fields, cx),
             _ => Delivery::Accepted,
         }
     }
@@ -194,8 +206,9 @@ where
     /// Applies available sync frames and call outcomes of every session;
     /// pushes a changed frame.
     fn step(&mut self, cx: &mut Context<Self>) {
-        let changed = self.pump_sessions();
+        let mut changed = self.pump_sessions();
         self.spawn_tasks(cx);
+        changed |= self.finish_project_create();
         if changed {
             self.show(cx);
         }
@@ -223,6 +236,9 @@ where
         let Some(worker) = worker_id(peer) else {
             return;
         };
+        // An in-flight call on the old connection never resumes; its outcome
+        // is unknown (conservative), and the dialog stops waiting.
+        let _failed = self.fail_project_create_for(&worker, projects::OUTCOME_UNKNOWN_CODE);
         let Self {
             workers,
             model,
@@ -260,6 +276,9 @@ where
             return;
         };
         binding.connection = connection;
+        if self.link_of(&worker).is_some_and(|link| !link.usable()) {
+            let _failed = self.fail_project_create_for(&worker, projects::OUTCOME_UNKNOWN_CODE);
+        }
         self.relink(&worker, cx);
     }
 
@@ -277,6 +296,9 @@ where
             return;
         };
         binding.status = status;
+        if self.link_of(&worker).is_some_and(|link| !link.usable()) {
+            let _failed = self.fail_project_create_for(&worker, projects::OUTCOME_UNKNOWN_CODE);
+        }
         self.relink(&worker, cx);
     }
 
@@ -347,6 +369,7 @@ where
                 ready |= pin!(session.ready()).poll(task).is_ready();
             }
         }
+        ready |= self.poll_project_create(task);
         if ready {
             Poll::Ready(())
         } else {

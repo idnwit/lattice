@@ -2,9 +2,11 @@
 
 use lattice_workspace::InstanceId;
 
-use super::{AddWorkerState, DeckModel};
+use super::DeckModel;
+use crate::add_worker::AddWorkerState;
 use crate::error::DeckModelError;
 use crate::notice::NoticeKind;
+use crate::project_create::ProjectCreateState;
 use crate::types::WorkerId;
 
 impl DeckModel {
@@ -53,6 +55,46 @@ impl DeckModel {
             worker_title: worker_title.into(),
             deck_payload: deck_payload.into(),
         };
+    }
+
+    /// Reports the stable error code of one failed project-create submission
+    /// of `worker` (PS-12, PS-28 .. PS-30, PS-34, PS-35).
+    ///
+    /// The code is opaque: it may be a worker `ProjectError` mapping or a
+    /// conservative host class, and the model never interprets it. Only
+    /// `worker`'s in-flight state clears. A visible dialog bound to `worker`
+    /// stays open and carries the code; a closed dialog or a dialog bound to
+    /// another worker is left unchanged and drops the code. Host contract:
+    /// at most one project create per worker is in flight.
+    pub fn report_project_create_error(&mut self, worker: &WorkerId, code: &'static str) {
+        self.project_create_pending.remove(worker);
+        if let ProjectCreateState::Dialog {
+            worker: dialog_worker,
+            error,
+            ..
+        } = &mut self.project_create
+            && dialog_worker == worker
+        {
+            *error = Some(code);
+        }
+    }
+
+    /// Reports a confirmed `ok` outcome of `worker`'s in-flight project create.
+    ///
+    /// Only `worker`'s in-flight state clears and only its visible dialog
+    /// closes; another worker's dialog and pending create are untouched
+    /// (PS-31, PS-35). No project row is added because rows come only from
+    /// the confirmed `/projects` replica (PS-11, PJ-32).
+    pub fn report_project_create_succeeded(&mut self, worker: &WorkerId) {
+        self.project_create_pending.remove(worker);
+        if let ProjectCreateState::Dialog {
+            worker: dialog_worker,
+            ..
+        } = &self.project_create
+            && dialog_worker == worker
+        {
+            self.project_create = ProjectCreateState::Closed;
+        }
     }
 
     /// Records one not-delivered refusal reported by the host, such as a

@@ -13,6 +13,7 @@
 
 use std::error::Error;
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::{Pin, pin};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -234,12 +235,16 @@ where
         let project_store = ProjectStore::load(store_dir.path())?;
         let probe: FolderProbe =
             Arc::new(|folder| Box::pin(async move { canonical_dir(&folder) }) as FolderCheck);
+        // Test-only roots: the host temp dir is the only project root, so
+        // tests can create folders under it deterministically and root-safely.
+        let temp_root = canonical_dir(&std::env::temp_dir())
+            .ok_or("the host temp dir is a canonical directory")?;
         let mut runtime =
             WorkerRuntime::new_workspace_store(cache, engine, workspace_store, workspace_tree)?
                 .with_projects(
                     project_store,
                     probe,
-                    ProjectRoots::new(Vec::new(), Vec::new()),
+                    ProjectRoots::new(vec![PathBuf::from(temp_root)], Vec::new()),
                 )?;
         runtime.register_schema(
             APP_ID,

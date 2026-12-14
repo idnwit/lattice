@@ -53,6 +53,7 @@ Abstract: `lattice-deck` is the deck binary of [../core/06-system-model.md](../c
 - DK-16: The deck log is `<data_dir>/logs/lattice-deck.jsonl` per [02-logs.md](02-logs.md) (LG-1, LG-2, LG-4).
 - DK-17: The deck logs start, stop, config load, role and selection failures, worker dial, bind, rebind, and close outcomes, add-worker outcomes, and fatal failures at `INFO` or above.
 - DK-18: Add-worker log fields carry only stable codes, the peer id, and non-sensitive outcome booleans; they never carry payload text or the pairing name (LG-22).
+- DK-21: Project-create log fields carry only the worker id and stable codes; they never carry project names, folder paths, or RPC payload bytes (LG-16, LG-22).
 - DK-19: Logs never carry key material, RPC payload bytes, or synchronized state values (LG-14, LG-16).
 - DK-20: Per-call and per-frame events are `DEBUG` or lower, so `INFO` volume stays independent of traffic.
 

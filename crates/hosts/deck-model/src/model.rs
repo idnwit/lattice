@@ -1,23 +1,27 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use lattice_view_tree::{DiffPlan, TreeDecode, ViewTree, decode_tree};
 use lattice_workspace::InstanceId;
 
-use crate::add_worker::{AddWorkerDialogFrame, AddWorkerFrame, AddWorkerResultFrame};
+use crate::add_worker::AddWorkerState;
 use crate::error::DeckModelError;
 use crate::extract::{ProjectData, WorkspaceData};
 use crate::frame::{
-    ExtensionFragment, PlacementContent, PlacementFrame, SessionFrame, ShellFrame, TabFrame,
-    TitleBarFrame, WorkerRailEntry, WorkspaceFrame,
+    ExtensionFragment, PlacementContent, PlacementFrame, SessionFrame, TabFrame, TitleBarFrame,
+    WorkerRailEntry, WorkspaceFrame,
 };
 use crate::link::LinkState;
 use crate::notice::{InputNotice, NoticeKind};
+use crate::project_create::ProjectCreateState;
+use crate::projects::{ProjectTree, project_tree};
+use crate::shell_frame::{ShellFrame, ShellFrameParts};
 use crate::surface::{declares, fragment_has_content, project_surface, valid_fragment};
 use crate::types::{FocusContext, InstanceRecord, ShellSurface, WorkerConfig, WorkerId};
 
 mod env;
 mod host;
 mod ingest;
+mod project_create;
 mod query;
 mod route;
 mod viewer;
@@ -79,54 +83,6 @@ impl WorkerModel {
     }
 }
 
-/// Device-local add-worker surface state.
-///
-/// The model stores only presentation facts: whether the surface is open and
-/// which host-supplied opaque error code or result data it carries. It never
-/// parses a pairing payload, never validates, and never invents copy.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) enum AddWorkerState {
-    /// No surface.
-    #[default]
-    Closed,
-    /// Paste dialog open, optionally carrying one host-supplied stable error
-    /// code of the last submission.
-    Dialog {
-        /// Opaque stable validation or config error code.
-        error: Option<&'static str>,
-    },
-    /// Result surface of one pinned worker, carrying host-supplied
-    /// presentation data only.
-    Result {
-        /// Pinned worker identity, for correlation with its rail entry.
-        worker: WorkerId,
-        /// Pinned worker display title.
-        worker_title: String,
-        /// Deck payload presentation text (AW-12, AW-14).
-        deck_payload: String,
-    },
-}
-
-impl AddWorkerState {
-    fn frame(&self, pending: bool) -> AddWorkerFrame {
-        match self {
-            Self::Closed => AddWorkerFrame::Closed,
-            Self::Dialog { error } => {
-                AddWorkerFrame::Dialog(AddWorkerDialogFrame::new(*error, pending))
-            }
-            Self::Result {
-                worker,
-                worker_title,
-                deck_payload,
-            } => AddWorkerFrame::Result(AddWorkerResultFrame::new(
-                worker.clone(),
-                worker_title.clone(),
-                deck_payload.clone(),
-            )),
-        }
-    }
-}
-
 /// Sans-IO deck shell model.
 #[derive(Clone, Debug, Default)]
 pub struct DeckModel {
@@ -135,6 +91,9 @@ pub struct DeckModel {
     add_worker: AddWorkerState,
     /// In-flight add-worker submission; survives close and reopen (AW-19..21).
     add_worker_pending: bool,
+    project_create: ProjectCreateState,
+    /// In-flight project creates by target worker; each survives close and reopen.
+    project_create_pending: BTreeSet<WorkerId>,
 }
 
 impl DeckModel {
@@ -275,15 +234,25 @@ impl DeckModel {
         let worker_panel = self.fragments(ShellSurface::WorkerPanel);
         let tools = self.fragments(ShellSurface::Tools);
         let status = self.fragments(ShellSurface::StatusBar);
-        ShellFrame::new(
-            TitleBarFrame::new(title, link),
+        let (projects, projects_confirmed) = match self.active() {
+            Some(worker) => (
+                project_tree(&worker.projects, &worker.workspace),
+                worker.projects_confirmed,
+            ),
+            None => (ProjectTree::default(), false),
+        };
+        ShellFrame::new(ShellFrameParts {
+            title_bar: TitleBarFrame::new(title, link),
             workers,
             worker_panel,
             workspace,
-            tools,
-            status,
-            self.add_worker.frame(self.add_worker_pending),
-        )
+            tools_panel: tools,
+            status_bar: status,
+            add_worker: self.add_worker.frame(self.add_worker_pending),
+            projects,
+            projects_confirmed,
+            project_create: self.project_create.frame(&self.project_create_pending),
+        })
     }
 
     #[cfg(test)]

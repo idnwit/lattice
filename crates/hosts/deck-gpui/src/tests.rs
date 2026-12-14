@@ -20,6 +20,8 @@ use crate::render::add_worker::{CLOSE_SCOPE, COPY_SCOPE, DONE_SCOPE, PASTE_SCOPE
 use crate::render::chrome::ADD_WORKER_OPEN_SCOPE;
 use crate::{DeckView, Delivery, SinkReply};
 
+mod projects;
+
 /// Inputs a test can buffer before draining.
 const SINK_CAPACITY: usize = 64;
 

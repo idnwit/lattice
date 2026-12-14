@@ -94,3 +94,4 @@ flowchart LR
 - TBD: is the `⌘` to `Ctrl` mapping confirmed, and does it conflict with terminal control keys?
 - TBD: what is the right-panel toggle chord?
 - The add-worker dialog chord question is tracked in [09-add-worker.md](09-add-worker.md).
+- The create-project dialog chord question is tracked in [07-projects.md](07-projects.md).

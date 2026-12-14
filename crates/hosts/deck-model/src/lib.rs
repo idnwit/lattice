@@ -8,7 +8,9 @@ mod input;
 mod link;
 mod model;
 mod notice;
+mod project_create;
 mod projects;
+mod shell_frame;
 mod surface;
 mod types;
 
@@ -19,19 +21,23 @@ mod tests_add_worker;
 #[cfg(test)]
 mod tests_compose;
 #[cfg(test)]
+mod tests_project_create;
+#[cfg(test)]
 mod tests_projects;
 
 pub use add_worker::{AddWorkerDialogFrame, AddWorkerFrame, AddWorkerResultFrame};
 pub use error::{DeckInputError, DeckModelError};
 pub use frame::{
-    ExtensionFragment, PlacementContent, PlacementFrame, SessionFrame, ShellFrame, TabFrame,
-    TitleBarFrame, WorkerRailEntry, WorkspaceFrame,
+    ExtensionFragment, PlacementContent, PlacementFrame, SessionFrame, TabFrame, TitleBarFrame,
+    WorkerRailEntry, WorkspaceFrame,
 };
 pub use input::{ChromeInput, InputRoute, ShellInput, ViewerInput};
 pub use link::{LinkMark, LinkPath, LinkState, PaneStaleness};
 pub use model::{DeckModel, ViewTreeApply};
 pub use notice::{InputNotice, NoticeKind};
+pub use project_create::{ProjectCreateDialogFrame, ProjectCreateFields, ProjectCreateFrame};
 pub use projects::{
     KnownProjectRow, ProjectTree, ProjectTreeRow, ProjectTreeSession, UnknownProjectRow,
 };
+pub use shell_frame::ShellFrame;
 pub use types::{RenderScope, ShellSurface, WorkerConfig, WorkerId};

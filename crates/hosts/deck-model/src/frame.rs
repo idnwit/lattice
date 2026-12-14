@@ -1,7 +1,6 @@
 use lattice_view_tree::ViewNode;
 use lattice_workspace::InstanceId;
 
-use crate::add_worker::AddWorkerFrame;
 use crate::link::{LinkState, PaneStaleness};
 use crate::notice::InputNotice;
 use crate::types::WorkerId;
@@ -303,74 +302,5 @@ impl WorkspaceFrame {
     /// Ordered sessions.
     pub fn sessions(&self) -> &[SessionFrame] {
         &self.sessions
-    }
-}
-
-/// Complete minimal desktop shell frame.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ShellFrame {
-    title_bar: TitleBarFrame,
-    workers: Vec<WorkerRailEntry>,
-    worker_panel: Vec<ExtensionFragment>,
-    workspace: WorkspaceFrame,
-    tools_panel: Vec<ExtensionFragment>,
-    status_bar: Vec<ExtensionFragment>,
-    add_worker: AddWorkerFrame,
-}
-
-impl ShellFrame {
-    pub(crate) fn new(
-        title_bar: TitleBarFrame,
-        workers: Vec<WorkerRailEntry>,
-        worker_panel: Vec<ExtensionFragment>,
-        workspace: WorkspaceFrame,
-        tools_panel: Vec<ExtensionFragment>,
-        status_bar: Vec<ExtensionFragment>,
-        add_worker: AddWorkerFrame,
-    ) -> Self {
-        Self {
-            title_bar,
-            workers,
-            worker_panel,
-            workspace,
-            tools_panel,
-            status_bar,
-            add_worker,
-        }
-    }
-
-    /// Title-bar projection.
-    pub fn title_bar(&self) -> &TitleBarFrame {
-        &self.title_bar
-    }
-
-    /// Ordered worker-rail entries.
-    pub fn workers(&self) -> &[WorkerRailEntry] {
-        &self.workers
-    }
-
-    /// Eligible worker-panel fragments.
-    pub fn worker_panel(&self) -> &[ExtensionFragment] {
-        &self.worker_panel
-    }
-
-    /// Active workspace projection.
-    pub fn workspace(&self) -> &WorkspaceFrame {
-        &self.workspace
-    }
-
-    /// Eligible tools-panel fragments.
-    pub fn tools_panel(&self) -> &[ExtensionFragment] {
-        &self.tools_panel
-    }
-
-    /// Eligible status-bar fragments.
-    pub fn status_bar(&self) -> &[ExtensionFragment] {
-        &self.status_bar
-    }
-
-    /// Add-worker surface projection.
-    pub fn add_worker(&self) -> &AddWorkerFrame {
-        &self.add_worker
     }
 }

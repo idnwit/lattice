@@ -83,9 +83,9 @@ pub enum PaneStaleness {
 }
 
 impl LinkState {
-    /// Whether viewer input may flow over the link: connected, or stalled
-    /// with input in flight (WS-44).
-    pub(crate) fn usable(&self) -> bool {
+    /// Whether input may flow over the link: connected, or stalled with
+    /// input in flight (WS-44).
+    pub fn usable(&self) -> bool {
         matches!(self, Self::Connected { .. } | Self::Stalled { .. })
     }
 
