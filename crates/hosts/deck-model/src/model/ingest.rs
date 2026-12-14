@@ -37,6 +37,7 @@ impl DeckModel {
         let extracted = extract_projects(root)?;
         let worker = self.worker_mut(worker)?;
         worker.projects = extracted;
+        worker.projects_confirmed = true;
         Ok(())
     }
 
@@ -56,6 +57,18 @@ impl DeckModel {
         worker.notices.retain(|id, _| extracted.contains_key(id));
         worker.directory = extracted;
         Ok(())
+    }
+
+    /// Whether at least one confirmed `/projects` snapshot has been ingested
+    /// for `worker`.
+    ///
+    /// PS-7's empty state is confirmed-empty, not merely the initial absence
+    /// of rows. The tree UI uses this bit to distinguish those cases before
+    /// the first snapshot arrives.
+    pub fn projects_confirmed(&self, worker: &WorkerId) -> bool {
+        self.workers
+            .get(worker)
+            .is_some_and(|worker| worker.projects_confirmed)
     }
 
     /// Render-independent project tree of one worker.
