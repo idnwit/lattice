@@ -88,6 +88,32 @@ fn a_line_longer_than_the_bound_goes_alone_to_a_fresh_file() {
 }
 
 #[test]
+fn the_deck_component_names_and_retains_its_own_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let deck = Component::try_new("lattice-deck").unwrap();
+    let mut file = RotatingFile::open(dir.path(), deck.clone(), limits(20, 3)).unwrap();
+    write_seqs(&mut file, 0..30);
+    let files: Vec<_> = (0..3).map(|k| deck.path(dir.path(), k)).collect();
+    assert!(files.iter().all(|path| path.exists()), "case=three-files");
+    assert!(!deck.path(dir.path(), 3).exists(), "case=retention-cap");
+    assert_eq!(
+        files[0].file_name().unwrap(),
+        "lattice-deck.jsonl",
+        "case=active-name"
+    );
+    assert_eq!(
+        files[1].file_name().unwrap(),
+        "lattice-deck.1.jsonl",
+        "case=rotated-name"
+    );
+    let kept: Vec<usize> = [2, 1, 0]
+        .iter()
+        .flat_map(|&index| seqs(&deck.path(dir.path(), index)))
+        .collect();
+    assert_eq!(kept, (20..30).collect::<Vec<_>>(), "case=newest-kept");
+}
+
+#[test]
 fn rotation_keeps_at_most_max_files_and_deletes_the_oldest() {
     let dir = tempfile::tempdir().unwrap();
     let mut file = RotatingFile::open(dir.path(), component(), limits(20, 3)).unwrap();

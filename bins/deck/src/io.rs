@@ -18,6 +18,7 @@ use lattice_reliable_quic::QuicConn;
 use lattice_rpc::RpcError;
 use tokio::sync::watch;
 
+use crate::error::DeckError;
 use crate::uplink::{DialFailure, DialFuture, Uplink};
 
 /// Runtime and persistence effects of the real deck.
@@ -120,8 +121,16 @@ impl DeckIo<QuicConn> for NodeIo {
     }
 
     fn shut_down(&mut self) {
-        if let Err(error) = self.node.shutdown() {
-            eprintln!("lattice-deck: node shutdown: {error}");
+        match self.node.shutdown() {
+            Ok(()) => tracing::info!("deck node shut down"),
+            Err(error) => {
+                let error = DeckError::node(error);
+                tracing::error!(
+                    code = error.code(),
+                    detail = error.message(),
+                    "deck node shutdown failed"
+                );
+            }
         }
     }
 }

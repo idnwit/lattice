@@ -6,7 +6,9 @@ GPUI deck binary ([D67](../../docs/architecture/decisions.md)). It runs the WASM
 
 | Module | Role |
 |---|---|
-| `main` | Arguments, the node, the GPUI application, and the one deck window |
+| `main` | Arguments, the log lifecycle, the node, the GPUI application, and the one deck window |
+| `error` | Stable exit classes: `deck.usage`, `deck.role`, `deck.bind`, `deck.io`, and PAIR classes |
+| `logging` | Local JSON-lines log under `<data_dir>/logs/lattice-deck.jsonl` (02-logs.md) |
 | `startup` | Data dir (PAIR-15), every pinned worker from `config.toml`, and `--worker` selection |
 | `io` | Narrow real-node boundary: atomic pin persistence and payload render, `NodeHandle::live_pin`, uplinks, shutdown |
 | `host` | `DeckHost`: owns the deck-wide model/viewers and each worker's connection and session on the GPUI main thread; wires the add-worker surface |
@@ -15,7 +17,7 @@ GPUI deck binary ([D67](../../docs/architecture/decisions.md)). It runs the WASM
 | `fixtures` | Test only: fixture `/workspace` and `/projects` seeded into the test worker stores |
 | `demo_worker` | Test only: the worker app runtime over an in-process pair or a loopback node |
 
-1. Startup reads the `config.toml` and starts `lattice-node`. A valid config with zero pins starts with an empty rail and workspace; every pinned worker is bound independently. `--worker` selects the initially active pinned worker; the first pinned worker is active by default.
+1. Startup resolves the data dir, opens the deck log, reads the `config.toml`, and starts `lattice-node`. A valid config with zero pins starts with an empty rail and workspace; every pinned worker is bound independently. `--worker` selects the initially active pinned worker; the first pinned worker is active by default.
 2. Each worker's uplink dials its peer through `NodeDialer`. The first connection creates that worker's `DeckSession` with `DeckSession::new`, replicating `/instances`, `/workspace`, and `/projects`; each later one rebuilds it with `DeckSession::rebind` (RC rebuild steps). The model and viewer sources stay deck-wide and shared.
 3. After a close or an `Unreachable` dial, the uplink dials again at once. The transport owns the re-dial cadence (RL-15), and the dial waits for it (RL-27, RC-19); the deck has no timer of its own (RC-1).
 4. The link follows the node's `PeerStatus`: state, path, and measured RTT while a connection is open; `offline` with the reliable error code when none is (RC-20, RC-21).
@@ -35,6 +37,16 @@ GPUI deck binary ([D67](../../docs/architecture/decisions.md)). It runs the WASM
 - The test worker seeds fixture `/workspace` and `/projects` stores; the deck ingests them only through its replicated streams.
 - Worker-side pinning of the deck still happens outside the deck, through the CLI `lattice pair add`; it applies at the worker's next start (PAIR-30, PAIR-31).
 - The GPUI add-worker dialog and result rendering land in PR #116; this branch wires the host inputs and model surface only.
+
+## Logs
+
+The deck writes its own structured log to `<data_dir>/logs/lattice-deck.jsonl`, or `<data_dir>/logs/lattice-deck.<n>.jsonl` after rotation, following [docs/specs/operations/02-logs.md](../../docs/specs/operations/02-logs.md) through `lattice-log` (LG-1 to LG-25). The log directory is created at start when absent; the directory is `0700` and every log file is `0600` (LG-2, LG-17). A symlinked, non-owner-only, or otherwise unusable log directory or file is a startup failure with the stable code `deck.io` (LG-3, LG-18). Restarts append to the active file (LG-4).
+
+Lines are JSON objects with `timestamp`, `level`, `target`, and `fields`, written at `INFO` and above by default (LG-5, LG-6, LG-8). Files rotate before passing 8 MiB, and at most 8 files per component are kept (LG-9 to LG-12, LG-24). A write failure after start is reported once on stderr and never stops the deck (LG-13).
+
+Lifecycle, decision, and failure events carry stable codes only: config load and node start, worker dial failure, bind/rebind, connection close, add-worker validation, pin, and live-pin outcomes, and quit/shutdown. The log never carries the identity key or key material, pairing payload text (only the peer id it names), RPC payload bytes, or synchronized state values (LG-14, LG-16, LG-22). The guard is dropped after the GPUI application exits, flushing accepted lines.
+
+Failures write `<code>: <message>` and LF to stderr and exit nonzero: `deck.usage`, `deck.role`, `deck.bind`, `deck.io`, or the pairing/config code (`config.parse`, `config.io`, `identity.*`).
 
 ## Run and capture
 

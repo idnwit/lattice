@@ -261,6 +261,11 @@ to = "pairing"
 kinds = ["uses"]
 reason = "the deck reads its pinned worker from the pairing config and data dir"
 
+[[rule]]
+from = "deck"
+to = "log"
+reason = "the deck binary writes its local structured JSON-lines log of 02-logs"
+
 [[link]]
 from = "pairing"
 to = "net/link"
@@ -771,3 +776,9 @@ to = "net/identity"
 kinds = ["uses"]
 scope = "test"
 reason = "deck tests derive valid peer ids from NodeKey seeds"
+
+[[link]]
+from = "deck"
+to = "log"
+kinds = ["uses"]
+reason = "the deck binary composes lattice-log for its local JSON-lines log"

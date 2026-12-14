@@ -4,7 +4,6 @@
 //! add-worker surface wrote (PAIR-15, PAIR-19), starts one `lattice-node`, and
 //! binds every pinned worker independently.
 
-use std::error::Error;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
@@ -13,6 +12,7 @@ use lattice_link_contract::NodeId;
 use lattice_node::{NodeOptions, NodeRuntime};
 use lattice_pairing::{Config, Role, load_config};
 
+use crate::error::DeckError;
 use crate::io::NodeIo;
 
 /// Characters of the peer id a worker without a pinned name shows.
@@ -42,10 +42,10 @@ pub(crate) fn worker_title(peer: NodeId, name: Option<&str>) -> String {
 }
 
 /// The data dir of PAIR-15: `--data-dir`, else the environment default.
-pub(crate) fn data_dir(explicit: Option<PathBuf>) -> Result<PathBuf, Box<dyn Error>> {
+pub(crate) fn data_dir(explicit: Option<PathBuf>) -> Result<PathBuf, DeckError> {
     explicit
         .or_else(lattice_pairing::data_dir)
-        .ok_or_else(|| "no data dir: pass --data-dir or set LATTICE_DATA_DIR".into())
+        .ok_or_else(|| DeckError::usage("no data dir: pass --data-dir or set LATTICE_DATA_DIR"))
 }
 
 /// Lists every pinned worker and the explicitly selected active worker.
@@ -60,15 +60,15 @@ pub(crate) fn data_dir(explicit: Option<PathBuf>) -> Result<PathBuf, Box<dyn Err
 pub(crate) fn pinned_workers(
     config: &Config,
     selected: Option<NodeId>,
-) -> Result<(Vec<PinnedWorker>, Option<NodeId>), Box<dyn Error>> {
+) -> Result<(Vec<PinnedWorker>, Option<NodeId>), DeckError> {
     if config.role() != Role::Deck {
-        return Err("config.toml is not a deck config: [node] role must be \"deck\"".into());
+        return Err(DeckError::role());
     }
     let pins = config.peers();
     if let Some(peer) = selected
         && !pins.iter().any(|pin| pin.peer_id() == peer)
     {
-        return Err("--worker names no pinned worker".into());
+        return Err(DeckError::usage("--worker names no pinned worker"));
     }
     let workers = pins
         .iter()
@@ -107,15 +107,27 @@ pub(crate) fn start(
     bind: SocketAddr,
     explicit_relay: Option<SocketAddr>,
     wanted: Option<NodeId>,
-) -> Result<Started, Box<dyn Error>> {
-    let config = load_config(&data_dir)?;
-    let (workers, selected) = pinned_workers(&config, wanted)?;
+) -> Result<Started, DeckError> {
+    let config = load_config(&data_dir).map_err(|error| DeckError::pairing(&error))?;
     let relay = relay(explicit_relay, &config);
+    tracing::info!(
+        peers = config.peers().len(),
+        relay = ?relay,
+        "deck config loaded"
+    );
+    let (workers, selected) = pinned_workers(&config, wanted)?;
     let options = match explicit_relay {
         Some(endpoint) => NodeOptions::new(data_dir.clone(), bind, endpoint),
         None => NodeOptions::configured(data_dir.clone(), bind),
     };
-    let node = NodeRuntime::start_with_config(&options, config.clone())?;
+    let node = NodeRuntime::start_with_config(&options, config.clone()).map_err(DeckError::node)?;
+    tracing::info!(
+        peer = %node.local_id(),
+        bind = %bind,
+        relay = ?relay,
+        workers = workers.len(),
+        "deck node started"
+    );
     let io = NodeIo::new(data_dir, config, node);
     Ok(Started {
         io,
