@@ -19,6 +19,7 @@ lattice-deck-model.workspace = true
 lattice-deck-session.workspace = true
 lattice-demo-package.workspace = true
 lattice-link-contract.workspace = true
+lattice-log.workspace = true
 lattice-node.workspace = true
 lattice-pairing.workspace = true
 lattice-reliable-contract.workspace = true
@@ -28,6 +29,7 @@ lattice-sync-state.workspace = true
 lattice-wasm-engine.workspace = true
 lattice-workspace.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
+tracing.workspace = true
 
 [dev-dependencies]
 gpui = { version = "=0.3.0", default-features = false, features = ["test-support"] }
@@ -40,7 +42,9 @@ lattice-input-events.workspace = true
 lattice-package-cache.workspace = true
 lattice-reliable-memory.workspace = true
 lattice-view-tree.workspace = true
+serde_json.workspace = true
 tempfile.workspace = true
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

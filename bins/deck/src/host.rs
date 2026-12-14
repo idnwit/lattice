@@ -232,6 +232,7 @@ where
         let Some(binding) = workers.get_mut(&worker) else {
             return;
         };
+        let rebound = binding.session.is_some();
         binding.connection = Connection::Open;
         match binding.session.as_mut() {
             Some(session) => session.rebind(rpc, model),
@@ -239,6 +240,7 @@ where
                 binding.session = Some(Box::new(DeckSession::new(rpc, worker.clone(), viewers)));
             }
         }
+        tracing::info!(peer = %peer, rebound, "worker session bound");
         self.relink(&worker, cx);
         self.spawn_tasks(cx);
         self.kick();

@@ -71,10 +71,16 @@ async fn follow_connection<C>(
             Ok(rpc) => {
                 let accepting = RpcConn::new(rpc.conn().clone());
                 host.update(cx, |host, cx| host.bind(peer, rpc, cx));
-                serve(&accepting, &methods, cx).await
+                let code = serve(&accepting, &methods, cx).await;
+                tracing::info!(peer = %peer, code, "worker connection closed");
+                code
             }
-            Err(DialFailure::Redialed(code)) => code,
+            Err(DialFailure::Redialed(code)) => {
+                tracing::warn!(peer = %peer, code, "worker dial failed");
+                code
+            }
             Err(DialFailure::Final(code)) => {
+                tracing::error!(peer = %peer, code, "worker connection failed");
                 host.update(cx, |host, cx| {
                     host.set_connection(peer, Connection::Closed { code }, cx);
                 });

@@ -76,6 +76,7 @@ where
     }
     let quitting = host.clone();
     cx.on_app_quit(move |cx| {
+        tracing::info!("deck stopping");
         quitting.update(cx, |host, _| host.shut_down());
         async {}
     })

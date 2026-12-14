@@ -3606,6 +3606,7 @@ dependencies = [
  "lattice-identity",
  "lattice-input-events",
  "lattice-link-contract",
+ "lattice-log",
  "lattice-node",
  "lattice-package-cache",
  "lattice-pairing",
@@ -3617,8 +3618,11 @@ dependencies = [
  "lattice-view-tree",
  "lattice-wasm-engine",
  "lattice-workspace",
+ "serde_json",
  "tempfile",
  "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

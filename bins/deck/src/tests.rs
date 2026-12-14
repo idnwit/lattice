@@ -1,6 +1,7 @@
 //! Binary-level tests: the GPUI deck over the real demo worker, with the real
 //! WASM viewer and runner. Every wait is bounded.
 
+mod logging_tests;
 mod node;
 
 use std::collections::BTreeMap;

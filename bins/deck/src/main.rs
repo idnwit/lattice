@@ -2,22 +2,25 @@
 
 #[cfg(test)]
 mod demo_worker;
+mod error;
 #[cfg(test)]
 mod fixtures;
 mod host;
 mod io;
 mod link;
+mod logging;
 mod startup;
 #[cfg(test)]
 mod tests;
 mod uplink;
 
-use std::error::Error;
+use std::io::Write as _;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Parser;
+use error::DeckError;
 use gpui::{AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
 use lattice_link_contract::NodeId;
 
@@ -58,17 +61,35 @@ fn main() -> ExitCode {
     let args = Args::parse();
     match run(args) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("lattice-deck: {error}");
-            ExitCode::FAILURE
-        }
+        Err(error) => write_failure(&error),
     }
 }
 
-/// Starts the node, binds every pinned worker, and runs the deck window
-/// until the app quits.
-fn run(args: Args) -> Result<(), Box<dyn Error>> {
-    let data_dir = startup::data_dir(args.data_dir)?;
+/// Writes `<code>: <message>` and LF to stderr and exits nonzero.
+fn write_failure(error: &DeckError) -> ExitCode {
+    let mut stderr = std::io::stderr().lock();
+    // Err: stderr is gone; the nonzero exit status still reports the failure.
+    let _ignored = writeln!(stderr, "{}: {}", error.code(), error.message());
+    ExitCode::FAILURE
+}
+
+/// Resolves the data dir, opens the log, starts the node, binds every pinned
+/// worker, and runs the deck window until the app quits. The guard flushes
+/// accepted log lines when the app exits.
+fn run(mut args: Args) -> Result<(), DeckError> {
+    let data_dir = startup::data_dir(args.data_dir.take())?;
+    let guard = logging::init(&data_dir)?;
+    tracing::info!(data_dir = %data_dir.display(), "deck log started");
+    let result = start_deck(args, data_dir);
+    match &result {
+        Ok(()) => tracing::info!("deck stopped"),
+        Err(error) => tracing::error!(code = error.code(), detail = error.message(), "deck failed"),
+    }
+    drop(guard);
+    result
+}
+
+fn start_deck(args: Args, data_dir: PathBuf) -> Result<(), DeckError> {
     let started = startup::start(data_dir, args.bind, args.relay, args.worker)?;
     // Without a relay no path is relayed, so the host name is never shown.
     let relay_host = started
@@ -80,8 +101,15 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
         started.workers,
         started.selected,
         relay_host,
-    )?;
+    )
+    .map_err(|error| DeckError::io(format!("deck host: {error}")))?;
     let window_size = size(px(args.width), px(args.height));
+    tracing::info!(
+        bind = %args.bind,
+        width = args.width,
+        height = args.height,
+        "deck started"
+    );
     gpui_platform::application().run(move |cx| {
         let host = host::start(deck, cx);
         let options = WindowOptions {
@@ -97,6 +125,11 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
         });
         cx.spawn(async move |cx| {
             if let Err(error) = opened.await {
+                tracing::error!(
+                    code = "deck.window",
+                    detail = %error,
+                    "deck window failed to open"
+                );
                 eprintln!("lattice-deck: cannot open the deck window: {error}");
                 cx.update(|cx| cx.quit());
             }
