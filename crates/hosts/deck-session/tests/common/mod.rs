@@ -131,9 +131,24 @@ pub(crate) fn session_with(
         path: LinkPath::Direct,
         rtt_ms: 1,
     };
-    let mut session = DeckSession::new(rpc, worker, "build-01", link, viewers);
+    let mut session =
+        DeckSession::new_with_manual_workspace(rpc, worker, "build-01", link, viewers);
     session.ingest_workspace(&workspace()).expect("workspace");
     session
+}
+
+/// A connected deck session over `viewers` whose platform state arrives only
+/// through real `/workspace` and `/projects` subscriptions.
+pub(crate) fn replicated_session_with(
+    rpc: RpcConn<MemoryConn>,
+    viewers: ViewerPackages,
+) -> DeckSession<MemoryConn> {
+    let worker = WorkerId::new("worker-a").expect("worker id");
+    let link = LinkState::Connected {
+        path: LinkPath::Direct,
+        rtt_ms: 1,
+    };
+    DeckSession::new(rpc, worker, "build-01", link, viewers)
 }
 
 /// A connected deck session that embeds the real demo package (PP-22) and
@@ -142,6 +157,14 @@ pub(crate) fn demo_session(rpc: RpcConn<MemoryConn>) -> DeckSession<MemoryConn> 
     let mut viewers = sources(engine_compile(), no_deadline(), &[demo_package()]);
     viewers.register_schema(APP_ID, DEMO_SCHEMA);
     session_with(rpc, viewers)
+}
+
+/// The replicated counterpart of [`demo_session`], without manual fixture
+/// ingestion.
+pub(crate) fn replicated_demo_session(rpc: RpcConn<MemoryConn>) -> DeckSession<MemoryConn> {
+    let mut viewers = sources(engine_compile(), no_deadline(), &[demo_package()]);
+    viewers.register_schema(APP_ID, DEMO_SCHEMA);
+    replicated_session_with(rpc, viewers)
 }
 
 /// Sync-state object node helper.
@@ -183,6 +206,29 @@ pub(crate) fn workspace() -> Node {
         ],
     );
     object("workspace", &[("sessions", Node::List(vec![session]))])
+}
+
+/// An empty schema-v1 `/workspace`.
+pub(crate) fn empty_workspace() -> Node {
+    object("workspace", &[("sessions", Node::List(Vec::new()))])
+}
+
+/// Fixture `/projects`: the project every fixture session belongs to.
+pub(crate) fn projects() -> Node {
+    let record = object(
+        "project",
+        &[
+            ("name", Node::string("Demo project")),
+            ("folder", Node::string("/work/demo")),
+            ("created", Node::number(1.0).expect("finite")),
+        ],
+    );
+    Node::Map(BTreeMap::from([(FIXTURE_PROJECT.to_owned(), record)]))
+}
+
+/// An empty schema-v1 `/projects` map.
+pub(crate) fn empty_projects() -> Node {
+    Node::Map(BTreeMap::new())
 }
 
 /// One schema-v1 directory record.

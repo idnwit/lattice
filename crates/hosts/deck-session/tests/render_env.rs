@@ -238,7 +238,8 @@ impl World {
                 },
             );
         }
-        let mut deck = DeckSession::new(deck_rpc, worker_id, "build-01", link, viewers);
+        let mut deck =
+            DeckSession::new_with_manual_workspace(deck_rpc, worker_id, "build-01", link, viewers);
         deck.ingest_workspace(&workspace()).expect("workspace");
         Self {
             deck,

@@ -2,7 +2,6 @@
 
 use lattice_reliable_contract::ReliableConn;
 use lattice_rpc::RpcConn;
-use lattice_sync_replica::ReplicaInput;
 
 use super::DeckSession;
 use crate::fetch::offer_inventory;
@@ -20,15 +19,14 @@ where
     /// Unstarted tasks, viewer fetches, and waiting intents of the old
     /// connection are dropped; a dropped intent is reported as
     /// `intent.reset` and never re-sent (RC-10, FB-24). The embedded
-    /// packages are offered again (PP-12). `/instances` and every attached
-    /// state subscription reopen with their retained replicas, so each
-    /// `hello` resumes from its watermark (RC-8). Shown content stays until
-    /// the new replicas confirm state (RC-11).
+    /// packages are offered again (PP-12). `/instances`, `/workspace`,
+    /// `/projects`, and every attached state subscription reopen with their
+    /// retained replicas, so each `hello` resumes from its watermark (RC-8).
+    /// Shown content stays until the new replicas confirm state (RC-11).
     ///
-    /// RC step 3 is partial: the session has no `/workspace` or `/projects`
-    /// replica yet, so the caller keeps feeding them through
-    /// [`Self::ingest_workspace`] and nothing reopens here until WP7 wires
-    /// those subscriptions.
+    /// A session built with the transitional manual-workspace constructor has
+    /// no platform stream slots for `/workspace` and `/projects`; those hosts
+    /// keep feeding the fixture through [`Self::ingest_workspace`].
     pub fn rebind(&mut self, rpc: RpcConn<C>) {
         self.tasks.clear();
         self.fetches = Jobs::default();
@@ -37,10 +35,19 @@ where
             RpcConn::new(self.rpc.conn().clone()),
             &self.viewers.embedded(),
         ));
-        self.directory.handle(ReplicaInput::ChannelClosed);
         let (link, task) = open_link(RpcConn::new(self.rpc.conn().clone()));
-        self.directory_link = link;
+        self.directory.rebind(link);
         self.tasks.push(task);
+        if let Some(workspace) = self.workspace.as_mut() {
+            let (link, task) = open_link(RpcConn::new(self.rpc.conn().clone()));
+            workspace.rebind(link);
+            self.tasks.push(task);
+        }
+        if let Some(projects) = self.projects.as_mut() {
+            let (link, task) = open_link(RpcConn::new(self.rpc.conn().clone()));
+            projects.rebind(link);
+            self.tasks.push(task);
+        }
         for (iid, slot) in &mut self.instances {
             for label in slot.queue.drop_waiting() {
                 // The instance is in the directory, so recording succeeds.
