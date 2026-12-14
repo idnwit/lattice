@@ -38,11 +38,12 @@ one-shot replies are the only way back.
   sources and never takes them over. The host upserts the worker's chrome
   metadata into its owned model before construction. The three replicas
   retain their confirmed state across `rebind` and resume from their
-  watermarks (RC-8, RC-11). `new_with_manual_workspace` is the transitional
-  constructor for the fixture-driven `lattice-deck` host: it subscribes only
-  to `/instances` until project and session creation UI lands. The host keeps
-  the viewer sources across sessions, so a later connection — of this worker
-  or of another — fetches no cached package again (PP-65).
+  watermarks (RC-8, RC-11). `new_with_manual_workspace` is retained only for
+  fixture-driven tests: it subscribes only to `/instances` and takes a
+  manually ingested `/workspace`; the production `lattice-deck` host uses
+  `DeckSession::new` for every worker. The host keeps the viewer sources
+  across sessions, so a later connection — of this worker or of another —
+  fetches no cached package again (PP-65).
 - `rebind(rpc, &mut model)` rebuilds the binding on the next connection to
   the same worker (`docs/specs/ui/06-reconnect.md`): it drops the old
   connection's unstarted tasks, fetches, and waiting intents (RC-10,
@@ -51,7 +52,7 @@ one-shot replies are the only way back.
   subscription with the retained replicas, so each resumes from its
   watermark (RC-8) and shown content stays until new state is confirmed
   (RC-11).
-- `ingest_workspace(&mut model, root)` is the manual compatibility feed used
+- `ingest_workspace(&mut model, root)` is the test compatibility feed used
   only with `new_with_manual_workspace`; replicated sessions ingest confirmed
   `/workspace` snapshots themselves. The host feeds link changes straight
   into its owned model (`DeckModel::set_link`) and projects frames from it
@@ -225,9 +226,6 @@ retried (WH-49).
   resubscribes per WH-30 and WH-31. `rebind` reopens all of them on the next
   connection and resets the platform recovery budget. Once that budget is
   exhausted the stream serves retained confirmed state until the next rebind.
-- The production `lattice-deck` host still uses `new_with_manual_workspace`
-  and its fixture workspace; flipping it to the replicated constructor waits
-  for the creation UI (WP10) on top of the creation sequencer.
 - A sequence waiting for a confirmed record, tab, or placement has no
   confirmation timeout: it waits until the replica confirms or the
   connection rebinds and fails it transport-class. Whether creation needs

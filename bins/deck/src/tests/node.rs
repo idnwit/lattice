@@ -8,17 +8,19 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui::{Entity, Modifiers, VisualTestContext};
-use lattice_deck_model::{LinkPath, LinkState, ShellFrame, WorkerId};
+use lattice_deck_model::{LinkPath, LinkState, ShellFrame};
 use lattice_link_contract::{Chain, NodeId, PeerAddr};
-use lattice_node::{NodeHandle, NodeOptions, NodeRuntime};
+use lattice_node::{NodeOptions, NodeRuntime, PeerStatus, StatusMap};
 use lattice_pairing::{Config, PeerPin, Role, load_or_create_identity, save_config};
 use lattice_reliable_quic::QuicConn;
+use tokio::sync::watch;
 
-use super::{INCREMENT, counts, open, placement, shown, shown_count};
+use super::{INCREMENT, counts, first_placement, open, shown, shown_count};
 use crate::demo_worker::{NodeWorker, serve_node};
 use crate::host::DeckHost;
+use crate::io::NodeIo;
 use crate::link::{Connection, present};
-use crate::startup;
+use crate::startup::{self, PinnedWorker};
 
 /// Hang backstop of one wait, not a latency bound; a reconnect waits one
 /// `REDIAL_INTERVAL` plus a handshake.
@@ -58,9 +60,22 @@ fn write_config(dir: &Path, role: Role, own_port: u16, peer: NodeId, peer_port: 
 /// A paired deck node and demo worker on loopback.
 struct Pair {
     _dirs: [tempfile::TempDir; 2],
-    deck: NodeHandle,
+    io: Option<NodeIo>,
+    workers: Vec<PinnedWorker>,
+    selected: Option<NodeId>,
+    status: watch::Receiver<StatusMap>,
     worker: NodeWorker,
     worker_id: NodeId,
+}
+
+impl Pair {
+    fn peer_status(&self, peer: NodeId) -> Option<PeerStatus> {
+        self.status.borrow().get(&peer).copied()
+    }
+
+    fn status_watch(&self) -> watch::Receiver<StatusMap> {
+        self.status.clone()
+    }
 }
 
 fn pair() -> Pair {
@@ -89,29 +104,46 @@ fn pair() -> Pair {
         deck_id,
         deck_port,
     );
-    let start = |dir: &Path, port| {
+    let worker = serve_node(
         NodeRuntime::start(&NodeOptions::new(
-            dir.to_path_buf(),
-            loopback(port),
+            dirs[1].path().to_path_buf(),
+            loopback(worker_port),
             loopback(relay),
         ))
-        .expect("start node")
-    };
-    let deck = start(dirs[0].path(), deck_port);
-    let worker = serve_node(start(dirs[1].path(), worker_port), deck_id).expect("worker");
+        .expect("start worker node"),
+        deck_id,
+    )
+    .expect("worker");
+    let started = startup::start(
+        dirs[0].path().to_path_buf(),
+        loopback(deck_port),
+        Some(loopback(relay)),
+        None,
+    )
+    .expect("start deck node");
+    let status = started.io.status_watch();
     Pair {
         _dirs: dirs,
-        deck,
+        io: Some(started.io),
+        workers: started.workers,
+        selected: started.selected,
+        status,
         worker,
         worker_id,
     }
 }
 
-/// An open deck window bound through `pair.deck` to the demo worker.
-fn deck(pair: &Pair) -> (Entity<DeckHost<QuicConn>>, VisualTestContext) {
-    let id = WorkerId::new(&pair.worker_id.to_hex()).expect("hex id fits");
-    let host = DeckHost::new(id, "worker", RELAY_HOST).expect("deck host builds");
-    open(host, startup::uplink(&pair.deck, pair.worker_id))
+/// An open deck window bound through `pair.io` to the demo worker.
+fn deck(pair: &mut Pair) -> (Entity<DeckHost<QuicConn>>, VisualTestContext) {
+    let io = pair.io.take().expect("deck io");
+    let host = DeckHost::new(
+        Box::new(io),
+        pair.workers.clone(),
+        pair.selected,
+        RELAY_HOST,
+    )
+    .expect("deck host builds");
+    open(host)
 }
 
 /// Waits until `done` holds for the shown frame, at most `DEADLINE`.
@@ -139,7 +171,7 @@ fn wait(
 
 /// RC-20: the open link is exactly the deck node's current status.
 fn link_follows_status(pair: &Pair, frame: &ShellFrame) -> bool {
-    let status = pair.deck.peer_status(pair.worker_id);
+    let status = pair.peer_status(pair.worker_id);
     let want = present(Connection::Open, status, RELAY_HOST);
     matches!(want, LinkState::Connected { .. }) && frame.title_bar().link() == Some(&want)
 }
@@ -148,8 +180,8 @@ fn link_follows_status(pair: &Pair, frame: &ShellFrame) -> bool {
 // increment round-trips; the link shows the node's measured status.
 #[test]
 fn the_deck_over_a_node_pair_renders_the_demo_and_round_trips_an_increment() {
-    let pair = pair();
-    let (host, mut cx) = deck(&pair);
+    let mut pair = pair();
+    let (host, mut cx) = deck(&mut pair);
     wait("count-0", &host, &mut cx, counts("Count: 0"));
     let frame = wait("link", &host, &mut cx, |frame| {
         link_follows_status(&pair, frame)
@@ -175,8 +207,8 @@ fn the_deck_over_a_node_pair_renders_the_demo_and_round_trips_an_increment() {
 // and round-trips again.
 #[test]
 fn a_killed_connection_shows_offline_and_the_redial_rebuilds_the_session() {
-    let pair = pair();
-    let (host, mut cx) = deck(&pair);
+    let mut pair = pair();
+    let (host, mut cx) = deck(&mut pair);
     wait("count-0", &host, &mut cx, counts("Count: 0"));
     let bounds = cx.debug_bounds(INCREMENT).expect("increment is rendered");
     cx.simulate_click(bounds.center(), Modifiers::none());
@@ -184,7 +216,8 @@ fn a_killed_connection_shows_offline_and_the_redial_rebuilds_the_session() {
 
     pair.worker.kill_connection();
     let offline = wait("offline", &host, &mut cx, |frame| {
-        matches!(placement(frame).link(), LinkState::Offline { .. })
+        first_placement(frame)
+            .is_some_and(|placement| matches!(placement.link(), LinkState::Offline { .. }))
     });
     assert_eq!(
         shown_count(&offline).as_deref(),
@@ -204,12 +237,21 @@ fn a_killed_connection_shows_offline_and_the_redial_rebuilds_the_session() {
 
 #[test]
 fn quitting_the_app_shuts_the_deck_node_down() {
-    let Pair { deck, worker, .. } = pair();
-    let status = deck.status_watch();
+    let mut pair = pair();
+    let status = pair.status_watch();
+    let io = pair.io.take().expect("deck io");
+    let host = DeckHost::new(
+        Box::new(io),
+        pair.workers.clone(),
+        pair.selected,
+        RELAY_HOST,
+    )
+    .expect("deck host builds");
     let app = gpui::TestAppContext::single();
-    app.update(|cx| startup::shut_down_on_quit(deck, cx));
+    let host = app.update(|cx| crate::host::start(host, cx));
     assert!(status.has_changed().is_ok(), "case=running");
     app.quit();
     assert!(status.has_changed().is_err(), "case=shut_down");
-    drop(worker);
+    drop(host);
+    drop(pair.worker);
 }

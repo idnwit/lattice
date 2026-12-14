@@ -43,7 +43,7 @@ pub use create::{
 ///
 /// One UI-thread owner holds the session and the deck-wide [`DeckModel`] and
 /// [`ViewerPackages`] it borrows: the session never owns them, so the host
-/// keeps both across connections and, later, across simultaneous workers.
+/// keeps both across connections and across simultaneous workers.
 /// The owner pumps after [`Self::ready`] resolves or after input, and runs
 /// every [`DeckTask`] from [`Self::take_tasks`] on the executor of its
 /// choice. Shown app content is only ever confirmed replica state; intents
@@ -131,7 +131,10 @@ where
         model: &mut DeckModel,
         input: ShellInput,
     ) -> Result<InputOutcome, SessionInputError> {
-        match model.route_input(input).map_err(SessionInputError::Route)? {
+        match model
+            .route_input_for(&self.worker, input)
+            .map_err(SessionInputError::Route)?
+        {
             InputRoute::Chrome(_) => {
                 self.env_stale = true;
                 Ok(InputOutcome::Chrome)

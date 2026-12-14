@@ -47,7 +47,7 @@ where
 {
     let Uplink { peer, dial, status } = uplink;
     let connected = host.clone();
-    cx.spawn(async move |cx| follow_connection(connected, dial, cx).await)
+    cx.spawn(async move |cx| follow_connection(connected, peer, dial, cx).await)
         .detach();
     let watched = host.clone();
     cx.spawn(async move |cx| follow_status(watched, peer, status, cx).await)
@@ -58,6 +58,7 @@ where
 /// dials again; the transport owns the re-dial cadence (RC-1, RC-19).
 async fn follow_connection<C>(
     host: Entity<DeckHost<C>>,
+    peer: NodeId,
     mut dial: Box<dyn FnMut() -> DialFuture<C>>,
     cx: &mut AsyncApp,
 ) where
@@ -69,19 +70,19 @@ async fn follow_connection<C>(
         let code = match dial().await {
             Ok(rpc) => {
                 let accepting = RpcConn::new(rpc.conn().clone());
-                host.update(cx, |host, cx| host.bind(rpc, cx));
+                host.update(cx, |host, cx| host.bind(peer, rpc, cx));
                 serve(&accepting, &methods, cx).await
             }
             Err(DialFailure::Redialed(code)) => code,
             Err(DialFailure::Final(code)) => {
                 host.update(cx, |host, cx| {
-                    host.set_connection(Connection::Closed { code }, cx);
+                    host.set_connection(peer, Connection::Closed { code }, cx);
                 });
                 return;
             }
         };
         host.update(cx, |host, cx| {
-            host.set_connection(Connection::Closed { code }, cx);
+            host.set_connection(peer, Connection::Closed { code }, cx);
         });
     }
 }
@@ -125,7 +126,7 @@ async fn follow_status<C>(
 {
     loop {
         let current = status.borrow_and_update().get(&peer).copied();
-        host.update(cx, |host, cx| host.set_status(current, cx));
+        host.update(cx, |host, cx| host.set_status(peer, current, cx));
         if status.changed().await.is_err() {
             return;
         }

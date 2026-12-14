@@ -29,12 +29,11 @@ where
         Self::build(rpc, id, viewers, true)
     }
 
-    /// Transitional constructor for hosts that still inject a fixture
-    /// `/workspace` themselves while project and session creation is absent.
+    /// Transitional constructor for tests that inject a fixture
+    /// `/workspace` themselves.
     ///
     /// It keeps the pre-WP10 behavior: only `/instances` and attached state
-    /// streams replicate here. New deck code uses [`Self::new`]; the fixture
-    /// host flip happens after creation UI and RPC land.
+    /// streams replicate here. Production deck code uses [`Self::new`].
     pub fn new_with_manual_workspace(
         rpc: RpcConn<C>,
         id: WorkerId,

@@ -1,63 +1,67 @@
-//! Deck side of the binary: the `DeckSession` owner on the GPUI main thread.
+//! Deck side of the binary: the per-worker sessions on the GPUI main thread.
 //!
 //! The host owns the deck-wide `DeckModel` and `ViewerPackages` across every
-//! binding transition; the session of the current connection borrows both.
-//! The session lives in a GPUI entity. Its driver tasks run on GPUI's
-//! background executor; one foreground task waits on `DeckSession::ready`,
-//! pumps, and pushes each changed frame into the `DeckView`. A second one
-//! follows the worker connection (RC of `docs/specs/ui/06-reconnect.md`),
-//! and a third the core status of the worker peer.
+//! worker and binding transition; each worker binding owns its own uplink,
+//! connection state, status, and session. Sessions live in a GPUI entity.
+//! Their driver tasks run on GPUI's background executor; one foreground task
+//! waits on every session's cancel-safe `ready`, pumps all sessions, and
+//! pushes each changed frame into the `DeckView`. A per-worker follower task
+//! tracks its connection (RC of `docs/specs/ui/06-reconnect.md`) and core
+//! status.
 
+mod add_worker;
+mod start;
+mod workers;
+
+pub(crate) use start::{deck_view, start};
+use workers::WorkerBinding;
+
+use std::collections::BTreeMap;
 use std::error::Error;
-use std::future::{Future, poll_fn};
 use std::pin::pin;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::mpsc::{RecvTimeoutError, sync_channel};
 use std::task::Poll;
-use std::thread;
-use std::time::Duration;
 
-use gpui::{App, AppContext as _, Context, Entity, WeakEntity};
+use gpui::{Context, WeakEntity};
 use lattice_app_package::Package;
-use lattice_deck_gpui::{DeckView, Delivery, InputSink, SinkReply};
-use lattice_deck_model::{DeckModel, LinkState, ShellFrame, ShellInput, WorkerConfig, WorkerId};
-use lattice_deck_session::{
-    AppSchema, CompileViewer, DeckPackages, DeckSession, DeckTask, ViewerPackages,
+use lattice_deck_gpui::{DeckView, Delivery};
+use lattice_deck_model::{
+    ChromeInput, DeckModel, InputRoute, LinkState, ShellFrame, ShellInput, WorkerId,
 };
+use lattice_deck_session::{AppSchema, CompileViewer, DeckPackages, DeckSession, ViewerPackages};
 use lattice_demo_package::{APP_ID, PACKAGE_BYTES, SCHEMA_VERSION, demo_registry};
+use lattice_link_contract::NodeId;
 use lattice_node::PeerStatus;
 use lattice_reliable_contract::ReliableConn;
 use lattice_rpc::{MethodRouter, RpcConn};
 use lattice_wasm_engine::{EngineLimits, WasmEngine};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 
-use crate::fixtures;
+use crate::io::DeckIo;
 use crate::link::{Connection, present};
-use crate::uplink::{self, Uplink};
+use crate::startup::{PinnedWorker, worker_id};
+use crate::uplink::Uplink;
+use start::sleep;
 
 /// Pending pump-loop wakeups; one covers any number of inputs.
 const KICK_QUEUE_LEN: usize = 1;
 
-/// Owner of the deck session and the handle of the view it feeds.
-///
-/// The deck-wide model and viewer sources live here, not in the session
-/// (RC-16): the binding is `None` before the first connection, then one
-/// session rebuilt on every new connection, borrowing both.
+/// Owner of the deck-wide model and every per-worker session binding.
 pub(crate) struct DeckHost<C: ReliableConn> {
     model: DeckModel,
     viewers: ViewerPackages,
-    session: Option<Box<DeckSession<C>>>,
-    worker: WorkerId,
+    io: Box<dyn DeckIo<C>>,
+    workers: BTreeMap<WorkerId, WorkerBinding<C>>,
     relay_host: String,
-    connection: Connection,
-    status: Option<PeerStatus>,
     /// Methods the worker calls on the deck: `pkg.get` (PP-74).
     pub(crate) methods: Rc<MethodRouter<C::Send>>,
     view: Option<WeakEntity<DeckView>>,
     /// The frame last handed to the view.
     shown: ShellFrame,
     kick: Option<mpsc::Sender<()>>,
+    /// Host contract: at most one add-worker submission is in flight.
+    add_worker_in_flight: bool,
 }
 
 impl<C> DeckHost<C>
@@ -65,18 +69,24 @@ where
     C: ReliableConn + Clone + Sync + 'static,
     C::Send: 'static,
 {
-    /// An unbound deck for `worker` that embeds the demo package (PP-22) and
-    /// shows the fixture workspace; `relay_host` names a relay path (FB-4).
+    /// An unbound deck over `io` with every pinned worker in the rail and
+    /// `selected` active as a peer id, when given.
+    ///
+    /// `relay_host` names a relay path (FB-4). The host embeds the demo
+    /// package (PP-22) and starts with an empty model; workers fill it from
+    /// their confirmed replicas.
     ///
     /// # Errors
     ///
-    /// The engine, the embedded package, or the fixture is invalid.
+    /// The engine or the embedded package is invalid, or `selected` is not
+    /// among `workers`.
     pub(crate) fn new(
-        worker: WorkerId,
-        title: impl Into<String>,
+        io: Box<dyn DeckIo<C>>,
+        workers: Vec<PinnedWorker>,
+        selected: Option<NodeId>,
         relay_host: impl Into<String>,
     ) -> Result<Self, Box<dyn Error>> {
-        let title = title.into();
+        let relay_host = relay_host.into();
         let engine = WasmEngine::new(EngineLimits::default())?;
         let compile: CompileViewer = Arc::new(move |module: &[u8]| {
             let viewer = engine.compile_viewer(module).ok()?;
@@ -94,21 +104,19 @@ where
             },
         );
         let mut model = DeckModel::default();
-        let link = LinkState::Connecting;
-        model.upsert_worker(WorkerConfig::new(worker.clone(), title, link));
-        model.ingest_workspace(&worker, &fixtures::workspace())?;
+        let bindings = workers::initial_bindings(&mut model, workers, selected)?;
+        let shown = model.shell_frame();
         Ok(Self {
-            shown: model.shell_frame(),
+            shown,
             model,
             viewers,
-            session: None,
-            worker,
-            relay_host: relay_host.into(),
-            connection: Connection::Dialing,
-            status: None,
+            io,
+            workers: bindings,
+            relay_host,
             methods: Rc::new(methods),
             view: None,
             kick: None,
+            add_worker_in_flight: false,
         })
     }
 
@@ -118,32 +126,38 @@ where
         &self.shown
     }
 
-    /// Whether a session is bound to a connection.
+    /// Whether the active worker has a session bound to a connection.
     #[cfg(test)]
     pub(crate) fn is_bound(&self) -> bool {
-        self.session.is_some()
+        self.model
+            .active_worker()
+            .and_then(|id| self.workers.get(id))
+            .is_some_and(|binding| binding.session.is_some())
+    }
+
+    /// Whether `worker` has a session bound to a connection.
+    #[cfg(test)]
+    pub(crate) fn is_worker_bound(&self, worker: &WorkerId) -> bool {
+        self.workers
+            .get(worker)
+            .is_some_and(|binding| binding.session.is_some())
     }
 
     fn frame(&self) -> ShellFrame {
         self.model.shell_frame()
     }
 
-    /// Routes one input and pumps, so its queued intents start at once.
+    /// Routes one input, pumps every session, and returns the next frame.
     pub(crate) fn input(
         &mut self,
         input: ShellInput,
         cx: &mut Context<Self>,
     ) -> (Delivery, ShellFrame) {
-        let Some(session) = &mut self.session else {
-            // No binding yet: nothing can deliver the input (RC-16).
-            return (Delivery::Refused, self.shown.clone());
+        let delivery = match input {
+            ShellInput::Chrome(chrome) => self.chrome_input(chrome, cx),
+            ShellInput::Viewer(input) => self.viewer_input(ShellInput::Viewer(input)),
         };
-        // A refusal is recorded as the instance's notice inside the frame.
-        let delivery = match session.input(&mut self.model, input) {
-            Ok(_) => Delivery::Accepted,
-            Err(_) => Delivery::Refused,
-        };
-        session.pump(&mut self.model, &mut self.viewers);
+        let _changed = self.pump_sessions();
         self.spawn_tasks(cx);
         self.kick();
         // The view shows this frame from the sink reply.
@@ -151,77 +165,159 @@ where
         (delivery, self.shown.clone())
     }
 
-    /// Applies available sync frames and call outcomes; pushes a changed frame.
-    fn step(&mut self, cx: &mut Context<Self>) {
-        let Some(session) = &mut self.session else {
-            return;
+    fn chrome_input(&mut self, chrome: ChromeInput, cx: &mut Context<Self>) -> Delivery {
+        let chrome = match self.model.route_input(ShellInput::Chrome(chrome)) {
+            Ok(InputRoute::Chrome(chrome)) => chrome,
+            Ok(InputRoute::Viewer { .. }) | Err(_) => return Delivery::Refused,
         };
-        let changed = session.pump(&mut self.model, &mut self.viewers);
+        match chrome {
+            ChromeInput::SubmitAddWorkerPayload { payload } => self.submit_add_worker(&payload, cx),
+            ChromeInput::CopyAddWorkerDeckPayload => self.copy_deck_payload(cx),
+            _ => Delivery::Accepted,
+        }
+    }
+
+    fn viewer_input(&mut self, input: ShellInput) -> Delivery {
+        let Self { model, workers, .. } = self;
+        let Some(worker) = model.active_worker().cloned() else {
+            return Delivery::Refused;
+        };
+        let Some(binding) = workers.get_mut(&worker) else {
+            return Delivery::Refused;
+        };
+        let Some(session) = binding.session.as_mut() else {
+            return Delivery::Refused;
+        };
+        match session.input(model, input) {
+            Ok(_) => Delivery::Accepted,
+            Err(_) => Delivery::Refused,
+        }
+    }
+
+    /// Applies available sync frames and call outcomes of every session;
+    /// pushes a changed frame.
+    fn step(&mut self, cx: &mut Context<Self>) {
+        let changed = self.pump_sessions();
         self.spawn_tasks(cx);
         if changed {
             self.show(cx);
         }
     }
 
-    /// Binds the session to a new connection: the first creates it, every
-    /// later one rebuilds it (RC rebuild steps).
-    pub(crate) fn bind(&mut self, rpc: RpcConn<C>, cx: &mut Context<Self>) {
-        self.connection = Connection::Open;
-        match &mut self.session {
-            Some(session) => session.rebind(rpc, &mut self.model),
-            None => {
-                let mut session =
-                    DeckSession::new_with_manual_workspace(rpc, self.worker.clone(), &self.viewers);
-                // The model already carries the fixture workspace; feeding it
-                // through the session marks its attachments stale once.
-                if let Err(error) =
-                    session.ingest_workspace(&mut self.model, &fixtures::workspace())
-                {
-                    eprintln!("lattice-deck: fixture workspace refused: {error}");
-                }
-                self.session = Some(Box::new(session));
+    fn pump_sessions(&mut self) -> bool {
+        let Self {
+            workers,
+            model,
+            viewers,
+            ..
+        } = self;
+        let mut changed = false;
+        for binding in workers.values_mut() {
+            if let Some(session) = binding.session.as_mut() {
+                changed |= session.pump(model, viewers);
             }
         }
-        self.relink(cx);
+        changed
+    }
+
+    /// Binds `peer`'s session to a new connection: the first creates it,
+    /// every later one rebuilds it (RC rebuild steps).
+    pub(crate) fn bind(&mut self, peer: NodeId, rpc: RpcConn<C>, cx: &mut Context<Self>) {
+        let Some(worker) = worker_id(peer) else {
+            return;
+        };
+        let Self {
+            workers,
+            model,
+            viewers,
+            ..
+        } = self;
+        let Some(binding) = workers.get_mut(&worker) else {
+            return;
+        };
+        binding.connection = Connection::Open;
+        match binding.session.as_mut() {
+            Some(session) => session.rebind(rpc, model),
+            None => {
+                binding.session = Some(Box::new(DeckSession::new(rpc, worker.clone(), viewers)));
+            }
+        }
+        self.relink(&worker, cx);
         self.spawn_tasks(cx);
         self.kick();
     }
 
-    /// Records a connection change and shows the link it implies.
-    pub(crate) fn set_connection(&mut self, connection: Connection, cx: &mut Context<Self>) {
-        self.connection = connection;
-        self.relink(cx);
+    /// Records a connection change of one worker and shows its link.
+    pub(crate) fn set_connection(
+        &mut self,
+        peer: NodeId,
+        connection: Connection,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(worker) = worker_id(peer) else {
+            return;
+        };
+        let Some(binding) = self.workers.get_mut(&worker) else {
+            return;
+        };
+        binding.connection = connection;
+        self.relink(&worker, cx);
     }
 
-    /// Records a core status change and shows the link it implies.
-    pub(crate) fn set_status(&mut self, status: Option<PeerStatus>, cx: &mut Context<Self>) {
-        self.status = status;
-        self.relink(cx);
+    /// Records a core status change of one worker and shows its link.
+    pub(crate) fn set_status(
+        &mut self,
+        peer: NodeId,
+        status: Option<PeerStatus>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(worker) = worker_id(peer) else {
+            return;
+        };
+        let Some(binding) = self.workers.get_mut(&worker) else {
+            return;
+        };
+        binding.status = status;
+        self.relink(&worker, cx);
     }
 
-    fn link(&self) -> LinkState {
-        present(self.connection, self.status, &self.relay_host)
+    fn link_of(&self, worker: &WorkerId) -> Option<LinkState> {
+        let binding = self.workers.get(worker)?;
+        Some(present(
+            binding.connection,
+            binding.status,
+            &self.relay_host,
+        ))
     }
 
-    fn relink(&mut self, cx: &mut Context<Self>) {
-        let link = self.link();
-        // The worker is always known to its own model.
-        drop(self.model.set_link(&self.worker, link));
+    fn relink(&mut self, worker: &WorkerId, cx: &mut Context<Self>) {
+        let Some(link) = self.link_of(worker) else {
+            return;
+        };
+        // A binding exists only for a worker the model knows.
+        drop(self.model.set_link(worker, link));
         self.show(cx);
     }
 
     fn spawn_tasks(&mut self, cx: &mut Context<Self>) {
-        let Some(session) = &mut self.session else {
-            return;
-        };
-        for task in session.take_tasks() {
-            cx.background_executor().spawn(task).detach();
+        for binding in self.workers.values_mut() {
+            let Some(session) = binding.session.as_mut() else {
+                continue;
+            };
+            for task in session.take_tasks() {
+                cx.background_executor().spawn(task).detach();
+            }
         }
     }
 
-    /// Makes the pump loop poll `DeckSession::ready` again: a pump outside
-    /// the loop may start a call or consume a source whose wakeup the loop's
-    /// last poll registered.
+    fn initial_uplinks(&mut self) -> Vec<Uplink<C>> {
+        let peers: Vec<NodeId> = self.workers.values().map(|binding| binding.peer).collect();
+        peers.into_iter().map(|peer| self.io.uplink(peer)).collect()
+    }
+
+    /// Makes the pump loop poll every session's `ready` again: a pump
+    /// outside the loop may start a call or consume a source whose wakeup
+    /// the loop's last poll registered.
     fn kick(&self) {
         if let Some(kick) = &self.kick {
             // `Full`: a kick is already pending, which covers this one.
@@ -242,91 +338,24 @@ where
         }
     }
 
-    /// Polls the bound session's wakeup; an unbound deck waits for a kick.
+    /// Polls every bound session's cancel-safe wakeup; workers without a
+    /// session wait for a kick.
     fn poll_ready(&mut self, task: &mut std::task::Context<'_>) -> Poll<()> {
-        match &mut self.session {
-            Some(session) => pin!(session.ready()).poll(task),
-            None => Poll::Pending,
+        let mut ready = false;
+        for binding in self.workers.values_mut() {
+            if let Some(session) = binding.session.as_mut() {
+                // Poll every session so each registers its waker before sleep.
+                ready |= pin!(session.ready()).poll(task).is_ready();
+            }
+        }
+        if ready {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
         }
     }
-}
 
-/// A viewer fetch deadline (PP-68) on its own thread: session tasks run on
-/// GPUI's executor, which has no timer reachable before the app starts.
-///
-/// Dropping the future, as a finished fetch does, ends the thread at once.
-fn sleep(duration: Duration) -> DeckTask {
-    let (done, fired) = oneshot::channel::<()>();
-    let (cancel, cancelled) = sync_channel::<()>(0);
-    let spawned = thread::Builder::new()
-        .name("fetch-deadline".to_owned())
-        .spawn(move || {
-            if cancelled.recv_timeout(duration) == Err(RecvTimeoutError::Timeout) {
-                // A dropped receiver means the fetch already finished.
-                done.send(()).ok();
-            }
-        });
-    Box::pin(async move {
-        // Held until the deadline fires or the fetch drops this future.
-        let _cancel = cancel;
-        // Without a timer thread the deadline never fires; the fetch then
-        // ends only with its call.
-        if spawned.is_err() || fired.await.is_err() {
-            std::future::pending::<()>().await;
-        }
-    })
-}
-
-/// Moves `host` into an entity and starts its pump loop, its connection
-/// follower over `uplink`, and its core status follower.
-pub(crate) fn start<C>(host: DeckHost<C>, uplink: Uplink<C>, cx: &mut App) -> Entity<DeckHost<C>>
-where
-    C: ReliableConn + Clone + Sync + 'static,
-    C::Send: 'static,
-{
-    let (kick, mut kicked) = mpsc::channel(KICK_QUEUE_LEN);
-    let host = cx.new(|_| DeckHost {
-        kick: Some(kick),
-        ..host
-    });
-    let pumped = host.clone();
-    cx.spawn(async move |cx| {
-        loop {
-            poll_fn(|task| {
-                if kicked.poll_recv(task).is_ready() {
-                    return Poll::Ready(());
-                }
-                // `ready` is cancel-safe, so a fresh future per poll loses nothing.
-                pumped.update(cx, |host, _| host.poll_ready(task))
-            })
-            .await;
-            pumped.update(cx, DeckHost::step);
-        }
-    })
-    .detach();
-    uplink::follow(&host, uplink, cx);
-    host
-}
-
-/// Builds the `DeckView` over `host` and registers it as the frame target.
-pub(crate) fn deck_view<C>(host: &Entity<DeckHost<C>>, cx: &mut Context<DeckView>) -> DeckView
-where
-    C: ReliableConn + Clone + Sync + 'static,
-    C::Send: 'static,
-{
-    let weak = cx.weak_entity();
-    let frame = host.update(cx, |host, _| {
-        host.view = Some(weak);
-        host.shown = host.frame();
-        host.shown.clone()
-    });
-    let routed = host.clone();
-    let sink: InputSink = Rc::new(move |input, cx| {
-        let (delivery, frame) = routed.update(cx, |host, cx| host.input(input, cx));
-        SinkReply {
-            delivery,
-            frame: Some(frame),
-        }
-    });
-    DeckView::new(frame, sink)
+    fn shut_down(&mut self) {
+        self.io.shut_down();
+    }
 }

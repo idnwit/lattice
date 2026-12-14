@@ -1,25 +1,27 @@
 # lattice-deck
 
-GPUI deck binary ([D67](../../docs/architecture/decisions.md)). It runs the WASM demo app end to end against its paired worker: the real viewer component on the deck, state through sync replicas, and input as RPC intents, over one `lattice-node` connection.
+GPUI deck binary ([D67](../../docs/architecture/decisions.md)). It runs the WASM demo app end to end against its pinned workers: the real viewer component on the deck, state through sync replicas, and input as RPC intents, over one `lattice-node` with one connection per worker.
 
 ## Wiring
 
 | Module | Role |
 |---|---|
 | `main` | Arguments, the node, the GPUI application, and the one deck window |
-| `startup` | Data dir (PAIR-15), the pinned worker from `config.toml`, and the node uplink |
-| `host` | `DeckHost`: owns the worker binding on the GPUI main thread and feeds `DeckView` |
-| `uplink` | Dials, binds, and serves each worker connection; follows the worker's core status |
+| `startup` | Data dir (PAIR-15), every pinned worker from `config.toml`, and `--worker` selection |
+| `io` | Narrow real-node boundary: atomic pin persistence and payload render, `NodeHandle::live_pin`, uplinks, shutdown |
+| `host` | `DeckHost`: owns the deck-wide model/viewers and each worker's connection and session on the GPUI main thread; wires the add-worker surface |
+| `uplink` | Dials, binds, and serves each worker connection; follows each worker's core status |
 | `link` | Worker link presentation from the connection and `PeerStatus` (RC-20, RC-21, FB-27) |
-| `fixtures` | Temporary `/workspace` snapshot placing the demo instance |
+| `fixtures` | Test only: fixture `/workspace` and `/projects` seeded into the test worker stores |
 | `demo_worker` | Test only: the worker app runtime over an in-process pair or a loopback node |
 
-1. Startup reads the `config.toml` that `lattice pair` wrote, selects the pinned worker, and starts `lattice-node`.
-2. The uplink dials the worker through `NodeDialer`. The first connection creates the `DeckSession`; each later one rebuilds it with `DeckSession::rebind` (RC rebuild steps).
+1. Startup reads the `config.toml` and starts `lattice-node`. A valid config with zero pins starts with an empty rail and workspace; every pinned worker is bound independently. `--worker` selects the initially active pinned worker; the first pinned worker is active by default.
+2. Each worker's uplink dials its peer through `NodeDialer`. The first connection creates that worker's `DeckSession` with `DeckSession::new`, replicating `/instances`, `/workspace`, and `/projects`; each later one rebuilds it with `DeckSession::rebind` (RC rebuild steps). The model and viewer sources stay deck-wide and shared.
 3. After a close or an `Unreachable` dial, the uplink dials again at once. The transport owns the re-dial cadence (RL-15), and the dial waits for it (RL-27, RC-19); the deck has no timer of its own (RC-1).
 4. The link follows the node's `PeerStatus`: state, path, and measured RTT while a connection is open; `offline` with the reliable error code when none is (RC-20, RC-21).
-5. `DeckView` input goes to the session through the `InputSink`; the reply carries the next frame. Session driver tasks run on GPUI's background executor.
-6. One foreground task waits on `DeckSession::ready` or an input kick, pumps, and pushes changed frames with `DeckView::set_frame`. The uplink accepts the worker's calls and dispatches `pkg.get` to the embedded packages (PP-74).
+5. `DeckView` input goes to the active worker's session through the `InputSink`, and viewer events route against that session's own worker; the reply carries the next frame. Session driver tasks run on GPUI's background executor.
+6. One foreground task waits cancel-safely on every session's `DeckSession::ready` or an input kick, pumps all sessions, and pushes changed frames with `DeckView::set_frame`. Each uplink accepts the worker's calls and dispatches `pkg.get` to the embedded packages (PP-74).
+7. The add-worker surface validates pasted payloads, atomically writes `config.toml` before any runtime effect (PAIR-50), installs the live pin with `NodeHandle::live_pin` (PAIR-51), adds or updates the worker's rail entry, and starts its uplink without a deck restart; a failed write applies nothing (PAIR-53). The result surface copies the deck's rendered payload through GPUI's clipboard.
 
 ## Demo on the runtime
 
@@ -30,9 +32,8 @@ GPUI deck binary ([D67](../../docs/architecture/decisions.md)). It runs the WASM
 
 ## Temporary parts
 
-- The deck ingests a fixture `/workspace`; `/instances` and the instance state are synced for real.
-- One worker per deck: several pinned workers need `--worker <peer-id>`.
-- Pairing happens outside the deck, through `lattice pair`.
+- The test worker seeds fixture `/workspace` and `/projects` stores; the deck ingests them only through its replicated streams.
+- Worker-side pinning of the deck still happens outside the deck, through the CLI `lattice pair add`; it applies at the worker's next start (PAIR-30, PAIR-31).
 
 ## Run and capture
 
@@ -41,6 +42,6 @@ cargo gc run -p lattice-deck --locked -- --data-dir ~/.lattice-deck
 bins/deck/capture.sh .generated/deck-capture
 ```
 
-The binary needs X11 or Wayland and a paired worker serving the app runtime over `lattice-node`. Building it on Linux needs `libfontconfig1-dev`, `libxkbcommon-dev`, and `libxkbcommon-x11-dev`. `--data-dir`, `--bind`, and `--worker` select the node; the relay comes from `[relay] addr` of `config.toml` (PAIR-36), and `--relay` overrides it for development; `--width` and `--height` select the initial window size.
+The binary needs X11 or Wayland and a paired worker serving the app runtime over `lattice-node`. Building it on Linux needs `libfontconfig1-dev`, `libxkbcommon-dev`, and `libxkbcommon-x11-dev`. `--data-dir` and `--bind` select the node; `--worker <peer-id>` selects the initially active pinned worker (all pinned workers are bound, and the first pinned worker is active by default); the relay comes from `[relay] addr` of `config.toml` (PAIR-36), and `--relay` overrides it for development; `--width` and `--height` select the initial window size.
 
 The capture script runs the ignored `headless_capture` test. It renders the deck over the in-process demo worker offscreen through the `wgpu` headless renderer and needs a Vulkan driver, not a display. Mesa lavapipe works. The test writes the proof screenshots named in [docs/screenshots/README.md](../../docs/screenshots/README.md).

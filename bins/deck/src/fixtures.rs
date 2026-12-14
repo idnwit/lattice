@@ -1,8 +1,9 @@
-//! Fixture `/workspace` of the deck: one placement of the demo instance.
+//! Test fixture `/workspace` and `/projects` of the demo worker: one
+//! placement of the demo instance in one known project.
 //!
-//! Temporary (R4 spec-gap decision 4): the deck owns no workspace replica
-//! yet, so it ingests this snapshot itself. `/instances` and the instance
-//! state are synced from the worker for real.
+//! The fixture is seeded into the test worker's durable stores; the deck
+//! only ever sees it through the replicated `/workspace` and `/projects`
+//! streams.
 
 use lattice_app_host::scoped_iid;
 use lattice_app_package::InstanceMode;
@@ -16,7 +17,7 @@ pub(crate) fn demo_iid() -> InstanceId {
 }
 
 /// The project every fixture session belongs to (WSPC-36).
-const FIXTURE_PROJECT: &str = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
+pub(crate) const FIXTURE_PROJECT: &str = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
 fn object(type_name: &str, fields: &[(&str, Node)]) -> Node {
     Node::Object(ObjectNode {
         type_name: type_name.to_owned(),

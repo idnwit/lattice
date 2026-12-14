@@ -2,8 +2,10 @@
 
 #[cfg(test)]
 mod demo_worker;
+#[cfg(test)]
 mod fixtures;
 mod host;
+mod io;
 mod link;
 mod startup;
 #[cfg(test)]
@@ -17,7 +19,6 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use gpui::{AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
-use lattice_deck_model::WorkerId;
 use lattice_link_contract::NodeId;
 
 /// Wildcard IPv4 bind with an ephemeral port: the deck only dials.
@@ -41,7 +42,8 @@ struct Args {
     /// with neither, the node reaches the worker over direct chains only.
     #[arg(long)]
     relay: Option<SocketAddr>,
-    /// Pinned worker peer id; needed only when several workers are pinned.
+    /// Initially active pinned worker peer id; every pinned worker is bound
+    /// regardless, and the first pinned worker is active by default.
     #[arg(long)]
     worker: Option<NodeId>,
     /// Initial window width in points.
@@ -63,22 +65,25 @@ fn main() -> ExitCode {
     }
 }
 
-/// Starts the node, dials the pinned worker, and runs the deck window until
-/// the app quits.
+/// Starts the node, binds every pinned worker, and runs the deck window
+/// until the app quits.
 fn run(args: Args) -> Result<(), Box<dyn Error>> {
     let data_dir = startup::data_dir(args.data_dir)?;
-    let (node, worker, relay) = startup::start(data_dir, args.bind, args.relay, args.worker)?;
-    let id = WorkerId::new(&worker.peer.to_hex()).ok_or("peer id fits a worker id")?;
+    let started = startup::start(data_dir, args.bind, args.relay, args.worker)?;
     // Without a relay no path is relayed, so the host name is never shown.
-    let relay_host = relay
+    let relay_host = started
+        .relay
         .map(|relay| relay.ip().to_string())
         .unwrap_or_default();
-    let deck = host::DeckHost::new(id, worker.title, relay_host)?;
-    let uplink = startup::uplink(&node, worker.peer);
+    let deck = host::DeckHost::new(
+        Box::new(started.io),
+        started.workers,
+        started.selected,
+        relay_host,
+    )?;
     let window_size = size(px(args.width), px(args.height));
     gpui_platform::application().run(move |cx| {
-        startup::shut_down_on_quit(node, cx);
-        let host = host::start(deck, uplink, cx);
+        let host = host::start(deck, cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,

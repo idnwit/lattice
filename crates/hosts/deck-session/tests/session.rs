@@ -17,7 +17,9 @@ use common::{
     iid, memory_pair, notice_of, object, placement_content, poll_tasks, press, projects, record,
     replicated_demo_session, run_until, shown_count, workspace,
 };
-use lattice_deck_model::{NoticeKind, PlacementContent, ProjectTree, ProjectTreeRow, WorkerId};
+use lattice_deck_model::{
+    LinkState, NoticeKind, PlacementContent, ProjectTree, ProjectTreeRow, WorkerConfig, WorkerId,
+};
 use lattice_deck_session::{
     DECK_INTENT_QUEUE_LEN, INTENT_APP_ERROR, INTENT_QUEUE_FULL, INTENT_RESET, InputOutcome,
 };
@@ -377,6 +379,45 @@ fn initial_platform_subscriptions_ingest_workspace_and_projects() {
     assert_eq!(tree.rows().len(), 1, "case=one-project");
     assert!(matches!(tree.rows()[0], ProjectTreeRow::Known(_)));
     world.until("workspace-attached", |world| world.deck.is_attached(&iid()));
+}
+
+#[test]
+fn session_input_routes_against_its_own_worker_when_another_is_active() {
+    let mut world = World::running();
+    world.shown("Count: 0");
+    let other = WorkerId::new("worker-b").expect("valid worker id");
+    world.deck.model.upsert_worker(WorkerConfig::new(
+        other.clone(),
+        "build-02",
+        LinkState::Offline {
+            code: "reliable.unreachable",
+        },
+    ));
+    world
+        .deck
+        .model
+        .select_worker(&other)
+        .expect("known worker selects");
+    let outcome = world
+        .deck
+        .input(press(KEY_INCREMENT))
+        .expect("session input routes against its own worker");
+    assert_eq!(
+        outcome,
+        InputOutcome::Viewer {
+            queued: 1,
+            refused: 0
+        },
+        "case=queued"
+    );
+    let (method, reply) = world.next_call();
+    assert_eq!(
+        method,
+        format!("app.{APP_ID}.{IID}.increment"),
+        "case=method"
+    );
+    reply.send(Some(IntentResult::Ok)).expect("answer");
+    world.settle();
 }
 
 #[test]
