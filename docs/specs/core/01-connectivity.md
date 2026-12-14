@@ -55,6 +55,9 @@ Connectivity owns connection quality, so it exposes state upward; presentation i
 - CX-10: State is read-only and informational; it never gates `send`, which accepts datagrams in every state.
 - CX-57: Timeout-driven `lost` is sticky within an unchanged chain set and exits only on a fresh initiation trigger such as a chain becoming newly usable, chain installation, network change, outbound send, or inbound authenticated control.
 - CX-58: An unproven direct chain is initiation-viable but not selection-usable until it is `up`; a configured relay chain remains initiation-viable even while discovery or reachability is unproven, because initiation attempts are how liveness is established.
+- CX-69: An installed session whose last authenticated control record is at least `SESSION_STALE` old no longer blocks a fresh initiation.
+  - With no confirmed record yet, the connecting clock is the staleness reference.
+  - Initiation admission only: peer-state presentation still follows CX-61 and `LOST_TIMEOUT`.
 - CX-59: Any authenticated control record received on a chain confirms that chain's receive-direction liveness, while only a matching pong confirms ping RTT.
 - CX-60: `stalled` exits to `up` when matching pongs resume on the selected chain and its miss counter resets.
 - CX-61: Absent stall or loss conditions, a peer remains `up` between `FRESH_WINDOW` and `LOST_TIMEOUT`.
@@ -96,6 +99,7 @@ Peer control metadata is end-to-end encrypted and authenticated between the two 
 | `RELAY_SIGNATURE_BYTES` | exact ed25519 connect-proof signature length | 64 |
 | `PING_INTERVAL`, `PONG_TIMEOUT`, `RELAY_KEEPALIVE` | ping cadence, direct-down timeout, relay refresh | code consts |
 | `RTT_SAMPLES`, `RTT_MARGIN`, `SWITCH_HOLDDOWN`, `FRESH_WINDOW`, `STALL_THRESHOLD`, `LOST_TIMEOUT` | selection and peer-state tuning | code consts |
+| `SESSION_STALE` | authenticated-record silence after which an installed session stops blocking initiation | code const |
 
 ## Invariants and open questions
 
