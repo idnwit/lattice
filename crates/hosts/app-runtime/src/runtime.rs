@@ -2,6 +2,7 @@
 
 mod construct;
 mod recovery;
+mod retry;
 
 use std::collections::BTreeSet;
 use std::future::Future;
@@ -22,6 +23,8 @@ use crate::error::RuntimeError;
 use crate::projects::{FolderProbe, ProjectRoots, ProjectStore, Projects};
 use crate::wiring::{StateSchema, Wiring};
 use crate::workspace::Workspace;
+
+use self::retry::RetryState;
 
 /// Work performed by one [`WorkerRuntime::pump`].
 #[derive(Debug, Default)]
@@ -61,10 +64,12 @@ pub struct WorkerRuntime<S> {
     reconciled: Option<BTreeSet<PackageId>>,
     /// Random source of reconcile incarnations (SP-73).
     entropy: Entropy,
-    /// When a reconcile deferred by a failed random source retries.
-    retry_at: Option<Instant>,
-    /// The delay before the next deferred retry, doubling to its cap.
-    backoff: Duration,
+    /// Reconcile retry deadline and backoff (SP-73).
+    reconcile_retry: RetryState,
+    /// Restore retry deadline and backoff (IDR-17).
+    restore_retry: RetryState,
+    /// Pending close retry deadline and backoff (IDR-20).
+    close_retry: RetryState,
     /// Local host mutation awaits its pump.
     local_work: bool,
     /// A fetch pulled by a pump that then failed, handed out by the next
@@ -171,9 +176,7 @@ impl<S: PackageStore> WorkerRuntime<S> {
         let reconciled = self.reconcile_if_changed(now);
         let restored = self.restore_panes(now);
         let settled = self.workspace.pump(self.apps.host_mut(), &self.projects);
-        if self.apps.host_mut().retry_pending_closes() > 0 {
-            self.defer_reconcile_retry(now);
-        }
+        let remaining_closes = self.retry_pending_closes(now);
         let created = match self.project_records.as_mut() {
             Some(records) => {
                 let pump = records.pump(self.apps.host_mut(), &mut self.entropy);
@@ -196,6 +199,13 @@ impl<S: PackageStore> WorkerRuntime<S> {
         };
         let project_calls = created;
         let service = self.apps.pump();
+        if self.has_pending_closes() {
+            if remaining_closes == 0 {
+                self.close_retry.defer(now);
+            }
+        } else {
+            self.close_retry.clear();
+        }
         let workspace_calls = settled.release();
         packages.fetch = carry_fetch(packages.fetch, &mut self.held_fetch, &service);
         Ok(RuntimePump {
@@ -228,9 +238,16 @@ impl<S: PackageStore> WorkerRuntime<S> {
         if self.local_work {
             return;
         }
-        let retry_at = self.retry_at;
+        let next_at = [
+            self.reconcile_retry.next_at(),
+            self.restore_retry.next_at(),
+            self.close_retry.next_at(),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         let retry = async move {
-            match retry_at {
+            match next_at {
                 Some(at) => tokio::time::sleep_until(at.into()).await,
                 None => std::future::pending().await,
             }
@@ -281,7 +298,7 @@ impl<S: PackageStore> WorkerRuntime<S> {
         if self.reconciled.as_ref() == Some(&available) {
             return Vec::new();
         }
-        if self.retry_at.is_some_and(|at| now < at) {
+        if self.reconcile_retry.blocked(now) {
             return Vec::new();
         }
         let core = self.packages.core_mut();
@@ -295,8 +312,7 @@ impl<S: PackageStore> WorkerRuntime<S> {
             .len()
             .saturating_mul(self.projects.len().saturating_add(1));
         let Some(mut drawn) = incarnations(&mut self.entropy, bound) else {
-            self.retry_at = Some(now + self.backoff);
-            self.backoff = self.backoff.saturating_mul(2).min(MAX_RETRY_BACKOFF);
+            self.reconcile_retry.defer(now);
             return Vec::new();
         };
         core.set_selected(selected);
@@ -306,18 +322,12 @@ impl<S: PackageStore> WorkerRuntime<S> {
             .host_mut()
             .reconcile(&desired, self.projects.clone(), &mut next);
         if outcomes.iter().any(|(_, outcome)| outcome.is_err()) {
-            self.defer_reconcile_retry(now);
+            self.reconcile_retry.defer(now);
         } else {
-            self.retry_at = None;
-            self.backoff = MIN_RETRY_BACKOFF;
+            self.reconcile_retry.clear();
             self.reconciled = Some(available);
         }
         outcomes
-    }
-
-    fn defer_reconcile_retry(&mut self, now: Instant) {
-        self.retry_at = Some(now + self.backoff);
-        self.backoff = self.backoff.saturating_mul(2).min(MAX_RETRY_BACKOFF);
     }
 }
 

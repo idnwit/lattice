@@ -14,9 +14,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use lattice_app_host::{
-    AppHost, AppHostError, AppPackage, CloseError, CloseRefusal, CreateError, CreationFact,
-    CreationFactSink, DesiredPackage, FactStoreError, HostAction, InstancePhase, PaneRestore,
-    ProjectId, RunnerDriver, RunnerFactory, StopReason, pane_iid, scoped_iid,
+    AppHost, AppHostError, AppPackage, CloseError, CloseRefusal, CreateError, CreateRefusal,
+    CreationFact, CreationFactSink, DesiredPackage, FactStoreError, HostAction, InstancePhase,
+    PaneRestore, ProjectId, RunnerDriver, RunnerFactory, StopReason, pane_iid, scoped_iid,
 };
 use lattice_app_package::{InstanceMode, Manifest, PackageId, Runner};
 use lattice_sync_owner::{OwnerError, StreamSpec};
@@ -1013,9 +1013,20 @@ fn idr12_finish_close_removal_failure_is_retryable() {
             .is_some(),
         "case=stream kept"
     );
+    assert!(host.has_pending_closes(), "case=pending close queued");
+    assert!(host.host_error().is_some(), "case=failure surfaced");
     re_register_directory(&mut host, 3, instances_registry_v1());
-    host.finish_close(&iid).expect("retry removal commits");
+    assert_eq!(
+        host.retry_pending_closes(|_| false),
+        0,
+        "case=retry succeeds"
+    );
     assert_eq!(record(&host, &iid), None, "case=record removed");
+    assert_eq!(
+        host.instance_status(iid.as_str()),
+        None,
+        "case=slot removed"
+    );
 }
 
 // IM-12: a last-placement close whose store write fails is retried later
@@ -1038,7 +1049,107 @@ fn last_placement_store_failure_is_retried() {
     );
     assert!(record(&host, &iid).is_some(), "case=still present");
     sink.set_fail(false);
-    assert_eq!(host.retry_pending_closes(), 0, "case=retry completes");
+    assert_eq!(
+        host.retry_pending_closes(|_| false),
+        0,
+        "case=retry completes"
+    );
     assert_eq!(record(&host, &iid), None, "case=closed on retry");
-    assert_eq!(host.retry_pending_closes(), 0, "case=nothing pending");
+    assert_eq!(
+        host.retry_pending_closes(|_| false),
+        0,
+        "case=nothing pending"
+    );
+}
+
+// IDR-11, IR-11: a random create iid colliding with a pending stored fact
+// is refused as taken instead of writing a duplicate store record; later
+// creates still preserve the pending fact.
+#[test]
+fn create_rejects_an_iid_held_by_a_pending_fact() {
+    let sink = RecordingSink::new();
+    let mut host = AppHost::new().expect("host");
+    host.set_creation_fact_sink(Box::new(SharedSink(Rc::clone(&sink))));
+    let pane = package(PANE_APP, InstanceMode::Pane, "1.0.0", false);
+    host.reconcile(
+        std::slice::from_ref(&pane),
+        projects(&[P1]),
+        &mut counter(1),
+    );
+    let pending_iid = pane_iid([0x44; 16]);
+    let pending = pane_fact(&pending_iid, &pane, P1);
+    host.set_pending_creation_facts(std::slice::from_ref(&pending));
+    let refused = host.create_pane_instance(PANE_APP, P1, [0x44; 16], counter(2)());
+    assert_eq!(
+        refused,
+        Err(CreateError::Refused(CreateRefusal::IidTaken)),
+        "case=pending collision"
+    );
+    assert!(sink.take_calls().is_empty(), "case=no write on collision");
+    let created = host
+        .create_pane_instance(PANE_APP, P1, [0x45; 16], counter(3)())
+        .expect("new iid");
+    assert_ne!(created, pending_iid, "case=distinct iid");
+    let calls = sink.take_calls();
+    assert_eq!(calls.len(), 1, "case=new fact written once");
+    assert_eq!(calls[0].len(), 2, "case=pending fact preserved");
+    assert!(
+        calls[0].iter().any(|fact| fact.iid() == &pending_iid),
+        "case=pending fact kept"
+    );
+}
+
+// IDR-13: a scoped Stop whose directory commits fail must not trigger a
+// creation-fact rollback write that was never preceded by a deletion.
+#[test]
+fn scoped_stop_failure_does_not_roll_back_facts() {
+    let sink = RecordingSink::new();
+    let mut host = AppHost::new().expect("host");
+    host.set_creation_fact_sink(Box::new(SharedSink(Rc::clone(&sink))));
+    let worker = package(WORKER_APP, InstanceMode::Worker, "1.0.0", false);
+    host.reconcile(&[worker], projects(&[P1]), &mut counter(1));
+    assert!(sink.take_calls().is_empty(), "case=no scoped fact");
+    re_register_directory(
+        &mut host,
+        2,
+        instances_registry_v1().with_stream_validator(RejectClosingAndEmpty),
+    );
+    sink.set_fail(true);
+    let applied = host.reconcile(&[], BTreeSet::new(), &mut counter(2));
+    assert_eq!(applied.len(), 1, "case=one stop");
+    assert!(
+        matches!(applied[0].1, Err(AppHostError::Owner(_))),
+        "case=owner error not rollback: {:?}",
+        applied[0].1
+    );
+    assert!(sink.take_calls().is_empty(), "case=no rollback write");
+    assert!(
+        record(&host, &worker_iid()).is_some(),
+        "case=scoped record kept"
+    );
+}
+
+// IM-12: a pending last-placement close is cancelled when the instance
+// still has a placement again.
+#[test]
+fn last_placement_retry_cancels_when_the_instance_is_attached() {
+    let sink = RecordingSink::new();
+    let mut host = AppHost::new().expect("host");
+    host.set_creation_fact_sink(Box::new(SharedSink(Rc::clone(&sink))));
+    let pane = package(PANE_APP, InstanceMode::Pane, "1.0.0", false);
+    host.reconcile(&[pane], projects(&[P1]), &mut counter(1));
+    let iid = host
+        .create_pane_instance(PANE_APP, P1, [10; 16], NonZeroU64::MIN)
+        .expect("created");
+    sink.set_fail(true);
+    assert!(
+        host.last_placement_closed(&iid).is_err(),
+        "case=queued on failure"
+    );
+    sink.set_fail(false);
+    sink.take_calls();
+    let cancelled = host.retry_pending_closes(|attached| attached == &iid);
+    assert_eq!(cancelled, 0, "case=cancelled without close");
+    assert!(record(&host, &iid).is_some(), "case=record kept");
+    assert!(sink.take_calls().is_empty(), "case=no fact write");
 }

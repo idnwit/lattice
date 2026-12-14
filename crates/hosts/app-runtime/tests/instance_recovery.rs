@@ -610,6 +610,76 @@ fn restored_failed_pane_closes_on_project_removal_reconcile() {
     drop(world.shutdown());
 }
 
+// IM-12, IDR-20: a pending last-placement close is cancelled when the
+// instance gets a placement again before the retry.
+#[cfg(unix)]
+#[test]
+fn pending_last_placement_close_cancels_when_reattached() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("data dir");
+    let mut world = World::connect(recovery_runtime(dir.path(), os_entropy()), &built_in());
+    world.until_provisioned(2);
+    let iid = world.create_ok(APP_ID);
+    world.until("pane-running", |world| {
+        world.worker.phase(&iid) == Some(InstancePhase::Running)
+    });
+    let session: SessionCreateResponse = call(
+        &mut world,
+        METHOD_SESSION_CREATE,
+        &SessionCreateRequest {
+            project: PROJECT.to_owned(),
+            title: "Build".to_owned(),
+        },
+    );
+    let SessionCreateResponse::Ok(session) = session else {
+        panic!("case=session refused");
+    };
+    let tab: TabCreateResponse = call(
+        &mut world,
+        METHOD_TAB_CREATE,
+        &TabCreateRequest {
+            session,
+            title: "Main".to_owned(),
+        },
+    );
+    let TabCreateResponse::Ok(tab) = tab else {
+        panic!("case=tab refused");
+    };
+    let attach = PlacementAttachRequest {
+        tab: tab.clone(),
+        instance: iid.as_str().to_owned(),
+    };
+    let first: PlacementAttachResponse = call(&mut world, METHOD_PLACEMENT_ATTACH, &attach);
+    let PlacementAttachResponse::Ok(placement) = first else {
+        panic!("case=attach refused");
+    };
+    let original = std::fs::metadata(dir.path()).expect("meta").permissions();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o500))
+        .expect("read-only");
+    let detached = world.call(
+        METHOD_PLACEMENT_DETACH,
+        encode_canonical(&PlacementDetachRequest { placement }),
+    );
+    assert_eq!(detached, None, "case=close failure resets detach");
+    assert!(world.worker.has_record(&iid), "case=instance kept");
+    let reattach = world.call(METHOD_PLACEMENT_ATTACH, encode_canonical(&attach));
+    assert!(
+        reattach.is_some(),
+        "case=reattach answers while still read-only"
+    );
+    std::fs::set_permissions(dir.path(), original).expect("restore");
+    world.settle();
+    assert_eq!(
+        world.worker.phase(&iid),
+        Some(InstancePhase::Running),
+        "case=reattached instance stays running"
+    );
+    assert!(world.worker.has_record(&iid), "case=record kept");
+    let (_, facts) = InstanceStore::load(dir.path()).expect("store loads");
+    assert_eq!(facts.len(), 1, "case=fact kept");
+    drop(world.shutdown());
+}
+
 // IDR-1, IDR-4: with an empty cache the recorded package waits for the
 // deck inventory and fetch, then the pane restarts under the same iid.
 #[test]

@@ -172,8 +172,8 @@ pub(crate) fn settle<E>(
     let Some(iid) = finish else {
         return routed;
     };
-    // The answer already went out; a failed removal commit leaves the
-    // closing record and slot consistent for a later retry.
+    // The answer already went out; a failed removal commit queues the
+    // pending close on the host for the runtime to retry.
     drop(host.finish_close(&iid));
     let finished = route(host);
     routed.and(finished)

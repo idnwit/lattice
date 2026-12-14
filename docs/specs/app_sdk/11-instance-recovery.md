@@ -29,7 +29,9 @@ Abstract: this child of [11-instance-directory.md](11-instance-directory.md) own
 - IDR-5: A pane-mode instance that cannot restart because its package or project is unavailable enters phase `failed`.
 - IDR-14: A recorded project is available when the loaded project set holds its id; a recorded package is available when the worker cache holds verified bytes for its id and the package serves the recorded application id in mode `pane`.
 - IDR-15: While no package inventory has been received, a recorded package missing from the cache leaves its instance pending with no `/instances` record, regardless of other cache contents.
-- IDR-21: Receiving an inventory resolves pending instances: a recorded package the inventory does not desire, a failed or refused fetch, or a cache read error makes it unavailable and enters phase `failed` per IDR-5; a desired package whose fetch is queued or in flight stays pending.
+- IDR-21: Receiving an inventory resolves pending instances: a recorded package the inventory does not desire or a failed or refused fetch makes it unavailable and enters phase `failed` per IDR-5; a desired package whose fetch is queued or in flight stays pending.
+- IDR-22: A cache read error makes the recorded package unavailable immediately, even before any package inventory arrives.
+- IDR-23: A pending last-placement close is cancelled when a placement attaches to its instance again before the retry (IM-12).
 - IDR-16: When a pending instance's recorded package arrives in the cache, the worker starts it with its unchanged `iid` under a fresh state-stream incarnation per IDR-4 and IDR-7.
 - IDR-17: When restoration fails before any `/instances` record is committed, such as at the directory bound or a failed directory commit, the creation fact stays stored and pending and the worker retries; a failed initialization after the record committed leaves the instance in phase `failed`.
 - IDR-6: In R6 no committed app state survives the restart, so the runner of a restarted instance produces the initial state of its app spec.

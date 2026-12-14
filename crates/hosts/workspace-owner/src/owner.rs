@@ -111,6 +111,11 @@ impl WorkspaceOwner {
         self.model.to_node()
     }
 
+    /// Whether any placement of the current tree attaches `instance`.
+    pub fn attaches(&self, instance: &InstanceId) -> bool {
+        self.model.attaches(instance.as_str())
+    }
+
     /// Validates `call` against `observed` in WSR-9 order and, when it
     /// passes, commits its batch through `commit` and applies it. The
     /// closure receives the batch and the post-action tree: a durable
