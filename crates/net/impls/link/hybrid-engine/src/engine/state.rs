@@ -175,6 +175,38 @@ impl PeerEntry {
         }
     }
 
+    /// Whether the installed session still blocks a fresh initiation
+    /// (CX-57, CX-69). A live session blocks while the peer is not declared
+    /// lost and its last authenticated control record is fresher than
+    /// `SESSION_STALE`; with no confirmed record yet, the connecting clock
+    /// is the staleness reference. Past the boundary a rebooted peer that
+    /// forgot its keys can be re-established without waiting for
+    /// `LOST_TIMEOUT`; the stale session keeps serving pings until the new
+    /// handshake replaces it.
+    pub(crate) fn session_blocks_initiation(&self, now: Duration) -> bool {
+        if self.session.is_none() || self.state == PeerState::Lost {
+            return false;
+        }
+        let reference = self.last_confirmed.unwrap_or(self.connecting_since);
+        now.saturating_sub(reference) < crate::config::SESSION_STALE
+    }
+
+    /// The deadline one pending RESP-failure restart still owes, if any.
+    /// While a fresh session still blocks admission the restart is deferred
+    /// to the staleness boundary: firing earlier would be inadmissible, and
+    /// a permanently-past deadline would busy-fire the owner (CX-57, CX-69).
+    pub(crate) fn restart_deadline(&self, now: Duration) -> Option<Duration> {
+        let at = self.retry_init_at?;
+        if self.initiating.is_some() {
+            return None;
+        }
+        if self.session_blocks_initiation(now) {
+            let reference = self.last_confirmed.unwrap_or(self.connecting_since);
+            return Some(at.max(reference.saturating_add(crate::config::SESSION_STALE)));
+        }
+        Some(at)
+    }
+
     /// The effective chain set: externally supplied chains layered with
     /// runtime-learned chains (addr-exchange and authenticated INIT arrival
     /// evidence), deduplicated by endpoint elements including the relay

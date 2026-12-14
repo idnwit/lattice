@@ -38,3 +38,10 @@ pub(crate) const STALL_THRESHOLD: u32 = 3;
 
 /// A peer with no confirmed traffic for this long is lost.
 pub(crate) const LOST_TIMEOUT: Duration = Duration::from_millis(15_000);
+
+/// An installed session stops blocking a fresh initiation once no
+/// authenticated control record has arrived for this long (CX-69). Sized at
+/// the direct-down timeout: a rebooted peer that forgot its keys is
+/// re-established after one silence of this length instead of only after
+/// `LOST_TIMEOUT`. Admission only — peer-state presentation is unaffected.
+pub(crate) const SESSION_STALE: Duration = PONG_TIMEOUT;

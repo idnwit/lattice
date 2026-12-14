@@ -312,13 +312,13 @@ impl HybridEngine {
             .peers
             .iter()
             .filter_map(|(peer, entry)| {
-                // Peers without a session retry directly; peers declared lost
-                // with stale session keys still installed re-bootstrap too
-                // (CX-57): the network-change signal says reachability may
-                // have returned, and a rebooted peer cannot answer the stale
+                // Peers without a session retry directly; peers whose installed
+                // session no longer blocks admission re-bootstrap too (CX-57,
+                // CX-69): the network-change signal says reachability may have
+                // returned, and a rebooted peer cannot answer the stale
                 // session's pings.
                 (self.pins.contains(peer)
-                    && (entry.session.is_none() || entry.state == PeerState::Lost)
+                    && !entry.session_blocks_initiation(now)
                     && entry.initiating.is_none()
                     && !entry.effective_chains().is_empty())
                 .then_some(*peer)
@@ -326,7 +326,12 @@ impl HybridEngine {
             .collect();
         for peer in retrying {
             if let Some(entry) = self.peers.get_mut(&peer) {
-                entry.connecting_since = now;
+                // The trusted network-change signal restarts the connecting
+                // clock only for peers in a connecting or lost presentation;
+                // a still-confirmed stale peer keeps its CX-61 evidence.
+                if entry.last_confirmed.is_none() || entry.state == PeerState::Lost {
+                    entry.connecting_since = now;
+                }
                 // The trusted network-change signal starts a fresh connecting
                 // stint, so the bounded RESP-failure restart budget resets.
                 entry.resp_failures = 0;
