@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use lattice_link_contract::{Chain, NodeId};
 use lattice_node::{LivePinError, NodeConn, NodeDialer, NodeHandle, StatusMap};
 use lattice_pairing::{
-    Config, PairingError, PeerPin, load_or_create_identity, render_config_payload,
+    Config, PairingError, PeerPin, load_or_create_identity, render_config_payload, save_config,
     upsert_and_save_config,
 };
 use lattice_reliable_contract::ReliableError;
@@ -37,6 +37,15 @@ pub(crate) trait DeckIo<C> {
     /// The stable pairing error class of the identity read or atomic write.
     fn persist_pin(&mut self, pin: PeerPin) -> Result<String, PairingError>;
 
+    /// Atomically restores the configuration persisted before the latest
+    /// successful [`Self::persist_pin`] (PAIR-54) and keeps the in-memory
+    /// configuration aligned with the restored file.
+    ///
+    /// # Errors
+    ///
+    /// `config.io` when the restoring atomic write fails (PAIR-56).
+    fn restore_pin(&mut self) -> Result<(), PairingError>;
+
     /// Installs or replaces `peer` and its chains in the running node
     /// (PAIR-51).
     ///
@@ -55,8 +64,7 @@ pub(crate) trait DeckIo<C> {
 
 /// Real implementation over one running `lattice-node` and its data dir.
 pub(crate) struct NodeIo {
-    data_dir: PathBuf,
-    config: Config,
+    config: PinStore,
     local_peer_id: NodeId,
     dialer: NodeDialer,
     status: watch::Receiver<StatusMap>,
@@ -70,8 +78,7 @@ impl NodeIo {
         let dialer = node.dialer();
         let status = node.status_watch();
         Self {
-            data_dir,
-            config,
+            config: PinStore::new(data_dir, config),
             local_peer_id,
             dialer,
             status,
@@ -92,11 +99,11 @@ impl DeckIo<QuicConn> for NodeIo {
     }
 
     fn persist_pin(&mut self, pin: PeerPin) -> Result<String, PairingError> {
-        // Read the identity first: a corrupt or unreadable key fails before
-        // the config write, so nothing diverges on an identity failure.
-        let key = load_or_create_identity(&self.data_dir)?;
-        upsert_and_save_config(&self.data_dir, &mut self.config, pin)?;
-        Ok(render_config_payload(&self.config, &key))
+        self.config.persist(pin)
+    }
+
+    fn restore_pin(&mut self) -> Result<(), PairingError> {
+        self.config.restore()
     }
 
     fn live_pin(&mut self, peer: NodeId, chains: Vec<Chain>) -> Result<(), LivePinError> {
@@ -116,6 +123,42 @@ impl DeckIo<QuicConn> for NodeIo {
         if let Err(error) = self.node.shutdown() {
             eprintln!("lattice-deck: node shutdown: {error}");
         }
+    }
+}
+
+/// The deck's config snapshot with one-step rollback for PAIR-54.
+struct PinStore {
+    data_dir: PathBuf,
+    current: Config,
+    previous: Option<Config>,
+}
+
+impl PinStore {
+    fn new(data_dir: PathBuf, config: Config) -> Self {
+        Self {
+            data_dir,
+            current: config,
+            previous: None,
+        }
+    }
+
+    fn persist(&mut self, pin: PeerPin) -> Result<String, PairingError> {
+        // Read the identity first: a corrupt or unreadable key fails before
+        // the config write, so nothing diverges on an identity failure.
+        let key = load_or_create_identity(&self.data_dir)?;
+        let previous = self.current.clone();
+        upsert_and_save_config(&self.data_dir, &mut self.current, pin)?;
+        self.previous = Some(previous);
+        Ok(render_config_payload(&self.current, &key))
+    }
+
+    fn restore(&mut self) -> Result<(), PairingError> {
+        let Some(previous) = self.previous.take() else {
+            return Ok(());
+        };
+        save_config(&self.data_dir, &previous)?;
+        self.current = previous;
+        Ok(())
     }
 }
 
@@ -139,7 +182,69 @@ fn dial_failure(error: &RpcError) -> DialFailure {
 
 #[cfg(test)]
 mod tests {
+    use lattice_identity::NodeKey;
+    use lattice_link_contract::PeerAddr;
+    use lattice_pairing::{CONFIG_FILE, Role, load_config};
+
     use super::*;
+
+    fn pin(seed: u8) -> PeerPin {
+        let peer = NodeKey::from_seed([seed; 32]).node_id();
+        let chain = Chain::direct("203.0.113.10:9000".parse().expect("endpoint"));
+        PeerPin::new(
+            peer,
+            Some("build box".to_owned()),
+            vec![PeerAddr::new(peer, chain)],
+        )
+        .expect("pin")
+    }
+
+    #[test]
+    fn pin_store_persist_and_restore_keep_memory_and_disk_aligned() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let config = Config::new(Role::Deck, Vec::new(), None).expect("deck config");
+        save_config(dir.path(), &config).expect("save config");
+        let before = std::fs::read(dir.path().join(CONFIG_FILE)).expect("config");
+        let mut store = PinStore::new(dir.path().to_path_buf(), config.clone());
+        let payload = store.persist(pin(5)).expect("persist");
+        let local = load_or_create_identity(dir.path())
+            .expect("identity")
+            .node_id();
+        assert!(payload.contains(&local.to_hex()), "case=payload");
+        assert_eq!(store.current.peers().len(), 1, "case=memory");
+        assert_eq!(
+            load_config(dir.path()).expect("disk").peers().len(),
+            1,
+            "case=disk"
+        );
+
+        store.restore().expect("restore");
+        assert_eq!(store.current, config, "case=restored-memory");
+        assert_eq!(
+            load_config(dir.path()).expect("disk"),
+            config,
+            "case=restored-disk"
+        );
+        assert_eq!(
+            std::fs::read(dir.path().join(CONFIG_FILE)).expect("config"),
+            before,
+            "case=restored-bytes"
+        );
+    }
+
+    #[test]
+    fn pin_store_persist_write_failure_leaves_memory_unchanged() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let config = Config::new(Role::Deck, Vec::new(), None).expect("deck config");
+        let mut store = PinStore::new(dir.path().to_path_buf(), config.clone());
+        // A root-safe deterministic write failure: the target name is a
+        // directory, so rename over it fails regardless of process user.
+        std::fs::create_dir(dir.path().join(CONFIG_FILE)).expect("config path directory");
+        let error = store.persist(pin(6)).expect_err("write fails");
+        assert_eq!(error.code(), "config.io", "case=config-io");
+        assert_eq!(store.current, config, "case=memory-unchanged");
+        assert!(store.previous.is_none(), "case=no-previous");
+    }
 
     #[test]
     fn only_an_unreachable_dial_is_redialed() {

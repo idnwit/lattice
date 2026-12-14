@@ -21,15 +21,8 @@ where
     C::Send: 'static,
 {
     /// Handles one add-worker submission while the paste dialog is open.
-    ///
-    /// At most one submission may be in flight; a duplicate is refused.
     pub(super) fn submit_add_worker(&mut self, payload: &str, cx: &mut Context<Self>) -> Delivery {
-        if self.add_worker_in_flight {
-            return Delivery::Refused;
-        }
-        self.add_worker_in_flight = true;
         self.apply_add_worker(payload, cx);
-        self.add_worker_in_flight = false;
         Delivery::Accepted
     }
 
@@ -69,7 +62,7 @@ where
         };
         // PAIR-51: install the new or replacement pin into the running node.
         if let Err(error) = self.io.live_pin(peer, chains) {
-            self.model.report_add_worker_error(live_pin_code(error));
+            self.reject_live_pin(error);
             return;
         }
         let title = worker_title(peer, pin.name());
@@ -98,10 +91,20 @@ where
             uplink::follow(&entity, uplink, &mut *cx);
         }
     }
+
+    /// PAIR-54..56: restore the previous atomic configuration; if the
+    /// restoring write fails, report config.io and keep the persisted pin
+    /// for the next node start.
+    fn reject_live_pin(&mut self, error: LivePinError) {
+        let code = match self.io.restore_pin() {
+            Ok(()) => live_pin_code(error),
+            Err(restore_error) => restore_error.code(),
+        };
+        self.model.report_add_worker_error(code);
+    }
 }
 
-/// PAIR-51 failures have no pairing error class in `07-pairing.md`; report
-/// the node's existing stable live-pin rejection code verbatim.
+/// Live-pin rejection codes are owned by `docs/specs/core/07-pairing.md`.
 fn live_pin_code(error: LivePinError) -> &'static str {
     error.code()
 }

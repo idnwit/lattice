@@ -80,6 +80,16 @@ A pin added or replaced through deck product UX applies without a deck restart. 
 - PAIR-51: After the write succeeds, the deck installs the new or replacement pin and its addresses into its running node without a restart.
 - PAIR-52: Live application covers only an added or replaced pin, and no other live configuration change exists.
 - PAIR-53: A failed atomic write applies nothing and leaves the running node unchanged.
+- PAIR-54: When PAIR-51 live installation rejects the pin, the deck atomically restores the configuration persisted before the PAIR-50 write and keeps its in-memory configuration aligned with it.
+- PAIR-55: After a successful restoration, the deck reports the rejection code from the live-pin table and leaves its worker bindings and rail unchanged.
+- PAIR-56: When the restoring write fails, the deck reports `config.io` and leaves the persisted pin for the next node start.
+
+| Live-pin rejection code | Meaning |
+|---|---|
+| `link.invalid_peer` | the peer identity fails connectivity validity |
+| `node.self_peer` | the pin names the local node |
+| `node.live_pin_queue_full` | the node's bounded live-pin queue is full |
+| `node.closed` | the node owner has shut down |
 
 ## Constants
 

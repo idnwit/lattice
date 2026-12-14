@@ -5,7 +5,6 @@ mod node;
 
 use std::collections::BTreeMap;
 use std::future::Future;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::Arc;
@@ -75,10 +74,13 @@ struct LivePinCall {
 struct TestIo {
     data_dir: Option<PathBuf>,
     config: Config,
+    previous: Option<Config>,
     local_peer_id: NodeId,
     uplinks: BTreeMap<NodeId, Uplink<MemoryConn>>,
     live_pins: SyncSender<LivePinCall>,
     live_pin_failure: Option<LivePinError>,
+    persist_failure: bool,
+    restore_failure: bool,
     _shutdown_log: SyncSender<()>,
 }
 
@@ -98,10 +100,13 @@ impl TestIo {
             Self {
                 data_dir: None,
                 config,
+                previous: None,
                 local_peer_id,
                 uplinks: by_peer,
                 live_pins: live_tx,
                 live_pin_failure: None,
+                persist_failure: false,
+                restore_failure: false,
                 _shutdown_log: shutdown_tx,
             },
             live_rx,
@@ -125,6 +130,23 @@ impl TestIo {
         self.live_pin_failure = Some(error);
         self
     }
+
+    fn failing_persist(mut self) -> Self {
+        self.persist_failure = true;
+        self
+    }
+
+    fn failing_restore(mut self) -> Self {
+        self.restore_failure = true;
+        self
+    }
+}
+
+fn config_io(dir: &Path) -> PairingError {
+    PairingError::ConfigIo {
+        path: dir.join(lattice_pairing::CONFIG_FILE),
+        source: std::io::Error::other("injected config failure"),
+    }
 }
 
 impl DeckIo<MemoryConn> for TestIo {
@@ -136,9 +158,29 @@ impl DeckIo<MemoryConn> for TestIo {
         let Some(dir) = self.data_dir.as_deref() else {
             return Err(PairingError::ConfigParse);
         };
+        if self.persist_failure {
+            return Err(config_io(dir));
+        }
         let key = load_or_create_identity(dir)?;
+        let previous = self.config.clone();
         lattice_pairing::upsert_and_save_config(dir, &mut self.config, pin)?;
+        self.previous = Some(previous);
         Ok(render_config_payload(&self.config, &key))
+    }
+
+    fn restore_pin(&mut self) -> Result<(), PairingError> {
+        let Some(dir) = self.data_dir.as_deref() else {
+            return Err(PairingError::ConfigParse);
+        };
+        let Some(previous) = self.previous.take() else {
+            return Ok(());
+        };
+        if self.restore_failure {
+            return Err(config_io(dir));
+        }
+        save_config(dir, &previous)?;
+        self.config = previous;
+        Ok(())
     }
 
     fn live_pin(&mut self, peer: NodeId, chains: Vec<Chain>) -> Result<(), LivePinError> {
@@ -273,6 +315,15 @@ fn signaled_uplink(
                 None => Box::pin(std::future::pending()),
             }
         }),
+        status,
+    }
+}
+
+fn pending_uplink(peer: NodeId) -> Uplink<MemoryConn> {
+    let (_status_tx, status) = watch::channel(StatusMap::new());
+    Uplink {
+        peer,
+        dial: Box::new(move || -> DialFuture<MemoryConn> { Box::pin(std::future::pending()) }),
         status,
     }
 }
@@ -503,6 +554,32 @@ fn zero_pinned_workers_start_and_open_the_add_worker_dialog() {
 }
 
 #[test]
+fn multiple_pins_default_to_the_first_pinned_worker_active() {
+    let peer_a = peer(13);
+    let peer_b = peer(14);
+    let (io, _live_pins, _shutdowns) = TestIo::plain(
+        peer(1),
+        vec![pending_uplink(peer_a), pending_uplink(peer_b)],
+    );
+    let workers = vec![pinned(peer_a, "alpha"), pinned(peer_b, "beta")];
+    let (host, mut cx) = open(test_host(io, workers, None));
+    let frame = shown(&host, &mut cx);
+    assert_eq!(frame.workers().len(), 2, "case=two-rail-entries");
+    assert_eq!(
+        frame.title_bar().worker_title(),
+        "alpha",
+        "case=first-active"
+    );
+    let active: Vec<WorkerId> = frame
+        .workers()
+        .iter()
+        .filter(|worker| worker.active())
+        .map(|worker| worker.id().clone())
+        .collect();
+    assert_eq!(active, vec![worker_of(peer_a)], "case=one-active");
+}
+
+#[test]
 fn two_workers_bind_select_and_render_per_worker_frames() {
     let peer_a = peer(11);
     let peer_b = peer(12);
@@ -640,17 +717,25 @@ fn worker_payload(seed: u8, name: &str, port: u16) -> (NodeId, String, Config) {
     (key.node_id(), payload, config)
 }
 
-fn open_dialog(host: &Entity<DeckHost<MemoryConn>>, cx: &mut VisualTestContext) -> ShellFrame {
+fn open_dialog<C>(host: &Entity<DeckHost<C>>, cx: &mut VisualTestContext) -> ShellFrame
+where
+    C: ReliableConn + Clone + Sync + 'static,
+    C::Send: 'static,
+{
     let (delivery, frame) = send(host, cx, chrome(ChromeInput::OpenAddWorker));
     assert_eq!(delivery, Delivery::Accepted, "case=open-dialog");
     frame
 }
 
-fn submit_payload(
-    host: &Entity<DeckHost<MemoryConn>>,
+fn submit_payload<C>(
+    host: &Entity<DeckHost<C>>,
     cx: &mut VisualTestContext,
     payload: &str,
-) -> (Delivery, ShellFrame) {
+) -> (Delivery, ShellFrame)
+where
+    C: ReliableConn + Clone + Sync + 'static,
+    C::Send: 'static,
+{
     send(
         host,
         cx,
@@ -848,14 +933,10 @@ fn a_failed_atomic_write_applies_nothing_and_reports_config_io() {
     let before = std::fs::read(dir.path().join(lattice_pairing::CONFIG_FILE)).expect("config");
     let (_worker_peer, payload, _) = worker_payload(42, "never-pinned", 9030);
     let (io, live_pins, _shutdowns) = TestIo::persistent(local, dir.path(), config, Vec::new());
-    let (host, mut cx) = open(test_host(io, Vec::new(), None));
+    let (host, mut cx) = open(test_host(io.failing_persist(), Vec::new(), None));
     open_dialog(&host, &mut cx);
-    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555))
-        .expect("read-only dir");
 
     let (delivery, frame) = submit_payload(&host, &mut cx, &payload);
-    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755))
-        .expect("writable dir");
     assert_eq!(delivery, Delivery::Accepted, "case=routed");
     assert_eq!(dialog_error(&frame), Some("config.io"), "case=config-io");
     let after = std::fs::read(dir.path().join(lattice_pairing::CONFIG_FILE)).expect("config");
@@ -864,24 +945,53 @@ fn a_failed_atomic_write_applies_nothing_and_reports_config_io() {
     assert!(frame.workers().is_empty(), "case=no-worker");
 }
 
-#[test]
-fn a_live_pin_rejection_applies_nothing_and_reports_the_node_code() {
+fn assert_live_pin_rejection_restores(error: LivePinError) {
     let (dir, config, local) = zero_pin_deck_dir();
-    let (worker_peer, payload, _) = worker_payload(43, "closed-node", 9040);
+    let before = std::fs::read(dir.path().join(lattice_pairing::CONFIG_FILE)).expect("config");
+    let (_worker_peer, payload, _) = worker_payload(43, "closed-node", 9040);
     let (io, live_pins, _shutdowns) = TestIo::persistent(local, dir.path(), config, Vec::new());
-    let io = io.failing_live_pin(LivePinError::Closed);
+    let (host, mut cx) = open(test_host(io.failing_live_pin(error), Vec::new(), None));
+    open_dialog(&host, &mut cx);
+    let (_, frame) = submit_payload(&host, &mut cx, &payload);
+    assert_eq!(dialog_error(&frame), Some(error.code()), "case={error:?}");
+    assert!(live_pins.try_recv().is_ok(), "case=live-pin-attempted");
+    assert!(frame.workers().is_empty(), "case=no-rail-entry");
+    let after = std::fs::read(dir.path().join(lattice_pairing::CONFIG_FILE)).expect("config");
+    assert_eq!(after, before, "case=config-restored");
+    let saved = load_config(dir.path()).expect("saved config");
+    assert!(saved.peers().is_empty(), "case=no-persisted-pin");
+    assert!(
+        matches!(frame.add_worker(), AddWorkerFrame::Dialog(_)),
+        "case=dialog-open"
+    );
+}
+
+#[test]
+fn live_pin_rejections_restore_the_config_and_report_their_codes() {
+    for error in [
+        LivePinError::InvalidPeer,
+        LivePinError::SelfPeer,
+        LivePinError::Full,
+        LivePinError::Closed,
+    ] {
+        assert_live_pin_rejection_restores(error);
+    }
+}
+
+#[test]
+fn a_failed_restore_reports_config_io_and_leaves_the_persisted_pin() {
+    let (dir, config, local) = zero_pin_deck_dir();
+    let (worker_peer, payload, _) = worker_payload(45, "rollback-fails", 9060);
+    let (io, live_pins, _shutdowns) = TestIo::persistent(local, dir.path(), config, Vec::new());
+    let io = io.failing_live_pin(LivePinError::Full).failing_restore();
     let (host, mut cx) = open(test_host(io, Vec::new(), None));
     open_dialog(&host, &mut cx);
     let (_, frame) = submit_payload(&host, &mut cx, &payload);
-    assert_eq!(
-        dialog_error(&frame),
-        Some(LivePinError::Closed.code()),
-        "case=node-closed"
-    );
+    assert_eq!(dialog_error(&frame), Some("config.io"), "case=config-io");
     assert!(live_pins.try_recv().is_ok(), "case=live-pin-attempted");
     assert!(frame.workers().is_empty(), "case=no-rail-entry");
     let saved = load_config(dir.path()).expect("saved config");
-    assert_eq!(saved.peers().len(), 1, "case=config-persisted");
+    assert_eq!(saved.peers().len(), 1, "case=persisted-pin-kept");
     assert_eq!(saved.peers()[0].peer_id(), worker_peer, "case=pin-peer");
     assert!(
         matches!(frame.add_worker(), AddWorkerFrame::Dialog(_)),
@@ -890,7 +1000,7 @@ fn a_live_pin_rejection_applies_nothing_and_reports_the_node_code() {
 }
 
 #[test]
-fn duplicate_submission_after_success_is_refused_without_reapplying() {
+fn duplicate_submission_after_result_is_refused_by_model_routing() {
     let (dir, config, local) = zero_pin_deck_dir();
     let (worker_peer, payload, _) = worker_payload(44, "once", 9050);
     let (deck_conn, _worker_side) = conn_pair(local, worker_peer).expect("memory pair");

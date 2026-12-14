@@ -45,6 +45,8 @@ sequenceDiagram
 - AW-14: The deck payload presentation offers a copy action.
 - AW-15: A valid payload for an already pinned peer updates that pin and applies the replacement live.
 - AW-16: A failed atomic pin write changes nothing, and the surface presents the stable config error class.
+- AW-17: When PAIR-51 rejects a valid payload after its atomic write, the dialog stays open with the live-pin rejection code and no worker is added to the rail.
+- AW-18: When the restoring write of PAIR-54 fails, the dialog stays open with `config.io`.
 - TBD: what is the exact result-surface copy?
 
 ## Open questions
