@@ -7,8 +7,8 @@ use lattice_sync_replica::{Replica, ReplicaConfig};
 use lattice_sync_state::Registry;
 use lattice_workspace::{
     INSTANCES_STREAM, InstanceId, PROJECTS_STREAM, ProjectCreateRequest, ProjectError,
-    WORKSPACE_STREAM, instance_state_stream_name, instances_registry_v1, projects_registry_v1,
-    workspace_registry_v1,
+    SessionCreateRequest, WORKSPACE_STREAM, WorkspaceError, instance_state_stream_name,
+    instances_registry_v1, projects_registry_v1, workspace_registry_v1,
 };
 
 use super::DeckSession;
@@ -40,6 +40,18 @@ where
         request: ProjectCreateRequest,
     ) -> (CallReceiver<String, ProjectError>, DeckTask) {
         PlatformRpc::new(RpcConn::new(self.rpc.conn().clone())).project_create(request)
+    }
+
+    /// Starts `workspace.session.create` on this worker's connection (WSR-1).
+    ///
+    /// Returns the outcome receiver and the [`DeckTask`] the host must spawn
+    /// on its executor. The session never mutates the model, retries, or
+    /// sequences the action; the host correlates the one outcome.
+    pub fn start_session_create(
+        &self,
+        request: SessionCreateRequest,
+    ) -> (CallReceiver<String, WorkspaceError>, DeckTask) {
+        PlatformRpc::new(RpcConn::new(self.rpc.conn().clone())).session_create(request)
     }
 }
 

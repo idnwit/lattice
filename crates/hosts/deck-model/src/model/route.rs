@@ -87,6 +87,17 @@ impl DeckModel {
                     .ok_or(DeckInputError::UnknownChromeTarget)?;
                 worker.focus = FocusContext::new(Some(placement_id.clone()), Some(instance));
             }
+            other => self.route_local_chrome(other)?,
+        }
+        Ok(InputRoute::Chrome(chrome))
+    }
+
+    /// Routes the device-local dialogs, submissions, and session commands.
+    fn route_local_chrome(&mut self, chrome: &ChromeInput) -> Result<(), DeckInputError> {
+        if let Some(result) = self.route_session_chrome(chrome) {
+            return result;
+        }
+        match chrome {
             // Opening and closing are device-local (FR-9) and mutate at once.
             // Opening clears the last error but preserves an in-flight
             // submission, so both entries open the identical dialog (AW-3)
@@ -124,8 +135,23 @@ impl DeckModel {
             ChromeInput::OpenProjectCreate => self.open_project_create()?,
             ChromeInput::CloseProjectCreate => self.close_project_create(),
             ChromeInput::SubmitProjectCreate(_) => self.gate_project_create_submit()?,
+            _ => {}
         }
-        Ok(InputRoute::Chrome(chrome))
+        Ok(())
+    }
+
+    /// Routes the session create and selection chrome commands.
+    fn route_session_chrome(&mut self, chrome: &ChromeInput) -> Option<Result<(), DeckInputError>> {
+        match chrome {
+            ChromeInput::SubmitSessionCreate { worker, project } => {
+                Some(self.gate_session_create_submit(worker, project))
+            }
+            ChromeInput::SelectSession { worker, session_id } => {
+                Some(self.select_session(worker, session_id))
+            }
+            ChromeInput::SelectTab { worker, tab_id } => Some(self.select_tab(worker, tab_id)),
+            _ => None,
+        }
     }
 
     fn route_viewer(

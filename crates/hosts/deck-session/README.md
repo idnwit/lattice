@@ -76,9 +76,11 @@ one-shot replies are the only way back.
   canonically encoded call (WSR-1, PJR-1, IR-1) and hand back a
   `CallReceiver` plus a `DeckTask`, exactly like the intent plumbing.
   Package inventory and transfer keep their specialized call plumbing.
-  `DeckSession::start_project_create(request)` starts `project.create` on
-  the session's connection and returns that receiver and `DeckTask`; the
-  host spawns the task and reports the one outcome to the model.
+  `DeckSession::start_project_create(request)` and
+  `DeckSession::start_session_create(request)` start `project.create` and
+  `workspace.session.create` on the session's connection and return that
+  receiver and `DeckTask`; the host spawns the task and reports the one
+  outcome to the model.
   The receiver resolves exactly once with a `PlatformOutcome`: `Ok` or
   `Rejected` only from a canonically decoding response, `Malformed` for
   undecodable or non-canonical answer bytes, `Transport` for a reset or

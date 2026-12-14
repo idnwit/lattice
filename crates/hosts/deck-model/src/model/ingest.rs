@@ -21,6 +21,7 @@ impl DeckModel {
         let extracted = extract_workspace(root)?;
         let worker = self.worker_mut(worker)?;
         worker.workspace = extracted;
+        worker.normalize_selection();
         Ok(())
     }
 
@@ -38,6 +39,10 @@ impl DeckModel {
         let worker = self.worker_mut(worker)?;
         worker.projects = extracted;
         worker.projects_confirmed = true;
+        let known = &worker.projects;
+        worker
+            .session_creates
+            .retain(|project, state| known.contains_key(project) || state.pending());
         Ok(())
     }
 

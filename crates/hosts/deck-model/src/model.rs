@@ -6,16 +6,14 @@ use lattice_workspace::InstanceId;
 use crate::add_worker::AddWorkerState;
 use crate::error::DeckModelError;
 use crate::extract::{ProjectData, WorkspaceData};
-use crate::frame::{
-    ExtensionFragment, PlacementContent, PlacementFrame, SessionFrame, TabFrame, TitleBarFrame,
-    WorkerRailEntry, WorkspaceFrame,
-};
+use crate::frame::{ExtensionFragment, TitleBarFrame, WorkerRailEntry};
 use crate::link::LinkState;
 use crate::notice::{InputNotice, NoticeKind};
 use crate::project_create::ProjectCreateState;
 use crate::projects::{ProjectTree, project_tree};
+use crate::session_create::SessionCreateFrame;
 use crate::shell_frame::{ShellFrame, ShellFrameParts};
-use crate::surface::{declares, fragment_has_content, project_surface, valid_fragment};
+use crate::surface::{declares, project_surface, valid_fragment};
 use crate::types::{FocusContext, InstanceRecord, ShellSurface, WorkerConfig, WorkerId};
 
 mod env;
@@ -24,7 +22,10 @@ mod ingest;
 mod project_create;
 mod query;
 mod route;
+mod selection;
+mod session_create;
 mod viewer;
+mod workspace;
 
 use viewer::ViewerModel;
 
@@ -55,6 +56,12 @@ struct WorkerModel {
     viewers: BTreeMap<InstanceId, ViewerModel>,
     notices: BTreeMap<InstanceId, InputNotice>,
     focus: FocusContext,
+    /// Device-local selected session id (PS-16, PS-50).
+    selected_session: Option<String>,
+    /// Device-local active tab id per session id (PS-50, PS-52).
+    active_tabs: BTreeMap<String, String>,
+    /// Device-local session-create state per project id (PS-41..PS-49).
+    session_creates: BTreeMap<String, SessionCreateFrame>,
 }
 
 impl WorkerModel {
@@ -68,6 +75,9 @@ impl WorkerModel {
             viewers: BTreeMap::new(),
             notices: BTreeMap::new(),
             focus: FocusContext::default(),
+            selected_session: None,
+            active_tabs: BTreeMap::new(),
+            session_creates: BTreeMap::new(),
         }
     }
 
@@ -234,12 +244,13 @@ impl DeckModel {
         let worker_panel = self.fragments(ShellSurface::WorkerPanel);
         let tools = self.fragments(ShellSurface::Tools);
         let status = self.fragments(ShellSurface::StatusBar);
-        let (projects, projects_confirmed) = match self.active() {
+        let (projects, projects_confirmed, session_creates) = match self.active() {
             Some(worker) => (
                 project_tree(&worker.projects, &worker.workspace),
                 worker.projects_confirmed,
+                worker.session_creates.clone(),
             ),
-            None => (ProjectTree::default(), false),
+            None => (ProjectTree::default(), false, BTreeMap::new()),
         };
         ShellFrame::new(ShellFrameParts {
             title_bar: TitleBarFrame::new(title, link),
@@ -252,6 +263,7 @@ impl DeckModel {
             projects,
             projects_confirmed,
             project_create: self.project_create.frame(&self.project_create_pending),
+            session_creates,
         })
     }
 
@@ -282,47 +294,6 @@ impl DeckModel {
         self.workers.get_mut(&id)
     }
 
-    fn workspace_frame(&self) -> WorkspaceFrame {
-        let Some(worker) = self.active() else {
-            return WorkspaceFrame::default();
-        };
-        let sessions = worker
-            .workspace
-            .sessions
-            .iter()
-            .map(|session| {
-                SessionFrame::new(
-                    session.id.clone(),
-                    session.title.clone(),
-                    session
-                        .tabs
-                        .iter()
-                        .map(|tab| {
-                            TabFrame::new(
-                                tab.id.clone(),
-                                tab.title.clone(),
-                                tab.placements
-                                    .iter()
-                                    .map(|placement| {
-                                        PlacementFrame::new(
-                                            placement.id.clone(),
-                                            placement.instance.clone(),
-                                            placement_content(worker, &placement.instance),
-                                            worker.notices.get(&placement.instance).cloned(),
-                                            worker.focus.placement() == Some(placement.id.as_str()),
-                                            worker.config.link().clone(),
-                                        )
-                                    })
-                                    .collect(),
-                            )
-                        })
-                        .collect(),
-                )
-            })
-            .collect();
-        WorkspaceFrame::new(sessions)
-    }
-
     fn fragments(&self, surface: ShellSurface) -> Vec<ExtensionFragment> {
         let Some(worker) = self.active() else {
             return Vec::new();
@@ -348,40 +319,5 @@ impl DeckModel {
         // instance-id order and the sort is stable.
         fragments.sort_by(|a, b| a.app().as_bytes().cmp(b.app().as_bytes()));
         fragments
-    }
-}
-
-fn placement_content(worker: &WorkerModel, instance: &InstanceId) -> PlacementContent {
-    let Some(record) = worker.directory.get(instance) else {
-        return PlacementContent::AbsentInstance;
-    };
-    let viewer = worker.viewers.get(instance);
-    let incompatible = viewer.and_then(|viewer| viewer.incompatible);
-    // An incompatible tree cleared the baseline (VE-20), so no nodes remain.
-    let nodes = viewer
-        .and_then(|viewer| viewer.baseline.as_ref())
-        .and_then(|tree| project_surface(tree, ShellSurface::Main).ok())
-        .filter(|nodes| fragment_has_content(nodes));
-    if record.phase() == crate::types::InstancePhase::Failed {
-        return PlacementContent::FailedInstance {
-            app: record.app().to_owned(),
-            nodes: nodes.unwrap_or_default(),
-            incompatible,
-        };
-    }
-    if viewer.is_some_and(|viewer| viewer.unavailable) {
-        return PlacementContent::Unavailable {
-            app: record.app().to_owned(),
-        };
-    }
-    if let Some(vocabulary_version) = incompatible {
-        return PlacementContent::Incompatible { vocabulary_version };
-    }
-    match nodes {
-        Some(nodes) => PlacementContent::Ready {
-            app: record.app().to_owned(),
-            nodes,
-        },
-        None => PlacementContent::Empty,
     }
 }

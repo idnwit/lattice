@@ -11,10 +11,14 @@
 
 mod add_worker;
 mod projects;
+mod sessions;
 mod start;
+#[cfg(test)]
+mod test_support;
 mod workers;
 
 use projects::PendingProjectCreate;
+use sessions::PendingSessionCreate;
 pub(crate) use start::{deck_view, start};
 use workers::WorkerBinding;
 
@@ -29,7 +33,7 @@ use gpui::{Context, WeakEntity};
 use lattice_app_package::Package;
 use lattice_deck_gpui::{DeckView, Delivery};
 use lattice_deck_model::{
-    ChromeInput, DeckModel, InputRoute, LinkState, ShellFrame, ShellInput, WorkerId,
+    ChromeInput, DeckInputError, DeckModel, InputRoute, LinkState, ShellFrame, ShellInput, WorkerId,
 };
 use lattice_deck_session::{AppSchema, CompileViewer, DeckPackages, DeckSession, ViewerPackages};
 use lattice_demo_package::{APP_ID, PACKAGE_BYTES, SCHEMA_VERSION, demo_registry};
@@ -64,6 +68,8 @@ pub(crate) struct DeckHost<C: ReliableConn> {
     kick: Option<mpsc::Sender<()>>,
     /// In-flight `project.create` calls, one per target worker.
     project_create: BTreeMap<WorkerId, PendingProjectCreate>,
+    /// In-flight `workspace.session.create` calls, one per worker and project.
+    session_create: BTreeMap<(WorkerId, String), PendingSessionCreate>,
 }
 
 impl<C> DeckHost<C>
@@ -119,36 +125,8 @@ where
             view: None,
             kick: None,
             project_create: BTreeMap::new(),
+            session_create: BTreeMap::new(),
         })
-    }
-
-    /// The frame last handed to the view.
-    #[cfg(test)]
-    pub(crate) fn shown(&self) -> &ShellFrame {
-        &self.shown
-    }
-
-    /// Whether the active worker has a session bound to a connection.
-    #[cfg(test)]
-    pub(crate) fn is_bound(&self) -> bool {
-        self.model
-            .active_worker()
-            .and_then(|id| self.workers.get(id))
-            .is_some_and(|binding| binding.session.is_some())
-    }
-
-    /// Whether `worker` has a session bound to a connection.
-    #[cfg(test)]
-    pub(crate) fn is_worker_bound(&self, worker: &WorkerId) -> bool {
-        self.workers
-            .get(worker)
-            .is_some_and(|binding| binding.session.is_some())
-    }
-
-    /// Whether `worker` has an in-flight project create in the host.
-    #[cfg(test)]
-    pub(crate) fn has_project_create(&self, worker: &WorkerId) -> bool {
-        self.project_create.contains_key(worker)
     }
 
     fn frame(&self) -> ShellFrame {
@@ -174,14 +152,33 @@ where
     }
 
     fn chrome_input(&mut self, chrome: ChromeInput, cx: &mut Context<Self>) -> Delivery {
+        let session_worker = match &chrome {
+            ChromeInput::SubmitSessionCreate { worker, .. } => Some(worker.clone()),
+            _ => None,
+        };
         let chrome = match self.model.route_input(ShellInput::Chrome(chrome)) {
             Ok(InputRoute::Chrome(chrome)) => chrome,
-            Ok(InputRoute::Viewer { .. }) | Err(_) => return Delivery::Refused,
+            Ok(InputRoute::Viewer { .. }) => return Delivery::Refused,
+            Err(error) => {
+                if matches!(error, DeckInputError::LinkUnusable)
+                    && let Some(worker) = session_worker
+                {
+                    tracing::warn!(
+                        worker = %worker,
+                        code = sessions::OFFLINE_CODE,
+                        "session create refused"
+                    );
+                }
+                return Delivery::Refused;
+            }
         };
         match chrome {
             ChromeInput::SubmitAddWorkerPayload { payload } => self.submit_add_worker(&payload, cx),
             ChromeInput::CopyAddWorkerDeckPayload => self.copy_deck_payload(cx),
             ChromeInput::SubmitProjectCreate(fields) => self.submit_project_create(fields, cx),
+            ChromeInput::SubmitSessionCreate { worker, project } => {
+                self.submit_session_create(worker, project, cx)
+            }
             _ => Delivery::Accepted,
         }
     }
@@ -209,6 +206,7 @@ where
         let mut changed = self.pump_sessions();
         self.spawn_tasks(cx);
         changed |= self.finish_project_create();
+        changed |= self.finish_session_create();
         if changed {
             self.show(cx);
         }
@@ -239,6 +237,7 @@ where
         // An in-flight call on the old connection never resumes; its outcome
         // is unknown (conservative), and the dialog stops waiting.
         let _failed = self.fail_project_create_for(&worker, projects::OUTCOME_UNKNOWN_CODE);
+        let _failed = self.fail_session_create_for(&worker, sessions::OUTCOME_UNKNOWN_CODE);
         let Self {
             workers,
             model,
@@ -278,6 +277,7 @@ where
         binding.connection = connection;
         if self.link_of(&worker).is_some_and(|link| !link.usable()) {
             let _failed = self.fail_project_create_for(&worker, projects::OUTCOME_UNKNOWN_CODE);
+            let _failed = self.fail_session_create_for(&worker, sessions::OUTCOME_UNKNOWN_CODE);
         }
         self.relink(&worker, cx);
     }
@@ -298,6 +298,7 @@ where
         binding.status = status;
         if self.link_of(&worker).is_some_and(|link| !link.usable()) {
             let _failed = self.fail_project_create_for(&worker, projects::OUTCOME_UNKNOWN_CODE);
+            let _failed = self.fail_session_create_for(&worker, sessions::OUTCOME_UNKNOWN_CODE);
         }
         self.relink(&worker, cx);
     }
@@ -370,6 +371,7 @@ where
             }
         }
         ready |= self.poll_project_create(task);
+        ready |= self.poll_session_create(task);
         if ready {
             Poll::Ready(())
         } else {

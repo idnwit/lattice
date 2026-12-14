@@ -6,7 +6,7 @@ use gpui::{
 };
 
 use crate::describe::glyph::{Glyph, GlyphShape};
-use crate::tokens::{TypeStyle, color, icon, space, typo};
+use crate::tokens::{TypeStyle, color, focus, icon, space, typo};
 
 // TBD: tokens.json has no hairline border width token, although
 // docs/design-system/tokens.md and components.md specify 1px borders
@@ -79,6 +79,26 @@ pub(crate) fn focus_ring(style: StyleRefinement) -> StyleRefinement {
     ])
 }
 
+/// `focus/tab` mark: `inset 0 {focus::TAB_WIDTH}px 0 {accent}`.
+fn focus_tab_shadow() -> BoxShadow {
+    BoxShadow::new(px(0.0), px(focus::TAB_WIDTH), color::ACCENT.into()).inset()
+}
+
+/// `focus/tab` focus style for tab rows (components.md › Interaction states).
+pub(crate) fn focus_tab(style: StyleRefinement) -> StyleRefinement {
+    style.shadow(vec![focus_tab_shadow()])
+}
+
+/// `focus/row` mark: `inset {focus::ROW_WIDTH}px 0 0 {accent}`.
+fn focus_row_shadow() -> BoxShadow {
+    BoxShadow::new(px(focus::ROW_WIDTH), px(0.0), color::ACCENT.into()).inset()
+}
+
+/// `focus/row` focus style for session rows (components.md › Interaction states).
+pub(crate) fn focus_row(style: StyleRefinement) -> StyleRefinement {
+    style.shadow(vec![focus_row_shadow()])
+}
+
 /// State glyph: a drawn shape in its hue, so the state never rests on hue alone.
 ///
 /// TBD: glyph geometry has no token; shapes sit on the `sp/*` grid and rings
@@ -99,4 +119,28 @@ fn ring(mark: Div, hue: Rgba) -> Div {
         .rounded_full()
         .border(px(icon::STROKE))
         .border_color(hue)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn focus_tab_and_row_marks_use_their_focus_tokens() {
+        let tab = focus_tab_shadow();
+        assert!(tab.inset, "case=tab-inset");
+        assert_eq!(tab.offset.x, px(0.0), "case=tab-offset-x");
+        assert_eq!(tab.offset.y, px(focus::TAB_WIDTH), "case=tab-offset-y");
+        assert_eq!(tab.blur_radius, px(0.0), "case=tab-no-blur");
+        assert_eq!(tab.spread_radius, px(0.0), "case=tab-no-spread");
+        assert_eq!(tab.color, color::ACCENT.into(), "case=tab-accent");
+
+        let row = focus_row_shadow();
+        assert!(row.inset, "case=row-inset");
+        assert_eq!(row.offset.x, px(focus::ROW_WIDTH), "case=row-offset-x");
+        assert_eq!(row.offset.y, px(0.0), "case=row-offset-y");
+        assert_eq!(row.blur_radius, px(0.0), "case=row-no-blur");
+        assert_eq!(row.spread_radius, px(0.0), "case=row-no-spread");
+        assert_eq!(row.color, color::ACCENT.into(), "case=row-accent");
+    }
 }

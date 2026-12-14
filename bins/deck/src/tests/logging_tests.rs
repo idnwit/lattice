@@ -16,11 +16,13 @@ use lattice_pairing::{Config, Role, save_config};
 use lattice_reliable_contract::{CloseReason, ReliableConn};
 use lattice_reliable_memory::MemoryConn;
 use lattice_rpc::RpcConn;
+use lattice_workspace::{SessionCreateResponse, WorkspaceError};
 use serde_json::Value;
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::{Registry, filter::LevelFilter, fmt};
 
+use super::sessions::{Plan, projects_node, spawn_scripted};
 use super::{
     DIAL_LOG_LEN, MAX_ROUNDS, ROUND_SLEEP, TestIo, dialog_error, direct_status, peer, pinned,
     redial_uplink, signaled_uplink, test_host, worker_payload, zero_pin_deck_dir,
@@ -452,6 +454,84 @@ fn check_quit_events(log: &LogCapture) {
     assert_eq!(stopping["level"], "INFO", "case=stopping-level");
 }
 
+/// Secret project id/name/folder markers used to prove DK-22 redaction.
+const SECRET_PROJECT: &str = "deadbeefdeadbeefdeadbeefdeadbeef";
+
+fn assert_session_create_log(
+    events: &[Value],
+    bytes: &[u8],
+    case: &str,
+    message: &str,
+    code: &str,
+    worker: &str,
+) {
+    let submitted = find(events, "session create submitted");
+    assert_eq!(submitted["level"], "INFO", "case={case}:submitted-level");
+    let failed = find(events, message);
+    assert_eq!(failed["level"], "WARN", "case={case}:level");
+    assert_eq!(failed["fields"]["code"], code, "case={case}:code");
+    assert_eq!(failed["fields"]["worker"], worker, "case={case}:worker");
+    assert_secret_absent(bytes, SECRET_PROJECT);
+    assert_secret_absent(bytes, "Secret Project");
+    assert_secret_absent(bytes, "/work/secret-secret");
+    assert_secret_absent(bytes, "Untitled");
+}
+
+fn check_session_create_case(log: &LogCapture, case: &str, plan: Plan, message: &str, code: &str) {
+    let (rpc, _request_log) = spawn_scripted(plan);
+    let worker_peer = peer(73);
+    let uplink = super::memory_uplink_for(worker_peer, rpc);
+    let (io, _live_pins, _shutdowns) = TestIo::plain(peer(1), vec![uplink]);
+    let deck = test_host(io, vec![pinned(worker_peer, "alpha")], None);
+    let app = TestAppContext::single();
+    let host = app.update(|cx| host::start(deck, cx));
+    wait_host("bound", &app, &host, |host| host.is_bound());
+    let worker = super::worker_of(worker_peer);
+    app.update(|cx| {
+        host.update(cx, |host, _| {
+            host.test_ingest_projects(
+                &worker,
+                &projects_node(&[(SECRET_PROJECT, "Secret Project", "/work/secret-secret", 1.0)]),
+            );
+        });
+    });
+    let (_, events, bytes) = log.capture(|| {
+        let (delivery, _) = app.update(|cx| {
+            host.update(cx, |host, cx| {
+                host.input(
+                    ShellInput::Chrome(ChromeInput::SubmitSessionCreate {
+                        worker: worker.clone(),
+                        project: SECRET_PROJECT.to_owned(),
+                    }),
+                    cx,
+                )
+            })
+        });
+        assert_eq!(delivery, Delivery::Accepted, "case={case}:accepted");
+        wait_frame(case, &app, &host, |frame| {
+            frame.session_create(SECRET_PROJECT).code().is_some()
+        });
+    });
+    assert_session_create_log(&events, &bytes, case, message, code, worker.as_str());
+}
+
+fn check_session_create_events(log: &LogCapture) {
+    check_session_create_case(
+        log,
+        "rejected",
+        Plan::Respond(SessionCreateResponse::Error(WorkspaceError::UnknownProject)),
+        "session create rejected",
+        "session.unknown_project",
+    );
+    check_session_create_case(
+        log,
+        "unknown",
+        Plan::Reset,
+        "session create outcome unknown",
+        "session.outcome_unknown",
+    );
+}
+
 fn check_no_payload_or_state_values(log: &LogCapture) {
     let worker = NodeId::from_bytes(crate::demo_worker::WORKER_NODE);
     let rpc = crate::demo_worker::connect().expect("demo worker starts");
@@ -485,6 +565,7 @@ fn deck_logging_events_codes_and_redaction() {
         check_worker_connection_events(&log);
         check_dial_failure_events(&log);
         check_quit_events(&log);
+        check_session_create_events(&log);
         check_no_payload_or_state_values(&log);
     }
     assert!(!dir.exists(), "case=capture-dir-removed");

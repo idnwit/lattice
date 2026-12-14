@@ -1,9 +1,12 @@
 //! Complete minimal desktop shell frame projection.
 
+use std::collections::BTreeMap;
+
 use crate::add_worker::AddWorkerFrame;
 use crate::frame::{ExtensionFragment, TitleBarFrame, WorkerRailEntry, WorkspaceFrame};
 use crate::project_create::ProjectCreateFrame;
 use crate::projects::ProjectTree;
+use crate::session_create::SessionCreateFrame;
 
 /// Complete minimal desktop shell frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,6 +21,7 @@ pub struct ShellFrame {
     projects: ProjectTree,
     projects_confirmed: bool,
     project_create: ProjectCreateFrame,
+    session_creates: BTreeMap<String, SessionCreateFrame>,
 }
 
 /// Construction input of one [`ShellFrame`].
@@ -32,6 +36,7 @@ pub(crate) struct ShellFrameParts {
     pub(crate) projects: ProjectTree,
     pub(crate) projects_confirmed: bool,
     pub(crate) project_create: ProjectCreateFrame,
+    pub(crate) session_creates: BTreeMap<String, SessionCreateFrame>,
 }
 
 impl ShellFrame {
@@ -47,6 +52,7 @@ impl ShellFrame {
             projects: parts.projects,
             projects_confirmed: parts.projects_confirmed,
             project_create: parts.project_create,
+            session_creates: parts.session_creates,
         }
     }
 
@@ -98,5 +104,14 @@ impl ShellFrame {
     /// Create-project surface projection.
     pub fn project_create(&self) -> &ProjectCreateFrame {
         &self.project_create
+    }
+
+    /// Device-local session-create state of one project row of the active
+    /// worker (PS-41..PS-49).
+    pub fn session_create(&self, project_id: &str) -> SessionCreateFrame {
+        self.session_creates
+            .get(project_id)
+            .cloned()
+            .unwrap_or_default()
     }
 }

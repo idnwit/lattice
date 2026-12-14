@@ -1,6 +1,9 @@
 //! Project and session tree descriptions of `docs/specs/ui/07-projects.md`.
 
-use lattice_deck_model::{ProjectTree, ProjectTreeRow};
+use lattice_deck_model::{ProjectTree, ProjectTreeRow, SessionCreateFrame};
+
+use crate::describe::add_worker::DialogStatus;
+use crate::describe::glyph::{failed_glyph, waiting_glyph};
 
 /// Interim PS-7 empty-state title.
 ///
@@ -12,13 +15,23 @@ pub(crate) const EMPTY_TITLE: &str = "No projects yet";
 /// TBD: what is the empty-tree copy? This detail is interim.
 pub(crate) const EMPTY_DETAIL: &str = "Add a project to hold sessions";
 
-/// One session row nested under its project (PS-3, PS-5).
+/// Label of the per-project session creation entry (PS-13).
+pub(crate) const ADD_SESSION_LABEL: &str = "+ Session";
+
+/// Interim waiting copy of a session create row.
+///
+/// TBD: exact inline waiting copy is open in 07-projects.md.
+pub(crate) const SESSION_CREATING_COPY: &str = "creating session…";
+
+/// One session row nested under its project (PS-3, PS-5, PS-50).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ProjectSessionDesc {
     /// Session id, for selectors.
     pub(crate) id: String,
     /// Session title.
     pub(crate) title: String,
+    /// Whether this session is selected for its worker (PS-50, PS-58).
+    pub(crate) selected: bool,
 }
 
 /// One project row of the tree (PS-2, PS-4, PS-19).
@@ -34,6 +47,8 @@ pub(crate) struct ProjectRowDesc {
     pub(crate) synthetic: bool,
     /// Sessions nested beneath the row in workspace order.
     pub(crate) sessions: Vec<ProjectSessionDesc>,
+    /// Device-local session-create state of this project (PS-41..PS-49).
+    pub(crate) session_create: SessionCreateFrame,
 }
 
 /// What the worker panel's project section shows.
@@ -50,24 +65,40 @@ pub(crate) enum ProjectsBody {
 /// Describes the active worker's tree section.
 ///
 /// PS-7's empty state appears only after confirmation, so a not-yet-confirmed
-/// replica never flashes it.
-pub(crate) fn describe_projects(tree: &ProjectTree, confirmed: bool) -> ProjectsBody {
+/// replica never flashes it. `selected_session` marks the selected row and
+/// `session_create_state` supplies each known project's device-local state.
+pub(crate) fn describe_projects(
+    tree: &ProjectTree,
+    confirmed: bool,
+    selected_session: Option<&str>,
+    session_create_state: impl Fn(&str) -> SessionCreateFrame,
+) -> ProjectsBody {
     if !confirmed {
         return ProjectsBody::Hidden;
     }
     if tree.is_empty() {
         return ProjectsBody::Empty;
     }
-    ProjectsBody::Rows(tree.rows().iter().map(describe_row).collect())
+    ProjectsBody::Rows(
+        tree.rows()
+            .iter()
+            .map(|row| describe_row(row, selected_session, &session_create_state))
+            .collect(),
+    )
 }
 
-fn describe_row(row: &ProjectTreeRow) -> ProjectRowDesc {
+fn describe_row(
+    row: &ProjectTreeRow,
+    selected_session: Option<&str>,
+    session_create_state: &impl Fn(&str) -> SessionCreateFrame,
+) -> ProjectRowDesc {
     let sessions = row
         .sessions()
         .iter()
         .map(|session| ProjectSessionDesc {
             id: session.id().to_owned(),
             title: session.title().to_owned(),
+            selected: selected_session == Some(session.id()),
         })
         .collect();
     match row {
@@ -77,6 +108,7 @@ fn describe_row(row: &ProjectTreeRow) -> ProjectRowDesc {
             folder: Some(known.folder().to_owned()),
             synthetic: false,
             sessions,
+            session_create: session_create_state(known.id()),
         },
         // TBD: what label does a synthetic project row show (PS-19)? The
         // opaque project id is interim copy.
@@ -86,8 +118,29 @@ fn describe_row(row: &ProjectTreeRow) -> ProjectRowDesc {
             folder: None,
             synthetic: true,
             sessions,
+            session_create: SessionCreateFrame::default(),
         },
     }
+}
+
+/// Waiting or inline-failure status line of one project's session create.
+///
+/// TBD: exact inline error presentation is open in 07-projects.md; the
+/// patterns.md `failed · <code>` form and opaque host-supplied code are
+/// interim.
+pub(crate) fn session_create_status(state: &SessionCreateFrame) -> Option<DialogStatus> {
+    if state.pending() {
+        return Some(DialogStatus {
+            glyph: waiting_glyph(),
+            copy: SESSION_CREATING_COPY.to_owned(),
+            failed: false,
+        });
+    }
+    state.code().map(|code| DialogStatus {
+        glyph: failed_glyph(),
+        copy: format!("failed · {code}"),
+        failed: true,
+    })
 }
 
 #[cfg(test)]
