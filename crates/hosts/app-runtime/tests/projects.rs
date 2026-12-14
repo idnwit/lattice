@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use common::{World, built_in, runtime, runtime_with_entropy};
 use lattice_app_runtime::{
-    FolderCheck, FolderProbe, PRJ_STORE_FILE, PRJ_STORE_MAX_BYTES, ProjectStore, WorkerRuntime,
-    canonical_dir,
+    FolderCheck, FolderProbe, PRJ_STORE_FILE, PRJ_STORE_MAX_BYTES, ProjectRoots, ProjectStore,
+    WorkerRuntime, canonical_dir,
 };
 use lattice_app_service::Entropy;
 use lattice_package_cache::{MemoryStore, PackageCache};
@@ -26,20 +26,31 @@ use lattice_workspace::{
     InstanceCreateResponse, METHOD_PROJECT_CREATE, METHOD_SESSION_CREATE, PRJ_MAX_NAME_BYTES,
     PROJECTS_STREAM, ProjectCreateRequest, ProjectCreateResponse, ProjectError,
     SessionCreateRequest, SessionCreateResponse, decode_canonical, encode_canonical,
-    projects_registry_v1,
+    is_valid_id_encoding, projects_registry_v1,
 };
 use tokio::sync::oneshot;
 
 /// The project the seeded store holds.
 const STORED: &str = "0123456789abcdef0123456789abcdef";
 
-/// Writes a store holding [`STORED`] at `folder`.
+/// Writes a store holding [`STORED`] at `folder` with `created` 1.
 fn seed(dir: &Path, folder: &Path) {
     let text = format!(
-        "[[projects]]\nid = \"{STORED}\"\nname = \"work\"\nfolder = \"{}\"\n",
+        "[[projects]]\nid = \"{STORED}\"\nname = \"work\"\nfolder = \"{}\"\ncreated = 1\n",
         folder.display()
     );
     std::fs::write(dir.join(PRJ_STORE_FILE), text).expect("seed store");
+}
+
+/// The canonical form of a test directory; roots and folders compare in
+/// canonical form (FSR-2).
+fn canonical(path: &Path) -> PathBuf {
+    path.canonicalize().expect("canonical test dir")
+}
+
+/// Roots allowing everything beneath `root`, with no denied objects.
+fn roots_of(root: &Path) -> ProjectRoots {
+    ProjectRoots::new(vec![canonical(root)], Vec::new())
 }
 
 /// The filesystem probe, run inline: tests have no blocking pool.
@@ -48,13 +59,14 @@ fn inline_probe() -> FolderProbe {
 }
 
 fn store_runtime(dir: &Path, entropy: Option<Entropy>) -> WorkerRuntime<MemoryStore> {
-    probed_runtime(dir, entropy, inline_probe())
+    probed_runtime(dir, entropy, inline_probe(), roots_of(dir))
 }
 
 fn probed_runtime(
     dir: &Path,
     entropy: Option<Entropy>,
     probe: FolderProbe,
+    roots: ProjectRoots,
 ) -> WorkerRuntime<MemoryStore> {
     let (cache, _) = PackageCache::open(MemoryStore::new()).expect("cache");
     let store = ProjectStore::load(dir).expect("store loads");
@@ -63,7 +75,7 @@ fn probed_runtime(
         None => runtime(cache),
     };
     runtime
-        .with_projects(store, probe)
+        .with_projects(store, probe, roots)
         .expect("projects registered")
 }
 
@@ -160,20 +172,46 @@ fn a_corrupt_store_fails_to_load() {
         ("not_toml", "[[projects]\n".to_owned()),
         (
             "unknown_key",
-            format!("[[projects]]\nid = \"{STORED}\"\nname = \"w\"\nfolder = \"/w\"\nextra = 1\n"),
+            format!(
+                "[[projects]]\nid = \"{STORED}\"\nname = \"w\"\nfolder = \"/w\"\ncreated = 1\nextra = 1\n"
+            ),
+        ),
+        (
+            "missing_created",
+            format!("[[projects]]\nid = \"{STORED}\"\nname = \"w\"\nfolder = \"/w\"\n"),
+        ),
+        (
+            "zero_created",
+            format!(
+                "[[projects]]\nid = \"{STORED}\"\nname = \"w\"\nfolder = \"/w\"\ncreated = 0\n"
+            ),
         ),
         (
             "relative_folder",
-            format!("[[projects]]\nid = \"{STORED}\"\nname = \"w\"\nfolder = \"w\"\n"),
+            format!("[[projects]]\nid = \"{STORED}\"\nname = \"w\"\nfolder = \"w\"\ncreated = 1\n"),
         ),
         (
             "bad_id",
-            "[[projects]]\nid = \"XYZ\"\nname = \"w\"\nfolder = \"/w\"\n".to_owned(),
+            "[[projects]]\nid = \"XYZ\"\nname = \"w\"\nfolder = \"/w\"\ncreated = 1\n".to_owned(),
         ),
         (
             "duplicate_id",
             format!(
-                "[[projects]]\nid = \"{STORED}\"\nname = \"a\"\nfolder = \"/a\"\n[[projects]]\nid = \"{STORED}\"\nname = \"b\"\nfolder = \"/b\"\n"
+                "[[projects]]\nid = \"{STORED}\"\nname = \"a\"\nfolder = \"/a\"\ncreated = 1\n[[projects]]\nid = \"{STORED}\"\nname = \"b\"\nfolder = \"/b\"\ncreated = 2\n"
+            ),
+        ),
+        (
+            "duplicate_name",
+            format!(
+                "[[projects]]\nid = \"{STORED}\"\nname = \"a\"\nfolder = \"/a\"\ncreated = 1\n[[projects]]\nid = \"{}\"\nname = \"a\"\nfolder = \"/b\"\ncreated = 2\n",
+                "1".repeat(32)
+            ),
+        ),
+        (
+            "duplicate_created",
+            format!(
+                "[[projects]]\nid = \"{STORED}\"\nname = \"a\"\nfolder = \"/a\"\ncreated = 1\n[[projects]]\nid = \"{}\"\nname = \"b\"\nfolder = \"/b\"\ncreated = 1\n",
+                "1".repeat(32)
             ),
         ),
     ];
@@ -189,7 +227,8 @@ fn a_corrupt_store_fails_to_load() {
 #[test]
 fn an_oversized_store_fails_to_load() {
     let dir = tempfile::tempdir().expect("data dir");
-    let record = format!("[[projects]]\nid = \"{STORED}\"\nname = \"w\"\nfolder = \"/w\"\n");
+    let record =
+        format!("[[projects]]\nid = \"{STORED}\"\nname = \"w\"\nfolder = \"/w\"\ncreated = 1\n");
     let padding = "#".repeat(PRJ_STORE_MAX_BYTES);
     std::fs::write(
         dir.path().join(PRJ_STORE_FILE),
@@ -224,15 +263,19 @@ fn a_restart_serves_the_store_under_a_fresh_incarnation() {
     assert_eq!(first_state, second_state, "case=records survive");
 }
 
-// PJR-9: rows in ascending order, first failure wins; PJ-31 refuses every
-// folder until the FS-10 worker roots are defined.
+// PJR-9: rows in ascending order, first failure wins; row 6 refuses a
+// folder outside every worker root (FS-10, PJ-31).
 #[test]
 fn project_create_checks_its_rows_in_order() {
     let dir = tempfile::tempdir().expect("data dir");
+    let elsewhere = tempfile::tempdir().expect("root dir");
     let file = dir.path().join("file");
     std::fs::write(&file, b"x").expect("file");
-    let folder = dir.path().display().to_string();
-    let mut world = World::connect(store_runtime(dir.path(), None), &built_in());
+    let folder = canonical(dir.path()).display().to_string();
+    let mut world = World::connect(
+        probed_runtime(dir.path(), None, inline_probe(), roots_of(elsewhere.path())),
+        &built_in(),
+    );
     let long_name = "n".repeat(PRJ_MAX_NAME_BYTES + 1);
     let long_folder = format!("/{}", "f".repeat(lattice_workspace::PRJ_MAX_FOLDER_BYTES));
     let missing = dir.path().join("missing").display().to_string();
@@ -286,7 +329,10 @@ fn a_stuck_folder_check_delays_only_its_own_call() {
     seed(dir.path(), dir.path());
     let stuck: FolderProbe =
         Arc::new(|_folder: PathBuf| Box::pin(std::future::pending()) as FolderCheck);
-    let mut world = World::connect(probed_runtime(dir.path(), None, stuck), &built_in());
+    let mut world = World::connect(
+        probed_runtime(dir.path(), None, stuck, roots_of(dir.path())),
+        &built_in(),
+    );
     let (tx, mut answer) = oneshot::channel();
     let rpc = world.deck_rpc();
     let request = encode_canonical(&ProjectCreateRequest {
@@ -324,12 +370,243 @@ fn a_stuck_folder_check_delays_only_its_own_call() {
 fn a_probe_without_a_directory_is_invalid_folder() {
     let dir = tempfile::tempdir().expect("data dir");
     let absent: FolderProbe = Arc::new(|_folder: PathBuf| Box::pin(async { None }) as FolderCheck);
-    let mut world = World::connect(probed_runtime(dir.path(), None, absent), &built_in());
+    let mut world = World::connect(
+        probed_runtime(dir.path(), None, absent, roots_of(dir.path())),
+        &built_in(),
+    );
     let folder = dir.path().display().to_string();
     let got = create(&mut world, "w", &folder);
     assert_eq!(
         got,
         Some(ProjectCreateResponse::Error(ProjectError::InvalidFolder)),
         "case=probe verdict"
+    );
+}
+
+/// The record fields of one project in a replicated `/projects` state.
+fn record_fields<'a>(state: &'a Node, id: &str) -> Option<(&'a str, &'a str, f64)> {
+    let Node::Map(records) = state else {
+        return None;
+    };
+    let Node::Object(object) = records.get(id)? else {
+        return None;
+    };
+    let name = match object.fields.get("name") {
+        Some(Node::String(name)) => name.as_str(),
+        _ => return None,
+    };
+    let folder = match object.fields.get("folder") {
+        Some(Node::String(folder)) => folder.as_str(),
+        _ => return None,
+    };
+    let created = match object.fields.get("created") {
+        Some(Node::Number(created)) => created.get(),
+        _ => return None,
+    };
+    Some((name, folder, created))
+}
+
+fn created_id(response: Option<ProjectCreateResponse>) -> String {
+    match response {
+        Some(ProjectCreateResponse::Ok(id)) => id,
+        other => panic!("case=create failed {other:?}"),
+    }
+}
+
+// PJ-26, PJ-31, FSR-4: a folder beneath a worker root creates a project;
+// the store write of PJ-39 lands before the answer, and the record serves
+// with the first `created` ordinal.
+#[test]
+fn a_folder_beneath_a_root_creates_a_project() {
+    let dir = tempfile::tempdir().expect("data dir");
+    let mut world = World::connect(store_runtime(dir.path(), None), &built_in());
+    let folder = canonical(dir.path()).display().to_string();
+    let id = created_id(create(&mut world, "work", &folder));
+    assert!(is_valid_id_encoding(&id), "case=id encoding");
+    // PJ-39: the write precedes the delta, so the file holds the record
+    // already when the answer arrives.
+    let text = std::fs::read_to_string(dir.path().join(PRJ_STORE_FILE)).expect("store written");
+    assert!(text.contains(&id), "case=store holds the id");
+    assert!(text.contains("created = 1"), "case=first ordinal {text}");
+    let (_, state) = replicate(&mut world);
+    let got = record_fields(&state, &id).expect("record served");
+    assert_eq!(got, ("work", folder.as_str(), 1.0), "case=record");
+}
+
+// PJ-31: a folder outside every root is folder_denied even when it exists.
+#[test]
+fn a_folder_outside_the_roots_is_denied() {
+    let dir = tempfile::tempdir().expect("data dir");
+    let outside = tempfile::tempdir().expect("outside dir");
+    let mut world = World::connect(store_runtime(dir.path(), None), &built_in());
+    let folder = canonical(outside.path()).display().to_string();
+    let got = create(&mut world, "w", &folder);
+    assert_eq!(
+        got,
+        Some(ProjectCreateResponse::Error(ProjectError::FolderDenied)),
+        "case=outside"
+    );
+}
+
+// PAIR-45, FSR-1: an additional configured root beside the home root opens
+// its tree to creation.
+#[test]
+fn an_additional_root_allows_creation_beneath_it() {
+    let dir = tempfile::tempdir().expect("data dir");
+    let extra = tempfile::tempdir().expect("extra root");
+    let homeish = tempfile::tempdir().expect("home root");
+    let roots = ProjectRoots::new(
+        vec![canonical(homeish.path()), canonical(extra.path())],
+        Vec::new(),
+    );
+    let mut world = World::connect(
+        probed_runtime(dir.path(), None, inline_probe(), roots),
+        &built_in(),
+    );
+    let project_dir = extra.path().join("project");
+    std::fs::create_dir(&project_dir).expect("project dir");
+    let folder = canonical(&project_dir).display().to_string();
+    let id = created_id(create(&mut world, "w", &folder));
+    assert!(is_valid_id_encoding(&id), "case=created");
+}
+
+// FS-29, FSR-2: a symlink inside a root resolving outside it is denied,
+// because containment uses the resolved object.
+#[cfg(unix)]
+#[test]
+fn a_symlink_escaping_the_root_is_denied() {
+    let dir = tempfile::tempdir().expect("data dir");
+    let outside = tempfile::tempdir().expect("outside dir");
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(canonical(outside.path()), &link).expect("symlink");
+    let mut world = World::connect(store_runtime(dir.path(), None), &built_in());
+    let got = create(&mut world, "w", &link.display().to_string());
+    assert_eq!(
+        got,
+        Some(ProjectCreateResponse::Error(ProjectError::FolderDenied)),
+        "case=symlink escape"
+    );
+}
+
+// FS-28: a folder beneath the denied object is denied even inside a root.
+#[test]
+fn a_folder_beneath_a_denied_object_is_denied() {
+    let dir = tempfile::tempdir().expect("data dir");
+    let denied = dir.path().join("denied");
+    std::fs::create_dir(&denied).expect("denied dir");
+    let roots = ProjectRoots::new(vec![canonical(dir.path())], vec![canonical(&denied)]);
+    let mut world = World::connect(
+        probed_runtime(dir.path(), None, inline_probe(), roots),
+        &built_in(),
+    );
+    let folder = canonical(&denied).display().to_string();
+    let got = create(&mut world, "w", &folder);
+    assert_eq!(
+        got,
+        Some(ProjectCreateResponse::Error(ProjectError::FolderDenied)),
+        "case=denied object"
+    );
+}
+
+// PJ-49, PJ-47: a byte-equal existing name is duplicate_name, while a
+// differing one creates.
+#[test]
+fn a_duplicate_name_is_rejected_byte_exact() {
+    let dir = tempfile::tempdir().expect("data dir");
+    let mut world = World::connect(store_runtime(dir.path(), None), &built_in());
+    let folder = canonical(dir.path()).display().to_string();
+    created_id(create(&mut world, "work", &folder));
+    let duplicate = create(&mut world, "work", &folder);
+    assert_eq!(
+        duplicate,
+        Some(ProjectCreateResponse::Error(ProjectError::DuplicateName)),
+        "case=exact duplicate"
+    );
+    let distinct = create(&mut world, "Work", &folder);
+    assert!(
+        matches!(distinct, Some(ProjectCreateResponse::Ok(_))),
+        "case=byte distinct {distinct:?}"
+    );
+}
+
+// PJ-45: creation ordinals increase per worker, normally max + 1, so deck
+// ordering follows creation order.
+#[test]
+fn creation_ordinals_increase_per_worker() {
+    let dir = tempfile::tempdir().expect("data dir");
+    seed(dir.path(), dir.path());
+    let mut world = World::connect(store_runtime(dir.path(), None), &built_in());
+    let folder = canonical(dir.path()).display().to_string();
+    let first = created_id(create(&mut world, "one", &folder));
+    let second = created_id(create(&mut world, "two", &folder));
+    let (_, state) = replicate(&mut world);
+    let first_created = record_fields(&state, &first).expect("first").2;
+    let second_created = record_fields(&state, &second).expect("second").2;
+    assert_eq!(first_created, 2.0, "case=after seeded max 1");
+    assert_eq!(second_created, 3.0, "case=increasing");
+    assert!(second_created > first_created, "case=order");
+}
+
+// PJ-13, PJ-41: a created project survives a restart through the store.
+#[test]
+fn a_created_project_survives_a_restart() {
+    let dir = tempfile::tempdir().expect("data dir");
+    let folder = canonical(dir.path()).display().to_string();
+    let id = {
+        let mut world = World::connect(store_runtime(dir.path(), None), &built_in());
+        let id = created_id(create(&mut world, "work", &folder));
+        drop(world.shutdown());
+        id
+    };
+    let mut world = World::connect(store_runtime(dir.path(), None), &built_in());
+    let (_, state) = replicate(&mut world);
+    let got = record_fields(&state, &id).expect("record survived");
+    assert_eq!(got, ("work", folder.as_str(), 1.0), "case=reloaded");
+}
+
+// PJ-40: a failed store write resets the action and leaves both the store
+// file and `/projects` unchanged.
+#[cfg(unix)]
+#[test]
+fn a_failed_store_write_resets_and_changes_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("data dir");
+    let mut world = World::connect(store_runtime(dir.path(), None), &built_in());
+    let original = std::fs::metadata(dir.path()).expect("meta").permissions();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o500))
+        .expect("read-only");
+    let folder = canonical(dir.path()).display().to_string();
+    let got = create(&mut world, "work", &folder);
+    std::fs::set_permissions(dir.path(), original).expect("restore");
+    assert_eq!(got, None, "case=call reset");
+    assert!(
+        !dir.path().join(PRJ_STORE_FILE).exists(),
+        "case=no store file"
+    );
+    let (_, state) = replicate(&mut world);
+    assert_eq!(state, Node::Map(Default::default()), "case=unchanged");
+}
+
+// PJ-23, row 7 of PJR-9: at PRJ_MAX_PROJECTS records creation is
+// bounds_exceeded.
+#[test]
+fn creation_at_the_project_bound_is_bounds_exceeded() {
+    let dir = tempfile::tempdir().expect("data dir");
+    let mut text = String::new();
+    for index in 0..lattice_workspace::PRJ_MAX_PROJECTS {
+        text.push_str(&format!(
+            "[[projects]]\nid = \"{:032x}\"\nname = \"p{index}\"\nfolder = \"/w\"\ncreated = {}\n",
+            index,
+            index + 1
+        ));
+    }
+    std::fs::write(dir.path().join(PRJ_STORE_FILE), text).expect("seed store");
+    let mut world = World::connect(store_runtime(dir.path(), None), &built_in());
+    let folder = canonical(dir.path()).display().to_string();
+    let got = create(&mut world, "one-more", &folder);
+    assert_eq!(
+        got,
+        Some(ProjectCreateResponse::Error(ProjectError::BoundsExceeded)),
+        "case=at bound"
     );
 }

@@ -17,7 +17,7 @@ use lattice_sync_channel::{OwnerChannel, SyncChannelError};
 use lattice_wasm_engine::WasmEngine;
 
 use crate::error::RuntimeError;
-use crate::projects::{FolderProbe, ProjectStore, Projects};
+use crate::projects::{FolderProbe, ProjectRoots, ProjectStore, Projects};
 use crate::wiring::{StateSchema, Wiring};
 use crate::workspace::Workspace;
 
@@ -143,11 +143,13 @@ impl<S: PackageStore> WorkerRuntime<S> {
         mut self,
         store: ProjectStore,
         probe: FolderProbe,
+        roots: ProjectRoots,
     ) -> Result<Self, RuntimeError> {
         let incarnation = fresh_incarnation(&mut self.entropy)?;
-        let records = Projects::new(self.apps.host_mut(), &store, incarnation, probe)?;
+        let ids = store.ids().clone();
+        let records = Projects::new(self.apps.host_mut(), store, incarnation, probe, roots)?;
         self.project_records = Some(records);
-        self.set_projects(store.ids().clone());
+        self.set_projects(ids);
         Ok(self)
     }
 
@@ -210,7 +212,27 @@ impl<S: PackageStore> WorkerRuntime<S> {
         let mut packages = self.packages.pump(now);
         let reconciled = self.reconcile_if_changed(now);
         let settled = self.workspace.pump(self.apps.host_mut(), &self.projects);
-        let project_calls = self.project_records.as_mut().map_or(0, Projects::pump);
+        let created = match self.project_records.as_mut() {
+            Some(records) => {
+                let pump = records.pump(self.apps.host_mut(), &mut self.entropy);
+                let project_calls = pump.calls;
+                // PJ-33: a created project joins the project set and starts
+                // reconciliation of its project-mode instances.
+                if !pump.created.is_empty() {
+                    self.reconciled = None;
+                    self.local_work = true;
+                }
+                for id in pump.created {
+                    self.projects.insert(id);
+                }
+                if project_calls > 0 {
+                    self.local_work = true;
+                }
+                project_calls
+            }
+            None => 0,
+        };
+        let project_calls = created;
         let service = self.apps.pump();
         let workspace_calls = settled.release();
         packages.fetch = carry_fetch(packages.fetch, &mut self.held_fetch, &service);

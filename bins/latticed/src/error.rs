@@ -43,6 +43,15 @@ impl DaemonError {
         Self::new("latticed.store", message)
     }
 
+    /// A configured project root fails to resolve to an existing directory
+    /// at start (FSR-3).
+    pub(crate) fn roots() -> Self {
+        Self::new(
+            "latticed.roots",
+            "a configured project root does not resolve to an existing directory",
+        )
+    }
+
     /// Log, socket, or other fatal I/O failure.
     pub(crate) fn io(message: impl Into<String>) -> Self {
         Self::new("latticed.io", message)
@@ -74,6 +83,7 @@ mod tests {
             (DaemonError::usage("u"), "latticed.usage"),
             (DaemonError::role(), "latticed.role"),
             (DaemonError::store("s"), "latticed.store"),
+            (DaemonError::roots(), "latticed.roots"),
             (DaemonError::io("i"), "latticed.io"),
             (DaemonError::node(NodeError::OwnerJoin), "latticed.io"),
             (

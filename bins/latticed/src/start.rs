@@ -63,7 +63,7 @@ fn init_log(data_dir: &Path) -> Result<LogGuard, DaemonError> {
 /// The node starts from step 1's `config` snapshot (LD-5).
 fn start_and_serve(data_dir: &Path, config: Config, bind: SocketAddr) -> Result<(), DaemonError> {
     let relay = config.relay().is_some();
-    let runtime = open_runtime(data_dir)?;
+    let runtime = open_runtime(data_dir, &config)?;
     let executor = tokio::runtime::Builder::new_current_thread()
         .enable_io()
         .enable_time()
@@ -90,8 +90,9 @@ fn start_and_serve(data_dir: &Path, config: Config, bind: SocketAddr) -> Result<
     served.and(closed)
 }
 
-/// Step 3: the durable stores load before any connection (LD-15).
-fn open_runtime(data_dir: &Path) -> Result<Runtime, DaemonError> {
+/// Step 3: the durable stores load and the worker project roots resolve
+/// before any connection (LD-15, FSR-3).
+fn open_runtime(data_dir: &Path, config: &Config) -> Result<Runtime, DaemonError> {
     let store_error =
         |code: &str, error: &dyn std::fmt::Display| DaemonError::store(format!("{code}: {error}"));
     let projects =
@@ -115,7 +116,8 @@ fn open_runtime(data_dir: &Path) -> Result<Runtime, DaemonError> {
             registry: lattice_demo_package::demo_registry,
         },
     );
+    let roots = crate::folders::resolve_roots(config, data_dir)?;
     runtime
-        .with_projects(projects, crate::folders::probe())
+        .with_projects(projects, crate::folders::probe(), roots)
         .map_err(|error| DaemonError::io(format!("{}: {error}", error.code())))
 }

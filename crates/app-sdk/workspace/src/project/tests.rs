@@ -5,14 +5,21 @@ use std::collections::BTreeMap;
 const ID: &str = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
 
 fn record(name: &str, folder: &str) -> Node {
+    record_at(name, folder, 1.0)
+}
+
+fn record_at(name: &str, folder: &str, created: f64) -> Node {
     Node::Object(ObjectNode {
         type_name: "project".to_owned(),
         fields: BTreeMap::from([
             ("name".to_owned(), Node::string(name)),
             ("folder".to_owned(), Node::string(folder)),
+            ("created".to_owned(), Node::number(created).expect("number")),
         ]),
     })
 }
+
+const ID2: &str = "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b";
 
 fn map(entries: Vec<(String, Node)>) -> Node {
     Node::Map(entries.into_iter().collect())
@@ -24,6 +31,7 @@ fn pjr8_project_error_variant_indices_have_golden_bytes() {
         ProjectError::InvalidFolder,
         ProjectError::FolderDenied,
         ProjectError::BoundsExceeded,
+        ProjectError::DuplicateName,
     ];
     for (index, error) in variants.into_iter().enumerate() {
         assert_eq!(encode_canonical(&error), [index as u8], "index={index}");
@@ -42,7 +50,7 @@ fn pjr2_pjr4_payloads_have_golden_bytes() {
     let refused = ProjectCreateResponse::Error(ProjectError::FolderDenied);
     assert_eq!(encode_canonical(&refused), [1, 1]);
     assert_eq!(
-        decode_canonical::<ProjectError>(&[3]),
+        decode_canonical::<ProjectError>(&[4]),
         Err(RpcCodecError::Decode),
         "case=unknown_variant"
     );
@@ -63,6 +71,13 @@ fn pj24_validator_accepts_valid_trees() {
             map(vec![(ID.to_owned(), record("work", "/home/u/work"))]),
         ),
         ("empty_name", map(vec![(ID.to_owned(), record("", "/"))])),
+        (
+            "two_distinct",
+            map(vec![
+                (ID.to_owned(), record_at("a", "/a", 1.0)),
+                (ID2.to_owned(), record_at("b", "/b", 2.0)),
+            ]),
+        ),
     ];
     for (name, tree) in cases {
         assert!(validate_projects_v1(&tree), "case={name}");
@@ -86,8 +101,46 @@ fn pj24_validator_refuses_invalid_trees() {
         object.type_name = "session".to_owned();
     }
     let too_many = map((0..=PRJ_MAX_PROJECTS)
-        .map(|index| (format!("{index:032x}"), record("w", "/w")))
+        .map(|index| {
+            (
+                format!("{index:032x}"),
+                record_at(&format!("w{index}"), "/w", index as f64 + 1.0),
+            )
+        })
         .collect());
+    let mut bad_created_kind = record("w", "/w");
+    if let Node::Object(object) = &mut bad_created_kind {
+        object
+            .fields
+            .insert("created".to_owned(), Node::string("1"));
+    }
+    let duplicate_name = map(vec![
+        (ID.to_owned(), record_at("w", "/a", 1.0)),
+        (ID2.to_owned(), record_at("w", "/b", 2.0)),
+    ]);
+    let duplicate_created = map(vec![
+        (ID.to_owned(), record_at("a", "/a", 1.0)),
+        (ID2.to_owned(), record_at("b", "/b", 1.0)),
+    ]);
+    for (name, created) in [
+        ("zero", 0.0),
+        ("negative", -1.0),
+        ("fractional", 1.5),
+        ("infinite", f64::INFINITY),
+        ("beyond_2^53", f64::powi(2.0, 53) + 2.0),
+    ] {
+        assert!(
+            !validate_projects_v1(&map(vec![(ID.to_owned(), record_at("w", "/w", created))])),
+            "case=created_{name}"
+        );
+    }
+    assert!(
+        validate_projects_v1(&map(vec![(
+            ID.to_owned(),
+            record_at("w", "/w", f64::powi(2.0, 53))
+        )])),
+        "case=created_at_2^53"
+    );
     let cases = [
         ("root_not_map", Node::List(Vec::new())),
         ("bad_key", map(vec![("XYZ".to_owned(), record("w", "/w"))])),
@@ -112,6 +165,12 @@ fn pj24_validator_refuses_invalid_trees() {
         ("wrong_type", map(vec![(ID.to_owned(), wrong_type)])),
         ("not_object", map(vec![(ID.to_owned(), Node::string("x"))])),
         ("too_many", too_many),
+        (
+            "created_wrong_kind",
+            map(vec![(ID.to_owned(), bad_created_kind)]),
+        ),
+        ("duplicate_name", duplicate_name),
+        ("duplicate_created", duplicate_created),
     ];
     for (name, tree) in cases {
         assert!(!validate_projects_v1(&tree), "case={name}");
