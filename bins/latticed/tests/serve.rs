@@ -239,14 +239,23 @@ fn a_paired_deck_works_in_a_project_and_sees_a_reset_after_restart() {
     let (status, _, stderr) = daemon.stop("TERM");
     assert!(status.success(), "case=clean stop {stderr}");
 
+    // The same deck node stays up across the worker restart: once the
+    // stale session passes SESSION_STALE the deck's outbound traffic
+    // re-initiates the link (CX-69) instead of waiting for LOST_TIMEOUT.
+    // Measured decomposition on loopback: the link session is replaced
+    // about 8 s after the restart (staleness boundary plus outbound
+    // trigger latency), and the reliable layer's redial handshake then
+    // completes the connect; without CX-69 the same flow takes 17-22 s
+    // because initiation admission waits for LOST_TIMEOUT. The replicas
+    // persist, so they resume against the new worker lifetime either way.
+    let restart_started = Instant::now();
     let daemon = Daemon::start(setup.worker_dir.path(), setup.port);
-    // A fresh deck node: a node that stays up across the worker restart
-    // reconnects only once its link declares the old session lost, about
-    // 20 s later. The replicas persist, so they resume against the new
-    // worker lifetime either way.
-    deck.shutdown().expect("deck shutdown");
-    let mut deck = node(setup.deck_dir.path());
     let conn = connect(&deck, setup.worker);
+    let reconnected = restart_started.elapsed();
+    assert!(
+        reconnected < Duration::from_secs(15),
+        "case=reconnect_bound {reconnected:?}"
+    );
     LocalSet::new().block_on(&executor, async {
         let rpc = conn.rpc();
         follow(&rpc, &mut replicas.projects, has_key(STORED)).await;
