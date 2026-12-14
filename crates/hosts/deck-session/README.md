@@ -1,12 +1,15 @@
 # lattice-deck-session
 
 Deck binding of one worker connection. A `DeckSession` owns the
-`lattice-deck-model::DeckModel`, the `/instances`, `/workspace`, and
-`/projects` replicas, one `lattice-deck-bridge::DeckBridge` per attached
-instance with its `/instances/<iid>/state` replica link, the deck's `ViewerPackages`, the
-viewer package fetches and compiles of this connection, and one intent
-queue per instance. The crate is the whole deck role of the `pkg`
-methods; `lattice-package-service` is the worker role.
+`/instances`, `/workspace`, and `/projects` replicas, one
+`lattice-deck-bridge::DeckBridge` per attached instance with its
+`/instances/<iid>/state` replica link, the viewer package fetches and
+compiles of this connection, and one intent queue per instance. The host
+owns the deck-wide `lattice-deck-model::DeckModel` and `ViewerPackages`;
+the session borrows both through every `input`, `pump`, and `rebind` call,
+so they survive connections and, later, serve simultaneous workers. The
+crate is the whole deck role of the `pkg` methods;
+`lattice-package-service` is the worker role.
 
 The session is a synchronous single owner for the UI thread. It performs no
 I/O itself: every sync channel driver and every intent call is a `DeckTask`
@@ -28,34 +31,41 @@ one-shot replies are the only way back.
   PP-72). The host injects the `CompileViewer` closure, which the session
   runs inside a `DeckTask`, never inside `pump` (PP-76), and the
   `FetchTimer`, which bounds one fetch (PP-68).
-- `DeckSession::new(rpc, id, title, link, viewers)` creates the session,
-  the `/instances`, `/workspace`, and `/projects` subscription tasks, and
-  the `pkg.inventory` offer of the embedded packages only (PP-12, PP-58).
-  The three replicas retain their confirmed state across `rebind` and resume
-  from their watermarks (RC-8, RC-11). `new_with_manual_workspace` is the
-  transitional constructor for the fixture-driven `lattice-deck` host: it
-  subscribes only to `/instances` until project and session creation UI lands. `into_viewers()` hands the sources
-  back, so the next connection fetches no cached package again (PP-65).
-- `rebind(rpc)` rebuilds the binding on the next connection to the same
-  worker (`docs/specs/ui/06-reconnect.md`): it drops the old connection's
-  unstarted tasks, fetches, and waiting intents (RC-10, reported as
-  `intent.reset`), offers the embedded packages again, and reopens
-  `/instances`, `/workspace`, `/projects`, and every state subscription with
-  the retained replicas, so each resumes from its watermark (RC-8) and shown
-  content stays until new state is confirmed (RC-11).
-- `ingest_workspace` is the manual compatibility feed used only with
-  `new_with_manual_workspace`; replicated sessions ingest confirmed
-  `/workspace` snapshots themselves. `set_link` feeds the model and `frame()`
-  projects it. Workspace placements and directory records decide which
-  instances get a viewer (`DeckModel::needs_viewer`).
-- `input(ShellInput)` routes through the model. Viewer input reaches the
-  bridge, and its intents enter the instance queue. Refusals are recorded as
-  the instance's not-delivered notice.
-- `pump() -> bool` is synchronous and nonblocking: it applies directory,
-  workspace, and projects changes, feeds state frames to bridges, renders
-  moved committed state into the model, reports finished calls and package
-  jobs, retries terminally failed platform replicas within a bounded budget
-  (SP-115), and starts the next queued call, fetch, and compile.
+- `DeckSession::new(rpc, id, &viewers)` creates the session, the
+  `/instances`, `/workspace`, and `/projects` subscription tasks, and the
+  `pkg.inventory` offer of the embedded packages only (PP-12, PP-58). The
+  constructor reads the embedded package ids out of the deck-wide viewer
+  sources and never takes them over. The host upserts the worker's chrome
+  metadata into its owned model before construction. The three replicas
+  retain their confirmed state across `rebind` and resume from their
+  watermarks (RC-8, RC-11). `new_with_manual_workspace` is the transitional
+  constructor for the fixture-driven `lattice-deck` host: it subscribes only
+  to `/instances` until project and session creation UI lands. The host keeps
+  the viewer sources across sessions, so a later connection — of this worker
+  or of another — fetches no cached package again (PP-65).
+- `rebind(rpc, &mut model)` rebuilds the binding on the next connection to
+  the same worker (`docs/specs/ui/06-reconnect.md`): it drops the old
+  connection's unstarted tasks, fetches, and waiting intents (RC-10,
+  reported as `intent.reset`), offers the embedded packages again, and
+  reopens `/instances`, `/workspace`, `/projects`, and every state
+  subscription with the retained replicas, so each resumes from its
+  watermark (RC-8) and shown content stays until new state is confirmed
+  (RC-11).
+- `ingest_workspace(&mut model, root)` is the manual compatibility feed used
+  only with `new_with_manual_workspace`; replicated sessions ingest confirmed
+  `/workspace` snapshots themselves. The host feeds link changes straight
+  into its owned model (`DeckModel::set_link`) and projects frames from it
+  (`DeckModel::shell_frame`). Workspace placements and directory records
+  decide which instances get a viewer (`DeckModel::needs_viewer`).
+- `input(&mut model, ShellInput)` routes through the model. Viewer input
+  reaches the bridge, and its intents enter the instance queue. Refusals are
+  recorded as the instance's not-delivered notice.
+- `pump(&mut model, &mut viewers) -> bool` is synchronous and nonblocking:
+  it applies directory, workspace, and projects changes, feeds state frames
+  to bridges, renders moved committed state into the model, reports finished
+  calls and package jobs, retries terminally failed platform replicas within
+  a bounded budget (SP-115), and starts the next queued call, fetch, and
+  compile.
 - `take_tasks()` hands over new driver futures; `ready().await` is the
   cancel-safe wakeup.
 - `PlatformRpc::new(rpc)` is the typed client of the project, workspace, and
@@ -114,14 +124,22 @@ where
     let mut viewers = ViewerPackages::new(compile, timer, embedded);
     viewers.register_schema("dev.lattice.demo", AppSchema { schema_version: 1, registry });
     let id = WorkerId::new("worker-a").ok_or("worker id")?;
-    let mut session = DeckSession::new(rpc, id, "build-01", LinkState::Connecting, viewers);
+    // The host owns the deck-wide model and upserts the worker's chrome
+    // metadata before constructing the session.
+    let mut model = lattice_deck_model::DeckModel::default();
+    model.upsert_worker(lattice_deck_model::WorkerConfig::new(
+        id.clone(),
+        "build-01",
+        LinkState::Connecting,
+    ));
+    let mut session = DeckSession::new(rpc, id, &viewers);
     loop {
         for task in session.take_tasks() {
             drop(task); // Spawn it on the executor of your choice instead.
         }
         session.ready().await;
-        if session.pump() {
-            let _frame = session.frame();
+        if session.pump(&mut model, &mut viewers) {
+            let _frame = model.shell_frame();
         }
     }
 }
@@ -162,9 +180,11 @@ retried (WH-49).
 - The production `lattice-deck` host still uses `new_with_manual_workspace`
   and its fixture workspace; flipping it to the replicated constructor waits
   for action sequencing and creation UI on top of `PlatformRpc`.
-- The deck cache lives in memory inside `ViewerPackages`; persistence across
-  deck restarts is an open PP question. The session accepts no calls; the
-  host accepts the worker's calls and registers the `DeckPackages` handler.
+- The deck cache lives in memory inside the host-owned `ViewerPackages`;
+  persistence across deck restarts is an open PP question. Cache reuse is
+  across the worker connections of one deck, not across decks. The session
+  accepts no calls; the host accepts the worker's calls and registers the
+  `DeckPackages` handler.
 - TBD: a viewer `handle` trap retires the viewer, so the same rule shows the
   unavailable placeholder, but no fixture test covers it yet. Should a
   `handle` failure also add an input notice (WR-49)?

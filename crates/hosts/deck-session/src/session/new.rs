@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use lattice_deck_model::{DeckModel, LinkState, WorkerConfig, WorkerId};
+use lattice_deck_model::WorkerId;
 use lattice_reliable_contract::ReliableConn;
 use lattice_rpc::RpcConn;
 
@@ -19,16 +19,13 @@ where
 {
     /// Creates the session for worker `id`, its `/instances`, `/workspace`,
     /// and `/projects` subscription tasks, and the `pkg.inventory` offer of
-    /// the embedded packages (PP-12); `title` and `link` are the worker's
-    /// chrome metadata.
-    pub fn new(
-        rpc: RpcConn<C>,
-        id: WorkerId,
-        title: impl Into<String>,
-        link: LinkState,
-        viewers: ViewerPackages,
-    ) -> Self {
-        Self::build(rpc, id, title, link, viewers, true)
+    /// the embedded packages (PP-12).
+    ///
+    /// The session borrows the deck-wide model and viewer sources; the host
+    /// upserts the worker's chrome metadata into the model before
+    /// construction and keeps both across connections.
+    pub fn new(rpc: RpcConn<C>, id: WorkerId, viewers: &ViewerPackages) -> Self {
+        Self::build(rpc, id, viewers, true)
     }
 
     /// Transitional constructor for hosts that still inject a fixture
@@ -40,26 +37,21 @@ where
     pub fn new_with_manual_workspace(
         rpc: RpcConn<C>,
         id: WorkerId,
-        title: impl Into<String>,
-        link: LinkState,
-        viewers: ViewerPackages,
+        viewers: &ViewerPackages,
     ) -> Self {
-        Self::build(rpc, id, title, link, viewers, false)
+        Self::build(rpc, id, viewers, false)
     }
 
     fn build(
         rpc: RpcConn<C>,
         id: WorkerId,
-        title: impl Into<String>,
-        link: LinkState,
-        viewers: ViewerPackages,
+        viewers: &ViewerPackages,
         replicate_platform: bool,
     ) -> Self {
-        let mut model = DeckModel::default();
-        model.upsert_worker(WorkerConfig::new(id.clone(), title, link));
+        let embedded = viewers.embedded();
         let (directory, directory_task) =
             StreamSlot::open(RpcConn::new(rpc.conn().clone()), directory_config);
-        let offer = offer_inventory(RpcConn::new(rpc.conn().clone()), &viewers.embedded());
+        let offer = offer_inventory(RpcConn::new(rpc.conn().clone()), &embedded);
         let mut tasks = vec![directory_task, offer];
         let mut workspace = None;
         let mut projects = None;
@@ -74,8 +66,7 @@ where
         Self {
             rpc,
             worker: id,
-            model,
-            viewers,
+            embedded,
             fetches: Jobs::default(),
             compiles: Jobs::default(),
             directory,

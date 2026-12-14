@@ -13,14 +13,13 @@ use std::rc::Rc;
 
 use bytes::Bytes;
 use common::{
-    FIXTURE_PROJECT, IID, Task, demo_session, directory, empty_projects, empty_workspace, iid,
-    memory_pair, notice_of, object, placement_content, poll_tasks, press, projects, record,
+    Deck, FIXTURE_PROJECT, IID, Task, demo_session, directory, empty_projects, empty_workspace,
+    iid, memory_pair, notice_of, object, placement_content, poll_tasks, press, projects, record,
     replicated_demo_session, run_until, shown_count, workspace,
 };
 use lattice_deck_model::{NoticeKind, PlacementContent, ProjectTree, ProjectTreeRow, WorkerId};
 use lattice_deck_session::{
-    DECK_INTENT_QUEUE_LEN, DeckSession, INTENT_APP_ERROR, INTENT_QUEUE_FULL, INTENT_RESET,
-    InputOutcome,
+    DECK_INTENT_QUEUE_LEN, INTENT_APP_ERROR, INTENT_QUEUE_FULL, INTENT_RESET, InputOutcome,
 };
 use lattice_demo_common::KEY_INCREMENT;
 use lattice_demo_package::{APP_ID, demo_registry};
@@ -243,7 +242,7 @@ impl Worker {
 }
 
 struct World {
-    deck: DeckSession<MemoryConn>,
+    deck: Deck,
     deck_rpc: RpcConn<MemoryConn>,
     deck_tasks: Vec<Task>,
     worker: Worker,

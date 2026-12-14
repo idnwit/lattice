@@ -1,5 +1,7 @@
 //! Deck side of the binary: the `DeckSession` owner on the GPUI main thread.
 //!
+//! The host owns the deck-wide `DeckModel` and `ViewerPackages` across every
+//! binding transition; the session of the current connection borrows both.
 //! The session lives in a GPUI entity. Its driver tasks run on GPUI's
 //! background executor; one foreground task waits on `DeckSession::ready`,
 //! pumps, and pushes each changed frame into the `DeckView`. A second one
@@ -37,23 +39,16 @@ use crate::uplink::{self, Uplink};
 /// Pending pump-loop wakeups; one covers any number of inputs.
 const KICK_QUEUE_LEN: usize = 1;
 
-/// The worker binding (RC-16): the model alone before the first
-/// connection, then one session rebuilt on every new connection.
-struct Unbound {
-    model: DeckModel,
-    viewers: Option<ViewerPackages>,
-}
-
-enum Binding<C> {
-    Unbound(Box<Unbound>),
-    Bound(Box<DeckSession<C>>),
-}
-
 /// Owner of the deck session and the handle of the view it feeds.
+///
+/// The deck-wide model and viewer sources live here, not in the session
+/// (RC-16): the binding is `None` before the first connection, then one
+/// session rebuilt on every new connection, borrowing both.
 pub(crate) struct DeckHost<C: ReliableConn> {
-    binding: Binding<C>,
+    model: DeckModel,
+    viewers: ViewerPackages,
+    session: Option<Box<DeckSession<C>>>,
     worker: WorkerId,
-    title: String,
     relay_host: String,
     connection: Connection,
     status: Option<PeerStatus>,
@@ -100,16 +95,14 @@ where
         );
         let mut model = DeckModel::default();
         let link = LinkState::Connecting;
-        model.upsert_worker(WorkerConfig::new(worker.clone(), title.clone(), link));
+        model.upsert_worker(WorkerConfig::new(worker.clone(), title, link));
         model.ingest_workspace(&worker, &fixtures::workspace())?;
         Ok(Self {
             shown: model.shell_frame(),
-            binding: Binding::Unbound(Box::new(Unbound {
-                model,
-                viewers: Some(viewers),
-            })),
+            model,
+            viewers,
+            session: None,
             worker,
-            title,
             relay_host: relay_host.into(),
             connection: Connection::Dialing,
             status: None,
@@ -128,14 +121,11 @@ where
     /// Whether a session is bound to a connection.
     #[cfg(test)]
     pub(crate) fn is_bound(&self) -> bool {
-        matches!(self.binding, Binding::Bound(_))
+        self.session.is_some()
     }
 
     fn frame(&self) -> ShellFrame {
-        match &self.binding {
-            Binding::Unbound(unbound) => unbound.model.shell_frame(),
-            Binding::Bound(session) => session.frame(),
-        }
+        self.model.shell_frame()
     }
 
     /// Routes one input and pumps, so its queued intents start at once.
@@ -144,16 +134,16 @@ where
         input: ShellInput,
         cx: &mut Context<Self>,
     ) -> (Delivery, ShellFrame) {
-        let Binding::Bound(session) = &mut self.binding else {
+        let Some(session) = &mut self.session else {
             // No binding yet: nothing can deliver the input (RC-16).
             return (Delivery::Refused, self.shown.clone());
         };
         // A refusal is recorded as the instance's notice inside the frame.
-        let delivery = match session.input(input) {
+        let delivery = match session.input(&mut self.model, input) {
             Ok(_) => Delivery::Accepted,
             Err(_) => Delivery::Refused,
         };
-        session.pump();
+        session.pump(&mut self.model, &mut self.viewers);
         self.spawn_tasks(cx);
         self.kick();
         // The view shows this frame from the sink reply.
@@ -163,10 +153,10 @@ where
 
     /// Applies available sync frames and call outcomes; pushes a changed frame.
     fn step(&mut self, cx: &mut Context<Self>) {
-        let Binding::Bound(session) = &mut self.binding else {
+        let Some(session) = &mut self.session else {
             return;
         };
-        let changed = session.pump();
+        let changed = session.pump(&mut self.model, &mut self.viewers);
         self.spawn_tasks(cx);
         if changed {
             self.show(cx);
@@ -177,24 +167,19 @@ where
     /// later one rebuilds it (RC rebuild steps).
     pub(crate) fn bind(&mut self, rpc: RpcConn<C>, cx: &mut Context<Self>) {
         self.connection = Connection::Open;
-        let link = self.link();
-        match &mut self.binding {
-            Binding::Bound(session) => session.rebind(rpc),
-            Binding::Unbound(unbound) => {
-                let Some(viewers) = unbound.viewers.take() else {
-                    return;
-                };
-                let mut session = DeckSession::new_with_manual_workspace(
-                    rpc,
-                    self.worker.clone(),
-                    self.title.clone(),
-                    link,
-                    viewers,
-                );
-                if let Err(error) = session.ingest_workspace(&fixtures::workspace()) {
+        match &mut self.session {
+            Some(session) => session.rebind(rpc, &mut self.model),
+            None => {
+                let mut session =
+                    DeckSession::new_with_manual_workspace(rpc, self.worker.clone(), &self.viewers);
+                // The model already carries the fixture workspace; feeding it
+                // through the session marks its attachments stale once.
+                if let Err(error) =
+                    session.ingest_workspace(&mut self.model, &fixtures::workspace())
+                {
                     eprintln!("lattice-deck: fixture workspace refused: {error}");
                 }
-                self.binding = Binding::Bound(Box::new(session));
+                self.session = Some(Box::new(session));
             }
         }
         self.relink(cx);
@@ -221,15 +206,12 @@ where
     fn relink(&mut self, cx: &mut Context<Self>) {
         let link = self.link();
         // The worker is always known to its own model.
-        drop(match &mut self.binding {
-            Binding::Unbound(unbound) => unbound.model.set_link(&self.worker, link),
-            Binding::Bound(session) => session.set_link(link),
-        });
+        drop(self.model.set_link(&self.worker, link));
         self.show(cx);
     }
 
     fn spawn_tasks(&mut self, cx: &mut Context<Self>) {
-        let Binding::Bound(session) = &mut self.binding else {
+        let Some(session) = &mut self.session else {
             return;
         };
         for task in session.take_tasks() {
@@ -262,9 +244,9 @@ where
 
     /// Polls the bound session's wakeup; an unbound deck waits for a kick.
     fn poll_ready(&mut self, task: &mut std::task::Context<'_>) -> Poll<()> {
-        match &mut self.binding {
-            Binding::Bound(session) => pin!(session.ready()).poll(task),
-            Binding::Unbound(_) => Poll::Pending,
+        match &mut self.session {
+            Some(session) => pin!(session.ready()).poll(task),
+            None => Poll::Pending,
         }
     }
 }

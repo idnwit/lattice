@@ -1,5 +1,6 @@
 //! Schema-version-1 platform replicas and confirmed snapshot ingestion.
 
+use lattice_deck_model::DeckModel;
 use lattice_sync_replica::{Replica, ReplicaConfig};
 use lattice_sync_state::Registry;
 use lattice_workspace::{
@@ -22,11 +23,11 @@ const PROJECTS_SCHEMA_VERSION: u32 = 1;
 
 impl<C> DeckSession<C> {
     /// Ingests a moved directory into the model and the record table.
-    pub(super) fn sync_directory(&mut self) -> bool {
+    pub(super) fn sync_directory(&mut self, model: &mut DeckModel) -> bool {
         let worker = self.worker.clone();
         let ingested = self
             .directory
-            .sync_unseen(|root| self.model.ingest_directory(&worker, root).is_ok());
+            .sync_unseen(|root| model.ingest_directory(&worker, root).is_ok());
         let Some(root) = ingested else {
             return false;
         };
@@ -37,13 +38,13 @@ impl<C> DeckSession<C> {
 
     /// Ingests a moved workspace and marks attachments stale: placements are
     /// the attachment demand side of `DeckModel::needs_viewer`.
-    pub(super) fn sync_workspace(&mut self) -> bool {
+    pub(super) fn sync_workspace(&mut self, model: &mut DeckModel) -> bool {
         let Some(workspace) = self.workspace.as_mut() else {
             return false;
         };
         let worker = self.worker.clone();
         let changed = workspace
-            .sync_unseen(|root| self.model.ingest_workspace(&worker, root).is_ok())
+            .sync_unseen(|root| model.ingest_workspace(&worker, root).is_ok())
             .is_some();
         self.attachments_stale |= changed;
         changed
@@ -51,13 +52,13 @@ impl<C> DeckSession<C> {
 
     /// Ingests a moved project map. Projects do not themselves change viewer
     /// attachment demand, so they never mark attachments stale.
-    pub(super) fn sync_projects(&mut self) -> bool {
+    pub(super) fn sync_projects(&mut self, model: &mut DeckModel) -> bool {
         let Some(projects) = self.projects.as_mut() else {
             return false;
         };
         let worker = self.worker.clone();
         projects
-            .sync_unseen(|root| self.model.ingest_projects(&worker, root).is_ok())
+            .sync_unseen(|root| model.ingest_projects(&worker, root).is_ok())
             .is_some()
     }
 }

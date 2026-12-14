@@ -22,7 +22,8 @@ use lattice_app_package::{InstanceMode, Package};
 use lattice_app_runtime::{StateSchema, WorkerRuntime};
 use lattice_app_service::Entropy;
 use lattice_deck_model::{
-    LinkPath, LinkState, PlacementContent, ShellInput, ShellSurface, ViewerInput, WorkerId,
+    DeckModel, DeckModelError, LinkPath, LinkState, PlacementContent, ShellFrame, ShellInput,
+    ShellSurface, ViewerInput, WorkerConfig, WorkerId,
 };
 use lattice_deck_session::{
     AppSchema, CompileViewer, DeckPackages, DeckSession, SendViewerFactory, ViewerPackages,
@@ -263,9 +264,57 @@ impl<S: PackageStore + 'static> Worker<S> {
     }
 }
 
+/// The deck side of one connection: the session plus the deck-wide model
+/// and viewer sources it borrows, owned here exactly like the host owns
+/// them.
+pub(crate) struct DeckWorld {
+    session: DeckSession<MemoryConn>,
+    model: DeckModel,
+    viewers: ViewerPackages,
+}
+
+impl DeckWorld {
+    /// Routes one input through the borrowed model.
+    pub(crate) fn input(
+        &mut self,
+        input: ShellInput,
+    ) -> Result<lattice_deck_session::InputOutcome, lattice_deck_session::SessionInputError> {
+        self.session.input(&mut self.model, input)
+    }
+
+    /// Pumps the session against the borrowed model and viewer sources.
+    pub(crate) fn pump(&mut self) -> bool {
+        self.session.pump(&mut self.model, &mut self.viewers)
+    }
+
+    /// Driver futures produced since the last call.
+    pub(crate) fn take_tasks(&mut self) -> Vec<Task> {
+        self.session
+            .take_tasks()
+            .into_iter()
+            .map(|task| -> Task { task })
+            .collect()
+    }
+
+    /// Whether an instance currently has a viewer attachment.
+    pub(crate) fn is_attached(&self, iid: &InstanceId) -> bool {
+        self.session.is_attached(iid)
+    }
+
+    /// Ingests one manual `/workspace` snapshot.
+    pub(crate) fn ingest_workspace(&mut self, root: &Node) -> Result<(), DeckModelError> {
+        self.session.ingest_workspace(&mut self.model, root)
+    }
+
+    /// The current shell frame of the owned model.
+    pub(crate) fn frame(&self) -> ShellFrame {
+        self.model.shell_frame()
+    }
+}
+
 /// A deck session and a worker runtime on one in-process connection.
 pub(crate) struct World<S> {
-    pub(crate) deck: DeckSession<MemoryConn>,
+    pub(crate) deck: DeckWorld,
     deck_rpc: RpcConn<MemoryConn>,
     deck_methods: Rc<MethodRouter<MemorySendStream>>,
     deck_incoming: mpsc::Receiver<Accepted>,
@@ -293,7 +342,15 @@ impl<S: PackageStore + 'static> World<S> {
             path: LinkPath::Direct,
             rtt_ms: 1,
         };
-        let deck = DeckSession::new(deck_rpc, worker, "build-01", link, viewers(embedded));
+        let viewers = viewers(embedded);
+        let mut model = DeckModel::default();
+        model.upsert_worker(WorkerConfig::new(worker.clone(), "build-01", link));
+        let session = DeckSession::new(deck_rpc, worker, &viewers);
+        let deck = DeckWorld {
+            session,
+            model,
+            viewers,
+        };
         Self {
             deck,
             deck_rpc: probe,

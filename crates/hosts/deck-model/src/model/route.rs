@@ -37,10 +37,8 @@ impl DeckModel {
     fn route_chrome(&mut self, chrome: ChromeInput) -> Result<InputRoute, DeckInputError> {
         match &chrome {
             ChromeInput::SelectWorker(id) => {
-                if !self.workers.contains_key(id) {
-                    return Err(DeckInputError::UnknownChromeTarget);
-                }
-                self.active_worker = Some(id.clone());
+                self.select_worker(id)
+                    .map_err(|_| DeckInputError::UnknownChromeTarget)?;
             }
             ChromeInput::DismissNotice { instance } => {
                 if let Some(worker) = self.active_mut() {

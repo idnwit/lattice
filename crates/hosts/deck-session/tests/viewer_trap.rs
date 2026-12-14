@@ -15,12 +15,12 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 use common::{
-    Task, directory, memory_pair, no_deadline, object, package_of, poll_tasks, record, run_until,
-    viewer_packages,
+    Deck, Task, directory, memory_pair, no_deadline, object, package_of, poll_tasks, record,
+    run_until, viewer_packages,
 };
 use lattice_deck_bridge::{ViewerDriver, ViewerFactory};
-use lattice_deck_model::{LinkPath, LinkState, PlacementContent, WorkerId};
-use lattice_deck_session::{DeckSession, DeckViewer};
+use lattice_deck_model::PlacementContent;
+use lattice_deck_session::DeckViewer;
 use lattice_demo_package::{APP_ID, SCHEMA_VERSION, VIEWER_COMPONENT, demo_registry};
 use lattice_reliable_memory::{MemoryConn, MemoryRecvStream, MemorySendStream};
 use lattice_rpc::{Incoming, RpcConn};
@@ -199,11 +199,7 @@ impl ViewerFactory for CountingFactory {
     }
 }
 
-fn deck(
-    rpc: RpcConn<MemoryConn>,
-    crash_viewer: &[u8],
-    calls: SyncSender<()>,
-) -> DeckSession<MemoryConn> {
+fn deck(rpc: RpcConn<MemoryConn>, crash_viewer: &[u8], calls: SyncSender<()>) -> Deck {
     let mut viewers = viewer_packages(no_deadline());
     let engine = WasmEngine::new(EngineLimits::default()).expect("engine");
     let demo = engine
@@ -226,19 +222,11 @@ fn deck(
             },
         );
     }
-    let worker = WorkerId::new("worker-a").expect("worker id");
-    let link = LinkState::Connected {
-        path: LinkPath::Direct,
-        rtt_ms: 1,
-    };
-    let mut session =
-        DeckSession::new_with_manual_workspace(rpc, worker, "build-01", link, viewers);
-    session.ingest_workspace(&workspace()).expect("workspace");
-    session
+    Deck::manual_with_workspace(rpc, viewers, &workspace())
 }
 
 struct World {
-    deck: DeckSession<MemoryConn>,
+    deck: Deck,
     /// Instantiation reports of the crash viewer factory.
     calls: Receiver<()>,
     /// Crash viewer instantiations seen so far.

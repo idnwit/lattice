@@ -1,5 +1,6 @@
 //! Rebuild of the binding on a new worker connection (RC rebuild steps).
 
+use lattice_deck_model::DeckModel;
 use lattice_reliable_contract::ReliableConn;
 use lattice_rpc::RpcConn;
 
@@ -28,13 +29,14 @@ where
     /// A session built with the transitional manual-workspace constructor has
     /// no platform stream slots for `/workspace` and `/projects`; those hosts
     /// keep feeding the fixture through [`Self::ingest_workspace`].
-    pub fn rebind(&mut self, rpc: RpcConn<C>) {
+    pub fn rebind(&mut self, rpc: RpcConn<C>, model: &mut DeckModel) {
         self.tasks.clear();
         self.fetches = Jobs::default();
         self.rpc = rpc;
+        let embedded = self.embedded.clone();
         self.tasks.push(offer_inventory(
             RpcConn::new(self.rpc.conn().clone()),
-            &self.viewers.embedded(),
+            &embedded,
         ));
         let (link, task) = open_link(RpcConn::new(self.rpc.conn().clone()));
         self.directory.rebind(link);
@@ -52,10 +54,7 @@ where
         for (iid, slot) in &mut self.instances {
             for label in slot.queue.drop_waiting() {
                 // The instance is in the directory, so recording succeeds.
-                drop(
-                    self.model
-                        .record_refusal(&self.worker, iid, INTENT_RESET, &label),
-                );
+                drop(model.record_refusal(&self.worker, iid, INTENT_RESET, &label));
             }
             let (link, task) = open_link(RpcConn::new(self.rpc.conn().clone()));
             self.tasks.push(task);

@@ -21,9 +21,9 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use common::{
-    DEMO_SCHEMA, IID, Task, demo_package, engine_compile, iid, memory_pair, no_deadline, notice_of,
-    placement_content, poll_tasks, press, run_until, session_with, shown_count, shown_note,
-    sources, submit, viewer_packages,
+    DEMO_SCHEMA, Deck, IID, Task, demo_package, engine_compile, iid, memory_pair, no_deadline,
+    notice_of, placement_content, poll_tasks, press, run_until, session_with, shown_count,
+    shown_note, sources, submit, viewer_packages,
 };
 use lattice_app_host::{AppHost, AppPackage};
 use lattice_app_package::{
@@ -34,7 +34,7 @@ use lattice_app_package::{
 use lattice_app_service::AppService;
 use lattice_deck_model::PlacementContent;
 use lattice_deck_session::{
-    CompileViewer, DeckPackages, DeckSession, FetchTimer, SendViewerFactory, ViewerPackages,
+    CompileViewer, DeckPackages, FetchTimer, SendViewerFactory, ViewerPackages,
 };
 use lattice_demo_common::{KEY_INCREMENT, KEY_NOTE_INPUT};
 use lattice_demo_package::{
@@ -180,7 +180,7 @@ fn accept_into(
 }
 
 struct World {
-    deck: DeckSession<MemoryConn>,
+    deck: Deck,
     deck_rpc: RpcConn<MemoryConn>,
     /// The deck host's router for calls the worker opens: `pkg.get`.
     deck_methods: Rc<MethodRouter<MemorySendStream>>,
