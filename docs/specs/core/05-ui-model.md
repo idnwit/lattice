@@ -32,7 +32,7 @@ Abstract: Lattice UI is a terminal-first remote workspace with a stable shell. W
 |---|---|---|
 | Title bar | Global identity and commands | Command palette, sync state |
 | Worker rail | Worker selection and status | Worker monogram, link state |
-| Worker panel | Worker-scoped objects | Sessions, agents, worker actions |
+| Worker panel | Worker-scoped objects | Projects, sessions, agents, worker actions |
 | Workspace | Active tab and panes | Terminal, editor, browser |
 | Tools panel | Contextual compact tools | Files, Git, Ports, Agents |
 | Status bar | Focus and connection context | Pane id, path, RTT, approvals |

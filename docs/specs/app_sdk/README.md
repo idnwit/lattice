@@ -28,6 +28,7 @@ app crate
 | [02-input-events.md](02-input-events.md) | Input event kinds, delivery, viewer responses |
 | [03-process.md](03-process.md) | Spawn templates, process lifecycle, instance termination |
 | [04-fs.md](04-fs.md) | Project root binding, file methods, paths, `FileRef` |
+| [04-fs-roots.md](04-fs-roots.md) | Worker root set confining project folders |
 | [05-kv.md](05-kv.md) | Key-value storage: worker-durable and deck-local scopes |
 | [06-ports.md](06-ports.md) | Declared ports, detected listeners, forwards, deck listeners |
 | [07-settings.md](07-settings.md) | App-declared settings, scopes, control types, error codes |
@@ -35,6 +36,7 @@ app crate
 | [09-extensions.md](09-extensions.md) | Deck-chrome extension fragment shapes and manifest contributions |
 | [10-focus-composition.md](10-focus-composition.md) | Device-local render environment and focus-based extension visibility |
 | [11-instance-directory.md](11-instance-directory.md) | Worker instance metadata stream and extension-only viewer discovery |
+| [11-instance-recovery.md](11-instance-recovery.md) | Instance restart ids, durable creation facts, and R6 state reset |
 | [12-package-provisioning.md](12-package-provisioning.md) | Built-in package identity, canonical bytes, transfer, worker cache, version selection |
 | [12-package-viewer.md](12-package-viewer.md) | Deck viewer resolution, fetch by hash, and deck cache |
 | [12-package-manifest.md](12-package-manifest.md) | v1 manifest fields and fail-closed validation |
@@ -44,6 +46,7 @@ app crate
 | [14-project-rpc.md](14-project-rpc.md) | Exact `project` RPC payloads, responses, and errors |
 | [14-workspace.md](14-workspace.md) | Worker-owned workspace, session, tab, and pane-placement state |
 | [14-workspace-rpc.md](14-workspace-rpc.md) | Exact workspace RPC payloads, responses, and errors |
+| [14-workspace-store.md](14-workspace-store.md) | Durable `/workspace` storage and restart recovery |
 | [15-wasm-runtime.md](15-wasm-runtime.md) | WASM ABI contract: versioned worlds, export lifecycle, encoding boundary, sandbox, failure classes |
 | [15-wasm-runtime-wit.md](15-wasm-runtime-wit.md) | Exact v1 WIT worlds and ABI byte/count bounds |
 | [15-wasm-runtime-host.md](15-wasm-runtime-host.md) | Host mediation of runner state into sync commits and uniform intent RPC responses |

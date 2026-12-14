@@ -7,7 +7,7 @@ Abstract: this child of [07-pairing.md](07-pairing.md) owns the node configurati
 
 ```mermaid
 flowchart LR
-    datadir["data dir (PAIR-15)"] --> config["config.toml: [node], [relay], [[peers]]"]
+    datadir["data dir (PAIR-15)"] --> config["config.toml: [node], [relay], [worker], [[peers]]"]
     datadir --> key["identity key file (PAIR-23)"]
     config --> start["node start: snapshot, never reload"]
 ```
@@ -29,6 +29,15 @@ Minimal proof-of-concept `config.toml` surface; not a general configuration spec
 
 TBD: may `host` in `[relay] addr` be a DNS name, and if so, does the node resolve it once at start or on every registration retry?
 
+## Worker project roots
+
+- PAIR-43: The optional `[worker] project_roots` is a list of additional directory paths beneath which the worker allows project folders.
+- PAIR-44: Every `project_roots` entry is a string holding an absolute path, and any other entry shape is a `config.parse` error.
+- PAIR-45: The worker user's home directory is always a project root, and `project_roots` entries only add to it.
+- PAIR-46: An entry equal to the home directory or to another entry adds no further root.
+- PAIR-47: The `[worker]` table never enters the peer payload or `[[peers]]` entries, and a node reads it once at start like every other config value (PAIR-30).
+- PAIR-48: A `[worker]` table in a deck-role config is a `config.parse` error.
+
 ## Pinning and persistence
 
 - PAIR-17: A node pins the peer in `config.toml` before any packet flows to or from that peer.
@@ -41,7 +50,7 @@ TBD: may `host` in `[relay] addr` be a DNS name, and if so, does the node resolv
 - PAIR-24: The identity key is created on first use with owner-only file permissions, and a Unix file with looser permissions is an `identity.io` failure.
 - PAIR-25: A corrupt or malformed identity key fails explicitly as `identity.corrupt`; the node never silently regenerates it.
 - PAIR-26: Runtime-learned chain updates never rewrite pinned entries; see [06-system-model.md](06-system-model.md) SM-30.
-- PAIR-42: A pairing command that rewrites `config.toml` keeps its `[relay]` table unchanged.
+- PAIR-42: A pairing command that rewrites `config.toml` keeps its `[relay]` and `[worker]` tables unchanged.
 
 ```toml
 [node]
@@ -51,6 +60,9 @@ chains = ["chain", "…"]
 
 [relay]
 addr = "udp://host:port"
+
+[worker]
+project_roots = ["/abs/path", "…"]
 
 [[peers]]
 peer_id = "…"

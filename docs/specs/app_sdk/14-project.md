@@ -48,9 +48,14 @@ The root is a primitive `map` node whose keys are project ids and whose values a
 |---|---|---|
 | `name` | string | Display name |
 | `folder` | string | Canonical absolute path of the project folder on the worker |
+| `created` | number | Creation ordinal, unique and increasing per worker |
 
+- PJ-45: `created` is a positive finite integer-valued number no greater than 2^53, and a successful `project.create` assigns a value greater than every `created` already in `/projects`.
+- PJ-46: A deck lists projects in ascending `created` order, because the id-keyed map of PJ-9 carries no order.
+- PJ-47: A `name` is unique across the records of one worker, compared byte-for-byte with no case folding, trimming, or other normalization.
+- PJ-48: Pairing or first start never creates a project, so a worker without stored records serves an empty `/projects` map until a deck creates one.
 - PJ-16: The map key is the project id, and the record object never duplicates it.
-- PJ-17: Both fields are required, and `clear` of either is corruption per sync rules.
+- PJ-17: All three fields are required, and `clear` of any of them is corruption per sync rules.
 - PJ-18: A project id is 16 opaque worker-allocated raw bytes.
 - PJ-35: A project id travels on the wire in the ID-25 encoding of [11-instance-directory.md](11-instance-directory.md).
 - PJ-36: The project-mode scope key of ID-36 of [11-instance-directory.md](11-instance-directory.md) is the 16 raw bytes of the project id, never its hex encoding.
@@ -74,14 +79,17 @@ The root is a primitive `map` node whose keys are project ids and whose values a
 ## Whole-tree validation
 
 - PJ-24: The `/projects` schema registry maps schema version 1 to the validator table below per SP-116 of [../core/04-sync-state.md](../core/04-sync-state.md).
+- PJ-50: Schema version 1 is unreleased and is edited in place without a version bump until the first release, so the `created` field changes no version number.
 
 | Check | Rule |
 |---|---|
 | root | primitive `map` node |
 | keys | each a valid project id per ID-25 of [11-instance-directory.md](11-instance-directory.md) |
 | values | object type `project` |
-| fields | both required, exact primitive kinds of the record table |
+| fields | all required, exact primitive kinds of the record table |
 | `folder` | an absolute path, checked textually |
+| `created` | positive finite integer no greater than 2^53, unique across the map |
+| `name` | unique across the map, compared byte-for-byte per PJ-47 |
 | bounds | every constant of the bounds table holds |
 
 - PJ-25: The validator never inspects the folder on disk, because SP-120 makes validation a pure function of one tree.
@@ -95,19 +103,17 @@ Method names use the `project` namespace of [13-platform-methods.md](13-platform
 - PJ-28: `project.create` requires `folder` to be an absolute path naming an existing directory.
 - PJ-29: Existence is required because the canonical form of FS-8 resolves an existing path.
 - PJ-30: `project.create` never creates, moves, or changes the folder on disk.
-- PJ-31: `project.create` refuses a folder outside the configured worker roots of FS-10 of [04-fs.md](04-fs.md).
-- TBD: where are the configured worker roots of FS-10 set, and what is their default? Until this is decided, PJ-31 refuses every folder and gates R6.
+- PJ-31: `project.create` refuses a folder outside the configured worker roots of FS-10 of [04-fs.md](04-fs.md), which [04-fs-roots.md](04-fs-roots.md) defines.
+- PJ-49: `project.create` refuses a `name` already present in `/projects` under the comparison of PJ-47.
 - PJ-32: A successful create is authoritative only after the confirmed `/projects` delta reaches the deck.
 - PJ-33: A new project starts reconciliation of its project-mode instances per IM-29 of [00-instance-modes.md](00-instance-modes.md).
 - PJ-34: v1 defines no project rename or removal action.
 
 ## Open questions
 
-- TBD: which project and session screens, copy, and layout apply? They wait for the owner's pending mockup choice.
-- TBD: may `name` be empty, must names be unique per worker, and which characters are allowed?
+- TBD: may `name` be empty, and which characters are allowed?
+- TBD: does a later schema normalize names beyond the byte-exact comparison of PJ-47, such as case folding or unicode normalization?
 - TBD: may two project folders be equal or overlap, and may a later version create a missing folder?
 - TBD: what happens to a project whose folder vanishes or is replaced after creation?
 - TBD: how does a folder path that is not valid UTF-8 travel in a string field?
-- TBD: in which order does a deck display projects?
 - TBD: what do project rename and removal do to the project's sessions and instances (R8)?
-- TBD: does a worker create a default project during pairing?

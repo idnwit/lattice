@@ -35,8 +35,8 @@ On desktop all regions render at once.
 | Region | What it is | Constraints |
 |---|---|---|
 | Title bar | Global strip: identity, global command entry, sync state, global actions | Never worker-scoped content |
-| Worker rail | Vertical selector of paired workers plus the settings entry | One active worker at a time; settings entry uses the same selected treatment |
-| Worker panel | Worker-scoped objects: sessions, agents, worker actions, compact app fragments | Replaced wholesale on worker switch |
+| Worker rail | Vertical selector of paired workers plus the `+` add-worker entry and the settings entry | One active worker at a time; settings entry uses the same selected treatment |
+| Worker panel | Worker-scoped objects: the project and session tree of [07-projects.md](07-projects.md), agents, worker actions, compact app fragments | Replaced wholesale on worker switch |
 | Workspace | Tabs and split panes of the active worker | Hosts app content only; the frame owns tabs and splits |
 | Tools panel | Contextual compact fragments following focus context | Hidden or collapsed when empty; content is app-contributed |
 | Status bar | Persistent bottom strip with platform context and compact fragments | Always visible |
@@ -57,6 +57,7 @@ Examples of tool contributions: file status, version-control summaries, port row
 - FR-27: The attached main surface opens as a workspace placement of that worker once confirmed.
 - FR-28: The rail lists these apps generically and never names or special-cases one app.
 - FR-29: Choosing an app that already has a placement on that worker focuses that placement instead of adding one, because worker-mode apps are singletons.
+- FR-30: The rail `+` entry opens the add-worker dialog of [09-add-worker.md](09-add-worker.md).
 - TBD: which gesture and chord open the worker-app list from a worker entry, and what is its copy?
 
 ## Device-local chrome

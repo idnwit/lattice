@@ -58,7 +58,7 @@ The concrete payload, validation, persistence, and CLI contract behind this sect
 - SM-28. The pairing CLI contract is owned by [07-pairing.md](07-pairing.md).
 - SM-29. The pinned-peer set persists in the node's `config.toml` per [07-pairing-config.md](07-pairing-config.md).
 - SM-30. Runtime-learned chain updates are connectivity state and never rewrite the pinned pairing entry.
-- SM-31. Node role, advertised chains, and the pinned-peer set come from `config.toml` per [07-pairing-config.md](07-pairing-config.md), and pairing changes apply at node start.
+- SM-31. Node role, advertised chains, and the pinned-peer set come from `config.toml` per [07-pairing-config.md](07-pairing-config.md), and pairing changes apply at node start except a live-applied pin under [07-pairing.md](07-pairing.md).
 
 ## A session's lifecycle
 

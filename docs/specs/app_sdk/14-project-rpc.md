@@ -22,13 +22,14 @@ Abstract: this child of [14-project.md](14-project.md) defines the byte-exact RP
 
 ## Errors
 
-- PJR-8: Enum `ProjectError` encodes with exactly these variants in this order, normative byte-for-byte and append-only — `0 = invalid_folder`, `1 = folder_denied`, `2 = bounds_exceeded`.
+- PJR-8: Enum `ProjectError` encodes with exactly these variants in this order, normative byte-for-byte and append-only — `0 = invalid_folder`, `1 = folder_denied`, `2 = bounds_exceeded`, `3 = duplicate_name`.
 
 | Variant | Rejection meaning |
 |---|---|
 | `invalid_folder` | `folder` is not absolute, does not exist, or is not a directory |
 | `folder_denied` | The canonical folder lies outside the configured worker roots of FS-10 of [04-fs.md](04-fs.md) |
 | `bounds_exceeded` | A field or the resulting `/projects` map would exceed the bounds of [14-project.md](14-project.md) |
+| `duplicate_name` | `name` equals an existing project name under the comparison of PJ-47 of [14-project.md](14-project.md) |
 
 | Order | `project.create` check | Outcome |
 |---|---|---|
@@ -39,9 +40,10 @@ Abstract: this child of [14-project.md](14-project.md) defines the byte-exact RP
 | 5 | Canonical `folder` within `PRJ_MAX_FOLDER_BYTES` | `bounds_exceeded` |
 | 6 | Canonical `folder` lies within a configured worker root | `folder_denied` |
 | 7 | `/projects` holds fewer than `PRJ_MAX_PROJECTS` records | `bounds_exceeded` |
+| 8 | `name` differs from every existing project name per PJ-47 of [14-project.md](14-project.md) | `duplicate_name` |
 
 - PJR-9: Validation evaluates the rows in ascending order and returns the first failure.
-- PJR-10: Each worker serializes rows 6 and 7 and any resulting application of every project action as one atomic step across all project RPC streams.
+- PJR-10: Each worker serializes rows 6, 7, and 8 and any resulting application of every project action as one atomic step across all project RPC streams.
 - PJR-12: Rows 1 to 5 read only the request and the disk, so a worker may run them concurrently and outside that step.
 - PJR-13: A folder check of rows 4 and 5 that does not finish within `PRJ_FOLDER_CHECK_TIMEOUT` fails as `invalid_folder`.
 - PJR-14: A slow folder check delays only its own call, never other calls or other decks.

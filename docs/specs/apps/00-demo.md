@@ -30,7 +30,8 @@ The root is a primitive `object` node of [../core/04-sync-state.md](../core/04-s
 - DEMO-16: A non-finite or non-integer `count` is corruption per [../core/04-sync-state.md](../core/04-sync-state.md) rules.
 - DEMO-17: `note` is bounded by `DEMO_MAX_NOTE_BYTES` (code const); oversize state is a bound violation per sync rules.
 - DEMO-1: Initial state is `count = 0` and `note = ""`.
-- DEMO-2: Runner initialization may produce the DEMO-1 initial state only when no surviving committed instance-state stream exists for the instance; when committed instance state exists, recovery must reproduce the same canonical state bytes exactly per WH-4 of [../app_sdk/15-wasm-runtime-host.md](../app_sdk/15-wasm-runtime-host.md), and no restart of the runner or `latticed` may silently reset it.
+- DEMO-2: Within one `latticed` lifetime, runner initialization may produce the DEMO-1 initial state only when no surviving committed instance-state stream exists for the instance; when committed instance state exists, recovery must reproduce the same canonical state bytes exactly per WH-4 of [../app_sdk/15-wasm-runtime-host.md](../app_sdk/15-wasm-runtime-host.md).
+- DEMO-25: A `latticed` restart discards committed demo state in R6 per [../app_sdk/11-instance-recovery.md](../app_sdk/11-instance-recovery.md), and the runner starts again from the DEMO-1 initial state under a fresh stream incarnation.
 - DEMO-3: A reset state must still produce a valid snapshot and normal sync resume; it must never corrupt the channel or replica.
 - DEMO-4: The runner is the sole writer of demo state.
 - DEMO-18: Malformed or out-of-schema state is corruption handled by sync desync rules, never by app-specific repair.
