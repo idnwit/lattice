@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 
 use lattice_sync_state::Node;
-use lattice_workspace::{InstanceId, validate_instance_directory_v1, validate_workspace_v1};
+use lattice_workspace::{
+    InstanceId, validate_instance_directory_v1, validate_projects_v1, validate_workspace_v1,
+};
 
 use crate::error::DeckModelError;
 use crate::types::{InstanceMode, InstancePhase, InstanceRecord};
@@ -15,8 +17,17 @@ pub(crate) struct WorkspaceData {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SessionData {
     pub(crate) id: String,
+    pub(crate) project: String,
     pub(crate) title: String,
     pub(crate) tabs: Vec<TabData>,
+}
+
+/// Concrete project record extracted from a validated schema-v1 snapshot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ProjectData {
+    pub(crate) name: String,
+    pub(crate) folder: String,
+    pub(crate) created: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,6 +57,13 @@ fn list(node: &Node) -> Option<&[Node]> {
     }
 }
 
+fn number(node: &Node) -> Option<f64> {
+    match node {
+        Node::Number(value) => Some(value.get()),
+        _ => None,
+    }
+}
+
 fn field<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
     match node {
         Node::Object(object) => object.fields.get(name),
@@ -59,6 +77,10 @@ fn string_field<'a>(node: &'a Node, name: &str) -> Option<&'a str> {
 
 fn list_field<'a>(node: &'a Node, name: &str) -> Option<&'a [Node]> {
     field(node, name).and_then(list)
+}
+
+fn number_field(node: &Node, name: &str) -> Option<f64> {
+    field(node, name).and_then(number)
 }
 
 /// Validates and extracts the workspace snapshot. Invalid input changes nothing.
@@ -77,13 +99,21 @@ pub(crate) fn extract_workspace(root: &Node) -> Result<WorkspaceData, DeckModelE
 fn extract_session(node: &Node) -> Result<SessionData, DeckModelError> {
     let error = DeckModelError::InvalidWorkspaceSnapshot;
     let id = string_field(node, "id").ok_or(error.clone())?.to_owned();
+    let project = string_field(node, "project")
+        .ok_or(error.clone())?
+        .to_owned();
     let title = string_field(node, "title").ok_or(error.clone())?.to_owned();
     let tabs = list_field(node, "tabs")
         .ok_or(error.clone())?
         .iter()
         .map(extract_tab)
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(SessionData { id, title, tabs })
+    Ok(SessionData {
+        id,
+        project,
+        title,
+        tabs,
+    })
 }
 
 fn extract_tab(node: &Node) -> Result<TabData, DeckModelError> {
@@ -109,6 +139,49 @@ fn extract_placement(node: &Node) -> Result<PlacementData, DeckModelError> {
         .and_then(InstanceId::new)
         .ok_or(error)?;
     Ok(PlacementData { id, instance })
+}
+
+/// Validates and extracts every `/projects` record. Invalid input changes nothing.
+pub(crate) fn extract_projects(
+    root: &Node,
+) -> Result<BTreeMap<String, ProjectData>, DeckModelError> {
+    if !validate_projects_v1(root) {
+        return Err(DeckModelError::InvalidProjectsSnapshot);
+    }
+    let Node::Map(entries) = root else {
+        return Err(DeckModelError::InvalidProjectsSnapshot);
+    };
+    entries
+        .iter()
+        .map(|(id, node)| extract_project(node).map(|record| (id.clone(), record)))
+        .collect()
+}
+
+fn extract_project(node: &Node) -> Result<ProjectData, DeckModelError> {
+    let error = DeckModelError::InvalidProjectsSnapshot;
+    let name = string_field(node, "name").ok_or(error.clone())?.to_owned();
+    let folder = string_field(node, "folder")
+        .ok_or(error.clone())?
+        .to_owned();
+    let created = number_field(node, "created").ok_or(error.clone())?;
+    if !created.is_finite()
+        || created.fract() != 0.0
+        || created < 1.0
+        || created > f64::powi(2.0, 53)
+    {
+        return Err(error);
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the validator and the check above restrict created to integral 1..=2^53"
+    )]
+    let created = created as u64;
+    Ok(ProjectData {
+        name,
+        folder,
+        created,
+    })
 }
 
 /// Validates and extracts every instance-directory record.

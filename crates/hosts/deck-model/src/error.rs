@@ -10,6 +10,9 @@ pub enum DeckModelError {
     /// An `/instances` snapshot failed schema-version-1 validation or extraction.
     #[error("invalid instance-directory snapshot")]
     InvalidDirectorySnapshot,
+    /// A `/projects` snapshot failed schema-version-1 validation or extraction.
+    #[error("invalid projects snapshot")]
+    InvalidProjectsSnapshot,
     /// The named worker is unknown.
     #[error("unknown worker")]
     UnknownWorker,
@@ -27,6 +30,7 @@ impl DeckModelError {
         match self {
             Self::InvalidWorkspaceSnapshot => "deck.invalid_workspace_snapshot",
             Self::InvalidDirectorySnapshot => "deck.invalid_directory_snapshot",
+            Self::InvalidProjectsSnapshot => "deck.invalid_projects_snapshot",
             Self::UnknownWorker => "deck.unknown_worker",
             Self::UnknownInstance => "deck.unknown_instance",
             Self::ReconcileFailed(_) => "deck.reconcile_failed",

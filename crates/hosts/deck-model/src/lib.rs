@@ -7,6 +7,7 @@ mod input;
 mod link;
 mod model;
 mod notice;
+mod projects;
 mod surface;
 mod types;
 
@@ -14,6 +15,8 @@ mod types;
 mod tests;
 #[cfg(test)]
 mod tests_compose;
+#[cfg(test)]
+mod tests_projects;
 
 pub use error::{DeckInputError, DeckModelError};
 pub use frame::{
@@ -24,4 +27,7 @@ pub use input::{ChromeInput, InputRoute, ShellInput, ViewerInput};
 pub use link::{LinkMark, LinkPath, LinkState, PaneStaleness};
 pub use model::{DeckModel, ViewTreeApply};
 pub use notice::{InputNotice, NoticeKind};
+pub use projects::{
+    KnownProjectRow, ProjectTree, ProjectTreeRow, ProjectTreeSession, UnknownProjectRow,
+};
 pub use types::{RenderScope, ShellSurface, WorkerConfig, WorkerId};
