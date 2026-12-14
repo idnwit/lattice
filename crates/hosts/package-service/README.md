@@ -36,6 +36,9 @@ deck's viewer fetch by hash (PP-50).
     [`WorkerPackages::set_selected`].
   - [`WorkerPackages::read`] hands the reconciler the bytes of one cached
     package to wire; it never answers a deck.
+  - [`WorkerPackages::fetch_pending`] reports whether a package's fetch is
+    queued or in flight, letting restart restoration tell an expected
+    package from an unavailable one (IDR-15).
 - [`PackageService`] is the worker's single-owner binding, shaped like
   `lattice-app-service`: [`PackageService::register`] installs both
   methods on the router of one deck connection, handlers reach the owner

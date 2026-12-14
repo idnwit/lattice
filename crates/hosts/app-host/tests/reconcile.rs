@@ -15,8 +15,8 @@ use std::sync::Arc;
 
 use lattice_app_host::{
     AppHost, AppHostError, AppPackage, CloseError, CloseRefusal, CreateError, CreationFact,
-    CreationFactSink, DesiredPackage, FactStoreError, HostAction, InstancePhase, ProjectId,
-    RunnerDriver, RunnerFactory, StopReason, scoped_iid,
+    CreationFactSink, DesiredPackage, FactStoreError, HostAction, InstancePhase, PaneRestore,
+    ProjectId, RunnerDriver, RunnerFactory, StopReason, pane_iid, scoped_iid,
 };
 use lattice_app_package::{InstanceMode, Manifest, PackageId, Runner};
 use lattice_sync_owner::{OwnerError, StreamSpec};
@@ -314,14 +314,14 @@ fn im12_pane_instances_close_with_their_last_placement_and_keep_their_package() 
         Some(Node::string(&v1.id().to_string()))
     );
 
-    assert_eq!(host.last_placement_closed(&worker_iid()), None, "IM-22");
+    assert_eq!(host.last_placement_closed(&worker_iid()), Ok(None), "IM-22");
     let closed = host.last_placement_closed(&iid);
     assert_eq!(
         closed,
-        Some(HostAction::Stop {
+        Ok(Some(HostAction::Stop {
             iid: iid.clone(),
             reason: StopReason::LastPlacementClosed,
-        })
+        }))
     );
     assert_eq!(record(&host, &iid), None);
     assert_eq!(host.owner().state(&instance_state_stream_name(&iid)), None);
@@ -365,7 +365,7 @@ impl StreamValidator for NoStartingRecords {
 
 /// Re-registers `/instances` with its current state so that every later
 /// commit showing a `starting` record fails.
-fn fail_starting_commits(host: &mut AppHost) {
+fn re_register_directory(host: &mut AppHost, incarnation: u64, registry: Registry) {
     let current = host
         .owner()
         .state(INSTANCES_STREAM)
@@ -376,12 +376,46 @@ fn fail_starting_commits(host: &mut AppHost) {
     owner
         .register_stream(StreamSpec::memory(
             INSTANCES_STREAM,
-            2,
+            incarnation,
             1,
             current,
-            instances_registry_v1().with_stream_validator(NoStartingRecords),
+            registry,
         ))
         .expect("directory re-registers at a fresh incarnation");
+}
+
+fn fail_starting_commits(host: &mut AppHost) {
+    re_register_directory(
+        host,
+        2,
+        instances_registry_v1().with_stream_validator(NoStartingRecords),
+    );
+}
+
+/// Accepts a non-empty directory without closing records; rejects both a
+/// `closing` commit and the empty removal commit.
+struct RejectClosingAndEmpty;
+
+impl StreamValidator for RejectClosingAndEmpty {
+    fn validate(&self, root: &Node) -> bool {
+        let Node::Map(records) = root else {
+            return false;
+        };
+        !records.is_empty()
+            && !records.values().any(|record| {
+                matches!(record, Node::Object(object)
+                    if object.fields.get("phase") == Some(&Node::string("closing")))
+            })
+    }
+}
+
+/// Accepts any non-empty directory; rejects the empty removal commit.
+struct RejectEmptyDirectory;
+
+impl StreamValidator for RejectEmptyDirectory {
+    fn validate(&self, root: &Node) -> bool {
+        matches!(root, Node::Map(records) if !records.is_empty())
+    }
 }
 
 /// Every directory record has a host instance behind it.
@@ -493,7 +527,7 @@ fn ir16_ir17_ir18_close_commits_closing_then_removes_and_retires() {
     );
     assert_eq!(host.owner().tip(INSTANCES_STREAM), tip, "IR-18: no commit");
 
-    host.finish_close(&iid);
+    host.finish_close(&iid).expect("close removal commits");
     assert_eq!(record(&host, &iid), None, "ID-5");
     assert_eq!(host.owner().state(&stream), None, "SP-104");
     assert_eq!(host.instance_status(iid.as_str()), None);
@@ -553,7 +587,7 @@ fn ir16_a_failed_closing_commit_refuses_the_close_and_keeps_the_instance() {
         InstancePhase::Running,
         "memory matches the record"
     );
-    host.finish_close(&iid);
+    host.finish_close(&iid).expect("close removal commits");
     assert!(
         record(&host, &iid).is_some(),
         "finish needs a committed close"
@@ -568,6 +602,8 @@ fn ir16_a_failed_closing_commit_refuses_the_close_and_keeps_the_instance() {
 struct RecordingSink {
     calls: std::cell::RefCell<Vec<Vec<CreationFact>>>,
     fail: std::cell::RefCell<bool>,
+    fail_after: std::cell::RefCell<Option<usize>>,
+    succeeded: std::cell::RefCell<usize>,
 }
 
 #[expect(
@@ -579,11 +615,17 @@ impl RecordingSink {
         Rc::new(Self {
             calls: std::cell::RefCell::new(Vec::new()),
             fail: std::cell::RefCell::new(false),
+            fail_after: std::cell::RefCell::new(None),
+            succeeded: std::cell::RefCell::new(0),
         })
     }
 
     fn set_fail(&self, fail: bool) {
         *self.fail.borrow_mut() = fail;
+    }
+
+    fn fail_after(&self, writes: usize) {
+        *self.fail_after.borrow_mut() = Some(writes);
     }
 
     fn take_calls(&self) -> Vec<Vec<CreationFact>> {
@@ -593,9 +635,14 @@ impl RecordingSink {
 
 impl CreationFactSink for RecordingSink {
     fn write_facts(&self, facts: &[CreationFact]) -> Result<(), FactStoreError> {
-        if *self.fail.borrow() {
+        let exceeded = self
+            .fail_after
+            .borrow()
+            .is_some_and(|limit| *self.succeeded.borrow() >= limit);
+        if *self.fail.borrow() || exceeded {
             return Err(FactStoreError);
         }
+        *self.succeeded.borrow_mut() += 1;
         self.calls.borrow_mut().push(facts.to_vec());
         Ok(())
     }
@@ -619,19 +666,25 @@ fn idr11_idr13_creation_fact_write_precedes_the_starting_delta_and_rolls_back() 
     let pane = package(PANE_APP, InstanceMode::Pane, "1.0.0", false);
     host.reconcile(&[pane], projects(&[P1]), &mut counter(1));
     assert!(sink.take_calls().is_empty(), "case=no scoped fact");
+    let first = host
+        .create_pane_instance(PANE_APP, P1, [3; 16], counter(2)())
+        .expect("first pane");
+    assert_eq!(host.actual_instances().len(), 1, "case=first kept");
+    sink.take_calls();
     fail_starting_commits(&mut host);
     let created = host.create_pane_instance(PANE_APP, P1, [4; 16], counter(5)());
     assert!(
         matches!(created, Err(CreateError::Host(AppHostError::Owner(_)))),
         "case=failed starting commit: {created:?}"
     );
-    assert!(host.actual_instances().is_empty(), "case=no instance");
+    assert_eq!(host.actual_instances().len(), 1, "case=no second instance");
     let calls = sink.take_calls();
     assert_eq!(calls.len(), 2, "case=write then rollback");
-    assert_eq!(calls[0].len(), 1, "case=candidate has new fact");
+    assert_eq!(calls[0].len(), 2, "case=candidate adds new fact");
     assert_eq!(calls[0][0].app_id(), PANE_APP, "case=fact app");
     assert_eq!(calls[0][0].project().as_str(), P1, "case=fact project");
-    assert!(calls[1].is_empty(), "case=rollback to previous store");
+    assert_eq!(calls[1].len(), 1, "case=rollback keeps previous fact");
+    assert_eq!(calls[1][0].iid(), &first, "case=previous fact preserved");
 }
 
 // IDR-12: a failed close store write fails the action and leaves both the
@@ -673,7 +726,319 @@ fn idr12_close_deletes_the_fact_before_closing_and_fails_unchanged_on_write_erro
     assert_eq!(calls.len(), 1, "case=close wrote deletion");
     assert!(calls[0].is_empty(), "case=closed fact deleted");
     assert_eq!(field(&host, &iid, "phase"), Some(Node::string("closing")));
-    host.finish_close(&iid);
+    host.finish_close(&iid).expect("close removal commits");
     assert_eq!(record(&host, &iid), None, "case=record removed");
     assert!(sink.take_calls().is_empty(), "case=finish wrote nothing");
+}
+
+/// A creation fact of one pane instance in `project`.
+fn pane_fact(iid: &InstanceId, package: &DesiredPackage, project: &str) -> CreationFact {
+    CreationFact::try_new(
+        iid.clone(),
+        PANE_APP.to_owned(),
+        package.id().to_string(),
+        InstanceMode::Pane,
+        prj(project),
+        String::new(),
+    )
+    .expect("valid fact")
+}
+
+// IM-12, IDR-12: a restored failed pane is visible to last-placement close
+// and its close removes the record and fact.
+#[test]
+fn im12_idr12_restored_failed_pane_closes_on_last_placement() {
+    let mut host = AppHost::new().expect("host");
+    let pane = package(PANE_APP, InstanceMode::Pane, "1.0.0", false);
+    let iid = pane_iid([8; 16]);
+    host.restore_pane_instance(
+        pane_fact(&iid, &pane, P1),
+        &projects(&[P1]),
+        PaneRestore::Failed,
+    )
+    .expect("failed restore records the slot");
+    assert_eq!(field(&host, &iid, "phase"), Some(Node::string("failed")));
+    let closed = host.last_placement_closed(&iid);
+    assert_eq!(
+        closed,
+        Ok(Some(HostAction::Stop {
+            iid: iid.clone(),
+            reason: StopReason::LastPlacementClosed,
+        }))
+    );
+    assert_eq!(record(&host, &iid), None, "case=record removed");
+    assert_eq!(
+        host.instance_status(iid.as_str()),
+        None,
+        "case=slot removed"
+    );
+}
+
+// IDR-12: reconciliation Stop closes a restored failed pane when its
+// project is removed, instead of leaving it forever.
+#[test]
+fn idr12_restored_failed_pane_closes_on_reconcile_stop() {
+    let mut host = AppHost::new().expect("host");
+    let pane = package(PANE_APP, InstanceMode::Pane, "1.0.0", false);
+    let iid = pane_iid([9; 16]);
+    host.restore_pane_instance(
+        pane_fact(&iid, &pane, P1),
+        &projects(&[P1]),
+        PaneRestore::Failed,
+    )
+    .expect("failed restore records the slot");
+    let applied = host.reconcile(&[], BTreeSet::new(), &mut counter(1));
+    assert_eq!(
+        applied,
+        vec![(
+            HostAction::Stop {
+                iid: iid.clone(),
+                reason: StopReason::ProjectRemoved,
+            },
+            Ok(()),
+        )]
+    );
+    assert_eq!(record(&host, &iid), None, "case=record removed");
+    assert_eq!(
+        host.instance_status(iid.as_str()),
+        None,
+        "case=slot removed"
+    );
+}
+
+// IDR-13, IDR-18: a failed starting commit rolls back to the full previous
+// fact set, and a failing rollback write reports the distinct rollback
+// error.
+#[test]
+fn idr13_idr18_rollback_preserves_facts_and_reports_rollback_failure() {
+    let sink = RecordingSink::new();
+    let mut host = AppHost::new().expect("host");
+    host.set_creation_fact_sink(Box::new(SharedSink(Rc::clone(&sink))));
+    let pane = package(PANE_APP, InstanceMode::Pane, "1.0.0", false);
+    host.reconcile(&[pane], projects(&[P1]), &mut counter(1));
+    let _first = host
+        .create_pane_instance(PANE_APP, P1, [1; 16], counter(2)())
+        .expect("first pane");
+    sink.take_calls();
+    fail_starting_commits(&mut host);
+    sink.fail_after(2);
+    let created = host.create_pane_instance(PANE_APP, P1, [2; 16], counter(3)());
+    assert_eq!(
+        created,
+        Err(CreateError::Host(AppHostError::CreationStoreRollback)),
+        "case=rollback failure reported"
+    );
+    assert!(host.actual_instances().len() == 1, "case=first kept only");
+    assert_eq!(
+        host.host_error(),
+        Some(&AppHostError::CreationStoreRollback),
+        "case=host error"
+    );
+    assert_eq!(sink.take_calls().len(), 1, "case=only candidate written");
+}
+
+// IDR-13: a failed `closing` commit restores the deletion; pre-existing
+// facts remain in the rollback write.
+#[test]
+fn idr13_begin_close_commit_failure_restores_facts_with_neighbors() {
+    let sink = RecordingSink::new();
+    let mut host = AppHost::new().expect("host");
+    host.set_creation_fact_sink(Box::new(SharedSink(Rc::clone(&sink))));
+    let pane = package(PANE_APP, InstanceMode::Pane, "1.0.0", false);
+    host.reconcile(&[pane], projects(&[P1]), &mut counter(1));
+    let first = host
+        .create_pane_instance(PANE_APP, P1, [1; 16], counter(2)())
+        .expect("first");
+    let second = host
+        .create_pane_instance(PANE_APP, P1, [2; 16], counter(3)())
+        .expect("second");
+    sink.take_calls();
+    re_register_directory(
+        &mut host,
+        2,
+        instances_registry_v1().with_stream_validator(NoClosingRecords),
+    );
+    let refused = host.begin_pane_close(first.as_str());
+    assert!(
+        matches!(refused, Err(CloseError::Host(AppHostError::Owner(_)))),
+        "case=closing failure: {refused:?}"
+    );
+    assert_eq!(
+        field(&host, &first, "phase"),
+        Some(Node::string("running")),
+        "case=still running"
+    );
+    let calls = sink.take_calls();
+    assert_eq!(calls.len(), 2, "case=delete then rollback");
+    assert_eq!(calls[0].len(), 1, "case=deletion left neighbor");
+    assert_eq!(calls[0][0].iid(), &second, "case=neighbor kept");
+    assert_eq!(calls[1].len(), 2, "case=rollback restored both facts");
+    assert!(
+        calls[1].iter().any(|fact| fact.iid() == &first),
+        "case=closed fact restored"
+    );
+}
+
+// IDR-13: when neither the `closing` commit nor the removal commit
+// succeeds, the fact deletion rolls back and the error is returned to Stop
+// and last-placement callers.
+#[test]
+fn idr13_close_instance_rolls_back_when_both_commits_fail() {
+    let sink = RecordingSink::new();
+    let mut host = AppHost::new().expect("host");
+    host.set_creation_fact_sink(Box::new(SharedSink(Rc::clone(&sink))));
+    let pane = package(PANE_APP, InstanceMode::Pane, "1.0.0", false);
+    host.reconcile(&[pane], projects(&[P1]), &mut counter(1));
+    let iid = host
+        .create_pane_instance(PANE_APP, P1, [6; 16], NonZeroU64::MIN)
+        .expect("created");
+    sink.take_calls();
+    re_register_directory(
+        &mut host,
+        2,
+        instances_registry_v1().with_stream_validator(RejectClosingAndEmpty),
+    );
+    let tip = host.owner().tip(INSTANCES_STREAM);
+    let applied = host.reconcile(&[], BTreeSet::new(), &mut counter(2));
+    assert_eq!(applied.len(), 1, "case=one stop");
+    assert!(
+        matches!(applied[0].1, Err(AppHostError::Owner(_))),
+        "case=stop error: {:?}",
+        applied[0].1
+    );
+    assert_eq!(
+        field(&host, &iid, "phase"),
+        Some(Node::string("running")),
+        "case=directory unchanged"
+    );
+    assert_eq!(
+        host.owner().tip(INSTANCES_STREAM),
+        tip,
+        "case=no directory commit"
+    );
+    assert!(
+        host.owner()
+            .state(&instance_state_stream_name(&iid))
+            .is_some(),
+        "case=stream kept"
+    );
+    let calls = sink.take_calls();
+    assert_eq!(calls.len(), 2, "case=delete then rollback");
+    assert!(
+        calls[1].iter().any(|fact| fact.iid() == &iid),
+        "case=fact restored"
+    );
+    let closed = host.last_placement_closed(&iid);
+    assert!(
+        matches!(closed, Err(AppHostError::Owner(_))),
+        "case=last placement error: {closed:?}"
+    );
+    assert!(record(&host, &iid).is_some(), "case=record kept");
+}
+
+// IDR-12: when `closing` committed but removal fails, the fact stays
+// deleted and the slot/stream stay consistent with the closing record;
+// finish_close can retry the removal.
+#[test]
+fn idr12_closing_committed_removal_failure_keeps_closing_consistent() {
+    let sink = RecordingSink::new();
+    let mut host = AppHost::new().expect("host");
+    host.set_creation_fact_sink(Box::new(SharedSink(Rc::clone(&sink))));
+    let pane = package(PANE_APP, InstanceMode::Pane, "1.0.0", false);
+    host.reconcile(&[pane], projects(&[P1]), &mut counter(1));
+    let iid = host
+        .create_pane_instance(PANE_APP, P1, [7; 16], NonZeroU64::MIN)
+        .expect("created");
+    sink.take_calls();
+    re_register_directory(
+        &mut host,
+        2,
+        instances_registry_v1().with_stream_validator(RejectEmptyDirectory),
+    );
+    let closed = host.last_placement_closed(&iid);
+    assert!(
+        matches!(closed, Err(AppHostError::Owner(_))),
+        "case=removal failure reported: {closed:?}"
+    );
+    assert_eq!(
+        field(&host, &iid, "phase"),
+        Some(Node::string("closing")),
+        "case=closing record kept"
+    );
+    let status = host
+        .instance_status(iid.as_str())
+        .expect("closing slot kept");
+    assert_eq!(status.phase, InstancePhase::Closing, "case=slot closing");
+    assert!(
+        sink.take_calls()
+            .last()
+            .is_some_and(|facts| facts.is_empty()),
+        "case=fact stays deleted"
+    );
+    re_register_directory(&mut host, 3, instances_registry_v1());
+    host.finish_close(&iid).expect("retry removal commits");
+    assert_eq!(record(&host, &iid), None, "case=record removed");
+    assert_eq!(
+        host.instance_status(iid.as_str()),
+        None,
+        "case=slot removed"
+    );
+}
+
+// IR-17, IDR-12: a failed removal commit in finish_close keeps the closing
+// record and stream; a later finish_close retries it.
+#[test]
+fn idr12_finish_close_removal_failure_is_retryable() {
+    let mut host = AppHost::new().expect("host");
+    let pane = package(PANE_APP, InstanceMode::Pane, "1.0.0", false);
+    host.reconcile(&[pane], projects(&[P1]), &mut counter(1));
+    let iid = host
+        .create_pane_instance(PANE_APP, P1, [8; 16], NonZeroU64::MIN)
+        .expect("created");
+    re_register_directory(
+        &mut host,
+        2,
+        instances_registry_v1().with_stream_validator(RejectEmptyDirectory),
+    );
+    assert_eq!(host.begin_pane_close(iid.as_str()), Ok(iid.clone()));
+    let finished = host.finish_close(&iid);
+    assert!(
+        matches!(finished, Err(AppHostError::Owner(_))),
+        "case=removal failure: {finished:?}"
+    );
+    assert_eq!(field(&host, &iid, "phase"), Some(Node::string("closing")));
+    assert!(
+        host.owner()
+            .state(&instance_state_stream_name(&iid))
+            .is_some(),
+        "case=stream kept"
+    );
+    re_register_directory(&mut host, 3, instances_registry_v1());
+    host.finish_close(&iid).expect("retry removal commits");
+    assert_eq!(record(&host, &iid), None, "case=record removed");
+}
+
+// IM-12: a last-placement close whose store write fails is retried later
+// instead of being lost.
+#[test]
+fn last_placement_store_failure_is_retried() {
+    let sink = RecordingSink::new();
+    let mut host = AppHost::new().expect("host");
+    host.set_creation_fact_sink(Box::new(SharedSink(Rc::clone(&sink))));
+    let pane = package(PANE_APP, InstanceMode::Pane, "1.0.0", false);
+    host.reconcile(&[pane], projects(&[P1]), &mut counter(1));
+    let iid = host
+        .create_pane_instance(PANE_APP, P1, [9; 16], NonZeroU64::MIN)
+        .expect("created");
+    sink.set_fail(true);
+    let failed = host.last_placement_closed(&iid);
+    assert!(
+        matches!(failed, Err(AppHostError::CreationStore)),
+        "case=store failure reported: {failed:?}"
+    );
+    assert!(record(&host, &iid).is_some(), "case=still present");
+    sink.set_fail(false);
+    assert_eq!(host.retry_pending_closes(), 0, "case=retry completes");
+    assert_eq!(record(&host, &iid), None, "case=closed on retry");
+    assert_eq!(host.retry_pending_closes(), 0, "case=nothing pending");
 }

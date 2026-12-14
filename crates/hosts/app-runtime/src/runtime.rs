@@ -1,5 +1,6 @@
 //! The single-owner worker app runtime.
 
+mod construct;
 mod recovery;
 
 use std::collections::BTreeSet;
@@ -16,15 +17,11 @@ use lattice_package_service::{Fetch, PackageService, PkgPump, WorkerPackages};
 use lattice_reliable_contract::{ReliableConn, ReliableRecvStream, ReliableSendStream};
 use lattice_rpc::{Channel, MethodRouter, RpcConn};
 use lattice_sync_channel::{OwnerChannel, SyncChannelError};
-use lattice_sync_state::Node;
-use lattice_wasm_engine::WasmEngine;
 
 use crate::error::RuntimeError;
-use crate::instance_store::InstanceStore;
 use crate::projects::{FolderProbe, ProjectRoots, ProjectStore, Projects};
 use crate::wiring::{StateSchema, Wiring};
 use crate::workspace::Workspace;
-use crate::workspace_store::WorkspaceStore;
 
 /// Work performed by one [`WorkerRuntime::pump`].
 #[derive(Debug, Default)]
@@ -80,127 +77,6 @@ pub struct WorkerRuntime<S> {
 }
 
 impl<S: PackageStore> WorkerRuntime<S> {
-    /// A runtime over an opened worker cache that compiles runners with
-    /// `engine`. Nothing runs until a deck offers its inventory; the
-    /// workspace starts empty (WSPC-18).
-    ///
-    /// # Errors
-    ///
-    /// The app host failed to register `/instances` or `/workspace`, or the
-    /// random source failed.
-    pub fn new(cache: PackageCache<S>, engine: WasmEngine) -> Result<Self, RuntimeError> {
-        Self::with_entropy(cache, engine, Box::new(|out| getrandom::fill(out).is_ok()))
-    }
-
-    /// Like [`Self::new`], with an injected random source for the
-    /// `/instances`, `/workspace`, and reconcile incarnations; it must be random, never a
-    /// per-process counter (SP-73). A source that fails during a reconcile
-    /// defers it (see [`Self::pump`]).
-    ///
-    /// The first two draws are the `/instances` and `/workspace`
-    /// incarnations: every runtime is a fresh owner lifetime, so even a
-    /// durable stream serves under a fresh incarnation and each deck
-    /// replica takes a snapshot (SP-64, SP-88, LD-14, SP-123).
-    ///
-    /// # Errors
-    ///
-    /// The app host failed to register `/instances` or `/workspace`, or the
-    /// random source failed to draw the `/instances` or `/workspace`
-    /// incarnation.
-    pub fn with_entropy(
-        cache: PackageCache<S>,
-        engine: WasmEngine,
-        entropy: Entropy,
-    ) -> Result<Self, RuntimeError> {
-        Self::build(cache, engine, entropy, None, None)
-    }
-
-    /// Like [`Self::with_entropy`], but `/workspace` is durable per
-    /// `docs/specs/app_sdk/14-workspace-store.md`: `tree` is the loaded
-    /// store tree, `None` when the absent store file is an empty workspace
-    /// (WST-7), and every workspace action writes `store` before its
-    /// delta publishes (WST-3, WST-9).
-    ///
-    /// # Errors
-    ///
-    /// The errors of [`Self::with_entropy`], or a store tree that fails
-    /// to parse into the workspace model.
-    pub fn with_workspace_store(
-        cache: PackageCache<S>,
-        engine: WasmEngine,
-        entropy: Entropy,
-        store: WorkspaceStore,
-        tree: Option<Node>,
-    ) -> Result<Self, RuntimeError> {
-        Self::build(cache, engine, entropy, Some(store), tree)
-    }
-
-    /// Like [`Self::with_workspace_store`], drawing every incarnation
-    /// from the operating system random source.
-    ///
-    /// # Errors
-    ///
-    /// The errors of [`Self::with_workspace_store`].
-    pub fn new_workspace_store(
-        cache: PackageCache<S>,
-        engine: WasmEngine,
-        store: WorkspaceStore,
-        tree: Option<Node>,
-    ) -> Result<Self, RuntimeError> {
-        Self::with_workspace_store(
-            cache,
-            engine,
-            Box::new(|out| getrandom::fill(out).is_ok()),
-            store,
-            tree,
-        )
-    }
-
-    fn build(
-        cache: PackageCache<S>,
-        engine: WasmEngine,
-        mut entropy: Entropy,
-        store: Option<WorkspaceStore>,
-        tree: Option<Node>,
-    ) -> Result<Self, RuntimeError> {
-        let instances = fresh_incarnation(&mut entropy)?;
-        let mut apps = AppService::new(AppHost::with_incarnation(instances)?);
-        let incarnation = fresh_incarnation(&mut entropy)?;
-        let workspace = match store {
-            Some(store) => Workspace::durable(apps.host_mut(), incarnation, store, tree.as_ref())?,
-            None => Workspace::new(apps.host_mut(), incarnation)?,
-        };
-        Ok(Self {
-            packages: PackageService::new(WorkerPackages::new(cache)),
-            apps,
-            workspace,
-            project_records: None,
-            wiring: Wiring::new(engine),
-            projects: BTreeSet::new(),
-            reconciled: None,
-            entropy,
-            retry_at: None,
-            backoff: MIN_RETRY_BACKOFF,
-            local_work: false,
-            held_fetch: None,
-            pending_panes: Vec::new(),
-            projects_ready: false,
-        })
-    }
-
-    /// Attaches the durable creation-fact store of
-    /// `docs/specs/app_sdk/11-instance-recovery.md` and the facts loaded
-    /// from it: every live pane-mode instance restarts with its unchanged
-    /// `iid` once the project set is configured (IDR-3, IDR-4, IDR-5).
-    pub fn with_instance_store(mut self, store: InstanceStore, facts: Vec<CreationFact>) -> Self {
-        self.apps.host_mut().set_creation_fact_sink(Box::new(store));
-        self.pending_panes = facts;
-        if !self.pending_panes.is_empty() && self.projects_ready {
-            self.local_work = true;
-        }
-        self
-    }
-
     /// Names the state schema of `app_id`; an app without one serves
     /// version 1 with no whole-tree validator (ID-27, SP-118).
     ///
@@ -292,9 +168,12 @@ impl<S: PackageStore> WorkerRuntime<S> {
     pub fn pump(&mut self, now: Instant) -> Result<RuntimePump, SyncChannelError> {
         self.local_work = false;
         let mut packages = self.packages.pump(now);
-        let restored = self.restore_panes(now);
         let reconciled = self.reconcile_if_changed(now);
+        let restored = self.restore_panes(now);
         let settled = self.workspace.pump(self.apps.host_mut(), &self.projects);
+        if self.apps.host_mut().retry_pending_closes() > 0 {
+            self.defer_reconcile_retry(now);
+        }
         let created = match self.project_records.as_mut() {
             Some(records) => {
                 let pump = records.pump(self.apps.host_mut(), &mut self.entropy);
@@ -420,16 +299,25 @@ impl<S: PackageStore> WorkerRuntime<S> {
             self.backoff = self.backoff.saturating_mul(2).min(MAX_RETRY_BACKOFF);
             return Vec::new();
         };
-        self.retry_at = None;
-        self.backoff = MIN_RETRY_BACKOFF;
         core.set_selected(selected);
         let mut next = || drawn.pop().unwrap_or(FALLBACK_INCARNATION);
         let outcomes = self
             .apps
             .host_mut()
             .reconcile(&desired, self.projects.clone(), &mut next);
-        self.reconciled = Some(available);
+        if outcomes.iter().any(|(_, outcome)| outcome.is_err()) {
+            self.defer_reconcile_retry(now);
+        } else {
+            self.retry_at = None;
+            self.backoff = MIN_RETRY_BACKOFF;
+            self.reconciled = Some(available);
+        }
         outcomes
+    }
+
+    fn defer_reconcile_retry(&mut self, now: Instant) {
+        self.retry_at = Some(now + self.backoff);
+        self.backoff = self.backoff.saturating_mul(2).min(MAX_RETRY_BACKOFF);
     }
 }
 

@@ -102,13 +102,43 @@ impl AppHost {
     ///
     /// Scoped instances keep running (IM-22); the applied action, if any,
     /// is returned.
-    pub fn last_placement_closed(&mut self, iid: &InstanceId) -> Option<HostAction> {
-        let action = plan_last_placement_closed(&self.actual_instances(), iid)?;
+    ///
+    /// # Errors
+    ///
+    /// The creation-fact store write or `/instances` commit failed; the
+    /// store and directory are then unchanged (IDR-12, IDR-13).
+    pub fn last_placement_closed(
+        &mut self,
+        iid: &InstanceId,
+    ) -> Result<Option<HostAction>, AppHostError> {
+        let Some(action) = plan_last_placement_closed(&self.actual_instances(), iid) else {
+            return Ok(None);
+        };
         if let Err(error) = self.close_instance(iid) {
-            self.host_error = Some(error);
-            return None;
+            self.pending_closes.insert(iid.as_str().to_owned());
+            return Err(error);
         }
-        Some(action)
+        Ok(Some(action))
+    }
+
+    /// Retries every last-placement close whose earlier store write or
+    /// directory commit failed; returns how many still remain pending.
+    pub fn retry_pending_closes(&mut self) -> usize {
+        let pending: Vec<InstanceId> = self
+            .pending_closes
+            .iter()
+            .filter_map(|iid| InstanceId::new(iid))
+            .collect();
+        let mut remaining: usize = 0;
+        for iid in pending {
+            self.pending_closes.remove(iid.as_str());
+            if let Err(error) = self.close_instance(&iid) {
+                self.host_error = Some(error);
+                self.pending_closes.insert(iid.as_str().to_owned());
+                remaining = remaining.saturating_add(1);
+            }
+        }
+        remaining
     }
 
     /// Commits an explicit close of one pane-mode instance (IR-13): the
@@ -129,23 +159,33 @@ impl AppHost {
         }
         self.remove_pane_fact(&iid).map_err(CloseError::Host)?;
         if let Err(error) = self.mark_closing(&iid) {
-            self.rollback_persisted_facts();
+            if let Err(rollback) = self.rollback_persisted_facts() {
+                return Err(CloseError::Host(rollback));
+            }
             return Err(CloseError::Host(AppHostError::Owner(error)));
         }
         Ok(iid)
     }
 
-    /// Completes a close begun by [`Self::begin_pane_close`]: retires the
-    /// runner and the state-stream incarnation and removes the record
+    /// Completes a close begun by [`Self::begin_pane_close`]: commits the
+    /// record removal, then retires the runner and state-stream incarnation
     /// (IR-17, ID-5, SP-104). Does nothing unless the instance is `closing`.
-    pub fn finish_close(&mut self, iid: &InstanceId) {
+    ///
+    /// # Errors
+    ///
+    /// The removal `/instances` commit failed; the closing slot and stream
+    /// stay consistent with the unchanged directory.
+    pub fn finish_close(&mut self, iid: &InstanceId) -> Result<(), AppHostError> {
         let closing = self
             .instances
             .get(iid.as_str())
             .is_some_and(|slot| slot.phase == InstancePhase::Closing);
-        if closing {
-            self.retire_and_remove(iid);
+        if !closing {
+            return Ok(());
         }
+        self.commit_removal(iid).map_err(AppHostError::Owner)?;
+        self.retire_instance(iid);
+        Ok(())
     }
 
     /// The instances under reconciliation, keyed by `iid`.
@@ -234,20 +274,31 @@ impl AppHost {
     }
 
     /// Commits phase `closing`, retires the runner and state stream, then
-    /// commits the record removal (IR-16, IR-17, ID-5).
+    /// commits the record removal (IR-16, IR-17, ID-5, IDR-12).
     ///
-    /// A failed `closing` commit is recorded and the planned stop still
-    /// retires the instance. A failed fact deletion leaves both the store
-    /// and the instance unchanged (IDR-12).
+    /// A failed fact deletion leaves both the store and the instance
+    /// unchanged (IDR-12). If neither the `closing` commit nor the removal
+    /// commit succeeded, the fact deletion is rolled back and the commit
+    /// error returned, keeping the slot and stream unchanged (IDR-13).
     fn close_instance(&mut self, iid: &InstanceId) -> Result<(), AppHostError> {
-        if !self.instances.contains_key(iid.as_str()) {
+        let Some(slot) = self.instances.get(iid.as_str()) else {
             return Ok(());
+        };
+        let was_closing = slot.phase == InstancePhase::Closing;
+        let mut closing_committed = was_closing;
+        if !was_closing {
+            self.remove_pane_fact(iid)?;
+            if self.mark_closing(iid).is_ok() {
+                closing_committed = true;
+            }
         }
-        self.remove_pane_fact(iid)?;
-        if let Err(error) = self.mark_closing(iid) {
-            self.directory_error = Some(error);
+        if let Err(error) = self.commit_removal(iid) {
+            if !closing_committed && let Err(rollback) = self.rollback_persisted_facts() {
+                return Err(rollback);
+            }
+            return Err(AppHostError::Owner(error));
         }
-        self.retire_and_remove(iid);
+        self.retire_instance(iid);
         Ok(())
     }
 
@@ -271,13 +322,10 @@ impl AppHost {
         Ok(())
     }
 
-    /// Retires the runner and stream incarnation, then commits the record
-    /// removal (ID-5, SP-104).
-    fn retire_and_remove(&mut self, iid: &InstanceId) {
-        self.retire_instance(iid);
-        if let Err(error) = self.commit_directory() {
-            self.directory_error = Some(error);
-        }
+    /// Commits the directory projection without `iid` (ID-5).
+    fn commit_removal(&mut self, iid: &InstanceId) -> Result<(), lattice_sync_owner::OwnerError> {
+        let projection = self.directory_projection_without(iid.as_str());
+        self.commit_directory_projection(projection)
     }
 
     /// Keeps the retired slot as `failed` when the replacement never

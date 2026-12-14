@@ -66,6 +66,10 @@ pub enum AppHostError {
     /// The creation-fact store write failed (IDR-3, IDR-11, IDR-12).
     #[error("the instance creation-fact store write failed")]
     CreationStore,
+    /// Restoring the previous creation facts failed after a directory
+    /// commit failure (IDR-18).
+    #[error("the instance creation-fact store rollback failed")]
+    CreationStoreRollback,
     /// A live pane-mode instance could not produce valid creation facts.
     #[error("invalid instance creation fact")]
     CreationFactInvalid,
@@ -86,6 +90,7 @@ impl AppHostError {
             Self::Owner(error) => error.code(),
             Self::ReservedStream { .. } => "app_host.reserved_stream",
             Self::CreationStore => "app_host.creation_store",
+            Self::CreationStoreRollback => "app_host.creation_store_rollback",
             Self::CreationFactInvalid => "app_host.invalid_creation_fact",
         }
     }
@@ -105,6 +110,7 @@ impl AppHostError {
             | Self::UnknownInstance { .. }
             | Self::ReservedStream { .. }
             | Self::CreationStore
+            | Self::CreationStoreRollback
             | Self::CreationFactInvalid => false,
         }
     }

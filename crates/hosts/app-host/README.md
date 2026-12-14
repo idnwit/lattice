@@ -79,11 +79,18 @@ host.start_instance("demo", iid, 1)?;
   delta that adds a pane-mode instance or commits its `closing` or removal
   (IDR-1, IDR-3, IDR-11, IDR-12). A failed write fails the action and
   leaves the store and directory unchanged; a failed directory commit
-  after a successful write restores the previous facts (IDR-13).
+  after a successful write restores the previous facts, with a distinct
+  error if that rollback write fails (IDR-13, IDR-18).
+- `set_pending_creation_facts` records stored facts still awaiting a
+  restore attempt so later fact writes preserve them (IDR-15, IDR-17).
 - `restore_pane_instance` restarts one stored pane-mode instance with its
   unchanged `iid` and phase `starting` when its recorded package matches
   and its project exists; an unavailable package or project enters phase
-  `failed` with its directory record kept (IDR-4, IDR-5).
+  `failed` with its directory record kept (IDR-4, IDR-5). Failed restored
+  panes keep their validated package id so reconciliation and
+  last-placement close still see them.
+- `retry_pending_closes` retries last-placement closes whose store write
+  or directory commit failed (IDR-20).
 - `register_platform_stream` and `commit_platform_stream` let a worker
   platform stream such as `/workspace` share the host's sync owner, so one
   sync channel serves it beside `/instances`. Its writer validates every
@@ -131,8 +138,13 @@ answer in between: `begin_pane_close` refuses an invalid or absent `iid`
 (`CloseRefusal::UnknownInstance`) and a scoped instance
 (`CloseRefusal::NotPaneMode`, IR-14), then commits phase `closing`, or
 nothing when the instance is already closing (IR-16, IR-18).
-`finish_close` retires the runner and the stream incarnation and removes
-the record (IR-17, SP-104).
+`finish_close` commits the record removal, then retires the runner and
+the stream incarnation (IR-17, SP-104); a failed removal keeps the
+closing slot, stream, and record consistent for a retry. `close_instance`
+commits `closing` then removal; if neither commits it rolls the fact
+deletion back and returns the commit error (IDR-12, IDR-13).
+`last_placement_closed` returns `Result<Option<HostAction>>` and queues a
+pending retry on failure.
 
 ## Recovery
 

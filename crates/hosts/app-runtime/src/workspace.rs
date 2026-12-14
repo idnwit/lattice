@@ -182,9 +182,12 @@ impl Workspace {
                     .map_err(std::io::Error::other)
             })
             .ok()?;
-        if let Some(iid) = handled.last_placement_closed() {
-            // `None`: a scoped instance keeps running (IM-22).
-            drop(host.last_placement_closed(iid));
+        if let Some(iid) = handled.last_placement_closed()
+            && host.last_placement_closed(iid).is_err()
+        {
+            // The workspace commit already landed (WSR-19); reset the call
+            // so the failed instance close is reported rather than ignored.
+            return None;
         }
         Some(Bytes::from(handled.answer().encode()))
     }

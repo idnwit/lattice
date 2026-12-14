@@ -5,9 +5,7 @@ use std::num::NonZeroU64;
 
 use lattice_app_package::{InstanceMode, PackageId};
 use lattice_wasm_runtime::is_valid_app_id;
-use lattice_workspace::{
-    IDIR_MAX_APP_BYTES, IDIR_MAX_PACKAGE_BYTES, IDIR_MAX_PARAMS_BYTES, InstanceId,
-};
+use lattice_workspace::{IDIR_MAX_APP_BYTES, IDIR_MAX_PACKAGE_BYTES, InstanceId};
 use thiserror::Error;
 
 use crate::package::DesiredPackage;
@@ -33,8 +31,9 @@ impl CreationFact {
     /// # Errors
     ///
     /// [`CreationFactError`] when the mode is not `pane`, the application id
-    /// is not a canonical PM-7 id, the package id is not a PKR-4 id, or a
-    /// bounded field exceeds its directory bound.
+    /// is not a canonical PM-7 id, the package id is not a PKR-4 id, a
+    /// bounded field exceeds its directory bound, or v1 `params` is non-empty
+    /// (IDR-19).
     pub fn try_new(
         iid: InstanceId,
         app_id: String,
@@ -52,7 +51,7 @@ impl CreationFact {
         if PackageId::parse(&package_id).is_err() || package_id.len() > IDIR_MAX_PACKAGE_BYTES {
             return Err(CreationFactError);
         }
-        if params.len() > IDIR_MAX_PARAMS_BYTES {
+        if !params.is_empty() {
             return Err(CreationFactError);
         }
         Ok(Self {

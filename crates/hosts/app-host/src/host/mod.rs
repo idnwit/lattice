@@ -21,7 +21,7 @@ use lattice_workspace::{
 
 use crate::directory::{InstancePhase, instance_record};
 use crate::error::AppHostError;
-use crate::facts::CreationFactSink;
+use crate::facts::{CreationFact, CreationFactSink};
 use crate::package::{AppPackage, DesiredPackage, validate_package};
 use crate::reconcile::{Desired, ProjectId};
 use crate::slot::{InstanceShape, InstanceSlot};
@@ -48,6 +48,12 @@ pub struct AppHost {
     host_error: Option<AppHostError>,
     /// Durable store written before pane-mode fact changes (IDR-3, IDR-11).
     fact_sink: Option<Box<dyn CreationFactSink>>,
+    /// Stored facts awaiting restoration without a directory record yet
+    /// (IDR-15, IDR-17); preserved by later store writes.
+    pending_facts: BTreeMap<String, CreationFact>,
+    /// Last-placement closes whose store write or directory commit failed
+    /// and await retry.
+    pending_closes: BTreeSet<String>,
 }
 
 impl AppHost {
@@ -85,6 +91,8 @@ impl AppHost {
             directory_error: None,
             host_error: None,
             fact_sink: None,
+            pending_facts: BTreeMap::new(),
+            pending_closes: BTreeSet::new(),
         })
     }
 
@@ -157,8 +165,8 @@ impl AppHost {
             // No runner or stream exists yet; removing the slot keeps the
             // iid and capacity unconsumed, matching the unchanged directory.
             self.instances.remove(&key);
-            if persist_fact {
-                self.rollback_persisted_facts();
+            if persist_fact && let Err(rollback) = self.rollback_persisted_facts() {
+                return Err(rollback);
             }
             return Err(AppHostError::Owner(error));
         }
@@ -347,6 +355,22 @@ impl AppHost {
 
     fn directory_projection(&self) -> Node {
         self.directory_projection_with(None)
+    }
+
+    /// Projects the directory without `iid`, for a removal commit.
+    pub(super) fn directory_projection_without(&self, iid: &str) -> Node {
+        let entries = self
+            .instances
+            .iter()
+            .filter(|(key, _)| key.as_str() != iid)
+            .map(|(key, slot)| {
+                (
+                    key.clone(),
+                    instance_record(&slot.app_id, &slot.package_id, &slot.shape, slot.phase),
+                )
+            })
+            .collect();
+        Node::Map(entries)
     }
 
     /// Projects the directory, optionally as if one slot already carried one
