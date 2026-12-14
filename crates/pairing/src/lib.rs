@@ -19,3 +19,5 @@ pub use store::{CONFIG_FILE, load_config, save_config, upsert_and_save_config};
 
 #[cfg(test)]
 mod tests_relay;
+#[cfg(test)]
+mod tests_worker;

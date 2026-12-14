@@ -114,6 +114,9 @@ pub struct Config {
     name: Option<String>,
     chains: Vec<Chain>,
     relay: Option<SocketAddr>,
+    /// `Some` when a `[worker]` table is present, even an empty one
+    /// (PAIR-48).
+    project_roots: Option<Vec<String>>,
     peers: Vec<PeerPin>,
 }
 
@@ -133,6 +136,7 @@ impl Config {
             name,
             chains,
             relay: None,
+            project_roots: None,
             peers: Vec::new(),
         };
         config.validate()?;
@@ -164,6 +168,14 @@ impl Config {
     #[must_use]
     pub const fn relay(&self) -> Option<SocketAddr> {
         self.relay
+    }
+
+    /// The additional project roots of `[worker] project_roots`
+    /// (PAIR-43); empty when no `[worker]` table is present. They only add
+    /// to the home root (PAIR-45).
+    #[must_use]
+    pub fn project_roots(&self) -> &[String] {
+        self.project_roots.as_deref().unwrap_or(&[])
     }
 
     /// Pinned peers in configured order.
@@ -240,6 +252,9 @@ impl Config {
             relay: self.relay.map(|addr| RawRelay {
                 addr: format!("{RELAY_SCHEME}{addr}"),
             }),
+            worker: self.project_roots.as_ref().map(|roots| RawWorker {
+                project_roots: roots.clone(),
+            }),
             peers: self
                 .peers
                 .iter()
@@ -266,6 +281,17 @@ impl Config {
             return Err(PairingError::ConfigParse);
         }
         if self.role == Role::Deck && self.peers.iter().any(|peer| peer.addresses.is_empty()) {
+            return Err(PairingError::ConfigParse);
+        }
+        if self.role == Role::Deck && self.project_roots.is_some() {
+            return Err(PairingError::ConfigParse);
+        }
+        if self
+            .project_roots
+            .iter()
+            .flatten()
+            .any(|root| !std::path::Path::new(root).is_absolute())
+        {
             return Err(PairingError::ConfigParse);
         }
         Ok(())
@@ -300,6 +326,7 @@ impl Config {
             name: raw.node.name,
             chains,
             relay,
+            project_roots: raw.worker.map(|worker| worker.project_roots),
             peers,
         };
         config.validate()?;
@@ -329,6 +356,8 @@ struct RawConfig {
     node: RawNode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     relay: Option<RawRelay>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    worker: Option<RawWorker>,
     #[serde(default)]
     peers: Vec<RawPeer>,
 }
@@ -346,6 +375,13 @@ struct RawNode {
 #[serde(deny_unknown_fields)]
 struct RawRelay {
     addr: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawWorker {
+    #[serde(default)]
+    project_roots: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
