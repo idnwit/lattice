@@ -61,6 +61,8 @@ Every presentation rule is in `describe` and is tested without a window. Window 
 
 Draft keys are length-encoded lineages of node keys and widget variants. A submitted draft is cleared only after `Delivery::Accepted`. Disabled widgets draw at `DISABLED_OPACITY` and emit no input.
 
+The add-worker surface (`docs/specs/ui/09-add-worker.md`) renders the centered paste dialog and result surface over the shell. `AddWorkerDialogFrame::pending` shows the `state/waiting` bar and `pairing with worker…`, disables Add, and blocks duplicate submits; validation errors use the `state/error` square, text, and field border. The result status follows the live worker-rail `LinkState` through the FB-6 shape, hue, and status copy mapping, falling back to connecting until the rail carries the worker. The deck payload wraps inside a bounded scroll box. The rail `+`, first-run action, dialog close/Add, and result Copy/Done are focusable tab stops with keyboard activation, focus rings, and modal Tab containment; closing restores the replaced focus scope, falling back to the rail `+` when the replaced control disappeared. `Tab` outside the modal is handled by the view because GPUI 0.3 binds no default Tab chord. General chrome controls outside the add-worker surface are not yet tab stops.
+
 ## Status
 
-The `lattice-deck` binary (`bins/deck`) composes this view with `lattice-deck-session`. TBD: IME and cursor movement in `Input`, letter spacing, scrolling, panel widths, and a hairline token.
+The `lattice-deck` binary (`bins/deck`) composes this view with `lattice-deck-session`. TBD: inline Copy pending/done/failure feedback needs a host clipboard-outcome report (patterns.md › Inline action result); IME and cursor movement in `Input`, letter spacing, scrolling, panel widths, and a hairline token.

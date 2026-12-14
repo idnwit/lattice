@@ -522,6 +522,7 @@ fn model_error_codes_are_stable() {
             DeckInputError::InstanceNotLive,
             "deck.input_instance_not_live",
         ),
+        (DeckInputError::Busy, "deck.input_busy"),
     ] {
         assert_eq!(error.code(), want);
     }

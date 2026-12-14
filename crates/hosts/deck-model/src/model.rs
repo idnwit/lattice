@@ -108,10 +108,12 @@ pub(crate) enum AddWorkerState {
 }
 
 impl AddWorkerState {
-    fn frame(&self) -> AddWorkerFrame {
+    fn frame(&self, pending: bool) -> AddWorkerFrame {
         match self {
             Self::Closed => AddWorkerFrame::Closed,
-            Self::Dialog { error } => AddWorkerFrame::Dialog(AddWorkerDialogFrame::new(*error)),
+            Self::Dialog { error } => {
+                AddWorkerFrame::Dialog(AddWorkerDialogFrame::new(*error, pending))
+            }
             Self::Result {
                 worker,
                 worker_title,
@@ -131,6 +133,8 @@ pub struct DeckModel {
     workers: BTreeMap<WorkerId, WorkerModel>,
     active_worker: Option<WorkerId>,
     add_worker: AddWorkerState,
+    /// In-flight add-worker submission; survives close and reopen (AW-19..21).
+    add_worker_pending: bool,
 }
 
 impl DeckModel {
@@ -278,7 +282,7 @@ impl DeckModel {
             workspace,
             tools,
             status,
-            self.add_worker.frame(),
+            self.add_worker.frame(self.add_worker_pending),
         )
     }
 

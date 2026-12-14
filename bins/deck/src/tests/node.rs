@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{Entity, Modifiers, VisualTestContext};
 use lattice_deck_gpui::Delivery;
-use lattice_deck_model::{AddWorkerFrame, LinkPath, LinkState, ShellFrame};
+use lattice_deck_model::{AddWorkerFrame, ChromeInput, LinkPath, LinkState, ShellFrame};
 use lattice_link_contract::{Chain, NodeId, PeerAddr};
 use lattice_node::{LivePinError, NodeOptions, NodeRuntime, PeerStatus, StatusMap};
 use lattice_pairing::{
@@ -19,8 +19,8 @@ use lattice_reliable_quic::QuicConn;
 use tokio::sync::watch;
 
 use super::{
-    INCREMENT, counts, dialog_error, first_placement, open, open_dialog, shown, shown_count,
-    submit_payload, worker_of, worker_payload,
+    INCREMENT, chrome, counts, dialog_error, first_placement, open, open_dialog, send, shown,
+    shown_count, submit_payload, worker_of, worker_payload,
 };
 use crate::demo_worker::{NodeWorker, serve_node};
 use crate::host::DeckHost;
@@ -339,6 +339,9 @@ fn adding_a_worker_live_over_real_nodes_persists_applies_and_renders() {
     let saved = load_config(_dirs[0].path()).expect("saved config");
     assert_eq!(saved.peers().len(), 1, "case=one-pin");
     assert_eq!(saved.peers()[0].peer_id(), worker_peer, "case=pin-peer");
+    // The result surface overlays the workspace until the user dismisses it.
+    let (delivery, _) = send(&host, &mut cx, chrome(ChromeInput::CloseAddWorker));
+    assert_eq!(delivery, Delivery::Accepted, "case=close-result");
     wait("count-0", &host, &mut cx, counts("Count: 0"));
     let bounds = cx.debug_bounds(INCREMENT).expect("increment is rendered");
     cx.simulate_click(bounds.center(), Modifiers::none());

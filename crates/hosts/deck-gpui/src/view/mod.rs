@@ -1,5 +1,6 @@
 //! The GPUI deck view: owns the latest shell frame and device-local input drafts.
 
+mod add_worker;
 mod draft;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,6 +12,8 @@ use lattice_input_events::InputEvent;
 use lattice_workspace::InstanceId;
 
 use crate::render;
+use crate::render::SHELL_SCOPE;
+use add_worker::AddWorkerView;
 use draft::{DraftEdit, edit_draft};
 
 /// Host verdict on one emitted input.
@@ -50,6 +53,9 @@ pub struct DeckView {
     frame: ShellFrame,
     on_input: InputSink,
     inputs: Inputs,
+    add_worker_surface: AddWorkerView,
+    add_worker_return_focus: Option<String>,
+    initial_focus_done: bool,
 }
 
 impl DeckView {
@@ -59,6 +65,9 @@ impl DeckView {
             frame,
             on_input,
             inputs: Inputs::default(),
+            add_worker_surface: AddWorkerView::Closed,
+            add_worker_return_focus: None,
+            initial_focus_done: false,
         }
     }
 
@@ -112,11 +121,25 @@ impl DeckView {
             DraftEdit::Ignored => {}
         }
     }
+
+    /// Device-local focus scope for tests.
+    #[cfg(test)]
+    pub(crate) fn focused_scope(&self, window: &Window) -> Option<String> {
+        self.inputs.focused_scope(window)
+    }
 }
 
 impl Render for DeckView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.inputs.seen.clear();
+        self.advance_add_worker_view(window, cx);
+        if !self.initial_focus_done {
+            self.initial_focus_done = true;
+            if window.focused(cx).is_none() {
+                let handle = self.inputs.focus_handle(SHELL_SCOPE, cx);
+                handle.focus(window, cx);
+            }
+        }
         let element = render::shell(
             &self.frame,
             &mut render::Ui {
@@ -152,16 +175,37 @@ pub(crate) struct Inputs {
 }
 
 impl Inputs {
-    /// Focus handle and draft of the input at `scope`, marking it rendered.
-    pub(crate) fn field(&mut self, scope: &str, cx: &App) -> (FocusHandle, String) {
+    /// Current draft of `scope` without marking anything rendered.
+    pub(crate) fn draft(&self, scope: &str) -> Option<String> {
+        self.drafts.get(scope).cloned()
+    }
+
+    /// Focus handle of `scope`, marking it rendered.
+    pub(crate) fn focus_handle(&mut self, scope: &str, cx: &App) -> FocusHandle {
         self.seen.insert(scope.to_owned());
-        let handle = self
-            .focus
+        self.focus
             .entry(scope.to_owned())
             .or_insert_with(|| cx.focus_handle())
-            .clone();
+            .clone()
+    }
+
+    /// Tab-stop focus handle of `scope`, marking it rendered.
+    pub(crate) fn tab_stop_handle(&mut self, scope: &str, cx: &App) -> FocusHandle {
+        self.focus_handle(scope, cx).tab_stop(true)
+    }
+
+    /// Focus handle and draft of the input at `scope`, marking it rendered.
+    pub(crate) fn field(&mut self, scope: &str, cx: &App) -> (FocusHandle, String) {
+        let handle = self.focus_handle(scope, cx);
         let draft = self.drafts.get(scope).cloned().unwrap_or_default();
         (handle, draft)
+    }
+
+    /// Scope of the currently focused element among rendered inputs.
+    fn focused_scope(&self, window: &Window) -> Option<String> {
+        self.focus
+            .iter()
+            .find_map(|(scope, handle)| handle.is_focused(window).then(|| scope.clone()))
     }
 
     /// Drops drafts and handles of inputs the last frame did not render, which

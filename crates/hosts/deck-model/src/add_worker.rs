@@ -10,19 +10,27 @@ use crate::types::WorkerId;
 ///
 /// The error slot carries one opaque stable validation or config error code
 /// supplied by the host; the model never parses, produces, or interprets it.
+/// `pending` is device-local: it reflects the single in-flight submission,
+/// which survives closing and reopening the surface.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AddWorkerDialogFrame {
     error: Option<&'static str>,
+    pending: bool,
 }
 
 impl AddWorkerDialogFrame {
-    pub(crate) const fn new(error: Option<&'static str>) -> Self {
-        Self { error }
+    pub(crate) const fn new(error: Option<&'static str>, pending: bool) -> Self {
+        Self { error, pending }
     }
 
     /// Host-supplied stable error code of the last submission, if any.
     pub const fn error(&self) -> Option<&'static str> {
         self.error
+    }
+
+    /// Whether a submission is in flight and the dialog waits for its outcome.
+    pub const fn pending(&self) -> bool {
+        self.pending
     }
 }
 

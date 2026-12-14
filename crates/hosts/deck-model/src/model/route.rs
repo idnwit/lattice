@@ -87,8 +87,9 @@ impl DeckModel {
                 worker.focus = FocusContext::new(Some(placement_id.clone()), Some(instance));
             }
             // Opening and closing are device-local (FR-9) and mutate at once.
-            // Opening always resets to an idle dialog: both entries open the
-            // identical dialog (AW-3) and a reopen carries no stale error.
+            // Opening clears the last error but preserves an in-flight
+            // submission, so both entries open the identical dialog (AW-3)
+            // and a reopen while waiting keeps the waiting state (AW-21).
             ChromeInput::OpenAddWorker => {
                 self.add_worker = super::AddWorkerState::Dialog { error: None };
             }
@@ -98,11 +99,20 @@ impl DeckModel {
             // Submission and copy only route through to the host while their
             // surface is actually presented: the model never parses payloads,
             // never validates, and never mutates optimistically (AW-8 pins
-            // nothing until the host reports).
+            // nothing until the host reports). The first routed submission
+            // marks the in-flight state and clears any prior error; a second
+            // submit while in flight is refused even after close and reopen.
             ChromeInput::SubmitAddWorkerPayload { .. } => {
                 if !matches!(self.add_worker, super::AddWorkerState::Dialog { .. }) {
                     return Err(DeckInputError::UnknownChromeTarget);
                 }
+                if self.add_worker_pending {
+                    return Err(DeckInputError::Busy);
+                }
+                if let super::AddWorkerState::Dialog { error } = &mut self.add_worker {
+                    *error = None;
+                }
+                self.add_worker_pending = true;
             }
             ChromeInput::CopyAddWorkerDeckPayload => {
                 if !matches!(self.add_worker, super::AddWorkerState::Result { .. }) {

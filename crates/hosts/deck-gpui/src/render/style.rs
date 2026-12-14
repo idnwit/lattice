@@ -1,6 +1,9 @@
 //! Token-backed text, glyph, and layout helpers.
 
-use gpui::{Div, ElementId, FontWeight, ParentElement, Rgba, SharedString, Styled, div, px};
+use gpui::{
+    BoxShadow, Div, ElementId, FontWeight, ParentElement, Rgba, SharedString, StyleRefinement,
+    Styled, div, px,
+};
 
 use crate::describe::glyph::{Glyph, GlyphShape};
 use crate::tokens::{TypeStyle, color, icon, space, typo};
@@ -35,6 +38,18 @@ pub(crate) fn body(value: impl Into<SharedString>, hue: Rgba) -> Div {
     typed(value, typo::BODY, hue)
 }
 
+/// Body text in `hue` with an explicit weight, for component variants.
+pub(crate) fn body_weight(value: impl Into<SharedString>, hue: Rgba, weight: u16) -> Div {
+    typed(
+        value,
+        TypeStyle {
+            weight,
+            ..typo::BODY
+        },
+        hue,
+    )
+}
+
 /// Monospace metadata text.
 pub(crate) fn meta(value: impl Into<SharedString>) -> Div {
     typed(value, typo::MONO_META, color::FG_DIM)
@@ -53,6 +68,15 @@ pub(crate) fn hrow(gap: f32) -> Div {
 /// Element id of a scoped interactive element.
 pub(crate) fn element_id(scope: impl Into<SharedString>) -> ElementId {
     ElementId::Name(scope.into())
+}
+
+/// `focus.pane` ring of components.md: a 1px inset `accent` ring, no glow.
+pub(crate) fn focus_ring(style: StyleRefinement) -> StyleRefinement {
+    style.shadow(vec![
+        BoxShadow::new(px(0.0), px(0.0), color::ACCENT.into())
+            .spread_radius(px(HAIRLINE))
+            .inset(),
+    ])
 }
 
 /// State glyph: a drawn shape in its hue, so the state never rests on hue alone.

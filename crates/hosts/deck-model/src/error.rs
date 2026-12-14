@@ -67,6 +67,9 @@ pub enum DeckInputError {
     /// The chrome input names an unknown object.
     #[error("unknown chrome target")]
     UnknownChromeTarget,
+    /// The chrome surface already has an in-flight action and refuses more input.
+    #[error("chrome surface is busy")]
+    Busy,
     /// A view tree error observed while revalidating an input target.
     #[error("view tree target invalid: {0:?}")]
     Tree(ViewTreeError),
@@ -84,6 +87,7 @@ impl DeckInputError {
             Self::InstanceNotLive => "deck.input_instance_not_live",
             Self::InvalidEvent(_) => "deck.input_invalid_event",
             Self::UnknownChromeTarget => "deck.input_unknown_chrome_target",
+            Self::Busy => "deck.input_busy",
             Self::Tree(_) => "deck.input_invalid_tree",
         }
     }
