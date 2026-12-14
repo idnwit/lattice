@@ -4,11 +4,20 @@
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, sync_channel};
 
-use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext};
-use lattice_deck_model::{ChromeInput, DeckModel, ShellInput, ShellSurface, ViewerInput};
+use gpui::{
+    AppContext as _, ClipboardItem, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
+    TestAppContext, VisualTestContext,
+};
+use lattice_deck_model::{
+    ChromeInput, DeckModel, LinkPath, LinkState, ShellInput, ShellSurface, ViewerInput,
+    WorkerConfig,
+};
 use lattice_input_events::InputEvent;
 
-use crate::fixtures::{Fixture, apply_tree, demo_nodes, demo_with_field, iid, worker};
+use crate::fixtures::{Fixture, apply_tree, demo_nodes, demo_with_field, direct, iid, worker};
+use crate::render::FIRST_RUN_SCOPE;
+use crate::render::add_worker::{CLOSE_SCOPE, COPY_SCOPE, DONE_SCOPE, PASTE_SCOPE, SUBMIT_SCOPE};
+use crate::render::chrome::ADD_WORKER_OPEN_SCOPE;
 use crate::{DeckView, Delivery, SinkReply};
 
 /// Inputs a test can buffer before draining.
@@ -84,6 +93,33 @@ impl Harness {
 
     fn rendered(&mut self, selector: &'static str) -> bool {
         self.cx.debug_bounds(selector).is_some()
+    }
+
+    /// Sends a full key press (down then up), as keyboard activation needs.
+    fn press(&mut self, source: &'static str) {
+        let keystroke = Keystroke::parse(source).expect("valid test keystroke");
+        self.cx.simulate_event(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        self.cx.simulate_event(KeyUpEvent { keystroke });
+    }
+
+    fn focused_scope(&mut self) -> Option<String> {
+        let view = self.view.clone();
+        self.cx
+            .update(move |window, app| view.read(app).focused_scope(window))
+    }
+
+    fn set_link(&mut self, link: LinkState) {
+        let worker = worker();
+        self.model.update(&mut self.cx, |model, _| {
+            model
+                .set_link(&worker, link)
+                .expect("fixture worker exists");
+        });
+        self.sync();
     }
 
     fn drain(&self) -> Vec<ShellInput> {
@@ -234,6 +270,501 @@ fn chrome_clicks_select_workers_and_focus_placements() {
                 placement_id: "placement-0".to_owned()
             }),
         ]
+    );
+}
+
+fn chrome(input: ChromeInput) -> ShellInput {
+    ShellInput::Chrome(input)
+}
+
+#[test]
+fn the_rail_plus_entry_opens_the_paste_dialog() {
+    let mut harness = Harness::new(ready());
+    assert!(!harness.rendered("chrome:add-worker-field"));
+    harness.click("chrome:add-worker-open");
+    assert_eq!(
+        harness.drain(),
+        [chrome(ChromeInput::OpenAddWorker)],
+        "the rail + entry emits exactly OpenAddWorker"
+    );
+    assert!(
+        harness.rendered("chrome:add-worker-field"),
+        "the reply frame carries the open dialog"
+    );
+}
+
+#[test]
+fn typing_and_enter_in_the_paste_field_submits_the_payload() {
+    let mut harness = Harness::new(ready());
+    harness.click("chrome:add-worker-open");
+    harness.click("chrome:add-worker-field");
+    harness.cx.simulate_input("{\"version\":1}");
+    harness.cx.simulate_keystrokes("enter");
+    assert_eq!(
+        harness.drain().last(),
+        Some(&chrome(ChromeInput::SubmitAddWorkerPayload {
+            payload: "{\"version\":1}".to_owned()
+        }))
+    );
+}
+
+#[test]
+fn the_add_button_submits_the_current_draft() {
+    let mut harness = Harness::new(ready());
+    harness.click("chrome:add-worker-open");
+    harness.click("chrome:add-worker-field");
+    harness.cx.simulate_input("payload");
+    harness.click("chrome:add-worker-submit");
+    assert_eq!(
+        harness.drain().last(),
+        Some(&chrome(ChromeInput::SubmitAddWorkerPayload {
+            payload: "payload".to_owned()
+        }))
+    );
+}
+
+#[test]
+fn escape_and_the_close_chip_close_the_dialog() {
+    let mut harness = Harness::new(ready());
+    harness.click("chrome:add-worker-open");
+    harness.cx.simulate_keystrokes("escape");
+    assert_eq!(
+        harness.drain().last(),
+        Some(&chrome(ChromeInput::CloseAddWorker))
+    );
+    assert!(!harness.rendered("chrome:add-worker-field"));
+    harness.click("chrome:add-worker-open");
+    harness.click("chrome:add-worker-close");
+    assert_eq!(
+        harness.drain().last(),
+        Some(&chrome(ChromeInput::CloseAddWorker))
+    );
+    assert!(!harness.rendered("chrome:add-worker-field"));
+}
+
+#[test]
+fn the_result_surface_copy_and_done_emit_their_chrome_inputs() {
+    let mut harness = Harness::new(ready());
+    harness.click("chrome:add-worker-open");
+    harness.model.update(&mut harness.cx, |model, _| {
+        model.report_add_worker_pinned(worker(), "b1", "{\"version\":1,\"deck\":true}");
+    });
+    harness.sync();
+    assert!(harness.rendered("chrome:add-worker-copy"));
+    assert!(harness.rendered("chrome:add-worker-done"));
+    assert!(harness.rendered("chrome:add-worker-payload"));
+    assert!(harness.rendered("chrome:add-worker-result:connected"));
+    assert!(!harness.rendered("chrome:add-worker-field"));
+    harness.click("chrome:add-worker-copy");
+    harness.click("chrome:add-worker-done");
+    let inputs = harness.drain();
+    assert_eq!(
+        inputs[inputs.len() - 2..],
+        [
+            chrome(ChromeInput::CopyAddWorkerDeckPayload),
+            chrome(ChromeInput::CloseAddWorker),
+        ]
+    );
+    assert!(!harness.rendered("chrome:add-worker-copy"));
+}
+
+#[test]
+fn a_reported_error_keeps_the_dialog_open() {
+    let mut harness = Harness::new(ready());
+    harness.click("chrome:add-worker-open");
+    harness.model.update(&mut harness.cx, |model, _| {
+        model.report_add_worker_error("pair.peer_mismatch");
+    });
+    harness.sync();
+    assert!(
+        harness.rendered("chrome:add-worker-field"),
+        "AW-8: an invalid submission pins nothing and keeps the dialog open"
+    );
+    assert!(harness.rendered("chrome:add-worker-error"));
+    assert!(harness.rendered("chrome:add-worker-error-glyph"));
+    assert!(!harness.rendered("chrome:add-worker-pending"));
+    assert!(!harness.rendered("chrome:add-worker-pending-glyph"));
+}
+
+#[test]
+fn the_paste_chord_appends_clipboard_text_to_the_draft() {
+    let mut harness = Harness::new(ready());
+    harness
+        .cx
+        .write_to_clipboard(ClipboardItem::new_string("{\"version\":1}\n".to_owned()));
+    harness.click("chrome:add-worker-open");
+    harness.cx.simulate_keystrokes("ctrl-v");
+    harness.cx.simulate_keystrokes("enter");
+    assert_eq!(
+        harness.drain().last(),
+        Some(&chrome(ChromeInput::SubmitAddWorkerPayload {
+            payload: "{\"version\":1}\n".to_owned()
+        }))
+    );
+}
+
+#[test]
+fn the_overlay_blocks_background_clicks_while_open() {
+    let mut harness = Harness::new(ready());
+    harness.click("chrome:add-worker-open");
+    harness.click("chrome:add-worker-open");
+    assert_eq!(
+        harness.drain(),
+        [chrome(ChromeInput::OpenAddWorker)],
+        "the second click lands on the occluding overlay, not the rail entry"
+    );
+}
+
+#[test]
+fn a_host_error_after_submit_keeps_the_pasted_draft() {
+    let mut harness = Harness::new(ready());
+    harness.click("chrome:add-worker-open");
+    harness.cx.simulate_input("payload");
+    harness.cx.simulate_keystrokes("enter");
+    harness.model.update(&mut harness.cx, |model, _| {
+        model.report_add_worker_error("pair.peer_mismatch");
+    });
+    harness.sync();
+    harness.cx.simulate_keystrokes("enter");
+    let inputs = harness.drain();
+    assert_eq!(
+        inputs[inputs.len() - 2..],
+        [
+            chrome(ChromeInput::SubmitAddWorkerPayload {
+                payload: "payload".to_owned()
+            }),
+            chrome(ChromeInput::SubmitAddWorkerPayload {
+                payload: "payload".to_owned()
+            }),
+        ]
+    );
+}
+
+#[test]
+fn escape_closes_the_result_surface_without_a_text_field() {
+    let mut harness = Harness::new(ready());
+    harness.click("chrome:add-worker-open");
+    harness.model.update(&mut harness.cx, |model, _| {
+        model.report_add_worker_pinned(worker(), "b1", "{}".to_owned());
+    });
+    harness.sync();
+    harness.cx.simulate_keystrokes("escape");
+    assert_eq!(
+        harness.drain().last(),
+        Some(&chrome(ChromeInput::CloseAddWorker))
+    );
+    assert!(!harness.rendered("chrome:add-worker-copy"));
+}
+
+#[test]
+fn the_first_run_empty_state_offers_the_same_dialog_entry() {
+    let fixture = Fixture {
+        model: lattice_deck_model::DeckModel::default(),
+    };
+    let mut harness = Harness::new(fixture);
+    assert!(harness.rendered("chrome:first-run-add-worker"));
+    harness.click("chrome:first-run-add-worker");
+    assert_eq!(
+        harness.drain(),
+        [chrome(ChromeInput::OpenAddWorker)],
+        "AW-3: both entries open the identical dialog through one command"
+    );
+    assert!(harness.rendered("chrome:add-worker-field"));
+}
+
+#[test]
+fn a_pinned_worker_never_shows_the_first_run_state() {
+    let mut harness = Harness::new(ready());
+    assert!(
+        !harness.rendered("chrome:first-run-add-worker"),
+        "AW-4: with one worker pinned the rail + is the only entry"
+    );
+    assert!(harness.rendered("chrome:add-worker-open"));
+}
+
+#[test]
+fn pending_dialog_waits_and_refuses_duplicate_submits() {
+    let mut harness = Harness::new(ready());
+    harness.click("chrome:add-worker-open");
+    assert_eq!(harness.drain(), [chrome(ChromeInput::OpenAddWorker)]);
+    harness.click("chrome:add-worker-field");
+    harness.cx.simulate_input("payload");
+    harness.click("chrome:add-worker-submit");
+    assert!(harness.rendered("chrome:add-worker-pending"));
+    assert!(harness.rendered("chrome:add-worker-pending-glyph"));
+    assert!(!harness.rendered("chrome:add-worker-error"));
+    assert_eq!(harness.focused_scope().as_deref(), Some(PASTE_SCOPE));
+    harness.cx.simulate_keystrokes("enter");
+    harness.click("chrome:add-worker-submit");
+    assert_eq!(
+        harness.drain(),
+        [chrome(ChromeInput::SubmitAddWorkerPayload {
+            payload: "payload".to_owned()
+        })]
+    );
+}
+
+#[test]
+fn host_error_clears_pending_and_renders_failed_status() {
+    let mut harness = Harness::new(ready());
+    harness.click("chrome:add-worker-open");
+    assert_eq!(harness.drain(), [chrome(ChromeInput::OpenAddWorker)]);
+    harness.click("chrome:add-worker-field");
+    harness.cx.simulate_input("payload");
+    harness.click("chrome:add-worker-submit");
+    harness.model.update(&mut harness.cx, |model, _| {
+        model.report_add_worker_error("pair.peer_mismatch");
+    });
+    harness.sync();
+    assert!(harness.rendered("chrome:add-worker-field"));
+    assert!(harness.rendered("chrome:add-worker-error"));
+    assert!(harness.rendered("chrome:add-worker-error-glyph"));
+    assert!(!harness.rendered("chrome:add-worker-pending"));
+    assert!(!harness.rendered("chrome:add-worker-pending-glyph"));
+    harness.cx.simulate_keystrokes("enter");
+    let submits: Vec<_> = harness
+        .drain()
+        .into_iter()
+        .filter(|input| {
+            matches!(
+                input,
+                ShellInput::Chrome(ChromeInput::SubmitAddWorkerPayload { .. })
+            )
+        })
+        .collect();
+    assert_eq!(
+        submits,
+        [
+            chrome(ChromeInput::SubmitAddWorkerPayload {
+                payload: "payload".to_owned()
+            }),
+            chrome(ChromeInput::SubmitAddWorkerPayload {
+                payload: "payload".to_owned()
+            }),
+        ]
+    );
+}
+
+#[test]
+fn result_status_tracks_live_link_transitions() {
+    let mut harness = Harness::new(ready());
+    harness.click("chrome:add-worker-open");
+    harness.model.update(&mut harness.cx, |model, _| {
+        model.report_add_worker_pinned(worker(), "b1", "{\"version\":1,\"deck\":true}");
+    });
+    harness.sync();
+    assert!(harness.rendered("chrome:add-worker-result:connected"));
+    harness.set_link(LinkState::Stalled {
+        path: LinkPath::Direct,
+    });
+    assert!(harness.rendered("chrome:add-worker-result:stalled"));
+    assert!(!harness.rendered("chrome:add-worker-result:connected"));
+    harness.set_link(LinkState::Offline {
+        code: "reliable.unreachable",
+    });
+    assert!(harness.rendered("chrome:add-worker-result:offline"));
+    harness.set_link(LinkState::Connecting);
+    assert!(harness.rendered("chrome:add-worker-result:connecting"));
+}
+
+#[test]
+fn closing_restores_the_previously_focused_scope() {
+    let mut harness = Harness::new(ready());
+    harness.click("chrome:add-worker-open");
+    assert_eq!(harness.focused_scope().as_deref(), Some(PASTE_SCOPE));
+    harness.cx.simulate_keystrokes("escape");
+    assert!(!harness.rendered("chrome:add-worker-field"));
+    assert_eq!(
+        harness.focused_scope().as_deref(),
+        Some(ADD_WORKER_OPEN_SCOPE)
+    );
+}
+
+#[test]
+fn modal_tab_cycles_only_dialog_controls() {
+    let mut harness = Harness::new(ready());
+    harness.click("chrome:add-worker-open");
+    assert_eq!(harness.focused_scope().as_deref(), Some(PASTE_SCOPE));
+    harness.cx.simulate_keystrokes("tab");
+    assert_eq!(harness.focused_scope().as_deref(), Some(SUBMIT_SCOPE));
+    harness.cx.simulate_keystrokes("tab");
+    assert_eq!(harness.focused_scope().as_deref(), Some(CLOSE_SCOPE));
+    harness.cx.simulate_keystrokes("tab");
+    assert_eq!(harness.focused_scope().as_deref(), Some(PASTE_SCOPE));
+    harness.cx.simulate_keystrokes("shift-tab");
+    assert_eq!(harness.focused_scope().as_deref(), Some(CLOSE_SCOPE));
+    harness.cx.simulate_keystrokes("shift-tab");
+    assert_eq!(harness.focused_scope().as_deref(), Some(SUBMIT_SCOPE));
+}
+
+#[test]
+fn keyboard_activates_the_dialog_close_chip() {
+    let mut harness = Harness::new(ready());
+    harness.click("chrome:add-worker-open");
+    harness.drain();
+    harness.cx.simulate_keystrokes("shift-tab");
+    assert_eq!(harness.focused_scope().as_deref(), Some(CLOSE_SCOPE));
+    harness.press("enter");
+    assert_eq!(harness.drain(), [chrome(ChromeInput::CloseAddWorker)]);
+    assert!(!harness.rendered("chrome:add-worker-field"));
+    assert_eq!(
+        harness.focused_scope().as_deref(),
+        Some(ADD_WORKER_OPEN_SCOPE)
+    );
+}
+
+#[test]
+fn keyboard_reaches_and_activates_add_worker_controls() {
+    let mut harness = Harness::new(ready());
+    harness.cx.simulate_keystrokes("tab");
+    assert_eq!(
+        harness.focused_scope().as_deref(),
+        Some(ADD_WORKER_OPEN_SCOPE)
+    );
+    harness.press("enter");
+    assert_eq!(harness.drain(), [chrome(ChromeInput::OpenAddWorker)]);
+    assert!(harness.rendered("chrome:add-worker-field"));
+    assert_eq!(harness.focused_scope().as_deref(), Some(PASTE_SCOPE));
+    harness.cx.simulate_input("payload");
+    harness.cx.simulate_keystrokes("tab");
+    assert_eq!(harness.focused_scope().as_deref(), Some(SUBMIT_SCOPE));
+    harness.press("enter");
+    assert_eq!(
+        harness.drain(),
+        [chrome(ChromeInput::SubmitAddWorkerPayload {
+            payload: "payload".to_owned()
+        })]
+    );
+    harness.model.update(&mut harness.cx, |model, _| {
+        model.report_add_worker_pinned(worker(), "b1", "{\"version\":1}");
+    });
+    harness.sync();
+    assert_eq!(harness.focused_scope().as_deref(), Some(COPY_SCOPE));
+    harness.press("enter");
+    assert_eq!(
+        harness.drain(),
+        [chrome(ChromeInput::CopyAddWorkerDeckPayload)]
+    );
+    harness.cx.simulate_keystrokes("tab");
+    assert_eq!(harness.focused_scope().as_deref(), Some(DONE_SCOPE));
+    harness.press("space");
+    assert_eq!(harness.drain(), [chrome(ChromeInput::CloseAddWorker)]);
+    assert_eq!(
+        harness.focused_scope().as_deref(),
+        Some(ADD_WORKER_OPEN_SCOPE)
+    );
+}
+
+#[test]
+fn first_run_keyboard_path_opens_dialog_and_restores_focus() {
+    let fixture = Fixture {
+        model: DeckModel::default(),
+    };
+    let mut harness = Harness::new(fixture);
+    harness.cx.simulate_keystrokes("tab");
+    assert_eq!(
+        harness.focused_scope().as_deref(),
+        Some(ADD_WORKER_OPEN_SCOPE)
+    );
+    harness.cx.simulate_keystrokes("tab");
+    assert_eq!(harness.focused_scope().as_deref(), Some(FIRST_RUN_SCOPE));
+    harness.press("enter");
+    assert_eq!(harness.drain(), [chrome(ChromeInput::OpenAddWorker)]);
+    assert!(harness.rendered("chrome:add-worker-field"));
+    assert_eq!(harness.focused_scope().as_deref(), Some(PASTE_SCOPE));
+    harness.cx.simulate_keystrokes("escape");
+    assert_eq!(harness.focused_scope().as_deref(), Some(FIRST_RUN_SCOPE));
+    assert!(!harness.rendered("chrome:add-worker-field"));
+}
+
+#[test]
+fn closing_result_after_first_run_disappears_falls_back_to_rail() {
+    let fixture = Fixture {
+        model: DeckModel::default(),
+    };
+    let mut harness = Harness::new(fixture);
+    harness.click("chrome:first-run-add-worker");
+    assert_eq!(harness.drain(), [chrome(ChromeInput::OpenAddWorker)]);
+    assert_eq!(harness.focused_scope().as_deref(), Some(PASTE_SCOPE));
+    harness.model.update(&mut harness.cx, |model, _| {
+        model.upsert_worker(WorkerConfig::new(worker(), "b1", direct()));
+        model.report_add_worker_pinned(worker(), "b1", "{}".to_owned());
+    });
+    harness.sync();
+    assert!(!harness.rendered("chrome:first-run-add-worker"));
+    assert_eq!(harness.focused_scope().as_deref(), Some(COPY_SCOPE));
+    harness.click("chrome:add-worker-done");
+    assert_eq!(
+        harness.focused_scope().as_deref(),
+        Some(ADD_WORKER_OPEN_SCOPE),
+        "missing first-run restore target falls back to the rail + entry"
+    );
+}
+
+#[test]
+fn reopen_while_pending_keeps_waiting_state_and_blocks_submit() {
+    let mut harness = Harness::new(ready());
+    harness.click("chrome:add-worker-open");
+    harness.drain();
+    harness.click("chrome:add-worker-field");
+    harness.cx.simulate_input("first");
+    harness.cx.simulate_keystrokes("enter");
+    assert!(harness.rendered("chrome:add-worker-pending"));
+    harness.cx.simulate_keystrokes("escape");
+    assert!(!harness.rendered("chrome:add-worker-field"));
+    harness.drain();
+    harness.click("chrome:add-worker-open");
+    assert_eq!(harness.drain(), [chrome(ChromeInput::OpenAddWorker)]);
+    assert!(harness.rendered("chrome:add-worker-pending"));
+    assert!(harness.rendered("chrome:add-worker-pending-glyph"));
+    harness.cx.simulate_keystrokes("enter");
+    harness.click("chrome:add-worker-submit");
+    assert!(harness.drain().is_empty(), "duplicate submit stays refused");
+}
+
+#[test]
+fn draft_clears_after_successful_pin_and_reopen() {
+    let mut harness = Harness::new(ready());
+    harness.click("chrome:add-worker-open");
+    assert_eq!(harness.drain(), [chrome(ChromeInput::OpenAddWorker)]);
+    harness.click("chrome:add-worker-field");
+    harness.cx.simulate_input("payload");
+    harness.click("chrome:add-worker-submit");
+    harness.model.update(&mut harness.cx, |model, _| {
+        model.report_add_worker_pinned(worker(), "b1", "{\"version\":1}");
+    });
+    harness.sync();
+    assert!(harness.rendered("chrome:add-worker-payload"));
+    harness.click("chrome:add-worker-done");
+    harness.drain();
+    harness.click("chrome:add-worker-open");
+    harness.drain();
+    assert_eq!(harness.focused_scope().as_deref(), Some(PASTE_SCOPE));
+    harness.press("enter");
+    assert_eq!(
+        harness.drain(),
+        [chrome(ChromeInput::SubmitAddWorkerPayload {
+            payload: String::new()
+        })]
+    );
+}
+
+#[test]
+fn alt_enter_is_ignored_in_the_add_worker_paste_field() {
+    let mut harness = Harness::new(ready());
+    harness.click("chrome:add-worker-open");
+    harness.drain();
+    harness.click("chrome:add-worker-field");
+    harness.cx.simulate_input("payload");
+    harness.cx.simulate_keystrokes("alt-enter");
+    assert!(harness.drain().is_empty());
+    assert!(harness.rendered("chrome:add-worker-field"));
+    harness.cx.simulate_keystrokes("enter");
+    assert_eq!(
+        harness.drain(),
+        [chrome(ChromeInput::SubmitAddWorkerPayload {
+            payload: "payload".to_owned()
+        })]
     );
 }
 

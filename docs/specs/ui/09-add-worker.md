@@ -49,8 +49,22 @@ sequenceDiagram
 - AW-18: When the restoring write of PAIR-54 fails, the dialog stays open with `config.io`.
 - TBD: what is the exact result-surface copy?
 
+## Waiting state
+
+- AW-19: A submission in flight puts the dialog in the waiting state.
+- AW-20: The waiting state disables the submit action and refuses further submissions.
+- AW-21: Reopening resets any error but keeps the waiting state while a submission is in flight, including one started before closing.
+
+## Keyboard and focus
+
+- AW-22: Every add-worker control is focusable and activates from the keyboard.
+- AW-23: Opening the add-worker surface moves keyboard focus into it.
+- AW-24: Tab and Shift-Tab keep keyboard focus inside the open surface.
+- AW-25: Closing the surface restores the focus it replaced.
+
 ## Open questions
 
 - TBD: what does the surface show when dialing the new worker fails, and what is its copy?
 - TBD: what does the add-worker surface show when the deck config is missing or unreadable?
 - TBD: is there a chrome chord for opening the add-worker dialog?
+- TBD: how does the result surface present copy pending, done, and failure?

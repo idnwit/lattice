@@ -3,6 +3,7 @@
 //! Every presentation decision of the specs lives here, so it is testable
 //! without a window; `render` only turns descriptions into GPUI elements.
 
+pub(crate) mod add_worker;
 pub(crate) mod glyph;
 pub(crate) mod notice;
 pub(crate) mod pane;

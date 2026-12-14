@@ -123,7 +123,10 @@ fn zero_worker_shell_opens_dialog() {
         .expect("open routes without workers");
     assert_eq!(routed, InputRoute::Chrome(ChromeInput::OpenAddWorker));
     match add_worker_frame(&model) {
-        AddWorkerFrame::Dialog(dialog) => assert_eq!(dialog.error(), None),
+        AddWorkerFrame::Dialog(dialog) => {
+            assert_eq!(dialog.error(), None);
+            assert!(!dialog.pending());
+        }
         other => panic!("expected idle dialog, got {other:?}"),
     }
     // Opening pinned nothing.
@@ -142,18 +145,20 @@ fn reopen_shares_one_idle_dialog() {
     let reopened = add_worker_frame(&model);
     assert_ne!(errored, reopened);
     match reopened {
-        AddWorkerFrame::Dialog(dialog) => assert_eq!(dialog.error(), None),
+        AddWorkerFrame::Dialog(dialog) => {
+            assert_eq!(dialog.error(), None);
+            assert!(!dialog.pending());
+        }
         other => panic!("expected idle dialog, got {other:?}"),
     }
 }
 
-/// AW-8: the submit input itself routes through without optimistic mutation —
-/// the dialog neither closes nor pins anything, whatever the payload bytes.
+/// AW-8: routing a submit marks the dialog pending without closing it,
+/// pinning anything, or interpreting the payload bytes.
 #[test]
-fn submit_routes_through_without_mutation() {
+fn submit_routes_through_and_marks_dialog_pending() {
     let mut model = DeckModel::default();
     open(&mut model);
-    let before = add_worker_frame(&model);
     let submit = ChromeInput::SubmitAddWorkerPayload {
         payload: "not a pairing payload".to_owned(),
     };
@@ -161,9 +166,242 @@ fn submit_routes_through_without_mutation() {
         .route_input(chrome(submit.clone()))
         .expect("submit routes");
     assert_eq!(routed, InputRoute::Chrome(submit));
-    // Dialog unchanged and still open; no worker appeared in the model.
-    assert_eq!(add_worker_frame(&model), before);
+    match add_worker_frame(&model) {
+        AddWorkerFrame::Dialog(dialog) => {
+            assert_eq!(dialog.error(), None);
+            assert!(dialog.pending(), "case=submit_sets_pending");
+        }
+        other => panic!("expected pending dialog, got {other:?}"),
+    }
     assert!(model.shell_frame().workers().is_empty());
+}
+
+/// At most one add-worker submission is in flight: a second submit while
+/// pending is refused and leaves the pending dialog untouched.
+#[test]
+fn duplicate_submit_while_pending_is_refused() {
+    let mut model = DeckModel::default();
+    open(&mut model);
+    let submit = ChromeInput::SubmitAddWorkerPayload {
+        payload: "payload".to_owned(),
+    };
+    model
+        .route_input(chrome(submit.clone()))
+        .expect("first submit routes");
+    let before = add_worker_frame(&model);
+    assert_eq!(
+        model.route_input(chrome(submit)),
+        Err(crate::DeckInputError::Busy),
+        "case=duplicate_submit_while_pending"
+    );
+    assert_eq!(add_worker_frame(&model), before);
+}
+
+/// A host error clears pending and carries the opaque code; a later submit
+/// clears the stale error and marks pending again.
+#[test]
+fn error_clears_pending_and_resubmit_clears_error() {
+    let mut model = DeckModel::default();
+    open(&mut model);
+    model
+        .route_input(chrome(ChromeInput::SubmitAddWorkerPayload {
+            payload: "first".to_owned(),
+        }))
+        .expect("submit routes");
+    model.report_add_worker_error("pair.json");
+    match add_worker_frame(&model) {
+        AddWorkerFrame::Dialog(dialog) => {
+            assert_eq!(dialog.error(), Some("pair.json"));
+            assert!(!dialog.pending(), "case=error_clears_pending");
+        }
+        other => panic!("expected errored dialog, got {other:?}"),
+    }
+    model
+        .route_input(chrome(ChromeInput::SubmitAddWorkerPayload {
+            payload: "second".to_owned(),
+        }))
+        .expect("resubmit after error routes");
+    match add_worker_frame(&model) {
+        AddWorkerFrame::Dialog(dialog) => {
+            assert_eq!(dialog.error(), None);
+            assert!(dialog.pending(), "case=resubmit_sets_pending");
+        }
+        other => panic!("expected pending dialog, got {other:?}"),
+    }
+}
+
+/// A pinned outcome replaces the pending dialog and clears the pending state
+/// with the dialog surface.
+#[test]
+fn pinned_outcome_replaces_pending_dialog() {
+    let mut model = DeckModel::default();
+    open(&mut model);
+    model
+        .route_input(chrome(ChromeInput::SubmitAddWorkerPayload {
+            payload: "payload".to_owned(),
+        }))
+        .expect("submit routes");
+    assert!(matches!(
+        add_worker_frame(&model),
+        AddWorkerFrame::Dialog(dialog) if dialog.pending()
+    ));
+    report_pinned(&mut model);
+    match add_worker_frame(&model) {
+        AddWorkerFrame::Result(result) => {
+            assert_eq!(result.worker_title(), "build-02");
+        }
+        other => panic!("expected result surface, got {other:?}"),
+    }
+}
+
+/// AW-21: closing and reopening while a submission is in flight preserves
+/// the waiting state and still refuses a second submit.
+#[test]
+fn reopen_preserves_in_flight_submission() {
+    let mut model = DeckModel::default();
+    open(&mut model);
+    let submit = ChromeInput::SubmitAddWorkerPayload {
+        payload: "first".to_owned(),
+    };
+    model
+        .route_input(chrome(submit.clone()))
+        .expect("first submit routes");
+    model
+        .route_input(chrome(ChromeInput::CloseAddWorker))
+        .expect("close routes");
+    open(&mut model);
+    match add_worker_frame(&model) {
+        AddWorkerFrame::Dialog(dialog) => {
+            assert_eq!(dialog.error(), None);
+            assert!(dialog.pending(), "case=reopen_keeps_pending");
+        }
+        other => panic!("expected pending dialog, got {other:?}"),
+    }
+    assert_eq!(
+        model.route_input(chrome(submit)),
+        Err(crate::DeckInputError::Busy),
+        "case=duplicate_submit_after_reopen"
+    );
+}
+
+/// Reopening after a visible error clears the error and the cleared in-flight
+/// state allows a new submission.
+#[test]
+fn reopen_after_error_clears_error_and_unblocks_submit() {
+    let mut model = DeckModel::default();
+    open(&mut model);
+    model
+        .route_input(chrome(ChromeInput::SubmitAddWorkerPayload {
+            payload: "first".to_owned(),
+        }))
+        .expect("first submit routes");
+    model.report_add_worker_error("pair.json");
+    model
+        .route_input(chrome(ChromeInput::CloseAddWorker))
+        .expect("close routes");
+    open(&mut model);
+    match add_worker_frame(&model) {
+        AddWorkerFrame::Dialog(dialog) => {
+            assert_eq!(dialog.error(), None);
+            assert!(!dialog.pending(), "case=error_cleared_in_flight");
+        }
+        other => panic!("expected idle dialog, got {other:?}"),
+    }
+    model
+        .route_input(chrome(ChromeInput::SubmitAddWorkerPayload {
+            payload: "second".to_owned(),
+        }))
+        .expect("submit after error routes");
+}
+
+/// A late error reported after close and reopen sets the error on the visible
+/// dialog and clears the in-flight submission.
+#[test]
+fn late_error_after_reopen_sets_error_and_clears_in_flight() {
+    let mut model = DeckModel::default();
+    open(&mut model);
+    model
+        .route_input(chrome(ChromeInput::SubmitAddWorkerPayload {
+            payload: "first".to_owned(),
+        }))
+        .expect("submit routes");
+    model
+        .route_input(chrome(ChromeInput::CloseAddWorker))
+        .expect("close routes");
+    open(&mut model);
+    model.report_add_worker_error("pair.peer_mismatch");
+    match add_worker_frame(&model) {
+        AddWorkerFrame::Dialog(dialog) => {
+            assert_eq!(dialog.error(), Some("pair.peer_mismatch"));
+            assert!(!dialog.pending(), "case=late_error_clears_pending");
+        }
+        other => panic!("expected dialog, got {other:?}"),
+    }
+}
+
+/// A late error reported while closed is dropped without mutating the closed
+/// surface, and reopening shows an idle dialog because in-flight cleared.
+#[test]
+fn late_error_while_closed_is_dropped_then_reopens_idle() {
+    let mut model = DeckModel::default();
+    open(&mut model);
+    model
+        .route_input(chrome(ChromeInput::SubmitAddWorkerPayload {
+            payload: "first".to_owned(),
+        }))
+        .expect("submit routes");
+    model
+        .route_input(chrome(ChromeInput::CloseAddWorker))
+        .expect("close routes");
+    model.report_add_worker_error("pair.peer_mismatch");
+    assert_eq!(add_worker_frame(&model), AddWorkerFrame::Closed);
+    open(&mut model);
+    match add_worker_frame(&model) {
+        AddWorkerFrame::Dialog(dialog) => {
+            assert_eq!(dialog.error(), None);
+            assert!(!dialog.pending(), "case=closed_error_clears_in_flight");
+        }
+        other => panic!("expected idle dialog, got {other:?}"),
+    }
+    model
+        .route_input(chrome(ChromeInput::SubmitAddWorkerPayload {
+            payload: "second".to_owned(),
+        }))
+        .expect("submit after dropped error routes");
+}
+
+/// A pinned report while closed opens the result surface and clears in-flight,
+/// so opening from the result yields an idle, submittable dialog.
+#[test]
+fn late_pinned_while_closed_opens_result_and_clears_in_flight() {
+    let mut model = DeckModel::default();
+    open(&mut model);
+    model
+        .route_input(chrome(ChromeInput::SubmitAddWorkerPayload {
+            payload: "first".to_owned(),
+        }))
+        .expect("submit routes");
+    model
+        .route_input(chrome(ChromeInput::CloseAddWorker))
+        .expect("close routes");
+    report_pinned(&mut model);
+    assert!(matches!(
+        add_worker_frame(&model),
+        AddWorkerFrame::Result(_)
+    ));
+    open(&mut model);
+    match add_worker_frame(&model) {
+        AddWorkerFrame::Dialog(dialog) => {
+            assert_eq!(dialog.error(), None);
+            assert!(!dialog.pending(), "case=pin_clears_in_flight");
+        }
+        other => panic!("expected idle dialog, got {other:?}"),
+    }
+    model
+        .route_input(chrome(ChromeInput::SubmitAddWorkerPayload {
+            payload: "second".to_owned(),
+        }))
+        .expect("submit after pin routes");
 }
 
 /// The copy input routes through as a chrome command without mutation.
@@ -193,6 +431,7 @@ fn host_error_keeps_dialog_open_with_opaque_code() {
     match add_worker_frame(&model) {
         AddWorkerFrame::Dialog(dialog) => {
             assert_eq!(dialog.error(), Some("pairing.validation_class"));
+            assert!(!dialog.pending());
         }
         other => panic!("expected dialog, got {other:?}"),
     }
@@ -200,6 +439,7 @@ fn host_error_keeps_dialog_open_with_opaque_code() {
     match add_worker_frame(&model) {
         AddWorkerFrame::Dialog(dialog) => {
             assert_eq!(dialog.error(), Some("deck.config_write"));
+            assert!(!dialog.pending());
         }
         other => panic!("expected dialog, got {other:?}"),
     }
@@ -369,7 +609,10 @@ fn open_from_result_resets_to_idle_dialog() {
     ));
     open(&mut model);
     match add_worker_frame(&model) {
-        AddWorkerFrame::Dialog(dialog) => assert_eq!(dialog.error(), None),
+        AddWorkerFrame::Dialog(dialog) => {
+            assert_eq!(dialog.error(), None);
+            assert!(!dialog.pending());
+        }
         other => panic!("expected idle dialog, got {other:?}"),
     }
 }

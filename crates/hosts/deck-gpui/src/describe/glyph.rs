@@ -49,6 +49,14 @@ pub(crate) fn failed_glyph() -> Glyph {
     }
 }
 
+/// Waiting bar in the `waiting` state token (patterns.md › Inline action result).
+pub(crate) fn waiting_glyph() -> Glyph {
+    Glyph {
+        shape: GlyphShape::Bar,
+        hue: state::WAITING,
+    }
+}
+
 /// Error square of a not-delivered notice.
 pub(crate) fn alert_glyph() -> Glyph {
     link_glyph(LinkMark::ErrorSquare)
@@ -75,6 +83,13 @@ mod tests {
                 marks[index]
             );
         }
+    }
+
+    #[test]
+    fn waiting_glyph_uses_the_waiting_state_token() {
+        let glyph = waiting_glyph();
+        assert_eq!(glyph.shape, GlyphShape::Bar);
+        assert_eq!(glyph.hue, state::WAITING);
     }
 
     #[test]

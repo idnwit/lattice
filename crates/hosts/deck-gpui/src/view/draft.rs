@@ -83,6 +83,13 @@ mod tests {
     }
 
     #[test]
+    fn alt_enter_still_submits_generic_drafts() {
+        let mut draft = "hi".to_owned();
+        assert_eq!(edit_draft(&mut draft, &key("alt-enter")), DraftEdit::Submit);
+        assert_eq!(draft, "hi");
+    }
+
+    #[test]
     fn chords_and_empty_backspace_are_not_draft_input() {
         let mut draft = String::new();
         for source in ["ctrl-a", "cmd-v", "backspace", "escape", "left"] {

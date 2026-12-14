@@ -13,9 +13,14 @@ use crate::describe::notice::NoticeDesc;
 use crate::describe::tree::describe_tree;
 use crate::render::Ui;
 use crate::render::pane::notice;
-use crate::render::style::{HAIRLINE, body, element_id, glyph, hrow, label, meta, typed};
+use crate::render::style::{
+    HAIRLINE, body, element_id, focus_ring, glyph, hrow, label, meta, typed,
+};
 use crate::render::tree::{SurfaceTarget, surface};
 use crate::tokens::{color, focus, radius, row, space, typo};
+
+/// Focus scope and debug selector of the rail `+` entry.
+pub(crate) const ADD_WORKER_OPEN_SCOPE: &str = "chrome:add-worker-open";
 
 /// Title bar: global identity and the active worker's link (FR-20 region map).
 pub(crate) fn title_bar(title: &TitleBarFrame) -> Div {
@@ -77,6 +82,33 @@ pub(crate) fn rail(workers: &[WorkerRailEntry], ui: &mut Ui) -> Div {
         .border_r(px(HAIRLINE))
         .border_color(color::LINE)
         .children(workers.iter().map(|entry| rail_entry(entry, ui)))
+        .child(add_worker_entry(ui))
+}
+
+/// Rail `+` entry: opens the add-worker paste dialog (AW-2, FR-30).
+fn add_worker_entry(ui: &mut Ui) -> Stateful<Div> {
+    let open = ShellInput::Chrome(ChromeInput::OpenAddWorker);
+    let focus = ui.inputs.tab_stop_handle(ADD_WORKER_OPEN_SCOPE, ui.cx);
+    div()
+        .id(element_id(ADD_WORKER_OPEN_SCOPE))
+        .debug_selector(|| ADD_WORKER_OPEN_SCOPE.to_string())
+        .track_focus(&focus)
+        .focus(focus_ring)
+        .aria_label("Add worker")
+        .flex()
+        .flex_none()
+        .size(px(row::ROW_KEY))
+        .items_center()
+        .justify_center()
+        .rounded(px(radius::R_6))
+        .cursor_pointer()
+        .hover(|style| style.bg(color::BG_2))
+        .active(|style| style.bg(color::BG_4))
+        .on_click(ui.cx.listener(move |view, _: &ClickEvent, _, cx| {
+            // Opening the dialog is device-local chrome (FR-9).
+            let _delivery = view.emit(open.clone(), cx);
+        }))
+        .child(body("+", color::FG_MUTED))
 }
 
 /// One rail entry: monogram plus link glyph (FR-7). Selected: `bg/2`, 1px

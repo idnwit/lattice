@@ -707,6 +707,13 @@ fn zero_pin_deck_dir() -> (tempfile::TempDir, Config, NodeId) {
     (dir, config, key.node_id())
 }
 
+/// The deck payload of the saved config and local identity in `dir`.
+fn saved_deck_payload(dir: &Path) -> String {
+    let saved = load_config(dir).expect("saved config");
+    let key = load_or_create_identity(dir).expect("identity");
+    render_config_payload(&saved, &key)
+}
+
 /// The worker payload of a worker key, name, and direct endpoint.
 fn worker_payload(seed: u8, name: &str, port: u16) -> (NodeId, String, Config) {
     let key = NodeKey::from_seed([seed; 32]);
@@ -1019,6 +1026,72 @@ fn duplicate_submission_after_result_is_refused_by_model_routing() {
     assert_eq!(after, before, "case=config-unchanged");
     assert!(live_pins.try_recv().is_ok(), "case=first-live-pin");
     assert!(live_pins.try_recv().is_err(), "case=no-second-live-pin");
+}
+
+#[test]
+fn invalid_submission_keeps_dialog_open_without_pending_and_reports_error() {
+    let (dir, config, local) = zero_pin_deck_dir();
+    let before = std::fs::read(dir.path().join(lattice_pairing::CONFIG_FILE)).expect("config");
+    let (io, _live_pins, _shutdowns) = TestIo::persistent(local, dir.path(), config, Vec::new());
+    let (host, mut cx) = open(test_host(io, Vec::new(), None));
+    let opened = open_dialog(&host, &mut cx);
+    match opened.add_worker() {
+        AddWorkerFrame::Dialog(dialog) => assert!(!dialog.pending(), "case=idle"),
+        other => panic!("expected dialog, got {other:?}"),
+    }
+    let (delivery, frame) = submit_payload(&host, &mut cx, "not a pairing payload");
+    assert_eq!(delivery, Delivery::Accepted, "case=routed");
+    match frame.add_worker() {
+        AddWorkerFrame::Dialog(dialog) => {
+            assert_eq!(dialog.error(), Some("pair.json"), "case=error-code");
+            assert!(!dialog.pending(), "case=pending-cleared");
+        }
+        other => panic!("expected dialog, got {other:?}"),
+    }
+    assert!(frame.workers().is_empty(), "case=no-rail-entry");
+    let after = std::fs::read(dir.path().join(lattice_pairing::CONFIG_FILE)).expect("config");
+    assert_eq!(after, before, "case=config-unchanged");
+}
+
+#[test]
+fn valid_submission_clears_pending_opens_result_and_copies_payload() {
+    let (dir, config, local) = zero_pin_deck_dir();
+    let (worker_peer, payload, _) = worker_payload(46, "build-03", 9070);
+    let (io, _live_pins, _shutdowns) =
+        TestIo::persistent(local, dir.path(), config, vec![pending_uplink(worker_peer)]);
+    let (host, mut cx) = open(test_host(io, Vec::new(), None));
+    open_dialog(&host, &mut cx);
+    let (delivery, frame) = submit_payload(&host, &mut cx, &payload);
+    assert_eq!(delivery, Delivery::Accepted, "case=accepted");
+    let AddWorkerFrame::Result(result) = frame.add_worker().clone() else {
+        panic!("expected result surface, got {:?}", frame.add_worker());
+    };
+    assert_eq!(result.worker(), &worker_of(worker_peer), "case=worker");
+    assert_eq!(result.worker_title(), "build-03", "case=title");
+    assert_eq!(
+        result.deck_payload(),
+        saved_deck_payload(dir.path()),
+        "case=deck-payload"
+    );
+    assert_eq!(frame.workers().len(), 1, "case=rail-entry-added");
+    let (copy_delivery, _) = send(
+        &host,
+        &mut cx,
+        chrome(ChromeInput::CopyAddWorkerDeckPayload),
+    );
+    assert_eq!(copy_delivery, Delivery::Accepted, "case=copy");
+    let copied = cx
+        .update(|_, app| app.read_from_clipboard().and_then(|item| item.text()))
+        .expect("clipboard text");
+    assert_eq!(copied, result.deck_payload(), "case=deck-payload-copied");
+    let reopened = open_dialog(&host, &mut cx);
+    match reopened.add_worker() {
+        AddWorkerFrame::Dialog(dialog) => {
+            assert_eq!(dialog.error(), None, "case=reopen-error");
+            assert!(!dialog.pending(), "case=pin-cleared-pending");
+        }
+        other => panic!("expected dialog, got {other:?}"),
+    }
 }
 
 /// Wakes the parked worker test thread.
