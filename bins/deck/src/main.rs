@@ -18,6 +18,7 @@ use std::io::Write as _;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::mpsc::{TryRecvError, sync_channel};
 
 use clap::Parser;
 use error::DeckError;
@@ -110,6 +111,7 @@ fn start_deck(args: Args, data_dir: PathBuf) -> Result<(), DeckError> {
         height = args.height,
         "deck started"
     );
+    let (window_failure, failed_window) = sync_channel::<String>(1);
     gpui_platform::application().run(move |cx| {
         let host = host::start(deck, cx);
         let options = WindowOptions {
@@ -125,12 +127,9 @@ fn start_deck(args: Args, data_dir: PathBuf) -> Result<(), DeckError> {
         });
         cx.spawn(async move |cx| {
             if let Err(error) = opened.await {
-                tracing::error!(
-                    code = "deck.window",
-                    detail = %error,
-                    "deck window failed to open"
-                );
-                eprintln!("lattice-deck: cannot open the deck window: {error}");
+                if window_failure.try_send(error.to_string()).is_err() {
+                    // The app already quit; no caller is left for the diagnostic.
+                }
                 cx.update(|cx| cx.quit());
             }
         })
@@ -138,5 +137,10 @@ fn start_deck(args: Args, data_dir: PathBuf) -> Result<(), DeckError> {
         // One window: closing it ends the deck.
         cx.on_window_closed(|cx, _| cx.quit()).detach();
     });
-    Ok(())
+    match failed_window.try_recv() {
+        Ok(detail) => Err(DeckError::window(format!(
+            "cannot open the deck window: {detail}"
+        ))),
+        Err(TryRecvError::Empty | TryRecvError::Disconnected) => Ok(()),
+    }
 }

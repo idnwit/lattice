@@ -50,8 +50,8 @@ use crate::startup::{PinnedWorker, worker_id};
 use crate::uplink::{DialFuture, Uplink};
 
 /// Upper bound of wait rounds; one round parks the GPUI test scheduler and
-/// sleeps `ROUND_SLEEP` for the worker thread.
-const MAX_ROUNDS: usize = 20_000;
+/// sleeps `ROUND_SLEEP` for the worker thread. Generous for parallel CI.
+const MAX_ROUNDS: usize = 100_000;
 const ROUND_SLEEP: Duration = Duration::from_micros(200);
 
 /// Selector of the demo increment button on the main surface.
@@ -486,17 +486,20 @@ where
 
 #[test]
 fn a_click_on_increment_reaches_the_worker_and_shows_count_1() {
-    let (deck, _probe) = connect();
-    let (host, mut cx) = open(deck);
-    wait("count-0", || shown(&host, &mut cx), counts("Count: 0"));
+    let ((), _, bytes) = logging_tests::capture(|| {
+        let (deck, _probe) = connect();
+        let (host, mut cx) = open(deck);
+        wait("count-0", || shown(&host, &mut cx), counts("Count: 0"));
 
-    let bounds = cx.debug_bounds(INCREMENT).expect("increment is rendered");
-    cx.simulate_click(bounds.center(), Modifiers::none());
-    wait("count-1", || shown(&host, &mut cx), counts("Count: 1"));
-    assert!(
-        placement(&shown(&host, &mut cx)).notice().is_none(),
-        "case=no-refusal"
-    );
+        let bounds = cx.debug_bounds(INCREMENT).expect("increment is rendered");
+        cx.simulate_click(bounds.center(), Modifiers::none());
+        wait("count-1", || shown(&host, &mut cx), counts("Count: 1"));
+        assert!(
+            placement(&shown(&host, &mut cx)).notice().is_none(),
+            "case=no-refusal"
+        );
+    });
+    logging_tests::assert_no_rpc_or_state_values(&bytes);
 }
 
 #[test]

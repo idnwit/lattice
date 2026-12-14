@@ -7,7 +7,7 @@ GPUI deck binary ([D67](../../docs/architecture/decisions.md)). It runs the WASM
 | Module | Role |
 |---|---|
 | `main` | Arguments, the log lifecycle, the node, the GPUI application, and the one deck window |
-| `error` | Stable exit classes: `deck.usage`, `deck.role`, `deck.bind`, `deck.io`, and PAIR classes |
+| `error` | Stable exit classes: `deck.usage`, `deck.role`, `deck.bind`, `deck.window`, `deck.io`, and PAIR classes |
 | `logging` | Local JSON-lines log under `<data_dir>/logs/lattice-deck.jsonl` (02-logs.md) |
 | `startup` | Data dir (PAIR-15), every pinned worker from `config.toml`, and `--worker` selection |
 | `io` | Narrow real-node boundary: atomic pin persistence and payload render, `NodeHandle::live_pin`, uplinks, shutdown |
@@ -40,13 +40,13 @@ GPUI deck binary ([D67](../../docs/architecture/decisions.md)). It runs the WASM
 
 ## Logs
 
-The deck writes its own structured log to `<data_dir>/logs/lattice-deck.jsonl`, or `<data_dir>/logs/lattice-deck.<n>.jsonl` after rotation, following [docs/specs/operations/02-logs.md](../../docs/specs/operations/02-logs.md) through `lattice-log` (LG-1 to LG-25). The log directory is created at start when absent; the directory is `0700` and every log file is `0600` (LG-2, LG-17). A symlinked, non-owner-only, or otherwise unusable log directory or file is a startup failure with the stable code `deck.io` (LG-3, LG-18). Restarts append to the active file (LG-4).
+The deck binary contract, startup order, exit classes, and log rules are owned by [docs/specs/operations/06-deck.md](../../docs/specs/operations/06-deck.md); the on-disk format is owned by [docs/specs/operations/02-logs.md](../../docs/specs/operations/02-logs.md). The deck writes its own structured log to `<data_dir>/logs/lattice-deck.jsonl`, or `<data_dir>/logs/lattice-deck.<n>.jsonl` after rotation, through `lattice-log` (LG-1 to LG-24). The log directory is created at start when absent; the directory is `0700` and every log file is `0600` (LG-2, LG-17). A symlinked, non-owner-only, or otherwise unusable log directory or any owned log file is a startup failure with the stable code `deck.io` (LG-3, LG-18, DK-8). Restarts append to the active file (LG-4).
 
-Lines are JSON objects with `timestamp`, `level`, `target`, and `fields`, written at `INFO` and above by default (LG-5, LG-6, LG-8). Files rotate before passing 8 MiB, and at most 8 files per component are kept (LG-9 to LG-12, LG-24). A write failure after start is reported once on stderr and never stops the deck (LG-13).
+Lines are JSON objects with `timestamp`, `level`, `target`, and `fields`, written at `INFO` and above by default (LG-5, LG-6, LG-8). Files rotate before passing 8 MiB, and at most 8 files per component are kept (LG-9 to LG-12, LG-24). A write failure after start is reported once on stderr and never stops the deck (LG-13; `lattice-log` tests cover the write-failure and guard-flush behavior).
 
-Lifecycle, decision, and failure events carry stable codes only: config load and node start, worker dial failure, bind/rebind, connection close, add-worker validation, pin, and live-pin outcomes, and quit/shutdown. The log never carries the identity key or key material, pairing payload text (only the peer id it names), RPC payload bytes, or synchronized state values (LG-14, LG-16, LG-22). The guard is dropped after the GPUI application exits, flushing accepted lines.
+Lifecycle, decision, and failure events carry stable codes only: config load and node start, worker dial failure, bind/rebind, connection close, add-worker validation, pin, and live-pin outcomes, and quit/shutdown. The log never carries the identity key or key material, pairing payload text (only the peer id it names), RPC payload bytes, or synchronized state values (LG-14, LG-16, LG-22). The guard is dropped after the GPUI application exits, flushing accepted lines; a node shutdown failure also writes `deck.io: <message>` to stderr (DK-13).
 
-Failures write `<code>: <message>` and LF to stderr and exit nonzero: `deck.usage`, `deck.role`, `deck.bind`, `deck.io`, or the pairing/config code (`config.parse`, `config.io`, `identity.*`).
+Failures write `<code>: <message>` and LF to stderr and exit nonzero: `deck.usage`, `deck.role`, `deck.bind`, `deck.window`, `deck.io`, or the pairing/config code (`config.parse`, `config.io`, `identity.*`) (DK-10, DK-11, DK-15).
 
 ## Run and capture
 

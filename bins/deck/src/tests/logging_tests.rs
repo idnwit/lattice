@@ -1,16 +1,19 @@
 //! Deck structured event tests: lifecycle decisions log stable codes, and
-//! payload text and identity key bytes never reach the log file (LG-14,
-//! LG-16, LG-22).
+//! payload text, key bytes, RPC payloads, and state values never reach the
+//! log file (LG-14, LG-16, LG-22).
 
 use std::fs::{self, File, OpenOptions};
+use std::io;
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::sync_channel;
 
-use lattice_deck_model::{AddWorkerFrame, LinkState};
+use gpui::{Entity, TestAppContext};
+use lattice_deck_gpui::Delivery;
+use lattice_deck_model::{AddWorkerFrame, ChromeInput, LinkState, ShellFrame, ShellInput};
 use lattice_link_contract::NodeId;
 use lattice_pairing::{Config, Role, save_config};
-use lattice_reliable_contract::CloseReason;
+use lattice_reliable_contract::{CloseReason, ReliableConn};
 use lattice_reliable_memory::MemoryConn;
 use lattice_rpc::RpcConn;
 use serde_json::Value;
@@ -19,45 +22,97 @@ use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::{Registry, filter::LevelFilter, fmt};
 
 use super::{
-    DIAL_LOG_LEN, TestIo, counts, dialog_error, direct_status, offline, open, open_dialog, peer,
-    pinned, placement, redial_uplink, shown, signaled_uplink, submit_payload, test_host, wait,
-    worker_payload, zero_pin_deck_dir,
+    DIAL_LOG_LEN, MAX_ROUNDS, ROUND_SLEEP, TestIo, dialog_error, direct_status, peer, pinned,
+    redial_uplink, signaled_uplink, test_host, worker_payload, zero_pin_deck_dir,
 };
+use crate::host::{self, DeckHost};
 use crate::io::DeckIo as _;
 use crate::startup;
 use crate::uplink::{DialFailure, DialFuture, Uplink};
 
-/// Writes each formatted event to an append-mode file without any lock.
-struct FileSink(File);
+/// Process-wide capture directory; each test thread writes its own file.
+fn capture_dir() -> PathBuf {
+    std::env::temp_dir().join(format!("lattice-deck-log-tests-{}", std::process::id()))
+}
 
-impl<'a> MakeWriter<'a> for FileSink {
-    type Writer = &'a File;
+fn thread_capture_path(dir: &Path) -> PathBuf {
+    let raw = format!("{:?}", std::thread::current().id());
+    let id: String = raw
+        .chars()
+        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
+        .collect();
+    dir.join(format!("{id}.jsonl"))
+}
 
-    fn make_writer(&'a self) -> Self::Writer {
-        &self.0
+/// Routes one thread's events to its append-only capture file when it exists.
+struct ThreadFileWriter {
+    dir: PathBuf,
+}
+
+enum ThreadWriter {
+    File(File),
+    Discard(io::Sink),
+}
+
+impl io::Write for ThreadWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            Self::File(file) => file.write(buf),
+            Self::Discard(sink) => sink.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Self::File(file) => file.flush(),
+            Self::Discard(sink) => sink.flush(),
+        }
     }
 }
 
-/// Runs `body` with a JSON-line INFO subscriber bound to the calling thread.
-fn capture<T>(dir: &Path, body: impl FnOnce() -> T) -> (T, Vec<Value>, Vec<u8>) {
-    let path = dir.join("events.jsonl");
-    let file = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(&path)
-        .expect("capture file");
+impl<'a> MakeWriter<'a> for ThreadFileWriter {
+    type Writer = ThreadWriter;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        let path = thread_capture_path(&self.dir);
+        // No capture file on this thread means another test owns it; drop the event.
+        match OpenOptions::new().append(true).open(&path) {
+            Ok(file) => ThreadWriter::File(file),
+            Err(_) => ThreadWriter::Discard(io::sink()),
+        }
+    }
+}
+
+/// Installs the one process-wide capture subscriber on first use. It routes
+/// events to per-thread files, so parallel tests never share a writer.
+fn install_capture_subscriber() {
+    let dir = capture_dir();
+    fs::create_dir_all(&dir).expect("capture directory");
     let layer = fmt::layer()
         .json()
         .with_current_span(false)
         .with_span_list(false)
-        .with_writer(FileSink(file));
+        .with_writer(ThreadFileWriter { dir });
     let subscriber = Registry::default()
         .with(layer)
         .with(LevelFilter::from_level(tracing::Level::INFO));
     let dispatch = tracing::Dispatch::new(subscriber);
-    let value = tracing::dispatcher::with_default(&dispatch, body);
+    // Err: another capture test already installed the identical thread-routed subscriber.
+    let _ignored = tracing::dispatcher::set_global_default(dispatch);
+}
+
+/// Captures the JSON events emitted on the calling thread while `body` runs.
+/// Events from other threads are not merged: each thread has its own
+/// append-only file, so parallel tests stay isolated. Deck events run on the
+/// calling thread under the GPUI test scheduler.
+pub(super) fn capture<T>(body: impl FnOnce() -> T) -> (T, Vec<Value>, Vec<u8>) {
+    install_capture_subscriber();
+    let dir = capture_dir();
+    let path = thread_capture_path(&dir);
+    fs::write(&path, b"").expect("reset thread capture file");
+    let value = body();
     let bytes = fs::read(&path).expect("capture readable");
+    fs::remove_file(&path).expect("remove capture file");
     let events = String::from_utf8_lossy(&bytes)
         .lines()
         .map(|line| serde_json::from_str(line).expect("capture line is JSON"))
@@ -98,13 +153,112 @@ fn assert_key_absent(bytes: &[u8], data_dir: &Path) {
     assert!(!text.contains(&hex), "case=hex-key-logged");
 }
 
-#[test]
-fn startup_logs_config_and_node_without_key_material() {
+/// LG-16: synchronized state values and RPC payload text stay out of logs.
+pub(super) fn assert_no_rpc_or_state_values(bytes: &[u8]) {
+    let text = String::from_utf8_lossy(bytes);
+    let markers = [
+        "Count: 0",
+        "Count: 1",
+        lattice_demo_package::CANONICAL_PACKAGE_ID,
+    ];
+    for marker in markers {
+        assert!(
+            !text.contains(marker),
+            "case=payload-logged marker={marker}"
+        );
+    }
+}
+
+fn open_add_worker<C>(app: &TestAppContext, host: &Entity<DeckHost<C>>)
+where
+    C: ReliableConn + Clone + Sync + 'static,
+    C::Send: 'static,
+{
+    app.update(|cx| {
+        let (delivery, _) = host.update(cx, |host, cx| {
+            host.input(ShellInput::Chrome(ChromeInput::OpenAddWorker), cx)
+        });
+        assert_eq!(delivery, Delivery::Accepted, "case=open-dialog");
+    });
+}
+
+fn submit_light<C>(
+    app: &TestAppContext,
+    host: &Entity<DeckHost<C>>,
+    payload: &str,
+) -> (Delivery, ShellFrame)
+where
+    C: ReliableConn + Clone + Sync + 'static,
+    C::Send: 'static,
+{
+    app.update(|cx| {
+        host.update(cx, |host, cx| {
+            host.input(
+                ShellInput::Chrome(ChromeInput::SubmitAddWorkerPayload {
+                    payload: payload.to_owned(),
+                }),
+                cx,
+            )
+        })
+    })
+}
+
+fn shown_light<C>(app: &TestAppContext, host: &Entity<DeckHost<C>>) -> ShellFrame
+where
+    C: ReliableConn + Clone + Sync + 'static,
+    C::Send: 'static,
+{
+    app.run_until_parked();
+    app.update(|cx| host.read_with(cx, |host, _| host.shown().clone()))
+}
+
+fn wait_host<C>(
+    case: &str,
+    app: &TestAppContext,
+    host: &Entity<DeckHost<C>>,
+    mut done: impl FnMut(&DeckHost<C>) -> bool,
+) where
+    C: ReliableConn + Clone + Sync + 'static,
+    C::Send: 'static,
+{
+    for _ in 0..MAX_ROUNDS {
+        app.run_until_parked();
+        let bound = app.update(|cx| host.read_with(cx, |host, _| done(host)));
+        if bound {
+            return;
+        }
+        std::thread::sleep(ROUND_SLEEP);
+    }
+    panic!("case={case} timed out waiting for host state");
+}
+
+fn wait_frame<C>(
+    case: &str,
+    app: &TestAppContext,
+    host: &Entity<DeckHost<C>>,
+    mut done: impl FnMut(&ShellFrame) -> bool,
+) -> ShellFrame
+where
+    C: ReliableConn + Clone + Sync + 'static,
+    C::Send: 'static,
+{
+    for _ in 0..MAX_ROUNDS {
+        let frame = shown_light(app, host);
+        if done(&frame) {
+            return frame;
+        }
+        std::thread::sleep(ROUND_SLEEP);
+    }
+    let frame = shown_light(app, host);
+    panic!("case={case} timed out: link={:?}", frame.title_bar().link());
+}
+
+fn check_startup_events() {
     let dir = tempfile::tempdir().expect("temp dir");
     let config = Config::new(Role::Deck, Vec::new(), None).expect("deck config");
     save_config(dir.path(), &config).expect("save config");
     let bind: SocketAddr = "127.0.0.1:0".parse().expect("bind");
-    let (started, events, bytes) = capture(dir.path(), || {
+    let (started, events, bytes) = capture(|| {
         let mut started =
             startup::start(dir.path().to_path_buf(), bind, None, None).expect("deck starts");
         started.io.shut_down();
@@ -122,8 +276,7 @@ fn startup_logs_config_and_node_without_key_material() {
     assert_key_absent(&bytes, dir.path());
 }
 
-#[test]
-fn add_worker_logs_codes_without_payload_text_or_keys() {
+fn check_add_worker_events() {
     let (dir, config, local) = zero_pin_deck_dir();
     let (worker_peer, payload, _) = worker_payload(61, "PAYLOAD_NAME_SECRET_MARKER", 9100);
     let invalid = "{\"version\":1,\"peer_id\":\"INVALID_PAYLOAD_SECRET_MARKER\"}";
@@ -132,12 +285,13 @@ fn add_worker_logs_codes_without_payload_text_or_keys() {
     let (dialed_tx, _dialed_rx) = sync_channel(DIAL_LOG_LEN);
     let uplink = signaled_uplink(worker_peer, RpcConn::new(deck_conn), dialed_tx);
     let (io, _live_pins, _shutdowns) = TestIo::persistent(local, dir.path(), config, vec![uplink]);
-    let (host, mut cx) = open(test_host(io, Vec::new(), None));
-    open_dialog(&host, &mut cx);
-    let (_, events, bytes) = capture(dir.path(), || {
-        let (_, frame) = submit_payload(&host, &mut cx, invalid);
+    let app = TestAppContext::single();
+    let host = app.update(|cx| host::start(test_host(io, Vec::new(), None), cx));
+    open_add_worker(&app, &host);
+    let (_, events, bytes) = capture(|| {
+        let (_, frame) = submit_light(&app, &host, invalid);
         assert_eq!(dialog_error(&frame), Some("pair.json"), "case=invalid");
-        let (_, frame) = submit_payload(&host, &mut cx, &payload);
+        let (_, frame) = submit_light(&app, &host, &payload);
         assert!(matches!(frame.add_worker(), AddWorkerFrame::Result(_)));
     });
     let rejected = find(&events, "add-worker payload rejected");
@@ -157,19 +311,24 @@ fn add_worker_logs_codes_without_payload_text_or_keys() {
     assert_key_absent(&bytes, dir.path());
 }
 
-#[test]
-fn live_pin_rejection_logs_code_only_without_payload() {
+fn check_live_pin_rejection_events() {
     let (dir, config, local) = zero_pin_deck_dir();
     let (_worker_peer, payload, _) = worker_payload(62, "REJECTED_PAYLOAD_SECRET", 9110);
     let (io, _live_pins, _shutdowns) = TestIo::persistent(local, dir.path(), config, Vec::new());
-    let (host, mut cx) = open(test_host(
-        io.failing_live_pin(lattice_node::LivePinError::Closed),
-        Vec::new(),
-        None,
-    ));
-    open_dialog(&host, &mut cx);
-    let (_, events, bytes) = capture(dir.path(), || {
-        let (_, frame) = submit_payload(&host, &mut cx, &payload);
+    let app = TestAppContext::single();
+    let host = app.update(|cx| {
+        host::start(
+            test_host(
+                io.failing_live_pin(lattice_node::LivePinError::Closed),
+                Vec::new(),
+                None,
+            ),
+            cx,
+        )
+    });
+    open_add_worker(&app, &host);
+    let (_, events, bytes) = capture(|| {
+        let (_, frame) = submit_light(&app, &host, &payload);
         assert_eq!(dialog_error(&frame), Some("node.closed"), "case=closed");
     });
     let rejected = find(&events, "add-worker live pin rejected");
@@ -184,28 +343,38 @@ fn live_pin_rejection_logs_code_only_without_payload() {
     assert_secret_absent(&bytes, &payload);
 }
 
-#[test]
-fn worker_connection_logs_bind_rebind_and_close_codes() {
+fn check_worker_connection_events() {
     let peer_a = peer(71);
-    let first = crate::demo_worker::connect().expect("first worker");
-    let probe = RpcConn::new(first.conn().clone());
-    let second = crate::demo_worker::connect().expect("second worker");
+    let (deck_first, worker_first) =
+        lattice_reliable_memory::conn_pair(peer(1), peer_a).expect("first pair");
+    let (deck_second, _worker_second) =
+        lattice_reliable_memory::conn_pair(peer(1), peer_a).expect("second pair");
     let (gate_tx, gate_rx) = tokio::sync::oneshot::channel();
-    let uplink = redial_uplink(peer_a, first, second, gate_rx);
+    let uplink = redial_uplink(
+        peer_a,
+        RpcConn::new(deck_first),
+        RpcConn::new(deck_second),
+        gate_rx,
+    );
     let (io, _live_pins, _shutdowns) = TestIo::plain(peer(1), vec![uplink]);
     let deck = test_host(io, vec![pinned(peer_a, "alpha")], None);
-    let dir = tempfile::tempdir().expect("capture dir");
-    let (_, events, _) = capture(dir.path(), || {
-        let (host, mut cx) = open(deck);
-        wait("bound", || shown(&host, &mut cx), counts("Count: 0"));
-        probe.close(CloseReason::Done);
-        wait("offline", || shown(&host, &mut cx), offline);
+    let ((), events, _) = capture(|| {
+        let app = TestAppContext::single();
+        let host = app.update(|cx| host::start(deck, cx));
+        wait_host("bound", &app, &host, |host| host.is_bound());
+        worker_first.close(CloseReason::Done);
+        wait_frame("offline", &app, &host, |frame| {
+            matches!(
+                frame.title_bar().link(),
+                Some(LinkState::Offline {
+                    code: "reliable.closed"
+                })
+            )
+        });
         gate_tx.send(()).expect("redial gate");
-        wait(
-            "rebound",
-            || shown(&host, &mut cx),
-            |frame| matches!(placement(frame).link(), LinkState::Connected { .. }),
-        );
+        wait_frame("rebound", &app, &host, |frame| {
+            matches!(frame.title_bar().link(), Some(LinkState::Connected { .. }))
+        });
     });
     let bound = find_all(&events, "worker session bound");
     assert_eq!(bound.len(), 2, "case=two-binds");
@@ -219,27 +388,22 @@ fn worker_connection_logs_bind_rebind_and_close_codes() {
     );
 }
 
-#[test]
-fn worker_dial_failures_log_their_reliable_codes() {
+fn check_dial_failure_events() {
     let peer_a = peer(72);
     let uplink = failing_dial_uplink(peer_a, DialFailure::Final("reliable.auth"));
     let (io, _live_pins, _shutdowns) = TestIo::plain(peer(1), vec![uplink]);
     let deck = test_host(io, vec![pinned(peer_a, "alpha")], None);
-    let dir = tempfile::tempdir().expect("capture dir");
-    let (_, events, _) = capture(dir.path(), || {
-        let (host, mut cx) = open(deck);
-        wait(
-            "final-failure",
-            || shown(&host, &mut cx),
-            |frame| {
-                matches!(
-                    frame.title_bar().link(),
-                    Some(LinkState::Offline {
-                        code: "reliable.auth"
-                    })
-                )
-            },
-        );
+    let ((), events, _) = capture(|| {
+        let app = TestAppContext::single();
+        let host = app.update(|cx| host::start(deck, cx));
+        wait_frame("final-failure", &app, &host, |frame| {
+            matches!(
+                frame.title_bar().link(),
+                Some(LinkState::Offline {
+                    code: "reliable.auth"
+                })
+            )
+        });
     });
     let failed = find(&events, "worker connection failed");
     assert_eq!(failed["level"], "ERROR", "case=final-level");
@@ -261,16 +425,24 @@ fn failing_dial_uplink(peer: NodeId, failure: DialFailure) -> Uplink<MemoryConn>
     }
 }
 
-#[test]
-fn quit_logs_deck_stopping() {
+fn check_quit_events() {
     let (io, _live_pins, _shutdowns) = TestIo::plain(peer(1), Vec::new());
     let deck = test_host(io, Vec::new(), None);
-    let dir = tempfile::tempdir().expect("capture dir");
-    let (_, events, _) = capture(dir.path(), || {
-        let app = gpui::TestAppContext::single();
-        let _host = app.update(|cx| crate::host::start(deck, cx));
+    let ((), events, _) = capture(|| {
+        let app = TestAppContext::single();
+        let _host = app.update(|cx| host::start(deck, cx));
         app.quit();
     });
     let stopping = find(&events, "deck stopping");
     assert_eq!(stopping["level"], "INFO", "case=stopping-level");
+}
+
+#[test]
+fn deck_logging_events_codes_and_redaction() {
+    check_startup_events();
+    check_add_worker_events();
+    check_live_pin_rejection_events();
+    check_worker_connection_events();
+    check_dial_failure_events();
+    check_quit_events();
 }

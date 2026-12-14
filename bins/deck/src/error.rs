@@ -1,9 +1,5 @@
-//! Stable exit classes and startup failures of the deck.
-//!
-//! The deck has no dedicated operations spec; its codes follow the binary
-//! conventions of `latticed` and `lattice-relay`: `<component>.usage`,
-//! `<component>.role`, `<component>.bind`, and `<component>.io`, while
-//! pairing and config failures keep their PAIR classes.
+//! Stable exit classes and startup failures of the deck
+//! (`docs/specs/operations/06-deck.md`).
 
 use std::fmt;
 
@@ -43,6 +39,11 @@ impl DeckError {
         Self::new("deck.io", message)
     }
 
+    /// The deck window cannot be opened after startup (`deck.window`).
+    pub(crate) fn window(message: impl Into<String>) -> Self {
+        Self::new("deck.window", message)
+    }
+
     /// A config or identity failure keeps its PAIR class.
     pub(crate) fn pairing(error: &PairingError) -> Self {
         Self::new(error.code(), error.to_string())
@@ -79,6 +80,8 @@ impl std::error::Error for DeckError {}
 
 #[cfg(test)]
 mod tests {
+    use lattice_link_contract::LinkIoError;
+
     use super::*;
 
     #[test]
@@ -87,7 +90,12 @@ mod tests {
             (DeckError::usage("u"), "deck.usage"),
             (DeckError::role(), "deck.role"),
             (DeckError::io("i"), "deck.io"),
+            (DeckError::window("w"), "deck.window"),
             (DeckError::node(NodeError::OwnerJoin), "deck.io"),
+            (
+                DeckError::node(NodeError::Udp(LinkIoError::Closed)),
+                "deck.bind",
+            ),
             (
                 DeckError::pairing(&PairingError::ConfigParse),
                 "config.parse",
