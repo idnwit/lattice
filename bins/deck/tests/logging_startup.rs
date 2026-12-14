@@ -175,3 +175,35 @@ fn a_non_directory_log_path_is_a_deck_io_startup_failure() -> TestResult {
     assert_deck_io_failure(root.path(), "log.io")?;
     Ok(())
 }
+
+#[test]
+fn cli_value_errors_use_deck_usage() -> TestResult {
+    let cases: &[(&str, &[&str])] = &[
+        ("unknown_flag", &["--nope"]),
+        ("bad_bind", &["--bind", "not-an-addr"]),
+        ("bad_width", &["--width", "wide"]),
+        ("malformed_worker", &["--worker", "not-hex"]),
+        ("malformed_relay", &["--relay", "udp://127.0.0.1:7000"]),
+        ("no_help_flag", &["--help"]),
+        ("no_version_flag", &["--version"]),
+    ];
+    for (name, args) in cases {
+        let output = Command::new(BIN).args(*args).output()?;
+        let text = stderr(&output);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "case={name}_exit stderr={text}"
+        );
+        assert!(
+            text.starts_with("deck.usage:"),
+            "case={name}_code stderr={text}"
+        );
+        assert_eq!(
+            text.lines().count(),
+            1,
+            "case={name}_one_line stderr={text}"
+        );
+    }
+    Ok(())
+}

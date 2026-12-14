@@ -83,41 +83,56 @@ impl<'a> MakeWriter<'a> for ThreadFileWriter {
     }
 }
 
-/// Installs the one process-wide capture subscriber on first use. It routes
-/// events to per-thread files, so parallel tests never share a writer.
-fn install_capture_subscriber() {
-    let dir = capture_dir();
-    fs::create_dir_all(&dir).expect("capture directory");
-    let layer = fmt::layer()
-        .json()
-        .with_current_span(false)
-        .with_span_list(false)
-        .with_writer(ThreadFileWriter { dir });
-    let subscriber = Registry::default()
-        .with(layer)
-        .with(LevelFilter::from_level(tracing::Level::INFO));
-    let dispatch = tracing::Dispatch::new(subscriber);
-    // Err: another capture test already installed the identical thread-routed subscriber.
-    let _ignored = tracing::dispatcher::set_global_default(dispatch);
+/// Owns the single process-wide capture subscriber and its temporary directory.
+struct LogCapture {
+    dir: PathBuf,
 }
 
-/// Captures the JSON events emitted on the calling thread while `body` runs.
-/// Events from other threads are not merged: each thread has its own
-/// append-only file, so parallel tests stay isolated. Deck events run on the
-/// calling thread under the GPUI test scheduler.
-pub(super) fn capture<T>(body: impl FnOnce() -> T) -> (T, Vec<Value>, Vec<u8>) {
-    install_capture_subscriber();
-    let dir = capture_dir();
-    let path = thread_capture_path(&dir);
-    fs::write(&path, b"").expect("reset thread capture file");
-    let value = body();
-    let bytes = fs::read(&path).expect("capture readable");
-    fs::remove_file(&path).expect("remove capture file");
-    let events = String::from_utf8_lossy(&bytes)
-        .lines()
-        .map(|line| serde_json::from_str(line).expect("capture line is JSON"))
-        .collect();
-    (value, events, bytes)
+impl LogCapture {
+    /// Installs the one process-wide capture subscriber for this test binary.
+    /// It routes events to per-thread files, so parallel tests never share a
+    /// writer. A pre-existing global subscriber is a test setup failure.
+    fn install() -> Self {
+        let dir = capture_dir();
+        fs::create_dir_all(&dir).expect("capture directory");
+        let layer = fmt::layer()
+            .json()
+            .with_current_span(false)
+            .with_span_list(false)
+            .with_writer(ThreadFileWriter { dir: dir.clone() });
+        let subscriber = Registry::default()
+            .with(layer)
+            .with(LevelFilter::from_level(tracing::Level::INFO));
+        let dispatch = tracing::Dispatch::new(subscriber);
+        tracing::dispatcher::set_global_default(dispatch)
+            .expect("capture installs the only global tracing subscriber in this test binary");
+        Self { dir }
+    }
+
+    /// Captures the JSON events emitted on the calling thread while `body`
+    /// runs. Events from other threads are not merged: each thread has its own
+    /// append-only file, so parallel tests stay isolated. Deck events run on
+    /// the calling thread under the GPUI test scheduler.
+    fn capture<T>(&self, body: impl FnOnce() -> T) -> (T, Vec<Value>, Vec<u8>) {
+        let path = thread_capture_path(&self.dir);
+        fs::write(&path, b"").expect("reset thread capture file");
+        let value = body();
+        let bytes = fs::read(&path).expect("capture readable");
+        fs::remove_file(&path).expect("remove capture file");
+        let events = String::from_utf8_lossy(&bytes)
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("capture line is JSON"))
+            .collect();
+        (value, events, bytes)
+    }
+}
+
+impl Drop for LogCapture {
+    fn drop(&mut self) {
+        if fs::remove_dir_all(&self.dir).is_err() {
+            // Best-effort test cleanup; a missing directory is already clean.
+        }
+    }
 }
 
 fn find<'a>(events: &'a [Value], message: &str) -> &'a Value {
@@ -154,7 +169,7 @@ fn assert_key_absent(bytes: &[u8], data_dir: &Path) {
 }
 
 /// LG-16: synchronized state values and RPC payload text stay out of logs.
-pub(super) fn assert_no_rpc_or_state_values(bytes: &[u8]) {
+fn assert_no_rpc_or_state_values(bytes: &[u8]) {
     let text = String::from_utf8_lossy(bytes);
     let markers = [
         "Count: 0",
@@ -253,12 +268,12 @@ where
     panic!("case={case} timed out: link={:?}", frame.title_bar().link());
 }
 
-fn check_startup_events() {
+fn check_startup_events(log: &LogCapture) {
     let dir = tempfile::tempdir().expect("temp dir");
     let config = Config::new(Role::Deck, Vec::new(), None).expect("deck config");
     save_config(dir.path(), &config).expect("save config");
     let bind: SocketAddr = "127.0.0.1:0".parse().expect("bind");
-    let (started, events, bytes) = capture(|| {
+    let (started, events, bytes) = log.capture(|| {
         let mut started =
             startup::start(dir.path().to_path_buf(), bind, None, None).expect("deck starts");
         started.io.shut_down();
@@ -276,7 +291,7 @@ fn check_startup_events() {
     assert_key_absent(&bytes, dir.path());
 }
 
-fn check_add_worker_events() {
+fn check_add_worker_events(log: &LogCapture) {
     let (dir, config, local) = zero_pin_deck_dir();
     let (worker_peer, payload, _) = worker_payload(61, "PAYLOAD_NAME_SECRET_MARKER", 9100);
     let invalid = "{\"version\":1,\"peer_id\":\"INVALID_PAYLOAD_SECRET_MARKER\"}";
@@ -288,7 +303,7 @@ fn check_add_worker_events() {
     let app = TestAppContext::single();
     let host = app.update(|cx| host::start(test_host(io, Vec::new(), None), cx));
     open_add_worker(&app, &host);
-    let (_, events, bytes) = capture(|| {
+    let (_, events, bytes) = log.capture(|| {
         let (_, frame) = submit_light(&app, &host, invalid);
         assert_eq!(dialog_error(&frame), Some("pair.json"), "case=invalid");
         let (_, frame) = submit_light(&app, &host, &payload);
@@ -311,7 +326,7 @@ fn check_add_worker_events() {
     assert_key_absent(&bytes, dir.path());
 }
 
-fn check_live_pin_rejection_events() {
+fn check_live_pin_rejection_events(log: &LogCapture) {
     let (dir, config, local) = zero_pin_deck_dir();
     let (_worker_peer, payload, _) = worker_payload(62, "REJECTED_PAYLOAD_SECRET", 9110);
     let (io, _live_pins, _shutdowns) = TestIo::persistent(local, dir.path(), config, Vec::new());
@@ -327,7 +342,7 @@ fn check_live_pin_rejection_events() {
         )
     });
     open_add_worker(&app, &host);
-    let (_, events, bytes) = capture(|| {
+    let (_, events, bytes) = log.capture(|| {
         let (_, frame) = submit_light(&app, &host, &payload);
         assert_eq!(dialog_error(&frame), Some("node.closed"), "case=closed");
     });
@@ -343,7 +358,7 @@ fn check_live_pin_rejection_events() {
     assert_secret_absent(&bytes, &payload);
 }
 
-fn check_worker_connection_events() {
+fn check_worker_connection_events(log: &LogCapture) {
     let peer_a = peer(71);
     let (deck_first, worker_first) =
         lattice_reliable_memory::conn_pair(peer(1), peer_a).expect("first pair");
@@ -358,7 +373,7 @@ fn check_worker_connection_events() {
     );
     let (io, _live_pins, _shutdowns) = TestIo::plain(peer(1), vec![uplink]);
     let deck = test_host(io, vec![pinned(peer_a, "alpha")], None);
-    let ((), events, _) = capture(|| {
+    let ((), events, _) = log.capture(|| {
         let app = TestAppContext::single();
         let host = app.update(|cx| host::start(deck, cx));
         wait_host("bound", &app, &host, |host| host.is_bound());
@@ -388,12 +403,12 @@ fn check_worker_connection_events() {
     );
 }
 
-fn check_dial_failure_events() {
+fn check_dial_failure_events(log: &LogCapture) {
     let peer_a = peer(72);
     let uplink = failing_dial_uplink(peer_a, DialFailure::Final("reliable.auth"));
     let (io, _live_pins, _shutdowns) = TestIo::plain(peer(1), vec![uplink]);
     let deck = test_host(io, vec![pinned(peer_a, "alpha")], None);
-    let ((), events, _) = capture(|| {
+    let ((), events, _) = log.capture(|| {
         let app = TestAppContext::single();
         let host = app.update(|cx| host::start(deck, cx));
         wait_frame("final-failure", &app, &host, |frame| {
@@ -425,10 +440,10 @@ fn failing_dial_uplink(peer: NodeId, failure: DialFailure) -> Uplink<MemoryConn>
     }
 }
 
-fn check_quit_events() {
+fn check_quit_events(log: &LogCapture) {
     let (io, _live_pins, _shutdowns) = TestIo::plain(peer(1), Vec::new());
     let deck = test_host(io, Vec::new(), None);
-    let ((), events, _) = capture(|| {
+    let ((), events, _) = log.capture(|| {
         let app = TestAppContext::single();
         let _host = app.update(|cx| host::start(deck, cx));
         app.quit();
@@ -437,12 +452,40 @@ fn check_quit_events() {
     assert_eq!(stopping["level"], "INFO", "case=stopping-level");
 }
 
+fn check_no_payload_or_state_values(log: &LogCapture) {
+    let worker = NodeId::from_bytes(crate::demo_worker::WORKER_NODE);
+    let rpc = crate::demo_worker::connect().expect("demo worker starts");
+    let uplink = super::memory_uplink_for(worker, rpc);
+    let (io, _live_pins, _shutdowns) = TestIo::plain(peer(1), vec![uplink]);
+    let deck = test_host(io, vec![pinned(worker, "demo-worker")], None);
+    let ((), events, bytes) = log.capture(|| {
+        let app = TestAppContext::single();
+        let host = app.update(|cx| host::start(deck, cx));
+        wait_frame("count-0", &app, &host, |frame| {
+            super::shown_count(frame).as_deref() == Some("Count: 0")
+        });
+    });
+    assert!(
+        events
+            .iter()
+            .any(|event| event["fields"]["message"] == "worker session bound"),
+        "case=captured-events"
+    );
+    assert_no_rpc_or_state_values(&bytes);
+}
+
 #[test]
 fn deck_logging_events_codes_and_redaction() {
-    check_startup_events();
-    check_add_worker_events();
-    check_live_pin_rejection_events();
-    check_worker_connection_events();
-    check_dial_failure_events();
-    check_quit_events();
+    let dir = capture_dir();
+    {
+        let log = LogCapture::install();
+        check_startup_events(&log);
+        check_add_worker_events(&log);
+        check_live_pin_rejection_events(&log);
+        check_worker_connection_events(&log);
+        check_dial_failure_events(&log);
+        check_quit_events(&log);
+        check_no_payload_or_state_values(&log);
+    }
+    assert!(!dir.exists(), "case=capture-dir-removed");
 }
