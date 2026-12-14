@@ -231,7 +231,8 @@ fn deck(
         path: LinkPath::Direct,
         rtt_ms: 1,
     };
-    let mut session = DeckSession::new(rpc, worker, "build-01", link, viewers);
+    let mut session =
+        DeckSession::new_with_manual_workspace(rpc, worker, "build-01", link, viewers);
     session.ingest_workspace(&workspace()).expect("workspace");
     session
 }

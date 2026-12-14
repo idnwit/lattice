@@ -182,8 +182,13 @@ where
                 let Some(viewers) = viewers.take() else {
                     return;
                 };
-                let mut session =
-                    DeckSession::new(rpc, self.worker.clone(), self.title.clone(), link, viewers);
+                let mut session = DeckSession::new_with_manual_workspace(
+                    rpc,
+                    self.worker.clone(),
+                    self.title.clone(),
+                    link,
+                    viewers,
+                );
                 if let Err(error) = session.ingest_workspace(&fixtures::workspace()) {
                     eprintln!("lattice-deck: fixture workspace refused: {error}");
                 }

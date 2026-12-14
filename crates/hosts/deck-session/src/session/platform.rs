@@ -1,0 +1,113 @@
+//! Schema-version-1 platform replicas and confirmed snapshot ingestion.
+
+use lattice_sync_replica::{Replica, ReplicaConfig};
+use lattice_sync_state::Registry;
+use lattice_workspace::{
+    INSTANCES_STREAM, InstanceId, PROJECTS_STREAM, WORKSPACE_STREAM, instance_state_stream_name,
+    instances_registry_v1, projects_registry_v1, workspace_registry_v1,
+};
+
+use super::DeckSession;
+use crate::directory::entries;
+use crate::viewers::AppSchema;
+
+/// Schema version of `/instances` (ID-20).
+const DIRECTORY_SCHEMA_VERSION: u32 = 1;
+
+/// Schema version of `/workspace` (WSPC-19).
+const WORKSPACE_SCHEMA_VERSION: u32 = 1;
+
+/// Schema version of `/projects` (PJ-12).
+const PROJECTS_SCHEMA_VERSION: u32 = 1;
+
+impl<C> DeckSession<C> {
+    /// Ingests a moved directory into the model and the record table.
+    pub(super) fn sync_directory(&mut self) -> bool {
+        let worker = self.worker.clone();
+        let ingested = self
+            .directory
+            .sync_unseen(|root| self.model.ingest_directory(&worker, root).is_ok());
+        let Some(root) = ingested else {
+            return false;
+        };
+        self.records = entries(&root);
+        self.attachments_stale = true;
+        true
+    }
+
+    /// Ingests a moved workspace and marks attachments stale: placements are
+    /// the attachment demand side of `DeckModel::needs_viewer`.
+    pub(super) fn sync_workspace(&mut self) -> bool {
+        let Some(workspace) = self.workspace.as_mut() else {
+            return false;
+        };
+        let worker = self.worker.clone();
+        let changed = workspace
+            .sync_unseen(|root| self.model.ingest_workspace(&worker, root).is_ok())
+            .is_some();
+        self.attachments_stale |= changed;
+        changed
+    }
+
+    /// Ingests a moved project map. Projects do not themselves change viewer
+    /// attachment demand, so they never mark attachments stale.
+    pub(super) fn sync_projects(&mut self) -> bool {
+        let Some(projects) = self.projects.as_mut() else {
+            return false;
+        };
+        let worker = self.worker.clone();
+        projects
+            .sync_unseen(|root| self.model.ingest_projects(&worker, root).is_ok())
+            .is_some()
+    }
+}
+
+/// The `/instances` replica.
+pub(super) fn directory_replica() -> Replica {
+    platform_replica(
+        INSTANCES_STREAM,
+        DIRECTORY_SCHEMA_VERSION,
+        instances_registry_v1(),
+    )
+}
+
+/// The `/workspace` replica.
+pub(super) fn workspace_replica() -> Replica {
+    platform_replica(
+        WORKSPACE_STREAM,
+        WORKSPACE_SCHEMA_VERSION,
+        workspace_registry_v1(),
+    )
+}
+
+/// The `/projects` replica.
+pub(super) fn projects_replica() -> Replica {
+    platform_replica(
+        PROJECTS_STREAM,
+        PROJECTS_SCHEMA_VERSION,
+        projects_registry_v1(),
+    )
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "the stream names are the specification constants `/instances`, `/workspace`, and `/projects`, which satisfy SP-83..85, so replica construction cannot fail"
+)]
+fn platform_replica(stream: &str, schema_version: u32, registry: Registry) -> Replica {
+    Replica::new(ReplicaConfig {
+        stream: stream.to_owned(),
+        schema_version,
+        registry,
+    })
+    .expect("platform stream constants are valid stream names")
+}
+
+/// A fresh `/instances/<iid>/state` replica with the app's state schema.
+pub(super) fn state_replica(iid: &InstanceId, schema: AppSchema) -> Option<Replica> {
+    Replica::new(ReplicaConfig {
+        stream: instance_state_stream_name(iid),
+        schema_version: schema.schema_version,
+        registry: (schema.registry)(),
+    })
+    .ok()
+}

@@ -13,23 +13,28 @@ use std::rc::Rc;
 
 use bytes::Bytes;
 use common::{
-    IID, Task, demo_session, directory, iid, memory_pair, notice_of, object, placement_content,
-    poll_tasks, press, record, run_until, shown_count,
+    FIXTURE_PROJECT, IID, Task, demo_session, directory, empty_projects, empty_workspace, iid,
+    memory_pair, notice_of, object, placement_content, poll_tasks, press, projects, record,
+    replicated_demo_session, run_until, shown_count, workspace,
 };
-use lattice_deck_model::{NoticeKind, PlacementContent};
+use lattice_deck_model::{NoticeKind, PlacementContent, ProjectTree, ProjectTreeRow, WorkerId};
 use lattice_deck_session::{
     DECK_INTENT_QUEUE_LEN, DeckSession, INTENT_APP_ERROR, INTENT_QUEUE_FULL, INTENT_RESET,
     InputOutcome,
 };
 use lattice_demo_common::KEY_INCREMENT;
 use lattice_demo_package::{APP_ID, demo_registry};
+use lattice_reliable_contract::CloseReason;
 use lattice_reliable_memory::{MemoryConn, MemoryRecvStream, MemorySendStream};
 use lattice_rpc::{Incoming, MethodRouter, RpcConn, RpcError};
 use lattice_sync_channel::OwnerRouter;
 use lattice_sync_owner::{Owner, StreamSpec};
 use lattice_sync_state::{Batch, DeltaOp, Node, Op, Path};
 use lattice_wasm_runtime::{IntentResult, encode_intent_result};
-use lattice_workspace::{INSTANCES_STREAM, instance_state_stream_name, instances_registry_v1};
+use lattice_workspace::{
+    INSTANCES_STREAM, PROJECTS_STREAM, WORKSPACE_STREAM, instance_state_stream_name,
+    instances_registry_v1, projects_registry_v1, workspace_registry_v1,
+};
 use tokio::sync::{mpsc, oneshot};
 
 type Reply = oneshot::Sender<Option<IntentResult>>;
@@ -48,37 +53,76 @@ fn root_set(node: Node) -> Batch {
     Batch::new(vec![DeltaOp::new(Path::root(), Op::Set(node))])
 }
 
-/// Raw worker side: one owner with `/instances` and the demo state stream.
+fn platform_owner(
+    initial_directory: Node,
+    initial_workspace: Node,
+    initial_projects: Node,
+) -> Owner {
+    let mut owner = Owner::new();
+    owner
+        .register_stream(StreamSpec::memory(
+            INSTANCES_STREAM,
+            1,
+            1,
+            initial_directory,
+            instances_registry_v1(),
+        ))
+        .expect("directory stream");
+    owner
+        .register_stream(StreamSpec::memory(
+            instance_state_stream_name(&iid()),
+            1,
+            1,
+            demo_state(0.0, ""),
+            demo_registry(),
+        ))
+        .expect("state stream");
+    owner
+        .register_stream(StreamSpec::memory(
+            WORKSPACE_STREAM,
+            1,
+            1,
+            initial_workspace,
+            workspace_registry_v1(),
+        ))
+        .expect("workspace stream");
+    owner
+        .register_stream(StreamSpec::memory(
+            PROJECTS_STREAM,
+            1,
+            1,
+            initial_projects,
+            projects_registry_v1(),
+        ))
+        .expect("projects stream");
+    owner
+}
+
+/// Raw worker side: one owner with `/instances`, `/workspace`, `/projects`,
+/// and the demo state stream.
 struct Worker {
     owner: Owner,
     router: OwnerRouter,
     methods: Rc<MethodRouter<MemorySendStream>>,
+    incoming_tx: mpsc::Sender<Incoming<MemorySendStream, MemoryRecvStream>>,
     incoming: mpsc::Receiver<Incoming<MemorySendStream, MemoryRecvStream>>,
     calls: mpsc::Receiver<(String, Reply)>,
+    routed_outputs: usize,
     tasks: Vec<Task>,
 }
 
 impl Worker {
     fn new(rpc: RpcConn<MemoryConn>, initial_directory: Node) -> Self {
-        let mut owner = Owner::new();
-        owner
-            .register_stream(StreamSpec::memory(
-                INSTANCES_STREAM,
-                1,
-                1,
-                initial_directory,
-                instances_registry_v1(),
-            ))
-            .expect("directory stream");
-        owner
-            .register_stream(StreamSpec::memory(
-                instance_state_stream_name(&iid()),
-                1,
-                1,
-                demo_state(0.0, ""),
-                demo_registry(),
-            ))
-            .expect("state stream");
+        Self::with_platform(rpc, initial_directory, workspace(), projects())
+    }
+
+    fn with_platform(
+        rpc: RpcConn<MemoryConn>,
+        initial_directory: Node,
+        initial_workspace: Node,
+        initial_projects: Node,
+    ) -> Self {
+        let owner = platform_owner(initial_directory, initial_workspace, initial_projects);
         let (calls_tx, calls) = mpsc::channel(64);
         let mut methods = MethodRouter::new();
         methods.register_unary_prefix("app", move |method: String, _payload: Bytes| {
@@ -93,21 +137,30 @@ impl Worker {
             }
         });
         let (incoming_tx, incoming) = mpsc::channel(16);
-        let accept: Task = Box::pin(async move {
+        let mut worker = Self {
+            owner,
+            router: OwnerRouter::new(),
+            methods: Rc::new(methods),
+            incoming_tx,
+            incoming,
+            calls,
+            routed_outputs: 0,
+            tasks: Vec::new(),
+        };
+        worker.attach(rpc);
+        worker
+    }
+
+    /// Serves one new deck connection with the same owner state.
+    fn attach(&mut self, rpc: RpcConn<MemoryConn>) {
+        let incoming_tx = self.incoming_tx.clone();
+        self.tasks.push(Box::pin(async move {
             while let Ok(next) = rpc.accept().await {
                 if incoming_tx.send(next).await.is_err() {
                     return;
                 }
             }
-        });
-        Self {
-            owner,
-            router: OwnerRouter::new(),
-            methods: Rc::new(methods),
-            incoming,
-            calls,
-            tasks: vec![accept],
-        }
+        }));
     }
 
     fn step(&mut self) {
@@ -131,13 +184,30 @@ impl Worker {
                 }
             }
         }
-        self.router.pump(&mut self.owner).expect("owner pump");
+        self.routed_outputs = self.routed_outputs.saturating_add(
+            self.router
+                .pump(&mut self.owner)
+                .expect("owner pump")
+                .outputs,
+        );
     }
 
     fn set_directory(&mut self, root: Node) {
         self.owner
             .apply(INSTANCES_STREAM, &root_set(root))
             .expect("directory commit");
+    }
+
+    fn set_workspace(&mut self, root: Node) {
+        self.owner
+            .apply(WORKSPACE_STREAM, &root_set(root))
+            .expect("workspace commit");
+    }
+
+    fn set_projects(&mut self, root: Node) {
+        self.owner
+            .apply(PROJECTS_STREAM, &root_set(root))
+            .expect("projects commit");
     }
 
     /// WH-43: the worker retires the state stream; its channels reset.
@@ -174,6 +244,7 @@ impl Worker {
 
 struct World {
     deck: DeckSession<MemoryConn>,
+    deck_rpc: RpcConn<MemoryConn>,
     deck_tasks: Vec<Task>,
     worker: Worker,
 }
@@ -181,15 +252,56 @@ struct World {
 impl World {
     fn new(initial_directory: Node) -> Self {
         let (deck_rpc, worker_rpc) = memory_pair();
+        let probe = RpcConn::new(deck_rpc.conn().clone());
         Self {
             deck: demo_session(deck_rpc),
+            deck_rpc: probe,
             deck_tasks: Vec::new(),
             worker: Worker::new(worker_rpc, initial_directory),
         }
     }
 
+    fn replicated_platform(
+        initial_directory: Node,
+        initial_workspace: Node,
+        initial_projects: Node,
+    ) -> Self {
+        let (deck_rpc, worker_rpc) = memory_pair();
+        let probe = RpcConn::new(deck_rpc.conn().clone());
+        Self {
+            deck: replicated_demo_session(deck_rpc),
+            deck_rpc: probe,
+            deck_tasks: Vec::new(),
+            worker: Worker::with_platform(
+                worker_rpc,
+                initial_directory,
+                initial_workspace,
+                initial_projects,
+            ),
+        }
+    }
+
+    fn replicated_running() -> Self {
+        Self::replicated_platform(
+            directory(&[(IID, record(APP_ID, "running"))]),
+            workspace(),
+            projects(),
+        )
+    }
+
     fn running() -> Self {
         Self::new(directory(&[(IID, record(APP_ID, "running"))]))
+    }
+
+    /// Closes the connection and rebinds the deck on a new one to the same
+    /// worker state.
+    fn rebind(&mut self) {
+        self.deck_rpc.close(CloseReason::Done);
+        let (deck_rpc, worker_rpc) = memory_pair();
+        let probe = RpcConn::new(deck_rpc.conn().clone());
+        self.worker.attach(worker_rpc);
+        self.deck.rebind(deck_rpc);
+        self.deck_rpc = probe;
     }
 
     fn step(&mut self) {
@@ -230,6 +342,116 @@ impl World {
             self.step();
         }
     }
+}
+
+fn project_tree(world: &World) -> ProjectTree {
+    let worker = WorkerId::new("worker-a").expect("worker id");
+    world
+        .deck
+        .model()
+        .project_tree(&worker)
+        .expect("session worker")
+}
+
+fn project_tree_is_known_fixture(world: &World) -> bool {
+    let tree = project_tree(world);
+    let Some(ProjectTreeRow::Known(row)) = tree.rows().first() else {
+        return false;
+    };
+    row.id() == FIXTURE_PROJECT
+        && row.name() == "Demo project"
+        && row.folder() == "/work/demo"
+        && row.sessions().len() == 1
+        && row.sessions()[0].id() == "session-1"
+}
+
+#[test]
+fn initial_platform_subscriptions_ingest_workspace_and_projects() {
+    let mut world = World::replicated_running();
+
+    world.until("initial-platform-state", |world| {
+        !world.deck.frame().workspace().sessions().is_empty()
+            && project_tree_is_known_fixture(world)
+    });
+
+    let tree = project_tree(&world);
+    assert_eq!(tree.rows().len(), 1, "case=one-project");
+    assert!(matches!(tree.rows()[0], ProjectTreeRow::Known(_)));
+    world.until("workspace-attached", |world| world.deck.is_attached(&iid()));
+}
+
+#[test]
+fn a_workspace_delta_marks_attachments_stale() {
+    let mut world = World::replicated_platform(
+        directory(&[(IID, record(APP_ID, "running"))]),
+        empty_workspace(),
+        projects(),
+    );
+    world.settle();
+    assert!(!world.deck.is_attached(&iid()), "case=empty-workspace");
+
+    world.worker.set_workspace(workspace());
+
+    world.until("workspace-driven-attachment", |world| {
+        world.deck.is_attached(&iid())
+    });
+}
+
+#[test]
+fn a_projects_delta_replaces_the_project_tree_projection() {
+    let mut world = World::replicated_running();
+    world.until("initial-projects", |world| {
+        project_tree_is_known_fixture(world)
+    });
+
+    world.worker.set_projects(empty_projects());
+
+    world.until("project-fallback", |world| {
+        let tree = project_tree(world);
+        matches!(tree.rows().first(), Some(ProjectTreeRow::Unknown(row)) if row.id() == FIXTURE_PROJECT)
+    });
+    let tree = project_tree(&world);
+    assert_eq!(tree.rows()[0].sessions()[0].id(), "session-1");
+}
+
+#[test]
+fn rebind_reopens_platform_streams_and_resumes_retained_replicas() {
+    let mut world = World::replicated_running();
+    world.until("initial-projects", |world| {
+        project_tree_is_known_fixture(world)
+    });
+    world.worker.set_projects(empty_projects());
+    world.until("project-fallback", |world| {
+        matches!(
+            project_tree(world).rows().first(),
+            Some(ProjectTreeRow::Unknown(_))
+        )
+    });
+    // SP-10 answers every `last_seq = 0` with a snapshot, so advance every
+    // stream once; a caught-up rebind then proves nonzero watermark resume.
+    world
+        .worker
+        .set_directory(directory(&[(IID, record(APP_ID, "running"))]));
+    world.worker.set_workspace(workspace());
+    world.worker.set_state(1.0);
+    world.settle();
+    let before_tree = project_tree(&world);
+    let before_outputs = world.worker.routed_outputs;
+
+    world.rebind();
+    world.settle();
+
+    assert_eq!(
+        world.worker.routed_outputs, before_outputs,
+        "case=caught-up-resume-emits-no-snapshot"
+    );
+    assert_eq!(project_tree(&world), before_tree, "case=retained-state");
+    assert_eq!(
+        world.worker.router.channel_count(),
+        4,
+        "case=directory-workspace-projects-and-state-links"
+    );
+    assert!(world.deck.is_attached(&iid()), "case=attachment-retained");
 }
 
 #[test]

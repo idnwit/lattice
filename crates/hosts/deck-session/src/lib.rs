@@ -9,6 +9,7 @@ mod queue;
 mod serve;
 mod session;
 mod slot;
+mod stream;
 mod task;
 mod viewers;
 

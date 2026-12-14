@@ -1,6 +1,6 @@
 # lattice-deck-model
 
-Sans-IO deck shell model for R4.3 and R4.4.
+Sans-IO deck shell model.
 
 The crate ingests validated `/workspace`, `/projects`, and `/instances` schema-version-1 state snapshots, applies encoded view trees through the VE-29 two-phase gate, keeps per-instance reconciliation baselines, projects structural surfaces, composes a minimal desktop shell frame, and routes shell input either to device-local chrome or to canonical input-event bytes.
 

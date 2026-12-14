@@ -1,6 +1,8 @@
 //! The deck session owner: model, directory replica, and attached instances.
 
 mod attach;
+mod new;
+mod platform;
 mod rebind;
 
 use std::collections::BTreeMap;
@@ -9,31 +11,25 @@ use std::task::{Context, Poll};
 use lattice_app_package::Package;
 use lattice_deck_bridge::InputError;
 use lattice_deck_model::{
-    DeckModel, DeckModelError, InputRoute, LinkState, ShellFrame, ShellInput, WorkerConfig,
-    WorkerId,
+    DeckModel, DeckModelError, InputRoute, LinkState, ShellFrame, ShellInput, WorkerId,
 };
 use lattice_input_events::decode_event;
 use lattice_reliable_contract::ReliableConn;
 use lattice_rpc::RpcConn;
-use lattice_sync_replica::{Replica, ReplicaConfig, ResumePoint};
 use lattice_sync_state::Node;
 use lattice_wasm_runtime::RenderEnv;
-use lattice_workspace::{
-    INSTANCES_STREAM, InstanceId, instance_state_stream_name, instances_registry_v1,
-};
+use lattice_workspace::InstanceId;
 
-use crate::directory::{Entry, entries};
+use crate::directory::Entry;
 use crate::error::{InputOutcome, SessionInputError};
-use crate::fetch::offer_inventory;
 use crate::jobs::Jobs;
-use crate::link::LinkSlot;
 use crate::queue::{INTENT_QUEUE_FULL, intent_label};
 use crate::slot::InstanceSlot;
+use crate::stream::StreamSlot;
 use crate::task::{DeckTask, call_intent, open_link};
-use crate::viewers::{AppSchema, SendViewerFactory, ViewerPackages};
+use crate::viewers::{SendViewerFactory, ViewerPackages};
 
-/// Schema version of `/instances` (ID-20).
-const DIRECTORY_SCHEMA_VERSION: u32 = 1;
+use self::platform::state_replica;
 
 /// Deck binding of one worker connection.
 ///
@@ -50,9 +46,13 @@ pub struct DeckSession<C> {
     fetches: Jobs<(Package, usize)>,
     /// Viewer compiles of this connection, off the owner (PP-76).
     compiles: Jobs<SendViewerFactory>,
-    directory: Replica,
-    directory_link: LinkSlot,
-    directory_seen: Option<ResumePoint>,
+    directory: StreamSlot,
+    /// `/workspace` subscription, absent only in the transitional manual
+    /// fixture constructor.
+    workspace: Option<StreamSlot>,
+    /// `/projects` subscription, absent only in the transitional manual
+    /// fixture constructor.
+    projects: Option<StreamSlot>,
     /// Records of the last ingested directory snapshot.
     records: BTreeMap<InstanceId, Entry>,
     /// The directory or workspace moved since attachments were last reconciled.
@@ -125,38 +125,6 @@ impl<C> DeckSession<C>
 where
     C: ReliableConn + Clone + Sync + 'static,
 {
-    /// Creates the session for worker `id`, its `/instances` subscription
-    /// task, and the `pkg.inventory` offer of the embedded packages (PP-12);
-    /// `title` and `link` are the worker's chrome metadata.
-    pub fn new(
-        rpc: RpcConn<C>,
-        id: WorkerId,
-        title: impl Into<String>,
-        link: LinkState,
-        viewers: ViewerPackages,
-    ) -> Self {
-        let mut model = DeckModel::default();
-        model.upsert_worker(WorkerConfig::new(id.clone(), title, link));
-        let (directory_link, task) = open_link(RpcConn::new(rpc.conn().clone()));
-        let offer = offer_inventory(RpcConn::new(rpc.conn().clone()), &viewers.embedded());
-        Self {
-            rpc,
-            worker: id,
-            model,
-            viewers,
-            fetches: Jobs::default(),
-            compiles: Jobs::default(),
-            directory: directory_replica(),
-            directory_link,
-            directory_seen: None,
-            records: BTreeMap::new(),
-            attachments_stale: false,
-            env_stale: false,
-            instances: BTreeMap::new(),
-            tasks: vec![task, offer],
-        }
-    }
-
     /// Routes one shell input; viewer input becomes queued intents.
     ///
     /// Chrome input such as a focus change wakes [`Self::ready`], because its
@@ -184,9 +152,16 @@ where
     /// Returns whether the shell frame may have changed.
     pub fn pump(&mut self) -> bool {
         self.env_stale = false;
-        self.directory_link
-            .pump_with(&mut self.directory, Replica::handle, Replica::poll_output);
+        self.directory.pump();
+        if let Some(workspace) = self.workspace.as_mut() {
+            workspace.pump();
+        }
+        if let Some(projects) = self.projects.as_mut() {
+            projects.pump();
+        }
         let mut changed = self.sync_directory();
+        changed |= self.sync_workspace();
+        changed |= self.sync_projects();
         changed |= self.finish_jobs();
         if std::mem::take(&mut self.attachments_stale) {
             self.reconcile_attachments();
@@ -216,7 +191,13 @@ where
 
     fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         // Poll every source so each registers the waker before sleeping.
-        let mut ready = self.directory_link.poll_ready(cx).is_ready();
+        let mut ready = self.directory.poll_ready(cx).is_ready();
+        if let Some(workspace) = self.workspace.as_mut() {
+            ready |= workspace.poll_ready(cx).is_ready();
+        }
+        if let Some(projects) = self.projects.as_mut() {
+            ready |= projects.poll_ready(cx).is_ready();
+        }
         ready |= self.fetches.poll_ready(cx).is_ready();
         ready |= self.compiles.poll_ready(cx).is_ready();
         for slot in self.instances.values_mut() {
@@ -272,24 +253,6 @@ where
                 .record_refusal(&self.worker, iid, error.code(), label),
         );
         SessionInputError::Viewer(error)
-    }
-
-    /// Ingests a moved directory into the model and the record table.
-    fn sync_directory(&mut self) -> bool {
-        let position = self.directory.resume_point();
-        let Some(root) = self.directory.state().cloned() else {
-            return false;
-        };
-        if self.directory_seen == Some(position) {
-            return false;
-        }
-        if self.model.ingest_directory(&self.worker, &root).is_err() {
-            return false;
-        }
-        self.directory_seen = Some(position);
-        self.records = entries(&root);
-        self.attachments_stale = true;
-        true
     }
 
     /// Attaches or detaches viewers so exactly the instances the model needs
@@ -392,27 +355,4 @@ fn finish_call(
         return false;
     };
     model.record_refusal(worker, iid, code, &label).is_ok()
-}
-
-#[expect(
-    clippy::expect_used,
-    reason = "INSTANCES_STREAM is the constant `/instances`, which satisfies SP-83..85, so replica construction cannot fail"
-)]
-fn directory_replica() -> Replica {
-    Replica::new(ReplicaConfig {
-        stream: INSTANCES_STREAM.to_owned(),
-        schema_version: DIRECTORY_SCHEMA_VERSION,
-        registry: instances_registry_v1(),
-    })
-    .expect("`/instances` is a valid stream name")
-}
-
-/// A fresh `/instances/<iid>/state` replica with the app's state schema.
-fn state_replica(iid: &InstanceId, schema: AppSchema) -> Option<Replica> {
-    Replica::new(ReplicaConfig {
-        stream: instance_state_stream_name(iid),
-        schema_version: schema.schema_version,
-        registry: (schema.registry)(),
-    })
-    .ok()
 }
