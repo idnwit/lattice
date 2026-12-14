@@ -84,6 +84,26 @@ fn pj24_validator_accepts_valid_trees() {
     }
 }
 
+// PJ-45: the created ordinal is a positive finite integer no greater
+/// than 2^53.
+#[test]
+fn pj45_created_ordinal_bounds_are_exact() {
+    for (name, created) in [
+        ("zero", 0.0),
+        ("negative", -1.0),
+        ("fractional", 1.5),
+        ("infinite", f64::INFINITY),
+        ("beyond_2^53", f64::powi(2.0, 53) + 2.0),
+    ] {
+        let tree = map(vec![(ID.to_owned(), record_at("w", "/w", created))]);
+        assert!(!validate_projects_v1(&tree), "case=created_{name}");
+    }
+    for (name, created) in [("one", 1.0), ("at_2^53", f64::powi(2.0, 53))] {
+        let tree = map(vec![(ID.to_owned(), record_at("w", "/w", created))]);
+        assert!(validate_projects_v1(&tree), "case=created_{name}");
+    }
+}
+
 #[test]
 fn pj24_validator_refuses_invalid_trees() {
     let long_name = "n".repeat(PRJ_MAX_NAME_BYTES + 1);
@@ -100,47 +120,12 @@ fn pj24_validator_refuses_invalid_trees() {
     if let Node::Object(object) = &mut wrong_type {
         object.type_name = "session".to_owned();
     }
-    let too_many = map((0..=PRJ_MAX_PROJECTS)
-        .map(|index| {
-            (
-                format!("{index:032x}"),
-                record_at(&format!("w{index}"), "/w", index as f64 + 1.0),
-            )
-        })
-        .collect());
     let mut bad_created_kind = record("w", "/w");
     if let Node::Object(object) = &mut bad_created_kind {
         object
             .fields
             .insert("created".to_owned(), Node::string("1"));
     }
-    let duplicate_name = map(vec![
-        (ID.to_owned(), record_at("w", "/a", 1.0)),
-        (ID2.to_owned(), record_at("w", "/b", 2.0)),
-    ]);
-    let duplicate_created = map(vec![
-        (ID.to_owned(), record_at("a", "/a", 1.0)),
-        (ID2.to_owned(), record_at("b", "/b", 1.0)),
-    ]);
-    for (name, created) in [
-        ("zero", 0.0),
-        ("negative", -1.0),
-        ("fractional", 1.5),
-        ("infinite", f64::INFINITY),
-        ("beyond_2^53", f64::powi(2.0, 53) + 2.0),
-    ] {
-        assert!(
-            !validate_projects_v1(&map(vec![(ID.to_owned(), record_at("w", "/w", created))])),
-            "case=created_{name}"
-        );
-    }
-    assert!(
-        validate_projects_v1(&map(vec![(
-            ID.to_owned(),
-            record_at("w", "/w", f64::powi(2.0, 53))
-        )])),
-        "case=created_at_2^53"
-    );
     let cases = [
         ("root_not_map", Node::List(Vec::new())),
         ("bad_key", map(vec![("XYZ".to_owned(), record("w", "/w"))])),
@@ -164,11 +149,38 @@ fn pj24_validator_refuses_invalid_trees() {
         ("missing_field", map(vec![(ID.to_owned(), missing)])),
         ("wrong_type", map(vec![(ID.to_owned(), wrong_type)])),
         ("not_object", map(vec![(ID.to_owned(), Node::string("x"))])),
-        ("too_many", too_many),
         (
             "created_wrong_kind",
             map(vec![(ID.to_owned(), bad_created_kind)]),
         ),
+    ];
+    for (name, tree) in cases {
+        assert!(!validate_projects_v1(&tree), "case={name}");
+    }
+}
+
+// PJ-24: the cross-record checks of the table — count bound, byte-exact
+/// name uniqueness (PJ-47), and ordinal uniqueness (PJ-45).
+#[test]
+fn pj24_validator_refuses_cross_record_violations() {
+    let too_many = map((0..=PRJ_MAX_PROJECTS)
+        .map(|index| {
+            (
+                format!("{index:032x}"),
+                record_at(&format!("w{index}"), "/w", index as f64 + 1.0),
+            )
+        })
+        .collect());
+    let duplicate_name = map(vec![
+        (ID.to_owned(), record_at("w", "/a", 1.0)),
+        (ID2.to_owned(), record_at("w", "/b", 2.0)),
+    ]);
+    let duplicate_created = map(vec![
+        (ID.to_owned(), record_at("a", "/a", 1.0)),
+        (ID2.to_owned(), record_at("b", "/b", 1.0)),
+    ]);
+    let cases = [
+        ("too_many", too_many),
         ("duplicate_name", duplicate_name),
         ("duplicate_created", duplicate_created),
     ];

@@ -34,7 +34,7 @@ pub(crate) fn resolve_roots(
         roots.insert(resolved);
     }
     let mut denied = Vec::new();
-    if let Some(data) = data_dir.canonicalize().ok() {
+    if let Ok(data) = data_dir.canonicalize() {
         denied.push(data);
     }
     if let Some(home) = std::env::home_dir()
