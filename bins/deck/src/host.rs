@@ -39,11 +39,13 @@ const KICK_QUEUE_LEN: usize = 1;
 
 /// The worker binding (RC-16): the model alone before the first
 /// connection, then one session rebuilt on every new connection.
+struct Unbound {
+    model: DeckModel,
+    viewers: Option<ViewerPackages>,
+}
+
 enum Binding<C> {
-    Unbound {
-        model: DeckModel,
-        viewers: Option<ViewerPackages>,
-    },
+    Unbound(Box<Unbound>),
     Bound(Box<DeckSession<C>>),
 }
 
@@ -102,10 +104,10 @@ where
         model.ingest_workspace(&worker, &fixtures::workspace())?;
         Ok(Self {
             shown: model.shell_frame(),
-            binding: Binding::Unbound {
+            binding: Binding::Unbound(Box::new(Unbound {
                 model,
                 viewers: Some(viewers),
-            },
+            })),
             worker,
             title,
             relay_host: relay_host.into(),
@@ -131,7 +133,7 @@ where
 
     fn frame(&self) -> ShellFrame {
         match &self.binding {
-            Binding::Unbound { model, .. } => model.shell_frame(),
+            Binding::Unbound(unbound) => unbound.model.shell_frame(),
             Binding::Bound(session) => session.frame(),
         }
     }
@@ -178,8 +180,8 @@ where
         let link = self.link();
         match &mut self.binding {
             Binding::Bound(session) => session.rebind(rpc),
-            Binding::Unbound { viewers, .. } => {
-                let Some(viewers) = viewers.take() else {
+            Binding::Unbound(unbound) => {
+                let Some(viewers) = unbound.viewers.take() else {
                     return;
                 };
                 let mut session = DeckSession::new_with_manual_workspace(
@@ -220,7 +222,7 @@ where
         let link = self.link();
         // The worker is always known to its own model.
         drop(match &mut self.binding {
-            Binding::Unbound { model, .. } => model.set_link(&self.worker, link),
+            Binding::Unbound(unbound) => unbound.model.set_link(&self.worker, link),
             Binding::Bound(session) => session.set_link(link),
         });
         self.show(cx);
@@ -262,7 +264,7 @@ where
     fn poll_ready(&mut self, task: &mut std::task::Context<'_>) -> Poll<()> {
         match &mut self.binding {
             Binding::Bound(session) => pin!(session.ready()).poll(task),
-            Binding::Unbound { .. } => Poll::Pending,
+            Binding::Unbound(_) => Poll::Pending,
         }
     }
 }
