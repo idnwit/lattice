@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+mod add_worker;
 mod error;
 mod extract;
 mod frame;
@@ -14,10 +15,13 @@ mod types;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_add_worker;
+#[cfg(test)]
 mod tests_compose;
 #[cfg(test)]
 mod tests_projects;
 
+pub use add_worker::{AddWorkerDialogFrame, AddWorkerFrame, AddWorkerResultFrame};
 pub use error::{DeckInputError, DeckModelError};
 pub use frame::{
     ExtensionFragment, PlacementContent, PlacementFrame, SessionFrame, ShellFrame, TabFrame,

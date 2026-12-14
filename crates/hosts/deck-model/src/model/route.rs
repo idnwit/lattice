@@ -55,6 +55,29 @@ impl DeckModel {
                     .ok_or(DeckInputError::UnknownChromeTarget)?;
                 worker.focus = FocusContext::new(Some(placement_id.clone()), Some(instance));
             }
+            // Opening and closing are device-local (FR-9) and mutate at once.
+            // Opening always resets to an idle dialog: both entries open the
+            // identical dialog (AW-3) and a reopen carries no stale error.
+            ChromeInput::OpenAddWorker => {
+                self.add_worker = super::AddWorkerState::Dialog { error: None };
+            }
+            ChromeInput::CloseAddWorker => {
+                self.add_worker = super::AddWorkerState::Closed;
+            }
+            // Submission and copy only route through to the host while their
+            // surface is actually presented: the model never parses payloads,
+            // never validates, and never mutates optimistically (AW-8 pins
+            // nothing until the host reports).
+            ChromeInput::SubmitAddWorkerPayload { .. } => {
+                if !matches!(self.add_worker, super::AddWorkerState::Dialog { .. }) {
+                    return Err(DeckInputError::UnknownChromeTarget);
+                }
+            }
+            ChromeInput::CopyAddWorkerDeckPayload => {
+                if !matches!(self.add_worker, super::AddWorkerState::Result { .. }) {
+                    return Err(DeckInputError::UnknownChromeTarget);
+                }
+            }
         }
         Ok(InputRoute::Chrome(chrome))
     }
