@@ -12,6 +12,7 @@ use lattice_rpc::{RpcConn, RpcError, RpcPeer};
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::pin::Pin;
+use tokio::sync::watch;
 
 type Pending<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
@@ -44,13 +45,16 @@ pub type NodeIncoming = lattice_rpc::Incoming<QuicSendStream, QuicRecvStream>;
 /// The node's single stream of authenticated inbound connections.
 pub struct Incoming {
     transport: ReliableQuicHandle,
-    pins: BTreeSet<NodeId>,
+    pins: watch::Receiver<BTreeSet<NodeId>>,
     pending: Retained<Result<(NodeId, RpcConn<QuicConn>), RpcError>>,
     ended: bool,
 }
 
 impl Incoming {
-    pub(crate) const fn new(transport: ReliableQuicHandle, pins: BTreeSet<NodeId>) -> Self {
+    pub(crate) const fn new(
+        transport: ReliableQuicHandle,
+        pins: watch::Receiver<BTreeSet<NodeId>>,
+    ) -> Self {
         Self {
             transport,
             pins,
@@ -61,10 +65,12 @@ impl Incoming {
 
     /// Next authenticated inbound connection with its verified peer.
     ///
-    /// Only startup-pinned peers are yielded (SM-10, RL-7); connectivity
-    /// already drops others (CX-42), and any that reached here would be
-    /// closed as refused. `None` ends the stream: after shutdown (RL-25) or
-    /// after any accept failure, which is never retried. Cancel-safe.
+    /// Only peers in the owner's current pin set are yielded (SM-10, RL-7);
+    /// that set contains startup pins and every successfully applied live pin.
+    /// Connectivity already drops others (CX-42), and any that reached here
+    /// would be closed as refused. `None` ends the stream: after shutdown
+    /// (RL-25) or after any accept failure, which is never retried.
+    /// Cancel-safe.
     pub async fn next(&mut self) -> Option<(NodeId, NodeConn)> {
         while !self.ended {
             let rpc = RpcPeer::new(self.transport.clone());
@@ -73,7 +79,7 @@ impl Incoming {
                 .run(|| Box::pin(async move { rpc.accept().await }))
                 .await;
             match accepted {
-                Ok((peer, conn)) if self.pins.contains(&peer) => {
+                Ok((peer, conn)) if self.pins.borrow().contains(&peer) => {
                     return Some((peer, NodeConn::new(conn)));
                 }
                 Ok((_peer, conn)) => conn.close(CloseReason::Refused),

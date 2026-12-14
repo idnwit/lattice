@@ -34,6 +34,42 @@ pub enum NodeError {
     IncomingTaken,
 }
 
+/// Failure to accept one live-pin command.
+///
+/// `Ok` from the operation means the bounded owner queue accepted the command,
+/// not that the owner has already applied it. Status snapshots expose
+/// connectivity changes, not command application itself. Pairing payload and
+/// role validation stay in the pairing crate; this error reports only
+/// defensive command-boundary rejection and submission backpressure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum LivePinError {
+    /// The peer identity fails the connectivity CX-44 validity rules.
+    #[error("invalid peer identity")]
+    InvalidPeer,
+    /// The peer is the local node identity.
+    #[error("cannot live-pin the local node")]
+    SelfPeer,
+    /// The bounded live-pin command queue is full.
+    #[error("live-pin command queue is full")]
+    Full,
+    /// The node owner has already stopped.
+    #[error("node is shut down")]
+    Closed,
+}
+
+impl LivePinError {
+    /// Stable machine-readable error code.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidPeer => "link.invalid_peer",
+            Self::SelfPeer => "node.self_peer",
+            Self::Full => "node.live_pin_queue_full",
+            Self::Closed => "node.closed",
+        }
+    }
+}
+
 /// Failure of one deadline-aware node operation.
 ///
 /// A deadline is a caller-local wait bound. When it elapses the pending future

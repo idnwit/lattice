@@ -69,6 +69,7 @@ struct Pair {
     acceptor: NodeHandle,
     dialer_id: NodeId,
     acceptor_id: NodeId,
+    dialer_port: u16,
 }
 
 /// Starts a dialer and an acceptor; the acceptor pins the dialer only when
@@ -109,6 +110,7 @@ fn pair(paired: bool) -> Pair {
         acceptor,
         dialer_id,
         acceptor_id,
+        dialer_port,
     }
 }
 
@@ -176,6 +178,30 @@ fn an_unpaired_peer_is_never_yielded() {
         wait(incoming.next(), Duration::from_millis(200)).is_none(),
         "case=nothing_yielded"
     );
+    pair.dialer.shutdown().expect("dialer shutdown");
+    pair.acceptor.shutdown().expect("acceptor shutdown");
+}
+
+// The inbound second gate follows the owner's live pin set, not merely the
+// startup snapshot taken before `Incoming` was created.
+#[test]
+fn a_live_pinned_peer_is_accepted_by_an_existing_incoming_stream() {
+    let mut pair = pair(false);
+    let mut incoming = pair.acceptor.incoming().expect("take incoming");
+    pair.acceptor
+        .live_pin(
+            pair.dialer_id,
+            vec![Chain::direct(loopback(pair.dialer_port))],
+        )
+        .expect("live pin accepted");
+    let _conn = pair
+        .dialer
+        .connect_with_timeout(pair.acceptor_id, OP_DEADLINE)
+        .expect("dial live-pinned acceptor");
+    let accepted = wait(incoming.next(), OP_DEADLINE)
+        .expect("accept in time")
+        .map(|(peer, _conn)| peer);
+    assert_eq!(accepted, Some(pair.dialer_id), "case=live_pin_dynamic");
     pair.dialer.shutdown().expect("dialer shutdown");
     pair.acceptor.shutdown().expect("acceptor shutdown");
 }

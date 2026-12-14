@@ -1,10 +1,11 @@
 use crate::block_on::{block_on, block_on_deadline};
 use crate::conn::NodeConn;
-use crate::error::{NodeError, NodeOpError};
+use crate::error::{LivePinError, NodeError, NodeOpError};
 use crate::incoming::Incoming;
+use crate::live_pin::{LivePinReceiver, LivePinSubmitter, drain_live_pins, live_pin_channel};
 use crate::status::{PeerStatus, StatusMap};
 use lattice_hybrid_engine::{HybridConfig, HybridEngine, HybridEntropy, HybridInput};
-use lattice_link_contract::{DatagramIo, LinkInput, NodeId, PeerLink};
+use lattice_link_contract::{Chain, DatagramIo, LinkInput, NodeId, PeerLink};
 use lattice_link_hybrid::LinkHybrid;
 use lattice_link_udp::{UdpIo, UdpWake};
 use lattice_pairing::{Config, load_config, load_or_create_identity};
@@ -36,12 +37,13 @@ pub struct NodeRuntime;
 /// Running node facade owned by the caller.
 ///
 /// The handle is synchronous and small: connect/RPC helpers, the inbound
-/// connection stream, read-only peer snapshots, identity, and shutdown. It
-/// exposes no mutable transport interior.
+/// connection stream, read-only peer snapshots, identity, live-pin submission,
+/// and shutdown. It exposes no mutable transport interior.
 pub struct NodeHandle {
     local_id: NodeId,
     rpc: RpcPeer<ReliableQuicHandle>,
-    pins: BTreeSet<NodeId>,
+    pins: watch::Receiver<BTreeSet<NodeId>>,
+    live_pins: LivePinSubmitter,
     status: watch::Receiver<StatusMap>,
     link_errors: watch::Receiver<u64>,
     wakeups: watch::Receiver<u64>,
@@ -154,6 +156,33 @@ impl NodeHandle {
         }
     }
 
+    /// Installs or replaces one peer pin and its externally supplied chains in
+    /// the running connectivity engine (PAIR-51).
+    ///
+    /// The caller remains responsible for payload validation and for persisting
+    /// the pin first (PAIR-49, PAIR-50, PAIR-53). This synchronous call is
+    /// wait-free: `Ok` means the bounded owner queue accepted the command, not
+    /// that application has completed. While the owner keeps running, accepted
+    /// commands are applied in submission order. No completion acknowledgement
+    /// exists: [`Self::status_watch`] publishes connectivity changes, not
+    /// command application itself, and an unchanged-chain command for a peer
+    /// already `Connecting` or `Lost` can legitimately publish no new snapshot.
+    /// [`Self::incoming`] uses the dynamic pin set for admission. An unchanged
+    /// chain set does not tear down an existing session or handshake (CX-57),
+    /// though installation can still trigger initiation for a sessionless
+    /// peer; a changed set follows `add_chains` replacement semantics.
+    ///
+    /// # Errors
+    ///
+    /// [`LivePinError::InvalidPeer`] when the identity fails connectivity's
+    /// CX-44 boundary validation, [`LivePinError::SelfPeer`] when `peer` is
+    /// this node, [`LivePinError::Full`] when
+    /// [`crate::LIVE_PIN_COMMAND_CAPACITY`] commands are already waiting, and
+    /// [`LivePinError::Closed`] after owner shutdown.
+    pub fn live_pin(&self, peer: NodeId, chains: Vec<Chain>) -> Result<(), LivePinError> {
+        self.live_pins.submit(peer, chains)
+    }
+
     /// A receiver of every status snapshot the owner publishes.
     ///
     /// `changed().await` wakes on each new snapshot without polling.
@@ -193,7 +222,7 @@ impl NodeHandle {
         self.status.borrow().get(&peer).copied()
     }
 
-    /// Latest immutable status snapshot for all startup-pinned peers.
+    /// Latest immutable status snapshot for all pinned peers, startup and live.
     #[must_use]
     pub fn status_snapshot(&self) -> StatusMap {
         self.status.borrow().clone()
@@ -341,26 +370,39 @@ fn spawn_runtime(
     wake: UdpWake,
 ) -> Result<NodeHandle, NodeError> {
     let peers = pinned_peers(&config);
-    let pins = peers.clone();
     let initial = snapshot_of(&transport, &peers);
     let (status_tx, status_rx) = watch::channel(initial);
+    let (pinset_tx, pinset_rx) = watch::channel(peers.clone());
+    let rpc_handle = transport.handle();
+    let local_id = rpc_handle.local_id();
+    let (live_pins, live_pin_rx) = live_pin_channel(wake.clone(), local_id);
     let (link_error_tx, link_error_rx) = watch::channel(transport.link_error_count());
     let (wakeup_tx, wakeup_rx) = watch::channel(0);
     let (stop_tx, stop_rx) = watch::channel(false);
-    let rpc_handle = transport.handle();
     let publish = Publish {
         status: status_tx,
+        pins: pinset_tx,
         link_errors: link_error_tx,
         wakeups: wakeup_tx,
     };
     let owner = thread::Builder::new()
         .name("lattice-node-owner".to_owned())
-        .spawn(move || owner_loop(&mut transport, peers, epoch, &publish, &stop_rx))
+        .spawn(move || {
+            owner_loop(
+                &mut transport,
+                peers,
+                &live_pin_rx,
+                epoch,
+                &publish,
+                &stop_rx,
+            );
+        })
         .map_err(NodeError::Spawn)?;
     Ok(NodeHandle {
-        local_id: rpc_handle.local_id(),
+        local_id,
         rpc: RpcPeer::new(rpc_handle),
-        pins,
+        pins: pinset_rx,
+        live_pins,
         status: status_rx,
         link_errors: link_error_rx,
         wakeups: wakeup_rx,
@@ -397,6 +439,7 @@ fn snapshot_of(transport: &Transport, peers: &BTreeSet<NodeId>) -> StatusMap {
 /// The owner's read-only publications to the handle.
 struct Publish {
     status: watch::Sender<StatusMap>,
+    pins: watch::Sender<BTreeSet<NodeId>>,
     link_errors: watch::Sender<u64>,
     wakeups: watch::Sender<u64>,
 }
@@ -406,7 +449,8 @@ struct Publish {
 /// (LD-13). The socket caps one turn's datagrams (LD-25).
 fn owner_loop(
     transport: &mut Transport,
-    peers: BTreeSet<NodeId>,
+    mut peers: BTreeSet<NodeId>,
+    live_pins: &LivePinReceiver,
     epoch: Instant,
     publish: &Publish,
     stop: &watch::Receiver<bool>,
@@ -417,6 +461,15 @@ fn owner_loop(
     while !*stop.borrow() {
         let now = epoch.elapsed();
         transport.handle_link_input(now, LinkInput::IoReady);
+        if !drain_live_pins(
+            transport.link_mut(),
+            &mut peers,
+            live_pins,
+            now,
+            &publish.pins,
+        ) {
+            break;
+        }
         transport.drive(now);
         let current = snapshot_of(transport, &peers);
         if current != published {
