@@ -211,7 +211,7 @@ impl ProjectStore {
     /// the old one (PJ-38). A failure leaves the old file untouched.
     pub(crate) fn write(&self) -> io::Result<()> {
         let text = self.to_toml();
-        write_atomic(&self.dir, PRJ_STORE_FILE, text.as_bytes())
+        crate::atomic::write_atomic(&self.dir, PRJ_STORE_FILE, text.as_bytes())
     }
 
     /// The serialized store: one `[[projects]]` table per record, ordered
@@ -249,37 +249,6 @@ impl ProjectStore {
         let file = OutFile { projects: records };
         toml::to_string(&file).unwrap_or_default()
     }
-}
-
-/// Writes `bytes` to `directory/file_name` atomically in the PAIR-18 way:
-/// a temporary file in the same directory, fully written and synced, then
-/// renamed over the target.
-fn write_atomic(directory: &Path, file_name: &str, bytes: &[u8]) -> io::Result<()> {
-    use std::io::Write;
-    std::fs::create_dir_all(directory)?;
-    let target = directory.join(file_name);
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_nanos());
-    let temp = directory.join(format!(".{file_name}.tmp.{}.{stamp}", std::process::id()));
-    let outcome = (|| {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        std::fs::rename(&temp, &target)?;
-        if let Ok(dir) = std::fs::File::open(directory) {
-            let _ignored = dir.sync_all();
-        }
-        Ok(())
-    })();
-    if outcome.is_err() {
-        let _ignored = std::fs::remove_file(&temp);
-    }
-    outcome
 }
 
 /// One `project` record object (PJ-16, PJ-17).

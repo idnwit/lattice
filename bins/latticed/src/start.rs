@@ -4,7 +4,7 @@ use crate::args::RunArgs;
 use crate::error::DaemonError;
 use crate::serve;
 use crate::signals::StopSignals;
-use lattice_app_runtime::{ProjectStore, StateSchema, WorkerRuntime};
+use lattice_app_runtime::{ProjectStore, StateSchema, WorkerRuntime, WorkspaceStore};
 use lattice_log::{LOG_DIR_NAME, LogGuard, Stderr};
 use lattice_node::{NodeOptions, NodeRuntime};
 use lattice_package_cache::{FsStore, PackageCache};
@@ -97,6 +97,8 @@ fn open_runtime(data_dir: &Path, config: &Config) -> Result<Runtime, DaemonError
         |code: &str, error: &dyn std::fmt::Display| DaemonError::store(format!("{code}: {error}"));
     let projects =
         ProjectStore::load(data_dir).map_err(|error| store_error(error.code(), &error))?;
+    let (workspace_store, workspace_tree) =
+        WorkspaceStore::load(data_dir).map_err(|error| store_error(error.code(), &error))?;
     let packages = FsStore::open(data_dir.join(PACKAGE_DIR))
         .map_err(|error| store_error(error.code(), &error))?;
     let (cache, discarded) =
@@ -106,8 +108,9 @@ fn open_runtime(data_dir: &Path, config: &Config) -> Result<Runtime, DaemonError
     }
     let engine = WasmEngine::new(EngineLimits::default())
         .map_err(|error| DaemonError::io(format!("wasm engine: {error}")))?;
-    let mut runtime = WorkerRuntime::new(cache, engine)
-        .map_err(|error| DaemonError::io(format!("{}: {error}", error.code())))?;
+    let mut runtime =
+        WorkerRuntime::new_workspace_store(cache, engine, workspace_store, workspace_tree)
+            .map_err(|error| DaemonError::io(format!("{}: {error}", error.code())))?;
     // DEMO-20: the built-in demo app's state schema.
     runtime.register_schema(
         lattice_demo_package::APP_ID,

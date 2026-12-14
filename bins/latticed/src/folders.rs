@@ -84,6 +84,46 @@ mod tests {
         Some("/fast".to_owned())
     }
 
+    fn config_with_roots(roots: &[&str]) -> lattice_pairing::Config {
+        let chain =
+            lattice_link_contract::Chain::direct("192.0.2.1:9000".parse().expect("socket addr"))
+                .to_text();
+        let list = roots
+            .iter()
+            .map(|root| format!("\"{root}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let text = format!(
+            "[node]\nrole = \"worker\"\nchains = [\"{chain}\"]\n\n[worker]\nproject_roots = [{list}]\n"
+        );
+        lattice_pairing::Config::parse(&text).expect("config")
+    }
+
+    // FSR-1, FSR-3: configured entries resolve canonicalized beside the
+    /// home; a missing or non-directory entry is `latticed.roots`.
+    #[test]
+    fn resolve_roots_accepts_existing_directories_and_refuses_the_rest() {
+        let dir = tempfile::tempdir().expect("data dir");
+        let root = tempfile::tempdir().expect("root dir");
+        let canonical = root.path().canonicalize().expect("canonical");
+        let ok = config_with_roots(&[&canonical.display().to_string()]);
+        assert!(
+            resolve_roots(&ok, dir.path()).is_ok(),
+            "case=existing directory"
+        );
+
+        let missing = root.path().join("missing").display().to_string();
+        let bad = config_with_roots(&[&missing]);
+        let error = resolve_roots(&bad, dir.path()).expect_err("missing");
+        assert_eq!(error.code(), "latticed.roots", "case=missing entry");
+
+        let file = root.path().join("file");
+        std::fs::write(&file, b"x").expect("file");
+        let file_config = config_with_roots(&[&file.display().to_string()]);
+        let error = resolve_roots(&file_config, dir.path()).expect_err("file");
+        assert_eq!(error.code(), "latticed.roots", "case=file entry");
+    }
+
     #[test]
     fn a_check_past_its_limit_answers_none() {
         let executor = tokio::runtime::Builder::new_current_thread()

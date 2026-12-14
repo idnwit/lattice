@@ -14,12 +14,14 @@ use lattice_package_service::{Fetch, PackageService, PkgPump, WorkerPackages};
 use lattice_reliable_contract::{ReliableConn, ReliableRecvStream, ReliableSendStream};
 use lattice_rpc::{Channel, MethodRouter, RpcConn};
 use lattice_sync_channel::{OwnerChannel, SyncChannelError};
+use lattice_sync_state::Node;
 use lattice_wasm_engine::WasmEngine;
 
 use crate::error::RuntimeError;
 use crate::projects::{FolderProbe, ProjectRoots, ProjectStore, Projects};
 use crate::wiring::{StateSchema, Wiring};
 use crate::workspace::Workspace;
+use crate::workspace_store::WorkspaceStore;
 
 /// Work performed by one [`WorkerRuntime::pump`].
 #[derive(Debug, Default)]
@@ -98,12 +100,66 @@ impl<S: PackageStore> WorkerRuntime<S> {
     pub fn with_entropy(
         cache: PackageCache<S>,
         engine: WasmEngine,
+        entropy: Entropy,
+    ) -> Result<Self, RuntimeError> {
+        Self::build(cache, engine, entropy, None, None)
+    }
+
+    /// Like [`Self::with_entropy`], but `/workspace` is durable per
+    /// `docs/specs/app_sdk/14-workspace-store.md`: `tree` is the loaded
+    /// store tree, `None` when the absent store file is an empty workspace
+    /// (WST-7), and every workspace action writes `store` before its
+    /// delta publishes (WST-3, WST-9).
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::with_entropy`], or a store tree that fails
+    /// to parse into the workspace model.
+    pub fn with_workspace_store(
+        cache: PackageCache<S>,
+        engine: WasmEngine,
+        entropy: Entropy,
+        store: WorkspaceStore,
+        tree: Option<Node>,
+    ) -> Result<Self, RuntimeError> {
+        Self::build(cache, engine, entropy, Some(store), tree)
+    }
+
+    /// Like [`Self::with_workspace_store`], drawing every incarnation
+    /// from the operating system random source.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::with_workspace_store`].
+    pub fn new_workspace_store(
+        cache: PackageCache<S>,
+        engine: WasmEngine,
+        store: WorkspaceStore,
+        tree: Option<Node>,
+    ) -> Result<Self, RuntimeError> {
+        Self::with_workspace_store(
+            cache,
+            engine,
+            Box::new(|out| getrandom::fill(out).is_ok()),
+            store,
+            tree,
+        )
+    }
+
+    fn build(
+        cache: PackageCache<S>,
+        engine: WasmEngine,
         mut entropy: Entropy,
+        store: Option<WorkspaceStore>,
+        tree: Option<Node>,
     ) -> Result<Self, RuntimeError> {
         let instances = fresh_incarnation(&mut entropy)?;
         let mut apps = AppService::new(AppHost::with_incarnation(instances)?);
         let incarnation = fresh_incarnation(&mut entropy)?;
-        let workspace = Workspace::new(apps.host_mut(), incarnation)?;
+        let workspace = match store {
+            Some(store) => Workspace::durable(apps.host_mut(), incarnation, store, tree.as_ref())?,
+            None => Workspace::new(apps.host_mut(), incarnation)?,
+        };
         Ok(Self {
             packages: PackageService::new(WorkerPackages::new(cache)),
             apps,
