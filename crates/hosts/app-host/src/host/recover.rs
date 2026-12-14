@@ -56,10 +56,11 @@ impl AppHost {
         if slot.committed_state.is_empty() {
             return None;
         }
+        let package = slot.package.clone()?;
         Some(RecoveryAttempt {
             committed: slot.committed_state.clone(),
-            registry: (slot.package.registry)(),
-            package: slot.package.clone(),
+            registry: (package.registry)(),
+            package,
         })
     }
 

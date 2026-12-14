@@ -11,7 +11,8 @@ pub(crate) struct InstanceSlot {
     pub(crate) app_id: String,
     pub(crate) package_id: String,
     /// Package wiring the instance runs; recovery stays on it (PP-21).
-    pub(crate) package: AppPackage,
+    /// `None` for a restored instance whose package was unavailable (IDR-5).
+    pub(crate) package: Option<AppPackage>,
     pub(crate) shape: InstanceShape,
     pub(crate) incarnation: u64,
     pub(crate) phase: InstancePhase,
@@ -26,6 +27,8 @@ pub(crate) struct InstanceShape {
     pub(crate) mode: InstanceMode,
     pub(crate) project: Option<ProjectId>,
     pub(crate) extension_points: Vec<String>,
+    /// Canonical create parameters; empty in v1 (ID-30).
+    pub(crate) params: String,
     /// Selected package id; `None` for an instance started outside
     /// reconciliation, which the reconciler never touches.
     pub(crate) reconciled: Option<PackageId>,
@@ -39,6 +42,7 @@ impl InstanceShape {
             mode: InstanceMode::Worker,
             project: None,
             extension_points: Vec::new(),
+            params: String::new(),
             reconciled: None,
         }
     }

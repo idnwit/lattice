@@ -22,6 +22,10 @@ futures it returns and passes `now` into `pump`, as both services expect.
   `/instances`, `/workspace`, and reconcile incarnations (SP-73): every
   runtime is a fresh owner lifetime, so a restarted worker serves each
   stream under a fresh incarnation (SP-88, LD-14).
+- `with_instance_store(store, facts)` attaches the durable creation-fact
+  store of `docs/specs/app_sdk/11-instance-recovery.md` and the facts loaded
+  from it; every stored live pane-mode instance restarts with its unchanged
+  `iid` once the project set is configured (IDR-1, IDR-3, IDR-4, IDR-5).
 - `register_schema(app_id, StateSchema)` names an app's state schema; an
   app without one serves schema version 1 with no validator (ID-27,
   SP-118).
@@ -66,6 +70,32 @@ publishes, and a failed write resets the call and leaves both the store
 and `/workspace` unchanged (WST-3, WST-4, WST-9). The sync journal stays
 memory-only (SP-88); `new` and `with_entropy` build the memory-only
 workspace tests use.
+
+## Instance recovery
+
+`InstanceStore::load(data_dir)` reads `IDIR_STORE_FILE` (`instances.toml`),
+one `[[instances]]` table per live pane-mode instance with `iid`, `app`,
+`package`, `mode`, `project`, and `params`. An absent file is empty
+(IDR-3, WST-7). It reads at most `IDIR_STORE_MAX_BYTES` and refuses more
+than `IDIR_MAX_INSTANCES` records, duplicate ids, invalid ids or modes,
+and non-pane records; such a store is an `InstanceStoreError` and the
+worker stops (IDR-3, WST-6, WST-8).
+
+The host writes the complete fact set atomically before every `/instances`
+delta that adds a pane-mode instance or commits its phase `closing` or
+removal (IDR-11, IDR-12); a failed write fails the action and leaves both
+the store and the directory unchanged, while a failed directory commit
+after a successful write restores the previous store contents (IDR-13).
+A failed close write therefore never deletes the running instance, and a
+committed close or removal never leaves a fact that could resurrect.
+
+On `pump`, `restore_panes` resolves the loaded facts against the project
+set and the package cache once the project set is configured. An
+available package and project start the instance in phase `starting`
+under a fresh `/instances/<iid>/state` incarnation whose runner produces
+the app's initial state (IDR-4, IDR-6, IDR-7); an unavailable package or
+project enters phase `failed` and keeps its record (IDR-5). Scoped
+instances are never stored and reconcile as before (IDR-2).
 
 ## Projects
 
@@ -155,4 +185,7 @@ the store, the PJR-9 row order, creation beneath the roots and its
 denials, ordinals, write failures, and restart reload;
 `tests/workspace_store.rs` covers workspace durability across restarts,
 write-before-delta ordering, corrupt and oversized stores, and id
-uniqueness.
+uniqueness; `tests/instance_recovery.rs` covers pane restart with the
+same `iid` and reset state, closed and detached instances never
+resurrecting, unavailable packages and projects, store persistence and
+bounds, and corrupt or oversized stores.

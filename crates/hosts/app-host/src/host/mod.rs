@@ -1,5 +1,6 @@
 //! Synchronous owner-centered app host.
 
+mod facts;
 mod intent;
 mod reconcile;
 mod recover;
@@ -20,6 +21,7 @@ use lattice_workspace::{
 
 use crate::directory::{InstancePhase, instance_record};
 use crate::error::AppHostError;
+use crate::facts::CreationFactSink;
 use crate::package::{AppPackage, DesiredPackage, validate_package};
 use crate::reconcile::{Desired, ProjectId};
 use crate::slot::{InstanceShape, InstanceSlot};
@@ -44,6 +46,8 @@ pub struct AppHost {
     projects: BTreeSet<ProjectId>,
     directory_error: Option<lattice_sync_owner::OwnerError>,
     host_error: Option<AppHostError>,
+    /// Durable store written before pane-mode fact changes (IDR-3, IDR-11).
+    fact_sink: Option<Box<dyn CreationFactSink>>,
 }
 
 impl AppHost {
@@ -80,6 +84,7 @@ impl AppHost {
             projects: BTreeSet::new(),
             directory_error: None,
             host_error: None,
+            fact_sink: None,
         })
     }
 
@@ -119,16 +124,18 @@ impl AppHost {
             iid,
             incarnation,
             InstanceShape::unreconciled_worker(),
+            false,
         )
     }
 
     /// Inserts a `starting` slot, commits it, and runs initialization.
-    fn start_slot(
+    pub(super) fn start_slot(
         &mut self,
         package: &AppPackage,
         iid: InstanceId,
         incarnation: u64,
         shape: InstanceShape,
+        persist_fact: bool,
     ) -> Result<(), AppHostError> {
         if incarnation == 0 {
             return Err(AppHostError::Owner(
@@ -142,11 +149,17 @@ impl AppHost {
         if self.instances.len() >= IDIR_MAX_INSTANCES {
             return Err(AppHostError::TooManyInstances);
         }
+        if persist_fact {
+            self.persist_added_fact(&key, &shape, package)?;
+        }
         self.insert_starting_slot(package, &key, shape, incarnation);
         if let Err(error) = self.commit_directory() {
             // No runner or stream exists yet; removing the slot keeps the
             // iid and capacity unconsumed, matching the unchanged directory.
             self.instances.remove(&key);
+            if persist_fact {
+                self.rollback_persisted_facts();
+            }
             return Err(AppHostError::Owner(error));
         }
         self.run_initialization_attempts(&iid, package, incarnation, &key)

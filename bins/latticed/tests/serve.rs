@@ -1,7 +1,7 @@
 //! A deck-role node against a real `latticed` over loopback UDP: pairing
 //! by the config writers, provisioning, a project-bound session and pane
-//! instance, sync replicas, restart, and the unpinned-peer refusal (LD-7 to
-//! LD-14, PJ-41, SP-64).
+//! instance, sync replicas, restart with pane recovery, and the
+//! unpinned-peer refusal (LD-7 to LD-14, IDR-4, PJ-41, SP-64).
 #![expect(
     clippy::expect_used,
     clippy::panic,
@@ -156,6 +156,21 @@ fn has_key(key: &str) -> impl Fn(&Node) -> bool + '_ {
     move |node| matches!(node, Node::Map(entries) if entries.contains_key(key))
 }
 
+/// Whether `/instances` holds `iid` as a pane-mode instance in phase
+/// `running` (IDR-4, LD-27).
+fn running_pane(iid: &str) -> impl Fn(&Node) -> bool + '_ {
+    move |node| {
+        let Node::Map(entries) = node else {
+            return false;
+        };
+        let Some(Node::Object(record)) = entries.get(iid) else {
+            return false;
+        };
+        record.fields.get("mode") == Some(&Node::string("pane"))
+            && record.fields.get("phase") == Some(&Node::string("running"))
+    }
+}
+
 /// `instance.create` of the sample in [`STORED`], retried while the worker
 /// still provisions it (IR: `unknown_app`).
 async fn create_sample(rpc: &RpcConn<QuicConn>) -> String {
@@ -259,7 +274,7 @@ fn a_paired_deck_works_in_a_project_and_sees_a_reset_after_restart() {
     LocalSet::new().block_on(&executor, async {
         let rpc = conn.rpc();
         follow(&rpc, &mut replicas.projects, has_key(STORED)).await;
-        follow(&rpc, &mut replicas.instances, |node| !has_key(&iid)(node)).await;
+        follow(&rpc, &mut replicas.instances, running_pane(&iid)).await;
     });
     assert_ne!(
         replicas.projects.incarnation(),

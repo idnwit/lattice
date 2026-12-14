@@ -17,7 +17,7 @@ latticed --version
 |---|---|---|
 | 1 | resolve the data dir (PAIR-15), load `config.toml`, require role `worker` | PAIR class, `latticed.role` |
 | 2 | open `<data_dir>/logs/latticed.jsonl` | `latticed.io` |
-| 3 | load `projects.toml` and `workspace.bin`, resolve the worker project roots, open the package cache at `packages/` | `latticed.store`, `latticed.roots` |
+| 3 | load `projects.toml`, `workspace.bin`, and `instances.toml`, resolve the worker project roots, open the package cache at `packages/` | `latticed.store`, `latticed.roots` |
 | 4 | load or create the identity, bind, start the node | PAIR class, `latticed.bind`, `latticed.io` |
 | 5 | serve until `SIGINT` or `SIGTERM` | exit zero after the log flush |
 
@@ -43,8 +43,10 @@ On a stop signal the executor drops every connection task, the node closes
 QUIC gracefully and joins its owner thread, and the log guard flushes
 (LD-18). `/instances`, `/workspace`, and `/projects` draw fresh
 incarnations each start (LD-14, SP-123), so every deck replica takes a
-snapshot: `/projects` and `/workspace` serve their durable stores, while
-`/instances` starts empty.
+snapshot: `/projects` and `/workspace` serve their durable stores, and
+`/instances` restores every stored live pane-mode instance with its
+unchanged `iid` and fresh initial state per IDR-1 to IDR-7, while scoped
+instances reconcile as before.
 
 ## Worker roots
 
@@ -68,8 +70,10 @@ root resolves outside it and is denied (FS-29).
 ## Tests
 
 `tests/cli.rs` runs the binary for the command line, each startup failure
-class, and clean signal stops. `tests/serve.rs` pairs a deck-role
-`lattice-node` through the config writers and, over real loopback UDP,
-provisions the sample, creates a session and a pane instance in a stored
-project, follows `/projects` and `/instances`, restarts the daemon, and
-sees both streams reset; an unpinned peer is refused.
+class (the project, workspace, and instance stores included), and clean
+signal stops. `tests/serve.rs` pairs a deck-role `lattice-node` through
+the config writers and, over real loopback UDP, provisions the sample,
+creates a session and a pane instance in a stored project, follows
+`/projects` and `/instances`, restarts the daemon, sees both streams reset
+and the pane instance restart with its unchanged `iid`; an unpinned peer is
+refused.

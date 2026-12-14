@@ -74,6 +74,16 @@ host.start_instance("demo", iid, 1)?;
 - Directory changes are likewise committed as one root `set` batch whose
   complete root map is projected from host-owned instance slots and validated
   by `instances_registry_v1`.
+- `set_creation_fact_sink` attaches the [`CreationFactSink`] the host calls
+  with the complete live pane-mode fact set before every `/instances`
+  delta that adds a pane-mode instance or commits its `closing` or removal
+  (IDR-1, IDR-3, IDR-11, IDR-12). A failed write fails the action and
+  leaves the store and directory unchanged; a failed directory commit
+  after a successful write restores the previous facts (IDR-13).
+- `restore_pane_instance` restarts one stored pane-mode instance with its
+  unchanged `iid` and phase `starting` when its recorded package matches
+  and its project exists; an unavailable package or project enters phase
+  `failed` with its directory record kept (IDR-4, IDR-5).
 - `register_platform_stream` and `commit_platform_stream` let a worker
   platform stream such as `/workspace` share the host's sync owner, so one
   sync channel serves it beside `/instances`. Its writer validates every
