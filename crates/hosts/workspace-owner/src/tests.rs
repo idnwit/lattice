@@ -105,7 +105,7 @@ impl Fixture {
         let owner = &mut self.owner;
         let handled = self
             .core
-            .handle(&call, &observed, |batch: &Batch| {
+            .handle(&call, &observed, |batch: &Batch, _next: &Node| {
                 owner.apply(WORKSPACE_STREAM, batch)
             })
             .expect("commit");
@@ -432,7 +432,7 @@ fn a_failed_commit_leaves_the_workspace_unchanged() {
         project: PROJECT.to_owned(),
         title: "s".to_owned(),
     });
-    let failed = fx.core.handle(&call, &observed, |_| Err("store"));
+    let failed = fx.core.handle(&call, &observed, |_, _| Err("store"));
     assert_eq!(failed, Err("store"));
     assert_eq!(fx.core.root(), before);
     // The next allocated id is unaffected by the failure.
@@ -519,4 +519,56 @@ fn the_stream_registers_as_workspace_schema_version_one() {
             "case={method}"
         );
     }
+}
+
+// --- durability (WST-5, WST-10 of 14-workspace-store.md) ---
+
+// WST-5: the stored tree loads into an owner serving the same tree, and
+// round-trips losslessly through to_node.
+#[test]
+fn a_loaded_tree_round_trips_through_the_owner() {
+    let mut fx = Fixture::new();
+    let session = fx.session(PROJECT, "Build").expect("session");
+    let tab = fx.tab(&session, "Main").expect("tab");
+    fx.attach(&tab, PANE).expect("placement");
+    let tree = fx.core.root();
+    let loaded = WorkspaceOwner::from_tree(INCARNATION, &tree).expect("valid tree loads");
+    assert_eq!(loaded.root(), tree, "case=round trip");
+}
+
+// WST-10: even when the fresh epoch collides with the stored one, newly
+// allocated ids never name a loaded record.
+#[test]
+fn allocation_never_reuses_a_loaded_id_even_at_a_colliding_epoch() {
+    let mut fx = Fixture::new();
+    let first = fx.session(PROJECT, "one").expect("first session");
+    assert_eq!(first, format!("s-{INCARNATION:016x}-0"), "case=first id");
+    let tree = fx.core.root();
+    // The restart draws the same incarnation: the worst case of WST-10.
+    let mut loaded = WorkspaceOwner::from_tree(INCARNATION, &tree).expect("loads");
+    let projects = BTreeSet::from([PROJECT.to_owned()]);
+    let has_project = move |id: &str| projects.contains(id);
+    let directory = directory();
+    let observed = Observed::new(Some(&directory), &has_project);
+    let call = WorkspaceCall::SessionCreate(SessionCreateRequest {
+        project: PROJECT.to_owned(),
+        title: "two".to_owned(),
+    });
+    let handled = loaded
+        .handle(&call, &observed, |_: &Batch, _: &Node| Ok::<(), ()>(()))
+        .expect("commit");
+    let second = match handled.answer() {
+        crate::WorkspaceAnswer::SessionCreate(SessionCreateResponse::Ok(id)) => id.clone(),
+        other => panic!("case=create answers {other:?}"),
+    };
+    assert_ne!(second, first, "case=no reuse");
+    // Both sessions live in one valid tree.
+    assert!(validate_workspace_v1(&loaded.root()), "case=valid");
+    let Node::Object(root) = loaded.root() else {
+        panic!("case=root object");
+    };
+    let Some(Node::List(sessions)) = root.fields.get("sessions") else {
+        panic!("case=sessions list");
+    };
+    assert_eq!(sessions.len(), 2, "case=both sessions");
 }
