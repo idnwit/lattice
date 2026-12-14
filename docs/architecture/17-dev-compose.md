@@ -99,6 +99,7 @@ sequenceDiagram
 | `SMOKE_START_TIMEOUT` | longest wait for the start log lines | code const |
 
 - DC-24: The smoke check gates on relay and worker only, leaving deck checks to the R6 GUI end-to-end work.
+- DC-29: The local Docker test setup builds the deck with `test-apps`, which embeds and offers `dev.lattice.sample`, while the shipping deck omits it (AP-2, AP-3).
 - DC-28: The worker's last start line carries `relay: true`, proving DC-20 reached the node.
 
 ## Deck GUI capture
@@ -112,7 +113,7 @@ sequenceDiagram
 
 ## Iteration loop
 
-1. Build binaries on the host with Cargo.
+1. Build the host binaries with Cargo: `cargo gc build --locked -p latticed -p lattice-relay -p lattice` and `cargo gc build --locked -p lattice-deck --features test-apps` (DC-29).
 2. Start or restart compose services.
 3. Run pairing and end-to-end tests against the compose network.
 4. Capture logs from each service's local structured log output.

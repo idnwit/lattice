@@ -10,6 +10,8 @@
 //! status.
 
 mod add_worker;
+mod app_picker;
+mod input;
 mod projects;
 mod sessions;
 mod start;
@@ -32,10 +34,10 @@ use std::task::Poll;
 use gpui::{Context, WeakEntity};
 use lattice_app_package::Package;
 use lattice_deck_gpui::{DeckView, Delivery};
-use lattice_deck_model::{
-    ChromeInput, DeckInputError, DeckModel, InputRoute, LinkState, ShellFrame, ShellInput, WorkerId,
+use lattice_deck_model::{DeckModel, LinkState, ShellFrame, ShellInput, WorkerId};
+use lattice_deck_session::{
+    AppSchema, CompileViewer, CreateId, DeckPackages, DeckSession, ViewerPackages,
 };
-use lattice_deck_session::{AppSchema, CompileViewer, DeckPackages, DeckSession, ViewerPackages};
 use lattice_demo_package::{APP_ID, PACKAGE_BYTES, SCHEMA_VERSION, demo_registry};
 use lattice_link_contract::NodeId;
 use lattice_node::PeerStatus;
@@ -70,6 +72,8 @@ pub(crate) struct DeckHost<C: ReliableConn> {
     project_create: BTreeMap<WorkerId, PendingProjectCreate>,
     /// In-flight `workspace.session.create` calls, one per worker and project.
     session_create: BTreeMap<(WorkerId, String), PendingSessionCreate>,
+    /// In-flight app-picker creation sequence id per worker.
+    app_picker_create: BTreeMap<WorkerId, CreateId>,
 }
 
 impl<C> DeckHost<C>
@@ -100,18 +104,9 @@ where
             let viewer = engine.compile_viewer(module).ok()?;
             Some(Arc::new(viewer) as _)
         });
-        let embedded = DeckPackages::new([&Package::decode(PACKAGE_BYTES)?]);
-        let mut methods = MethodRouter::new();
-        embedded.register(&mut methods);
-        let mut viewers = ViewerPackages::new(compile, Box::new(sleep), embedded);
-        viewers.register_schema(
-            APP_ID,
-            AppSchema {
-                schema_version: SCHEMA_VERSION,
-                registry: demo_registry,
-            },
-        );
+        let (viewers, methods) = viewer_sources::<C>(compile, Box::new(sleep))?;
         let mut model = DeckModel::default();
+        model.set_picker_entries(app_picker::picker_entries());
         let bindings = workers::initial_bindings(&mut model, workers, selected)?;
         let shown = model.shell_frame();
         Ok(Self {
@@ -121,11 +116,12 @@ where
             io,
             workers: bindings,
             relay_host,
-            methods: Rc::new(methods),
+            methods,
             view: None,
             kick: None,
             project_create: BTreeMap::new(),
             session_create: BTreeMap::new(),
+            app_picker_create: BTreeMap::new(),
         })
     }
 
@@ -144,60 +140,12 @@ where
             ShellInput::Viewer(input) => self.viewer_input(ShellInput::Viewer(input)),
         };
         let _changed = self.pump_sessions();
+        let _changed = self.finish_app_picker_create();
         self.spawn_tasks(cx);
         self.kick();
         // The view shows this frame from the sink reply.
         self.shown = self.frame();
         (delivery, self.shown.clone())
-    }
-
-    fn chrome_input(&mut self, chrome: ChromeInput, cx: &mut Context<Self>) -> Delivery {
-        let session_worker = match &chrome {
-            ChromeInput::SubmitSessionCreate { worker, .. } => Some(worker.clone()),
-            _ => None,
-        };
-        let chrome = match self.model.route_input(ShellInput::Chrome(chrome)) {
-            Ok(InputRoute::Chrome(chrome)) => chrome,
-            Ok(InputRoute::Viewer { .. }) => return Delivery::Refused,
-            Err(error) => {
-                if matches!(error, DeckInputError::LinkUnusable)
-                    && let Some(worker) = session_worker
-                {
-                    tracing::warn!(
-                        worker = %worker,
-                        code = sessions::OFFLINE_CODE,
-                        "session create refused"
-                    );
-                }
-                return Delivery::Refused;
-            }
-        };
-        match chrome {
-            ChromeInput::SubmitAddWorkerPayload { payload } => self.submit_add_worker(&payload, cx),
-            ChromeInput::CopyAddWorkerDeckPayload => self.copy_deck_payload(cx),
-            ChromeInput::SubmitProjectCreate(fields) => self.submit_project_create(fields, cx),
-            ChromeInput::SubmitSessionCreate { worker, project } => {
-                self.submit_session_create(worker, project, cx)
-            }
-            _ => Delivery::Accepted,
-        }
-    }
-
-    fn viewer_input(&mut self, input: ShellInput) -> Delivery {
-        let Self { model, workers, .. } = self;
-        let Some(worker) = model.active_worker().cloned() else {
-            return Delivery::Refused;
-        };
-        let Some(binding) = workers.get_mut(&worker) else {
-            return Delivery::Refused;
-        };
-        let Some(session) = binding.session.as_mut() else {
-            return Delivery::Refused;
-        };
-        match session.input(model, input) {
-            Ok(_) => Delivery::Accepted,
-            Err(_) => Delivery::Refused,
-        }
     }
 
     /// Applies available sync frames and call outcomes of every session;
@@ -207,6 +155,7 @@ where
         self.spawn_tasks(cx);
         changed |= self.finish_project_create();
         changed |= self.finish_session_create();
+        changed |= self.finish_app_picker_create();
         if changed {
             self.show(cx);
         }
@@ -238,6 +187,7 @@ where
         // is unknown (conservative), and the dialog stops waiting.
         let _failed = self.fail_project_create_for(&worker, projects::OUTCOME_UNKNOWN_CODE);
         let _failed = self.fail_session_create_for(&worker, sessions::OUTCOME_UNKNOWN_CODE);
+        let _failed = self.fail_app_picker_create_for(&worker, app_picker::OUTCOME_UNKNOWN_CODE);
         let Self {
             workers,
             model,
@@ -278,6 +228,8 @@ where
         if self.link_of(&worker).is_some_and(|link| !link.usable()) {
             let _failed = self.fail_project_create_for(&worker, projects::OUTCOME_UNKNOWN_CODE);
             let _failed = self.fail_session_create_for(&worker, sessions::OUTCOME_UNKNOWN_CODE);
+            let _failed =
+                self.fail_app_picker_create_for(&worker, app_picker::OUTCOME_UNKNOWN_CODE);
         }
         self.relink(&worker, cx);
     }
@@ -299,6 +251,8 @@ where
         if self.link_of(&worker).is_some_and(|link| !link.usable()) {
             let _failed = self.fail_project_create_for(&worker, projects::OUTCOME_UNKNOWN_CODE);
             let _failed = self.fail_session_create_for(&worker, sessions::OUTCOME_UNKNOWN_CODE);
+            let _failed =
+                self.fail_app_picker_create_for(&worker, app_picker::OUTCOME_UNKNOWN_CODE);
         }
         self.relink(&worker, cx);
     }
@@ -382,4 +336,47 @@ where
     fn shut_down(&mut self) {
         self.io.shut_down();
     }
+}
+
+/// Viewer sources and router of the deck's embedded packages.
+type ViewerSources<C> = (ViewerPackages, Rc<MethodRouter<<C as ReliableConn>::Send>>);
+
+/// Builds the deck-wide viewer sources and its embedded packages.
+///
+/// The shipping deck embeds only the demo package. The local Docker test
+/// setup build (`test-apps`) also embeds and registers the sample package.
+fn viewer_sources<C>(
+    compile: lattice_deck_session::CompileViewer,
+    timer: lattice_deck_session::FetchTimer,
+) -> Result<ViewerSources<C>, Box<dyn std::error::Error>>
+where
+    C: ReliableConn + Clone + Sync + 'static,
+    C::Send: 'static,
+{
+    let demo = Package::decode(PACKAGE_BYTES)?;
+    #[cfg(feature = "test-apps")]
+    let sample = Package::decode(lattice_sample_package::PACKAGE_BYTES)?;
+    #[cfg(feature = "test-apps")]
+    let embedded = DeckPackages::new([&demo, &sample]);
+    #[cfg(not(feature = "test-apps"))]
+    let embedded = DeckPackages::new([&demo]);
+    let mut methods = MethodRouter::new();
+    embedded.register(&mut methods);
+    let mut viewers = ViewerPackages::new(compile, timer, embedded);
+    viewers.register_schema(
+        APP_ID,
+        AppSchema {
+            schema_version: SCHEMA_VERSION,
+            registry: demo_registry,
+        },
+    );
+    #[cfg(feature = "test-apps")]
+    viewers.register_schema(
+        lattice_sample_package::APP_ID,
+        AppSchema {
+            schema_version: lattice_sample_package::SCHEMA_VERSION,
+            registry: lattice_sync_state::Registry::new,
+        },
+    );
+    Ok((viewers, Rc::new(methods)))
 }

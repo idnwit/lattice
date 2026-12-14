@@ -783,3 +783,10 @@ from = "deck"
 to = "log"
 kinds = ["uses"]
 reason = "the deck binary composes lattice-log for its local JSON-lines log"
+
+[[link]]
+from = "deck"
+to = "apps/sample"
+kinds = ["uses"]
+scope = "all"
+reason = "the local Docker test setup build (test-apps) embeds the test-only sample package and offers its picker entry; deck tests verify the feature build"

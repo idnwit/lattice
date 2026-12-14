@@ -10,18 +10,23 @@ use std::sync::mpsc::sync_channel;
 
 use gpui::{Entity, TestAppContext};
 use lattice_deck_gpui::Delivery;
-use lattice_deck_model::{AddWorkerFrame, ChromeInput, LinkState, ShellFrame, ShellInput};
+use lattice_deck_model::{
+    AddWorkerFrame, AppPickerEntry, AppPickerFrame, AppPickerTarget, ChromeInput, LinkState,
+    ShellFrame, ShellInput,
+};
 use lattice_link_contract::NodeId;
 use lattice_pairing::{Config, Role, save_config};
 use lattice_reliable_contract::{CloseReason, ReliableConn};
 use lattice_reliable_memory::MemoryConn;
 use lattice_rpc::RpcConn;
-use lattice_workspace::{SessionCreateResponse, WorkspaceError};
+use lattice_sync_state::{Node, ObjectNode};
+use lattice_workspace::{InstanceError, SessionCreateResponse, WorkspaceError};
 use serde_json::Value;
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::{Registry, filter::LevelFilter, fmt};
 
+use super::app_picker::{InstancePlan, PickerPlans, spawn_scripted as spawn_picker_scripted};
 use super::sessions::{Plan, projects_node, spawn_scripted};
 use super::{
     DIAL_LOG_LEN, MAX_ROUNDS, ROUND_SLEEP, TestIo, dialog_error, direct_status, peer, pinned,
@@ -515,6 +520,132 @@ fn check_session_create_case(log: &LogCapture, case: &str, plan: Plan, message: 
     assert_session_create_log(&events, &bytes, case, message, code, worker.as_str());
 }
 
+fn secret_object(type_name: &str, fields: &[(&str, Node)]) -> Node {
+    Node::Object(ObjectNode {
+        type_name: type_name.to_owned(),
+        fields: fields
+            .iter()
+            .map(|(name, node)| ((*name).to_owned(), node.clone()))
+            .collect(),
+    })
+}
+
+const SECRET_SESSION: &str = "secret-session-marker";
+const SECRET_TAB: &str = "secret-tab-marker";
+const SECRET_APP: &str = "dev.lattice.secret";
+
+fn secret_workspace() -> Node {
+    let tab = secret_object(
+        "tab",
+        &[
+            ("id", Node::string(SECRET_TAB)),
+            ("title", Node::string("Secret Tab Title")),
+            ("placements", Node::List(Vec::new())),
+        ],
+    );
+    let session = secret_object(
+        "session",
+        &[
+            ("id", Node::string(SECRET_SESSION)),
+            ("project", Node::string(SECRET_PROJECT)),
+            ("title", Node::string("Secret Session Title")),
+            ("tabs", Node::List(vec![tab])),
+        ],
+    );
+    secret_object("workspace", &[("sessions", Node::List(vec![session]))])
+}
+
+fn assert_app_picker_log(events: &[Value], bytes: &[u8], worker: &lattice_deck_model::WorkerId) {
+    let submitted = find(events, "app picker create submitted");
+    assert_eq!(submitted["level"], "INFO", "case=submitted-level");
+    assert_eq!(
+        submitted["fields"]["worker"],
+        worker.as_str(),
+        "case=submitted-worker"
+    );
+    let failed = find(events, "app picker create failed");
+    assert_eq!(failed["level"], "WARN", "case=failed-level");
+    assert_eq!(
+        failed["fields"]["worker"],
+        worker.as_str(),
+        "case=failed-worker"
+    );
+    assert_eq!(
+        failed["fields"]["code"], "app.unknown_app",
+        "case=failed-code"
+    );
+    for marker in [
+        SECRET_PROJECT,
+        "Secret Project",
+        "/work/secret-secret",
+        SECRET_SESSION,
+        "Secret Session Title",
+        SECRET_TAB,
+        "Secret Tab Title",
+        SECRET_APP,
+        "Secret App Name",
+    ] {
+        assert_secret_absent(bytes, marker);
+    }
+}
+
+fn check_app_picker_events(log: &LogCapture) {
+    let plans = PickerPlans {
+        instance: InstancePlan::Error(InstanceError::UnknownApp),
+        ..PickerPlans::all_ok()
+    };
+    let (rpc, _calls) = spawn_picker_scripted(plans);
+    let worker_peer = peer(74);
+    let uplink = super::memory_uplink_for(worker_peer, rpc);
+    let (io, _live_pins, _shutdowns) = TestIo::plain(peer(1), vec![uplink]);
+    let deck = test_host(io, vec![pinned(worker_peer, "alpha")], None);
+    let app = TestAppContext::single();
+    let host = app.update(|cx| host::start(deck, cx));
+    wait_host("bound", &app, &host, |host| host.is_bound());
+    let worker = super::worker_of(worker_peer);
+    app.update(|cx| {
+        host.update(cx, |host, _| {
+            host.test_set_picker_entries(vec![AppPickerEntry::new(SECRET_APP, "Secret App Name")]);
+            host.test_ingest_projects(
+                &worker,
+                &projects_node(&[(SECRET_PROJECT, "Secret Project", "/work/secret-secret", 1.0)]),
+            );
+            host.test_ingest_workspace(&worker, &secret_workspace());
+        });
+    });
+    let (_, events, bytes) = log.capture(|| {
+        let (delivery, _) = app.update(|cx| {
+            host.update(cx, |host, cx| {
+                host.input(
+                    ShellInput::Chrome(ChromeInput::OpenAppPicker(AppPickerTarget::existing_tab(
+                        SECRET_TAB,
+                    ))),
+                    cx,
+                )
+            })
+        });
+        assert_eq!(delivery, Delivery::Accepted, "case=picker-open");
+        let (delivery, _) = app.update(|cx| {
+            host.update(cx, |host, cx| {
+                host.input(
+                    ShellInput::Chrome(ChromeInput::SubmitAppPickerEntry {
+                        app: SECRET_APP.to_owned(),
+                    }),
+                    cx,
+                )
+            })
+        });
+        assert_eq!(delivery, Delivery::Accepted, "case=picker-submit");
+        wait_frame("picker-error", &app, &host, |frame| {
+            matches!(
+                frame.app_picker(),
+                AppPickerFrame::Open(dialog) if dialog.error() == Some("app.unknown_app")
+            )
+        });
+    });
+    assert_app_picker_log(&events, &bytes, &worker);
+}
+
 fn check_session_create_events(log: &LogCapture) {
     check_session_create_case(
         log,
@@ -566,6 +697,7 @@ fn deck_logging_events_codes_and_redaction() {
         check_dial_failure_events(&log);
         check_quit_events(&log);
         check_session_create_events(&log);
+        check_app_picker_events(&log);
         check_no_payload_or_state_values(&log);
     }
     assert!(!dir.exists(), "case=capture-dir-removed");

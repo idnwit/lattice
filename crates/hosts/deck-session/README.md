@@ -110,10 +110,14 @@ one-shot replies are the only way back.
   Returned tab and placement ids must be nonempty and within
   `WSPC_MAX_ID_BYTES`; a non-conforming id fails the sequence as
   `CreateError::Unknown` rather than wedging a confirmation step.
-  `create_state(CreateId)` is the deterministic inspection snapshot for
-  the future picker surface (WP10) with getters for phase, known
-  instance/tab/placement, and the `CreateFailure` with its stable typed
-  error class (AP-9) and stage. `forget_create` drops retained terminal
+  `fail_create_unknown(CreateId)` fails one active sequence for host loss
+  handling, returning `false` for terminal or unknown ids; a sequence
+  compensating a typed attachment failure keeps that typed failure at
+  `Attach` (AP-11), while other active sequences fail as
+  `CreateError::Unknown` at their current stage. `create_state(CreateId)`
+  is the deterministic inspection snapshot for the R6 picker surface with
+  getters for phase, known instance/tab/placement, and the `CreateFailure`
+  with its stable typed error class (AP-9) and stage. `forget_create` drops retained terminal
   entries. At most `MAX_ACTIVE_CREATES` sequences are active, further
   starts are refused as `CreateStartError::Busy` (code
   `deck.create_busy`) rather than queued without bound. At most

@@ -205,10 +205,13 @@ impl DeckView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let app_picker_modal = self.app_picker_surface != super::AppPickerView::Closed;
         let project_modal = self.project_create_surface != super::ProjectCreateView::Closed;
         let add_worker_modal = self.add_worker_surface != AddWorkerView::Closed;
         if is_tab(&event.keystroke) {
-            if project_modal {
+            if app_picker_modal {
+                self.tab_app_picker(event.keystroke.modifiers.shift, window, cx);
+            } else if project_modal {
                 self.tab_project_create(event.keystroke.modifiers.shift, window, cx);
             } else if add_worker_modal {
                 self.tab_add_worker(event.keystroke.modifiers.shift, window, cx);
@@ -219,7 +222,10 @@ impl DeckView {
             }
             cx.stop_propagation();
         } else if event.keystroke.key == "escape" {
-            if project_modal {
+            if app_picker_modal {
+                self.close_app_picker(cx);
+                cx.stop_propagation();
+            } else if project_modal {
                 self.close_project_create(cx);
                 cx.stop_propagation();
             } else if add_worker_modal {

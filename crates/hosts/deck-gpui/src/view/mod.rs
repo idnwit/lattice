@@ -1,6 +1,7 @@
 //! The GPUI deck view: owns the latest shell frame and device-local input drafts.
 
 mod add_worker;
+mod app_picker;
 mod draft;
 mod project_create;
 
@@ -15,6 +16,7 @@ use lattice_workspace::InstanceId;
 use crate::render;
 use crate::render::SHELL_SCOPE;
 use add_worker::AddWorkerView;
+use app_picker::AppPickerView;
 use draft::{DraftEdit, edit_draft};
 use project_create::ProjectCreateView;
 
@@ -60,6 +62,9 @@ pub struct DeckView {
     project_create_surface: ProjectCreateView,
     project_create_return_focus: Option<String>,
     project_create_restore_focus: bool,
+    app_picker_surface: AppPickerView,
+    app_picker_return_focus: Option<String>,
+    app_picker_restore_focus: bool,
     initial_focus_done: bool,
 }
 
@@ -75,6 +80,9 @@ impl DeckView {
             project_create_surface: ProjectCreateView::Closed,
             project_create_return_focus: None,
             project_create_restore_focus: false,
+            app_picker_surface: AppPickerView::Closed,
+            app_picker_return_focus: None,
+            app_picker_restore_focus: false,
             initial_focus_done: false,
         }
     }
@@ -142,6 +150,7 @@ impl Render for DeckView {
         self.inputs.seen.clear();
         self.advance_add_worker_view(window, cx);
         self.advance_project_create_view(window, cx);
+        self.advance_app_picker_view(window, cx);
         if !self.initial_focus_done {
             self.initial_focus_done = true;
             if window.focused(cx).is_none() {
@@ -159,6 +168,7 @@ impl Render for DeckView {
         );
         self.inputs.retain_seen();
         self.apply_project_create_focus_restore(window, cx);
+        self.apply_app_picker_focus_restore(window, cx);
         element
     }
 }

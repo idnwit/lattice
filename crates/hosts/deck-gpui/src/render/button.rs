@@ -1,7 +1,8 @@
 //! Token-backed button variants of `docs/design-system/components.md`.
 
 use gpui::{
-    Div, InteractiveElement, ParentElement, Stateful, StatefulInteractiveElement, Styled, div, px,
+    Div, InteractiveElement, ParentElement, Role, Stateful, StatefulInteractiveElement, Styled,
+    div, px,
 };
 
 use crate::render::Ui;
@@ -40,6 +41,8 @@ pub(crate) fn styled_button(
     let base = div()
         .id(element_id(selector))
         .debug_selector(|| selector.to_string())
+        .role(Role::Button)
+        .aria_label(text)
         .flex_none()
         .h(px(height))
         .px(px(space::SP_3))

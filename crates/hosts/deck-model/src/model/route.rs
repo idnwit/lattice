@@ -135,6 +135,9 @@ impl DeckModel {
             ChromeInput::OpenProjectCreate => self.open_project_create()?,
             ChromeInput::CloseProjectCreate => self.close_project_create(),
             ChromeInput::SubmitProjectCreate(_) => self.gate_project_create_submit()?,
+            ChromeInput::OpenAppPicker(target) => self.open_app_picker(target.clone())?,
+            ChromeInput::CloseAppPicker => self.close_app_picker(),
+            ChromeInput::SubmitAppPickerEntry { app } => self.gate_app_picker_submit(app)?,
             _ => {}
         }
         Ok(())

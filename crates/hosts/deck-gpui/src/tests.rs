@@ -20,6 +20,7 @@ use crate::render::add_worker::{CLOSE_SCOPE, COPY_SCOPE, DONE_SCOPE, PASTE_SCOPE
 use crate::render::chrome::ADD_WORKER_OPEN_SCOPE;
 use crate::{DeckView, Delivery, SinkReply};
 
+mod app_picker;
 mod projects;
 
 /// Inputs a test can buffer before draining.
@@ -126,6 +127,14 @@ impl Harness {
 
     fn drain(&self) -> Vec<ShellInput> {
         self.inputs.try_iter().collect()
+    }
+
+    fn a11y_json(&mut self) -> String {
+        self.cx.simulate_accessibility_activation();
+        self.sync();
+        self.cx
+            .update(|window, _| window.debug_a11y_tree_json())
+            .unwrap_or_default()
     }
 }
 

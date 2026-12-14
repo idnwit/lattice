@@ -4,6 +4,7 @@ use lattice_view_tree::{DiffPlan, TreeDecode, ViewTree, decode_tree};
 use lattice_workspace::InstanceId;
 
 use crate::add_worker::AddWorkerState;
+use crate::app_picker::{AppPickerEntry, AppPickerState};
 use crate::error::DeckModelError;
 use crate::extract::{ProjectData, WorkspaceData};
 use crate::frame::{ExtensionFragment, TitleBarFrame, WorkerRailEntry};
@@ -16,6 +17,7 @@ use crate::shell_frame::{ShellFrame, ShellFrameParts};
 use crate::surface::{declares, project_surface, valid_fragment};
 use crate::types::{FocusContext, InstanceRecord, ShellSurface, WorkerConfig, WorkerId};
 
+mod app_picker;
 mod env;
 mod host;
 mod ingest;
@@ -104,6 +106,13 @@ pub struct DeckModel {
     project_create: ProjectCreateState,
     /// In-flight project creates by target worker; each survives close and reopen.
     project_create_pending: BTreeSet<WorkerId>,
+    /// Host-supplied app-picker entries (AP-1..AP-3).
+    picker_entries: Vec<AppPickerEntry>,
+    /// Device-local app-picker dialog state.
+    app_picker: AppPickerState,
+    /// In-flight picker creations by worker; survives close and reopen
+    /// (AP-19..AP-22).
+    app_picker_pending: BTreeSet<WorkerId>,
 }
 
 impl DeckModel {
@@ -264,6 +273,9 @@ impl DeckModel {
             projects_confirmed,
             project_create: self.project_create.frame(&self.project_create_pending),
             session_creates,
+            app_picker: self
+                .app_picker
+                .frame(&self.app_picker_pending, &self.picker_entries),
         })
     }
 

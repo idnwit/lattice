@@ -11,7 +11,7 @@ GPUI deck binary ([D67](../../docs/architecture/decisions.md)). It runs the WASM
 | `logging` | Local JSON-lines log under `<data_dir>/logs/lattice-deck.jsonl` (02-logs.md) |
 | `startup` | Data dir (PAIR-15), every pinned worker from `config.toml`, and `--worker` selection |
 | `io` | Narrow real-node boundary: atomic pin persistence and payload render, `NodeHandle::live_pin`, uplinks, shutdown |
-| `host` | `DeckHost`: owns the deck-wide model/viewers and each worker's connection and session on the GPUI main thread; wires the add-worker, create-project, and session-create paths |
+| `host` | `DeckHost`: owns the deck-wide model/viewers and each worker's connection and session on the GPUI main thread; wires the add-worker, create-project, session-create, and app-picker paths |
 | `uplink` | Dials, binds, and serves each worker connection; follows each worker's core status |
 | `link` | Worker link presentation from the connection and `PeerStatus` (RC-20, RC-21, FB-27) |
 | `fixtures` | Test only: fixture `/workspace` and `/projects` seeded into the test worker stores |
@@ -26,6 +26,17 @@ GPUI deck binary ([D67](../../docs/architecture/decisions.md)). It runs the WASM
 7. Project creation submits through the dialog worker's session: `PlatformRpc::project_create` sends the canonical `{name, folder}` request, and the host polls one receiver per worker on the pump loop. `Ok` closes only that worker's dialog without adding a row (rows come only from confirmed `/projects`); a typed rejection reports its stable code; malformed, transport, closed-receiver, connection-close, core-link-loss, and rebind outcomes report the conservative `project.outcome_unknown`, and an unusable link reports `project.offline`. Rebind or connection loss drops that worker's in-flight receiver so pending never sticks, and logs carry only the worker id and stable code (PS-20..PS-36).
 8. Session creation submits through the active worker's bound session: `DeckSession::start_session_create` sends canonical `{project, title: "Untitled"}` (interim title, PS-40) and the host polls one receiver per worker and project on the pump loop. `Ok` clears waiting without adding a row (the session row comes only from confirmed `/workspace`); typed `WorkspaceError` rejections map to the `session.*` codes of 07-projects.md; malformed, transport, closed-receiver, connection-close, core-link-loss, and rebind outcomes report `session.outcome_unknown`, and an unusable link reports `session.offline`. Logs carry only the worker id and stable code (PS-37..PS-49). Session and tab selection inputs update device-local model state and the workspace renders only the selected session's active tab (PS-50..PS-58).
 9. The add-worker host path validates pasted payloads, atomically writes `config.toml` before any runtime effect (PAIR-50), and installs the live pin with `NodeHandle::live_pin` (PAIR-51). On success it adds or updates the worker's rail entry and starts its uplink without a deck restart. A failed write applies nothing (PAIR-53); a live-pin rejection atomically restores the previous config and reports the rejection code (PAIR-54, PAIR-55), or reports `config.io` and leaves the persisted pin when restoring fails (PAIR-56). The result surface copies the deck's rendered payload through GPUI's clipboard.
+10. App-picker choices start `DeckSession::create_instance` on the picker's bound worker session and poll `create_state` on the pump loop. `Created` closes the picker, activates the created tab (AP-33), and forgets the terminal sequence; `Failed` keeps the picker open with the stable `app.*` code of 08-app-picker; an unusable link refuses with `app.offline`; malformed, transport, rebind, connection-close, and core-loss outcomes fail conservatively with `app.outcome_unknown` without retry. Host logs carry only the worker id and stable code (DK-23).
+
+## Features
+
+`test-apps` is an opt-in build feature for the local Docker test setup ([17-dev-compose.md](../../docs/architecture/17-dev-compose.md)). It embeds the test-only `dev.lattice.sample` package for `pkg.get` provisioning and registers its empty-registry viewer schema. The sample is offered as the only picker entry (AP-3). The default shipping build omits the feature, embeds no sample package, and offers no picker entries (AP-2).
+
+```sh
+cargo gc build --locked -p lattice-deck --features test-apps
+```
+
+The worker pulls the sample package from the deck's built-in inventory through the existing `pkg.get` flow; `latticed` embeds no sample package.
 
 ## Demo on the runtime
 
@@ -46,7 +57,7 @@ The deck binary contract, startup order, exit classes, and log rules are owned b
 
 Lines are JSON objects with `timestamp`, `level`, `target`, and `fields`, written at `INFO` and above by default (LG-5, LG-6, LG-8). Files rotate before passing 8 MiB, and at most 8 files per component are kept (LG-9 to LG-12, LG-24). A write failure after start is reported once on stderr and never stops the deck (LG-13; `lattice-log` tests cover the write-failure and guard-flush behavior).
 
-Lifecycle, decision, and failure events carry stable codes only: config load and node start, worker dial failure, bind/rebind, connection close, add-worker validation, pin, project-create and session-create outcomes, and quit/shutdown. The log never carries the identity key or key material, pairing payload text (only the peer id it names), RPC payload bytes, or synchronized state values (LG-14, LG-16, LG-22). The guard is dropped after the GPUI application exits, flushing accepted lines; a node shutdown failure also writes `deck.io: <message>` to stderr (DK-13).
+Lifecycle, decision, and failure events carry stable codes only: config load and node start, worker dial failure, bind/rebind, connection close, add-worker validation, pin, project-create, session-create, and app-picker outcomes, and quit/shutdown. The log never carries the identity key or key material, pairing payload text (only the peer id it names), RPC payload bytes, or synchronized state values (LG-14, LG-16, LG-22). The guard is dropped after the GPUI application exits, flushing accepted lines; a node shutdown failure also writes `deck.io: <message>` to stderr (DK-13).
 
 Failures write `<code>: <message>` and LF to stderr and exit nonzero: `deck.usage` (argument grammar or value errors, no data dir, unknown `--worker`), `deck.role`, `deck.bind`, `deck.window`, `deck.io`, or the pairing/config code (`config.parse`, `config.io`, `identity.*`) (DK-10, DK-11, DK-15, DK-21). The deck has no `--help` or `--version` flag (DK-21).
 

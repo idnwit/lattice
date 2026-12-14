@@ -1282,6 +1282,74 @@ fn two_sequences_track_distinct_ids_and_confirmations() {
 }
 
 #[test]
+fn fail_create_unknown_fails_one_active_sequence_and_ignores_terminal() {
+    let mut world = World::new(&instance_scripts(Plan::Silent));
+    let id = world.create(existing_tab());
+    let _ = world.next_call::<InstanceCreateRequest>("instance.create");
+    assert!(
+        world.deck.session.fail_create_unknown(id),
+        "case=active-failed"
+    );
+    let state = world.state(id);
+    assert_eq!(state.phase(), CreatePhase::Failed, "case=phase");
+    assert_eq!(
+        state.failure().expect("failure").error(),
+        CreateError::Unknown,
+        "case=conservative-unknown"
+    );
+    assert!(
+        !world.deck.session.fail_create_unknown(id),
+        "case=terminal-unchanged"
+    );
+    assert!(world.deck.session.forget_create(id), "case=forgotten");
+    assert!(
+        !world.deck.session.fail_create_unknown(id),
+        "case=unknown-ignored"
+    );
+}
+
+#[test]
+fn fail_create_unknown_preserves_typed_attach_failure_during_close() {
+    let mut scripts = accept_all();
+    scripts[2] = (
+        "workspace.placement.attach",
+        Plan::Reject(Bytes::from(encode_canonical(
+            &PlacementAttachResponse::Error(WorkspaceError::DuplicateAttachment),
+        ))),
+    );
+    scripts[3] = ("instance.close", Plan::Silent);
+    let mut world = World::new(&scripts);
+    let id = world.create(existing_tab());
+    world.next_call::<InstanceCreateRequest>("instance.create");
+    world.confirm_instance();
+    world.next_call::<lattice_workspace::PlacementAttachRequest>("workspace.placement.attach");
+    world.next_call::<lattice_workspace::InstanceCloseRequest>("instance.close");
+    world.until("closing", |world| {
+        world.step();
+        world.state(id).phase() == CreatePhase::CloseInstance
+    });
+    assert!(
+        world.deck.session.fail_create_unknown(id),
+        "case=closing-failed"
+    );
+    let state = world.state(id);
+    assert_eq!(state.phase(), CreatePhase::Failed, "case=phase");
+    let failure = state.failure().expect("failure");
+    assert_eq!(failure.stage(), CreatePhase::Attach, "case=stage");
+    assert_eq!(
+        failure.error(),
+        CreateError::Workspace(WorkspaceError::DuplicateAttachment),
+        "case=typed-attach-error-preserved"
+    );
+    assert_eq!(
+        state.instance().expect("instance").as_str(),
+        NEW_IID,
+        "case=instance-preserved"
+    );
+    assert!(world.deck.session.forget_create(id), "case=forgotten");
+}
+
+#[test]
 fn request_and_target_constructors_validate_bounds() {
     let request =
         CreateRequest::new("dev.lattice.demo", FIXTURE_PROJECT, existing_tab()).expect("request");

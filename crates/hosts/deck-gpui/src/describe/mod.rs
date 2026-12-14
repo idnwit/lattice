@@ -4,6 +4,7 @@
 //! without a window; `render` only turns descriptions into GPUI elements.
 
 pub(crate) mod add_worker;
+pub(crate) mod app_picker;
 pub(crate) mod glyph;
 pub(crate) mod notice;
 pub(crate) mod pane;
