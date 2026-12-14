@@ -17,7 +17,7 @@ latticed --version
 |---|---|---|
 | 1 | resolve the data dir (PAIR-15), load `config.toml`, require role `worker` | PAIR class, `latticed.role` |
 | 2 | open `<data_dir>/logs/latticed.jsonl` | `latticed.io` |
-| 3 | load `projects.toml`, open the package cache at `packages/` | `latticed.store` |
+| 3 | load `projects.toml` and `workspace.bin`, resolve the worker project roots, open the package cache at `packages/` | `latticed.store`, `latticed.roots` |
 | 4 | load or create the identity, bind, start the node | PAIR class, `latticed.bind`, `latticed.io` |
 | 5 | serve until `SIGINT` or `SIGTERM` | exit zero after the log flush |
 
@@ -42,17 +42,28 @@ call, channel, or pump is logged and never stops the daemon (LD-9).
 On a stop signal the executor drops every connection task, the node closes
 QUIC gracefully and joins its owner thread, and the log guard flushes
 (LD-18). `/instances`, `/workspace`, and `/projects` draw fresh
-incarnations each start (LD-14, SP-123); `/workspace` stays memory-only
-until its durability question is decided.
+incarnations each start (LD-14, SP-123), so every deck replica takes a
+snapshot: `/projects` and `/workspace` serve their durable stores, while
+`/instances` starts empty.
+
+## Worker roots
+
+Project creation is confined to the worker roots of
+`docs/specs/app_sdk/04-fs-roots.md`: the canonical home directory plus the
+canonical `[worker] project_roots` entries, where an entry that does not
+resolve to an existing directory stops the start as `latticed.roots`
+(FSR-3). The data directory and `~/.ssh` stay denied inside every root
+(FS-28); containment compares canonical paths, so a symlink escaping a
+root resolves outside it and is denied (FS-29).
 
 ## Known limits
 
-- A runtime pump compiles new runners and does cache I/O on the owner
-  thread, so it briefly delays the connection tasks. Project folder checks
-  run on the blocking pool, bounded by `PRJ_FOLDER_CHECK_TIMEOUT` (2 s,
-  PJR-13), so a hung folder holds only its own call.
-- `project.create` denies every folder until the FS-10 worker roots are
-  decided (PJ-31).
+- A runtime pump compiles new runners, does cache I/O, and writes the
+  project and workspace stores on the owner thread, so it briefly delays
+  the connection tasks. The store writes are small bounded files in the
+  PAIR-18 atomic pattern. Project folder checks run on the blocking pool,
+  bounded by `PRJ_FOLDER_CHECK_TIMEOUT` (2 s, PJR-13), so a hung folder
+  holds only its own call.
 
 ## Tests
 
