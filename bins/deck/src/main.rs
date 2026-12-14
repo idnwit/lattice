@@ -37,9 +37,10 @@ struct Args {
     /// UDP endpoint the deck node binds.
     #[arg(long, default_value_t = ANY_BIND)]
     bind: SocketAddr,
-    /// Relay endpoint; required until the node reads `[relay] addr`.
+    /// Relay endpoint overriding `[relay] addr` of `config.toml` (PAIR-36);
+    /// with neither, the node reaches the worker over direct chains only.
     #[arg(long)]
-    relay: SocketAddr,
+    relay: Option<SocketAddr>,
     /// Pinned worker peer id; needed only when several workers are pinned.
     #[arg(long)]
     worker: Option<NodeId>,
@@ -66,9 +67,13 @@ fn main() -> ExitCode {
 /// the app quits.
 fn run(args: Args) -> Result<(), Box<dyn Error>> {
     let data_dir = startup::data_dir(args.data_dir)?;
-    let (node, worker) = startup::start(data_dir, args.bind, args.relay, args.worker)?;
+    let (node, worker, relay) = startup::start(data_dir, args.bind, args.relay, args.worker)?;
     let id = WorkerId::new(&worker.peer.to_hex()).ok_or("peer id fits a worker id")?;
-    let deck = host::DeckHost::new(id, worker.title, args.relay.ip().to_string())?;
+    // Without a relay no path is relayed, so the host name is never shown.
+    let relay_host = relay
+        .map(|relay| relay.ip().to_string())
+        .unwrap_or_default();
+    let deck = host::DeckHost::new(id, worker.title, relay_host)?;
     let uplink = startup::uplink(&node, worker.peer);
     let window_size = size(px(args.width), px(args.height));
     gpui_platform::application().run(move |cx| {

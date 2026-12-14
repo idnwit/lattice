@@ -68,17 +68,31 @@ pub(crate) fn pinned_worker(
     Ok(PinnedWorker { peer, title })
 }
 
+/// The relay endpoint: an explicit `--relay` overrides the config's
+/// `[relay] addr` (PAIR-36); neither means no relay (PAIR-39).
+pub(crate) fn relay(explicit: Option<SocketAddr>, config: &Config) -> Option<SocketAddr> {
+    explicit.or(config.relay())
+}
+
 /// Loads the deck config, starts the node, and selects the worker.
+///
+/// The node starts from the same config snapshot (LD-5); the returned relay
+/// is the one it registers with, if any.
 pub(crate) fn start(
     data_dir: PathBuf,
     bind: SocketAddr,
-    relay: SocketAddr,
+    explicit_relay: Option<SocketAddr>,
     wanted: Option<NodeId>,
-) -> Result<(NodeHandle, PinnedWorker), Box<dyn Error>> {
+) -> Result<(NodeHandle, PinnedWorker, Option<SocketAddr>), Box<dyn Error>> {
     let config = load_config(&data_dir)?;
     let worker = pinned_worker(&config, wanted)?;
-    let node = NodeRuntime::start(&NodeOptions::new(data_dir, bind, relay))?;
-    Ok((node, worker))
+    let relay = relay(explicit_relay, &config);
+    let options = match explicit_relay {
+        Some(endpoint) => NodeOptions::new(data_dir, bind, endpoint),
+        None => NodeOptions::configured(data_dir, bind),
+    };
+    let node = NodeRuntime::start_with_config(&options, config)?;
+    Ok((node, worker, relay))
 }
 
 /// The uplink of `peer` through `node`: dials through its dialer, which
@@ -149,6 +163,29 @@ mod tests {
             config.upsert_peer(pin).expect("upsert");
         }
         config
+    }
+
+    #[test]
+    fn an_explicit_relay_overrides_the_configured_one() {
+        let plain = deck_with(&[]);
+        let toml = plain.to_toml().expect("toml");
+        let configured = Config::parse(&format!(
+            "{toml}\n[relay]\naddr = \"udp://198.51.100.7:9000\"\n"
+        ))
+        .expect("relay config");
+        let explicit: SocketAddr = "203.0.113.5:9000".parse().expect("endpoint");
+        let from_config: SocketAddr = "198.51.100.7:9000".parse().expect("endpoint");
+        assert_eq!(relay(None, &plain), None, "case=none");
+        assert_eq!(
+            relay(None, &configured),
+            Some(from_config),
+            "case=configured"
+        );
+        assert_eq!(
+            relay(Some(explicit), &configured),
+            Some(explicit),
+            "case=explicit"
+        );
     }
 
     #[test]
