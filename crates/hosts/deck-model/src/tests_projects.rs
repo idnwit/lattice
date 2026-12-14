@@ -169,9 +169,12 @@ fn sessions_of_unknown_projects_get_synthetic_rows_after_known_projects() {
     let ids: Vec<&str> = tree.rows().iter().map(ProjectTreeRow::id).collect();
 
     assert_eq!(ids, [PROJECT_A, UNKNOWN_D, UNKNOWN_E]);
-    assert!(matches!(tree.rows()[1], ProjectTreeRow::Unknown(_)));
-    assert!(matches!(tree.rows()[2], ProjectTreeRow::Unknown(_)));
-    assert_eq!(tree.rows()[1].sessions()[0].id(), "s-d");
+    assert!(tree.rows()[1].is_unknown());
+    assert!(tree.rows()[2].is_unknown());
+    let ProjectTreeRow::Unknown(unknown_d) = &tree.rows()[1] else {
+        panic!("expected a synthetic project row");
+    };
+    assert_eq!(unknown_d.sessions()[0].id(), "s-d");
     assert_eq!(tree.rows()[2].sessions()[0].id(), "s-e");
 }
 
