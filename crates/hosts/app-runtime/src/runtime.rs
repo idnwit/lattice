@@ -296,6 +296,7 @@ impl<S: PackageStore> WorkerRuntime<S> {
     fn reconcile_if_changed(&mut self, now: Instant) -> Vec<ActionOutcome> {
         let available = self.available();
         if self.reconciled.as_ref() == Some(&available) {
+            self.reconcile_retry.clear();
             return Vec::new();
         }
         if self.reconcile_retry.blocked(now) {

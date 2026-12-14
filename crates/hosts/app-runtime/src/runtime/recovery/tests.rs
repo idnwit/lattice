@@ -546,3 +546,112 @@ fn finish_close_service_path_is_retried_by_pump() {
     );
     assert!(runtime.close_retry.at.is_none(), "case=close retry cleared");
 }
+
+#[tokio::test]
+async fn reverted_inventory_clears_the_reconcile_retry_deadline() {
+    let (mut cache, _) = PackageCache::open(MemoryStore::new()).expect("cache");
+    let id = PackageId::parse(lattice_demo_package::CANONICAL_PACKAGE_ID).expect("demo id");
+    cache
+        .install(&id, lattice_demo_package::PACKAGE_BYTES)
+        .expect("install demo");
+    let engine = WasmEngine::new(EngineLimits::default()).expect("engine");
+    let mut runtime = WorkerRuntime::with_entropy(cache, engine, fixed_entropy()).expect("runtime");
+    runtime.register_schema(
+        lattice_demo_package::APP_ID,
+        crate::StateSchema {
+            schema_version: lattice_demo_package::SCHEMA_VERSION,
+            registry: lattice_demo_package::demo_registry,
+        },
+    );
+    runtime.set_projects(BTreeSet::new());
+    re_register(
+        &mut runtime,
+        2,
+        instances_registry_v1().with_stream_validator(RejectNonEmptyDirectory),
+    );
+    let now = Instant::now();
+    runtime.pump(now).expect("baseline pump");
+    assert!(runtime.reconciled.is_some(), "case=baseline reconciled");
+    let offered = lattice_app_package::InventoryRequest::of(&[id]);
+    assert_eq!(
+        runtime
+            .packages
+            .core_mut()
+            .inventory(lattice_link_contract::NodeId::from_bytes([9; 32]), &offered,),
+        lattice_app_package::InventoryResponse::Ok,
+        "case=inventory off"
+    );
+    runtime
+        .pump(now + Duration::from_millis(1))
+        .expect("failing pump");
+    assert!(runtime.reconcile_retry.at.is_some(), "case=deferred");
+    let empty = lattice_app_package::InventoryRequest::of(&[]);
+    assert_eq!(
+        runtime
+            .packages
+            .core_mut()
+            .inventory(lattice_link_contract::NodeId::from_bytes([9; 32]), &empty,),
+        lattice_app_package::InventoryResponse::Ok,
+        "case=inventory reverted"
+    );
+    runtime
+        .pump(now + Duration::from_secs(2))
+        .expect("revert pump");
+    assert!(
+        runtime.reconcile_retry.at.is_none(),
+        "case=reverted inventory clears retry"
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), runtime.ready())
+            .await
+            .is_err(),
+        "case=ready stays pending after revert"
+    );
+}
+
+#[test]
+fn close_retry_respects_the_backoff_deadline() {
+    let mut runtime = pane_runtime();
+    let iid = runtime
+        .apps
+        .host_mut()
+        .create_pane_instance("dev.lattice.pane", PROJECT, [12; 16], NonZeroU64::MIN)
+        .expect("created");
+    re_register(
+        &mut runtime,
+        2,
+        instances_registry_v1().with_stream_validator(RejectEmptyDirectory),
+    );
+    assert_eq!(
+        runtime.apps.host_mut().begin_pane_close(iid.as_str()),
+        Ok(iid.clone())
+    );
+    assert!(runtime.apps.host_mut().finish_close(&iid).is_err());
+    let now = Instant::now();
+    runtime.close_retry.defer(now);
+    let deadline = runtime.close_retry.at;
+    assert!(deadline.is_some(), "case=deadline set");
+    re_register(&mut runtime, 3, instances_registry_v1());
+    runtime.pump(now).expect("blocked pump");
+    assert_eq!(
+        runtime.close_retry.at, deadline,
+        "case=blocked retry keeps deadline"
+    );
+    assert!(
+        runtime.apps.host().has_pending_closes(),
+        "case=not retried before deadline"
+    );
+    assert!(
+        runtime.apps.host().instance_status(iid.as_str()).is_some(),
+        "case=slot kept"
+    );
+    runtime
+        .pump(now + Duration::from_secs(2))
+        .expect("retry pump");
+    assert!(!runtime.apps.host().has_pending_closes(), "case=retried");
+    assert!(
+        runtime.apps.host().instance_status(iid.as_str()).is_none(),
+        "case=removed"
+    );
+    assert!(runtime.close_retry.at.is_none(), "case=cleared");
+}
