@@ -13,6 +13,7 @@ Abstract: `lattice-deck` is the deck binary of [../core/06-system-model.md](../c
 - DK-3: `--relay` overrides `[relay] addr` of PAIR-36; with neither the node uses direct chains only.
 - DK-4: `--bind` selects the node UDP bind endpoint; the deck only dials (SM-25).
 - DK-5: `--width` and `--height` set the initial window size in points.
+- DK-21: Argument grammar or value errors, including unknown flags, are `deck.usage`; the deck has no help or version flag.
 
 ## Startup
 
@@ -25,7 +26,7 @@ Abstract: `lattice-deck` is the deck binary of [../core/06-system-model.md](../c
 | 5 | build the host and open the window | `deck.io`, `deck.window` |
 
 - DK-6: Startup runs the steps in table order and stops at the first failure.
-- DK-7: The deck reads its config once at step 3 and never reloads it, except the live pin addition of PAIR-50 and PAIR-51.
+- DK-7: The deck reads its config once at step 3 and never reloads it, except the live pin addition of PAIR-50 and PAIR-51 and its restoration per PAIR-54 to PAIR-56.
 - DK-8: A log directory or any owned log file unusable, symlinked, or not owner-only at step 2 is `deck.io` (LG-3, LG-17, LG-18).
 - DK-9: A node start failure keeps PAIR classes, maps a bind failure to `deck.bind`, and maps other failures to `deck.io`.
 
@@ -39,7 +40,7 @@ Abstract: `lattice-deck` is the deck binary of [../core/06-system-model.md](../c
 
 | Code | Meaning |
 |---|---|
-| `deck.usage` | no data dir or `--worker` names no pinned worker |
+| `deck.usage` | argument grammar or value error, no data dir, or unknown `--worker` |
 | `deck.role` | the config role is not `"deck"` |
 | `deck.bind` | the bind socket cannot be bound |
 | `deck.window` | the window cannot be opened after startup |
@@ -51,7 +52,7 @@ Abstract: `lattice-deck` is the deck binary of [../core/06-system-model.md](../c
 
 - DK-16: The deck log is `<data_dir>/logs/lattice-deck.jsonl` per [02-logs.md](02-logs.md) (LG-1, LG-2, LG-4).
 - DK-17: The deck logs start, stop, config load, role and selection failures, worker dial, bind, rebind, and close outcomes, add-worker outcomes, and fatal failures at `INFO` or above.
-- DK-18: Add-worker logs carry only stable codes and the peer id; they never carry pairing payload text (LG-22).
+- DK-18: Add-worker log fields carry only stable codes, the peer id, and non-sensitive outcome booleans; they never carry payload text or the pairing name (LG-22).
 - DK-19: Logs never carry key material, RPC payload bytes, or synchronized state values (LG-14, LG-16).
 - DK-20: Per-call and per-frame events are `DEBUG` or lower, so `INFO` volume stays independent of traffic.
 

@@ -46,7 +46,7 @@ Lines are JSON objects with `timestamp`, `level`, `target`, and `fields`, writte
 
 Lifecycle, decision, and failure events carry stable codes only: config load and node start, worker dial failure, bind/rebind, connection close, add-worker validation, pin, and live-pin outcomes, and quit/shutdown. The log never carries the identity key or key material, pairing payload text (only the peer id it names), RPC payload bytes, or synchronized state values (LG-14, LG-16, LG-22). The guard is dropped after the GPUI application exits, flushing accepted lines; a node shutdown failure also writes `deck.io: <message>` to stderr (DK-13).
 
-Failures write `<code>: <message>` and LF to stderr and exit nonzero: `deck.usage`, `deck.role`, `deck.bind`, `deck.window`, `deck.io`, or the pairing/config code (`config.parse`, `config.io`, `identity.*`) (DK-10, DK-11, DK-15).
+Failures write `<code>: <message>` and LF to stderr and exit nonzero: `deck.usage` (argument grammar or value errors, no data dir, unknown `--worker`), `deck.role`, `deck.bind`, `deck.window`, `deck.io`, or the pairing/config code (`config.parse`, `config.io`, `identity.*`) (DK-10, DK-11, DK-15, DK-21). The deck has no `--help` or `--version` flag (DK-21).
 
 ## Run and capture
 

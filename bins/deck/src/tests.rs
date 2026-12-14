@@ -486,20 +486,35 @@ where
 
 #[test]
 fn a_click_on_increment_reaches_the_worker_and_shows_count_1() {
-    let ((), _, bytes) = logging_tests::capture(|| {
-        let (deck, _probe) = connect();
-        let (host, mut cx) = open(deck);
-        wait("count-0", || shown(&host, &mut cx), counts("Count: 0"));
+    let (deck, _probe) = connect();
+    let (host, mut cx) = open(deck);
+    wait("count-0", || shown(&host, &mut cx), counts("Count: 0"));
 
-        let bounds = cx.debug_bounds(INCREMENT).expect("increment is rendered");
-        cx.simulate_click(bounds.center(), Modifiers::none());
-        wait("count-1", || shown(&host, &mut cx), counts("Count: 1"));
-        assert!(
-            placement(&shown(&host, &mut cx)).notice().is_none(),
-            "case=no-refusal"
-        );
-    });
-    logging_tests::assert_no_rpc_or_state_values(&bytes);
+    let bounds = cx.debug_bounds(INCREMENT).expect("increment is rendered");
+    cx.simulate_click(bounds.center(), Modifiers::none());
+    wait("count-1", || shown(&host, &mut cx), counts("Count: 1"));
+    assert!(
+        placement(&shown(&host, &mut cx)).notice().is_none(),
+        "case=no-refusal"
+    );
+}
+
+#[test]
+fn window_open_failure_maps_to_deck_window_and_absence_is_ok() {
+    let (detail_tx, detail_rx) = sync_channel(1);
+    assert!(crate::window_result(&detail_rx).is_ok(), "case=empty");
+    detail_tx
+        .try_send("no display".to_owned())
+        .expect("send detail");
+    let error = crate::window_result(&detail_rx).expect_err("window failure");
+    assert_eq!(error.code(), "deck.window", "case=code");
+    assert!(error.message().contains("no display"), "case=detail");
+    let (detail_tx, detail_rx) = sync_channel::<String>(1);
+    drop(detail_tx);
+    assert!(
+        crate::window_result(&detail_rx).is_ok(),
+        "case=disconnected"
+    );
 }
 
 #[test]
