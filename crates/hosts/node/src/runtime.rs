@@ -471,28 +471,58 @@ fn owner_loop(
             break;
         }
         transport.drive(now);
-        let current = snapshot_of(transport, &peers);
-        if current != published {
-            if publish.status.send(current.clone()).is_err() {
-                break;
-            }
-            published = current;
+        if !publish_status(transport, &peers, publish, &mut published) {
+            break;
         }
-        let link_errors = transport.link_error_count();
-        if link_errors != published_link_errors {
-            if publish.link_errors.send(link_errors).is_err() {
-                break;
-            }
-            published_link_errors = link_errors;
+        if !publish_link_errors(transport, publish, &mut published_link_errors) {
+            break;
         }
         let wait = owner_wait_duration(epoch.elapsed(), transport.deadline());
-        if transport.link_mut().io_mut().wait(wait).is_err() {
-            thread::sleep(wait.map_or(POLL_FAILURE_BACKOFF, |wait| wait.min(POLL_FAILURE_BACKOFF)));
-        }
+        wait_for_io(transport, wait);
         wakeups = wakeups.saturating_add(1);
         if publish.wakeups.send(wakeups).is_err() {
             break;
         }
+    }
+}
+
+/// Publishes a changed peer-status snapshot. `false` means every receiver
+/// went away and the owner stops.
+fn publish_status(
+    transport: &Transport,
+    peers: &BTreeSet<NodeId>,
+    publish: &Publish,
+    published: &mut StatusMap,
+) -> bool {
+    let current = snapshot_of(transport, peers);
+    if current == *published {
+        return true;
+    }
+    if publish.status.send(current.clone()).is_err() {
+        return false;
+    }
+    *published = current;
+    true
+}
+
+/// Publishes a changed monotonic link-error count.
+fn publish_link_errors(transport: &Transport, publish: &Publish, published: &mut u64) -> bool {
+    let current = transport.link_error_count();
+    if current == *published {
+        return true;
+    }
+    if publish.link_errors.send(current).is_err() {
+        return false;
+    }
+    *published = current;
+    true
+}
+
+/// Blocks for readiness or the next deadline, backing off if readiness
+/// polling itself fails so a broken poller cannot spin the owner.
+fn wait_for_io(transport: &mut Transport, wait: Option<Duration>) {
+    if transport.link_mut().io_mut().wait(wait).is_err() {
+        thread::sleep(wait.map_or(POLL_FAILURE_BACKOFF, |wait| wait.min(POLL_FAILURE_BACKOFF)));
     }
 }
 
