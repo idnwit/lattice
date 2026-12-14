@@ -80,6 +80,10 @@ fn model_with(id: &WorkerId) -> DeckModel {
 fn ingested() -> (DeckModel, WorkerId) {
     let worker = worker("worker-a");
     let mut model = model_with(&worker);
+    assert!(
+        !model.projects_confirmed(&worker),
+        "case=before_first_snapshot"
+    );
     model
         .ingest_projects(
             &worker,
@@ -90,6 +94,10 @@ fn ingested() -> (DeckModel, WorkerId) {
             ]),
         )
         .expect("valid projects");
+    assert!(
+        model.projects_confirmed(&worker),
+        "case=after_first_snapshot"
+    );
     model
         .ingest_workspace(
             &worker,
