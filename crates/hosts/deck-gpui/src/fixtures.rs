@@ -10,7 +10,7 @@ use lattice_view_tree::{Tone, ViewNode, ViewTree, Widget, encode_tree};
 use lattice_workspace::InstanceId;
 
 /// The project every fixture session belongs to (WSPC-36).
-const FIXTURE_PROJECT: &str = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
+pub(crate) const FIXTURE_PROJECT: &str = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
 /// Instance ids by fixture slot.
 pub(crate) const IIDS: [&str; 3] = [
     "0123456789abcdef0123456789abcdef",
@@ -76,6 +76,42 @@ impl Fixture {
         self.model
             .set_link(&worker(), link)
             .expect("fixture worker exists");
+        self
+    }
+
+    /// A deck with one active worker whose `/projects` and `/workspace`
+    /// replicas are confirmed empty (PS-7).
+    pub(crate) fn confirmed_empty() -> Self {
+        let mut model = DeckModel::default();
+        model.upsert_worker(WorkerConfig::new(worker(), "b1", direct()));
+        model
+            .ingest_projects(&worker(), &projects_node(&[]))
+            .expect("empty projects are schema v1");
+        model
+            .ingest_workspace(&worker(), &empty_workspace())
+            .expect("empty workspace is schema v1");
+        Self { model }
+    }
+
+    /// Ingests a `/projects` snapshot of `(id, name, folder, created)` records.
+    pub(crate) fn projects(&mut self, records: &[(&str, &str, &str, f64)]) -> &mut Self {
+        let entries = records
+            .iter()
+            .map(|(id, name, folder, created)| {
+                let record = object(
+                    "project",
+                    vec![
+                        ("name", Node::string(name)),
+                        ("folder", Node::string(folder)),
+                        ("created", Node::number(*created).expect("fixture ordinal")),
+                    ],
+                );
+                ((*id).to_owned(), record)
+            })
+            .collect::<BTreeMap<_, _>>();
+        self.model
+            .ingest_projects(&worker(), &Node::Map(entries))
+            .expect("fixture projects are schema v1");
         self
     }
 
@@ -150,6 +186,7 @@ pub(crate) fn demo_nodes() -> Vec<ViewNode> {
             Some("@ext/workerpanel"),
             text("Worker", Tone::Default),
         ),
+        node("w-action", Some("@ext/workerpanel"), button("Action", true)),
         node(
             "@ext/tools",
             Some("root"),
@@ -225,6 +262,28 @@ fn directory(instances: &[(usize, Option<&str>)]) -> Node {
         Some((IIDS[*slot].to_owned(), record))
     });
     Node::Map(records.collect::<BTreeMap<_, _>>())
+}
+
+pub(crate) fn projects_node(records: &[(&str, &str, &str, f64)]) -> Node {
+    let entries = records
+        .iter()
+        .map(|(id, name, folder, created)| {
+            let record = object(
+                "project",
+                vec![
+                    ("name", Node::string(name)),
+                    ("folder", Node::string(folder)),
+                    ("created", Node::number(*created).expect("fixture ordinal")),
+                ],
+            );
+            ((*id).to_owned(), record)
+        })
+        .collect::<BTreeMap<_, _>>();
+    Node::Map(entries)
+}
+
+fn empty_workspace() -> Node {
+    object("workspace", vec![("sessions", Node::List(Vec::new()))])
 }
 
 fn workspace(instances: &[(usize, Option<&str>)]) -> Node {

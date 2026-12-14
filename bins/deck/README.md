@@ -11,7 +11,7 @@ GPUI deck binary ([D67](../../docs/architecture/decisions.md)). It runs the WASM
 | `logging` | Local JSON-lines log under `<data_dir>/logs/lattice-deck.jsonl` (02-logs.md) |
 | `startup` | Data dir (PAIR-15), every pinned worker from `config.toml`, and `--worker` selection |
 | `io` | Narrow real-node boundary: atomic pin persistence and payload render, `NodeHandle::live_pin`, uplinks, shutdown |
-| `host` | `DeckHost`: owns the deck-wide model/viewers and each worker's connection and session on the GPUI main thread; wires the add-worker surface |
+| `host` | `DeckHost`: owns the deck-wide model/viewers and each worker's connection and session on the GPUI main thread; wires the add-worker and create-project surfaces |
 | `uplink` | Dials, binds, and serves each worker connection; follows each worker's core status |
 | `link` | Worker link presentation from the connection and `PeerStatus` (RC-20, RC-21, FB-27) |
 | `fixtures` | Test only: fixture `/workspace` and `/projects` seeded into the test worker stores |
@@ -23,7 +23,8 @@ GPUI deck binary ([D67](../../docs/architecture/decisions.md)). It runs the WASM
 4. The link follows the node's `PeerStatus`: state, path, and measured RTT while a connection is open; `offline` with the reliable error code when none is (RC-20, RC-21).
 5. `DeckView` input goes to the active worker's session through the `InputSink`, and viewer events route against that session's own worker; the reply carries the next frame. Session driver tasks run on GPUI's background executor.
 6. One foreground task waits cancel-safely on every session's `DeckSession::ready` or an input kick, pumps all sessions, and pushes changed frames with `DeckView::set_frame`. Each uplink accepts the worker's calls and dispatches `pkg.get` to the embedded packages (PP-74).
-7. The add-worker host path validates pasted payloads, atomically writes `config.toml` before any runtime effect (PAIR-50), and installs the live pin with `NodeHandle::live_pin` (PAIR-51). On success it adds or updates the worker's rail entry and starts its uplink without a deck restart. A failed write applies nothing (PAIR-53); a live-pin rejection atomically restores the previous config and reports the rejection code (PAIR-54, PAIR-55), or reports `config.io` and leaves the persisted pin when restoring fails (PAIR-56). The result surface copies the deck's rendered payload through GPUI's clipboard.
+7. Project creation submits through the dialog worker's session: `PlatformRpc::project_create` sends the canonical `{name, folder}` request, and the host polls one receiver per worker on the pump loop. `Ok` closes only that worker's dialog without adding a row (rows come only from confirmed `/projects`); a typed rejection reports its stable code; malformed, transport, closed-receiver, connection-close, core-link-loss, and rebind outcomes report the conservative `project.outcome_unknown`, and an unusable link reports `project.offline`. Rebind or connection loss drops that worker's in-flight receiver so pending never sticks, and logs carry only the worker id and stable code (PS-20..PS-36).
+8. The add-worker host path validates pasted payloads, atomically writes `config.toml` before any runtime effect (PAIR-50), and installs the live pin with `NodeHandle::live_pin` (PAIR-51). On success it adds or updates the worker's rail entry and starts its uplink without a deck restart. A failed write applies nothing (PAIR-53); a live-pin rejection atomically restores the previous config and reports the rejection code (PAIR-54, PAIR-55), or reports `config.io` and leaves the persisted pin when restoring fails (PAIR-56). The result surface copies the deck's rendered payload through GPUI's clipboard.
 
 ## Demo on the runtime
 

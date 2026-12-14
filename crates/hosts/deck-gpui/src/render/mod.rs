@@ -4,6 +4,8 @@ pub(crate) mod add_worker;
 mod button;
 pub(crate) mod chrome;
 mod pane;
+pub(crate) mod project_create;
+pub(crate) mod projects;
 mod style;
 mod tree;
 
@@ -48,21 +50,15 @@ pub(crate) struct Ui<'a, 'c> {
 /// The whole desktop frame of `docs/specs/ui/00-frame.md`.
 pub(crate) fn shell(frame: &ShellFrame, ui: &mut Ui) -> Stateful<Div> {
     let tools = frame.tools_panel();
-    // TBD: which section labels do the worker and tools panels use? `Worker`
-    // and `Tools` are interim; 00-frame.md names the regions only.
+    // TBD: which section label does the tools panel use? `Tools` is interim;
+    // 00-frame.md names the regions only.
     let middle = div()
         .flex()
         .flex_row()
         .flex_1()
         .min_h(px(0.0))
         .child(rail(frame.workers(), ui))
-        .child(panel(
-            "Worker",
-            WORKER_PANEL_WIDTH,
-            frame.worker_panel(),
-            ShellSurface::WorkerPanel,
-            ui,
-        ))
+        .child(projects::worker_panel(frame, WORKER_PANEL_WIDTH, ui))
         .child(workspace(frame.workspace(), frame.workers().is_empty(), ui));
     // The tools panel is hidden when empty (00-frame.md, Tools panel).
     let middle = if tools.is_empty() {
@@ -92,6 +88,7 @@ pub(crate) fn shell(frame: &ShellFrame, ui: &mut Ui) -> Stateful<Div> {
         .child(middle)
         .child(status_bar(frame.title_bar(), frame.status_bar(), ui))
         .children(add_worker::overlay(frame.add_worker(), frame.workers(), ui))
+        .children(project_create::overlay(frame.project_create(), ui))
 }
 
 /// First-run empty state (AW-1): one recovery action opens the paste dialog.

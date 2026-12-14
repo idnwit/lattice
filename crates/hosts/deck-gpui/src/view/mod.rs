@@ -2,6 +2,7 @@
 
 mod add_worker;
 mod draft;
+mod project_create;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -15,6 +16,7 @@ use crate::render;
 use crate::render::SHELL_SCOPE;
 use add_worker::AddWorkerView;
 use draft::{DraftEdit, edit_draft};
+use project_create::ProjectCreateView;
 
 /// Host verdict on one emitted input.
 ///
@@ -55,6 +57,9 @@ pub struct DeckView {
     inputs: Inputs,
     add_worker_surface: AddWorkerView,
     add_worker_return_focus: Option<String>,
+    project_create_surface: ProjectCreateView,
+    project_create_return_focus: Option<String>,
+    project_create_restore_focus: bool,
     initial_focus_done: bool,
 }
 
@@ -67,6 +72,9 @@ impl DeckView {
             inputs: Inputs::default(),
             add_worker_surface: AddWorkerView::Closed,
             add_worker_return_focus: None,
+            project_create_surface: ProjectCreateView::Closed,
+            project_create_return_focus: None,
+            project_create_restore_focus: false,
             initial_focus_done: false,
         }
     }
@@ -133,6 +141,7 @@ impl Render for DeckView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.inputs.seen.clear();
         self.advance_add_worker_view(window, cx);
+        self.advance_project_create_view(window, cx);
         if !self.initial_focus_done {
             self.initial_focus_done = true;
             if window.focused(cx).is_none() {
@@ -149,6 +158,7 @@ impl Render for DeckView {
             },
         );
         self.inputs.retain_seen();
+        self.apply_project_create_focus_restore(window, cx);
         element
     }
 }

@@ -7,4 +7,6 @@ pub(crate) mod add_worker;
 pub(crate) mod glyph;
 pub(crate) mod notice;
 pub(crate) mod pane;
+pub(crate) mod project_create;
+pub(crate) mod projects;
 pub(crate) mod tree;

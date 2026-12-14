@@ -1,6 +1,7 @@
 use lattice_input_events::InputEvent;
 use lattice_workspace::InstanceId;
 
+use crate::project_create::ProjectCreateFields;
 use crate::types::{ShellSurface, WorkerId};
 
 /// One user input before shell routing.
@@ -47,6 +48,19 @@ pub enum ChromeInput {
     /// Copy the deck payload presented on the add-worker result surface
     /// (AW-14). Routes through to the host, which owns the clipboard.
     CopyAddWorkerDeckPayload,
+    /// Open the create-project dialog for the active worker (PS-8, PS-9).
+    ///
+    /// Both `+ Project` entries — the header action and the PS-7 empty-state
+    /// recovery action — produce this one device-local command (FR-9).
+    OpenProjectCreate,
+    /// Close the create-project dialog. Device-local (FR-9).
+    CloseProjectCreate,
+    /// Submit the name and folder fields of the create-project dialog (PS-10).
+    ///
+    /// The command only routes through to the host, which sends
+    /// `project.create` to the worker; the model never mutates shared state
+    /// optimistically and never validates folders (PS-11, PS-12).
+    SubmitProjectCreate(ProjectCreateFields),
 }
 
 /// Viewer input addressed to one projected surface node.
