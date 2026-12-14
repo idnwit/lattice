@@ -2,7 +2,9 @@
 //! of PJR-9 on the blocking pool, bounded by `PRJ_FOLDER_CHECK_TIMEOUT`
 //! (PJR-13), so a hung filesystem never stalls the owner loop (LD-9).
 
-use lattice_app_runtime::{FolderCheck, FolderProbe, canonical_dir};
+use lattice_app_runtime::{FolderCheck, FolderProbe, ProjectRoots, canonical_dir};
+use lattice_pairing::Config;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,6 +12,44 @@ use std::time::Duration;
 /// `PRJ_FOLDER_CHECK_TIMEOUT` of PJR-13: a local folder answers in
 /// microseconds, so 2 s only fails a hung network or FUSE mount.
 pub(crate) const PRJ_FOLDER_CHECK_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The startup root resolution of `docs/specs/app_sdk/04-fs-roots.md` and
+/// step 3 of LD-23: the worker roots are exactly the canonical home and
+/// the canonical configured `[worker] project_roots` entries (FSR-1), a
+/// configured entry that does not resolve to an existing directory stops
+/// the worker as `latticed.roots` (FSR-3), and an entry equal to the home
+/// or another entry adds no further root (PAIR-46). The denied objects of
+/// FS-28 — the Lattice data dir and `~/.ssh` — resolve the same way; an
+/// absent `~/.ssh` denies nothing because there is no object (FS-29).
+pub(crate) fn resolve_roots(
+    config: &Config,
+    data_dir: &Path,
+) -> Result<ProjectRoots, crate::error::DaemonError> {
+    let failure = || crate::error::DaemonError::roots();
+    let home = std::env::home_dir().ok_or_else(failure)?;
+    let home = canonical_existing_dir(&home).ok_or_else(failure)?;
+    let mut roots = BTreeSet::from([home]);
+    for entry in config.project_roots() {
+        let resolved = canonical_existing_dir(Path::new(entry)).ok_or_else(failure)?;
+        roots.insert(resolved);
+    }
+    let mut denied = Vec::new();
+    if let Some(data) = data_dir.canonicalize().ok() {
+        denied.push(data);
+    }
+    if let Some(home) = std::env::home_dir()
+        && let Some(ssh) = canonical_existing_dir(&home.join(".ssh"))
+    {
+        denied.push(ssh);
+    }
+    Ok(ProjectRoots::new(roots.into_iter().collect(), denied))
+}
+
+/// The canonical form of `path` when it names an existing directory.
+fn canonical_existing_dir(path: &Path) -> Option<PathBuf> {
+    let canonical = path.canonicalize().ok()?;
+    canonical.is_dir().then_some(canonical)
+}
 
 /// The production probe: [`canonical_dir`] bounded by
 /// [`PRJ_FOLDER_CHECK_TIMEOUT`].

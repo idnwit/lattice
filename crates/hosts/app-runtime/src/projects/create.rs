@@ -1,6 +1,6 @@
 //! The `project.create` checks of PJR-9, in table order: rows 2 to 5 per
-//! call through the caller's folder probe (PJR-12), row 6 in the owner's
-//! atomic step (PJR-10).
+//! call through the caller's folder probe (PJR-12); rows 6 to 8 run in the
+//! owner's atomic step (PJR-10), implemented in the service.
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -54,15 +54,4 @@ pub(super) async fn precheck(
         return Err(ProjectError::BoundsExceeded);
     }
     Ok(canonical)
-}
-
-/// Row 6 of PJR-9 in the owner's atomic step, for a folder that passed
-/// rows 2 to 5.
-///
-/// Where the configured worker roots of FS-10 are set is an open owner
-/// question (PJ-31, ROADMAP R6.8), so until it is decided every folder is
-/// denied. Row 7 and the store write of PJ-38 and PJ-39 land with the
-/// roots.
-pub(super) const fn in_step(_canonical: &str) -> ProjectError {
-    ProjectError::FolderDenied
 }

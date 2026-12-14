@@ -53,7 +53,7 @@ pub enum ProjectCreateResponse {
 
 /// Application error of every project method (PJR-8). Variant order is
 /// normative byte-for-byte and append-only: `0 = invalid_folder`,
-/// `1 = folder_denied`, `2 = bounds_exceeded`.
+/// `1 = folder_denied`, `2 = bounds_exceeded`, `3 = duplicate_name`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProjectError {
     /// `folder` is not absolute, does not exist, or is not a directory.
@@ -62,10 +62,12 @@ pub enum ProjectError {
     FolderDenied,
     /// A field or the resulting map would exceed the project bounds.
     BoundsExceeded,
+    /// `name` equals an existing project name byte-for-byte (PJ-47).
+    DuplicateName,
 }
 
 /// Object schema of one project record: type `project` with the required
-/// `name` and `folder` strings (PJ-17).
+/// `name` and `folder` strings and the `created` number (PJ-17).
 pub(crate) struct ProjectSchema;
 
 impl ObjectSchema for ProjectSchema {
@@ -77,6 +79,7 @@ impl ObjectSchema for ProjectSchema {
         &[
             ("name", FieldType::Required(NodeKind::String)),
             ("folder", FieldType::Required(NodeKind::String)),
+            ("created", FieldType::Required(NodeKind::Number)),
         ]
     }
 }
@@ -100,16 +103,51 @@ pub fn projects_registry_v1() -> Registry {
 
 /// Schema-version-1 whole-tree validation of `/projects` (PJ-24): a root
 /// map keyed by valid project ids, `project` objects with exactly `name`
-/// and `folder` strings, an absolute `folder` checked textually, and every
-/// bound. It never inspects the disk (PJ-25).
+/// and `folder` strings and the `created` number, an absolute `folder`
+/// checked textually, a positive finite integer `created` no greater than
+/// 2^53 (PJ-45), `name` and `created` unique byte-for-byte across the map
+/// (PJ-47), and every bound. It never inspects the disk (PJ-25).
 pub fn validate_projects_v1(root: &Node) -> bool {
     let Node::Map(entries) = root else {
         return false;
     };
-    entries.len() <= PRJ_MAX_PROJECTS
-        && entries
-            .iter()
-            .all(|(id, record)| is_valid_id_encoding(id) && valid_record(record))
+    if entries.len() > PRJ_MAX_PROJECTS {
+        return false;
+    }
+    let mut names = std::collections::BTreeSet::new();
+    let mut ordinals = std::collections::BTreeSet::new();
+    entries.iter().all(|(id, record)| {
+        is_valid_id_encoding(id)
+            && valid_record(record)
+            && record_text(record, "name").is_some_and(|name| names.insert(name.to_owned()))
+            && record_created(record).is_some_and(|created| ordinals.insert(created.to_bits()))
+    })
+}
+
+/// The validated `created` ordinal of one record: positive, finite,
+/// integer-valued, no greater than 2^53 (PJ-45).
+fn record_created(node: &Node) -> Option<f64> {
+    let Node::Object(object) = node else {
+        return None;
+    };
+    match object.fields.get("created") {
+        Some(Node::Number(created)) => {
+            let value = created.get();
+            (value >= 1.0
+                && value.is_finite()
+                && value.fract() == 0.0
+                && value <= f64::powi(2.0, 53))
+            .then_some(value)
+        }
+        _ => None,
+    }
+}
+
+fn record_text<'a>(node: &'a Node, field: &str) -> Option<&'a str> {
+    let Node::Object(object) = node else {
+        return None;
+    };
+    text(object, field)
 }
 
 fn valid_record(node: &Node) -> bool {
@@ -120,10 +158,11 @@ fn valid_record(node: &Node) -> bool {
         return false;
     };
     object.type_name == "project"
-        && object.fields.len() == 2
+        && object.fields.len() == 3
         && name.len() <= PRJ_MAX_NAME_BYTES
         && folder.len() <= PRJ_MAX_FOLDER_BYTES
         && Path::new(folder).is_absolute()
+        && record_created(node).is_some()
 }
 
 fn text<'a>(object: &'a ObjectNode, name: &str) -> Option<&'a str> {

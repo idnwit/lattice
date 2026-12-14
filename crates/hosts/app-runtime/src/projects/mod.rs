@@ -2,9 +2,11 @@
 //! `/projects` stream, and `project.create` (PJR-1 to PJR-11).
 
 mod create;
+mod roots;
 mod service;
 mod store;
 
 pub use create::{FolderCheck, FolderProbe, canonical_dir};
+pub use roots::ProjectRoots;
 pub(crate) use service::Projects;
 pub use store::{PRJ_STORE_FILE, PRJ_STORE_MAX_BYTES, ProjectStore, ProjectStoreError};
