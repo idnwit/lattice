@@ -31,17 +31,16 @@ GPUI deck binary ([D67](../../docs/architecture/decisions.md)). It runs the WASM
 ## Temporary parts
 
 - The deck ingests a fixture `/workspace`; `/instances` and the instance state are synced for real.
-- `--relay` is required: the node does not read `[relay] addr` (PAIR-36) yet, and `lattice-node` has no relay-less mode (PAIR-39).
 - One worker per deck: several pinned workers need `--worker <peer-id>`.
 - Pairing happens outside the deck, through `lattice pair`.
 
 ## Run and capture
 
 ```sh
-cargo gc run -p lattice-deck --locked -- --relay 203.0.113.5:9000
+cargo gc run -p lattice-deck --locked -- --data-dir ~/.lattice-deck
 bins/deck/capture.sh .generated/deck-capture
 ```
 
-The binary needs X11 or Wayland and a paired worker serving the app runtime over `lattice-node`. Building it on Linux needs `libfontconfig1-dev`, `libxkbcommon-dev`, and `libxkbcommon-x11-dev`. `--data-dir`, `--bind`, and `--worker` select the node; `--width` and `--height` select the initial window size.
+The binary needs X11 or Wayland and a paired worker serving the app runtime over `lattice-node`. Building it on Linux needs `libfontconfig1-dev`, `libxkbcommon-dev`, and `libxkbcommon-x11-dev`. `--data-dir`, `--bind`, and `--worker` select the node; the relay comes from `[relay] addr` of `config.toml` (PAIR-36), and `--relay` overrides it for development; `--width` and `--height` select the initial window size.
 
 The capture script runs the ignored `headless_capture` test. It renders the deck over the in-process demo worker offscreen through the `wgpu` headless renderer and needs a Vulkan driver, not a display. Mesa lavapipe works. The test writes the proof screenshots named in [docs/screenshots/README.md](../../docs/screenshots/README.md).
