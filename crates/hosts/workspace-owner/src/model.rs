@@ -45,6 +45,27 @@ pub(crate) type TabAt = (usize, usize);
 pub(crate) type PlacementAt = (usize, usize, usize);
 
 impl Model {
+    /// Parses a schema-version-1 root node back into the typed model; the
+    /// caller validated the tree against the workspace registry, so every
+    /// field is present and correctly shaped. `None` rejects a tree the
+    /// validator would already have refused.
+    pub(crate) fn from_node(node: &Node) -> Option<Self> {
+        let Node::Object(root) = node else {
+            return None;
+        };
+        if root.type_name != "workspace" {
+            return None;
+        }
+        let Node::List(sessions) = root.fields.get("sessions")? else {
+            return None;
+        };
+        let sessions = sessions
+            .iter()
+            .map(Session::from_node)
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self { sessions })
+    }
+
     /// The schema-version-1 root node.
     pub(crate) fn to_node(&self) -> Node {
         let sessions = self.sessions.iter().map(Session::to_node).collect();
@@ -90,6 +111,24 @@ impl Model {
 }
 
 impl Session {
+    fn from_node(node: &Node) -> Option<Self> {
+        let Node::Object(object) = node else {
+            return None;
+        };
+        let Node::List(tabs) = object.fields.get("tabs")? else {
+            return None;
+        };
+        Some(Self {
+            id: string_field(object, "id")?,
+            project: string_field(object, "project")?,
+            title: string_field(object, "title")?,
+            tabs: tabs
+                .iter()
+                .map(Tab::from_node)
+                .collect::<Option<Vec<_>>>()?,
+        })
+    }
+
     pub(crate) fn to_node(&self) -> Node {
         let tabs = self.tabs.iter().map(Tab::to_node).collect();
         object(
@@ -105,6 +144,23 @@ impl Session {
 }
 
 impl Tab {
+    fn from_node(node: &Node) -> Option<Self> {
+        let Node::Object(object) = node else {
+            return None;
+        };
+        let Node::List(placements) = object.fields.get("placements")? else {
+            return None;
+        };
+        Some(Self {
+            id: string_field(object, "id")?,
+            title: string_field(object, "title")?,
+            placements: placements
+                .iter()
+                .map(Placement::from_node)
+                .collect::<Option<Vec<_>>>()?,
+        })
+    }
+
     pub(crate) fn to_node(&self) -> Node {
         let placements = self.placements.iter().map(Placement::to_node).collect();
         object(
@@ -119,6 +175,16 @@ impl Tab {
 }
 
 impl Placement {
+    fn from_node(node: &Node) -> Option<Self> {
+        let Node::Object(object) = node else {
+            return None;
+        };
+        Some(Self {
+            id: string_field(object, "id")?,
+            instance: string_field(object, "instance")?,
+        })
+    }
+
     pub(crate) fn to_node(&self) -> Node {
         object(
             "placement",
@@ -128,6 +194,13 @@ impl Placement {
                 ("surface", Node::string(MAIN_SURFACE)),
             ],
         )
+    }
+}
+
+fn string_field(object: &ObjectNode, name: &str) -> Option<String> {
+    match object.fields.get(name) {
+        Some(Node::String(value)) => Some(value.clone()),
+        _ => None,
     }
 }
 

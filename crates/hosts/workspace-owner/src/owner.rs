@@ -48,12 +48,13 @@ pub(crate) struct Change {
 /// It owns no stream engine, socket, clock, or randomness. The caller
 /// registers [`Self::stream_spec`] with its sync owner and commits each
 /// batch there; [`Self::handle`] applies the action only after that commit
-/// succeeds (WSR-14).
+/// succeeds (WSR-14). The commit closure also receives the post-action
+/// tree so the caller's durable store writes it before publishing the
+/// batch (WST-3 of `docs/specs/app_sdk/14-workspace-store.md`).
 ///
-/// State is memory-only (SP-88). TBD: is `/workspace` durable across a
-/// `latticed` restart? See the open owner question of
-/// `docs/specs/operations/05-latticed.md`. A durable store would load the
-/// model at construction and write it before each commit, per SP-123.
+/// Durability lives in the caller: [`Self::from_tree`] loads the stored
+/// tree at start (WST-5), and the collision-checked id allocation keeps
+/// WSPC-22 across restarts (WST-10).
 pub struct WorkspaceOwner {
     model: Model,
     registry: Registry,
@@ -75,6 +76,24 @@ impl WorkspaceOwner {
         }
     }
 
+    /// A workspace owner over the loaded store tree of WST-5, validated by
+    /// the caller against the schema-version-1 registry. `None` rejects a
+    /// tree the validator would already refuse, so passing a validated
+    /// tree never fails.
+    ///
+    /// `id_epoch` is the fresh incarnation, so newly allocated ids never
+    /// collide with the loaded ones; allocation additionally checks the
+    /// tree, so even a colliding epoch stays unique (WST-10).
+    pub fn from_tree(id_epoch: u64, tree: &Node) -> Option<Self> {
+        let model = Model::from_node(tree)?;
+        Some(Self {
+            model,
+            registry: workspace_registry_v1(),
+            id_epoch,
+            next_id: 0,
+        })
+    }
+
     /// The memory-journal registration of `/workspace` at `incarnation`,
     /// with the current tree as the tip-0 state (WSPC-1, WSPC-19, SP-88).
     pub fn stream_spec(&self, incarnation: u64) -> StreamSpec {
@@ -93,7 +112,11 @@ impl WorkspaceOwner {
     }
 
     /// Validates `call` against `observed` in WSR-9 order and, when it
-    /// passes, commits its batch through `commit` and applies it.
+    /// passes, commits its batch through `commit` and applies it. The
+    /// closure receives the batch and the post-action tree: a durable
+    /// caller writes the tree to its store first, so a failed write
+    /// surfaces as the commit error and leaves everything unchanged
+    /// (WST-3, WST-4).
     ///
     /// A rejection commits nothing and returns its `WorkspaceError` answer.
     ///
@@ -105,7 +128,7 @@ impl WorkspaceOwner {
         &mut self,
         call: &WorkspaceCall,
         observed: &Observed<'_>,
-        commit: impl FnOnce(&Batch) -> Result<(), E>,
+        commit: impl FnOnce(&Batch, &Node) -> Result<(), E>,
     ) -> Result<Handled, E> {
         let change = match self.plan(call, observed) {
             Ok(change) => change,
@@ -116,7 +139,7 @@ impl WorkspaceOwner {
                 });
             }
         };
-        commit(&change.batch)?;
+        commit(&change.batch, &change.next.to_node())?;
         self.model = change.next;
         if change.created.is_some() {
             self.next_id = self.next_id.saturating_add(1);
@@ -148,8 +171,27 @@ impl WorkspaceOwner {
             && encode_node(&node).len() <= MAX_SNAPSHOT_BYTES
     }
 
-    /// The next id of `kind`, unique within this owner lifetime (WSPC-6).
+    /// The next id of `kind`, unique within this owner lifetime and
+    /// against every id the loaded store tree already holds (WSPC-6,
+    /// WST-10): a candidate naming a present record of its kind is skipped.
     pub(crate) fn next_id(&self, kind: char) -> String {
-        format!("{kind}-{:016x}-{:x}", self.id_epoch, self.next_id)
+        let mut candidate = self.next_id;
+        loop {
+            let id = format!("{kind}-{:016x}-{:x}", self.id_epoch, candidate);
+            if !self.id_in_use(kind, &id) {
+                return id;
+            }
+            candidate = candidate.saturating_add(1);
+        }
+    }
+
+    /// Whether `id` names a record of `kind` in the current tree.
+    fn id_in_use(&self, kind: char, id: &str) -> bool {
+        match kind {
+            's' => self.model.session(id).is_some(),
+            't' => self.model.tab(id).is_some(),
+            'p' => self.model.placement(id).is_some(),
+            _ => false,
+        }
     }
 }

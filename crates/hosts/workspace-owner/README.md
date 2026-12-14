@@ -50,11 +50,14 @@ lifetime never names a record of this one. Every id stays under
 
 ## Durability
 
-The tree is memory-only, like every R6 journal (SP-88): a restarted owner
-starts empty under a fresh incarnation. TBD: is `/workspace` durable
-across a `latticed` restart? It is an open owner question in
-`docs/specs/operations/05-latticed.md`. A store would load the model at
-construction and write it before each commit, per SP-123.
+`/workspace` is durable per `docs/specs/app_sdk/14-workspace-store.md`.
+The core stays sans-IO: the caller loads the validated store tree with
+`WorkspaceOwner::from_tree` at start (WST-5), and inside the commit
+closure it writes the post-action tree it receives beside the batch
+before publishing the batch, so a failed write leaves everything
+unchanged (WST-3, WST-4). Id allocation checks the live tree, so ids of
+loaded records are never reused even if a fresh incarnation collides
+(WST-10). The sync journal stays memory-only (SP-88).
 
 ## Usage
 
@@ -77,7 +80,7 @@ let has_project = |id: &str| id == PROJECT;
 // No `/instances` is registered here; a worker passes its directory root.
 let observed = Observed::new(None, &has_project);
 let handled = workspace
-    .handle(&call, &observed, |batch| owner.apply(WORKSPACE_STREAM, batch))
+    .handle(&call, &observed, |batch, _next| owner.apply(WORKSPACE_STREAM, batch))
     .expect("commit");
 assert_eq!(handled.answer().error(), None);
 assert_eq!(owner.state(WORKSPACE_STREAM), Some(&workspace.root()));
