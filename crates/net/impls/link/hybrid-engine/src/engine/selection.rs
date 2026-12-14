@@ -17,14 +17,8 @@ impl HybridEngine {
             out.push(init.next_retry);
         }
         // Same admission gate as the restart driver in
-        // drive_handshake_timers (CX-57): a stale session defers the
-        // restart deadline only while the peer is not declared lost.
-        if let Some(at) = entry.retry_init_at
-            && (entry.session.is_none() || entry.state == PeerState::Lost)
-            && entry.initiating.is_none()
-        {
-            out.push(at);
-        }
+        // drive_handshake_timers (CX-57, CX-69).
+        out.extend(entry.restart_deadline(now));
         if let Some(state) = entry.session.as_ref()
             && !state.peer_confirmed
             && state.confirm_resends < MAX_CONFIRM_RESENDS

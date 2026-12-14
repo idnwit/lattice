@@ -20,6 +20,7 @@ impl HybridEngine {
     pub(crate) fn prepare_initiation(
         &mut self,
         peer: NodeId,
+        now: Duration,
     ) -> Option<(Vec<Chain>, Chain, Hello, HybridEntropy)> {
         let pinned = self.pins.contains(&peer);
         let entry = self.peers.get(&peer)?;
@@ -28,15 +29,20 @@ impl HybridEngine {
             .values()
             .filter(|entry| entry.initiating.is_some())
             .count();
-        // A live session normally blocks re-initiation. The exception is the
-        // CX-57 recovery path: a peer already declared `lost` — timeout-stale
-        // or chainless — may be re-bootstrapped by a fresh initiation trigger
-        // even while its stale session keys are still installed, because a
-        // peer that rebooted and forgot its keys could otherwise never be
-        // re-established. The stale session is replaced when the new
+        // A live session normally blocks re-initiation. The exceptions are
+        // the CX-57 recovery path — a peer already declared `lost` may be
+        // re-bootstrapped even while its stale session keys are still
+        // installed — and the CX-69 staleness path: once no authenticated
+        // control record has arrived for `SESSION_STALE`, the installed
+        // session no longer blocks, because a peer that rebooted and forgot
+        // its keys could otherwise never be re-established before
+        // `LOST_TIMEOUT`. The stale session is replaced when the new
         // handshake completes; until then it keeps serving pings.
-        let session_blocks = entry.session.is_some() && entry.state != PeerState::Lost;
-        if !pinned || session_blocks || entry.initiating.is_some() || half_open >= MAX_HALF_OPEN {
+        if !pinned
+            || entry.session_blocks_initiation(now)
+            || entry.initiating.is_some()
+            || half_open >= MAX_HALF_OPEN
+        {
             return None;
         }
         let relay = self.relay_client.relay();
@@ -67,7 +73,7 @@ impl HybridEngine {
     }
 
     pub(crate) fn ensure_initiation(&mut self, peer: NodeId, now: Duration) {
-        let Some((queue, chain, hello, draw)) = self.prepare_initiation(peer) else {
+        let Some((queue, chain, hello, draw)) = self.prepare_initiation(peer, now) else {
             return;
         };
         let started = self
@@ -89,13 +95,18 @@ impl HybridEngine {
             });
             // CX-57: a fresh initiation is what lifts a timeout-driven `lost`
             // peer back into `connecting` — the unconfirmed connecting clock
-            // restarts here. Stale confirmed-traffic evidence is dropped so
-            // the connecting state is honest; if the stale session being
+            // restarts here, and stale confirmed-traffic evidence is dropped
+            // so the connecting state is honest; if the stale session being
             // replaced still proves alive, its next authenticated record
-            // re-confirms the peer on its own.
+            // re-confirms the peer on its own. For a peer not yet lost the
+            // CX-69 staleness path is admission-only: the confirmed-traffic
+            // evidence is kept, so presentation still follows CX-61 and
+            // `LOST_TIMEOUT` while the replacement handshake runs.
             entry.retry_init_at = None;
-            entry.connecting_since = now;
-            entry.last_confirmed = None;
+            if entry.state == PeerState::Lost {
+                entry.connecting_since = now;
+                entry.last_confirmed = None;
+            }
         }
         self.refresh(peer);
         self.drive_initiation(peer, now);
@@ -118,14 +129,14 @@ impl HybridEngine {
         }
         // RESP-failure restarts: the consumed handshake is replaced by a
         // bounded fresh initiation with a new session index. The gate
-        // mirrors prepare_initiation admission (CX-57): a stale session
-        // blocks the restart only while the peer is not declared lost.
+        // mirrors prepare_initiation admission (CX-57, CX-69): a live
+        // session blocks the restart only while it is fresh.
         let restarts: Vec<NodeId> = self
             .peers
             .iter()
             .filter_map(|(peer, entry)| {
                 (entry.retry_init_at.is_some_and(|at| now >= at)
-                    && (entry.session.is_none() || entry.state == PeerState::Lost)
+                    && !entry.session_blocks_initiation(now)
                     && entry.initiating.is_none())
                 .then_some(*peer)
             })

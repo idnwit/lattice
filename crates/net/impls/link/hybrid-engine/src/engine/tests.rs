@@ -2208,11 +2208,11 @@ fn resp_failure_restart_fires_for_lost_peer_with_stale_session() {
         "case=restart_scheduled"
     );
 
-    // The restart stays gated while the fresh connecting stint is live.
-    // Once the peer is declared lost again the stale session must not
-    // wedge the restart: the bounded fresh initiation fires even though
-    // session keys are still installed. While the restart is pending on
-    // the lost peer its deadline stays advertised so the owner wakes.
+    // The restart stays gated while the installed session still counts as
+    // fresh evidence. Once the SESSION_STALE boundary passes — long before
+    // the peer would be declared lost again — the bounded fresh initiation
+    // fires even though session keys are still installed (CX-69). While the
+    // restart is pending its deadline stays advertised so the owner wakes.
     let mut restarted = None;
     for step in 1..=140u64 {
         let t = trig + step * 250;
@@ -2220,12 +2220,10 @@ fn resp_failure_restart_fires_for_lost_peer_with_stale_session() {
         timer(&mut b, t);
         pump_direct_drop(&mut a, a_addr, &mut b, b_addr, false, false);
         let entry = &a.peers[&b_id];
-        if entry.initiating.is_none()
-            && entry.state == PeerState::Lost
-            && let Some(retry_at) = entry.retry_init_at
-        {
+        if entry.initiating.is_none() && entry.retry_init_at.is_some() {
             assert!(
-                a.deadline().is_some_and(|at| at <= retry_at),
+                a.deadline()
+                    .is_some_and(|at| at <= Duration::from_millis(trig + 5_000)),
                 "case=restart_deadline_advertised"
             );
         }
@@ -2234,10 +2232,14 @@ fn resp_failure_restart_fires_for_lost_peer_with_stale_session() {
             break;
         }
     }
-    let restarted = restarted.expect("case=restart_fires_once_lost_again");
+    let restarted = restarted.expect("case=restart_fires_once_stale");
     assert!(
-        restarted >= trig + 15_000,
-        "case=not_before_relost/{restarted}"
+        restarted >= trig + 5_000,
+        "case=not_before_stale_boundary/{restarted}"
+    );
+    assert!(
+        restarted < trig + 15_000,
+        "case=well_before_relost/{restarted}"
     );
 
     // The wire heals: the restarted handshake completes and the peer
@@ -2629,6 +2631,92 @@ fn stall_while_traffic_flows_and_recovery_on_pongs() {
         }
     }
     assert!(lost_at.is_some(), "case=lost_eventually");
+}
+
+#[test]
+fn stale_session_admits_fresh_initiation_before_lost() {
+    let (mut a, a_addr, mut b, b_addr) = direct_pair();
+    let b_id = b.local_id();
+    assert_eq!(a.state(b_id), Some(PeerState::Up), "case=up_start");
+    // Total silence both ways: the last authenticated record stays at the
+    // bootstrap exchange near t=0 while monotonic time advances.
+    for t in (200..=4_800).step_by(200) {
+        timer(&mut a, t);
+        timer(&mut b, t);
+        pump_direct_drop(&mut a, a_addr, &mut b, b_addr, false, false);
+    }
+    while a.poll_output().is_some() {}
+    // Before the SESSION_STALE boundary an outbound payload must not start
+    // a fresh initiation: the installed session is still fresh evidence.
+    a.send_payload(Duration::from_millis(4_900), b_id, &payload(7));
+    assert!(
+        a.peers[&b_id].initiating.is_none(),
+        "case=fresh_session_still_blocks"
+    );
+    while a.poll_output().is_some() {}
+    // Past the boundary — still far below LOST_TIMEOUT — the same trigger
+    // starts a fresh initiation while the stale session keys stay installed
+    // (CX-69). This is the worker-restart recovery path.
+    a.send_payload(Duration::from_millis(5_100), b_id, &payload(8));
+    assert!(
+        a.peers[&b_id].initiating.is_some(),
+        "case=stale_session_admits_initiation"
+    );
+    assert!(
+        a.peers[&b_id].session.is_some(),
+        "case=stale_session_kept_during_rehandshake"
+    );
+    // Initiation admission must not rewrite peer-state presentation: the
+    // peer is neither lost nor demoted to connecting before LOST_TIMEOUT.
+    assert_eq!(
+        a.state(b_id),
+        Some(PeerState::Up),
+        "case=presentation_unaffected"
+    );
+    // The wire heals: the fresh handshake completes and the peer never
+    // passed through lost.
+    let mut up = false;
+    for step in 0..20u64 {
+        let t = 5_200 + step * 250;
+        timer(&mut a, t);
+        timer(&mut b, t);
+        pump_direct_drop(&mut a, a_addr, &mut b, b_addr, true, true);
+        if a.state(b_id) == Some(PeerState::Up) && a.peers[&b_id].initiating.is_none() {
+            up = true;
+            break;
+        }
+    }
+    assert!(up, "case=rehandshake_completes");
+}
+
+#[test]
+fn stale_session_falls_back_to_the_connecting_clock() {
+    let (mut a, a_addr, mut b, b_addr) = direct_pair();
+    let b_id = b.local_id();
+    // CX-69 fallback: with no confirmed record the connecting clock is the
+    // staleness reference. White-box the unconfirmed-pre-confirm shape.
+    {
+        let entry = a.peers.get_mut(&b_id).expect("entry");
+        entry.last_confirmed = None;
+        entry.connecting_since = Duration::ZERO;
+    }
+    for t in (200..=4_800).step_by(200) {
+        timer(&mut a, t);
+        timer(&mut b, t);
+        pump_direct_drop(&mut a, a_addr, &mut b, b_addr, false, false);
+    }
+    while a.poll_output().is_some() {}
+    a.send_payload(Duration::from_millis(4_900), b_id, &payload(9));
+    assert!(
+        a.peers[&b_id].initiating.is_none(),
+        "case=connecting_clock_still_blocks"
+    );
+    while a.poll_output().is_some() {}
+    a.send_payload(Duration::from_millis(5_100), b_id, &payload(10));
+    assert!(
+        a.peers[&b_id].initiating.is_some(),
+        "case=connecting_clock_admits"
+    );
 }
 
 #[test]
