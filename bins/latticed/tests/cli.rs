@@ -241,6 +241,28 @@ fn a_corrupt_workspace_store_is_latticed_store() {
     );
 }
 
+// LD-15, IDR-3, WST-6, WST-8: a corrupt or oversized instance store stops
+// the start as `latticed.store`.
+#[test]
+fn a_corrupt_or_oversized_instance_store_is_latticed_store() {
+    let oversized = vec![b'#'; lattice_app_runtime::IDIR_STORE_MAX_BYTES + 1];
+    let cases: [(&str, Vec<u8>); 2] = [
+        ("corrupt", vec![0xff, 0x00, 0x13, 0x37]),
+        ("oversized", oversized),
+    ];
+    for (name, bytes) in cases {
+        let dir = tempfile::tempdir().expect("dir");
+        worker_config(dir.path(), free_port(), &[]);
+        std::fs::write(dir.path().join(lattice_app_runtime::IDIR_STORE_FILE), bytes)
+            .expect("write");
+        assert_eq!(
+            exit_code(&run_on(dir.path())),
+            "latticed.store",
+            "case={name}"
+        );
+    }
+}
+
 // FSR-3, LD-23: a configured project root that does not resolve to an
 // existing directory stops the start.
 #[test]

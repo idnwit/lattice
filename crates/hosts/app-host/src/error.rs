@@ -63,6 +63,12 @@ pub enum AppHostError {
         /// Requested stream name.
         name: String,
     },
+    /// The creation-fact store write failed (IDR-3, IDR-11, IDR-12).
+    #[error("the instance creation-fact store write failed")]
+    CreationStore,
+    /// A live pane-mode instance could not produce valid creation facts.
+    #[error("invalid instance creation fact")]
+    CreationFactInvalid,
 }
 
 impl AppHostError {
@@ -79,6 +85,8 @@ impl AppHostError {
             Self::Runner(error) => error.code(),
             Self::Owner(error) => error.code(),
             Self::ReservedStream { .. } => "app_host.reserved_stream",
+            Self::CreationStore => "app_host.creation_store",
+            Self::CreationFactInvalid => "app_host.invalid_creation_fact",
         }
     }
 
@@ -95,7 +103,9 @@ impl AppHostError {
             | Self::TooManyInstances
             | Self::DuplicateInstance { .. }
             | Self::UnknownInstance { .. }
-            | Self::ReservedStream { .. } => false,
+            | Self::ReservedStream { .. }
+            | Self::CreationStore
+            | Self::CreationFactInvalid => false,
         }
     }
 }

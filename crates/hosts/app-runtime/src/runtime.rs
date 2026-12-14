@@ -1,11 +1,13 @@
 //! The single-owner worker app runtime.
 
+mod recovery;
+
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::num::NonZeroU64;
 use std::time::{Duration, Instant};
 
-use lattice_app_host::{ActionOutcome, AppHost, ProjectId};
+use lattice_app_host::{ActionOutcome, AppHost, CreationFact, ProjectId};
 use lattice_app_package::PackageId;
 use lattice_app_service::{AppService, Entropy, ServicePump};
 use lattice_link_contract::NodeId;
@@ -18,6 +20,7 @@ use lattice_sync_state::Node;
 use lattice_wasm_engine::WasmEngine;
 
 use crate::error::RuntimeError;
+use crate::instance_store::InstanceStore;
 use crate::projects::{FolderProbe, ProjectRoots, ProjectStore, Projects};
 use crate::wiring::{StateSchema, Wiring};
 use crate::workspace::Workspace;
@@ -31,6 +34,8 @@ pub struct RuntimePump {
     pub packages: PkgPump,
     /// Reconciling actions applied after the available packages changed.
     pub reconciled: Vec<ActionOutcome>,
+    /// Stored pane-mode instances resolved at startup (IDR-4, IDR-5).
+    pub restored: usize,
     /// Intent, instance, and sync work.
     pub service: ServicePump,
     /// `workspace.*` calls answered or reset.
@@ -68,6 +73,10 @@ pub struct WorkerRuntime<S> {
     /// A fetch pulled by a pump that then failed, handed out by the next
     /// pump instead of being dropped.
     held_fetch: Option<Fetch>,
+    /// Stored pane-mode instances still awaiting restart (IDR-4, IDR-5).
+    pending_panes: Vec<CreationFact>,
+    /// Whether the worker project set has been configured.
+    projects_ready: bool,
 }
 
 impl<S: PackageStore> WorkerRuntime<S> {
@@ -174,7 +183,22 @@ impl<S: PackageStore> WorkerRuntime<S> {
             backoff: MIN_RETRY_BACKOFF,
             local_work: false,
             held_fetch: None,
+            pending_panes: Vec::new(),
+            projects_ready: false,
         })
+    }
+
+    /// Attaches the durable creation-fact store of
+    /// `docs/specs/app_sdk/11-instance-recovery.md` and the facts loaded
+    /// from it: every live pane-mode instance restarts with its unchanged
+    /// `iid` once the project set is configured (IDR-3, IDR-4, IDR-5).
+    pub fn with_instance_store(mut self, store: InstanceStore, facts: Vec<CreationFact>) -> Self {
+        self.apps.host_mut().set_creation_fact_sink(Box::new(store));
+        self.pending_panes = facts;
+        if !self.pending_panes.is_empty() && self.projects_ready {
+            self.local_work = true;
+        }
+        self
     }
 
     /// Names the state schema of `app_id`; an app without one serves
@@ -214,6 +238,7 @@ impl<S: PackageStore> WorkerRuntime<S> {
     /// reconciliation use (IR-19, IM-29).
     pub fn set_projects(&mut self, projects: BTreeSet<ProjectId>) {
         self.projects = projects;
+        self.projects_ready = true;
         self.reconciled = None;
         self.local_work = true;
     }
@@ -267,6 +292,7 @@ impl<S: PackageStore> WorkerRuntime<S> {
     pub fn pump(&mut self, now: Instant) -> Result<RuntimePump, SyncChannelError> {
         self.local_work = false;
         let mut packages = self.packages.pump(now);
+        let restored = self.restore_panes(now);
         let reconciled = self.reconcile_if_changed(now);
         let settled = self.workspace.pump(self.apps.host_mut(), &self.projects);
         let created = match self.project_records.as_mut() {
@@ -296,6 +322,7 @@ impl<S: PackageStore> WorkerRuntime<S> {
         Ok(RuntimePump {
             packages,
             reconciled,
+            restored,
             service: service?,
             workspace_calls,
             project_calls,

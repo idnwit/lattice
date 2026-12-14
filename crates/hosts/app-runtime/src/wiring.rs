@@ -92,6 +92,12 @@ impl Wiring {
         (desired, selected)
     }
 
+    /// Wires one cached package by its identifier for pane-mode restart
+    /// (IDR-4); the calling package lookup already verified its bytes.
+    pub(crate) fn wire_cached(&self, id: PackageId, bytes: &[u8]) -> Option<DesiredPackage> {
+        self.wire_one(id, bytes).map(|wired| wired.desired)
+    }
+
     fn wire_one(&self, id: PackageId, bytes: &[u8]) -> Option<Wired> {
         let package = Package::decode_verified(bytes, &id).ok()?;
         let runner: Arc<dyn RunnerFactory> = match self.engine.compile_runner(package.runner()?) {

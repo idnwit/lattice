@@ -10,11 +10,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use lattice_app_host::{
-    AppHost, AppHostError, AppPackage, CloseError, CloseRefusal, CreateError, DesiredPackage,
-    HostAction, InstancePhase, ProjectId, RunnerDriver, RunnerFactory, StopReason, scoped_iid,
+    AppHost, AppHostError, AppPackage, CloseError, CloseRefusal, CreateError, CreationFact,
+    CreationFactSink, DesiredPackage, FactStoreError, HostAction, InstancePhase, ProjectId,
+    RunnerDriver, RunnerFactory, StopReason, scoped_iid,
 };
 use lattice_app_package::{InstanceMode, Manifest, PackageId, Runner};
 use lattice_sync_owner::{OwnerError, StreamSpec};
@@ -556,4 +558,122 @@ fn ir16_a_failed_closing_commit_refuses_the_close_and_keeps_the_instance() {
         record(&host, &iid).is_some(),
         "finish needs a committed close"
     );
+}
+
+/// Records every creation-fact write for the single owner thread.
+#[expect(
+    clippy::disallowed_types,
+    reason = "test fake records writes on the single owner thread; no sharing across threads"
+)]
+struct RecordingSink {
+    calls: std::cell::RefCell<Vec<Vec<CreationFact>>>,
+    fail: std::cell::RefCell<bool>,
+}
+
+#[expect(
+    clippy::disallowed_types,
+    reason = "test fake records writes on the single owner thread; no sharing across threads"
+)]
+impl RecordingSink {
+    fn new() -> Rc<Self> {
+        Rc::new(Self {
+            calls: std::cell::RefCell::new(Vec::new()),
+            fail: std::cell::RefCell::new(false),
+        })
+    }
+
+    fn set_fail(&self, fail: bool) {
+        *self.fail.borrow_mut() = fail;
+    }
+
+    fn take_calls(&self) -> Vec<Vec<CreationFact>> {
+        std::mem::take(&mut *self.calls.borrow_mut())
+    }
+}
+
+impl CreationFactSink for RecordingSink {
+    fn write_facts(&self, facts: &[CreationFact]) -> Result<(), FactStoreError> {
+        if *self.fail.borrow() {
+            return Err(FactStoreError);
+        }
+        self.calls.borrow_mut().push(facts.to_vec());
+        Ok(())
+    }
+}
+
+struct SharedSink(Rc<RecordingSink>);
+
+impl CreationFactSink for SharedSink {
+    fn write_facts(&self, facts: &[CreationFact]) -> Result<(), FactStoreError> {
+        self.0.write_facts(facts)
+    }
+}
+
+// IDR-11, IDR-13: the creation fact is written before the starting delta;
+// when that commit fails, the previous store contents are restored.
+#[test]
+fn idr11_idr13_creation_fact_write_precedes_the_starting_delta_and_rolls_back() {
+    let sink = RecordingSink::new();
+    let mut host = AppHost::new().expect("host");
+    host.set_creation_fact_sink(Box::new(SharedSink(Rc::clone(&sink))));
+    let pane = package(PANE_APP, InstanceMode::Pane, "1.0.0", false);
+    host.reconcile(&[pane], projects(&[P1]), &mut counter(1));
+    assert!(sink.take_calls().is_empty(), "case=no scoped fact");
+    fail_starting_commits(&mut host);
+    let created = host.create_pane_instance(PANE_APP, P1, [4; 16], counter(5)());
+    assert!(
+        matches!(created, Err(CreateError::Host(AppHostError::Owner(_)))),
+        "case=failed starting commit: {created:?}"
+    );
+    assert!(host.actual_instances().is_empty(), "case=no instance");
+    let calls = sink.take_calls();
+    assert_eq!(calls.len(), 2, "case=write then rollback");
+    assert_eq!(calls[0].len(), 1, "case=candidate has new fact");
+    assert_eq!(calls[0][0].app_id(), PANE_APP, "case=fact app");
+    assert_eq!(calls[0][0].project().as_str(), P1, "case=fact project");
+    assert!(calls[1].is_empty(), "case=rollback to previous store");
+}
+
+// IDR-12: a failed close store write fails the action and leaves both the
+// store and the running directory record unchanged; a successful close
+// deletes the fact before phase `closing` commits.
+#[test]
+fn idr12_close_deletes_the_fact_before_closing_and_fails_unchanged_on_write_error() {
+    let sink = RecordingSink::new();
+    let mut host = AppHost::new().expect("host");
+    host.set_creation_fact_sink(Box::new(SharedSink(Rc::clone(&sink))));
+    let pane = package(PANE_APP, InstanceMode::Pane, "1.0.0", false);
+    host.reconcile(&[pane], projects(&[P1]), &mut counter(1));
+    let iid = host
+        .create_pane_instance(PANE_APP, P1, [5; 16], NonZeroU64::MIN)
+        .expect("created");
+    let calls = sink.take_calls();
+    assert_eq!(calls.len(), 1, "case=create wrote fact");
+    let tip = host.owner().tip(INSTANCES_STREAM);
+    sink.set_fail(true);
+    let refused = host.begin_pane_close(iid.as_str());
+    assert_eq!(
+        refused,
+        Err(CloseError::Host(AppHostError::CreationStore)),
+        "case=failed fact deletion refuses close"
+    );
+    assert_eq!(
+        field(&host, &iid, "phase"),
+        Some(Node::string("running")),
+        "case=directory unchanged"
+    );
+    assert_eq!(
+        host.owner().tip(INSTANCES_STREAM),
+        tip,
+        "case=close committed nothing"
+    );
+    sink.set_fail(false);
+    assert_eq!(host.begin_pane_close(iid.as_str()), Ok(iid.clone()));
+    let calls = sink.take_calls();
+    assert_eq!(calls.len(), 1, "case=close wrote deletion");
+    assert!(calls[0].is_empty(), "case=closed fact deleted");
+    assert_eq!(field(&host, &iid, "phase"), Some(Node::string("closing")));
+    host.finish_close(&iid);
+    assert_eq!(record(&host, &iid), None, "case=record removed");
+    assert!(sink.take_calls().is_empty(), "case=finish wrote nothing");
 }

@@ -103,7 +103,8 @@ impl AppHost {
         let registry = self
             .instances
             .get(iid)
-            .map(|slot| (slot.package.registry)())?;
+            .and_then(|slot| slot.package.as_ref())
+            .map(|package| (package.registry)())?;
         match decode_node(state_bytes, &registry) {
             Ok(node) => Some(node),
             Err(_) => {

@@ -16,6 +16,10 @@ Abstract: this child of [11-instance-directory.md](11-instance-directory.md) own
 | `IDIR_STORE_FILE` | filename of the instance creation-fact store in the worker data dir | code const |
 | `IDIR_STORE_MAX_BYTES` | max bytes of the store file; holds `IDIR_MAX_INSTANCES` records | code const |
 
+- IDR-11: The worker writes the creation-fact record of a pane-mode instance before the `/instances` delta that first makes its record present; a failed store write fails the create and leaves both the store and `/instances` unchanged.
+- IDR-12: The worker deletes the creation-fact record of a pane-mode instance before the `/instances` delta that commits phase `closing`, or before the removal delta when no `closing` commit precedes removal; a failed store write fails the action and leaves both the store and `/instances` unchanged, so a restart never restarts a `closing`, closed, finished, or removed pane-mode instance.
+- IDR-13: When a creation-fact store write succeeds but its matching `/instances` commit fails, the worker restores the previous store contents before reporting the failure.
+
 ## Restart behavior
 
 - IDR-4: After loading its stores the worker starts every stored live pane-mode instance and every reconciled scoped instance, each with its unchanged `iid` and in phase `starting`.
@@ -29,4 +33,3 @@ Abstract: this child of [11-instance-directory.md](11-instance-directory.md) own
 ## Open questions
 
 - TBD: after `latticed` restarts while `latticed-proc` keeps processes alive, how does an attached app rebuild state from surviving process output?
-- TBD: what exact store write and failure ordering prevents a closed pane-mode instance from resurrecting, for every close, finish, and removal path?

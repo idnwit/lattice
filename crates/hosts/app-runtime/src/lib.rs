@@ -2,6 +2,7 @@
 
 mod atomic;
 mod error;
+mod instance_store;
 mod projects;
 mod runtime;
 mod wiring;
@@ -9,6 +10,9 @@ mod workspace;
 mod workspace_store;
 
 pub use error::RuntimeError;
+pub use instance_store::{
+    IDIR_STORE_FILE, IDIR_STORE_MAX_BYTES, InstanceStore, InstanceStoreError,
+};
 pub use projects::{
     FolderCheck, FolderProbe, PRJ_STORE_FILE, PRJ_STORE_MAX_BYTES, ProjectRoots, ProjectStore,
     ProjectStoreError, canonical_dir,

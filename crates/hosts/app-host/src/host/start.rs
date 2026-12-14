@@ -25,7 +25,7 @@ impl AppHost {
             InstanceSlot {
                 app_id: package.app_id.clone(),
                 package_id: package.package_id.clone(),
-                package: package.clone(),
+                package: Some(package.clone()),
                 shape,
                 incarnation,
                 phase: InstancePhase::Starting,

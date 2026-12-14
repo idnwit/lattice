@@ -2,6 +2,7 @@
 
 mod directory;
 mod error;
+mod facts;
 mod host;
 mod package;
 mod reconcile;
@@ -12,6 +13,7 @@ mod status;
 
 pub use directory::{InstancePhase, worker_instance_record};
 pub use error::{AppHostError, CloseError, CreateError};
+pub use facts::{CreationFact, CreationFactError, CreationFactSink, FactStoreError, PaneRestore};
 pub use host::{ActionOutcome, AppHost};
 pub use package::{AppPackage, DesiredPackage};
 pub use reconcile::{

@@ -104,7 +104,10 @@ impl AppHost {
     /// is returned.
     pub fn last_placement_closed(&mut self, iid: &InstanceId) -> Option<HostAction> {
         let action = plan_last_placement_closed(&self.actual_instances(), iid)?;
-        self.close_instance(iid);
+        if let Err(error) = self.close_instance(iid) {
+            self.host_error = Some(error);
+            return None;
+        }
         Some(action)
     }
 
@@ -121,8 +124,14 @@ impl AppHost {
         if slot.shape.mode != InstanceMode::Pane {
             return Err(CloseError::Refused(CloseRefusal::NotPaneMode));
         }
-        self.mark_closing(&iid)
-            .map_err(|error| CloseError::Host(AppHostError::Owner(error)))?;
+        if slot.phase == InstancePhase::Closing {
+            return Ok(iid);
+        }
+        self.remove_pane_fact(&iid).map_err(CloseError::Host)?;
+        if let Err(error) = self.mark_closing(&iid) {
+            self.rollback_persisted_facts();
+            return Err(CloseError::Host(AppHostError::Owner(error)));
+        }
         Ok(iid)
     }
 
@@ -165,10 +174,7 @@ impl AppHost {
         incarnations: &mut impl FnMut() -> NonZeroU64,
     ) -> Result<(), AppHostError> {
         match action {
-            HostAction::Stop { iid, .. } => {
-                self.close_instance(iid);
-                Ok(())
-            }
+            HostAction::Stop { iid, .. } => self.close_instance(iid),
             HostAction::Replace { iid, package } => {
                 let (app_id, mut shape) = self
                     .instances
@@ -185,7 +191,8 @@ impl AppHost {
                 let previous = self.instances.remove(iid.as_str());
                 self.owner.remove_stream(&instance_state_stream_name(iid));
                 let incarnation = incarnations().get();
-                let outcome = self.start_slot(package.runtime(), iid.clone(), incarnation, shape);
+                let outcome =
+                    self.start_slot(package.runtime(), iid.clone(), incarnation, shape, false);
                 if let Some(previous) =
                     previous.filter(|_| !self.instances.contains_key(iid.as_str()))
                 {
@@ -205,10 +212,12 @@ impl AppHost {
                     mode: *mode,
                     project: project.clone(),
                     extension_points: package.manifest().extension_points().to_vec(),
+                    params: String::new(),
                     reconciled: Some(package.id()),
                 };
                 let incarnation = incarnations().get();
-                self.start_slot(package.runtime(), iid.clone(), incarnation, shape)
+                let persist = *mode == InstanceMode::Pane;
+                self.start_slot(package.runtime(), iid.clone(), incarnation, shape, persist)
             }
         }
     }
@@ -228,15 +237,18 @@ impl AppHost {
     /// commits the record removal (IR-16, IR-17, ID-5).
     ///
     /// A failed `closing` commit is recorded and the planned stop still
-    /// retires the instance.
-    fn close_instance(&mut self, iid: &InstanceId) {
+    /// retires the instance. A failed fact deletion leaves both the store
+    /// and the instance unchanged (IDR-12).
+    fn close_instance(&mut self, iid: &InstanceId) -> Result<(), AppHostError> {
         if !self.instances.contains_key(iid.as_str()) {
-            return;
+            return Ok(());
         }
+        self.remove_pane_fact(iid)?;
         if let Err(error) = self.mark_closing(iid) {
             self.directory_error = Some(error);
         }
         self.retire_and_remove(iid);
+        Ok(())
     }
 
     /// Commits phase `closing` for a present instance, then marks the slot,
