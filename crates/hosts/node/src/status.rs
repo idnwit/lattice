@@ -16,5 +16,6 @@ pub struct PeerStatus {
     pub rtt: Option<Duration>,
 }
 
-/// Immutable snapshot map of startup-pinned peers to their latest connectivity status.
+/// Immutable snapshot map of pinned peers, startup-installed or live-installed,
+/// to their latest connectivity status.
 pub type StatusMap = std::collections::BTreeMap<lattice_link_contract::NodeId, PeerStatus>;

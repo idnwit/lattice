@@ -22,7 +22,7 @@ node.shutdown()?;
 # }
 ```
 
-Startup requires an existing valid `config.toml` in the data directory. The identity key follows pairing first-use creation rules. The configuration is an immutable startup snapshot: every pin and configured peer chain is installed before the transport owner thread starts, and the runtime never reloads pairing changes.
+Startup requires an existing valid `config.toml` in the data directory. The identity key follows pairing first-use creation rules. Startup pins and configured peer chains are installed before the transport owner thread starts. The runtime never reloads the file. PAIR-52 is the single live configuration exception. After pairing validates and atomically persists a pin, `NodeHandle::live_pin` installs exactly that pin and chain set. No restart is needed.
 
 ## Interface
 
@@ -35,7 +35,9 @@ Startup requires an existing valid `config.toml` in the data directory. The iden
 - `NodeConn::rpc` returns the connection's asynchronous `RpcConn` for calls opened from the caller's executor.
 - `NodeConn::close` passes through fire-and-forget reliable connection close.
 - `NodeHandle::dialer` returns a clonable async `NodeDialer` for callers with their own executor; its `connect` waits for an RL-15 re-dial instead of dialing (RL-27). `NodeConn::into_rpc` hands over the async `RpcConn`.
-- `NodeHandle::peer_status` and `status_snapshot` return the latest read-only state, path, and RTT (CX-68) snapshots published by the owner loop; `status_watch` wakes on each new snapshot.
+- `NodeHandle::live_pin(peer, chains)` submits one pairing-validated replacement pin without blocking.
+  `Ok` means the bounded eight-command queue accepted it. `LivePinError` reports an invalid connectivity identity, a self-pin, a full queue, or owner shutdown. Accepted commands are applied in order while the owner runs. No completion acknowledgement exists. Status snapshots report connectivity changes, not command application itself. Chain replacement precedes first-time admission. Existing peers skip redundant pinning. Unchanged chains do not tear down an existing session or handshake (CX-57), though installation can still trigger initiation for a sessionless peer. Changed chains follow `add_chains` replacement semantics.
+- `NodeHandle::peer_status` and `status_snapshot` return the latest read-only state, path, and RTT (CX-68) snapshots published by the owner loop for startup and live pins alike; `status_watch` wakes on each new snapshot.
 - `NodeHandle::link_error_count` returns the monotonic count of link error reports observed by the owner.
 - `NodeHandle::owner_wakeups` returns the monotonic count of owner-loop wakeups (LD-13).
 - `NodeHandle::shutdown` gracefully closes QUIC, stops the owner loop, and joins its thread.
@@ -70,7 +72,8 @@ The owner has no fixed tick (LD-13). Each turn it pumps the transport, then bloc
 | Event | Source |
 |---|---|
 | datagram, or a blocked send can resume | UDP socket readiness |
-| accepted command or network change | the transport's `WakeFn`, rung through `UdpWake` |
+| accepted transport command or network change | the transport's `WakeFn`, rung through `UdpWake` |
+| accepted live-pin command | the bounded synchronous pin queue, drained before `transport.drive`, ringing the same `UdpWake` |
 | stop | `NodeHandle::shutdown` rings the same `UdpWake` |
 | next QUIC or link deadline | the wait's timeout; none when nothing is due |
 
@@ -118,7 +121,7 @@ while let Some((_peer, mut conn)) = incoming.next().await {
 
 `Incoming` and `NodeConnIncoming` each keep their in-flight accept future inside the stream, so dropping a `next()` call loses no connection or stream. This matters most for `NodeConnIncoming`, whose accept reads the stream header after the transport accept. Single-consumer misuse fails with `NodeOpError::Taken`. `NodeIncoming` is `lattice_rpc::Incoming` over the QUIC streams.
 
-`Incoming` re-checks the startup-pinned set and closes any other peer as `Refused`. Connectivity already drops unpinned peers (CX-42), so this check is a second gate.
+`Incoming` re-checks the owner's current pin set. That set contains startup pins and successfully applied live pins. Any other peer is closed as `Refused`. Connectivity already drops unpinned peers (CX-42), so this check is a second gate. Live pin replacement never removes a peer, so the set is additive at runtime.
 
 Dropping a stream refuses nothing. Connections and streams that are not taken stay inside the transport's bounds until shutdown or until the peer closes them; QUIC keepalives (RL-14) keep an idle connection open, so an idle peer does not end them.
 
