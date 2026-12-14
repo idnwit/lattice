@@ -18,6 +18,7 @@ flowchart TB
 - WSPC-3: The worker is the sole writer, and deck writes do not exist.
 - WSPC-4: Snapshot, delta, resume, boundedness, and corruption handling follow [../core/04-sync-protocol.md](../core/04-sync-protocol.md).
 - WSPC-5: Workspace state never contains focus, scroll position, device panel widths, secrets, process output, or app state.
+- WSPC-42: Workspace state is durable on the worker and survives `latticed` restart per [14-workspace-store.md](14-workspace-store.md).
 - WSPC-19: `hello` for `/workspace` carries `schema_version` 1 per [../core/04-sync-state.md](../core/04-sync-state.md).
 
 ## Schema

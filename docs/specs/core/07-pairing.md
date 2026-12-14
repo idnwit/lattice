@@ -1,9 +1,9 @@
 # 07 — Pairing
 
 Status: draft
-Owns: the peer payload format, its validation, the development pairing CLI contract, and the pairing error classes.
+Owns: the peer payload format, its validation, the development pairing CLI contract, the live-application contract of a deck-side add, and the pairing error classes.
 
-Abstract: pairing is how two nodes come to trust each other, composed from the identity of [01-connectivity.md](01-connectivity.md) and the pinning rules of [06-system-model.md](06-system-model.md). This spec owns the concrete artifacts: one versioned JSON peer payload, its validation, and the minimal CLI shape for the proof-of-concept. The `config.toml` schema, data dir, and pin persistence live in [07-pairing-config.md](07-pairing-config.md). Product UX beyond the CLI is not owned here.
+Abstract: pairing is how two nodes come to trust each other, composed from the identity of [01-connectivity.md](01-connectivity.md) and the pinning rules of [06-system-model.md](06-system-model.md). This spec owns the concrete artifacts: one versioned JSON peer payload, its validation, the minimal CLI shape for the proof-of-concept, and the live-application behavior of a pin added through deck product UX. The `config.toml` schema, data dir, and pin persistence live in [07-pairing-config.md](07-pairing-config.md). Product UX itself is not owned here.
 
 ```mermaid
 flowchart LR
@@ -49,8 +49,8 @@ Minimal proof-of-concept shape; not the final product UX. The development CLI bi
 - PAIR-27: `lattice pair` emits compact JSON in the fixed field order `version`, `peer_id`, optional `name`, `addresses`, followed by exactly one newline.
 - PAIR-28: `lattice pair` embeds the local peer id into the configured bare chains to form the `peer_id@chain` address entries.
 - PAIR-29: `lattice pair` on a worker emits at least one configured chain; on a deck it emits an empty `addresses` list.
-- PAIR-30: `lattice pair add` writes the config atomically before any runtime effect, and the pin applies at the next node start.
-- PAIR-31: When the node may already be running, `lattice pair add` output warns that a restart is required; no live reload or control socket exists in the proof-of-concept.
+- PAIR-30: `lattice pair add` writes the config atomically before any runtime effect, and a CLI-added pin applies at the next node start.
+- PAIR-31: When the node may already be running, `lattice pair add` output warns that a restart is required; no live reload or control socket exists in the proof-of-concept CLI.
 - PAIR-32: `lattice pair add` reports failures through stable error-code classes, one per failure.
 - PAIR-33: `lattice init` creates the minimal config when absent, leaves an existing valid config unchanged, fails with `config.parse` for an existing invalid config, and worker init without at least one `--chain` fails with `config.parse` while writing nothing.
 - PAIR-34: `lattice pair` uses optional `[node] name` as its payload name.
@@ -71,6 +71,16 @@ Minimal proof-of-concept shape; not the final product UX. The development CLI bi
 | `identity.io` | reading or writing the identity key file failed |
 | `identity.corrupt` | the identity key file is corrupt or malformed |
 
+## Live application on the deck
+
+A pin added or replaced through deck product UX applies without a deck restart. The CLI restart behavior of PAIR-30 and PAIR-31 is unchanged and still governs every CLI add, including worker-side pinning of the deck.
+
+- PAIR-49: A deck-side add validates the payload under the same rules as a CLI add.
+- PAIR-50: A deck-side add writes the pin atomically per PAIR-18 of [07-pairing-config.md](07-pairing-config.md) before any runtime effect.
+- PAIR-51: After the write succeeds, the deck installs the new or replacement pin and its addresses into its running node without a restart.
+- PAIR-52: Live application covers only an added or replaced pin, and no other live configuration change exists.
+- PAIR-53: A failed atomic write applies nothing and leaves the running node unchanged.
+
 ## Constants
 
 | Constant | Meaning | Value |
@@ -81,4 +91,3 @@ Minimal proof-of-concept shape; not the final product UX. The development CLI bi
 
 - TBD: how does the deck paste surface present validation errors — one or several? (post-PoC)
 - TBD: is pairing revocable per-node, or only by wiping paired state?
-- Post-PoC: live config reload may be added as a separate UX enhancement.

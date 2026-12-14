@@ -16,7 +16,9 @@ Abstract: the workspace is the user-visible surface of the layout hierarchy owne
 
 The user creates three kinds of objects: sessions, tabs, and panes. What a pane then hosts is chosen from the installed apps, independent of the workspace mechanics. Instance-mode terms follow [../app_sdk/00-instance-modes.md](../app_sdk/00-instance-modes.md).
 
-- WS-5: `+ Session` creates a session on the active worker.
+The project and session tree that sessions are created from lives in `07-projects.md`; the R6 picker content lives in `08-app-picker.md`.
+
+- WS-5: `+ Session` in the tree of `07-projects.md` creates a session inside its project.
 - WS-6: `+` in the tab bar opens the new-tab menu of installed apps.
 - WS-7: `+` in a pane switcher opens an app picker.
 - WS-8: Choosing an entry sends the create or attach intent of its instance mode, and the tab or pane appears only when confirmed.
@@ -91,7 +93,6 @@ Example only, not normative: a terminal app filling a pane — the workspace tre
 
 ## Open questions
 
-- TBD: how does the picker distinguish creating a pane-mode instance from attaching to an existing one?
 - TBD: what is the exact resize gesture set on desktop and mobile?
 - TBD: what is the maximum number of panes per tab?
 - TBD: what is the failed-pane label copy? Interim: `<app> failed`.

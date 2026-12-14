@@ -109,7 +109,7 @@ instance_mode = "pane"
 | User opens app content | May create a new instance | Attaches to the scope singleton |
 | User closes a placement | Last placement closes the instance; otherwise only the placement closes | Placement closes; desired instance remains |
 | Runner exits | Finish or failure per [03-process.md](03-process.md) | v1: phase `failed` once the re-instantiation budget is spent, per WR-55 of [15-wasm-runtime.md](15-wasm-runtime.md) |
-| `latticed` restarts | Restore follows process journal rules | Desired scopes are restored or reconciled |
+| `latticed` restarts | Restarts with unchanged `iid` per [11-instance-recovery.md](11-instance-recovery.md) | Desired scopes are restored or reconciled |
 | Worker reboots | No survival guarantee | Fresh desired-running instances are created when available |
 | Project record is removed | Bound instance closes | Desired scope ends and the instance closes |
 | Package update | No hot migration guarantee | Scoped instances restart on the updated package |

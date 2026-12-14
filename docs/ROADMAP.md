@@ -221,7 +221,7 @@ Contract stack: [specs/operations/04-relay.md](specs/operations/04-relay.md), [s
 | R6.3 | Deck harness | A Linux deck harness runs pairing, transport, RPC, sync, UI shell, app hosting, and a pane-mode app picker, with screenshot capture available for GUI verification |
 | R6.4 | Compose development environment | Relay, worker, and Linux deck harness run in Docker Compose, with host `target/` build artifacts mounted into the nodes |
 | R6.5 | Demo app package | One demo app exercises UI, RPC, sync, and runtime isolation |
-| R6.6 | Restart proof | Deck, `latticed`, and relay restarts reconnect cleanly; demo state may reset but snapshot/delta/resync behavior remains correct |
+| R6.6 | Restart proof | Deck, `latticed`, and relay restarts reconnect cleanly; sessions, tabs, and pane placements survive a `latticed` restart per the workspace store spec, instances restart with the same `iid` per the instance recovery spec, and committed app state resets in R6 while snapshot/delta/resync behavior remains correct |
 | R6.7 | Local diagnostics | Structured logs persist locally, survive restart, and are retrievable within the system-model scope |
 | R6.8 | Projects and sessions | The worker owns project records and `/projects`; `project.create` and project-bound `workspace.session.create` work; the deck has project and session screens beside the pane-mode app picker |
 
@@ -236,10 +236,9 @@ Exit criteria:
 
 R6.8 follows [specs/app_sdk/14-project.md](specs/app_sdk/14-project.md), [specs/app_sdk/14-workspace.md](specs/app_sdk/14-workspace.md), and [specs/app_sdk/00-instance-rpc.md](specs/app_sdk/00-instance-rpc.md).
 An app opened in a session binds that session's project.
-
-TBD: which project and session screen layout and copy does R6.8 build? They wait for the owner's mockup choice.
-
-TBD: where are the configured worker roots of FS-10 of [specs/app_sdk/04-fs.md](specs/app_sdk/04-fs.md) set, and what is their default? Until they are defined, every `project.create` fails per PJ-31, so R6.8 cannot exit.
+The project and session screens are the worker-panel tree of [specs/ui/07-projects.md](specs/ui/07-projects.md), and pairing UX is [specs/ui/09-add-worker.md](specs/ui/09-add-worker.md).
+The configured worker roots of FS-10 are the worker user's home directory plus `[worker] project_roots` per [specs/app_sdk/04-fs-roots.md](specs/app_sdk/04-fs-roots.md).
+The R6 app picker follows [specs/ui/08-app-picker.md](specs/ui/08-app-picker.md): it always creates a new pane-mode instance and offers the test-only sample app `dev.lattice.sample` only in the local Docker test setup; a shipping deck never offers the sample.
 
 This milestone proves connectivity first. It does not require the terminal, file manager, or worker stats apps.
 
