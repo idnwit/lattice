@@ -5,12 +5,16 @@
 )]
 
 use lattice_identity::NodeKey;
+use lattice_link_contract::NodeId;
 use lattice_link_contract::{Chain, PeerAddr};
-use lattice_node::{NodeOpError, NodeOptions, NodeRuntime};
+use lattice_node::{NodeHandle, NodeOpError, NodeOptions, NodeRuntime};
 use lattice_pairing::{Config, PeerPin, Role, load_or_create_identity, save_config};
+use lattice_reliable_contract::ReliableError;
+use lattice_reliable_quic::HANDSHAKE_TIMEOUT;
+use lattice_rpc::RpcError;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 fn loopback(port: u16) -> SocketAddr {
     SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port)
@@ -121,22 +125,29 @@ fn an_idle_node_never_wakes_its_owner() {
     assert_eq!(idle, 0, "case=idle_wakeups");
 }
 
-// LD-13: timers still fire with no fixed tick: an unanswered handshake to a
-// pinned peer is retransmitted from its deadline alone.
-#[test]
-fn an_unanswered_handshake_is_retransmitted_by_its_timer() {
+/// A node pinning one peer whose direct chain is a socket that never answers.
+fn silent_peer_node(seed: u8) -> (tempfile::TempDir, UdpSocket, NodeId, NodeHandle) {
     let dir = tempfile::tempdir().expect("tempdir");
     let silent = UdpSocket::bind(loopback(0)).expect("silent peer");
-    let peer = NodeKey::from_seed([33; 32]).node_id();
+    let peer = NodeKey::from_seed([seed; 32]).node_id();
     let port = silent.local_addr().expect("silent addr").port();
     let mut config = Config::new(Role::Deck, Vec::new(), None).expect("valid deck config");
     pin_peer(&mut config, peer, port);
     save_config(dir.path(), &config).expect("write config");
-    let mut node = NodeRuntime::start(&NodeOptions::configured(
+    let node = NodeRuntime::start(&NodeOptions::configured(
         dir.path().to_path_buf(),
         loopback(0),
     ))
     .expect("start node");
+    (dir, silent, peer, node)
+}
+
+// LD-13: link timers fire with no fixed tick: the hybrid link retries an
+// unanswered Noise handshake initiation from its deadline alone. This is
+// the link layer, not QUIC; see the next test for a QUIC timer.
+#[test]
+fn an_unanswered_link_handshake_is_retried_by_its_timer() {
+    let (_dir, silent, _peer, mut node) = silent_peer_node(33);
     silent
         .set_read_timeout(Some(Duration::from_secs(5)))
         .expect("read timeout");
@@ -145,5 +156,31 @@ fn an_unanswered_handshake_is_retransmitted_by_its_timer() {
         .take_while(|_| silent.recv_from(&mut buf).is_ok())
         .count();
     node.shutdown().expect("shutdown");
-    assert_eq!(heard, 3, "case=initial_and_retransmits");
+    assert_eq!(heard, 3, "case=initial_and_retries");
+}
+
+// LD-13 and RL-20: a QUIC timer fires with no fixed tick: a dial to a silent
+// pinned peer fails as `Unreachable` from the QUIC handshake deadline, while
+// the owner wakes far less often than a 10 ms tick would.
+#[test]
+fn a_quic_handshake_timeout_fires_without_a_tick() {
+    let (_dir, _silent, peer, mut node) = silent_peer_node(34);
+    let before = node.owner_wakeups();
+    let started = Instant::now();
+    let unreachable = matches!(
+        node.connect_with_timeout(peer, HANDSHAKE_TIMEOUT.saturating_mul(3)),
+        Err(NodeOpError::Rpc(RpcError::Reliable(
+            ReliableError::Unreachable
+        )))
+    );
+    let waited = started.elapsed();
+    let wakeups = u128::from(node.owner_wakeups().saturating_sub(before));
+    node.shutdown().expect("shutdown");
+    assert!(unreachable, "case=handshake_timeout_unreachable");
+    assert!(waited >= HANDSHAKE_TIMEOUT, "case=not_before_deadline");
+    let tick_wakeups = waited.as_millis() / 10;
+    assert!(
+        wakeups < tick_wakeups / 4,
+        "case=far_fewer_than_a_tick wakeups={wakeups} tick={tick_wakeups}"
+    );
 }

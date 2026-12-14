@@ -12,7 +12,7 @@ publish.workspace = true
 bytes.workspace = true
 lattice-link-contract.workspace = true
 lattice-relay-proto.workspace = true
-tokio = { workspace = true, features = ["macros", "net", "time"] }
+tokio = { workspace = true, features = ["macros", "net", "rt", "time"] }
 tracing.workspace = true
 
 [dev-dependencies]
