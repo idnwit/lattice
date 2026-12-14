@@ -109,7 +109,10 @@ defer instead of marking the inventory reconciled (IDR-20).
 
 A last-placement close whose store write or `/instances` commit fails
 resets the workspace call and stays pending on the host; the runtime
-retries it on later pumps (IDR-20).
+retries it on later pumps and cancels it if a placement attaches again
+(IDR-20, IDR-23). A failed explicit `finish_close` removal is queued for
+the same retry. Reconcile, restore, and close retry deadlines are separate,
+so resolving one cannot leave `ready` waking immediately (IDR-17, IDR-20).
 
 ## Projects
 

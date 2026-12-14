@@ -86,6 +86,11 @@ impl AppHost {
             return Ok(());
         }
         let mut facts = self.live_pane_facts()?;
+        if facts.iter().any(|fact| fact.iid().as_str() == key) {
+            return Err(AppHostError::DuplicateInstance {
+                iid: key.to_owned(),
+            });
+        }
         facts.push(slot_fact(key, &package.app_id, &package.package_id, shape)?);
         facts.sort_by(|left, right| left.iid().cmp(right.iid()));
         self.persist_facts(&facts)

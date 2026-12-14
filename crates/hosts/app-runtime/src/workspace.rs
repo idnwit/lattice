@@ -111,6 +111,11 @@ impl Workspace {
         })
     }
 
+    /// Whether any placement of the workspace attaches `iid`.
+    pub(crate) fn attaches(&self, iid: &lattice_workspace::InstanceId) -> bool {
+        self.core.attaches(iid)
+    }
+
     /// Registers every `workspace.*` method on `router`. A request that is
     /// not canonical postcard resets before it reaches the owner (WSR-16).
     pub(crate) fn register<T>(&self, router: &mut MethodRouter<T>)

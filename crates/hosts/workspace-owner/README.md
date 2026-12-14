@@ -23,6 +23,8 @@ its batches, and acts on the instances it reports.
 - [`Handled::last_placement_closed`] names the instance a detach left with
   no placement anywhere in the workspace; the caller applies IM-12, which
   closes only pane-mode instances (IM-22).
+- [`WorkspaceOwner::attaches`] reports whether any placement in the current
+  tree still attaches an instance (IM-12).
 - [`WorkspaceOwner::stream_spec`] registers `/workspace` at schema version
   1 on a memory journal (WSPC-19, SP-88).
 

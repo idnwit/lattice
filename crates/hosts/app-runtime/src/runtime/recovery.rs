@@ -9,7 +9,7 @@ use lattice_app_host::{CreationFact, DesiredPackage, PaneRestore};
 use lattice_app_package::PackageId;
 use lattice_package_cache::PackageStore;
 
-use super::{MAX_RETRY_BACKOFF, WorkerRuntime, fresh_incarnation};
+use super::{WorkerRuntime, fresh_incarnation};
 
 impl<S: PackageStore> WorkerRuntime<S> {
     /// Resolves every pending stored pane-mode instance: starts it when its
@@ -19,10 +19,14 @@ impl<S: PackageStore> WorkerRuntime<S> {
     ///
     /// Returns how many facts were resolved by this pump.
     pub(super) fn restore_panes(&mut self, now: Instant) -> usize {
-        if self.pending_panes.is_empty() || !self.projects_ready {
+        if self.pending_panes.is_empty() {
+            self.restore_retry.clear();
             return 0;
         }
-        if self.retry_at.is_some_and(|at| now < at) {
+        if !self.projects_ready {
+            return 0;
+        }
+        if self.restore_retry.blocked(now) {
             return 0;
         }
         let facts = std::mem::take(&mut self.pending_panes);
@@ -59,9 +63,32 @@ impl<S: PackageStore> WorkerRuntime<S> {
         self.pending_panes = pending;
         self.sync_pending_facts_to_host();
         if retry {
-            self.defer_retry(now);
+            self.restore_retry.defer(now);
+        } else {
+            self.restore_retry.clear();
         }
         resolved
+    }
+
+    /// Retries pending closes whose instances have no remaining placement
+    /// (IM-12); schedules the close retry deadline while any remain.
+    pub(super) fn retry_pending_closes(&mut self, now: Instant) -> usize {
+        let remaining = {
+            let workspace = &self.workspace;
+            self.apps
+                .host_mut()
+                .retry_pending_closes(|iid| workspace.attaches(iid))
+        };
+        if remaining > 0 {
+            self.close_retry.defer(now);
+        } else {
+            self.close_retry.clear();
+        }
+        remaining
+    }
+
+    pub(super) fn has_pending_closes(&self) -> bool {
+        self.apps.host().has_pending_closes()
     }
 
     /// Records the pending facts on the host so later store writes preserve
@@ -69,11 +96,6 @@ impl<S: PackageStore> WorkerRuntime<S> {
     pub(super) fn sync_pending_facts_to_host(&mut self) {
         let facts = self.pending_panes.clone();
         self.apps.host_mut().set_pending_creation_facts(&facts);
-    }
-
-    fn defer_retry(&mut self, now: Instant) {
-        self.retry_at = Some(now + self.backoff);
-        self.backoff = self.backoff.saturating_mul(2).min(MAX_RETRY_BACKOFF);
     }
 
     /// Resolves one stored fact against the project set, cache, and

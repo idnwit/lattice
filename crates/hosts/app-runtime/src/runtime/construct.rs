@@ -15,7 +15,8 @@ use crate::wiring::Wiring;
 use crate::workspace::Workspace;
 use crate::workspace_store::WorkspaceStore;
 
-use super::{MIN_RETRY_BACKOFF, WorkerRuntime, fresh_incarnation};
+use super::retry::RetryState;
+use super::{WorkerRuntime, fresh_incarnation};
 
 impl<S: PackageStore> WorkerRuntime<S> {
     /// A runtime over an opened worker cache that compiles runners with
@@ -117,8 +118,9 @@ impl<S: PackageStore> WorkerRuntime<S> {
             projects: BTreeSet::new(),
             reconciled: None,
             entropy,
-            retry_at: None,
-            backoff: MIN_RETRY_BACKOFF,
+            reconcile_retry: RetryState::new(),
+            restore_retry: RetryState::new(),
+            close_retry: RetryState::new(),
             local_work: false,
             held_fetch: None,
             pending_panes: Vec::new(),

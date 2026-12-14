@@ -121,9 +121,10 @@ impl AppHost {
         Ok(Some(action))
     }
 
-    /// Retries every last-placement close whose earlier store write or
-    /// directory commit failed; returns how many still remain pending.
-    pub fn retry_pending_closes(&mut self) -> usize {
+    /// Retries every pending close whose earlier store write or directory
+    /// commit failed; a close whose instance still has a placement is
+    /// cancelled (IM-12). Returns how many closes remain pending.
+    pub fn retry_pending_closes(&mut self, is_attached: impl Fn(&InstanceId) -> bool) -> usize {
         let pending: Vec<InstanceId> = self
             .pending_closes
             .iter()
@@ -132,6 +133,9 @@ impl AppHost {
         let mut remaining: usize = 0;
         for iid in pending {
             self.pending_closes.remove(iid.as_str());
+            if is_attached(&iid) {
+                continue;
+            }
             if let Err(error) = self.close_instance(&iid) {
                 self.host_error = Some(error);
                 self.pending_closes.insert(iid.as_str().to_owned());
@@ -139,6 +143,11 @@ impl AppHost {
             }
         }
         remaining
+    }
+
+    /// Whether any failed close awaits a retry (IDR-20).
+    pub fn has_pending_closes(&self) -> bool {
+        !self.pending_closes.is_empty()
     }
 
     /// Commits an explicit close of one pane-mode instance (IR-13): the
@@ -183,7 +192,12 @@ impl AppHost {
         if !closing {
             return Ok(());
         }
-        self.commit_removal(iid).map_err(AppHostError::Owner)?;
+        if let Err(error) = self.commit_removal(iid) {
+            let error = AppHostError::Owner(error);
+            self.pending_closes.insert(iid.as_str().to_owned());
+            self.host_error = Some(error.clone());
+            return Err(error);
+        }
         self.retire_instance(iid);
         Ok(())
     }
@@ -285,15 +299,21 @@ impl AppHost {
             return Ok(());
         };
         let was_closing = slot.phase == InstancePhase::Closing;
+        let pane = slot.shape.mode == InstanceMode::Pane;
         let mut closing_committed = was_closing;
+        let mut fact_deleted = false;
         if !was_closing {
             self.remove_pane_fact(iid)?;
+            fact_deleted = pane;
             if self.mark_closing(iid).is_ok() {
                 closing_committed = true;
             }
         }
         if let Err(error) = self.commit_removal(iid) {
-            if !closing_committed && let Err(rollback) = self.rollback_persisted_facts() {
+            if !closing_committed
+                && fact_deleted
+                && let Err(rollback) = self.rollback_persisted_facts()
+            {
                 return Err(rollback);
             }
             return Err(AppHostError::Owner(error));
