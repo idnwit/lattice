@@ -60,6 +60,15 @@ Examples of tool contributions: file status, version-control summaries, port row
 - FR-30: The rail `+` entry opens the add-worker dialog of [09-add-worker.md](09-add-worker.md).
 - TBD: which gesture and chord open the worker-app list from a worker entry, and what is its copy?
 
+## Startup selection
+
+- FR-31: Deck startup binds every worker pinned in `config.toml` per PAIR-13 and PAIR-19 of [../core/07-pairing-config.md](../core/07-pairing-config.md), each following the binding state of [06-reconnect.md](06-reconnect.md).
+- FR-32: A valid deck config with zero pinned workers starts with an empty worker rail and the first-run empty state of [09-add-worker.md](09-add-worker.md).
+- FR-33: The initial active worker is the first pinned worker in `config.toml` order.
+- FR-34: `--worker <peer-id>` takes a bare canonical connectivity peer id and selects the initially active pinned worker.
+- FR-35: `--worker` naming an unpinned peer fails deck startup.
+- FR-36: `--worker` selects only the initial active worker; every pinned worker remains bound.
+
 ## Device-local chrome
 
 - FR-8: Focus, scroll position, window size, and active worker are device-local and never synced.

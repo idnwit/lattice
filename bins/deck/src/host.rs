@@ -60,8 +60,6 @@ pub(crate) struct DeckHost<C: ReliableConn> {
     /// The frame last handed to the view.
     shown: ShellFrame,
     kick: Option<mpsc::Sender<()>>,
-    /// Host contract: at most one add-worker submission is in flight.
-    add_worker_in_flight: bool,
 }
 
 impl<C> DeckHost<C>
@@ -116,7 +114,6 @@ where
             methods: Rc::new(methods),
             view: None,
             kick: None,
-            add_worker_in_flight: false,
         })
     }
 

@@ -209,6 +209,19 @@ mod tests {
     }
 
     #[test]
+    fn an_unknown_worker_flag_is_refused() {
+        let config = deck_with(&[(peer(7), None)]);
+        assert!(
+            pinned_workers(&config, Some(peer(9))).is_err(),
+            "case=unpinned"
+        );
+        assert!(
+            pinned_workers(&deck_with(&[]), Some(peer(9))).is_err(),
+            "case=zero-pins"
+        );
+    }
+
+    #[test]
     fn zero_pins_is_a_valid_deck_startup() {
         let (workers, selected) = pinned_workers(&deck_with(&[]), None).expect("empty deck");
         assert!(workers.is_empty(), "case=workers");

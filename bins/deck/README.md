@@ -21,7 +21,7 @@ GPUI deck binary ([D67](../../docs/architecture/decisions.md)). It runs the WASM
 4. The link follows the node's `PeerStatus`: state, path, and measured RTT while a connection is open; `offline` with the reliable error code when none is (RC-20, RC-21).
 5. `DeckView` input goes to the active worker's session through the `InputSink`, and viewer events route against that session's own worker; the reply carries the next frame. Session driver tasks run on GPUI's background executor.
 6. One foreground task waits cancel-safely on every session's `DeckSession::ready` or an input kick, pumps all sessions, and pushes changed frames with `DeckView::set_frame`. Each uplink accepts the worker's calls and dispatches `pkg.get` to the embedded packages (PP-74).
-7. The add-worker surface validates pasted payloads, atomically writes `config.toml` before any runtime effect (PAIR-50), installs the live pin with `NodeHandle::live_pin` (PAIR-51), adds or updates the worker's rail entry, and starts its uplink without a deck restart; a failed write applies nothing (PAIR-53). The result surface copies the deck's rendered payload through GPUI's clipboard.
+7. The add-worker host path validates pasted payloads, atomically writes `config.toml` before any runtime effect (PAIR-50), and installs the live pin with `NodeHandle::live_pin` (PAIR-51). On success it adds or updates the worker's rail entry and starts its uplink without a deck restart. A failed write applies nothing (PAIR-53); a live-pin rejection atomically restores the previous config and reports the rejection code (PAIR-54, PAIR-55), or reports `config.io` and leaves the persisted pin when restoring fails (PAIR-56). The result surface copies the deck's rendered payload through GPUI's clipboard.
 
 ## Demo on the runtime
 
@@ -34,6 +34,7 @@ GPUI deck binary ([D67](../../docs/architecture/decisions.md)). It runs the WASM
 
 - The test worker seeds fixture `/workspace` and `/projects` stores; the deck ingests them only through its replicated streams.
 - Worker-side pinning of the deck still happens outside the deck, through the CLI `lattice pair add`; it applies at the worker's next start (PAIR-30, PAIR-31).
+- The GPUI add-worker dialog and result rendering land in PR #116; this branch wires the host inputs and model surface only.
 
 ## Run and capture
 
@@ -42,6 +43,6 @@ cargo gc run -p lattice-deck --locked -- --data-dir ~/.lattice-deck
 bins/deck/capture.sh .generated/deck-capture
 ```
 
-The binary needs X11 or Wayland and a paired worker serving the app runtime over `lattice-node`. Building it on Linux needs `libfontconfig1-dev`, `libxkbcommon-dev`, and `libxkbcommon-x11-dev`. `--data-dir` and `--bind` select the node; `--worker <peer-id>` selects the initially active pinned worker (all pinned workers are bound, and the first pinned worker is active by default); the relay comes from `[relay] addr` of `config.toml` (PAIR-36), and `--relay` overrides it for development; `--width` and `--height` select the initial window size.
+The binary needs X11 or Wayland and a paired worker serving the app runtime over `lattice-node`. Building it on Linux needs `libfontconfig1-dev`, `libxkbcommon-dev`, and `libxkbcommon-x11-dev`. `--data-dir` and `--bind` select the node; `--worker <peer-id>` takes a bare canonical peer id and selects the initially active pinned worker, and an unpinned value fails startup (all pinned workers are bound, and the first pinned worker in config order is active by default); the relay comes from `[relay] addr` of `config.toml` (PAIR-36), and `--relay` overrides it for development; `--width` and `--height` select the initial window size.
 
 The capture script runs the ignored `headless_capture` test. It renders the deck over the in-process demo worker offscreen through the `wgpu` headless renderer and needs a Vulkan driver, not a display. Mesa lavapipe works. The test writes the proof screenshots named in [docs/screenshots/README.md](../../docs/screenshots/README.md).

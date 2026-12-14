@@ -334,8 +334,8 @@ fn submit_and_copy_require_their_surface() {
 }
 
 /// A late error while the result surface is shown is dropped; a successful
-/// report replaces an errored dialog because exactly one submission may be
-/// in flight under the host contract.
+/// report replaces an errored dialog because one submission outcome is
+/// reported at a time.
 #[test]
 fn stale_error_does_not_replace_result_and_pin_replaces_error() {
     let mut model = DeckModel::default();
