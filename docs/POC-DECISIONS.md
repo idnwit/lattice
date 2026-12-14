@@ -130,9 +130,13 @@ Recommendation: A.
 
 Decision: The first PoC uses the CLI/manual copy flow plus a minimal paste surface on the deck.
 
+Updated: deck-product pairing is the add-worker surface of [specs/ui/09-add-worker.md](specs/ui/09-add-worker.md); the CLI flow remains for CLI setup.
+
 ### P5. How do pairing config changes take effect?
 
 Decision: `lattice pair add` writes `config.toml` atomically before any runtime effect, and pins apply at the next node start; the CLI warns that a restart is required when the node may already be running. No live reload or control socket exists in the PoC; live reload may be added later as a separate UX enhancement.
+
+Updated: a deck-product add-worker validates and pins live without a deck restart per [PAIR-49 to PAIR-53](specs/core/07-pairing.md) and AW-9 of [specs/ui/09-add-worker.md](specs/ui/09-add-worker.md). CLI-added pins still apply at the next node start (PAIR-30, PAIR-31), and no control socket exists.
 
 ### P6. Where do node role, chains, and the data dir come from?
 

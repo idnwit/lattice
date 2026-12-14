@@ -89,5 +89,6 @@ A pin added or replaced through deck product UX applies without a deck restart. 
 
 ## Open questions
 
-- TBD: how does the deck paste surface present validation errors — one or several? (post-PoC)
+Deck paste-surface presentation questions belong to the UI layer.
+
 - TBD: is pairing revocable per-node, or only by wiping paired state?

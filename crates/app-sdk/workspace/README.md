@@ -35,12 +35,15 @@ networking, or UI toolkit.
 [`PROJECTS_STREAM`] is `/projects` (PJ-8). [`projects_registry_v1`],
 with the `project` object schema, and [`validate_projects_v1`] are its
 schema-version-1 registry and whole-tree validation (PJ-24): a map keyed by
-ID-25 project ids, `project` objects with exactly `name` and `folder`, a
-textually absolute `folder`, and the bounds [`PRJ_MAX_PROJECTS`] (256),
+ID-25 project ids, `project` objects with required `name`, `folder`, and
+`created` fields, a textually absolute `folder`, a positive finite integer
+`created` no greater than 2^53 unique across the map, byte-exact unique
+`name`, and the bounds [`PRJ_MAX_PROJECTS`] (256),
 [`PRJ_MAX_NAME_BYTES`] (256), and [`PRJ_MAX_FOLDER_BYTES`] (4096). The
 validator never reads the disk (PJ-25). [`ProjectCreateRequest`],
 [`ProjectCreateResponse`], and [`ProjectError`] are the canonical
-`project.create` payloads of PJR-1 to PJR-8.
+`project.create` payloads of PJR-1 to PJR-8, including
+`duplicate_name`.
 
 ## Whole-tree validation
 

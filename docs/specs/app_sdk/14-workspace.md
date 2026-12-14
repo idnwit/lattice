@@ -35,7 +35,7 @@ The root is a primitive `object` node of type `workspace`; all nodes are primiti
 - WSPC-20: Every field in the schema table is required, and `clear` of any of them is corruption per sync rules.
 - WSPC-21: No optional fields exist in schema version 1; additions append as optional fields in a later schema version.
 - WSPC-40: Schema version 1 is unreleased and is edited in place without a version bump until the first release.
-- WSPC-41: The `Session.project` edit changes the v1 `workspace.session.create` request bytes, and the `lattice-workspace` crate follows in R6.
+- WSPC-41: The `Session.project` edit changes the v1 `workspace.session.create` request bytes; `lattice-workspace` implements that request.
 - WSPC-22: `id` values are unique within their record type in one workspace.
 - WSPC-23: `title` values are display strings and may be empty.
 - WSPC-24: `Placement.instance` is the `iid` key of a record in the worker's `/instances` directory stream of [11-instance-directory.md](11-instance-directory.md).

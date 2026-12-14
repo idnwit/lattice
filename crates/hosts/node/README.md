@@ -42,9 +42,9 @@ Startup requires an existing valid `config.toml` in the data directory. The iden
 - `NodeHandle::owner_wakeups` returns the monotonic count of owner-loop wakeups (LD-13).
 - `NodeHandle::shutdown` gracefully closes QUIC, stops the owner loop, and joins its thread.
 
-## Inbound accept (R6 contract)
+## Inbound accept
 
-Production binaries such as `latticed` (LD-7 to LD-10 of `docs/specs/operations/05-latticed.md`) need inbound serving without the `testkit` feature. The contract below is normative for that work; the existing testkit server becomes one consumer of it.
+Production binaries such as `latticed` (LD-7 to LD-10 of `docs/specs/operations/05-latticed.md`) serve inbound connections without the `testkit` feature through the contract below. The testkit server consumes the same stream.
 
 1. `NodeHandle::incoming()` returns the node's one `Incoming` stream of authenticated inbound connections, each item a `(NodeId, NodeConn)`.
 2. The stream is single-consumer: the first call takes it, and every later call fails with a `NodeOpError`.
