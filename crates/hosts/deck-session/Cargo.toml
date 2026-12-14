@@ -33,6 +33,7 @@ lattice-demo-package.workspace = true
 lattice-link-contract.workspace = true
 lattice-reliable-memory.workspace = true
 lattice-sync-owner.workspace = true
+lattice-sync-wire.workspace = true
 lattice-wasm-engine.workspace = true
 
 [lints]

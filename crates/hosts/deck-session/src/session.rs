@@ -1,4 +1,4 @@
-//! The deck session owner: model, directory replica, and attached instances.
+//! The deck session owner: model, platform replicas, and attached instances.
 
 mod attach;
 mod new;
@@ -114,8 +114,8 @@ impl<C> DeckSession<C> {
 
     /// Takes the driver futures produced since the last call.
     ///
-    /// At most one sync channel task per attachment plus one call task per
-    /// instance accumulate between calls.
+    /// These include platform stream channels and recoveries, the package
+    /// offer, attachment sync channels, and per-instance calls.
     pub fn take_tasks(&mut self) -> Vec<DeckTask> {
         std::mem::take(&mut self.tasks)
     }
@@ -152,12 +152,12 @@ where
     /// Returns whether the shell frame may have changed.
     pub fn pump(&mut self) -> bool {
         self.env_stale = false;
-        self.directory.pump();
+        pump_platform_slot(&mut self.directory, &self.rpc, &mut self.tasks);
         if let Some(workspace) = self.workspace.as_mut() {
-            workspace.pump();
+            pump_platform_slot(workspace, &self.rpc, &mut self.tasks);
         }
         if let Some(projects) = self.projects.as_mut() {
-            projects.pump();
+            pump_platform_slot(projects, &self.rpc, &mut self.tasks);
         }
         let mut changed = self.sync_directory();
         changed |= self.sync_workspace();
@@ -324,6 +324,22 @@ where
         let (link, task) = open_link(RpcConn::new(self.rpc.conn().clone()));
         self.tasks.push(task);
         slot.resubscribe(fresh, link);
+    }
+}
+
+/// Pumps one platform stream and replaces a terminally failed replica with
+/// a fresh subscription on a fresh channel (SP-115). The recovery itself is
+/// bounded inside the slot; a later connection rebuild resets that budget.
+fn pump_platform_slot<C>(slot: &mut StreamSlot, rpc: &RpcConn<C>, tasks: &mut Vec<DeckTask>)
+where
+    C: ReliableConn + Clone + Sync + 'static,
+{
+    slot.pump();
+    slot.note_live();
+    if slot.needs_recovery() {
+        let (link, task) = open_link(RpcConn::new(rpc.conn().clone()));
+        slot.recover_failed(link);
+        tasks.push(task);
     }
 }
 

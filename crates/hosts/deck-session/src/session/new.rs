@@ -7,7 +7,7 @@ use lattice_reliable_contract::ReliableConn;
 use lattice_rpc::RpcConn;
 
 use super::DeckSession;
-use super::platform::{directory_replica, projects_replica, workspace_replica};
+use super::platform::{directory_config, projects_config, workspace_config};
 use crate::fetch::offer_inventory;
 use crate::jobs::Jobs;
 use crate::stream::StreamSlot;
@@ -58,18 +58,16 @@ where
         let mut model = DeckModel::default();
         model.upsert_worker(WorkerConfig::new(id.clone(), title, link));
         let (directory, directory_task) =
-            StreamSlot::open(RpcConn::new(rpc.conn().clone()), directory_replica());
+            StreamSlot::open(RpcConn::new(rpc.conn().clone()), directory_config);
         let offer = offer_inventory(RpcConn::new(rpc.conn().clone()), &viewers.embedded());
         let mut tasks = vec![directory_task, offer];
         let mut workspace = None;
         let mut projects = None;
         if replicate_platform {
-            let (slot, task) =
-                StreamSlot::open(RpcConn::new(rpc.conn().clone()), workspace_replica());
+            let (slot, task) = StreamSlot::open(RpcConn::new(rpc.conn().clone()), workspace_config);
             workspace = Some(slot);
             tasks.push(task);
-            let (slot, task) =
-                StreamSlot::open(RpcConn::new(rpc.conn().clone()), projects_replica());
+            let (slot, task) = StreamSlot::open(RpcConn::new(rpc.conn().clone()), projects_config);
             projects = Some(slot);
             tasks.push(task);
         }
