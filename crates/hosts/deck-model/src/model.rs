@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use lattice_view_tree::{DiffPlan, TreeDecode, ViewTree, decode_tree};
 use lattice_workspace::InstanceId;
 
+use crate::add_worker::{AddWorkerDialogFrame, AddWorkerFrame, AddWorkerResultFrame};
 use crate::error::DeckModelError;
 use crate::extract::{ProjectData, WorkspaceData};
 use crate::frame::{
@@ -77,11 +78,58 @@ impl WorkerModel {
     }
 }
 
+/// Device-local add-worker surface state.
+///
+/// The model stores only presentation facts: whether the surface is open and
+/// which host-supplied opaque error code or result data it carries. It never
+/// parses a pairing payload, never validates, and never invents copy.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum AddWorkerState {
+    /// No surface.
+    #[default]
+    Closed,
+    /// Paste dialog open, optionally carrying one host-supplied stable error
+    /// code of the last submission.
+    Dialog {
+        /// Opaque stable validation or config error code.
+        error: Option<&'static str>,
+    },
+    /// Result surface of one pinned worker, carrying host-supplied
+    /// presentation data only.
+    Result {
+        /// Pinned worker identity, for correlation with its rail entry.
+        worker: WorkerId,
+        /// Pinned worker display title.
+        worker_title: String,
+        /// Deck payload presentation text (AW-12, AW-14).
+        deck_payload: String,
+    },
+}
+
+impl AddWorkerState {
+    fn frame(&self) -> AddWorkerFrame {
+        match self {
+            Self::Closed => AddWorkerFrame::Closed,
+            Self::Dialog { error } => AddWorkerFrame::Dialog(AddWorkerDialogFrame::new(*error)),
+            Self::Result {
+                worker,
+                worker_title,
+                deck_payload,
+            } => AddWorkerFrame::Result(AddWorkerResultFrame::new(
+                worker.clone(),
+                worker_title.clone(),
+                deck_payload.clone(),
+            )),
+        }
+    }
+}
+
 /// Sans-IO deck shell model.
 #[derive(Clone, Debug, Default)]
 pub struct DeckModel {
     workers: BTreeMap<WorkerId, WorkerModel>,
     active_worker: Option<WorkerId>,
+    add_worker: AddWorkerState,
 }
 
 impl DeckModel {
@@ -205,6 +253,7 @@ impl DeckModel {
             workspace,
             tools,
             status,
+            self.add_worker.frame(),
         )
     }
 

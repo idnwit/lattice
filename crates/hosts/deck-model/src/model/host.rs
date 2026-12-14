@@ -2,12 +2,54 @@
 
 use lattice_workspace::InstanceId;
 
-use super::DeckModel;
+use super::{AddWorkerState, DeckModel};
 use crate::error::DeckModelError;
 use crate::notice::NoticeKind;
 use crate::types::WorkerId;
 
 impl DeckModel {
+    /// Reports the stable error code of one rejected add-worker submission
+    /// (AW-8, AW-16).
+    ///
+    /// The code is opaque: it may be a validation error class or the config
+    /// error class of a failed atomic pin write, and the model never
+    /// distinguishes or interprets either. The dialog stays open and carries
+    /// the code; nothing is pinned. A late report after the user closed the
+    /// surface is dropped, because dismissal is device-local and final.
+    ///
+    /// Host contract: at most one add-worker submission is in flight.
+    pub fn report_add_worker_error(&mut self, code: &'static str) {
+        if let AddWorkerState::Dialog { error } = &mut self.add_worker {
+            *error = Some(code);
+        }
+    }
+
+    /// Reports one validated and pinned add-worker submission (AW-7) and
+    /// opens the result surface.
+    ///
+    /// `worker_title` and `deck_payload` are presentation data only
+    /// (AW-10, AW-12): the host owns validation, the pin write, live
+    /// application, and the deck payload rendering; the model stores and
+    /// projects them verbatim. The pin itself is host state — this setter
+    /// never upserts a worker. AW-7 opens the result surface even when the
+    /// user closed the dialog while the submission was in flight.
+    ///
+    /// Host contract: at most one add-worker submission is in flight. The
+    /// model carries no submission correlation token, so a host that permits
+    /// concurrent submissions must serialize their reports itself.
+    pub fn report_add_worker_pinned(
+        &mut self,
+        worker: WorkerId,
+        worker_title: impl Into<String>,
+        deck_payload: impl Into<String>,
+    ) {
+        self.add_worker = AddWorkerState::Result {
+            worker,
+            worker_title: worker_title.into(),
+            deck_payload: deck_payload.into(),
+        };
+    }
+
     /// Records one not-delivered refusal reported by the host, such as a
     /// failed app intent (FB-24, FB-25).
     ///

@@ -1,6 +1,7 @@
 use lattice_view_tree::ViewNode;
 use lattice_workspace::InstanceId;
 
+use crate::add_worker::AddWorkerFrame;
 use crate::link::{LinkState, PaneStaleness};
 use crate::notice::InputNotice;
 use crate::types::WorkerId;
@@ -314,6 +315,7 @@ pub struct ShellFrame {
     workspace: WorkspaceFrame,
     tools_panel: Vec<ExtensionFragment>,
     status_bar: Vec<ExtensionFragment>,
+    add_worker: AddWorkerFrame,
 }
 
 impl ShellFrame {
@@ -324,6 +326,7 @@ impl ShellFrame {
         workspace: WorkspaceFrame,
         tools_panel: Vec<ExtensionFragment>,
         status_bar: Vec<ExtensionFragment>,
+        add_worker: AddWorkerFrame,
     ) -> Self {
         Self {
             title_bar,
@@ -332,6 +335,7 @@ impl ShellFrame {
             workspace,
             tools_panel,
             status_bar,
+            add_worker,
         }
     }
 
@@ -363,5 +367,10 @@ impl ShellFrame {
     /// Eligible status-bar fragments.
     pub fn status_bar(&self) -> &[ExtensionFragment] {
         &self.status_bar
+    }
+
+    /// Add-worker surface projection.
+    pub fn add_worker(&self) -> &AddWorkerFrame {
+        &self.add_worker
     }
 }
