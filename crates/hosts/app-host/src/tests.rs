@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use lattice_sync_owner::{OwnerError, StreamSpec};
@@ -15,8 +15,8 @@ use lattice_workspace::{
 };
 
 use crate::{
-    AppHost, AppHostError, AppPackage, InstancePhase, RunnerDriver, RunnerFactory,
-    worker_instance_record,
+    AppHost, AppHostError, AppPackage, CreationFact, DesiredPackage, InstancePhase, PaneRestore,
+    RunnerDriver, RunnerFactory, worker_instance_record,
 };
 
 const IID_TEXT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -792,4 +792,79 @@ fn post_registration_hook_failure_removes_stream_without_charging() {
             "case={name}"
         );
     }
+}
+
+/// Host with one restored pane backed by `runner`.
+fn restored_pane_host(runner: ScriptedRunner) -> AppHost {
+    let factory = Arc::new(ScriptedFactory { runner });
+    let package_id = lattice_app_package::PackageId::of_bytes(b"pane-restore");
+    let manifest = lattice_app_package::Manifest::try_new(
+        APP_ID.to_owned(),
+        "1.0.0",
+        "lattice:app@1.0.0",
+        lattice_app_package::InstanceMode::Pane,
+        lattice_app_package::Runner::Wasm,
+        Vec::new(),
+    )
+    .expect("manifest");
+    let desired = DesiredPackage::new(package_id, manifest, 1, test_registry, factory);
+    let project = crate::ProjectId::new("11111111111111111111111111111111").expect("project");
+    let fact = CreationFact::try_new(
+        iid(),
+        APP_ID.to_owned(),
+        package_id.to_string(),
+        lattice_app_package::InstanceMode::Pane,
+        project.clone(),
+        String::new(),
+    )
+    .expect("fact");
+    let mut host = AppHost::new().expect("host");
+    host.restore_pane_instance(
+        fact,
+        &BTreeSet::from([project]),
+        PaneRestore::Start {
+            package: Box::new(desired),
+            incarnation: std::num::NonZeroU64::new(7).expect("nonzero"),
+        },
+    )
+    .expect("restored");
+    host
+}
+
+// IDR-8: a restored pane instance still recovers committed state through
+// WH-4 after an in-lifetime runner failure; recovery does not reset state.
+#[test]
+fn idr8_restored_pane_recovers_committed_state_after_runner_failure() {
+    let next = state_bytes(1.0);
+    let runner = ScriptedRunner::with_intents(
+        state_bytes(0.0),
+        vec![
+            IntentBehavior::ReplaceWith(next.clone()),
+            IntentBehavior::Trap,
+        ],
+    );
+    let mut host = restored_pane_host(runner);
+    assert_eq!(
+        host.instance_status(IID_TEXT).expect("slot").phase,
+        InstancePhase::Running
+    );
+    assert_eq!(
+        host.handle_intent_method(&method("increment"), &[]),
+        Some(IntentResult::Ok)
+    );
+    assert_eq!(
+        host.owner().state(&stream_name()).map(encode_node),
+        Some(next.clone()),
+        "case=committed before failure"
+    );
+    assert_eq!(host.handle_intent_method(&method("increment"), &[]), None);
+    let status = host.instance_status(IID_TEXT).expect("recovered slot");
+    assert_eq!(status.phase, InstancePhase::Running, "case=recovered phase");
+    assert_eq!(status.failure_count, 0, "case=recovery reset count");
+    assert!(status.has_live_runner, "case=live runner");
+    assert_eq!(
+        host.owner().state(&stream_name()).map(encode_node),
+        Some(next),
+        "case=WH-4 committed state kept"
+    );
 }

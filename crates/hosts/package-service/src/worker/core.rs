@@ -221,6 +221,11 @@ impl<S: PackageStore> WorkerPackages<S> {
         &self.desired
     }
 
+    /// Whether a fetch for `id` is queued or in flight.
+    pub fn fetch_pending(&self, id: &PackageId) -> bool {
+        self.in_flight.is_some_and(|flight| flight.fetch.id == *id) || self.queue.contains(id)
+    }
+
     /// The deck whose inventory is desired.
     pub const fn source(&self) -> Option<NodeId> {
         self.source

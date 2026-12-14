@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use lattice_app_package::InstanceMode;
+use lattice_app_package::{InstanceMode, PackageId};
 use lattice_workspace::{IDIR_MAX_INSTANCES, InstanceId};
 
 use crate::directory::InstancePhase;
@@ -20,6 +20,16 @@ impl AppHost {
     /// that changes a pane-mode creation fact (IDR-3, IDR-11, IDR-12).
     pub fn set_creation_fact_sink(&mut self, sink: Box<dyn CreationFactSink>) {
         self.fact_sink = Some(sink);
+    }
+
+    /// Records the stored facts that are still pending restoration without
+    /// an `/instances` record, so later fact writes preserve them (IDR-15,
+    /// IDR-17).
+    pub fn set_pending_creation_facts(&mut self, facts: &[CreationFact]) {
+        self.pending_facts = facts
+            .iter()
+            .map(|fact| (fact.iid().as_str().to_owned(), fact.clone()))
+            .collect();
     }
 
     /// Restores one stored live pane-mode instance with its unchanged `iid`
@@ -99,28 +109,33 @@ impl AppHost {
         self.persist_facts(&facts)
     }
 
-    /// Best-effort store rollback after a directory commit failed past a
-    /// successful store write (IDR-13); the failure is recorded on the host.
-    pub(super) fn rollback_persisted_facts(&mut self) {
+    /// Restores the previous store contents after a directory commit failed
+    /// past a successful store write (IDR-13). A failure of this restoring
+    /// write is reported distinctly (IDR-18).
+    pub(super) fn rollback_persisted_facts(&mut self) -> Result<(), AppHostError> {
         let result = self
             .live_pane_facts()
             .and_then(|facts| self.persist_facts(&facts));
-        if let Err(error) = result {
-            self.host_error = Some(error);
-        }
+        result.map_err(|_| {
+            self.host_error = Some(AppHostError::CreationStoreRollback);
+            AppHostError::CreationStoreRollback
+        })
     }
 
     /// The live pane-mode creation facts derived from the host slots,
     /// excluding instances already in phase `closing`.
     fn live_pane_facts(&self) -> Result<Vec<CreationFact>, AppHostError> {
-        let mut facts = Vec::new();
+        let mut facts = self.pending_facts.clone();
         for (iid, slot) in &self.instances {
             if slot.shape.mode != InstanceMode::Pane || slot.phase == InstancePhase::Closing {
                 continue;
             }
-            facts.push(slot_fact(iid, &slot.app_id, &slot.package_id, &slot.shape)?);
+            facts.insert(
+                iid.clone(),
+                slot_fact(iid, &slot.app_id, &slot.package_id, &slot.shape)?,
+            );
         }
-        Ok(facts)
+        Ok(facts.into_values().collect())
     }
 
     fn persist_facts(&mut self, facts: &[CreationFact]) -> Result<(), AppHostError> {
@@ -142,12 +157,14 @@ impl AppHost {
         if self.instances.len() >= IDIR_MAX_INSTANCES {
             return Err(AppHostError::TooManyInstances);
         }
+        let reconciled =
+            PackageId::parse(fact.package_id()).map_err(|_| AppHostError::CreationFactInvalid)?;
         let shape = InstanceShape {
             mode: InstanceMode::Pane,
             project: Some(fact.project().clone()),
             extension_points: Vec::new(),
             params: fact.params().to_owned(),
-            reconciled: None,
+            reconciled: Some(reconciled),
         };
         self.instances.insert(
             key.clone(),

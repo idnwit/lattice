@@ -1,6 +1,7 @@
-//! Pane-mode restart restoration (IDR-4, IDR-5): resolves each stored
-//! creation fact against the loaded project set and package cache, and
-//! starts it with its unchanged `iid` and a fresh state-stream incarnation.
+//! Pane-mode restart restoration (IDR-4, IDR-5, IDR-14 to IDR-17): resolves
+//! each stored creation fact against the loaded project set and package
+//! cache, and starts it with its unchanged `iid` and a fresh state-stream
+//! incarnation.
 
 use std::time::Instant;
 
@@ -13,8 +14,8 @@ use super::{MAX_RETRY_BACKOFF, WorkerRuntime, fresh_incarnation};
 impl<S: PackageStore> WorkerRuntime<S> {
     /// Resolves every pending stored pane-mode instance: starts it when its
     /// package and project are available, marks it `failed` when either is
-    /// unavailable (IDR-4, IDR-5), or keeps it pending while no package
-    /// inventory has arrived and the cache is still empty.
+    /// unavailable (IDR-4, IDR-5), or keeps it pending while package
+    /// availability is still unknown (IDR-15).
     ///
     /// Returns how many facts were resolved by this pump.
     pub(super) fn restore_panes(&mut self, now: Instant) -> usize {
@@ -28,32 +29,55 @@ impl<S: PackageStore> WorkerRuntime<S> {
         let mut pending = Vec::new();
         let mut resolved: usize = 0;
         let mut iter = facts.into_iter();
-        let mut entropy_failed = false;
+        let mut retry = false;
         while let Some(fact) = iter.next() {
             match self.classify_restore(fact) {
                 RestoreStep::Pending(fact) => pending.push(fact),
                 RestoreStep::Failed(fact) => {
-                    self.mark_restore_failed(fact);
-                    resolved = resolved.saturating_add(1);
+                    if let RestoreAttempt::Retry(fact) = self.restore_failed_fact(fact) {
+                        pending.push(fact);
+                        retry = true;
+                    } else {
+                        resolved = resolved.saturating_add(1);
+                    }
                 }
-                RestoreStep::Start(fact, package) => {
-                    if self.restore_started(fact, *package, &mut pending, &mut iter) {
-                        entropy_failed = true;
+                RestoreStep::Start(fact, package) => match self.restore_started(fact, *package) {
+                    RestoreAttempt::Resolved => resolved = resolved.saturating_add(1),
+                    RestoreAttempt::Retry(fact) => {
+                        pending.push(fact);
+                        retry = true;
+                    }
+                    RestoreAttempt::Entropy(fact) => {
+                        pending.push(fact);
+                        pending.extend(iter.by_ref());
+                        retry = true;
                         break;
                     }
-                    resolved = resolved.saturating_add(1);
-                }
+                },
             }
         }
         self.pending_panes = pending;
-        if entropy_failed {
-            self.retry_at = Some(now + self.backoff);
-            self.backoff = self.backoff.saturating_mul(2).min(MAX_RETRY_BACKOFF);
+        self.sync_pending_facts_to_host();
+        if retry {
+            self.defer_retry(now);
         }
         resolved
     }
 
-    /// Resolves one stored fact against the project set and package cache.
+    /// Records the pending facts on the host so later store writes preserve
+    /// them even without a directory record (IDR-15, IDR-17).
+    pub(super) fn sync_pending_facts_to_host(&mut self) {
+        let facts = self.pending_panes.clone();
+        self.apps.host_mut().set_pending_creation_facts(&facts);
+    }
+
+    fn defer_retry(&mut self, now: Instant) {
+        self.retry_at = Some(now + self.backoff);
+        self.backoff = self.backoff.saturating_mul(2).min(MAX_RETRY_BACKOFF);
+    }
+
+    /// Resolves one stored fact against the project set, cache, and
+    /// provisioning state (IDR-14, IDR-15).
     fn classify_restore(&mut self, fact: CreationFact) -> RestoreStep {
         if !self.projects.contains(fact.project()) {
             return RestoreStep::Failed(fact);
@@ -66,58 +90,66 @@ impl<S: PackageStore> WorkerRuntime<S> {
                 Some(package) => RestoreStep::Start(fact, Box::new(package)),
                 None => RestoreStep::Failed(fact),
             },
-            Ok(None) | Err(_) if self.may_still_arrive(id) => RestoreStep::Pending(fact),
-            Ok(None) | Err(_) => RestoreStep::Failed(fact),
+            Err(_) => RestoreStep::Failed(fact),
+            Ok(None) if self.package_pending(id) => RestoreStep::Pending(fact),
+            Ok(None) => RestoreStep::Failed(fact),
         }
     }
 
-    /// Whether a missing cached package may still arrive: a received
-    /// inventory still desires it, or no inventory exists and the cache is
-    /// still empty.
-    fn may_still_arrive(&self, id: PackageId) -> bool {
+    /// Whether a missing cached package outcome is still unknown: no
+    /// inventory has arrived, or the inventory desires it and its fetch is
+    /// queued or in flight (IDR-15).
+    fn package_pending(&self, id: PackageId) -> bool {
         let core = self.packages.core();
-        if core.source().is_some() {
-            core.desired().contains(&id)
-        } else {
-            core.cache().is_empty()
+        if core.source().is_none() {
+            return true;
         }
+        core.desired().contains(&id) && core.fetch_pending(&id)
     }
 
-    /// Starts one restored pane-mode instance; `true` when the random
-    /// source failed and the fact plus the remaining facts stay pending.
-    fn restore_started(
-        &mut self,
-        fact: CreationFact,
-        package: DesiredPackage,
-        pending: &mut Vec<CreationFact>,
-        iter: &mut std::vec::IntoIter<CreationFact>,
-    ) -> bool {
+    /// Starts one restored pane-mode instance (IDR-4, IDR-6, IDR-7).
+    fn restore_started(&mut self, fact: CreationFact, package: DesiredPackage) -> RestoreAttempt {
+        let retry = fact.clone();
         let Ok(incarnation) = fresh_incarnation(&mut self.entropy) else {
-            pending.push(fact);
-            pending.extend(iter.by_ref());
-            return true;
+            return RestoreAttempt::Entropy(retry);
         };
+        let iid = fact.iid().clone();
         let restore = PaneRestore::Start {
             package: Box::new(package),
             incarnation,
         };
-        // The host records a failed start on the slot itself; a guest
-        // init failure leaves the instance in phase `failed` (IDR-5).
-        drop(
-            self.apps
-                .host_mut()
-                .restore_pane_instance(fact, &self.projects, restore),
-        );
-        false
+        let outcome = self
+            .apps
+            .host_mut()
+            .restore_pane_instance(fact, &self.projects, restore);
+        match outcome {
+            Ok(()) => RestoreAttempt::Resolved,
+            // A failed initialization after the record committed keeps its
+            // failed slot and record (IDR-17).
+            Err(_) if self.apps.host().instance_status(iid.as_str()).is_some() => {
+                RestoreAttempt::Resolved
+            }
+            // No slot exists: the fact stays stored and pending (IDR-17).
+            Err(_) => RestoreAttempt::Retry(retry),
+        }
     }
 
-    fn mark_restore_failed(&mut self, fact: CreationFact) {
-        // The host keeps the failed slot and its directory record (IDR-5).
-        drop(
+    /// Records one unavailable-package or unavailable-project instance as
+    /// `failed` (IDR-5); a pre-slot failure keeps the fact pending (IDR-17).
+    fn restore_failed_fact(&mut self, fact: CreationFact) -> RestoreAttempt {
+        let retry = fact.clone();
+        let iid = fact.iid().clone();
+        let outcome =
             self.apps
                 .host_mut()
-                .restore_pane_instance(fact, &self.projects, PaneRestore::Failed),
-        );
+                .restore_pane_instance(fact, &self.projects, PaneRestore::Failed);
+        match outcome {
+            Ok(()) => RestoreAttempt::Resolved,
+            Err(_) if self.apps.host().instance_status(iid.as_str()).is_some() => {
+                RestoreAttempt::Resolved
+            }
+            Err(_) => RestoreAttempt::Retry(retry),
+        }
     }
 }
 
@@ -127,6 +159,19 @@ enum RestoreStep {
     Start(CreationFact, Box<DesiredPackage>),
     /// Package or project is unavailable; enter phase `failed`.
     Failed(CreationFact),
-    /// No inventory has arrived and the cache is empty; retry later.
+    /// Package availability is still unknown; retry later.
     Pending(CreationFact),
 }
+
+/// Outcome of one restoration attempt.
+enum RestoreAttempt {
+    /// The fact is resolved into a slot or failed record.
+    Resolved,
+    /// No slot or record was created; the fact stays pending and retried.
+    Retry(CreationFact),
+    /// The random source failed; the fact and the rest stay pending.
+    Entropy(CreationFact),
+}
+
+#[cfg(test)]
+mod tests;
