@@ -1,6 +1,7 @@
 //! Test-only inspection and confirmed-state hooks of the deck host.
 
-use lattice_deck_model::{ShellFrame, WorkerId};
+use lattice_deck_model::{AppPickerEntry, ShellFrame, WorkerId};
+use lattice_deck_session::{CreateId, CreateState};
 use lattice_reliable_contract::ReliableConn;
 
 use super::DeckHost;
@@ -40,6 +41,45 @@ where
             .contains_key(&(worker.clone(), project.to_owned()))
     }
 
+    /// Picker entries supplied to the model by this host build.
+    pub(crate) fn picker_entries(&self) -> Vec<AppPickerEntry> {
+        self.model.picker_entries().to_vec()
+    }
+
+    /// Replaces the model's picker entries in tests.
+    pub(crate) fn test_set_picker_entries(&mut self, entries: Vec<AppPickerEntry>) {
+        self.model.set_picker_entries(entries);
+        self.shown = self.frame();
+    }
+
+    /// Runs one pump/step pass on the host and returns the shown frame.
+    pub(crate) fn test_pump(&mut self, cx: &mut gpui::Context<Self>) -> ShellFrame {
+        self.step(cx);
+        self.shown.clone()
+    }
+
+    /// Whether `worker` has an in-flight picker creation sequence.
+    pub(crate) fn has_picker_create(&self, worker: &WorkerId) -> bool {
+        self.app_picker_create.contains_key(worker)
+    }
+
+    /// The tracked picker creation id of `worker`, for outcome checks.
+    pub(crate) fn picker_create_id(&self, worker: &WorkerId) -> Option<CreateId> {
+        self.app_picker_create.get(worker).copied()
+    }
+
+    /// The session-owned creation state of `id`, if retained.
+    pub(crate) fn session_create_state(
+        &self,
+        worker: &WorkerId,
+        id: CreateId,
+    ) -> Option<CreateState> {
+        self.workers
+            .get(worker)
+            .and_then(|binding| binding.session.as_ref())
+            .and_then(|session| session.create_state(id))
+    }
+
     /// Ingests a confirmed `/projects` snapshot into the model.
     pub(crate) fn test_ingest_projects(
         &mut self,
@@ -61,6 +101,18 @@ where
         self.model
             .ingest_workspace(worker, root)
             .expect("fixture workspace snapshot is valid");
+        self.shown = self.frame();
+    }
+
+    /// Ingests a confirmed `/instances` snapshot into the model.
+    pub(crate) fn test_ingest_directory(
+        &mut self,
+        worker: &WorkerId,
+        root: &lattice_sync_state::Node,
+    ) {
+        self.model
+            .ingest_directory(worker, root)
+            .expect("fixture directory snapshot is valid");
         self.shown = self.frame();
     }
 }

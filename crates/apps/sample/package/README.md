@@ -2,9 +2,10 @@
 
 Test-only `dev.lattice.sample` package of ROADMAP R5.8: the authored
 `manifest.toml`, the committed runner and viewer components, the canonical
-package built from them, and the names its guests use. Only tests depend on
-it; a test proves no shipping deck reaches it. The crate exposes plain bytes
-and names, so it depends on nothing.
+package built from them, and the names its guests use. The opt-in
+`test-apps` feature of `lattice-deck` (local Docker test setup) and tests
+depend on it; the default shipping deck feature graph never reaches it. The
+crate exposes plain bytes and names, so it depends on nothing.
 
 ## Usage
 
@@ -36,7 +37,7 @@ assert!(PACKAGE_BYTES.len() > RUNNER_COMPONENT.len() + VIEWER_COMPONENT.len());
 
 | Test | Proves |
 |---|---|
-| `dependencies` | The guests depend directly on the SDK only; their `wasm32` closure stays inside the SDK; `lattice-deck` never reaches the sample |
+| `dependencies` | The guests depend directly on the SDK only; their `wasm32` closure stays inside the SDK; the default `lattice-deck` feature graph never reaches the sample |
 | `capabilities` | The manifest builds, and adding any MF-15 section refuses it |
 | `package_artifact` | The committed package matches a rebuild and verifies |
 | `source_hash` | The committed components match their recorded sources |

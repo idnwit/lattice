@@ -104,6 +104,29 @@ where
             .any(|entry| entry.poll_ready(cx).is_ready())
     }
 
+    /// Fails one active sequence as an unknown transport-class outcome, so a
+    /// host that loses its connection or binding can settle the picker without
+    /// retrying or guessing. A sequence compensating a typed attachment
+    /// failure keeps that typed failure at `Attach` per AP-11; terminal
+    /// sequences are left unchanged and return `false`.
+    pub fn fail_create_unknown(&mut self, id: CreateId) -> bool {
+        let Some(entry) = self.creates.entries.get_mut(&id.0) else {
+            return false;
+        };
+        if entry.step.terminal() {
+            return false;
+        }
+        match entry.attach_error {
+            Some(error) => entry.fail_at(CreateError::Workspace(error), CreatePhase::Attach),
+            None => {
+                let stage = entry.step.phase();
+                entry.fail_at(CreateError::Unknown, stage);
+            }
+        }
+        self.creates.prune_terminal();
+        true
+    }
+
     /// Rebind fails every active sequence as transport-class: no outcome
     /// inference and no resume across connections. Known instance ids stay
     /// preserved in the failure state, and a sequence compensating a typed

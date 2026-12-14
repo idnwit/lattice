@@ -9,8 +9,11 @@
 #   docker/dev.sh down [-v]      stop and remove the stack; -v also removes the data volumes
 #   docker/dev.sh compose <arg>... any other docker compose command on this stack
 #
-# Build the binaries on the host first:
-#   cargo gc build --locked -p latticed -p lattice-relay -p lattice -p lattice-deck
+# Build the binaries on the host first (DC-29: the deck enables test-apps so the
+# local Docker test setup offers dev.lattice.sample; the shipping deck build
+# omits it):
+#   cargo gc build --locked -p latticed -p lattice-relay -p lattice
+#   cargo gc build --locked -p lattice-deck --features test-apps
 #
 # DC-19: every setting below is an overridable environment default.
 set -euo pipefail

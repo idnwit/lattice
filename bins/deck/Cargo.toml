@@ -8,6 +8,10 @@ rust-version.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+# Test-only sample app offered by the local Docker test setup (AP-2, AP-3).
+test-apps = ["dep:lattice-sample-package"]
+
 [dependencies]
 clap.workspace = true
 gpui = { version = "=0.3.0", default-features = false }
@@ -25,6 +29,7 @@ lattice-pairing.workspace = true
 lattice-reliable-contract.workspace = true
 lattice-reliable-quic.workspace = true
 lattice-rpc.workspace = true
+lattice-sample-package = { workspace = true, optional = true }
 lattice-sync-state.workspace = true
 lattice-wasm-engine.workspace = true
 lattice-workspace.workspace = true

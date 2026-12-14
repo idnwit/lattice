@@ -19,14 +19,16 @@ The user creates three kinds of objects: sessions, tabs, and panes. What a pane 
 The project and session tree that sessions are created from lives in `07-projects.md`; the R6 picker content lives in `08-app-picker.md`.
 
 - WS-5: `+ Session` in the tree of `07-projects.md` creates a session inside its project.
-- WS-6: `+` in the tab bar opens the new-tab menu of installed apps.
+- WS-6: `+` in the tab bar opens the app picker of [08-app-picker.md](08-app-picker.md) targeting a new tab in the selected session.
 - WS-7: `+` in a pane switcher opens an app picker.
 - WS-8: Choosing an entry sends the create or attach intent of its instance mode, and the tab or pane appears only when confirmed.
-- WS-9: A pane with no content shows the empty state and an `Open in this pane` action.
+- WS-9: A pane with no content shows the empty state and an `Open in this pane` action that opens the app picker for that tab.
 - WS-10: Closing an empty pane needs no confirmation.
 - WS-50: The workspace renders the selected session of [07-projects.md](07-projects.md) and only its active tab.
 - WS-51: Activating a tab row selects that tab as device-local chrome.
 - WS-52: A selected session with no active tab shows a workspace empty state without a tab bar.
+- WS-53: A selected session with no active tab shows an `Open app` action that opens the app picker for a new tab in that session.
+- WS-54: A confirmed picker creation activates its created tab per AP-33 of [08-app-picker.md](08-app-picker.md).
 
 ## Manipulating panes
 
@@ -104,3 +106,6 @@ Example only, not normative: a terminal app filling a pane — the workspace tre
 - TBD: does moving a pane across tabs within one session exist, or only within a tab?
 - TBD: what happens to focus when the focused pane closes?
 - TBD: what are the mobile page arrangements for WS-40?
+- TBD: what is the WS-52 empty-session workspace copy? Interim: `No tabs` and `Add an app to start this session`.
+- TBD: what is the WS-9 empty-tab copy? Interim: `No app open` and `Open an app in this pane`.
+- TBD: what is the WS-53 empty-session action copy? Interim: `Open app`.

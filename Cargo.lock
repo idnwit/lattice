@@ -3614,6 +3614,7 @@ dependencies = [
  "lattice-reliable-memory",
  "lattice-reliable-quic",
  "lattice-rpc",
+ "lattice-sample-package",
  "lattice-sync-state",
  "lattice-view-tree",
  "lattice-wasm-engine",

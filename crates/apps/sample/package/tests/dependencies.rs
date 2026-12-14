@@ -1,5 +1,5 @@
-//! The sample guests depend only on the guest SDK (R5 exit check 3), and no
-//! shipping deck embeds the sample package (ROADMAP R5.8).
+//! The sample guests depend only on the guest SDK (R5 exit check 3), and the
+//! default shipping deck feature graph embeds no sample package (ROADMAP R5.8).
 //!
 //! Reads `cargo metadata`: the guests' direct non-dev dependencies are the
 //! SDK alone, their resolved `wasm32-unknown-unknown` closure reaches no

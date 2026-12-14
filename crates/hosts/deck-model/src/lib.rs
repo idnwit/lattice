@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 mod add_worker;
+mod app_picker;
 mod error;
 mod extract;
 mod frame;
@@ -20,6 +21,8 @@ mod tests;
 #[cfg(test)]
 mod tests_add_worker;
 #[cfg(test)]
+mod tests_app_picker;
+#[cfg(test)]
 mod tests_compose;
 #[cfg(test)]
 mod tests_project_create;
@@ -29,6 +32,7 @@ mod tests_projects;
 mod tests_sessions;
 
 pub use add_worker::{AddWorkerDialogFrame, AddWorkerFrame, AddWorkerResultFrame};
+pub use app_picker::{AppPickerDialogFrame, AppPickerEntry, AppPickerFrame, AppPickerTarget};
 pub use error::{DeckInputError, DeckModelError};
 pub use frame::{
     ExtensionFragment, PlacementContent, PlacementFrame, SessionFrame, TabFrame, TitleBarFrame,

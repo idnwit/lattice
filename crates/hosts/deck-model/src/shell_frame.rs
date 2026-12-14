@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use crate::add_worker::AddWorkerFrame;
+use crate::app_picker::AppPickerFrame;
 use crate::frame::{ExtensionFragment, TitleBarFrame, WorkerRailEntry, WorkspaceFrame};
 use crate::project_create::ProjectCreateFrame;
 use crate::projects::ProjectTree;
@@ -22,6 +23,7 @@ pub struct ShellFrame {
     projects_confirmed: bool,
     project_create: ProjectCreateFrame,
     session_creates: BTreeMap<String, SessionCreateFrame>,
+    app_picker: AppPickerFrame,
 }
 
 /// Construction input of one [`ShellFrame`].
@@ -37,6 +39,7 @@ pub(crate) struct ShellFrameParts {
     pub(crate) projects_confirmed: bool,
     pub(crate) project_create: ProjectCreateFrame,
     pub(crate) session_creates: BTreeMap<String, SessionCreateFrame>,
+    pub(crate) app_picker: AppPickerFrame,
 }
 
 impl ShellFrame {
@@ -53,6 +56,7 @@ impl ShellFrame {
             projects_confirmed: parts.projects_confirmed,
             project_create: parts.project_create,
             session_creates: parts.session_creates,
+            app_picker: parts.app_picker,
         }
     }
 
@@ -113,5 +117,10 @@ impl ShellFrame {
             .get(project_id)
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// App-picker surface projection.
+    pub fn app_picker(&self) -> &AppPickerFrame {
+        &self.app_picker
     }
 }

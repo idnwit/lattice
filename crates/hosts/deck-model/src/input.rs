@@ -1,6 +1,7 @@
 use lattice_input_events::InputEvent;
 use lattice_workspace::InstanceId;
 
+use crate::app_picker::AppPickerTarget;
 use crate::project_create::ProjectCreateFields;
 use crate::types::{ShellSurface, WorkerId};
 
@@ -88,6 +89,17 @@ pub enum ChromeInput {
         worker: WorkerId,
         /// Tab id within the selected session.
         tab_id: String,
+    },
+    /// Open the app picker for `target` against the active worker
+    /// (AP-14, AP-15, AP-18; WS-6, WS-9).
+    OpenAppPicker(AppPickerTarget),
+    /// Close the app picker. Device-local; an in-flight creation keeps
+    /// running (AP-21).
+    CloseAppPicker,
+    /// Choose one host-supplied entry of the open picker (AP-5, AP-19).
+    SubmitAppPickerEntry {
+        /// Application id of the chosen entry.
+        app: String,
     },
 }
 
