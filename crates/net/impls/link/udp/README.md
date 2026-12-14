@@ -33,7 +33,7 @@ Invariants:
 
 - The socket never blocks; only `wait` blocks, and every OS error maps to `LinkIoError::Io` by kind.
 - An idle socket with no timeout never ends a wait: no datagram, no wake, no return.
-- A receive error ends the turn's backlog, so a failing socket never spins the owner.
+- A receive error spends a slot of the turn's cap and keeps the backlog, so datagrams behind it are read next turn; after `MAX_RECV_ERROR_STREAK` (3) consecutive errors the owner waits for fresh readiness, so a failing socket never spins it.
 - Write readiness is registered only while a send is blocked, so sends cause no extra wakeups.
 - The receive buffer is 65,535 bytes, the maximum UDP payload size.
 

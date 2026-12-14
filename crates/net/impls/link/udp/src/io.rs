@@ -14,6 +14,12 @@ use std::time::Duration;
 /// matches the relay loop: a turn stays short while amortizing the wait.
 pub const MAX_DATAGRAMS_PER_TURN: usize = 64;
 
+/// Consecutive receive errors after which the backlog is dropped and the
+/// owner waits for fresh readiness, so a broken socket never spins it.
+/// Fewer errors keep reading: datagrams queued behind one failed read are
+/// not stranded by edge-triggered readiness.
+pub(crate) const MAX_RECV_ERROR_STREAK: u32 = 3;
+
 /// Largest UDP payload, so no datagram is ever cut.
 const RECV_BUFFER_BYTES: usize = 65_535;
 /// Readiness events one wait collects: the socket and the wake.
@@ -40,6 +46,8 @@ pub struct UdpIo {
     backlog: bool,
     /// Write readiness is registered because a send would have blocked.
     want_write: bool,
+    /// Consecutive failed reads, reset by any datagram or `WouldBlock`.
+    recv_errors: u32,
 }
 
 impl UdpIo {
@@ -64,6 +72,7 @@ impl UdpIo {
             // Drain once before the first block, whatever arrived before it.
             backlog: true,
             want_write: false,
+            recv_errors: 0,
         })
     }
 
@@ -107,6 +116,15 @@ impl UdpIo {
         Ok(())
     }
 
+    /// Records one failed read. It spends a slot of the turn's cap and keeps
+    /// the backlog, so the next turn reads on at once, until the streak
+    /// reaches [`MAX_RECV_ERROR_STREAK`].
+    fn note_recv_error(&mut self) {
+        self.budget = self.budget.saturating_sub(1);
+        self.recv_errors = self.recv_errors.saturating_add(1);
+        self.backlog = self.recv_errors < MAX_RECV_ERROR_STREAK;
+    }
+
     fn set_write_interest(&mut self, want: bool) -> Result<(), LinkIoError> {
         if self.want_write == want {
             return Ok(());
@@ -140,6 +158,7 @@ impl DatagramIo for UdpIo {
         loop {
             match self.socket.recv_from(&mut buf) {
                 Ok((len, from)) => {
+                    self.recv_errors = 0;
                     self.budget = self.budget.saturating_sub(1);
                     buf.truncate(len);
                     return Ok(Some(DatagramEvent::Datagram {
@@ -148,13 +167,14 @@ impl DatagramIo for UdpIo {
                     }));
                 }
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
-                Err(error) => {
-                    // Drained, or failed: either way the next datagram's
-                    // readiness ends a wait, so no turn spins on an error.
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                    // Drained: the next datagram's readiness ends a wait.
+                    self.recv_errors = 0;
                     self.backlog = false;
-                    if error.kind() == ErrorKind::WouldBlock {
-                        return Ok(None);
-                    }
+                    return Ok(None);
+                }
+                Err(error) => {
+                    self.note_recv_error();
                     return Err(io_error(error));
                 }
             }
@@ -177,4 +197,30 @@ impl DatagramIo for UdpIo {
 
 fn io_error(error: std::io::Error) -> LinkIoError {
     LinkIoError::Io(error.kind().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{IpAddr, Ipv4Addr};
+
+    // A failed read keeps the backlog, so datagrams behind it are read next
+    // turn; a persistent failure stops after the streak instead of spinning.
+    #[test]
+    fn a_receive_error_keeps_reading_until_the_streak() {
+        let any = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
+        let mut io = UdpIo::bind(any).expect("bind udp");
+        io.backlog = false;
+        for streak in 1..MAX_RECV_ERROR_STREAK {
+            io.note_recv_error();
+            assert!(io.backlog, "case=keeps_backlog_after_{streak}");
+        }
+        assert_eq!(
+            io.budget,
+            MAX_DATAGRAMS_PER_TURN.saturating_sub(2),
+            "case=errors_spend_the_cap"
+        );
+        io.note_recv_error();
+        assert!(!io.backlog, "case=streak_waits_for_readiness");
+    }
 }
