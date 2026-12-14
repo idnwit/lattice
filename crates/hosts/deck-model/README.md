@@ -2,7 +2,7 @@
 
 Sans-IO deck shell model for R4.3 and R4.4.
 
-The crate ingests validated `/workspace` and `/instances` schema-version-1 state snapshots, applies encoded view trees through the VE-29 two-phase gate, keeps per-instance reconciliation baselines, projects structural surfaces, composes a minimal desktop shell frame, and routes shell input either to device-local chrome or to canonical input-event bytes.
+The crate ingests validated `/workspace`, `/projects`, and `/instances` schema-version-1 state snapshots, applies encoded view trees through the VE-29 two-phase gate, keeps per-instance reconciliation baselines, projects structural surfaces, composes a minimal desktop shell frame, and routes shell input either to device-local chrome or to canonical input-event bytes.
 
 It owns no rendering, networking, threads, timers, or WASM runtime. Those boundaries belong to the GPUI adapter `lattice-deck-gpui`, `lattice-deck-session`, and the `lattice-deck` binary.
 
@@ -11,7 +11,7 @@ It owns no rendering, networking, threads, timers, or WASM runtime. Those bounda
 - `DeckModel::upsert_worker` installs worker chrome metadata or merges it into the existing worker; the first worker becomes active. Because the worker id is the identity key, re-upserting never wipes workspace, directory, viewer baselines, or focus context.
 - `DeckModel::set_link` mutates only the link state of one worker; every other piece of worker state survives link transitions. `LinkState` carries the `docs/specs/ui/03-feedback.md` vocabulary: label, glyph mark (`LinkMark`), and status-bar copy.
 - Each `PlacementFrame` carries its `focused` flag (WS-29), worker link, and `PaneStaleness` (WS-32, WS-33, WS-45). A failed placement keeps its last accepted main-surface nodes (WS-35, WS-42, WS-43).
-- `ingest_workspace` and `ingest_directory` accept schema-version-1 sync `Node` snapshots as a whole or preserve the prior snapshot.
+- `ingest_workspace`, `ingest_projects`, and `ingest_directory` accept schema-version-1 sync `Node` snapshots as a whole or preserve the prior snapshot. `project_tree(worker)` projects the confirmed records into the worker-panel ordering: known projects by creation ordinal, sessions in `/workspace` order, and synthetic rows after known projects for sessions whose project record is absent (PS-1..7, PS-19).
 - `apply_view_tree` implements the VE-29 two-phase gate and returns `Accepted`, `Incompatible`, or `Malformed` without hiding that distinction from the host.
 - `record_refusal` folds a host-reported refusal, such as a failed app intent, into the instance's not-delivered notice with its code and label (FB-24, FB-25); shown content is untouched (FB-26). `set_viewer_unavailable` marks an instance this deck has no viewer for, so its placement shows `PlacementContent::Unavailable` (PP-48).
 - `shell_frame` projects title bar, rail, workspace placements, and eligible extension fragments into one value consumed by the UI adapter.

@@ -1,11 +1,10 @@
 use std::collections::BTreeMap;
 
-use lattice_sync_state::Node;
 use lattice_view_tree::{DiffPlan, TreeDecode, ViewTree, decode_tree};
 use lattice_workspace::InstanceId;
 
 use crate::error::DeckModelError;
-use crate::extract::{WorkspaceData, extract_directory, extract_workspace};
+use crate::extract::{ProjectData, WorkspaceData};
 use crate::frame::{
     ExtensionFragment, PlacementContent, PlacementFrame, SessionFrame, ShellFrame, TabFrame,
     TitleBarFrame, WorkerRailEntry, WorkspaceFrame,
@@ -17,6 +16,7 @@ use crate::types::{FocusContext, InstanceRecord, ShellSurface, WorkerConfig, Wor
 
 mod env;
 mod host;
+mod ingest;
 mod route;
 mod viewer;
 
@@ -43,6 +43,7 @@ pub enum ViewTreeApply {
 struct WorkerModel {
     config: WorkerConfig,
     workspace: WorkspaceData,
+    projects: BTreeMap<String, ProjectData>,
     directory: BTreeMap<InstanceId, InstanceRecord>,
     viewers: BTreeMap<InstanceId, ViewerModel>,
     notices: BTreeMap<InstanceId, InputNotice>,
@@ -54,6 +55,7 @@ impl WorkerModel {
         Self {
             config,
             workspace: WorkspaceData::default(),
+            projects: BTreeMap::new(),
             directory: BTreeMap::new(),
             viewers: BTreeMap::new(),
             notices: BTreeMap::new(),
@@ -108,39 +110,6 @@ impl DeckModel {
     pub fn set_link(&mut self, worker: &WorkerId, link: LinkState) -> Result<(), DeckModelError> {
         let worker = self.worker_mut(worker)?;
         worker.config.set_link(link);
-        Ok(())
-    }
-
-    /// Ingests one validated `/workspace` snapshot for `worker`.
-    ///
-    /// The snapshot is still validated at this boundary because the model is a
-    /// fail-closed host boundary; invalid input preserves the prior snapshot.
-    pub fn ingest_workspace(
-        &mut self,
-        worker: &WorkerId,
-        root: &Node,
-    ) -> Result<(), DeckModelError> {
-        let extracted = extract_workspace(root)?;
-        let worker = self.worker_mut(worker)?;
-        worker.workspace = extracted;
-        Ok(())
-    }
-
-    /// Ingests one validated `/instances` snapshot for `worker`.
-    ///
-    /// Invalid input preserves the prior snapshot. Viewer baselines and notices
-    /// of instances that left the directory are discarded (FB-15), which also
-    /// bounds both maps by the directory.
-    pub fn ingest_directory(
-        &mut self,
-        worker: &WorkerId,
-        root: &Node,
-    ) -> Result<(), DeckModelError> {
-        let extracted = extract_directory(root)?;
-        let worker = self.worker_mut(worker)?;
-        worker.viewers.retain(|id, _| extracted.contains_key(id));
-        worker.notices.retain(|id, _| extracted.contains_key(id));
-        worker.directory = extracted;
         Ok(())
     }
 
