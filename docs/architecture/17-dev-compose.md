@@ -44,9 +44,9 @@ Abstract: the first PoC runs relay, worker, and a Linux deck harness as Docker C
 |---|---|---|
 | `relay` | `lattice-relay --listen <relay ip>:<port> --log-dir /var/lib/lattice/logs` | explicit `--log-dir` (RB-3) |
 | `worker` | `latticed --data-dir /var/lib/lattice run --bind <worker ip>:<port>` | `<data_dir>/logs/` (LG table) |
-| `deck` | the GPUI deck under Xvfb, data dir `/var/lib/lattice` | `<data_dir>/logs/` (LG table) |
+| `deck` | `lattice-deck --data-dir /var/lib/lattice` under Xvfb | `<data_dir>/logs/` (LG table) |
 
-TBD: the deck on `main` runs its in-process demo worker and reads no data dir; which deck flags join the `deck` command once it dials the paired worker?
+The deck reads its relay from `[relay] addr` (DC-13) and dials its only pinned worker, so it needs no other flag.
 
 Rule ids RB, LD, and LG refer to [../specs/operations/04-relay.md](../specs/operations/04-relay.md), [../specs/operations/05-latticed.md](../specs/operations/05-latticed.md), and [../specs/operations/02-logs.md](../specs/operations/02-logs.md).
 
