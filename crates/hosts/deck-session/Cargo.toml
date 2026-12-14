@@ -22,6 +22,7 @@ lattice-sync-state.workspace = true
 lattice-view-tree.workspace = true
 lattice-wasm-runtime.workspace = true
 lattice-workspace.workspace = true
+serde.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 
