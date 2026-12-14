@@ -4,7 +4,7 @@ use crate::args::RunArgs;
 use crate::error::DaemonError;
 use crate::serve;
 use crate::signals::StopSignals;
-use lattice_app_runtime::{ProjectStore, StateSchema, WorkerRuntime, WorkspaceStore};
+use lattice_app_runtime::{ProjectStore, RuntimeError, StateSchema, WorkerRuntime, WorkspaceStore};
 use lattice_log::{LOG_DIR_NAME, LogGuard, Stderr};
 use lattice_node::{NodeOptions, NodeRuntime};
 use lattice_package_cache::{FsStore, PackageCache};
@@ -99,6 +99,7 @@ fn open_runtime(data_dir: &Path, config: &Config) -> Result<Runtime, DaemonError
         ProjectStore::load(data_dir).map_err(|error| store_error(error.code(), &error))?;
     let (workspace_store, workspace_tree) =
         WorkspaceStore::load(data_dir).map_err(|error| store_error(error.code(), &error))?;
+    let roots = crate::folders::resolve_roots(config, data_dir)?;
     let packages = FsStore::open(data_dir.join(PACKAGE_DIR))
         .map_err(|error| store_error(error.code(), &error))?;
     let (cache, discarded) =
@@ -110,7 +111,7 @@ fn open_runtime(data_dir: &Path, config: &Config) -> Result<Runtime, DaemonError
         .map_err(|error| DaemonError::io(format!("wasm engine: {error}")))?;
     let mut runtime =
         WorkerRuntime::new_workspace_store(cache, engine, workspace_store, workspace_tree)
-            .map_err(|error| DaemonError::io(format!("{}: {error}", error.code())))?;
+            .map_err(runtime_error)?;
     // DEMO-20: the built-in demo app's state schema.
     runtime.register_schema(
         lattice_demo_package::APP_ID,
@@ -119,8 +120,17 @@ fn open_runtime(data_dir: &Path, config: &Config) -> Result<Runtime, DaemonError
             registry: lattice_demo_package::demo_registry,
         },
     );
-    let roots = crate::folders::resolve_roots(config, data_dir)?;
     runtime
         .with_projects(projects, crate::folders::probe(), roots)
-        .map_err(|error| DaemonError::io(format!("{}: {error}", error.code())))
+        .map_err(runtime_error)
+}
+
+/// Runtime construction failures backed by a corrupt durable workspace
+/// store keep the store class; host and entropy failures are fatal I/O.
+fn runtime_error(error: RuntimeError) -> DaemonError {
+    let message = format!("{}: {error}", error.code());
+    match error {
+        RuntimeError::WorkspaceTree => DaemonError::store(message),
+        _ => DaemonError::io(message),
+    }
 }

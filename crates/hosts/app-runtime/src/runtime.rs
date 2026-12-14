@@ -89,8 +89,9 @@ impl<S: PackageStore> WorkerRuntime<S> {
     /// defers it (see [`Self::pump`]).
     ///
     /// The first two draws are the `/instances` and `/workspace`
-    /// incarnations: both streams are memory-only, so every runtime is a
-    /// fresh owner lifetime (SP-64, SP-88, LD-14).
+    /// incarnations: every runtime is a fresh owner lifetime, so even a
+    /// durable stream serves under a fresh incarnation and each deck
+    /// replica takes a snapshot (SP-64, SP-88, LD-14, SP-123).
     ///
     /// # Errors
     ///

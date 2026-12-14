@@ -210,48 +210,48 @@ impl ProjectStore {
     /// file in the same directory, fully written and synced, renamed over
     /// the old one (PJ-38). A failure leaves the old file untouched.
     pub(crate) fn write(&self) -> io::Result<()> {
-        let text = self.to_toml();
+        let text = self.to_toml()?;
         crate::atomic::write_atomic(&self.dir, PRJ_STORE_FILE, text.as_bytes())
     }
 
     /// The serialized store: one `[[projects]]` table per record, ordered
-    /// by id for a stable file.
-    fn to_toml(&self) -> String {
+    /// by id for a stable file. Every store tree passed the whole-tree
+    /// validation at load or insertion, so extraction cannot fail; a
+    /// violation still errors rather than writing a lossy file.
+    fn to_toml(&self) -> io::Result<String> {
+        let corrupt = || io::Error::new(io::ErrorKind::InvalidData, "project store tree lossy");
         let Node::Map(entries) = &self.tree else {
-            return String::new();
+            return Err(corrupt());
         };
-        let records: Vec<OutRecord> = entries
-            .iter()
-            .filter_map(|(id, record)| {
-                let Node::Object(object) = record else {
-                    return None;
-                };
-                let name = match object.fields.get("name") {
-                    Some(Node::String(name)) => name.clone(),
-                    _ => return None,
-                };
-                let folder = match object.fields.get("folder") {
-                    Some(Node::String(folder)) => folder.clone(),
-                    _ => return None,
-                };
-                let created = match object.fields.get("created") {
-                    Some(Node::Number(created)) => created.get() as u64,
-                    _ => return None,
-                };
-                Some(OutRecord {
-                    id: id.clone(),
-                    name,
-                    folder,
-                    created,
-                })
-            })
-            .collect();
+        let mut records = Vec::with_capacity(entries.len());
+        for (id, record) in entries {
+            let Node::Object(object) = record else {
+                return Err(corrupt());
+            };
+            let (Some(Node::String(name)), Some(Node::String(folder)), Some(Node::Number(created))) = (
+                object.fields.get("name"),
+                object.fields.get("folder"),
+                object.fields.get("created"),
+            ) else {
+                return Err(corrupt());
+            };
+            records.push(OutRecord {
+                id: id.clone(),
+                name: name.clone(),
+                folder: folder.clone(),
+                created: created.get() as u64,
+            });
+        }
         let file = OutFile { projects: records };
-        toml::to_string(&file).unwrap_or_default()
+        toml::to_string(&file).map_err(|_| corrupt())
     }
 }
 
 /// One `project` record object (PJ-16, PJ-17).
+#[expect(
+    clippy::expect_used,
+    reason = "callers pass a finite ordinal bounded by the validated project store"
+)]
 pub(crate) fn project_node(name: String, folder: String, created: f64) -> Node {
     Node::Object(ObjectNode {
         type_name: "project".to_owned(),
@@ -260,7 +260,7 @@ pub(crate) fn project_node(name: String, folder: String, created: f64) -> Node {
             ("folder".to_owned(), Node::String(folder)),
             (
                 "created".to_owned(),
-                Node::number(created).unwrap_or(Node::Null),
+                Node::number(created).expect("created ordinal is finite"),
             ),
         ]),
     })

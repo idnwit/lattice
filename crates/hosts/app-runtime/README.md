@@ -25,9 +25,11 @@ futures it returns and passes `now` into `pump`, as both services expect.
 - `register_schema(app_id, StateSchema)` names an app's state schema; an
   app without one serves schema version 1 with no validator (ID-27,
   SP-118).
-- `with_projects(store, probe)` serves a loaded `ProjectStore`: `/projects`
-  by snapshot under a fresh incarnation (PJ-41, SP-123) and
-  `project.create`; its ids become the project set.
+- `with_projects(store, probe, roots)` serves a loaded `ProjectStore`:
+  `/projects` by snapshot under a fresh incarnation (PJ-41, SP-123) and
+  `project.create` confined to the `ProjectRoots` of
+  `docs/specs/app_sdk/04-fs-roots.md`; the store's ids become the project
+  set, and a created project joins it and starts reconciliation (PJ-33).
 - `set_projects(set)` replaces the worker project set used by pane
   creation, project-mode reconciliation, and workspace validation; tests
   without a store seed a fixture project (ROADMAP R5).
@@ -55,15 +57,21 @@ futures it returns and passes `now` into `pump`, as both services expect.
 | Detach of the last placement | `AppHost::last_placement_closed`: a pane instance closes, its record and state stream retire, its package stays (IM-12, IM-22, PP-21); the detach is the only IM-12 source |
 | Answer | Released after the pump routes the commit, even when routing fails (WSR-19) |
 
-`/workspace` registers at the first draw of the random source and
-is memory-only (SP-88). TBD: is it durable across a `latticed` restart?
-That is the open owner question of `docs/specs/operations/05-latticed.md`.
+`/workspace` registers at the first draw of the random source. With
+`WorkerRuntime::with_workspace_store` (or `new_workspace_store`) it is
+durable per `docs/specs/app_sdk/14-workspace-store.md`: the constructor
+loads the validated store tree (WST-5), every applied action writes
+`workspace.bin` atomically inside its serialized step before the delta
+publishes, and a failed write resets the call and leaves both the store
+and `/workspace` unchanged (WST-3, WST-4, WST-9). The sync journal stays
+memory-only (SP-88); `new` and `with_entropy` build the memory-only
+workspace tests use.
 
 ## Projects
 
 `ProjectStore::load(data_dir)` reads `PRJ_STORE_FILE` (`projects.toml`),
-one `[[projects]]` table per record with `id`, `name`, and `folder`. An
-absent file is an empty map (PJ-43). It reads at most
+one `[[projects]]` table per record with `id`, `name`, `folder`, and
+`created`. An absent file is an empty map (PJ-43). It reads at most
 `PRJ_STORE_MAX_BYTES` (PJ-44). A file that is larger, unreadable, does not
 parse, holds a duplicate id, or fails `validate_projects_v1` is a
 `ProjectStoreError` and the worker stops (PJ-42).
@@ -73,10 +81,15 @@ own handler; the folder checks go through the caller's `FolderProbe`,
 which reads the disk off the owner loop, for instance `canonical_dir` on a
 blocking pool bounded by `PRJ_FOLDER_CHECK_TIMEOUT` (PJR-12 to PJR-14). A
 slow folder therefore holds only its own call. Calls that pass queue for
-the owner's atomic step (PJR-10), which checks row 6: it needs the
-configured worker roots of FS-10, an open owner question, so until it is
-decided every folder is denied (PJ-31) and no call writes the store yet.
-The atomic store write (PJ-38 to PJ-40) and row 7 land with the roots.
+the owner's atomic step (PJR-10), which evaluates rows 6 to 8 in order:
+the canonical folder lies within the `ProjectRoots` and outside the FS-28
+denied objects, the map holds fewer than `PRJ_MAX_PROJECTS` records, and
+the name is byte-exact new (PJ-47). A passing call allocates a random
+16-byte id, assigns a `created` ordinal greater than every existing one
+(normally max + 1, PJ-45), writes the store atomically in the PAIR-18
+way, and only then commits the `/projects` delta (PJ-38, PJ-39); a failed
+write or commit resets the call and leaves both the store and the stream
+unchanged (PJ-40).
 
 ## Reconciliation
 
@@ -137,4 +150,9 @@ where
 `tests/` runs a real `lattice-deck-session` deck against the runtime over a
 `lattice-reliable-memory` pair, with the committed demo and the test-only
 sample package: pane lifecycle, crash isolation, the fail-closed grant
-path, and provisioning through the runtime.
+path, and provisioning through the runtime. `tests/projects.rs` covers
+the store, the PJR-9 row order, creation beneath the roots and its
+denials, ordinals, write failures, and restart reload;
+`tests/workspace_store.rs` covers workspace durability across restarts,
+write-before-delta ordering, corrupt and oversized stores, and id
+uniqueness.
