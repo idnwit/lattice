@@ -58,6 +58,26 @@ one-shot replies are the only way back.
   (SP-115), and starts the next queued call, fetch, and compile.
 - `take_tasks()` hands over new driver futures; `ready().await` is the
   cancel-safe wakeup.
+- `PlatformRpc::new(rpc)` is the typed client of the project, workspace, and
+  instance unary methods of `docs/specs/app_sdk/13-platform-methods.md`:
+  `project_create`, `session_create`, `tab_create`, `placement_attach`,
+  `placement_detach`, `instance_create`, and `instance_close` start their
+  canonically encoded call (WSR-1, PJR-1, IR-1) and hand back a
+  `CallReceiver` plus a `DeckTask`, exactly like the intent plumbing.
+  Package inventory and transfer keep their specialized call plumbing.
+  The receiver resolves exactly once with a `PlatformOutcome`: `Ok` or
+  `Rejected` only from a canonically decoding response, `Malformed` for
+  undecodable or non-canonical answer bytes, `Transport` for a reset or
+  transport failure, and a dropped call task reads as a closed receiver,
+  which callers treat as an unknown transport-class outcome. Dropping a task
+  is local abandonment, not cancellation: the request may already have been
+  applied, and the current RPC transport cannot reset a call after its
+  request side finished. A caller therefore keeps platform call tasks until
+  completion on a live connection; dropping them is reserved for connection
+  teardown. `Ok`/`Rejected` are RPC-level answers only; authoritative effects
+  still arrive through confirmed replicas (PJ-32, WSPC-12, IR-17). No outcome
+  is optimistic, nothing mutates the model, and nothing retries; action
+  sequencing on top of these primitives is WP10 follow-up work.
 
 ## Owner loop
 
@@ -141,7 +161,7 @@ retried (WH-49).
   exhausted the stream serves retained confirmed state until the next rebind.
 - The production `lattice-deck` host still uses `new_with_manual_workspace`
   and its fixture workspace; flipping it to the replicated constructor waits
-  for project/session creation UI and platform RPC.
+  for action sequencing and creation UI on top of `PlatformRpc`.
 - The deck cache lives in memory inside `ViewerPackages`; persistence across
   deck restarts is an open PP question. The session accepts no calls; the
   host accepts the worker's calls and registers the `DeckPackages` handler.

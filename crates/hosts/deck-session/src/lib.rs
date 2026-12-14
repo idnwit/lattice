@@ -5,6 +5,7 @@ mod error;
 mod fetch;
 mod jobs;
 mod link;
+mod platform;
 mod queue;
 mod serve;
 mod session;
@@ -14,6 +15,7 @@ mod task;
 mod viewers;
 
 pub use error::{InputOutcome, SessionInputError};
+pub use platform::{CallReceiver, PlatformOutcome, PlatformRpc};
 pub use queue::{DECK_INTENT_QUEUE_LEN, INTENT_APP_ERROR, INTENT_QUEUE_FULL, INTENT_RESET};
 pub use serve::DeckPackages;
 pub use session::DeckSession;

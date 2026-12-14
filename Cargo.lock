@@ -3688,6 +3688,7 @@ dependencies = [
  "lattice-wasm-engine",
  "lattice-wasm-runtime",
  "lattice-workspace",
+ "serde",
  "thiserror 2.0.21",
  "tokio",
 ]
