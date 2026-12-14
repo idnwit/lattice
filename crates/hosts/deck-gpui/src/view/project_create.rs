@@ -232,13 +232,21 @@ impl DeckView {
             ProjectCreateFrame::Closed => Vec::new(),
             ProjectCreateFrame::Dialog(dialog) => {
                 let mut scopes = vec![NAME_SCOPE, FOLDER_SCOPE];
-                if !dialog.pending() {
+                if !dialog.pending() && self.project_create_drafts_in_bounds() {
                     scopes.push(SUBMIT_SCOPE);
                 }
                 scopes.push(CLOSE_SCOPE);
                 scopes
             }
         }
+    }
+
+    /// Whether the device-local drafts fit the request bounds, matching the
+    /// rendered Create button's enabled rule.
+    fn project_create_drafts_in_bounds(&self) -> bool {
+        let name = self.inputs.draft(NAME_SCOPE).unwrap_or_default();
+        let folder = self.inputs.draft(FOLDER_SCOPE).unwrap_or_default();
+        ProjectCreateFields::try_new(name, folder).is_ok()
     }
 }
 

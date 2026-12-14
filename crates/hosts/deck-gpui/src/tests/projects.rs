@@ -421,3 +421,37 @@ fn keyboard_enter_and_space_activate_close_and_submit() {
         );
     }
 }
+
+#[test]
+fn over_bound_drafts_skip_submit_in_modal_tab_cycle() {
+    let mut harness = Harness::new(ready());
+    harness
+        .cx
+        .write_to_clipboard(ClipboardItem::new_string("n".repeat(257)));
+    open_project_dialog(&mut harness);
+    harness.drain();
+    assert_eq!(harness.focused_scope().as_deref(), Some(NAME_SCOPE));
+    harness.cx.simulate_keystrokes("ctrl-v");
+    harness.cx.run_until_parked();
+    assert!(harness.rendered("chrome:project-create-error"));
+    harness.cx.simulate_keystrokes("tab");
+    harness.cx.run_until_parked();
+    assert_eq!(harness.focused_scope().as_deref(), Some(FOLDER_SCOPE));
+    harness.cx.simulate_keystrokes("tab");
+    harness.cx.run_until_parked();
+    assert_eq!(
+        harness.focused_scope().as_deref(),
+        Some(CLOSE_SCOPE),
+        "case=forward-skips-submit"
+    );
+    harness.cx.simulate_keystrokes("tab");
+    harness.cx.run_until_parked();
+    assert_eq!(harness.focused_scope().as_deref(), Some(NAME_SCOPE));
+    harness.cx.simulate_keystrokes("shift-tab");
+    harness.cx.run_until_parked();
+    assert_eq!(
+        harness.focused_scope().as_deref(),
+        Some(CLOSE_SCOPE),
+        "case=backward-skips-submit"
+    );
+}
