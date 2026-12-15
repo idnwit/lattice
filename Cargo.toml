@@ -51,10 +51,12 @@ members = [
     "crates/hosts/proc/wire",
     "crates/hosts/proc/ipc",
     "crates/hosts/proc/state",
+    "crates/hosts/proc/sys",
     "bins/cli",
     "bins/deck",
     "bins/relay",
     "bins/latticed",
+    "bins/latticed-proc",
 ]
 
 [workspace.package]
@@ -88,6 +90,7 @@ toml = "0.8"
 clap = { version = "4", features = ["derive"] }
 tempfile = "3"
 libc = "0.2"
+rustix = { version = "1", features = ["event", "fs", "net", "process", "pty", "termios"] }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "json", "std"] }
 
@@ -135,6 +138,8 @@ lattice-workspace-owner = { path = "crates/hosts/workspace-owner" }
 lattice-sample-package = { path = "crates/apps/sample/package" }
 lattice-proc-wire = { path = "crates/hosts/proc/wire" }
 lattice-proc-ipc = { path = "crates/hosts/proc/ipc" }
+lattice-proc-state = { path = "crates/hosts/proc/state" }
+lattice-proc-sys = { path = "crates/hosts/proc/sys" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

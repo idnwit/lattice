@@ -65,6 +65,12 @@ members = ["path:bins/latticed/"]
 tags = ["bin"]
 desc = "Worker daemon composition root: pinned-deck serving with the worker app runtime, durable stores, logs, and signals"
 
+[[brick]]
+name = "latticed-proc"
+members = ["path:bins/latticed-proc/"]
+tags = ["bin"]
+desc = "Process daemon composition root over the proc core, IPC, and safe system boundary"
+
 [[complexity]]
 bricks = "*"
 cognitive = 15
@@ -266,6 +272,24 @@ from = "deck"
 to = "log"
 kinds = ["uses"]
 reason = "the deck binary writes its local structured JSON-lines log of 02-logs"
+
+[[rule]]
+from = "latticed-proc"
+to = "hosts"
+kinds = ["uses"]
+reason = "the process daemon composes the proc state, IPC wire, and safe system boundary"
+
+[[rule]]
+from = "latticed-proc"
+to = "pairing"
+kinds = ["uses"]
+reason = "the process daemon resolves the PAIR-15 data dir and runtime paths"
+
+[[rule]]
+from = "latticed-proc"
+to = "log"
+kinds = ["uses"]
+reason = "the process daemon writes the local JSON-lines log of 02-logs"
 
 [[link]]
 from = "pairing"
@@ -790,3 +814,21 @@ to = "apps/sample"
 kinds = ["uses"]
 scope = "all"
 reason = "the local Docker test setup build (test-apps) embeds the test-only sample package and offers its picker entry; deck tests verify the feature build"
+
+[[link]]
+from = "latticed-proc"
+to = "hosts/proc"
+kinds = ["uses"]
+reason = "dispatch, fan-out, and PTY lifecycle use proc wire/ipc/state/sys"
+
+[[link]]
+from = "latticed-proc"
+to = "pairing"
+kinds = ["uses"]
+reason = "data dir resolution follows PAIR-15"
+
+[[link]]
+from = "latticed-proc"
+to = "log"
+kinds = ["uses"]
+reason = "serve installs lattice-log file JSON-lines logging"

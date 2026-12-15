@@ -1,4 +1,4 @@
-exports = ["wire", "ipc", "state"]
+exports = ["wire", "ipc", "state", "sys"]
 [[brick]]
 name = "wire"
 members = ["path:wire/"]
@@ -13,6 +13,11 @@ desc = "Process daemon v1 IPC message types, wire codec, and golden fixtures"
 name = "state"
 members = ["path:state/"]
 desc = "Sans-IO in-memory process journal and process-table core"
+
+[[brick]]
+name = "sys"
+members = ["path:sys/"]
+desc = "Safe OS boundary: PTY spawn and I/O, process reaping and signaling, subreaper, session scan, Unix sockets"
 
 [[rule]]
 from = "ipc"

@@ -67,6 +67,20 @@ impl ProcCore {
             .collect()
     }
 
+    /// Validates a spawn request against LP-31 without recording it. Lets a
+    /// caller reject bad spawns before allocating OS resources.
+    ///
+    /// # Errors
+    ///
+    /// [`StateError::NoSuchJournal`], [`StateError::Closing`],
+    /// [`StateError::InvalidArgv`], [`StateError::InvalidSize`],
+    /// [`StateError::SpawnSlots`], [`StateError::SpawnDuplicate`],
+    /// [`StateError::StaleEpoch`], or [`StateError::InvalidTemplate`] in
+    /// LP-31 order.
+    pub fn validate_spawn(&self, spec: &SpawnSpec) -> Result<(), StateError> {
+        self.get(&spec.journal())?.validate_spawn(spec).map(|_| ())
+    }
+
     /// Validates and records a spawn with the OS-assigned `pid`.
     ///
     /// # Errors
