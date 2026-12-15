@@ -10,6 +10,9 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 
 use crate::error::PackageError;
+use crate::queries::validate_queries;
+use crate::settings::{SettingDecl, validate_setting_order, validate_setting_rules};
+use crate::spawn::{SpawnTemplate, validate_spawn_order, validate_spawn_rules};
 
 /// Prefix of the `api` field: the WIT package id of WR-1 and `@` (MF-5).
 const API_PREFIX: &str = "lattice:app@";
@@ -70,6 +73,9 @@ pub struct Manifest {
     instance_mode: InstanceMode,
     runner: Runner,
     extensions: Vec<String>,
+    spawn: Vec<SpawnTemplate>,
+    settings: Vec<SettingDecl>,
+    queries: Vec<String>,
 }
 
 impl Manifest {
@@ -90,21 +96,72 @@ impl Manifest {
         runner: Runner,
         extensions: Vec<String>,
     ) -> Result<Self, PackageError> {
-        Self::try_new_checked(id, version, api, instance_mode, runner, extensions, |_| {
-            Ok(())
-        })
+        Self::try_new_with_capabilities(
+            id,
+            version,
+            api,
+            instance_mode,
+            runner,
+            extensions,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        )
     }
 
-    /// [`Manifest::try_new`] with `runner_module` run at the MF-6 row of the
-    /// validation table: after the scoped-mode check, before the extension
-    /// checks.
-    pub(crate) fn try_new_checked(
+    /// Validates a manifest including 1.1.0 capability declarations.
+    ///
+    /// `spawn`, `settings`, and `queries` must already be sorted and unique;
+    /// the build step sorts them (MF-28).
+    ///
+    /// # Errors
+    ///
+    /// The [`PackageError`] of the first failed check, in the order of the
+    /// MF validation table (MF-19).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the canonical manifest record has nine fields in MF-8 layout order"
+    )]
+    pub fn try_new_with_capabilities(
         id: String,
         version: &str,
         api: &str,
         instance_mode: InstanceMode,
         runner: Runner,
         extensions: Vec<String>,
+        spawn: Vec<SpawnTemplate>,
+        settings: Vec<SettingDecl>,
+        queries: Vec<String>,
+    ) -> Result<Self, PackageError> {
+        Self::try_new_with_capabilities_checked(
+            id,
+            version,
+            api,
+            instance_mode,
+            runner,
+            extensions,
+            spawn,
+            settings,
+            queries,
+            |_| Ok(()),
+        )
+    }
+
+    /// Full validated manifest constructor with the internal MF-6 hook.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the canonical manifest record has nine fields in MF-8 layout order"
+    )]
+    pub(crate) fn try_new_with_capabilities_checked(
+        id: String,
+        version: &str,
+        api: &str,
+        instance_mode: InstanceMode,
+        runner: Runner,
+        extensions: Vec<String>,
+        spawn: Vec<SpawnTemplate>,
+        settings: Vec<SettingDecl>,
+        queries: Vec<String>,
         runner_module: impl FnOnce(Runner) -> Result<(), PackageError>,
     ) -> Result<Self, PackageError> {
         if !is_valid_app_id(&id) || id.len() > IDIR_MAX_APP_BYTES {
@@ -112,11 +169,21 @@ impl Manifest {
         }
         let version = parse_canonical_semver(version).ok_or(PackageError::InvalidVersion)?;
         let api = parse_api(api)?;
+        if !api_version_supports_capabilities(&api)
+            && (!spawn.is_empty() || !settings.is_empty() || !queries.is_empty())
+        {
+            return Err(PackageError::CapabilitySection);
+        }
         if instance_mode.is_scoped() && runner == Runner::None {
             return Err(PackageError::ScopedModeWithoutRunner);
         }
         runner_module(runner)?;
         validate_extensions(&extensions, runner)?;
+        validate_spawn_rules(&spawn)?;
+        validate_setting_rules(&settings)?;
+        validate_spawn_order(&spawn)?;
+        validate_setting_order(&settings)?;
+        validate_queries(&queries)?;
         Ok(Self {
             id,
             version,
@@ -124,6 +191,9 @@ impl Manifest {
             instance_mode,
             runner,
             extensions,
+            spawn,
+            settings,
+            queries,
         })
     }
 
@@ -161,10 +231,53 @@ impl Manifest {
     pub fn extension_points(&self) -> &[String] {
         &self.extensions
     }
+
+    /// The declared spawn templates (MF-24, 1.1.0+).
+    pub fn spawn(&self) -> &[SpawnTemplate] {
+        &self.spawn
+    }
+
+    /// Alias of [`Manifest::spawn`].
+    pub fn spawn_templates(&self) -> &[SpawnTemplate] {
+        &self.spawn
+    }
+
+    /// The declared settings schemas (MF-25, 1.1.0+).
+    pub fn settings(&self) -> &[SettingDecl] {
+        &self.settings
+    }
+
+    /// The declared read-only query action names (MF-30, 1.1.0+).
+    pub fn queries(&self) -> &[String] {
+        &self.queries
+    }
+
+    /// Whether this manifest uses the 1.1.0+ canonical layout and capability
+    /// section acceptance rules (MF-8, MF-26).
+    pub fn uses_v1_1_layout(&self) -> bool {
+        api_version_supports_capabilities(&self.api)
+    }
 }
 
 /// Whether a v1 host accepts `api_version`: no pre-release identifier
 /// (MF-20), and semantic-version precedence `>=1.0.0` and `<2.0.0` (WR-4).
+/// Whether an `api` string names an accepted 1.1.0+ version (MF-26, MF-31).
+pub fn api_supports_capabilities(api: &str) -> bool {
+    let Some(version) = api
+        .strip_prefix(API_PREFIX)
+        .and_then(parse_canonical_semver)
+    else {
+        return false;
+    };
+    api_version_supports_capabilities(&version)
+}
+
+fn api_version_supports_capabilities(api_version: &Version) -> bool {
+    api_accepted(api_version)
+        && api_version.major == 1
+        && api_version.cmp_precedence(&Version::new(1, 1, 0)) != Ordering::Less
+}
+
 fn api_accepted(api_version: &Version) -> bool {
     api_version.pre.is_empty()
         && api_version.cmp_precedence(&semver_of(MIN_ACCEPTED_WIT_VERSION)) != Ordering::Less

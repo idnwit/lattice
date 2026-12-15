@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
+use std::sync::mpsc::{SyncSender, sync_channel};
 
 use lattice_sync_owner::{OwnerError, StreamSpec};
 use lattice_sync_state::{
@@ -88,6 +89,7 @@ struct ScriptedRunner {
     start_succeeded: bool,
     awaiting_intent_state: bool,
     intent_boundary_open: bool,
+    boundary_tx: Option<SyncSender<&'static str>>,
 }
 
 impl ScriptedRunner {
@@ -104,6 +106,18 @@ impl ScriptedRunner {
             start_succeeded: false,
             awaiting_intent_state: false,
             intent_boundary_open: false,
+            boundary_tx: None,
+        }
+    }
+
+    fn with_boundary_log(
+        state: Vec<u8>,
+        intents: Vec<IntentBehavior>,
+        tx: SyncSender<&'static str>,
+    ) -> Self {
+        Self {
+            boundary_tx: Some(tx),
+            ..Self::with_intents(state, intents)
         }
     }
 
@@ -234,6 +248,21 @@ impl RunnerDriver for ScriptedRunner {
     fn finish_intent_transaction(&mut self) -> Result<(), WasmEngineError> {
         if self.intent_boundary_open && !self.dead {
             self.intent_boundary_open = false;
+            if let Some(tx) = &self.boundary_tx {
+                tx.try_send("finish").expect("test receiver drains");
+            }
+            Ok(())
+        } else {
+            Err(WasmEngineError::InvalidEncoding)
+        }
+    }
+
+    fn abort_intent_transaction(&mut self) -> Result<(), WasmEngineError> {
+        if self.intent_boundary_open && !self.dead {
+            self.intent_boundary_open = false;
+            if let Some(tx) = &self.boundary_tx {
+                tx.try_send("abort").expect("test receiver drains");
+            }
             Ok(())
         } else {
             Err(WasmEngineError::InvalidEncoding)
@@ -866,5 +895,57 @@ fn idr8_restored_pane_recovers_committed_state_after_runner_failure() {
         host.owner().state(&stream_name()).map(encode_node),
         Some(next),
         "case=WH-4 committed state kept"
+    );
+}
+
+#[test]
+fn failed_intent_paths_abort_the_transaction_instead_of_committing() {
+    // Invalid post-intent state.
+    let (tx, rx) = sync_channel(4);
+    let runner = ScriptedRunner::with_boundary_log(
+        state_bytes(0.0),
+        vec![IntentBehavior::ReplaceWith(b"not canonical".to_vec())],
+        tx,
+    );
+    let mut host = started_host(runner);
+    assert_eq!(host.handle_intent_method(&method("increment"), &[]), None);
+    assert_eq!(
+        rx.try_iter().collect::<Vec<_>>(),
+        ["abort"],
+        "case=invalid-state"
+    );
+
+    // Post-error mutation boundary.
+    let (tx, rx) = sync_channel(4);
+    let runner = ScriptedRunner::with_boundary_log(
+        state_bytes(0.0),
+        vec![IntentBehavior::Error {
+            message: "bad mutation".to_owned(),
+            replacement: Some(state_bytes(2.0)),
+        }],
+        tx,
+    );
+    let mut host = started_host(runner);
+    assert_eq!(host.handle_intent_method(&method("increment"), &[]), None);
+    assert_eq!(
+        rx.try_iter().collect::<Vec<_>>(),
+        ["abort"],
+        "case=post-error"
+    );
+
+    // Host state-commit failure.
+    let (tx, rx) = sync_channel(4);
+    let runner = ScriptedRunner::with_boundary_log(
+        state_bytes(0.0),
+        vec![IntentBehavior::ReplaceWith(state_bytes(1.0))],
+        tx,
+    );
+    let mut host = started_host(runner);
+    assert!(host.owner_mut().remove_stream(&stream_name()));
+    assert_eq!(host.handle_intent_method(&method("increment"), &[]), None);
+    assert_eq!(
+        rx.try_iter().collect::<Vec<_>>(),
+        ["abort"],
+        "case=host-commit"
     );
 }

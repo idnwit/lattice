@@ -281,8 +281,24 @@ impl AppHost {
         }
     }
 
-    fn finish_boundary_then_fail(&mut self, iid: &str) {
-        self.finish_intent_boundary(iid);
+    fn abort_intent_boundary(&mut self, iid: &str) -> bool {
+        let result = self
+            .instances
+            .get_mut(iid)
+            .and_then(|slot| slot.runner.as_mut())
+            .map(|runner| runner.abort_intent_transaction());
+        match result {
+            Some(Ok(())) => true,
+            Some(Err(error)) => {
+                self.host_error = Some(AppHostError::Runner(error));
+                false
+            }
+            None => false,
+        }
+    }
+
+    fn abort_boundary_then_fail(&mut self, iid: &str) {
+        self.abort_intent_boundary(iid);
         self.fail_instance(iid, true);
     }
 

@@ -82,6 +82,37 @@ fn bound_constants_have_the_chosen_contract_values() {
     assert_eq!(MAX_CALL_TIME_MS, 1000, "case=time-ms");
     assert_eq!(MAX_CONSECUTIVE_RUNNER_FAILURES, 3, "case=runner-failures");
     assert_eq!(MAX_VIEWER_TRAPS, 3, "case=viewer-traps");
+    let capability_bounds = [
+        (
+            "settings-snapshot",
+            crate::MAX_SETTINGS_SNAPSHOT_BYTES,
+            65_536,
+        ),
+        ("effect-payload", crate::MAX_EFFECT_PAYLOAD_BYTES, 65_536),
+        ("query-response", crate::MAX_QUERY_RESPONSE_BYTES, 1_048_448),
+        ("snapshot", crate::MAX_SNAPSHOT_BYTES, 1_048_512),
+        ("process-event", crate::MAX_PROCESS_EVENT_BYTES, 32_768),
+        ("manifest-queries", crate::MAX_MANIFEST_QUERIES, 64),
+        ("setting-name", crate::MAX_SETTING_NAME_BYTES, 64),
+        ("setting-text", crate::MAX_SETTING_TEXT_BYTES, 1024),
+        ("setting-values", crate::MAX_SETTING_VALUES, 64),
+        ("spawn-templates", crate::MAX_SPAWN_TEMPLATES, 16),
+        ("spawn-name", crate::MAX_SPAWN_NAME_BYTES, 64),
+        ("spawn-args", crate::MAX_SPAWN_ARGS, 64),
+        ("spawn-arg-bytes", crate::MAX_SPAWN_ARG_BYTES, 4096),
+        ("spawn-env-vars", crate::MAX_SPAWN_ENV_VARS, 64),
+        ("spawn-env-bytes", crate::MAX_SPAWN_ENV_BYTES, 4096),
+        ("output-chunk", crate::PROC_OUTPUT_CHUNK_MAX_BYTES, 16_384),
+        ("output-tail", crate::PROC_OUTPUT_TAIL_MAX_BYTES, 16_777_216),
+        ("input-queue", crate::PROC_INPUT_QUEUE_MAX_BYTES, 65_536),
+        ("host-queue", crate::PROC_HOST_QUEUE_LEN, 64),
+        ("proc-slots", crate::PROC_SLOTS, 64),
+    ];
+    for (name, got, want) in capability_bounds {
+        assert_eq!(got, want, "case={name}");
+    }
+    assert_eq!(crate::MAX_PTY_COLS, 512, "case=pty-cols");
+    assert_eq!(crate::MAX_PTY_ROWS, 256, "case=pty-rows");
 }
 
 #[test]
@@ -971,4 +1002,362 @@ fn app_intent_method_has_no_app_id_length_bound() {
         parse_app_intent_method(&method).is_ok(),
         "case=long-app-id-pm11-app-owned"
     );
+}
+
+#[test]
+fn wit_v1_1_snapshot_and_world_metadata_are_exact() {
+    use crate::{APP_WIT_1_1_0, APP_WIT_V1_1, V1_1_WIT_VERSION, World};
+    assert_eq!(APP_WIT_1_1_0, APP_WIT_V1_1);
+    assert!(APP_WIT_V1_1.starts_with("package lattice:app@1.1.0;\n"));
+    for declaration in [
+        "record proc-ref { proc: u64, epoch: u64 }",
+        "enum signal { hup, int, term, kill, quit, usr1, usr2, cont, stop }",
+        "variant exit-status { code(s32), signal(s32) }",
+        "enum proc-error {",
+        "interface process-host {",
+        "interface settings-host {",
+        "interface effects-host {",
+        "interface query-host {",
+        "export settings-changed: func() -> result<_, string>;",
+        "export query-result: func(method: string, response: option<list<u8>>) -> result<_, string>;",
+        "export state-delta: func() -> list<u8>;",
+        "export process-event: func(event: proc-event) -> result<_, string>;",
+        "export query: func(method: string, payload: list<u8>) -> result<list<u8>, string>;",
+    ] {
+        assert!(
+            APP_WIT_V1_1.contains(declaration),
+            "missing declaration: {declaration}"
+        );
+    }
+    assert_eq!(
+        World::Viewer.required_exports_v1_1(),
+        &["settings-changed", "query-result"]
+    );
+    assert_eq!(
+        World::Runner.required_exports_v1_1(),
+        &["state-delta", "process-event", "query"]
+    );
+    assert_eq!(
+        World::Runner.required_exports_for(V1_1_WIT_VERSION),
+        &[
+            "init",
+            "load",
+            "intent",
+            "state",
+            "state-delta",
+            "process-event",
+            "query"
+        ]
+    );
+    assert!(!PackageVersion::new(1, 0, 9).uses_v1_1_worlds());
+    assert!(PackageVersion::new(1, 1, 0).uses_v1_1_worlds());
+    assert!(PackageVersion::new(1, 4, 0).uses_v1_1_worlds());
+    assert!(!PackageVersion::new(2, 0, 0).uses_v1_1_worlds());
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "table-driven PR-40 contract coverage reads best as one test"
+)]
+#[test]
+fn process_types_and_canonical_events_follow_pr_40() {
+    use crate::{
+        ExitStatus, MAX_PROCESS_EVENT_BYTES, PROC_OUTPUT_CHUNK_MAX_BYTES, ProcExit, ProcOutput,
+        ProcRef, ProcResize, ProcessError, ProcessEvent, Signal, Size, decode_process_event,
+        encode_process_event, validate_process_event, validate_process_write,
+    };
+    let proc2 = ProcRef::try_new(2, 3).expect("valid ref");
+    assert_eq!(proc2.proc(), 2);
+    assert_eq!(proc2.epoch(), 3);
+    assert_eq!(proc2.validate(), Ok(()));
+    assert!(matches!(
+        ProcRef::try_new(0, 1),
+        Err(WasmRuntimeError::InvalidProcessRef { field: "proc" })
+    ));
+    assert!(matches!(
+        ProcRef::try_new(1, 0),
+        Err(WasmRuntimeError::InvalidProcessRef { field: "epoch" })
+    ));
+    assert_eq!(
+        ProcRef::unchecked(0, 1).validate(),
+        Err(WasmRuntimeError::InvalidProcessRef { field: "proc" })
+    );
+    let size = Size::try_new(80, 24).expect("valid size");
+    assert_eq!((size.cols(), size.rows()), (80, 24));
+    assert_eq!(size.validate(), Ok(()));
+    assert_eq!(Size::try_new(0, 1), Err(WasmRuntimeError::SizeOutOfRange));
+    assert_eq!(
+        Size::try_new(crate::MAX_PTY_COLS, crate::MAX_PTY_ROWS)
+            .expect("bound valid")
+            .validate(),
+        Ok(())
+    );
+    assert_eq!(encode_process_event(&ProcessEvent::Gap), [3]);
+    let output = ProcOutput::try_new(proc2, vec![1, 2]).expect("valid output");
+    let exit_code = ProcExit::try_new(proc2, ExitStatus::Code(7)).expect("valid exit");
+    let exit_signal = ProcExit::try_new(proc2, ExitStatus::Signal(9)).expect("valid exit");
+    let resize = ProcResize::try_new(proc2, size).expect("valid resize");
+    let events = [
+        ("output", ProcessEvent::Output(output.clone())),
+        ("exit-code", ProcessEvent::Exit(exit_code)),
+        ("exit-signal", ProcessEvent::Exit(exit_signal)),
+        ("resize", ProcessEvent::Resize(resize)),
+        ("gap", ProcessEvent::Gap),
+    ];
+    for (name, event) in events {
+        let bytes = encode_process_event(&event);
+        assert_eq!(decode_process_event(&bytes), Ok(event), "case={name}");
+        assert!(bytes.len() <= MAX_PROCESS_EVENT_BYTES, "case={name}");
+    }
+    let mut trailing = encode_process_event(&ProcessEvent::Gap);
+    trailing.push(0);
+    assert_eq!(
+        decode_process_event(&trailing),
+        Err(WasmRuntimeError::Decode)
+    );
+    assert!(matches!(
+        ProcOutput::try_new(
+            ProcRef::try_new(1, 1).expect("ref"),
+            vec![0; PROC_OUTPUT_CHUNK_MAX_BYTES + 1]
+        ),
+        Err(WasmRuntimeError::Bound { .. })
+    ));
+    assert!(matches!(
+        ProcResize::try_new(
+            ProcRef::try_new(1, 1).expect("ref"),
+            Size::try_new(1, 1).expect("size")
+        )
+        .map(|resize| validate_process_event(&ProcessEvent::Resize(resize))),
+        Ok(Ok(()))
+    ));
+    assert_eq!(Size::try_new(0, 0), Err(WasmRuntimeError::SizeOutOfRange));
+    assert_eq!(
+        validate_process_write(&vec![0; crate::MAX_INTENT_BYTES]),
+        Ok(())
+    );
+    assert!(matches!(
+        validate_process_write(&vec![0; crate::MAX_INTENT_BYTES + 1]),
+        Err(WasmRuntimeError::Bound { .. })
+    ));
+    assert_eq!(output.proc(), proc2);
+    assert_eq!(output.bytes(), [1, 2]);
+    assert_eq!(output.into_bytes(), vec![1, 2]);
+    assert_eq!(exit_code.proc(), proc2);
+    assert_eq!(exit_code.status(), ExitStatus::Code(7));
+    assert_eq!(resize.proc(), proc2);
+    assert_eq!(resize.size(), size);
+    let names = [
+        (ProcessError::NoGrant, "no_grant"),
+        (ProcessError::UnknownTemplate, "unknown_template"),
+        (ProcessError::InvalidTemplate, "invalid_template"),
+        (ProcessError::UnknownProc, "unknown_proc"),
+        (ProcessError::StaleEpoch, "stale_epoch"),
+        (ProcessError::SizeOutOfRange, "size_out_of_range"),
+        (ProcessError::WriteTooLarge, "write_too_large"),
+        (ProcessError::InputFull, "input_full"),
+        (ProcessError::SpawnFailed, "spawn_failed"),
+        (ProcessError::LimitReached, "limit_reached"),
+        (ProcessError::Closing, "closing"),
+        (ProcessError::ProcessGone, "process_gone"),
+    ];
+    for (error, name) in names {
+        assert_eq!(error.as_str(), name);
+        assert_eq!(error.to_string(), name);
+    }
+    assert_eq!(Signal::Hup as u8, 0);
+    assert_eq!(Signal::Stop as u8, 8);
+}
+
+#[test]
+fn capability_call_validation_enforces_bounds_and_canonical_payloads() {
+    use crate::{
+        MAX_EFFECT_PAYLOAD_BYTES, NotifyEffect, encode_notify, encode_string, validate_effect_call,
+        validate_query_call, validate_query_response, validate_settings_snapshot_bytes,
+        validate_state_delta_bytes,
+    };
+    assert_eq!(
+        validate_effect_call("write_clipboard", &encode_string("hello")),
+        Ok(())
+    );
+    assert_eq!(
+        validate_effect_call("open", &encode_string("https://x")),
+        Ok(())
+    );
+    let notify = NotifyEffect::try_new("t".to_owned(), "b".to_owned()).expect("notify valid");
+    assert_eq!(
+        (notify.title(), notify.body()),
+        ("t", "b"),
+        "case=notify-getters"
+    );
+    assert_eq!(
+        validate_effect_call("notify", &encode_notify(&notify)),
+        Ok(())
+    );
+    assert_eq!(validate_effect_call("bogus", &[]), Err("unknown-effect"));
+    let mut trailing = encode_string("x");
+    trailing.push(0);
+    assert_eq!(
+        validate_effect_call("open", &trailing),
+        Err("invalid-effect-payload")
+    );
+    assert_eq!(
+        validate_effect_call("open", &vec![0; MAX_EFFECT_PAYLOAD_BYTES + 1]),
+        Err("effect-payload-too-large")
+    );
+    assert_eq!(validate_query_call("echo", b""), Ok(()));
+    assert!(validate_query_call("bad.method", b"").is_err());
+    assert!(validate_query_call("echo", &vec![0; crate::MAX_INTENT_BYTES + 1]).is_err());
+    assert_eq!(
+        validate_query_response(&vec![0; crate::MAX_QUERY_RESPONSE_BYTES]),
+        Ok(())
+    );
+    assert!(validate_query_response(&vec![0; crate::MAX_QUERY_RESPONSE_BYTES + 1]).is_err());
+    assert!(validate_settings_snapshot_bytes(&vec![0; crate::MAX_SETTINGS_SNAPSHOT_BYTES]).is_ok());
+    assert!(
+        validate_settings_snapshot_bytes(&vec![0; crate::MAX_SETTINGS_SNAPSHOT_BYTES + 1]).is_err()
+    );
+    assert!(validate_state_delta_bytes(&vec![0; crate::MAX_SNAPSHOT_BYTES]).is_ok());
+    assert!(validate_state_delta_bytes(&vec![0; crate::MAX_SNAPSHOT_BYTES + 1]).is_err());
+}
+
+#[test]
+fn runner_order_guard_supports_1_1_replay_process_events() {
+    use crate::{RunnerCompletion, RunnerExport, RunnerInvocationOrder, RunnerStage};
+    let mut order = RunnerInvocationOrder::new();
+    assert!(!order.replay_enabled());
+    assert_eq!(order.enable_replay(), Ok(()));
+    assert!(order.replay_enabled());
+    order.begin(RunnerExport::Init).expect("init begins");
+    order
+        .finish(RunnerExport::Init, RunnerCompletion::Success)
+        .expect("init finishes");
+    assert_eq!(order.stage(), RunnerStage::StartExportSucceeded);
+    order
+        .begin(RunnerExport::ProcessEvent)
+        .expect("replay process event allowed");
+    order
+        .finish(RunnerExport::ProcessEvent, RunnerCompletion::Success)
+        .expect("replay event finishes");
+    order
+        .begin(RunnerExport::ProcessEvent)
+        .expect("second replay event allowed");
+    order
+        .finish(RunnerExport::ProcessEvent, RunnerCompletion::AppError)
+        .expect("replay app error closes");
+    assert_eq!(order.stage(), RunnerStage::Closed);
+}
+
+#[test]
+fn runner_order_guard_supports_1_1_process_event_and_intent_delta() {
+    use crate::{
+        RunnerCompletion, RunnerExport, RunnerInvocationOrder, RunnerStage, WasmRuntimeError,
+    };
+    let mut order = RunnerInvocationOrder::new();
+    order.begin(RunnerExport::Init).expect("init");
+    order
+        .finish(RunnerExport::Init, RunnerCompletion::Success)
+        .expect("init finish");
+    order.begin(RunnerExport::State).expect("state");
+    order
+        .finish(RunnerExport::State, RunnerCompletion::Success)
+        .expect("state finish");
+    order.start_transaction_succeeded().expect("start succeeds");
+    for export in [RunnerExport::ProcessEvent, RunnerExport::Intent] {
+        order.begin(export).expect("transaction export begins");
+        order
+            .finish(export, RunnerCompletion::Success)
+            .expect("transaction export finishes");
+        assert_eq!(order.stage(), RunnerStage::IntentCompleted);
+        order.begin(RunnerExport::State).expect("post-state");
+        order
+            .finish(RunnerExport::State, RunnerCompletion::Success)
+            .expect("post-state finishes");
+        assert_eq!(order.stage(), RunnerStage::IntentStateRead);
+        order.begin(RunnerExport::StateDelta).expect("delta begins");
+        order
+            .finish(RunnerExport::StateDelta, RunnerCompletion::Success)
+            .expect("delta finishes");
+        assert_eq!(order.stage(), RunnerStage::IntentDeltaRead);
+        assert_eq!(
+            order.begin(RunnerExport::StateDelta),
+            Err(WasmRuntimeError::RunnerIntentTransactionIncomplete)
+        );
+        match export {
+            RunnerExport::ProcessEvent => {
+                order
+                    .finish_process_event_transaction()
+                    .expect("event closes");
+            }
+            RunnerExport::Intent => {
+                order.finish_intent_transaction().expect("intent closes");
+            }
+            _ => unreachable!(),
+        }
+        assert_eq!(order.stage(), RunnerStage::Ready);
+    }
+}
+
+#[test]
+fn runner_order_guard_rejects_query_delta_and_wrong_boundary() {
+    use crate::{
+        RunnerCompletion, RunnerExport, RunnerInvocationOrder, RunnerStage, WasmRuntimeError,
+    };
+    let mut order = RunnerInvocationOrder::new();
+    order.begin(RunnerExport::Init).expect("init");
+    order
+        .finish(RunnerExport::Init, RunnerCompletion::Success)
+        .expect("init finish");
+    order.begin(RunnerExport::State).expect("state");
+    order
+        .finish(RunnerExport::State, RunnerCompletion::Success)
+        .expect("state finish");
+    order.start_transaction_succeeded().expect("start succeeds");
+    order.begin(RunnerExport::Query).expect("query begins");
+    order
+        .finish(RunnerExport::Query, RunnerCompletion::Success)
+        .expect("query finishes");
+    order.begin(RunnerExport::State).expect("query state");
+    order
+        .finish(RunnerExport::State, RunnerCompletion::Success)
+        .expect("query state finishes");
+    assert_eq!(
+        order.begin(RunnerExport::StateDelta),
+        Err(WasmRuntimeError::RunnerIntentTransactionIncomplete)
+    );
+    assert_eq!(
+        order.finish_intent_transaction(),
+        Err(WasmRuntimeError::RunnerIntentTransactionIncomplete)
+    );
+    order
+        .finish_query_transaction()
+        .expect("query boundary closes");
+    assert_eq!(order.stage(), RunnerStage::Ready);
+    assert_eq!(
+        order.finish_query_transaction(),
+        Err(WasmRuntimeError::RunnerIntentTransactionIncomplete)
+    );
+}
+
+#[test]
+fn viewer_order_guard_supports_1_1_settings_and_query_result() {
+    use crate::{ViewerExport, ViewerInvocationOrder};
+    let mut order = ViewerInvocationOrder::new();
+    assert_eq!(
+        order.begin(ViewerExport::SettingsChanged),
+        Err(WasmRuntimeError::ViewerLoadRequired)
+    );
+    order.begin(ViewerExport::Load).expect("load begins");
+    order.finish_ok(ViewerExport::Load).expect("load finishes");
+    order
+        .begin(ViewerExport::SettingsChanged)
+        .expect("settings-changed begins");
+    order
+        .finish_ok(ViewerExport::SettingsChanged)
+        .expect("settings-changed finishes");
+    order
+        .begin(ViewerExport::QueryResult)
+        .expect("query-result begins");
+    order
+        .finish_err(ViewerExport::QueryResult)
+        .expect("query-result finishes with error");
 }

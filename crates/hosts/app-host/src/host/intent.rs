@@ -82,7 +82,7 @@ impl AppHost {
         let node = self.decode_intent_state(iid, &state_bytes)?;
         let changed = self.state_changed(iid, &state_bytes)?;
         if message.is_some() && changed {
-            self.finish_boundary_then_fail(iid);
+            self.abort_boundary_then_fail(iid);
             return None;
         }
         if message.is_none()
@@ -108,7 +108,7 @@ impl AppHost {
         match decode_node(state_bytes, &registry) {
             Ok(node) => Some(node),
             Err(_) => {
-                self.finish_boundary_then_fail(iid);
+                self.abort_boundary_then_fail(iid);
                 None
             }
         }
@@ -122,14 +122,16 @@ impl AppHost {
 
     fn commit_instance_state(&mut self, iid: &str, node: Node, state_bytes: Vec<u8>) -> bool {
         let Some(valid_iid) = InstanceId::new(iid) else {
+            self.abort_intent_boundary(iid);
             return false;
         };
         let stream = instance_state_stream_name(&valid_iid);
         let batch = root_set_batch(node);
         if let Err(error) = self.owner.apply(&stream, &batch) {
             self.host_error = Some(AppHostError::Owner(error));
-            // WH-40: this host commit failure is outside guest failure classes.
-            self.finish_intent_boundary(iid);
+            // WH-40: this host commit failure is outside guest failure classes;
+            // discard any 1.1.0 process transaction effects and reservations.
+            self.abort_intent_boundary(iid);
             return false;
         }
         if let Some(slot) = self.instances.get_mut(iid) {

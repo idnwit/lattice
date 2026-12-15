@@ -8,11 +8,10 @@ use wasmtime::Store;
 use wasmtime::component::{Component, Linker};
 
 use crate::bindings::viewer_bindings;
-use crate::engine::{
-    HostState, SharedEngine, arm_invocation, classify_instantiation_error, new_store,
-};
+use crate::engine::SharedEngine;
 use crate::error::WasmEngineError;
 use crate::limits::EngineLimits;
+use crate::store::{HostState, arm_invocation, classify_instantiation_error, new_store};
 
 /// One compiled viewer component validated against the v1 viewer world.
 ///

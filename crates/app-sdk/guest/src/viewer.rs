@@ -36,6 +36,24 @@ pub trait Viewer: Default + 'static {
     ///
     /// An app error is a viewer app-error (WR-27).
     fn handle(&self, event: &InputEventRecord) -> Result<Vec<Action>, Self::Error>;
+
+    /// Refreshes cached settings after `load` or a snapshot change (ST-39).
+    ///
+    /// # Errors
+    ///
+    /// An app error follows viewer failure policy (WR-49, WR-70).
+    fn settings_changed(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    /// Processes one 1.1.0 query response delivered by the deck (WH-68).
+    ///
+    /// # Errors
+    ///
+    /// An app error follows viewer failure policy.
+    fn query_result(&mut self, _method: &str, _response: Option<&[u8]>) -> Result<(), Self::Error> {
+        Ok(())
+    }
 }
 
 /// The render environment of one `render` call (WA-6).
@@ -71,6 +89,17 @@ impl RenderEnv {
 
 impl From<wit::RenderEnv> for RenderEnv {
     fn from(env: wit::RenderEnv) -> Self {
+        Self {
+            instance: env.instance,
+            project: env.project,
+            focused_instance: env.focused_instance,
+            focused_project: env.focused_project,
+        }
+    }
+}
+
+impl From<crate::abi::v1_1::viewer_v1_1::RenderEnv> for RenderEnv {
+    fn from(env: crate::abi::v1_1::viewer_v1_1::RenderEnv) -> Self {
         Self {
             instance: env.instance,
             project: env.project,

@@ -11,13 +11,15 @@ randomness.
 
 ## Shape
 
-- [`Manifest`] is a validated v1 manifest. [`Manifest::try_new`] runs the
+- [`Manifest`] is a validated v1 manifest. Version 1.0.0 keeps the frozen six-field canonical layout; 1.1.0+ appends sorted canonical [`SpawnTemplate`], [`SettingDecl`], and `queries` lists per MF-24 through MF-31 and MF-8. [`Manifest::try_new`] runs the
   manifest checks of the MF validation table in table order: `id` grammar
   and bound, canonical semantic `version`, `api` form and WR-4 range
   (no pre-release per MF-20, and semantic-version precedence `>=1.0.0`
   and `<2.0.0`), scoped mode with a runner (IM-4), known, sorted, and
-  unique extension points ([`EXTENSION_POINTS`]), and no extensions without
-  a runner (EX-26). [`InstanceMode`] and [`Runner`] encode with the exact
+  unique extension points ([`EXTENSION_POINTS`]), no extensions without
+  a runner (EX-26), and the 1.1.0 spawn, settings, and query checks. Invalid
+  capability sections in a 1.0.0 manifest fail closed as
+  [`PackageError::CapabilitySection`]. [`InstanceMode`] and [`Runner`] encode with the exact
   variant indices of MF-9 and MF-10.
 - [`Package`] holds one manifest, an optional runner module, and one
   viewer module. [`Package::try_new`] adds MF-6 and the

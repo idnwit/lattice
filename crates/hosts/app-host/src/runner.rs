@@ -16,8 +16,17 @@ pub trait RunnerDriver {
     fn start_transaction_succeeded(&mut self) -> Result<(), WasmEngineError>;
     /// Marks the initialization transaction failed after its state read.
     fn start_transaction_failed(&mut self) -> Result<(), WasmEngineError>;
-    /// Closes the post-intent ordering boundary.
+    /// Closes the successful post-intent ordering boundary and commits any
+    /// pending 1.1.0 process transaction effects.
     fn finish_intent_transaction(&mut self) -> Result<(), WasmEngineError>;
+    /// Closes a failed intent ordering boundary and discards any pending
+    /// 1.1.0 process transaction effects and reservations.
+    ///
+    /// 1.0.0 drivers have no process transaction, so the default closes the
+    /// ordering boundary through [`RunnerDriver::finish_intent_transaction`].
+    fn abort_intent_transaction(&mut self) -> Result<(), WasmEngineError> {
+        self.finish_intent_transaction()
+    }
     /// Whether the component instance is already dead.
     fn is_dead(&self) -> bool;
 }
@@ -48,6 +57,10 @@ impl RunnerDriver for RunnerInstance {
     }
 
     fn finish_intent_transaction(&mut self) -> Result<(), WasmEngineError> {
+        RunnerInstance::finish_intent_transaction(self)
+    }
+
+    fn abort_intent_transaction(&mut self) -> Result<(), WasmEngineError> {
         RunnerInstance::finish_intent_transaction(self)
     }
 

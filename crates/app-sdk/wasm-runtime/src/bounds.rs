@@ -42,6 +42,72 @@ pub const MAX_CONSECUTIVE_RUNNER_FAILURES: u32 = 3;
 /// Cumulative trap budget of one logical viewer component instance.
 pub const MAX_VIEWER_TRAPS: u32 = 3;
 
+/// Largest canonical `SettingsSnapshot` byte sequence (ST-37, WA-23).
+pub const MAX_SETTINGS_SNAPSHOT_BYTES: usize = 65_536;
+
+/// Largest effect payload byte sequence (EF-26, WA-23).
+pub const MAX_EFFECT_PAYLOAD_BYTES: usize = 65_536;
+
+/// Largest app query response payload fitting one RPC frame (WA-23, WH-66).
+pub const MAX_QUERY_RESPONSE_BYTES: usize = 1_048_448;
+
+/// Largest canonical instance state snapshot accepted by sync (WA-23).
+pub const MAX_SNAPSHOT_BYTES: usize = 1_048_512;
+
+/// Largest terminal PTY column count (PR-40).
+pub const MAX_PTY_COLS: u16 = 512;
+
+/// Largest terminal PTY row count (PR-40).
+pub const MAX_PTY_ROWS: u16 = 256;
+
+/// Largest spawn template count per manifest (MF-24, PR-41).
+pub const MAX_SPAWN_TEMPLATES: usize = 16;
+
+/// Largest spawn template name in bytes (PR-41).
+pub const MAX_SPAWN_NAME_BYTES: usize = 64;
+
+/// Largest argument count of one spawn template (PR-41).
+pub const MAX_SPAWN_ARGS: usize = 64;
+
+/// Largest argument byte length of one spawn template (PR-41).
+pub const MAX_SPAWN_ARG_BYTES: usize = 4096;
+
+/// Largest environment entry count of one spawn template (PR-41).
+pub const MAX_SPAWN_ENV_VARS: usize = 64;
+
+/// Largest environment entry byte length of one spawn template (PR-41).
+pub const MAX_SPAWN_ENV_BYTES: usize = 4096;
+
+/// Largest output chunk of one process event (PR-51).
+pub const PROC_OUTPUT_CHUNK_MAX_BYTES: usize = 16_384;
+
+/// Largest retained output tail of one process journal (PR-53).
+pub const PROC_OUTPUT_TAIL_MAX_BYTES: usize = 16 * 1024 * 1024;
+
+/// Largest canonical encoded process event (PR-40, PR-51, WA-23).
+pub const MAX_PROCESS_EVENT_BYTES: usize = 32_768;
+
+/// Largest pending input bytes per process (PR-45).
+pub const PROC_INPUT_QUEUE_MAX_BYTES: usize = 65_536;
+
+/// Largest per-instance intent and process-event host queue (WH-54).
+pub const PROC_HOST_QUEUE_LEN: usize = 64;
+
+/// Process slots in one process journal, exited ones included (LP-31).
+pub const PROC_SLOTS: usize = 64;
+
+/// Largest manifest query action count (MF-30).
+pub const MAX_MANIFEST_QUERIES: usize = 64;
+
+/// Largest setting name or enum value entry in bytes (ST-8, ST-31).
+pub const MAX_SETTING_NAME_BYTES: usize = 64;
+
+/// Largest setting title or description in bytes (ST-31).
+pub const MAX_SETTING_TEXT_BYTES: usize = 1024;
+
+/// Largest enum values list of one setting (ST-31).
+pub const MAX_SETTING_VALUES: usize = 64;
+
 // Verified in `lattice-sync-owner` and `lattice-sync-replica`: 1 MiB minus
 // the sync envelope reserve. It is repeated inside this compile-time assertion
 // only because the sync crates intentionally own duplicate copies today.
@@ -64,4 +130,27 @@ const _: () = {
     assert!(MAX_GUEST_MEMORY_BYTES > 0, "guest memory must be nonzero");
     assert!(MAX_CALL_FUEL > 0, "fuel must be nonzero");
     assert!(MAX_CALL_TIME_MS > 0, "time limit must be nonzero");
+    assert!(MAX_STATE_BYTES <= MAX_SNAPSHOT_BYTES, "state fits snapshot");
+    assert!(
+        MAX_QUERY_RESPONSE_BYTES <= MAX_SNAPSHOT_BYTES,
+        "query response fits a frame like a snapshot"
+    );
+    assert!(
+        PROC_OUTPUT_CHUNK_MAX_BYTES < MAX_PROCESS_EVENT_BYTES,
+        "a max output chunk fits its process event envelope"
+    );
+    assert!(
+        MAX_PROCESS_EVENT_BYTES < 1_048_576,
+        "a process event fits one RPC frame"
+    );
+    assert!(
+        MAX_EFFECT_PAYLOAD_BYTES <= MAX_STATE_BYTES,
+        "effect payload is bounded well below one frame"
+    );
+    assert!(
+        MAX_SETTINGS_SNAPSHOT_BYTES < MAX_STATE_BYTES,
+        "settings snapshot fits one state-sized frame"
+    );
+    assert!(MAX_PTY_COLS >= 1 && MAX_PTY_ROWS >= 1, "PTY size nonzero");
+    assert!(MAX_MANIFEST_QUERIES > 0, "one query must be representable");
 };

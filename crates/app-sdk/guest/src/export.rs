@@ -31,3 +31,47 @@ macro_rules! export_viewer {
         };
     };
 }
+
+/// Exports the [`Runner`](crate::Runner) type `$runner` as the 1.1.0 runner
+/// world, including `state-delta`, `process-event`, and `query`.
+#[macro_export]
+macro_rules! export_runner_v1_1 {
+    ($runner:ty) => {
+        const _: () = {
+            type LatticeRunnerV1_1Export = $crate::__private::RunnerExportV1_1<$runner>;
+            $crate::__private::runner_v1_1::export_runner_v1_1_world!(
+                LatticeRunnerV1_1Export with_types_in $crate::__private::runner_v1_1
+            );
+        };
+    };
+}
+
+/// Alias of [`export_runner_v1_1!`].
+#[macro_export]
+macro_rules! export_runner_1_1 {
+    ($runner:ty) => {
+        $crate::export_runner_v1_1!($runner);
+    };
+}
+
+/// Exports the [`Viewer`](crate::Viewer) type `$viewer` as the 1.1.0 viewer
+/// world, including `settings-changed` and `query-result`.
+#[macro_export]
+macro_rules! export_viewer_v1_1 {
+    ($viewer:ty) => {
+        const _: () = {
+            type LatticeViewerV1_1Export = $crate::__private::ViewerExportV1_1<$viewer>;
+            $crate::__private::viewer_v1_1::export_viewer_v1_1_world!(
+                LatticeViewerV1_1Export with_types_in $crate::__private::viewer_v1_1
+            );
+        };
+    };
+}
+
+/// Alias of [`export_viewer_v1_1!`].
+#[macro_export]
+macro_rules! export_viewer_1_1 {
+    ($viewer:ty) => {
+        $crate::export_viewer_v1_1!($viewer);
+    };
+}

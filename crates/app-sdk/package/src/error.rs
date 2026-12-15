@@ -54,6 +54,47 @@ pub enum PackageError {
     /// `runner` `none` with an extension entry (EX-26).
     #[error("viewer-only package declares extensions")]
     ExtensionsWithoutRunner,
+    /// A capability section is invalid for the manifest `api` version
+    /// (MF-15, MF-26, MF-31).
+    #[error("capability section is invalid for this api version")]
+    CapabilitySection,
+    /// A spawn template violates PR-41 through PR-43.
+    #[error("invalid spawn template")]
+    InvalidSpawnTemplate,
+    /// A spawn template environment entry is malformed, reserved, or
+    /// unordered (PR-41, PR-42).
+    #[error("invalid spawn template environment")]
+    InvalidSpawnEnv,
+    /// Spawn templates are not sorted byte-wise by name (MF-24).
+    #[error("spawn templates are unsorted")]
+    UnsortedSpawnTemplates,
+    /// Two spawn templates share one name (MF-24).
+    #[error("duplicate spawn template name")]
+    DuplicateSpawnTemplate,
+    /// A setting schema violates ST-28, ST-31, or ST-32.
+    #[error("invalid setting schema")]
+    InvalidSettingSchema,
+    /// A setting schema default violates ST-12.
+    #[error("invalid setting default")]
+    InvalidSettingDefault,
+    /// Apps may not declare a `worker` scope setting (ST-33, ST-25).
+    #[error("app may not declare a worker-scope setting")]
+    SettingScopeNotAllowed,
+    /// Settings declarations are not sorted byte-wise by name (MF-25).
+    #[error("settings are unsorted")]
+    UnsortedSettings,
+    /// Two settings declarations share one name (MF-25).
+    #[error("duplicate setting name")]
+    DuplicateSetting,
+    /// A manifest query action name is malformed or over bound (MF-30).
+    #[error("invalid query action name")]
+    InvalidQuery,
+    /// Manifest queries are not sorted byte-wise (MF-30).
+    #[error("manifest queries are unsorted")]
+    UnsortedQueries,
+    /// Two manifest queries name one action (MF-30).
+    #[error("duplicate manifest query")]
+    DuplicateQuery,
 }
 
 impl PackageError {
@@ -75,6 +116,19 @@ impl PackageError {
             Self::UnsortedExtensions => "package.unsorted_extensions",
             Self::DuplicateExtension => "package.duplicate_extension",
             Self::ExtensionsWithoutRunner => "package.extensions_without_runner",
+            Self::CapabilitySection => "package.capability_section",
+            Self::InvalidSpawnTemplate => "package.invalid_spawn_template",
+            Self::InvalidSpawnEnv => "package.invalid_spawn_env",
+            Self::UnsortedSpawnTemplates => "package.unsorted_spawn_templates",
+            Self::DuplicateSpawnTemplate => "package.duplicate_spawn_template",
+            Self::InvalidSettingSchema => "package.invalid_setting_schema",
+            Self::InvalidSettingDefault => "package.invalid_setting_default",
+            Self::SettingScopeNotAllowed => "package.setting_scope_not_allowed",
+            Self::UnsortedSettings => "package.unsorted_settings",
+            Self::DuplicateSetting => "package.duplicate_setting",
+            Self::InvalidQuery => "package.invalid_query",
+            Self::UnsortedQueries => "package.unsorted_queries",
+            Self::DuplicateQuery => "package.duplicate_query",
         }
     }
 }

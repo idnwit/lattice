@@ -12,6 +12,7 @@ use lattice_wasm_engine::{
 use lattice_wasm_runtime::{Action, MAX_ERROR_BYTES, MAX_INTENT_BYTES, RenderEnv};
 
 const RUNNER: &[u8] = include_bytes!("../fixtures/bin/runner.component.wasm");
+const ADDITIVE_1_0: &[u8] = include_bytes!("../fixtures/bin/additive-viewer-1-0.component.wasm");
 const VIEWER: &[u8] = include_bytes!("../fixtures/bin/viewer.component.wasm");
 const IMPORTED: &[u8] = include_bytes!("../fixtures/bin/imported.component.wasm");
 const MISSING_STATE: &[u8] = include_bytes!("../fixtures/bin/missing-state.component.wasm");
@@ -19,7 +20,6 @@ const MISTYPED_STATE: &[u8] = include_bytes!("../fixtures/bin/mistyped-state.com
 const MISTYPED_VIEWER: &[u8] = include_bytes!("../fixtures/bin/mistyped-viewer.component.wasm");
 const MISTYPED_ACTION: &[u8] = include_bytes!("../fixtures/bin/mistyped-action.component.wasm");
 const MISTYPED_INTENT: &[u8] = include_bytes!("../fixtures/bin/mistyped-intent.component.wasm");
-const ADDITIVE_VIEWER: &[u8] = include_bytes!("../fixtures/bin/additive-viewer.component.wasm");
 
 fn engine() -> WasmEngine {
     WasmEngine::new(EngineLimits::default()).expect("engine with default limits")
@@ -548,14 +548,15 @@ fn runner_intent_requires_post_intent_state_and_boundary() {
 }
 
 #[test]
-fn additive_unknown_minor_export_is_ignored() {
+fn additive_1_0_unknown_export_is_ignored() {
     let engine = engine();
-    let mut instance = loaded_viewer(&engine, ADDITIVE_VIEWER);
+    let mut instance = loaded_viewer(&engine, ADDITIVE_1_0);
     let tree = instance.render(&render_env()).expect("render succeeds");
     assert_eq!(tree, b"tree:0123456789abcdef0123456789abcdef");
     let actions = instance.handle(b"event").expect("handle succeeds");
     assert_eq!(actions.len(), 1);
     assert_eq!(actions[0].method, "echo");
+    assert_eq!(actions[0].payload, b"event");
 }
 
 #[test]
