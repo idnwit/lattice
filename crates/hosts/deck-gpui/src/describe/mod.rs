@@ -10,4 +10,5 @@ pub(crate) mod notice;
 pub(crate) mod pane;
 pub(crate) mod project_create;
 pub(crate) mod projects;
+pub(crate) mod terminal;
 pub(crate) mod tree;

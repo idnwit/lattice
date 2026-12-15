@@ -2,7 +2,8 @@ use lattice_deck_model::{LinkPath, LinkState};
 
 use super::*;
 use crate::describe::glyph::GlyphShape;
-use crate::fixtures::{Fixture, demo_nodes, direct};
+use crate::describe::tree::NodeKind;
+use crate::fixtures::{Fixture, demo_nodes, direct, terminal_nodes};
 use crate::tokens::{color, state};
 
 fn ready() -> Fixture {
@@ -139,6 +140,38 @@ fn focus_and_notice_follow_the_model() {
         "link lost · 1 inputs not delivered · not resent"
     );
     assert_eq!(notice.labels, "increment");
+}
+
+#[test]
+fn terminal_pane_renders_the_v1_tree_and_keeps_state_placeholders() {
+    let mut fixture = Fixture::new(&[(0, Some("running"))]);
+    fixture.v1_tree(0, terminal_nodes());
+    let pane = describe_pane(&fixture.placement(0));
+    let PaneBody::Tree(nodes) = &pane.body else {
+        panic!("terminal tree renders: {:?}", pane.body);
+    };
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes[0].key, "terminal");
+    assert!(matches!(nodes[0].kind, NodeKind::Terminal(_)));
+    fixture
+        .model
+        .set_viewer_unavailable(&crate::fixtures::worker(), &crate::fixtures::iid(0), true)
+        .expect("known instance");
+    assert!(matches!(
+        describe_pane(&fixture.placement(0)).body,
+        PaneBody::Placeholder {
+            title: "Viewer unavailable",
+            ..
+        }
+    ));
+    fixture.incompatible(0);
+    assert!(matches!(
+        describe_pane(&fixture.placement(0)).body,
+        PaneBody::Placeholder {
+            title: "Unsupported UI version",
+            ..
+        }
+    ));
 }
 
 #[test]

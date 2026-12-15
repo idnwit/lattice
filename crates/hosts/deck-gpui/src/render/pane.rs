@@ -11,7 +11,7 @@ use crate::describe::notice::NoticeDesc;
 use crate::describe::pane::{HeaderDesc, PaneBody, PaneBorder, PaneDesc};
 use crate::render::Ui;
 use crate::render::style::{HAIRLINE, body, element_id, glyph, hrow, meta};
-use crate::render::tree::{SurfaceTarget, surface, surface_name};
+use crate::render::tree::{SurfaceTarget, pane_surface, surface_name};
 use crate::tokens::{color, focus, opacity, radius, row, space};
 
 /// One pane: state border, inset focus ring, header, notice, and content.
@@ -24,6 +24,7 @@ pub(crate) fn pane(desc: &PaneDesc, ui: &mut Ui) -> Stateful<Div> {
         instance: desc.instance.clone(),
         surface: ShellSurface::Main,
         placement: Some(desc.id.clone()),
+        focused: desc.focused,
     };
     let content = div()
         .flex()
@@ -35,7 +36,7 @@ pub(crate) fn pane(desc: &PaneDesc, ui: &mut Ui) -> Stateful<Div> {
             content.opacity(opacity::DISABLED_OPACITY)
         });
     let content = match &desc.body {
-        PaneBody::Tree(nodes) => content.child(surface(nodes, &target, ui)),
+        PaneBody::Tree(nodes) => content.child(pane_surface(nodes, &target, ui)),
         PaneBody::Placeholder { title, detail } => content.child(empty_state(title, detail)),
     };
     let ring = div()

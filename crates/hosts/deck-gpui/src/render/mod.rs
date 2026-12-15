@@ -8,6 +8,7 @@ mod pane;
 pub(crate) mod project_create;
 pub(crate) mod projects;
 mod style;
+mod terminal;
 mod tree;
 
 use gpui::{
