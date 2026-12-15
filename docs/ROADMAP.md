@@ -30,7 +30,7 @@ flowchart LR
 | R4 | UI platform and WASM-generated UI demo | done: view-tree and input contracts, WASM demo runner/viewer, worker app host and service, deck session bridge, and the GPUI deck binary landed |
 | R5 | WASM runtime, app runtime, and app SDK | done: WASM engine limits, package provisioning and cache, reconciled instance runtime, guest SDK, the test-only sample pane package, and the deck demo on the worker app runtime landed |
 | R6 | First complete deck-relay-worker PoC | done: relay, worker, deck harness, compose environment, projects and sessions, app picker, add-worker, restart proof, instance recovery, and local logs landed |
-| R9 | Pane and terminal app | todo (after R6) |
+| R9 | Pane and terminal app | done: pane model, terminal package, GridScreen and emulator, process daemon, client, and worker host wiring, WIT 1.1 and deck 1.1 viewers, GPUI terminal surface, and compose `latticed-proc` landed |
 | R7 | Worker stats app | todo (after R9) |
 | R8 | File manager app and remaining project operations | todo (after R7) |
 
@@ -265,13 +265,13 @@ Contract stack: [specs/core/06-system-model.md](specs/core/06-system-model.md), 
 
 | Step | Scope | Done when |
 |---|---|---|
-| R9.1 | Pane instance model | Pane activation, focus, reconciliation, and cardinality follow the app SDK contract |
-| R9.2 | Process capability | The worker owns process spawning, input, resize, exit, and lifecycle events |
-| R9.3 | Restart matrix | `latticed-proc`, `latticed`, runner, and worker restart behavior is implemented exactly as specified without claiming runner-private scrollback recovery that the specs do not define |
-| R9.4 | Sync journal resume | `GridScreen` state resumes through snapshot or bounded journal replay per sync |
-| R9.5 | Terminal grid model | Grid state, `GridPatch` operations, scrollback boundary, and cursor semantics are deterministic |
-| R9.6 | Terminal app | The terminal app composes process, grid, input, settings, and viewer contracts |
-| R9.7 | Shell workflow | Panes can host shells with correct input, output, resize, and close behavior |
+| R9.1 | Pane instance model | done: pane activation, focus, reconciliation, and cardinality follow the app SDK contract |
+| R9.2 | Process capability | done: the worker owns process spawning, input, resize, exit, and lifecycle events |
+| R9.3 | Restart matrix | done: `latticed-proc`, `latticed`, runner, and worker restart behavior matches the specs without runner-private scrollback recovery |
+| R9.4 | Sync journal resume | done: `GridScreen` state resumes through snapshot or bounded journal replay per sync |
+| R9.5 | Terminal grid model | done: grid state, `GridPatch` operations, scrollback boundary, and cursor semantics are deterministic |
+| R9.6 | Terminal app | done: the terminal app composes process, grid, input, settings, and viewer contracts |
+| R9.7 | Shell workflow | done: panes host shells with correct input, output, resize, and close behavior |
 
 Exit criteria:
 
@@ -280,6 +280,18 @@ Exit criteria:
 3. Resize and close propagate correctly.
 4. Restart and reconnect behavior matches the terminal, process, and system-model specs.
 5. A terminal workload such as a full-screen TUI renders without contract violations.
+
+Current state: done. On main, the pane model, built-in `dev.lattice.terminal` package, `lattice-terminal-grid`, `lattice-terminal-emulator`, the process wire, IPC, state, and sys crates plus the `latticed-proc` daemon, WIT 1.1 capability plumbing and manifest validation, the terminal runner and viewer guests, deck 1.1 viewer host/query/effects/settings wiring, the embedded terminal package and picker entry, and GPUI terminal rendering and input routing landed. The process client, daemon server library, and host crates, app-host and app-runtime daemon wiring, journal replay and restart/close/kill/detach/finish/placement-prune tests, and Docker Compose `latticed-proc` startup landed. Proof per exit criterion:
+
+1. `crates/hosts/app-runtime/tests/process_wiring.rs` `terminal_runs_through_daemon_events_input_resize_and_exit_prunes_placement` creates the terminal pane through `instance.create` on a connected worker, and `bins/deck/src/tests/app_picker.rs` `shipping_picker_entry_creates_a_terminal_instance` plus `bins/deck/src/tests.rs` `the_worker_pulls_the_embedded_terminal_package_from_the_deck` cover picker creation and package pull.
+2. `process_wiring.rs` drives paste input and PTY output through daemon process events into committed terminal state, and `crates/hosts/deck-gpui/src/tests/terminal.rs` covers key, paste, mouse, wheel, and focus routing (`terminal_widget_renders_focuses_and_emits_resize_before_later_input`, `terminal_keys_map_names_unicode_modifiers_and_repeat`); `crates/hosts/deck-session/tests/terminal_viewer.rs` `terminal_package_compiles_delivers_settings_and_renders_v1_terminal` renders the committed terminal state through the 1.1.0 viewer path.
+3. `process_wiring.rs` covers resize, shell exit placement pruning, explicit close, kill, and last-placement detach; `crates/hosts/workspace-owner/src/tests.rs` `remove_placements_prunes_every_reference_in_one_batch` covers placement pruning; `crates/hosts/app-host/tests/reconcile.rs` `im12_pane_instances_close_with_their_last_placement_and_keep_their_package` covers pane reconciliation and cardinality; and `crates/hosts/deck-gpui/src/tests/terminal.rs` covers measured resize and window resize.
+4. `process_wiring.rs` covers exact replay (`journal_replay_restores_exact_terminal_state_after_worker_restart`), trimmed replay to `degraded` (`trimmed_journal_replay_enters_degraded_after_running`), template mismatch (`replay_template_mismatch_fails_the_restored_instance`), and daemon loss (`process_daemon_loss_fails_process_instances_without_respawn`). `crates/hosts/proc/host/tests/replay.rs` and `snapshot.rs` cover replay mapping and snapshot races; `crates/hosts/app-host/tests/transactions.rs` `process_runner_trap_recovers_from_fresh_journal_replay_keeping_stream` covers live runner crash replay; `bins/latticed/tests/cli.rs` `a_missing_process_daemon_is_latticed_proc` covers startup failure; `crates/hosts/deck-session/tests/session.rs` `rebind_reopens_platform_streams_and_resumes_retained_replicas` covers retained sync replicas; `crates/apps/terminal-grid/tests/grid.rs` `domain_type_contract_and_registration` registers `GridScreen`; and `crates/sync/replica/tests/resync_converges.rs` `journal_resume_converges_without_snapshot` covers bounded journal resume.
+5. `crates/apps/terminal-emulator/tests/screen.rs` `full_screen_tui_script_renders_alt_and_status_line` covers full-screen output; `crates/apps/terminal-grid/tests/grid.rs` and `proptests.rs` cover canonical snapshots, patches, scroll cost, wide cells, and diff oracles; the `crates/apps/terminal-emulator/tests/` chunk, input, publication, scrollback, and proptests files cover chunk invariance, input encodings, publication holds, scrollback, and bounded state; `crates/hosts/deck-gpui/src/describe/terminal_tests.rs` and `crates/hosts/deck-gpui/src/view/terminal_input_tests.rs` cover widget description and input translation.
+
+Supporting R9 proof: `crates/apps/terminal/package/tests/package_artifact.rs` validates the authored manifest, committed package, and 1.1.0 compile; `crates/app-sdk/package/src/tests.rs`, `crates/app-sdk/package-build/src/tests.rs`, `crates/app-sdk/guest/src/tests.rs`, and `crates/app-sdk/wasm-runtime/src/tests.rs` cover manifest v1.1 fields, spawn/settings/query validation, and guest glue; `crates/hosts/wasm-engine/tests/capabilities_v1_1.rs` covers 1.1.0 grants, process host calls, settings/effects/query, and replay; `crates/hosts/deck-bridge/src/tests.rs` and `crates/hosts/deck-session/tests/viewer_query.rs` cover settings delivery, effect dispatch, query lifecycle, and failure policy; `crates/hosts/proc/state/tests/state.rs`, `crates/hosts/proc/ipc/tests/golden_v1.rs`, the `bins/latticed-proc/tests/` CLI, protocol, and process files, and `crates/hosts/proc/client/tests/client.rs` cover journals, golden IPC, daemon CLI, protocol, PTY processes, and client behavior; `crates/hosts/app-host/tests/transactions.rs` and `crates/hosts/app-runtime/tests/process_wiring.rs` cover query/process transactions, close/kill/finish, stalled input, and placement pruning.
+
+R9 scoped deferrals remain explicit: D60 shared-memory/`execve` in-place `latticed-proc` upgrade (LP-4, LP-9), post-R9 user-service registration and supervision (IU-20 to IU-28, LD-31), terminal copy selection and the interactive `write_clipboard` copy path (EF-29, EF-30), the settings screen and deck-local setting override writer (ST-35, ST-36), terminal emulator checkpointing (terminal shell rule 6, PR-55), the macOS process adapter (LP-2), and remote worker-log retrieval (SM-23). Live runner crash replay is covered by `crates/hosts/app-host/tests/transactions.rs` and `crates/hosts/app-runtime/tests/process_wiring.rs`. The Docker Compose smoke check (`docker/dev.sh smoke`) was not executed in this environment; The worker service starts `latticed-proc serve` before `latticed`.
 
 ## R7 — Worker stats app
 

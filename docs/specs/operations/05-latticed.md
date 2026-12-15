@@ -55,9 +55,9 @@ sequenceDiagram
 | instance creation-fact store | app SDK instance recovery spec | durable, atomic per PAIR-18 |
 | `packages/` | package cache of the app SDK package provisioning spec | durable |
 | worker KV store | app SDK key-value spec | durable; TBD: which file layout and write atomicity? |
-| instance state | app SDK instance recovery spec | memory only in R6; journal-rebuilt in R9 |
+| instance state | app SDK instance recovery spec | memory only in R6; process-using instances journal-rebuilt in R9 |
 | sync journals and snapshots | SP-88 of [../core/04-sync-resume.md](../core/04-sync-resume.md) | memory only |
-| `run/` runtime dir when `XDG_RUNTIME_DIR` is unset | [07-latticed-proc.md](07-latticed-proc.md) | process-daemon socket only |
+| `run/` runtime dir when `XDG_RUNTIME_DIR` is unset or not absolute | [07-latticed-proc.md](07-latticed-proc.md) | process-daemon socket only |
 
 - LD-14: A `latticed` restart serves every stream under a fresh incarnation, so each deck replica receives a snapshot (SP-64).
 - LD-15: Durable stores load before the daemon accepts any connection.
