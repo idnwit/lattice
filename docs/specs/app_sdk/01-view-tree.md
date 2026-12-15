@@ -48,30 +48,33 @@ The exact shape-diff algorithm and its action table live in [01-view-tree-encodi
 | `Input` | One-line input that submits and clears | placeholder text, enabled flag |
 
 - VT-10: Widget enums and input events append new variants only, and existing variant indexes never change.
-- VT-11: Planned additions include `Lines`, `Terminal`, list, table, markdown, diff, toggle, chart, image, media, and browser, none serialized in v0.
+- VT-11: Planned additions include list, table, markdown, diff, toggle, chart, image, media, and browser, none serialized in v0.
 - VT-26: The v0 serialized schema covers exactly `Column`, `Row`, `Text`, `Button`, and `Input` per [01-view-tree-encoding.md](01-view-tree-encoding.md).
 - VT-27: Version declaration, acceptance ranges, and fail-closed behavior follow [01-view-tree-encoding.md](01-view-tree-encoding.md).
 
-## Text runs, tones, and monospace cells (later vocabulary)
+## Widget vocabulary v1
 
-This section is a draft future contract for later rich-text widgets; it is not serialized or required in vocabulary v0.
+Vocabulary v1 appends `Lines`, `Terminal`, and `HostView`; exact schemas, monospace cell model, rendering, input, and bounds live in [01-view-tree-v1.md](01-view-tree-v1.md).
+
+| Widget | Purpose | Key properties |
+|---|---|---|
+| `Lines` | Monospace styled rows | line runs |
+| `Terminal` | Focusable monospace terminal grid | geometry, line runs, cursor, font size |
+| `HostView` | Native host-rendered view | host-view envelope |
+
+Vocabulary v1 composes the v0 schema append-only, and v0 trees and packages remain valid unchanged.
+
+## Text runs, tones, and monospace cells (v1 vocabulary)
+
+Exact v1 run, tone, glyph-width, and cell rules live in [01-view-tree-v1.md](01-view-tree-v1.md).
 
 - VT-12: A run has text, a tone, optional background tone, and style flags `bold`, `dim`, `italic`, `underline`.
 - VT-13: Tones are design-token roles, and `Rgb` applies only to data-derived terminal colors, never product colors.
+- VT-14: Monospace rows keep the grid of the monospace cell model, not proportional text.
 
-| Glyph class | Cells |
-|---|---:|
-| Private Use Area prompt glyph from bundled font | 1 |
-| Wide glyph, including CJK and emoji | 2 |
-| Other non-ASCII glyph | 1 |
-| Combining mark | Stays with base glyph |
+## Host views (v1 vocabulary)
 
-- VT-14: Monospace rows keep this grid, matching terminal-grid rendering rather than proportional text.
-- TBD: Which exact Unicode width tables and emoji sequences apply?
-
-## Host views (later vocabulary)
-
-This section is a draft future contract for later host-view widgets; it is not serialized or required in vocabulary v0.
+The host-view envelope and its v1 bounds live in [01-view-tree-v1.md](01-view-tree-v1.md).
 
 - VT-15: The viewer emits serializable data only and never receives native handles, file descriptors, browser objects, or media frames.
 - VT-16: Host views compose inside the normal tree, and their input events travel through the typed input-event contract.
@@ -89,7 +92,7 @@ This section is a draft future contract for later host-view widgets; it is not s
 - VT-20: `FileRef` follows the current file version, and the host reloads when the etag changes.
 - VT-21: The browser page keeps a real localhost origin where supported, and storage never crosses views, workers, or instances.
 - VT-22: The platform injects no secrets into browser paths, and an app that spawns an authenticated service owns its tokens itself, which a runner may generate in app code.
-- TBD: Which formats and byte limits apply, what browser controls exist, and which host-view state survives reconciliation?
+- TBD: Which host-view formats and kind payload schemas apply, and what browser controls exist?
 
 ## Viewer attachment
 
@@ -105,7 +108,6 @@ This section is a draft future contract for later host-view widgets; it is not s
 
 ## Open questions
 
-- TBD: What is the host-view envelope schema?
 - TBD: How are accessibility labels and roles expressed for widgets and host views?
 - TBD: How does a viewer request focus, selection, or scroll restoration, and are layout constraints widget properties or a separate type?
 - TBD: Which host views are interactive, what events do they emit, and can they be captured, copied, printed, or opened externally?
