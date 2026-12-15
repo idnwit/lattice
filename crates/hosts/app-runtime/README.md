@@ -160,9 +160,11 @@ flowchart LR
 
 - Each package is decoded and compiled once while it stays available.
 - Version 1.1.0 runner packages use manifest-derived `RunnerGrants` per WR-68.
-  The daemon-backed process port and deck production 1.1.0 viewer wiring are
-  deferred to the dedicated host-wiring slices; this slice uses
-  `UnavailableProcessHost` fail-closed until the port lands.
+  When `attach_proc_daemon` (or `attach_proc_socket`) connected the worker to
+  `latticed-proc`, each wired 1.1.0 runner gets a per-instance
+  `DaemonProcessHost` over a local daemon connection; without a daemon it
+  keeps `UnavailableProcessHost` fail-closed. Deck production 1.1.0 viewer
+  wiring remains a separate slice.
 - Selection among the wired packages is PP-17 through PP-19; the selected
   set is what `pkg.get` also serves (PP-50).
 - Each scoped start or replace draws a fresh state-stream incarnation from
@@ -198,6 +200,42 @@ where
 ```
 
 ## Tests
+
+## Process wiring
+
+`attach_proc_daemon(data_dir)` resolves the LP-8 socket, connects with the
+`Hello` handshake, reads retained journal snapshots, installs them as
+`ProcessRecovery` values on the host, and wires the daemon process host into
+future runner instantiations (LD-28). `attach_proc_socket(recovery)` is the
+explicit-socket form.
+
+`pump` drains bounded process messages from bounded subscription threads,
+delivers each `Entry` or `Gap` to `AppHost::handle_process_event`, starts
+asynchronous close/wait/drop workers for committed runner `finish`, prunes
+workspace placements after the close completes, and subscribes every live
+process-using instance journal from offset 0 (or the snapshot end offset
+after replay). Explicit close, kill, detach, and reconcile stop route through
+daemon close/wait/drop; on daemon loss pending and active closes finish
+locally and still prune placements (IDR-27, PR-29, PR-30). A kill requested
+while a graceful close worker is active escalates the same worker's daemon
+close mode rather than starting a second worker (PR-31). A subscription
+disconnect pings the control connection before marking process instances
+`failed` with no auto-respawn (IDR-27, LD-29). `ready()` waits on the same
+bounded process message channel beside package, app, workspace, and project
+wakeups.
+
+`pump` enqueues process messages already available from the shared
+`ProcService` channel before `AppService::pump` collects that pump's
+intents; events preserve journal `seq` order and share each instance's
+bounded `PROC_HOST_QUEUE_LEN` FIFO with intents (WH-54, PR-54). A full
+instance queue pauses reading the shared proc channel, so messages for other
+instances queued behind it wait for a later pump after that queue drains.
+
+`tests/process_wiring.rs` runs a real in-process `latticed-proc` daemon and
+the committed terminal package: PTY output into committed state, input and
+resize, signal delivery, exit finish with placement removal and journal drop,
+exact and degraded journal replay across a worker restart, template mismatch
+failure, and daemon-loss failure.
 
 `tests/` runs a real `lattice-deck-session` deck against the runtime over a
 `lattice-reliable-memory` pair, with the committed demo and the test-only

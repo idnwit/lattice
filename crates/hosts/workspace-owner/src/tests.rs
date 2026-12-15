@@ -572,3 +572,42 @@ fn allocation_never_reuses_a_loaded_id_even_at_a_colliding_epoch() {
     };
     assert_eq!(sessions.len(), 2, "case=both sessions");
 }
+
+// WSPC-43, WSPC-44: removing all placements of one instance across tabs is
+// one atomic delta batch that leaves other placements intact.
+#[test]
+fn remove_placements_prunes_every_reference_in_one_batch() {
+    let mut fx = Fixture::new();
+    let session = fx.session(PROJECT, "Build").expect("session");
+    let first = fx.tab(&session, "A").expect("tab a");
+    let second = fx.tab(&session, "B").expect("tab b");
+    fx.attach(&first, PANE).expect("place one");
+    fx.attach(&second, PANE).expect("place second");
+    let tip = fx.tip();
+    let instance = InstanceId::new(PANE).expect("iid");
+    let Fixture { core, owner, .. } = &mut fx;
+    let removed = core
+        .remove_placements(&instance, |batch: &Batch, next: &Node| {
+            assert!(validate_workspace_v1(next), "case=valid-next");
+            owner.apply(WORKSPACE_STREAM, batch)
+        })
+        .expect("commit");
+    assert!(removed, "case=removed");
+    assert_eq!(fx.tip() - tip, 1, "case=one-batch");
+    assert!(!fx.core.attaches(&instance), "case=target-gone");
+    let Node::Object(root) = fx.core.root() else {
+        panic!("case=root object");
+    };
+    assert!(
+        matches!(root.fields.get("sessions"), Some(Node::List(list)) if list.len() == 1),
+        "case=session-and-tabs-kept"
+    );
+    let Fixture { core, owner, .. } = &mut fx;
+    let again = core
+        .remove_placements(&instance, |batch: &Batch, _next: &Node| {
+            owner.apply(WORKSPACE_STREAM, batch)
+        })
+        .expect("commit");
+    assert!(!again, "case=idempotent-when-absent");
+    assert_eq!(fx.tip() - tip, 1, "case=no-empty-batch");
+}

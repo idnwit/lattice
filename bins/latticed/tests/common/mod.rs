@@ -6,7 +6,9 @@
 )]
 
 use std::io::Read as _;
+use std::io::Write as _;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::thread;
@@ -14,6 +16,8 @@ use std::time::{Duration, Instant};
 
 use lattice_link_contract::{Chain, NodeId, PeerAddr};
 use lattice_pairing::{Config, PeerPin, Role, load_or_create_identity, save_config};
+use lattice_proc_ipc::{ErrorCode, Reply, Request, decode_request, encode_reply};
+use lattice_proc_wire::FrameDecoder;
 
 /// Hang backstop for one process or network step, not a latency bound.
 pub(crate) const DEADLINE: Duration = Duration::from_secs(20);
@@ -73,7 +77,65 @@ pub(crate) fn seed_projects(dir: &Path, folder: &Path) {
 pub(crate) fn latticed() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_latticed"));
     command.env_remove("LATTICE_DATA_DIR");
+    command.env_remove("XDG_RUNTIME_DIR");
     command
+}
+
+/// One fake `latticed-proc` listener on `<dir>/run/proc.sock` answering the
+/// startup `Hello` and `List` requests of `latticed` (LD-28).
+pub(crate) struct FakeProc {
+    _path: PathBuf,
+}
+
+pub(crate) fn fake_proc(dir: &Path) -> FakeProc {
+    let runtime = dir.join("run");
+    std::fs::create_dir_all(&runtime).expect("runtime dir");
+    let path = runtime.join("proc.sock");
+    let listener = UnixListener::bind(&path).expect("bind fake proc socket");
+    thread::spawn(move || {
+        while let Ok((stream, _)) = listener.accept() {
+            thread::spawn(move || serve_fake_proc(stream));
+        }
+    });
+    FakeProc { _path: path }
+}
+
+fn serve_fake_proc(mut stream: UnixStream) {
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("timeout");
+    let mut decoder = FrameDecoder::new();
+    let mut buf = [0_u8; 4096];
+    loop {
+        loop {
+            match decoder.next_frame() {
+                Ok(Some(frame)) => {
+                    let reply = match decode_request(&frame) {
+                        Ok(Some(Request::Hello { .. })) => Reply::Hello {
+                            version: 1,
+                            features: 0,
+                        },
+                        Ok(Some(Request::List)) => Reply::Journals(Vec::new()),
+                        _ => Reply::Error {
+                            code: ErrorCode::Unsupported,
+                            msg: "proc.unsupported".to_owned(),
+                        },
+                    };
+                    let mut wire = Vec::new();
+                    encode_reply(&reply, &mut wire).expect("encode fake reply");
+                    if stream.write_all(&wire).is_err() {
+                        return;
+                    }
+                }
+                Ok(None) => break,
+                Err(_) => return,
+            }
+        }
+        match stream.read(&mut buf) {
+            Ok(0) | Err(_) => return,
+            Ok(n) => decoder.push(&buf[..n]),
+        }
+    }
 }
 
 /// Runs `latticed` with `args` to completion.

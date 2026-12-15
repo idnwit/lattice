@@ -172,6 +172,11 @@ pub(crate) fn settle<E>(
     let Some(iid) = finish else {
         return routed;
     };
+    if host.pane_instance_uses_process(iid.as_str()) {
+        // Process-using closes wait for the runtime's daemon close/wait/drop
+        // before finish_close removes the directory record (PR-29, PR-30).
+        return routed;
+    }
     // The answer already went out; a failed removal commit queues the
     // pending close on the host for the runtime to retry.
     drop(host.finish_close(&iid));

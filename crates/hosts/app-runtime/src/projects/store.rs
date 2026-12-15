@@ -137,6 +137,22 @@ impl ProjectStore {
         &self.ids
     }
 
+    /// The bound folder paths keyed by project id encoding (PR-10).
+    pub(crate) fn folders(&self) -> BTreeMap<String, String> {
+        let mut folders = BTreeMap::new();
+        let Node::Map(entries) = &self.tree else {
+            return folders;
+        };
+        for (id, record) in entries {
+            if let Node::Object(object) = record
+                && let Some(Node::String(folder)) = object.fields.get("folder")
+            {
+                folders.insert(id.clone(), folder.clone());
+            }
+        }
+        folders
+    }
+
     /// The record count (PJ-23, row 7 of PJR-9).
     pub(crate) fn len(&self) -> usize {
         self.ids.len()

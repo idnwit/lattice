@@ -1,4 +1,4 @@
-exports = ["wire", "ipc", "state", "sys"]
+exports = ["wire", "ipc", "state", "sys", "client", "host", "daemon"]
 [[brick]]
 name = "wire"
 members = ["path:wire/"]
@@ -19,6 +19,21 @@ name = "sys"
 members = ["path:sys/"]
 desc = "Safe OS boundary: PTY spawn and I/O, process reaping and signaling, subreaper, session scan, Unix sockets"
 
+[[brick]]
+name = "client"
+members = ["path:client/"]
+desc = "Bounded Unix-socket client and subscription reader for the latticed-proc protocol"
+
+[[brick]]
+name = "host"
+members = ["path:host/"]
+desc = "Daemon-backed process host port, journal subscriptions, and process recovery snapshots"
+
+[[brick]]
+name = "daemon"
+members = ["path:daemon/"]
+desc = "Reusable local process daemon server loop over proc state, IPC, and the safe OS boundary"
+
 [[rule]]
 from = "ipc"
 to = "wire"
@@ -33,6 +48,61 @@ kinds = ["uses"]
 scope = "all"
 reason = "state stores canonical journal records and journal/process tables over IPC value types"
 
+[[rule]]
+from = "client"
+to = "ipc"
+kinds = ["uses"]
+reason = "client encodes and decodes v1 requests and replies through proc-ipc"
+
+[[rule]]
+from = "client"
+to = "wire"
+kinds = ["uses"]
+reason = "client splits and frames bytes with the TLV frame codec"
+
+[[rule]]
+from = "host"
+to = "client"
+kinds = ["uses"]
+reason = "daemon process host drives the proc client"
+
+[[rule]]
+from = "host"
+to = "ipc"
+kinds = ["uses"]
+reason = "daemon process host builds spawn and journal records from ipc types"
+
+[[rule]]
+from = "daemon"
+to = "ipc"
+kinds = ["uses"]
+reason = "the daemon server decodes requests and encodes replies through proc-ipc"
+
+[[rule]]
+from = "daemon"
+to = "state"
+kinds = ["uses"]
+reason = "the daemon server owns one sans-IO ProcCore"
+
+[[rule]]
+from = "daemon"
+to = "sys"
+kinds = ["uses"]
+reason = "the daemon server polls sockets, PTYs, signals, and reaps children through proc-sys"
+
+[[rule]]
+from = "daemon"
+to = "wire"
+kinds = ["uses"]
+reason = "the daemon server frames client traffic with the wire codec"
+
+[[rule]]
+from = "host"
+to = "wire"
+kinds = ["uses"]
+scope = "test"
+reason = "process host replay tests frame a fake daemon handshake with the wire decoder"
+
 [[link]]
 from = "ipc"
 to = "wire"
@@ -46,3 +116,58 @@ to = "ipc"
 kinds = ["uses"]
 scope = "all"
 reason = "ProcCore exposes JournalInfo, ProcessInfo, SpawnSpec, and canonical record values"
+
+[[link]]
+from = "client"
+to = "ipc"
+kinds = ["uses"]
+reason = "ProcClient and ProcSubscription exchange typed Request and Reply values"
+
+[[link]]
+from = "client"
+to = "wire"
+kinds = ["uses"]
+reason = "subscription buffering uses the incremental FrameDecoder"
+
+[[link]]
+from = "host"
+to = "client"
+kinds = ["uses"]
+reason = "DaemonProcessHost and ProcService use ProcClient and ProcSubscription"
+
+[[link]]
+from = "host"
+to = "ipc"
+kinds = ["uses"]
+reason = "DaemonProcessHost encodes spawn specs and process recovery records"
+
+[[link]]
+from = "daemon"
+to = "ipc"
+kinds = ["uses"]
+reason = "Server dispatches typed Request and Reply values"
+
+[[link]]
+from = "daemon"
+to = "state"
+kinds = ["uses"]
+reason = "Server applies journal, process, trim, and close operations to ProcCore"
+
+[[link]]
+from = "daemon"
+to = "sys"
+kinds = ["uses"]
+reason = "Server waits on sockets and PTYs and spawns and signals children"
+
+[[link]]
+from = "daemon"
+to = "wire"
+kinds = ["uses"]
+reason = "Client frames use FrameDecoder and FrameError"
+
+[[link]]
+from = "host"
+to = "wire"
+kinds = ["uses"]
+scope = "test"
+reason = "DaemonProcessHost replay tests decode fake daemon frames"

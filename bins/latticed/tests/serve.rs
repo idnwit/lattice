@@ -14,8 +14,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use common::{
-    DEADLINE, Daemon, STORED, deck_config, free_port, identity, loopback, seed_projects,
-    worker_config,
+    DEADLINE, Daemon, FakeProc, STORED, deck_config, fake_proc, free_port, identity, loopback,
+    seed_projects, worker_config,
 };
 use lattice_app_package::{InventoryRequest, METHOD_INVENTORY, Package};
 use lattice_deck_session::DeckPackages;
@@ -42,6 +42,7 @@ struct Setup {
     deck_dir: tempfile::TempDir,
     worker: NodeId,
     port: u16,
+    _proc: FakeProc,
 }
 
 fn setup() -> Setup {
@@ -53,11 +54,13 @@ fn setup() -> Setup {
     worker_config(worker_dir.path(), port, &[deck]);
     deck_config(deck_dir.path(), worker, port);
     seed_projects(worker_dir.path(), worker_dir.path());
+    let proc = fake_proc(worker_dir.path());
     Setup {
         worker_dir,
         deck_dir,
         worker,
         port,
+        _proc: proc,
     }
 }
 

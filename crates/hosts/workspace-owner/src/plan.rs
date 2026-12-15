@@ -170,7 +170,7 @@ fn append<T>(list: &[T], node: Node) -> Result<Op, WorkspaceError> {
     })
 }
 
-fn placements_path((s, t): TabAt) -> Result<Path, WorkspaceError> {
+pub(crate) fn placements_path((s, t): TabAt) -> Result<Path, WorkspaceError> {
     Ok(Path::new(vec![
         Segment::key("sessions"),
         index(s)?,
@@ -186,6 +186,6 @@ fn index(value: usize) -> Result<Segment, WorkspaceError> {
 
 /// A list position on the wire; the WSPC bounds keep every one far below
 /// `u32::MAX`.
-fn position(value: usize) -> Result<u32, WorkspaceError> {
+pub(crate) fn position(value: usize) -> Result<u32, WorkspaceError> {
     u32::try_from(value).map_err(|_| WorkspaceError::BoundsExceeded)
 }

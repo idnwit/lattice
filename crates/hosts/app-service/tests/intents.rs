@@ -54,6 +54,8 @@ fn demo_host() -> AppHost {
         schema_version: SCHEMA_VERSION,
         registry: demo_registry,
         runner_factory: Arc::new(runner),
+        process_using: false,
+        queries: Vec::new(),
     })
     .expect("package");
     host

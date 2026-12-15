@@ -65,7 +65,13 @@ fn init_log(data_dir: &Path) -> Result<LogGuard, DaemonError> {
 /// The node starts from step 1's `config` snapshot (LD-5).
 fn start_and_serve(data_dir: &Path, config: Config, bind: SocketAddr) -> Result<(), DaemonError> {
     let relay = config.relay().is_some();
-    let runtime = open_runtime(data_dir, &config)?;
+    let mut runtime = open_runtime(data_dir, &config)?;
+    runtime
+        .attach_proc_daemon(data_dir)
+        .map_err(|error| match error {
+            RuntimeError::Proc(message) => DaemonError::proc(message),
+            other => runtime_error(other),
+        })?;
     let executor = tokio::runtime::Builder::new_current_thread()
         .enable_io()
         .enable_time()
@@ -144,6 +150,7 @@ fn runtime_error(error: RuntimeError) -> DaemonError {
     let message = format!("{}: {error}", error.code());
     match error {
         RuntimeError::WorkspaceTree => DaemonError::store(message),
+        RuntimeError::Proc(_) => DaemonError::proc(message),
         _ => DaemonError::io(message),
     }
 }

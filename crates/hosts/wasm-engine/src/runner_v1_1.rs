@@ -122,6 +122,12 @@ impl RunnerInstanceV1_1 {
         self.order.stage()
     }
 
+    /// Consumes whether the last committed process transaction requested
+    /// instance finish (PR-50, WH-57).
+    pub fn take_finish_committed(&mut self) -> bool {
+        self.store.data_mut().take_process_finish()
+    }
+
     /// Invokes 1.1.0 runner `init` with schema/ABI v1 zero parameters.
     ///
     /// # Errors

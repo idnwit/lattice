@@ -1,9 +1,12 @@
 //! The single-owner worker app service.
 
+use std::collections::{BTreeMap, VecDeque};
+
 use lattice_app_host::AppHost;
 use lattice_reliable_contract::{ReliableRecvStream, ReliableSendStream};
 use lattice_rpc::{Channel, MethodRouter};
 use lattice_sync_channel::{OwnerChannel, OwnerPump, OwnerRouter, SyncChannelError};
+use lattice_wasm_runtime::{PROC_HOST_QUEUE_LEN, ProcessEvent, parse_app_intent_method};
 use tokio::sync::mpsc;
 
 use crate::instance::{
@@ -16,6 +19,8 @@ use crate::intent::{APP_INTENT_QUEUE_LEN, IntentRequest, register_handler};
 pub struct ServicePump {
     /// Intent calls answered or reset.
     pub intents: usize,
+    /// Process events delivered to runners.
+    pub process_events: usize,
     /// `instance.create` and `instance.close` calls answered or reset.
     pub instance_calls: usize,
     /// Inbound sync channel events handed to the owner engine.
@@ -31,11 +36,18 @@ impl ServicePump {
     }
 }
 
-/// Worker binding of one [`AppHost`] to app intent RPC and sync channels.
+/// One queued per-instance transaction (WH-54).
+enum WorkItem {
+    Intent(IntentRequest),
+    Process(ProcessEvent),
+}
+
+/// Worker binding of one [`AppHost`] to app intent RPC, process events, and
+/// sync channels.
 ///
-/// One owner thread or task holds the service and calls [`Self::pump`] after
-/// [`Self::ready`] resolves or after local host mutation. RPC handlers and
-/// sync channel drivers reach it only through bounded queues.
+/// Intents and journal process events share one bounded per-instance FIFO
+/// (`PROC_HOST_QUEUE_LEN`). A full queue resets a new intent as unserved and
+/// pauses process journal reads (WH-54).
 pub struct AppService {
     host: AppHost,
     router: OwnerRouter,
@@ -45,6 +57,8 @@ pub struct AppService {
     instance_calls: mpsc::Receiver<InstanceRequest>,
     instance_sender: mpsc::Sender<InstanceRequest>,
     pending_instance: Option<InstanceRequest>,
+    work: BTreeMap<String, VecDeque<WorkItem>>,
+    work_ready: VecDeque<String>,
     entropy: Entropy,
 }
 
@@ -71,6 +85,8 @@ impl AppService {
             instance_calls,
             instance_sender,
             pending_instance: None,
+            work: BTreeMap::new(),
+            work_ready: VecDeque::new(),
             entropy,
         }
     }
@@ -90,9 +106,6 @@ impl AppService {
 
     /// Registers the `app` unary prefix, `instance.create`, and
     /// `instance.close` on `router`.
-    ///
-    /// Dispatch accepted calls through that router on any executor; each
-    /// handler awaits this service's answer.
     pub fn register<S>(&self, router: &mut MethodRouter<S>)
     where
         S: ReliableSendStream + 'static,
@@ -102,8 +115,6 @@ impl AppService {
     }
 
     /// Accepts one inbound sync channel and returns its explicit driver.
-    ///
-    /// The caller runs `serve()` on the executor of its choice.
     ///
     /// # Errors
     ///
@@ -120,12 +131,38 @@ impl AppService {
         self.router.accept_channel(self.host.owner_mut(), channel)
     }
 
-    /// Answers queued intents and routes sync traffic; never blocks.
+    /// Whether the per-instance queue for `iid` can accept one process event.
+    pub fn can_accept_process_event(&self, iid: &str) -> bool {
+        self.work
+            .get(iid)
+            .is_none_or(|queue| queue.len() < PROC_HOST_QUEUE_LEN)
+    }
+
+    /// Enqueues one journal process event behind any earlier work for `iid`
+    /// (WH-54). Callers check [`Self::can_accept_process_event`] first.
+    pub fn enqueue_process_event(&mut self, iid: String, event: ProcessEvent) {
+        if !self.can_accept_process_event(&iid) {
+            return;
+        }
+        self.push_work(iid, WorkItem::Process(event));
+    }
+
+    /// Routes owner outputs to sync channel queues without running new work.
     ///
-    /// Each intent commits inside the host before its answer (WH-39), and its
-    /// delta is routed to channel queues before the answer is released. At
-    /// most `APP_INTENT_QUEUE_LEN` intents are answered per pump; more stay
-    /// queued and keep [`Self::ready`] resolved.
+    /// # Errors
+    ///
+    /// A sync routing failure of [`OwnerRouter::pump`].
+    pub fn route_sync(&mut self) -> Result<(), SyncChannelError> {
+        self.router.pump(self.host.owner_mut())?;
+        Ok(())
+    }
+
+    /// Answers queued intents, process events, and instance calls, and routes
+    /// sync traffic; never blocks.
+    ///
+    /// Intents and process events are drained into bounded per-instance FIFO
+    /// queues and executed in queue order. At most
+    /// `APP_INTENT_QUEUE_LEN + PROC_HOST_QUEUE_LEN` work items run per pump.
     ///
     /// # Errors
     ///
@@ -133,19 +170,8 @@ impl AppService {
     pub fn pump(&mut self) -> Result<ServicePump, SyncChannelError> {
         let mut pump = ServicePump::default();
         pump.add_sync(self.router.pump(self.host.owner_mut())?);
-        while pump.intents < APP_INTENT_QUEUE_LEN {
-            let Some(request) = self.next_intent() else {
-                break;
-            };
-            let result = self
-                .host
-                .handle_intent_method(&request.method, &request.payload);
-            pump.add_sync(self.router.pump(self.host.owner_mut())?);
-            // A dropped receiver means the caller cancelled; the transaction
-            // and its commit stand (WH-41), so nothing is left to do.
-            drop(request.reply.send(result));
-            pump.intents = pump.intents.saturating_add(1);
-        }
+        self.collect_intents(&mut pump);
+        self.run_work(&mut pump)?;
         while pump.instance_calls < INSTANCE_RPC_QUEUE_LEN {
             let Some(request) = self.next_instance_call() else {
                 break;
@@ -154,6 +180,92 @@ impl AppService {
             pump.instance_calls = pump.instance_calls.saturating_add(1);
         }
         Ok(pump)
+    }
+
+    fn collect_intents(&mut self, pump: &mut ServicePump) {
+        let mut collected = 0_usize;
+        while collected < APP_INTENT_QUEUE_LEN {
+            let Some(request) = self.next_intent() else {
+                break;
+            };
+            collected = collected.saturating_add(1);
+            let iid = parse_app_intent_method(&request.method)
+                .ok()
+                .map(|parsed| parsed.iid.as_str().to_owned());
+            match iid {
+                Some(iid) if self.can_accept_process_event(&iid) => {
+                    self.push_work(iid, WorkItem::Intent(request));
+                }
+                _ => {
+                    drop(request.reply.send(None));
+                    pump.intents = pump.intents.saturating_add(1);
+                }
+            }
+        }
+    }
+
+    fn push_work(&mut self, iid: String, item: WorkItem) {
+        let queue = self.work.entry(iid.clone()).or_default();
+        let was_empty = queue.is_empty();
+        queue.push_back(item);
+        if was_empty {
+            self.work_ready.push_back(iid);
+        }
+    }
+
+    fn run_work(&mut self, pump: &mut ServicePump) -> Result<(), SyncChannelError> {
+        let mut budget = APP_INTENT_QUEUE_LEN.saturating_add(PROC_HOST_QUEUE_LEN);
+        while budget > 0 {
+            let Some((iid, item)) = self.pop_work() else {
+                break;
+            };
+            budget = budget.saturating_sub(1);
+            self.execute_work(&iid, item, pump)?;
+        }
+        Ok(())
+    }
+
+    fn pop_work(&mut self) -> Option<(String, WorkItem)> {
+        loop {
+            let iid = self.work_ready.pop_front()?;
+            let Some(queue) = self.work.get_mut(&iid) else {
+                continue;
+            };
+            let item = queue.pop_front();
+            if !queue.is_empty() {
+                self.work_ready.push_back(iid.clone());
+            } else {
+                self.work.remove(&iid);
+            }
+            if let Some(item) = item {
+                return Some((iid, item));
+            }
+        }
+    }
+
+    fn execute_work(
+        &mut self,
+        iid: &str,
+        item: WorkItem,
+        pump: &mut ServicePump,
+    ) -> Result<(), SyncChannelError> {
+        match item {
+            WorkItem::Intent(request) => {
+                let result = self
+                    .host
+                    .handle_app_call(&request.method, &request.payload)
+                    .map(bytes::Bytes::from);
+                pump.add_sync(self.router.pump(self.host.owner_mut())?);
+                drop(request.reply.send(result));
+                pump.intents = pump.intents.saturating_add(1);
+            }
+            WorkItem::Process(event) => {
+                let _outcome = self.host.handle_process_event(iid, &event);
+                pump.add_sync(self.router.pump(self.host.owner_mut())?);
+                pump.process_events = pump.process_events.saturating_add(1);
+            }
+        }
+        Ok(())
     }
 
     /// Answers one instance call after its commit is routed; see
@@ -170,11 +282,10 @@ impl AppService {
         })
     }
 
-    /// Resolves when [`Self::pump`] has work: a queued intent or sync event.
-    ///
-    /// Cancel-safe; local host mutation is the caller's own wakeup.
+    /// Resolves when [`Self::pump`] has work: queued intent, process event,
+    /// instance call, or sync event.
     pub async fn ready(&mut self) {
-        if self.pending.is_some() || self.pending_instance.is_some() {
+        if self.pending.is_some() || self.pending_instance.is_some() || !self.work_is_empty() {
             return;
         }
         tokio::select! {
@@ -184,6 +295,10 @@ impl AppService {
             request = self.instance_calls.recv() => self.pending_instance = request,
             () = self.router.ready() => {}
         }
+    }
+
+    fn work_is_empty(&self) -> bool {
+        self.work_ready.is_empty() && self.work.values().all(VecDeque::is_empty)
     }
 
     fn next_intent(&mut self) -> Option<IntentRequest> {

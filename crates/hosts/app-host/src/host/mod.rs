@@ -1,16 +1,22 @@
 //! Synchronous owner-centered app host.
 
+mod close;
+mod commit;
 mod directory;
 mod facts;
 mod intent;
+mod process;
+mod query;
 mod reconcile;
 mod recover;
 mod start;
 
+pub use process::ProcessEventOutcome;
 pub use reconcile::ActionOutcome;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroU64;
+use std::path::PathBuf;
 
 use lattice_sync_owner::{Owner, StreamSpec};
 use lattice_sync_state::{Batch, Node};
@@ -24,6 +30,7 @@ use crate::directory::InstancePhase;
 use crate::error::AppHostError;
 use crate::facts::{CreationFact, CreationFactSink};
 use crate::package::{AppPackage, DesiredPackage, validate_package};
+use crate::process::{PaneCloseMode, ProcessRecovery, ProcessRecoverySource};
 use crate::reconcile::{Desired, ProjectId};
 use crate::slot::{InstanceShape, InstanceSlot};
 use crate::status::InstanceStatus;
@@ -64,6 +71,18 @@ pub struct AppHost {
     pending_facts: BTreeMap<String, CreationFact>,
     /// Closes whose store write or directory commit failed and await retry.
     pending_closes: BTreeMap<String, PendingClose>,
+    /// Retained journal snapshots keyed by instance id at startup.
+    process_recoveries: BTreeMap<String, ProcessRecovery>,
+    /// Bound project folder paths keyed by project id encoding.
+    project_folders: BTreeMap<String, String>,
+    /// Platform-owned scratch root for worker-mode instance working dirs.
+    worker_scratch_root: Option<PathBuf>,
+    /// Closing process-using instances awaiting daemon close/wait/drop.
+    pending_proc_closes: VecDeque<(String, PaneCloseMode)>,
+    /// Removed instances whose workspace placements await pruning (WSPC-43).
+    pending_placement_prunes: BTreeSet<String>,
+    /// Fresh daemon journal snapshot source for live runner recovery.
+    recovery_source: Option<Box<dyn ProcessRecoverySource>>,
 }
 
 impl AppHost {
@@ -103,6 +122,12 @@ impl AppHost {
             fact_sink: None,
             pending_facts: BTreeMap::new(),
             pending_closes: BTreeMap::new(),
+            process_recoveries: BTreeMap::new(),
+            project_folders: BTreeMap::new(),
+            worker_scratch_root: None,
+            pending_proc_closes: VecDeque::new(),
+            pending_placement_prunes: BTreeSet::new(),
+            recovery_source: None,
         })
     }
 
@@ -143,10 +168,16 @@ impl AppHost {
             incarnation,
             InstanceShape::unreconciled_worker(),
             false,
+            package.process_using,
+            package.queries.clone(),
         )
     }
 
     /// Inserts a `starting` slot, commits it, and runs initialization.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal start path threads shape, persistence, process grant, and query metadata from three call sites"
+    )]
     pub(super) fn start_slot(
         &mut self,
         package: &AppPackage,
@@ -154,6 +185,8 @@ impl AppHost {
         incarnation: u64,
         shape: InstanceShape,
         persist_fact: bool,
+        process_using: bool,
+        queries: Vec<String>,
     ) -> Result<(), AppHostError> {
         if incarnation == 0 {
             return Err(AppHostError::Owner(
@@ -170,7 +203,7 @@ impl AppHost {
         if persist_fact {
             self.persist_added_fact(&key, &shape, package)?;
         }
-        self.insert_starting_slot(package, &key, shape, incarnation);
+        self.insert_starting_slot(package, &key, shape, incarnation, process_using, queries);
         if let Err(error) = self.commit_directory() {
             // No runner or stream exists yet; removing the slot keeps the
             // iid and capacity unconsumed, matching the unchanged directory.
@@ -180,7 +213,7 @@ impl AppHost {
             }
             return Err(AppHostError::Owner(error));
         }
-        self.run_initialization_attempts(&iid, package, incarnation, &key)
+        self.run_start_attempts(&iid, package, incarnation, &key)
     }
 
     /// Handles one platform intent method. `None` is the RPC reset outcome.

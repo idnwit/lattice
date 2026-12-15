@@ -51,6 +51,10 @@ pub enum AppHostError {
     /// Post-load recovery bytes differ from the committed input bytes (WH-4).
     #[error("post-load recovery state differs from committed state")]
     RecoveryMismatch,
+    /// A 1.1.0 `state-delta` batch is invalid or does not reproduce the
+    /// validated post-transaction state (WH-52).
+    #[error("runner state delta is invalid")]
+    InvalidStateDelta,
     /// A runner invocation or ordering hook failed.
     #[error("runner failure: {0}")]
     Runner(#[source] WasmEngineError),
@@ -73,6 +77,10 @@ pub enum AppHostError {
     /// A live pane-mode instance could not produce valid creation facts.
     #[error("invalid instance creation fact")]
     CreationFactInvalid,
+    /// No live process-daemon journal snapshot was available to recover a
+    /// process-using runner (IDR-28).
+    #[error("the process journal snapshot is unavailable")]
+    ProcessRecoveryUnavailable,
 }
 
 impl AppHostError {
@@ -85,13 +93,16 @@ impl AppHostError {
             Self::DuplicateInstance { .. } => "app_host.duplicate_instance",
             Self::UnknownInstance { .. } => "app_host.unknown_instance",
             Self::TooManyInstances => "app_host.too_many_instances",
-            Self::InvalidStateEncoding(_) | Self::RecoveryMismatch => "invalid-encoding",
+            Self::InvalidStateEncoding(_) | Self::RecoveryMismatch | Self::InvalidStateDelta => {
+                "invalid-encoding"
+            }
             Self::Runner(error) => error.code(),
             Self::Owner(error) => error.code(),
             Self::ReservedStream { .. } => "app_host.reserved_stream",
             Self::CreationStore => "app_host.creation_store",
             Self::CreationStoreRollback => "app_host.creation_store_rollback",
             Self::CreationFactInvalid => "app_host.invalid_creation_fact",
+            Self::ProcessRecoveryUnavailable => "app_host.process_recovery",
         }
     }
 
@@ -99,7 +110,9 @@ impl AppHostError {
     /// the consecutive runner failure count.
     pub(crate) fn charges_runner_failure(&self) -> bool {
         match self {
-            Self::InvalidStateEncoding(_) | Self::RecoveryMismatch => true,
+            Self::InvalidStateEncoding(_) | Self::RecoveryMismatch | Self::InvalidStateDelta => {
+                true
+            }
             Self::Runner(error) => error.failure_class().is_some(),
             Self::Owner(_)
             | Self::DuplicatePackage { .. }
@@ -111,7 +124,8 @@ impl AppHostError {
             | Self::ReservedStream { .. }
             | Self::CreationStore
             | Self::CreationStoreRollback
-            | Self::CreationFactInvalid => false,
+            | Self::CreationFactInvalid
+            | Self::ProcessRecoveryUnavailable => false,
         }
     }
 }

@@ -39,8 +39,9 @@ services:
   worker:
     <<: *node
     # LD-1: logs land in <data_dir>/logs/ (LG table).
+    # LP-43: start latticed-proc serve before latticed in the same container.
     command: >-
-      lattice-node-entry
+      lattice-node-entry --proc
       latticed --data-dir /var/lib/lattice
       run --bind ${LATTICE_WORKER_IP:?run through docker/dev.sh}:${LATTICE_WORKER_PORT:?run through docker/dev.sh}
     volumes:

@@ -62,12 +62,16 @@ impl AppHost {
                     params: fact.params().to_owned(),
                     reconciled: Some(package.id()),
                 };
+                let process_using = !package.manifest().spawn().is_empty();
+                let queries = package.manifest().queries().to_vec();
                 self.start_slot(
                     package.runtime(),
                     fact.iid().clone(),
                     incarnation.get(),
                     shape,
                     false,
+                    process_using,
+                    queries,
                 )
             }
             PaneRestore::Start { .. } | PaneRestore::Failed => self.restore_failed(fact),
@@ -183,6 +187,10 @@ impl AppHost {
                 runner: None,
                 committed_state: Vec::new(),
                 failure_count: 0,
+                process_using: false,
+                queries: Vec::new(),
+                closing_mode: None,
+                finish_requested: false,
             },
         );
         if let Err(error) = self.commit_directory() {

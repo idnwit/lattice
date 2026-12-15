@@ -1,0 +1,24 @@
+[package]
+name = "lattice-proc-host"
+description = "Daemon-backed process host port, journal subscriptions, and process recovery snapshots"
+readme = "README.md"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+lattice-proc-client.workspace = true
+lattice-proc-ipc.workspace = true
+lattice-wasm-engine.workspace = true
+lattice-wasm-runtime.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true }
+
+[dev-dependencies]
+lattice-proc-wire.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

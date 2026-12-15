@@ -10,7 +10,7 @@ Abstract: the first PoC runs relay, worker, and a Linux deck harness as Docker C
 | Service | Role | Notes |
 |---|---|---|
 | `relay` | Untrusted relay node | Runs the relay binary with bounded local state |
-| `worker` | Worker node | Runs the worker-side transport, RPC, sync, and app-runtime composition |
+| `worker` | Worker node | Runs `latticed-proc serve` before `latticed` (LP-43) with the worker-side transport, RPC, sync, and app-runtime composition |
 | `deck` | Linux deck harness | Runs deck pairing, transport, RPC, sync, UI shell, and app hosting. The UI is the GPUI deck `bins/deck` ([decisions.md](decisions.md), D67) |
 
 ## Filesystem layout
@@ -43,7 +43,7 @@ Abstract: the first PoC runs relay, worker, and a Linux deck harness as Docker C
 | Service | Command | Log directory |
 |---|---|---|
 | `relay` | `lattice-relay --listen <relay ip>:<port> --log-dir /var/lib/lattice/logs` | explicit `--log-dir` (RB-3) |
-| `worker` | `latticed --data-dir /var/lib/lattice run --bind <worker ip>:<port>` | `<data_dir>/logs/` (LG table) |
+| `worker` | `latticed-proc --data-dir /var/lib/lattice serve` then `latticed --data-dir /var/lib/lattice run --bind <worker ip>:<port>` | `<data_dir>/logs/` (LG table) |
 | `deck` | `lattice-deck --data-dir /var/lib/lattice` under Xvfb | `<data_dir>/logs/` (LG table) |
 
 The deck reads its relay from `[relay] addr` (DC-13) and dials every pinned worker, so it needs no other flag.
@@ -89,16 +89,16 @@ sequenceDiagram
 
 1. Remove the previous stack and its volumes, then start all services.
 2. Pair per the sequence above.
-3. Wait at most `SMOKE_START_TIMEOUT` until the last start or stop line of each log is a start line.
+3. Wait at most `SMOKE_START_TIMEOUT` until the last start or stop line of the relay and latticed logs is a start line.
 4. Stop the stack and require exit status zero for relay and worker (RB-15, LD-18).
-5. Require the last start or stop line of each persisted log to be a stop line (LG-4).
+5. Require the last start or stop line of the relay and latticed logs to be a stop line (LG-4); `latticed-proc.jsonl` is not gated (its background daemon stops with the worker container).
 6. Remove the stack and its volumes.
 
 | Constant | Meaning | Value |
 |---|---|---|
 | `SMOKE_START_TIMEOUT` | longest wait for the start log lines | code const |
 
-- DC-24: The smoke check gates on relay and worker only; deck checks are covered by the R6 GUI end-to-end tests.
+- DC-24: The smoke check gates on relay and worker only and ignores `latticed-proc.jsonl`; deck checks are covered by the R6 GUI end-to-end tests.
 - DC-29: The local Docker test setup builds the deck with `test-apps`, which embeds and offers `dev.lattice.sample`, while the shipping deck omits it (AP-2, AP-3).
 - DC-28: The worker's last start line carries `relay: true`, proving DC-20 reached the node.
 
@@ -113,7 +113,7 @@ sequenceDiagram
 
 ## Iteration loop
 
-1. Build the host binaries with Cargo: `cargo gc build --locked -p latticed -p lattice-relay -p lattice` and `cargo gc build --locked -p lattice-deck --features test-apps` (DC-29).
+1. Build the host binaries with Cargo: `cargo gc build --locked -p latticed -p latticed-proc -p lattice-relay -p lattice` and `cargo gc build --locked -p lattice-deck --features test-apps` (DC-29).
 2. Start or restart compose services.
 3. Run pairing and end-to-end tests against the compose network.
 4. Capture logs from each service's local structured log output.

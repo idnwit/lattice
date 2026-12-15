@@ -1,7 +1,6 @@
 use crate::args::ServeArgs;
 use crate::error::DaemonError;
 use crate::paths::{self, Paths};
-use crate::server::Server;
 use lattice_log::{LOG_DIR_NAME, LogGuard, Stderr};
 use lattice_proc_sys::StopSignals;
 use std::path::Path;
@@ -45,8 +44,6 @@ fn serve(paths: &Paths, stop: StopSignals) -> Result<(), DaemonError> {
     lattice_proc_sys::set_child_subreaper()
         .map_err(|error| DaemonError::sys(format!("child subreaper: {error}")))?;
     tracing::info!("latticed-proc started");
-    let mut server = Server::new(listener, stop);
-    server
-        .run()
+    lattice_proc_daemon::run_server(listener, stop)
         .map_err(|error| DaemonError::sys(format!("serve: {error}")))
 }

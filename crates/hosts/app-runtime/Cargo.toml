@@ -16,6 +16,9 @@ lattice-app-service.workspace = true
 lattice-link-contract.workspace = true
 lattice-package-cache.workspace = true
 lattice-package-service.workspace = true
+lattice-proc-host.workspace = true
+lattice-proc-ipc.workspace = true
+lattice-wasm-runtime.workspace = true
 lattice-reliable-contract.workspace = true
 lattice-rpc.workspace = true
 lattice-sync-channel.workspace = true
@@ -36,13 +39,16 @@ lattice-app-package-build.workspace = true
 lattice-deck-model.workspace = true
 lattice-deck-session.workspace = true
 lattice-demo-common.workspace = true
+lattice-proc-client.workspace = true
+lattice-proc-daemon.workspace = true
+lattice-terminal-common.workspace = true
+lattice-terminal-package.workspace = true
 lattice-demo-package.workspace = true
 lattice-input-events.workspace = true
 lattice-reliable-memory.workspace = true
 lattice-sample-package.workspace = true
 lattice-sync-replica.workspace = true
 lattice-view-tree.workspace = true
-lattice-wasm-runtime.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt"] }
 

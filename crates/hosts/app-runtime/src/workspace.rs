@@ -15,6 +15,17 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::workspace_store::WorkspaceStore;
 
+/// Result of one placement pruning attempt (WSPC-43).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PruneOutcome {
+    /// Placements were removed and committed.
+    Removed,
+    /// No placement referenced the instance.
+    Absent,
+    /// The durable write or stream commit failed; retry later.
+    Failed,
+}
+
 /// Capacity of the workspace call queue from RPC handlers to the owner.
 ///
 /// Worker-local backpressure bound, not a wire constant: a full queue makes
@@ -114,6 +125,27 @@ impl Workspace {
     /// Whether any placement of the workspace attaches `iid`.
     pub(crate) fn attaches(&self, iid: &lattice_workspace::InstanceId) -> bool {
         self.core.attaches(iid)
+    }
+
+    /// Removes every placement of `iid` in one durable delta batch
+    /// (WSPC-43, WSPC-44).
+    pub(crate) fn remove_placements(
+        &mut self,
+        host: &mut AppHost,
+        iid: &lattice_workspace::InstanceId,
+    ) -> PruneOutcome {
+        let store = self.store.clone();
+        match self.core.remove_placements(iid, |batch, next| {
+            if let Some(store) = &store {
+                store.write(next)?;
+            }
+            host.commit_platform_stream(WORKSPACE_STREAM, batch)
+                .map_err(std::io::Error::other)
+        }) {
+            Ok(true) => PruneOutcome::Removed,
+            Ok(false) => PruneOutcome::Absent,
+            Err(_) => PruneOutcome::Failed,
+        }
     }
 
     /// Registers every `workspace.*` method on `router`. A request that is

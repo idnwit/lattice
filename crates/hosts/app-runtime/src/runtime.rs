@@ -1,20 +1,23 @@
 //! The single-owner worker app runtime.
 
 mod construct;
+mod proc;
+mod proc_convert;
 mod recovery;
 mod retry;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::num::NonZeroU64;
 use std::time::{Duration, Instant};
 
-use lattice_app_host::{ActionOutcome, AppHost, CreationFact, ProjectId};
+use lattice_app_host::{ActionOutcome, AppHost, CreationFact, PaneCloseMode, ProjectId};
 use lattice_app_package::PackageId;
 use lattice_app_service::{AppService, Entropy, ServicePump};
 use lattice_link_contract::NodeId;
 use lattice_package_cache::{PackageCache, PackageStore};
 use lattice_package_service::{Fetch, PackageService, PkgPump, WorkerPackages};
+use lattice_proc_host::{ProcService, RecoverySnapshot};
 use lattice_reliable_contract::{ReliableConn, ReliableRecvStream, ReliableSendStream};
 use lattice_rpc::{Channel, MethodRouter, RpcConn};
 use lattice_sync_channel::{OwnerChannel, SyncChannelError};
@@ -79,6 +82,21 @@ pub struct WorkerRuntime<S> {
     pending_panes: Vec<CreationFact>,
     /// Whether the worker project set has been configured.
     projects_ready: bool,
+    /// Connected process daemon service, once attached at startup (LD-28).
+    proc: Option<ProcService>,
+    /// Retained journal snapshots read at startup for subscription offsets.
+    proc_snapshots: BTreeMap<String, RecoverySnapshot>,
+    /// Instance ids with an active live journal subscription.
+    proc_subscribed: BTreeSet<String>,
+    /// Closing instances whose asynchronous close/wait/drop worker is
+    /// running, with the requested mode.
+    proc_closing: BTreeMap<String, PaneCloseMode>,
+    /// Retry deadline for failed per-instance daemon closes.
+    proc_close_retry: RetryState,
+    /// Retry deadline for unavailable journal subscriptions.
+    subscription_retry: RetryState,
+    /// Retry deadline for failed placement pruning commits.
+    prune_retry: RetryState,
 }
 
 impl<S: PackageStore> WorkerRuntime<S> {
@@ -109,10 +127,18 @@ impl<S: PackageStore> WorkerRuntime<S> {
     ) -> Result<Self, RuntimeError> {
         let incarnation = fresh_incarnation(&mut self.entropy)?;
         let ids = store.ids().clone();
+        let folders = store.folders();
+        self.apps.host_mut().set_project_folders(folders);
         let records = Projects::new(self.apps.host_mut(), store, incarnation, probe, roots)?;
         self.project_records = Some(records);
         self.set_projects(ids);
         Ok(self)
+    }
+
+    /// Installs the bound project folder paths new pane instances use as
+    /// their default working directory (PR-10).
+    pub fn set_project_folders(&mut self, folders: BTreeMap<String, String>) {
+        self.apps.host_mut().set_project_folders(folders);
     }
 
     /// Replaces the worker project set that pane creation and project-mode
@@ -198,7 +224,12 @@ impl<S: PackageStore> WorkerRuntime<S> {
             None => 0,
         };
         let project_calls = created;
+        self.pump_proc_messages(now);
         let service = self.apps.pump();
+        self.start_pending_proc_closes(now);
+        self.sync_proc_subscriptions(now);
+        self.drain_placement_prunes(now);
+        let routed = self.apps.route_sync();
         if self.has_pending_closes() {
             if remaining_closes == 0 {
                 self.close_retry.defer(now);
@@ -208,11 +239,13 @@ impl<S: PackageStore> WorkerRuntime<S> {
         }
         let workspace_calls = settled.release();
         packages.fetch = carry_fetch(packages.fetch, &mut self.held_fetch, &service);
+        let service = service?;
+        routed?;
         Ok(RuntimePump {
             packages,
             reconciled,
             restored,
-            service: service?,
+            service,
             workspace_calls,
             project_calls,
         })
@@ -242,6 +275,9 @@ impl<S: PackageStore> WorkerRuntime<S> {
             self.reconcile_retry.next_at(),
             self.restore_retry.next_at(),
             self.close_retry.next_at(),
+            self.proc_close_retry.next_at(),
+            self.subscription_retry.next_at(),
+            self.prune_retry.next_at(),
         ]
         .into_iter()
         .flatten()
@@ -249,6 +285,13 @@ impl<S: PackageStore> WorkerRuntime<S> {
         let retry = async move {
             match next_at {
                 Some(at) => tokio::time::sleep_until(at.into()).await,
+                None => std::future::pending().await,
+            }
+        };
+        let proc = self.proc.as_mut();
+        let proc_ready = async move {
+            match proc {
+                Some(proc) => proc.ready().await,
                 None => std::future::pending().await,
             }
         };
@@ -264,6 +307,7 @@ impl<S: PackageStore> WorkerRuntime<S> {
             () = self.apps.ready() => {}
             () = self.workspace.ready() => {}
             () = project_records => {}
+            () = proc_ready => {}
             () = retry => {}
         }
     }

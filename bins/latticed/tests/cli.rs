@@ -7,7 +7,9 @@
 
 mod common;
 
-use common::{Daemon, exit_code, free_port, identity, loopback, run, seed_projects, worker_config};
+use common::{
+    Daemon, exit_code, fake_proc, free_port, identity, loopback, run, seed_projects, worker_config,
+};
 use lattice_pairing::{Config, Role, save_config};
 use std::net::UdpSocket;
 
@@ -119,6 +121,7 @@ fn config_failures_keep_their_pair_class_and_write_nothing() {
 fn a_corrupt_identity_is_identity_corrupt() {
     let dir = tempfile::tempdir().expect("dir");
     worker_config(dir.path(), free_port(), &[]);
+    let _proc = fake_proc(dir.path());
     let key = dir.path().join(lattice_pairing::IDENTITY_KEY_FILE);
     std::fs::write(&key, b"short").expect("write");
     set_owner_only(&key);
@@ -181,6 +184,7 @@ fn a_foreign_package_dir_is_latticed_store() {
 #[test]
 fn a_taken_port_is_latticed_bind() {
     let dir = tempfile::tempdir().expect("dir");
+    let _proc = fake_proc(dir.path());
     let taken = UdpSocket::bind(loopback(0)).expect("hold a port");
     let port = taken.local_addr().expect("addr").port();
     worker_config(dir.path(), port, &[]);
@@ -204,6 +208,7 @@ fn a_stop_signal_exits_zero_with_a_flushed_log() {
     worker_config(dir.path(), port, &[]);
     seed_projects(dir.path(), dir.path());
     identity(dir.path());
+    let _proc = fake_proc(dir.path());
     for (round, signal) in ["TERM", "INT"].into_iter().enumerate() {
         let daemon = Daemon::start(dir.path(), port);
         let (status, stdout, stderr) = daemon.stop(signal);
@@ -280,5 +285,19 @@ fn an_unresolvable_project_root_is_latticed_roots() {
         exit_code(&run_on(dir.path())),
         "latticed.roots",
         "case=missing root"
+    );
+}
+
+// LD-28, LP-8: an unreachable process daemon is latticed.proc at startup.
+#[test]
+fn a_missing_process_daemon_is_latticed_proc() {
+    let dir = tempfile::tempdir().expect("dir");
+    worker_config(dir.path(), free_port(), &[]);
+    seed_projects(dir.path(), dir.path());
+    identity(dir.path());
+    assert_eq!(
+        exit_code(&run_on(dir.path())),
+        "latticed.proc",
+        "case=missing"
     );
 }

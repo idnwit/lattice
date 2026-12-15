@@ -19,6 +19,15 @@ pub(crate) struct InstanceSlot {
     pub(crate) runner: Option<Box<dyn RunnerDriver>>,
     pub(crate) committed_state: Vec<u8>,
     pub(crate) failure_count: u32,
+    /// Whether the package declares spawn templates and receives the process
+    /// capability (WR-68).
+    pub(crate) process_using: bool,
+    /// Manifest-declared read-only query action names (WH-63).
+    pub(crate) queries: Vec<String>,
+    /// Daemon close mode requested for a closing process-using instance.
+    pub(crate) closing_mode: Option<crate::process::PaneCloseMode>,
+    /// A committed runner finish awaits its closing transition commits.
+    pub(crate) finish_requested: bool,
 }
 
 /// Mode, binding, and reconciliation identity of one instance.

@@ -25,11 +25,15 @@ sync channel driver, and calls `pump()` from the one owner loop.
   canonical `IntentResult` bytes; a host `None` resets the call (PM-9,
   WH-14). It also installs `instance.create` and `instance.close`.
 - `accept_sync(channel)` returns the explicit `OwnerChannel` driver.
-- `pump()` is synchronous and nonblocking: it routes sync events, then
-  answers up to `APP_INTENT_QUEUE_LEN` queued intents. Each commit happens
-  inside the host before its answer (WH-39), and its delta is routed to the
-  channel queues before the answer is released. The answer may still reach
-  the deck first (WH-44).
+- `pump()` is synchronous and nonblocking: it routes sync events, drains
+  up to `APP_INTENT_QUEUE_LEN` queued intents into their per-instance FIFOs,
+  then runs work round-robin per instance within `APP_INTENT_QUEUE_LEN +
+  PROC_HOST_QUEUE_LEN` items. Intents and journal process events share one
+  FIFO per instance bounded by `PROC_HOST_QUEUE_LEN` (WH-54); `enqueue_process_event`
+  and `can_accept_process_event` expose the bound, and a full queue resets a
+  new intent as unserved. Each commit happens inside the host before its
+  answer (WH-39), and its delta is routed to the channel queues before the
+  answer is released. The answer may still reach the deck first (WH-44).
 - `ready().await` is the cancel-safe wakeup for queued intents and sync
   events.
 
@@ -85,5 +89,7 @@ where
 The private `APP_INTENT_QUEUE_LEN` (64) bounds intents and
 `INSTANCE_RPC_QUEUE_LEN` (16) bounds instance calls between handlers and
 the owner; one pump answers at most that many of each. A full
-queue backpressures handlers with `send().await`; nothing is dropped. Sync
-queue bounds belong to `lattice-sync-channel`.
+queue backpressures handlers with `send().await`; nothing is dropped. The
+per-instance work FIFO is bounded by `PROC_HOST_QUEUE_LEN` for intents and
+process events together; a full queue resets a new intent without dispatch
+(WH-54). Sync queue bounds belong to `lattice-sync-channel`.

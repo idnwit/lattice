@@ -4,8 +4,10 @@ The worker process daemon of `docs/specs/operations/07-latticed-proc.md`
 (LP-1 to LP-46). It owns child processes, PTY masters, and in-memory
 per-instance journals, and serves `latticed` over a local Unix socket. It is
 a thin single-threaded `poll` composition root: `lattice-proc-state` owns the
-sans-IO journal and process-table core, `lattice-proc-wire` and `lattice-proc-ipc` own the
-v1 framing and messages, and `lattice-proc-sys` is the safe OS boundary. It
+sans-IO journal and process-table core, `lattice-proc-wire` and
+`lattice-proc-ipc` own the v1 framing and messages, `lattice-proc-sys` is the
+safe OS boundary, and `lattice-proc-daemon` owns the reusable server loop and
+client dispatch. It
 never opens a network socket, parses terminal output, or knows apps.
 
 ```text

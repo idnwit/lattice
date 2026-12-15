@@ -1,6 +1,6 @@
 //! Worker runtime construction and configuration lifecycle.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use lattice_app_host::{AppHost, CreationFact};
 use lattice_app_service::{AppService, Entropy};
@@ -125,6 +125,13 @@ impl<S: PackageStore> WorkerRuntime<S> {
             held_fetch: None,
             pending_panes: Vec::new(),
             projects_ready: false,
+            proc: None,
+            proc_snapshots: BTreeMap::new(),
+            proc_subscribed: BTreeSet::new(),
+            proc_closing: BTreeMap::new(),
+            proc_close_retry: RetryState::new(),
+            subscription_retry: RetryState::new(),
+            prune_retry: RetryState::new(),
         })
     }
 

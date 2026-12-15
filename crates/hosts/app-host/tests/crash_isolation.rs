@@ -51,6 +51,8 @@ fn shared_host() -> AppHost {
         schema_version: SCHEMA_VERSION,
         registry: demo_registry,
         runner_factory: Arc::new(demo),
+        process_using: false,
+        queries: Vec::new(),
     })
     .expect("demo package");
     host.register_package(AppPackage {
@@ -59,6 +61,8 @@ fn shared_host() -> AppHost {
         schema_version: 1,
         registry: Registry::new,
         runner_factory: Arc::new(crash),
+        process_using: false,
+        queries: Vec::new(),
     })
     .expect("crash package");
     host.start_instance(APP_ID, iid(DEMO_IID), 1)
