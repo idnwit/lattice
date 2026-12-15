@@ -3903,6 +3903,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-proc-ipc"
+version = "0.1.0"
+dependencies = [
+ "lattice-proc-wire",
+ "postcard",
+ "proptest",
+ "serde",
+]
+
+[[package]]
+name = "lattice-proc-state"
+version = "0.1.0"
+dependencies = [
+ "lattice-proc-ipc",
+ "postcard",
+ "proptest",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "lattice-proc-wire"
+version = "0.1.0"
+
+[[package]]
 name = "lattice-relay"
 version = "0.2.0"
 dependencies = [

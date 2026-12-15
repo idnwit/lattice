@@ -1,4 +1,4 @@
-exports = ["node", "wasm-engine", "app-host", "deck-model", "deck-bridge", "app-service", "deck-session", "deck-gpui", "package-cache", "package-service", "app-runtime"]
+exports = ["node", "wasm-engine", "app-host", "deck-model", "deck-bridge", "app-service", "deck-session", "deck-gpui", "package-cache", "package-service", "app-runtime", "proc"]
 [[brick]]
 name = "node"
 members = ["path:node/"]
@@ -70,6 +70,11 @@ desc = "Worker app runtime: package provisioning feeding instance reconciliation
 name = "workspace-owner"
 members = ["path:workspace-owner/"]
 desc = "Sans-IO worker /workspace owner: typed workspace tree, WSR action validation, and delta batches"
+
+[[brick]]
+name = "proc"
+path = "proc"
+desc = "Process daemon wire framing, IPC messages, and sans-IO journal/process state core"
 
 [[rule]]
 from = "deck-bridge"
