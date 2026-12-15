@@ -46,7 +46,7 @@ Abstract: the first PoC runs relay, worker, and a Linux deck harness as Docker C
 | `worker` | `latticed --data-dir /var/lib/lattice run --bind <worker ip>:<port>` | `<data_dir>/logs/` (LG table) |
 | `deck` | `lattice-deck --data-dir /var/lib/lattice` under Xvfb | `<data_dir>/logs/` (LG table) |
 
-The deck reads its relay from `[relay] addr` (DC-13) and dials its only pinned worker, so it needs no other flag.
+The deck reads its relay from `[relay] addr` (DC-13) and dials every pinned worker, so it needs no other flag.
 
 Rule ids RB, LD, and LG refer to [../specs/operations/04-relay.md](../specs/operations/04-relay.md), [../specs/operations/05-latticed.md](../specs/operations/05-latticed.md), and [../specs/operations/02-logs.md](../specs/operations/02-logs.md).
 
@@ -98,7 +98,7 @@ sequenceDiagram
 |---|---|---|
 | `SMOKE_START_TIMEOUT` | longest wait for the start log lines | code const |
 
-- DC-24: The smoke check gates on relay and worker only, leaving deck checks to the R6 GUI end-to-end work.
+- DC-24: The smoke check gates on relay and worker only; deck checks are covered by the R6 GUI end-to-end tests.
 - DC-29: The local Docker test setup builds the deck with `test-apps`, which embeds and offers `dev.lattice.sample`, while the shipping deck omits it (AP-2, AP-3).
 - DC-28: The worker's last start line carries `relay: true`, proving DC-20 reached the node.
 

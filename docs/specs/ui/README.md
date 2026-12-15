@@ -21,7 +21,7 @@ Abstract: this layer specifies the deck UI generically — chrome regions, works
 | [05-focus-composition.md](05-focus-composition.md) | Focus context states and focus-driven composition of extension regions |
 | [06-reconnect.md](06-reconnect.md) | Deck worker-binding rebuild on a new connection and its mapping to core connection states |
 | [07-projects.md](07-projects.md) | Project and session tree in the worker panel: content, order, creation dialogs, selection |
-| [08-app-picker.md](08-app-picker.md) | R6 app picker content and creation behavior: sample app only, always create, create-then-attach |
+| [08-app-picker.md](08-app-picker.md) | R6 app picker content and creation behavior: host-supplied entries, local test sample, always create, create-then-attach |
 | [09-add-worker.md](09-add-worker.md) | Add-worker surface: first-run and rail entries, paste dialog, result, live application |
 
 ## Dependency rules

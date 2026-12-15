@@ -1,6 +1,6 @@
 # lattice-node
 
-Reusable node runtime composition for Lattice proof-of-concept nodes. This crate loads validated pairing state once, binds real UDP connectivity, composes the hybrid link, QUIC reliable transport, and RPC facade, then drives them on one owner thread. It is a library building block for the later development CLI, not the CLI and not a product daemon.
+Reusable node runtime composition for Lattice proof-of-concept nodes. This crate loads validated pairing state once, binds real UDP connectivity, composes the hybrid link, QUIC reliable transport, and RPC facade, then drives them on one owner thread. It is a library building block for the node binaries, not a CLI and not a product daemon.
 
 ## Quick start
 

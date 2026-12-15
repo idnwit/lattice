@@ -61,11 +61,11 @@ root resolves outside it and is denied (FS-29).
 ## Known limits
 
 - A runtime pump compiles new runners, does cache I/O, and writes the
-  project and workspace stores on the owner thread, so it briefly delays
-  the connection tasks. The store writes are small bounded files in the
-  PAIR-18 atomic pattern. Project folder checks run on the blocking pool,
-  bounded by `PRJ_FOLDER_CHECK_TIMEOUT` (2 s, PJR-13), so a hung folder
-  holds only its own call.
+  project, workspace, and instance creation-fact stores on the owner
+  thread, so it briefly delays the connection tasks. The store writes are
+  small bounded files in the PAIR-18 atomic pattern. Project folder checks
+  run on the blocking pool, bounded by `PRJ_FOLDER_CHECK_TIMEOUT` (2 s,
+  PJR-13), so a hung folder holds only its own call.
 
 ## Tests
 
