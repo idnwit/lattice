@@ -24,8 +24,10 @@ app crate
 | [00-instance-rpc.md](00-instance-rpc.md) | Exact `instance` RPC payloads, responses, and errors |
 | [01-view-tree.md](01-view-tree.md) | Viewer rendering contract and host-rendered views |
 | [01-view-tree-encoding.md](01-view-tree-encoding.md) | Serialized view-tree schema, validation, versioning, reconciliation |
+| [01-view-tree-v1.md](01-view-tree-v1.md) | Vocabulary v1 widgets, cell model, terminal and host-view semantics |
 | [01-view-tree-surfaces.md](01-view-tree-surfaces.md) | UI surface registry and tree partition |
 | [02-input-events.md](02-input-events.md) | Input event kinds, delivery, viewer responses |
+| [02-input-events-v1.md](02-input-events-v1.md) | Appended input v1 events, resize, delivery bounds |
 | [03-process.md](03-process.md) | Spawn templates, process lifecycle, instance termination |
 | [04-fs.md](04-fs.md) | Project root binding, file methods, paths, `FileRef` |
 | [04-fs-roots.md](04-fs-roots.md) | Worker root set confining project folders |

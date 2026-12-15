@@ -44,7 +44,8 @@ Pane manipulation:
 ## Platform mapping
 
 - IN-2: Chords are written with macOS glyphs.
-- IN-3: On Linux and Windows, `⌘` maps to `Ctrl`.
+- IN-3: On Linux and Windows, chrome chords use Super, or Ctrl+Shift when Super is unavailable.
+- IN-20: Bare Ctrl+C, Ctrl+D, Ctrl+Z, and other Ctrl combinations always pass to the focused terminal and never match a chrome chord.
 - IN-4: The mobile extra-key row contains `esc tab ctrl alt ← ↑ ↓ →`.
 - IN-5: The mobile `ctrl` key latches for one keystroke.
 - IN-6: Voice input uses hold to talk, release to stop, and slide up to lock.
@@ -65,8 +66,11 @@ Link notices name inputs by chord or action.
 - IN-11: A key shows its chord, such as `ctrl+c` or `enter`.
 - IN-12: An empty submit shows `(empty line)`.
 - IN-13: Labels use lowercase key names joined by `+` with no spaces.
+- IN-21: A key label joins modifiers in order `ctrl`, `alt`, `shift`, `meta`, then its key token.
+- IN-22: Named key tokens are lowercase `KeyName` variant names, and character tokens are ASCII-lowercased scalars.
+- IN-23: Paste, mouse, and resize labels are `paste`, `mouse`, and `resize` per [../app_sdk/02-input-events-v1.md](../app_sdk/02-input-events-v1.md).
 
-TBD: what are the exact labels for keys and press events?
+TBD: what is the exact label for a press event?
 
 ## Focus chain
 
@@ -91,7 +95,6 @@ flowchart LR
 
 - TBD: `⌘T` is shown as both new session and new tab — which one is it?
 - TBD: should `⌘1–9` slot selection follow rail-press rules?
-- TBD: is the `⌘` to `Ctrl` mapping confirmed, and does it conflict with terminal control keys?
 - TBD: what is the right-panel toggle chord?
 - The add-worker dialog chord question is tracked in [09-add-worker.md](09-add-worker.md).
 - The create-project dialog chord question is tracked in [07-projects.md](07-projects.md).
