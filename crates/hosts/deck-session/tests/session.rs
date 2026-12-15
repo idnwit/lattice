@@ -479,6 +479,9 @@ fn rebind_reopens_platform_streams_and_resumes_retained_replicas() {
     let before_outputs = world.worker.routed_outputs;
 
     world.rebind();
+    world.until("rebound-links", |world| {
+        world.worker.router.channel_count() == 4
+    });
     world.settle();
 
     assert_eq!(
