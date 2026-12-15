@@ -1,0 +1,22 @@
+[package]
+name = "lattice-terminal-grid"
+description = "Pure terminal GridScreen domain type: canonical codec, validation, atomic patch apply, and delta generation"
+readme = "README.md"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+lattice-sync-state.workspace = true
+lattice-view-tree.workspace = true
+serde.workspace = true
+postcard = { workspace = true, features = ["alloc"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true
