@@ -4067,6 +4067,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-terminal-grid"
+version = "0.1.0"
+dependencies = [
+ "lattice-sync-state",
+ "lattice-view-tree",
+ "postcard",
+ "proptest",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "lattice-view-tree"
 version = "0.1.0"
 dependencies = [

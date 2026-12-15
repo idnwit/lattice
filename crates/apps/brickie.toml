@@ -1,4 +1,4 @@
-exports = ["demo", "sample"]
+exports = ["demo", "sample", "terminal-grid"]
 [[brick]]
 name = "demo"
 path = "demo"
@@ -8,3 +8,8 @@ desc = "Built-in dev.lattice.demo app guest packages"
 name = "sample"
 path = "sample"
 desc = "Test-only dev.lattice.sample pane app: SDK-only guests and committed package (ROADMAP R5.8)"
+
+[[brick]]
+name = "terminal-grid"
+members = ["path:terminal-grid/"]
+desc = "Pure terminal GridScreen state: canonical codec, validation, patch apply, and delta generation"

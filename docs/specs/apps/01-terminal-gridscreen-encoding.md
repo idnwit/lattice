@@ -36,16 +36,17 @@ Cursor   { row: u32, col: u32, visible: bool, shape: CursorShape, blink: bool }
 
 1. Every cell text is one extended grapheme cluster of the monospace cell model, at most `MAX_CELL_BYTES` of [../app_sdk/01-view-tree-v1.md](../app_sdk/01-view-tree-v1.md).
 2. Control characters are never stored in cell text, and invalid cell text fails validation.
-3. A width-2 cluster occupies its leading cell, and its continuation cell is not encoded in run text.
-4. Run text is the concatenation of encoded cell clusters, with every cluster width derived by the monospace cell model.
-5. Runs cover cells contiguously from column 0, and the sum of cluster widths plus implied continuations is at most `cols`.
-6. Runs are nonempty, have nonempty text, and merge adjacent runs with identical `fg`, `bg`, and `attrs`.
-7. A blank row has an empty run list, and a blank default cell is U+0020 with `default` colors and `attrs = 0`.
-8. A row ends after its last cell that is nonblank or nondefault-styled, so trailing blank default cells are omitted.
-9. The final encoded cell of a nonempty row must not be a blank default cell.
-10. `rows.len() == size.rows`, `1 <= cols <= MAX_GRID_COLS`, and `1 <= rows <= MAX_GRID_ROWS`.
-11. Cursor `row < size.rows` and `col < size.cols`, and cursor coordinates may name any cell including a continuation cell.
-12. Snapshot payload bytes are at most `MAX_GRID_SNAPSHOT_BYTES`, and every validation violation rejects the payload.
+3. A canonical run never contains an isolated zero-width scalar that the cell model would discard, and validation rejects run text whose segmentation discards any scalar.
+4. A width-2 cluster occupies its leading cell, and its continuation cell is not encoded in run text.
+5. Run text is the concatenation of encoded cell clusters, with every cluster width derived by the monospace cell model.
+6. Runs cover cells contiguously from column 0, and the sum of cluster widths plus implied continuations is at most `cols`.
+7. Runs are nonempty, have nonempty text, and merge adjacent runs with identical `fg`, `bg`, and `attrs`.
+8. A blank row has an empty run list, and a blank default cell is U+0020 with `default` colors and `attrs = 0`.
+9. A row ends after its last cell that is nonblank or nondefault-styled, so trailing blank default cells are omitted.
+10. The final encoded cell of a nonempty row must not be a blank default cell.
+11. `rows.len() == size.rows`, `1 <= cols <= MAX_GRID_COLS`, and `1 <= rows <= MAX_GRID_ROWS`.
+12. Cursor `row < size.rows` and `col < size.cols`, and cursor coordinates may name any cell including a continuation cell.
+13. Snapshot payload bytes are at most `MAX_GRID_SNAPSHOT_BYTES`, and every validation violation rejects the payload.
 
 ## Snapshot byte budget
 
