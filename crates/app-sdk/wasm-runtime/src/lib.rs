@@ -27,8 +27,9 @@ pub use bounds::{
     PROC_OUTPUT_CHUNK_MAX_BYTES, PROC_OUTPUT_TAIL_MAX_BYTES, PROC_SLOTS,
 };
 pub use capability::{
-    NotifyEffect, encode_notify, encode_string, validate_effect_call, validate_query_call,
-    validate_query_response, validate_settings_snapshot_bytes, validate_state_delta_bytes,
+    EffectCall, NotifyEffect, encode_notify, encode_string, parse_effect_call,
+    validate_effect_call, validate_query_call, validate_query_response,
+    validate_settings_snapshot_bytes, validate_state_delta_bytes,
 };
 pub use error::WasmRuntimeError;
 pub use intent_result::{IntentResult, decode_intent_result, encode_intent_result};

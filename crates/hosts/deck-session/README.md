@@ -28,9 +28,12 @@ one-shot replies are the only way back.
   `register_viewer(package, app_id, DeckViewer)` adds a ready viewer.
   Fetched packages enter its deck cache only after the PP-70 app check and
   within `DECK_MAX_CACHED_PACKAGES` and `DECK_MAX_CACHE_BYTES` (PP-71,
-  PP-72). The host injects the `CompileViewer` closure, which the session
-  runs inside a `DeckTask`, never inside `pump` (PP-76), and the
-  `FetchTimer`, which bounds one fetch (PP-68).
+  PP-72). The host injects the `CompileViewer` closure, which receives the
+  viewer module, the package `Manifest`, and `built_in_trusted` (true only
+  for embedded deck packages) and runs inside a `DeckTask`, never inside
+  `pump` (PP-76). The host chooses the 1.0.0 compile path or the 1.1.0 path
+  with manifest-derived `ViewerGrants` from that trust and a cached
+  `SettingsSnapshot`. The injected `FetchTimer` bounds one fetch (PP-68).
 - `DeckSession::new(rpc, id, &viewers)` creates the session, the
   `/instances`, `/workspace`, and `/projects` subscription tasks, and the
   `pkg.inventory` offer of the embedded packages only (PP-12, PP-58). The
@@ -63,10 +66,13 @@ one-shot replies are the only way back.
   recorded as the instance's not-delivered notice.
 - `pump(&mut model, &mut viewers) -> bool` is synchronous and nonblocking:
   it applies directory, workspace, and projects changes, feeds state frames
-  to bridges, renders moved committed state into the model, reports finished
-  calls and package jobs, retries terminally failed platform replicas within
-  a bounded budget (SP-115), and starts the next queued call, fetch, and
-  compile.
+  to bridges, delivers finished 1.1.0 query results before rendering, renders
+  moved committed state into the model, reports finished calls and package
+  jobs, retries terminally failed platform replicas within a bounded budget
+  (SP-115), and starts the next queued call, pending viewer query, fetch,
+  and compile. One pending viewer query at a time is sent as
+  `app.<app-id>.<iid>.<method>`; its response bytes, or `None` on reset or
+  failure, return through the viewer's `query-result` (WH-67, WH-68).
 - `take_tasks()` hands over new driver futures; `ready().await` is the
   cancel-safe wakeup.
 - `PlatformRpc::new(rpc)` is the typed client of the project, workspace, and

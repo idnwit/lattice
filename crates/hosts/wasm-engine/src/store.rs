@@ -9,6 +9,13 @@ use crate::error::WasmEngineError;
 use crate::host::{ProcessHost, ProcessTransactionMode, ViewerHost};
 use crate::limits::EngineLimits;
 
+/// One queued read-only app query of a 1.1.0 viewer (WH-67).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PendingQuery {
+    pub(crate) method: String,
+    pub(crate) payload: Vec<u8>,
+}
+
 /// Which export invocation is currently in flight on one instance store.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum CallKind {
@@ -43,7 +50,7 @@ pub(crate) struct HostState {
     pub(crate) process_host: Option<Box<dyn ProcessHost>>,
     pub(crate) viewer_host: Option<Box<dyn ViewerHost>>,
     pub(crate) call_kind: CallKind,
-    pub(crate) pending_query: Option<String>,
+    pub(crate) pending_query: Option<PendingQuery>,
     pub(crate) snapshot_failed: bool,
     pub(crate) process_tx: Option<ProcessTransactionMode>,
 }

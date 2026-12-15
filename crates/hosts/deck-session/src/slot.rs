@@ -1,6 +1,7 @@
 //! One attached instance: bridge, its state-stream link, and intent queue.
 
-use std::task::{Context, Poll};
+use std::pin::Pin;
+use std::task::{Context, Poll, Waker};
 
 use lattice_deck_bridge::{DeckBridge, RenderOutcome, StateRefresh};
 use lattice_deck_model::{DeckModel, WorkerId};
@@ -9,6 +10,7 @@ use lattice_wasm_runtime::RenderEnv;
 use lattice_workspace::InstanceId;
 
 use lattice_sync_replica::{Phase, Replica, ReplicaInput};
+use tokio::sync::oneshot;
 
 use crate::link::LinkSlot;
 use crate::queue::IntentQueue;
@@ -37,6 +39,56 @@ pub(crate) struct InstanceSlot {
     unavailable_shown: bool,
     /// Environment of the last render; a change re-renders (WR-59, FC-10).
     env: Option<RenderEnv>,
+    /// The one in-flight viewer app query call (WH-67, WH-68).
+    query: Option<QueryInFlight>,
+}
+
+/// One 1.1.0 viewer query call in flight toward the worker (WH-68).
+struct QueryInFlight {
+    method: String,
+    generation: u64,
+    reply: oneshot::Receiver<Option<Vec<u8>>>,
+    state: QueryState,
+}
+
+enum QueryState {
+    Pending,
+    Finished(Option<Vec<u8>>),
+}
+
+impl QueryInFlight {
+    fn new(method: String, generation: u64, reply: oneshot::Receiver<Option<Vec<u8>>>) -> Self {
+        Self {
+            method,
+            generation,
+            reply,
+            state: QueryState::Pending,
+        }
+    }
+
+    fn poll(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        if matches!(self.state, QueryState::Finished(_)) {
+            return Poll::Ready(());
+        }
+        match Pin::new(&mut self.reply).poll(cx) {
+            Poll::Ready(result) => {
+                self.state = QueryState::Finished(result.unwrap_or(None));
+                Poll::Ready(())
+            }
+            Poll::Pending => Poll::Pending,
+        }
+    }
+
+    fn is_finished(&self) -> bool {
+        matches!(self.state, QueryState::Finished(_))
+    }
+
+    fn into_finished(self) -> (String, u64, Option<Vec<u8>>) {
+        match self.state {
+            QueryState::Finished(response) => (self.method, self.generation, response),
+            QueryState::Pending => (self.method, self.generation, None),
+        }
+    }
 }
 
 impl InstanceSlot {
@@ -50,7 +102,63 @@ impl InstanceSlot {
             resubscribes: 0,
             unavailable_shown: false,
             env: None,
+            query: None,
         }
+    }
+
+    /// Starts the one pending viewer query call toward the worker.
+    pub(crate) fn start_query(
+        &mut self,
+        method: String,
+        generation: u64,
+        reply: oneshot::Receiver<Option<Vec<u8>>>,
+    ) {
+        self.query = Some(QueryInFlight::new(method, generation, reply));
+    }
+
+    /// Whether one viewer query call is currently in flight.
+    pub(crate) fn has_query_in_flight(&self) -> bool {
+        self.query.is_some()
+    }
+
+    /// Drops an in-flight query bound to an older viewer generation so it
+    /// cannot block the current viewer from starting its own query.
+    pub(crate) fn discard_stale_query(&mut self) {
+        if self
+            .query
+            .as_ref()
+            .is_some_and(|query| query.generation != self.bridge.viewer_generation())
+        {
+            self.query = None;
+        }
+    }
+
+    /// Delivers a finished query call's response, or `None` after a reset,
+    /// to the viewer through `query-result` (WH-68).
+    pub(crate) fn deliver_finished_query(&mut self) {
+        if let Some(query) = self.query.as_mut() {
+            let mut cx = Context::from_waker(Waker::noop());
+            let _poll = query.poll(&mut cx);
+        }
+        let finished = self.query.as_ref().is_some_and(|query| query.is_finished());
+        if !finished {
+            return;
+        }
+        let Some(query) = self.query.take() else {
+            return;
+        };
+        let (method, generation, response) = query.into_finished();
+        if generation != self.bridge.viewer_generation() {
+            // The viewer instance was recreated while the query was in
+            // flight; the stale reply must not reach the new viewer.
+            return;
+        }
+        // A failed export follows WR-49: the bridge marks the viewer
+        // unavailable and the following render shows the placeholder.
+        drop(
+            self.bridge
+                .deliver_query_result_for(generation, &method, response.as_deref()),
+        );
     }
 
     /// Subscribes again over `link` (WH-20, WH-30): with `fresh`, which
@@ -168,7 +276,11 @@ impl InstanceSlot {
     pub(crate) fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         let link = self.link.poll_ready(cx);
         let call = self.queue.poll_ready(cx);
-        if link.is_ready() || call.is_ready() {
+        let query = match self.query.as_mut() {
+            Some(query) => query.poll(cx),
+            None => Poll::Pending,
+        };
+        if link.is_ready() || call.is_ready() || query.is_ready() {
             Poll::Ready(())
         } else {
             Poll::Pending

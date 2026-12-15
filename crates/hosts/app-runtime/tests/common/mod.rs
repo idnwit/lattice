@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use lattice_app_host::{InstancePhase, ProjectId, scoped_iid};
-use lattice_app_package::{InstanceMode, Package};
+use lattice_app_package::{InstanceMode, Manifest, Package};
 use lattice_app_runtime::{StateSchema, WorkerRuntime};
 use lattice_app_service::Entropy;
 use lattice_deck_model::{
@@ -69,10 +69,12 @@ pub(crate) fn demo_iid() -> InstanceId {
 /// engine, the demo and sample schemas, and no fetch deadline.
 pub(crate) fn viewers(embedded: &[Package]) -> ViewerPackages {
     let engine = WasmEngine::new(EngineLimits::default()).expect("engine");
-    let compile: CompileViewer = Arc::new(move |module| {
-        let viewer = engine.compile_viewer(module).ok()?;
-        Some(Arc::new(viewer) as SendViewerFactory)
-    });
+    let compile: CompileViewer = Arc::new(
+        move |module: &[u8], _manifest: &Manifest, _built_in: bool| {
+            let viewer = engine.compile_viewer(module).ok()?;
+            Some(Arc::new(viewer) as SendViewerFactory)
+        },
+    );
     let timer = Box::new(|_| Box::pin(std::future::pending()) as _);
     let mut viewers = ViewerPackages::new(compile, timer, DeckPackages::new(embedded));
     viewers.register_schema(

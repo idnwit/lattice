@@ -33,8 +33,9 @@ impl WorkerModel {
 impl DeckModel {
     /// Installs the host-supplied picker entries (AP-1..AP-3).
     ///
-    /// The default model and the shipping deck supply none; the local Docker
-    /// test setup build supplies the test-only sample entry.
+    /// The default model supplies none; the shipping deck supplies the
+    /// built-in terminal entry and the local Docker test setup build also
+    /// supplies the test-only sample entry.
     pub fn set_picker_entries(&mut self, entries: Vec<AppPickerEntry>) {
         self.picker_entries = entries;
     }

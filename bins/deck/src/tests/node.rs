@@ -29,8 +29,10 @@ use crate::link::{Connection, present};
 use crate::startup::{self, PinnedWorker};
 
 /// Hang backstop of one wait, not a latency bound; a reconnect waits one
-/// `REDIAL_INTERVAL` plus a handshake.
-const DEADLINE: Duration = Duration::from_secs(30);
+/// `REDIAL_INTERVAL` plus a handshake. Set to 90 s after a 30 s deadline
+/// timed out under CI workspace load while the link was already connected
+/// (shown count still `None`); kept generous because this only detects hangs.
+const DEADLINE: Duration = Duration::from_secs(90);
 
 /// The relay host the deck shows on a relay path; the pair stays direct.
 const RELAY_HOST: &str = "127.0.0.1";

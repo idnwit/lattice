@@ -119,11 +119,21 @@ impl ProcessHost for UnavailableProcessHost {
 /// effects, and query host imports (ST-38, EF-25, WH-67).
 pub trait ViewerHost {
     /// Returns the viewer's canonical `SettingsSnapshot` bytes.
+    ///
+    /// The engine enforces only the `MAX_SETTINGS_SNAPSHOT_BYTES` ABI bound;
+    /// the deck host validates canonical `SettingsSnapshot` content before
+    /// serving it (ST-37).
     fn settings_snapshot(&mut self) -> Vec<u8>;
     /// Accepts one validated effect call.
     fn effect(&mut self, method: &str, payload: &[u8]) -> Result<(), String>;
     /// Queues one validated read-only query call.
     fn query(&mut self, method: &str, payload: &[u8]) -> Result<(), String>;
+    /// Replaces the cached settings snapshot bytes for future
+    /// `settings-changed` calls; returns whether the canonical bytes changed
+    /// (ST-39).
+    fn replace_settings_snapshot(&mut self, _snapshot: Vec<u8>) -> bool {
+        false
+    }
 }
 
 /// Capability grants of one 1.1.0 runner instance (WR-68).

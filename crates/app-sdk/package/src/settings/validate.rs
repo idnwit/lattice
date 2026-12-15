@@ -76,7 +76,7 @@ fn validate_setting_header(setting: &SettingDecl) -> Result<(), PackageError> {
     Ok(())
 }
 
-fn valid_setting_name(name: &str) -> bool {
+pub(super) fn valid_setting_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     let Some(first) = bytes.next() else {
         return false;

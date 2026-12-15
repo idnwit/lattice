@@ -130,3 +130,29 @@ impl AppIntent {
         &self.payload
     }
 }
+
+/// One pending read-only app query surfaced by a 1.1.0 viewer (WH-67).
+///
+/// The method is the final `<action>` segment only; the caller adds the
+/// application id and instance id when forming the wire method (WR-45).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppQuery {
+    method: String,
+    payload: Vec<u8>,
+}
+
+impl AppQuery {
+    pub(crate) fn new(method: String, payload: Vec<u8>) -> Self {
+        Self { method, payload }
+    }
+
+    /// Final `<action>` segment of the query request.
+    pub fn method(&self) -> &str {
+        &self.method
+    }
+
+    /// Raw app-owned request payload bytes.
+    pub fn payload(&self) -> &[u8] {
+        &self.payload
+    }
+}

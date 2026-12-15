@@ -61,3 +61,28 @@ where
     });
     (outcome, task)
 }
+
+/// Sends one 1.1.0 viewer read-only query as a raw one-shot call (WH-68).
+///
+/// The receiver yields `Some(bytes)` for a worker answer and `None` for a
+/// reset or failed call, which the viewer receives as `query-result(None)`.
+pub(crate) fn call_query<C>(
+    rpc: RpcConn<C>,
+    method: String,
+    payload: Vec<u8>,
+) -> (oneshot::Receiver<Option<Vec<u8>>>, DeckTask)
+where
+    C: ReliableConn + Sync + 'static,
+{
+    let (reply, outcome) = oneshot::channel();
+    let task: DeckTask = Box::pin(async move {
+        let response = rpc
+            .unary_call_bytes(&method, &payload)
+            .await
+            .ok()
+            .map(|bytes| bytes.to_vec());
+        // A dropped receiver means the instance was detached.
+        drop(reply.send(response));
+    });
+    (outcome, task)
+}

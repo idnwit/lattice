@@ -246,7 +246,7 @@ reason = "the worker daemon routes RPC calls over the QUIC connections of its pi
 from = "latticed"
 to = "apps"
 kinds = ["uses"]
-reason = "the worker daemon registers the built-in demo app's state schema (DEMO-20)"
+reason = "the worker daemon registers the built-in demo (DEMO-20) and terminal app state schemas"
 
 [[rule]]
 from = "latticed"
@@ -297,6 +297,12 @@ to = "hosts"
 kinds = ["uses"]
 scope = "test"
 reason = "terminal package tests compile committed components with the wasm engine"
+
+[[rule]]
+from = "deck"
+to = "hosts"
+kinds = ["implements"]
+reason = "the deck implements the deck bridge EffectDispatcher port for local viewer effects"
 
 [[link]]
 from = "pairing"
@@ -755,7 +761,7 @@ reason = "connections and sync channels are QUIC streams of lattice-reliable-qui
 from = "latticed"
 to = "apps"
 kinds = ["uses"]
-reason = "the demo package supplies its state schema registry (DEMO-20); tests offer the demo and sample packages"
+reason = "the demo package supplies its state schema registry (DEMO-20); the terminal package supplies its schema registry; tests offer the demo and sample packages"
 
 [[link]]
 from = "latticed"
@@ -846,3 +852,28 @@ to = "hosts"
 kinds = ["uses"]
 scope = "test"
 reason = "terminal package tests use lattice-wasm-engine to compile 1.1 components"
+
+[[link]]
+from = "deck"
+to = "apps/terminal"
+kinds = ["uses"]
+reason = "the shipping deck embeds the built-in terminal package, registers its state schema, and offers its picker entry"
+
+[[link]]
+from = "hosts"
+to = "apps/terminal"
+kinds = ["uses"]
+scope = "test"
+reason = "deck-session tests load the committed terminal package and state schema for the real 1.1.0 viewer"
+
+[[link]]
+from = "deck"
+to = "hosts/deck-bridge"
+kinds = ["uses", "implements"]
+reason = "the deck compiles 1.1.0 viewers into HostedViewerFactory values, wraps bridged viewer hosts, and implements EffectDispatcher"
+
+[[link]]
+from = "deck"
+to = "app-sdk/wasm-runtime"
+kinds = ["uses"]
+reason = "the deck dispatches validated viewer effects as EffectCall values"

@@ -70,10 +70,15 @@ enforce the spec bounds and error vocabularies, route through the injected
 ports, and record the active export for policy checks (for example, no
 effect or query calls from `render`, and no process effects from `query`).
 Compiled artifacts are world-specific types, so a runner-shaped component
-can never instantiate a viewer and vice versa. Production deck viewer
-loading remains on the 1.0.0 compile path in this slice; wiring trusted
-1.1.0 viewers through manifest-derived `ViewerGrants` is a dedicated
-viewer-host wiring slice and is deferred.
+can never instantiate a viewer and vice versa. The deck compiles
+`lattice:app@1.1.0` viewers with manifest-derived `ViewerGrants` and
+instantiates each with a per-instance `ViewerHost`; `ViewerInstanceV1_1`
+exposes pending query method and payload bytes, cached settings snapshot
+replacement, and `query-result` delivery for the deck bridge. The engine
+enforces only the `MAX_SETTINGS_SNAPSHOT_BYTES` ABI bound on host snapshots;
+the deck host validates their canonical `SettingsSnapshot` content. Failed
+`query-result` validation clears the pending query so later queries are not
+wedged.
 
 ## Resource limits
 

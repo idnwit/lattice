@@ -1,6 +1,6 @@
 # lattice-deck
 
-GPUI deck binary ([D67](../../docs/architecture/decisions.md)). It runs the deck UI over one `lattice-node` with one connection per pinned worker: the project and session tree, session tabs, app picker, add-worker surface, and the WASM demo and sample apps. Real viewer components run on the deck, state comes through sync replicas, and input travels as RPC intents.
+GPUI deck binary ([D67](../../docs/architecture/decisions.md)). It runs the deck UI over one `lattice-node` with one connection per pinned worker: the project and session tree, session tabs, app picker, add-worker surface, and the WASM demo, terminal, and sample apps. Real viewer components run on the deck, state comes through sync replicas, and input travels as RPC intents.
 
 ## Wiring
 
@@ -30,7 +30,7 @@ GPUI deck binary ([D67](../../docs/architecture/decisions.md)). It runs the deck
 
 ## Features
 
-`test-apps` is an opt-in build feature for the local Docker test setup ([17-dev-compose.md](../../docs/architecture/17-dev-compose.md)). It embeds the test-only `dev.lattice.sample` package for `pkg.get` provisioning and registers its empty-registry viewer schema. The sample is offered as the only picker entry (AP-3). The default shipping build omits the feature, embeds no sample package, and offers no picker entries (AP-2).
+`test-apps` is an opt-in build feature for the local Docker test setup ([17-dev-compose.md](../../docs/architecture/17-dev-compose.md)). It also embeds the test-only `dev.lattice.sample` package for `pkg.get` provisioning and registers its empty-registry viewer schema. The sample is offered after the built-in terminal picker entry (AP-3). The default shipping build omits the feature and embeds the demo and built-in `dev.lattice.terminal` packages, offering the terminal entry in the picker (AP-2). The deck compiles the terminal viewer through the 1.1.0 path with manifest-derived grants and a cached settings snapshot. Viewer effects send to a bounded deck queue and are applied on the owner: clipboard writes use GPUI, while notifications and system opens spawn detached OS handlers, reaped by a background thread, without returning outcomes to the guest. The effect port has no instance/project binding context yet, so `open` accepts absolute URI targets only and rejects relative paths (EF-24).
 
 ```sh
 cargo gc build --locked -p lattice-deck --features test-apps
@@ -40,10 +40,10 @@ The worker pulls the sample package from the deck's built-in inventory through t
 
 ## Demo on the runtime
 
-1. The deck embeds the demo package and offers it through `pkg.inventory` (PP-12), again on every new connection.
-2. The worker pulls it through `pkg.get` (PP-45, PP-74), verified (PP-14).
+1. The deck embeds the demo and terminal packages and offers them through `pkg.inventory` (PP-12), again on every new connection.
+2. The worker pulls them through `pkg.get` (PP-45, PP-74), verified (PP-14).
 3. Reconciliation starts the demo as the worker singleton at its ID-36 `iid` (IM-34).
-4. The deck selects the demo viewer by the record's canonical package id (PP-46).
+4. The deck selects the demo or terminal viewer by the record's canonical package id (PP-46); the terminal package registers its schema-version-1 `terminal_registry`.
 
 ## Test setup and limits
 

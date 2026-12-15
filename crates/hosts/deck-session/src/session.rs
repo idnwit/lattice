@@ -27,7 +27,7 @@ use crate::jobs::Jobs;
 use crate::queue::{INTENT_QUEUE_FULL, intent_label};
 use crate::slot::InstanceSlot;
 use crate::stream::StreamSlot;
-use crate::task::{DeckTask, call_intent, open_link};
+use crate::task::{DeckTask, call_intent, call_query, open_link};
 use crate::viewers::{SendViewerFactory, ViewerPackages};
 
 use lattice_app_package::Package;
@@ -167,12 +167,27 @@ where
         self.resubscribe_closed();
         for (iid, slot) in &mut self.instances {
             slot.pump_replica();
+            slot.discard_stale_query();
+            slot.deliver_finished_query();
             let env = render_env(model, &self.worker, iid);
             changed |= slot.render_into(model, &self.worker, iid, env);
             changed |= finish_call(slot, model, &self.worker, iid);
             if let Some(intent) = slot.queue.next_to_send() {
                 let (reply, task) = call_intent(RpcConn::new(self.rpc.conn().clone()), &intent);
                 slot.queue.start(intent_label(&intent), reply);
+                self.tasks.push(task);
+            }
+            if !slot.has_query_in_flight()
+                && let Some(query) = slot.bridge.take_pending_query()
+            {
+                let method = format!("app.{}.{}.{}", slot.bridge.app_id(), iid, query.method());
+                let generation = slot.bridge.viewer_generation();
+                let (reply, task) = call_query(
+                    RpcConn::new(self.rpc.conn().clone()),
+                    method,
+                    query.payload().to_vec(),
+                );
+                slot.start_query(query.method().to_owned(), generation, reply);
                 self.tasks.push(task);
             }
         }

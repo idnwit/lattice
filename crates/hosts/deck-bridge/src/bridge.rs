@@ -11,8 +11,10 @@ use lattice_wasm_runtime::{
 use lattice_workspace::InstanceId;
 
 use crate::error::{DeckBridgeError, InputError};
-use crate::outcome::{AppIntent, RenderOutcome, StateRefresh, ViewerUnavailable};
+use crate::outcome::{AppIntent, AppQuery, RenderOutcome, StateRefresh, ViewerUnavailable};
 use crate::viewer::{ViewerDriver, ViewerFactory};
+
+mod v1_1;
 
 /// Synchronous deck-side owner of one instance replica and logical viewer.
 ///
@@ -31,6 +33,19 @@ pub struct DeckBridge {
     viewer_ready: bool,
     render_pending: bool,
     viewer_trap_count: u32,
+    /// Logical viewer instance generation, bumped whenever the underlying
+    /// WASM viewer instance is created or dropped. In-flight queries are
+    /// bound to it so stale replies never touch a recreated viewer.
+    viewer_generation: u64,
+    /// The last pending query surfaced to the caller, until the driver
+    /// clears or replaces it (WH-67, WH-68).
+    surfaced_query: Option<AppQuery>,
+    /// Viewer generation that surfaced `surfaced_query`; replies bound to
+    /// another generation are dropped without touching the current viewer.
+    surfaced_query_generation: Option<u64>,
+    /// Settings snapshot replacement requested before or during this
+    /// logical viewer's life; applied to each fresh instance (ST-39).
+    pending_settings_snapshot: Option<Vec<u8>>,
 }
 
 impl DeckBridge {
@@ -63,6 +78,10 @@ impl DeckBridge {
             viewer_ready: false,
             render_pending: false,
             viewer_trap_count: 0,
+            viewer_generation: 0,
+            surfaced_query: None,
+            surfaced_query_generation: None,
+            pending_settings_snapshot: None,
         })
     }
 
@@ -77,6 +96,11 @@ impl DeckBridge {
         self.failed_load_position = None;
         self.viewer_ready = false;
         self.render_pending = true;
+    }
+
+    /// Application id of this instance's viewer identity.
+    pub fn app_id(&self) -> &str {
+        &self.app_id
     }
 
     /// Whether a successful state load happened since the last render.
@@ -148,8 +172,7 @@ impl DeckBridge {
         if self.viewer_trap_count >= MAX_VIEWER_TRAPS {
             return StateRefresh::TrapBudgetExhausted { position };
         }
-        self.viewer = None;
-        self.viewer_ready = false;
+        self.invalidate_viewer();
         self.failed_load_position = None;
         self.load_committed(position)
     }
@@ -252,14 +275,20 @@ impl DeckBridge {
                 }
             };
         }
-        let Some(viewer) = self.viewer.as_mut() else {
-            self.failed_load_position = Some(position);
-            return StateRefresh::InstantiationFailed {
-                position,
-                error: WasmEngineError::Engine,
+        let loaded = {
+            let Some(viewer) = self.viewer.as_mut() else {
+                self.failed_load_position = Some(position);
+                return StateRefresh::InstantiationFailed {
+                    position,
+                    error: WasmEngineError::Engine,
+                };
             };
+            match viewer.load(&state) {
+                Ok(()) => viewer.settings_changed(),
+                Err(error) => Err(error),
+            }
         };
-        match viewer.load(&state) {
+        match loaded {
             Ok(()) => {
                 self.loaded_position = Some(position);
                 self.failed_load_position = None;
@@ -280,13 +309,22 @@ impl DeckBridge {
         if self.viewer.as_ref().is_some_and(|viewer| !viewer.is_dead()) {
             return Ok(());
         }
-        self.viewer = None;
+        self.invalidate_viewer();
         if self.viewer_trap_count >= MAX_VIEWER_TRAPS {
             return Err(EnsureFailure::TrapBudgetExhausted);
         }
         match self.viewer_factory.instantiate_viewer() {
-            Ok(viewer) => {
+            Ok(mut viewer) => {
+                if let Some(snapshot) = &self.pending_settings_snapshot {
+                    // A fresh host starts from the factory snapshot; the
+                    // replacement is delivered by settings-changed after
+                    // load (ST-39), so the changed flag is not needed here.
+                    let _changed = viewer.replace_settings_snapshot(snapshot.clone());
+                }
                 self.viewer = Some(viewer);
+                self.viewer_generation = self.viewer_generation.saturating_add(1);
+                self.surfaced_query = None;
+                self.surfaced_query_generation = None;
                 Ok(())
             }
             Err(error) => {
@@ -306,8 +344,7 @@ impl DeckBridge {
                 | WasmEngineError::Engine
         ) || self.viewer.as_ref().is_some_and(|viewer| viewer.is_dead())
         {
-            self.viewer = None;
-            self.viewer_ready = false;
+            self.invalidate_viewer();
         }
     }
 

@@ -268,7 +268,7 @@ fn workspace_one_tab() -> Node {
 }
 
 fn no_compile() -> CompileViewer {
-    Arc::new(|_| None)
+    Arc::new(|_, _, _| None)
 }
 
 fn no_deadline() -> FetchTimer {

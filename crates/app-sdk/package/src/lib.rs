@@ -38,8 +38,8 @@ pub use rpc::{
 };
 pub use select::select;
 pub use settings::{
-    SettingDecl, SettingScope, SettingType, SettingValue, validate_setting_order,
-    validate_setting_rules, validate_settings,
+    SettingDecl, SettingEntry, SettingScope, SettingType, SettingValue, SettingsSnapshot,
+    validate_setting_order, validate_setting_rules, validate_settings,
 };
 pub use spawn::{
     SpawnTemplate, validate_spawn_order, validate_spawn_rules, validate_spawn_templates,

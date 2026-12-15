@@ -54,3 +54,25 @@ impl InputError {
         }
     }
 }
+
+/// Failure to deliver one 1.1.0 `query-result` to a viewer (WH-68, WH-69).
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+pub enum QueryResultError {
+    /// No ready viewer exists for the current committed state.
+    #[error("viewer unavailable: {0:?}")]
+    Unavailable(ViewerUnavailable),
+    /// Viewer `query-result` failed after delivery; the viewer follows the
+    /// WR-49/WR-70 failure policy.
+    #[error("viewer query-result failure: {0}")]
+    Viewer(#[source] WasmEngineError),
+}
+
+impl QueryResultError {
+    /// Stable machine-readable code for logs and cross-crate reporting.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Unavailable(reason) => reason.code(),
+            Self::Viewer(error) => error.code(),
+        }
+    }
+}

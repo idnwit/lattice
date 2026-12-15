@@ -591,10 +591,15 @@ fn the_worker_pulls_an_offered_package_from_the_deck_pp_74_pp_75() {
 fn pump_never_compiles_a_viewer_inline_pp_76() {
     let (compiled_tx, compiled) = sync_channel::<()>(8);
     let inner = engine_compile();
-    let compile: CompileViewer = Arc::new(move |module: &[u8]| -> Option<SendViewerFactory> {
-        compiled_tx.try_send(()).expect("compile reports");
-        inner(module)
-    });
+    let compile: CompileViewer = Arc::new(
+        move |module: &[u8],
+              manifest: &Manifest,
+              built_in_trusted: bool|
+              -> Option<SendViewerFactory> {
+            compiled_tx.try_send(()).expect("compile reports");
+            inner(module, manifest, built_in_trusted)
+        },
+    );
     let mut world = World::embedding(compile);
     let mut total = 0;
     run_until("compiled-first-frame", || {

@@ -1,4 +1,4 @@
-use lattice_wasm_engine::{CompiledViewer, ViewerInstance, WasmEngineError};
+use lattice_wasm_engine::{CompiledViewer, ViewerInstance, ViewerInstanceV1_1, WasmEngineError};
 use lattice_wasm_runtime::{Action, RenderEnv};
 
 /// Synchronous invocation port of one live viewer component instance.
@@ -18,6 +18,32 @@ pub trait ViewerDriver {
 
     /// Whether this component instance is dead and refuses further calls.
     fn is_dead(&self) -> bool;
+
+    /// Invokes 1.1.0 viewer `settings-changed` (ST-39, WR-63).
+    ///
+    /// Older viewers have no such export, so the default is a no-op.
+    fn settings_changed(&mut self) -> Result<(), WasmEngineError> {
+        Ok(())
+    }
+
+    /// The pending 1.1.0 read-only app query method and payload (WH-67).
+    fn pending_query(&self) -> Option<(String, Vec<u8>)> {
+        None
+    }
+
+    /// Delivers one 1.1.0 `query-result` response or failed-call `None`.
+    fn query_result(
+        &mut self,
+        _method: &str,
+        _response: Option<&[u8]>,
+    ) -> Result<(), WasmEngineError> {
+        Ok(())
+    }
+
+    /// Replaces the cached settings snapshot; returns whether bytes changed.
+    fn replace_settings_snapshot(&mut self, _snapshot: Vec<u8>) -> bool {
+        false
+    }
 }
 
 impl ViewerDriver for ViewerInstance {
@@ -35,6 +61,45 @@ impl ViewerDriver for ViewerInstance {
 
     fn is_dead(&self) -> bool {
         ViewerInstance::is_dead(self)
+    }
+}
+
+impl ViewerDriver for ViewerInstanceV1_1 {
+    fn load(&mut self, state: &[u8]) -> Result<(), WasmEngineError> {
+        ViewerInstanceV1_1::load(self, state)
+    }
+
+    fn render(&mut self, env: &RenderEnv) -> Result<Vec<u8>, WasmEngineError> {
+        ViewerInstanceV1_1::render(self, env)
+    }
+
+    fn handle(&mut self, event: &[u8]) -> Result<Vec<Action>, WasmEngineError> {
+        ViewerInstanceV1_1::handle(self, event)
+    }
+
+    fn is_dead(&self) -> bool {
+        ViewerInstanceV1_1::is_dead(self)
+    }
+
+    fn settings_changed(&mut self) -> Result<(), WasmEngineError> {
+        ViewerInstanceV1_1::settings_changed(self)
+    }
+
+    fn pending_query(&self) -> Option<(String, Vec<u8>)> {
+        ViewerInstanceV1_1::pending_query(self)
+            .map(|(method, payload)| (method.to_owned(), payload.to_vec()))
+    }
+
+    fn query_result(
+        &mut self,
+        method: &str,
+        response: Option<&[u8]>,
+    ) -> Result<(), WasmEngineError> {
+        ViewerInstanceV1_1::query_result(self, method, response)
+    }
+
+    fn replace_settings_snapshot(&mut self, snapshot: Vec<u8>) -> bool {
+        ViewerInstanceV1_1::replace_settings_snapshot(self, snapshot)
     }
 }
 

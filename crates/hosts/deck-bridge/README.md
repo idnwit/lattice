@@ -18,7 +18,26 @@ is needed, and sends returned app intents over RPC.
   `Reset` or terminal `Failed` host instructions.
 - [`ViewerDriver`] and [`ViewerFactory`] are the invocation and instantiation
   ports. `lattice-wasm-engine::CompiledViewer` implements the factory and
-  `ViewerInstance` implements the driver; tests can use scripted fakes.
+  `ViewerInstance` implements the driver; `HostedViewerFactory` wraps a
+  compiled 1.1.0 viewer and instantiates each instance with a
+  [`DeckViewerHost`] over the package's cached canonical `SettingsSnapshot`
+  bytes. Tests can use scripted fakes.
+- A successful `load` invokes `settings_changed` once before the first
+  `render` (ST-39); `replace_settings_snapshot` validates canonical
+  `SettingsSnapshot` bytes before caching, invokes `settings_changed` when
+  bytes differ, and schedules `render`.
+- `take_pending_query` surfaces one pending 1.1.0 read-only query as its
+  final method segment and payload (WH-67). Every in-flight query is bound
+  to a `viewer_generation`; replies for a retired or recreated viewer are
+  dropped without touching the current instance. `deliver_query_result_for`
+  delivers `Some(bytes)` or failed-call/over-bound `None` through
+  `query-result`, clears the surfaced marker in every path, retires the
+  viewer on a contract mismatch, and schedules `render` (WH-68).
+- `DeckViewerHost` validates canonical snapshot bytes before caching or
+  serving them, and parses engine-validated effect calls into `EffectCall`
+  values dispatched through the injected [`EffectDispatcher`] in call order
+  (EF-25, EF-28). `UnavailableEffects` fails closed rather than reporting an
+  unwired effect as `ok`; the deck binary supplies the local dispatcher.
 - `refresh_state` loads committed state when `(incarnation, watermark)`
   changes. It does not reload an unchanged position and does not retry a
   failed load of the identical position in a loop (WR-50).

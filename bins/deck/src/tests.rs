@@ -1169,6 +1169,37 @@ fn the_worker_pulls_the_embedded_demo_package_from_the_deck() {
     panic!("case=pull timed out");
 }
 
+#[test]
+fn the_worker_pulls_the_embedded_terminal_package_from_the_deck() {
+    let terminal_id = lattice_terminal_package::CANONICAL_PACKAGE_ID.trim();
+    let (pulled_tx, pulled) = sync_channel(1);
+    let rpc = demo_worker::spawn_worker(move |rpc| {
+        let request = encode_canonical(&GetRequest {
+            id: terminal_id.to_owned(),
+        });
+        let answer = block_on(rpc.unary_call_bytes(METHOD_GET, &request));
+        pulled_tx.send(answer.ok()).expect("test waits");
+    })
+    .expect("worker thread starts");
+    let (deck, _probe) = deck_over(rpc);
+    let (_host, cx) = open(deck);
+    for _ in 0..MAX_ROUNDS {
+        cx.run_until_parked();
+        if let Ok(answer) = pulled.try_recv() {
+            let bytes = answer.expect("pkg.get answered");
+            let response: GetResponse = decode_canonical(&bytes).expect("canonical answer");
+            assert_eq!(
+                response,
+                GetResponse::Ok(lattice_terminal_package::PACKAGE_BYTES.to_vec()),
+                "case=terminal-served"
+            );
+            return;
+        }
+        thread::sleep(ROUND_SLEEP);
+    }
+    panic!("case=pull timed out");
+}
+
 /// Renders the running deck offscreen through the `wgpu` headless renderer
 /// and writes the R4 proof screenshots into `$LATTICE_DECK_CAPTURE`.
 #[test]

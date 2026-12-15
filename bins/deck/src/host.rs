@@ -11,12 +11,14 @@
 
 mod add_worker;
 mod app_picker;
+mod effects;
 mod input;
 mod projects;
 mod sessions;
 mod start;
 #[cfg(test)]
 mod test_support;
+mod viewer_sources;
 mod workers;
 
 use projects::PendingProjectCreate;
@@ -28,22 +30,16 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::pin::pin;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::task::Poll;
 
 use gpui::{Context, WeakEntity};
-use lattice_app_package::Package;
 use lattice_deck_gpui::{DeckView, Delivery};
 use lattice_deck_model::{DeckModel, LinkState, ShellFrame, ShellInput, WorkerId};
-use lattice_deck_session::{
-    AppSchema, CompileViewer, CreateId, DeckPackages, DeckSession, ViewerPackages,
-};
-use lattice_demo_package::{APP_ID, PACKAGE_BYTES, SCHEMA_VERSION, demo_registry};
+use lattice_deck_session::{CreateId, DeckSession, ViewerPackages};
 use lattice_link_contract::NodeId;
 use lattice_node::PeerStatus;
 use lattice_reliable_contract::ReliableConn;
 use lattice_rpc::{MethodRouter, RpcConn};
-use lattice_wasm_engine::{EngineLimits, WasmEngine};
 use tokio::sync::mpsc;
 
 use crate::io::DeckIo;
@@ -74,6 +70,8 @@ pub(crate) struct DeckHost<C: ReliableConn> {
     session_create: BTreeMap<(WorkerId, String), PendingSessionCreate>,
     /// In-flight app-picker creation sequence id per worker.
     app_picker_create: BTreeMap<WorkerId, CreateId>,
+    /// Bounded local effect queue drained after viewer handling (EF-28).
+    effect_inbox: effects::EffectInbox,
 }
 
 impl<C> DeckHost<C>
@@ -99,12 +97,8 @@ where
         relay_host: impl Into<String>,
     ) -> Result<Self, Box<dyn Error>> {
         let relay_host = relay_host.into();
-        let engine = WasmEngine::new(EngineLimits::default())?;
-        let compile: CompileViewer = Arc::new(move |module: &[u8]| {
-            let viewer = engine.compile_viewer(module).ok()?;
-            Some(Arc::new(viewer) as _)
-        });
-        let (viewers, methods) = viewer_sources::<C>(compile, Box::new(sleep))?;
+        let (effect_dispatcher, effect_inbox) = effects::channel();
+        let (viewers, methods) = viewer_sources::build::<C>(Box::new(sleep), effect_dispatcher)?;
         let mut model = DeckModel::default();
         model.set_picker_entries(app_picker::picker_entries());
         let bindings = workers::initial_bindings(&mut model, workers, selected)?;
@@ -122,6 +116,7 @@ where
             project_create: BTreeMap::new(),
             session_create: BTreeMap::new(),
             app_picker_create: BTreeMap::new(),
+            effect_inbox,
         })
     }
 
@@ -141,6 +136,7 @@ where
         };
         let _changed = self.pump_sessions();
         let _changed = self.finish_app_picker_create();
+        self.apply_effects(cx);
         self.spawn_tasks(cx);
         self.kick();
         // The view shows this frame from the sink reply.
@@ -156,6 +152,7 @@ where
         changed |= self.finish_project_create();
         changed |= self.finish_session_create();
         changed |= self.finish_app_picker_create();
+        self.apply_effects(cx);
         if changed {
             self.show(cx);
         }
@@ -336,47 +333,4 @@ where
     fn shut_down(&mut self) {
         self.io.shut_down();
     }
-}
-
-/// Viewer sources and router of the deck's embedded packages.
-type ViewerSources<C> = (ViewerPackages, Rc<MethodRouter<<C as ReliableConn>::Send>>);
-
-/// Builds the deck-wide viewer sources and its embedded packages.
-///
-/// The shipping deck embeds only the demo package. The local Docker test
-/// setup build (`test-apps`) also embeds and registers the sample package.
-fn viewer_sources<C>(
-    compile: lattice_deck_session::CompileViewer,
-    timer: lattice_deck_session::FetchTimer,
-) -> Result<ViewerSources<C>, Box<dyn std::error::Error>>
-where
-    C: ReliableConn + Clone + Sync + 'static,
-    C::Send: 'static,
-{
-    let demo = Package::decode(PACKAGE_BYTES)?;
-    #[cfg(feature = "test-apps")]
-    let sample = Package::decode(lattice_sample_package::PACKAGE_BYTES)?;
-    #[cfg(feature = "test-apps")]
-    let embedded = DeckPackages::new([&demo, &sample]);
-    #[cfg(not(feature = "test-apps"))]
-    let embedded = DeckPackages::new([&demo]);
-    let mut methods = MethodRouter::new();
-    embedded.register(&mut methods);
-    let mut viewers = ViewerPackages::new(compile, timer, embedded);
-    viewers.register_schema(
-        APP_ID,
-        AppSchema {
-            schema_version: SCHEMA_VERSION,
-            registry: demo_registry,
-        },
-    );
-    #[cfg(feature = "test-apps")]
-    viewers.register_schema(
-        lattice_sample_package::APP_ID,
-        AppSchema {
-            schema_version: lattice_sample_package::SCHEMA_VERSION,
-            registry: lattice_sync_state::Registry::new,
-        },
-    );
-    Ok((viewers, Rc::new(methods)))
 }
