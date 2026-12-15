@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use lattice_app_package::{MAX_PACKAGE_BYTES, Package, PackageId};
+use lattice_app_package::{MAX_PACKAGE_BYTES, Manifest, Package, PackageId};
 use lattice_deck_bridge::ViewerFactory;
 use lattice_sync_state::Registry;
 use tokio::sync::oneshot;
@@ -31,9 +31,13 @@ pub type SendViewerFactory = Arc<dyn ViewerFactory + Send + Sync>;
 /// Compiles one verified viewer module into a factory; `None` when the
 /// module does not compile (PP-61).
 ///
-/// The session calls it inside a [`DeckTask`], never inside `pump`, so the
+/// The closure receives the viewer module, its package manifest, and
+/// `built_in_trusted`: `true` only when the package is one of the deck's
+/// embedded built-ins, the sole capability grant source (WR-68, EF-27). The
+/// session calls it inside a [`DeckTask`], never inside `pump`, so the
 /// host's executor decides where compiles run (PP-76).
-pub type CompileViewer = Arc<dyn Fn(&[u8]) -> Option<SendViewerFactory> + Send + Sync>;
+pub type CompileViewer =
+    Arc<dyn Fn(&[u8], &Manifest, bool) -> Option<SendViewerFactory> + Send + Sync>;
 
 /// Returns a future that resolves once `duration` has passed; it bounds one
 /// viewer fetch (PP-68). The executor that runs [`DeckTask`]s must drive it,
@@ -192,12 +196,15 @@ impl ViewerPackages {
         &self,
         id: &PackageId,
     ) -> Option<(oneshot::Receiver<Option<SendViewerFactory>>, DeckTask)> {
-        let module = self.package(id)?.viewer().to_vec();
+        let package = self.package(id)?;
+        let module = package.viewer().to_vec();
+        let manifest = package.manifest().clone();
+        let built_in_trusted = self.embedded.package(id).is_some();
         let compile = Arc::clone(&self.compile);
         let (reply, compiled) = oneshot::channel();
         let task: DeckTask = Box::pin(async move {
             // A dropped receiver means the session ended.
-            drop(reply.send(compile(&module)));
+            drop(reply.send(compile(&module, &manifest, built_in_trusted)));
         });
         Some((compiled, task))
     }
@@ -272,7 +279,7 @@ mod tests {
     }
 
     fn never_compiles() -> CompileViewer {
-        Arc::new(|_| None)
+        Arc::new(|_, _, _| None)
     }
 
     fn viewers(embedded: &[Package]) -> ViewerPackages {
@@ -384,5 +391,65 @@ mod tests {
             "case=bytes-refused"
         );
         assert_eq!(sources.cached_len(), fit, "case=len");
+    }
+    fn capability_fixture(version: &str) -> Package {
+        let manifest = Manifest::try_new_with_capabilities(
+            OTHER_APP.to_owned(),
+            version,
+            "lattice:app@1.1.0",
+            InstanceMode::Pane,
+            Runner::None,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("valid 1.1 manifest");
+        Package::try_new(manifest, None, b"viewer".to_vec()).expect("valid package")
+    }
+
+    fn trust_sources(embedded: &[Package]) -> (ViewerPackages, std::sync::mpsc::Receiver<bool>) {
+        let (tx, rx) = std::sync::mpsc::sync_channel(4);
+        let compile: CompileViewer = Arc::new(move |_, _, built_in_trusted| {
+            tx.try_send(built_in_trusted).expect("trust reports");
+            None
+        });
+        let mut sources = ViewerPackages::new(
+            compile,
+            Box::new(|_| Box::pin(std::future::pending())),
+            DeckPackages::new(embedded),
+        );
+        sources.register_schema(OTHER_APP, schema());
+        (sources, rx)
+    }
+
+    #[test]
+    fn compile_trust_is_true_only_for_embedded_builtins() {
+        use std::task::{Context, Poll, Waker};
+
+        let embedded = capability_fixture("0.1.0");
+        let (sources, trust) = trust_sources(std::slice::from_ref(&embedded));
+        let (reply, mut task) = sources
+            .compile_task(&embedded.id())
+            .expect("embedded compile task");
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(matches!(task.as_mut().poll(&mut cx), Poll::Ready(())));
+        assert!(
+            trust.recv().expect("embedded trust"),
+            "case=embedded-trusted"
+        );
+        drop(reply);
+
+        let fetched = capability_fixture("0.2.0");
+        let id = fetched.id();
+        let (mut sources, trust) = trust_sources(&[]);
+        assert!(sources.install(fetched, 64), "case=installed");
+        let (reply, mut task) = sources.compile_task(&id).expect("fetched compile task");
+        assert!(matches!(task.as_mut().poll(&mut cx), Poll::Ready(())));
+        assert!(
+            !trust.recv().expect("fetched trust"),
+            "case=fetched-untrusted"
+        );
+        drop(reply);
     }
 }

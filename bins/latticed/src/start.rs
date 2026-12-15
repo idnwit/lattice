@@ -125,6 +125,14 @@ fn open_runtime(data_dir: &Path, config: &Config) -> Result<Runtime, DaemonError
             registry: lattice_demo_package::demo_registry,
         },
     );
+    // R9: the built-in terminal app's state schema.
+    runtime.register_schema(
+        lattice_terminal_package::APP_ID,
+        StateSchema {
+            schema_version: lattice_terminal_package::SCHEMA_VERSION,
+            registry: lattice_terminal_package::terminal_registry,
+        },
+    );
     runtime
         .with_projects(projects, crate::folders::probe(), roots)
         .map_err(runtime_error)

@@ -1,0 +1,103 @@
+//! Deck-wide viewer sources and embedded packages (PP-22, PP-46, PP-58).
+
+use std::error::Error;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use lattice_app_package::{Manifest, Package, SettingsSnapshot};
+use lattice_deck_bridge::{EffectDispatcher, HostedViewerFactory};
+use lattice_deck_session::{
+    AppSchema, CompileViewer, DeckPackages, FetchTimer, SendViewerFactory, ViewerPackages,
+};
+use lattice_demo_package::{APP_ID, PACKAGE_BYTES, SCHEMA_VERSION, demo_registry};
+use lattice_reliable_contract::ReliableConn;
+use lattice_rpc::MethodRouter;
+use lattice_terminal_package::{
+    APP_ID as TERMINAL_APP_ID, PACKAGE_BYTES as TERMINAL_PACKAGE_BYTES,
+    SCHEMA_VERSION as TERMINAL_SCHEMA_VERSION, terminal_registry,
+};
+use lattice_wasm_engine::{EngineLimits, ViewerGrants, WasmEngine};
+
+/// Viewer sources and router of the deck's embedded packages.
+pub(super) type ViewerSources<C> = (ViewerPackages, Rc<MethodRouter<<C as ReliableConn>::Send>>);
+
+/// Compiles one package viewer module on the 1.0.0 or 1.1.0 path.
+///
+/// 1.1.0 viewers receive only the capability grants their built-in trust and
+/// manifest version allow (WR-68, EF-27) and a cached canonical settings
+/// snapshot.
+fn compile_module(
+    engine: &WasmEngine,
+    module: &[u8],
+    manifest: &Manifest,
+    built_in_trusted: bool,
+    effects: &Arc<dyn EffectDispatcher>,
+) -> Option<SendViewerFactory> {
+    let api = manifest.api_version();
+    if manifest.uses_v1_1_layout() {
+        let snapshot = SettingsSnapshot::from_defaults(manifest.settings())
+            .ok()?
+            .encode();
+        let grants = ViewerGrants::from_manifest(api.major, api.minor, built_in_trusted);
+        let viewer = engine.compile_viewer_v1_1(module, grants).ok()?;
+        let factory = HostedViewerFactory::new(viewer, snapshot, Arc::clone(effects)).ok()?;
+        return Some(Arc::new(factory) as SendViewerFactory);
+    }
+    let viewer = engine.compile_viewer(module).ok()?;
+    Some(Arc::new(viewer) as SendViewerFactory)
+}
+
+/// Builds the deck-wide viewer sources and its embedded packages.
+///
+/// The shipping deck embeds the demo and terminal packages. The local
+/// Docker test setup build (`test-apps`) also embeds and registers the
+/// sample package. Manifest versions select the 1.0.0 or 1.1.0 viewer
+/// compile path, with 1.1.0 grants derived from the manifest (WR-68) and
+/// the cached canonical `SettingsSnapshot` defaults (ST-35, ST-37).
+pub(super) fn build<C>(
+    timer: FetchTimer,
+    effects: Arc<dyn EffectDispatcher>,
+) -> Result<ViewerSources<C>, Box<dyn Error>>
+where
+    C: ReliableConn + Clone + Sync + 'static,
+    C::Send: 'static,
+{
+    let engine = WasmEngine::new(EngineLimits::default())?;
+    let compile: CompileViewer = Arc::new(move |module, manifest, built_in_trusted| {
+        compile_module(&engine, module, manifest, built_in_trusted, &effects)
+    });
+    let demo = Package::decode(PACKAGE_BYTES)?;
+    let terminal = Package::decode(TERMINAL_PACKAGE_BYTES)?;
+    let mut embedded_packages = vec![&demo, &terminal];
+    #[cfg(feature = "test-apps")]
+    let sample = Package::decode(lattice_sample_package::PACKAGE_BYTES)?;
+    #[cfg(feature = "test-apps")]
+    embedded_packages.push(&sample);
+    let embedded = DeckPackages::new(embedded_packages);
+    let mut methods = MethodRouter::new();
+    embedded.register(&mut methods);
+    let mut viewers = ViewerPackages::new(compile, timer, embedded);
+    viewers.register_schema(
+        APP_ID,
+        AppSchema {
+            schema_version: SCHEMA_VERSION,
+            registry: demo_registry,
+        },
+    );
+    viewers.register_schema(
+        TERMINAL_APP_ID,
+        AppSchema {
+            schema_version: TERMINAL_SCHEMA_VERSION,
+            registry: terminal_registry,
+        },
+    );
+    #[cfg(feature = "test-apps")]
+    viewers.register_schema(
+        lattice_sample_package::APP_ID,
+        AppSchema {
+            schema_version: lattice_sample_package::SCHEMA_VERSION,
+            registry: lattice_sync_state::Registry::new,
+        },
+    );
+    Ok((viewers, Rc::new(methods)))
+}

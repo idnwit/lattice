@@ -3,13 +3,13 @@
 Status: draft
 Owns: the R6 content, triggers, and creation behavior of the app picker — what it offers, and what choosing an entry does.
 
-Abstract: the app picker is the surface through which the user opens app content in a pane or tab, reached through the creation entries of [01-workspace.md](01-workspace.md). Entries are host-supplied pane-mode apps from the deck's built-in packages; the shipping deck supplies none, and the local Docker test setup build supplies the test-only sample app. Choosing an entry always creates a new instance. This spec owns only the user-facing contract; instance modes, creation intents, and attachment semantics belong to [../app_sdk/00-instance-modes.md](../app_sdk/00-instance-modes.md) and [../app_sdk/00-instance-rpc.md](../app_sdk/00-instance-rpc.md) and are never restated here.
+Abstract: the app picker is the surface through which the user opens app content in a pane or tab, reached through the creation entries of [01-workspace.md](01-workspace.md). Entries are host-supplied pane-mode apps from the deck's built-in packages; the shipping deck supplies the built-in terminal app, and the local Docker test setup build additionally supplies the test-only sample app. Choosing an entry always creates a new instance. This spec owns only the user-facing contract; instance modes, creation intents, and attachment semantics belong to [../app_sdk/00-instance-modes.md](../app_sdk/00-instance-modes.md) and [../app_sdk/00-instance-rpc.md](../app_sdk/00-instance-rpc.md) and are never restated here.
 
 ## Content
 
 - AP-1: The picker lists host-supplied pane-mode apps from the deck's built-in packages.
-- AP-2: The default shipping deck supplies no picker entries.
-- AP-3: The local Docker test setup build (`test-apps`) supplies one entry for `dev.lattice.sample` and embeds its package for worker provisioning.
+- AP-2: The default shipping deck supplies one entry for `dev.lattice.terminal` and embeds its package for worker provisioning.
+- AP-3: The local Docker test setup build (`test-apps`) additionally supplies one entry for `dev.lattice.sample` and embeds its package for worker provisioning.
 - AP-4: A picker with no entries is an empty state of [03-feedback.md](03-feedback.md).
 - AP-13: Entries keep the host-supplied order.
 - TBD: what does one picker entry show — name, description, mode, or icon?

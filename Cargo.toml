@@ -119,6 +119,7 @@ lattice-view-tree = { path = "crates/app-sdk/view-tree" }
 lattice-terminal-grid = { path = "crates/apps/terminal-grid" }
 lattice-terminal-emulator = { path = "crates/apps/terminal-emulator" }
 lattice-terminal-common = { path = "crates/apps/terminal/common" }
+lattice-terminal-package = { path = "crates/apps/terminal/package" }
 lattice-input-events = { path = "crates/app-sdk/input-events" }
 lattice-workspace = { path = "crates/app-sdk/workspace" }
 lattice-demo-common = { path = "crates/apps/demo/common" }

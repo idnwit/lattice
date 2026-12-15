@@ -1193,9 +1193,9 @@ fn capability_call_validation_enforces_bounds_and_canonical_payloads() {
         validate_effect_call("notify", &encode_notify(&notify)),
         Ok(())
     );
-    assert_eq!(validate_effect_call("bogus", &[]), Err("unknown-effect"));
     let mut trailing = encode_string("x");
     trailing.push(0);
+    assert_eq!(validate_effect_call("bogus", &[]), Err("unknown-effect"));
     assert_eq!(
         validate_effect_call("open", &trailing),
         Err("invalid-effect-payload")
@@ -1218,6 +1218,45 @@ fn capability_call_validation_enforces_bounds_and_canonical_payloads() {
     );
     assert!(validate_state_delta_bytes(&vec![0; crate::MAX_SNAPSHOT_BYTES]).is_ok());
     assert!(validate_state_delta_bytes(&vec![0; crate::MAX_SNAPSHOT_BYTES + 1]).is_err());
+}
+
+#[test]
+fn effect_call_parsing_returns_typed_calls_and_rejects_invalid_input() {
+    use crate::{
+        EffectCall, MAX_EFFECT_PAYLOAD_BYTES, NotifyEffect, encode_notify, encode_string,
+        parse_effect_call,
+    };
+    let notify = NotifyEffect::try_new("t".to_owned(), "b".to_owned()).expect("notify valid");
+    let mut trailing = encode_string("x");
+    trailing.push(0);
+    assert_eq!(
+        parse_effect_call("write_clipboard", &encode_string("hello")),
+        Ok(EffectCall::WriteClipboard("hello".to_owned()))
+    );
+    assert_eq!(
+        parse_effect_call("open", &encode_string("https://x")),
+        Ok(EffectCall::Open("https://x".to_owned()))
+    );
+    assert_eq!(
+        parse_effect_call("notify", &encode_notify(&notify)),
+        Ok(EffectCall::Notify(notify)),
+        "case=notify"
+    );
+    assert_eq!(
+        parse_effect_call("bogus", &[]),
+        Err("unknown-effect"),
+        "case=unknown"
+    );
+    assert_eq!(
+        parse_effect_call("open", &trailing),
+        Err("invalid-effect-payload"),
+        "case=malformed"
+    );
+    assert_eq!(
+        parse_effect_call("open", &vec![0; MAX_EFFECT_PAYLOAD_BYTES + 1]),
+        Err("effect-payload-too-large"),
+        "case=over-bound"
+    );
 }
 
 #[test]

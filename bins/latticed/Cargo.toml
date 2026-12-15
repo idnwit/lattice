@@ -19,6 +19,7 @@ lattice-package-cache.workspace = true
 lattice-pairing.workspace = true
 lattice-reliable-quic.workspace = true
 lattice-rpc.workspace = true
+lattice-terminal-package.workspace = true
 lattice-wasm-engine.workspace = true
 tokio = { workspace = true, features = ["rt", "signal", "time"] }
 tracing.workspace = true

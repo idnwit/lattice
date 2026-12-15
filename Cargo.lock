@@ -3598,6 +3598,7 @@ dependencies = [
  "lattice-app-host",
  "lattice-app-package",
  "lattice-app-runtime",
+ "lattice-deck-bridge",
  "lattice-deck-gpui",
  "lattice-deck-model",
  "lattice-deck-session",
@@ -3616,8 +3617,10 @@ dependencies = [
  "lattice-rpc",
  "lattice-sample-package",
  "lattice-sync-state",
+ "lattice-terminal-package",
  "lattice-view-tree",
  "lattice-wasm-engine",
+ "lattice-wasm-runtime",
  "lattice-workspace",
  "serde_json",
  "tempfile",
@@ -3630,6 +3633,7 @@ dependencies = [
 name = "lattice-deck-bridge"
 version = "0.1.0"
 dependencies = [
+ "lattice-app-package",
  "lattice-input-events",
  "lattice-sync-replica",
  "lattice-sync-state",
@@ -3689,6 +3693,8 @@ dependencies = [
  "lattice-sync-replica",
  "lattice-sync-state",
  "lattice-sync-wire",
+ "lattice-terminal-common",
+ "lattice-terminal-package",
  "lattice-view-tree",
  "lattice-wasm-engine",
  "lattice-wasm-runtime",
@@ -4235,6 +4241,7 @@ dependencies = [
  "lattice-sync-channel",
  "lattice-sync-replica",
  "lattice-sync-state",
+ "lattice-terminal-package",
  "lattice-wasm-engine",
  "lattice-workspace",
  "serde",

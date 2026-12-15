@@ -24,8 +24,8 @@ latticed --version
 The relay comes only from the optional `[relay] addr` (LD-4, PAIR-39):
 `NodeOptions::configured` runs relay-less when it is absent. Every failure
 is one `<code>: <message>` line on stderr and a nonzero exit (LD-16);
-nothing reaches stdout while serving (LD-19). The demo app's state schema
-is registered (DEMO-20).
+nothing reaches stdout while serving (LD-19). The demo app state schema
+(DEMO-20) and the terminal app state schema are registered.
 
 ## Serving
 

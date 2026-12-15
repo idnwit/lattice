@@ -2,12 +2,14 @@
 
 mod bridge;
 mod error;
+mod host;
 mod outcome;
 mod viewer;
 
 pub use bridge::DeckBridge;
-pub use error::{DeckBridgeError, InputError};
-pub use outcome::{AppIntent, RenderOutcome, StateRefresh, ViewerUnavailable};
+pub use error::{DeckBridgeError, InputError, QueryResultError};
+pub use host::{DeckViewerHost, EffectDispatcher, HostedViewerFactory, UnavailableEffects};
+pub use outcome::{AppIntent, AppQuery, RenderOutcome, StateRefresh, ViewerUnavailable};
 pub use viewer::{ViewerDriver, ViewerFactory};
 
 #[cfg(test)]

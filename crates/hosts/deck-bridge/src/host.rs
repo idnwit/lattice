@@ -1,0 +1,161 @@
+//! Deck-side 1.1.0 viewer host port, effect dispatch port, and per-instance
+//! hosted factory.
+
+use std::sync::Arc;
+
+use lattice_app_package::{PackageError, SettingsSnapshot};
+use lattice_wasm_engine::{CompiledViewerV1_1, ViewerHost, WasmEngineError};
+use lattice_wasm_runtime::{EffectCall, parse_effect_call};
+
+use crate::viewer::{ViewerDriver, ViewerFactory};
+
+/// Local dispatch port for accepted viewer effects (EF-1, EF-4, EF-25).
+///
+/// The deck binary supplies the real dispatcher; deterministic tests supply
+/// a recording fake. Implementations are shared across instances, so they
+/// must be thread-safe and must not block the caller.
+pub trait EffectDispatcher: Send + Sync {
+    /// Dispatches one validated effect in call order (EF-28).
+    ///
+    /// # Errors
+    ///
+    /// A bounded host refusal string; the engine bounds and returns it to the
+    /// guest. OS delivery outcomes stay host-local (EF-14, EF-18).
+    fn dispatch(&self, effect: EffectCall) -> Result<(), String>;
+}
+
+/// Fail-closed effect dispatcher for hosts that have not wired effects.
+///
+/// It returns an error instead of reporting an accepted effect as `ok`
+/// (EF-25); the production deck supplies its own dispatcher.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct UnavailableEffects;
+
+impl EffectDispatcher for UnavailableEffects {
+    fn dispatch(&self, _effect: EffectCall) -> Result<(), String> {
+        Err("effects unavailable".to_owned())
+    }
+}
+
+/// Deck-side [`ViewerHost`] of one 1.1.0 viewer instance.
+///
+/// The host caches one validated canonical `SettingsSnapshot` and returns it
+/// without recomputation (ST-37, ST-38). Effect and query calls arrive only
+/// after the engine validated their method, payload, bounds, and context
+/// (EF-25, EF-26, WH-67); accepted effects are parsed back into an
+/// [`EffectCall`] and dispatched through the injected [`EffectDispatcher`].
+pub struct DeckViewerHost {
+    settings_snapshot: Vec<u8>,
+    effects: Arc<dyn EffectDispatcher>,
+}
+
+impl std::fmt::Debug for DeckViewerHost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeckViewerHost")
+            .field("settings_snapshot_bytes", &self.settings_snapshot.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl DeckViewerHost {
+    /// Creates one host over canonical `SettingsSnapshot` bytes and an effect
+    /// dispatcher.
+    ///
+    /// # Errors
+    ///
+    /// Any [`SettingsSnapshot::decode`] validation error for the supplied
+    /// bytes; the host is never created with invalid snapshot bytes.
+    pub fn try_new(
+        settings_snapshot: Vec<u8>,
+        effects: Arc<dyn EffectDispatcher>,
+    ) -> Result<Self, PackageError> {
+        let snapshot = SettingsSnapshot::decode(&settings_snapshot)?;
+        Ok(Self {
+            settings_snapshot: snapshot.encode(),
+            effects,
+        })
+    }
+
+    /// The cached canonical `SettingsSnapshot` bytes.
+    pub fn settings_snapshot_bytes(&self) -> &[u8] {
+        &self.settings_snapshot
+    }
+}
+
+impl ViewerHost for DeckViewerHost {
+    fn settings_snapshot(&mut self) -> Vec<u8> {
+        self.settings_snapshot.clone()
+    }
+
+    fn effect(&mut self, method: &str, payload: &[u8]) -> Result<(), String> {
+        let effect = parse_effect_call(method, payload).map_err(str::to_owned)?;
+        self.effects.dispatch(effect)
+    }
+
+    fn query(&mut self, _method: &str, _payload: &[u8]) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn replace_settings_snapshot(&mut self, snapshot: Vec<u8>) -> bool {
+        let Ok(parsed) = SettingsSnapshot::decode(&snapshot) else {
+            return false;
+        };
+        let snapshot = parsed.encode();
+        if snapshot == self.settings_snapshot {
+            return false;
+        }
+        self.settings_snapshot = snapshot;
+        true
+    }
+}
+
+/// Factory of 1.1.0 viewer instances sharing one compiled artifact, one
+/// validated package settings snapshot, and one effect dispatcher.
+pub struct HostedViewerFactory {
+    compiled: CompiledViewerV1_1,
+    settings_snapshot: Vec<u8>,
+    effects: Arc<dyn EffectDispatcher>,
+}
+
+impl std::fmt::Debug for HostedViewerFactory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HostedViewerFactory(..)")
+    }
+}
+
+impl HostedViewerFactory {
+    /// Builds one factory over a compiled 1.1.0 viewer, its canonical
+    /// `SettingsSnapshot` bytes, and the deck effect dispatcher.
+    ///
+    /// # Errors
+    ///
+    /// Any [`SettingsSnapshot::decode`] validation error for the supplied
+    /// snapshot bytes.
+    pub fn new(
+        compiled: CompiledViewerV1_1,
+        settings_snapshot: Vec<u8>,
+        effects: Arc<dyn EffectDispatcher>,
+    ) -> Result<Self, PackageError> {
+        let snapshot = SettingsSnapshot::decode(&settings_snapshot)?;
+        Ok(Self {
+            compiled,
+            settings_snapshot: snapshot.encode(),
+            effects,
+        })
+    }
+
+    /// The package's cached canonical `SettingsSnapshot` bytes.
+    pub fn settings_snapshot_bytes(&self) -> &[u8] {
+        &self.settings_snapshot
+    }
+}
+
+impl ViewerFactory for HostedViewerFactory {
+    fn instantiate_viewer(&self) -> Result<Box<dyn ViewerDriver>, WasmEngineError> {
+        let host =
+            DeckViewerHost::try_new(self.settings_snapshot.clone(), Arc::clone(&self.effects))
+                .map_err(|_| WasmEngineError::Engine)?;
+        let instance = self.compiled.instantiate(host)?;
+        Ok(Box::new(instance))
+    }
+}

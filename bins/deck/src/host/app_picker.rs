@@ -13,20 +13,20 @@ use super::DeckHost;
 
 /// Host-supplied picker entries (AP-1..AP-3).
 ///
-/// The shipping deck offers none. The local Docker test setup build enables
-/// `test-apps`, which embeds and offers the test-only sample package.
+/// The shipping deck offers the built-in terminal app. The local Docker
+/// test setup build enables `test-apps`, which also offers the test-only
+/// sample package.
 pub(super) fn picker_entries() -> Vec<AppPickerEntry> {
+    let mut entries = vec![AppPickerEntry::new(
+        lattice_terminal_package::APP_ID,
+        "Terminal",
+    )];
     #[cfg(feature = "test-apps")]
-    {
-        vec![AppPickerEntry::new(
-            lattice_sample_package::APP_ID,
-            "Sample",
-        )]
-    }
-    #[cfg(not(feature = "test-apps"))]
-    {
-        Vec::new()
-    }
+    entries.push(AppPickerEntry::new(
+        lattice_sample_package::APP_ID,
+        "Sample",
+    ));
+    entries
 }
 
 /// Stable code of AP-26 for a submission refused on an unusable worker link.

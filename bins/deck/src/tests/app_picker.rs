@@ -362,6 +362,22 @@ fn connected_host(
     VisualTestContext,
     lattice_deck_model::WorkerId,
 ) {
+    connected_host_with_entries(
+        worker_peer,
+        rpc,
+        Some(vec![AppPickerEntry::new(SAMPLE, "Sample")]),
+    )
+}
+
+fn connected_host_with_entries(
+    worker_peer: NodeId,
+    rpc: RpcConn<MemoryConn>,
+    entries: Option<Vec<AppPickerEntry>>,
+) -> (
+    Entity<DeckHost<MemoryConn>>,
+    VisualTestContext,
+    lattice_deck_model::WorkerId,
+) {
     let uplink = memory_uplink_for(worker_peer, rpc);
     let (io, _live_pins, _shutdowns) = TestIo::plain(peer(1), vec![uplink]);
     let deck = test_host(io, vec![pinned(worker_peer, "build-01")], None);
@@ -373,7 +389,9 @@ fn connected_host(
     );
     let worker = worker_of(worker_peer);
     host.update(&mut cx, |host, _| {
-        host.test_set_picker_entries(vec![AppPickerEntry::new(SAMPLE, "Sample")]);
+        if let Some(entries) = entries {
+            host.test_set_picker_entries(entries);
+        }
         host.test_ingest_projects(&worker, &projects_map());
         host.test_ingest_workspace(
             &worker,
@@ -502,14 +520,15 @@ fn host_picker_entries_are_host_supplied_by_feature() {
     let (io, _live_pins, _shutdowns) = TestIo::plain(peer(1), Vec::new());
     let deck = test_host(io, Vec::new(), None);
     let entries = deck.picker_entries();
+    let terminal = AppPickerEntry::new(lattice_terminal_package::APP_ID, "Terminal");
     #[cfg(feature = "test-apps")]
     assert_eq!(
         entries,
-        [AppPickerEntry::new(SAMPLE, "Sample")],
+        [terminal, AppPickerEntry::new(SAMPLE, "Sample")],
         "case=test-apps-entry"
     );
     #[cfg(not(feature = "test-apps"))]
-    assert!(entries.is_empty(), "case=shipping-no-entries");
+    assert_eq!(entries, [terminal], "case=shipping-terminal-entry");
 }
 
 #[test]
@@ -1190,4 +1209,36 @@ fn demo_worker_picker_creates_renders_and_closes_sample_instance() {
         }),
         "case=sample-placement-ready"
     );
+}
+
+#[test]
+fn shipping_picker_entry_creates_a_terminal_instance() {
+    let (rpc, calls) = spawn_scripted(PickerPlans::all_ok());
+    let worker_peer = peer(73);
+    let (host, mut cx, worker) = connected_host_with_entries(worker_peer, rpc, None);
+    assert_eq!(
+        open_picker(&host, &mut cx, AppPickerTarget::new_tab(SESSION)).0,
+        Delivery::Accepted,
+        "case=open"
+    );
+    let frame = shown(&host, &mut cx);
+    let AppPickerFrame::Open(dialog) = picker_frame(&frame) else {
+        panic!("case=open-frame");
+    };
+    assert!(
+        dialog.entries().contains(&AppPickerEntry::new(
+            lattice_terminal_package::APP_ID,
+            "Terminal"
+        )),
+        "case=terminal-entry"
+    );
+    let (delivery, _frame) = submit_entry(&host, &mut cx, lattice_terminal_package::APP_ID);
+    assert_eq!(delivery, Delivery::Accepted, "case=submit-terminal");
+    let call = wait_call(&mut cx, &calls);
+    let PickerCall::InstanceCreate(request) = call else {
+        panic!("expected instance.create, got {call:?}");
+    };
+    assert_eq!(request.app, lattice_terminal_package::APP_ID, "case=app");
+    assert_eq!(request.project, PROJECT_A, "case=project");
+    assert!(host.read_with(&cx, |host, _| host.has_picker_create(&worker)));
 }

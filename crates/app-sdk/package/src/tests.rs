@@ -513,6 +513,7 @@ fn error_codes_are_stable_and_distinct() {
         PackageError::UnsortedExtensions,
         PackageError::DuplicateExtension,
         PackageError::ExtensionsWithoutRunner,
+        PackageError::SettingsSnapshotTooLarge,
     ];
     let codes: std::collections::BTreeSet<&str> = errors.iter().map(|error| error.code()).collect();
     assert_eq!(codes.len(), errors.len(), "case=distinct");

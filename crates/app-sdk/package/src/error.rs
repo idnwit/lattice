@@ -86,6 +86,10 @@ pub enum PackageError {
     /// Two settings declarations share one name (MF-25).
     #[error("duplicate setting name")]
     DuplicateSetting,
+    /// A resolved `SettingsSnapshot` exceeds `MAX_SETTINGS_SNAPSHOT_BYTES`
+    /// (ST-37).
+    #[error("settings snapshot exceeds MAX_SETTINGS_SNAPSHOT_BYTES")]
+    SettingsSnapshotTooLarge,
     /// A manifest query action name is malformed or over bound (MF-30).
     #[error("invalid query action name")]
     InvalidQuery,
@@ -126,6 +130,7 @@ impl PackageError {
             Self::SettingScopeNotAllowed => "package.setting_scope_not_allowed",
             Self::UnsortedSettings => "package.unsorted_settings",
             Self::DuplicateSetting => "package.duplicate_setting",
+            Self::SettingsSnapshotTooLarge => "package.settings_snapshot_too_large",
             Self::InvalidQuery => "package.invalid_query",
             Self::UnsortedQueries => "package.unsorted_queries",
             Self::DuplicateQuery => "package.duplicate_query",

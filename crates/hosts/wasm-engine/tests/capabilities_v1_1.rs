@@ -32,6 +32,7 @@ const MISTYPED_VIEWER_1_1: &[u8] =
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum ViewerCall {
     SettingsSnapshot,
+    ReplaceSnapshot(Vec<u8>),
     Effect { method: String, payload: Vec<u8> },
     Query { method: String, payload: Vec<u8> },
 }
@@ -50,7 +51,7 @@ impl FakeViewerHost {
         (
             Self {
                 tx,
-                snapshot: b"snapshot".to_vec(),
+                snapshot: vec![0],
                 effect_error: None,
                 query_error: None,
                 snapshot_oversize: false,
@@ -94,6 +95,15 @@ impl ViewerHost for FakeViewerHost {
             Some(error) => Err(error.clone()),
             None => Ok(()),
         }
+    }
+
+    fn replace_settings_snapshot(&mut self, snapshot: Vec<u8>) -> bool {
+        if snapshot == self.snapshot || snapshot.len() > MAX_SETTINGS_SNAPSHOT_BYTES {
+            return false;
+        }
+        self.snapshot = snapshot.clone();
+        self.send(ViewerCall::ReplaceSnapshot(snapshot));
+        true
     }
 }
 
@@ -360,6 +370,10 @@ fn viewer_v1_1_happy_path_routes_host_calls_and_ignores_extra_export() {
     );
     assert!(instance.query_pending());
     assert_eq!(instance.pending_query_method(), Some("search"));
+    assert_eq!(
+        instance.pending_query(),
+        Some(("search", b"payload".as_slice()))
+    );
     let error = instance
         .handle(b"query-twice")
         .expect_err("second query must fail while pending");
@@ -374,12 +388,15 @@ fn viewer_v1_1_happy_path_routes_host_calls_and_ignores_extra_export() {
             WasmRuntimeError::QueryResultMismatch
         ))
     );
+    assert!(!instance.query_pending(), "case=mismatch-clears-pending");
+    instance.handle(b"query").expect("query queues");
     assert!(instance.query_pending());
     instance
         .query_result("search", Some(b"response"))
         .expect("query-result succeeds");
     assert!(!instance.query_pending());
     assert_eq!(instance.pending_query_method(), None);
+    assert_eq!(instance.pending_query(), None);
     instance
         .handle(b"query")
         .expect("query allowed after result delivery");
@@ -447,14 +464,16 @@ fn viewer_v1_1_exports_map_app_errors_and_invalid_encoding() {
         instance.query_result("search", Some(&oversized)),
         Err(WasmEngineError::Contract(_))
     ));
-    assert!(instance.query_pending());
-    instance.query_result("search", Some(b"fail")).ok();
-    assert!(!instance.query_pending());
+    assert!(!instance.query_pending(), "case=over-bound-clears-pending");
     instance.handle(b"query").expect("query queues pending");
     assert!(matches!(
         instance.query_result("bad.method", None),
         Err(WasmEngineError::Contract(_))
     ));
+    assert!(
+        !instance.query_pending(),
+        "case=invalid-method-clears-pending"
+    );
     assert_eq!(
         instance.handle(b"fail-big"),
         Err(WasmEngineError::InvalidEncoding)
@@ -1101,5 +1120,28 @@ fn v1_1_negative_fixtures_reject_wasi_unknown_and_mistyped_exports() {
             WasmEngineError::WrongWorld { detail, .. } if detail.contains("settings-changed")
         ),
         "case=mistyped error={mistyped:?}"
+    );
+}
+
+#[test]
+fn viewer_v1_1_replaces_cached_settings_snapshot() {
+    let engine = engine();
+    let (host, rx) = FakeViewerHost::new();
+    let mut instance = viewer(&engine, ViewerGrants::all(), host);
+    instance.load(b"state").expect("load succeeds");
+    let next_snapshot = vec![1, 1, b'a', 5];
+    assert!(instance.replace_settings_snapshot(next_snapshot.clone()));
+    assert_eq!(
+        rx.try_recv().expect("replace reaches host"),
+        ViewerCall::ReplaceSnapshot(next_snapshot.clone())
+    );
+    assert!(!instance.replace_settings_snapshot(next_snapshot));
+    assert!(rx.try_recv().is_err(), "unchanged snapshot is not applied");
+    instance
+        .settings_changed()
+        .expect("settings-changed succeeds after replacement");
+    assert_eq!(
+        rx.try_recv().expect("snapshot fetched"),
+        ViewerCall::SettingsSnapshot
     );
 }

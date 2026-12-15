@@ -215,7 +215,7 @@ impl wit_query::Host for HostState {
         };
         host.query(&method, &payload)
             .map_err(|error| bound_error(&error))?;
-        self.pending_query = Some(method);
+        self.pending_query = Some(crate::store::PendingQuery { method, payload });
         Ok(())
     }
 }

@@ -251,5 +251,7 @@ impl SettingDecl {
     }
 }
 
+mod snapshot;
 mod validate;
+pub use snapshot::{SettingEntry, SettingsSnapshot};
 pub use validate::{validate_setting_order, validate_setting_rules, validate_settings};

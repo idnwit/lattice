@@ -34,6 +34,12 @@ randomness.
 - [`select`] picks at most one package per application id: the higher
   version by semantic-version precedence wins, and equal versions fall to
   the lexicographically greater package identifier (PP-17, PP-19).
+- [`SettingsSnapshot`] and [`SettingEntry`] are the canonical postcard
+  `SettingsSnapshot` records of ST-37; [`SettingsSnapshot::from_defaults`]
+  resolves declared settings to their validated schema defaults for R9
+  (ST-35, ST-36), enforces the byte bound, and [`SettingsSnapshot::decode`]
+  rejects malformed, non-canonical, unsorted, duplicate, or invalid-name
+  entries.
 - The `pkg` wire payloads: [`InventoryRequest`], [`InventoryResponse`],
   [`GetRequest`], [`GetResponse`], and [`PkgError`] with the exact
   variant indices of PKR-6 and PKR-9, under [`METHOD_INVENTORY`] and

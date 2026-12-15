@@ -14,7 +14,8 @@ use std::task::{Context, Poll, Waker};
 use std::thread;
 use std::time::Duration;
 
-use lattice_app_package::{Package, PackageId};
+use lattice_app_package::{Manifest, Package, PackageId, SettingsSnapshot};
+use lattice_deck_bridge::{HostedViewerFactory, UnavailableEffects};
 use lattice_deck_model::{
     DeckModel, LinkPath, LinkState, PlacementContent, ShellFrame, ShellInput, ShellSurface,
     ViewerInput, WorkerConfig, WorkerId,
@@ -33,7 +34,7 @@ use lattice_reliable_memory::{MemoryConn, conn_pair};
 use lattice_rpc::RpcConn;
 use lattice_sync_state::{Node, ObjectNode};
 use lattice_view_tree::Widget;
-use lattice_wasm_engine::{EngineLimits, WasmEngine};
+use lattice_wasm_engine::{EngineLimits, ViewerGrants, WasmEngine};
 use lattice_workspace::InstanceId;
 
 pub(crate) const IID: &str = "0123456789abcdef0123456789abcdef";
@@ -99,10 +100,24 @@ pub(crate) fn no_deadline() -> FetchTimer {
 /// A compiler over the real engine.
 pub(crate) fn engine_compile() -> CompileViewer {
     let engine = WasmEngine::new(EngineLimits::default()).expect("engine");
-    Arc::new(move |module| {
-        let viewer = engine.compile_viewer(module).ok()?;
-        Some(Arc::new(viewer) as SendViewerFactory)
-    })
+    Arc::new(
+        move |module: &[u8], manifest: &Manifest, built_in_trusted: bool| {
+            let api = manifest.api_version();
+            if manifest.uses_v1_1_layout() {
+                let snapshot = SettingsSnapshot::from_defaults(manifest.settings())
+                    .ok()?
+                    .encode();
+                let grants = ViewerGrants::from_manifest(api.major, api.minor, built_in_trusted);
+                let viewer = engine.compile_viewer_v1_1(module, grants).ok()?;
+                let factory =
+                    HostedViewerFactory::new(viewer, snapshot, Arc::new(UnavailableEffects))
+                        .ok()?;
+                return Some(Arc::new(factory) as SendViewerFactory);
+            }
+            let viewer = engine.compile_viewer(module).ok()?;
+            Some(Arc::new(viewer) as SendViewerFactory)
+        },
+    )
 }
 
 /// Viewer sources over `embedded` that compile with `compile` and fetch

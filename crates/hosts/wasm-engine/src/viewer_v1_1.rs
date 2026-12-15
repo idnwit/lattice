@@ -144,7 +144,34 @@ impl ViewerInstanceV1_1 {
 
     /// The method segment of the pending query, when one exists.
     pub fn pending_query_method(&self) -> Option<&str> {
-        self.store.data().pending_query.as_deref()
+        self.store
+            .data()
+            .pending_query
+            .as_ref()
+            .map(|query| query.method.as_str())
+    }
+
+    /// The pending query method and payload bytes, when one exists (WH-67).
+    pub fn pending_query(&self) -> Option<(&str, &[u8])> {
+        self.store
+            .data()
+            .pending_query
+            .as_ref()
+            .map(|query| (query.method.as_str(), query.payload.as_slice()))
+    }
+
+    /// Replaces the host's cached settings snapshot bytes (ST-39).
+    ///
+    /// Returns whether the canonical snapshot bytes changed and were applied.
+    pub fn replace_settings_snapshot(&mut self, snapshot: Vec<u8>) -> bool {
+        if self.dead {
+            return false;
+        }
+        self.store
+            .data_mut()
+            .viewer_host
+            .as_mut()
+            .is_some_and(|host| host.replace_settings_snapshot(snapshot))
     }
 
     /// Invokes 1.1.0 viewer `load` with bounded committed state bytes.
@@ -287,18 +314,22 @@ impl ViewerInstanceV1_1 {
         method: &str,
         response: Option<&[u8]>,
     ) -> Result<(), WasmEngineError> {
-        self.check_alive()?;
-        validate_action_segment(method)?;
-        if let Some(bytes) = response {
-            validate_query_response(bytes)?;
+        if self.dead {
+            self.store.data_mut().pending_query = None;
+            return Err(WasmEngineError::Dead);
         }
-        if self.store.data().pending_query.as_deref() != Some(method) {
-            return Err(WasmEngineError::Contract(
-                WasmRuntimeError::QueryResultMismatch,
-            ));
+        if let Err(error) = self.validate_query_result(method, response) {
+            self.store.data_mut().pending_query = None;
+            return Err(error);
         }
-        self.order.begin(ViewerExport::QueryResult)?;
-        self.arm()?;
+        if let Err(error) = self.order.begin(ViewerExport::QueryResult) {
+            self.store.data_mut().pending_query = None;
+            return Err(error.into());
+        }
+        if let Err(error) = self.arm() {
+            self.store.data_mut().pending_query = None;
+            return Err(error);
+        }
         self.store.data_mut().snapshot_failed = false;
         let result = with_call_kind(
             &mut self.store,
@@ -308,6 +339,30 @@ impl ViewerInstanceV1_1 {
         self.store.data_mut().pending_query = None;
         let snapshot_failed = self.store.data_mut().take_snapshot_failed();
         self.complete_unit_snapshot(ViewerExport::QueryResult, result, snapshot_failed)
+    }
+
+    fn validate_query_result(
+        &self,
+        method: &str,
+        response: Option<&[u8]>,
+    ) -> Result<(), WasmEngineError> {
+        validate_action_segment(method)?;
+        if let Some(bytes) = response {
+            validate_query_response(bytes)?;
+        }
+        if self
+            .store
+            .data()
+            .pending_query
+            .as_ref()
+            .map(|query| query.method.as_str())
+            != Some(method)
+        {
+            return Err(WasmEngineError::Contract(
+                WasmRuntimeError::QueryResultMismatch,
+            ));
+        }
+        Ok(())
     }
 
     fn check_alive(&self) -> Result<(), WasmEngineError> {

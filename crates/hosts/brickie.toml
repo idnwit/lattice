@@ -77,12 +77,6 @@ path = "proc"
 desc = "Process daemon wire framing, IPC messages, and sans-IO journal/process state core"
 
 [[rule]]
-from = "deck-bridge"
-to = "wasm-engine"
-kinds = ["uses"]
-reason = "deck-bridge instantiates compiled viewer components through the wasm engine adapter"
-
-[[rule]]
 from = "app-service"
 to = "app-host"
 kinds = ["uses"]
@@ -203,11 +197,11 @@ to = "workspace-owner"
 kinds = ["uses"]
 reason = "the runtime owns the worker /workspace owner core and serves its RPC actions"
 
-[[link]]
+[[rule]]
 from = "deck-bridge"
 to = "wasm-engine"
-kinds = ["uses"]
-reason = "viewer factory implementation instantiates CompiledViewer artifacts"
+kinds = ["uses", "implements"]
+reason = "deck-bridge instantiates compiled viewer components and implements the wasm engine ViewerHost port"
 
 [[link]]
 from = "app-service"
@@ -329,3 +323,9 @@ from = "app-runtime"
 to = "workspace-owner"
 kinds = ["uses"]
 reason = "WorkerRuntime drives WorkspaceOwner::handle and registers its stream"
+
+[[link]]
+from = "deck-bridge"
+to = "wasm-engine"
+kinds = ["uses", "implements"]
+reason = "deck-bridge implements ViewerHost and instantiates compiled viewer artifacts"
