@@ -78,6 +78,18 @@ pub enum WasmRuntimeError {
     /// The runner component represented by this order guard is closed.
     #[error("runner instance is closed")]
     RunnerInstanceClosed,
+    /// A process reference field is zero (PR-40).
+    #[error("invalid process reference: {field} must be nonzero")]
+    InvalidProcessRef {
+        /// Stable machine-readable field name.
+        field: &'static str,
+    },
+    /// A process terminal size is outside PR-40 bounds.
+    #[error("process size is out of range")]
+    SizeOutOfRange,
+    /// A viewer `query-result` arrived with no matching pending query.
+    #[error("query result does not match a pending query")]
+    QueryResultMismatch,
 }
 
 impl WasmRuntimeError {
@@ -107,6 +119,9 @@ impl WasmRuntimeError {
             }
             Self::InvalidRunnerCompletion => "wasm_runtime.invalid_runner_completion",
             Self::RunnerInstanceClosed => "wasm_runtime.runner_instance_closed",
+            Self::InvalidProcessRef { .. } => "wasm_runtime.invalid_process_ref",
+            Self::SizeOutOfRange => "wasm_runtime.size_out_of_range",
+            Self::QueryResultMismatch => "wasm_runtime.query_result_mismatch",
         }
     }
 }

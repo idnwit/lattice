@@ -11,14 +11,22 @@ the workspace never builds or runs them outside those tests.
   `crates/app-sdk/wasm-runtime/wit` and expose input-selected misbehavior
   (traps, loops, memory growth, oversized or invalid outputs) so host tests
   can drive every failure class. The other guests are deliberate contract
-  violations: a runtime function import, a missing required export,
-  mistyped function results, parameters, and records, plus an additive
-  later-minor export.
-- `guests/additive-viewer` predates the R9 `lattice:app@1.1.0` worlds: it
-  declares `api = 1.1.0` with only the 1.0.0 exports plus `extra`, which the
-  new spec rejects because 1.1.0 viewers require the new host imports and
-  exports. Implementation work must replace it with a conforming 1.1.0 viewer
-  and regenerate `bin/additive-viewer.component.wasm`.
+  violations (runtime imports, missing required exports, and mistyped
+  results, parameters, and records) plus the additive and 1.1.0 capability
+  fixtures listed below.
+- `guests/additive-viewer` is a conforming `lattice:app@1.1.0` viewer with
+  an additive unknown `extra` export, exercising settings, effects, and
+  query host imports and exports.
+- `guests/additive-viewer-1-0` is a `lattice:app@1.0.0` viewer with the
+  same additive unknown `extra` export, proving WA-12/WR-6 unknown-export
+  tolerance on the frozen 1.0.0 path.
+- `guests/capability-runner` is a conforming `lattice:app@1.1.0` runner
+  exercising process host calls, `state-delta`, `process-event`, and
+  `query`.
+- `guests/v1-1-wasi-viewer`, `guests/v1-1-unknown-viewer`, and
+  `guests/v1-1-mistyped-viewer` are nonconforming 1.1.0 negative fixtures
+  for fail-closed WASI/unknown import rejection and wrong required-export
+  signature rejection.
 - `componentize/` — tiny encoder tool wrapping `wit-component`'s
   `ComponentEncoder`; it turns a wit-bindgen core module into a component.
 - `bin/` — the committed `.component.wasm` artifacts the tests embed.

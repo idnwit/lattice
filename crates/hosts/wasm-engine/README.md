@@ -7,8 +7,16 @@ WR-6), exact v1 export-set validation, empty-linker instantiation (WR-20),
 serialized lifecycle enforcement through the contract crate's order guards
 (WR-33, WR-34, WR-41, WR-43, WH-9), and the stable failure classes of WR-26.
 The crate owns no package provisioning, manifest or version acceptance,
-sync commit logic, host transactions, RPC dispatch, or capability linker —
-v1 grants no capabilities, so the linker is always empty.
+sync commit logic, host transactions, or RPC dispatch. Version 1.0.0 uses an
+empty linker. Version 1.1.0 adds fail-closed capability imports through
+`compile_runner_v1_1` / `compile_viewer_v1_1` with explicit
+[`RunnerGrants`] / [`ViewerGrants`] (including manifest-derived
+constructors enforcing WR-68) and narrow [`ProcessHost`] / [`ViewerHost`]
+ports attached per instance. [`ProcessHost`] receives explicit transaction
+begin/commit/abort boundaries; call operations record effects and reserve
+`ProcRef`s, commit executes after the host's state commit, and abort rolls
+back reservations and effects. [`UnavailableProcessHost`] is the
+fail-closed placeholder used before a daemon-backed port is wired.
 
 ```rust,no_run
 use lattice_wasm_engine::{EngineLimits, WasmEngine};
@@ -54,10 +62,18 @@ instantiation:
   `render-env`/`action` record shapes. A mismatch is `wrong-world` and no
   instantiation or guest start code can run.
 
-Package identity, semver acceptance `>=1.0.0 <2.0.0` (WR-4), and component
-digests are manifest metadata of package provisioning and are not
-implemented here. Compiled artifacts are world-specific types, so a
-runner-shaped component can never instantiate a viewer and vice versa.
+Version 1.1.0 artifacts additionally require `state-delta`, `process-event`,
+and `query` (runner) or `settings-changed` and `query-result` (viewer),
+accept only granted capability imports for the target world, and reject
+WASI, unknown, and wrong-world imports fail-closed. Capability host calls
+enforce the spec bounds and error vocabularies, route through the injected
+ports, and record the active export for policy checks (for example, no
+effect or query calls from `render`, and no process effects from `query`).
+Compiled artifacts are world-specific types, so a runner-shaped component
+can never instantiate a viewer and vice versa. Production deck viewer
+loading remains on the 1.0.0 compile path in this slice; wiring trusted
+1.1.0 viewers through manifest-derived `ViewerGrants` is a dedicated
+viewer-host wiring slice and is deferred.
 
 ## Resource limits
 
@@ -75,9 +91,11 @@ never disarms time enforcement while an artifact or instance remains.
 Memory and cardinality use wasmtime's store-level `ResourceLimiter`
 semantics. This adapter creates exactly one top-level component instance in
 each store, so those limits are the aggregate for that component instance,
-including every nested core instance it creates. The adapter cardinalities
-are one core instance, one table, and one linear memory per store; tables
-are additionally capped at 1024 elements each. Wasmtime documents its
+including every nested core instance it creates. Version 1.0.0 keeps the
+frozen cardinalities of one core instance and one table per store; version
+1.1.0 capability imports allow four core instances and eight tables per
+store. Every table is additionally capped at 1024 elements, and every store
+allows one linear memory. Wasmtime documents its
 convenience `StoreLimits::memory_size` as a per-memory cap, which could be
 multiplied by multiple memories. Lattice instead allows only one memory in
 the whole store and disables the multi-memory proposal during compilation,
@@ -121,9 +139,12 @@ enforce initial viewer `load` completion (WR-34), exactly one runner
 `init` or `load` first (WR-41), and the runner start and intent
 transaction boundaries. Transaction outcomes — validation against schema
 registries, equality checks, commits, failure counts, re-instantiation —
-remain host behavior; the instance exposes only the ordering hooks
-`start_transaction_succeeded`, `start_transaction_failed`, and
-`finish_intent_transaction`.
+remain host behavior; the instance exposes ordering and process-transaction
+hooks `start_transaction_succeeded`, `start_transaction_failed`,
+`finish_intent_transaction`, `finish_process_event_transaction`,
+`finish_query_transaction`, and their `abort_*` counterparts. 1.1.0
+`state-delta` is accepted once only after an intent or process-event
+transaction's post-state read, never after a query.
 
 Input validation failures are rejected before any lowering, so the guest
 is never invoked with out-of-contract bytes.

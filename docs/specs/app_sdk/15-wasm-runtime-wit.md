@@ -60,11 +60,11 @@ enum proc-error {
     spawn-failed, limit-reached, closing, process-gone,
 }
 interface process-host {
-    use types.{proc-ref, size, signal, proc-error};
+    use types.{proc-ref, size, signal as signal-kind, proc-error};
     spawn: func(template: string, size: size) -> result<proc-ref, proc-error>;
     write: func(proc: proc-ref, bytes: list<u8>) -> result<_, proc-error>;
     resize: func(proc: proc-ref, size: size) -> result<_, proc-error>;
-    signal: func(proc: proc-ref, signal: signal) -> result<_, proc-error>;
+    signal: func(proc: proc-ref, signal: signal-kind) -> result<_, proc-error>;
     finish: func() -> result<_, proc-error>;
 }
 interface settings-host {

@@ -54,6 +54,30 @@ impl Viewer for HelloView {
 export_runner!(Hello);
 ```
 
+## Version 1.1.0 capabilities
+
+The 1.0.0 API above is unchanged. 1.1.0 guests implement the same
+[`Runner`]/[`Viewer`] traits and export them with [`export_runner_v1_1!`] /
+[`export_viewer_v1_1!`] (aliases [`export_runner_1_1!`] /
+[`export_viewer_1_1!`]). The additive trait methods have defaults:
+`Runner::state_delta`, `Runner::process_event`, and `Runner::query`;
+`Viewer::settings_changed` and `Viewer::query_result`.
+
+Host calls are exposed as:
+
+- [`process`]: typed `ProcRef`, `Size`, `Signal`, `ExitStatus`,
+  `ProcEvent`, `ProcessError`, and `spawn`, `write`, `resize`, `signal`,
+  `finish`.
+- [`viewer_host`]: `settings_snapshot`, `effect`, `write_clipboard`,
+  `notify`, `open`, `query`, and `queue_query`.
+
+Host imports resolve only in components exported with the 1.1.0 macros.
+The internal 1.1.0 bindings use a copy of the normative WIT whose worlds are
+renamed only in the world declarations (`viewer-guest`, `runner-guest`) so
+wit-bindgen's exported macro names do not collide with the 1.0.0 worlds;
+component interface and export names remain exact. A parity test asserts
+that only the world names differ.
+
 ## Design
 
 | Part | Owns |
@@ -79,8 +103,9 @@ export_runner!(Hello);
 
 ## Safety
 
-The only unsafe code is the `wit-bindgen` output in `src/abi.rs`, under the
-crate's single `#[allow(unsafe_code)]`. Its module documentation carries the
+The only unsafe code is the `wit-bindgen` output in `src/abi.rs` and its
+nested `src/abi_v1_1.rs` module, under the crate's single
+`#[allow(unsafe_code)]` on `mod abi`. Its module documentation carries the
 SAFETY argument. The export macros expand `#[unsafe(export_name)]` functions
 in the app crate; `forbid(unsafe_code)` there does not fire on code from an
 external macro (`.rules/engineering.md`, Lints).

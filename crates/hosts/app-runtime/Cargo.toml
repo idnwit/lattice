@@ -31,6 +31,7 @@ toml.workspace = true
 tokio = { workspace = true, features = ["macros", "time"] }
 
 [dev-dependencies]
+lattice-wasm-engine = { workspace = true, features = ["test-support"] }
 lattice-app-package-build.workspace = true
 lattice-deck-model.workspace = true
 lattice-deck-session.workspace = true

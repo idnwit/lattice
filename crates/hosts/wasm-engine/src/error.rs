@@ -1,4 +1,4 @@
-use lattice_wasm_runtime::{FailureClass, WasmRuntimeError};
+use lattice_wasm_runtime::{FailureClass, ProcessError, WasmRuntimeError};
 use thiserror::Error;
 
 /// Stable failure of the wasmtime engine adapter.
@@ -61,6 +61,9 @@ pub enum WasmEngineError {
     /// infallible; this indicates an adapter bug or engine failure.
     #[error("engine operation failed")]
     Engine,
+    /// The process host port failed to commit a transaction (PR-65).
+    #[error("process host failed: {0}")]
+    Process(ProcessError),
 }
 
 impl WasmEngineError {
@@ -80,6 +83,7 @@ impl WasmEngineError {
             Self::Trap => FailureClass::Trap.code(),
             Self::Dead => FailureClass::Dead.code(),
             Self::Engine => "wasm_engine.engine",
+            Self::Process(_) => "wasm_engine.process_host",
         }
     }
 

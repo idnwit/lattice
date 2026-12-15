@@ -8,6 +8,9 @@ rust-version.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+test-support = []
+
 [dependencies]
 lattice-wasm-runtime.workspace = true
 thiserror.workspace = true

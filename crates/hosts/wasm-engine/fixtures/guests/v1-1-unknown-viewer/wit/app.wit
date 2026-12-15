@@ -1,0 +1,70 @@
+package lattice:app@1.1.0;
+
+interface types {
+    record render-env {
+        instance: string,
+        project: option<string>,
+        focused-instance: option<string>,
+        focused-project: option<string>,
+    }
+    record action {
+        method: string,
+        payload: list<u8>,
+    }
+    record proc-ref { proc: u64, epoch: u64 }
+    record size { cols: u16, rows: u16 }
+    record proc-output { proc: proc-ref, bytes: list<u8> }
+    record proc-exit { proc: proc-ref, status: exit-status }
+    record proc-resize { proc: proc-ref, size: size }
+    enum signal { hup, int, term, kill, quit, usr1, usr2, cont, stop }
+    variant exit-status { code(s32), signal(s32) }
+    variant proc-event {
+        output(proc-output),
+        exit(proc-exit),
+        resize(proc-resize),
+        gap,
+    }
+    enum proc-error {
+        no-grant, unknown-template, invalid-template, unknown-proc,
+        stale-epoch, size-out-of-range, write-too-large, input-full,
+        spawn-failed, limit-reached, closing, process-gone,
+    }
+}
+interface process-host {
+    use types.{proc-ref, size, signal as signal-kind, proc-error};
+    spawn: func(template: string, size: size) -> result<proc-ref, proc-error>;
+    write: func(proc: proc-ref, bytes: list<u8>) -> result<_, proc-error>;
+    resize: func(proc: proc-ref, size: size) -> result<_, proc-error>;
+    signal: func(proc: proc-ref, signal: signal-kind) -> result<_, proc-error>;
+    finish: func() -> result<_, proc-error>;
+}
+interface settings-host {
+    settings-snapshot: func() -> list<u8>;
+}
+interface effects-host {
+    effect: func(method: string, payload: list<u8>) -> result<_, string>;
+}
+interface query-host { query: func(method: string, payload: list<u8>) -> result<_, string>; }
+world viewer {
+    use types.{render-env, action};
+    import settings-host;
+    import effects-host;
+    import query-host;
+    import evil: func() -> string;
+    export load: func(state: list<u8>) -> result<_, string>;
+    export render: func(env: render-env) -> list<u8>;
+    export handle: func(event: list<u8>) -> result<list<action>, string>;
+    export settings-changed: func() -> result<_, string>;
+    export query-result: func(method: string, response: option<list<u8>>) -> result<_, string>;
+}
+world runner {
+    use types.{proc-event};
+    import process-host;
+    export init: func(params: list<u8>) -> result<_, string>;
+    export load: func(state: list<u8>) -> result<_, string>;
+    export intent: func(method: string, payload: list<u8>) -> result<_, string>;
+    export state: func() -> list<u8>;
+    export state-delta: func() -> list<u8>;
+    export process-event: func(event: proc-event) -> result<_, string>;
+    export query: func(method: string, payload: list<u8>) -> result<list<u8>, string>;
+}

@@ -300,3 +300,155 @@ fn package_errors_keep_their_contract_code() {
         "package_build.capability_section"
     );
 }
+
+const V1_1_EXAMPLE: &str = r#"
+id = "dev.lattice.example"
+version = "0.1.0"
+api = "lattice:app@1.1.0"
+instance_mode = "pane"
+runner = "wasm"
+queries = ["zeta", "alpha"]
+
+[[spawn]]
+name = "zeta"
+argv = ["sh", "-l"]
+env = ["B=2", "A=1"]
+
+[[spawn]]
+name = "alpha"
+argv = ["$SHELL"]
+
+[settings.theme]
+type = "enum"
+values = ["light", "dark"]
+default = "dark"
+scope = "device"
+title = "Theme"
+description = "Color theme"
+
+[settings.font_size]
+type = "int"
+min = 8
+max = 32
+default = 13
+scope = "user"
+title = "Font size"
+description = "Terminal font size"
+"#;
+
+#[test]
+fn v1_1_manifest_converts_sorts_and_roundtrips_capabilities() {
+    use lattice_app_package::{SettingScope, SettingType, SettingValue};
+    let manifest = manifest_from_toml(V1_1_EXAMPLE).expect("1.1 manifest is valid");
+    assert_eq!(manifest.api(), "lattice:app@1.1.0");
+    let names: Vec<&str> = manifest.spawn().iter().map(|t| t.name()).collect();
+    assert_eq!(names, ["alpha", "zeta"]);
+    assert_eq!(manifest.spawn()[1].env(), ["A=1", "B=2"]);
+    let settings: Vec<&str> = manifest.settings().iter().map(|s| s.name()).collect();
+    assert_eq!(settings, ["font_size", "theme"]);
+    assert_eq!(manifest.settings()[0].setting_type(), SettingType::Int);
+    assert_eq!(
+        manifest.settings()[0].default_value(),
+        &SettingValue::Int(13)
+    );
+    assert_eq!(manifest.settings()[0].setting_scope(), SettingScope::User);
+    assert_eq!(manifest.settings()[1].setting_type(), SettingType::Enum);
+    assert_eq!(
+        manifest.settings()[1].default_value(),
+        &SettingValue::Text("dark".to_owned())
+    );
+    assert_eq!(manifest.queries(), ["alpha", "zeta"]);
+    let package = build_package(V1_1_EXAMPLE, Some(b"runner".to_vec()), b"viewer".to_vec())
+        .expect("1.1 package builds");
+    let bytes = package.encode();
+    let decoded = Package::decode_verified(&bytes, &package.id()).expect("verifies");
+    assert_eq!(decoded, package);
+}
+
+#[test]
+fn v1_1_optional_setting_may_omit_default_as_unset() {
+    use lattice_app_package::SettingValue;
+    let text = r#"
+id = "dev.lattice.example"
+version = "0.1.0"
+api = "lattice:app@1.1.0"
+runner = "none"
+[settings.extra]
+type = "string"
+optional = true
+scope = "user"
+title = "Extra"
+description = "Optional extra"
+"#;
+    let manifest = manifest_from_toml(text).expect("optional unset is valid");
+    assert_eq!(manifest.settings()[0].default_value(), &SettingValue::Unset);
+    assert!(manifest.settings()[0].optional());
+}
+
+#[test]
+fn v1_1_capability_sections_reject_ports_permissions_and_bad_shapes() {
+    use BuildError::{CapabilitySection, InvalidField, UnknownField};
+    let with = |extra: &str| format!("{V1_1_EXAMPLE}\n{extra}\n");
+    let cases = [
+        ("ports", "[ports.web]\nport = 80\n", CapabilitySection),
+        ("permissions", "[permissions]\n", CapabilitySection),
+        (
+            "spawn-extra-key",
+            "[[spawn]]\nname = \"x\"\nargv = [\"sh\"]\ncmd = \"sh\"\n",
+            UnknownField,
+        ),
+        (
+            "setting-extra-key",
+            "[settings.choice]\ntype = \"bool\"\ndefault = true\nscope = \"user\"\ntitle = \"C\"\ndescription = \"d\"\nkind = \"x\"\n",
+            UnknownField,
+        ),
+    ];
+    for (name, extra, want) in cases {
+        let text = with(extra);
+        assert_eq!(manifest_from_toml(&text), Err(want), "case={name}");
+    }
+    let queries_type =
+        V1_1_EXAMPLE.replace("queries = [\"zeta\", \"alpha\"]", "queries = \"alpha\"");
+    assert_eq!(
+        manifest_from_toml(&queries_type),
+        Err(InvalidField),
+        "case=queries-type"
+    );
+    let text = V1_1_EXAMPLE.replace(
+        "type = \"int\"\nmin = 8\nmax = 32\ndefault = 13",
+        "type = \"int\"\nmin = 8\nmax = 32\ndefault = \"big\"",
+    );
+    assert_eq!(manifest_from_toml(&text), Err(InvalidField));
+    let text = V1_1_EXAMPLE.replace("type = \"enum\"", "type = \"choice\"");
+    assert_eq!(manifest_from_toml(&text), Err(InvalidField));
+    let text = V1_1_EXAMPLE.replace("scope = \"device\"", "scope = \"global\"");
+    assert_eq!(manifest_from_toml(&text), Err(InvalidField));
+}
+
+#[test]
+fn v1_1_capability_contract_errors_flow_through_build_error() {
+    use lattice_app_package::PackageError;
+    let dup = format!("{V1_1_EXAMPLE}\n[[spawn]]\nname = \"alpha\"\nargv = [\"sh\"]\n");
+    assert_eq!(
+        manifest_from_toml(&dup),
+        Err(BuildError::Package(PackageError::DuplicateSpawnTemplate))
+    );
+    let worker = V1_1_EXAMPLE.replace("scope = \"user\"", "scope = \"worker\"");
+    assert_eq!(
+        manifest_from_toml(&worker),
+        Err(BuildError::Package(PackageError::SettingScopeNotAllowed))
+    );
+    let bad_query = V1_1_EXAMPLE.replace(
+        "queries = [\"zeta\", \"alpha\"]",
+        "queries = [\"Bad.Name\"]",
+    );
+    assert_eq!(
+        manifest_from_toml(&bad_query),
+        Err(BuildError::Package(PackageError::InvalidQuery))
+    );
+    let one_0 = "id = \"dev.lattice.example\"\nversion = \"0.1.0\"\napi = \"lattice:app@1.0.0\"\nrunner = \"wasm\"\nqueries = [\"echo\"]\n";
+    assert_eq!(
+        manifest_from_toml(one_0),
+        Err(BuildError::CapabilitySection)
+    );
+}

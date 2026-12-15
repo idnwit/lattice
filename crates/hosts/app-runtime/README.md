@@ -159,6 +159,10 @@ flowchart LR
 | Runner-less (`runner = "none"`) | Left out: the runner host cannot run it | IR open question |
 
 - Each package is decoded and compiled once while it stays available.
+- Version 1.1.0 runner packages use manifest-derived `RunnerGrants` per WR-68.
+  The daemon-backed process port and deck production 1.1.0 viewer wiring are
+  deferred to the dedicated host-wiring slices; this slice uses
+  `UnavailableProcessHost` fail-closed until the port lands.
 - Selection among the wired packages is PP-17 through PP-19; the selected
   set is what `pkg.get` also serves (PP-50).
 - Each scoped start or replace draws a fresh state-stream incarnation from

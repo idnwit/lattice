@@ -14,11 +14,23 @@ In particular, it has no wasmtime, wit-component, or wit-bindgen dependency.
 ## Interface
 
 [`wit/app.wit`](wit/app.wit) is the byte-identical WIT snapshot of WA-1,
-also exposed as [`APP_WIT_V1`]. [`World::required_exports_v1`] names the
-required exports of each v1 world.
+also exposed as [`APP_WIT_V1`]. [`wit/1.1.0/app.wit`](wit/1.1.0/app.wit) is
+the additive 1.1.0 snapshot exposed as [`APP_WIT_V1_1`]. The guest SDK uses
+a world-renamed copy under `wit/1.1.0-guest` to keep both versions in one
+crate. [`World::required_exports_v1`] and
+[`World::required_exports_v1_1`] name the required exports of each world,
+and [`World::required_exports_for`] selects them by version.
 [`PackageVersion::accepted_by_v1_host`] implements the WR-4 acceptance range
 `>=1.0.0 <2.0.0` for numeric release versions only; pre-release/build
 identifiers and manifest parsing are outside this contract slice.
+[`PackageVersion::uses_v1_1_worlds`] selects the additive 1.1.0 worlds for
+`>=1.1.0` within major 1.
+
+The crate also pins the typed process capability records and canonical
+`ProcessEvent` encoding of PR-40 through PR-43, the `ProcessError` vocabulary,
+effect/query/settings/delta validation bounds of EF-25, EF-26, WH-66, WH-67,
+ST-37, and WA-23, and the 1.1.0 lifecycle additions (`process-event`,
+`state-delta`, `query`, replay, `settings-changed`, and `query-result`).
 
 ```rust
 use lattice_wasm_runtime::{Action, PackageVersion, validate_actions};

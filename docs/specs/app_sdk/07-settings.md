@@ -40,6 +40,8 @@ description = "Terminal font size in points."
 - ST-31. `name` fits `MAX_SETTING_NAME_BYTES`, `title` and `description` fit `MAX_SETTING_TEXT_BYTES`, and `values` holds at most `MAX_SETTING_VALUES` entries.
 - ST-32. A `SettingDecl` validates only when its type and features match: `int` alone uses inclusive `min`/`max` with `min <= max`; `enum` uses a nonempty `values` list; `string` may use `pattern`; `unset` is valid only with `optional = true`.
 - ST-33. A `SettingDecl` with `scope = worker` is invalid per ST-25, and a schema failing ST-32, ST-25, or the default check of ST-12 invalidates its manifest per [12-package-manifest.md](12-package-manifest.md).
+- ST-43. `pattern` uses the Lattice whole-value pattern dialect: the pattern matches the entire value, optional `^` at its start and `$` at its end are accepted, and the supported syntax is literal characters, `.` for any scalar value, `\d` for ASCII digits, `\w` for ASCII letters, digits, and `_`, `\s` for whitespace, backslash escapes for `\\ \. \* \+ \? \( \) \[ \] \| \^ \$ \-`, character classes `[...]` with ranges and leading negation, grouping `(...)`, alternation `|`, and greedy quantifiers `*`, `+`, and `?`; lookaround, backreferences, lazy quantifiers, brace quantifiers, and anchors elsewhere are unsupported, and an invalid `pattern` invalidates the setting schema.
+- ST-44. A `pattern` is at most `MAX_PATTERN_BYTES` UTF-8 bytes and nests parentheses at most `MAX_PATTERN_DEPTH` deep; a longer or deeper pattern is invalid.
 
 ## Types
 | Type | Meaning | Validation error |
@@ -102,9 +104,10 @@ description = "Terminal font size in points."
 | `MAX_SETTING_TEXT_BYTES` | largest title or description | code const |
 | `MAX_SETTING_VALUES` | largest enum values list | code const |
 | `MAX_SETTINGS_SNAPSHOT_BYTES` | largest canonical `SettingsSnapshot` | code const |
+| `MAX_PATTERN_BYTES` | largest setting pattern in UTF-8 bytes | code const |
+| `MAX_PATTERN_DEPTH` | deepest setting pattern parenthesis nesting | code const |
 
 ## Open questions
-- TBD: Which regex dialect validates `pattern`?
 - TBD: Which path forms are valid for worker-local and device-local settings?
 - TBD: Can settings schemas change in package upgrades without migration?
 - TBD: How are removed settings reported to an app?

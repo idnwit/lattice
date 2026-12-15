@@ -7,7 +7,9 @@ use lattice_view_tree::{Tone, ViewNode, ViewTree, Widget, encode_tree};
 use crate::abi::{runner, viewer};
 use crate::cell::{STATE_BUSY, with_state};
 use crate::runner::RunnerExport;
+use crate::runner_v1_1::RunnerExportV1_1;
 use crate::viewer::ViewerExport;
+use crate::viewer_v1_1::ViewerExportV1_1;
 use crate::{Action, INVALID_INPUT_EVENT, RenderEnv, Runner, Viewer};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -239,4 +241,228 @@ fn action_keeps_its_segment_and_payload_wr_8() {
         (action.method(), action.payload()),
         ("set_note", &[1_u8, 2][..])
     );
+}
+
+/// 1.1 runner overriding the additive capability methods.
+#[derive(Default)]
+struct CapableRunner {
+    count: u32,
+    events: u32,
+    delta: Vec<u8>,
+}
+
+impl Runner for CapableRunner {
+    type Error = Refused;
+
+    fn init(&mut self, params: &[u8]) -> Result<(), Refused> {
+        if params.is_empty() {
+            Ok(())
+        } else {
+            Err(Refused)
+        }
+    }
+
+    fn load(&mut self, state: &[u8]) -> Result<(), Refused> {
+        self.count = std::str::from_utf8(state)
+            .map_err(|_| Refused)?
+            .parse()
+            .map_err(|_| Refused)?;
+        Ok(())
+    }
+
+    fn intent(&mut self, method: &str, payload: &[u8]) -> Result<(), Refused> {
+        match method {
+            "bump" => {
+                self.count += 1;
+                self.delta = payload.to_vec();
+                Ok(())
+            }
+            _ => Err(Refused),
+        }
+    }
+
+    fn state(&self) -> Node {
+        Node::string(&self.count.to_string())
+    }
+
+    fn state_delta(&self) -> Vec<u8> {
+        self.delta.clone()
+    }
+
+    fn process_event(&mut self, event: &crate::ProcEvent) -> Result<(), Refused> {
+        if matches!(event, crate::ProcEvent::Gap) {
+            self.events += 1;
+            Ok(())
+        } else {
+            Err(Refused)
+        }
+    }
+
+    fn query(&mut self, method: &str, payload: &[u8]) -> Result<Vec<u8>, Refused> {
+        if method == "echo" {
+            Ok(payload.to_vec())
+        } else {
+            Err(Refused)
+        }
+    }
+}
+
+type CapableRunnerExport = RunnerExportV1_1<CapableRunner>;
+
+#[test]
+fn runner_v1_1_glue_runs_new_exports() {
+    use crate::abi::v1_1::runner_v1_1::Guest as GuestV1_1;
+    assert_eq!(CapableRunnerExport::init(Vec::new()), Ok(()));
+    assert_eq!(
+        CapableRunnerExport::intent("bump".to_owned(), b"d".to_vec()),
+        Ok(())
+    );
+    assert_eq!(
+        CapableRunnerExport::state(),
+        encode_node(&Node::string("1"))
+    );
+    assert_eq!(CapableRunnerExport::state_delta(), b"d");
+    assert_eq!(
+        CapableRunnerExport::process_event(crate::ProcEvent::Gap),
+        Ok(())
+    );
+    assert_eq!(
+        CapableRunnerExport::query("echo".to_owned(), b"q".to_vec()),
+        Ok(b"q".to_vec())
+    );
+    assert_eq!(
+        CapableRunnerExport::query("nope".to_owned(), Vec::new()),
+        Err("refused".to_owned())
+    );
+    assert_eq!(
+        CapableRunnerExport::process_event(crate::ProcEvent::Output(crate::ProcOutput {
+            proc: crate::ProcRef { proc: 1, epoch: 1 },
+            bytes: Vec::new(),
+        })),
+        Err("refused".to_owned())
+    );
+}
+
+/// 1.1 viewer overriding the additive capability methods.
+#[derive(Default)]
+struct CapableViewer {
+    state: Vec<u8>,
+    snapshot_len: usize,
+    query_response: Option<Vec<u8>>,
+}
+
+impl Viewer for CapableViewer {
+    type Error = Refused;
+
+    fn load(&mut self, state: &[u8]) -> Result<(), Refused> {
+        self.state = state.to_vec();
+        Ok(())
+    }
+
+    fn render(&self, env: &RenderEnv) -> ViewTree {
+        Echo::tree(&String::from_utf8_lossy(&self.state), env.instance())
+    }
+
+    fn handle(&self, event: &InputEventRecord) -> Result<Vec<Action>, Refused> {
+        Ok(vec![Action::new("echo", event.key.clone().into_bytes())])
+    }
+
+    fn settings_changed(&mut self) -> Result<(), Refused> {
+        self.snapshot_len += 1;
+        Ok(())
+    }
+
+    fn query_result(&mut self, method: &str, response: Option<&[u8]>) -> Result<(), Refused> {
+        if method == "fail" {
+            return Err(Refused);
+        }
+        self.query_response = response.map(<[u8]>::to_vec);
+        Ok(())
+    }
+}
+
+type CapableViewerExport = ViewerExportV1_1<CapableViewer>;
+
+#[test]
+fn viewer_v1_1_glue_runs_new_exports() {
+    use crate::abi::v1_1::viewer_v1_1::Guest as ViewerGuestV1_1;
+    assert_eq!(CapableViewerExport::load(b"hi".to_vec()), Ok(()));
+    assert_eq!(CapableViewerExport::settings_changed(), Ok(()));
+    assert_eq!(
+        CapableViewerExport::query_result("q".to_owned(), Some(b"r".to_vec())),
+        Ok(())
+    );
+    assert_eq!(
+        CapableViewerExport::query_result("fail".to_owned(), None),
+        Err("refused".to_owned())
+    );
+    let wit_env = crate::abi::v1_1::viewer_v1_1::RenderEnv {
+        instance: "i1".to_owned(),
+        project: None,
+        focused_instance: None,
+        focused_project: None,
+    };
+    assert_eq!(
+        CapableViewerExport::render(wit_env),
+        encode_tree(&Echo::tree("hi", "i1"))
+    );
+    assert_eq!(
+        CapableViewerExport::query_result("q".to_owned(), Some(b"r".to_vec())),
+        Ok(())
+    );
+    assert_eq!(
+        CapableViewerExport::handle(b"not-an-event".to_vec()).err(),
+        Some(INVALID_INPUT_EVENT.to_owned())
+    );
+}
+
+#[test]
+fn process_capability_types_mirror_wit_order() {
+    use crate::{ExitStatus, ProcEvent, ProcRef, ProcessError, Size};
+    assert_eq!(ProcRef { proc: 2, epoch: 3 }, ProcRef { proc: 2, epoch: 3 });
+    assert_eq!(Size { cols: 80, rows: 24 }, Size { cols: 80, rows: 24 });
+    assert_eq!(ExitStatus::Signal(9), ExitStatus::Signal(9));
+    assert_ne!(ProcessError::NoGrant, ProcessError::Closing);
+    let event = ProcEvent::Output(crate::ProcOutput {
+        proc: ProcRef { proc: 1, epoch: 1 },
+        bytes: vec![1],
+    });
+    assert!(matches!(event, ProcEvent::Output(_)));
+}
+
+#[test]
+fn capability_host_call_surface_is_exported() {
+    let surface = [
+        crate::process::spawn
+            as fn(&str, crate::Size) -> Result<crate::ProcRef, crate::ProcessError>
+            as usize,
+        crate::process::write as fn(crate::ProcRef, &[u8]) -> Result<(), crate::ProcessError>
+            as usize,
+        crate::process::resize as fn(crate::ProcRef, crate::Size) -> Result<(), crate::ProcessError>
+            as usize,
+        crate::process::signal
+            as fn(crate::ProcRef, crate::Signal) -> Result<(), crate::ProcessError>
+            as usize,
+        crate::process::finish as fn() -> Result<(), crate::ProcessError> as usize,
+        crate::viewer_host::settings_snapshot as fn() -> Vec<u8> as usize,
+        crate::viewer_host::effect as fn(&str, &[u8]) -> Result<(), String> as usize,
+        crate::viewer_host::write_clipboard as fn(&str) -> Result<(), String> as usize,
+        crate::viewer_host::notify as fn(&str, &str) -> Result<(), String> as usize,
+        crate::viewer_host::open as fn(&str) -> Result<(), String> as usize,
+        crate::viewer_host::query as fn(&str, &[u8]) -> Result<(), String> as usize,
+        crate::viewer_host::queue_query as fn(&str, &[u8]) -> Result<(), String> as usize,
+    ];
+    assert!(surface.iter().all(|addr| *addr != 0));
+    let event: Option<crate::ProcessEvent> = Some(crate::ProcEvent::Gap);
+    assert!(matches!(event, Some(crate::ProcEvent::Gap)));
+}
+
+#[test]
+fn guest_v1_1_wit_copy_differs_only_in_world_names() {
+    let exact = include_str!("../../wasm-runtime/wit/1.1.0/app.wit");
+    let guest = include_str!("../../wasm-runtime/wit/1.1.0-guest/app.wit");
+    let renamed = exact
+        .replace("world viewer {", "world viewer-guest {")
+        .replace("world runner {", "world runner-guest {");
+    assert_eq!(guest, renamed, "case=guest-wit-parity");
 }

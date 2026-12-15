@@ -96,4 +96,9 @@ impl DesiredPackage {
     pub(crate) const fn runtime(&self) -> &AppPackage {
         &self.runtime
     }
+
+    /// The runner factory wired to this package.
+    pub fn runner_factory(&self) -> &Arc<dyn RunnerFactory> {
+        &self.runtime.runner_factory
+    }
 }

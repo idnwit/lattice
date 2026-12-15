@@ -8,11 +8,10 @@ use wasmtime::Store;
 use wasmtime::component::{Component, Linker};
 
 use crate::bindings::runner_bindings;
-use crate::engine::{
-    HostState, SharedEngine, arm_invocation, classify_instantiation_error, new_store,
-};
+use crate::engine::SharedEngine;
 use crate::error::WasmEngineError;
 use crate::limits::EngineLimits;
+use crate::store::{HostState, arm_invocation, classify_instantiation_error, new_store};
 
 /// One compiled runner component validated against the v1 runner world.
 ///
@@ -279,7 +278,8 @@ impl RunnerInstance {
 
 #[cfg(test)]
 mod tests {
-    use crate::{WasmEngine, engine::arm_invocation};
+    use crate::WasmEngine;
+    use crate::store::arm_invocation;
 
     use super::*;
 

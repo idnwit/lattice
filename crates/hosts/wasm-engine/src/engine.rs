@@ -4,96 +4,18 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use lattice_wasm_runtime::World;
+use wasmtime::Config;
 use wasmtime::component::Component;
-use wasmtime::{Config, ResourceLimiter, Store};
 
 use crate::error::WasmEngineError;
+use crate::host::{RunnerGrants, ViewerGrants};
 use crate::inspect::validate_component;
-use crate::limits::{EPOCH_TICK_MS, EngineLimits, epoch_deadline_ticks};
+use crate::inspect_v1_1::{AllowedImports, validate_component_v1_1};
+use crate::limits::{EPOCH_TICK_MS, EngineLimits};
 use crate::runner::CompiledRunner;
+use crate::runner_v1_1::CompiledRunnerV1_1;
 use crate::viewer::CompiledViewer;
-
-/// Per-instance store data: the resource limiter wasmtime consults for
-/// every allocation and growth.
-pub(crate) struct HostState {
-    pub(crate) limits: InstanceResourceLimits,
-}
-
-/// Resource limiter for the adapter policy of one top-level component
-/// instance in a store.
-///
-/// Wasmtime's `StoreLimits::memory_size` is documented as a per-memory cap:
-/// with several memories it can be multiplied. This limiter therefore allows
-/// exactly one memory in the whole store, making the byte cap exact in the
-/// aggregate as well. The instance/table/memory cardinality callbacks are
-/// store-wide, so they aggregate over nested core instances inside that one
-/// component instance. `instances` counts core instances, not the top-level
-/// component object.
-#[derive(Debug)]
-pub(crate) struct InstanceResourceLimits {
-    memory_bytes: usize,
-}
-
-#[derive(Debug)]
-struct ResourceLimitExceeded(&'static str);
-
-impl std::fmt::Display for ResourceLimitExceeded {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.0)
-    }
-}
-
-impl std::error::Error for ResourceLimitExceeded {}
-
-impl ResourceLimiter for InstanceResourceLimits {
-    fn memory_growing(
-        &mut self,
-        _current: usize,
-        desired: usize,
-        maximum: Option<usize>,
-    ) -> wasmtime::Result<bool> {
-        if desired > self.memory_bytes || maximum.is_some_and(|maximum| desired > maximum) {
-            Err(ResourceLimitExceeded("guest memory limit exceeded").into())
-        } else {
-            Ok(true)
-        }
-    }
-
-    fn memory_grow_failed(&mut self, error: wasmtime::Error) -> wasmtime::Result<()> {
-        Err(error)
-    }
-
-    fn table_growing(
-        &mut self,
-        _current: usize,
-        desired: usize,
-        maximum: Option<usize>,
-    ) -> wasmtime::Result<bool> {
-        if desired > MAX_TABLE_ELEMENTS || maximum.is_some_and(|maximum| desired > maximum) {
-            Err(ResourceLimitExceeded("guest table limit exceeded").into())
-        } else {
-            Ok(true)
-        }
-    }
-
-    fn table_grow_failed(&mut self, error: wasmtime::Error) -> wasmtime::Result<()> {
-        Err(error)
-    }
-
-    fn instances(&self) -> usize {
-        1
-    }
-
-    fn tables(&self) -> usize {
-        1
-    }
-
-    fn memories(&self) -> usize {
-        1
-    }
-}
-
-const MAX_TABLE_ELEMENTS: usize = 1024;
+use crate::viewer_v1_1::CompiledViewerV1_1;
 
 /// One wasmtime engine enforcing the v1 sandbox of WR-22 through WR-25.
 ///
@@ -225,6 +147,63 @@ impl WasmEngine {
         ))
     }
 
+    /// Compiles and inspects a 1.1.0 runner component with explicit grants.
+    ///
+    /// Imports outside the granted capability set, WASI, or unknown runtime
+    /// imports reject fail-closed at compile time (WA-2, WA-22, WR-19).
+    ///
+    /// # Errors
+    ///
+    /// [`WasmEngineError::MalformedComponent`],
+    /// [`WasmEngineError::ForbiddenImport`], or
+    /// [`WasmEngineError::WrongWorld`].
+    pub fn compile_runner_v1_1(
+        &self,
+        bytes: &[u8],
+        grants: RunnerGrants,
+    ) -> Result<CompiledRunnerV1_1, WasmEngineError> {
+        let component = Component::new(&self.shared.engine, bytes)
+            .map_err(|_| WasmEngineError::MalformedComponent)?;
+        validate_component_v1_1(
+            &self.shared.engine,
+            &component,
+            AllowedImports::runner(grants),
+        )?;
+        Ok(CompiledRunnerV1_1::new(
+            self.shared.clone(),
+            self.limits,
+            component,
+            grants,
+        ))
+    }
+
+    /// Compiles and inspects a 1.1.0 viewer component with explicit grants.
+    ///
+    /// # Errors
+    ///
+    /// [`WasmEngineError::MalformedComponent`],
+    /// [`WasmEngineError::ForbiddenImport`], or
+    /// [`WasmEngineError::WrongWorld`].
+    pub fn compile_viewer_v1_1(
+        &self,
+        bytes: &[u8],
+        grants: ViewerGrants,
+    ) -> Result<CompiledViewerV1_1, WasmEngineError> {
+        let component = Component::new(&self.shared.engine, bytes)
+            .map_err(|_| WasmEngineError::MalformedComponent)?;
+        validate_component_v1_1(
+            &self.shared.engine,
+            &component,
+            AllowedImports::viewer(grants),
+        )?;
+        Ok(CompiledViewerV1_1::new(
+            self.shared.clone(),
+            self.limits,
+            component,
+            grants,
+        ))
+    }
+
     fn compile(&self, bytes: &[u8], world: World) -> Result<Component, WasmEngineError> {
         let component = Component::new(&self.shared.engine, bytes)
             .map_err(|_| WasmEngineError::MalformedComponent)?;
@@ -242,68 +221,4 @@ fn tick_epoch(engine: wasmtime::Engine, stop: Receiver<()>) {
     {
         engine.increment_epoch();
     }
-}
-
-/// Creates one instance store with the memory limiter active and fuel and
-/// the epoch deadline armed, so even instantiation-time guest code is
-/// bounded.
-pub(crate) fn new_store(
-    engine: &wasmtime::Engine,
-    limits: EngineLimits,
-) -> Result<Store<HostState>, WasmEngineError> {
-    let mut store = Store::new(
-        engine,
-        HostState {
-            limits: InstanceResourceLimits {
-                memory_bytes: limits.memory_bytes,
-            },
-        },
-    );
-    store.limiter(|state| &mut state.limits);
-    arm_invocation(&mut store, limits)?;
-    Ok(store)
-}
-
-/// Classifies instantiation after structural validation has already run.
-///
-/// At this point export-shape failures are adapter invariant violations, not
-/// wrong-world evidence. Wasm traps and store resource-limit failures are
-/// guest resource exhaustion (`Trap`); anything else is an engine or adapter
-/// failure (`Engine`). Wasmtime 51 does not expose a typed error for the
-/// store cardinality check, so the exact pinned engine message is recognized
-/// for that one case.
-pub(crate) fn classify_instantiation_error(error: wasmtime::Error) -> WasmEngineError {
-    let is_resource_failure = error.chain().any(|cause| {
-        if cause.downcast_ref::<wasmtime::Trap>().is_some()
-            || cause.downcast_ref::<ResourceLimitExceeded>().is_some()
-        {
-            return true;
-        }
-        let message = cause.to_string();
-        message
-            .strip_prefix("resource limit exceeded: ")
-            .is_some_and(|resource| {
-                resource.starts_with("instance count too high")
-                    || resource.starts_with("table count too high")
-                    || resource.starts_with("memory count too high")
-            })
-    });
-    if is_resource_failure {
-        WasmEngineError::Trap
-    } else {
-        WasmEngineError::Engine
-    }
-}
-
-/// Resets the deterministic fuel budget and the wall-clock backstop before
-/// one export invocation (WR-23, WR-25).
-pub(crate) fn arm_invocation(
-    store: &mut Store<HostState>,
-    limits: EngineLimits,
-) -> Result<(), WasmEngineError> {
-    store
-        .set_fuel(limits.call_fuel)
-        .map_err(|_| WasmEngineError::Engine)?;
-    store.set_epoch_deadline(epoch_deadline_ticks(limits.call_time_ms));
-    Ok(())
 }

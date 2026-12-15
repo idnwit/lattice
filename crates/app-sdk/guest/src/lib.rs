@@ -10,12 +10,22 @@ extern crate self as lattice_app_guest;
 mod abi;
 mod cell;
 mod export;
+/// 1.1.0 process capability types and host calls.
+pub mod process;
 mod runner;
+mod runner_v1_1;
 mod viewer;
+/// 1.1.0 viewer settings, effects, and query host calls.
+pub mod viewer_host;
+mod viewer_v1_1;
 
 #[cfg(test)]
 mod tests;
 
+pub use process::{
+    ExitStatus, ProcError, ProcEvent, ProcExit, ProcOutput, ProcRef, ProcResize, ProcessError,
+    ProcessEvent, Signal, Size,
+};
 pub use runner::Runner;
 pub use viewer::{Action, INVALID_INPUT_EVENT, RenderEnv, Viewer};
 
@@ -31,8 +41,11 @@ pub use lattice_sync_state as sync_state;
 /// Support for the export macros; not public API.
 #[doc(hidden)]
 pub mod __private {
+    pub use crate::abi::v1_1::{runner_v1_1, viewer_v1_1};
     pub use crate::abi::{runner, viewer};
     pub use crate::runner::RunnerExport;
+    pub use crate::runner_v1_1::RunnerExportV1_1;
     pub use crate::viewer::ViewerExport;
+    pub use crate::viewer_v1_1::ViewerExportV1_1;
     pub use wit_bindgen;
 }
