@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use lattice_input_events::{InputEvent, decode_event};
+use lattice_input_events::{InputEvent, InputEventRecord, decode_event, encode_event};
 use lattice_sync_state::{Node, ObjectNode};
 use lattice_view_tree::{DiffOp, Tone, ViewNode, ViewTree, Widget, encode_tree};
 use lattice_workspace::InstanceId;
@@ -1338,6 +1338,49 @@ fn v1_tree_is_accepted_and_terminal_targets_v1_inputs() {
             )))
             .expect("terminal accepts v1 event");
         assert!(matches!(routed, crate::InputRoute::Viewer { .. }));
+    }
+}
+
+#[test]
+fn terminal_viewer_shape_routes_canonical_v1_event_bytes() {
+    let mut model = model();
+    let mut tree = terminal_tree();
+    if let Some(node) = tree.nodes.iter_mut().find(|node| node.key == "term") {
+        node.key = "terminal".to_owned();
+    }
+    let bytes = encode_tree(&tree);
+    assert!(matches!(
+        model
+            .apply_view_tree(&worker_id(), &instance(), &bytes)
+            .expect("worker exists"),
+        ViewTreeApply::Accepted { .. }
+    ));
+    for event in v1_terminal_inputs() {
+        let routed = model
+            .route_input(ShellInput::Viewer(ViewerInput::new(
+                instance(),
+                ShellSurface::Main,
+                "terminal",
+                event.clone(),
+            )))
+            .expect("terminal viewer accepts v1 events");
+        let crate::InputRoute::Viewer {
+            instance: got_iid,
+            bytes,
+        } = routed
+        else {
+            panic!("viewer input encoded");
+        };
+        assert_eq!(got_iid, instance());
+        let decoded = decode_event(&bytes).expect("canonical bytes decode");
+        assert_eq!(
+            decoded,
+            InputEventRecord {
+                key: "terminal".to_owned(),
+                event: event.clone()
+            }
+        );
+        assert_eq!(bytes, encode_event(&decoded));
     }
 }
 

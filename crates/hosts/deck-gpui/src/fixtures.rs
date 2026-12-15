@@ -6,7 +6,7 @@ use lattice_deck_model::{
     DeckModel, LinkPath, LinkState, PlacementFrame, ShellFrame, WorkerConfig, WorkerId,
 };
 use lattice_sync_state::{Node, ObjectNode};
-use lattice_view_tree::{Tone, ViewNode, ViewTree, Widget, encode_tree};
+use lattice_view_tree::{Line, Run, TerminalCursor, Tone, ViewNode, ViewTree, Widget, encode_tree};
 use lattice_workspace::InstanceId;
 
 /// The project every fixture session belongs to (WSPC-36).
@@ -56,6 +56,12 @@ impl Fixture {
     /// Applies `nodes` as the accepted tree of `slot`.
     pub(crate) fn tree(&mut self, slot: usize, nodes: Vec<ViewNode>) -> &mut Self {
         apply_tree(&mut self.model, slot, nodes);
+        self
+    }
+
+    /// Applies vocabulary-v1 `nodes` as the accepted tree of `slot`.
+    pub(crate) fn v1_tree(&mut self, slot: usize, nodes: Vec<ViewNode>) -> &mut Self {
+        apply_v1_tree(&mut self.model, slot, nodes);
         self
     }
 
@@ -142,6 +148,64 @@ pub(crate) fn apply_tree(model: &mut DeckModel, slot: usize, nodes: Vec<ViewNode
     model
         .apply_view_tree(&worker(), &iid(slot), &bytes)
         .expect("fixture instance is in the directory");
+}
+
+/// Applies vocabulary-v1 `nodes` as the accepted tree of `slot` on `model`.
+pub(crate) fn apply_v1_tree(model: &mut DeckModel, slot: usize, nodes: Vec<ViewNode>) {
+    let bytes = encode_tree(&ViewTree {
+        vocabulary_version: 1,
+        nodes,
+    });
+    model
+        .apply_view_tree(&worker(), &iid(slot), &bytes)
+        .expect("fixture instance is in the directory");
+}
+
+/// Golden terminal viewer tree from `dev.lattice.terminal` (`KEY_TERMINAL`).
+pub(crate) fn terminal_nodes() -> Vec<ViewNode> {
+    let line = |runs: Vec<Run>| Line { runs };
+    vec![node(
+        "terminal",
+        None,
+        Widget::Terminal {
+            cols: 8,
+            rows: 2,
+            lines: vec![
+                line(vec![
+                    Run {
+                        text: "hi ".to_owned(),
+                        tone: Tone::Term,
+                        bg: None,
+                        attrs: 0,
+                    },
+                    Run {
+                        text: "ok".to_owned(),
+                        tone: Tone::Ansi(2),
+                        bg: Some(Tone::Base),
+                        attrs: 0b0001,
+                    },
+                ]),
+                line(vec![Run {
+                    text: "界".to_owned(),
+                    tone: Tone::Rgb {
+                        r: 0x11,
+                        g: 0x22,
+                        b: 0x33,
+                    },
+                    bg: None,
+                    attrs: 0b0100,
+                }]),
+            ],
+            cursor: TerminalCursor {
+                row: 0,
+                col: 0,
+                visible: true,
+                shape: lattice_view_tree::CursorShape::Block,
+                blink: false,
+            },
+            font_size: 13,
+        },
+    )]
 }
 
 /// The demo tree with the `field` input enabled or disabled.

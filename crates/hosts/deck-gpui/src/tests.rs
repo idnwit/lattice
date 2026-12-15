@@ -22,6 +22,7 @@ use crate::{DeckView, Delivery, SinkReply};
 
 mod app_picker;
 mod projects;
+mod terminal;
 
 /// Inputs a test can buffer before draining.
 const SINK_CAPACITY: usize = 64;

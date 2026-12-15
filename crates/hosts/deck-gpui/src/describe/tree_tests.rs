@@ -175,59 +175,80 @@ fn lineage_changes_with_parent_or_variant_but_not_with_properties() {
 }
 
 #[test]
-fn v1_widgets_map_to_unsupported_nodes() {
-    let nodes = vec![
-        node(
-            "root",
-            None,
-            Widget::Column {
-                gap: 0,
-                grow: false,
+fn v1_lines_and_terminal_map_to_descriptions() {
+    let run = lattice_view_tree::Run {
+        text: "x".to_owned(),
+        tone: Tone::Term,
+        bg: None,
+        attrs: 0,
+    };
+    let line = || lattice_view_tree::Line {
+        runs: vec![run.clone()],
+    };
+    let lines = node(
+        "lines",
+        Some("root"),
+        Widget::Lines {
+            lines: vec![line()],
+        },
+    );
+    let terminal = node(
+        "terminal",
+        Some("root"),
+        Widget::Terminal {
+            cols: 2,
+            rows: 1,
+            lines: vec![line()],
+            cursor: lattice_view_tree::TerminalCursor {
+                row: 0,
+                col: 0,
+                visible: true,
+                shape: lattice_view_tree::CursorShape::Block,
+                blink: false,
             },
-        ),
-        node(
-            "lines",
-            Some("root"),
-            Widget::Lines {
-                lines: vec![lattice_view_tree::Line { runs: Vec::new() }],
-            },
-        ),
-        node(
-            "terminal",
-            Some("root"),
-            Widget::Terminal {
-                cols: 1,
-                rows: 1,
-                lines: vec![lattice_view_tree::Line { runs: Vec::new() }],
-                cursor: lattice_view_tree::TerminalCursor {
-                    row: 0,
-                    col: 0,
-                    visible: true,
-                    shape: lattice_view_tree::CursorShape::Block,
-                    blink: false,
-                },
-                font_size: 12,
-            },
-        ),
-        node(
-            "host",
-            Some("root"),
-            Widget::HostView {
-                view: lattice_view_tree::HostView {
-                    kind: "media".to_owned(),
-                    payload: Vec::new(),
-                },
-            },
-        ),
-    ];
-    let tree = describe_tree(&nodes);
+            font_size: 12,
+        },
+    );
+    let root = node(
+        "root",
+        None,
+        Widget::Column {
+            gap: 0,
+            grow: false,
+        },
+    );
+    let tree = describe_tree(&[root, lines, terminal]);
     let children = stack_children(&tree[0]);
-    assert_eq!(children.len(), 3);
-    for child in children {
-        assert!(matches!(child.kind, NodeKind::Unsupported));
+    assert_eq!(children.len(), 2);
+    match &children[0].kind {
+        NodeKind::Lines(desc) => {
+            assert_eq!((desc.cols, desc.rows, desc.cells.len()), (1, 1, 1));
+            assert_eq!(desc.cells[0].text, "x");
+        }
+        other => panic!("not lines: {other:?}"),
+    }
+    match &children[1].kind {
+        NodeKind::Terminal(desc) => {
+            assert_eq!((desc.cols, desc.rows, desc.font_size), (2, 1, 12));
+            assert_eq!(desc.cells.len(), 1);
+            assert_eq!(desc.cursor.text.as_deref(), Some("x"));
+        }
+        other => panic!("not terminal: {other:?}"),
     }
     assert_ne!(children[0].lineage, children[1].lineage);
-    assert_ne!(children[1].lineage, children[2].lineage);
+}
+
+#[test]
+fn v1_host_view_stays_unsupported_with_variant_seven() {
+    let host = Widget::HostView {
+        view: lattice_view_tree::HostView {
+            kind: "media".to_owned(),
+            payload: Vec::new(),
+        },
+    };
+    assert_eq!(variant(&host), 7);
+    let tree = describe_tree(&[node("host", None, host)]);
+    assert!(matches!(tree[0].kind, NodeKind::Unsupported));
 }
 
 #[test]

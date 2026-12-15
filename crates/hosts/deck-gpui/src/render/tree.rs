@@ -26,12 +26,14 @@ pub(crate) struct SurfaceTarget {
     /// One instance may attach in several tabs (WSPC-35), so each placement
     /// keeps its own drafts and focus.
     pub(crate) placement: Option<String>,
+    /// Whether the placement currently holds host focus (WS-27, WS-29).
+    pub(crate) focused: bool,
 }
 
 impl SurfaceTarget {
     /// Device-local identity of one node: surface, instance, length-encoded
     /// placement id, and node lineage.
-    fn scope(&self, desc: &NodeDesc) -> String {
+    pub(crate) fn scope(&self, desc: &NodeDesc) -> String {
         let placement = self.placement.as_deref().unwrap_or_default();
         format!(
             "{}/{}/{}:{placement}{}",
@@ -65,11 +67,21 @@ pub(crate) fn surface_name(surface: ShellSurface) -> &'static str {
 
 /// Renders one surface's root nodes.
 pub(crate) fn surface(nodes: &[NodeDesc], target: &SurfaceTarget, ui: &mut Ui) -> Div {
+    surface_with(nodes, target, ui, false)
+}
+
+/// Renders a workspace pane surface, filling the pane content box.
+pub(crate) fn pane_surface(nodes: &[NodeDesc], target: &SurfaceTarget, ui: &mut Ui) -> Div {
+    surface_with(nodes, target, ui, true)
+}
+
+fn surface_with(nodes: &[NodeDesc], target: &SurfaceTarget, ui: &mut Ui, fill: bool) -> Div {
     div()
         .flex()
         .flex_col()
         .min_w(px(0.0))
         .min_h(px(0.0))
+        .when(fill, |surface| surface.flex_1())
         .children(nodes.iter().map(|desc| node(desc, target, ui)))
 }
 
@@ -100,6 +112,12 @@ fn node(desc: &NodeDesc, target: &SurfaceTarget, ui: &mut Ui) -> AnyElement {
             placeholder,
             enabled,
         } => input(desc, placeholder, *enabled, target, ui).into_any_element(),
+        NodeKind::Lines(lines) => {
+            crate::render::terminal::lines(desc, lines, target, ui).into_any_element()
+        }
+        NodeKind::Terminal(terminal) => {
+            crate::render::terminal::terminal(desc, terminal, target, ui).into_any_element()
+        }
         NodeKind::Unsupported => div().flex_none().into_any_element(),
     }
 }
@@ -217,6 +235,7 @@ mod tests {
             instance: iid(0),
             surface: ShellSurface::Main,
             placement: placement.map(str::to_owned),
+            focused: false,
         };
         let scopes: Vec<_> = [Some("tab-1.a"), Some("tab-2.a"), None]
             .into_iter()

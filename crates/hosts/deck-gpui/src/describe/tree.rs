@@ -1,4 +1,4 @@
-//! Generic view-tree description for v0 widgets and v1 placeholders.
+//! Generic view-tree description for v0 and v1 widgets.
 //!
 //! Turns one projected surface into a nested element description. Every
 //! widget goes through the same mapping; no branch names an app or a key.
@@ -8,7 +8,10 @@ use std::collections::BTreeMap;
 use gpui::Rgba;
 use lattice_view_tree::{Tone, ViewNode, Widget};
 
-use crate::tokens::{ANSI, SPACE_SCALE, color};
+use crate::describe::terminal::{
+    LinesDesc, TerminalDesc, describe_lines, describe_terminal, tone_color,
+};
+use crate::tokens::SPACE_SCALE;
 
 /// Main axis of a container.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +69,10 @@ pub(crate) enum NodeKind {
         /// Whether it emits `Submit`.
         enabled: bool,
     },
+    /// `Lines`: monospace styled rows, clipped, no input.
+    Lines(LinesDesc),
+    /// `Terminal`: fixed cols x rows monospace grid with input targeting.
+    Terminal(TerminalDesc),
     /// Unsupported v1 widget rendered as an empty non-interactive element.
     Unsupported,
 }
@@ -133,9 +140,16 @@ fn describe_node(
             placeholder: placeholder.clone(),
             enabled: *enabled,
         },
-        Widget::Lines { .. } | Widget::Terminal { .. } | Widget::HostView { .. } => {
-            NodeKind::Unsupported
-        }
+        Widget::Lines { lines } => NodeKind::Lines(describe_lines(lines)),
+        Widget::Terminal {
+            cols,
+            rows,
+            lines,
+            cursor,
+            font_size,
+        } => NodeKind::Terminal(describe_terminal(*cols, *rows, lines, cursor, *font_size)),
+        // TBD: host-view rendering has no registered handler in R9.
+        Widget::HostView { .. } => NodeKind::Unsupported,
     };
     NodeDesc {
         key: node.key.clone(),
@@ -145,21 +159,7 @@ fn describe_node(
 }
 
 fn tone_hue(tone: Tone) -> Rgba {
-    match tone {
-        Tone::Default => color::FG,
-        Tone::Muted => color::FG_MUTED,
-        Tone::Term => color::FG_TERM,
-        Tone::Dim => color::FG_DIM,
-        Tone::Accent => color::ACCENT,
-        Tone::Base => color::BG_0,
-        Tone::Ansi(index) => ANSI.get(usize::from(index)).copied().unwrap_or(color::FG),
-        Tone::Rgb { r, g, b } => Rgba {
-            r: f32::from(r) / 255.0,
-            g: f32::from(g) / 255.0,
-            b: f32::from(b) / 255.0,
-            a: 1.0,
-        },
-    }
+    tone_color(tone)
 }
 
 /// VE-7 spacing ordinal to points: `0` is no gap, `n` is the `n`-th scale step.

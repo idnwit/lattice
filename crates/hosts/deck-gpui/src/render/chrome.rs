@@ -201,6 +201,7 @@ pub(crate) fn extension_fragment(
         instance: fragment.instance().clone(),
         surface: surface_kind,
         placement: None,
+        focused: false,
     };
     let nodes = describe_tree(fragment.nodes());
     div()

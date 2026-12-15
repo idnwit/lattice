@@ -4,6 +4,9 @@ mod add_worker;
 mod app_picker;
 mod draft;
 mod project_create;
+mod terminal;
+mod terminal_input;
+pub(crate) mod terminal_state;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -19,6 +22,7 @@ use add_worker::AddWorkerView;
 use app_picker::AppPickerView;
 use draft::{DraftEdit, edit_draft};
 use project_create::ProjectCreateView;
+use terminal_state::TerminalStates;
 
 /// Host verdict on one emitted input.
 ///
@@ -65,6 +69,7 @@ pub struct DeckView {
     app_picker_surface: AppPickerView,
     app_picker_return_focus: Option<String>,
     app_picker_restore_focus: bool,
+    last_focused_terminal: Option<String>,
     initial_focus_done: bool,
 }
 
@@ -83,6 +88,7 @@ impl DeckView {
             app_picker_surface: AppPickerView::Closed,
             app_picker_return_focus: None,
             app_picker_restore_focus: false,
+            last_focused_terminal: None,
             initial_focus_done: false,
         }
     }
@@ -166,6 +172,7 @@ impl Render for DeckView {
                 cx,
             },
         );
+        self.apply_terminal_focus(window, cx);
         self.inputs.retain_seen();
         self.apply_project_create_focus_restore(window, cx);
         self.apply_app_picker_focus_restore(window, cx);
@@ -192,6 +199,7 @@ pub(crate) struct Inputs {
     drafts: BTreeMap<String, String>,
     focus: BTreeMap<String, FocusHandle>,
     seen: BTreeSet<String>,
+    pub(crate) terminals: TerminalStates,
 }
 
 impl Inputs {
@@ -234,5 +242,6 @@ impl Inputs {
         let seen = &self.seen;
         self.drafts.retain(|scope, _| seen.contains(scope));
         self.focus.retain(|scope, _| seen.contains(scope));
+        self.terminals.retain_seen(seen);
     }
 }

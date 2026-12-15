@@ -75,3 +75,35 @@ fn numbers_match_their_json_values() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn ansi_palette_matches_json_values() -> TestResult {
+    let json = tokens()?;
+    let list = json["ansi"].as_array().ok_or("ansi array")?;
+    assert_eq!(lattice_deck_gpui::tokens::ANSI.len(), list.len());
+    for (index, entry) in list.iter().enumerate() {
+        let raw = entry.as_str().ok_or("ansi value")?;
+        let want = hex(raw)?;
+        let got = lattice_deck_gpui::tokens::ANSI[index];
+        assert_eq!([got.r, got.g, got.b], want, "case=ansi[{index}]");
+        assert_eq!(got.a, 1.0, "case=ansi[{index}]");
+    }
+    Ok(())
+}
+
+#[test]
+fn terminal_font_and_type_match_json_values() -> TestResult {
+    let json = tokens()?;
+    let mono = json["font"]["mono"].as_str().ok_or("font/mono")?;
+    assert!(mono.contains(lattice_deck_gpui::tokens::font::MONO));
+    let term = json["type"]["mono/term"].as_object().ok_or("mono/term")?;
+    let style = lattice_deck_gpui::tokens::typo::MONO_TERM;
+    assert_eq!(style.family, lattice_deck_gpui::tokens::font::MONO);
+    assert_eq!(style.size, term["size"].as_f64().ok_or("size")? as f32);
+    assert_eq!(style.line, term["line"].as_f64().ok_or("line")? as f32);
+    assert_eq!(
+        style.weight,
+        term["weight"].as_u64().ok_or("weight")? as u16
+    );
+    Ok(())
+}
