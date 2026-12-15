@@ -7,7 +7,7 @@ Deck binding of one worker connection. A `DeckSession` owns the
 compiles of this connection, and one intent queue per instance. The host
 owns the deck-wide `lattice-deck-model::DeckModel` and `ViewerPackages`;
 the session borrows both through every `input`, `pump`, and `rebind` call,
-so they survive connections and, later, serve simultaneous workers. The
+so they survive connections and serve simultaneous workers. The
 crate is the whole deck role of the `pkg` methods;
 `lattice-package-service` is the worker role.
 
@@ -238,7 +238,7 @@ retried (WH-49).
 - A sequence waiting for a confirmed record, tab, or placement has no
   confirmation timeout: it waits until the replica confirms or the
   connection rebinds and fails it transport-class. Whether creation needs
-  a bounded wait is an open question for the picker UI slice.
+  a bounded wait is an open question in `docs/specs/ui/08-app-picker.md`.
 - The deck cache lives in memory inside the host-owned `ViewerPackages`;
   persistence across deck restarts is an open PP question. Cache reuse is
   across the worker connections of one deck, not across decks. The session

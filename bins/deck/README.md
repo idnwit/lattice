@@ -1,6 +1,6 @@
 # lattice-deck
 
-GPUI deck binary ([D67](../../docs/architecture/decisions.md)). It runs the WASM demo app end to end against its pinned workers: the real viewer component on the deck, state through sync replicas, and input as RPC intents, over one `lattice-node` with one connection per worker.
+GPUI deck binary ([D67](../../docs/architecture/decisions.md)). It runs the deck UI over one `lattice-node` with one connection per pinned worker: the project and session tree, session tabs, app picker, add-worker surface, and the WASM demo and sample apps. Real viewer components run on the deck, state comes through sync replicas, and input travels as RPC intents.
 
 ## Wiring
 
@@ -45,11 +45,10 @@ The worker pulls the sample package from the deck's built-in inventory through t
 3. Reconciliation starts the demo as the worker singleton at its ID-36 `iid` (IM-34).
 4. The deck selects the demo viewer by the record's canonical package id (PP-46).
 
-## Temporary parts
+## Test setup and limits
 
 - The test worker seeds fixture `/workspace` and `/projects` stores; the deck ingests them only through its replicated streams.
-- Worker-side pinning of the deck still happens outside the deck, through the CLI `lattice pair add`; it applies at the worker's next start (PAIR-30, PAIR-31).
-- The GPUI add-worker dialog and result rendering land in PR #116; this branch wires the host inputs and model surface only.
+- Worker-side pinning of the deck happens outside the deck through the CLI `lattice pair add`; it applies at the worker's next start (PAIR-30, PAIR-31).
 
 ## Logs
 
@@ -68,6 +67,6 @@ cargo gc run -p lattice-deck --locked -- --data-dir ~/.lattice-deck
 bins/deck/capture.sh .generated/deck-capture
 ```
 
-The binary needs X11 or Wayland and a paired worker serving the app runtime over `lattice-node`. Building it on Linux needs `libfontconfig1-dev`, `libxkbcommon-dev`, and `libxkbcommon-x11-dev`. `--data-dir` and `--bind` select the node; `--worker <peer-id>` takes a bare canonical peer id and selects the initially active pinned worker, and an unpinned value fails startup (all pinned workers are bound, and the first pinned worker in config order is active by default); the relay comes from `[relay] addr` of `config.toml` (PAIR-36), and `--relay` overrides it for development; `--width` and `--height` select the initial window size.
+The binary needs X11 or Wayland and a `config.toml`; a zero-pin config starts at the first-run add-worker state, while live views need a pinned worker serving the app runtime over `lattice-node`. Building it on Linux needs `libfontconfig1-dev`, `libxkbcommon-dev`, and `libxkbcommon-x11-dev`. `--data-dir` and `--bind` select the node; `--worker <peer-id>` takes a bare canonical peer id and selects the initially active pinned worker, and an unpinned value fails startup (all pinned workers are bound, and the first pinned worker in config order is active by default); the relay comes from `[relay] addr` of `config.toml` (PAIR-36), and `--relay` overrides it for development; `--width` and `--height` select the initial window size.
 
 The capture script runs the ignored `headless_capture` test. It renders the deck over the in-process demo worker offscreen through the `wgpu` headless renderer and needs a Vulkan driver, not a display. Mesa lavapipe works. The test writes the proof screenshots named in [docs/screenshots/README.md](../../docs/screenshots/README.md).

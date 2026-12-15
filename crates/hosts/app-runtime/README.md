@@ -37,12 +37,13 @@ futures it returns and passes `now` into `pump`, as both services expect.
   set, and a created project joins it and starts reconciliation (PJ-33).
 - `set_projects(set)` replaces the worker project set used by pane
   creation, project-mode reconciliation, and workspace validation; tests
-  without a store seed a fixture project (ROADMAP R5).
+  without a store seed a fixture project.
 - `register(router, deck)` installs `pkg.inventory`, `pkg.get`, the `app`
   intent prefix, `instance.create`, `instance.close`, and the four
-  `workspace.*` methods for calls from `deck`. `accept_sync(channel)`
-  returns the sync channel driver, which serves `/instances`, every
-  instance state stream, and `/workspace`.
+  `workspace.*` methods for calls from `deck`; after `with_projects` it
+  also installs `project.create`. `accept_sync(channel)` returns the sync
+  channel driver, which serves `/instances`, every instance state stream,
+  `/workspace`, and `/projects`.
 - `pump(now)` answers `pkg` calls and applies fetch results, reconciles when
   the available set changed, then answers intents, instance calls, and sync
   traffic. Its `RuntimePump::packages.fetch` is the next `pkg.get` to run

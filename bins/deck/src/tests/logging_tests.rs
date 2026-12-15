@@ -459,7 +459,7 @@ fn check_quit_events(log: &LogCapture) {
     assert_eq!(stopping["level"], "INFO", "case=stopping-level");
 }
 
-/// Secret project id/name/folder markers used to prove DK-22 redaction.
+/// Secret project id/name/folder markers used to prove DK-24 redaction.
 const SECRET_PROJECT: &str = "deadbeefdeadbeefdeadbeefdeadbeef";
 
 fn assert_session_create_log(

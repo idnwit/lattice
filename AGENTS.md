@@ -29,9 +29,11 @@ Workflow: PR-only to `main`, rebase merge, Conventional Commits on every commit,
 | `crates/net/` | Active greenfield transport crates. Contracts and sans-IO engines first; adapters wire them |
 | `crates/sync/` | Active greenfield data-sync crates: state, wire, owner, replica, channel |
 | `crates/app-sdk/` | App-facing contract crates shared by deck, worker, and app guests |
+| `crates/apps/` | Built-in demo app and test-only sample app packages |
 | `crates/pairing/` | Pairing payload, config, and identity persistence crate |
 | `crates/hosts/` | Reusable host runtime crates |
-| `bins/` | Binaries, one crate each; currently the `cli` development harness |
+| `crates/log/` | Local structured log writer, rotation, retention, and redaction plumbing |
+| `bins/` | Binaries, one crate each: the `lattice` development CLI, `lattice-relay`, `latticed`, and `lattice-deck` |
 | `docker/` | Compose development environment: relay, worker, and deck on host-built binaries; `docker/dev.sh smoke` ([architecture/17-dev-compose.md](docs/architecture/17-dev-compose.md)) |
 | `legacy/` | Frozen pre-restart implementation. Reference only, not a workspace member, not expected to compile in place |
 | `brickie.toml` | Crate graph, root level; nested `crates/*/brickie.toml` hold each composite's crates. Edit only with `brickie design` |
