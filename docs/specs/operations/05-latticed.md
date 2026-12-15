@@ -4,7 +4,7 @@ Status: draft
 Owns: the `latticed run` command line, worker serving behavior, the worker data dir layout, and daemon exit behavior.
 Composes [../core/07-pairing-config.md](../core/07-pairing-config.md), [../core/03-rpc.md](../core/03-rpc.md), and [../core/04-sync-resume.md](../core/04-sync-resume.md); it does not redefine their contracts.
 
-Abstract: `latticed` is the worker daemon of [../core/06-system-model.md](../core/06-system-model.md). `latticed run` loads the worker config once, binds one UDP socket, registers with the configured relay, and serves every pinned deck. This spec owns its command line, inbound serving, data dir layout, and exit behavior. App, project, and package semantics stay in the app SDK specs.
+Abstract: `latticed` is the worker daemon of [../core/06-system-model.md](../core/06-system-model.md). `latticed run` loads the worker config once, connects to the process daemon, binds one UDP socket, registers with the configured relay, and serves every pinned deck. This spec owns its command line, inbound serving, data dir layout, and exit behavior. App, project, package, and process semantics stay in the app SDK specs.
 
 ```mermaid
 sequenceDiagram
@@ -55,14 +55,20 @@ sequenceDiagram
 | instance creation-fact store | app SDK instance recovery spec | durable, atomic per PAIR-18 |
 | `packages/` | package cache of the app SDK package provisioning spec | durable |
 | worker KV store | app SDK key-value spec | durable; TBD: which file layout and write atomicity? |
-| instance state | app SDK instance recovery spec | memory only in R6 |
+| instance state | app SDK instance recovery spec | memory only in R6; journal-rebuilt in R9 |
 | sync journals and snapshots | SP-88 of [../core/04-sync-resume.md](../core/04-sync-resume.md) | memory only |
+| `run/` runtime dir when `XDG_RUNTIME_DIR` is unset | [07-latticed-proc.md](07-latticed-proc.md) | process-daemon socket only |
 
 - LD-14: A `latticed` restart serves every stream under a fresh incarnation, so each deck replica receives a snapshot (SP-64).
 - LD-15: Durable stores load before the daemon accepts any connection.
 - LD-22: The package cache lives in the data dir entry `packages/`.
 - LD-26: Sessions, tabs, and pane placements survive a `latticed` restart through the workspace store of the app SDK workspace store spec.
-- LD-27: Instances restart with unchanged instance ids and their app state resets in R6, per the app SDK instance recovery spec.
+- LD-27: Instances restart with unchanged instance ids, with the R6 app-state reset unless a process journal recovers them per the app SDK instance recovery spec.
+- LD-28: R9 `latticed` connects at startup to the default `latticed-proc` socket of [07-latticed-proc.md](07-latticed-proc.md), sends `Hello`, and fails startup as `latticed.proc` when the socket or handshake is unavailable.
+- LD-29: If the process-daemon connection ends while running, `latticed` marks every process-using instance `failed` per the app SDK instance recovery rule IDR-27 and keeps serving decks and non-process apps without auto-respawning processes.
+- LD-30: An existing daemon survives a `latticed` restart; the restarted daemon lists journals, subscribes from retained offsets, and rebuilds process-using runners per the app SDK process rule PR-59 and instance recovery rule IDR-25.
+- LD-31: R9 has no in-place `latticed-proc` upgrade and no process-daemon service supervision; deployments start `latticed-proc serve` before `latticed run`.
+- LD-32: A stop signal shuts down `latticed` serving without signalling `latticed-proc`, so worker processes continue per SM-5.
 - TBD: does `latticed` lock its data dir against a second live instance?
 
 ## Startup
@@ -72,8 +78,9 @@ sequenceDiagram
 | 1 | resolve the data dir and load `config.toml` | PAIR class (LD-17) or `latticed.role` |
 | 2 | create or open the log of [02-logs.md](02-logs.md) | `latticed.io` (LD-20) |
 | 3 | load the project, workspace, and instance stores, resolve the worker project roots, and open the package cache | `latticed.store` or `latticed.roots` |
-| 4 | load or create the identity key (LD-6), bind the socket, and start the node | PAIR class, `latticed.bind`, or `latticed.io` |
-| 5 | accept connections | none: failures after start follow LD-9 |
+| 4 | connect to the `latticed-proc` socket and send `Hello` | `latticed.proc` |
+| 5 | load or create the identity key (LD-6), bind the socket, and start the node | PAIR class, `latticed.bind`, or `latticed.io` |
+| 6 | accept connections | none: failures after start follow LD-9 |
 
 - LD-23: `latticed` runs the startup steps in table order and stops at the first failure.
 - LD-24: A config or role failure leaves the data dir unchanged, because no step before step 2 writes.
@@ -95,8 +102,8 @@ sequenceDiagram
 | `latticed.store` | a durable store fails to load at start |
 | `latticed.roots` | a configured project root fails to resolve to an existing directory at start |
 | `latticed.io` | log directory or log file unusable at start, or socket or other fatal I/O failure |
+| `latticed.proc` | process daemon socket unreachable or handshake failed at start |
 
 ## Open questions
 
-- TBD: should `latticed run` default `--bind` so user services (IU-20) need no flag?
-- TBD: which `latticed-proc` contract joins this daemon when process-using apps land (R9)?
+- TBD: should `latticed run` default `--bind` so post-R9 user services (IU-20) need no flag?

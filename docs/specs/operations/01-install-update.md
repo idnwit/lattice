@@ -14,8 +14,8 @@ The installer downloads verified binaries, preserves existing configuration, and
 - A failed download or checksum changes nothing already installed.
 - Worker install asks for a relay only when needed.
 - Existing `config.toml` is never changed.
-- Worker services start `latticed-proc` before `latticed`.
-- `latticed-proc` upgrades in place when the running daemon supports it.
+- R9 deployments start `latticed-proc serve` before `latticed`, with no user-service registration or supervision.
+- In-place `latticed-proc` upgrade is post-R9; R9 installs replace binaries only after stopping any running daemon, ending its sessions.
 
 ## Relay bootstrap
 
@@ -61,14 +61,16 @@ Asset names are `<package>-<target>.tar.gz`, except `lattice-deck-aarch64-apple-
 | `lattice-relay` | `lattice-relay` |
 | `Lattice.app` | `lattice-deck` |
 
-## User services
+## User services (post-R9)
 
-- IU-20. Worker install registers `latticed-proc` and `latticed` as user services.
+R9 registers no user services, writes no `latticed-proc.prev`, and has no in-place daemon upgrade; these rules activate only after R9, and `latticed-proc` upgrade remains gated on D60.
+
+- IU-20. After R9, worker install registers `latticed-proc` and `latticed` as user services.
 - IU-21. Linux uses `systemctl --user`; macOS uses LaunchAgents.
 - IU-22. `latticed-proc` starts before `latticed`.
 - IU-23. `--no-service` skips service installation and prints manual start instructions.
-- IU-24. A replaced `latticed-proc` remains available as `latticed-proc.prev`.
-- IU-25. A running `latticed-proc` upgrades in place when supported.
+- IU-24. After R9, a replaced `latticed-proc` remains available as `latticed-proc.prev`.
+- IU-25. After D60 lands, a running `latticed-proc` may upgrade in place when supported.
   - Its pid, children, and PTYs survive.
 - IU-26. A daemon too old for in-place upgrade requires a restart and ends sessions.
 - IU-27. `latticed` restarts when it or `latticed-proc` changed, or when `latticed-proc` upgraded.

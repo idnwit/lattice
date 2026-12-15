@@ -1,6 +1,10 @@
 //! Fixture guest of a later minor version: `lattice:app@1.1.0` viewer world
 //! with one additive unknown export. The v1 host must ignore `extra` and run
 //! the exact v1 export set.
+//!
+//! TODO(R9 wasm-runtime): this fixture predates the new 1.1.0 WIT contract;
+//! replace its world with the required 1.1.0 host imports and exports, keep
+//! `extra`, and regenerate `bin/additive-viewer.component.wasm`.
 
 wit_bindgen::generate!({
     world: "viewer",

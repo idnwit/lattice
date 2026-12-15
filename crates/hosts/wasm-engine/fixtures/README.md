@@ -14,6 +14,11 @@ the workspace never builds or runs them outside those tests.
   violations: a runtime function import, a missing required export,
   mistyped function results, parameters, and records, plus an additive
   later-minor export.
+- `guests/additive-viewer` predates the R9 `lattice:app@1.1.0` worlds: it
+  declares `api = 1.1.0` with only the 1.0.0 exports plus `extra`, which the
+  new spec rejects because 1.1.0 viewers require the new host imports and
+  exports. Implementation work must replace it with a conforming 1.1.0 viewer
+  and regenerate `bin/additive-viewer.component.wasm`.
 - `componentize/` — tiny encoder tool wrapping `wit-component`'s
   `ComponentEncoder`; it turns a wit-bindgen core module into a component.
 - `bin/` — the committed `.component.wasm` artifacts the tests embed.

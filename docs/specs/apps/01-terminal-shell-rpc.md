@@ -88,8 +88,6 @@ TermError             = 0 = no_shell | 1 = bad_size | 2 = bad_epoch | 3 = bad_re
 ## Query dependency
 
 - TR-17: This spec defines only the app-owned request and response bytes of the scrollback query; it does not redefine `IntentResult` or intent dispatch.
-- TR-18: Serving the query requires additive runner query dispatch in [../app_sdk/15-wasm-runtime.md](../app_sdk/15-wasm-runtime.md) and its host contract, owned by the WASM runtime specs.
+- TR-18: Serving the query uses the additive `lattice:app@1.1.0` query dispatch of [../app_sdk/15-wasm-runtime-host.md](../app_sdk/15-wasm-runtime-host.md) (WH-63 to WH-69) and the manifest `queries = ["scrollback_before"]` entry of [../app_sdk/12-package-manifest.md](../app_sdk/12-package-manifest.md).
 
 ## Open questions
-
-- TBD: which additive WASM ABI minor version and runner query export serve app queries such as `scrollback_before`?

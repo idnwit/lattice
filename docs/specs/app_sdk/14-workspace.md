@@ -86,7 +86,7 @@ All bounds are per [../core/04-sync-state.md](../core/04-sync-state.md) constant
 - WSPC-30: The validator never checks that `Placement.instance` exists in `/instances`, because SP-120 makes validation a pure function of one tree.
 - WSPC-31: Workspace owner action validation enforces `Placement.instance` existence in `/instances` at write time, while sync validation enforces encoding and shape only.
 - WSPC-38: Workspace owner action validation enforces `Session.project` existence in `/projects` at write time, while sync validation enforces its encoding only.
-- WSPC-32: When the directory record of a placement's instance is absent or `failed`, the deck keeps rendering the placement as an absent or failed surface and never drops it, because workspace state never replicates directory metadata.
+- WSPC-32: When the directory record of a placement's instance is absent or `failed`, the deck keeps rendering the placement as an absent or failed surface and never drops it, except for worker placement removal per WSPC-43.
 
 ## RPC actions
 
@@ -100,6 +100,10 @@ Method names use the `workspace` namespace allocated by [13-platform-methods.md]
 - WSPC-33: Action validation uses the `/instances` and `/projects` state observed at the worker's serialized workspace-action arbitration point.
 - WSPC-39: `placement.attach` rejects a pane-mode instance whose directory `project` differs from the `project` of the target tab's session.
 - WSPC-34: An instance may close or fail immediately after a successful attach, and the placement renders absent or failed per WSPC-32.
+- WSPC-43: When a pane-mode instance finishes per PR-33 of [03-process.md](03-process.md) or completes close or kill per PR-6 and PR-31 of [03-process.md](03-process.md), the worker removes every placement referencing its `iid` from `/workspace`.
+- WSPC-44: The placement removals of WSPC-43 are committed in one atomic workspace-owner delta batch, not a deck RPC action, so no partial placement removal is ever published.
+- WSPC-45: A failed instance stays in `/instances` and keeps its placements rendered failed per WSPC-32, because placement pruning applies only to finish, close, or kill removal.
+- WSPC-46: Removing the last placement by WSPC-43 leaves its session and tab in place, and no session or tab deletion follows automatically.
 
 ## PoC subset
 
