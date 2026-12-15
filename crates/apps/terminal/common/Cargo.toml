@@ -1,0 +1,26 @@
+[package]
+name = "lattice-terminal-common"
+description = "Pure terminal app state schema, RPC codecs, runner logic, and viewer logic"
+readme = "README.md"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+lattice-input-events.workspace = true
+lattice-sync-state.workspace = true
+lattice-terminal-emulator.workspace = true
+lattice-terminal-grid.workspace = true
+lattice-view-tree.workspace = true
+postcard = { workspace = true, features = ["alloc"] }
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+lattice-app-package.workspace = true
+lattice-app-package-build.workspace = true
+
+[lints]
+workspace = true

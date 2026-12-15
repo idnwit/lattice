@@ -291,6 +291,13 @@ to = "log"
 kinds = ["uses"]
 reason = "the process daemon writes the local JSON-lines log of 02-logs"
 
+[[rule]]
+from = "apps"
+to = "hosts"
+kinds = ["uses"]
+scope = "test"
+reason = "terminal package tests compile committed components with the wasm engine"
+
 [[link]]
 from = "pairing"
 to = "net/link"
@@ -832,3 +839,10 @@ from = "latticed-proc"
 to = "log"
 kinds = ["uses"]
 reason = "serve installs lattice-log file JSON-lines logging"
+
+[[link]]
+from = "apps"
+to = "hosts"
+kinds = ["uses"]
+scope = "test"
+reason = "terminal package tests use lattice-wasm-engine to compile 1.1 components"

@@ -14,6 +14,10 @@ members = [
     "crates/apps/demo/package",
     "crates/apps/terminal-grid",
     "crates/apps/terminal-emulator",
+    "crates/apps/terminal/common",
+    "crates/apps/terminal/runner",
+    "crates/apps/terminal/viewer",
+    "crates/apps/terminal/package",
     "crates/apps/sample/runner",
     "crates/apps/sample/viewer",
     "crates/apps/sample/package",
@@ -113,6 +117,8 @@ lattice-pairing = { path = "crates/pairing" }
 lattice-log = { path = "crates/log" }
 lattice-view-tree = { path = "crates/app-sdk/view-tree" }
 lattice-terminal-grid = { path = "crates/apps/terminal-grid" }
+lattice-terminal-emulator = { path = "crates/apps/terminal-emulator" }
+lattice-terminal-common = { path = "crates/apps/terminal/common" }
 lattice-input-events = { path = "crates/app-sdk/input-events" }
 lattice-workspace = { path = "crates/app-sdk/workspace" }
 lattice-demo-common = { path = "crates/apps/demo/common" }
