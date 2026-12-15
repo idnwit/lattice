@@ -105,9 +105,10 @@ impl InstanceSlot {
     /// Reloads moved committed state and applies the tree rendered with `env`.
     ///
     /// Renders when state moved or `env` differs from the last render. Only
-    /// confirmed replica state ever renders; accepted and incompatible
-    /// outcomes reach the model through the same VE-29 gate. Returns whether
-    /// the model changed.
+    /// confirmed replica state ever renders; accepted, incompatible, and
+    /// malformed outcomes reach the model through the same VE-29 gate.
+    /// Malformed trees preserve the rendering baseline and block input until
+    /// the next accepted tree (IE-48). Returns whether the model changed.
     pub(crate) fn render_into(
         &mut self,
         model: &mut DeckModel,
@@ -134,6 +135,9 @@ impl InstanceSlot {
                     vocabulary_version,
                     nodes: Vec::new(),
                 }))
+            }
+            Ok(RenderOutcome::Malformed { .. }) => {
+                return model.apply_malformed_tree(worker, iid).is_ok();
             }
             // WR-49: a `render` trap shows the unavailable placeholder until
             // a later accepted or incompatible tree replaces it (WR-51).

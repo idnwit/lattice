@@ -73,12 +73,12 @@ pub(crate) fn declares(record: &InstanceRecord, surface: ShellSurface) -> bool {
 /// `docs/specs/app_sdk/09-extensions.md` and returns it unchanged when valid.
 ///
 /// Implemented structural rules: exactly one fragment root; EX-13 forbids
-/// `Input` inside every fragment (vocabulary v0 has no `Terminal` or host-view
-/// widget); `tools` and `workerpanel` admit only `Column`, `Row`, `Text`, and
-/// `Button` below the root; `statusbar` admits only `Text`, `Button`, and `Row`
-/// below the root; `tray` is one root `Column` whose first direct child is the
-/// `Text` icon, whose remaining direct children are `Button` menu items, and
-/// which nests nothing below them.
+/// `Input`, `Terminal`, and host views inside every fragment; `tools` and
+/// `workerpanel` admit only `Column`, `Row`, `Text`, and `Button` below the
+/// root; `statusbar` admits only `Text`, `Button`, and `Row` below the root;
+/// `tray` is one root `Column` whose first direct child is the `Text` icon,
+/// whose remaining direct children are `Button` menu items, and which nests
+/// nothing below them.
 ///
 /// The numeric caps `MAX_STATUSBAR_DEPTH`, `MAX_PANEL_DEPTH`, and
 /// `MAX_TRAY_MENU_ITEMS` are not enforced: the spec constants table leaves
@@ -88,9 +88,12 @@ pub(crate) fn valid_fragment(
     surface: ShellSurface,
 ) -> Option<Vec<lattice_view_tree::ViewNode>> {
     if !fragment_has_content(&nodes)
-        || nodes
-            .iter()
-            .any(|node| matches!(node.widget, Widget::Input { .. }))
+        || nodes.iter().any(|node| {
+            matches!(
+                node.widget,
+                Widget::Input { .. } | Widget::Terminal { .. } | Widget::HostView { .. }
+            )
+        })
     {
         return None;
     }
@@ -201,10 +204,28 @@ pub(crate) fn validate_widget_event(
                 Err(DeckInputError::Disabled)
             }
         }
-        (Widget::Button { .. } | Widget::Input { .. }, _) => Err(DeckInputError::UnsupportedEvent),
-        (_, InputEvent::Press | InputEvent::Submit { .. }) => Err(DeckInputError::UnsupportedEvent),
-        (_, InputEvent::Key { .. } | InputEvent::Resize { .. }) => {
-            Err(DeckInputError::UnsupportedEvent)
-        }
+        (
+            Widget::Terminal { .. },
+            InputEvent::Key { .. }
+            | InputEvent::Resize { .. }
+            | InputEvent::Paste { .. }
+            | InputEvent::Mouse { .. },
+        ) => Ok(()),
+        (
+            Widget::Button { .. } | Widget::Input { .. },
+            InputEvent::Key { .. }
+            | InputEvent::Resize { .. }
+            | InputEvent::Paste { .. }
+            | InputEvent::Mouse { .. },
+        ) => Err(DeckInputError::UnsupportedEvent),
+        (
+            _,
+            InputEvent::Press
+            | InputEvent::Submit { .. }
+            | InputEvent::Key { .. }
+            | InputEvent::Resize { .. }
+            | InputEvent::Paste { .. }
+            | InputEvent::Mouse { .. },
+        ) => Err(DeckInputError::UnsupportedEvent),
     }
 }

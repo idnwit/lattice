@@ -215,16 +215,19 @@ where
         bytes: &[u8],
     ) -> Result<InputOutcome, SessionInputError> {
         let record = decode_event(bytes)
-            .map_err(|error| self.refuse(model, iid, "", InputError::InvalidEvent(error)))?;
+            .map_err(|error| self.refuse(model, iid, "", InputError::InvalidEvent(error), None))?;
+        let class_token = record.event.class_token();
         let Some(slot) = self.instances.get_mut(iid) else {
             let detached = InputError::ViewerUnavailable(
                 lattice_deck_bridge::ViewerUnavailable::ViewerNotReady,
             );
-            return Err(self.refuse(model, iid, &record.key, detached));
+            return Err(self.refuse(model, iid, &record.key, detached, Some(class_token)));
         };
         let intents = match slot.bridge.handle_input(&record) {
             Ok(intents) => intents,
-            Err(error) => return Err(self.refuse(model, iid, &record.key, error)),
+            Err(error) => {
+                return Err(self.refuse(model, iid, &record.key, error, Some(class_token)));
+            }
         };
         let (mut queued, mut refused) = (0, 0);
         for intent in intents {
@@ -251,9 +254,15 @@ where
         iid: &InstanceId,
         label: &str,
         error: InputError,
+        class_token: Option<&'static str>,
     ) -> SessionInputError {
         // A refusal of an instance absent from the directory has no notice.
-        drop(model.record_refusal(&self.worker, iid, error.code(), label));
+        drop(match class_token {
+            Some(class_token) => {
+                model.record_input_refusal(&self.worker, iid, error.code(), label, class_token)
+            }
+            None => model.record_refusal(&self.worker, iid, error.code(), label),
+        });
         SessionInputError::Viewer(error)
     }
 

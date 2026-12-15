@@ -55,10 +55,10 @@ pub struct SurfacePartition {
 /// Returns the structural surface of `key`, or `None` when absent.
 ///
 /// The tree is validated first because surface membership is defined only
-/// for a valid instance tree. The tree must be a version-0 tree previously
-/// accepted through [`crate::decode_tree`]; validation here is structural
-/// only and the vocabulary-version gate is the decode boundary's separate
-/// responsibility.
+/// for a valid instance tree. The tree must be a version-0 or version-1 tree
+/// previously accepted through [`crate::decode_tree`]. Validation enforces
+/// the version-0 subset rule (VE-36); the acceptance range belongs to the
+/// decode boundary.
 ///
 /// # Errors
 ///
@@ -74,10 +74,10 @@ pub fn surface_of(tree: &ViewTree, key: &str) -> Result<Option<Surface>, ViewTre
 /// Partitions every node of a valid tree into exactly one surface.
 ///
 /// Unknown extension surfaces remain distinct and render nowhere. Widget kind
-/// never participates in membership. The tree must be a version-0 tree
-/// previously accepted through [`crate::decode_tree`]; validation here is
-/// structural only and the vocabulary-version gate is the decode boundary's
-/// separate responsibility.
+/// never participates in membership. The tree must be a version-0 or
+/// version-1 tree previously accepted through [`crate::decode_tree`].
+/// Validation enforces the version-0 subset rule (VE-36); the acceptance
+/// range belongs to the decode boundary.
 ///
 /// # Errors
 ///

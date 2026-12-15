@@ -6,7 +6,7 @@ use crate::validate::validate_tree;
 /// Result of the two-phase view-tree wire boundary.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TreeDecode {
-    /// A canonical, structurally valid version-0 tree.
+    /// A canonical, structurally valid version-0 or version-1 tree.
     Accepted(ViewTree),
     /// A canonically encoded but unaccepted vocabulary version.
     ///
@@ -16,7 +16,7 @@ pub enum TreeDecode {
         /// Version declared by the canonical prefix.
         vocabulary_version: u32,
     },
-    /// Malformed bytes or a version-0 tree failing canonical decode or
+    /// Malformed bytes or an accepted-version tree failing canonical decode or
     /// validation. The host preserves its prior accepted baseline.
     Malformed(ViewTreeError),
 }
@@ -36,9 +36,10 @@ pub fn encode_tree(tree: &ViewTree) -> Vec<u8> {
 /// Decodes one tree through the vocabulary-version gate.
 ///
 /// Bytes over [`MAX_TREE_BYTES`] are malformed. The canonical `u32` version
-/// prefix is decoded before any node payload. Unsupported versions are
-/// incompatible without interpreting the remaining bytes. Version `0` then
-/// receives a complete canonical decode and structural validation.
+/// prefix is decoded before any node payload. The v1 host accepts versions `0`
+/// and `1`; unsupported versions are incompatible without interpreting the
+/// remaining bytes. Accepted versions receive a complete canonical decode and
+/// validation. A version-0 tree carrying a v1 tag is malformed.
 pub fn decode_tree(bytes: &[u8]) -> TreeDecode {
     if bytes.len() > MAX_TREE_BYTES {
         return TreeDecode::Malformed(ViewTreeError::Bound { what: "tree-bytes" });
@@ -47,12 +48,12 @@ pub fn decode_tree(bytes: &[u8]) -> TreeDecode {
         Ok(version) => version,
         Err(error) => return TreeDecode::Malformed(error),
     };
-    if version != 0 {
+    if !matches!(version, 0 | 1) {
         return TreeDecode::Incompatible {
             vocabulary_version: version,
         };
     }
-    match decode_v0(bytes) {
+    match decode_accepted(bytes) {
         Ok(tree) => TreeDecode::Accepted(tree),
         Err(error) => TreeDecode::Malformed(error),
     }
@@ -77,7 +78,7 @@ fn encode_u32(version: u32) -> Vec<u8> {
     postcard::to_allocvec(&version).expect("serializing u32 is infallible")
 }
 
-fn decode_v0(bytes: &[u8]) -> Result<ViewTree, ViewTreeError> {
+fn decode_accepted(bytes: &[u8]) -> Result<ViewTree, ViewTreeError> {
     let tree: ViewTree = postcard::from_bytes(bytes).map_err(|_| ViewTreeError::Decode)?;
     if encode_tree(&tree) != bytes {
         return Err(ViewTreeError::Decode);

@@ -301,7 +301,7 @@ fn incompatible_tree_clears_baseline_and_next_accept_starts_empty() {
     let (events_tx, _events) = sync_channel(16);
     let viewer = ScriptedViewer::new(events_tx.clone()).with_renders(vec![
         Ok(render_bytes("one")),
-        Ok(vec![1]),
+        Ok(vec![2]),
         Ok(render_bytes("two")),
     ]);
     let factory = scripted_factory(events_tx, vec![viewer]);
@@ -314,7 +314,7 @@ fn incompatible_tree_clears_baseline_and_next_accept_starts_empty() {
     assert_eq!(
         incompatible,
         RenderOutcome::Incompatible {
-            vocabulary_version: 1
+            vocabulary_version: 2
         },
         "case=incompatible-placeholder"
     );

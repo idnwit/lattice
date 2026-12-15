@@ -58,12 +58,13 @@ impl DeckModel {
     ) -> Result<InputRoute, DeckInputError> {
         let instance = viewer.instance().clone();
         let label = input_label(&viewer);
+        let class_token = viewer.event().class_token();
         let routed = self.route_viewer(worker, viewer);
         if let Err(error) = &routed
             && let Some(model) = self.workers.get_mut(worker)
             && model.directory.contains_key(&instance)
         {
-            model.record_notice(&instance, notice_kind(error), label);
+            model.record_notice(&instance, notice_kind(error), label, Some(class_token));
         }
         routed
     }
@@ -180,6 +181,9 @@ impl DeckModel {
             .viewers
             .get(input.instance())
             .ok_or(DeckInputError::AbsentTarget)?;
+        if viewer.input_blocked {
+            return Err(DeckInputError::NoAcceptedTree);
+        }
         let tree = viewer
             .baseline
             .as_ref()

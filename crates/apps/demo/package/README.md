@@ -70,24 +70,46 @@ clean rebuild is byte-identical. Scratch output goes to
 `.generated/demo-package/`.
 
 The script appends its flags to any existing `RUSTFLAGS`. It then records
-`components/SOURCE_HASH`, a BLAKE3 hash over two parts:
+`components/SOURCE_HASH`, a BLAKE3 hash over three parts:
 
-1. Every file under the demo `common`, `runner`, and `viewer` crates,
-   `lattice-app-guest`, `lattice-view-tree`, `lattice-input-events`,
-   `lattice-sync-state`, the WIT snapshot directory, the encoder fixture,
-   the root `Cargo.toml`, `rust-toolchain.toml`, and `.cargo/config.toml`
-   when present. Each file contributes its repo-relative path, a NUL byte,
-   its length as u64 little-endian, and its bytes, in sorted path order.
-2. The bytes `lock` and NUL, then one sorted line per package in the
+1. Every guest-side file under the demo `common`, `runner`, and `viewer`
+   crates, `lattice-sync-state`, the encoder fixture, `rust-toolchain.toml`,
+   `.cargo/config.toml` when present, and the frozen baseline file
+   `crates/app-sdk/guest/FROZEN_1_0_CONTRACTS.md`. Each file contributes its
+   repo-relative path, a NUL byte, its length as u64 little-endian, and its
+   bytes, in sorted path order. The frozen contract sources are excluded: the
+   append-only `crates/app-sdk/view-tree` and `crates/app-sdk/input-events`
+   crates, the guest SDK source directory `crates/app-sdk/guest`, and the WIT
+   snapshot directory `crates/app-sdk/wasm-runtime/wit`. Additive 1.1 guest
+   SDK or WIT changes must not invalidate the frozen 1.0 package hashes.
+2. A canonical extraction of guest-build-relevant root workspace
+   configuration: `[workspace] resolver` when present, `[workspace.package]`
+   `edition` and `rust-version`, and every `[profile*]`/`[workspace.lints*]`
+   entry when present. The raw root `Cargo.toml` is not hashed, so unrelated
+   workspace members, workspace dependencies, and workspace metadata changes
+   do not alter the hash.
+3. The bytes `lock` and NUL, then one sorted line per package in the
    guests' non-dev `wasm32-unknown-unknown` dependency closure:
-   `name@version source`, with `path` as the source of path packages.
+   `name@version source features=[...]`, with `path` as the source of path
+   packages and sorted resolved features including features inherited through
+   workspace dependency declarations. Guest dependency version, source, or
+   feature changes still change this closure.
 
-Only that closure of `Cargo.lock` is hashed, so unrelated lockfile changes
-need no regen.
+Only that closure of `Cargo.lock` and the extracted workspace configuration
+are hashed, so unrelated lockfile and workspace changes need no regen.
 
-The `source_hash` test recomputes that hash offline and fails with
-`run crates/apps/demo/package/regen.sh` when sources drift. Other tests check
-the component preamble and a size bound; no test rebuilds the components.
+The `source_hash` test recomputes that hash offline and fails when guest-side
+sources drift from the frozen 1.0 components. The frozen contract crates,
+guest SDK source, and WIT snapshot are excluded because additive 1.1 changes
+must not invalidate the frozen 1.0 package hashes; their v0 behavior stays
+covered by contract golden tests, the explicit
+`FROZEN_1_0_CONTRACTS.md` baseline, and
+`crates/hosts/app-runtime/tests/frozen_packages.rs` executes the committed
+components to prove they still load, render vocabulary-0 trees, and handle v0
+input under the current contracts. Other tests check the component preamble
+and a size bound; no test rebuilds the components. Do not regenerate the
+frozen 1.0 components for append-only contract changes; a changed component
+needs a new package version and identifier (PP-3, PP-4).
 
 Last, the script runs the `package_artifact` test in write mode. It builds
 the package from `manifest.toml` and the committed components, then writes

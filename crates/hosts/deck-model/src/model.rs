@@ -44,7 +44,8 @@ pub enum ViewTreeApply {
         /// Declared vocabulary version.
         vocabulary_version: u32,
     },
-    /// Malformed input was discarded without mutating the prior rendering state.
+    /// Malformed input was discarded; the rendering baseline stays, and
+    /// input stays blocked until the next accepted tree (IE-48).
     Malformed,
 }
 
@@ -84,12 +85,18 @@ impl WorkerModel {
     }
 
     /// Folds one not-delivered input or intent into the instance notice.
-    fn record_notice(&mut self, instance: &InstanceId, kind: NoticeKind, label: String) {
+    fn record_notice(
+        &mut self,
+        instance: &InstanceId,
+        kind: NoticeKind,
+        label: String,
+        class_token: Option<&'static str>,
+    ) {
         match self.notices.get_mut(instance) {
-            Some(notice) => notice.record(kind, label),
+            Some(notice) => notice.record(kind, label, class_token),
             None => {
                 self.notices
-                    .insert(instance.clone(), InputNotice::new(kind, label));
+                    .insert(instance.clone(), InputNotice::new(kind, label, class_token));
             }
         }
     }
@@ -172,8 +179,10 @@ impl DeckModel {
 
     /// Applies encoded view-tree bytes for one instance through the VE-29 gate.
     ///
-    /// Accepted trees replace the reconciliation baseline. Incompatible trees
-    /// clear it. Malformed trees are discarded without mutating any rendering state.
+    /// Accepted trees replace the reconciliation baseline and clear the input
+    /// block. Incompatible trees clear the baseline and block input. Malformed
+    /// trees preserve the baseline and block input until the next accepted tree
+    /// (IE-48).
     ///
     /// Only instances present in the worker's directory are tracked, so the
     /// viewer map cannot grow from unknown ids. A diff failure is reported and
@@ -201,12 +210,39 @@ impl DeckModel {
             TreeDecode::Incompatible { vocabulary_version } => {
                 viewer.baseline = None;
                 viewer.incompatible = Some(vocabulary_version);
+                viewer.input_blocked = true;
                 // Like an accepted tree, a gated tree proves a working viewer.
                 viewer.unavailable = false;
                 Ok(ViewTreeApply::Incompatible { vocabulary_version })
             }
-            TreeDecode::Malformed(_) => Ok(ViewTreeApply::Malformed),
+            TreeDecode::Malformed(_) => {
+                viewer.input_blocked = true;
+                Ok(ViewTreeApply::Malformed)
+            }
         }
+    }
+
+    /// Marks the latest rendered tree attempt malformed at the VE-29 gate.
+    ///
+    /// Preserves the last accepted reconciliation baseline for rendering and
+    /// blocks viewer input until the next accepted tree (IE-48).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an unknown worker or an instance absent from the
+    /// worker's directory.
+    pub fn apply_malformed_tree(
+        &mut self,
+        worker: &WorkerId,
+        instance: &InstanceId,
+    ) -> Result<(), DeckModelError> {
+        let worker = self.worker_mut(worker)?;
+        if !worker.directory.contains_key(instance) {
+            return Err(DeckModelError::UnknownInstance);
+        }
+        let viewer = worker.viewers.entry(instance.clone()).or_default();
+        viewer.input_blocked = true;
+        Ok(())
     }
 
     /// The accepted reconciliation baseline of one active-worker instance.

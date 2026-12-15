@@ -102,8 +102,8 @@ fn every_variant_roundtrips_canonically() {
 #[test]
 fn malformed_unknown_variant_and_trailing_bytes_reject() {
     malformed(&[]);
-    malformed(&[1, 97, 4]);
-    malformed(&[1, 97, 2, 14, 0, 0, 0, 0]);
+    malformed(&[1, 97, 6]);
+    malformed(&[1, 97, 2, 26, 0, 0, 0, 0]);
     let mut trailing = encode_event(&record(InputEvent::Press));
     trailing.push(0);
     malformed(&trailing);
