@@ -20,7 +20,7 @@ flowchart LR
 | Id | `dev.lattice.terminal` |
 | Kind | `terminal` |
 | Instance mode | `pane` per [../app_sdk/00-instance-modes.md](../app_sdk/00-instance-modes.md) |
-| Spawn | one template `argv = ["$SHELL", "-l"]` per [../app_sdk/03-process.md](../app_sdk/03-process.md) |
+| Spawn | one template `name = "shell"`, `argv = ["$SHELL", "-l"]`, `env = []` per [../app_sdk/03-process.md](../app_sdk/03-process.md) and PR-41 |
 | Params | `cwd`, `cols`, `rows`; v1 uses empty params and 80 × 24 |
 | Visual state | `screen`, a [01-terminal-gridscreen.md](01-terminal-gridscreen.md) domain node |
 | Metadata state | `title`, `mouse_mode`, `scrollback_meta` |
@@ -106,14 +106,14 @@ Input intents are semantic, and the runner encodes them into PTY bytes using cur
 5. A deck reconnect resumes `GridScreen` through sync snapshot or bounded journal replay.
 6. R9 declares no emulator checkpoint and reconstructs only from the complete output journal of the current process-session epoch.
 7. The terminal keeps no separate output tail; retained output starts at the epoch's first record, and any earlier trim or gap makes exact recovery impossible.
-8. When exact reconstruction is impossible, the host marks the instance `degraded` or `failed` per PR-37 and never fabricates screen contents.
+8. When exact reconstruction is impossible, valid trimmed or Gap replay enters `running` then `degraded`, while traps, invalid state, or process mismatch yield `failed` per PR-56 and PR-67, never fabricating screen contents.
 9. R9 `latticed-proc` is Linux-first with an in-memory journal, and D60 shared-memory or execve upgrade is deferred.
 
 ## Settings
 
 1. One key: `dev.lattice.terminal.font_size`, int, 8–32, default 13, per [../app_sdk/07-settings.md](../app_sdk/07-settings.md).
-2. R9 adds no full settings screen, and the viewer resolves font size from default 13 plus any stored deck-local override for this deck.
-3. The viewer supplies the resolved size as the `font_size` property of the terminal view widget of [../app_sdk/01-view-tree-v1.md](../app_sdk/01-view-tree-v1.md).
+2. R9 adds no settings screen and no deck-local override writer, so the viewer resolves font size to schema default 13; any future override replaces the default instead of adding to it.
+3. R9 writes no deck-local override, so the viewer supplies schema default 13 as the `font_size` property of the terminal view widget of [../app_sdk/01-view-tree-v1.md](../app_sdk/01-view-tree-v1.md).
 
 ## Open questions
 

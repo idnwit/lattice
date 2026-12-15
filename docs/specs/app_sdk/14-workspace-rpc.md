@@ -77,3 +77,5 @@ Cancellation is stream close or reset per RPC-4 and RPC-19 of [../core/03-rpc.md
 - WSR-19: A caller reset or close before the response frame never rolls back an already validated and applied action.
 - WSR-20: Cancellation only suppresses the caller-visible response, and the confirmed workspace delta stays authoritative per WSPC-12.
 - WSR-21: No request queue exists, and a cancelled call holds no retry or replay state beyond the serialized step of WSR-14.
+- WSR-23: Instance finish, close, or kill placement removal is a worker-emitted `/workspace` delta per WSPC-43 and WSPC-44 of [14-workspace.md](14-workspace.md), adds no RPC method, and is unaffected by call cancellation.
+- WSR-24: After such removal, any attach naming the removed instance is rejected as `unknown_instance` by the existing checks of WSR-9.

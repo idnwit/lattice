@@ -28,13 +28,13 @@ app crate
 | [01-view-tree-surfaces.md](01-view-tree-surfaces.md) | UI surface registry and tree partition |
 | [02-input-events.md](02-input-events.md) | Input event kinds, delivery, viewer responses |
 | [02-input-events-v1.md](02-input-events-v1.md) | Appended input v1 events, resize, delivery bounds |
-| [03-process.md](03-process.md) | Spawn templates, process lifecycle, instance termination |
+| [03-process.md](03-process.md) | Process types, spawn templates, host operations, lifecycle, journal recovery |
 | [04-fs.md](04-fs.md) | Project root binding, file methods, paths, `FileRef` |
 | [04-fs-roots.md](04-fs-roots.md) | Worker root set confining project folders |
 | [05-kv.md](05-kv.md) | Key-value storage: worker-durable and deck-local scopes |
 | [06-ports.md](06-ports.md) | Declared ports, detected listeners, forwards, deck listeners |
-| [07-settings.md](07-settings.md) | App-declared settings, scopes, control types, error codes |
-| [08-effects.md](08-effects.md) | Viewer-invoked deck-local effects: clipboard, notify, open |
+| [07-settings.md](07-settings.md) | App-declared settings, canonical records, resolution, viewer delivery |
+| [08-effects.md](08-effects.md) | Viewer-invoked deck-local effects: clipboard, notify, open, host-call envelope |
 | [09-extensions.md](09-extensions.md) | Deck-chrome extension fragment shapes and manifest contributions |
 | [10-focus-composition.md](10-focus-composition.md) | Device-local render environment and focus-based extension visibility |
 | [11-instance-directory.md](11-instance-directory.md) | Worker instance metadata stream and extension-only viewer discovery |
@@ -50,15 +50,16 @@ app crate
 | [14-workspace-rpc.md](14-workspace-rpc.md) | Exact workspace RPC payloads, responses, and errors |
 | [14-workspace-store.md](14-workspace-store.md) | Durable `/workspace` storage and restart recovery |
 | [15-wasm-runtime.md](15-wasm-runtime.md) | WASM ABI contract: versioned worlds, export lifecycle, encoding boundary, sandbox, failure classes |
-| [15-wasm-runtime-wit.md](15-wasm-runtime-wit.md) | Exact v1 WIT worlds and ABI byte/count bounds |
+| [15-wasm-runtime-wit.md](15-wasm-runtime-wit.md) | Exact 1.0.0 and 1.1.0 WIT worlds and ABI byte/count bounds |
 | [15-wasm-runtime-host.md](15-wasm-runtime-host.md) | Host mediation of runner state into sync commits and uniform intent RPC responses |
 | [16-metrics.md](16-metrics.md) | Worker metric set, sampling, retention, gaps, staleness, `/metrics` stream |
 | [16-metrics-encoding.md](16-metrics-encoding.md) | `metrics_history` domain encoding, patch, validation, byte budget |
 
 ## Availability
 
-- The process, filesystem, key-value, ports, settings, effects, and metrics capability contracts are not exposed through the `lattice:app@1.0.0` ABI, as a direct consequence of WR-20 of [15-wasm-runtime.md](15-wasm-runtime.md) and WA-2 of [15-wasm-runtime-wit.md](15-wasm-runtime-wit.md).
-- They are future capability/RPC contracts until an exact transport and version exists for them, and this boundary restates v1 rather than adding a product feature.
+- Version `lattice:app@1.0.0` exposes no capability import per WR-20 of [15-wasm-runtime.md](15-wasm-runtime.md) and WA-2 of [15-wasm-runtime-wit.md](15-wasm-runtime-wit.md), so frozen 1.0.0 packages keep their exact bytes and behavior.
+- Version `lattice:app@1.1.0` additively exposes process host calls to granted built-in runners and settings/effects host calls to granted built-in viewers per WR-61 and WR-68 of [15-wasm-runtime.md](15-wasm-runtime.md); ungranted imports still fail instantiation.
+- Filesystem, key-value, ports, and metrics capability contracts remain future contracts until an exact transport and version exists for them.
 
 ## Dependency rules
 
