@@ -2,7 +2,7 @@
 
 GPUI adapter for the deck renderer (decision D67).
 
-The crate generates design tokens from `docs/design-system/tokens.json`, describes vocabulary-v0 view-tree nodes generically (`Column`, `Row`, `Text`, `Button`, and `Input`), and renders the desktop shell frame produced by `lattice-deck-model`: title bar, worker rail, worker panel, workspace, tools panel, and status bar.
+The crate generates design tokens from `docs/design-system/tokens.json`, describes vocabulary-v0 view-tree nodes generically (`Column`, `Row`, `Text`, `Button`, and `Input`) and maps v1 widgets to empty non-interactive elements until terminal and host-view rendering lands, and renders the desktop shell frame produced by `lattice-deck-model`: title bar, worker rail, worker panel, workspace, tools panel, and status bar.
 
 It depends on `gpui =0.3.0` with default features disabled, so the library needs no display server or system package. It holds no app logic, no app-specific branch, no networking, and no WASM runtime.
 

@@ -169,7 +169,7 @@ fn incompatible(version: u32) -> PaneBody {
         title: "Unsupported UI version",
         detail: match version {
             0 => "This viewer uses an unsupported UI vocabulary",
-            _ => "This deck supports UI vocabulary 0",
+            _ => "This deck supports UI vocabulary 0 and 1",
         },
     }
 }

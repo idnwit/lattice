@@ -59,10 +59,10 @@ impl Fixture {
         self
     }
 
-    /// Applies a tree declaring the unaccepted vocabulary version 1.
+    /// Applies a tree declaring the unaccepted vocabulary version 2.
     pub(crate) fn incompatible(&mut self, slot: usize) -> &mut Self {
         let bytes = encode_tree(&ViewTree {
-            vocabulary_version: 1,
+            vocabulary_version: 2,
             nodes: Vec::new(),
         });
         self.model

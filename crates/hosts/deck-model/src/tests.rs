@@ -243,21 +243,21 @@ fn malformed_preserves_the_accepted_baseline_and_shell_content() {
 fn incompatible_clears_the_baseline_and_the_next_tree_reconciles_from_empty() {
     let mut model = model();
     apply_demo(&mut model);
-    let incompatible = [1, 0];
+    let incompatible = [2, 0];
     let applied = model
         .apply_view_tree(&worker_id(), &instance(), &incompatible)
         .expect("worker exists");
     assert_eq!(
         applied,
         ViewTreeApply::Incompatible {
-            vocabulary_version: 1
+            vocabulary_version: 2
         }
     );
     assert!(model.viewer_baseline(&instance()).is_none());
     assert!(matches!(
         model.shell_frame().workspace().sessions()[0].tabs()[0].placements()[0].content(),
         PlacementContent::Incompatible {
-            vocabulary_version: 1
+            vocabulary_version: 2
         }
     ));
 
@@ -1060,14 +1060,14 @@ fn failed_placement_after_an_incompatible_tree_keeps_only_the_placeholder() {
     apply_tree(&mut model, IID_FAILED, &demo_tree());
     let iid = InstanceId::new(IID_FAILED).expect("valid iid");
     model
-        .apply_view_tree(&worker_id(), &iid, &[1, 0])
+        .apply_view_tree(&worker_id(), &iid, &[2, 0])
         .expect("instance is in the directory");
     assert_eq!(
         placements(&model)[1].content(),
         &PlacementContent::FailedInstance {
             app: "demo".to_owned(),
             nodes: Vec::new(),
-            incompatible: Some(1),
+            incompatible: Some(2),
         }
     );
 }
@@ -1077,12 +1077,12 @@ fn incompatible_tree_replaces_ready_content_with_the_placeholder() {
     let mut model = model();
     apply_demo(&mut model);
     model
-        .apply_view_tree(&worker_id(), &instance(), &[1, 0])
+        .apply_view_tree(&worker_id(), &instance(), &[2, 0])
         .expect("instance is in the directory");
     assert_eq!(
         placements(&model)[0].content(),
         &PlacementContent::Incompatible {
-            vocabulary_version: 1
+            vocabulary_version: 2
         },
         "VE-18 and VE-20: no stale Ready content"
     );
@@ -1222,12 +1222,12 @@ fn incompatible_tree_clears_the_unavailable_viewer_flag() {
         .set_viewer_unavailable(&worker_id(), &instance(), true)
         .expect("known instance");
     model
-        .apply_view_tree(&worker_id(), &instance(), &[1, 0])
+        .apply_view_tree(&worker_id(), &instance(), &[2, 0])
         .expect("worker exists");
     assert_eq!(
         placement_content(&model),
         PlacementContent::Incompatible {
-            vocabulary_version: 1
+            vocabulary_version: 2
         },
         "case=recovered-viewer-incompatible"
     );
@@ -1237,4 +1237,421 @@ fn placement_content(model: &DeckModel) -> PlacementContent {
     model.shell_frame().workspace().sessions()[0].tabs()[0].placements()[0]
         .content()
         .clone()
+}
+
+fn terminal_tree() -> ViewTree {
+    let line = lattice_view_tree::Line {
+        runs: vec![lattice_view_tree::Run {
+            text: "x".to_owned(),
+            tone: Tone::Term,
+            bg: None,
+            attrs: 0,
+        }],
+    };
+    let cursor = lattice_view_tree::TerminalCursor {
+        row: 0,
+        col: 0,
+        visible: true,
+        shape: lattice_view_tree::CursorShape::Block,
+        blink: false,
+    };
+    ViewTree {
+        vocabulary_version: 1,
+        nodes: vec![
+            node("root", None, column(0, false)),
+            node(
+                "term",
+                Some("root"),
+                Widget::Terminal {
+                    cols: 2,
+                    rows: 1,
+                    lines: vec![line.clone()],
+                    cursor: cursor.clone(),
+                    font_size: 12,
+                },
+            ),
+            node("lines", Some("root"), Widget::Lines { lines: vec![line] }),
+            node(
+                "host",
+                Some("root"),
+                Widget::HostView {
+                    view: lattice_view_tree::HostView {
+                        kind: "media".to_owned(),
+                        payload: Vec::new(),
+                    },
+                },
+            ),
+        ],
+    }
+}
+
+fn v1_terminal_model() -> DeckModel {
+    let mut model = model();
+    let bytes = encode_tree(&terminal_tree());
+    let applied = model
+        .apply_view_tree(&worker_id(), &instance(), &bytes)
+        .expect("worker exists");
+    assert!(matches!(applied, ViewTreeApply::Accepted { .. }));
+    assert!(matches!(
+        placement_content(&model),
+        PlacementContent::Ready { .. }
+    ));
+    model
+}
+
+fn v1_terminal_inputs() -> [InputEvent; 4] {
+    [
+        InputEvent::Key {
+            name: lattice_input_events::KeyName::F1,
+            shift: false,
+            ctrl: true,
+            alt: false,
+            meta: false,
+        },
+        InputEvent::Paste {
+            text: "hi".to_owned(),
+        },
+        InputEvent::Mouse {
+            action: lattice_input_events::MouseAction::Press,
+            button: lattice_input_events::MouseButton::Left,
+            col: 0,
+            row: 0,
+            shift: false,
+            ctrl: false,
+            alt: false,
+            meta: false,
+        },
+        InputEvent::Resize { cols: 2, rows: 1 },
+    ]
+}
+
+#[test]
+fn v1_tree_is_accepted_and_terminal_targets_v1_inputs() {
+    let mut model = v1_terminal_model();
+    for event in v1_terminal_inputs() {
+        let routed = model
+            .route_input(ShellInput::Viewer(ViewerInput::new(
+                instance(),
+                ShellSurface::Main,
+                "term",
+                event,
+            )))
+            .expect("terminal accepts v1 event");
+        assert!(matches!(routed, crate::InputRoute::Viewer { .. }));
+    }
+}
+
+#[test]
+fn v1_non_terminal_widgets_refuse_input_events() {
+    let mut model = v1_terminal_model();
+    for event in [
+        InputEvent::Press,
+        InputEvent::Submit {
+            text: "x".to_owned(),
+        },
+    ] {
+        assert_eq!(
+            model
+                .route_input(ShellInput::Viewer(ViewerInput::new(
+                    instance(),
+                    ShellSurface::Main,
+                    "term",
+                    event,
+                )))
+                .err()
+                .map(|error| error.code()),
+            Some(DeckInputError::UnsupportedEvent.code())
+        );
+    }
+    for key in ["lines", "host"] {
+        assert_eq!(
+            model
+                .route_input(ShellInput::Viewer(ViewerInput::new(
+                    instance(),
+                    ShellSurface::Main,
+                    key,
+                    InputEvent::Resize { cols: 2, rows: 1 },
+                )))
+                .err()
+                .map(|error| error.code()),
+            Some(DeckInputError::UnsupportedEvent.code()),
+            "key={key}"
+        );
+    }
+}
+
+#[test]
+fn notice_labels_use_v1_chord_paste_mouse_and_resize_tokens() {
+    let mut model = model();
+    apply_demo(&mut model);
+    let events = [
+        (
+            InputEvent::Key {
+                name: lattice_input_events::KeyName::Character("A".to_owned()),
+                shift: true,
+                ctrl: true,
+                alt: true,
+                meta: true,
+            },
+            "ctrl+alt+shift+meta+a",
+        ),
+        (
+            InputEvent::Paste {
+                text: "hi".to_owned(),
+            },
+            "paste",
+        ),
+        (
+            InputEvent::Mouse {
+                action: lattice_input_events::MouseAction::Motion,
+                button: lattice_input_events::MouseButton::None,
+                col: 1,
+                row: 2,
+                shift: false,
+                ctrl: false,
+                alt: false,
+                meta: false,
+            },
+            "mouse",
+        ),
+        (InputEvent::Resize { cols: 80, rows: 24 }, "resize"),
+    ];
+    for (event, want) in events {
+        assert!(
+            model
+                .route_input(ShellInput::Viewer(ViewerInput::new(
+                    instance(),
+                    ShellSurface::Main,
+                    "hero",
+                    event,
+                )))
+                .is_err()
+        );
+        let notice = placement_notice(&model).expect("refusal notice");
+        let labels = notice.labels();
+        assert_eq!(labels.last().map(String::as_str), Some(want));
+    }
+}
+
+#[test]
+fn extension_fragments_forbid_terminal_and_host_views() {
+    let root = node("@ext/tools", None, column(0, false));
+    let terminal = node(
+        "term",
+        Some("@ext/tools"),
+        Widget::Terminal {
+            cols: 1,
+            rows: 1,
+            lines: vec![lattice_view_tree::Line { runs: Vec::new() }],
+            cursor: lattice_view_tree::TerminalCursor {
+                row: 0,
+                col: 0,
+                visible: true,
+                shape: lattice_view_tree::CursorShape::Default,
+                blink: false,
+            },
+            font_size: 12,
+        },
+    );
+    let host = node(
+        "host",
+        Some("@ext/tools"),
+        Widget::HostView {
+            view: lattice_view_tree::HostView {
+                kind: "media".to_owned(),
+                payload: Vec::new(),
+            },
+        },
+    );
+    assert!(
+        crate::surface::valid_fragment(vec![root.clone(), terminal], ShellSurface::Tools).is_none()
+    );
+    assert!(crate::surface::valid_fragment(vec![root, host], ShellSurface::Tools).is_none());
+}
+
+#[test]
+fn malformed_tree_blocks_demo_input_until_next_accepted_tree() {
+    let mut model = model();
+    apply_demo(&mut model);
+    assert!(
+        model
+            .route_input(press(IID, ShellSurface::Main, "press"))
+            .is_ok()
+    );
+    let applied = model
+        .apply_view_tree(&worker_id(), &instance(), b"")
+        .expect("worker exists");
+    assert_eq!(applied, ViewTreeApply::Malformed);
+    assert!(model.viewer_baseline(&instance()).is_some());
+    assert_eq!(
+        model.route_input(press(IID, ShellSurface::Main, "press")),
+        Err(DeckInputError::NoAcceptedTree)
+    );
+    apply_demo(&mut model);
+    assert!(
+        model
+            .route_input(press(IID, ShellSurface::Main, "press"))
+            .is_ok()
+    );
+}
+
+fn route_terminal(
+    model: &mut DeckModel,
+    event: InputEvent,
+) -> Result<crate::InputRoute, DeckInputError> {
+    model.route_input(ShellInput::Viewer(ViewerInput::new(
+        instance(),
+        ShellSurface::Main,
+        "term",
+        event,
+    )))
+}
+
+#[test]
+fn malformed_tree_blocks_terminal_input_until_accepted() {
+    let mut model = v1_terminal_model();
+    for event in v1_terminal_inputs() {
+        assert!(route_terminal(&mut model, event).is_ok());
+    }
+    assert_eq!(
+        model
+            .apply_view_tree(&worker_id(), &instance(), b"")
+            .expect("worker exists"),
+        ViewTreeApply::Malformed
+    );
+    for event in v1_terminal_inputs() {
+        assert_eq!(
+            route_terminal(&mut model, event).err(),
+            Some(DeckInputError::NoAcceptedTree)
+        );
+    }
+    let bytes = encode_tree(&terminal_tree());
+    assert!(matches!(
+        model
+            .apply_view_tree(&worker_id(), &instance(), &bytes)
+            .expect("worker exists"),
+        ViewTreeApply::Accepted { .. }
+    ));
+    assert!(route_terminal(&mut model, InputEvent::Resize { cols: 2, rows: 1 }).is_ok());
+}
+
+#[test]
+fn incompatible_tree_blocks_terminal_input_until_accepted() {
+    let mut model = v1_terminal_model();
+    assert_eq!(
+        model
+            .apply_view_tree(&worker_id(), &instance(), &[2, 0])
+            .expect("worker exists"),
+        ViewTreeApply::Incompatible {
+            vocabulary_version: 2
+        }
+    );
+    for event in v1_terminal_inputs() {
+        assert_eq!(
+            route_terminal(&mut model, event).err(),
+            Some(DeckInputError::NoAcceptedTree)
+        );
+    }
+    let bytes = encode_tree(&terminal_tree());
+    assert!(matches!(
+        model
+            .apply_view_tree(&worker_id(), &instance(), &bytes)
+            .expect("worker exists"),
+        ViewTreeApply::Accepted { .. }
+    ));
+    assert!(route_terminal(&mut model, InputEvent::Resize { cols: 2, rows: 1 }).is_ok());
+}
+
+fn class_token_cases() -> Vec<(InputEvent, &'static str)> {
+    vec![
+        (InputEvent::Press, "press"),
+        (
+            InputEvent::Submit {
+                text: "x".to_owned(),
+            },
+            "submit",
+        ),
+        (
+            InputEvent::Key {
+                name: lattice_input_events::KeyName::Enter,
+                shift: false,
+                ctrl: false,
+                alt: false,
+                meta: false,
+            },
+            "key",
+        ),
+        (
+            InputEvent::Paste {
+                text: "x".to_owned(),
+            },
+            "paste",
+        ),
+        (
+            InputEvent::Mouse {
+                action: lattice_input_events::MouseAction::Press,
+                button: lattice_input_events::MouseButton::Left,
+                col: 0,
+                row: 0,
+                shift: false,
+                ctrl: false,
+                alt: false,
+                meta: false,
+            },
+            "mouse",
+        ),
+        (InputEvent::Resize { cols: 80, rows: 24 }, "resize"),
+    ]
+}
+
+fn refuse_hero(model: &mut DeckModel, event: InputEvent) {
+    assert!(
+        model
+            .route_input(ShellInput::Viewer(ViewerInput::new(
+                instance(),
+                ShellSurface::Main,
+                "hero",
+                event,
+            )))
+            .is_err()
+    );
+}
+
+#[test]
+fn notice_records_input_class_tokens_for_every_event_class() {
+    let mut model = model();
+    apply_demo(&mut model);
+    for (event, class) in class_token_cases() {
+        refuse_hero(&mut model, event);
+        let notice = placement_notice(&model).expect("refusal notice");
+        assert_eq!(notice.class_tokens().last(), Some(&Some(class)));
+    }
+    let notice = placement_notice(&model).expect("notice exists");
+    assert_eq!(
+        notice.class_tokens(),
+        [Some("paste"), Some("mouse"), Some("resize")]
+    );
+    model
+        .record_refusal(&worker_id(), &instance(), "intent.app_error", "increment")
+        .expect("known instance");
+    let notice = placement_notice(&model).expect("notice exists");
+    assert_eq!(notice.class_tokens(), [Some("mouse"), Some("resize"), None]);
+}
+
+#[test]
+fn record_input_refusal_keeps_the_class_token() {
+    let mut model = model();
+    apply_demo(&mut model);
+    model
+        .record_input_refusal(
+            &worker_id(),
+            &instance(),
+            "deck.input_invalid_event",
+            "ctrl+c",
+            "key",
+        )
+        .expect("known instance");
+    let notice = placement_notice(&model).expect("refusal is visible");
+    assert_eq!(notice.labels(), ["ctrl+c"]);
+    assert_eq!(notice.class_tokens(), [Some("key")]);
 }

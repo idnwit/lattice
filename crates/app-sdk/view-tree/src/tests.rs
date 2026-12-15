@@ -142,9 +142,9 @@ fn noncanonical_varints_reject() {
 #[test]
 fn unsupported_version_ignores_remaining_bytes() {
     assert_eq!(
-        decode_tree(&[1, 255, 0, 3]),
+        decode_tree(&[2, 255, 0, 3]),
         TreeDecode::Incompatible {
-            vocabulary_version: 1
+            vocabulary_version: 2
         }
     );
     let mut encoded = root_only(column());
@@ -292,12 +292,9 @@ fn widget_string_bounds_are_enforced() {
 #[test]
 fn serialized_tree_byte_bound_is_enforced() {
     let mut nodes = vec![node("root", None, column())];
-    for index in 0..8 {
-        nodes.push(node(
-            &format!("t{index}"),
-            Some("root"),
-            text(&"x".repeat(MAX_TEXT_BYTES)),
-        ));
+    for index in 0..MAX_TREE_NODES - 1 {
+        let key = format!("t{index:03}{}", "k".repeat(60));
+        nodes.push(node(&key, Some("root"), text(&"x".repeat(MAX_TEXT_BYTES))));
     }
     let large = tree(nodes);
     assert!(encode_tree(&large).len() > MAX_TREE_BYTES);

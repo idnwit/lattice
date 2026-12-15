@@ -40,7 +40,7 @@ assert!(PACKAGE_BYTES.len() > RUNNER_COMPONENT.len() + VIEWER_COMPONENT.len());
 | `dependencies` | The guests depend directly on the SDK only; their `wasm32` closure stays inside the SDK; the default `lattice-deck` feature graph never reaches the sample |
 | `capabilities` | The manifest builds, and adding any MF-15 section refuses it |
 | `package_artifact` | The committed package matches a rebuild and verifies |
-| `source_hash` | The committed components match their recorded sources |
+| `source_hash` | The frozen 1.0 components match their recorded guest-side sources and baseline (contract crates excluded) |
 
 ## Regeneration
 
@@ -52,6 +52,19 @@ crates/apps/sample/package/regen.sh
 The script mirrors `crates/apps/demo/package/regen.sh`: the same pinned
 toolchain, path remapping, encoder, source hash, and package write mode,
 with scratch output in `.generated/sample-package/`. The source hash covers
-the sample `runner` and `viewer` crates, the SDK and the contracts it
-re-exports, the WIT snapshot, the encoder, the root `Cargo.toml`,
-`rust-toolchain.toml`, and the guests' locked dependency closure.
+the sample `runner` and `viewer` crates, `lattice-sync-state`, the encoder,
+`rust-toolchain.toml`, `.cargo/config.toml` when present, the frozen baseline
+file `crates/app-sdk/guest/FROZEN_1_0_CONTRACTS.md`, a canonical extraction of
+guest-build-relevant workspace configuration (`[workspace] resolver`,
+`[workspace.package]` edition and rust-version, `[profile*]`, and
+`[workspace.lints*]`), and the guests' locked dependency closure (version,
+source, and sorted resolved features). It excludes
+raw root `Cargo.toml` members and workspace dependencies, the append-only
+contract crates `crates/app-sdk/view-tree` and `crates/app-sdk/input-events`,
+the guest SDK source directory `crates/app-sdk/guest`, and the WIT snapshot
+directory `crates/app-sdk/wasm-runtime/wit`, whose 1.0 contracts are frozen.
+Additive 1.1 guest SDK or WIT changes must not invalidate the frozen 1.0
+package hashes. `crates/hosts/app-runtime/tests/frozen_packages.rs` executes
+the committed components to verify v0 behavior under the current contracts.
+Do not regenerate frozen 1.0 components for append-only contract changes or
+unrelated workspace evolution.

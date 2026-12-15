@@ -173,3 +173,91 @@ fn lineage_changes_with_parent_or_variant_but_not_with_properties() {
     assert_ne!(base, reparented);
     assert_ne!(base, revariant);
 }
+
+#[test]
+fn v1_widgets_map_to_unsupported_nodes() {
+    let nodes = vec![
+        node(
+            "root",
+            None,
+            Widget::Column {
+                gap: 0,
+                grow: false,
+            },
+        ),
+        node(
+            "lines",
+            Some("root"),
+            Widget::Lines {
+                lines: vec![lattice_view_tree::Line { runs: Vec::new() }],
+            },
+        ),
+        node(
+            "terminal",
+            Some("root"),
+            Widget::Terminal {
+                cols: 1,
+                rows: 1,
+                lines: vec![lattice_view_tree::Line { runs: Vec::new() }],
+                cursor: lattice_view_tree::TerminalCursor {
+                    row: 0,
+                    col: 0,
+                    visible: true,
+                    shape: lattice_view_tree::CursorShape::Block,
+                    blink: false,
+                },
+                font_size: 12,
+            },
+        ),
+        node(
+            "host",
+            Some("root"),
+            Widget::HostView {
+                view: lattice_view_tree::HostView {
+                    kind: "media".to_owned(),
+                    payload: Vec::new(),
+                },
+            },
+        ),
+    ];
+    let tree = describe_tree(&nodes);
+    let children = stack_children(&tree[0]);
+    assert_eq!(children.len(), 3);
+    for child in children {
+        assert!(matches!(child.kind, NodeKind::Unsupported));
+    }
+    assert_ne!(children[0].lineage, children[1].lineage);
+    assert_ne!(children[1].lineage, children[2].lineage);
+}
+
+#[test]
+fn v1_tone_roles_resolve_to_design_tokens() {
+    let tone = |tone| {
+        let nodes = vec![node(
+            "root",
+            None,
+            Widget::Text {
+                text: "x".to_owned(),
+                tone,
+            },
+        )];
+        match &describe_tree(&nodes)[0].kind {
+            NodeKind::Text { hue, .. } => *hue,
+            other => panic!("not text: {other:?}"),
+        }
+    };
+    assert_eq!(tone(Tone::Term), color::FG_TERM);
+    assert_eq!(tone(Tone::Dim), color::FG_DIM);
+    assert_eq!(tone(Tone::Accent), color::ACCENT);
+    assert_eq!(tone(Tone::Base), color::BG_0);
+    assert_eq!(tone(Tone::Ansi(1)), crate::tokens::ANSI[1]);
+    assert_eq!(
+        tone(Tone::Rgb { r: 255, g: 0, b: 0 }),
+        gpui::Rgba {
+            r: 1.0,
+            g: 0.0,
+            b: 0.0,
+            a: 1.0
+        }
+    );
+}

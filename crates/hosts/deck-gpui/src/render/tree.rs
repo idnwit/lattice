@@ -1,4 +1,4 @@
-//! Renders described vocabulary-v0 nodes and wires their input events.
+//! Renders described v0 view-tree nodes and wires their input events.
 
 use gpui::{
     AnyElement, ClickEvent, Div, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
@@ -100,6 +100,7 @@ fn node(desc: &NodeDesc, target: &SurfaceTarget, ui: &mut Ui) -> AnyElement {
             placeholder,
             enabled,
         } => input(desc, placeholder, *enabled, target, ui).into_any_element(),
+        NodeKind::Unsupported => div().flex_none().into_any_element(),
     }
 }
 

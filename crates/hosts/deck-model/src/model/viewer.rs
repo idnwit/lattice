@@ -10,6 +10,9 @@ pub(super) struct ViewerModel {
     pub(super) incompatible: Option<u32>,
     /// This deck has no usable viewer for the instance (PP-48, WR-49).
     pub(super) unavailable: bool,
+    /// The last tree attempt was malformed or incompatible; IE-48 blocks
+    /// input until an accepted tree clears it.
+    pub(super) input_blocked: bool,
 }
 
 impl ViewerModel {
@@ -21,6 +24,7 @@ impl ViewerModel {
             diff_trees(self.baseline.as_ref(), &tree).map_err(DeckModelError::ReconcileFailed)?;
         self.incompatible = None;
         self.unavailable = false;
+        self.input_blocked = false;
         self.baseline = Some(tree);
         Ok(diff)
     }
@@ -68,11 +72,13 @@ mod tests {
             baseline: Some(invalid.clone()),
             incompatible: Some(7),
             unavailable: false,
+            input_blocked: true,
         };
         let result = viewer.accept(root_tree());
         assert!(matches!(result, Err(DeckModelError::ReconcileFailed(_))));
         assert_eq!(viewer.baseline, Some(invalid));
         assert_eq!(viewer.incompatible, Some(7));
+        assert!(viewer.input_blocked);
     }
 
     #[test]
@@ -81,10 +87,12 @@ mod tests {
             baseline: None,
             incompatible: Some(7),
             unavailable: false,
+            input_blocked: true,
         };
         let diff = viewer.accept(root_tree()).expect("valid tree reconciles");
         assert!(!diff.ops.is_empty());
         assert_eq!(viewer.baseline, Some(root_tree()));
         assert_eq!(viewer.incompatible, None);
+        assert!(!viewer.input_blocked);
     }
 }

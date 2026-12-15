@@ -118,7 +118,41 @@ impl DeckModel {
         if !worker.directory.contains_key(instance) {
             return Err(DeckModelError::UnknownInstance);
         }
-        worker.record_notice(instance, NoticeKind::Refused { code }, label.to_owned());
+        worker.record_notice(
+            instance,
+            NoticeKind::Refused { code },
+            label.to_owned(),
+            None,
+        );
+        Ok(())
+    }
+
+    /// Records one refused or dropped input event with its IE-60 class token.
+    ///
+    /// The refusal joins the instance's input-refusal notice with `code`,
+    /// `label`, and `class_token`, and changes no shown content (FB-26).
+    ///
+    /// # Errors
+    ///
+    /// An unknown worker, or an instance absent from its directory.
+    pub fn record_input_refusal(
+        &mut self,
+        worker: &WorkerId,
+        instance: &InstanceId,
+        code: &'static str,
+        label: &str,
+        class_token: &'static str,
+    ) -> Result<(), DeckModelError> {
+        let worker = self.worker_mut(worker)?;
+        if !worker.directory.contains_key(instance) {
+            return Err(DeckModelError::UnknownInstance);
+        }
+        worker.record_notice(
+            instance,
+            NoticeKind::Refused { code },
+            label.to_owned(),
+            Some(class_token),
+        );
         Ok(())
     }
 

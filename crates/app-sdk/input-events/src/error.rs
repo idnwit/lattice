@@ -21,6 +21,9 @@ pub enum InputEventError {
     /// A resize column or row count is zero.
     #[error("resize dimension is zero")]
     ZeroResizeDimension,
+    /// A mouse action and button pair is invalid.
+    #[error("mouse action and button pair is invalid")]
+    InvalidMousePair,
 }
 
 impl InputEventError {
@@ -32,6 +35,7 @@ impl InputEventError {
             Self::Bound { .. } => "input_event.bound",
             Self::InvalidCharacter => "input_event.invalid_character",
             Self::ZeroResizeDimension => "input_event.zero_resize_dimension",
+            Self::InvalidMousePair => "input_event.invalid_mouse_pair",
         }
     }
 }

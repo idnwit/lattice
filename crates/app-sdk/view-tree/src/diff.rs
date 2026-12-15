@@ -58,11 +58,11 @@ pub enum DiffOp {
 /// `None` is the empty baseline used before the first accepted tree and after
 /// an incompatible tree cleared the host baseline.
 ///
-/// Both trees must be accepted version-`0` trees as produced by
-/// [`crate::decode_tree`]'s `TreeDecode::Accepted` path. Validation here is
-/// structural only and does not by itself enforce vocabulary acceptance: the
-/// vocabulary-version gate is the decode boundary's separate responsibility,
-/// so callers must never construct or diff trees of other versions.
+/// Both trees must be accepted version-`0` or version-`1` trees as produced by
+/// [`crate::decode_tree`]'s `TreeDecode::Accepted` path. [`crate::validate_tree`]
+/// enforces the version-0 subset rule (VE-36), while the host acceptance range
+/// belongs to the decode boundary, so callers must never construct or diff
+/// trees of other versions.
 ///
 /// # Errors
 ///
@@ -112,7 +112,18 @@ fn recreation_keys(before: Option<&ViewTree>, after: &ViewTree) -> Vec<String> {
 }
 
 fn recreates(before: &ViewNode, after: &ViewNode) -> bool {
-    before.parent != after.parent || variant_index(&before.widget) != variant_index(&after.widget)
+    if before.parent != after.parent
+        || variant_index(&before.widget) != variant_index(&after.widget)
+    {
+        return true;
+    }
+    matches!(
+        (&before.widget, &after.widget),
+        (
+            Widget::HostView { view: before },
+            Widget::HostView { view: after }
+        ) if before.kind != after.kind
+    )
 }
 
 fn variant_index(widget: &Widget) -> u8 {
@@ -122,6 +133,9 @@ fn variant_index(widget: &Widget) -> u8 {
         Widget::Text { .. } => 2,
         Widget::Button { .. } => 3,
         Widget::Input { .. } => 4,
+        Widget::Lines { .. } => 5,
+        Widget::Terminal { .. } => 6,
+        Widget::HostView { .. } => 7,
     }
 }
 

@@ -50,7 +50,7 @@ pub enum DeckInputError {
     /// The event kind does not match the target widget or vocabulary-v0 delivery subset.
     #[error("input event is unsupported for target")]
     UnsupportedEvent,
-    /// The target is inside an incompatible or missing tree.
+    /// The target is inside a missing, incompatible, malformed, or input-blocked tree.
     #[error("viewer has no accepted tree")]
     NoAcceptedTree,
     /// The worker link is not in a normally connected state, so no viewer
