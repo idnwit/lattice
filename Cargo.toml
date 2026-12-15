@@ -48,6 +48,9 @@ members = [
     "crates/hosts/package-service",
     "crates/hosts/app-runtime",
     "crates/hosts/workspace-owner",
+    "crates/hosts/proc/wire",
+    "crates/hosts/proc/ipc",
+    "crates/hosts/proc/state",
     "bins/cli",
     "bins/deck",
     "bins/relay",
@@ -130,6 +133,8 @@ lattice-package-service = { path = "crates/hosts/package-service" }
 lattice-app-runtime = { path = "crates/hosts/app-runtime" }
 lattice-workspace-owner = { path = "crates/hosts/workspace-owner" }
 lattice-sample-package = { path = "crates/apps/sample/package" }
+lattice-proc-wire = { path = "crates/hosts/proc/wire" }
+lattice-proc-ipc = { path = "crates/hosts/proc/ipc" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

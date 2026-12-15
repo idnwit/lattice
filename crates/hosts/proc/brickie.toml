@@ -1,0 +1,43 @@
+exports = ["wire", "ipc", "state"]
+[[brick]]
+name = "wire"
+members = ["path:wire/"]
+desc = "Process IPC TLV frame codec with partial decoding and strict bounds"
+
+[[brick]]
+name = "ipc"
+members = ["path:ipc/"]
+desc = "Process daemon v1 IPC message types, wire codec, and golden fixtures"
+
+[[brick]]
+name = "state"
+members = ["path:state/"]
+desc = "Sans-IO in-memory process journal and process-table core"
+
+[[rule]]
+from = "ipc"
+to = "wire"
+kinds = ["uses"]
+scope = "all"
+reason = "ipc frames and parses v1 TLV messages with the wire codec"
+
+[[rule]]
+from = "state"
+to = "ipc"
+kinds = ["uses"]
+scope = "all"
+reason = "state stores canonical journal records and journal/process tables over IPC value types"
+
+[[link]]
+from = "ipc"
+to = "wire"
+kinds = ["uses"]
+scope = "all"
+reason = "Ipc messages encode and decode through Payload, Fields, and FrameDecoder"
+
+[[link]]
+from = "state"
+to = "ipc"
+kinds = ["uses"]
+scope = "all"
+reason = "ProcCore exposes JournalInfo, ProcessInfo, SpawnSpec, and canonical record values"
