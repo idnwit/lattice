@@ -1,4 +1,4 @@
-exports = ["demo", "sample", "terminal-grid"]
+exports = ["demo", "sample", "terminal-grid", "terminal-emulator"]
 [[brick]]
 name = "demo"
 path = "demo"
@@ -13,3 +13,20 @@ desc = "Test-only dev.lattice.sample pane app: SDK-only guests and committed pac
 name = "terminal-grid"
 members = ["path:terminal-grid/"]
 desc = "Pure terminal GridScreen state: canonical codec, validation, patch apply, and delta generation"
+
+[[brick]]
+name = "terminal-emulator"
+members = ["path:terminal-emulator/"]
+desc = "Pure terminal emulator: VT parsing, scrollback ring, input encoding, and screen publication"
+
+[[rule]]
+from = "terminal-emulator"
+to = "terminal-grid"
+kinds = ["uses"]
+reason = "emulator snapshots, patches, rows, colors, and cursor use GridScreen domain types"
+
+[[link]]
+from = "terminal-emulator"
+to = "terminal-grid"
+kinds = ["uses"]
+reason = "terminal-emulator produces Snapshot and GridPatch values and shares canonical rows with lattice-terminal-grid"
