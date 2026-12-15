@@ -3924,6 +3924,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-proc-sys"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "rustix",
+ "tempfile",
+]
+
+[[package]]
 name = "lattice-proc-wire"
 version = "0.1.0"
 
@@ -4178,6 +4187,21 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "latticed-proc"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "lattice-log",
+ "lattice-pairing",
+ "lattice-proc-ipc",
+ "lattice-proc-state",
+ "lattice-proc-sys",
+ "lattice-proc-wire",
+ "tempfile",
  "tracing",
 ]
 

@@ -87,8 +87,12 @@ impl ProcessRecord {
 }
 
 impl Journal {
-    /// Records a spawn after LP-31 validation in its listed order.
-    pub(crate) fn spawn(&mut self, spec: &SpawnSpec, pid: u32) -> Result<ProcessInfo, StateError> {
+    /// Validates a spawn request in LP-31 order and returns the parsed size
+    /// and template name without recording anything.
+    pub(crate) fn validate_spawn(
+        &self,
+        spec: &SpawnSpec,
+    ) -> Result<(Size, TemplateName), StateError> {
         if self.closing.is_some() {
             return Err(StateError::Closing);
         }
@@ -106,9 +110,15 @@ impl Journal {
         }
         let template = TemplateName::try_new(spec.template().to_owned())
             .map_err(|_| StateError::InvalidTemplate)?;
+        Ok((size, template))
+    }
+
+    /// Records a spawn after LP-31 validation in its listed order.
+    pub(crate) fn spawn(&mut self, spec: &SpawnSpec, pid: u32) -> Result<ProcessInfo, StateError> {
+        let (size, template) = self.validate_spawn(spec)?;
         let record = ProcessRecord {
             proc: spec.proc(),
-            epoch,
+            epoch: spec.epoch(),
             template,
             pid,
             pgid: pid,

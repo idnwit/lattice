@@ -1,0 +1,123 @@
+// The crate's only unsafe code lives here. Each unsafe block states its
+// safety argument; the lib.rs module attribute is the single allow item.
+
+use std::io;
+use std::os::fd::{FromRawFd, OwnedFd};
+use std::os::unix::process::CommandExt as _;
+use std::process::Command;
+
+/// Registers the `pre_exec` hook that puts the child into a new session and
+/// makes `slave` its controlling terminal before exec.
+pub(crate) fn set_ctty(cmd: &mut Command, slave: OwnedFd) {
+    // SAFETY: `pre_exec` runs this closure in the forked child before exec.
+    // It only calls async-signal-safe syscalls: setsid(2), ioctl(TIOCSCTTY),
+    // and sigprocmask(2) to restore an empty signal mask because the daemon
+    // blocks its stop signals. It allocates nothing and takes no locks.
+    // `slave` stays open until exec (FD_CLOEXEC), after the hook uses it.
+    unsafe {
+        cmd.pre_exec(move || {
+            rustix::process::setsid()?;
+            rustix::process::ioctl_tiocsctty(&slave)?;
+            reset_signal_mask()?;
+            Ok(())
+        });
+    }
+}
+
+/// Clears the child's inherited signal mask after fork, before exec.
+fn reset_signal_mask() -> io::Result<()> {
+    // SAFETY: sigemptyset initializes a child-local sigset_t with no signal
+    // bits, and sigprocmask writes only the calling thread's signal mask.
+    // Both are async-signal-safe.
+    unsafe {
+        let mut empty: libc::sigset_t = std::mem::zeroed();
+        if libc::sigemptyset(&mut empty) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if libc::sigprocmask(libc::SIG_SETMASK, &empty, std::ptr::null_mut()) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
+/// Blocks `SIGINT` and `SIGTERM` and returns a nonblocking `signalfd` for them.
+#[cfg(target_os = "linux")]
+pub(crate) fn stop_signal_fd() -> io::Result<OwnedFd> {
+    // SAFETY: sigemptyset/sigaddset initialize a local sigset_t containing
+    // only SIGINT and SIGTERM. sigprocmask blocks only those signals in this
+    // single-threaded process before any worker thread is created. signalfd
+    // returns either a new owned fd or -1; on success the fd ownership moves
+    // into `OwnedFd` immediately.
+    unsafe {
+        let mut set: libc::sigset_t = std::mem::zeroed();
+        if libc::sigemptyset(&mut set) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if libc::sigaddset(&mut set, libc::SIGINT) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if libc::sigaddset(&mut set, libc::SIGTERM) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if libc::sigprocmask(libc::SIG_BLOCK, &set, std::ptr::null_mut()) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let fd = libc::signalfd(-1, &set, libc::SFD_NONBLOCK | libc::SFD_CLOEXEC);
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(OwnedFd::from_raw_fd(fd))
+    }
+}
+
+/// Linux stop signals are currently the only signal adapter.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn stop_signal_fd() -> io::Result<OwnedFd> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "stop signals need Linux signalfd",
+    ))
+}
+
+/// Sends `signo` to `pid`, which the caller validates as nonzero.
+pub(crate) fn kill_pid(pid: u32, signo: i32) -> io::Result<()> {
+    let raw = libc::pid_t::try_from(pid)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "pid out of range"))?;
+    if raw <= 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "pid must be positive",
+        ));
+    }
+    // SAFETY: kill(2) takes a positive pid and a signal number that the safe
+    // API already restricted to 1..=64.
+    let result = unsafe { libc::kill(raw, signo) };
+    if result != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Sends `signo` to every process in group `pgid`, which the caller validates
+/// as nonzero.
+pub(crate) fn kill_pgroup(pgid: u32, signo: i32) -> io::Result<()> {
+    let raw = libc::pid_t::try_from(pgid)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "pgid out of range"))?;
+    if raw <= 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "pgid must be positive",
+        ));
+    }
+    let target = raw
+        .checked_neg()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "pgid out of range"))?;
+    // SAFETY: kill(2) with a negative pid signals the process group whose id
+    // is its negation, and `signo` is restricted by the safe API to 1..=64.
+    let result = unsafe { libc::kill(target, signo) };
+    if result != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
