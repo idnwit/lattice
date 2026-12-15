@@ -198,6 +198,30 @@ kinds = ["uses"]
 reason = "the runtime owns the worker /workspace owner core and serves its RPC actions"
 
 [[rule]]
+from = "proc"
+to = "wasm-engine"
+kinds = ["uses"]
+reason = "the process host implements the engine process port and uses its transaction contract"
+
+[[rule]]
+from = "proc"
+to = "wasm-engine"
+kinds = ["implements"]
+reason = "DaemonProcessHost implements the wasm engine ProcessHost trait"
+
+[[rule]]
+from = "app-runtime"
+to = "proc"
+kinds = ["uses"]
+reason = "the worker runtime connects to latticed-proc, subscribes instance journals, and delivers process events"
+
+[[rule]]
+from = "deck-bridge"
+to = "wasm-engine"
+kinds = ["uses", "implements"]
+reason = "deck-bridge instantiates compiled viewer components and implements the wasm engine ViewerHost port"
+
+[[link]]
 from = "deck-bridge"
 to = "wasm-engine"
 kinds = ["uses", "implements"]
@@ -329,3 +353,21 @@ from = "deck-bridge"
 to = "wasm-engine"
 kinds = ["uses", "implements"]
 reason = "deck-bridge implements ViewerHost and instantiates compiled viewer artifacts"
+
+[[link]]
+from = "proc"
+to = "wasm-engine"
+kinds = ["uses"]
+reason = "DaemonProcessHost implements ProcessHost from wasm-engine"
+
+[[link]]
+from = "proc"
+to = "wasm-engine"
+kinds = ["implements"]
+reason = "DaemonProcessHost implements ProcessHost from wasm-engine"
+
+[[link]]
+from = "app-runtime"
+to = "proc"
+kinds = ["uses"]
+reason = "WorkerRuntime drives the process daemon service and daemon-backed runner port"

@@ -860,6 +860,13 @@ kinds = ["uses"]
 reason = "the shipping deck embeds the built-in terminal package, registers its state schema, and offers its picker entry"
 
 [[link]]
+from = "latticed"
+to = "hosts/proc"
+kinds = ["uses"]
+scope = "test"
+reason = "daemon tests answer the startup process handshake with a fake local socket"
+
+[[link]]
 from = "hosts"
 to = "apps/terminal"
 kinds = ["uses"]
@@ -877,3 +884,10 @@ from = "deck"
 to = "app-sdk/wasm-runtime"
 kinds = ["uses"]
 reason = "the deck dispatches validated viewer effects as EffectCall values"
+
+[[link]]
+from = "hosts"
+to = "apps/terminal-grid"
+kinds = ["uses"]
+scope = "test"
+reason = "process wiring integration tests inspect terminal screen rows and size from the recovered state"

@@ -30,6 +30,10 @@ pub struct AppPackage {
     pub registry: fn() -> Registry,
     /// Factory of independent runner component instances.
     pub runner_factory: Arc<dyn RunnerFactory>,
+    /// Whether the manifest declares spawn templates and grants process use.
+    pub process_using: bool,
+    /// Manifest-declared read-only query action names (WH-63).
+    pub queries: Vec<String>,
 }
 
 pub(crate) fn validate_package(package: &AppPackage) -> Result<(), AppHostError> {
@@ -75,6 +79,8 @@ impl DesiredPackage {
             schema_version,
             registry,
             runner_factory,
+            process_using: !manifest.spawn().is_empty(),
+            queries: manifest.queries().to_vec(),
         };
         Self {
             id,

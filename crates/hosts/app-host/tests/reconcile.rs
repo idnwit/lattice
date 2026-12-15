@@ -336,6 +336,8 @@ fn reconcile_never_touches_an_instance_started_outside_it() {
         schema_version: 1,
         registry: Registry::new,
         runner_factory: Arc::new(TestFactory { traps: false }),
+        process_using: false,
+        queries: Vec::new(),
     })
     .expect("registered");
     let demo = InstanceId::new("de300000000000000000000000000001").expect("valid");
@@ -477,6 +479,8 @@ fn ir10_ir14_explicit_close_refuses_unknown_and_scoped_instances() {
         schema_version: 1,
         registry: Registry::new,
         runner_factory: Arc::new(TestFactory { traps: false }),
+        process_using: false,
+        queries: Vec::new(),
     })
     .expect("registered");
     let demo = InstanceId::new("de300000000000000000000000000001").expect("valid");

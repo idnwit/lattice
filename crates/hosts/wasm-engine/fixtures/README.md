@@ -23,6 +23,9 @@ the workspace never builds or runs them outside those tests.
 - `guests/capability-runner` is a conforming `lattice:app@1.1.0` runner
   exercising process host calls, `state-delta`, `process-event`, and
   `query`.
+- `guests/shell-trap-runner` is a conforming `lattice:app@1.1.0` runner that
+  spawns its shell in `init` and traps on a `trap` intent payload for real
+  daemon replay recovery tests.
 - `guests/v1-1-wasi-viewer`, `guests/v1-1-unknown-viewer`, and
   `guests/v1-1-mistyped-viewer` are nonconforming 1.1.0 negative fixtures
   for fail-closed WASI/unknown import rejection and wrong required-export

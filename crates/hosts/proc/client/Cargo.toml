@@ -1,0 +1,21 @@
+[package]
+name = "lattice-proc-client"
+description = "Bounded Unix-socket client and subscription reader for the latticed-proc protocol"
+readme = "README.md"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+lattice-proc-ipc.workspace = true
+lattice-proc-wire.workspace = true
+rustix.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

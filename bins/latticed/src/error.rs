@@ -57,6 +57,12 @@ impl DaemonError {
         Self::new("latticed.io", message)
     }
 
+    /// Process daemon socket unreachable or handshake failed at start
+    /// (LD-28).
+    pub(crate) fn proc(message: impl Into<String>) -> Self {
+        Self::new("latticed.proc", message)
+    }
+
     /// A config or identity failure keeps its PAIR class (LD-17).
     pub(crate) fn pairing(error: &PairingError) -> Self {
         Self::new(error.code(), error.to_string())
@@ -85,6 +91,7 @@ mod tests {
             (DaemonError::store("s"), "latticed.store"),
             (DaemonError::roots(), "latticed.roots"),
             (DaemonError::io("i"), "latticed.io"),
+            (DaemonError::proc("p"), "latticed.proc"),
             (DaemonError::node(NodeError::OwnerJoin), "latticed.io"),
             (
                 DaemonError::node(NodeError::Pairing(PairingError::IdentityCorrupt)),

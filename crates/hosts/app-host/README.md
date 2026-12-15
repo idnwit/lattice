@@ -32,6 +32,8 @@ let package = AppPackage {
     schema_version: 1,
     registry: state_registry,
     runner_factory: Arc::new(compiled),
+    process_using: false,
+    queries: Vec::new(),
 };
 let mut host = AppHost::new()?;
 host.register_package(package)?;
@@ -176,3 +178,25 @@ runner without charging the guest, removes the registered instance state
 stream so no orphan is served, records the host error, marks the instance
 `failed`, and attempts that directory commit. The slot never holds a runner
 or committed state before the `running` record commits.
+
+## Process events and query transactions
+
+- `handle_process_event(iid, event)` delivers one journal `ProcessEvent`
+  through the runner `process-event` transaction, validates one `state`
+  read, commits through an optional `state-delta` batch (WH-51 to WH-53), and
+  closes the process-event ordering boundary so recorded process effects run
+  after commit (WH-55, WH-61). A committed `process.finish` moves the
+  instance to `closing` and queues its daemon close (PR-58).
+- `handle_app_call(method, payload)` returns canonical response bytes for
+  both intents and manifest-declared `queries`; a query runs in discard mode,
+  requires unchanged committed state, commits nothing, and resets on error
+  (WH-63 to WH-66, WH-70).
+- `set_process_recoveries` installs retained journal snapshots read at
+  startup. `run_start_attempts` then drives `init_replay`, filtered retained
+  events, one `state` read, tip-0 registration, process commit, and the
+  `running` then optional `degraded` directory projections (PR-55 to PR-67,
+  WH-58 to WH-60). Replay template mismatches and unmapped records fail the
+  start; a failed instance stays visible.
+- `process_instance_iids`, `take_pending_finishes`, and
+  `mark_process_daemon_lost` are the runtime-facing hooks for subscriptions,
+  finish close/wait/drop, and IDR-27 daemon-loss failure.

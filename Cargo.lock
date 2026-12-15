@@ -3544,6 +3544,10 @@ dependencies = [
  "lattice-link-contract",
  "lattice-package-cache",
  "lattice-package-service",
+ "lattice-proc-client",
+ "lattice-proc-daemon",
+ "lattice-proc-host",
+ "lattice-proc-ipc",
  "lattice-reliable-contract",
  "lattice-reliable-memory",
  "lattice-rpc",
@@ -3552,6 +3556,8 @@ dependencies = [
  "lattice-sync-owner",
  "lattice-sync-replica",
  "lattice-sync-state",
+ "lattice-terminal-common",
+ "lattice-terminal-package",
  "lattice-view-tree",
  "lattice-wasm-engine",
  "lattice-wasm-runtime",
@@ -3909,6 +3915,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-proc-client"
+version = "0.1.0"
+dependencies = [
+ "lattice-proc-ipc",
+ "lattice-proc-wire",
+ "rustix",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "lattice-proc-daemon"
+version = "0.1.0"
+dependencies = [
+ "lattice-proc-ipc",
+ "lattice-proc-state",
+ "lattice-proc-sys",
+ "lattice-proc-wire",
+ "tracing",
+]
+
+[[package]]
+name = "lattice-proc-host"
+version = "0.1.0"
+dependencies = [
+ "lattice-proc-client",
+ "lattice-proc-ipc",
+ "lattice-proc-wire",
+ "lattice-wasm-engine",
+ "lattice-wasm-runtime",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "lattice-proc-ipc"
 version = "0.1.0"
 dependencies = [
@@ -4235,6 +4277,8 @@ dependencies = [
  "lattice-node",
  "lattice-package-cache",
  "lattice-pairing",
+ "lattice-proc-ipc",
+ "lattice-proc-wire",
  "lattice-reliable-quic",
  "lattice-rpc",
  "lattice-sample-package",
@@ -4258,6 +4302,7 @@ dependencies = [
  "clap",
  "lattice-log",
  "lattice-pairing",
+ "lattice-proc-daemon",
  "lattice-proc-ipc",
  "lattice-proc-state",
  "lattice-proc-sys",

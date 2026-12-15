@@ -191,6 +191,8 @@ fn prefill_worker(runtime: &mut WorkerRuntime<MemoryStore>) {
         schema_version: 1,
         registry: Registry::new,
         runner_factory: Arc::new(NoopFactory),
+        process_using: false,
+        queries: Vec::new(),
     };
     runtime
         .apps

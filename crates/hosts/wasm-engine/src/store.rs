@@ -104,6 +104,13 @@ impl HostState {
         self.process_tx.is_some()
     }
 
+    /// Consumes a committed `process.finish` marker from the process port.
+    pub(crate) fn take_process_finish(&mut self) -> bool {
+        self.process_host
+            .as_mut()
+            .is_some_and(|host| host.take_finish_committed())
+    }
+
     /// Consumes the settings-snapshot failure marker.
     pub(crate) fn take_snapshot_failed(&mut self) -> bool {
         std::mem::take(&mut self.snapshot_failed)

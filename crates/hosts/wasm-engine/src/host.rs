@@ -52,6 +52,11 @@ pub trait ProcessHost: Send {
     }
     /// Discards pending effects and releases every transaction reservation.
     fn abort_transaction(&mut self) {}
+    /// Whether the last committed transaction recorded a `process.finish`
+    /// effect (PR-50, WH-57).
+    fn take_finish_committed(&mut self) -> bool {
+        false
+    }
 }
 
 impl<T: ProcessHost + ?Sized> ProcessHost for Box<T> {
@@ -85,6 +90,10 @@ impl<T: ProcessHost + ?Sized> ProcessHost for Box<T> {
 
     fn abort_transaction(&mut self) {
         (**self).abort_transaction();
+    }
+
+    fn take_finish_committed(&mut self) -> bool {
+        (**self).take_finish_committed()
     }
 }
 

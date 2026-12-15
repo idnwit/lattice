@@ -29,6 +29,12 @@ impl StopSignals {
         &self.fd
     }
 
+    /// Wraps a readable descriptor as a stop source, for in-process servers
+    /// and tests that trigger a clean stop without process signals.
+    pub fn from_fd(fd: OwnedFd) -> Self {
+        Self { fd }
+    }
+
     /// Consumes one pending stop signal. Returns `true` when `SIGINT` or
     /// `SIGTERM` was delivered.
     ///

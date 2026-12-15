@@ -86,6 +86,8 @@ impl Worker {
             schema_version: SCHEMA_VERSION,
             registry: demo_registry,
             runner_factory: Arc::new(runner),
+            process_using: false,
+            queries: Vec::new(),
         })
         .expect("package");
         // Temporary singleton iid (ROADMAP R4); R5 allocates it.

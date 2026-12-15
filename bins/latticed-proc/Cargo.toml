@@ -12,6 +12,7 @@ publish.workspace = true
 clap.workspace = true
 lattice-log.workspace = true
 lattice-pairing.workspace = true
+lattice-proc-daemon.workspace = true
 lattice-proc-ipc.workspace = true
 lattice-proc-state.workspace = true
 lattice-proc-sys.workspace = true

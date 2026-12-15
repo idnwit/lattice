@@ -1,0 +1,19 @@
+[package]
+name = "lattice-proc-daemon"
+description = "Reusable local process daemon server loop over proc state, IPC, and the safe OS boundary"
+readme = "README.md"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+lattice-proc-ipc.workspace = true
+lattice-proc-state.workspace = true
+lattice-proc-sys.workspace = true
+lattice-proc-wire.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

@@ -57,6 +57,9 @@ members = [
     "crates/hosts/proc/ipc",
     "crates/hosts/proc/state",
     "crates/hosts/proc/sys",
+    "crates/hosts/proc/client",
+    "crates/hosts/proc/host",
+    "crates/hosts/proc/daemon",
     "bins/cli",
     "bins/deck",
     "bins/relay",
@@ -150,6 +153,9 @@ lattice-proc-wire = { path = "crates/hosts/proc/wire" }
 lattice-proc-ipc = { path = "crates/hosts/proc/ipc" }
 lattice-proc-state = { path = "crates/hosts/proc/state" }
 lattice-proc-sys = { path = "crates/hosts/proc/sys" }
+lattice-proc-client = { path = "crates/hosts/proc/client" }
+lattice-proc-host = { path = "crates/hosts/proc/host" }
+lattice-proc-daemon = { path = "crates/hosts/proc/daemon" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

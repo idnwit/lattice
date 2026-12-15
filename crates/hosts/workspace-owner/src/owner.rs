@@ -2,12 +2,13 @@
 //! and delta batches.
 
 use lattice_sync_owner::{MAX_SNAPSHOT_BYTES, StreamSpec};
-use lattice_sync_state::{Batch, Node, Registry, encode_node, validate_tree};
+use lattice_sync_state::{Batch, DeltaOp, Node, Op, Registry, encode_node, validate_tree};
 use lattice_workspace::{InstanceId, WORKSPACE_STREAM, workspace_registry_v1};
 
 use crate::call::{WorkspaceAnswer, WorkspaceCall};
 use crate::model::Model;
 use crate::observed::Observed;
+use crate::plan::{placements_path, position};
 
 /// The `hello` schema version of `/workspace` (WSPC-19).
 pub const WORKSPACE_SCHEMA_VERSION: u32 = 1;
@@ -155,6 +156,41 @@ impl WorkspaceOwner {
         })
     }
 
+    /// Removes every placement referencing `instance` in one delta batch,
+    /// committing through `commit` only when at least one placement was
+    /// removed (WSPC-43, WSPC-44).
+    ///
+    /// # Errors
+    ///
+    /// The error of `commit`; the workspace is then unchanged.
+    pub fn remove_placements<E>(
+        &mut self,
+        instance: &InstanceId,
+        commit: impl FnOnce(&Batch, &Node) -> Result<(), E>,
+    ) -> Result<bool, E> {
+        let Some((batch, next)) = self.plan_placement_removal(instance.as_str()) else {
+            return Ok(false);
+        };
+        let next_node = next.to_node();
+        commit(&batch, &next_node)?;
+        self.model = next;
+        Ok(true)
+    }
+
+    fn plan_placement_removal(&self, instance: &str) -> Option<(Batch, Model)> {
+        let mut ops = Vec::new();
+        let mut next = self.model.clone();
+        for (s_idx, session) in self.model.sessions.iter().enumerate() {
+            for (t_idx, tab) in session.tabs.iter().enumerate() {
+                plan_tab_removal(s_idx, t_idx, tab, instance, &mut next, &mut ops)?;
+            }
+        }
+        if ops.is_empty() {
+            return None;
+        }
+        Some((Batch::new(ops), next))
+    }
+
     /// A core over `model`, for tests that need a large tree quickly.
     #[cfg(test)]
     pub(crate) fn seeded(id_epoch: u64, model: Model) -> Self {
@@ -199,4 +235,36 @@ impl WorkspaceOwner {
             _ => false,
         }
     }
+}
+
+fn plan_tab_removal(
+    s_idx: usize,
+    t_idx: usize,
+    tab: &crate::model::Tab,
+    instance: &str,
+    next: &mut Model,
+    ops: &mut Vec<DeltaOp>,
+) -> Option<()> {
+    let indices: Vec<usize> = tab
+        .placements
+        .iter()
+        .enumerate()
+        .filter(|(_, placement)| placement.instance == instance)
+        .map(|(index, _)| index)
+        .collect();
+    if indices.is_empty() {
+        return Some(());
+    }
+    let path = placements_path((s_idx, t_idx)).ok()?;
+    for index in indices.iter().rev() {
+        let idx = position(*index).ok()?;
+        ops.push(DeltaOp::new(path.clone(), Op::ListRemove { idx }));
+    }
+    next.sessions
+        .get_mut(s_idx)?
+        .tabs
+        .get_mut(t_idx)?
+        .placements
+        .retain(|placement| placement.instance != instance);
+    Some(())
 }

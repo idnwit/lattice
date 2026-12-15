@@ -1,0 +1,1167 @@
+//! R9 worker process wiring end to end: a real in-process `latticed-proc`
+//! server, the terminal 1.1 runner, PTY output as process events into
+//! committed state, input/resize, signal, shell exit finish with placement
+//! removal, journal replay after a worker restart (exact and degraded), and
+//! daemon loss failing process instances (PR-44 to PR-67, WH-54 to WH-60,
+//! IDR-25 to IDR-29, WSPC-43/44).
+#![expect(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "deterministic integration harness failures are test failures"
+)]
+
+mod common;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write as _;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use common::{PROJECT, World};
+use lattice_app_host::InstancePhase;
+use lattice_app_package::Package;
+use lattice_app_runtime::{InstanceStore, StateSchema, WorkerRuntime, WorkspaceStore};
+use lattice_package_cache::{FsStore, PackageCache};
+use lattice_proc_client::ProcClient;
+use lattice_proc_host::{
+    DaemonProcessHost, EntrySnapshotKind, ProcHostConfig, ProcMessage, ProcService, SpawnTemplate,
+    journal_from_iid, read_recovery_snapshot,
+};
+use lattice_proc_ipc::CloseMode;
+use lattice_sync_state::encode_node;
+use lattice_terminal_common::{
+    ScrollbackBeforeRequest, TermPasteRequest, TermResizeRequest, TerminalState,
+    decode_terminal_state,
+};
+use lattice_terminal_package::{APP_ID, PACKAGE_BYTES, SCHEMA_VERSION, terminal_registry};
+use lattice_wasm_engine::{EngineLimits, ProcessHost, ProcessTransactionMode, WasmEngine};
+use lattice_wasm_runtime::{IntentResult, ProcRef, Signal, Size, decode_intent_result};
+use lattice_workspace::{
+    InstanceCloseResponse, InstanceCreateResponse, InstanceId, METHOD_PLACEMENT_ATTACH,
+    METHOD_PLACEMENT_DETACH, METHOD_SESSION_CREATE, METHOD_TAB_CREATE, PlacementAttachRequest,
+    PlacementAttachResponse, PlacementDetachRequest, PlacementDetachResponse, SessionCreateRequest,
+    SessionCreateResponse, TabCreateRequest, TabCreateResponse, WORKSPACE_STREAM, decode_canonical,
+    encode_canonical, instance_state_stream_name,
+};
+
+/// Process daemons in one test binary reap with `waitpid(-1)`; running
+/// daemon cases concurrently in one process would let one test daemon reap
+/// another's child. One serial guard keeps the in-process daemons isolated.
+#[expect(
+    clippy::disallowed_types,
+    reason = "serialize in-process waitpid(-1) daemon tests; no production code"
+)]
+static TEST_DAEMON_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn serial_daemon() -> std::sync::MutexGuard<'static, ()> {
+    TEST_DAEMON_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// In-process process daemon on a temp socket; stops via the stop channel.
+struct ProcDaemon {
+    socket: PathBuf,
+    trigger: Option<UnixStream>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl ProcDaemon {
+    fn start(dir: &Path) -> Self {
+        let runtime = dir.join("run");
+        std::fs::create_dir_all(&runtime).expect("runtime dir");
+        let socket = runtime.join("proc.sock");
+        let listener = UnixListener::bind(&socket).expect("bind proc socket");
+        listener
+            .set_nonblocking(true)
+            .expect("nonblocking listener");
+        let (stop, trigger) = lattice_proc_daemon::stop_channel().expect("stop channel");
+        let handle = thread::spawn(move || {
+            if lattice_proc_daemon::run_server(listener, stop).is_err() {
+                // The test observes a failed server through its socket.
+            }
+        });
+        Self {
+            socket,
+            trigger: Some(trigger),
+            handle: Some(handle),
+        }
+    }
+
+    fn stop(&mut self) {
+        if let Some(mut trigger) = self.trigger.take()
+            && trigger.write_all(&[1]).is_err()
+        {
+            // Best effort: the server may already be gone.
+        }
+        if let Some(handle) = self.handle.take()
+            && handle.join().is_err()
+        {
+            // Server thread panicked; the test observes it through the socket.
+        }
+    }
+}
+
+impl Drop for ProcDaemon {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+struct Harness {
+    dir: tempfile::TempDir,
+    daemon: ProcDaemon,
+}
+
+impl Harness {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let daemon = ProcDaemon::start(dir.path());
+        Self { dir, daemon }
+    }
+
+    fn runtime(&self) -> WorkerRuntime<FsStore> {
+        let package = Package::decode(PACKAGE_BYTES).expect("terminal package");
+        self.runtime_for(&package, APP_ID, SCHEMA_VERSION, terminal_registry)
+    }
+
+    fn runtime_for(
+        &self,
+        package: &Package,
+        app_id: &str,
+        schema_version: u32,
+        registry: fn() -> lattice_sync_state::Registry,
+    ) -> WorkerRuntime<FsStore> {
+        let package_id = package.id();
+        let bytes = package.encode();
+        let store = FsStore::open(self.dir.path().join("packages")).expect("fs store");
+        let (mut cache, _) = PackageCache::open(store).expect("cache");
+        cache.install(&package_id, &bytes).expect("install package");
+        let (instances, facts) = InstanceStore::load(self.dir.path()).expect("instance store");
+        let (workspace, tree) = WorkspaceStore::load(self.dir.path()).expect("workspace store");
+        let engine = WasmEngine::new(EngineLimits::default()).expect("engine");
+        let mut runtime =
+            WorkerRuntime::new_workspace_store(cache, engine, workspace, tree).expect("runtime");
+        runtime.register_schema(
+            app_id,
+            StateSchema {
+                schema_version,
+                registry,
+            },
+        );
+        let mut runtime = runtime.with_instance_store(instances, facts);
+        runtime.set_projects(BTreeSet::from([
+            lattice_app_host::ProjectId::new(PROJECT).expect("project")
+        ]));
+        runtime.set_project_folders(BTreeMap::from([(
+            PROJECT.to_owned(),
+            self.dir.path().to_string_lossy().into_owned(),
+        )]));
+        runtime
+            .attach_proc_socket(self.daemon.socket.clone())
+            .expect("attach proc daemon");
+        runtime
+    }
+
+    fn world(&self) -> World<FsStore> {
+        let package = Package::decode(PACKAGE_BYTES).expect("terminal package");
+        World::connect(self.runtime(), &[package])
+    }
+
+    fn world_for(
+        &self,
+        package: &Package,
+        app_id: &str,
+        schema_version: u32,
+        registry: fn() -> lattice_sync_state::Registry,
+    ) -> World<FsStore> {
+        let runtime = self.runtime_for(package, app_id, schema_version, registry);
+        World::connect(runtime, std::slice::from_ref(package))
+    }
+}
+
+fn create_app(world: &mut World<FsStore>, app_id: &str) -> InstanceId {
+    let started = Instant::now();
+    loop {
+        match world.create_in(app_id, PROJECT) {
+            InstanceCreateResponse::Ok(iid) => return InstanceId::new(&iid).expect("iid"),
+            InstanceCreateResponse::Error(lattice_workspace::InstanceError::UnknownApp) => {}
+            InstanceCreateResponse::Error(error) => panic!("create refused: {error:?}"),
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "case=terminal-provisioned"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn create_terminal(world: &mut World<FsStore>) -> InstanceId {
+    create_app(world, APP_ID)
+}
+
+fn wait_until(
+    world: &mut World<FsStore>,
+    case: &str,
+    mut done: impl FnMut(&World<FsStore>) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if done(world) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "case={case} timed out");
+        world.step();
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn wait_running(world: &mut World<FsStore>, iid: &InstanceId) {
+    wait_until(world, "terminal-running", |world| {
+        world.worker.phase(iid) == Some(InstancePhase::Running)
+    });
+}
+
+fn terminal_state(world: &World<FsStore>, iid: &InstanceId) -> Option<TerminalState> {
+    let stream = instance_state_stream_name(iid);
+    let node = world.worker.runtime.host().owner().state(&stream)?;
+    decode_terminal_state(&encode_node(node)).ok()
+}
+
+fn terminal_text(world: &World<FsStore>, iid: &InstanceId) -> Option<String> {
+    let state = terminal_state(world, iid)?;
+    let mut text = String::new();
+    for row in state.snapshot().rows() {
+        for run in row.runs() {
+            text.push_str(run.text());
+        }
+        text.push('\n');
+    }
+    Some(text)
+}
+
+fn terminal_size(world: &World<FsStore>, iid: &InstanceId) -> Option<(u32, u32)> {
+    let state = terminal_state(world, iid)?;
+    Some((
+        state.snapshot().size().cols(),
+        state.snapshot().size().rows(),
+    ))
+}
+
+fn paste(world: &mut World<FsStore>, iid: &InstanceId, text: &str) -> Option<IntentResult> {
+    let method = format!("app.{APP_ID}.{}.paste", iid.as_str());
+    let payload = TermPasteRequest::new(text.to_owned()).encode();
+    let bytes = world.call(&method, payload)?;
+    Some(decode_intent_result(&bytes).expect("intent result"))
+}
+
+fn probe(
+    world: &mut World<FsStore>,
+    iid: &InstanceId,
+    action: &str,
+    payload: Vec<u8>,
+) -> Option<IntentResult> {
+    let method = format!("app.{APP_ID}.{}.{action}", iid.as_str());
+    let bytes = world.call(&method, payload)?;
+    Some(decode_intent_result(&bytes).expect("intent result"))
+}
+
+fn attach_placement(world: &mut World<FsStore>, iid: &InstanceId) -> String {
+    let session_request = SessionCreateRequest {
+        project: PROJECT.to_owned(),
+        title: "Build".to_owned(),
+    };
+    let bytes = world
+        .call(METHOD_SESSION_CREATE, encode_canonical(&session_request))
+        .expect("session answer");
+    let SessionCreateResponse::Ok(session) = decode_canonical(&bytes).expect("session decode")
+    else {
+        panic!("session refused");
+    };
+    let tab_request = TabCreateRequest {
+        session,
+        title: "Main".to_owned(),
+    };
+    let bytes = world
+        .call(METHOD_TAB_CREATE, encode_canonical(&tab_request))
+        .expect("tab answer");
+    let TabCreateResponse::Ok(tab) = decode_canonical(&bytes).expect("tab decode") else {
+        panic!("tab refused");
+    };
+    let attach_request = PlacementAttachRequest {
+        tab,
+        instance: iid.as_str().to_owned(),
+    };
+    let bytes = world
+        .call(METHOD_PLACEMENT_ATTACH, encode_canonical(&attach_request))
+        .expect("attach answer");
+    let placement =
+        match decode_canonical::<PlacementAttachResponse>(&bytes).expect("attach decode") {
+            PlacementAttachResponse::Ok(placement) => placement,
+            PlacementAttachResponse::Error(error) => panic!("attach refused: {error:?}"),
+        };
+    wait_until(world, "workspace-placement", |world| {
+        let Some(node) = world.worker.runtime.host().owner().state(WORKSPACE_STREAM) else {
+            return false;
+        };
+        format!("{node:?}").contains(iid.as_str())
+    });
+    placement
+}
+
+fn detach_placement(world: &mut World<FsStore>, placement: &str) {
+    let request = PlacementDetachRequest {
+        placement: placement.to_owned(),
+    };
+    let bytes = world
+        .call(METHOD_PLACEMENT_DETACH, encode_canonical(&request))
+        .expect("detach answer");
+    assert!(
+        matches!(
+            decode_canonical::<PlacementDetachResponse>(&bytes).expect("detach decode"),
+            PlacementDetachResponse::Ok
+        ),
+        "case=detached"
+    );
+}
+
+fn workspace_has_iid(world: &World<FsStore>, iid: &InstanceId) -> bool {
+    world
+        .worker
+        .runtime
+        .host()
+        .owner()
+        .state(WORKSPACE_STREAM)
+        .is_some_and(|node| format!("{node:?}").contains(iid.as_str()))
+}
+
+fn journal_exists(harness: &Harness, iid: &InstanceId) -> bool {
+    let journal = journal_from_iid(iid.as_str()).expect("journal id");
+    let mut client = ProcClient::connect(&harness.daemon.socket).expect("client");
+    client
+        .list()
+        .expect("list")
+        .iter()
+        .any(|info| info.journal() == journal)
+}
+
+/// Polls the journal end offset until two consecutive reads agree and the
+/// shell has settled.
+fn quiet_end_off(
+    client: &mut ProcClient,
+    journal: lattice_proc_ipc::JournalId,
+) -> lattice_proc_ipc::Offset {
+    let mut previous = None;
+    for _ in 0..100 {
+        let journals = client.list().expect("list");
+        let end = journals
+            .iter()
+            .find(|info| info.journal() == journal)
+            .map(|info| info.end_off())
+            .expect("journal");
+        if previous == Some(end) {
+            return end;
+        }
+        previous = Some(end);
+        thread::sleep(Duration::from_millis(20));
+    }
+    previous.expect("journal end")
+}
+
+fn wait_marker(world: &mut World<FsStore>, iid: &InstanceId, marker: &str) {
+    world.until("terminal-output", |world| {
+        terminal_text(world, iid).is_some_and(|text| text.contains(marker))
+    });
+}
+
+fn journal_output(harness: &Harness, iid: &InstanceId) -> Vec<u8> {
+    let journal = journal_from_iid(iid.as_str()).expect("journal id");
+    let Some(snapshot) =
+        read_recovery_snapshot(&harness.daemon.socket, journal).expect("recovery snapshot")
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in snapshot.entries() {
+        if let EntrySnapshotKind::Output { bytes } = entry.kind() {
+            out.extend_from_slice(bytes);
+        }
+    }
+    out
+}
+
+fn wait_journal_marker(
+    world: &mut World<FsStore>,
+    harness: &Harness,
+    iid: &InstanceId,
+    marker: &str,
+) {
+    wait_until(world, "journal-output", |_| {
+        String::from_utf8_lossy(&journal_output(harness, iid)).contains(marker)
+    });
+}
+
+fn assert_same_shell_process(harness: &Harness, iid: &InstanceId) {
+    let journal = journal_from_iid(iid.as_str()).expect("journal");
+    let snapshot = read_recovery_snapshot(&harness.daemon.socket, journal)
+        .expect("snapshot")
+        .expect("journal");
+    let record = snapshot.processes().first().expect("process record");
+    assert_eq!(record.proc(), 1, "case=same-proc");
+    assert_eq!(record.epoch(), 1, "case=same-epoch");
+    assert!(record.exit().is_none(), "case=shell-still-live");
+}
+
+fn spawn_template(name: &str, script: &str) -> SpawnTemplate {
+    SpawnTemplate::try_new(
+        name.to_owned(),
+        vec!["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()],
+        Vec::new(),
+    )
+    .expect("template")
+}
+
+fn call_app_intent(
+    world: &mut World<FsStore>,
+    app_id: &str,
+    iid: &InstanceId,
+    action: &str,
+    payload: Vec<u8>,
+) -> Option<IntentResult> {
+    let method = format!("app.{app_id}.{}.{action}", iid.as_str());
+    let bytes = world.call(&method, payload)?;
+    Some(decode_intent_result(&bytes).expect("intent result"))
+}
+
+#[test]
+fn terminal_runs_through_daemon_events_input_resize_and_exit_prunes_placement() {
+    let _serial = serial_daemon();
+    let harness = Harness::new();
+    let mut world = harness.world();
+    let iid = create_terminal(&mut world);
+    wait_running(&mut world, &iid);
+    attach_placement(&mut world, &iid);
+
+    assert_eq!(
+        paste(&mut world, &iid, "printf LATTICE_READY_MARKER; echo\n"),
+        Some(IntentResult::Ok),
+        "case=paste-ok"
+    );
+    wait_marker(&mut world, &iid, "LATTICE_READY_MARKER");
+
+    assert_eq!(
+        probe(
+            &mut world,
+            &iid,
+            "resize",
+            TermResizeRequest::new(100, 40).encode()
+        ),
+        Some(IntentResult::Ok),
+        "case=resize-ok"
+    );
+    wait_until(&mut world, "terminal-resized", |world| {
+        terminal_size(world, &iid) == Some((100, 40))
+    });
+
+    let state = terminal_state(&world, &iid).expect("terminal state");
+    let query_method = format!("app.{APP_ID}.{}.scrollback_before", iid.as_str());
+    let query = ScrollbackBeforeRequest::new(state.epoch(), state.next_seq(), 4).encode();
+    let bytes = world.call(&query_method, query).expect("query answers");
+    assert!(
+        decode_intent_result(&bytes).is_err(),
+        "case=query-raw-response"
+    );
+
+    assert_eq!(
+        paste(&mut world, &iid, "exit\n"),
+        Some(IntentResult::Ok),
+        "case=exit-paste-ok"
+    );
+    wait_until(&mut world, "instance-removed", |world| {
+        !world.worker.has_record(&iid)
+    });
+    let workspace_has_iid = world
+        .worker
+        .runtime
+        .host()
+        .owner()
+        .state(WORKSPACE_STREAM)
+        .is_some_and(|node| format!("{node:?}").contains(iid.as_str()));
+    assert!(!workspace_has_iid, "case=placement-pruned");
+
+    let journal = journal_from_iid(iid.as_str()).expect("journal id");
+    let mut client = ProcClient::connect(&harness.daemon.socket).expect("client");
+    let journals = client.list().expect("list");
+    assert!(
+        journals.iter().all(|info| info.journal() != journal),
+        "case=journal-dropped"
+    );
+}
+
+#[test]
+fn signal_reaches_the_running_session() {
+    let _serial = serial_daemon();
+    let harness = Harness::new();
+    let iid = "00000000000000000000000000000042";
+    let template = SpawnTemplate::try_new(
+        "shell".to_owned(),
+        vec![
+            "/bin/sh".to_owned(),
+            "-c".to_owned(),
+            "exec sleep 30".to_owned(),
+        ],
+        Vec::new(),
+    )
+    .expect("template");
+    let config = ProcHostConfig::try_new(
+        harness.daemon.socket.clone(),
+        iid.to_owned(),
+        vec![template],
+        harness.dir.path().to_string_lossy().into_owned(),
+        "/bin/sh".to_owned(),
+        None,
+    )
+    .expect("config");
+    let mut host = DaemonProcessHost::new(config).expect("host");
+    host.begin_transaction(ProcessTransactionMode::Live);
+    let proc = host
+        .spawn("shell", Size::try_new(80, 24).expect("size"))
+        .expect("spawn reserve");
+    assert_eq!(proc, ProcRef::try_new(1, 1).expect("proc ref"));
+    let size = Size::try_new(90, 30).expect("size");
+    host.resize(proc, size).expect("resize");
+    host.signal(proc, Signal::Kill).expect("signal");
+    host.commit_transaction().expect("commit");
+
+    let journal = journal_from_iid(iid).expect("journal");
+    let mut client = ProcClient::connect(&harness.daemon.socket).expect("client");
+    client.wait(journal).expect("waited");
+    let journals = client.list().expect("list");
+    let info = journals
+        .iter()
+        .find(|info| info.journal() == journal)
+        .expect("journal");
+    let record = info.processes().first().expect("process record");
+    assert!(record.exit().is_some(), "case=exit-record");
+}
+
+#[test]
+fn journal_replay_restores_exact_terminal_state_after_worker_restart() {
+    let _serial = serial_daemon();
+    let harness = Harness::new();
+    let iid = {
+        let mut world = harness.world();
+        let iid = create_terminal(&mut world);
+        wait_running(&mut world, &iid);
+        assert_eq!(
+            paste(&mut world, &iid, "printf REPLAY_EXACT_MARKER; echo\n"),
+            Some(IntentResult::Ok)
+        );
+        wait_marker(&mut world, &iid, "REPLAY_EXACT_MARKER");
+        iid
+    };
+
+    let mut world = harness.world();
+    wait_until(&mut world, "replayed-running", |world| {
+        world.worker.phase(&iid) == Some(InstancePhase::Running)
+            && terminal_text(world, &iid).is_some_and(|text| text.contains("REPLAY_EXACT_MARKER"))
+    });
+}
+
+#[test]
+fn trimmed_journal_replay_enters_degraded_after_running() {
+    let _serial = serial_daemon();
+    let harness = Harness::new();
+    let iid = {
+        let mut world = harness.world();
+        let iid = create_terminal(&mut world);
+        wait_running(&mut world, &iid);
+        assert_eq!(
+            paste(&mut world, &iid, "printf TRIM_MARKER; echo\n"),
+            Some(IntentResult::Ok)
+        );
+        wait_marker(&mut world, &iid, "TRIM_MARKER");
+        iid
+    };
+    let journal = journal_from_iid(iid.as_str()).expect("journal");
+    let mut client = ProcClient::connect(&harness.daemon.socket).expect("client");
+    let end_off = quiet_end_off(&mut client, journal);
+    let start_off = client.trim(journal, end_off).expect("trim");
+    assert!(
+        start_off >= end_off,
+        "case=trimmed start={start_off:?} end={end_off:?}"
+    );
+
+    let mut service = ProcService::connect(harness.daemon.socket.clone(), 1).expect("svc");
+    let snapshots = service.recovery_snapshots().expect("snapshots");
+    let snapshot = snapshots.get(iid.as_str()).expect("journal snapshot");
+    assert!(snapshot.gap(), "case=gap-observed");
+    assert!(snapshot.start_off() > 0, "case=trimmed-prefix");
+    drop(service);
+
+    let mut world = harness.world();
+    wait_until(&mut world, "replayed-degraded", |world| {
+        world.worker.phase(&iid) == Some(InstancePhase::Degraded)
+    });
+    assert!(
+        terminal_text(&world, &iid).is_some(),
+        "case=recovered-state-present"
+    );
+}
+
+#[test]
+fn replay_template_mismatch_fails_the_restored_instance() {
+    let _serial = serial_daemon();
+    let harness = Harness::new();
+    let iid = "00000000000000000000000000000033";
+    let journal = journal_from_iid(iid).expect("journal");
+    let mut client = ProcClient::connect(&harness.daemon.socket).expect("client");
+    client
+        .open(journal, b"", lattice_proc_ipc::PROC_MIN_JOURNAL_BUDGET)
+        .expect("open");
+    let spec = lattice_proc_ipc::SpawnSpec::try_new(
+        journal,
+        "other".to_owned(),
+        vec![
+            "/bin/sh".to_owned(),
+            "-c".to_owned(),
+            "exec sleep 30".to_owned(),
+        ],
+        Vec::new(),
+        harness.dir.path().to_string_lossy().into_owned(),
+        80,
+        24,
+        lattice_proc_ipc::ProcId::try_new(1).expect("proc"),
+        lattice_proc_ipc::Epoch::try_new(1).expect("epoch"),
+    )
+    .expect("spawn spec");
+    client.spawn(&spec).expect("spawn");
+    drop(client);
+    let package = Package::decode(PACKAGE_BYTES).expect("package");
+    let store = std::fs::read_to_string(
+        harness
+            .dir
+            .path()
+            .join(lattice_app_runtime::IDIR_STORE_FILE),
+    );
+    assert!(store.is_err(), "case=no-preexisting-store");
+    std::fs::write(
+        harness
+            .dir
+            .path()
+            .join(lattice_app_runtime::IDIR_STORE_FILE),
+        format!(
+            "[[instances]]\niid = \"{iid}\"\napp = \"{APP_ID}\"\npackage = \"{}\"\nmode = \"pane\"\nproject = \"{PROJECT}\"\nparams = \"\"\n",
+            package.id()
+        ),
+    )
+    .expect("write facts");
+    let mut world = harness.world();
+    wait_until(&mut world, "mismatch-failed", |world| {
+        world.worker.phase(&InstanceId::new(iid).expect("iid")) == Some(InstancePhase::Failed)
+    });
+    assert!(
+        world.worker.has_record(&InstanceId::new(iid).expect("iid")),
+        "case=failed-record-visible"
+    );
+}
+
+#[test]
+fn process_daemon_loss_fails_process_instances_without_respawn() {
+    let _serial = serial_daemon();
+    let mut harness = Harness::new();
+    let mut world = harness.world();
+    let iid = create_terminal(&mut world);
+    wait_running(&mut world, &iid);
+    harness.daemon.stop();
+    wait_until(&mut world, "process-instance-failed", |world| {
+        world.worker.phase(&iid) == Some(InstancePhase::Failed)
+    });
+    for _ in 0..100 {
+        world.step();
+    }
+    assert_eq!(world.worker.phase(&iid), Some(InstancePhase::Failed));
+    assert!(world.worker.has_record(&iid), "case=failed-record-stays");
+    let _ = world.worker.runtime.host().owner().state(WORKSPACE_STREAM);
+}
+
+#[test]
+fn explicit_close_routes_daemon_close_wait_drop_and_prunes_placement() {
+    let _serial = serial_daemon();
+    let harness = Harness::new();
+    let mut world = harness.world();
+    let iid = create_terminal(&mut world);
+    wait_running(&mut world, &iid);
+    let _placement = attach_placement(&mut world, &iid);
+    assert_eq!(
+        world.close(&iid),
+        InstanceCloseResponse::Ok,
+        "case=close-ok"
+    );
+    wait_until(&mut world, "close-removed", |world| {
+        !world.worker.has_record(&iid)
+    });
+    assert!(!workspace_has_iid(&world, &iid), "case=placement-pruned");
+    assert!(!journal_exists(&harness, &iid), "case=journal-dropped");
+}
+
+#[test]
+fn last_placement_detach_closes_process_instance_and_cleans_up() {
+    let _serial = serial_daemon();
+    let harness = Harness::new();
+    let mut world = harness.world();
+    let iid = create_terminal(&mut world);
+    wait_running(&mut world, &iid);
+    let placement = attach_placement(&mut world, &iid);
+    detach_placement(&mut world, &placement);
+    wait_until(&mut world, "detach-removed", |world| {
+        !world.worker.has_record(&iid)
+    });
+    assert!(!workspace_has_iid(&world, &iid), "case=placement-absent");
+    assert!(!journal_exists(&harness, &iid), "case=journal-dropped");
+}
+
+#[test]
+fn reconcile_stop_closes_process_instance_through_daemon() {
+    let _serial = serial_daemon();
+    let harness = Harness::new();
+    let mut world = harness.world();
+    let iid = create_terminal(&mut world);
+    wait_running(&mut world, &iid);
+    let _placement = attach_placement(&mut world, &iid);
+    world.worker.runtime.set_projects(BTreeSet::new());
+    wait_until(&mut world, "stop-removed", |world| {
+        !world.worker.has_record(&iid)
+    });
+    assert!(!workspace_has_iid(&world, &iid), "case=placement-pruned");
+    assert!(!journal_exists(&harness, &iid), "case=journal-dropped");
+}
+
+#[test]
+fn explicit_kill_sends_sigkill_and_closes_process_instance() {
+    let _serial = serial_daemon();
+    let harness = Harness::new();
+    let mut world = harness.world();
+    let iid = create_terminal(&mut world);
+    wait_running(&mut world, &iid);
+    let _placement = attach_placement(&mut world, &iid);
+    assert_eq!(
+        paste(&mut world, &iid, "trap '' HUP; echo IGNORES_HUP\n"),
+        Some(IntentResult::Ok)
+    );
+    wait_marker(&mut world, &iid, "IGNORES_HUP");
+    world
+        .worker
+        .runtime
+        .kill_pane_instance(iid.as_str())
+        .expect("kill requested");
+    wait_until(&mut world, "kill-removed", |world| {
+        !world.worker.has_record(&iid)
+    });
+    assert!(!workspace_has_iid(&world, &iid), "case=placement-pruned");
+    assert!(!journal_exists(&harness, &iid), "case=journal-dropped");
+}
+
+fn capability_package() -> Package {
+    const CAPABILITY_RUNNER: &[u8] =
+        include_bytes!("../../wasm-engine/fixtures/bin/capability-runner.component.wasm");
+    let manifest = r#"
+id = "dev.lattice.capability"
+version = "0.1.0"
+api = "lattice:app@1.1.0"
+instance_mode = "pane"
+runner = "wasm"
+
+[[spawn]]
+name = "shell"
+argv = ["/bin/sh"]
+"#;
+    let package = lattice_app_package_build::build_package(
+        manifest,
+        Some(CAPABILITY_RUNNER.to_vec()),
+        b"viewer".to_vec(),
+    )
+    .expect("capability package");
+    Package::decode(&package.encode()).expect("decode capability package")
+}
+
+fn shell_trap_package() -> Package {
+    const RUNNER: &[u8] =
+        include_bytes!("../../wasm-engine/fixtures/bin/shell-trap-runner.component.wasm");
+    let manifest = r#"
+id = "dev.lattice.shelltrap"
+version = "0.1.0"
+api = "lattice:app@1.1.0"
+instance_mode = "pane"
+runner = "wasm"
+
+[[spawn]]
+name = "shell"
+argv = ["/bin/sh"]
+"#;
+    let package = lattice_app_package_build::build_package(
+        manifest,
+        Some(RUNNER.to_vec()),
+        b"viewer".to_vec(),
+    )
+    .expect("shell trap package");
+    Package::decode(&package.encode()).expect("decode shell trap package")
+}
+
+#[test]
+fn process_granted_runner_that_never_spawns_stays_running() {
+    let _serial = serial_daemon();
+    let harness = Harness::new();
+    let package = capability_package();
+    let app_id = "dev.lattice.capability";
+    let mut world = harness.world_for(&package, app_id, 1, lattice_sync_state::Registry::new);
+    let iid = create_app(&mut world, app_id);
+    wait_running(&mut world, &iid);
+    for _ in 0..200 {
+        world.step();
+    }
+    assert_eq!(
+        world.worker.phase(&iid),
+        Some(InstancePhase::Running),
+        "case=non-spawning-stays-running"
+    );
+    assert!(journal_exists(&harness, &iid), "case=journal-opened");
+}
+
+#[test]
+fn stalled_pty_input_queue_overflows_then_drains() {
+    let _serial = serial_daemon();
+    let harness = Harness::new();
+    let iid = "00000000000000000000000000000061";
+    let template = SpawnTemplate::try_new(
+        "shell".to_owned(),
+        vec![
+            "/bin/sh".to_owned(),
+            "-c".to_owned(),
+            "sleep 1; cat >/dev/null".to_owned(),
+        ],
+        Vec::new(),
+    )
+    .expect("template");
+    let config = ProcHostConfig::try_new(
+        harness.daemon.socket.clone(),
+        iid.to_owned(),
+        vec![template],
+        harness.dir.path().to_string_lossy().into_owned(),
+        "/bin/sh".to_owned(),
+        None,
+    )
+    .expect("config");
+    let mut host = DaemonProcessHost::new(config).expect("host");
+    host.begin_transaction(ProcessTransactionMode::Live);
+    let proc = host
+        .spawn("shell", Size::try_new(80, 24).expect("size"))
+        .expect("spawn reserve");
+    host.commit_transaction().expect("spawn commit");
+    host.begin_transaction(ProcessTransactionMode::Live);
+    host.write(proc, &vec![b'a'; 65_536])
+        .expect("queue full bound write at call");
+    host.commit_transaction().expect("input commit");
+    host.begin_transaction(ProcessTransactionMode::Live);
+    assert_eq!(
+        host.write(proc, b"x"),
+        Err(lattice_wasm_runtime::ProcessError::InputFull),
+        "case=queue-overflow"
+    );
+    host.abort_transaction();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        host.begin_transaction(ProcessTransactionMode::Live);
+        match host.write(proc, b"x") {
+            Ok(()) => {
+                host.commit_transaction().expect("drained input commit");
+                break;
+            }
+            Err(lattice_wasm_runtime::ProcessError::InputFull) => {
+                host.abort_transaction();
+                assert!(Instant::now() < deadline, "case=input-drained");
+                thread::sleep(Duration::from_millis(25));
+            }
+            Err(error) => panic!("unexpected write error: {error:?}"),
+        }
+    }
+    host.begin_transaction(ProcessTransactionMode::Live);
+    host.signal(proc, Signal::Kill).expect("signal kill");
+    host.commit_transaction().expect("kill commit");
+}
+
+#[test]
+fn close_of_missing_journal_is_a_noop_and_keeps_daemon_alive() {
+    let _serial = serial_daemon();
+    let harness = Harness::new();
+    let iid = "00000000000000000000000000000071";
+    let journal = journal_from_iid(iid).expect("journal");
+    let mut service = ProcService::connect(harness.daemon.socket.clone(), 4).expect("service");
+    service
+        .close_journal_async(iid.to_owned(), journal, CloseMode::Close)
+        .expect("close worker");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut closed = None;
+    while Instant::now() < deadline && closed.is_none() {
+        while let Some(message) = service.try_recv() {
+            if let ProcMessage::Closed { iid, ok } = message {
+                closed = Some((iid, ok));
+            }
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        closed,
+        Some((iid.to_owned(), true)),
+        "case=missing-journal-noop"
+    );
+    assert!(service.ping(), "case=daemon-alive");
+}
+
+#[test]
+fn daemon_lost_close_removes_failed_instance_and_prunes_placement() {
+    let _serial = serial_daemon();
+    let mut harness = Harness::new();
+    let mut world = harness.world();
+    let iid = create_terminal(&mut world);
+    wait_running(&mut world, &iid);
+    let _placement = attach_placement(&mut world, &iid);
+    harness.daemon.stop();
+    wait_until(&mut world, "daemon-lost-failed", |world| {
+        world.worker.phase(&iid) == Some(InstancePhase::Failed)
+    });
+    assert_eq!(
+        world.close(&iid),
+        InstanceCloseResponse::Ok,
+        "case=close-ok"
+    );
+    wait_until(&mut world, "lost-close-removed", |world| {
+        !world.worker.has_record(&iid)
+    });
+    assert!(!workspace_has_iid(&world, &iid), "case=placement-pruned");
+}
+
+#[test]
+fn daemon_lost_kill_removes_failed_instance_and_prunes_placement() {
+    let _serial = serial_daemon();
+    let mut harness = Harness::new();
+    let mut world = harness.world();
+    let iid = create_terminal(&mut world);
+    wait_running(&mut world, &iid);
+    let _placement = attach_placement(&mut world, &iid);
+    harness.daemon.stop();
+    wait_until(&mut world, "daemon-lost-failed", |world| {
+        world.worker.phase(&iid) == Some(InstancePhase::Failed)
+    });
+    world
+        .worker
+        .runtime
+        .kill_pane_instance(iid.as_str())
+        .expect("kill requested");
+    wait_until(&mut world, "lost-kill-removed", |world| {
+        !world.worker.has_record(&iid)
+    });
+    assert!(!workspace_has_iid(&world, &iid), "case=placement-pruned");
+}
+
+#[test]
+fn daemon_lost_reconcile_stop_removes_failed_instance_and_prunes_placement() {
+    let _serial = serial_daemon();
+    let mut harness = Harness::new();
+    let mut world = harness.world();
+    let iid = create_terminal(&mut world);
+    wait_running(&mut world, &iid);
+    let _placement = attach_placement(&mut world, &iid);
+    harness.daemon.stop();
+    wait_until(&mut world, "daemon-lost-failed", |world| {
+        world.worker.phase(&iid) == Some(InstancePhase::Failed)
+    });
+    world.worker.runtime.set_projects(BTreeSet::new());
+    wait_until(&mut world, "lost-stop-removed", |world| {
+        !world.worker.has_record(&iid)
+    });
+    assert!(!workspace_has_iid(&world, &iid), "case=placement-pruned");
+}
+
+#[test]
+fn daemon_loss_during_close_finishes_closing_instance() {
+    let _serial = serial_daemon();
+    let mut harness = Harness::new();
+    let mut world = harness.world();
+    let iid = create_terminal(&mut world);
+    wait_running(&mut world, &iid);
+    assert_eq!(
+        paste(&mut world, &iid, "trap '' HUP; echo HUP_IGNORED\n"),
+        Some(IntentResult::Ok)
+    );
+    wait_marker(&mut world, &iid, "HUP_IGNORED");
+    let _placement = attach_placement(&mut world, &iid);
+    assert_eq!(
+        world.close(&iid),
+        InstanceCloseResponse::Ok,
+        "case=close-ok"
+    );
+    for _ in 0..50 {
+        world.step();
+    }
+    assert!(world.worker.has_record(&iid), "case=still-closing");
+    harness.daemon.stop();
+    wait_until(&mut world, "closing-finished-local", |world| {
+        !world.worker.has_record(&iid)
+    });
+    assert!(!workspace_has_iid(&world, &iid), "case=placement-pruned");
+}
+
+#[test]
+fn kill_upgrade_reuses_active_close_worker() {
+    let _serial = serial_daemon();
+    let harness = Harness::new();
+    let mut world = harness.world();
+    let iid = create_terminal(&mut world);
+    wait_running(&mut world, &iid);
+    assert_eq!(
+        paste(&mut world, &iid, "trap '' HUP; echo HUP_IGNORED\n"),
+        Some(IntentResult::Ok)
+    );
+    wait_marker(&mut world, &iid, "HUP_IGNORED");
+    let _placement = attach_placement(&mut world, &iid);
+    assert_eq!(
+        world.close(&iid),
+        InstanceCloseResponse::Ok,
+        "case=close-ok"
+    );
+    for _ in 0..50 {
+        world.step();
+    }
+    assert!(world.worker.has_record(&iid), "case=close-waiting");
+    world
+        .worker
+        .runtime
+        .kill_pane_instance(iid.as_str())
+        .expect("kill upgrade");
+    wait_until(&mut world, "upgraded-kill-removed", |world| {
+        !world.worker.has_record(&iid)
+    });
+    assert!(!workspace_has_iid(&world, &iid), "case=placement-pruned");
+    assert!(!journal_exists(&harness, &iid), "case=journal-dropped");
+}
+
+#[test]
+fn stalled_process_input_does_not_block_healthy_process_input() {
+    let _serial = serial_daemon();
+    let harness = Harness::new();
+    let iid = "00000000000000000000000000000062";
+    let stalled = spawn_template("stalled", "exec sleep 20");
+    let healthy = spawn_template("healthy", "exec cat");
+    let config = ProcHostConfig::try_new(
+        harness.daemon.socket.clone(),
+        iid.to_owned(),
+        vec![healthy, stalled],
+        harness.dir.path().to_string_lossy().into_owned(),
+        "/bin/sh".to_owned(),
+        None,
+    )
+    .expect("config");
+    let mut host = DaemonProcessHost::new(config).expect("host");
+    let size = Size::try_new(80, 24).expect("size");
+    host.begin_transaction(ProcessTransactionMode::Live);
+    let blocked = host.spawn("stalled", size).expect("spawn stalled");
+    let live = host.spawn("healthy", size).expect("spawn healthy");
+    host.commit_transaction().expect("spawn commit");
+    host.begin_transaction(ProcessTransactionMode::Live);
+    host.write(blocked, &vec![b'a'; 65_536])
+        .expect("stalled write");
+    host.commit_transaction().expect("stalled commit");
+    host.begin_transaction(ProcessTransactionMode::Live);
+    host.write(live, b"HEALTHY_PROCESS_MARKER\n")
+        .expect("healthy write");
+    host.commit_transaction().expect("healthy commit");
+
+    let journal = journal_from_iid(iid).expect("journal");
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        let snapshot = read_recovery_snapshot(&harness.daemon.socket, journal)
+            .expect("snapshot")
+            .expect("journal present");
+        let mut out = Vec::new();
+        for entry in snapshot.entries() {
+            if let EntrySnapshotKind::Output { bytes } = entry.kind() {
+                out.extend_from_slice(bytes);
+            }
+        }
+        if String::from_utf8_lossy(&out).contains("HEALTHY_PROCESS_MARKER") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "case=healthy-process-proceeds");
+        thread::sleep(Duration::from_millis(20));
+    }
+    host.begin_transaction(ProcessTransactionMode::Live);
+    host.signal(blocked, Signal::Kill).expect("kill stalled");
+    host.signal(live, Signal::Kill).expect("kill healthy");
+    host.commit_transaction().expect("cleanup commit");
+}
+
+#[test]
+fn runner_trap_recovers_from_real_daemon_replay_preserving_shell() {
+    let _serial = serial_daemon();
+    let harness = Harness::new();
+    let package = shell_trap_package();
+    let app_id = "dev.lattice.shelltrap";
+    let mut world = harness.world_for(&package, app_id, 1, lattice_sync_state::Registry::new);
+    let iid = create_app(&mut world, app_id);
+    wait_running(&mut world, &iid);
+    let before = call_app_intent(
+        &mut world,
+        app_id,
+        &iid,
+        "write",
+        b"printf PRE_TRAP_SHELL_OK; echo\n".to_vec(),
+    );
+    assert_eq!(before, Some(IntentResult::Ok), "case=pre-trap-write");
+    wait_journal_marker(&mut world, &harness, &iid, "PRE_TRAP_SHELL_OK");
+    let stream = instance_state_stream_name(&iid);
+    let tip_before = world.worker.runtime.host().owner().tip(&stream);
+    let incarnation_before = world
+        .worker
+        .runtime
+        .host()
+        .instance_status(iid.as_str())
+        .expect("status")
+        .incarnation;
+
+    let trap = call_app_intent(&mut world, app_id, &iid, "boom", b"trap".to_vec());
+    assert!(trap.is_none(), "case=trap-balloons");
+    let status = world
+        .worker
+        .runtime
+        .host()
+        .instance_status(iid.as_str())
+        .expect("status");
+    assert_eq!(
+        status.phase,
+        InstancePhase::Running,
+        "case=recovered-running"
+    );
+    assert_eq!(status.failure_count, 0, "case=failure-count-reset");
+    assert!(status.has_live_runner, "case=live-runner");
+    assert_eq!(status.incarnation, incarnation_before, "case=stream-kept");
+    assert_eq!(
+        world.worker.runtime.host().owner().tip(&stream),
+        tip_before,
+        "case=replayed-state-equal"
+    );
+
+    let after = call_app_intent(
+        &mut world,
+        app_id,
+        &iid,
+        "write",
+        b"printf POST_TRAP_SHELL_OK; echo\n".to_vec(),
+    );
+    assert_eq!(after, Some(IntentResult::Ok), "case=post-trap-write");
+    wait_journal_marker(&mut world, &harness, &iid, "POST_TRAP_SHELL_OK");
+    assert_same_shell_process(&harness, &iid);
+}

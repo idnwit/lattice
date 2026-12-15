@@ -291,6 +291,8 @@ fn package(runner: ScriptedRunner) -> AppPackage {
         schema_version: 1,
         registry: test_registry,
         runner_factory: Arc::new(ScriptedFactory { runner }),
+        process_using: false,
+        queries: Vec::new(),
     }
 }
 

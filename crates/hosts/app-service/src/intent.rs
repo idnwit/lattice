@@ -3,7 +3,6 @@
 use bytes::Bytes;
 use lattice_reliable_contract::ReliableSendStream;
 use lattice_rpc::{MethodRouter, RpcError};
-use lattice_wasm_runtime::{IntentResult, encode_intent_result};
 use tokio::sync::{mpsc, oneshot};
 
 /// Dot-boundary method prefix of every app intent (PM-7).
@@ -20,8 +19,8 @@ pub(crate) const APP_INTENT_QUEUE_LEN: usize = 64;
 pub(crate) struct IntentRequest {
     pub(crate) method: String,
     pub(crate) payload: Bytes,
-    /// `None` is the reset outcome of `AppHost::handle_intent_method`.
-    pub(crate) reply: oneshot::Sender<Option<IntentResult>>,
+    /// Canonical response bytes, or `None` to reset the call.
+    pub(crate) reply: oneshot::Sender<Option<Bytes>>,
 }
 
 /// Registers the `app` unary prefix handler on `router`.
@@ -48,7 +47,7 @@ where
                 return Err(RpcError::UnknownMethod(method));
             }
             match response.await {
-                Ok(Some(result)) => Ok(Bytes::from(encode_intent_result(&result))),
+                Ok(Some(bytes)) => Ok(bytes),
                 Ok(None) | Err(_) => Err(RpcError::UnknownMethod(method)),
             }
         }

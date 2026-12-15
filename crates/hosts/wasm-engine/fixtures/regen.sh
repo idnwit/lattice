@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 cargo build --release --manifest-path componentize/Cargo.toml
 ENCODER="$PWD/componentize/target/release/fixture-componentize"
 
-for guest in runner viewer imported missing-state mistyped-state mistyped-viewer mistyped-action mistyped-intent additive-viewer additive-viewer-1-0 capability-runner v1-1-wasi-viewer v1-1-unknown-viewer v1-1-mistyped-viewer; do
+for guest in runner viewer imported missing-state mistyped-state mistyped-viewer mistyped-action mistyped-intent additive-viewer additive-viewer-1-0 capability-runner shell-trap-runner v1-1-wasi-viewer v1-1-unknown-viewer v1-1-mistyped-viewer; do
     (
         cd "guests/$guest"
         cargo build --release --target wasm32-unknown-unknown

@@ -18,8 +18,9 @@ latticed --version
 | 1 | resolve the data dir (PAIR-15), load `config.toml`, require role `worker` | PAIR class, `latticed.role` |
 | 2 | open `<data_dir>/logs/latticed.jsonl` | `latticed.io` |
 | 3 | load `projects.toml`, `workspace.bin`, and `instances.toml`, resolve the worker project roots, open the package cache at `packages/` | `latticed.store`, `latticed.roots` |
-| 4 | load or create the identity, bind, start the node | PAIR class, `latticed.bind`, `latticed.io` |
-| 5 | serve until `SIGINT` or `SIGTERM` | exit zero after the log flush |
+| 4 | connect to the `latticed-proc` socket and send `Hello` (LD-28) | `latticed.proc` |
+| 5 | load or create the identity, bind, start the node | PAIR class, `latticed.bind`, `latticed.io` |
+| 6 | serve until `SIGINT` or `SIGTERM` | exit zero after the log flush |
 
 The relay comes only from the optional `[relay] addr` (LD-4, PAIR-39):
 `NodeOptions::configured` runs relay-less when it is absent. Every failure
@@ -45,8 +46,11 @@ QUIC gracefully and joins its owner thread, and the log guard flushes
 incarnations each start (LD-14, SP-123), so every deck replica takes a
 snapshot: `/projects` and `/workspace` serve their durable stores, and
 `/instances` restores every stored live pane-mode instance with its
-unchanged `iid` and fresh initial state per IDR-1 to IDR-7, while scoped
-instances reconcile as before.
+unchanged `iid`. Process-using instances with a surviving daemon journal
+rebuild their runners from that journal through `init` replay and retained
+events (PR-55 to PR-67, WH-58 to WH-60); other instances keep the R6 initial
+state reset (IDR-1 to IDR-7). A process-daemon loss marks every process-using
+instance `failed` and never auto-respawns (LD-29).
 
 ## Worker roots
 
@@ -70,8 +74,9 @@ root resolves outside it and is denied (FS-29).
 ## Tests
 
 `tests/cli.rs` runs the binary for the command line, each startup failure
-class (the project, workspace, and instance stores included), and clean
-signal stops. `tests/serve.rs` pairs a deck-role `lattice-node` through
+class (the project, workspace, and instance stores, and a missing process
+daemon included), and clean signal stops. Test daemons provide a fake local
+process server answering `Hello` and `List`. `tests/serve.rs` pairs a deck-role `lattice-node` through
 the config writers and, over real loopback UDP, provisions the sample,
 creates a session and a pane instance in a stored project, follows
 `/projects` and `/instances`, restarts the daemon, sees both streams reset

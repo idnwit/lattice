@@ -19,6 +19,10 @@ pub enum RuntimeError {
     /// silently discards a store (WST-6).
     #[error("the workspace store tree does not parse")]
     WorkspaceTree,
+    /// The process daemon socket was unreachable or its handshake or startup
+    /// journal read failed (LD-28).
+    #[error("process daemon unavailable: {0}")]
+    Proc(String),
 }
 
 impl RuntimeError {
@@ -28,6 +32,7 @@ impl RuntimeError {
             Self::Host(error) => error.code(),
             Self::Entropy => "app_runtime.entropy",
             Self::WorkspaceTree => "app_runtime.workspace_tree",
+            Self::Proc(_) => "latticed.proc",
         }
     }
 }

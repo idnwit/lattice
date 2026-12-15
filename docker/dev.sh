@@ -12,7 +12,7 @@
 # Build the binaries on the host first (DC-29: the deck enables test-apps so the
 # local Docker test setup offers dev.lattice.sample; the shipping deck build
 # omits it):
-#   cargo gc build --locked -p latticed -p lattice-relay -p lattice
+#   cargo gc build --locked -p latticed -p latticed-proc -p lattice-relay -p lattice
 #   cargo gc build --locked -p lattice-deck --features test-apps
 #
 # DC-19: every setting below is an overridable environment default.
@@ -37,7 +37,7 @@ export LATTICE_CAPTURE_DIR="$(realpath -m "${LATTICE_CAPTURE_DIR:-$root/.generat
 SMOKE_START_TIMEOUT=30
 
 DATA_DIR=/var/lib/lattice
-BINARIES=(latticed lattice-relay lattice lattice-deck)
+BINARIES=(latticed latticed-proc lattice-relay lattice lattice-deck)
 
 compose() {
     docker compose -f "$root/docker/compose.yaml" "$@"
