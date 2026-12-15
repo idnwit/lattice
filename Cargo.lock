@@ -4101,6 +4101,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-terminal-common"
+version = "0.1.0"
+dependencies = [
+ "lattice-app-package",
+ "lattice-app-package-build",
+ "lattice-input-events",
+ "lattice-sync-state",
+ "lattice-terminal-emulator",
+ "lattice-terminal-grid",
+ "lattice-view-tree",
+ "postcard",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "lattice-terminal-emulator"
 version = "0.1.0"
 dependencies = [
@@ -4122,6 +4138,32 @@ dependencies = [
  "proptest",
  "serde",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "lattice-terminal-package"
+version = "0.1.0"
+dependencies = [
+ "lattice-app-package",
+ "lattice-app-package-build",
+ "lattice-terminal-common",
+ "lattice-wasm-engine",
+]
+
+[[package]]
+name = "lattice-terminal-runner"
+version = "0.1.0"
+dependencies = [
+ "lattice-app-guest",
+ "lattice-terminal-common",
+]
+
+[[package]]
+name = "lattice-terminal-viewer"
+version = "0.1.0"
+dependencies = [
+ "lattice-app-guest",
+ "lattice-terminal-common",
 ]
 
 [[package]]

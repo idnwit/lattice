@@ -1,0 +1,19 @@
+[package]
+name = "lattice-terminal-runner"
+description = "WASM runner world guest for the built-in terminal app"
+readme = "README.md"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+lattice-app-guest.workspace = true
+lattice-terminal-common.workspace = true
+
+[lints]
+workspace = true

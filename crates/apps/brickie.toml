@@ -1,4 +1,4 @@
-exports = ["demo", "sample", "terminal-grid", "terminal-emulator"]
+exports = ["demo", "sample", "terminal-grid", "terminal-emulator", "terminal"]
 [[brick]]
 name = "demo"
 path = "demo"
@@ -19,14 +19,43 @@ name = "terminal-emulator"
 members = ["path:terminal-emulator/"]
 desc = "Pure terminal emulator: VT parsing, scrollback ring, input encoding, and screen publication"
 
+[[brick]]
+name = "terminal"
+path = "terminal"
+desc = "Built-in dev.lattice.terminal app guests, shared logic, and package"
+
 [[rule]]
 from = "terminal-emulator"
 to = "terminal-grid"
 kinds = ["uses"]
 reason = "emulator snapshots, patches, rows, colors, and cursor use GridScreen domain types"
 
+[[rule]]
+from = "terminal"
+to = "terminal-grid"
+kinds = ["uses"]
+reason = "terminal common logic uses GridScreen snapshots, patches, rows, and domain type"
+
+[[rule]]
+from = "terminal"
+to = "terminal-emulator"
+kinds = ["uses"]
+reason = "terminal common and runner drive the pure terminal emulator"
+
 [[link]]
 from = "terminal-emulator"
 to = "terminal-grid"
 kinds = ["uses"]
 reason = "terminal-emulator produces Snapshot and GridPatch values and shares canonical rows with lattice-terminal-grid"
+
+[[link]]
+from = "terminal"
+to = "terminal-grid"
+kinds = ["uses"]
+reason = "terminal common depends on lattice-terminal-grid"
+
+[[link]]
+from = "terminal"
+to = "terminal-emulator"
+kinds = ["uses"]
+reason = "terminal common depends on lattice-terminal-emulator"

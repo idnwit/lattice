@@ -1,0 +1,56 @@
+exports = ["package", "common"]
+[[brick]]
+name = "common"
+members = ["path:common/"]
+desc = "Pure terminal app state schema, RPC codecs, runner logic, and viewer logic"
+
+[[brick]]
+name = "runner"
+members = ["path:runner/"]
+desc = "WASM runner world guest for the built-in terminal app"
+
+[[brick]]
+name = "viewer"
+members = ["path:viewer/"]
+desc = "WASM viewer world guest for the built-in terminal app"
+
+[[brick]]
+name = "package"
+members = ["path:package/"]
+desc = "Committed terminal components, manifest, and canonical package"
+
+[[rule]]
+from = "runner"
+to = "common"
+kinds = ["uses"]
+reason = "runner guest delegates terminal behavior to pure common logic"
+
+[[rule]]
+from = "viewer"
+to = "common"
+kinds = ["uses"]
+reason = "viewer guest delegates rendering and input mapping to pure common logic"
+
+[[rule]]
+from = "package"
+to = "common"
+kinds = ["reexports", "uses"]
+reason = "package re-exports the terminal state registry and tests use common state"
+
+[[link]]
+from = "runner"
+to = "common"
+kinds = ["uses"]
+reason = "runner guest calls lattice-terminal-common"
+
+[[link]]
+from = "viewer"
+to = "common"
+kinds = ["uses"]
+reason = "viewer guest calls lattice-terminal-common"
+
+[[link]]
+from = "package"
+to = "common"
+kinds = ["reexports", "uses"]
+reason = "package re-exports and tests lattice-terminal-common registry"
