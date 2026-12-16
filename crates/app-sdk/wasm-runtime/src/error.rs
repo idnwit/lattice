@@ -99,6 +99,9 @@ pub enum WasmRuntimeError {
         /// Stable machine-readable failure name.
         what: &'static str,
     },
+    /// A capability resource target or declaration violates PERM-1 to PERM-12.
+    #[error("invalid capability resource")]
+    InvalidCapabilityResource,
 }
 
 impl WasmRuntimeError {
@@ -133,6 +136,7 @@ impl WasmRuntimeError {
             Self::QueryResultMismatch => "wasm_runtime.query_result_mismatch",
             Self::InvalidRelPath => "wasm_runtime.invalid_rel_path",
             Self::InvalidFsEntry { .. } => "wasm_runtime.invalid_fs_entry",
+            Self::InvalidCapabilityResource => "wasm_runtime.invalid_capability_resource",
         }
     }
 }

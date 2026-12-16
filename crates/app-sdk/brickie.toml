@@ -82,6 +82,13 @@ to = "package"
 kinds = ["uses"]
 reason = "the build step validates and encodes packages through the package contract"
 
+[[rule]]
+from = "package-build"
+to = "wasm-runtime"
+kinds = ["uses"]
+scope = "all"
+reason = "the build step canonicalizes and validates 1.3.0 capability resources with runtime contract helpers"
+
 [[link]]
 from = "input-events"
 to = "view-tree"
@@ -129,3 +136,10 @@ from = "package-build"
 to = "package"
 kinds = ["uses"]
 reason = "build_package returns a Package from Manifest::try_new and Package::try_new"
+
+[[link]]
+from = "package-build"
+to = "wasm-runtime"
+kinds = ["uses"]
+scope = "all"
+reason = "manifest conversion uses CapabilityResource, ResourceLevel, and AccessMode from the runtime contract"

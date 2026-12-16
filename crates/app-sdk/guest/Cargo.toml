@@ -12,6 +12,7 @@ publish.workspace = true
 lattice-input-events.workspace = true
 lattice-sync-state.workspace = true
 lattice-view-tree.workspace = true
+futures.workspace = true
 wit-bindgen.workspace = true
 
 # The WIT export boundary is generated unsafe code, so this crate mirrors the

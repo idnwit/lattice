@@ -120,6 +120,24 @@ pub const TEXT_READ_MAX_BYTES: usize = 1_048_576;
 /// Largest etag token in bytes (FS-34).
 pub const MAX_ETAG_BYTES: usize = 256;
 
+/// Largest declared capability resource target in bytes (PERM-12).
+pub const CAPABILITY_TARGET_MAX_BYTES: usize = 4096;
+
+/// Largest canonical network host text in bytes (NET-8).
+pub const NET_HOST_MAX_BYTES: usize = 253;
+
+/// Largest canonical capability resource list per capability (PERM-12).
+pub const MAX_CAPABILITY_RESOURCES: usize = 64;
+
+/// Largest transfer chunk of one async `fs` or `net` read or write (FS-44).
+pub const MAX_TRANSFER_CHUNK_BYTES: usize = 65_536;
+
+/// Largest accepted atomic `write-file` payload (FS-40).
+pub const WRITE_MAX_BYTES: usize = 1_048_576;
+
+/// Largest open filesystem or network handle count per instance (FS-45).
+pub const MAX_OPEN_HANDLES: usize = 64;
+
 // Verified in `lattice-sync-owner` and `lattice-sync-replica`: 1 MiB minus
 // the sync envelope reserve. It is repeated inside this compile-time assertion
 // only because the sync crates intentionally own duplicate copies today.
@@ -175,4 +193,14 @@ const _: () = {
         "one text read must be representable"
     );
     assert!(MAX_ETAG_BYTES > 0, "one etag must be representable");
+    assert!(CAPABILITY_TARGET_MAX_BYTES > 0, "a capability target fits");
+    assert!(
+        CAPABILITY_TARGET_MAX_BYTES >= RELPATH_MAX_BYTES,
+        "fs target fits"
+    );
+    assert!(NET_HOST_MAX_BYTES > 0, "a host name fits");
+    assert!(MAX_CAPABILITY_RESOURCES > 0, "one capability resource fits");
+    assert!(MAX_TRANSFER_CHUNK_BYTES > 0, "one transfer chunk fits");
+    assert!(WRITE_MAX_BYTES > 0, "one atomic write fits");
+    assert!(MAX_OPEN_HANDLES > 0, "one handle fits");
 };

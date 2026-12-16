@@ -544,3 +544,158 @@ fn guest_v1_2_wit_copy_differs_only_in_world_names() {
         .replace("world runner {", "world runner-guest-v12 {");
     assert_eq!(guest, renamed, "case=guest-wit-parity-1_2");
 }
+
+#[test]
+fn guest_v1_3_wit_copy_differs_only_in_world_names() {
+    let exact = include_str!("../../wasm-runtime/wit/1.3.0/app.wit");
+    let guest = include_str!("../../wasm-runtime/wit/1.3.0-guest/app.wit");
+    let renamed = exact
+        .replace("world viewer {", "world viewer-guest-v13 {")
+        .replace("world runner {", "world runner-guest-v13 {");
+    assert_eq!(guest, renamed, "case=guest-wit-parity-1_3");
+}
+
+#[derive(Default)]
+struct AsyncCounter {
+    count: u32,
+}
+
+impl crate::AsyncRunner for AsyncCounter {
+    type Error = Refused;
+
+    async fn init(&mut self, params: &[u8]) -> Result<(), Refused> {
+        if params.is_empty() {
+            Ok(())
+        } else {
+            Err(Refused)
+        }
+    }
+
+    async fn load(&mut self, state: &[u8]) -> Result<(), Refused> {
+        self.count = std::str::from_utf8(state)
+            .ok()
+            .and_then(|text| text.parse().ok())
+            .ok_or(Refused)?;
+        Ok(())
+    }
+
+    async fn intent(&mut self, method: &str, _payload: &[u8]) -> Result<(), Refused> {
+        if method == "bump" {
+            self.count += 1;
+            Ok(())
+        } else {
+            Err(Refused)
+        }
+    }
+
+    async fn state(&self) -> Node {
+        Node::string(&self.count.to_string())
+    }
+
+    async fn state_delta(&self) -> Vec<u8> {
+        b"delta".to_vec()
+    }
+
+    async fn process_event(&mut self, _event: &crate::ProcEvent) -> Result<(), Refused> {
+        Ok(())
+    }
+
+    async fn query(&mut self, _method: &str, payload: &[u8]) -> Result<Vec<u8>, Refused> {
+        Ok(payload.to_vec())
+    }
+}
+
+type V1_3RunnerExport = crate::__private::RunnerExportV1_3<AsyncCounter>;
+type V1_3ViewerExport = crate::__private::ViewerExportV1_3<CapableViewer>;
+
+fn poll_once<F: std::future::Future>(future: F) -> F::Output {
+    use std::task::{Context, Poll};
+    let waker = futures::task::noop_waker();
+    let mut context = Context::from_waker(&waker);
+    let mut future = Box::pin(future);
+    loop {
+        if let Poll::Ready(output) = future.as_mut().poll(&mut context) {
+            return output;
+        }
+    }
+}
+
+#[test]
+fn runner_v1_3_async_glue_runs_exports() {
+    use crate::abi::v1_3::runner_v1_3::Guest as GuestV1_3;
+    assert_eq!(poll_once(V1_3RunnerExport::init(Vec::new())), Ok(()));
+    assert_eq!(
+        poll_once(V1_3RunnerExport::intent("bump".to_owned(), b"d".to_vec())),
+        Ok(())
+    );
+    assert_eq!(
+        poll_once(V1_3RunnerExport::state()),
+        encode_node(&Node::string("1"))
+    );
+    assert_eq!(poll_once(V1_3RunnerExport::state_delta()), b"delta");
+    assert_eq!(
+        poll_once(V1_3RunnerExport::process_event(
+            crate::abi::v1_3::runner_v1_3::ProcEvent::Gap
+        )),
+        Ok(())
+    );
+    assert_eq!(
+        poll_once(V1_3RunnerExport::query("echo".to_owned(), b"q".to_vec())),
+        Ok(b"q".to_vec())
+    );
+}
+
+#[test]
+fn viewer_v1_3_glue_runs_exports_with_unchanged_world() {
+    use crate::abi::v1_3::viewer_v1_3::Guest as ViewerGuestV1_3;
+    assert_eq!(V1_3ViewerExport::load(b"hi".to_vec()), Ok(()));
+    assert_eq!(V1_3ViewerExport::settings_changed(), Ok(()));
+    assert_eq!(
+        V1_3ViewerExport::query_result("q".to_owned(), Some(b"r".to_vec())),
+        Ok(())
+    );
+    let wit_env = crate::abi::v1_3::viewer_v1_3::RenderEnv {
+        instance: "i1".to_owned(),
+        project: None,
+        focused_instance: None,
+        focused_project: None,
+    };
+    assert_eq!(
+        V1_3ViewerExport::render(wit_env),
+        encode_tree(&Echo::tree("hi", "i1"))
+    );
+}
+
+#[test]
+fn async_capability_surface_is_exported() {
+    let _: Option<crate::fs::File> = None;
+    let _: Option<crate::net::TcpStream> = None;
+    let _: Option<crate::JoinHandle<u8>> = None;
+    assert!(crate::spawn(async { 0_u8 }).is_err());
+    let _ = crate::task::yield_now;
+    let _ = crate::MAX_GUEST_SPAWNED_TASKS;
+    let cancel: fn(&mut crate::JoinHandle<u8>) = crate::JoinHandle::<u8>::cancel;
+    let _ = cancel;
+    let _ = crate::SpawnError::NoActiveExport.code();
+    let _ = crate::SpawnError::LimitReached.code();
+    let _ = crate::fs::open;
+    let _ = crate::fs::read_dir;
+    let _ = crate::fs::stat;
+    let _ = crate::fs::mkdir;
+    let _ = crate::fs::rename;
+    let _ = crate::fs::remove;
+    let _ = crate::fs::write_file;
+    let _ = crate::fs::read_text;
+    let _ = crate::net::connect;
+    assert_eq!(
+        crate::fs::error_message(crate::fs::FsError::Denied),
+        "denied"
+    );
+    assert_eq!(
+        crate::net::error_message(crate::net::NetError::Closed),
+        "closed"
+    );
+    let _ = crate::fs::OpenMode::Read;
+    let _ = crate::fs::RemoveMode::Permanent;
+    let _ = crate::fs::SeekWhence::Start;
+}

@@ -120,6 +120,17 @@ impl From<crate::abi::v1_2::viewer_v1_2::RenderEnv> for RenderEnv {
     }
 }
 
+impl From<crate::abi::v1_3::viewer_v1_3::RenderEnv> for RenderEnv {
+    fn from(env: crate::abi::v1_3::viewer_v1_3::RenderEnv) -> Self {
+        Self {
+            instance: env.instance,
+            project: env.project,
+            focused_instance: env.focused_instance,
+            focused_project: env.focused_project,
+        }
+    }
+}
+
 /// One viewer action: a final action segment and its payload (WR-8, WR-44).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Action {

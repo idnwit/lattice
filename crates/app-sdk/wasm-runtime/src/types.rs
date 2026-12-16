@@ -12,6 +12,9 @@ pub const V1_1_WIT_VERSION: PackageVersion = PackageVersion::new(1, 1, 0);
 /// First manifest-declared `lattice:app` version using the 1.2.0 worlds.
 pub const V1_2_WIT_VERSION: PackageVersion = PackageVersion::new(1, 2, 0);
 
+/// First manifest-declared `lattice:app` version using the 1.3.0 async worlds.
+pub const V1_3_WIT_VERSION: PackageVersion = PackageVersion::new(1, 3, 0);
+
 /// One numeric semantic version of the WIT package `lattice:app`.
 ///
 /// The type models only the ordered numeric release core `major.minor.patch`.
@@ -65,6 +68,12 @@ impl PackageVersion {
     /// `>=1.2.0` within major 1.
     pub const fn uses_v1_2_worlds(self) -> bool {
         self.major == 1 && self.minor >= 2
+    }
+
+    /// Whether this version selects the additive 1.3.0 async worlds (WR-74):
+    /// `>=1.3.0` within major 1.
+    pub const fn uses_v1_3_worlds(self) -> bool {
+        self.major == 1 && self.minor >= 3
     }
 }
 

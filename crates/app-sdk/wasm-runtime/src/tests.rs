@@ -107,6 +107,16 @@ fn bound_constants_have_the_chosen_contract_values() {
         ("input-queue", crate::PROC_INPUT_QUEUE_MAX_BYTES, 65_536),
         ("host-queue", crate::PROC_HOST_QUEUE_LEN, 64),
         ("proc-slots", crate::PROC_SLOTS, 64),
+        (
+            "capability-target",
+            crate::CAPABILITY_TARGET_MAX_BYTES,
+            4096,
+        ),
+        ("net-host", crate::NET_HOST_MAX_BYTES, 253),
+        ("capability-resources", crate::MAX_CAPABILITY_RESOURCES, 64),
+        ("transfer-chunk", crate::MAX_TRANSFER_CHUNK_BYTES, 65_536),
+        ("write-max", crate::WRITE_MAX_BYTES, 1_048_576),
+        ("open-handles", crate::MAX_OPEN_HANDLES, 64),
     ];
     for (name, got, want) in capability_bounds {
         assert_eq!(got, want, "case={name}");
@@ -1460,4 +1470,38 @@ fn viewer_order_guard_supports_1_1_settings_and_query_result() {
     order
         .finish_err(ViewerExport::QueryResult)
         .expect("query-result finishes with error");
+}
+
+#[test]
+fn wit_v1_3_snapshot_and_async_world_metadata_are_exact() {
+    use crate::{APP_WIT_1_3_0, APP_WIT_V1_3, V1_3_WIT_VERSION, World};
+    assert_eq!(APP_WIT_1_3_0, APP_WIT_V1_3);
+    assert!(APP_WIT_V1_3.starts_with("package lattice:app@1.3.0;\n"));
+    for declaration in [
+        "enum fs-error { not-found, denied, too-large, io, exists, changed, not-empty }",
+        "enum open-mode { read, write, read-write }",
+        "enum seek-whence { start, current, end }",
+        "enum remove-mode { trash, permanent }",
+        "enum net-error { denied, invalid-target, dns, connect-failed, closed, too-large, io }",
+        "interface fs-async-host {",
+        "interface net-host {",
+        "resource file {",
+        "resource tcp-stream {",
+        "export init: async func(params: list<u8>) -> result<_, string>;",
+        "export query: async func(method: string, payload: list<u8>) -> result<list<u8>, string>;",
+        "import fs-async-host;",
+        "import net-host;",
+    ] {
+        assert!(
+            APP_WIT_V1_3.contains(declaration),
+            "missing declaration: {declaration}"
+        );
+    }
+    assert!(!APP_WIT_V1_3.contains("import fs-host;"));
+    assert_eq!(
+        World::Runner.required_exports_for(V1_3_WIT_VERSION),
+        World::Runner.required_exports_v1_2()
+    );
+    assert!(V1_3_WIT_VERSION.uses_v1_3_worlds());
+    assert!(!crate::V1_2_WIT_VERSION.uses_v1_3_worlds());
 }

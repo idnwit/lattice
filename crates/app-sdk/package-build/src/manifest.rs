@@ -4,9 +4,10 @@ use std::collections::BTreeMap;
 
 use lattice_app_package::{
     CapabilityDecl, InstanceMode, Manifest, Runner, SettingDecl, SettingScope, SettingType,
-    SettingValue, SpawnTemplate, api_supports_capabilities, api_supports_declarations,
-    canonicalize_resource,
+    SettingValue, SpawnTemplate, api_supports_async_capabilities, api_supports_capabilities,
+    api_supports_declarations, canonicalize_resource, canonicalize_target,
 };
+use lattice_wasm_runtime::{AccessMode, CapabilityResource, ResourceLevel};
 use serde::Deserialize;
 use toml::{Table, Value};
 
@@ -37,8 +38,10 @@ const CAPABILITY_SECTIONS: [&str; 6] = [
     "ports",
     "permissions",
 ];
-/// Keys of one `[[capabilities]]` entry (MF-32).
+/// Keys of one `[[capabilities]]` entry (MF-32, MF-39).
 const CAPABILITY_FIELDS: [&str; 2] = ["name", "resources"];
+/// Keys of one 1.3 structured resource table (MF-41).
+const RESOURCE_FIELDS: [&str; 3] = ["level", "target", "access"];
 /// Keys of one `[[extensions]]` entry, record `Extension` of MF-11.
 const EXTENSION_FIELDS: [&str; 1] = ["point"];
 /// Keys of one `[[spawn]]` entry (PR-41).
@@ -78,8 +81,9 @@ pub fn manifest_from_toml(text: &str) -> Result<Manifest, BuildError> {
     let supports_declarations = api.is_some_and(api_supports_declarations);
     check_capability_sections(&table, supports_capabilities, supports_declarations)?;
     check_section_fields(&table)?;
+    let supports_v1_3 = api.is_some_and(api_supports_async_capabilities);
     let authored: Authored = table.try_into().map_err(|_| BuildError::InvalidField)?;
-    build_manifest(authored)
+    build_manifest(authored, supports_v1_3)
 }
 
 /// MF-1 top-level field set; capability sections pass here to MF-15.
@@ -128,15 +132,48 @@ fn check_capability_sections(
 fn check_section_fields(table: &Table) -> Result<(), BuildError> {
     check_entry_array_fields(table, "spawn", &SPAWN_FIELDS)?;
     check_entry_array_fields(table, "capabilities", &CAPABILITY_FIELDS)?;
-    if let Some(Value::Table(settings)) = table.get("settings") {
-        for value in settings.values() {
-            if let Value::Table(setting) = value
-                && setting
-                    .keys()
-                    .any(|key| !SETTING_FIELDS.contains(&key.as_str()))
+    check_capability_resources(table)?;
+    check_settings_fields(table)?;
+    Ok(())
+}
+
+fn check_capability_resources(table: &Table) -> Result<(), BuildError> {
+    let Some(Value::Array(entries)) = table.get("capabilities") else {
+        return Ok(());
+    };
+    for entry in entries {
+        let Value::Table(entry) = entry else {
+            continue;
+        };
+        let Some(Value::Array(resources)) = entry.get("resources") else {
+            continue;
+        };
+        for resource in resources {
+            let Value::Table(resource) = resource else {
+                continue;
+            };
+            if resource
+                .keys()
+                .any(|key| !RESOURCE_FIELDS.contains(&key.as_str()))
             {
                 return Err(BuildError::UnknownField);
             }
+        }
+    }
+    Ok(())
+}
+
+fn check_settings_fields(table: &Table) -> Result<(), BuildError> {
+    let Some(Value::Table(settings)) = table.get("settings") else {
+        return Ok(());
+    };
+    for value in settings.values() {
+        if let Value::Table(setting) = value
+            && setting
+                .keys()
+                .any(|key| !SETTING_FIELDS.contains(&key.as_str()))
+        {
+            return Err(BuildError::UnknownField);
         }
     }
     Ok(())
@@ -156,7 +193,7 @@ fn check_entry_array_fields(table: &Table, key: &str, allowed: &[&str]) -> Resul
     Ok(())
 }
 
-fn build_manifest(authored: Authored) -> Result<Manifest, BuildError> {
+fn build_manifest(authored: Authored, supports_v1_3: bool) -> Result<Manifest, BuildError> {
     let mut extensions: Vec<String> = authored
         .extensions
         .into_iter()
@@ -167,7 +204,7 @@ fn build_manifest(authored: Authored) -> Result<Manifest, BuildError> {
     let settings = build_settings(authored.settings)?;
     let mut queries = authored.queries;
     queries.sort();
-    let capabilities = build_capabilities(authored.capabilities)?;
+    let capabilities = build_capabilities(authored.capabilities, supports_v1_3)?;
     Ok(Manifest::try_new_with_declarations(
         authored.id,
         &authored.version,
@@ -182,20 +219,52 @@ fn build_manifest(authored: Authored) -> Result<Manifest, BuildError> {
     )?)
 }
 
-fn build_capabilities(entries: Vec<AuthoredCapability>) -> Result<Vec<CapabilityDecl>, BuildError> {
+fn build_capabilities(
+    entries: Vec<AuthoredCapability>,
+    supports_v1_3: bool,
+) -> Result<Vec<CapabilityDecl>, BuildError> {
     let mut capabilities = Vec::with_capacity(entries.len());
     for entry in entries {
-        let mut resources = entry
-            .resources
-            .into_iter()
-            .map(|resource| canonicalize_resource(&resource))
-            .collect::<Result<Vec<_>, _>>()?;
-        resources.sort();
-        resources.dedup();
-        capabilities.push(CapabilityDecl::try_new(entry.name, resources)?);
+        let capability = if supports_v1_3 {
+            build_v1_3_capability(entry)?
+        } else {
+            build_v1_2_capability(entry)?
+        };
+        capabilities.push(capability);
     }
     capabilities.sort_by(|left, right| left.name().cmp(right.name()));
     Ok(capabilities)
+}
+
+fn build_v1_2_capability(entry: AuthoredCapability) -> Result<CapabilityDecl, BuildError> {
+    let mut resources = Vec::with_capacity(entry.resources.len());
+    for resource in entry.resources {
+        let AuthoredResource::Legacy(text) = resource else {
+            return Err(BuildError::InvalidField);
+        };
+        resources.push(canonicalize_resource(&text)?);
+    }
+    resources.sort();
+    resources.dedup();
+    CapabilityDecl::try_new_legacy(entry.name, resources).map_err(Into::into)
+}
+
+fn build_v1_3_capability(entry: AuthoredCapability) -> Result<CapabilityDecl, BuildError> {
+    let mut resources = Vec::with_capacity(entry.resources.len());
+    for resource in entry.resources {
+        let AuthoredResource::Structured(resource) = resource else {
+            return Err(BuildError::InvalidField);
+        };
+        let level = ResourceLevel::parse(&resource.level).ok_or(BuildError::InvalidField)?;
+        let access = AccessMode::parse(&resource.access).ok_or(BuildError::InvalidField)?;
+        let target = canonicalize_target(&entry.name, level, &resource.target)?;
+        let structured = CapabilityResource::try_new(&entry.name, level, target, access)
+            .map_err(|_| BuildError::Package(lattice_app_package::PackageError::InvalidResource))?;
+        resources.push(structured);
+    }
+    resources.sort();
+    resources.dedup();
+    CapabilityDecl::try_new(entry.name, resources).map_err(Into::into)
 }
 
 fn build_spawn_templates(entries: Vec<AuthoredSpawn>) -> Result<Vec<SpawnTemplate>, BuildError> {
@@ -300,13 +369,30 @@ struct Authored {
     capabilities: Vec<AuthoredCapability>,
 }
 
-/// One `[[capabilities]]` entry (MF-32).
+/// One `[[capabilities]]` entry (MF-32, MF-39).
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AuthoredCapability {
     name: String,
     #[serde(default)]
-    resources: Vec<String>,
+    resources: Vec<AuthoredResource>,
+}
+
+/// One authored capability resource: legacy 1.2 string or 1.3 table (MF-41).
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum AuthoredResource {
+    Legacy(String),
+    Structured(AuthoredStructuredResource),
+}
+
+/// One 1.3 structured capability resource table (MF-41).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AuthoredStructuredResource {
+    level: String,
+    target: String,
+    access: String,
 }
 
 /// One `[[extensions]]` entry (MF-11).

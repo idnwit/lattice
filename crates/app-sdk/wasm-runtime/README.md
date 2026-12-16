@@ -106,3 +106,13 @@ re-instantiation, or RPC response logic.
 All failures are [`WasmRuntimeError`], with stable machine-readable
 [`WasmRuntimeError::code`] values. Validation errors never carry guest byte
 payloads or secrets.
+
+
+## Capability resources and async policy
+
+[`CapabilityResource`], [`ResourceLevel`], and [`AccessMode`] model the
+canonical 1.3.0 manifest permission records. [`authorize_fs`] and
+[`authorize_net`] evaluate declared resources fail-closed for every
+operation, selecting longest filesystem prefixes and exact canonical
+network host and port targets. The 1.3.0 WIT snapshot is exposed as
+`APP_WIT_V1_3`.
