@@ -102,6 +102,18 @@ sequenceDiagram
 - DC-29: The local Docker test setup builds the deck with `test-apps`, which embeds and offers `dev.lattice.sample`, while the shipping deck omits it (AP-2, AP-3).
 - DC-28: The worker's last start line carries `relay: true`, proving DC-20 reached the node.
 
+## Multi-node end-to-end check
+
+`docker/e2e-multi.sh` runs the general two-relay, two-worker, two-deck compose topology (`docker/multi-compose.yaml`) on subnet `10.87.0.0/24`:
+
+| Node | Address |
+|---|---|
+| `relay1`, `relay2` | `10.87.0.11:7000`, `10.87.0.12:7000` |
+| `worker1`, `worker2` | `10.87.0.21:7100`, `10.87.0.22:7100` |
+| `deck1`, `deck2` | `10.87.0.31`, `10.87.0.32` |
+
+The script pairs `deck1` with `worker1` through `relay1` and `deck2` with `worker2` through `relay2`. Each worker advertises only its relayed chain, so both deck-worker sessions must traverse their relay. It waits for both decks to log `worker session bound`, both workers to log `deck connected` for their pinned deck, and both workers to start with `relay:true`; then it stops the stack, checks persisted relay/worker stop lines, and removes the stack and volumes.
+
 ## Deck GUI capture
 
 - DC-15: The `deck` service runs the GPUI deck under Xvfb on display `:99` with one 1280x800x24 screen, matching the deck's default window size.

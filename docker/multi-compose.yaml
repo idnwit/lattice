@@ -1,0 +1,134 @@
+# Two-relay, two-worker, two-deck compose topology for the general e2e case.
+# Run through docker/e2e-multi.sh, which owns every variable below.
+name: lattice-multi-e2e
+
+x-node: &node
+  image: lattice-dev-base
+  init: true
+  restart: "no"
+  environment:
+    LATTICE_DATA_DIR: /var/lib/lattice
+    PATH: /target/${LATTICE_PROFILE:?run through docker/e2e-multi.sh}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+services:
+  relay1:
+    <<: *node
+    build:
+      context: .
+      dockerfile: node.Dockerfile
+      target: base
+      args:
+        BASE_IMAGE: ${LATTICE_BASE_IMAGE:?run through docker/e2e-multi.sh}
+    environment:
+      PATH: /target/${LATTICE_PROFILE:?run through docker/e2e-multi.sh}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    command: >-
+      lattice-relay
+      --listen ${RELAY1_IP:?run through docker/e2e-multi.sh}:${RELAY_PORT:?run through docker/e2e-multi.sh}
+      --log-dir /var/lib/lattice/logs
+    volumes:
+      - ${LATTICE_TARGET_DIR:?run through docker/e2e-multi.sh}:/target:ro
+      - relay1-data:/var/lib/lattice
+    networks:
+      lattice:
+        ipv4_address: ${RELAY1_IP}
+
+  relay2:
+    <<: *node
+    environment:
+      PATH: /target/${LATTICE_PROFILE:?run through docker/e2e-multi.sh}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    command: >-
+      lattice-relay
+      --listen ${RELAY2_IP:?run through docker/e2e-multi.sh}:${RELAY_PORT:?run through docker/e2e-multi.sh}
+      --log-dir /var/lib/lattice/logs
+    volumes:
+      - ${LATTICE_TARGET_DIR:?run through docker/e2e-multi.sh}:/target:ro
+      - relay2-data:/var/lib/lattice
+    networks:
+      lattice:
+        ipv4_address: ${RELAY2_IP}
+
+  worker1:
+    <<: *node
+    command: >-
+      lattice-node-entry --proc
+      latticed --data-dir /var/lib/lattice
+      run --bind ${WORKER1_IP:?run through docker/e2e-multi.sh}:${WORKER_PORT:?run through docker/e2e-multi.sh}
+    volumes:
+      - ${LATTICE_TARGET_DIR:?run through docker/e2e-multi.sh}:/target:ro
+      - worker1-data:/var/lib/lattice
+    networks:
+      lattice:
+        ipv4_address: ${WORKER1_IP}
+    depends_on:
+      - relay1
+
+  worker2:
+    <<: *node
+    command: >-
+      lattice-node-entry --proc
+      latticed --data-dir /var/lib/lattice
+      run --bind ${WORKER2_IP:?run through docker/e2e-multi.sh}:${WORKER_PORT:?run through docker/e2e-multi.sh}
+    volumes:
+      - ${LATTICE_TARGET_DIR:?run through docker/e2e-multi.sh}:/target:ro
+      - worker2-data:/var/lib/lattice
+    networks:
+      lattice:
+        ipv4_address: ${WORKER2_IP}
+    depends_on:
+      - relay2
+
+  deck1:
+    <<: *node
+    image: lattice-dev-deck-multi
+    build:
+      context: .
+      dockerfile: node.Dockerfile
+      target: deck
+      args:
+        BASE_IMAGE: ${LATTICE_BASE_IMAGE:?run through docker/e2e-multi.sh}
+    command: >-
+      lattice-node-entry --xvfb
+      lattice-deck --data-dir /var/lib/lattice
+    tmpfs:
+      - /tmp
+    volumes:
+      - ${LATTICE_TARGET_DIR:?run through docker/e2e-multi.sh}:/target:ro
+      - deck1-data:/var/lib/lattice
+      - ${CAPTURE1_DIR:?run through docker/e2e-multi.sh}:/capture
+    networks:
+      lattice:
+        ipv4_address: ${DECK1_IP:?run through docker/e2e-multi.sh}
+    depends_on:
+      - relay1
+
+  deck2:
+    <<: *node
+    image: lattice-dev-deck-multi
+    command: >-
+      lattice-node-entry --xvfb
+      lattice-deck --data-dir /var/lib/lattice
+    tmpfs:
+      - /tmp
+    volumes:
+      - ${LATTICE_TARGET_DIR:?run through docker/e2e-multi.sh}:/target:ro
+      - deck2-data:/var/lib/lattice
+      - ${CAPTURE2_DIR:?run through docker/e2e-multi.sh}:/capture
+    networks:
+      lattice:
+        ipv4_address: ${DECK2_IP:?run through docker/e2e-multi.sh}
+    depends_on:
+      - relay2
+
+volumes:
+  relay1-data:
+  relay2-data:
+  worker1-data:
+  worker2-data:
+  deck1-data:
+  deck2-data:
+
+networks:
+  lattice:
+    ipam:
+      config:
+        - subnet: ${LATTICE_SUBNET:?run through docker/e2e-multi.sh}
