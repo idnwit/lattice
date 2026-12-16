@@ -16,6 +16,7 @@ x-node: &node
   environment:
     # PAIR-15: `lattice` and the nodes resolve their data dir from here.
     LATTICE_DATA_DIR: /var/lib/lattice
+    LATTICE_ALLOW_UNPINNED: ${LATTICE_ALLOW_UNPINNED:-0}
     PATH: /target/${LATTICE_PROFILE:?run through docker/dev.sh}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 services:

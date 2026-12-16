@@ -34,7 +34,7 @@ Workflow: PR-only to `main`, rebase merge, Conventional Commits on every commit,
 | `crates/hosts/` | Reusable host runtime crates |
 | `crates/log/` | Local structured log writer, rotation, retention, and redaction plumbing |
 | `bins/` | Binaries, one crate each: the `lattice` development CLI, `lattice-relay`, `latticed`, and `lattice-deck` |
-| `docker/` | Compose development environment: relay, worker, and deck on host-built binaries; `docker/dev.sh smoke` ([architecture/17-dev-compose.md](docs/architecture/17-dev-compose.md)) |
+| `docker/` | Compose UI lab for manual agent e2e: relay, worker, and GPUI deck on host-built binaries; screenshots/interactions via `docker/dev.sh` ([architecture/17-dev-compose.md](docs/architecture/17-dev-compose.md)) |
 | `legacy/` | Frozen pre-restart implementation. Reference only, not a workspace member, not expected to compile in place |
 | `brickie.toml` | Crate graph, root level; nested `crates/*/brickie.toml` hold each composite's crates. Edit only with `brickie design` |
 | `BRICKIE.md` | Design philosophy for the crate graph: architecture as a zoomable map (OOP, KISS, DRY) |
@@ -79,6 +79,8 @@ cargo deny check bans   # greenfield bans-only guard; legacy wrapper rules moved
 ```
 
 Later, as each lands: `cargo deny check` (advisories, licenses), proptest with `PROPTEST_RNG_SEED`.
+
+Test model (`.rules/verification.md`): automated tests are Rust component/in-process simulator tests plus real-binary integration tests; keep bash minimal. Docker Compose is only the manual agent e2e UI lab (`docker/dev.sh` commands, screenshots/input under `.generated/lab/<scenario>/`), not an automated assertion lane.
 
 ## Agent notes
 

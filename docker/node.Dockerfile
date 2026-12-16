@@ -21,6 +21,7 @@ RUN export DEBIAN_FRONTEND=noninteractive \
     && apt-get install -y --no-install-recommends \
         libfontconfig1 libxkbcommon0 libxkbcommon-x11-0 \
         xvfb libvulkan1 mesa-vulkan-drivers \
+        xdotool xclip scrot \
     && rm -rf /var/lib/apt/lists/* \
     && ln -s "$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)" /usr/local/share/lvp_icd.json
 # DC-17: the Vulkan loader sees only the lavapipe ICD.

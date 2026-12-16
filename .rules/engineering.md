@@ -65,7 +65,9 @@ Base set, every crate:
 - Each spec rule that is testable gets a test. Name tests after the rule: `relay_fallback_after_two_failed_probes`.
 - Table-driven asserts print the case: `assert_eq!(got, want, "case={name}")`.
 - Unit tests inline in `#[cfg(test)] mod tests`; move to a sibling `tests.rs` past ~200 lines. Cross-crate and simulation tests go in `tests/`.
-- Network tests use in-process fakes, not real sockets to the internet.
+- Network/protocol/fault tests use in-process fakes and the loopback/memory simulator, not the internet or container topologies.
+- Automated tests are written in Rust; test/automation shell scripts stay thin wrappers with no assertions, log parsing, or scenario orchestration. Container entrypoints may use bounded readiness loops for PID 1 setup. Verification layers: `verification.md`; Docker UI lab: `docs/architecture/17-dev-compose.md`.
+- Keep each e2e test small and focused on one component behavior; prefer `cargo gc test -p ... --test <case>` over large scripts.
 - Tests are deterministic. Seed any randomness. Verification rules: `verification.md`.
 
 ## UI code
