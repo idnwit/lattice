@@ -1,5 +1,10 @@
 #![doc = include_str!("../README.md")]
 
+mod async_engine;
+pub mod async_host;
+mod async_host_impls;
+mod async_runner;
+mod async_store;
 mod bindings;
 mod convert;
 mod engine;
@@ -11,6 +16,7 @@ mod inspect;
 mod inspect_types;
 mod inspect_v1_1;
 mod inspect_v1_2;
+mod inspect_v1_3;
 mod limits;
 mod runner;
 mod runner_v1_1;
@@ -22,6 +28,12 @@ mod viewer;
 mod viewer_v1_1;
 mod viewer_v1_2;
 
+pub use async_engine::AsyncWasmEngine;
+pub use async_host::{
+    AsyncFsFile, AsyncFsHost, AsyncNetHost, AsyncTcpStream, BoxFuture, FsScopePath, RawFsProvider,
+    RawNetProvider, UnavailableAsyncFsHost, UnavailableAsyncNetHost,
+};
+pub use async_runner::{AsyncRunnerGrants, AsyncRunnerInstance, CompiledAsyncRunner};
 pub use engine::WasmEngine;
 pub use error::WasmEngineError;
 pub use host::{

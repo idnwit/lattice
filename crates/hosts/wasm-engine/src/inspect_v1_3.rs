@@ -1,0 +1,163 @@
+//! Fail-closed 1.3.0 component inspection: granted capability imports only
+//! and every required export signature (WA-2, WA-25, WR-6, WR-74).
+
+use wasmtime::Engine;
+use wasmtime::component::Component;
+use wasmtime::component::types::{ComponentInstance, ComponentItem};
+
+use lattice_wasm_runtime::{V1_3_WIT_VERSION, World};
+
+use crate::error::WasmEngineError;
+use crate::inspect::{bounded_import_name, wrong_world};
+use crate::inspect_types::{
+    import_signature_valid_v1_3, is_type_only_instance, signature_valid_v1_3,
+};
+
+/// Which 1.3.0 capability interfaces this instantiation may import.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AllowedImportsV1_3 {
+    pub(crate) world: World,
+    pub(crate) process: bool,
+    pub(crate) fs: bool,
+    pub(crate) net: bool,
+}
+
+impl AllowedImportsV1_3 {
+    pub(crate) const fn runner(grants: crate::async_runner::AsyncRunnerGrants) -> Self {
+        Self {
+            world: World::Runner,
+            process: grants.allows_process(),
+            fs: grants.allows_fs(),
+            net: grants.allows_net(),
+        }
+    }
+
+    fn interface_allowed(self, name: &str) -> bool {
+        match (self.world, name) {
+            (World::Runner, "lattice:app/process-host@1.3.0") => self.process,
+            (World::Runner, "lattice:app/fs-async-host@1.3.0") => self.fs,
+            (World::Runner, "lattice:app/net-host@1.3.0") => self.net,
+            _ => false,
+        }
+    }
+}
+
+/// Validates one compiled 1.3.0 component before instantiation.
+pub(crate) fn validate_component_v1_3(
+    engine: &Engine,
+    component: &Component,
+    allowed: AllowedImportsV1_3,
+) -> Result<(), WasmEngineError> {
+    validate_imports_v1_3(engine, component, allowed)?;
+    validate_exports_v1_3(engine, component, allowed.world)
+}
+
+fn validate_imports_v1_3(
+    engine: &Engine,
+    component: &Component,
+    allowed: AllowedImportsV1_3,
+) -> Result<(), WasmEngineError> {
+    for (name, item) in component.component_type().imports(engine) {
+        let permitted = match &item.ty {
+            ComponentItem::Type(_) => true,
+            ComponentItem::ComponentInstance(instance) => {
+                validate_import_instance(engine, name, instance, allowed)?
+            }
+            _ => false,
+        };
+        if !permitted {
+            return Err(forbidden(name));
+        }
+    }
+    Ok(())
+}
+
+fn validate_import_instance(
+    engine: &Engine,
+    name: &str,
+    instance: &ComponentInstance,
+    allowed: AllowedImportsV1_3,
+) -> Result<bool, WasmEngineError> {
+    if is_type_only_instance(engine, instance) {
+        return Ok(true);
+    }
+    if !allowed.interface_allowed(name) {
+        return Ok(false);
+    }
+    let interface = interface_short_name(name).ok_or_else(|| forbidden(name))?;
+    validate_interface_shape(engine, name, instance, allowed.world, interface)?;
+    Ok(true)
+}
+
+fn validate_interface_shape(
+    engine: &Engine,
+    name: &str,
+    instance: &ComponentInstance,
+    world: World,
+    interface: &str,
+) -> Result<(), WasmEngineError> {
+    for (export_name, item) in instance.exports(engine) {
+        match &item.ty {
+            ComponentItem::Type(_) => {}
+            ComponentItem::Resource(_) if matches!(interface, "fs-async-host" | "net-host") => {
+                // Host resources are declared as resource items inside the
+                // imported interface; their methods are checked below.
+            }
+            ComponentItem::ComponentFunc(func) => {
+                if !import_signature_valid_v1_3(interface, export_name, func) {
+                    return Err(wrong_world(
+                        world,
+                        format!("capability import `{name}` has the wrong signature"),
+                    ));
+                }
+            }
+            _ => return Err(forbidden(name)),
+        }
+    }
+    Ok(())
+}
+
+fn interface_short_name(name: &str) -> Option<&'static str> {
+    match name {
+        "lattice:app/process-host@1.3.0" => Some("process-host"),
+        "lattice:app/fs-async-host@1.3.0" => Some("fs-async-host"),
+        "lattice:app/net-host@1.3.0" => Some("net-host"),
+        _ => None,
+    }
+}
+
+fn forbidden(name: &str) -> WasmEngineError {
+    WasmEngineError::ForbiddenImport {
+        name: bounded_import_name(name),
+    }
+}
+
+fn validate_exports_v1_3(
+    engine: &Engine,
+    component: &Component,
+    world: World,
+) -> Result<(), WasmEngineError> {
+    let ty = component.component_type();
+    for required in world.required_exports_for(V1_3_WIT_VERSION) {
+        let item = ty.exports(engine).find(|(name, _)| *name == *required);
+        let Some((_, item)) = item else {
+            return Err(wrong_world(
+                world,
+                format!("required export `{required}` is missing"),
+            ));
+        };
+        let ComponentItem::ComponentFunc(func) = &item.ty else {
+            return Err(wrong_world(
+                world,
+                format!("required export `{required}` is not a function"),
+            ));
+        };
+        if !signature_valid_v1_3(world, required, func) {
+            return Err(wrong_world(
+                world,
+                format!("required export `{required}` has the wrong signature"),
+            ));
+        }
+    }
+    Ok(())
+}
