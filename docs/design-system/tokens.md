@@ -70,13 +70,14 @@ Modified setting: no state hue. A 2px `fg/muted` left bar and the text `modified
 | `heading` | Inter 14/20 600 | Panel headings |
 | `body` | Inter 13/18 400 | Default UI text |
 | `label` | Inter 11/16 600, +0.08em, uppercase | Section labels (`CHANGES`) |
-| `mono/term` | JetBrains Mono 13/20 400 | Terminal |
-| `mono/ui` | JetBrains Mono 12/16 500 | Paths, worker names, tabs |
-| `mono/meta` | JetBrains Mono 11/14 400, `fg/dim` | Hashes, latency, durations |
+| `mono/term` | OpenMono Nerd 13/20 400 | Terminal |
+| `mono/ui` | OpenMono Nerd 12/16 500 | Paths, worker names, tabs |
+| `mono/meta` | OpenMono Nerd 11/14 400, `fg/dim` | Hashes, latency, durations |
 
 - **Inter**: chrome, labels, panels. Tabular numerals on.
-- **JetBrains Mono**: terminal, paths, hashes, keys — anything a user might copy.
-- The `mono` stack falls back to **Symbols Nerd Font Mono** for the Private Use Area icons shell prompts draw; one icon takes one cell. Both fonts ship inside the app (legacy: `legacy/crates/hosts/deck-ui/fonts/`). TBD: where does the GPUI deck bundle them? Canvas: Foundations › Terminal specimen.
+- **OpenMono Nerd**: terminal, paths, hashes, keys — anything a user might copy.
+- Every OpenMono Nerd glyph takes one cell, including arrows and Private Use Area Nerd Font icons.
+- The deck bundles the TTF files at [`crates/hosts/deck-gpui/assets/fonts/openmono-nerd/`](../../crates/hosts/deck-gpui/assets/fonts/openmono-nerd/): SIL OFL 1.1, plus per-icon-set licenses (see `NERD-FONTS.md`). Canvas: Foundations › Terminal specimen.
 
 ## Spacing (4px grid)
 

@@ -1,9 +1,9 @@
 # Architecture — Lattice platform
 
-Status: legacy reference (pre-greenfield), except where noted below.
+Status: historical pre-greenfield design reference, except where noted below.
 Owns: system layering, component boundaries, cross-cutting principles.
 
-> **Read this first.** Documents 01–16 and [decisions.md](decisions.md) are **pre-greenfield legacy reference**: they describe the archived implementation design and are **not normative**. The normative contracts live in [../specs/](../specs/); where a legacy document conflicts with the specs, the specs win. The only active greenfield architecture document here is [17-dev-compose.md](17-dev-compose.md). Exception: D67 in [decisions.md](decisions.md) (GPUI deck renderer) is a current owner decision from 2026-12-13, and the D67-derived GPUI statements in [05-deck.md](05-deck.md), [06-apps.md](06-apps.md), and [10-netcore.md](10-netcore.md) are current too.
+> **Read this first.** Documents 01–16 and [decisions.md](decisions.md) are **historical pre-greenfield design reference**: they describe the archived implementation design and are **not normative**. The normative contracts live in [../specs/](../specs/); where an archived document conflicts with the specs, the specs win. The only active greenfield architecture document here is [17-dev-compose.md](17-dev-compose.md). Exception: D67 in [decisions.md](decisions.md) (GPUI deck renderer) is a current owner decision from 2026-12-13, and the D67-derived GPUI statements in [05-deck.md](05-deck.md), [06-apps.md](06-apps.md), and [10-netcore.md](10-netcore.md) are current too.
 
 ## Summary
 
@@ -63,7 +63,7 @@ Active greenfield architecture:
 |---|---|---|
 | 17 | [dev-compose.md](17-dev-compose.md) | Greenfield Docker Compose development topology for relay, worker, and Linux deck harness |
 
-Legacy reference (pre-greenfield, not normative — [../specs/](../specs/) win on conflict):
+Historical pre-greenfield design reference (not normative — [../specs/](../specs/) win on conflict):
 
 | # | Doc | Owns |
 |---|---|---|

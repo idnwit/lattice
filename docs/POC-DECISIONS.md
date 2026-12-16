@@ -320,7 +320,7 @@ Decision: TBD
 
 ## Documentation cleanup required independent of answers
 
-1. Mark stale legacy architecture documents clearly or port the still-valid decisions into current specs.
+1. Resolved: the archived pre-greenfield architecture documents are marked non-normative historical reference; still-valid decisions move into current specs as milestones land.
 2. Remove or fix references to deleted `docs/specs/features/*` documents.
 3. Reconcile architecture decision D66 with the system-model pairing contract.
 4. Align active contract crates with the current specs as implementation reaches them.

@@ -19,7 +19,7 @@ Token names refer to [tokens.md](tokens.md).
 
 ## Key / chord (`kbd`)
 
-JetBrains Mono 11px, `bg/2`, 1px `line/strong` border with 2px bottom, `r/3`, padding 1×6px.
+OpenMono Nerd 11px, `bg/2`, 1px `line/strong` border with 2px bottom, `r/3`, padding 1×6px.
 
 ## Input
 

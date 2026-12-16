@@ -81,6 +81,9 @@ fn start_deck(args: Args, data_dir: PathBuf) -> Result<(), DeckError> {
     );
     let (window_failure, failed_window) = sync_channel::<String>(1);
     gpui_platform::application().run(move |cx| {
+        if let Err(error) = lattice_deck_gpui::fonts::register_fonts(cx.text_system()) {
+            tracing::error!(error = %error, "bundled OpenMono Nerd fonts failed to load");
+        }
         let host = host::start(deck, cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(

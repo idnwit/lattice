@@ -7,7 +7,7 @@ A peer-to-peer terminal for engineers who live in the shell.
 - Nodes talk end-to-end encrypted over QUIC, relay first, then direct.
 - Features are WASM apps. Layouts are data.
 
-> Early stage: specs lead, code follows. The previous implementation is frozen in [`legacy/`](legacy/) as reference code and is not part of the Rust workspace.
+> Early stage: specs lead, code follows.
 
 ## Current workspace
 
@@ -25,7 +25,7 @@ The active workspace contains the greenfield implementation across:
 | Area | Start here |
 |---|---|
 | Specs | [docs/specs/](docs/specs/) |
-| Legacy design reference plus active greenfield notes | [docs/architecture/](docs/architecture/) |
+| Historical pre-greenfield design reference plus active greenfield notes | [docs/architecture/](docs/architecture/) |
 | Design system | [docs/design-system/](docs/design-system/) |
 | Working rules | [AGENTS.md](AGENTS.md), [.rules/](.rules/) |
 

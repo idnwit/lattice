@@ -1,6 +1,6 @@
 # 05 — Deck
 
-Status: legacy reference (pre-greenfield) — archived design reference, not normative. Where this doc conflicts with [../specs/](../specs/), the specs win. Former status: draft
+Status: historical pre-greenfield design reference — archived design reference, not normative. Where this doc conflicts with [../specs/](../specs/), the specs win. Former status: draft
 Owns: deck core, UI layer, platform targets.
 
 ## Summary
@@ -45,7 +45,7 @@ flowchart TD
 8. The deck ingests a fixture `/workspace` that places the demo instance; `/instances` and instance state are synced for real.
 9. A closed connection sets the worker link to `offline`.
 
-Legacy NSH structure (historical):
+Historical NSH structure:
 
 ```
 lattice-deck (bin)                 thin NSH shell: window, wiring, live links (historical)
@@ -66,7 +66,7 @@ later in deck core
  └─ view-tree interpreter          view-tree nodes → lattice-deck-ui components
 ```
 
-The tree above is the legacy NSH structure. The GPUI adapter lives in `lattice-deck-gpui` (D67 › Open points).
+The tree above is the historical NSH structure. The GPUI adapter lives in `lattice-deck-gpui` (D67 › Open points).
 
 Components take props (plain structs) and report events through closures. They read no global state, fixtures, or network, and no name is app-specific (`styled_lines` serves terminals, logs, and diffs). The deck composes the shell from them; the view-tree interpreter (`lattice-deck`, `interp`) draws each pane from its viewer's tree. M1 PoC: the deck runs viewers itself (`link`); TBD: move the app host and layout engine to `lattice-deck-core`.
 
@@ -74,8 +74,8 @@ Components take props (plain structs) and report events through closures. They r
 
 1. **Pure Rust only.** No JS, no TS.
 2. **Terminal**: the deck receives the parsed terminal state (screen, scrollback), not PTY bytes (06-apps.md › Sync to viewers). It draws styled rows (`styled_lines`). Key input goes out as the `input` action. TBD: does the GPUI adapter draw terminal rows itself, and at what throughput?
-3. **Theme**: map `tokens.json` into the GPUI adapter's styles (colors, Inter / JetBrains Mono, spacing, radii). Dark only in v1.
-4. **UI library** (historical NSH; `lattice-deck-ui` was removed in R4): `lattice-deck-ui` held every component (tokens, buttons, tabs, pane header, styled lines, inputs, panels) and the desktop and mobile layouts. Its source stays under `legacy/` for reference. App crates never depended on a UI library: viewers are WASM and emit view trees.
+3. **Theme**: map `tokens.json` into the GPUI adapter's styles (colors, Inter / OpenMono Nerd, spacing, radii). Dark only in v1.
+4. **UI library** (historical NSH; `lattice-deck-ui` was removed in R4): `lattice-deck-ui` held every component (tokens, buttons, tabs, pane header, styled lines, inputs, panels) and the desktop and mobile layouts. Its source is removed from the active workspace. App crates never depended on a UI library: viewers are WASM and emit view trees.
 5. **All feature UI comes from apps**: viewers are WASM from the M1 PoC (D42) and emit our view tree; the GPUI adapter maps it to GPUI elements (D67).
 6. Native look differs per platform. Tokens apply; pixels may not match the canvas exactly.
 
@@ -86,7 +86,7 @@ Components take props (plain structs) and report events through closures. They r
 - Vocabulary v0 (`lattice_app::view::Widget`): `Column` and `Row` (gap as a token step, grow), `Text` (text, tone), `Lines` (monospace rows of runs, cursor), `Terminal` (rows that take the keyboard), `Button`, `Input` (one line, submits and clears).
 - A run has a tone, an optional background tone, and bold, dim, italic, underline. Tones are token roles, except `Rgb`: a color the app's data names (256-color and true-color terminal output), drawn as given.
 - Events v0: `Press` (button), `Submit(text)` (input), `Key` (terminal; key name and modifiers), `Resize{cols, rows}` (terminal: the cells that fit its box, on first layout, a split, or a window resize).
-- Rows keep a monospace grid, as iTerm draws them: a Private Use Area glyph (prompt icons, from the bundled Symbols Nerd Font Mono) takes one cell, a wide glyph (CJK, emoji) two, any other non-ASCII glyph one; combining marks stay with their base.
+- Rows keep a monospace grid, as iTerm draws them: a Private Use Area glyph (prompt icons, from the bundled OpenMono Nerd) takes one cell, a wide glyph (CJK, emoji) two, any other non-ASCII glyph one; combining marks stay with their base.
 - The interpreter makes elements again only when the tree's shape changes (keys, parents, widget kinds, container props); other props update in place, so focus and drafts survive state updates.
 - The vocabulary is a versioned API: enums only grow at the end (postcard tags). Planned: list, table, markdown, diff, toggle, chart, image.
 - Terminal size: the interpreter measures the terminal's box and an invisible sample row (`cell_probe`), then sends `Resize`; the terminal viewer sends `resize` when it differs from the state.

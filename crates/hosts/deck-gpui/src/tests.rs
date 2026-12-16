@@ -846,6 +846,10 @@ fn headless_capture() {
             std::sync::Arc::new(()),
             gpui_platform::current_headless_renderer,
         );
+        cx.update(|cx| {
+            crate::fonts::register_fonts(cx.text_system())
+                .expect("bundled OpenMono Nerd fonts load");
+        });
         let sink: crate::InputSink = Rc::new(|_, _| SinkReply {
             delivery: Delivery::Accepted,
             frame: None,

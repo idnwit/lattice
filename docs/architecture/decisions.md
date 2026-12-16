@@ -1,6 +1,6 @@
 # Decisions
 
-Status: legacy reference (pre-greenfield) — archived design reference, not normative. Where this doc conflicts with [../specs/](../specs/), the specs win.
+Status: historical pre-greenfield design reference — archived design reference, not normative. Where this doc conflicts with [../specs/](../specs/), the specs win.
 Exception: D67 (GPUI deck renderer, 2026-12-13) is a current owner decision for the greenfield deck.
 
 Status per entry: `proposed` (needs owner OK) · `accepted` (owner agreed) · `rejected`.

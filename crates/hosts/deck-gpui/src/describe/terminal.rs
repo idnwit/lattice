@@ -19,11 +19,10 @@ use crate::tokens::{ANSI, color, typo};
 /// Default terminal font size in points (ST-35).
 pub(crate) const DEFAULT_TERMINAL_FONT_SIZE: u32 = 13;
 
-// TBD: fonts are not bundled yet and tokens.json has no monospace advance-width
-// token. The cell width of 0.6 em assumes JetBrains Mono's advance and is
-// terminal cell measurement derived from the protocol font size, not a design
-// token.
-/// Monospace advance width in ems.
+// tokens.json has no monospace advance-width token. OpenMono Nerd normal
+// glyphs advance 600 of 1000 em, so the cell width of 0.6 em is terminal cell
+// measurement derived from the protocol font size, not a design token.
+/// Monospace advance width in ems (OpenMono Nerd normal cell, 600/1000 em).
 const MONO_ADVANCE_RATIO: f32 = 0.6;
 
 /// Derived monospace cell box, in points.

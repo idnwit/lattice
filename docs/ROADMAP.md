@@ -4,7 +4,7 @@ Status: draft
 Owns: build order, milestone scope, and exit criteria.
 Behavior lives in [specs/](specs/); implementation design lives in [architecture/](architecture/).
 
-This roadmap replaces the pre-greenfield M1–M4 plan. The old implementation plan is archived in [../legacy/ROADMAP.md](../legacy/ROADMAP.md).
+This roadmap replaces the pre-greenfield M1–M4 plan, which remains in git history.
 
 ## Milestones
 
@@ -41,10 +41,9 @@ R9, R7, and R8 each depend on R6; their order among themselves is priority, not 
 1. Build bottom-up: contracts, sans-IO cores, adapters, composition roots, then apps.
 2. Keep important protocol decisions out of I/O adapters.
 3. Prove each milestone with an end-to-end test before expanding scope.
-4. Treat `legacy/` as reference material, not as a compatibility constraint.
-5. Keep platform capabilities in the lowest layer that can own them.
-6. Do not build app-specific features before their platform dependencies.
-7. Do not code past a missing or contradictory spec; write or fix the spec first.
+4. Keep platform capabilities in the lowest layer that can own them.
+5. Do not build app-specific features before their platform dependencies.
+6. Do not code past a missing or contradictory spec; write or fix the spec first.
 
 ## R1 — Transport platform
 
