@@ -103,6 +103,17 @@ pub(crate) fn engine_compile() -> CompileViewer {
     Arc::new(
         move |module: &[u8], manifest: &Manifest, built_in_trusted: bool| {
             let api = manifest.api_version();
+            if manifest.uses_v1_2_layout() {
+                let snapshot = SettingsSnapshot::from_defaults(manifest.settings())
+                    .ok()?
+                    .encode();
+                let grants = ViewerGrants::from_manifest(api.major, api.minor, built_in_trusted);
+                let viewer = engine.compile_viewer_v1_2(module, grants).ok()?;
+                let factory =
+                    HostedViewerFactory::new_v1_2(viewer, snapshot, Arc::new(UnavailableEffects))
+                        .ok()?;
+                return Some(Arc::new(factory) as SendViewerFactory);
+            }
             if manifest.uses_v1_1_layout() {
                 let snapshot = SettingsSnapshot::from_defaults(manifest.settings())
                     .ok()?

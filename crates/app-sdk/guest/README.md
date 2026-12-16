@@ -80,6 +80,9 @@ every 1.1.0 export unchanged. Export with [`export_runner_v1_2!`] /
 [`export_viewer_v1_2!`] (aliases [`export_runner_1_2!`] /
 [`export_viewer_1_2!`]). [`fs_host`] exposes the typed `Entry`, `EntryKind`,
 `DirListing`, and `FsError` mirror and `read_dir`, `stat`, `read_text`.
+The internal 1.2.0 bindings use their own WIT copy with renamed worlds
+`viewer-guest-v12` and `runner-guest-v12`; component interface and export
+names remain exact.
 The internal 1.1.0 bindings use a copy of the normative WIT whose worlds are
 renamed only in the world declarations (`viewer-guest`, `runner-guest`) so
 wit-bindgen's exported macro names do not collide with the 1.0.0 worlds;

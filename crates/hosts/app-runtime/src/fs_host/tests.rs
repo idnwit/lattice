@@ -194,3 +194,132 @@ fn symlink_escape_and_root_swap_are_denied() {
     assert_eq!(swapped.read_text(&rel("a.txt")), Err(FsError::Denied));
     assert_eq!(swapped.read_dir(&rel("")), Err(FsError::Denied));
 }
+
+#[cfg(unix)]
+#[test]
+fn symlink_resolution_checks_root_and_resolved_resource_prefix() {
+    use std::os::unix::fs::symlink;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::create_dir(root.join("src")).expect("mkdir");
+    std::fs::write(root.join("secret.txt"), b"secret").expect("write");
+    std::fs::write(root.join("src/ok.txt"), b"ok").expect("write");
+    std::fs::write(root.join("src/file.txt"), b"file").expect("write");
+    symlink("..", root.join("src/escape")).expect("escape symlink");
+    symlink("../../outside-missing", root.join("src/dangling_escape")).expect("dangling");
+    symlink(
+        "/nonexistent/lattice-fs-dangling",
+        root.join("src/dangling_abs"),
+    )
+    .expect("absolute");
+    symlink("ok.txt", root.join("src/link_ok")).expect("in-prefix link");
+    symlink("loop_b", root.join("src/loop_a")).expect("loop a");
+    symlink("loop_a", root.join("src/loop_b")).expect("loop b");
+    symlink("src/file.txt", root.join("back")).expect("root back link");
+    symlink("../back", root.join("src/prefix_exit")).expect("prefix exit link");
+    let outside = tempfile::tempdir().expect("outside");
+    symlink(root.join("src/file.txt"), outside.path().join("back")).expect("outside back");
+    symlink(outside.path(), root.join("src/exit_dir")).expect("exit dir link");
+    let fs = host(root, &["project:src"], Vec::new());
+    assert_eq!(
+        fs.read_text(&rel("src/link_ok"))
+            .expect("in-prefix link allowed"),
+        "ok"
+    );
+    for (name, got) in [
+        (
+            "escape-secret",
+            fs.read_text(&rel("src/escape/secret.txt")).err(),
+        ),
+        ("escape-stat", fs.stat(&rel("src/escape/secret.txt")).err()),
+        ("escape-dir", fs.read_dir(&rel("src/escape")).err()),
+        (
+            "dangling-relative",
+            fs.read_text(&rel("src/dangling_escape")).err(),
+        ),
+        (
+            "dangling-absolute",
+            fs.read_text(&rel("src/dangling_abs")).err(),
+        ),
+        ("prefix-exit", fs.read_text(&rel("src/prefix_exit")).err()),
+        ("symlink-loop", fs.read_text(&rel("src/loop_a")).err()),
+        (
+            "root-exit-reenter",
+            fs.read_text(&rel("src/exit_dir/back")).err(),
+        ),
+    ] {
+        assert_eq!(got, Some(FsError::Denied), "case={name}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn denied_objects_recheck_existence_and_resolution_per_call() {
+    use std::os::unix::fs::symlink;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = canonical(dir.path());
+    let candidate = root.join(".ssh");
+    assert!(!candidate.exists(), "case=absent-at-startup");
+    let fs = ProjectFsHost::new(
+        Some(root.clone()),
+        prefixes(&["project:"]),
+        vec![candidate.clone()],
+    );
+    std::fs::create_dir(root.join("real")).expect("mkdir");
+    std::fs::write(root.join("real/secret"), b"secret").expect("write");
+    symlink("real", &candidate).expect("create .ssh after startup");
+    assert_eq!(
+        fs.read_text(&rel("real/secret")),
+        Err(FsError::Denied),
+        "case=dynamic-canonical-target"
+    );
+    assert_eq!(
+        fs.read_text(&rel(".ssh/secret")),
+        Err(FsError::Denied),
+        "case=dynamic-raw-path"
+    );
+    assert_eq!(fs.read_dir(&rel("real")), Err(FsError::Denied));
+}
+
+#[cfg(unix)]
+#[test]
+fn unsupported_kinds_are_omitted_and_stat_returns_io() {
+    use std::os::unix::net::UnixListener;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::write(root.join("normal.txt"), b"ok").expect("write");
+    let _listener = UnixListener::bind(root.join("sock")).expect("bind unix socket");
+    let fifo = root.join("fifo");
+    let status = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("run mkfifo");
+    assert!(status.success(), "case=mkfifo");
+    let fs = host(root, &["project:"], Vec::new());
+    let listing = fs.read_dir(&rel("")).expect("list root");
+    let names: Vec<&str> = listing.entries().iter().map(|entry| entry.name()).collect();
+    assert_eq!(names, ["normal.txt"], "case=omitted unsupported entries");
+    assert_eq!(fs.stat(&rel("sock")), Err(FsError::Io), "case=socket stat");
+    assert_eq!(fs.stat(&rel("fifo")), Err(FsError::Io), "case=fifo stat");
+}
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_entry_names_are_omitted() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    assert_eq!(
+        super::listing_entry_name(std::ffi::OsStr::new("normal.txt")),
+        Some("normal.txt".to_owned()),
+        "case=utf8"
+    );
+    assert_eq!(
+        super::listing_entry_name(&OsString::from_vec(vec![b'b', 0xff])),
+        None,
+        "case=non-utf8"
+    );
+}

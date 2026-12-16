@@ -112,7 +112,7 @@ WR-47 of [15-wasm-runtime.md](15-wasm-runtime.md) keeps one intent call in fligh
 - WH-74: `fs-host` reads are synchronous, read-only, and unrecorded; `query` executes reads directly, and its discard transaction still discards only process effects per WH-65 and WH-70.
 - WH-75: The worker FS port enforces declared `fs-read` resource prefixes, the bound project root, FS-28 and FS-29 denials, and symlink and root-swap confinement on every call, returning `denied` on refusal.
 - WH-76: The worker FS port returns entries sorted by `name` with `truncated` at `DIR_LISTING_MAX_ENTRIES`, and fails `read-text` with `too-large` above `TEXT_READ_MAX_BYTES`.
-- WH-77: The engine maps an over-bound host read-text result to `too-large` and a malformed or over-bound host listing to `io` before returning it to the guest.
+- WH-77: The engine maps an over-bound host read-text result to `too-large`, while typed host listings are bounded and ordered by construction.
 - WH-78: An `fs-host` error is returned to the guest as a typed `fs-error` result and never charges the runner failure count or triggers recovery.
 
 ## Open questions

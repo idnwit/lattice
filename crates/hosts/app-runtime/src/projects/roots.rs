@@ -5,8 +5,9 @@
 use std::path::{Path, PathBuf};
 
 /// The resolved worker roots: every entry canonicalized in the FS-8 way
-/// at startup (FSR-2, FSR-3), plus the canonical denied objects of FS-28
-/// — the Lattice data directory and `~/.ssh` — which no root ever opens.
+/// at startup (FSR-2, FSR-3), plus the denied-object sources of FS-28 —
+/// the Lattice data directory and `~/.ssh` — re-resolved per check by the
+/// project and filesystem paths.
 ///
 /// Containment uses the resolved objects, never bare textual comparison
 /// (FS-29): a folder is inside when its canonical form equals a canonical
@@ -24,7 +25,7 @@ impl ProjectRoots {
         Self { roots, denied }
     }
 
-    /// The canonical denied objects of FS-28.
+    /// The denied-object source paths of FS-28, re-resolved per check.
     #[must_use]
     pub(crate) fn denied(&self) -> &[PathBuf] {
         &self.denied
@@ -35,6 +36,11 @@ impl ProjectRoots {
     pub(crate) fn allows(&self, canonical: &str) -> bool {
         let folder = Path::new(canonical);
         self.roots.iter().any(|root| folder.starts_with(root))
-            && !self.denied.iter().any(|denied| folder.starts_with(denied))
+            && !self.denied.iter().any(|denied| {
+                folder.starts_with(denied)
+                    || denied
+                        .canonicalize()
+                        .is_ok_and(|resolved| folder.starts_with(&resolved))
+            })
     }
 }

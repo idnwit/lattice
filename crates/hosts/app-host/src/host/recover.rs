@@ -29,11 +29,21 @@ impl AppHost {
             self.recover_process_instance(iid);
             return;
         }
+        let Some(valid) = InstanceId::new(iid) else {
+            return;
+        };
         loop {
             let Some(attempt) = self.recovery_attempt(iid) else {
                 return;
             };
-            let mut runner = match attempt.package.runner_factory.instantiate_runner() {
+            let instantiated = {
+                let context = self.runner_context(&valid, iid, None);
+                attempt
+                    .package
+                    .runner_factory
+                    .instantiate_runner_with(&context)
+            };
+            let mut runner = match instantiated {
                 Ok(runner) => runner,
                 Err(error) => {
                     self.host_error = Some(AppHostError::Runner(error));

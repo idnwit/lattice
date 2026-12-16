@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use lattice_app_package::{PackageError, SettingsSnapshot};
-use lattice_wasm_engine::{CompiledViewerV1_1, ViewerHost, WasmEngineError};
+use lattice_wasm_engine::{CompiledViewerV1_1, CompiledViewerV1_2, ViewerHost, WasmEngineError};
 use lattice_wasm_runtime::{EffectCall, parse_effect_call};
 
 use crate::viewer::{ViewerDriver, ViewerFactory};
@@ -109,10 +109,15 @@ impl ViewerHost for DeckViewerHost {
     }
 }
 
-/// Factory of 1.1.0 viewer instances sharing one compiled artifact, one
-/// validated package settings snapshot, and one effect dispatcher.
+enum CompiledViewerKind {
+    V1_1(CompiledViewerV1_1),
+    V1_2(CompiledViewerV1_2),
+}
+
+/// Factory of 1.1.0 or 1.2.0 viewer instances sharing one compiled artifact,
+/// one validated package settings snapshot, and one effect dispatcher.
 pub struct HostedViewerFactory {
-    compiled: CompiledViewerV1_1,
+    compiled: CompiledViewerKind,
     settings_snapshot: Vec<u8>,
     effects: Arc<dyn EffectDispatcher>,
 }
@@ -136,6 +141,36 @@ impl HostedViewerFactory {
         settings_snapshot: Vec<u8>,
         effects: Arc<dyn EffectDispatcher>,
     ) -> Result<Self, PackageError> {
+        Self::with_compiled(
+            CompiledViewerKind::V1_1(compiled),
+            settings_snapshot,
+            effects,
+        )
+    }
+
+    /// Builds one factory over a compiled 1.2.0 viewer.
+    ///
+    /// # Errors
+    ///
+    /// Any [`SettingsSnapshot::decode`] validation error for the supplied
+    /// snapshot bytes.
+    pub fn new_v1_2(
+        compiled: CompiledViewerV1_2,
+        settings_snapshot: Vec<u8>,
+        effects: Arc<dyn EffectDispatcher>,
+    ) -> Result<Self, PackageError> {
+        Self::with_compiled(
+            CompiledViewerKind::V1_2(compiled),
+            settings_snapshot,
+            effects,
+        )
+    }
+
+    fn with_compiled(
+        compiled: CompiledViewerKind,
+        settings_snapshot: Vec<u8>,
+        effects: Arc<dyn EffectDispatcher>,
+    ) -> Result<Self, PackageError> {
         let snapshot = SettingsSnapshot::decode(&settings_snapshot)?;
         Ok(Self {
             compiled,
@@ -155,7 +190,15 @@ impl ViewerFactory for HostedViewerFactory {
         let host =
             DeckViewerHost::try_new(self.settings_snapshot.clone(), Arc::clone(&self.effects))
                 .map_err(|_| WasmEngineError::Engine)?;
-        let instance = self.compiled.instantiate(host)?;
-        Ok(Box::new(instance))
+        match &self.compiled {
+            CompiledViewerKind::V1_1(compiled) => {
+                let instance = compiled.instantiate(host)?;
+                Ok(Box::new(instance))
+            }
+            CompiledViewerKind::V1_2(compiled) => {
+                let instance = compiled.instantiate(host)?;
+                Ok(Box::new(instance))
+            }
+        }
     }
 }
