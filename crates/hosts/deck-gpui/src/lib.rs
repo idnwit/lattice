@@ -3,6 +3,7 @@
 mod describe;
 #[cfg(test)]
 mod fixtures;
+pub mod fonts;
 mod render;
 pub mod tokens;
 mod view;

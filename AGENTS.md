@@ -19,7 +19,7 @@ Workflow: PR-only to `main`, rebase merge, Conventional Commits on every commit,
 |---|---|
 | `docs/README.md` | Docs index |
 | `docs/ROADMAP.md` | Milestones R1–R9, scope, exit criteria |
-| `docs/architecture/` | Platform design reference from the legacy implementation; transport restart decisions are not yet promoted here |
+| `docs/architecture/` | Historical pre-greenfield design reference plus active greenfield notes; transport restart decisions are not yet promoted here |
 | `docs/specs/` | Normative contracts: `core/`, `app_sdk/`, `apps/`, `ui/`, and `operations/` |
 | `docs/specs/ui/` | User-facing screens, flows, interactions, states, copy, and chords |
 | `docs/design-system/` | Lattice design system: tokens, components, patterns |
@@ -35,7 +35,6 @@ Workflow: PR-only to `main`, rebase merge, Conventional Commits on every commit,
 | `crates/log/` | Local structured log writer, rotation, retention, and redaction plumbing |
 | `bins/` | Binaries, one crate each: the `lattice` development CLI, `lattice-relay`, `latticed`, and `lattice-deck` |
 | `docker/` | Compose UI lab for manual agent e2e: relay, worker, and GPUI deck on host-built binaries; screenshots/interactions via `docker/dev.sh` ([architecture/17-dev-compose.md](docs/architecture/17-dev-compose.md)) |
-| `legacy/` | Frozen pre-restart implementation. Reference only, not a workspace member, not expected to compile in place |
 | `brickie.toml` | Crate graph, root level; nested `crates/*/brickie.toml` hold each composite's crates. Edit only with `brickie design` |
 | `BRICKIE.md` | Design philosophy for the crate graph: architecture as a zoomable map (OOP, KISS, DRY) |
 
@@ -74,8 +73,7 @@ On Linux the workspace gates need the GPUI system libraries for the `bins/deck` 
 
 ```sh
 brickie check --measure --format short
-cargo deny check bans   # greenfield bans-only guard; legacy wrapper rules moved with legacy/deny.toml
-# Legacy proc/budget/release checks live in legacy/scripts and do not apply to the greenfield skeleton.
+cargo deny check bans   # greenfield bans-only guard
 ```
 
 Later, as each lands: `cargo deny check` (advisories, licenses), proptest with `PROPTEST_RNG_SEED`.
@@ -84,7 +82,6 @@ Test model (`.rules/verification.md`): automated tests are Rust component/in-pro
 
 ## Agent notes
 
-- Nested `AGENTS.md` files under `legacy/` apply only when reading or adapting that legacy code.
 - Scratch output goes to `.generated/<slug>/` (gitignored). Delete it when done.
 - Git worktrees (e.g. `.claude/worktrees/`, gitignored) are temporary. When the work in one is merged or cherry-picked, remove it: check `git -C <path> status` is clean and `git cherry <target> <branch>` shows nothing unpicked, then `git worktree remove <path>`, `git worktree prune`, and `git branch -D <branch>`. Never leave a finished worktree or its branch behind.
 

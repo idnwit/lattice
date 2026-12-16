@@ -2,7 +2,7 @@
 
 Crate layering, forbidden edges, ownership, and size budgets. `brickie.toml` and nested `crates/*/brickie.toml` own the concrete crate graph. This file owns the principles behind that graph.
 
-The legacy implementation under `legacy/` is reference material only. Legacy crate names, budgets, scripts, and architecture documents do not describe the active greenfield workspace unless explicitly ported here.
+The archived pre-greenfield design documents under `docs/architecture/` are historical reference only. Their crate names, budgets, scripts, and architecture documents do not describe the active greenfield workspace unless explicitly ported here.
 
 ## Prime directive
 
@@ -93,14 +93,14 @@ Enforced by clippy `disallowed_types`, `disallowed_methods`, and `await_holding_
 | File | ≤ 400 production lines, tests excluded | review; automated check TBD |
 | Cognitive complexity | ≤ 15 | brickie `[[complexity]]` |
 
-A crate that outgrows its responsibility should split by capability/mechanism rather than raise budgets silently. Legacy crate-specific line budgets moved with `legacy/` and are not active greenfield gates.
+A crate that outgrows its responsibility should split by capability/mechanism rather than raise budgets silently. Crate-specific line budgets from the archived pre-greenfield workspace are not active greenfield gates.
 
 ## Brickie
 
 Design philosophy: [BRICKIE.md](../BRICKIE.md). Run `brickie llms.txt` for exact syntax.
 
 - Never hand-edit an established `brickie.toml`. Change it only through `brickie design`.
-- Exception: the initial greenfield bootstrap graph may be created manually once because the legacy graph was removed with the legacy workspace. After that bootstrap, use `brickie design`.
+- Exception: the initial greenfield bootstrap graph may be created manually once because the previous graph was removed with the pre-greenfield workspace. After that bootstrap, use `brickie design`.
 - Run `brickie design show` before every design edit. Never reuse a remembered base.
 - A topology change needs a design draft and user approval before code.
 - Every `[[link]]` carries a reason.

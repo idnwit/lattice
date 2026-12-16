@@ -35,7 +35,7 @@ TBD: what are the app ids for the built-ins beyond `dev.lattice.terminal` and `d
 
 ## Sources
 
-1. App model, state, interface, manifest, lifecycle (legacy implementation-design reference; the specs here are normative): [../../architecture/06-apps.md](../../architecture/06-apps.md).
+1. App model, state, interface, manifest, lifecycle (historical pre-greenfield design reference; the specs here are normative): [../../architecture/06-apps.md](../../architecture/06-apps.md).
 2. Capability contracts (`dev.lattice.fs`, `dev.lattice.ports`, `dev.lattice.deck.ports`, `dev.lattice.kv`): [../app_sdk/](../app_sdk/).
 3. Product interaction contracts: `docs/specs/ui/`.
 

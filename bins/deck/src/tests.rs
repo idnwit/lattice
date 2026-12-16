@@ -1215,6 +1215,10 @@ fn headless_capture() {
         Arc::new(()),
         gpui_platform::current_headless_renderer,
     );
+    cx.update(|cx| {
+        lattice_deck_gpui::fonts::register_fonts(cx.text_system())
+            .expect("bundled OpenMono Nerd fonts load");
+    });
     let (deck, probe) = connect();
     let host = cx.update(|cx| host::start(deck, cx));
     let window = cx

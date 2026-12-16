@@ -14,7 +14,7 @@ app crate
 1. Core specs own transport, sync, and identity; this layer owns only contracts exposed to app code.
 2. Runner state syncs to viewers per [../core/04-sync-protocol.md](../core/04-sync-protocol.md); viewer intent travels as rpc per [../core/03-rpc.md](../core/03-rpc.md).
 3. Built-in apps compose these contracts; they do not define new platform primitives.
-4. Implementation mechanics stay in [../../architecture/](../../architecture/) (legacy implementation-design reference; the specs here are normative).
+4. Implementation mechanics stay in [../../architecture/](../../architecture/) (historical pre-greenfield design reference; the specs here are normative).
 
 ## Contracts
 

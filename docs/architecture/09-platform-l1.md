@@ -1,6 +1,6 @@
 # 09 — Platform layer 1
 
-Status: legacy reference (pre-greenfield) — archived design reference, not normative. Where this doc conflicts with [../specs/](../specs/), the specs win. Former status: draft
+Status: historical pre-greenfield design reference — archived design reference, not normative. Where this doc conflicts with [../specs/](../specs/), the specs win. Former status: draft
 Owns: the layer-1 crate map, skeleton status, contract tests, and open TBDs that block implementation.
 
 ## Summary
@@ -41,7 +41,7 @@ Contract tests are `#[ignore = "contract: …"]`. Implementing a body un-ignores
 | `latticed-proc` | bin (frozen) | implemented, tested (end-to-end daemon test, in-place upgrade test) | 04-worker, 14-proc-state |
 | `latticed` | bin | implemented (ships no app; WASM package loader and cache) | 04-worker, 06-apps |
 | `lattice-relay` | bin | implemented, tested (UDP loop over `RelayEngine`, localhost exchange test) | 08-infrastructure |
-| `lattice-deck-ui` | ui | historical NSH; removed in R4 (D67), source under `legacy/` | 05-deck, design-system, specs/03-sessions |
+| `lattice-deck-ui` | ui | historical NSH; removed in R4 (D67) | 05-deck, design-system, specs/03-sessions |
 | `lattice-deck` | bin | M1 PoC shell (tabs, splits, `+` menu, app picker, close confirmation, mobile pager); WASM viewers and the view-tree interpreter; links no app crate | 05-deck, specs/03-sessions |
 | `lattice` | bin | implemented (`pair`, `config`; requests over the control socket) | specs/01-pairing, specs/10-settings, specs/11-control-socket |
 
@@ -67,7 +67,7 @@ Restore check: stop `latticed` and start it again. Shells keep running; instance
 
 A deck that disconnects leaves its instances running (persistent by design). On each link-up the deck reattaches them: every instance in `worker/apps` that no pane shows opens in a new tab, in `iid` order ([specs/features/workspaces-sessions.md](../specs/features/workspaces-sessions.md) › Reattach). The user closes a stale one with `⌘W`, as any other pane.
 
-Historical run targets (legacy NSH deck, superseded by D67). The GPUI deck replaces these commands. TBD: the GPUI deck's run, gallery, and iOS simulator commands.
+Historical run targets (NSH deck, superseded by D67). The GPUI deck replaces these commands. TBD: the GPUI deck's run, gallery, and iOS simulator commands.
 
 | Target | Command | Notes |
 |---|---|---|

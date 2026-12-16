@@ -1,6 +1,6 @@
 # 04 — Worker
 
-Status: legacy reference (pre-greenfield) — archived design reference, not normative. Where this doc conflicts with [../specs/](../specs/), the specs win. Former status: draft
+Status: historical pre-greenfield design reference — archived design reference, not normative. Where this doc conflicts with [../specs/](../specs/), the specs win. Former status: draft
 Owns: worker daemons, instance journals, local IPC, process lifecycle, structured event capture.
 App instances, runners, and restore: [06-apps.md](06-apps.md).
 

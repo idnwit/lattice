@@ -1,7 +1,0 @@
-{
-  "name": "Lattice",
-  "id": "dev.lattice.deck",
-  "rust": ".",
-  "root": "DeckApp",
-  "appearance": "dark"
-}

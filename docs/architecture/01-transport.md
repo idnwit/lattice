@@ -1,6 +1,6 @@
 # 01 — Transport (L1)
 
-Status: legacy reference (pre-greenfield) — archived design reference, not normative. Where this doc conflicts with [../specs/](../specs/), the specs win. Former status: draft
+Status: historical pre-greenfield design reference — archived design reference, not normative. Where this doc conflicts with [../specs/](../specs/), the specs win. Former status: draft
 Owns: how two nodes connect, the relay wire format, path selection, channel layout.
 
 ## Summary
