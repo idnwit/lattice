@@ -1,0 +1,17 @@
+[package]
+name = "fixture-async-runner"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+futures = { version = "0.3", default-features = false, features = ["std"] }
+lattice-app-guest = { path = "../../../../../app-sdk/guest" }
+
+[profile.release]
+opt-level = 1
+debug = false

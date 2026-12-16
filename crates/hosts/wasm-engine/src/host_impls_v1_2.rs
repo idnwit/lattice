@@ -83,6 +83,9 @@ fn wit_fs_error(error: runtime::FsError) -> WitFsError {
         runtime::FsError::Denied => WitFsError::Denied,
         runtime::FsError::TooLarge => WitFsError::TooLarge,
         runtime::FsError::Io => WitFsError::Io,
+        runtime::FsError::Exists | runtime::FsError::Changed | runtime::FsError::NotEmpty => {
+            WitFsError::Io
+        }
     }
 }
 

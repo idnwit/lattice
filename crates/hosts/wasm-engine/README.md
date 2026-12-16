@@ -172,3 +172,18 @@ Integration tests in `tests/` embed the checked-in fixture components of
 pipeline. Fixtures are committed binaries because regenerating them needs
 the `wasm32-unknown-unknown` guest toolchain, which host tests must not
 depend on.
+
+
+## Async 1.3.0 runner engine
+
+[`AsyncWasmEngine`] configures wasmtime component-model async support in a
+separate engine path, so legacy 1.0-1.2 sync stores keep their frozen
+configuration. `compile_runner_v1_3` validates the async runner world and
+its granted capability imports fail-closed; [`CompiledAsyncRunner`]
+instantiates asynchronously with [`ProcessHost`], [`AsyncFsHost`], and
+[`AsyncNetHost`] ports. [`AsyncRunnerInstance`] exposes async export methods
+with host transaction hooks, resets fuel per invocation, enforces the wall
+backstop across awaits, and maps traps or timeouts to a dead instance.
+[`AsyncRunnerGrants`] derives 1.3.0 capability grants from manifest facts.
+The engine owns typed WIT bindings and resource-table plumbing; raw
+providers and permission wrappers live in `lattice-app-runtime`.

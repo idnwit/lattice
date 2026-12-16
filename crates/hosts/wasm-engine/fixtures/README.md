@@ -32,6 +32,10 @@ the workspace never builds or runs them outside those tests.
   signature rejection.
 - `guests/v1-2-viewer` is a conforming `lattice:app@1.2.0` viewer with
   settings host calls, exercising the 1.2.0 viewer compile path.
+- `guests/async-runner` is a conforming `lattice:app@1.3.0` async runner
+  built on `lattice-app-guest`; it exercises async `fs`/`net` capabilities,
+  futures `AsyncRead`/`AsyncWrite`/`AsyncSeek`, guest `spawn`/`JoinHandle`
+  concurrency, cancellation, and spawn limits.
 - `guests/fs-runner` is a conforming `lattice:app@1.2.0` runner exercising
   the read-only `fs-host` interface (`read-dir`, `stat`, `read-text`).
 - `guests/fs-process-runner` is a conforming `lattice:app@1.2.0` runner

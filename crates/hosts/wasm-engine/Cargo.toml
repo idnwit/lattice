@@ -14,7 +14,11 @@ test-support = []
 [dependencies]
 lattice-wasm-runtime.workspace = true
 thiserror.workspace = true
-wasmtime = { version = "=51.0.1", default-features = false, features = ["std", "cranelift", "runtime", "component-model"] }
+tokio = { workspace = true, features = ["time"] }
+wasmtime = { version = "=51.0.1", default-features = false, features = ["std", "cranelift", "runtime", "component-model", "component-model-async"] }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros", "time"] }

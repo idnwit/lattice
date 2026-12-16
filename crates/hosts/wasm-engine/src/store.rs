@@ -163,6 +163,14 @@ impl InstanceResourceLimits {
             tables: V1_2_TABLES,
         }
     }
+
+    pub(crate) const fn v1_3(memory_bytes: usize) -> Self {
+        Self {
+            memory_bytes,
+            core_instances: V1_3_CORE_INSTANCES,
+            tables: V1_3_TABLES,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -231,6 +239,8 @@ const V1_1_CORE_INSTANCES: usize = 4;
 const V1_1_TABLES: usize = 8;
 const V1_2_CORE_INSTANCES: usize = 8;
 const V1_2_TABLES: usize = 16;
+const V1_3_CORE_INSTANCES: usize = 24;
+const V1_3_TABLES: usize = 48;
 
 /// Creates one 1.0.0 instance store with frozen single-core/single-table
 /// cardinalities.
@@ -356,8 +366,8 @@ pub(crate) fn classify_instantiation_error(error: wasmtime::Error) -> WasmEngine
 
 /// Resets the deterministic fuel budget and the wall-clock backstop before
 /// one export invocation (WR-23, WR-25).
-pub(crate) fn arm_invocation(
-    store: &mut Store<HostState>,
+pub(crate) fn arm_invocation<T>(
+    store: &mut Store<T>,
     limits: EngineLimits,
 ) -> Result<(), WasmEngineError> {
     store
@@ -385,5 +395,9 @@ mod tests {
         assert_eq!(v1_2.instances(), 8, "case=v1_2-instances");
         assert_eq!(v1_2.tables(), 16, "case=v1_2-tables");
         assert_eq!(v1_2.memories(), 1, "case=v1_2-memories");
+        let v1_3 = InstanceResourceLimits::v1_3(1024);
+        assert_eq!(v1_3.instances(), 24, "case=v1_3-instances");
+        assert_eq!(v1_3.tables(), 48, "case=v1_3-tables");
+        assert_eq!(v1_3.memories(), 1, "case=v1_3-memories");
     }
 }

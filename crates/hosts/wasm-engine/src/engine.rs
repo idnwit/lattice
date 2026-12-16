@@ -46,7 +46,7 @@ pub(crate) struct SharedEngine {
 }
 
 impl SharedEngine {
-    fn new(engine: wasmtime::Engine) -> Arc<Self> {
+    pub(crate) fn new(engine: wasmtime::Engine) -> Arc<Self> {
         Arc::new(Self {
             _ticker: EpochTicker::start(engine.clone()),
             engine,
@@ -96,6 +96,9 @@ impl WasmEngine {
         let mut config = Config::new();
         config.consume_fuel(true);
         config.epoch_interruption(true);
+        // Keep legacy 1.0-1.2 stores on the sync path. The async engine
+        // configures concurrency separately.
+        config.concurrency_support(false);
         // The v1 ABI is a single-memory component ABI. Rejecting the
         // multi-memory proposal at compile time keeps the per-memory byte
         // cap below from being multiplied by memories declared in one core
