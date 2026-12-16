@@ -15,10 +15,10 @@ flowchart LR
 - WR-1: The WIT package id is `lattice:app`, versioned by semantic version.
 - WR-2: Each version defines exactly two worlds: `viewer` and `runner`.
 - WR-3: Each module of a package targets exactly one world: the viewer module targets `viewer`, the runner module targets `runner`.
-- WR-4: The host accepts manifest-declared `lattice:app` versions `>=1.0.0` and `<2.0.0`; version 1.0.0 uses the 1.0.0 worlds and `>=1.1.0` uses the 1.1.0 worlds, and everything outside the range is refused.
+- WR-4: The host accepts manifest-declared `lattice:app` versions `>=1.0.0` and `<2.0.0`; version 1.0.0 uses the 1.0.0 worlds, 1.1.0 uses the 1.1.0 worlds, `>=1.2.0` uses the 1.2.0 worlds, and everything outside the range is refused.
 - WR-5: Later minor versions may only add exports or interfaces, and existing exports never change shape within a major version.
 - WR-6: Refusal is fail-closed: a component outside the version range, missing or mistyping a required export, or requiring any ungranted import never instantiates, and the host ignores exports it does not know.
-- WR-61: Version 1.1.0 adds process host imports and runner `state-delta`/`process-event`/`query` exports plus viewer `settings-host`/`effects-host`/`query-host` imports and `settings-changed`/`query-result` exports; the 1.0.0 snapshot and frozen demo and sample packages stay unchanged.
+- WR-61: Version 1.1.0 adds process host imports and runner `state-delta`/`process-event`/`query` exports plus viewer `settings-host`/`effects-host`/`query-host` imports and `settings-changed`/`query-result` exports; version 1.2.0 adds the runner-only `fs-host` import, and the 1.0.0 snapshot and frozen demo and sample packages stay unchanged.
 
 ## World exports
 - WR-7: Viewer exports are pure; they perform no I/O and no host mutation, except declared local effects invoked from `handle`.
@@ -64,13 +64,13 @@ flowchart LR
 - WR-17: Capabilities are optional WIT imports a component declares; the host supplies only what it grants.
 - WR-18: New capability interfaces are additive in minor versions; a component without them still runs.
 - WR-19: A component importing an ungranted capability fails to instantiate with a clear error.
-- WR-20: Version 1.0.0 has no capability import; 1.1.0 adds process host imports for granted runners and settings/effects/query host imports for granted viewers, while filesystem, key-value, ports, metrics, and other capabilities remain absent.
+- WR-20: Version 1.0.0 has no capability import; 1.1.0 adds process host imports for granted runners and settings/effects/query host imports for granted viewers; 1.2.0 adds the runner-only read-only `fs-host` import, while key-value, ports, metrics, and other capabilities remain absent.
 - WR-21: Ambient authority is forbidden: nothing is available unless explicitly imported and granted.
-- WR-68: The host grants the process interface only to a built-in trusted package whose manifest at `api >=1.1.0` declares at least one spawn template, and grants settings, effects, and query interfaces only to built-in trusted packages at `api >=1.1.0`.
-- WR-69: A runner importing viewer host interfaces or a viewer importing process host interfaces fails instantiation as ungranted.
+- WR-68: The host grants the process interface only to a built-in trusted package whose manifest at `api >=1.1.0` declares at least one spawn template, grants settings, effects, and query interfaces only to built-in trusted packages at `api >=1.1.0`, and grants `fs-host` only to built-in trusted packages at `api >=1.2.0` whose manifest declares `fs-read` with at least one resource.
+- WR-69: A runner importing viewer host interfaces, a viewer importing process or fs host interfaces, or a component importing a capability its manifest does not declare fails instantiation as ungranted.
 
 ## Sandbox and resource limits
-- WR-22: Version 1.1.0 still imports no WASI filesystem, socket, or clock interfaces.
+- WR-22: Version 1.2.0 still imports no WASI filesystem, socket, or clock interfaces.
 - WR-23: The host enforces `MAX_GUEST_MEMORY_BYTES` per instance and `MAX_CALL_FUEL` with `MAX_CALL_TIME_MS` per invocation.
 - WR-24: Exceeding a limit terminates the invocation, never the host.
 - WR-25: Fuel is the deterministic execution bound; the wall-clock limit is host hardening only.
@@ -84,7 +84,7 @@ flowchart LR
 | `MAX_VIEWER_TRAPS` | cumulative trap budget of one logical viewer component instance | code const |
 
 ## Guest diagnostics
-- WR-38: Version 1.1.0 has no guest diagnostic channel: no console, standard output, or logging import exists.
+- WR-38: Version 1.2.0 has no guest diagnostic channel: no console, standard output, or logging import exists.
 - WR-39: The error string of a failed result is the only guest-authored diagnostic, bounded by `MAX_ERROR_BYTES` of [15-wasm-runtime-wit.md](15-wasm-runtime-wit.md).
 - WR-40: Trap diagnostics are host-generated and name the failure class.
 
@@ -112,6 +112,8 @@ flowchart LR
 - WR-55: At `MAX_CONSECUTIVE_RUNNER_FAILURES` the host stops re-instantiating and the runner enters phase `failed` per [03-process.md](03-process.md).
 - WR-70: A failed `process-event`, `state-delta`, `query`, or `settings-changed` export follows the same failure count and placeholder rules as its containing transaction or viewer.
 - WR-71: An app query is a read-only one-shot call whose action name appears in manifest `queries`, dispatches to runner `query` instead of `intent`, and returns app-owned response bytes without state commit or process effects.
+- WR-72: Every `fs-host` call must stay within the declared `fs-read` resource prefixes and project-root confinement of [04-fs.md](04-fs.md), or return `denied`.
+- WR-73: A `fs-host` failure is a declared WIT `fs-error` result, never a WR-26 failure class, and costs no runner failure count.
 
 ## Open questions
 - TBD: what bytes does viewer `load` receive for a viewer-only instance with no runner-owned state stream?

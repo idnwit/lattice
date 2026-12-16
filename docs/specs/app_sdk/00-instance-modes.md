@@ -82,7 +82,7 @@ instance_mode = "pane"
 - IM-33: The singleton key of a worker-mode instance is `(worker, app id)`.
 - IM-34: The platform reconciles the worker-mode singleton whenever the worker runs.
 - IM-35: A worker-mode instance binds no project in v1.
-- IM-36: Project-bound file calls are unavailable to a worker-mode instance in v1.
+- IM-36: Project-bound file calls, including `fs-read`, are unavailable to a worker-mode instance in v1.
 - IM-37: Project-bound KV is unavailable to a worker-mode instance in v1.
 
 | Capability | Worker-mode v1 rule |
