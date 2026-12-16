@@ -99,6 +99,25 @@ pub enum PackageError {
     /// Two manifest queries name one action (MF-30).
     #[error("duplicate manifest query")]
     DuplicateQuery,
+    /// A capability declaration names an unknown capability or has no
+    /// resources (MF-33).
+    #[error("invalid capability declaration")]
+    InvalidCapability,
+    /// A resource declaration violates MF-34.
+    #[error("invalid capability resource")]
+    InvalidResource,
+    /// Capability declarations are not sorted byte-wise by name (MF-35).
+    #[error("capabilities are unsorted")]
+    UnsortedCapabilities,
+    /// Two capability declarations share one name (MF-35).
+    #[error("duplicate capability")]
+    DuplicateCapability,
+    /// Resources of one capability are not sorted byte-wise (MF-35).
+    #[error("capability resources are unsorted")]
+    UnsortedResources,
+    /// Two resources of one capability are equal (MF-35).
+    #[error("duplicate capability resource")]
+    DuplicateResource,
 }
 
 impl PackageError {
@@ -134,6 +153,12 @@ impl PackageError {
             Self::InvalidQuery => "package.invalid_query",
             Self::UnsortedQueries => "package.unsorted_queries",
             Self::DuplicateQuery => "package.duplicate_query",
+            Self::InvalidCapability => "package.invalid_capability",
+            Self::InvalidResource => "package.invalid_resource",
+            Self::UnsortedCapabilities => "package.unsorted_capabilities",
+            Self::DuplicateCapability => "package.duplicate_capability",
+            Self::UnsortedResources => "package.unsorted_resources",
+            Self::DuplicateResource => "package.duplicate_resource",
         }
     }
 }

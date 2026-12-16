@@ -17,6 +17,13 @@ begin/commit/abort boundaries; call operations record effects and reserve
 `ProcRef`s, commit executes after the host's state commit, and abort rolls
 back reservations and effects. [`UnavailableProcessHost`] is the
 fail-closed placeholder used before a daemon-backed port is wired.
+Version 1.2.0 adds the runner-only read-only `fs-host` import through
+`compile_runner_v1_2` / `compile_viewer_v1_2` with explicit
+[`FsReadHost`] ports and manifest-derived `RunnerGrants`
+(`from_manifest_with_fs`, `from_version_with_fs`) enforcing WR-68;
+[`UnavailableFsReadHost`] is the fail-closed placeholder. Calls route only
+during `init`, `load`, `intent`, `process-event`, and `query`; state
+exports return `denied`.
 
 ```rust,no_run
 use lattice_wasm_engine::{EngineLimits, WasmEngine};
@@ -64,6 +71,9 @@ instantiation:
 
 Version 1.1.0 artifacts additionally require `state-delta`, `process-event`,
 and `query` (runner) or `settings-changed` and `query-result` (viewer),
+and 1.2.0 artifacts add the runner-only granted `fs-host` import with exact
+`read-dir`, `stat`, and `read-text` signatures; 1.2.0 keeps the same
+required exports,
 accept only granted capability imports for the target world, and reject
 WASI, unknown, and wrong-world imports fail-closed. Capability host calls
 enforce the spec bounds and error vocabularies, route through the injected
@@ -99,7 +109,8 @@ each store, so those limits are the aggregate for that component instance,
 including every nested core instance it creates. Version 1.0.0 keeps the
 frozen cardinalities of one core instance and one table per store; version
 1.1.0 capability imports allow four core instances and eight tables per
-store. Every table is additionally capped at 1024 elements, and every store
+store; version 1.2.0 imports allow eight core instances and sixteen tables
+per store. Every table is additionally capped at 1024 elements, and every store
 allows one linear memory. Wasmtime documents its
 convenience `StoreLimits::memory_size` as a per-memory cap, which could be
 multiplied by multiple memories. Lattice instead allows only one memory in

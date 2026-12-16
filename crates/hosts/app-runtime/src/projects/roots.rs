@@ -24,6 +24,12 @@ impl ProjectRoots {
         Self { roots, denied }
     }
 
+    /// The canonical denied objects of FS-28.
+    #[must_use]
+    pub(crate) fn denied(&self) -> &[PathBuf] {
+        &self.denied
+    }
+
     /// Whether the canonical folder of rows 4 and 5 of PJR-9 lies within
     /// the roots and outside every denied object (row 6).
     pub(crate) fn allows(&self, canonical: &str) -> bool {

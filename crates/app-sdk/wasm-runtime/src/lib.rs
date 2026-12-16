@@ -3,6 +3,7 @@
 mod bounds;
 mod capability;
 mod error;
+mod fs;
 mod intent_result;
 mod lifecycle;
 mod process;
@@ -16,15 +17,16 @@ mod wit;
 mod tests;
 
 pub use bounds::{
-    ENVELOPE_HEADROOM_BYTES, MAX_ACTIONS, MAX_CALL_FUEL, MAX_CALL_TIME_MS,
-    MAX_CONSECUTIVE_RUNNER_FAILURES, MAX_EFFECT_PAYLOAD_BYTES, MAX_ERROR_BYTES,
+    DIR_LISTING_MAX_ENTRIES, ENVELOPE_HEADROOM_BYTES, MAX_ACTIONS, MAX_CALL_FUEL, MAX_CALL_TIME_MS,
+    MAX_CONSECUTIVE_RUNNER_FAILURES, MAX_EFFECT_PAYLOAD_BYTES, MAX_ERROR_BYTES, MAX_ETAG_BYTES,
     MAX_GUEST_MEMORY_BYTES, MAX_INTENT_BYTES, MAX_MANIFEST_QUERIES, MAX_METHOD_BYTES,
     MAX_PARAMS_BYTES, MAX_PROCESS_EVENT_BYTES, MAX_PTY_COLS, MAX_PTY_ROWS,
     MAX_QUERY_RESPONSE_BYTES, MAX_SETTING_NAME_BYTES, MAX_SETTING_TEXT_BYTES, MAX_SETTING_VALUES,
     MAX_SETTINGS_SNAPSHOT_BYTES, MAX_SNAPSHOT_BYTES, MAX_SPAWN_ARG_BYTES, MAX_SPAWN_ARGS,
     MAX_SPAWN_ENV_BYTES, MAX_SPAWN_ENV_VARS, MAX_SPAWN_NAME_BYTES, MAX_SPAWN_TEMPLATES,
     MAX_STATE_BYTES, MAX_VIEWER_TRAPS, PROC_HOST_QUEUE_LEN, PROC_INPUT_QUEUE_MAX_BYTES,
-    PROC_OUTPUT_CHUNK_MAX_BYTES, PROC_OUTPUT_TAIL_MAX_BYTES, PROC_SLOTS,
+    PROC_OUTPUT_CHUNK_MAX_BYTES, PROC_OUTPUT_TAIL_MAX_BYTES, PROC_SLOTS, RELPATH_MAX_BYTES,
+    TEXT_READ_MAX_BYTES,
 };
 pub use capability::{
     EffectCall, NotifyEffect, encode_notify, encode_string, parse_effect_call,
@@ -32,6 +34,10 @@ pub use capability::{
     validate_settings_snapshot_bytes, validate_state_delta_bytes,
 };
 pub use error::WasmRuntimeError;
+pub use fs::{
+    DirListing, EntryKind, FsEntry, FsError, RelPath, validate_entry_name, validate_read_text,
+    validate_rel_path,
+};
 pub use intent_result::{IntentResult, decode_intent_result, encode_intent_result};
 pub use lifecycle::{ViewerExport, ViewerInvocationOrder};
 pub use process::{
@@ -42,7 +48,7 @@ pub use process::{
 pub use runner_order::{RunnerCompletion, RunnerExport, RunnerInvocationOrder, RunnerStage};
 pub use types::{
     Action, FIRST_REJECTED_WIT_VERSION, FailureClass, MIN_ACCEPTED_WIT_VERSION, PackageVersion,
-    RenderEnv, V1_1_WIT_VERSION, World,
+    RenderEnv, V1_1_WIT_VERSION, V1_2_WIT_VERSION, World,
 };
 pub use validate::{
     decode_state_bytes, validate_action_segment, validate_actions, validate_guest_error,
@@ -50,4 +56,4 @@ pub use validate::{
     validate_state_bytes,
 };
 pub use wire_method::{AppIntentMethod, is_valid_app_id, parse_app_intent_method};
-pub use wit::{APP_WIT_1_1_0, APP_WIT_V1, APP_WIT_V1_1};
+pub use wit::{APP_WIT_1_1_0, APP_WIT_1_2_0, APP_WIT_V1, APP_WIT_V1_1, APP_WIT_V1_2};

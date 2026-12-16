@@ -1005,6 +1005,67 @@ fn app_intent_method_has_no_app_id_length_bound() {
 }
 
 #[test]
+fn wit_v1_2_snapshot_and_world_metadata_are_exact() {
+    use crate::{
+        APP_WIT_1_2_0, APP_WIT_V1_2, DIR_LISTING_MAX_ENTRIES, MAX_ETAG_BYTES, RELPATH_MAX_BYTES,
+        TEXT_READ_MAX_BYTES, V1_2_WIT_VERSION, World,
+    };
+    assert_eq!(APP_WIT_1_2_0, APP_WIT_V1_2);
+    assert!(APP_WIT_V1_2.starts_with("package lattice:app@1.2.0;\n"));
+    let base_1_1 =
+        crate::APP_WIT_V1_1.replace("package lattice:app@1.1.0;", "package lattice:app@1.2.0;");
+    for addition in [
+        "enum entry-kind { file, dir, symlink }",
+        "record entry {",
+        "record dir-listing {",
+        "enum fs-error { not-found, denied, too-large, io }",
+        "interface fs-host {",
+        "read-dir: func(path: string) -> result<dir-listing, fs-error>;",
+        "stat: func(path: string) -> result<entry, fs-error>;",
+        "read-text: func(path: string) -> result<string, fs-error>;",
+    ] {
+        assert!(
+            APP_WIT_V1_2.contains(addition),
+            "missing declaration: {addition}"
+        );
+    }
+    assert!(
+        APP_WIT_V1_2.contains("world runner {\n    use types.{proc-event};\n    import process-host;\n    import fs-host;\n")
+    );
+    let viewer = APP_WIT_V1_2
+        .split("world viewer {")
+        .nth(1)
+        .and_then(|rest| rest.split("world runner {").next())
+        .expect("viewer world present");
+    assert!(!viewer.contains("fs-host"), "viewer world has no fs import");
+    assert!(
+        base_1_1.lines().all(|line| APP_WIT_V1_2.contains(line)),
+        "1.2 is additive over 1.1"
+    );
+    assert_eq!(
+        World::Runner.required_exports_v1_2(),
+        World::Runner.required_exports_for(crate::V1_1_WIT_VERSION)
+    );
+    assert_eq!(
+        World::Viewer.required_exports_for(V1_2_WIT_VERSION),
+        World::Viewer.required_exports_v1_2()
+    );
+    assert!(!PackageVersion::new(1, 1, 9).uses_v1_2_worlds());
+    assert!(PackageVersion::new(1, 2, 0).uses_v1_2_worlds());
+    assert!(PackageVersion::new(1, 5, 0).uses_v1_2_worlds());
+    assert!(!PackageVersion::new(2, 0, 0).uses_v1_2_worlds());
+    let bounds = [
+        ("relpath", RELPATH_MAX_BYTES, 4096),
+        ("dir-listing", DIR_LISTING_MAX_ENTRIES, 1024),
+        ("text-read", TEXT_READ_MAX_BYTES, 1_048_576),
+        ("etag", MAX_ETAG_BYTES, 256),
+    ];
+    for (name, got, want) in bounds {
+        assert_eq!(got, want, "case={name}");
+    }
+}
+
+#[test]
 fn wit_v1_1_snapshot_and_world_metadata_are_exact() {
     use crate::{APP_WIT_1_1_0, APP_WIT_V1_1, V1_1_WIT_VERSION, World};
     assert_eq!(APP_WIT_1_1_0, APP_WIT_V1_1);

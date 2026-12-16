@@ -629,7 +629,7 @@ mod v1_1 {
     }
 
     #[derive(Serialize)]
-    struct RawSetting {
+    pub(super) struct RawSetting {
         name: String,
         ty: u8,
         default: RawValue,
@@ -644,7 +644,7 @@ mod v1_1 {
     }
 
     #[derive(Serialize)]
-    struct RawSpawn {
+    pub(super) struct RawSpawn {
         name: String,
         argv: Vec<String>,
         env: Vec<String>,
@@ -1218,5 +1218,190 @@ mod v1_1 {
             errors.iter().map(|error| error.code()).collect();
         assert_eq!(codes.len(), errors.len());
         assert!(codes.iter().all(|code| code.starts_with("package.")));
+    }
+}
+
+mod v1_2 {
+    use lattice_wasm_runtime::RelPath;
+    use serde::Serialize;
+
+    use crate::{
+        CapabilityDecl, Manifest, Package, PackageError, ResourcePrefix, canonicalize_resource,
+        validate_capability_order, validate_capability_rules,
+    };
+
+    fn manifest(capabilities: Vec<CapabilityDecl>) -> Result<Manifest, PackageError> {
+        Manifest::try_new_with_declarations(
+            "dev.lattice.example".to_owned(),
+            "0.1.0",
+            "lattice:app@1.2.0",
+            crate::InstanceMode::Pane,
+            crate::Runner::Wasm,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            capabilities,
+        )
+    }
+
+    fn fs_read(resources: &[&str]) -> CapabilityDecl {
+        CapabilityDecl::fs_read(resources.iter().map(|r| (*r).to_owned()).collect())
+            .expect("valid fs-read declaration")
+    }
+
+    #[derive(Serialize)]
+    struct RawCapability {
+        name: String,
+        resources: Vec<String>,
+    }
+
+    #[derive(Serialize)]
+    struct RawManifestV12 {
+        id: String,
+        version: String,
+        api: String,
+        instance_mode: u8,
+        runner_kind: u8,
+        extensions: Vec<String>,
+        spawn: Vec<super::v1_1::RawSpawn>,
+        settings: Vec<super::v1_1::RawSetting>,
+        queries: Vec<String>,
+        capabilities: Vec<RawCapability>,
+    }
+
+    #[derive(Serialize)]
+    struct RawPackageV12 {
+        manifest: RawManifestV12,
+        runner: Option<Vec<u8>>,
+        viewer: Vec<u8>,
+    }
+
+    #[test]
+    fn v1_2_manifest_roundtrips_and_matches_independent_layout_mirror() {
+        let declarations = vec![fs_read(&["project:", "project:src"])];
+        let manifest = manifest(declarations).expect("valid");
+        assert!(manifest.uses_v1_1_layout());
+        assert!(manifest.uses_v1_2_layout());
+        assert_eq!(manifest.capabilities().len(), 1);
+        assert_eq!(
+            manifest.fs_read_resources(),
+            Some(["project:".to_owned(), "project:src".to_owned()].as_slice())
+        );
+        let package = Package::try_new(manifest, Some(b"runner".to_vec()), b"viewer".to_vec())
+            .expect("valid package");
+        let bytes = package.encode();
+        let mirror = RawPackageV12 {
+            manifest: RawManifestV12 {
+                id: "dev.lattice.example".to_owned(),
+                version: "0.1.0".to_owned(),
+                api: "lattice:app@1.2.0".to_owned(),
+                instance_mode: 0,
+                runner_kind: 0,
+                extensions: Vec::new(),
+                spawn: Vec::new(),
+                settings: Vec::new(),
+                queries: Vec::new(),
+                capabilities: vec![RawCapability {
+                    name: "fs-read".to_owned(),
+                    resources: vec!["project:".to_owned(), "project:src".to_owned()],
+                }],
+            },
+            runner: Some(b"runner".to_vec()),
+            viewer: b"viewer".to_vec(),
+        };
+        let mirror_bytes = postcard::to_allocvec(&mirror).expect("mirror encodes");
+        assert_eq!(bytes, mirror_bytes, "case=canonical-v1_2-layout");
+        let decoded = Package::decode(&bytes).expect("decodes");
+        assert_eq!(decoded, package, "case=roundtrip");
+    }
+
+    #[test]
+    fn resources_canonicalize_sort_and_permit_only_segment_prefixes() {
+        assert_eq!(canonicalize_resource("project:").expect("root"), "project:");
+        assert_eq!(
+            canonicalize_resource("project:/").expect("root slash"),
+            "project:"
+        );
+        assert_eq!(
+            canonicalize_resource("project:/src").expect("slash prefix"),
+            "project:src"
+        );
+        for bad in ["", "project:..", "project:/../x", "other:", "project:a//b"] {
+            assert_eq!(
+                canonicalize_resource(bad),
+                Err(PackageError::InvalidResource),
+                "case={bad}"
+            );
+        }
+        let root = ResourcePrefix::parse("project:").expect("root prefix");
+        assert!(root.permits(&RelPath::try_new("").expect("root")));
+        assert!(root.permits(&RelPath::try_new("anything/here").expect("path")));
+        let src = ResourcePrefix::parse("project:src").expect("src prefix");
+        assert!(src.permits(&RelPath::try_new("src").expect("path")));
+        assert!(src.permits(&RelPath::try_new("src/main.rs").expect("path")));
+        assert!(!src.permits(&RelPath::try_new("src2/main.rs").expect("path")));
+        assert!(!src.permits(&RelPath::try_new("").expect("root")));
+    }
+
+    #[test]
+    fn capability_rules_and_order_fail_closed() {
+        let bad_cap = CapabilityDecl::try_new("fs-write".to_owned(), vec!["project:".to_owned()]);
+        assert_eq!(bad_cap, Err(PackageError::InvalidCapability));
+        assert_eq!(
+            CapabilityDecl::fs_read(Vec::new()),
+            Err(PackageError::InvalidCapability)
+        );
+        assert_eq!(
+            CapabilityDecl::fs_read(vec!["project:a/../b".to_owned()]),
+            Err(PackageError::InvalidResource)
+        );
+        assert_eq!(
+            CapabilityDecl::fs_read(vec!["project:/".to_owned()]),
+            Err(PackageError::InvalidResource),
+            "manifest record carries canonical resources only"
+        );
+        assert_eq!(validate_capability_rules(&[fs_read(&["project:"])]), Ok(()));
+        assert_eq!(
+            validate_capability_order(&[fs_read(&["project:b", "project:a"])]),
+            Err(PackageError::UnsortedResources)
+        );
+        assert_eq!(
+            validate_capability_order(&[fs_read(&["project:a", "project:a"])]),
+            Err(PackageError::DuplicateResource)
+        );
+        assert_eq!(
+            validate_capability_order(&[fs_read(&["project:"]), fs_read(&["project:"])]),
+            Err(PackageError::DuplicateCapability)
+        );
+    }
+
+    #[test]
+    fn capabilities_are_rejected_before_api_1_2() {
+        let error = Manifest::try_new_with_capabilities(
+            "dev.lattice.example".to_owned(),
+            "0.1.0",
+            "lattice:app@1.1.0",
+            crate::InstanceMode::Pane,
+            crate::Runner::Wasm,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
+        assert!(error.is_ok());
+        let error = Manifest::try_new_with_declarations(
+            "dev.lattice.example".to_owned(),
+            "0.1.0",
+            "lattice:app@1.1.0",
+            crate::InstanceMode::Pane,
+            crate::Runner::Wasm,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            vec![fs_read(&["project:"])],
+        );
+        assert_eq!(error, Err(PackageError::CapabilitySection));
     }
 }

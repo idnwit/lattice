@@ -108,6 +108,18 @@ pub const MAX_SETTING_TEXT_BYTES: usize = 1024;
 /// Largest enum values list of one setting (ST-31).
 pub const MAX_SETTING_VALUES: usize = 64;
 
+/// Largest encoded `RelPath` in bytes (FS-33).
+pub const RELPATH_MAX_BYTES: usize = 4096;
+
+/// Largest directory listing entry count (FS-17).
+pub const DIR_LISTING_MAX_ENTRIES: usize = 1024;
+
+/// Largest single `read_text` result in bytes (FS-18).
+pub const TEXT_READ_MAX_BYTES: usize = 1_048_576;
+
+/// Largest etag token in bytes (FS-34).
+pub const MAX_ETAG_BYTES: usize = 256;
+
 // Verified in `lattice-sync-owner` and `lattice-sync-replica`: 1 MiB minus
 // the sync envelope reserve. It is repeated inside this compile-time assertion
 // only because the sync crates intentionally own duplicate copies today.
@@ -153,4 +165,14 @@ const _: () = {
     );
     assert!(MAX_PTY_COLS >= 1 && MAX_PTY_ROWS >= 1, "PTY size nonzero");
     assert!(MAX_MANIFEST_QUERIES > 0, "one query must be representable");
+    assert!(RELPATH_MAX_BYTES > 0, "relpath must be representable");
+    assert!(
+        DIR_LISTING_MAX_ENTRIES > 0,
+        "one directory entry must be representable"
+    );
+    assert!(
+        TEXT_READ_MAX_BYTES > 0,
+        "one text read must be representable"
+    );
+    assert!(MAX_ETAG_BYTES > 0, "one etag must be representable");
 };

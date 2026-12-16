@@ -9,6 +9,7 @@ use lattice_workspace::IDIR_MAX_APP_BYTES;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 
+use crate::capabilities::{CapabilityDecl, validate_capability_order, validate_capability_rules};
 use crate::error::PackageError;
 use crate::queries::validate_queries;
 use crate::settings::{SettingDecl, validate_setting_order, validate_setting_rules};
@@ -76,6 +77,7 @@ pub struct Manifest {
     spawn: Vec<SpawnTemplate>,
     settings: Vec<SettingDecl>,
     queries: Vec<String>,
+    capabilities: Vec<CapabilityDecl>,
 }
 
 impl Manifest {
@@ -143,6 +145,7 @@ impl Manifest {
             spawn,
             settings,
             queries,
+            Vec::new(),
             |_| Ok(()),
         )
     }
@@ -162,6 +165,7 @@ impl Manifest {
         spawn: Vec<SpawnTemplate>,
         settings: Vec<SettingDecl>,
         queries: Vec<String>,
+        capabilities: Vec<CapabilityDecl>,
         runner_module: impl FnOnce(Runner) -> Result<(), PackageError>,
     ) -> Result<Self, PackageError> {
         if !is_valid_app_id(&id) || id.len() > IDIR_MAX_APP_BYTES {
@@ -174,6 +178,9 @@ impl Manifest {
         {
             return Err(PackageError::CapabilitySection);
         }
+        if !api_version_supports_declarations(&api) && !capabilities.is_empty() {
+            return Err(PackageError::CapabilitySection);
+        }
         if instance_mode.is_scoped() && runner == Runner::None {
             return Err(PackageError::ScopedModeWithoutRunner);
         }
@@ -184,6 +191,8 @@ impl Manifest {
         validate_spawn_order(&spawn)?;
         validate_setting_order(&settings)?;
         validate_queries(&queries)?;
+        validate_capability_rules(&capabilities)?;
+        validate_capability_order(&capabilities)?;
         Ok(Self {
             id,
             version,
@@ -194,7 +203,48 @@ impl Manifest {
             spawn,
             settings,
             queries,
+            capabilities,
         })
+    }
+
+    /// Validates a manifest including 1.2.0 capability declarations.
+    ///
+    /// `spawn`, `settings`, `queries`, and `capabilities` must already be
+    /// sorted and unique; the build step sorts them (MF-28, MF-35).
+    ///
+    /// # Errors
+    ///
+    /// The [`PackageError`] of the first failed check, in the order of the
+    /// MF validation table (MF-19).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the canonical 1.2.0 manifest record has ten fields in MF-8 layout order"
+    )]
+    pub fn try_new_with_declarations(
+        id: String,
+        version: &str,
+        api: &str,
+        instance_mode: InstanceMode,
+        runner: Runner,
+        extensions: Vec<String>,
+        spawn: Vec<SpawnTemplate>,
+        settings: Vec<SettingDecl>,
+        queries: Vec<String>,
+        capabilities: Vec<CapabilityDecl>,
+    ) -> Result<Self, PackageError> {
+        Self::try_new_with_capabilities_checked(
+            id,
+            version,
+            api,
+            instance_mode,
+            runner,
+            extensions,
+            spawn,
+            settings,
+            queries,
+            capabilities,
+            |_| Ok(()),
+        )
     }
 
     /// The application id (MF-3).
@@ -252,10 +302,29 @@ impl Manifest {
         &self.queries
     }
 
+    /// The declared hard-coded capabilities (MF-32, 1.2.0+).
+    pub fn capabilities(&self) -> &[CapabilityDecl] {
+        &self.capabilities
+    }
+
+    /// The declared `fs-read` resource strings, when declared.
+    pub fn fs_read_resources(&self) -> Option<&[String]> {
+        self.capabilities
+            .iter()
+            .find(|capability| capability.is_fs_read())
+            .map(CapabilityDecl::resources)
+    }
+
     /// Whether this manifest uses the 1.1.0+ canonical layout and capability
     /// section acceptance rules (MF-8, MF-26).
     pub fn uses_v1_1_layout(&self) -> bool {
         api_version_supports_capabilities(&self.api)
+    }
+
+    /// Whether this manifest uses the 1.2.0 canonical layout and capability
+    /// declarations (MF-8, MF-37).
+    pub fn uses_v1_2_layout(&self) -> bool {
+        api_version_supports_declarations(&self.api)
     }
 }
 
@@ -276,6 +345,23 @@ fn api_version_supports_capabilities(api_version: &Version) -> bool {
     api_accepted(api_version)
         && api_version.major == 1
         && api_version.cmp_precedence(&Version::new(1, 1, 0)) != Ordering::Less
+}
+
+/// Whether an `api` string names an accepted 1.2.0+ version (MF-37).
+pub fn api_supports_declarations(api: &str) -> bool {
+    let Some(version) = api
+        .strip_prefix(API_PREFIX)
+        .and_then(parse_canonical_semver)
+    else {
+        return false;
+    };
+    api_version_supports_declarations(&version)
+}
+
+fn api_version_supports_declarations(api_version: &Version) -> bool {
+    api_accepted(api_version)
+        && api_version.major == 1
+        && api_version.cmp_precedence(&Version::new(1, 2, 0)) != Ordering::Less
 }
 
 fn api_accepted(api_version: &Version) -> bool {

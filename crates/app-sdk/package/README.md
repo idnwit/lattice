@@ -11,7 +11,7 @@ randomness.
 
 ## Shape
 
-- [`Manifest`] is a validated v1 manifest. Version 1.0.0 keeps the frozen six-field canonical layout; 1.1.0+ appends sorted canonical [`SpawnTemplate`], [`SettingDecl`], and `queries` lists per MF-24 through MF-31 and MF-8. [`Manifest::try_new`] runs the
+- [`Manifest`] is a validated v1 manifest. Version 1.0.0 keeps the frozen six-field canonical layout; 1.1.0 appends sorted canonical [`SpawnTemplate`], [`SettingDecl`], and `queries` lists per MF-24 through MF-31 and MF-8; 1.2.0 appends [`CapabilityDecl`] entries with sorted unique `project:<prefix>` resources per MF-32 through MF-38. [`ResourcePrefix`] implements segment-bounded prefix matching. [`Manifest::try_new`] runs the
   manifest checks of the MF validation table in table order: `id` grammar
   and bound, canonical semantic `version`, `api` form and WR-4 range
   (no pre-release per MF-20, and semantic-version precedence `>=1.0.0`
@@ -23,7 +23,8 @@ randomness.
   variant indices of MF-9 and MF-10.
 - [`Package`] holds one manifest, an optional runner module, and one
   viewer module. [`Package::try_new`] adds MF-6 and the
-  [`MAX_PACKAGE_BYTES`] bound.
+  [`MAX_PACKAGE_BYTES`] bound. `Package::encode` and `Package::decode`
+  select the 1.0.0, 1.1.0, or 1.2.0 canonical manifest layout from `api`.
 - [`Package::encode`] emits the canonical postcard record
   `{ manifest, runner, viewer }` of PP-32. [`Package::decode`] bounds the
   input, decodes, re-encodes, and requires byte equality (PP-37) before

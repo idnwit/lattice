@@ -30,6 +30,14 @@ the workspace never builds or runs them outside those tests.
   `guests/v1-1-mistyped-viewer` are nonconforming 1.1.0 negative fixtures
   for fail-closed WASI/unknown import rejection and wrong required-export
   signature rejection.
+- `guests/v1-2-viewer` is a conforming `lattice:app@1.2.0` viewer with
+  settings host calls, exercising the 1.2.0 viewer compile path.
+- `guests/fs-runner` is a conforming `lattice:app@1.2.0` runner exercising
+  the read-only `fs-host` interface (`read-dir`, `stat`, `read-text`).
+- `guests/fs-viewer-import` is a nonconforming 1.2.0 viewer importing the
+  runner-only `fs-host` interface.
+- `guests/fs-mistyped-runner` is a nonconforming 1.2.0 runner whose
+  `fs-host.read-text` signature is mistyped.
 - `componentize/` — tiny encoder tool wrapping `wit-component`'s
   `ComponentEncoder`; it turns a wit-bindgen core module into a component.
 - `bin/` — the committed `.component.wasm` artifacts the tests embed.

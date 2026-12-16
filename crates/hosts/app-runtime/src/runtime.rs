@@ -128,6 +128,7 @@ impl<S: PackageStore> WorkerRuntime<S> {
         let incarnation = fresh_incarnation(&mut self.entropy)?;
         let ids = store.ids().clone();
         let folders = store.folders();
+        self.wiring.set_fs_denied(roots.denied().to_vec());
         self.apps.host_mut().set_project_folders(folders);
         let records = Projects::new(self.apps.host_mut(), store, incarnation, probe, roots)?;
         self.project_records = Some(records);

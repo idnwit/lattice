@@ -90,6 +90,15 @@ pub enum WasmRuntimeError {
     /// A viewer `query-result` arrived with no matching pending query.
     #[error("query result does not match a pending query")]
     QueryResultMismatch,
+    /// A path is not a valid `RelPath` of FS-33.
+    #[error("invalid RelPath")]
+    InvalidRelPath,
+    /// A typed filesystem entry or listing violates FS-34 through FS-36.
+    #[error("invalid filesystem entry: {what}")]
+    InvalidFsEntry {
+        /// Stable machine-readable failure name.
+        what: &'static str,
+    },
 }
 
 impl WasmRuntimeError {
@@ -122,6 +131,8 @@ impl WasmRuntimeError {
             Self::InvalidProcessRef { .. } => "wasm_runtime.invalid_process_ref",
             Self::SizeOutOfRange => "wasm_runtime.size_out_of_range",
             Self::QueryResultMismatch => "wasm_runtime.query_result_mismatch",
+            Self::InvalidRelPath => "wasm_runtime.invalid_rel_path",
+            Self::InvalidFsEntry { .. } => "wasm_runtime.invalid_fs_entry",
         }
     }
 }

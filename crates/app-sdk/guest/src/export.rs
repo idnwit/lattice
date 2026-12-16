@@ -75,3 +75,47 @@ macro_rules! export_viewer_1_1 {
         $crate::export_viewer_v1_1!($viewer);
     };
 }
+
+/// Exports the [`Runner`](crate::Runner) type `$runner` as the 1.2.0 runner
+/// world with the runner-only `fs-host` import.
+#[macro_export]
+macro_rules! export_runner_v1_2 {
+    ($runner:ty) => {
+        const _: () = {
+            type LatticeRunnerV1_2Export = $crate::__private::RunnerExportV1_2<$runner>;
+            $crate::__private::runner_v1_2::export_runner_v1_2_world!(
+                LatticeRunnerV1_2Export with_types_in $crate::__private::runner_v1_2
+            );
+        };
+    };
+}
+
+/// Alias of [`export_runner_v1_2!`].
+#[macro_export]
+macro_rules! export_runner_1_2 {
+    ($runner:ty) => {
+        $crate::export_runner_v1_2!($runner);
+    };
+}
+
+/// Exports the [`Viewer`](crate::Viewer) type `$viewer` as the 1.2.0 viewer
+/// world, unchanged from 1.1.0.
+#[macro_export]
+macro_rules! export_viewer_v1_2 {
+    ($viewer:ty) => {
+        const _: () = {
+            type LatticeViewerV1_2Export = $crate::__private::ViewerExportV1_2<$viewer>;
+            $crate::__private::viewer_v1_2::export_viewer_v1_2_world!(
+                LatticeViewerV1_2Export with_types_in $crate::__private::viewer_v1_2
+            );
+        };
+    };
+}
+
+/// Alias of [`export_viewer_v1_2!`].
+#[macro_export]
+macro_rules! export_viewer_1_2 {
+    ($viewer:ty) => {
+        $crate::export_viewer_v1_2!($viewer);
+    };
+}

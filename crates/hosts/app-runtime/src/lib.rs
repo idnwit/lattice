@@ -2,6 +2,7 @@
 
 mod atomic;
 mod error;
+mod fs_host;
 mod instance_store;
 mod projects;
 mod runtime;
@@ -10,6 +11,7 @@ mod workspace;
 mod workspace_store;
 
 pub use error::RuntimeError;
+pub use fs_host::ProjectFsHost;
 pub use instance_store::{
     IDIR_STORE_FILE, IDIR_STORE_MAX_BYTES, InstanceStore, InstanceStoreError,
 };

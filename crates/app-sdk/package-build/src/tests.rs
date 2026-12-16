@@ -452,3 +452,82 @@ fn v1_1_capability_contract_errors_flow_through_build_error() {
         Err(BuildError::CapabilitySection)
     );
 }
+
+const V1_2_EXAMPLE: &str = r#"
+id = "dev.lattice.example"
+version = "0.1.0"
+api = "lattice:app@1.2.0"
+instance_mode = "project"
+runner = "wasm"
+
+[[capabilities]]
+name = "fs-read"
+resources = ["project:/src", "project:src", "project:/"]
+"#;
+
+#[test]
+fn v1_2_capabilities_parse_and_canonicalize_resources() {
+    let manifest = manifest_from_toml(V1_2_EXAMPLE).expect("1.2 manifest is valid");
+    assert_eq!(manifest.api(), "lattice:app@1.2.0");
+    assert!(manifest.uses_v1_2_layout());
+    assert_eq!(manifest.capabilities().len(), 1);
+    let capability = &manifest.capabilities()[0];
+    assert_eq!(capability.name(), "fs-read");
+    assert_eq!(capability.resources(), ["project:", "project:src"]);
+    let package = build_package(V1_2_EXAMPLE, Some(b"runner".to_vec()), b"viewer".to_vec())
+        .expect("1.2 package builds");
+    let bytes = package.encode();
+    let decoded = Package::decode_verified(&bytes, &package.id()).expect("verifies");
+    assert_eq!(decoded, package);
+}
+
+#[test]
+fn v1_2_capability_section_and_field_errors_are_refused() {
+    use BuildError::CapabilitySection;
+    let one_1 = V1_2_EXAMPLE.replace("lattice:app@1.2.0", "lattice:app@1.1.0");
+    assert_eq!(manifest_from_toml(&one_1), Err(CapabilitySection));
+    let one_0 = V1_2_EXAMPLE.replace("lattice:app@1.2.0", "lattice:app@1.0.0");
+    assert_eq!(manifest_from_toml(&one_0), Err(CapabilitySection));
+    let extra = format!(
+        "{V1_2_EXAMPLE}\n[[capabilities]]\nname = \"fs-read\"\nresources = [\"project:\"]\nextra = 1\n"
+    );
+    assert_eq!(manifest_from_toml(&extra), Err(BuildError::UnknownField));
+    let bad_type = V1_2_EXAMPLE.replace(
+        "resources = [\"project:/src\", \"project:src\", \"project:/\"]",
+        "resources = \"project:\"",
+    );
+    assert_eq!(manifest_from_toml(&bad_type), Err(BuildError::InvalidField));
+    let unknown = V1_2_EXAMPLE.replace("name = \"fs-read\"", "name = \"fs-write\"");
+    assert_eq!(
+        manifest_from_toml(&unknown),
+        Err(BuildError::Package(
+            lattice_app_package::PackageError::InvalidCapability
+        ))
+    );
+    let bad_resource = V1_2_EXAMPLE.replace("\"project:/src\"", "\"project:../src\"");
+    assert_eq!(
+        manifest_from_toml(&bad_resource),
+        Err(BuildError::Package(
+            lattice_app_package::PackageError::InvalidResource
+        ))
+    );
+    let empty = V1_2_EXAMPLE.replace(
+        "resources = [\"project:/src\", \"project:src\", \"project:/\"]",
+        "resources = []",
+    );
+    assert_eq!(
+        manifest_from_toml(&empty),
+        Err(BuildError::Package(
+            lattice_app_package::PackageError::InvalidCapability
+        ))
+    );
+    let dup = format!(
+        "{V1_2_EXAMPLE}\n[[capabilities]]\nname = \"fs-read\"\nresources = [\"project:\"]\n"
+    );
+    assert_eq!(
+        manifest_from_toml(&dup),
+        Err(BuildError::Package(
+            lattice_app_package::PackageError::DuplicateCapability
+        ))
+    );
+}

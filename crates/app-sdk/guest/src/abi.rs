@@ -1,5 +1,6 @@
-//! Generated `lattice:app@1.0.0` bindings and the nested `v1_1` generated
-//! `lattice:app@1.1.0` bindings: the only unsafe code of the SDK.
+//! Generated `lattice:app@1.0.0` bindings and the nested `v1_1` and `v1_2`
+//! generated `lattice:app@1.1.0` / `lattice:app@1.2.0` bindings: the only
+//! unsafe code of the SDK.
 //!
 //! SAFETY: every unsafe item here is emitted by `wit-bindgen`, which owns the
 //! canonical-ABI lifting, lowering, and symbol names of both worlds. Its
@@ -45,3 +46,6 @@ pub mod viewer {
 
 #[path = "abi_v1_1.rs"]
 pub(crate) mod v1_1;
+
+#[path = "abi_v1_2.rs"]
+pub(crate) mod v1_2;
