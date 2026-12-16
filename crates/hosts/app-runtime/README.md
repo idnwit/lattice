@@ -261,3 +261,17 @@ resurrecting, unavailable packages and projects, pending pre-inventory
 and cache-error semantics, failed restored pane closes, store persistence
 and bounds, and corrupt or oversized stores. Recovery unit tests cover
 pre-slot restore failures, the directory bound, and reconcile deferral.
+
+
+## Async 1.3.0 capability hosts
+
+For the 1.3.0 async runner world, [`PolicyFsHost`] and [`PolicyNetHost`]
+implement the engine's permission-checked async host interfaces. They
+evaluate declared `fs` and `net` capability resources on every operation
+and fail closed with typed errors. [`TokioFsProvider`] implements the raw
+confined filesystem provider with atomic writes, etags, symlink and
+root-swap confinement, and denied objects. [`TokioNetProvider`] implements
+outbound TCP with canonical target matching, DNS resolution pinning, and
+loopback and private address refusal for DNS names. Integration tests in
+`tests/async_runtime.rs` drive the checked-in `async-runner` fixture through
+the real `AsyncWasmEngine`.

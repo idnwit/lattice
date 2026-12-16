@@ -221,6 +221,13 @@ to = "wasm-engine"
 kinds = ["uses", "implements"]
 reason = "deck-bridge instantiates compiled viewer components and implements the wasm engine ViewerHost port"
 
+[[rule]]
+from = "app-runtime"
+to = "wasm-engine"
+kinds = ["implements"]
+scope = "all"
+reason = "app-runtime implements the wasm-engine async capability host traits with raw providers and permission wrappers"
+
 [[link]]
 from = "deck-bridge"
 to = "wasm-engine"
@@ -371,3 +378,10 @@ from = "app-runtime"
 to = "proc"
 kinds = ["uses"]
 reason = "WorkerRuntime drives the process daemon service and daemon-backed runner port"
+
+[[link]]
+from = "app-runtime"
+to = "wasm-engine"
+kinds = ["implements"]
+scope = "all"
+reason = "permission wrappers and tokio providers implement AsyncFsHost, AsyncNetHost, AsyncFsFile, AsyncTcpStream, and RawFsProvider"
