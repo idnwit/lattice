@@ -10,7 +10,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 futures = { version = "0.3", default-features = false, features = ["std"] }
-lattice-app-guest = { path = "../../../../../app-sdk/guest" }
+lattice-app-guest = { path = "../../../../../app-sdk/guest", features = ["async"] }
 
 [profile.release]
 opt-level = 1

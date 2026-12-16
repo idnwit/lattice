@@ -1,8 +1,11 @@
 use std::any::Any;
 
+#[cfg(feature = "async")]
 use futures::channel::oneshot;
+#[cfg(feature = "async")]
 use futures::future::AbortHandle;
 
+#[cfg(feature = "async")]
 use crate::task::MAX_GUEST_SPAWNED_TASKS;
 
 /// Error text returned when an export finds the guest state already in use.
@@ -12,12 +15,15 @@ use crate::task::MAX_GUEST_SPAWNED_TASKS;
 pub(crate) const STATE_BUSY: &str = "guest state is busy";
 
 /// Error text returned when a spawned task cannot be registered.
+#[cfg(feature = "async")]
 pub(crate) const TASK_SCOPE_BUSY: &str = "task scope is busy";
 
 /// Error text returned when the per-export spawned-task limit is reached.
+#[cfg(feature = "async")]
 pub(crate) const TASK_LIMIT: &str = "spawned task limit reached";
 
 /// One registered spawned task: its cancellation handle and completion join.
+#[cfg(feature = "async")]
 pub(crate) struct TaskSlot {
     pub(crate) abort: AbortHandle,
     pub(crate) done: oneshot::Receiver<()>,
@@ -26,7 +32,9 @@ pub(crate) struct TaskSlot {
 struct GuestInstance {
     value: Option<Box<dyn Any>>,
     busy: bool,
+    #[cfg(feature = "async")]
     task_scope_active: bool,
+    #[cfg(feature = "async")]
     tasks: Vec<TaskSlot>,
 }
 
@@ -44,7 +52,9 @@ thread_local! {
         StateCell::new(GuestInstance {
             value: None,
             busy: false,
+            #[cfg(feature = "async")]
             task_scope_active: false,
+            #[cfg(feature = "async")]
             tasks: Vec::new(),
         })
     };
@@ -88,6 +98,7 @@ where
 /// # Errors
 ///
 /// [`STATE_BUSY`] when another invocation is active.
+#[cfg(feature = "async")]
 pub(crate) fn take_state<T>() -> Result<Box<T>, &'static str>
 where
     T: Default + 'static,
@@ -107,6 +118,7 @@ where
 }
 
 /// Restores the guest value taken by [`take_state`].
+#[cfg(feature = "async")]
 pub(crate) fn put_state<T: 'static>(value: Box<T>) {
     STATE.with(|cell| {
         if let Ok(mut instance) = cell.try_borrow_mut() {
@@ -119,6 +131,7 @@ pub(crate) fn put_state<T: 'static>(value: Box<T>) {
 }
 
 /// Whether an export invocation is currently holding the guest value busy.
+#[cfg(feature = "async")]
 pub(crate) fn state_busy() -> bool {
     STATE.with(|cell| {
         cell.try_borrow()
@@ -132,6 +145,7 @@ pub(crate) fn state_busy() -> bool {
 /// # Errors
 ///
 /// [`TASK_SCOPE_BUSY`] when a previous scope still owns tasks.
+#[cfg(feature = "async")]
 pub(crate) fn begin_task_scope() -> Result<(), &'static str> {
     STATE.with(|cell| {
         let mut instance = cell.try_borrow_mut().map_err(|_| TASK_SCOPE_BUSY)?;
@@ -155,6 +169,7 @@ pub(crate) fn begin_task_scope() -> Result<(), &'static str> {
 ///
 /// [`TASK_SCOPE_BUSY`] when no export scope is active, or [`TASK_LIMIT`] when
 /// `MAX_GUEST_SPAWNED_TASKS` already run in the scope.
+#[cfg(feature = "async")]
 pub(crate) fn register_task(slot: TaskSlot) -> Result<(), &'static str> {
     STATE.with(|cell| {
         let mut instance = cell.try_borrow_mut().map_err(|_| TASK_SCOPE_BUSY)?;
@@ -173,6 +188,7 @@ pub(crate) fn register_task(slot: TaskSlot) -> Result<(), &'static str> {
 }
 
 /// Cancels and joins every task in the active scope, then closes the scope.
+#[cfg(feature = "async")]
 pub(crate) async fn finish_task_scope() {
     let slots = take_scope_tasks();
     for mut slot in slots {
@@ -186,6 +202,7 @@ pub(crate) async fn finish_task_scope() {
 }
 
 /// Cancels every task in the active scope without awaiting completion.
+#[cfg(feature = "async")]
 pub(crate) fn abort_task_scope() {
     let slots = take_scope_tasks();
     for slot in slots {
@@ -193,6 +210,7 @@ pub(crate) fn abort_task_scope() {
     }
 }
 
+#[cfg(feature = "async")]
 fn take_scope_tasks() -> Vec<TaskSlot> {
     STATE.with(|cell| match cell.try_borrow_mut() {
         Ok(mut instance) => {
