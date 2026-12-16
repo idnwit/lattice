@@ -9,15 +9,17 @@
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 use lattice_wasm_engine::{
-    EngineLimits, FsReadHost, RunnerGrants, RunnerInstanceV1_2, UnavailableFsReadHost,
-    UnavailableProcessHost, ViewerGrants, ViewerHost, WasmEngine, WasmEngineError,
+    EngineLimits, FsReadHost, ProcessHost, ProcessTransactionMode, RunnerGrants,
+    RunnerInstanceV1_2, UnavailableFsReadHost, UnavailableProcessHost, ViewerGrants, ViewerHost,
+    WasmEngine, WasmEngineError,
 };
 use lattice_wasm_runtime::{
     DirListing, EntryKind, FsEntry, FsError, MAX_SETTINGS_SNAPSHOT_BYTES, PackageVersion,
-    ProcOutput, ProcRef, ProcessEvent, RenderEnv, RunnerStage, TEXT_READ_MAX_BYTES,
+    ProcOutput, ProcRef, ProcessError, ProcessEvent, RenderEnv, RunnerStage, TEXT_READ_MAX_BYTES,
 };
 
 const FS_RUNNER: &[u8] = include_bytes!("../fixtures/bin/fs-runner.component.wasm");
+const FS_PROCESS_RUNNER: &[u8] = include_bytes!("../fixtures/bin/fs-process-runner.component.wasm");
 const FS_VIEWER_IMPORT: &[u8] = include_bytes!("../fixtures/bin/fs-viewer-import.component.wasm");
 const FS_MISTYPED_RUNNER: &[u8] =
     include_bytes!("../fixtures/bin/fs-mistyped-runner.component.wasm");
@@ -523,4 +525,162 @@ fn fs_runner_query_keeps_state_and_order_boundaries() {
     );
     assert!(instance.is_dead());
     assert!(matches!(rx.try_recv(), Ok(FsCall::ReadText(_))));
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ProcCall {
+    Spawn,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ProcEventRec {
+    Begin(ProcessTransactionMode),
+    Commit(Vec<ProcCall>),
+    Abort(Vec<ProcCall>),
+}
+
+struct FakeProcessHost {
+    tx: SyncSender<ProcEventRec>,
+    pending: Vec<ProcCall>,
+}
+
+impl FakeProcessHost {
+    fn new() -> (Self, Receiver<ProcEventRec>) {
+        let (tx, rx) = sync_channel(64);
+        (
+            Self {
+                tx,
+                pending: Vec::new(),
+            },
+            rx,
+        )
+    }
+
+    fn send(&self, event: ProcEventRec) {
+        self.tx.try_send(event).expect("test receiver drains calls");
+    }
+}
+
+impl ProcessHost for FakeProcessHost {
+    fn begin_transaction(&mut self, mode: ProcessTransactionMode) {
+        self.pending.clear();
+        self.send(ProcEventRec::Begin(mode));
+    }
+
+    fn spawn(
+        &mut self,
+        _template: &str,
+        _size: lattice_wasm_runtime::Size,
+    ) -> Result<ProcRef, ProcessError> {
+        self.pending.push(ProcCall::Spawn);
+        ProcRef::try_new(7, 1).map_err(|_| ProcessError::SpawnFailed)
+    }
+
+    fn write(&mut self, _proc: ProcRef, _bytes: &[u8]) -> Result<(), ProcessError> {
+        Ok(())
+    }
+
+    fn resize(
+        &mut self,
+        _proc: ProcRef,
+        _size: lattice_wasm_runtime::Size,
+    ) -> Result<(), ProcessError> {
+        Ok(())
+    }
+
+    fn signal(
+        &mut self,
+        _proc: ProcRef,
+        _signal: lattice_wasm_runtime::Signal,
+    ) -> Result<(), ProcessError> {
+        Ok(())
+    }
+
+    fn finish(&mut self) -> Result<(), ProcessError> {
+        Ok(())
+    }
+
+    fn commit_transaction(&mut self) -> Result<(), ProcessError> {
+        let calls = std::mem::take(&mut self.pending);
+        self.send(ProcEventRec::Commit(calls));
+        Ok(())
+    }
+
+    fn abort_transaction(&mut self) {
+        let calls = std::mem::take(&mut self.pending);
+        self.send(ProcEventRec::Abort(calls));
+    }
+}
+
+#[test]
+fn invalid_rel_paths_are_denied_without_calling_the_fs_port() {
+    let engine = engine();
+    let (mut instance, rx) = new_runner(&engine, FakeFsHost::new().0);
+    for bad in [
+        b"../x".as_slice(),
+        b"/abs".as_slice(),
+        b"a/../b".as_slice(),
+        b"a//b".as_slice(),
+        b"a\0b".as_slice(),
+    ] {
+        let error = instance
+            .intent("read_text", bad)
+            .expect_err("invalid rel path must deny");
+        assert_eq!(
+            error,
+            WasmEngineError::AppError("denied".to_owned()),
+            "case={bad:?}"
+        );
+        close_intent(&mut instance);
+    }
+    assert!(
+        rx.try_recv().is_err(),
+        "invalid paths never reach the FS port"
+    );
+}
+
+#[test]
+fn v1_2_query_discards_process_effects_but_runs_fs_reads() {
+    let engine = engine();
+    let compiled = engine
+        .compile_runner_v1_2(FS_PROCESS_RUNNER, RunnerGrants::fs_read().with_process())
+        .expect("fs+process runner compiles");
+    let (process_host, process_rx) = FakeProcessHost::new();
+    let (fs_host, fs_rx) = FakeFsHost::new();
+    let mut instance = compiled
+        .instantiate(process_host, fs_host)
+        .expect("instantiates");
+    instance.init(b"").expect("init");
+    assert_eq!(instance.state().expect("state"), vec![0]);
+    instance
+        .start_transaction_succeeded()
+        .expect("start transaction succeeds");
+    while process_rx.try_recv().is_ok() {}
+    assert_eq!(
+        instance
+            .query("call_both", b"")
+            .expect("query with process and fs calls succeeds"),
+        b"hello:discarded"
+    );
+    assert_eq!(
+        instance.state().expect("post-query state"),
+        vec![0],
+        "query never mutates state"
+    );
+    instance
+        .finish_query_transaction()
+        .expect("query boundary closes");
+    assert_eq!(
+        fs_rx.try_recv().expect("fs read executed directly"),
+        FsCall::ReadText("x".to_owned())
+    );
+    let events: Vec<ProcEventRec> = process_rx.try_iter().collect();
+    assert_eq!(
+        events,
+        vec![
+            ProcEventRec::Begin(ProcessTransactionMode::Discard),
+            ProcEventRec::Abort(vec![ProcCall::Spawn]),
+        ],
+        "query discards process effects without commit"
+    );
 }

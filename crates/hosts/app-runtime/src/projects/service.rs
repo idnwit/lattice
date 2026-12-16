@@ -207,6 +207,7 @@ impl Projects {
         {
             return Applied::Reset;
         }
+        host.set_project_folder(&id, call.canonical.clone());
         self.store = candidate;
         Applied::Created(
             id.clone(),

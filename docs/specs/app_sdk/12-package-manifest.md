@@ -24,7 +24,7 @@ flowchart LR
 | `queries` | list<string> | Read-only app query action names, TOML `queries = [...]`, 1.1.0+ | MF-30 |
 | `capabilities` | list of `CapabilityDecl` | Hard-coded capability declarations `{name, resources}`, TOML `[[capabilities]]`, 1.2.0+ | MF-32 to MF-36 |
 
-- MF-1: A 1.0.0 manifest holds only the base fields above, while a 1.1.0+ manifest holds the base fields plus `spawn`, `settings`, and `queries`.
+- MF-1: A 1.0.0 manifest holds only the base fields above, a 1.1.0 manifest holds the base fields plus `spawn`, `settings`, and `queries`, and a 1.2.0+ manifest also holds `capabilities`.
 - MF-2: Each field keeps the meaning of its owning rule, and this file never redefines it.
 - MF-3: `id` is one or more nonempty PM-1 segments joined by `.`, as PM-7 of [13-platform-methods.md](13-platform-methods.md) requires.
 - MF-4: `version` is a semantic version string.

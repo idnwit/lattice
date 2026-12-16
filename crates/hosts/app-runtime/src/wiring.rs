@@ -627,11 +627,13 @@ impl Wiring {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::num::NonZeroU64;
     use std::sync::Arc;
     use std::sync::mpsc::{Receiver, sync_channel};
 
-    use lattice_app_host::{AppHost, AppPackage, InstancePhase};
+    use lattice_app_host::{AppHost, AppPackage, InstancePhase, ProjectId, scoped_iid};
+    use lattice_app_package::InstanceMode;
     use lattice_app_package_build::build_package;
     use lattice_sync_state::Registry;
     use lattice_wasm_engine::test_support::{
@@ -640,6 +642,7 @@ mod tests {
     use lattice_wasm_engine::{
         EngineLimits, ProcessHost, ProcessTransactionMode, RunnerGrants, WasmEngine,
     };
+    use lattice_wasm_runtime::IntentResult;
     use lattice_workspace::{InstanceId, instance_state_stream_name};
 
     use super::{V1_1RunnerFactory, Wiring};
@@ -828,6 +831,62 @@ runner = "wasm"
             .err()
             .expect("ungranted fs-host import must fail");
         assert_eq!(error.code(), "wasm_engine.forbidden_import");
+    }
+
+    #[test]
+    fn v1_2_recovery_keeps_project_root_for_fs_reads() {
+        let root_dir = tempfile::tempdir().expect("project tempdir");
+        let root = root_dir.path().canonicalize().expect("canonical root");
+        std::fs::create_dir(root.join("src")).expect("mkdir");
+        std::fs::write(root.join("src/a.txt"), b"hi").expect("write");
+        let manifest =
+            WITH_FS_READ.replace("instance_mode = \"pane\"", "instance_mode = \"project\"");
+        let (ids, wiring) = wire_fs(&manifest);
+        let id = *ids.iter().next().expect("id");
+        let desired = wiring.wired.get(&id).expect("wired").desired.clone();
+        let project = ProjectId::new("11111111111111111111111111111111").expect("project");
+        let mut host = AppHost::new().expect("host");
+        host.set_project_folders(BTreeMap::from([(
+            project.as_str().to_owned(),
+            root.display().to_string(),
+        )]));
+        let mut incarnation = 0_u64;
+        let outcomes = host.reconcile(
+            std::slice::from_ref(&desired),
+            BTreeSet::from([project.clone()]),
+            &mut || {
+                incarnation = incarnation.saturating_add(1);
+                NonZeroU64::new(incarnation).expect("nonzero incarnation")
+            },
+        );
+        for (_, outcome) in &outcomes {
+            assert!(outcome.is_ok(), "case=reconcile outcome={outcome:?}");
+        }
+        let iid = scoped_iid(InstanceMode::Project, "dev.lattice.fs", Some(&project));
+        assert_eq!(
+            host.instance_status(iid.as_str()).expect("status").phase,
+            InstancePhase::Running,
+            "case=started"
+        );
+        let method = format!("app.dev.lattice.fs.{}.read_text", iid.as_str());
+        assert_eq!(
+            host.handle_intent_method(&method, b"src/a.txt"),
+            Some(IntentResult::Ok),
+            "case=before-recovery"
+        );
+        assert_eq!(
+            host.handle_intent_method(&method, b"trap"),
+            None,
+            "case=trap-resets-intent"
+        );
+        let status = host.instance_status(iid.as_str()).expect("status");
+        assert_eq!(status.phase, InstancePhase::Running, "case=recovered-phase");
+        assert!(status.has_live_runner, "case=recovered-runner");
+        assert_eq!(
+            host.handle_intent_method(&method, b"src/a.txt"),
+            Some(IntentResult::Ok),
+            "case=fs-read-after-recovery"
+        );
     }
 
     #[test]

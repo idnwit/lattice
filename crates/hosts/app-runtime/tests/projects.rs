@@ -12,6 +12,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use common::{World, built_in, runtime, runtime_with_entropy};
+use lattice_app_host::{InstancePhase, ProjectId, scoped_iid};
+use lattice_app_package::{InstanceMode, Package};
+use lattice_app_package_build::build_package;
 use lattice_app_runtime::{
     FolderCheck, FolderProbe, PRJ_STORE_FILE, PRJ_STORE_MAX_BYTES, ProjectRoots, ProjectStore,
     WorkerRuntime, canonical_dir,
@@ -22,6 +25,7 @@ use lattice_sample_package::APP_ID;
 use lattice_sync_channel::{ReplicaLink, open_replica_channel};
 use lattice_sync_replica::{Phase, Replica, ReplicaConfig};
 use lattice_sync_state::Node;
+use lattice_wasm_runtime::{IntentResult, decode_intent_result};
 use lattice_workspace::{
     InstanceCreateResponse, METHOD_PROJECT_CREATE, METHOD_SESSION_CREATE, PRJ_MAX_NAME_BYTES,
     PROJECTS_STREAM, ProjectCreateRequest, ProjectCreateResponse, ProjectError,
@@ -608,5 +612,69 @@ fn creation_at_the_project_bound_is_bounds_exceeded() {
         got,
         Some(ProjectCreateResponse::Error(ProjectError::BoundsExceeded)),
         "case=at bound"
+    );
+}
+
+const FS_APP: &str = "dev.lattice.fs";
+const FS_RUNNER: &[u8] = include_bytes!("../../wasm-engine/fixtures/bin/fs-runner.component.wasm");
+const V1_2_VIEWER: &[u8] =
+    include_bytes!("../../wasm-engine/fixtures/bin/v1-2-viewer.component.wasm");
+
+fn fs_package() -> Package {
+    let manifest = r#"
+id = "dev.lattice.fs"
+version = "0.1.0"
+api = "lattice:app@1.2.0"
+instance_mode = "project"
+runner = "wasm"
+
+[[capabilities]]
+name = "fs-read"
+resources = ["project:src"]
+"#;
+    build_package(manifest, Some(FS_RUNNER.to_vec()), V1_2_VIEWER.to_vec())
+        .expect("fs package builds")
+}
+
+// PJ-33, FS-7, FS-31: a project created after startup reaches the host
+// project-folder map before its project-mode 1.2 fs-read instance starts.
+#[test]
+fn a_project_created_after_startup_binds_fs_reads() {
+    let dir = tempfile::tempdir().expect("data dir");
+    let root_dir = tempfile::tempdir().expect("root dir");
+    let root = canonical(root_dir.path());
+    std::fs::create_dir(root.join("src")).expect("mkdir");
+    std::fs::write(root.join("src/a.txt"), b"hi").expect("write");
+    let mut packages = built_in();
+    packages.push(fs_package());
+    let mut world = World::connect(
+        probed_runtime(dir.path(), None, inline_probe(), roots_of(root_dir.path())),
+        &packages,
+    );
+    world.until_provisioned(packages.len());
+    let created =
+        create(&mut world, "work", &root.display().to_string()).expect("project.create answers");
+    let id = created_id(Some(created));
+    let project = ProjectId::new(&id).expect("project id");
+    let iid = scoped_iid(InstanceMode::Project, FS_APP, Some(&project));
+    world.until("fs-project-instance-running", |world| {
+        world.worker.phase(&iid) == Some(InstancePhase::Running)
+    });
+    let method = format!("app.{FS_APP}.{}.read_text", iid.as_str());
+    let bytes = world
+        .call(&method, b"src/a.txt".to_vec())
+        .expect("intent answers");
+    assert_eq!(
+        decode_intent_result(&bytes),
+        Ok(IntentResult::Ok),
+        "case=fs-read-after-project-create"
+    );
+    let denied = world
+        .call(&method, b"other.txt".to_vec())
+        .expect("intent answers");
+    assert_eq!(
+        decode_intent_result(&denied),
+        Ok(IntentResult::Error("denied".to_owned())),
+        "case=out-of-prefix-denied"
     );
 }

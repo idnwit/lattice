@@ -14,8 +14,8 @@ use crate::error::WasmEngineError;
 use crate::host::{ViewerGrants, ViewerHost};
 use crate::limits::EngineLimits;
 use crate::store::{
-    CallKind, HostPorts, HostState, arm_invocation, classify_instantiation_error, new_store_with,
-    with_call_kind,
+    CallKind, HostPorts, HostState, arm_invocation, classify_instantiation_error,
+    new_store_with_v1_2, with_call_kind,
 };
 use lattice_wasm_runtime::WasmRuntimeError;
 
@@ -69,7 +69,7 @@ impl CompiledViewerV1_2 {
             viewer: Some(Box::new(host)),
             fs: None,
         };
-        let mut store = new_store_with(&self.shared.engine, self.limits, ports)?;
+        let mut store = new_store_with_v1_2(&self.shared.engine, self.limits, ports)?;
         add_viewer_linker(&mut linker, self.grants)?;
         let bindings =
             viewer_bindings_v1_2::Viewer::instantiate(&mut store, &self.component, &linker)

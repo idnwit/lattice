@@ -34,6 +34,8 @@ the workspace never builds or runs them outside those tests.
   settings host calls, exercising the 1.2.0 viewer compile path.
 - `guests/fs-runner` is a conforming `lattice:app@1.2.0` runner exercising
   the read-only `fs-host` interface (`read-dir`, `stat`, `read-text`).
+- `guests/fs-process-runner` is a conforming `lattice:app@1.2.0` runner
+  exercising a process host call and an `fs-host` read in one `query`.
 - `guests/fs-viewer-import` is a nonconforming 1.2.0 viewer importing the
   runner-only `fs-host` interface.
 - `guests/fs-mistyped-runner` is a nonconforming 1.2.0 runner whose

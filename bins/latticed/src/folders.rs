@@ -18,9 +18,9 @@ pub(crate) const PRJ_FOLDER_CHECK_TIMEOUT: Duration = Duration::from_secs(2);
 /// the canonical configured `[worker] project_roots` entries (FSR-1), a
 /// configured entry that does not resolve to an existing directory stops
 /// the worker as `latticed.roots` (FSR-3), and an entry equal to the home
-/// or another entry adds no further root (PAIR-46). The denied objects of
-/// FS-28 — the Lattice data dir and `~/.ssh` — resolve the same way; an
-/// absent `~/.ssh` denies nothing because there is no object (FS-29).
+/// or another entry adds no further root (PAIR-46). The denied-object
+/// sources of FS-28 — the Lattice data dir and `~/.ssh` — are retained even
+/// when absent so each filesystem call rechecks their resolved object (FS-29).
 pub(crate) fn resolve_roots(
     config: &Config,
     data_dir: &Path,
@@ -28,21 +28,32 @@ pub(crate) fn resolve_roots(
     let failure = || crate::error::DaemonError::roots();
     let home = std::env::home_dir().ok_or_else(failure)?;
     let home = canonical_existing_dir(&home).ok_or_else(failure)?;
-    let mut roots = BTreeSet::from([home]);
+    let mut roots = BTreeSet::from([home.clone()]);
     for entry in config.project_roots() {
         let resolved = canonical_existing_dir(Path::new(entry)).ok_or_else(failure)?;
         roots.insert(resolved);
     }
+    Ok(ProjectRoots::new(
+        roots.into_iter().collect(),
+        denied_sources(&home, data_dir),
+    ))
+}
+
+/// Candidate denied-object paths of FS-28, kept as sources even when absent
+/// so the filesystem port rechecks canonicalization per call.
+pub(crate) fn denied_sources(home: &Path, data_dir: &Path) -> Vec<PathBuf> {
     let mut denied = Vec::new();
-    if let Ok(data) = data_dir.canonicalize() {
-        denied.push(data);
+    for path in [data_dir.to_path_buf(), home.join(".ssh")] {
+        if !denied.contains(&path) {
+            denied.push(path.clone());
+        }
+        if let Ok(canonical) = path.canonicalize()
+            && !denied.contains(&canonical)
+        {
+            denied.push(canonical);
+        }
     }
-    if let Some(home) = std::env::home_dir()
-        && let Some(ssh) = canonical_existing_dir(&home.join(".ssh"))
-    {
-        denied.push(ssh);
-    }
-    Ok(ProjectRoots::new(roots.into_iter().collect(), denied))
+    denied
 }
 
 /// The canonical form of `path` when it names an existing directory.
@@ -146,6 +157,27 @@ mod tests {
             executor.block_on(fast(PathBuf::from("/x"))),
             Some("/fast".to_owned()),
             "case=answer"
+        );
+    }
+    #[cfg(unix)]
+    #[test]
+    fn denied_sources_include_absent_candidates_and_resolve_later() {
+        let home = tempfile::tempdir().expect("home");
+        let home = canonical_existing_dir(home.path()).expect("canonical home");
+        let data = tempfile::tempdir().expect("data");
+        let data = canonical_existing_dir(data.path()).expect("canonical data");
+        let ssh = home.join(".ssh");
+        assert!(!ssh.exists());
+        let sources = denied_sources(&home, &data);
+        assert!(sources.contains(&ssh), "case=absent-ssh-candidate");
+        assert!(sources.contains(&data), "case=data-dir");
+        let real = home.join("real-ssh");
+        std::fs::create_dir(&real).expect("real dir");
+        std::os::unix::fs::symlink("real-ssh", &ssh).expect("ssh symlink");
+        let sources = denied_sources(&home, &data);
+        assert!(
+            sources.contains(&real.canonicalize().expect("canonical real")),
+            "case=resolved-later-target"
         );
     }
 }

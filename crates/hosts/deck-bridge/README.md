@@ -19,7 +19,7 @@ is needed, and sends returned app intents over RPC.
 - [`ViewerDriver`] and [`ViewerFactory`] are the invocation and instantiation
   ports. `lattice-wasm-engine::CompiledViewer` implements the factory and
   `ViewerInstance` implements the driver; `HostedViewerFactory` wraps a
-  compiled 1.1.0 viewer and instantiates each instance with a
+  compiled 1.1.0 or 1.2.0 viewer and instantiates each instance with a
   [`DeckViewerHost`] over the package's cached canonical `SettingsSnapshot`
   bytes. Tests can use scripted fakes.
 - A successful `load` invokes `settings_changed` once before the first

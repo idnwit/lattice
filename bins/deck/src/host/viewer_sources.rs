@@ -21,11 +21,11 @@ use lattice_wasm_engine::{EngineLimits, ViewerGrants, WasmEngine};
 /// Viewer sources and router of the deck's embedded packages.
 pub(super) type ViewerSources<C> = (ViewerPackages, Rc<MethodRouter<<C as ReliableConn>::Send>>);
 
-/// Compiles one package viewer module on the 1.0.0 or 1.1.0 path.
+/// Compiles one package viewer module on the 1.0.0, 1.1.0, or 1.2.0 path.
 ///
-/// 1.1.0 viewers receive only the capability grants their built-in trust and
-/// manifest version allow (WR-68, EF-27) and a cached canonical settings
-/// snapshot.
+/// 1.1.0 and 1.2.0 viewers receive only the capability grants their built-in
+/// trust and manifest version allow (WR-68, EF-27) and a cached canonical
+/// settings snapshot.
 fn compile_module(
     engine: &WasmEngine,
     module: &[u8],
@@ -34,6 +34,15 @@ fn compile_module(
     effects: &Arc<dyn EffectDispatcher>,
 ) -> Option<SendViewerFactory> {
     let api = manifest.api_version();
+    if manifest.uses_v1_2_layout() {
+        let snapshot = SettingsSnapshot::from_defaults(manifest.settings())
+            .ok()?
+            .encode();
+        let grants = ViewerGrants::from_manifest(api.major, api.minor, built_in_trusted);
+        let viewer = engine.compile_viewer_v1_2(module, grants).ok()?;
+        let factory = HostedViewerFactory::new_v1_2(viewer, snapshot, Arc::clone(effects)).ok()?;
+        return Some(Arc::new(factory) as SendViewerFactory);
+    }
     if manifest.uses_v1_1_layout() {
         let snapshot = SettingsSnapshot::from_defaults(manifest.settings())
             .ok()?
@@ -51,9 +60,9 @@ fn compile_module(
 ///
 /// The shipping deck embeds the demo and terminal packages. The local
 /// Docker test setup build (`test-apps`) also embeds and registers the
-/// sample package. Manifest versions select the 1.0.0 or 1.1.0 viewer
-/// compile path, with 1.1.0 grants derived from the manifest (WR-68) and
-/// the cached canonical `SettingsSnapshot` defaults (ST-35, ST-37).
+/// sample package. Manifest versions select the 1.0.0, 1.1.0, or 1.2.0
+/// viewer compile path, with 1.1.0+ grants derived from the manifest (WR-68)
+/// and the cached canonical `SettingsSnapshot` defaults (ST-35, ST-37).
 pub(super) fn build<C>(
     timer: FetchTimer,
     effects: Arc<dyn EffectDispatcher>,
@@ -100,4 +109,50 @@ where
         },
     );
     Ok((viewers, Rc::new(methods)))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use lattice_app_package::{InstanceMode, Manifest, Runner};
+    use lattice_deck_bridge::{EffectDispatcher, UnavailableEffects};
+    use lattice_wasm_engine::{EngineLimits, WasmEngine};
+    use lattice_wasm_runtime::RenderEnv;
+
+    use super::compile_module;
+
+    const V1_2_VIEWER: &[u8] = include_bytes!(
+        "../../../../crates/hosts/wasm-engine/fixtures/bin/v1-2-viewer.component.wasm"
+    );
+
+    #[test]
+    fn api_1_2_viewer_with_host_imports_compiles_and_instantiates() {
+        let engine = WasmEngine::new(EngineLimits::default()).expect("engine");
+        let manifest = Manifest::try_new(
+            "dev.lattice.fs".to_owned(),
+            "0.1.0",
+            "lattice:app@1.2.0",
+            InstanceMode::Pane,
+            Runner::Wasm,
+            Vec::new(),
+        )
+        .expect("1.2 manifest");
+        let effects: Arc<dyn EffectDispatcher> = Arc::new(UnavailableEffects);
+        let factory = compile_module(&engine, V1_2_VIEWER, &manifest, true, &effects)
+            .expect("1.2 viewer routes through the 1.2 compile path");
+        let mut viewer = factory.instantiate_viewer().expect("instantiates");
+        viewer.load(b"state").expect("load");
+        viewer.settings_changed().expect("settings host call");
+        let env = RenderEnv {
+            instance: "0123456789abcdef0123456789abcdef".to_owned(),
+            project: None,
+            focused_instance: None,
+            focused_project: None,
+        };
+        assert_eq!(
+            viewer.render(&env).expect("render"),
+            b"tree:0123456789abcdef0123456789abcdef"
+        );
+    }
 }

@@ -13,6 +13,7 @@ use lattice_workspace::{InstanceId, instance_state_stream_name};
 use crate::directory::InstancePhase;
 use crate::error::AppHostError;
 use crate::process::{PaneCloseMode, ProcessRecovery, ProcessRecoverySource};
+use crate::reconcile::ProjectId;
 use crate::runner::RunnerContext;
 
 use super::AppHost;
@@ -41,6 +42,12 @@ impl AppHost {
     /// Installs the project folder paths new pane instances use as cwd.
     pub fn set_project_folders(&mut self, folders: BTreeMap<String, String>) {
         self.project_folders = folders;
+    }
+
+    /// Records one project's canonical folder for new instance contexts.
+    pub fn set_project_folder(&mut self, project: &ProjectId, folder: String) {
+        self.project_folders
+            .insert(project.as_str().to_owned(), folder);
     }
 
     /// Installs the platform-owned worker-mode scratch root.
@@ -454,8 +461,6 @@ mod tests {
 
     use lattice_app_package::InstanceMode;
     use lattice_workspace::InstanceId;
-
-    use crate::reconcile::ProjectId;
 
     use super::*;
     use crate::directory::InstancePhase;
