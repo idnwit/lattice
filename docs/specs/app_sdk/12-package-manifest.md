@@ -1,7 +1,7 @@
 # Package manifest
 Status: draft
 Owns: the v1 package manifest fields, versioned canonical record encodings, and fail-closed validation.
-Abstract: every package carries exactly one manifest per [12-package-provisioning.md](12-package-provisioning.md). This child fixes the fields, versioned canonical records, and checks that make a package invalid. Field semantics stay in their owning specs; this file names them and links. Version 1.0.0 keeps the frozen manifest bytes and rejects every capability section; version 1.1.0 and later 1.x add built-in trusted `[[spawn]]`, `[settings]`, and `queries` declarations per [15-wasm-runtime.md](15-wasm-runtime.md).
+Abstract: every package carries exactly one manifest per [12-package-provisioning.md](12-package-provisioning.md). This child fixes the fields, versioned canonical records, and checks that make a package invalid. Field semantics stay in their owning specs; this file names them and links. Version 1.0.0 keeps the frozen manifest bytes and rejects every capability section; version 1.1.0 and later 1.x add built-in trusted `[[spawn]]`, `[settings]`, and `queries` declarations, and 1.2.0 adds hard-coded `[[capabilities]]` declarations per [15-wasm-runtime.md](15-wasm-runtime.md).
 
 ```mermaid
 flowchart LR
@@ -22,6 +22,7 @@ flowchart LR
 | `spawn` | list of `SpawnTemplate` | Spawn templates, TOML `[[spawn]]`, 1.1.0+ | MF-24, PR-41 of [03-process.md](03-process.md) |
 | `settings` | list of `SettingDecl` | Settings schemas, TOML `[settings.<name>]`, 1.1.0+ | MF-25, ST-28 of [07-settings.md](07-settings.md) |
 | `queries` | list<string> | Read-only app query action names, TOML `queries = [...]`, 1.1.0+ | MF-30 |
+| `capabilities` | list of `CapabilityDecl` | Hard-coded capability declarations `{name, resources}`, TOML `[[capabilities]]`, 1.2.0+ | MF-32 to MF-36 |
 
 - MF-1: A 1.0.0 manifest holds only the base fields above, while a 1.1.0+ manifest holds the base fields plus `spawn`, `settings`, and `queries`.
 - MF-2: Each field keeps the meaning of its owning rule, and this file never redefines it.
@@ -38,14 +39,22 @@ flowchart LR
 - MF-28: The build step converts authored TOML into the canonical record, sorts extensions by point, spawn templates and their env entries by name, settings by name, and queries byte-wise, and writes every default field explicitly.
 - MF-30: `queries` holds at most `MAX_MANIFEST_QUERIES` unique action names matching one PM-1 segment of [13-platform-methods.md](13-platform-methods.md), each at most `MAX_METHOD_BYTES`, sorted byte-wise ascending with absent encoded empty.
 - MF-31: `queries` is accepted only when `api` is `1.1.0` or newer within major 1, and each listed action routes one-shot worker calls to runner query dispatch per [15-wasm-runtime-host.md](15-wasm-runtime-host.md).
+- MF-32: `[[capabilities]]` entries encode as canonical `CapabilityDecl` records `{name: string, resources: list<string>}`, sorted byte-wise by `name` with unique names and at least one resource.
+- MF-33: The only known capability name is `fs-read`; an unknown name or empty resource list invalidates the manifest.
+- MF-34: A resource is `project:<relpath-prefix>` where the remainder is empty, `/`, or an optional `/` plus a valid `RelPath` of [04-fs.md](04-fs.md); empty and `/` canonicalize to `project:`, a leading `/` is dropped, and other malformed resources invalidate the manifest.
+- MF-35: The build step canonicalizes each resource, sorts resources byte-wise, removes duplicate resources, sorts entries by `name`, and writes `capabilities` after `queries`; canonical records require sorted unique entries and sorted unique resources.
+- MF-36: `project:<p>` permits a `RelPath` equal to `<p>` or beneath `<p>/`; `project:` permits every project-relative path, and a string-prefix sibling such as `src2` is never permitted by `project:src`.
+- MF-37: `capabilities` is accepted only when `api` is `1.2.0` or newer within major 1; `[ports]` and `[permissions]` remain rejected in every 1.x version.
+- MF-38: Capability resources grant nothing beyond the instance's bound project root and existing confinement; undeclared imports and out-of-prefix calls fail closed per [15-wasm-runtime.md](15-wasm-runtime.md) and [15-wasm-runtime-host.md](15-wasm-runtime-host.md).
 
 ## Canonical record
 - MF-8: The canonical manifest fields encode in table order as canonical postcard per RPC-35 of [../core/03-rpc.md](../core/03-rpc.md), with the layout selected by `api` version table below, normative byte-for-byte.
 | `api` version | Canonical manifest fields in order |
 |---|---|
 | `1.0.0` | `id`, `version`, `api`, `instance_mode`, `runner`, `extensions` |
-| `>=1.1.0`, `<2.0.0` | `id`, `version`, `api`, `instance_mode`, `runner`, `extensions`, `spawn`, `settings`, `queries` |
-- MF-29: The 1.0.0 layout is frozen, so its canonical bytes and the frozen demo and sample package identifiers never change; the 1.1.0 layout appends `spawn`, `settings`, and `queries` after `extensions`.
+| `>=1.1.0`, `<1.2.0` | `id`, `version`, `api`, `instance_mode`, `runner`, `extensions`, `spawn`, `settings`, `queries` |
+| `>=1.2.0`, `<2.0.0` | `id`, `version`, `api`, `instance_mode`, `runner`, `extensions`, `spawn`, `settings`, `queries`, `capabilities` |
+- MF-29: The 1.0.0 layout and 1.1.0 layout are frozen, so frozen package identifiers and the terminal 1.1.0 artifact never change; the 1.1.0 layout appends `spawn`, `settings`, and `queries` after `extensions`, and 1.2.0 appends `capabilities` after `queries`.
 - MF-9: Enum `InstanceMode` encodes exactly `0 = pane`, `1 = project`, `2 = worker`.
 - MF-10: Enum `Runner` encodes exactly `0 = wasm`, `1 = none`.
 - MF-11: Record `Extension` is exactly `{ point: string }`.
@@ -56,13 +65,14 @@ flowchart LR
 - MF-23: The build step runs the types check after the capability-section check and before every later check of this table.
 
 ## Sections by version
-| Section | 1.0.0 | 1.1.0+ |
-|---|---|---|
-| `[[spawn]]` per [03-process.md](03-process.md) | Invalid | Valid with `spawn` layout |
-| `[settings.<name>]` per [07-settings.md](07-settings.md) | Invalid | Valid with `settings` layout |
-| `queries = [...]` per MF-30 | Invalid | Valid with `queries` layout |
-| `[ports.<name>]` per [06-ports.md](06-ports.md) | Invalid | Invalid until ports lands |
-| `[permissions]` | Invalid | Invalid |
+| Section | 1.0.0 | 1.1.0 | 1.2.0+ |
+|---|---|---|---|
+| `[[spawn]]` per [03-process.md](03-process.md) | Invalid | Valid with `spawn` layout | Valid with `spawn` layout |
+| `[settings.<name>]` per [07-settings.md](07-settings.md) | Invalid | Valid with `settings` layout | Valid with `settings` layout |
+| `queries = [...]` per MF-30 | Invalid | Valid with `queries` layout | Valid with `queries` layout |
+| `[[capabilities]]` per MF-32 | Invalid | Invalid | Valid with `capabilities` layout |
+| `[ports.<name>]` per [06-ports.md](06-ports.md) | Invalid | Invalid until ports lands | Invalid until ports lands |
+| `[permissions]` | Invalid | Invalid | Invalid |
 - MF-15: A manifest containing a section invalid for its `api` version is invalid.
 - MF-16: Rejecting 1.0.0 capability sections is the frozen fail-closed proof of the ungranted capability path.
 - MF-21: The field-set check exempts the section rows above, so the capability-section check reports them.
@@ -91,7 +101,9 @@ flowchart LR
 | Settings section | Any schema violates [07-settings.md](07-settings.md) | MF-25, ST-28 |
 | Spawn or settings order | `spawn` or `settings` is unsorted or has duplicate names | MF-24, MF-25 |
 | Query list | `queries` violates MF-30 or appears in a 1.0.0 manifest | MF-30, MF-31 |
+| Capability declaration | Unknown name, empty resources, or malformed resource syntax | MF-32 to MF-34 |
+| Capability order | `capabilities` or its resources are unsorted or duplicate | MF-35 |
 
 ## Open questions
 - TBD: when the TOML omits `runner`, does the build step write `wasm` or refuse the manifest?
-- TBD: which manifest fields does a later version add for filesystem, key-value, and ports capabilities?
+- TBD: which manifest fields does a later version add for key-value and ports capabilities?

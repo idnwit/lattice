@@ -104,5 +104,16 @@ WR-47 of [15-wasm-runtime.md](15-wasm-runtime.md) keeps one intent call in fligh
 - WH-61: A failed `process-event` or `state-delta` export increments the runner failure count once per failed transaction per WR-53 and WR-70, commits nothing, discards effects, and triggers recovery per WH-25.
 - WH-62: After a successful 1.1.0 viewer `load`, and whenever resolved settings snapshot bytes change, the host invokes `settings-changed` and then `render` per WR-63 and WR-65; a failed call follows viewer failure policy.
 - WH-70: During a query the host routes process host calls through a discard-mode transaction whose calls reserve `ProcRef`s and return results without executing daemon effects, and the host aborts that transaction after the query export so every recorded effect and reservation is discarded.
+
+## fs-host mediation
+- WH-71: The host validates each `fs-host` path as a `RelPath` of [04-fs.md](04-fs.md); invalid paths return `denied` without calling the FS port.
+- WH-72: `fs-host` calls are allowed during runner `init`, `load`, `intent`, `process-event`, and read-only `query`; calls during `state` or `state-delta` return `denied`.
+- WH-73: A runner with no project binding has no implicit project, and every `fs-host` call returns `denied` without using worker cwd per FS-6.
+- WH-74: `fs-host` reads are synchronous, read-only, and unrecorded; `query` executes reads directly, and its discard transaction still discards only process effects per WH-65 and WH-70.
+- WH-75: The worker FS port enforces declared `fs-read` resource prefixes, the bound project root, FS-28 and FS-29 denials, and symlink and root-swap confinement on every call, returning `denied` on refusal.
+- WH-76: The worker FS port returns entries sorted by `name` with `truncated` at `DIR_LISTING_MAX_ENTRIES`, and fails `read-text` with `too-large` above `TEXT_READ_MAX_BYTES`.
+- WH-77: The engine maps an over-bound host read-text result to `too-large` and a malformed or over-bound host listing to `io` before returning it to the guest.
+- WH-78: An `fs-host` error is returned to the guest as a typed `fs-error` result and never charges the runner failure count or triggers recovery.
+
 ## Open questions
 - TBD: should a transient host-side start failure per WH-43 leave a scoped instance `failed` until its package changes per PP-52 of [12-package-provisioning.md](12-package-provisioning.md), or should reconciliation retry it?

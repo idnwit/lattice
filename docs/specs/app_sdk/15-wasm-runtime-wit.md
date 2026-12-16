@@ -1,7 +1,7 @@
 # WASM runtime WIT interface
 Status: draft
 Owns: the exact WIT text of the `lattice:app@1.0.0` and `lattice:app@1.1.0` `viewer` and `runner` worlds and the byte and count bounds of values crossing the ABI.
-Abstract: this child of [15-wasm-runtime.md](15-wasm-runtime.md) pins the `lattice:app@1.0.0` WIT snapshot byte-for-byte and defines the additive `lattice:app@1.1.0` capability worlds. Package identity, version acceptance, lifecycle, sandbox, and failure semantics stay in the parent. Tree and event encodings follow [01-view-tree-encoding.md](01-view-tree-encoding.md) and [02-input-events.md](02-input-events.md).
+Abstract: this child of [15-wasm-runtime.md](15-wasm-runtime.md) pins the `lattice:app@1.0.0` WIT snapshot byte-for-byte and defines the additive `lattice:app@1.1.0` capability worlds. The additive `lattice:app@1.2.0` `fs-host` declarations live in [15-wasm-runtime-wit-1-2.md](15-wasm-runtime-wit-1-2.md). Package identity, version acceptance, lifecycle, sandbox, and failure semantics stay in the parent. Tree and event encodings follow [01-view-tree-encoding.md](01-view-tree-encoding.md) and [02-input-events.md](02-input-events.md).
 ## WIT text 1.0.0
 - WA-1: The v1.0.0 worlds are exactly this WIT text:
 ```wit

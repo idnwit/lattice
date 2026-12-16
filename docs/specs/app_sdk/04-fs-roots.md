@@ -19,6 +19,7 @@ Abstract: this child of [04-fs.md](04-fs.md) defines which directories of one wo
 - FSR-4: A project folder lies within the roots when its canonical form equals a canonical root or a path beneath one.
 - FSR-5: The denials of FS-28 and FS-29 of [04-fs.md](04-fs.md) apply within every root, including the home directory.
 - FSR-6: The containment check runs at project creation, at worker start for every existing project folder, and when the root is opened, per FS-10 of [04-fs.md](04-fs.md).
+- FSR-8: Every `fs-read` call rechecks the resolved project root, escaping symlinks, and denied objects against this root set per FS-11 and FS-28.
 
 ## Open questions
 

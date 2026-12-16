@@ -51,6 +51,7 @@ app crate
 | [14-workspace-store.md](14-workspace-store.md) | Durable `/workspace` storage and restart recovery |
 | [15-wasm-runtime.md](15-wasm-runtime.md) | WASM ABI contract: versioned worlds, export lifecycle, encoding boundary, sandbox, failure classes |
 | [15-wasm-runtime-wit.md](15-wasm-runtime-wit.md) | Exact 1.0.0 and 1.1.0 WIT worlds and ABI byte/count bounds |
+| [15-wasm-runtime-wit-1-2.md](15-wasm-runtime-wit-1-2.md) | Additive 1.2.0 runner `fs-host` WIT declarations and bounds |
 | [15-wasm-runtime-host.md](15-wasm-runtime-host.md) | Host mediation of runner state into sync commits and uniform intent RPC responses |
 | [16-metrics.md](16-metrics.md) | Worker metric set, sampling, retention, gaps, staleness, `/metrics` stream |
 | [16-metrics-encoding.md](16-metrics-encoding.md) | `metrics_history` domain encoding, patch, validation, byte budget |
@@ -59,7 +60,8 @@ app crate
 
 - Version `lattice:app@1.0.0` exposes no capability import per WR-20 of [15-wasm-runtime.md](15-wasm-runtime.md) and WA-2 of [15-wasm-runtime-wit.md](15-wasm-runtime-wit.md), so frozen 1.0.0 packages keep their exact bytes and behavior.
 - Version `lattice:app@1.1.0` additively exposes process host calls to granted built-in runners and settings/effects host calls to granted built-in viewers per WR-61 and WR-68 of [15-wasm-runtime.md](15-wasm-runtime.md); ungranted imports still fail instantiation.
-- Filesystem, key-value, ports, and metrics capability contracts remain future contracts until an exact transport and version exists for them.
+- Version `lattice:app@1.2.0` additively adds the runner-only read-only `fs-host` import under manifest-declared `fs-read` resources per WR-72 of [15-wasm-runtime.md](15-wasm-runtime.md).
+- Key-value, ports, and metrics capability contracts remain future contracts until an exact transport and version exists for them.
 
 ## Dependency rules
 
