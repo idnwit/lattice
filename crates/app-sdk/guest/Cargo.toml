@@ -8,11 +8,14 @@ rust-version.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+async = ["dep:futures", "wit-bindgen/async-spawn"]
+
 [dependencies]
 lattice-input-events.workspace = true
 lattice-sync-state.workspace = true
 lattice-view-tree.workspace = true
-futures.workspace = true
+futures = { workspace = true, optional = true }
 wit-bindgen.workspace = true
 
 # The WIT export boundary is generated unsafe code, so this crate mirrors the

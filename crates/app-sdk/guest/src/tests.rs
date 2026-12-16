@@ -555,6 +555,7 @@ fn guest_v1_3_wit_copy_differs_only_in_world_names() {
     assert_eq!(guest, renamed, "case=guest-wit-parity-1_3");
 }
 
+#[cfg(feature = "async")]
 #[derive(Default)]
 struct AsyncCounter {
     count: u32,
@@ -605,9 +606,12 @@ impl crate::AsyncRunner for AsyncCounter {
     }
 }
 
+#[cfg(feature = "async")]
 type V1_3RunnerExport = crate::__private::RunnerExportV1_3<AsyncCounter>;
+#[cfg(feature = "async")]
 type V1_3ViewerExport = crate::__private::ViewerExportV1_3<CapableViewer>;
 
+#[cfg(feature = "async")]
 fn poll_once<F: std::future::Future>(future: F) -> F::Output {
     use std::task::{Context, Poll};
     let waker = futures::task::noop_waker();
@@ -620,6 +624,7 @@ fn poll_once<F: std::future::Future>(future: F) -> F::Output {
     }
 }
 
+#[cfg(feature = "async")]
 #[test]
 fn runner_v1_3_async_glue_runs_exports() {
     use crate::abi::v1_3::runner_v1_3::Guest as GuestV1_3;
@@ -645,6 +650,7 @@ fn runner_v1_3_async_glue_runs_exports() {
     );
 }
 
+#[cfg(feature = "async")]
 #[test]
 fn viewer_v1_3_glue_runs_exports_with_unchanged_world() {
     use crate::abi::v1_3::viewer_v1_3::Guest as ViewerGuestV1_3;
@@ -666,6 +672,7 @@ fn viewer_v1_3_glue_runs_exports_with_unchanged_world() {
     );
 }
 
+#[cfg(feature = "async")]
 #[test]
 fn async_capability_surface_is_exported() {
     let _: Option<crate::fs::File> = None;

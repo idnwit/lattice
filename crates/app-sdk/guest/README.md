@@ -101,6 +101,8 @@ TCP. [`spawn`] and [`JoinHandle`] run tasks concurrently with the active
 export and cancel and join them when the export ends; `spawn` is backed by
 `wit-bindgen` async-spawn. The 1.3.0 bindings live in `abi_v1_3.rs` with a
 WIT copy whose worlds are renamed `viewer-guest-v13` and `runner-guest-v13`.
+These additions sit behind the opt-in `async` Cargo feature so frozen 1.0
+consumers keep their exact dependency closure.
 
 ## Design
 

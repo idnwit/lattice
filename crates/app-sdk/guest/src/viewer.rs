@@ -120,6 +120,7 @@ impl From<crate::abi::v1_2::viewer_v1_2::RenderEnv> for RenderEnv {
     }
 }
 
+#[cfg(feature = "async")]
 impl From<crate::abi::v1_3::viewer_v1_3::RenderEnv> for RenderEnv {
     fn from(env: crate::abi::v1_3::viewer_v1_3::RenderEnv) -> Self {
         Self {

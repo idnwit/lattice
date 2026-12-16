@@ -50,5 +50,6 @@ pub(crate) mod v1_1;
 #[path = "abi_v1_2.rs"]
 pub(crate) mod v1_2;
 
+#[cfg(feature = "async")]
 #[path = "abi_v1_3.rs"]
 pub(crate) mod v1_3;
