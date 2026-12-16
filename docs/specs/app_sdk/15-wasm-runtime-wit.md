@@ -1,7 +1,7 @@
 # WASM runtime WIT interface
 Status: draft
 Owns: the exact WIT text of the `lattice:app@1.0.0` and `lattice:app@1.1.0` `viewer` and `runner` worlds and the byte and count bounds of values crossing the ABI.
-Abstract: this child of [15-wasm-runtime.md](15-wasm-runtime.md) pins the `lattice:app@1.0.0` WIT snapshot byte-for-byte and defines the additive `lattice:app@1.1.0` capability worlds. The additive `lattice:app@1.2.0` `fs-host` declarations live in [15-wasm-runtime-wit-1-2.md](15-wasm-runtime-wit-1-2.md). Package identity, version acceptance, lifecycle, sandbox, and failure semantics stay in the parent. Tree and event encodings follow [01-view-tree-encoding.md](01-view-tree-encoding.md) and [02-input-events.md](02-input-events.md).
+Abstract: this child of [15-wasm-runtime.md](15-wasm-runtime.md) pins the `lattice:app@1.0.0` WIT snapshot byte-for-byte and defines the additive `lattice:app@1.1.0` capability worlds. The additive `lattice:app@1.2.0` `fs-host` declarations live in [15-wasm-runtime-wit-1-2.md](15-wasm-runtime-wit-1-2.md), and the 1.3.0 async world and capability interfaces live in [15-wasm-runtime-wit-1-3.md](15-wasm-runtime-wit-1-3.md). Package identity, version acceptance, lifecycle, sandbox, and failure semantics stay in the parent. Tree and event encodings follow [01-view-tree-encoding.md](01-view-tree-encoding.md) and [02-input-events.md](02-input-events.md).
 ## WIT text 1.0.0
 - WA-1: The v1.0.0 worlds are exactly this WIT text:
 ```wit
@@ -93,11 +93,11 @@ export query: func(method: string, payload: list<u8>) -> result<list<u8>, string
 - WA-22: A 1.1.0 component may import only granted `process-host`, `settings-host`, `effects-host`, and `query-host`; any WASI or other runtime import fails instantiation per [15-wasm-runtime.md](15-wasm-runtime.md) WR-19 and WA-2.
 - WA-12: An export first introduced in minor version `1.1.0` is required only in components declaring `1.1.0` or newer within major version 1, and a host ignores unknown newer exports within the accepted major version.
 ## Typed and opaque boundary
-- WA-4: Platform-interpreted values — action segments, render-environment record, process references, sizes, signals, exit statuses, and process event kinds — are typed WIT, never opaque bytes.
+- WA-4: Platform-interpreted values, including action segments, render records, process records, and 1.3.0 capability records, resources, and results, are typed WIT.
 - WA-10: `Action.method` and runner `intent(method)` carry only the final `<action>` segment defined by PM-7 of [13-platform-methods.md](13-platform-methods.md).
 - WA-13: Neither guest-facing method string carries the application id, instance id, or full wire method.
 - WA-14: A runner returns a guest error for a well-formed action its owning app spec does not define.
-- WA-5: App-schema values — state, intent, parameters, events, trees, action payloads, delta batches, settings snapshots, effect payloads, and query request or response bytes — cross the ABI as `list<u8>` opaque bytes per [15-wasm-runtime.md](15-wasm-runtime.md).
+- WA-5: App-owned values, including state, intent, parameters, events, trees, action payloads, delta batches, settings snapshots, effect payloads, and query bytes, cross the ABI as `list<u8>` opaque bytes.
 - WA-17: In schema/ABI v1 `init` receives exactly zero parameter bytes because non-empty create parameters are undefined.
 - WA-6: The render-environment record is the WIT representation of `RenderEnv` from [10-focus-composition.md](10-focus-composition.md), with instance and project references using valid ID-25 identifier encodings of [11-instance-directory.md](11-instance-directory.md) when present.
 - WA-23: Process output bytes inside one `proc-output` fit `PROC_OUTPUT_CHUNK_MAX_BYTES`, encoded `proc-event` values fit `MAX_PROCESS_EVENT_BYTES` of [03-process.md](03-process.md), `write` and query request bytes fit `MAX_INTENT_BYTES`, query response bytes fit `MAX_QUERY_RESPONSE_BYTES`, `effect` payloads fit `MAX_EFFECT_PAYLOAD_BYTES` of [08-effects.md](08-effects.md), settings snapshots fit `MAX_SETTINGS_SNAPSHOT_BYTES` of [07-settings.md](07-settings.md), and `state-delta` fit `MAX_SNAPSHOT_BYTES` of [../core/04-sync-resume.md](../core/04-sync-resume.md).

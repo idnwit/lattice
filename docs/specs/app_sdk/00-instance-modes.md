@@ -74,7 +74,7 @@ instance_mode = "pane"
 - IM-28: The singleton key of a project-mode instance is `(worker, project, app id)`.
 - IM-29: The platform reconciles one project-mode instance for every existing project on the worker.
 - IM-30: A project-mode instance binds exactly one project per [04-fs.md](04-fs.md).
-- IM-31: Project file and KV capabilities use that binding.
+- IM-31: Project-level 1.3.0 `fs` and `net` resources and KV capabilities use that binding.
 - IM-32: Process working-directory behavior follows [03-process.md](03-process.md).
 
 ## Worker mode
@@ -82,7 +82,8 @@ instance_mode = "pane"
 - IM-33: The singleton key of a worker-mode instance is `(worker, app id)`.
 - IM-34: The platform reconciles the worker-mode singleton whenever the worker runs.
 - IM-35: A worker-mode instance binds no project in v1.
-- IM-36: Project-bound file calls, including `fs-read`, are unavailable to a worker-mode instance in v1.
+- IM-36: Project-bound file calls, including `fs-read` and project-level 1.3.0 `fs`, are unavailable to a worker-mode instance in v1.
+- IM-45: Project-level 1.3.0 `fs` and `net` resources are unavailable to a worker-mode instance, and global-level resources remain available.
 - IM-37: Project-bound KV is unavailable to a worker-mode instance in v1.
 
 | Capability | Worker-mode v1 rule |

@@ -93,9 +93,13 @@ Capabilities are host services the runner and viewer use; contracts live in the 
 
 | Capability | Contract |
 |---|---|
-| Files, key-value, settings | app_sdk fs, kv, settings |
+| Files, async fs and network, key-value, settings | app_sdk fs, fs-async, net, kv, settings |
 | Processes, ports, metrics, instance modes, instance directory, packages | app_sdk process, ports, metrics, instance-modes, instance-directory, package-provisioning |
 | View tree, surfaces, input, extensions, effects, focus composition | app_sdk view-tree, surfaces, input-events, extensions, effects, focus-composition |
+
+## Glossary
+- Capability resource: one manifest-declared level, target, and access tuple guarding a capability operation.
+- Permission wrapper: the host layer that checks every capability operation against declared resources before reaching a raw provider.
 
 ## Logs
 
