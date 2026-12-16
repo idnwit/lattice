@@ -8,30 +8,40 @@ extern crate self as lattice_app_guest;
 // SAFETY argument is the module documentation of `abi.rs`.
 #[allow(unsafe_code)]
 mod abi;
+mod async_runner;
 mod cell;
 mod export;
+/// 1.3.0 async filesystem capability over `futures::io` traits.
+pub mod fs;
 /// 1.2.0 runner read-only filesystem capability types and host calls.
 pub mod fs_host;
+/// 1.3.0 async outbound TCP capability over `futures::io` traits.
+pub mod net;
 /// 1.1.0 process capability types and host calls.
 pub mod process;
 mod runner;
 mod runner_v1_1;
 mod runner_v1_2;
+/// Guest task spawning over `wit-bindgen` async-spawn.
+pub mod task;
 mod viewer;
 /// 1.1.0 viewer settings, effects, and query host calls.
 pub mod viewer_host;
 mod viewer_v1_1;
 mod viewer_v1_2;
+mod viewer_v1_3;
 
 #[cfg(test)]
 mod tests;
 
+pub use async_runner::AsyncRunner;
 pub use fs_host::{DirListing, Entry, EntryKind, FsError};
 pub use process::{
     ExitStatus, ProcError, ProcEvent, ProcExit, ProcOutput, ProcRef, ProcResize, ProcessError,
     ProcessEvent, Signal, Size,
 };
 pub use runner::Runner;
+pub use task::{JoinHandle, MAX_GUEST_SPAWNED_TASKS, SpawnError, spawn};
 pub use viewer::{Action, INVALID_INPUT_EVENT, RenderEnv, Viewer};
 
 /// View-tree contract: the [`ViewTree`](view_tree::ViewTree) a viewer renders.
@@ -48,12 +58,16 @@ pub use lattice_sync_state as sync_state;
 pub mod __private {
     pub use crate::abi::v1_1::{runner_v1_1, viewer_v1_1};
     pub use crate::abi::v1_2::{runner_v1_2, viewer_v1_2};
+    pub use crate::abi::v1_3::{runner_v1_3, viewer_v1_3};
     pub use crate::abi::{runner, viewer};
+    pub use crate::async_runner::RunnerExportV1_3;
     pub use crate::runner::RunnerExport;
     pub use crate::runner_v1_1::RunnerExportV1_1;
     pub use crate::runner_v1_2::RunnerExportV1_2;
+    pub use crate::task;
     pub use crate::viewer::ViewerExport;
     pub use crate::viewer_v1_1::ViewerExportV1_1;
     pub use crate::viewer_v1_2::ViewerExportV1_2;
+    pub use crate::viewer_v1_3::ViewerExportV1_3;
     pub use wit_bindgen;
 }

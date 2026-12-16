@@ -230,6 +230,12 @@ pub enum FsError {
     TooLarge,
     /// Other local filesystem failure.
     Io,
+    /// Destination already exists.
+    Exists,
+    /// `if_match` did not match the current file version.
+    Changed,
+    /// Directory removal requires empty contents.
+    NotEmpty,
 }
 
 impl FsError {
@@ -240,6 +246,9 @@ impl FsError {
             Self::Denied => "denied",
             Self::TooLarge => "too_large",
             Self::Io => "io",
+            Self::Exists => "exists",
+            Self::Changed => "changed",
+            Self::NotEmpty => "not_empty",
         }
     }
 }
@@ -366,6 +375,9 @@ mod tests {
             (FsError::Denied, "denied"),
             (FsError::TooLarge, "too_large"),
             (FsError::Io, "io"),
+            (FsError::Exists, "exists"),
+            (FsError::Changed, "changed"),
+            (FsError::NotEmpty, "not_empty"),
         ];
         for (error, want) in cases {
             assert_eq!(error.as_str(), want, "case={want}");

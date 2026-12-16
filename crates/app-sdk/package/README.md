@@ -11,7 +11,7 @@ randomness.
 
 ## Shape
 
-- [`Manifest`] is a validated v1 manifest. Version 1.0.0 keeps the frozen six-field canonical layout; 1.1.0 appends sorted canonical [`SpawnTemplate`], [`SettingDecl`], and `queries` lists per MF-24 through MF-31 and MF-8; 1.2.0 appends [`CapabilityDecl`] entries with sorted unique `project:<prefix>` resources per MF-32 through MF-38. [`ResourcePrefix`] implements segment-bounded prefix matching. [`Manifest::try_new`] runs the
+- [`Manifest`] is a validated v1 manifest. Version 1.0.0 keeps the frozen six-field canonical layout; 1.1.0 appends sorted canonical [`SpawnTemplate`], [`SettingDecl`], and `queries` lists per MF-24 through MF-31 and MF-8; 1.2.0 appends [`CapabilityDecl`] entries with sorted unique `project:<prefix>` resources per MF-32 through MF-38, and 1.3.0 keeps the same layout with structured `{level, target, access}` `CapabilityResource` records per MF-39 through MF-58 while 1.0.0-1.2.0 bytes stay frozen. [`ResourcePrefix`] implements segment-bounded prefix matching. [`Manifest::try_new`] runs the
   manifest checks of the MF validation table in table order: `id` grammar
   and bound, canonical semantic `version`, `api` form and WR-4 range
   (no pre-release per MF-20, and semantic-version precedence `>=1.0.0`

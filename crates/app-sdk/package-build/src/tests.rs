@@ -473,7 +473,14 @@ fn v1_2_capabilities_parse_and_canonicalize_resources() {
     assert_eq!(manifest.capabilities().len(), 1);
     let capability = &manifest.capabilities()[0];
     assert_eq!(capability.name(), "fs-read");
-    assert_eq!(capability.resources(), ["project:", "project:src"]);
+    assert_eq!(
+        capability
+            .resources()
+            .iter()
+            .map(|resource| format!("project:{}", resource.target()))
+            .collect::<Vec<_>>(),
+        ["project:", "project:src"]
+    );
     let package = build_package(V1_2_EXAMPLE, Some(b"runner".to_vec()), b"viewer".to_vec())
         .expect("1.2 package builds");
     let bytes = package.encode();
@@ -529,5 +536,89 @@ fn v1_2_capability_section_and_field_errors_are_refused() {
         Err(BuildError::Package(
             lattice_app_package::PackageError::DuplicateCapability
         ))
+    );
+}
+
+const V1_3_EXAMPLE: &str = r#"
+id = "dev.lattice.example"
+version = "0.1.0"
+api = "lattice:app@1.3.0"
+instance_mode = "project"
+runner = "wasm"
+
+[[capabilities]]
+name = "fs"
+resources = [
+  { level = "project", target = "/src/", access = "read-write" },
+  { level = "global", target = "/var/data", access = "read" },
+  { level = "project", target = "src", access = "read-write" },
+]
+
+[[capabilities]]
+name = "net"
+resources = [
+  { level = "global", target = "127.0.0.1:443", access = "read-write" },
+]
+"#;
+
+#[test]
+fn v1_3_capabilities_parse_canonicalize_and_roundtrip() {
+    let manifest = manifest_from_toml(V1_3_EXAMPLE).expect("1.3 manifest is valid");
+    assert!(manifest.uses_v1_3_layout());
+    assert_eq!(manifest.capabilities().len(), 2);
+    assert_eq!(manifest.capabilities()[0].name(), "fs");
+    assert_eq!(manifest.capabilities()[0].resources().len(), 2);
+    assert_eq!(manifest.capabilities()[0].resources()[0].target(), "src");
+    assert_eq!(
+        manifest.capabilities()[0].resources()[1].target(),
+        "/var/data"
+    );
+    assert_eq!(manifest.capabilities()[1].name(), "net");
+    assert_eq!(
+        manifest.capabilities()[1].resources()[0].target(),
+        "127.0.0.1:443"
+    );
+    let package = build_package(V1_3_EXAMPLE, Some(b"runner".to_vec()), b"viewer".to_vec())
+        .expect("1.3 package builds");
+    let bytes = package.encode();
+    let decoded = Package::decode_verified(&bytes, &package.id()).expect("verifies");
+    assert_eq!(decoded, package);
+}
+
+#[test]
+fn v1_3_capability_errors_fail_closed() {
+    use lattice_app_package::PackageError;
+    let string_resource = V1_3_EXAMPLE.replace(
+        "{ level = \"global\", target = \"/var/data\", access = \"read\" }",
+        "\"project:src\"",
+    );
+    assert_eq!(
+        manifest_from_toml(&string_resource),
+        Err(BuildError::InvalidField)
+    );
+    let bad_level = V1_3_EXAMPLE.replace("level = \"global\"", "level = \"user\"");
+    assert_eq!(
+        manifest_from_toml(&bad_level),
+        Err(BuildError::InvalidField)
+    );
+    let bad_access = V1_3_EXAMPLE.replace("access = \"read-write\"", "access = \"all\"");
+    assert_eq!(
+        manifest_from_toml(&bad_access),
+        Err(BuildError::InvalidField)
+    );
+    let bad_global = V1_3_EXAMPLE.replace("target = \"/var/data\"", "target = \"/\"");
+    assert_eq!(
+        manifest_from_toml(&bad_global),
+        Err(BuildError::Package(PackageError::InvalidResource))
+    );
+    let legacy_name = V1_3_EXAMPLE.replace("name = \"fs\"", "name = \"fs-read\"");
+    assert_eq!(
+        manifest_from_toml(&legacy_name),
+        Err(BuildError::Package(PackageError::InvalidCapability))
+    );
+    let unknown_field = V1_3_EXAMPLE.replace("access = \"read\"", "access = \"read\", extra = 1");
+    assert_eq!(
+        manifest_from_toml(&unknown_field),
+        Err(BuildError::UnknownField)
     );
 }

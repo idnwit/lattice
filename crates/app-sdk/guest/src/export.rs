@@ -119,3 +119,47 @@ macro_rules! export_viewer_1_2 {
         $crate::export_viewer_v1_2!($viewer);
     };
 }
+
+/// Exports the [`AsyncRunner`](crate::AsyncRunner) type `$runner` as the
+/// 1.3.0 async runner world with `fs` and `net` capability imports.
+#[macro_export]
+macro_rules! export_runner_v1_3 {
+    ($runner:ty) => {
+        const _: () = {
+            type LatticeRunnerV1_3Export = $crate::__private::RunnerExportV1_3<$runner>;
+            $crate::__private::runner_v1_3::export_runner_v1_3_world!(
+                LatticeRunnerV1_3Export with_types_in $crate::__private::runner_v1_3
+            );
+        };
+    };
+}
+
+/// Alias of [`export_runner_v1_3!`].
+#[macro_export]
+macro_rules! export_runner_1_3 {
+    ($runner:ty) => {
+        $crate::export_runner_v1_3!($runner);
+    };
+}
+
+/// Exports the [`Viewer`](crate::Viewer) type `$viewer` as the 1.3.0 viewer
+/// world, unchanged from 1.2.0.
+#[macro_export]
+macro_rules! export_viewer_v1_3 {
+    ($viewer:ty) => {
+        const _: () = {
+            type LatticeViewerV1_3Export = $crate::__private::ViewerExportV1_3<$viewer>;
+            $crate::__private::viewer_v1_3::export_viewer_v1_3_world!(
+                LatticeViewerV1_3Export with_types_in $crate::__private::viewer_v1_3
+            );
+        };
+    };
+}
+
+/// Alias of [`export_viewer_v1_3!`].
+#[macro_export]
+macro_rules! export_viewer_1_3 {
+    ($viewer:ty) => {
+        $crate::export_viewer_v1_3!($viewer);
+    };
+}

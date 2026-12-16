@@ -86,7 +86,14 @@ impl Package {
     /// The canonical package bytes (PP-32).
     pub fn encode(&self) -> Vec<u8> {
         let manifest = WireManifestBase::of(&self.manifest);
-        let tail = if self.manifest.uses_v1_2_layout() {
+        let tail = if self.manifest.uses_v1_3_layout() {
+            WireTail::V1_3(WireCapabilitiesV1_3::of(
+                self.manifest.spawn(),
+                self.manifest.settings(),
+                self.manifest.queries(),
+                self.manifest.capabilities(),
+            ))
+        } else if self.manifest.uses_v1_2_layout() {
             WireTail::V1_2(WireCapabilitiesV1_2::of(
                 self.manifest.spawn(),
                 self.manifest.settings(),
@@ -145,9 +152,26 @@ struct WireCapabilities {
     queries: Vec<String>,
 }
 
+/// Legacy 1.2.0 capability record preserved byte-for-byte (MF-32, MF-29).
+#[derive(Serialize, Deserialize)]
+struct LegacyCapabilityDecl {
+    name: String,
+    resources: Vec<String>,
+}
+
 /// Appended 1.2.0 manifest fields in MF-8 order.
 #[derive(Serialize, Deserialize)]
 struct WireCapabilitiesV1_2 {
+    spawn: Vec<SpawnTemplate>,
+    settings: Vec<SettingDecl>,
+    queries: Vec<String>,
+    capabilities: Vec<LegacyCapabilityDecl>,
+}
+
+/// Appended 1.3.0 manifest fields in MF-8 order with structured resources
+/// (MF-39, MF-40).
+#[derive(Serialize, Deserialize)]
+struct WireCapabilitiesV1_3 {
     spawn: Vec<SpawnTemplate>,
     settings: Vec<SettingDecl>,
     queries: Vec<String>,
@@ -159,6 +183,7 @@ enum WireTail {
     None,
     V1_1(WireCapabilities),
     V1_2(WireCapabilitiesV1_2),
+    V1_3(WireCapabilitiesV1_3),
 }
 
 /// Record `Extension` of MF-11.
@@ -207,6 +232,28 @@ impl WireCapabilitiesV1_2 {
             spawn: spawn.to_vec(),
             settings: settings.to_vec(),
             queries: queries.to_vec(),
+            capabilities: capabilities
+                .iter()
+                .map(|capability| LegacyCapabilityDecl {
+                    name: capability.name().to_owned(),
+                    resources: capability.legacy_fs_read_strings(),
+                })
+                .collect(),
+        }
+    }
+}
+
+impl WireCapabilitiesV1_3 {
+    fn of(
+        spawn: &[SpawnTemplate],
+        settings: &[SettingDecl],
+        queries: &[String],
+        capabilities: &[CapabilityDecl],
+    ) -> Self {
+        Self {
+            spawn: spawn.to_vec(),
+            settings: settings.to_vec(),
+            queries: queries.to_vec(),
             capabilities: capabilities.to_vec(),
         }
     }
@@ -223,7 +270,20 @@ struct DecodedWire {
 impl DecodedWire {
     fn into_validated(self) -> Result<Package, PackageError> {
         let (spawn, settings, queries, capabilities) = match self.tail {
-            WireTail::V1_2(tail) => (tail.spawn, tail.settings, tail.queries, tail.capabilities),
+            WireTail::V1_3(tail) => (tail.spawn, tail.settings, tail.queries, tail.capabilities),
+            WireTail::V1_2(tail) => {
+                let capabilities = tail
+                    .capabilities
+                    .into_iter()
+                    .map(|legacy| {
+                        if legacy.name != crate::capabilities::CAPABILITY_FS_READ {
+                            return Err(PackageError::InvalidCapability);
+                        }
+                        CapabilityDecl::fs_read(legacy.resources)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                (tail.spawn, tail.settings, tail.queries, capabilities)
+            }
             WireTail::V1_1(tail) => (tail.spawn, tail.settings, tail.queries, Vec::new()),
             WireTail::None => (Vec::new(), Vec::new(), Vec::new(), Vec::new()),
         };
@@ -254,7 +314,11 @@ impl DecodedWire {
 fn decode_wire(bytes: &[u8]) -> Result<DecodedWire, PackageError> {
     let (base, rest) = postcard::take_from_bytes::<WireManifestBase>(bytes)
         .map_err(|_| PackageError::Malformed)?;
-    let (tail, rest) = if api_uses_v1_2_layout(&base.api) {
+    let (tail, rest) = if api_uses_v1_3_layout(&base.api) {
+        let (tail, rest) = postcard::take_from_bytes::<WireCapabilitiesV1_3>(rest)
+            .map_err(|_| PackageError::Malformed)?;
+        (WireTail::V1_3(tail), rest)
+    } else if api_uses_v1_2_layout(&base.api) {
         let (tail, rest) = postcard::take_from_bytes::<WireCapabilitiesV1_2>(rest)
             .map_err(|_| PackageError::Malformed)?;
         (WireTail::V1_2(tail), rest)
@@ -295,6 +359,15 @@ fn api_uses_v1_2_layout(api: &str) -> bool {
         })
 }
 
+fn api_uses_v1_3_layout(api: &str) -> bool {
+    api.strip_prefix("lattice:app@")
+        .and_then(|text| Version::parse(text).ok())
+        .is_some_and(|version| {
+            version.major == 1
+                && version.cmp_precedence(&Version::new(1, 3, 0)) != std::cmp::Ordering::Less
+        })
+}
+
 fn encode_decoded(decoded: &DecodedWire) -> Vec<u8> {
     encode_wire(
         &decoded.base,
@@ -315,6 +388,7 @@ fn encode_wire(
         WireTail::None => {}
         WireTail::V1_1(tail) => out.extend(encode_part(tail)),
         WireTail::V1_2(tail) => out.extend(encode_part(tail)),
+        WireTail::V1_3(tail) => out.extend(encode_part(tail)),
     }
     out.extend(encode_part(&runner));
     out.extend(encode_part(&viewer));

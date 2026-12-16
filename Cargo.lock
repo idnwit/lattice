@@ -3479,6 +3479,7 @@ dependencies = [
 name = "lattice-app-guest"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "lattice-input-events",
  "lattice-sync-state",
  "lattice-view-tree",
@@ -3521,6 +3522,7 @@ name = "lattice-app-package-build"
 version = "0.1.0"
 dependencies = [
  "lattice-app-package",
+ "lattice-wasm-runtime",
  "serde",
  "thiserror 2.0.21",
  "toml 0.8.23",
@@ -4229,6 +4231,7 @@ version = "0.1.0"
 dependencies = [
  "lattice-wasm-runtime",
  "thiserror 2.0.21",
+ "tokio",
  "wasmtime",
 ]
 
@@ -8564,6 +8567,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b85a987ab61d365382d25c7d47e26edd48941b3bf6e3fbf76eff918bc71dab06"
 dependencies = [
  "bitflags",
+ "futures",
  "wit-bindgen-rust-macro",
 ]
 

@@ -9,7 +9,9 @@ use lattice_workspace::IDIR_MAX_APP_BYTES;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 
-use crate::capabilities::{CapabilityDecl, validate_capability_order, validate_capability_rules};
+use crate::capabilities::{
+    CapabilityDecl, validate_capability_order, validate_capability_rules_for_api,
+};
 use crate::error::PackageError;
 use crate::queries::validate_queries;
 use crate::settings::{SettingDecl, validate_setting_order, validate_setting_rules};
@@ -191,7 +193,7 @@ impl Manifest {
         validate_spawn_order(&spawn)?;
         validate_setting_order(&settings)?;
         validate_queries(&queries)?;
-        validate_capability_rules(&capabilities)?;
+        validate_capability_rules_for_api(api.major, api.minor, &capabilities)?;
         validate_capability_order(&capabilities)?;
         Ok(Self {
             id,
@@ -307,12 +309,12 @@ impl Manifest {
         &self.capabilities
     }
 
-    /// The declared `fs-read` resource strings, when declared.
-    pub fn fs_read_resources(&self) -> Option<&[String]> {
+    /// The declared legacy `fs-read` resource strings, when declared.
+    pub fn fs_read_resources(&self) -> Option<Vec<String>> {
         self.capabilities
             .iter()
             .find(|capability| capability.is_fs_read())
-            .map(CapabilityDecl::resources)
+            .map(CapabilityDecl::legacy_fs_read_strings)
     }
 
     /// Whether this manifest uses the 1.1.0+ canonical layout and capability
@@ -325,6 +327,11 @@ impl Manifest {
     /// declarations (MF-8, MF-37).
     pub fn uses_v1_2_layout(&self) -> bool {
         api_version_supports_declarations(&self.api)
+    }
+
+    /// Whether this manifest uses the 1.3.0 async capability layout (MF-39).
+    pub fn uses_v1_3_layout(&self) -> bool {
+        api_version_supports_async_capabilities(&self.api)
     }
 }
 
@@ -362,6 +369,23 @@ fn api_version_supports_declarations(api_version: &Version) -> bool {
     api_accepted(api_version)
         && api_version.major == 1
         && api_version.cmp_precedence(&Version::new(1, 2, 0)) != Ordering::Less
+}
+
+/// Whether an `api` string names an accepted 1.3.0+ version (MF-39).
+pub fn api_supports_async_capabilities(api: &str) -> bool {
+    let Some(version) = api
+        .strip_prefix(API_PREFIX)
+        .and_then(parse_canonical_semver)
+    else {
+        return false;
+    };
+    api_version_supports_async_capabilities(&version)
+}
+
+fn api_version_supports_async_capabilities(api_version: &Version) -> bool {
+    api_accepted(api_version)
+        && api_version.major == 1
+        && api_version.cmp_precedence(&Version::new(1, 3, 0)) != Ordering::Less
 }
 
 fn api_accepted(api_version: &Version) -> bool {

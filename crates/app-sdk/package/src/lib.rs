@@ -29,14 +29,14 @@ pub use bounds::{
     PROC_SLOTS,
 };
 pub use capabilities::{
-    CapabilityDecl, ResourcePrefix, canonicalize_resource, validate_capability_order,
-    validate_capability_rules,
+    CapabilityDecl, ResourcePrefix, canonicalize_resource, canonicalize_target,
+    validate_capability_order, validate_capability_rules, validate_capability_rules_for_api,
 };
 pub use error::PackageError;
 pub use id::{PACKAGE_ID_LEN, PackageId};
 pub use manifest::{
-    EXTENSION_POINTS, InstanceMode, Manifest, Runner, api_supports_capabilities,
-    api_supports_declarations,
+    EXTENSION_POINTS, InstanceMode, Manifest, Runner, api_supports_async_capabilities,
+    api_supports_capabilities, api_supports_declarations,
 };
 pub use package::Package;
 pub use queries::validate_queries;

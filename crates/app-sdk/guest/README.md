@@ -89,6 +89,19 @@ wit-bindgen's exported macro names do not collide with the 1.0.0 worlds;
 component interface and export names remain exact. A parity test asserts
 that only the world names differ.
 
+## Version 1.3.0 async capabilities
+
+The 1.3.0 runner world lifts every runner export async and adds typed async
+`fs` and `net` capability imports. Implement [`AsyncRunner`] and export with
+[`export_runner_v1_3!`] (alias [`export_runner_1_3!`]). The [`fs`] module
+exposes `File` implementing `futures::io::{AsyncRead, AsyncWrite, AsyncSeek}`
+plus typed metadata and atomic write calls. The [`net`] module exposes
+`TcpStream` implementing `futures::io::{AsyncRead, AsyncWrite}` over outbound
+TCP. [`spawn`] and [`JoinHandle`] run tasks concurrently with the active
+export and cancel and join them when the export ends; `spawn` is backed by
+`wit-bindgen` async-spawn. The 1.3.0 bindings live in `abi_v1_3.rs` with a
+WIT copy whose worlds are renamed `viewer-guest-v13` and `runner-guest-v13`.
+
 ## Design
 
 | Part | Owns |

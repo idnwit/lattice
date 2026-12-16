@@ -46,7 +46,9 @@ table and stops at the first failure (MF-19):
 3. Capability sections: for `api` `1.1.0`+ within major 1, `[[spawn]]`,
    `[settings.<name>]`, and `queries` are converted; for `api` `1.2.0`+,
    `[[capabilities]]` entries with `name` and `resources` are converted;
-   `ports` and `permissions` stay refused in every 1.x version, and every
+   1.3.0 resources are structured `{level, target, access}` tables per
+   MF-39 through MF-50; `ports` and `permissions` stay refused in every
+   1.x version, and every
    capability section is refused for `1.0.0` ([`BuildError::CapabilitySection`],
    MF-15, MF-26, MF-31, MF-37).
 4. Field types: `id`, `version`, `api`, and `runner` are required strings;

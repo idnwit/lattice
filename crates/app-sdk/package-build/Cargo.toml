@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 lattice-app-package.workspace = true
+lattice-wasm-runtime.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 toml.workspace = true
