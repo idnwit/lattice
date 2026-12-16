@@ -9,6 +9,9 @@ pub const FIRST_REJECTED_WIT_VERSION: PackageVersion = PackageVersion::new(2, 0,
 /// First manifest-declared `lattice:app` version using the 1.1.0 worlds.
 pub const V1_1_WIT_VERSION: PackageVersion = PackageVersion::new(1, 1, 0);
 
+/// First manifest-declared `lattice:app` version using the 1.2.0 worlds.
+pub const V1_2_WIT_VERSION: PackageVersion = PackageVersion::new(1, 2, 0);
+
 /// One numeric semantic version of the WIT package `lattice:app`.
 ///
 /// The type models only the ordered numeric release core `major.minor.patch`.
@@ -56,6 +59,12 @@ impl PackageVersion {
     /// `>=1.1.0` within major 1.
     pub const fn uses_v1_1_worlds(self) -> bool {
         self.major == 1 && self.minor >= 1
+    }
+
+    /// Whether this version selects the additive 1.2.0 worlds (WR-4, WR-61):
+    /// `>=1.2.0` within major 1.
+    pub const fn uses_v1_2_worlds(self) -> bool {
+        self.major == 1 && self.minor >= 2
     }
 }
 
@@ -109,19 +118,19 @@ impl World {
         }
     }
 
-    /// All exports required for `version` under WR-4.
-    pub const fn required_exports_for(self, version: PackageVersion) -> &'static [&'static str] {
-        match (self, version.uses_v1_1_worlds()) {
-            (Self::Viewer, false) => &["load", "render", "handle"],
-            (Self::Runner, false) => &["init", "load", "intent", "state"],
-            (Self::Viewer, true) => &[
+    /// Export names required of a 1.2.0 component targeting this world.
+    ///
+    /// Version 1.2.0 adds no export over 1.1.0 (WA-26).
+    pub const fn required_exports_v1_2(self) -> &'static [&'static str] {
+        match self {
+            Self::Viewer => &[
                 "load",
                 "render",
                 "handle",
                 "settings-changed",
                 "query-result",
             ],
-            (Self::Runner, true) => &[
+            Self::Runner => &[
                 "init",
                 "load",
                 "intent",
@@ -130,6 +139,34 @@ impl World {
                 "process-event",
                 "query",
             ],
+        }
+    }
+
+    /// All exports required for `version` under WR-4.
+    pub const fn required_exports_for(self, version: PackageVersion) -> &'static [&'static str] {
+        if version.uses_v1_2_worlds() {
+            self.required_exports_v1_2()
+        } else if version.uses_v1_1_worlds() {
+            match self {
+                Self::Viewer => &[
+                    "load",
+                    "render",
+                    "handle",
+                    "settings-changed",
+                    "query-result",
+                ],
+                Self::Runner => &[
+                    "init",
+                    "load",
+                    "intent",
+                    "state",
+                    "state-delta",
+                    "process-event",
+                    "query",
+                ],
+            }
+        } else {
+            self.required_exports_v1()
         }
     }
 }

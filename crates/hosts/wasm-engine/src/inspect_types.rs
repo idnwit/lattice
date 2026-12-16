@@ -88,6 +88,18 @@ pub(crate) fn import_signature_valid(interface: &str, name: &str, func: &Compone
                 exact_params(&params, &[("method", is_string), ("payload", is_list_u8)])
                     && exact_results(&results, &[is_unit_string_result])
             }
+            ("fs-host", "read-dir") => {
+                exact_params(&params, &[("path", is_string)])
+                    && exact_results(&results, &[is_dir_listing_fs_error_result])
+            }
+            ("fs-host", "stat") => {
+                exact_params(&params, &[("path", is_string)])
+                    && exact_results(&results, &[is_entry_fs_error_result])
+            }
+            ("fs-host", "read-text") => {
+                exact_params(&params, &[("path", is_string)])
+                    && exact_results(&results, &[is_string_fs_error_result])
+            }
             _ => false,
         }
 }
@@ -147,6 +159,97 @@ fn is_option_string(ty: &Type) -> bool {
 fn is_option_list_u8(ty: &Type) -> bool {
     match ty {
         Type::Option(option) => is_list_u8(&option.ty()),
+        _ => false,
+    }
+}
+
+fn is_s64(ty: &Type) -> bool {
+    matches!(ty, Type::S64)
+}
+
+fn is_bool(ty: &Type) -> bool {
+    matches!(ty, Type::Bool)
+}
+
+fn is_entry_kind(ty: &Type) -> bool {
+    match ty {
+        Type::Enum(enumeration) => {
+            let names: Vec<&str> = enumeration.names().collect();
+            names == ["file", "dir", "symlink"]
+        }
+        _ => false,
+    }
+}
+
+fn is_entry(ty: &Type) -> bool {
+    match ty {
+        Type::Record(record) => exact_record(
+            record,
+            &[
+                ("name", is_string),
+                ("kind", is_entry_kind),
+                ("size", is_u64),
+                ("mtime", is_s64),
+                ("etag", is_option_string),
+            ],
+        ),
+        _ => false,
+    }
+}
+
+fn is_dir_listing(ty: &Type) -> bool {
+    match ty {
+        Type::Record(record) => exact_record(
+            record,
+            &[("entries", is_entry_list), ("truncated", is_bool)],
+        ),
+        _ => false,
+    }
+}
+
+fn is_entry_list(ty: &Type) -> bool {
+    match ty {
+        Type::List(list) => is_entry(&list.ty()),
+        _ => false,
+    }
+}
+
+fn is_fs_error(ty: &Type) -> bool {
+    match ty {
+        Type::Enum(enumeration) => {
+            let names: Vec<&str> = enumeration.names().collect();
+            names == ["not-found", "denied", "too-large", "io"]
+        }
+        _ => false,
+    }
+}
+
+fn is_dir_listing_fs_error_result(ty: &Type) -> bool {
+    match ty {
+        Type::Result(result) => {
+            result.ok().is_some_and(|ok| is_dir_listing(&ok))
+                && result.err().is_some_and(|error| is_fs_error(&error))
+        }
+        _ => false,
+    }
+}
+
+fn is_entry_fs_error_result(ty: &Type) -> bool {
+    match ty {
+        Type::Result(result) => {
+            result.ok().is_some_and(|ok| is_entry(&ok))
+                && result.err().is_some_and(|error| is_fs_error(&error))
+        }
+        _ => false,
+    }
+}
+
+fn is_string_fs_error_result(ty: &Type) -> bool {
+    match ty {
+        Type::Result(result) => {
+            result.ok().is_some_and(|ok| is_string(&ok))
+                && result.err().is_some_and(|error| is_fs_error(&error))
+        }
         _ => false,
     }
 }

@@ -67,6 +67,7 @@ impl CompiledViewerV1_1 {
         let ports = HostPorts {
             process: None,
             viewer: Some(Box::new(host)),
+            fs: None,
         };
         let mut store = new_store_with(&self.shared.engine, self.limits, ports)?;
         add_viewer_linker(&mut linker, self.grants)?;

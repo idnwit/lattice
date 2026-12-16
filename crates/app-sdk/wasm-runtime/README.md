@@ -15,9 +15,14 @@ In particular, it has no wasmtime, wit-component, or wit-bindgen dependency.
 
 [`wit/app.wit`](wit/app.wit) is the byte-identical WIT snapshot of WA-1,
 also exposed as [`APP_WIT_V1`]. [`wit/1.1.0/app.wit`](wit/1.1.0/app.wit) is
-the additive 1.1.0 snapshot exposed as [`APP_WIT_V1_1`]. The guest SDK uses
-a world-renamed copy under `wit/1.1.0-guest` to keep both versions in one
-crate. [`World::required_exports_v1`] and
+the additive 1.1.0 snapshot exposed as [`APP_WIT_V1_1`].
+[`wit/1.2.0/app.wit`](wit/1.2.0/app.wit) is the additive 1.2.0 runner
+`fs-host` snapshot exposed as [`APP_WIT_V1_2`]. The guest SDK uses
+world-renamed copies under `wit/1.1.0-guest` and `wit/1.2.0-guest`.
+The typed read-only FS contract lives in [`fs`](src/fs.rs): validated
+[`RelPath`] and entry/listing types, [`FsError`] tokens, and the
+`RELPATH_MAX_BYTES` / `DIR_LISTING_MAX_ENTRIES` / `TEXT_READ_MAX_BYTES` /
+`MAX_ETAG_BYTES` bounds. [`World::required_exports_v1`] and
 [`World::required_exports_v1_1`] name the required exports of each world,
 and [`World::required_exports_for`] selects them by version.
 [`PackageVersion::accepted_by_v1_host`] implements the WR-4 acceptance range

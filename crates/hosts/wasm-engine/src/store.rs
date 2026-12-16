@@ -6,7 +6,7 @@ use wasmtime::{ResourceLimiter, Store};
 use lattice_wasm_runtime::{ProcessError, RunnerExport, ViewerExport};
 
 use crate::error::WasmEngineError;
-use crate::host::{ProcessHost, ProcessTransactionMode, ViewerHost};
+use crate::host::{FsReadHost, ProcessHost, ProcessTransactionMode, ViewerHost};
 use crate::limits::EngineLimits;
 
 /// One queued read-only app query of a 1.1.0 viewer (WH-67).
@@ -32,6 +32,7 @@ pub(crate) enum CallKind {
 pub(crate) struct HostPorts {
     pub(crate) process: Option<Box<dyn ProcessHost>>,
     pub(crate) viewer: Option<Box<dyn ViewerHost>>,
+    pub(crate) fs: Option<Box<dyn FsReadHost>>,
 }
 
 impl HostPorts {
@@ -39,6 +40,7 @@ impl HostPorts {
         Self {
             process: None,
             viewer: None,
+            fs: None,
         }
     }
 }
@@ -49,6 +51,7 @@ pub(crate) struct HostState {
     pub(crate) limits: InstanceResourceLimits,
     pub(crate) process_host: Option<Box<dyn ProcessHost>>,
     pub(crate) viewer_host: Option<Box<dyn ViewerHost>>,
+    pub(crate) fs_host: Option<Box<dyn FsReadHost>>,
     pub(crate) call_kind: CallKind,
     pub(crate) pending_query: Option<PendingQuery>,
     pub(crate) snapshot_failed: bool,
@@ -152,6 +155,14 @@ impl InstanceResourceLimits {
             tables: V1_1_TABLES,
         }
     }
+
+    const fn v1_2(memory_bytes: usize) -> Self {
+        Self {
+            memory_bytes,
+            core_instances: V1_2_CORE_INSTANCES,
+            tables: V1_2_TABLES,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -218,6 +229,8 @@ const V1_CORE_INSTANCES: usize = 1;
 const V1_TABLES: usize = 1;
 const V1_1_CORE_INSTANCES: usize = 4;
 const V1_1_TABLES: usize = 8;
+const V1_2_CORE_INSTANCES: usize = 8;
+const V1_2_TABLES: usize = 16;
 
 /// Creates one 1.0.0 instance store with frozen single-core/single-table
 /// cardinalities.
@@ -255,6 +268,24 @@ pub(crate) fn new_store_with(
     )
 }
 
+/// Creates one 1.2.0 instance store with read-only FS import cardinalities.
+///
+/// # Errors
+///
+/// [`WasmEngineError::Engine`] when store fuel setup fails.
+pub(crate) fn new_store_with_v1_2(
+    engine: &wasmtime::Engine,
+    limits: EngineLimits,
+    ports: HostPorts,
+) -> Result<Store<HostState>, WasmEngineError> {
+    build_store(
+        engine,
+        limits,
+        InstanceResourceLimits::v1_2(limits.memory_bytes),
+        ports,
+    )
+}
+
 fn build_store(
     engine: &wasmtime::Engine,
     limits: EngineLimits,
@@ -267,6 +298,7 @@ fn build_store(
             limits: resource_limits,
             process_host: ports.process,
             viewer_host: ports.viewer,
+            fs_host: ports.fs,
             call_kind: CallKind::Idle,
             pending_query: None,
             snapshot_failed: false,
@@ -349,5 +381,9 @@ mod tests {
         assert_eq!(v1_1.instances(), 4, "case=v1_1-instances");
         assert_eq!(v1_1.tables(), 8, "case=v1_1-tables");
         assert_eq!(v1_1.memories(), 1, "case=v1_1-memories");
+        let v1_2 = InstanceResourceLimits::v1_2(1024);
+        assert_eq!(v1_2.instances(), 8, "case=v1_2-instances");
+        assert_eq!(v1_2.tables(), 16, "case=v1_2-tables");
+        assert_eq!(v1_2.memories(), 1, "case=v1_2-memories");
     }
 }

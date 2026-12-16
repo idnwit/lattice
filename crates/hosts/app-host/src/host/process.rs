@@ -139,6 +139,11 @@ impl AppHost {
     ) -> RunnerContext<'a> {
         let slot = self.instances.get(key);
         let project = slot.and_then(|slot| slot.shape.project.as_ref());
+        let project_root = project.and_then(|project| {
+            self.project_folders
+                .get(project.as_str())
+                .map(String::as_str)
+        });
         let cwd = match project {
             Some(project) => self.project_folders.get(project.as_str()).cloned(),
             None => {
@@ -155,6 +160,7 @@ impl AppHost {
         RunnerContext {
             iid,
             project,
+            project_root,
             cwd,
             recovery,
         }
@@ -438,5 +444,90 @@ impl AppHost {
         if let Some(Err(error)) = result {
             self.host_error = Some(AppHostError::Runner(error));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    use lattice_app_package::InstanceMode;
+    use lattice_workspace::InstanceId;
+
+    use crate::reconcile::ProjectId;
+
+    use super::*;
+    use crate::directory::InstancePhase;
+    use crate::slot::{InstanceShape, InstanceSlot};
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "two slot fixtures cover project-bound and worker-mode contexts"
+    )]
+    #[test]
+    fn runner_context_exposes_project_root_only_for_bound_instances() {
+        let mut host = AppHost::new().expect("host");
+        let project = ProjectId::new("11111111111111111111111111111111").expect("project");
+        host.set_project_folders(BTreeMap::from([(
+            project.as_str().to_owned(),
+            "/projects/demo".to_owned(),
+        )]));
+        let iid = InstanceId::new("00000000000000000000000000000001").expect("iid");
+        host.instances.insert(
+            iid.as_str().to_owned(),
+            InstanceSlot {
+                app_id: "dev.lattice.fs".to_owned(),
+                package_id: "pkg".to_owned(),
+                package: None,
+                shape: InstanceShape {
+                    mode: InstanceMode::Project,
+                    project: Some(project.clone()),
+                    extension_points: Vec::new(),
+                    params: String::new(),
+                    reconciled: None,
+                },
+                incarnation: 1,
+                phase: InstancePhase::Starting,
+                runner: None,
+                committed_state: Vec::new(),
+                failure_count: 0,
+                process_using: false,
+                queries: Vec::new(),
+                closing_mode: None,
+                finish_requested: false,
+            },
+        );
+        let context = host.runner_context(&iid, iid.as_str(), None);
+        assert_eq!(context.project_root, Some("/projects/demo"));
+        assert_eq!(context.cwd.as_deref(), Some("/projects/demo"));
+        assert_eq!(
+            context.project.map(|project| project.as_str()),
+            Some(project.as_str())
+        );
+
+        host.set_worker_scratch_root(PathBuf::from("/dev/null/lattice-test-scratch"));
+        let worker_iid = InstanceId::new("00000000000000000000000000000002").expect("iid");
+        host.instances.insert(
+            worker_iid.as_str().to_owned(),
+            InstanceSlot {
+                app_id: "dev.lattice.fs".to_owned(),
+                package_id: "pkg".to_owned(),
+                package: None,
+                shape: InstanceShape::unreconciled_worker(),
+                incarnation: 2,
+                phase: InstancePhase::Starting,
+                runner: None,
+                committed_state: Vec::new(),
+                failure_count: 0,
+                process_using: false,
+                queries: Vec::new(),
+                closing_mode: None,
+                finish_requested: false,
+            },
+        );
+        let context = host.runner_context(&worker_iid, worker_iid.as_str(), None);
+        assert_eq!(context.project_root, None);
+        assert_eq!(context.project, None);
     }
 }

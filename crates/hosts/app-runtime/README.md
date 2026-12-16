@@ -35,6 +35,8 @@ futures it returns and passes `now` into `pump`, as both services expect.
   `project.create` confined to the `ProjectRoots` of
   `docs/specs/app_sdk/04-fs-roots.md`; the store's ids become the project
   set, and a created project joins it and starts reconciliation (PJ-33).
+  Its denied objects (the Lattice data directory and `~/.ssh`) also feed
+  the per-instance `ProjectFsHost` of 1.2.0 `fs-read` runners.
 - `set_projects(set)` replaces the worker project set used by pane
   creation, project-mode reconciliation, and workspace validation; tests
   without a store seed a fixture project.
@@ -165,6 +167,12 @@ flowchart LR
   `DaemonProcessHost` over a local daemon connection; without a daemon it
   keeps `UnavailableProcessHost` fail-closed. Deck production 1.1.0 viewer
   wiring remains a separate slice.
+- Version 1.2.0 runners derive `fs-read` grants from manifest
+  `[[capabilities]]` declarations and instantiate with a per-instance
+  `ProjectFsHost` over the bound project root (or no root, denying every
+  call, for worker-mode instances) and the declared resource prefixes.
+  Every call rechecks prefix, root, symlink, denied-object, and root-swap
+  confinement (FS-6, FS-11, FS-28, FS-29, FS-31, FSR-8).
 - Selection among the wired packages is PP-17 through PP-19; the selected
   set is what `pkg.get` also serves (PP-50).
 - Each scoped start or replace draws a fresh state-stream incarnation from

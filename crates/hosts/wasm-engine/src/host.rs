@@ -1,6 +1,8 @@
 //! Narrow host call ports and capability grant sets for 1.1.0 components.
 
-use lattice_wasm_runtime::{PackageVersion, ProcRef, ProcessError, Signal, Size};
+use lattice_wasm_runtime::{
+    DirListing, FsEntry, FsError, PackageVersion, ProcRef, ProcessError, RelPath, Signal, Size,
+};
 
 /// Transaction mode in which the engine starts one runner process host
 /// transaction (WH-56, WH-65).
@@ -145,32 +147,162 @@ pub trait ViewerHost {
     }
 }
 
-/// Capability grants of one 1.1.0 runner instance (WR-68).
+/// 1.2.0 runner read-only filesystem host call port (WR-72, WH-71 to WH-78).
+///
+/// Calls are synchronous and side-effect free. The port receives validated
+/// `RelPath` values and returns validated typed entries, listings, and text,
+/// or a typed [`FsError`].
+pub trait FsReadHost: Send {
+    /// Returns the sorted listing of one project-relative directory.
+    ///
+    /// # Errors
+    ///
+    /// The typed [`FsError`] for the refusal or filesystem failure.
+    fn read_dir(&mut self, path: &RelPath) -> Result<DirListing, FsError>;
+    /// Returns one path's metadata entry.
+    ///
+    /// # Errors
+    ///
+    /// The typed [`FsError`] for the refusal or filesystem failure.
+    fn stat(&mut self, path: &RelPath) -> Result<FsEntry, FsError>;
+    /// Returns one project-relative file as UTF-8 text.
+    ///
+    /// # Errors
+    ///
+    /// The typed [`FsError`] for the refusal or filesystem failure.
+    fn read_text(&mut self, path: &RelPath) -> Result<String, FsError>;
+}
+
+impl<T: FsReadHost + ?Sized> FsReadHost for Box<T> {
+    fn read_dir(&mut self, path: &RelPath) -> Result<DirListing, FsError> {
+        (**self).read_dir(path)
+    }
+
+    fn stat(&mut self, path: &RelPath) -> Result<FsEntry, FsError> {
+        (**self).stat(path)
+    }
+
+    fn read_text(&mut self, path: &RelPath) -> Result<String, FsError> {
+        (**self).read_text(path)
+    }
+}
+
+/// Adapter implementing [`FsReadHost`] over three closures.
+///
+/// A filesystem adapter in another crate uses this to supply the port
+/// without an `implements` dependency edge on the engine crate.
+pub struct ClosureFsReadHost<D, S, T> {
+    read_dir: D,
+    stat: S,
+    read_text: T,
+}
+
+impl<D, S, T> ClosureFsReadHost<D, S, T>
+where
+    D: FnMut(&RelPath) -> Result<DirListing, FsError> + Send,
+    S: FnMut(&RelPath) -> Result<FsEntry, FsError> + Send,
+    T: FnMut(&RelPath) -> Result<String, FsError> + Send,
+{
+    /// Builds the adapter from the three FS host call closures.
+    pub fn new(read_dir: D, stat: S, read_text: T) -> Self {
+        Self {
+            read_dir,
+            stat,
+            read_text,
+        }
+    }
+}
+
+impl<D, S, T> FsReadHost for ClosureFsReadHost<D, S, T>
+where
+    D: FnMut(&RelPath) -> Result<DirListing, FsError> + Send,
+    S: FnMut(&RelPath) -> Result<FsEntry, FsError> + Send,
+    T: FnMut(&RelPath) -> Result<String, FsError> + Send,
+{
+    fn read_dir(&mut self, path: &RelPath) -> Result<DirListing, FsError> {
+        (self.read_dir)(path)
+    }
+
+    fn stat(&mut self, path: &RelPath) -> Result<FsEntry, FsError> {
+        (self.stat)(path)
+    }
+
+    fn read_text(&mut self, path: &RelPath) -> Result<String, FsError> {
+        (self.read_text)(path)
+    }
+}
+
+/// Placeholder FS host that refuses every call with `denied`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct UnavailableFsReadHost;
+
+impl FsReadHost for UnavailableFsReadHost {
+    fn read_dir(&mut self, _path: &RelPath) -> Result<DirListing, FsError> {
+        Err(FsError::Denied)
+    }
+
+    fn stat(&mut self, _path: &RelPath) -> Result<FsEntry, FsError> {
+        Err(FsError::Denied)
+    }
+
+    fn read_text(&mut self, _path: &RelPath) -> Result<String, FsError> {
+        Err(FsError::Denied)
+    }
+}
+
+/// Capability grants of one 1.1.0+ runner instance (WR-68).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RunnerGrants {
     process: bool,
+    fs_read: bool,
 }
 
 impl RunnerGrants {
     /// Grants no capability import.
     pub const fn none() -> Self {
-        Self { process: false }
+        Self {
+            process: false,
+            fs_read: false,
+        }
     }
 
     /// Grants only the process host interface, used when the manifest
     /// declares at least one spawn template.
     pub const fn process() -> Self {
-        Self { process: true }
+        Self {
+            process: true,
+            fs_read: false,
+        }
+    }
+
+    /// Grants only the read-only filesystem host interface.
+    pub const fn fs_read() -> Self {
+        Self {
+            process: false,
+            fs_read: true,
+        }
     }
 
     /// Returns these grants with the process interface granted.
-    pub const fn with_process(self) -> Self {
-        Self { process: true }
+    pub const fn with_process(mut self) -> Self {
+        self.process = true;
+        self
+    }
+
+    /// Returns these grants with the read-only filesystem interface granted.
+    pub const fn with_fs_read(mut self) -> Self {
+        self.fs_read = true;
+        self
     }
 
     /// Whether the process host interface is granted.
     pub const fn allows_process(self) -> bool {
         self.process
+    }
+
+    /// Whether the read-only filesystem host interface is granted.
+    pub const fn allows_fs_read(self) -> bool {
+        self.fs_read
     }
 
     /// Derives runner grants from manifest facts under WR-68.
@@ -187,6 +319,23 @@ impl RunnerGrants {
         let v1_1 = api_major == 1 && api_minor >= 1;
         Self {
             process: built_in_trusted && v1_1 && spawn_templates > 0,
+            fs_read: false,
+        }
+    }
+
+    /// Derives runner grants including 1.2.0 `fs-read` declarations under
+    /// WR-68.
+    pub const fn from_manifest_with_fs(
+        api_major: u64,
+        api_minor: u64,
+        spawn_templates: usize,
+        fs_read_resources: usize,
+        built_in_trusted: bool,
+    ) -> Self {
+        let base = Self::from_manifest(api_major, api_minor, spawn_templates, built_in_trusted);
+        Self {
+            process: base.process,
+            fs_read: built_in_trusted && api_major == 1 && api_minor >= 2 && fs_read_resources > 0,
         }
     }
 
@@ -198,6 +347,23 @@ impl RunnerGrants {
         built_in_trusted: bool,
     ) -> Self {
         Self::from_manifest(api.major(), api.minor(), spawn_templates, built_in_trusted)
+    }
+
+    /// Derives grants including 1.2.0 `fs-read` declarations from a
+    /// [`PackageVersion`].
+    pub const fn from_version_with_fs(
+        api: PackageVersion,
+        spawn_templates: usize,
+        fs_read_resources: usize,
+        built_in_trusted: bool,
+    ) -> Self {
+        Self::from_manifest_with_fs(
+            api.major(),
+            api.minor(),
+            spawn_templates,
+            fs_read_resources,
+            built_in_trusted,
+        )
     }
 }
 

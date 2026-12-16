@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 mod bounds;
+mod capabilities;
 mod error;
 mod id;
 mod manifest;
@@ -27,9 +28,16 @@ pub use bounds::{
     PROC_INPUT_QUEUE_MAX_BYTES, PROC_OUTPUT_CHUNK_MAX_BYTES, PROC_OUTPUT_TAIL_MAX_BYTES,
     PROC_SLOTS,
 };
+pub use capabilities::{
+    CapabilityDecl, ResourcePrefix, canonicalize_resource, validate_capability_order,
+    validate_capability_rules,
+};
 pub use error::PackageError;
 pub use id::{PACKAGE_ID_LEN, PackageId};
-pub use manifest::{EXTENSION_POINTS, InstanceMode, Manifest, Runner, api_supports_capabilities};
+pub use manifest::{
+    EXTENSION_POINTS, InstanceMode, Manifest, Runner, api_supports_capabilities,
+    api_supports_declarations,
+};
 pub use package::Package;
 pub use queries::validate_queries;
 pub use rpc::{

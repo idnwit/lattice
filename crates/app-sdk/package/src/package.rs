@@ -4,6 +4,7 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 
 use crate::bounds::MAX_PACKAGE_BYTES;
+use crate::capabilities::CapabilityDecl;
 use crate::error::PackageError;
 use crate::id::PackageId;
 use crate::manifest::{InstanceMode, Manifest, Runner};
@@ -85,14 +86,23 @@ impl Package {
     /// The canonical package bytes (PP-32).
     pub fn encode(&self) -> Vec<u8> {
         let manifest = WireManifestBase::of(&self.manifest);
-        let tail = self.manifest.uses_v1_1_layout().then(|| {
-            WireCapabilities::of(
+        let tail = if self.manifest.uses_v1_2_layout() {
+            WireTail::V1_2(WireCapabilitiesV1_2::of(
                 self.manifest.spawn(),
                 self.manifest.settings(),
                 self.manifest.queries(),
-            )
-        });
-        encode_wire(&manifest, tail.as_ref(), self.runner.as_ref(), &self.viewer)
+                self.manifest.capabilities(),
+            ))
+        } else if self.manifest.uses_v1_1_layout() {
+            WireTail::V1_1(WireCapabilities::of(
+                self.manifest.spawn(),
+                self.manifest.settings(),
+                self.manifest.queries(),
+            ))
+        } else {
+            WireTail::None
+        };
+        encode_wire(&manifest, &tail, self.runner.as_ref(), &self.viewer)
     }
 
     /// The package identifier: blake3 of the canonical bytes (PP-2, PP-33).
@@ -127,12 +137,28 @@ struct WireManifestBase {
     extensions: Vec<WireExtension>,
 }
 
-/// Appended 1.1.0+ manifest fields in MF-8 order.
+/// Appended 1.1.0 manifest fields in MF-8 order.
 #[derive(Serialize, Deserialize)]
 struct WireCapabilities {
     spawn: Vec<SpawnTemplate>,
     settings: Vec<SettingDecl>,
     queries: Vec<String>,
+}
+
+/// Appended 1.2.0 manifest fields in MF-8 order.
+#[derive(Serialize, Deserialize)]
+struct WireCapabilitiesV1_2 {
+    spawn: Vec<SpawnTemplate>,
+    settings: Vec<SettingDecl>,
+    queries: Vec<String>,
+    capabilities: Vec<CapabilityDecl>,
+}
+
+/// Version-selected manifest tail after the frozen base record.
+enum WireTail {
+    None,
+    V1_1(WireCapabilities),
+    V1_2(WireCapabilitiesV1_2),
 }
 
 /// Record `Extension` of MF-11.
@@ -170,19 +196,36 @@ impl WireCapabilities {
     }
 }
 
+impl WireCapabilitiesV1_2 {
+    fn of(
+        spawn: &[SpawnTemplate],
+        settings: &[SettingDecl],
+        queries: &[String],
+        capabilities: &[CapabilityDecl],
+    ) -> Self {
+        Self {
+            spawn: spawn.to_vec(),
+            settings: settings.to_vec(),
+            queries: queries.to_vec(),
+            capabilities: capabilities.to_vec(),
+        }
+    }
+}
+
 /// Decoded wire fields before manifest validation and canonicality checks.
 struct DecodedWire {
     base: WireManifestBase,
-    capabilities: Option<WireCapabilities>,
+    tail: WireTail,
     runner: Option<Vec<u8>>,
     viewer: Vec<u8>,
 }
 
 impl DecodedWire {
     fn into_validated(self) -> Result<Package, PackageError> {
-        let (spawn, settings, queries) = match self.capabilities {
-            Some(cap) => (cap.spawn, cap.settings, cap.queries),
-            None => (Vec::new(), Vec::new(), Vec::new()),
+        let (spawn, settings, queries, capabilities) = match self.tail {
+            WireTail::V1_2(tail) => (tail.spawn, tail.settings, tail.queries, tail.capabilities),
+            WireTail::V1_1(tail) => (tail.spawn, tail.settings, tail.queries, Vec::new()),
+            WireTail::None => (Vec::new(), Vec::new(), Vec::new(), Vec::new()),
         };
         let points = self
             .base
@@ -201,6 +244,7 @@ impl DecodedWire {
             spawn,
             settings,
             queries,
+            capabilities,
             |runner| check_runner_module(runner, module_present),
         )?;
         Package::try_new(manifest, self.runner, self.viewer)
@@ -210,12 +254,16 @@ impl DecodedWire {
 fn decode_wire(bytes: &[u8]) -> Result<DecodedWire, PackageError> {
     let (base, rest) = postcard::take_from_bytes::<WireManifestBase>(bytes)
         .map_err(|_| PackageError::Malformed)?;
-    let (capabilities, rest) = if api_uses_v1_1_layout(&base.api) {
+    let (tail, rest) = if api_uses_v1_2_layout(&base.api) {
+        let (tail, rest) = postcard::take_from_bytes::<WireCapabilitiesV1_2>(rest)
+            .map_err(|_| PackageError::Malformed)?;
+        (WireTail::V1_2(tail), rest)
+    } else if api_uses_v1_1_layout(&base.api) {
         let (tail, rest) = postcard::take_from_bytes::<WireCapabilities>(rest)
             .map_err(|_| PackageError::Malformed)?;
-        (Some(tail), rest)
+        (WireTail::V1_1(tail), rest)
     } else {
-        (None, rest)
+        (WireTail::None, rest)
     };
     let (runner, rest) =
         postcard::take_from_bytes::<Option<Vec<u8>>>(rest).map_err(|_| PackageError::Malformed)?;
@@ -223,7 +271,7 @@ fn decode_wire(bytes: &[u8]) -> Result<DecodedWire, PackageError> {
         postcard::take_from_bytes::<Vec<u8>>(rest).map_err(|_| PackageError::Malformed)?;
     Ok(DecodedWire {
         base,
-        capabilities,
+        tail,
         runner,
         viewer,
     })
@@ -238,10 +286,19 @@ fn api_uses_v1_1_layout(api: &str) -> bool {
         })
 }
 
+fn api_uses_v1_2_layout(api: &str) -> bool {
+    api.strip_prefix("lattice:app@")
+        .and_then(|text| Version::parse(text).ok())
+        .is_some_and(|version| {
+            version.major == 1
+                && version.cmp_precedence(&Version::new(1, 2, 0)) != std::cmp::Ordering::Less
+        })
+}
+
 fn encode_decoded(decoded: &DecodedWire) -> Vec<u8> {
     encode_wire(
         &decoded.base,
-        decoded.capabilities.as_ref(),
+        &decoded.tail,
         decoded.runner.as_ref(),
         &decoded.viewer,
     )
@@ -249,13 +306,15 @@ fn encode_decoded(decoded: &DecodedWire) -> Vec<u8> {
 
 fn encode_wire(
     base: &WireManifestBase,
-    capabilities: Option<&WireCapabilities>,
+    tail: &WireTail,
     runner: Option<&Vec<u8>>,
     viewer: &[u8],
 ) -> Vec<u8> {
     let mut out = encode_part(base);
-    if let Some(capabilities) = capabilities {
-        out.extend(encode_part(capabilities));
+    match tail {
+        WireTail::None => {}
+        WireTail::V1_1(tail) => out.extend(encode_part(tail)),
+        WireTail::V1_2(tail) => out.extend(encode_part(tail)),
     }
     out.extend(encode_part(&runner));
     out.extend(encode_part(&viewer));

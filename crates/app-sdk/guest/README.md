@@ -2,9 +2,9 @@
 
 Guest SDK for Lattice app components. An app crate implements [`Runner`] or
 [`Viewer`] on one type and exports it with [`export_runner!`] or
-[`export_viewer!`]. The SDK owns the `lattice:app@1.0.0` WIT boundary of
-`docs/specs/app_sdk/15-wasm-runtime-wit.md`, so app crates set
-`#![forbid(unsafe_code)]` and depend on no binding generator.
+[`export_viewer!`]. The SDK owns the `lattice:app` WIT boundaries of
+`docs/specs/app_sdk/15-wasm-runtime-wit.md` and its 1.2.0 child, so app
+crates set `#![forbid(unsafe_code)]` and depend on no binding generator.
 
 Target: `wasm32-unknown-unknown`. The worlds import nothing: no WASI, no host
 function (WR-22, WA-2).
@@ -72,6 +72,14 @@ Host calls are exposed as:
   `notify`, `open`, `query`, and `queue_query`.
 
 Host imports resolve only in components exported with the 1.1.0 macros.
+
+## Version 1.2.0 capabilities
+
+The 1.2.0 worlds add the runner-only read-only `fs-host` import and keep
+every 1.1.0 export unchanged. Export with [`export_runner_v1_2!`] /
+[`export_viewer_v1_2!`] (aliases [`export_runner_1_2!`] /
+[`export_viewer_1_2!`]). [`fs_host`] exposes the typed `Entry`, `EntryKind`,
+`DirListing`, and `FsError` mirror and `read_dir`, `stat`, `read_text`.
 The internal 1.1.0 bindings use a copy of the normative WIT whose worlds are
 renamed only in the world declarations (`viewer-guest`, `runner-guest`) so
 wit-bindgen's exported macro names do not collide with the 1.0.0 worlds;
@@ -104,7 +112,7 @@ that only the world names differ.
 ## Safety
 
 The only unsafe code is the `wit-bindgen` output in `src/abi.rs` and its
-nested `src/abi_v1_1.rs` module, under the crate's single
+nested `src/abi_v1_1.rs` and `src/abi_v1_2.rs` modules, under the crate's single
 `#[allow(unsafe_code)]` on `mod abi`. Its module documentation carries the
 SAFETY argument. The export macros expand `#[unsafe(export_name)]` functions
 in the app crate; `forbid(unsafe_code)` there does not fire on code from an

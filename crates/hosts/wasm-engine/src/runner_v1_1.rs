@@ -69,6 +69,7 @@ impl CompiledRunnerV1_1 {
         let ports = HostPorts {
             process: Some(Box::new(host)),
             viewer: None,
+            fs: None,
         };
         let mut store = new_store_with(&self.shared.engine, self.limits, ports)?;
         if self.grants.allows_process() {

@@ -4,9 +4,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use lattice_app_host::{DesiredPackage, RunnerDriver, RunnerFactory};
-use lattice_app_package::{Manifest, Package, PackageId, select};
+use lattice_app_package::{Manifest, Package, PackageId, ResourcePrefix, select};
 use std::path::PathBuf;
 
+use crate::fs_host::ProjectFsHost;
 use lattice_app_host::{ProcessRecord, ProcessRecovery, RunnerContext};
 use lattice_proc_host::{
     DaemonProcessHost, ExitSnapshot as HostExit, ProcHostConfig, ProcessSnapshot, ReplayTable,
@@ -14,8 +15,8 @@ use lattice_proc_host::{
 };
 use lattice_sync_state::Registry;
 use lattice_wasm_engine::{
-    CompiledRunnerV1_1, ProcessHost, RunnerGrants, RunnerInstanceV1_1, UnavailableProcessHost,
-    WasmEngine, WasmEngineError,
+    ClosureFsReadHost, CompiledRunnerV1_1, CompiledRunnerV1_2, ProcessHost, RunnerGrants,
+    RunnerInstanceV1_1, RunnerInstanceV1_2, UnavailableProcessHost, WasmEngine, WasmEngineError,
 };
 use lattice_wasm_runtime::{ExitStatus, ProcessError};
 
@@ -180,6 +181,188 @@ impl RunnerFactory for V1_1RunnerFactory {
     }
 }
 
+/// Runner factory for a compiled 1.2.0 runner with its process and FS ports.
+struct V1_2RunnerFactory {
+    compiled: CompiledRunnerV1_2,
+    templates: Vec<HostSpawnTemplate>,
+    daemon: Option<DaemonWiring>,
+    fs_resources: Vec<ResourcePrefix>,
+    fs_denied: Vec<PathBuf>,
+}
+
+impl V1_2RunnerFactory {
+    fn new(
+        compiled: CompiledRunnerV1_2,
+        templates: Vec<HostSpawnTemplate>,
+        daemon: Option<DaemonWiring>,
+        fs_resources: Vec<ResourcePrefix>,
+        fs_denied: Vec<PathBuf>,
+    ) -> Self {
+        Self {
+            compiled,
+            templates,
+            daemon,
+            fs_resources,
+            fs_denied,
+        }
+    }
+
+    fn instantiate_with(
+        &self,
+        context: Option<&RunnerContext<'_>>,
+    ) -> Result<Box<dyn RunnerDriver>, WasmEngineError> {
+        let process = self.process_host(context)?;
+        let project_root = context
+            .and_then(|context| context.project_root)
+            .map(PathBuf::from);
+        let fs = ProjectFsHost::new(
+            project_root,
+            self.fs_resources.clone(),
+            self.fs_denied.clone(),
+        );
+        let read_dir_host = fs.clone();
+        let stat_host = fs.clone();
+        let fs_port = ClosureFsReadHost::new(
+            move |path| read_dir_host.read_dir(path),
+            move |path| stat_host.stat(path),
+            move |path| fs.read_text(path),
+        );
+        let instance = self.compiled.instantiate(process, fs_port)?;
+        Ok(Box::new(V1_2RunnerDriver(instance)))
+    }
+
+    fn process_host(
+        &self,
+        context: Option<&RunnerContext<'_>>,
+    ) -> Result<Box<dyn ProcessHost>, WasmEngineError> {
+        match (&self.daemon, context) {
+            (Some(daemon), Some(context)) if !self.templates.is_empty() => {
+                Ok(Box::new(self.daemon_host(daemon, context)?))
+            }
+            _ => Ok(Box::new(UnavailableProcessHost)),
+        }
+    }
+
+    fn daemon_host(
+        &self,
+        daemon: &DaemonWiring,
+        context: &RunnerContext<'_>,
+    ) -> Result<DaemonProcessHost, WasmEngineError> {
+        let cwd = context
+            .cwd
+            .clone()
+            .ok_or(WasmEngineError::Process(ProcessError::InvalidTemplate))?;
+        let recovery = match context.recovery {
+            Some(recovery) => Some(replay_table(recovery)?),
+            None => None,
+        };
+        let config = ProcHostConfig::try_new(
+            daemon.socket.clone(),
+            context.iid.as_str().to_owned(),
+            self.templates.clone(),
+            cwd,
+            daemon.shell.clone(),
+            recovery,
+        )
+        .map_err(|_| WasmEngineError::Process(ProcessError::InvalidTemplate))?;
+        DaemonProcessHost::new(config)
+            .map_err(|_| WasmEngineError::Process(ProcessError::SpawnFailed))
+    }
+}
+
+impl RunnerFactory for V1_2RunnerFactory {
+    fn instantiate_runner(&self) -> Result<Box<dyn RunnerDriver>, WasmEngineError> {
+        self.instantiate_with(None)
+    }
+
+    fn instantiate_runner_with(
+        &self,
+        context: &RunnerContext<'_>,
+    ) -> Result<Box<dyn RunnerDriver>, WasmEngineError> {
+        self.instantiate_with(Some(context))
+    }
+}
+
+/// Adapts one live 1.2.0 runner instance to the app-host runner driver.
+struct V1_2RunnerDriver(RunnerInstanceV1_2);
+
+impl RunnerDriver for V1_2RunnerDriver {
+    fn init(&mut self, params: &[u8]) -> Result<(), WasmEngineError> {
+        self.0.init(params)
+    }
+
+    fn load(&mut self, state: &[u8]) -> Result<(), WasmEngineError> {
+        self.0.load(state)
+    }
+
+    fn intent(&mut self, method: &str, payload: &[u8]) -> Result<(), WasmEngineError> {
+        self.0.intent(method, payload)
+    }
+
+    fn state(&mut self) -> Result<Vec<u8>, WasmEngineError> {
+        self.0.state()
+    }
+
+    fn start_transaction_succeeded(&mut self) -> Result<(), WasmEngineError> {
+        self.0.start_transaction_succeeded()
+    }
+
+    fn start_transaction_failed(&mut self) -> Result<(), WasmEngineError> {
+        self.0.start_transaction_failed()
+    }
+
+    fn finish_intent_transaction(&mut self) -> Result<(), WasmEngineError> {
+        self.0.finish_intent_transaction()
+    }
+
+    fn abort_intent_transaction(&mut self) -> Result<(), WasmEngineError> {
+        self.0.abort_intent_transaction()
+    }
+
+    fn init_replay(&mut self, params: &[u8]) -> Result<(), WasmEngineError> {
+        self.0.init_replay(params)
+    }
+
+    fn process_event(
+        &mut self,
+        event: &lattice_wasm_runtime::ProcessEvent,
+    ) -> Result<(), WasmEngineError> {
+        self.0.process_event(event)
+    }
+
+    fn state_delta(&mut self) -> Result<Vec<u8>, WasmEngineError> {
+        self.0.state_delta()
+    }
+
+    fn query(&mut self, method: &str, payload: &[u8]) -> Result<Vec<u8>, WasmEngineError> {
+        self.0.query(method, payload)
+    }
+
+    fn finish_process_event_transaction(&mut self) -> Result<(), WasmEngineError> {
+        self.0.finish_process_event_transaction()
+    }
+
+    fn abort_process_event_transaction(&mut self) -> Result<(), WasmEngineError> {
+        self.0.abort_process_event_transaction()
+    }
+
+    fn finish_query_transaction(&mut self) -> Result<(), WasmEngineError> {
+        self.0.finish_query_transaction()
+    }
+
+    fn abort_query_transaction(&mut self) -> Result<(), WasmEngineError> {
+        self.0.abort_query_transaction()
+    }
+
+    fn take_finish_committed(&mut self) -> bool {
+        self.0.take_finish_committed()
+    }
+
+    fn is_dead(&self) -> bool {
+        self.0.is_dead()
+    }
+}
+
 /// Adapts one live 1.1.0 runner instance to the app-host runner driver.
 struct V1_1RunnerDriver(RunnerInstanceV1_1);
 
@@ -288,6 +471,7 @@ pub(crate) struct Wiring {
     schemas: BTreeMap<String, StateSchema>,
     wired: BTreeMap<PackageId, Wired>,
     daemon: Option<DaemonWiring>,
+    fs_denied: Vec<PathBuf>,
 }
 
 impl Wiring {
@@ -297,6 +481,15 @@ impl Wiring {
             schemas: BTreeMap::new(),
             wired: BTreeMap::new(),
             daemon: None,
+            fs_denied: Vec::new(),
+        }
+    }
+
+    /// Installs the canonical denied objects of FS-28 for project FS reads.
+    pub(crate) fn set_fs_denied(&mut self, denied: Vec<PathBuf>) {
+        if self.fs_denied != denied {
+            self.fs_denied = denied;
+            self.wired.clear();
         }
     }
 
@@ -357,7 +550,12 @@ impl Wiring {
             .get(manifest.id())
             .copied()
             .unwrap_or(DEFAULT_SCHEMA);
-        let runner: Arc<dyn RunnerFactory> = if manifest.uses_v1_1_layout() {
+        let runner: Arc<dyn RunnerFactory> = if manifest.uses_v1_2_layout() {
+            match self.wire_v1_2(&manifest, runner_bytes) {
+                Ok(factory) => factory,
+                Err(error) => Arc::new(RefusedRunner(error)),
+            }
+        } else if manifest.uses_v1_1_layout() {
             match self.wire_v1_1(&manifest, runner_bytes) {
                 Ok(factory) => factory,
                 Err(error) => Arc::new(RefusedRunner(error)),
@@ -393,6 +591,36 @@ impl Wiring {
             compiled,
             templates,
             self.daemon.clone(),
+        )))
+    }
+
+    fn wire_v1_2(
+        &self,
+        manifest: &lattice_app_package::Manifest,
+        runner_bytes: &[u8],
+    ) -> Result<Arc<dyn RunnerFactory>, WasmEngineError> {
+        let api = manifest.api_version();
+        let fs_resources = manifest.fs_read_resources().unwrap_or(&[]);
+        let grants = RunnerGrants::from_manifest_with_fs(
+            api.major,
+            api.minor,
+            manifest.spawn().len(),
+            fs_resources.len(),
+            true,
+        );
+        let resources = fs_resources
+            .iter()
+            .map(|resource| ResourcePrefix::parse(resource))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| WasmEngineError::Engine)?;
+        let templates = host_templates(manifest).map_err(WasmEngineError::Process)?;
+        let compiled = self.engine.compile_runner_v1_2(runner_bytes, grants)?;
+        Ok(Arc::new(V1_2RunnerFactory::new(
+            compiled,
+            templates,
+            self.daemon.clone(),
+            resources,
+            self.fs_denied.clone(),
         )))
     }
 }
@@ -456,6 +684,150 @@ runner = "wasm"
         let (desired, _) = wiring.wire(&BTreeSet::from([id]), |_| Some(bytes.clone()));
         assert_eq!(desired.len(), 1, "case=wired");
         (BTreeSet::from([id]), wiring)
+    }
+
+    const FS_RUNNER: &[u8] =
+        include_bytes!("../../wasm-engine/fixtures/bin/fs-runner.component.wasm");
+
+    const WITH_FS_READ: &str = r#"
+id = "dev.lattice.fs"
+version = "0.1.0"
+api = "lattice:app@1.2.0"
+instance_mode = "pane"
+runner = "wasm"
+
+[[capabilities]]
+name = "fs-read"
+resources = ["project:src"]
+"#;
+
+    const WITHOUT_FS_READ: &str = r#"
+id = "dev.lattice.fs"
+version = "0.1.0"
+api = "lattice:app@1.2.0"
+instance_mode = "pane"
+runner = "wasm"
+"#;
+
+    fn wire_fs(manifest: &str) -> (BTreeSet<lattice_app_package::PackageId>, Wiring) {
+        let package = build_package(manifest, Some(FS_RUNNER.to_vec()), b"viewer".to_vec())
+            .expect("package builds");
+        let id = package.id();
+        let bytes = package.encode();
+        let mut wiring = wiring();
+        let (desired, _) = wiring.wire(&BTreeSet::from([id]), |_| Some(bytes.clone()));
+        assert_eq!(desired.len(), 1, "case=wired");
+        (BTreeSet::from([id]), wiring)
+    }
+
+    fn fs_context<'a>(
+        iid: &'a InstanceId,
+        project: Option<&'a lattice_app_host::ProjectId>,
+        project_root: Option<&'a str>,
+    ) -> lattice_app_host::RunnerContext<'a> {
+        lattice_app_host::RunnerContext {
+            iid,
+            project,
+            project_root,
+            cwd: None,
+            recovery: None,
+        }
+    }
+
+    fn fs_ready(
+        wiring: &Wiring,
+        ids: &BTreeSet<lattice_app_package::PackageId>,
+        project: Option<&lattice_app_host::ProjectId>,
+        root: Option<&str>,
+    ) -> Box<dyn lattice_app_host::RunnerDriver> {
+        let id = *ids.iter().next().expect("id");
+        let wired = wiring.wired.get(&id).expect("wired package");
+        let iid = InstanceId::new("00000000000000000000000000000009").expect("iid");
+        let context = fs_context(&iid, project, root);
+        let mut runner = wired
+            .desired
+            .runner_factory()
+            .instantiate_runner_with(&context)
+            .expect("1.2 runner instantiates");
+        runner.init(b"").expect("init");
+        assert_eq!(runner.state().expect("state"), vec![0]);
+        runner
+            .start_transaction_succeeded()
+            .expect("start transaction commits");
+        runner
+    }
+
+    fn fs_intent(
+        runner: &mut Box<dyn lattice_app_host::RunnerDriver>,
+        method: &str,
+        payload: &[u8],
+    ) -> Result<(), lattice_wasm_engine::WasmEngineError> {
+        let result = runner.intent(method, payload);
+        runner.state().expect("post-intent state");
+        runner
+            .finish_intent_transaction()
+            .expect("intent boundary closes");
+        result
+    }
+
+    #[test]
+    fn v1_2_project_bound_fs_read_uses_declared_prefix_and_project_root() {
+        let root_dir = tempfile::tempdir().expect("project tempdir");
+        let root = root_dir.path().canonicalize().expect("canonical root");
+        std::fs::create_dir(root.join("src")).expect("mkdir");
+        std::fs::write(root.join("src/a.txt"), b"hi").expect("write");
+        std::fs::write(root.join("other.txt"), b"no").expect("write");
+        let root_text = root.display().to_string();
+        let (ids, wiring) = wire_fs(WITH_FS_READ);
+        let project = lattice_app_host::ProjectId::new("11111111111111111111111111111111");
+        let mut runner = fs_ready(&wiring, &ids, project.as_ref(), Some(&root_text));
+        assert_eq!(fs_intent(&mut runner, "read_text", b"src/a.txt"), Ok(()));
+        assert_eq!(
+            fs_intent(&mut runner, "read_text", b"other.txt"),
+            Err(lattice_wasm_engine::WasmEngineError::AppError(
+                "denied".to_owned()
+            ))
+        );
+        assert_eq!(
+            fs_intent(&mut runner, "read_text", b"../outside"),
+            Err(lattice_wasm_engine::WasmEngineError::AppError(
+                "denied".to_owned()
+            ))
+        );
+        assert_eq!(
+            fs_intent(&mut runner, "read_text", b"src/missing"),
+            Err(lattice_wasm_engine::WasmEngineError::AppError(
+                "not-found".to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn v1_2_worker_mode_without_project_fails_fs_reads_denied() {
+        let (ids, wiring) = wire_fs(WITH_FS_READ);
+        let mut runner = fs_ready(&wiring, &ids, None, None);
+        assert_eq!(
+            fs_intent(&mut runner, "read_text", b"src/a.txt"),
+            Err(lattice_wasm_engine::WasmEngineError::AppError(
+                "denied".to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn v1_2_missing_fs_declaration_fails_import_closed() {
+        let (ids, wiring) = wire_fs(WITHOUT_FS_READ);
+        let id = *ids.iter().next().expect("id");
+        let wired = wiring.wired.get(&id).expect("wired package");
+        let iid = InstanceId::new("00000000000000000000000000000009").expect("iid");
+        let context = fs_context(&iid, None, None);
+        let error = wired
+            .desired
+            .runner_factory()
+            .instantiate_runner_with(&context)
+            .err()
+            .expect("ungranted fs-host import must fail");
+        assert_eq!(error.code(), "wasm_engine.forbidden_import");
     }
 
     #[test]

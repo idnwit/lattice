@@ -1,5 +1,5 @@
 //! Wasmtime-generated host trait implementations for 1.1.0 capability
-//! imports. Every call is routed through the engine's narrow host ports.
+//! imports and shared host-port mediation used by 1.1.0 and 1.2.0.
 
 use lattice_wasm_runtime as runtime;
 use wasmtime::component::__internal::String as WitString;
@@ -90,84 +90,101 @@ fn process_calls_allowed(state: &HostState) -> bool {
     }
 }
 
+fn fs_calls_allowed(state: &HostState) -> bool {
+    matches!(
+        state.call_kind,
+        CallKind::Runner(
+            runtime::RunnerExport::Init
+                | runtime::RunnerExport::Load
+                | runtime::RunnerExport::Intent
+                | runtime::RunnerExport::ProcessEvent
+                | runtime::RunnerExport::Query
+        )
+    )
+}
+
 impl HostState {
-    fn process_denied(&self) -> Option<WitProcError> {
+    fn process_denied(&self) -> Option<runtime::ProcessError> {
         if !process_calls_allowed(self) || self.process_host.is_none() {
-            Some(WitProcError::NoGrant)
+            Some(runtime::ProcessError::NoGrant)
         } else {
             None
         }
     }
-}
 
-impl wit_process::Host for HostState {
-    fn spawn(&mut self, template: WitString, size: WitSize) -> Result<WitProcRef, WitProcError> {
+    pub(crate) fn host_process_spawn(
+        &mut self,
+        template: &str,
+        size: runtime::Size,
+    ) -> Result<runtime::ProcRef, runtime::ProcessError> {
         if let Some(error) = self.process_denied() {
             return Err(error);
         }
-        let size = runtime_size(size)?;
         let result = self
             .process_host
             .as_mut()
-            .ok_or(WitProcError::NoGrant)?
-            .spawn(&template, size)
-            .map_err(wit_proc_error)?;
-        result.validate().map_err(|_| WitProcError::SpawnFailed)?;
-        Ok(wit_proc_ref(result))
+            .ok_or(runtime::ProcessError::NoGrant)?
+            .spawn(template, size)?;
+        result
+            .validate()
+            .map_err(|_| runtime::ProcessError::SpawnFailed)?;
+        Ok(result)
     }
 
-    fn write(&mut self, proc: WitProcRef, bytes: Vec<u8>) -> Result<(), WitProcError> {
+    pub(crate) fn host_process_write(
+        &mut self,
+        proc: runtime::ProcRef,
+        bytes: &[u8],
+    ) -> Result<(), runtime::ProcessError> {
         if let Some(error) = self.process_denied() {
             return Err(error);
         }
-        let proc = validate_wit_proc_ref(proc)?;
-        runtime::validate_process_write(&bytes).map_err(|_| WitProcError::WriteTooLarge)?;
+        runtime::validate_process_write(bytes).map_err(|_| runtime::ProcessError::WriteTooLarge)?;
         self.process_host
             .as_mut()
-            .ok_or(WitProcError::NoGrant)?
-            .write(proc, &bytes)
-            .map_err(wit_proc_error)
+            .ok_or(runtime::ProcessError::NoGrant)?
+            .write(proc, bytes)
     }
 
-    fn resize(&mut self, proc: WitProcRef, size: WitSize) -> Result<(), WitProcError> {
+    pub(crate) fn host_process_resize(
+        &mut self,
+        proc: runtime::ProcRef,
+        size: runtime::Size,
+    ) -> Result<(), runtime::ProcessError> {
         if let Some(error) = self.process_denied() {
             return Err(error);
         }
-        let proc = validate_wit_proc_ref(proc)?;
-        let size = runtime_size(size)?;
         self.process_host
             .as_mut()
-            .ok_or(WitProcError::NoGrant)?
+            .ok_or(runtime::ProcessError::NoGrant)?
             .resize(proc, size)
-            .map_err(wit_proc_error)
     }
 
-    fn signal(&mut self, proc: WitProcRef, signal: WitSignal) -> Result<(), WitProcError> {
-        if let Some(error) = self.process_denied() {
-            return Err(error);
-        }
-        let proc = validate_wit_proc_ref(proc)?;
-        self.process_host
-            .as_mut()
-            .ok_or(WitProcError::NoGrant)?
-            .signal(proc, runtime_signal(signal))
-            .map_err(wit_proc_error)
-    }
-
-    fn finish(&mut self) -> Result<(), WitProcError> {
+    pub(crate) fn host_process_signal(
+        &mut self,
+        proc: runtime::ProcRef,
+        signal: runtime::Signal,
+    ) -> Result<(), runtime::ProcessError> {
         if let Some(error) = self.process_denied() {
             return Err(error);
         }
         self.process_host
             .as_mut()
-            .ok_or(WitProcError::NoGrant)?
+            .ok_or(runtime::ProcessError::NoGrant)?
+            .signal(proc, signal)
+    }
+
+    pub(crate) fn host_process_finish(&mut self) -> Result<(), runtime::ProcessError> {
+        if let Some(error) = self.process_denied() {
+            return Err(error);
+        }
+        self.process_host
+            .as_mut()
+            .ok_or(runtime::ProcessError::NoGrant)?
             .finish()
-            .map_err(wit_proc_error)
     }
-}
 
-impl wit_settings::Host for HostState {
-    fn settings_snapshot(&mut self) -> Vec<u8> {
+    pub(crate) fn host_settings_snapshot(&mut self) -> Vec<u8> {
         if self.call_kind != CallKind::Viewer(runtime::ViewerExport::SettingsChanged) {
             self.snapshot_failed = true;
             return Vec::new();
@@ -183,28 +200,24 @@ impl wit_settings::Host for HostState {
         }
         snapshot
     }
-}
 
-impl wit_effects::Host for HostState {
-    fn effect(&mut self, method: WitString, payload: Vec<u8>) -> Result<(), WitString> {
+    pub(crate) fn host_effect(&mut self, method: &str, payload: &[u8]) -> Result<(), String> {
         if self.call_kind != CallKind::Viewer(runtime::ViewerExport::Handle) {
             return Err("effects are only allowed from handle".to_owned());
         }
-        runtime::validate_effect_call(&method, &payload).map_err(str::to_owned)?;
+        runtime::validate_effect_call(method, payload).map_err(str::to_owned)?;
         let Some(host) = self.viewer_host.as_mut() else {
             return Err("no viewer host".to_owned());
         };
-        host.effect(&method, &payload)
+        host.effect(method, payload)
             .map_err(|error| bound_error(&error))
     }
-}
 
-impl wit_query::Host for HostState {
-    fn query(&mut self, method: WitString, payload: Vec<u8>) -> Result<(), WitString> {
+    pub(crate) fn host_query(&mut self, method: &str, payload: &[u8]) -> Result<(), String> {
         if self.call_kind != CallKind::Viewer(runtime::ViewerExport::Handle) {
             return Err("queries are only allowed from handle".to_owned());
         }
-        if runtime::validate_query_call(&method, &payload).is_err() {
+        if runtime::validate_query_call(method, payload).is_err() {
             return Err("invalid query request".to_owned());
         }
         if self.pending_query.is_some() {
@@ -213,14 +226,112 @@ impl wit_query::Host for HostState {
         let Some(host) = self.viewer_host.as_mut() else {
             return Err("no viewer host".to_owned());
         };
-        host.query(&method, &payload)
+        host.query(method, payload)
             .map_err(|error| bound_error(&error))?;
-        self.pending_query = Some(crate::store::PendingQuery { method, payload });
+        self.pending_query = Some(crate::store::PendingQuery {
+            method: method.to_owned(),
+            payload: payload.to_vec(),
+        });
         Ok(())
+    }
+
+    fn fs_guard(&self) -> Result<(), runtime::FsError> {
+        if !fs_calls_allowed(self) || self.fs_host.is_none() {
+            return Err(runtime::FsError::Denied);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn host_fs_read_dir(
+        &mut self,
+        path: &runtime::RelPath,
+    ) -> Result<runtime::DirListing, runtime::FsError> {
+        self.fs_guard()?;
+        self.fs_host
+            .as_mut()
+            .ok_or(runtime::FsError::Denied)?
+            .read_dir(path)
+    }
+
+    pub(crate) fn host_fs_stat(
+        &mut self,
+        path: &runtime::RelPath,
+    ) -> Result<runtime::FsEntry, runtime::FsError> {
+        self.fs_guard()?;
+        self.fs_host
+            .as_mut()
+            .ok_or(runtime::FsError::Denied)?
+            .stat(path)
+    }
+
+    pub(crate) fn host_fs_read_text(
+        &mut self,
+        path: &runtime::RelPath,
+    ) -> Result<String, runtime::FsError> {
+        self.fs_guard()?;
+        let text = self
+            .fs_host
+            .as_mut()
+            .ok_or(runtime::FsError::Denied)?
+            .read_text(path)?;
+        if runtime::validate_read_text(&text).is_err() {
+            return Err(runtime::FsError::TooLarge);
+        }
+        Ok(text)
     }
 }
 
-fn bound_error(error: &str) -> String {
+impl wit_process::Host for HostState {
+    fn spawn(&mut self, template: WitString, size: WitSize) -> Result<WitProcRef, WitProcError> {
+        let size = runtime_size(size)?;
+        let result = self
+            .host_process_spawn(&template, size)
+            .map_err(wit_proc_error)?;
+        Ok(wit_proc_ref(result))
+    }
+
+    fn write(&mut self, proc: WitProcRef, bytes: Vec<u8>) -> Result<(), WitProcError> {
+        let proc = validate_wit_proc_ref(proc)?;
+        self.host_process_write(proc, &bytes)
+            .map_err(wit_proc_error)
+    }
+
+    fn resize(&mut self, proc: WitProcRef, size: WitSize) -> Result<(), WitProcError> {
+        let proc = validate_wit_proc_ref(proc)?;
+        let size = runtime_size(size)?;
+        self.host_process_resize(proc, size).map_err(wit_proc_error)
+    }
+
+    fn signal(&mut self, proc: WitProcRef, signal: WitSignal) -> Result<(), WitProcError> {
+        let proc = validate_wit_proc_ref(proc)?;
+        self.host_process_signal(proc, runtime_signal(signal))
+            .map_err(wit_proc_error)
+    }
+
+    fn finish(&mut self) -> Result<(), WitProcError> {
+        self.host_process_finish().map_err(wit_proc_error)
+    }
+}
+
+impl wit_settings::Host for HostState {
+    fn settings_snapshot(&mut self) -> Vec<u8> {
+        self.host_settings_snapshot()
+    }
+}
+
+impl wit_effects::Host for HostState {
+    fn effect(&mut self, method: WitString, payload: Vec<u8>) -> Result<(), WitString> {
+        self.host_effect(&method, &payload)
+    }
+}
+
+impl wit_query::Host for HostState {
+    fn query(&mut self, method: WitString, payload: Vec<u8>) -> Result<(), WitString> {
+        self.host_query(&method, &payload)
+    }
+}
+
+pub(crate) fn bound_error(error: &str) -> String {
     let limit = runtime::MAX_ERROR_BYTES;
     if error.len() <= limit {
         return error.to_owned();

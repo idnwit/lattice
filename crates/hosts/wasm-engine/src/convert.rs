@@ -43,3 +43,39 @@ pub(crate) fn process_event(event: &runtime::ProcessEvent) -> wit::ProcEvent {
         runtime::ProcessEvent::Gap => wit::ProcEvent::Gap,
     }
 }
+
+pub(crate) fn process_event_v1_2(
+    event: &runtime::ProcessEvent,
+) -> crate::bindings::runner_bindings_v1_2::lattice::app::types::ProcEvent {
+    use crate::bindings::runner_bindings_v1_2::lattice::app::types as wit;
+    match event {
+        runtime::ProcessEvent::Output(output) => wit::ProcEvent::Output(wit::ProcOutput {
+            proc: wit::ProcRef {
+                proc: output.proc().proc(),
+                epoch: output.proc().epoch(),
+            },
+            bytes: output.bytes().to_vec(),
+        }),
+        runtime::ProcessEvent::Exit(exit) => wit::ProcEvent::Exit(wit::ProcExit {
+            proc: wit::ProcRef {
+                proc: exit.proc().proc(),
+                epoch: exit.proc().epoch(),
+            },
+            status: match exit.status() {
+                runtime::ExitStatus::Code(code) => wit::ExitStatus::Code(code),
+                runtime::ExitStatus::Signal(signal) => wit::ExitStatus::Signal(signal),
+            },
+        }),
+        runtime::ProcessEvent::Resize(resize) => wit::ProcEvent::Resize(wit::ProcResize {
+            proc: wit::ProcRef {
+                proc: resize.proc().proc(),
+                epoch: resize.proc().epoch(),
+            },
+            size: wit::Size {
+                cols: resize.size().cols(),
+                rows: resize.size().rows(),
+            },
+        }),
+        runtime::ProcessEvent::Gap => wit::ProcEvent::Gap,
+    }
+}

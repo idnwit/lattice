@@ -433,6 +433,9 @@ fn process_capability_types_mirror_wit_order() {
 #[test]
 fn capability_host_call_surface_is_exported() {
     let surface = [
+        crate::fs_host::read_dir as fn(&str) -> Result<crate::DirListing, crate::FsError> as usize,
+        crate::fs_host::stat as fn(&str) -> Result<crate::Entry, crate::FsError> as usize,
+        crate::fs_host::read_text as fn(&str) -> Result<String, crate::FsError> as usize,
         crate::process::spawn
             as fn(&str, crate::Size) -> Result<crate::ProcRef, crate::ProcessError>
             as usize,
@@ -465,4 +468,79 @@ fn guest_v1_1_wit_copy_differs_only_in_world_names() {
         .replace("world viewer {", "world viewer-guest {")
         .replace("world runner {", "world runner-guest {");
     assert_eq!(guest, renamed, "case=guest-wit-parity");
+}
+
+type V1_2RunnerExport = crate::runner_v1_2::RunnerExportV1_2<CapableRunner>;
+type V1_2ViewerExport = crate::viewer_v1_2::ViewerExportV1_2<CapableViewer>;
+
+#[test]
+fn runner_v1_2_glue_runs_exports_and_converts_process_events() {
+    use crate::abi::v1_2::runner_v1_2::Guest as GuestV1_2;
+    assert_eq!(V1_2RunnerExport::init(Vec::new()), Ok(()));
+    assert_eq!(
+        V1_2RunnerExport::intent("bump".to_owned(), b"d".to_vec()),
+        Ok(())
+    );
+    assert_eq!(V1_2RunnerExport::state(), encode_node(&Node::string("1")));
+    assert_eq!(V1_2RunnerExport::state_delta(), b"d");
+    assert_eq!(
+        V1_2RunnerExport::process_event(crate::abi::v1_2::runner_v1_2::ProcEvent::Gap),
+        Ok(())
+    );
+    assert_eq!(
+        V1_2RunnerExport::query("echo".to_owned(), b"q".to_vec()),
+        Ok(b"q".to_vec())
+    );
+}
+
+#[test]
+fn viewer_v1_2_glue_runs_exports_with_unchanged_world() {
+    use crate::abi::v1_2::viewer_v1_2::Guest as ViewerGuestV1_2;
+    assert_eq!(V1_2ViewerExport::load(b"hi".to_vec()), Ok(()));
+    assert_eq!(V1_2ViewerExport::settings_changed(), Ok(()));
+    assert_eq!(
+        V1_2ViewerExport::query_result("q".to_owned(), Some(b"r".to_vec())),
+        Ok(())
+    );
+    let wit_env = crate::abi::v1_2::viewer_v1_2::RenderEnv {
+        instance: "i1".to_owned(),
+        project: None,
+        focused_instance: None,
+        focused_project: None,
+    };
+    assert_eq!(
+        V1_2ViewerExport::render(wit_env),
+        encode_tree(&Echo::tree("hi", "i1"))
+    );
+}
+
+#[test]
+fn fs_capability_types_mirror_wit_order() {
+    use crate::{DirListing, Entry, EntryKind, FsError};
+    let entry = Entry {
+        name: "a".to_owned(),
+        kind: EntryKind::File,
+        size: 3,
+        mtime: -1,
+        etag: Some("e".to_owned()),
+    };
+    assert_eq!(entry, entry.clone());
+    assert_ne!(EntryKind::File, EntryKind::Dir);
+    assert_eq!(EntryKind::Symlink, EntryKind::Symlink);
+    let listing = DirListing {
+        entries: vec![entry],
+        truncated: true,
+    };
+    assert_eq!(listing.clone(), listing);
+    assert_ne!(FsError::Denied, FsError::NotFound);
+}
+
+#[test]
+fn guest_v1_2_wit_copy_differs_only_in_world_names() {
+    let exact = include_str!("../../wasm-runtime/wit/1.2.0/app.wit");
+    let guest = include_str!("../../wasm-runtime/wit/1.2.0-guest/app.wit");
+    let renamed = exact
+        .replace("world viewer {", "world viewer-guest-v12 {")
+        .replace("world runner {", "world runner-guest-v12 {");
+    assert_eq!(guest, renamed, "case=guest-wit-parity-1_2");
 }

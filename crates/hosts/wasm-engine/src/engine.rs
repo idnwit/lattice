@@ -11,11 +11,14 @@ use crate::error::WasmEngineError;
 use crate::host::{RunnerGrants, ViewerGrants};
 use crate::inspect::validate_component;
 use crate::inspect_v1_1::{AllowedImports, validate_component_v1_1};
+use crate::inspect_v1_2::{AllowedImportsV1_2, validate_component_v1_2};
 use crate::limits::{EPOCH_TICK_MS, EngineLimits};
 use crate::runner::CompiledRunner;
 use crate::runner_v1_1::CompiledRunnerV1_1;
+use crate::runner_v1_2::CompiledRunnerV1_2;
 use crate::viewer::CompiledViewer;
 use crate::viewer_v1_1::CompiledViewerV1_1;
+use crate::viewer_v1_2::CompiledViewerV1_2;
 
 /// One wasmtime engine enforcing the v1 sandbox of WR-22 through WR-25.
 ///
@@ -197,6 +200,66 @@ impl WasmEngine {
             AllowedImports::viewer(grants),
         )?;
         Ok(CompiledViewerV1_1::new(
+            self.shared.clone(),
+            self.limits,
+            component,
+            grants,
+        ))
+    }
+
+    /// Compiles and inspects a 1.2.0 runner component with explicit grants.
+    ///
+    /// Imports outside the granted `process-host` and `fs-host` set, WASI,
+    /// or unknown runtime imports reject fail-closed at compile time.
+    ///
+    /// # Errors
+    ///
+    /// [`WasmEngineError::MalformedComponent`],
+    /// [`WasmEngineError::ForbiddenImport`], or
+    /// [`WasmEngineError::WrongWorld`].
+    pub fn compile_runner_v1_2(
+        &self,
+        bytes: &[u8],
+        grants: RunnerGrants,
+    ) -> Result<CompiledRunnerV1_2, WasmEngineError> {
+        let component = Component::new(&self.shared.engine, bytes)
+            .map_err(|_| WasmEngineError::MalformedComponent)?;
+        validate_component_v1_2(
+            &self.shared.engine,
+            &component,
+            AllowedImportsV1_2::runner(grants),
+        )?;
+        Ok(CompiledRunnerV1_2::new(
+            self.shared.clone(),
+            self.limits,
+            component,
+            grants,
+        ))
+    }
+
+    /// Compiles and inspects a 1.2.0 viewer component with explicit grants.
+    ///
+    /// The 1.2.0 viewer world has no filesystem import; any `fs-host` import
+    /// rejects fail-closed.
+    ///
+    /// # Errors
+    ///
+    /// [`WasmEngineError::MalformedComponent`],
+    /// [`WasmEngineError::ForbiddenImport`], or
+    /// [`WasmEngineError::WrongWorld`].
+    pub fn compile_viewer_v1_2(
+        &self,
+        bytes: &[u8],
+        grants: ViewerGrants,
+    ) -> Result<CompiledViewerV1_2, WasmEngineError> {
+        let component = Component::new(&self.shared.engine, bytes)
+            .map_err(|_| WasmEngineError::MalformedComponent)?;
+        validate_component_v1_2(
+            &self.shared.engine,
+            &component,
+            AllowedImportsV1_2::viewer(grants),
+        )?;
+        Ok(CompiledViewerV1_2::new(
             self.shared.clone(),
             self.limits,
             component,

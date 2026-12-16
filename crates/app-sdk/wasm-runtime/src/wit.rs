@@ -12,3 +12,9 @@ pub const APP_WIT_V1_1: &str = include_str!("../wit/1.1.0/app.wit");
 
 /// Alias of [`APP_WIT_V1_1`] named by its exact version.
 pub const APP_WIT_1_1_0: &str = APP_WIT_V1_1;
+
+/// The additive `lattice:app@1.2.0` runner `fs-host` WIT snapshot.
+pub const APP_WIT_V1_2: &str = include_str!("../wit/1.2.0/app.wit");
+
+/// Alias of [`APP_WIT_V1_2`] named by its exact version.
+pub const APP_WIT_1_2_0: &str = APP_WIT_V1_2;

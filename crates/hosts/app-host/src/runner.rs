@@ -13,6 +13,8 @@ pub struct RunnerContext<'a> {
     pub iid: &'a InstanceId,
     /// Bound project of a project-bound pane instance.
     pub project: Option<&'a ProjectId>,
+    /// Canonical folder of the bound project, for project-scoped fs reads.
+    pub project_root: Option<&'a str>,
     /// Resolved default working directory, when available.
     pub cwd: Option<String>,
     /// Retained journal snapshot when rebuilding from a live daemon.

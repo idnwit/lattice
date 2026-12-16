@@ -44,17 +44,19 @@ table and stops at the first failure (MF-19):
    holds only `point` ([`BuildError::UnknownField`], MF-1, MF-11). The
    invalid sections are left to the next, more specific check.
 3. Capability sections: for `api` `1.1.0`+ within major 1, `[[spawn]]`,
-   `[settings.<name>]`, and `queries` are converted; `ports` and
-   `permissions` stay refused in every 1.x version, and every capability
-   section is refused for `1.0.0` ([`BuildError::CapabilitySection`],
-   MF-15, MF-26, MF-31).
+   `[settings.<name>]`, and `queries` are converted; for `api` `1.2.0`+,
+   `[[capabilities]]` entries with `name` and `resources` are converted;
+   `ports` and `permissions` stay refused in every 1.x version, and every
+   capability section is refused for `1.0.0` ([`BuildError::CapabilitySection`],
+   MF-15, MF-26, MF-31, MF-37).
 4. Field types: `id`, `version`, `api`, and `runner` are required strings;
    `instance_mode` is `pane`, `project`, or `worker`; `runner` is `wasm`
    or `none` ([`BuildError::InvalidField`], MF-12).
 5. Defaults and order: an omitted `instance_mode` is written as `pane`
-   (MF-13), an omitted `extensions` as empty, and extension points, spawn
+   (MF-13), an omitted `extensions` as empty, extension points, spawn
    templates and their env entries, settings, and queries are sorted
-   byte-wise (MF-14, MF-28, MF-30).
+   byte-wise (MF-14, MF-28, MF-30), and capability resources are
+   canonicalized, sorted byte-wise, and deduplicated (MF-35).
 6. Contract checks: `Manifest::try_new` and `Package::try_new`, reported as
    [`BuildError::Package`], including the pre-release `api` refusal of
    MF-20 and the runner-module check of MF-6.
