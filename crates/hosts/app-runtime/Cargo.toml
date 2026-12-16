@@ -31,7 +31,7 @@ bytes.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 toml.workspace = true
-tokio = { workspace = true, features = ["macros", "time"] }
+tokio = { workspace = true, features = ["macros", "time", "fs", "net", "io-util", "rt"] }
 
 [dev-dependencies]
 lattice-wasm-engine = { workspace = true, features = ["test-support"] }
@@ -50,7 +50,7 @@ lattice-sample-package.workspace = true
 lattice-sync-replica.workspace = true
 lattice-view-tree.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["rt"] }
+tokio = { workspace = true, features = ["rt", "macros", "time"] }
 
 [lints]
 workspace = true

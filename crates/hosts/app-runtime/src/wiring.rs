@@ -600,7 +600,7 @@ impl Wiring {
         runner_bytes: &[u8],
     ) -> Result<Arc<dyn RunnerFactory>, WasmEngineError> {
         let api = manifest.api_version();
-        let fs_resources = manifest.fs_read_resources().unwrap_or(&[]);
+        let fs_resources = manifest.fs_read_resources().unwrap_or_default();
         let grants = RunnerGrants::from_manifest_with_fs(
             api.major,
             api.minor,

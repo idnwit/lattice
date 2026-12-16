@@ -1,5 +1,8 @@
 #![doc = include_str!("../README.md")]
 
+mod async_fs_provider;
+mod async_net_provider;
+mod async_policy;
 mod atomic;
 mod error;
 mod fs_host;
@@ -10,6 +13,9 @@ mod wiring;
 mod workspace;
 mod workspace_store;
 
+pub use async_fs_provider::TokioFsProvider;
+pub use async_net_provider::TokioNetProvider;
+pub use async_policy::{PolicyFsHost, PolicyNetHost};
 pub use error::RuntimeError;
 pub use fs_host::ProjectFsHost;
 pub use instance_store::{
