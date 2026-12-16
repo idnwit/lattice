@@ -1,7 +1,7 @@
 # WASM runtime
 Status: draft
 Owns: the platform-neutral WASM ABI contract for apps: package identity, versioned worlds, export lifecycle, data encoding boundary, capability evolution, sandbox semantics, and failure classes.
-Abstract: apps compile to WASM components with WIT-described interfaces, one package carrying separate viewer and runner worlds. State and intent payloads are bounded opaque bytes whose schema the app spec owns; trees and events follow [01-view-tree-encoding.md](01-view-tree-encoding.md) and [02-input-events.md](02-input-events.md). The exact WIT text and ABI value bounds live in [15-wasm-runtime-wit.md](15-wasm-runtime-wit.md), and host mediation lives in [15-wasm-runtime-host.md](15-wasm-runtime-host.md). Capabilities are additive granted imports only, ambient authority never exists, and toolchain choices stay outside this spec.
+Abstract: apps compile to WASM components with WIT-described interfaces, one package carrying separate viewer and runner worlds. State and intent payloads are bounded opaque bytes whose schema the app spec owns; trees and events follow [01-view-tree-encoding.md](01-view-tree-encoding.md) and [02-input-events.md](02-input-events.md). The exact WIT text and ABI value bounds live in [15-wasm-runtime-wit.md](15-wasm-runtime-wit.md), and host mediation lives in [15-wasm-runtime-host.md](15-wasm-runtime-host.md). Capabilities are additive granted imports only, ambient authority never exists, toolchain choices stay outside this spec, and 1.3.0 async execution lives in [15-wasm-runtime-async.md](15-wasm-runtime-async.md).
 
 ```mermaid
 flowchart LR
@@ -15,10 +15,10 @@ flowchart LR
 - WR-1: The WIT package id is `lattice:app`, versioned by semantic version.
 - WR-2: Each version defines exactly two worlds: `viewer` and `runner`.
 - WR-3: Each module of a package targets exactly one world: the viewer module targets `viewer`, the runner module targets `runner`.
-- WR-4: The host accepts manifest-declared `lattice:app` versions `>=1.0.0` and `<2.0.0`; version 1.0.0 uses the 1.0.0 worlds, 1.1.0 uses the 1.1.0 worlds, `>=1.2.0` uses the 1.2.0 worlds, and everything outside the range is refused.
-- WR-5: Later minor versions may only add exports or interfaces, and existing exports never change shape within a major version.
+- WR-4: The host accepts manifest-declared `lattice:app` versions `>=1.0.0` and `<2.0.0`; 1.0.0, 1.1.0, and 1.2.0 use their exact worlds, `>=1.3.0` uses the 1.3.0 async worlds, and everything outside is refused.
+- WR-5: Later minor versions add exports or interfaces, and 1.3.0 keeps 1.2.0 export names and value types while lifting runner exports async per WR-74.
 - WR-6: Refusal is fail-closed: a component outside the version range, missing or mistyping a required export, or requiring any ungranted import never instantiates, and the host ignores exports it does not know.
-- WR-61: Version 1.1.0 adds process host imports and runner `state-delta`/`process-event`/`query` exports plus viewer `settings-host`/`effects-host`/`query-host` imports and `settings-changed`/`query-result` exports; version 1.2.0 adds the runner-only `fs-host` import, and the 1.0.0 snapshot and frozen demo and sample packages stay unchanged.
+- WR-61: Version 1.1.0 adds process and viewer capability interfaces and new exports, 1.2.0 adds runner-only `fs-host`, and 1.3.0 adds async `fs-async-host` and `net-host` plus async runner exports while frozen packages stay unchanged.
 
 ## World exports
 - WR-7: Viewer exports are pure; they perform no I/O and no host mutation, except declared local effects invoked from `handle`.
@@ -64,14 +64,14 @@ flowchart LR
 - WR-17: Capabilities are optional WIT imports a component declares; the host supplies only what it grants.
 - WR-18: New capability interfaces are additive in minor versions; a component without them still runs.
 - WR-19: A component importing an ungranted capability fails to instantiate with a clear error.
-- WR-20: Version 1.0.0 has no capability import; 1.1.0 adds process host imports for granted runners and settings/effects/query host imports for granted viewers; 1.2.0 adds the runner-only read-only `fs-host` import, while key-value, ports, metrics, and other capabilities remain absent.
+- WR-20: Version 1.0.0 has no capability import; 1.1.0 adds process and viewer host imports; 1.2.0 adds read-only `fs-host`; 1.3.0 adds async `fs-async-host` and `net-host`, while key-value, ports, metrics, and other capabilities remain absent.
 - WR-21: Ambient authority is forbidden: nothing is available unless explicitly imported and granted.
-- WR-68: The host grants the process interface only to a built-in trusted package whose manifest at `api >=1.1.0` declares at least one spawn template, grants settings, effects, and query interfaces only to built-in trusted packages at `api >=1.1.0`, and grants `fs-host` only to built-in trusted packages at `api >=1.2.0` whose manifest declares `fs-read` with at least one resource.
-- WR-69: A runner importing viewer host interfaces, a viewer importing process or fs host interfaces, or a component importing a capability its manifest does not declare fails instantiation as ungranted.
+- WR-68: The host grants process interfaces only with declared spawn templates, viewer interfaces only at `api >=1.1.0`, `fs-host` only with 1.2.0 `fs-read` resources, and `fs-async-host` or `net-host` only with 1.3.0 `fs` or `net` resources, all for built-in trusted packages.
+- WR-69: A runner importing viewer interfaces, a viewer importing runner capability interfaces, or a component importing an undeclared capability fails instantiation as ungranted.
 
 ## Sandbox and resource limits
-- WR-22: Version 1.2.0 still imports no WASI filesystem, socket, or clock interfaces.
-- WR-23: The host enforces `MAX_GUEST_MEMORY_BYTES` per instance and `MAX_CALL_FUEL` with `MAX_CALL_TIME_MS` per invocation.
+- WR-22: Version 1.3.0 still imports no WASI filesystem, socket, or clock interfaces.
+- WR-23: The host enforces `MAX_GUEST_MEMORY_BYTES` per instance and `MAX_CALL_FUEL` with `MAX_CALL_TIME_MS` per invocation across awaits.
 - WR-24: Exceeding a limit terminates the invocation, never the host.
 - WR-25: Fuel is the deterministic execution bound; the wall-clock limit is host hardening only.
 

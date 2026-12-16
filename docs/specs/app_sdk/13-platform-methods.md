@@ -42,6 +42,7 @@ Abstract: platform RPC methods use typed, namespaced method names. This file all
 | `instance` | [00-instance-modes.md](00-instance-modes.md), [00-instance-rpc.md](00-instance-rpc.md) | app instance lifecycle and activation |
 | `process` | [03-process.md](03-process.md) | process spawn, input, resize, signal, and lifecycle control |
 | `fs` | [04-fs.md](04-fs.md) | project filesystem methods |
+| `net` | [04-net.md](04-net.md) | outbound network capability namespace, no RPC methods defined in v1.3 |
 | `kv` | [05-kv.md](05-kv.md) | key-value storage methods |
 | `ports` | [06-ports.md](06-ports.md) | port declaration, detection, and forwarding control |
 | `settings` | [07-settings.md](07-settings.md) | settings read and write methods |
