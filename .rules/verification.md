@@ -4,6 +4,15 @@ How we prove protocol and state code correct. Applies to the components in the s
 
 Adapted from luvox `VERIFICATION.md` and `formal-verification.md`, scaled down.
 
+## Test layers
+
+1. **Component-first, Rust-first.** Each crate proves its own contract with Rust tests (unit, proptest, component integration). Compile-time types and contracts make the composition align; a green component suite is the default evidence for review.
+2. **No bash test automation.** Automated assertions, lifecycle checks, pairing/config mutation, log parsing, retries, and fault scenarios are Rust tests. Shell scripts are thin manual lab helpers only and never own pass/fail logic; `dev.sh pair` is a temporary lab setup helper until `lattice config set` lands (see `17-dev-compose.md`).
+3. **Simulated network by default.** Multi-node, relay, partition, latency, drop, reconnect, RPC, and sync scenarios run in-process over loopback/memory adapters (`lattice-link-loopback`, `lattice-reliable-memory`, `MemoryConn`, in-process `NodeRuntime`, `TestAppContext`). Inject faults in the simulator, not in containers.
+4. **Real binaries in Rust tests when OS behavior matters.** Process, PTY, signals, socket, daemon (`lattice-proc-daemon`), and binary lifecycle tests spawn real binaries or run the real daemon in-process from Rust integration tests with bounded waits and temp dirs; no containers required.
+5. **Docker Compose is the optional final manual UI check.** When Docker is available, compose runs a small, fixed UI lab for an agent to see the actual GPUI deck, interact (screenshot/click/type/clipboard), and capture evidence under `.generated/lab/<scenario>/`. It is not a scripted CI test, not a fault-injection harness, and not required to pass automated tests. Small scenarios only (first-run/add-worker, demo/sample picker, terminal pane, one restart/reconnect view).
+6. **Small focused e2e cases.** Split scenarios per component/behavior and name them by the rule they prove. One broad script that greps many logs is not acceptable evidence.
+
 ## Rules
 
 1. **Sans-IO core.** Protocol and state logic are sync structs driven by events. Thin tokio or `poll` wrappers do the I/O.
@@ -37,6 +46,17 @@ Rows that cite `architecture/01`–`16` describe the archived pre-greenfield imp
 | Link handshake, sessions and peers ([16](../docs/architecture/16-link-handshake.md), D64) | 16-link-handshake.md › Invariants 1–19: no peer before key confirmation; no Diffie-Hellman for a spoofed flood; trusted pairs handshake under a flood; replays open nothing without a clock; aliased NodeIds refused; no reply bigger than its request; fair eviction, held peers kept; `PeerAddr`s recycle only when unnamed; `UNKNOWN_INDEX` never removes; retransmits end; handshakes poke; restarts reset within `TICK` plus 3 RTTs; no QUIC and no `REGISTER` before their proof; punching only for connected peers; an outage across a rekey keeps the session; an `INIT`'s static key is its NodeId's; crossing handshakes converge; a hard key age. Noise itself: `snow`'s test vectors (rule 8: never model-check crypto) | proptest, handshake sequences, decode fuzz, two-`LinkCore` and two-`Node` harness | frame and record codecs, X25519 and `tag` known-answer tests done (D64 step 2); invariants 1–11, 14 (link part), 17–19 done on branch `feat/link-step3`; through QUIC since D64 step 6; invariant 15 and invariant 13 on punched paths: D64 step 7 |
 | Instance reconciler ([specs/app_sdk/00-instance-modes.md](../docs/specs/app_sdk/00-instance-modes.md) IM-12 to IM-27, [11-instance-directory.md](../docs/specs/app_sdk/11-instance-directory.md) ID-35 to ID-37) | One instance per scope. Reconcile then apply converges in one step. A `failed` instance on its selected package is never restarted. Package replace keeps the `iid` under a new incarnation and retires the old one | table tests, proptest with a fixed seed, `AppHost` integration tests | done (R5 WP6a) |
 | No shared state (`architecture.md` › Ownership: no locks) | No lock, atomic, shared cell or unbounded channel outside the Lock exceptions table | clippy `disallowed_types`, `disallowed_methods`, `await_holding_invalid_type` (deny, `clippy.toml`) | always |
+
+## Review test map
+
+| Change area | Default Rust evidence |
+|---|---|
+| Transport, relay, link, pairing | `cargo gc test -p lattice-link-hybrid -p lattice-hybrid-engine -p lattice-relay-proto -p lattice-relay -p lattice-node -p lattice-pairing --locked`; simulator harnesses in `crates/net/impls/link/*/tests` and `crates/hosts/node/tests` |
+| Sync, replica, RPC, workspace | `cargo gc test -p lattice-sync-state -p lattice-sync-replica -p lattice-workspace-owner --locked`; `cargo gc test -p lattice-deck-session --test session --locked` |
+| Process daemon, terminal app | `cargo gc test -p lattice-proc-client -p lattice-proc-state -p lattice-proc-ipc -p latticed-proc -p latticed --locked`; `cargo gc test -p lattice-app-runtime --test process_wiring --test e2e --locked`; `cargo gc test -p lattice-app-host --locked` (`tests/transactions.rs`) |
+| Terminal grid/emulator/input | `cargo gc test -p lattice-terminal-grid -p lattice-terminal-emulator -p lattice-terminal-common -p lattice-input-events --locked` |
+| Deck viewer/UI/input | `cargo gc test -p lattice-deck-gpui -p lattice-deck-model -p lattice-deck-bridge -p lattice-deck-session -p lattice-deck --all-features --locked`; optional Docker UI lab screenshot |
+| Docs/compose lab only | no automated Docker lane; manual lab evidence in PR |
 
 ## CI
 
