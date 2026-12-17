@@ -8,6 +8,7 @@ use wasmtime::component::types::{ComponentInstance, ComponentItem};
 use lattice_wasm_runtime::{V1_3_WIT_VERSION, World};
 
 use crate::error::WasmEngineError;
+use crate::host::ViewerGrants;
 use crate::inspect::{bounded_import_name, wrong_world};
 use crate::inspect_types::{
     import_signature_valid_v1_3, is_type_only_instance, signature_valid_v1_3,
@@ -20,6 +21,9 @@ pub(crate) struct AllowedImportsV1_3 {
     pub(crate) process: bool,
     pub(crate) fs: bool,
     pub(crate) net: bool,
+    pub(crate) settings: bool,
+    pub(crate) effects: bool,
+    pub(crate) query: bool,
 }
 
 impl AllowedImportsV1_3 {
@@ -29,6 +33,21 @@ impl AllowedImportsV1_3 {
             process: grants.allows_process(),
             fs: grants.allows_fs(),
             net: grants.allows_net(),
+            settings: false,
+            effects: false,
+            query: false,
+        }
+    }
+
+    pub(crate) const fn viewer(grants: ViewerGrants) -> Self {
+        Self {
+            world: World::Viewer,
+            process: false,
+            fs: false,
+            net: false,
+            settings: grants.allows_settings(),
+            effects: grants.allows_effects(),
+            query: grants.allows_query(),
         }
     }
 
@@ -37,6 +56,9 @@ impl AllowedImportsV1_3 {
             (World::Runner, "lattice:app/process-host@1.3.0") => self.process,
             (World::Runner, "lattice:app/fs-async-host@1.3.0") => self.fs,
             (World::Runner, "lattice:app/net-host@1.3.0") => self.net,
+            (World::Viewer, "lattice:app/settings-host@1.3.0") => self.settings,
+            (World::Viewer, "lattice:app/effects-host@1.3.0") => self.effects,
+            (World::Viewer, "lattice:app/query-host@1.3.0") => self.query,
             _ => false,
         }
     }
@@ -99,10 +121,7 @@ fn validate_interface_shape(
     for (export_name, item) in instance.exports(engine) {
         match &item.ty {
             ComponentItem::Type(_) => {}
-            ComponentItem::Resource(_) if matches!(interface, "fs-async-host" | "net-host") => {
-                // Host resources are declared as resource items inside the
-                // imported interface; their methods are checked below.
-            }
+            ComponentItem::Resource(_) if is_host_resource(interface, export_name) => {}
             ComponentItem::ComponentFunc(func) => {
                 if !import_signature_valid_v1_3(interface, export_name, func) {
                     return Err(wrong_world(
@@ -117,11 +136,21 @@ fn validate_interface_shape(
     Ok(())
 }
 
+fn is_host_resource(interface: &str, name: &str) -> bool {
+    matches!(
+        (interface, name),
+        ("fs-async-host", "file") | ("net-host", "tcp-stream")
+    )
+}
+
 fn interface_short_name(name: &str) -> Option<&'static str> {
     match name {
         "lattice:app/process-host@1.3.0" => Some("process-host"),
         "lattice:app/fs-async-host@1.3.0" => Some("fs-async-host"),
         "lattice:app/net-host@1.3.0" => Some("net-host"),
+        "lattice:app/settings-host@1.3.0" => Some("settings-host"),
+        "lattice:app/effects-host@1.3.0" => Some("effects-host"),
+        "lattice:app/query-host@1.3.0" => Some("query-host"),
         _ => None,
     }
 }

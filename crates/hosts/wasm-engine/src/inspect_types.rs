@@ -119,7 +119,10 @@ pub(crate) fn import_signature_valid_v1_3(
     name: &str,
     func: &ComponentFunc,
 ) -> bool {
-    if interface == "process-host" {
+    if matches!(
+        interface,
+        "process-host" | "settings-host" | "effects-host" | "query-host"
+    ) {
         return import_signature_valid(interface, name, func);
     }
     if !func.async_() {

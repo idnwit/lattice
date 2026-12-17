@@ -10,10 +10,11 @@
 use lattice_wasm_engine::{
     AsyncRunnerGrants, AsyncRunnerInstance, AsyncWasmEngine, CompiledAsyncRunner, EngineLimits,
     ProcessHost, UnavailableAsyncFsHost, UnavailableAsyncNetHost, UnavailableProcessHost,
-    WasmEngineError,
+    ViewerGrants, ViewerHost, WasmEngineError,
 };
 use lattice_wasm_runtime::{
-    PackageVersion, ProcRef, ProcessError, ProcessEvent, RunnerStage, Signal, Size,
+    MAX_SETTINGS_SNAPSHOT_BYTES, PackageVersion, ProcRef, ProcessError, ProcessEvent, RenderEnv,
+    RunnerStage, Signal, Size, WasmRuntimeError,
 };
 
 const ASYNC_RUNNER: &[u8] = include_bytes!("../fixtures/bin/async-runner.component.wasm");
@@ -23,6 +24,7 @@ const FS_READ_RUNNER_1_2: &[u8] = include_bytes!("../fixtures/bin/fs-runner.comp
 const ASYNC_PROCESS_RUNNER: &[u8] =
     include_bytes!("../fixtures/bin/async-process-runner.component.wasm");
 const V1_3_WASI_RUNNER: &[u8] = include_bytes!("../fixtures/bin/v1-3-wasi-runner.component.wasm");
+const V1_3_VIEWER: &[u8] = include_bytes!("../fixtures/bin/v1-3-viewer.component.wasm");
 
 fn engine() -> AsyncWasmEngine {
     AsyncWasmEngine::new(EngineLimits::default()).expect("async engine")
@@ -275,4 +277,85 @@ fn async_inspection_rejects_v1_3_wasi_import() {
         matches!(error, WasmEngineError::ForbiddenImport { ref name } if name.contains("wasi")),
         "{error:?}"
     );
+}
+
+struct FakeViewerHost {
+    snapshot: Vec<u8>,
+}
+
+impl ViewerHost for FakeViewerHost {
+    fn settings_snapshot(&mut self) -> Vec<u8> {
+        self.snapshot.clone()
+    }
+
+    fn effect(&mut self, _method: &str, _payload: &[u8]) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn query(&mut self, _method: &str, _payload: &[u8]) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn replace_settings_snapshot(&mut self, snapshot: Vec<u8>) -> bool {
+        if snapshot == self.snapshot || snapshot.len() > MAX_SETTINGS_SNAPSHOT_BYTES {
+            return false;
+        }
+        self.snapshot = snapshot;
+        true
+    }
+}
+
+fn viewer_env() -> RenderEnv {
+    RenderEnv {
+        instance: "0123456789abcdef0123456789abcdef".to_owned(),
+        project: None,
+        focused_instance: None,
+        focused_project: None,
+    }
+}
+
+#[test]
+fn v1_3_viewer_compiles_on_async_engine_with_grants_fail_closed() {
+    let engine = engine();
+    let error = engine
+        .compile_viewer_v1_3(V1_3_VIEWER, ViewerGrants::none())
+        .expect_err("ungranted settings-host import rejects");
+    assert_eq!(error.code(), "wasm_engine.forbidden_import");
+    let compiled = engine
+        .compile_viewer_v1_3(V1_3_VIEWER, ViewerGrants::all())
+        .expect("1.3 viewer compiles");
+    assert!(compiled.grants().allows_settings());
+    let error = engine
+        .compile_viewer_v1_3(ASYNC_RUNNER, ViewerGrants::all())
+        .expect_err("runner component is not a viewer");
+    assert_eq!(error.code(), "wasm_engine.forbidden_import");
+
+    let mut instance = compiled
+        .instantiate(FakeViewerHost { snapshot: vec![0] })
+        .expect("1.3 viewer instantiates");
+    assert!(!instance.is_dead());
+    assert!(!instance.initial_load_completed());
+    assert!(!instance.query_pending());
+    assert_eq!(instance.pending_query_method(), None);
+    assert_eq!(instance.pending_query(), None);
+    instance.load(b"state").expect("load succeeds");
+    assert!(instance.initial_load_completed());
+    instance
+        .settings_changed()
+        .expect("settings-changed succeeds");
+    assert_eq!(
+        instance.render(&viewer_env()).expect("render succeeds"),
+        b"tree:0123456789abcdef0123456789abcdef"
+    );
+    let actions = instance.handle(b"event").expect("handle succeeds");
+    assert_eq!(actions.len(), 1);
+    assert_eq!(actions[0].method, "echo");
+    assert!(instance.replace_settings_snapshot(vec![1]));
+    assert_eq!(
+        instance.query_result("none", None),
+        Err(WasmEngineError::Contract(
+            WasmRuntimeError::QueryResultMismatch
+        ))
+    );
+    assert!(!instance.is_dead());
 }

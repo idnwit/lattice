@@ -12,6 +12,7 @@ mod error;
 mod host;
 mod host_impls;
 mod host_impls_v1_2;
+mod host_impls_v1_3;
 mod inspect;
 mod inspect_types;
 mod inspect_v1_1;
@@ -27,6 +28,7 @@ pub mod test_support;
 mod viewer;
 mod viewer_v1_1;
 mod viewer_v1_2;
+mod viewer_v1_3;
 
 pub use async_engine::AsyncWasmEngine;
 pub use async_host::{
@@ -47,3 +49,4 @@ pub use runner_v1_2::{CompiledRunnerV1_2, RunnerInstanceV1_2};
 pub use viewer::{CompiledViewer, ViewerInstance};
 pub use viewer_v1_1::{CompiledViewerV1_1, ViewerInstanceV1_1};
 pub use viewer_v1_2::{CompiledViewerV1_2, ViewerInstanceV1_2};
+pub use viewer_v1_3::{CompiledViewerV1_3, ViewerInstanceV1_3};
