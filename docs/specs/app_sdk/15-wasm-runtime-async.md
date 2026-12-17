@@ -6,10 +6,10 @@ Owns: 1.3.0 async runner export invocation: serialization, stages, capability av
 Abstract: a 1.3.0 runner exposes the same export names as 1.2.0 with async-lifted signatures. The host serializes one export per instance and drives it through the component-model async event loop. This child of [15-wasm-runtime.md](15-wasm-runtime.md) owns execution rules for those exports.
 
 ## Invocation and stages
-- WR-74: Version 1.3.0 selects the async runner world of [15-wasm-runtime-wit-1-3.md](15-wasm-runtime-wit-1-3.md), and the host accepts 1.3.0 components with `concurrency_support` enabled.
+- WR-74: Version 1.3.0 selects the async runner world of [15-wasm-runtime-wit-1-3.md](15-wasm-runtime-wit-1-3.md), and the async engine accepts 1.3.0 components with `concurrency_support` enabled; worker host wiring is the documented follow-up of WR-4 and fails closed with an explicit unsupported-1.3 error.
 - WR-75: The host invokes exactly one export of one instance at a time, never concurrently, never nested, and never re-entrantly.
 - WR-76: The stage of an invocation is one of `idle`, `init`, `load`, `intent`, `state`, `state-delta`, `process-event`, or `query`.
-- WR-77: The host sets the active stage and clears it to `idle` when the export future resolves, traps, or is cancelled.
+- WR-77: The host sets the active stage and clears it to `idle` when the export future resolves or traps; dropping the export future before resolution marks the instance dead.
 - WR-78: Host capability calls execute only while their owning export future is active, and calls after resolution see no authority.
 
 ## Capability stages
@@ -34,7 +34,7 @@ Abstract: a 1.3.0 runner exposes the same export names as 1.2.0 with async-lifte
 - WR-88: The host never retries a timed-out or trapped export on the same instance.
 
 ## Cancellation and outcome
-- WR-89: Dropping or cancelling an export future cancels its pending capability operations and closes handles opened during it.
+- WR-89: Dropping or cancelling an export future cancels its pending capability operations, closes handles opened during it, aborts its process transaction, and marks the instance dead so later exports fail with `dead`.
 - WR-90: A guest app-error is a validated bounded string and leaves committed state unchanged.
 - WR-91: A successful export reads `state` once in the same serialized order as the transaction table of [15-wasm-runtime-host-async.md](15-wasm-runtime-host-async.md).
 - WR-92: No guest task or host capability operation may mutate state after its export returns.

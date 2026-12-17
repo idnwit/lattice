@@ -25,7 +25,7 @@ resources = [
 - MF-41: Each resource table has exactly the keys `level`, `target`, and `access`, and any other key is an unknown field.
 - MF-42: Authored `level` is exactly `project` or `global`, and authored `access` is exactly `read`, `write`, or `read-write`.
 - MF-43: A 1.3.0 resource written as a string is a mistyped field, and a 1.2.0 resource written as a table is a mistyped field.
-- MF-44: An `fs` project target canonicalizes by dropping one leading and one trailing `/`, then validating a `RelPath`.
+- MF-44: An `fs` project target canonicalizes by dropping at most one leading and one trailing `/`, then validating a `RelPath`; a target of only slashes other than `/` is invalid.
 - MF-45: The build step trims a trailing `/` from an `fs` global target, and the canonical target starts with `/`, is not `/`, and has no empty, `.`, or `..` segment, trailing slash, or NUL.
 - MF-46: A `net` target must parse as a canonical `host:port` with port in `1..=65535` and canonical host spelling.
 - MF-47: The build step canonicalizes each target, sorts and deduplicates resources by `(level, target, access)`, and sorts capabilities by name.
