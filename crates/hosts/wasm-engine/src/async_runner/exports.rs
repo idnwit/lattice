@@ -228,10 +228,7 @@ impl AsyncRunnerInstance {
         match result {
             Err(error) => Err(error),
             Ok(Err(guest_error)) => {
-                match self.complete_guest_error(RunnerExport::Query, guest_error) {
-                    Ok(()) => Err(WasmEngineError::Engine),
-                    Err(error) => Err(error),
-                }
+                Err(self.complete_guest_error(RunnerExport::Query, guest_error))
             }
             Ok(Ok(bytes)) => match validate_query_response(&bytes) {
                 Ok(()) => {
