@@ -66,8 +66,11 @@ services:
     # DC-15: the GPUI deck under Xvfb, dialing its pinned worker with the
     # relay of [relay] addr (DC-13). LATTICE_DECK_ARGS adds extra deck flags.
     command: >-
-      lattice-node-entry --xvfb
+      lattice-node-entry --xvfb --web
       lattice-deck --data-dir /var/lib/lattice ${LATTICE_DECK_ARGS:-}
+    # DC-31, DC-32: browser remote control is published on host loopback only.
+    ports:
+      - "${LATTICE_WEB_BIND:?run through docker/dev.sh}:${LATTICE_WEB_PORT:?run through docker/dev.sh}:6080"
     # A restart must not find the previous Xvfb's lock and socket.
     tmpfs:
       - /tmp

@@ -10,6 +10,7 @@
 #   docker/dev.sh key <keys...>      send xdotool key sequence to the deck
 #   docker/dev.sh type <text>        type text into the focused deck window
 #   docker/dev.sh clipboard <text>   set the deck container clipboard
+#   docker/dev.sh web                print the deck browser remote-control URL
 #   docker/dev.sh logs <service>     print the service's persisted JSON log lines
 #   docker/dev.sh down [-v]          stop and remove the stack; -v also removes data volumes
 #   docker/dev.sh compose <arg>...   any other docker compose command on this stack
@@ -33,6 +34,8 @@ export LATTICE_WORKER_IP="${LATTICE_WORKER_IP:-10.86.0.20}"
 export LATTICE_WORKER_PORT="${LATTICE_WORKER_PORT:-7100}"
 export LATTICE_DECK_IP="${LATTICE_DECK_IP:-10.86.0.30}"
 export LATTICE_DECK_ARGS="${LATTICE_DECK_ARGS:-}"
+export LATTICE_WEB_BIND="${LATTICE_WEB_BIND:-127.0.0.1}"
+export LATTICE_WEB_PORT="${LATTICE_WEB_PORT:-6080}"
 export LATTICE_CAPTURE_DIR="$(realpath -m "${LATTICE_CAPTURE_DIR:-$root/.generated/lab/manual/ui}")"
 
 DATA_DIR=/var/lib/lattice
@@ -196,6 +199,14 @@ cmd_clipboard() {
     printf '%s' "$text" | compose exec -T deck sh -c 'DISPLAY=:99 xclip -selection clipboard'
 }
 
+cmd_web() {
+    local host="$LATTICE_WEB_BIND"
+    case "$host" in
+        0.0.0.0|::) host=127.0.0.1 ;;
+    esac
+    echo "http://${host}:${LATTICE_WEB_PORT}/vnc.html?autoconnect=true&resize=scale"
+}
+
 case "${1:-}" in
     up) cmd_up ;;
     lab) cmd_lab ;;
@@ -206,8 +217,9 @@ case "${1:-}" in
     key) shift; cmd_key "$@" ;;
     type) shift; cmd_type "$@" ;;
     clipboard) shift; cmd_clipboard "$@" ;;
+    web) cmd_web ;;
     logs) shift; cmd_logs "$@" ;;
     down) shift; compose down "$@" ;;
     compose) shift; compose "$@" ;;
-    *) sed -n '2,18p' "$0" >&2; exit 2 ;;
+    *) sed -n '2,19p' "$0" >&2; exit 2 ;;
 esac
