@@ -13,13 +13,14 @@ never opens a network socket, parses terminal output, or knows apps.
 ```text
 latticed-proc [--data-dir <path>] serve [--socket <path>]
 latticed-proc --version
+latticed-proc --help
 ```
 
 ## Behavior
 
-- `--version` prints `latticed-proc <build version>` and exits zero (IU-13).
+- `--version` prints `latticed-proc <build version>` and exits zero (IU-13); `--help` prints usage help and exits zero.
   R9 has no `upgrade` subcommand and no `--resume` flag (LP-9).
-- The data dir resolves per PAIR-15; `--data-dir` takes precedence (LP-7).
+- The data dir resolves per PAIR-15; `--data-dir` takes precedence, defaulting to `$LATTICE_DATA_DIR`, then the platform path (LP-7).
   The runtime dir is `$XDG_RUNTIME_DIR/lattice` when that variable is
   absolute, else `<data_dir>/run` (LP-8). The default socket is
   `<runtime_dir>/proc.sock`; `--socket` overrides it with an absolute path.

@@ -20,18 +20,28 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 
-use args::Args;
+use args::{Args, Invocation};
 use error::DeckError;
 use gpui::{AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
 
 fn main() -> ExitCode {
     match args::parse(std::env::args_os()) {
-        Ok(args) => match run(args) {
+        Ok(Invocation::Display(text)) => write_stdout(&text),
+        Ok(Invocation::Run(args)) => match run(args) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => write_failure(&error),
         },
         Err(error) => write_failure(&error),
     }
+}
+
+/// Writes help or version text to stdout and flushes it (DK-21).
+fn write_stdout(text: &str) -> ExitCode {
+    let mut stdout = std::io::stdout().lock();
+    if stdout.write_all(text.as_bytes()).is_err() || stdout.flush().is_err() {
+        return write_failure(&DeckError::io("writing stdout failed"));
+    }
+    ExitCode::SUCCESS
 }
 
 /// Writes `<code>: <message>` and LF to stderr and exits nonzero.

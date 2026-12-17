@@ -6,7 +6,7 @@ use gpui::{
 };
 
 use crate::describe::glyph::{Glyph, GlyphShape};
-use crate::tokens::{TypeStyle, color, focus, icon, space, typo};
+use crate::tokens::{TypeStyle, color, focus, icon, shadow, space, typo};
 
 // TBD: tokens.json has no hairline border width token, although
 // docs/design-system/tokens.md and components.md specify 1px borders
@@ -70,13 +70,33 @@ pub(crate) fn element_id(scope: impl Into<SharedString>) -> ElementId {
     ElementId::Name(scope.into())
 }
 
+/// `focus.pane` ring shadow (`inset 0 0 0 1px {accent}`).
+pub(crate) fn focus_pane_shadow() -> BoxShadow {
+    BoxShadow::new(px(0.0), px(0.0), color::ACCENT.into())
+        .spread_radius(px(focus::PANE_WIDTH))
+        .inset()
+}
+
 /// `focus.pane` ring of components.md: a 1px inset `accent` ring, no glow.
 pub(crate) fn focus_ring(style: StyleRefinement) -> StyleRefinement {
-    style.shadow(vec![
-        BoxShadow::new(px(0.0), px(0.0), color::ACCENT.into())
-            .spread_radius(px(HAIRLINE))
-            .inset(),
-    ])
+    style.shadow(vec![focus_pane_shadow()])
+}
+
+/// Overlay drop shadow (`shadow.overlay` in `tokens.json`).
+pub(crate) fn overlay_shadow() -> Vec<BoxShadow> {
+    vec![
+        BoxShadow::new(
+            px(shadow::OVERLAY.offset_x),
+            px(shadow::OVERLAY.offset_y),
+            shadow::OVERLAY.color.into(),
+        )
+        .blur_radius(px(shadow::OVERLAY.blur_radius)),
+    ]
+}
+
+/// Backdrop scrim color for modal overlays, derived from `shadow.overlay`.
+pub(crate) fn overlay_scrim() -> Rgba {
+    shadow::OVERLAY.color
 }
 
 /// `focus/tab` mark: `inset 0 {focus::TAB_WIDTH}px 0 {accent}`.

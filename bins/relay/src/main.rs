@@ -14,8 +14,8 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     match args::parse(std::env::args_os()) {
-        Ok(Invocation::Version) => {
-            println!("lattice-relay {}", env!("CARGO_PKG_VERSION"));
+        Ok(Invocation::Display(text)) => {
+            print!("{text}");
             ExitCode::SUCCESS
         }
         Ok(Invocation::Serve(args)) => match serve::run(&args) {

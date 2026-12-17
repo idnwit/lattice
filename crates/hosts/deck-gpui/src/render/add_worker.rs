@@ -5,7 +5,7 @@
 //! 09-add-worker.md marks the exact dialog and result copy TBD.
 
 use gpui::{
-    ClickEvent, Div, InteractiveElement, KeyDownEvent, ParentElement, Stateful,
+    ClickEvent, Div, InteractiveElement, KeyDownEvent, ParentElement, Role, Stateful,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
 };
 use lattice_deck_model::{
@@ -13,13 +13,14 @@ use lattice_deck_model::{
 };
 
 use crate::describe::add_worker::{
-    DialogStatus, ResultDesc, ResultStatus, describe_result, dialog_status, paste_field_border,
-    paste_field_hover_border,
+    DialogStatus, PAIRING_COPY, ResultDesc, ResultStatus, describe_result, dialog_status,
+    paste_field_border, paste_field_hover_border,
 };
 use crate::render::Ui;
 use crate::render::button::{ButtonVariant, styled_button};
 use crate::render::style::{
-    HAIRLINE, body, element_id, focus_ring, glyph, hrow, label, meta, typed,
+    HAIRLINE, body, element_id, focus_ring, glyph, hrow, label, meta, overlay_scrim,
+    overlay_shadow, typed,
 };
 use crate::tokens::{color, radius, row, space, state, typo};
 
@@ -57,9 +58,8 @@ const KBD_BOTTOM_BORDER: f32 = 2.0;
 
 /// Centered add-worker overlay of `frame`, or nothing when it is closed.
 ///
-/// There is no scrim: the workspace behind the dialog stays unchanged
-/// visually (patterns.md › Add worker), but the overlay occludes mouse input
-/// so background controls cannot activate through it.
+/// Uses the backdrop scrim and `shadow.overlay` so background text never
+/// bleeds through, and occludes mouse input behind the modal.
 pub(crate) fn overlay(
     frame: &AddWorkerFrame,
     workers: &[WorkerRailEntry],
@@ -78,6 +78,7 @@ pub(crate) fn overlay(
             .track_focus(&focus)
             .absolute()
             .inset_0()
+            .bg(overlay_scrim())
             .flex()
             .items_center()
             .justify_center()
@@ -110,6 +111,7 @@ fn dialog_shell(children: Vec<Div>, ui: &mut Ui) -> Div {
         .border(px(HAIRLINE))
         .border_color(color::LINE_STRONG)
         .rounded(px(radius::R_6))
+        .shadow(overlay_shadow())
         .child(header);
     for child in children {
         shell = shell.child(child);
@@ -124,6 +126,8 @@ fn close_chip(ui: &mut Ui) -> Stateful<Div> {
     div()
         .id(element_id(CLOSE_SCOPE))
         .debug_selector(|| CLOSE_SCOPE.to_string())
+        .role(Role::Button)
+        .aria_label("Close")
         .track_focus(&focus)
         .focus(focus_ring)
         .flex_none()
@@ -186,6 +190,9 @@ fn input_row(has_error: bool, pending: bool, ui: &mut Ui) -> Div {
         .pb(px(space::SP_2))
         .child(paste_field(has_error, ui))
         .child(submit_button(pending, ui))
+        .when(pending, |row| {
+            row.child(meta(format!("Add · {PAIRING_COPY}")))
+        })
 }
 
 /// Add button: primary, disabled while a submission is in flight.
@@ -214,29 +221,51 @@ fn paste_field(has_error: bool, ui: &mut Ui) -> Stateful<Div> {
     let handle = ui.inputs.tab_stop_handle(PASTE_SCOPE, ui.cx);
     let focused = handle.is_focused(ui.window);
     let border = paste_field_border(has_error, focused);
-    let text = if draft.is_empty() {
+    let is_empty = draft.is_empty();
+    let text = if is_empty {
         // TBD: exact placeholder copy (09-add-worker.md).
         typed("paste payload", typo::MONO_UI, color::FG_DIM)
     } else {
         typed(draft, typo::MONO_UI, color::FG)
     };
+    let content = if is_empty {
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .w_full()
+            .min_w(px(0.0))
+            .when(focused, |row| row.child(caret()))
+            .child(text.min_w(px(0.0)).whitespace_normal())
+    } else {
+        div()
+            .flex()
+            .flex_row()
+            .items_end()
+            .w_full()
+            .min_w(px(0.0))
+            .child(text.min_w(px(0.0)).whitespace_normal())
+            .when(focused, |row| row.child(caret()))
+    };
     div()
         .id(element_id(PASTE_SCOPE))
         .debug_selector(|| "chrome:add-worker-field".to_string())
+        .role(Role::TextInput)
+        .aria_label("Connect payload")
         .track_focus(&handle)
         .flex()
-        .flex_row()
-        .items_center()
+        .flex_col()
+        .items_start()
         .flex_1()
         .min_w(px(0.0))
         .h(px(PASTE_FIELD_HEIGHT))
         .px(px(space::SP_3))
-        .py(px(space::SP_1))
+        .py(px(space::SP_2))
         .overflow_y_scroll()
         .rounded(px(radius::R_3))
         .border(px(HAIRLINE))
         .border_color(border)
-        .bg(color::BG_0)
+        .bg(color::BG_1)
         .cursor_text()
         .when(!has_error && !focused, |field| {
             field.hover(|style| style.border_color(paste_field_hover_border()))
@@ -244,8 +273,7 @@ fn paste_field(has_error: bool, ui: &mut Ui) -> Stateful<Div> {
         .on_key_down(ui.cx.listener(move |view, event: &KeyDownEvent, _, cx| {
             view.key_down_add_worker(PASTE_SCOPE, event, cx);
         }))
-        .child(text.flex_1().min_w(px(0.0)).whitespace_normal())
-        .when(focused, |field| field.child(caret()))
+        .child(content)
 }
 
 /// Text cursor in `accent`, drawn after the draft text.

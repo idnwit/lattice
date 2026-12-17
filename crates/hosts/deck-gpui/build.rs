@@ -48,6 +48,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "u32",
     )?;
     spacing_scale(&mut out, &json)?;
+    shadows(&mut out, &json)?;
     focus_widths(&mut out, &json)?;
     icon(&mut out, &json)?;
     let dest = PathBuf::from(env::var("OUT_DIR")?).join("tokens.rs");
@@ -291,6 +292,82 @@ fn spacing_scale(out: &mut String, json: &Value) -> Result<(), Box<dyn std::erro
         values.len(),
         literals
     )?;
+    Ok(())
+}
+
+fn hex_rgba(value: &str) -> Result<String, String> {
+    let digits = value
+        .strip_prefix('#')
+        .ok_or_else(|| format!("not a hex color: {value}"))?;
+    if !digits.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(format!("not a hex color: {value}"));
+    }
+    let byte = |pair: &str| -> Result<f32, String> {
+        u8::from_str_radix(pair, 16)
+            .map(|b| f32::from(b) / 255.0)
+            .map_err(|_| format!("not a hex color: {value}"))
+    };
+    let nibble = |ch: &str| -> Result<f32, String> {
+        u8::from_str_radix(ch, 16)
+            .map(|n| f32::from(n * 17) / 255.0)
+            .map_err(|_| format!("not a hex color: {value}"))
+    };
+    let (r, g, b, a) = match digits.len() {
+        4 => (
+            nibble(&digits[0..1])?,
+            nibble(&digits[1..2])?,
+            nibble(&digits[2..3])?,
+            nibble(&digits[3..4])?,
+        ),
+        6 => (
+            byte(&digits[0..2])?,
+            byte(&digits[2..4])?,
+            byte(&digits[4..6])?,
+            1.0,
+        ),
+        8 => (
+            byte(&digits[0..2])?,
+            byte(&digits[2..4])?,
+            byte(&digits[4..6])?,
+            byte(&digits[6..8])?,
+        ),
+        _ => return Err(format!("unsupported hex color: {value}")),
+    };
+    Ok(format!(
+        "gpui::Rgba {{ r: {r:?}, g: {g:?}, b: {b:?}, a: {a:?} }}"
+    ))
+}
+
+fn shadows(out: &mut String, json: &Value) -> Result<(), Box<dyn std::error::Error>> {
+    writeln!(
+        out,
+        "/// Overlay and elevation shadows.\npub mod shadow {{\n    use super::ShadowToken;"
+    )?;
+    for (key, value) in section(json, "shadow")? {
+        let raw = value.as_str().ok_or("shadow token not a string")?;
+        let parts: Vec<&str> = raw.split_whitespace().collect();
+        if parts.len() != 4 {
+            return Err(
+                format!("shadow/{key}: expected `<x> <y> <blur> <color>`, got `{raw}`").into(),
+            );
+        }
+        let px_val = |part: &str| -> Result<f32, String> {
+            part.strip_suffix("px")
+                .unwrap_or(part)
+                .parse::<f32>()
+                .map_err(|_| format!("shadow/{key}: invalid length `{part}`"))
+        };
+        let ox = px_val(parts[0])?;
+        let oy = px_val(parts[1])?;
+        let blur = px_val(parts[2])?;
+        let rgba = hex_rgba(parts[3])?;
+        writeln!(
+            out,
+            "    /// `shadow/{key}`.\n    pub const {}: ShadowToken = ShadowToken {{ offset_x: {ox:?}, offset_y: {oy:?}, blur_radius: {blur:?}, color: {rgba} }};",
+            ident(key),
+        )?;
+    }
+    writeln!(out, "}}")?;
     Ok(())
 }
 

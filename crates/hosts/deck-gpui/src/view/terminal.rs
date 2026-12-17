@@ -45,7 +45,10 @@ impl DeckView {
                 }
                 cx.stop_propagation();
             }
-            TerminalKeyAction::ChromeConsumed => cx.stop_propagation(),
+            TerminalKeyAction::ChromeConsumed => {
+                let _ = self.dispatch_chrome_chord(&event.keystroke, cx);
+                cx.stop_propagation();
+            }
             TerminalKeyAction::Ignored => {}
         }
     }

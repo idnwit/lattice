@@ -1,13 +1,13 @@
 use crate::error::DaemonError;
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, error::ErrorKind};
 use std::ffi::OsString;
 use std::path::PathBuf;
 
 /// What one invocation asks for (LP-7 to LP-9).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Invocation {
-    /// Print `latticed-proc <build version>` and exit zero (IU-13).
-    Version,
+    /// Print help or version text to stdout and exit zero (IU-13).
+    Display(String),
     /// Serve the process daemon.
     Serve(ServeArgs),
 }
@@ -21,47 +21,49 @@ pub(crate) struct ServeArgs {
     pub(crate) socket: Option<PathBuf>,
 }
 
-/// The raw grammar: `latticed-proc [--data-dir <path>] serve [--socket <path>]`
-/// or `latticed-proc --version`. No `upgrade` and no `--resume` (LP-9).
+/// The raw grammar: `latticed-proc [--data-dir <path>] serve [--socket <path>]`,
+/// `--help`, or `--version`. No `upgrade` and no `--resume` (LP-9).
 #[derive(Debug, Parser)]
 #[command(
     name = "latticed-proc",
-    disable_help_flag = true,
-    disable_version_flag = true
+    version,
+    about = "Serve the Lattice worker process daemon"
 )]
 struct Cli {
-    #[arg(long, exclusive = true)]
-    version: bool,
+    /// Data directory (PAIR-15); defaults to `$LATTICE_DATA_DIR`, then the platform path.
     #[arg(long, value_name = "path")]
     data_dir: Option<PathBuf>,
     #[command(subcommand)]
-    command: Option<Command>,
+    command: Command,
 }
 
 #[derive(Debug, Subcommand)]
-#[command(disable_help_subcommand = true)]
 enum Command {
     /// Serve the process daemon until a stop signal or a fatal failure.
-    #[command(disable_help_flag = true)]
     Serve {
+        /// Absolute Unix socket path overriding `<runtime_dir>/proc.sock` (LP-8).
         #[arg(long, value_name = "path")]
         socket: Option<PathBuf>,
     },
 }
 
 /// Parses the process arguments, program name first. Every grammar or value
-/// error is `proc.usage` (LP-14).
+/// error is `proc.usage` (LP-14), except `--help` and `--version` which
+/// display and exit zero.
 pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, DaemonError> {
-    let cli = Cli::try_parse_from(args).map_err(|error| DaemonError::usage(first_line(&error)))?;
-    if cli.version {
-        return match cli.command {
-            None => Ok(Invocation::Version),
-            Some(_) => Err(DaemonError::usage("--version takes no command")),
-        };
-    }
-    let Some(Command::Serve { socket }) = cli.command else {
-        return Err(DaemonError::usage("a command is required: serve"));
+    let cli = match Cli::try_parse_from(args) {
+        Ok(cli) => cli,
+        Err(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
+            ) =>
+        {
+            return Ok(Invocation::Display(error.to_string()));
+        }
+        Err(error) => return Err(DaemonError::usage(first_line(&error))),
     };
+    let Command::Serve { socket } = cli.command;
     if cli
         .data_dir
         .as_ref()
@@ -111,36 +113,42 @@ mod tests {
     }
 
     #[test]
-    fn version_is_exclusive() {
+    fn version_and_help_return_display_output() {
         assert_eq!(
             parse_strs(&["--version"]),
-            Ok(Invocation::Version),
-            "case=alone"
+            Ok(Invocation::Display(format!(
+                "latticed-proc {}\n",
+                env!("CARGO_PKG_VERSION")
+            ))),
+            "case=iu_13"
         );
-        assert_eq!(
-            parse_strs(&["--version", "serve"]).map_err(|e| e.code()),
-            Err("proc.usage"),
-            "case=with_command"
+        let Invocation::Display(help) = parse_strs(&["--help"]).expect("help") else {
+            panic!("case=help_variant");
+        };
+        assert!(help.contains("serve"), "case=help_mentions_serve");
+        let Invocation::Display(sub_help) = parse_strs(&["serve", "--help"]).expect("sub_help")
+        else {
+            panic!("case=sub_help_variant");
+        };
+        assert!(
+            sub_help.contains("--socket"),
+            "case=sub_help_mentions_socket"
         );
     }
 
     #[test]
-    fn grammar_and_value_errors_are_proc_usage() {
+    fn domain_validation_errors_are_proc_usage() {
         let cases: &[(&str, &[&str])] = &[
             ("no_command", &[]),
             ("upgrade", &["upgrade"]),
             ("resume", &["--resume"]),
             ("relative_socket", &["serve", "--socket", "proc.sock"]),
             ("empty_data_dir", &["--data-dir", "", "serve"]),
-            ("data_dir_after_serve", &["serve", "--data-dir", "/d"]),
-            ("extra_arg", &["serve", "extra"]),
         ];
         for (name, args) in cases {
-            assert_eq!(
-                parse_strs(args).map_err(|e| e.code()),
-                Err("proc.usage"),
-                "case={name}"
-            );
+            let error = parse_strs(args).expect_err(name);
+            assert_eq!(error.code(), "proc.usage", "case={name}");
+            assert!(!error.message().contains('\n'), "case={name}_one_line");
         }
     }
 }

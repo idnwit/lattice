@@ -12,12 +12,14 @@ use lattice_deck_model::{AppPickerDialogFrame, AppPickerFrame, ChromeInput, Shel
 
 use crate::describe::add_worker::DialogStatus;
 use crate::describe::app_picker::{
-    EMPTY_DETAIL, EMPTY_TITLE, ENTRY_DISABLED_REASON, EntryDesc, HINT, TITLE, dialog_status,
-    entries,
+    CREATING_COPY, EMPTY_DETAIL, EMPTY_TITLE, ENTRY_DISABLED_REASON, EntryDesc, HINT, TITLE,
+    dialog_status, entries,
 };
 use crate::render::Ui;
 use crate::render::pane::empty_state;
-use crate::render::style::{HAIRLINE, element_id, focus_ring, glyph, hrow, meta, typed};
+use crate::render::style::{
+    HAIRLINE, element_id, focus_ring, glyph, hrow, meta, overlay_scrim, overlay_shadow, typed,
+};
 use crate::tokens::{color, radius, row, space, state, typo};
 
 // TBD: the dialog width comes from patterns.md (480pt) but is no token; it
@@ -62,6 +64,7 @@ pub(crate) fn overlay(frame: &AppPickerFrame, ui: &mut Ui) -> Option<Stateful<Di
             .track_focus(&focus)
             .absolute()
             .inset_0()
+            .bg(overlay_scrim())
             .flex()
             .items_center()
             .justify_center()
@@ -94,6 +97,7 @@ fn dialog_shell(dialog: &AppPickerDialogFrame, ui: &mut Ui) -> Div {
         .border(px(HAIRLINE))
         .border_color(color::LINE_STRONG)
         .rounded(px(radius::R_6))
+        .shadow(overlay_shadow())
         .child(header);
     shell = if entries.is_empty() {
         shell.child(
@@ -197,7 +201,8 @@ fn entry_row(entry: &EntryDesc, pending: bool, ui: &mut Ui) -> Stateful<Div> {
     if pending {
         return base
             .opacity(crate::tokens::opacity::DISABLED_OPACITY)
-            .border_color(color::LINE_SUBTLE);
+            .border_color(color::LINE_SUBTLE)
+            .child(meta(format!("{} · {CREATING_COPY}", entry.name)));
     }
     let scope = entry_scope(&entry.app);
     let focus = ui.inputs.tab_stop_handle(&scope, ui.cx);

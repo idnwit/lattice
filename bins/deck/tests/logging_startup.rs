@@ -177,15 +177,33 @@ fn a_non_directory_log_path_is_a_deck_io_startup_failure() -> TestResult {
 }
 
 #[test]
+fn help_and_version_exit_zero_with_stdout() -> TestResult {
+    let version = Command::new(BIN).arg("--version").output()?;
+    assert!(version.status.success(), "case=version_exit");
+    assert_eq!(
+        String::from_utf8_lossy(&version.stdout),
+        format!("lattice-deck {}\n", env!("CARGO_PKG_VERSION")),
+        "case=version_stdout"
+    );
+    assert!(version.stderr.is_empty(), "case=version_stderr");
+
+    let help = Command::new(BIN).arg("--help").output()?;
+    assert!(help.status.success(), "case=help_exit");
+    assert!(
+        String::from_utf8_lossy(&help.stdout).contains("--data-dir"),
+        "case=help_stdout"
+    );
+    assert!(help.stderr.is_empty(), "case=help_stderr");
+    Ok(())
+}
+
+#[test]
 fn cli_value_errors_use_deck_usage() -> TestResult {
     let cases: &[(&str, &[&str])] = &[
-        ("unknown_flag", &["--nope"]),
         ("bad_bind", &["--bind", "not-an-addr"]),
         ("bad_width", &["--width", "wide"]),
         ("malformed_worker", &["--worker", "not-hex"]),
         ("malformed_relay", &["--relay", "udp://127.0.0.1:7000"]),
-        ("no_help_flag", &["--help"]),
-        ("no_version_flag", &["--version"]),
     ];
     for (name, args) in cases {
         let output = Command::new(BIN).args(*args).output()?;

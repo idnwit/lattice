@@ -8,12 +8,12 @@ Abstract: `lattice-deck` is the deck binary of [../core/06-system-model.md](../c
 
 ## Command line
 
-- DK-1: The data dir follows PAIR-15 of [../core/07-pairing-config.md](../core/07-pairing-config.md), with `--data-dir` taking precedence.
+- DK-1: The data dir follows PAIR-15 of [../core/07-pairing-config.md](../core/07-pairing-config.md), with `--data-dir` taking precedence and defaulting to `$LATTICE_DATA_DIR` then the platform path.
 - DK-2: `--worker` selects the initially active pinned worker and must name one; otherwise startup fails with `deck.usage`.
 - DK-3: `--relay` overrides `[relay] addr` of PAIR-36; with neither the node uses direct chains only.
 - DK-4: `--bind` selects the node UDP bind endpoint; the deck only dials (SM-25).
 - DK-5: `--width` and `--height` set the initial window size in points.
-- DK-21: Argument grammar or value errors, including unknown flags, are `deck.usage`; the deck has no help or version flag.
+- DK-21: Argument grammar or value errors, including unknown flags, are `deck.usage`; `--help` and `--version` print usage or version output and exit zero.
 
 ## Startup
 

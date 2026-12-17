@@ -14,13 +14,14 @@ use lattice_deck_model::{
 
 use crate::describe::add_worker::{DialogStatus, paste_field_border, paste_field_hover_border};
 use crate::describe::project_create::{
-    BOUNDS_REASON, FOLDER_LABEL, FOLDER_PLACEHOLDER, HINT, NAME_LABEL, NAME_PLACEHOLDER,
-    SUBMIT_LABEL, TITLE, bounds_status, dialog_status, lead_copy,
+    BOUNDS_REASON, CREATING_COPY, FOLDER_LABEL, FOLDER_PLACEHOLDER, HINT, NAME_LABEL,
+    NAME_PLACEHOLDER, SUBMIT_LABEL, TITLE, bounds_status, dialog_status, lead_copy,
 };
 use crate::render::Ui;
 use crate::render::button::{ButtonVariant, styled_button};
 use crate::render::style::{
-    HAIRLINE, body, element_id, focus_ring, glyph, hrow, label, meta, typed,
+    HAIRLINE, body, element_id, focus_ring, glyph, hrow, label, meta, overlay_scrim,
+    overlay_shadow, typed,
 };
 use crate::tokens::{color, radius, row, space, state, typo};
 
@@ -57,8 +58,8 @@ pub(crate) const BOUNDS_REASON_SELECTOR: &str = "chrome:project-create-bounds-re
 
 /// Centered create-project overlay, or nothing when closed.
 ///
-/// Like the add-worker overlay there is no scrim, but the overlay occludes
-/// mouse input so background controls cannot activate through it.
+/// Uses the backdrop scrim and `shadow.overlay` so background text never
+/// bleeds through, and occludes mouse input behind the modal.
 pub(crate) fn overlay(frame: &ProjectCreateFrame, ui: &mut Ui) -> Option<Stateful<Div>> {
     let ProjectCreateFrame::Dialog(dialog) = frame else {
         return None;
@@ -71,6 +72,7 @@ pub(crate) fn overlay(frame: &ProjectCreateFrame, ui: &mut Ui) -> Option<Statefu
             .track_focus(&focus)
             .absolute()
             .inset_0()
+            .bg(overlay_scrim())
             .flex()
             .items_center()
             .justify_center()
@@ -106,6 +108,7 @@ fn dialog_shell(dialog: &ProjectCreateDialogFrame, ui: &mut Ui) -> Div {
         .border(px(HAIRLINE))
         .border_color(color::LINE_STRONG)
         .rounded(px(radius::R_6))
+        .shadow(overlay_shadow())
         .child(header)
         .child(
             div()
@@ -234,7 +237,8 @@ fn field(spec: FieldSpec, ui: &mut Ui) -> Stateful<Div> {
     let handle = ui.inputs.tab_stop_handle(scope, ui.cx);
     let focused = handle.is_focused(ui.window);
     let border = paste_field_border(has_error, focused);
-    let (text, hue) = if draft.is_empty() {
+    let is_empty = draft.is_empty();
+    let (text, hue) = if is_empty {
         (placeholder.to_owned(), color::FG_DIM)
     } else {
         (draft, color::FG)
@@ -268,8 +272,9 @@ fn field(spec: FieldSpec, ui: &mut Ui) -> Stateful<Div> {
         .on_key_down(ui.cx.listener(move |view, event: &KeyDownEvent, _, cx| {
             view.key_down_project_create_field(scope, event, cx);
         }))
-        .child(text.flex_1().min_w(px(0.0)).truncate())
-        .when(focused, |field| field.child(caret()))
+        .when(focused && is_empty, |field| field.child(caret()))
+        .child(text.min_w(px(0.0)).truncate())
+        .when(focused && !is_empty, |field| field.child(caret()))
 }
 
 /// Text cursor in `accent`, drawn after the draft text.
@@ -323,6 +328,8 @@ fn footer(pending: bool, out_of_bounds: bool, ui: &mut Ui) -> Div {
         .child(div().flex_1());
     if out_of_bounds {
         footer = footer.child(disabled_reason());
+    } else if pending {
+        footer = footer.child(meta(format!("{SUBMIT_LABEL} · {CREATING_COPY}")));
     }
     footer.child(submit_button(pending || out_of_bounds, ui))
 }

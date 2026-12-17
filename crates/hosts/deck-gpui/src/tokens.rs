@@ -19,4 +19,17 @@ pub struct TypeStyle {
     pub upper: bool,
 }
 
+/// A drop-shadow token: offsets, blur radius, and color.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShadowToken {
+    /// Horizontal offset, points.
+    pub offset_x: f32,
+    /// Vertical offset, points.
+    pub offset_y: f32,
+    /// Blur radius, points.
+    pub blur_radius: f32,
+    /// Shadow color.
+    pub color: gpui::Rgba,
+}
+
 include!(concat!(env!("OUT_DIR"), "/tokens.rs"));

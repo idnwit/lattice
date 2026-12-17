@@ -3,7 +3,7 @@
 
 use std::error::Error;
 
-use lattice_deck_gpui::tokens::{TypeStyle, color, focus, font, opacity, row, typo};
+use lattice_deck_gpui::tokens::{TypeStyle, color, focus, font, opacity, row, shadow, typo};
 use serde_json::Value;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -105,5 +105,21 @@ fn terminal_font_and_type_match_json_values() -> TestResult {
         style.weight,
         term["weight"].as_u64().ok_or("weight")? as u16
     );
+    Ok(())
+}
+
+#[test]
+fn shadow_overlay_matches_json_values() -> TestResult {
+    let json = tokens()?;
+    let overlay = json["shadow"]["overlay"].as_str().ok_or("shadow.overlay")?;
+    assert!(overlay.contains("8px"));
+    assert!(overlay.contains("24px"));
+    assert_eq!(shadow::OVERLAY.offset_x, 0.0);
+    assert_eq!(shadow::OVERLAY.offset_y, 8.0);
+    assert_eq!(shadow::OVERLAY.blur_radius, 24.0);
+    assert_eq!(shadow::OVERLAY.color.r, 0.0);
+    assert_eq!(shadow::OVERLAY.color.g, 0.0);
+    assert_eq!(shadow::OVERLAY.color.b, 0.0);
+    assert!((shadow::OVERLAY.color.a - (170.0 / 255.0)).abs() < 1e-5);
     Ok(())
 }

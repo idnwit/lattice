@@ -25,7 +25,8 @@ sequenceDiagram
 |---|---|
 | `latticed-proc [--data-dir <path>] serve [--socket <path>]` | serves the worker process daemon until a stop signal or fatal failure |
 | `latticed-proc --version` | prints `latticed-proc <build version>` per IU-13 and exits zero |
-- LP-7: The data dir resolves per PAIR-15 of [../core/07-pairing-config.md](../core/07-pairing-config.md); `--data-dir` takes precedence.
+| `latticed-proc --help` | prints usage help and exits zero |
+- LP-7: The data dir resolves per PAIR-15 of [../core/07-pairing-config.md](../core/07-pairing-config.md); `--data-dir` takes precedence, defaulting to `$LATTICE_DATA_DIR` then the platform path.
 - LP-8: The runtime dir is `$XDG_RUNTIME_DIR/lattice` when that variable is set and absolute, otherwise `<data_dir>/run`; the default socket is `<runtime_dir>/proc.sock`, and `--socket` overrides it with an absolute path.
 - LP-9: R9 has no `upgrade` subcommand, no `--resume` flag, and no in-place image replacement.
 ## Socket and startup

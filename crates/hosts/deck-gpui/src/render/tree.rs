@@ -2,14 +2,16 @@
 
 use gpui::{
     AnyElement, ClickEvent, Div, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
+    Role, Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
 };
 use lattice_deck_model::{ShellInput, ShellSurface, ViewerInput};
 use lattice_input_events::InputEvent;
 use lattice_workspace::InstanceId;
 
+use crate::describe::add_worker::{paste_field_border, paste_field_hover_border};
 use crate::describe::tree::{Axis, NodeDesc, NodeKind};
 use crate::render::Ui;
+use crate::render::button::{ButtonVariant, styled_button_scoped};
 use crate::render::style::{HAIRLINE, body, element_id, typed};
 use crate::tokens::{color, opacity, radius, row, space, typo};
 use crate::view::InputTarget;
@@ -131,34 +133,27 @@ fn button(
 ) -> impl IntoElement {
     let selector = format!("{}:{}", surface_name(target.surface), desc.key);
     let press = target.input(&desc.key, InputEvent::Press);
-    div()
-        .id(element_id(target.scope(desc)))
-        .debug_selector(|| selector)
-        .flex()
-        .flex_none()
-        .h(px(row::ROW_SM))
-        .px(px(space::SP_3))
-        .items_center()
-        .justify_center()
-        .rounded(px(radius::R_3))
-        .border(px(HAIRLINE))
-        .border_color(color::LINE_STRONG)
-        .bg(color::BG_2)
-        // TBD: patterns.md requires an inline disabled reason beside every
-        // disabled control, but vocabulary v0 has no reason field. No text is
-        // invented here.
-        .when(!enabled, |button| button.opacity(opacity::DISABLED_OPACITY))
-        .when(enabled, |button| {
-            button
-                .cursor_pointer()
-                .hover(|style| style.bg(color::BG_3))
-                .active(|style| style.bg(color::BG_4))
-                .on_click(ui.cx.listener(move |view, _: &ClickEvent, _, cx| {
-                    // A refused press has no draft to keep; the model's notice carries it.
-                    let _delivery = view.emit(press.clone(), cx);
-                }))
-        })
-        .child(body(label.to_owned(), color::FG))
+    // TBD: patterns.md requires an inline disabled reason beside every
+    // disabled control, but vocabulary v0 has no reason field. No text is
+    // invented here.
+    let styled = styled_button_scoped(
+        target.scope(desc),
+        selector,
+        label.to_owned(),
+        ButtonVariant::Secondary,
+        row::ROW_SM,
+        enabled,
+        ui,
+    );
+    if enabled {
+        styled.on_click(ui.cx.listener(move |view, _: &ClickEvent, _, cx| {
+            // A refused press has no draft to keep; the model's notice carries it.
+            cx.stop_propagation();
+            let _delivery = view.emit(press.clone(), cx);
+        }))
+    } else {
+        styled.on_click(|_, _, cx| cx.stop_propagation())
+    }
 }
 
 fn input(
@@ -169,34 +164,25 @@ fn input(
     ui: &mut Ui,
 ) -> impl IntoElement {
     let scope = target.scope(desc);
-    let selector = format!("{}:{}", surface_name(target.surface), desc.key);
-    let field = div()
-        .id(element_id(scope.clone()))
-        .debug_selector(|| selector)
-        .flex()
-        .flex_row()
-        .items_center()
-        .w_full()
-        .min_w(px(0.0))
-        .h(px(row::ROW_MD))
-        .px(px(space::SP_3))
-        .rounded(px(radius::R_3))
-        .border(px(HAIRLINE))
-        .border_color(color::LINE_STRONG)
-        .bg(color::BG_0);
     // VT-8: marking the field rendered keeps its draft and focus handle while
     // it is disabled, so toggling `enabled` is an in-place update (VE-24).
     let (handle, draft) = ui.inputs.field(&scope, ui.cx);
-    let text = if draft.is_empty() {
+    let focused = enabled && handle.is_focused(ui.window);
+    let field = input_shell(desc, placeholder, target.surface, &scope, focused);
+    let is_empty = draft.is_empty();
+    let text = if is_empty {
         body(placeholder.to_owned(), color::FG_DIM)
     } else {
         body(draft, color::FG)
     };
     if !enabled {
         // TBD: inline disabled reason, same open question as the button.
-        return field.opacity(opacity::DISABLED_OPACITY).child(text);
+        return field
+            .opacity(opacity::DISABLED_OPACITY)
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(text.min_w(px(0.0)).truncate());
     }
-    let focused = handle.is_focused(ui.window);
+    let handle = ui.inputs.tab_stop_handle(&scope, ui.cx);
     let target = InputTarget {
         scope,
         instance: target.instance.clone(),
@@ -206,11 +192,48 @@ fn input(
     field
         .track_focus(&handle)
         .cursor_text()
+        .when(!focused, |field| {
+            field.hover(|style| style.border_color(paste_field_hover_border()))
+        })
+        .on_click(|_, _, cx| cx.stop_propagation())
         .on_key_down(ui.cx.listener(move |view, event: &KeyDownEvent, _, cx| {
             view.key_down(&target, event, cx);
         }))
-        .child(text)
-        .when(focused, |field| field.child(caret()))
+        .when(focused && is_empty, |field| field.child(caret()))
+        .child(text.min_w(px(0.0)).truncate())
+        .when(focused && !is_empty, |field| field.child(caret()))
+}
+
+fn input_shell(
+    desc: &NodeDesc,
+    placeholder: &str,
+    surface: ShellSurface,
+    scope: &str,
+    focused: bool,
+) -> Stateful<Div> {
+    let selector = format!("{}:{}", surface_name(surface), desc.key);
+    let label = if placeholder.is_empty() {
+        desc.key.clone()
+    } else {
+        placeholder.to_owned()
+    };
+    div()
+        .id(element_id(scope.to_owned()))
+        .debug_selector(|| selector)
+        .role(Role::TextInput)
+        .aria_label(label)
+        .aria_placeholder(placeholder.to_owned())
+        .flex()
+        .flex_row()
+        .items_center()
+        .w_full()
+        .min_w(px(0.0))
+        .h(px(row::ROW_MD))
+        .px(px(space::SP_3))
+        .rounded(px(radius::R_3))
+        .border(px(HAIRLINE))
+        .border_color(paste_field_border(false, focused))
+        .bg(color::BG_1)
 }
 
 /// Text cursor in `accent`, drawn after the draft text.
