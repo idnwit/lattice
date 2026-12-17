@@ -35,7 +35,11 @@ the workspace never builds or runs them outside those tests.
 - `guests/async-runner` is a conforming `lattice:app@1.3.0` async runner
   built on `lattice-app-guest`; it exercises async `fs`/`net` capabilities,
   futures `AsyncRead`/`AsyncWrite`/`AsyncSeek`, guest `spawn`/`JoinHandle`
-  concurrency, cancellation, and spawn limits.
+  concurrency, cancellation, spawn limits, chunking, and handle rechecks.
+- `guests/async-process-runner` is a conforming `lattice:app@1.3.0` async
+  runner fixture importing and calling the legacy `process-host` interface.
+- `guests/v1-3-wasi-runner` is a nonconforming 1.3.0 negative fixture
+  importing WASI for fail-closed async inspection rejection.
 - `guests/fs-runner` is a conforming `lattice:app@1.2.0` runner exercising
   the read-only `fs-host` interface (`read-dir`, `stat`, `read-text`).
 - `guests/fs-process-runner` is a conforming `lattice:app@1.2.0` runner
