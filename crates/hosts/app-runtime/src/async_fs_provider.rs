@@ -14,6 +14,10 @@ mod resolve_paths;
 
 use resolve::FsResolver;
 
+#[cfg(test)]
+#[path = "async_fs_provider_tests.rs"]
+mod tests;
+
 /// Raw asynchronous filesystem provider confined to each authorized scope.
 ///
 /// Every operation anchors on directory file descriptors opened from `/` with

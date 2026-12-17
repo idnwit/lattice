@@ -18,6 +18,9 @@ pub(super) fn rename(
     to: &FsScopePath,
     overwrite: bool,
 ) -> Result<(), FsError> {
+    if from.relative().is_root() || to.relative().is_root() {
+        return Err(FsError::Denied);
+    }
     let from_ctx = resolver.context(from)?;
     let to_ctx = resolver.context(to)?;
     let source = mutation_target(resolver, &from_ctx, from, false)?;

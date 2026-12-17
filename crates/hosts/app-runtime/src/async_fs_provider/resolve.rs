@@ -194,7 +194,10 @@ impl FsResolver {
         if super::meta::file_id(&ctx.root_stat) != root_id {
             return Err(FsError::Denied);
         }
-        let Resolved::Entry(entry) = self.resolve(&ctx, scope.relative(), true, false)? else {
+        let Resolved::Entry(entry) = self
+            .resolve(&ctx, scope.relative(), false, false)
+            .map_err(|_| FsError::Denied)?
+        else {
             return Err(FsError::Denied);
         };
         if !entry.exists {

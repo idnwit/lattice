@@ -187,6 +187,18 @@ impl TokioTcpStream {
     }
 }
 
+fn map_stream_error(error: &std::io::Error) -> NetError {
+    use std::io::ErrorKind;
+    match error.kind() {
+        ErrorKind::BrokenPipe
+        | ErrorKind::ConnectionReset
+        | ErrorKind::ConnectionAborted
+        | ErrorKind::NotConnected
+        | ErrorKind::UnexpectedEof => NetError::Closed,
+        _ => NetError::Io,
+    }
+}
+
 impl AsyncTcpStream for TokioTcpStream {
     fn read(&mut self, max_bytes: u64) -> BoxFuture<'_, Result<Vec<u8>, NetError>> {
         Box::pin(async move {
@@ -204,7 +216,7 @@ impl AsyncTcpStream for TokioTcpStream {
                 .stream
                 .read(&mut buffer)
                 .await
-                .map_err(|_| NetError::Io)?;
+                .map_err(|error| map_stream_error(&error))?;
             if read == 0 && length > 0 {
                 return Ok(Vec::new());
             }
@@ -222,8 +234,11 @@ impl AsyncTcpStream for TokioTcpStream {
             self.stream
                 .write_all(&bytes)
                 .await
-                .map_err(|_| NetError::Closed)?;
-            self.stream.flush().await.map_err(|_| NetError::Closed)?;
+                .map_err(|error| map_stream_error(&error))?;
+            self.stream
+                .flush()
+                .await
+                .map_err(|error| map_stream_error(&error))?;
             Ok(length)
         })
     }
