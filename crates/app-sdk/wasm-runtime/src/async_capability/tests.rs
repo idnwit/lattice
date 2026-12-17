@@ -81,6 +81,13 @@ fn canonical_host_target_and_access_helpers_are_exact() {
     assert_eq!(ipv6.host(), "::1");
     assert_eq!(ipv6.port(), 80);
     assert_eq!(ipv6.canonical(), "[::1]:80");
+    for target in ["[example.com]:80", "[127.0.0.1]:80", "[not-ip]:80"] {
+        assert_eq!(
+            parse_net_target(target),
+            Err(WasmRuntimeError::InvalidCapabilityResource),
+            "case={target}"
+        );
+    }
     let name = NetTarget::try_new("example.com", 443).expect("name target");
     assert!(!name.is_ip_literal());
     assert_eq!(name.canonical(), "example.com:443");
