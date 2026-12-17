@@ -9,7 +9,7 @@ use lattice_wasm_engine::{
 };
 use lattice_wasm_runtime::{
     AccessMode, CapabilityResource, DirListing, FsEntry, FsError, NetError, NetRequired, NetTarget,
-    OpenMode, RelPath, RemoveMode, SeekWhence, authorize_fs, authorize_net,
+    OpenMode, RemoveMode, SeekWhence, authorize_fs, authorize_net,
 };
 
 /// Permission-checking filesystem host wrapping a raw confined provider.
@@ -328,7 +328,3 @@ impl AsyncTcpStream for PolicyNetStream {
         })
     }
 }
-
-// Keep RelPath referenced for callers building scopes from tests.
-#[allow(dead_code)]
-fn _scope_level(_: RelPath) {}

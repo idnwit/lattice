@@ -132,7 +132,7 @@ impl AsyncRunnerInstance {
                 self.finish(export, RunnerCompletion::Success)?;
                 Ok(())
             }
-            Ok(Err(guest_error)) => self.complete_guest_error(export, guest_error),
+            Ok(Err(guest_error)) => Err(self.complete_guest_error(export, guest_error)),
         }
     }
 
@@ -140,14 +140,14 @@ impl AsyncRunnerInstance {
         &mut self,
         export: RunnerExport,
         guest_error: String,
-    ) -> Result<(), WasmEngineError> {
+    ) -> WasmEngineError {
         self.abort_process_transaction();
         match validate_guest_error(&guest_error) {
-            Ok(()) => {
-                self.finish(export, RunnerCompletion::AppError)?;
-                Err(WasmEngineError::AppError(guest_error))
-            }
-            Err(_) => Err(self.fail_dead(WasmEngineError::InvalidEncoding)),
+            Ok(()) => match self.finish(export, RunnerCompletion::AppError) {
+                Ok(()) => WasmEngineError::AppError(guest_error),
+                Err(error) => error,
+            },
+            Err(_) => self.fail_dead(WasmEngineError::InvalidEncoding),
         }
     }
 }
