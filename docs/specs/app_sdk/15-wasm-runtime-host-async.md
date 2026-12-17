@@ -34,10 +34,16 @@ Abstract: this child of [15-wasm-runtime-host.md](15-wasm-runtime-host.md) appli
 ## Failure, timeout, and cancellation
 - WH-93: A trap, fuel exhaustion, or wall-time expiration during an async export marks the instance dead and advances the runner failure count once for that transaction.
 - WH-94: A failed async transaction increments the failure count once per WR-53, and host commit failures follow WH-40 without charging guest failures.
-- WH-95: A caller reset or close suppresses only the caller-visible response, and an already-started async transaction completes or fails its commit decision.
+- WH-95: A caller reset or close suppresses only the caller-visible response, and the already-started async transaction completes or fails its commit decision; dropping the host export future is cancellation under WH-88 and WR-89.
 - WH-96: An async capability typed error is part of a normal guest result and never increments the failure count.
 - WH-97: At `MAX_CONSECUTIVE_RUNNER_FAILURES` the host stops re-instantiating and enters phase `failed` per WR-55.
 - WH-98: After an async transaction leaves committed state unchanged, the host commits no delta and advances no sequence.
+
+## Delivery scope and follow-up
+- WH-99: The 1.3.0 async runner engine, capability provider contracts, guest SDK, and engine tests are delivered engine- and contract-only in this milestone.
+- WH-100: Worker host wiring for 1.3.0 async providers, lifecycle transactions, and worker tests is a documented follow-up, and a worker manifest selecting 1.3.0 fails closed with the explicit unsupported-version error.
+- WH-101: That follow-up wires the concrete async filesystem and network provider ports and process host into the worker runtime, including transaction and recovery integration.
+- WH-102: Until that follow-up lands, no worker instance may instantiate a 1.3.0 component or fall through to the 1.2.0 sync world.
 
 ## Open questions
 - TBD: should a wall-time timeout during an idle host call consume the same failure budget as a guest trap on every recovery policy?

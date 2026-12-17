@@ -26,7 +26,7 @@ Abstract: the `fs` capability exposes project-relative and manifest-declared glo
 - FS-41: A handle operation runs only while its resource handle is live, and dropping the handle closes the file.
 - FS-42: `file.read` returns at most `max-bytes` bytes and returns an empty list at end of file.
 - FS-43: `file.write` writes all supplied bytes, and its returned count equals the byte list length.
-- FS-44: Every read or write chunk is bounded by `MAX_TRANSFER_CHUNK_BYTES`, and a larger chunk returns `too-large`.
+- FS-44: Every read or write chunk is bounded by `MAX_TRANSFER_CHUNK_BYTES`, a larger host chunk returns `too-large`, and guest adapters split larger buffers into bounded requests.
 - FS-45: An instance holds at most `MAX_OPEN_HANDLES` live handles, and another open fails with `denied`.
 - FS-46: `file.seek` accepts negative offsets for `current` and `end`, and a negative `start` offset fails with `io`.
 - FS-47: `write-file` is atomic by writing a temporary file in the target directory and renaming it over the target.
@@ -41,12 +41,16 @@ Abstract: the `fs` capability exposes project-relative and manifest-declared glo
 - FS-56: `remove` with `trash` mode returns `io` until a trash backend lands.
 - FS-57: `read-dir` sorts entries byte-wise by name, omits non-UTF-8 names and unsupported kinds, and caps at `DIR_LISTING_MAX_ENTRIES`.
 - FS-58: `read-text` fails with `io` for non-UTF-8 bytes and with `too-large` above `TEXT_READ_MAX_BYTES`.
-- FS-59: `stat` returns the root entry name as empty and does not follow a terminal symlink.
-- FS-60: A project scope root is the bound project root joined with the matched prefix, and a global scope root is the matched absolute prefix.
-- FS-61: Every call rechecks root canonical identity, symlink confinement, denied objects, and root swaps.
-- FS-62: A symlink escaping the scope root fails with `denied` when followed, and a terminal symlink is never followed by `stat`, `rename`, or `remove`.
+- FS-59: `stat` returns the requested final path component as entry name, reports empty only for a request naming the project root itself, and never follows a terminal symlink.
+- FS-60: A project scope root is the bound project root joined with the matched prefix, and a global scope root is the matched absolute prefix; either scope root may be an exact regular-file target.
+- FS-61: Every call and every open-handle operation rechecks root canonical identity, anchored traversal confinement, symlink state, denied objects, and root swaps before acting.
+- FS-62: A symlink escaping the scope root fails with `denied` when followed, and a terminal symlink is never followed by `stat`, `rename`, `remove`, or `write-file`.
 - FS-63: Denied objects of FS-28 and FS-29 are refused by resolved object in project and global scopes.
-- FS-64: A mutation during a read-only `query` stage fails with `denied` per [15-wasm-runtime-async.md](15-wasm-runtime-async.md).
+- FS-64: A mutation during a read-only `query` stage fails with `denied` per [15-wasm-runtime-async.md](15-wasm-runtime-async.md), including a write-only handle seek.
+- FS-65: `remove` refuses a scope root, project root, exact-file target root, or global target root with `denied`.
+- FS-66: Raw providers resolve paths with anchored directory-relative syscalls, and request and denied paths are checked component-wise so sibling string prefixes are not denied or authorized.
+- FS-67: A zero-length handle read validates access and the single in-flight handle slot before returning empty.
+- FS-68: A write-only handle seek during `query` fails with `denied` because write access is unavailable in that stage.
 
 | Error | Meaning |
 |---|---|

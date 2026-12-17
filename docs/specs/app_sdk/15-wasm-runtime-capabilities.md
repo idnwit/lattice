@@ -45,13 +45,14 @@ flowchart LR
 - PERM-18: An open handle records its request path and open mode, and every later handle operation rechecks the resource access before touching the provider.
 - PERM-19: A handle permits only directions allowed by both its open mode and the matched resource access.
 - PERM-20: The wrapper is the only path from the engine to a raw provider and never exposes ambient authority.
-- PERM-21: A raw provider receives only an authorized scope root and relative path, and rechecks root identity, confinement, symlinks, and denied objects.
-- PERM-22: A 1.3.0 filesystem scope root must exist as a canonical directory without symlink components.
+- PERM-21: A raw provider receives only an authorized scope root and relative path and rechecks root identity, anchored confinement, symlink state, and denied objects using directory-relative syscalls on every call and handle operation.
+- PERM-22: A 1.3.0 filesystem scope root must exist as a canonical directory or exact regular-file target without symlink components.
 - PERM-23: A handle supports one in-flight operation, and a concurrent operation on the same handle fails closed with `denied`.
 - PERM-24: A canceled operation drops its in-flight handle state, and later operations on that handle fail closed with `denied`.
 - PERM-25: Permission failures return the capability's typed error and never charge a runner failure count or trigger recovery.
-- PERM-26: The host grants `fs` and `net` interfaces only to built-in trusted 1.3.0 packages that declare a nonempty resource list for that capability.
-- PERM-27: A 1.2.0 package keeps the frozen `fs-read` capability name and project-only resources.
+- PERM-26: The engine grants `fs` and `net` interfaces only to built-in trusted 1.3.0 packages that declare a nonempty resource list for that capability, while worker host wiring remains the follow-up of WR-4.
+- PERM-27: A zero-length handle read still validates its access mode and single in-flight handle slot before returning an empty list.
+- PERM-28: A 1.2.0 package keeps the frozen `fs-read` capability name and project-only resources.
 
 ## Constants
 | Constant | Meaning | Value |
@@ -63,9 +64,9 @@ flowchart LR
 | `MAX_OPEN_HANDLES` | Largest live handles per instance | code const |
 
 ## Invariants
-- PERM-28: No capability operation reaches a raw provider without a passing policy check (PERM-17).
-- PERM-29: No request matches a sibling prefix or an undeclared level (PERM-10, PERM-12).
-- PERM-30: No declared access grants a direction outside its mode (PERM-4).
+- PERM-29: No capability operation reaches a raw provider without a passing policy check (PERM-17).
+- PERM-30: No request matches a sibling prefix or an undeclared level (PERM-10, PERM-12).
+- PERM-31: No declared access grants a direction outside its mode (PERM-4).
 
 ## Open questions
 - TBD: when third-party signed packages ship, which manifest review or user-consent flow approves new resource declarations?
