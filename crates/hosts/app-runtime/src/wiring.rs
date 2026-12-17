@@ -15,8 +15,9 @@ use lattice_proc_host::{
 };
 use lattice_sync_state::Registry;
 use lattice_wasm_engine::{
-    ClosureFsReadHost, CompiledRunnerV1_1, CompiledRunnerV1_2, ProcessHost, RunnerGrants,
-    RunnerInstanceV1_1, RunnerInstanceV1_2, UnavailableProcessHost, WasmEngine, WasmEngineError,
+    AsyncWasmEngine, ClosureFsReadHost, CompiledRunnerV1_1, CompiledRunnerV1_2, ProcessHost,
+    RunnerGrants, RunnerInstanceV1_1, RunnerInstanceV1_2, UnavailableProcessHost, WasmEngine,
+    WasmEngineError,
 };
 use lattice_wasm_runtime::{ExitStatus, ProcessError};
 
@@ -50,8 +51,8 @@ impl RunnerFactory for RefusedRunner {
 /// Process daemon wiring attached by the worker runtime at startup.
 #[derive(Clone, Debug)]
 pub(crate) struct DaemonWiring {
-    socket: PathBuf,
-    shell: String,
+    pub(crate) socket: PathBuf,
+    pub(crate) shell: String,
 }
 
 /// Runner factory for a compiled 1.1.0 runner with its process host port.
@@ -181,6 +182,45 @@ impl RunnerFactory for V1_1RunnerFactory {
     }
 }
 
+/// Builds the process host port of one runner instance.
+pub(crate) fn build_process_host(
+    daemon: Option<&DaemonWiring>,
+    templates: &[HostSpawnTemplate],
+    context: Option<&RunnerContext<'_>>,
+) -> Result<Box<dyn ProcessHost>, WasmEngineError> {
+    match (daemon, context) {
+        (Some(daemon), Some(context)) if !templates.is_empty() => {
+            Ok(Box::new(daemon_host(daemon, templates, context)?))
+        }
+        _ => Ok(Box::new(UnavailableProcessHost)),
+    }
+}
+
+fn daemon_host(
+    daemon: &DaemonWiring,
+    templates: &[HostSpawnTemplate],
+    context: &RunnerContext<'_>,
+) -> Result<DaemonProcessHost, WasmEngineError> {
+    let cwd = context
+        .cwd
+        .clone()
+        .ok_or(WasmEngineError::Process(ProcessError::InvalidTemplate))?;
+    let recovery = match context.recovery {
+        Some(recovery) => Some(replay_table(recovery)?),
+        None => None,
+    };
+    let config = ProcHostConfig::try_new(
+        daemon.socket.clone(),
+        context.iid.as_str().to_owned(),
+        templates.to_vec(),
+        cwd,
+        daemon.shell.clone(),
+        recovery,
+    )
+    .map_err(|_| WasmEngineError::Process(ProcessError::InvalidTemplate))?;
+    DaemonProcessHost::new(config).map_err(|_| WasmEngineError::Process(ProcessError::SpawnFailed))
+}
+
 /// Runner factory for a compiled 1.2.0 runner with its process and FS ports.
 struct V1_2RunnerFactory {
     compiled: CompiledRunnerV1_2,
@@ -235,38 +275,7 @@ impl V1_2RunnerFactory {
         &self,
         context: Option<&RunnerContext<'_>>,
     ) -> Result<Box<dyn ProcessHost>, WasmEngineError> {
-        match (&self.daemon, context) {
-            (Some(daemon), Some(context)) if !self.templates.is_empty() => {
-                Ok(Box::new(self.daemon_host(daemon, context)?))
-            }
-            _ => Ok(Box::new(UnavailableProcessHost)),
-        }
-    }
-
-    fn daemon_host(
-        &self,
-        daemon: &DaemonWiring,
-        context: &RunnerContext<'_>,
-    ) -> Result<DaemonProcessHost, WasmEngineError> {
-        let cwd = context
-            .cwd
-            .clone()
-            .ok_or(WasmEngineError::Process(ProcessError::InvalidTemplate))?;
-        let recovery = match context.recovery {
-            Some(recovery) => Some(replay_table(recovery)?),
-            None => None,
-        };
-        let config = ProcHostConfig::try_new(
-            daemon.socket.clone(),
-            context.iid.as_str().to_owned(),
-            self.templates.clone(),
-            cwd,
-            daemon.shell.clone(),
-            recovery,
-        )
-        .map_err(|_| WasmEngineError::Process(ProcessError::InvalidTemplate))?;
-        DaemonProcessHost::new(config)
-            .map_err(|_| WasmEngineError::Process(ProcessError::SpawnFailed))
+        build_process_host(self.daemon.as_ref(), &self.templates, context)
     }
 }
 
@@ -468,6 +477,7 @@ struct Wired {
 /// Compiles each available package once and keeps its wiring.
 pub(crate) struct Wiring {
     engine: WasmEngine,
+    async_engine: AsyncWasmEngine,
     schemas: BTreeMap<String, StateSchema>,
     wired: BTreeMap<PackageId, Wired>,
     daemon: Option<DaemonWiring>,
@@ -475,14 +485,23 @@ pub(crate) struct Wiring {
 }
 
 impl Wiring {
-    pub(crate) const fn new(engine: WasmEngine) -> Self {
-        Self {
+    /// Creates one wiring facade owning both the legacy sync engine and the
+    /// 1.3.0 async engine derived from its limits.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::RuntimeError::Engine`] when wasmtime rejects the async
+    /// engine configuration.
+    pub(crate) fn new(engine: WasmEngine) -> Result<Self, crate::RuntimeError> {
+        let async_engine = AsyncWasmEngine::new(engine.limits())?;
+        Ok(Self {
             engine,
+            async_engine,
             schemas: BTreeMap::new(),
             wired: BTreeMap::new(),
             daemon: None,
             fs_denied: Vec::new(),
-        }
+        })
     }
 
     /// Installs the canonical denied objects of FS-28 for project FS reads.
@@ -551,7 +570,10 @@ impl Wiring {
             .copied()
             .unwrap_or(DEFAULT_SCHEMA);
         let runner: Arc<dyn RunnerFactory> = if manifest.uses_v1_3_layout() {
-            Arc::new(RefusedRunner(WasmEngineError::UnsupportedAsyncVersion))
+            match self.wire_v1_3(&manifest, runner_bytes) {
+                Ok(factory) => factory,
+                Err(error) => Arc::new(RefusedRunner(error)),
+            }
         } else if manifest.uses_v1_2_layout() {
             match self.wire_v1_2(&manifest, runner_bytes) {
                 Ok(factory) => factory,
@@ -625,6 +647,23 @@ impl Wiring {
             self.fs_denied.clone(),
         )))
     }
+
+    fn wire_v1_3(
+        &self,
+        manifest: &lattice_app_package::Manifest,
+        runner_bytes: &[u8],
+    ) -> Result<Arc<dyn RunnerFactory>, WasmEngineError> {
+        let templates = host_templates(manifest).map_err(WasmEngineError::Process)?;
+        crate::wiring_v1_3::wire(
+            &self.async_engine,
+            manifest,
+            runner_bytes,
+            templates,
+            self.daemon.clone(),
+            &self.fs_denied,
+        )
+        .map(|factory| Arc::new(factory) as Arc<dyn RunnerFactory>)
+    }
 }
 
 #[cfg(test)]
@@ -634,7 +673,9 @@ mod tests {
     use std::sync::Arc;
     use std::sync::mpsc::{Receiver, sync_channel};
 
-    use lattice_app_host::{AppHost, AppPackage, InstancePhase, ProjectId, scoped_iid};
+    use lattice_app_host::{
+        AppHost, AppPackage, InstancePhase, ProjectId, RunnerFactory, scoped_iid,
+    };
     use lattice_app_package::InstanceMode;
     use lattice_app_package_build::build_package;
     use lattice_sync_state::Registry;
@@ -673,7 +714,7 @@ runner = "wasm"
 "#;
 
     fn wiring() -> Wiring {
-        Wiring::new(WasmEngine::new(EngineLimits::default()).expect("engine"))
+        Wiring::new(WasmEngine::new(EngineLimits::default()).expect("engine")).expect("wiring")
     }
 
     fn wire(manifest: &str) -> (BTreeSet<lattice_app_package::PackageId>, Wiring) {
@@ -1056,21 +1097,132 @@ runner = "wasm"
             "case=released-reservation-reused events={second:?}"
         );
     }
+    const ASYNC_RUNNER: &[u8] =
+        include_bytes!("../../wasm-engine/fixtures/bin/async-runner.component.wasm");
+
+    const V1_3_ASYNC_MANIFEST: &str = r#"
+id = "dev.lattice.async"
+version = "0.1.0"
+api = "lattice:app@1.3.0"
+instance_mode = "project"
+runner = "wasm"
+queries = ["last"]
+
+[[capabilities]]
+name = "fs"
+resources = [
+  { level = "project", target = "src", access = "read-write" },
+]
+
+[[capabilities]]
+name = "net"
+resources = [
+  { level = "global", target = "127.0.0.1:443", access = "read-write" },
+]
+"#;
+
     #[test]
-    fn v1_3_worker_wiring_fails_closed_with_unsupported_async_error() {
-        const V1_3_MANIFEST: &str = r#"
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one end-to-end scenario table through the real async runner fixture"
+    )]
+    fn v1_3_worker_wiring_runs_async_runner_through_app_host() {
+        let root_dir = tempfile::tempdir().expect("project tempdir");
+        let root = root_dir.path().canonicalize().expect("canonical root");
+        std::fs::create_dir(root.join("src")).expect("mkdir");
+        std::fs::write(root.join("src/a.txt"), b"hi").expect("write");
+        std::fs::write(root.join("other.txt"), b"no").expect("write");
+        let package = build_package(
+            V1_3_ASYNC_MANIFEST,
+            Some(ASYNC_RUNNER.to_vec()),
+            b"viewer".to_vec(),
+        )
+        .expect("1.3 package builds");
+        let id = package.id();
+        let bytes = package.encode();
+        let mut wiring = wiring();
+        let (desired, _) = wiring.wire(&BTreeSet::from([id]), |_| Some(bytes.clone()));
+        assert_eq!(desired.len(), 1, "case=wired");
+        let project = ProjectId::new("11111111111111111111111111111111").expect("project");
+        let mut host = AppHost::new().expect("host");
+        host.set_project_folders(BTreeMap::from([(
+            project.as_str().to_owned(),
+            root.display().to_string(),
+        )]));
+        let mut incarnation = 0_u64;
+        let outcomes = host.reconcile(&desired, BTreeSet::from([project.clone()]), &mut || {
+            incarnation = incarnation.saturating_add(1);
+            NonZeroU64::new(incarnation).expect("nonzero incarnation")
+        });
+        for (_, outcome) in &outcomes {
+            assert!(outcome.is_ok(), "case=reconcile outcome={outcome:?}");
+        }
+        let iid = scoped_iid(InstanceMode::Project, "dev.lattice.async", Some(&project));
+        assert_eq!(
+            host.instance_status(iid.as_str()).expect("status").phase,
+            InstancePhase::Running,
+            "case=started"
+        );
+        let call = |action: &str| format!("app.dev.lattice.async.{}.{action}", iid.as_str());
+        assert_eq!(
+            host.handle_intent_method(&call("read_text"), b"src/a.txt"),
+            Some(IntentResult::Ok),
+            "case=fs-read"
+        );
+        assert_eq!(
+            host.handle_app_call(&call("last"), b""),
+            Some(b"hi".to_vec()),
+            "case=query-last"
+        );
+        assert_eq!(
+            host.handle_intent_method(&call("read_text"), b"other.txt"),
+            Some(IntentResult::Ok),
+            "case=fs-denied-intent"
+        );
+        assert_eq!(
+            host.handle_app_call(&call("last"), b""),
+            Some(b"err:denied".to_vec()),
+            "case=fs-denied"
+        );
+        assert_eq!(
+            host.handle_intent_method(&call("write_file"), b"src/out.txt\0hello\0"),
+            Some(IntentResult::Ok),
+            "case=fs-write-intent"
+        );
+        assert_eq!(
+            std::fs::read(root.join("src/out.txt")).expect("written file"),
+            b"hello",
+            "case=fs-write"
+        );
+        assert_eq!(
+            host.handle_intent_method(&call("net_echo"), b"127.0.0.1\09\0hello"),
+            Some(IntentResult::Ok),
+            "case=net-denied-intent"
+        );
+        assert_eq!(
+            host.handle_app_call(&call("last"), b""),
+            Some(b"err:denied".to_vec()),
+            "case=net-denied"
+        );
+    }
+
+    #[test]
+    fn v1_3_missing_capability_declaration_fails_import_closed() {
+        const WITHOUT_NET: &str = r#"
 id = "dev.lattice.async"
 version = "0.1.0"
 api = "lattice:app@1.3.0"
 instance_mode = "pane"
 runner = "wasm"
+
+[[capabilities]]
+name = "fs"
+resources = [
+  { level = "project", target = "src", access = "read" },
+]
 "#;
-        let package = build_package(
-            V1_3_MANIFEST,
-            Some(CAPABILITY_RUNNER.to_vec()),
-            b"viewer".to_vec(),
-        )
-        .expect("1.3 package builds");
+        let package = build_package(WITHOUT_NET, Some(ASYNC_RUNNER.to_vec()), b"viewer".to_vec())
+            .expect("package builds");
         let id = package.id();
         let bytes = package.encode();
         let mut wiring = wiring();
@@ -1082,11 +1234,208 @@ runner = "wasm"
             .runner_factory()
             .instantiate_runner()
             .err()
-            .expect("1.3 runner must fail closed");
+            .expect("ungranted net import must fail");
+        assert_eq!(error.code(), "wasm_engine.forbidden_import");
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one end-to-end process transaction scenario over the async driver"
+    )]
+    fn v1_3_process_grants_wire_and_commit_spawn_through_driver() {
+        const PROCESS_RUNNER: &[u8] =
+            include_bytes!("../../wasm-engine/fixtures/bin/async-process-runner.component.wasm");
+        const V1_3_PROCESS_MANIFEST: &str = r#"
+id = "dev.lattice.asyncproc"
+version = "0.1.0"
+api = "lattice:app@1.3.0"
+instance_mode = "pane"
+runner = "wasm"
+
+[[spawn]]
+name = "shell"
+argv = ["sh"]
+"#;
+        let package = build_package(
+            V1_3_PROCESS_MANIFEST,
+            Some(PROCESS_RUNNER.to_vec()),
+            b"viewer".to_vec(),
+        )
+        .expect("package builds");
+        let manifest = package.manifest().clone();
+        let templates = super::host_templates(&manifest).expect("templates");
+        let engine = lattice_wasm_engine::AsyncWasmEngine::new(EngineLimits::default())
+            .expect("async engine");
+        let (tx, rx) = sync_channel(64);
+        let factory =
+            crate::wiring_v1_3::wire(&engine, &manifest, PROCESS_RUNNER, templates, None, &[])
+                .expect("process granted")
+                .with_test_host(Box::new(move || {
+                    Box::new(RecordingProcessHost::new(tx.clone()))
+                }));
+        let mut runner = factory.instantiate_runner().expect("instantiates");
+        runner.init(b"").expect("init");
         assert_eq!(
-            error,
-            lattice_wasm_engine::WasmEngineError::UnsupportedAsyncVersion
+            runner.state().expect("state"),
+            b"\x03\x14async-process-runner"
         );
-        assert_eq!(error.code(), "wasm_engine.unsupported_async_version");
+        runner.start_transaction_succeeded().expect("start tx");
+        let _ = drain(&rx);
+        assert_eq!(runner.intent("spawn", b""), Ok(()), "spawn intent");
+        assert_eq!(
+            runner.state().expect("state"),
+            b"\x03\x14async-process-runner"
+        );
+        runner.finish_intent_transaction().expect("commit intent");
+        let events = drain(&rx);
+        assert_eq!(
+            events.first(),
+            Some(&RecordedProcessEvent::Begin(ProcessTransactionMode::Live)),
+            "case=transaction-begins"
+        );
+        assert!(
+            matches!(
+                &events[1],
+                RecordedProcessEvent::Commit(ops)
+                    if ops.len() == 1
+                        && matches!(&ops[0], RecordedProcessOp::Spawn { proc: p, template, .. } if p.proc() == 7 && template == "shell")
+            ),
+            "case=spawn-committed events={events:?}"
+        );
+        let response = runner.query("proc", b"").expect("query proc");
+        assert_eq!(response, b"7:1");
+        assert_eq!(
+            runner.state().expect("state"),
+            b"\x03\x14async-process-runner"
+        );
+        runner.finish_query_transaction().expect("finish query");
+    }
+
+    const RECOVERY_FAIL_RUNNER: &[u8] =
+        include_bytes!("../../wasm-engine/fixtures/bin/async-recovery-fail-runner.component.wasm");
+
+    const V1_3_RECOVERY_FAIL_MANIFEST: &str = r#"
+id = "dev.lattice.asyncfail"
+version = "0.1.0"
+api = "lattice:app@1.3.0"
+instance_mode = "project"
+runner = "wasm"
+"#;
+
+    fn low_fuel_wiring() -> Wiring {
+        let limits = EngineLimits {
+            call_fuel: 100_000,
+            call_time_ms: 1_000,
+            ..EngineLimits::default()
+        };
+        Wiring::new(WasmEngine::new(limits).expect("engine")).expect("wiring")
+    }
+
+    fn start_project_instance(
+        mut wiring: Wiring,
+        manifest: &str,
+        runner: &[u8],
+        project: &ProjectId,
+        root: &std::path::Path,
+    ) -> (AppHost, InstanceId, String) {
+        let package = build_package(manifest, Some(runner.to_vec()), b"viewer".to_vec())
+            .expect("package builds");
+        let id = package.id();
+        let bytes = package.encode();
+        let (desired, _) = wiring.wire(&BTreeSet::from([id]), |_| Some(bytes.clone()));
+        assert_eq!(desired.len(), 1, "case=wired");
+        let mut host = AppHost::new().expect("host");
+        host.set_project_folders(BTreeMap::from([(
+            project.as_str().to_owned(),
+            root.display().to_string(),
+        )]));
+        let mut incarnation = 0_u64;
+        let outcomes = host.reconcile(&desired, BTreeSet::from([project.clone()]), &mut || {
+            incarnation = incarnation.saturating_add(1);
+            NonZeroU64::new(incarnation).expect("nonzero incarnation")
+        });
+        for (_, outcome) in &outcomes {
+            assert!(outcome.is_ok(), "case=reconcile outcome={outcome:?}");
+        }
+        let app_id = package.manifest().id().to_owned();
+        let iid = scoped_iid(InstanceMode::Project, &app_id, Some(project));
+        (host, iid, app_id)
+    }
+
+    #[test]
+    fn v1_3_worker_recovers_after_trap_through_load_transaction() {
+        let root_dir = tempfile::tempdir().expect("project tempdir");
+        let root = root_dir.path().canonicalize().expect("canonical root");
+        std::fs::create_dir(root.join("src")).expect("mkdir");
+        std::fs::write(root.join("src/a.txt"), b"hi").expect("write");
+        let project = ProjectId::new("11111111111111111111111111111111").expect("project");
+        let (mut host, iid, _) = start_project_instance(
+            low_fuel_wiring(),
+            V1_3_ASYNC_MANIFEST,
+            ASYNC_RUNNER,
+            &project,
+            &root,
+        );
+        assert_eq!(
+            host.instance_status(iid.as_str()).expect("status").phase,
+            InstancePhase::Running,
+            "case=started"
+        );
+        let call = |action: &str| format!("app.dev.lattice.async.{}.{action}", iid.as_str());
+        assert_eq!(
+            host.handle_intent_method(&call("read_text"), b"src/a.txt"),
+            Some(IntentResult::Ok),
+            "case=before-trap"
+        );
+        assert_eq!(
+            host.handle_app_call(&call("last"), b""),
+            Some(b"hi".to_vec()),
+            "case=before-trap-query"
+        );
+        assert_eq!(host.handle_intent_method(&call("loop"), b""), None);
+        let status = host.instance_status(iid.as_str()).expect("status");
+        assert_eq!(status.phase, InstancePhase::Running, "case=recovered-phase");
+        assert!(status.has_live_runner, "case=recovered-runner");
+        assert_eq!(status.failure_count, 0, "case=recovery-reset-count");
+        assert_eq!(
+            host.handle_intent_method(&call("read_text"), b"src/a.txt"),
+            Some(IntentResult::Ok),
+            "case=after-recovery"
+        );
+        assert_eq!(
+            host.handle_app_call(&call("last"), b""),
+            Some(b"hi".to_vec()),
+            "case=after-recovery-query"
+        );
+    }
+
+    #[test]
+    fn v1_3_worker_failed_recovery_exhausts_failure_budget() {
+        let root_dir = tempfile::tempdir().expect("project tempdir");
+        let root = root_dir.path().canonicalize().expect("canonical root");
+        let project = ProjectId::new("11111111111111111111111111111111").expect("project");
+        let (mut host, iid, _) = start_project_instance(
+            low_fuel_wiring(),
+            V1_3_RECOVERY_FAIL_MANIFEST,
+            RECOVERY_FAIL_RUNNER,
+            &project,
+            &root,
+        );
+        assert_eq!(
+            host.instance_status(iid.as_str()).expect("status").phase,
+            InstancePhase::Running,
+            "case=started"
+        );
+        let method = format!("app.dev.lattice.asyncfail.{}.loop", iid.as_str());
+        assert_eq!(host.handle_intent_method(&method, b""), None);
+        let status = host.instance_status(iid.as_str()).expect("status");
+        assert_eq!(status.phase, InstancePhase::Failed, "case=failed");
+        assert!(!status.has_live_runner, "case=no-runner");
+        assert_eq!(
+            status.failure_count,
+            lattice_wasm_runtime::MAX_CONSECUTIVE_RUNNER_FAILURES,
+            "case=budget-exhausted"
+        );
     }
 }

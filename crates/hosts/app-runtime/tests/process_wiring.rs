@@ -811,6 +811,53 @@ argv = ["/bin/sh"]
     Package::decode(&package.encode()).expect("decode shell trap package")
 }
 
+fn async_process_package() -> Package {
+    const RUNNER: &[u8] =
+        include_bytes!("../../wasm-engine/fixtures/bin/async-process-runner.component.wasm");
+    let manifest = r#"
+id = "dev.lattice.asyncproc"
+version = "0.1.0"
+api = "lattice:app@1.3.0"
+instance_mode = "pane"
+runner = "wasm"
+queries = ["proc"]
+
+[[spawn]]
+name = "shell"
+argv = ["/bin/sh"]
+"#;
+    let package = lattice_app_package_build::build_package(
+        manifest,
+        Some(RUNNER.to_vec()),
+        b"viewer".to_vec(),
+    )
+    .expect("async process package");
+    Package::decode(&package.encode()).expect("decode async process package")
+}
+
+#[test]
+fn v1_3_async_process_runner_spawns_through_worker_runtime() {
+    let _serial = serial_daemon();
+    let harness = Harness::new();
+    let package = async_process_package();
+    let app_id = "dev.lattice.asyncproc";
+    let mut world = harness.world_for(&package, app_id, 1, lattice_sync_state::Registry::new);
+    let iid = create_app(&mut world, app_id);
+    wait_running(&mut world, &iid);
+    let spawn_method = format!("app.{app_id}.{}.spawn", iid.as_str());
+    let bytes = world
+        .call(&spawn_method, Vec::new())
+        .expect("spawn answers");
+    assert_eq!(decode_intent_result(&bytes), Ok(IntentResult::Ok));
+    assert!(journal_exists(&harness, &iid), "case=journal-opened");
+    let query_method = format!("app.{app_id}.{}.proc", iid.as_str());
+    let bytes = world
+        .call(&query_method, Vec::new())
+        .expect("query answers");
+    let text = String::from_utf8(bytes.to_vec()).expect("utf8 proc ref");
+    assert!(text.contains(':'), "case=proc-ref response={text}");
+}
+
 #[test]
 fn process_granted_runner_that_never_spawns_stays_running() {
     let _serial = serial_daemon();

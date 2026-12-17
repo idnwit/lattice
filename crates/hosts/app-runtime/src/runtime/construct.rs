@@ -114,7 +114,7 @@ impl<S: PackageStore> WorkerRuntime<S> {
             apps,
             workspace,
             project_records: None,
-            wiring: Wiring::new(engine),
+            wiring: Wiring::new(engine)?,
             projects: BTreeSet::new(),
             reconciled: None,
             entropy,
