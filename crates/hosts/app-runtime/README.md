@@ -180,9 +180,11 @@ flowchart LR
   version, spawn templates, and `fs`/`net` capability resources, compile
   once on the async engine, and instantiate per context with
   `PolicyFsHost<TokioFsProvider>`, `PolicyNetHost<TokioNetProvider>`, and
-  the process host port. A per-instance current-thread tokio runtime drives
-  exports serially through the sync app-host driver; process transactions,
-  query discard, recovery, and failure counts follow WH-79 through WH-98.
+  the process host port. Each instance owns one dedicated runner thread with
+  a current-thread tokio runtime and bounded command/reply channels, so the
+  sync app-host driver never blocks on the caller's runtime; process
+  transactions, query discard, recovery, and failure counts follow WH-79
+  through WH-101.
 - Selection among the wired packages is PP-17 through PP-19; the selected
   set is what `pkg.get` also serves (PP-50).
 - Each scoped start or replace draws a fresh state-stream incarnation from

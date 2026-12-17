@@ -858,6 +858,35 @@ fn v1_3_async_process_runner_spawns_through_worker_runtime() {
     assert!(text.contains(':'), "case=proc-ref response={text}");
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn v1_3_async_process_runner_exports_run_inside_current_thread_tokio_runtime() {
+    // The harness polls its futures manually with a no-op waker, so keep the
+    // runtime task unconstrained rather than exhausting tokio's cooperative
+    // budget across nested channel polls.
+    tokio::task::unconstrained(async {
+        let _serial = serial_daemon();
+        let harness = Harness::new();
+        let package = async_process_package();
+        let app_id = "dev.lattice.asyncproc";
+        let mut world = harness.world_for(&package, app_id, 1, lattice_sync_state::Registry::new);
+        let iid = create_app(&mut world, app_id);
+        wait_running(&mut world, &iid);
+        let spawn_method = format!("app.{app_id}.{}.spawn", iid.as_str());
+        let bytes = world
+            .call(&spawn_method, Vec::new())
+            .expect("spawn answers");
+        assert_eq!(decode_intent_result(&bytes), Ok(IntentResult::Ok));
+        assert!(journal_exists(&harness, &iid), "case=journal-opened");
+        let query_method = format!("app.{app_id}.{}.proc", iid.as_str());
+        let bytes = world
+            .call(&query_method, Vec::new())
+            .expect("query answers");
+        let text = String::from_utf8(bytes.to_vec()).expect("utf8 proc ref");
+        assert!(text.contains(':'), "case=proc-ref response={text}");
+    })
+    .await;
+}
+
 #[test]
 fn process_granted_runner_that_never_spawns_stays_running() {
     let _serial = serial_daemon();
