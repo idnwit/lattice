@@ -30,8 +30,8 @@ Abstract: the `net` capability lets a runner open outbound TCP connections to ma
 - NET-15: Any resolved address that is loopback, unspecified, multicast, broadcast, link-local, private, shared-space, or IPv4-mapped to a forbidden address fails the attempt with `denied`.
 - NET-16: A DNS result with no addresses fails with `dns`, and connection failures fail with `connect-failed`.
 - NET-17: The provider connects only to the addresses from that one resolution, so DNS rebinding cannot redirect the socket.
-- NET-18: Stream reads return at most `max-bytes` bytes, and an empty list signals EOF.
-- NET-19: Stream writes write all supplied bytes and return the byte count.
+- NET-18: Stream reads return at most `max-bytes` bytes, and an empty list signals EOF; peer close, reset, or broken pipe maps to `closed` and other local read failures map to `io`.
+- NET-19: Stream writes write all supplied bytes and return the byte count; peer close, reset, or broken pipe maps to `closed` and other local write failures map to `io`.
 - NET-20: Stream shutdown closes the write half, and dropping the resource handle closes the connection.
 - NET-21: One stream handle supports one in-flight operation, and a concurrent operation on the same handle fails with `denied`.
 - NET-22: Each call buffers at most one chunk, and the capability has no unbounded queue or background reader.

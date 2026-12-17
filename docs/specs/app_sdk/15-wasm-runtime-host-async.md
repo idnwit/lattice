@@ -28,7 +28,7 @@ Abstract: this child of [15-wasm-runtime-host.md](15-wasm-runtime-host.md) appli
 - WH-88: A failed, trapped, timed-out, or cancelled async transaction discards all recorded process effects and reservations.
 - WH-89: A `query` export runs a discard-mode process transaction, and every recorded effect and reservation is aborted after the query.
 - WH-90: Async `fs` and `net` calls execute during the allowed stages of WR-78 and return typed capability errors without charging runner failure counts.
-- WH-91: A filesystem or network side effect performed during a failed transaction is not rolled back, and apps treat it as external I/O.
+- WH-91: A filesystem or network side effect performed during a failed transaction is not rolled back, even when a blocking provider syscall was already started before cancellation or timeout; apps treat it as external I/O.
 - WH-92: A protocol-level capability call is permitted only during its owning export future, and no capability call runs after export resolution.
 
 ## Failure, timeout, and cancellation
@@ -39,11 +39,11 @@ Abstract: this child of [15-wasm-runtime-host.md](15-wasm-runtime-host.md) appli
 - WH-97: At `MAX_CONSECUTIVE_RUNNER_FAILURES` the host stops re-instantiating and enters phase `failed` per WR-55.
 - WH-98: After an async transaction leaves committed state unchanged, the host commits no delta and advances no sequence.
 
-## Delivery scope and follow-up
-- WH-99: The 1.3.0 async runner engine, capability provider contracts, guest SDK, and engine tests are delivered engine- and contract-only in this milestone.
-- WH-100: Worker host wiring for 1.3.0 async providers, lifecycle transactions, and worker tests is a documented follow-up, and a worker manifest selecting 1.3.0 fails closed with the explicit unsupported-version error.
-- WH-101: That follow-up wires the concrete async filesystem and network provider ports and process host into the worker runtime, including transaction and recovery integration.
-- WH-102: Until that follow-up lands, no worker instance may instantiate a 1.3.0 component or fall through to the 1.2.0 sync world.
+## Delivery scope
+- WH-99: Worker host wiring compiles 1.3.0 runner packages with the async engine and manifest-derived `AsyncRunnerGrants`, then instantiates one `PolicyFsHost` and `PolicyNetHost` provider pair and the process host port per instance context.
+- WH-100: A valid 1.3.0 manifest no longer fails as unsupported; a component importing an ungranted capability interface still fails closed at compile or instantiation per WR-19 and WA-2.
+- WH-101: The synchronous app-host driver owns one current-thread tokio runtime per instance, blocks once per export invocation, and keeps exports strictly serialized; provider blocking syscalls run on the runtime blocking pool and dropping the driver drops the instance and runtime.
+- WH-102: A 1.3.0 component never falls through to the 1.2.0 sync world, and worker host tests cover capability permissions, query, recovery, failure budget, and process spawn through the real async fixtures.
 
 ## Open questions
 - TBD: should a wall-time timeout during an idle host call consume the same failure budget as a guest trap on every recovery policy?
