@@ -8,7 +8,7 @@ mod pairing_cmd;
 mod probe;
 mod relay_cmd;
 
-use args::Command;
+use args::{Command, Invocation};
 use error::CliError;
 use output::Output;
 use std::io::Write as _;
@@ -40,7 +40,10 @@ fn parse_os_args() -> Result<Vec<String>, CliError> {
 /// grammar is strict: unknown, duplicate, missing, or extra arguments are
 /// `cli.usage` before any filesystem or network effect.
 fn run(argv: &[String]) -> Result<Output, CliError> {
-    let parsed = args::parse(argv)?;
+    let parsed = match args::parse(argv)? {
+        Invocation::Display(text) => return Ok(Output::with_stdout(text)),
+        Invocation::Command(args) => args,
+    };
     match parsed.command {
         Command::Init { role, chains } => pairing_cmd::init(parsed.data_dir, role, chains),
         Command::Pair => pairing_cmd::pair(parsed.data_dir),

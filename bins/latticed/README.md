@@ -9,7 +9,10 @@ records. It is a thin composition root over `lattice-node`,
 ```text
 latticed [--data-dir <path>] run --bind <socket-addr>
 latticed --version
+latticed --help
 ```
+
+When `--data-dir` is omitted, it defaults to `$LATTICE_DATA_DIR`, then the platform data directory (PAIR-15).
 
 ## Startup (LD-23)
 

@@ -232,6 +232,12 @@ impl DeckView {
                 self.close_add_worker(cx);
                 cx.stop_propagation();
             }
+        } else if !app_picker_modal
+            && !project_modal
+            && !add_worker_modal
+            && self.dispatch_chrome_chord(&event.keystroke, cx)
+        {
+            cx.stop_propagation();
         }
     }
 

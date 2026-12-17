@@ -9,7 +9,7 @@ use lattice_deck_model::{ChromeInput, ShellFrame, ShellInput, ShellSurface, Work
 use crate::describe::add_worker::DialogStatus;
 use crate::describe::projects::{
     ADD_SESSION_LABEL, EMPTY_DETAIL, EMPTY_TITLE, ProjectRowDesc, ProjectSessionDesc, ProjectsBody,
-    describe_projects, session_create_status,
+    SESSION_CREATING_COPY, describe_projects, session_create_status,
 };
 use crate::render::Ui;
 use crate::render::button::{ButtonVariant, styled_button};
@@ -237,11 +237,10 @@ fn add_session_row(project: &ProjectRowDesc, worker: &WorkerId, ui: &mut Ui) -> 
         .pl(px(space::SP_4))
         .pr(px(space::SP_1));
     if pending {
-        return base.opacity(opacity::DISABLED_OPACITY).child(typed(
-            ADD_SESSION_LABEL,
-            typo::MONO_UI,
-            color::FG_MUTED,
-        ));
+        return base
+            .opacity(opacity::DISABLED_OPACITY)
+            .child(typed(ADD_SESSION_LABEL, typo::MONO_UI, color::FG_MUTED))
+            .child(meta(format!("· {SESSION_CREATING_COPY}")));
     }
     let scope = format!("chrome:project-add-session:{}", project.id);
     let focus = ui.inputs.tab_stop_handle(&scope, ui.cx);

@@ -14,8 +14,8 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     match args::parse(std::env::args_os()) {
-        Ok(Invocation::Version) => {
-            println!("latticed-proc {}", env!("CARGO_PKG_VERSION"));
+        Ok(Invocation::Display(text)) => {
+            print!("{text}");
             ExitCode::SUCCESS
         }
         Ok(Invocation::Serve(args)) => match start::run(&args) {

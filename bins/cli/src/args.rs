@@ -1,5 +1,5 @@
 use crate::error::CliError;
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, error::ErrorKind};
 use lattice_link_contract::{Chain, NodeId};
 use lattice_pairing::Role;
 use lattice_rpc::testkit::{ECHO_MAX_DATA, STREAM_MAX_CHUNK_LEN, STREAM_MAX_COUNT};
@@ -8,6 +8,12 @@ use std::path::PathBuf;
 
 /// Maximum channel probe messages (DCLI `MAX_CHANNEL_MESSAGES`).
 pub(crate) const MAX_CHANNEL_MESSAGES: u32 = 64;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Invocation {
+    Display(String),
+    Command(Args),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Args {
@@ -51,37 +57,37 @@ pub(crate) enum ProbeVerb {
 #[derive(Debug, Parser)]
 #[command(
     name = "lattice",
-    disable_help_flag = true,
-    disable_version_flag = true
+    version,
+    about = "Development CLI harness for Lattice pairing, relay, and test nodes"
 )]
 struct Cli {
+    /// Data directory (PAIR-15); defaults to `$LATTICE_DATA_DIR`, then the platform path.
     #[arg(long, value_name = "path")]
     data_dir: Option<PathBuf>,
     #[command(subcommand)]
-    command: Option<CliCommand>,
+    command: CliCommand,
 }
 
 #[derive(Debug, Subcommand)]
-#[command(disable_help_subcommand = true)]
 enum CliCommand {
-    #[command(disable_help_flag = true)]
+    /// Initialize `config.toml` in the data directory.
     Init {
         #[arg(long, value_name = "worker|deck")]
         role: String,
         #[arg(long = "chain", value_name = "chain")]
         chains: Vec<String>,
     },
-    #[command(disable_help_flag = true)]
+    /// Print the local pairing payload JSON.
     Pair {
         #[command(subcommand)]
         command: Option<PairCommand>,
     },
-    #[command(disable_help_flag = true)]
+    /// Run a development relay.
     Relay {
         #[command(subcommand)]
         command: RelayCommand,
     },
-    #[command(disable_help_flag = true)]
+    /// Run or probe a development protocol test node.
     Node {
         #[command(subcommand)]
         command: NodeCommand,
@@ -89,9 +95,8 @@ enum CliCommand {
 }
 
 #[derive(Debug, Subcommand)]
-#[command(disable_help_subcommand = true)]
 enum PairCommand {
-    #[command(disable_help_flag = true)]
+    /// Pin a peer from a pairing payload JSON string.
     Add {
         #[arg(value_name = "json", allow_hyphen_values = true)]
         json: String,
@@ -99,9 +104,8 @@ enum PairCommand {
 }
 
 #[derive(Debug, Subcommand)]
-#[command(disable_help_subcommand = true)]
 enum RelayCommand {
-    #[command(disable_help_flag = true)]
+    /// Serve one authenticated relay until the process exits.
     Run {
         #[arg(long, value_name = "socket-addr")]
         listen: SocketAddr,
@@ -109,16 +113,15 @@ enum RelayCommand {
 }
 
 #[derive(Debug, Subcommand)]
-#[command(disable_help_subcommand = true)]
 enum NodeCommand {
-    #[command(disable_help_flag = true)]
+    /// Load config and identity, then serve one protocol test node.
     Run {
         #[arg(long, value_name = "socket-addr")]
         bind: SocketAddr,
         #[arg(long, value_name = "socket-addr")]
         relay: SocketAddr,
     },
-    #[command(disable_help_flag = true)]
+    /// Connect to a pinned peer, run one probe verb, and exit.
     Probe {
         #[arg(long, value_name = "socket-addr")]
         relay: SocketAddr,
@@ -130,34 +133,44 @@ enum NodeCommand {
 }
 
 #[derive(Debug, Subcommand)]
-#[command(disable_help_subcommand = true)]
 enum ProbeCommand {
-    #[command(disable_help_flag = true)]
+    /// Report connection state and selected path.
     Status,
-    #[command(disable_help_flag = true)]
+    /// Call `test.echo` with UTF-8 text.
     Echo {
         #[arg(value_name = "text", allow_hyphen_values = true)]
         text: String,
     },
-    #[command(disable_help_flag = true)]
+    /// Call `test.stream` and verify deterministic chunks.
     Stream {
         #[arg(value_name = "count", allow_hyphen_values = true)]
         count: String,
         #[arg(value_name = "chunk-len", allow_hyphen_values = true)]
         chunk_len: String,
     },
-    #[command(disable_help_flag = true)]
+    /// Open test channel 1 and verify ordered echoes.
     Channel {
         #[arg(value_name = "count", allow_hyphen_values = true)]
         count: String,
     },
 }
 
-pub(crate) fn parse(args: &[String]) -> Result<Args, CliError> {
+pub(crate) fn parse(args: &[String]) -> Result<Invocation, CliError> {
     let mut argv = Vec::with_capacity(args.len().saturating_add(1));
     argv.push("lattice".to_owned());
     argv.extend(args.iter().cloned());
-    let cli = Cli::try_parse_from(argv).map_err(|error| usage(first_line(&error)))?;
+    let cli = match Cli::try_parse_from(argv) {
+        Ok(cli) => cli,
+        Err(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
+            ) =>
+        {
+            return Ok(Invocation::Display(error.to_string()));
+        }
+        Err(error) => return Err(usage(first_line(&error))),
+    };
     if cli
         .data_dir
         .as_ref()
@@ -165,10 +178,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, CliError> {
     {
         return Err(usage("--data-dir path must be nonempty"));
     }
-    let Some(command) = cli.command else {
-        return Err(usage("missing subcommand"));
-    };
-    let command = match command {
+    let command = match cli.command {
         CliCommand::Init { role, chains } => Command::Init {
             role: parse_role(&role)?,
             chains: chains
@@ -190,10 +200,10 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, CliError> {
         }
         CliCommand::Node { command } => parse_node(command)?,
     };
-    Ok(Args {
+    Ok(Invocation::Command(Args {
         data_dir: cli.data_dir,
         command,
-    })
+    }))
 }
 
 fn parse_node(command: NodeCommand) -> Result<Command, CliError> {

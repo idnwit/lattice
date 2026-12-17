@@ -1,8 +1,8 @@
 //! The command line of LD-1 to LD-4:
-//! `latticed [--data-dir <path>] run --bind <socket-addr>` or `--version`.
+//! `latticed [--data-dir <path>] run --bind <socket-addr>`, `--help`, or `--version`.
 
 use crate::error::DaemonError;
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, error::ErrorKind};
 use std::ffi::OsString;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -10,8 +10,8 @@ use std::path::PathBuf;
 /// What one invocation asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Invocation {
-    /// Print `latticed <build version>` and exit zero (IU-13).
-    Version,
+    /// Print help or version text to stdout and exit zero (IU-13).
+    Display(String),
     /// Serve the worker.
     Run(RunArgs),
 }
@@ -25,47 +25,44 @@ pub(crate) struct RunArgs {
     pub(crate) bind: SocketAddr,
 }
 
-/// The raw grammar. No help flag and no `--relay` (LD-4).
+/// The raw grammar. No `--relay` flag (LD-4).
 #[derive(Debug, Parser)]
-#[command(
-    name = "latticed",
-    disable_help_flag = true,
-    disable_version_flag = true
-)]
+#[command(name = "latticed", version, about = "Serve the Lattice worker daemon")]
 struct Cli {
-    #[arg(long, exclusive = true)]
-    version: bool,
+    /// Data directory (PAIR-15); defaults to `$LATTICE_DATA_DIR`, then the platform path.
     #[arg(long, value_name = "path")]
     data_dir: Option<PathBuf>,
     #[command(subcommand)]
-    command: Option<Command>,
+    command: Command,
 }
 
 #[derive(Debug, Subcommand)]
-#[command(disable_help_subcommand = true)]
 enum Command {
     /// Serve the worker until a stop signal or a fatal failure.
-    #[command(disable_help_flag = true)]
     Run {
+        /// IP-literal UDP socket address with a nonzero port (LD-2, DCLI-1).
         #[arg(long, value_name = "socket-addr")]
         bind: SocketAddr,
     },
 }
 
 /// Parses the process arguments, program name first. Every grammar or
-/// value error is `latticed.usage` (LD-16).
+/// value error is `latticed.usage` (LD-16), except `--help` and `--version`
+/// which display and exit zero.
 pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, DaemonError> {
-    let cli = Cli::try_parse_from(args).map_err(|error| DaemonError::usage(first_line(&error)))?;
-    if cli.version {
-        // `exclusive` covers flags only; a command beside it is an error too.
-        return match cli.command {
-            None => Ok(Invocation::Version),
-            Some(_) => Err(DaemonError::usage("--version takes no command")),
-        };
-    }
-    let Some(Command::Run { bind }) = cli.command else {
-        return Err(DaemonError::usage("a command is required: run"));
+    let cli = match Cli::try_parse_from(args) {
+        Ok(cli) => cli,
+        Err(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
+            ) =>
+        {
+            return Ok(Invocation::Display(error.to_string()));
+        }
+        Err(error) => return Err(DaemonError::usage(first_line(&error))),
     };
+    let Command::Run { bind } = cli.command;
     if bind.port() == 0 {
         return Err(DaemonError::usage("--bind must use a nonzero port"));
     }
@@ -113,17 +110,39 @@ mod tests {
     }
 
     #[test]
-    fn version_is_exclusive() {
+    fn version_and_help_return_display_output() {
         assert_eq!(
             parse_strs(&["--version"]),
-            Ok(Invocation::Version),
-            "case=alone"
+            Ok(Invocation::Display(format!(
+                "latticed {}\n",
+                env!("CARGO_PKG_VERSION")
+            ))),
+            "case=iu_13"
         );
-        let mixed = parse_strs(&["--version", "run", "--bind", "127.0.0.1:9000"]);
-        assert_eq!(
-            mixed.map_err(|e| e.code()),
-            Err("latticed.usage"),
-            "case=mixed"
-        );
+        let Invocation::Display(help) = parse_strs(&["--help"]).expect("help") else {
+            panic!("case=help_variant");
+        };
+        assert!(help.contains("run"), "case=help_mentions_run");
+        let Invocation::Display(sub_help) = parse_strs(&["run", "--help"]).expect("sub_help")
+        else {
+            panic!("case=sub_help_variant");
+        };
+        assert!(sub_help.contains("--bind"), "case=sub_help_mentions_bind");
+    }
+
+    #[test]
+    fn domain_validation_errors_are_latticed_usage() {
+        for (name, args) in [
+            ("zero_port", &["run", "--bind", "127.0.0.1:0"][..]),
+            (
+                "empty_data_dir",
+                &["--data-dir", "", "run", "--bind", "127.0.0.1:9000"],
+            ),
+            ("no_command", &[]),
+        ] {
+            let error = parse_strs(args).expect_err(name);
+            assert_eq!(error.code(), "latticed.usage", "case={name}");
+            assert!(!error.message().contains('\n'), "case={name}_one_line");
+        }
     }
 }

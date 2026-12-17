@@ -10,7 +10,7 @@ use crate::describe::glyph::{Glyph, failed_glyph, link_glyph, waiting_glyph};
 use crate::tokens::{color, state};
 
 /// Waiting status copy of the add-worker dialog (patterns.md › Add worker).
-const PAIRING_COPY: &str = "pairing with worker…";
+pub(crate) const PAIRING_COPY: &str = "pairing with worker…";
 
 /// One status line of the paste dialog: waiting or validation/config error.
 #[derive(Clone, Debug, PartialEq)]

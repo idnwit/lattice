@@ -5,11 +5,12 @@ The product relay binary of `docs/specs/operations/04-relay.md`: the authenticat
 ```text
 lattice-relay --listen <socket-addr> [--log-dir <path>]
 lattice-relay --version
+lattice-relay --help
 ```
 
 ## Behavior
 
-- `--listen` is required and takes an IP-literal UDP socket address with a nonzero port (RB-1, RB-2). There is no help flag and no environment variable (RB-5).
+- `--listen` is required and takes an IP-literal UDP socket address with a nonzero port (RB-1, RB-2). Standard `--help` / `-h` and `--version` / `-V` flags are supported; there is no config file and no environment variable (RB-5).
 - With `--log-dir`, JSON lines go to `<path>/lattice-relay.jsonl` with rotation (02-logs.md) and nothing is printed to stdout (RB-16). Without it, the same JSON lines go to stdout (RB-4).
 - The loop sleeps until a datagram arrives or the earliest registration or challenge expiry is due, never on a tick (RB-11, RB-12). A malformed or refused datagram, or a send that fails for one destination, affects only its own request (RB-13).
 - `SIGINT` or `SIGTERM` logs `relay stopping` and `relay stopped`, flushes the log, and exits zero (RB-15).

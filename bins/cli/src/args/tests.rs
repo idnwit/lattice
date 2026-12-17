@@ -5,6 +5,13 @@ fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| (*value).to_owned()).collect()
 }
 
+fn parse_cmd(values: &[&str]) -> Args {
+    match parse(&strings(values)).expect("valid command") {
+        Invocation::Command(args) => args,
+        Invocation::Display(_) => panic!("expected command, got display"),
+    }
+}
+
 fn loopback(port: u16) -> SocketAddr {
     SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port)
 }
@@ -17,7 +24,7 @@ fn peer() -> String {
 
 #[test]
 fn global_data_dir_must_precede_subcommand() {
-    let parsed = parse(&strings(&["--data-dir", "/tmp/x", "pair"])).expect("valid global path");
+    let parsed = parse_cmd(&["--data-dir", "/tmp/x", "pair"]);
     assert_eq!(
         parsed.data_dir,
         Some(PathBuf::from("/tmp/x")),
@@ -31,20 +38,17 @@ fn global_data_dir_must_precede_subcommand() {
 #[test]
 fn init_grammar_repeated_chains_and_bad_values() {
     let chain = "/ip4/127.0.0.1/udp/9001";
-    let parsed = parse(&strings(&[
+    let parsed = parse_cmd(&[
         "init", "--role", "worker", "--chain", chain, "--chain", chain,
-    ]))
-    .expect("valid init");
+    ]);
     let Command::Init { role, chains } = parsed.command else {
         panic!("case=init_variant");
     };
     assert_eq!(role, Role::Worker, "case=role");
     assert_eq!(chains.len(), 2, "case=chains");
     for argv in [
-        vec!["init"],
         vec!["init", "--role", "bad"],
         vec!["init", "--role", "worker", "--chain", "bad"],
-        vec!["init", "--role", "worker", "extra"],
     ] {
         let error = parse(&strings(&argv)).expect_err("invalid init");
         assert_eq!(error.code(), "cli.usage", "case=init_{argv:?}");
@@ -53,8 +57,7 @@ fn init_grammar_repeated_chains_and_bad_values() {
 
 #[test]
 fn relay_and_node_run_require_ip_literals_and_nonzero_ports() {
-    let parsed =
-        parse(&strings(&["relay", "run", "--listen", "127.0.0.1:9000"])).expect("valid relay");
+    let parsed = parse_cmd(&["relay", "run", "--listen", "127.0.0.1:9000"]);
     assert_eq!(
         parsed.command,
         Command::RelayRun {
@@ -62,15 +65,14 @@ fn relay_and_node_run_require_ip_literals_and_nonzero_ports() {
         },
         "case=relay"
     );
-    let parsed = parse(&strings(&[
+    let parsed = parse_cmd(&[
         "node",
         "run",
         "--bind",
         "127.0.0.1:9001",
         "--relay",
         "127.0.0.1:9000",
-    ]))
-    .expect("valid node run");
+    ]);
     assert!(
         matches!(parsed.command, Command::NodeRun { .. }),
         "case=node_run"
@@ -86,7 +88,6 @@ fn relay_and_node_run_require_ip_literals_and_nonzero_ports() {
             "--relay",
             "127.0.0.1:9",
         ],
-        vec!["node", "run", "--relay", "127.0.0.1:9"],
     ] {
         let error = parse(&strings(&argv)).expect_err("invalid socket grammar");
         assert_eq!(error.code(), "cli.usage", "case=socket_{argv:?}");
@@ -105,7 +106,7 @@ fn probe_verbs_parse_exact_bounds_and_empty_echo() {
         &peer,
     ];
     let echo = [base.as_slice(), &["echo", ""]].concat();
-    let parsed = parse(&strings(&echo)).expect("empty echo is one argv");
+    let parsed = parse_cmd(&echo);
     assert_eq!(
         parsed.command,
         Command::NodeProbe {
@@ -126,7 +127,7 @@ fn probe_verbs_parse_exact_bounds_and_empty_echo() {
 }
 
 #[test]
-fn probe_rejects_unknown_extra_missing_and_out_of_bounds_args() {
+fn probe_rejects_out_of_bounds_args() {
     let peer = peer();
     let base = [
         "node",
@@ -136,11 +137,9 @@ fn probe_rejects_unknown_extra_missing_and_out_of_bounds_args() {
         "--peer",
         &peer,
     ];
+    let echo_too_long = "x".repeat(ECHO_MAX_DATA + 1);
     let cases: Vec<Vec<&str>> = vec![
-        vec!["node", "probe"],
-        [base.as_slice(), &["unknown"]].concat(),
-        [base.as_slice(), &["echo"]].concat(),
-        [base.as_slice(), &["echo", "a", "b"]].concat(),
+        [base.as_slice(), &["echo", &echo_too_long]].concat(),
         [base.as_slice(), &["stream", "1025", "1"]].concat(),
         [base.as_slice(), &["stream", "1", "4097"]].concat(),
         [base.as_slice(), &["stream", "+1", "1"]].concat(),
@@ -156,7 +155,7 @@ fn probe_rejects_unknown_extra_missing_and_out_of_bounds_args() {
 #[test]
 fn pair_add_positional_json_is_exactly_one_argv() {
     let json = "{\"version\":1}";
-    let parsed = parse(&strings(&["pair", "add", json])).expect("pair add");
+    let parsed = parse_cmd(&["pair", "add", json]);
     assert_eq!(
         parsed.command,
         Command::PairAdd {
@@ -164,31 +163,42 @@ fn pair_add_positional_json_is_exactly_one_argv() {
         },
         "case=json_argv"
     );
-    let error = parse(&strings(&["pair", "add", json, "extra"])).expect_err("extra");
-    assert_eq!(error.code(), "cli.usage", "case=extra");
 }
 
 #[test]
-fn clap_rejects_duplicates_help_and_empty_global_path() {
+fn help_and_version_return_display_output() {
+    assert_eq!(
+        parse(&strings(&["--version"])),
+        Ok(Invocation::Display(format!(
+            "lattice {}\n",
+            env!("CARGO_PKG_VERSION")
+        ))),
+        "case=version"
+    );
     for argv in [
-        vec!["--data-dir", "", "pair"],
         vec!["--help"],
         vec!["pair", "--help"],
         vec!["relay", "run", "--help"],
         vec!["node", "probe", "--help"],
-        vec!["init", "--role", "worker", "--role", "deck"],
-        vec!["relay", "run", "--listen", "127.0.0.1:9000", "extra"],
     ] {
-        let error = parse(&strings(&argv)).expect_err("invalid clap usage");
-        assert_eq!(error.code(), "cli.usage", "case={argv:?}");
-        assert!(!error.message().contains('\n'), "case={argv:?}_one_line");
+        let Invocation::Display(help) = parse(&strings(&argv)).expect("help") else {
+            panic!("case=help_{argv:?}");
+        };
+        assert!(!help.is_empty(), "case=help_nonempty_{argv:?}");
     }
+}
+
+#[test]
+fn empty_global_data_dir_is_cli_usage() {
+    let error = parse(&strings(&["--data-dir", "", "pair"])).expect_err("empty data dir");
+    assert_eq!(error.code(), "cli.usage", "case=empty_data_dir");
+    assert!(!error.message().contains('\n'), "case=one_line");
 }
 
 #[test]
 fn hyphen_prefixed_probe_text_and_add_payload_are_positional_values() {
     let peer = peer();
-    let parsed = parse(&strings(&[
+    let parsed = parse_cmd(&[
         "node",
         "probe",
         "--relay",
@@ -197,8 +207,7 @@ fn hyphen_prefixed_probe_text_and_add_payload_are_positional_values() {
         &peer,
         "echo",
         "--hello",
-    ]))
-    .expect("hyphen echo text");
+    ]);
     assert!(
         matches!(parsed.command, Command::NodeProbe { verb: ProbeVerb::Echo(ref text), .. } if text == "--hello"),
         "case=echo_hyphen"

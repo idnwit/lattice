@@ -11,8 +11,10 @@ pub(crate) mod terminal_state;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use gpui::{App, Context, FocusHandle, IntoElement, KeyDownEvent, Render, Window};
-use lattice_deck_model::{ShellFrame, ShellInput, ShellSurface, ViewerInput};
+use gpui::{App, Context, FocusHandle, IntoElement, KeyDownEvent, Keystroke, Render, Window};
+use lattice_deck_model::{
+    AppPickerTarget, ChromeInput, ShellFrame, ShellInput, ShellSurface, ViewerInput,
+};
 use lattice_input_events::InputEvent;
 use lattice_workspace::InstanceId;
 
@@ -22,6 +24,7 @@ use add_worker::AddWorkerView;
 use app_picker::AppPickerView;
 use draft::{DraftEdit, edit_draft};
 use project_create::ProjectCreateView;
+use terminal_input::{ChromeChord, chrome_chord};
 use terminal_state::TerminalStates;
 
 /// Host verdict on one emitted input.
@@ -71,6 +74,7 @@ pub struct DeckView {
     app_picker_restore_focus: bool,
     last_focused_terminal: Option<String>,
     initial_focus_done: bool,
+    sidebar_collapsed: bool,
 }
 
 impl DeckView {
@@ -90,6 +94,7 @@ impl DeckView {
             app_picker_restore_focus: false,
             last_focused_terminal: None,
             initial_focus_done: false,
+            sidebar_collapsed: false,
         }
     }
 
@@ -144,6 +149,80 @@ impl DeckView {
         }
     }
 
+    /// Dispatches one IN-1 chrome chord; returns `true` when matched.
+    pub(crate) fn dispatch_chrome_chord(
+        &mut self,
+        keystroke: &Keystroke,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let macos = cx.platform_info().is_mac();
+        let Some(chord) = chrome_chord(keystroke, macos) else {
+            return false;
+        };
+        match chord {
+            ChromeChord::ToggleSidebar => {
+                self.sidebar_collapsed = !self.sidebar_collapsed;
+                cx.notify();
+            }
+            ChromeChord::SelectWorkerSlot(index) => {
+                if let Some(entry) = self.frame.workers().get(index) {
+                    let _delivery = self.emit(
+                        ShellInput::Chrome(ChromeInput::SelectWorker(entry.id().clone())),
+                        cx,
+                    );
+                }
+            }
+            ChromeChord::NewTab => {
+                if let Some(session) = self.frame.workspace().selected_session() {
+                    let _delivery = self.emit(
+                        ShellInput::Chrome(ChromeInput::OpenAppPicker(AppPickerTarget::new_tab(
+                            session.id().to_owned(),
+                        ))),
+                        cx,
+                    );
+                }
+            }
+            ChromeChord::FocusPrevPane | ChromeChord::FocusNextPane => {
+                self.cycle_pane_focus(chord == ChromeChord::FocusNextPane, cx);
+            }
+            ChromeChord::CommandPalette
+            | ChromeChord::Settings
+            | ChromeChord::SplitRight
+            | ChromeChord::SplitDown
+            | ChromeChord::ClosePane
+            | ChromeChord::ForceKillTab
+            | ChromeChord::ZoomPane => {}
+        }
+        true
+    }
+
+    fn cycle_pane_focus(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let Some(session) = self.frame.workspace().selected_session() else {
+            return;
+        };
+        let Some(tab) = session.tabs().iter().find(|tab| tab.active()) else {
+            return;
+        };
+        let placements = tab.placements();
+        if placements.len() <= 1 {
+            return;
+        }
+        let current = placements
+            .iter()
+            .position(|placement| placement.focused())
+            .unwrap_or(0);
+        let next = if forward {
+            (current + 1) % placements.len()
+        } else {
+            (current + placements.len() - 1) % placements.len()
+        };
+        let placement_id = placements[next].id().to_owned();
+        let _delivery = self.emit(
+            ShellInput::Chrome(ChromeInput::FocusPlacement { placement_id }),
+            cx,
+        );
+    }
+
     /// Device-local focus scope for tests.
     #[cfg(test)]
     pub(crate) fn focused_scope(&self, window: &Window) -> Option<String> {
@@ -168,6 +247,7 @@ impl Render for DeckView {
             &self.frame,
             &mut render::Ui {
                 inputs: &mut self.inputs,
+                sidebar_collapsed: self.sidebar_collapsed,
                 window,
                 cx,
             },

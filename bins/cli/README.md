@@ -14,7 +14,11 @@ lattice [--data-dir <path>] node probe --relay <socket-addr> --peer <peer-id> st
 lattice [--data-dir <path>] node probe --relay <socket-addr> --peer <peer-id> echo <text>
 lattice [--data-dir <path>] node probe --relay <socket-addr> --peer <peer-id> stream <count> <chunk-len>
 lattice [--data-dir <path>] node probe --relay <socket-addr> --peer <peer-id> channel <count>
+lattice --help
+lattice --version
 ```
+
+When `--data-dir` is omitted, commands that read or write node state default to `$LATTICE_DATA_DIR`, then the platform data directory (PAIR-15).
 
 Successful probes print exactly the single result lines specified by `docs/specs/operations/03-dev-cli.md`. `relay run` and `node run` print nothing while serving. `pair add` prints a restart-required warning after the atomic config write.
 

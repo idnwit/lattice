@@ -8,7 +8,7 @@ Abstract: the development CLI is a test harness, not a product node or service m
 
 ## Commands
 
-Every command accepts the global `--data-dir <path>` before the subcommand; precedence and exact-path semantics are PAIR-15.
+Every command accepts the global `--data-dir <path>` before the subcommand; precedence and exact-path semantics are PAIR-15 (omitted `--data-dir` defaults to `$LATTICE_DATA_DIR`, then the platform path). `--help` and `--version` print usage or version output and exit zero.
 
 | Command | Effect |
 |---|---|

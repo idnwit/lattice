@@ -12,6 +12,7 @@ Abstract: `lattice-relay` is the product relay binary named in the install table
 |---|---|
 | `lattice-relay --listen <socket-addr> [--log-dir <path>]` | serves the relay until a stop signal or a fatal failure |
 | `lattice-relay --version` | prints `lattice-relay <build version>` per IU-13 and exits zero |
+| `lattice-relay --help` | prints usage help and exits zero |
 
 - RB-1: `<socket-addr>` follows DCLI-1 of [03-dev-cli.md](03-dev-cli.md): an IP-literal UDP socket address with a nonzero port.
 - RB-2: `--listen` is required.

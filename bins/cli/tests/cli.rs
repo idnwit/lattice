@@ -330,3 +330,23 @@ fn two_node_probe_status_echo_stream_and_channel_end_to_end() {
         assert!(output.stderr.is_empty(), "case=probe_stderr_{verb:?}");
     }
 }
+
+#[test]
+fn help_and_version_exit_zero_with_stdout() {
+    let version = ok(&strings(&["--version"]));
+    assert_eq!(
+        String::from_utf8(version.stdout).expect("utf8"),
+        format!("lattice {}\n", env!("CARGO_PKG_VERSION")),
+        "case=version_stdout"
+    );
+    assert!(version.stderr.is_empty(), "case=version_stderr");
+
+    let help = ok(&strings(&["--help"]));
+    assert!(
+        String::from_utf8(help.stdout)
+            .expect("utf8")
+            .contains("--data-dir"),
+        "case=help_stdout"
+    );
+    assert!(help.stderr.is_empty(), "case=help_stderr");
+}

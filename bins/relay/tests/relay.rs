@@ -170,7 +170,7 @@ fn wait_for_file_line(path: &Path, want: &str) -> String {
 }
 
 #[test]
-fn version_prints_the_build_version_and_exits_zero() {
+fn version_and_help_print_and_exit_zero() {
     let output = run(&["--version"]);
     assert!(output.status.success(), "case=exit_zero");
     let want = format!("lattice-relay {}\n", env!("CARGO_PKG_VERSION"));
@@ -180,6 +180,16 @@ fn version_prints_the_build_version_and_exits_zero() {
         "case=iu_13"
     );
     assert!(output.stderr.is_empty(), "case=no_stderr");
+
+    let help = run(&["--help"]);
+    assert!(help.status.success(), "case=help_exit_zero");
+    assert!(
+        String::from_utf8(help.stdout)
+            .expect("utf8")
+            .contains("--listen"),
+        "case=help_stdout"
+    );
+    assert!(help.stderr.is_empty(), "case=help_no_stderr");
 }
 
 #[test]

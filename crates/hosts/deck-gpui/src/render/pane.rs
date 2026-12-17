@@ -4,12 +4,13 @@ use gpui::{
     ClickEvent, Div, InteractiveElement, ParentElement, Stateful, StatefulInteractiveElement,
     Styled, div, prelude::FluentBuilder as _, px, transparent_black,
 };
-use lattice_deck_model::{ChromeInput, ShellInput, ShellSurface};
+use lattice_deck_model::{ChromeInput, LinkMark, ShellInput, ShellSurface};
 
-use crate::describe::glyph::alert_glyph;
+use crate::describe::glyph::{alert_glyph, link_glyph};
 use crate::describe::notice::NoticeDesc;
 use crate::describe::pane::{HeaderDesc, PaneBody, PaneBorder, PaneDesc};
 use crate::render::Ui;
+use crate::render::button::{ButtonVariant, styled_button};
 use crate::render::style::{HAIRLINE, body, element_id, glyph, hrow, meta};
 use crate::render::tree::{SurfaceTarget, pane_surface, surface_name};
 use crate::tokens::{color, focus, opacity, radius, row, space};
@@ -18,26 +19,13 @@ use crate::tokens::{color, focus, opacity, radius, row, space};
 ///
 /// The `focus.pane` ring sits inside the pane border, so a state border never
 /// hides it (components.md › Pane header).
-pub(crate) fn pane(desc: &PaneDesc, ui: &mut Ui) -> Stateful<Div> {
+pub(crate) fn pane(desc: &PaneDesc, worker_title: &str, ui: &mut Ui) -> Stateful<Div> {
     let selector = format!("pane:{}", desc.id);
     let target = SurfaceTarget {
         instance: desc.instance.clone(),
         surface: ShellSurface::Main,
         placement: Some(desc.id.clone()),
         focused: desc.focused,
-    };
-    let content = div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h(px(0.0))
-        .p(px(space::SP_3))
-        .when(desc.dimmed, |content| {
-            content.opacity(opacity::DISABLED_OPACITY)
-        });
-    let content = match &desc.body {
-        PaneBody::Tree(nodes) => content.child(pane_surface(nodes, &target, ui)),
-        PaneBody::Placeholder { title, detail } => content.child(empty_state(title, detail)),
     };
     let ring = div()
         .flex()
@@ -47,13 +35,19 @@ pub(crate) fn pane(desc: &PaneDesc, ui: &mut Ui) -> Stateful<Div> {
         .border(px(focus::PANE_WIDTH))
         .border_color(transparent_black())
         .when(desc.focused, |ring| ring.border_color(color::ACCENT))
-        .child(header(&desc.id, &desc.header, desc.focused, ui))
+        .child(header(
+            &desc.id,
+            worker_title,
+            &desc.header,
+            desc.focused,
+            ui,
+        ))
         .children(
             desc.notice
                 .as_ref()
                 .map(|desc| notice(desc, ShellSurface::Main, ui)),
         )
-        .child(content);
+        .child(pane_body(desc, &target, ui));
     div()
         .id(element_id(selector.clone()))
         .debug_selector(|| selector)
@@ -72,14 +66,56 @@ pub(crate) fn pane(desc: &PaneDesc, ui: &mut Ui) -> Stateful<Div> {
         .child(ring)
 }
 
-/// Header: content state, title, pane id, stale link, and short instance id.
+fn pane_body(desc: &PaneDesc, target: &SurfaceTarget, ui: &mut Ui) -> Stateful<Div> {
+    let body_selector = format!("pane-body:{}", desc.id);
+    let focus_body = ShellInput::Chrome(ChromeInput::FocusPlacement {
+        placement_id: desc.id.clone(),
+    });
+    let content = div()
+        .id(element_id(body_selector.clone()))
+        .debug_selector(move || body_selector.clone())
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h(px(0.0))
+        .p(px(space::SP_3))
+        .when(desc.dimmed, |content| {
+            content.opacity(opacity::DISABLED_OPACITY)
+        })
+        .when(!desc.focused, |content| {
+            content.on_click(ui.cx.listener(move |view, _: &ClickEvent, _, cx| {
+                let _delivery = view.emit(focus_body.clone(), cx);
+            }))
+        });
+    match &desc.body {
+        PaneBody::Tree(nodes) => content.child(pane_surface(nodes, target, ui)),
+        PaneBody::Placeholder { title, detail } => content.child(empty_state(title, detail)),
+    }
+}
+
+/// Header: state glyph, worker/app title, pane id, and stale link badge.
 /// Pressing it focuses the placement.
-fn header(id: &str, header: &HeaderDesc, focused: bool, ui: &mut Ui) -> Stateful<Div> {
+fn header(
+    id: &str,
+    worker_title: &str,
+    header: &HeaderDesc,
+    focused: bool,
+    ui: &mut Ui,
+) -> Stateful<Div> {
     let selector = format!("header:{id}");
     let focus = ShellInput::Chrome(ChromeInput::FocusPlacement {
         placement_id: id.to_owned(),
     });
     let title_hue = if focused { color::FG } else { color::FG_MUTED };
+    let state_glyph = header
+        .state
+        .or_else(|| header.link.map(|(mark, _)| mark))
+        .unwrap_or_else(|| link_glyph(LinkMark::FilledDot));
+    let label = if worker_title.is_empty() {
+        header.title.clone()
+    } else {
+        format!("{worker_title} · {}", header.title)
+    };
     hrow(space::SP_2)
         .id(element_id(selector.clone()))
         .debug_selector(|| selector)
@@ -95,8 +131,8 @@ fn header(id: &str, header: &HeaderDesc, focused: bool, ui: &mut Ui) -> Stateful
             // Focus is device-local chrome; the model accepts or ignores it.
             let _delivery = view.emit(focus.clone(), cx);
         }))
-        .children(header.state.map(glyph))
-        .child(meta(header.title.clone()).text_color(title_hue))
+        .child(glyph(state_glyph))
+        .child(meta(label).text_color(title_hue))
         .child(meta(id.to_owned()))
         .child(div().flex_1())
         .children(header.link.map(|(mark, label)| {
@@ -104,7 +140,6 @@ fn header(id: &str, header: &HeaderDesc, focused: bool, ui: &mut Ui) -> Stateful
                 .child(glyph(mark))
                 .child(meta(label).text_color(color::FG_MUTED))
         }))
-        .child(meta(header.instance.clone()))
 }
 
 /// Not-delivered notice with `Dismiss` (FB-9, FB-13).
@@ -136,17 +171,18 @@ pub(crate) fn notice(desc: &NoticeDesc, surface_kind: ShellSurface, ui: &mut Ui)
                 .truncate(),
         )
         .child(
-            div()
-                .flex_none()
-                .id(element_id(selector.clone()))
-                .debug_selector(|| selector)
-                .px(px(space::SP_2))
-                .cursor_pointer()
-                .on_click(ui.cx.listener(move |view, _: &ClickEvent, _, cx| {
-                    // Dismissal is device-local chrome; it has no delivery to surface.
-                    let _delivery = view.emit(dismiss.clone(), cx);
-                }))
-                .child(body("Dismiss", color::FG_MUTED)),
+            styled_button(
+                selector,
+                "Dismiss",
+                ButtonVariant::Ghost,
+                row::ROW_SM,
+                true,
+                ui,
+            )
+            .on_click(ui.cx.listener(move |view, _: &ClickEvent, _, cx| {
+                // Dismissal is device-local chrome; it has no delivery to surface.
+                let _delivery = view.emit(dismiss.clone(), cx);
+            })),
         )
 }
 

@@ -75,6 +75,8 @@ const TAB_EMPTY_DETAIL: &str = "Open an app in this pane";
 pub(crate) struct Ui<'a, 'c> {
     /// Drafts and focus handles.
     pub(crate) inputs: &'a mut Inputs,
+    /// Whether the worker-scoped sidebar is collapsed (`⌘B`).
+    pub(crate) sidebar_collapsed: bool,
     /// Window, for focus queries.
     pub(crate) window: &'a Window,
     /// View context, for listeners and focus handles.
@@ -97,10 +99,13 @@ pub(crate) fn shell(frame: &ShellFrame, ui: &mut Ui) -> Stateful<Div> {
         .flex_1()
         .min_h(px(0.0))
         .child(rail(frame.workers(), ui))
-        .child(projects::worker_panel(frame, WORKER_PANEL_WIDTH, ui))
+        .when(!ui.sidebar_collapsed, |middle| {
+            middle.child(projects::worker_panel(frame, WORKER_PANEL_WIDTH, ui))
+        })
         .child(workspace(
             frame.workspace(),
             active_worker.as_ref(),
+            frame.title_bar().worker_title(),
             frame.workers().is_empty(),
             ui,
         ));
@@ -128,7 +133,7 @@ pub(crate) fn shell(frame: &ShellFrame, ui: &mut Ui) -> Stateful<Div> {
         .on_key_down(ui.cx.listener(|view, event: &KeyDownEvent, window, cx| {
             view.key_down_shell(event, window, cx);
         }))
-        .child(title_bar(frame.title_bar()))
+        .child(title_bar(frame.title_bar(), ui))
         .child(middle)
         .child(status_bar(frame.title_bar(), frame.status_bar(), ui))
         .children(add_worker::overlay(frame.add_worker(), frame.workers(), ui))
@@ -166,6 +171,7 @@ fn first_run(ui: &mut Ui) -> Div {
 fn workspace(
     workspace: &WorkspaceFrame,
     active_worker: Option<&WorkerId>,
+    worker_title: &str,
     first_run_state: bool,
     ui: &mut Ui,
 ) -> Div {
@@ -197,7 +203,7 @@ fn workspace(
     };
     region
         .child(tab_bar(session, worker, ui))
-        .child(active_tab_panes(tab, ui))
+        .child(active_tab_panes(tab, worker_title, ui))
 }
 
 /// WS-52 empty-session state with the WS-53 `Open app` action (AP-32).
@@ -348,7 +354,7 @@ fn tab_row(tab: &TabFrame, worker: &WorkerId, ui: &mut Ui) -> Stateful<Div> {
 ///
 /// A tab with zero placements shows the WS-9 empty state whose
 /// `Open in this pane` action targets that existing tab (AP-15).
-fn active_tab_panes(tab: &TabFrame, ui: &mut Ui) -> Div {
+fn active_tab_panes(tab: &TabFrame, worker_title: &str, ui: &mut Ui) -> Div {
     let mut panes = div().flex().flex_row().flex_1().min_h(px(0.0));
     if tab.placements().is_empty() {
         let open = ShellInput::Chrome(ChromeInput::OpenAppPicker(AppPickerTarget::existing_tab(
@@ -377,7 +383,7 @@ fn active_tab_panes(tab: &TabFrame, ui: &mut Ui) -> Div {
         );
     }
     for placement in tab.placements() {
-        panes = panes.child(pane(&describe_pane(placement), ui));
+        panes = panes.child(pane(&describe_pane(placement), worker_title, ui));
     }
     panes
 }

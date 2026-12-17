@@ -24,8 +24,9 @@ sequenceDiagram
 |---|---|
 | `latticed [--data-dir <path>] run --bind <socket-addr>` | serves the worker until a stop signal or a fatal failure |
 | `latticed --version` | prints `latticed <build version>` per IU-13 and exits zero |
+| `latticed --help` | prints usage help and exits zero |
 
-- LD-1: The data dir resolves per PAIR-15 of [../core/07-pairing-config.md](../core/07-pairing-config.md).
+- LD-1: The data dir resolves per PAIR-15 of [../core/07-pairing-config.md](../core/07-pairing-config.md); `--data-dir` takes precedence, defaulting to `$LATTICE_DATA_DIR` then the platform path.
 - LD-2: `--bind` is required and follows DCLI-1 and DCLI-4 of [03-dev-cli.md](03-dev-cli.md).
 - LD-3: `latticed run` requires an existing valid config whose `[node] role` is `"worker"`.
 - LD-4: The relay endpoint comes only from `[relay] addr`, and `latticed` has no `--relay` flag.

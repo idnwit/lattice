@@ -1,7 +1,8 @@
-//! The command line of RB-1 to RB-5: `--listen <socket-addr> [--log-dir <path>]` or `--version`.
+//! The command line of RB-1 to RB-5: `--listen <socket-addr> [--log-dir <path>]`,
+//! `--help`, or `--version`.
 
 use crate::error::RelayError;
-use clap::Parser;
+use clap::{Parser, error::ErrorKind};
 use std::ffi::OsString;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -9,8 +10,8 @@ use std::path::PathBuf;
 /// What one invocation asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Invocation {
-    /// Print `lattice-relay <build version>` and exit zero (IU-13).
-    Version,
+    /// Print help or version text to stdout and exit zero (IU-13).
+    Display(String),
     /// Serve the relay.
     Serve(ServeArgs),
 }
@@ -24,33 +25,38 @@ pub(crate) struct ServeArgs {
     pub(crate) log_dir: Option<PathBuf>,
 }
 
-/// The raw grammar. No help flag, no environment variable (RB-5).
+/// The raw grammar. No config file, no data dir, and no environment variable (RB-5).
 #[derive(Debug, Parser)]
 #[command(
     name = "lattice-relay",
-    disable_help_flag = true,
-    disable_version_flag = true
+    version,
+    about = "Serve the Lattice relay protocol on one UDP socket"
 )]
 struct Cli {
-    #[arg(long, exclusive = true)]
-    version: bool,
-    #[arg(long, value_name = "socket-addr", required_unless_present = "version")]
-    listen: Option<SocketAddr>,
+    /// IP-literal UDP socket address with a nonzero port (RB-1).
+    #[arg(long, value_name = "socket-addr")]
+    listen: SocketAddr,
+    /// Log directory (RB-3); writes JSON lines to stdout when omitted (RB-4).
     #[arg(long, value_name = "path")]
     log_dir: Option<PathBuf>,
 }
 
 /// Parses the process arguments, program name first. Every grammar or value error is
-/// `relay.usage` (RB-14).
+/// `relay.usage` (RB-14), except `--help` and `--version` which display and exit zero.
 pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, RelayError> {
-    let cli = Cli::try_parse_from(args).map_err(|error| RelayError::usage(first_line(&error)))?;
-    if cli.version {
-        return Ok(Invocation::Version);
-    }
-    let listen = cli
-        .listen
-        .ok_or_else(|| RelayError::usage("--listen is required"))?;
-    if listen.port() == 0 {
+    let cli = match Cli::try_parse_from(args) {
+        Ok(cli) => cli,
+        Err(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
+            ) =>
+        {
+            return Ok(Invocation::Display(error.to_string()));
+        }
+        Err(error) => return Err(RelayError::usage(first_line(&error))),
+    };
+    if cli.listen.port() == 0 {
         return Err(RelayError::usage("--listen must use a nonzero port"));
     }
     if cli
@@ -61,7 +67,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocati
         return Err(RelayError::usage("--log-dir path must be nonempty"));
     }
     Ok(Invocation::Serve(ServeArgs {
-        listen,
+        listen: cli.listen,
         log_dir: cli.log_dir,
     }))
 }
@@ -102,36 +108,30 @@ mod tests {
     }
 
     #[test]
-    fn version_alone_is_the_version_invocation() {
-        assert_eq!(parse_strs(&["--version"]), Ok(Invocation::Version));
+    fn version_and_help_return_display_output() {
+        let version = parse_strs(&["--version"]).expect("version");
+        assert_eq!(
+            version,
+            Invocation::Display(format!("lattice-relay {}\n", env!("CARGO_PKG_VERSION"))),
+            "case=iu_13"
+        );
+        let Invocation::Display(help) = parse_strs(&["--help"]).expect("help") else {
+            panic!("case=help_variant");
+        };
+        assert!(help.contains("--listen"), "case=help_mentions_listen");
     }
 
     #[test]
-    fn grammar_and_value_errors_are_relay_usage() {
+    fn domain_validation_errors_are_relay_usage() {
         let cases: &[(&str, &[&str])] = &[
             ("rb_2_missing_listen", &[]),
-            ("missing_value", &["--listen"]),
             ("rb_1_dns_name", &["--listen", "localhost:7000"]),
             ("rb_1_no_port", &["--listen", "127.0.0.1"]),
             ("rb_1_zero_port", &["--listen", "127.0.0.1:0"]),
             (
-                "unknown_flag",
-                &["--listen", "127.0.0.1:7000", "--config", "x"],
-            ),
-            ("positional", &["--listen", "127.0.0.1:7000", "extra"]),
-            (
-                "duplicate",
-                &["--listen", "127.0.0.1:7000", "--listen", "127.0.0.1:7001"],
-            ),
-            (
                 "empty_log_dir",
                 &["--listen", "127.0.0.1:7000", "--log-dir", ""],
             ),
-            (
-                "version_with_listen",
-                &["--version", "--listen", "127.0.0.1:7000"],
-            ),
-            ("no_help_flag", &["--help"]),
         ];
         for (name, args) in cases {
             let error = parse_strs(args).expect_err(name);

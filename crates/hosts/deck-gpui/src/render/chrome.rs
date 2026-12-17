@@ -1,7 +1,7 @@
 //! Frame chrome: title bar, worker rail, panels, and status bar.
 
 use gpui::{
-    ClickEvent, Div, InteractiveElement, ParentElement, Stateful, StatefulInteractiveElement,
+    ClickEvent, Div, InteractiveElement, ParentElement, Role, Stateful, StatefulInteractiveElement,
     Styled, div, prelude::FluentBuilder as _, px,
 };
 use lattice_deck_model::{
@@ -12,35 +12,92 @@ use crate::describe::glyph::link_glyph;
 use crate::describe::notice::NoticeDesc;
 use crate::describe::tree::describe_tree;
 use crate::render::Ui;
+use crate::render::button::{ButtonVariant, styled_button};
 use crate::render::pane::notice;
 use crate::render::style::{
     HAIRLINE, body, element_id, focus_ring, glyph, hrow, label, meta, typed,
 };
 use crate::render::tree::{SurfaceTarget, surface};
-use crate::tokens::{color, focus, radius, row, space, typo};
+use crate::tokens::{color, focus, opacity, radius, row, space, typo};
 
 /// Focus scope and debug selector of the rail `+` entry.
 pub(crate) const ADD_WORKER_OPEN_SCOPE: &str = "chrome:add-worker-open";
+/// Focus scope and debug selector of the title-bar `Add worker` action.
+pub(crate) const TITLE_ADD_WORKER_SCOPE: &str = "chrome:title-add-worker";
+/// Focus scope and debug selector of the title-bar `⌘K` search entry.
+pub(crate) const COMMAND_PALETTE_OPEN_SCOPE: &str = "chrome:command-palette-open";
+/// Focus scope and debug selector of the rail all-workers `∗` entry.
+pub(crate) const ALL_WORKERS_SCOPE: &str = "worker:all";
+/// Focus scope and debug selector of the rail Settings (`gear`) button.
+pub(crate) const SETTINGS_OPEN_SCOPE: &str = "chrome:settings-open";
+/// Title bar height in points (`patterns.md` 36px = `row/md + sp/1`).
+const TITLE_BAR_HEIGHT: f32 = row::ROW_MD + space::SP_1;
 
-/// Title bar: global identity and the active worker's link (FR-20 region map).
-pub(crate) fn title_bar(title: &TitleBarFrame) -> Div {
-    hrow(space::SP_3)
-        .flex_none()
-        .h(px(row::ROW_MD))
-        .px(px(space::SP_3))
-        .bg(color::BG_1)
-        .border_b(px(HAIRLINE))
-        .border_color(color::LINE)
-        // TBD: which identity copy does the title bar show? `lattice` and
-        // `/ <worker>` are interim copy carried over from `lattice-deck-ui`.
-        .child(typed("lattice", typo::MONO_UI, color::FG))
-        .child(meta(format!("/ {}", title.worker_title())))
-        .child(div().flex_1())
+/// Title bar: global identity, centered `⌘K` search, sync/link state, and global `Add worker`.
+pub(crate) fn title_bar(title: &TitleBarFrame, ui: &mut Ui) -> Div {
+    let open_add_worker = ShellInput::Chrome(ChromeInput::OpenAddWorker);
+    let add_worker_btn = styled_button(
+        TITLE_ADD_WORKER_SCOPE,
+        "Add worker",
+        ButtonVariant::Secondary,
+        row::ROW_SM,
+        true,
+        ui,
+    )
+    .on_click(ui.cx.listener(move |view, _: &ClickEvent, _, cx| {
+        let _delivery = view.emit(open_add_worker.clone(), cx);
+    }));
+    let left = div()
+        .flex()
+        .flex_row()
+        .flex_1()
+        .items_center()
+        .min_w(px(0.0))
+        .child(typed("lattice", typo::HEADING, color::FG));
+    let right = div()
+        .flex()
+        .flex_row()
+        .flex_1()
+        .items_center()
+        .justify_end()
+        .gap(px(space::SP_3))
+        .min_w(px(0.0))
         .children(title.link().map(|link| {
             hrow(space::SP_2)
                 .child(glyph(link_glyph(link.mark())))
                 .child(meta(link.label()).text_color(color::FG_MUTED))
         }))
+        .child(add_worker_btn);
+    hrow(space::SP_3)
+        .flex_none()
+        .h(px(TITLE_BAR_HEIGHT))
+        .px(px(space::SP_3))
+        .bg(color::BG_1)
+        .border_b(px(HAIRLINE))
+        .border_color(color::LINE)
+        .child(left)
+        .child(command_palette_entry(ui))
+        .child(right)
+}
+
+/// Centered `⌘K search` entry in the global title bar (`patterns.md`).
+/// TBD: wire `ChromeInput::OpenCommandPalette` once `lattice-deck-model` supports it.
+fn command_palette_entry(_ui: &mut Ui) -> Stateful<Div> {
+    hrow(space::SP_2)
+        .id(element_id(COMMAND_PALETTE_OPEN_SCOPE))
+        .debug_selector(|| COMMAND_PALETTE_OPEN_SCOPE.to_string())
+        .role(Role::Button)
+        .aria_label("Search commands (not yet available)")
+        .flex_none()
+        .h(px(row::ROW_SM))
+        .px(px(space::SP_3))
+        .rounded(px(radius::R_3))
+        .bg(color::BG_2)
+        .border(px(HAIRLINE))
+        .border_color(color::LINE_STRONG)
+        .opacity(opacity::DISABLED_OPACITY)
+        .child(typed("⌘K", typo::MONO_META, color::FG_MUTED))
+        .child(meta("search"))
 }
 
 /// Status bar: always visible (FR-20); link glyph, FB status copy, fragments.
@@ -58,8 +115,7 @@ pub(crate) fn status_bar(
         .border_t(px(HAIRLINE))
         .border_color(color::LINE)
         .children(title.link().map(|link| glyph(link_glyph(link.mark()))))
-        .child(meta(title.status_copy().unwrap_or_default()))
-        .child(meta(fragment_count(fragments.len())))
+        .children(title.status_copy().map(meta))
         .child(div().flex_1())
         .children(
             fragments
@@ -68,7 +124,7 @@ pub(crate) fn status_bar(
         )
 }
 
-/// Worker rail: one entry per worker; the active one carries the selected look (FR-3).
+/// Worker rail: `∗` (all-workers) at top, worker entries, `+`, bottom divider + Settings.
 pub(crate) fn rail(workers: &[WorkerRailEntry], ui: &mut Ui) -> Div {
     div()
         .flex()
@@ -81,8 +137,58 @@ pub(crate) fn rail(workers: &[WorkerRailEntry], ui: &mut Ui) -> Div {
         .bg(color::BG_1)
         .border_r(px(HAIRLINE))
         .border_color(color::LINE)
+        .child(all_workers_entry(ui))
         .children(workers.iter().map(|entry| rail_entry(entry, ui)))
         .child(add_worker_entry(ui))
+        .child(div().flex_1())
+        .child(
+            div()
+                .flex_none()
+                .w(px(space::SP_6))
+                .h(px(HAIRLINE))
+                .bg(color::LINE),
+        )
+        .child(settings_entry(ui))
+}
+
+/// Rail `∗` (all-workers) entry at the top of the worker rail (`components.md`).
+/// Rail `∗` (all workers) entry (`00-frame.md`).
+/// TBD: wire `ChromeInput::SelectAllWorkers` once `lattice-deck-model` supports it.
+fn all_workers_entry(_ui: &mut Ui) -> Stateful<Div> {
+    div()
+        .id(element_id(ALL_WORKERS_SCOPE))
+        .debug_selector(|| ALL_WORKERS_SCOPE.to_string())
+        .role(Role::Button)
+        .aria_label("All workers (not yet available)")
+        .flex()
+        .flex_none()
+        .size(px(row::ROW_KEY))
+        .items_center()
+        .justify_center()
+        .rounded(px(radius::R_6))
+        .border(px(HAIRLINE))
+        .border_color(color::LINE)
+        .bg(color::BG_1)
+        .opacity(opacity::DISABLED_OPACITY)
+        .child(body("∗", color::FG_MUTED))
+}
+
+/// Rail Settings (`gear`) button pinned to the bottom (`components.md`).
+/// TBD: wire `ChromeInput::OpenSettings` once `lattice-deck-model` supports it.
+fn settings_entry(_ui: &mut Ui) -> Stateful<Div> {
+    div()
+        .id(element_id(SETTINGS_OPEN_SCOPE))
+        .debug_selector(|| SETTINGS_OPEN_SCOPE.to_string())
+        .role(Role::Button)
+        .aria_label("Settings (not yet available)")
+        .flex()
+        .flex_none()
+        .size(px(row::ROW_KEY))
+        .items_center()
+        .justify_center()
+        .rounded(px(radius::R_6))
+        .opacity(opacity::DISABLED_OPACITY)
+        .child(body("⚙", color::FG_MUTED))
 }
 
 /// Rail `+` entry: opens the add-worker paste dialog (AW-2, FR-30).
@@ -92,6 +198,7 @@ fn add_worker_entry(ui: &mut Ui) -> Stateful<Div> {
     div()
         .id(element_id(ADD_WORKER_OPEN_SCOPE))
         .debug_selector(|| ADD_WORKER_OPEN_SCOPE.to_string())
+        .role(Role::Button)
         .track_focus(&focus)
         .focus(focus_ring)
         .aria_label("Add worker")
@@ -115,11 +222,18 @@ fn add_worker_entry(ui: &mut Ui) -> Stateful<Div> {
 /// `line/strong`, and the `focus/row`-wide left bar in `fg/muted`.
 fn rail_entry(entry: &WorkerRailEntry, ui: &mut Ui) -> Stateful<Div> {
     let selector = format!("worker:{}", entry.id().as_str());
+    let scope = format!("chrome:worker:{}", entry.id().as_str());
+    let focus = ui.inputs.tab_stop_handle(&scope, ui.cx);
     let select = ShellInput::Chrome(ChromeInput::SelectWorker(entry.id().clone()));
     let selected = entry.active();
     div()
         .id(element_id(selector.clone()))
         .debug_selector(|| selector)
+        .role(Role::Button)
+        .aria_label(entry.title().to_owned())
+        .aria_selected(selected)
+        .track_focus(&focus)
+        .focus(focus_ring)
         .relative()
         .flex()
         .flex_col()
@@ -223,25 +337,24 @@ pub(crate) fn extension_fragment(
         .child(surface(&nodes, &target, ui))
 }
 
-/// Rail monogram: the first character of the title, uppercased.
-///
-/// TBD: components.md shows 2-letter monograms (`B1`, `MM`) but no rule
-/// derives them from a worker title.
+/// Rail monogram: up to 2 uppercased characters from the worker title (`B1`, `G2`, `MM`).
 pub(crate) fn monogram(title: &str) -> String {
-    title
-        .chars()
-        .next()
-        .map_or_else(|| "?".to_owned(), |first| first.to_uppercase().to_string())
-}
-
-/// `1 fragment`, `2 fragments`.
-///
-/// TBD: does the status bar show a fragment count, and with which copy? No
-/// spec owns it; it is interim copy carried over from `lattice-deck-ui`.
-pub(crate) fn fragment_count(count: usize) -> String {
-    match count {
-        1 => "1 fragment".to_owned(),
-        count => format!("{count} fragments"),
+    let parts: Vec<&str> = title
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .collect();
+    let chars: Vec<char> = match parts.as_slice() {
+        [first, second, ..] => [first.chars().next(), second.chars().next()]
+            .into_iter()
+            .flatten()
+            .collect(),
+        [single] => single.chars().take(2).collect(),
+        [] => Vec::new(),
+    };
+    if chars.is_empty() {
+        "?".to_owned()
+    } else {
+        chars.into_iter().flat_map(char::to_uppercase).collect()
     }
 }
 
@@ -250,15 +363,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fragment_count_is_singular_only_for_one() {
-        assert_eq!(fragment_count(0), "0 fragments");
-        assert_eq!(fragment_count(1), "1 fragment");
-        assert_eq!(fragment_count(2), "2 fragments");
-    }
-
-    #[test]
-    fn monogram_is_the_uppercased_first_character() {
-        assert_eq!(monogram("b1"), "B");
+    fn monogram_supports_two_letter_monograms_and_fallback() {
+        assert_eq!(monogram("b1"), "B1");
+        assert_eq!(monogram("my-mac"), "MM");
+        assert_eq!(monogram("a"), "A");
         assert_eq!(monogram(""), "?");
     }
 }

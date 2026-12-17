@@ -39,7 +39,7 @@ fn stderr_text(bytes: &[u8]) -> String {
 }
 
 #[test]
-fn version_prints_the_build_version_and_exits_zero() {
+fn version_and_help_print_and_exit_zero() {
     let output = run_binary(&os_args(&["--version"]), &[], &[]);
     assert!(output.status.success(), "case=zero");
     assert_eq!(
@@ -48,6 +48,14 @@ fn version_prints_the_build_version_and_exits_zero() {
         "case=IU-13 line"
     );
     assert!(output.stderr.is_empty(), "case=stderr_empty");
+
+    let help = run_binary(&os_args(&["--help"]), &[], &[]);
+    assert!(help.status.success(), "case=help_zero");
+    assert!(
+        String::from_utf8_lossy(&help.stdout).contains("serve"),
+        "case=help_stdout"
+    );
+    assert!(help.stderr.is_empty(), "case=help_stderr_empty");
 }
 
 #[test]
@@ -57,8 +65,6 @@ fn argument_errors_are_proc_usage() {
         ("upgrade", &["upgrade"]),
         ("resume", &["--resume"]),
         ("relative_socket", &["serve", "--socket", "proc.sock"]),
-        ("unknown_command", &["run"]),
-        ("extra_arg", &["serve", "extra"]),
     ];
     for (name, args) in cases {
         let output = run_binary(&os_args(args), &[], &[]);

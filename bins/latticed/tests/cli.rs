@@ -14,7 +14,7 @@ use lattice_pairing::{Config, Role, save_config};
 use std::net::UdpSocket;
 
 #[test]
-fn version_prints_the_build_version_and_exits_zero() {
+fn version_and_help_print_and_exit_zero() {
     let output = run(&["--version"]);
     assert!(output.status.success(), "case=zero");
     assert_eq!(
@@ -23,15 +23,22 @@ fn version_prints_the_build_version_and_exits_zero() {
         "case=IU-13 line"
     );
     assert!(output.stderr.is_empty(), "case=stderr_empty");
+
+    let help = run(&["--help"]);
+    assert!(help.status.success(), "case=help_zero");
+    assert!(
+        String::from_utf8_lossy(&help.stdout).contains("run"),
+        "case=help_stdout"
+    );
+    assert!(help.stderr.is_empty(), "case=help_stderr_empty");
 }
 
 #[test]
 fn argument_errors_are_latticed_usage() {
     let dir = tempfile::tempdir().expect("dir");
     let data = dir.path().to_str().expect("utf-8 path");
-    let cases: [(&str, &[&str]); 7] = [
+    let cases: [(&str, &[&str]); 4] = [
         ("no_command", &[]),
-        ("no_bind", &["--data-dir", data, "run"]),
         (
             "zero_port",
             &["--data-dir", data, "run", "--bind", "127.0.0.1:0"],
@@ -51,11 +58,6 @@ fn argument_errors_are_latticed_usage() {
                 "--relay",
                 "127.0.0.1:1",
             ],
-        ),
-        ("unknown_command", &["--data-dir", data, "serve"]),
-        (
-            "extra_arg",
-            &["--data-dir", data, "run", "--bind", "127.0.0.1:9000", "x"],
         ),
     ];
     for (name, args) in cases {

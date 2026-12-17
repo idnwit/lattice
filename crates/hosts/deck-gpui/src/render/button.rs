@@ -1,24 +1,29 @@
 //! Token-backed button variants of `docs/design-system/components.md`.
 
 use gpui::{
-    Div, InteractiveElement, ParentElement, Role, Stateful, StatefulInteractiveElement, Styled,
-    div, px,
+    Div, InteractiveElement, ParentElement, Role, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, div, px,
 };
 
 use crate::render::Ui;
-use crate::render::style::{body_weight, element_id, focus_ring};
+use crate::render::style::{HAIRLINE, body_weight, element_id, focus_ring};
 use crate::tokens::{color, opacity, radius, space, typo};
 
-// TBD: components.md fixes the primary label weight at 600, but tokens.json
-// has no weight tokens besides the type styles. Keep the value here until the
-// design system owns it.
+// TBD: components.md fixes label weights at 600 (primary) and 500 (secondary),
+// but tokens.json has no weight tokens besides the type styles. Keep these
+// values here until the design system owns them.
 /// Primary button label weight (components.md › Button).
 const PRIMARY_WEIGHT: u16 = 600;
+/// Secondary button label weight (components.md › Button).
+const SECONDARY_WEIGHT: u16 = 500;
+
 /// Button variants of `docs/design-system/components.md`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ButtonVariant {
     /// Accent fill, accent ink text, one per surface.
     Primary,
+    /// Raised surface fill with `line/strong` border and primary text.
+    Secondary,
     /// Transparent fill with muted text.
     Ghost,
 }
@@ -30,19 +35,44 @@ pub(crate) enum ButtonVariant {
 /// caller attaches the click listener so the action can read device-local
 /// draft state.
 pub(crate) fn styled_button(
-    selector: &'static str,
-    text: &'static str,
+    selector: impl Into<SharedString>,
+    text: impl Into<SharedString>,
     variant: ButtonVariant,
     height: f32,
     enabled: bool,
     ui: &mut Ui,
 ) -> Stateful<Div> {
-    let focus = ui.inputs.tab_stop_handle(selector, ui.cx);
+    let selector: SharedString = selector.into();
+    styled_button_scoped(
+        selector.clone(),
+        selector,
+        text,
+        variant,
+        height,
+        enabled,
+        ui,
+    )
+}
+
+/// Shared button chrome with distinct focus `scope` and `selector` for tests.
+pub(crate) fn styled_button_scoped(
+    scope: impl Into<SharedString>,
+    selector: impl Into<SharedString>,
+    text: impl Into<SharedString>,
+    variant: ButtonVariant,
+    height: f32,
+    enabled: bool,
+    ui: &mut Ui,
+) -> Stateful<Div> {
+    let scope: SharedString = scope.into();
+    let selector: SharedString = selector.into();
+    let text: SharedString = text.into();
+    let focus = ui.inputs.tab_stop_handle(scope.as_ref(), ui.cx);
     let base = div()
-        .id(element_id(selector))
-        .debug_selector(|| selector.to_string())
+        .id(element_id(scope))
+        .debug_selector(move || selector.to_string())
         .role(Role::Button)
-        .aria_label(text)
+        .aria_label(text.clone())
         .flex_none()
         .h(px(height))
         .px(px(space::SP_3))
@@ -54,6 +84,12 @@ pub(crate) fn styled_button(
     let styled = match variant {
         // Primary keeps its fill on hover and press; it shows focus only.
         ButtonVariant::Primary => base.bg(color::ACCENT),
+        ButtonVariant::Secondary => base
+            .bg(color::BG_2)
+            .border(px(HAIRLINE))
+            .border_color(color::LINE_STRONG)
+            .hover(|style| style.bg(color::BG_3))
+            .active(|style| style.bg(color::BG_4)),
         ButtonVariant::Ghost => base
             .hover(|style| style.bg(color::BG_2))
             .active(|style| style.bg(color::BG_4)),
@@ -68,9 +104,10 @@ pub(crate) fn styled_button(
     }
 }
 
-fn button_label(text: &'static str, variant: ButtonVariant) -> Div {
+fn button_label(text: SharedString, variant: ButtonVariant) -> Div {
     match variant {
         ButtonVariant::Primary => body_weight(text, color::ACCENT_INK, PRIMARY_WEIGHT),
+        ButtonVariant::Secondary => body_weight(text, color::FG, SECONDARY_WEIGHT),
         ButtonVariant::Ghost => body_weight(text, color::FG_MUTED, typo::BODY.weight),
     }
 }

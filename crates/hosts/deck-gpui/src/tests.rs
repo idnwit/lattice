@@ -116,6 +116,19 @@ impl Harness {
             .update(move |window, app| view.read(app).focused_scope(window))
     }
 
+    fn tab_to(&mut self, scope: &str) {
+        for _ in 0..16 {
+            self.cx.simulate_keystrokes("tab");
+            if self.focused_scope().as_deref() == Some(scope) {
+                return;
+            }
+        }
+        panic!(
+            "tab did not reach {scope}; focused={:?}",
+            self.focused_scope()
+        );
+    }
+
     fn set_link(&mut self, link: LinkState) {
         let worker = worker();
         self.model.update(&mut self.cx, |model, _| {
@@ -628,7 +641,7 @@ fn keyboard_activates_the_dialog_close_chip() {
 #[test]
 fn keyboard_reaches_and_activates_add_worker_controls() {
     let mut harness = Harness::new(ready());
-    harness.cx.simulate_keystrokes("tab");
+    harness.tab_to(ADD_WORKER_OPEN_SCOPE);
     assert_eq!(
         harness.focused_scope().as_deref(),
         Some(ADD_WORKER_OPEN_SCOPE)
@@ -673,12 +686,12 @@ fn first_run_keyboard_path_opens_dialog_and_restores_focus() {
         model: DeckModel::default(),
     };
     let mut harness = Harness::new(fixture);
-    harness.cx.simulate_keystrokes("tab");
+    harness.tab_to(ADD_WORKER_OPEN_SCOPE);
     assert_eq!(
         harness.focused_scope().as_deref(),
         Some(ADD_WORKER_OPEN_SCOPE)
     );
-    harness.cx.simulate_keystrokes("tab");
+    harness.tab_to(FIRST_RUN_SCOPE);
     assert_eq!(harness.focused_scope().as_deref(), Some(FIRST_RUN_SCOPE));
     harness.press("enter");
     assert_eq!(harness.drain(), [chrome(ChromeInput::OpenAddWorker)]);
@@ -791,6 +804,56 @@ fn the_tools_panel_is_hidden_when_no_fragment_is_eligible() {
     let mut harness = Harness::new(fixture);
     assert!(harness.rendered("main:increment"));
     assert!(!harness.rendered("tools:tool-press"));
+}
+
+#[test]
+fn title_bar_and_rail_render_global_controls_and_pane_body_focuses() {
+    let mut harness = Harness::new(ready());
+    assert!(harness.rendered(crate::render::chrome::COMMAND_PALETTE_OPEN_SCOPE));
+    assert!(harness.rendered(crate::render::chrome::TITLE_ADD_WORKER_SCOPE));
+    assert!(harness.rendered(crate::render::chrome::ALL_WORKERS_SCOPE));
+    assert!(harness.rendered(crate::render::chrome::SETTINGS_OPEN_SCOPE));
+    harness.drain();
+
+    harness.click("pane-body:placement-0");
+    assert_eq!(
+        harness.drain(),
+        [chrome(ChromeInput::FocusPlacement {
+            placement_id: "placement-0".to_owned()
+        })]
+    );
+
+    harness.click(crate::render::chrome::TITLE_ADD_WORKER_SCOPE);
+    assert_eq!(harness.drain(), [chrome(ChromeInput::OpenAddWorker)]);
+}
+
+#[test]
+fn shell_chords_toggle_sidebar_and_select_worker() {
+    let mut harness = Harness::new(ready());
+    assert!(harness.rendered("chrome:projects-open"));
+    let toggle_sidebar = if cfg!(target_os = "macos") {
+        "cmd-b"
+    } else {
+        "ctrl-shift-b"
+    };
+    let select_worker = if cfg!(target_os = "macos") {
+        "cmd-1"
+    } else {
+        "ctrl-shift-1"
+    };
+    harness.drain();
+    harness.press(toggle_sidebar);
+    harness.cx.run_until_parked();
+    assert!(!harness.rendered("chrome:projects-open"));
+    harness.press(toggle_sidebar);
+    harness.cx.run_until_parked();
+    assert!(harness.rendered("chrome:projects-open"));
+
+    harness.press(select_worker);
+    assert_eq!(
+        harness.drain(),
+        [chrome(ChromeInput::SelectWorker(worker()))]
+    );
 }
 
 /// Fixture shown by the headless capture: a focused ready pane with a
