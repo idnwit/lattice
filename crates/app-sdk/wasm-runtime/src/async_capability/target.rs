@@ -148,6 +148,9 @@ fn split_host_port(target: &str) -> Result<(&str, &str), WasmRuntimeError> {
         let (host, after) = rest
             .split_once(']')
             .ok_or(WasmRuntimeError::InvalidCapabilityResource)?;
+        if std::net::Ipv6Addr::from_str(host).is_err() {
+            return Err(WasmRuntimeError::InvalidCapabilityResource);
+        }
         let port = after
             .strip_prefix(':')
             .ok_or(WasmRuntimeError::InvalidCapabilityResource)?;
