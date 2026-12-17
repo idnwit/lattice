@@ -36,7 +36,7 @@ Abstract: the compose stack is a manual agent UI lab: relay, worker, and a Linux
 
 - DC-8: The base image's glibc is at least the glibc of the host that built `target/`, so mounted binaries resolve their glibc symbols.
 - DC-9: The base image is configurable, and any image whose glibc is at least the build host's satisfies DC-8.
-- DC-10: The `deck` image adds the GPUI runtime libraries `libfontconfig1`, `libxkbcommon0`, and `libxkbcommon-x11-0`, plus `xvfb`, `libvulkan1`, and `mesa-vulkan-drivers` for DC-15 and DC-16, and `xdotool`, `xclip`, and `scrot` for agent UI interaction and capture (DC-18, DC-30).
+- DC-10: The `deck` image adds the GPUI runtime libraries `libfontconfig1`, `libxkbcommon0`, and `libxkbcommon-x11-0`, plus `xvfb`, `libvulkan1`, and `mesa-vulkan-drivers` for DC-15 and DC-16, `xdotool`, `xclip`, and `scrot` for agent UI interaction and capture (DC-18, DC-30), and `x11vnc`, `novnc`, and `websockify` for browser remote control (DC-31).
 
 ## Service commands
 
@@ -94,6 +94,7 @@ Compose is a manual e2e lab for an agent, not a scripted test runner. Assertions
    - `screenshot [name]` writes `/capture/<name>.png` from the Xvfb root with `scrot` (`LATTICE_CAPTURE_DIR` is host-mounted; the mount is fixed when the stack starts); the agent reads the PNG directly.
    - `click <x> <y>`, `key <keys...>`, `type <text>` drive the deck via `xdotool` on display `:99`.
    - `clipboard <text>` sets the deck container clipboard via `xclip`; send the deck paste chord (`Super+V` or `Ctrl+Shift+V`, IN-3) with `key`.
+   - `web` prints the browser remote-control URL (`http://127.0.0.1:6080/vnc.html?autoconnect=true&resize=scale` by default) for viewing and driving the deck in a host browser through the `--web` noVNC proxy (DC-31, DC-32).
 4. Collect evidence under `.generated/lab/<scenario>/` (`ui/*.png`, `logs/*.jsonl` via `docker/dev.sh logs <service>`, and a short `result.txt` with scenario, commands, observed result). Clean scratch evidence when done per AGENTS.md.
 5. Small scenarios only:
    - First-run/add-worker: `docker/dev.sh down -v` then `docker/dev.sh lab`. The lab initializes unpinned deck and worker configs (`init` + `[relay] addr`), starts the deck with zero peers, and shows the Add worker UI. For interactive pairing, read the worker payload with `docker/dev.sh compose exec -T worker lattice --data-dir /var/lib/lattice pair`, paste it into Add worker, then add the deck payload (`docker/dev.sh compose exec -T deck lattice --data-dir /var/lib/lattice pair`) to the worker via `pair add` and restart worker.
@@ -103,6 +104,8 @@ Compose is a manual e2e lab for an agent, not a scripted test runner. Assertions
 - DC-28: The worker's start line carries `relay: true`, and `worker session bound` / `deck connected` log lines give the agent a deterministic readiness signal before capturing.
 - DC-29: The local Docker test setup builds the deck with `test-apps`, which embeds and offers `dev.lattice.sample`, while the shipping deck omits it (AP-2, AP-3).
 - DC-30: Lab actions stay inside the deck container (no host X11 socket, no `NET_ADMIN`, no host credentials); the `/target` mount is read-only and each node keeps its own named data volume.
+- DC-31: `lattice-node-entry --web` starts `x11vnc` on `127.0.0.1:5900` inside the deck container and serves noVNC through `websockify` on container port 6080; the browser connects to the already captured display `:99`, so remote control adds no host X11 access and no extra credentials.
+- DC-32: `docker/dev.sh` publishes the noVNC port on host loopback only (`127.0.0.1:${LATTICE_WEB_PORT:-6080}` by default) and owns the overridable `LATTICE_WEB_BIND`/`LATTICE_WEB_PORT` settings; remote access tunnels to that loopback port rather than exposing the unauthenticated VNC proxy.
 
 ## Deck GUI capture
 

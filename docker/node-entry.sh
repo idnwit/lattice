@@ -1,9 +1,11 @@
 #!/bin/sh
 # Node service entry (docs/architecture/17-dev-compose.md).
 #
-#   lattice-node-entry [--xvfb] [--proc] <command> [<arg>...]
+#   lattice-node-entry [--xvfb] [--web] [--proc] <command> [<arg>...]
 #
-# --xvfb starts Xvfb on display :99 first (DC-15, DC-25). --proc starts
+# --xvfb starts Xvfb on display :99 first (DC-15, DC-25). --web starts x11vnc
+# on 127.0.0.1:5900 and a noVNC websocket proxy on 0.0.0.0:6080 after Xvfb
+# (DC-31); it requires --xvfb. --proc starts
 # `latticed-proc serve` first and waits for its socket (LP-43). The command
 # then starts only once config.toml in $LATTICE_DATA_DIR pins a peer (DC-22),
 # so `docker compose exec` pairing reaches a running container (DC-11).
@@ -14,11 +16,14 @@ set -eu
 XVFB_START_TRIES=50
 PROC_START_TRIES=50
 start_proc=0
+start_xvfb=0
+start_web=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --xvfb)
             shift
+            start_xvfb=1
             Xvfb :99 -screen 0 1280x800x24 -nolisten tcp &
             xvfb=$!
             tries=0
@@ -33,6 +38,10 @@ while [ $# -gt 0 ]; do
             done
             echo "lattice-node-entry: Xvfb ready on :99" >&2
             ;;
+        --web)
+            start_web=1
+            shift
+            ;;
         --proc)
             start_proc=1
             shift
@@ -42,6 +51,18 @@ while [ $# -gt 0 ]; do
             ;;
     esac
 done
+
+if [ "$start_web" -eq 1 ]; then
+    if [ "$start_xvfb" -ne 1 ]; then
+        echo "lattice-node-entry: --web requires --xvfb" >&2
+        exit 1
+    fi
+    # DC-31: x11vnc stays loopback-only inside the container; noVNC serves
+    # the browser UI on the published container port.
+    x11vnc -display :99 -forever -shared -localhost -nopw -quiet -rfbport 5900 &
+    websockify --web=/usr/share/novnc 0.0.0.0:6080 127.0.0.1:5900 &
+    echo "lattice-node-entry: web remote control ready on :6080" >&2
+fi
 
 config="${LATTICE_DATA_DIR:?LATTICE_DATA_DIR is required}/config.toml"
 announced=""
