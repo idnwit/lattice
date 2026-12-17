@@ -17,7 +17,8 @@ futures it returns and passes `now` into `pump`, as both services expect.
 - `WorkerRuntime::new(cache, engine)` builds the runtime over an opened
   `PackageCache`. Nothing runs before a deck offers its inventory, and the
   workspace starts empty. Construction fails with `RuntimeError` when the
-  host cannot register its streams or the random source fails.
+  host cannot register its streams, the random source fails, or wasmtime
+  rejects the async engine configuration.
   `with_entropy(cache, engine, entropy)` injects the random source of the
   `/instances`, `/workspace`, and reconcile incarnations (SP-73): every
   runtime is a fresh owner lifetime, so a restarted worker serves each
@@ -175,6 +176,13 @@ flowchart LR
   Every call rechecks the resolved resource prefix, root, symlink chain,
   dynamic denied objects, and root-swap confinement (FS-6, FS-11, FS-28,
   FS-29, FS-31, FSR-8).
+- Version 1.3.0 async runners derive `AsyncRunnerGrants` from manifest
+  version, spawn templates, and `fs`/`net` capability resources, compile
+  once on the async engine, and instantiate per context with
+  `PolicyFsHost<TokioFsProvider>`, `PolicyNetHost<TokioNetProvider>`, and
+  the process host port. A per-instance current-thread tokio runtime drives
+  exports serially through the sync app-host driver; process transactions,
+  query discard, recovery, and failure counts follow WH-79 through WH-98.
 - Selection among the wired packages is PP-17 through PP-19; the selected
   set is what `pkg.get` also serves (PP-50).
 - Each scoped start or replace draws a fresh state-stream incarnation from
@@ -272,6 +280,9 @@ and fail closed with typed errors. [`TokioFsProvider`] implements the raw
 confined filesystem provider with atomic writes, etags, symlink and
 root-swap confinement, and denied objects. [`TokioNetProvider`] implements
 outbound TCP with canonical target matching, DNS resolution pinning, and
-loopback and private address refusal for DNS names. Integration tests in
-`tests/async_runtime.rs` drive the checked-in `async-runner` fixture through
-the real `AsyncWasmEngine`.
+loopback and private address refusal for DNS names. Worker wiring compiles
+1.3.0 runners with manifest-derived grants and instantiates their providers
+and process host per instance; integration tests in `tests/async_runtime.rs`
+drive the checked-in `async-runner` fixture through the real
+`AsyncWasmEngine`, while `wiring.rs` and `tests/process_wiring.rs` cover
+the full app-host and worker runtime 1.3.0 paths.

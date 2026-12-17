@@ -26,6 +26,7 @@ pub use projects::{
     ProjectStoreError, canonical_dir,
 };
 pub use runtime::{RuntimePump, WorkerRuntime};
+mod wiring_v1_3;
 pub use wiring::StateSchema;
 pub use workspace_store::{
     WSPC_STORE_FILE, WSPC_STORE_MAX_BYTES, WorkspaceStore, WorkspaceStoreError,

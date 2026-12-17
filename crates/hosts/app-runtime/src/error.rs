@@ -23,6 +23,15 @@ pub enum RuntimeError {
     /// journal read failed (LD-28).
     #[error("process daemon unavailable: {0}")]
     Proc(String),
+    /// The wasmtime engine rejected its configuration.
+    #[error("wasm engine unavailable")]
+    Engine,
+}
+
+impl From<lattice_wasm_engine::WasmEngineError> for RuntimeError {
+    fn from(_: lattice_wasm_engine::WasmEngineError) -> Self {
+        Self::Engine
+    }
 }
 
 impl RuntimeError {
@@ -33,6 +42,7 @@ impl RuntimeError {
             Self::Entropy => "app_runtime.entropy",
             Self::WorkspaceTree => "app_runtime.workspace_tree",
             Self::Proc(_) => "latticed.proc",
+            Self::Engine => "app_runtime.engine",
         }
     }
 }
@@ -50,5 +60,6 @@ mod tests {
             name: "/instances".to_owned(),
         };
         assert_eq!(RuntimeError::from(host).code(), "app_host.reserved_stream");
+        assert_eq!(RuntimeError::Engine.code(), "app_runtime.engine");
     }
 }
