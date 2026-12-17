@@ -23,14 +23,29 @@ pub enum RuntimeError {
     /// journal read failed (LD-28).
     #[error("process daemon unavailable: {0}")]
     Proc(String),
-    /// The wasmtime engine rejected its configuration.
-    #[error("wasm engine unavailable")]
-    Engine,
+    /// The wasmtime engine rejected its configuration or reported a
+    /// host-side classification, bounded to non-guest diagnostic detail.
+    #[error("wasm engine unavailable: {0}")]
+    Engine(String),
 }
 
 impl From<lattice_wasm_engine::WasmEngineError> for RuntimeError {
-    fn from(_: lattice_wasm_engine::WasmEngineError) -> Self {
-        Self::Engine
+    fn from(error: lattice_wasm_engine::WasmEngineError) -> Self {
+        Self::Engine(engine_diagnostic(&error))
+    }
+}
+
+fn engine_diagnostic(error: &lattice_wasm_engine::WasmEngineError) -> String {
+    use lattice_wasm_engine::WasmEngineError as EngineError;
+    match error {
+        // Guest-authored app-error strings stay out of host startup errors.
+        EngineError::AppError(_) => error.code().to_owned(),
+        EngineError::ForbiddenImport { name } => format!("{}: {name}", error.code()),
+        EngineError::WrongWorld { world, detail } => {
+            format!("{}: {world}: {detail}", error.code())
+        }
+        EngineError::Process(cause) => format!("{}: {cause}", error.code()),
+        _ => format!("{}: {error}", error.code()),
     }
 }
 
@@ -42,7 +57,7 @@ impl RuntimeError {
             Self::Entropy => "app_runtime.entropy",
             Self::WorkspaceTree => "app_runtime.workspace_tree",
             Self::Proc(_) => "latticed.proc",
-            Self::Engine => "app_runtime.engine",
+            Self::Engine(_) => "app_runtime.engine",
         }
     }
 }
@@ -60,6 +75,36 @@ mod tests {
             name: "/instances".to_owned(),
         };
         assert_eq!(RuntimeError::from(host).code(), "app_host.reserved_stream");
-        assert_eq!(RuntimeError::Engine.code(), "app_runtime.engine");
+        assert_eq!(
+            RuntimeError::Engine("wasm_engine.engine".to_owned()).code(),
+            "app_runtime.engine"
+        );
+    }
+
+    #[test]
+    fn engine_error_preserves_safe_diagnostic_detail() {
+        use lattice_wasm_engine::WasmEngineError;
+
+        let forbidden = RuntimeError::from(WasmEngineError::ForbiddenImport {
+            name: "wasi".to_owned(),
+        });
+        assert_eq!(forbidden.code(), "app_runtime.engine");
+        assert!(
+            forbidden
+                .to_string()
+                .contains("wasm_engine.forbidden_import"),
+            "case=classification error={forbidden:?}"
+        );
+        assert!(forbidden.to_string().contains("wasi"), "case=detail");
+
+        let guest = RuntimeError::from(WasmEngineError::AppError("guest-secret".to_owned()));
+        assert!(
+            guest.to_string().contains("app-error"),
+            "case=guest-classification error={guest:?}"
+        );
+        assert!(
+            !guest.to_string().contains("guest-secret"),
+            "case=guest-data-hidden error={guest:?}"
+        );
     }
 }
