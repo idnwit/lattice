@@ -296,6 +296,24 @@ pub(crate) fn new_store_with_v1_2(
     )
 }
 
+/// Creates one 1.3.0 instance store with async-world cardinalities.
+///
+/// # Errors
+///
+/// [`WasmEngineError::Engine`] when store fuel setup fails.
+pub(crate) fn new_store_with_v1_3(
+    engine: &wasmtime::Engine,
+    limits: EngineLimits,
+    ports: HostPorts,
+) -> Result<Store<HostState>, WasmEngineError> {
+    build_store(
+        engine,
+        limits,
+        InstanceResourceLimits::v1_3(limits.memory_bytes),
+        ports,
+    )
+}
+
 fn build_store(
     engine: &wasmtime::Engine,
     limits: EngineLimits,

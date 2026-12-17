@@ -16,24 +16,34 @@ use lattice_terminal_package::{
     APP_ID as TERMINAL_APP_ID, PACKAGE_BYTES as TERMINAL_PACKAGE_BYTES,
     SCHEMA_VERSION as TERMINAL_SCHEMA_VERSION, terminal_registry,
 };
-use lattice_wasm_engine::{EngineLimits, ViewerGrants, WasmEngine};
+use lattice_wasm_engine::{AsyncWasmEngine, EngineLimits, ViewerGrants, WasmEngine};
 
 /// Viewer sources and router of the deck's embedded packages.
 pub(super) type ViewerSources<C> = (ViewerPackages, Rc<MethodRouter<<C as ReliableConn>::Send>>);
 
-/// Compiles one package viewer module on the 1.0.0, 1.1.0, or 1.2.0 path.
+/// Compiles one package viewer module on the 1.0.0 through 1.3.0 path.
 ///
-/// 1.1.0 and 1.2.0 viewers receive only the capability grants their built-in
-/// trust and manifest version allow (WR-68, EF-27) and a cached canonical
-/// settings snapshot.
+/// 1.1.0 through 1.3.0 viewers receive only the capability grants their
+/// built-in trust and manifest version allow (WR-68, EF-27, WA-46) and a
+/// cached canonical settings snapshot.
 fn compile_module(
     engine: &WasmEngine,
+    async_engine: &AsyncWasmEngine,
     module: &[u8],
     manifest: &Manifest,
     built_in_trusted: bool,
     effects: &Arc<dyn EffectDispatcher>,
 ) -> Option<SendViewerFactory> {
     let api = manifest.api_version();
+    if manifest.uses_v1_3_layout() {
+        let snapshot = SettingsSnapshot::from_defaults(manifest.settings())
+            .ok()?
+            .encode();
+        let grants = ViewerGrants::from_manifest(api.major, api.minor, built_in_trusted);
+        let viewer = async_engine.compile_viewer_v1_3(module, grants).ok()?;
+        let factory = HostedViewerFactory::new_v1_3(viewer, snapshot, Arc::clone(effects)).ok()?;
+        return Some(Arc::new(factory) as SendViewerFactory);
+    }
     if manifest.uses_v1_2_layout() {
         let snapshot = SettingsSnapshot::from_defaults(manifest.settings())
             .ok()?
@@ -60,9 +70,9 @@ fn compile_module(
 ///
 /// The shipping deck embeds the demo and terminal packages. The local
 /// Docker test setup build (`test-apps`) also embeds and registers the
-/// sample package. Manifest versions select the 1.0.0, 1.1.0, or 1.2.0
-/// viewer compile path, with 1.1.0+ grants derived from the manifest (WR-68)
-/// and the cached canonical `SettingsSnapshot` defaults (ST-35, ST-37).
+/// sample package. Manifest versions select the 1.0.0 through 1.3.0 viewer
+/// compile path, with 1.1.0+ grants derived from the manifest (WR-68) and the
+/// cached canonical `SettingsSnapshot` defaults (ST-35, ST-37).
 pub(super) fn build<C>(
     timer: FetchTimer,
     effects: Arc<dyn EffectDispatcher>,
@@ -72,8 +82,16 @@ where
     C::Send: 'static,
 {
     let engine = WasmEngine::new(EngineLimits::default())?;
+    let async_engine = AsyncWasmEngine::new(EngineLimits::default())?;
     let compile: CompileViewer = Arc::new(move |module, manifest, built_in_trusted| {
-        compile_module(&engine, module, manifest, built_in_trusted, &effects)
+        compile_module(
+            &engine,
+            &async_engine,
+            module,
+            manifest,
+            built_in_trusted,
+            &effects,
+        )
     });
     let demo = Package::decode(PACKAGE_BYTES)?;
     let terminal = Package::decode(TERMINAL_PACKAGE_BYTES)?;
@@ -117,7 +135,7 @@ mod tests {
 
     use lattice_app_package::{InstanceMode, Manifest, Runner};
     use lattice_deck_bridge::{EffectDispatcher, UnavailableEffects};
-    use lattice_wasm_engine::{EngineLimits, WasmEngine};
+    use lattice_wasm_engine::{AsyncWasmEngine, EngineLimits, WasmEngine};
     use lattice_wasm_runtime::RenderEnv;
 
     use super::compile_module;
@@ -125,10 +143,52 @@ mod tests {
     const V1_2_VIEWER: &[u8] = include_bytes!(
         "../../../../crates/hosts/wasm-engine/fixtures/bin/v1-2-viewer.component.wasm"
     );
+    const V1_3_VIEWER: &[u8] = include_bytes!(
+        "../../../../crates/hosts/wasm-engine/fixtures/bin/v1-3-viewer.component.wasm"
+    );
+
+    #[test]
+    fn api_1_3_viewer_routes_through_async_world_package_version() {
+        let engine = WasmEngine::new(EngineLimits::default()).expect("engine");
+        let async_engine = AsyncWasmEngine::new(EngineLimits::default()).expect("async engine");
+        let manifest = Manifest::try_new(
+            "dev.lattice.viewer".to_owned(),
+            "0.1.0",
+            "lattice:app@1.3.0",
+            InstanceMode::Pane,
+            Runner::Wasm,
+            Vec::new(),
+        )
+        .expect("1.3 manifest");
+        let effects: Arc<dyn EffectDispatcher> = Arc::new(UnavailableEffects);
+        let factory = compile_module(
+            &engine,
+            &async_engine,
+            V1_3_VIEWER,
+            &manifest,
+            true,
+            &effects,
+        )
+        .expect("1.3 viewer routes through the 1.3 compile path");
+        let mut viewer = factory.instantiate_viewer().expect("instantiates");
+        viewer.load(b"state").expect("load");
+        viewer.settings_changed().expect("settings host call");
+        let env = RenderEnv {
+            instance: "0123456789abcdef0123456789abcdef".to_owned(),
+            project: None,
+            focused_instance: None,
+            focused_project: None,
+        };
+        assert_eq!(
+            viewer.render(&env).expect("render"),
+            b"tree:0123456789abcdef0123456789abcdef"
+        );
+    }
 
     #[test]
     fn api_1_2_viewer_with_host_imports_compiles_and_instantiates() {
         let engine = WasmEngine::new(EngineLimits::default()).expect("engine");
+        let async_engine = AsyncWasmEngine::new(EngineLimits::default()).expect("async engine");
         let manifest = Manifest::try_new(
             "dev.lattice.fs".to_owned(),
             "0.1.0",
@@ -139,8 +199,15 @@ mod tests {
         )
         .expect("1.2 manifest");
         let effects: Arc<dyn EffectDispatcher> = Arc::new(UnavailableEffects);
-        let factory = compile_module(&engine, V1_2_VIEWER, &manifest, true, &effects)
-            .expect("1.2 viewer routes through the 1.2 compile path");
+        let factory = compile_module(
+            &engine,
+            &async_engine,
+            V1_2_VIEWER,
+            &manifest,
+            true,
+            &effects,
+        )
+        .expect("1.2 viewer routes through the 1.2 compile path");
         let mut viewer = factory.instantiate_viewer().expect("instantiates");
         viewer.load(b"state").expect("load");
         viewer.settings_changed().expect("settings host call");

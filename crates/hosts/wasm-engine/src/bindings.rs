@@ -43,6 +43,13 @@ pub(crate) mod runner_bindings_v1_2 {
     });
 }
 
+pub(crate) mod viewer_bindings_v1_3 {
+    wasmtime::component::bindgen!({
+        world: "viewer",
+        path: "../../app-sdk/wasm-runtime/wit/1.3.0",
+    });
+}
+
 pub(crate) mod runner_bindings_v1_3 {
     wasmtime::component::bindgen!({
         world: "runner",

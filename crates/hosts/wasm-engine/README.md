@@ -23,7 +23,9 @@ Version 1.2.0 adds the runner-only read-only `fs-host` import through
 (`from_manifest_with_fs`, `from_version_with_fs`) enforcing WR-68;
 [`UnavailableFsReadHost`] is the fail-closed placeholder. Calls route only
 during `init`, `load`, `intent`, `process-event`, and `query`; state
-exports return `denied`.
+exports return `denied`. Version 1.3.0 viewers keep the sync viewer world and
+compile through `AsyncWasmEngine::compile_viewer_v1_3` with manifest-derived
+[`ViewerGrants`] (WA-36, WA-46).
 
 ```rust,no_run
 use lattice_wasm_engine::{EngineLimits, WasmEngine};
