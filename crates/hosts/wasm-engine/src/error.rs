@@ -40,6 +40,11 @@ pub enum WasmEngineError {
         /// Stable machine-readable detail, never guest data.
         detail: String,
     },
+    /// The manifest requests a 1.3.0+ async runner world that the worker
+    /// host does not wire yet; wiring fails closed instead of compiling it
+    /// as a synchronous 1.2.0 component.
+    #[error("1.3.0 async runner wiring is not supported by the worker host yet")]
+    UnsupportedAsyncVersion,
     /// Host-side input validation or invocation-ordering contract failure.
     /// The guest was never invoked for input-validation failures.
     #[error("contract failure: {0}")]
@@ -77,6 +82,7 @@ impl WasmEngineError {
             Self::MalformedComponent => "wasm_engine.malformed_component",
             Self::ForbiddenImport { .. } => "wasm_engine.forbidden_import",
             Self::WrongWorld { .. } => "wasm_engine.wrong_world",
+            Self::UnsupportedAsyncVersion => "wasm_engine.unsupported_async_version",
             Self::Contract(error) => error.code(),
             Self::AppError(_) => FailureClass::AppError.code(),
             Self::InvalidEncoding => FailureClass::InvalidEncoding.code(),

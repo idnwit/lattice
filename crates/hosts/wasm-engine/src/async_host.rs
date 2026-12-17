@@ -25,15 +25,28 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 pub struct FsScopePath {
     root: PathBuf,
     relative: RelPath,
+    entry_name: String,
 }
 
 impl FsScopePath {
-    /// Builds one confined path request.
-    pub fn try_new(root: PathBuf, relative: RelPath) -> Result<Self, FsError> {
-        if !root.is_absolute() {
+    /// Builds one confined path request with its requested entry name.
+    ///
+    /// The entry name is the final component of the guest request path, so a
+    /// request equal to an authorized prefix still reports that prefix name
+    /// in `stat` while the project-root request reports the empty name.
+    pub fn try_new_named(
+        root: PathBuf,
+        relative: RelPath,
+        entry_name: String,
+    ) -> Result<Self, FsError> {
+        if !root.is_absolute() || entry_name.contains('/') || entry_name.contains('\0') {
             return Err(FsError::Denied);
         }
-        Ok(Self { root, relative })
+        Ok(Self {
+            root,
+            relative,
+            entry_name,
+        })
     }
 
     /// The absolute scope root.
@@ -44,6 +57,11 @@ impl FsScopePath {
     /// The path below the scope root.
     pub fn relative(&self) -> &RelPath {
         &self.relative
+    }
+
+    /// The requested entry name for `stat` and handle metadata.
+    pub fn entry_name(&self) -> &str {
+        &self.entry_name
     }
 }
 
@@ -177,11 +195,15 @@ pub trait RawNetProvider: Send + Sync {
 /// Wasmtime host resource payload for one open `fs-async-host.file`.
 pub struct HostFile {
     pub(crate) inner: Option<Box<dyn AsyncFsFile>>,
+    pub(crate) mode: OpenMode,
 }
 
 impl HostFile {
-    pub(crate) fn new(inner: Box<dyn AsyncFsFile>) -> Self {
-        Self { inner: Some(inner) }
+    pub(crate) fn new(inner: Box<dyn AsyncFsFile>, mode: OpenMode) -> Self {
+        Self {
+            inner: Some(inner),
+            mode,
+        }
     }
 }
 
