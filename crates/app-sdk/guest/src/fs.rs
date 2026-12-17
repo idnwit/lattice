@@ -9,6 +9,7 @@ use std::task::{Context, Poll};
 
 use futures::io::{AsyncRead, AsyncSeek, AsyncWrite};
 
+use crate::MAX_TRANSFER_CHUNK_BYTES;
 use crate::abi::v1_3::runner_v1_3::lattice::app::fs_async_host as wit_fs;
 pub use crate::abi::v1_3::runner_v1_3::lattice::app::types::{
     DirListing, Entry, EntryKind, FsError, OpenMode, RemoveMode, SeekWhence,
@@ -46,6 +47,13 @@ impl RawFile for wit_fs::File {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OpKey {
+    Read(usize),
+    Write(usize),
+    Seek(i64, SeekWhence),
+}
+
 enum OpResult {
     Read(Vec<u8>),
     Write(u64),
@@ -54,11 +62,17 @@ enum OpResult {
 
 type Pending = Pin<Box<dyn Future<Output = Result<OpResult, FsError>>>>;
 
+struct InFlight {
+    key: OpKey,
+    future: Pending,
+}
+
 /// One opened filesystem handle implementing `AsyncRead`, `AsyncWrite`, and
 /// `AsyncSeek`.
 pub struct AsyncFile<R: RawFile + 'static> {
     inner: Rc<R>,
-    pending: Option<Pending>,
+    pending: Option<InFlight>,
+    closed: bool,
 }
 
 impl<R: RawFile + 'static> AsyncFile<R> {
@@ -66,21 +80,37 @@ impl<R: RawFile + 'static> AsyncFile<R> {
         Self {
             inner: Rc::new(inner),
             pending: None,
+            closed: false,
         }
     }
 
     fn poll_op(
         &mut self,
         cx: &mut Context<'_>,
+        key: OpKey,
         start: impl FnOnce(Rc<R>) -> Pending,
     ) -> Poll<Result<OpResult, FsError>> {
-        if self.pending.is_none() {
-            self.pending = Some(start(Rc::clone(&self.inner)));
+        let reuse = self
+            .pending
+            .as_ref()
+            .is_some_and(|in_flight| in_flight.key == key);
+        if !reuse {
+            self.pending = None;
         }
-        let Some(pending) = self.pending.as_mut() else {
+        if self.pending.is_none() {
+            let mut future = start(Rc::clone(&self.inner));
+            match future.as_mut().poll(cx) {
+                Poll::Ready(result) => return Poll::Ready(result),
+                Poll::Pending => {
+                    self.pending = Some(InFlight { key, future });
+                    return Poll::Pending;
+                }
+            }
+        }
+        let Some(in_flight) = self.pending.as_mut() else {
             return Poll::Ready(Err(FsError::Io));
         };
-        match pending.as_mut().poll(cx) {
+        match in_flight.future.as_mut().poll(cx) {
             Poll::Ready(result) => {
                 self.pending = None;
                 Poll::Ready(result)
@@ -88,6 +118,17 @@ impl<R: RawFile + 'static> AsyncFile<R> {
             Poll::Pending => Poll::Pending,
         }
     }
+}
+
+fn closed_error() -> io::Error {
+    io::Error::other("closed")
+}
+
+fn unexpected_result() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "host returned an unexpected operation result",
+    )
 }
 
 impl<R: RawFile + 'static> AsyncRead for AsyncFile<R> {
@@ -99,15 +140,19 @@ impl<R: RawFile + 'static> AsyncRead for AsyncFile<R> {
         if buf.is_empty() {
             return Poll::Ready(Ok(0));
         }
-        let max = u64::try_from(buf.len()).unwrap_or(u64::MAX);
         let this = self.get_mut();
-        match this.poll_op(cx, move |inner| {
-            Box::pin(async move { inner.read(max).await.map(OpResult::Read) })
+        if this.closed {
+            return Poll::Ready(Err(closed_error()));
+        }
+        let max = buf.len().min(MAX_TRANSFER_CHUNK_BYTES);
+        let max_text = u64::try_from(max).unwrap_or(u64::MAX);
+        match this.poll_op(cx, OpKey::Read(max), move |inner| {
+            Box::pin(async move { inner.read(max_text).await.map(OpResult::Read) })
         }) {
             Poll::Pending => Poll::Pending,
             Poll::Ready(Err(error)) => Poll::Ready(Err(io_error(error))),
             Poll::Ready(Ok(OpResult::Read(bytes))) => {
-                if bytes.len() > buf.len() {
+                if bytes.len() > buf.len() || bytes.len() > max {
                     return Poll::Ready(Err(io::Error::new(
                         io::ErrorKind::InvalidData,
                         "host read returned more bytes than requested",
@@ -116,10 +161,7 @@ impl<R: RawFile + 'static> AsyncRead for AsyncFile<R> {
                 buf[..bytes.len()].copy_from_slice(&bytes);
                 Poll::Ready(Ok(bytes.len()))
             }
-            Poll::Ready(Ok(_)) => Poll::Ready(Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "host returned an unexpected operation result",
-            ))),
+            Poll::Ready(Ok(_)) => Poll::Ready(Err(unexpected_result())),
         }
     }
 }
@@ -133,9 +175,13 @@ impl<R: RawFile + 'static> AsyncWrite for AsyncFile<R> {
         if buf.is_empty() {
             return Poll::Ready(Ok(0));
         }
-        let bytes = buf.to_vec();
         let this = self.get_mut();
-        match this.poll_op(cx, move |inner| {
+        if this.closed {
+            return Poll::Ready(Err(closed_error()));
+        }
+        let len = buf.len().min(MAX_TRANSFER_CHUNK_BYTES);
+        let bytes = buf[..len].to_vec();
+        match this.poll_op(cx, OpKey::Write(len), move |inner| {
             Box::pin(async move { inner.write(bytes).await.map(OpResult::Write) })
         }) {
             Poll::Pending => Poll::Pending,
@@ -147,7 +193,7 @@ impl<R: RawFile + 'static> AsyncWrite for AsyncFile<R> {
                         "host write count out of range",
                     )));
                 };
-                if count > buf.len() {
+                if count > len {
                     return Poll::Ready(Err(io::Error::new(
                         io::ErrorKind::InvalidData,
                         "host write returned more bytes than supplied",
@@ -155,10 +201,7 @@ impl<R: RawFile + 'static> AsyncWrite for AsyncFile<R> {
                 }
                 Poll::Ready(Ok(count))
             }
-            Poll::Ready(Ok(_)) => Poll::Ready(Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "host returned an unexpected operation result",
-            ))),
+            Poll::Ready(Ok(_)) => Poll::Ready(Err(unexpected_result())),
         }
     }
 
@@ -167,6 +210,9 @@ impl<R: RawFile + 'static> AsyncWrite for AsyncFile<R> {
     }
 
     fn poll_close(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        this.pending = None;
+        this.closed = true;
         Poll::Ready(Ok(()))
     }
 }
@@ -191,16 +237,16 @@ impl<R: RawFile + 'static> AsyncSeek for AsyncFile<R> {
             io::SeekFrom::End(offset) => (offset, SeekWhence::End),
         };
         let this = self.get_mut();
-        match this.poll_op(cx, move |inner| {
+        if this.closed {
+            return Poll::Ready(Err(closed_error()));
+        }
+        match this.poll_op(cx, OpKey::Seek(offset, whence), move |inner| {
             Box::pin(async move { inner.seek(offset, whence).await.map(OpResult::Seek) })
         }) {
             Poll::Pending => Poll::Pending,
             Poll::Ready(Err(error)) => Poll::Ready(Err(io_error(error))),
             Poll::Ready(Ok(OpResult::Seek(position))) => Poll::Ready(Ok(position)),
-            Poll::Ready(Ok(_)) => Poll::Ready(Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "host returned an unexpected operation result",
-            ))),
+            Poll::Ready(Ok(_)) => Poll::Ready(Err(unexpected_result())),
         }
     }
 }
@@ -303,80 +349,5 @@ pub async fn read_text(path: &str) -> Result<String, FsError> {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::task::Context;
-
-    use futures::io::{AsyncRead, AsyncWrite};
-
-    use super::*;
-
-    struct FakeFile;
-
-    impl RawFile for FakeFile {
-        fn read(&self, max_bytes: u64) -> BoxFuture<'_, Result<Vec<u8>, FsError>> {
-            Box::pin(async move {
-                let amount = usize::try_from(max_bytes).unwrap_or(0).min(3);
-                Ok(vec![b'a'; amount])
-            })
-        }
-
-        fn write(&self, bytes: Vec<u8>) -> BoxFuture<'_, Result<u64, FsError>> {
-            Box::pin(async move { Ok(bytes.len() as u64) })
-        }
-
-        fn seek(&self, offset: i64, whence: SeekWhence) -> BoxFuture<'_, Result<u64, FsError>> {
-            Box::pin(async move {
-                Ok(match whence {
-                    SeekWhence::Start => offset as u64,
-                    SeekWhence::Current => 10,
-                    SeekWhence::End => 20,
-                })
-            })
-        }
-
-        fn stat(&self) -> BoxFuture<'_, Result<Entry, FsError>> {
-            Box::pin(async { Err(FsError::Denied) })
-        }
-    }
-
-    fn context() -> Context<'static> {
-        let waker = futures::task::noop_waker();
-        let waker = Box::leak(Box::new(waker));
-        Context::from_waker(waker)
-    }
-
-    #[test]
-    fn async_file_implements_futures_io_read_write_and_seek() {
-        let mut file = AsyncFile::new(FakeFile);
-        let mut cx = context();
-        let mut buffer = [0_u8; 8];
-        match Pin::new(&mut file).poll_read(&mut cx, &mut buffer) {
-            Poll::Ready(Ok(3)) => assert_eq!(&buffer[..3], b"aaa"),
-            other => panic!("unexpected read result: {other:?}"),
-        }
-        match Pin::new(&mut file).poll_write(&mut cx, b"xy") {
-            Poll::Ready(Ok(2)) => {}
-            other => panic!("unexpected write result: {other:?}"),
-        }
-        assert!(matches!(
-            Pin::new(&mut file).poll_flush(&mut cx),
-            Poll::Ready(Ok(()))
-        ));
-        assert!(matches!(
-            Pin::new(&mut file).poll_close(&mut cx),
-            Poll::Ready(Ok(()))
-        ));
-        match Pin::new(&mut file).poll_seek(&mut cx, io::SeekFrom::Start(5)) {
-            Poll::Ready(Ok(5)) => {}
-            other => panic!("unexpected seek result: {other:?}"),
-        }
-        match Pin::new(&mut file).poll_seek(&mut cx, io::SeekFrom::Current(-1)) {
-            Poll::Ready(Ok(10)) => {}
-            other => panic!("unexpected seek result: {other:?}"),
-        }
-        match Pin::new(&mut file).poll_seek(&mut cx, io::SeekFrom::End(0)) {
-            Poll::Ready(Ok(20)) => {}
-            other => panic!("unexpected seek result: {other:?}"),
-        }
-    }
-}
+#[path = "fs_tests.rs"]
+mod tests;

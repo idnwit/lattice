@@ -15,6 +15,9 @@ mod export;
 /// 1.3.0 async filesystem capability over `futures::io` traits.
 #[cfg(feature = "async")]
 pub mod fs;
+/// Guest-side transfer chunk bound matching `MAX_TRANSFER_CHUNK_BYTES`.
+#[cfg(feature = "async")]
+pub(crate) const MAX_TRANSFER_CHUNK_BYTES: usize = 65_536;
 /// 1.2.0 runner read-only filesystem capability types and host calls.
 pub mod fs_host;
 /// 1.3.0 async outbound TCP capability over `futures::io` traits.
