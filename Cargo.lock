@@ -3565,6 +3565,7 @@ dependencies = [
  "lattice-wasm-runtime",
  "lattice-workspace",
  "lattice-workspace-owner",
+ "rustix",
  "serde",
  "tempfile",
  "thiserror 2.0.21",

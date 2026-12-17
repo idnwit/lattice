@@ -14,7 +14,7 @@ mod workspace;
 mod workspace_store;
 
 pub use async_fs_provider::TokioFsProvider;
-pub use async_net_provider::TokioNetProvider;
+pub use async_net_provider::{DnsResolver, SystemResolver, TokioNetProvider};
 pub use async_policy::{PolicyFsHost, PolicyNetHost};
 pub use error::RuntimeError;
 pub use fs_host::ProjectFsHost;

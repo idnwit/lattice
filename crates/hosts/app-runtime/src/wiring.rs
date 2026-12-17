@@ -550,7 +550,9 @@ impl Wiring {
             .get(manifest.id())
             .copied()
             .unwrap_or(DEFAULT_SCHEMA);
-        let runner: Arc<dyn RunnerFactory> = if manifest.uses_v1_2_layout() {
+        let runner: Arc<dyn RunnerFactory> = if manifest.uses_v1_3_layout() {
+            Arc::new(RefusedRunner(WasmEngineError::UnsupportedAsyncVersion))
+        } else if manifest.uses_v1_2_layout() {
             match self.wire_v1_2(&manifest, runner_bytes) {
                 Ok(factory) => factory,
                 Err(error) => Arc::new(RefusedRunner(error)),
@@ -1053,5 +1055,38 @@ runner = "wasm"
             ),
             "case=released-reservation-reused events={second:?}"
         );
+    }
+    #[test]
+    fn v1_3_worker_wiring_fails_closed_with_unsupported_async_error() {
+        const V1_3_MANIFEST: &str = r#"
+id = "dev.lattice.async"
+version = "0.1.0"
+api = "lattice:app@1.3.0"
+instance_mode = "pane"
+runner = "wasm"
+"#;
+        let package = build_package(
+            V1_3_MANIFEST,
+            Some(CAPABILITY_RUNNER.to_vec()),
+            b"viewer".to_vec(),
+        )
+        .expect("1.3 package builds");
+        let id = package.id();
+        let bytes = package.encode();
+        let mut wiring = wiring();
+        let (desired, _) = wiring.wire(&BTreeSet::from([id]), |_| Some(bytes.clone()));
+        assert_eq!(desired.len(), 1, "case=wired");
+        let wired = wiring.wired.get(&id).expect("wired package");
+        let error = wired
+            .desired
+            .runner_factory()
+            .instantiate_runner()
+            .err()
+            .expect("1.3 runner must fail closed");
+        assert_eq!(
+            error,
+            lattice_wasm_engine::WasmEngineError::UnsupportedAsyncVersion
+        );
+        assert_eq!(error.code(), "wasm_engine.unsupported_async_version");
     }
 }

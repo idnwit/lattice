@@ -1,21 +1,78 @@
-//! Tokio-backed asynchronous file handle.
+//! Anchored handle recheck and blocking operations for open files.
 
-use std::io::SeekFrom;
+use std::io::{Read, Seek, SeekFrom, Write};
 
-use lattice_wasm_engine::{AsyncFsFile, BoxFuture};
+use lattice_wasm_engine::{AsyncFsFile, BoxFuture, FsScopePath};
 use lattice_wasm_runtime::{FsEntry, FsError, MAX_TRANSFER_CHUNK_BYTES, SeekWhence};
-use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use rustix::fs::fstat;
 
-use super::resolve::{entry_from_metadata, map_io};
+use super::meta::entry_from_stat;
+use super::resolve::{FileId, FsResolver, map_errno, map_io};
 
 pub(super) struct TokioFsFile {
-    file: tokio::fs::File,
+    file: Option<std::fs::File>,
+    resolver: FsResolver,
+    scope: FsScopePath,
+    root_id: FileId,
+    file_id: FileId,
     name: String,
 }
 
 impl TokioFsFile {
-    pub(super) fn new(file: tokio::fs::File, name: String) -> Self {
-        Self { file, name }
+    pub(super) fn new(
+        file: std::fs::File,
+        resolver: FsResolver,
+        scope: FsScopePath,
+        root_id: FileId,
+        file_id: FileId,
+        name: String,
+    ) -> Self {
+        Self {
+            file: Some(file),
+            resolver,
+            scope,
+            root_id,
+            file_id,
+            name,
+        }
+    }
+
+    async fn io_op<T, F>(&mut self, op: F) -> Result<T, FsError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut std::fs::File) -> Result<T, FsError> + Send + 'static,
+    {
+        let Some(mut file) = self.file.take() else {
+            return Err(FsError::Denied);
+        };
+        let resolver = self.resolver.clone();
+        let scope = self.scope.clone();
+        let root_id = self.root_id;
+        let file_id = self.file_id;
+        let joined = tokio::task::spawn_blocking(move || {
+            resolver.verify_handle(&scope, root_id, file_id)?;
+            let result = op(&mut file);
+            Ok::<_, FsError>((file, result))
+        })
+        .await;
+        match joined {
+            Ok(Ok((file, result))) => {
+                self.file = Some(file);
+                result
+            }
+            Ok(Err(error)) => Err(error),
+            Err(_) => Err(FsError::Io),
+        }
+    }
+}
+
+fn seek_position(offset: i64, whence: SeekWhence) -> Result<SeekFrom, FsError> {
+    match whence {
+        SeekWhence::Start => u64::try_from(offset)
+            .map(SeekFrom::Start)
+            .map_err(|_| FsError::Io),
+        SeekWhence::Current => Ok(SeekFrom::Current(offset)),
+        SeekWhence::End => Ok(SeekFrom::End(offset)),
     }
 }
 
@@ -28,17 +85,13 @@ impl AsyncFsFile for TokioFsFile {
             let Ok(length) = usize::try_from(max_bytes) else {
                 return Err(FsError::TooLarge);
             };
-            if length == 0 {
-                return Ok(Vec::new());
-            }
-            let mut buffer = vec![0_u8; length];
-            let read = self
-                .file
-                .read(&mut buffer)
-                .await
-                .map_err(|error| map_io(&error))?;
-            buffer.truncate(read);
-            Ok(buffer)
+            self.io_op(move |file| {
+                let mut buffer = vec![0_u8; length];
+                let read = file.read(&mut buffer).map_err(|error| map_io(&error))?;
+                buffer.truncate(read);
+                Ok(buffer)
+            })
+            .await
         })
     }
 
@@ -48,38 +101,30 @@ impl AsyncFsFile for TokioFsFile {
                 return Err(FsError::TooLarge);
             }
             let length = u64::try_from(bytes.len()).map_err(|_| FsError::TooLarge)?;
-            self.file
-                .write_all(&bytes)
-                .await
-                .map_err(|error| map_io(&error))?;
-            self.file.flush().await.map_err(|error| map_io(&error))?;
-            Ok(length)
+            self.io_op(move |file| {
+                file.write_all(&bytes).map_err(|error| map_io(&error))?;
+                file.flush().map_err(|error| map_io(&error))?;
+                Ok(length)
+            })
+            .await
         })
     }
 
     fn seek(&mut self, offset: i64, whence: SeekWhence) -> BoxFuture<'_, Result<u64, FsError>> {
-        let position = match whence {
-            SeekWhence::Start => {
-                let Ok(offset) = u64::try_from(offset) else {
-                    return Box::pin(async { Err(FsError::Io) });
-                };
-                SeekFrom::Start(offset)
-            }
-            SeekWhence::Current => SeekFrom::Current(offset),
-            SeekWhence::End => SeekFrom::End(offset),
-        };
         Box::pin(async move {
-            self.file
-                .seek(position)
+            let position = seek_position(offset, whence)?;
+            self.io_op(move |file| file.seek(position).map_err(|error| map_io(&error)))
                 .await
-                .map_err(|error| map_io(&error))
         })
     }
 
     fn stat(&mut self) -> BoxFuture<'_, Result<FsEntry, FsError>> {
         Box::pin(async move {
-            let metadata = self.file.metadata().await.map_err(|error| map_io(&error))?;
-            entry_from_metadata(&self.name, &metadata)
+            let name = self.name.clone();
+            let stat = self
+                .io_op(move |file| fstat(&*file).map_err(map_errno))
+                .await?;
+            entry_from_stat(&name, &stat)
         })
     }
 }

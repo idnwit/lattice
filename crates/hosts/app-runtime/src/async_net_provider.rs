@@ -1,43 +1,121 @@
 //! Tokio-backed outbound TCP provider for the 1.3.0 `net` capability.
 
+use std::fmt;
+use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::pin::Pin;
 use std::time::Duration;
 
 use lattice_wasm_engine::{AsyncTcpStream, BoxFuture, RawNetProvider};
-use lattice_wasm_runtime::{MAX_TRANSFER_CHUNK_BYTES, NetError, NetTarget};
+use lattice_wasm_runtime::{MAX_CALL_TIME_MS, MAX_TRANSFER_CHUNK_BYTES, NetError, NetTarget};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-/// Named connect timeout for one outbound TCP attempt (NET-12).
-const NET_CONNECT_TIMEOUT_MS: u64 = 10_000;
+/// One connection deadline covering DNS resolution and every connect attempt
+/// for one `connect` call (NET-12).
+const NET_CONNECT_TIMEOUT_MS: u64 = MAX_CALL_TIME_MS;
+
+/// One boxed asynchronous DNS resolution future.
+pub(crate) type ResolveFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<Vec<SocketAddr>, NetError>> + Send + 'a>>;
+
+/// Injectable DNS resolver of the outbound TCP provider (NET-14, NET-17).
+pub trait DnsResolver: Send + Sync {
+    /// Resolves `host:port` once for one connection attempt.
+    fn resolve<'a>(&'a self, host: &'a str, port: u16) -> ResolveFuture<'a>;
+}
+
+/// System resolver backed by [`tokio::net::lookup_host`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SystemResolver;
+
+impl DnsResolver for SystemResolver {
+    fn resolve<'a>(&'a self, host: &'a str, port: u16) -> ResolveFuture<'a> {
+        Box::pin(async move {
+            let addresses = tokio::net::lookup_host((host, port))
+                .await
+                .map_err(|_| NetError::Dns)?;
+            Ok(addresses.collect())
+        })
+    }
+}
+
+type ConnectFuture<'a> =
+    Pin<Box<dyn Future<Output = std::io::Result<tokio::net::TcpStream>> + Send + 'a>>;
+
+trait Connector: Send + Sync {
+    fn connect<'a>(&'a self, address: SocketAddr) -> ConnectFuture<'a>;
+}
+
+struct SystemConnector;
+
+impl Connector for SystemConnector {
+    fn connect<'a>(&'a self, address: SocketAddr) -> ConnectFuture<'a> {
+        Box::pin(tokio::net::TcpStream::connect(address))
+    }
+}
 
 /// Raw outbound TCP provider applying the DNS rebinding and loopback policy.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct TokioNetProvider;
+pub struct TokioNetProvider<R: DnsResolver = SystemResolver> {
+    resolver: R,
+    connector: Box<dyn Connector>,
+    timeout: Duration,
+}
 
-impl TokioNetProvider {
-    /// Builds one provider with the default NET-12 bounds.
-    pub const fn new() -> Self {
-        Self
+impl<R: DnsResolver> fmt::Debug for TokioNetProvider<R> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("TokioNetProvider(..)")
+    }
+}
+
+impl TokioNetProvider<SystemResolver> {
+    /// Builds one provider with the system resolver and NET-12 deadline.
+    pub fn new() -> Self {
+        Self::with_resolver(SystemResolver)
+    }
+}
+
+impl Default for TokioNetProvider<SystemResolver> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<R: DnsResolver> TokioNetProvider<R> {
+    /// Builds one provider with an injected DNS resolver and NET-12 deadline.
+    pub fn with_resolver(resolver: R) -> Self {
+        Self {
+            resolver,
+            connector: Box::new(SystemConnector),
+            timeout: Duration::from_millis(NET_CONNECT_TIMEOUT_MS),
+        }
+    }
+
+    #[cfg(test)]
+    fn with_test_parts(resolver: R, connector: Box<dyn Connector>, timeout: Duration) -> Self {
+        Self {
+            resolver,
+            connector,
+            timeout,
+        }
     }
 
     async fn connect_impl(&self, target: NetTarget) -> Result<Box<dyn AsyncTcpStream>, NetError> {
-        let timeout = Duration::from_millis(NET_CONNECT_TIMEOUT_MS);
+        let deadline = tokio::time::Instant::now() + self.timeout;
         if let Ok(ip) = target.host().parse::<IpAddr>() {
             let address = SocketAddr::new(ip, target.port());
-            let stream = tokio::time::timeout(timeout, tokio::net::TcpStream::connect(address))
+            let stream = tokio::time::timeout_at(deadline, self.connector.connect(address))
                 .await
                 .map_err(|_| NetError::ConnectFailed)?
                 .map_err(|_| NetError::ConnectFailed)?;
             return Ok(Box::new(TokioTcpStream::new(stream)));
         }
-        let addresses = tokio::time::timeout(
-            timeout,
-            tokio::net::lookup_host((target.host(), target.port())),
+        let resolved = tokio::time::timeout_at(
+            deadline,
+            self.resolver.resolve(target.host(), target.port()),
         )
         .await
         .map_err(|_| NetError::Dns)?
         .map_err(|_| NetError::Dns)?;
-        let resolved: Vec<SocketAddr> = addresses.collect();
         if resolved.is_empty() {
             return Err(NetError::Dns);
         }
@@ -47,19 +125,21 @@ impl TokioNetProvider {
         {
             return Err(NetError::Denied);
         }
-        let mut last_error = NetError::ConnectFailed;
         for address in resolved {
-            match tokio::time::timeout(timeout, tokio::net::TcpStream::connect(address)).await {
+            if tokio::time::Instant::now() >= deadline {
+                return Err(NetError::ConnectFailed);
+            }
+            match tokio::time::timeout_at(deadline, self.connector.connect(address)).await {
                 Ok(Ok(stream)) => return Ok(Box::new(TokioTcpStream::new(stream))),
-                Ok(Err(_)) => last_error = NetError::ConnectFailed,
-                Err(_) => last_error = NetError::ConnectFailed,
+                Ok(Err(_)) => {}
+                Err(_) => return Err(NetError::ConnectFailed),
             }
         }
-        Err(last_error)
+        Err(NetError::ConnectFailed)
     }
 }
 
-impl RawNetProvider for TokioNetProvider {
+impl<R: DnsResolver> RawNetProvider for TokioNetProvider<R> {
     fn connect(
         &self,
         target: NetTarget,
@@ -152,3 +232,7 @@ impl AsyncTcpStream for TokioTcpStream {
         Box::pin(async move { self.stream.shutdown().await.map_err(|_| NetError::Closed) })
     }
 }
+
+#[cfg(test)]
+#[path = "async_net_provider_tests.rs"]
+mod tests;

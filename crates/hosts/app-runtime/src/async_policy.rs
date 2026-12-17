@@ -50,7 +50,8 @@ impl<P: RawFsProvider> PolicyFsHost<P> {
             }
             lattice_wasm_runtime::ResourceLevel::Global => PathBuf::from(auth.target()),
         };
-        FsScopePath::try_new(root, auth.relative().clone())
+        let entry_name = path.rsplit('/').next().unwrap_or_default().to_owned();
+        FsScopePath::try_new_named(root, auth.relative().clone(), entry_name)
     }
 
     fn project_bound(&self) -> bool {
