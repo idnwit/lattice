@@ -42,7 +42,9 @@ the workspace never builds or runs them outside those tests.
   fixture whose `load` always errors and whose `loop` intent traps,
   exercising failed recovery and failure-budget exhaustion.
 - `guests/v1-3-viewer` is a conforming `lattice:app@1.3.0` viewer fixture
-  exercising the 1.3.0 package-version viewer compile path (WA-36, WA-46).
+  importing settings, effects, and query hosts and exercising grant
+  fail-closed checks, host calls, traps, and memory/fuel/wall limits on the
+  1.3.0 package-version viewer compile path (WA-36, WA-46).
 - `guests/v1-3-wasi-runner` is a nonconforming 1.3.0 negative fixture
   importing WASI for fail-closed async inspection rejection.
 - `guests/fs-runner` is a conforming `lattice:app@1.2.0` runner exercising

@@ -7,6 +7,8 @@
     reason = "integration tests use expect for fixed valid fixtures"
 )]
 
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+
 use lattice_wasm_engine::{
     AsyncRunnerGrants, AsyncRunnerInstance, AsyncWasmEngine, CompiledAsyncRunner, EngineLimits,
     ProcessHost, UnavailableAsyncFsHost, UnavailableAsyncNetHost, UnavailableProcessHost,
@@ -279,20 +281,56 @@ fn async_inspection_rejects_v1_3_wasi_import() {
     );
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum ViewerCall {
+    SettingsSnapshot,
+    Effect { method: String, payload: Vec<u8> },
+    Query { method: String, payload: Vec<u8> },
+}
+
 struct FakeViewerHost {
     snapshot: Vec<u8>,
+    tx: SyncSender<ViewerCall>,
+}
+
+impl FakeViewerHost {
+    fn new() -> (Self, Receiver<ViewerCall>) {
+        let (tx, rx) = sync_channel(64);
+        (
+            Self {
+                snapshot: vec![0],
+                tx,
+            },
+            rx,
+        )
+    }
 }
 
 impl ViewerHost for FakeViewerHost {
     fn settings_snapshot(&mut self) -> Vec<u8> {
+        self.tx
+            .try_send(ViewerCall::SettingsSnapshot)
+            .expect("test receiver drains calls");
         self.snapshot.clone()
     }
 
-    fn effect(&mut self, _method: &str, _payload: &[u8]) -> Result<(), String> {
+    fn effect(&mut self, method: &str, payload: &[u8]) -> Result<(), String> {
+        self.tx
+            .try_send(ViewerCall::Effect {
+                method: method.to_owned(),
+                payload: payload.to_vec(),
+            })
+            .expect("test receiver drains calls");
         Ok(())
     }
 
-    fn query(&mut self, _method: &str, _payload: &[u8]) -> Result<(), String> {
+    fn query(&mut self, method: &str, payload: &[u8]) -> Result<(), String> {
+        self.tx
+            .try_send(ViewerCall::Query {
+                method: method.to_owned(),
+                payload: payload.to_vec(),
+            })
+            .expect("test receiver drains calls");
         Ok(())
     }
 
@@ -330,9 +368,8 @@ fn v1_3_viewer_compiles_on_async_engine_with_grants_fail_closed() {
         .expect_err("runner component is not a viewer");
     assert_eq!(error.code(), "wasm_engine.forbidden_import");
 
-    let mut instance = compiled
-        .instantiate(FakeViewerHost { snapshot: vec![0] })
-        .expect("1.3 viewer instantiates");
+    let (host, _calls) = FakeViewerHost::new();
+    let mut instance = compiled.instantiate(host).expect("1.3 viewer instantiates");
     assert!(!instance.is_dead());
     assert!(!instance.initial_load_completed());
     assert!(!instance.query_pending());
@@ -358,4 +395,164 @@ fn v1_3_viewer_compiles_on_async_engine_with_grants_fail_closed() {
         ))
     );
     assert!(!instance.is_dead());
+}
+
+#[test]
+fn v1_3_viewer_grants_fail_closed_for_each_host_interface() {
+    let engine = engine();
+    let partial = [
+        ViewerGrants::none(),
+        ViewerGrants::none().settings(),
+        ViewerGrants::none().effects(),
+        ViewerGrants::none().query(),
+        ViewerGrants::none().settings().effects(),
+        ViewerGrants::none().settings().query(),
+        ViewerGrants::none().effects().query(),
+    ];
+    for grants in partial {
+        let error = engine
+            .compile_viewer_v1_3(V1_3_VIEWER, grants)
+            .expect_err("every partial viewer grant set must fail closed");
+        assert_eq!(
+            error.code(),
+            "wasm_engine.forbidden_import",
+            "case=partial-grants {grants:?}"
+        );
+        assert!(
+            matches!(error, WasmEngineError::ForbiddenImport { .. }),
+            "case=forbidden-import {error:?}"
+        );
+    }
+    let compiled = engine
+        .compile_viewer_v1_3(V1_3_VIEWER, ViewerGrants::all())
+        .expect("all viewer interfaces compile");
+    assert!(compiled.grants().allows_settings());
+    assert!(compiled.grants().allows_effects());
+    assert!(compiled.grants().allows_query());
+}
+
+#[test]
+fn v1_3_viewer_calls_granted_effects_and_query_hosts() {
+    let engine = engine();
+    let compiled = engine
+        .compile_viewer_v1_3(V1_3_VIEWER, ViewerGrants::all())
+        .expect("1.3 viewer compiles");
+    let (host, calls) = FakeViewerHost::new();
+    let mut instance = compiled.instantiate(host).expect("instantiates");
+    instance.load(b"state").expect("load succeeds");
+    let actions = instance.handle(b"effect").expect("effect handle succeeds");
+    assert_eq!(actions.len(), 1);
+    assert_eq!(actions[0].method, "echo");
+    assert_eq!(
+        calls.try_recv().expect("effect call recorded"),
+        ViewerCall::Effect {
+            method: "notify".to_owned(),
+            payload: {
+                let mut payload = vec![5];
+                payload.extend_from_slice(b"title");
+                payload.push(4);
+                payload.extend_from_slice(b"body");
+                payload
+            },
+        }
+    );
+    let actions = instance.handle(b"query").expect("query handle succeeds");
+    assert_eq!(actions.len(), 1);
+    assert_eq!(
+        calls.try_recv().expect("query call recorded"),
+        ViewerCall::Query {
+            method: "search".to_owned(),
+            payload: b"payload".to_vec(),
+        }
+    );
+    assert!(instance.query_pending());
+    assert_eq!(instance.pending_query_method(), Some("search"));
+    assert_eq!(
+        instance.pending_query(),
+        Some(("search", b"payload".as_slice()))
+    );
+    instance
+        .query_result("search", Some(b"response"))
+        .expect("query result accepted");
+    assert!(!instance.query_pending());
+    assert!(!instance.is_dead());
+    assert!(calls.try_recv().is_err(), "case=no-extra-host-calls");
+}
+
+#[test]
+fn v1_3_viewer_trap_marks_dead_and_refuses_later_calls() {
+    let engine = engine();
+    let compiled = engine
+        .compile_viewer_v1_3(V1_3_VIEWER, ViewerGrants::all())
+        .expect("1.3 viewer compiles");
+    let (host, _calls) = FakeViewerHost::new();
+    let mut instance = compiled.instantiate(host).expect("instantiates");
+    let error = instance.load(b"trap").expect_err("panic must trap");
+    assert_eq!(error, WasmEngineError::Trap);
+    assert!(instance.is_dead());
+    let error = instance
+        .load(b"state")
+        .expect_err("dead viewer refuses load");
+    assert_eq!(error, WasmEngineError::Dead);
+    let error = instance
+        .render(&viewer_env())
+        .expect_err("dead viewer refuses render");
+    assert_eq!(error, WasmEngineError::Dead);
+}
+
+#[test]
+fn v1_3_viewer_memory_limit_traps_and_marks_dead() {
+    let limits = EngineLimits {
+        memory_bytes: 4 * 1024 * 1024,
+        ..EngineLimits::default()
+    };
+    let engine = AsyncWasmEngine::new(limits).expect("async engine with small memory");
+    let compiled = engine
+        .compile_viewer_v1_3(V1_3_VIEWER, ViewerGrants::all())
+        .expect("1.3 viewer compiles");
+    let (host, _calls) = FakeViewerHost::new();
+    let mut instance = compiled.instantiate(host).expect("instantiates");
+    let error = instance
+        .load(b"grow")
+        .expect_err("growing past the memory limit must trap");
+    assert_eq!(error, WasmEngineError::Trap);
+    assert!(instance.is_dead());
+}
+
+#[test]
+fn v1_3_viewer_fuel_limit_traps_and_marks_dead() {
+    let limits = EngineLimits {
+        call_fuel: 100_000,
+        ..EngineLimits::default()
+    };
+    let engine = AsyncWasmEngine::new(limits).expect("async engine with small fuel");
+    let compiled = engine
+        .compile_viewer_v1_3(V1_3_VIEWER, ViewerGrants::all())
+        .expect("1.3 viewer compiles");
+    let (host, _calls) = FakeViewerHost::new();
+    let mut instance = compiled.instantiate(host).expect("instantiates");
+    let error = instance
+        .load(b"loop")
+        .expect_err("an infinite loop must exhaust fuel");
+    assert_eq!(error, WasmEngineError::Trap);
+    assert!(instance.is_dead());
+}
+
+#[test]
+fn v1_3_viewer_wall_limit_traps_and_marks_dead() {
+    let limits = EngineLimits {
+        call_time_ms: 40,
+        ..EngineLimits::default()
+    };
+    let engine = AsyncWasmEngine::new(limits).expect("async engine with small time limit");
+    let compiled = engine
+        .compile_viewer_v1_3(V1_3_VIEWER, ViewerGrants::all())
+        .expect("1.3 viewer compiles");
+    let (host, _calls) = FakeViewerHost::new();
+    let mut instance = compiled.instantiate(host).expect("instantiates");
+    let error = instance
+        .load(b"loop")
+        .expect_err("an infinite loop must hit the wall-clock backstop");
+    assert_eq!(error, WasmEngineError::Trap);
+    assert!(instance.is_dead());
 }
