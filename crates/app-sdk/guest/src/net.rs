@@ -9,6 +9,7 @@ use std::task::{Context, Poll};
 
 use futures::io::{AsyncRead, AsyncWrite};
 
+use crate::MAX_TRANSFER_CHUNK_BYTES;
 use crate::abi::v1_3::runner_v1_3::lattice::app::net_host as wit_net;
 pub use crate::abi::v1_3::runner_v1_3::lattice::app::types::NetError;
 
@@ -38,6 +39,13 @@ impl RawTcpStream for wit_net::TcpStream {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OpKey {
+    Read(usize),
+    Write(usize),
+    Shutdown,
+}
+
 enum OpResult {
     Read(Vec<u8>),
     Write(u64),
@@ -46,10 +54,15 @@ enum OpResult {
 
 type Pending = Pin<Box<dyn Future<Output = Result<OpResult, NetError>>>>;
 
+struct InFlight {
+    key: OpKey,
+    future: Pending,
+}
+
 /// One outbound TCP stream implementing `AsyncRead` and `AsyncWrite`.
 pub struct AsyncTcpStream<R: RawTcpStream + 'static> {
     inner: Rc<R>,
-    pending: Option<Pending>,
+    pending: Option<InFlight>,
     closed: bool,
 }
 
@@ -65,15 +78,30 @@ impl<R: RawTcpStream + 'static> AsyncTcpStream<R> {
     fn poll_op(
         &mut self,
         cx: &mut Context<'_>,
+        key: OpKey,
         start: impl FnOnce(Rc<R>) -> Pending,
     ) -> Poll<Result<OpResult, NetError>> {
-        if self.pending.is_none() {
-            self.pending = Some(start(Rc::clone(&self.inner)));
+        let reuse = self
+            .pending
+            .as_ref()
+            .is_some_and(|in_flight| in_flight.key == key);
+        if !reuse {
+            self.pending = None;
         }
-        let Some(pending) = self.pending.as_mut() else {
+        if self.pending.is_none() {
+            let mut future = start(Rc::clone(&self.inner));
+            match future.as_mut().poll(cx) {
+                Poll::Ready(result) => return Poll::Ready(result),
+                Poll::Pending => {
+                    self.pending = Some(InFlight { key, future });
+                    return Poll::Pending;
+                }
+            }
+        }
+        let Some(in_flight) = self.pending.as_mut() else {
             return Poll::Ready(Err(NetError::Io));
         };
-        match pending.as_mut().poll(cx) {
+        match in_flight.future.as_mut().poll(cx) {
             Poll::Ready(result) => {
                 self.pending = None;
                 Poll::Ready(result)
@@ -81,6 +109,13 @@ impl<R: RawTcpStream + 'static> AsyncTcpStream<R> {
             Poll::Pending => Poll::Pending,
         }
     }
+}
+
+fn unexpected_result() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "host returned an unexpected operation result",
+    )
 }
 
 impl<R: RawTcpStream + 'static> AsyncRead for AsyncTcpStream<R> {
@@ -92,15 +127,16 @@ impl<R: RawTcpStream + 'static> AsyncRead for AsyncTcpStream<R> {
         if buf.is_empty() {
             return Poll::Ready(Ok(0));
         }
-        let max = u64::try_from(buf.len()).unwrap_or(u64::MAX);
+        let max = buf.len().min(MAX_TRANSFER_CHUNK_BYTES);
+        let max_text = u64::try_from(max).unwrap_or(u64::MAX);
         let this = self.get_mut();
-        match this.poll_op(cx, move |inner| {
-            Box::pin(async move { inner.read(max).await.map(OpResult::Read) })
+        match this.poll_op(cx, OpKey::Read(max), move |inner| {
+            Box::pin(async move { inner.read(max_text).await.map(OpResult::Read) })
         }) {
             Poll::Pending => Poll::Pending,
             Poll::Ready(Err(error)) => Poll::Ready(Err(io_error(error))),
             Poll::Ready(Ok(OpResult::Read(bytes))) => {
-                if bytes.len() > buf.len() {
+                if bytes.len() > buf.len() || bytes.len() > max {
                     return Poll::Ready(Err(io::Error::new(
                         io::ErrorKind::InvalidData,
                         "host read returned more bytes than requested",
@@ -109,10 +145,7 @@ impl<R: RawTcpStream + 'static> AsyncRead for AsyncTcpStream<R> {
                 buf[..bytes.len()].copy_from_slice(&bytes);
                 Poll::Ready(Ok(bytes.len()))
             }
-            Poll::Ready(Ok(_)) => Poll::Ready(Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "host returned an unexpected operation result",
-            ))),
+            Poll::Ready(Ok(_)) => Poll::Ready(Err(unexpected_result())),
         }
     }
 }
@@ -126,9 +159,13 @@ impl<R: RawTcpStream + 'static> AsyncWrite for AsyncTcpStream<R> {
         if buf.is_empty() {
             return Poll::Ready(Ok(0));
         }
-        let bytes = buf.to_vec();
         let this = self.get_mut();
-        match this.poll_op(cx, move |inner| {
+        if this.closed {
+            return Poll::Ready(Err(io_error(NetError::Closed)));
+        }
+        let len = buf.len().min(MAX_TRANSFER_CHUNK_BYTES);
+        let bytes = buf[..len].to_vec();
+        match this.poll_op(cx, OpKey::Write(len), move |inner| {
             Box::pin(async move { inner.write(bytes).await.map(OpResult::Write) })
         }) {
             Poll::Pending => Poll::Pending,
@@ -140,7 +177,7 @@ impl<R: RawTcpStream + 'static> AsyncWrite for AsyncTcpStream<R> {
                         "host write count out of range",
                     )));
                 };
-                if count > buf.len() {
+                if count > len {
                     return Poll::Ready(Err(io::Error::new(
                         io::ErrorKind::InvalidData,
                         "host write returned more bytes than supplied",
@@ -148,10 +185,7 @@ impl<R: RawTcpStream + 'static> AsyncWrite for AsyncTcpStream<R> {
                 }
                 Poll::Ready(Ok(count))
             }
-            Poll::Ready(Ok(_)) => Poll::Ready(Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "host returned an unexpected operation result",
-            ))),
+            Poll::Ready(Ok(_)) => Poll::Ready(Err(unexpected_result())),
         }
     }
 
@@ -161,18 +195,19 @@ impl<R: RawTcpStream + 'static> AsyncWrite for AsyncTcpStream<R> {
 
     fn poll_close(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         let this = self.get_mut();
-        if this.pending.is_none() && this.closed {
+        if this.closed {
             return Poll::Ready(Ok(()));
         }
-        match this.poll_op(cx, move |inner| {
+        match this.poll_op(cx, OpKey::Shutdown, move |inner| {
             Box::pin(async move { inner.shutdown().await.map(|()| OpResult::Shutdown) })
         }) {
             Poll::Pending => Poll::Pending,
             Poll::Ready(Err(error)) => Poll::Ready(Err(io_error(error))),
-            Poll::Ready(Ok(_)) => {
+            Poll::Ready(Ok(OpResult::Shutdown)) => {
                 this.closed = true;
                 Poll::Ready(Ok(()))
             }
+            Poll::Ready(Ok(_)) => Poll::Ready(Err(unexpected_result())),
         }
     }
 }
@@ -208,54 +243,5 @@ pub async fn connect(host: &str, port: u16) -> Result<TcpStream, NetError> {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::task::Context;
-
-    use futures::io::{AsyncRead, AsyncWrite};
-
-    use super::*;
-
-    struct FakeStream;
-
-    impl RawTcpStream for FakeStream {
-        fn read(&self, max_bytes: u64) -> BoxFuture<'_, Result<Vec<u8>, NetError>> {
-            Box::pin(async move {
-                let amount = usize::try_from(max_bytes).unwrap_or(0).min(2);
-                Ok(vec![b'z'; amount])
-            })
-        }
-
-        fn write(&self, bytes: Vec<u8>) -> BoxFuture<'_, Result<u64, NetError>> {
-            Box::pin(async move { Ok(bytes.len() as u64) })
-        }
-
-        fn shutdown(&self) -> BoxFuture<'_, Result<(), NetError>> {
-            Box::pin(async { Ok(()) })
-        }
-    }
-
-    fn context() -> Context<'static> {
-        let waker = futures::task::noop_waker();
-        let waker = Box::leak(Box::new(waker));
-        Context::from_waker(waker)
-    }
-
-    #[test]
-    fn async_tcp_stream_implements_futures_io_read_write_and_close() {
-        let mut stream = AsyncTcpStream::new(FakeStream);
-        let mut cx = context();
-        let mut buffer = [0_u8; 8];
-        match Pin::new(&mut stream).poll_read(&mut cx, &mut buffer) {
-            Poll::Ready(Ok(2)) => assert_eq!(&buffer[..2], b"zz"),
-            other => panic!("unexpected read result: {other:?}"),
-        }
-        match Pin::new(&mut stream).poll_write(&mut cx, b"abc") {
-            Poll::Ready(Ok(3)) => {}
-            other => panic!("unexpected write result: {other:?}"),
-        }
-        match Pin::new(&mut stream).poll_close(&mut cx) {
-            Poll::Ready(Ok(())) => {}
-            other => panic!("unexpected close result: {other:?}"),
-        }
-    }
-}
+#[path = "net_tests.rs"]
+mod tests;
