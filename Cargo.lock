@@ -3461,6 +3461,7 @@ dependencies = [
 name = "lattice"
 version = "0.1.0"
 dependencies = [
+ "clap",
  "getrandom 0.4.4",
  "lattice-identity",
  "lattice-link-contract",
