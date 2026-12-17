@@ -43,9 +43,12 @@ pub(super) fn open(
 fn open_flags(mode: OpenMode) -> (OFlags, Mode) {
     let create = Mode::RUSR | Mode::WUSR | Mode::RGRP | Mode::WGRP | Mode::ROTH | Mode::WOTH;
     match mode {
-        OpenMode::Read => (OFlags::RDONLY, Mode::empty()),
-        OpenMode::Write => (OFlags::WRONLY | OFlags::CREATE | OFlags::TRUNC, create),
-        OpenMode::ReadWrite => (OFlags::RDWR | OFlags::CREATE, create),
+        OpenMode::Read => (OFlags::RDONLY | OFlags::NONBLOCK, Mode::empty()),
+        OpenMode::Write => (
+            OFlags::WRONLY | OFlags::CREATE | OFlags::TRUNC | OFlags::NONBLOCK,
+            create,
+        ),
+        OpenMode::ReadWrite => (OFlags::RDWR | OFlags::CREATE | OFlags::NONBLOCK, create),
     }
 }
 
@@ -79,7 +82,7 @@ fn open_entry_target(
         if is_dir(stat) {
             return Err(FsError::Io);
         }
-        if is_symlink(stat) {
+        if is_symlink(stat) || !is_file(stat) {
             return Err(FsError::Denied);
         }
     } else if matches!(mode, OpenMode::Read) {
@@ -250,11 +253,11 @@ fn mkdir_parent_step(
 ) -> Result<Option<OwnedFd>, FsError> {
     match statat(parent, name, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(stat) => {
-            if is_symlink(&stat) {
-                return Err(FsError::Denied);
-            }
             if is_last {
                 return Err(FsError::Exists);
+            }
+            if is_symlink(&stat) {
+                return Err(FsError::Denied);
             }
             if !is_dir(&stat) {
                 return Err(FsError::Io);
@@ -303,7 +306,7 @@ pub(super) fn read_text(resolver: &FsResolver, scope: &FsScopePath) -> Result<St
             if size(stat) > TEXT_READ_MAX_BYTES as u64 {
                 return Err(FsError::TooLarge);
             }
-            let fd = entry.open_fd(OFlags::RDONLY, Mode::empty())?;
+            let fd = entry.open_fd(OFlags::RDONLY | OFlags::NONBLOCK, Mode::empty())?;
             let mut file = std::fs::File::from(fd);
             let stat = fstat(&file).map_err(map_errno)?;
             if !is_file(&stat) {

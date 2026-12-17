@@ -5,7 +5,10 @@ use std::time::{Duration, Instant};
 use lattice_wasm_engine::RawNetProvider;
 use lattice_wasm_runtime::NetTarget;
 
-use super::{ConnectFuture, Connector, DnsResolver, NetError, ResolveFuture, TokioNetProvider};
+use super::{
+    ConnectFuture, Connector, DnsResolver, NetError, ResolveFuture, TokioNetProvider,
+    map_stream_error,
+};
 
 #[expect(
     clippy::disallowed_types,
@@ -241,4 +244,42 @@ async fn connect_bracketed_ipv6_literal_skips_dns_and_connects_exact_literal() {
     let calls = connector_calls.lock().expect("connector calls");
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0], "[::1]:443".parse::<SocketAddr>().expect("v6"));
+}
+
+#[tokio::test]
+async fn connect_literal_ip_deadline_maps_to_connect_failed() {
+    let (provider, resolver_calls, connector_calls) = make_provider(
+        Vec::new(),
+        Duration::ZERO,
+        Duration::from_millis(150),
+        Duration::from_millis(50),
+    );
+    let error = provider
+        .connect(target("192.0.2.1", 443))
+        .await
+        .err()
+        .expect("connect times out");
+    assert_eq!(error, NetError::ConnectFailed);
+    assert_eq!(*resolver_calls.lock().expect("resolver calls"), 0);
+    assert_eq!(connector_calls.lock().expect("connector calls").len(), 1);
+}
+
+#[test]
+fn stream_error_mapping_matches_net_error_table() {
+    use std::io::{Error, ErrorKind};
+    for (kind, expected, case) in [
+        (ErrorKind::BrokenPipe, NetError::Closed, "broken-pipe"),
+        (ErrorKind::ConnectionReset, NetError::Closed, "reset"),
+        (ErrorKind::ConnectionAborted, NetError::Closed, "aborted"),
+        (ErrorKind::NotConnected, NetError::Closed, "not-connected"),
+        (ErrorKind::UnexpectedEof, NetError::Closed, "eof"),
+        (ErrorKind::TimedOut, NetError::Io, "timeout"),
+        (ErrorKind::Other, NetError::Io, "other"),
+    ] {
+        assert_eq!(
+            map_stream_error(&Error::from(kind)),
+            expected,
+            "case={case}"
+        );
+    }
 }
