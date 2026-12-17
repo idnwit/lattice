@@ -106,7 +106,7 @@ impl AsyncRunnerGrants {
         self.net
     }
 
-    /// Derives runner grants from manifest facts under WR-78.
+    /// Derives runner grants from manifest facts under WR-68 and PERM-26.
     pub const fn from_manifest(
         api_major: u64,
         api_minor: u64,

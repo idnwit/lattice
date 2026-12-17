@@ -42,7 +42,7 @@ Abstract: this child of [15-wasm-runtime-host.md](15-wasm-runtime-host.md) appli
 ## Delivery scope
 - WH-99: Worker host wiring compiles 1.3.0 runner packages with the async engine and manifest-derived `AsyncRunnerGrants`, then instantiates one `PolicyFsHost` and `PolicyNetHost` provider pair and the process host port per instance context.
 - WH-100: A valid 1.3.0 manifest no longer fails as unsupported; a component importing an ungranted capability interface still fails closed at compile or instantiation per WR-19 and WA-2.
-- WH-101: The synchronous app-host driver owns one current-thread tokio runtime per instance, blocks once per export invocation, and keeps exports strictly serialized; provider blocking syscalls run on the runtime blocking pool and dropping the driver drops the instance and runtime.
+- WH-101: The synchronous app-host driver owns one dedicated runner thread per instance, which creates one current-thread tokio runtime and holds the live instance, receives serialized commands over bounded channels, and blocks the caller only for each synchronous reply; dropping the driver closes the command channel and joins the thread after the instance and runtime drop.
 - WH-102: A 1.3.0 component never falls through to the 1.2.0 sync world, and worker host tests cover capability permissions, query, recovery, failure budget, and process spawn through the real async fixtures.
 
 ## Open questions
