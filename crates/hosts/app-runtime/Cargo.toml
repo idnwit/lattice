@@ -31,6 +31,7 @@ bytes.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 toml.workspace = true
+rustix.workspace = true
 tokio = { workspace = true, features = ["macros", "time", "fs", "net", "io-util", "rt"] }
 
 [dev-dependencies]
