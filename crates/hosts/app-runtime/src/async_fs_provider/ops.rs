@@ -13,7 +13,9 @@ use rustix::fs::{AtFlags, Dir, Mode, OFlags, fstat, mkdirat, openat, statat};
 use rustix::io::Errno;
 
 use super::handle::TokioFsFile;
-use super::meta::{entry_from_stat, file_id, is_dir, is_file, is_symlink, size};
+use super::meta::{
+    entry_from_stat, file_id, is_dir, is_file, is_symlink, require_regular_file, size,
+};
 use super::resolve::{
     CallContext, FileId, FsResolver, Resolved, ResolvedEntry, is_denied, map_errno,
 };
@@ -286,12 +288,7 @@ pub(super) fn read_text(resolver: &FsResolver, scope: &FsScopePath) -> Result<St
     let ctx = resolver.context(scope)?;
     match resolver.resolve(&ctx, scope.relative(), true, false)? {
         Resolved::Root => {
-            if ctx.root_is_dir() {
-                return Err(FsError::Io);
-            }
-            if !is_file(&ctx.root_stat) {
-                return Err(FsError::Io);
-            }
+            require_regular_file(&ctx.root_stat)?;
             if size(&ctx.root_stat) > TEXT_READ_MAX_BYTES as u64 {
                 return Err(FsError::TooLarge);
             }
@@ -300,18 +297,14 @@ pub(super) fn read_text(resolver: &FsResolver, scope: &FsScopePath) -> Result<St
         }
         Resolved::Entry(entry) => {
             let stat = entry.stat.as_ref().ok_or(FsError::NotFound)?;
-            if !is_file(stat) {
-                return Err(FsError::Io);
-            }
+            require_regular_file(stat)?;
             if size(stat) > TEXT_READ_MAX_BYTES as u64 {
                 return Err(FsError::TooLarge);
             }
             let fd = entry.open_fd(OFlags::RDONLY | OFlags::NONBLOCK, Mode::empty())?;
             let mut file = std::fs::File::from(fd);
             let stat = fstat(&file).map_err(map_errno)?;
-            if !is_file(&stat) {
-                return Err(FsError::Io);
-            }
+            require_regular_file(&stat)?;
             if size(&stat) > TEXT_READ_MAX_BYTES as u64 {
                 return Err(FsError::TooLarge);
             }

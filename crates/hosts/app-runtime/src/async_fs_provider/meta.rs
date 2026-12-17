@@ -24,6 +24,18 @@ pub(super) fn is_file(stat: &Stat) -> bool {
     file_type(stat) == FileType::RegularFile
 }
 
+/// Requires a regular file: directories are `io` and other non-regular
+/// targets are `denied`, matching the open path (FS-40).
+pub(super) fn require_regular_file(stat: &Stat) -> Result<(), FsError> {
+    if is_dir(stat) {
+        Err(FsError::Io)
+    } else if is_file(stat) {
+        Ok(())
+    } else {
+        Err(FsError::Denied)
+    }
+}
+
 pub(super) fn file_id(stat: &Stat) -> FileId {
     FileId::new(stat.st_dev, stat.st_ino)
 }

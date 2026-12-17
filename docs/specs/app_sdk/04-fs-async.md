@@ -22,7 +22,7 @@ Abstract: the `fs` capability exposes project-relative and manifest-declared glo
 | `file.stat()` | read | Returns handle metadata |
 
 - FS-39: A request path starting with `/` is global, and every other request path is project-relative per PERM-9.
-- FS-40: Open mode `read` requires an existing regular file, `write` creates or truncates, and `read-write` creates or opens without truncating; opening an existing FIFO, socket, device, or other non-regular path fails with `denied` without blocking, and `read-text` applies the same regular-file check.
+- FS-40: Open mode `read` requires an existing regular file, `write` creates or truncates, and `read-write` creates or opens without truncating; opening an existing FIFO, socket, device, or other non-regular path fails with `denied` without blocking, a directory fails with `io`, and `read-text` applies the same regular-file check.
 - FS-41: A handle operation runs only while its resource handle is live, and dropping the handle closes the file.
 - FS-42: `file.read` returns at most `max-bytes` bytes and returns an empty list at end of file.
 - FS-43: `file.write` writes all supplied bytes, and its returned count equals the byte list length.

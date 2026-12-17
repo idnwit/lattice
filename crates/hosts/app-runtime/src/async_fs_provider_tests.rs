@@ -72,7 +72,13 @@ async fn async_fs_open_and_read_text_refuse_fifo_without_blocking() {
     )
     .await
     .expect("read_text must not block");
-    assert_eq!(read.err(), Some(FsError::Io), "case=read_text");
+    assert_eq!(read.err(), Some(FsError::Denied), "case=read_text");
+    std::fs::create_dir(root.join("dir")).expect("dir");
+    let directory = provider
+        .read_text(scope(&root, "dir"))
+        .await
+        .expect_err("directory read_text fails");
+    assert_eq!(directory, FsError::Io, "case=read_text-dir");
 }
 
 #[tokio::test]
