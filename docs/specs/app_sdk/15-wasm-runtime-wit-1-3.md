@@ -66,3 +66,4 @@ world runner {
 - WA-43: Platform capability calls use typed WIT records and resources only, and no capability call carries opaque postcard bytes.
 - WA-44: Every capability path string is bounded by `RELPATH_MAX_BYTES` for project paths and `CAPABILITY_TARGET_MAX_BYTES` for global paths; other bounds follow [04-fs-async.md](04-fs-async.md) and [04-net.md](04-net.md).
 - WA-45: A 1.3.0 component importing WASI, an unknown interface, or a capability interface its manifest does not grant fails instantiation fail-closed.
+- WA-46: A 1.3.0 viewer compiles through the 1.3.0 package-version path on the async-capable engine with manifest-derived viewer grants, and deck wiring routes 1.3.0 packages to it rather than to the 1.2.0 world.

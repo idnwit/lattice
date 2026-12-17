@@ -50,7 +50,7 @@ flowchart LR
 - PERM-23: A handle supports one in-flight operation, and a concurrent operation on the same handle fails closed with `denied`.
 - PERM-24: A canceled operation drops its in-flight handle state, and later operations on that handle fail closed with `denied`.
 - PERM-25: Permission failures return the capability's typed error and never charge a runner failure count or trigger recovery.
-- PERM-26: The engine grants `fs` and `net` interfaces only to built-in trusted 1.3.0 packages that declare a nonempty resource list for that capability, while worker host wiring remains the follow-up of WR-4.
+- PERM-26: The engine grants `fs` and `net` interfaces only to built-in trusted 1.3.0 packages that declare a nonempty resource list for that capability, and worker host wiring instantiates per-instance permission wrappers from those manifest resources.
 - PERM-27: A zero-length handle read still validates its access mode and single in-flight handle slot before returning an empty list.
 - PERM-28: A 1.2.0 package keeps the frozen `fs-read` capability name and project-only resources.
 

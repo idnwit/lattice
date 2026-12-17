@@ -22,7 +22,7 @@ Abstract: the `fs` capability exposes project-relative and manifest-declared glo
 | `file.stat()` | read | Returns handle metadata |
 
 - FS-39: A request path starting with `/` is global, and every other request path is project-relative per PERM-9.
-- FS-40: Open mode `read` requires an existing file, `write` creates or truncates, and `read-write` creates or opens without truncating.
+- FS-40: Open mode `read` requires an existing regular file, `write` creates or truncates, and `read-write` creates or opens without truncating; opening an existing FIFO, socket, device, or other non-regular path fails with `denied` without blocking, and `read-text` applies the same regular-file check.
 - FS-41: A handle operation runs only while its resource handle is live, and dropping the handle closes the file.
 - FS-42: `file.read` returns at most `max-bytes` bytes and returns an empty list at end of file.
 - FS-43: `file.write` writes all supplied bytes, and its returned count equals the byte list length.
@@ -34,7 +34,7 @@ Abstract: the `fs` capability exposes project-relative and manifest-declared glo
 - FS-49: `write-file` payloads at most `WRITE_MAX_BYTES` are accepted and larger ones fail with `too-large`.
 - FS-50: `write-file` replaces a regular file or creates a missing file, and a symlink or directory target fails closed with denied or io.
 - FS-51: `mkdir` without `parents` requires an existing parent, and an existing final path returns `exists`.
-- FS-52: `mkdir` with `parents` creates missing prefix directories and returns `exists` when the final path exists.
+- FS-52: `mkdir` with `parents` creates missing prefix directories and returns `exists` when the final path exists, including when the final path is a terminal symlink; a non-terminal symlink component still fails with `denied` per FS-62.
 - FS-53: `rename` without `overwrite` returns `exists` when the destination exists, and `overwrite` replaces a destination regular file.
 - FS-54: `remove` with `permanent` removes a file or symlink, and a nonempty directory fails with `not-empty`.
 - FS-55: `remove` with `if-match` requires matching file etag and otherwise fails with `changed`.
@@ -43,11 +43,11 @@ Abstract: the `fs` capability exposes project-relative and manifest-declared glo
 - FS-58: `read-text` fails with `io` for non-UTF-8 bytes and with `too-large` above `TEXT_READ_MAX_BYTES`.
 - FS-59: `stat` returns the requested final path component as entry name, reports empty only for a request naming the project root itself, and never follows a terminal symlink.
 - FS-60: A project scope root is the bound project root joined with the matched prefix, and a global scope root is the matched absolute prefix; either scope root may be an exact regular-file target.
-- FS-61: Every call and every open-handle operation rechecks root canonical identity, anchored traversal confinement, symlink state, denied objects, and root swaps before acting.
+- FS-61: Every call and every open-handle operation rechecks root canonical identity, anchored traversal confinement, symlink state, denied objects, and root swaps before acting; an open handle whose path vanished or became a terminal symlink reports `denied`.
 - FS-62: A symlink escaping the scope root fails with `denied` when followed, and a terminal symlink is never followed by `stat`, `rename`, `remove`, or `write-file`.
 - FS-63: Denied objects of FS-28 and FS-29 are refused by resolved object in project and global scopes.
 - FS-64: A mutation during a read-only `query` stage fails with `denied` per [15-wasm-runtime-async.md](15-wasm-runtime-async.md), including a write-only handle seek.
-- FS-65: `remove` refuses a scope root, project root, exact-file target root, or global target root with `denied`.
+- FS-65: `remove` and `rename` refuse a scope root, project root, exact-file target root, or global target root with `denied`.
 - FS-66: Raw providers resolve paths with anchored directory-relative syscalls, and request and denied paths are checked component-wise so sibling string prefixes are not denied or authorized.
 - FS-67: A zero-length handle read validates access and the single in-flight handle slot before returning empty.
 - FS-68: A write-only handle seek during `query` fails with `denied` because write access is unavailable in that stage.
