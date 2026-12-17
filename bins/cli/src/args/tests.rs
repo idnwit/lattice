@@ -167,3 +167,40 @@ fn pair_add_positional_json_is_exactly_one_argv() {
     let error = parse(&strings(&["pair", "add", json, "extra"])).expect_err("extra");
     assert_eq!(error.code(), "cli.usage", "case=extra");
 }
+
+#[test]
+fn clap_rejects_duplicates_help_and_empty_global_path() {
+    for argv in [
+        vec!["--data-dir", "", "pair"],
+        vec!["--help"],
+        vec!["pair", "--help"],
+        vec!["relay", "run", "--help"],
+        vec!["node", "probe", "--help"],
+        vec!["init", "--role", "worker", "--role", "deck"],
+        vec!["relay", "run", "--listen", "127.0.0.1:9000", "extra"],
+    ] {
+        let error = parse(&strings(&argv)).expect_err("invalid clap usage");
+        assert_eq!(error.code(), "cli.usage", "case={argv:?}");
+        assert!(!error.message().contains('\n'), "case={argv:?}_one_line");
+    }
+}
+
+#[test]
+fn hyphen_prefixed_probe_text_and_add_payload_are_positional_values() {
+    let peer = peer();
+    let parsed = parse(&strings(&[
+        "node",
+        "probe",
+        "--relay",
+        "127.0.0.1:9000",
+        "--peer",
+        &peer,
+        "echo",
+        "--hello",
+    ]))
+    .expect("hyphen echo text");
+    assert!(
+        matches!(parsed.command, Command::NodeProbe { verb: ProbeVerb::Echo(ref text), .. } if text == "--hello"),
+        "case=echo_hyphen"
+    );
+}
