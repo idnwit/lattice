@@ -14,10 +14,11 @@ static COUNTER: AtomicU32 = AtomicU32::new(0);
 #[derive(Default)]
 struct Component {
     last: Vec<u8>,
+    held: Option<fs::File>,
 }
 
 impl Component {
-    async fn handle_query(method: &str, payload: &[u8]) -> Result<Vec<u8>, String> {
+    async fn handle_query(&mut self, method: &str, payload: &[u8]) -> Result<Vec<u8>, String> {
         let text = String::from_utf8_lossy(payload).into_owned();
         match method {
             "loop" => {
@@ -111,6 +112,149 @@ impl Component {
                     .into_bytes()),
                 Err(error) => Ok(format!("err:{}", fs::error_message(error)).into_bytes()),
             },
+            "seek" => {
+                use lattice_app_guest::__private::runner_v1_3::lattice::app::fs_async_host as raw;
+                let parts: Vec<&str> = text.split('\0').collect();
+                let path = parts.first().copied().unwrap_or_default();
+                let offset: i64 = parts
+                    .get(1)
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(0);
+                let whence = match parts.get(2).copied().unwrap_or("start") {
+                    "current" => fs::SeekWhence::Current,
+                    "end" => fs::SeekWhence::End,
+                    _ => fs::SeekWhence::Start,
+                };
+                let file = match raw::open(path.to_owned(), OpenMode::Read).await {
+                    Ok(file) => file,
+                    Err(error) => {
+                        return Ok(format!("err:{}", fs::error_message(error)).into_bytes());
+                    }
+                };
+                match raw::File::seek(&file, offset, whence).await {
+                    Ok(position) => Ok(format!("ok:{position}").into_bytes()),
+                    Err(error) => {
+                        Ok(format!("err:{}", fs::error_message(error)).into_bytes())
+                    }
+                }
+            }
+            "zero_read" => {
+                use lattice_app_guest::__private::runner_v1_3::lattice::app::fs_async_host as raw;
+                let parts: Vec<&str> = text.split('\0').collect();
+                let path = parts.first().copied().unwrap_or_default();
+                let mode = if parts.get(1).copied() == Some("write") {
+                    OpenMode::Write
+                } else {
+                    OpenMode::Read
+                };
+                let file = match raw::open(path.to_owned(), mode).await {
+                    Ok(file) => file,
+                    Err(error) => {
+                        return Ok(format!("err:{}", fs::error_message(error)).into_bytes());
+                    }
+                };
+                match raw::File::read(&file, 0).await {
+                    Ok(_) => Ok(b"ok".to_vec()),
+                    Err(error) => {
+                        Ok(format!("err:{}", fs::error_message(error)).into_bytes())
+                    }
+                }
+            }
+            "open_write_hold" => match fs::open(&text, OpenMode::Write).await {
+                Ok(file) => {
+                    self.held = Some(file);
+                    Ok(b"ok".to_vec())
+                }
+                Err(error) => Ok(format!("err:{}", fs::error_message(error)).into_bytes()),
+            },
+            "open_read_hold" => match fs::open(&text, OpenMode::Read).await {
+                Ok(file) => {
+                    self.held = Some(file);
+                    Ok(b"ok".to_vec())
+                }
+                Err(error) => Ok(format!("err:{}", fs::error_message(error)).into_bytes()),
+            },
+            "read_held" => {
+                let Some(file) = self.held.as_mut() else {
+                    return Ok(b"err:missing".to_vec());
+                };
+                let mut buffer = [0_u8; 32];
+                match file.read(&mut buffer).await {
+                    Ok(count) => Ok(format!("ok:{}", String::from_utf8_lossy(&buffer[..count]))
+                        .into_bytes()),
+                    Err(error) => Ok(format!("err:{error}").into_bytes()),
+                }
+            }
+            "seek_held" => {
+                let Some(file) = self.held.as_mut() else {
+                    return Ok(b"err:missing".to_vec());
+                };
+                match file.seek(std::io::SeekFrom::Start(0)).await {
+                    Ok(position) => Ok(format!("ok:{position}").into_bytes()),
+                    Err(error) => Ok(format!("err:{error}").into_bytes()),
+                }
+            }
+            "spawn_cancel" => {
+                let mut handle = lattice_app_guest::spawn(async {
+                    for _ in 0..1000_u32 {
+                        task::yield_now().await;
+                    }
+                    COUNTER.fetch_add(1, Ordering::SeqCst);
+                    1_u8
+                })
+                .map_err(|error| error.to_string())?;
+                handle.cancel();
+                let output = match handle.await {
+                    None => "cancelled",
+                    Some(_) => "completed",
+                };
+                Ok(output.as_bytes().to_vec())
+            }
+            "cancel_handle" => {
+                let mut file = match fs::open(&text, OpenMode::Read).await {
+                    Ok(file) => file,
+                    Err(error) => {
+                        return Ok(format!("err:{}", fs::error_message(error)).into_bytes());
+                    }
+                };
+                let mut buf = [0_u8; 1];
+                {
+                    let mut read = Box::pin(file.read(&mut buf));
+                    let mut tick = Box::pin(task::yield_now());
+                    match futures::future::select(read.as_mut(), tick.as_mut()).await {
+                        futures::future::Either::Left((result, _)) => {
+                            return Ok(format!("read-first:{result:?}").into_bytes());
+                        }
+                        futures::future::Either::Right(((), pending)) => {
+                            drop(pending);
+                        }
+                    }
+                }
+                let mut second = [0_u8; 2];
+                match file.read(&mut second).await {
+                    Ok(_) => Ok(b"ok".to_vec()),
+                    Err(error) => Ok(format!("err:{error}").into_bytes()),
+                }
+            }
+            "concurrent_handle" => {
+                use lattice_app_guest::__private::runner_v1_3::lattice::app::fs_async_host as raw;
+                let file = match raw::open(text.clone(), OpenMode::Read).await {
+                    Ok(file) => file,
+                    Err(error) => {
+                        return Ok(format!("err:{}", fs::error_message(error)).into_bytes());
+                    }
+                };
+                let (left, right) = futures::join!(file.read(1), file.read(1));
+                let left = match left {
+                    Ok(bytes) => format!("ok:{}", bytes.len()),
+                    Err(error) => format!("err:{}", fs::error_message(error)),
+                };
+                let right = match right {
+                    Ok(bytes) => format!("ok:{}", bytes.len()),
+                    Err(error) => format!("err:{}", fs::error_message(error)),
+                };
+                Ok(format!("{left}|{right}").into_bytes())
+            }
             "spawn_join" => {
                 let paths: Vec<String> = text.split('\0').map(str::to_owned).collect();
                 let mut handles: Vec<JoinHandle<Result<String, String>>> = Vec::new();
@@ -221,7 +365,8 @@ impl AsyncRunner for Component {
                 core::hint::black_box(n);
             }
         }
-        self.last = Self::handle_query(method, payload).await?;
+        let response = self.handle_query(method, payload).await?;
+        self.last = response;
         Ok(())
     }
 
@@ -233,7 +378,7 @@ impl AsyncRunner for Component {
         if method == "last" {
             return Ok(self.last.clone());
         }
-        Self::handle_query(method, payload).await
+        self.handle_query(method, payload).await
     }
 }
 
