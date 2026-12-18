@@ -31,7 +31,7 @@ use button::{ButtonVariant, styled_button};
 use chrome::{panel, rail, status_bar, title_bar};
 use context_menu::{ContextMenu, ContextMenuTarget};
 use pane::{empty_state, pane};
-use settings::SettingsSection;
+use settings::{SettingsScope, SettingsSection};
 use style::{body, element_id, focus_ring, focus_tab, glyph, meta, typed};
 
 /// Device-local focus scope of the first-run add-worker action.
@@ -75,9 +75,13 @@ pub(crate) struct Ui<'a, 'c> {
     pub(crate) inputs: &'a mut Inputs,
     /// Whether the worker-scoped sidebar is collapsed (`⌘B`).
     pub(crate) sidebar_collapsed: bool,
-    /// Whether the in-deck Settings view is active (`10-settings.md`).
-    pub(crate) settings_open: bool,
-    /// Active section inside Settings.
+    /// Whether the collapsed rail shows only the active worker (`W ▸`).
+    pub(crate) rail_workers_compact: bool,
+    /// Whether the collapsed rail shows only the active session (`S ▸`).
+    pub(crate) rail_sessions_compact: bool,
+    /// Active in-deck Settings surface (`10-settings.md`), if any.
+    pub(crate) settings_mode: Option<SettingsScope>,
+    /// Active section inside Deck Settings.
     pub(crate) settings_section: &'a SettingsSection,
     /// Active right-click context menu, if any.
     pub(crate) context_menu: Option<&'a ContextMenu>,
@@ -90,13 +94,14 @@ pub(crate) struct Ui<'a, 'c> {
 /// The whole desktop frame of `docs/specs/ui/00-frame.md`.
 pub(crate) fn shell(frame: &ShellFrame, ui: &mut Ui) -> Stateful<Div> {
     let tools = frame.tools_panel();
+    let show_worker_panel = !ui.sidebar_collapsed && ui.settings_mode != Some(SettingsScope::Deck);
     let middle = div()
         .flex()
         .flex_row()
         .flex_1()
         .min_h(px(0.0))
-        .child(rail(frame.workers(), ui))
-        .when(!ui.sidebar_collapsed, |middle| {
+        .child(rail(frame, ui))
+        .when(show_worker_panel, |middle| {
             middle.child(projects::worker_panel(frame, layout::PANEL_WORKER, ui))
         })
         .child(shell_center(frame, ui))
@@ -131,8 +136,12 @@ pub(crate) fn shell(frame: &ShellFrame, ui: &mut Ui) -> Stateful<Div> {
 }
 
 fn shell_center(frame: &ShellFrame, ui: &mut Ui) -> gpui::AnyElement {
-    if ui.settings_open {
-        return settings::view(frame, ui).into_any_element();
+    match ui.settings_mode {
+        Some(SettingsScope::Deck) => return settings::deck_view(ui).into_any_element(),
+        Some(SettingsScope::Worker) => {
+            return settings::worker_view(frame.workers()).into_any_element();
+        }
+        None => {}
     }
     let active_worker = frame
         .workers()

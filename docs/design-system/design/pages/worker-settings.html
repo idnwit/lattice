@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Lattice Design — Worker Settings</title>
+  <link rel="stylesheet" href="../shared/tokens.css">
+  <link rel="stylesheet" href="../shared/base.css">
+  <link rel="stylesheet" href="../shared/components.css">
+</head>
+<body>
+  <nav class="sim-nav">
+    <span class="brand">Lattice Design</span>
+    <a href="workspace.html">Workspace</a>
+    <a href="add-worker.html">Add Worker</a>
+    <a href="app-picker.html">App Picker &amp; Menus</a>
+    <a href="settings.html">Deck Settings</a>
+    <a href="worker-settings.html">Worker Settings</a>
+    <a href="worker-stats.html">Worker Metrics</a>
+  </nav>
+
+  <div class="sim-stage">
+    <header class="d-title">
+      <div class="d-brand"><span class="d-brand-mark"></span>lattice</div>
+      <span class="meta">/ personal</span>
+      <button class="d-pal-btn" type="button"><span>Run command, jump to session or worker...</span><kbd>⌘K</kbd></button>
+      <span class="g g-ok"></span><span class="meta">synced</span>
+      <a class="btn sec" href="add-worker.html">Add worker</a>
+    </header>
+
+    <div class="d-body">
+      <aside class="d-rail">
+        <button class="rb" title="All workers"><span>∗</span></button>
+        <button class="rb on" title="build-01"><span>B1</span><span class="g g-ok"></span></button>
+        <a class="rb" href="add-worker.html" title="Add worker"><span>+</span></a>
+        <div class="rail-div"></div>
+        <button class="rb" type="button" data-toggle-panel title="Toggle worker panel (⌘B)"><span>◧</span></button>
+        <a class="rb" href="settings.html" title="Deck settings (⌘,)"><span>⚙</span></a>
+      </aside>
+
+      <aside class="d-left">
+        <div class="wcard">
+          <div class="wcard-top">
+            <span class="g g-ok"></span>
+            <span class="wcard-name">build-01</span>
+            <span class="wcard-link">direct · 18ms</span>
+          </div>
+          <div class="meta wcard-os">linux · x86_64 · 16 cores</div>
+          <div class="meter-row">
+            <span>cpu</span>
+            <div class="meter-track"><div class="meter-fill" style="width: 42%"></div></div>
+            <span class="meter-val">42%</span>
+          </div>
+          <div class="meter-row">
+            <span>mem</span>
+            <div class="meter-track"><div class="meter-fill" style="width: 34%"></div></div>
+            <span class="meter-val">11/32G</span>
+          </div>
+        </div>
+
+        <div class="sec-head"><span class="label">Projects</span></div>
+        <div class="row-item"><span>demo</span><span class="meta proj-path" style="margin-left:auto;">/src/api</span></div>
+        <a class="row-item" href="workspace.html"><span class="g g-ok"></span><span>api-server</span><span class="row-count">3</span></a>
+
+        <div class="panel-footer">
+          <a class="row-item on" href="worker-settings.html" style="border-radius:var(--r-3);">
+            <span>⚙</span>
+            <span>Worker settings</span>
+          </a>
+        </div>
+      </aside>
+
+      <main class="d-center" style="padding:24px; overflow:auto;">
+        <div style="max-width:720px; display:flex; flex-direction:column; gap:16px;">
+          <div style="display:flex; align-items:center; justify-content:space-between;">
+            <span style="font-size:16px; font-weight:600;">Worker · build-01</span>
+            <span class="meta">Read-only on deck</span>
+          </div>
+          <div class="wcard" style="margin:0;">
+            <div class="wcard-top">
+              <span class="g g-ok"></span>
+              <span class="wcard-name">612ac5630df7</span>
+              <span class="wcard-link">direct · 18ms</span>
+            </div>
+            <div class="meta">Role: worker · Config: /var/lib/lattice/config.toml</div>
+          </div>
+          <div style="padding:32px; border:1px dashed var(--line2); border-radius:var(--r-6); text-align:center;">
+            <div style="font-weight:600;">No settings available</div>
+            <div class="meta" style="margin-top:4px;">Configurable settings for this worker are not yet available on the deck.</div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+  <script src="../shared/app.js"></script>
+</body>
+</html>

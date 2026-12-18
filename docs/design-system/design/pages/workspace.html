@@ -13,7 +13,8 @@
     <a href="workspace.html">Workspace</a>
     <a href="add-worker.html">Add Worker</a>
     <a href="app-picker.html">App Picker &amp; Menus</a>
-    <a href="settings.html">Settings</a>
+    <a href="settings.html">Deck Settings</a>
+    <a href="worker-settings.html">Worker Settings</a>
     <a href="worker-stats.html">Worker Metrics</a>
   </nav>
 
@@ -31,12 +32,44 @@
 
     <div class="d-body">
       <aside class="d-rail">
-        <button class="rb" title="All workers"><span>∗</span></button>
-        <button class="rb on" title="build-01"><span>B1</span><span class="g g-ok"></span></button>
-        <button class="rb" title="gpu-02"><span>G2</span><span class="g g-relay"></span></button>
-        <a class="rb" href="add-worker.html" title="Add worker"><span>+</span></a>
+        <button class="rail-sec-head" type="button" data-collapse-group="rail-workers" title="Collapse workers to active slot only">
+          <span>W</span><span data-caret>▾</span>
+        </button>
+        <div id="rail-workers" class="rail-group">
+          <button class="rb" title="All workers (∗)"><span>∗</span></button>
+          <button class="rb on" title="build-01 · direct 18ms · linux x86_64"><span>B1</span><span class="g g-ok"></span></button>
+          <button class="rb" title="gpu-02 · relay 42ms · linux x86_64"><span>G2</span><span class="g g-relay"></span></button>
+          <a class="rb" href="add-worker.html" title="Add worker"><span>+</span></a>
+        </div>
+
+        <div class="rail-sep"></div>
+
+        <div class="rail-collapsed-only">
+          <div class="rail-metric-tile" title="build-01 · CPU 42% (16 cores) · RAM 11/32 GiB">
+            <div class="rail-metric-line"><span class="g g-ok"></span><span>42%</span></div>
+            <div class="rail-metric-line"><span class="g g-ok"></span><span>11G</span></div>
+          </div>
+
+          <div class="rail-sep"></div>
+
+          <button class="rail-sec-head" type="button" data-collapse-group="rail-sessions" title="Collapse sessions to active slot only">
+            <span>S</span><span data-caret>▾</span>
+          </button>
+          <div id="rail-sessions" class="rail-sessions rail-group">
+            <button class="rb-sess on" title="Project: demo (/src/api) · Session: api-server · 2 tabs · zsh">
+              <span>AS</span>
+              <span class="rb-sess-sub"><span class="g g-ok"></span><span>&gt;_</span></span>
+            </button>
+            <button class="rb-sess" title="Project: demo (/src/api) · Session: refactor-auth · 1 tab · claude-code (needs approval)">
+              <span>RA</span>
+              <span class="rb-sess-sub"><span class="g g-wait"></span><span>◆</span></span>
+            </button>
+          </div>
+        </div>
+
         <div class="rail-div"></div>
-        <a class="rb" href="settings.html" title="Settings"><span>⚙</span></a>
+        <button class="rb" type="button" data-toggle-panel title="Toggle worker panel (⌘B)"><span>◧</span></button>
+        <a class="rb" href="settings.html" title="Deck settings (⌘,)"><span>⚙</span></a>
       </aside>
 
       <aside class="d-left">
@@ -46,18 +79,18 @@
             <span class="wcard-name">build-01</span>
             <span class="wcard-link">direct · 18ms</span>
           </div>
-          <div class="meta">linux · x86_64 · 16 cores</div>
+          <div class="meta wcard-os">linux · x86_64 · 16 cores</div>
           <div class="meter-row">
             <span>cpu</span>
             <div class="meter-track"><div class="meter-fill" style="width: 42%"></div></div>
-            <span>42%</span>
+            <span class="meter-val">42%</span>
           </div>
           <div class="meter-row">
             <span>mem</span>
             <div class="meter-track"><div class="meter-fill" style="width: 34%"></div></div>
-            <span>11/32G</span>
+            <span class="meter-val">11/32G</span>
           </div>
-          <div style="display:flex; gap:6px; margin-top:4px;">
+          <div class="wcard-actions" style="display:flex; gap:6px; margin-top:4px;">
             <button class="btn sec" style="flex:1">+ Session <kbd>⌘⇧T</kbd></button>
           </div>
         </div>
@@ -68,7 +101,7 @@
         </div>
         <div class="row-item" data-context-target="project">
           <span>demo</span>
-          <span class="meta" style="margin-left:auto;">/src/api</span>
+          <span class="meta proj-path" style="margin-left:auto;">/src/api</span>
         </div>
         <div class="row-item on" data-context-target="session">
           <span class="g g-ok"></span>
@@ -79,6 +112,13 @@
           <span class="g g-wait"></span>
           <span>refactor-auth</span>
           <span class="row-count">1</span>
+        </div>
+
+        <div class="panel-footer">
+          <a class="row-item" href="worker-settings.html" style="border-radius:var(--r-3);">
+            <span>⚙</span>
+            <span>Worker settings</span>
+          </a>
         </div>
       </aside>
 

@@ -19,8 +19,9 @@ use crate::render::button::{ButtonVariant, styled_button};
 use crate::render::chrome::{extension_fragment, panel_column};
 use crate::render::context_menu::ContextMenuTarget;
 use crate::render::pane::empty_state;
+use crate::render::settings::SettingsScope;
 use crate::render::style::{
-    element_id, focus_ring, focus_row, glyph, hrow, label, link_latency_label, meta, typed,
+    body, element_id, focus_ring, focus_row, glyph, hrow, label, link_latency_label, meta, typed,
 };
 use crate::tokens::{TypeStyle, color, focus, layout::HAIRLINE, opacity, radius, row, space, typo};
 
@@ -35,6 +36,8 @@ pub(crate) const PROJECT_OPEN_SCOPE: &str = "chrome:projects-open";
 pub(crate) const PROJECT_EMPTY_OPEN_SCOPE: &str = "chrome:projects-empty-open";
 /// Debug selector of the PS-7 empty state.
 pub(crate) const PROJECT_EMPTY_SELECTOR: &str = "chrome:projects-empty";
+/// Focus scope and debug selector of the pinned Worker settings footer row.
+pub(crate) const WORKER_SETTINGS_OPEN_SCOPE: &str = "chrome:worker-settings-open";
 
 /// Worker panel: compact worker card, project tree, and eligible app fragments.
 pub(crate) fn worker_panel(frame: &ShellFrame, width: f32, ui: &mut Ui) -> Div {
@@ -74,6 +77,54 @@ pub(crate) fn worker_panel(frame: &ShellFrame, width: f32, ui: &mut Ui) -> Div {
                 .iter()
                 .map(|fragment| extension_fragment(fragment, ShellSurface::WorkerPanel, ui)),
         )
+        .child(div().flex_1())
+        .child(worker_settings_footer(ui))
+}
+
+fn worker_settings_footer(ui: &mut Ui) -> Div {
+    let selected = ui.settings_mode == Some(SettingsScope::Worker);
+    let focus = ui.inputs.tab_stop_handle(WORKER_SETTINGS_OPEN_SCOPE, ui.cx);
+    let row_el = hrow(space::SP_2)
+        .id(element_id(WORKER_SETTINGS_OPEN_SCOPE))
+        .debug_selector(|| WORKER_SETTINGS_OPEN_SCOPE.to_string())
+        .role(Role::Button)
+        .aria_label("Worker settings")
+        .aria_selected(selected)
+        .track_focus(&focus)
+        .focus(focus_row)
+        .relative()
+        .flex_none()
+        .h(px(row::ROW_SM))
+        .px(px(space::SP_2))
+        .rounded(px(radius::R_3))
+        .when(selected, |row| {
+            row.bg(color::BG_3)
+                .child(session_selected_mark("worker-settings"))
+        })
+        .cursor_pointer()
+        .when(!selected, |row| {
+            row.hover(|style| style.bg(color::BG_2))
+                .active(|style| style.bg(color::BG_4))
+        })
+        .on_click(ui.cx.listener(|view, _: &ClickEvent, _, cx| {
+            view.open_worker_settings(cx);
+        }))
+        .child(body(
+            "⚙",
+            if selected { color::FG } else { color::FG_MUTED },
+        ))
+        .child(body(
+            "Worker settings",
+            if selected { color::FG } else { color::FG_TERM },
+        ));
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .pt(px(space::SP_2))
+        .border_t(px(HAIRLINE))
+        .border_color(color::LINE)
+        .child(row_el)
 }
 
 /// Compact Worker card (`components.md › Worker card`) above `PROJECTS`.
@@ -236,7 +287,7 @@ fn project_row(project: &ProjectRowDesc, ui: &mut Ui) -> Stateful<Div> {
 fn session_row(session: &ProjectSessionDesc, worker: &WorkerId, ui: &mut Ui) -> Stateful<Div> {
     let selector = format!("session:{}", session.id);
     let scope = format!("chrome:session:{}", session.id);
-    let selected = session.selected;
+    let selected = session.selected && ui.settings_mode.is_none();
     let focus = ui.inputs.tab_stop_handle(&scope, ui.cx);
     let select = ShellInput::Chrome(ChromeInput::SelectSession {
         worker: worker.clone(),
@@ -264,6 +315,7 @@ fn session_row(session: &ProjectSessionDesc, worker: &WorkerId, ui: &mut Ui) -> 
         })
         .on_click(ui.cx.listener(move |view, _: &ClickEvent, _, cx| {
             // Session selection is device-local chrome; it changes no shared state.
+            view.close_settings(cx);
             let _delivery = view.emit(select.clone(), cx);
         }))
         .on_mouse_down(

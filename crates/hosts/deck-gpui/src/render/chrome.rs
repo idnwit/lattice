@@ -5,21 +5,26 @@ use gpui::{
     Styled, div, prelude::FluentBuilder as _, px,
 };
 use lattice_deck_model::{
-    ChromeInput, ExtensionFragment, ShellInput, ShellSurface, TitleBarFrame, WorkerRailEntry,
+    ChromeInput, ExtensionFragment, LinkMark, ShellFrame, ShellInput, ShellSurface, TitleBarFrame,
+    WorkerId, WorkerRailEntry,
 };
 
-use crate::describe::glyph::link_glyph;
+use crate::describe::glyph::{Glyph, GlyphShape, link_glyph};
 use crate::describe::notice::NoticeDesc;
+use crate::describe::projects::{
+    ProjectRowDesc, ProjectSessionDesc, ProjectsBody, describe_projects,
+};
 use crate::describe::tree::describe_tree;
 use crate::render::Ui;
 use crate::render::button::{ButtonVariant, styled_button};
 use crate::render::pane::notice;
+use crate::render::settings::SettingsScope;
 use crate::render::style::{body, element_id, focus_ring, glyph, hrow, label, meta, typed};
 use crate::render::tree::{SurfaceTarget, surface};
 use crate::tokens::{
     color, focus,
     layout::{self, HAIRLINE},
-    opacity, radius, row, space, typo,
+    opacity, radius, row, space, state, typo,
 };
 
 /// Focus scope and debug selector of the rail `+` entry.
@@ -32,6 +37,14 @@ pub(crate) const COMMAND_PALETTE_OPEN_SCOPE: &str = "chrome:command-palette-open
 pub(crate) const ALL_WORKERS_SCOPE: &str = "worker:all";
 /// Focus scope and debug selector of the rail Settings (`gear`) button.
 pub(crate) const SETTINGS_OPEN_SCOPE: &str = "chrome:settings-open";
+/// Focus scope and debug selector of the rail `◧` sidebar toggle button.
+pub(crate) const SIDEBAR_TOGGLE_SCOPE: &str = "chrome:sidebar-toggle";
+/// Focus scope and debug selector of the collapsed rail `W` section toggle.
+pub(crate) const RAIL_WORKERS_TOGGLE_SCOPE: &str = "chrome:rail-workers-toggle";
+/// Debug selector of the collapsed rail numeric metrics tile.
+pub(crate) const RAIL_METRICS_SELECTOR: &str = "chrome:rail-metrics";
+/// Focus scope and debug selector of the collapsed rail `S` section toggle.
+pub(crate) const RAIL_SESSIONS_TOGGLE_SCOPE: &str = "chrome:rail-sessions-toggle";
 /// Height of the `8×15px` vertical brand mark in the title bar (`components.css`).
 const BRAND_MARK_HEIGHT: f32 = 15.0;
 /// Width of the centered `⌘K` command-palette entry (`components.css`).
@@ -158,9 +171,9 @@ pub(crate) fn status_bar(
         )
 }
 
-/// Worker rail: `∗` (all-workers) at top, worker entries, `+`, bottom divider + Settings.
-pub(crate) fn rail(workers: &[WorkerRailEntry], ui: &mut Ui) -> Div {
-    div()
+/// Worker rail: expanded or 52px 1-column collapsed mode (`00-frame.md`).
+pub(crate) fn rail(frame: &ShellFrame, ui: &mut Ui) -> Div {
+    let base = div()
         .flex()
         .flex_col()
         .flex_none()
@@ -170,19 +183,294 @@ pub(crate) fn rail(workers: &[WorkerRailEntry], ui: &mut Ui) -> Div {
         .items_center()
         .bg(color::BG_1)
         .border_r(px(layout::HAIRLINE))
-        .border_color(color::LINE)
-        .child(all_workers_entry(ui))
+        .border_color(color::LINE);
+    if ui.sidebar_collapsed {
+        collapsed_rail(base, frame, ui)
+    } else {
+        expanded_rail(base, frame.workers(), ui)
+    }
+}
+
+fn expanded_rail(base: Div, workers: &[WorkerRailEntry], ui: &mut Ui) -> Div {
+    base.child(all_workers_entry(ui))
         .children(workers.iter().map(|entry| rail_entry(entry, ui)))
         .child(add_worker_entry(ui))
         .child(div().flex_1())
-        .child(
-            div()
-                .flex_none()
-                .w(px(space::SP_6))
-                .h(px(layout::HAIRLINE))
-                .bg(color::LINE),
-        )
+        .child(rail_bottom_divider())
+        .child(sidebar_toggle_entry(ui))
         .child(settings_entry(ui))
+}
+
+fn collapsed_rail(base: Div, frame: &ShellFrame, ui: &mut Ui) -> Div {
+    let workers = frame.workers();
+    let mut rail = base.child(rail_section_toggle(
+        RAIL_WORKERS_TOGGLE_SCOPE,
+        "W",
+        ui.rail_workers_compact,
+        "Toggle workers section",
+        ui.cx.listener(|view, _: &ClickEvent, _, cx| {
+            view.toggle_rail_workers_compact(cx);
+        }),
+        ui,
+    ));
+    if ui.rail_workers_compact {
+        if let Some(active) = workers.iter().find(|entry| entry.active()) {
+            rail = rail.child(rail_entry(active, ui));
+        }
+    } else {
+        rail = rail
+            .child(all_workers_entry(ui))
+            .children(workers.iter().map(|entry| rail_entry(entry, ui)))
+            .child(add_worker_entry(ui));
+    }
+    rail.child(rail_sep())
+        .child(rail_metrics_tile(workers))
+        .child(rail_sep())
+        .child(rail_section_toggle(
+            RAIL_SESSIONS_TOGGLE_SCOPE,
+            "S",
+            ui.rail_sessions_compact,
+            "Toggle sessions section",
+            ui.cx.listener(|view, _: &ClickEvent, _, cx| {
+                view.toggle_rail_sessions_compact(cx);
+            }),
+            ui,
+        ))
+        .child(rail_sessions_list(frame, ui))
+        .child(rail_bottom_divider())
+        .child(sidebar_toggle_entry(ui))
+        .child(settings_entry(ui))
+}
+
+fn rail_bottom_divider() -> Div {
+    div()
+        .flex_none()
+        .w(px(space::SP_6))
+        .h(px(layout::HAIRLINE))
+        .bg(color::LINE)
+}
+
+fn rail_sep() -> Div {
+    div()
+        .flex_none()
+        .w(px(space::SP_8))
+        .h(px(layout::HAIRLINE))
+        .bg(color::LINE_STRONG)
+}
+
+fn rail_section_toggle(
+    scope: &'static str,
+    title: &'static str,
+    compact: bool,
+    aria: &'static str,
+    on_click: impl Fn(&ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+    ui: &mut Ui,
+) -> Stateful<Div> {
+    let focus = ui.inputs.tab_stop_handle(scope, ui.cx);
+    let caret = if compact { "▸" } else { "▾" };
+    hrow(space::SP_1)
+        .id(element_id(scope))
+        .debug_selector(move || scope.to_owned())
+        .role(Role::Button)
+        .aria_label(aria)
+        .track_focus(&focus)
+        .focus(focus_ring)
+        .flex_none()
+        .w(px(row::ROW_KEY))
+        .px(px(space::SP_1))
+        .justify_between()
+        .rounded(px(radius::R_3))
+        .cursor_pointer()
+        .hover(|style| style.bg(color::BG_2))
+        .active(|style| style.bg(color::BG_4))
+        .on_click(on_click)
+        .child(typed(title, typo::MONO_META, color::FG_DIM))
+        .child(typed(caret, typo::MONO_META, color::FG_DIM))
+}
+
+fn rail_metrics_tile(workers: &[WorkerRailEntry]) -> Stateful<Div> {
+    let active = workers.iter().find(|entry| entry.active());
+    let status = active
+        .map(|entry| link_glyph(entry.link().mark()))
+        .unwrap_or_else(|| link_glyph(LinkMark::DimRing));
+    let aria = active
+        .map(|entry| format!("{} · CPU — · RAM —", entry.title()))
+        .unwrap_or_else(|| "Worker metrics unavailable".to_owned());
+    div()
+        .id(element_id(RAIL_METRICS_SELECTOR))
+        .debug_selector(|| RAIL_METRICS_SELECTOR.to_owned())
+        .aria_label(aria)
+        .flex()
+        .flex_col()
+        .flex_none()
+        .w(px(row::ROW_KEY))
+        .p(px(space::SP_1))
+        .gap(px(space::SP_1 / 2.0))
+        .items_center()
+        .rounded(px(radius::R_6))
+        .bg(color::BG_0)
+        .border(px(HAIRLINE))
+        .border_color(color::LINE)
+        .child(hrow(space::SP_1).child(glyph(status)).child(meta("—")))
+        .child(hrow(space::SP_1).child(glyph(status)).child(meta("—")))
+}
+
+fn rail_sessions_list(frame: &ShellFrame, ui: &mut Ui) -> Stateful<Div> {
+    let mut list = div()
+        .id(element_id("chrome:rail-sessions"))
+        .debug_selector(|| "chrome:rail-sessions".to_owned())
+        .flex()
+        .flex_col()
+        .flex_1()
+        .w_full()
+        .min_h(px(0.0))
+        .items_center()
+        .gap(px(space::SP_1))
+        .overflow_y_scroll();
+    let Some(worker) = frame
+        .workers()
+        .iter()
+        .find(|entry| entry.active())
+        .map(|entry| entry.id())
+    else {
+        return list;
+    };
+    let selected = frame.workspace().selected_session().map(|s| s.id());
+    let ProjectsBody::Rows(rows) = describe_projects(
+        frame.projects(),
+        frame.projects_confirmed(),
+        selected,
+        frame.workspace(),
+        |project_id| frame.session_create(project_id),
+    ) else {
+        return list;
+    };
+    for project in &rows {
+        for session in &project.sessions {
+            if !ui.rail_sessions_compact || session.selected {
+                list = list.child(rail_session_tile(project, session, worker, ui));
+            }
+        }
+    }
+    list
+}
+
+fn rail_session_tile(
+    project: &ProjectRowDesc,
+    session: &ProjectSessionDesc,
+    worker: &WorkerId,
+    ui: &mut Ui,
+) -> Stateful<Div> {
+    let selector = format!("chrome:rail-session:{}", session.id);
+    let scope = format!("chrome:rail-session-btn:{}", session.id);
+    let focus = ui.inputs.tab_stop_handle(&scope, ui.cx);
+    let selected = session.selected && ui.settings_mode.is_none();
+    let select = ShellInput::Chrome(ChromeInput::SelectSession {
+        worker: worker.clone(),
+        session_id: session.id.clone(),
+    });
+    div()
+        .id(element_id(selector.clone()))
+        .debug_selector(move || selector.clone())
+        .role(Role::Button)
+        .aria_label(rail_session_tile_aria(project, session))
+        .aria_selected(selected)
+        .track_focus(&focus)
+        .focus(focus_ring)
+        .relative()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .size(px(row::ROW_KEY))
+        .items_center()
+        .justify_center()
+        .gap(px(space::SP_1 / 2.0))
+        .rounded(px(radius::R_6))
+        .border(px(HAIRLINE))
+        .bg(if selected { color::BG_3 } else { color::BG_0 })
+        .border_color(if selected {
+            color::LINE_STRONG
+        } else {
+            color::LINE
+        })
+        .cursor_pointer()
+        .hover(|style| style.bg(color::BG_2))
+        .active(|style| style.bg(color::BG_4))
+        .on_click(ui.cx.listener(move |view, _: &ClickEvent, _, cx| {
+            view.close_settings(cx);
+            let _delivery = view.emit(select.clone(), cx);
+        }))
+        .when(selected, |tile| tile.child(rail_selected_bar()))
+        .child(typed(
+            monogram(&session.title),
+            typo::MONO_META,
+            if selected { color::FG } else { color::FG_TERM },
+        ))
+        .child(rail_session_tile_sub(session))
+}
+
+fn rail_session_tile_aria(project: &ProjectRowDesc, session: &ProjectSessionDesc) -> String {
+    format!(
+        "Project: {} · Session: {} · {} tabs · {}",
+        project.name,
+        session.title,
+        session.tab_count.unwrap_or(0),
+        session.active_app.as_deref().unwrap_or("idle"),
+    )
+}
+
+fn rail_session_tile_sub(session: &ProjectSessionDesc) -> Div {
+    let state_glyph = session.state_glyph.unwrap_or(Glyph {
+        shape: GlyphShape::Ring,
+        hue: state::IDLE,
+    });
+    let app_mark = if session.is_terminal { ">_" } else { "◆" };
+    hrow(space::SP_1)
+        .child(glyph(state_glyph))
+        .child(meta(app_mark))
+}
+
+fn rail_selected_bar() -> Div {
+    div()
+        .absolute()
+        .left_0()
+        .top(px(space::SP_2))
+        .bottom(px(space::SP_2))
+        .w(px(focus::ROW_WIDTH))
+        .bg(color::FG_MUTED)
+}
+
+/// Rail `◧` sidebar toggle button pinned above Settings (`00-frame.md`).
+fn sidebar_toggle_entry(ui: &mut Ui) -> Stateful<Div> {
+    let focus = ui.inputs.tab_stop_handle(SIDEBAR_TOGGLE_SCOPE, ui.cx);
+    let aria = if ui.sidebar_collapsed {
+        "Expand worker panel"
+    } else {
+        "Collapse worker panel"
+    };
+    div()
+        .id(element_id(SIDEBAR_TOGGLE_SCOPE))
+        .debug_selector(|| SIDEBAR_TOGGLE_SCOPE.to_string())
+        .role(Role::Button)
+        .aria_label(aria)
+        .track_focus(&focus)
+        .focus(focus_ring)
+        .flex()
+        .flex_none()
+        .size(px(row::ROW_KEY))
+        .items_center()
+        .justify_center()
+        .rounded(px(radius::R_6))
+        .border(px(HAIRLINE))
+        .bg(color::BG_1)
+        .border_color(color::LINE)
+        .cursor_pointer()
+        .hover(|style| style.bg(color::BG_2))
+        .active(|style| style.bg(color::BG_4))
+        .on_click(ui.cx.listener(|view, _: &ClickEvent, _, cx| {
+            view.toggle_sidebar(cx);
+        }))
+        .child(body("◧", color::FG_MUTED))
 }
 
 /// Rail `∗` (all-workers) entry at the top of the worker rail (`components.md`).
@@ -210,7 +498,7 @@ fn all_workers_entry(_ui: &mut Ui) -> Stateful<Div> {
 /// Rail Settings (`gear`) button pinned to the bottom (`10-settings.md` ST-1, ST-2).
 fn settings_entry(ui: &mut Ui) -> Stateful<Div> {
     let focus = ui.inputs.tab_stop_handle(SETTINGS_OPEN_SCOPE, ui.cx);
-    let selected = ui.settings_open;
+    let selected = ui.settings_mode == Some(SettingsScope::Deck);
     div()
         .id(element_id(SETTINGS_OPEN_SCOPE))
         .debug_selector(|| SETTINGS_OPEN_SCOPE.to_string())
@@ -237,7 +525,7 @@ fn settings_entry(ui: &mut Ui) -> Stateful<Div> {
         .hover(|style| style.bg(color::BG_2))
         .active(|style| style.bg(color::BG_4))
         .on_click(ui.cx.listener(|view, _: &ClickEvent, _, cx| {
-            view.toggle_settings(cx);
+            view.toggle_deck_settings(cx);
         }))
         .when(selected, |entry| {
             entry.child(
@@ -292,7 +580,7 @@ fn rail_entry(entry: &WorkerRailEntry, ui: &mut Ui) -> Stateful<Div> {
     let scope = format!("chrome:worker:{}", entry.id().as_str());
     let focus = ui.inputs.tab_stop_handle(&scope, ui.cx);
     let select = ShellInput::Chrome(ChromeInput::SelectWorker(entry.id().clone()));
-    let selected = entry.active() && !ui.settings_open;
+    let selected = entry.active() && ui.settings_mode != Some(SettingsScope::Deck);
     div()
         .id(element_id(selector.clone()))
         .debug_selector(|| selector)

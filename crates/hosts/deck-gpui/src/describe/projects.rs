@@ -4,6 +4,7 @@ use lattice_deck_model::{
     LinkMark, PlacementContent, ProjectTree, ProjectTreeRow, SessionCreateFrame, SessionFrame,
     WorkspaceFrame,
 };
+use lattice_view_tree::{ViewNode, Widget};
 
 use crate::describe::add_worker::DialogStatus;
 use crate::describe::glyph::{Glyph, GlyphShape, failed_glyph, link_glyph, waiting_glyph};
@@ -40,6 +41,10 @@ pub(crate) struct ProjectSessionDesc {
     pub(crate) state_glyph: Option<Glyph>,
     /// Number of tabs in the session, if known.
     pub(crate) tab_count: Option<usize>,
+    /// Whether any active placement in the session renders a terminal.
+    pub(crate) is_terminal: bool,
+    /// First known application id in the session, if any.
+    pub(crate) active_app: Option<String>,
 }
 
 /// One project row of the tree (PS-2, PS-4, PS-19).
@@ -110,12 +115,15 @@ fn describe_row(
                 .sessions()
                 .iter()
                 .find(|entry| entry.id() == session.id());
+            let (is_terminal, active_app) = frame.map(session_app_info).unwrap_or((false, None));
             ProjectSessionDesc {
                 id: session.id().to_owned(),
                 title: session.title().to_owned(),
                 selected: selected_session == Some(session.id()),
                 state_glyph: frame.map(session_state_glyph),
                 tab_count: frame.map(|entry| entry.tabs().len()),
+                is_terminal,
+                active_app,
             }
         })
         .collect();
@@ -139,6 +147,30 @@ fn describe_row(
             session_create: SessionCreateFrame::default(),
         },
     }
+}
+
+fn session_app_info(session: &SessionFrame) -> (bool, Option<String>) {
+    let mut is_terminal = false;
+    let mut active_app = None;
+    for placement in session.tabs().iter().flat_map(|tab| tab.placements()) {
+        let (app, nodes): (&str, &[ViewNode]) = match placement.content() {
+            PlacementContent::Ready { app, nodes } => (app, nodes),
+            PlacementContent::FailedInstance { app, nodes, .. } => (app, nodes),
+            PlacementContent::Unavailable { app } => (app, &[]),
+            _ => continue,
+        };
+        if active_app.is_none() {
+            active_app = Some(app.to_owned());
+        }
+        if app.contains("terminal")
+            || nodes
+                .iter()
+                .any(|node| matches!(node.widget, Widget::Terminal { .. }))
+        {
+            is_terminal = true;
+        }
+    }
+    (is_terminal, active_app)
 }
 
 fn session_state_glyph(session: &SessionFrame) -> Glyph {

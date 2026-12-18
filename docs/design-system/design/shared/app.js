@@ -41,9 +41,39 @@
     });
   }
 
+  function initPanelToggle() {
+    var body = document.querySelector(".d-body");
+    if (!body) return;
+    if (new URLSearchParams(location.search).get("collapsed") === "1") {
+      body.classList.add("collapsed");
+    }
+    document.querySelectorAll("[data-toggle-panel]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        body.classList.toggle("collapsed");
+      });
+    });
+    document.addEventListener("keydown", function (e) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        body.classList.toggle("collapsed");
+      }
+    });
+    document.querySelectorAll("[data-collapse-group]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var id = btn.getAttribute("data-collapse-group");
+        var group = document.getElementById(id);
+        if (!group) return;
+        var compact = group.classList.toggle("is-compact");
+        var caret = btn.querySelector("[data-caret]");
+        if (caret) caret.textContent = compact ? "▸" : "▾";
+      });
+    });
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
     initNav();
     initTabs();
     initContextMenus();
+    initPanelToggle();
   });
 })();

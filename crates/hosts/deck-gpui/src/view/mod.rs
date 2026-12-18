@@ -23,7 +23,7 @@ use lattice_workspace::InstanceId;
 use crate::render;
 use crate::render::SHELL_SCOPE;
 use crate::render::context_menu::{ContextMenu, ContextMenuTarget};
-use crate::render::settings::SettingsSection;
+use crate::render::settings::{SettingsScope, SettingsSection};
 use add_worker::AddWorkerView;
 use app_picker::AppPickerView;
 use draft::{DraftEdit, edit_draft};
@@ -79,7 +79,9 @@ pub struct DeckView {
     last_focused_terminal: Option<String>,
     initial_focus_done: bool,
     sidebar_collapsed: bool,
-    settings_open: bool,
+    rail_workers_compact: bool,
+    rail_sessions_compact: bool,
+    settings_mode: Option<SettingsScope>,
     settings_section: SettingsSection,
     context_menu: Option<ContextMenu>,
 }
@@ -102,7 +104,9 @@ impl DeckView {
             last_focused_terminal: None,
             initial_focus_done: false,
             sidebar_collapsed: false,
-            settings_open: false,
+            rail_workers_compact: false,
+            rail_sessions_compact: false,
+            settings_mode: None,
             settings_section: SettingsSection::default(),
             context_menu: None,
         }
@@ -171,15 +175,14 @@ impl DeckView {
         };
         match chord {
             ChromeChord::ToggleSidebar => {
-                self.sidebar_collapsed = !self.sidebar_collapsed;
-                cx.notify();
+                self.toggle_sidebar(cx);
             }
             ChromeChord::SelectWorkerSlot(index) => {
                 if let Some(entry) = self.frame.workers().get(index) {
-                    let _delivery = self.emit(
-                        ShellInput::Chrome(ChromeInput::SelectWorker(entry.id().clone())),
-                        cx,
-                    );
+                    let worker_id = entry.id().clone();
+                    self.close_settings(cx);
+                    let _delivery =
+                        self.emit(ShellInput::Chrome(ChromeInput::SelectWorker(worker_id)), cx);
                 }
             }
             ChromeChord::NewTab => {
@@ -196,7 +199,7 @@ impl DeckView {
                 self.cycle_pane_focus(chord == ChromeChord::FocusNextPane, cx);
             }
             ChromeChord::Settings => {
-                self.toggle_settings(cx);
+                self.toggle_deck_settings(cx);
             }
             ChromeChord::CommandPalette
             | ChromeChord::SplitRight
@@ -235,15 +238,39 @@ impl DeckView {
         );
     }
 
-    pub(crate) fn toggle_settings(&mut self, cx: &mut Context<Self>) {
-        self.settings_open = !self.settings_open;
+    pub(crate) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_collapsed = !self.sidebar_collapsed;
+        self.context_menu = None;
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_rail_workers_compact(&mut self, cx: &mut Context<Self>) {
+        self.rail_workers_compact = !self.rail_workers_compact;
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_rail_sessions_compact(&mut self, cx: &mut Context<Self>) {
+        self.rail_sessions_compact = !self.rail_sessions_compact;
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_deck_settings(&mut self, cx: &mut Context<Self>) {
+        self.settings_mode = match self.settings_mode {
+            Some(SettingsScope::Deck) => None,
+            _ => Some(SettingsScope::Deck),
+        };
+        self.context_menu = None;
+        cx.notify();
+    }
+
+    pub(crate) fn open_worker_settings(&mut self, cx: &mut Context<Self>) {
+        self.settings_mode = Some(SettingsScope::Worker);
         self.context_menu = None;
         cx.notify();
     }
 
     pub(crate) fn close_settings(&mut self, cx: &mut Context<Self>) {
-        if self.settings_open {
-            self.settings_open = false;
+        if self.settings_mode.take().is_some() {
             self.context_menu = None;
             cx.notify();
         }
@@ -299,7 +326,9 @@ impl Render for DeckView {
             &mut render::Ui {
                 inputs: &mut self.inputs,
                 sidebar_collapsed: self.sidebar_collapsed,
-                settings_open: self.settings_open,
+                rail_workers_compact: self.rail_workers_compact,
+                rail_sessions_compact: self.rail_sessions_compact,
+                settings_mode: self.settings_mode,
                 settings_section: &self.settings_section,
                 context_menu: self.context_menu.as_ref(),
                 window,
