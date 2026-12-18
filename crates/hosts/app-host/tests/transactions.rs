@@ -17,8 +17,10 @@ use lattice_app_host::{
 };
 use lattice_sync_state::{Node, Registry, encode_node};
 use lattice_wasm_engine::WasmEngineError;
-use lattice_wasm_runtime::{IntentResult, ProcOutput, ProcRef, ProcessEvent, WasmRuntimeError};
-use lattice_workspace::InstanceId;
+use lattice_wasm_runtime::{
+    IntentResult, ProcOutput, ProcRef, ProcessError, ProcessEvent, WasmRuntimeError,
+};
+use lattice_workspace::{INSTANCES_STREAM, InstanceId};
 
 const APP_ID: &str = "dev.test.pane";
 const IID: &str = "00000000000000000000000000000051";
@@ -81,6 +83,7 @@ impl ProcessRecoverySource for FixedSource {
 struct Factory {
     config: Config,
     tx: SyncSender<Event>,
+    fail_empty_processes_recovery: bool,
 }
 
 impl RunnerFactory for Factory {
@@ -98,6 +101,12 @@ impl RunnerFactory for Factory {
         &self,
         context: &RunnerContext<'_>,
     ) -> Result<Box<dyn RunnerDriver>, WasmEngineError> {
+        if self.fail_empty_processes_recovery
+            && let Some(recovery) = context.recovery
+            && recovery.processes().is_empty()
+        {
+            return Err(WasmEngineError::Process(ProcessError::SpawnFailed));
+        }
         if let Some(recovery) = context.recovery {
             let _sent = self.tx.try_send(Event::Context {
                 iid: context.iid.as_str().to_owned(),
@@ -233,6 +242,7 @@ fn host_with(config: Config, recovery: Option<ProcessRecovery>) -> (AppHost, Rec
         runner_factory: Arc::new(Factory {
             config: config.clone(),
             tx,
+            fail_empty_processes_recovery: false,
         }),
         process_using: config.process_using,
         queries: vec!["q".to_owned()],
@@ -538,4 +548,70 @@ fn reconnect_process_instances_fails_missing_journal() {
     let failed = host.instance_status(IID).expect("failed status");
     assert_eq!(failed.phase, InstancePhase::Failed);
     assert!(!failed.has_live_runner);
+}
+
+#[test]
+fn reconnect_process_instances_commits_failed_before_daemon_unavailable() {
+    const IID_2: &str = "00000000000000000000000000000052";
+    let (tx, _rx) = sync_channel(16);
+    let package = AppPackage {
+        app_id: APP_ID.to_owned(),
+        package_id: "test-package".to_owned(),
+        schema_version: 1,
+        registry: Registry::new,
+        runner_factory: Arc::new(Factory {
+            config: Config {
+                process_using: true,
+                ..config()
+            },
+            tx,
+            fail_empty_processes_recovery: true,
+        }),
+        process_using: true,
+        queries: vec!["q".to_owned()],
+    };
+    let mut host = AppHost::new().expect("host");
+    host.register_package(package).expect("package");
+    host.start_instance(APP_ID, InstanceId::new(IID).expect("iid1"), 1)
+        .expect("start 1");
+    host.start_instance(APP_ID, InstanceId::new(IID_2).expect("iid2"), 1)
+        .expect("start 2");
+
+    let unavailable_recovery =
+        ProcessRecovery::try_new(0, 0, 0, 1, Vec::new(), Vec::new(), false).expect("recovery");
+    host.suspend_process_runners();
+    let res = host
+        .reconnect_process_instances(&BTreeMap::from([(IID_2.to_owned(), unavailable_recovery)]));
+    assert_eq!(res, ReconnectInstances::DaemonUnavailable);
+
+    let phase = host
+        .owner()
+        .state(INSTANCES_STREAM)
+        .and_then(|node| match node {
+            Node::Map(records) => records.get(IID),
+            _ => None,
+        })
+        .and_then(|node| match node {
+            Node::Object(record) => record.fields.get("phase"),
+            _ => None,
+        });
+    assert_eq!(
+        phase,
+        Some(&Node::String("failed".to_owned())),
+        "case=failed-committed-before-daemon-unavailable"
+    );
+
+    let retry =
+        host.reconnect_process_instances(&BTreeMap::from([(IID_2.to_owned(), grow_recovery())]));
+    assert_eq!(
+        retry,
+        ReconnectInstances::Completed(ReconnectOutcome {
+            rebuilt: 1,
+            failed: 0,
+        })
+    );
+    assert_eq!(
+        host.instance_status(IID_2).expect("iid2 status").phase,
+        InstancePhase::Degraded
+    );
 }

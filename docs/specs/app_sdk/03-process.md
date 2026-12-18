@@ -87,7 +87,7 @@ flowchart LR
 - PR-19. A process started manually inside a shell belongs to that shell's instance.
 - PR-20. No app attaches to another instance's process tree.
 - PR-21. Instances share no memory, state, journal, or processes.
-- PR-22. Worker KV sharing does not weaken process isolation.
+- PR-22. Worker `app-state` directory scoping does not weaken process isolation.
 - PR-23. The platform never treats a manually started agent CLI as a managed coding agent.
 - PR-60. Each child starts in a new POSIX session and process group with the PTY slave as controlling terminal, so instance ownership is session membership rather than OS ancestry queries.
 - PR-24. A normal app has a worker runner.

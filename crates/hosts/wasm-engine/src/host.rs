@@ -434,10 +434,10 @@ impl ViewerGrants {
 
     /// Derives viewer grants from manifest facts under WR-68 and EF-27.
     ///
-    /// For a built-in trusted manifest at `api` `1.1.0` or newer within major 1,
+    /// For a built-in trusted manifest within major 1 (`api >= 1.1.0`),
     /// `settings-host` is granted only when `settings_decls > 0`, `query-host`
-    /// is granted only when `queries > 0`, and `effects-host` is granted until
-    /// a manifest `effects` capability schema lands.
+    /// is granted only when `queries > 0`, and `effects-host` is granted for
+    /// `1.1.0` through `1.3.0` (requiring `1.4.0` manifest declarations later).
     pub const fn from_manifest(
         api_major: u64,
         api_minor: u64,
@@ -448,7 +448,7 @@ impl ViewerGrants {
         let v1_1 = built_in_trusted && api_major == 1 && api_minor >= 1;
         Self {
             settings: v1_1 && settings_decls > 0,
-            effects: v1_1,
+            effects: v1_1 && api_minor <= 3,
             query: v1_1 && queries > 0,
         }
     }
