@@ -267,7 +267,21 @@ fn viewer_renders_valid_tools_fragment_and_routes_actions() {
     }
     let partition = partition_surfaces(&tree).expect("partition");
     assert!(partition.tools.contains(&KEY_TOOLS.to_owned()));
+    assert!(partition.tools.contains(&"files.header.spacer".to_owned()));
     assert!(partition.tools.contains(&KEY_REFRESH.to_owned()));
+    assert!(partition.tools.contains(&"files.list".to_owned()));
+
+    let row_labels: Vec<&str> = tree
+        .nodes
+        .iter()
+        .filter_map(|node| match &node.widget {
+            Widget::Button { label, .. } if node.key.starts_with("files.row.") => {
+                Some(label.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(row_labels, ["▾ src", "  ● lib.rs", "· a.txt"]);
 
     assert_press(&viewer, &row_key(0), METHOD_COLLAPSE, b"src");
     assert_press(&viewer, &row_key(1), METHOD_SELECT, b"src/lib.rs");
@@ -311,4 +325,47 @@ fn viewer_handles_empty_error_and_respects_node_cap_with_many_entries() {
     let err_tree = viewer.tree();
     assert!(err_tree.nodes.iter().any(|node| node.key == KEY_ERROR));
     assert!(!err_tree.nodes.iter().any(|node| node.key == KEY_EMPTY));
+}
+
+#[test]
+fn viewer_parents_list_entries_under_files_list_and_keeps_header_under_tools() {
+    let fs = FakeFs::with_entries(vec![(
+        "",
+        listing(vec![
+            entry("a.txt", FsEntryKind::File),
+            entry("link", FsEntryKind::Symlink),
+        ]),
+    )]);
+    let mut runner = RunnerLogic::new();
+    runner.init(&[], &fs).expect("init");
+    runner
+        .intent(METHOD_SELECT, b"link", &fs)
+        .expect("select link");
+    let mut viewer = ViewerLogic::new();
+    viewer
+        .load(&encode_files_state(runner.state()))
+        .expect("load");
+    let tree = viewer.tree();
+    let parent_of = |key: &str| -> Option<&str> {
+        tree.nodes
+            .iter()
+            .find(|node| node.key == key)
+            .and_then(|node| node.parent.as_deref())
+    };
+    assert_eq!(parent_of("files.header"), Some(KEY_TOOLS));
+    assert_eq!(parent_of("files.list"), Some(KEY_TOOLS));
+    assert_eq!(parent_of(&row_key(0)), Some("files.list"));
+    assert_eq!(parent_of(&row_key(1)), Some("files.list"));
+
+    let labels: Vec<&str> = tree
+        .nodes
+        .iter()
+        .filter_map(|node| match &node.widget {
+            Widget::Button { label, .. } if node.key.starts_with("files.row.") => {
+                Some(label.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(labels, ["· a.txt", "● link"]);
 }
