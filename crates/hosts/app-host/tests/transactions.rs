@@ -6,12 +6,14 @@
     reason = "deterministic test harness failures are test failures"
 )]
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 use lattice_app_host::{
     AppHost, AppPackage, InstancePhase, ProcessEntry, ProcessRecord, ProcessRecovery,
-    ProcessRecoverySource, RunnerContext, RunnerDriver, RunnerFactory,
+    ProcessRecoverySource, ReconnectInstances, ReconnectOutcome, RunnerContext, RunnerDriver,
+    RunnerFactory,
 };
 use lattice_sync_state::{Node, Registry, encode_node};
 use lattice_wasm_engine::WasmEngineError;
@@ -143,9 +145,14 @@ impl RunnerDriver for FakeRunner {
         }
     }
 
-    fn process_event(&mut self, _event: &ProcessEvent) -> Result<(), WasmEngineError> {
+    fn process_event(&mut self, event: &ProcessEvent) -> Result<(), WasmEngineError> {
         let _sent = self.tx.try_send(Event::Replayed);
         if self.config.process == Process::Ok {
+            if let ProcessEvent::Output(output) = event
+                && output.bytes() == b"grow"
+            {
+                self.state = state(2.0);
+            }
             return Ok(());
         }
         if self.config.process == Process::AppErrorMutate {
@@ -443,4 +450,92 @@ fn process_runner_trap_recovers_from_fresh_journal_replay_keeping_stream() {
     );
     let stream = lattice_workspace::instance_state_stream_name(&iid);
     assert!(host.owner().state(&stream).is_some());
+}
+
+fn grow_recovery() -> ProcessRecovery {
+    ProcessRecovery::try_new(
+        8,
+        16,
+        1,
+        2,
+        vec![ProcessRecord::try_new(1, 1, "shell".to_owned(), 42, 80, 24, None).expect("record")],
+        vec![
+            ProcessEntry::try_new(
+                1,
+                ProcessEvent::Output(
+                    ProcOutput::try_new(ProcRef::try_new(1, 1).expect("ref"), b"grow".to_vec())
+                        .expect("output"),
+                ),
+            )
+            .expect("entry"),
+        ],
+        true,
+    )
+    .expect("recovery")
+}
+
+#[test]
+fn reconnect_process_instances_rebuilds_surviving_journal() {
+    let (mut host, _rx) = host_with(
+        Config {
+            process_using: true,
+            ..config()
+        },
+        None,
+    );
+    let iid = InstanceId::new(IID).expect("iid");
+    let stream = lattice_workspace::instance_state_stream_name(&iid);
+    let incarnation_before = host.instance_status(IID).expect("status").incarnation;
+
+    host.suspend_process_runners();
+    let suspended = host.instance_status(IID).expect("suspended status");
+    assert_eq!(suspended.phase, InstancePhase::Running);
+    assert!(!suspended.has_live_runner);
+    assert_eq!(host.handle_intent_method(&method("ok"), &[]), None);
+
+    let outcome =
+        host.reconnect_process_instances(&BTreeMap::from([(IID.to_owned(), grow_recovery())]));
+    assert_eq!(
+        outcome,
+        ReconnectInstances::Completed(ReconnectOutcome {
+            rebuilt: 1,
+            failed: 0,
+        }),
+        "case=rebuilt-degraded"
+    );
+    let rebuilt = host.instance_status(IID).expect("rebuilt status");
+    assert_eq!(rebuilt.phase, InstancePhase::Degraded);
+    assert_eq!(rebuilt.incarnation, incarnation_before, "case=PR-38");
+    assert!(rebuilt.has_live_runner);
+    assert_eq!(
+        host.owner().state(&stream),
+        Some(&Node::Number(
+            lattice_sync_state::Number::try_new(2.0).expect("number")
+        )),
+        "case=updated-committed-state"
+    );
+}
+
+#[test]
+fn reconnect_process_instances_fails_missing_journal() {
+    let (mut host, _rx) = host_with(
+        Config {
+            process_using: true,
+            ..config()
+        },
+        None,
+    );
+    host.suspend_process_runners();
+    let missing = host.reconnect_process_instances(&BTreeMap::new());
+    assert_eq!(
+        missing,
+        ReconnectInstances::Completed(ReconnectOutcome {
+            rebuilt: 0,
+            failed: 1,
+        }),
+        "case=missing-journal-fails"
+    );
+    let failed = host.instance_status(IID).expect("failed status");
+    assert_eq!(failed.phase, InstancePhase::Failed);
+    assert!(!failed.has_live_runner);
 }

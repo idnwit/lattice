@@ -3,12 +3,14 @@
 mod construct;
 mod proc;
 mod proc_convert;
+mod proc_reconnect;
 mod recovery;
 mod retry;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::num::NonZeroU64;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use lattice_app_host::{ActionOutcome, AppHost, CreationFact, PaneCloseMode, ProjectId};
@@ -27,6 +29,7 @@ use crate::projects::{FolderProbe, ProjectRoots, ProjectStore, Projects};
 use crate::wiring::{StateSchema, Wiring};
 use crate::workspace::Workspace;
 
+use self::proc_reconnect::ProcReconnect;
 use self::retry::RetryState;
 
 /// Work performed by one [`WorkerRuntime::pump`].
@@ -82,9 +85,13 @@ pub struct WorkerRuntime<S> {
     pending_panes: Vec<CreationFact>,
     /// Whether the worker project set has been configured.
     projects_ready: bool,
+    /// Attached `latticed-proc` socket path, once configured at startup (LD-28).
+    proc_socket: Option<PathBuf>,
     /// Connected process daemon service, once attached at startup (LD-28).
     proc: Option<ProcService>,
-    /// Retained journal snapshots read at startup for subscription offsets.
+    /// Bounded-backoff reconnect state after IPC connection loss (LD-29).
+    proc_reconnect: ProcReconnect,
+    /// Retained journal snapshots read at startup or reconnect for subscription offsets.
     proc_snapshots: BTreeMap<String, RecoverySnapshot>,
     /// Instance ids with an active live journal subscription.
     proc_subscribed: BTreeSet<String>,
@@ -226,6 +233,7 @@ impl<S: PackageStore> WorkerRuntime<S> {
         };
         let project_calls = created;
         self.pump_proc_messages(now);
+        self.pump_proc_reconnect(now);
         let service = self.apps.pump();
         self.start_pending_proc_closes(now);
         self.sync_proc_subscriptions(now);
@@ -279,6 +287,7 @@ impl<S: PackageStore> WorkerRuntime<S> {
             self.proc_close_retry.next_at(),
             self.subscription_retry.next_at(),
             self.prune_retry.next_at(),
+            self.proc_reconnect.next_at(),
         ]
         .into_iter()
         .flatten()

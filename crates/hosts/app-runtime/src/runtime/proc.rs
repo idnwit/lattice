@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Instant;
 
-use lattice_app_host::PaneCloseMode;
+use lattice_app_host::{PaneCloseMode, ReconnectInstances, ReconnectOutcome};
 use lattice_proc_host::{ProcMessage, ProcService, journal_from_iid, resolve_worker_shell};
 use lattice_proc_ipc::{CloseMode, Offset};
 use lattice_wasm_runtime::PROC_HOST_QUEUE_LEN;
@@ -18,6 +18,7 @@ use crate::workspace::PruneOutcome;
 use lattice_package_cache::PackageStore;
 
 use super::proc_convert::{SocketRecoverySource, host_recovery, proc_error, process_event};
+use super::proc_reconnect::ReconnectFailure;
 
 impl<S: PackageStore> WorkerRuntime<S> {
     /// Connects to the default `latticed-proc` socket under `data_dir`,
@@ -57,8 +58,11 @@ impl<S: PackageStore> WorkerRuntime<S> {
         self.apps
             .host_mut()
             .set_process_recovery_source(Box::new(SocketRecoverySource::new(socket.clone())));
-        self.wiring.set_process(socket, resolve_worker_shell());
+        self.wiring
+            .set_process(socket.clone(), resolve_worker_shell());
+        self.proc_socket = Some(socket);
         self.proc = Some(service);
+        self.proc_reconnect.succeed();
         self.proc_snapshots = snapshots;
         self.local_work = true;
         Ok(())
@@ -133,21 +137,75 @@ impl<S: PackageStore> WorkerRuntime<S> {
             return;
         };
         if !proc.ping() {
-            self.fail_proc_daemon();
+            self.begin_proc_reconnect(now);
             return;
         }
         proc.cancel_subscription(iid);
         self.subscription_retry.defer(now);
     }
 
+    /// Retries reconnecting to `latticed-proc` with bounded exponential backoff
+    /// after the IPC connection dropped while running (LD-29, LD-30, IDR-27).
+    pub(super) fn pump_proc_reconnect(&mut self, now: Instant) {
+        if !self.proc_reconnect.due(now) {
+            return;
+        }
+        let Some(socket) = self.proc_socket.clone() else {
+            self.proc_reconnect.record_failure(now);
+            self.fail_proc_daemon();
+            return;
+        };
+        match self.try_reconnect_proc(&socket) {
+            Ok(_outcome) => {
+                self.proc_reconnect.succeed();
+            }
+            Err(_) => {
+                if self.proc_reconnect.record_failure(now) == ReconnectFailure::Exhausted {
+                    self.fail_proc_daemon();
+                }
+            }
+        }
+    }
+
+    fn try_reconnect_proc(&mut self, socket: &Path) -> Result<ReconnectOutcome, RuntimeError> {
+        let mut service =
+            ProcService::connect(socket.to_path_buf(), PROC_HOST_QUEUE_LEN).map_err(proc_error)?;
+        let snapshots = service.recovery_snapshots().map_err(proc_error)?;
+        let mut recoveries = BTreeMap::new();
+        for (iid, snapshot) in &snapshots {
+            recoveries.insert(iid.clone(), host_recovery(snapshot)?);
+        }
+        self.apps
+            .host_mut()
+            .set_process_recoveries(recoveries.clone());
+        let outcome = match self
+            .apps
+            .host_mut()
+            .reconnect_process_instances(&recoveries)
+        {
+            ReconnectInstances::Completed(outcome) => outcome,
+            ReconnectInstances::DaemonUnavailable => {
+                self.apps.host_mut().suspend_process_runners();
+                return Err(RuntimeError::Proc("proc_host.reconnect_lost".to_owned()));
+            }
+        };
+        self.proc = Some(service);
+        self.proc_snapshots = snapshots;
+        self.local_work = true;
+        Ok(outcome)
+    }
+
     /// Retries retained finish transitions and launches per-instance daemon
     /// close/wait/drop workers (PR-29 to PR-31, PR-58).
     pub(super) fn start_pending_proc_closes(&mut self, now: Instant) {
         self.apps.host_mut().retry_pending_finishes();
+        if self.proc_reconnect.is_pending() {
+            return;
+        }
         let pending = self.apps.host_mut().take_pending_proc_closes();
         if self.proc.is_none() {
-            // Daemon is gone: complete close/wait/drop locally so closing
-            // records and placements never stick (IDR-27, PR-29, PR-30).
+            // Daemon loss is unrecoverable: complete close/wait/drop locally so
+            // closing records and placements never stick (IDR-27, PR-29, PR-30).
             for (iid, _mode) in pending {
                 let _finished = self.apps.host_mut().finish_close(&iid);
             }
@@ -155,6 +213,10 @@ impl<S: PackageStore> WorkerRuntime<S> {
         }
         let mut requeue = Vec::new();
         for (iid, mode) in pending {
+            if self.proc_reconnect.is_pending() {
+                self.apps.host_mut().requeue_proc_close(&iid);
+                continue;
+            }
             if let Some(skipped) = self.start_proc_close(iid, mode, now) {
                 requeue.push(skipped);
             }
@@ -215,6 +277,9 @@ impl<S: PackageStore> WorkerRuntime<S> {
             self.proc_closing.insert(key, PaneCloseMode::Kill);
             self.proc_close_retry.clear();
             None
+        } else if !proc.ping() {
+            self.begin_proc_reconnect(now);
+            None
         } else {
             self.proc_close_retry.defer(now);
             Some(iid)
@@ -245,13 +310,17 @@ impl<S: PackageStore> WorkerRuntime<S> {
             let Some(journal) = journal_from_iid(&key) else {
                 continue;
             };
-            let from_off = self
-                .proc_snapshots
-                .get(&key)
-                .map_or(0, |snapshot| snapshot.end_off());
             let Some(proc) = self.proc.as_mut() else {
                 return;
             };
+            let from_off = proc
+                .next_subscribe_offset(&key)
+                .or_else(|| {
+                    self.proc_snapshots
+                        .get(&key)
+                        .map(lattice_proc_host::RecoverySnapshot::end_off)
+                })
+                .unwrap_or(0);
             if proc
                 .subscribe_live(key.clone(), journal, Offset::new(from_off))
                 .is_ok()
@@ -326,10 +395,10 @@ impl<S: PackageStore> WorkerRuntime<S> {
                 self.proc_close_retry.defer(now);
                 return;
             }
-            self.fail_proc_daemon();
-            if let Some(valid) = valid {
-                let _finished = self.apps.host_mut().finish_close(&valid);
+            if let Some(valid) = &valid {
+                self.apps.host_mut().requeue_proc_close(valid);
             }
+            self.begin_proc_reconnect(now);
             return;
         }
         self.proc_close_retry.clear();
@@ -338,10 +407,37 @@ impl<S: PackageStore> WorkerRuntime<S> {
         }
     }
 
-    fn fail_proc_daemon(&mut self) {
-        if self.proc.take().is_some() {
-            self.apps.host_mut().mark_process_daemon_lost();
+    fn begin_proc_reconnect(&mut self, now: Instant) {
+        if self.proc_socket.is_none() {
+            self.fail_proc_daemon();
+            return;
         }
+        if !self.proc_reconnect.begin(now) {
+            return;
+        }
+        self.proc = None;
+        self.proc_subscribed.clear();
+        self.proc_close_retry.clear();
+        self.subscription_retry.clear();
+        self.requeue_active_proc_closes();
+        self.apps.clear_process_events();
+        self.apps.host_mut().suspend_process_runners();
+    }
+
+    fn requeue_active_proc_closes(&mut self) {
+        let active: Vec<String> = self.proc_closing.keys().cloned().collect();
+        self.proc_closing.clear();
+        for key in active {
+            if let Some(valid) = InstanceId::new(&key) {
+                self.apps.host_mut().requeue_proc_close(&valid);
+            }
+        }
+    }
+
+    fn fail_proc_daemon(&mut self) {
+        self.proc = None;
+        self.apps.host_mut().set_process_recoveries(BTreeMap::new());
+        self.apps.host_mut().mark_process_daemon_lost();
         self.proc_subscribed.clear();
         self.proc_close_retry.clear();
         self.subscription_retry.clear();
