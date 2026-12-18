@@ -13,7 +13,11 @@ Abstract: this child of [14-workspace.md](14-workspace.md) defines the byte-exac
 | Method | Request record | `ok` payload |
 |---|---|---|
 | `workspace.session.create` | `{ project: string, title: string }` | `string` containing the session id |
+| `workspace.session.rename` | `{ session: string, title: string }` | unit, with no bytes after the variant tag |
+| `workspace.session.kill` | `{ session: string }` | unit, with no bytes after the variant tag |
 | `workspace.tab.create` | `{ session: string, title: string }` | `string` containing the tab id |
+| `workspace.tab.rename` | `{ tab: string, title: string }` | unit, with no bytes after the variant tag |
+| `workspace.tab.close` | `{ tab: string }` | unit, with no bytes after the variant tag |
 | `workspace.placement.attach` | `{ tab: string, instance: string }` | `string` containing the placement id |
 | `workspace.placement.detach` | `{ placement: string }` | unit, with no bytes after the variant tag |
 
@@ -50,7 +54,7 @@ Abstract: this child of [14-workspace.md](14-workspace.md) defines the byte-exac
 | 3 | `incompatible_surface` | `workspace.placement.attach` |
 | 4 | `project_mismatch` | `workspace.placement.attach` |
 | 5 | `duplicate_attachment` | `workspace.placement.attach` |
-| 6 | `bounds_exceeded` | `workspace.session.create`, `workspace.tab.create`, `workspace.placement.attach` |
+| 6 | `bounds_exceeded` | `workspace.session.create`, `workspace.session.rename`, `workspace.tab.create`, `workspace.tab.rename`, `workspace.placement.attach` |
 
 - WSR-9: Validation deterministically evaluates the rows in ascending order and returns the first applicable failure.
 - WSR-14: Each worker workspace owner serializes validation and any resulting application of every action as one atomic step across all workspace RPC streams, preventing interleaving or partial application.
@@ -79,3 +83,4 @@ Cancellation is stream close or reset per RPC-4 and RPC-19 of [../core/03-rpc.md
 - WSR-21: No request queue exists, and a cancelled call holds no retry or replay state beyond the serialized step of WSR-14.
 - WSR-23: Instance finish, close, or kill placement removal is a worker-emitted `/workspace` delta per WSPC-43 and WSPC-44 of [14-workspace.md](14-workspace.md), adds no RPC method, and is unaffected by call cancellation.
 - WSR-24: After such removal, any attach naming the removed instance is rejected as `unknown_instance` by the existing checks of WSR-9.
+- WSR-25: `workspace.tab.close` and `workspace.session.kill` trigger pane-mode instance closure per [14-workspace.md](14-workspace.md) after committing the workspace removal.

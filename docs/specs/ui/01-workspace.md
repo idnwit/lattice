@@ -3,7 +3,7 @@
 Status: draft
 Owns: user-facing manipulation of the workspace — creation, split, close, move, resize, focus, reattach, and mobile adaptation — generic across all app types.
 
-Abstract: the workspace is the user-visible surface of the layout hierarchy owned by [../core/05-ui-model.md](../core/05-ui-model.md); this spec defines only how the user manipulates it, never its structure, and rules marked later-slice are product vision waiting on worker methods outside the first contract slice of [../app_sdk/14-workspace.md](../app_sdk/14-workspace.md). The workspace interaction invariant: the deck never mutates shared state, every user intent becomes a worker action, and the workspace renders only confirmed state — no rule here depends on what runs inside a pane. Sync mechanics live in [../core/04-sync-protocol.md](../core/04-sync-protocol.md); chords live in `02-input.md`.
+Abstract: the workspace is the user-visible surface of the layout hierarchy owned by [../core/05-ui-model.md](../core/05-ui-model.md); this spec defines only how the user manipulates it, never its structure, and rules marked later-slice are product vision waiting on worker methods outside the current contract of [../app_sdk/14-workspace.md](../app_sdk/14-workspace.md). The workspace interaction invariant: the deck never mutates shared state, every user intent becomes a worker action, and the workspace renders only confirmed state — no rule here depends on what runs inside a pane. Sync mechanics live in [../core/04-sync-protocol.md](../core/04-sync-protocol.md); chords live in `02-input.md`.
 
 ## The interaction invariant
 
@@ -32,7 +32,7 @@ The project and session tree that sessions are created from lives in `07-project
 
 ## Manipulating panes
 
-The manipulation set is split, close, move, and resize; each follows the interaction invariant. Split, move, resize, and tab close are later-slice manipulations: the first slice supports flat ordered placements and placement detach only, so their worker methods are later-slice methods per [../app_sdk/14-workspace.md](../app_sdk/14-workspace.md), not PoC.
+The manipulation set is split, close, move, and resize; each follows the interaction invariant. Split, move, and resize are later-slice manipulations beyond the current workspace RPC contract of [../app_sdk/14-workspace.md](../app_sdk/14-workspace.md).
 
 - WS-11: Split right and split down create empty panes with app pickers (later slice).
 - WS-12: A pane id is `<tab>.<pane>` and appears in its header.
@@ -40,7 +40,7 @@ The manipulation set is split, close, move, and resize; each follows the interac
 - WS-14: Moving a pane reorders or re-nests it within its tab only after confirmation (later slice).
 - WS-15: Resizing a pane updates the rendered divider only after confirmation (later slice).
 - WS-16: Closing the last pane placement of a pane-mode instance asks confirmation with inline `Close` and `Cancel` because that close intent also ends the instance.
-- WS-17: Closing a tab asks once for all its panes (later slice).
+- WS-17: Closing a tab asks once for all its panes.
 - WS-18: After close confirmation, the pane shows `closing` until deletion is confirmed.
 - WS-19: Destructive kill actions, including `⌘⇧W` force-kill tab, need explicit confirmation and are owned by `03-feedback`-adjacent session menus; the workspace owns only their layout result.
 - WS-20: Closing the deck never destroys pane content, which lives on the worker.
@@ -58,6 +58,13 @@ Reattach runs when a worker link comes up, including reconnects. The user sees t
 - WS-47: When an instance leaves `/instances` of [../app_sdk/11-instance-directory.md](../app_sdk/11-instance-directory.md), the deck drops its viewer attachment and instance-state subscription.
 - WS-48: A placement of an instance absent from `/instances` shows the absent-instance placeholder.
 - WS-49: The absent-instance placeholder is a non-app placeholder, distinct from the absent-state placeholder of WH-19 of [../app_sdk/15-wasm-runtime-host.md](../app_sdk/15-wasm-runtime-host.md).
+
+## Tab context menu
+
+- WS-55: A tab row exposes a context menu with `Rename` and destructive `Close` last after a separator.
+- WS-56: Tab `Rename` opens the device-local rename prompt of [07-projects-actions.md](07-projects-actions.md) targeting `workspace.tab.rename`.
+- WS-57: Tab `Close` opens the destructive confirmation dialog of [07-projects-actions.md](07-projects-actions.md) targeting `workspace.tab.close`.
+- WS-58: Prompt and confirmation submission, cancellation, inline error retention, and close behavior follow [07-projects-actions.md](07-projects-actions.md).
 
 ## Focus model
 
