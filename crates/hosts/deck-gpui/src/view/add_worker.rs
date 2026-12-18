@@ -222,7 +222,10 @@ impl DeckView {
             }
             cx.stop_propagation();
         } else if event.keystroke.key == "escape" {
-            if app_picker_modal {
+            if self.context_menu.is_some() {
+                self.close_context_menu(cx);
+                cx.stop_propagation();
+            } else if app_picker_modal {
                 self.close_app_picker(cx);
                 cx.stop_propagation();
             } else if project_modal {

@@ -4,37 +4,35 @@ pub(crate) mod add_worker;
 pub(crate) mod app_picker;
 mod button;
 pub(crate) mod chrome;
+pub(crate) mod context_menu;
 mod pane;
 pub(crate) mod project_create;
 pub(crate) mod projects;
+pub(crate) mod settings;
 mod style;
 mod terminal;
 mod tree;
 
 use gpui::{
-    ClickEvent, Context, Div, InteractiveElement, KeyDownEvent, ParentElement, Role, Stateful,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px,
+    ClickEvent, Context, Div, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, ParentElement, Role, Stateful, StatefulInteractiveElement, Styled, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use lattice_deck_model::{
-    AppPickerTarget, ChromeInput, SessionFrame, ShellFrame, ShellInput, ShellSurface, TabFrame,
-    WorkerId, WorkspaceFrame,
+    AppPickerTarget, ChromeInput, LinkMark, PlacementContent, SessionFrame, ShellFrame, ShellInput,
+    ShellSurface, TabFrame, WorkerId, WorkspaceFrame,
 };
 
+use crate::describe::glyph::{Glyph, GlyphShape, failed_glyph, link_glyph};
 use crate::describe::pane::describe_pane;
-use crate::tokens::{color, focus, radius, row, space, typo};
+use crate::tokens::{color, focus, layout, radius, row, space, state, typo};
 use crate::view::{DeckView, Inputs};
 use button::{ButtonVariant, styled_button};
 use chrome::{panel, rail, status_bar, title_bar};
+use context_menu::{ContextMenu, ContextMenuTarget};
 use pane::{empty_state, pane};
-use style::{HAIRLINE, body, element_id, focus_ring, focus_tab, typed};
-
-// TBD: panel widths are not defined in docs/specs/ui or tokens.json. Which
-// widths do the worker and tools panels use? Until the spec answers, these
-// measurements stay local and are not tokens.
-/// Worker panel width in points.
-const WORKER_PANEL_WIDTH: f32 = 224.0;
-/// Tools panel width in points.
-const TOOLS_PANEL_WIDTH: f32 = 280.0;
+use settings::SettingsSection;
+use style::{body, element_id, focus_ring, focus_tab, glyph, meta, typed};
 
 /// Device-local focus scope of the first-run add-worker action.
 pub(crate) const FIRST_RUN_SCOPE: &str = "chrome:first-run-add-worker";
@@ -77,6 +75,12 @@ pub(crate) struct Ui<'a, 'c> {
     pub(crate) inputs: &'a mut Inputs,
     /// Whether the worker-scoped sidebar is collapsed (`⌘B`).
     pub(crate) sidebar_collapsed: bool,
+    /// Whether the in-deck Settings view is active (`10-settings.md`).
+    pub(crate) settings_open: bool,
+    /// Active section inside Settings.
+    pub(crate) settings_section: &'a SettingsSection,
+    /// Active right-click context menu, if any.
+    pub(crate) context_menu: Option<&'a ContextMenu>,
     /// Window, for focus queries.
     pub(crate) window: &'a Window,
     /// View context, for listeners and focus handles.
@@ -86,13 +90,6 @@ pub(crate) struct Ui<'a, 'c> {
 /// The whole desktop frame of `docs/specs/ui/00-frame.md`.
 pub(crate) fn shell(frame: &ShellFrame, ui: &mut Ui) -> Stateful<Div> {
     let tools = frame.tools_panel();
-    let active_worker = frame
-        .workers()
-        .iter()
-        .find(|entry| entry.active())
-        .map(|entry| entry.id().clone());
-    // TBD: which section label does the tools panel use? `Tools` is interim;
-    // 00-frame.md names the regions only.
     let middle = div()
         .flex()
         .flex_row()
@@ -100,27 +97,18 @@ pub(crate) fn shell(frame: &ShellFrame, ui: &mut Ui) -> Stateful<Div> {
         .min_h(px(0.0))
         .child(rail(frame.workers(), ui))
         .when(!ui.sidebar_collapsed, |middle| {
-            middle.child(projects::worker_panel(frame, WORKER_PANEL_WIDTH, ui))
+            middle.child(projects::worker_panel(frame, layout::PANEL_WORKER, ui))
         })
-        .child(workspace(
-            frame.workspace(),
-            active_worker.as_ref(),
-            frame.title_bar().worker_title(),
-            frame.workers().is_empty(),
-            ui,
-        ));
-    // The tools panel is hidden when empty (00-frame.md, Tools panel).
-    let middle = if tools.is_empty() {
-        middle
-    } else {
-        middle.child(panel(
-            "Tools",
-            TOOLS_PANEL_WIDTH,
-            tools,
-            ShellSurface::Tools,
-            ui,
-        ))
-    };
+        .child(shell_center(frame, ui))
+        .when(!tools.is_empty(), |middle| {
+            middle.child(panel(
+                "Tools",
+                layout::PANEL_TOOLS,
+                tools,
+                ShellSurface::Tools,
+                ui,
+            ))
+        });
     let shell_focus = ui.inputs.focus_handle(SHELL_SCOPE, ui.cx);
     div()
         .id(element_id(SHELL_SCOPE))
@@ -139,6 +127,26 @@ pub(crate) fn shell(frame: &ShellFrame, ui: &mut Ui) -> Stateful<Div> {
         .children(add_worker::overlay(frame.add_worker(), frame.workers(), ui))
         .children(project_create::overlay(frame.project_create(), ui))
         .children(app_picker::overlay(frame.app_picker(), ui))
+        .children(context_menu::overlay(ui))
+}
+
+fn shell_center(frame: &ShellFrame, ui: &mut Ui) -> gpui::AnyElement {
+    if ui.settings_open {
+        return settings::view(frame, ui).into_any_element();
+    }
+    let active_worker = frame
+        .workers()
+        .iter()
+        .find(|entry| entry.active())
+        .map(|entry| entry.id().clone());
+    workspace(
+        frame.workspace(),
+        active_worker.as_ref(),
+        frame.title_bar().worker_title(),
+        frame.workers().is_empty(),
+        ui,
+    )
+    .into_any_element()
 }
 
 /// First-run empty state (AW-1): one recovery action opens the paste dialog.
@@ -250,12 +258,12 @@ fn tab_bar(session: &SessionFrame, worker: &WorkerId, ui: &mut Ui) -> Stateful<D
         .flex_none()
         .h(px(row::ROW_MD))
         .bg(color::BG_1)
-        .border_b(px(HAIRLINE))
+        .border_b(px(layout::HAIRLINE))
         .border_color(color::LINE);
     for tab in session.tabs() {
         bar = bar.child(tab_row(tab, worker, ui));
     }
-    bar.child(div().flex_1()).child(tab_add(session, ui))
+    bar.child(tab_add(session, ui))
 }
 
 /// Trailing `+` action: opens the picker for a new tab in `session` (WS-6).
@@ -288,9 +296,6 @@ fn tab_add(session: &SessionFrame, ui: &mut Ui) -> Stateful<Div> {
 }
 
 /// One tab row: click or keyboard activation selects it (WS-51).
-///
-/// Active: `bg/3` plus the `focus/tab`-wide top bar in `accent` (shape and
-/// hue, never hue alone).
 fn tab_row(tab: &TabFrame, worker: &WorkerId, ui: &mut Ui) -> Stateful<Div> {
     let selector = format!("tab:{}", tab.id());
     let scope = format!("chrome:tab:{}", tab.id());
@@ -300,7 +305,9 @@ fn tab_row(tab: &TabFrame, worker: &WorkerId, ui: &mut Ui) -> Stateful<Div> {
         worker: worker.clone(),
         tab_id: tab.id().to_owned(),
     });
-    let row = div()
+    let menu_title = tab.title().to_owned();
+    let pane_count = tab.placements().len();
+    div()
         .id(element_id(selector.clone()))
         .debug_selector(move || selector)
         .role(Role::Tab)
@@ -312,10 +319,11 @@ fn tab_row(tab: &TabFrame, worker: &WorkerId, ui: &mut Ui) -> Stateful<Div> {
         .flex()
         .flex_row()
         .items_center()
+        .gap(px(space::SP_2))
         .flex_none()
         .h(px(row::ROW_MD))
         .px(px(space::SP_3))
-        .border_r(px(HAIRLINE))
+        .border_r(px(layout::HAIRLINE))
         .border_color(color::LINE)
         .when(active, |row| row.bg(color::BG_3))
         .cursor_pointer()
@@ -324,29 +332,74 @@ fn tab_row(tab: &TabFrame, worker: &WorkerId, ui: &mut Ui) -> Stateful<Div> {
                 .active(|style| style.bg(color::BG_4))
         })
         .on_click(ui.cx.listener(move |view, _: &ClickEvent, _, cx| {
-            // Tab selection is device-local chrome; it changes no shared state.
             let _delivery = view.emit(select.clone(), cx);
         }))
+        .on_mouse_down(
+            MouseButton::Right,
+            ui.cx.listener(move |view, event: &MouseDownEvent, _, cx| {
+                view.open_context_menu(
+                    ContextMenuTarget::Tab {
+                        title: menu_title.clone(),
+                    },
+                    event.position,
+                    cx,
+                );
+                cx.stop_propagation();
+            }),
+        )
+        .child(glyph(tab_state_glyph(tab)))
         .child(typed(
             tab.title().to_owned(),
             typo::MONO_UI,
             if active { color::FG } else { color::FG_MUTED },
-        ));
-    if active {
-        let mark = format!("tab-active:{}", tab.id());
-        row.child(
-            div()
-                .id(element_id(mark.clone()))
-                .debug_selector(move || mark)
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .h(px(focus::TAB_WIDTH))
-                .bg(color::ACCENT),
+        ))
+        .child(meta(format!("▦{pane_count}")))
+        .when(active, |row| row.child(tab_active_mark(tab.id())))
+}
+
+fn tab_active_mark(tab_id: &str) -> Stateful<Div> {
+    let mark = format!("tab-active:{tab_id}");
+    div()
+        .id(element_id(mark.clone()))
+        .debug_selector(move || mark)
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .h(px(focus::TAB_WIDTH))
+        .bg(color::ACCENT)
+}
+
+/// State glyph of the busiest pane in `tab` (`components.md › Tabs`).
+fn tab_state_glyph(tab: &TabFrame) -> Glyph {
+    let placements = tab.placements();
+    if placements.iter().any(|placement| {
+        matches!(
+            placement.content(),
+            PlacementContent::FailedInstance { .. }
+                | PlacementContent::Incompatible { .. }
+                | PlacementContent::Unavailable { .. }
         )
-    } else {
-        row
+    }) {
+        return failed_glyph();
+    }
+    for mark in [
+        LinkMark::ErrorSquare,
+        LinkMark::Bar,
+        LinkMark::DimRing,
+        LinkMark::HollowRing,
+        LinkMark::FilledDot,
+    ] {
+        if placements
+            .iter()
+            .any(|placement| placement.link().mark() == mark)
+        {
+            return link_glyph(mark);
+        }
+    }
+    Glyph {
+        shape: GlyphShape::Ring,
+        hue: state::IDLE,
     }
 }
 

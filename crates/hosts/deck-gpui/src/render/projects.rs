@@ -1,12 +1,15 @@
 //! Worker-panel project and session tree of `docs/specs/ui/07-projects.md`.
 
 use gpui::{
-    ClickEvent, Div, InteractiveElement, ParentElement, Role, Stateful, StatefulInteractiveElement,
-    Styled, div, prelude::FluentBuilder as _, px,
+    ClickEvent, Div, InteractiveElement, MouseButton, MouseDownEvent, ParentElement, Role,
+    Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
 };
-use lattice_deck_model::{ChromeInput, ShellFrame, ShellInput, ShellSurface, WorkerId};
+use lattice_deck_model::{
+    ChromeInput, ShellFrame, ShellInput, ShellSurface, WorkerId, WorkerRailEntry,
+};
 
 use crate::describe::add_worker::DialogStatus;
+use crate::describe::glyph::link_glyph;
 use crate::describe::projects::{
     ADD_SESSION_LABEL, EMPTY_DETAIL, EMPTY_TITLE, ProjectRowDesc, ProjectSessionDesc, ProjectsBody,
     SESSION_CREATING_COPY, describe_projects, session_create_status,
@@ -14,11 +17,17 @@ use crate::describe::projects::{
 use crate::render::Ui;
 use crate::render::button::{ButtonVariant, styled_button};
 use crate::render::chrome::{extension_fragment, panel_column};
+use crate::render::context_menu::ContextMenuTarget;
 use crate::render::pane::empty_state;
 use crate::render::style::{
-    HAIRLINE, element_id, focus_ring, focus_row, glyph, hrow, label, meta, typed,
+    element_id, focus_ring, focus_row, glyph, hrow, label, link_latency_label, meta, typed,
 };
-use crate::tokens::{color, focus, opacity, row, space, typo};
+use crate::tokens::{TypeStyle, color, focus, layout::HAIRLINE, opacity, radius, row, space, typo};
+
+/// Debug selector of the compact worker card at the top of the worker panel.
+pub(crate) const WORKER_CARD_SELECTOR: &str = "chrome:worker-card";
+/// Height of the `cpu` and `mem` progress meter tracks in points (`components.md › Progress meter`).
+const METER_HEIGHT: f32 = 3.0;
 
 /// Focus scope and debug selector of the header `+ Project` action.
 pub(crate) const PROJECT_OPEN_SCOPE: &str = "chrome:projects-open";
@@ -27,13 +36,10 @@ pub(crate) const PROJECT_EMPTY_OPEN_SCOPE: &str = "chrome:projects-empty-open";
 /// Debug selector of the PS-7 empty state.
 pub(crate) const PROJECT_EMPTY_SELECTOR: &str = "chrome:projects-empty";
 
-/// Worker panel: the project tree and the eligible app fragments beside it.
+/// Worker panel: compact worker card, project tree, and eligible app fragments.
 pub(crate) fn worker_panel(frame: &ShellFrame, width: f32, ui: &mut Ui) -> Div {
-    let active_worker = frame
-        .workers()
-        .iter()
-        .find(|entry| entry.active())
-        .map(|entry| entry.id().clone());
+    let active_entry = frame.workers().iter().find(|entry| entry.active());
+    let active_worker = active_entry.map(|entry| entry.id().clone());
     let mut section = div()
         .flex()
         .flex_col()
@@ -59,6 +65,7 @@ pub(crate) fn worker_panel(frame: &ShellFrame, width: f32, ui: &mut Ui) -> Div {
     }
     panel_column(width)
         .border_r(px(HAIRLINE))
+        .children(active_entry.map(worker_card))
         .child(section)
         .children(
             frame
@@ -68,12 +75,56 @@ pub(crate) fn worker_panel(frame: &ShellFrame, width: f32, ui: &mut Ui) -> Div {
         )
 }
 
+/// Compact Worker card (`components.md › Worker card`) above `PROJECTS`.
+fn worker_card(entry: &WorkerRailEntry) -> Stateful<Div> {
+    let header_row = hrow(space::SP_2)
+        .flex_none()
+        .child(glyph(link_glyph(entry.link().mark())))
+        .child(
+            typed(
+                entry.title().to_owned(),
+                TypeStyle {
+                    weight: 600,
+                    ..typo::MONO_UI
+                },
+                color::FG,
+            )
+            .min_w(px(0.0))
+            .truncate(),
+        )
+        .child(div().flex_1())
+        .child(meta(link_latency_label(entry.link())));
+    div()
+        .id(element_id(WORKER_CARD_SELECTOR))
+        .debug_selector(|| WORKER_CARD_SELECTOR.to_string())
+        .flex()
+        .flex_col()
+        .flex_none()
+        .p(px(space::SP_3))
+        .gap(px(space::SP_2))
+        .bg(color::BG_1)
+        .border(px(HAIRLINE))
+        .border_color(color::LINE)
+        .rounded(px(radius::R_3))
+        .child(header_row)
+        .child(telemetry_meter("cpu"))
+        .child(telemetry_meter("mem"))
+}
+
+fn telemetry_meter(name: &'static str) -> Div {
+    hrow(space::SP_2)
+        .flex_none()
+        .child(meta(name))
+        .child(div().flex_1().h(px(METER_HEIGHT)).bg(color::LINE))
+        .child(meta("—"))
+}
+
 /// Confirmed project rows with their sessions, inline create status, and
 /// `+ Session` entries (PS-1..PS-5, PS-13, PS-37..PS-49).
 fn project_rows(rows: &[ProjectRowDesc], worker: &WorkerId, ui: &mut Ui) -> Div {
     let mut section = div().flex().flex_col().flex_none().gap(px(space::SP_1));
     for project in rows {
-        section = section.child(project_row(project));
+        section = section.child(project_row(project, ui));
         if let Some(status) = session_create_status(&project.session_create) {
             section = section.child(session_create_status_row(&project.id, &status));
         }
@@ -139,19 +190,33 @@ fn empty_section(ui: &mut Ui) -> Stateful<Div> {
 }
 
 /// One project row: display name and, when known, its folder (PS-4).
-fn project_row(project: &ProjectRowDesc) -> Stateful<Div> {
+fn project_row(project: &ProjectRowDesc, ui: &mut Ui) -> Stateful<Div> {
     let selector = format!("project:{}", project.id);
     let hue = if project.synthetic {
         color::FG_MUTED
     } else {
         color::FG
     };
+    let menu_title = project.name.clone();
     hrow(space::SP_2)
         .id(element_id(selector.clone()))
         .debug_selector(move || selector)
         .flex_none()
         .h(px(row::ROW_SM))
         .px(px(space::SP_1))
+        .on_mouse_down(
+            MouseButton::Right,
+            ui.cx.listener(move |view, event: &MouseDownEvent, _, cx| {
+                view.open_context_menu(
+                    ContextMenuTarget::Project {
+                        title: menu_title.clone(),
+                    },
+                    event.position,
+                    cx,
+                );
+                cx.stop_propagation();
+            }),
+        )
         .child(typed(project.name.clone(), typo::MONO_UI, hue))
         .child(div().flex_1())
         .children(
@@ -176,6 +241,7 @@ fn session_row(session: &ProjectSessionDesc, worker: &WorkerId, ui: &mut Ui) -> 
         worker: worker.clone(),
         session_id: session.id.clone(),
     });
+    let menu_title = session.title.clone();
     hrow(space::SP_2)
         .id(element_id(selector.clone()))
         .debug_selector(move || selector)
@@ -199,25 +265,40 @@ fn session_row(session: &ProjectSessionDesc, worker: &WorkerId, ui: &mut Ui) -> 
             // Session selection is device-local chrome; it changes no shared state.
             let _delivery = view.emit(select.clone(), cx);
         }))
+        .on_mouse_down(
+            MouseButton::Right,
+            ui.cx.listener(move |view, event: &MouseDownEvent, _, cx| {
+                view.open_context_menu(
+                    ContextMenuTarget::Session {
+                        title: menu_title.clone(),
+                    },
+                    event.position,
+                    cx,
+                );
+                cx.stop_propagation();
+            }),
+        )
         .when(selected, |row| {
-            let mark = format!("session-selected:{}", session.id);
-            row.child(
-                div()
-                    .id(element_id(mark.clone()))
-                    .debug_selector(move || mark)
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .bottom_0()
-                    .w(px(focus::ROW_WIDTH))
-                    .bg(color::ACCENT),
-            )
+            row.child(session_selected_mark(&session.id))
         })
         .child(typed(
             session.title.clone(),
             typo::MONO_UI,
             if selected { color::FG } else { color::FG_TERM },
         ))
+}
+
+fn session_selected_mark(session_id: &str) -> Stateful<Div> {
+    let mark = format!("session-selected:{session_id}");
+    div()
+        .id(element_id(mark.clone()))
+        .debug_selector(move || mark)
+        .absolute()
+        .left_0()
+        .top_0()
+        .bottom_0()
+        .w(px(focus::ROW_WIDTH))
+        .bg(color::ACCENT)
 }
 
 /// `+ Session` entry beneath one known project row (PS-13, PS-37, PS-38).

@@ -14,11 +14,9 @@ use crate::describe::tree::describe_tree;
 use crate::render::Ui;
 use crate::render::button::{ButtonVariant, styled_button};
 use crate::render::pane::notice;
-use crate::render::style::{
-    HAIRLINE, body, element_id, focus_ring, glyph, hrow, label, meta, typed,
-};
+use crate::render::style::{body, element_id, focus_ring, glyph, hrow, label, meta, typed};
 use crate::render::tree::{SurfaceTarget, surface};
-use crate::tokens::{color, focus, opacity, radius, row, space, typo};
+use crate::tokens::{color, focus, layout::HAIRLINE, opacity, radius, row, space, typo};
 
 /// Focus scope and debug selector of the rail `+` entry.
 pub(crate) const ADD_WORKER_OPEN_SCOPE: &str = "chrome:add-worker-open";
@@ -173,22 +171,55 @@ fn all_workers_entry(_ui: &mut Ui) -> Stateful<Div> {
         .child(body("∗", color::FG_MUTED))
 }
 
-/// Rail Settings (`gear`) button pinned to the bottom (`components.md`).
-/// TBD: wire `ChromeInput::OpenSettings` once `lattice-deck-model` supports it.
-fn settings_entry(_ui: &mut Ui) -> Stateful<Div> {
+/// Rail Settings (`gear`) button pinned to the bottom (`10-settings.md` ST-1, ST-2).
+fn settings_entry(ui: &mut Ui) -> Stateful<Div> {
+    let focus = ui.inputs.tab_stop_handle(SETTINGS_OPEN_SCOPE, ui.cx);
+    let selected = ui.settings_open;
     div()
         .id(element_id(SETTINGS_OPEN_SCOPE))
         .debug_selector(|| SETTINGS_OPEN_SCOPE.to_string())
         .role(Role::Button)
-        .aria_label("Settings (not yet available)")
+        .aria_label("Settings")
+        .aria_selected(selected)
+        .track_focus(&focus)
+        .focus(focus_ring)
+        .relative()
         .flex()
         .flex_none()
         .size(px(row::ROW_KEY))
         .items_center()
         .justify_center()
         .rounded(px(radius::R_6))
-        .opacity(opacity::DISABLED_OPACITY)
-        .child(body("⚙", color::FG_MUTED))
+        .border(px(HAIRLINE))
+        .bg(if selected { color::BG_2 } else { color::BG_1 })
+        .border_color(if selected {
+            color::LINE_STRONG
+        } else {
+            color::LINE
+        })
+        .cursor_pointer()
+        .hover(|style| style.bg(color::BG_2))
+        .active(|style| style.bg(color::BG_4))
+        .on_click(ui.cx.listener(|view, _: &ClickEvent, _, cx| {
+            view.toggle_settings(cx);
+        }))
+        .when(selected, |entry| {
+            entry.child(
+                div()
+                    .id(element_id("chrome:settings-selected"))
+                    .debug_selector(|| "chrome:settings-selected".to_string())
+                    .absolute()
+                    .left_0()
+                    .top(px(space::SP_2))
+                    .bottom(px(space::SP_2))
+                    .w(px(focus::ROW_WIDTH))
+                    .bg(color::FG_MUTED),
+            )
+        })
+        .child(body(
+            "⚙",
+            if selected { color::FG } else { color::FG_MUTED },
+        ))
 }
 
 /// Rail `+` entry: opens the add-worker paste dialog (AW-2, FR-30).
@@ -225,7 +256,7 @@ fn rail_entry(entry: &WorkerRailEntry, ui: &mut Ui) -> Stateful<Div> {
     let scope = format!("chrome:worker:{}", entry.id().as_str());
     let focus = ui.inputs.tab_stop_handle(&scope, ui.cx);
     let select = ShellInput::Chrome(ChromeInput::SelectWorker(entry.id().clone()));
-    let selected = entry.active();
+    let selected = entry.active() && !ui.settings_open;
     div()
         .id(element_id(selector.clone()))
         .debug_selector(|| selector)
@@ -255,6 +286,7 @@ fn rail_entry(entry: &WorkerRailEntry, ui: &mut Ui) -> Stateful<Div> {
         .active(|style| style.bg(color::BG_4))
         .on_click(ui.cx.listener(move |view, _: &ClickEvent, _, cx| {
             // Worker selection is device-local chrome; no delivery to surface.
+            view.close_settings(cx);
             let _delivery = view.emit(select.clone(), cx);
         }))
         .when(selected, |entry| {

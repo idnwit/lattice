@@ -120,19 +120,92 @@ impl DeckView {
         window.blur(cx);
     }
 
-    /// Overlay key path: Escape closes, Tab cycles modal controls only.
+    /// Overlay key path: Escape closes, Up/Down/Tab navigate, Enter activates.
     pub(crate) fn key_down_app_picker_overlay(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if event.keystroke.key == "escape" {
+        match event.keystroke.key.as_str() {
+            "escape" => {
+                self.close_app_picker(cx);
+                cx.stop_propagation();
+            }
+            "up" | "arrowup" | "arrow_up" => {
+                self.move_app_picker_selection(false, window, cx);
+                cx.stop_propagation();
+            }
+            "down" | "arrowdown" | "arrow_down" => {
+                self.move_app_picker_selection(true, window, cx);
+                cx.stop_propagation();
+            }
+            "enter" | "return" => {
+                self.activate_app_picker_selection(window, cx);
+                cx.stop_propagation();
+            }
+            _ if is_tab(&event.keystroke) => {
+                self.tab_app_picker(event.keystroke.modifiers.shift, window, cx);
+                cx.stop_propagation();
+            }
+            _ => {}
+        }
+    }
+
+    fn move_app_picker_selection(
+        &mut self,
+        forward: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let AppPickerFrame::Open(dialog) = self.frame.app_picker() else {
+            return;
+        };
+        if dialog.pending() || dialog.entries().is_empty() {
+            return;
+        }
+        let scopes: Vec<String> = dialog
+            .entries()
+            .iter()
+            .map(|entry| entry_scope(entry.app()))
+            .collect();
+        let current = self.inputs.focused_scope(window);
+        let index = current
+            .as_deref()
+            .and_then(|scope| scopes.iter().position(|candidate| candidate == scope));
+        let next = match (index, forward) {
+            (Some(index), true) => (index + 1) % scopes.len(),
+            (Some(index), false) => (index + scopes.len() - 1) % scopes.len(),
+            (None, true) => 0,
+            (None, false) => scopes.len() - 1,
+        };
+        if let Some(scope) = scopes.get(next) {
+            self.focus_scope(scope, window, cx);
+        }
+    }
+
+    fn activate_app_picker_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let AppPickerFrame::Open(dialog) = self.frame.app_picker() else {
+            return;
+        };
+        let current = self.inputs.focused_scope(window);
+        if current.as_deref() == Some(CLOSE_SCOPE) {
             self.close_app_picker(cx);
-            cx.stop_propagation();
-        } else if is_tab(&event.keystroke) {
-            self.tab_app_picker(event.keystroke.modifiers.shift, window, cx);
-            cx.stop_propagation();
+            return;
+        }
+        if dialog.pending() {
+            return;
+        }
+        let app = current
+            .as_deref()
+            .and_then(|scope| scope.strip_prefix(ENTRY_PREFIX))
+            .map(ToOwned::to_owned)
+            .or_else(|| dialog.entries().first().map(|entry| entry.app().to_owned()));
+        if let Some(app) = app {
+            let _delivery = self.emit(
+                ShellInput::Chrome(ChromeInput::SubmitAppPickerEntry { app }),
+                cx,
+            );
         }
     }
 

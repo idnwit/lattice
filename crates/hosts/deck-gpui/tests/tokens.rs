@@ -3,7 +3,9 @@
 
 use std::error::Error;
 
-use lattice_deck_gpui::tokens::{TypeStyle, color, focus, font, opacity, row, shadow, typo};
+use lattice_deck_gpui::tokens::{
+    TypeStyle, color, focus, font, layout, opacity, row, shadow, typo,
+};
 use serde_json::Value;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -73,6 +75,23 @@ fn numbers_match_their_json_values() -> TestResult {
         pane.contains(&format!(" {}px", focus::PANE_WIDTH)),
         "pane={pane}"
     );
+    assert_eq!(layout::HAIRLINE, number(&json, &["layout", "hairline"])?);
+    assert_eq!(
+        layout::DIALOG_WIDTH,
+        number(&json, &["layout", "dialog/width"])?
+    );
+    assert_eq!(
+        layout::PANEL_WORKER,
+        number(&json, &["layout", "panel/worker"])?
+    );
+    assert_eq!(
+        layout::PANEL_TOOLS,
+        number(&json, &["layout", "panel/tools"])?
+    );
+    assert_eq!(color::SCRIM.r, 0.0);
+    assert_eq!(color::SCRIM.g, 0.0);
+    assert_eq!(color::SCRIM.b, 0.0);
+    assert!((color::SCRIM.a - (0x88 as f32 / 255.0)).abs() < 1e-5);
     Ok(())
 }
 

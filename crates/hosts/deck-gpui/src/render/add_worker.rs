@@ -19,15 +19,11 @@ use crate::describe::add_worker::{
 use crate::render::Ui;
 use crate::render::button::{ButtonVariant, styled_button};
 use crate::render::style::{
-    HAIRLINE, body, element_id, focus_ring, glyph, hrow, label, meta, overlay_scrim,
-    overlay_shadow, typed,
+    body, element_id, focus_ring, glyph, hrow, label, meta, overlay_scrim, overlay_shadow, typed,
 };
-use crate::tokens::{color, radius, row, space, state, typo};
+use crate::tokens::{color, layout, radius, row, space, state, typo};
 
-// TBD: the dialog width comes from patterns.md (480pt) but is no token; it
-// stays local here like the panel widths until the design system owns it.
-/// Add-worker dialog width in points.
-const DIALOG_WIDTH: f32 = 480.0;
+const HAIRLINE: f32 = layout::HAIRLINE;
 
 /// Device-local scope of the paste field's draft and focus handle.
 pub(crate) const PASTE_SCOPE: &str = "chrome/add-worker/payload";
@@ -106,7 +102,7 @@ fn dialog_shell(children: Vec<Div>, ui: &mut Ui) -> Div {
         .flex()
         .flex_col()
         .flex_none()
-        .w(px(DIALOG_WIDTH))
+        .w(px(layout::DIALOG_WIDTH))
         .bg(color::BG_1)
         .border(px(HAIRLINE))
         .border_color(color::LINE_STRONG)
@@ -184,7 +180,11 @@ fn paste_dialog(dialog: &AddWorkerDialogFrame, ui: &mut Ui) -> Div {
 
 /// Paste field and Add button row.
 fn input_row(has_error: bool, pending: bool, ui: &mut Ui) -> Div {
-    hrow(space::SP_2)
+    div()
+        .flex()
+        .flex_row()
+        .items_start()
+        .gap(px(space::SP_2))
         .flex_none()
         .px(px(space::SP_3))
         .pb(px(space::SP_2))
@@ -221,46 +221,17 @@ fn paste_field(has_error: bool, ui: &mut Ui) -> Stateful<Div> {
     let handle = ui.inputs.tab_stop_handle(PASTE_SCOPE, ui.cx);
     let focused = handle.is_focused(ui.window);
     let border = paste_field_border(has_error, focused);
-    let is_empty = draft.is_empty();
-    let text = if is_empty {
-        // TBD: exact placeholder copy (09-add-worker.md).
-        typed("paste payload", typo::MONO_UI, color::FG_DIM)
-    } else {
-        typed(draft, typo::MONO_UI, color::FG)
-    };
-    let content = if is_empty {
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .w_full()
-            .min_w(px(0.0))
-            .when(focused, |row| row.child(caret()))
-            .child(text.min_w(px(0.0)).whitespace_normal())
-    } else {
-        div()
-            .flex()
-            .flex_row()
-            .items_end()
-            .w_full()
-            .min_w(px(0.0))
-            .child(text.min_w(px(0.0)).whitespace_normal())
-            .when(focused, |row| row.child(caret()))
-    };
+    let content = paste_field_content(draft, focused);
     div()
         .id(element_id(PASTE_SCOPE))
         .debug_selector(|| "chrome:add-worker-field".to_string())
         .role(Role::TextInput)
         .aria_label("Connect payload")
         .track_focus(&handle)
-        .flex()
-        .flex_col()
-        .items_start()
         .flex_1()
         .min_w(px(0.0))
-        .h(px(PASTE_FIELD_HEIGHT))
-        .px(px(space::SP_3))
-        .py(px(space::SP_2))
+        .min_h(px(PASTE_FIELD_HEIGHT))
+        .max_h(px(PASTE_FIELD_HEIGHT * 2.0))
         .overflow_y_scroll()
         .rounded(px(radius::R_3))
         .border(px(HAIRLINE))
@@ -274,6 +245,33 @@ fn paste_field(has_error: bool, ui: &mut Ui) -> Stateful<Div> {
             view.key_down_add_worker(PASTE_SCOPE, event, cx);
         }))
         .child(content)
+}
+
+fn paste_field_content(draft: String, focused: bool) -> Div {
+    let is_empty = draft.is_empty();
+    let text = if is_empty {
+        // TBD: exact placeholder copy (09-add-worker.md).
+        typed("paste payload", typo::MONO_UI, color::FG_DIM)
+    } else {
+        typed(draft, typo::MONO_UI, color::FG)
+    };
+    let row = div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .w_full()
+        .min_w(px(0.0))
+        .px(px(space::SP_3))
+        .py(px(space::SP_2));
+    if is_empty {
+        row.items_center()
+            .when(focused, |row| row.child(caret()))
+            .child(text.flex_1().min_w(px(0.0)).whitespace_normal())
+    } else {
+        row.items_end()
+            .child(text.flex_1().min_w(px(0.0)).whitespace_normal())
+            .when(focused, |row| row.child(caret()))
+    }
 }
 
 /// Text cursor in `accent`, drawn after the draft text.

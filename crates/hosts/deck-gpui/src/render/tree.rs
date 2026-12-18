@@ -12,8 +12,8 @@ use crate::describe::add_worker::{paste_field_border, paste_field_hover_border};
 use crate::describe::tree::{Axis, NodeDesc, NodeKind};
 use crate::render::Ui;
 use crate::render::button::{ButtonVariant, styled_button_scoped};
-use crate::render::style::{HAIRLINE, body, element_id, typed};
-use crate::tokens::{color, opacity, radius, row, space, typo};
+use crate::render::style::{body, element_id, typed};
+use crate::tokens::{color, layout::HAIRLINE, opacity, radius, row, space, typo};
 use crate::view::InputTarget;
 
 /// Viewer that owns a rendered surface.

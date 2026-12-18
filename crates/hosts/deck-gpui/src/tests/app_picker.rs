@@ -460,3 +460,40 @@ fn picker_close_chip_and_resubmit_error_keep_host_inputs() {
         "case=return-focus-to-empty-action"
     );
 }
+
+#[test]
+fn picker_arrow_navigation_and_enter_select_entry() {
+    let mut harness = Harness::new(empty_tab_fixture());
+    harness.click(TAB_EMPTY_OPEN_SCOPE);
+    harness.drain();
+    assert_eq!(
+        harness.focused_scope().as_deref(),
+        Some(entry_scope(SAMPLE).as_str()),
+        "case=initial-first-entry"
+    );
+    harness.press("down");
+    harness.cx.run_until_parked();
+    assert_eq!(
+        harness.focused_scope().as_deref(),
+        Some(entry_scope(OTHER_APP).as_str()),
+        "case=down-moves-to-second-entry"
+    );
+    harness.press("up");
+    harness.cx.run_until_parked();
+    assert_eq!(
+        harness.focused_scope().as_deref(),
+        Some(entry_scope(SAMPLE).as_str()),
+        "case=up-moves-back-to-first-entry"
+    );
+    harness.press("down");
+    harness.cx.run_until_parked();
+    harness.press("enter");
+    harness.cx.run_until_parked();
+    assert_eq!(
+        harness.drain(),
+        [chrome(ChromeInput::SubmitAppPickerEntry {
+            app: OTHER_APP.to_owned(),
+        })],
+        "case=enter-submits-selected-entry"
+    );
+}
