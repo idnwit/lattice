@@ -1,9 +1,11 @@
 //! Per-action validation in WSR-9 order and the delta batch of each.
 
+use std::collections::BTreeSet;
+
 use lattice_sync_state::{Batch, DeltaOp, Node, Op, Path, Segment};
 use lattice_workspace::{
-    PlacementAttachRequest, PlacementDetachRequest, SessionCreateRequest, TabCreateRequest,
-    WorkspaceError,
+    PlacementAttachRequest, PlacementDetachRequest, SessionCreateRequest, SessionKillRequest,
+    SessionRenameRequest, TabCloseRequest, TabCreateRequest, TabRenameRequest, WorkspaceError,
 };
 
 use crate::call::WorkspaceCall;
@@ -20,7 +22,11 @@ impl WorkspaceOwner {
     ) -> Result<Change, WorkspaceError> {
         match call {
             WorkspaceCall::SessionCreate(request) => self.plan_session(request, observed),
+            WorkspaceCall::SessionRename(request) => self.plan_session_rename(request),
+            WorkspaceCall::SessionKill(request) => self.plan_session_kill(request),
             WorkspaceCall::TabCreate(request) => self.plan_tab(request),
+            WorkspaceCall::TabRename(request) => self.plan_tab_rename(request),
+            WorkspaceCall::TabClose(request) => self.plan_tab_close(request),
             WorkspaceCall::PlacementAttach(request) => self.plan_attach(request, observed),
             WorkspaceCall::PlacementDetach(request) => self.plan_detach(request),
         }
@@ -45,7 +51,50 @@ impl WorkspaceOwner {
         let op = append(&next.sessions, session.to_node())?;
         let created = session.id.clone();
         next.sessions.push(session);
-        self.created(next, path, op, created)
+        self.checked(next, path, op, Some(created))
+    }
+
+    fn plan_session_rename(
+        &self,
+        request: &SessionRenameRequest,
+    ) -> Result<Change, WorkspaceError> {
+        let s = self
+            .model()
+            .session(&request.session)
+            .ok_or(WorkspaceError::UnknownSession)?;
+        let mut next = self.model().clone();
+        let session = next
+            .sessions
+            .get_mut(s)
+            .ok_or(WorkspaceError::UnknownSession)?;
+        session.title = request.title.clone();
+        let path = Path::new(vec![Segment::key("sessions"), index(s)?]);
+        let op = set_title(&request.title);
+        self.checked(next, path, op, None)
+    }
+
+    fn plan_session_kill(&self, request: &SessionKillRequest) -> Result<Change, WorkspaceError> {
+        let s = self
+            .model()
+            .session(&request.session)
+            .ok_or(WorkspaceError::UnknownSession)?;
+        let mut next = self.model().clone();
+        let removed = next.sessions.remove(s);
+        let unplaced = unplaced_from(
+            &next,
+            removed
+                .tabs
+                .iter()
+                .flat_map(|tab| tab.placements.iter().map(|p| p.instance.as_str())),
+        );
+        let path = Path::new(vec![Segment::key("sessions")]);
+        let op = Op::ListRemove { idx: position(s)? };
+        Ok(Change {
+            next,
+            batch: Batch::new(vec![DeltaOp::new(path, op)]),
+            created: None,
+            unplaced,
+        })
     }
 
     fn plan_tab(&self, request: &TabCreateRequest) -> Result<Change, WorkspaceError> {
@@ -67,12 +116,52 @@ impl WorkspaceOwner {
         let op = append(tabs, tab.to_node())?;
         let created = tab.id.clone();
         tabs.push(tab);
+        let path = tabs_path(s)?;
+        self.checked(next, path, op, Some(created))
+    }
+
+    fn plan_tab_rename(&self, request: &TabRenameRequest) -> Result<Change, WorkspaceError> {
+        let (s, t) = self
+            .model()
+            .tab(&request.tab)
+            .ok_or(WorkspaceError::UnknownTab)?;
+        let mut next = self.model().clone();
+        let tab = next.tab_at_mut((s, t)).ok_or(WorkspaceError::UnknownTab)?;
+        tab.title = request.title.clone();
         let path = Path::new(vec![
             Segment::key("sessions"),
             index(s)?,
             Segment::key("tabs"),
+            index(t)?,
         ]);
-        self.created(next, path, op, created)
+        let op = set_title(&request.title);
+        self.checked(next, path, op, None)
+    }
+
+    fn plan_tab_close(&self, request: &TabCloseRequest) -> Result<Change, WorkspaceError> {
+        let (s, t) = self
+            .model()
+            .tab(&request.tab)
+            .ok_or(WorkspaceError::UnknownTab)?;
+        let mut next = self.model().clone();
+        let tabs = &mut next
+            .sessions
+            .get_mut(s)
+            .ok_or(WorkspaceError::UnknownTab)?
+            .tabs;
+        let removed = tabs.remove(t);
+        let unplaced = unplaced_from(
+            &next,
+            removed.placements.iter().map(|p| p.instance.as_str()),
+        );
+        let path = tabs_path(s)?;
+        let op = Op::ListRemove { idx: position(t)? };
+        Ok(Change {
+            next,
+            batch: Batch::new(vec![DeltaOp::new(path, op)]),
+            created: None,
+            unplaced,
+        })
     }
 
     fn plan_attach(
@@ -114,7 +203,7 @@ impl WorkspaceOwner {
         let op = append(placements, placement.to_node())?;
         let created = placement.id.clone();
         placements.push(placement);
-        self.created(next, placements_path(at)?, op, created)
+        self.checked(next, placements_path(at)?, op, Some(created))
     }
 
     fn plan_detach(&self, request: &PlacementDetachRequest) -> Result<Change, WorkspaceError> {
@@ -128,7 +217,7 @@ impl WorkspaceOwner {
             .ok_or(WorkspaceError::UnknownPlacement)?
             .placements;
         let removed = placements.remove(p);
-        let unplaced = (!next.attaches(&removed.instance)).then_some(removed.instance);
+        let unplaced = unplaced_from(&next, std::iter::once(removed.instance.as_str()));
         let op = DeltaOp::new(
             placements_path((s, t))?,
             Op::ListRemove { idx: position(p)? },
@@ -141,14 +230,13 @@ impl WorkspaceOwner {
         })
     }
 
-    /// The change of a create action, once `next` passes the bounds check
-    /// (WSR-9 row 6).
-    fn created(
+    /// The change of a bounds-checked action (WSR-9 row 6).
+    fn checked(
         &self,
         next: Model,
         path: Path,
         op: Op,
-        created: String,
+        created: Option<String>,
     ) -> Result<Change, WorkspaceError> {
         if !self.within_bounds(&next) {
             return Err(WorkspaceError::BoundsExceeded);
@@ -156,9 +244,28 @@ impl WorkspaceOwner {
         Ok(Change {
             next,
             batch: Batch::new(vec![DeltaOp::new(path, op)]),
-            created: Some(created),
-            unplaced: None,
+            created,
+            unplaced: Vec::new(),
         })
+    }
+}
+
+/// Unique instance ids from `instances` that no placement in `next` attaches.
+fn unplaced_from<'a>(next: &Model, instances: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    let mut unplaced = Vec::new();
+    for instance in instances {
+        if seen.insert(instance) && !next.attaches(instance) {
+            unplaced.push(instance.to_owned());
+        }
+    }
+    unplaced
+}
+
+fn set_title(title: &str) -> Op {
+    Op::ObjectSet {
+        field: "title".to_owned(),
+        node: Node::string(title),
     }
 }
 
@@ -168,6 +275,14 @@ fn append<T>(list: &[T], node: Node) -> Result<Op, WorkspaceError> {
         idx: position(list.len())?,
         node,
     })
+}
+
+fn tabs_path(s: usize) -> Result<Path, WorkspaceError> {
+    Ok(Path::new(vec![
+        Segment::key("sessions"),
+        index(s)?,
+        Segment::key("tabs"),
+    ]))
 }
 
 pub(crate) fn placements_path((s, t): TabAt) -> Result<Path, WorkspaceError> {

@@ -7,9 +7,11 @@ use lattice_sync_state::{
 use crate::{
     ID_LEN, INSTANCE_PHASES, InstanceId, PlacementAttachRequest, PlacementAttachResponse,
     PlacementDetachRequest, PlacementDetachResponse, RpcCodecError, SessionCreateRequest,
-    SessionCreateResponse, TabCreateRequest, TabCreateResponse, WorkspaceError, decode_canonical,
-    encode_canonical, instance_state_stream_name, is_valid_id_encoding,
-    validate_instance_directory_v1, validate_workspace_v1,
+    SessionCreateResponse, SessionKillRequest, SessionKillResponse, SessionRenameRequest,
+    SessionRenameResponse, TabCloseRequest, TabCloseResponse, TabCreateRequest, TabCreateResponse,
+    TabRenameRequest, TabRenameResponse, WorkspaceError, decode_canonical, encode_canonical,
+    instance_state_stream_name, is_valid_id_encoding, validate_instance_directory_v1,
+    validate_workspace_v1,
 };
 use crate::{INSTANCES_STREAM, WORKSPACE_STREAM, instances_registry_v1, workspace_registry_v1};
 
@@ -198,11 +200,37 @@ fn request_records_encode_fields_in_table_order() {
         [1, 112, 2, 104, 105]
     );
     assert_eq!(
+        encode_canonical(&SessionRenameRequest {
+            session: "s".to_owned(),
+            title: "n".to_owned()
+        }),
+        [1, 115, 1, 110]
+    );
+    assert_eq!(
+        encode_canonical(&SessionKillRequest {
+            session: "s".to_owned()
+        }),
+        [1, 115]
+    );
+    assert_eq!(
         encode_canonical(&TabCreateRequest {
             session: "s".to_owned(),
             title: "t".to_owned()
         }),
         [1, 115, 1, 116]
+    );
+    assert_eq!(
+        encode_canonical(&TabRenameRequest {
+            tab: "t".to_owned(),
+            title: "n".to_owned()
+        }),
+        [1, 116, 1, 110]
+    );
+    assert_eq!(
+        encode_canonical(&TabCloseRequest {
+            tab: "t".to_owned()
+        }),
+        [1, 116]
     );
     assert_eq!(
         encode_canonical(&PlacementAttachRequest {
@@ -249,6 +277,29 @@ fn response_enums_have_golden_bytes() {
         )),
         [1, 6]
     );
+    // Unit ok responses have no bytes after the variant tag.
+    assert_eq!(encode_canonical(&SessionRenameResponse::Ok), [0]);
+    assert_eq!(
+        encode_canonical(&SessionRenameResponse::Error(
+            WorkspaceError::UnknownSession
+        )),
+        [1, 0]
+    );
+    assert_eq!(encode_canonical(&SessionKillResponse::Ok), [0]);
+    assert_eq!(
+        encode_canonical(&SessionKillResponse::Error(WorkspaceError::UnknownSession)),
+        [1, 0]
+    );
+    assert_eq!(encode_canonical(&TabRenameResponse::Ok), [0]);
+    assert_eq!(
+        encode_canonical(&TabRenameResponse::Error(WorkspaceError::UnknownTab)),
+        [1, 1]
+    );
+    assert_eq!(encode_canonical(&TabCloseResponse::Ok), [0]);
+    assert_eq!(
+        encode_canonical(&TabCloseResponse::Error(WorkspaceError::UnknownTab)),
+        [1, 1]
+    );
     // Detach ok is unit: no bytes after the variant tag.
     assert_eq!(encode_canonical(&PlacementDetachResponse::Ok), [0]);
     assert_eq!(
@@ -262,7 +313,11 @@ fn response_enums_have_golden_bytes() {
 #[test]
 fn method_names_are_exact() {
     assert_eq!(crate::METHOD_SESSION_CREATE, "workspace.session.create");
+    assert_eq!(crate::METHOD_SESSION_RENAME, "workspace.session.rename");
+    assert_eq!(crate::METHOD_SESSION_KILL, "workspace.session.kill");
     assert_eq!(crate::METHOD_TAB_CREATE, "workspace.tab.create");
+    assert_eq!(crate::METHOD_TAB_RENAME, "workspace.tab.rename");
+    assert_eq!(crate::METHOD_TAB_CLOSE, "workspace.tab.close");
     assert_eq!(crate::METHOD_PLACEMENT_ATTACH, "workspace.placement.attach");
     assert_eq!(crate::METHOD_PLACEMENT_DETACH, "workspace.placement.detach");
 }
@@ -283,9 +338,23 @@ fn every_payload_roundtrips_canonically() {
         project: PROJECT.to_owned(),
         title: "session".to_owned(),
     });
+    roundtrip(SessionRenameRequest {
+        session: "s".to_owned(),
+        title: "renamed".to_owned(),
+    });
+    roundtrip(SessionKillRequest {
+        session: "s".to_owned(),
+    });
     roundtrip(TabCreateRequest {
         session: "s".to_owned(),
         title: "tab".to_owned(),
+    });
+    roundtrip(TabRenameRequest {
+        tab: "t".to_owned(),
+        title: "renamed".to_owned(),
+    });
+    roundtrip(TabCloseRequest {
+        tab: "t".to_owned(),
     });
     roundtrip(PlacementAttachRequest {
         tab: "t".to_owned(),
@@ -310,6 +379,14 @@ fn every_payload_roundtrips_canonically() {
     roundtrip(PlacementDetachResponse::Error(
         WorkspaceError::UnknownPlacement,
     ));
+    roundtrip(SessionRenameResponse::Ok);
+    roundtrip(SessionRenameResponse::Error(WorkspaceError::BoundsExceeded));
+    roundtrip(SessionKillResponse::Ok);
+    roundtrip(SessionKillResponse::Error(WorkspaceError::UnknownSession));
+    roundtrip(TabRenameResponse::Ok);
+    roundtrip(TabRenameResponse::Error(WorkspaceError::BoundsExceeded));
+    roundtrip(TabCloseResponse::Ok);
+    roundtrip(TabCloseResponse::Error(WorkspaceError::UnknownTab));
 }
 
 #[test]

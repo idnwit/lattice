@@ -27,10 +27,12 @@ use lattice_sync_replica::{Phase, Replica, ReplicaConfig};
 use lattice_sync_state::Node;
 use lattice_wasm_runtime::{IntentResult, decode_intent_result};
 use lattice_workspace::{
-    InstanceCreateResponse, METHOD_PROJECT_CREATE, METHOD_SESSION_CREATE, PRJ_MAX_NAME_BYTES,
-    PROJECTS_STREAM, ProjectCreateRequest, ProjectCreateResponse, ProjectError,
-    SessionCreateRequest, SessionCreateResponse, decode_canonical, encode_canonical,
-    is_valid_id_encoding, projects_registry_v1,
+    InstanceCreateResponse, METHOD_PROJECT_CREATE, METHOD_PROJECT_REMOVE, METHOD_PROJECT_RENAME,
+    METHOD_SESSION_CREATE, METHOD_SESSION_KILL, PRJ_MAX_NAME_BYTES, PROJECTS_STREAM,
+    ProjectCreateRequest, ProjectCreateResponse, ProjectError, ProjectRemoveRequest,
+    ProjectRemoveResponse, ProjectRenameRequest, ProjectRenameResponse, SessionCreateRequest,
+    SessionCreateResponse, SessionKillRequest, SessionKillResponse, decode_canonical,
+    encode_canonical, is_valid_id_encoding, projects_registry_v1,
 };
 use tokio::sync::oneshot;
 
@@ -677,4 +679,185 @@ fn a_project_created_after_startup_binds_fs_reads() {
         Ok(IntentResult::Error("denied".to_owned())),
         "case=out-of-prefix-denied"
     );
+}
+
+fn rename_project(
+    world: &mut World<MemoryStore>,
+    project: &str,
+    name: &str,
+) -> Option<ProjectRenameResponse> {
+    let request = ProjectRenameRequest {
+        project: project.to_owned(),
+        name: name.to_owned(),
+    };
+    let bytes = world.call(METHOD_PROJECT_RENAME, encode_canonical(&request))?;
+    Some(decode_canonical(&bytes).expect("canonical answer"))
+}
+
+fn remove_project(world: &mut World<MemoryStore>, project: &str) -> Option<ProjectRemoveResponse> {
+    let request = ProjectRemoveRequest {
+        project: project.to_owned(),
+    };
+    let bytes = world.call(METHOD_PROJECT_REMOVE, encode_canonical(&request))?;
+    Some(decode_canonical(&bytes).expect("canonical answer"))
+}
+
+// PJ-34, PJ-51, PJR-9, PJR-16: project.rename checks bounds, unknown_project,
+// duplicate_name across other projects, treats own current name as no-op, leaves
+// folder untouched, and persists across restart.
+#[test]
+fn project_rename_validates_updates_and_persists() {
+    let dir = tempfile::tempdir().expect("data dir");
+    let proj_a = dir.path().join("a");
+    let proj_b = dir.path().join("b");
+    std::fs::create_dir(&proj_a).expect("mkdir a");
+    std::fs::create_dir(&proj_b).expect("mkdir b");
+    std::fs::write(proj_a.join("keep.txt"), b"keep").expect("marker");
+    let folder_a = canonical(&proj_a).display().to_string();
+    let folder_b = canonical(&proj_b).display().to_string();
+
+    let (id_a, id_b) = {
+        let mut world = World::connect(store_runtime(dir.path(), None), &built_in());
+        let id_a = created_id(create(&mut world, "alpha", &folder_a));
+        let id_b = created_id(create(&mut world, "beta", &folder_b));
+
+        // Row 1: malformed request resets.
+        assert_eq!(world.call(METHOD_PROJECT_RENAME, vec![0xff]), None);
+        // Row 2: overlong name -> bounds_exceeded.
+        assert_eq!(
+            rename_project(&mut world, &id_a, &"x".repeat(PRJ_MAX_NAME_BYTES + 1)),
+            Some(ProjectRenameResponse::Error(ProjectError::BoundsExceeded))
+        );
+        // Row 3: invalid or absent id -> unknown_project.
+        assert_eq!(
+            rename_project(&mut world, "not-an-id", "gamma"),
+            Some(ProjectRenameResponse::Error(ProjectError::UnknownProject))
+        );
+        assert_eq!(
+            rename_project(&mut world, &"1".repeat(32), "gamma"),
+            Some(ProjectRenameResponse::Error(ProjectError::UnknownProject))
+        );
+        // Row 4: duplicate name of another project -> duplicate_name.
+        assert_eq!(
+            rename_project(&mut world, &id_a, "beta"),
+            Some(ProjectRenameResponse::Error(ProjectError::DuplicateName))
+        );
+        // PJR-16: same name on same project succeeds as no-op.
+        assert_eq!(
+            rename_project(&mut world, &id_a, "alpha"),
+            Some(ProjectRenameResponse::Ok)
+        );
+        // Valid rename updates name only, keeps folder/created/id intact.
+        assert_eq!(
+            rename_project(&mut world, &id_a, "alpha-renamed"),
+            Some(ProjectRenameResponse::Ok)
+        );
+        let (_, state) = replicate(&mut world);
+        assert_eq!(
+            record_fields(&state, &id_a),
+            Some(("alpha-renamed", folder_a.as_str(), 1.0))
+        );
+        assert!(
+            proj_a.join("keep.txt").exists(),
+            "case=disk folder untouched"
+        );
+        drop(world.shutdown());
+        (id_a, id_b)
+    };
+
+    // Persistence across reload.
+    let mut world = World::connect(store_runtime(dir.path(), None), &built_in());
+    let (_, state) = replicate(&mut world);
+    assert_eq!(
+        record_fields(&state, &id_a),
+        Some(("alpha-renamed", folder_a.as_str(), 1.0))
+    );
+    assert_eq!(
+        record_fields(&state, &id_b),
+        Some(("beta", folder_b.as_str(), 2.0))
+    );
+}
+
+fn start_session(world: &mut World<MemoryStore>, project: &str) -> String {
+    let bytes = world
+        .call(
+            METHOD_SESSION_CREATE,
+            encode_canonical(&SessionCreateRequest {
+                project: project.to_owned(),
+                title: "S".to_owned(),
+            }),
+        )
+        .expect("session answers");
+    match decode_canonical(&bytes).expect("canonical") {
+        SessionCreateResponse::Ok(session_id) => session_id,
+        other => panic!("session create failed: {other:?}"),
+    }
+}
+
+fn kill_session(world: &mut World<MemoryStore>, session: String) {
+    let bytes = world
+        .call(
+            METHOD_SESSION_KILL,
+            encode_canonical(&SessionKillRequest { session }),
+        )
+        .expect("kill answers");
+    let resp: SessionKillResponse = decode_canonical(&bytes).expect("canonical");
+    assert_eq!(resp, SessionKillResponse::Ok);
+}
+
+// PJ-52, PJ-53, PJR-15, PJ-30: project.remove rejects when any /workspace session
+// references the project, succeeds after session kill, leaves the disk folder
+// untouched, closes project-mode instances cleanly, and persists across reload.
+#[test]
+fn project_remove_enforces_has_sessions_closes_project_instances_and_persists() {
+    let dir = tempfile::tempdir().expect("data dir");
+    let proj_dir = dir.path().join("proj");
+    std::fs::create_dir_all(proj_dir.join("src")).expect("mkdir");
+    std::fs::write(proj_dir.join("src/a.txt"), b"hi").expect("marker");
+    let folder = canonical(&proj_dir).display().to_string();
+    let mut packages = built_in();
+    packages.push(fs_package());
+
+    let (id, scoped) = {
+        let mut world = World::connect(store_runtime(dir.path(), None), &packages);
+        world.until_provisioned(packages.len());
+        let id = created_id(create(&mut world, "work", &folder));
+        let project = ProjectId::new(&id).expect("project id");
+        let scoped = scoped_iid(InstanceMode::Project, FS_APP, Some(&project));
+        world.until("project-instance-running", |world| {
+            world.worker.phase(&scoped) == Some(InstancePhase::Running)
+        });
+
+        for bad in ["bad", &"2".repeat(32)] {
+            assert_eq!(
+                remove_project(&mut world, bad),
+                Some(ProjectRemoveResponse::Error(ProjectError::UnknownProject))
+            );
+        }
+
+        let session_id = start_session(&mut world, &id);
+        assert_eq!(
+            remove_project(&mut world, &id),
+            Some(ProjectRemoveResponse::Error(ProjectError::HasSessions))
+        );
+
+        kill_session(&mut world, session_id);
+        assert_eq!(
+            remove_project(&mut world, &id),
+            Some(ProjectRemoveResponse::Ok)
+        );
+        world.until("project-instance-closed", |world| {
+            !world.worker.has_record(&scoped)
+        });
+        assert!(proj_dir.join("src/a.txt").exists(), "case=disk untouched");
+        let (_, state) = replicate(&mut world);
+        assert_eq!(record_fields(&state, &id), None, "case=removed from stream");
+        drop(world.shutdown());
+        (id, scoped)
+    };
+
+    let mut world = World::connect(store_runtime(dir.path(), None), &packages);
+    let (_, state) = replicate(&mut world);
+    assert_eq!(record_fields(&state, &id), None, "case=stays removed");
+    assert!(!world.worker.has_record(&scoped));
 }

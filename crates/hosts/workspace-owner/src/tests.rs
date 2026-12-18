@@ -7,10 +7,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use lattice_sync_owner::Owner;
 use lattice_sync_state::{Batch, Node, ObjectNode, validate_tree};
 use lattice_workspace::{
-    InstanceId, METHOD_SESSION_CREATE, PlacementAttachRequest, PlacementDetachRequest,
-    SessionCreateRequest, SessionCreateResponse, TabCreateRequest, WORKSPACE_STREAM,
-    WSPC_MAX_ID_BYTES, WSPC_MAX_PLACEMENTS, WSPC_MAX_SESSIONS, WSPC_MAX_TABS, WSPC_MAX_TITLE_BYTES,
-    WorkspaceError, encode_canonical, validate_workspace_v1, workspace_registry_v1,
+    InstanceId, METHOD_SESSION_CREATE, METHOD_SESSION_KILL, METHOD_SESSION_RENAME,
+    METHOD_TAB_CLOSE, METHOD_TAB_RENAME, PlacementAttachRequest, PlacementDetachRequest,
+    SessionCreateRequest, SessionCreateResponse, SessionKillRequest, SessionKillResponse,
+    SessionRenameRequest, SessionRenameResponse, TabCloseRequest, TabCloseResponse,
+    TabCreateRequest, TabRenameRequest, TabRenameResponse, WORKSPACE_STREAM, WSPC_MAX_ID_BYTES,
+    WSPC_MAX_PLACEMENTS, WSPC_MAX_SESSIONS, WSPC_MAX_TABS, WSPC_MAX_TITLE_BYTES, WorkspaceError,
+    encode_canonical, validate_workspace_v1, workspace_registry_v1,
 };
 
 use crate::model::{Model, Placement, Session, Tab};
@@ -472,7 +475,7 @@ fn decode_resets_malformed_requests_and_unknown_methods() {
         None
     );
     assert_eq!(
-        WorkspaceCall::decode("workspace.session.rename", &bytes),
+        WorkspaceCall::decode("workspace.session.unknown", &bytes),
         None
     );
 }
@@ -507,7 +510,11 @@ fn the_stream_registers_as_workspace_schema_version_one() {
         WORKSPACE_METHODS,
         [
             "workspace.session.create",
+            "workspace.session.rename",
+            "workspace.session.kill",
             "workspace.tab.create",
+            "workspace.tab.rename",
+            "workspace.tab.close",
             "workspace.placement.attach",
             "workspace.placement.detach",
         ]
@@ -610,4 +617,199 @@ fn remove_placements_prunes_every_reference_in_one_batch() {
         .expect("commit");
     assert!(!again, "case=idempotent-when-absent");
     assert_eq!(fx.tip() - tip, 1, "case=no-empty-batch");
+}
+
+// --- rename, close, kill (WSPC-47 to WSPC-50, WSR-9) ---
+
+#[test]
+fn wspc47_session_and_tab_rename_update_only_title_and_check_bounds() {
+    let mut fx = Fixture::new();
+    let s = fx.session(PROJECT, "Old").expect("session");
+    let t = fx.tab(&s, "OldTab").expect("tab");
+    fx.attach(&t, PANE).expect("attach");
+    assert!(fx.core.has_session_for_project(PROJECT));
+    assert!(!fx.core.has_session_for_project(OTHER_PROJECT));
+
+    // Unknown ids fail with unknown_session / unknown_tab.
+    let bad_session = fx.call(WorkspaceCall::SessionRename(SessionRenameRequest {
+        session: "missing".to_owned(),
+        title: "New".to_owned(),
+    }));
+    assert_eq!(
+        bad_session.answer().error(),
+        Some(WorkspaceError::UnknownSession)
+    );
+    let bad_tab = fx.call(WorkspaceCall::TabRename(TabRenameRequest {
+        tab: "missing".to_owned(),
+        title: "New".to_owned(),
+    }));
+    assert_eq!(bad_tab.answer().error(), Some(WorkspaceError::UnknownTab));
+
+    // Overlong title fails with bounds_exceeded.
+    let over_title = "t".repeat(WSPC_MAX_TITLE_BYTES + 1);
+    let over_session = fx.call(WorkspaceCall::SessionRename(SessionRenameRequest {
+        session: s.clone(),
+        title: over_title.clone(),
+    }));
+    assert_eq!(
+        over_session.answer().error(),
+        Some(WorkspaceError::BoundsExceeded)
+    );
+    let over_tab = fx.call(WorkspaceCall::TabRename(TabRenameRequest {
+        tab: t.clone(),
+        title: over_title,
+    }));
+    assert_eq!(
+        over_tab.answer().error(),
+        Some(WorkspaceError::BoundsExceeded)
+    );
+
+    // Valid renames update only title and keep id, project, and placements intact.
+    let ok_session = fx.call(WorkspaceCall::SessionRename(SessionRenameRequest {
+        session: s.clone(),
+        title: "RenamedSession".to_owned(),
+    }));
+    assert_eq!(
+        ok_session.answer(),
+        &crate::WorkspaceAnswer::SessionRename(SessionRenameResponse::Ok)
+    );
+    let ok_tab = fx.call(WorkspaceCall::TabRename(TabRenameRequest {
+        tab: t.clone(),
+        title: "RenamedTab".to_owned(),
+    }));
+    assert_eq!(
+        ok_tab.answer(),
+        &crate::WorkspaceAnswer::TabRename(TabRenameResponse::Ok)
+    );
+    let model = fx.core.model();
+    assert_eq!(model.sessions.len(), 1);
+    assert_eq!(model.sessions[0].id, s);
+    assert_eq!(model.sessions[0].project, PROJECT);
+    assert_eq!(model.sessions[0].title, "RenamedSession");
+    assert_eq!(model.sessions[0].tabs[0].id, t);
+    assert_eq!(model.sessions[0].tabs[0].title, "RenamedTab");
+    assert_eq!(model.sessions[0].tabs[0].placements.len(), 1);
+}
+
+#[test]
+fn wspc48_tab_close_keeps_empty_session_and_returns_only_unattached_instances() {
+    let mut fx = Fixture::new();
+    let s1 = fx.session(PROJECT, "S1").expect("s1");
+    let s2 = fx.session(PROJECT, "S2").expect("s2");
+    let t1 = fx.tab(&s1, "T1").expect("t1");
+    let t2 = fx.tab(&s2, "T2").expect("t2");
+    fx.attach(&t1, PANE).expect("p1");
+    fx.attach(&t1, WORKER_MODE).expect("p2");
+    fx.attach(&t2, WORKER_MODE).expect("p3");
+
+    let missing = fx.call(WorkspaceCall::TabClose(TabCloseRequest {
+        tab: "missing".to_owned(),
+    }));
+    assert_eq!(missing.answer().error(), Some(WorkspaceError::UnknownTab));
+
+    let closed = fx.call(WorkspaceCall::TabClose(TabCloseRequest { tab: t1 }));
+    assert_eq!(
+        closed.answer(),
+        &crate::WorkspaceAnswer::TabClose(TabCloseResponse::Ok)
+    );
+    // PANE is unattached, WORKER_MODE is still attached in t2.
+    assert_eq!(
+        closed.detached_instances(),
+        &[InstanceId::new(PANE).expect("iid")]
+    );
+    // Parent session s1 remains even though its tabs are empty (WSPC-46, WSPC-48).
+    assert_eq!(fx.core.model().sessions.len(), 2);
+    assert_eq!(fx.core.model().sessions[0].id, s1);
+    assert!(fx.core.model().sessions[0].tabs.is_empty());
+}
+
+#[test]
+fn wspc49_session_kill_removes_session_and_returns_unique_unattached_instances() {
+    let mut fx = Fixture::new();
+    let s1 = fx.session(PROJECT, "S1").expect("s1");
+    let s2 = fx.session(OTHER_PROJECT, "S2").expect("s2");
+    let t1 = fx.tab(&s1, "T1").expect("t1");
+    let t2 = fx.tab(&s1, "T2").expect("t2");
+    let t3 = fx.tab(&s2, "T3").expect("t3");
+    // PANE appears in two tabs of s1 (should be returned once); WORKER_MODE also in s2.
+    fx.attach(&t1, PANE).expect("p1");
+    fx.attach(&t2, PANE).expect("p2");
+    fx.attach(&t1, WORKER_MODE).expect("p3");
+    fx.attach(&t3, WORKER_MODE).expect("p4");
+
+    let missing = fx.call(WorkspaceCall::SessionKill(SessionKillRequest {
+        session: "missing".to_owned(),
+    }));
+    assert_eq!(
+        missing.answer().error(),
+        Some(WorkspaceError::UnknownSession)
+    );
+
+    let killed = fx.call(WorkspaceCall::SessionKill(SessionKillRequest {
+        session: s1,
+    }));
+    assert_eq!(
+        killed.answer(),
+        &crate::WorkspaceAnswer::SessionKill(SessionKillResponse::Ok)
+    );
+    assert_eq!(
+        killed.detached_instances(),
+        &[InstanceId::new(PANE).expect("iid")]
+    );
+    assert!(!fx.core.has_session_for_project(PROJECT));
+    assert!(fx.core.has_session_for_project(OTHER_PROJECT));
+    assert_eq!(fx.core.model().sessions.len(), 1);
+    assert_eq!(fx.core.model().sessions[0].id, s2);
+}
+
+#[test]
+fn decode_accepts_new_workspace_methods() {
+    assert_eq!(
+        WorkspaceCall::decode(
+            METHOD_SESSION_RENAME,
+            &encode_canonical(&SessionRenameRequest {
+                session: "s".to_owned(),
+                title: "t".to_owned(),
+            })
+        ),
+        Some(WorkspaceCall::SessionRename(SessionRenameRequest {
+            session: "s".to_owned(),
+            title: "t".to_owned(),
+        }))
+    );
+    assert_eq!(
+        WorkspaceCall::decode(
+            METHOD_SESSION_KILL,
+            &encode_canonical(&SessionKillRequest {
+                session: "s".to_owned(),
+            })
+        ),
+        Some(WorkspaceCall::SessionKill(SessionKillRequest {
+            session: "s".to_owned(),
+        }))
+    );
+    assert_eq!(
+        WorkspaceCall::decode(
+            METHOD_TAB_RENAME,
+            &encode_canonical(&TabRenameRequest {
+                tab: "t".to_owned(),
+                title: "n".to_owned(),
+            })
+        ),
+        Some(WorkspaceCall::TabRename(TabRenameRequest {
+            tab: "t".to_owned(),
+            title: "n".to_owned(),
+        }))
+    );
+    assert_eq!(
+        WorkspaceCall::decode(
+            METHOD_TAB_CLOSE,
+            &encode_canonical(&TabCloseRequest {
+                tab: "t".to_owned(),
+            })
+        ),
+        Some(WorkspaceCall::TabClose(TabCloseRequest {
+            tab: "t".to_owned(),
+        }))
+    );
 }

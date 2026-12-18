@@ -127,6 +127,12 @@ impl Workspace {
         self.core.attaches(iid)
     }
 
+    /// Whether any `/workspace` session currently references `project`
+    /// (PJ-53, PJR-15).
+    pub(crate) fn has_session_for_project(&self, project: &ProjectId) -> bool {
+        self.core.has_session_for_project(project.as_str())
+    }
+
     /// Removes every placement of `iid` in one durable delta batch
     /// (WSPC-43, WSPC-44).
     pub(crate) fn remove_placements(
@@ -219,9 +225,13 @@ impl Workspace {
                     .map_err(std::io::Error::other)
             })
             .ok()?;
-        if let Some(iid) = handled.last_placement_closed()
-            && host.last_placement_closed(iid).is_err()
-        {
+        let mut close_failed = false;
+        for iid in handled.detached_instances() {
+            if host.last_placement_closed(iid).is_err() {
+                close_failed = true;
+            }
+        }
+        if close_failed {
             // The workspace commit already landed (WSR-19); reset the call
             // so the failed instance close is reported rather than ignored.
             return None;

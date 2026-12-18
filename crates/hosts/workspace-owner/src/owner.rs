@@ -17,7 +17,7 @@ pub const WORKSPACE_SCHEMA_VERSION: u32 = 1;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Handled {
     answer: WorkspaceAnswer,
-    last_placement_closed: Option<InstanceId>,
+    detached_instances: Vec<InstanceId>,
 }
 
 impl Handled {
@@ -26,10 +26,17 @@ impl Handled {
         &self.answer
     }
 
-    /// The instance whose last placement the applied detach removed; the
-    /// caller applies IM-12 to it.
-    pub const fn last_placement_closed(&self) -> Option<&InstanceId> {
-        self.last_placement_closed.as_ref()
+    /// The first instance whose last placement the applied action removed,
+    /// when any; the caller applies IM-12 to it.
+    pub fn last_placement_closed(&self) -> Option<&InstanceId> {
+        self.detached_instances.first()
+    }
+
+    /// Every instance left with no placement anywhere in `/workspace` by an
+    /// applied detach, tab close, or session kill; the caller applies IM-12
+    /// to each (WSPC-50).
+    pub fn detached_instances(&self) -> &[InstanceId] {
+        &self.detached_instances
     }
 }
 
@@ -39,8 +46,8 @@ pub(crate) struct Change {
     pub(crate) batch: Batch,
     /// The id the action allocated, if any.
     pub(crate) created: Option<String>,
-    /// The instance left with no placement, if any.
-    pub(crate) unplaced: Option<String>,
+    /// Every instance left with no placement anywhere in `/workspace`.
+    pub(crate) unplaced: Vec<String>,
 }
 
 /// The worker's `/workspace` owner (WSPC-1, WSPC-3): the typed tree, the
@@ -117,6 +124,12 @@ impl WorkspaceOwner {
         self.model.attaches(instance.as_str())
     }
 
+    /// Whether any session in `/workspace` currently references `project`
+    /// (PJ-53, PJR-15).
+    pub fn has_session_for_project(&self, project: &str) -> bool {
+        self.model.has_project_session(project)
+    }
+
     /// Validates `call` against `observed` in WSR-9 order and, when it
     /// passes, commits its batch through `commit` and applies it. The
     /// closure receives the batch and the post-action tree: a durable
@@ -141,7 +154,7 @@ impl WorkspaceOwner {
             Err(error) => {
                 return Ok(Handled {
                     answer: call.answer(Err(error)),
-                    last_placement_closed: None,
+                    detached_instances: Vec::new(),
                 });
             }
         };
@@ -150,9 +163,14 @@ impl WorkspaceOwner {
         if change.created.is_some() {
             self.next_id = self.next_id.saturating_add(1);
         }
+        let detached_instances = change
+            .unplaced
+            .iter()
+            .filter_map(|id| InstanceId::new(id))
+            .collect();
         Ok(Handled {
             answer: call.answer(Ok(change.created.unwrap_or_default())),
-            last_placement_closed: change.unplaced.as_deref().and_then(InstanceId::new),
+            detached_instances,
         })
     }
 

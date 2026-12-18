@@ -108,6 +108,13 @@ impl Model {
             .flat_map(|tab| &tab.placements)
             .any(|placement| placement.instance == instance)
     }
+
+    /// Whether any session of the workspace references `project` (PJ-53).
+    pub(crate) fn has_project_session(&self, project: &str) -> bool {
+        self.sessions
+            .iter()
+            .any(|session| session.project == project)
+    }
 }
 
 impl Session {

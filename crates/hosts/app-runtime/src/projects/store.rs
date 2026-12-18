@@ -161,15 +161,42 @@ impl ProjectStore {
     /// Whether a record carries `name` byte-for-byte (PJ-47, row 8 of
     /// PJR-9).
     pub(crate) fn has_name(&self, name: &str) -> bool {
+        self.has_name_except(None, name)
+    }
+
+    /// Whether a record other than `id` carries `name` byte-for-byte (PJ-47,
+    /// row 4 of `project.rename`).
+    pub(crate) fn has_other_name(&self, id: &ProjectId, name: &str) -> bool {
+        self.has_name_except(Some(id.as_str()), name)
+    }
+
+    fn has_name_except(&self, except: Option<&str>, name: &str) -> bool {
         let Node::Map(entries) = &self.tree else {
             return false;
         };
-        entries.values().any(|record| {
+        entries.iter().any(|(key, record)| {
+            if except == Some(key.as_str()) {
+                return false;
+            }
             let Node::Object(object) = record else {
                 return false;
             };
             object.fields.get("name") == Some(&Node::String(name.to_owned()))
         })
+    }
+
+    /// The current display `name` of `id`, if present.
+    pub(crate) fn name_of(&self, id: &ProjectId) -> Option<&str> {
+        let Node::Map(entries) = &self.tree else {
+            return None;
+        };
+        let Node::Object(object) = entries.get(id.as_str())? else {
+            return None;
+        };
+        match object.fields.get("name") {
+            Some(Node::String(name)) => Some(name.as_str()),
+            _ => None,
+        }
     }
 
     /// The highest `created` ordinal in the store, zero when empty; the
@@ -216,6 +243,40 @@ impl ProjectStore {
             project_node(name.to_owned(), folder.to_owned(), ordinal),
         );
         candidate.ids.insert(id.clone());
+        if !validate_projects_v1(&candidate.tree) {
+            return Err(ProjectStoreError::Invalid);
+        }
+        Ok(candidate)
+    }
+
+    /// The candidate store with `id`'s `name` updated, revalidated against
+    /// the whole-tree rules; nothing is written yet (PJ-34, PJ-39).
+    pub(crate) fn renamed(&self, id: &ProjectId, name: &str) -> Result<Self, ProjectStoreError> {
+        let mut candidate = self.clone();
+        let Node::Map(entries) = &mut candidate.tree else {
+            return Err(ProjectStoreError::Invalid);
+        };
+        let Some(Node::Object(object)) = entries.get_mut(id.as_str()) else {
+            return Err(ProjectStoreError::Invalid);
+        };
+        object
+            .fields
+            .insert("name".to_owned(), Node::String(name.to_owned()));
+        if !validate_projects_v1(&candidate.tree) {
+            return Err(ProjectStoreError::Invalid);
+        }
+        Ok(candidate)
+    }
+
+    /// The candidate store with `id` removed, revalidated against the
+    /// whole-tree rules; nothing is written yet (PJ-52, PJ-39).
+    pub(crate) fn removed(&self, id: &ProjectId) -> Result<Self, ProjectStoreError> {
+        let mut candidate = self.clone();
+        let Node::Map(entries) = &mut candidate.tree else {
+            return Err(ProjectStoreError::Invalid);
+        };
+        entries.remove(id.as_str());
+        candidate.ids.remove(id);
         if !validate_projects_v1(&candidate.tree) {
             return Err(ProjectStoreError::Invalid);
         }

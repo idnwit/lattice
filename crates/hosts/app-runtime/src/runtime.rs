@@ -46,7 +46,7 @@ pub struct RuntimePump {
     pub service: ServicePump,
     /// `workspace.*` calls answered or reset.
     pub workspace_calls: usize,
-    /// `project.create` calls answered.
+    /// `project.*` calls answered or reset.
     pub project_calls: usize,
 }
 
@@ -214,27 +214,7 @@ impl<S: PackageStore> WorkerRuntime<S> {
         let restored = self.restore_panes(now);
         let settled = self.workspace.pump(self.apps.host_mut(), &self.projects);
         let remaining_closes = self.retry_pending_closes(now);
-        let created = match self.project_records.as_mut() {
-            Some(records) => {
-                let pump = records.pump(self.apps.host_mut(), &mut self.entropy);
-                let project_calls = pump.calls;
-                // PJ-33: a created project joins the project set and starts
-                // reconciliation of its project-mode instances.
-                if !pump.created.is_empty() {
-                    self.reconciled = None;
-                    self.local_work = true;
-                }
-                for id in pump.created {
-                    self.projects.insert(id);
-                }
-                if project_calls > 0 {
-                    self.local_work = true;
-                }
-                project_calls
-            }
-            None => 0,
-        };
-        let project_calls = created;
+        let project_calls = self.pump_projects();
         self.pump_proc_messages(now);
         self.pump_proc_reconnect(now);
         let service = self.apps.pump();
@@ -340,6 +320,29 @@ impl<S: PackageStore> WorkerRuntime<S> {
     /// Ends the runtime and returns its cache, as a worker shutdown does.
     pub fn into_cache(self) -> PackageCache<S> {
         self.packages.into_core().into_cache()
+    }
+
+    fn pump_projects(&mut self) -> usize {
+        let Some(records) = self.project_records.as_mut() else {
+            return 0;
+        };
+        let pump = records.pump(self.apps.host_mut(), &self.workspace, &mut self.entropy);
+        // PJ-33, PJ-52: created or removed projects update the project set and
+        // trigger reconciliation of project-mode and removed instances.
+        if !pump.created.is_empty() || !pump.removed.is_empty() {
+            self.reconciled = None;
+            self.local_work = true;
+        }
+        for id in pump.created {
+            self.projects.insert(id);
+        }
+        for id in pump.removed {
+            self.projects.remove(&id);
+        }
+        if pump.calls > 0 {
+            self.local_work = true;
+        }
+        pump.calls
     }
 
     /// The desired inventory's cached packages.

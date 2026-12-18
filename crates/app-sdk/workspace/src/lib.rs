@@ -23,15 +23,19 @@ pub use instance_rpc::{
     InstanceError, METHOD_INSTANCE_CLOSE, METHOD_INSTANCE_CREATE,
 };
 pub use project::{
-    METHOD_PROJECT_CREATE, PRJ_MAX_FOLDER_BYTES, PRJ_MAX_NAME_BYTES, PRJ_MAX_PROJECTS,
-    PROJECTS_STREAM, ProjectCreateRequest, ProjectCreateResponse, ProjectError,
-    projects_registry_v1, validate_projects_v1,
+    METHOD_PROJECT_CREATE, METHOD_PROJECT_REMOVE, METHOD_PROJECT_RENAME, PRJ_MAX_FOLDER_BYTES,
+    PRJ_MAX_NAME_BYTES, PRJ_MAX_PROJECTS, PROJECTS_STREAM, ProjectCreateRequest,
+    ProjectCreateResponse, ProjectError, ProjectRemoveRequest, ProjectRemoveResponse,
+    ProjectRenameRequest, ProjectRenameResponse, projects_registry_v1, validate_projects_v1,
 };
 pub use rpc::{
-    METHOD_PLACEMENT_ATTACH, METHOD_PLACEMENT_DETACH, METHOD_SESSION_CREATE, METHOD_TAB_CREATE,
+    METHOD_PLACEMENT_ATTACH, METHOD_PLACEMENT_DETACH, METHOD_SESSION_CREATE, METHOD_SESSION_KILL,
+    METHOD_SESSION_RENAME, METHOD_TAB_CLOSE, METHOD_TAB_CREATE, METHOD_TAB_RENAME,
     PlacementAttachRequest, PlacementAttachResponse, PlacementDetachRequest,
     PlacementDetachResponse, RpcCodecError, SessionCreateRequest, SessionCreateResponse,
-    TabCreateRequest, TabCreateResponse, WorkspaceError, decode_canonical, encode_canonical,
+    SessionKillRequest, SessionKillResponse, SessionRenameRequest, SessionRenameResponse,
+    TabCloseRequest, TabCloseResponse, TabCreateRequest, TabCreateResponse, TabRenameRequest,
+    TabRenameResponse, WorkspaceError, decode_canonical, encode_canonical,
 };
 pub use schema::{
     InstanceSchema, PlacementSchema, SessionSchema, TabSchema, WorkspaceSchema,
