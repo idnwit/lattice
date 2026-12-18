@@ -47,6 +47,7 @@ pub mod viewer {
 #[path = "abi_v1_1.rs"]
 pub(crate) mod v1_1;
 
+#[cfg(feature = "v1_2")]
 #[path = "abi_v1_2.rs"]
 pub(crate) mod v1_2;
 

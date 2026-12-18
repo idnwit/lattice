@@ -109,6 +109,7 @@ impl From<crate::abi::v1_1::viewer_v1_1::RenderEnv> for RenderEnv {
     }
 }
 
+#[cfg(feature = "v1_2")]
 impl From<crate::abi::v1_2::viewer_v1_2::RenderEnv> for RenderEnv {
     fn from(env: crate::abi::v1_2::viewer_v1_2::RenderEnv) -> Self {
         Self {
