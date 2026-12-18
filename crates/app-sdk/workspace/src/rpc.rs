@@ -15,9 +15,25 @@ use thiserror::Error;
 /// response [`SessionCreateResponse`].
 pub const METHOD_SESSION_CREATE: &str = "workspace.session.create";
 
+/// Method name of session rename: request [`SessionRenameRequest`],
+/// response [`SessionRenameResponse`].
+pub const METHOD_SESSION_RENAME: &str = "workspace.session.rename";
+
+/// Method name of session kill: request [`SessionKillRequest`],
+/// response [`SessionKillResponse`].
+pub const METHOD_SESSION_KILL: &str = "workspace.session.kill";
+
 /// Method name of tab creation: request [`TabCreateRequest`], response
 /// [`TabCreateResponse`].
 pub const METHOD_TAB_CREATE: &str = "workspace.tab.create";
+
+/// Method name of tab rename: request [`TabRenameRequest`], response
+/// [`TabRenameResponse`].
+pub const METHOD_TAB_RENAME: &str = "workspace.tab.rename";
+
+/// Method name of tab close: request [`TabCloseRequest`], response
+/// [`TabCloseResponse`].
+pub const METHOD_TAB_CLOSE: &str = "workspace.tab.close";
 
 /// Method name of placement attach: request [`PlacementAttachRequest`],
 /// response [`PlacementAttachResponse`].
@@ -37,6 +53,22 @@ pub struct SessionCreateRequest {
     pub title: String,
 }
 
+/// Request of `workspace.session.rename` (WSR-2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionRenameRequest {
+    /// Id of the session to rename.
+    pub session: String,
+    /// New session title; a display string that may be empty (WSPC-23).
+    pub title: String,
+}
+
+/// Request of `workspace.session.kill` (WSR-2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionKillRequest {
+    /// Id of the session to remove.
+    pub session: String,
+}
+
 /// Request of `workspace.tab.create` (WSR-2).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TabCreateRequest {
@@ -44,6 +76,22 @@ pub struct TabCreateRequest {
     pub session: String,
     /// Tab title; a display string that may be empty (WSPC-23).
     pub title: String,
+}
+
+/// Request of `workspace.tab.rename` (WSR-2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TabRenameRequest {
+    /// Id of the tab to rename.
+    pub tab: String,
+    /// New tab title; a display string that may be empty (WSPC-23).
+    pub title: String,
+}
+
+/// Request of `workspace.tab.close` (WSR-2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TabCloseRequest {
+    /// Id of the tab to close.
+    pub tab: String,
 }
 
 /// Request of `workspace.placement.attach` (WSR-2). The v1 request has
@@ -73,12 +121,56 @@ pub enum SessionCreateResponse {
     Error(WorkspaceError),
 }
 
+/// Response of `workspace.session.rename`; variant order is normative
+/// and append-only (WSR-3, WSR-4). The `ok` payload is unit with no
+/// bytes after the variant tag (WSR-2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SessionRenameResponse {
+    /// Rename applied.
+    Ok,
+    /// Application-level rejection.
+    Error(WorkspaceError),
+}
+
+/// Response of `workspace.session.kill`; variant order is normative
+/// and append-only (WSR-3, WSR-4). The `ok` payload is unit with no
+/// bytes after the variant tag (WSR-2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SessionKillResponse {
+    /// Session removed.
+    Ok,
+    /// Application-level rejection.
+    Error(WorkspaceError),
+}
+
 /// Response of `workspace.tab.create`; variant order is normative and
 /// append-only (WSR-3, WSR-4).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TabCreateResponse {
     /// Created tab id.
     Ok(String),
+    /// Application-level rejection.
+    Error(WorkspaceError),
+}
+
+/// Response of `workspace.tab.rename`; variant order is normative and
+/// append-only (WSR-3, WSR-4). The `ok` payload is unit with no bytes
+/// after the variant tag (WSR-2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TabRenameResponse {
+    /// Rename applied.
+    Ok,
+    /// Application-level rejection.
+    Error(WorkspaceError),
+}
+
+/// Response of `workspace.tab.close`; variant order is normative and
+/// append-only (WSR-3, WSR-4). The `ok` payload is unit with no bytes
+/// after the variant tag (WSR-2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TabCloseResponse {
+    /// Tab closed.
+    Ok,
     /// Application-level rejection.
     Error(WorkspaceError),
 }

@@ -32,6 +32,8 @@ fn pjr8_project_error_variant_indices_have_golden_bytes() {
         ProjectError::FolderDenied,
         ProjectError::BoundsExceeded,
         ProjectError::DuplicateName,
+        ProjectError::UnknownProject,
+        ProjectError::HasSessions,
     ];
     for (index, error) in variants.into_iter().enumerate() {
         assert_eq!(encode_canonical(&error), [index as u8], "index={index}");
@@ -49,8 +51,27 @@ fn pjr2_pjr4_payloads_have_golden_bytes() {
     assert_eq!(encode_canonical(&ok), [0, 1, b'i']);
     let refused = ProjectCreateResponse::Error(ProjectError::FolderDenied);
     assert_eq!(encode_canonical(&refused), [1, 1]);
+    let rename = ProjectRenameRequest {
+        project: "p".to_owned(),
+        name: "n".to_owned(),
+    };
+    assert_eq!(encode_canonical(&rename), [1, b'p', 1, b'n']);
+    assert_eq!(encode_canonical(&ProjectRenameResponse::Ok), [0]);
     assert_eq!(
-        decode_canonical::<ProjectError>(&[4]),
+        encode_canonical(&ProjectRenameResponse::Error(ProjectError::UnknownProject)),
+        [1, 4]
+    );
+    let remove = ProjectRemoveRequest {
+        project: "p".to_owned(),
+    };
+    assert_eq!(encode_canonical(&remove), [1, b'p']);
+    assert_eq!(encode_canonical(&ProjectRemoveResponse::Ok), [0]);
+    assert_eq!(
+        encode_canonical(&ProjectRemoveResponse::Error(ProjectError::HasSessions)),
+        [1, 5]
+    );
+    assert_eq!(
+        decode_canonical::<ProjectError>(&[6]),
         Err(RpcCodecError::Decode),
         "case=unknown_variant"
     );
@@ -59,6 +80,8 @@ fn pjr2_pjr4_payloads_have_golden_bytes() {
 #[test]
 fn names_are_exact() {
     assert_eq!(METHOD_PROJECT_CREATE, "project.create");
+    assert_eq!(METHOD_PROJECT_RENAME, "project.rename");
+    assert_eq!(METHOD_PROJECT_REMOVE, "project.remove");
     assert_eq!(PROJECTS_STREAM, "/projects");
 }
 

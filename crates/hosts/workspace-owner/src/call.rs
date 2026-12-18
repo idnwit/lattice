@@ -2,16 +2,23 @@
 //! (`docs/specs/app_sdk/14-workspace-rpc.md`).
 
 use lattice_workspace::{
-    METHOD_PLACEMENT_ATTACH, METHOD_PLACEMENT_DETACH, METHOD_SESSION_CREATE, METHOD_TAB_CREATE,
+    METHOD_PLACEMENT_ATTACH, METHOD_PLACEMENT_DETACH, METHOD_SESSION_CREATE, METHOD_SESSION_KILL,
+    METHOD_SESSION_RENAME, METHOD_TAB_CLOSE, METHOD_TAB_CREATE, METHOD_TAB_RENAME,
     PlacementAttachRequest, PlacementAttachResponse, PlacementDetachRequest,
-    PlacementDetachResponse, SessionCreateRequest, SessionCreateResponse, TabCreateRequest,
-    TabCreateResponse, WorkspaceError, decode_canonical, encode_canonical,
+    PlacementDetachResponse, SessionCreateRequest, SessionCreateResponse, SessionKillRequest,
+    SessionKillResponse, SessionRenameRequest, SessionRenameResponse, TabCloseRequest,
+    TabCloseResponse, TabCreateRequest, TabCreateResponse, TabRenameRequest, TabRenameResponse,
+    WorkspaceError, decode_canonical, encode_canonical,
 };
 
 /// Every method of the `workspace` namespace, in the WSR method table order.
-pub const WORKSPACE_METHODS: [&str; 4] = [
+pub const WORKSPACE_METHODS: [&str; 8] = [
     METHOD_SESSION_CREATE,
+    METHOD_SESSION_RENAME,
+    METHOD_SESSION_KILL,
     METHOD_TAB_CREATE,
+    METHOD_TAB_RENAME,
+    METHOD_TAB_CLOSE,
     METHOD_PLACEMENT_ATTACH,
     METHOD_PLACEMENT_DETACH,
 ];
@@ -21,8 +28,16 @@ pub const WORKSPACE_METHODS: [&str; 4] = [
 pub enum WorkspaceCall {
     /// `workspace.session.create`.
     SessionCreate(SessionCreateRequest),
+    /// `workspace.session.rename`.
+    SessionRename(SessionRenameRequest),
+    /// `workspace.session.kill`.
+    SessionKill(SessionKillRequest),
     /// `workspace.tab.create`.
     TabCreate(TabCreateRequest),
+    /// `workspace.tab.rename`.
+    TabRename(TabRenameRequest),
+    /// `workspace.tab.close`.
+    TabClose(TabCloseRequest),
     /// `workspace.placement.attach`.
     PlacementAttach(PlacementAttachRequest),
     /// `workspace.placement.detach`.
@@ -38,7 +53,11 @@ impl WorkspaceCall {
     pub fn decode(method: &str, payload: &[u8]) -> Option<Self> {
         let call = match method {
             METHOD_SESSION_CREATE => Self::SessionCreate(decode_canonical(payload).ok()?),
+            METHOD_SESSION_RENAME => Self::SessionRename(decode_canonical(payload).ok()?),
+            METHOD_SESSION_KILL => Self::SessionKill(decode_canonical(payload).ok()?),
             METHOD_TAB_CREATE => Self::TabCreate(decode_canonical(payload).ok()?),
+            METHOD_TAB_RENAME => Self::TabRename(decode_canonical(payload).ok()?),
+            METHOD_TAB_CLOSE => Self::TabClose(decode_canonical(payload).ok()?),
             METHOD_PLACEMENT_ATTACH => Self::PlacementAttach(decode_canonical(payload).ok()?),
             METHOD_PLACEMENT_DETACH => Self::PlacementDetach(decode_canonical(payload).ok()?),
             _ => return None,
@@ -47,7 +66,7 @@ impl WorkspaceCall {
     }
 
     /// The answer of this call's method for `outcome`: the created record id
-    /// (unused by detach) or the rejection (WSR-3).
+    /// (unused by unit-ok actions) or the rejection (WSR-3).
     pub(crate) fn answer(&self, outcome: Result<String, WorkspaceError>) -> WorkspaceAnswer {
         match (self, outcome) {
             (Self::SessionCreate(_), Ok(id)) => {
@@ -56,9 +75,27 @@ impl WorkspaceCall {
             (Self::SessionCreate(_), Err(error)) => {
                 WorkspaceAnswer::SessionCreate(SessionCreateResponse::Error(error))
             }
+            (Self::SessionRename(_), Ok(_)) => {
+                WorkspaceAnswer::SessionRename(SessionRenameResponse::Ok)
+            }
+            (Self::SessionRename(_), Err(error)) => {
+                WorkspaceAnswer::SessionRename(SessionRenameResponse::Error(error))
+            }
+            (Self::SessionKill(_), Ok(_)) => WorkspaceAnswer::SessionKill(SessionKillResponse::Ok),
+            (Self::SessionKill(_), Err(error)) => {
+                WorkspaceAnswer::SessionKill(SessionKillResponse::Error(error))
+            }
             (Self::TabCreate(_), Ok(id)) => WorkspaceAnswer::TabCreate(TabCreateResponse::Ok(id)),
             (Self::TabCreate(_), Err(error)) => {
                 WorkspaceAnswer::TabCreate(TabCreateResponse::Error(error))
+            }
+            (Self::TabRename(_), Ok(_)) => WorkspaceAnswer::TabRename(TabRenameResponse::Ok),
+            (Self::TabRename(_), Err(error)) => {
+                WorkspaceAnswer::TabRename(TabRenameResponse::Error(error))
+            }
+            (Self::TabClose(_), Ok(_)) => WorkspaceAnswer::TabClose(TabCloseResponse::Ok),
+            (Self::TabClose(_), Err(error)) => {
+                WorkspaceAnswer::TabClose(TabCloseResponse::Error(error))
             }
             (Self::PlacementAttach(_), Ok(id)) => {
                 WorkspaceAnswer::PlacementAttach(PlacementAttachResponse::Ok(id))
@@ -81,8 +118,16 @@ impl WorkspaceCall {
 pub enum WorkspaceAnswer {
     /// Response of `workspace.session.create`.
     SessionCreate(SessionCreateResponse),
+    /// Response of `workspace.session.rename`.
+    SessionRename(SessionRenameResponse),
+    /// Response of `workspace.session.kill`.
+    SessionKill(SessionKillResponse),
     /// Response of `workspace.tab.create`.
     TabCreate(TabCreateResponse),
+    /// Response of `workspace.tab.rename`.
+    TabRename(TabRenameResponse),
+    /// Response of `workspace.tab.close`.
+    TabClose(TabCloseResponse),
     /// Response of `workspace.placement.attach`.
     PlacementAttach(PlacementAttachResponse),
     /// Response of `workspace.placement.detach`.
@@ -94,7 +139,11 @@ impl WorkspaceAnswer {
     pub fn encode(&self) -> Vec<u8> {
         match self {
             Self::SessionCreate(response) => encode_canonical(response),
+            Self::SessionRename(response) => encode_canonical(response),
+            Self::SessionKill(response) => encode_canonical(response),
             Self::TabCreate(response) => encode_canonical(response),
+            Self::TabRename(response) => encode_canonical(response),
+            Self::TabClose(response) => encode_canonical(response),
             Self::PlacementAttach(response) => encode_canonical(response),
             Self::PlacementDetach(response) => encode_canonical(response),
         }
@@ -104,7 +153,11 @@ impl WorkspaceAnswer {
     pub fn error(&self) -> Option<WorkspaceError> {
         match self {
             Self::SessionCreate(SessionCreateResponse::Error(error))
+            | Self::SessionRename(SessionRenameResponse::Error(error))
+            | Self::SessionKill(SessionKillResponse::Error(error))
             | Self::TabCreate(TabCreateResponse::Error(error))
+            | Self::TabRename(TabRenameResponse::Error(error))
+            | Self::TabClose(TabCloseResponse::Error(error))
             | Self::PlacementAttach(PlacementAttachResponse::Error(error))
             | Self::PlacementDetach(PlacementDetachResponse::Error(error)) => Some(*error),
             _ => None,

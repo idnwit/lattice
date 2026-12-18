@@ -20,6 +20,14 @@ pub const PROJECTS_STREAM: &str = "/projects";
 /// response [`ProjectCreateResponse`].
 pub const METHOD_PROJECT_CREATE: &str = "project.create";
 
+/// Method name of project rename: request [`ProjectRenameRequest`],
+/// response [`ProjectRenameResponse`].
+pub const METHOD_PROJECT_RENAME: &str = "project.rename";
+
+/// Method name of project remove: request [`ProjectRemoveRequest`],
+/// response [`ProjectRemoveResponse`].
+pub const METHOD_PROJECT_REMOVE: &str = "project.remove";
+
 /// Max records in the `/projects` map (`PRJ_MAX_PROJECTS`).
 ///
 /// One engineer's projects on one worker; 256 matches the instance
@@ -41,6 +49,22 @@ pub struct ProjectCreateRequest {
     pub folder: String,
 }
 
+/// Request of `project.rename`, fields in table order (PJR-2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectRenameRequest {
+    /// Id of the project to rename, in the encoding of ID-25 (PJ-35).
+    pub project: String,
+    /// New display name.
+    pub name: String,
+}
+
+/// Request of `project.remove`, fields in table order (PJR-2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectRemoveRequest {
+    /// Id of the project to remove, in the encoding of ID-25 (PJ-35).
+    pub project: String,
+}
+
 /// Response of `project.create`; variant order is normative and
 /// append-only (PJR-4, PJR-5).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,9 +75,32 @@ pub enum ProjectCreateResponse {
     Error(ProjectError),
 }
 
+/// Response of `project.rename`; variant order is normative and
+/// append-only (PJR-4, PJR-5). The `ok` payload is unit with no
+/// bytes after the variant tag (PJR-2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProjectRenameResponse {
+    /// Rename applied.
+    Ok,
+    /// Application-level rejection.
+    Error(ProjectError),
+}
+
+/// Response of `project.remove`; variant order is normative and
+/// append-only (PJR-4, PJR-5). The `ok` payload is unit with no
+/// bytes after the variant tag (PJR-2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProjectRemoveResponse {
+    /// Remove applied.
+    Ok,
+    /// Application-level rejection.
+    Error(ProjectError),
+}
+
 /// Application error of every project method (PJR-8). Variant order is
 /// normative byte-for-byte and append-only: `0 = invalid_folder`,
-/// `1 = folder_denied`, `2 = bounds_exceeded`, `3 = duplicate_name`.
+/// `1 = folder_denied`, `2 = bounds_exceeded`, `3 = duplicate_name`,
+/// `4 = unknown_project`, `5 = has_sessions`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProjectError {
     /// `folder` is not absolute, does not exist, or is not a directory.
@@ -64,6 +111,10 @@ pub enum ProjectError {
     BoundsExceeded,
     /// `name` equals an existing project name byte-for-byte (PJ-47).
     DuplicateName,
+    /// `project` violates ID-25 encoding or is absent from `/projects`.
+    UnknownProject,
+    /// At least one session in `/workspace` currently references `project`.
+    HasSessions,
 }
 
 /// Object schema of one project record: type `project` with the required

@@ -20,9 +20,12 @@ use lattice_sync_channel::{ReplicaLink, open_replica_channel};
 use lattice_sync_replica::{Phase, Replica, ReplicaConfig};
 use lattice_workspace::{
     InstanceCreateResponse, InstanceId, METHOD_PLACEMENT_ATTACH, METHOD_PLACEMENT_DETACH,
-    METHOD_SESSION_CREATE, METHOD_TAB_CREATE, PlacementAttachRequest, PlacementAttachResponse,
+    METHOD_SESSION_CREATE, METHOD_SESSION_KILL, METHOD_SESSION_RENAME, METHOD_TAB_CLOSE,
+    METHOD_TAB_CREATE, METHOD_TAB_RENAME, PlacementAttachRequest, PlacementAttachResponse,
     PlacementDetachRequest, PlacementDetachResponse, SessionCreateRequest, SessionCreateResponse,
-    TabCreateRequest, TabCreateResponse, WORKSPACE_STREAM, WorkspaceError, decode_canonical,
+    SessionKillRequest, SessionKillResponse, SessionRenameRequest, SessionRenameResponse,
+    TabCloseRequest, TabCloseResponse, TabCreateRequest, TabCreateResponse, TabRenameRequest,
+    TabRenameResponse, WORKSPACE_STREAM, WSPC_MAX_TITLE_BYTES, WorkspaceError, decode_canonical,
     encode_canonical, instance_state_stream_name, workspace_registry_v1,
 };
 use serde::Serialize;
@@ -302,4 +305,250 @@ fn a_deck_replica_follows_the_workspace_stream() {
         }
     }
     panic!("case=replica-converges");
+}
+
+fn workspace_root(world: &World<MemoryStore>) -> lattice_sync_state::Node {
+    world
+        .worker
+        .runtime
+        .host()
+        .owner()
+        .state(WORKSPACE_STREAM)
+        .cloned()
+        .expect("/workspace registered")
+}
+
+fn assert_renamed_session_and_tab(
+    root: &lattice_sync_state::Node,
+    s: &str,
+    s_title: &str,
+    t: &str,
+    t_title: &str,
+) {
+    let lattice_sync_state::Node::Object(ws) = root else {
+        panic!("workspace object");
+    };
+    let Some(lattice_sync_state::Node::List(sessions)) = ws.fields.get("sessions") else {
+        panic!("sessions list");
+    };
+    let lattice_sync_state::Node::Object(sess) = &sessions[0] else {
+        panic!("session object");
+    };
+    assert_eq!(
+        sess.fields.get("id"),
+        Some(&lattice_sync_state::Node::string(s))
+    );
+    assert_eq!(
+        sess.fields.get("title"),
+        Some(&lattice_sync_state::Node::string(s_title))
+    );
+    let Some(lattice_sync_state::Node::List(tabs)) = sess.fields.get("tabs") else {
+        panic!("tabs list");
+    };
+    let lattice_sync_state::Node::Object(tab_obj) = &tabs[0] else {
+        panic!("tab object");
+    };
+    assert_eq!(
+        tab_obj.fields.get("id"),
+        Some(&lattice_sync_state::Node::string(t))
+    );
+    assert_eq!(
+        tab_obj.fields.get("title"),
+        Some(&lattice_sync_state::Node::string(t_title))
+    );
+}
+
+fn rename_session(world: &mut World<MemoryStore>, id: &str, title: &str) -> SessionRenameResponse {
+    call(
+        world,
+        METHOD_SESSION_RENAME,
+        &SessionRenameRequest {
+            session: id.to_owned(),
+            title: title.to_owned(),
+        },
+    )
+}
+
+fn rename_tab(world: &mut World<MemoryStore>, id: &str, title: &str) -> TabRenameResponse {
+    call(
+        world,
+        METHOD_TAB_RENAME,
+        &TabRenameRequest {
+            tab: id.to_owned(),
+            title: title.to_owned(),
+        },
+    )
+}
+
+// WSPC-47, WSR-9: session.rename and tab.rename keep ids intact, enforce
+// WSPC_MAX_TITLE_BYTES, and return unknown_session / unknown_tab for missing ids.
+#[test]
+fn session_and_tab_rename_validate_and_preserve_ids() {
+    let mut world = provisioned();
+    let SessionCreateResponse::Ok(s) = session(&mut world, PROJECT) else {
+        panic!("session refused");
+    };
+    let TabCreateResponse::Ok(t) = call(
+        &mut world,
+        METHOD_TAB_CREATE,
+        &TabCreateRequest {
+            session: s.clone(),
+            title: "Init".to_owned(),
+        },
+    ) else {
+        panic!("tab refused");
+    };
+
+    let over = "t".repeat(WSPC_MAX_TITLE_BYTES + 1);
+    assert_eq!(
+        rename_session(&mut world, "absent", "X"),
+        SessionRenameResponse::Error(WorkspaceError::UnknownSession)
+    );
+    assert_eq!(
+        rename_session(&mut world, &s, &over),
+        SessionRenameResponse::Error(WorkspaceError::BoundsExceeded)
+    );
+    assert_eq!(
+        rename_session(&mut world, &s, "RenamedSession"),
+        SessionRenameResponse::Ok
+    );
+
+    assert_eq!(
+        rename_tab(&mut world, "absent", "X"),
+        TabRenameResponse::Error(WorkspaceError::UnknownTab)
+    );
+    assert_eq!(
+        rename_tab(&mut world, &t, &over),
+        TabRenameResponse::Error(WorkspaceError::BoundsExceeded)
+    );
+    assert_eq!(
+        rename_tab(&mut world, &t, "RenamedTab"),
+        TabRenameResponse::Ok
+    );
+
+    assert_renamed_session_and_tab(
+        &workspace_root(&world),
+        &s,
+        "RenamedSession",
+        &t,
+        "RenamedTab",
+    );
+}
+
+// WSPC-48, WSPC-50, WSPC-46: tab.close keeps empty parent session and closes
+// unattached pane-mode instances while leaving shared-tab and scoped instances alive.
+#[test]
+fn tab_close_keeps_empty_session_and_closes_only_unattached_panes() {
+    let mut world = provisioned();
+    let only_tab_pane = sample_in(&mut world, PROJECT);
+    let shared_pane = sample_in(&mut world, PROJECT);
+    let SessionCreateResponse::Ok(s1) = session(&mut world, PROJECT) else {
+        panic!("s1 refused");
+    };
+    let TabCreateResponse::Ok(t1) = call(
+        &mut world,
+        METHOD_TAB_CREATE,
+        &TabCreateRequest {
+            session: s1.clone(),
+            title: "T1".to_owned(),
+        },
+    ) else {
+        panic!("t1 refused");
+    };
+    let t2 = tab(&mut world, PROJECT);
+    attach_ok(&mut world, &t1, &only_tab_pane);
+    attach_ok(&mut world, &t1, &shared_pane);
+    attach_ok(&mut world, &t1, &demo_iid());
+    attach_ok(&mut world, &t2, &shared_pane);
+
+    let resp: TabCloseResponse = call(&mut world, METHOD_TAB_CLOSE, &TabCloseRequest { tab: t1 });
+    assert_eq!(resp, TabCloseResponse::Ok);
+
+    world.until("unattached-pane-closed", |world| {
+        !world.worker.has_record(&only_tab_pane)
+    });
+    assert_eq!(
+        world.worker.phase(&shared_pane),
+        Some(InstancePhase::Running),
+        "case=shared-pane-stays"
+    );
+    assert_eq!(
+        world.worker.phase(&demo_iid()),
+        Some(InstancePhase::Running),
+        "case=scoped-instance-stays"
+    );
+    // Parent session s1 remains with 0 tabs (WSPC-46, WSPC-48).
+    let lattice_sync_state::Node::Object(ws) = workspace_root(&world) else {
+        panic!("workspace object");
+    };
+    let Some(lattice_sync_state::Node::List(sessions)) = ws.fields.get("sessions") else {
+        panic!("sessions");
+    };
+    assert_eq!(sessions.len(), 2);
+    let lattice_sync_state::Node::Object(sess1) = &sessions[0] else {
+        panic!("sess1");
+    };
+    assert_eq!(
+        sess1.fields.get("id"),
+        Some(&lattice_sync_state::Node::string(&s1))
+    );
+    assert_eq!(
+        sess1.fields.get("tabs"),
+        Some(&lattice_sync_state::Node::List(Vec::new()))
+    );
+}
+
+// WSPC-49, WSPC-50: session.kill removes session + tabs and closes unattached
+// pane-mode instances while leaving scoped and still-attached instances alive.
+#[test]
+fn session_kill_removes_session_and_closes_only_unattached_panes() {
+    let mut world = provisioned();
+    let pane_a = sample_in(&mut world, PROJECT);
+    let pane_shared = sample_in(&mut world, PROJECT);
+    let SessionCreateResponse::Ok(s1) = session(&mut world, PROJECT) else {
+        panic!("s1");
+    };
+    let TabCreateResponse::Ok(t1) = call(
+        &mut world,
+        METHOD_TAB_CREATE,
+        &TabCreateRequest {
+            session: s1.clone(),
+            title: "T1".to_owned(),
+        },
+    ) else {
+        panic!("t1");
+    };
+    let t_other = tab(&mut world, PROJECT);
+    attach_ok(&mut world, &t1, &pane_a);
+    attach_ok(&mut world, &t1, &pane_shared);
+    attach_ok(&mut world, &t1, &demo_iid());
+    attach_ok(&mut world, &t_other, &pane_shared);
+
+    let resp: SessionKillResponse = call(
+        &mut world,
+        METHOD_SESSION_KILL,
+        &SessionKillRequest { session: s1 },
+    );
+    assert_eq!(resp, SessionKillResponse::Ok);
+
+    world.until("killed-session-pane-closed", |world| {
+        !world.worker.has_record(&pane_a)
+    });
+    assert_eq!(
+        world.worker.phase(&pane_shared),
+        Some(InstancePhase::Running),
+        "case=still-attached-stays"
+    );
+    assert_eq!(
+        world.worker.phase(&demo_iid()),
+        Some(InstancePhase::Running),
+        "case=scoped-stays"
+    );
+    let lattice_sync_state::Node::Object(ws) = workspace_root(&world) else {
+        panic!("workspace object");
+    };
+    let Some(lattice_sync_state::Node::List(sessions)) = ws.fields.get("sessions") else {
+        panic!("sessions");
+    };
+    assert_eq!(sessions.len(), 1);
 }

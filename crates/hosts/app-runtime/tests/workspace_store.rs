@@ -27,9 +27,12 @@ use lattice_sync_state::Node;
 use lattice_wasm_engine::{EngineLimits, WasmEngine};
 use lattice_workspace::{
     InstanceCreateResponse, InstanceId, METHOD_PLACEMENT_ATTACH, METHOD_SESSION_CREATE,
-    METHOD_TAB_CREATE, PlacementAttachRequest, PlacementAttachResponse, SessionCreateRequest,
-    SessionCreateResponse, TabCreateRequest, TabCreateResponse, WORKSPACE_STREAM, decode_canonical,
-    encode_canonical, workspace_registry_v1,
+    METHOD_SESSION_KILL, METHOD_SESSION_RENAME, METHOD_TAB_CLOSE, METHOD_TAB_CREATE,
+    METHOD_TAB_RENAME, PlacementAttachRequest, PlacementAttachResponse, SessionCreateRequest,
+    SessionCreateResponse, SessionKillRequest, SessionKillResponse, SessionRenameRequest,
+    SessionRenameResponse, TabCloseRequest, TabCloseResponse, TabCreateRequest, TabCreateResponse,
+    TabRenameRequest, TabRenameResponse, WORKSPACE_STREAM, decode_canonical, encode_canonical,
+    workspace_registry_v1,
 };
 use tokio::sync::oneshot;
 
@@ -299,4 +302,104 @@ fn a_failed_store_write_resets_and_changes_nothing() {
     );
     let (_, state) = replicate(&mut world);
     assert!(session_ids(&state).is_empty(), "case=workspace unchanged");
+}
+
+fn call_unit<
+    Q: serde::Serialize,
+    A: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+>(
+    world: &mut World<MemoryStore>,
+    method: &str,
+    request: &Q,
+    want: A,
+) {
+    let bytes = world
+        .call(method, encode_canonical(request))
+        .expect("answers");
+    assert_eq!(decode_canonical::<A>(&bytes), Ok(want));
+}
+
+fn first_session_and_tab(state: &Node) -> (&str, &str, &str, usize) {
+    let Node::Object(ws) = state else {
+        panic!("workspace object");
+    };
+    let Some(Node::List(sessions)) = ws.fields.get("sessions") else {
+        panic!("sessions");
+    };
+    let Node::Object(sess) = &sessions[0] else {
+        panic!("session");
+    };
+    let Some(Node::String(sess_title)) = sess.fields.get("title") else {
+        panic!("session title");
+    };
+    let Some(Node::List(tabs)) = sess.fields.get("tabs") else {
+        panic!("tabs");
+    };
+    let Node::Object(tab_obj) = &tabs[0] else {
+        panic!("tab");
+    };
+    let Some(Node::String(tab_id)) = tab_obj.fields.get("id") else {
+        panic!("tab id");
+    };
+    let Some(Node::String(tab_title)) = tab_obj.fields.get("title") else {
+        panic!("tab title");
+    };
+    (sess_title, tab_id, tab_title, tabs.len())
+}
+
+// WST-3, WST-5: session.rename, tab.rename, tab.close, and session.kill
+// persist through the durable store across restarts.
+#[test]
+fn rename_close_and_kill_persist_across_restarts() {
+    let dir = tempfile::tempdir().expect("data dir");
+    let (s1, s2, t1) = {
+        let mut world = World::connect(durable_runtime(dir.path()), &built_in());
+        let s1 = session(&mut world, "One");
+        let s2 = session(&mut world, "Two");
+        let t1 = tab(&mut world, &s1);
+        let t2 = tab(&mut world, &s1);
+        call_unit(
+            &mut world,
+            METHOD_SESSION_RENAME,
+            &SessionRenameRequest {
+                session: s1.clone(),
+                title: "OneRenamed".to_owned(),
+            },
+            SessionRenameResponse::Ok,
+        );
+        call_unit(
+            &mut world,
+            METHOD_TAB_RENAME,
+            &TabRenameRequest {
+                tab: t1.clone(),
+                title: "TabRenamed".to_owned(),
+            },
+            TabRenameResponse::Ok,
+        );
+        call_unit(
+            &mut world,
+            METHOD_TAB_CLOSE,
+            &TabCloseRequest { tab: t2 },
+            TabCloseResponse::Ok,
+        );
+        call_unit(
+            &mut world,
+            METHOD_SESSION_KILL,
+            &SessionKillRequest {
+                session: s2.clone(),
+            },
+            SessionKillResponse::Ok,
+        );
+        drop(world.shutdown());
+        (s1, s2, t1)
+    };
+
+    let mut world = World::connect(durable_runtime(dir.path()), &built_in());
+    let (_, state) = replicate(&mut world);
+    assert_eq!(session_ids(&state), vec![s1]);
+    assert!(!session_ids(&state).contains(&s2));
+    assert_eq!(
+        first_session_and_tab(&state),
+        ("OneRenamed", t1.as_str(), "TabRenamed", 1)
+    );
 }
