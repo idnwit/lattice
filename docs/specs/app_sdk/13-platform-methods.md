@@ -45,9 +45,9 @@ Abstract: platform RPC methods use typed, namespaced method names. This file all
 | `net` | [04-net.md](04-net.md) | outbound network capability namespace, no RPC methods defined in v1.3 |
 | `ports` | [06-ports.md](06-ports.md) | port declaration, detection, and forwarding control |
 | `settings` | [07-settings.md](07-settings.md) | settings read and write methods |
-| `project` | [14-project.md](14-project.md), [14-project-rpc.md](14-project-rpc.md) | project record creation |
+| `project` | [14-project.md](14-project.md), [14-project-rpc.md](14-project-rpc.md) | project record creation, rename, and removal |
 | `pkg` | [12-package-provisioning.md](12-package-provisioning.md), [12-package-rpc.md](12-package-rpc.md) | package inventory, transfer, cache, and selection |
-| `workspace` | [14-workspace.md](14-workspace.md) | workspace, session, tab, pane, and placement actions |
+| `workspace` | [14-workspace.md](14-workspace.md), [14-workspace-rpc.md](14-workspace-rpc.md) | workspace, session, tab, pane, and placement actions |
 | `app` | owning app specs | app-specific intent methods |
 
 ## Defined methods
@@ -61,8 +61,14 @@ Abstract: platform RPC methods use typed, namespaced method names. This file all
 | `pkg.inventory` | [12-package-rpc.md](12-package-rpc.md) |
 | `pkg.get` | [12-package-rpc.md](12-package-rpc.md) |
 | `project.create` | [14-project-rpc.md](14-project-rpc.md) |
+| `project.rename` | [14-project-rpc.md](14-project-rpc.md) |
+| `project.remove` | [14-project-rpc.md](14-project-rpc.md) |
 | `workspace.session.create` | [14-workspace-rpc.md](14-workspace-rpc.md) |
+| `workspace.session.rename` | [14-workspace-rpc.md](14-workspace-rpc.md) |
+| `workspace.session.kill` | [14-workspace-rpc.md](14-workspace-rpc.md) |
 | `workspace.tab.create` | [14-workspace-rpc.md](14-workspace-rpc.md) |
+| `workspace.tab.rename` | [14-workspace-rpc.md](14-workspace-rpc.md) |
+| `workspace.tab.close` | [14-workspace-rpc.md](14-workspace-rpc.md) |
 | `workspace.placement.attach` | [14-workspace-rpc.md](14-workspace-rpc.md) |
 | `workspace.placement.detach` | [14-workspace-rpc.md](14-workspace-rpc.md) |
 

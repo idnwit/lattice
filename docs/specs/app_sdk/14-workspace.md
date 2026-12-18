@@ -3,7 +3,7 @@
 Status: draft
 Owns: worker-owned workspace, session, tab, and pane-placement state plus workspace action semantics.
 
-Abstract: the worker is the sole owner of shared workspace state, and every session belongs to one project of [14-project.md](14-project.md). Decks render confirmed replicas and send workspace intents as RPC calls; device-local focus and scroll never enter this state. The first contract slice supports the PoC shape of one or more sessions containing ordered tabs and flat ordered pane placements; split geometry and advanced rearrangement are explicitly deferred.
+Abstract: the worker is the sole owner of shared workspace state, and every session belongs to one project of [14-project.md](14-project.md). Decks render confirmed replicas and send workspace intents as RPC calls under [13-platform-methods.md](13-platform-methods.md) and [14-workspace-rpc.md](14-workspace-rpc.md); device-local focus and scroll never enter this state. The first contract slice supports one or more sessions containing ordered tabs and flat ordered pane placements; split geometry and advanced rearrangement are explicitly deferred.
 
 ```mermaid
 flowchart TB
@@ -90,13 +90,15 @@ All bounds are per [../core/04-sync-state.md](../core/04-sync-state.md) constant
 
 ## RPC actions
 
-Method names use the `workspace` namespace allocated by [13-platform-methods.md](13-platform-methods.md), and exact request, response, and error schemas live in [14-workspace-rpc.md](14-workspace-rpc.md).
-
 - WSPC-11: The worker validates referenced projects, sessions, tabs, placements, and instances before applying an action.
 - WSPC-12: A successful action is authoritative only after the corresponding confirmed workspace delta or snapshot reaches the deck.
 - WSPC-13: `placement.attach` never creates an instance; app creation and attach intent resolution are separate app-runtime behavior.
 - WSPC-14: `placement.detach` removes only the placement; instance lifecycle consequences follow [00-instance-modes.md](00-instance-modes.md).
-- WSPC-15: Session close, tab close, split, move, resize, and placement deletion beyond `placement.detach` are later-slice methods, not part of the PoC.
+- WSPC-15: Split, move, resize, and cross-tab placement moves are deferred beyond the current slice.
+- WSPC-47: `workspace.session.rename` and `workspace.tab.rename` update only display `title` within `WSPC_MAX_TITLE_BYTES`, leaving `id`, `Session.project`, children, instances, and instance paths untouched.
+- WSPC-48: `workspace.tab.close` removes the tab and all its placements from its parent session, leaving that session in place even when empty per WSPC-46.
+- WSPC-49: `workspace.session.kill` removes the session and all its tabs and placements from `/workspace`.
+- WSPC-50: Placements removed by `workspace.tab.close` or `workspace.session.kill` detach per [00-instance-modes.md](00-instance-modes.md), closing unattached pane-mode instances while leaving project-mode, worker-mode, and still-attached instances running.
 - WSPC-33: Action validation uses the `/instances` and `/projects` state observed at the worker's serialized workspace-action arbitration point.
 - WSPC-39: `placement.attach` rejects a pane-mode instance whose directory `project` differs from the `project` of the target tab's session.
 - WSPC-34: An instance may close or fail immediately after a successful attach, and the placement renders absent or failed per WSPC-32.
@@ -113,5 +115,5 @@ Method names use the `workspace` namespace allocated by [13-platform-methods.md]
 
 ## Open questions
 
-- TBD: may a session be renamed or moved to another project, and what happens to its instances?
+- TBD: may a session be moved to another project, and what happens to its instances?
 - TBD: may a project-mode instance of one project attach in a session of another project?

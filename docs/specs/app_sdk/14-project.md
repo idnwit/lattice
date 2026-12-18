@@ -3,7 +3,7 @@
 Status: draft
 Owns: worker-owned project records, project identity, the `/projects` stream, and project action semantics.
 
-Abstract: a project is a name, folder, and creation ordinal on one worker. The worker is the sole owner of its project records. Every session lives inside exactly one project, and a pane-mode instance created in a session binds that session's project. Decks read projects from the `/projects` sync stream and create them through RPC actions. File access beneath the project folder follows [04-fs.md](04-fs.md).
+Abstract: a project is a name, folder, and creation ordinal on one worker. The worker is the sole owner of its project records. Every session lives inside exactly one project, and a pane-mode instance created in a session binds that session's project. Decks read projects from `/projects` and mutate them via [13-platform-methods.md](13-platform-methods.md) and [14-project-rpc.md](14-project-rpc.md). File access beneath the project folder follows [04-fs.md](04-fs.md).
 
 ```mermaid
 flowchart TB
@@ -96,18 +96,19 @@ The root is a primitive `map` node whose keys are project ids and whose values a
 
 ## Actions
 
-Method names use the `project` namespace of [13-platform-methods.md](13-platform-methods.md), and exact schemas live in [14-project-rpc.md](14-project-rpc.md).
-
 - PJ-26: `project.create` creates one project record from a name and a folder.
 - PJ-27: The worker allocates the id of the new project.
 - PJ-28: `project.create` requires `folder` to be an absolute path naming an existing directory.
 - PJ-29: Existence is required because the canonical form of FS-8 resolves an existing path.
-- PJ-30: `project.create` never creates, moves, or changes the folder on disk.
+- PJ-30: Project actions never create, move, rename, or delete `folder` on disk.
 - PJ-31: `project.create` refuses a folder outside the configured worker roots of FS-10 of [04-fs.md](04-fs.md), which [04-fs-roots.md](04-fs-roots.md) defines.
 - PJ-49: `project.create` refuses a `name` already present in `/projects` under the comparison of PJ-47.
-- PJ-32: A successful create is authoritative only after the confirmed `/projects` delta reaches the deck.
+- PJ-32: A successful project action is authoritative only after the confirmed `/projects` delta reaches the deck.
 - PJ-33: A new project starts reconciliation of its project-mode instances per IM-29 of [00-instance-modes.md](00-instance-modes.md).
-- PJ-34: v1 defines no project rename or removal action.
+- PJ-34: `project.rename` updates only `name` (succeeding as a no-op for the current `name`), keeping the project id and PJ-36 `app-state` paths unchanged.
+- PJ-51: `project.rename` rejects an absent `project` with `unknown_project` and rejects a different project's `name` under PJ-47 with `duplicate_name`.
+- PJ-52: `project.remove` deletes the record from `/projects` and the durable store, triggering project-mode reconciliation to close its project-mode instances per [00-instance-modes.md](00-instance-modes.md).
+- PJ-53: `project.remove` rejects an absent `project` with `unknown_project` and rejects with `has_sessions` if any `/workspace` session references `project`.
 
 ## Open questions
 
@@ -116,4 +117,3 @@ Method names use the `project` namespace of [13-platform-methods.md](13-platform
 - TBD: may two project folders be equal or overlap, and may a later version create a missing folder?
 - TBD: what happens to a project whose folder vanishes or is replaced after creation?
 - TBD: how does a folder path that is not valid UTF-8 travel in a string field?
-- TBD: what do project rename and removal do to the project's sessions and instances (R8)?

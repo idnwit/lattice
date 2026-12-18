@@ -107,6 +107,7 @@ Tab-row activation is owned by [01-workspace.md](01-workspace.md).
 - PS-56: Selecting a session or tab validates it against that worker's confirmed workspace.
 - PS-57: Selecting a session or tab never changes shared workspace state.
 - PS-58: The selected session row and active tab carry the selected treatment of the design system.
+- PS-59: Project and session row context menus (`Rename`, `Delete`, `Kill session`) and their dialogs follow [07-projects-actions.md](07-projects-actions.md).
 
 ## Open questions
 
