@@ -17,10 +17,14 @@ use lattice_rpc::RpcConn;
 use lattice_workspace::{
     InstanceCloseRequest, InstanceCloseResponse, InstanceCreateRequest, InstanceCreateResponse,
     InstanceError, METHOD_INSTANCE_CLOSE, METHOD_INSTANCE_CREATE, METHOD_PLACEMENT_ATTACH,
-    METHOD_PLACEMENT_DETACH, METHOD_PROJECT_CREATE, METHOD_SESSION_CREATE, METHOD_TAB_CREATE,
-    PlacementAttachRequest, PlacementAttachResponse, PlacementDetachRequest,
-    PlacementDetachResponse, ProjectCreateRequest, ProjectCreateResponse, ProjectError,
-    SessionCreateRequest, SessionCreateResponse, TabCreateRequest, TabCreateResponse,
+    METHOD_PLACEMENT_DETACH, METHOD_PROJECT_CREATE, METHOD_PROJECT_REMOVE, METHOD_PROJECT_RENAME,
+    METHOD_SESSION_CREATE, METHOD_SESSION_KILL, METHOD_SESSION_RENAME, METHOD_TAB_CLOSE,
+    METHOD_TAB_CREATE, METHOD_TAB_RENAME, PlacementAttachRequest, PlacementAttachResponse,
+    PlacementDetachRequest, PlacementDetachResponse, ProjectCreateRequest, ProjectCreateResponse,
+    ProjectError, ProjectRemoveRequest, ProjectRemoveResponse, ProjectRenameRequest,
+    ProjectRenameResponse, SessionCreateRequest, SessionCreateResponse, SessionKillRequest,
+    SessionKillResponse, SessionRenameRequest, SessionRenameResponse, TabCloseRequest,
+    TabCloseResponse, TabCreateRequest, TabCreateResponse, TabRenameRequest, TabRenameResponse,
     WorkspaceError, decode_canonical, encode_canonical,
 };
 use serde::Serialize;
@@ -100,8 +104,14 @@ macro_rules! flatten {
 }
 
 flatten!(ProjectCreateResponse, String, ProjectError);
+flatten!(unit ProjectRenameResponse, ProjectError);
+flatten!(unit ProjectRemoveResponse, ProjectError);
 flatten!(SessionCreateResponse, String, WorkspaceError);
+flatten!(unit SessionRenameResponse, WorkspaceError);
+flatten!(unit SessionKillResponse, WorkspaceError);
 flatten!(TabCreateResponse, String, WorkspaceError);
+flatten!(unit TabRenameResponse, WorkspaceError);
+flatten!(unit TabCloseResponse, WorkspaceError);
 flatten!(PlacementAttachResponse, String, WorkspaceError);
 flatten!(unit PlacementDetachResponse, WorkspaceError);
 flatten!(InstanceCreateResponse, String, InstanceError);
@@ -147,6 +157,22 @@ where
         self.start::<_, ProjectCreateResponse>(METHOD_PROJECT_CREATE, &request)
     }
 
+    /// Starts `project.rename` (PJR-3).
+    pub fn project_rename(
+        &self,
+        request: ProjectRenameRequest,
+    ) -> (CallReceiver<(), ProjectError>, DeckTask) {
+        self.start::<_, ProjectRenameResponse>(METHOD_PROJECT_RENAME, &request)
+    }
+
+    /// Starts `project.remove` (PJR-3).
+    pub fn project_remove(
+        &self,
+        request: ProjectRemoveRequest,
+    ) -> (CallReceiver<(), ProjectError>, DeckTask) {
+        self.start::<_, ProjectRemoveResponse>(METHOD_PROJECT_REMOVE, &request)
+    }
+
     /// Starts `workspace.session.create` (WSR-1).
     pub fn session_create(
         &self,
@@ -155,12 +181,44 @@ where
         self.start::<_, SessionCreateResponse>(METHOD_SESSION_CREATE, &request)
     }
 
+    /// Starts `workspace.session.rename` (WSR-1).
+    pub fn session_rename(
+        &self,
+        request: SessionRenameRequest,
+    ) -> (CallReceiver<(), WorkspaceError>, DeckTask) {
+        self.start::<_, SessionRenameResponse>(METHOD_SESSION_RENAME, &request)
+    }
+
+    /// Starts `workspace.session.kill` (WSR-1).
+    pub fn session_kill(
+        &self,
+        request: SessionKillRequest,
+    ) -> (CallReceiver<(), WorkspaceError>, DeckTask) {
+        self.start::<_, SessionKillResponse>(METHOD_SESSION_KILL, &request)
+    }
+
     /// Starts `workspace.tab.create` (WSR-1).
     pub fn tab_create(
         &self,
         request: TabCreateRequest,
     ) -> (CallReceiver<String, WorkspaceError>, DeckTask) {
         self.start::<_, TabCreateResponse>(METHOD_TAB_CREATE, &request)
+    }
+
+    /// Starts `workspace.tab.rename` (WSR-1).
+    pub fn tab_rename(
+        &self,
+        request: TabRenameRequest,
+    ) -> (CallReceiver<(), WorkspaceError>, DeckTask) {
+        self.start::<_, TabRenameResponse>(METHOD_TAB_RENAME, &request)
+    }
+
+    /// Starts `workspace.tab.close` (WSR-1).
+    pub fn tab_close(
+        &self,
+        request: TabCloseRequest,
+    ) -> (CallReceiver<(), WorkspaceError>, DeckTask) {
+        self.start::<_, TabCloseResponse>(METHOD_TAB_CLOSE, &request)
     }
 
     /// Starts `workspace.placement.attach` (WSR-1).

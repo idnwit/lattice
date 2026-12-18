@@ -13,6 +13,7 @@ mod add_worker;
 mod app_picker;
 mod effects;
 mod input;
+mod pending;
 mod projects;
 mod sessions;
 mod start;
@@ -21,8 +22,9 @@ mod test_support;
 mod viewer_sources;
 mod workers;
 
-use projects::PendingProjectCreate;
-use sessions::PendingSessionCreate;
+use pending::PendingCall;
+use projects::ProjectActionKey;
+use sessions::WorkspaceActionKey;
 pub(crate) use start::{deck_view, start};
 use workers::WorkerBinding;
 
@@ -40,6 +42,7 @@ use lattice_link_contract::NodeId;
 use lattice_node::PeerStatus;
 use lattice_reliable_contract::ReliableConn;
 use lattice_rpc::{MethodRouter, RpcConn};
+use lattice_workspace::{ProjectError, WorkspaceError};
 use tokio::sync::mpsc;
 
 use crate::io::DeckIo;
@@ -65,9 +68,13 @@ pub(crate) struct DeckHost<C: ReliableConn> {
     shown: ShellFrame,
     kick: Option<mpsc::Sender<()>>,
     /// In-flight `project.create` calls, one per target worker.
-    project_create: BTreeMap<WorkerId, PendingProjectCreate>,
+    project_create: BTreeMap<WorkerId, PendingCall<String, ProjectError>>,
+    /// In-flight `project.rename` / `project.remove` calls.
+    project_actions: BTreeMap<(WorkerId, ProjectActionKey), PendingCall<(), ProjectError>>,
     /// In-flight `workspace.session.create` calls, one per worker and project.
-    session_create: BTreeMap<(WorkerId, String), PendingSessionCreate>,
+    session_create: BTreeMap<(WorkerId, String), PendingCall<String, WorkspaceError>>,
+    /// In-flight session/tab rename, kill, and close calls.
+    workspace_actions: BTreeMap<(WorkerId, WorkspaceActionKey), PendingCall<(), WorkspaceError>>,
     /// In-flight app-picker creation sequence id per worker.
     app_picker_create: BTreeMap<WorkerId, CreateId>,
     /// Bounded local effect queue drained after viewer handling (EF-28).
@@ -114,7 +121,9 @@ where
             view: None,
             kick: None,
             project_create: BTreeMap::new(),
+            project_actions: BTreeMap::new(),
             session_create: BTreeMap::new(),
+            workspace_actions: BTreeMap::new(),
             app_picker_create: BTreeMap::new(),
             effect_inbox,
         })
@@ -150,7 +159,9 @@ where
         let mut changed = self.pump_sessions();
         self.spawn_tasks(cx);
         changed |= self.finish_project_create();
+        changed |= self.finish_project_actions();
         changed |= self.finish_session_create();
+        changed |= self.finish_workspace_actions();
         changed |= self.finish_app_picker_create();
         self.apply_effects(cx);
         if changed {
@@ -182,9 +193,7 @@ where
         };
         // An in-flight call on the old connection never resumes; its outcome
         // is unknown (conservative), and the dialog stops waiting.
-        let _failed = self.fail_project_create_for(&worker, projects::OUTCOME_UNKNOWN_CODE);
-        let _failed = self.fail_session_create_for(&worker, sessions::OUTCOME_UNKNOWN_CODE);
-        let _failed = self.fail_app_picker_create_for(&worker, app_picker::OUTCOME_UNKNOWN_CODE);
+        self.fail_in_flight_for(&worker);
         let Self {
             workers,
             model,
@@ -223,10 +232,7 @@ where
         };
         binding.connection = connection;
         if self.link_of(&worker).is_some_and(|link| !link.usable()) {
-            let _failed = self.fail_project_create_for(&worker, projects::OUTCOME_UNKNOWN_CODE);
-            let _failed = self.fail_session_create_for(&worker, sessions::OUTCOME_UNKNOWN_CODE);
-            let _failed =
-                self.fail_app_picker_create_for(&worker, app_picker::OUTCOME_UNKNOWN_CODE);
+            self.fail_in_flight_for(&worker);
         }
         self.relink(&worker, cx);
     }
@@ -246,12 +252,17 @@ where
         };
         binding.status = status;
         if self.link_of(&worker).is_some_and(|link| !link.usable()) {
-            let _failed = self.fail_project_create_for(&worker, projects::OUTCOME_UNKNOWN_CODE);
-            let _failed = self.fail_session_create_for(&worker, sessions::OUTCOME_UNKNOWN_CODE);
-            let _failed =
-                self.fail_app_picker_create_for(&worker, app_picker::OUTCOME_UNKNOWN_CODE);
+            self.fail_in_flight_for(&worker);
         }
         self.relink(&worker, cx);
+    }
+
+    fn fail_in_flight_for(&mut self, worker: &WorkerId) {
+        let _failed = self.fail_project_create_for(worker, projects::OUTCOME_UNKNOWN_CODE);
+        let _failed = self.fail_project_actions_for(worker, projects::OUTCOME_UNKNOWN_CODE);
+        let _failed = self.fail_session_create_for(worker, sessions::OUTCOME_UNKNOWN_CODE);
+        let _failed = self.fail_workspace_actions_for(worker);
+        let _failed = self.fail_app_picker_create_for(worker, app_picker::OUTCOME_UNKNOWN_CODE);
     }
 
     fn link_of(&self, worker: &WorkerId) -> Option<LinkState> {
@@ -322,7 +333,9 @@ where
             }
         }
         ready |= self.poll_project_create(task);
+        ready |= self.poll_project_actions(task);
         ready |= self.poll_session_create(task);
+        ready |= self.poll_workspace_actions(task);
         if ready {
             Poll::Ready(())
         } else {

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::add_worker::AddWorkerFrame;
 use crate::app_picker::AppPickerFrame;
+use crate::context_actions::{DestructiveConfirmFrame, RenameFrame};
 use crate::frame::{ExtensionFragment, TitleBarFrame, WorkerRailEntry, WorkspaceFrame};
 use crate::project_create::ProjectCreateFrame;
 use crate::projects::ProjectTree;
@@ -24,6 +25,8 @@ pub struct ShellFrame {
     project_create: ProjectCreateFrame,
     session_creates: BTreeMap<String, SessionCreateFrame>,
     app_picker: AppPickerFrame,
+    rename: RenameFrame,
+    destructive_confirm: DestructiveConfirmFrame,
 }
 
 /// Construction input of one [`ShellFrame`].
@@ -40,6 +43,8 @@ pub(crate) struct ShellFrameParts {
     pub(crate) project_create: ProjectCreateFrame,
     pub(crate) session_creates: BTreeMap<String, SessionCreateFrame>,
     pub(crate) app_picker: AppPickerFrame,
+    pub(crate) rename: RenameFrame,
+    pub(crate) destructive_confirm: DestructiveConfirmFrame,
 }
 
 impl ShellFrame {
@@ -57,6 +62,8 @@ impl ShellFrame {
             project_create: parts.project_create,
             session_creates: parts.session_creates,
             app_picker: parts.app_picker,
+            rename: parts.rename,
+            destructive_confirm: parts.destructive_confirm,
         }
     }
 
@@ -122,5 +129,15 @@ impl ShellFrame {
     /// App-picker surface projection.
     pub fn app_picker(&self) -> &AppPickerFrame {
         &self.app_picker
+    }
+
+    /// Rename-prompt surface projection (PSA-5..PSA-11).
+    pub fn rename(&self) -> &RenameFrame {
+        &self.rename
+    }
+
+    /// Destructive-confirmation surface projection (PSA-12..PSA-16).
+    pub fn destructive_confirm(&self) -> &DestructiveConfirmFrame {
+        &self.destructive_confirm
     }
 }

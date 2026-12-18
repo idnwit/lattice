@@ -2,6 +2,7 @@
 //! WASM viewer and runner. Every wait is bounded.
 
 pub(super) mod app_picker;
+mod context_actions;
 mod logging_tests;
 mod node;
 mod projects;

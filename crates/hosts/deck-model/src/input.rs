@@ -2,6 +2,7 @@ use lattice_input_events::InputEvent;
 use lattice_workspace::InstanceId;
 
 use crate::app_picker::AppPickerTarget;
+use crate::context_actions::{DestructiveTarget, RenameTarget};
 use crate::project_create::ProjectCreateFields;
 use crate::types::{ShellSurface, WorkerId};
 
@@ -101,6 +102,25 @@ pub enum ChromeInput {
         /// Application id of the chosen entry.
         app: String,
     },
+    /// Open the device-local rename prompt for `target` on the active worker
+    /// (PSA-5, WS-56).
+    OpenRename(RenameTarget),
+    /// Close the device-local rename prompt without sending an RPC (PSA-7).
+    CloseRename,
+    /// Submit the edited display name or title of the open rename prompt
+    /// (PSA-6).
+    SubmitRename {
+        /// Edited display name or title.
+        name: String,
+    },
+    /// Open the device-local destructive confirmation dialog for `target` on
+    /// the active worker (PSA-12, WS-57).
+    OpenDestructiveConfirm(DestructiveTarget),
+    /// Close the destructive confirmation dialog without rolling back an
+    /// already sent call (PSA-14).
+    CloseDestructiveConfirm,
+    /// Confirm the destructive action of the open confirmation dialog (PSA-13).
+    SubmitDestructiveConfirm,
 }
 
 /// Viewer input addressed to one projected surface node.

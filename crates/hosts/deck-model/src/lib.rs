@@ -2,6 +2,7 @@
 
 mod add_worker;
 mod app_picker;
+mod context_actions;
 mod error;
 mod extract;
 mod frame;
@@ -25,6 +26,8 @@ mod tests_app_picker;
 #[cfg(test)]
 mod tests_compose;
 #[cfg(test)]
+mod tests_context_actions;
+#[cfg(test)]
 mod tests_project_create;
 #[cfg(test)]
 mod tests_projects;
@@ -33,6 +36,10 @@ mod tests_sessions;
 
 pub use add_worker::{AddWorkerDialogFrame, AddWorkerFrame, AddWorkerResultFrame};
 pub use app_picker::{AppPickerDialogFrame, AppPickerEntry, AppPickerFrame, AppPickerTarget};
+pub use context_actions::{
+    DestructiveConfirmDialogFrame, DestructiveConfirmFrame, DestructiveTarget, RenameDialogFrame,
+    RenameFrame, RenameTarget,
+};
 pub use error::{DeckInputError, DeckModelError};
 pub use frame::{
     ExtensionFragment, PlacementContent, PlacementFrame, SessionFrame, TabFrame, TitleBarFrame,

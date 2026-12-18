@@ -7,8 +7,9 @@ use lattice_sync_replica::{Replica, ReplicaConfig};
 use lattice_sync_state::Registry;
 use lattice_workspace::{
     INSTANCES_STREAM, InstanceId, PROJECTS_STREAM, ProjectCreateRequest, ProjectError,
-    SessionCreateRequest, WORKSPACE_STREAM, WorkspaceError, instance_state_stream_name,
-    instances_registry_v1, projects_registry_v1, workspace_registry_v1,
+    ProjectRemoveRequest, ProjectRenameRequest, SessionCreateRequest, SessionKillRequest,
+    SessionRenameRequest, TabCloseRequest, TabRenameRequest, WORKSPACE_STREAM, WorkspaceError,
+    instance_state_stream_name, instances_registry_v1, projects_registry_v1, workspace_registry_v1,
 };
 
 use super::DeckSession;
@@ -42,6 +43,22 @@ where
         PlatformRpc::new(RpcConn::new(self.rpc.conn().clone())).project_create(request)
     }
 
+    /// Starts `project.rename` on this worker's connection (PJR-3).
+    pub fn start_project_rename(
+        &self,
+        request: ProjectRenameRequest,
+    ) -> (CallReceiver<(), ProjectError>, DeckTask) {
+        PlatformRpc::new(RpcConn::new(self.rpc.conn().clone())).project_rename(request)
+    }
+
+    /// Starts `project.remove` on this worker's connection (PJR-3).
+    pub fn start_project_remove(
+        &self,
+        request: ProjectRemoveRequest,
+    ) -> (CallReceiver<(), ProjectError>, DeckTask) {
+        PlatformRpc::new(RpcConn::new(self.rpc.conn().clone())).project_remove(request)
+    }
+
     /// Starts `workspace.session.create` on this worker's connection (WSR-1).
     ///
     /// Returns the outcome receiver and the [`DeckTask`] the host must spawn
@@ -52,6 +69,38 @@ where
         request: SessionCreateRequest,
     ) -> (CallReceiver<String, WorkspaceError>, DeckTask) {
         PlatformRpc::new(RpcConn::new(self.rpc.conn().clone())).session_create(request)
+    }
+
+    /// Starts `workspace.session.rename` on this worker's connection (WSR-1).
+    pub fn start_session_rename(
+        &self,
+        request: SessionRenameRequest,
+    ) -> (CallReceiver<(), WorkspaceError>, DeckTask) {
+        PlatformRpc::new(RpcConn::new(self.rpc.conn().clone())).session_rename(request)
+    }
+
+    /// Starts `workspace.session.kill` on this worker's connection (WSR-1).
+    pub fn start_session_kill(
+        &self,
+        request: SessionKillRequest,
+    ) -> (CallReceiver<(), WorkspaceError>, DeckTask) {
+        PlatformRpc::new(RpcConn::new(self.rpc.conn().clone())).session_kill(request)
+    }
+
+    /// Starts `workspace.tab.rename` on this worker's connection (WSR-1).
+    pub fn start_tab_rename(
+        &self,
+        request: TabRenameRequest,
+    ) -> (CallReceiver<(), WorkspaceError>, DeckTask) {
+        PlatformRpc::new(RpcConn::new(self.rpc.conn().clone())).tab_rename(request)
+    }
+
+    /// Starts `workspace.tab.close` on this worker's connection (WSR-1).
+    pub fn start_tab_close(
+        &self,
+        request: TabCloseRequest,
+    ) -> (CallReceiver<(), WorkspaceError>, DeckTask) {
+        PlatformRpc::new(RpcConn::new(self.rpc.conn().clone())).tab_close(request)
     }
 }
 
