@@ -15,3 +15,9 @@ Abstract: Deck Settings and Worker Settings are separate views, neither rendered
 
 - ST-4: The bottom of the worker panel carries a `Worker settings` entry at the same level as projects; activating it switches the center view directly to that worker's settings with no workspace tab bar.
 - ST-5: Worker settings shows that worker's read-only notice, peer id, and link status when available, plus an explicit `no-content` empty state (`No settings available`) when no configurable settings exist yet.
+
+## App settings and capability disclosure
+
+- ST-6: App capability and resource disclosures are never rendered inline in the app picker, viewer pane headers, or tools-panel section headers.
+- ST-7: App chrome surfaces expose a `⚙` settings icon button that opens that app's page under `Deck Settings` -> `Apps ▾` (never hover-gated per FR-17 of [00-frame.md](00-frame.md)).
+- ST-8: Each app settings page shows the app's identity and version, its declared capabilities and resources from the manifest, and its deck-local settings (or the `No settings available` empty state when none exist).
