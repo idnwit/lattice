@@ -69,14 +69,20 @@ pub enum ProcMessage {
     },
 }
 
+struct ServiceItem {
+    message: ProcMessage,
+    next_offset: Option<(String, u64)>,
+}
+
 /// Single-owner daemon service bound to one daemon socket.
 pub struct ProcService {
     socket: PathBuf,
     control: ProcClient,
-    sender: mpsc::Sender<ProcMessage>,
-    receiver: mpsc::Receiver<ProcMessage>,
+    sender: mpsc::Sender<ServiceItem>,
+    receiver: mpsc::Receiver<ServiceItem>,
     pending: Option<ProcMessage>,
     subscriptions: BTreeMap<String, SyncSender<()>>,
+    next_offsets: BTreeMap<String, u64>,
 }
 
 impl ProcService {
@@ -96,6 +102,7 @@ impl ProcService {
             receiver,
             pending: None,
             subscriptions: BTreeMap::new(),
+            next_offsets: BTreeMap::new(),
         })
     }
 
@@ -144,6 +151,7 @@ impl ProcService {
             .name("lattice-proc-sub".to_owned())
             .spawn(move || subscribe_worker(path, sender, worker_iid, journal, from_off, cancel_rx))
             .map_err(ProcHostError::Thread)?;
+        self.next_offsets.insert(iid.clone(), from_off.raw());
         if let Some(previous) = self.subscriptions.insert(iid, cancel_tx)
             && previous.try_send(()).is_err()
         {
@@ -182,13 +190,26 @@ impl ProcService {
         Ok(())
     }
 
+    /// Next subscribe offset tracked for `iid` after previously delivered
+    /// entries or gaps.
+    pub fn next_subscribe_offset(&self, iid: &str) -> Option<u64> {
+        self.next_offsets.get(iid).copied()
+    }
+
+    fn ingest_item(&mut self, item: ServiceItem) -> ProcMessage {
+        if let Some((iid, offset)) = item.next_offset {
+            self.next_offsets.insert(iid, offset);
+        }
+        item.message
+    }
+
     /// Resolves when a message is available, buffering it for [`Self::try_recv`].
     pub async fn ready(&mut self) {
         if self.pending.is_some() {
             return;
         }
-        if let Some(message) = self.receiver.recv().await {
-            self.pending = Some(message);
+        if let Some(item) = self.receiver.recv().await {
+            self.pending = Some(self.ingest_item(item));
         }
     }
 
@@ -197,14 +218,19 @@ impl ProcService {
         if let Some(message) = self.pending.take() {
             return Some(message);
         }
-        self.receiver.try_recv().ok()
+        self.receiver
+            .try_recv()
+            .ok()
+            .map(|item| self.ingest_item(item))
     }
 
     /// Peeks the next buffered or immediately available message without
     /// consuming it.
     pub fn peek(&mut self) -> Option<&ProcMessage> {
-        if self.pending.is_none() {
-            self.pending = self.receiver.try_recv().ok();
+        if self.pending.is_none()
+            && let Ok(item) = self.receiver.try_recv()
+        {
+            self.pending = Some(self.ingest_item(item));
         }
         self.pending.as_ref()
     }
@@ -243,7 +269,7 @@ impl ProcService {
 
 fn subscribe_worker(
     path: PathBuf,
-    sender: mpsc::Sender<ProcMessage>,
+    sender: mpsc::Sender<ServiceItem>,
     iid: String,
     journal: JournalId,
     from_off: Offset,
@@ -300,22 +326,25 @@ fn connect_subscribed(path: &Path, journal: JournalId, from_off: Offset) -> Opti
 }
 
 fn forward_reply(
-    sender: &mpsc::Sender<ProcMessage>,
+    sender: &mpsc::Sender<ServiceItem>,
     iid: &str,
     journal: JournalId,
     reply: Reply,
 ) -> bool {
-    let message = match reply {
+    let (message, next_offset) = match reply {
         Reply::Entry {
             journal: got,
+            offset,
             seq,
             proc,
             epoch,
             kind,
-            ..
         } if got == journal => {
             match entry_message(iid, journal, seq.raw(), proc.raw(), epoch.raw(), &kind) {
-                Some(message) => message,
+                Some(message) => (
+                    message,
+                    Some((iid.to_owned(), offset.raw().saturating_add(1))),
+                ),
                 None => {
                     notify(
                         sender,
@@ -331,11 +360,14 @@ fn forward_reply(
         Reply::Gap {
             journal: got,
             new_start,
-        } => ProcMessage::Event(ProcEvent::Gap {
-            iid: iid.to_owned(),
-            journal: got,
-            new_start: new_start.raw(),
-        }),
+        } => (
+            ProcMessage::Event(ProcEvent::Gap {
+                iid: iid.to_owned(),
+                journal: got,
+                new_start: new_start.raw(),
+            }),
+            Some((iid.to_owned(), new_start.raw())),
+        ),
         _ => {
             notify(
                 sender,
@@ -346,7 +378,12 @@ fn forward_reply(
             return false;
         }
     };
-    sender.blocking_send(message).is_ok()
+    sender
+        .blocking_send(ServiceItem {
+            message,
+            next_offset,
+        })
+        .is_ok()
 }
 
 fn entry_message(
@@ -370,7 +407,7 @@ fn entry_message(
 
 fn close_worker(
     path: PathBuf,
-    sender: mpsc::Sender<ProcMessage>,
+    sender: mpsc::Sender<ServiceItem>,
     iid: String,
     journal: JournalId,
     mode: CloseMode,
@@ -409,8 +446,12 @@ fn close_wait_drop(client: &mut ProcClient, journal: JournalId, mode: CloseMode)
     }
 }
 
-fn notify(sender: &mpsc::Sender<ProcMessage>, message: ProcMessage) {
-    if sender.blocking_send(message).is_err() {
+fn notify(sender: &mpsc::Sender<ServiceItem>, message: ProcMessage) {
+    let item = ServiceItem {
+        message,
+        next_offset: None,
+    };
+    if sender.blocking_send(item).is_err() {
         // The runtime owner is gone; nothing consumes messages anymore.
     }
 }

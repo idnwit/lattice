@@ -165,7 +165,7 @@ impl AppHost {
         self.check_runner_finish(iid);
     }
 
-    fn charge_recovery_failure(&mut self, iid: &str) {
+    pub(super) fn charge_recovery_failure(&mut self, iid: &str) {
         if let Some(slot) = self.instances.get_mut(iid) {
             slot.failure_count = slot.failure_count.saturating_add(1);
         }

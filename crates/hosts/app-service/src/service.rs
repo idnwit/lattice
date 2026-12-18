@@ -147,6 +147,16 @@ impl AppService {
         self.push_work(iid, WorkItem::Process(event));
     }
 
+    /// Drops queued process events from the per-instance FIFOs when a daemon
+    /// disconnect invalidates pre-disconnect subscription cursors (LD-29).
+    pub fn clear_process_events(&mut self) {
+        for queue in self.work.values_mut() {
+            queue.retain(|item| matches!(item, WorkItem::Intent(_)));
+        }
+        self.work.retain(|_, queue| !queue.is_empty());
+        self.work_ready.retain(|iid| self.work.contains_key(iid));
+    }
+
     /// Routes owner outputs to sync channel queues without running new work.
     ///
     /// # Errors

@@ -14,9 +14,11 @@
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write as _;
+use std::io::{ErrorKind, Read as _, Write as _};
+use std::net::Shutdown;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -677,6 +679,14 @@ fn process_daemon_loss_fails_process_instances_without_respawn() {
     let iid = create_terminal(&mut world);
     wait_running(&mut world, &iid);
     harness.daemon.stop();
+    for _ in 0..5 {
+        world.step();
+    }
+    assert_eq!(
+        world.worker.phase(&iid),
+        Some(InstancePhase::Running),
+        "case=bounded-backoff-before-failed"
+    );
     wait_until(&mut world, "process-instance-failed", |world| {
         world.worker.phase(&iid) == Some(InstancePhase::Failed)
     });
@@ -1240,4 +1250,360 @@ fn runner_trap_recovers_from_real_daemon_replay_preserving_shell() {
     assert_eq!(after, Some(IntentResult::Ok), "case=post-trap-write");
     wait_journal_marker(&mut world, &harness, &iid, "POST_TRAP_SHELL_OK");
     assert_same_shell_process(&harness, &iid);
+}
+
+enum ProxyCmd {
+    Disconnect(SyncSender<()>),
+    Resume(SyncSender<()>),
+    Stop,
+}
+
+struct ProxyPair {
+    client: UnixStream,
+    server: UnixStream,
+    to_server: Vec<u8>,
+    to_client: Vec<u8>,
+}
+
+/// Controllable Unix socket proxy forwarding to a surviving `latticed-proc`
+/// socket so tests can force transient IPC disconnects.
+struct SocketProxy {
+    socket: PathBuf,
+    cmds: Option<SyncSender<ProxyCmd>>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl SocketProxy {
+    fn start(socket: PathBuf, target: PathBuf) -> Self {
+        drop(std::fs::remove_file(&socket));
+        let listener = UnixListener::bind(&socket).expect("bind proxy socket");
+        listener
+            .set_nonblocking(true)
+            .expect("nonblocking proxy listener");
+        let (cmds_tx, cmds_rx) = sync_channel(8);
+        let proxy_path = socket.clone();
+        let handle = thread::spawn(move || run_proxy(proxy_path, target, listener, cmds_rx));
+        Self {
+            socket,
+            cmds: Some(cmds_tx),
+            handle: Some(handle),
+        }
+    }
+
+    fn disconnect(&self) {
+        let (ack_tx, ack_rx) = sync_channel(1);
+        if let Some(cmds) = &self.cmds {
+            cmds.send(ProxyCmd::Disconnect(ack_tx))
+                .expect("send disconnect");
+            ack_rx.recv().expect("disconnect ack");
+        }
+    }
+
+    fn resume(&self) {
+        let (ack_tx, ack_rx) = sync_channel(1);
+        if let Some(cmds) = &self.cmds {
+            cmds.send(ProxyCmd::Resume(ack_tx)).expect("send resume");
+            ack_rx.recv().expect("resume ack");
+        }
+    }
+}
+
+impl Drop for SocketProxy {
+    fn drop(&mut self) {
+        if let Some(cmds) = self.cmds.take() {
+            drop(cmds.send(ProxyCmd::Stop));
+        }
+        if let Some(handle) = self.handle.take() {
+            drop(handle.join());
+        }
+        drop(std::fs::remove_file(&self.socket));
+    }
+}
+
+fn run_proxy(socket: PathBuf, target: PathBuf, initial: UnixListener, cmds: Receiver<ProxyCmd>) {
+    let mut listener = Some(initial);
+    let mut pairs: Vec<ProxyPair> = Vec::new();
+    loop {
+        if !handle_proxy_cmds(&socket, &mut listener, &mut pairs, &cmds) {
+            return;
+        }
+        if let Some(active) = listener.as_ref() {
+            accept_proxy_pairs(active, &target, &mut pairs);
+        }
+        pairs.retain_mut(pump_pair);
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn handle_proxy_cmds(
+    socket: &Path,
+    listener: &mut Option<UnixListener>,
+    pairs: &mut Vec<ProxyPair>,
+    cmds: &Receiver<ProxyCmd>,
+) -> bool {
+    loop {
+        match cmds.try_recv() {
+            Ok(ProxyCmd::Disconnect(ack)) => {
+                *listener = None;
+                drop(std::fs::remove_file(socket));
+                shutdown_pairs(pairs);
+                if ack.send(()).is_err() {}
+            }
+            Ok(ProxyCmd::Resume(ack)) => {
+                drop(std::fs::remove_file(socket));
+                let bound = UnixListener::bind(socket).expect("rebind proxy socket");
+                bound.set_nonblocking(true).expect("nonblocking rebind");
+                *listener = Some(bound);
+                if ack.send(()).is_err() {}
+            }
+            Ok(ProxyCmd::Stop) | Err(TryRecvError::Disconnected) => {
+                drop(listener.take());
+                shutdown_pairs(pairs);
+                return false;
+            }
+            Err(TryRecvError::Empty) => return true,
+        }
+    }
+}
+
+fn accept_proxy_pairs(active: &UnixListener, target: &Path, pairs: &mut Vec<ProxyPair>) {
+    while let Ok((client, _)) = active.accept() {
+        if let Ok(server) = UnixStream::connect(target)
+            && client.set_nonblocking(true).is_ok()
+            && server.set_nonblocking(true).is_ok()
+        {
+            pairs.push(ProxyPair {
+                client,
+                server,
+                to_server: Vec::new(),
+                to_client: Vec::new(),
+            });
+        }
+    }
+}
+
+fn shutdown_pairs(pairs: &mut Vec<ProxyPair>) {
+    for pair in pairs.drain(..) {
+        drop(pair.client.shutdown(Shutdown::Both));
+        drop(pair.server.shutdown(Shutdown::Both));
+    }
+}
+
+fn pump_pair(pair: &mut ProxyPair) -> bool {
+    let forward = pump_half(&mut pair.client, &mut pair.server, &mut pair.to_server);
+    let backward = pump_half(&mut pair.server, &mut pair.client, &mut pair.to_client);
+    forward && backward
+}
+
+fn pump_half(src: &mut UnixStream, dst: &mut UnixStream, pending: &mut Vec<u8>) -> bool {
+    if !flush_pending(dst, pending) {
+        return false;
+    }
+    let mut buf = [0_u8; 4096];
+    loop {
+        match src.read(&mut buf) {
+            Ok(0) => return false,
+            Ok(n) => {
+                pending.extend_from_slice(&buf[..n]);
+                if !flush_pending(dst, pending) {
+                    return false;
+                }
+            }
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) if error.kind() == ErrorKind::WouldBlock => return true,
+            Err(_) => return false,
+        }
+    }
+}
+
+fn flush_pending(dst: &mut UnixStream, pending: &mut Vec<u8>) -> bool {
+    while !pending.is_empty() {
+        match dst.write(pending) {
+            Ok(0) => return false,
+            Ok(n) => {
+                pending.drain(..n);
+            }
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) if error.kind() == ErrorKind::WouldBlock => return true,
+            Err(_) => return false,
+        }
+    }
+    true
+}
+
+fn connect_proxied_world(harness: &Harness, proxy: &SocketProxy) -> World<FsStore> {
+    let terminal = Package::decode(PACKAGE_BYTES).expect("terminal package");
+    let demo = Package::decode(lattice_demo_package::PACKAGE_BYTES).expect("demo package");
+    let mut runtime = harness.runtime_for(&terminal, APP_ID, SCHEMA_VERSION, terminal_registry);
+    runtime.register_schema(
+        lattice_demo_package::APP_ID,
+        StateSchema {
+            schema_version: lattice_demo_package::SCHEMA_VERSION,
+            registry: lattice_demo_package::demo_registry,
+        },
+    );
+    runtime
+        .attach_proc_socket(proxy.socket.clone())
+        .expect("attach proxy socket");
+    let mut world = World::connect(runtime, &[terminal, demo]);
+    world.until_provisioned(2);
+    world
+}
+
+fn wait_during_disconnect(
+    world: &mut World<FsStore>,
+    harness: &Harness,
+    iid: &InstanceId,
+    demo_iid: &InstanceId,
+) {
+    let outage_start = Instant::now();
+    let outage_deadline = outage_start + Duration::from_secs(10);
+    loop {
+        world.step();
+        assert_eq!(
+            world.worker.phase(iid),
+            Some(InstancePhase::Running),
+            "case=stays-running-while-reconnecting"
+        );
+        let ready = outage_start.elapsed() >= Duration::from_millis(80)
+            && String::from_utf8_lossy(&journal_output(harness, iid)).contains("OUTAGE_OK");
+        if ready {
+            break;
+        }
+        assert!(
+            Instant::now() < outage_deadline,
+            "case=during-disconnect-output"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    // LD-29: non-process apps keep serving while reconnecting, and process
+    // intents reset cleanly without marking the process instance failed.
+    let demo_reply = world
+        .intent(
+            lattice_demo_package::APP_ID,
+            demo_iid,
+            lattice_demo_common::METHOD_INCREMENT,
+        )
+        .expect("demo intent answers while reconnecting");
+    assert_eq!(
+        decode_intent_result(&demo_reply),
+        Ok(IntentResult::Ok),
+        "case=non-process-app-serves-during-reconnect"
+    );
+    assert_eq!(
+        paste(world, iid, "ignored"),
+        None,
+        "case=suspended-process-intent-resets"
+    );
+    assert_eq!(
+        world.worker.phase(iid),
+        Some(InstancePhase::Running),
+        "case=still-running-after-intent-reset"
+    );
+}
+
+fn wait_reconnected_and_verify_shell(
+    world: &mut World<FsStore>,
+    harness: &Harness,
+    iid: &InstanceId,
+    journal: lattice_proc_ipc::JournalId,
+    incarnation_before: u64,
+    pid_before: u32,
+) {
+    wait_until(world, "reconnected-journal-recovered", |world| {
+        let live = world
+            .worker
+            .runtime
+            .host()
+            .instance_status(iid.as_str())
+            .is_some_and(|status| status.phase == InstancePhase::Running && status.has_live_runner);
+        live && terminal_text(world, iid)
+            .is_some_and(|text| text.contains("BEFORE_DISCONNECT") && text.contains("OUTAGE_OK"))
+    });
+    assert_eq!(
+        world
+            .worker
+            .runtime
+            .host()
+            .instance_status(iid.as_str())
+            .expect("status")
+            .incarnation,
+        incarnation_before,
+        "case=stream-incarnation-kept"
+    );
+    assert_eq!(
+        paste(world, iid, "printf AFTER_RECONNECT; echo\n"),
+        Some(IntentResult::Ok),
+        "case=after-reconnect-paste"
+    );
+    wait_marker(world, iid, "AFTER_RECONNECT");
+    assert_same_shell_process(harness, iid);
+    let pid_after = read_recovery_snapshot(&harness.daemon.socket, journal)
+        .expect("snapshot")
+        .expect("journal")
+        .processes()[0]
+        .pid();
+    assert_eq!(pid_after, pid_before, "case=same-shell-pid");
+}
+
+#[test]
+fn transient_proc_disconnect_reconnects_with_backoff_and_recovers_surviving_journal() {
+    let _serial = serial_daemon();
+    let harness = Harness::new();
+    let proxy = SocketProxy::start(
+        harness.dir.path().join("run/proxy.sock"),
+        harness.daemon.socket.clone(),
+    );
+    let mut world = connect_proxied_world(&harness, &proxy);
+
+    let demo_iid = common::demo_iid();
+    wait_until(&mut world, "demo-running", |world| {
+        world.worker.phase(&demo_iid) == Some(InstancePhase::Running)
+    });
+    let iid = create_terminal(&mut world);
+    wait_running(&mut world, &iid);
+
+    assert_eq!(
+        paste(&mut world, &iid, "printf BEFORE_DISCONNECT; echo\n"),
+        Some(IntentResult::Ok),
+        "case=before-disconnect-paste"
+    );
+    wait_marker(&mut world, &iid, "BEFORE_DISCONNECT");
+
+    let journal = journal_from_iid(iid.as_str()).expect("journal");
+    let pid_before = read_recovery_snapshot(&harness.daemon.socket, journal)
+        .expect("snapshot")
+        .expect("journal")
+        .processes()[0]
+        .pid();
+    let incarnation_before = world
+        .worker
+        .runtime
+        .host()
+        .instance_status(iid.as_str())
+        .expect("status")
+        .incarnation;
+
+    assert_eq!(
+        paste(
+            &mut world,
+            &iid,
+            "printf 'ARMED_%s\n' OK; (sleep 0.25; printf 'OUTAGE_%s\n' OK) &\n"
+        ),
+        Some(IntentResult::Ok),
+        "case=schedule-during-disconnect-output"
+    );
+    wait_marker(&mut world, &iid, "ARMED_OK");
+    proxy.disconnect();
+    wait_during_disconnect(&mut world, &harness, &iid, &demo_iid);
+    proxy.resume();
+    wait_reconnected_and_verify_shell(
+        &mut world,
+        &harness,
+        &iid,
+        journal,
+        incarnation_before,
+        pid_before,
+    );
 }

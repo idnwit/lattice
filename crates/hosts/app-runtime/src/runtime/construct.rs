@@ -15,6 +15,7 @@ use crate::wiring::Wiring;
 use crate::workspace::Workspace;
 use crate::workspace_store::WorkspaceStore;
 
+use super::proc_reconnect::ProcReconnect;
 use super::retry::RetryState;
 use super::{WorkerRuntime, fresh_incarnation};
 
@@ -125,7 +126,9 @@ impl<S: PackageStore> WorkerRuntime<S> {
             held_fetch: None,
             pending_panes: Vec::new(),
             projects_ready: false,
+            proc_socket: None,
             proc: None,
+            proc_reconnect: ProcReconnect::new(),
             proc_snapshots: BTreeMap::new(),
             proc_subscribed: BTreeSet::new(),
             proc_closing: BTreeMap::new(),

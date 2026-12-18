@@ -8,11 +8,13 @@ mod intent;
 mod process;
 mod query;
 mod reconcile;
+mod reconnect;
 mod recover;
 mod start;
 
 pub use process::ProcessEventOutcome;
 pub use reconcile::ActionOutcome;
+pub use reconnect::{ReconnectInstances, ReconnectOutcome};
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroU64;

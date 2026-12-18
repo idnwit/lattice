@@ -15,7 +15,7 @@ mod status;
 pub use directory::{InstancePhase, worker_instance_record};
 pub use error::{AppHostError, CloseError, CreateError};
 pub use facts::{CreationFact, CreationFactError, CreationFactSink, FactStoreError, PaneRestore};
-pub use host::{ActionOutcome, AppHost, ProcessEventOutcome};
+pub use host::{ActionOutcome, AppHost, ProcessEventOutcome, ReconnectInstances, ReconnectOutcome};
 pub use package::{AppPackage, DesiredPackage};
 pub use process::{
     PaneCloseMode, ProcessEntry, ProcessRecord, ProcessRecovery, ProcessRecoverySource,
