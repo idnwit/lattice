@@ -2,7 +2,7 @@
 
 Status: draft
 Owns: build order, milestone scope, and exit criteria.
-Behavior lives in [specs/](specs/); implementation design lives in [architecture/](architecture/).
+Principles live in [PRINCIPLES.md](PRINCIPLES.md); behavior lives in [specs/](specs/); implementation design lives in [architecture/](architecture/).
 
 This roadmap replaces the pre-greenfield M1–M4 plan, which remains in git history.
 
@@ -342,6 +342,18 @@ Exit criteria:
 
 TBD: which mutation operations are included in the first file-manager slice.
 
+## Principle-alignment follow-ups
+
+Spec-first updates aligned to [PRINCIPLES.md](PRINCIPLES.md) that require implementation work beyond the landed R1–R6 and R9 slices:
+
+| Area | Spec rule | Follow-up work |
+|---|---|---|
+| Connectivity | `CX-42`, `RL-7` in [specs/core/01-connectivity.md](specs/core/01-connectivity.md) | Close active control sessions and QUIC connections on `unpin(peer_id)` |
+| Worker daemon | `LD-29` in [specs/operations/05-latticed.md](specs/operations/05-latticed.md) | Retry `latticed-proc` IPC reconnect with bounded backoff and rebuild runners before marking instances `failed` |
+| WASM capabilities | `WR-68`, `EF-27` in [specs/app_sdk/15-wasm-runtime.md](specs/app_sdk/15-wasm-runtime.md) | Enforce manifest-declared viewer capability grants instead of granting all `api >= 1.1.0` viewer interfaces unconditionally |
+| Deck input and confirm | `IN-3` in [specs/ui/02-input.md](specs/ui/02-input.md), `WS-19` in [specs/ui/01-workspace.md](specs/ui/01-workspace.md) | Add configurable Linux/Windows fallback chords with collision-free defaults and explicit confirmation on `⌘⇧W` force-kill tab |
+| Installer and deck CLI | `IU-10`, `IU-18` in [specs/operations/01-install-update.md](specs/operations/01-install-update.md), `DK-21` in [specs/operations/06-deck.md](specs/operations/06-deck.md) | Remove `404` fallback to `dev` in `install.sh` and implement two-field `--version` check for `lattice-deck` |
+
 ## Open questions
 
 - TBD: which parts of install, update, and service management enter after the Docker Compose development PoC?
@@ -349,3 +361,5 @@ TBD: which mutation operations are included in the first file-manager slice.
 - TBD: when does iOS support enter the roadmap?
 - TBD: when do coding-agent and port-forwarding apps enter after the terminal app?
 - TBD: when does Noise anti-DoS hardening beyond the simple control-session profile enter the roadmap?
+- TBD: should KV project-scope sharing (`KV-8`) and `Fwd(port)` worker-loopback forwarding stay permitted as explicit Principle 3 exceptions or be tightened to single-instance scope?
+- TBD: when should keyboard focus and activation for chrome extension fragments (`EX-33`) be added post-v1?
