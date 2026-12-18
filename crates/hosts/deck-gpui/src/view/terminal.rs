@@ -17,7 +17,7 @@ use super::terminal_input::{
     TerminalKeyAction, map_mouse_button, map_terminal_keystroke, mouse_event, wheel_button,
 };
 use super::terminal_state::{TerminalInputTarget, TerminalMeasurement};
-use super::{AddWorkerView, AppPickerView, ProjectCreateView};
+use super::{AddWorkerView, AppPickerView, DestructiveConfirmView, ProjectCreateView, RenameView};
 use crate::render::SHELL_SCOPE;
 use crate::view::DeckView;
 
@@ -326,6 +326,8 @@ impl DeckView {
         self.add_worker_surface != AddWorkerView::Closed
             || self.project_create_surface != ProjectCreateView::Closed
             || self.app_picker_surface != AppPickerView::Closed
+            || self.rename_surface != RenameView::Closed
+            || self.destructive_confirm_surface != DestructiveConfirmView::Closed
             || self.kill_tab_confirm.is_some()
             || self.context_menu.is_some()
     }

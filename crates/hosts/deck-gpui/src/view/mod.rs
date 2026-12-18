@@ -3,9 +3,11 @@
 mod add_worker;
 mod app_picker;
 pub(crate) mod chord_config;
+mod destructive_confirm;
 mod draft;
 pub(crate) mod kill_confirm;
 mod project_create;
+mod rename;
 mod terminal;
 mod terminal_input;
 pub(crate) mod terminal_state;
@@ -29,9 +31,11 @@ use crate::render::settings::{SettingsScope, SettingsSection};
 use add_worker::AddWorkerView;
 use app_picker::AppPickerView;
 use chord_config::ChordFallbackConfig;
+use destructive_confirm::DestructiveConfirmView;
 use draft::{DraftEdit, edit_draft};
 use kill_confirm::KillTabConfirm;
 use project_create::ProjectCreateView;
+use rename::RenameView;
 use terminal_input::{ChromeChord, chrome_chord};
 use terminal_state::TerminalStates;
 
@@ -80,6 +84,12 @@ pub struct DeckView {
     app_picker_surface: AppPickerView,
     app_picker_return_focus: Option<String>,
     app_picker_restore_focus: bool,
+    rename_surface: RenameView,
+    rename_return_focus: Option<String>,
+    rename_restore_focus: bool,
+    destructive_confirm_surface: DestructiveConfirmView,
+    destructive_confirm_return_focus: Option<String>,
+    destructive_confirm_restore_focus: bool,
     last_focused_terminal: Option<String>,
     initial_focus_done: bool,
     sidebar_collapsed: bool,
@@ -96,6 +106,7 @@ pub struct DeckView {
     pub(crate) confirmed_force_kills: Vec<String>,
     context_menu: Option<ContextMenu>,
     context_menu_focus_pending: bool,
+    context_menu_return_focus: Option<String>,
 }
 
 impl DeckView {
@@ -113,6 +124,12 @@ impl DeckView {
             app_picker_surface: AppPickerView::Closed,
             app_picker_return_focus: None,
             app_picker_restore_focus: false,
+            rename_surface: RenameView::Closed,
+            rename_return_focus: None,
+            rename_restore_focus: false,
+            destructive_confirm_surface: DestructiveConfirmView::Closed,
+            destructive_confirm_return_focus: None,
+            destructive_confirm_restore_focus: false,
             last_focused_terminal: None,
             initial_focus_done: false,
             sidebar_collapsed: false,
@@ -129,6 +146,7 @@ impl DeckView {
             confirmed_force_kills: Vec::new(),
             context_menu: None,
             context_menu_focus_pending: false,
+            context_menu_return_focus: None,
         }
     }
 
@@ -339,15 +357,109 @@ impl DeckView {
     pub(crate) fn focused_scope(&self, window: &Window) -> Option<String> {
         self.inputs.focused_scope(window)
     }
+
+    pub(super) fn capture_modal_return_focus(
+        &mut self,
+        window: &Window,
+        is_own_scope: fn(&str) -> bool,
+    ) -> Option<String> {
+        let current = self
+            .inputs
+            .focused_scope(window)
+            .filter(|scope| !is_own_scope(scope) && scope != CONTEXT_MENU_BACKDROP_SELECTOR);
+        current.or_else(|| self.context_menu_return_focus.take())
+    }
+
+    pub(super) fn restore_modal_focus(
+        &mut self,
+        stored: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = stored
+            .as_deref()
+            .and_then(|scope| self.inputs.focus.get(scope).cloned())
+            .or_else(|| {
+                self.last_focused_terminal
+                    .as_deref()
+                    .and_then(|scope| self.inputs.focus.get(scope).cloned())
+            })
+            .or_else(|| self.inputs.focus.get(SHELL_SCOPE).cloned());
+        if let Some(handle) = target {
+            handle.focus(window, cx);
+            return;
+        }
+        window.blur(cx);
+    }
+
+    pub(super) fn cycle_focus_scopes(
+        &mut self,
+        scopes: &[&str],
+        backward: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if scopes.is_empty() {
+            return;
+        }
+        let current = self.inputs.focused_scope(window);
+        let index = current
+            .as_deref()
+            .and_then(|scope| scopes.iter().position(|candidate| *candidate == scope));
+        let next = match (index, backward) {
+            (Some(index), false) => (index + 1) % scopes.len(),
+            (Some(index), true) => (index + scopes.len() - 1) % scopes.len(),
+            (None, false) => 0,
+            (None, true) => scopes.len() - 1,
+        };
+        if let Some(scope) = scopes.get(next).copied() {
+            self.focus_scope(scope, window, cx);
+        }
+    }
+    fn advance_modal_views(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.advance_add_worker_view(window, cx);
+        self.advance_project_create_view(window, cx);
+        self.advance_app_picker_view(window, cx);
+        self.advance_rename_view(window, cx);
+        self.advance_destructive_confirm_view(window, cx);
+        self.advance_kill_tab_view(window, cx);
+        if self.context_menu.is_none() {
+            self.context_menu_return_focus = None;
+        }
+    }
+
+    fn focus_pending_context_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.context_menu_focus_pending)
+            && self.context_menu.is_some()
+            && let Some(handle) = self
+                .inputs
+                .focus
+                .get(CONTEXT_MENU_BACKDROP_SELECTOR)
+                .cloned()
+        {
+            if self.context_menu_return_focus.is_none() {
+                self.context_menu_return_focus = self
+                    .inputs
+                    .focused_scope(window)
+                    .filter(|scope| scope != CONTEXT_MENU_BACKDROP_SELECTOR);
+            }
+            handle.focus(window, cx);
+        }
+    }
+
+    fn apply_modal_focus_restores(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply_project_create_focus_restore(window, cx);
+        self.apply_app_picker_focus_restore(window, cx);
+        self.apply_rename_focus_restore(window, cx);
+        self.apply_destructive_confirm_focus_restore(window, cx);
+        self.apply_kill_tab_focus_restore(window, cx);
+    }
 }
 
 impl Render for DeckView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.inputs.seen.clear();
-        self.advance_add_worker_view(window, cx);
-        self.advance_project_create_view(window, cx);
-        self.advance_app_picker_view(window, cx);
-        self.advance_kill_tab_view(window, cx);
+        self.advance_modal_views(window, cx);
         if !self.initial_focus_done {
             self.initial_focus_done = true;
             if window.focused(cx).is_none() {
@@ -371,21 +483,10 @@ impl Render for DeckView {
                 cx,
             },
         );
-        if std::mem::take(&mut self.context_menu_focus_pending)
-            && self.context_menu.is_some()
-            && let Some(handle) = self
-                .inputs
-                .focus
-                .get(CONTEXT_MENU_BACKDROP_SELECTOR)
-                .cloned()
-        {
-            handle.focus(window, cx);
-        }
+        self.focus_pending_context_menu(window, cx);
         self.apply_terminal_focus(window, cx);
         self.inputs.retain_seen();
-        self.apply_project_create_focus_restore(window, cx);
-        self.apply_app_picker_focus_restore(window, cx);
-        self.apply_kill_tab_focus_restore(window, cx);
+        self.apply_modal_focus_restores(window, cx);
         if self.inputs.focused_scope(window).is_none() {
             let handle = self.inputs.focus_handle(SHELL_SCOPE, cx);
             handle.focus(window, cx);

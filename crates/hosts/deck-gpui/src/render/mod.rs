@@ -5,11 +5,14 @@ pub(crate) mod app_picker;
 mod button;
 pub(crate) mod chrome;
 pub(crate) mod context_menu;
+pub(crate) mod destructive_confirm;
+mod dialog;
 pub(crate) mod keyboard_settings;
 pub(crate) mod kill_confirm;
 mod pane;
 pub(crate) mod project_create;
 pub(crate) mod projects;
+pub(crate) mod rename;
 pub(crate) mod settings;
 mod style;
 mod terminal;
@@ -141,6 +144,11 @@ pub(crate) fn shell(frame: &ShellFrame, ui: &mut Ui) -> Stateful<Div> {
         .children(project_create::overlay(frame.project_create(), ui))
         .children(app_picker::overlay(frame.app_picker(), ui))
         .children(kill_confirm::overlay(ui))
+        .children(rename::overlay(frame.rename(), ui))
+        .children(destructive_confirm::overlay(
+            frame.destructive_confirm(),
+            ui,
+        ))
         .children(context_menu::overlay(ui))
 }
 
@@ -369,6 +377,7 @@ fn attach_tab_handlers(
         worker: worker.clone(),
         tab_id: tab.id().to_owned(),
     });
+    let menu_id = tab.id().to_owned();
     let menu_title = tab.title().to_owned();
     row.on_click(ui.cx.listener(move |view, _: &ClickEvent, window, cx| {
         cx.stop_propagation();
@@ -380,6 +389,7 @@ fn attach_tab_handlers(
         ui.cx.listener(move |view, event: &MouseDownEvent, _, cx| {
             view.open_context_menu(
                 ContextMenuTarget::Tab {
+                    id: menu_id.clone(),
                     title: menu_title.clone(),
                 },
                 event.position,

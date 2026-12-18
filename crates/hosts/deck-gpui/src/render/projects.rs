@@ -264,6 +264,8 @@ fn empty_section(ui: &mut Ui) -> Stateful<Div> {
 }
 
 /// One project row: display name and, when known, its folder (PS-4).
+///
+/// Synthetic rows of absent project records expose no context-menu actions (PSA-2).
 fn project_row(project: &ProjectRowDesc, ui: &mut Ui) -> Stateful<Div> {
     let selector = format!("project:{}", project.id);
     let hue = if project.synthetic {
@@ -271,26 +273,30 @@ fn project_row(project: &ProjectRowDesc, ui: &mut Ui) -> Stateful<Div> {
     } else {
         color::FG
     };
-    let menu_title = project.name.clone();
     hrow(space::SP_2)
         .id(element_id(selector.clone()))
         .debug_selector(move || selector)
         .flex_none()
         .h(px(row::ROW_SM))
         .px(px(space::SP_1))
-        .on_mouse_down(
-            MouseButton::Right,
-            ui.cx.listener(move |view, event: &MouseDownEvent, _, cx| {
-                view.open_context_menu(
-                    ContextMenuTarget::Project {
-                        title: menu_title.clone(),
-                    },
-                    event.position,
-                    cx,
-                );
-                cx.stop_propagation();
-            }),
-        )
+        .when(!project.synthetic, |row| {
+            let menu_id = project.id.clone();
+            let menu_title = project.name.clone();
+            row.on_mouse_down(
+                MouseButton::Right,
+                ui.cx.listener(move |view, event: &MouseDownEvent, _, cx| {
+                    view.open_context_menu(
+                        ContextMenuTarget::Project {
+                            id: menu_id.clone(),
+                            title: menu_title.clone(),
+                        },
+                        event.position,
+                        cx,
+                    );
+                    cx.stop_propagation();
+                }),
+            )
+        })
         .child(typed(project.name.clone(), typo::MONO_UI, hue))
         .child(div().flex_1())
         .children(
@@ -315,6 +321,7 @@ fn session_row(session: &ProjectSessionDesc, worker: &WorkerId, ui: &mut Ui) -> 
         worker: worker.clone(),
         session_id: session.id.clone(),
     });
+    let menu_id = session.id.clone();
     let menu_title = session.title.clone();
     hrow(space::SP_2)
         .id(element_id(selector.clone()))
@@ -345,6 +352,7 @@ fn session_row(session: &ProjectSessionDesc, worker: &WorkerId, ui: &mut Ui) -> 
             ui.cx.listener(move |view, event: &MouseDownEvent, _, cx| {
                 view.open_context_menu(
                     ContextMenuTarget::Session {
+                        id: menu_id.clone(),
                         title: menu_title.clone(),
                     },
                     event.position,

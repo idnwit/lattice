@@ -5,10 +5,12 @@
 
 pub(crate) mod add_worker;
 pub(crate) mod app_picker;
+pub(crate) mod destructive_confirm;
 pub(crate) mod glyph;
 pub(crate) mod notice;
 pub(crate) mod pane;
 pub(crate) mod project_create;
 pub(crate) mod projects;
+pub(crate) mod rename;
 pub(crate) mod terminal;
 pub(crate) mod tree;

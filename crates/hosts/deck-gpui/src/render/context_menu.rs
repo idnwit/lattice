@@ -1,14 +1,15 @@
 //! Right-click context menu for tabs, sessions, and projects (`components.md › Context menu`).
 
 use gpui::{
-    Div, InteractiveElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Pixels,
-    Point, Role, Size, Stateful, StatefulInteractiveElement, Styled, div, point, px,
+    ClickEvent, Div, InteractiveElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
+    Pixels, Point, Role, Size, Stateful, StatefulInteractiveElement, Styled, div, point, px,
 };
+use lattice_deck_model::{ChromeInput, DestructiveTarget, RenameTarget, ShellInput};
 
 use crate::describe::glyph::failed_glyph;
 use crate::render::Ui;
-use crate::render::style::{body, body_weight, element_id, glyph, hrow, meta, overlay_shadow};
-use crate::tokens::{color, layout, radius, row, space, tint};
+use crate::render::style::{body, body_weight, element_id, glyph, hrow, overlay_shadow};
+use crate::tokens::{color, layout, radius, row, space, state, tint};
 
 /// Debug selector of the context-menu backdrop.
 pub(crate) const CONTEXT_MENU_BACKDROP_SELECTOR: &str = "chrome:context-menu-backdrop";
@@ -16,21 +17,52 @@ pub(crate) const CONTEXT_MENU_BACKDROP_SELECTOR: &str = "chrome:context-menu-bac
 pub(crate) const CONTEXT_MENU_SELECTOR: &str = "chrome:context-menu";
 /// Debug selector of the `Rename` menu item.
 pub(crate) const CONTEXT_MENU_RENAME_SELECTOR: &str = "chrome:context-menu-rename";
-/// Debug selector of the destructive `Close` / `Kill` / `Delete` menu item.
+/// Debug selector of the destructive `Close` / `Kill session` / `Delete` menu item.
 pub(crate) const CONTEXT_MENU_DESTRUCTIVE_SELECTOR: &str = "chrome:context-menu-destructive";
-
-/// Disabled reason for items not yet backed by a `ChromeInput` / worker RPC.
-const AWAITING_WORKER_RPC: &str = "awaiting worker RPC";
 
 /// Target object of an open utility context menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ContextMenuTarget {
     /// Tab row utility menu (`Rename`, `Close`).
-    Tab { title: String },
+    Tab { id: String, title: String },
     /// Session row utility menu (`Rename`, `Kill session`).
-    Session { title: String },
+    Session { id: String, title: String },
     /// Project row utility menu (`Rename`, `Delete`).
-    Project { title: String },
+    Project { id: String, title: String },
+}
+
+impl ContextMenuTarget {
+    fn title(&self) -> &str {
+        match self {
+            Self::Tab { title, .. } | Self::Session { title, .. } | Self::Project { title, .. } => {
+                title
+            }
+        }
+    }
+
+    fn destructive_label(&self) -> &'static str {
+        match self {
+            Self::Tab { .. } => "Close",
+            Self::Session { .. } => "Kill session",
+            Self::Project { .. } => "Delete",
+        }
+    }
+
+    fn rename_target(&self) -> RenameTarget {
+        match self {
+            Self::Tab { id, .. } => RenameTarget::Tab { id: id.clone() },
+            Self::Session { id, .. } => RenameTarget::Session { id: id.clone() },
+            Self::Project { id, .. } => RenameTarget::Project { id: id.clone() },
+        }
+    }
+
+    fn destructive_target(&self) -> DestructiveTarget {
+        match self {
+            Self::Tab { id, .. } => DestructiveTarget::Tab { id: id.clone() },
+            Self::Session { id, .. } => DestructiveTarget::Session { id: id.clone() },
+            Self::Project { id, .. } => DestructiveTarget::Project { id: id.clone() },
+        }
+    }
 }
 
 /// Device-local open context menu state.
@@ -75,17 +107,13 @@ pub(crate) fn overlay(ui: &mut Ui) -> Option<Stateful<Div>> {
                     cx.stop_propagation();
                 }
             }))
-            .child(menu_surface(menu, viewport)),
+            .child(menu_surface(menu, viewport, ui)),
     )
 }
 
-fn menu_surface(menu: &ContextMenu, viewport: Size<Pixels>) -> Stateful<Div> {
+fn menu_surface(menu: &ContextMenu, viewport: Size<Pixels>, ui: &mut Ui) -> Stateful<Div> {
     let position = clamp_menu_position(menu.position, viewport);
-    let (heading, destructive_label) = match &menu.target {
-        ContextMenuTarget::Tab { title } => (title.as_str(), "Close"),
-        ContextMenuTarget::Session { title } => (title.as_str(), "Kill session"),
-        ContextMenuTarget::Project { title } => (title.as_str(), "Delete"),
-    };
+    let heading = menu.target.title().to_owned();
     div()
         .id(element_id(CONTEXT_MENU_SELECTOR))
         .debug_selector(|| CONTEXT_MENU_SELECTOR.to_string())
@@ -109,14 +137,11 @@ fn menu_surface(menu: &ContextMenu, viewport: Size<Pixels>) -> Stateful<Div> {
             div()
                 .px(px(space::SP_2))
                 .py(px(space::SP_1))
-                .child(body_weight(heading.to_owned(), color::FG_MUTED, 600)),
+                .child(body_weight(heading, color::FG_MUTED, 600)),
         )
-        .child(disabled_menu_item(CONTEXT_MENU_RENAME_SELECTOR, "Rename"))
+        .child(rename_menu_item(&menu.target, ui))
         .child(div().flex_none().h(px(layout::HAIRLINE)).bg(color::LINE))
-        .child(disabled_destructive_item(
-            CONTEXT_MENU_DESTRUCTIVE_SELECTOR,
-            destructive_label,
-        ))
+        .child(destructive_menu_item(&menu.target, ui))
 }
 
 fn clamp_menu_position(position: Point<Pixels>, viewport: Size<Pixels>) -> Point<Pixels> {
@@ -131,27 +156,38 @@ fn clamp_menu_position(position: Point<Pixels>, viewport: Size<Pixels>) -> Point
     )
 }
 
-fn disabled_menu_item(selector: &'static str, title: &'static str) -> Stateful<Div> {
+fn rename_menu_item(target: &ContextMenuTarget, ui: &mut Ui) -> Stateful<Div> {
+    let open = ShellInput::Chrome(ChromeInput::OpenRename(target.rename_target()));
     hrow(space::SP_2)
-        .id(element_id(selector))
-        .debug_selector(move || selector.to_string())
+        .id(element_id(CONTEXT_MENU_RENAME_SELECTOR))
+        .debug_selector(|| CONTEXT_MENU_RENAME_SELECTOR.to_string())
         .role(Role::MenuItem)
-        .aria_label(format!("{title} · {AWAITING_WORKER_RPC}"))
+        .aria_label("Rename")
         .flex_none()
         .h(px(row::ROW_SM))
         .px(px(space::SP_2))
         .rounded(px(radius::R_3))
-        .child(body(title, color::FG_MUTED))
-        .child(div().flex_1())
-        .child(meta(AWAITING_WORKER_RPC))
+        .cursor_pointer()
+        .hover(|style| style.bg(color::BG_2))
+        .active(|style| style.bg(color::BG_4))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(ui.cx.listener(move |view, _: &ClickEvent, _, cx| {
+            view.close_context_menu(cx);
+            let _delivery = view.emit(open.clone(), cx);
+        }))
+        .child(body("Rename", color::FG))
 }
 
-fn disabled_destructive_item(selector: &'static str, title: &'static str) -> Stateful<Div> {
+fn destructive_menu_item(target: &ContextMenuTarget, ui: &mut Ui) -> Stateful<Div> {
+    let title = target.destructive_label();
+    let open = ShellInput::Chrome(ChromeInput::OpenDestructiveConfirm(
+        target.destructive_target(),
+    ));
     hrow(space::SP_2)
-        .id(element_id(selector))
-        .debug_selector(move || selector.to_string())
+        .id(element_id(CONTEXT_MENU_DESTRUCTIVE_SELECTOR))
+        .debug_selector(|| CONTEXT_MENU_DESTRUCTIVE_SELECTOR.to_string())
         .role(Role::MenuItem)
-        .aria_label(format!("{title} · {AWAITING_WORKER_RPC}"))
+        .aria_label(title)
         .flex_none()
         .h(px(row::ROW_SM))
         .px(px(space::SP_2))
@@ -159,8 +195,14 @@ fn disabled_destructive_item(selector: &'static str, title: &'static str) -> Sta
         .bg(tint::DANGER_BG)
         .border(px(layout::HAIRLINE))
         .border_color(tint::DANGER_BORDER)
+        .cursor_pointer()
+        .hover(|style| style.bg(color::BG_2))
+        .active(|style| style.bg(color::BG_4))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(ui.cx.listener(move |view, _: &ClickEvent, _, cx| {
+            view.close_context_menu(cx);
+            let _delivery = view.emit(open.clone(), cx);
+        }))
         .child(glyph(failed_glyph()))
-        .child(body(title, color::FG_MUTED))
-        .child(div().flex_1())
-        .child(meta(AWAITING_WORKER_RPC))
+        .child(body(title, state::ERROR))
 }
