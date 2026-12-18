@@ -3898,6 +3898,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-metrics"
+version = "0.1.0"
+dependencies = [
+ "lattice-rpc",
+ "lattice-sync-state",
+ "postcard",
+ "proptest",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "lattice-node"
 version = "0.1.0"
 dependencies = [

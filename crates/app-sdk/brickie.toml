@@ -1,4 +1,4 @@
-exports = ["view-tree", "input-events", "workspace", "wasm-runtime", "guest", "package", "package-build"]
+exports = ["view-tree", "input-events", "workspace", "wasm-runtime", "guest", "package", "package-build", "metrics"]
 [[brick]]
 name = "view-tree"
 members = ["path:view-tree/"]
@@ -33,6 +33,11 @@ desc = "Package contract: canonical manifest and package bytes, package ids, val
 name = "package-build"
 members = ["path:package-build/"]
 desc = "Package build step: authored TOML manifest plus modules into canonical package bytes"
+
+[[brick]]
+name = "metrics"
+members = ["path:metrics/"]
+desc = "Metrics history domain type: snapshot and patch encoding, validation, and pure apply"
 
 [[rule]]
 from = "input-events"
