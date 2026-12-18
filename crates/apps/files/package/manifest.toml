@@ -1,0 +1,14 @@
+# Authored manifest of the built-in files manager app (docs/specs/apps/03-files-manager.md).
+# regen.sh converts it into components/files.package (PP-35).
+id = "dev.lattice.files"
+version = "0.1.0"
+api = "lattice:app@1.2.0"
+instance_mode = "project"
+runner = "wasm"
+
+[[extensions]]
+point = "tools"
+
+[[capabilities]]
+name = "fs-read"
+resources = ["project:/"]

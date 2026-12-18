@@ -891,3 +891,16 @@ to = "apps/terminal-grid"
 kinds = ["uses"]
 scope = "test"
 reason = "process wiring integration tests inspect terminal screen rows and size from the recovered state"
+
+[[link]]
+from = "hosts"
+to = "apps/files"
+kinds = ["uses"]
+scope = "test"
+reason = "app-runtime tests provision the committed files package and files_registry"
+
+[[link]]
+from = "deck"
+to = "apps/files"
+kinds = ["uses"]
+reason = "the shipping deck embeds the built-in files package and registers its state schema"
