@@ -1,0 +1,22 @@
+[package]
+name = "lattice-metrics"
+description = "Metrics history domain type: snapshot and patch encoding, validation, and pure apply"
+readme = "README.md"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+lattice-sync-state.workspace = true
+postcard = { workspace = true, features = ["alloc"] }
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+lattice-rpc.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true
