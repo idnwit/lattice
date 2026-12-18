@@ -63,6 +63,10 @@ impl Runner for TerminalRunner {
         self.logic.state()
     }
 
+    fn state_delta(&self) -> Vec<u8> {
+        self.logic.state_delta()
+    }
+
     fn process_event(&mut self, event: &ProcEvent) -> Result<(), TermError> {
         let effects = match event {
             ProcEvent::Output(output) => {

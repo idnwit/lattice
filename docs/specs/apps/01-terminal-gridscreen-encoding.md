@@ -7,7 +7,7 @@ Abstract: this child of [01-terminal-gridscreen.md](01-terminal-gridscreen.md) f
 
 ## Domain-type registration
 
-- GSE-1: The domain type name is exactly `dev.lattice.terminal.grid_screen` and its version is `1`.
+- GSE-1: The domain type name is `dev.lattice.terminal.grid_screen`, with versions `1` (legacy raw `GridPatch`) and `2` (framed `GridPatch` with optional `prev`-snapshot dictionary zlib compression).
 - GSE-2: The type name occupies the separate type-name field and version field of a domain node, never a slash-suffixed string.
 - GSE-3: Owner and replica register the same type name and version, whose snapshot validation and pure patch apply are defined below.
 - GSE-4: Unknown type, wrong version, noncanonical payload, or failed validation is corruption → desync per SP-41 of [../core/04-sync-state.md](../core/04-sync-state.md).
@@ -92,6 +92,19 @@ GridOp = 0 = write { row: u32, col: u32, len: u32, runs: seq<Run> }
 13. Apply runs ops in order on a copy, validates the resulting canonical snapshot, and returns its encoding or `None`.
 14. Any invalid op, failed result validation, or noncanonical state or patch makes the whole apply fail with no partial state.
 15. Applying `replace(snapshot)` returns the canonical encoding of `snapshot` unchanged.
+
+## Version 2 framed `GridPatch` payload
+
+Domain version `2` keeps the exact canonical `Snapshot` payload of version `1` and wraps the `GridPatch` domain-patch payload in a 1-byte framing tag:
+
+| Tag | Meaning |
+|---|---|
+| `0x00` | Raw canonical version-1 `GridPatch` bytes follow immediately |
+| `0x01` | Zlib stream (RFC 1950, compression level 6) of canonical version-1 `GridPatch` bytes using the prior canonical `Snapshot` bytes as preset dictionary (`FDICT`) |
+
+1. The owner emits `0x01` only when `1 + compressed.len() < 1 + raw.len()` and `1 + compressed.len() <= MAX_GRID_PATCH_BYTES`; otherwise it emits `0x00`.
+2. Decoding rejects an unknown tag, an empty payload, any payload exceeding `MAX_GRID_PATCH_BYTES`, any noncanonical `0x01` payload whose framed size is not strictly smaller than `1 + raw.len()`, any zlib stream whose decompressed output exceeds `MAX_GRID_PATCH_BYTES`, or any trailing bytes after the zlib stream.
+3. Version `1` remains unchanged and registers only raw canonical `GridPatch` payloads.
 
 ## Open questions
 

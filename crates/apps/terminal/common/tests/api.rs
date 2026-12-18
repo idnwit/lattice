@@ -15,7 +15,7 @@ fn constants_match_contract() {
     assert_eq!(DEFAULT_COLS, 80);
     assert_eq!(DEFAULT_ROWS, 24);
     assert_eq!(GRID_SCREEN_TYPE_NAME, "dev.lattice.terminal.grid_screen");
-    assert_eq!(GRID_SCREEN_VERSION, 1);
+    assert_eq!(GRID_SCREEN_VERSION, 2);
     assert_eq!(TERMINAL_TYPE_NAME, "terminal_state");
     assert_eq!(SCROLLBACK_META_TYPE_NAME, "terminal_scrollback_meta");
     assert_eq!(MAX_TITLE_BYTES, 1024);

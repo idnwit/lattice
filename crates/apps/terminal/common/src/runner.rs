@@ -10,7 +10,9 @@ use crate::rpc::{
     KeyAction, ScrollbackBeforeRequest, TermKeyRequest, TermMouseRequest, TermPasteRequest,
     TermResizeRequest, encode_scrollback_error, encode_scrollback_ok,
 };
-use crate::state::{TerminalState, decode_terminal_state, encode_terminal_state};
+use crate::state::{
+    TerminalState, decode_terminal_state, encode_state_delta, encode_terminal_state,
+};
 
 /// Template name declared by the terminal app manifest.
 pub const SHELL_TEMPLATE: &str = "shell";
@@ -51,6 +53,9 @@ pub struct RunnerLogic {
     shell: Option<(u64, u64)>,
     clock: Duration,
     loaded: Option<TerminalState>,
+    committed: TerminalState,
+    prev_committed: Option<TerminalState>,
+    pending_patch: Option<lattice_terminal_grid::GridPatch>,
 }
 
 impl RunnerLogic {
@@ -58,12 +63,16 @@ impl RunnerLogic {
     pub fn new() -> Result<Self, TermError> {
         let emulator = Emulator::new(DEFAULT_COLS, DEFAULT_ROWS).map_err(|_| TermError::BadSize)?;
         let published = emulator.snapshot().map_err(|_| TermError::BadRequest)?;
+        let committed = build_live_state(&emulator, &published).ok_or(TermError::BadRequest)?;
         Ok(Self {
             emulator,
             published,
             shell: None,
             clock: Duration::ZERO,
             loaded: None,
+            committed,
+            prev_committed: None,
+            pending_patch: None,
         })
     }
 
@@ -102,6 +111,9 @@ impl RunnerLogic {
         self.published = state.snapshot().clone();
         self.shell = None;
         self.clock = Duration::ZERO;
+        self.committed = state.clone();
+        self.prev_committed = None;
+        self.pending_patch = None;
         self.loaded = Some(state);
         Ok(())
     }
@@ -125,17 +137,33 @@ impl RunnerLogic {
             .unwrap_or_default()
     }
 
+    /// Canonical delta batch bytes for the most recent state transition.
+    pub fn state_delta(&self) -> Vec<u8> {
+        let Some(prev) = &self.prev_committed else {
+            return Vec::new();
+        };
+        encode_state_delta(prev, &self.committed, self.pending_patch.as_ref())
+    }
+
     fn live_state(&self) -> Option<TerminalState> {
-        let meta = self.emulator.scrollback_meta();
-        TerminalState::try_new(
-            self.published.clone(),
-            self.emulator.title().to_owned(),
-            self.emulator.mouse_mode().as_str().to_owned(),
-            meta.epoch(),
-            meta.oldest_seq(),
-            meta.next_seq(),
-        )
-        .ok()
+        build_live_state(&self.emulator, &self.published)
+    }
+
+    fn record_transition(
+        &mut self,
+        prev: TerminalState,
+        patch: Option<lattice_terminal_grid::GridPatch>,
+    ) {
+        if let Some(next) = self.live_state()
+            && next != prev
+        {
+            self.prev_committed = Some(prev);
+            self.committed = next;
+            self.pending_patch = patch;
+        } else {
+            self.prev_committed = None;
+            self.pending_patch = None;
+        }
     }
 
     /// Handles a PTY output event from the shell, returning reply writes.
@@ -152,12 +180,14 @@ impl RunnerLogic {
         if self.shell != Some((proc, epoch)) {
             return Ok(Vec::new());
         }
+        let prev = self.committed.clone();
         self.loaded = None;
         self.clock = self.clock.saturating_add(CLOCK_STEP);
         self.emulator
             .feed(bytes, self.clock)
             .map_err(|_| TermError::BadRequest)?;
-        self.refresh_publication()?;
+        let patch = self.refresh_publication()?;
+        self.record_transition(prev, patch);
         let replies = self.emulator.take_replies();
         if replies.is_empty() {
             Ok(Vec::new())
@@ -245,25 +275,29 @@ impl RunnerLogic {
         if current.cols() == cols && current.rows() == rows {
             return Ok(Vec::new());
         }
+        let prev = self.committed.clone();
         self.loaded = None;
         self.emulator.resize(cols, rows).map_err(map_emulator)?;
-        self.refresh_publication()?;
+        let patch = self.refresh_publication()?;
+        self.record_transition(prev, patch);
         Ok(vec![RunnerEffect::Resize {
             cols: u16::try_from(cols).map_err(|_| TermError::BadSize)?,
             rows: u16::try_from(rows).map_err(|_| TermError::BadSize)?,
         }])
     }
 
-    fn refresh_publication(&mut self) -> Result<(), TermError> {
+    fn refresh_publication(
+        &mut self,
+    ) -> Result<Option<lattice_terminal_grid::GridPatch>, TermError> {
         match self.emulator.publication(self.clock) {
-            Ok(Publication::Patch(_)) => {
+            Ok(Publication::Patch(patch)) => {
                 self.published = self
                     .emulator
                     .snapshot()
                     .map_err(|_| TermError::BadRequest)?;
-                Ok(())
+                Ok(Some(patch))
             }
-            Ok(Publication::Unchanged | Publication::Held { .. }) => Ok(()),
+            Ok(Publication::Unchanged | Publication::Held { .. }) => Ok(None),
             Err(error) => Err(map_emulator(error)),
         }
     }
@@ -300,6 +334,22 @@ impl Default for RunnerLogic {
     fn default() -> Self {
         Self::new().expect("default terminal emulator size is valid")
     }
+}
+
+fn build_live_state(
+    emulator: &Emulator,
+    published: &lattice_terminal_grid::Snapshot,
+) -> Option<TerminalState> {
+    let meta = emulator.scrollback_meta();
+    TerminalState::try_new(
+        published.clone(),
+        emulator.title().to_owned(),
+        emulator.mouse_mode().as_str().to_owned(),
+        meta.epoch(),
+        meta.oldest_seq(),
+        meta.next_seq(),
+    )
+    .ok()
 }
 
 fn write_effect(bytes: Vec<u8>) -> Vec<RunnerEffect> {

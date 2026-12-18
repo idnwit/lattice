@@ -77,13 +77,13 @@ fn committed_components_compile_under_the_1_1_worlds() {
     let version = manifest.api_version();
     let grants =
         RunnerGrants::from_manifest(version.major, version.minor, manifest.spawn().len(), true);
-    assert!(engine.compile_runner_v1_1(RUNNER_COMPONENT, grants).is_ok());
+    engine
+        .compile_runner_v1_1(RUNNER_COMPONENT, grants)
+        .expect("runner component compiles");
     let viewer_grants = ViewerGrants::from_manifest(version.major, version.minor, true);
-    assert!(
-        engine
-            .compile_viewer_v1_1(VIEWER_COMPONENT, viewer_grants)
-            .is_ok()
-    );
+    engine
+        .compile_viewer_v1_1(VIEWER_COMPONENT, viewer_grants)
+        .expect("viewer component compiles");
 }
 
 #[test]
@@ -91,7 +91,7 @@ fn package_constants_and_registry_are_exposed() {
     assert_eq!(APP_ID, "dev.lattice.terminal");
     assert_eq!(SCHEMA_VERSION, 1);
     assert_eq!(GRID_SCREEN_TYPE_NAME, "dev.lattice.terminal.grid_screen");
-    assert_eq!(GRID_SCREEN_VERSION, 1);
+    assert_eq!(GRID_SCREEN_VERSION, 2);
     assert_eq!(TERMINAL_TYPE_NAME, "terminal_state");
     assert!(!PACKAGE_BYTES.is_empty());
     assert_eq!(CANONICAL_PACKAGE_ID.trim().len(), 64);
