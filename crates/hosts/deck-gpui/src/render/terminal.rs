@@ -118,9 +118,12 @@ fn with_terminal_listeners(
         .on_key_down(ui.cx.listener(move |view, event: &KeyDownEvent, _, cx| {
             view.terminal_key_down(&key_target, event, cx);
         }))
-        .on_any_mouse_down(ui.cx.listener(move |view, event: &MouseDownEvent, _, cx| {
-            view.terminal_mouse_down(&down_target, event, cx);
-        }))
+        .on_any_mouse_down(
+            ui.cx
+                .listener(move |view, event: &MouseDownEvent, window, cx| {
+                    view.terminal_mouse_down(&down_target, event, window, cx);
+                }),
+        )
         .on_mouse_move(ui.cx.listener(move |view, event: &MouseMoveEvent, _, cx| {
             view.terminal_mouse_move(&move_target, event, cx);
         }))

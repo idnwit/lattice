@@ -20,7 +20,7 @@ use crate::render::button::{ButtonVariant, styled_button};
 use crate::render::pane::notice;
 use crate::render::settings::SettingsScope;
 use crate::render::style::{body, element_id, focus_ring, glyph, hrow, label, meta, typed};
-use crate::render::tree::{SurfaceTarget, surface};
+use crate::render::tree::{SurfaceTarget, pane_surface, surface};
 use crate::tokens::{
     color, focus,
     layout::{self, HAIRLINE},
@@ -167,7 +167,7 @@ pub(crate) fn status_bar(
         .children(
             fragments
                 .iter()
-                .map(|fragment| extension_fragment(fragment, ShellSurface::StatusBar, ui)),
+                .map(|fragment| extension_fragment(fragment, ShellSurface::StatusBar, false, ui)),
         )
 }
 
@@ -636,8 +636,8 @@ pub(crate) fn panel_column(width: f32) -> Div {
         .flex_none()
         .w(px(width))
         .min_h(px(0.0))
-        .p(px(space::SP_3))
-        .gap(px(space::SP_3))
+        .p(px(space::SP_2))
+        .gap(px(space::SP_2))
         .bg(color::BG_1)
         .border_color(color::LINE)
 }
@@ -650,13 +650,27 @@ pub(crate) fn panel(
     surface: ShellSurface,
     ui: &mut Ui,
 ) -> Div {
-    let column = panel_column(width).child(label(name)).children(
-        fragments
-            .iter()
-            .map(|fragment| extension_fragment(fragment, surface, ui)),
-    );
+    let single_tools = surface == ShellSurface::Tools && fragments.len() == 1;
+    let body = div()
+        .id(element_id(format!("panel-scroll:{name}")))
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+        .gap(px(space::SP_2))
+        .when(single_tools, |el| el.overflow_hidden())
+        .when(!single_tools, |el| el.overflow_y_scroll())
+        .children(
+            fragments
+                .iter()
+                .map(|fragment| extension_fragment(fragment, surface, single_tools, ui)),
+        );
+    let column = panel_column(width)
+        .child(label(name).flex_none())
+        .child(body);
     match surface {
-        ShellSurface::Tools => column.border_l(px(HAIRLINE)),
+        ShellSurface::Tools => column.h_full().overflow_hidden().border_l(px(HAIRLINE)),
         _ => column.border_r(px(HAIRLINE)),
     }
 }
@@ -665,6 +679,7 @@ pub(crate) fn panel(
 pub(crate) fn extension_fragment(
     fragment: &ExtensionFragment,
     surface_kind: ShellSurface,
+    fill: bool,
     ui: &mut Ui,
 ) -> Div {
     let target = SurfaceTarget {
@@ -680,9 +695,14 @@ pub(crate) fn extension_fragment(
             row.flex_row().items_center()
         })
         .when(surface_kind != ShellSurface::StatusBar, |column| {
-            column.flex_col()
+            column
+                .flex_col()
+                .w_full()
+                .min_w(px(0.0))
+                .gap(px(space::SP_1))
         })
-        .flex_none()
+        .when(fill, |el| el.flex_1().min_h(px(0.0)).overflow_hidden())
+        .when(!fill, |el| el.flex_none())
         .children(fragment.notice().map(|value| {
             notice(
                 &NoticeDesc::new(fragment.instance(), value),
@@ -690,7 +710,11 @@ pub(crate) fn extension_fragment(
                 ui,
             )
         }))
-        .child(surface(&nodes, &target, ui))
+        .child(if fill {
+            pane_surface(&nodes, &target, ui)
+        } else {
+            surface(&nodes, &target, ui)
+        })
 }
 
 /// Rail monogram: up to 2 uppercased characters from the worker title (`B1`, `G2`, `MM`).

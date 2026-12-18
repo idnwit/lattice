@@ -58,8 +58,10 @@ impl DeckView {
         &mut self,
         target: &TerminalInputTarget,
         event: &MouseDownEvent,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.focus_terminal_handle(&target.scope, window, cx);
         self.ensure_terminal_focus(target, cx);
         let Some(button) = map_mouse_button(event.button) else {
             return;
@@ -202,6 +204,81 @@ impl DeckView {
         geometry.cell_at(position.x.as_f32(), position.y.as_f32())
     }
 
+    /// Restores keyboard focus to `placement_id`, emitting `FocusPlacement` when needed.
+    pub(crate) fn focus_placement(
+        &mut self,
+        placement_id: &str,
+        already_focused: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !already_focused && !self.is_placement_focused(placement_id) {
+            let focus = ShellInput::Chrome(ChromeInput::FocusPlacement {
+                placement_id: placement_id.to_owned(),
+            });
+            let _delivery = self.emit(focus, cx);
+        }
+        if let Some(scope) = self
+            .inputs
+            .terminals
+            .scope_for_placement(placement_id, &self.inputs.seen)
+            .map(str::to_owned)
+        {
+            self.focus_terminal_handle(&scope, window, cx);
+            return;
+        }
+        self.last_focused_terminal = None;
+        if let Some(handle) = self.inputs.focus.get(SHELL_SCOPE).cloned()
+            && !handle.is_focused(window)
+        {
+            handle.focus(window, cx);
+        }
+    }
+
+    /// Restores GPUI keyboard focus to the active tab's already-focused terminal
+    /// placement without emitting `ChromeInput::FocusPlacement`.
+    pub(crate) fn restore_focused_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.any_modal_open() {
+            return;
+        }
+        let Some(placement_id) = self.frame.workspace().active_tab().and_then(|tab| {
+            tab.placements()
+                .iter()
+                .find(|placement| placement.focused())
+                .map(|placement| placement.id().to_owned())
+        }) else {
+            return;
+        };
+        if let Some(scope) = self
+            .inputs
+            .terminals
+            .scope_for_placement(&placement_id, &self.inputs.seen)
+            .map(str::to_owned)
+        {
+            self.focus_terminal_handle(&scope, window, cx);
+        } else {
+            self.last_focused_terminal = None;
+            cx.notify();
+        }
+    }
+
+    fn focus_terminal_handle(&mut self, scope: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(handle) = self.inputs.focus.get(scope).cloned()
+            && !handle.is_focused(window)
+        {
+            handle.focus(window, cx);
+        }
+        self.last_focused_terminal = Some(scope.to_owned());
+    }
+
+    fn is_placement_focused(&self, placement_id: &str) -> bool {
+        self.frame.workspace().active_tab().is_some_and(|tab| {
+            tab.placements()
+                .iter()
+                .any(|placement| placement.id() == placement_id && placement.focused())
+        })
+    }
+
     /// Moves GPUI focus to the focused placement's rendered terminal scope,
     /// and back to the shell when focus leaves a terminal placement.
     ///
@@ -250,6 +327,7 @@ impl DeckView {
             || self.project_create_surface != ProjectCreateView::Closed
             || self.app_picker_surface != AppPickerView::Closed
             || self.kill_tab_confirm.is_some()
+            || self.context_menu.is_some()
     }
 }
 

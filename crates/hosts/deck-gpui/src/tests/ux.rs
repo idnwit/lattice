@@ -3,17 +3,23 @@
 
 use gpui::{Modifiers, MouseButton, OperatingSystem, PlatformInfo, PlatformTarget};
 
-use lattice_deck_model::ChromeInput;
+use lattice_deck_model::{ChromeInput, ShellInput, ShellSurface, ViewerInput};
+use lattice_input_events::InputEvent;
+use lattice_view_tree::{Tone, Widget};
 
 use super::{Harness, chrome, ready};
-use crate::fixtures::{FIXTURE_PROJECT, IIDS, session_of, tab_of, worker, workspace_of};
+use crate::fixtures::{
+    FIXTURE_PROJECT, Fixture, IIDS, iid, node, session_of, tab_of, terminal_nodes, worker,
+    workspace_of,
+};
 use crate::render::TAB_ADD_SCOPE;
 use crate::render::chrome::{
     ADD_WORKER_OPEN_SCOPE, ALL_WORKERS_SCOPE, RAIL_METRICS_SELECTOR, RAIL_SESSIONS_TOGGLE_SCOPE,
     RAIL_WORKERS_TOGGLE_SCOPE, SETTINGS_OPEN_SCOPE, SIDEBAR_TOGGLE_SCOPE,
 };
 use crate::render::context_menu::{
-    CONTEXT_MENU_DESTRUCTIVE_SELECTOR, CONTEXT_MENU_RENAME_SELECTOR, CONTEXT_MENU_SELECTOR,
+    CONTEXT_MENU_BACKDROP_SELECTOR, CONTEXT_MENU_DESTRUCTIVE_SELECTOR,
+    CONTEXT_MENU_RENAME_SELECTOR, CONTEXT_MENU_SELECTOR, ContextMenuTarget,
 };
 use crate::render::keyboard_settings::{
     SETTINGS_KEYBOARD_RESET_SCOPE, SETTINGS_KEYBOARD_SUMMARY_SELECTOR,
@@ -362,4 +368,217 @@ fn keyboard_settings_configures_collision_free_fallbacks_and_resets() {
         ChordFallbackConfig::default()
     );
     assert!(!harness.rendered(SETTINGS_KEYBOARD_RESET_SCOPE));
+}
+
+#[test]
+fn context_menu_clamps_to_bottom_right_viewport() {
+    let mut fixture = Fixture::new(&[(0, Some("running"))]);
+    fixture.v1_tree(0, terminal_nodes());
+    fixture.projects(&[(FIXTURE_PROJECT, "Demo project", "/work/demo", 1.0)]);
+    let mut harness = Harness::new(fixture);
+
+    let viewport = harness.cx.update(|window, _| window.viewport_size());
+    harness.view.update(&mut harness.cx, |view, cx| {
+        view.open_context_menu(
+            ContextMenuTarget::Tab {
+                title: "Demo".to_owned(),
+            },
+            gpui::point(
+                viewport.width - gpui::px(4.0),
+                viewport.height - gpui::px(4.0),
+            ),
+            cx,
+        );
+    });
+    harness.cx.run_until_parked();
+    let menu_bounds = harness
+        .cx
+        .debug_bounds(CONTEXT_MENU_SELECTOR)
+        .expect("context menu renders");
+    let pad = gpui::px(crate::tokens::space::SP_2);
+    assert!(
+        menu_bounds.origin.x >= pad && menu_bounds.origin.y >= pad,
+        "menu respects top/left padding: {menu_bounds:?}"
+    );
+    assert!(
+        menu_bounds.right() <= viewport.width && menu_bounds.bottom() <= viewport.height,
+        "menu stays inside viewport {viewport:?}: {menu_bounds:?}"
+    );
+    harness.press("escape");
+    harness.cx.run_until_parked();
+    assert!(!harness.rendered(CONTEXT_MENU_SELECTOR));
+}
+
+#[test]
+fn escape_closes_context_menu_and_restores_focus_from_focused_terminal() {
+    let mut fixture = Fixture::new(&[(0, Some("running"))]);
+    fixture.v1_tree(0, terminal_nodes());
+    fixture.projects(&[(FIXTURE_PROJECT, "Demo project", "/work/demo", 1.0)]);
+    let mut harness = Harness::new(fixture);
+
+    harness.click("header:placement-0");
+    harness.cx.run_until_parked();
+    assert!(
+        harness
+            .focused_scope()
+            .is_some_and(|s| s.contains("terminal"))
+    );
+    let _ = harness.drain();
+
+    for target in [
+        "tab:tab-1",
+        "session:session-1",
+        "project:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+    ] {
+        let bounds = harness
+            .cx
+            .debug_bounds(target)
+            .unwrap_or_else(|| panic!("{target} is rendered"));
+        harness
+            .cx
+            .simulate_mouse_down(bounds.center(), MouseButton::Right, Modifiers::none());
+        harness.cx.run_until_parked();
+        assert!(harness.rendered(CONTEXT_MENU_SELECTOR));
+        assert_eq!(
+            harness.focused_scope().as_deref(),
+            Some(CONTEXT_MENU_BACKDROP_SELECTOR),
+            "context menu backdrop captures focus for Escape ({target})"
+        );
+
+        harness.press("escape");
+        harness.cx.run_until_parked();
+        assert!(!harness.rendered(CONTEXT_MENU_SELECTOR));
+        assert!(harness.drain().is_empty(), "Escape did not leak ({target})");
+        assert!(
+            harness
+                .focused_scope()
+                .is_some_and(|s| s.contains("terminal")),
+            "closing context menu restores terminal focus ({target}): {:?}",
+            harness.focused_scope()
+        );
+    }
+}
+
+fn files_tools_fixture(row_count: usize) -> Fixture {
+    let mut nodes = vec![
+        node("root", None, Widget::Column { gap: 2, grow: true }),
+        node(
+            "@ext/tools",
+            Some("root"),
+            Widget::Column { gap: 1, grow: true },
+        ),
+        node(
+            "files.header",
+            Some("@ext/tools"),
+            Widget::Row {
+                gap: 2,
+                grow: false,
+            },
+        ),
+        node(
+            "files.title",
+            Some("files.header"),
+            Widget::Text {
+                text: "Files".to_owned(),
+                tone: Tone::Default,
+            },
+        ),
+        node(
+            "files.header.spacer",
+            Some("files.header"),
+            Widget::Row { gap: 0, grow: true },
+        ),
+        node(
+            "files.refresh",
+            Some("files.header"),
+            Widget::Button {
+                label: "Refresh".to_owned(),
+                enabled: true,
+            },
+        ),
+        node(
+            "files.list",
+            Some("@ext/tools"),
+            Widget::Column { gap: 1, grow: true },
+        ),
+    ];
+    for idx in 0..row_count {
+        nodes.push(node(
+            &format!("files.row.{idx}"),
+            Some("files.list"),
+            Widget::Button {
+                label: format!("· file-{idx}.rs"),
+                enabled: true,
+            },
+        ));
+    }
+    let mut fixture = Fixture::new(&[(0, Some("running"))]);
+    fixture.tree(0, nodes);
+    fixture
+}
+
+#[test]
+fn tools_panel_pins_header_bounds_scrolling_list_and_uses_compact_rows() {
+    let mut harness = Harness::new(files_tools_fixture(50));
+
+    let refresh_bounds = harness
+        .cx
+        .debug_bounds("tools:files.refresh")
+        .expect("refresh button renders");
+    let row0_bounds = harness
+        .cx
+        .debug_bounds("tools:files.row.0")
+        .expect("first file row renders");
+    assert_eq!(
+        refresh_bounds.size.height,
+        gpui::px(crate::tokens::row::ROW_SM),
+        "case=refresh-keeps-row-sm"
+    );
+    assert_eq!(
+        row0_bounds.size.height,
+        gpui::px(crate::tokens::row::ROW_XS),
+        "case=file-row-uses-row-xs"
+    );
+    assert!(
+        row0_bounds.origin.y > refresh_bounds.bottom(),
+        "case=header-pinned-above-list: refresh={refresh_bounds:?} row0={row0_bounds:?}"
+    );
+
+    harness.drain();
+    harness.click("tools:files.row.0");
+    assert_eq!(
+        harness.drain(),
+        [ShellInput::Viewer(ViewerInput::new(
+            iid(0),
+            ShellSurface::Tools,
+            "files.row.0",
+            InputEvent::Press,
+        ))]
+    );
+}
+
+#[test]
+fn context_menu_exposes_disabled_items_with_awaiting_worker_rpc_reason() {
+    let mut fixture = ready();
+    fixture.projects(&[(FIXTURE_PROJECT, "Demo project", "/work/demo", 1.0)]);
+    let mut harness = Harness::new(fixture);
+
+    let bounds = harness
+        .cx
+        .debug_bounds("project:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a")
+        .expect("project row renders");
+    harness
+        .cx
+        .simulate_mouse_down(bounds.center(), MouseButton::Right, Modifiers::none());
+    harness.cx.run_until_parked();
+
+    let json = harness.a11y_json();
+    assert!(
+        json.contains("Rename · awaiting worker RPC"),
+        "case=rename-reason aria={json}"
+    );
+    assert!(
+        json.contains("Delete · awaiting worker RPC"),
+        "case=destructive-reason aria={json}"
+    );
 }

@@ -277,7 +277,10 @@ fn tab_bar(session: &SessionFrame, worker: &WorkerId, ui: &mut Ui) -> Stateful<D
         .h(px(row::ROW_MD))
         .bg(color::BG_1)
         .border_b(px(layout::HAIRLINE))
-        .border_color(color::LINE);
+        .border_color(color::LINE)
+        .on_click(ui.cx.listener(|view, _: &ClickEvent, window, cx| {
+            view.restore_focused_terminal(window, cx);
+        }));
     for tab in session.tabs() {
         bar = bar.child(tab_row(tab, worker, ui));
     }
@@ -308,6 +311,7 @@ fn tab_add(session: &SessionFrame, ui: &mut Ui) -> Stateful<Div> {
         .active(|style| style.bg(color::BG_4))
         .on_click(ui.cx.listener(move |view, _: &ClickEvent, _, cx| {
             // Opening the picker is device-local chrome (FR-9).
+            cx.stop_propagation();
             let _delivery = view.emit(open.clone(), cx);
         }))
         .child(body("+", color::FG_MUTED))
@@ -319,13 +323,8 @@ fn tab_row(tab: &TabFrame, worker: &WorkerId, ui: &mut Ui) -> Stateful<Div> {
     let scope = format!("chrome:tab:{}", tab.id());
     let active = tab.active();
     let focus = ui.inputs.tab_stop_handle(&scope, ui.cx);
-    let select = ShellInput::Chrome(ChromeInput::SelectTab {
-        worker: worker.clone(),
-        tab_id: tab.id().to_owned(),
-    });
-    let menu_title = tab.title().to_owned();
     let pane_count = tab.placements().len();
-    div()
+    let row = div()
         .id(element_id(selector.clone()))
         .debug_selector(move || selector)
         .role(Role::Tab)
@@ -348,23 +347,8 @@ fn tab_row(tab: &TabFrame, worker: &WorkerId, ui: &mut Ui) -> Stateful<Div> {
         .when(!active, |row| {
             row.hover(|style| style.bg(color::BG_2))
                 .active(|style| style.bg(color::BG_4))
-        })
-        .on_click(ui.cx.listener(move |view, _: &ClickEvent, _, cx| {
-            let _delivery = view.emit(select.clone(), cx);
-        }))
-        .on_mouse_down(
-            MouseButton::Right,
-            ui.cx.listener(move |view, event: &MouseDownEvent, _, cx| {
-                view.open_context_menu(
-                    ContextMenuTarget::Tab {
-                        title: menu_title.clone(),
-                    },
-                    event.position,
-                    cx,
-                );
-                cx.stop_propagation();
-            }),
-        )
+        });
+    attach_tab_handlers(row, tab, worker, ui)
         .child(glyph(tab_state_glyph(tab)))
         .child(typed(
             tab.title().to_owned(),
@@ -373,6 +357,37 @@ fn tab_row(tab: &TabFrame, worker: &WorkerId, ui: &mut Ui) -> Stateful<Div> {
         ))
         .child(meta(format!("▦{pane_count}")))
         .when(active, |row| row.child(tab_active_mark(tab.id())))
+}
+
+fn attach_tab_handlers(
+    row: Stateful<Div>,
+    tab: &TabFrame,
+    worker: &WorkerId,
+    ui: &mut Ui,
+) -> Stateful<Div> {
+    let select = ShellInput::Chrome(ChromeInput::SelectTab {
+        worker: worker.clone(),
+        tab_id: tab.id().to_owned(),
+    });
+    let menu_title = tab.title().to_owned();
+    row.on_click(ui.cx.listener(move |view, _: &ClickEvent, window, cx| {
+        cx.stop_propagation();
+        let _delivery = view.emit(select.clone(), cx);
+        view.restore_focused_terminal(window, cx);
+    }))
+    .on_mouse_down(
+        MouseButton::Right,
+        ui.cx.listener(move |view, event: &MouseDownEvent, _, cx| {
+            view.open_context_menu(
+                ContextMenuTarget::Tab {
+                    title: menu_title.clone(),
+                },
+                event.position,
+                cx,
+            );
+            cx.stop_propagation();
+        }),
+    )
 }
 
 fn tab_active_mark(tab_id: &str) -> Stateful<Div> {
@@ -441,6 +456,7 @@ fn active_tab_panes(tab: &TabFrame, worker_title: &str, ui: &mut Ui) -> Div {
         )
         .on_click(ui.cx.listener(move |view, _: &ClickEvent, _, cx| {
             // Opening the picker is device-local chrome (FR-9).
+            cx.stop_propagation();
             let _delivery = view.emit(open.clone(), cx);
         }));
         return panes.child(

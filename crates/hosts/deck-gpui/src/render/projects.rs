@@ -75,7 +75,7 @@ pub(crate) fn worker_panel(frame: &ShellFrame, width: f32, ui: &mut Ui) -> Div {
             frame
                 .worker_panel()
                 .iter()
-                .map(|fragment| extension_fragment(fragment, ShellSurface::WorkerPanel, ui)),
+                .map(|fragment| extension_fragment(fragment, ShellSurface::WorkerPanel, false, ui)),
         )
         .child(div().flex_1())
         .child(worker_settings_footer(ui))
