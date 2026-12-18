@@ -514,3 +514,179 @@ fn committed_widget_size_change_reemits_measured_resize() {
     harness.sync();
     assert_eq!(harness.drain(), [expected_resize(bounds)]);
 }
+
+fn terminal_with_tools_nodes() -> Vec<lattice_view_tree::ViewNode> {
+    use crate::fixtures::node;
+    use lattice_view_tree::Widget;
+
+    let mut nodes = vec![node("root", None, Widget::Column { gap: 2, grow: true })];
+    let mut term = terminal_nodes();
+    if let Some(first) = term.first_mut() {
+        first.parent = Some("root".to_owned());
+    }
+    nodes.extend(term);
+    nodes.push(node(
+        "@ext/tools",
+        Some("root"),
+        Widget::Column {
+            gap: 1,
+            grow: false,
+        },
+    ));
+    nodes.push(node(
+        "tool-press",
+        Some("@ext/tools"),
+        Widget::Button {
+            label: "Tool".to_owned(),
+            enabled: true,
+        },
+    ));
+    nodes
+}
+
+fn assert_tools_button_keeps_focus(harness: &mut Harness) {
+    harness.click("tools:tool-press");
+    assert!(
+        harness
+            .focused_scope()
+            .is_some_and(|scope| scope.contains("tool-press")),
+        "clicking tools button moves GPUI focus to tools: {:?}",
+        harness.focused_scope()
+    );
+    let _ = harness.drain();
+    // Unrelated re-renders must not steal keyboard focus away from Tools.
+    harness.sync();
+    assert!(
+        harness
+            .focused_scope()
+            .is_some_and(|scope| scope.contains("tool-press")),
+        "re-render keeps GPUI focus in tools: {:?}",
+        harness.focused_scope()
+    );
+}
+
+fn assert_terminal_focused(harness: &mut Harness) {
+    assert!(
+        harness
+            .focused_scope()
+            .is_some_and(|scope| scope.contains("terminal")),
+        "terminal did not hold GPUI focus: {:?}",
+        harness.focused_scope()
+    );
+}
+
+#[test]
+fn terminal_focus_restores_on_pane_terminal_and_header_clicks_without_stealing_tools_focus() {
+    let mut fixture = Fixture::new(&[(0, Some("running"))]);
+    fixture.v1_tree(0, terminal_with_tools_nodes());
+    let mut harness = Harness::new(fixture);
+    let _ = harness.drain();
+
+    harness.click("header:placement-0");
+    harness.cx.run_until_parked();
+    let _ = harness.drain();
+    assert_terminal_focused(&mut harness);
+
+    // 1. Clicking pane-body padding restores terminal focus without re-emitting FocusPlacement.
+    assert_tools_button_keeps_focus(&mut harness);
+    let pane_bounds = harness
+        .cx
+        .debug_bounds("pane-body:placement-0")
+        .expect("pane-body renders");
+    harness.cx.simulate_click(
+        pane_bounds.origin + point(gpui::px(2.0), gpui::px(2.0)),
+        Modifiers::none(),
+    );
+    harness.cx.run_until_parked();
+    assert_terminal_focused(&mut harness);
+    assert!(harness.drain().is_empty());
+
+    // 2. Clicking inside the terminal body restores terminal focus immediately on mouse down.
+    assert_tools_button_keeps_focus(&mut harness);
+    let position = cell_position(&mut harness);
+    harness
+        .cx
+        .simulate_mouse_down(position, GpuiMouseButton::Left, Modifiers::none());
+    assert_terminal_focused(&mut harness);
+    harness
+        .cx
+        .simulate_mouse_up(position, GpuiMouseButton::Left, Modifiers::none());
+    let _ = harness.drain();
+
+    // 3. Clicking the pane header restores terminal focus even when placement is already focused.
+    assert_tools_button_keeps_focus(&mut harness);
+    harness.click("header:placement-0");
+    assert_terminal_focused(&mut harness);
+    assert!(harness.drain().is_empty());
+
+    harness.cx.simulate_input("a");
+    let expected = key(
+        KeyName::Character("a".to_owned()),
+        false,
+        false,
+        false,
+        false,
+    );
+    assert_eq!(
+        harness.drain(),
+        [viewer(ShellSurface::Main, "terminal", expected)]
+    );
+}
+
+#[test]
+fn terminal_focus_restores_on_tab_bar_and_active_tab_clicks() {
+    let mut fixture = Fixture::new(&[(0, Some("running"))]);
+    fixture.v1_tree(0, terminal_with_tools_nodes());
+    let mut harness = Harness::new(fixture);
+    let _ = harness.drain();
+
+    harness.click("header:placement-0");
+    harness.cx.run_until_parked();
+    let _ = harness.drain();
+    assert_terminal_focused(&mut harness);
+
+    // 1. Clicking empty space on the tab bar restores terminal focus without FocusPlacement.
+    assert_tools_button_keeps_focus(&mut harness);
+    let bar_bounds = harness
+        .cx
+        .debug_bounds("chrome:tab-bar")
+        .expect("tab bar renders");
+    harness.cx.simulate_click(
+        gpui::point(
+            bar_bounds.origin.x + bar_bounds.size.width - gpui::px(8.0),
+            bar_bounds.center().y,
+        ),
+        Modifiers::none(),
+    );
+    harness.cx.run_until_parked();
+    assert_terminal_focused(&mut harness);
+    assert!(
+        harness.drain().is_empty(),
+        "empty tab-bar click must not emit FocusPlacement"
+    );
+
+    // 2. Clicking the active tab restores terminal focus and routes typing to the terminal.
+    assert_tools_button_keeps_focus(&mut harness);
+    harness.click("tab:tab-1");
+    assert_terminal_focused(&mut harness);
+    let emitted = harness.drain();
+    assert!(
+        !emitted.iter().any(|input| matches!(
+            input,
+            ShellInput::Chrome(lattice_deck_model::ChromeInput::FocusPlacement { .. })
+        )),
+        "clicking active tab must not emit FocusPlacement: {emitted:?}"
+    );
+    harness.cx.simulate_input("b");
+    let expected = key(
+        KeyName::Character("b".to_owned()),
+        false,
+        false,
+        false,
+        false,
+    );
+    assert_eq!(
+        harness.drain(),
+        [viewer(ShellSurface::Main, "terminal", expected)]
+    );
+}

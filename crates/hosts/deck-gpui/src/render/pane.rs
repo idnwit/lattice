@@ -68,9 +68,8 @@ pub(crate) fn pane(desc: &PaneDesc, worker_title: &str, ui: &mut Ui) -> Stateful
 
 fn pane_body(desc: &PaneDesc, target: &SurfaceTarget, ui: &mut Ui) -> Stateful<Div> {
     let body_selector = format!("pane-body:{}", desc.id);
-    let focus_body = ShellInput::Chrome(ChromeInput::FocusPlacement {
-        placement_id: desc.id.clone(),
-    });
+    let placement_id = desc.id.clone();
+    let already_focused = desc.focused;
     let content = div()
         .id(element_id(body_selector.clone()))
         .debug_selector(move || body_selector.clone())
@@ -82,11 +81,9 @@ fn pane_body(desc: &PaneDesc, target: &SurfaceTarget, ui: &mut Ui) -> Stateful<D
         .when(desc.dimmed, |content| {
             content.opacity(opacity::DISABLED_OPACITY)
         })
-        .when(!desc.focused, |content| {
-            content.on_click(ui.cx.listener(move |view, _: &ClickEvent, _, cx| {
-                let _delivery = view.emit(focus_body.clone(), cx);
-            }))
-        });
+        .on_click(ui.cx.listener(move |view, _: &ClickEvent, window, cx| {
+            view.focus_placement(&placement_id, already_focused, window, cx);
+        }));
     match &desc.body {
         PaneBody::Tree(nodes) => content.child(pane_surface(nodes, target, ui)),
         PaneBody::Placeholder { title, detail } => content.child(empty_state(title, detail)),
@@ -103,9 +100,7 @@ fn header(
     ui: &mut Ui,
 ) -> Stateful<Div> {
     let selector = format!("header:{id}");
-    let focus = ShellInput::Chrome(ChromeInput::FocusPlacement {
-        placement_id: id.to_owned(),
-    });
+    let placement_id = id.to_owned();
     let title_hue = if focused { color::FG } else { color::FG_MUTED };
     let state_glyph = header
         .state
@@ -127,9 +122,9 @@ fn header(
         .border_b(px(HAIRLINE))
         .border_color(color::LINE)
         .cursor_pointer()
-        .on_click(ui.cx.listener(move |view, _: &ClickEvent, _, cx| {
+        .on_click(ui.cx.listener(move |view, _: &ClickEvent, window, cx| {
             // Focus is device-local chrome; the model accepts or ignores it.
-            let _delivery = view.emit(focus.clone(), cx);
+            view.focus_placement(&placement_id, focused, window, cx);
         }))
         .child(glyph(state_glyph))
         .child(meta(label).text_color(title_hue))

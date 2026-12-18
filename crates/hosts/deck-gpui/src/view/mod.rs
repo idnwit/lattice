@@ -24,7 +24,7 @@ use lattice_workspace::InstanceId;
 
 use crate::render;
 use crate::render::SHELL_SCOPE;
-use crate::render::context_menu::{ContextMenu, ContextMenuTarget};
+use crate::render::context_menu::{CONTEXT_MENU_BACKDROP_SELECTOR, ContextMenu, ContextMenuTarget};
 use crate::render::settings::{SettingsScope, SettingsSection};
 use add_worker::AddWorkerView;
 use app_picker::AppPickerView;
@@ -95,6 +95,7 @@ pub struct DeckView {
     #[cfg(test)]
     pub(crate) confirmed_force_kills: Vec<String>,
     context_menu: Option<ContextMenu>,
+    context_menu_focus_pending: bool,
 }
 
 impl DeckView {
@@ -127,6 +128,7 @@ impl DeckView {
             #[cfg(test)]
             confirmed_force_kills: Vec::new(),
             context_menu: None,
+            context_menu_focus_pending: false,
         }
     }
 
@@ -261,7 +263,7 @@ impl DeckView {
 
     pub(crate) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar_collapsed = !self.sidebar_collapsed;
-        self.context_menu = None;
+        let _ = self.clear_context_menu();
         cx.notify();
     }
 
@@ -280,19 +282,19 @@ impl DeckView {
             Some(SettingsScope::Deck) => None,
             _ => Some(SettingsScope::Deck),
         };
-        self.context_menu = None;
+        let _ = self.clear_context_menu();
         cx.notify();
     }
 
     pub(crate) fn open_worker_settings(&mut self, cx: &mut Context<Self>) {
         self.settings_mode = Some(SettingsScope::Worker);
-        self.context_menu = None;
+        let _ = self.clear_context_menu();
         cx.notify();
     }
 
     pub(crate) fn close_settings(&mut self, cx: &mut Context<Self>) {
         if self.settings_mode.take().is_some() {
-            self.context_menu = None;
+            let _ = self.clear_context_menu();
             cx.notify();
         }
     }
@@ -313,13 +315,23 @@ impl DeckView {
         cx: &mut Context<Self>,
     ) {
         self.context_menu = Some(ContextMenu { target, position });
+        self.context_menu_focus_pending = true;
         cx.notify();
     }
 
     pub(crate) fn close_context_menu(&mut self, cx: &mut Context<Self>) {
-        if self.context_menu.take().is_some() {
+        if self.clear_context_menu() {
             cx.notify();
         }
+    }
+
+    fn clear_context_menu(&mut self) -> bool {
+        if self.context_menu.take().is_some() {
+            self.context_menu_focus_pending = false;
+            self.last_focused_terminal = None;
+            return true;
+        }
+        false
     }
 
     /// Device-local focus scope for tests.
@@ -359,6 +371,16 @@ impl Render for DeckView {
                 cx,
             },
         );
+        if std::mem::take(&mut self.context_menu_focus_pending)
+            && self.context_menu.is_some()
+            && let Some(handle) = self
+                .inputs
+                .focus
+                .get(CONTEXT_MENU_BACKDROP_SELECTOR)
+                .cloned()
+        {
+            handle.focus(window, cx);
+        }
         self.apply_terminal_focus(window, cx);
         self.inputs.retain_seen();
         self.apply_project_create_focus_restore(window, cx);

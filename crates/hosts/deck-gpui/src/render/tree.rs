@@ -2,7 +2,8 @@
 
 use gpui::{
     AnyElement, ClickEvent, Div, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    Role, Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
+    Role, SharedString, Stateful, StatefulInteractiveElement, Styled, div,
+    prelude::FluentBuilder as _, px,
 };
 use lattice_deck_model::{ShellInput, ShellSurface, ViewerInput};
 use lattice_input_events::InputEvent;
@@ -12,7 +13,7 @@ use crate::describe::add_worker::{paste_field_border, paste_field_hover_border};
 use crate::describe::tree::{Axis, NodeDesc, NodeKind};
 use crate::render::Ui;
 use crate::render::button::{ButtonVariant, styled_button_scoped};
-use crate::render::style::{body, element_id, typed};
+use crate::render::style::{body, element_id, focus_row, typed};
 use crate::tokens::{color, layout::HAIRLINE, opacity, radius, row, space, typo};
 use crate::view::InputTarget;
 
@@ -84,31 +85,38 @@ fn surface_with(nodes: &[NodeDesc], target: &SurfaceTarget, ui: &mut Ui, fill: b
         .min_w(px(0.0))
         .min_h(px(0.0))
         .when(fill, |surface| surface.flex_1())
-        .children(nodes.iter().map(|desc| node(desc, target, ui)))
+        .children(nodes.iter().map(|desc| node(desc, target, ui, false)))
 }
 
-fn node(desc: &NodeDesc, target: &SurfaceTarget, ui: &mut Ui) -> AnyElement {
+struct StackProps<'a> {
+    axis: Axis,
+    gap: f32,
+    grow: bool,
+    children: &'a [NodeDesc],
+}
+
+fn node(desc: &NodeDesc, target: &SurfaceTarget, ui: &mut Ui, in_row: bool) -> AnyElement {
     match &desc.kind {
         NodeKind::Stack {
             axis,
             gap,
             grow,
             children,
-        } => div()
-            .flex()
-            .when(*axis == Axis::Horizontal, |stack| {
-                stack.flex_row().items_center()
-            })
-            .when(*axis == Axis::Vertical, |stack| stack.flex_col())
-            .gap(px(*gap))
-            .when(*grow, |stack| stack.flex_grow(1.0).flex_shrink(1.0))
-            .min_w(px(0.0))
-            .min_h(px(0.0))
-            .children(children.iter().map(|child| node(child, target, ui)))
-            .into_any_element(),
+        } => stack_node(
+            desc,
+            StackProps {
+                axis: *axis,
+                gap: *gap,
+                grow: *grow,
+                children,
+            },
+            target,
+            ui,
+            in_row,
+        ),
         NodeKind::Text { text, hue } => typed(text.clone(), typo::BODY, *hue).into_any_element(),
         NodeKind::Button { label, enabled } => {
-            button(desc, label, *enabled, target, ui).into_any_element()
+            button(desc, label, *enabled, target, ui, in_row).into_any_element()
         }
         NodeKind::Input {
             placeholder,
@@ -124,27 +132,162 @@ fn node(desc: &NodeDesc, target: &SurfaceTarget, ui: &mut Ui) -> AnyElement {
     }
 }
 
+fn has_growing_vertical_child(children: &[NodeDesc]) -> bool {
+    children.iter().any(|child| {
+        matches!(
+            &child.kind,
+            NodeKind::Stack {
+                axis: Axis::Vertical,
+                grow: true,
+                ..
+            }
+        )
+    })
+}
+
+fn stack_node(
+    desc: &NodeDesc,
+    props: StackProps<'_>,
+    target: &SurfaceTarget,
+    ui: &mut Ui,
+    in_row: bool,
+) -> AnyElement {
+    let is_panel = matches!(
+        target.surface,
+        ShellSurface::Tools | ShellSurface::WorkerPanel
+    );
+    let full_row = is_panel && props.axis == Axis::Horizontal && !in_row;
+    let tools_vertical = target.surface == ShellSurface::Tools && props.axis == Axis::Vertical;
+    let scroll_tools = tools_vertical && props.grow && !has_growing_vertical_child(props.children);
+    let child_in_row = props.axis == Axis::Horizontal;
+    let stack = div()
+        .flex()
+        .when(props.axis == Axis::Horizontal, |stack| {
+            stack.flex_row().items_center()
+        })
+        .when(props.axis == Axis::Vertical, |stack| stack.flex_col())
+        .when(full_row || tools_vertical, |stack| stack.w_full())
+        .when(full_row, |stack| {
+            stack
+                .px(px(space::SP_2))
+                .pb(px(space::SP_1))
+                .border_b(px(HAIRLINE))
+                .border_color(color::LINE)
+        })
+        .gap(px(props.gap))
+        .when(props.grow, |stack| stack.flex_grow(1.0).flex_shrink(1.0))
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+        .when(tools_vertical && props.grow && !scroll_tools, |stack| {
+            stack.overflow_hidden()
+        })
+        .children(
+            props
+                .children
+                .iter()
+                .map(|child| node(child, target, ui, child_in_row)),
+        );
+    if scroll_tools {
+        stack
+            .id(element_id(target.scope(desc)))
+            .overflow_y_scroll()
+            .into_any_element()
+    } else {
+        stack.into_any_element()
+    }
+}
+
 fn button(
     desc: &NodeDesc,
     label: &str,
     enabled: bool,
     target: &SurfaceTarget,
     ui: &mut Ui,
-) -> impl IntoElement {
+    in_row: bool,
+) -> Stateful<Div> {
     let selector = format!("{}:{}", surface_name(target.surface), desc.key);
     let press = target.input(&desc.key, InputEvent::Press);
+    let scope = target.scope(desc);
     // TBD: patterns.md requires an inline disabled reason beside every
     // disabled control, but vocabulary v0 has no reason field. No text is
     // invented here.
-    let styled = styled_button_scoped(
-        target.scope(desc),
-        selector,
-        label.to_owned(),
-        ButtonVariant::Secondary,
-        row::ROW_SM,
-        enabled,
-        ui,
-    );
+    let styled = match target.surface {
+        ShellSurface::Tools | ShellSurface::WorkerPanel if !in_row => {
+            panel_row_button(scope, selector, label.to_owned(), enabled, ui)
+        }
+        ShellSurface::Tools | ShellSurface::WorkerPanel => styled_button_scoped(
+            scope,
+            selector,
+            label.to_owned(),
+            ButtonVariant::Ghost,
+            row::ROW_SM,
+            enabled,
+            ui,
+        )
+        .px(px(space::SP_2)),
+        _ => styled_button_scoped(
+            scope,
+            selector,
+            label.to_owned(),
+            ButtonVariant::Secondary,
+            row::ROW_SM,
+            enabled,
+            ui,
+        ),
+    };
+    attach_press_click(styled, enabled, press, ui)
+}
+
+fn panel_row_button(
+    scope: impl Into<SharedString>,
+    selector: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    ui: &mut Ui,
+) -> Stateful<Div> {
+    let scope: SharedString = scope.into();
+    let selector: SharedString = selector.into();
+    let label: SharedString = label.into();
+    let focus = ui.inputs.tab_stop_handle(scope.as_ref(), ui.cx);
+    let hue = if enabled {
+        color::FG_TERM
+    } else {
+        color::FG_MUTED
+    };
+    let row_el = div()
+        .id(element_id(scope))
+        .debug_selector(move || selector.to_string())
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_start()
+        .flex_none()
+        .w_full()
+        .min_w(px(0.0))
+        .h(px(row::ROW_XS))
+        .px(px(space::SP_2))
+        .rounded(px(radius::R_3))
+        .child(typed(label, typo::MONO_UI, hue).min_w(px(0.0)).truncate());
+    if enabled {
+        row_el
+            .track_focus(&focus)
+            .focus(focus_row)
+            .cursor_pointer()
+            .hover(|style| style.bg(color::BG_2))
+            .active(|style| style.bg(color::BG_4))
+    } else {
+        row_el.opacity(opacity::DISABLED_OPACITY)
+    }
+}
+
+fn attach_press_click(
+    styled: Stateful<Div>,
+    enabled: bool,
+    press: ShellInput,
+    ui: &mut Ui,
+) -> Stateful<Div> {
     if enabled {
         styled.on_click(ui.cx.listener(move |view, _: &ClickEvent, _, cx| {
             // A refused press has no draft to keep; the model's notice carries it.
