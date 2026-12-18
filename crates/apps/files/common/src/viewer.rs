@@ -13,8 +13,10 @@ pub const KEY_TOOLS: &str = "@ext/tools";
 /// Header row key inside `@ext/tools`.
 pub const KEY_HEADER: &str = "files.header";
 const KEY_TITLE: &str = "files.title";
+const KEY_HEADER_SPACER: &str = "files.header.spacer";
 /// Refresh button key inside header.
 pub const KEY_REFRESH: &str = "files.refresh";
+const KEY_LIST: &str = "files.list";
 pub(crate) const KEY_ERROR: &str = "files.error";
 pub(crate) const KEY_EMPTY: &str = "files.empty";
 const KEY_TRUNCATED: &str = "files.truncated";
@@ -135,7 +137,7 @@ impl ViewerLogic {
         if let Some(error) = self.state.error() {
             nodes.push(node(
                 KEY_ERROR,
-                Some(KEY_TOOLS),
+                Some(KEY_LIST),
                 Widget::Text {
                     text: format!("! {error}"),
                     tone: Tone::Accent,
@@ -146,7 +148,7 @@ impl ViewerLogic {
         if rows.is_empty() && self.state.error().is_none() {
             nodes.push(node(
                 KEY_EMPTY,
-                Some(KEY_TOOLS),
+                Some(KEY_LIST),
                 Widget::Text {
                     text: "Empty project".to_owned(),
                     tone: Tone::Muted,
@@ -157,14 +159,14 @@ impl ViewerLogic {
             let selected = self.state.selected() == Some(row.path.as_str());
             nodes.push(button(
                 &row_key(index),
-                KEY_TOOLS,
+                KEY_LIST,
                 &format_row_label(row, selected),
             ));
         }
         if rows_truncated {
             nodes.push(node(
                 KEY_TRUNCATED,
-                Some(KEY_TOOLS),
+                Some(KEY_LIST),
                 Widget::Text {
                     text: "... truncated".to_owned(),
                     tone: Tone::Muted,
@@ -229,14 +231,15 @@ impl Default for ViewerLogic {
 
 fn format_row_label(row: &VisibleRow, selected: bool) -> String {
     let indent = "  ".repeat(row.depth.min(8));
-    let marker = if selected { "* " } else { "" };
-    let glyph = match (row.kind, row.expanded) {
-        (FsEntryKind::Dir, true) => "▾ ",
-        (FsEntryKind::Dir, false) => "▸ ",
-        (FsEntryKind::Symlink, _) => "@ ",
-        (FsEntryKind::File, _) => "· ",
+    let glyph = match (row.kind, row.expanded, selected) {
+        (FsEntryKind::Dir, true, _) => "▾ ",
+        (FsEntryKind::Dir, false, _) => "▸ ",
+        (FsEntryKind::Symlink, _, true) => "● ",
+        (FsEntryKind::Symlink, _, false) => "@ ",
+        (FsEntryKind::File, _, true) => "● ",
+        (FsEntryKind::File, _, false) => "· ",
     };
-    let full = format!("{indent}{marker}{glyph}{}", row.name);
+    let full = format!("{indent}{glyph}{}", row.name);
     if full.len() <= MAX_WIDGET_PROP_BYTES {
         return full;
     }
@@ -251,10 +254,7 @@ fn header_nodes() -> Vec<ViewNode> {
         node(
             KEY_TOOLS,
             Some(KEY_ROOT),
-            Widget::Column {
-                gap: 1,
-                grow: false,
-            },
+            Widget::Column { gap: 1, grow: true },
         ),
         node(
             KEY_HEADER,
@@ -272,7 +272,17 @@ fn header_nodes() -> Vec<ViewNode> {
                 tone: Tone::Default,
             },
         ),
+        node(
+            KEY_HEADER_SPACER,
+            Some(KEY_HEADER),
+            Widget::Row { gap: 0, grow: true },
+        ),
         button(KEY_REFRESH, KEY_HEADER, "Refresh"),
+        node(
+            KEY_LIST,
+            Some(KEY_TOOLS),
+            Widget::Column { gap: 1, grow: true },
+        ),
     ]
 }
 
