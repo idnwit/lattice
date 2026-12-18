@@ -23,6 +23,7 @@ Abstract: this layer specifies the deck UI generically — chrome regions, works
 | [07-projects.md](07-projects.md) | Project and session tree in the worker panel: content, order, creation dialogs, selection |
 | [08-app-picker.md](08-app-picker.md) | R6 app picker content and creation behavior: host-supplied entries, local test sample, always create, create-then-attach |
 | [09-add-worker.md](09-add-worker.md) | Add-worker surface: first-run and rail entries, paste dialog, result, live application |
+| [10-settings.md](10-settings.md) | Settings tab (`⌘,`), worker settings page, and `no-content` empty state |
 
 ## Dependency rules
 

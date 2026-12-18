@@ -83,4 +83,4 @@ State is shape plus hue plus text, never hue alone. Shapes and hues are tokens o
 
 ## Open questions
 
-- TBD: does stats contribute a compact `workerpanel` fragment, or only a main surface?
+- Option A alignment: the platform-owned Worker card at the top of the worker panel (`docs/design-system/components.md`, `docs/specs/ui/00-frame.md`) owns the compact `cpu` / `mem` / OS summary, while `dev.lattice.stats` provides the detailed worker-mode telemetry view (`@ext/workerpanel` remains optional).

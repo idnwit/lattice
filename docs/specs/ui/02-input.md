@@ -25,7 +25,8 @@ Workspace navigation and region switching:
 | `⌘1–9` | Select workspace slot |
 | `⌘B` | Toggle sidebar region |
 | `⌘,` | Settings |
-| `⌘T` | New tab — conflict pending, see Open questions |
+| `⌘T` | New tab |
+| `⌘⇧T` | New session |
 
 Pane manipulation:
 
