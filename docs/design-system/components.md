@@ -23,7 +23,9 @@ OpenMono Nerd 11px, `bg/2`, 1px `line/strong` border with 2px bottom, `r/3`, pad
 
 ## Input
 
-- Height `row/md`, `bg/1`, 1px `line/strong`, `r/3`. Mono font for machine values (worker name, paths).
+- Height `row/md`, `bg/1`, 1px `line/strong`, `r/3`. Mono font for machine values (worker name, paths). Placeholder text uses `fg/dim`.
+- Caret: 1px `accent` vertical bar rendered inline at the cursor position (at the start of placeholder text when empty, or immediately after the entered text).
+- Multi-line fields (such as the Add worker payload box): wrap text within the field bounds, keep top and bottom padding (`sp/2`), scroll or expand cleanly without clipping lines, and top-align an adjacent primary button.
 - Focus: border becomes `accent`. No glow, no outline.
 - Hover: border `fg/dim` (`tokens.json` › color `fg/dim`).
 - An error border (`state/error`) wins over focus and hover.
@@ -44,8 +46,8 @@ Used for: TTY / Visual, Session / Worker / All.
 
 - Bar height 32, `bg/1`. Tab: mono 12px, padding 0 10–12px, right divider `line`.
 - Active: `bg/3` + `inset 0 2px 0 accent`, text `fg`. Inactive: `fg/muted`.
-- Content: state glyph (busiest pane) + name + `▦n` (pane count, `fg/dim` 10px). File tabs show a type icon (`{}` `♪` `▶` `◎` `¶` `▣`) and `●` when unsaved.
-- Trailing `+` opens the New-tab menu.
+- Content: state glyph (busiest pane) + name + `▦n` (pane count, `fg/dim` 10px) + close button (`×`) on hover/focus. File tabs show a type icon (`{}` `♪` `▶` `◎` `¶` `▣`) and `●` when unsaved.
+- Trailing `+` sits immediately after the last tab (not pinned to the far-right edge) and opens the App picker (`08-app-picker.md`) or New-tab menu.
 
 ## Tool tabs (right panel)
 
@@ -107,7 +109,8 @@ Result rows 30px: label · group (`pane`, `worker`, `agent`) · chord. Selected 
 ## Context menu
 
 Overlay style as palette. Items 28px with optional icon and chord. Section heads use `label`. Separators `line`.
-A destructive item (`Force kill`) sits last, after a separator. It uses `danger/bg`, `danger/border`, `error` text, and the error square. On mobile the items open as a bottom sheet of 48px rows. The destructive row uses the danger button style.
+Tab, session, and project rows expose utility actions via context menu (or inline menu button): `Rename`, and `Close` / `Delete` (or `Kill session`).
+A destructive item (`Force kill` / `Kill session`) sits last, after a separator. It uses `danger/bg`, `danger/border`, `error` text, and the error square. On mobile the items open as a bottom sheet of 48px rows. The destructive row uses the danger button style.
 
 ## Toast
 

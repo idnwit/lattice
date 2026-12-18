@@ -19,7 +19,7 @@ The user creates three kinds of objects: sessions, tabs, and panes. What a pane 
 The project and session tree that sessions are created from lives in `07-projects.md`; the R6 picker content lives in `08-app-picker.md`.
 
 - WS-5: `+ Session` in the tree of `07-projects.md` creates a session inside its project.
-- WS-6: `+` in the tab bar opens the app picker of [08-app-picker.md](08-app-picker.md) targeting a new tab in the selected session.
+- WS-6: `+` in the tab bar sits immediately after the last tab (never pinned to the far-right edge) and opens the app picker of [08-app-picker.md](08-app-picker.md) targeting a new tab in the selected session.
 - WS-7: `+` in a pane switcher opens an app picker.
 - WS-8: Choosing an entry sends the create or attach intent of its instance mode, and the tab or pane appears only when confirmed.
 - WS-9: A pane with no content shows the empty state and an `Open in this pane` action that opens the app picker for that tab.

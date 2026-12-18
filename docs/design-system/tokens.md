@@ -100,7 +100,7 @@ Modified setting: no state hue. A 2px `fg/muted` left bar and the text `modified
 ## Elevation and focus
 
 - No shadows in-window. Elevation = one step lighter surface + 1px `line/strong`.
-- Overlays only (palette, menus, sheets): `0 8px 24px #000a`.
+- Overlays only (palette, menus, sheets): `0 8px 24px #000a`, over a `scrim` (`#00000088`) backdrop.
 - Focused pane: 1px inset `accent` ring. The only thing that glows.
 - Active tab: `bg/3` + 2px `accent` top. Active tool tab: 2px `accent` bottom. Active row: 2px `accent` left.
 
@@ -112,6 +112,8 @@ Modified setting: no state hue. A 2px `fg/muted` left bar and the text `modified
 | Split / resize | 120ms |
 | Sheets | 200ms |
 | Terminal content | 0 — nothing animates inside a terminal |
+
+Layout constants (`layout` in `tokens.json`): `hairline` 1px · `dialog/width` 480px · `panel/worker` 224px · `panel/tools` 280px.
 
 ## Icons
 
