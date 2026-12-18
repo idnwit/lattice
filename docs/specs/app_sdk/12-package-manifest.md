@@ -107,4 +107,4 @@ flowchart LR
 
 ## Open questions
 - TBD: when the TOML omits `runner`, does the build step write `wasm` or refuse the manifest?
-- TBD: which manifest fields does a later version add for key-value and ports capabilities?
+- TBD: which manifest fields does a later version add for key-value, ports, and effects capabilities?

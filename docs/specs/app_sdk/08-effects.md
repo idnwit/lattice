@@ -1,7 +1,7 @@
 # Effects
 Status: draft
 Owns: the viewer-facing transient-effects contract on the viewing deck, including the 1.1.0 host-call envelope.
-Abstract: effects are fire-and-forget actions a viewer invokes on the deck it runs on. Effects are not state, so they never appear in the view tree and never synchronize, and one contract owns every method so future effects add rows rather than contracts. Viewers require explicit manifest capability declarations for effects; ungranted imports fail instantiation.
+Abstract: effects are fire-and-forget actions a viewer invokes on the deck it runs on. Effects are not state, so they never appear in the view tree and never synchronize, and one contract owns every method so future effects add rows rather than contracts. Built-in trusted viewers at `api >= 1.1.0` receive the effects interface until a manifest capability schema lands; ungranted imports fail instantiation.
 
 ```mermaid
 flowchart LR
@@ -26,7 +26,7 @@ flowchart LR
 - EF-7: The deck host owns consent prompts, rate limits, and presentation for every method.
 - EF-25: A granted 1.1.0 viewer imports `effects-host.effect(method: string, payload: list<u8>) -> result<_, string>`, accepts only the methods and payloads above, returns `ok` for an accepted invocation, and returns an error string without effect for an unknown method or malformed payload.
 - EF-26: Effect payload bytes encode as canonical postcard per RPC-35 of [../core/03-rpc.md](../core/03-rpc.md) and are at most `MAX_EFFECT_PAYLOAD_BYTES`; an over-bound payload returns an error with no effect.
-- EF-27: The deck grants the effects interface only to built-in trusted packages declaring the effects capability per WR-68 of [15-wasm-runtime.md](15-wasm-runtime.md), and an ungranted or 1.0.0 import fails instantiation per WR-19 and WA-22.
+- EF-27: The deck grants the effects interface only to built-in trusted packages at `api >= 1.1.0` per WR-68 of [15-wasm-runtime.md](15-wasm-runtime.md) until a manifest `effects` capability schema lands, and an ungranted or 1.0.0 import fails instantiation per WR-19 and WA-22.
 - EF-28: The host dispatches accepted effect calls in call order without returning OS outcomes, and a viewer calls effects only from `handle`; `render` invokes no effect per WR-62.
 - EF-29: In R9 the deck paste chord reads the deck clipboard and sends a terminal paste intent, and terminal copy selection is deferred until after R9.
 
@@ -76,3 +76,4 @@ flowchart LR
 - TBD: how does a project-relative path resolve when the project root is not mounted on the viewing deck?
 - TBD: how does a runner event reach decks that do not view the instance?
 - TBD: when does terminal copy selection invoke `write_clipboard`, and what selection boundaries apply?
+- TBD: what manifest `effects` capability schema gates `effects-host` once 1.x extends `[[capabilities]]` beyond `fs`/`net`?

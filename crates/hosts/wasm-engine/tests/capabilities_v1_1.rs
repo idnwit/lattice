@@ -525,7 +525,11 @@ fn viewer_v1_1_ungranted_or_wrong_world_imports_reject_fail_closed() {
     for grants in [
         ViewerGrants::none(),
         ViewerGrants::none().settings(),
+        ViewerGrants::none().effects(),
         ViewerGrants::none().query(),
+        ViewerGrants::none().settings().effects(),
+        ViewerGrants::none().settings().query(),
+        ViewerGrants::none().effects().query(),
     ] {
         let error = engine
             .compile_viewer_v1_1(ADDITIVE_VIEWER, grants)
@@ -1077,17 +1081,40 @@ fn wr_68_manifest_derived_grants_enforce_trust_api_and_spawn_rules() {
     assert!(!RunnerGrants::from_version(PackageVersion::new(1, 0, 0), 1, true).allows_process());
     assert!(RunnerGrants::from_version(PackageVersion::new(1, 1, 0), 1, true).allows_process());
     assert_eq!(
-        ViewerGrants::from_manifest(1, 0, true),
+        ViewerGrants::from_manifest(1, 0, 1, 1, true),
         ViewerGrants::none()
     );
     assert_eq!(
-        ViewerGrants::from_manifest(1, 1, false),
+        ViewerGrants::from_manifest(1, 1, 1, 1, false),
         ViewerGrants::none()
     );
-    assert_eq!(ViewerGrants::from_manifest(1, 1, true), ViewerGrants::all());
     assert_eq!(
-        ViewerGrants::from_version(PackageVersion::new(1, 2, 0), true),
+        ViewerGrants::from_manifest(2, 0, 1, 1, true),
+        ViewerGrants::none()
+    );
+    assert_eq!(
+        ViewerGrants::from_manifest(1, 1, 0, 0, true),
+        ViewerGrants::none().effects()
+    );
+    assert_eq!(
+        ViewerGrants::from_manifest(1, 1, 1, 0, true),
+        ViewerGrants::none().settings().effects()
+    );
+    assert_eq!(
+        ViewerGrants::from_manifest(1, 1, 0, 1, true),
+        ViewerGrants::none().effects().query()
+    );
+    assert_eq!(
+        ViewerGrants::from_manifest(1, 1, 1, 1, true),
         ViewerGrants::all()
+    );
+    assert_eq!(
+        ViewerGrants::from_version(PackageVersion::new(1, 2, 0), 1, 1, true),
+        ViewerGrants::all()
+    );
+    assert_eq!(
+        ViewerGrants::from_version(PackageVersion::new(1, 2, 0), 1, 0, true),
+        ViewerGrants::none().settings().effects()
     );
 }
 

@@ -434,18 +434,39 @@ impl ViewerGrants {
 
     /// Derives viewer grants from manifest facts under WR-68 and EF-27.
     ///
-    /// All three viewer interfaces are granted only to a built-in trusted
-    /// manifest at `api` `1.1.0` or newer within major 1.
-    pub const fn from_manifest(api_major: u64, api_minor: u64, built_in_trusted: bool) -> Self {
-        if built_in_trusted && api_major == 1 && api_minor >= 1 {
-            Self::all()
-        } else {
-            Self::none()
+    /// For a built-in trusted manifest at `api` `1.1.0` or newer within major 1,
+    /// `settings-host` is granted only when `settings_decls > 0`, `query-host`
+    /// is granted only when `queries > 0`, and `effects-host` is granted until
+    /// a manifest `effects` capability schema lands.
+    pub const fn from_manifest(
+        api_major: u64,
+        api_minor: u64,
+        settings_decls: usize,
+        queries: usize,
+        built_in_trusted: bool,
+    ) -> Self {
+        let v1_1 = built_in_trusted && api_major == 1 && api_minor >= 1;
+        Self {
+            settings: v1_1 && settings_decls > 0,
+            effects: v1_1,
+            query: v1_1 && queries > 0,
         }
     }
 
-    /// Derives grants from a [`PackageVersion`] under WR-68.
-    pub const fn from_version(api: PackageVersion, built_in_trusted: bool) -> Self {
-        Self::from_manifest(api.major(), api.minor(), built_in_trusted)
+    /// Derives grants from a [`PackageVersion`] and manifest facts under
+    /// WR-68 and EF-27.
+    pub const fn from_version(
+        api: PackageVersion,
+        settings_decls: usize,
+        queries: usize,
+        built_in_trusted: bool,
+    ) -> Self {
+        Self::from_manifest(
+            api.major(),
+            api.minor(),
+            settings_decls,
+            queries,
+            built_in_trusted,
+        )
     }
 }

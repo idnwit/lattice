@@ -1328,7 +1328,10 @@ fn compile_additive_viewer() -> lattice_wasm_engine::CompiledViewerV1_1 {
 
     WasmEngine::new(EngineLimits::default())
         .expect("engine")
-        .compile_viewer_v1_1(ADDITIVE_VIEWER, ViewerGrants::from_manifest(1, 1, true))
+        .compile_viewer_v1_1(
+            ADDITIVE_VIEWER,
+            ViewerGrants::from_manifest(1, 1, 1, 1, true),
+        )
         .expect("1.1 viewer compiles with manifest-derived grants")
 }
 
