@@ -10,6 +10,10 @@ use lattice_deck_session::{
     AppSchema, CompileViewer, DeckPackages, FetchTimer, SendViewerFactory, ViewerPackages,
 };
 use lattice_demo_package::{APP_ID, PACKAGE_BYTES, SCHEMA_VERSION, demo_registry};
+use lattice_files_package::{
+    APP_ID as FILES_APP_ID, PACKAGE_BYTES as FILES_PACKAGE_BYTES,
+    SCHEMA_VERSION as FILES_SCHEMA_VERSION, files_registry,
+};
 use lattice_reliable_contract::ReliableConn;
 use lattice_rpc::MethodRouter;
 use lattice_terminal_package::{
@@ -105,7 +109,8 @@ where
     });
     let demo = Package::decode(PACKAGE_BYTES)?;
     let terminal = Package::decode(TERMINAL_PACKAGE_BYTES)?;
-    let mut embedded_packages = vec![&demo, &terminal];
+    let files = Package::decode(FILES_PACKAGE_BYTES)?;
+    let mut embedded_packages = vec![&demo, &terminal, &files];
     #[cfg(feature = "test-apps")]
     let sample = Package::decode(lattice_sample_package::PACKAGE_BYTES)?;
     #[cfg(feature = "test-apps")]
@@ -114,6 +119,11 @@ where
     let mut methods = MethodRouter::new();
     embedded.register(&mut methods);
     let mut viewers = ViewerPackages::new(compile, timer, embedded);
+    register_schemas(&mut viewers);
+    Ok((viewers, Rc::new(methods)))
+}
+
+fn register_schemas(viewers: &mut ViewerPackages) {
     viewers.register_schema(
         APP_ID,
         AppSchema {
@@ -128,6 +138,13 @@ where
             registry: terminal_registry,
         },
     );
+    viewers.register_schema(
+        FILES_APP_ID,
+        AppSchema {
+            schema_version: FILES_SCHEMA_VERSION,
+            registry: files_registry,
+        },
+    );
     #[cfg(feature = "test-apps")]
     viewers.register_schema(
         lattice_sample_package::APP_ID,
@@ -136,7 +153,6 @@ where
             registry: lattice_sync_state::Registry::new,
         },
     );
-    Ok((viewers, Rc::new(methods)))
 }
 
 #[cfg(test)]

@@ -253,6 +253,13 @@ where
                 registry: demo_registry,
             },
         );
+        runtime.register_schema(
+            lattice_files_package::APP_ID,
+            StateSchema {
+                schema_version: lattice_files_package::SCHEMA_VERSION,
+                registry: lattice_files_package::files_registry,
+            },
+        );
         let mut methods = MethodRouter::new();
         runtime.register(&mut methods, deck);
         let (incoming_tx, incoming) = mpsc::channel(INCOMING_QUEUE_LEN);
