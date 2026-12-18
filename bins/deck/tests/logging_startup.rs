@@ -178,17 +178,36 @@ fn a_non_directory_log_path_is_a_deck_io_startup_failure() -> TestResult {
 
 #[test]
 fn help_and_version_exit_zero_with_stdout() -> TestResult {
+    // DK-21 / IU-13 / IU-18: `--version` exits 0 with a single line on stdout
+    // containing two whitespace-separated fields: `lattice-deck <build version>`.
     let version = Command::new(BIN).arg("--version").output()?;
-    assert!(version.status.success(), "case=version_exit");
+    assert_eq!(version.status.code(), Some(0), "case=version_exit");
+    let version_stdout = std::str::from_utf8(&version.stdout)?;
+    assert_eq!(version_stdout.lines().count(), 1, "case=DK-21_single_line");
+    let version_line = version_stdout
+        .strip_suffix('\n')
+        .expect("case=DK-21_trailing_lf");
+    let fields: Vec<&str> = version_line.split_whitespace().collect();
     assert_eq!(
-        String::from_utf8_lossy(&version.stdout),
+        fields.len(),
+        2,
+        "case=DK-21_IU-13_two_fields stdout={version_stdout:?}"
+    );
+    assert_eq!(fields[0], "lattice-deck", "case=DK-21_package");
+    assert_eq!(
+        fields[1],
+        env!("CARGO_PKG_VERSION"),
+        "case=IU-13_build_version"
+    );
+    assert_eq!(
+        version_stdout,
         format!("lattice-deck {}\n", env!("CARGO_PKG_VERSION")),
         "case=version_stdout"
     );
     assert!(version.stderr.is_empty(), "case=version_stderr");
 
     let help = Command::new(BIN).arg("--help").output()?;
-    assert!(help.status.success(), "case=help_exit");
+    assert_eq!(help.status.code(), Some(0), "case=help_exit");
     assert!(
         String::from_utf8_lossy(&help.stdout).contains("--data-dir"),
         "case=help_stdout"

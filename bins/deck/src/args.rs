@@ -133,12 +133,20 @@ mod tests {
 
     #[test]
     fn help_and_version_return_display_output() {
+        let Invocation::Display(version) = parse_strs(&["--version"]).expect("version") else {
+            panic!("case=version_variant");
+        };
+        assert_eq!(version.lines().count(), 1, "case=DK-21_single_line");
+        let line = version.strip_suffix('\n').expect("case=DK-21_trailing_lf");
+        let fields: Vec<&str> = line.split_whitespace().collect();
         assert_eq!(
-            parse_strs(&["--version"]),
-            Ok(Invocation::Display(format!(
-                "lattice-deck {}\n",
-                env!("CARGO_PKG_VERSION")
-            ))),
+            fields,
+            ["lattice-deck", env!("CARGO_PKG_VERSION")],
+            "case=DK-21_IU-13_two_fields"
+        );
+        assert_eq!(
+            version,
+            format!("lattice-deck {}\n", env!("CARGO_PKG_VERSION")),
             "case=version"
         );
         let Invocation::Display(help) = parse_strs(&["--help"]).expect("help") else {
