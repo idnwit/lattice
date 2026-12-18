@@ -3543,6 +3543,8 @@ dependencies = [
  "lattice-deck-session",
  "lattice-demo-common",
  "lattice-demo-package",
+ "lattice-files-common",
+ "lattice-files-package",
  "lattice-input-events",
  "lattice-link-contract",
  "lattice-package-cache",
@@ -3614,6 +3616,7 @@ dependencies = [
  "lattice-deck-session",
  "lattice-demo-common",
  "lattice-demo-package",
+ "lattice-files-package",
  "lattice-identity",
  "lattice-input-events",
  "lattice-link-contract",
@@ -3751,6 +3754,45 @@ version = "0.1.0"
 dependencies = [
  "lattice-app-guest",
  "lattice-demo-common",
+]
+
+[[package]]
+name = "lattice-files-common"
+version = "0.1.0"
+dependencies = [
+ "lattice-input-events",
+ "lattice-sync-state",
+ "lattice-view-tree",
+ "lattice-wasm-runtime",
+ "postcard",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "lattice-files-package"
+version = "0.1.0"
+dependencies = [
+ "lattice-app-package",
+ "lattice-app-package-build",
+ "lattice-files-common",
+ "lattice-wasm-engine",
+]
+
+[[package]]
+name = "lattice-files-runner"
+version = "0.1.0"
+dependencies = [
+ "lattice-app-guest",
+ "lattice-files-common",
+]
+
+[[package]]
+name = "lattice-files-viewer"
+version = "0.1.0"
+dependencies = [
+ "lattice-app-guest",
+ "lattice-files-common",
 ]
 
 [[package]]
@@ -4278,6 +4320,7 @@ dependencies = [
  "lattice-app-runtime",
  "lattice-deck-session",
  "lattice-demo-package",
+ "lattice-files-package",
  "lattice-link-contract",
  "lattice-log",
  "lattice-node",

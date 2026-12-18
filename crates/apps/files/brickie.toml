@@ -1,0 +1,80 @@
+exports = ["package", "common"]
+[[brick]]
+name = "common"
+members = ["path:common/"]
+desc = "Pure files manager state, path validation, runner logic, and viewer logic"
+
+[[brick]]
+name = "runner"
+members = ["path:runner/"]
+desc = "WASM runner world guest for the built-in files manager app"
+
+[[brick]]
+name = "viewer"
+members = ["path:viewer/"]
+desc = "WASM viewer world guest for the built-in files manager app"
+
+[[brick]]
+name = "package"
+members = ["path:package/"]
+desc = "Committed files manager components, manifest, and canonical package"
+
+[[rule]]
+from = "runner"
+to = "common"
+kinds = ["uses"]
+reason = "runner guest delegates files behavior to pure common logic"
+
+[[rule]]
+from = "viewer"
+to = "common"
+kinds = ["uses"]
+reason = "viewer guest delegates rendering and input mapping to pure common logic"
+
+[[rule]]
+from = "package"
+to = "common"
+kinds = ["reexports"]
+reason = "package re-exports the files state registry hosts need"
+
+[[rule]]
+from = "runner"
+to = "common"
+kinds = ["implements"]
+reason = "runner guest implements FsPort via fs-host"
+
+[[rule]]
+from = "package"
+to = "common"
+kinds = ["uses"]
+reason = "package uses SCHEMA_VERSION and package tests use FILES_TYPE_NAME"
+
+[[link]]
+from = "runner"
+to = "common"
+kinds = ["uses"]
+reason = "runner guest calls lattice-files-common"
+
+[[link]]
+from = "viewer"
+to = "common"
+kinds = ["uses"]
+reason = "viewer guest calls lattice-files-common"
+
+[[link]]
+from = "package"
+to = "common"
+kinds = ["reexports"]
+reason = "package re-exports lattice-files-common files_registry"
+
+[[link]]
+from = "runner"
+to = "common"
+kinds = ["implements"]
+reason = "GuestFs implements FsPort"
+
+[[link]]
+from = "package"
+to = "common"
+kinds = ["uses"]
+reason = "package reads SCHEMA_VERSION and tests check FILES_TYPE_NAME"

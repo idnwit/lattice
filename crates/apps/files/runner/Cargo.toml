@@ -1,0 +1,19 @@
+[package]
+name = "lattice-files-runner"
+description = "WASM runner-world guest for the built-in files manager app"
+readme = "README.md"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+lattice-app-guest = { workspace = true, features = ["v1_2"] }
+lattice-files-common.workspace = true
+
+[lints]
+workspace = true
