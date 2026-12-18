@@ -140,7 +140,7 @@ fn close_chip(ui: &mut Ui) -> Stateful<Div> {
         .id(element_id(CLOSE_SCOPE))
         .debug_selector(|| CLOSE_SCOPE.to_string())
         .role(Role::Button)
-        .aria_label("Cancel")
+        .aria_label("Close")
         .track_focus(&focus)
         .focus(focus_ring)
         .flex_none()

@@ -1116,6 +1116,10 @@ fn wr_68_manifest_derived_grants_enforce_trust_api_and_spawn_rules() {
         ViewerGrants::from_version(PackageVersion::new(1, 2, 0), 1, 0, true),
         ViewerGrants::none().settings().effects()
     );
+    assert_eq!(
+        ViewerGrants::from_version(PackageVersion::new(1, 4, 0), 1, 1, true),
+        ViewerGrants::none().settings().query()
+    );
 }
 
 #[test]

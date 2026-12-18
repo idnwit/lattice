@@ -90,15 +90,22 @@ impl AppHost {
                     self.mark_reconnect_failed(&key);
                     outcome.failed = outcome.failed.saturating_add(1);
                 }
-                ReconnectStep::DaemonUnavailable => return ReconnectInstances::DaemonUnavailable,
+                ReconnectStep::DaemonUnavailable => {
+                    self.commit_directory_on_failures(outcome.failed);
+                    return ReconnectInstances::DaemonUnavailable;
+                }
             }
         }
-        if outcome.failed > 0
+        self.commit_directory_on_failures(outcome.failed);
+        ReconnectInstances::Completed(outcome)
+    }
+
+    fn commit_directory_on_failures(&mut self, failed: usize) {
+        if failed > 0
             && let Err(error) = self.commit_directory()
         {
             self.directory_error = Some(error);
         }
-        ReconnectInstances::Completed(outcome)
     }
 
     fn reconnect_one_instance(&mut self, iid: &str, recovery: &ProcessRecovery) -> ReconnectStep {
