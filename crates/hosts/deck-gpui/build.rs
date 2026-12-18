@@ -38,6 +38,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &json,
         "f32",
     )?;
+    numbers(
+        &mut out,
+        "layout",
+        "Layout dimensions, in points.",
+        &json,
+        "f32",
+    )?;
     numbers(&mut out, "radius", "Corner radii, in points.", &json, "f32")?;
     opacities(&mut out, &json)?;
     numbers(
@@ -114,7 +121,7 @@ fn colors(
             out,
             "    /// `{key}`: {usage}.\n    pub const {}: Rgba = {};",
             ident(key),
-            hex(value)?
+            hex_rgba(value)?
         )?;
     }
     writeln!(out, "}}")?;

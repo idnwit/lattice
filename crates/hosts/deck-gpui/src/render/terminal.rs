@@ -16,9 +16,9 @@ use lattice_view_tree::CursorShape;
 use crate::describe::terminal::{Attrs, CellDesc, CursorDesc, LinesDesc, TerminalDesc};
 use crate::describe::tree::NodeDesc;
 use crate::render::Ui;
-use crate::render::style::{HAIRLINE, element_id};
+use crate::render::style::element_id;
 use crate::render::tree::{SurfaceTarget, surface_name};
-use crate::tokens::{color, font, typo};
+use crate::tokens::{color, font, layout::HAIRLINE, typo};
 use crate::view::terminal_state::{CellCount, TerminalInputTarget, TerminalMeasurement};
 
 // TBD: tokens.json has no terminal bold weight; standard CSS bold is 700.

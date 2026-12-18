@@ -18,14 +18,11 @@ use crate::describe::app_picker::{
 use crate::render::Ui;
 use crate::render::pane::empty_state;
 use crate::render::style::{
-    HAIRLINE, element_id, focus_ring, glyph, hrow, meta, overlay_scrim, overlay_shadow, typed,
+    element_id, focus_ring, glyph, hrow, meta, overlay_scrim, overlay_shadow, typed,
 };
-use crate::tokens::{color, radius, row, space, state, typo};
+use crate::tokens::{color, layout, radius, row, space, state, typo};
 
-// TBD: the dialog width comes from patterns.md (480pt) but is no token; it
-// stays local here like the other dialogs.
-/// Picker dialog width in points.
-const DIALOG_WIDTH: f32 = 480.0;
+const HAIRLINE: f32 = layout::HAIRLINE;
 // TBD: components.md › Key / chord specifies 1×6px padding and a 2px bottom
 // border; neither has a tokens.json width token.
 /// Horizontal kbd chip padding in points.
@@ -92,7 +89,7 @@ fn dialog_shell(dialog: &AppPickerDialogFrame, ui: &mut Ui) -> Div {
         .flex()
         .flex_col()
         .flex_none()
-        .w(px(DIALOG_WIDTH))
+        .w(px(layout::DIALOG_WIDTH))
         .bg(color::BG_1)
         .border(px(HAIRLINE))
         .border_color(color::LINE_STRONG)
@@ -180,6 +177,9 @@ fn entry_row(entry: &EntryDesc, pending: bool, ui: &mut Ui) -> Stateful<Div> {
     } else {
         (entry.name.clone(), entry.meta.clone())
     };
+    let scope = entry_scope(&entry.app);
+    let focus = ui.inputs.tab_stop_handle(&scope, ui.cx);
+    let selected = !pending && focus.is_focused(ui.window);
     let base = div()
         .id(element_id(selector.clone()))
         .debug_selector(move || selector.clone())
@@ -194,8 +194,12 @@ fn entry_row(entry: &EntryDesc, pending: bool, ui: &mut Ui) -> Stateful<Div> {
         .py(px(space::SP_2))
         .rounded(px(radius::R_3))
         .border(px(HAIRLINE))
-        .border_color(color::LINE)
-        .bg(color::BG_2)
+        .border_color(if selected {
+            color::LINE_STRONG
+        } else {
+            color::LINE
+        })
+        .bg(if selected { color::BG_3 } else { color::BG_2 })
         .child(typed(entry.name.clone(), typo::MONO_UI, color::FG))
         .child(meta(entry.meta.clone()));
     if pending {
@@ -204,8 +208,6 @@ fn entry_row(entry: &EntryDesc, pending: bool, ui: &mut Ui) -> Stateful<Div> {
             .border_color(color::LINE_SUBTLE)
             .child(meta(format!("{} · {CREATING_COPY}", entry.name)));
     }
-    let scope = entry_scope(&entry.app);
-    let focus = ui.inputs.tab_stop_handle(&scope, ui.cx);
     let submit = ShellInput::Chrome(ChromeInput::SubmitAppPickerEntry {
         app: entry.app.clone(),
     });

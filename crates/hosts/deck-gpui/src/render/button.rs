@@ -6,8 +6,8 @@ use gpui::{
 };
 
 use crate::render::Ui;
-use crate::render::style::{HAIRLINE, body_weight, element_id, focus_ring};
-use crate::tokens::{color, opacity, radius, space, typo};
+use crate::render::style::{body_weight, element_id, focus_ring};
+use crate::tokens::{color, layout::HAIRLINE, opacity, radius, space, typo};
 
 // TBD: components.md fixes label weights at 600 (primary) and 500 (secondary),
 // but tokens.json has no weight tokens besides the type styles. Keep these

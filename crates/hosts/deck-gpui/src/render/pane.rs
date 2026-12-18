@@ -11,9 +11,9 @@ use crate::describe::notice::NoticeDesc;
 use crate::describe::pane::{HeaderDesc, PaneBody, PaneBorder, PaneDesc};
 use crate::render::Ui;
 use crate::render::button::{ButtonVariant, styled_button};
-use crate::render::style::{HAIRLINE, body, element_id, glyph, hrow, meta};
+use crate::render::style::{body, element_id, glyph, hrow, meta};
 use crate::render::tree::{SurfaceTarget, pane_surface, surface_name};
-use crate::tokens::{color, focus, opacity, radius, row, space};
+use crate::tokens::{color, focus, layout::HAIRLINE, opacity, radius, row, space};
 
 /// One pane: state border, inset focus ring, header, notice, and content.
 ///

@@ -5,14 +5,10 @@ use gpui::{
     Styled, div, px,
 };
 
+use lattice_deck_model::{LinkPath, LinkState};
+
 use crate::describe::glyph::{Glyph, GlyphShape};
 use crate::tokens::{TypeStyle, color, focus, icon, shadow, space, typo};
-
-// TBD: tokens.json has no hairline border width token, although
-// docs/design-system/tokens.md and components.md specify 1px borders
-// everywhere. Add one through the design-change process; do not invent it here.
-/// Hairline divider width, in points.
-pub(crate) const HAIRLINE: f32 = 1.0;
 
 /// Text in a generated type style.
 ///
@@ -60,6 +56,26 @@ pub(crate) fn label(value: impl Into<SharedString>) -> Div {
     typed(value, typo::LABEL, color::FG_MUTED)
 }
 
+/// Link path + latency copy for Worker card and Settings link chip.
+pub(crate) fn link_latency_label(link: &LinkState) -> String {
+    match link {
+        LinkState::Connected { path, rtt_ms } => {
+            let kind = match path {
+                LinkPath::Direct => "direct",
+                LinkPath::Relay { .. } => "relay",
+            };
+            format!("{kind} · {rtt_ms}ms")
+        }
+        LinkState::Stalled { path } => match path {
+            LinkPath::Direct => "stalled · direct".to_owned(),
+            LinkPath::Relay { .. } => "stalled · relay".to_owned(),
+        },
+        LinkState::Connecting => "connecting".to_owned(),
+        LinkState::Offline { .. } => "offline".to_owned(),
+        LinkState::Asleep => "asleep".to_owned(),
+    }
+}
+
 /// Horizontal centered row.
 pub(crate) fn hrow(gap: f32) -> Div {
     div().flex().flex_row().items_center().gap(px(gap))
@@ -94,9 +110,9 @@ pub(crate) fn overlay_shadow() -> Vec<BoxShadow> {
     ]
 }
 
-/// Backdrop scrim color for modal overlays, derived from `shadow.overlay`.
+/// Backdrop scrim color for modal overlays (`color.scrim` in `tokens.json`).
 pub(crate) fn overlay_scrim() -> Rgba {
-    shadow::OVERLAY.color
+    color::SCRIM
 }
 
 /// `focus/tab` mark: `inset 0 {focus::TAB_WIDTH}px 0 {accent}`.

@@ -20,15 +20,11 @@ use crate::describe::project_create::{
 use crate::render::Ui;
 use crate::render::button::{ButtonVariant, styled_button};
 use crate::render::style::{
-    HAIRLINE, body, element_id, focus_ring, glyph, hrow, label, meta, overlay_scrim,
-    overlay_shadow, typed,
+    body, element_id, focus_ring, glyph, hrow, label, meta, overlay_scrim, overlay_shadow, typed,
 };
-use crate::tokens::{color, radius, row, space, state, typo};
+use crate::tokens::{color, layout, radius, row, space, state, typo};
 
-// TBD: the dialog width comes from patterns.md (480pt) but is no token; it
-// stays local here like the add-worker dialog and panel widths.
-/// Create-project dialog width in points.
-const DIALOG_WIDTH: f32 = 480.0;
+const HAIRLINE: f32 = layout::HAIRLINE;
 
 // TBD: components.md › Key / chord specifies 1×6px padding and a 2px bottom
 // border; neither has a tokens.json width token.
@@ -103,7 +99,7 @@ fn dialog_shell(dialog: &ProjectCreateDialogFrame, ui: &mut Ui) -> Div {
         .flex()
         .flex_col()
         .flex_none()
-        .w(px(DIALOG_WIDTH))
+        .w(px(layout::DIALOG_WIDTH))
         .bg(color::BG_1)
         .border(px(HAIRLINE))
         .border_color(color::LINE_STRONG)

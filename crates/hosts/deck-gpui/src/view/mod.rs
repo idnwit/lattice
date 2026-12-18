@@ -11,7 +11,9 @@ pub(crate) mod terminal_state;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use gpui::{App, Context, FocusHandle, IntoElement, KeyDownEvent, Keystroke, Render, Window};
+use gpui::{
+    App, Context, FocusHandle, IntoElement, KeyDownEvent, Keystroke, Pixels, Point, Render, Window,
+};
 use lattice_deck_model::{
     AppPickerTarget, ChromeInput, ShellFrame, ShellInput, ShellSurface, ViewerInput,
 };
@@ -20,6 +22,8 @@ use lattice_workspace::InstanceId;
 
 use crate::render;
 use crate::render::SHELL_SCOPE;
+use crate::render::context_menu::{ContextMenu, ContextMenuTarget};
+use crate::render::settings::SettingsSection;
 use add_worker::AddWorkerView;
 use app_picker::AppPickerView;
 use draft::{DraftEdit, edit_draft};
@@ -75,6 +79,9 @@ pub struct DeckView {
     last_focused_terminal: Option<String>,
     initial_focus_done: bool,
     sidebar_collapsed: bool,
+    settings_open: bool,
+    settings_section: SettingsSection,
+    context_menu: Option<ContextMenu>,
 }
 
 impl DeckView {
@@ -95,6 +102,9 @@ impl DeckView {
             last_focused_terminal: None,
             initial_focus_done: false,
             sidebar_collapsed: false,
+            settings_open: false,
+            settings_section: SettingsSection::default(),
+            context_menu: None,
         }
     }
 
@@ -185,8 +195,10 @@ impl DeckView {
             ChromeChord::FocusPrevPane | ChromeChord::FocusNextPane => {
                 self.cycle_pane_focus(chord == ChromeChord::FocusNextPane, cx);
             }
+            ChromeChord::Settings => {
+                self.toggle_settings(cx);
+            }
             ChromeChord::CommandPalette
-            | ChromeChord::Settings
             | ChromeChord::SplitRight
             | ChromeChord::SplitDown
             | ChromeChord::ClosePane
@@ -223,6 +235,45 @@ impl DeckView {
         );
     }
 
+    pub(crate) fn toggle_settings(&mut self, cx: &mut Context<Self>) {
+        self.settings_open = !self.settings_open;
+        self.context_menu = None;
+        cx.notify();
+    }
+
+    pub(crate) fn close_settings(&mut self, cx: &mut Context<Self>) {
+        if self.settings_open {
+            self.settings_open = false;
+            self.context_menu = None;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn select_settings_section(
+        &mut self,
+        section: SettingsSection,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_section = section;
+        cx.notify();
+    }
+
+    pub(crate) fn open_context_menu(
+        &mut self,
+        target: ContextMenuTarget,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.context_menu = Some(ContextMenu { target, position });
+        cx.notify();
+    }
+
+    pub(crate) fn close_context_menu(&mut self, cx: &mut Context<Self>) {
+        if self.context_menu.take().is_some() {
+            cx.notify();
+        }
+    }
+
     /// Device-local focus scope for tests.
     #[cfg(test)]
     pub(crate) fn focused_scope(&self, window: &Window) -> Option<String> {
@@ -248,6 +299,9 @@ impl Render for DeckView {
             &mut render::Ui {
                 inputs: &mut self.inputs,
                 sidebar_collapsed: self.sidebar_collapsed,
+                settings_open: self.settings_open,
+                settings_section: &self.settings_section,
+                context_menu: self.context_menu.as_ref(),
                 window,
                 cx,
             },
