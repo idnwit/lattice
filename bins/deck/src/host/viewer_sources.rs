@@ -21,11 +21,22 @@ use lattice_wasm_engine::{AsyncWasmEngine, EngineLimits, ViewerGrants, WasmEngin
 /// Viewer sources and router of the deck's embedded packages.
 pub(super) type ViewerSources<C> = (ViewerPackages, Rc<MethodRouter<<C as ReliableConn>::Send>>);
 
+fn viewer_grants(manifest: &Manifest, built_in_trusted: bool) -> ViewerGrants {
+    let api = manifest.api_version();
+    ViewerGrants::from_manifest(
+        api.major,
+        api.minor,
+        manifest.settings().len(),
+        manifest.queries().len(),
+        built_in_trusted,
+    )
+}
+
 /// Compiles one package viewer module on the 1.0.0 through 1.3.0 path.
 ///
 /// 1.1.0 through 1.3.0 viewers receive only the capability grants their
-/// built-in trust and manifest version allow (WR-68, EF-27, WA-46) and a
-/// cached canonical settings snapshot.
+/// built-in trust and manifest declarations allow (WR-68, EF-27, WA-46) and
+/// a cached canonical settings snapshot.
 fn compile_module(
     engine: &WasmEngine,
     async_engine: &AsyncWasmEngine,
@@ -34,12 +45,11 @@ fn compile_module(
     built_in_trusted: bool,
     effects: &Arc<dyn EffectDispatcher>,
 ) -> Option<SendViewerFactory> {
-    let api = manifest.api_version();
     if manifest.uses_v1_3_layout() {
         let snapshot = SettingsSnapshot::from_defaults(manifest.settings())
             .ok()?
             .encode();
-        let grants = ViewerGrants::from_manifest(api.major, api.minor, built_in_trusted);
+        let grants = viewer_grants(manifest, built_in_trusted);
         let viewer = async_engine.compile_viewer_v1_3(module, grants).ok()?;
         let factory = HostedViewerFactory::new_v1_3(viewer, snapshot, Arc::clone(effects)).ok()?;
         return Some(Arc::new(factory) as SendViewerFactory);
@@ -48,7 +58,7 @@ fn compile_module(
         let snapshot = SettingsSnapshot::from_defaults(manifest.settings())
             .ok()?
             .encode();
-        let grants = ViewerGrants::from_manifest(api.major, api.minor, built_in_trusted);
+        let grants = viewer_grants(manifest, built_in_trusted);
         let viewer = engine.compile_viewer_v1_2(module, grants).ok()?;
         let factory = HostedViewerFactory::new_v1_2(viewer, snapshot, Arc::clone(effects)).ok()?;
         return Some(Arc::new(factory) as SendViewerFactory);
@@ -57,7 +67,7 @@ fn compile_module(
         let snapshot = SettingsSnapshot::from_defaults(manifest.settings())
             .ok()?
             .encode();
-        let grants = ViewerGrants::from_manifest(api.major, api.minor, built_in_trusted);
+        let grants = viewer_grants(manifest, built_in_trusted);
         let viewer = engine.compile_viewer_v1_1(module, grants).ok()?;
         let factory = HostedViewerFactory::new(viewer, snapshot, Arc::clone(effects)).ok()?;
         return Some(Arc::new(factory) as SendViewerFactory);
@@ -133,7 +143,9 @@ where
 mod tests {
     use std::sync::Arc;
 
-    use lattice_app_package::{InstanceMode, Manifest, Runner};
+    use lattice_app_package::{
+        InstanceMode, Manifest, Runner, SettingDecl, SettingScope, SettingType, SettingValue,
+    };
     use lattice_deck_bridge::{EffectDispatcher, UnavailableEffects};
     use lattice_wasm_engine::{AsyncWasmEngine, EngineLimits, WasmEngine};
     use lattice_wasm_runtime::RenderEnv;
@@ -147,19 +159,47 @@ mod tests {
         "../../../../crates/hosts/wasm-engine/fixtures/bin/v1-3-viewer.component.wasm"
     );
 
+    fn sample_setting() -> SettingDecl {
+        SettingDecl::try_new(
+            "font_size".to_owned(),
+            SettingType::Int,
+            SettingValue::Int(13),
+            SettingScope::User,
+            "Font size".to_owned(),
+            "Terminal font size".to_owned(),
+            Some(8),
+            Some(32),
+            Vec::new(),
+            None,
+            false,
+        )
+        .expect("valid setting")
+    }
+
+    fn manifest_with(api: &str, settings: Vec<SettingDecl>, queries: Vec<String>) -> Manifest {
+        Manifest::try_new_with_capabilities(
+            "dev.lattice.viewer".to_owned(),
+            "0.1.0",
+            api,
+            InstanceMode::Pane,
+            Runner::Wasm,
+            Vec::new(),
+            Vec::new(),
+            settings,
+            queries,
+        )
+        .expect("valid test manifest")
+    }
+
     #[test]
     fn api_1_3_viewer_routes_through_async_world_package_version() {
         let engine = WasmEngine::new(EngineLimits::default()).expect("engine");
         let async_engine = AsyncWasmEngine::new(EngineLimits::default()).expect("async engine");
-        let manifest = Manifest::try_new(
-            "dev.lattice.viewer".to_owned(),
-            "0.1.0",
+        let manifest = manifest_with(
             "lattice:app@1.3.0",
-            InstanceMode::Pane,
-            Runner::Wasm,
-            Vec::new(),
-        )
-        .expect("1.3 manifest");
+            vec![sample_setting()],
+            vec!["search".to_owned()],
+        );
         let effects: Arc<dyn EffectDispatcher> = Arc::new(UnavailableEffects);
         let factory = compile_module(
             &engine,
@@ -186,18 +226,54 @@ mod tests {
     }
 
     #[test]
+    fn compile_module_rejects_undeclared_or_untrusted_viewer_grants() {
+        let engine = WasmEngine::new(EngineLimits::default()).expect("engine");
+        let async_engine = AsyncWasmEngine::new(EngineLimits::default()).expect("async engine");
+        let effects: Arc<dyn EffectDispatcher> = Arc::new(UnavailableEffects);
+        let cases = [
+            (
+                "v1.3-no-settings",
+                V1_3_VIEWER,
+                manifest_with("lattice:app@1.3.0", Vec::new(), vec!["search".to_owned()]),
+                true,
+            ),
+            (
+                "v1.3-no-queries",
+                V1_3_VIEWER,
+                manifest_with("lattice:app@1.3.0", vec![sample_setting()], Vec::new()),
+                true,
+            ),
+            (
+                "v1.3-untrusted",
+                V1_3_VIEWER,
+                manifest_with(
+                    "lattice:app@1.3.0",
+                    vec![sample_setting()],
+                    vec!["search".to_owned()],
+                ),
+                false,
+            ),
+            (
+                "v1.2-no-settings",
+                V1_2_VIEWER,
+                manifest_with("lattice:app@1.2.0", Vec::new(), Vec::new()),
+                true,
+            ),
+        ];
+        for (name, module, manifest, trusted) in cases {
+            assert!(
+                compile_module(&engine, &async_engine, module, &manifest, trusted, &effects)
+                    .is_none(),
+                "case={name}"
+            );
+        }
+    }
+
+    #[test]
     fn api_1_2_viewer_with_host_imports_compiles_and_instantiates() {
         let engine = WasmEngine::new(EngineLimits::default()).expect("engine");
         let async_engine = AsyncWasmEngine::new(EngineLimits::default()).expect("async engine");
-        let manifest = Manifest::try_new(
-            "dev.lattice.fs".to_owned(),
-            "0.1.0",
-            "lattice:app@1.2.0",
-            InstanceMode::Pane,
-            Runner::Wasm,
-            Vec::new(),
-        )
-        .expect("1.2 manifest");
+        let manifest = manifest_with("lattice:app@1.2.0", vec![sample_setting()], Vec::new());
         let effects: Arc<dyn EffectDispatcher> = Arc::new(UnavailableEffects);
         let factory = compile_module(
             &engine,

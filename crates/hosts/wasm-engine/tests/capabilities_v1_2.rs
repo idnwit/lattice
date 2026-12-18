@@ -424,10 +424,15 @@ fn v1_2_viewer_compiles_and_instantiates_with_viewer_grants() {
         .compile_viewer_v1_2(V1_2_VIEWER, ViewerGrants::none())
         .expect_err("ungranted settings import must reject");
     assert_eq!(error.code(), "wasm_engine.forbidden_import");
+    let error = engine
+        .compile_viewer_v1_2(V1_2_VIEWER, ViewerGrants::from_manifest(1, 2, 0, 1, true))
+        .expect_err("undeclared settings import must reject");
+    assert_eq!(error.code(), "wasm_engine.forbidden_import");
     let compiled = engine
-        .compile_viewer_v1_2(V1_2_VIEWER, ViewerGrants::all())
-        .expect("1.2 viewer compiles");
+        .compile_viewer_v1_2(V1_2_VIEWER, ViewerGrants::from_manifest(1, 2, 1, 0, true))
+        .expect("1.2 viewer compiles when settings declared");
     assert!(compiled.grants().allows_settings());
+    assert!(!compiled.grants().allows_query());
     let mut instance = compiled
         .instantiate(FakeViewerHost { snapshot: vec![0] })
         .expect("1.2 viewer instantiates");

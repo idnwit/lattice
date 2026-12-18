@@ -14,7 +14,9 @@ use common::{
     Deck, IID, Task, directory, engine_compile, iid, memory_pair, no_deadline, object,
     placement_content, poll_tasks, run_until, sources, workspace,
 };
-use lattice_app_package::Package;
+use lattice_app_package::{
+    InstanceMode, Manifest, Package, Runner, SettingDecl, SettingScope, SettingType, SettingValue,
+};
 use lattice_deck_model::PlacementContent;
 use lattice_deck_session::AppSchema;
 use lattice_reliable_memory::{MemoryConn, MemoryRecvStream, MemorySendStream};
@@ -189,4 +191,61 @@ fn terminal_package_compiles_delivers_settings_and_renders_v1_terminal() {
     assert_eq!(*font_size, 13, "case=settings-default-font-size");
     assert_eq!(lines.len(), 24, "case=line-count");
     assert!(cursor.row < 24 && cursor.col < 80, "case=cursor-bounds");
+}
+
+#[test]
+fn terminal_viewer_compile_denies_undeclared_settings_and_allows_declared() {
+    let package = Package::decode(PACKAGE_BYTES).expect("committed terminal package");
+    let compile = engine_compile();
+    let without_settings = Manifest::try_new_with_capabilities(
+        APP_ID.to_owned(),
+        "0.1.0",
+        "lattice:app@1.1.0",
+        InstanceMode::Pane,
+        Runner::Wasm,
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        vec!["scrollback_before".to_owned()],
+    )
+    .expect("1.1 manifest without settings");
+    assert!(
+        compile(package.viewer(), &without_settings, true).is_none(),
+        "case=undeclared-settings-denied"
+    );
+    assert!(
+        compile(package.viewer(), package.manifest(), false).is_none(),
+        "case=untrusted-denied"
+    );
+    let declared_only_settings = Manifest::try_new_with_capabilities(
+        APP_ID.to_owned(),
+        "0.1.0",
+        "lattice:app@1.1.0",
+        InstanceMode::Pane,
+        Runner::Wasm,
+        Vec::new(),
+        Vec::new(),
+        vec![
+            SettingDecl::try_new(
+                "font_size".to_owned(),
+                SettingType::Int,
+                SettingValue::Int(13),
+                SettingScope::User,
+                "Font size".to_owned(),
+                "Terminal font size".to_owned(),
+                Some(8),
+                Some(32),
+                Vec::new(),
+                None,
+                false,
+            )
+            .expect("valid setting"),
+        ],
+        Vec::new(),
+    )
+    .expect("1.1 manifest with settings only");
+    assert!(
+        compile(package.viewer(), &declared_only_settings, true).is_some(),
+        "case=declared-settings-allowed"
+    );
 }

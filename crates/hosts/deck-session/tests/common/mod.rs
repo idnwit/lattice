@@ -107,7 +107,13 @@ pub(crate) fn engine_compile() -> CompileViewer {
                 let snapshot = SettingsSnapshot::from_defaults(manifest.settings())
                     .ok()?
                     .encode();
-                let grants = ViewerGrants::from_manifest(api.major, api.minor, built_in_trusted);
+                let grants = ViewerGrants::from_manifest(
+                    api.major,
+                    api.minor,
+                    manifest.settings().len(),
+                    manifest.queries().len(),
+                    built_in_trusted,
+                );
                 let viewer = engine.compile_viewer_v1_2(module, grants).ok()?;
                 let factory =
                     HostedViewerFactory::new_v1_2(viewer, snapshot, Arc::new(UnavailableEffects))
@@ -118,7 +124,13 @@ pub(crate) fn engine_compile() -> CompileViewer {
                 let snapshot = SettingsSnapshot::from_defaults(manifest.settings())
                     .ok()?
                     .encode();
-                let grants = ViewerGrants::from_manifest(api.major, api.minor, built_in_trusted);
+                let grants = ViewerGrants::from_manifest(
+                    api.major,
+                    api.minor,
+                    manifest.settings().len(),
+                    manifest.queries().len(),
+                    built_in_trusted,
+                );
                 let viewer = engine.compile_viewer_v1_1(module, grants).ok()?;
                 let factory =
                     HostedViewerFactory::new(viewer, snapshot, Arc::new(UnavailableEffects))

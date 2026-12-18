@@ -80,7 +80,13 @@ fn committed_components_compile_under_the_1_1_worlds() {
     engine
         .compile_runner_v1_1(RUNNER_COMPONENT, grants)
         .expect("runner component compiles");
-    let viewer_grants = ViewerGrants::from_manifest(version.major, version.minor, true);
+    let viewer_grants = ViewerGrants::from_manifest(
+        version.major,
+        version.minor,
+        manifest.settings().len(),
+        manifest.queries().len(),
+        true,
+    );
     engine
         .compile_viewer_v1_1(VIEWER_COMPONENT, viewer_grants)
         .expect("viewer component compiles");

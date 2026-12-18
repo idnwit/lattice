@@ -429,6 +429,30 @@ fn v1_3_viewer_grants_fail_closed_for_each_host_interface() {
     assert!(compiled.grants().allows_settings());
     assert!(compiled.grants().allows_effects());
     assert!(compiled.grants().allows_query());
+
+    for grants in [
+        ViewerGrants::from_manifest(1, 3, 0, 1, true),
+        ViewerGrants::from_manifest(1, 3, 1, 0, true),
+        ViewerGrants::from_manifest(1, 3, 1, 1, false),
+    ] {
+        let error = engine
+            .compile_viewer_v1_3(V1_3_VIEWER, grants)
+            .expect_err("manifest-undeclared or untrusted viewer grants must reject");
+        assert_eq!(
+            error.code(),
+            "wasm_engine.forbidden_import",
+            "case=manifest-grants {grants:?}"
+        );
+    }
+    assert!(
+        engine
+            .compile_viewer_v1_3(
+                V1_3_VIEWER,
+                ViewerGrants::from_version(PackageVersion::new(1, 3, 0), 1, 1, true),
+            )
+            .is_ok(),
+        "case=manifest-grants-declared"
+    );
 }
 
 #[test]
