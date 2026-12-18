@@ -139,6 +139,14 @@ fn open_runtime(data_dir: &Path, config: &Config) -> Result<Runtime, DaemonError
             registry: lattice_terminal_package::terminal_registry,
         },
     );
+    // R8: the built-in files manager app's state schema.
+    runtime.register_schema(
+        lattice_files_package::APP_ID,
+        StateSchema {
+            schema_version: lattice_files_package::SCHEMA_VERSION,
+            registry: lattice_files_package::files_registry,
+        },
+    );
     runtime
         .with_projects(projects, crate::folders::probe(), roots)
         .map_err(runtime_error)
