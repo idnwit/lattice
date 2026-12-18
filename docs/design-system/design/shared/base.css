@@ -1,0 +1,90 @@
+/* Base reset, typography, glyphs, and keyboard badges */
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg0);
+  color: var(--fg);
+  font-family: var(--sans);
+  font-size: 13px;
+  line-height: 18px;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--acc); text-decoration: none; }
+a:hover { color: var(--accHover); }
+button, input, textarea { font: inherit; color: inherit; }
+
+/* Scrollbars */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--line2); border-radius: 3px; }
+
+/* Typography helpers */
+.mono { font-family: var(--mono); }
+.label {
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.meta {
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--dim);
+}
+
+/* Keyboard hint badge */
+.kbd, kbd {
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 14px;
+  padding: 1px 6px;
+  background: var(--bg2);
+  border: 1px solid var(--line2);
+  border-bottom-width: 2px;
+  border-radius: var(--r-3);
+  color: var(--mut);
+}
+
+/* State glyphs: always shape + hue, never hue alone */
+.g { display: inline-block; flex: none; }
+.g-ok { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+.g-relay { width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--ok); }
+.g-wait { width: 3px; height: 10px; border-radius: 1px; background: var(--warn); }
+.g-err { width: 7px; height: 7px; border-radius: 1px; background: var(--err); }
+.g-off { width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--off); }
+.g-run { width: 7px; height: 7px; background: var(--agent); transform: rotate(45deg); }
+.g-idle { width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--dim); }
+
+/* Simulator navigation bar (for reviewing design pages) */
+.sim-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  height: 36px;
+  background: #050607;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.sim-nav .brand { font-weight: 600; color: var(--fg); margin-right: 8px; }
+.sim-nav a {
+  padding: 4px 10px;
+  border-radius: var(--r-3);
+  color: var(--mut);
+  transition: background var(--motion-hover), color var(--motion-hover);
+}
+.sim-nav a:hover { background: var(--bg2); color: var(--fg); }
+.sim-nav a.active { background: var(--bg3); color: var(--acc); }
+.sim-stage {
+  height: calc(100vh - 36px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}

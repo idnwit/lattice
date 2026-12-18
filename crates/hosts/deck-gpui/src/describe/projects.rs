@@ -1,9 +1,13 @@
 //! Project and session tree descriptions of `docs/specs/ui/07-projects.md`.
 
-use lattice_deck_model::{ProjectTree, ProjectTreeRow, SessionCreateFrame};
+use lattice_deck_model::{
+    LinkMark, PlacementContent, ProjectTree, ProjectTreeRow, SessionCreateFrame, SessionFrame,
+    WorkspaceFrame,
+};
 
 use crate::describe::add_worker::DialogStatus;
-use crate::describe::glyph::{failed_glyph, waiting_glyph};
+use crate::describe::glyph::{Glyph, GlyphShape, failed_glyph, link_glyph, waiting_glyph};
+use crate::tokens::state;
 
 /// Interim PS-7 empty-state title.
 ///
@@ -24,7 +28,7 @@ pub(crate) const ADD_SESSION_LABEL: &str = "+ Session";
 pub(crate) const SESSION_CREATING_COPY: &str = "creating session…";
 
 /// One session row nested under its project (PS-3, PS-5, PS-50).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ProjectSessionDesc {
     /// Session id, for selectors.
     pub(crate) id: String,
@@ -32,10 +36,14 @@ pub(crate) struct ProjectSessionDesc {
     pub(crate) title: String,
     /// Whether this session is selected for its worker (PS-50, PS-58).
     pub(crate) selected: bool,
+    /// Leading state glyph derived from the session's active placements, if known.
+    pub(crate) state_glyph: Option<Glyph>,
+    /// Number of tabs in the session, if known.
+    pub(crate) tab_count: Option<usize>,
 }
 
 /// One project row of the tree (PS-2, PS-4, PS-19).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ProjectRowDesc {
     /// Project id, for selectors.
     pub(crate) id: String,
@@ -52,7 +60,7 @@ pub(crate) struct ProjectRowDesc {
 }
 
 /// What the worker panel's project section shows.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum ProjectsBody {
     /// `/projects` is not confirmed yet, so no tree or empty state is shown.
     Hidden,
@@ -71,6 +79,7 @@ pub(crate) fn describe_projects(
     tree: &ProjectTree,
     confirmed: bool,
     selected_session: Option<&str>,
+    workspace: &WorkspaceFrame,
     session_create_state: impl Fn(&str) -> SessionCreateFrame,
 ) -> ProjectsBody {
     if !confirmed {
@@ -82,7 +91,7 @@ pub(crate) fn describe_projects(
     ProjectsBody::Rows(
         tree.rows()
             .iter()
-            .map(|row| describe_row(row, selected_session, &session_create_state))
+            .map(|row| describe_row(row, selected_session, workspace, &session_create_state))
             .collect(),
     )
 }
@@ -90,15 +99,24 @@ pub(crate) fn describe_projects(
 fn describe_row(
     row: &ProjectTreeRow,
     selected_session: Option<&str>,
+    workspace: &WorkspaceFrame,
     session_create_state: &impl Fn(&str) -> SessionCreateFrame,
 ) -> ProjectRowDesc {
     let sessions = row
         .sessions()
         .iter()
-        .map(|session| ProjectSessionDesc {
-            id: session.id().to_owned(),
-            title: session.title().to_owned(),
-            selected: selected_session == Some(session.id()),
+        .map(|session| {
+            let frame = workspace
+                .sessions()
+                .iter()
+                .find(|entry| entry.id() == session.id());
+            ProjectSessionDesc {
+                id: session.id().to_owned(),
+                title: session.title().to_owned(),
+                selected: selected_session == Some(session.id()),
+                state_glyph: frame.map(session_state_glyph),
+                tab_count: frame.map(|entry| entry.tabs().len()),
+            }
         })
         .collect();
     match row {
@@ -120,6 +138,35 @@ fn describe_row(
             sessions,
             session_create: SessionCreateFrame::default(),
         },
+    }
+}
+
+fn session_state_glyph(session: &SessionFrame) -> Glyph {
+    let mut placements = session.tabs().iter().flat_map(|tab| tab.placements());
+    if placements.clone().any(|placement| {
+        matches!(
+            placement.content(),
+            PlacementContent::FailedInstance { .. }
+                | PlacementContent::Incompatible { .. }
+                | PlacementContent::Unavailable { .. }
+        )
+    }) {
+        return failed_glyph();
+    }
+    for mark in [
+        LinkMark::ErrorSquare,
+        LinkMark::Bar,
+        LinkMark::DimRing,
+        LinkMark::HollowRing,
+        LinkMark::FilledDot,
+    ] {
+        if placements.any(|placement| placement.link().mark() == mark) {
+            return link_glyph(mark);
+        }
+    }
+    Glyph {
+        shape: GlyphShape::Ring,
+        hue: state::IDLE,
     }
 }
 

@@ -92,8 +92,6 @@ fn dialog_shell(children: Vec<Div>, ui: &mut Ui) -> Div {
         .flex_none()
         .h(px(row::ROW_MD))
         .px(px(space::SP_3))
-        .border_b(px(HAIRLINE))
-        .border_color(color::LINE)
         // TBD: exact dialog title copy (09-add-worker.md).
         .child(typed("Add worker", typo::HEADING, color::FG))
         .child(div().flex_1())
@@ -149,18 +147,19 @@ fn paste_dialog(dialog: &AddWorkerDialogFrame, ui: &mut Ui) -> Div {
     let has_error = !pending && dialog.error().is_some();
     let mut children = vec![
         div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(space::SP_1))
             .flex_none()
             .px(px(space::SP_3))
             .py(px(space::SP_2))
             // TBD: exact lead copy (09-add-worker.md); interim copy follows
             // the pairing mockups.
-            .child(
-                body(
-                    "Paste the connect info from lattice pair on the worker:",
-                    color::FG_MUTED,
-                )
-                .whitespace_normal(),
-            ),
+            .child(body("Paste the connect info from", color::FG_MUTED))
+            .child(typed("lattice pair", typo::MONO_UI, color::FG))
+            .child(body("on the worker:", color::FG_MUTED)),
         input_row(has_error, pending, ui),
     ];
     if let Some(status) = dialog_status(dialog) {

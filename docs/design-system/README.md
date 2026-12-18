@@ -22,6 +22,7 @@ Visual source: [design canvas](https://claude.ai/artifact/XgswugNGzHbdYaWjpYDDhe
 | [tokens.md](tokens.md) | Color, state glyphs, ANSI, type, spacing, density, radius, elevation, motion, icons |
 | [components.md](components.md) | Buttons, inputs, tabs, pane header, rows, cards, palette, toast, toggles, chips |
 | [patterns.md](patterns.md) | Screen layouts: desktop workspace, agent views, opening content, settings, mobile |
+| [design/README.md](design/README.md) | Modular HTML/CSS/JS design pages (`shared/` + `pages/`) — edit and review here before Rust |
 
 ## Platforms
 

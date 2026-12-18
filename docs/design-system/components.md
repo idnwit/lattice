@@ -48,6 +48,7 @@ Used for: TTY / Visual, Session / Worker / All.
 - Active: `bg/3` + `inset 0 2px 0 accent`, text `fg`. Inactive: `fg/muted`.
 - Content: state glyph (busiest pane) + name + `▦n` (pane count, `fg/dim` 10px) + close button (`×`) on hover/focus. File tabs show a type icon (`{}` `♪` `▶` `◎` `¶` `▣`) and `●` when unsaved.
 - Trailing `+` sits immediately after the last tab (not pinned to the far-right edge) and opens the App picker (`08-app-picker.md`) or New-tab menu.
+- Right-aligned `tabtools` holds split triggers (`Split right ⌘D`, `Split down ⌘⇧D`).
 
 ## Tool tabs (right panel)
 
@@ -83,9 +84,13 @@ Row 1: state glyph, name (mono 600), OS/arch (`mono/meta`), link + latency right
 Row 2: cpu and mem meters (3px bar on `line`; fill `fg/muted`, `waiting` color at ≥ 85%).
 Row 3: agent chips — running: `agent/bg` fill, `agent/fg` text, diamond; idle: `bg/2`, `fg/muted`.
 
+## Title bar
+
+Height `36`, `bg/1`, 1px `line` bottom border. Left: `8×15px` `accent` vertical brand mark + `lattice` (`heading`) + `/ <account>`. Center: `⌘K` command-palette trigger (`bg/2`, `line/strong`). Right: sync status (`status/live` + `synced`) + secondary `Add worker` button. Never displays worker-scoped content.
+
 ## Worker rail
 
-Vertical list of 2-letter monograms (`B1`, `G2`, `MM`) plus `∗` (all workers). Each shows a state glyph and a `waiting` count badge. `⌘1–9` selects.
+Width `52px`, `40×40px` entries (`r/6`). Vertical list of 2-letter monograms (`B1`, `G2`, `MM`) plus `∗` (all workers). Each shows a state glyph and a `waiting` count badge. `⌘1–9` selects.
 A worker entry's state glyph is its connection status: connected, connecting, or offline, each a distinct shape and hue: connected `status/live` (green: filled dot for direct, ring for relay), connecting or stalled `status/wait` (amber, bar), offline `status/alert` (red, error square) (proposed; [specs/ui/pairing-connectivity.md](../specs/ui/01-pairing-connectivity.md)).
 The Settings button (`gear` icon, same size as a rail entry, `r/6`, `aria-label="Settings"`) is pinned to the bottom, below a 1px `line` divider `sp/6` wide. Active (Settings tab focused): `bg/2` + 1px `line/strong` border + 2px left bar in `fg/muted` (≥ 3:1 non-text contrast on `bg/0`). Never `accent`: accent marks focus, cursor and primary action only. The active worker's entry uses the same selected look (Interaction states).
 

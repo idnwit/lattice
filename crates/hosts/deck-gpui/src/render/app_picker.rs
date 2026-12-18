@@ -6,7 +6,7 @@
 
 use gpui::{
     ClickEvent, Div, InteractiveElement, KeyDownEvent, ParentElement, Role, Stateful,
-    StatefulInteractiveElement, Styled, div, px,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
 };
 use lattice_deck_model::{AppPickerDialogFrame, AppPickerFrame, ChromeInput, ShellInput};
 
@@ -20,7 +20,7 @@ use crate::render::pane::empty_state;
 use crate::render::style::{
     element_id, focus_ring, glyph, hrow, meta, overlay_scrim, overlay_shadow, typed,
 };
-use crate::tokens::{color, layout, radius, row, space, state, typo};
+use crate::tokens::{color, focus, layout, radius, row, space, state, typo};
 
 const HAIRLINE: f32 = layout::HAIRLINE;
 // TBD: components.md › Key / chord specifies 1×6px padding and a 2px bottom
@@ -79,8 +79,6 @@ fn dialog_shell(dialog: &AppPickerDialogFrame, ui: &mut Ui) -> Div {
         .flex_none()
         .h(px(row::ROW_MD))
         .px(px(space::SP_3))
-        .border_b(px(HAIRLINE))
-        .border_color(color::LINE)
         .child(typed(TITLE, typo::HEADING, color::FG))
         .child(div().flex_1())
         .child(close_chip(ui));
@@ -186,6 +184,7 @@ fn entry_row(entry: &EntryDesc, pending: bool, ui: &mut Ui) -> Stateful<Div> {
         .role(Role::Button)
         .aria_label(label)
         .aria_description(description)
+        .relative()
         .flex()
         .flex_col()
         .flex_none()
@@ -200,6 +199,7 @@ fn entry_row(entry: &EntryDesc, pending: bool, ui: &mut Ui) -> Stateful<Div> {
             color::LINE
         })
         .bg(if selected { color::BG_3 } else { color::BG_2 })
+        .when(selected, |row| row.child(entry_selected_mark()))
         .child(typed(entry.name.clone(), typo::MONO_UI, color::FG))
         .child(meta(entry.meta.clone()));
     if pending {
@@ -220,6 +220,16 @@ fn entry_row(entry: &EntryDesc, pending: bool, ui: &mut Ui) -> Stateful<Div> {
             // Creation gates in the model; the host starts the sequence.
             let _delivery = view.emit(submit.clone(), cx);
         }))
+}
+
+fn entry_selected_mark() -> Div {
+    div()
+        .absolute()
+        .left_0()
+        .top_0()
+        .bottom_0()
+        .w(px(focus::ROW_WIDTH))
+        .bg(color::ACCENT)
 }
 
 /// Waiting or inline-failure status row.

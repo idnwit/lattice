@@ -4,14 +4,16 @@ use gpui::{
     ClickEvent, Div, InteractiveElement, ParentElement, Role, Stateful, StatefulInteractiveElement,
     Styled, div, prelude::FluentBuilder as _, px,
 };
-use lattice_deck_model::{ShellFrame, WorkerId, WorkerRailEntry};
+use lattice_deck_model::{
+    ChromeInput, ShellFrame, ShellInput, TabFrame, WorkerId, WorkerRailEntry,
+};
 
 use crate::describe::glyph::link_glyph;
-use crate::render::Ui;
 use crate::render::pane::empty_state;
 use crate::render::style::{
     body, element_id, focus_ring, glyph, hrow, label, link_latency_label, meta, typed,
 };
+use crate::render::{Ui, tab_state_glyph};
 use crate::tokens::{color, focus, layout::HAIRLINE, radius, row, space, typo};
 
 /// Debug selector of the Settings view root.
@@ -37,6 +39,16 @@ pub(crate) enum SettingsSection {
 
 /// Full Settings tab surface replacing the workspace while active (ST-1..ST-5).
 pub(crate) fn view(frame: &ShellFrame, ui: &mut Ui) -> Stateful<Div> {
+    let tabs = frame
+        .workspace()
+        .selected_session()
+        .map(|session| session.tabs())
+        .unwrap_or(&[]);
+    let active_worker = frame
+        .workers()
+        .iter()
+        .find(|entry| entry.active())
+        .map(|entry| entry.id());
     let body = div()
         .flex()
         .flex_row()
@@ -53,11 +65,11 @@ pub(crate) fn view(frame: &ShellFrame, ui: &mut Ui) -> Stateful<Div> {
         .flex_1()
         .min_w(px(0.0))
         .min_h(px(0.0))
-        .child(tab_header(ui))
+        .child(tab_header(tabs, active_worker, ui))
         .child(body)
 }
 
-fn tab_header(ui: &mut Ui) -> Div {
+fn tab_header(tabs: &[TabFrame], worker: Option<&WorkerId>, ui: &mut Ui) -> Div {
     let close_focus = ui.inputs.tab_stop_handle("chrome:settings-close", ui.cx);
     let close_btn = div()
         .id(element_id("chrome:settings-close"))
@@ -75,7 +87,7 @@ fn tab_header(ui: &mut Ui) -> Div {
             view.toggle_settings(cx);
         }))
         .child(meta("×"));
-    let tab = hrow(space::SP_2)
+    let settings_tab = hrow(space::SP_2)
         .relative()
         .flex_none()
         .h(px(row::ROW_MD))
@@ -102,7 +114,43 @@ fn tab_header(ui: &mut Ui) -> Div {
         .bg(color::BG_1)
         .border_b(px(HAIRLINE))
         .border_color(color::LINE)
-        .child(tab)
+        .children(tabs.iter().map(|tab| session_tab(tab, worker, ui)))
+        .child(settings_tab)
+}
+
+fn session_tab(tab: &TabFrame, worker: Option<&WorkerId>, ui: &mut Ui) -> Stateful<Div> {
+    let id = format!("chrome:settings-session-tab:{}", tab.id());
+    let select = worker.map(|worker| {
+        ShellInput::Chrome(ChromeInput::SelectTab {
+            worker: worker.clone(),
+            tab_id: tab.id().to_owned(),
+        })
+    });
+    hrow(space::SP_2)
+        .id(element_id(id.clone()))
+        .debug_selector(move || id.clone())
+        .role(Role::Tab)
+        .aria_label(tab.title().to_owned())
+        .flex_none()
+        .h(px(row::ROW_MD))
+        .px(px(space::SP_3))
+        .border_r(px(HAIRLINE))
+        .border_color(color::LINE)
+        .cursor_pointer()
+        .hover(|style| style.bg(color::BG_2))
+        .active(|style| style.bg(color::BG_4))
+        .on_click(ui.cx.listener(move |view, _: &ClickEvent, _, cx| {
+            view.toggle_settings(cx);
+            if let Some(input) = &select {
+                let _delivery = view.emit(input.clone(), cx);
+            }
+        }))
+        .child(glyph(tab_state_glyph(tab)))
+        .child(typed(
+            tab.title().to_owned(),
+            typo::MONO_UI,
+            color::FG_MUTED,
+        ))
 }
 
 fn nav_tree(workers: &[WorkerRailEntry], ui: &mut Ui) -> Div {
@@ -150,14 +198,20 @@ fn nav_tree(workers: &[WorkerRailEntry], ui: &mut Ui) -> Div {
             ui,
         ));
     }
-    tree.child(div().pt(px(space::SP_2)).child(tree_row(
+    tree.child(
+        div()
+            .pt(px(space::SP_2))
+            .px(px(space::SP_2))
+            .child(label("Apps ▾")),
+    )
+    .child(tree_row(
         "chrome:settings-nav-apps",
-        "Apps ▾",
+        "Terminal",
         SettingsSection::Apps,
         None,
-        false,
+        true,
         ui,
-    )))
+    ))
 }
 
 fn tree_row(
@@ -221,8 +275,8 @@ fn content_pane(workers: &[WorkerRailEntry], ui: &mut Ui) -> Div {
         .flex_1()
         .min_w(px(0.0))
         .min_h(px(0.0))
-        .p(px(space::SP_4))
-        .gap(px(space::SP_3));
+        .p(px(space::SP_6))
+        .gap(px(space::SP_4));
     match ui.settings_section {
         SettingsSection::Appearance => base
             .child(typed("Appearance", typo::HEADING, color::FG))
@@ -231,7 +285,7 @@ fn content_pane(workers: &[WorkerRailEntry], ui: &mut Ui) -> Div {
             .child(typed("Keyboard", typo::HEADING, color::FG))
             .child(no_content_state()),
         SettingsSection::Apps => base
-            .child(typed("Apps", typo::HEADING, color::FG))
+            .child(typed("Terminal", typo::HEADING, color::FG))
             .child(no_content_state()),
         SettingsSection::Worker(worker_id) => {
             let Some(entry) = workers.iter().find(|entry| entry.id() == worker_id) else {
@@ -245,51 +299,35 @@ fn content_pane(workers: &[WorkerRailEntry], ui: &mut Ui) -> Div {
 }
 
 fn worker_header(entry: &WorkerRailEntry) -> Div {
-    let link_chip = hrow(space::SP_2)
-        .h(px(row::ROW_XS))
-        .px(px(space::SP_2))
-        .bg(color::BG_1)
-        .border(px(HAIRLINE))
-        .border_color(color::LINE)
-        .rounded(px(radius::R_3))
-        .child(glyph(link_glyph(entry.link().mark())))
-        .child(meta(link_latency_label(entry.link())).text_color(color::FG_MUTED));
     hrow(space::SP_3)
         .flex_none()
-        .child(typed(entry.title().to_owned(), typo::HEADING, color::FG))
-        .child(link_chip)
+        .justify_between()
+        .child(typed(
+            format!("Worker · {}", entry.title()),
+            typo::HEADING,
+            color::FG,
+        ))
+        .child(meta("Read-only on deck"))
 }
 
 fn worker_read_only_notice(entry: &WorkerRailEntry) -> Stateful<Div> {
-    let peer_box = div()
-        .w_full()
-        .px(px(space::SP_3))
-        .py(px(space::SP_2))
-        .bg(color::BG_0)
-        .border(px(HAIRLINE))
-        .border_dashed()
-        .border_color(color::LINE_STRONG)
-        .rounded(px(radius::R_3))
-        .child(typed(
-            entry.id().as_str().to_owned(),
-            typo::MONO_UI,
-            color::FG_TERM,
-        ));
-    div()
+    hrow(space::SP_2)
         .id(element_id(SETTINGS_WORKER_NOTICE_SELECTOR))
         .debug_selector(|| SETTINGS_WORKER_NOTICE_SELECTOR.to_string())
-        .flex()
-        .flex_col()
         .flex_none()
-        .gap(px(space::SP_2))
         .p(px(space::SP_3))
         .bg(color::BG_1)
         .border(px(HAIRLINE))
-        .border_color(color::LINE_STRONG)
+        .border_color(color::LINE)
         .rounded(px(radius::R_6))
-        .child(body("Read-only on the deck.", color::FG))
-        .child(label("Peer ID"))
-        .child(peer_box)
+        .child(glyph(link_glyph(entry.link().mark())))
+        .child(
+            typed(entry.id().as_str().to_owned(), typo::MONO_UI, color::FG)
+                .min_w(px(0.0))
+                .truncate(),
+        )
+        .child(div().flex_1())
+        .child(meta(link_latency_label(entry.link())))
 }
 
 fn no_content_state() -> Stateful<Div> {
@@ -298,8 +336,11 @@ fn no_content_state() -> Stateful<Div> {
         .debug_selector(|| SETTINGS_NO_CONTENT_SELECTOR.to_string())
         .flex()
         .flex_col()
-        .flex_1()
-        .min_h(px(0.0))
+        .flex_none()
+        .border(px(HAIRLINE))
+        .border_color(color::LINE_STRONG)
+        .rounded(px(radius::R_6))
+        .p(px(space::SP_8))
         .child(empty_state(
             "No settings available",
             "Configurable settings for this section are not yet available on the deck",

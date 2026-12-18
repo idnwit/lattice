@@ -1,0 +1,49 @@
+/* Shared interactive helpers for the modular Lattice Design Simulator */
+(function () {
+  function initNav() {
+    var current = location.pathname.split("/").pop() || "workspace.html";
+    document.querySelectorAll(".sim-nav a").forEach(function (a) {
+      if (a.getAttribute("href") === current) a.classList.add("active");
+    });
+  }
+
+  function initTabs() {
+    document.querySelectorAll("[data-tab-target]").forEach(function (tab) {
+      tab.addEventListener("click", function () {
+        var group = tab.getAttribute("data-tab-group") || "default";
+        var target = tab.getAttribute("data-tab-target");
+        document
+          .querySelectorAll('[data-tab-group="' + group + '"]')
+          .forEach(function (t) { t.classList.remove("on"); });
+        tab.classList.add("on");
+        document
+          .querySelectorAll('[data-panel-group="' + group + '"]')
+          .forEach(function (p) {
+            p.style.display = p.getAttribute("data-panel-id") === target ? "" : "none";
+          });
+      });
+    });
+  }
+
+  function initContextMenus() {
+    var menu = document.getElementById("demo-context-menu");
+    if (!menu) return;
+    document.querySelectorAll("[data-context-target]").forEach(function (el) {
+      el.addEventListener("contextmenu", function (e) {
+        e.preventDefault();
+        menu.style.display = "flex";
+        menu.style.left = Math.min(e.clientX, window.innerWidth - 220) + "px";
+        menu.style.top = Math.min(e.clientY, window.innerHeight - 160) + "px";
+      });
+    });
+    document.addEventListener("click", function () {
+      menu.style.display = "none";
+    });
+  }
+
+  document.addEventListener("DOMContentLoaded", function () {
+    initNav();
+    initTabs();
+    initContextMenus();
+  });
+})();

@@ -55,6 +55,7 @@ pub(crate) fn worker_panel(frame: &ShellFrame, width: f32, ui: &mut Ui) -> Div {
             frame.projects(),
             frame.projects_confirmed(),
             selected,
+            frame.workspace(),
             |project_id| frame.session_create(project_id),
         );
         match body {
@@ -281,11 +282,20 @@ fn session_row(session: &ProjectSessionDesc, worker: &WorkerId, ui: &mut Ui) -> 
         .when(selected, |row| {
             row.child(session_selected_mark(&session.id))
         })
-        .child(typed(
-            session.title.clone(),
-            typo::MONO_UI,
-            if selected { color::FG } else { color::FG_TERM },
-        ))
+        .children(session.state_glyph.map(glyph))
+        .child(session_title(session, selected))
+        .child(div().flex_1())
+        .children(session.tab_count.map(|count| meta(count.to_string())))
+}
+
+fn session_title(session: &ProjectSessionDesc, selected: bool) -> gpui::Div {
+    typed(
+        session.title.clone(),
+        typo::MONO_UI,
+        if selected { color::FG } else { color::FG_TERM },
+    )
+    .min_w(px(0.0))
+    .truncate()
 }
 
 fn session_selected_mark(session_id: &str) -> Stateful<Div> {

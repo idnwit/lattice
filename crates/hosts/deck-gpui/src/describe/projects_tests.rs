@@ -81,7 +81,10 @@ fn tree_of(model: &DeckModel, worker: &WorkerId) -> ProjectTree {
 }
 
 fn describe(tree: &ProjectTree, confirmed: bool, selected: Option<&str>) -> ProjectsBody {
-    describe_projects(tree, confirmed, selected, |_| SessionCreateFrame::default())
+    let workspace = WorkspaceFrame::default();
+    describe_projects(tree, confirmed, selected, &workspace, |_| {
+        SessionCreateFrame::default()
+    })
 }
 
 /// Drives a real model to obtain one pending or failed session-create frame.
@@ -242,7 +245,8 @@ fn known_project_rows_carry_their_own_session_create_state() {
     let tree = tree_of(&model, &worker);
     let pending = create_frame(PROJECT_A, None);
     let failed = create_frame(PROJECT_B, Some("session.offline"));
-    let body = describe_projects(&tree, true, None, |project_id| {
+    let workspace = WorkspaceFrame::default();
+    let body = describe_projects(&tree, true, None, &workspace, |project_id| {
         if project_id == PROJECT_A {
             pending.clone()
         } else {
