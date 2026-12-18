@@ -33,7 +33,7 @@ Connect immediately over a relay, then upgrade to a direct QUIC path in the back
 
 Keep the platform small, generic, and bounded behind narrow contracts. Deliver product features, including coding agents, as isolated WASM apps so features evolve fast without destabilizing the core.
 
-- Isolate each app instance; share no memory, state, or processes across instances.
+- Isolate each app; share no memory, state, or processes across different apps, and confine app state to the app's bound `worker`, `project`, or `pane` scope.
 - Guard every host capability behind explicit manifest-declared permissions.
 - Ship trusted built-in apps in v1; third-party store distribution and sandboxing remain `TBD` in [06-system-model.md](specs/core/06-system-model.md).
 - Owning docs: [06-system-model.md](specs/core/06-system-model.md), [app_sdk/README.md](specs/app_sdk/README.md), [architecture.md](../.rules/architecture.md).

@@ -19,11 +19,11 @@ flowchart LR
 | Kind | `files` |
 | Instance mode | `project` per [../app_sdk/00-instance-modes.md](../app_sdk/00-instance-modes.md) |
 | Spawn | none: no process of its own |
-| Contracts | [../app_sdk/04-fs.md](../app_sdk/04-fs.md), [../app_sdk/05-kv.md](../app_sdk/05-kv.md) |
+| Contracts | [../app_sdk/04-fs.md](../app_sdk/04-fs.md), [../app_sdk/05-app-state.md](../app_sdk/05-app-state.md) |
 
 1. Paths are `RelPath`s relative to the project root per [../app_sdk/04-fs.md](../app_sdk/04-fs.md).
 2. The runner state holds shared intent: the expanded set and the selection.
-3. The runner persists the expanded set to worker-located project-bound KV per [../app_sdk/05-kv.md](../app_sdk/05-kv.md).
+3. The runner persists the expanded set in its project-scoped `app-state` directory via `fs` per [../app_sdk/05-app-state.md](../app_sdk/05-app-state.md).
 4. File operations are rpc calls whose effects return through later `read_dir` results; the app never applies them locally.
 5. Opening a file creates an instance of the resolved extension ([04-file-viewer.md](04-file-viewer.md)).
 6. The tree itself never renders file contents.
@@ -38,7 +38,7 @@ Methods, errors, and limits are owned by [../app_sdk/04-fs.md](../app_sdk/04-fs.
 | Create directory | `mkdir(path, parents)` |
 | Rename or move | `rename(from, to, overwrite)` |
 | Delete | `remove(path, mode, if_match)` |
-| Persist expanded set | worker-scope KV per [../app_sdk/05-kv.md](../app_sdk/05-kv.md) |
+| Persist expanded set | project `app-state` directory via `fs` per [../app_sdk/05-app-state.md](../app_sdk/05-app-state.md) |
 
 1. Expanding a directory adds it to the expanded set; collapsing removes it.
 2. The runner commits `read_dir` entries for each expanded directory into the typed state tree per [../core/04-sync-protocol.md](../core/04-sync-protocol.md).
@@ -51,7 +51,7 @@ The app's own interface carries shared intent only. TBD: what is the exact actio
 
 | Action | Behavior |
 |---|---|
-| `expand(path)` | Add `path` to the expanded set; persist to worker KV |
+| `expand(path)` | Add `path` to the expanded set; persist to `app-state` |
 | `collapse(path)` | Remove `path` from the expanded set; persist |
 | `select(path)` | Set the selection shared across decks |
 

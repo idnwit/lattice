@@ -55,7 +55,7 @@ sequenceDiagram
 | workspace store | app SDK workspace store spec | durable, atomic per PAIR-18 |
 | instance creation-fact store | app SDK instance recovery spec | durable, atomic per PAIR-18 |
 | `packages/` | package cache of the app SDK package provisioning spec | durable |
-| worker KV store | app SDK key-value spec | durable; TBD: which file layout and write atomicity? |
+| `app-state/` | app SDK `app-state` spec | durable per-app and binding directories |
 | instance state | app SDK instance recovery spec | memory only in R6; process-using instances journal-rebuilt in R9 |
 | sync journals and snapshots | SP-88 of [../core/04-sync-resume.md](../core/04-sync-resume.md) | memory only |
 | `run/` runtime dir when `XDG_RUNTIME_DIR` is unset or not absolute | [07-latticed-proc.md](07-latticed-proc.md) | process-daemon socket only |

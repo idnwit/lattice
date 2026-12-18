@@ -93,7 +93,7 @@ Capabilities are host services the runner and viewer use; contracts live in the 
 
 | Capability | Contract |
 |---|---|
-| Files, async fs and network, key-value, settings | app_sdk fs, fs-async, net, kv, settings |
+| Files, async fs and app-state, network, settings | app_sdk fs, fs-async, app-state, net, settings |
 | Processes, ports, metrics, instance modes, instance directory, packages | app_sdk process, ports, metrics, instance-modes, instance-directory, package-provisioning |
 | View tree, surfaces, input, extensions, effects, focus composition | app_sdk view-tree, surfaces, input-events, extensions, effects, focus-composition |
 

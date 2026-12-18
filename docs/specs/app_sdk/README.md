@@ -33,7 +33,7 @@ app crate
 | [04-fs-async.md](04-fs-async.md) | 1.3.0 async `fs` handles, streaming, metadata, atomic writes, errors |
 | [04-net.md](04-net.md) | 1.3.0 outbound TCP `net` capability, targets, DNS policy, errors |
 | [04-fs-roots.md](04-fs-roots.md) | Worker root set confining project folders |
-| [05-kv.md](05-kv.md) | Key-value storage: worker-durable and deck-local scopes |
+| [05-app-state.md](05-app-state.md) | App-state directory scope under `fs`: worker, project, and pane isolation |
 | [06-ports.md](06-ports.md) | Declared ports, detected listeners, forwards, deck listeners |
 | [07-settings.md](07-settings.md) | App-declared settings, canonical records, resolution, viewer delivery |
 | [08-effects.md](08-effects.md) | Viewer-invoked deck-local effects: clipboard, notify, open, host-call envelope |
@@ -70,7 +70,7 @@ app crate
 - Version `lattice:app@1.1.0` additively exposes process host calls to granted built-in runners and settings/effects host calls to granted built-in viewers per WR-61 and WR-68 of [15-wasm-runtime.md](15-wasm-runtime.md); ungranted imports still fail instantiation.
 - Version `lattice:app@1.2.0` additively adds the runner-only read-only `fs-host` import under manifest-declared `fs-read` resources per WR-72 of [15-wasm-runtime.md](15-wasm-runtime.md).
 - Version `lattice:app@1.3.0` adds async-lifted runner exports and typed async `fs-async-host` and `net-host` imports under structured manifest resources per [15-wasm-runtime-wit-1-3.md](15-wasm-runtime-wit-1-3.md) and [15-wasm-runtime-capabilities.md](15-wasm-runtime-capabilities.md).
-- Key-value, ports, and metrics capability contracts remain future contracts until an exact transport and version exists for them.
+- Ports, metrics, 1.4.0 `effects-host` declarations, and `app-state` fs scopes remain future contracts until an exact transport and version exists for them.
 
 ## Dependency rules
 

@@ -5,7 +5,7 @@ Owns: declared instance ports, detected project listeners, the worker listener c
 
 Abstract: ports connect app processes on a worker with viewers and browsers on decks. The worker owns declared-port allocation and project listener detection. Each deck owns forwarding listeners and browser proxy state.
 
-Shared port state syncs per [../core/04-sync-protocol.md](../core/04-sync-protocol.md), and port intents use rpc per [../core/03-rpc.md](../core/03-rpc.md). v1 serves built-in trusted apps, so this spec defines no permission, need, or grant machinery.
+Shared port state syncs per [../core/04-sync-protocol.md](../core/04-sync-protocol.md), and port intents use rpc per [../core/03-rpc.md](../core/03-rpc.md). Every ports capability call, including forwarding worker loopback ports, requires explicit manifest permission declarations once the ports capability lands.
 
 ```mermaid
 flowchart LR
@@ -77,7 +77,7 @@ argv = ["npm", "run", "dev", "--", "--port", "{port.web}"]
 - PT-26: An explicit local port remaps the forward.
 - PT-27: Each row exposes `port`, `enabled`, `state`, and `connections`.
 - PT-28: Detected listeners are candidates, while pins, remaps, ordering, and display metadata are app data.
-- PT-29: Apps must not duplicate the enabled-forward set in KV.
+- PT-29: Apps must not duplicate the enabled-forward set in `app-state`.
 - PT-30: On deck restart, the engine binds its stored enabled set again.
 
 ```mermaid
@@ -88,7 +88,7 @@ sequenceDiagram
     deck-->>client: bytes
 ```
 - PT-31: One accepted local connection produces one tunneled byte connection.
-- PT-32: All tunnel and proxy targets resolve only to worker loopback.
+- PT-32: All tunnel and proxy targets resolve only to worker loopback and require manifest-declared `ports` capability permissions once landed.
 
 ## Platform availability
 | Platform | Browser forwarding |
