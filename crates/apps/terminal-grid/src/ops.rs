@@ -198,7 +198,7 @@ impl GridPatch {
             return Err(GridError::ReplaceNotAlone);
         }
         let patch = Self { ops };
-        if crate::codec::encode_patch(&patch).len() > MAX_GRID_PATCH_BYTES {
+        if crate::codec::encoded_len(&patch) > MAX_GRID_PATCH_BYTES {
             return Err(GridError::Bound {
                 what: "patch_bytes",
             });

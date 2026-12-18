@@ -313,3 +313,47 @@ fn viewer_renders_terminal_v1_and_maps_input() {
     assert!(viewer.handle(&ignored).is_empty());
     viewer.settings_changed();
 }
+
+#[test]
+fn state_delta_roundtrips_screen_meta_and_resize() {
+    let registry = crate::terminal_registry();
+    let mut runner = RunnerLogic::new().expect("logic");
+    runner.init(b"").expect("init");
+    runner.set_shell(1, 1);
+    assert!(runner.state_delta().is_empty());
+
+    let mut committed =
+        lattice_sync_state::decode_node(&runner.state_bytes(), &registry).expect("initial node");
+
+    let apply_and_verify = |runner: &RunnerLogic, committed: &mut lattice_sync_state::Node| {
+        let delta = runner.state_delta();
+        assert!(!delta.is_empty(), "expected non-empty state_delta");
+        let batch = lattice_sync_state::decode_batch(&delta, &registry).expect("valid batch");
+        lattice_sync_state::apply_batch(committed, &batch, &registry).expect("apply batch");
+        assert_eq!(
+            lattice_sync_state::encode_node(committed),
+            runner.state_bytes()
+        );
+    };
+
+    // 1. Keystroke echo + title + mouse mode change
+    runner
+        .output(1, 1, b"\x1b]2;agent\x07\x1b[?1000hhello")
+        .expect("output");
+    apply_and_verify(&runner, &mut committed);
+
+    // 2. Scrollback meta increment (25 lines pushes into scrollback)
+    let mut scroll = Vec::new();
+    for i in 0..25 {
+        scroll.extend_from_slice(format!("line {i}\r\n").as_bytes());
+    }
+    runner.output(1, 1, &scroll).expect("scroll");
+    apply_and_verify(&runner, &mut committed);
+
+    // 3. Resize
+    let resize = TermResizeRequest::new(100, 30);
+    runner
+        .intent("resize", &resize.encode())
+        .expect("resize intent");
+    apply_and_verify(&runner, &mut committed);
+}

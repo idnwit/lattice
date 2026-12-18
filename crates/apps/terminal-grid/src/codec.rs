@@ -1,6 +1,8 @@
 use std::fmt;
 use std::marker::PhantomData;
 
+use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress, Status};
+use postcard::ser_flavors::Flavor;
 use serde::de::{self, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -191,6 +193,145 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, GridError> {
     Ok(snapshot)
 }
 
+const PATCH_V2_RAW: u8 = 0x00;
+const PATCH_V2_ZLIB_ZDICT: u8 = 0x01;
+
+/// Encodes one canonical v2 framed patch using `prev_snap_bytes` as preset dictionary.
+pub fn encode_patch_v2(prev_snap_bytes: &[u8], patch: &GridPatch) -> Vec<u8> {
+    let raw = encode_patch(patch);
+    if raw.len() < 16 {
+        return frame_raw(&raw);
+    }
+    if let Some(compressed) = compress_with_dict(&raw, prev_snap_bytes)
+        && compressed.len() < raw.len()
+        && compressed.len() < MAX_GRID_PATCH_BYTES
+    {
+        let mut framed = Vec::with_capacity(1 + compressed.len());
+        framed.push(PATCH_V2_ZLIB_ZDICT);
+        framed.extend_from_slice(&compressed);
+        return framed;
+    }
+    frame_raw(&raw)
+}
+
+/// Decodes one canonical v2 framed patch using `prev_snap_bytes` as preset dictionary.
+///
+/// # Errors
+///
+/// [`GridError::Bound`] over `MAX_GRID_PATCH_BYTES`, or [`GridError::Decode`]
+/// for invalid framing tags, noncanonical `0x01` payloads, trailing bytes, or
+/// malformed inner `GridPatch` bytes.
+pub fn decode_patch_v2(prev_snap_bytes: &[u8], framed: &[u8]) -> Result<GridPatch, GridError> {
+    if framed.is_empty() {
+        return Err(GridError::Decode);
+    }
+    if framed.len() > MAX_GRID_PATCH_BYTES {
+        return Err(GridError::Bound {
+            what: "patch_bytes",
+        });
+    }
+    match framed[0] {
+        PATCH_V2_RAW => decode_patch(&framed[1..]),
+        PATCH_V2_ZLIB_ZDICT => {
+            let raw = decompress_with_dict(&framed[1..], prev_snap_bytes)?;
+            if framed.len() > raw.len() {
+                return Err(GridError::Decode);
+            }
+            decode_patch(&raw)
+        }
+        _ => Err(GridError::Decode),
+    }
+}
+
+fn frame_raw(raw: &[u8]) -> Vec<u8> {
+    let mut framed = Vec::with_capacity(1 + raw.len());
+    framed.push(PATCH_V2_RAW);
+    framed.extend_from_slice(raw);
+    framed
+}
+
+fn compress_with_dict(raw: &[u8], dict: &[u8]) -> Option<Vec<u8>> {
+    let mut comp = Compress::new(Compression::new(6), true);
+    comp.set_dictionary(dict).ok()?;
+    let mut out = Vec::with_capacity(raw.len());
+    let mut pos = 0_usize;
+    loop {
+        let before_in = comp.total_in();
+        let status = comp
+            .compress_vec(&raw[pos..], &mut out, FlushCompress::Finish)
+            .ok()?;
+        pos += usize::try_from(comp.total_in() - before_in).ok()?;
+        if out.len() >= raw.len() {
+            return None;
+        }
+        match status {
+            Status::StreamEnd => return Some(out),
+            Status::Ok | Status::BufError => out.reserve(1024),
+        }
+    }
+}
+
+fn decompress_with_dict(compressed: &[u8], dict: &[u8]) -> Result<Vec<u8>, GridError> {
+    let mut dec = Decompress::new(true);
+    let mut out = Vec::new();
+    let mut pos = 0_usize;
+    let mut dict_applied = false;
+    let mut buf = [0_u8; 4096];
+    loop {
+        let (status, consumed, produced) = step_inflate(
+            &mut dec,
+            &compressed[pos..],
+            &mut buf,
+            dict,
+            &mut dict_applied,
+        )?;
+        pos += consumed;
+        if out.len() + produced > MAX_GRID_PATCH_BYTES {
+            return Err(GridError::Bound {
+                what: "patch_bytes",
+            });
+        }
+        out.extend_from_slice(&buf[..produced]);
+        if status == Status::StreamEnd {
+            if pos != compressed.len() || !dict_applied {
+                return Err(GridError::Decode);
+            }
+            return Ok(out);
+        }
+        if consumed == 0 && produced == 0 {
+            return Err(GridError::Decode);
+        }
+    }
+}
+
+fn step_inflate(
+    dec: &mut Decompress,
+    input: &[u8],
+    buf: &mut [u8],
+    dict: &[u8],
+    dict_applied: &mut bool,
+) -> Result<(Status, usize, usize), GridError> {
+    let before_in = dec.total_in();
+    let before_out = dec.total_out();
+    match dec.decompress(input, buf, FlushDecompress::Finish) {
+        Ok(status) => {
+            let consumed =
+                usize::try_from(dec.total_in() - before_in).map_err(|_| GridError::Decode)?;
+            let produced =
+                usize::try_from(dec.total_out() - before_out).map_err(|_| GridError::Decode)?;
+            Ok((status, consumed, produced))
+        }
+        Err(err) if err.needs_dictionary().is_some() && !*dict_applied => {
+            let consumed =
+                usize::try_from(dec.total_in() - before_in).map_err(|_| GridError::Decode)?;
+            dec.set_dictionary(dict).map_err(|_| GridError::Decode)?;
+            *dict_applied = true;
+            Ok((Status::Ok, consumed, 0))
+        }
+        Err(_) => Err(GridError::Decode),
+    }
+}
+
 /// Encodes one canonical patch payload.
 pub fn encode_patch(patch: &GridPatch) -> Vec<u8> {
     encode_canonical(patch)
@@ -219,8 +360,37 @@ pub fn decode_patch(bytes: &[u8]) -> Result<GridPatch, GridError> {
     Ok(patch)
 }
 
+struct CountingFlavor(usize);
+
+impl Flavor for CountingFlavor {
+    type Output = usize;
+
+    fn try_push(&mut self, _data: u8) -> postcard::Result<()> {
+        self.0 += 1;
+        Ok(())
+    }
+
+    fn try_extend(&mut self, data: &[u8]) -> postcard::Result<()> {
+        self.0 += data.len();
+        Ok(())
+    }
+
+    fn finalize(self) -> postcard::Result<Self::Output> {
+        Ok(self.0)
+    }
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "postcard serialization into a byte counter is infallible for derived serde types"
+)]
+pub(crate) fn encoded_len<T: Serialize>(value: &T) -> usize {
+    postcard::serialize_with_flavor(value, CountingFlavor(0))
+        .expect("serializing to a byte counter is infallible")
+}
+
 pub(crate) fn encoded_op_len(op: &GridOp) -> usize {
-    encode_canonical(op).len()
+    encoded_len(op)
 }
 
 fn convert_runs(raw: Vec<RawRun>) -> Result<Vec<Run>, GridError> {

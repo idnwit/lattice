@@ -1,5 +1,5 @@
 use crate::cell::{self, Cell};
-use crate::codec::{decode_patch, decode_snapshot, encode_snapshot};
+use crate::codec::{decode_patch, decode_patch_v2, decode_snapshot, encode_snapshot};
 use crate::error::GridError;
 use crate::grid::{Grid, blank_row};
 use crate::ops::{EraseOp, GridOp, GridPatch, ScrollOp, WriteOp};
@@ -39,6 +39,18 @@ pub fn apply_patch(old: &Snapshot, patch: &GridPatch) -> Result<Snapshot, GridEr
 pub fn apply_patch_bytes(state: &[u8], patch: &[u8]) -> Result<Vec<u8>, GridError> {
     let old = decode_snapshot(state)?;
     let patch = decode_patch(patch)?;
+    let new = apply_patch(&old, &patch)?;
+    Ok(encode_snapshot(&new))
+}
+
+/// Applies canonical snapshot and v2 framed patch bytes atomically.
+///
+/// # Errors
+///
+/// Any decode, framing, decompression, validation, or apply error.
+pub fn apply_patch_v2_bytes(state: &[u8], patch: &[u8]) -> Result<Vec<u8>, GridError> {
+    let old = decode_snapshot(state)?;
+    let patch = decode_patch_v2(state, patch)?;
     let new = apply_patch(&old, &patch)?;
     Ok(encode_snapshot(&new))
 }

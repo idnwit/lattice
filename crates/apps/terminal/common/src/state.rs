@@ -1,10 +1,13 @@
 use std::collections::BTreeMap;
 
 use lattice_sync_state::{
-    DomainNode, FieldType, Node, NodeKind, ObjectNode, ObjectSchema, Registry, StreamValidator,
-    decode_node, encode_node,
+    Batch, DeltaOp, DomainNode, FieldType, Node, NodeKind, ObjectNode, ObjectSchema, Op, Path,
+    Registry, Segment, StreamValidator, decode_node, encode_batch, encode_node,
 };
-use lattice_terminal_grid::{Snapshot, decode_snapshot, encode_snapshot, grid_screen_domain};
+use lattice_terminal_grid::{
+    GRID_SCREEN_V2_VERSION, GridPatch, Snapshot, decode_snapshot, diff_snapshots, encode_patch_v2,
+    encode_snapshot, grid_screen_domain_v2,
+};
 
 use crate::error::TermError;
 
@@ -15,7 +18,7 @@ pub const SCROLLBACK_META_TYPE_NAME: &str = "terminal_scrollback_meta";
 /// GridScreen domain type name.
 pub const GRID_SCREEN_TYPE_NAME: &str = "dev.lattice.terminal.grid_screen";
 /// GridScreen domain version.
-pub const GRID_SCREEN_VERSION: u32 = 1;
+pub const GRID_SCREEN_VERSION: u32 = GRID_SCREEN_V2_VERSION;
 /// Largest synchronized title length in UTF-8 bytes.
 pub const MAX_TITLE_BYTES: usize = 1024;
 /// Largest exact integer in synced metadata (`2^53 - 1`).
@@ -143,7 +146,7 @@ impl TerminalState {
 /// Registry for schema version 1 of the terminal instance state.
 pub fn terminal_registry() -> Registry {
     Registry::new()
-        .with_domain(grid_screen_domain())
+        .with_domain(grid_screen_domain_v2())
         .with_object(TerminalObjectSchema)
         .with_object(ScrollbackMetaSchema)
         .with_stream_validator(TerminalStreamValidator)
@@ -152,6 +155,118 @@ pub fn terminal_registry() -> Registry {
 /// Canonical postcard `Node` encoding of one validated terminal state.
 pub fn encode_terminal_state(state: &TerminalState) -> Vec<u8> {
     encode_node(&state.to_node())
+}
+
+/// Encodes a minimal [`Batch`] transforming `prev` into `curr`, or empty bytes
+/// when no change occurred or a wholesale root set is smaller.
+pub(crate) fn encode_state_delta(
+    prev: &TerminalState,
+    curr: &TerminalState,
+    screen_patch: Option<&GridPatch>,
+) -> Vec<u8> {
+    let mut ops = Vec::new();
+    if prev.snapshot() != curr.snapshot() {
+        let owned_patch;
+        let patch = if let Some(patch) = screen_patch {
+            Some(patch)
+        } else {
+            owned_patch = diff_snapshots(prev.snapshot(), curr.snapshot());
+            owned_patch.as_ref()
+        };
+        if let Some(patch) = patch {
+            let prev_snap_bytes = encode_snapshot(prev.snapshot());
+            ops.push(DeltaOp::new(
+                Path::new(vec![Segment::key("screen")]),
+                Op::DomainPatch {
+                    payload: encode_patch_v2(&prev_snap_bytes, patch),
+                },
+            ));
+        }
+    }
+    if prev.title() != curr.title() {
+        ops.push(DeltaOp::new(
+            Path::root(),
+            Op::ObjectSet {
+                field: "title".to_owned(),
+                node: Node::string(curr.title()),
+            },
+        ));
+    }
+    if prev.mouse_mode() != curr.mouse_mode() {
+        ops.push(DeltaOp::new(
+            Path::root(),
+            Op::ObjectSet {
+                field: "mouse_mode".to_owned(),
+                node: Node::string(curr.mouse_mode()),
+            },
+        ));
+    }
+    append_scrollback_meta_ops(prev, curr, &mut ops);
+    if ops.is_empty() {
+        return Vec::new();
+    }
+    let encoded = encode_batch(&Batch::new(ops));
+    if encoded.len() >= encode_terminal_state(curr).len() {
+        Vec::new()
+    } else {
+        encoded
+    }
+}
+
+fn append_scrollback_meta_ops(prev: &TerminalState, curr: &TerminalState, ops: &mut Vec<DeltaOp>) {
+    let epoch_changed = prev.epoch() != curr.epoch();
+    let oldest_changed = prev.oldest_seq() != curr.oldest_seq();
+    let next_changed = prev.next_seq() != curr.next_seq();
+    let changed_count =
+        usize::from(epoch_changed) + usize::from(oldest_changed) + usize::from(next_changed);
+    if changed_count == 0 {
+        return;
+    }
+    if changed_count == 3 {
+        let mut meta = BTreeMap::new();
+        meta.insert("epoch".to_owned(), number_node(curr.epoch()));
+        meta.insert("oldest_seq".to_owned(), number_node(curr.oldest_seq()));
+        meta.insert("next_seq".to_owned(), number_node(curr.next_seq()));
+        ops.push(DeltaOp::new(
+            Path::root(),
+            Op::ObjectSet {
+                field: "scrollback_meta".to_owned(),
+                node: Node::Object(ObjectNode {
+                    type_name: SCROLLBACK_META_TYPE_NAME.to_owned(),
+                    fields: meta,
+                }),
+            },
+        ));
+        return;
+    }
+    let meta_path = Path::new(vec![Segment::key("scrollback_meta")]);
+    if epoch_changed {
+        ops.push(DeltaOp::new(
+            meta_path.clone(),
+            Op::ObjectSet {
+                field: "epoch".to_owned(),
+                node: number_node(curr.epoch()),
+            },
+        ));
+    }
+    if oldest_changed {
+        ops.push(DeltaOp::new(
+            meta_path.clone(),
+            Op::ObjectSet {
+                field: "oldest_seq".to_owned(),
+                node: number_node(curr.oldest_seq()),
+            },
+        ));
+    }
+    if next_changed {
+        ops.push(DeltaOp::new(
+            meta_path,
+            Op::ObjectSet {
+                field: "next_seq".to_owned(),
+                node: number_node(curr.next_seq()),
+            },
+        ));
+    }
 }
 
 /// Decodes canonical committed state bytes and validates the terminal schema.

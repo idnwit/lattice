@@ -44,7 +44,7 @@ The instance state stream is `/instances/<iid>/state` with `hello.schema_version
 
 | Field | Type | Meaning |
 |---|---|---|
-| `screen` | domain `dev.lattice.terminal.grid_screen` version `1` | Visible screen per [01-terminal-gridscreen.md](01-terminal-gridscreen.md) |
+| `screen` | domain `dev.lattice.terminal.grid_screen` version `2` | Visible screen per [01-terminal-gridscreen.md](01-terminal-gridscreen.md) |
 | `title` | string | Window title set by the shell or a program |
 | `mouse_mode` | string | One of `none`, `press`, `press_release`, `button_motion`, `any_motion` |
 | `scrollback_meta` | object `terminal_scrollback_meta` | Required integer fields `epoch`, `oldest_seq`, `next_seq` |

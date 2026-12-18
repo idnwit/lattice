@@ -5,15 +5,17 @@
     reason = "tests construct fixed valid fixtures with expect"
 )]
 
+use flate2::{Compress, Compression, FlushCompress, Status};
 use lattice_sync_state::{DomainNode, DomainType, Node, decode_node, encode_node};
 use lattice_terminal_grid::{
     ATTR_BOLD, ATTR_DIM, ATTR_INVERSE, ATTR_ITALIC, ATTR_RESERVED_MASK, ATTR_UNDERLINE, Color,
-    Cursor, CursorShape, EraseOp, GRID_SCREEN_TYPE_NAME, GRID_SCREEN_VERSION, GridError, GridOp,
-    GridPatch, GridScreenDomain, MAX_CELL_BYTES, MAX_GRID_COLS, MAX_GRID_PATCH_BYTES,
-    MAX_GRID_PATCH_OPS, MAX_GRID_ROWS, MAX_GRID_SNAPSHOT_BYTES, MAX_SYNC_UPDATE_HOLD, Row, Run,
-    ScrollOp, Size, Snapshot, WriteOp, apply_patch, apply_patch_bytes, decode_patch,
-    decode_snapshot, diff_snapshots, encode_patch, encode_snapshot, grid_screen_domain,
-    grid_screen_registry,
+    Cursor, CursorShape, EraseOp, GRID_SCREEN_TYPE_NAME, GRID_SCREEN_V2_VERSION,
+    GRID_SCREEN_VERSION, GridError, GridOp, GridPatch, GridScreenDomain, GridScreenDomainV2,
+    MAX_CELL_BYTES, MAX_GRID_COLS, MAX_GRID_PATCH_BYTES, MAX_GRID_PATCH_OPS, MAX_GRID_ROWS,
+    MAX_GRID_SNAPSHOT_BYTES, MAX_SYNC_UPDATE_HOLD, Row, Run, ScrollOp, Size, Snapshot, WriteOp,
+    apply_patch, apply_patch_bytes, apply_patch_v2_bytes, decode_patch, decode_patch_v2,
+    decode_snapshot, diff_snapshots, encode_patch, encode_patch_v2, encode_snapshot,
+    grid_screen_domain, grid_screen_domain_v2, grid_screen_registry,
 };
 
 fn run(text: &str, fg: Color, bg: Color, attrs: u8) -> Run {
@@ -1489,5 +1491,166 @@ fn op_width_bounds_and_roundtrip() {
         decode_patch(&encode_patch(&max_patch)).expect("max-width patch decodes"),
         max_patch,
         "case=max_width_roundtrip"
+    );
+}
+
+#[test]
+fn v2_patch_framing_roundtrip() {
+    assert_eq!(GRID_SCREEN_V2_VERSION, 2);
+    let domain = grid_screen_domain_v2();
+    assert_eq!(domain.version(), 2);
+    assert_eq!(GridScreenDomainV2::new(), domain);
+
+    let prev_small = blank_snapshot(10, 4);
+    let next_small = snapshot(
+        10,
+        vec![
+            row(vec![plain("a")]),
+            Row::blank(),
+            Row::blank(),
+            Row::blank(),
+        ],
+        cursor(0, 1),
+    );
+    let prev_small_bytes = encode_snapshot(&prev_small);
+    let tiny_patch = diff_snapshots(&prev_small, &next_small).expect("diff");
+    let framed_tiny = encode_patch_v2(&prev_small_bytes, &tiny_patch);
+    assert_eq!(framed_tiny[0], 0x00, "case=tiny_raw_tag");
+    assert_eq!(
+        apply_patch_v2_bytes(&prev_small_bytes, &framed_tiny).expect("apply tiny"),
+        encode_snapshot(&next_small)
+    );
+
+    let prev_rows: Vec<Row> = (0..24)
+        .map(|i| {
+            row(vec![plain(&format!(
+                "line {i:02}: repeated coding agent output context"
+            ))])
+        })
+        .collect();
+    let prev_big = snapshot(80, prev_rows, cursor(0, 0));
+    let next_rows: Vec<Row> = (0..24)
+        .map(|r| {
+            row(vec![plain(&format!(
+                "line {r:02}: updated coding agent output context"
+            ))])
+        })
+        .collect();
+    let next_big = snapshot(80, next_rows, cursor(23, 5));
+    let prev_big_bytes = encode_snapshot(&prev_big);
+    let big_patch = diff_snapshots(&prev_big, &next_big).expect("big diff");
+    let raw_big = encode_patch(&big_patch);
+    let framed_big = encode_patch_v2(&prev_big_bytes, &big_patch);
+    assert_eq!(framed_big[0], 0x01, "case=big_compressed_tag");
+    assert!(framed_big.len() <= raw_big.len(), "case=strictly_smaller");
+    assert_eq!(
+        domain
+            .apply_patch(&prev_big_bytes, &framed_big)
+            .expect("v2 domain apply"),
+        encode_snapshot(&next_big)
+    );
+}
+
+#[test]
+fn v2_patch_framing_rejections() {
+    let prev_small = blank_snapshot(10, 4);
+    let next_small = snapshot(
+        10,
+        vec![
+            row(vec![plain("a")]),
+            Row::blank(),
+            Row::blank(),
+            Row::blank(),
+        ],
+        cursor(0, 1),
+    );
+    let prev_small_bytes = encode_snapshot(&prev_small);
+    let tiny_patch = diff_snapshots(&prev_small, &next_small).expect("diff");
+    let raw_tiny = encode_patch(&tiny_patch);
+
+    assert_eq!(
+        decode_patch_v2(&prev_small_bytes, &[]),
+        Err(GridError::Decode)
+    );
+    assert_eq!(
+        decode_patch_v2(&prev_small_bytes, &[0x02, 0x00]),
+        Err(GridError::Decode)
+    );
+
+    let mut comp = Compress::new(Compression::new(6), true);
+    comp.set_dictionary(&prev_small_bytes).expect("dict");
+    let mut non_minimal = Vec::with_capacity(64);
+    non_minimal.push(0x01);
+    comp.compress_vec(&raw_tiny, &mut non_minimal, FlushCompress::Finish)
+        .expect("compress");
+    assert!(non_minimal.len() > raw_tiny.len());
+    assert_eq!(
+        decode_patch_v2(&prev_small_bytes, &non_minimal),
+        Err(GridError::Decode)
+    );
+}
+
+#[test]
+fn v2_patch_framing_rejects_trailing_plain_and_zip_bomb() {
+    let prev_rows: Vec<Row> = (0..24)
+        .map(|i| {
+            row(vec![plain(&format!(
+                "line {i:02}: repeated coding agent output context"
+            ))])
+        })
+        .collect();
+    let prev_big = snapshot(80, prev_rows, cursor(0, 0));
+    let next_rows: Vec<Row> = (0..24)
+        .map(|r| {
+            row(vec![plain(&format!(
+                "line {r:02}: updated coding agent output context"
+            ))])
+        })
+        .collect();
+    let next_big = snapshot(80, next_rows, cursor(23, 5));
+    let prev_big_bytes = encode_snapshot(&prev_big);
+    let big_patch = diff_snapshots(&prev_big, &next_big).expect("big diff");
+    let raw_big = encode_patch(&big_patch);
+
+    let mut trailing = encode_patch_v2(&prev_big_bytes, &big_patch);
+    trailing.push(0x00);
+    assert_eq!(
+        decode_patch_v2(&prev_big_bytes, &trailing),
+        Err(GridError::Decode)
+    );
+
+    let mut plain_comp = Compress::new(Compression::new(6), true);
+    let mut plain_zlib = Vec::with_capacity(raw_big.len() + 64);
+    plain_zlib.push(0x01);
+    plain_comp
+        .compress_vec(&raw_big, &mut plain_zlib, FlushCompress::Finish)
+        .expect("compress");
+    assert_eq!(
+        decode_patch_v2(&prev_big_bytes, &plain_zlib),
+        Err(GridError::Decode)
+    );
+
+    let mut bomb_comp = Compress::new(Compression::new(6), true);
+    bomb_comp.set_dictionary(&prev_big_bytes).expect("dict");
+    let huge = vec![b'A'; MAX_GRID_PATCH_BYTES + 256];
+    let mut bomb = Vec::with_capacity(8192);
+    bomb.push(0x01);
+    let mut pos = 0;
+    loop {
+        bomb.reserve(4096);
+        let before = bomb_comp.total_in();
+        let st = bomb_comp
+            .compress_vec(&huge[pos..], &mut bomb, FlushCompress::Finish)
+            .expect("compress bomb");
+        pos += usize::try_from(bomb_comp.total_in() - before).expect("in");
+        if st == Status::StreamEnd {
+            break;
+        }
+    }
+    assert_eq!(
+        decode_patch_v2(&prev_big_bytes, &bomb),
+        Err(GridError::Bound {
+            what: "patch_bytes"
+        })
     );
 }

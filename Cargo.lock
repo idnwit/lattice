@@ -4184,6 +4184,7 @@ dependencies = [
 name = "lattice-terminal-grid"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "lattice-sync-state",
  "lattice-view-tree",
  "postcard",
