@@ -3,14 +3,16 @@
 
 use gpui::{Modifiers, MouseButton, OperatingSystem, PlatformInfo, PlatformTarget};
 
-use lattice_deck_model::{ChromeInput, ShellInput, ShellSurface, ViewerInput};
+use lattice_deck_model::{
+    ChromeInput, DestructiveTarget, RenameTarget, ShellInput, ShellSurface, ViewerInput,
+};
 use lattice_input_events::InputEvent;
 use lattice_view_tree::{Tone, Widget};
 
 use super::{Harness, chrome, ready};
 use crate::fixtures::{
-    FIXTURE_PROJECT, Fixture, IIDS, iid, node, session_of, tab_of, terminal_nodes, worker,
-    workspace_of,
+    FIXTURE_PROJECT, Fixture, IIDS, iid, node, projects_node, session_of, tab_of, terminal_nodes,
+    worker, workspace_of,
 };
 use crate::render::TAB_ADD_SCOPE;
 use crate::render::chrome::{
@@ -21,6 +23,12 @@ use crate::render::context_menu::{
     CONTEXT_MENU_BACKDROP_SELECTOR, CONTEXT_MENU_DESTRUCTIVE_SELECTOR,
     CONTEXT_MENU_RENAME_SELECTOR, CONTEXT_MENU_SELECTOR, ContextMenuTarget,
 };
+use crate::render::destructive_confirm::{
+    BACKDROP_SELECTOR as DESTRUCTIVE_BACKDROP_SELECTOR, CANCEL_SCOPE as DESTRUCTIVE_CANCEL_SCOPE,
+    CLOSE_SCOPE as DESTRUCTIVE_CLOSE_SCOPE, CONFIRM_SCOPE as DESTRUCTIVE_CONFIRM_SCOPE,
+    OVERLAY_SELECTOR as DESTRUCTIVE_OVERLAY_SELECTOR,
+    STATUS_SELECTOR as DESTRUCTIVE_STATUS_SELECTOR,
+};
 use crate::render::keyboard_settings::{
     SETTINGS_KEYBOARD_RESET_SCOPE, SETTINGS_KEYBOARD_SUMMARY_SELECTOR,
 };
@@ -29,6 +37,12 @@ use crate::render::kill_confirm::{
     OVERLAY_SELECTOR as KILL_OVERLAY_SELECTOR,
 };
 use crate::render::projects::{WORKER_CARD_SELECTOR, WORKER_SETTINGS_OPEN_SCOPE};
+use crate::render::rename::{
+    BACKDROP_SELECTOR as RENAME_BACKDROP_SELECTOR, CANCEL_SCOPE as RENAME_CANCEL_SCOPE,
+    CLOSE_SCOPE as RENAME_CLOSE_SCOPE, FIELD_SCOPE as RENAME_FIELD_SCOPE,
+    FIELD_SELECTOR as RENAME_FIELD_SELECTOR, OVERLAY_SELECTOR as RENAME_OVERLAY_SELECTOR,
+    STATUS_SELECTOR as RENAME_STATUS_SELECTOR, SUBMIT_SCOPE as RENAME_SUBMIT_SCOPE,
+};
 use crate::render::settings::{
     SETTINGS_NO_CONTENT_SELECTOR, SETTINGS_VIEW_SELECTOR, SETTINGS_WORKER_NOTICE_SELECTOR,
     WORKER_SETTINGS_VIEW_SELECTOR,
@@ -409,6 +423,7 @@ fn context_menu_clamps_to_bottom_right_viewport() {
     harness.view.update(&mut harness.cx, |view, cx| {
         view.open_context_menu(
             ContextMenuTarget::Tab {
+                id: "tab-1".to_owned(),
                 title: "Demo".to_owned(),
             },
             gpui::point(
@@ -585,28 +600,394 @@ fn tools_panel_pins_header_bounds_scrolling_list_and_uses_compact_rows() {
     );
 }
 
-#[test]
-fn context_menu_exposes_disabled_items_with_awaiting_worker_rpc_reason() {
-    let mut fixture = ready();
-    fixture.projects(&[(FIXTURE_PROJECT, "Demo project", "/work/demo", 1.0)]);
-    let mut harness = Harness::new(fixture);
-
+fn right_click(harness: &mut Harness, selector: &'static str) {
     let bounds = harness
         .cx
-        .debug_bounds("project:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a")
-        .expect("project row renders");
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is rendered"));
     harness
         .cx
         .simulate_mouse_down(bounds.center(), MouseButton::Right, Modifiers::none());
     harness.cx.run_until_parked();
+}
 
-    let json = harness.a11y_json();
-    assert!(
-        json.contains("Rename · awaiting worker RPC"),
-        "case=rename-reason aria={json}"
+#[test]
+fn context_menu_opens_enabled_actions_only_for_confirmed_rows() {
+    let mut fixture = ready();
+    fixture.projects(&[(FIXTURE_PROJECT, "Demo project", "/work/demo", 1.0)]);
+    let mut harness = Harness::new(fixture);
+
+    for (target, destructive_label) in [
+        ("tab:tab-1", "Close"),
+        ("session:session-1", "Kill session"),
+        ("project:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a", "Delete"),
+    ] {
+        right_click(&mut harness, target);
+        assert!(harness.rendered(CONTEXT_MENU_SELECTOR), "case={target}");
+        let json = harness.a11y_json();
+        assert!(
+            !json.contains("awaiting worker RPC"),
+            "case=no-disabled-reason-{target} aria={json}"
+        );
+        assert!(
+            json.contains("\"Rename\""),
+            "case=enabled-rename-{target} aria={json}"
+        );
+        assert!(
+            json.contains(&format!("\"{destructive_label}\"")),
+            "case=enabled-destructive-{target} aria={json}"
+        );
+        harness.press("escape");
+        harness.cx.run_until_parked();
+        assert!(!harness.rendered(CONTEXT_MENU_SELECTOR));
+    }
+
+    // PSA-2: synthetic project rows of absent `/projects` records expose no context menu.
+    let mut synthetic_fixture = ready();
+    synthetic_fixture.projects(&[(
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "Beta",
+        "/work/beta",
+        2.0,
+    )]);
+    let mut synthetic_harness = Harness::new(synthetic_fixture);
+    right_click(
+        &mut synthetic_harness,
+        "project:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
     );
     assert!(
-        json.contains("Delete · awaiting worker RPC"),
-        "case=destructive-reason aria={json}"
+        !synthetic_harness.rendered(CONTEXT_MENU_SELECTOR),
+        "case=synthetic-project-has-no-context-menu"
+    );
+}
+
+fn project_ready_harness() -> Harness {
+    let mut fixture = ready();
+    fixture.projects(&[(FIXTURE_PROJECT, "Demo project", "/work/demo", 1.0)]);
+    let harness = Harness::new(fixture);
+    harness.drain();
+    harness
+}
+
+fn verify_rename_target(
+    harness: &mut Harness,
+    row_selector: &'static str,
+    target: &RenameTarget,
+    edited: &str,
+    error_code: &'static str,
+) {
+    right_click(harness, row_selector);
+    harness.click(CONTEXT_MENU_RENAME_SELECTOR);
+    assert!(!harness.rendered(CONTEXT_MENU_SELECTOR));
+    assert!(harness.rendered(RENAME_OVERLAY_SELECTOR));
+    assert!(harness.rendered(RENAME_FIELD_SELECTOR));
+    assert_eq!(harness.focused_scope().as_deref(), Some(RENAME_FIELD_SCOPE));
+    assert_eq!(
+        harness.drain(),
+        [chrome(ChromeInput::OpenRename(target.clone()))],
+        "case=open-rename-{row_selector}"
+    );
+    harness.cx.simulate_input(" v2");
+    harness.cx.simulate_keystrokes("enter");
+    assert_eq!(
+        harness.drain(),
+        [chrome(ChromeInput::SubmitRename {
+            name: edited.to_owned(),
+        })],
+        "case=submit-rename-{row_selector}"
+    );
+    assert!(harness.rendered(RENAME_STATUS_SELECTOR));
+    harness.cx.simulate_keystrokes("enter");
+    assert!(
+        harness.drain().is_empty(),
+        "case=pending-blocks-{row_selector}"
+    );
+
+    harness.model.update(&mut harness.cx, |model, _| {
+        model.report_rename_error(&worker(), target, error_code);
+    });
+    harness.sync();
+    assert!(harness.rendered(RENAME_OVERLAY_SELECTOR));
+    assert!(harness.rendered(RENAME_STATUS_SELECTOR));
+    assert!(
+        harness
+            .a11y_json()
+            .contains(&format!("failed · {error_code}"))
+    );
+    harness.click(RENAME_SUBMIT_SCOPE);
+    assert_eq!(
+        harness.drain(),
+        [chrome(ChromeInput::SubmitRename {
+            name: edited.to_owned(),
+        })],
+        "case=draft-kept-{row_selector}"
+    );
+    harness.press("escape");
+    harness.cx.run_until_parked();
+    assert_eq!(harness.drain(), [chrome(ChromeInput::CloseRename)]);
+    assert!(!harness.rendered(RENAME_OVERLAY_SELECTOR));
+}
+
+#[test]
+fn rename_dialog_prefills_edits_submits_and_retains_draft_on_error() {
+    let mut harness = project_ready_harness();
+    for (row_selector, target, edited, code) in [
+        (
+            "project:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+            RenameTarget::Project {
+                id: FIXTURE_PROJECT.to_owned(),
+            },
+            "Demo project v2",
+            "project.duplicate_name",
+        ),
+        (
+            "session:session-1",
+            RenameTarget::Session {
+                id: "session-1".to_owned(),
+            },
+            "Session v2",
+            "session.unknown_session",
+        ),
+        (
+            "tab:tab-1",
+            RenameTarget::Tab {
+                id: "tab-1".to_owned(),
+            },
+            "Demo v2",
+            "tab.unknown_tab",
+        ),
+    ] {
+        verify_rename_target(&mut harness, row_selector, &target, edited, code);
+    }
+}
+
+#[test]
+fn rename_dialog_traps_tab_and_closes_on_cancel_or_backdrop() {
+    let mut harness = project_ready_harness();
+    right_click(&mut harness, "tab:tab-1");
+    harness.click(CONTEXT_MENU_RENAME_SELECTOR);
+    harness.drain();
+    for expected in [
+        RENAME_CANCEL_SCOPE,
+        RENAME_SUBMIT_SCOPE,
+        RENAME_CLOSE_SCOPE,
+        RENAME_FIELD_SCOPE,
+    ] {
+        harness.cx.simulate_keystrokes("tab");
+        assert_eq!(harness.focused_scope().as_deref(), Some(expected));
+    }
+    harness.click(RENAME_CANCEL_SCOPE);
+    assert_eq!(harness.drain(), [chrome(ChromeInput::CloseRename)]);
+    assert!(!harness.rendered(RENAME_OVERLAY_SELECTOR));
+
+    right_click(&mut harness, "tab:tab-1");
+    harness.click(CONTEXT_MENU_RENAME_SELECTOR);
+    harness.drain();
+    let backdrop = harness
+        .cx
+        .debug_bounds(RENAME_BACKDROP_SELECTOR)
+        .expect("backdrop renders");
+    let corner = gpui::point(
+        backdrop.origin.x + gpui::px(4.0),
+        backdrop.origin.y + gpui::px(4.0),
+    );
+    harness.cx.simulate_click(corner, Modifiers::none());
+    harness.cx.run_until_parked();
+    assert_eq!(harness.drain(), [chrome(ChromeInput::CloseRename)]);
+    assert!(!harness.rendered(RENAME_OVERLAY_SELECTOR));
+}
+
+fn verify_destructive_target(
+    harness: &mut Harness,
+    row_selector: &'static str,
+    target: &DestructiveTarget,
+    heading: &str,
+    label: &str,
+    error_code: &'static str,
+) {
+    right_click(harness, row_selector);
+    harness.click(CONTEXT_MENU_DESTRUCTIVE_SELECTOR);
+    assert!(!harness.rendered(CONTEXT_MENU_SELECTOR));
+    assert!(harness.rendered(DESTRUCTIVE_OVERLAY_SELECTOR));
+    assert_eq!(
+        harness.focused_scope().as_deref(),
+        Some(DESTRUCTIVE_CANCEL_SCOPE)
+    );
+    assert_eq!(
+        harness.drain(),
+        [chrome(ChromeInput::OpenDestructiveConfirm(target.clone()))],
+        "case=open-destructive-{row_selector}"
+    );
+    let json = harness.a11y_json();
+    assert!(
+        json.contains(heading) && json.contains(label),
+        "aria={json}"
+    );
+    for expected in [
+        DESTRUCTIVE_CONFIRM_SCOPE,
+        DESTRUCTIVE_CLOSE_SCOPE,
+        DESTRUCTIVE_CANCEL_SCOPE,
+    ] {
+        harness.cx.simulate_keystrokes("tab");
+        assert_eq!(harness.focused_scope().as_deref(), Some(expected));
+    }
+    harness.click(DESTRUCTIVE_CONFIRM_SCOPE);
+    assert_eq!(
+        harness.drain(),
+        [chrome(ChromeInput::SubmitDestructiveConfirm)]
+    );
+    assert!(harness.rendered(DESTRUCTIVE_STATUS_SELECTOR));
+    harness.click(DESTRUCTIVE_CONFIRM_SCOPE);
+    assert!(harness.drain().is_empty());
+
+    harness.model.update(&mut harness.cx, |model, _| {
+        model.report_destructive_error(&worker(), target, error_code);
+    });
+    harness.sync();
+    assert!(harness.rendered(DESTRUCTIVE_OVERLAY_SELECTOR));
+    assert!(harness.rendered(DESTRUCTIVE_STATUS_SELECTOR));
+    assert!(
+        harness
+            .a11y_json()
+            .contains(&format!("failed · {error_code}"))
+    );
+    harness.press("escape");
+    harness.cx.run_until_parked();
+    assert_eq!(
+        harness.drain(),
+        [chrome(ChromeInput::CloseDestructiveConfirm)]
+    );
+    assert!(!harness.rendered(DESTRUCTIVE_OVERLAY_SELECTOR));
+}
+
+#[test]
+fn destructive_confirm_dialog_opens_submits_shows_error_and_cancels() {
+    let mut harness = project_ready_harness();
+    for (row_selector, target, heading, label, code) in [
+        (
+            "project:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+            DestructiveTarget::Project {
+                id: FIXTURE_PROJECT.to_owned(),
+            },
+            "Delete project",
+            "Demo project",
+            "project.has_sessions",
+        ),
+        (
+            "session:session-1",
+            DestructiveTarget::Session {
+                id: "session-1".to_owned(),
+            },
+            "Kill session",
+            "Session",
+            "session.unknown_session",
+        ),
+        (
+            "tab:tab-1",
+            DestructiveTarget::Tab {
+                id: "tab-1".to_owned(),
+            },
+            "Close tab",
+            "Demo",
+            "tab.unknown_tab",
+        ),
+    ] {
+        verify_destructive_target(&mut harness, row_selector, &target, heading, label, code);
+    }
+}
+
+#[test]
+fn destructive_confirm_closes_on_backdrop_click_and_sync_removal() {
+    let mut harness = project_ready_harness();
+    right_click(&mut harness, "project:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a");
+    harness.click(CONTEXT_MENU_DESTRUCTIVE_SELECTOR);
+    harness.drain();
+    let backdrop = harness
+        .cx
+        .debug_bounds(DESTRUCTIVE_BACKDROP_SELECTOR)
+        .expect("backdrop renders");
+    let corner = gpui::point(
+        backdrop.origin.x + gpui::px(4.0),
+        backdrop.origin.y + gpui::px(4.0),
+    );
+    harness.cx.simulate_click(corner, Modifiers::none());
+    harness.cx.run_until_parked();
+    assert_eq!(
+        harness.drain(),
+        [chrome(ChromeInput::CloseDestructiveConfirm)]
+    );
+    assert!(!harness.rendered(DESTRUCTIVE_OVERLAY_SELECTOR));
+
+    right_click(&mut harness, "project:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a");
+    harness.click(CONTEXT_MENU_DESTRUCTIVE_SELECTOR);
+    harness.click(DESTRUCTIVE_CONFIRM_SCOPE);
+    harness.model.update(&mut harness.cx, |model, _| {
+        let w = worker();
+        model
+            .ingest_projects(&w, &projects_node(&[]))
+            .expect("empty projects");
+        model.report_destructive_succeeded(
+            &w,
+            &DestructiveTarget::Project {
+                id: FIXTURE_PROJECT.to_owned(),
+            },
+        );
+    });
+    harness.sync();
+    assert!(!harness.rendered(DESTRUCTIVE_OVERLAY_SELECTOR));
+}
+
+#[test]
+fn rename_and_destructive_dialogs_contain_focus_from_focused_terminal() {
+    let mut fixture = Fixture::new(&[(0, Some("running"))]);
+    fixture.v1_tree(0, terminal_nodes());
+    fixture.projects(&[(FIXTURE_PROJECT, "Demo project", "/work/demo", 1.0)]);
+    let mut harness = Harness::new(fixture);
+
+    harness.click("header:placement-0");
+    harness.cx.run_until_parked();
+    assert!(
+        harness
+            .focused_scope()
+            .is_some_and(|s| s.contains("terminal"))
+    );
+    harness.drain();
+
+    // Open Rename from focused terminal -> typing stays in rename field -> Escape restores terminal focus.
+    right_click(&mut harness, "tab:tab-1");
+    harness.click(CONTEXT_MENU_RENAME_SELECTOR);
+    assert_eq!(harness.focused_scope().as_deref(), Some(RENAME_FIELD_SCOPE));
+    harness.drain();
+    harness.cx.simulate_input("x");
+    assert!(
+        harness.drain().is_empty(),
+        "typing in rename field never leaks to terminal"
+    );
+    harness.press("escape");
+    harness.cx.run_until_parked();
+    assert!(!harness.rendered(RENAME_OVERLAY_SELECTOR));
+    assert!(
+        harness
+            .focused_scope()
+            .is_some_and(|s| s.contains("terminal")),
+        "closing rename restores terminal focus: {:?}",
+        harness.focused_scope()
+    );
+
+    // Open Destructive confirm from focused terminal -> Cancel restores terminal focus.
+    right_click(&mut harness, "tab:tab-1");
+    harness.click(CONTEXT_MENU_DESTRUCTIVE_SELECTOR);
+    assert_eq!(
+        harness.focused_scope().as_deref(),
+        Some(DESTRUCTIVE_CANCEL_SCOPE)
+    );
+    harness.click(DESTRUCTIVE_CANCEL_SCOPE);
+    assert!(!harness.rendered(DESTRUCTIVE_OVERLAY_SELECTOR));
+    assert!(
+        harness
+            .focused_scope()
+            .is_some_and(|s| s.contains("terminal")),
+        "closing destructive confirm restores terminal focus: {:?}",
+        harness.focused_scope()
     );
 }
