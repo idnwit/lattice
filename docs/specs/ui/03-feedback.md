@@ -17,7 +17,7 @@ Core owns the semantics of `connecting`, `up`, `stalled`, and `lost`; this secti
 
 | Core state and path | Label | Shape | Hue token |
 |---|---|---|---|
-| `connecting` | `connecting` | bar | `status/wait` |
+| `connecting` | `connecting` | indeterminate (`TBD: distinct glyph vs stalled bar`) | `status/wait` |
 | `up`, direct | `connected` | filled dot | `status/live` |
 | `up`, relay | `connected` | hollow ring | `status/live` |
 | `stalled` | `stalled` | bar | `status/wait` |

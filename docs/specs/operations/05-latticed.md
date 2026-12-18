@@ -66,7 +66,7 @@ sequenceDiagram
 - LD-26: Sessions, tabs, and pane placements survive a `latticed` restart through the workspace store of the app SDK workspace store spec.
 - LD-27: Instances restart with unchanged instance ids, with the R6 app-state reset unless a process journal recovers them per the app SDK instance recovery spec.
 - LD-28: R9 `latticed` connects at startup to the default `latticed-proc` socket of [07-latticed-proc.md](07-latticed-proc.md), sends `Hello`, and fails startup as `latticed.proc` when the socket or handshake is unavailable.
-- LD-29: If the process-daemon connection ends while running, `latticed` marks every process-using instance `failed` per the app SDK instance recovery rule IDR-27 and keeps serving decks and non-process apps without auto-respawning processes.
+- LD-29: If the process-daemon connection ends while running, `latticed` keeps serving decks and non-process apps, retries reconnecting with bounded backoff, rebuilds runners from surviving journals on reconnect per LD-30, and marks process-using instances `failed` per IDR-27 only when loss is unrecoverable.
 - LD-30: An existing daemon survives a `latticed` restart; the restarted daemon lists journals, subscribes from retained offsets, and rebuilds process-using runners per the app SDK process rule PR-59 and instance recovery rule IDR-25.
 - LD-31: R9 has no in-place `latticed-proc` upgrade and no process-daemon service supervision; deployments start `latticed-proc serve` before `latticed run`.
 - LD-32: A stop signal shuts down `latticed` serving without signalling `latticed-proc`, so worker processes continue per SM-5.

@@ -24,6 +24,7 @@ The active workspace contains the greenfield implementation across:
 
 | Area | Start here |
 |---|---|
+| Principles | [docs/PRINCIPLES.md](docs/PRINCIPLES.md) |
 | Specs | [docs/specs/](docs/specs/) |
 | Historical pre-greenfield design reference plus active greenfield notes | [docs/architecture/](docs/architecture/) |
 | Design system | [docs/design-system/](docs/design-system/) |

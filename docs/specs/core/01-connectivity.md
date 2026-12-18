@@ -30,7 +30,7 @@ Every peer address has one unified form `peer_id@<chain>`, direct and relayed al
 | Item | Contract |
 |---|---|
 | Address | `peer_id` only; never IP, port, or conn_id |
-| `pin(peer_id)` / `unpin(peer_id)` | installs or removes the peer trust pin used by control-session admission |
+| `pin(peer_id)` / `unpin(peer_id)` | installs or removes the peer trust pin and closes any active control session on `unpin` |
 | `add_chains(peer_id, chains)` | installs or replaces the peer's externally supplied chain set |
 | remove peer | drops the peer's chains and runtime state without removing its pin |
 | `send(peer_id, bytes)` | fire-and-forget, UDP semantics |

@@ -66,7 +66,7 @@ flowchart LR
 - WR-19: A component importing an ungranted capability fails to instantiate with a clear error.
 - WR-20: Version 1.0.0 has no capability import; 1.1.0 adds process and viewer host imports; 1.2.0 adds read-only `fs-host`; 1.3.0 adds async `fs-async-host` and `net-host`, while key-value, ports, metrics, and other capabilities remain absent.
 - WR-21: Ambient authority is forbidden: nothing is available unless explicitly imported and granted.
-- WR-68: The host grants process interfaces only with declared spawn templates, viewer interfaces only at `api >=1.1.0`, and `fs-host` only with 1.2.0 `fs-read` resources, all for built-in trusted packages; 1.3.0 async runner process grants follow the same declared spawn-template and trusted-package facts, `fs` and `net` grants follow PERM-26 of [15-wasm-runtime-capabilities.md](15-wasm-runtime-capabilities.md), and worker host wiring derives all three from the manifest.
+- WR-68: For built-in trusted packages, the host grants process interfaces only with `[[spawn]]`, viewer interfaces only with manifest-declared settings, queries, or `[[capabilities]]`, `fs-host` only with 1.2.0 `fs-read` resources, and 1.3.0 `fs`/`net` per PERM-26 of [15-wasm-runtime-capabilities.md](15-wasm-runtime-capabilities.md).
 - WR-69: A runner importing viewer interfaces, a viewer importing runner capability interfaces, or a component importing an undeclared capability fails instantiation as ungranted.
 
 ## Sandbox and resource limits

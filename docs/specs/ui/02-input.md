@@ -36,7 +36,7 @@ Pane manipulation:
 | `⌘⇧D` | Split down |
 | `⌥←` `⌥→` | Move pane focus |
 | `⌘W` | Close pane |
-| `⌘⇧W` | Force kill focused tab |
+| `⌘⇧W` | Force kill focused tab (requires confirmation per [01-workspace.md](01-workspace.md)) |
 | `⌘⇧↵` | Zoom pane |
 | `esc` | Restore split in zoom |
 
@@ -45,7 +45,7 @@ Pane manipulation:
 ## Platform mapping
 
 - IN-2: Chords are written with macOS glyphs.
-- IN-3: On Linux and Windows, chrome chords use Super, or Ctrl+Shift when Super is unavailable.
+- IN-3: On Linux and Windows, chrome chords default to Super with collision-free fallback defaults (`Ctrl+Shift` for unmodified chords, `Ctrl+Alt+Shift` for `⌘⇧*` chords) when Super is unavailable, and fallback bindings are user-configurable on the deck.
 - IN-20: Bare Ctrl+C, Ctrl+D, Ctrl+Z, and other Ctrl combinations always pass to the focused terminal and never match a chrome chord.
 - IN-4: The mobile extra-key row contains `esc tab ctrl alt ← ↑ ↓ →`.
 - IN-5: The mobile `ctrl` key latches for one keystroke.

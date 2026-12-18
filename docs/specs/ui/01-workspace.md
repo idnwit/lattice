@@ -42,7 +42,7 @@ The manipulation set is split, close, move, and resize; each follows the interac
 - WS-16: Closing the last pane placement of a pane-mode instance asks confirmation with inline `Close` and `Cancel` because that close intent also ends the instance.
 - WS-17: Closing a tab asks once for all its panes (later slice).
 - WS-18: After close confirmation, the pane shows `closing` until deletion is confirmed.
-- WS-19: Destructive kill actions need confirmation and are owned by `03-feedback`-adjacent session menus; the workspace owns only their layout result.
+- WS-19: Destructive kill actions, including `⌘⇧W` force-kill tab, need explicit confirmation and are owned by `03-feedback`-adjacent session menus; the workspace owns only their layout result.
 - WS-20: Closing the deck never destroys pane content, which lives on the worker.
 - WS-21: Closing a project-mode or worker-mode attachment removes only its placement; the instance keeps running.
 

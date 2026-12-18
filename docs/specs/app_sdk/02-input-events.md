@@ -17,7 +17,7 @@ flowchart LR
 - IE-3: Viewer intent for shared state travels as rpc calls per [../core/03-rpc.md](../core/03-rpc.md).
 - IE-4: Viewers never optimistically mutate shared state; confirmed state arrives per [../core/04-sync-protocol.md](../core/04-sync-protocol.md).
 - IE-5: Device-local effects never round-trip through the worker merely to return to the same deck.
-- IE-6: v1 serves built-in trusted apps only, so no permission machinery exists.
+- IE-6: Every host capability invoked by a viewer requires explicit manifest permission declarations.
 
 ## Event vocabulary
 
