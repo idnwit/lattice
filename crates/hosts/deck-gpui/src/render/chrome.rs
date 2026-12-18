@@ -16,7 +16,11 @@ use crate::render::button::{ButtonVariant, styled_button};
 use crate::render::pane::notice;
 use crate::render::style::{body, element_id, focus_ring, glyph, hrow, label, meta, typed};
 use crate::render::tree::{SurfaceTarget, surface};
-use crate::tokens::{color, focus, layout::HAIRLINE, opacity, radius, row, space, typo};
+use crate::tokens::{
+    color, focus,
+    layout::{self, HAIRLINE},
+    opacity, radius, row, space, typo,
+};
 
 /// Focus scope and debug selector of the rail `+` entry.
 pub(crate) const ADD_WORKER_OPEN_SCOPE: &str = "chrome:add-worker-open";
@@ -28,8 +32,16 @@ pub(crate) const COMMAND_PALETTE_OPEN_SCOPE: &str = "chrome:command-palette-open
 pub(crate) const ALL_WORKERS_SCOPE: &str = "worker:all";
 /// Focus scope and debug selector of the rail Settings (`gear`) button.
 pub(crate) const SETTINGS_OPEN_SCOPE: &str = "chrome:settings-open";
-/// Title bar height in points (`patterns.md` 36px = `row/md + sp/1`).
-const TITLE_BAR_HEIGHT: f32 = row::ROW_MD + space::SP_1;
+/// Height of the `8×15px` vertical brand mark in the title bar (`components.css`).
+const BRAND_MARK_HEIGHT: f32 = 15.0;
+/// Width of the centered `⌘K` command-palette entry (`components.css`).
+const PALETTE_ENTRY_WIDTH: f32 = 320.0;
+// TBD: components.md › Key / chord specifies 1×6px padding and a 2px bottom
+// border; neither has a tokens.json width token.
+/// Horizontal kbd chip padding in points.
+const KBD_PAD_X: f32 = 6.0;
+/// Bottom kbd chip border width in points.
+const KBD_BOTTOM_BORDER: f32 = 2.0;
 
 /// Title bar: global identity, centered `⌘K` search, sync/link state, and global `Add worker`.
 pub(crate) fn title_bar(title: &TitleBarFrame, ui: &mut Ui) -> Div {
@@ -50,7 +62,16 @@ pub(crate) fn title_bar(title: &TitleBarFrame, ui: &mut Ui) -> Div {
         .flex_row()
         .flex_1()
         .items_center()
+        .gap(px(space::SP_2))
         .min_w(px(0.0))
+        .child(
+            div()
+                .flex_none()
+                .w(px(space::SP_2))
+                .h(px(BRAND_MARK_HEIGHT))
+                .rounded(px(layout::HAIRLINE))
+                .bg(color::ACCENT),
+        )
         .child(typed("lattice", typo::HEADING, color::FG));
     let right = div()
         .flex()
@@ -68,34 +89,49 @@ pub(crate) fn title_bar(title: &TitleBarFrame, ui: &mut Ui) -> Div {
         .child(add_worker_btn);
     hrow(space::SP_3)
         .flex_none()
-        .h(px(TITLE_BAR_HEIGHT))
+        .h(px(layout::TITLE_HEIGHT))
         .px(px(space::SP_3))
         .bg(color::BG_1)
-        .border_b(px(HAIRLINE))
+        .border_b(px(layout::HAIRLINE))
         .border_color(color::LINE)
         .child(left)
         .child(command_palette_entry(ui))
         .child(right)
 }
 
-/// Centered `⌘K search` entry in the global title bar (`patterns.md`).
+/// Centered `⌘K` command-palette entry in the global title bar (`components.css`).
 /// TBD: wire `ChromeInput::OpenCommandPalette` once `lattice-deck-model` supports it.
 fn command_palette_entry(_ui: &mut Ui) -> Stateful<Div> {
+    let chip = div()
+        .flex_none()
+        .px(px(KBD_PAD_X))
+        .py(px(layout::HAIRLINE))
+        .rounded(px(radius::R_3))
+        .bg(color::BG_2)
+        .border(px(layout::HAIRLINE))
+        .border_b(px(KBD_BOTTOM_BORDER))
+        .border_color(color::LINE_STRONG)
+        .child(typed("⌘K", typo::MONO_META, color::FG_MUTED));
     hrow(space::SP_2)
         .id(element_id(COMMAND_PALETTE_OPEN_SCOPE))
         .debug_selector(|| COMMAND_PALETTE_OPEN_SCOPE.to_string())
         .role(Role::Button)
         .aria_label("Search commands (not yet available)")
         .flex_none()
+        .w(px(PALETTE_ENTRY_WIDTH))
         .h(px(row::ROW_SM))
         .px(px(space::SP_3))
         .rounded(px(radius::R_3))
         .bg(color::BG_2)
-        .border(px(HAIRLINE))
+        .border(px(layout::HAIRLINE))
         .border_color(color::LINE_STRONG)
-        .opacity(opacity::DISABLED_OPACITY)
-        .child(typed("⌘K", typo::MONO_META, color::FG_MUTED))
-        .child(meta("search"))
+        .child(
+            body("Run command, jump to session or worker...", color::FG_DIM)
+                .flex_1()
+                .min_w(px(0.0))
+                .truncate(),
+        )
+        .child(chip)
 }
 
 /// Status bar: always visible (FR-20); link glyph, FB status copy, fragments.
@@ -106,11 +142,11 @@ pub(crate) fn status_bar(
 ) -> Div {
     hrow(space::SP_3)
         .flex_none()
-        .h(px(row::ROW_XS))
+        .h(px(layout::STATUS_HEIGHT))
         .px(px(space::SP_3))
         .overflow_hidden()
         .bg(color::BG_1)
-        .border_t(px(HAIRLINE))
+        .border_t(px(layout::HAIRLINE))
         .border_color(color::LINE)
         .children(title.link().map(|link| glyph(link_glyph(link.mark()))))
         .children(title.status_copy().map(meta))
@@ -128,12 +164,12 @@ pub(crate) fn rail(workers: &[WorkerRailEntry], ui: &mut Ui) -> Div {
         .flex()
         .flex_col()
         .flex_none()
-        .w(px(row::ROW_TOUCH + space::SP_2))
+        .w(px(layout::RAIL_WIDTH))
         .py(px(space::SP_2))
         .gap(px(space::SP_1))
         .items_center()
         .bg(color::BG_1)
-        .border_r(px(HAIRLINE))
+        .border_r(px(layout::HAIRLINE))
         .border_color(color::LINE)
         .child(all_workers_entry(ui))
         .children(workers.iter().map(|entry| rail_entry(entry, ui)))
@@ -143,7 +179,7 @@ pub(crate) fn rail(workers: &[WorkerRailEntry], ui: &mut Ui) -> Div {
             div()
                 .flex_none()
                 .w(px(space::SP_6))
-                .h(px(HAIRLINE))
+                .h(px(layout::HAIRLINE))
                 .bg(color::LINE),
         )
         .child(settings_entry(ui))

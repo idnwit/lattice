@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Lattice Design — Worker Metrics (dev.lattice.stats)</title>
+  <link rel="stylesheet" href="../shared/tokens.css">
+  <link rel="stylesheet" href="../shared/base.css">
+  <link rel="stylesheet" href="../shared/components.css">
+</head>
+<body>
+  <nav class="sim-nav">
+    <span class="brand">Lattice Design</span>
+    <a href="workspace.html">Workspace</a>
+    <a href="add-worker.html">Add Worker</a>
+    <a href="app-picker.html">App Picker &amp; Menus</a>
+    <a href="settings.html">Settings</a>
+    <a href="worker-stats.html">Worker Metrics</a>
+  </nav>
+
+  <div class="sim-stage" style="padding:24px; gap:16px; overflow:auto;">
+    <div style="display:flex; align-items:center; gap:10px;">
+      <span class="g g-ok"></span>
+      <span style="font-size:16px; font-weight:600;">Worker Metrics · build-01</span>
+      <span class="meta">dev.lattice.stats · 1h history</span>
+    </div>
+
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:12px;">
+      <div class="wcard" style="margin:0;">
+        <div class="label">CPU</div>
+        <div style="font-size:20px; font-weight:600;" class="mono">42.4%</div>
+        <div class="meter-track"><div class="meter-fill" style="width:42%"></div></div>
+        <div class="meta">16 logical CPUs · load 1.84, 1.62, 1.41</div>
+      </div>
+
+      <div class="wcard" style="margin:0;">
+        <div class="label">Memory</div>
+        <div style="font-size:20px; font-weight:600;" class="mono">11.2 / 32.0 GiB</div>
+        <div class="meter-track"><div class="meter-fill" style="width:35%"></div></div>
+        <div class="meta">20.8 GiB available · swap 0.0 / 8.0 GiB</div>
+      </div>
+
+      <div class="wcard" style="margin:0;">
+        <div class="label">Disk (/)</div>
+        <div style="font-size:20px; font-weight:600;" class="mono">184 / 512 GiB</div>
+        <div class="meter-track"><div class="meter-fill warn" style="width:86%"></div></div>
+        <div class="meta">gap rule: missing samples never render as 0</div>
+      </div>
+    </div>
+  </div>
+  <script src="../shared/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,73 @@
+/* Lattice Design System Tokens — aligned with docs/design-system/tokens.json and Lattice-Simulator.html */
+:root {
+  /* Surfaces */
+  --bg0: #0A0C0D;
+  --bg1: #101315;
+  --bg2: #161A1D;
+  --bg3: #1D2226;
+  --bg4: #262C31;
+
+  /* Borders */
+  --line: #22282C;
+  --line2: #2E353A;
+  --line3: #1A1F22;
+
+  /* Text */
+  --fg: #E4E7E9;
+  --soft: #C9CED2;
+  --mut: #9AA3A9;
+  --dim: #838C93;
+  --faint: #4A5359;
+
+  /* Accent */
+  --acc: #5CC8E8;
+  --accHover: #8FDCF2;
+  --accInk: #04161C;
+  --accBorder: #23414B;
+
+  /* Semantic & State */
+  --ok: #4CAF7A;
+  --online: #46C46E;
+  --agent: #B48CFF;
+  --agentBg: #1C1729;
+  --agentSoft: #CFB4FF;
+  --warn: #E8A33D;
+  --waitBg: #17130C;
+  --waitBorder: #4A3A1E;
+  --err: #F26D6D;
+  --dangerBg: #1F1414;
+  --dangerBorder: #5A2E2E;
+  --off: #6B747B;
+  --yel: #E8C15A;
+
+  /* Relay RTT */
+  --rttGood: #46C46E;
+  --rttFair: #E8C15A;
+  --rttPoor: #F26D6D;
+  --rttDown: #F26D6D;
+
+  /* Typography */
+  --sans: Inter, system-ui, -apple-system, sans-serif;
+  --mono: 'OpenMono Nerd', 'JetBrains Mono', ui-monospace, monospace;
+
+  /* Elevation & Motion */
+  --scrim: #00000088;
+  --shadow-overlay: 0 8px 24px #000a;
+  --motion-hover: 80ms;
+  --motion-split: 120ms;
+  --motion-sheet: 200ms;
+
+  /* Layout */
+  --title-h: 36px;
+  --rail-w: 52px;
+  --left-w: 236px;
+  --right-w: 300px;
+  --tabs-h: 32px;
+  --pane-h: 28px;
+  --status-h: 24px;
+  --dialog-w: 480px;
+  --palette-w: 520px;
+  --r-3: 3px;
+  --r-6: 6px;
+  --r-12: 12px;
+}

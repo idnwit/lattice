@@ -8,11 +8,11 @@ Screen-level layouts. Each section names its canvas artboard. Behavior lives in 
 ┌ title bar 36: lattice / account · ⌘K search · sync · Add worker ─────────────┐
 │ rail │ worker panel │ tabs 32                                   │ tools tabs │
 │ B1   │ worker card  │ ┌ pane 1.1 ────────┬ pane 1.2 ──────────┐ │ Files Git  │
-│ G2   │ + Session ⌘T │ │ shell            │ agent (TTY/Visual) │ │ Ports      │
+│ G2   │ + Session ⌘⇧T│ │ shell            │ agent (TTY/Visual) │ │ Ports      │
 │ MM   │ + Agent ⌘⇧A  │ │                  ├ pane 1.3 ──────────┤ │ Agents     │
 │ ∗    │ SESSIONS     │ │                  │ logs               │ │            │
 │      │ rows+agents  │ └──────────────────┴────────────────────┘ │            │
-└ status bar 22: worker · link · path › tab › pane · ⇄ ports · ▍ waiting · utf-8 · cols×rows · shell ┘
+└ status bar 24: worker · link · path › tab › pane · ⇄ ports · ▍ waiting · utf-8 · cols×rows · shell ┘
 ```
 
 - Left: worker rail + worker-scoped panel (`⌘B` hides). Sleeping worker shows "Asleep. Sessions restore when it wakes." + `Wake`.

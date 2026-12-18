@@ -133,8 +133,8 @@ fn header(
         }))
         .child(glyph(state_glyph))
         .child(meta(label).text_color(title_hue))
-        .child(meta(id.to_owned()))
         .child(div().flex_1())
+        .child(meta(id.to_owned()))
         .children(header.link.map(|(mark, label)| {
             hrow(space::SP_1)
                 .child(glyph(mark))

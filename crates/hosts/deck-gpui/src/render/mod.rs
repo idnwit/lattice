@@ -371,7 +371,7 @@ fn tab_active_mark(tab_id: &str) -> Stateful<Div> {
 }
 
 /// State glyph of the busiest pane in `tab` (`components.md › Tabs`).
-fn tab_state_glyph(tab: &TabFrame) -> Glyph {
+pub(crate) fn tab_state_glyph(tab: &TabFrame) -> Glyph {
     let placements = tab.placements();
     if placements.iter().any(|placement| {
         matches!(

@@ -1,0 +1,24 @@
+# Lattice Modular Design Reference (`design/`)
+
+Split HTML/CSS/JS design reference aligned with [tokens.json](../tokens.json) and the Lattice Simulator.
+
+## Rule: HTML First, Then Rust
+
+Per [`.rules/design-change.md`](../../../.rules/design-change.md), UI/UX changes are designed and reviewed in this `design/` HTML simulator **before** applying them to `crates/hosts/deck-gpui/`.
+
+## Structure
+
+- `shared/tokens.css` — CSS custom properties matching `tokens.json`.
+- `shared/base.css` — Reset, typography (`Inter`, `OpenMono Nerd`), state glyphs (`shape + hue`), keyboard badges, and top preview nav.
+- `shared/components.css` — Title bar (`36px`), worker rail (`52px`), worker panel (`236px`), worker card, tabs (`32px`) with adjacent `+`, panes (`1px` inset accent ring), tools panel (`300px`), status bar (`24px`), modals (`scrim` + `shadow.overlay`), and context menus.
+- `shared/app.js` — Tab switching and right-click context menu preview.
+
+## Pages (`pages/`)
+
+| Page | Covers |
+|---|---|
+| [workspace.html](pages/workspace.html) | Desktop shell, cyan brand mark, worker card (`cpu`/`mem`), projects/sessions, tabs + `+` + `▦n`, focused pane, tools panel, status bar |
+| [add-worker.html](pages/add-worker.html) | Empty state + Add worker paste dialog (`bg/1`, top-aligned `Add` button, `scrim` backdrop) |
+| [app-picker.html](pages/app-picker.html) | Open app picker (`↑↓` / `Enter` / `Esc`) and Tab / Session utility context menus |
+| [settings.html](pages/settings.html) | Settings tab (`⌘,` / `⚙`), navigation tree, read-only worker card, and `no-content` empty state |
+| [worker-stats.html](pages/worker-stats.html) | `dev.lattice.stats` worker metrics view (CPU, Memory, Swap, Disk, Load, gap semantics) |

@@ -113,7 +113,7 @@ Modified setting: no state hue. A 2px `fg/muted` left bar and the text `modified
 | Sheets | 200ms |
 | Terminal content | 0 — nothing animates inside a terminal |
 
-Layout constants (`layout` in `tokens.json`): `hairline` 1px · `dialog/width` 480px · `panel/worker` 224px · `panel/tools` 280px.
+Layout constants (`layout` in `tokens.json`): `hairline` 1px · `dialog/width` 480px · `palette/width` 520px · `rail/width` 52px · `panel/worker` 236px · `panel/tools` 300px · `title/height` 36px · `status/height` 24px.
 
 ## Icons
 

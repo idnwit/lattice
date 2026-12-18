@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Lattice Design — App Picker &amp; Context Menus</title>
+  <link rel="stylesheet" href="../shared/tokens.css">
+  <link rel="stylesheet" href="../shared/base.css">
+  <link rel="stylesheet" href="../shared/components.css">
+</head>
+<body>
+  <nav class="sim-nav">
+    <span class="brand">Lattice Design</span>
+    <a href="workspace.html">Workspace</a>
+    <a href="add-worker.html">Add Worker</a>
+    <a href="app-picker.html">App Picker &amp; Menus</a>
+    <a href="settings.html">Settings</a>
+    <a href="worker-stats.html">Worker Metrics</a>
+  </nav>
+
+  <div class="sim-stage" style="padding:32px; gap:24px; overflow:auto; flex-direction:row; flex-wrap:wrap; align-items:flex-start;">
+    <div class="dlg" role="dialog" aria-label="Open app">
+      <div class="dlg-head">
+        <span>Open app</span>
+        <a class="kbd" href="workspace.html">Esc</a>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:6px;">
+        <div class="row-item on" style="height:auto; padding:8px 10px; border:1px solid var(--line2); border-radius:var(--r-3); flex-direction:column; align-items:flex-start; gap:2px;">
+          <span style="font-weight:600;">Terminal</span>
+          <span class="meta">dev.lattice.terminal · pane</span>
+        </div>
+        <div class="row-item" style="height:auto; padding:8px 10px; border:1px solid var(--line); border-radius:var(--r-3); flex-direction:column; align-items:flex-start; gap:2px;">
+          <span style="font-weight:600;">Sample</span>
+          <span class="meta">dev.lattice.sample · pane</span>
+        </div>
+      </div>
+      <div class="meta">↑↓ selects · Enter opens · Esc closes</div>
+    </div>
+
+    <div class="cmenu" aria-label="Tab context menu">
+      <div class="label" style="padding:4px 10px;">Tab actions</div>
+      <button class="cmenu-item" type="button"><span>Rename tab…</span><span class="meta">F2</span></button>
+      <button class="cmenu-item" type="button"><span>Split right</span><span class="meta">⌘D</span></button>
+      <button class="cmenu-item" type="button"><span>Split down</span><span class="meta">⌘⇧D</span></button>
+      <div class="cmenu-sep"></div>
+      <button class="cmenu-item danger" type="button"><span>Close tab</span><span class="meta">⌘⇧W</span></button>
+    </div>
+
+    <div class="cmenu" aria-label="Session context menu">
+      <div class="label" style="padding:4px 10px;">Session actions</div>
+      <button class="cmenu-item" type="button"><span>Rename session…</span></button>
+      <button class="cmenu-item" type="button"><span>New tab</span><span class="meta">⌘T</span></button>
+      <div class="cmenu-sep"></div>
+      <button class="cmenu-item danger" type="button"><span>Kill session</span></button>
+    </div>
+  </div>
+  <script src="../shared/app.js"></script>
+</body>
+</html>

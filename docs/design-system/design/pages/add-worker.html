@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Lattice Design — Add Worker</title>
+  <link rel="stylesheet" href="../shared/tokens.css">
+  <link rel="stylesheet" href="../shared/base.css">
+  <link rel="stylesheet" href="../shared/components.css">
+</head>
+<body>
+  <nav class="sim-nav">
+    <span class="brand">Lattice Design</span>
+    <a href="workspace.html">Workspace</a>
+    <a href="add-worker.html">Add Worker</a>
+    <a href="app-picker.html">App Picker &amp; Menus</a>
+    <a href="settings.html">Settings</a>
+    <a href="worker-stats.html">Worker Metrics</a>
+  </nav>
+
+  <div class="sim-stage">
+    <header class="d-title">
+      <div class="d-brand"><span class="d-brand-mark"></span>lattice</div>
+      <span class="meta" style="margin-left:auto;">No workers</span>
+      <button class="btn sec" type="button">Add worker</button>
+    </header>
+
+    <div class="d-body" style="align-items:center; justify-content:center;">
+      <div style="text-align:center; display:flex; flex-direction:column; align-items:center; gap:10px;">
+        <div style="font-size:14px; font-weight:600;">No workers yet</div>
+        <div class="meta">Add a worker to see its sessions here</div>
+        <button class="btn pri md" type="button">Add worker</button>
+      </div>
+    </div>
+
+    <div class="overlay">
+      <div class="dlg" role="dialog" aria-label="Add worker">
+        <div class="dlg-head">
+          <span>Add worker</span>
+          <a class="kbd" href="workspace.html">Esc</a>
+        </div>
+        <div style="color:var(--mut);">Paste the connect info from <code class="mono">lattice pair</code> on the worker:</div>
+        <div style="display:flex; gap:8px; align-items:flex-start;">
+          <textarea class="input" placeholder="paste payload">{"version":1,"peer_id":"612ac5630df751e436d88c2c4b6ca97dfcdafedcb620856d6af01f07890e905","addresses":["612ac5630df7@/ip4/10.86.0.20/udp/7100"]}</textarea>
+          <button class="btn pri md" type="button" style="flex:none;">Add</button>
+        </div>
+        <div class="meta">Enter adds · Esc closes</div>
+      </div>
+    </div>
+  </div>
+  <script src="../shared/app.js"></script>
+</body>
+</html>
