@@ -36,7 +36,7 @@ flowchart LR
 
 - WSTAT-7: The viewer reads metric history only from the worker's `/metrics` stream.
 - WSTAT-8: The app keeps no copy of metric history in its own instance state.
-- WSTAT-9: The app declares no process, filesystem, key-value, ports, settings, or effects capabilities.
+- WSTAT-9: The app declares no process, filesystem, app-state, ports, settings, or effects capabilities.
 - WSTAT-10: The app sends no intents in v1.
 - TBD: which additive ABI version lets the viewer read `/metrics`, given WR-20 and WR-31 of [../app_sdk/15-wasm-runtime.md](../app_sdk/15-wasm-runtime.md)?
 - TBD: what instance state does the runner own, if any, given that IM-4 forbids `runner = "none"` for worker mode?

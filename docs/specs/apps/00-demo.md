@@ -3,7 +3,7 @@
 Status: draft
 Owns: the built-in worker-mode demo app used by the first end-to-end platform PoC, including the schema of its instance state stream family.
 
-Abstract: the demo app is a minimal trusted built-in app that exercises package provisioning, worker-mode reconciliation, runner state sync, viewer rendering, input intent RPC, and failure isolation without using process, filesystem, key-value, ports, settings, or effects capabilities.
+Abstract: the demo app is a minimal trusted built-in app that exercises package provisioning, worker-mode reconciliation, runner state sync, viewer rendering, input intent RPC, and failure isolation without using process, filesystem, app-state, ports, settings, or effects capabilities.
 
 | Field | Value |
 |---|---|
@@ -65,5 +65,5 @@ Method names follow [../app_sdk/13-platform-methods.md](../app_sdk/13-platform-m
 
 ## Capability boundary
 
-- DEMO-11: The app declares no process, filesystem, key-value, ports, settings, or effects capabilities in the PoC package.
+- DEMO-11: The app declares no process, filesystem, app-state, ports, settings, or effects capabilities in the PoC package.
 - DEMO-12: The package is built in and trusted; it is not a third-party installation path.
