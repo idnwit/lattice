@@ -43,6 +43,10 @@ pub(crate) struct QuicCore<L: PeerLink> {
     redial: BTreeMap<NodeId, Duration>,
     /// Connects waiting for a peer's re-dialed connection (RL-27).
     redial_waiters: BTreeMap<NodeId, Vec<Reply<ConnTicket>>>,
+    /// Peers observed as pinned, so unpinning closes in-flight dials and
+    /// stops re-dialing (RL-7, RL-26) while never-pinned dials still time out
+    /// per RL-21.
+    pinned_seen: BTreeSet<NodeId>,
     shutdown: bool,
     shutdown_started: Option<Duration>,
     shutdown_waiters: Vec<oneshot::Sender<()>>,
@@ -93,6 +97,7 @@ impl<L: PeerLink> QuicCore<L> {
             wanted: BTreeSet::new(),
             redial: BTreeMap::new(),
             redial_waiters: BTreeMap::new(),
+            pinned_seen: BTreeSet::new(),
             shutdown: false,
             shutdown_started: None,
             shutdown_waiters: Vec::new(),
@@ -196,6 +201,7 @@ impl<L: PeerLink> QuicCore<L> {
         if self.network_changed.take() {
             self.link.handle(now, LinkInput::NetworkChanged);
         }
+        self.sync_pins(now);
         self.process_commands(now);
         self.pump_link_outputs(now);
         self.process_timers(now);
@@ -289,6 +295,14 @@ impl<L: PeerLink> QuicCore<L> {
         if attributed.is_some_and(|peer| self.inbound_over_capacity(peer)) {
             return;
         }
+        if attributed.is_some_and(|peer| !self.link.is_pinned(peer)) {
+            let transmit = self.endpoint.refuse(incoming, &mut self.buf);
+            self.respond(now, transmit.destination, transmit.size);
+            return;
+        }
+        if let Some(peer) = attributed {
+            self.pinned_seen.insert(peer);
+        }
         match self.endpoint.accept(incoming, at, &mut self.buf, None) {
             Ok((handle, conn)) => {
                 if let Some(peer) = attributed {
@@ -359,6 +373,7 @@ mod tests {
     #[derive(Debug)]
     struct StubLink {
         node: NodeId,
+        unpinned: BTreeSet<NodeId>,
         sent: Vec<(NodeId, Vec<u8>)>,
         inputs: Vec<LinkInput>,
         outputs: std::collections::VecDeque<LinkOutput>,
@@ -368,10 +383,16 @@ mod tests {
         fn local_id(&self) -> NodeId {
             self.node
         }
-        fn pin(&mut self, _: Duration, _: NodeId) -> Result<(), LinkError> {
+        fn pin(&mut self, _: Duration, peer: NodeId) -> Result<(), LinkError> {
+            self.unpinned.remove(&peer);
             Ok(())
         }
-        fn unpin(&mut self, _: Duration, _: NodeId) {}
+        fn unpin(&mut self, _: Duration, peer: NodeId) {
+            self.unpinned.insert(peer);
+        }
+        fn is_pinned(&self, peer: NodeId) -> bool {
+            !self.unpinned.contains(&peer)
+        }
         fn add_chains(&mut self, _: Duration, _: NodeId, _: &[Chain]) -> Result<(), LinkError> {
             Ok(())
         }
@@ -416,6 +437,7 @@ mod tests {
         let (_tx, rx) = tokio::sync::mpsc::channel(1);
         let link = StubLink {
             node,
+            unpinned: BTreeSet::new(),
             sent: Vec::new(),
             inputs: Vec::new(),
             outputs: std::collections::VecDeque::new(),

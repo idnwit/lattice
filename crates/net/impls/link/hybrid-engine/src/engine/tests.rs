@@ -3958,3 +3958,86 @@ fn ambiguous_relay_conn_id_evidence_drops_payload() {
     });
     assert_eq!(leaked, None, "case=ambiguous_evidence_dropped");
 }
+
+// CX-42: unpinning a peer with an active Noise control session closes it
+// immediately and drops subsequent outbound/inbound control and payload frames.
+#[test]
+fn unpin_closes_active_control_session_and_drops_frames() {
+    let (mut a, a_addr, mut b, b_addr) = direct_pair();
+    let (a_id, b_id) = (a.local_id(), b.local_id());
+    timer(&mut a, 200);
+    timer(&mut b, 200);
+    drive_direct(&mut a, a_addr, &mut b, b_addr);
+    assert_eq!(a.state(b_id), Some(PeerState::Up), "case=direct_up");
+    assert!(a.peers[&b_id].session.is_some(), "case=session_active");
+    assert!(a.is_pinned(b_id), "case=pinned_before");
+
+    // Unpin A -> B: control session and liveness drop immediately.
+    a.unpin(Duration::from_millis(300), b_id);
+    assert!(!a.is_pinned(b_id), "case=unpinned");
+    assert_eq!(a.state(b_id), Some(PeerState::Lost), "case=state_lost");
+    assert_eq!(a.path(b_id), None, "case=path_none");
+    assert!(a.peers[&b_id].session.is_none(), "case=session_dropped");
+    assert!(a.peers[&b_id].initiating.is_none(), "case=init_dropped");
+    assert!(a.session_indices.is_empty(), "case=session_index_removed");
+    let saw_lost = std::iter::from_fn(|| a.poll_output()).any(
+        |out| matches!(out, HybridOutput::Status { peer, state: PeerState::Lost } if peer == b_id),
+    );
+    assert!(saw_lost, "case=status_lost_emitted");
+
+    // Outbound payload after unpin drops silently without starting initiation.
+    a.send_payload(Duration::from_millis(300), b_id, &payload(11));
+    assert_eq!(
+        drain_nonrelay_transmit_count(&mut a),
+        0,
+        "case=outbound_dropped"
+    );
+    assert!(a.peers[&b_id].initiating.is_none(), "case=no_reinit");
+
+    // Inbound payload and encrypted control frames from B are dropped/rejected.
+    b.send_payload(Duration::from_millis(300), a_id, &payload(22));
+    timer(&mut b, 2_000);
+    pump_side(&mut b, b_addr, &mut a, a_addr);
+    while let Some(out) = a.poll_output() {
+        assert!(
+            !matches!(out, HybridOutput::Datagram { .. }),
+            "case=inbound_payload_dropped"
+        );
+    }
+    assert!(a.peers[&b_id].session.is_none(), "case=still_no_session");
+    assert_eq!(a.state(b_id), Some(PeerState::Lost), "case=still_lost");
+
+    // Inbound INIT from unpinned B is dropped without session state.
+    let fresh_init = make_init(&key(2), &key(1), 99);
+    a.handle(HybridInput::Datagram {
+        from: b_addr,
+        bytes: fresh_init.into(),
+    });
+    assert!(a.peers[&b_id].session.is_none(), "case=init_dropped");
+    assert_eq!(drain_nonrelay_transmit_count(&mut a), 0, "case=init_silent");
+}
+
+// CX-42: unpinning a relayed peer clears selection (`path == None`) even while
+// relay registration and discovery remain cached.
+#[test]
+fn unpin_relayed_peer_clears_selected_path_and_session() {
+    let (mut a, a_addr, mut b, b_addr, mut server, relay) = relay_pair();
+    let (a_id, b_id) = (a.local_id(), b.local_id());
+    assert_eq!(a.path(b_id), Some(PathKind::Relayed), "case=relayed_before");
+
+    a.unpin(Duration::from_millis(100), b_id);
+    assert!(!a.is_pinned(b_id), "case=unpinned");
+    assert_eq!(a.state(b_id), Some(PeerState::Lost), "case=lost");
+    assert_eq!(a.path(b_id), None, "case=no_selected_path_after_unpin");
+    assert!(a.peers[&b_id].session.is_none(), "case=session_cleared");
+
+    // Relayed payload from B must be dropped after A unpins B.
+    b.send_payload(Duration::from_millis(100), a_id, &payload(44));
+    relay_pump_side(&mut b, b_addr, &mut a, a_addr, &mut server, relay);
+    while let Some(out) = a.poll_output() {
+        assert!(
+            !matches!(out, HybridOutput::Datagram { .. }),
+            "case=relayed_payload_dropped"
+        );
+    }
+}

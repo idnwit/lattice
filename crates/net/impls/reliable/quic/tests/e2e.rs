@@ -68,6 +68,10 @@ impl PeerLink for MemoryLink {
         self.pinned.remove(&peer);
     }
 
+    fn is_pinned(&self, peer: NodeId) -> bool {
+        self.pinned.contains(&peer)
+    }
+
     fn add_chains(
         &mut self,
         _now: Duration,
@@ -969,4 +973,151 @@ fn an_accept_cancelled_after_hand_off_loses_no_connection() {
     let (peer, _accepted) =
         run_pair(hb.accept(), &mut a, &mut b, &mut now).expect("accept after hand-off");
     assert_eq!(peer, a_id, "case=connection_returned");
+}
+
+fn assert_stream_and_conn_closed(
+    a: &mut ReliableQuic<MemoryLink>,
+    now: Duration,
+    conn_a: &lattice_reliable_quic::QuicConn,
+    a_send: &mut lattice_reliable_quic::QuicSendStream,
+    a_recv: &mut lattice_reliable_quic::QuicRecvStream,
+) {
+    let mut after_open = Box::pin(conn_a.open_bi());
+    assert!(poll_once(&mut after_open).is_pending(), "case=open_queued");
+    a.drive(now);
+    assert_eq!(
+        poll_once(&mut after_open).map(|r| r.map(|_| ())),
+        Poll::Ready(Err(lattice_reliable_contract::ReliableError::Closed)),
+        "case=open_bi_closed"
+    );
+    let mut after_write = Box::pin(a_send.write_all(b"after"));
+    assert!(
+        poll_once(&mut after_write).is_pending(),
+        "case=write_queued"
+    );
+    a.drive(now);
+    assert_eq!(
+        poll_once(&mut after_write),
+        Poll::Ready(Err(lattice_reliable_contract::ReliableError::Closed)),
+        "case=write_after_unpin_closed"
+    );
+    let mut buf = [0; 16];
+    let mut after_read = Box::pin(a_recv.read(&mut buf));
+    assert!(poll_once(&mut after_read).is_pending(), "case=read_queued");
+    a.drive(now);
+    assert_eq!(
+        poll_once(&mut after_read),
+        Poll::Ready(Err(lattice_reliable_contract::ReliableError::Closed)),
+        "case=read_after_unpin_closed"
+    );
+}
+
+// RL-7, RL-26: unpinning a peer with an established QUIC connection closes it
+// immediately (open streams fail/reset) and stops any re-dialing.
+#[test]
+fn unpin_closes_active_quic_connection_and_stops_redial() {
+    let (mut a, mut b, _a_id, b_id) = pair(29, 30);
+    let mut now = Duration::ZERO;
+    let ha = a.handle();
+    let hb = b.handle();
+    let conn_a = run_pair(ha.connect(b_id), &mut a, &mut b, &mut now).expect("connect");
+    let (_peer, conn_b) = run_pair(hb.accept(), &mut a, &mut b, &mut now).expect("accept");
+
+    let (mut a_send, mut a_recv) =
+        run_pair(conn_a.open_bi(), &mut a, &mut b, &mut now).expect("open_bi");
+    run_pair(a_send.write_all(b"ping"), &mut a, &mut b, &mut now).expect("write_before");
+    let (_b_send, mut b_recv) =
+        run_pair(conn_b.accept_bi(), &mut a, &mut b, &mut now).expect("accept_bi");
+    let mut buf = [0; 16];
+    let n = run_pair(b_recv.read(&mut buf), &mut a, &mut b, &mut now)
+        .expect("read_before")
+        .expect("bytes_before");
+    assert_eq!(&buf[..n], b"ping", "case=stream_established");
+
+    let mut pending_read = Box::pin(a_recv.read(&mut buf));
+    assert!(
+        poll_once(&mut pending_read).is_pending(),
+        "case=read_waiting"
+    );
+
+    // Unpin B on A, then drive A once: the active connection and open streams fail immediately.
+    a.link_mut().unpin(now, b_id);
+    a.drive(now);
+    assert_eq!(
+        poll_once(&mut pending_read),
+        Poll::Ready(Err(lattice_reliable_contract::ReliableError::Closed)),
+        "case=pending_read_closed"
+    );
+    drop(pending_read);
+    assert_stream_and_conn_closed(&mut a, now, &conn_a, &mut a_send, &mut a_recv);
+
+    // No re-dial occurs even if A advances well past REDIAL_INTERVAL and even
+    // if A later re-pins B.
+    let mut accept_next = Box::pin(hb.accept());
+    assert!(poll_once(&mut accept_next).is_pending(), "case=accept_idle");
+    for _ in 0..30 {
+        now = now.saturating_add(Duration::from_millis(100));
+        pump_pair(&mut a, &mut b, now, 1);
+        assert!(
+            a.link_mut().take_out().is_none(),
+            "case=no_redial_datagrams"
+        );
+        assert!(
+            poll_once(&mut accept_next).is_pending(),
+            "case=no_redial_accept"
+        );
+    }
+    a.link_mut().pin(now, b_id).expect("repin");
+    for _ in 0..20 {
+        now = now.saturating_add(Duration::from_millis(100));
+        pump_pair(&mut a, &mut b, now, 1);
+        assert!(
+            poll_once(&mut accept_next).is_pending(),
+            "case=repin_does_not_revive_redial"
+        );
+    }
+}
+
+// RL-7, RL-26: unpinning a peer under re-dial stops re-dialing and fails waiting connects.
+#[test]
+fn unpin_stops_pending_redial_and_fails_waiters() {
+    let (mut a, mut b, _a_id, b_id) = pair(31, 32);
+    let mut now = Duration::ZERO;
+    let ha = a.handle();
+    let hb = b.handle();
+    let mut first = Box::pin(ha.connect(b_id));
+    assert!(poll_once(&mut first).is_pending(), "case=dialing");
+    drive_alone(&mut a, &mut now, HANDSHAKE_TIMEOUT.saturating_mul(2));
+    assert!(
+        matches!(
+            poll_once(&mut first),
+            Poll::Ready(Err(lattice_reliable_contract::ReliableError::Unreachable))
+        ),
+        "case=first_unreachable"
+    );
+
+    let mut waiting = Box::pin(ha.connect(b_id));
+    assert!(poll_once(&mut waiting).is_pending(), "case=waiting_redial");
+    a.drive(now);
+    assert!(a.deadline().is_some(), "case=redial_scheduled");
+
+    a.link_mut().unpin(now, b_id);
+    a.drive(now);
+    assert!(
+        matches!(
+            poll_once(&mut waiting),
+            Poll::Ready(Err(lattice_reliable_contract::ReliableError::Closed))
+        ),
+        "case=redial_waiter_closed"
+    );
+
+    let mut accept_next = Box::pin(hb.accept());
+    for _ in 0..30 {
+        now = now.saturating_add(Duration::from_millis(100));
+        pump_pair(&mut a, &mut b, now, 1);
+        assert!(
+            poll_once(&mut accept_next).is_pending(),
+            "case=no_redial_after_unpin"
+        );
+    }
 }

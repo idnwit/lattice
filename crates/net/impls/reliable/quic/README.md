@@ -72,6 +72,7 @@ impl PeerLink for StubLink {
     fn local_id(&self) -> NodeId { self.node }
     fn pin(&mut self, _: Duration, _: NodeId) -> Result<(), LinkError> { Ok(()) }
     fn unpin(&mut self, _: Duration, _: NodeId) {}
+    fn is_pinned(&self, _: NodeId) -> bool { false }
     fn add_chains(&mut self, _: Duration, _: NodeId, _: &[Chain]) -> Result<(), LinkError> {
         Ok(())
     }
@@ -103,7 +104,7 @@ In production composition the signer closure is normally `Arc::new(move |msg| no
 
 ## Current limitations
 
-- `PeerLink` pin membership is not directly queryable. Server-side pinning is therefore inherited from connectivity attribution: a real link must only emit datagrams for pinned, authenticated peers. QUIC still performs mutual raw-key verification and verifies TLS identity against that attribution.
+- `PeerLink` pin membership is queryable via `PeerLink::is_pinned`: unpinning closes any active connection and stops re-dialing (RL-7, RL-26). Server-side pinning is also enforced by connectivity attribution, and QUIC performs mutual raw-key verification against that attribution.
 - QUIC has no empty-stream announcement. `accept_bi` becomes ready when the peer's first stream frame arrives (data, finish, or reset), which is standard QUIC behavior.
 - TLS 1.3 mutual authentication has an inherent client-side race: a dialing client can locally complete its handshake before the server's post-handshake attribution close arrives. Accept never yields a mismatched connection; a dial that wins that race fails immediately afterward instead of retroactively changing the already-returned `connect` result.
 - `finish` and `reset` are synchronous contract operations implemented as best-effort bounded command submission. Handle-local double-ending is rejected, but a racing connection close can be reported after the synchronous operation has already returned `Ok`.

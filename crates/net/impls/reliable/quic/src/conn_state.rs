@@ -121,6 +121,7 @@ impl ConnState {
                 let _unused = read.reply.send(Err(error.clone()));
             }
         }
+        self.streams.clear();
     }
 
     fn give_stream(&mut self, id: StreamId, reply: Reply<StreamKey>) {

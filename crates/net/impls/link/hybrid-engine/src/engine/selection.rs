@@ -203,6 +203,9 @@ impl HybridEngine {
 
     /// The lowest-ranked up or usable chain of the peer (CX-8).
     pub(crate) fn best_candidate(&self, peer: NodeId) -> Option<Chain> {
+        if !self.pins.contains(&peer) {
+            return None;
+        }
         let now = self.now;
         let entry = self.peers.get(&peer)?;
         entry

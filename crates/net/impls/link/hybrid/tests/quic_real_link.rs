@@ -439,3 +439,58 @@ fn quic_connection_and_streams_survive_relay_to_direct_path_switch() {
         .expect("some_direct_back");
     assert_eq!(&buf[..n], b"direct-back", "case=after_switch_ba");
 }
+
+// CX-42, RL-7, RL-26: unpinning a peer closes both the Noise control session
+// and the active QUIC connection over the real hybrid link, and does not re-dial.
+#[test]
+fn unpin_closes_hybrid_control_session_and_quic_connection() {
+    let mut world = World::new(false, 11_300);
+    world.wait_link_up(PathKind::Direct);
+    let (conn_a, conn_b) = connect_pair(&mut world);
+    let (mut a_send, mut a_recv) = world.run(conn_a.open_bi(), 20).expect("open");
+    world.run(a_send.write_all(b"live"), 20).expect("write");
+    let (_b_send, mut b_recv) = world.run(conn_b.accept_bi(), 20).expect("accept_bi");
+    let mut buf = [0; 16];
+    let n = world
+        .run(b_recv.read(&mut buf), 20)
+        .expect("read")
+        .expect("some");
+    assert_eq!(&buf[..n], b"live", "case=live_before_unpin");
+
+    let mut pending_read = Box::pin(a_recv.read(&mut buf));
+    assert!(
+        poll_once(&mut pending_read).is_pending(),
+        "case=read_waiting"
+    );
+
+    let now = world.now();
+    world.a.link_mut().unpin(now, world.b_id);
+    world.a.drive(now);
+    assert!(!world.a.link().is_pinned(world.b_id), "case=unpinned");
+    assert_eq!(
+        world.a.link().state(world.b_id),
+        Some(PeerState::Lost),
+        "case=control_session_closed"
+    );
+    assert_eq!(
+        poll_once(&mut pending_read),
+        Poll::Ready(Err(lattice_reliable_contract::ReliableError::Closed)),
+        "case=quic_stream_closed"
+    );
+    let open_after = world.run(conn_a.open_bi(), 4);
+    assert!(
+        matches!(
+            open_after,
+            Err(lattice_reliable_contract::ReliableError::Closed)
+        ),
+        "case=quic_conn_closed"
+    );
+
+    // Advance past REDIAL_INTERVAL; no new QUIC connection is dialed or accepted.
+    let hb = world.b.handle();
+    let mut accept_next = Box::pin(hb.accept());
+    for _ in 0..20 {
+        world.advance(1);
+        assert!(poll_once(&mut accept_next).is_pending(), "case=no_redial");
+    }
+}

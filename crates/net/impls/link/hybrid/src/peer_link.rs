@@ -24,6 +24,10 @@ where
         self.pump_reporting();
     }
 
+    fn is_pinned(&self, peer: NodeId) -> bool {
+        self.engine().is_pinned(peer)
+    }
+
     fn add_chains(
         &mut self,
         now: Duration,

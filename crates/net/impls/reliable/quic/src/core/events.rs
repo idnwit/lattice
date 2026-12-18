@@ -108,7 +108,9 @@ impl<L: PeerLink> QuicCore<L> {
             for event in events {
                 self.connection_event(key, now, event);
             }
-            if let Some(state) = self.conns.get_mut(&key) {
+            if let Some(state) = self.conns.get_mut(&key)
+                && state.lost.is_none()
+            {
                 state.serve_open_bi();
                 state.serve_accept_bi();
                 let streams: Vec<quinn_proto::StreamId> = state.streams.keys().copied().collect();
@@ -205,6 +207,16 @@ impl<L: PeerLink> QuicCore<L> {
                 conn.close(at, CLOSE_IDENTITY, Bytes::from_static(b"identity"));
             }
             state.fail(ReliableError::Auth);
+            return;
+        }
+        if !self.link.is_pinned(state.attributed) {
+            let peer = state.attributed;
+            if let Some((_, conn)) = &mut state.quinn {
+                conn.close(at, CLOSE_REFUSED, Bytes::from_static(b"unpinned"));
+            }
+            state.fail(ReliableError::Closed);
+            self.pinned_seen.remove(&peer);
+            self.stop_redial(peer, ReliableError::Closed);
             return;
         }
         state.peer = Some(state.attributed);
