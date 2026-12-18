@@ -11,4 +11,5 @@ mod view;
 #[cfg(test)]
 mod tests;
 
+pub use view::chord_config::{ChordFallbackConfig, ChordFallbackError, FallbackModifiers};
 pub use view::{DeckView, Delivery, InputSink, SinkReply};

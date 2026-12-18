@@ -9,6 +9,8 @@
 use gpui::{Keystroke, Modifiers, MouseButton as GpuiMouseButton};
 use lattice_input_events::{InputEvent, KeyName, MouseAction, MouseButton};
 
+use super::chord_config::ChordFallbackConfig;
+
 /// Canonical IN-1 chrome chords.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ChromeChord {
@@ -17,6 +19,7 @@ pub(crate) enum ChromeChord {
     ToggleSidebar,
     Settings,
     NewTab,
+    NewSession,
     SplitRight,
     SplitDown,
     FocusPrevPane,
@@ -40,11 +43,15 @@ pub(crate) enum TerminalKeyAction {
 }
 
 /// Maps one GPUI keystroke for a focused terminal.
-pub(crate) fn map_terminal_keystroke(keystroke: &Keystroke, macos: bool) -> TerminalKeyAction {
+pub(crate) fn map_terminal_keystroke(
+    keystroke: &Keystroke,
+    macos: bool,
+    fallback: &ChordFallbackConfig,
+) -> TerminalKeyAction {
     if is_terminal_paste_chord(keystroke, macos) {
         return TerminalKeyAction::Paste;
     }
-    if is_deck_chord(keystroke, macos) {
+    if is_deck_chord(keystroke, macos, fallback) {
         return TerminalKeyAction::ChromeConsumed;
     }
     let Some(name) = key_name(keystroke) else {
@@ -63,44 +70,30 @@ pub(crate) fn map_terminal_keystroke(keystroke: &Keystroke, macos: bool) -> Term
 /// Resolves a keystroke to an IN-1 chrome chord, if it matches one.
 ///
 /// Platform mapping follows IN-3: Super/Command chords on every platform and
-/// the Ctrl+Shift fallback for the same chord keys elsewhere (never on macOS).
-pub(crate) fn chrome_chord(keystroke: &Keystroke, macos: bool) -> Option<ChromeChord> {
+/// the collision-free configurable fallback modifiers elsewhere (never on macOS).
+pub(crate) fn chrome_chord(
+    keystroke: &Keystroke,
+    macos: bool,
+    fallback: &ChordFallbackConfig,
+) -> Option<ChromeChord> {
     let key = keystroke.key.to_ascii_lowercase();
     let modifiers = &keystroke.modifiers;
     let is_super =
         modifiers.platform && !modifiers.control && !modifiers.alt && !modifiers.function;
-    let is_fallback = !macos
-        && !modifiers.platform
-        && modifiers.control
-        && modifiers.shift
-        && !modifiers.alt
-        && !modifiers.function;
     if is_super {
-        return match (key.as_str(), modifiers.shift) {
-            ("k", false) => Some(ChromeChord::CommandPalette),
-            ("b", false) => Some(ChromeChord::ToggleSidebar),
-            ("t", false) => Some(ChromeChord::NewTab),
-            ("," | "comma", false) => Some(ChromeChord::Settings),
-            ("d", false) => Some(ChromeChord::SplitRight),
-            ("d", true) => Some(ChromeChord::SplitDown),
-            ("w", false) => Some(ChromeChord::ClosePane),
-            ("w", true) => Some(ChromeChord::ForceKillTab),
-            ("enter" | "return", true) => Some(ChromeChord::ZoomPane),
-            (digit, false) => digit_slot(digit).map(ChromeChord::SelectWorkerSlot),
-            _ => None,
+        return if modifiers.shift {
+            shifted_chord(&key)
+        } else {
+            unmodified_chord(&key)
         };
     }
-    if is_fallback {
-        return match key.as_str() {
-            "k" => Some(ChromeChord::CommandPalette),
-            "b" => Some(ChromeChord::ToggleSidebar),
-            "t" => Some(ChromeChord::NewTab),
-            "," | "comma" => Some(ChromeChord::Settings),
-            "d" => Some(ChromeChord::SplitRight),
-            "w" => Some(ChromeChord::ClosePane),
-            "enter" | "return" => Some(ChromeChord::ZoomPane),
-            digit => digit_slot(digit).map(ChromeChord::SelectWorkerSlot),
-        };
+    if !macos {
+        if fallback.unmodified().matches(modifiers) {
+            return unmodified_chord(&key);
+        }
+        if fallback.shifted().matches(modifiers) {
+            return shifted_chord(&key);
+        }
     }
     if modifiers.alt
         && !modifiers.platform
@@ -115,6 +108,28 @@ pub(crate) fn chrome_chord(keystroke: &Keystroke, macos: bool) -> Option<ChromeC
         };
     }
     None
+}
+
+fn unmodified_chord(key: &str) -> Option<ChromeChord> {
+    match key {
+        "k" => Some(ChromeChord::CommandPalette),
+        "b" => Some(ChromeChord::ToggleSidebar),
+        "t" => Some(ChromeChord::NewTab),
+        "," | "comma" => Some(ChromeChord::Settings),
+        "d" => Some(ChromeChord::SplitRight),
+        "w" => Some(ChromeChord::ClosePane),
+        digit => digit_slot(digit).map(ChromeChord::SelectWorkerSlot),
+    }
+}
+
+fn shifted_chord(key: &str) -> Option<ChromeChord> {
+    match key {
+        "t" => Some(ChromeChord::NewSession),
+        "d" => Some(ChromeChord::SplitDown),
+        "w" => Some(ChromeChord::ForceKillTab),
+        "enter" | "return" => Some(ChromeChord::ZoomPane),
+        _ => None,
+    }
 }
 
 fn digit_slot(key: &str) -> Option<usize> {
@@ -133,8 +148,8 @@ fn digit_slot(key: &str) -> Option<usize> {
 }
 
 /// Whether a keystroke is one of the finite chrome chords of IN-1.
-fn is_deck_chord(keystroke: &Keystroke, macos: bool) -> bool {
-    chrome_chord(keystroke, macos).is_some()
+fn is_deck_chord(keystroke: &Keystroke, macos: bool, fallback: &ChordFallbackConfig) -> bool {
+    chrome_chord(keystroke, macos, fallback).is_some()
 }
 
 /// Platform paste chord: Cmd+V on macOS, Super+V or Ctrl+Shift+V elsewhere.
