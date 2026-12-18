@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
+v1_2 = []
 async = ["dep:futures", "wit-bindgen/async-spawn"]
 
 [dependencies]

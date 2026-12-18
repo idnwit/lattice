@@ -433,9 +433,6 @@ fn process_capability_types_mirror_wit_order() {
 #[test]
 fn capability_host_call_surface_is_exported() {
     let surface = [
-        crate::fs_host::read_dir as fn(&str) -> Result<crate::DirListing, crate::FsError> as usize,
-        crate::fs_host::stat as fn(&str) -> Result<crate::Entry, crate::FsError> as usize,
-        crate::fs_host::read_text as fn(&str) -> Result<String, crate::FsError> as usize,
         crate::process::spawn
             as fn(&str, crate::Size) -> Result<crate::ProcRef, crate::ProcessError>
             as usize,
@@ -460,6 +457,17 @@ fn capability_host_call_surface_is_exported() {
     assert!(matches!(event, Some(crate::ProcEvent::Gap)));
 }
 
+#[cfg(feature = "v1_2")]
+#[test]
+fn fs_host_call_surface_is_exported() {
+    let surface = [
+        crate::fs_host::read_dir as fn(&str) -> Result<crate::DirListing, crate::FsError> as usize,
+        crate::fs_host::stat as fn(&str) -> Result<crate::Entry, crate::FsError> as usize,
+        crate::fs_host::read_text as fn(&str) -> Result<String, crate::FsError> as usize,
+    ];
+    assert!(surface.iter().all(|addr| *addr != 0));
+}
+
 #[test]
 fn guest_v1_1_wit_copy_differs_only_in_world_names() {
     let exact = include_str!("../../wasm-runtime/wit/1.1.0/app.wit");
@@ -470,9 +478,12 @@ fn guest_v1_1_wit_copy_differs_only_in_world_names() {
     assert_eq!(guest, renamed, "case=guest-wit-parity");
 }
 
+#[cfg(feature = "v1_2")]
 type V1_2RunnerExport = crate::runner_v1_2::RunnerExportV1_2<CapableRunner>;
+#[cfg(feature = "v1_2")]
 type V1_2ViewerExport = crate::viewer_v1_2::ViewerExportV1_2<CapableViewer>;
 
+#[cfg(feature = "v1_2")]
 #[test]
 fn runner_v1_2_glue_runs_exports_and_converts_process_events() {
     use crate::abi::v1_2::runner_v1_2::Guest as GuestV1_2;
@@ -493,6 +504,7 @@ fn runner_v1_2_glue_runs_exports_and_converts_process_events() {
     );
 }
 
+#[cfg(feature = "v1_2")]
 #[test]
 fn viewer_v1_2_glue_runs_exports_with_unchanged_world() {
     use crate::abi::v1_2::viewer_v1_2::Guest as ViewerGuestV1_2;
@@ -514,6 +526,7 @@ fn viewer_v1_2_glue_runs_exports_with_unchanged_world() {
     );
 }
 
+#[cfg(feature = "v1_2")]
 #[test]
 fn fs_capability_types_mirror_wit_order() {
     use crate::{DirListing, Entry, EntryKind, FsError};
@@ -561,6 +574,7 @@ struct AsyncCounter {
     count: u32,
 }
 
+#[cfg(feature = "async")]
 impl crate::AsyncRunner for AsyncCounter {
     type Error = Refused;
 
