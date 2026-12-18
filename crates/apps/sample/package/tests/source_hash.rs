@@ -408,6 +408,11 @@ fn closure_line(package: &Value, nodes: &[Value]) -> String {
         .as_array()
         .map(|values| values.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
+    // `cargo metadata` unifies features across sibling workspace members; frozen 1.0
+    // guests are built alone by `regen.sh` and never enable additive SDK worlds.
+    if name == "lattice-app-guest" && source == "path" {
+        features.retain(|feature| !matches!(*feature, "v1_2" | "async"));
+    }
     features.sort_unstable();
     format!(
         "{name}@{version} {source} features=[{}]",

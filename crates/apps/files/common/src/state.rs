@@ -31,7 +31,7 @@ const FILES_MAX_TREE_PAYLOAD_BYTES: usize = 512 * 1024;
 pub struct DirSnapshot {
     /// Directory entries sorted folders-first, then ascending by name.
     pub entries: Vec<FsEntry>,
-    /// Whether the worker truncated results or entry count reached [`FILES_MAX_ENTRIES_PER_DIR`].
+    /// Whether the worker truncated results or entry count reached the directory entry cap.
     pub truncated: bool,
 }
 
