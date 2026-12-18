@@ -87,7 +87,7 @@ TBD: Mobile Add worker is a proposal. Sheet or full screen?
 
 ## Settings — artboards "Settings registry", "Settings tab", "Settings · Connectivity", "Settings · worker", "Raw settings.toml", "Mobile — Settings", "Mobile — Settings · Connectivity"
 
-Behavior: [specs/ui/10-settings.md](../specs/ui/10-settings.md). Opens as a tab (`sliders` icon, `Settings`) in the tab bar.
+Behavior: [specs/ui/10-settings.md](../specs/ui/10-settings.md). Deck Settings (`Appearance`, `Keyboard`, `Apps ▾`) sits at the same level as a worker in the rail (`⚙` / `⌘,`); Worker Settings sits at the same level as projects in the worker panel. Neither uses a workspace tab.
 
 ```
 ┌ tabs: api-server · Settings ─────────────────────────────────────────────────┐

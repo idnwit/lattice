@@ -35,8 +35,8 @@ On desktop all regions render at once.
 | Region | What it is | Constraints |
 |---|---|---|
 | Title bar | Global strip: identity, global command entry, sync state, global actions | Never worker-scoped content |
-| Worker rail | Vertical selector of paired workers plus `∗` (all workers), `+` add-worker entry, and `⚙` settings entry | One active worker at a time; settings entry opens [10-settings.md](10-settings.md) and uses the same selected treatment |
-| Worker panel | Worker-scoped objects: compact worker card (telemetry + status) at top, then the project and session tree of [07-projects.md](07-projects.md), agents, and compact `@ext/workerpanel` fragments below | Replaced wholesale on worker switch |
+| Worker rail | Vertical selector of paired workers plus `∗` (all workers), `+` add-worker entry, and `⚙` deck settings entry | One active worker at a time; in 1-column collapsed mode (`52px`, `⌘B`) separates Workers, numeric CPU/RAM status tiles, and Projects/Sessions with dividers, collapsible active-only section toggles, and full-detail tooltips |
+| Worker panel | Worker-scoped objects: compact worker card (CPU/RAM + status) at top, project/session tree of [07-projects.md](07-projects.md), agents, `@ext/workerpanel` fragments, and bottom `Worker settings` entry | Replaced wholesale on worker switch; hidden when collapsed to the 1-column `52px` rail |
 | Workspace | Tabs and split panes of the active worker | Hosts app content only; the frame owns tabs and splits |
 | Tools panel | Contextual compact fragments following focus context | Hidden or collapsed when empty; content is app-contributed |
 | Status bar | Persistent bottom strip with platform context and compact fragments | Always visible |

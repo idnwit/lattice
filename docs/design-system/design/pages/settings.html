@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Lattice Design — Settings</title>
+  <title>Lattice Design — Deck Settings</title>
   <link rel="stylesheet" href="../shared/tokens.css">
   <link rel="stylesheet" href="../shared/base.css">
   <link rel="stylesheet" href="../shared/components.css">
@@ -13,13 +13,15 @@
     <a href="workspace.html">Workspace</a>
     <a href="add-worker.html">Add Worker</a>
     <a href="app-picker.html">App Picker &amp; Menus</a>
-    <a href="settings.html">Settings</a>
+    <a href="settings.html">Deck Settings</a>
+    <a href="worker-settings.html">Worker Settings</a>
     <a href="worker-stats.html">Worker Metrics</a>
   </nav>
 
   <div class="sim-stage">
     <header class="d-title">
       <div class="d-brand"><span class="d-brand-mark"></span>lattice</div>
+      <span class="meta">/ personal</span>
       <button class="d-pal-btn" type="button"><span>Run command, jump to session or worker...</span><kbd>⌘K</kbd></button>
       <span class="g g-ok"></span><span class="meta">synced</span>
       <a class="btn sec" href="add-worker.html">Add worker</a>
@@ -27,61 +29,39 @@
 
     <div class="d-body">
       <aside class="d-rail">
-        <a class="rb" href="workspace.html"><span>B1</span><span class="g g-ok"></span></a>
+        <a class="rb" href="workspace.html" title="build-01"><span>B1</span><span class="g g-ok"></span></a>
         <div class="rail-div"></div>
-        <button class="rb on" title="Settings"><span>⚙</span></button>
+        <button class="rb on" title="Deck settings (⌘,)"><span>⚙</span></button>
       </aside>
 
-      <main class="d-center">
-        <div class="d-tabs">
-          <div class="tab"><span class="g g-ok"></span><span>api-server</span></div>
-          <div class="tab on"><span>Settings</span><a class="tab-close" href="workspace.html">×</a></div>
+      <aside class="d-left">
+        <div class="sec-head"><span class="label">Deck</span></div>
+        <div class="row-item on" data-tab-group="st" data-tab-target="appearance">Appearance</div>
+        <div class="row-item" data-tab-group="st" data-tab-target="keyboard">Keyboard</div>
+        <div class="sec-head"><span class="label">Apps ▾</span></div>
+        <div class="row-item" data-tab-group="st" data-tab-target="apps">Terminal</div>
+      </aside>
+
+      <main class="d-center" style="padding:24px; overflow:auto;">
+        <div data-panel-group="st" data-panel-id="appearance" style="max-width:720px; display:flex; flex-direction:column; gap:16px;">
+          <div style="display:flex; align-items:center; justify-content:space-between;">
+            <span style="font-size:16px; font-weight:600;">Deck · Appearance</span>
+            <span class="meta">Local to this deck</span>
+          </div>
+          <div style="padding:32px; border:1px dashed var(--line2); border-radius:var(--r-6); text-align:center;">
+            <div style="font-weight:600;">No settings available</div>
+            <div class="meta" style="margin-top:4px;">Appearance settings are not yet configurable on the deck.</div>
+          </div>
         </div>
-
-        <div style="display:flex; flex:1; min-height:0;">
-          <aside style="width:208px; background:var(--bg1); border-right:1px solid var(--line); padding:8px 0;">
-            <div class="row-item" data-tab-group="st" data-tab-target="appearance">Appearance</div>
-            <div class="row-item" data-tab-group="st" data-tab-target="keyboard">Keyboard</div>
-            <div class="sec-head"><span class="label">Workers ▾</span></div>
-            <div class="row-item on" data-tab-group="st" data-tab-target="worker">
-              <span class="g g-ok"></span><span>build-01</span>
-            </div>
-            <div class="sec-head"><span class="label">Apps ▾</span></div>
-            <div class="row-item" data-tab-group="st" data-tab-target="apps">Terminal</div>
-          </aside>
-
-          <section style="flex:1; padding:24px; overflow:auto;">
-            <div data-panel-group="st" data-panel-id="worker" style="max-width:720px; display:flex; flex-direction:column; gap:16px;">
-              <div style="display:flex; align-items:center; justify-content:space-between;">
-                <span style="font-size:16px; font-weight:600;">Worker · build-01</span>
-                <span class="meta">Read-only on deck</span>
-              </div>
-              <div class="wcard" style="margin:0;">
-                <div class="wcard-top"><span class="g g-ok"></span><span class="wcard-name">612ac5630df7</span><span class="wcard-link">direct · 18ms</span></div>
-              </div>
-              <div style="padding:32px; border:1px dashed var(--line2); border-radius:var(--r-6); text-align:center;">
-                <div style="font-weight:600;">No settings available</div>
-                <div class="meta" style="margin-top:4px;">Configurable settings for this worker are not yet available on the deck.</div>
-              </div>
-            </div>
-
-            <div data-panel-group="st" data-panel-id="appearance" style="display:none;">
-              <div style="padding:32px; border:1px dashed var(--line2); border-radius:var(--r-6); text-align:center;">
-                <div style="font-weight:600;">No settings available</div>
-                <div class="meta" style="margin-top:4px;">Appearance settings are not yet configurable on the deck.</div>
-              </div>
-            </div>
-            <div data-panel-group="st" data-panel-id="keyboard" style="display:none;">
-              <div style="padding:32px; border:1px dashed var(--line2); border-radius:var(--r-6); text-align:center;">
-                <div style="font-weight:600;">No settings available</div>
-              </div>
-            </div>
-            <div data-panel-group="st" data-panel-id="apps" style="display:none;">
-              <div style="padding:32px; border:1px dashed var(--line2); border-radius:var(--r-6); text-align:center;">
-                <div style="font-weight:600;">No settings available</div>
-              </div>
-            </div>
-          </section>
+        <div data-panel-group="st" data-panel-id="keyboard" style="display:none; max-width:720px;">
+          <div style="padding:32px; border:1px dashed var(--line2); border-radius:var(--r-6); text-align:center;">
+            <div style="font-weight:600;">No settings available</div>
+          </div>
+        </div>
+        <div data-panel-group="st" data-panel-id="apps" style="display:none; max-width:720px;">
+          <div style="padding:32px; border:1px dashed var(--line2); border-radius:var(--r-6); text-align:center;">
+            <div style="font-weight:600;">No settings available</div>
+          </div>
         </div>
       </main>
     </div>

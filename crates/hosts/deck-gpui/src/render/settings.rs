@@ -1,175 +1,104 @@
-//! In-deck Settings view of `docs/specs/ui/10-settings.md`.
+//! In-deck Settings views of `docs/specs/ui/10-settings.md`.
 
 use gpui::{
     ClickEvent, Div, InteractiveElement, ParentElement, Role, Stateful, StatefulInteractiveElement,
     Styled, div, prelude::FluentBuilder as _, px,
 };
-use lattice_deck_model::{
-    ChromeInput, ShellFrame, ShellInput, TabFrame, WorkerId, WorkerRailEntry,
-};
+use lattice_deck_model::WorkerRailEntry;
 
 use crate::describe::glyph::link_glyph;
+use crate::render::Ui;
 use crate::render::pane::empty_state;
 use crate::render::style::{
     body, element_id, focus_ring, glyph, hrow, label, link_latency_label, meta, typed,
 };
-use crate::render::{Ui, tab_state_glyph};
-use crate::tokens::{color, focus, layout::HAIRLINE, radius, row, space, typo};
+use crate::tokens::{color, focus, layout, radius, row, space, typo};
 
-/// Debug selector of the Settings view root.
+/// Debug selector of the Deck Settings view root.
 pub(crate) const SETTINGS_VIEW_SELECTOR: &str = "chrome:settings-view";
+/// Debug selector of the Worker Settings view root.
+pub(crate) const WORKER_SETTINGS_VIEW_SELECTOR: &str = "chrome:worker-settings-view";
 /// Debug selector of the ST-5 `no-content` empty state.
 pub(crate) const SETTINGS_NO_CONTENT_SELECTOR: &str = "chrome:settings-no-content";
 /// Debug selector of the read-only worker notice.
 pub(crate) const SETTINGS_WORKER_NOTICE_SELECTOR: &str = "chrome:settings-worker-notice";
 
-/// Active navigation node inside the Settings view (ST-3).
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
+/// Which settings surface replaces the workspace (`10-settings.md`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SettingsScope {
+    /// Deck-local preferences (`Appearance`, `Keyboard`, `Apps ▾`).
+    Deck,
+    /// Read-only per-worker view opened from the worker panel footer.
+    Worker,
+}
+
+/// Active navigation node inside Deck Settings (`10-settings.md` ST-3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub(crate) enum SettingsSection {
     /// `Appearance` deck preferences.
     #[default]
     Appearance,
     /// `Keyboard` deck preferences.
     Keyboard,
-    /// Selected paired worker under `Workers ▾`.
-    Worker(WorkerId),
-    /// `Apps ▾` section.
-    Apps,
+    /// `Apps ▾` -> `Terminal` section.
+    AppsTerminal,
 }
 
-/// Full Settings tab surface replacing the workspace while active (ST-1..ST-5).
-pub(crate) fn view(frame: &ShellFrame, ui: &mut Ui) -> Stateful<Div> {
-    let tabs = frame
-        .workspace()
-        .selected_session()
-        .map(|session| session.tabs())
-        .unwrap_or(&[]);
-    let active_worker = frame
-        .workers()
-        .iter()
-        .find(|entry| entry.active())
-        .map(|entry| entry.id());
-    let body = div()
-        .flex()
-        .flex_row()
-        .flex_1()
-        .min_w(px(0.0))
-        .min_h(px(0.0))
-        .child(nav_tree(frame.workers(), ui))
-        .child(content_pane(frame.workers(), ui));
+/// Tabless Deck Settings view: left `DECK` / `APPS ▾` tree + right content pane (ST-1..ST-3).
+pub(crate) fn deck_view(ui: &mut Ui) -> Stateful<Div> {
     div()
         .id(element_id(SETTINGS_VIEW_SELECTOR))
         .debug_selector(|| SETTINGS_VIEW_SELECTOR.to_string())
         .flex()
+        .flex_row()
+        .flex_1()
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+        .child(nav_tree(ui))
+        .child(deck_content_pane(ui))
+}
+
+/// Tabless Worker Settings center pane (ST-4, ST-5).
+pub(crate) fn worker_view(workers: &[WorkerRailEntry]) -> Stateful<Div> {
+    let base = div()
+        .id(element_id(WORKER_SETTINGS_VIEW_SELECTOR))
+        .debug_selector(|| WORKER_SETTINGS_VIEW_SELECTOR.to_string())
+        .flex()
         .flex_col()
         .flex_1()
         .min_w(px(0.0))
         .min_h(px(0.0))
-        .child(tab_header(tabs, active_worker, ui))
-        .child(body)
-}
-
-fn tab_header(tabs: &[TabFrame], worker: Option<&WorkerId>, ui: &mut Ui) -> Div {
-    let close_focus = ui.inputs.tab_stop_handle("chrome:settings-close", ui.cx);
-    let close_btn = div()
-        .id(element_id("chrome:settings-close"))
-        .debug_selector(|| "chrome:settings-close".to_string())
-        .role(Role::Button)
-        .aria_label("Close settings")
-        .track_focus(&close_focus)
-        .focus(focus_ring)
-        .px(px(space::SP_1))
-        .rounded(px(radius::R_3))
-        .cursor_pointer()
-        .hover(|style| style.bg(color::BG_2))
-        .active(|style| style.bg(color::BG_4))
-        .on_click(ui.cx.listener(|view, _: &ClickEvent, _, cx| {
-            view.toggle_settings(cx);
-        }))
-        .child(meta("×"));
-    let settings_tab = hrow(space::SP_2)
-        .relative()
-        .flex_none()
-        .h(px(row::ROW_MD))
-        .px(px(space::SP_3))
-        .bg(color::BG_3)
-        .border_r(px(HAIRLINE))
-        .border_color(color::LINE)
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .h(px(focus::TAB_WIDTH))
-                .bg(color::ACCENT),
-        )
-        .child(typed("Settings", typo::MONO_UI, color::FG))
-        .child(close_btn);
-    div()
-        .flex()
-        .flex_row()
-        .flex_none()
-        .h(px(row::ROW_MD))
-        .bg(color::BG_1)
-        .border_b(px(HAIRLINE))
-        .border_color(color::LINE)
-        .children(tabs.iter().map(|tab| session_tab(tab, worker, ui)))
-        .child(settings_tab)
-}
-
-fn session_tab(tab: &TabFrame, worker: Option<&WorkerId>, ui: &mut Ui) -> Stateful<Div> {
-    let id = format!("chrome:settings-session-tab:{}", tab.id());
-    let select = worker.map(|worker| {
-        ShellInput::Chrome(ChromeInput::SelectTab {
-            worker: worker.clone(),
-            tab_id: tab.id().to_owned(),
-        })
-    });
-    hrow(space::SP_2)
-        .id(element_id(id.clone()))
-        .debug_selector(move || id.clone())
-        .role(Role::Tab)
-        .aria_label(tab.title().to_owned())
-        .flex_none()
-        .h(px(row::ROW_MD))
-        .px(px(space::SP_3))
-        .border_r(px(HAIRLINE))
-        .border_color(color::LINE)
-        .cursor_pointer()
-        .hover(|style| style.bg(color::BG_2))
-        .active(|style| style.bg(color::BG_4))
-        .on_click(ui.cx.listener(move |view, _: &ClickEvent, _, cx| {
-            view.toggle_settings(cx);
-            if let Some(input) = &select {
-                let _delivery = view.emit(input.clone(), cx);
-            }
-        }))
-        .child(glyph(tab_state_glyph(tab)))
-        .child(typed(
-            tab.title().to_owned(),
-            typo::MONO_UI,
-            color::FG_MUTED,
+        .p(px(space::SP_6))
+        .gap(px(space::SP_4));
+    let Some(entry) = workers.iter().find(|entry| entry.active()) else {
+        return base.child(no_content_state(
+            "Configurable settings for this worker are not yet available on the deck.",
+        ));
+    };
+    base.child(worker_header(entry))
+        .child(worker_read_only_notice(entry))
+        .child(no_content_state(
+            "Configurable settings for this worker are not yet available on the deck.",
         ))
 }
 
-fn nav_tree(workers: &[WorkerRailEntry], ui: &mut Ui) -> Div {
-    let mut tree = div()
+fn nav_tree(ui: &mut Ui) -> Div {
+    div()
         .flex()
         .flex_col()
         .flex_none()
-        .w(px(crate::tokens::layout::PANEL_WORKER))
+        .w(px(layout::PANEL_WORKER))
         .min_h(px(0.0))
         .p(px(space::SP_2))
         .gap(px(space::SP_1))
         .bg(color::BG_1)
-        .border_r(px(HAIRLINE))
+        .border_r(px(layout::HAIRLINE))
         .border_color(color::LINE)
+        .child(div().px(px(space::SP_2)).child(label("Deck")))
         .child(tree_row(
             "chrome:settings-nav-appearance",
             "Appearance",
             SettingsSection::Appearance,
-            None,
             false,
             ui,
         ))
@@ -177,7 +106,6 @@ fn nav_tree(workers: &[WorkerRailEntry], ui: &mut Ui) -> Div {
             "chrome:settings-nav-keyboard",
             "Keyboard",
             SettingsSection::Keyboard,
-            None,
             false,
             ui,
         ))
@@ -185,52 +113,31 @@ fn nav_tree(workers: &[WorkerRailEntry], ui: &mut Ui) -> Div {
             div()
                 .pt(px(space::SP_2))
                 .px(px(space::SP_2))
-                .child(label("Workers ▾")),
-        );
-    for entry in workers {
-        let scope = format!("chrome:settings-nav-worker:{}", entry.id().as_str());
-        tree = tree.child(tree_row(
-            scope,
-            entry.title().to_owned(),
-            SettingsSection::Worker(entry.id().clone()),
-            Some(link_glyph(entry.link().mark())),
+                .child(label("Apps ▾")),
+        )
+        .child(tree_row(
+            "chrome:settings-nav-apps",
+            "Terminal",
+            SettingsSection::AppsTerminal,
             true,
             ui,
-        ));
-    }
-    tree.child(
-        div()
-            .pt(px(space::SP_2))
-            .px(px(space::SP_2))
-            .child(label("Apps ▾")),
-    )
-    .child(tree_row(
-        "chrome:settings-nav-apps",
-        "Terminal",
-        SettingsSection::Apps,
-        None,
-        true,
-        ui,
-    ))
+        ))
 }
 
 fn tree_row(
-    scope: impl Into<String>,
-    title: impl Into<String>,
+    scope: &'static str,
+    title: &'static str,
     target: SettingsSection,
-    mark: Option<crate::describe::glyph::Glyph>,
     indented: bool,
     ui: &mut Ui,
 ) -> Stateful<Div> {
-    let scope = scope.into();
-    let title = title.into();
-    let selected = ui.settings_section == &target;
-    let focus = ui.inputs.tab_stop_handle(&scope, ui.cx);
+    let selected = *ui.settings_section == target;
+    let focus = ui.inputs.tab_stop_handle(scope, ui.cx);
     hrow(space::SP_2)
-        .id(element_id(scope.clone()))
-        .debug_selector(move || scope.clone())
+        .id(element_id(scope))
+        .debug_selector(move || scope.to_owned())
         .role(Role::Button)
-        .aria_label(title.clone())
+        .aria_label(title)
         .aria_selected(selected)
         .track_focus(&focus)
         .focus(focus_ring)
@@ -247,7 +154,7 @@ fn tree_row(
                 .active(|style| style.bg(color::BG_4))
         })
         .on_click(ui.cx.listener(move |view, _: &ClickEvent, _, cx| {
-            view.select_settings_section(target.clone(), cx);
+            view.select_settings_section(target, cx);
         }))
         .when(selected, |row| {
             row.child(
@@ -260,7 +167,6 @@ fn tree_row(
                     .bg(color::ACCENT),
             )
         })
-        .children(mark.map(glyph))
         .child(
             body(title, if selected { color::FG } else { color::FG_TERM })
                 .min_w(px(0.0))
@@ -268,34 +174,36 @@ fn tree_row(
         )
 }
 
-fn content_pane(workers: &[WorkerRailEntry], ui: &mut Ui) -> Div {
-    let base = div()
+fn deck_content_pane(ui: &mut Ui) -> Div {
+    let (heading, detail) = match ui.settings_section {
+        SettingsSection::Appearance => (
+            "Deck · Appearance",
+            "Appearance settings are not yet configurable on the deck.",
+        ),
+        SettingsSection::Keyboard => (
+            "Deck · Keyboard",
+            "Keyboard settings are not yet configurable on the deck.",
+        ),
+        SettingsSection::AppsTerminal => (
+            "Deck · Terminal",
+            "Terminal settings are not yet configurable on the deck.",
+        ),
+    };
+    let header = hrow(space::SP_3)
+        .flex_none()
+        .justify_between()
+        .child(typed(heading, typo::HEADING, color::FG))
+        .child(meta("Local to this deck"));
+    div()
         .flex()
         .flex_col()
         .flex_1()
         .min_w(px(0.0))
         .min_h(px(0.0))
         .p(px(space::SP_6))
-        .gap(px(space::SP_4));
-    match ui.settings_section {
-        SettingsSection::Appearance => base
-            .child(typed("Appearance", typo::HEADING, color::FG))
-            .child(no_content_state()),
-        SettingsSection::Keyboard => base
-            .child(typed("Keyboard", typo::HEADING, color::FG))
-            .child(no_content_state()),
-        SettingsSection::Apps => base
-            .child(typed("Terminal", typo::HEADING, color::FG))
-            .child(no_content_state()),
-        SettingsSection::Worker(worker_id) => {
-            let Some(entry) = workers.iter().find(|entry| entry.id() == worker_id) else {
-                return base.child(no_content_state());
-            };
-            base.child(worker_header(entry))
-                .child(worker_read_only_notice(entry))
-                .child(no_content_state())
-        }
-    }
+        .gap(px(space::SP_4))
+        .child(header)
+        .child(no_content_state(detail))
 }
 
 fn worker_header(entry: &WorkerRailEntry) -> Div {
@@ -317,7 +225,7 @@ fn worker_read_only_notice(entry: &WorkerRailEntry) -> Stateful<Div> {
         .flex_none()
         .p(px(space::SP_3))
         .bg(color::BG_1)
-        .border(px(HAIRLINE))
+        .border(px(layout::HAIRLINE))
         .border_color(color::LINE)
         .rounded(px(radius::R_6))
         .child(glyph(link_glyph(entry.link().mark())))
@@ -330,19 +238,16 @@ fn worker_read_only_notice(entry: &WorkerRailEntry) -> Stateful<Div> {
         .child(meta(link_latency_label(entry.link())))
 }
 
-fn no_content_state() -> Stateful<Div> {
+fn no_content_state(detail: &'static str) -> Stateful<Div> {
     div()
         .id(element_id(SETTINGS_NO_CONTENT_SELECTOR))
         .debug_selector(|| SETTINGS_NO_CONTENT_SELECTOR.to_string())
         .flex()
         .flex_col()
         .flex_none()
-        .border(px(HAIRLINE))
+        .border(px(layout::HAIRLINE))
         .border_color(color::LINE_STRONG)
         .rounded(px(radius::R_6))
         .p(px(space::SP_8))
-        .child(empty_state(
-            "No settings available",
-            "Configurable settings for this section are not yet available on the deck",
-        ))
+        .child(empty_state("No settings available", detail))
 }
