@@ -5,6 +5,9 @@ use lattice_workspace::InstanceId;
 
 use crate::add_worker::AddWorkerState;
 use crate::app_picker::{AppPickerEntry, AppPickerState};
+use crate::context_actions::{
+    DestructiveConfirmState, DestructiveTarget, RenameState, RenameTarget,
+};
 use crate::error::DeckModelError;
 use crate::extract::{ProjectData, WorkspaceData};
 use crate::frame::{ExtensionFragment, TitleBarFrame, WorkerRailEntry, WorkerTelemetry};
@@ -18,6 +21,7 @@ use crate::surface::{declares, project_surface, valid_fragment};
 use crate::types::{FocusContext, InstanceRecord, ShellSurface, WorkerConfig, WorkerId};
 
 mod app_picker;
+mod context_actions;
 mod env;
 mod host;
 mod ingest;
@@ -123,6 +127,15 @@ pub struct DeckModel {
     /// In-flight picker creations by worker; survives close and reopen
     /// (AP-19..AP-22).
     app_picker_pending: BTreeSet<WorkerId>,
+    /// Device-local rename prompt state.
+    rename: RenameState,
+    /// In-flight renames by worker and target (PSA-8).
+    rename_pending: BTreeSet<(WorkerId, RenameTarget)>,
+    /// Device-local destructive confirmation dialog state.
+    destructive_confirm: DestructiveConfirmState,
+    /// In-flight or awaiting-removal destructive actions by worker and target
+    /// (PSA-13..PSA-15).
+    destructive_pending: BTreeSet<(WorkerId, DestructiveTarget)>,
 }
 
 impl DeckModel {
@@ -316,6 +329,8 @@ impl DeckModel {
             app_picker: self
                 .app_picker
                 .frame(&self.app_picker_pending, &self.picker_entries),
+            rename: self.rename.frame(&self.rename_pending),
+            destructive_confirm: self.destructive_confirm.frame(&self.destructive_pending),
         })
     }
 

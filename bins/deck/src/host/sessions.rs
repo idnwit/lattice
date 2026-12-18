@@ -1,65 +1,128 @@
-//! Host side of session creation: sends `workspace.session.create` through
-//! the bound worker session's typed platform RPC and reports each outcome to
-//! the model (`docs/specs/ui/07-projects.md`, `docs/specs/app_sdk/14-workspace-rpc.md`).
+//! Host side of session and tab actions: `workspace.session.{create,rename,kill}`
+//! and `workspace.tab.{rename,close}` through the bound worker session's typed
+//! platform RPC (`docs/specs/ui/07-projects.md`, `docs/specs/ui/07-projects-actions.md`,
+//! `docs/specs/app_sdk/14-workspace-rpc.md`).
 
-use std::pin::Pin;
-use std::task::{Context as TaskContext, Poll};
+use std::task::Context as TaskContext;
 
 use gpui::Context;
 use lattice_deck_gpui::Delivery;
-use lattice_deck_model::WorkerId;
-use lattice_deck_session::{CallReceiver, PlatformOutcome};
+use lattice_deck_model::{DestructiveTarget, RenameTarget, WorkerId};
+use lattice_deck_session::{CallReceiver, DeckTask, PlatformOutcome};
 use lattice_reliable_contract::ReliableConn;
-use lattice_workspace::{SessionCreateRequest, WorkspaceError};
+use lattice_workspace::{
+    SessionCreateRequest, SessionKillRequest, SessionRenameRequest, TabCloseRequest,
+    TabRenameRequest, WorkspaceError,
+};
 
 use super::DeckHost;
+use super::pending::{PendingCall, poll_map, take_ready, take_worker_keys};
 
-/// Stable conservative code of 07-projects.md PS-45 and PS-46 for an unknown
-/// transport-class session-create outcome.
+/// Stable conservative code of PS-45/PS-46 and PSA-17 for an unknown
+/// transport-class session outcome.
 pub(super) const OUTCOME_UNKNOWN_CODE: &str = "session.outcome_unknown";
 
-/// Stable code of 07-projects.md PS-43 for a create refused on an unusable
-/// worker link.
+/// Stable code of PS-43 and PSA-17 for a session call refused on an unusable link.
 pub(super) const OFFLINE_CODE: &str = "session.offline";
+
+/// Stable conservative code of PSA-17 for an unknown transport-class tab outcome.
+pub(super) const TAB_OUTCOME_UNKNOWN_CODE: &str = "tab.outcome_unknown";
+
+/// Stable code of PSA-17 for a tab call refused on an unusable link.
+pub(super) const TAB_OFFLINE_CODE: &str = "tab.offline";
 
 /// Interim title of a session created from the project tree (PS-40).
 pub(super) const SESSION_TITLE: &str = "Untitled";
 
-/// One in-flight session create of the host, keyed by worker and project.
-///
-/// Host contract: at most one create per worker and project is in flight
-/// because the model refuses a second submit while its pending bit is set.
-pub(super) struct PendingSessionCreate {
-    reply: CallReceiver<String, WorkspaceError>,
-    done: Option<PlatformOutcome<String, WorkspaceError>>,
+/// Key of one in-flight session or tab rename, kill, or close call.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum WorkspaceActionKey {
+    SessionRename(String),
+    SessionKill(String),
+    TabRename(String),
+    TabClose(String),
 }
 
-impl PendingSessionCreate {
-    pub(super) fn new(reply: CallReceiver<String, WorkspaceError>) -> Self {
-        Self { reply, done: None }
-    }
-
-    /// Polls the call receiver; a closed receiver is an unknown
-    /// transport-class outcome, never proof the create did not apply.
-    fn poll(&mut self, cx: &mut TaskContext<'_>) -> bool {
-        if self.done.is_some() {
-            return true;
-        }
-        match Pin::new(&mut self.reply).poll(cx) {
-            Poll::Ready(Ok(outcome)) => {
-                self.done = Some(outcome);
-                true
-            }
-            Poll::Ready(Err(_closed)) => {
-                self.done = Some(PlatformOutcome::Transport);
-                true
-            }
-            Poll::Pending => false,
+impl WorkspaceActionKey {
+    const fn offline_code(&self) -> &'static str {
+        match self {
+            Self::SessionRename(_) | Self::SessionKill(_) => OFFLINE_CODE,
+            Self::TabRename(_) | Self::TabClose(_) => TAB_OFFLINE_CODE,
         }
     }
 
-    fn take_done(&mut self) -> Option<PlatformOutcome<String, WorkspaceError>> {
-        self.done.take()
+    const fn unknown_code(&self) -> &'static str {
+        match self {
+            Self::SessionRename(_) | Self::SessionKill(_) => OUTCOME_UNKNOWN_CODE,
+            Self::TabRename(_) | Self::TabClose(_) => TAB_OUTCOME_UNKNOWN_CODE,
+        }
+    }
+
+    fn error_code(&self, error: WorkspaceError) -> &'static str {
+        match self {
+            Self::SessionRename(_) | Self::SessionKill(_) => session_action_error_code(error),
+            Self::TabRename(_) | Self::TabClose(_) => tab_action_error_code(error),
+        }
+    }
+
+    fn report_error<C: ReliableConn>(
+        &self,
+        host: &mut DeckHost<C>,
+        worker: &WorkerId,
+        code: &'static str,
+    ) {
+        match self {
+            Self::SessionRename(id) => {
+                host.model.report_rename_error(
+                    worker,
+                    &RenameTarget::Session { id: id.clone() },
+                    code,
+                );
+            }
+            Self::TabRename(id) => {
+                host.model
+                    .report_rename_error(worker, &RenameTarget::Tab { id: id.clone() }, code);
+            }
+            Self::SessionKill(id) => {
+                host.model.report_destructive_error(
+                    worker,
+                    &DestructiveTarget::Session { id: id.clone() },
+                    code,
+                );
+            }
+            Self::TabClose(id) => {
+                host.model.report_destructive_error(
+                    worker,
+                    &DestructiveTarget::Tab { id: id.clone() },
+                    code,
+                );
+            }
+        }
+    }
+
+    fn report_ok<C: ReliableConn>(&self, host: &mut DeckHost<C>, worker: &WorkerId) {
+        match self {
+            Self::SessionRename(id) => {
+                host.model
+                    .report_rename_succeeded(worker, &RenameTarget::Session { id: id.clone() });
+            }
+            Self::TabRename(id) => {
+                host.model
+                    .report_rename_succeeded(worker, &RenameTarget::Tab { id: id.clone() });
+            }
+            Self::SessionKill(id) => {
+                host.model.report_destructive_succeeded(
+                    worker,
+                    &DestructiveTarget::Session { id: id.clone() },
+                );
+            }
+            Self::TabClose(id) => {
+                host.model.report_destructive_succeeded(
+                    worker,
+                    &DestructiveTarget::Tab { id: id.clone() },
+                );
+            }
+        }
     }
 }
 
@@ -90,11 +153,7 @@ where
             None
         };
         let Some((reply, task)) = started else {
-            tracing::warn!(
-                worker = %worker,
-                code = OFFLINE_CODE,
-                "session create refused"
-            );
+            tracing::warn!(worker = %worker, code = OFFLINE_CODE, "session create refused");
             self.model
                 .report_session_create_error(&worker, &project, OFFLINE_CODE);
             return Delivery::Refused;
@@ -102,32 +161,109 @@ where
         tracing::info!(worker = %worker, "session create submitted");
         cx.background_executor().spawn(task).detach();
         self.session_create
-            .insert((worker, project), PendingSessionCreate::new(reply));
+            .insert((worker, project), PendingCall::new(reply));
+        Delivery::Accepted
+    }
+
+    /// Sends `workspace.session.rename` or `workspace.tab.rename` (PSA-6, WS-56).
+    pub(super) fn submit_workspace_rename(
+        &mut self,
+        worker: WorkerId,
+        target: RenameTarget,
+        title: String,
+        cx: &mut Context<Self>,
+    ) -> Delivery {
+        let key = match target {
+            RenameTarget::Session { id } => WorkspaceActionKey::SessionRename(id),
+            RenameTarget::Tab { id } => WorkspaceActionKey::TabRename(id),
+            RenameTarget::Project { .. } => return Delivery::Refused,
+        };
+        self.submit_workspace_action(worker, key, Some(title), cx)
+    }
+
+    /// Sends `workspace.session.kill` or `workspace.tab.close` (PSA-13, WS-57).
+    pub(super) fn submit_workspace_destructive(
+        &mut self,
+        worker: WorkerId,
+        target: DestructiveTarget,
+        cx: &mut Context<Self>,
+    ) -> Delivery {
+        let key = match target {
+            DestructiveTarget::Session { id } => WorkspaceActionKey::SessionKill(id),
+            DestructiveTarget::Tab { id } => WorkspaceActionKey::TabClose(id),
+            DestructiveTarget::Project { .. } => return Delivery::Refused,
+        };
+        self.submit_workspace_action(worker, key, None, cx)
+    }
+
+    fn submit_workspace_action(
+        &mut self,
+        worker: WorkerId,
+        key: WorkspaceActionKey,
+        title: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Delivery {
+        let usable = self.link_of(&worker).is_some_and(|link| link.usable());
+        let started: Option<(CallReceiver<(), WorkspaceError>, DeckTask)> = if usable {
+            self.workers.get(&worker).and_then(|binding| {
+                let session = binding.session.as_ref()?;
+                match (&key, title) {
+                    (WorkspaceActionKey::SessionRename(id), Some(title)) => {
+                        Some(session.start_session_rename(SessionRenameRequest {
+                            session: id.clone(),
+                            title,
+                        }))
+                    }
+                    (WorkspaceActionKey::TabRename(id), Some(title)) => {
+                        Some(session.start_tab_rename(TabRenameRequest {
+                            tab: id.clone(),
+                            title,
+                        }))
+                    }
+                    (WorkspaceActionKey::SessionKill(id), None) => {
+                        Some(session.start_session_kill(SessionKillRequest {
+                            session: id.clone(),
+                        }))
+                    }
+                    (WorkspaceActionKey::TabClose(id), None) => {
+                        Some(session.start_tab_close(TabCloseRequest { tab: id.clone() }))
+                    }
+                    _ => None,
+                }
+            })
+        } else {
+            None
+        };
+        let Some((reply, task)) = started else {
+            let code = key.offline_code();
+            tracing::warn!(worker = %worker, code, "workspace action refused");
+            key.report_error(self, &worker, code);
+            return Delivery::Refused;
+        };
+        tracing::info!(worker = %worker, "workspace action submitted");
+        cx.background_executor().spawn(task).detach();
+        self.workspace_actions
+            .insert((worker, key), PendingCall::new(reply));
         Delivery::Accepted
     }
 
     /// Polls the in-flight create receivers so the pump loop wakes on their
     /// outcomes. Returns whether any outcome is ready to consume.
     pub(super) fn poll_session_create(&mut self, task: &mut TaskContext<'_>) -> bool {
-        let mut ready = false;
-        for pending in self.session_create.values_mut() {
-            ready |= pending.poll(task);
-        }
-        ready
+        poll_map(&mut self.session_create, task)
+    }
+
+    /// Polls in-flight session and tab rename, kill, and close receivers.
+    pub(super) fn poll_workspace_actions(&mut self, task: &mut TaskContext<'_>) -> bool {
+        poll_map(&mut self.workspace_actions, task)
     }
 
     /// Consumes every finished session-create outcome and reports it to the
     /// model, targeting only the worker and project that own each call.
     pub(super) fn finish_session_create(&mut self) -> bool {
-        let ready: Vec<((WorkerId, String), PlatformOutcome<String, WorkspaceError>)> = self
-            .session_create
-            .iter_mut()
-            .filter_map(|(key, pending)| pending.take_done().map(|outcome| (key.clone(), outcome)))
-            .collect();
-        let mut changed = false;
+        let ready = take_ready(&mut self.session_create);
+        let changed = !ready.is_empty();
         for ((worker, project), outcome) in ready {
-            self.session_create
-                .remove(&(worker.clone(), project.clone()));
             let code = session_outcome_code(&outcome).unwrap_or(OUTCOME_UNKNOWN_CODE);
             match outcome {
                 PlatformOutcome::Ok(_) => {
@@ -141,16 +277,36 @@ where
                         .report_session_create_error(&worker, &project, code);
                 }
                 PlatformOutcome::Malformed | PlatformOutcome::Transport => {
-                    tracing::warn!(
-                        worker = %worker,
-                        code,
-                        "session create outcome unknown"
-                    );
+                    tracing::warn!(worker = %worker, code, "session create outcome unknown");
                     self.model
                         .report_session_create_error(&worker, &project, code);
                 }
             }
-            changed = true;
+        }
+        changed
+    }
+
+    /// Consumes every finished session or tab rename, kill, and close outcome.
+    pub(super) fn finish_workspace_actions(&mut self) -> bool {
+        let ready = take_ready(&mut self.workspace_actions);
+        let changed = !ready.is_empty();
+        for ((worker, key), outcome) in ready {
+            match outcome {
+                PlatformOutcome::Ok(()) => {
+                    tracing::info!(worker = %worker, "workspace action confirmed");
+                    key.report_ok(self, &worker);
+                }
+                PlatformOutcome::Rejected(error) => {
+                    let code = key.error_code(error);
+                    tracing::warn!(worker = %worker, code, "workspace action rejected");
+                    key.report_error(self, &worker, code);
+                }
+                PlatformOutcome::Malformed | PlatformOutcome::Transport => {
+                    let code = key.unknown_code();
+                    tracing::warn!(worker = %worker, code, "workspace action outcome unknown");
+                    key.report_error(self, &worker, code);
+                }
+            }
         }
         changed
     }
@@ -162,22 +318,29 @@ where
         worker: &WorkerId,
         code: &'static str,
     ) -> bool {
-        let keys: Vec<(WorkerId, String)> = self
-            .session_create
-            .keys()
-            .filter(|(owner, _)| owner == worker)
-            .cloned()
-            .collect();
+        let keys = take_worker_keys(&mut self.session_create, worker);
         if keys.is_empty() {
             return false;
         }
-        for key in &keys {
-            self.session_create.remove(key);
-        }
-        for (_, project) in keys {
+        for project in keys {
             tracing::warn!(worker = %worker, code, "session create outcome unknown");
             self.model
                 .report_session_create_error(worker, &project, code);
+        }
+        true
+    }
+
+    /// Fails every in-flight session or tab rename, kill, and close of `worker`
+    /// conservatively.
+    pub(super) fn fail_workspace_actions_for(&mut self, worker: &WorkerId) -> bool {
+        let keys = take_worker_keys(&mut self.workspace_actions, worker);
+        if keys.is_empty() {
+            return false;
+        }
+        for key in keys {
+            let code = key.unknown_code();
+            tracing::warn!(worker = %worker, code, "workspace action outcome unknown");
+            key.report_error(self, worker, code);
         }
         true
     }
@@ -190,6 +353,24 @@ fn session_error_code(error: WorkspaceError) -> &'static str {
         WorkspaceError::UnknownProject => "session.unknown_project",
         WorkspaceError::BoundsExceeded => "session.bounds_exceeded",
         _ => OUTCOME_UNKNOWN_CODE,
+    }
+}
+
+/// Stable error code of `workspace.session.{rename,kill}` per PSA-17.
+fn session_action_error_code(error: WorkspaceError) -> &'static str {
+    match error {
+        WorkspaceError::BoundsExceeded => "session.bounds_exceeded",
+        WorkspaceError::UnknownSession => "session.unknown_session",
+        _ => OUTCOME_UNKNOWN_CODE,
+    }
+}
+
+/// Stable error code of `workspace.tab.{rename,close}` per PSA-17.
+fn tab_action_error_code(error: WorkspaceError) -> &'static str {
+    match error {
+        WorkspaceError::BoundsExceeded => "tab.bounds_exceeded",
+        WorkspaceError::UnknownTab => "tab.unknown_tab",
+        _ => TAB_OUTCOME_UNKNOWN_CODE,
     }
 }
 
@@ -213,7 +394,7 @@ mod tests {
     fn closed_call_receiver_maps_to_outcome_unknown() {
         let (sender, receiver) = oneshot::channel::<PlatformOutcome<String, WorkspaceError>>();
         drop(sender);
-        let mut pending = PendingSessionCreate::new(receiver);
+        let mut pending = PendingCall::new(receiver);
         let mut task_cx = Context::from_waker(Waker::noop());
         assert!(pending.poll(&mut task_cx), "case=closed-receiver-ready");
         let outcome = pending
@@ -253,6 +434,34 @@ mod tests {
         ];
         for (error, want) in cases {
             assert_eq!(session_error_code(error), want, "case={error:?}");
+        }
+    }
+
+    #[test]
+    fn session_and_tab_action_error_codes_follow_psa_17() {
+        let session_cases = [
+            (WorkspaceError::BoundsExceeded, "session.bounds_exceeded"),
+            (WorkspaceError::UnknownSession, "session.unknown_session"),
+            (WorkspaceError::UnknownTab, "session.outcome_unknown"),
+            (WorkspaceError::UnknownProject, "session.outcome_unknown"),
+            (WorkspaceError::ProjectMismatch, "session.outcome_unknown"),
+        ];
+        for (error, want) in session_cases {
+            assert_eq!(
+                session_action_error_code(error),
+                want,
+                "case=session:{error:?}"
+            );
+        }
+        let tab_cases = [
+            (WorkspaceError::BoundsExceeded, "tab.bounds_exceeded"),
+            (WorkspaceError::UnknownTab, "tab.unknown_tab"),
+            (WorkspaceError::UnknownSession, "tab.outcome_unknown"),
+            (WorkspaceError::UnknownProject, "tab.outcome_unknown"),
+            (WorkspaceError::ProjectMismatch, "tab.outcome_unknown"),
+        ];
+        for (error, want) in tab_cases {
+            assert_eq!(tab_action_error_code(error), want, "case=tab:{error:?}");
         }
     }
 }

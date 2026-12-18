@@ -41,6 +41,20 @@ where
             .contains_key(&(worker.clone(), project.to_owned()))
     }
 
+    /// Whether `worker` has an in-flight project rename or remove call.
+    pub(crate) fn has_project_action(&self, worker: &WorkerId) -> bool {
+        self.project_actions
+            .keys()
+            .any(|(owner, _)| owner == worker)
+    }
+
+    /// Whether `worker` has an in-flight workspace rename, kill, or close call.
+    pub(crate) fn has_workspace_action(&self, worker: &WorkerId) -> bool {
+        self.workspace_actions
+            .keys()
+            .any(|(owner, _)| owner == worker)
+    }
+
     /// Picker entries supplied to the model by this host build.
     pub(crate) fn picker_entries(&self) -> Vec<AppPickerEntry> {
         self.model.picker_entries().to_vec()

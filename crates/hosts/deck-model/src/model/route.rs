@@ -98,6 +98,9 @@ impl DeckModel {
         if let Some(result) = self.route_session_chrome(chrome) {
             return result;
         }
+        if let Some(result) = self.route_context_chrome(chrome) {
+            return result;
+        }
         match chrome {
             // Opening and closing are device-local (FR-9) and mutate at once.
             // Opening clears the last error but preserves an in-flight
@@ -154,6 +157,27 @@ impl DeckModel {
                 Some(self.select_session(worker, session_id))
             }
             ChromeInput::SelectTab { worker, tab_id } => Some(self.select_tab(worker, tab_id)),
+            _ => None,
+        }
+    }
+
+    /// Routes the rename prompt and destructive confirmation chrome commands.
+    fn route_context_chrome(&mut self, chrome: &ChromeInput) -> Option<Result<(), DeckInputError>> {
+        match chrome {
+            ChromeInput::OpenRename(target) => Some(self.open_rename(target.clone())),
+            ChromeInput::CloseRename => {
+                self.close_rename();
+                Some(Ok(()))
+            }
+            ChromeInput::SubmitRename { .. } => Some(self.gate_rename_submit()),
+            ChromeInput::OpenDestructiveConfirm(target) => {
+                Some(self.open_destructive_confirm(target.clone()))
+            }
+            ChromeInput::CloseDestructiveConfirm => {
+                self.close_destructive_confirm();
+                Some(Ok(()))
+            }
+            ChromeInput::SubmitDestructiveConfirm => Some(self.gate_destructive_confirm_submit()),
             _ => None,
         }
     }

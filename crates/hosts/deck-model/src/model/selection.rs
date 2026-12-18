@@ -5,7 +5,8 @@
 use super::{DeckModel, WorkerModel};
 use crate::error::DeckInputError;
 use crate::extract::{SessionData, TabData};
-use crate::types::WorkerId;
+use crate::surface::find_placement;
+use crate::types::{FocusContext, WorkerId};
 
 impl WorkerModel {
     /// Drops stale selection facts after a confirmed `/workspace` update and
@@ -37,6 +38,16 @@ impl WorkerModel {
                 .find(|session| &session.id == session_id)
                 .is_some_and(|session| session.tabs.iter().any(|tab| &tab.id == tab_id))
         });
+        if let Some(placement_id) = self.focus.placement() {
+            match find_placement(&self.workspace, placement_id) {
+                Some(instance) => {
+                    self.focus = FocusContext::new(Some(placement_id.to_owned()), Some(instance));
+                }
+                None => {
+                    self.focus = FocusContext::default();
+                }
+            }
+        }
     }
 
     /// The currently selected confirmed session of this worker, if any.

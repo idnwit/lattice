@@ -19,9 +19,10 @@ impl DeckModel {
         root: &Node,
     ) -> Result<(), DeckModelError> {
         let extracted = extract_workspace(root)?;
-        let worker = self.worker_mut(worker)?;
-        worker.workspace = extracted;
-        worker.normalize_selection();
+        let model = self.worker_mut(worker)?;
+        model.workspace = extracted;
+        model.normalize_selection();
+        self.reconcile_workspace_confirmations(worker);
         Ok(())
     }
 
@@ -36,14 +37,19 @@ impl DeckModel {
         root: &Node,
     ) -> Result<(), DeckModelError> {
         let extracted = extract_projects(root)?;
-        let worker = self.worker_mut(worker)?;
-        worker.projects = extracted;
-        worker.projects_confirmed = true;
-        let known = &worker.projects;
-        worker
+        let model = self.worker_mut(worker)?;
+        model.projects = extracted;
+        model.projects_confirmed = true;
+        let known = &model.projects;
+        model
             .session_creates
             .retain(|project, state| known.contains_key(project) || state.pending());
+        self.reconcile_destructive(worker, true);
         Ok(())
+    }
+
+    fn reconcile_workspace_confirmations(&mut self, worker: &WorkerId) {
+        self.reconcile_destructive(worker, false);
     }
 
     /// Ingests one validated `/instances` snapshot for `worker`.

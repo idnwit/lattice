@@ -77,16 +77,18 @@ one-shot replies are the only way back.
   cancel-safe wakeup.
 - `PlatformRpc::new(rpc)` is the typed client of the project, workspace, and
   instance unary methods of `docs/specs/app_sdk/13-platform-methods.md`:
-  `project_create`, `session_create`, `tab_create`, `placement_attach`,
-  `placement_detach`, `instance_create`, and `instance_close` start their
-  canonically encoded call (WSR-1, PJR-1, IR-1) and hand back a
-  `CallReceiver` plus a `DeckTask`, exactly like the intent plumbing.
-  Package inventory and transfer keep their specialized call plumbing.
-  `DeckSession::start_project_create(request)` and
-  `DeckSession::start_session_create(request)` start `project.create` and
-  `workspace.session.create` on the session's connection and return that
-  receiver and `DeckTask`; the host spawns the task and reports the one
-  outcome to the model.
+  `project_create`, `project_rename`, `project_remove`, `session_create`,
+  `session_rename`, `session_kill`, `tab_create`, `tab_rename`, `tab_close`,
+  `placement_attach`, `placement_detach`, `instance_create`, and
+  `instance_close` start their canonically encoded call (WSR-1, PJR-1, IR-1)
+  and hand back a `CallReceiver` plus a `DeckTask`, exactly like the intent
+  plumbing. Package inventory and transfer keep their specialized call plumbing.
+  `DeckSession::start_project_create`, `start_project_rename`,
+  `start_project_remove`, `start_session_create`, `start_session_rename`,
+  `start_session_kill`, `start_tab_rename`, and `start_tab_close` start the
+  corresponding RPC on the session's connection and return that receiver and
+  `DeckTask`; the host spawns the task and reports the one outcome to the
+  model.
   The receiver resolves exactly once with a `PlatformOutcome`: `Ok` or
   `Rejected` only from a canonically decoding response, `Malformed` for
   undecodable or non-canonical answer bytes, `Transport` for a reset or

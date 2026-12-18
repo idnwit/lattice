@@ -20,8 +20,11 @@ use lattice_workspace::{
     InstanceCloseRequest, InstanceCloseResponse, InstanceCreateRequest, InstanceCreateResponse,
     InstanceError, PlacementAttachRequest, PlacementAttachResponse, PlacementDetachRequest,
     PlacementDetachResponse, ProjectCreateRequest, ProjectCreateResponse, ProjectError,
-    SessionCreateRequest, SessionCreateResponse, TabCreateRequest, TabCreateResponse,
-    WorkspaceError, encode_canonical,
+    ProjectRemoveRequest, ProjectRemoveResponse, ProjectRenameRequest, ProjectRenameResponse,
+    SessionCreateRequest, SessionCreateResponse, SessionKillRequest, SessionKillResponse,
+    SessionRenameRequest, SessionRenameResponse, TabCloseRequest, TabCloseResponse,
+    TabCreateRequest, TabCreateResponse, TabRenameRequest, TabRenameResponse, WorkspaceError,
+    encode_canonical,
 };
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
@@ -516,4 +519,189 @@ fn silent_worker_leaves_the_call_pending_not_optimistic() {
         vec![("instance.close".to_owned(), Bytes::from(want))],
         "case=request-reached-worker"
     );
+}
+
+const PRJ: &str = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
+
+#[test]
+fn project_rename_and_remove_use_exact_names_and_types() {
+    let (deck, worker_rpc) = memory_pair();
+    let mut worker = Worker::new(
+        worker_rpc,
+        &[
+            (
+                "project.rename",
+                Plan::Respond(encode_canonical(&ProjectRenameResponse::Ok).into()),
+            ),
+            (
+                "project.remove",
+                Plan::Respond(
+                    encode_canonical(&ProjectRemoveResponse::Error(ProjectError::HasSessions))
+                        .into(),
+                ),
+            ),
+        ],
+    );
+    let platform = PlatformRpc::new(deck);
+    let rename = ProjectRenameRequest {
+        project: PRJ.to_owned(),
+        name: "Renamed".to_owned(),
+    };
+    let remove = ProjectRemoveRequest {
+        project: PRJ.to_owned(),
+    };
+
+    case!(
+        &mut worker,
+        platform,
+        project_rename,
+        rename.clone(),
+        PlatformOutcome::Ok(()),
+        "project-rename-ok"
+    );
+    case!(
+        &mut worker,
+        platform,
+        project_remove,
+        remove.clone(),
+        PlatformOutcome::Rejected(ProjectError::HasSessions),
+        "project-remove-has-sessions"
+    );
+
+    let mut logged = worker.logged();
+    logged.sort();
+    let mut wants = vec![
+        (
+            "project.rename".to_owned(),
+            Bytes::from(encode_canonical(&rename)),
+        ),
+        (
+            "project.remove".to_owned(),
+            Bytes::from(encode_canonical(&remove)),
+        ),
+    ];
+    wants.sort();
+    assert_eq!(logged, wants, "case=project-action-exact-bytes");
+}
+
+#[test]
+fn workspace_rename_uses_exact_names_and_types() {
+    let (deck, worker_rpc) = memory_pair();
+    let mut worker = Worker::new(
+        worker_rpc,
+        &[
+            (
+                "workspace.session.rename",
+                Plan::Respond(encode_canonical(&SessionRenameResponse::Ok).into()),
+            ),
+            (
+                "workspace.tab.rename",
+                Plan::Respond(
+                    encode_canonical(&TabRenameResponse::Error(WorkspaceError::BoundsExceeded))
+                        .into(),
+                ),
+            ),
+        ],
+    );
+    let platform = PlatformRpc::new(deck);
+    let session_rename = SessionRenameRequest {
+        session: SID.to_owned(),
+        title: "Build".to_owned(),
+    };
+    let tab_rename = TabRenameRequest {
+        tab: TID.to_owned(),
+        title: "Logs".to_owned(),
+    };
+
+    case!(
+        &mut worker,
+        platform,
+        session_rename,
+        session_rename.clone(),
+        PlatformOutcome::Ok(()),
+        "session-rename-ok"
+    );
+    case!(
+        &mut worker,
+        platform,
+        tab_rename,
+        tab_rename.clone(),
+        PlatformOutcome::Rejected(WorkspaceError::BoundsExceeded),
+        "tab-rename-bounds"
+    );
+
+    let mut logged = worker.logged();
+    logged.sort();
+    let mut wants = vec![
+        (
+            "workspace.session.rename".to_owned(),
+            Bytes::from(encode_canonical(&session_rename)),
+        ),
+        (
+            "workspace.tab.rename".to_owned(),
+            Bytes::from(encode_canonical(&tab_rename)),
+        ),
+    ];
+    wants.sort();
+    assert_eq!(logged, wants, "case=workspace-rename-exact-bytes");
+}
+
+#[test]
+fn workspace_kill_and_close_use_exact_names_and_types() {
+    let (deck, worker_rpc) = memory_pair();
+    let mut worker = Worker::new(
+        worker_rpc,
+        &[
+            (
+                "workspace.session.kill",
+                Plan::Respond(
+                    encode_canonical(&SessionKillResponse::Error(WorkspaceError::UnknownSession))
+                        .into(),
+                ),
+            ),
+            (
+                "workspace.tab.close",
+                Plan::Respond(encode_canonical(&TabCloseResponse::Ok).into()),
+            ),
+        ],
+    );
+    let platform = PlatformRpc::new(deck);
+    let session_kill = SessionKillRequest {
+        session: SID.to_owned(),
+    };
+    let tab_close = TabCloseRequest {
+        tab: TID.to_owned(),
+    };
+
+    case!(
+        &mut worker,
+        platform,
+        session_kill,
+        session_kill.clone(),
+        PlatformOutcome::Rejected(WorkspaceError::UnknownSession),
+        "session-kill-unknown"
+    );
+    case!(
+        &mut worker,
+        platform,
+        tab_close,
+        tab_close.clone(),
+        PlatformOutcome::Ok(()),
+        "tab-close-ok"
+    );
+
+    let mut logged = worker.logged();
+    logged.sort();
+    let mut wants = vec![
+        (
+            "workspace.session.kill".to_owned(),
+            Bytes::from(encode_canonical(&session_kill)),
+        ),
+        (
+            "workspace.tab.close".to_owned(),
+            Bytes::from(encode_canonical(&tab_close)),
+        ),
+    ];
+    wants.sort();
+    assert_eq!(logged, wants, "case=workspace-destructive-exact-bytes");
 }
