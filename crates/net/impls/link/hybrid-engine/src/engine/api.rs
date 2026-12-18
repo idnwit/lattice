@@ -145,7 +145,16 @@ impl HybridEngine {
         {
             Self::remove_session_index(&mut self.session_indices, index, peer);
         }
+        self.outputs.retain(
+            |output| !matches!(output, HybridOutput::Datagram { peer: p, .. } if *p == peer),
+        );
         self.refresh(peer);
+    }
+
+    /// Whether `peer` currently holds an installed trust pin.
+    #[must_use]
+    pub fn is_pinned(&self, peer: NodeId) -> bool {
+        self.pins.contains(&peer)
     }
 
     /// Installs or replaces the peer's externally supplied chain set.

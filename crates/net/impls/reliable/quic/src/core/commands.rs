@@ -88,6 +88,9 @@ impl<L: PeerLink> QuicCore<L> {
             let _unused = reply.send(Err(ReliableError::Closed));
             return;
         }
+        if self.link.is_pinned(peer) {
+            self.pinned_seen.insert(peer);
+        }
         let outbound = self
             .conns
             .iter_mut()
@@ -226,6 +229,50 @@ impl<L: PeerLink> QuicCore<L> {
         for reply in self.redial_waiters.remove(&peer).unwrap_or_default() {
             let _unused = reply.send(Err(error.clone()));
         }
+    }
+
+    /// Closes active connections and stops re-dialing for peers that are no
+    /// longer pinned (RL-7, RL-26).
+    pub(super) fn sync_pins(&mut self, now: Duration) {
+        let mut unpinned = Vec::new();
+        for state in self.conns.values() {
+            let peer = state.attributed;
+            if self.link.is_pinned(peer) {
+                self.pinned_seen.insert(peer);
+            } else if state.lost.is_none()
+                && (state.established || !state.dialed || self.pinned_seen.contains(&peer))
+            {
+                unpinned.push(peer);
+            }
+        }
+        for peer in self.wanted.iter().chain(self.redial.keys()) {
+            if self.link.is_pinned(*peer) {
+                self.pinned_seen.insert(*peer);
+            } else if self.pinned_seen.contains(peer) {
+                unpinned.push(*peer);
+            }
+        }
+        unpinned.sort();
+        unpinned.dedup();
+        for peer in unpinned {
+            self.close_unpinned_peer(now, peer);
+        }
+    }
+
+    pub(super) fn close_unpinned_peer(&mut self, now: Duration, peer: NodeId) {
+        self.pinned_seen.remove(&peer);
+        let at = self.at(now);
+        let mut closed_keys = Vec::new();
+        for (key, state) in &mut self.conns {
+            if state.attributed == peer && state.lost.is_none() {
+                Self::close_conn(state, at, CloseReason::Done);
+                closed_keys.push(*key);
+            }
+        }
+        if !closed_keys.is_empty() {
+            self.accepted.retain(|key| !closed_keys.contains(key));
+        }
+        self.stop_redial(peer, ReliableError::Closed);
     }
 
     pub(super) fn close_conn(state: &mut ConnState, at: Instant, reason: CloseReason) {

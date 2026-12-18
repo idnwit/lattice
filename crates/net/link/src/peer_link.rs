@@ -95,6 +95,9 @@ pub trait PeerLink: Send {
     /// Removes the peer trust pin.
     fn unpin(&mut self, now: Duration, peer: NodeId);
 
+    /// Whether `peer` currently holds an installed trust pin.
+    fn is_pinned(&self, peer: NodeId) -> bool;
+
     /// Installs or replaces the peer's externally supplied chain set.
     ///
     /// Implementations deduplicate with [`crate::dedupe_chains`] (CX-29).
