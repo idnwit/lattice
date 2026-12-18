@@ -344,15 +344,17 @@ TBD: which mutation operations are included in the first file-manager slice.
 
 ## Principle-alignment follow-ups
 
-Spec-first updates aligned to [PRINCIPLES.md](PRINCIPLES.md) that require implementation work beyond the landed R1–R6 and R9 slices:
+Spec-first updates aligned to [PRINCIPLES.md](PRINCIPLES.md) beyond the landed R1–R6 and R9 slices:
 
-| Area | Spec rule | Follow-up work |
+| Area | Spec rule | Status |
 |---|---|---|
-| Connectivity | `CX-42`, `RL-7` in [specs/core/01-connectivity.md](specs/core/01-connectivity.md) | Close active control sessions and QUIC connections on `unpin(peer_id)` |
-| Worker daemon | `LD-29` in [specs/operations/05-latticed.md](specs/operations/05-latticed.md) | Retry `latticed-proc` IPC reconnect with bounded backoff and rebuild runners before marking instances `failed` |
-| WASM capabilities | `WR-68`, `EF-27` in [specs/app_sdk/15-wasm-runtime.md](specs/app_sdk/15-wasm-runtime.md) | Enforce manifest-declared viewer capability grants instead of granting all `api >= 1.1.0` viewer interfaces unconditionally |
-| Deck input and confirm | `IN-3` in [specs/ui/02-input.md](specs/ui/02-input.md), `WS-19` in [specs/ui/01-workspace.md](specs/ui/01-workspace.md) | Add configurable Linux/Windows fallback chords with collision-free defaults and explicit confirmation on `⌘⇧W` force-kill tab |
-| Installer and deck CLI | `IU-10`, `IU-18` in [specs/operations/01-install-update.md](specs/operations/01-install-update.md), `DK-21` in [specs/operations/06-deck.md](specs/operations/06-deck.md) | Remove `404` fallback to `dev` in `install.sh` and implement two-field `--version` check for `lattice-deck` |
+| Connectivity | `CX-42`, `RL-7` in [specs/core/01-connectivity.md](specs/core/01-connectivity.md) | done: `HybridEngine::unpin` and `QuicCore::sync_pins` close active control sessions and QUIC connections and stop re-dialing |
+| Worker daemon | `LD-29` in [specs/operations/05-latticed.md](specs/operations/05-latticed.md) | done: `WorkerRuntime` reconnects to `latticed-proc` with bounded backoff and rebuilds runners from surviving journals before failing instances |
+| WASM viewer settings & query | `WR-68` in [specs/app_sdk/15-wasm-runtime.md](specs/app_sdk/15-wasm-runtime.md) | done: `ViewerGrants` requires `[settings.*]` for `settings-host` and `queries` for `query-host` |
+| WASM viewer effects | `EF-27` in [specs/app_sdk/08-effects.md](specs/app_sdk/08-effects.md) | todo: keeps built-in `api >= 1.1.0` grant until an `effects` manifest capability schema lands (`1.1.0`/`1.2.0` frozen per `MF-29`) |
+| Deck input and confirm | `IN-3` in [specs/ui/02-input.md](specs/ui/02-input.md), `WS-19` in [specs/ui/01-workspace.md](specs/ui/01-workspace.md) | done: configurable Linux/Windows fallback chords (`Ctrl+Shift` / `Ctrl+Alt+Shift` defaults) and explicit `⌘⇧W` confirmation overlay landed in `lattice-deck-gpui` (guarded until later-slice tab force-kill RPC lands) |
+| Deck CLI `--version` | `DK-21` in [specs/operations/06-deck.md](specs/operations/06-deck.md) | done: two-field `lattice-deck <version>` output verified |
+| Installer script | `IU-10`, `IU-18` in [specs/operations/01-install-update.md](specs/operations/01-install-update.md) | todo: `install.sh` is not yet in the repository; enforce strict `404` fail and `lattice-deck --version` check when `install.sh` lands |
 
 ## Open questions
 
@@ -363,3 +365,4 @@ Spec-first updates aligned to [PRINCIPLES.md](PRINCIPLES.md) that require implem
 - TBD: when does Noise anti-DoS hardening beyond the simple control-session profile enter the roadmap?
 - TBD: should KV project-scope sharing (`KV-8`) and `Fwd(port)` worker-loopback forwarding stay permitted as explicit Principle 3 exceptions or be tightened to single-instance scope?
 - TBD: when should keyboard focus and activation for chrome extension fragments (`EX-33`) be added post-v1?
+- TBD: which manifest layout or `[[capabilities]]` schema should gate `effects-host` (`EF-27`) without breaking frozen `1.1.0`/`1.2.0` packages?
