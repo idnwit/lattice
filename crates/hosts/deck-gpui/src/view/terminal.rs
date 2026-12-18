@@ -33,7 +33,7 @@ impl DeckView {
         cx: &mut Context<Self>,
     ) {
         let macos = cx.platform_info().is_mac();
-        match map_terminal_keystroke(&event.keystroke, macos) {
+        match map_terminal_keystroke(&event.keystroke, macos, &self.chord_fallback) {
             TerminalKeyAction::Key(input) => {
                 self.deliver_terminal(target, input, cx);
                 cx.stop_propagation();
@@ -249,6 +249,7 @@ impl DeckView {
         self.add_worker_surface != AddWorkerView::Closed
             || self.project_create_surface != ProjectCreateView::Closed
             || self.app_picker_surface != AppPickerView::Closed
+            || self.kill_tab_confirm.is_some()
     }
 }
 

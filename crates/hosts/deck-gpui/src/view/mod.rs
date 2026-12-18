@@ -2,7 +2,9 @@
 
 mod add_worker;
 mod app_picker;
+pub(crate) mod chord_config;
 mod draft;
+pub(crate) mod kill_confirm;
 mod project_create;
 mod terminal;
 mod terminal_input;
@@ -26,7 +28,9 @@ use crate::render::context_menu::{ContextMenu, ContextMenuTarget};
 use crate::render::settings::{SettingsScope, SettingsSection};
 use add_worker::AddWorkerView;
 use app_picker::AppPickerView;
+use chord_config::ChordFallbackConfig;
 use draft::{DraftEdit, edit_draft};
+use kill_confirm::KillTabConfirm;
 use project_create::ProjectCreateView;
 use terminal_input::{ChromeChord, chrome_chord};
 use terminal_state::TerminalStates;
@@ -83,6 +87,13 @@ pub struct DeckView {
     rail_sessions_compact: bool,
     settings_mode: Option<SettingsScope>,
     settings_section: SettingsSection,
+    chord_fallback: ChordFallbackConfig,
+    kill_tab_confirm: Option<KillTabConfirm>,
+    kill_tab_surface: Option<String>,
+    kill_tab_return_focus: Option<String>,
+    kill_tab_restore_focus: bool,
+    #[cfg(test)]
+    pub(crate) confirmed_force_kills: Vec<String>,
     context_menu: Option<ContextMenu>,
 }
 
@@ -108,6 +119,13 @@ impl DeckView {
             rail_sessions_compact: false,
             settings_mode: None,
             settings_section: SettingsSection::default(),
+            chord_fallback: ChordFallbackConfig::default(),
+            kill_tab_confirm: None,
+            kill_tab_surface: None,
+            kill_tab_return_focus: None,
+            kill_tab_restore_focus: false,
+            #[cfg(test)]
+            confirmed_force_kills: Vec::new(),
             context_menu: None,
         }
     }
@@ -170,7 +188,7 @@ impl DeckView {
         cx: &mut Context<Self>,
     ) -> bool {
         let macos = cx.platform_info().is_mac();
-        let Some(chord) = chrome_chord(keystroke, macos) else {
+        let Some(chord) = chrome_chord(keystroke, macos, &self.chord_fallback) else {
             return false;
         };
         match chord {
@@ -201,11 +219,14 @@ impl DeckView {
             ChromeChord::Settings => {
                 self.toggle_deck_settings(cx);
             }
+            ChromeChord::ForceKillTab => {
+                self.open_kill_tab_confirm(cx);
+            }
             ChromeChord::CommandPalette
+            | ChromeChord::NewSession
             | ChromeChord::SplitRight
             | ChromeChord::SplitDown
             | ChromeChord::ClosePane
-            | ChromeChord::ForceKillTab
             | ChromeChord::ZoomPane => {}
         }
         true
@@ -314,6 +335,7 @@ impl Render for DeckView {
         self.advance_add_worker_view(window, cx);
         self.advance_project_create_view(window, cx);
         self.advance_app_picker_view(window, cx);
+        self.advance_kill_tab_view(window, cx);
         if !self.initial_focus_done {
             self.initial_focus_done = true;
             if window.focused(cx).is_none() {
@@ -330,6 +352,8 @@ impl Render for DeckView {
                 rail_sessions_compact: self.rail_sessions_compact,
                 settings_mode: self.settings_mode,
                 settings_section: &self.settings_section,
+                chord_fallback: &self.chord_fallback,
+                kill_tab_confirm: self.kill_tab_confirm.as_ref(),
                 context_menu: self.context_menu.as_ref(),
                 window,
                 cx,
@@ -339,6 +363,11 @@ impl Render for DeckView {
         self.inputs.retain_seen();
         self.apply_project_create_focus_restore(window, cx);
         self.apply_app_picker_focus_restore(window, cx);
+        self.apply_kill_tab_focus_restore(window, cx);
+        if self.inputs.focused_scope(window).is_none() {
+            let handle = self.inputs.focus_handle(SHELL_SCOPE, cx);
+            handle.focus(window, cx);
+        }
         element
     }
 }

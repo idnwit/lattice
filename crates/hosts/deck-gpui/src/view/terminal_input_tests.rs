@@ -2,6 +2,7 @@ use gpui::MouseButton as GpuiMouseButton;
 use lattice_input_events::{KeyName, MouseAction, MouseButton};
 
 use super::*;
+use crate::view::chord_config::{ChordFallbackConfig, ChordFallbackError, FallbackModifiers};
 
 fn modifiers(shift: bool, control: bool, alt: bool, platform: bool) -> Modifiers {
     Modifiers {
@@ -25,6 +26,7 @@ fn mapped(key: &str, key_char: Option<&str>) -> Option<InputEvent> {
     match map_terminal_keystroke(
         &stroke(key, key_char, modifiers(false, false, false, false)),
         false,
+        &ChordFallbackConfig::default(),
     ) {
         TerminalKeyAction::Key(event) => Some(event),
         _ => None,
@@ -112,14 +114,23 @@ fn characters_include_unicode_scalars_and_space() {
     );
 }
 
+fn map_default(
+    key: &str,
+    key_char: Option<&str>,
+    mods: Modifiers,
+    macos: bool,
+) -> TerminalKeyAction {
+    map_terminal_keystroke(
+        &stroke(key, key_char, mods),
+        macos,
+        &ChordFallbackConfig::default(),
+    )
+}
+
 #[test]
 fn modifiers_map_independently_and_super_stays_off_ordinary_keys() {
-    let ctrl_c = map_terminal_keystroke(
-        &stroke("c", None, modifiers(false, true, false, false)),
-        false,
-    );
     assert_eq!(
-        ctrl_c,
+        map_default("c", None, modifiers(false, true, false, false), false),
         TerminalKeyAction::Key(InputEvent::Key {
             name: KeyName::Character("c".to_owned()),
             shift: false,
@@ -128,12 +139,8 @@ fn modifiers_map_independently_and_super_stays_off_ordinary_keys() {
             meta: false,
         })
     );
-    let alt_shift_left = map_terminal_keystroke(
-        &stroke("left", None, modifiers(true, false, true, false)),
-        false,
-    );
     assert_eq!(
-        alt_shift_left,
+        map_default("left", None, modifiers(true, false, true, false), false),
         TerminalKeyAction::Key(InputEvent::Key {
             name: KeyName::ArrowLeft,
             shift: true,
@@ -142,12 +149,8 @@ fn modifiers_map_independently_and_super_stays_off_ordinary_keys() {
             meta: false,
         })
     );
-    let cmd_a = map_terminal_keystroke(
-        &stroke("a", Some("a"), modifiers(false, false, false, true)),
-        true,
-    );
     assert_eq!(
-        cmd_a,
+        map_default("a", Some("a"), modifiers(false, false, false, true), true),
         TerminalKeyAction::Key(InputEvent::Key {
             name: KeyName::Character("a".to_owned()),
             shift: false,
@@ -156,12 +159,8 @@ fn modifiers_map_independently_and_super_stays_off_ordinary_keys() {
             meta: true,
         })
     );
-    let ctrl_shift_left = map_terminal_keystroke(
-        &stroke("left", None, modifiers(true, true, false, false)),
-        false,
-    );
     assert_eq!(
-        ctrl_shift_left,
+        map_default("left", None, modifiers(true, true, false, false), false),
         TerminalKeyAction::Key(InputEvent::Key {
             name: KeyName::ArrowLeft,
             shift: true,
@@ -174,38 +173,42 @@ fn modifiers_map_independently_and_super_stays_off_ordinary_keys() {
 
 #[test]
 fn finite_chrome_chord_map_is_consumed_per_platform() {
+    let fallback = ChordFallbackConfig::default();
     let mut cases = vec![
         ("k", false, true),
         ("1", false, true),
         ("b", false, true),
         (",", false, true),
         ("t", false, true),
+        ("t", true, true),
         ("d", false, true),
         ("d", true, true),
         ("w", false, true),
         ("w", true, true),
         ("enter", true, true),
+        ("enter", false, false),
         ("a", false, false),
         ("k", true, false),
     ];
     cases.push(("left", false, false));
     for (key, shift, consumed) in cases {
         let stroke = stroke(key, None, modifiers(shift, false, false, true));
-        let got = map_terminal_keystroke(&stroke, true) == TerminalKeyAction::ChromeConsumed;
+        let got =
+            map_terminal_keystroke(&stroke, true, &fallback) == TerminalKeyAction::ChromeConsumed;
         assert_eq!(got, consumed, "case=cmd-{key} shift={shift}");
     }
     let alt_left = stroke("left", None, modifiers(false, false, true, false));
     assert_eq!(
-        map_terminal_keystroke(&alt_left, false),
+        map_terminal_keystroke(&alt_left, false, &fallback),
         TerminalKeyAction::ChromeConsumed
     );
     let ctrl_shift_d = stroke("d", None, modifiers(true, true, false, false));
     assert_eq!(
-        map_terminal_keystroke(&ctrl_shift_d, false),
+        map_terminal_keystroke(&ctrl_shift_d, false, &fallback),
         TerminalKeyAction::ChromeConsumed
     );
     assert!(matches!(
-        map_terminal_keystroke(&ctrl_shift_d, true),
+        map_terminal_keystroke(&ctrl_shift_d, true, &fallback),
         TerminalKeyAction::Key(InputEvent::Key {
             name: KeyName::Character(_),
             ctrl: true,
@@ -217,18 +220,19 @@ fn finite_chrome_chord_map_is_consumed_per_platform() {
 
 #[test]
 fn paste_chord_is_platform_specific_and_bare_ctrl_v_passes() {
+    let fallback = ChordFallbackConfig::default();
     let cmd_v = stroke("v", None, modifiers(false, false, false, true));
     assert_eq!(
-        map_terminal_keystroke(&cmd_v, true),
+        map_terminal_keystroke(&cmd_v, true, &fallback),
         TerminalKeyAction::Paste
     );
     assert_eq!(
-        map_terminal_keystroke(&cmd_v, false),
+        map_terminal_keystroke(&cmd_v, false, &fallback),
         TerminalKeyAction::Paste
     );
     let ctrl_v = stroke("v", None, modifiers(false, true, false, false));
     assert!(matches!(
-        map_terminal_keystroke(&ctrl_v, false),
+        map_terminal_keystroke(&ctrl_v, false, &fallback),
         TerminalKeyAction::Key(InputEvent::Key {
             name: KeyName::Character(_),
             ctrl: true,
@@ -237,11 +241,11 @@ fn paste_chord_is_platform_specific_and_bare_ctrl_v_passes() {
     ));
     let ctrl_shift_v = stroke("v", None, modifiers(true, true, false, false));
     assert_eq!(
-        map_terminal_keystroke(&ctrl_shift_v, false),
+        map_terminal_keystroke(&ctrl_shift_v, false, &fallback),
         TerminalKeyAction::Paste
     );
     assert!(matches!(
-        map_terminal_keystroke(&ctrl_shift_v, true),
+        map_terminal_keystroke(&ctrl_shift_v, true, &fallback),
         TerminalKeyAction::Key(InputEvent::Key {
             name: KeyName::Character(_),
             ctrl: true,
@@ -249,6 +253,193 @@ fn paste_chord_is_platform_specific_and_bare_ctrl_v_passes() {
             ..
         })
     ));
+    let ctrl_alt_shift_v = stroke("v", None, modifiers(true, true, true, false));
+    assert!(matches!(
+        map_terminal_keystroke(&ctrl_alt_shift_v, false, &fallback),
+        TerminalKeyAction::Key(InputEvent::Key {
+            name: KeyName::Character(_),
+            ctrl: true,
+            alt: true,
+            shift: true,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn fallback_config_validates_against_bare_ctrl_single_modifiers_and_tier_collisions() {
+    assert_eq!(
+        FallbackModifiers::try_new(false, false, false),
+        Err(ChordFallbackError::EmptyModifiers)
+    );
+    assert_eq!(
+        FallbackModifiers::try_new(true, false, false),
+        Err(ChordFallbackError::BareControlForbidden)
+    );
+    assert_eq!(
+        FallbackModifiers::try_new(false, true, false),
+        Err(ChordFallbackError::SingleModifierForbidden)
+    );
+    assert_eq!(
+        FallbackModifiers::try_new(false, false, true),
+        Err(ChordFallbackError::SingleModifierForbidden)
+    );
+    assert_eq!(
+        ChordFallbackConfig::try_new(FallbackModifiers::CTRL_SHIFT, FallbackModifiers::CTRL_SHIFT),
+        Err(ChordFallbackError::CollidingTiers)
+    );
+    assert_eq!(
+        ChordFallbackConfig::default().with_shifted(FallbackModifiers::CTRL_SHIFT),
+        Err(ChordFallbackError::CollidingTiers)
+    );
+    assert_eq!(
+        ChordFallbackConfig::default().with_unmodified(FallbackModifiers::CTRL_ALT_SHIFT),
+        Err(ChordFallbackError::CollidingTiers)
+    );
+    assert_eq!(
+        ChordFallbackError::EmptyModifiers.code(),
+        "chord_fallback.empty_modifiers"
+    );
+    assert_eq!(
+        ChordFallbackError::BareControlForbidden.code(),
+        "chord_fallback.bare_control_forbidden"
+    );
+    assert_eq!(
+        ChordFallbackError::SingleModifierForbidden.code(),
+        "chord_fallback.single_modifier_forbidden"
+    );
+    assert_eq!(
+        ChordFallbackError::CollidingTiers.code(),
+        "chord_fallback.colliding_tiers"
+    );
+    let defaults = ChordFallbackConfig::default();
+    assert_eq!(defaults.unmodified().label(), "Ctrl+Shift");
+    assert_eq!(defaults.shifted().label(), "Ctrl+Alt+Shift");
+    assert!(defaults.unmodified().ctrl());
+    assert!(!defaults.unmodified().alt());
+    assert!(defaults.unmodified().shift());
+    assert!(defaults.shifted().alt());
+}
+
+#[test]
+fn default_fallback_chords_are_collision_free_for_unmodified_and_shifted_keys() {
+    let fallback = ChordFallbackConfig::default();
+    let ctrl_shift = modifiers(true, true, false, false);
+    let ctrl_alt_shift = modifiers(true, true, true, false);
+
+    let unmodified_cases = [
+        ("k", Some(ChromeChord::CommandPalette)),
+        ("1", Some(ChromeChord::SelectWorkerSlot(0))),
+        ("9", Some(ChromeChord::SelectWorkerSlot(8))),
+        ("b", Some(ChromeChord::ToggleSidebar)),
+        (",", Some(ChromeChord::Settings)),
+        ("t", Some(ChromeChord::NewTab)),
+        ("d", Some(ChromeChord::SplitRight)),
+        ("w", Some(ChromeChord::ClosePane)),
+        ("enter", None),
+    ];
+    for (key, want) in unmodified_cases {
+        assert_eq!(
+            chrome_chord(&stroke(key, None, ctrl_shift), false, &fallback),
+            want,
+            "case=ctrl-shift-{key}"
+        );
+    }
+
+    let shifted_cases = [
+        ("t", Some(ChromeChord::NewSession)),
+        ("d", Some(ChromeChord::SplitDown)),
+        ("w", Some(ChromeChord::ForceKillTab)),
+        ("enter", Some(ChromeChord::ZoomPane)),
+        ("k", None),
+        ("b", None),
+        ("1", None),
+    ];
+    for (key, want) in shifted_cases {
+        assert_eq!(
+            chrome_chord(&stroke(key, None, ctrl_alt_shift), false, &fallback),
+            want,
+            "case=ctrl-alt-shift-{key}"
+        );
+    }
+
+    for key in ["c", "d", "t", "w", "z", "v"] {
+        assert_eq!(
+            chrome_chord(
+                &stroke(key, None, modifiers(false, true, false, false)),
+                false,
+                &fallback
+            ),
+            None,
+            "case=bare-ctrl-{key}-passes-in20"
+        );
+    }
+    assert_eq!(
+        chrome_chord(&stroke("w", None, ctrl_shift), true, &fallback),
+        None,
+        "case=macos-ignores-ctrl-shift-fallback"
+    );
+    assert_eq!(
+        chrome_chord(&stroke("w", None, ctrl_alt_shift), true, &fallback),
+        None,
+        "case=macos-ignores-ctrl-alt-shift-fallback"
+    );
+}
+
+#[test]
+fn custom_fallback_config_overrides_default_chords() {
+    let custom =
+        ChordFallbackConfig::try_new(FallbackModifiers::CTRL_ALT, FallbackModifiers::ALT_SHIFT)
+            .expect("distinct two-modifier tiers");
+    let ctrl_alt = modifiers(false, true, true, false);
+    let alt_shift = modifiers(true, false, true, false);
+    let default_unmod = modifiers(true, true, false, false);
+    let default_shifted = modifiers(true, true, true, false);
+
+    assert_eq!(
+        chrome_chord(&stroke("w", None, ctrl_alt), false, &custom),
+        Some(ChromeChord::ClosePane)
+    );
+    assert_eq!(
+        chrome_chord(&stroke("t", None, ctrl_alt), false, &custom),
+        Some(ChromeChord::NewTab)
+    );
+    assert_eq!(
+        chrome_chord(&stroke("d", None, ctrl_alt), false, &custom),
+        Some(ChromeChord::SplitRight)
+    );
+    assert_eq!(
+        chrome_chord(&stroke("w", None, alt_shift), false, &custom),
+        Some(ChromeChord::ForceKillTab)
+    );
+    assert_eq!(
+        chrome_chord(&stroke("t", None, alt_shift), false, &custom),
+        Some(ChromeChord::NewSession)
+    );
+    assert_eq!(
+        chrome_chord(&stroke("d", None, alt_shift), false, &custom),
+        Some(ChromeChord::SplitDown)
+    );
+    assert_eq!(
+        chrome_chord(&stroke("enter", None, alt_shift), false, &custom),
+        Some(ChromeChord::ZoomPane)
+    );
+    assert_eq!(
+        chrome_chord(&stroke("w", None, default_unmod), false, &custom),
+        None
+    );
+    assert_eq!(
+        chrome_chord(&stroke("w", None, default_shifted), false, &custom),
+        None
+    );
+    assert_eq!(
+        chrome_chord(
+            &stroke("left", None, modifiers(false, false, true, false)),
+            false,
+            &custom
+        ),
+        Some(ChromeChord::FocusPrevPane)
+    );
 }
 
 #[test]

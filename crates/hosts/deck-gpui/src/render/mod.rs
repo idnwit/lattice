@@ -5,6 +5,8 @@ pub(crate) mod app_picker;
 mod button;
 pub(crate) mod chrome;
 pub(crate) mod context_menu;
+pub(crate) mod keyboard_settings;
+pub(crate) mod kill_confirm;
 mod pane;
 pub(crate) mod project_create;
 pub(crate) mod projects;
@@ -26,6 +28,8 @@ use lattice_deck_model::{
 use crate::describe::glyph::{Glyph, GlyphShape, failed_glyph, link_glyph};
 use crate::describe::pane::describe_pane;
 use crate::tokens::{color, focus, layout, radius, row, space, state, typo};
+use crate::view::chord_config::ChordFallbackConfig;
+use crate::view::kill_confirm::KillTabConfirm;
 use crate::view::{DeckView, Inputs};
 use button::{ButtonVariant, styled_button};
 use chrome::{panel, rail, status_bar, title_bar};
@@ -83,6 +87,10 @@ pub(crate) struct Ui<'a, 'c> {
     pub(crate) settings_mode: Option<SettingsScope>,
     /// Active section inside Deck Settings.
     pub(crate) settings_section: &'a SettingsSection,
+    /// Non-Super fallback chord configuration (`IN-3`).
+    pub(crate) chord_fallback: &'a ChordFallbackConfig,
+    /// Pending explicit confirmation for `⌘⇧W` force-kill tab (`WS-19`).
+    pub(crate) kill_tab_confirm: Option<&'a KillTabConfirm>,
     /// Active right-click context menu, if any.
     pub(crate) context_menu: Option<&'a ContextMenu>,
     /// Window, for focus queries.
@@ -132,6 +140,7 @@ pub(crate) fn shell(frame: &ShellFrame, ui: &mut Ui) -> Stateful<Div> {
         .children(add_worker::overlay(frame.add_worker(), frame.workers(), ui))
         .children(project_create::overlay(frame.project_create(), ui))
         .children(app_picker::overlay(frame.app_picker(), ui))
+        .children(kill_confirm::overlay(ui))
         .children(context_menu::overlay(ui))
 }
 

@@ -185,13 +185,39 @@ fn terminal_keys_map_names_unicode_modifiers_and_repeat() {
 fn terminal_chrome_chords_never_reach_the_viewer() {
     let mut harness = focused_terminal();
     let _ = harness.drain();
+    set_platform(&mut harness, false);
     harness.cx.simulate_keystrokes(
-        "cmd-k cmd-d cmd-shift-d cmd-w cmd-shift-w cmd-shift-enter ctrl-shift-d alt-left alt-right",
+        "cmd-k cmd-d cmd-shift-d cmd-w cmd-shift-w cmd-shift-enter ctrl-shift-d ctrl-shift-w ctrl-alt-shift-d ctrl-alt-shift-t ctrl-alt-shift-enter alt-left alt-right",
     );
     assert!(
         harness.drain().is_empty(),
         "chrome chords stay with the deck"
     );
+}
+
+#[test]
+fn terminal_unmodified_enter_and_custom_fallback_follow_in1_and_in3() {
+    let mut harness = focused_terminal();
+    let _ = harness.drain();
+    set_platform(&mut harness, false);
+    harness.cx.simulate_keystrokes("ctrl-shift-enter");
+    assert_eq!(
+        harness.drain(),
+        [viewer(
+            ShellSurface::Main,
+            "terminal",
+            key(KeyName::Enter, true, true, false, false)
+        )],
+        "Ctrl+Shift+Enter is not an IN-1 chord and passes to terminal"
+    );
+
+    harness.cx.simulate_keystrokes("ctrl-alt-shift-w");
+    harness.cx.run_until_parked();
+    assert!(
+        harness.rendered(crate::render::kill_confirm::OVERLAY_SELECTOR),
+        "Ctrl+Alt+Shift+W from focused terminal opens confirmation overlay"
+    );
+    assert!(harness.drain().is_empty());
 }
 
 #[test]

@@ -205,43 +205,56 @@ impl DeckView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let app_picker_modal = self.app_picker_surface != super::AppPickerView::Closed;
-        let project_modal = self.project_create_surface != super::ProjectCreateView::Closed;
-        let add_worker_modal = self.add_worker_surface != AddWorkerView::Closed;
         if is_tab(&event.keystroke) {
-            if app_picker_modal {
-                self.tab_app_picker(event.keystroke.modifiers.shift, window, cx);
-            } else if project_modal {
-                self.tab_project_create(event.keystroke.modifiers.shift, window, cx);
-            } else if add_worker_modal {
-                self.tab_add_worker(event.keystroke.modifiers.shift, window, cx);
-            } else if event.keystroke.modifiers.shift {
-                window.focus_prev(cx);
-            } else {
-                window.focus_next(cx);
-            }
+            self.key_down_shell_tab(event.keystroke.modifiers.shift, window, cx);
             cx.stop_propagation();
         } else if event.keystroke.key == "escape" {
-            if self.context_menu.is_some() {
-                self.close_context_menu(cx);
-                cx.stop_propagation();
-            } else if app_picker_modal {
-                self.close_app_picker(cx);
-                cx.stop_propagation();
-            } else if project_modal {
-                self.close_project_create(cx);
-                cx.stop_propagation();
-            } else if add_worker_modal {
-                self.close_add_worker(cx);
+            if self.key_down_shell_escape(cx) {
                 cx.stop_propagation();
             }
-        } else if !app_picker_modal
-            && !project_modal
-            && !add_worker_modal
-            && self.dispatch_chrome_chord(&event.keystroke, cx)
-        {
+        } else if !self.any_shell_modal_open() && self.dispatch_chrome_chord(&event.keystroke, cx) {
             cx.stop_propagation();
         }
+    }
+
+    fn any_shell_modal_open(&self) -> bool {
+        self.kill_tab_confirm.is_some()
+            || self.app_picker_surface != super::AppPickerView::Closed
+            || self.project_create_surface != super::ProjectCreateView::Closed
+            || self.add_worker_surface != AddWorkerView::Closed
+    }
+
+    fn key_down_shell_tab(&mut self, backward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.kill_tab_confirm.is_some() {
+            self.tab_kill_confirm(backward, window, cx);
+        } else if self.app_picker_surface != super::AppPickerView::Closed {
+            self.tab_app_picker(backward, window, cx);
+        } else if self.project_create_surface != super::ProjectCreateView::Closed {
+            self.tab_project_create(backward, window, cx);
+        } else if self.add_worker_surface != AddWorkerView::Closed {
+            self.tab_add_worker(backward, window, cx);
+        } else if backward {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+    }
+
+    fn key_down_shell_escape(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.context_menu.is_some() {
+            self.close_context_menu(cx);
+        } else if self.kill_tab_confirm.is_some() {
+            self.cancel_kill_tab_confirm(cx);
+        } else if self.app_picker_surface != super::AppPickerView::Closed {
+            self.close_app_picker(cx);
+        } else if self.project_create_surface != super::ProjectCreateView::Closed {
+            self.close_project_create(cx);
+        } else if self.add_worker_surface != AddWorkerView::Closed {
+            self.close_add_worker(cx);
+        } else {
+            return false;
+        }
+        true
     }
 
     fn close_add_worker(&mut self, cx: &mut Context<Self>) {

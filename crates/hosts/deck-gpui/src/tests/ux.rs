@@ -1,7 +1,7 @@
 //! Window-level tests for the design-system-aligned UX improvements:
 //! tab `+` placement, worker card, Settings view, and right-click context menu.
 
-use gpui::{Modifiers, MouseButton};
+use gpui::{Modifiers, MouseButton, OperatingSystem, PlatformInfo, PlatformTarget};
 
 use lattice_deck_model::ChromeInput;
 
@@ -15,11 +15,19 @@ use crate::render::chrome::{
 use crate::render::context_menu::{
     CONTEXT_MENU_DESTRUCTIVE_SELECTOR, CONTEXT_MENU_RENAME_SELECTOR, CONTEXT_MENU_SELECTOR,
 };
+use crate::render::keyboard_settings::{
+    SETTINGS_KEYBOARD_RESET_SCOPE, SETTINGS_KEYBOARD_SUMMARY_SELECTOR,
+};
+use crate::render::kill_confirm::{
+    CANCEL_SCOPE as KILL_CANCEL_SCOPE, CONFIRM_SCOPE as KILL_CONFIRM_SCOPE,
+    OVERLAY_SELECTOR as KILL_OVERLAY_SELECTOR,
+};
 use crate::render::projects::{WORKER_CARD_SELECTOR, WORKER_SETTINGS_OPEN_SCOPE};
 use crate::render::settings::{
     SETTINGS_NO_CONTENT_SELECTOR, SETTINGS_VIEW_SELECTOR, SETTINGS_WORKER_NOTICE_SELECTOR,
     WORKER_SETTINGS_VIEW_SELECTOR,
 };
+use crate::{ChordFallbackConfig, FallbackModifiers};
 
 #[test]
 fn tab_add_sits_immediately_after_last_tab_and_worker_card_renders() {
@@ -216,4 +224,142 @@ fn right_click_on_tab_session_and_project_opens_context_menu() {
             "case=escape-closes-menu-for-{target}"
         );
     }
+}
+
+fn set_linux_platform(harness: &mut Harness) {
+    harness.cx.set_platform_info(PlatformInfo {
+        os: OperatingSystem::Linux,
+        target: PlatformTarget::Native,
+    });
+}
+
+fn single_tab_linux_harness() -> Harness {
+    let mut fixture = ready();
+    fixture.ingest_workspace(&workspace_of(vec![session_of(
+        "session-1",
+        FIXTURE_PROJECT,
+        "First",
+        vec![tab_of("tab-1", "One", &[("placement-0", IIDS[0])])],
+    )]));
+    let mut harness = Harness::new(fixture);
+    set_linux_platform(&mut harness);
+    harness.drain();
+    harness
+}
+
+fn confirmed_kills(harness: &Harness) -> Vec<String> {
+    harness
+        .view
+        .read_with(&harness.cx, |view, _| view.confirmed_force_kills.clone())
+}
+
+#[test]
+fn force_kill_tab_chord_requires_explicit_confirmation_and_guards_execution() {
+    let mut harness = single_tab_linux_harness();
+
+    harness.press("ctrl-shift-w");
+    harness.cx.run_until_parked();
+    assert!(!harness.rendered(KILL_OVERLAY_SELECTOR));
+
+    harness.press("ctrl-alt-shift-w");
+    harness.cx.run_until_parked();
+    assert!(harness.rendered(KILL_OVERLAY_SELECTOR));
+    assert!(harness.rendered(KILL_CANCEL_SCOPE));
+    assert!(harness.rendered(KILL_CONFIRM_SCOPE));
+    assert_eq!(harness.focused_scope().as_deref(), Some(KILL_CANCEL_SCOPE));
+    assert!(confirmed_kills(&harness).is_empty());
+    assert!(harness.drain().is_empty());
+
+    // Enter on default-focused Cancel dismisses without executing.
+    harness.press("enter");
+    harness.cx.run_until_parked();
+    assert!(!harness.rendered(KILL_OVERLAY_SELECTOR));
+    assert!(confirmed_kills(&harness).is_empty());
+
+    // Unguarded confirm_kill_tab without open state is a no-op.
+    harness.view.update(&mut harness.cx, |view, cx| {
+        view.confirm_kill_tab(cx);
+    });
+    harness.cx.run_until_parked();
+    assert!(confirmed_kills(&harness).is_empty());
+
+    // Super+Shift+W opens confirmation; Escape cancels safely.
+    harness.press("cmd-shift-w");
+    harness.cx.run_until_parked();
+    assert!(harness.rendered(KILL_OVERLAY_SELECTOR));
+    harness.press("escape");
+    harness.cx.run_until_parked();
+    assert!(!harness.rendered(KILL_OVERLAY_SELECTOR));
+    assert!(confirmed_kills(&harness).is_empty());
+
+    // Confirming via Force kill executes the guarded path and dismisses cleanly.
+    harness.press("ctrl-alt-shift-w");
+    harness.cx.run_until_parked();
+    harness.click(KILL_CONFIRM_SCOPE);
+    assert!(!harness.rendered(KILL_OVERLAY_SELECTOR));
+    assert_eq!(confirmed_kills(&harness), vec!["tab-1".to_owned()]);
+}
+
+#[test]
+fn keyboard_settings_configures_collision_free_fallbacks_and_resets() {
+    let mut fixture = ready();
+    fixture.ingest_workspace(&workspace_of(vec![session_of(
+        "session-1",
+        FIXTURE_PROJECT,
+        "First",
+        vec![tab_of("tab-1", "One", &[("placement-0", IIDS[0])])],
+    )]));
+    let mut harness = Harness::new(fixture);
+    set_linux_platform(&mut harness);
+
+    harness.click(SETTINGS_OPEN_SCOPE);
+    harness.click("chrome:settings-nav-keyboard");
+    assert!(harness.rendered(SETTINGS_KEYBOARD_SUMMARY_SELECTOR));
+    assert!(!harness.rendered(SETTINGS_KEYBOARD_RESET_SCOPE));
+
+    // Clicking the colliding preset (Ctrl+Alt+Shift for unmodified) is disabled and ignored.
+    harness.click("chrome:settings-keyboard-unmodified:ctrl-alt-shift");
+    assert_eq!(
+        harness
+            .view
+            .read_with(&harness.cx, |view, _| view.chord_fallback()),
+        ChordFallbackConfig::default()
+    );
+
+    // Choose Ctrl+Alt for unmodified and Alt+Shift for shifted chords.
+    harness.click("chrome:settings-keyboard-unmodified:ctrl-alt");
+    harness.click("chrome:settings-keyboard-shifted:alt-shift");
+    let expected =
+        ChordFallbackConfig::try_new(FallbackModifiers::CTRL_ALT, FallbackModifiers::ALT_SHIFT)
+            .expect("distinct tiers");
+    assert_eq!(
+        harness
+            .view
+            .read_with(&harness.cx, |view, _| view.chord_fallback()),
+        expected
+    );
+    assert!(harness.rendered(SETTINGS_KEYBOARD_RESET_SCOPE));
+
+    // Close settings and verify the new Alt+Shift+W shifted fallback triggers confirmation.
+    harness.press("cmd-,");
+    harness.cx.run_until_parked();
+    assert!(!harness.rendered(SETTINGS_VIEW_SELECTOR));
+    harness.press("alt-shift-w");
+    harness.cx.run_until_parked();
+    assert!(harness.rendered(KILL_OVERLAY_SELECTOR));
+    harness.press("escape");
+    harness.cx.run_until_parked();
+    assert!(!harness.rendered(KILL_OVERLAY_SELECTOR));
+
+    // Reset returns to collision-free defaults.
+    harness.click(SETTINGS_OPEN_SCOPE);
+    harness.click("chrome:settings-nav-keyboard");
+    harness.click(SETTINGS_KEYBOARD_RESET_SCOPE);
+    assert_eq!(
+        harness
+            .view
+            .read_with(&harness.cx, |view, _| view.chord_fallback()),
+        ChordFallbackConfig::default()
+    );
+    assert!(!harness.rendered(SETTINGS_KEYBOARD_RESET_SCOPE));
 }

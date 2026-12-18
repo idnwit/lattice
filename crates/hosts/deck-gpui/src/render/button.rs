@@ -6,8 +6,8 @@ use gpui::{
 };
 
 use crate::render::Ui;
-use crate::render::style::{body_weight, element_id, focus_ring};
-use crate::tokens::{color, layout::HAIRLINE, opacity, radius, space, typo};
+use crate::render::style::{body, body_weight, element_id, focus_ring};
+use crate::tokens::{color, layout::HAIRLINE, opacity, radius, space, state, tint, typo};
 
 // TBD: components.md fixes label weights at 600 (primary) and 500 (secondary),
 // but tokens.json has no weight tokens besides the type styles. Keep these
@@ -26,6 +26,8 @@ pub(crate) enum ButtonVariant {
     Secondary,
     /// Transparent fill with muted text.
     Ghost,
+    /// Danger fill, danger border, and error text for destructive confirmations.
+    Danger,
 }
 
 /// Shared button chrome: id, debug selector, size, variant states, and focus.
@@ -93,6 +95,11 @@ pub(crate) fn styled_button_scoped(
         ButtonVariant::Ghost => base
             .hover(|style| style.bg(color::BG_2))
             .active(|style| style.bg(color::BG_4)),
+        // Danger keeps its fill on hover and press; it shows focus only.
+        ButtonVariant::Danger => base
+            .bg(tint::DANGER_BG)
+            .border(px(HAIRLINE))
+            .border_color(tint::DANGER_BORDER),
     };
     if enabled {
         styled
@@ -109,5 +116,6 @@ fn button_label(text: SharedString, variant: ButtonVariant) -> Div {
         ButtonVariant::Primary => body_weight(text, color::ACCENT_INK, PRIMARY_WEIGHT),
         ButtonVariant::Secondary => body_weight(text, color::FG, SECONDARY_WEIGHT),
         ButtonVariant::Ghost => body_weight(text, color::FG_MUTED, typo::BODY.weight),
+        ButtonVariant::Danger => body(text, state::ERROR),
     }
 }

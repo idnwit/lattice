@@ -1,13 +1,14 @@
 //! In-deck Settings views of `docs/specs/ui/10-settings.md`.
 
 use gpui::{
-    ClickEvent, Div, InteractiveElement, ParentElement, Role, Stateful, StatefulInteractiveElement,
-    Styled, div, prelude::FluentBuilder as _, px,
+    ClickEvent, Div, InteractiveElement, IntoElement as _, ParentElement, Role, Stateful,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
 };
 use lattice_deck_model::WorkerRailEntry;
 
 use crate::describe::glyph::link_glyph;
 use crate::render::Ui;
+use crate::render::keyboard_settings::keyboard_settings_pane;
 use crate::render::pane::empty_state;
 use crate::render::style::{
     body, element_id, focus_ring, glyph, hrow, label, link_latency_label, meta, typed,
@@ -175,25 +176,27 @@ fn tree_row(
 }
 
 fn deck_content_pane(ui: &mut Ui) -> Div {
-    let (heading, detail) = match ui.settings_section {
-        SettingsSection::Appearance => (
-            "Deck · Appearance",
-            "Appearance settings are not yet configurable on the deck.",
-        ),
-        SettingsSection::Keyboard => (
-            "Deck · Keyboard",
-            "Keyboard settings are not yet configurable on the deck.",
-        ),
-        SettingsSection::AppsTerminal => (
-            "Deck · Terminal",
-            "Terminal settings are not yet configurable on the deck.",
-        ),
+    let heading = match ui.settings_section {
+        SettingsSection::Appearance => "Deck · Appearance",
+        SettingsSection::Keyboard => "Deck · Keyboard",
+        SettingsSection::AppsTerminal => "Deck · Terminal",
     };
     let header = hrow(space::SP_3)
         .flex_none()
         .justify_between()
         .child(typed(heading, typo::HEADING, color::FG))
         .child(meta("Local to this deck"));
+    let body_content = match ui.settings_section {
+        SettingsSection::Appearance => {
+            no_content_state("Appearance settings are not yet configurable on the deck.")
+                .into_any_element()
+        }
+        SettingsSection::Keyboard => keyboard_settings_pane(ui).into_any_element(),
+        SettingsSection::AppsTerminal => {
+            no_content_state("Terminal settings are not yet configurable on the deck.")
+                .into_any_element()
+        }
+    };
     div()
         .flex()
         .flex_col()
@@ -203,7 +206,7 @@ fn deck_content_pane(ui: &mut Ui) -> Div {
         .p(px(space::SP_6))
         .gap(px(space::SP_4))
         .child(header)
-        .child(no_content_state(detail))
+        .child(body_content)
 }
 
 fn worker_header(entry: &WorkerRailEntry) -> Div {
