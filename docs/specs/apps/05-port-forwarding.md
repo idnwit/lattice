@@ -30,7 +30,7 @@ Design requirement: forwarding works in both directions.
 
 1. Pins and remaps belong to the bound project; the runner stores them durably in worker KV and mirrors them into synced state.
 2. The local binding belongs to the deck per [../app_sdk/06-ports.md](../app_sdk/06-ports.md).
-3. v1 serves trusted built-ins, so the app declares no permissions.
+3. The app declares explicit manifest capability permissions for ports and KV once those manifest schemas land.
 
 ## App-level behavior
 

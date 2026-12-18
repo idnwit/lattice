@@ -92,4 +92,4 @@ point = "workerpanel"
 - TBD: may a tray icon express attention state such as a badge count or alert tone, and who owns that vocabulary?
 - TBD: what happens to fragments when a session moves between decks with different chrome capabilities?
 - TBD: what numeric values do `MAX_STATUSBAR_DEPTH`, `MAX_PANEL_DEPTH`, and `MAX_TRAY_MENU_ITEMS` take? Until then EX-34 applies.
-- TBD: should a later version add keyboard focus and activation for extension fragments?
+- TBD: should a later version add keyboard focus and activation for extension fragments (deferred post-v1)?

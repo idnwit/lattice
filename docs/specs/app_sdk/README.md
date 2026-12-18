@@ -3,7 +3,7 @@
 Status: draft
 Owns: the boundary between the Lattice platform and app authors.
 
-Abstract: the app SDK is the set of capability contracts app code uses. One file covers one capability contract, with child files when the budget forces a split. v1 ships built-in trusted apps only, so no permission machinery exists here.
+Abstract: the app SDK is the set of capability contracts app code uses. One file covers one capability contract, with child files when the budget forces a split. Every host capability requires an explicit manifest declaration; v1 ships built-in trusted apps only.
 
 ```text
 app crate

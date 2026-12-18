@@ -37,7 +37,7 @@ The central idea: recursive composition of typed deltas — a delta op is a path
 - SP-4: Type definitions and apply logic are shared by owner and replica implementations.
 - SP-5: No cross-stream ordering exists; streams are fully independent.
 - SP-6: Within one stream, `seq` increments by exactly 1 per delta, giving a total order.
-- SP-7: This spec supersedes the wire model of [../../architecture/02-sync.md](../../architecture/02-sync.md); the `Ack` flow control is dropped because backpressure belongs to the rpc/QUIC layer.
+- SP-7: This spec supersedes the archived architecture sync wire model; the `Ack` flow control is dropped because backpressure belongs to the rpc/QUIC layer.
 
 ## Messages
 

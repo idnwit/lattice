@@ -24,7 +24,7 @@ flowchart TB
 - RL-4: Every connection is authenticated purely by peer keypairs; no tokens, bearer secrets, or other credentials exist at any layer.
 - RL-5: TLS carries the peer's identity public key as an RFC 7250 raw ed25519 public key; no X.509 certificates, CA chains, or certificate authorities exist.
 - RL-6: The handshake fails with `Auth` unless the raw public key matches the `peer_id` encoding defined by connectivity.
-- RL-7: The handshake completes only when the remote `peer_id` is in the local node's pinned-peer set; connectivity enforces this boundary by never admitting or attributing payload for an unpinned peer.
+- RL-7: The handshake completes and a connection stays open only while the remote `peer_id` is in the local node's pinned-peer set, so unpinning closes any active connection and connectivity drops unpinned peer payload.
 - RL-8: All bytes on a stream are ordered, reliable, and encrypted; loss and retransmission are invisible upward.
 - RL-9: This layer owns stream lifecycle only: open, write, read, close, reset.
 - RL-10: When both peers dial each other simultaneously, both connections complete the handshake before resolution.

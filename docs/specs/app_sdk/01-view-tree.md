@@ -3,7 +3,7 @@
 Status: draft
 Owns: the viewer-facing rendering contract: tree shape, widgets, keys, text styling, rendering purity, and host-rendered native views whose bytes never enter WASM.
 
-Abstract: a viewer renders state and environment into a declarative tree interpreted as native views. State syncs per [../core/04-sync-protocol.md](../core/04-sync-protocol.md), while input and intent travel per [../core/03-rpc.md](../core/03-rpc.md). Serialization, bounds, versioning, and the reconciliation algorithm follow [01-view-tree-encoding.md](01-view-tree-encoding.md); surfaces follow [01-view-tree-surfaces.md](01-view-tree-surfaces.md); environment follows [10-focus-composition.md](10-focus-composition.md). Host views keep bytes outside WASM, and trusted v1 needs no permission machinery.
+Abstract: a viewer renders state and environment into a declarative tree interpreted as native views. State syncs per [../core/04-sync-protocol.md](../core/04-sync-protocol.md), while input and intent travel per [../core/03-rpc.md](../core/03-rpc.md). Serialization, bounds, versioning, and the reconciliation algorithm follow [01-view-tree-encoding.md](01-view-tree-encoding.md); surfaces follow [01-view-tree-surfaces.md](01-view-tree-surfaces.md); environment follows [10-focus-composition.md](10-focus-composition.md). Host views keep bytes outside WASM, and host capabilities require manifest-declared permissions per [15-wasm-runtime-capabilities.md](15-wasm-runtime-capabilities.md).
 
 ```mermaid
 flowchart LR

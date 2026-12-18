@@ -2,6 +2,7 @@
 
 | Area | Start here |
 |---|---|
+| Product and system principles | [PRINCIPLES.md](PRINCIPLES.md) |
 | Roadmap and milestones | [ROADMAP.md](ROADMAP.md) |
 | PoC decision queue | [POC-DECISIONS.md](POC-DECISIONS.md) |
 | System contract and glossary | [specs/core/06-system-model.md](specs/core/06-system-model.md) |

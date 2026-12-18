@@ -8,8 +8,7 @@ Abstract: The installer delivers verified Lattice binaries and keeps them curren
 
 The installer downloads verified binaries, preserves existing configuration, and updates only changed components.
 
-- `stable` is the default channel; `dev` is the rolling development channel.
-- `stable` falls back to `dev` only while no stable `versions.txt` exists.
+- `stable` is the default channel; `dev` is the rolling development channel selected explicitly.
 - Every asset has a matching `.sha256` file.
 - A failed download or checksum changes nothing already installed.
 - Worker install asks for a relay only when needed.
@@ -37,8 +36,7 @@ The relay protocol itself — connect, discovery, forward with `conn_id` — is 
 
 - IU-9. `--version stable|dev` or `LATTICE_VERSION` selects the channel.
   - `latest` means `stable`.
-- IU-10. A 404 for `stable/versions.txt` uses `dev` with a warning.
-  - Other fetch errors stop the install.
+- IU-10. A 404 or fetch error for `<channel>/versions.txt` stops the install; callers select `dev` explicitly via `--version dev` or `LATTICE_VERSION=dev`.
 - IU-11. `versions.txt` holds one `<package> <build version>` line per binary.
 - IU-12. A required package missing from `versions.txt` fails the install.
 - IU-13. Each installed binary reports its build version as the second field of `<binary> --version`.
@@ -47,8 +45,8 @@ The relay protocol itself — connect, discovery, forward with `conn_id` — is 
 - IU-15. A missing, failing, slow, or unparsable `--version` result counts as a different version.
 - IU-16. The installer downloads every required asset before replacing any binary.
 - IU-17. Every downloaded asset must match its `.sha256` before use.
-- IU-18. The deck has no reliable `--version` contract.
-  - `install.sh deck` always replaces `Lattice.app`.
+- IU-18. `install.sh deck` reads `lattice-deck --version` inside `Lattice.app` per IU-13.
+  - When missing or unparsable, `install.sh deck` replaces `Lattice.app` per IU-15.
 - IU-19. `--dry-run` uses no network and prints installed versions plus conditional actions.
 
 Asset names are `<package>-<target>.tar.gz`, except `lattice-deck-aarch64-apple-darwin.zip`.

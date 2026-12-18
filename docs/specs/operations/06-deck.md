@@ -13,7 +13,7 @@ Abstract: `lattice-deck` is the deck binary of [../core/06-system-model.md](../c
 - DK-3: `--relay` overrides `[relay] addr` of PAIR-36; with neither the node uses direct chains only.
 - DK-4: `--bind` selects the node UDP bind endpoint; the deck only dials (SM-25).
 - DK-5: `--width` and `--height` set the initial window size in points.
-- DK-21: Argument grammar or value errors, including unknown flags, are `deck.usage`; `--help` and `--version` print usage or version output and exit zero.
+- DK-21: Argument grammar or value errors, including unknown flags, are `deck.usage`; `--help` and `--version` print usage or two-field version output (`<package> <build version>`, matching IU-13) and exit zero.
 
 ## Startup
 

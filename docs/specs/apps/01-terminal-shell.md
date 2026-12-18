@@ -33,7 +33,7 @@ flowchart LR
 5. Schema/ABI v1 passes zero init param bytes per WA-17 of [../app_sdk/15-wasm-runtime-wit.md](../app_sdk/15-wasm-runtime-wit.md), so v1 starts at project root and 80 × 24.
 6. Explicit `cwd` parameter syntax and empty-value semantics follow [../app_sdk/03-process.md](../app_sdk/03-process.md).
 7. The terminal emulator is runner-private memory and never enters synchronized state.
-8. v1 serves trusted built-ins, so the app declares no permissions.
+8. The app declares its required `[[spawn]]`, `[settings.font_size]`, and `queries` sections in the package manifest.
 
 ## State tree
 The instance state stream is `/instances/<iid>/state` with `hello.schema_version` 1 per [../app_sdk/11-instance-directory.md](../app_sdk/11-instance-directory.md) and [../core/04-sync-state.md](../core/04-sync-state.md).

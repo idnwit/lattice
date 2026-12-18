@@ -18,7 +18,7 @@ Abstract: peer control metadata is end-to-end encrypted and authenticated betwee
 - CX-39: Both peers may initiate a control session concurrently; the session initiated by the bytewise lower `peer_id` wins and the other is discarded.
 - CX-40: `UNKNOWN_INDEX` is rate-limited and never authoritative; it may trigger rehandshake but never removes a peer, session, candidate, or path by itself.
 - CX-41: Installing a chain or sending to a peer without a live control session starts initiation, and initiation retries are bounded by a code-const budget.
-- CX-42: A control session is allowed only with an installed pinned peer, and a handshake whose validated identity is not pinned is dropped without creating peer or session state.
+- CX-42: A control session is allowed only with an installed pinned peer, an unpinned handshake drops without peer or session state, and unpinning closes any active control session for that peer.
 - CX-43: The simple control profile still bounds handshake cost through exact frame shapes, per-source rate limits, bounded half-open sessions, bounded retries, and no peer state before authenticated confirmation.
 - CX-44: A `peer_id` may be pinned or establish a control session only when its ed25519 public key is a canonical encoding, is not small-order, and belongs to the main subgroup; otherwise it is not a valid connectivity identity.
 - CX-45: The X25519 implementation rejects non-contributory all-zero Diffie-Hellman results, and a handshake state is dropped after any handshake error rather than reused.
@@ -89,10 +89,14 @@ sequenceDiagram
     B->>A: Noise RESP through relay forward
     A->>B: encrypted CONFIRM
     B->>A: encrypted CONFIRM
-    A->>B: encrypted addr-exchange, both ways (answered to source conn_id, CX-25)
-    A->>B: encrypted ping direct — ping IS the punch
-    B->>A: encrypted pong — direct chain up
-    A->>B: upper-layer payload over selected chain
+    par relay-first data
+        A->>B: upper-layer payload over relay
+    and background direct upgrade
+        A->>B: encrypted addr-exchange, both ways (answered to source conn_id, CX-25)
+        A->>B: encrypted ping direct — ping IS the punch
+        B->>A: encrypted pong — direct chain up
+    end
+    A->>B: upper-layer payload over direct chain
 ```
 
 - CX-25: The responder answers addr-exchange directly to the source conn_id; it needs no discovery of its own.
