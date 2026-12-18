@@ -340,7 +340,7 @@ Exit criteria:
 3. Spec-defined file operations succeed or return typed errors.
 4. Paths outside the project boundary are rejected.
 
-TBD: which mutation operations are included in the first file-manager slice.
+The first R8 slice is the read-only `dev.lattice.files` tree in `@ext/tools` using `lattice:app@1.2.0` `fs-read`; file viewer opening (`R8.5`), `app-state` persistence (API `1.4.0`), and mutation operations (`R8.6`) follow in later slices.
 
 ## Principle-alignment follow-ups
 
