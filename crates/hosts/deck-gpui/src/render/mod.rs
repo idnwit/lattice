@@ -17,6 +17,7 @@ pub(crate) mod settings;
 mod style;
 mod terminal;
 mod tree;
+mod tree_row;
 
 use gpui::{
     ClickEvent, Context, Div, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,

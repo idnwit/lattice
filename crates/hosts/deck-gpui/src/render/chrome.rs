@@ -658,17 +658,22 @@ pub(crate) fn panel(
         .flex_1()
         .min_w(px(0.0))
         .min_h(px(0.0))
-        .gap(px(space::SP_2))
-        .when(single_tools, |el| el.overflow_hidden())
-        .when(!single_tools, |el| el.overflow_y_scroll())
+        .when(single_tools, |el| el.gap(px(0.0)).overflow_hidden())
+        .when(!single_tools, |el| {
+            el.gap(px(space::SP_2)).overflow_y_scroll()
+        })
         .children(
             fragments
                 .iter()
                 .map(|fragment| extension_fragment(fragment, surface, single_tools, ui)),
         );
-    let column = panel_column(width)
-        .child(label(name).flex_none())
-        .child(body);
+    let column = if single_tools {
+        panel_column(width).p(px(0.0)).gap(px(0.0)).child(body)
+    } else {
+        panel_column(width)
+            .child(label(name).flex_none())
+            .child(body)
+    };
     match surface {
         ShellSurface::Tools => column.h_full().overflow_hidden().border_l(px(HAIRLINE)),
         _ => column.border_r(px(HAIRLINE)),

@@ -2,8 +2,7 @@
 
 use gpui::{
     AnyElement, ClickEvent, Div, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    Role, SharedString, Stateful, StatefulInteractiveElement, Styled, div,
-    prelude::FluentBuilder as _, px,
+    Role, Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
 };
 use lattice_deck_model::{ShellInput, ShellSurface, ViewerInput};
 use lattice_input_events::InputEvent;
@@ -13,7 +12,8 @@ use crate::describe::add_worker::{paste_field_border, paste_field_hover_border};
 use crate::describe::tree::{Axis, NodeDesc, NodeKind};
 use crate::render::Ui;
 use crate::render::button::{ButtonVariant, styled_button_scoped};
-use crate::render::style::{body, element_id, focus_row, typed};
+use crate::render::style::{body, element_id, label, typed};
+use crate::render::tree_row::{compact_refresh_button, panel_row_button, tree_row};
 use crate::tokens::{color, layout::HAIRLINE, opacity, radius, row, space, typo};
 use crate::view::InputTarget;
 
@@ -47,7 +47,7 @@ impl SurfaceTarget {
         )
     }
 
-    fn input(&self, key: &str, event: InputEvent) -> ShellInput {
+    pub(crate) fn input(&self, key: &str, event: InputEvent) -> ShellInput {
         ShellInput::Viewer(ViewerInput::new(
             self.instance.clone(),
             self.surface,
@@ -114,7 +114,13 @@ fn node(desc: &NodeDesc, target: &SurfaceTarget, ui: &mut Ui, in_row: bool) -> A
             ui,
             in_row,
         ),
-        NodeKind::Text { text, hue } => typed(text.clone(), typo::BODY, *hue).into_any_element(),
+        NodeKind::Text { text, hue } => {
+            if target.surface == ShellSurface::Tools && in_row && !text.is_empty() {
+                label(text.clone()).into_any_element()
+            } else {
+                typed(text.clone(), typo::BODY, *hue).into_any_element()
+            }
+        }
         NodeKind::Button { label, enabled } => {
             button(desc, label, *enabled, target, ui, in_row).into_any_element()
         }
@@ -128,6 +134,7 @@ fn node(desc: &NodeDesc, target: &SurfaceTarget, ui: &mut Ui, in_row: bool) -> A
         NodeKind::Terminal(terminal) => {
             crate::render::terminal::terminal(desc, terminal, target, ui).into_any_element()
         }
+        NodeKind::TreeRow(row_desc) => tree_row(desc, row_desc, target, ui).into_any_element(),
         NodeKind::Unsupported => div().flex_none().into_any_element(),
     }
 }
@@ -167,7 +174,14 @@ fn stack_node(
         })
         .when(props.axis == Axis::Vertical, |stack| stack.flex_col())
         .when(full_row || tools_vertical, |stack| stack.w_full())
-        .when(full_row, |stack| {
+        .when(full_row && target.surface == ShellSurface::Tools, |stack| {
+            stack
+                .h(px(row::ROW_MD))
+                .px(px(space::SP_3))
+                .border_b(px(HAIRLINE))
+                .border_color(color::LINE)
+        })
+        .when(full_row && target.surface != ShellSurface::Tools, |stack| {
             stack
                 .px(px(space::SP_2))
                 .pb(px(space::SP_1))
@@ -212,6 +226,9 @@ fn button(
     // disabled control, but vocabulary v0 has no reason field. No text is
     // invented here.
     let styled = match target.surface {
+        ShellSurface::Tools if in_row && label == "↻" => {
+            compact_refresh_button(scope, selector, label.to_owned(), enabled, ui)
+        }
         ShellSurface::Tools | ShellSurface::WorkerPanel if !in_row => {
             panel_row_button(scope, selector, label.to_owned(), enabled, ui)
         }
@@ -220,7 +237,11 @@ fn button(
             selector,
             label.to_owned(),
             ButtonVariant::Ghost,
-            row::ROW_SM,
+            if target.surface == ShellSurface::Tools {
+                row::ROW_XS
+            } else {
+                row::ROW_SM
+            },
             enabled,
             ui,
         )
@@ -238,51 +259,7 @@ fn button(
     attach_press_click(styled, enabled, press, ui)
 }
 
-fn panel_row_button(
-    scope: impl Into<SharedString>,
-    selector: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-    enabled: bool,
-    ui: &mut Ui,
-) -> Stateful<Div> {
-    let scope: SharedString = scope.into();
-    let selector: SharedString = selector.into();
-    let label: SharedString = label.into();
-    let focus = ui.inputs.tab_stop_handle(scope.as_ref(), ui.cx);
-    let hue = if enabled {
-        color::FG_TERM
-    } else {
-        color::FG_MUTED
-    };
-    let row_el = div()
-        .id(element_id(scope))
-        .debug_selector(move || selector.to_string())
-        .role(Role::Button)
-        .aria_label(label.clone())
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_start()
-        .flex_none()
-        .w_full()
-        .min_w(px(0.0))
-        .h(px(row::ROW_XS))
-        .px(px(space::SP_2))
-        .rounded(px(radius::R_3))
-        .child(typed(label, typo::MONO_UI, hue).min_w(px(0.0)).truncate());
-    if enabled {
-        row_el
-            .track_focus(&focus)
-            .focus(focus_row)
-            .cursor_pointer()
-            .hover(|style| style.bg(color::BG_2))
-            .active(|style| style.bg(color::BG_4))
-    } else {
-        row_el.opacity(opacity::DISABLED_OPACITY)
-    }
-}
-
-fn attach_press_click(
+pub(crate) fn attach_press_click(
     styled: Stateful<Div>,
     enabled: bool,
     press: ShellInput,
