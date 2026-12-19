@@ -32,6 +32,7 @@ app crate
 | [04-fs.md](04-fs.md) | Project root binding, file methods, paths, `FileRef` |
 | [04-fs-async.md](04-fs-async.md) | 1.3.0 async `fs` handles, streaming, metadata, atomic writes, errors |
 | [04-net.md](04-net.md) | 1.3.0 outbound TCP `net` capability, targets, DNS policy, errors |
+| [04-timer.md](04-timer.md) | 1.4.0 async `timer` capability, clocks, guest timing primitives, bounds, errors |
 | [04-fs-roots.md](04-fs-roots.md) | Worker root set confining project folders |
 | [05-app-state.md](05-app-state.md) | App-state directory scope under `fs`: worker, project, and pane isolation |
 | [06-ports.md](06-ports.md) | Declared ports, detected listeners, forwards, deck listeners |
@@ -45,6 +46,7 @@ app crate
 | [12-package-viewer.md](12-package-viewer.md) | Deck viewer resolution, fetch by hash, and deck cache |
 | [12-package-manifest.md](12-package-manifest.md) | v1 manifest fields and fail-closed validation |
 | [12-package-manifest-1-3.md](12-package-manifest-1-3.md) | 1.3.0 capability resource records, TOML syntax, canonical layout |
+| [12-package-manifest-1-4.md](12-package-manifest-1-4.md) | 1.4.0 `timer` capability syntax, `tick_interval_ms`, canonical layout |
 | [12-package-rpc.md](12-package-rpc.md) | Exact `pkg` RPC payloads, errors, and package byte bound |
 | [13-platform-methods.md](13-platform-methods.md) | Namespace registry for platform RPC methods |
 | [14-project.md](14-project.md) | Worker-owned project records, project ids, `/projects` stream |
@@ -56,6 +58,7 @@ app crate
 | [15-wasm-runtime-wit.md](15-wasm-runtime-wit.md) | Exact 1.0.0 and 1.1.0 WIT worlds and ABI byte/count bounds |
 | [15-wasm-runtime-wit-1-2.md](15-wasm-runtime-wit-1-2.md) | Additive 1.2.0 runner `fs-host` WIT declarations and bounds |
 | [15-wasm-runtime-wit-1-3.md](15-wasm-runtime-wit-1-3.md) | Additive 1.3.0 async runner world and typed `fs`/`net` WIT |
+| [15-wasm-runtime-wit-1-4.md](15-wasm-runtime-wit-1-4.md) | Additive 1.4.0 `timer-host` interface and runner `tick` export |
 | [15-wasm-runtime-capabilities.md](15-wasm-runtime-capabilities.md) | Capability resources, levels, access modes, permission wrapper |
 | [15-wasm-runtime-spawn.md](15-wasm-runtime-spawn.md) | Guest task spawn, `JoinHandle`, lifetime, cancellation and join |
 | [15-wasm-runtime-async.md](15-wasm-runtime-async.md) | 1.3.0 async runner invocation, stages, limits, cancellation |
@@ -70,7 +73,8 @@ app crate
 - Version `lattice:app@1.1.0` additively exposes process host calls to granted built-in runners and settings/effects host calls to granted built-in viewers per WR-61 and WR-68 of [15-wasm-runtime.md](15-wasm-runtime.md); ungranted imports still fail instantiation.
 - Version `lattice:app@1.2.0` additively adds the runner-only read-only `fs-host` import under manifest-declared `fs-read` resources per WR-72 of [15-wasm-runtime.md](15-wasm-runtime.md).
 - Version `lattice:app@1.3.0` adds async-lifted runner exports and typed async `fs-async-host` and `net-host` imports under structured manifest resources per [15-wasm-runtime-wit-1-3.md](15-wasm-runtime-wit-1-3.md) and [15-wasm-runtime-capabilities.md](15-wasm-runtime-capabilities.md).
-- Ports, metrics, 1.4.0 `effects-host` declarations, and `app-state` fs scopes remain future contracts until an exact transport and version exists for them.
+- Version `lattice:app@1.4.0` additively adds `timer-host` and the periodic runner `tick` export per [15-wasm-runtime-wit-1-4.md](15-wasm-runtime-wit-1-4.md) and [04-timer.md](04-timer.md).
+- Ports, 1.4.0 `effects-host` declarations, and `app-state` fs scopes remain future contracts until an exact transport and version exists for them.
 
 ## Dependency rules
 

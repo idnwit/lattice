@@ -101,7 +101,9 @@ The v1 set is exactly these metrics; no other metric exists in v1.
 - MX-46: A non-Linux worker does not offer the `/metrics` stream.
 - MX-47: A non-Linux worker neither samples nor retains metrics.
 
+- MX-48: On Linux workers, the built-in `dev.lattice.stats` app samples host `/proc/stat`, `/proc/meminfo`, and `/proc/loadavg` values rather than cgroup-limit values.
+- MX-49: Disk mount collection via `statvfs` stays unavailable until an `fs::statvfs` capability lands; when the mount count exceeds `MX_MAX_MOUNTS`, the sample sets `disks_truncated` and skips new mounts past the cap.
+
 ## Open questions
 
-- TBD: which app-facing interface exposes `/metrics` to app code, given WR-20 of [15-wasm-runtime.md](15-wasm-runtime.md)?
-- TBD: does a cgroup-limited worker report host values or cgroup-limit values for CPU and memory?
+- TBD: when `fs::statvfs` lands, which manifest resource scope authorizes read-only mount inspection?
