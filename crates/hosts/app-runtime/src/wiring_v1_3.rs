@@ -9,24 +9,26 @@ use lattice_proc_host::SpawnTemplate as HostSpawnTemplate;
 use lattice_wasm_engine::{
     AsyncRunnerGrants, AsyncWasmEngine, CompiledAsyncRunner, ProcessHost, WasmEngineError,
 };
-use lattice_wasm_runtime::{CapabilityResource, ProcessEvent};
+use lattice_wasm_runtime::{CapabilityResource, ProcessEvent, TimerGrant, TimerPolicy};
 
 use crate::async_fs_provider::TokioFsProvider;
 use crate::async_net_provider::TokioNetProvider;
 use crate::async_policy::{PolicyFsHost, PolicyNetHost};
+use crate::async_timer_provider::TokioTimerPort;
 use crate::wiring::{DaemonWiring, build_process_host};
 
 mod thread;
 use self::thread::{Hook, RunnerThread};
 
-/// Runner factory for a compiled 1.3.0 async runner with its capability
-/// ports and process host.
+/// Runner factory for a compiled 1.3.0 or 1.4.0 async runner with its
+/// capability ports and process host.
 pub(super) struct V1_3RunnerFactory {
     compiled: Arc<CompiledAsyncRunner>,
     templates: Vec<HostSpawnTemplate>,
     daemon: Option<DaemonWiring>,
     fs_resources: Vec<CapabilityResource>,
     net_resources: Vec<CapabilityResource>,
+    timer_policy: Option<TimerPolicy>,
     fs_denied: Vec<PathBuf>,
     test_host: Option<Box<dyn Fn() -> Box<dyn ProcessHost> + Send + Sync>>,
 }
@@ -42,21 +44,28 @@ pub(super) fn wire(
     let api = manifest.api_version();
     let fs_resources = capability_resources(manifest, "fs");
     let net_resources = capability_resources(manifest, "net");
-    let grants = AsyncRunnerGrants::from_manifest(
+    let timer_policy = manifest.timer_policy();
+    let grants = AsyncRunnerGrants::from_manifest_v1_4(
         api.major,
         api.minor,
         manifest.spawn().len(),
         fs_resources.len(),
         net_resources.len(),
+        timer_policy.is_some(),
         true,
     );
-    let compiled = engine.compile_runner_v1_3(runner_bytes, grants)?;
+    let compiled = if manifest.uses_v1_4_layout() {
+        engine.compile_runner_v1_4(runner_bytes, grants)?
+    } else {
+        engine.compile_runner_v1_3(runner_bytes, grants)?
+    };
     Ok(V1_3RunnerFactory {
         compiled: Arc::new(compiled),
         templates,
         daemon,
         fs_resources,
         net_resources,
+        timer_policy,
         fs_denied: fs_denied.to_vec(),
         test_host: None,
     })
@@ -93,7 +102,21 @@ impl V1_3RunnerFactory {
             self.net_resources.clone(),
             project_root.is_some(),
         );
-        let thread = RunnerThread::spawn(Arc::clone(&self.compiled), process, fs, net)?;
+        let (timer, timer_grant) = match self.timer_policy {
+            Some(policy) if self.compiled.is_v1_4() => (
+                Some(Arc::new(TokioTimerPort::new()) as Arc<dyn lattice_wasm_runtime::TimerPort>),
+                Some(TimerGrant::new(policy)),
+            ),
+            _ => (None, None),
+        };
+        let thread = RunnerThread::spawn(
+            Arc::clone(&self.compiled),
+            process,
+            fs,
+            net,
+            timer,
+            timer_grant,
+        )?;
         Ok(Box::new(V1_3RunnerDriver { thread }))
     }
 
@@ -139,6 +162,10 @@ impl RunnerDriver for V1_3RunnerDriver {
         self.thread.intent(method, payload)
     }
 
+    fn tick(&mut self) -> Result<(), WasmEngineError> {
+        self.thread.tick()
+    }
+
     fn state(&mut self) -> Result<Vec<u8>, WasmEngineError> {
         self.thread.state()
     }
@@ -157,6 +184,14 @@ impl RunnerDriver for V1_3RunnerDriver {
 
     fn abort_intent_transaction(&mut self) -> Result<(), WasmEngineError> {
         self.thread.hook(Hook::AbortIntent)
+    }
+
+    fn finish_tick_transaction(&mut self) -> Result<(), WasmEngineError> {
+        self.thread.hook(Hook::FinishTick)
+    }
+
+    fn abort_tick_transaction(&mut self) -> Result<(), WasmEngineError> {
+        self.thread.hook(Hook::AbortTick)
     }
 
     fn init_replay(&mut self, params: &[u8]) -> Result<(), WasmEngineError> {

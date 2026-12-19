@@ -35,6 +35,9 @@ fn signature_shape_valid(world: World, export: &str, func: &ComponentFunc) -> bo
             exact_params(&params, &[("method", is_string), ("payload", is_list_u8)])
                 && exact_results(&results, &[is_unit_string_result])
         }
+        (World::Runner, "tick") => {
+            params.is_empty() && exact_results(&results, &[is_unit_string_result])
+        }
         (World::Runner, "state") | (World::Runner, "state-delta") => {
             params.is_empty() && exact_results(&results, &[is_list_u8])
         }
@@ -135,10 +138,21 @@ pub(crate) fn import_signature_valid_v1_3(
     }
 }
 
+pub(crate) fn import_signature_valid_v1_4(
+    interface: &str,
+    name: &str,
+    func: &ComponentFunc,
+) -> bool {
+    if interface == "timer-host" {
+        return timer_import_signature(name, func);
+    }
+    import_signature_valid_v1_3(interface, name, func)
+}
+
 mod async_host;
 mod types_legacy;
 
-use async_host::{fs_async_import_signature, net_import_signature};
+use async_host::{fs_async_import_signature, net_import_signature, timer_import_signature};
 pub(crate) use types_legacy::is_type_only_instance;
 use types_legacy::*;
 

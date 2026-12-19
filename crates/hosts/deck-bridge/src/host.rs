@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use lattice_app_package::{PackageError, SettingsSnapshot};
 use lattice_wasm_engine::{
-    CompiledViewerV1_1, CompiledViewerV1_2, CompiledViewerV1_3, ViewerHost, WasmEngineError,
+    CompiledViewerV1_1, CompiledViewerV1_2, CompiledViewerV1_3, CompiledViewerV1_4, ViewerHost,
+    WasmEngineError,
 };
 use lattice_wasm_runtime::{EffectCall, parse_effect_call};
 
@@ -115,9 +116,10 @@ enum CompiledViewerKind {
     V1_1(CompiledViewerV1_1),
     V1_2(CompiledViewerV1_2),
     V1_3(CompiledViewerV1_3),
+    V1_4(CompiledViewerV1_4),
 }
 
-/// Factory of 1.1.0 through 1.3.0 viewer instances sharing one compiled artifact,
+/// Factory of 1.1.0 through 1.4.0 viewer instances sharing one compiled artifact,
 /// one validated package settings snapshot, and one effect dispatcher.
 pub struct HostedViewerFactory {
     compiled: CompiledViewerKind,
@@ -187,6 +189,24 @@ impl HostedViewerFactory {
         )
     }
 
+    /// Builds one factory over a compiled 1.4.0 viewer (WA-56).
+    ///
+    /// # Errors
+    ///
+    /// Any [`SettingsSnapshot::decode`] validation error for the supplied
+    /// snapshot bytes.
+    pub fn new_v1_4(
+        compiled: CompiledViewerV1_4,
+        settings_snapshot: Vec<u8>,
+        effects: Arc<dyn EffectDispatcher>,
+    ) -> Result<Self, PackageError> {
+        Self::with_compiled(
+            CompiledViewerKind::V1_4(compiled),
+            settings_snapshot,
+            effects,
+        )
+    }
+
     fn with_compiled(
         compiled: CompiledViewerKind,
         settings_snapshot: Vec<u8>,
@@ -224,6 +244,20 @@ impl ViewerFactory for HostedViewerFactory {
                 let instance = compiled.instantiate(host)?;
                 Ok(Box::new(instance))
             }
+            CompiledViewerKind::V1_4(compiled) => {
+                let instance = compiled.instantiate(host)?;
+                Ok(Box::new(instance))
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HostedViewerFactory;
+
+    #[test]
+    fn v1_4_factory_constructor_exists() {
+        let _ = HostedViewerFactory::new_v1_4;
     }
 }

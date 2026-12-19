@@ -60,3 +60,21 @@ pub(crate) mod runner_bindings_v1_3 {
         },
     });
 }
+
+pub(crate) mod viewer_bindings_v1_4 {
+    wasmtime::component::bindgen!({
+        world: "viewer",
+        path: "../../app-sdk/wasm-runtime/wit/1.4.0",
+    });
+}
+
+pub(crate) mod runner_bindings_v1_4 {
+    wasmtime::component::bindgen!({
+        world: "runner",
+        path: "../../app-sdk/wasm-runtime/wit/1.4.0",
+        with: {
+            "lattice:app/fs-async-host@1.4.0.file": crate::async_host::HostFile,
+            "lattice:app/net-host@1.4.0.tcp-stream": crate::async_host::HostTcpStream,
+        },
+    });
+}

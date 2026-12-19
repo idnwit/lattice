@@ -104,6 +104,9 @@ pub struct WorkerRuntime<S> {
     subscription_retry: RetryState,
     /// Retry deadline for failed placement pruning commits.
     prune_retry: RetryState,
+    /// Next periodic `tick` deadline per live instance declaring
+    /// `[runner].tick_interval_ms` (MF-65, WR-98).
+    next_ticks: BTreeMap<String, Instant>,
 }
 
 impl<S: PackageStore> WorkerRuntime<S> {
@@ -238,6 +241,7 @@ impl<S: PackageStore> WorkerRuntime<S> {
         self.start_pending_proc_closes(now);
         self.sync_proc_subscriptions(now);
         self.drain_placement_prunes(now);
+        self.pump_ticks(now);
         let routed = self.apps.route_sync();
         if self.has_pending_closes() {
             if remaining_closes == 0 {
@@ -288,6 +292,7 @@ impl<S: PackageStore> WorkerRuntime<S> {
             self.subscription_retry.next_at(),
             self.prune_retry.next_at(),
             self.proc_reconnect.next_at(),
+            self.next_ticks.values().copied().min(),
         ]
         .into_iter()
         .flatten()
@@ -383,6 +388,26 @@ impl<S: PackageStore> WorkerRuntime<S> {
             self.reconciled = Some(available);
         }
         outcomes
+    }
+
+    fn pump_ticks(&mut self, now: Instant) {
+        let scheduled = self.apps.host().tick_due_instances();
+        let live: BTreeSet<&str> = scheduled.iter().map(|(iid, _)| iid.as_str()).collect();
+        self.next_ticks.retain(|iid, _| live.contains(iid.as_str()));
+        for (iid, interval_ms) in scheduled {
+            let interval = Duration::from_millis(interval_ms);
+            let due_at = *self
+                .next_ticks
+                .entry(iid.clone())
+                .or_insert_with(|| now + interval);
+            if now >= due_at {
+                if self.apps.host_mut().tick_instance(&iid).is_some() {
+                    self.next_ticks.insert(iid, now + interval);
+                } else {
+                    self.next_ticks.remove(&iid);
+                }
+            }
+        }
     }
 }
 

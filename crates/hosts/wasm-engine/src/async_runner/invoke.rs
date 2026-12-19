@@ -26,10 +26,7 @@ impl AsyncRunnerInstance {
     pub(super) async fn invoke<R: Send + 'static>(
         &mut self,
         kind: CallKind,
-        call: impl for<'a> FnOnce(
-            &'a runner_bindings_v1_3::Runner,
-            AccessorState<'a>,
-        ) -> CallFuture<'a, R>,
+        call: impl for<'a> FnOnce(&'a RunnerBindings, AccessorState<'a>) -> CallFuture<'a, R>,
     ) -> Result<R, WasmEngineError> {
         let limits = self.limits;
         let timeout_ms = limits.call_time_ms.max(1);
@@ -149,6 +146,42 @@ impl AsyncRunnerInstance {
             },
             Err(_) => self.fail_dead(WasmEngineError::InvalidEncoding),
         }
+    }
+}
+
+pub(super) fn convert_process_event_v1_4(
+    event: &ProcessEvent,
+) -> runner_bindings_v1_4::lattice::app::types::ProcEvent {
+    use runner_bindings_v1_4::lattice::app::types as wit;
+    match event {
+        ProcessEvent::Output(output) => wit::ProcEvent::Output(wit::ProcOutput {
+            proc: wit::ProcRef {
+                proc: output.proc().proc(),
+                epoch: output.proc().epoch(),
+            },
+            bytes: output.bytes().to_vec(),
+        }),
+        ProcessEvent::Exit(exit) => wit::ProcEvent::Exit(wit::ProcExit {
+            proc: wit::ProcRef {
+                proc: exit.proc().proc(),
+                epoch: exit.proc().epoch(),
+            },
+            status: match exit.status() {
+                lattice_wasm_runtime::ExitStatus::Code(code) => wit::ExitStatus::Code(code),
+                lattice_wasm_runtime::ExitStatus::Signal(signal) => wit::ExitStatus::Signal(signal),
+            },
+        }),
+        ProcessEvent::Resize(resize) => wit::ProcEvent::Resize(wit::ProcResize {
+            proc: wit::ProcRef {
+                proc: resize.proc().proc(),
+                epoch: resize.proc().epoch(),
+            },
+            size: wit::Size {
+                cols: resize.size().cols(),
+                rows: resize.size().rows(),
+            },
+        }),
+        ProcessEvent::Gap => wit::ProcEvent::Gap,
     }
 }
 

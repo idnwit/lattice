@@ -10,7 +10,7 @@ use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread::JoinHandle;
 
 use lattice_wasm_engine::{AsyncRunnerInstance, CompiledAsyncRunner, ProcessHost, WasmEngineError};
-use lattice_wasm_runtime::ProcessEvent;
+use lattice_wasm_runtime::{ProcessEvent, TimerGrant, TimerPort};
 
 use crate::async_fs_provider::TokioFsProvider;
 use crate::async_net_provider::TokioNetProvider;
@@ -25,6 +25,8 @@ pub(super) enum Hook {
     StartFailed,
     FinishIntent,
     AbortIntent,
+    FinishTick,
+    AbortTick,
     FinishProcessEvent,
     AbortProcessEvent,
     FinishQuery,
@@ -37,6 +39,7 @@ enum Command {
     InitReplay(Vec<u8>, Reply<()>),
     Load(Vec<u8>, Reply<()>),
     Intent(String, Vec<u8>, Reply<()>),
+    Tick(Reply<()>),
     State(Reply<Vec<u8>>),
     StateDelta(Reply<Vec<u8>>),
     ProcessEvent(ProcessEvent, Reply<()>),
@@ -46,10 +49,18 @@ enum Command {
     IsDead(Reply<bool>),
 }
 
-/// Handle to the thread that owns one live 1.3.0 async runner instance.
+/// Handle to the thread that owns one live 1.3.0/1.4.0 async runner instance.
 pub(super) struct RunnerThread {
     commands: Option<SyncSender<Command>>,
     join: Option<JoinHandle<()>>,
+}
+
+struct ThreadPorts {
+    process: Box<dyn ProcessHost>,
+    fs: PolicyFsHost<TokioFsProvider>,
+    net: PolicyNetHost<TokioNetProvider>,
+    timer: Option<Arc<dyn TimerPort>>,
+    timer_grant: Option<TimerGrant>,
 }
 
 impl RunnerThread {
@@ -59,14 +70,23 @@ impl RunnerThread {
         process: Box<dyn ProcessHost>,
         fs: PolicyFsHost<TokioFsProvider>,
         net: PolicyNetHost<TokioNetProvider>,
+        timer: Option<Arc<dyn TimerPort>>,
+        timer_grant: Option<TimerGrant>,
     ) -> Result<Self, WasmEngineError> {
         // Both channels are bounded: commands use a rendezvous slot and every
         // reply slot holds the single response for its command.
         let (commands_tx, commands_rx) = sync_channel(0);
         let (ready_tx, ready_rx) = sync_channel(1);
+        let ports = ThreadPorts {
+            process,
+            fs,
+            net,
+            timer,
+            timer_grant,
+        };
         let join = std::thread::Builder::new()
-            .name("lattice-runner-v1-3".to_owned())
-            .spawn(move || run(compiled, process, fs, net, commands_rx, ready_tx))
+            .name("lattice-runner-async".to_owned())
+            .spawn(move || run(compiled, ports, commands_rx, ready_tx))
             .map_err(|_| WasmEngineError::Engine)?;
         match ready_rx.recv() {
             Ok(Ok(())) => Ok(Self {
@@ -117,6 +137,10 @@ impl RunnerThread {
         let method = method.to_owned();
         let payload = payload.to_vec();
         self.call(|reply| Command::Intent(method, payload, reply))
+    }
+
+    pub(super) fn tick(&self) -> Result<(), WasmEngineError> {
+        self.call(Command::Tick)
     }
 
     pub(super) fn state(&self) -> Result<Vec<u8>, WasmEngineError> {
@@ -178,9 +202,7 @@ fn send_reply<T>(reply: Reply<T>, result: Result<T, WasmEngineError>) {
 
 fn run(
     compiled: Arc<CompiledAsyncRunner>,
-    process: Box<dyn ProcessHost>,
-    fs: PolicyFsHost<TokioFsProvider>,
-    net: PolicyNetHost<TokioNetProvider>,
+    ports: ThreadPorts,
     commands: Receiver<Command>,
     ready: SyncSender<Result<(), WasmEngineError>>,
 ) {
@@ -195,7 +217,13 @@ fn run(
             return;
         }
     };
-    let mut instance = match runtime.block_on(compiled.instantiate(process, fs, net)) {
+    let mut instance = match runtime.block_on(compiled.instantiate_with_timer(
+        ports.process,
+        ports.fs,
+        ports.net,
+        ports.timer,
+        ports.timer_grant,
+    )) {
         Ok(instance) => instance,
         Err(error) => {
             send_reply(ready, Err(error));
@@ -231,6 +259,9 @@ fn dispatch(
         Command::Intent(method, payload, reply) => {
             send_reply(reply, runtime.block_on(instance.intent(&method, &payload)));
         }
+        Command::Tick(reply) => {
+            send_reply(reply, runtime.block_on(instance.tick()));
+        }
         Command::State(reply) => {
             send_reply(reply, runtime.block_on(instance.state()));
         }
@@ -249,6 +280,8 @@ fn dispatch(
                 Hook::StartFailed => instance.start_transaction_failed(),
                 Hook::FinishIntent => instance.finish_intent_transaction(),
                 Hook::AbortIntent => instance.abort_intent_transaction(),
+                Hook::FinishTick => instance.finish_tick_transaction(),
+                Hook::AbortTick => instance.abort_tick_transaction(),
                 Hook::FinishProcessEvent => instance.finish_process_event_transaction(),
                 Hook::AbortProcessEvent => instance.abort_process_event_transaction(),
                 Hook::FinishQuery => instance.finish_query_transaction(),

@@ -3,6 +3,7 @@
 mod async_fs_provider;
 mod async_net_provider;
 mod async_policy;
+mod async_timer_provider;
 mod atomic;
 mod error;
 mod fs_host;
@@ -16,6 +17,7 @@ mod workspace_store;
 pub use async_fs_provider::TokioFsProvider;
 pub use async_net_provider::{DnsResolver, SystemResolver, TokioNetProvider};
 pub use async_policy::{PolicyFsHost, PolicyNetHost};
+pub use async_timer_provider::TokioTimerPort;
 pub use error::RuntimeError;
 pub use fs_host::ProjectFsHost;
 pub use instance_store::{

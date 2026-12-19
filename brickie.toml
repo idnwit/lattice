@@ -304,6 +304,12 @@ to = "hosts"
 kinds = ["implements"]
 reason = "the deck implements the deck bridge EffectDispatcher port for local viewer effects"
 
+[[rule]]
+from = "hosts"
+to = "app-sdk"
+kinds = ["implements"]
+reason = "hosts implement the app runtime TimerPort capability contract"
+
 [[link]]
 from = "pairing"
 to = "net/link"
@@ -904,3 +910,9 @@ from = "deck"
 to = "apps/files"
 kinds = ["uses"]
 reason = "the shipping deck embeds the built-in files package and registers its state schema"
+
+[[link]]
+from = "hosts"
+to = "app-sdk"
+kinds = ["implements"]
+reason = "hosts implement TimerPort from app-sdk wasm-runtime"

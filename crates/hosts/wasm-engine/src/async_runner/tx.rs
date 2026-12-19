@@ -53,6 +53,32 @@ impl AsyncRunnerInstance {
         Ok(())
     }
 
+    /// Host hook: commits one `tick` transaction after host state commit
+    /// (WR-98).
+    ///
+    /// # Errors
+    ///
+    /// Contract failure when the guard is not in the post-tick state stage,
+    /// or [`WasmEngineError::Process`] when the process host commit fails.
+    pub fn finish_tick_transaction(&mut self) -> Result<(), WasmEngineError> {
+        if let Err(error) = self.order.finish_tick_transaction() {
+            self.abort_process_transaction();
+            return Err(error.into());
+        }
+        self.commit_process_transaction()
+    }
+
+    /// Host hook: discards one failed `tick` transaction boundary (WR-98).
+    ///
+    /// # Errors
+    ///
+    /// Contract failure when the guard is not in the post-tick state stage.
+    pub fn abort_tick_transaction(&mut self) -> Result<(), WasmEngineError> {
+        self.abort_process_transaction();
+        self.order.finish_tick_transaction()?;
+        Ok(())
+    }
+
     /// Host hook: commits one `process-event` transaction after host commit.
     ///
     /// # Errors

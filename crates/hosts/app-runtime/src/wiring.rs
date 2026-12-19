@@ -156,27 +156,28 @@ impl Wiring {
             .get(manifest.id())
             .copied()
             .unwrap_or(DEFAULT_SCHEMA);
-        let runner: Arc<dyn RunnerFactory> = if manifest.uses_v1_3_layout() {
-            match self.wire_v1_3(&manifest, runner_bytes) {
-                Ok(factory) => factory,
-                Err(error) => Arc::new(RefusedRunner(error)),
-            }
-        } else if manifest.uses_v1_2_layout() {
-            match self.wire_v1_2(&manifest, runner_bytes) {
-                Ok(factory) => factory,
-                Err(error) => Arc::new(RefusedRunner(error)),
-            }
-        } else if manifest.uses_v1_1_layout() {
-            match self.wire_v1_1(&manifest, runner_bytes) {
-                Ok(factory) => factory,
-                Err(error) => Arc::new(RefusedRunner(error)),
-            }
-        } else {
-            match self.engine.compile_runner(runner_bytes) {
-                Ok(compiled) => Arc::new(compiled),
-                Err(error) => Arc::new(RefusedRunner(error)),
-            }
-        };
+        let runner: Arc<dyn RunnerFactory> =
+            if manifest.uses_v1_4_layout() || manifest.uses_v1_3_layout() {
+                match self.wire_v1_3(&manifest, runner_bytes) {
+                    Ok(factory) => factory,
+                    Err(error) => Arc::new(RefusedRunner(error)),
+                }
+            } else if manifest.uses_v1_2_layout() {
+                match self.wire_v1_2(&manifest, runner_bytes) {
+                    Ok(factory) => factory,
+                    Err(error) => Arc::new(RefusedRunner(error)),
+                }
+            } else if manifest.uses_v1_1_layout() {
+                match self.wire_v1_1(&manifest, runner_bytes) {
+                    Ok(factory) => factory,
+                    Err(error) => Arc::new(RefusedRunner(error)),
+                }
+            } else {
+                match self.engine.compile_runner(runner_bytes) {
+                    Ok(compiled) => Arc::new(compiled),
+                    Err(error) => Arc::new(RefusedRunner(error)),
+                }
+            };
         let desired = DesiredPackage::new(
             id,
             manifest.clone(),

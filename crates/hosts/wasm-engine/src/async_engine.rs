@@ -6,13 +6,15 @@ use std::sync::Arc;
 use wasmtime::component::Component;
 use wasmtime::{Config, Engine};
 
-use crate::async_runner::{AsyncRunnerGrants, CompiledAsyncRunner};
+use crate::async_runner::{AsyncRunnerGrants, AsyncRunnerVersion, CompiledAsyncRunner};
 use crate::engine::SharedEngine;
 use crate::error::WasmEngineError;
 use crate::host::ViewerGrants;
 use crate::inspect_v1_3::{AllowedImportsV1_3, validate_component_v1_3};
+use crate::inspect_v1_4::{AllowedImportsV1_4, validate_component_v1_4};
 use crate::limits::EngineLimits;
 use crate::viewer_v1_3::CompiledViewerV1_3;
+use crate::viewer_v1_4::CompiledViewerV1_4;
 
 /// One wasmtime engine for 1.3.0 async runner components.
 ///
@@ -108,6 +110,65 @@ impl AsyncWasmEngine {
             self.limits,
             component,
             grants,
+            AsyncRunnerVersion::V1_3,
+        ))
+    }
+
+    /// Compiles and inspects a 1.4.0 viewer component with explicit grants
+    /// (WA-49, WA-56).
+    ///
+    /// # Errors
+    ///
+    /// [`WasmEngineError::MalformedComponent`],
+    /// [`WasmEngineError::ForbiddenImport`], or
+    /// [`WasmEngineError::WrongWorld`].
+    pub fn compile_viewer_v1_4(
+        &self,
+        bytes: &[u8],
+        grants: ViewerGrants,
+    ) -> Result<CompiledViewerV1_4, WasmEngineError> {
+        let component = Component::new(&self.shared.engine, bytes)
+            .map_err(|_| WasmEngineError::MalformedComponent)?;
+        validate_component_v1_4(
+            &self.shared.engine,
+            &component,
+            AllowedImportsV1_4::viewer(grants),
+        )?;
+        Ok(CompiledViewerV1_4::new(
+            self.shared.clone(),
+            self.limits,
+            component,
+            grants,
+        ))
+    }
+
+    /// Compiles and inspects a 1.4.0 runner component with explicit grants,
+    /// including runner-only `timer-host@1.4.0` and required `tick` export
+    /// (WA-47 through WA-55, WR-97).
+    ///
+    /// # Errors
+    ///
+    /// [`WasmEngineError::MalformedComponent`],
+    /// [`WasmEngineError::ForbiddenImport`], or
+    /// [`WasmEngineError::WrongWorld`].
+    pub fn compile_runner_v1_4(
+        &self,
+        bytes: &[u8],
+        grants: AsyncRunnerGrants,
+    ) -> Result<CompiledAsyncRunner, WasmEngineError> {
+        let component = Component::new(&self.shared.engine, bytes)
+            .map_err(|_| WasmEngineError::MalformedComponent)?;
+        validate_component_v1_4(
+            &self.shared.engine,
+            &component,
+            AllowedImportsV1_4::runner(grants),
+        )?;
+        Ok(CompiledAsyncRunner::new(
+            self.shared.clone(),
+            self.limits,
+            component,
+            grants,
+            AsyncRunnerVersion::V1_4,
         ))
     }
 }
