@@ -969,3 +969,170 @@ fn deterministic_v1_diff_property_smoke() {
         assert_eq!(recreated, kind_changed);
     }
 }
+
+#[test]
+fn tree_row_round_trips_and_uses_variant_index_8() {
+    let row = Widget::TreeRow {
+        label: "src".to_owned(),
+        depth: 1,
+        kind: crate::TreeRowKind::Dir { expanded: true },
+        selected: true,
+        dirty: true,
+        enabled: true,
+    };
+    let tree = v1(vec![
+        node(
+            "root",
+            None,
+            Widget::Column {
+                gap: 0,
+                grow: false,
+            },
+        ),
+        node("r1", Some("root"), row),
+        node(
+            "r2",
+            Some("root"),
+            Widget::TreeRow {
+                label: "lib.rs".to_owned(),
+                depth: 2,
+                kind: crate::TreeRowKind::File,
+                selected: false,
+                dirty: false,
+                enabled: true,
+            },
+        ),
+        node(
+            "r3",
+            Some("root"),
+            Widget::TreeRow {
+                label: "link".to_owned(),
+                depth: 2,
+                kind: crate::TreeRowKind::Symlink,
+                selected: false,
+                dirty: false,
+                enabled: false,
+            },
+        ),
+    ]);
+    let bytes = encode_tree(&tree);
+    assert_eq!(decode_tree(&bytes), TreeDecode::Accepted(tree));
+    assert_eq!(
+        postcard::to_allocvec(&Widget::TreeRow {
+            label: String::new(),
+            depth: 0,
+            kind: crate::TreeRowKind::File,
+            selected: false,
+            dirty: false,
+            enabled: true,
+        })
+        .expect("serialize")[0],
+        8
+    );
+}
+
+#[test]
+fn tree_row_rejected_in_v0_and_enforces_bounds() {
+    let root = || {
+        node(
+            "root",
+            None,
+            Widget::Column {
+                gap: 0,
+                grow: false,
+            },
+        )
+    };
+    let row = |label: String, depth: u8| Widget::TreeRow {
+        label,
+        depth,
+        kind: crate::TreeRowKind::File,
+        selected: false,
+        dirty: false,
+        enabled: true,
+    };
+    let v0_tree = ViewTree {
+        vocabulary_version: 0,
+        nodes: vec![
+            root(),
+            node("row", Some("root"), row("main.rs".to_owned(), 0)),
+        ],
+    };
+    assert_eq!(validate_tree(&v0_tree), Err(ViewTreeError::Decode));
+
+    let long_label = v1(vec![
+        root(),
+        node(
+            "row",
+            Some("root"),
+            row("a".repeat(crate::MAX_WIDGET_PROP_BYTES + 1), 0),
+        ),
+    ]);
+    assert_eq!(
+        validate_tree(&long_label),
+        Err(ViewTreeError::Bound {
+            what: "widget-prop-bytes"
+        })
+    );
+
+    let max_depth = u8::try_from(crate::MAX_TREE_DEPTH).expect("fits u8");
+    let too_deep = v1(vec![
+        root(),
+        node("row", Some("root"), row("deep".to_owned(), max_depth + 1)),
+    ]);
+    assert_eq!(
+        validate_tree(&too_deep),
+        Err(ViewTreeError::Bound {
+            what: "tree-row-depth"
+        })
+    );
+}
+
+#[test]
+fn tree_row_updates_in_place_on_diff() {
+    let root = || {
+        node(
+            "root",
+            None,
+            Widget::Column {
+                gap: 0,
+                grow: false,
+            },
+        )
+    };
+    let before = v1(vec![
+        root(),
+        node(
+            "row",
+            Some("root"),
+            Widget::TreeRow {
+                label: "src".to_owned(),
+                depth: 0,
+                kind: crate::TreeRowKind::Dir { expanded: false },
+                selected: false,
+                dirty: false,
+                enabled: true,
+            },
+        ),
+    ]);
+    let after_widget = Widget::TreeRow {
+        label: "src".to_owned(),
+        depth: 0,
+        kind: crate::TreeRowKind::Dir { expanded: true },
+        selected: true,
+        dirty: true,
+        enabled: true,
+    };
+    let after = v1(vec![
+        root(),
+        node("row", Some("root"), after_widget.clone()),
+    ]);
+    let plan = diff_trees(Some(&before), &after).expect("diff succeeds");
+    assert_eq!(
+        plan.ops,
+        vec![DiffOp::UpdateNode {
+            key: "row".to_owned(),
+            widget: after_widget,
+        }]
+    );
+}

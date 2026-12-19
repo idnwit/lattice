@@ -74,8 +74,8 @@ pub(crate) fn declares(record: &InstanceRecord, surface: ShellSurface) -> bool {
 ///
 /// Implemented structural rules: exactly one fragment root; EX-13 forbids
 /// `Input`, `Terminal`, and host views inside every fragment; `tools` and
-/// `workerpanel` admit only `Column`, `Row`, `Text`, and `Button` below the
-/// root; `statusbar` admits only `Text`, `Button`, and `Row` below the root;
+/// `workerpanel` admit only `Column`, `Row`, `Text`, `Button`, and `TreeRow`
+/// below the root; `statusbar` admits only `Text`, `Button`, and `Row` below the root;
 /// `tray` is one root `Column` whose first direct child is the `Text` icon,
 /// whose remaining direct children are `Button` menu items, and which nests
 /// nothing below them.
@@ -109,6 +109,7 @@ pub(crate) fn valid_fragment(
                         | Widget::Row { .. }
                         | Widget::Text { .. }
                         | Widget::Button { .. }
+                        | Widget::TreeRow { .. }
                 )
             }) {
                 return None;
@@ -190,7 +191,7 @@ pub(crate) fn validate_widget_event(
     event: &InputEvent,
 ) -> Result<(), DeckInputError> {
     match (widget, event) {
-        (Widget::Button { enabled, .. }, InputEvent::Press) => {
+        (Widget::Button { enabled, .. } | Widget::TreeRow { enabled, .. }, InputEvent::Press) => {
             if *enabled {
                 Ok(())
             } else {
@@ -212,7 +213,7 @@ pub(crate) fn validate_widget_event(
             | InputEvent::Mouse { .. },
         ) => Ok(()),
         (
-            Widget::Button { .. } | Widget::Input { .. },
+            Widget::Button { .. } | Widget::Input { .. } | Widget::TreeRow { .. },
             InputEvent::Key { .. }
             | InputEvent::Resize { .. }
             | InputEvent::Paste { .. }

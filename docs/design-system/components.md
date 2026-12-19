@@ -104,7 +104,16 @@ Header: session name, `n/m on`, `Enable all`, `Disable all`. Footer: `+ Forward 
 ## Git change row · file row
 
 Mono 12, height 24 (file tree 22). Path · `+a −d` (dim) · mark letter in diff color.
-File tree: `▾`/`▸` carets, 12–14px indent per level, selected row `bg/3`, dirty dir/file `●` in `diff/modified`.
+
+### File tree
+
+- Indent: 12–14px per level.
+- Directory rows: `▾`/`▸` carets (`fg/muted`) + `fg` label.
+- File rows: clean glyph-width spacing (no `·` bullet) + `fg/muted` or `fg` label.
+- Symlink rows: `fg/muted` label + `@` badge.
+- Selected row: `bg/3` fill + `fg` text, plus a sharp `2px` `accent` left bar (`r/0`) when focused/active (matching `PROJECTS`).
+- Dirty indicator: `●` (`diff/modified`) is reserved strictly for dirty/modified state, never for selected.
+- Header: when `TOOLS` holds one fragment, render a single compact header (`FILES` + compact `↻` refresh button) with a full-bleed `border-b` hairline aligned with `PROJECTS`.
 
 ## Command palette (`⌘K`)
 
