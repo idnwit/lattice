@@ -319,8 +319,9 @@ where
                 self.tasks
                     .push(Box::pin(self.runtime.fetch_task(conn, fetch)));
             }
-            let ready = pin!(self.runtime.ready()).poll(&mut cx).is_ready();
-            if !ready && accepted == 0 && attached == 0 && !fetching {
+            let mut ready = pin!(self.runtime.ready());
+            let is_ready = ready.as_mut().poll(&mut cx).is_ready();
+            if !is_ready && accepted == 0 && attached == 0 && !fetching {
                 thread::park();
             }
         }
