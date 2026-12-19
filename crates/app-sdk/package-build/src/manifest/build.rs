@@ -6,7 +6,10 @@ use lattice_app_package::{
     CapabilityDecl, InstanceMode, Manifest, Runner, SettingDecl, SettingScope, SettingType,
     SettingValue, SpawnTemplate, canonicalize_resource, canonicalize_target,
 };
-use lattice_wasm_runtime::{AccessMode, CapabilityResource, ResourceLevel};
+use lattice_wasm_runtime::{
+    AccessMode, CapabilityResource, ResourceLevel, TIMER_DEFAULT_MAX_ACTIVE,
+    TIMER_MIN_INTERVAL_FLOOR_MS, TimerPolicy,
+};
 use serde::Deserialize;
 use toml::Value;
 
@@ -15,6 +18,7 @@ use crate::error::BuildError;
 pub(super) fn build_manifest(
     authored: Authored,
     supports_v1_3: bool,
+    supports_v1_4: bool,
 ) -> Result<Manifest, BuildError> {
     let mut extensions: Vec<String> = authored
         .extensions
@@ -26,28 +30,54 @@ pub(super) fn build_manifest(
     let settings = build_settings(authored.settings)?;
     let mut queries = authored.queries;
     queries.sort();
-    let capabilities = build_capabilities(authored.capabilities, supports_v1_3)?;
-    Ok(Manifest::try_new_with_declarations(
-        authored.id,
-        &authored.version,
-        &authored.api,
-        authored.instance_mode.into(),
-        authored.runner.into(),
-        extensions,
-        spawn,
-        settings,
-        queries,
-        capabilities,
-    )?)
+    let capabilities = build_capabilities(authored.capabilities, supports_v1_3, supports_v1_4)?;
+    let (runner, tick_interval_ms) = authored.runner.into_parts()?;
+    if tick_interval_ms.is_some() && !supports_v1_4 {
+        return Err(BuildError::InvalidField);
+    }
+    if supports_v1_4 {
+        Ok(Manifest::try_new_v1_4(
+            authored.id,
+            &authored.version,
+            &authored.api,
+            authored.instance_mode.into(),
+            runner,
+            extensions,
+            spawn,
+            settings,
+            queries,
+            capabilities,
+            tick_interval_ms,
+        )?)
+    } else {
+        Ok(Manifest::try_new_with_declarations(
+            authored.id,
+            &authored.version,
+            &authored.api,
+            authored.instance_mode.into(),
+            runner,
+            extensions,
+            spawn,
+            settings,
+            queries,
+            capabilities,
+        )?)
+    }
 }
 
 fn build_capabilities(
     entries: Vec<AuthoredCapability>,
     supports_v1_3: bool,
+    supports_v1_4: bool,
 ) -> Result<Vec<CapabilityDecl>, BuildError> {
     let mut capabilities = Vec::with_capacity(entries.len());
     for entry in entries {
-        let capability = if supports_v1_3 {
+        let capability = if entry.name == "timer" {
+            if !supports_v1_4 {
+                return Err(BuildError::InvalidField);
+            }
+            build_timer_capability(entry)?
+        } else if supports_v1_3 {
             build_v1_3_capability(entry)?
         } else {
             build_v1_2_capability(entry)?
@@ -56,6 +86,17 @@ fn build_capabilities(
     }
     capabilities.sort_by(|left, right| left.name().cmp(right.name()));
     Ok(capabilities)
+}
+
+fn build_timer_capability(entry: AuthoredCapability) -> Result<CapabilityDecl, BuildError> {
+    if !entry.resources.is_empty() {
+        return Err(BuildError::InvalidField);
+    }
+    let min_interval_ms = entry.min_interval_ms.unwrap_or(TIMER_MIN_INTERVAL_FLOOR_MS);
+    let max_active = entry.max_active.unwrap_or(TIMER_DEFAULT_MAX_ACTIVE);
+    let policy =
+        TimerPolicy::try_new(min_interval_ms, max_active).map_err(|_| BuildError::InvalidField)?;
+    CapabilityDecl::timer(policy).map_err(Into::into)
 }
 
 fn build_v1_2_capability(entry: AuthoredCapability) -> Result<CapabilityDecl, BuildError> {
@@ -191,13 +232,15 @@ pub(super) struct Authored {
     capabilities: Vec<AuthoredCapability>,
 }
 
-/// One `[[capabilities]]` entry (MF-32, MF-39).
+/// One `[[capabilities]]` entry (MF-32, MF-39, MF-61).
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AuthoredCapability {
     name: String,
     #[serde(default)]
     resources: Vec<AuthoredResource>,
+    min_interval_ms: Option<u64>,
+    max_active: Option<u32>,
 }
 
 /// One authored capability resource: legacy 1.2 string or 1.3 table (MF-41).
@@ -263,10 +306,19 @@ enum AuthoredMode {
     Worker,
 }
 
-/// TOML spelling of `runner`.
+/// TOML spelling of `runner`: either `"wasm"` / `"none"` or the 1.4.0
+/// `[runner]` table with optional `tick_interval_ms` (MF-65).
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum AuthoredRunner {
+    Kind(AuthoredRunnerKind),
+    Table { tick_interval_ms: Option<u64> },
+}
+
+/// String spelling of `runner`.
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum AuthoredRunner {
+enum AuthoredRunnerKind {
     Wasm,
     None,
 }
@@ -281,11 +333,17 @@ impl From<AuthoredMode> for InstanceMode {
     }
 }
 
-impl From<AuthoredRunner> for Runner {
-    fn from(runner: AuthoredRunner) -> Self {
-        match runner {
-            AuthoredRunner::Wasm => Self::Wasm,
-            AuthoredRunner::None => Self::None,
+impl AuthoredRunner {
+    fn into_parts(self) -> Result<(Runner, Option<u64>), BuildError> {
+        match self {
+            Self::Kind(AuthoredRunnerKind::Wasm) => Ok((Runner::Wasm, None)),
+            Self::Kind(AuthoredRunnerKind::None) => Ok((Runner::None, None)),
+            Self::Table { tick_interval_ms } => {
+                if tick_interval_ms.is_some_and(|ms| ms < TIMER_MIN_INTERVAL_FLOOR_MS) {
+                    return Err(BuildError::InvalidField);
+                }
+                Ok((Runner::Wasm, tick_interval_ms))
+            }
         }
     }
 }

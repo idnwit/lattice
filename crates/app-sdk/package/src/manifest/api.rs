@@ -2,9 +2,13 @@
 
 use std::cmp::Ordering;
 
-use lattice_wasm_runtime::{FIRST_REJECTED_WIT_VERSION, MIN_ACCEPTED_WIT_VERSION, PackageVersion};
+use lattice_wasm_runtime::{
+    FIRST_REJECTED_WIT_VERSION, MIN_ACCEPTED_WIT_VERSION, PackageVersion,
+    TIMER_MIN_INTERVAL_FLOOR_MS,
+};
 use semver::Version;
 
+use crate::capabilities::CapabilityDecl;
 use crate::error::PackageError;
 
 use super::{EXTENSION_POINTS, Runner};
@@ -65,6 +69,23 @@ pub(super) fn api_version_supports_async_capabilities(api_version: &Version) -> 
         && api_version.cmp_precedence(&Version::new(1, 3, 0)) != Ordering::Less
 }
 
+/// Whether an `api` string names an accepted 1.4.0+ version (MF-59).
+pub fn api_supports_timer(api: &str) -> bool {
+    let Some(version) = api
+        .strip_prefix(API_PREFIX)
+        .and_then(parse_canonical_semver)
+    else {
+        return false;
+    };
+    api_version_supports_timer(&version)
+}
+
+pub(super) fn api_version_supports_timer(api_version: &Version) -> bool {
+    api_accepted(api_version)
+        && api_version.major == 1
+        && api_version.cmp_precedence(&Version::new(1, 4, 0)) != Ordering::Less
+}
+
 fn api_accepted(api_version: &Version) -> bool {
     api_version.pre.is_empty()
         && api_version.cmp_precedence(&semver_of(MIN_ACCEPTED_WIT_VERSION)) != Ordering::Less
@@ -111,6 +132,24 @@ pub(super) fn validate_extensions(points: &[String], runner: Runner) -> Result<(
     }
     if runner == Runner::None && !points.is_empty() {
         return Err(PackageError::ExtensionsWithoutRunner);
+    }
+    Ok(())
+}
+
+pub(super) fn validate_tick_interval(
+    tick_interval_ms: Option<u64>,
+    capabilities: &[CapabilityDecl],
+) -> Result<(), PackageError> {
+    let Some(tick) = tick_interval_ms else {
+        return Ok(());
+    };
+    if tick < TIMER_MIN_INTERVAL_FLOOR_MS {
+        return Err(PackageError::InvalidCapability);
+    }
+    if let Some(policy) = capabilities.iter().find_map(CapabilityDecl::timer_policy)
+        && tick < policy.min_interval_ms()
+    {
+        return Err(PackageError::InvalidCapability);
     }
     Ok(())
 }

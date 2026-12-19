@@ -12,6 +12,7 @@ mod authorize;
 mod target;
 #[cfg(test)]
 mod tests;
+mod timer;
 
 pub use authorize::{
     FsAuthError, FsAuthorization, NetAuthError, NetAuthorization, NetRequired, OpenMode,
@@ -21,6 +22,7 @@ pub use target::{
     NetError, NetTarget, canonicalize_fs_target, canonicalize_net_host, format_net_target,
     parse_net_target,
 };
+pub use timer::{ExportStage, TimerError, TimerGrant, TimerPolicy, TimerPort};
 
 use target::is_canonical_absolute_path;
 

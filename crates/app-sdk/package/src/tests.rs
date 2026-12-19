@@ -1604,4 +1604,104 @@ mod v1_3 {
         );
         assert_eq!(validate_capability_rules_for_api(1, 3, &[fs]), Ok(()));
     }
+
+    #[test]
+    fn v1_4_timer_capability_and_tick_interval_roundtrip() {
+        use crate::{InstanceMode, Package, Runner};
+        use lattice_wasm_runtime::{AccessMode, CapabilityResource, ResourceLevel, TimerPolicy};
+        let fs = CapabilityDecl::fs(vec![
+            CapabilityResource::try_new("fs", ResourceLevel::Project, "src", AccessMode::Read)
+                .expect("fs"),
+        ])
+        .expect("fs decl");
+        let policy = TimerPolicy::try_new(500, 4).expect("policy");
+        let timer = CapabilityDecl::timer(policy).expect("timer decl");
+        assert!(timer.is_timer());
+        assert_eq!(timer.timer_policy(), Some(policy));
+        let manifest = Manifest::try_new_v1_4(
+            "dev.lattice.stats".to_owned(),
+            "0.1.0",
+            "lattice:app@1.4.0",
+            InstanceMode::Worker,
+            Runner::Wasm,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            vec![fs, timer],
+            Some(1000),
+        )
+        .expect("valid 1.4 manifest");
+        assert!(manifest.uses_v1_4_layout());
+        assert_eq!(manifest.tick_interval_ms(), Some(1000));
+        assert_eq!(manifest.timer_policy(), Some(policy));
+        let package =
+            Package::try_new(manifest, Some(b"r".to_vec()), b"v".to_vec()).expect("package");
+        let bytes = package.encode();
+        let decoded = Package::decode_verified(&bytes, &package.id()).expect("verifies");
+        assert_eq!(decoded, package);
+    }
+
+    #[test]
+    fn v1_4_timer_and_tick_validation_rejects_invalid_manifests() {
+        use crate::{InstanceMode, Runner};
+        use lattice_wasm_runtime::{AccessMode, CapabilityResource, ResourceLevel, TimerPolicy};
+        let fs = CapabilityDecl::fs(vec![
+            CapabilityResource::try_new("fs", ResourceLevel::Project, "src", AccessMode::Read)
+                .expect("fs"),
+        ])
+        .expect("fs decl");
+        let timer = CapabilityDecl::timer(TimerPolicy::try_new(500, 4).expect("policy"))
+            .expect("timer decl");
+        let id = "dev.lattice.stats";
+        assert_eq!(
+            Manifest::try_new_with_declarations(
+                id.to_owned(),
+                "0.1.0",
+                "lattice:app@1.3.0",
+                InstanceMode::Worker,
+                Runner::Wasm,
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                vec![timer.clone()],
+            ),
+            Err(PackageError::InvalidCapability)
+        );
+        assert_eq!(
+            Manifest::try_new_v1_4(
+                id.to_owned(),
+                "0.1.0",
+                "lattice:app@1.3.0",
+                InstanceMode::Worker,
+                Runner::Wasm,
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                vec![fs],
+                Some(1000),
+            ),
+            Err(PackageError::InvalidManifest)
+        );
+        for bad_tick in [50, 400] {
+            assert_eq!(
+                Manifest::try_new_v1_4(
+                    id.to_owned(),
+                    "0.1.0",
+                    "lattice:app@1.4.0",
+                    InstanceMode::Worker,
+                    Runner::Wasm,
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    vec![timer.clone()],
+                    Some(bad_tick),
+                ),
+                Err(PackageError::InvalidCapability)
+            );
+        }
+    }
 }
