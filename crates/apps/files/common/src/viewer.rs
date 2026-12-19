@@ -1,5 +1,8 @@
 use lattice_input_events::{InputEvent, InputEventRecord, decode_event};
-use lattice_view_tree::{MAX_WIDGET_PROP_BYTES, Tone, ViewNode, ViewTree, Widget, encode_tree};
+use lattice_view_tree::{
+    MAX_TREE_DEPTH, MAX_WIDGET_PROP_BYTES, Tone, TreeRowKind, ViewNode, ViewTree, Widget,
+    encode_tree,
+};
 
 use crate::error::FilesError;
 use crate::path::join_rel_path;
@@ -86,7 +89,7 @@ impl ViewerLogic {
         Ok(())
     }
 
-    /// Canonical encoded [`ViewTree`] (vocabulary version 0).
+    /// Canonical encoded [`ViewTree`] (vocabulary version 1).
     #[must_use]
     pub fn render(&self) -> Vec<u8> {
         encode_tree(&self.tree())
@@ -130,7 +133,7 @@ impl ViewerLogic {
         vec![FilesAction::new(method, row.path.as_bytes().to_vec())]
     }
 
-    /// Builds the v0 `ViewTree` projecting the file tree into `@ext/tools`.
+    /// Builds the v1 `ViewTree` projecting the file tree into `@ext/tools`.
     #[must_use]
     pub fn tree(&self) -> ViewTree {
         let mut nodes = header_nodes();
@@ -157,11 +160,7 @@ impl ViewerLogic {
         }
         for (index, row) in rows.iter().enumerate() {
             let selected = self.state.selected() == Some(row.path.as_str());
-            nodes.push(button(
-                &row_key(index),
-                KEY_LIST,
-                &format_row_label(row, selected),
-            ));
+            nodes.push(tree_row_node(index, row, selected));
         }
         if rows_truncated {
             nodes.push(node(
@@ -174,7 +173,7 @@ impl ViewerLogic {
             ));
         }
         ViewTree {
-            vocabulary_version: 0,
+            vocabulary_version: 1,
             nodes,
         }
     }
@@ -229,23 +228,36 @@ impl Default for ViewerLogic {
     }
 }
 
-fn format_row_label(row: &VisibleRow, selected: bool) -> String {
-    let indent = "  ".repeat(row.depth.min(8));
-    let glyph = match (row.kind, row.expanded, selected) {
-        (FsEntryKind::Dir, true, _) => "▾ ",
-        (FsEntryKind::Dir, false, _) => "▸ ",
-        (FsEntryKind::Symlink, _, true) => "● ",
-        (FsEntryKind::Symlink, _, false) => "@ ",
-        (FsEntryKind::File, _, true) => "● ",
-        (FsEntryKind::File, _, false) => "· ",
+fn tree_row_node(index: usize, row: &VisibleRow, selected: bool) -> ViewNode {
+    let kind = match row.kind {
+        FsEntryKind::Dir => TreeRowKind::Dir {
+            expanded: row.expanded,
+        },
+        FsEntryKind::Symlink => TreeRowKind::Symlink,
+        FsEntryKind::File => TreeRowKind::File,
     };
-    let full = format!("{indent}{glyph}{}", row.name);
-    if full.len() <= MAX_WIDGET_PROP_BYTES {
-        return full;
+    let depth = u8::try_from(row.depth.min(MAX_TREE_DEPTH)).unwrap_or(16);
+    node(
+        &row_key(index),
+        Some(KEY_LIST),
+        Widget::TreeRow {
+            label: truncate_label(&row.name),
+            depth,
+            kind,
+            selected,
+            dirty: false,
+            enabled: true,
+        },
+    )
+}
+
+fn truncate_label(name: &str) -> String {
+    if name.len() <= MAX_WIDGET_PROP_BYTES {
+        return name.to_owned();
     }
     let keep = MAX_WIDGET_PROP_BYTES.saturating_sub(3);
-    let end = full.floor_char_boundary(keep);
-    format!("{}...", &full[..end])
+    let end = name.floor_char_boundary(keep);
+    format!("{}...", &name[..end])
 }
 
 fn header_nodes() -> Vec<ViewNode> {
@@ -277,7 +289,7 @@ fn header_nodes() -> Vec<ViewNode> {
             Some(KEY_HEADER),
             Widget::Row { gap: 0, grow: true },
         ),
-        button(KEY_REFRESH, KEY_HEADER, "Refresh"),
+        button(KEY_REFRESH, KEY_HEADER, "↻"),
         node(
             KEY_LIST,
             Some(KEY_TOOLS),

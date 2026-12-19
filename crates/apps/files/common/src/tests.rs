@@ -5,8 +5,8 @@ use lattice_sync_state::{
     DomainNode, Node, ObjectNode, encode_node, validate_tree as validate_state,
 };
 use lattice_view_tree::{
-    MAX_NODE_KEY_BYTES, MAX_TREE_DEPTH, MAX_TREE_NODES, MAX_WIDGET_PROP_BYTES, TreeDecode, Widget,
-    decode_tree, partition_surfaces, validate_tree,
+    MAX_NODE_KEY_BYTES, MAX_TREE_DEPTH, MAX_TREE_NODES, MAX_WIDGET_PROP_BYTES, TreeDecode,
+    TreeRowKind, Widget, decode_tree, partition_surfaces, validate_tree,
 };
 
 use crate::{
@@ -258,34 +258,72 @@ fn viewer_renders_valid_tools_fragment_and_routes_actions() {
         panic!("expected accepted view tree");
     };
     validate_tree(&tree).expect("valid tree bounds");
-    assert!(tree.nodes.len() <= MAX_TREE_NODES);
-    for node in &tree.nodes {
-        assert!(node.key.len() <= MAX_NODE_KEY_BYTES);
-        if let Widget::Button { label, .. } = &node.widget {
-            assert!(label.len() <= MAX_WIDGET_PROP_BYTES);
-        }
-    }
+    assert_eq!(tree.vocabulary_version, 1);
+    assert_node_bounds(&tree);
+    assert_refresh_button(&tree);
     let partition = partition_surfaces(&tree).expect("partition");
     assert!(partition.tools.contains(&KEY_TOOLS.to_owned()));
     assert!(partition.tools.contains(&"files.header.spacer".to_owned()));
     assert!(partition.tools.contains(&KEY_REFRESH.to_owned()));
     assert!(partition.tools.contains(&"files.list".to_owned()));
 
-    let row_labels: Vec<&str> = tree
+    let rows: Vec<&Widget> = tree
         .nodes
         .iter()
-        .filter_map(|node| match &node.widget {
-            Widget::Button { label, .. } if node.key.starts_with("files.row.") => {
-                Some(label.as_str())
-            }
-            _ => None,
-        })
+        .filter(|node| node.key.starts_with("files.row."))
+        .map(|node| &node.widget)
         .collect();
-    assert_eq!(row_labels, ["▾ src", "  ● lib.rs", "· a.txt"]);
+    assert_eq!(
+        rows,
+        [
+            &tree_row("src", 0, TreeRowKind::Dir { expanded: true }, false),
+            &tree_row("lib.rs", 1, TreeRowKind::File, true),
+            &tree_row("a.txt", 0, TreeRowKind::File, false),
+        ]
+    );
 
     assert_press(&viewer, &row_key(0), METHOD_COLLAPSE, b"src");
     assert_press(&viewer, &row_key(1), METHOD_SELECT, b"src/lib.rs");
     assert_press(&viewer, KEY_REFRESH, METHOD_REFRESH, &[]);
+}
+
+fn assert_node_bounds(tree: &lattice_view_tree::ViewTree) {
+    assert!(tree.nodes.len() <= MAX_TREE_NODES);
+    for node in &tree.nodes {
+        assert!(node.key.len() <= MAX_NODE_KEY_BYTES);
+        match &node.widget {
+            Widget::Button { label, .. } | Widget::TreeRow { label, .. } => {
+                assert!(label.len() <= MAX_WIDGET_PROP_BYTES);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn assert_refresh_button(tree: &lattice_view_tree::ViewTree) {
+    let refresh = tree
+        .nodes
+        .iter()
+        .find(|node| node.key == KEY_REFRESH)
+        .expect("refresh node");
+    assert_eq!(
+        refresh.widget,
+        Widget::Button {
+            label: "↻".to_owned(),
+            enabled: true,
+        }
+    );
+}
+
+fn tree_row(label: &str, depth: u8, kind: TreeRowKind, selected: bool) -> Widget {
+    Widget::TreeRow {
+        label: label.to_owned(),
+        depth,
+        kind,
+        selected,
+        dirty: false,
+        enabled: true,
+    }
 }
 
 fn assert_press(viewer: &ViewerLogic, key: &str, method: &str, payload: &[u8]) {
@@ -357,15 +395,17 @@ fn viewer_parents_list_entries_under_files_list_and_keeps_header_under_tools() {
     assert_eq!(parent_of(&row_key(0)), Some("files.list"));
     assert_eq!(parent_of(&row_key(1)), Some("files.list"));
 
-    let labels: Vec<&str> = tree
+    let rows: Vec<&Widget> = tree
         .nodes
         .iter()
-        .filter_map(|node| match &node.widget {
-            Widget::Button { label, .. } if node.key.starts_with("files.row.") => {
-                Some(label.as_str())
-            }
-            _ => None,
-        })
+        .filter(|node| node.key.starts_with("files.row."))
+        .map(|node| &node.widget)
         .collect();
-    assert_eq!(labels, ["· a.txt", "● link"]);
+    assert_eq!(
+        rows,
+        [
+            &tree_row("a.txt", 0, TreeRowKind::File, false),
+            &tree_row("link", 0, TreeRowKind::Symlink, true),
+        ]
+    );
 }
