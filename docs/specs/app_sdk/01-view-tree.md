@@ -61,7 +61,9 @@ Vocabulary v1 appends `Lines`, `Terminal`, and `HostView`; exact schemas, monosp
 | `Lines` | Monospace styled rows | line runs |
 | `Terminal` | Focusable monospace terminal grid | geometry, line runs, cursor, font size |
 | `HostView` | Native host-rendered view | host-view envelope |
+| `TreeRow` | Interactive file-tree row | label, depth, kind, selected, dirty, enabled |
 
+`TreeRow` schema, bounds, surface rules, and input behavior live in [01-view-tree-tree-row.md](01-view-tree-tree-row.md).
 Vocabulary v1 composes the v0 schema append-only, and v0 trees and packages remain valid unchanged.
 
 ## Text runs, tones, and monospace cells (v1 vocabulary)

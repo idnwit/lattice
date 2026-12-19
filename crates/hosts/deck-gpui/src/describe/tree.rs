@@ -150,6 +150,7 @@ fn describe_node(
         } => NodeKind::Terminal(describe_terminal(*cols, *rows, lines, cursor, *font_size)),
         // TBD: host-view rendering has no registered handler in R9.
         Widget::HostView { .. } => NodeKind::Unsupported,
+        Widget::TreeRow { .. } => NodeKind::Unsupported,
     };
     NodeDesc {
         key: node.key.clone(),
@@ -185,6 +186,7 @@ fn variant(widget: &Widget) -> u8 {
         Widget::Lines { .. } => 5,
         Widget::Terminal { .. } => 6,
         Widget::HostView { .. } => 7,
+        Widget::TreeRow { .. } => 8,
     }
 }
 

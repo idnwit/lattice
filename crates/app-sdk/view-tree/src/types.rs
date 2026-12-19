@@ -82,6 +82,36 @@ pub enum Widget {
         /// Host-view envelope.
         view: HostView,
     },
+    /// Interactive file-tree row leaf (v1).
+    TreeRow {
+        /// Visible row label.
+        label: String,
+        /// Indentation level (`0..=MAX_TREE_DEPTH`).
+        depth: u8,
+        /// Directory, file, or symlink kind.
+        kind: TreeRowKind,
+        /// Whether the row is selected.
+        selected: bool,
+        /// Whether the row is dirty/modified (`●` indicator only).
+        dirty: bool,
+        /// Whether activation is enabled.
+        enabled: bool,
+    },
+}
+
+/// Kind of a [`Widget::TreeRow`] node; variant order is normative and
+/// append-only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TreeRowKind {
+    /// Directory row with expand/collapse caret.
+    Dir {
+        /// Whether the directory is expanded.
+        expanded: bool,
+    },
+    /// Regular file row.
+    File,
+    /// Symbolic link row.
+    Symlink,
 }
 
 /// Text token role; variant order is normative and append-only.

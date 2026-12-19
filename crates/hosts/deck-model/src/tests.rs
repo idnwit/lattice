@@ -1513,6 +1513,54 @@ fn extension_fragments_forbid_terminal_and_host_views() {
 }
 
 #[test]
+fn tree_row_allowed_in_tools_and_workerpanel_only_and_accepts_press() {
+    let root = node(
+        "@ext/tools",
+        None,
+        Widget::Column {
+            gap: 0,
+            grow: false,
+        },
+    );
+    let enabled = Widget::TreeRow {
+        label: "src".to_owned(),
+        depth: 0,
+        kind: lattice_view_tree::TreeRowKind::Dir { expanded: true },
+        selected: true,
+        dirty: false,
+        enabled: true,
+    };
+    let disabled = Widget::TreeRow {
+        label: "locked".to_owned(),
+        depth: 1,
+        kind: lattice_view_tree::TreeRowKind::File,
+        selected: false,
+        dirty: true,
+        enabled: false,
+    };
+    let frag = vec![root, node("r1", Some("@ext/tools"), enabled.clone())];
+    assert!(crate::surface::valid_fragment(frag.clone(), ShellSurface::Tools).is_some());
+    assert!(crate::surface::valid_fragment(frag.clone(), ShellSurface::WorkerPanel).is_some());
+    assert!(crate::surface::valid_fragment(frag.clone(), ShellSurface::StatusBar).is_none());
+    assert!(crate::surface::valid_fragment(frag, ShellSurface::Tray).is_none());
+    assert_eq!(
+        crate::surface::validate_widget_event(&enabled, &InputEvent::Press),
+        Ok(())
+    );
+    assert_eq!(
+        crate::surface::validate_widget_event(&disabled, &InputEvent::Press),
+        Err(DeckInputError::Disabled)
+    );
+    let submit = InputEvent::Submit {
+        text: "x".to_owned(),
+    };
+    assert_eq!(
+        crate::surface::validate_widget_event(&enabled, &submit),
+        Err(DeckInputError::UnsupportedEvent)
+    );
+}
+
+#[test]
 fn malformed_tree_blocks_demo_input_until_next_accepted_tree() {
     let mut model = model();
     apply_demo(&mut model);

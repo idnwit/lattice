@@ -1,6 +1,6 @@
 use crate::bounds::{
     MAX_HOST_VIEW_KIND_BYTES, MAX_HOST_VIEW_PAYLOAD_BYTES, MAX_LINES, MAX_RUN_TEXT_BYTES,
-    MAX_TERMINAL_COLS, MAX_TERMINAL_FONT_SIZE, MAX_TERMINAL_ROWS, MAX_TEXT_BYTES,
+    MAX_TERMINAL_COLS, MAX_TERMINAL_FONT_SIZE, MAX_TERMINAL_ROWS, MAX_TEXT_BYTES, MAX_TREE_DEPTH,
     MAX_WIDGET_PROP_BYTES, MIN_TERMINAL_FONT_SIZE,
 };
 use crate::cell::cells;
@@ -28,14 +28,28 @@ pub(crate) fn validate_widget(
             font_size,
         } => validate_terminal(*cols, *rows, lines, cursor, *font_size),
         Widget::HostView { view } => validate_host_view(view),
+        Widget::TreeRow { label, depth, .. } => validate_tree_row(label, *depth),
     }
 }
 
 fn is_v1_widget(widget: &Widget) -> bool {
     matches!(
         widget,
-        Widget::Lines { .. } | Widget::Terminal { .. } | Widget::HostView { .. }
+        Widget::Lines { .. }
+            | Widget::Terminal { .. }
+            | Widget::HostView { .. }
+            | Widget::TreeRow { .. }
     )
+}
+
+fn validate_tree_row(label: &str, depth: u8) -> Result<(), ViewTreeError> {
+    validate_prop(label)?;
+    if usize::from(depth) > MAX_TREE_DEPTH {
+        return Err(ViewTreeError::Bound {
+            what: "tree-row-depth",
+        });
+    }
+    Ok(())
 }
 
 fn validate_prop(value: &str) -> Result<(), ViewTreeError> {

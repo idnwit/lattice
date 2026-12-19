@@ -29,6 +29,6 @@ pub use diff::{DiffOp, DiffPlan, diff_trees};
 pub use error::ViewTreeError;
 pub use surface::{Surface, SurfacePartition, UnknownSurface, partition_surfaces, surface_of};
 pub use types::{
-    CursorShape, HostView, Line, Run, TerminalCursor, Tone, ViewNode, ViewTree, Widget,
+    CursorShape, HostView, Line, Run, TerminalCursor, Tone, TreeRowKind, ViewNode, ViewTree, Widget,
 };
 pub use validate::validate_tree;
