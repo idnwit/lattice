@@ -3,22 +3,25 @@
 Status: draft
 Owns: 1.3.0 async runner export invocation: serialization, stages, capability availability, query discard semantics, fuel and wall limits across awaits, cancellation, failure counts, and no background mutation.
 
-Abstract: a 1.3.0 runner exposes the same export names as 1.2.0 with async-lifted signatures. The host serializes one export per instance and drives it through the component-model async event loop. This child of [15-wasm-runtime.md](15-wasm-runtime.md) owns execution rules for those exports.
+Abstract: a 1.3.0 runner exposes the same export names as 1.2.0 with async-lifted signatures, and a 1.4.0 runner adds `tick` and `timer-host`. The host serializes one export per instance and drives it through the component-model async event loop. This child of [15-wasm-runtime.md](15-wasm-runtime.md) owns execution rules for those exports.
 
 ## Invocation and stages
 - WR-74: Version 1.3.0 selects the async runner world of [15-wasm-runtime-wit-1-3.md](15-wasm-runtime-wit-1-3.md), the async engine accepts 1.3.0 components with `concurrency_support` enabled, and worker host wiring compiles, instantiates, and drives them through the async engine and its serialized synchronous driver adapter on one dedicated runner thread per instance.
 - WR-75: The host invokes exactly one export of one instance at a time, never concurrently, never nested, and never re-entrantly.
-- WR-76: The stage of an invocation is one of `idle`, `init`, `load`, `intent`, `state`, `state-delta`, `process-event`, or `query`.
+- WR-76: The stage of an invocation is one of `idle`, `init`, `load`, `intent`, `tick`, `state`, `state-delta`, `process-event`, or `query`.
 - WR-77: The host sets the active stage and clears it to `idle` when the export future resolves or traps; dropping the export future before resolution marks the instance dead.
 - WR-78: Host capability calls execute only while their owning export future is active, and calls after resolution see no authority.
 
 ## Capability stages
-| Export stage | `fs` read | `fs` write | `net` | process host |
-|---|---|---|---|---|
-| `init`, `load`, `intent`, `process-event` | allowed | allowed | allowed | transaction rules |
-| `query` | allowed | denied | denied | discarded effects |
-| `state`, `state-delta` | denied | denied | denied | denied |
-| `idle` | denied | denied | denied | denied |
+| Export stage | `fs` read | `fs` write | `net` | `timer` sleep | `timer` clock | process host |
+|---|---|---|---|---|---|---|
+| `init`, `load`, `intent`, `tick`, `process-event` | allowed | allowed | allowed | allowed | allowed | transaction rules |
+| `query` | allowed | denied | denied | denied | allowed | discarded effects |
+| `state`, `state-delta` | denied | denied | denied | denied | denied | denied |
+| `idle` | denied | denied | denied | denied | denied | denied |
+
+- WR-97: Version 1.4.0 selects the async runner world of [15-wasm-runtime-wit-1-4.md](15-wasm-runtime-wit-1-4.md) and links `timer-host` per [04-timer.md](04-timer.md).
+- WR-98: A `tick` export runs serialized with all other exports under WR-75 and commits state changes under the same transaction rules as `intent`.
 
 - WR-79: A capability call outside its allowed stage returns the typed capability `denied` error and never traps the guest.
 - WR-80: A `query` export runs with a discard-mode process transaction, and its recorded process effects and reservations are aborted after the export.

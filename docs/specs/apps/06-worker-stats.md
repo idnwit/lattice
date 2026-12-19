@@ -3,7 +3,7 @@
 Status: draft
 Owns: the design and implementation contract of the built-in worker stats app.
 
-Abstract: worker stats shows the current host metrics of one worker and their last hour. It is a worker-mode singleton that renders the `/metrics` stream of [../app_sdk/16-metrics.md](../app_sdk/16-metrics.md) and holds no metric data of its own. Gaps, stale readings, and missing readings stay visible; the app never fills them.
+Abstract: worker stats shows the current host metrics of one worker and their last hour. It is a built-in `worker`-mode singleton on `lattice:app@1.4.0` that runs automatically alongside every Linux worker. Its runner collects host `/proc` metrics on a `5000` ms `tick` and commits `metrics_history` state defined in [../app_sdk/16-metrics.md](../app_sdk/16-metrics.md). Gaps, stale readings, and missing readings stay visible; the app never fills them.
 
 ```mermaid
 flowchart LR
@@ -17,10 +17,11 @@ flowchart LR
 |---|---|
 | Id | `dev.lattice.stats` |
 | Kind | `stats` |
+| API | `lattice:app@1.4.0` |
 | Instance mode | `worker` per [../app_sdk/00-instance-modes.md](../app_sdk/00-instance-modes.md) |
-| Runner | WASM |
+| Runner | WASM (`tick_interval_ms = 5000`, `timer`, read-only global `fs`) |
 | Viewer | WASM |
-| Contracts | [../app_sdk/16-metrics.md](../app_sdk/16-metrics.md) |
+| Contracts | [../app_sdk/16-metrics.md](../app_sdk/16-metrics.md), [../app_sdk/04-timer.md](../app_sdk/04-timer.md) |
 | Platforms | Linux workers; other workers show the unsupported state |
 
 ## Activation
@@ -34,12 +35,12 @@ flowchart LR
 
 ## Data
 
-- WSTAT-7: The viewer reads metric history only from the worker's `/metrics` stream.
-- WSTAT-8: The app keeps no copy of metric history in its own instance state.
-- WSTAT-9: The app declares no process, filesystem, app-state, ports, settings, or effects capabilities.
+- WSTAT-7: The runner uses `timer` (`tick_interval_ms = 5000`) and global read-only `fs` (`/proc/stat`, `/proc/meminfo`, `/proc/loadavg`) to collect host values per MX-48.
+- WSTAT-8: The runner commits `metrics_history` state using the encoding of [../app_sdk/16-metrics-encoding.md](../app_sdk/16-metrics-encoding.md) (reusing `crates/app-sdk/metrics`).
+- WSTAT-9: The app declares no process, net, write `fs`, app-state, ports, settings, or effects capabilities.
 - WSTAT-10: The app sends no intents in v1.
-- TBD: which additive ABI version lets the viewer read `/metrics`, given WR-20 and WR-31 of [../app_sdk/15-wasm-runtime.md](../app_sdk/15-wasm-runtime.md)?
-- TBD: what instance state does the runner own, if any, given that IM-4 forbids `runner = "none"` for worker mode?
+- WSTAT-19: Disk mounts via `statvfs` remain a follow-up until `fs::statvfs` lands; mount truncation sets `disks_truncated` and skips new mounts past `MX_MAX_MOUNTS` per MX-49.
+- WSTAT-20: The deck reads the latest `cpu` and `mem` share from confirmed `dev.lattice.stats` state to populate the `worker_card()` progress meters.
 
 ## Viewer
 
@@ -57,7 +58,7 @@ The viewer shows every metric of [../app_sdk/16-metrics.md](../app_sdk/16-metric
 - WSTAT-12: Each metric draws gaps per MX-30 to MX-33 of [../app_sdk/16-metrics.md](../app_sdk/16-metrics.md).
 - WSTAT-13: A restart gap and a missed-tick gap use the same gap presentation.
 - WSTAT-14: Chart form, layout, and scaling are implementation-time presentation detail.
-- TBD: what unit formatting applies to byte values: binary units (KiB, MiB, GiB) or decimal units?
+- WSTAT-21: Byte values format in binary units (`KiB`, `MiB`, `GiB`).
 - TBD: what label copy names each metric group and field?
 
 ## States
