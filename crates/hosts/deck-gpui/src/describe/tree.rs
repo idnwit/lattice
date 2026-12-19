@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use gpui::Rgba;
-use lattice_view_tree::{Tone, ViewNode, Widget};
+use lattice_view_tree::{Tone, TreeRowKind, ViewNode, Widget};
 
 use crate::describe::terminal::{
     LinesDesc, TerminalDesc, describe_lines, describe_terminal, tone_color,
@@ -73,8 +73,27 @@ pub(crate) enum NodeKind {
     Lines(LinesDesc),
     /// `Terminal`: fixed cols x rows monospace grid with input targeting.
     Terminal(TerminalDesc),
+    /// `TreeRow`: native interactive file-tree row leaf (v1).
+    TreeRow(TreeRowDesc),
     /// Unsupported v1 widget rendered as an empty non-interactive element.
     Unsupported,
+}
+
+/// Description of a `TreeRow` leaf widget.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TreeRowDesc {
+    /// Visible row label.
+    pub(crate) label: String,
+    /// Indentation level.
+    pub(crate) depth: u8,
+    /// Directory, file, or symlink kind.
+    pub(crate) kind: TreeRowKind,
+    /// Whether the row is selected.
+    pub(crate) selected: bool,
+    /// Whether the row is dirty/modified.
+    pub(crate) dirty: bool,
+    /// Whether activation is enabled.
+    pub(crate) enabled: bool,
 }
 
 /// Describes one projected surface in tree order.
@@ -110,21 +129,46 @@ fn describe_node(
         node.key.len(),
         node.key
     );
-    let kind = match &node.widget {
-        Widget::Column { gap, grow } | Widget::Row { gap, grow } => NodeKind::Stack {
-            axis: match node.widget {
-                Widget::Row { .. } => Axis::Horizontal,
-                _ => Axis::Vertical,
-            },
-            gap: gap_points(*gap),
-            grow: *grow,
-            children: children
-                .get(node.key.as_str())
-                .into_iter()
-                .flatten()
-                .map(|child| describe_node(child, &lineage, children))
-                .collect(),
+    let kind = describe_widget(node, &lineage, children);
+    NodeDesc {
+        key: node.key.clone(),
+        lineage,
+        kind,
+    }
+}
+
+fn describe_stack(
+    node: &ViewNode,
+    gap: u32,
+    grow: bool,
+    lineage: &str,
+    children: &BTreeMap<&str, Vec<&ViewNode>>,
+) -> NodeKind {
+    NodeKind::Stack {
+        axis: match node.widget {
+            Widget::Row { .. } => Axis::Horizontal,
+            _ => Axis::Vertical,
         },
+        gap: gap_points(gap),
+        grow,
+        children: children
+            .get(node.key.as_str())
+            .into_iter()
+            .flatten()
+            .map(|child| describe_node(child, lineage, children))
+            .collect(),
+    }
+}
+
+fn describe_widget(
+    node: &ViewNode,
+    lineage: &str,
+    children: &BTreeMap<&str, Vec<&ViewNode>>,
+) -> NodeKind {
+    match &node.widget {
+        Widget::Column { gap, grow } | Widget::Row { gap, grow } => {
+            describe_stack(node, *gap, *grow, lineage, children)
+        }
         Widget::Text { text, tone } => NodeKind::Text {
             text: text.clone(),
             hue: tone_hue(*tone),
@@ -150,12 +194,21 @@ fn describe_node(
         } => NodeKind::Terminal(describe_terminal(*cols, *rows, lines, cursor, *font_size)),
         // TBD: host-view rendering has no registered handler in R9.
         Widget::HostView { .. } => NodeKind::Unsupported,
-        Widget::TreeRow { .. } => NodeKind::Unsupported,
-    };
-    NodeDesc {
-        key: node.key.clone(),
-        lineage,
-        kind,
+        Widget::TreeRow {
+            label,
+            depth,
+            kind,
+            selected,
+            dirty,
+            enabled,
+        } => NodeKind::TreeRow(TreeRowDesc {
+            label: label.clone(),
+            depth: *depth,
+            kind: *kind,
+            selected: *selected,
+            dirty: *dirty,
+            enabled: *enabled,
+        }),
     }
 }
 

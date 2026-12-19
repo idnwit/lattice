@@ -252,6 +252,31 @@ fn v1_host_view_stays_unsupported_with_variant_seven() {
 }
 
 #[test]
+fn v1_tree_row_maps_to_tree_row_desc_with_variant_eight() {
+    let widget = Widget::TreeRow {
+        label: "lib.rs".to_owned(),
+        depth: 2,
+        kind: lattice_view_tree::TreeRowKind::File,
+        selected: true,
+        dirty: true,
+        enabled: true,
+    };
+    assert_eq!(variant(&widget), 8);
+    let tree = describe_tree(&[node("row", None, widget)]);
+    assert_eq!(
+        tree[0].kind,
+        NodeKind::TreeRow(TreeRowDesc {
+            label: "lib.rs".to_owned(),
+            depth: 2,
+            kind: lattice_view_tree::TreeRowKind::File,
+            selected: true,
+            dirty: true,
+            enabled: true,
+        })
+    );
+}
+
+#[test]
 fn v1_tone_roles_resolve_to_design_tokens() {
     let tone = |tone| {
         let nodes = vec![node(

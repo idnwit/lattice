@@ -7,7 +7,7 @@ use lattice_deck_model::{
     ChromeInput, DestructiveTarget, RenameTarget, ShellInput, ShellSurface, ViewerInput,
 };
 use lattice_input_events::InputEvent;
-use lattice_view_tree::{Tone, Widget};
+use lattice_view_tree::{Tone, TreeRowKind, Widget};
 
 use super::{Harness, chrome, ready};
 use crate::fixtures::{
@@ -502,13 +502,40 @@ fn escape_closes_context_menu_and_restores_focus_from_focused_terminal() {
     }
 }
 
+fn files_tree_row(idx: usize) -> lattice_view_tree::ViewNode {
+    let (label, depth, kind, selected, dirty) = match idx {
+        0 => (
+            "src".to_owned(),
+            0,
+            TreeRowKind::Dir { expanded: true },
+            false,
+            false,
+        ),
+        1 => ("lib.rs".to_owned(), 1, TreeRowKind::File, true, true),
+        2 => ("link".to_owned(), 1, TreeRowKind::Symlink, false, false),
+        _ => (format!("file-{idx}.rs"), 0, TreeRowKind::File, false, false),
+    };
+    node(
+        &format!("files.row.{idx}"),
+        Some("files.list"),
+        Widget::TreeRow {
+            label,
+            depth,
+            kind,
+            selected,
+            dirty,
+            enabled: true,
+        },
+    )
+}
+
 fn files_tools_fixture(row_count: usize) -> Fixture {
     let mut nodes = vec![
         node("root", None, Widget::Column { gap: 2, grow: true }),
         node(
             "@ext/tools",
             Some("root"),
-            Widget::Column { gap: 1, grow: true },
+            Widget::Column { gap: 0, grow: true },
         ),
         node(
             "files.header",
@@ -535,28 +562,19 @@ fn files_tools_fixture(row_count: usize) -> Fixture {
             "files.refresh",
             Some("files.header"),
             Widget::Button {
-                label: "Refresh".to_owned(),
+                label: "↻".to_owned(),
                 enabled: true,
             },
         ),
         node(
             "files.list",
             Some("@ext/tools"),
-            Widget::Column { gap: 1, grow: true },
+            Widget::Column { gap: 0, grow: true },
         ),
     ];
-    for idx in 0..row_count {
-        nodes.push(node(
-            &format!("files.row.{idx}"),
-            Some("files.list"),
-            Widget::Button {
-                label: format!("· file-{idx}.rs"),
-                enabled: true,
-            },
-        ));
-    }
+    nodes.extend((0..row_count).map(files_tree_row));
     let mut fixture = Fixture::new(&[(0, Some("running"))]);
-    fixture.tree(0, nodes);
+    fixture.v1_tree(0, nodes);
     fixture
 }
 
@@ -571,30 +589,48 @@ fn tools_panel_pins_header_bounds_scrolling_list_and_uses_compact_rows() {
     let row0_bounds = harness
         .cx
         .debug_bounds("tools:files.row.0")
-        .expect("first file row renders");
+        .expect("first tree row renders");
+    let row0_label = harness
+        .cx
+        .debug_bounds("tools:files.row.0:label")
+        .expect("first tree row label renders");
+    let row1_label = harness
+        .cx
+        .debug_bounds("tools:files.row.1:label")
+        .expect("nested tree row label renders");
     assert_eq!(
         refresh_bounds.size.height,
-        gpui::px(crate::tokens::row::ROW_SM),
-        "case=refresh-keeps-row-sm"
+        gpui::px(crate::tokens::row::ROW_XS),
+        "case=refresh-uses-row-xs"
+    );
+    assert_eq!(
+        refresh_bounds.size.width,
+        gpui::px(crate::tokens::row::ROW_XS),
+        "case=refresh-is-square"
     );
     assert_eq!(
         row0_bounds.size.height,
         gpui::px(crate::tokens::row::ROW_XS),
-        "case=file-row-uses-row-xs"
+        "case=tree-row-uses-row-xs"
     );
     assert!(
         row0_bounds.origin.y > refresh_bounds.bottom(),
         "case=header-pinned-above-list: refresh={refresh_bounds:?} row0={row0_bounds:?}"
     );
+    assert_eq!(
+        row1_label.origin.x - row0_label.origin.x,
+        gpui::px(crate::tokens::space::SP_3),
+        "case=nested-depth-indents-by-sp-3: row0={row0_label:?} row1={row1_label:?}"
+    );
 
     harness.drain();
-    harness.click("tools:files.row.0");
+    harness.click("tools:files.row.1");
     assert_eq!(
         harness.drain(),
         [ShellInput::Viewer(ViewerInput::new(
             iid(0),
             ShellSurface::Tools,
-            "files.row.0",
+            "files.row.1",
             InputEvent::Press,
         ))]
     );
