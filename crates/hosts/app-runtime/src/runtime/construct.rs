@@ -135,6 +135,7 @@ impl<S: PackageStore> WorkerRuntime<S> {
             proc_close_retry: RetryState::new(),
             subscription_retry: RetryState::new(),
             prune_retry: RetryState::new(),
+            next_ticks: BTreeMap::new(),
         })
     }
 

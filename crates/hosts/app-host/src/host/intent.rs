@@ -107,7 +107,7 @@ impl AppHost {
         Some(message.map_or(IntentResult::Ok, IntentResult::Error))
     }
 
-    fn decode_intent_state(&mut self, iid: &str, state_bytes: &[u8]) -> Option<Node> {
+    pub(super) fn decode_intent_state(&mut self, iid: &str, state_bytes: &[u8]) -> Option<Node> {
         let registry = self
             .instances
             .get(iid)
@@ -122,36 +122,24 @@ impl AppHost {
         }
     }
 
-    fn state_changed(&self, iid: &str, state_bytes: &[u8]) -> Option<bool> {
+    pub(super) fn state_changed(&self, iid: &str, state_bytes: &[u8]) -> Option<bool> {
         self.instances
             .get(iid)
             .map(|slot| slot.committed_state != state_bytes)
     }
 
-    fn commit_changed_intent_state(&mut self, iid: &str, node: Node, state_bytes: &[u8]) -> bool {
+    pub(super) fn commit_changed_intent_state(
+        &mut self,
+        iid: &str,
+        node: Node,
+        state_bytes: &[u8],
+    ) -> bool {
         let Some(registry) = self.instance_registry(iid) else {
             self.abort_intent_boundary(iid);
             return false;
         };
-        let delta = match self
-            .instances
-            .get_mut(iid)
-            .and_then(|slot| slot.runner.as_mut())
-            .map(|runner| runner.state_delta())
-        {
-            Some(Ok(bytes)) => bytes,
-            Some(Err(error)) => {
-                let charge = error.failure_class().is_some();
-                self.host_error = Some(AppHostError::Runner(error));
-                if charge {
-                    self.fail_instance(iid, true);
-                } else {
-                    self.abort_intent_boundary(iid);
-                    self.fail_instance(iid, false);
-                }
-                return false;
-            }
-            None => return false,
+        let Some(delta) = self.read_intent_delta(iid) else {
+            return false;
         };
         let committed = self
             .instances
@@ -183,5 +171,28 @@ impl AppHost {
             slot.committed_state = state_bytes.to_vec();
         }
         true
+    }
+
+    fn read_intent_delta(&mut self, iid: &str) -> Option<Vec<u8>> {
+        match self
+            .instances
+            .get_mut(iid)
+            .and_then(|slot| slot.runner.as_mut())
+            .map(|runner| runner.state_delta())
+        {
+            Some(Ok(bytes)) => Some(bytes),
+            Some(Err(error)) => {
+                let charge = error.failure_class().is_some();
+                self.host_error = Some(AppHostError::Runner(error));
+                if charge {
+                    self.fail_instance(iid, true);
+                } else {
+                    self.abort_intent_boundary(iid);
+                    self.fail_instance(iid, false);
+                }
+                None
+            }
+            None => None,
+        }
     }
 }

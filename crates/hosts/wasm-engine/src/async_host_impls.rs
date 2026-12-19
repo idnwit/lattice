@@ -213,3 +213,4 @@ fn check_net_read_bound(max_bytes: u64) -> Result<usize, wit::NetError> {
 mod fs;
 mod net;
 mod process;
+pub(crate) mod timer;

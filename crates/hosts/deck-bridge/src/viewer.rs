@@ -1,6 +1,6 @@
 use lattice_wasm_engine::{
     CompiledViewer, ViewerInstance, ViewerInstanceV1_1, ViewerInstanceV1_2, ViewerInstanceV1_3,
-    WasmEngineError,
+    ViewerInstanceV1_4, WasmEngineError,
 };
 use lattice_wasm_runtime::{Action, RenderEnv};
 
@@ -181,6 +181,45 @@ impl ViewerDriver for ViewerInstanceV1_3 {
 
     fn replace_settings_snapshot(&mut self, snapshot: Vec<u8>) -> bool {
         ViewerInstanceV1_3::replace_settings_snapshot(self, snapshot)
+    }
+}
+
+impl ViewerDriver for ViewerInstanceV1_4 {
+    fn load(&mut self, state: &[u8]) -> Result<(), WasmEngineError> {
+        ViewerInstanceV1_4::load(self, state)
+    }
+
+    fn render(&mut self, env: &RenderEnv) -> Result<Vec<u8>, WasmEngineError> {
+        ViewerInstanceV1_4::render(self, env)
+    }
+
+    fn handle(&mut self, event: &[u8]) -> Result<Vec<Action>, WasmEngineError> {
+        ViewerInstanceV1_4::handle(self, event)
+    }
+
+    fn is_dead(&self) -> bool {
+        ViewerInstanceV1_4::is_dead(self)
+    }
+
+    fn settings_changed(&mut self) -> Result<(), WasmEngineError> {
+        ViewerInstanceV1_4::settings_changed(self)
+    }
+
+    fn pending_query(&self) -> Option<(String, Vec<u8>)> {
+        ViewerInstanceV1_4::pending_query(self)
+            .map(|(method, payload)| (method.to_owned(), payload.to_vec()))
+    }
+
+    fn query_result(
+        &mut self,
+        method: &str,
+        response: Option<&[u8]>,
+    ) -> Result<(), WasmEngineError> {
+        ViewerInstanceV1_4::query_result(self, method, response)
+    }
+
+    fn replace_settings_snapshot(&mut self, snapshot: Vec<u8>) -> bool {
+        ViewerInstanceV1_4::replace_settings_snapshot(self, snapshot)
     }
 }
 

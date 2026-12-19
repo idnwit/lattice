@@ -1,6 +1,6 @@
 //! Public export invocation methods of one live 1.3 async runner.
 
-use super::invoke::convert_process_event;
+use super::invoke::{convert_process_event, convert_process_event_v1_4};
 use super::*;
 
 impl AsyncRunnerInstance {
@@ -36,8 +36,13 @@ impl AsyncRunnerInstance {
         let result = self
             .invoke(
                 CallKind::Runner(RunnerExport::Init),
-                move |bindings, accessor| {
-                    Box::pin(async move { bindings.call_init(accessor, bytes).await })
+                move |bindings, accessor| match bindings {
+                    RunnerBindings::V1_3(b) => {
+                        Box::pin(async move { b.call_init(accessor, bytes).await })
+                    }
+                    RunnerBindings::V1_4(b) => {
+                        Box::pin(async move { b.call_init(accessor, bytes).await })
+                    }
                 },
             )
             .await;
@@ -59,8 +64,13 @@ impl AsyncRunnerInstance {
         let result = self
             .invoke(
                 CallKind::Runner(RunnerExport::Init),
-                move |bindings, accessor| {
-                    Box::pin(async move { bindings.call_init(accessor, bytes).await })
+                move |bindings, accessor| match bindings {
+                    RunnerBindings::V1_3(b) => {
+                        Box::pin(async move { b.call_init(accessor, bytes).await })
+                    }
+                    RunnerBindings::V1_4(b) => {
+                        Box::pin(async move { b.call_init(accessor, bytes).await })
+                    }
                 },
             )
             .await;
@@ -80,15 +90,20 @@ impl AsyncRunnerInstance {
         let result = self
             .invoke(
                 CallKind::Runner(RunnerExport::Load),
-                move |bindings, accessor| {
-                    Box::pin(async move { bindings.call_load(accessor, bytes).await })
+                move |bindings, accessor| match bindings {
+                    RunnerBindings::V1_3(b) => {
+                        Box::pin(async move { b.call_load(accessor, bytes).await })
+                    }
+                    RunnerBindings::V1_4(b) => {
+                        Box::pin(async move { b.call_load(accessor, bytes).await })
+                    }
                 },
             )
             .await;
         self.complete_unit(RunnerExport::Load, result)
     }
 
-    /// Invokes 1.3.0 `intent` with the final action segment and payload.
+    /// Invokes 1.3.0/1.4.0 `intent` with the final action segment and payload.
     ///
     /// # Errors
     ///
@@ -103,15 +118,50 @@ impl AsyncRunnerInstance {
         let result = self
             .invoke(
                 CallKind::Runner(RunnerExport::Intent),
-                move |bindings, accessor| {
-                    Box::pin(async move { bindings.call_intent(accessor, method, payload).await })
+                move |bindings, accessor| match bindings {
+                    RunnerBindings::V1_3(b) => {
+                        Box::pin(async move { b.call_intent(accessor, method, payload).await })
+                    }
+                    RunnerBindings::V1_4(b) => {
+                        Box::pin(async move { b.call_intent(accessor, method, payload).await })
+                    }
                 },
             )
             .await;
         self.complete_unit(RunnerExport::Intent, result)
     }
 
-    /// Invokes 1.3.0 `state` and returns complete state bytes.
+    /// Invokes 1.4.0 periodic `tick` export (WA-52, WA-53, WR-98).
+    ///
+    /// # Errors
+    ///
+    /// [`WasmEngineError::WrongWorld`] when called on a 1.3.0 runner, or
+    /// contract, app-error, trap, or invalid-encoding failure.
+    pub async fn tick(&mut self) -> Result<(), WasmEngineError> {
+        self.check_alive()?;
+        if !matches!(self.bindings, RunnerBindings::V1_4(_)) {
+            return Err(WasmEngineError::WrongWorld {
+                world: "runner",
+                detail: "tick export requires lattice:app@1.4.0".to_owned(),
+            });
+        }
+        self.order.begin(RunnerExport::Tick)?;
+        self.begin_process_transaction(ProcessTransactionMode::Live);
+        let result = self
+            .invoke(
+                CallKind::Runner(RunnerExport::Tick),
+                |bindings, accessor| match bindings {
+                    RunnerBindings::V1_4(b) => Box::pin(async move { b.call_tick(accessor).await }),
+                    RunnerBindings::V1_3(_) => {
+                        Box::pin(async move { Err(wasmtime::Error::msg("tick requires 1.4.0")) })
+                    }
+                },
+            )
+            .await;
+        self.complete_unit(RunnerExport::Tick, result)
+    }
+
+    /// Invokes 1.3.0/1.4.0 `state` and returns complete state bytes.
     ///
     /// # Errors
     ///
@@ -122,7 +172,14 @@ impl AsyncRunnerInstance {
         let result = self
             .invoke(
                 CallKind::Runner(RunnerExport::State),
-                |bindings, accessor| Box::pin(async move { bindings.call_state(accessor).await }),
+                |bindings, accessor| match bindings {
+                    RunnerBindings::V1_3(b) => {
+                        Box::pin(async move { b.call_state(accessor).await })
+                    }
+                    RunnerBindings::V1_4(b) => {
+                        Box::pin(async move { b.call_state(accessor).await })
+                    }
+                },
             )
             .await;
         match result {
@@ -140,7 +197,7 @@ impl AsyncRunnerInstance {
         }
     }
 
-    /// Invokes 1.3.0 `state-delta` after the post-transaction `state`.
+    /// Invokes 1.3.0/1.4.0 `state-delta` after the post-transaction `state`.
     ///
     /// # Errors
     ///
@@ -151,8 +208,13 @@ impl AsyncRunnerInstance {
         let result = self
             .invoke(
                 CallKind::Runner(RunnerExport::StateDelta),
-                |bindings, accessor| {
-                    Box::pin(async move { bindings.call_state_delta(accessor).await })
+                |bindings, accessor| match bindings {
+                    RunnerBindings::V1_3(b) => {
+                        Box::pin(async move { b.call_state_delta(accessor).await })
+                    }
+                    RunnerBindings::V1_4(b) => {
+                        Box::pin(async move { b.call_state_delta(accessor).await })
+                    }
                 },
             )
             .await;
@@ -169,7 +231,7 @@ impl AsyncRunnerInstance {
         }
     }
 
-    /// Invokes 1.3.0 `process-event` with a validated process event.
+    /// Invokes 1.3.0/1.4.0 `process-event` with a validated process event.
     ///
     /// # Errors
     ///
@@ -177,7 +239,6 @@ impl AsyncRunnerInstance {
     pub async fn process_event(&mut self, event: &ProcessEvent) -> Result<(), WasmEngineError> {
         self.check_alive()?;
         validate_process_event(event)?;
-        let event = convert_process_event(event);
         let replay =
             self.order.replay_enabled() && self.order.stage() == RunnerStage::StartExportSucceeded;
         self.order.begin(RunnerExport::ProcessEvent)?;
@@ -189,18 +250,26 @@ impl AsyncRunnerInstance {
             };
             self.begin_process_transaction(mode);
         }
+        let event = event.clone();
         let result = self
             .invoke(
                 CallKind::Runner(RunnerExport::ProcessEvent),
-                move |bindings, accessor| {
-                    Box::pin(async move { bindings.call_process_event(accessor, event).await })
+                move |bindings, accessor| match bindings {
+                    RunnerBindings::V1_3(b) => {
+                        let converted = convert_process_event(&event);
+                        Box::pin(async move { b.call_process_event(accessor, converted).await })
+                    }
+                    RunnerBindings::V1_4(b) => {
+                        let converted = convert_process_event_v1_4(&event);
+                        Box::pin(async move { b.call_process_event(accessor, converted).await })
+                    }
                 },
             )
             .await;
         self.complete_unit(RunnerExport::ProcessEvent, result)
     }
 
-    /// Invokes 1.3.0 read-only `query` with the final action segment.
+    /// Invokes 1.3.0/1.4.0 read-only `query` with the final action segment.
     ///
     /// # Errors
     ///
@@ -219,8 +288,13 @@ impl AsyncRunnerInstance {
         let result = self
             .invoke(
                 CallKind::Runner(RunnerExport::Query),
-                move |bindings, accessor| {
-                    Box::pin(async move { bindings.call_query(accessor, method, payload).await })
+                move |bindings, accessor| match bindings {
+                    RunnerBindings::V1_3(b) => {
+                        Box::pin(async move { b.call_query(accessor, method, payload).await })
+                    }
+                    RunnerBindings::V1_4(b) => {
+                        Box::pin(async move { b.call_query(accessor, method, payload).await })
+                    }
                 },
             )
             .await;

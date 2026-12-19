@@ -55,6 +55,7 @@ impl AsyncHostState {
             crate::store::CallKind::Runner(
                 runtime::RunnerExport::Init
                 | runtime::RunnerExport::Intent
+                | runtime::RunnerExport::Tick
                 | runtime::RunnerExport::ProcessEvent,
             ) => {
                 self.has_process_transaction(crate::host::ProcessTransactionMode::Live)
@@ -72,7 +73,7 @@ impl AsyncHostState {
         }
     }
 
-    fn host_process_spawn(
+    pub(crate) fn host_process_spawn(
         &mut self,
         template: &str,
         size: runtime::Size,
@@ -86,7 +87,7 @@ impl AsyncHostState {
             .spawn(template, size)
     }
 
-    fn host_process_write(
+    pub(crate) fn host_process_write(
         &mut self,
         proc: runtime::ProcRef,
         bytes: &[u8],
@@ -100,7 +101,7 @@ impl AsyncHostState {
             .write(proc, bytes)
     }
 
-    fn host_process_resize(
+    pub(crate) fn host_process_resize(
         &mut self,
         proc: runtime::ProcRef,
         size: runtime::Size,
@@ -114,7 +115,7 @@ impl AsyncHostState {
             .resize(proc, size)
     }
 
-    fn host_process_signal(
+    pub(crate) fn host_process_signal(
         &mut self,
         proc: runtime::ProcRef,
         signal: runtime::Signal,
@@ -128,7 +129,7 @@ impl AsyncHostState {
             .signal(proc, signal)
     }
 
-    fn host_process_finish(&mut self) -> Result<(), runtime::ProcessError> {
+    pub(crate) fn host_process_finish(&mut self) -> Result<(), runtime::ProcessError> {
         if let Some(error) = self.process_denied() {
             return Err(error);
         }

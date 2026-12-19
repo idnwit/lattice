@@ -283,3 +283,38 @@ pub(super) fn is_unit_net_error_result(ty: &Type) -> bool {
         _ => false,
     }
 }
+
+pub(super) fn timer_import_signature(name: &str, func: &ComponentFunc) -> bool {
+    let params = func.params().collect::<Vec<_>>();
+    let results = func.results().collect::<Vec<_>>();
+    match name {
+        "sleep" => {
+            func.async_()
+                && exact_params(&params, &[("duration-ms", is_u64)])
+                && exact_results(&results, &[is_unit_timer_error_result])
+        }
+        "now-monotonic-ms" | "now-wall-ms" => {
+            !func.async_() && params.is_empty() && exact_results(&results, &[is_u64])
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn is_timer_error(ty: &Type) -> bool {
+    match ty {
+        Type::Enum(enumeration) => {
+            let names: Vec<&str> = enumeration.names().collect();
+            names == ["denied", "invalid-duration", "limit-reached"]
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn is_unit_timer_error_result(ty: &Type) -> bool {
+    match ty {
+        Type::Result(result) => {
+            result.ok().is_none() && result.err().is_some_and(|error| is_timer_error(&error))
+        }
+        _ => false,
+    }
+}

@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use lattice_wasm_runtime::{
     DirListing, FsEntry, FsError, NetError, NetTarget, OpenMode, RelPath, RemoveMode, SeekWhence,
+    TimerError, TimerGrant, TimerPort,
 };
 
 use crate::host::ProcessHost;
@@ -223,6 +224,8 @@ pub(crate) struct AsyncHostPorts {
     pub(crate) process: Option<Box<dyn ProcessHost>>,
     pub(crate) fs: Option<Arc<dyn AsyncFsHost>>,
     pub(crate) net: Option<Arc<dyn AsyncNetHost>>,
+    pub(crate) timer: Option<Arc<dyn TimerPort>>,
+    pub(crate) timer_grant: Option<TimerGrant>,
 }
 
 /// Fail-closed filesystem host that refuses every operation with `denied`.
@@ -293,5 +296,27 @@ impl AsyncNetHost for UnavailableAsyncNetHost {
         _port: u16,
     ) -> BoxFuture<'_, Result<Box<dyn AsyncTcpStream>, NetError>> {
         Box::pin(async { Err(NetError::Denied) })
+    }
+}
+
+/// Fail-closed timer host that refuses sleeps with `denied` and reports `0`
+/// for clock reads.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct UnavailableTimerPort;
+
+impl TimerPort for UnavailableTimerPort {
+    fn now_monotonic_ms(&self) -> u64 {
+        0
+    }
+
+    fn now_wall_ms(&self) -> u64 {
+        0
+    }
+
+    fn sleep(
+        &self,
+        _duration_ms: u64,
+    ) -> Pin<Box<dyn Future<Output = Result<(), TimerError>> + Send + '_>> {
+        Box::pin(async { Err(TimerError::Denied) })
     }
 }

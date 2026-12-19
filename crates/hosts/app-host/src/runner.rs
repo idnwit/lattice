@@ -29,6 +29,12 @@ pub trait RunnerDriver {
     fn load(&mut self, state: &[u8]) -> Result<(), WasmEngineError>;
     /// Invokes runner `intent` with the final action segment and payload.
     fn intent(&mut self, method: &str, payload: &[u8]) -> Result<(), WasmEngineError>;
+    /// Invokes 1.4.0 periodic runner `tick` export (WA-52, WR-98).
+    ///
+    /// Pre-1.4.0 drivers have no `tick` export and fail this default.
+    fn tick(&mut self) -> Result<(), WasmEngineError> {
+        Err(WasmEngineError::Engine)
+    }
     /// Invokes runner `state` and returns complete state bytes.
     fn state(&mut self) -> Result<Vec<u8>, WasmEngineError>;
     /// Invokes runner `init` in journal replay mode (WH-58).
@@ -66,6 +72,16 @@ pub trait RunnerDriver {
     /// ordering boundary through [`RunnerDriver::finish_intent_transaction`].
     fn abort_intent_transaction(&mut self) -> Result<(), WasmEngineError> {
         self.finish_intent_transaction()
+    }
+    /// Closes a successful 1.4.0 `tick` ordering boundary and commits any
+    /// pending process transaction effects (WR-98).
+    fn finish_tick_transaction(&mut self) -> Result<(), WasmEngineError> {
+        self.finish_intent_transaction()
+    }
+    /// Closes a failed 1.4.0 `tick` ordering boundary and discards effects
+    /// (WR-98).
+    fn abort_tick_transaction(&mut self) -> Result<(), WasmEngineError> {
+        self.abort_intent_transaction()
     }
     /// Closes the successful process-event ordering boundary and commits any
     /// pending 1.1.0 process transaction effects (WH-55).

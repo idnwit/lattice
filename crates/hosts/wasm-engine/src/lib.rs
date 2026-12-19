@@ -3,6 +3,7 @@
 mod async_engine;
 pub mod async_host;
 mod async_host_impls;
+mod async_host_impls_v1_4;
 mod async_runner;
 mod async_store;
 mod bindings;
@@ -13,11 +14,13 @@ mod host;
 mod host_impls;
 mod host_impls_v1_2;
 mod host_impls_v1_3;
+mod host_impls_v1_4;
 mod inspect;
 mod inspect_types;
 mod inspect_v1_1;
 mod inspect_v1_2;
 mod inspect_v1_3;
+mod inspect_v1_4;
 mod limits;
 mod runner;
 mod runner_v1_1;
@@ -29,11 +32,12 @@ mod viewer;
 mod viewer_v1_1;
 mod viewer_v1_2;
 mod viewer_v1_3;
+mod viewer_v1_4;
 
 pub use async_engine::AsyncWasmEngine;
 pub use async_host::{
     AsyncFsFile, AsyncFsHost, AsyncNetHost, AsyncTcpStream, BoxFuture, FsScopePath, RawFsProvider,
-    RawNetProvider, UnavailableAsyncFsHost, UnavailableAsyncNetHost,
+    RawNetProvider, UnavailableAsyncFsHost, UnavailableAsyncNetHost, UnavailableTimerPort,
 };
 pub use async_runner::{AsyncRunnerGrants, AsyncRunnerInstance, CompiledAsyncRunner};
 pub use engine::WasmEngine;
@@ -50,3 +54,4 @@ pub use viewer::{CompiledViewer, ViewerInstance};
 pub use viewer_v1_1::{CompiledViewerV1_1, ViewerInstanceV1_1};
 pub use viewer_v1_2::{CompiledViewerV1_2, ViewerInstanceV1_2};
 pub use viewer_v1_3::{CompiledViewerV1_3, ViewerInstanceV1_3};
+pub use viewer_v1_4::{CompiledViewerV1_4, ViewerInstanceV1_4};

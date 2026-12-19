@@ -1,11 +1,12 @@
 //! Async runner per-instance store data and limits.
 
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 use wasmtime::Store;
 use wasmtime::component::ResourceTable;
 
-use lattice_wasm_runtime::{MAX_OPEN_HANDLES, ProcessError, RunnerExport};
+use lattice_wasm_runtime::{ExportStage, MAX_OPEN_HANDLES, ProcessError, TimerGrant, TimerPort};
 
 use crate::async_host::{AsyncFsHost, AsyncHostPorts, AsyncNetHost};
 use crate::error::WasmEngineError;
@@ -20,50 +21,47 @@ pub(crate) struct AsyncHostState {
     pub(crate) process_host: Option<Box<dyn ProcessHost>>,
     pub(crate) fs_host: Option<Arc<dyn AsyncFsHost>>,
     pub(crate) net_host: Option<Arc<dyn AsyncNetHost>>,
+    pub(crate) timer_host: Option<Arc<dyn TimerPort>>,
+    pub(crate) timer_grant: Option<TimerGrant>,
+    pub(crate) sleep_done_tx: SyncSender<()>,
+    pub(crate) sleep_done_rx: Receiver<()>,
     pub(crate) table: ResourceTable,
     pub(crate) call_kind: CallKind,
     pub(crate) process_tx: Option<crate::host::ProcessTransactionMode>,
 }
 
 impl AsyncHostState {
+    /// Active [`ExportStage`] for capability gating (WR-76).
+    pub(crate) fn export_stage(&self) -> ExportStage {
+        match self.call_kind {
+            CallKind::Runner(export) => ExportStage::from_runner_export(Some(export)),
+            _ => ExportStage::Idle,
+        }
+    }
+
     /// Whether the current export stage permits filesystem reads.
     pub(crate) fn fs_read_allowed(&self) -> bool {
-        matches!(
-            self.call_kind,
-            CallKind::Runner(
-                RunnerExport::Init
-                    | RunnerExport::Load
-                    | RunnerExport::Intent
-                    | RunnerExport::ProcessEvent
-                    | RunnerExport::Query
-            )
-        )
+        self.export_stage().allows_fs_read()
     }
 
     /// Whether the current export stage permits filesystem mutations.
     pub(crate) fn fs_write_allowed(&self) -> bool {
-        matches!(
-            self.call_kind,
-            CallKind::Runner(
-                RunnerExport::Init
-                    | RunnerExport::Load
-                    | RunnerExport::Intent
-                    | RunnerExport::ProcessEvent
-            )
-        )
+        self.export_stage().allows_fs_write()
     }
 
     /// Whether the current export stage permits network calls.
     pub(crate) fn net_allowed(&self) -> bool {
-        matches!(
-            self.call_kind,
-            CallKind::Runner(
-                RunnerExport::Init
-                    | RunnerExport::Load
-                    | RunnerExport::Intent
-                    | RunnerExport::ProcessEvent
-            )
-        )
+        self.export_stage().allows_net()
+    }
+
+    /// Releases active sleep slots whose [`ActiveSleepGuard`] dropped since
+    /// the last check (TIMER-11).
+    pub(crate) fn drain_finished_sleeps(&mut self) {
+        while self.sleep_done_rx.try_recv().is_ok() {
+            if let Some(grant) = self.timer_grant.as_mut() {
+                grant.finish_sleep();
+            }
+        }
     }
 
     /// Starts one host process transaction for the export about to run.
@@ -116,6 +114,9 @@ impl AsyncHostState {
 
 impl Drop for AsyncHostState {
     fn drop(&mut self) {
+        if let Some(grant) = self.timer_grant.as_mut() {
+            grant.revoke();
+        }
         self.abort_process_transaction();
     }
 }
@@ -140,6 +141,14 @@ pub(crate) fn new_async_store(
 ) -> Result<Store<AsyncHostState>, WasmEngineError> {
     let mut table = ResourceTable::with_capacity(MAX_OPEN_HANDLES);
     table.set_max_capacity(MAX_OPEN_HANDLES);
+    let cap = ports
+        .timer_grant
+        .as_ref()
+        .map_or(1, |grant| {
+            usize::try_from(grant.policy().max_active()).unwrap_or(16)
+        })
+        .max(1);
+    let (sleep_done_tx, sleep_done_rx) = sync_channel(cap);
     let mut store = Store::new(
         engine,
         AsyncHostState {
@@ -147,6 +156,10 @@ pub(crate) fn new_async_store(
             process_host: ports.process,
             fs_host: ports.fs,
             net_host: ports.net,
+            timer_host: ports.timer,
+            timer_grant: ports.timer_grant,
+            sleep_done_tx,
+            sleep_done_rx,
             table,
             call_kind: CallKind::Idle,
             process_tx: None,
