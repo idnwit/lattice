@@ -2,7 +2,7 @@
 name = "lattice-deck"
 description = "GPUI deck composition root running the WASM demo app against its paired worker over lattice-node"
 readme = "README.md"
-version = "0.1.0"
+version = "0.2.0"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
