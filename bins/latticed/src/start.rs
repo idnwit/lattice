@@ -147,6 +147,14 @@ fn open_runtime(data_dir: &Path, config: &Config) -> Result<Runtime, DaemonError
             registry: lattice_files_package::files_registry,
         },
     );
+    // R9/1.4: the built-in worker stats app's state schema.
+    runtime.register_schema(
+        lattice_stats_package::APP_ID,
+        StateSchema {
+            schema_version: lattice_stats_package::SCHEMA_VERSION,
+            registry: lattice_stats_package::stats_registry,
+        },
+    );
     runtime
         .with_projects(projects, crate::folders::probe(), roots)
         .map_err(runtime_error)

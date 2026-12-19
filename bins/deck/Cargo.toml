@@ -24,6 +24,7 @@ lattice-deck-model.workspace = true
 lattice-deck-session.workspace = true
 lattice-demo-package.workspace = true
 lattice-files-package.workspace = true
+lattice-stats-package.workspace = true
 lattice-link-contract.workspace = true
 lattice-log.workspace = true
 lattice-node.workspace = true

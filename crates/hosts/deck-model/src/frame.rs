@@ -35,6 +35,38 @@ impl TitleBarFrame {
     }
 }
 
+/// Latest host CPU and memory utilization reported by `dev.lattice.stats`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WorkerTelemetry {
+    cpu_bp: Option<u16>,
+    mem_bp: Option<u16>,
+}
+
+impl WorkerTelemetry {
+    /// Telemetry with no readings yet (rendered as `—`, never `0%`).
+    pub const fn empty() -> Self {
+        Self {
+            cpu_bp: None,
+            mem_bp: None,
+        }
+    }
+
+    /// Constructs telemetry with basis-point values (`0..=10000`).
+    pub const fn new(cpu_bp: Option<u16>, mem_bp: Option<u16>) -> Self {
+        Self { cpu_bp, mem_bp }
+    }
+
+    /// Mean CPU busy share in hundredths of a percent (`0..=10000`).
+    pub const fn cpu_bp(self) -> Option<u16> {
+        self.cpu_bp
+    }
+
+    /// Memory used share (`used / total`) in hundredths of a percent (`0..=10000`).
+    pub const fn mem_bp(self) -> Option<u16> {
+        self.mem_bp
+    }
+}
+
 /// One worker-rail entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkerRailEntry {
@@ -42,15 +74,23 @@ pub struct WorkerRailEntry {
     title: String,
     link: LinkState,
     active: bool,
+    telemetry: WorkerTelemetry,
 }
 
 impl WorkerRailEntry {
-    pub(crate) fn new(id: WorkerId, title: String, link: LinkState, active: bool) -> Self {
+    pub(crate) fn new(
+        id: WorkerId,
+        title: String,
+        link: LinkState,
+        active: bool,
+        telemetry: WorkerTelemetry,
+    ) -> Self {
         Self {
             id,
             title,
             link,
             active,
+            telemetry,
         }
     }
 
@@ -72,6 +112,11 @@ impl WorkerRailEntry {
     /// Whether this is the active worker.
     pub fn active(&self) -> bool {
         self.active
+    }
+
+    /// Latest CPU and memory telemetry from `dev.lattice.stats`.
+    pub fn telemetry(&self) -> WorkerTelemetry {
+        self.telemetry
     }
 }
 

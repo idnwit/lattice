@@ -1,0 +1,18 @@
+[package]
+name = "lattice-stats-common"
+description = "Pure /proc parsers, history sampling, and view logic for the built-in worker stats app"
+readme = "README.md"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+lattice-metrics.workspace = true
+lattice-sync-state.workspace = true
+lattice-view-tree.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

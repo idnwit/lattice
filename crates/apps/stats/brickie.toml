@@ -1,0 +1,68 @@
+exports = ["package", "common"]
+[[brick]]
+name = "common"
+members = ["path:common/"]
+desc = "Pure /proc parsers, history sampling, and view logic for dev.lattice.stats"
+
+[[brick]]
+name = "runner"
+members = ["path:runner/"]
+desc = "WASM runner world guest for the built-in worker stats app"
+
+[[brick]]
+name = "viewer"
+members = ["path:viewer/"]
+desc = "WASM viewer world guest for the built-in worker stats app"
+
+[[brick]]
+name = "package"
+members = ["path:package/"]
+desc = "Committed worker stats components, manifest, and canonical package"
+
+[[rule]]
+from = "runner"
+to = "common"
+kinds = ["uses"]
+reason = "runner guest delegates /proc sampling to pure common logic"
+
+[[rule]]
+from = "viewer"
+to = "common"
+kinds = ["uses"]
+reason = "viewer guest delegates rendering to pure common logic"
+
+[[rule]]
+from = "package"
+to = "common"
+kinds = ["reexports"]
+reason = "package re-exports summary helpers from common"
+
+[[rule]]
+from = "package"
+to = "common"
+kinds = ["uses"]
+reason = "package reads SCHEMA_VERSION and tests check METRICS_DOMAIN_TYPE"
+
+[[link]]
+from = "runner"
+to = "common"
+kinds = ["uses"]
+reason = "runner guest calls lattice-stats-common"
+
+[[link]]
+from = "viewer"
+to = "common"
+kinds = ["uses"]
+reason = "viewer guest calls lattice-stats-common"
+
+[[link]]
+from = "package"
+to = "common"
+kinds = ["reexports"]
+reason = "package re-exports StatsSummary and summary_from_state"
+
+[[link]]
+from = "package"
+to = "common"
+kinds = ["uses"]
+reason = "package reads SCHEMA_VERSION and tests check METRICS_DOMAIN_TYPE"

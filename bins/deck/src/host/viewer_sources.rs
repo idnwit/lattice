@@ -16,6 +16,10 @@ use lattice_files_package::{
 };
 use lattice_reliable_contract::ReliableConn;
 use lattice_rpc::MethodRouter;
+use lattice_stats_package::{
+    APP_ID as STATS_APP_ID, PACKAGE_BYTES as STATS_PACKAGE_BYTES,
+    SCHEMA_VERSION as STATS_SCHEMA_VERSION, stats_registry,
+};
 use lattice_terminal_package::{
     APP_ID as TERMINAL_APP_ID, PACKAGE_BYTES as TERMINAL_PACKAGE_BYTES,
     SCHEMA_VERSION as TERMINAL_SCHEMA_VERSION, terminal_registry,
@@ -49,6 +53,15 @@ fn compile_module(
     built_in_trusted: bool,
     effects: &Arc<dyn EffectDispatcher>,
 ) -> Option<SendViewerFactory> {
+    if manifest.uses_v1_4_layout() {
+        let snapshot = SettingsSnapshot::from_defaults(manifest.settings())
+            .ok()?
+            .encode();
+        let grants = viewer_grants(manifest, built_in_trusted);
+        let viewer = async_engine.compile_viewer_v1_4(module, grants).ok()?;
+        let factory = HostedViewerFactory::new_v1_4(viewer, snapshot, Arc::clone(effects)).ok()?;
+        return Some(Arc::new(factory) as SendViewerFactory);
+    }
     if manifest.uses_v1_3_layout() {
         let snapshot = SettingsSnapshot::from_defaults(manifest.settings())
             .ok()?
@@ -110,7 +123,8 @@ where
     let demo = Package::decode(PACKAGE_BYTES)?;
     let terminal = Package::decode(TERMINAL_PACKAGE_BYTES)?;
     let files = Package::decode(FILES_PACKAGE_BYTES)?;
-    let mut embedded_packages = vec![&demo, &terminal, &files];
+    let stats = Package::decode(STATS_PACKAGE_BYTES)?;
+    let mut embedded_packages = vec![&demo, &terminal, &files, &stats];
     #[cfg(feature = "test-apps")]
     let sample = Package::decode(lattice_sample_package::PACKAGE_BYTES)?;
     #[cfg(feature = "test-apps")]
@@ -143,6 +157,13 @@ fn register_schemas(viewers: &mut ViewerPackages) {
         AppSchema {
             schema_version: FILES_SCHEMA_VERSION,
             registry: files_registry,
+        },
+    );
+    viewers.register_schema(
+        STATS_APP_ID,
+        AppSchema {
+            schema_version: STATS_SCHEMA_VERSION,
+            registry: stats_registry,
         },
     );
     #[cfg(feature = "test-apps")]

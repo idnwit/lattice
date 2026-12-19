@@ -3629,6 +3629,7 @@ dependencies = [
  "lattice-reliable-quic",
  "lattice-rpc",
  "lattice-sample-package",
+ "lattice-stats-package",
  "lattice-sync-state",
  "lattice-terminal-package",
  "lattice-view-tree",
@@ -3698,6 +3699,7 @@ dependencies = [
  "lattice-demo-package",
  "lattice-input-events",
  "lattice-link-contract",
+ "lattice-metrics",
  "lattice-reliable-contract",
  "lattice-reliable-memory",
  "lattice-rpc",
@@ -4151,6 +4153,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "lattice-stats-common"
+version = "0.1.0"
+dependencies = [
+ "lattice-metrics",
+ "lattice-sync-state",
+ "lattice-view-tree",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "lattice-stats-package"
+version = "0.1.0"
+dependencies = [
+ "lattice-app-package",
+ "lattice-app-package-build",
+ "lattice-stats-common",
+ "lattice-wasm-engine",
+]
+
+[[package]]
+name = "lattice-stats-runner"
+version = "0.1.0"
+dependencies = [
+ "lattice-app-guest",
+ "lattice-stats-common",
+]
+
+[[package]]
+name = "lattice-stats-viewer"
+version = "0.1.0"
+dependencies = [
+ "lattice-app-guest",
+ "lattice-stats-common",
+]
+
+[[package]]
 name = "lattice-sync-channel"
 version = "0.1.0"
 dependencies = [
@@ -4343,6 +4381,7 @@ dependencies = [
  "lattice-reliable-quic",
  "lattice-rpc",
  "lattice-sample-package",
+ "lattice-stats-package",
  "lattice-sync-channel",
  "lattice-sync-replica",
  "lattice-sync-state",

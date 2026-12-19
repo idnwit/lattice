@@ -159,16 +159,38 @@ fn worker_card(entry: &WorkerRailEntry) -> Stateful<Div> {
         .border_color(color::LINE)
         .rounded(px(radius::R_3))
         .child(header_row)
-        .child(telemetry_meter("cpu"))
-        .child(telemetry_meter("mem"))
+        .child(telemetry_meter("cpu", entry.telemetry().cpu_bp()))
+        .child(telemetry_meter("mem", entry.telemetry().mem_bp()))
 }
 
-fn telemetry_meter(name: &'static str) -> Div {
+fn telemetry_meter(name: &'static str, value_bp: Option<u16>) -> Div {
+    let clamped = value_bp.map(|bp| bp.min(10_000));
+    let track = div()
+        .flex_1()
+        .h(px(METER_HEIGHT))
+        .bg(color::LINE)
+        .when_some(clamped, |track, bp| {
+            let fraction = f32::from(bp) / 10_000.0;
+            let fill_selector = format!("chrome:worker-card-{name}-fill");
+            track.child(
+                div()
+                    .debug_selector(move || fill_selector.clone())
+                    .h_full()
+                    .w(gpui::relative(fraction))
+                    .bg(color::FG_MUTED),
+            )
+        });
+    let label = clamped.map_or_else(|| "—".to_owned(), format_telemetry_percent);
     hrow(space::SP_2)
         .flex_none()
         .child(meta(name))
-        .child(div().flex_1().h(px(METER_HEIGHT)).bg(color::LINE))
-        .child(meta("—"))
+        .child(track)
+        .child(meta(label))
+}
+
+fn format_telemetry_percent(bp: u16) -> String {
+    let pct = (u32::from(bp) + 50) / 100;
+    format!("{pct}%")
 }
 
 /// Confirmed project rows with their sessions, inline create status, and
