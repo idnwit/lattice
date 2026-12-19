@@ -596,6 +596,18 @@ reason = "the deck and demo worker load the demo package; tests read demo view k
 
 [[link]]
 from = "deck"
+to = "apps/stats"
+kinds = ["uses"]
+reason = "the deck and demo worker embed and register the built-in dev.lattice.stats package"
+
+[[link]]
+from = "hosts"
+to = "app-sdk/metrics"
+kinds = ["uses"]
+reason = "deck-session extracts CPU/RAM basis-point telemetry from confirmed metrics_history state"
+
+[[link]]
+from = "deck"
 to = "app-sdk/view-tree"
 kinds = ["uses"]
 scope = "test"

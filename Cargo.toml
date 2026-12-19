@@ -17,6 +17,10 @@ members = [
     "crates/apps/files/runner",
     "crates/apps/files/viewer",
     "crates/apps/files/package",
+    "crates/apps/stats/common",
+    "crates/apps/stats/runner",
+    "crates/apps/stats/viewer",
+    "crates/apps/stats/package",
     "crates/apps/terminal-grid",
     "crates/apps/terminal-emulator",
     "crates/apps/terminal/common",
@@ -134,6 +138,7 @@ lattice-input-events = { path = "crates/app-sdk/input-events" }
 lattice-workspace = { path = "crates/app-sdk/workspace" }
 lattice-demo-common = { path = "crates/apps/demo/common" }
 lattice-files-common = { path = "crates/apps/files/common" }
+lattice-stats-common = { path = "crates/apps/stats/common" }
 lattice-sync-state = { path = "crates/sync/state" }
 lattice-sync-wire = { path = "crates/sync/wire" }
 lattice-sync-owner = { path = "crates/sync/owner" }
@@ -150,6 +155,7 @@ lattice-app-host = { path = "crates/hosts/app-host" }
 lattice-deck-bridge = { path = "crates/hosts/deck-bridge" }
 lattice-demo-package = { path = "crates/apps/demo/package" }
 lattice-files-package = { path = "crates/apps/files/package" }
+lattice-stats-package = { path = "crates/apps/stats/package" }
 lattice-app-service = { path = "crates/hosts/app-service" }
 lattice-app-package = { path = "crates/app-sdk/package" }
 lattice-app-package-build = { path = "crates/app-sdk/package-build" }

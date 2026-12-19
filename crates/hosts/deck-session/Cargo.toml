@@ -14,6 +14,7 @@ lattice-app-package.workspace = true
 lattice-deck-bridge.workspace = true
 lattice-deck-model.workspace = true
 lattice-input-events.workspace = true
+lattice-metrics.workspace = true
 lattice-reliable-contract.workspace = true
 lattice-rpc.workspace = true
 lattice-sync-channel.workspace = true

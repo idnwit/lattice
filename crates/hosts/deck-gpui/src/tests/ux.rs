@@ -74,6 +74,34 @@ fn tab_add_sits_immediately_after_last_tab_and_worker_card_renders() {
         add_bounds,
         bar_bounds
     );
+    assert!(
+        !harness.rendered("chrome:worker-card-cpu-fill"),
+        "case=missing-cpu-has-no-fill"
+    );
+    assert!(
+        !harness.rendered("chrome:worker-card-mem-fill"),
+        "case=missing-mem-has-no-fill"
+    );
+}
+
+#[test]
+fn worker_card_renders_telemetry_fills_when_present() {
+    let mut fixture = ready();
+    let worker = fixture.model.shell_frame().workers()[0].id().clone();
+    fixture.model.set_worker_telemetry(
+        &worker,
+        lattice_deck_model::WorkerTelemetry::new(Some(4250), Some(7300)),
+    );
+    let mut harness = Harness::new(fixture);
+    assert!(harness.rendered(WORKER_CARD_SELECTOR));
+    assert!(
+        harness.rendered("chrome:worker-card-cpu-fill"),
+        "case=cpu-fill-rendered"
+    );
+    assert!(
+        harness.rendered("chrome:worker-card-mem-fill"),
+        "case=mem-fill-rendered"
+    );
 }
 
 #[test]

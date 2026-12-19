@@ -64,7 +64,28 @@ impl DeckModel {
             return true;
         }
         let mode_attaches = matches!(record.mode(), InstanceMode::Worker | InstanceMode::Project);
-        mode_attaches && record.phase().live() && !record.extension_points().is_empty()
+        let is_stats = record.mode() == InstanceMode::Worker && record.app() == "dev.lattice.stats";
+        mode_attaches
+            && record.phase().live()
+            && (!record.extension_points().is_empty() || is_stats)
+    }
+
+    /// Updates the latest host CPU/RAM telemetry for one worker (WSTAT-20).
+    ///
+    /// Returns `true` when the stored telemetry changed.
+    pub fn set_worker_telemetry(
+        &mut self,
+        worker: &WorkerId,
+        telemetry: crate::frame::WorkerTelemetry,
+    ) -> bool {
+        let Some(worker) = self.workers.get_mut(worker) else {
+            return false;
+        };
+        if worker.telemetry == telemetry {
+            return false;
+        }
+        worker.telemetry = telemetry;
+        true
     }
 
     /// Forgets the viewer state of one instance whose viewer the host

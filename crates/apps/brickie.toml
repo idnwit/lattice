@@ -1,4 +1,4 @@
-exports = ["demo", "sample", "terminal-grid", "terminal-emulator", "terminal", "files"]
+exports = ["demo", "sample", "terminal-grid", "terminal-emulator", "terminal", "files", "stats"]
 [[brick]]
 name = "demo"
 path = "demo"
@@ -28,6 +28,11 @@ desc = "Built-in dev.lattice.terminal app guests, shared logic, and package"
 name = "files"
 path = "files"
 desc = "Built-in dev.lattice.files app guests, shared logic, and package"
+
+[[brick]]
+name = "stats"
+path = "stats"
+desc = "Built-in dev.lattice.stats worker-mode app guests, shared logic, and package"
 
 [[rule]]
 from = "terminal-emulator"

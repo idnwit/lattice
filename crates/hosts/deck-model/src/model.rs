@@ -7,7 +7,7 @@ use crate::add_worker::AddWorkerState;
 use crate::app_picker::{AppPickerEntry, AppPickerState};
 use crate::error::DeckModelError;
 use crate::extract::{ProjectData, WorkspaceData};
-use crate::frame::{ExtensionFragment, TitleBarFrame, WorkerRailEntry};
+use crate::frame::{ExtensionFragment, TitleBarFrame, WorkerRailEntry, WorkerTelemetry};
 use crate::link::LinkState;
 use crate::notice::{InputNotice, NoticeKind};
 use crate::project_create::ProjectCreateState;
@@ -65,6 +65,8 @@ struct WorkerModel {
     active_tabs: BTreeMap<String, String>,
     /// Device-local session-create state per project id (PS-41..PS-49).
     session_creates: BTreeMap<String, SessionCreateFrame>,
+    /// Latest host CPU/RAM telemetry from `dev.lattice.stats` (WSTAT-20).
+    telemetry: WorkerTelemetry,
 }
 
 impl WorkerModel {
@@ -81,6 +83,7 @@ impl WorkerModel {
             selected_session: None,
             active_tabs: BTreeMap::new(),
             session_creates: BTreeMap::new(),
+            telemetry: WorkerTelemetry::empty(),
         }
     }
 
@@ -277,6 +280,7 @@ impl DeckModel {
                     worker.config.title().to_owned(),
                     worker.config.link().clone(),
                     self.active_worker.as_ref() == Some(worker.config.id()),
+                    worker.telemetry,
                 )
             })
             .collect();

@@ -36,7 +36,7 @@ pub use app_picker::{AppPickerDialogFrame, AppPickerEntry, AppPickerFrame, AppPi
 pub use error::{DeckInputError, DeckModelError};
 pub use frame::{
     ExtensionFragment, PlacementContent, PlacementFrame, SessionFrame, TabFrame, TitleBarFrame,
-    WorkerRailEntry, WorkspaceFrame,
+    WorkerRailEntry, WorkerTelemetry, WorkspaceFrame,
 };
 pub use input::{ChromeInput, InputRoute, ShellInput, ViewerInput};
 pub use link::{LinkMark, LinkPath, LinkState, PaneStaleness};
