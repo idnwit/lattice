@@ -10,6 +10,8 @@ extern crate self as lattice_app_guest;
 mod abi;
 #[cfg(feature = "async")]
 mod async_runner;
+#[cfg(feature = "v1_4")]
+mod async_runner_v1_4;
 mod cell;
 mod export;
 /// 1.3.0 async filesystem capability over `futures::io` traits.
@@ -33,6 +35,9 @@ mod runner_v1_2;
 /// Guest task spawning over `wit-bindgen` async-spawn.
 #[cfg(feature = "async")]
 pub mod task;
+/// 1.4.0 async timer capability over `futures-rs` traits.
+#[cfg(feature = "v1_4")]
+pub mod time;
 mod viewer;
 /// 1.1.0 viewer settings, effects, and query host calls.
 pub mod viewer_host;
@@ -41,6 +46,8 @@ mod viewer_v1_1;
 mod viewer_v1_2;
 #[cfg(feature = "async")]
 mod viewer_v1_3;
+#[cfg(feature = "v1_4")]
+mod viewer_v1_4;
 
 #[cfg(test)]
 mod tests;
@@ -75,9 +82,13 @@ pub mod __private {
     pub use crate::abi::v1_2::{runner_v1_2, viewer_v1_2};
     #[cfg(feature = "async")]
     pub use crate::abi::v1_3::{runner_v1_3, viewer_v1_3};
+    #[cfg(feature = "v1_4")]
+    pub use crate::abi::v1_4::{runner_v1_4, viewer_v1_4};
     pub use crate::abi::{runner, viewer};
     #[cfg(feature = "async")]
     pub use crate::async_runner::RunnerExportV1_3;
+    #[cfg(feature = "v1_4")]
+    pub use crate::async_runner_v1_4::RunnerExportV1_4;
     pub use crate::runner::RunnerExport;
     pub use crate::runner_v1_1::RunnerExportV1_1;
     #[cfg(feature = "v1_2")]
@@ -90,5 +101,7 @@ pub mod __private {
     pub use crate::viewer_v1_2::ViewerExportV1_2;
     #[cfg(feature = "async")]
     pub use crate::viewer_v1_3::ViewerExportV1_3;
+    #[cfg(feature = "v1_4")]
+    pub use crate::viewer_v1_4::ViewerExportV1_4;
     pub use wit_bindgen;
 }

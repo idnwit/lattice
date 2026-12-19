@@ -1,12 +1,16 @@
 //! Hard-coded capability and resource declarations of MF-32 through MF-45.
 
 use lattice_wasm_runtime::{
-    AccessMode, CapabilityResource, MAX_CAPABILITY_RESOURCES, RelPath, ResourceLevel,
-    canonicalize_fs_target, parse_net_target, validate_rel_path, validate_resource,
+    AccessMode, CapabilityResource, MAX_CAPABILITY_RESOURCES, ResourceLevel, TimerPolicy,
+    canonicalize_fs_target, parse_net_target, validate_resource,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::error::PackageError;
+
+mod legacy;
+use legacy::{RESOURCE_PROJECT_PREFIX, validate_legacy_resource};
+pub use legacy::{ResourcePrefix, canonicalize_resource};
 
 /// Legacy 1.2 read-only filesystem capability name (MF-33).
 pub(crate) const CAPABILITY_FS_READ: &str = "fs-read";
@@ -17,14 +21,17 @@ pub(crate) const CAPABILITY_FS: &str = "fs";
 /// 1.3 outbound TCP capability name.
 pub(crate) const CAPABILITY_NET: &str = "net";
 
-/// Prefix of every legacy project-scoped resource declaration (MF-34).
-const RESOURCE_PROJECT_PREFIX: &str = "project:";
+/// 1.4 async timer capability name (MF-60).
+pub(crate) const CAPABILITY_TIMER: &str = "timer";
 
-/// One validated `CapabilityDecl` record `{name, resources}` (MF-32, MF-39).
+/// One validated `CapabilityDecl` record `{name, resources}` (MF-32, MF-39) or
+/// 1.4 `timer` policy record `{name, min_interval_ms, max_active}` (MF-72).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CapabilityDecl {
     name: String,
     resources: Vec<CapabilityResource>,
+    #[serde(skip)]
+    timer_policy: Option<TimerPolicy>,
 }
 
 impl CapabilityDecl {
@@ -38,7 +45,26 @@ impl CapabilityDecl {
             return Err(PackageError::InvalidCapability);
         }
         validate_capability_resources(&name, &resources)?;
-        Ok(Self { name, resources })
+        Ok(Self {
+            name,
+            resources,
+            timer_policy: None,
+        })
+    }
+
+    /// Creates one 1.4 `timer` capability declaration (MF-61 through MF-63).
+    ///
+    /// # Errors
+    ///
+    /// [`PackageError::InvalidCapability`] when the policy bounds are invalid.
+    pub fn timer(policy: TimerPolicy) -> Result<Self, PackageError> {
+        TimerPolicy::try_new(policy.min_interval_ms(), policy.max_active())
+            .map_err(|_| PackageError::InvalidCapability)?;
+        Ok(Self {
+            name: CAPABILITY_TIMER.to_owned(),
+            resources: Vec::new(),
+            timer_policy: Some(policy),
+        })
     }
 
     /// Creates one legacy 1.2 `fs-read` declaration from authored
@@ -71,6 +97,7 @@ impl CapabilityDecl {
         Ok(Self {
             name: CAPABILITY_FS_READ.to_owned(),
             resources: structured,
+            timer_policy: None,
         })
     }
 
@@ -119,6 +146,16 @@ impl CapabilityDecl {
         self.name == CAPABILITY_FS_READ
     }
 
+    /// Whether this declaration names 1.4 `timer`.
+    pub const fn is_timer(&self) -> bool {
+        self.timer_policy.is_some()
+    }
+
+    /// The resolved timer policy when this declaration is `timer` (MF-72).
+    pub const fn timer_policy(&self) -> Option<TimerPolicy> {
+        self.timer_policy
+    }
+
     /// Legacy `project:<prefix>` strings for a `fs-read` declaration.
     pub(crate) fn legacy_fs_read_strings(&self) -> Vec<String> {
         self.resources
@@ -138,16 +175,37 @@ pub fn validate_capability_rules_for_api(
     api_minor: u64,
     capabilities: &[CapabilityDecl],
 ) -> Result<(), PackageError> {
-    if api_major == 1 && api_minor >= 3 {
+    if api_major == 1 && api_minor >= 4 {
+        capabilities.iter().try_for_each(validate_v1_4_capability)
+    } else if api_major == 1 && api_minor >= 3 {
         capabilities.iter().try_for_each(validate_v1_3_capability)
     } else {
         capabilities.iter().try_for_each(validate_v1_2_capability)
     }
 }
 
+fn validate_v1_4_capability(capability: &CapabilityDecl) -> Result<(), PackageError> {
+    if capability.name() == CAPABILITY_TIMER {
+        let Some(policy) = capability.timer_policy else {
+            return Err(PackageError::InvalidCapability);
+        };
+        if !capability.resources().is_empty() {
+            return Err(PackageError::InvalidCapability);
+        }
+        TimerPolicy::try_new(policy.min_interval_ms(), policy.max_active())
+            .map_err(|_| PackageError::InvalidCapability)?;
+        return Ok(());
+    }
+    if capability.timer_policy.is_some() {
+        return Err(PackageError::InvalidCapability);
+    }
+    validate_v1_3_capability(capability)
+}
+
 fn validate_v1_3_capability(capability: &CapabilityDecl) -> Result<(), PackageError> {
     let name = capability.name();
-    if resources_empty_or_over(capability.resources())
+    if capability.timer_policy.is_some()
+        || resources_empty_or_over(capability.resources())
         || !matches!(name, CAPABILITY_FS | CAPABILITY_NET)
     {
         return Err(PackageError::InvalidCapability);
@@ -159,7 +217,13 @@ fn validate_v1_2_capability(capability: &CapabilityDecl) -> Result<(), PackageEr
     if resources_empty_or_over(capability.resources()) || capability.name() != CAPABILITY_FS_READ {
         return Err(PackageError::InvalidCapability);
     }
-    for resource in capability.resources() {
+    validate_legacy_fs_read_resources(capability.resources())
+}
+
+fn validate_legacy_fs_read_resources(
+    resources: &[lattice_wasm_runtime::CapabilityResource],
+) -> Result<(), PackageError> {
+    for resource in resources {
         if resource.level() != ResourceLevel::Project || resource.access() != AccessMode::Read {
             return Err(PackageError::InvalidResource);
         }
@@ -174,36 +238,18 @@ fn validate_v1_2_capability(capability: &CapabilityDecl) -> Result<(), PackageEr
     Ok(())
 }
 
-/// Validates all known 1.3 capability names and resource syntax.
+/// Validates all known 1.4 capability names and resource syntax.
 ///
 /// # Errors
 ///
 /// [`PackageError::InvalidCapability`] or [`PackageError::InvalidResource`].
 pub fn validate_capability_rules(capabilities: &[CapabilityDecl]) -> Result<(), PackageError> {
     for capability in capabilities {
-        let name = capability.name();
-        if !matches!(name, CAPABILITY_FS_READ | CAPABILITY_FS | CAPABILITY_NET)
-            || resources_empty_or_over(capability.resources())
-        {
-            return Err(PackageError::InvalidCapability);
-        }
-        if name == CAPABILITY_FS_READ {
-            for resource in capability.resources() {
-                if resource.level() != ResourceLevel::Project
-                    || resource.access() != AccessMode::Read
-                {
-                    return Err(PackageError::InvalidResource);
-                }
-                validate_resource(
-                    CAPABILITY_FS_READ,
-                    resource.level(),
-                    resource.target(),
-                    resource.access(),
-                )
-                .map_err(|_| PackageError::InvalidResource)?;
-            }
-        } else {
-            validate_capability_resources(name, capability.resources())?;
+        match capability.name() {
+            CAPABILITY_TIMER => validate_v1_4_capability(capability)?,
+            CAPABILITY_FS_READ => validate_v1_2_capability(capability)?,
+            CAPABILITY_FS | CAPABILITY_NET => validate_v1_3_capability(capability)?,
+            _ => return Err(PackageError::InvalidCapability),
         }
     }
     Ok(())
@@ -264,32 +310,6 @@ pub fn validate_capability_order(capabilities: &[CapabilityDecl]) -> Result<(), 
     Ok(())
 }
 
-/// Canonicalizes one authored legacy `project:<relpath-prefix>` resource
-/// (MF-34).
-///
-/// # Errors
-///
-/// [`PackageError::InvalidResource`] for a malformed resource.
-pub fn canonicalize_resource(resource: &str) -> Result<String, PackageError> {
-    let rest = resource
-        .strip_prefix(RESOURCE_PROJECT_PREFIX)
-        .ok_or(PackageError::InvalidResource)?;
-    if rest.is_empty() || rest == "/" {
-        return Ok(RESOURCE_PROJECT_PREFIX.to_owned());
-    }
-    let prefix = rest.strip_prefix('/').unwrap_or(rest);
-    validate_rel_path(prefix).map_err(|_| PackageError::InvalidResource)?;
-    Ok(format!("{RESOURCE_PROJECT_PREFIX}{prefix}"))
-}
-
-/// Validates one canonical legacy resource string and returns it.
-fn validate_legacy_resource(resource: &str) -> Result<String, PackageError> {
-    if canonicalize_resource(resource)? != resource {
-        return Err(PackageError::InvalidResource);
-    }
-    Ok(resource.to_owned())
-}
-
 /// Canonicalizes one authored 1.3 capability target for `capability`.
 ///
 /// # Errors
@@ -309,39 +329,5 @@ pub fn canonicalize_target(
             Ok(parsed.canonical())
         }
         _ => Err(PackageError::InvalidCapability),
-    }
-}
-
-/// One parsed legacy `project:<prefix>` resource (MF-36, 1.2 only).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ResourcePrefix {
-    prefix: String,
-}
-
-impl ResourcePrefix {
-    /// Parses one authored or canonical legacy resource string.
-    ///
-    /// # Errors
-    ///
-    /// [`PackageError::InvalidResource`] for a malformed resource.
-    pub fn parse(resource: &str) -> Result<Self, PackageError> {
-        let canonical = canonicalize_resource(resource)?;
-        let prefix = canonical
-            .strip_prefix(RESOURCE_PROJECT_PREFIX)
-            .unwrap_or_default()
-            .to_owned();
-        Ok(Self { prefix })
-    }
-
-    /// Whether `path` is equal to or beneath this resource prefix (MF-36).
-    pub fn permits(&self, path: &RelPath) -> bool {
-        if self.prefix.is_empty() {
-            return true;
-        }
-        let text = path.as_str();
-        text == self.prefix
-            || text
-                .strip_prefix(&self.prefix)
-                .is_some_and(|rest| rest.starts_with('/'))
     }
 }

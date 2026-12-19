@@ -1,6 +1,6 @@
 //! The validated v1 manifest of `docs/specs/app_sdk/12-package-manifest.md`.
 
-use lattice_wasm_runtime::is_valid_app_id;
+use lattice_wasm_runtime::{TimerPolicy, is_valid_app_id};
 use lattice_workspace::IDIR_MAX_APP_BYTES;
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -17,10 +17,12 @@ mod api;
 
 use api::{
     API_PREFIX, api_version_supports_async_capabilities, api_version_supports_capabilities,
-    api_version_supports_declarations, parse_api, parse_canonical_semver, validate_extensions,
+    api_version_supports_declarations, api_version_supports_timer, parse_api,
+    parse_canonical_semver, validate_extensions, validate_tick_interval,
 };
 pub use api::{
     api_supports_async_capabilities, api_supports_capabilities, api_supports_declarations,
+    api_supports_timer,
 };
 
 /// Known v1 extension points of the shape table of
@@ -83,6 +85,7 @@ pub struct Manifest {
     settings: Vec<SettingDecl>,
     queries: Vec<String>,
     capabilities: Vec<CapabilityDecl>,
+    tick_interval_ms: Option<u64>,
 }
 
 impl Manifest {
@@ -125,10 +128,7 @@ impl Manifest {
     ///
     /// The [`PackageError`] of the first failed check, in the order of the
     /// MF validation table (MF-19).
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the canonical manifest record has nine fields in MF-8 layout order"
-    )]
+    #[expect(clippy::too_many_arguments, reason = "MF-8 layout order")]
     pub fn try_new_with_capabilities(
         id: String,
         version: &str,
@@ -151,15 +151,13 @@ impl Manifest {
             settings,
             queries,
             Vec::new(),
+            None,
             |_| Ok(()),
         )
     }
 
     /// Full validated manifest constructor with the internal MF-6 hook.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the canonical manifest record has nine fields in MF-8 layout order"
-    )]
+    #[expect(clippy::too_many_arguments, reason = "MF-8/MF-73 layout order")]
     pub(crate) fn try_new_with_capabilities_checked(
         id: String,
         version: &str,
@@ -171,6 +169,7 @@ impl Manifest {
         settings: Vec<SettingDecl>,
         queries: Vec<String>,
         capabilities: Vec<CapabilityDecl>,
+        tick_interval_ms: Option<u64>,
         runner_module: impl FnOnce(Runner) -> Result<(), PackageError>,
     ) -> Result<Self, PackageError> {
         if !is_valid_app_id(&id) || id.len() > IDIR_MAX_APP_BYTES {
@@ -186,6 +185,9 @@ impl Manifest {
         if !api_version_supports_declarations(&api) && !capabilities.is_empty() {
             return Err(PackageError::CapabilitySection);
         }
+        if tick_interval_ms.is_some() && !api_version_supports_timer(&api) {
+            return Err(PackageError::InvalidManifest);
+        }
         if instance_mode.is_scoped() && runner == Runner::None {
             return Err(PackageError::ScopedModeWithoutRunner);
         }
@@ -198,6 +200,7 @@ impl Manifest {
         validate_queries(&queries)?;
         validate_capability_rules_for_api(api.major, api.minor, &capabilities)?;
         validate_capability_order(&capabilities)?;
+        validate_tick_interval(tick_interval_ms, &capabilities)?;
         Ok(Self {
             id,
             version,
@@ -209,6 +212,7 @@ impl Manifest {
             settings,
             queries,
             capabilities,
+            tick_interval_ms,
         })
     }
 
@@ -221,10 +225,7 @@ impl Manifest {
     ///
     /// The [`PackageError`] of the first failed check, in the order of the
     /// MF validation table (MF-19).
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the canonical 1.2.0 manifest record has ten fields in MF-8 layout order"
-    )]
+    #[expect(clippy::too_many_arguments, reason = "1.2.0 MF-8 layout order")]
     pub fn try_new_with_declarations(
         id: String,
         version: &str,
@@ -248,6 +249,43 @@ impl Manifest {
             settings,
             queries,
             capabilities,
+            None,
+            |_| Ok(()),
+        )
+    }
+
+    /// Validates a 1.4.0 manifest including optional `[runner].tick_interval_ms`
+    /// (MF-59 through MF-68).
+    ///
+    /// # Errors
+    ///
+    /// The [`PackageError`] of the first failed check.
+    #[expect(clippy::too_many_arguments, reason = "1.4.0 MF-8/MF-73 layout order")]
+    pub fn try_new_v1_4(
+        id: String,
+        version: &str,
+        api: &str,
+        instance_mode: InstanceMode,
+        runner: Runner,
+        extensions: Vec<String>,
+        spawn: Vec<SpawnTemplate>,
+        settings: Vec<SettingDecl>,
+        queries: Vec<String>,
+        capabilities: Vec<CapabilityDecl>,
+        tick_interval_ms: Option<u64>,
+    ) -> Result<Self, PackageError> {
+        Self::try_new_with_capabilities_checked(
+            id,
+            version,
+            api,
+            instance_mode,
+            runner,
+            extensions,
+            spawn,
+            settings,
+            queries,
+            capabilities,
+            tick_interval_ms,
             |_| Ok(()),
         )
     }
@@ -320,14 +358,12 @@ impl Manifest {
             .map(CapabilityDecl::legacy_fs_read_strings)
     }
 
-    /// Whether this manifest uses the 1.1.0+ canonical layout and capability
-    /// section acceptance rules (MF-8, MF-26).
+    /// Whether this manifest uses the 1.1.0+ canonical layout (MF-8, MF-26).
     pub fn uses_v1_1_layout(&self) -> bool {
         api_version_supports_capabilities(&self.api)
     }
 
-    /// Whether this manifest uses the 1.2.0 canonical layout and capability
-    /// declarations (MF-8, MF-37).
+    /// Whether this manifest uses the 1.2.0 canonical layout (MF-8, MF-37).
     pub fn uses_v1_2_layout(&self) -> bool {
         api_version_supports_declarations(&self.api)
     }
@@ -335,5 +371,22 @@ impl Manifest {
     /// Whether this manifest uses the 1.3.0 async capability layout (MF-39).
     pub fn uses_v1_3_layout(&self) -> bool {
         api_version_supports_async_capabilities(&self.api)
+    }
+
+    /// Whether this manifest uses the 1.4.0 timer and tick layout (MF-70).
+    pub fn uses_v1_4_layout(&self) -> bool {
+        api_version_supports_timer(&self.api)
+    }
+
+    /// Optional periodic host tick interval in milliseconds (MF-65).
+    pub const fn tick_interval_ms(&self) -> Option<u64> {
+        self.tick_interval_ms
+    }
+
+    /// Resolved policy of the declared `timer` capability, if present (MF-72).
+    pub fn timer_policy(&self) -> Option<TimerPolicy> {
+        self.capabilities
+            .iter()
+            .find_map(CapabilityDecl::timer_policy)
     }
 }

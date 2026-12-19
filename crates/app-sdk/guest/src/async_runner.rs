@@ -71,6 +71,16 @@ pub trait AsyncRunner: Default + 'static {
     async fn query(&mut self, _method: &str, _payload: &[u8]) -> Result<Vec<u8>, Self::Error> {
         Ok(Vec::new())
     }
+
+    /// Handles one periodic host tick wakeup (WA-52, WR-98).
+    ///
+    /// # Errors
+    ///
+    /// An app error leaves committed state unchanged.
+    #[cfg(feature = "v1_4")]
+    async fn tick(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
 }
 
 /// `Guest` implementation of the 1.3.0 async runner world for app type `R`.

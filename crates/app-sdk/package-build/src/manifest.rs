@@ -1,7 +1,8 @@
 //! Authored TOML manifest conversion of PP-35 and MF-1 through MF-31.
 
 use lattice_app_package::{
-    Manifest, api_supports_async_capabilities, api_supports_capabilities, api_supports_declarations,
+    Manifest, api_supports_async_capabilities, api_supports_capabilities,
+    api_supports_declarations, api_supports_timer,
 };
 use toml::{Table, Value};
 
@@ -34,6 +35,10 @@ const CAPABILITY_SECTIONS: [&str; 6] = [
 ];
 /// Keys of one `[[capabilities]]` entry (MF-32, MF-39).
 const CAPABILITY_FIELDS: [&str; 2] = ["name", "resources"];
+/// Keys of one 1.4 `timer` capability entry (MF-61, MF-64).
+const TIMER_CAPABILITY_FIELDS: [&str; 3] = ["name", "min_interval_ms", "max_active"];
+/// Keys of the 1.4 `[runner]` table (MF-65).
+const RUNNER_TABLE_FIELDS: [&str; 1] = ["tick_interval_ms"];
 /// Keys of one 1.3 structured resource table (MF-41).
 const RESOURCE_FIELDS: [&str; 3] = ["level", "target", "access"];
 /// Keys of one `[[extensions]]` entry, record `Extension` of MF-11.
@@ -76,8 +81,12 @@ pub fn manifest_from_toml(text: &str) -> Result<Manifest, BuildError> {
     check_capability_sections(&table, supports_capabilities, supports_declarations)?;
     check_section_fields(&table)?;
     let supports_v1_3 = api.is_some_and(api_supports_async_capabilities);
+    let supports_v1_4 = api.is_some_and(api_supports_timer);
+    if !supports_v1_4 && table.get("runner").is_some_and(Value::is_table) {
+        return Err(BuildError::InvalidField);
+    }
     let authored: Authored = table.try_into().map_err(|_| BuildError::InvalidField)?;
-    build_manifest(authored, supports_v1_3)
+    build_manifest(authored, supports_v1_3, supports_v1_4)
 }
 
 /// MF-1 top-level field set; capability sections pass here to MF-15.
@@ -124,10 +133,45 @@ fn check_capability_sections(
 }
 
 fn check_section_fields(table: &Table) -> Result<(), BuildError> {
+    check_runner_table_fields(table)?;
     check_entry_array_fields(table, "spawn", &SPAWN_FIELDS)?;
-    check_entry_array_fields(table, "capabilities", &CAPABILITY_FIELDS)?;
+    check_capability_entry_fields(table)?;
     check_capability_resources(table)?;
     check_settings_fields(table)?;
+    Ok(())
+}
+
+fn check_runner_table_fields(table: &Table) -> Result<(), BuildError> {
+    let Some(Value::Table(runner)) = table.get("runner") else {
+        return Ok(());
+    };
+    if runner
+        .keys()
+        .any(|key| !RUNNER_TABLE_FIELDS.contains(&key.as_str()))
+    {
+        return Err(BuildError::UnknownField);
+    }
+    Ok(())
+}
+
+fn check_capability_entry_fields(table: &Table) -> Result<(), BuildError> {
+    let Some(Value::Array(entries)) = table.get("capabilities") else {
+        return Ok(());
+    };
+    for entry in entries {
+        let Value::Table(entry) = entry else {
+            continue;
+        };
+        let is_timer = entry.get("name").and_then(Value::as_str) == Some("timer");
+        let allowed = if is_timer {
+            &TIMER_CAPABILITY_FIELDS[..]
+        } else {
+            &CAPABILITY_FIELDS[..]
+        };
+        if entry.keys().any(|field| !allowed.contains(&field.as_str())) {
+            return Err(BuildError::UnknownField);
+        }
+    }
     Ok(())
 }
 

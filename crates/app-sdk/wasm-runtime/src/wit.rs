@@ -24,3 +24,10 @@ pub const APP_WIT_V1_3: &str = include_str!("../wit/1.3.0/app.wit");
 
 /// Alias of [`APP_WIT_V1_3`] named by its exact version.
 pub const APP_WIT_1_3_0: &str = APP_WIT_V1_3;
+
+/// The additive `lattice:app@1.4.0` async timer capability and `tick` export
+/// WIT snapshot (WA-47 through WA-56).
+pub const APP_WIT_V1_4: &str = include_str!("../wit/1.4.0/app.wit");
+
+/// Alias of [`APP_WIT_V1_4`] named by its exact version.
+pub const APP_WIT_1_4_0: &str = APP_WIT_V1_4;

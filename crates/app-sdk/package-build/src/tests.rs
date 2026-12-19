@@ -622,3 +622,101 @@ fn v1_3_capability_errors_fail_closed() {
         Err(BuildError::UnknownField)
     );
 }
+
+const V1_4_EXAMPLE: &str = r#"
+id = "dev.lattice.stats"
+version = "0.1.0"
+api = "lattice:app@1.4.0"
+instance_mode = "worker"
+
+[runner]
+tick_interval_ms = 5000
+
+[[capabilities]]
+name = "timer"
+min_interval_ms = 1000
+max_active = 4
+"#;
+
+#[test]
+fn v1_4_timer_and_tick_parse_defaults_and_roundtrip() {
+    let manifest = manifest_from_toml(V1_4_EXAMPLE).expect("1.4 manifest is valid");
+    assert!(manifest.uses_v1_4_layout());
+    assert_eq!(manifest.tick_interval_ms(), Some(5000));
+    let policy = manifest.timer_policy().expect("timer policy");
+    assert_eq!(policy.min_interval_ms(), 1000);
+    assert_eq!(policy.max_active(), 4);
+
+    let package = build_package(V1_4_EXAMPLE, Some(b"runner".to_vec()), b"viewer".to_vec())
+        .expect("1.4 package builds");
+    let bytes = package.encode();
+    let decoded = Package::decode_verified(&bytes, &package.id()).expect("verifies");
+    assert_eq!(decoded, package);
+
+    let defaults = r#"
+id = "dev.lattice.stats"
+version = "0.1.0"
+api = "lattice:app@1.4.0"
+instance_mode = "worker"
+runner = "wasm"
+
+[[capabilities]]
+name = "timer"
+"#;
+    let parsed = manifest_from_toml(defaults).expect("defaults valid");
+    assert_eq!(parsed.tick_interval_ms(), None);
+    let default_policy = parsed.timer_policy().expect("default policy");
+    assert_eq!(default_policy.min_interval_ms(), 100);
+    assert_eq!(default_policy.max_active(), 16);
+}
+
+#[test]
+fn v1_4_timer_and_tick_errors_fail_closed() {
+    use lattice_app_package::PackageError;
+
+    let with_resources = format!("{V1_4_EXAMPLE}\nresources = []\n");
+    assert_eq!(
+        manifest_from_toml(&with_resources),
+        Err(BuildError::UnknownField)
+    );
+    let unknown_timer_key = V1_4_EXAMPLE.replace("max_active = 4", "max_active = 4\nextra = true");
+    assert_eq!(
+        manifest_from_toml(&unknown_timer_key),
+        Err(BuildError::UnknownField)
+    );
+    let tick_on_v1_3 =
+        V1_4_EXAMPLE.replace("api = \"lattice:app@1.4.0\"", "api = \"lattice:app@1.3.0\"");
+    assert_eq!(
+        manifest_from_toml(&tick_on_v1_3),
+        Err(BuildError::InvalidField)
+    );
+    let timer_on_v1_3 = r#"
+id = "dev.lattice.stats"
+version = "0.1.0"
+api = "lattice:app@1.3.0"
+instance_mode = "worker"
+runner = "wasm"
+
+[[capabilities]]
+name = "timer"
+"#;
+    assert_eq!(
+        manifest_from_toml(timer_on_v1_3),
+        Err(BuildError::InvalidField)
+    );
+    let tick_below_min = V1_4_EXAMPLE.replace("tick_interval_ms = 5000", "tick_interval_ms = 500");
+    assert_eq!(
+        manifest_from_toml(&tick_below_min),
+        Err(BuildError::Package(PackageError::InvalidCapability))
+    );
+    let min_below_floor = V1_4_EXAMPLE.replace("min_interval_ms = 1000", "min_interval_ms = 50");
+    assert_eq!(
+        manifest_from_toml(&min_below_floor),
+        Err(BuildError::InvalidField)
+    );
+    let max_active_zero = V1_4_EXAMPLE.replace("max_active = 4", "max_active = 0");
+    assert_eq!(
+        manifest_from_toml(&max_active_zero),
+        Err(BuildError::InvalidField)
+    );
+}

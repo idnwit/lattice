@@ -11,6 +11,7 @@ publish.workspace = true
 [features]
 v1_2 = []
 async = ["dep:futures", "wit-bindgen/async-spawn"]
+v1_4 = ["async"]
 
 [dependencies]
 lattice-input-events.workspace = true

@@ -15,6 +15,10 @@ pub const V1_2_WIT_VERSION: PackageVersion = PackageVersion::new(1, 2, 0);
 /// First manifest-declared `lattice:app` version using the 1.3.0 async worlds.
 pub const V1_3_WIT_VERSION: PackageVersion = PackageVersion::new(1, 3, 0);
 
+/// First manifest-declared `lattice:app` version using the 1.4.0 async timer
+/// worlds (WR-97).
+pub const V1_4_WIT_VERSION: PackageVersion = PackageVersion::new(1, 4, 0);
+
 /// One numeric semantic version of the WIT package `lattice:app`.
 ///
 /// The type models only the ordered numeric release core `major.minor.patch`.
@@ -74,6 +78,12 @@ impl PackageVersion {
     /// `>=1.3.0` within major 1.
     pub const fn uses_v1_3_worlds(self) -> bool {
         self.major == 1 && self.minor >= 3
+    }
+
+    /// Whether this version selects the additive 1.4.0 async timer worlds
+    /// (WR-97): `>=1.4.0` within major 1.
+    pub const fn uses_v1_4_worlds(self) -> bool {
+        self.major == 1 && self.minor >= 4
     }
 }
 
@@ -151,9 +161,37 @@ impl World {
         }
     }
 
+    /// Export names required of a 1.4.0 component targeting this world.
+    ///
+    /// Version 1.4.0 adds `tick` to `runner` and leaves `viewer` unchanged
+    /// (WA-47, WA-49).
+    pub const fn required_exports_v1_4(self) -> &'static [&'static str] {
+        match self {
+            Self::Viewer => &[
+                "load",
+                "render",
+                "handle",
+                "settings-changed",
+                "query-result",
+            ],
+            Self::Runner => &[
+                "init",
+                "load",
+                "intent",
+                "tick",
+                "state",
+                "state-delta",
+                "process-event",
+                "query",
+            ],
+        }
+    }
+
     /// All exports required for `version` under WR-4.
     pub const fn required_exports_for(self, version: PackageVersion) -> &'static [&'static str] {
-        if version.uses_v1_2_worlds() {
+        if version.uses_v1_4_worlds() {
+            self.required_exports_v1_4()
+        } else if version.uses_v1_2_worlds() {
             self.required_exports_v1_2()
         } else if version.uses_v1_1_worlds() {
             match self {

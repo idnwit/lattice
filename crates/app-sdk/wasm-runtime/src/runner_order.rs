@@ -9,6 +9,8 @@ pub enum RunnerExport {
     Load,
     /// App intent dispatch.
     Intent,
+    /// 1.4.0 periodic host tick dispatch.
+    Tick,
     /// Complete-state read.
     State,
     /// 1.1.0 optional exact delta batch read.
@@ -68,6 +70,7 @@ pub enum RunnerStage {
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum TransactionKind {
     Intent,
+    Tick,
     ProcessEvent,
     Query,
 }
@@ -76,6 +79,7 @@ impl TransactionKind {
     const fn from_export(export: RunnerExport) -> Option<Self> {
         match export {
             RunnerExport::Intent => Some(Self::Intent),
+            RunnerExport::Tick => Some(Self::Tick),
             RunnerExport::ProcessEvent => Some(Self::ProcessEvent),
             RunnerExport::Query => Some(Self::Query),
             _ => None,
@@ -83,20 +87,12 @@ impl TransactionKind {
     }
 
     const fn allows_delta(self) -> bool {
-        matches!(self, Self::Intent | Self::ProcessEvent)
+        matches!(self, Self::Intent | Self::Tick | Self::ProcessEvent)
     }
 }
 
-/// Sans-IO invocation order guard of one runner component instance.
-///
-/// The guard enforces strict serialization (WR-33), exactly one first
-/// `init` or `load` (WR-41), no transaction export before the host marks the
-/// initialization or recovery transaction successful (WR-43), exactly one
-/// post-transaction `state` read (WH-9), at most one `state-delta` only for
-/// intent and process-event transactions (WH-51, WH-64, WH-65), and an
-/// explicit host-closed ordering boundary before the next transaction.
-/// Validation, canonical state comparison, commit or no-commit decisions,
-/// failure counts, re-instantiation, and RPC responses remain host behavior.
+/// Sans-IO invocation order guard of one runner component instance (WR-33,
+/// WR-41, WR-43, WH-9, WH-51, WH-64, WH-65, WR-98).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RunnerInvocationOrder {
     active: Option<RunnerExport>,
@@ -187,8 +183,11 @@ impl RunnerInvocationOrder {
                 Ok(RunnerStage::StartStateRead)
             }
             (
-                RunnerCompletion::Success,
-                RunnerExport::Intent | RunnerExport::ProcessEvent | RunnerExport::Query,
+                RunnerCompletion::Success | RunnerCompletion::AppError,
+                RunnerExport::Intent
+                | RunnerExport::Tick
+                | RunnerExport::ProcessEvent
+                | RunnerExport::Query,
                 RunnerStage::Ready,
             ) => Ok(RunnerStage::IntentCompleted),
             (
@@ -210,11 +209,6 @@ impl RunnerInvocationOrder {
                 RunnerExport::Init | RunnerExport::Load,
                 RunnerStage::Created,
             ) => Ok(RunnerStage::Closed),
-            (
-                RunnerCompletion::AppError,
-                RunnerExport::Intent | RunnerExport::ProcessEvent | RunnerExport::Query,
-                RunnerStage::Ready,
-            ) => Ok(RunnerStage::IntentCompleted),
             (
                 RunnerCompletion::AppError,
                 RunnerExport::ProcessEvent,
@@ -301,6 +295,16 @@ impl RunnerInvocationOrder {
         self.finish_transaction(TransactionKind::Intent)
     }
 
+    /// Closes one `tick` transaction boundary (WR-98).
+    ///
+    /// # Errors
+    ///
+    /// [`WasmRuntimeError::RunnerIntentTransactionIncomplete`] unless the
+    /// guard is in a post-tick state stage with no active invocation.
+    pub fn finish_tick_transaction(&mut self) -> Result<(), WasmRuntimeError> {
+        self.finish_transaction(TransactionKind::Tick)
+    }
+
     /// Closes one `process-event` transaction boundary.
     ///
     /// # Errors
@@ -349,6 +353,7 @@ impl RunnerInvocationOrder {
             (
                 RunnerStage::Ready,
                 RunnerExport::Intent
+                | RunnerExport::Tick
                 | RunnerExport::ProcessEvent
                 | RunnerExport::Query
                 | RunnerExport::State,
@@ -356,7 +361,10 @@ impl RunnerInvocationOrder {
             (RunnerStage::IntentCompleted, RunnerExport::State) => Ok(()),
             (
                 RunnerStage::IntentCompleted,
-                RunnerExport::Intent | RunnerExport::ProcessEvent | RunnerExport::Query,
+                RunnerExport::Intent
+                | RunnerExport::Tick
+                | RunnerExport::ProcessEvent
+                | RunnerExport::Query,
             ) => Err(WasmRuntimeError::RunnerIntentStateRequired),
             (RunnerStage::Ready | RunnerStage::IntentCompleted, RunnerExport::StateDelta) => {
                 Err(WasmRuntimeError::RunnerIntentStateRequired)

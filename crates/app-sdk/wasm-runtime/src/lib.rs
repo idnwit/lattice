@@ -18,10 +18,11 @@ mod wit;
 mod tests;
 
 pub use async_capability::{
-    AccessMode, CapabilityResource, FsAuthError, FsAuthorization, NetAuthError, NetAuthorization,
-    NetError, NetRequired, NetTarget, OpenMode, RemoveMode, ResourceLevel, SeekWhence,
-    authorize_fs, authorize_net, canonicalize_fs_target, canonicalize_net_host, format_net_target,
-    parse_net_target, validate_fs_target, validate_resource,
+    AccessMode, CapabilityResource, ExportStage, FsAuthError, FsAuthorization, NetAuthError,
+    NetAuthorization, NetError, NetRequired, NetTarget, OpenMode, RemoveMode, ResourceLevel,
+    SeekWhence, TimerError, TimerGrant, TimerPolicy, TimerPort, authorize_fs, authorize_net,
+    canonicalize_fs_target, canonicalize_net_host, format_net_target, parse_net_target,
+    validate_fs_target, validate_resource,
 };
 pub use bounds::{
     CAPABILITY_TARGET_MAX_BYTES, DIR_LISTING_MAX_ENTRIES, ENVELOPE_HEADROOM_BYTES, MAX_ACTIONS,
@@ -35,7 +36,7 @@ pub use bounds::{
     MAX_STATE_BYTES, MAX_TRANSFER_CHUNK_BYTES, MAX_VIEWER_TRAPS, NET_HOST_MAX_BYTES,
     PROC_HOST_QUEUE_LEN, PROC_INPUT_QUEUE_MAX_BYTES, PROC_OUTPUT_CHUNK_MAX_BYTES,
     PROC_OUTPUT_TAIL_MAX_BYTES, PROC_SLOTS, RELPATH_MAX_BYTES, TEXT_READ_MAX_BYTES,
-    WRITE_MAX_BYTES,
+    TIMER_DEFAULT_MAX_ACTIVE, TIMER_MIN_INTERVAL_FLOOR_MS, WRITE_MAX_BYTES,
 };
 pub use capability::{
     EffectCall, NotifyEffect, encode_notify, encode_string, parse_effect_call,
@@ -57,7 +58,7 @@ pub use process::{
 pub use runner_order::{RunnerCompletion, RunnerExport, RunnerInvocationOrder, RunnerStage};
 pub use types::{
     Action, FIRST_REJECTED_WIT_VERSION, FailureClass, MIN_ACCEPTED_WIT_VERSION, PackageVersion,
-    RenderEnv, V1_1_WIT_VERSION, V1_2_WIT_VERSION, V1_3_WIT_VERSION, World,
+    RenderEnv, V1_1_WIT_VERSION, V1_2_WIT_VERSION, V1_3_WIT_VERSION, V1_4_WIT_VERSION, World,
 };
 pub use validate::{
     decode_state_bytes, validate_action_segment, validate_actions, validate_guest_error,
@@ -66,6 +67,6 @@ pub use validate::{
 };
 pub use wire_method::{AppIntentMethod, is_valid_app_id, parse_app_intent_method};
 pub use wit::{
-    APP_WIT_1_1_0, APP_WIT_1_2_0, APP_WIT_1_3_0, APP_WIT_V1, APP_WIT_V1_1, APP_WIT_V1_2,
-    APP_WIT_V1_3,
+    APP_WIT_1_1_0, APP_WIT_1_2_0, APP_WIT_1_3_0, APP_WIT_1_4_0, APP_WIT_V1, APP_WIT_V1_1,
+    APP_WIT_V1_2, APP_WIT_V1_3, APP_WIT_V1_4,
 };

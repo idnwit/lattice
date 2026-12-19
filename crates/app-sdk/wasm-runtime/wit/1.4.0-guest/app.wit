@@ -1,0 +1,129 @@
+package lattice:app@1.4.0;
+
+interface types {
+    record render-env {
+        instance: string,
+        project: option<string>,
+        focused-instance: option<string>,
+        focused-project: option<string>,
+    }
+    record action {
+        method: string,
+        payload: list<u8>,
+    }
+    record proc-ref { proc: u64, epoch: u64 }
+    record size { cols: u16, rows: u16 }
+    record proc-output { proc: proc-ref, bytes: list<u8> }
+    record proc-exit { proc: proc-ref, status: exit-status }
+    record proc-resize { proc: proc-ref, size: size }
+    enum signal { hup, int, term, kill, quit, usr1, usr2, cont, stop }
+    variant exit-status { code(s32), signal(s32) }
+    variant proc-event {
+        output(proc-output),
+        exit(proc-exit),
+        resize(proc-resize),
+        gap,
+    }
+    enum proc-error {
+        no-grant, unknown-template, invalid-template, unknown-proc,
+        stale-epoch, size-out-of-range, write-too-large, input-full,
+        spawn-failed, limit-reached, closing, process-gone,
+    }
+    enum entry-kind { file, dir, symlink }
+    record entry {
+        name: string,
+        kind: entry-kind,
+        size: u64,
+        mtime: s64,
+        etag: option<string>,
+    }
+    record dir-listing {
+        entries: list<entry>,
+        truncated: bool,
+    }
+    enum fs-error { not-found, denied, too-large, io, exists, changed, not-empty }
+    enum open-mode { read, write, read-write }
+    enum seek-whence { start, current, end }
+    enum remove-mode { trash, permanent }
+    enum net-error { denied, invalid-target, dns, connect-failed, closed, too-large, io }
+    enum timer-error { denied, invalid-duration, limit-reached }
+}
+interface process-host {
+    use types.{proc-ref, size, signal as signal-kind, proc-error};
+    spawn: func(template: string, size: size) -> result<proc-ref, proc-error>;
+    write: func(proc: proc-ref, bytes: list<u8>) -> result<_, proc-error>;
+    resize: func(proc: proc-ref, size: size) -> result<_, proc-error>;
+    signal: func(proc: proc-ref, signal: signal-kind) -> result<_, proc-error>;
+    finish: func() -> result<_, proc-error>;
+}
+interface settings-host {
+    settings-snapshot: func() -> list<u8>;
+}
+interface effects-host {
+    effect: func(method: string, payload: list<u8>) -> result<_, string>;
+}
+interface query-host { query: func(method: string, payload: list<u8>) -> result<_, string>; }
+interface fs-host {
+    use types.{entry, dir-listing, fs-error};
+    read-dir: func(path: string) -> result<dir-listing, fs-error>;
+    stat: func(path: string) -> result<entry, fs-error>;
+    read-text: func(path: string) -> result<string, fs-error>;
+}
+interface fs-async-host {
+    use types.{entry, dir-listing, fs-error, open-mode, seek-whence, remove-mode};
+    resource file {
+        read: async func(max-bytes: u64) -> result<list<u8>, fs-error>;
+        write: async func(bytes: list<u8>) -> result<u64, fs-error>;
+        seek: async func(offset: s64, whence: seek-whence) -> result<u64, fs-error>;
+        stat: async func() -> result<entry, fs-error>;
+    }
+    open: async func(path: string, mode: open-mode) -> result<file, fs-error>;
+    read-dir: async func(path: string) -> result<dir-listing, fs-error>;
+    stat: async func(path: string) -> result<entry, fs-error>;
+    mkdir: async func(path: string, parents: bool) -> result<_, fs-error>;
+    rename: async func(from-path: string, to-path: string, overwrite: bool) -> result<_, fs-error>;
+    remove: async func(path: string, mode: remove-mode, if-match: option<string>) -> result<_, fs-error>;
+    write-file: async func(path: string, bytes: list<u8>, if-match: option<string>) -> result<string, fs-error>;
+    read-text: async func(path: string) -> result<string, fs-error>;
+}
+interface net-host {
+    use types.{net-error};
+    resource tcp-stream {
+        read: async func(max-bytes: u64) -> result<list<u8>, net-error>;
+        write: async func(bytes: list<u8>) -> result<u64, net-error>;
+        shutdown: async func() -> result<_, net-error>;
+    }
+    connect: async func(host: string, port: u16) -> result<tcp-stream, net-error>;
+}
+interface timer-host {
+    use types.{timer-error};
+    sleep: async func(duration-ms: u64) -> result<_, timer-error>;
+    now-monotonic-ms: func() -> u64;
+    now-wall-ms: func() -> u64;
+}
+world viewer-guest-v14 {
+    use types.{render-env, action};
+    import settings-host;
+    import effects-host;
+    import query-host;
+    export load: func(state: list<u8>) -> result<_, string>;
+    export render: func(env: render-env) -> list<u8>;
+    export handle: func(event: list<u8>) -> result<list<action>, string>;
+    export settings-changed: func() -> result<_, string>;
+    export query-result: func(method: string, response: option<list<u8>>) -> result<_, string>;
+}
+world runner-guest-v14 {
+    use types.{proc-event};
+    import process-host;
+    import fs-async-host;
+    import net-host;
+    import timer-host;
+    export init: async func(params: list<u8>) -> result<_, string>;
+    export load: async func(state: list<u8>) -> result<_, string>;
+    export intent: async func(method: string, payload: list<u8>) -> result<_, string>;
+    export tick: async func() -> result<_, string>;
+    export state: async func() -> list<u8>;
+    export state-delta: async func() -> list<u8>;
+    export process-event: async func(event: proc-event) -> result<_, string>;
+    export query: async func(method: string, payload: list<u8>) -> result<list<u8>, string>;
+}

@@ -36,7 +36,7 @@ pub use error::PackageError;
 pub use id::{PACKAGE_ID_LEN, PackageId};
 pub use manifest::{
     EXTENSION_POINTS, InstanceMode, Manifest, Runner, api_supports_async_capabilities,
-    api_supports_capabilities, api_supports_declarations,
+    api_supports_capabilities, api_supports_declarations, api_supports_timer,
 };
 pub use package::Package;
 pub use queries::validate_queries;

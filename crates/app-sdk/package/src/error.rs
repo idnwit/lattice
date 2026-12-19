@@ -118,6 +118,9 @@ pub enum PackageError {
     /// Two resources of one capability are equal (MF-35).
     #[error("duplicate capability resource")]
     DuplicateResource,
+    /// A manifest field is invalid for the declared `api` version (MF-66).
+    #[error("invalid manifest for this api version")]
+    InvalidManifest,
 }
 
 impl PackageError {
@@ -159,6 +162,7 @@ impl PackageError {
             Self::DuplicateCapability => "package.duplicate_capability",
             Self::UnsortedResources => "package.unsorted_resources",
             Self::DuplicateResource => "package.duplicate_resource",
+            Self::InvalidManifest => "package.invalid_manifest",
         }
     }
 }

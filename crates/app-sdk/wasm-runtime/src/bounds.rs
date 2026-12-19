@@ -138,6 +138,12 @@ pub const WRITE_MAX_BYTES: usize = 1_048_576;
 /// Largest open filesystem or network handle count per instance (FS-45).
 pub const MAX_OPEN_HANDLES: usize = 64;
 
+/// Lowest permitted `min_interval_ms` and `tick_interval_ms` (TIMER-5, MF-62).
+pub const TIMER_MIN_INTERVAL_FLOOR_MS: u64 = 100;
+
+/// Default maximum concurrent sleeps per instance (TIMER-6, MF-63).
+pub const TIMER_DEFAULT_MAX_ACTIVE: u32 = 16;
+
 // Verified in `lattice-sync-owner` and `lattice-sync-replica`: 1 MiB minus
 // the sync envelope reserve. It is repeated inside this compile-time assertion
 // only because the sync crates intentionally own duplicate copies today.
@@ -203,4 +209,9 @@ const _: () = {
     assert!(MAX_TRANSFER_CHUNK_BYTES > 0, "one transfer chunk fits");
     assert!(WRITE_MAX_BYTES > 0, "one atomic write fits");
     assert!(MAX_OPEN_HANDLES > 0, "one handle fits");
+    assert!(
+        TIMER_MIN_INTERVAL_FLOOR_MS == 100,
+        "timer floor is fixed at 100 ms"
+    );
+    assert!(TIMER_DEFAULT_MAX_ACTIVE > 0, "at least one active sleep");
 };

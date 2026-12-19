@@ -1505,3 +1505,201 @@ fn wit_v1_3_snapshot_and_async_world_metadata_are_exact() {
     assert!(V1_3_WIT_VERSION.uses_v1_3_worlds());
     assert!(!crate::V1_2_WIT_VERSION.uses_v1_3_worlds());
 }
+
+#[test]
+fn wit_v1_4_snapshot_and_world_metadata_are_exact() {
+    use crate::{APP_WIT_1_4_0, APP_WIT_V1_4, V1_4_WIT_VERSION, World};
+    assert_eq!(APP_WIT_1_4_0, APP_WIT_V1_4);
+    assert!(APP_WIT_V1_4.starts_with("package lattice:app@1.4.0;\n"));
+    for declaration in [
+        "enum timer-error { denied, invalid-duration, limit-reached }",
+        "interface timer-host {",
+        "sleep: async func(duration-ms: u64) -> result<_, timer-error>;",
+        "now-monotonic-ms: func() -> u64;",
+        "now-wall-ms: func() -> u64;",
+        "import timer-host;",
+        "export tick: async func() -> result<_, string>;",
+    ] {
+        assert!(
+            APP_WIT_V1_4.contains(declaration),
+            "missing declaration: {declaration}"
+        );
+    }
+    assert_eq!(
+        World::Runner.required_exports_for(V1_4_WIT_VERSION),
+        World::Runner.required_exports_v1_4()
+    );
+    assert_eq!(
+        World::Runner.required_exports_v1_4(),
+        &[
+            "init",
+            "load",
+            "intent",
+            "tick",
+            "state",
+            "state-delta",
+            "process-event",
+            "query",
+        ]
+    );
+    assert_eq!(
+        World::Viewer.required_exports_for(V1_4_WIT_VERSION),
+        World::Viewer.required_exports_v1_2()
+    );
+    assert!(V1_4_WIT_VERSION.uses_v1_4_worlds());
+    assert!(!crate::V1_3_WIT_VERSION.uses_v1_4_worlds());
+}
+
+#[test]
+fn timer_stage_matrix_and_port_object_safety() {
+    use crate::{ExportStage, TimerError, TimerGrant, TimerPolicy, TimerPort};
+    let policy = TimerPolicy::try_new(250, 2).expect("valid policy");
+    let grant = TimerGrant::new(policy);
+    assert_eq!(grant.policy(), policy);
+    assert_eq!(TimerError::Denied.as_str(), "denied");
+    assert_eq!(TimerError::InvalidDuration.as_str(), "invalid-duration");
+    assert_eq!(TimerError::LimitReached.as_str(), "limit-reached");
+
+    assert_eq!(ExportStage::from_runner_export(None), ExportStage::Idle);
+    assert_eq!(
+        ExportStage::from_runner_export(Some(RunnerExport::Tick)),
+        ExportStage::Tick
+    );
+    assert!(ExportStage::Tick.allows_fs_read() && ExportStage::Tick.allows_fs_write());
+    assert!(ExportStage::Tick.allows_net() && ExportStage::Tick.allows_timer_sleep());
+    assert!(ExportStage::Tick.allows_timer_clock() && ExportStage::Tick.allows_process_host());
+    assert!(ExportStage::Query.allows_fs_read() && ExportStage::Query.allows_timer_clock());
+    assert!(!ExportStage::Query.allows_fs_write() && !ExportStage::Query.allows_net());
+    assert!(!ExportStage::Query.allows_timer_sleep() && ExportStage::Query.allows_process_host());
+
+    struct StubTimer;
+    impl TimerPort for StubTimer {
+        fn now_monotonic_ms(&self) -> u64 {
+            10
+        }
+        fn now_wall_ms(&self) -> u64 {
+            20
+        }
+        fn sleep(
+            &self,
+            _duration_ms: u64,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), TimerError>> + Send + '_>>
+        {
+            Box::pin(async { Ok(()) })
+        }
+    }
+    let port: &dyn TimerPort = &StubTimer;
+    assert_eq!((port.now_monotonic_ms(), port.now_wall_ms()), (10, 20));
+}
+
+#[test]
+fn timer_grant_enforces_stage_floor_limit_and_revocation() {
+    use crate::{
+        ExportStage, TIMER_DEFAULT_MAX_ACTIVE, TIMER_MIN_INTERVAL_FLOOR_MS, TimerError, TimerGrant,
+        TimerPolicy,
+    };
+    assert_eq!(TIMER_MIN_INTERVAL_FLOOR_MS, 100);
+    assert_eq!(TIMER_DEFAULT_MAX_ACTIVE, 16);
+    assert!(TimerPolicy::try_new(99, 1).is_err());
+    assert!(TimerPolicy::try_new(100, 0).is_err());
+
+    let mut grant = TimerGrant::new(TimerPolicy::try_new(250, 2).expect("valid policy"));
+    for denied in [
+        ExportStage::Query,
+        ExportStage::State,
+        ExportStage::StateDelta,
+        ExportStage::Idle,
+    ] {
+        assert_eq!(grant.begin_sleep(denied, 250), Err(TimerError::Denied));
+    }
+    for stage in [
+        ExportStage::Init,
+        ExportStage::Load,
+        ExportStage::Intent,
+        ExportStage::Tick,
+        ExportStage::ProcessEvent,
+        ExportStage::Query,
+    ] {
+        assert_eq!(grant.check_clock(stage), Ok(()));
+    }
+    for denied in [
+        ExportStage::State,
+        ExportStage::StateDelta,
+        ExportStage::Idle,
+    ] {
+        assert_eq!(grant.check_clock(denied), Err(TimerError::Denied));
+    }
+
+    assert_eq!(
+        grant.begin_sleep(ExportStage::Tick, 249),
+        Err(TimerError::InvalidDuration)
+    );
+    assert_eq!(grant.begin_sleep(ExportStage::Tick, 250), Ok(()));
+    assert_eq!(grant.begin_sleep(ExportStage::Intent, 300), Ok(()));
+    assert_eq!(grant.active_sleeps(), 2);
+    assert_eq!(
+        grant.begin_sleep(ExportStage::Tick, 250),
+        Err(TimerError::LimitReached)
+    );
+    grant.finish_sleep();
+    assert_eq!(grant.active_sleeps(), 1);
+    assert_eq!(grant.begin_sleep(ExportStage::Tick, 250), Ok(()));
+
+    grant.revoke();
+    assert!(grant.is_revoked());
+    assert_eq!(
+        grant.begin_sleep(ExportStage::Intent, 250),
+        Err(TimerError::Denied)
+    );
+    assert_eq!(
+        grant.check_clock(ExportStage::Query),
+        Err(TimerError::Denied)
+    );
+}
+
+#[test]
+fn runner_order_guard_supports_v1_4_tick_transaction() {
+    let mut order = RunnerInvocationOrder::new();
+    order.begin(RunnerExport::Init).expect("init begins");
+    order
+        .finish(RunnerExport::Init, RunnerCompletion::Success)
+        .expect("init finishes");
+    order.begin(RunnerExport::State).expect("state begins");
+    order
+        .finish(RunnerExport::State, RunnerCompletion::Success)
+        .expect("state finishes");
+    order
+        .start_transaction_succeeded()
+        .expect("start transaction succeeds");
+
+    order.begin(RunnerExport::Tick).expect("tick begins");
+    assert_eq!(
+        order.begin(RunnerExport::Intent),
+        Err(WasmRuntimeError::InvocationBusy)
+    );
+    order
+        .finish(RunnerExport::Tick, RunnerCompletion::Success)
+        .expect("tick finishes");
+    assert_eq!(
+        order.begin(RunnerExport::Tick),
+        Err(WasmRuntimeError::RunnerIntentStateRequired)
+    );
+    order.begin(RunnerExport::State).expect("state begins");
+    order
+        .finish(RunnerExport::State, RunnerCompletion::Success)
+        .expect("state finishes");
+    order
+        .begin(RunnerExport::StateDelta)
+        .expect("tick allows state-delta like intent");
+    order
+        .finish(RunnerExport::StateDelta, RunnerCompletion::Success)
+        .expect("state-delta finishes");
+    assert_eq!(
+        order.finish_intent_transaction(),
+        Err(WasmRuntimeError::RunnerIntentTransactionIncomplete)
+    );
+    order
+        .finish_tick_transaction()
+        .expect("tick transaction closes");
+    assert_eq!(order.stage(), RunnerStage::Ready);
+}
