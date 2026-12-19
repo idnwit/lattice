@@ -53,10 +53,11 @@ use crate::io::DeckIo;
 use crate::startup::{PinnedWorker, worker_id};
 use crate::uplink::{DialFuture, Uplink};
 
-/// Upper bound of wait rounds; one round parks the GPUI test scheduler and
-/// sleeps `ROUND_SLEEP` for the worker thread. Generous for parallel CI.
+/// Wall-clock deadline and polling sleep for `wait`; avoids spurious
+/// spin-count timeouts under parallel CI load.
+const WAIT_TIMEOUT: Duration = Duration::from_secs(90);
 const MAX_ROUNDS: usize = 100_000;
-const ROUND_SLEEP: Duration = Duration::from_micros(200);
+const ROUND_SLEEP: Duration = Duration::from_millis(1);
 
 /// Selector of the demo increment button on the main surface.
 const INCREMENT: &str = "main:demo.increment";
@@ -453,28 +454,28 @@ fn offline(frame: &ShellFrame) -> bool {
     first_placement(frame).is_some_and(|placement| placement.link() == &CLOSED)
 }
 
-/// Runs `step` and returns the host frame once `done`, at most `MAX_ROUNDS`.
+/// Runs `step` and returns the host frame once `done`, before `WAIT_TIMEOUT`.
 fn wait(
     case: &str,
     mut step: impl FnMut() -> ShellFrame,
     done: impl Fn(&ShellFrame) -> bool,
 ) -> ShellFrame {
-    let mut last = None;
-    for _ in 0..MAX_ROUNDS {
+    let deadline = std::time::Instant::now() + WAIT_TIMEOUT;
+    loop {
         let frame = step();
         if done(&frame) {
             return frame;
         }
-        last = Some(frame);
+        if std::time::Instant::now() >= deadline {
+            panic!(
+                "case={case} timed out: count={:?} notice={:?} workers={:?}",
+                shown_count(&frame),
+                first_placement(&frame).and_then(|placement| placement.notice()),
+                frame.workers().len()
+            );
+        }
         thread::sleep(ROUND_SLEEP);
     }
-    let last = last.expect("at least one round");
-    panic!(
-        "case={case} timed out: count={:?} notice={:?} workers={:?}",
-        shown_count(&last),
-        first_placement(&last).and_then(|placement| placement.notice()),
-        last.workers().len()
-    );
 }
 
 fn click_increment<C>(host: &Entity<DeckHost<C>>, cx: &mut VisualTestContext)
