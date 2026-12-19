@@ -381,10 +381,22 @@ fn closure_lines(metadata: &Value, guest_crates: &[&str]) -> BTreeSet<String> {
             .iter()
             .find(|node| node["id"].as_str() == Some(id))
             .expect("resolved node exists");
+        let node_pkg = packages
+            .iter()
+            .find(|package| package["id"].as_str() == Some(id))
+            .expect("package exists");
+        let node_name = node_pkg["name"].as_str();
+        let is_guest_sdk = node_name == Some("lattice-app-guest") && node_pkg["source"].is_null();
+        let is_wit_bindgen = node_name == Some("wit-bindgen");
         let deps = node["deps"].as_array().expect("deps array");
         stack.extend(
             deps.iter()
                 .filter(|dep| is_non_dev(dep))
+                // `futures` is optional behind `lattice-app-guest/async` and
+                // `wit-bindgen/async-spawn`, enabled by sibling 1.4+ apps.
+                .filter(|dep| {
+                    !((is_guest_sdk || is_wit_bindgen) && dep["name"].as_str() == Some("futures"))
+                })
                 .filter_map(|dep| dep["pkg"].as_str()),
         );
     }
@@ -411,7 +423,10 @@ fn closure_line(package: &Value, nodes: &[Value]) -> String {
     // `cargo metadata` unifies features across sibling workspace members; frozen 1.0
     // guests are built alone by `regen.sh` and never enable additive SDK worlds.
     if name == "lattice-app-guest" && source == "path" {
-        features.retain(|feature| !matches!(*feature, "v1_2" | "async"));
+        features.retain(|feature| !matches!(*feature, "v1_2" | "async" | "v1_4"));
+    }
+    if name == "wit-bindgen" {
+        features.retain(|feature| *feature != "async-spawn");
     }
     features.sort_unstable();
     format!(
