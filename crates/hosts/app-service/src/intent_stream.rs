@@ -3,13 +3,16 @@
 use bytes::Bytes;
 use lattice_reliable_contract::{ReliableRecvStream, ReliableSendStream};
 use lattice_rpc::{Channel, ChannelReader, ChannelWriter, INTENT_CHANNEL_ID, RpcError};
-use lattice_wasm_runtime::{IntentFrame, IntentReply};
+use lattice_wasm_runtime::{IntentFrame, IntentReply, MAX_INTENT_BYTES};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::intent::IntentRequest;
 
 /// Max frames of one channel read and not yet answered (WH-114).
 pub(crate) const INTENT_STREAM_WINDOW: usize = 16;
+
+/// Longest wire method a frame may hold while it waits (WH-120).
+pub(crate) const INTENT_STREAM_METHOD_MAX_BYTES: usize = 1_024;
 
 /// The pending answer of one submitted frame.
 type Answer = oneshot::Receiver<Option<Bytes>>;
@@ -60,21 +63,31 @@ async fn read_frames<R: ReliableRecvStream>(
         let Some(frame) = reader.read_postcard::<IntentFrame>().await? else {
             return Ok(());
         };
-        let (method, payload) = frame.into_parts();
         let (reply, answer) = oneshot::channel();
-        let request = IntentRequest {
-            method,
-            payload: Bytes::from(payload),
-            reply,
-            streamed: true,
-        };
-        if requests.send(request).await.is_err() {
+        // A refused frame keeps no bytes: its dropped reply reads unserved.
+        if let Some(request) = bounded(frame, reply)
+            && requests.send(request).await.is_err()
+        {
             return Err(RpcError::InvalidState {
                 operation: "intent channel without a service",
             });
         }
         place.send(answer);
     }
+}
+
+/// The request for `frame`, unless it exceeds a bound (WH-120).
+fn bounded(frame: IntentFrame, reply: oneshot::Sender<Option<Bytes>>) -> Option<IntentRequest> {
+    let (method, payload) = frame.into_parts();
+    if method.len() > INTENT_STREAM_METHOD_MAX_BYTES || payload.len() > MAX_INTENT_BYTES {
+        return None;
+    }
+    Some(IntentRequest {
+        method,
+        payload: Bytes::from(payload),
+        reply,
+        streamed: true,
+    })
 }
 
 /// Writes the replies in frame order.
@@ -104,13 +117,14 @@ mod tests {
     use std::pin::pin;
     use std::task::{Context, Poll, Waker};
 
+    use bytes::Bytes;
     use lattice_link_contract::NodeId;
     use lattice_reliable_memory::conn_pair;
     use lattice_rpc::{INTENT_CHANNEL_ID, Incoming, RpcConn};
-    use lattice_wasm_runtime::IntentFrame;
+    use lattice_wasm_runtime::{IntentFrame, IntentReply, MAX_INTENT_BYTES};
     use tokio::sync::mpsc;
 
-    use super::{INTENT_STREAM_WINDOW, serve};
+    use super::{INTENT_STREAM_METHOD_MAX_BYTES, INTENT_STREAM_WINDOW, serve};
 
     /// Polls `future` until it completes or makes no progress for a while.
     fn drive<F: Future>(future: std::pin::Pin<&mut F>) -> Option<F::Output> {
@@ -155,5 +169,51 @@ mod tests {
         drop(held.remove(0));
         assert!(drive(served.as_mut()).is_none(), "case=still-open");
         assert!(submitted.try_recv().is_ok(), "case=one-more");
+    }
+
+    #[test]
+    fn an_oversized_frame_is_unserved_and_never_submitted_wh_120() {
+        let node = |byte| NodeId::from_bytes([byte; 32]);
+        let (deck, worker) = conn_pair(node(1), node(2)).expect("pair");
+        let (deck, worker) = (RpcConn::new(deck), RpcConn::new(worker));
+        let (requests, mut submitted) = mpsc::channel(8);
+        let served = async move {
+            let Ok(Incoming::Channel(channel)) = worker.accept().await else {
+                panic!("case=channel");
+            };
+            serve(channel, requests).await
+        };
+        let owner = async move {
+            let request = submitted.recv().await.expect("one request");
+            assert_eq!(request.method, "app.a.b.c", "case=only-the-bounded-frame");
+            assert!(request.payload.is_empty(), "case=only-the-bounded-frame");
+            drop(request.reply.send(Some(Bytes::from_static(b"ok"))));
+        };
+        let deck_side = async move {
+            let channel = deck.open_channel(INTENT_CHANNEL_ID).await.expect("open");
+            let (mut writer, mut reader) = channel.split();
+            for frame in [
+                IntentFrame::new("app.a.b.c".to_owned(), vec![0; MAX_INTENT_BYTES + 1]),
+                IntentFrame::new("a".repeat(INTENT_STREAM_METHOD_MAX_BYTES + 1), Vec::new()),
+                IntentFrame::new("app.a.b.c".to_owned(), Vec::new()),
+            ] {
+                writer.write_postcard(&frame).await.expect("write");
+            }
+            let mut replies = Vec::new();
+            for _ in 0..3 {
+                replies.push(reader.read_postcard::<IntentReply>().await.expect("read"));
+            }
+            replies
+        };
+        let mut run = pin!(async {
+            tokio::select! {
+                _ = served => panic!("case=serve-ended"),
+                (replies, ()) = async { tokio::join!(deck_side, owner) } => replies,
+            }
+        });
+        let replies = drive(run.as_mut()).expect("three replies");
+        let unserved = Some(IntentReply::Unserved);
+        let ok = Some(IntentReply::Served(b"ok".to_vec()));
+        assert_eq!(replies, [unserved.clone(), unserved, ok], "case=order");
     }
 }
