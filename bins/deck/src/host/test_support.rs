@@ -1,5 +1,8 @@
 //! Test-only inspection and confirmed-state hooks of the deck host.
 
+use std::task::Waker;
+
+use gpui::Context;
 use lattice_deck_model::{AppPickerEntry, ShellFrame, WorkerId};
 use lattice_deck_session::{CreateId, CreateState};
 use lattice_reliable_contract::ReliableConn;
@@ -10,6 +13,17 @@ impl<C> DeckHost<C>
 where
     C: ReliableConn + Clone + Sync + 'static,
 {
+    /// One turn of the pump loop, for tests that run a host without it.
+    pub(crate) fn pump_once(&mut self, cx: &mut Context<Self>)
+    where
+        C::Send: 'static,
+    {
+        // Finished jobs are collected by the readiness poll. No wakeup is
+        // needed: the test calls again.
+        let _ready = self.poll_ready(&mut std::task::Context::from_waker(Waker::noop()));
+        self.step(cx);
+    }
+
     /// The frame last handed to the view.
     pub(crate) fn shown(&self) -> &ShellFrame {
         &self.shown

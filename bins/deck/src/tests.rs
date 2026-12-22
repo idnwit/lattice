@@ -20,8 +20,8 @@ use std::thread::{self, Thread};
 use std::time::Duration;
 
 use gpui::{
-    AppContext as _, Entity, HeadlessAppContext, Modifiers, TestAppContext, VisualTestContext, px,
-    size,
+    AppContext as _, Empty, Entity, HeadlessAppContext, Modifiers, TestAppContext,
+    VisualTestContext, px, size,
 };
 use lattice_app_package::{
     GetRequest, GetResponse, METHOD_GET, decode_canonical, encode_canonical,
@@ -52,7 +52,7 @@ use crate::fixtures::demo_iid;
 use crate::host::{self, DeckHost};
 use crate::io::DeckIo;
 use crate::startup::{PinnedWorker, worker_id};
-use crate::uplink::{DialFuture, Uplink};
+use crate::uplink::{self, DialFuture, Uplink};
 
 /// Wall-clock deadline and polling sleep for `wait`; avoids spurious
 /// spin-count timeouts under parallel CI load.
@@ -455,6 +455,9 @@ fn offline(frame: &ShellFrame) -> bool {
     first_placement(frame).is_some_and(|placement| placement.link() == &CLOSED)
 }
 
+/// Rounds that give the demo worker time to publish one change.
+const PUBLISH_ROUNDS: usize = 3_000;
+
 /// Runs `step` and returns the host frame once `done`, before `WAIT_TIMEOUT`.
 fn wait(
     case: &str,
@@ -503,6 +506,53 @@ fn a_click_on_increment_reaches_the_worker_and_shows_count_1() {
         placement(&shown(&host, &mut cx)).notice().is_none(),
         "case=no-refusal"
     );
+}
+
+/// A bound host without a pump loop: the test turns the loop by hand.
+#[test]
+fn a_viewer_input_applies_no_synced_state_in_27() {
+    let rpc = demo_worker::connect().expect("demo worker starts");
+    let (io, _live_pins, _shutdowns) = TestIo::plain(peer(1), Vec::new());
+    let worker = NodeId::from_bytes(WORKER_NODE);
+    let workers = vec![PinnedWorker {
+        peer: worker,
+        title: DEMO_WORKER.to_owned(),
+    }];
+    let mut app = TestAppContext::single();
+    let host = app.new(|_| test_host(io, workers, None));
+    let mut cx = VisualTestContext::from_window(app.add_window(|_, _| Empty).into(), &app);
+    // The uplink binds the session and serves the worker's calls, as at startup.
+    let uplink = memory_uplink_for(worker, rpc);
+    cx.update(|_, cx| uplink::follow(&host, uplink, cx));
+    let apply = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        host.update(cx, DeckHost::pump_once);
+        host.read_with(cx, |host, _| host.shown().clone())
+    };
+    wait("count-0", || apply(&mut cx), counts("Count: 0"));
+    let press = ShellInput::Viewer(ViewerInput::new(
+        demo_iid(),
+        ShellSurface::Main,
+        KEY_INCREMENT,
+        InputEvent::Press,
+    ));
+    // The first intent also warms the worker's runner, which is slow.
+    let (delivery, _) = send(&host, &mut cx, press.clone());
+    assert_eq!(delivery, Delivery::Accepted, "case=first");
+    wait("count-1", || apply(&mut cx), counts("Count: 1"));
+    send(&host, &mut cx, press.clone());
+    // The worker publishes the count and it reaches the deck's queues.
+    for _ in 0..PUBLISH_ROUNDS {
+        cx.run_until_parked();
+        thread::sleep(ROUND_SLEEP);
+    }
+    let (_, frame) = send(&host, &mut cx, press);
+    assert_eq!(
+        shown_count(&frame).as_deref(),
+        Some("Count: 1"),
+        "case=input"
+    );
+    wait("count-3", || apply(&mut cx), counts("Count: 3"));
 }
 
 #[test]

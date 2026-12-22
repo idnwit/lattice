@@ -1,5 +1,7 @@
 //! Window-level terminal rendering, focus, resize, and input routing tests.
 
+use std::sync::mpsc::sync_channel;
+
 use gpui::{
     Bounds, KeyDownEvent, Keystroke, Modifiers, MouseButton as GpuiMouseButton, OperatingSystem,
     Pixels, PlatformInfo, PlatformTarget, ScrollDelta, ScrollEvent, point,
@@ -766,4 +768,21 @@ fn a_digit_typed_with_shift_is_a_fallback_chord_in_3() {
         ),
         "AZERTY digits need Shift, which GPUI clears from the keystroke"
     );
+}
+
+#[test]
+fn keys_that_leave_the_frame_unchanged_do_not_redraw_the_deck_in_28() {
+    let mut harness = focused_terminal();
+    harness.cx.simulate_input("a");
+    let _ = harness.drain();
+    let (redraw, redraws) = sync_channel(8);
+    let view = harness.view.clone();
+    let _watch = harness.cx.update(|_, app| {
+        app.observe(&view, move |_, _| {
+            redraw.try_send(()).expect("few redraws");
+        })
+    });
+    harness.cx.simulate_input("bcd");
+    assert_eq!(harness.drain().len(), 3, "case=every_key_delivered");
+    assert_eq!(redraws.try_iter().count(), 0, "case=unchanged_frame");
 }
