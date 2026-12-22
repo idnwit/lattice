@@ -21,7 +21,9 @@ use common::{
     press, record, run_until, viewer_packages, workspace,
 };
 use lattice_app_package::SettingsSnapshot;
-use lattice_deck_bridge::{DeckViewerHost, EffectDispatcher, ViewerDriver, ViewerFactory};
+use lattice_deck_bridge::{
+    DeckViewerHost, EffectDispatcher, EffectOrigin, ViewerDriver, ViewerFactory,
+};
 use lattice_deck_model::{ChromeInput, PlacementContent, ShellInput};
 use lattice_deck_session::{DeckViewer, InputOutcome};
 use lattice_reliable_memory::{MemoryConn, MemoryRecvStream, MemorySendStream};
@@ -497,7 +499,7 @@ struct RecordingEffects {
 }
 
 impl EffectDispatcher for RecordingEffects {
-    fn dispatch(&self, effect: EffectCall) -> Result<(), String> {
+    fn dispatch(&self, _origin: Option<&EffectOrigin>, effect: EffectCall) -> Result<(), String> {
         self.calls
             .try_send(effect)
             .expect("test effect receiver remains alive");

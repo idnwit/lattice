@@ -118,6 +118,7 @@ where
                 Arc::clone(&viewer.factory),
             )
             .ok()
+            .map(|bridge| bridge.with_effect_worker(self.worker.as_str()))
         });
         let Some(bridge) = bridge else {
             drop(model.set_viewer_unavailable(&self.worker, &iid, true));

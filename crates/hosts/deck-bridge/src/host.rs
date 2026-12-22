@@ -9,8 +9,37 @@ use lattice_wasm_engine::{
     WasmEngineError,
 };
 use lattice_wasm_runtime::{EffectCall, parse_effect_call};
+use lattice_workspace::InstanceId;
 
 use crate::viewer::{ViewerDriver, ViewerFactory};
+
+/// The viewer instance an effect came from, so the deck can gate it (EF-30).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EffectOrigin {
+    worker: String,
+    instance: InstanceId,
+}
+
+impl EffectOrigin {
+    /// Names `instance` of the worker with deck id `worker`; scoped instance
+    /// ids repeat across workers, so both are needed.
+    pub fn new(worker: impl Into<String>, instance: InstanceId) -> Self {
+        Self {
+            worker: worker.into(),
+            instance,
+        }
+    }
+
+    /// Deck id of the instance's worker.
+    pub fn worker(&self) -> &str {
+        &self.worker
+    }
+
+    /// The viewing instance.
+    pub const fn instance(&self) -> &InstanceId {
+        &self.instance
+    }
+}
 
 /// Local dispatch port for accepted viewer effects (EF-1, EF-4, EF-25).
 ///
@@ -24,7 +53,7 @@ pub trait EffectDispatcher: Send + Sync {
     ///
     /// A bounded host refusal string; the engine bounds and returns it to the
     /// guest. OS delivery outcomes stay host-local (EF-14, EF-18).
-    fn dispatch(&self, effect: EffectCall) -> Result<(), String>;
+    fn dispatch(&self, origin: Option<&EffectOrigin>, effect: EffectCall) -> Result<(), String>;
 }
 
 /// Fail-closed effect dispatcher for hosts that have not wired effects.
@@ -35,7 +64,7 @@ pub trait EffectDispatcher: Send + Sync {
 pub struct UnavailableEffects;
 
 impl EffectDispatcher for UnavailableEffects {
-    fn dispatch(&self, _effect: EffectCall) -> Result<(), String> {
+    fn dispatch(&self, _origin: Option<&EffectOrigin>, _effect: EffectCall) -> Result<(), String> {
         Err("effects unavailable".to_owned())
     }
 }
@@ -50,6 +79,7 @@ impl EffectDispatcher for UnavailableEffects {
 pub struct DeckViewerHost {
     settings_snapshot: Vec<u8>,
     effects: Arc<dyn EffectDispatcher>,
+    origin: Option<EffectOrigin>,
 }
 
 impl std::fmt::Debug for DeckViewerHost {
@@ -76,7 +106,15 @@ impl DeckViewerHost {
         Ok(Self {
             settings_snapshot: snapshot.encode(),
             effects,
+            origin: None,
         })
+    }
+
+    /// Records the instance whose effects this host dispatches.
+    #[must_use]
+    pub(crate) fn with_origin(mut self, origin: Option<EffectOrigin>) -> Self {
+        self.origin = origin;
+        self
     }
 
     /// The cached canonical `SettingsSnapshot` bytes.
@@ -92,7 +130,7 @@ impl ViewerHost for DeckViewerHost {
 
     fn effect(&mut self, method: &str, payload: &[u8]) -> Result<(), String> {
         let effect = parse_effect_call(method, payload).map_err(str::to_owned)?;
-        self.effects.dispatch(effect)
+        self.effects.dispatch(self.origin.as_ref(), effect)
     }
 
     fn query(&mut self, _method: &str, _payload: &[u8]) -> Result<(), String> {
@@ -228,9 +266,17 @@ impl HostedViewerFactory {
 
 impl ViewerFactory for HostedViewerFactory {
     fn instantiate_viewer(&self) -> Result<Box<dyn ViewerDriver>, WasmEngineError> {
+        self.instantiate_viewer_for(None)
+    }
+
+    fn instantiate_viewer_for(
+        &self,
+        origin: Option<&EffectOrigin>,
+    ) -> Result<Box<dyn ViewerDriver>, WasmEngineError> {
         let host =
             DeckViewerHost::try_new(self.settings_snapshot.clone(), Arc::clone(&self.effects))
-                .map_err(|_| WasmEngineError::Engine)?;
+                .map_err(|_| WasmEngineError::Engine)?
+                .with_origin(origin.cloned());
         match &self.compiled {
             CompiledViewerKind::V1_1(compiled) => {
                 let instance = compiled.instantiate(host)?;

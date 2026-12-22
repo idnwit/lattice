@@ -1,8 +1,13 @@
+use std::sync::Arc;
+
 use lattice_wasm_engine::{
     CompiledViewer, ViewerInstance, ViewerInstanceV1_1, ViewerInstanceV1_2, ViewerInstanceV1_3,
     ViewerInstanceV1_4, WasmEngineError,
 };
 use lattice_wasm_runtime::{Action, RenderEnv};
+
+use crate::bridge::DeckBridge;
+use crate::host::EffectOrigin;
 
 /// Synchronous invocation port of one live viewer component instance.
 ///
@@ -227,10 +232,51 @@ impl ViewerDriver for ViewerInstanceV1_4 {
 pub trait ViewerFactory {
     /// Instantiates one fresh viewer with no loaded state.
     fn instantiate_viewer(&self) -> Result<Box<dyn ViewerDriver>, WasmEngineError>;
+
+    /// Instantiates one viewer whose effects carry `origin`; a factory whose
+    /// viewers have no effects ignores it.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Self::instantiate_viewer`].
+    fn instantiate_viewer_for(
+        &self,
+        _origin: Option<&EffectOrigin>,
+    ) -> Result<Box<dyn ViewerDriver>, WasmEngineError> {
+        self.instantiate_viewer()
+    }
 }
 
 impl ViewerFactory for CompiledViewer {
     fn instantiate_viewer(&self) -> Result<Box<dyn ViewerDriver>, WasmEngineError> {
         Ok(Box::new(CompiledViewer::instantiate(self)?))
+    }
+}
+
+/// A factory whose viewers all carry one effect origin.
+struct FromOrigin {
+    factory: Arc<dyn ViewerFactory>,
+    origin: EffectOrigin,
+}
+
+impl ViewerFactory for FromOrigin {
+    fn instantiate_viewer(&self) -> Result<Box<dyn ViewerDriver>, WasmEngineError> {
+        self.factory.instantiate_viewer_for(Some(&self.origin))
+    }
+}
+
+impl DeckBridge {
+    /// Names the worker of this instance, so its effects carry their origin;
+    /// without it the deck drops its clipboard writes (EF-30).
+    #[must_use]
+    #[expect(
+        clippy::arc_with_non_send_sync,
+        reason = "the bridge holds its factory as an Arc and stays on the deck owner thread"
+    )]
+    pub fn with_effect_worker(mut self, worker: &str) -> Self {
+        let origin = EffectOrigin::new(worker, self.iid.clone());
+        let factory = Arc::clone(&self.viewer_factory);
+        self.viewer_factory = Arc::new(FromOrigin { factory, origin });
+        self
     }
 }

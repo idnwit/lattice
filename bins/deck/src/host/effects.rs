@@ -9,8 +9,8 @@ use std::process::{Child, Command};
 use std::sync::Arc;
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 
-use gpui::{ClipboardItem, Context};
-use lattice_deck_bridge::EffectDispatcher;
+use gpui::Context;
+use lattice_deck_bridge::{EffectDispatcher, EffectOrigin};
 use lattice_reliable_contract::ReliableConn;
 use lattice_wasm_runtime::EffectCall;
 use tokio::sync::mpsc;
@@ -20,13 +20,16 @@ use super::DeckHost;
 /// Bounded effect queue per deck host; a full queue refuses without blocking.
 const EFFECT_QUEUE_LEN: usize = 64;
 
+/// One queued effect with the viewer it came from.
+type QueuedEffect = (Option<EffectOrigin>, EffectCall);
+
 /// Shared bounded sender implementing the deck effect port.
 struct EffectQueue {
-    tx: mpsc::Sender<EffectCall>,
+    tx: mpsc::Sender<QueuedEffect>,
 }
 
 impl EffectDispatcher for EffectQueue {
-    fn dispatch(&self, effect: EffectCall) -> Result<(), String> {
+    fn dispatch(&self, origin: Option<&EffectOrigin>, effect: EffectCall) -> Result<(), String> {
         if let EffectCall::Open(target) = &effect
             && !is_uri_target(target)
         {
@@ -35,7 +38,7 @@ impl EffectDispatcher for EffectQueue {
             return Err("open-uri-required".to_owned());
         }
         self.tx
-            .try_send(effect)
+            .try_send((origin.cloned(), effect))
             .map_err(|_| "effect queue unavailable".to_owned())
     }
 }
@@ -53,7 +56,7 @@ fn is_uri_target(target: &str) -> bool {
 
 /// Owner-side receiver end of the effect queue and its child reaper.
 pub(super) struct EffectInbox {
-    rx: mpsc::Receiver<EffectCall>,
+    rx: mpsc::Receiver<QueuedEffect>,
     reaper: ChildReaper,
 }
 
@@ -131,17 +134,14 @@ where
 {
     /// Applies every queued effect in call order on the deck owner.
     pub(super) fn apply_effects(&mut self, cx: &mut Context<Self>) {
-        let Self { effect_inbox, .. } = self;
-        while let Ok(effect) = effect_inbox.rx.try_recv() {
+        while let Ok((origin, effect)) = self.effect_inbox.rx.try_recv() {
             match effect {
-                EffectCall::WriteClipboard(text) => {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
-                }
+                EffectCall::WriteClipboard(text) => self.viewer_clipboard(origin, text, cx),
                 EffectCall::Notify(notify) => {
-                    show_notification(notify.title(), notify.body(), &effect_inbox.reaper);
+                    show_notification(notify.title(), notify.body(), &self.effect_inbox.reaper);
                 }
                 EffectCall::Open(target) => {
-                    open_target(&target, &effect_inbox.reaper);
+                    open_target(&target, &self.effect_inbox.reaper);
                 }
             }
         }
@@ -219,28 +219,37 @@ mod tests {
     fn effect_queue_is_bounded_and_preserves_order() {
         let (dispatcher, mut inbox) = channel();
         dispatcher
-            .dispatch(EffectCall::Open("https://example.com/first".to_owned()))
+            .dispatch(
+                None,
+                EffectCall::Open("https://example.com/first".to_owned()),
+            )
             .expect("first effect queues");
         dispatcher
-            .dispatch(EffectCall::WriteClipboard("second".to_owned()))
+            .dispatch(None, EffectCall::WriteClipboard("second".to_owned()))
             .expect("second effect queues");
         assert_eq!(
-            inbox.rx.try_recv().expect("first queued"),
+            inbox.rx.try_recv().expect("first queued").1,
             EffectCall::Open("https://example.com/first".to_owned()),
             "case=order-first"
         );
         assert_eq!(
-            inbox.rx.try_recv().expect("second queued"),
+            inbox.rx.try_recv().expect("second queued").1,
             EffectCall::WriteClipboard("second".to_owned()),
             "case=order-second"
         );
         for index in 0..EFFECT_QUEUE_LEN {
             dispatcher
-                .dispatch(EffectCall::Open(format!("https://example.com/{index}")))
+                .dispatch(
+                    None,
+                    EffectCall::Open(format!("https://example.com/{index}")),
+                )
                 .expect("queue has room");
         }
         assert_eq!(
-            dispatcher.dispatch(EffectCall::Open("https://example.com/overflow".to_owned())),
+            dispatcher.dispatch(
+                None,
+                EffectCall::Open("https://example.com/overflow".to_owned())
+            ),
             Err("effect queue unavailable".to_owned()),
             "case=bounded-refusal"
         );
@@ -250,12 +259,12 @@ mod tests {
     fn open_effect_accepts_uris_and_rejects_unbound_paths() {
         let (dispatcher, mut inbox) = channel();
         assert_eq!(
-            dispatcher.dispatch(EffectCall::Open("https://example.com/a".to_owned())),
+            dispatcher.dispatch(None, EffectCall::Open("https://example.com/a".to_owned())),
             Ok(()),
             "case=uri-allowed"
         );
         assert_eq!(
-            dispatcher.dispatch(EffectCall::Open("mailto:user@example.com".to_owned())),
+            dispatcher.dispatch(None, EffectCall::Open("mailto:user@example.com".to_owned())),
             Ok(()),
             "case=mailto-allowed"
         );
@@ -269,7 +278,7 @@ mod tests {
         ];
         for (target, case) in cases {
             assert_eq!(
-                dispatcher.dispatch(EffectCall::Open(target.to_owned())),
+                dispatcher.dispatch(None, EffectCall::Open(target.to_owned())),
                 Err("open-uri-required".to_owned()),
                 "{case}"
             );

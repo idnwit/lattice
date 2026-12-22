@@ -11,6 +11,7 @@
 
 mod add_worker;
 mod app_picker;
+mod clipboard;
 mod effects;
 mod input;
 mod pending;

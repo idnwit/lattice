@@ -17,9 +17,9 @@ use lattice_wasm_runtime::{
 use lattice_workspace::InstanceId;
 
 use crate::{
-    DeckBridge, DeckBridgeError, DeckViewerHost, EffectDispatcher, HostedViewerFactory, InputError,
-    QueryResultError, RenderOutcome, StateRefresh, UnavailableEffects, ViewerDriver, ViewerFactory,
-    ViewerUnavailable,
+    DeckBridge, DeckBridgeError, DeckViewerHost, EffectDispatcher, EffectOrigin,
+    HostedViewerFactory, InputError, QueryResultError, RenderOutcome, StateRefresh,
+    UnavailableEffects, ViewerDriver, ViewerFactory, ViewerUnavailable,
 };
 
 const SNAPSHOT_OLD: &[u8] = &[0];
@@ -37,7 +37,7 @@ struct RecordingEffects {
 }
 
 impl EffectDispatcher for RecordingEffects {
-    fn dispatch(&self, effect: EffectCall) -> Result<(), String> {
+    fn dispatch(&self, _origin: Option<&EffectOrigin>, effect: EffectCall) -> Result<(), String> {
         self.calls
             .try_send(effect)
             .expect("test effect receiver remains alive");
@@ -1243,7 +1243,7 @@ fn deck_viewer_host_validates_snapshot_bytes() {
         "case=over-bound"
     );
     assert_eq!(
-        UnavailableEffects.dispatch(EffectCall::Open("x".to_owned())),
+        UnavailableEffects.dispatch(None, EffectCall::Open("x".to_owned())),
         Err("effects unavailable".to_owned()),
         "case=unavailable-errors"
     );
