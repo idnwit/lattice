@@ -219,8 +219,7 @@ impl DeckView {
     }
 
     fn any_shell_modal_open(&self) -> bool {
-        self.kill_tab_confirm.is_some()
-            || self.destructive_confirm_surface != super::DestructiveConfirmView::Closed
+        self.destructive_confirm_surface != super::DestructiveConfirmView::Closed
             || self.rename_surface != super::RenameView::Closed
             || self.app_picker_surface != super::AppPickerView::Closed
             || self.project_create_surface != super::ProjectCreateView::Closed
@@ -232,8 +231,6 @@ impl DeckView {
             self.tab_destructive_confirm(backward, window, cx);
         } else if self.rename_surface != super::RenameView::Closed {
             self.tab_rename(backward, window, cx);
-        } else if self.kill_tab_confirm.is_some() {
-            self.tab_kill_confirm(backward, window, cx);
         } else if self.app_picker_surface != super::AppPickerView::Closed {
             self.tab_app_picker(backward, window, cx);
         } else if self.project_create_surface != super::ProjectCreateView::Closed {
@@ -254,8 +251,6 @@ impl DeckView {
             self.close_destructive_confirm(cx);
         } else if self.rename_surface != super::RenameView::Closed {
             self.close_rename(cx);
-        } else if self.kill_tab_confirm.is_some() {
-            self.cancel_kill_tab_confirm(cx);
         } else if self.app_picker_surface != super::AppPickerView::Closed {
             self.close_app_picker(cx);
         } else if self.project_create_surface != super::ProjectCreateView::Closed {

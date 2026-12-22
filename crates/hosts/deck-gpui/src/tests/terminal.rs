@@ -4,7 +4,7 @@ use gpui::{
     Bounds, KeyDownEvent, Keystroke, Modifiers, MouseButton as GpuiMouseButton, OperatingSystem,
     Pixels, PlatformInfo, PlatformTarget, ScrollDelta, ScrollEvent, point,
 };
-use lattice_deck_model::{ChromeInput, ShellInput, ShellSurface};
+use lattice_deck_model::{ChromeInput, DestructiveTarget, ShellInput, ShellSurface};
 use lattice_input_events::{InputEvent, KeyName, MouseAction, MouseButton};
 
 use super::{Harness, viewer};
@@ -187,12 +187,18 @@ fn terminal_chrome_chords_never_reach_the_viewer() {
     let _ = harness.drain();
     set_platform(&mut harness, false);
     harness.cx.simulate_keystrokes(
-        "cmd-k cmd-d cmd-shift-d cmd-w cmd-shift-w cmd-shift-enter ctrl-shift-d ctrl-shift-w ctrl-alt-shift-d ctrl-alt-shift-t ctrl-alt-shift-enter alt-left alt-right",
+        "cmd-k cmd-d cmd-shift-d cmd-w cmd-shift-enter ctrl-shift-d ctrl-shift-w ctrl-alt-shift-d ctrl-alt-shift-t ctrl-alt-shift-enter alt-left alt-right",
     );
     assert!(
         harness.drain().is_empty(),
         "chrome chords stay with the deck"
     );
+    // Force kill opens its confirmation instead of reaching the viewer.
+    harness.cx.simulate_keystrokes("cmd-shift-w");
+    assert!(matches!(
+        harness.drain().as_slice(),
+        [ShellInput::Chrome(ChromeInput::OpenDestructiveConfirm(_))]
+    ));
 }
 
 #[test]
@@ -214,10 +220,15 @@ fn terminal_unbound_chords_pass_and_bound_ones_run() {
     harness.cx.simulate_keystrokes("ctrl-alt-shift-w");
     harness.cx.run_until_parked();
     assert!(
-        harness.rendered(crate::render::kill_confirm::OVERLAY_SELECTOR),
+        harness.rendered(crate::render::destructive_confirm::OVERLAY_SELECTOR),
         "Ctrl+Alt+Shift+W from focused terminal opens confirmation overlay"
     );
-    assert!(harness.drain().is_empty());
+    assert!(matches!(
+        harness.drain().as_slice(),
+        [ShellInput::Chrome(ChromeInput::OpenDestructiveConfirm(
+            DestructiveTarget::TabKill { .. }
+        ))]
+    ));
 }
 
 #[test]

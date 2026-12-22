@@ -170,13 +170,21 @@ pub enum DestructiveTarget {
         /// Worker-allocated tab id.
         id: String,
     },
+    /// Force kill a confirmed tab (`workspace.tab.kill`, WS-60).
+    TabKill {
+        /// Worker-allocated tab id.
+        id: String,
+    },
 }
 
 impl DestructiveTarget {
     /// Target object identifier.
     pub fn id(&self) -> &str {
         match self {
-            Self::Project { id } | Self::Session { id } | Self::Tab { id } => id,
+            Self::Project { id }
+            | Self::Session { id }
+            | Self::Tab { id }
+            | Self::TabKill { id } => id,
         }
     }
 
@@ -185,7 +193,7 @@ impl DestructiveTarget {
         match self {
             Self::Project { .. } => PROJECT_OFFLINE_CODE,
             Self::Session { .. } => SESSION_OFFLINE_CODE,
-            Self::Tab { .. } => TAB_OFFLINE_CODE,
+            Self::Tab { .. } | Self::TabKill { .. } => TAB_OFFLINE_CODE,
         }
     }
 }

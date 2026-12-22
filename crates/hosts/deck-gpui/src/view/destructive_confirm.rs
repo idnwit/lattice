@@ -110,6 +110,23 @@ impl DeckView {
         self.restore_modal_focus(stored, window, cx);
     }
 
+    /// Opens the force-kill confirmation of the active tab (WS-19, WS-60);
+    /// does nothing in settings or without an active tab.
+    pub(crate) fn open_force_kill_confirm(&mut self, cx: &mut Context<Self>) {
+        if self.settings_mode.is_some() {
+            return;
+        }
+        let Some(tab) = self.frame.workspace().active_tab() else {
+            return;
+        };
+        let target = DestructiveTarget::TabKill {
+            id: tab.id().to_owned(),
+        };
+        self.context_menu = None;
+        let open = ShellInput::Chrome(ChromeInput::OpenDestructiveConfirm(target));
+        let _delivery = self.emit(open, cx);
+    }
+
     /// Confirms the destructive action unless already in flight (PSA-13).
     pub(crate) fn submit_destructive_confirm(&mut self, cx: &mut Context<Self>) {
         if self.destructive_confirm_pending() {

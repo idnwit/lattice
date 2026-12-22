@@ -86,7 +86,9 @@ where
         let worker = dialog.worker().clone();
         match dialog.target().clone() {
             DestructiveTarget::Project { id } => self.submit_project_remove(worker, id, cx),
-            target @ (DestructiveTarget::Session { .. } | DestructiveTarget::Tab { .. }) => {
+            target @ (DestructiveTarget::Session { .. }
+            | DestructiveTarget::Tab { .. }
+            | DestructiveTarget::TabKill { .. }) => {
                 self.submit_workspace_destructive(worker, target, cx)
             }
         }

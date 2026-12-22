@@ -26,17 +26,14 @@ use crate::render::chrome::{
 };
 use crate::render::context_menu::{
     CONTEXT_MENU_BACKDROP_SELECTOR, CONTEXT_MENU_DESTRUCTIVE_SELECTOR,
-    CONTEXT_MENU_RENAME_SELECTOR, CONTEXT_MENU_SELECTOR, ContextMenuTarget,
+    CONTEXT_MENU_FORCE_KILL_SELECTOR, CONTEXT_MENU_RENAME_SELECTOR, CONTEXT_MENU_SELECTOR,
+    ContextMenuTarget,
 };
 use crate::render::destructive_confirm::{
     BACKDROP_SELECTOR as DESTRUCTIVE_BACKDROP_SELECTOR, CANCEL_SCOPE as DESTRUCTIVE_CANCEL_SCOPE,
     CLOSE_SCOPE as DESTRUCTIVE_CLOSE_SCOPE, CONFIRM_SCOPE as DESTRUCTIVE_CONFIRM_SCOPE,
     OVERLAY_SELECTOR as DESTRUCTIVE_OVERLAY_SELECTOR,
     STATUS_SELECTOR as DESTRUCTIVE_STATUS_SELECTOR,
-};
-use crate::render::kill_confirm::{
-    CANCEL_SCOPE as KILL_CANCEL_SCOPE, CONFIRM_SCOPE as KILL_CONFIRM_SCOPE,
-    OVERLAY_SELECTOR as KILL_OVERLAY_SELECTOR,
 };
 use crate::render::projects::{WORKER_CARD_SELECTOR, WORKER_SETTINGS_OPEN_SCOPE};
 use crate::render::rename::{
@@ -358,57 +355,150 @@ fn single_tab_linux_harness() -> Harness {
     harness
 }
 
-fn confirmed_kills(harness: &Harness) -> Vec<String> {
-    harness
-        .view
-        .read_with(&harness.cx, |view, _| view.confirmed_force_kills.clone())
+fn force_kill_target() -> DestructiveTarget {
+    DestructiveTarget::TabKill {
+        id: "tab-1".to_owned(),
+    }
+}
+
+fn open_force_kill() -> [ShellInput; 1] {
+    [chrome(ChromeInput::OpenDestructiveConfirm(
+        force_kill_target(),
+    ))]
+}
+
+fn press_force_kill(harness: &mut Harness) {
+    harness.press("ctrl-alt-shift-w");
+    harness.cx.run_until_parked();
 }
 
 #[test]
-fn force_kill_tab_chord_requires_explicit_confirmation_and_guards_execution() {
+fn ws19_force_kill_chord_opens_the_confirmation_with_cancel_focused() {
     let mut harness = single_tab_linux_harness();
 
     harness.press("ctrl-shift-w");
     harness.cx.run_until_parked();
-    assert!(!harness.rendered(KILL_OVERLAY_SELECTOR));
+    assert!(!harness.rendered(DESTRUCTIVE_OVERLAY_SELECTOR));
 
-    harness.press("ctrl-alt-shift-w");
-    harness.cx.run_until_parked();
-    assert!(harness.rendered(KILL_OVERLAY_SELECTOR));
-    assert!(harness.rendered(KILL_CANCEL_SCOPE));
-    assert!(harness.rendered(KILL_CONFIRM_SCOPE));
-    assert_eq!(harness.focused_scope().as_deref(), Some(KILL_CANCEL_SCOPE));
-    assert!(confirmed_kills(&harness).is_empty());
-    assert!(harness.drain().is_empty());
+    press_force_kill(&mut harness);
+    assert_eq!(harness.drain(), open_force_kill());
+    assert_eq!(
+        harness.focused_scope().as_deref(),
+        Some(DESTRUCTIVE_CANCEL_SCOPE)
+    );
+    let json = harness.a11y_json();
+    for copy in ["Force kill tab", r#"Force kill tab \"One\"?"#] {
+        assert!(json.contains(copy), "case={copy} aria={json}");
+    }
 
-    // Enter on default-focused Cancel dismisses without executing.
+    // Enter on the default-focused Cancel dismisses without a call.
     harness.press("enter");
     harness.cx.run_until_parked();
-    assert!(!harness.rendered(KILL_OVERLAY_SELECTOR));
-    assert!(confirmed_kills(&harness).is_empty());
+    assert_eq!(
+        harness.drain(),
+        [chrome(ChromeInput::CloseDestructiveConfirm)]
+    );
+    assert!(!harness.rendered(DESTRUCTIVE_OVERLAY_SELECTOR));
 
-    // Unguarded confirm_kill_tab without open state is a no-op.
-    harness.view.update(&mut harness.cx, |view, cx| {
-        view.confirm_kill_tab(cx);
-    });
-    harness.cx.run_until_parked();
-    assert!(confirmed_kills(&harness).is_empty());
-
-    // Super+Shift+W opens confirmation; Escape cancels safely.
-    harness.press("cmd-shift-w");
-    harness.cx.run_until_parked();
-    assert!(harness.rendered(KILL_OVERLAY_SELECTOR));
+    press_force_kill(&mut harness);
+    harness.drain();
     harness.press("escape");
     harness.cx.run_until_parked();
-    assert!(!harness.rendered(KILL_OVERLAY_SELECTOR));
-    assert!(confirmed_kills(&harness).is_empty());
+    assert_eq!(
+        harness.drain(),
+        [chrome(ChromeInput::CloseDestructiveConfirm)]
+    );
+}
 
-    // Confirming via Force kill executes the guarded path and dismisses cleanly.
+#[test]
+fn ws60_force_kill_confirm_sends_one_call_and_shows_pending_and_failure() {
+    let mut harness = single_tab_linux_harness();
+    press_force_kill(&mut harness);
+    harness.drain();
+    harness.click(DESTRUCTIVE_CONFIRM_SCOPE);
+    harness.click(DESTRUCTIVE_CONFIRM_SCOPE);
+    assert_eq!(
+        harness.drain(),
+        [chrome(ChromeInput::SubmitDestructiveConfirm)],
+        "case=exactly-one-call"
+    );
+    assert!(harness.a11y_json().contains("killing tab…"));
+    harness.model.update(&mut harness.cx, |model, _| {
+        model.report_destructive_error(&worker(), &force_kill_target(), "tab.outcome_unknown");
+    });
+    harness.sync();
+    assert!(harness.a11y_json().contains("failed · tab.outcome_unknown"));
+}
+
+#[test]
+fn ws59_tab_menu_lists_force_kill_last_with_its_chord() {
+    let mut harness = single_tab_linux_harness();
+    right_click(&mut harness, "tab:tab-1");
+    let mut top = |selector: &'static str| {
+        let bounds = harness.cx.debug_bounds(selector);
+        bounds
+            .unwrap_or_else(|| panic!("{selector} is rendered"))
+            .origin
+            .y
+    };
+    let rename = top(CONTEXT_MENU_RENAME_SELECTOR);
+    let close = top(CONTEXT_MENU_DESTRUCTIVE_SELECTOR);
+    let kill = top(CONTEXT_MENU_FORCE_KILL_SELECTOR);
+    assert!(rename < close && close < kill, "case=order");
+    assert!(harness.a11y_json().contains("Force kill Ctrl+Alt+Shift+W"));
+    harness.click(CONTEXT_MENU_FORCE_KILL_SELECTOR);
+    assert!(!harness.rendered(CONTEXT_MENU_SELECTOR));
+    assert!(harness.rendered(DESTRUCTIVE_OVERLAY_SELECTOR));
+    assert_eq!(harness.drain(), open_force_kill());
+}
+
+// SC-17: the menu label and the dialog follow the live `force_kill_tab` binding.
+#[test]
+fn sc17_rebound_force_kill_labels_the_menu_and_opens_the_dialog() {
+    let mut harness = single_tab_linux_harness();
+    harness.click(SETTINGS_OPEN_SCOPE);
+    harness.click("chrome:settings-nav-keyboard");
+    harness.click("chrome:shortcut-change:force_kill_tab");
+    harness.press("super-u");
+    harness.cx.run_until_parked();
+    harness.press("ctrl-shift-,");
+    harness.cx.run_until_parked();
+    assert!(!harness.rendered(SETTINGS_VIEW_SELECTOR));
+    harness.drain();
+
+    right_click(&mut harness, "tab:tab-1");
+    let json = harness.a11y_json();
+    assert!(json.contains("Force kill Super+U"), "aria={json}");
+    harness.press("escape");
+    harness.cx.run_until_parked();
+
     harness.press("ctrl-alt-shift-w");
     harness.cx.run_until_parked();
-    harness.click(KILL_CONFIRM_SCOPE);
-    assert!(!harness.rendered(KILL_OVERLAY_SELECTOR));
-    assert_eq!(confirmed_kills(&harness), vec!["tab-1".to_owned()]);
+    assert!(
+        !harness.rendered(DESTRUCTIVE_OVERLAY_SELECTOR),
+        "case=old chord"
+    );
+    harness.press("super-u");
+    harness.cx.run_until_parked();
+    assert!(harness.rendered(DESTRUCTIVE_OVERLAY_SELECTOR));
+    assert_eq!(harness.drain(), open_force_kill());
+}
+
+#[test]
+fn ws59_only_the_tab_menu_offers_force_kill() {
+    let mut harness = project_ready_harness();
+    for row in [
+        "session:session-1",
+        "project:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+    ] {
+        right_click(&mut harness, row);
+        assert!(
+            !harness.rendered(CONTEXT_MENU_FORCE_KILL_SELECTOR),
+            "case={row}"
+        );
+        harness.press("escape");
+        harness.cx.run_until_parked();
+    }
 }
 
 #[test]

@@ -19,13 +19,14 @@ use lattice_workspace::{
     InstanceError, METHOD_INSTANCE_CLOSE, METHOD_INSTANCE_CREATE, METHOD_PLACEMENT_ATTACH,
     METHOD_PLACEMENT_DETACH, METHOD_PROJECT_CREATE, METHOD_PROJECT_REMOVE, METHOD_PROJECT_RENAME,
     METHOD_SESSION_CREATE, METHOD_SESSION_KILL, METHOD_SESSION_RENAME, METHOD_TAB_CLOSE,
-    METHOD_TAB_CREATE, METHOD_TAB_RENAME, PlacementAttachRequest, PlacementAttachResponse,
-    PlacementDetachRequest, PlacementDetachResponse, ProjectCreateRequest, ProjectCreateResponse,
-    ProjectError, ProjectRemoveRequest, ProjectRemoveResponse, ProjectRenameRequest,
-    ProjectRenameResponse, SessionCreateRequest, SessionCreateResponse, SessionKillRequest,
-    SessionKillResponse, SessionRenameRequest, SessionRenameResponse, TabCloseRequest,
-    TabCloseResponse, TabCreateRequest, TabCreateResponse, TabRenameRequest, TabRenameResponse,
-    WorkspaceError, decode_canonical, encode_canonical,
+    METHOD_TAB_CREATE, METHOD_TAB_KILL, METHOD_TAB_RENAME, PlacementAttachRequest,
+    PlacementAttachResponse, PlacementDetachRequest, PlacementDetachResponse, ProjectCreateRequest,
+    ProjectCreateResponse, ProjectError, ProjectRemoveRequest, ProjectRemoveResponse,
+    ProjectRenameRequest, ProjectRenameResponse, SessionCreateRequest, SessionCreateResponse,
+    SessionKillRequest, SessionKillResponse, SessionRenameRequest, SessionRenameResponse,
+    TabCloseRequest, TabCloseResponse, TabCreateRequest, TabCreateResponse, TabKillRequest,
+    TabKillResponse, TabRenameRequest, TabRenameResponse, WorkspaceError, decode_canonical,
+    encode_canonical,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -112,6 +113,7 @@ flatten!(unit SessionKillResponse, WorkspaceError);
 flatten!(TabCreateResponse, String, WorkspaceError);
 flatten!(unit TabRenameResponse, WorkspaceError);
 flatten!(unit TabCloseResponse, WorkspaceError);
+flatten!(unit TabKillResponse, WorkspaceError);
 flatten!(PlacementAttachResponse, String, WorkspaceError);
 flatten!(unit PlacementDetachResponse, WorkspaceError);
 flatten!(InstanceCreateResponse, String, InstanceError);
@@ -219,6 +221,14 @@ where
         request: TabCloseRequest,
     ) -> (CallReceiver<(), WorkspaceError>, DeckTask) {
         self.start::<_, TabCloseResponse>(METHOD_TAB_CLOSE, &request)
+    }
+
+    /// Starts `workspace.tab.kill` (WSR-1).
+    pub fn tab_kill(
+        &self,
+        request: TabKillRequest,
+    ) -> (CallReceiver<(), WorkspaceError>, DeckTask) {
+        self.start::<_, TabKillResponse>(METHOD_TAB_KILL, &request)
     }
 
     /// Starts `workspace.placement.attach` (WSR-1).

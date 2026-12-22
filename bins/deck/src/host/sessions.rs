@@ -12,7 +12,7 @@ use lattice_deck_session::{CallReceiver, DeckTask, PlatformOutcome};
 use lattice_reliable_contract::ReliableConn;
 use lattice_workspace::{
     SessionCreateRequest, SessionKillRequest, SessionRenameRequest, TabCloseRequest,
-    TabRenameRequest, WorkspaceError,
+    TabKillRequest, TabRenameRequest, WorkspaceError,
 };
 
 use super::DeckHost;
@@ -41,27 +41,30 @@ pub(super) enum WorkspaceActionKey {
     SessionKill(String),
     TabRename(String),
     TabClose(String),
+    TabKill(String),
 }
 
 impl WorkspaceActionKey {
     const fn offline_code(&self) -> &'static str {
         match self {
             Self::SessionRename(_) | Self::SessionKill(_) => OFFLINE_CODE,
-            Self::TabRename(_) | Self::TabClose(_) => TAB_OFFLINE_CODE,
+            Self::TabRename(_) | Self::TabClose(_) | Self::TabKill(_) => TAB_OFFLINE_CODE,
         }
     }
 
     const fn unknown_code(&self) -> &'static str {
         match self {
             Self::SessionRename(_) | Self::SessionKill(_) => OUTCOME_UNKNOWN_CODE,
-            Self::TabRename(_) | Self::TabClose(_) => TAB_OUTCOME_UNKNOWN_CODE,
+            Self::TabRename(_) | Self::TabClose(_) | Self::TabKill(_) => TAB_OUTCOME_UNKNOWN_CODE,
         }
     }
 
     fn error_code(&self, error: WorkspaceError) -> &'static str {
         match self {
             Self::SessionRename(_) | Self::SessionKill(_) => session_action_error_code(error),
-            Self::TabRename(_) | Self::TabClose(_) => tab_action_error_code(error),
+            Self::TabRename(_) | Self::TabClose(_) | Self::TabKill(_) => {
+                tab_action_error_code(error)
+            }
         }
     }
 
@@ -97,6 +100,13 @@ impl WorkspaceActionKey {
                     code,
                 );
             }
+            Self::TabKill(id) => {
+                host.model.report_destructive_error(
+                    worker,
+                    &DestructiveTarget::TabKill { id: id.clone() },
+                    code,
+                );
+            }
         }
     }
 
@@ -120,6 +130,12 @@ impl WorkspaceActionKey {
                 host.model.report_destructive_succeeded(
                     worker,
                     &DestructiveTarget::Tab { id: id.clone() },
+                );
+            }
+            Self::TabKill(id) => {
+                host.model.report_destructive_succeeded(
+                    worker,
+                    &DestructiveTarget::TabKill { id: id.clone() },
                 );
             }
         }
@@ -181,7 +197,8 @@ where
         self.submit_workspace_action(worker, key, Some(title), cx)
     }
 
-    /// Sends `workspace.session.kill` or `workspace.tab.close` (PSA-13, WS-57).
+    /// Sends `workspace.session.kill`, `workspace.tab.close`, or
+    /// `workspace.tab.kill` (PSA-13, WS-57, WS-60).
     pub(super) fn submit_workspace_destructive(
         &mut self,
         worker: WorkerId,
@@ -191,6 +208,7 @@ where
         let key = match target {
             DestructiveTarget::Session { id } => WorkspaceActionKey::SessionKill(id),
             DestructiveTarget::Tab { id } => WorkspaceActionKey::TabClose(id),
+            DestructiveTarget::TabKill { id } => WorkspaceActionKey::TabKill(id),
             DestructiveTarget::Project { .. } => return Delivery::Refused,
         };
         self.submit_workspace_action(worker, key, None, cx)
@@ -227,6 +245,9 @@ where
                     }
                     (WorkspaceActionKey::TabClose(id), None) => {
                         Some(session.start_tab_close(TabCloseRequest { tab: id.clone() }))
+                    }
+                    (WorkspaceActionKey::TabKill(id), None) => {
+                        Some(session.start_tab_kill(TabKillRequest { tab: id.clone() }))
                     }
                     _ => None,
                 }

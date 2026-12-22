@@ -10,6 +10,7 @@ Abstract: this child of [07-projects.md](07-projects.md) defines the context-men
 - PSA-1: A known project row exposes a context menu with `Rename` and destructive `Delete` last after a separator.
 - PSA-2: Synthetic rows of absent project records expose no context-menu actions.
 - PSA-3: A session row exposes a context menu with `Rename` and destructive `Kill session` last after a separator.
+- PSA-18: A tab row exposes a context menu with `Rename`, `Close`, and destructive `Force kill` last after a separator.
 - PSA-4: On mobile, row context-menu items open in a bottom sheet with destructive actions styled as danger rows last.
 
 ## Rename prompt
@@ -29,6 +30,16 @@ Abstract: this child of [07-projects.md](07-projects.md) defines the context-men
 - PSA-14: Activating `Cancel` or pressing `Escape` closes the confirmation dialog without rolling back an already sent call.
 - PSA-15: Confirmed sync removal of the target item closes the confirmation dialog and clears its pending state.
 - PSA-16: A rejected removal RPC, unusable link, transport failure, or connection loss keeps the confirmation dialog open with the inline stable error code below.
+
+- PSA-19: The `Force kill` confirmation uses the copy in the table below, where `<title>` is the tab title.
+
+| Part | Force kill copy |
+|---|---|
+| Title | `Force kill tab` |
+| Prompt | `Force kill tab "<title>"?` |
+| Detail | `Programs in this tab stop immediately and cannot save. This cannot be undone.` |
+| Confirm button | `Force kill` |
+| Pending status | `killing tab…` |
 
 ## Error mapping
 

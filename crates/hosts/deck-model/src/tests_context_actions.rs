@@ -556,3 +556,44 @@ fn confirmed_session_kill_reconciles_selection_and_focus() {
         None
     );
 }
+
+// PSA-13, PSA-15, PSA-16: force kill has pending, error, and success states.
+#[test]
+fn ws60_tab_kill_confirmation_tracks_pending_error_and_removal() {
+    let (mut model, w) = seeded_model();
+    let target = DestructiveTarget::TabKill {
+        id: "t2".to_owned(),
+    };
+    let open = ChromeInput::OpenDestructiveConfirm(target.clone());
+    model.route_input(chrome(open)).expect("open");
+    assert_eq!(confirm_dialog(&model).target_label(), "Logs");
+    model
+        .route_input(chrome(ChromeInput::SubmitDestructiveConfirm))
+        .expect("submit");
+    assert!(confirm_dialog(&model).pending(), "case=pending");
+    assert_eq!(
+        model.route_input(chrome(ChromeInput::SubmitDestructiveConfirm)),
+        Err(DeckInputError::Busy),
+        "case=duplicate"
+    );
+    model.report_destructive_error(&w, &target, "tab.outcome_unknown");
+    let failed = confirm_dialog(&model);
+    assert!(!failed.pending(), "case=settled");
+    assert_eq!(failed.error(), Some("tab.outcome_unknown"));
+    model
+        .route_input(chrome(ChromeInput::SubmitDestructiveConfirm))
+        .expect("retry");
+    model.report_destructive_succeeded(&w, &target);
+    assert!(confirm_dialog(&model).pending(), "case=awaits-sync");
+    let remaining = vec![tab("t1", "Main", vec![placement("p1", IID_1)])];
+    model
+        .ingest_workspace(
+            &w,
+            &workspace(vec![session("s1", PROJECT_A, "Build", remaining)]),
+        )
+        .expect("t2 removed");
+    assert_eq!(
+        *model.shell_frame().destructive_confirm(),
+        DestructiveConfirmFrame::Closed
+    );
+}

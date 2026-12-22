@@ -8,8 +8,9 @@ use lattice_sync_state::Registry;
 use lattice_workspace::{
     INSTANCES_STREAM, InstanceId, PROJECTS_STREAM, ProjectCreateRequest, ProjectError,
     ProjectRemoveRequest, ProjectRenameRequest, SessionCreateRequest, SessionKillRequest,
-    SessionRenameRequest, TabCloseRequest, TabRenameRequest, WORKSPACE_STREAM, WorkspaceError,
-    instance_state_stream_name, instances_registry_v1, projects_registry_v1, workspace_registry_v1,
+    SessionRenameRequest, TabCloseRequest, TabKillRequest, TabRenameRequest, WORKSPACE_STREAM,
+    WorkspaceError, instance_state_stream_name, instances_registry_v1, projects_registry_v1,
+    workspace_registry_v1,
 };
 
 use super::DeckSession;
@@ -101,6 +102,14 @@ where
         request: TabCloseRequest,
     ) -> (CallReceiver<(), WorkspaceError>, DeckTask) {
         PlatformRpc::new(RpcConn::new(self.rpc.conn().clone())).tab_close(request)
+    }
+
+    /// Starts `workspace.tab.kill` on this worker's connection (WSR-1).
+    pub fn start_tab_kill(
+        &self,
+        request: TabKillRequest,
+    ) -> (CallReceiver<(), WorkspaceError>, DeckTask) {
+        PlatformRpc::new(RpcConn::new(self.rpc.conn().clone())).tab_kill(request)
     }
 }
 

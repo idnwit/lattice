@@ -11,13 +11,13 @@ Per [`.rules/design-change.md`](../../../.rules/design-change.md), UI/UX changes
 - `shared/tokens.css` — CSS custom properties matching `tokens.json`.
 - `shared/base.css` — Reset, typography (`Inter`, `OpenMono Nerd`), state glyphs (`shape + hue`), keyboard badges, and top preview nav.
 - `shared/components.css` — Title bar (`36px`), worker rail (`52px`), worker panel (`236px`), worker card, tabs (`32px`) with adjacent `+`, panes (`1px` inset accent ring), tools panel (`300px`), status bar (`24px`), modals (`scrim` + `shadow.overlay`), and context menus.
-- `shared/app.js` — Tab switching and right-click context menu preview.
+- `shared/app.js` — Tab switching, right-click context menu preview, and the `Force kill tab` dialog.
 
 ## Pages (`pages/`)
 
 | Page | Covers |
 |---|---|
-| [workspace.html](pages/workspace.html) | Desktop shell, cyan brand mark, disabled search entry and `∗` (unbuilt, IN-25), worker card (stats widget), projects/sessions, bottom `Worker settings`, 1-col rail collapse (`⌘B`), tabs + `+` + `▦n`, focused pane, tools panel, status bar |
+| [workspace.html](pages/workspace.html) | Desktop shell, cyan brand mark, disabled search entry and `∗` (unbuilt, IN-25), worker card (stats widget), projects/sessions, bottom `Worker settings`, 1-col rail collapse (`⌘B`), tabs + `+` + `▦n`, focused pane, tools panel, status bar, tab context menu (`Rename`, `Close`, `Force kill`) and the `Force kill tab` dialog (`⌘⇧W`) |
 | [add-worker.html](pages/add-worker.html) | Empty state + Add worker paste dialog (`bg/1`, top-aligned `Add` button, `scrim` backdrop) |
 | [app-picker.html](pages/app-picker.html) | Open app picker (`↑↓` / `Enter` / `Esc`) and Tab / Session utility context menus |
 | [settings.html](pages/settings.html) | Deck Settings tab (`⌘,` / rail `⚙`), deck-only tree (`Appearance`, `Keyboard`, `Apps ▾`), editable Keyboard page (idle, changed, recording, warning, refused, not saved; IN-24), `no-content` empty state |
