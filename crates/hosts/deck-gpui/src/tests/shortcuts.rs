@@ -354,3 +354,77 @@ fn recording_ends_when_the_window_loses_focus() {
     harness.cx.run_until_parked();
     assert!(!harness.rendered(RECORDER_SCOPE));
 }
+
+fn centre(harness: &mut Harness, selector: &'static str) -> gpui::Point<gpui::Pixels> {
+    let bounds = harness.cx.debug_bounds(selector);
+    bounds
+        .unwrap_or_else(|| panic!("{selector} is rendered"))
+        .center()
+}
+
+/// Presses `button` on `selector` and releases it at `release`, if given.
+fn pointer(
+    harness: &mut Harness,
+    button: MouseButton,
+    selector: &'static str,
+    release: Option<gpui::Point<gpui::Pixels>>,
+) {
+    let at = centre(harness, selector);
+    harness
+        .cx
+        .simulate_mouse_down(at, button, Modifiers::none());
+    harness.cx.run_until_parked();
+    if let Some(release) = release {
+        harness
+            .cx
+            .simulate_mouse_up(release, button, Modifiers::none());
+        harness.cx.run_until_parked();
+    }
+}
+
+#[test]
+fn every_release_that_clicks_nothing_ends_the_edit_sc_6() {
+    let outside = gpui::point(gpui::px(-20.0), gpui::px(-20.0));
+    let cases = [
+        ("right", MouseButton::Right, None),
+        ("middle", MouseButton::Middle, None),
+        ("left outside", MouseButton::Left, Some(outside)),
+        ("right outside", MouseButton::Right, Some(outside)),
+    ];
+    for chord in [None, Some("ctrl-b")] {
+        for (case, button, release) in cases {
+            let (mut harness, _writes) = keyboard_page();
+            harness.click(CHANGE_SIDEBAR);
+            if let Some(chord) = chord {
+                harness.press(chord);
+                harness.cx.run_until_parked();
+            }
+            let release = release.unwrap_or_else(|| centre(&mut harness, CHANGE_NEW_TAB));
+            pointer(&mut harness, button, CHANGE_NEW_TAB, Some(release));
+            assert!(!harness.rendered(RECORDER_SCOPE), "case={case} {chord:?}");
+        }
+    }
+}
+
+#[test]
+fn a_key_is_recorded_while_press_keys_shows_sc_6() {
+    for button in [MouseButton::Left, MouseButton::Right, MouseButton::Middle] {
+        let (mut harness, _writes) = keyboard_page();
+        harness.click(CHANGE_SIDEBAR);
+        // Focus moves to another button and no release ever arrives.
+        pointer(&mut harness, button, CHANGE_NEW_TAB, None);
+        assert!(
+            harness
+                .a11y_json()
+                .contains("Show or hide sidebar: Press keys")
+        );
+        harness.press("ctrl-shift-,");
+        harness.cx.run_until_parked();
+        assert!(
+            harness.rendered(SETTINGS_VIEW_SELECTOR),
+            "case={button:?} ran"
+        );
+        let json = harness.a11y_json();
+        assert!(json.contains("is used by Settings."), "case={button:?}");
+    }
+}
