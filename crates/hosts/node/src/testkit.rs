@@ -75,8 +75,8 @@ fn spawn_connection(mut conn: NodeConn, router: Arc<Router>) {
 }
 
 fn accept_streams(mut streams: NodeConnIncoming, router: Arc<Router>) {
-    // Any accept failure ends this connection-scoped serving loop rather
-    // than retrying instantly and spinning owner activity notifications.
+    // The stream ends only with its connection, so this loop never retries
+    // a failed accept and never spins owner activity notifications.
     while let Some(incoming) = block_on(streams.next()) {
         match incoming {
             NodeIncoming::Call(call) => spawn_call(Arc::clone(&router), call),

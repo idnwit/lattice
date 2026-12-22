@@ -62,6 +62,6 @@ sequenceDiagram
 | Instance closing, `failed`, or removed | Each frame is `unserved` |
 | Several decks on one instance | Each has its own channel; order holds per channel only |
 | Detach and attach again | Order holds within one attachment only |
-| Worker without the `intent` channel | The channel is refused, every intent is reported as reset, and no fallback exists |
+| Worker released before the `intent` channel | It stops accepting streams on that connection at the first intent channel |
 
-- WH-119: A deck and its worker upgrade together in v1, because no fallback to one-shot intents exists.
+- WH-119: A deck and its worker upgrade together in v1, because an older worker lacks RPC-38 and no fallback to one-shot intents exists.

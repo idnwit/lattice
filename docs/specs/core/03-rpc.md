@@ -54,6 +54,8 @@ Numbered rules:
 - RPC-12: The header is either a call header naming the target method or a channel header carrying the channel-id as u32.
 - RPC-13: A callee reads the header before any other frame and rejects a malformed header by resetting the stream.
 - RPC-14: The header is the canonical postcard encoding of enum `StreamHeader` with exactly these variants in this order — `0 = Call { method: string }`, `1 = Channel { channel_id: u32 }` — normative byte-for-byte for independent implementations, and a callee sends no header back on a call stream.
+- RPC-38: A stream whose header is bad or unread fails alone, and the worker keeps accepting on the connection.
+- RPC-39: After `MAX_CONSECUTIVE_BAD_STREAMS` such streams with no good one between, the worker closes the connection.
 - RPC-25: The stream header is itself one length-prefixed frame, framed exactly like every other message on the stream, so the callee can frame the stream before parsing anything.
 
 ## Framing
@@ -72,6 +74,7 @@ Numbered rules:
 |---|---|---|
 | `FRAME_LEN_BYTES` | length-prefix width, u32 big-endian | 4 |
 | `MAX_FRAME_LEN` | largest accepted frame payload in bytes | 1 MiB (1048576) |
+| `MAX_CONSECUTIVE_BAD_STREAMS` | bad streams in a row before the worker closes | code const |
 
 ## Close and cancel semantics
 
