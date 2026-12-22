@@ -4,8 +4,7 @@ Owns: the app-facing process contract: types, spawn templates, host operations, 
 Abstract: a runner drives processes only through declared manifest templates and separate host calls. Process output reaches viewers only as committed app state in the typed-delta tree of [../core/04-sync-protocol.md](../core/04-sync-protocol.md). Port substitution rules live in [06-ports.md](06-ports.md). R9 grants process use only to built-in trusted `lattice:app@1.1.0` runners declaring a spawn template.
 ```mermaid
 flowchart LR
-    viewer["viewer"] -- "intent (rpc)" --> runner["runner"]
-    runner -- "separate host calls" --> host["worker process host"] --> proc["latticed-proc"]
+    viewer["viewer"] -- "intent (rpc)" --> runner["runner"] -- "separate host calls" --> host["worker process host"] --> proc["latticed-proc"]
     proc -- "process events" --> runner -- "committed state" --> state["typed-delta state tree"] --> viewer
 ```
 - PR-1. A process belongs to exactly one app instance.
@@ -118,3 +117,4 @@ flowchart LR
 ## Open questions
 - TBD: what typed create-parameter encoding and template hole syntax replace the empty v1 params?
 - TBD: what app-declared checkpoint format, if any, should replace full journal replay?
+- TBD: after `input_full` refuses a chunk, a smaller later chunk can still fit, so a truncated command could run; what must refuse or hold the later input?
