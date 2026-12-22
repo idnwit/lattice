@@ -21,6 +21,7 @@ use crate::render::chrome::ADD_WORKER_OPEN_SCOPE;
 use crate::{DeckView, Delivery, SinkReply};
 
 mod app_picker;
+mod cell_shapes;
 mod projects;
 mod terminal;
 mod ux;

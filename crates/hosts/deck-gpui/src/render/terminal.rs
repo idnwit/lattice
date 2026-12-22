@@ -13,9 +13,11 @@ use gpui::{
 };
 use lattice_view_tree::CursorShape;
 
+use crate::describe::cell_shape::cell_shape;
 use crate::describe::terminal::{Attrs, CellDesc, CursorDesc, LinesDesc, TerminalDesc};
 use crate::describe::tree::NodeDesc;
 use crate::render::Ui;
+use crate::render::cell_paint::{Ink, PaintCell, cell_canvas};
 use crate::render::style::element_id;
 use crate::render::tree::{SurfaceTarget, surface_name};
 use crate::tokens::{color, font, layout::HAIRLINE, typo};
@@ -221,8 +223,14 @@ fn grid(spec: GridSpec<'_>) -> Div {
     let width = spec.cell_x(spec.cols);
     let height = spec.cell_y(spec.rows);
     let mut grid = div().absolute().top_0().left_0().w(px(width)).h(px(height));
+    let painted = spec
+        .cells
+        .iter()
+        .filter_map(|cell| PaintCell::of(cell, dimmed(cell.fg, cell.attrs)))
+        .collect();
+    grid = grid.child(cell_canvas(painted, spec.cell_w, spec.cell_h));
     for cell in spec.cells {
-        grid = grid.child(cell_element(cell, &spec));
+        grid = grid.children(cell_element(cell, &spec));
     }
     if let Some(cursor) = spec.cursor
         && let Some(element) = cursor_element(cursor, &spec)
@@ -232,32 +240,39 @@ fn grid(spec: GridSpec<'_>) -> Div {
     grid
 }
 
-fn cell_element(cell: &CellDesc, spec: &GridSpec<'_>) -> Div {
-    let mut element = div()
+/// The text of one cell; `None` when the canvas draws all of it.
+fn cell_element(cell: &CellDesc, spec: &GridSpec<'_>) -> Option<Div> {
+    let drawn = cell.width == 1 && cell_shape(&cell.text).is_some();
+    if (drawn || cell.text == " ") && !cell.attrs.underline {
+        return None;
+    }
+    // An underlined shape keeps the font underline below its geometry.
+    let text = if drawn { " " } else { &cell.text };
+    let selector = (cell.row, cell.col);
+    let element = div()
         .absolute()
+        .debug_selector(move || format!("cell-text:{}:{}", selector.0, selector.1))
         .left(px(spec.cell_x(cell.col)))
         .top(px(spec.cell_y(cell.row)))
         .w(px(cell.width as f32 * spec.cell_w))
         .h(px(spec.cell_h))
         .overflow_hidden();
-    if let Some(bg) = cell.bg {
-        element = element.bg(bg);
-    }
-    if cell.text == " " && !cell.attrs.underline {
-        return element;
-    }
-    element.child(cell_text(&cell.text, cell.fg, cell.attrs, spec))
+    Some(element.child(cell_text(text, cell.fg, cell.attrs, spec)))
 }
 
-fn cell_text(text: &str, fg: gpui::Rgba, attrs: Attrs, spec: &GridSpec<'_>) -> Div {
-    let color = if attrs.dim {
+fn dimmed(fg: gpui::Rgba, attrs: Attrs) -> gpui::Rgba {
+    if attrs.dim {
         gpui::Rgba {
             a: fg.a * TERMINAL_DIM_ALPHA,
             ..fg
         }
     } else {
         fg
-    };
+    }
+}
+
+fn cell_text(text: &str, fg: gpui::Rgba, attrs: Attrs, spec: &GridSpec<'_>) -> Div {
+    let color = dimmed(fg, attrs);
     let weight = if attrs.bold {
         TERMINAL_BOLD_WEIGHT
     } else {
@@ -289,30 +304,7 @@ fn cursor_element(cursor: &CursorDesc, spec: &GridSpec<'_>) -> Option<Div> {
     let top = spec.cell_y(cursor.row);
     let width = cursor.width.max(1) as f32 * spec.cell_w;
     match cursor.resolved_shape() {
-        CursorShape::Default | CursorShape::Block => {
-            let mut block = div()
-                .absolute()
-                .left(px(left))
-                .top(px(top))
-                .w(px(width))
-                .h(px(spec.cell_h))
-                .overflow_hidden()
-                .bg(color::ACCENT);
-            if let Some(cell) = cursor_cell(cursor, spec)
-                && cell.text != " "
-            {
-                block = block.child(cell_text(
-                    &cell.text,
-                    color::ACCENT_INK,
-                    Attrs {
-                        dim: false,
-                        ..cell.attrs
-                    },
-                    spec,
-                ));
-            }
-            Some(block)
-        }
+        CursorShape::Default | CursorShape::Block => Some(block_cursor(cursor, spec)),
         CursorShape::Underline => Some(
             div()
                 .absolute()
@@ -340,6 +332,60 @@ fn cursor_element(cursor: &CursorDesc, spec: &GridSpec<'_>) -> Option<Div> {
                 .bg(color::ACCENT),
         ),
     }
+}
+
+fn block_cursor(cursor: &CursorDesc, spec: &GridSpec<'_>) -> Div {
+    if let Some(shape) = cursor_shape_cell(cursor, spec) {
+        return shape;
+    }
+    let width = cursor.width.max(1) as f32 * spec.cell_w;
+    let mut block = div()
+        .absolute()
+        .left(px(spec.cell_x(cursor.col)))
+        .top(px(spec.cell_y(cursor.row)))
+        .w(px(width))
+        .h(px(spec.cell_h))
+        .overflow_hidden()
+        .bg(color::ACCENT);
+    if let Some(cell) = cursor_cell(cursor, spec)
+        && cell.text != " "
+    {
+        block = block.child(cell_text(
+            &cell.text,
+            color::ACCENT_INK,
+            Attrs {
+                dim: false,
+                ..cell.attrs
+            },
+            spec,
+        ));
+    }
+    block
+}
+
+/// The block cursor over a box or block character: the grid canvas geometry
+/// again, in the inverted colors, so it lines up with the neighbour cells.
+fn cursor_shape_cell(cursor: &CursorDesc, spec: &GridSpec<'_>) -> Option<Div> {
+    let cell = cursor_cell(cursor, spec)?;
+    let inverted = PaintCell {
+        row: cell.row,
+        col: cell.col,
+        width: cell.width,
+        bg: Some(color::ACCENT),
+        ink: Some(Ink::of(cell, color::ACCENT_INK)?),
+    };
+    let canvas = cell_canvas(vec![inverted], spec.cell_w, spec.cell_h);
+    // The underline comes from the same text element as outside the cursor.
+    let text = CellDesc {
+        fg: color::ACCENT_INK,
+        attrs: Attrs {
+            dim: false,
+            ..cell.attrs
+        },
+        ..cell.clone()
+    };
+    let cursor = div().absolute().inset_0().child(canvas);
+    Some(cursor.children(cell_element(&text, spec)))
 }
 
 fn cursor_cell<'a>(cursor: &CursorDesc, spec: &'a GridSpec<'a>) -> Option<&'a CellDesc> {

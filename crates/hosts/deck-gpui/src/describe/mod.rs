@@ -5,6 +5,8 @@
 
 pub(crate) mod add_worker;
 pub(crate) mod app_picker;
+pub(crate) mod cell_geometry;
+pub(crate) mod cell_shape;
 pub(crate) mod destructive_confirm;
 pub(crate) mod glyph;
 pub(crate) mod notice;
