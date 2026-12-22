@@ -21,12 +21,13 @@ mod start;
 mod test_support;
 mod viewer_sources;
 mod workers;
+mod workspace_action;
 
 use pending::PendingCall;
 use projects::ProjectActionKey;
-use sessions::WorkspaceActionKey;
 pub(crate) use start::{deck_view, start};
 use workers::WorkerBinding;
+use workspace_action::WorkspaceActionKey;
 
 use std::collections::BTreeMap;
 use std::error::Error;
