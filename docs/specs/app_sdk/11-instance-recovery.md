@@ -34,6 +34,14 @@ Abstract: this child of [11-instance-directory.md](11-instance-directory.md) own
 - IDR-9: R6 promises no survival of terminal scrollback, process output history, or private runner state across a `latticed` restart.
 - IDR-10: R6 defines no app-state persistence mechanism for worker-resident apps, because durable app state is a later milestone.
 
+## Terminal state across an upgrade
+A restored instance keeps its recorded package id, so after an upgrade its old runner rebuilds it under the new `latticed`.
+
+- IDR-32: A terminal state holds `alternate_screen`, `wrapped_rows`, and `clipboard_seq` together or not at all, and schema version stays `1`.
+- IDR-33: A reader gives a state without them the main screen, no wrapped row, and `clipboard_seq` of `0`, while a new runner writes all three.
+- IDR-34: Demanding the three fields would fail that restored instance and strand its process, so no reader does.
+- IDR-35: A `latticed` older than these fields cannot serve a package that writes them, so workers upgrade before decks.
+
 ## R9 process-using recovery
 | Event | Process-using instance | Non-process instance |
 |---|---|---|

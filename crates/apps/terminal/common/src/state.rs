@@ -229,7 +229,7 @@ pub(crate) fn state_from_node(node: &Node) -> Option<TerminalState> {
     let Node::Object(object) = node else {
         return None;
     };
-    if object.type_name != TERMINAL_TYPE_NAME || object.fields.len() != 7 {
+    if object.type_name != TERMINAL_TYPE_NAME {
         return None;
     }
     let snapshot = match object.fields.get("screen") {
@@ -253,21 +253,29 @@ pub(crate) fn state_from_node(node: &Node) -> Option<TerminalState> {
         Some(Node::Object(meta)) => meta_fields(meta)?,
         _ => return None,
     };
-    let (alternate_screen, wrapped_rows, clipboard_seq) = screen_flags(object)?;
-    TerminalState::try_new(snapshot, title, mouse_mode, epoch, oldest_seq, next_seq)
-        .and_then(|state| state.with_screen_flags(alternate_screen, wrapped_rows, clipboard_seq))
-        .ok()
+    let state =
+        TerminalState::try_new(snapshot, title, mouse_mode, epoch, oldest_seq, next_seq).ok()?;
+    with_screen_fields(state, object)
 }
 
-fn screen_flags(object: &ObjectNode) -> Option<(bool, String, u64)> {
-    let Some(Node::Bool(alternate_screen)) = object.fields.get("alternate_screen") else {
-        return None;
-    };
-    let Some(Node::String(wrapped_rows)) = object.fields.get("wrapped_rows") else {
-        return None;
-    };
-    let clipboard_seq = meta_integer(object.fields.get("clipboard_seq")?)?;
-    Some((*alternate_screen, wrapped_rows.clone(), clipboard_seq))
+/// TS-1, TS-2: all three screen fields, or the four fields of an old runner.
+fn with_screen_fields(state: TerminalState, object: &ObjectNode) -> Option<TerminalState> {
+    let fields = &object.fields;
+    let alternate = fields.get("alternate_screen");
+    let wrapped = fields.get("wrapped_rows");
+    let clipboard = fields.get("clipboard_seq");
+    match (alternate, wrapped, clipboard) {
+        (None, None, None) if fields.len() == 4 => Some(state),
+        (Some(Node::Bool(alternate)), Some(Node::String(wrapped)), Some(clipboard))
+            if fields.len() == 7 =>
+        {
+            let seq = meta_integer(clipboard)?;
+            state
+                .with_screen_flags(*alternate, wrapped.clone(), seq)
+                .ok()
+        }
+        _ => None,
+    }
 }
 
 fn meta_fields(object: &ObjectNode) -> Option<(u64, u64, u64)> {
@@ -327,9 +335,9 @@ impl ObjectSchema for TerminalObjectSchema {
             ("title", FieldType::Required(NodeKind::String)),
             ("mouse_mode", FieldType::Required(NodeKind::String)),
             ("scrollback_meta", FieldType::Required(NodeKind::Object)),
-            ("alternate_screen", FieldType::Required(NodeKind::Bool)),
-            ("wrapped_rows", FieldType::Required(NodeKind::String)),
-            ("clipboard_seq", FieldType::Required(NodeKind::Number)),
+            ("alternate_screen", FieldType::Optional(NodeKind::Bool)),
+            ("wrapped_rows", FieldType::Optional(NodeKind::String)),
+            ("clipboard_seq", FieldType::Optional(NodeKind::Number)),
         ]
     }
 }

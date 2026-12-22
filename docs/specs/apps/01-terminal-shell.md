@@ -38,8 +38,8 @@ flowchart LR
 ## State tree
 The instance state stream is `/instances/<iid>/state` with `hello.schema_version` 1 per [../app_sdk/11-instance-directory.md](../app_sdk/11-instance-directory.md) and [../core/04-sync-state.md](../core/04-sync-state.md).
 
-1. The root is a primitive object node with type name exactly `terminal_state` and exactly seven required fields.
-2. No optional fields exist in schema version 1, and clearing a field is corruption.
+1. The root is a primitive object node with type name exactly `terminal_state`.
+2. It holds four fields plus all of `alternate_screen`, `wrapped_rows`, and `clipboard_seq` or none, per IDR-32.
 3. The schema-version-1 registry registers object schemas `terminal_state` and `terminal_scrollback_meta` plus one whole-tree validator.
 
 | Field | Type | Meaning |
