@@ -46,6 +46,7 @@ CellRange { start_row: u32, start_col: u32, end_row: u32, end_col: u32 }
 - VT-77: A release outside the deck window ends the drag like any release.
 - VT-78: When a drag loses node focus, window activation, or its release, the host sends one `release` at the last reported cell.
 - VT-79: A drag whose node is no longer shown ends without any event.
+- VT-80: VT-71, VT-72, and VT-77 to VT-79 apply to `terminal` nodes too.
 
 | Constant | Meaning | Value |
 |---|---|---|
