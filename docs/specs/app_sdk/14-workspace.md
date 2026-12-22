@@ -97,8 +97,9 @@ All bounds are per [../core/04-sync-state.md](../core/04-sync-state.md) constant
 - WSPC-15: Split, move, resize, and cross-tab placement moves are deferred beyond the current slice.
 - WSPC-47: `workspace.session.rename` and `workspace.tab.rename` update only display `title` within `WSPC_MAX_TITLE_BYTES`, leaving `id`, `Session.project`, children, instances, and instance paths untouched.
 - WSPC-48: `workspace.tab.close` removes the tab and all its placements from its parent session, leaving that session in place even when empty per WSPC-46.
+- WSPC-51: `workspace.tab.kill` removes the tab as `workspace.tab.close` does, and ends the pane-mode instances left unattached with the `kill` of PR-31 of [03-process.md](03-process.md) instead of `close`.
 - WSPC-49: `workspace.session.kill` removes the session and all its tabs and placements from `/workspace`.
-- WSPC-50: Placements removed by `workspace.tab.close` or `workspace.session.kill` detach per [00-instance-modes.md](00-instance-modes.md), closing unattached pane-mode instances while leaving project-mode, worker-mode, and still-attached instances running.
+- WSPC-50: Placements removed by `workspace.tab.close`, `workspace.tab.kill`, or `workspace.session.kill` detach per [00-instance-modes.md](00-instance-modes.md), closing unattached pane-mode instances while leaving project-mode, worker-mode, and still-attached instances running.
 - WSPC-33: Action validation uses the `/instances` and `/projects` state observed at the worker's serialized workspace-action arbitration point.
 - WSPC-39: `placement.attach` rejects a pane-mode instance whose directory `project` differs from the `project` of the target tab's session.
 - WSPC-34: An instance may close or fail immediately after a successful attach, and the placement renders absent or failed per WSPC-32.

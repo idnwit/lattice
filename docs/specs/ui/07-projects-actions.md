@@ -24,8 +24,8 @@ Abstract: this child of [07-projects.md](07-projects.md) defines the context-men
 
 ## Destructive confirmation
 
-- PSA-12: `Delete`, `Kill session`, and tab `Close` open a destructive confirmation dialog naming the target item.
-- PSA-13: Confirming sends `project.remove`, `workspace.session.kill`, or `workspace.tab.close`, enters pending state, and blocks duplicate submissions.
+- PSA-12: `Delete`, `Kill session`, tab `Close`, and tab `Force kill` open a destructive confirmation dialog naming the target item.
+- PSA-13: Confirming sends `project.remove`, `workspace.session.kill`, `workspace.tab.close`, or `workspace.tab.kill`, enters pending state, and blocks duplicate submissions.
 - PSA-14: Activating `Cancel` or pressing `Escape` closes the confirmation dialog without rolling back an already sent call.
 - PSA-15: Confirmed sync removal of the target item closes the confirmation dialog and clears its pending state.
 - PSA-16: A rejected removal RPC, unusable link, transport failure, or connection loss keeps the confirmation dialog open with the inline stable error code below.
