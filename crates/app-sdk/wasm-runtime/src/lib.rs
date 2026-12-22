@@ -6,6 +6,7 @@ mod capability;
 mod error;
 mod fs;
 mod intent_result;
+mod intent_stream;
 mod lifecycle;
 mod process;
 mod runner_order;
@@ -49,6 +50,7 @@ pub use fs::{
     validate_read_text, validate_rel_path,
 };
 pub use intent_result::{IntentResult, decode_intent_result, encode_intent_result};
+pub use intent_stream::{IntentFrame, IntentReply};
 pub use lifecycle::{ViewerExport, ViewerInvocationOrder};
 pub use process::{
     ExitStatus, ProcExit, ProcOutput, ProcRef, ProcResize, ProcessError, ProcessEvent, Signal,
