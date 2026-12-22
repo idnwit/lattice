@@ -71,20 +71,11 @@ Abstract: this child of [15-wasm-runtime.md](15-wasm-runtime.md) defines how the
 - WH-15: The host sends `IntentResult` only after the transaction outcome in the table is known.
 - WH-39: When commit is selected, the host completes the WH-10 commit before sending `IntentResult::ok`.
 - WH-41: Caller cancellation by reset or close before the response never rolls back an already-dispatched intent transaction or commit; it only suppresses the caller-visible `IntentResult`.
-- WH-16: An intent call is a one-shot call carrying exactly one response frame per [../core/03-rpc.md](../core/03-rpc.md), and viewer actions receive no correlated callback except 1.1.0 read-only queries via `query-result`.
+- WH-16: An intent has exactly one response: one frame of a one-shot call per [../core/03-rpc.md](../core/03-rpc.md), or one reply on the channel of [15-wasm-runtime-intent-stream.md](15-wasm-runtime-intent-stream.md).
+- WH-118: Viewer actions receive no correlated callback except 1.1.0 read-only queries via `query-result`.
 - WH-17: App specs reference `IntentResult` for their intent methods rather than defining per-method response enums.
 - WH-44: `IntentResult::ok` may arrive at the deck before the delta carrying its commit, because the call and the state stream are different streams.
 - WH-45: The deck acknowledges `IntentResult::ok` without waiting for that delta, and shown state still comes only from the replica.
-## Deck intent queue
-WR-47 of [15-wasm-runtime.md](15-wasm-runtime.md) keeps one intent call in flight per instance; this section bounds the intents waiting behind it.
-| Constant | Meaning | Value |
-|---|---|---|
-| `DECK_INTENT_QUEUE_LEN` | max intents of one instance waiting behind its in-flight call | code const |
-- WH-46: Waiting intents of one instance are sent in FIFO order, one after each response or reset.
-- WH-47: At most `DECK_INTENT_QUEUE_LEN` intents wait per instance.
-- WH-48: An intent arriving at a full queue is refused and never sent, and the UI layer reports the refusal.
-- WH-49: The deck never retries a refused, reset, or failed intent.
-- WH-50: Dropping an instance's viewer attachment discards its waiting intents unsent.
 ## App query dispatch
 - WH-63: A one-shot `app.<app-id>.<iid>.<action>` call whose action appears in the manifest `queries` list and matches the dispatch table runs runner `query` with the final action segment and payload instead of `intent`.
 - WH-64: The host invokes `query` once; `ok(bytes)` is the exact app-owned response payload, `error(string)` resets the call without response, then the host invokes `state` once and requires bytes identical to the last committed state.
@@ -94,7 +85,7 @@ WR-47 of [15-wasm-runtime.md](15-wasm-runtime.md) keeps one intent call in fligh
 - WH-68: The deck host sends a queued query as a one-shot call with the app wire method, delivers its result through viewer `query-result(method, response)`, and invokes `render`; a reset or failed call delivers none.
 - WH-69: A failed `query` export increments the runner failure count once per WR-53 and triggers recovery per WH-25, and a failed `query-result` export follows viewer failure policy.
 ## Process events and journal recovery
-- WH-54: The host queues intents and journal process events in one per-instance FIFO bounded by `PROC_HOST_QUEUE_LEN`; a full queue resets a new intent as unserved, and process events pause journal reads.
+- WH-54: The host queues intents and journal process events in one per-instance FIFO bounded by `PROC_HOST_QUEUE_LEN`; a full queue resets a new one-shot intent as unserved, makes a stream intent wait per WH-116, and pauses journal reads for process events.
 - WH-55: The host invokes `process-event` once per delivered event and then `state` once, using the same validation, failure-count, and commit rules as an intent transaction; output, resize, and exit events never bypass runner state.
 - WH-56: Process host calls during `init`, `intent`, or `process-event` are recorded in call order as transaction effects; replay mode maps each `spawn(template)` call to the next daemon process table record in ascending `proc` order, returns that record's `ProcRef` only when the template name matches, drops write, resize, and signal effects, and records `finish` without executing it.
 - WH-57: On a successful live transaction the host executes recorded process effects in call order after state commit; failed transactions discard them; on replay the host applies a recorded `finish` only after recovered state validates and registers; a committed live or replay `finish` transitions the instance to `closing` under PR-58 of [03-process.md](03-process.md).

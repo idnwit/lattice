@@ -100,6 +100,7 @@ Capabilities are host services the runner and viewer use; contracts live in the 
 ## Glossary
 - Capability resource: one manifest-declared level, target, and access tuple guarding a capability operation.
 - Permission wrapper: the host layer that checks every capability operation against declared resources before reaching a raw provider.
+- Intent stream: the ordered channel carrying one viewer attachment's intents and the worker's replies.
 
 ## Logs
 

@@ -64,7 +64,7 @@ A failed app intent reuses the input-refusal report above; this section owns its
 |---|---|
 | `IntentResult::error` | `intent.app_error` |
 | Call reset without `IntentResult`, transport failure, or non-canonical answer | `intent.reset` |
-| Intent refused at a full deck intent queue | `intent.queue_full` |
+| Intent refused at a deck pending-intent bound | `intent.queue_full` |
 
 - FB-24: A failed intent shows the input-refusal notice of its instance with the code of this table.
 - FB-25: The notice label of a failed intent is its `<action>` segment.

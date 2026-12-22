@@ -46,7 +46,7 @@ flowchart LR
 - WR-35: `state` reflects exactly the effects of all successful intent and process-event transactions in their invocation order.
 - WR-36: The host invokes `handle` exactly once per delivered input event, in input order per [02-input-events.md](02-input-events.md).
 - WR-46: The host sends actions returned by one `handle` invocation in list order.
-- WR-47: For one instance, the host awaits each intent response or reset before sending the next intent.
+- WR-47: For one instance, the host sends intents in order without awaiting responses, per [15-wasm-runtime-intent-stream.md](15-wasm-runtime-intent-stream.md).
 - WR-48: Intents for different instances carry no ordering requirement.
 - WR-37: Every invocation is fuel-bounded, so a non-terminating guest ends as a trap, never as a host hang.
 - WR-66: Fuel and wall-clock limits apply to every runner and viewer export, including 1.1.0 additions, and host queues are bounded by `PROC_HOST_QUEUE_LEN` of [03-process.md](03-process.md).

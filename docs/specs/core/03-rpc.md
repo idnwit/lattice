@@ -96,6 +96,7 @@ The canonical table. Columns: id, name, owner spec, opened by, direction, lifeti
 |---|---|---|---|---|---|
 | 0 | sync | [04-sync-protocol.md](04-sync-protocol.md) | replica | bidirectional | one channel instance per sync stream |
 | 1 | test | [08-rpc-testkit.md](08-rpc-testkit.md) | either peer | bidirectional | test-only mode only, gated per RT-1 |
+| 2 | intent | app SDK intent stream (upper layer) | deck | frames deck to worker, replies back | one channel instance per viewer attachment |
 | TBD | TBD: logs | TBD | TBD | TBD | TBD |
 | TBD | TBD: tty | TBD | TBD | TBD | TBD |
 
