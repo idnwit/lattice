@@ -897,3 +897,21 @@ fn registries_accept_valid_trees_and_reject_violations() {
     );
     assert!(validate_tree(&workspace(vec![missing_field]), &workspace_registry_v1()).is_err());
 }
+
+// WSR-2, WSR-3, WSR-26: `workspace.tab.kill` has its own canonical payloads.
+#[test]
+fn wsr26_tab_kill_wire_encoding_is_exact() {
+    assert_eq!(crate::METHOD_TAB_KILL, "workspace.tab.kill");
+    let request = crate::TabKillRequest {
+        tab: "t".to_owned(),
+    };
+    assert_eq!(encode_canonical(&request), [1, 116]);
+    assert_eq!(encode_canonical(&crate::TabKillResponse::Ok), [0]);
+    assert_eq!(
+        encode_canonical(&crate::TabKillResponse::Error(WorkspaceError::UnknownTab)),
+        [1, 1]
+    );
+    let decoded: crate::TabKillRequest =
+        crate::decode_canonical(&[1, 116]).expect("canonical request");
+    assert_eq!(decoded, request);
+}

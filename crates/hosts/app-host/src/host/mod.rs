@@ -47,8 +47,9 @@ const DIRECTORY_SCHEMA_VERSION: u32 = 1;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PendingClose {
     /// A detach closed the last placement; cancelled if an attachment
-    /// returns before the retry (IM-12, IDR-23).
-    LastPlacement,
+    /// returns before the retry (IM-12, IDR-23). The retry keeps the close
+    /// mode, so a kill never degrades to a close (WSPC-51).
+    LastPlacement(crate::process::PaneCloseMode),
     /// An explicit close removal failed; retried regardless of placements
     /// (IR-17, IDR-20).
     Finish,

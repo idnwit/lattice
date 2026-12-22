@@ -57,3 +57,4 @@ Abstract: this child of [11-instance-directory.md](11-instance-directory.md) own
 
 ## Open questions
 - TBD: what durable marker should preserve a failed instance across `latticed` restart before the user acts?
+- TBD: what durable marker should carry a close or kill that `latticed-proc` has not received across a `latticed` restart?

@@ -43,10 +43,11 @@ use lattice_wasm_engine::{EngineLimits, ProcessHost, ProcessTransactionMode, Was
 use lattice_wasm_runtime::{IntentResult, ProcRef, Signal, Size, decode_intent_result};
 use lattice_workspace::{
     InstanceCloseResponse, InstanceCreateResponse, InstanceId, METHOD_PLACEMENT_ATTACH,
-    METHOD_PLACEMENT_DETACH, METHOD_SESSION_CREATE, METHOD_TAB_CREATE, PlacementAttachRequest,
-    PlacementAttachResponse, PlacementDetachRequest, PlacementDetachResponse, SessionCreateRequest,
-    SessionCreateResponse, TabCreateRequest, TabCreateResponse, WORKSPACE_STREAM, decode_canonical,
-    encode_canonical, instance_state_stream_name,
+    METHOD_PLACEMENT_DETACH, METHOD_SESSION_CREATE, METHOD_TAB_CLOSE, METHOD_TAB_CREATE,
+    METHOD_TAB_KILL, PlacementAttachRequest, PlacementAttachResponse, PlacementDetachRequest,
+    PlacementDetachResponse, SessionCreateRequest, SessionCreateResponse, TabCloseRequest,
+    TabCloseResponse, TabCreateRequest, TabCreateResponse, TabKillRequest, TabKillResponse,
+    WORKSPACE_STREAM, decode_canonical, encode_canonical, instance_state_stream_name,
 };
 
 /// Process daemons in one test binary reap with `waitpid(-1)`; running
@@ -272,6 +273,12 @@ fn probe(
 }
 
 fn attach_placement(world: &mut World<FsStore>, iid: &InstanceId) -> String {
+    open_tab_with(world, iid).1
+}
+
+/// Creates a session and tab holding one placement of `iid`, returning the
+/// tab id and the placement id.
+fn open_tab_with(world: &mut World<FsStore>, iid: &InstanceId) -> (String, String) {
     let session_request = SessionCreateRequest {
         project: PROJECT.to_owned(),
         title: "Build".to_owned(),
@@ -294,7 +301,7 @@ fn attach_placement(world: &mut World<FsStore>, iid: &InstanceId) -> String {
         panic!("tab refused");
     };
     let attach_request = PlacementAttachRequest {
-        tab,
+        tab: tab.clone(),
         instance: iid.as_str().to_owned(),
     };
     let bytes = world
@@ -311,7 +318,7 @@ fn attach_placement(world: &mut World<FsStore>, iid: &InstanceId) -> String {
         };
         format!("{node:?}").contains(iid.as_str())
     });
-    placement
+    (tab, placement)
 }
 
 fn detach_placement(world: &mut World<FsStore>, placement: &str) {
@@ -1606,4 +1613,100 @@ fn transient_proc_disconnect_reconnects_with_backoff_and_recovers_surviving_jour
         incarnation_before,
         pid_before,
     );
+}
+
+/// Starts a shell that ignores `SIGHUP`, in a tab of its own, and returns
+/// the instance, the tab id, and the shell's OS pid.
+fn hup_ignoring_tab(world: &mut World<FsStore>, harness: &Harness) -> (InstanceId, String, u32) {
+    let iid = create_terminal(world);
+    wait_running(world, &iid);
+    let (tab, _placement) = open_tab_with(world, &iid);
+    assert_eq!(
+        paste(world, &iid, "trap '' HUP; echo IGNORES_HUP; sleep 600\n"),
+        Some(IntentResult::Ok)
+    );
+    wait_journal_marker(world, harness, &iid, "IGNORES_HUP\r\n");
+    let journal = journal_from_iid(iid.as_str()).expect("journal");
+    let snapshot = read_recovery_snapshot(&harness.daemon.socket, journal)
+        .expect("snapshot")
+        .expect("journal");
+    let pid = snapshot.processes().first().expect("process record").pid();
+    assert!(os_process_alive(pid), "case=shell-started");
+    (iid, tab, pid)
+}
+
+fn os_process_alive(pid: u32) -> bool {
+    Path::new(&format!("/proc/{pid}")).exists()
+}
+
+/// Pumps the worker long enough for a `SIGHUP` close to take effect.
+fn settle(world: &mut World<FsStore>) {
+    let until = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < until {
+        world.step();
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn call_tab_kill(world: &mut World<FsStore>, tab: String) -> TabKillResponse {
+    let request = encode_canonical(&TabKillRequest { tab });
+    let bytes = world.call(METHOD_TAB_KILL, request).expect("kill answer");
+    decode_canonical(&bytes).expect("kill decode")
+}
+
+fn wait_gone(world: &mut World<FsStore>, iid: &InstanceId, pid: u32) {
+    wait_until(world, "kill-removed", |world| {
+        !world.worker.has_record(iid) && !os_process_alive(pid)
+    });
+}
+
+// WSPC-48, PR-29: tab.close only hangs up, so a process ignoring SIGHUP runs on.
+#[test]
+#[cfg(target_os = "linux")]
+fn wspc48_tab_close_leaves_a_sighup_ignoring_process_running() {
+    let _serial = serial_daemon();
+    let harness = Harness::new();
+    let mut world = harness.world();
+    let (iid, tab, pid) = hup_ignoring_tab(&mut world, &harness);
+    let request = encode_canonical(&TabCloseRequest { tab });
+    let bytes = world.call(METHOD_TAB_CLOSE, request).expect("close answer");
+    assert_eq!(decode_canonical(&bytes), Ok(TabCloseResponse::Ok));
+    settle(&mut world);
+    assert!(os_process_alive(pid), "case=shell-survives-close");
+    assert!(world.worker.has_record(&iid), "case=still-closing");
+    world
+        .worker
+        .runtime
+        .kill_pane_instance(iid.as_str())
+        .expect("cleanup kill");
+    wait_gone(&mut world, &iid, pid);
+}
+
+// WSPC-51, PR-31: tab.kill ends a process that ignores SIGHUP.
+#[test]
+#[cfg(target_os = "linux")]
+fn wspc51_tab_kill_ends_a_sighup_ignoring_process() {
+    let _serial = serial_daemon();
+    let harness = Harness::new();
+    let mut world = harness.world();
+    let (iid, tab, pid) = hup_ignoring_tab(&mut world, &harness);
+    assert_eq!(call_tab_kill(&mut world, tab), TabKillResponse::Ok);
+    wait_gone(&mut world, &iid, pid);
+    assert!(!workspace_has_iid(&world, &iid), "case=placement-pruned");
+    assert!(!journal_exists(&harness, &iid), "case=journal-dropped");
+}
+
+// WSPC-51: tab.kill upgrades an instance already closing with SIGHUP.
+#[test]
+#[cfg(target_os = "linux")]
+fn wspc51_tab_kill_upgrades_an_instance_already_closing() {
+    let _serial = serial_daemon();
+    let harness = Harness::new();
+    let mut world = harness.world();
+    let (iid, tab, pid) = hup_ignoring_tab(&mut world, &harness);
+    assert_eq!(world.close(&iid), InstanceCloseResponse::Ok, "case=close");
+    settle(&mut world);
+    assert!(os_process_alive(pid), "case=shell-survives-close");
+    assert_eq!(call_tab_kill(&mut world, tab), TabKillResponse::Ok);
+    wait_gone(&mut world, &iid, pid);
 }

@@ -3,22 +3,23 @@
 
 use lattice_workspace::{
     METHOD_PLACEMENT_ATTACH, METHOD_PLACEMENT_DETACH, METHOD_SESSION_CREATE, METHOD_SESSION_KILL,
-    METHOD_SESSION_RENAME, METHOD_TAB_CLOSE, METHOD_TAB_CREATE, METHOD_TAB_RENAME,
+    METHOD_SESSION_RENAME, METHOD_TAB_CLOSE, METHOD_TAB_CREATE, METHOD_TAB_KILL, METHOD_TAB_RENAME,
     PlacementAttachRequest, PlacementAttachResponse, PlacementDetachRequest,
     PlacementDetachResponse, SessionCreateRequest, SessionCreateResponse, SessionKillRequest,
     SessionKillResponse, SessionRenameRequest, SessionRenameResponse, TabCloseRequest,
-    TabCloseResponse, TabCreateRequest, TabCreateResponse, TabRenameRequest, TabRenameResponse,
-    WorkspaceError, decode_canonical, encode_canonical,
+    TabCloseResponse, TabCreateRequest, TabCreateResponse, TabKillRequest, TabKillResponse,
+    TabRenameRequest, TabRenameResponse, WorkspaceError, decode_canonical, encode_canonical,
 };
 
 /// Every method of the `workspace` namespace, in the WSR method table order.
-pub const WORKSPACE_METHODS: [&str; 8] = [
+pub const WORKSPACE_METHODS: [&str; 9] = [
     METHOD_SESSION_CREATE,
     METHOD_SESSION_RENAME,
     METHOD_SESSION_KILL,
     METHOD_TAB_CREATE,
     METHOD_TAB_RENAME,
     METHOD_TAB_CLOSE,
+    METHOD_TAB_KILL,
     METHOD_PLACEMENT_ATTACH,
     METHOD_PLACEMENT_DETACH,
 ];
@@ -38,6 +39,8 @@ pub enum WorkspaceCall {
     TabRename(TabRenameRequest),
     /// `workspace.tab.close`.
     TabClose(TabCloseRequest),
+    /// `workspace.tab.kill`.
+    TabKill(TabKillRequest),
     /// `workspace.placement.attach`.
     PlacementAttach(PlacementAttachRequest),
     /// `workspace.placement.detach`.
@@ -58,6 +61,7 @@ impl WorkspaceCall {
             METHOD_TAB_CREATE => Self::TabCreate(decode_canonical(payload).ok()?),
             METHOD_TAB_RENAME => Self::TabRename(decode_canonical(payload).ok()?),
             METHOD_TAB_CLOSE => Self::TabClose(decode_canonical(payload).ok()?),
+            METHOD_TAB_KILL => Self::TabKill(decode_canonical(payload).ok()?),
             METHOD_PLACEMENT_ATTACH => Self::PlacementAttach(decode_canonical(payload).ok()?),
             METHOD_PLACEMENT_DETACH => Self::PlacementDetach(decode_canonical(payload).ok()?),
             _ => return None,
@@ -97,6 +101,10 @@ impl WorkspaceCall {
             (Self::TabClose(_), Err(error)) => {
                 WorkspaceAnswer::TabClose(TabCloseResponse::Error(error))
             }
+            (Self::TabKill(_), Ok(_)) => WorkspaceAnswer::TabKill(TabKillResponse::Ok),
+            (Self::TabKill(_), Err(error)) => {
+                WorkspaceAnswer::TabKill(TabKillResponse::Error(error))
+            }
             (Self::PlacementAttach(_), Ok(id)) => {
                 WorkspaceAnswer::PlacementAttach(PlacementAttachResponse::Ok(id))
             }
@@ -128,6 +136,8 @@ pub enum WorkspaceAnswer {
     TabRename(TabRenameResponse),
     /// Response of `workspace.tab.close`.
     TabClose(TabCloseResponse),
+    /// Response of `workspace.tab.kill`.
+    TabKill(TabKillResponse),
     /// Response of `workspace.placement.attach`.
     PlacementAttach(PlacementAttachResponse),
     /// Response of `workspace.placement.detach`.
@@ -144,6 +154,7 @@ impl WorkspaceAnswer {
             Self::TabCreate(response) => encode_canonical(response),
             Self::TabRename(response) => encode_canonical(response),
             Self::TabClose(response) => encode_canonical(response),
+            Self::TabKill(response) => encode_canonical(response),
             Self::PlacementAttach(response) => encode_canonical(response),
             Self::PlacementDetach(response) => encode_canonical(response),
         }
@@ -158,6 +169,7 @@ impl WorkspaceAnswer {
             | Self::TabCreate(TabCreateResponse::Error(error))
             | Self::TabRename(TabRenameResponse::Error(error))
             | Self::TabClose(TabCloseResponse::Error(error))
+            | Self::TabKill(TabKillResponse::Error(error))
             | Self::PlacementAttach(PlacementAttachResponse::Error(error))
             | Self::PlacementDetach(PlacementDetachResponse::Error(error)) => Some(*error),
             _ => None,

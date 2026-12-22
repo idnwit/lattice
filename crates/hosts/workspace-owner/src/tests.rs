@@ -515,6 +515,7 @@ fn the_stream_registers_as_workspace_schema_version_one() {
             "workspace.tab.create",
             "workspace.tab.rename",
             "workspace.tab.close",
+            "workspace.tab.kill",
             "workspace.placement.attach",
             "workspace.placement.detach",
         ]
@@ -812,4 +813,38 @@ fn decode_accepts_new_workspace_methods() {
             tab: "t".to_owned(),
         }))
     );
+}
+
+// WSPC-51, WSR-26: tab.kill removes the tab as tab.close does.
+#[test]
+fn wspc51_tab_kill_removes_the_tab_and_returns_unattached_instances() {
+    let mut fx = Fixture::new();
+    let s1 = fx.session(PROJECT, "S1").expect("s1");
+    let t1 = fx.tab(&s1, "T1").expect("t1");
+    let t2 = fx.tab(&s1, "T2").expect("t2");
+    fx.attach(&t1, PANE).expect("p1");
+    fx.attach(&t1, WORKER_MODE).expect("p2");
+    fx.attach(&t2, WORKER_MODE).expect("p3");
+
+    let kill = |tab: &str| {
+        WorkspaceCall::decode(
+            "workspace.tab.kill",
+            &encode_canonical(&lattice_workspace::TabKillRequest {
+                tab: tab.to_owned(),
+            }),
+        )
+        .expect("decodes")
+    };
+    let missing = fx.call(kill("missing"));
+    assert_eq!(missing.answer().error(), Some(WorkspaceError::UnknownTab));
+
+    let killed = fx.call(kill(&t1));
+    assert_eq!(killed.answer().encode(), [0]);
+    assert_eq!(
+        killed.detached_instances(),
+        &[InstanceId::new(PANE).expect("iid")]
+    );
+    let tabs = &fx.core.model().sessions[0].tabs;
+    assert_eq!(tabs.len(), 1);
+    assert_eq!(tabs[0].id, t2);
 }
