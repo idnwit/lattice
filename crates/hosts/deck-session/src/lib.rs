@@ -19,8 +19,8 @@ mod viewers;
 pub use error::{InputOutcome, SessionInputError};
 pub use platform::{CallReceiver, PlatformOutcome, PlatformRpc};
 pub use queue::{
-    DECK_INTENT_PENDING_BYTES, DECK_INTENT_PENDING_LEN, INTENT_APP_ERROR, INTENT_QUEUE_FULL,
-    INTENT_RESET,
+    DECK_CHANNEL_STREAMS_MAX, DECK_INTENT_PENDING_BYTES, DECK_INTENT_PENDING_LEN, INTENT_APP_ERROR,
+    INTENT_QUEUE_FULL, INTENT_RESET,
 };
 pub use serve::DeckPackages;
 pub use session::{
