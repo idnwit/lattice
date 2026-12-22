@@ -1,10 +1,23 @@
-use lattice_metrics::{History, MX_INTERVAL_MS, Patch, Sample, apply_patch, metrics_registry_v1};
+use lattice_metrics::{
+    Disk, History, MX_INTERVAL_MS, MX_MAX_MOUNTS, Patch, Sample, apply_patch, metrics_registry_v1,
+};
 use lattice_sync_state::{Node, decode_node};
 
 use crate::error::StatsError;
+use crate::mounts::parse_proc_mountinfo;
 use crate::proc_parse::{
-    CpuCounters, compute_cpu_shares, parse_proc_loadavg, parse_proc_meminfo, parse_proc_stat,
+    CpuCounters, DiskUsage, compute_cpu_shares, parse_proc_loadavg, parse_proc_meminfo,
+    parse_proc_stat,
 };
+
+/// One per-mount usage reading for a sampling tick.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DiskReading<'a> {
+    /// Mount-point path this reading belongs to.
+    pub mount_point: &'a str,
+    /// Filesystem usage, or `None` when the reading is missing.
+    pub usage: Option<DiskUsage>,
+}
 
 /// Optional raw text readings from Linux `/proc` files for one sampling tick.
 #[derive(Clone, Copy, Debug, Default)]
@@ -15,6 +28,10 @@ pub struct ProcReadings<'a> {
     pub meminfo: Option<&'a str>,
     /// Contents of `/proc/loadavg`, if readable.
     pub loadavg: Option<&'a str>,
+    /// Contents of `/proc/self/mountinfo`, if readable.
+    pub mountinfo: Option<&'a str>,
+    /// Per-mount `statvfs` readings for this tick.
+    pub disks: &'a [DiskReading<'a>],
 }
 
 /// Pure runner state machine for `dev.lattice.stats`.
@@ -55,8 +72,9 @@ impl RunnerLogic {
             .map(parse_proc_meminfo)
             .unwrap_or((None, None));
         let load = readings.loadavg.and_then(parse_proc_loadavg);
-        let sample = Sample::try_new(0, None, false, mem, swap, Vec::new(), false, load)?;
-        let history = History::try_new(started_at, Vec::new(), vec![sample])?;
+        let (mounts, disks, disks_truncated) = collect_init_disks(&readings);
+        let sample = Sample::try_new(0, None, false, mem, swap, disks, disks_truncated, load)?;
+        let history = History::try_new(started_at, mounts, vec![sample])?;
         self.started_at = Some(started_at);
         self.first_monotonic_ms = Some(monotonic_ms);
         self.last_tick = Some(0);
@@ -111,17 +129,18 @@ impl RunnerLogic {
             .map(parse_proc_meminfo)
             .unwrap_or((None, None));
         let load = readings.loadavg.and_then(parse_proc_loadavg);
+        let (new_mounts, disks, disks_truncated) = collect_tick_disks(history.mounts(), &readings);
         let sample = Sample::try_new(
             next_tick,
             cpu,
             cpu_truncated,
             mem,
             swap,
-            Vec::new(),
-            false,
+            disks,
+            disks_truncated,
             load,
         )?;
-        let patch = Patch::try_new(Vec::new(), sample)?;
+        let patch = Patch::try_new(new_mounts, sample)?;
         let updated = apply_patch(history, &patch)?;
         self.prev_cpu = curr_cpu;
         self.last_tick = Some(next_tick);
@@ -165,4 +184,67 @@ impl RunnerLogic {
         let empty = History::try_new(1, Vec::new(), Vec::new()).unwrap_or_else(|_| unreachable!());
         empty.to_node()
     }
+}
+
+fn collect_init_disks(readings: &ProcReadings<'_>) -> (Vec<String>, Vec<Option<Disk>>, bool) {
+    let Some(mountinfo) = readings.mountinfo else {
+        return (Vec::new(), Vec::new(), false);
+    };
+    let observed = parse_proc_mountinfo(mountinfo);
+    let truncated = observed.len() > MX_MAX_MOUNTS;
+    let mounts: Vec<String> = observed.into_iter().take(MX_MAX_MOUNTS).collect();
+    let disks = mounts
+        .iter()
+        .map(|mount| disk_reading(mount, readings.disks))
+        .collect();
+    (mounts, disks, truncated)
+}
+
+fn collect_tick_disks(
+    history_mounts: &[String],
+    readings: &ProcReadings<'_>,
+) -> (Vec<String>, Vec<Option<Disk>>, bool) {
+    let mut new_mounts: Vec<String> = Vec::new();
+    let mut truncated = false;
+    if let Some(mountinfo) = readings.mountinfo {
+        truncated = collect_new_mounts(history_mounts, mountinfo, &mut new_mounts);
+    }
+    let mut all_mounts: Vec<String> = history_mounts.to_vec();
+    all_mounts.extend(new_mounts.iter().cloned());
+    let disks = all_mounts
+        .iter()
+        .map(|mount| disk_reading(mount, readings.disks))
+        .collect();
+    (new_mounts, disks, truncated)
+}
+
+fn collect_new_mounts(
+    history_mounts: &[String],
+    mountinfo: &str,
+    new_mounts: &mut Vec<String>,
+) -> bool {
+    let mut truncated = false;
+    let mut budget = history_mounts.len();
+    for observed_mount in parse_proc_mountinfo(mountinfo) {
+        if history_mounts.iter().any(|mount| mount == &observed_mount)
+            || new_mounts.iter().any(|mount| mount == &observed_mount)
+        {
+            continue;
+        }
+        if budget >= MX_MAX_MOUNTS {
+            truncated = true;
+            continue;
+        }
+        budget += 1;
+        new_mounts.push(observed_mount);
+    }
+    truncated
+}
+
+fn disk_reading(mount: &str, readings: &[DiskReading<'_>]) -> Option<Disk> {
+    let reading = readings
+        .iter()
+        .find(|reading| reading.mount_point == mount)?;
+    let usage = reading.usage?;
+    Disk::try_new(usage.total, usage.used).ok()
 }

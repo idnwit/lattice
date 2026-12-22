@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use lattice_wasm_runtime::{EntryKind, FsEntry, FsError};
+use lattice_wasm_runtime::{EntryKind, FsEntry, FsError, FsUsage};
 use rustix::fs::{FileType, Stat};
 use rustix::io::Errno;
 
@@ -74,6 +74,17 @@ pub(super) fn etag(stat: &Stat) -> String {
         stat.st_ctime,
         stat.st_ctime_nsec
     )
+}
+
+pub(super) fn usage_from_counts(
+    blocks: u64,
+    free_blocks: u64,
+    fragment_size: u64,
+) -> Result<FsUsage, FsError> {
+    let total = blocks.checked_mul(fragment_size).ok_or(FsError::Io)?;
+    let used_blocks = blocks.checked_sub(free_blocks).ok_or(FsError::Io)?;
+    let used = used_blocks.checked_mul(fragment_size).ok_or(FsError::Io)?;
+    Ok(FsUsage::new(total, used))
 }
 
 pub(super) fn push_unique(paths: &mut Vec<PathBuf>, path: PathBuf) {

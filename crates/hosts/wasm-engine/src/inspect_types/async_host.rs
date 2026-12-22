@@ -63,6 +63,27 @@ pub(super) fn fs_async_import_signature(name: &str, func: &ComponentFunc) -> boo
     }
 }
 
+pub(super) fn fs_async_import_signature_v1_4(name: &str, func: &ComponentFunc) -> bool {
+    if name != "statvfs" {
+        return fs_async_import_signature(name, func);
+    }
+    let params = func.params().collect::<Vec<_>>();
+    let results = func.results().collect::<Vec<_>>();
+    exact_params(&params, &[("path", is_string)])
+        && exact_results(&results, &[is_fs_usage_fs_v13_error_result])
+}
+
+fn is_fs_usage(ty: &Type) -> bool {
+    match ty {
+        Type::Record(record) => exact_record(record, &[("total", is_u64), ("used", is_u64)]),
+        _ => false,
+    }
+}
+
+fn is_fs_usage_fs_v13_error_result(ty: &Type) -> bool {
+    is_result_with_ok_err(ty, is_fs_usage, is_fs_error_v1_3)
+}
+
 pub(super) fn resource_method_signature(name: &str, func: &ComponentFunc) -> bool {
     if !name.ends_with("file.read")
         && !name.ends_with("file.write")

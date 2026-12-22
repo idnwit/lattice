@@ -69,6 +69,8 @@ fn canonical_host_target_and_access_helpers_are_exact() {
         (ResourceLevel::Project, "//", Err(())),
         (ResourceLevel::Project, "///", Err(())),
         (ResourceLevel::Project, "/src/", Ok("src")),
+        (ResourceLevel::Global, "/", Ok("/")),
+        (ResourceLevel::Global, "//", Err(())),
         (ResourceLevel::Global, "/a//", Err(())),
         (ResourceLevel::Global, "/a/", Ok("/a")),
     ] {
@@ -92,7 +94,9 @@ fn canonical_host_target_and_access_helpers_are_exact() {
     assert!(!name.is_ip_literal());
     assert_eq!(name.canonical(), "example.com:443");
     assert_eq!(validate_fs_target(ResourceLevel::Global, "/data"), Ok(()));
-    assert!(validate_fs_target(ResourceLevel::Global, "/").is_err());
+    assert_eq!(validate_fs_target(ResourceLevel::Global, "/"), Ok(()));
+    assert!(validate_fs_target(ResourceLevel::Global, "/a/").is_err());
+    assert!(validate_fs_target(ResourceLevel::Global, "//").is_err());
     for (mode, token) in [
         (AccessMode::Read, "read"),
         (AccessMode::Write, "write"),
@@ -105,6 +109,110 @@ fn canonical_host_target_and_access_helpers_are_exact() {
     assert!(AccessMode::ReadWrite.permits(AccessMode::Write));
     assert!(!AccessMode::Read.permits(AccessMode::Write));
     assert!(AccessMode::Write.permits(AccessMode::Write));
+}
+
+#[test]
+fn access_mode_statvfs_is_distinct_from_read_and_write() {
+    assert_eq!(AccessMode::Statvfs.as_str(), "statvfs");
+    assert_eq!(AccessMode::parse("statvfs"), Some(AccessMode::Statvfs));
+    assert!(AccessMode::Statvfs.permits(AccessMode::Statvfs));
+    for mode in [AccessMode::Read, AccessMode::Write, AccessMode::ReadWrite] {
+        assert!(!mode.permits(AccessMode::Statvfs), "case={mode:?}");
+        assert!(!AccessMode::Statvfs.permits(mode), "case=statvfs-{mode:?}");
+    }
+    assert!(
+        CapabilityResource::try_new(
+            "net",
+            ResourceLevel::Global,
+            "127.0.0.1:443".to_owned(),
+            AccessMode::Statvfs,
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn fs_69_72_statvfs_requires_statvfs_grant_and_root_prefix_matches_all() {
+    let statvfs_only = vec![resource(
+        "fs",
+        ResourceLevel::Global,
+        "/",
+        AccessMode::Statvfs,
+    )];
+    let auth = authorize_fs(&statvfs_only, false, "/", AccessMode::Statvfs).expect("root request");
+    assert_eq!(auth.level(), ResourceLevel::Global);
+    assert_eq!(auth.target(), "/");
+    assert_eq!(auth.relative().as_str(), "");
+    let auth = authorize_fs(&statvfs_only, false, "/proc/stat", AccessMode::Statvfs)
+        .expect("root prefix request");
+    assert_eq!(auth.target(), "/");
+    assert_eq!(auth.relative().as_str(), "proc/stat");
+    for required in [AccessMode::Read, AccessMode::Write, AccessMode::ReadWrite] {
+        assert_eq!(
+            authorize_fs(&statvfs_only, false, "/proc/stat", required),
+            Err(FsAuthError::Denied),
+            "case=statvfs-does-not-permit:{required:?}"
+        );
+    }
+    let read_only = vec![resource(
+        "fs",
+        ResourceLevel::Global,
+        "/proc",
+        AccessMode::Read,
+    )];
+    for required in [AccessMode::Statvfs, AccessMode::Write] {
+        assert_eq!(
+            authorize_fs(&read_only, false, "/proc/stat", required),
+            Err(FsAuthError::Denied),
+            "case=read-does-not-permit:{required:?}"
+        );
+    }
+    assert!(authorize_fs(&read_only, false, "/proc", AccessMode::Read).is_ok());
+    for malformed in ["//", "/a//b", "/a/", "/.", "/..", "/a/../b", "/a\0b"] {
+        assert_eq!(
+            authorize_fs(&statvfs_only, false, malformed, AccessMode::Statvfs),
+            Err(FsAuthError::InvalidPath),
+            "case=malformed:{malformed:?}"
+        );
+    }
+    assert_eq!(
+        authorize_fs(&statvfs_only, false, "src", AccessMode::Statvfs),
+        Err(FsAuthError::NoProject)
+    );
+    let project = vec![resource(
+        "fs",
+        ResourceLevel::Project,
+        "src",
+        AccessMode::Statvfs,
+    )];
+    let auth = authorize_fs(&project, true, "src/a", AccessMode::Statvfs).expect("project statvfs");
+    assert_eq!(auth.relative().as_str(), "a");
+}
+
+#[test]
+fn fs_69_72_statvfs_authorization_picks_longest_matching_prefix() {
+    let mixed = vec![
+        resource("fs", ResourceLevel::Global, "/", AccessMode::Statvfs),
+        resource("fs", ResourceLevel::Global, "/proc", AccessMode::Read),
+        resource(
+            "fs",
+            ResourceLevel::Global,
+            "/proc/sys",
+            AccessMode::Statvfs,
+        ),
+    ];
+    let auth = authorize_fs(&mixed, false, "/proc/sys/kernel/x", AccessMode::Statvfs)
+        .expect("longest statvfs");
+    assert_eq!(auth.target(), "/proc/sys");
+    assert_eq!(auth.relative().as_str(), "kernel/x");
+    let auth = authorize_fs(&mixed, false, "/proc/stat", AccessMode::Statvfs)
+        .expect("root additive statvfs");
+    assert_eq!(auth.target(), "/");
+    assert_eq!(auth.relative().as_str(), "proc/stat");
+    let auth =
+        authorize_fs(&mixed, false, "/proc/stat", AccessMode::Read).expect("read proc prefix");
+    assert_eq!(auth.target(), "/proc");
+    assert_eq!(auth.relative().as_str(), "stat");
 }
 
 #[test]
@@ -157,5 +265,16 @@ fn net_policy_matches_canonical_host_port_and_access() {
         (NetError::Io, "io"),
     ] {
         assert_eq!(error.as_str(), token, "case={token}");
+    }
+}
+
+#[test]
+fn root_prefix_is_refused_for_every_access_but_statvfs_perm_6() {
+    for access in [AccessMode::Read, AccessMode::Write, AccessMode::ReadWrite] {
+        assert_eq!(
+            CapabilityResource::try_new("fs", ResourceLevel::Global, "/", access),
+            Err(WasmRuntimeError::InvalidCapabilityResource),
+            "case=root-prefix-is-statvfs-only:{access:?}"
+        );
     }
 }

@@ -639,6 +639,32 @@ max_active = 4
 "#;
 
 #[test]
+fn v1_4_fs_root_statvfs_grant_parses_and_v1_3_rejects_it() {
+    let v1_4 = r#"
+id = "dev.lattice.stats"
+version = "0.1.0"
+api = "lattice:app@1.4.0"
+instance_mode = "worker"
+runner = "wasm"
+
+[[capabilities]]
+name = "fs"
+resources = [{ level = "global", target = "/", access = "statvfs" }]
+"#;
+    let manifest = manifest_from_toml(v1_4).expect("1.4 root statvfs grant is valid");
+    let resource = &manifest.capabilities()[0].resources()[0];
+    assert_eq!(resource.target(), "/");
+    assert_eq!(resource.access().as_str(), "statvfs");
+    let v1_3 = v1_4.replace("lattice:app@1.4.0", "lattice:app@1.3.0");
+    assert_eq!(
+        manifest_from_toml(&v1_3),
+        Err(BuildError::Package(
+            lattice_app_package::PackageError::InvalidResource
+        ))
+    );
+}
+
+#[test]
 fn v1_4_timer_and_tick_parse_defaults_and_roundtrip() {
     let manifest = manifest_from_toml(V1_4_EXAMPLE).expect("1.4 manifest is valid");
     assert!(manifest.uses_v1_4_layout());

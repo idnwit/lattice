@@ -98,6 +98,15 @@ impl<T> wit_fs::HostWithStore<T> for HasSelf<AsyncHostState> {
         }
         Ok(text)
     }
+
+    async fn statvfs(
+        accessor: AccessorState<'_, T>,
+        path: String,
+    ) -> Result<wit::FsUsage, wit::FsError> {
+        let host = fs_host(accessor, true)?;
+        let usage = host.statvfs(path).await.map_err(wit_fs_error)?;
+        Ok(wit_fs_usage(usage))
+    }
 }
 
 impl<T> wit_fs::HostFileWithStore<T> for HasSelf<AsyncHostState> {

@@ -45,8 +45,8 @@ pub use capability::{
 };
 pub use error::WasmRuntimeError;
 pub use fs::{
-    DirListing, EntryKind, FsEntry, FsError, RelPath, validate_entry_name, validate_read_text,
-    validate_rel_path,
+    DirListing, EntryKind, FsEntry, FsError, FsUsage, RelPath, validate_entry_name,
+    validate_read_text, validate_rel_path,
 };
 pub use intent_result::{IntentResult, decode_intent_result, encode_intent_result};
 pub use lifecycle::{ViewerExport, ViewerInvocationOrder};

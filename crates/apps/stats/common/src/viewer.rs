@@ -1,4 +1,4 @@
-use lattice_metrics::{History, Load, Sample, Swap, metrics_registry_v1};
+use lattice_metrics::{Disk, History, Load, Sample, Swap, metrics_registry_v1};
 use lattice_sync_state::decode_node;
 use lattice_view_tree::{Tone, ViewNode, ViewTree, Widget};
 
@@ -7,6 +7,7 @@ use crate::proc_parse::{format_bytes_binary, summary_from_history};
 
 const KEY_ROOT: &str = "stats.root";
 const MAX_CPU_ROWS: usize = 64;
+const METER_CELLS: usize = 8;
 const MISSING: &str = "—";
 
 /// Pure viewer-side renderer for `dev.lattice.stats`.
@@ -35,7 +36,7 @@ impl ViewerLogic {
         Ok(())
     }
 
-    /// Builds the v0 [`ViewTree`] showing latest CPU, Memory, Swap, and Load readings.
+    /// Builds the v0 [`ViewTree`] showing latest CPU, Memory, Swap, Load, and Disk readings.
     ///
     /// Missing readings always render as `—` (never `0`).
     #[must_use]
@@ -89,8 +90,82 @@ impl ViewerLogic {
             .load()
             .map_or_else(|| MISSING.to_owned(), format_load);
         push_kv(&mut nodes, "stats.load", "Load", &load_text);
+        push_disks(&mut nodes, history, sample);
         finish_tree(nodes)
     }
+}
+
+fn push_disks(nodes: &mut Vec<ViewNode>, history: &History, sample: &Sample) {
+    nodes.push(text_node("stats.disks", KEY_ROOT, "Disks", Tone::Default));
+    push_disk_rows(nodes, history, sample);
+    if sample.disks_truncated() {
+        nodes.push(text_node(
+            "stats.disks.truncated",
+            KEY_ROOT,
+            "Disk list truncated",
+            Tone::Muted,
+        ));
+    }
+}
+
+fn push_disk_rows(nodes: &mut Vec<ViewNode>, history: &History, sample: &Sample) {
+    for (index, mount) in history.mounts().iter().enumerate() {
+        let key = format!("stats.disk.{index}");
+        let disk = sample.disks().get(index).copied().flatten();
+        let text = format_disk_row(mount, disk);
+        nodes.push(text_node(&key, KEY_ROOT, &text, Tone::Default));
+    }
+}
+
+fn format_disk_row(mount: &str, disk: Option<Disk>) -> String {
+    match disk {
+        Some(disk) => format!(
+            "{mount} {} / {} [{}] {}",
+            format_bytes_binary(disk.used()),
+            format_bytes_binary(disk.total()),
+            percent_meter(disk),
+            percent_text(disk),
+        ),
+        None => format!("{mount} {MISSING}"),
+    }
+}
+
+fn percent_whole(disk: Disk) -> u64 {
+    if disk.total() == 0 {
+        return 0;
+    }
+    let total = u128::from(disk.total());
+    let scaled = (u128::from(disk.used()) * 100 + total / 2) / total;
+    u64::try_from(scaled.min(100)).unwrap_or(100)
+}
+
+fn percent_text(disk: Disk) -> String {
+    match percent_whole_opt(disk) {
+        Some(percent) => format!("{percent}%"),
+        None => MISSING.to_owned(),
+    }
+}
+
+fn percent_whole_opt(disk: Disk) -> Option<u64> {
+    (disk.total() > 0).then(|| percent_whole(disk))
+}
+
+fn percent_meter(disk: Disk) -> String {
+    let filled = match percent_whole_opt(disk) {
+        Some(percent) => (percent * u64::try_from(METER_CELLS).unwrap_or(0) + 50) / 100,
+        None => 0,
+    };
+    let filled = usize::try_from(filled)
+        .unwrap_or(METER_CELLS)
+        .min(METER_CELLS);
+    let mut meter = String::with_capacity(METER_CELLS * 3);
+    for _ in 0..filled {
+        meter.push('█');
+    }
+    for _ in filled..METER_CELLS {
+        meter.push('░');
+    }
+    meter
 }
 
 fn push_cpu_rows(nodes: &mut Vec<ViewNode>, sample: &Sample) {

@@ -15,10 +15,10 @@ flowchart LR
 - WR-1: The WIT package id is `lattice:app`, versioned by semantic version.
 - WR-2: Each version defines exactly two worlds: `viewer` and `runner`.
 - WR-3: Each module of a package targets exactly one world: the viewer module targets `viewer`, the runner module targets `runner`.
-- WR-4: The worker host accepts manifest-declared `lattice:app` versions 1.0.0, 1.1.0, 1.2.0, and 1.3.0 using their exact worlds; 1.3.0 runners execute through the async engine and its worker host wiring per [15-wasm-runtime-async.md](15-wasm-runtime-async.md) and [15-wasm-runtime-host-async.md](15-wasm-runtime-host-async.md).
+- WR-4: The worker host accepts manifest-declared `lattice:app` versions 1.0.0, 1.1.0, 1.2.0, 1.3.0, and 1.4.0 using their exact worlds; 1.3.0 and 1.4.0 runners execute through the async engine and its worker host wiring per [15-wasm-runtime-async.md](15-wasm-runtime-async.md) and [15-wasm-runtime-host-async.md](15-wasm-runtime-host-async.md).
 - WR-5: Later minor versions add exports or interfaces, and 1.3.0 keeps 1.2.0 export names and value types while lifting runner exports async per WR-74.
 - WR-6: Refusal is fail-closed: a component outside the version range, missing or mistyping a required export, or requiring any ungranted import never instantiates, and the host ignores exports it does not know.
-- WR-61: Version 1.1.0 adds process and viewer capability interfaces and new exports, 1.2.0 adds runner-only `fs-host`, and 1.3.0 adds async `fs-async-host` and `net-host` plus async runner exports while frozen packages stay unchanged.
+- WR-61: Version 1.1.0 adds process and viewer capability interfaces and new exports, 1.2.0 adds runner-only `fs-host`, 1.3.0 adds async `fs-async-host` and `net-host` plus async runner exports, and 1.4.0 adds `timer-host`, `tick`, and `fs-async-host.statvfs` while frozen packages stay unchanged.
 
 ## World exports
 - WR-7: Viewer exports are pure; they perform no I/O and no host mutation, except declared local effects invoked from `handle`.
@@ -66,7 +66,7 @@ flowchart LR
 - WR-19: A component importing an ungranted capability fails to instantiate with a clear error.
 - WR-20: Version 1.0.0 has no capability import; 1.1.0 adds process and viewer host imports; 1.2.0 adds read-only `fs-host`; 1.3.0 adds async `fs-async-host` and `net-host`, while `ports`, `metrics`, `app-state` fs scopes, and `1.4.0` `effects` declarations remain future additions.
 - WR-21: Ambient authority is forbidden: nothing is available unless explicitly imported and granted.
-- WR-68: For built-in trusted packages, the host grants process interfaces only with `[[spawn]]`, viewer `settings-host` only with `[settings.*]`, viewer `query-host` only with `queries`, viewer `effects-host` at `api` `1.1.0`–`1.3.0` (requiring `1.4.0` manifest declaration in `1.4.0+`), `fs-host` only with 1.2.0 `fs-read` resources, and 1.3.0 `fs`/`net` per PERM-26 of [15-wasm-runtime-capabilities.md](15-wasm-runtime-capabilities.md).
+- WR-68: For built-in trusted packages, the host grants process interfaces only with `[[spawn]]`, viewer `settings-host` only with `[settings.*]`, viewer `query-host` only with `queries`, viewer `effects-host` at `api` `1.1.0`–`1.3.0` (requiring `1.4.0` manifest declaration in `1.4.0+`), `fs-host` only with 1.2.0 `fs-read` resources, and 1.3.0+ `fs`/`net` per PERM-27 of [15-wasm-runtime-capabilities.md](15-wasm-runtime-capabilities.md).
 - WR-69: A runner importing viewer interfaces, a viewer importing runner capability interfaces, or a component importing an undeclared capability fails instantiation as ungranted.
 
 ## Sandbox and resource limits

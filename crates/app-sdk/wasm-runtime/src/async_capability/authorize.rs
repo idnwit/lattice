@@ -147,6 +147,9 @@ fn rel_prefix_permits(prefix: &str, requested: &str) -> bool {
 }
 
 fn abs_prefix_permits(prefix: &str, requested: &str) -> bool {
+    if prefix == "/" {
+        return is_canonical_absolute_path(requested);
+    }
     requested == prefix
         || requested
             .strip_prefix(prefix)
@@ -156,6 +159,12 @@ fn abs_prefix_permits(prefix: &str, requested: &str) -> bool {
 fn relative_under_registered(prefix: &str, requested: &str) -> Option<String> {
     if prefix.is_empty() {
         return Some(requested.to_owned());
+    }
+    if prefix == "/" {
+        if requested == "/" {
+            return Some(String::new());
+        }
+        return requested.strip_prefix('/').map(str::to_owned);
     }
     if requested == prefix {
         return Some(String::new());
@@ -276,7 +285,7 @@ fn find_net_grant<'a>(
 
 const fn net_access_permits(granted: AccessMode, required: NetRequired) -> bool {
     match required {
-        NetRequired::Connect => true,
+        NetRequired::Connect => !matches!(granted, AccessMode::Statvfs),
         NetRequired::Read => granted.permits(AccessMode::Read),
         NetRequired::Write => granted.permits(AccessMode::Write),
     }

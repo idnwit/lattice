@@ -33,10 +33,16 @@ The v1 set is exactly these metrics; no other metric exists in v1.
 - MX-7: The first sample of a history has the whole CPU metric missing because no previous counter read exists.
 - MX-8: `/proc/meminfo` kibibyte values convert to bytes by multiplying by 1024.
 - MX-9: A mount is identified by its mount-point path as the worker sees it.
-- MX-10: Disk metrics include only mounts whose source is a block device.
-- MX-11: Pseudo, tmpfs, overlay, and network filesystems are excluded because they have no block-device source.
+- MX-10: Disk metrics include only mounts whose source is a block device or whose filesystem type is `zfs`.
+- MX-11: Pseudo, tmpfs, overlay, and network filesystems are excluded because they are neither.
 - MX-12: Each block device yields one mount entry, keyed by the first mount point in `/proc/self/mountinfo` order.
 - MX-13: Mount-point paths are exposed as the user-facing identity of a mount, because the worker and its decks belong to the same owner.
+- MX-50: A `/proc/self/mountinfo` source field names a block device when it starts with `/dev/`.
+- MX-51: Mount-point escapes `\040`, `\011`, `\012`, and `\134` decode to their bytes.
+- MX-52: A mount whose decoded path exceeds `MX_MAX_MOUNT_PATH_BYTES` is not included, and its block device is keyed by its next mount point in bound.
+- MX-54: A mount of filesystem type `squashfs` is not included, because a read-only image is always full.
+- MX-55: Each ZFS pool, the mount source up to its first `/`, yields one entry keyed by its first mount point. Its used bytes are the sum over its first 64 distinct mounted datasets, snapshots excluded, its total adds the largest free space among them, and a missing dataset reading makes the entry missing and ends its readings for that sample.
+- MX-56: A mount covered by a later mount on the same mount point is not included, because its path reaches the later one.
 
 ## Sampling and timestamps
 
@@ -44,6 +50,8 @@ The v1 set is exactly these metrics; no other metric exists in v1.
 |---|---|---|
 | `MX_INTERVAL` | Time between two sampling ticks | 5000 ms |
 | `MX_HISTORY_TICKS` | Retention window in ticks | 720 (1 h) |
+| `MX_DISK_READ_TIMEOUT` | Longest wait for one disk reading | 100 ms |
+| `MX_DISK_BUDGET` | Time per sample in which disk readings may start | 400 ms |
 | `MX_STALE_TICKS` | Reading age, in intervals, at which a reading is stale | 4 (20 s) |
 
 - MX-14: Tick `k` of a history starts at `started_at + k × MX_INTERVAL`.
@@ -60,7 +68,8 @@ The v1 set is exactly these metrics; no other metric exists in v1.
 - MX-22: A metric that cannot be read is marked missing in its sample, never zero.
 - MX-23: A sample with at least one missing metric or value is partial.
 - MX-24: A missed tick appends no sample.
-- MX-25: A disk reading not complete before the next tick is missing.
+- MX-25: A disk reading not complete within `MX_DISK_READ_TIMEOUT` is missing, and a sample starts no disk reading once `MX_DISK_BUDGET` has passed, so a stalled filesystem never fails the tick.
+- MX-53: After `k` consecutive timed-out readings of one mount, its next `2^(k-1)` samples skip that reading as missing; any reading that returns in time ends the wait. The wait has no cap, so a blocked host thread is added ever more rarely during an outage.
 - MX-26: When the CPU count or mount count exceeds its bound, the sample keeps the first entries in bound and sets its truncation flag.
 
 ## Retention and gaps
@@ -102,8 +111,8 @@ The v1 set is exactly these metrics; no other metric exists in v1.
 - MX-47: A non-Linux worker neither samples nor retains metrics.
 
 - MX-48: On Linux workers, the built-in `dev.lattice.stats` app samples host `/proc/stat`, `/proc/meminfo`, and `/proc/loadavg` values rather than cgroup-limit values.
-- MX-49: Disk mount collection via `statvfs` stays unavailable until an `fs::statvfs` capability lands; when the mount count exceeds `MX_MAX_MOUNTS`, the sample sets `disks_truncated` and skips new mounts past the cap.
+- MX-49: The stats runner reads `/proc/self/mountinfo` through the `fs` read capability and calls `statvfs` per FS-69 of [04-fs-async.md](04-fs-async.md) on each included mount point; its manifest declares a global `statvfs` grant on the `/` prefix plus read on `/proc/self/mountinfo`. When the mount count exceeds `MX_MAX_MOUNTS`, the sample sets `disks_truncated` and skips new mounts past the cap.
 
 ## Open questions
 
-- TBD: when `fs::statvfs` lands, which manifest resource scope authorizes read-only mount inspection?
+None.

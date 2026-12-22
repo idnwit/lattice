@@ -146,13 +146,19 @@ pub(crate) fn import_signature_valid_v1_4(
     if interface == "timer-host" {
         return timer_import_signature(name, func);
     }
+    if interface == "fs-async-host" {
+        return func.async_() && fs_async_import_signature_v1_4(name, func);
+    }
     import_signature_valid_v1_3(interface, name, func)
 }
 
 mod async_host;
 mod types_legacy;
 
-use async_host::{fs_async_import_signature, net_import_signature, timer_import_signature};
+use async_host::{
+    fs_async_import_signature, fs_async_import_signature_v1_4, net_import_signature,
+    timer_import_signature,
+};
 pub(crate) use types_legacy::is_type_only_instance;
 use types_legacy::*;
 

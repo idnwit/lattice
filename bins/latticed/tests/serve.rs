@@ -20,6 +20,8 @@ use common::{
 use lattice_app_package::{InventoryRequest, METHOD_INVENTORY, Package};
 use lattice_deck_session::DeckPackages;
 use lattice_link_contract::NodeId;
+#[cfg(target_os = "linux")]
+use lattice_metrics::{History, MX_MAX_MOUNTS};
 use lattice_node::{NodeConn, NodeHandle, NodeIncoming, NodeOptions, NodeRuntime};
 use lattice_reliable_quic::QuicConn;
 use lattice_rpc::{MethodRouter, RpcConn};
@@ -27,10 +29,10 @@ use lattice_sync_channel::open_replica_channel;
 use lattice_sync_replica::{Phase, Replica, ReplicaConfig, ReplicaInput};
 use lattice_sync_state::{Node, Registry};
 use lattice_workspace::{
-    INSTANCES_STREAM, InstanceCreateRequest, InstanceCreateResponse, InstanceError,
+    INSTANCES_STREAM, InstanceCreateRequest, InstanceCreateResponse, InstanceError, InstanceId,
     METHOD_INSTANCE_CREATE, METHOD_SESSION_CREATE, PROJECTS_STREAM, SessionCreateRequest,
-    SessionCreateResponse, decode_canonical, encode_canonical, instances_registry_v1,
-    projects_registry_v1,
+    SessionCreateResponse, decode_canonical, encode_canonical, instance_state_stream_name,
+    instances_registry_v1, projects_registry_v1,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -289,6 +291,88 @@ fn a_paired_deck_works_in_a_project_and_sees_a_reset_after_restart() {
         before.1,
         "case=LD-14 fresh /instances"
     );
+    let (status, _, stderr) = daemon.stop("TERM");
+    assert!(status.success(), "case=clean stop {stderr}");
+    deck.shutdown().expect("deck shutdown");
+}
+
+#[cfg(target_os = "linux")]
+/// The stats singleton of `/instances` once it runs.
+fn running_stats(node: &Node) -> Option<String> {
+    let Node::Map(entries) = node else {
+        return None;
+    };
+    entries.iter().find_map(|(iid, record)| match record {
+        Node::Object(record)
+            if record.fields.get("app") == Some(&Node::string(lattice_stats_package::APP_ID))
+                && record.fields.get("phase") == Some(&Node::string("running")) =>
+        {
+            Some(iid.clone())
+        }
+        _ => None,
+    })
+}
+
+#[cfg(target_os = "linux")]
+/// Decodes the committed metrics history of `node`.
+fn metrics(node: &Node) -> Option<History> {
+    History::from_node(node).ok()
+}
+
+// MX-49, FS-73: the installed package reads the mount table and disk usage
+// under its own manifest grants, with no fake host in between.
+#[cfg(target_os = "linux")]
+#[test]
+fn installed_stats_package_samples_the_real_host_under_its_own_grants() {
+    let setup = setup();
+    let stats = Package::decode(lattice_stats_package::PACKAGE_BYTES).expect("committed package");
+    let embedded = DeckPackages::new(&[stats]);
+    let mut deck = node(setup.deck_dir.path());
+    let daemon = Daemon::start(setup.worker_dir.path(), setup.port);
+    let mut conn = connect(&deck, setup.worker);
+    let history = LocalSet::new().block_on(&executor(), async {
+        serve_deck_packages(&mut conn, &embedded);
+        let rpc = conn.rpc();
+        let offer = InventoryRequest::of(&embedded.ids());
+        rpc.unary_call_bytes(
+            METHOD_INVENTORY,
+            &lattice_app_package::encode_canonical(&offer),
+        )
+        .await
+        .expect("pkg.inventory answers");
+        let mut instances = replica(INSTANCES_STREAM, instances_registry_v1);
+        follow(&rpc, &mut instances, |node| running_stats(node).is_some()).await;
+        let iid = instances
+            .state()
+            .and_then(running_stats)
+            .expect("running stats instance");
+        let mut state = replica(
+            &instance_state_stream_name(&InstanceId::new(&iid).expect("iid")),
+            lattice_stats_package::stats_registry,
+        );
+        follow(&rpc, &mut state, |node| metrics(node).is_some()).await;
+        state.state().and_then(metrics).expect("metrics history")
+    });
+    let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").expect("mountinfo oracle");
+    let groups = lattice_stats_common::parse_disk_groups(&mountinfo);
+    let expected: Vec<String> = groups
+        .iter()
+        .take(MX_MAX_MOUNTS)
+        .map(|group| group.mount_point.clone())
+        .collect();
+    assert_eq!(history.mounts(), expected, "case=mounts");
+    let sample = history.samples().first().expect("first sample");
+    assert_eq!(sample.disks().len(), expected.len(), "case=disk-rows");
+    // Only on a host with more readable mounts than the timer grant's
+    // concurrent sleeps does this also prove that a read frees its sleep.
+    for (mount, disk) in expected.iter().zip(sample.disks()) {
+        // A pool entry also needs its other datasets, which may be private.
+        let single = groups
+            .iter()
+            .any(|group| &group.mount_point == mount && group.members.len() == 1);
+        let readable = single && std::fs::File::open(mount).is_ok();
+        assert!(disk.is_some() || !readable, "case=disk-usage mount={mount}");
+    }
     let (status, _, stderr) = daemon.stop("TERM");
     assert!(status.success(), "case=clean stop {stderr}");
     deck.shutdown().expect("deck shutdown");

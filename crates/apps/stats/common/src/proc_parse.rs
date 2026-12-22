@@ -212,6 +212,15 @@ fn parse_hundredths(raw: &str) -> Option<u32> {
     whole.checked_mul(100)?.checked_add(frac)
 }
 
+/// Raw per-mount filesystem usage in bytes (`statvfs` aggregate, FS-69).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DiskUsage {
+    /// Filesystem size in bytes.
+    pub total: u64,
+    /// Used bytes of the filesystem.
+    pub used: u64,
+}
+
 /// Extracts the latest compact summary from a validated [`History`].
 pub(crate) fn summary_from_history(history: &History) -> Option<StatsSummary> {
     let sample = history.samples().last()?;

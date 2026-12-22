@@ -1,20 +1,26 @@
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 
+mod disk_backoff;
 mod error;
+mod mounts;
 mod proc_parse;
 mod runner;
 mod viewer;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod viewer_tests;
 
+pub use disk_backoff::DiskBackoff;
 pub use error::StatsError;
+pub use mounts::{DiskGroup, combine_usage, parse_disk_groups, parse_proc_mountinfo};
 pub use proc_parse::{
-    CpuCounters, StatsSummary, compute_cpu_shares, format_bytes_binary, parse_proc_loadavg,
-    parse_proc_meminfo, parse_proc_stat, summary_from_state,
+    CpuCounters, DiskUsage, StatsSummary, compute_cpu_shares, format_bytes_binary,
+    parse_proc_loadavg, parse_proc_meminfo, parse_proc_stat, summary_from_state,
 };
-pub use runner::{ProcReadings, RunnerLogic};
+pub use runner::{DiskReading, ProcReadings, RunnerLogic};
 pub use viewer::ViewerLogic;
 
 /// Schema version of the `metrics_history` stream family.

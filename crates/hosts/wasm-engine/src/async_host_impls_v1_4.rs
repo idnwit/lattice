@@ -95,6 +95,13 @@ fn wit_dir_listing(listing: runtime::DirListing) -> wit::DirListing {
     }
 }
 
+fn wit_fs_usage(usage: runtime::FsUsage) -> wit::FsUsage {
+    wit::FsUsage {
+        total: usage.total(),
+        used: usage.used(),
+    }
+}
+
 fn fs_host<T>(
     accessor: AccessorState<'_, T>,
     read: bool,

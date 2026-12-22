@@ -5,16 +5,17 @@ use std::io::Read;
 
 use lattice_wasm_engine::{AsyncFsFile, FsScopePath};
 use lattice_wasm_runtime::{
-    DIR_LISTING_MAX_ENTRIES, DirListing, FsEntry, FsError, OpenMode, RelPath, TEXT_READ_MAX_BYTES,
-    validate_entry_name,
+    DIR_LISTING_MAX_ENTRIES, DirListing, FsEntry, FsError, FsUsage, OpenMode, RelPath,
+    TEXT_READ_MAX_BYTES, validate_entry_name,
 };
-use rustix::fd::OwnedFd;
-use rustix::fs::{AtFlags, Dir, Mode, OFlags, fstat, mkdirat, openat, statat};
+use rustix::fd::{AsFd, OwnedFd};
+use rustix::fs::{AtFlags, Dir, Mode, OFlags, fstat, fstatvfs, mkdirat, openat, statat};
 use rustix::io::Errno;
 
 use super::handle::TokioFsFile;
 use super::meta::{
     entry_from_stat, file_id, is_dir, is_file, is_symlink, require_regular_file, size,
+    usage_from_counts,
 };
 use super::resolve::{
     CallContext, FileId, FsResolver, Resolved, ResolvedEntry, is_denied, map_errno,
@@ -282,6 +283,32 @@ fn mkdir_parent_step(
     )
     .map(Some)
     .map_err(map_errno)
+}
+
+/// Opens without device or FIFO side effects before reading usage (FS-71).
+#[cfg(target_os = "linux")]
+const USAGE_OPEN_FLAGS: OFlags = OFlags::PATH;
+/// Platforms without `O_PATH` open read-only and never block.
+#[cfg(not(target_os = "linux"))]
+const USAGE_OPEN_FLAGS: OFlags = OFlags::RDONLY.union(OFlags::NONBLOCK);
+
+pub(super) fn statvfs(resolver: &FsResolver, scope: &FsScopePath) -> Result<FsUsage, FsError> {
+    let ctx = resolver.context(scope)?;
+    match resolver.resolve(&ctx, scope.relative(), true, false)? {
+        Resolved::Root => usage_from_fd(&ctx.root_fd),
+        Resolved::Entry(entry) => {
+            if !entry.exists {
+                return Err(FsError::NotFound);
+            }
+            let fd = entry.open_fd(USAGE_OPEN_FLAGS, Mode::empty())?;
+            usage_from_fd(&fd)
+        }
+    }
+}
+
+fn usage_from_fd(fd: impl AsFd) -> Result<FsUsage, FsError> {
+    let stat = fstatvfs(fd).map_err(map_errno)?;
+    usage_from_counts(stat.f_blocks, stat.f_bfree, stat.f_frsize)
 }
 
 pub(super) fn read_text(resolver: &FsResolver, scope: &FsScopePath) -> Result<String, FsError> {

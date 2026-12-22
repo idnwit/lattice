@@ -63,6 +63,8 @@ pub enum AccessMode {
     Write,
     /// Read and write access (2).
     ReadWrite,
+    /// `statvfs` filesystem usage access (3).
+    Statvfs,
 }
 
 impl AccessMode {
@@ -72,6 +74,7 @@ impl AccessMode {
             Self::Read => "read",
             Self::Write => "write",
             Self::ReadWrite => "read-write",
+            Self::Statvfs => "statvfs",
         }
     }
 
@@ -81,6 +84,7 @@ impl AccessMode {
             "read" => Some(Self::Read),
             "write" => Some(Self::Write),
             "read-write" => Some(Self::ReadWrite),
+            "statvfs" => Some(Self::Statvfs),
             _ => None,
         }
     }
@@ -91,6 +95,7 @@ impl AccessMode {
             Self::Read => matches!(self, Self::Read | Self::ReadWrite),
             Self::Write => matches!(self, Self::Write | Self::ReadWrite),
             Self::ReadWrite => matches!(self, Self::ReadWrite),
+            Self::Statvfs => matches!(self, Self::Statvfs),
         }
     }
 }
@@ -128,8 +133,18 @@ impl CapabilityResource {
                 validate_rel_path(&target)
                     .map_err(|_| WasmRuntimeError::InvalidCapabilityResource)?;
             }
-            "fs" => validate_fs_target(level, &target)?,
+            "fs" => {
+                validate_fs_target(level, &target)?;
+                // PERM-6: the root prefix grants filesystem usage only.
+                if level == ResourceLevel::Global && target == "/" && access != AccessMode::Statvfs
+                {
+                    return Err(WasmRuntimeError::InvalidCapabilityResource);
+                }
+            }
             "net" => {
+                if access == AccessMode::Statvfs {
+                    return Err(WasmRuntimeError::InvalidCapabilityResource);
+                }
                 let parsed = parse_net_target(&target)?;
                 let canonical = parsed.canonical();
                 if canonical != target {

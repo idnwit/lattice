@@ -1643,6 +1643,65 @@ mod v1_3 {
     }
 
     #[test]
+    fn perm_17_statvfs_grant_requires_v1_4_fs_and_accepts_root_prefix() {
+        use crate::{InstanceMode, Runner};
+        let statvfs = CapabilityDecl::fs(vec![resource(
+            "fs",
+            ResourceLevel::Global,
+            "/",
+            AccessMode::Statvfs,
+        )])
+        .expect("statvfs on root prefix is a valid 1.4 fs resource");
+        assert_eq!(
+            validate_capability_rules_for_api(1, 3, std::slice::from_ref(&statvfs)),
+            Err(PackageError::InvalidResource)
+        );
+        assert_eq!(
+            validate_capability_rules_for_api(1, 4, std::slice::from_ref(&statvfs)),
+            Ok(())
+        );
+        assert_eq!(
+            CapabilityResource::try_new(
+                "net",
+                ResourceLevel::Global,
+                "127.0.0.1:443".to_owned(),
+                AccessMode::Statvfs
+            ),
+            Err(lattice_wasm_runtime::WasmRuntimeError::InvalidCapabilityResource)
+        );
+        let manifest = Manifest::try_new_v1_4(
+            "dev.lattice.stats".to_owned(),
+            "0.1.0",
+            "lattice:app@1.4.0",
+            InstanceMode::Worker,
+            Runner::Wasm,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            vec![statvfs.clone()],
+            None,
+        )
+        .expect("1.4 manifest accepts statvfs root grant");
+        assert_eq!(manifest.capabilities()[0].resources()[0].target(), "/");
+        assert_eq!(
+            Manifest::try_new_with_declarations(
+                "dev.lattice.stats".to_owned(),
+                "0.1.0",
+                "lattice:app@1.3.0",
+                InstanceMode::Worker,
+                Runner::Wasm,
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                vec![statvfs],
+            ),
+            Err(PackageError::InvalidResource)
+        );
+    }
+
+    #[test]
     fn v1_4_timer_and_tick_validation_rejects_invalid_manifests() {
         use crate::{InstanceMode, Runner};
         use lattice_wasm_runtime::{AccessMode, CapabilityResource, ResourceLevel, TimerPolicy};

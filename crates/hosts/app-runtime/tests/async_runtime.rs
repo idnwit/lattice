@@ -17,8 +17,8 @@ use lattice_wasm_engine::{
     UnavailableProcessHost, WasmEngineError,
 };
 use lattice_wasm_runtime::{
-    AccessMode, CapabilityResource, DirListing, FsEntry, FsError, MAX_TRANSFER_CHUNK_BYTES,
-    OpenMode, RelPath, RemoveMode, ResourceLevel,
+    AccessMode, CapabilityResource, DirListing, FsEntry, FsError, FsUsage,
+    MAX_TRANSFER_CHUNK_BYTES, OpenMode, RelPath, RemoveMode, ResourceLevel,
 };
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -270,6 +270,10 @@ impl RawFsProvider for SlowFs {
             tokio::time::sleep(delay).await;
             self.inner.read_text(scope).await
         })
+    }
+
+    fn statvfs(&self, scope: FsScopePath) -> BoxFuture<'_, Result<FsUsage, FsError>> {
+        self.inner.statvfs(scope)
     }
 }
 
