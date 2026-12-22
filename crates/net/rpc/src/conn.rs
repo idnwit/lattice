@@ -1,6 +1,8 @@
 use crate::call::{Incoming, IncomingCall, OutgoingCall, StreamedResponse};
 use crate::channel::Channel;
-use crate::codec::{SYNC_CHANNEL_ID, StreamHeader, TEST_CHANNEL_ID, decode_header, encode_header};
+use crate::codec::{
+    INTENT_CHANNEL_ID, SYNC_CHANNEL_ID, StreamHeader, TEST_CHANNEL_ID, decode_header, encode_header,
+};
 use crate::error::RpcError;
 use crate::wire::{read_frame, reset_best_effort, write_frame};
 use bytes::Bytes;
@@ -238,7 +240,8 @@ impl<C: ReliableConn> RpcConn<C> {
 }
 
 fn channel_available(channel_id: u32) -> bool {
-    channel_id == SYNC_CHANNEL_ID || (channel_id == TEST_CHANNEL_ID && cfg!(feature = "testkit"))
+    matches!(channel_id, SYNC_CHANNEL_ID | INTENT_CHANNEL_ID)
+        || (channel_id == TEST_CHANNEL_ID && cfg!(feature = "testkit"))
 }
 
 async fn open_with_header<C: ReliableConn>(

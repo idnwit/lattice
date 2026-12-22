@@ -10,6 +10,8 @@ pub const MAX_FRAME_LEN: usize = 1_048_576;
 pub const SYNC_CHANNEL_ID: u32 = 0;
 /// Registry id of the test-only channel (RT-11).
 pub const TEST_CHANNEL_ID: u32 = 1;
+/// Registry id of the intent channel, opened by a deck (WH-103).
+pub const INTENT_CHANNEL_ID: u32 = 2;
 
 /// First frame on every stream, encoded with postcard (RPC-11 through RPC-14).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,6 +92,7 @@ mod tests {
     fn registry_channel_ids_are_exact() {
         assert_eq!(SYNC_CHANNEL_ID, 0, "case=sync");
         assert_eq!(TEST_CHANNEL_ID, 1, "case=test");
+        assert_eq!(INTENT_CHANNEL_ID, 2, "case=intent");
     }
 
     #[test]

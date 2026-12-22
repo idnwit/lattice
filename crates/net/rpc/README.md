@@ -22,6 +22,7 @@ It implements `docs/specs/core/03-rpc.md` without a transport implementation or 
 - No executor, owner task, locks, or shared mutable stream state.
 - No timeout policy; timeouts are caller policy (RPC-6).
 - No application error taxonomy; application errors use method responses (RPC-21).
+- Channel ids are the registry rows of `docs/specs/core/03-rpc.md`: sync, intent, and the testkit id.
 - No compression or app-defined channel ids in v1.
 
 ## Use
