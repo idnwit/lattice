@@ -47,7 +47,7 @@ sequenceDiagram
     V->>R: clipboard_text query
     R-->>V: text
     V->>H: write_clipboard effect
-    H->>H: check focus, write, confirm
+    H->>H: check focus, write, report
 ```
 
 - TV-33: `OSC 52 ; <targets> ; <base64>` with target `c` or empty stores the decoded text in runner memory and increments `clipboard_seq`.
@@ -55,7 +55,7 @@ sequenceDiagram
 - TV-35: The clipboard text never enters synchronized state.
 - TV-36: The first state a viewer loads sets its baseline, and only a later increase of `clipboard_seq` starts a query.
 - TV-57: The first state after a resubscribe sets a new baseline, so a write made during a disconnect is not applied.
-- TV-38: The host confirms every clipboard write with the notice of [../ui/12-terminal-overlays.md](../ui/12-terminal-overlays.md).
+- TV-38: The host reports every write it passes to the platform clipboard with the notice of [../ui/12-terminal-overlays.md](../ui/12-terminal-overlays.md).
 - TV-37: A user or program write from an unfocused terminal is dropped per EF-30 and EF-31 of [../app_sdk/08-effects.md](../app_sdk/08-effects.md).
 
 ## Constants

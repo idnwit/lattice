@@ -16,14 +16,14 @@ Abstract: both overlays are deck chrome above the terminal grid. They never chan
 
 ## Clipboard notice
 
-- TO-5: The notice appears at the bottom right of the pane that wrote the clipboard, above the new-rows button when both show.
+- TO-5: The notice reports that the deck passed the text to the platform clipboard, not that the clipboard holds it.
 - TO-6: It shows a `status/live` dot and the text `Copied from <worker name> · <n> characters`, counted as Unicode scalar values.
 - TO-13: One scalar value reads `1 character`.
 - TO-7: The notice hides after `CLIPBOARD_NOTICE_TIME`.
 - TO-8: A new write replaces the notice and restarts its time.
 - TO-9: The notice appears for copies by the user and by programs, and never shows the copied text.
 - TO-10: The notice ignores the pointer, so a click passes to the terminal.
-- TO-14: The notice shows only after the deck reads the written text back from the clipboard.
+- TO-14: The notice appears at the bottom right of the pane that wrote the clipboard, above the new-rows button when both show.
 - TO-15: The notice goes away with its pane and does not return.
 
 ## Constants
