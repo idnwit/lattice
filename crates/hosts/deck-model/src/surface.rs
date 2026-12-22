@@ -91,7 +91,10 @@ pub(crate) fn valid_fragment(
         || nodes.iter().any(|node| {
             matches!(
                 node.widget,
-                Widget::Input { .. } | Widget::Terminal { .. } | Widget::HostView { .. }
+                Widget::Input { .. }
+                    | Widget::Terminal { .. }
+                    | Widget::TerminalView { .. }
+                    | Widget::HostView { .. }
             )
         })
     {
@@ -205,8 +208,10 @@ pub(crate) fn validate_widget_event(
                 Err(DeckInputError::Disabled)
             }
         }
-        (
-            Widget::Terminal { .. },
+        // VT-70: `Press` is the activated scroll indicator.
+        (Widget::TerminalView { .. }, InputEvent::Press)
+        | (
+            Widget::Terminal { .. } | Widget::TerminalView { .. },
             InputEvent::Key { .. }
             | InputEvent::Resize { .. }
             | InputEvent::Paste { .. }

@@ -191,6 +191,15 @@ fn describe_widget(
             lines,
             cursor,
             font_size,
+        }
+        // TBD: a later task draws selection and the indicator (VT-67 to VT-69).
+        | Widget::TerminalView {
+            cols,
+            rows,
+            lines,
+            cursor,
+            font_size,
+            ..
         } => NodeKind::Terminal(describe_terminal(*cols, *rows, lines, cursor, *font_size)),
         // TBD: host-view rendering has no registered handler in R9.
         Widget::HostView { .. } => NodeKind::Unsupported,
@@ -240,6 +249,7 @@ fn variant(widget: &Widget) -> u8 {
         Widget::Terminal { .. } => 6,
         Widget::HostView { .. } => 7,
         Widget::TreeRow { .. } => 8,
+        Widget::TerminalView { .. } => 9,
     }
 }
 

@@ -5,7 +5,7 @@ use crate::bounds::{
 };
 use crate::cell::cells;
 use crate::error::ViewTreeError;
-use crate::types::{Line, Run, Tone, Widget};
+use crate::types::{CellRange, Line, Run, Tone, Widget};
 
 pub(crate) fn validate_widget(
     widget: &Widget,
@@ -29,6 +29,19 @@ pub(crate) fn validate_widget(
         } => validate_terminal(*cols, *rows, lines, cursor, *font_size),
         Widget::HostView { view } => validate_host_view(view),
         Widget::TreeRow { label, depth, .. } => validate_tree_row(label, *depth),
+        Widget::TerminalView {
+            cols,
+            rows,
+            lines,
+            cursor,
+            font_size,
+            scrolled_rows,
+            new_rows,
+            selection,
+        } => {
+            validate_terminal(*cols, *rows, lines, cursor, *font_size)?;
+            validate_viewport(*cols, *rows, *scrolled_rows, *new_rows, *selection)
+        }
     }
 }
 
@@ -39,6 +52,7 @@ fn is_v1_widget(widget: &Widget) -> bool {
             | Widget::Terminal { .. }
             | Widget::HostView { .. }
             | Widget::TreeRow { .. }
+            | Widget::TerminalView { .. }
     )
 }
 
@@ -180,6 +194,30 @@ fn validate_terminal(
     }
     if !(MIN_TERMINAL_FONT_SIZE..=MAX_TERMINAL_FONT_SIZE).contains(&font_size) {
         return Err(ViewTreeError::InvalidTerminal { what: "font-size" });
+    }
+    Ok(())
+}
+
+fn validate_viewport(
+    cols: u32,
+    rows: u32,
+    scrolled_rows: u32,
+    new_rows: u32,
+    selection: Option<CellRange>,
+) -> Result<(), ViewTreeError> {
+    if scrolled_rows == 0 && new_rows != 0 {
+        return Err(ViewTreeError::InvalidTerminal { what: "new-rows" });
+    }
+    let Some(range) = selection else {
+        return Ok(());
+    };
+    let inside = range.start_row < rows
+        && range.end_row < rows
+        && range.start_col <= cols
+        && range.end_col <= cols;
+    let ordered = (range.start_row, range.start_col) < (range.end_row, range.end_col);
+    if !inside || !ordered {
+        return Err(ViewTreeError::InvalidTerminal { what: "selection" });
     }
     Ok(())
 }

@@ -1746,3 +1746,34 @@ fn record_input_refusal_keeps_the_class_token() {
     assert_eq!(notice.labels(), ["ctrl+c"]);
     assert_eq!(notice.class_tokens(), [Some("key")]);
 }
+
+#[test]
+fn terminal_view_targets_terminal_inputs_and_the_indicator_press() {
+    let widget = Widget::TerminalView {
+        cols: 2,
+        rows: 1,
+        lines: vec![lattice_view_tree::Line { runs: Vec::new() }],
+        cursor: lattice_view_tree::TerminalCursor {
+            row: 0,
+            col: 0,
+            visible: false,
+            shape: lattice_view_tree::CursorShape::Block,
+            blink: false,
+        },
+        font_size: 12,
+        scrolled_rows: 1,
+        new_rows: 0,
+        selection: None,
+    };
+    for event in v1_terminal_inputs().into_iter().chain([InputEvent::Press]) {
+        assert_eq!(
+            crate::surface::validate_widget_event(&widget, &event),
+            Ok(())
+        );
+    }
+    let fragment = vec![
+        node("@ext/tools", None, column(0, false)),
+        node("t", Some("@ext/tools"), widget),
+    ];
+    assert!(crate::surface::valid_fragment(fragment, ShellSurface::Tools).is_none());
+}
