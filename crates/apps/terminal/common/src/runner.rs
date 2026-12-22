@@ -5,14 +5,17 @@ use lattice_terminal_emulator::{
     Emulator, KeyAction as EmuKeyAction, KeyRequest, Modifiers, MouseRequest, Publication,
 };
 
+use crate::delta::encode_state_delta;
 use crate::error::TermError;
+use crate::published::Published;
+use crate::query_wire::{
+    ClipboardTextRequest, ClipboardTextResult, ScrollbackBeforeRequest, encode_scrollback_error,
+    encode_scrollback_ok,
+};
 use crate::rpc::{
-    KeyAction, ScrollbackBeforeRequest, TermKeyRequest, TermMouseRequest, TermPasteRequest,
-    TermResizeRequest, encode_scrollback_error, encode_scrollback_ok,
+    KeyAction, TermKeyRequest, TermMouseRequest, TermPasteRequest, TermResizeRequest,
 };
-use crate::state::{
-    TerminalState, decode_terminal_state, encode_state_delta, encode_terminal_state,
-};
+use crate::state::{TerminalState, decode_terminal_state, encode_terminal_state};
 
 /// Template name declared by the terminal app manifest.
 pub const SHELL_TEMPLATE: &str = "shell";
@@ -52,7 +55,7 @@ pub enum RunnerEffect {
 /// Pure runner-side terminal logic over the emulator.
 pub struct RunnerLogic {
     emulator: Emulator,
-    published: lattice_terminal_grid::Snapshot,
+    published: Published,
     shell: Option<(u64, u64)>,
     clock: Duration,
     loaded: Option<TerminalState>,
@@ -65,8 +68,9 @@ impl RunnerLogic {
     /// Creates logic at the default 80 by 24 blank screen with no shell.
     pub fn new() -> Result<Self, TermError> {
         let emulator = Emulator::new(DEFAULT_COLS, DEFAULT_ROWS).map_err(|_| TermError::BadSize)?;
-        let published = emulator.snapshot().map_err(|_| TermError::BadRequest)?;
-        let committed = build_live_state(&emulator, &published).ok_or(TermError::BadRequest)?;
+        let snapshot = emulator.snapshot().map_err(|_| TermError::BadRequest)?;
+        let published = Published::of(&emulator, snapshot);
+        let committed = published.state(&emulator).ok_or(TermError::BadRequest)?;
         Ok(Self {
             emulator,
             published,
@@ -111,7 +115,7 @@ impl RunnerLogic {
         let rows = state.snapshot().size().rows();
         let emulator = Emulator::new(cols, rows).map_err(|_| TermError::InvalidState)?;
         self.emulator = emulator;
-        self.published = state.snapshot().clone();
+        self.published = Published::restored(&state);
         self.shell = None;
         self.clock = Duration::ZERO;
         self.committed = state.clone();
@@ -149,7 +153,7 @@ impl RunnerLogic {
     }
 
     fn live_state(&self) -> Option<TerminalState> {
-        build_live_state(&self.emulator, &self.published)
+        self.published.state(&self.emulator)
     }
 
     fn record_transition(
@@ -274,7 +278,7 @@ impl RunnerLogic {
         if cols == 0 || rows == 0 {
             return Err(TermError::BadSize);
         }
-        let current = self.published.size();
+        let current = self.published.snapshot.size();
         if current.cols() == cols && current.rows() == rows {
             return Ok(Vec::new());
         }
@@ -294,37 +298,61 @@ impl RunnerLogic {
     ) -> Result<Option<lattice_terminal_grid::GridPatch>, TermError> {
         match self.emulator.publication(self.clock) {
             Ok(Publication::Patch(patch)) => {
-                self.published = self
+                let snapshot = self
                     .emulator
                     .snapshot()
                     .map_err(|_| TermError::BadRequest)?;
+                self.published = Published::of(&self.emulator, snapshot);
                 Ok(Some(patch))
             }
-            Ok(Publication::Unchanged | Publication::Held { .. }) => Ok(None),
+            // The same cells may have new row facts, such as a wrapped flag.
+            Ok(Publication::Unchanged) => {
+                let snapshot = self.published.snapshot.clone();
+                self.published = Published::of(&self.emulator, snapshot);
+                Ok(None)
+            }
+            Ok(Publication::Held { .. }) => Ok(None),
             Err(error) => Err(map_emulator(error)),
         }
     }
 
-    /// Serves the read-only `scrollback_before` query.
+    /// Serves the read-only `scrollback_before` and `clipboard_text` queries.
     ///
     /// # Errors
     ///
-    /// [`TermError::BadRequest`] for an unknown method or malformed request.
+    /// [`TermError::BadRequest`] for an unknown method. A malformed request is
+    /// an `error(bad_request)` result.
     pub fn query(&mut self, method: &str, payload: &[u8]) -> Result<Vec<u8>, TermError> {
-        if method != "scrollback_before" {
-            return Err(TermError::BadRequest);
+        match method {
+            "scrollback_before" => Ok(self.scrollback_before(payload)),
+            "clipboard_text" => Ok(self.clipboard_text(payload).encode()),
+            _ => Err(TermError::BadRequest),
         }
+    }
+
+    /// TR-19 and TR-20: only the latest accepted write is answered.
+    fn clipboard_text(&self, payload: &[u8]) -> ClipboardTextResult {
+        let text = ClipboardTextRequest::decode(payload)
+            .ok()
+            .and_then(|request| self.emulator.clipboard_text(request.seq));
+        match text {
+            Some(text) => ClipboardTextResult::Ok(text.to_owned()),
+            None => ClipboardTextResult::Error(TermError::BadRequest.into()),
+        }
+    }
+
+    fn scrollback_before(&mut self, payload: &[u8]) -> Vec<u8> {
         let request = match ScrollbackBeforeRequest::decode(payload) {
             Ok(request) => request,
-            Err(_) => return Ok(encode_scrollback_error(TermError::BadRequest)),
+            Err(_) => return encode_scrollback_error(TermError::BadRequest),
         };
         match self.emulator.scrollback_before(
             request.epoch(),
             request.before_seq(),
             request.limit(),
         ) {
-            Ok(page) => Ok(encode_scrollback_ok(page.rows(), page.has_more())),
-            Err(error) => Ok(encode_scrollback_error(map_emulator(error))),
+            Ok(page) => encode_scrollback_ok(page.rows(), page.has_more()),
+            Err(error) => encode_scrollback_error(map_emulator(error)),
         }
     }
 }
@@ -337,22 +365,6 @@ impl Default for RunnerLogic {
     fn default() -> Self {
         Self::new().expect("default terminal emulator size is valid")
     }
-}
-
-fn build_live_state(
-    emulator: &Emulator,
-    published: &lattice_terminal_grid::Snapshot,
-) -> Option<TerminalState> {
-    let meta = emulator.scrollback_meta();
-    TerminalState::try_new(
-        published.clone(),
-        emulator.title().to_owned(),
-        emulator.mouse_mode().as_str().to_owned(),
-        meta.epoch(),
-        meta.oldest_seq(),
-        meta.next_seq(),
-    )
-    .ok()
 }
 
 fn write_effect(bytes: Vec<u8>) -> Vec<RunnerEffect> {

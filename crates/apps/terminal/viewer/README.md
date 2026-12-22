@@ -1,6 +1,7 @@
 # lattice-terminal-viewer
 
-WASM viewer-world guest for `dev.lattice.terminal`. It renders committed
-terminal state as the v1 `Terminal` view-tree widget with the R9 default
-font size and translates key, paste, mouse, and resize input events into
-terminal intents.
+WASM viewer-world guest for `dev.lattice.terminal`. It wraps
+[`lattice_terminal_common::ViewerLogic`]: it renders the `TerminalView`
+widget with the R9 default font size, returns terminal intents, queues the
+`scrollback_before` and `clipboard_text` queries, and requests
+`write_clipboard`.

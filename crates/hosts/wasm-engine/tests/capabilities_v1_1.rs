@@ -1176,3 +1176,27 @@ fn viewer_v1_1_replaces_cached_settings_snapshot() {
         ViewerCall::SettingsSnapshot
     );
 }
+
+/// WR-62: `load` may queue a query, and `query-result` may invoke effects and
+/// queue the next query.
+#[test]
+fn viewer_v1_1_load_and_query_result_may_call_their_allowed_hosts() {
+    let engine = engine();
+    let (mut instance, rx) = new_viewer(&engine);
+    instance.load(b"load-query").expect("load queues a query");
+    assert_eq!(
+        instance.pending_query(),
+        Some(("search", b"from-load".as_slice()))
+    );
+    assert!(matches!(rx.try_recv(), Ok(ViewerCall::Query { .. })));
+    instance
+        .query_result("search", Some(b"chain"))
+        .expect("query-result calls effect and query");
+    assert!(matches!(rx.try_recv(), Ok(ViewerCall::Effect { .. })));
+    assert!(matches!(rx.try_recv(), Ok(ViewerCall::Query { .. })));
+    assert_eq!(
+        instance.pending_query(),
+        Some(("search", b"next".as_slice())),
+        "case=chained-query-stays-pending"
+    );
+}

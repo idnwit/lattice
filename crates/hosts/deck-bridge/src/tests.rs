@@ -1543,3 +1543,24 @@ fn query_result_contract_mismatch_retires_viewer_and_clears_query_state() {
         "case=placeholder"
     );
 }
+
+/// A viewer may change what it shows in `handle` with no state change, such as
+/// scrolling, so the next pump must render again.
+#[test]
+fn a_handled_event_schedules_a_render_without_a_state_change() {
+    let (events_tx, events) = sync_channel(32);
+    let viewer = ScriptedViewer::new(events_tx.clone());
+    let factory = scripted_factory(events_tx, vec![viewer]);
+    let mut bridge = bridge_with(committed_replica("initial"), factory)
+        .expect("valid bridge identity constructs");
+    bridge.render(&render_env()).expect("first render");
+    assert!(!bridge.render_pending(), "case=clean-after-render");
+    bridge
+        .handle_input(&InputEventRecord {
+            key: "terminal".to_owned(),
+            event: InputEvent::Press,
+        })
+        .expect("handle");
+    assert!(bridge.render_pending(), "case=render-after-handle");
+    let _ = drain_events(&events);
+}

@@ -1,6 +1,4 @@
 use lattice_input_events::{KeyName, MouseAction, MouseButton};
-use lattice_terminal_emulator::ScrollbackRow;
-use lattice_terminal_grid::Row;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::error::TermError;
@@ -228,117 +226,11 @@ impl TermResizeRequest {
     }
 }
 
-/// Canonical `ScrollbackBeforeRequest` payload.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ScrollbackBeforeRequest {
-    epoch: u64,
-    before_seq: u64,
-    limit: u32,
-}
-
-impl ScrollbackBeforeRequest {
-    /// Builds a scrollback page request.
-    pub const fn new(epoch: u64, before_seq: u64, limit: u32) -> Self {
-        Self {
-            epoch,
-            before_seq,
-            limit,
-        }
-    }
-
-    /// Requested epoch.
-    pub const fn epoch(&self) -> u64 {
-        self.epoch
-    }
-
-    /// Exclusive upper sequence bound.
-    pub const fn before_seq(&self) -> u64 {
-        self.before_seq
-    }
-
-    /// Maximum rows to return.
-    pub const fn limit(&self) -> u32 {
-        self.limit
-    }
-
-    /// Encodes the payload canonically.
-    pub fn encode(&self) -> Vec<u8> {
-        encode_value(self)
-    }
-
-    /// Decodes one canonical payload.
-    ///
-    /// # Errors
-    ///
-    /// [`TermError::BadRequest`] for malformed or non-canonical bytes.
-    pub fn decode(bytes: &[u8]) -> Result<Self, TermError> {
-        decode_exact(bytes)
-    }
-}
-
-/// Terminal error values in query result encoding (`0..=3`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-enum WireTermError {
-    NoShell,
-    BadSize,
-    BadEpoch,
-    BadRequest,
-}
-
-impl From<TermError> for WireTermError {
-    fn from(error: TermError) -> Self {
-        match error {
-            TermError::NoShell => Self::NoShell,
-            TermError::BadSize => Self::BadSize,
-            TermError::BadEpoch => Self::BadEpoch,
-            TermError::BadRequest | TermError::InvalidState => Self::BadRequest,
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct WireScrollbackRow {
-    seq: u64,
-    row: Row,
-}
-
-#[derive(Serialize)]
-struct WireScrollbackPage {
-    rows: Vec<WireScrollbackRow>,
-    has_more: bool,
-}
-
-#[derive(Serialize)]
-enum WireScrollbackResult {
-    Ok(WireScrollbackPage),
-    Error(WireTermError),
-}
-
-/// Encodes a successful `ScrollbackResult::ok` payload.
-pub fn encode_scrollback_ok(rows: &[ScrollbackRow], has_more: bool) -> Vec<u8> {
-    let wire = WireScrollbackResult::Ok(WireScrollbackPage {
-        rows: rows
-            .iter()
-            .map(|row| WireScrollbackRow {
-                seq: row.seq(),
-                row: row.row().clone(),
-            })
-            .collect(),
-        has_more,
-    });
-    encode_value(&wire)
-}
-
-/// Encodes a `ScrollbackResult::error` payload.
-pub fn encode_scrollback_error(error: TermError) -> Vec<u8> {
-    encode_value(&WireScrollbackResult::Error(error.into()))
-}
-
-fn encode_value<T: Serialize>(value: &T) -> Vec<u8> {
+pub(crate) fn encode_value<T: Serialize>(value: &T) -> Vec<u8> {
     postcard::to_allocvec(value).unwrap_or_default()
 }
 
-fn decode_exact<T>(bytes: &[u8]) -> Result<T, TermError>
+pub(crate) fn decode_exact<T>(bytes: &[u8]) -> Result<T, TermError>
 where
     T: DeserializeOwned + Serialize,
 {

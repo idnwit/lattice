@@ -393,6 +393,16 @@ pub(crate) fn encoded_op_len(op: &GridOp) -> usize {
     encoded_len(op)
 }
 
+/// Decodes one canonical row, rejecting a noncanonical one.
+impl<'de> Deserialize<'de> for Row {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = RawRow::deserialize(deserializer)?;
+        convert_runs(raw.runs.0)
+            .and_then(Row::try_new)
+            .map_err(de::Error::custom)
+    }
+}
+
 fn convert_runs(raw: Vec<RawRun>) -> Result<Vec<Run>, GridError> {
     raw.into_iter()
         .map(|run| Run::try_new(run.text.0, run.fg, run.bg, run.attrs))

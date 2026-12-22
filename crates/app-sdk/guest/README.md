@@ -109,7 +109,7 @@ consumers keep their exact dependency closure.
 | Part | Owns |
 |---|---|
 | [`Runner`] | `init`, `load`, `intent` on raw bytes; `state` as a typed root `Node` the SDK encodes |
-| [`Viewer`] | `load` on raw bytes; `render` to a typed `ViewTree`; `handle` of a decoded `InputEventRecord` |
+| [`Viewer`] | `load` on raw bytes; `render` to a typed `ViewTree`; `handle`, or `handle_mut` for local view state, of a decoded `InputEventRecord` |
 | [`RenderEnv`], [`Action`] | Typed copies of the WIT `render-env` and `action` records |
 | `view_tree`, `input_events`, `sync_state` | Re-exported contract crates, so apps depend on this crate only |
 | State cell | The one app value of a component instance |

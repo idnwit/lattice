@@ -14,7 +14,9 @@ pub const INVALID_INPUT_EVENT: &str = "invalid input event";
 ///
 /// The SDK keeps exactly one value per component instance, created with
 /// [`Default`] before the first export runs. Viewer exports are pure
-/// (WR-7): only `load` changes the value.
+/// (WR-7): they perform no I/O beyond the declared host calls of WR-62. The
+/// value itself holds viewer-local state, which `load`, `handle`, and
+/// `query_result` may change.
 pub trait Viewer: Default + 'static {
     /// App-owned error whose display text becomes the guest error string.
     type Error: Display;
@@ -35,7 +37,19 @@ pub trait Viewer: Default + 'static {
     /// # Errors
     ///
     /// An app error is a viewer app-error (WR-27).
-    fn handle(&self, event: &InputEventRecord) -> Result<Vec<Action>, Self::Error>;
+    fn handle(&self, _event: &InputEventRecord) -> Result<Vec<Action>, Self::Error> {
+        Ok(Vec::new())
+    }
+
+    /// [`Viewer::handle`] for a viewer whose input changes its local state.
+    /// Every export calls this; override one of the two.
+    ///
+    /// # Errors
+    ///
+    /// An app error is a viewer app-error (WR-27).
+    fn handle_mut(&mut self, event: &InputEventRecord) -> Result<Vec<Action>, Self::Error> {
+        self.handle(event)
+    }
 
     /// Refreshes cached settings after `load` or a snapshot change (ST-39).
     ///
@@ -199,7 +213,7 @@ impl<V: Viewer> Guest for ViewerExport<V> {
 
     fn handle(event: Vec<u8>) -> Result<Vec<wit::Action>, String> {
         let record = decode_event(&event).map_err(|_| INVALID_INPUT_EVENT.to_owned())?;
-        let actions = with_state(|viewer: &mut V| viewer.handle(&record))?
+        let actions = with_state(|viewer: &mut V| viewer.handle_mut(&record))?
             .map_err(|error| error.to_string())?;
         Ok(actions.into_iter().map(wit::Action::from).collect())
     }

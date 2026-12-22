@@ -4,7 +4,7 @@
 use lattice_app_guest::input_events::InputEventRecord;
 use lattice_app_guest::view_tree::ViewTree;
 use lattice_app_guest::{Action, RenderEnv, Viewer, export_viewer_v1_1, viewer_host};
-use lattice_terminal_common::{TermError, ViewerLogic};
+use lattice_terminal_common::{Outputs, TermError, ViewerLogic};
 
 /// The terminal viewer: SDK adapter over the pure viewer logic.
 #[derive(Default)]
@@ -14,20 +14,24 @@ impl Viewer for TerminalViewer {
     type Error = TermError;
 
     fn load(&mut self, state: &[u8]) -> Result<(), TermError> {
-        self.0.load(state)
+        let outputs = self.0.load(state)?;
+        self.perform(outputs);
+        Ok(())
     }
 
     fn render(&self, _env: &RenderEnv) -> ViewTree {
         self.0.tree()
     }
 
-    fn handle(&self, event: &InputEventRecord) -> Result<Vec<Action>, TermError> {
-        Ok(self
-            .0
-            .handle(event)
-            .into_iter()
+    fn handle_mut(&mut self, event: &InputEventRecord) -> Result<Vec<Action>, TermError> {
+        let outputs = self.0.handle(event);
+        let actions = outputs
+            .actions
+            .iter()
             .map(|action| Action::new(action.method(), action.payload().to_vec()))
-            .collect())
+            .collect();
+        self.perform(outputs);
+        Ok(actions)
     }
 
     fn settings_changed(&mut self) -> Result<(), TermError> {
@@ -39,8 +43,25 @@ impl Viewer for TerminalViewer {
         Ok(())
     }
 
-    fn query_result(&mut self, _method: &str, _response: Option<&[u8]>) -> Result<(), TermError> {
+    fn query_result(&mut self, method: &str, response: Option<&[u8]>) -> Result<(), TermError> {
+        let outputs = self.0.query_result(method, response);
+        self.perform(outputs);
         Ok(())
+    }
+}
+
+impl TerminalViewer {
+    /// Runs the host calls the pure logic asked for.
+    fn perform(&mut self, outputs: Outputs) {
+        if let Some(text) = outputs.clipboard {
+            // A refused write changes nothing here; the deck owns its notice.
+            let _refused = viewer_host::write_clipboard(&text);
+        }
+        if let Some(query) = outputs.query
+            && viewer_host::query(query.method(), query.payload()).is_err()
+        {
+            self.0.query_refused();
+        }
     }
 }
 

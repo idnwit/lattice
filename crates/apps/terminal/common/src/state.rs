@@ -1,12 +1,11 @@
 use std::collections::BTreeMap;
 
 use lattice_sync_state::{
-    Batch, DeltaOp, DomainNode, FieldType, Node, NodeKind, ObjectNode, ObjectSchema, Op, Path,
-    Registry, Segment, StreamValidator, decode_node, encode_batch, encode_node,
+    DomainNode, FieldType, Node, NodeKind, ObjectNode, ObjectSchema, Registry, StreamValidator,
+    decode_node, encode_node,
 };
 use lattice_terminal_grid::{
-    GRID_SCREEN_V2_VERSION, GridPatch, Snapshot, decode_snapshot, diff_snapshots, encode_patch_v2,
-    encode_snapshot, grid_screen_domain_v2,
+    GRID_SCREEN_V2_VERSION, Snapshot, decode_snapshot, encode_snapshot, grid_screen_domain_v2,
 };
 
 use crate::error::TermError;
@@ -42,6 +41,9 @@ pub struct TerminalState {
     epoch: u64,
     oldest_seq: u64,
     next_seq: u64,
+    alternate_screen: bool,
+    wrapped_rows: String,
+    clipboard_seq: u64,
 }
 
 impl TerminalState {
@@ -58,7 +60,11 @@ impl TerminalState {
         oldest_seq: u64,
         next_seq: u64,
     ) -> Result<Self, TermError> {
+        let wrapped_rows = "0".repeat(snapshot.size().rows() as usize);
         let state = Self {
+            alternate_screen: false,
+            wrapped_rows,
+            clipboard_seq: 0,
             snapshot,
             title,
             mouse_mode,
@@ -73,8 +79,34 @@ impl TerminalState {
         }
     }
 
+    /// Sets the screen flags and clipboard sequence of the shown screen.
+    ///
+    /// # Errors
+    ///
+    /// [`TermError::InvalidState`] for a flag string that does not match the
+    /// screen rows, or an out-of-range sequence.
+    pub(crate) fn with_screen_flags(
+        mut self,
+        alternate_screen: bool,
+        wrapped_rows: String,
+        clipboard_seq: u64,
+    ) -> Result<Self, TermError> {
+        self.alternate_screen = alternate_screen;
+        self.wrapped_rows = wrapped_rows;
+        self.clipboard_seq = clipboard_seq;
+        if self.is_valid() {
+            Ok(self)
+        } else {
+            Err(TermError::InvalidState)
+        }
+    }
+
     fn is_valid(&self) -> bool {
-        title_is_valid(&self.title) && mouse_mode_is_valid(&self.mouse_mode) && self.meta_valid()
+        title_is_valid(&self.title)
+            && mouse_mode_is_valid(&self.mouse_mode)
+            && wrapped_rows_are_valid(&self.wrapped_rows, self.snapshot.size().rows())
+            && self.clipboard_seq <= MAX_META_INTEGER
+            && self.meta_valid()
     }
 
     fn meta_valid(&self) -> bool {
@@ -97,6 +129,26 @@ impl TerminalState {
     /// Mouse mode token.
     pub fn mouse_mode(&self) -> &str {
         &self.mouse_mode
+    }
+
+    /// Whether the alternate screen is shown.
+    pub const fn alternate_screen(&self) -> bool {
+        self.alternate_screen
+    }
+
+    /// One `0` or `1` per screen row; `1` marks an auto-wrapped row.
+    pub fn wrapped_rows(&self) -> &str {
+        &self.wrapped_rows
+    }
+
+    /// Whether screen row `row` auto-wrapped into the next.
+    pub fn wrapped(&self, row: usize) -> bool {
+        self.wrapped_rows.as_bytes().get(row) == Some(&b'1')
+    }
+
+    /// Count of accepted clipboard writes.
+    pub const fn clipboard_seq(&self) -> u64 {
+        self.clipboard_seq
     }
 
     /// Scrollback epoch.
@@ -135,6 +187,12 @@ impl TerminalState {
             }),
         );
         fields.insert("screen".to_owned(), screen);
+        fields.insert(
+            "alternate_screen".to_owned(),
+            Node::Bool(self.alternate_screen),
+        );
+        fields.insert("wrapped_rows".to_owned(), Node::string(&self.wrapped_rows));
+        fields.insert("clipboard_seq".to_owned(), number_node(self.clipboard_seq));
         fields.insert("title".to_owned(), Node::string(&self.title));
         Node::Object(ObjectNode {
             type_name: TERMINAL_TYPE_NAME.to_owned(),
@@ -157,118 +215,6 @@ pub fn encode_terminal_state(state: &TerminalState) -> Vec<u8> {
     encode_node(&state.to_node())
 }
 
-/// Encodes a minimal [`Batch`] transforming `prev` into `curr`, or empty bytes
-/// when no change occurred or a wholesale root set is smaller.
-pub(crate) fn encode_state_delta(
-    prev: &TerminalState,
-    curr: &TerminalState,
-    screen_patch: Option<&GridPatch>,
-) -> Vec<u8> {
-    let mut ops = Vec::new();
-    if prev.snapshot() != curr.snapshot() {
-        let owned_patch;
-        let patch = if let Some(patch) = screen_patch {
-            Some(patch)
-        } else {
-            owned_patch = diff_snapshots(prev.snapshot(), curr.snapshot());
-            owned_patch.as_ref()
-        };
-        if let Some(patch) = patch {
-            let prev_snap_bytes = encode_snapshot(prev.snapshot());
-            ops.push(DeltaOp::new(
-                Path::new(vec![Segment::key("screen")]),
-                Op::DomainPatch {
-                    payload: encode_patch_v2(&prev_snap_bytes, patch),
-                },
-            ));
-        }
-    }
-    if prev.title() != curr.title() {
-        ops.push(DeltaOp::new(
-            Path::root(),
-            Op::ObjectSet {
-                field: "title".to_owned(),
-                node: Node::string(curr.title()),
-            },
-        ));
-    }
-    if prev.mouse_mode() != curr.mouse_mode() {
-        ops.push(DeltaOp::new(
-            Path::root(),
-            Op::ObjectSet {
-                field: "mouse_mode".to_owned(),
-                node: Node::string(curr.mouse_mode()),
-            },
-        ));
-    }
-    append_scrollback_meta_ops(prev, curr, &mut ops);
-    if ops.is_empty() {
-        return Vec::new();
-    }
-    let encoded = encode_batch(&Batch::new(ops));
-    if encoded.len() >= encode_terminal_state(curr).len() {
-        Vec::new()
-    } else {
-        encoded
-    }
-}
-
-fn append_scrollback_meta_ops(prev: &TerminalState, curr: &TerminalState, ops: &mut Vec<DeltaOp>) {
-    let epoch_changed = prev.epoch() != curr.epoch();
-    let oldest_changed = prev.oldest_seq() != curr.oldest_seq();
-    let next_changed = prev.next_seq() != curr.next_seq();
-    let changed_count =
-        usize::from(epoch_changed) + usize::from(oldest_changed) + usize::from(next_changed);
-    if changed_count == 0 {
-        return;
-    }
-    if changed_count == 3 {
-        let mut meta = BTreeMap::new();
-        meta.insert("epoch".to_owned(), number_node(curr.epoch()));
-        meta.insert("oldest_seq".to_owned(), number_node(curr.oldest_seq()));
-        meta.insert("next_seq".to_owned(), number_node(curr.next_seq()));
-        ops.push(DeltaOp::new(
-            Path::root(),
-            Op::ObjectSet {
-                field: "scrollback_meta".to_owned(),
-                node: Node::Object(ObjectNode {
-                    type_name: SCROLLBACK_META_TYPE_NAME.to_owned(),
-                    fields: meta,
-                }),
-            },
-        ));
-        return;
-    }
-    let meta_path = Path::new(vec![Segment::key("scrollback_meta")]);
-    if epoch_changed {
-        ops.push(DeltaOp::new(
-            meta_path.clone(),
-            Op::ObjectSet {
-                field: "epoch".to_owned(),
-                node: number_node(curr.epoch()),
-            },
-        ));
-    }
-    if oldest_changed {
-        ops.push(DeltaOp::new(
-            meta_path.clone(),
-            Op::ObjectSet {
-                field: "oldest_seq".to_owned(),
-                node: number_node(curr.oldest_seq()),
-            },
-        ));
-    }
-    if next_changed {
-        ops.push(DeltaOp::new(
-            meta_path,
-            Op::ObjectSet {
-                field: "next_seq".to_owned(),
-                node: number_node(curr.next_seq()),
-            },
-        ));
-    }
-}
-
 /// Decodes canonical committed state bytes and validates the terminal schema.
 ///
 /// # Errors
@@ -283,7 +229,7 @@ pub(crate) fn state_from_node(node: &Node) -> Option<TerminalState> {
     let Node::Object(object) = node else {
         return None;
     };
-    if object.type_name != TERMINAL_TYPE_NAME || object.fields.len() != 4 {
+    if object.type_name != TERMINAL_TYPE_NAME || object.fields.len() != 7 {
         return None;
     }
     let snapshot = match object.fields.get("screen") {
@@ -307,7 +253,21 @@ pub(crate) fn state_from_node(node: &Node) -> Option<TerminalState> {
         Some(Node::Object(meta)) => meta_fields(meta)?,
         _ => return None,
     };
-    TerminalState::try_new(snapshot, title, mouse_mode, epoch, oldest_seq, next_seq).ok()
+    let (alternate_screen, wrapped_rows, clipboard_seq) = screen_flags(object)?;
+    TerminalState::try_new(snapshot, title, mouse_mode, epoch, oldest_seq, next_seq)
+        .and_then(|state| state.with_screen_flags(alternate_screen, wrapped_rows, clipboard_seq))
+        .ok()
+}
+
+fn screen_flags(object: &ObjectNode) -> Option<(bool, String, u64)> {
+    let Some(Node::Bool(alternate_screen)) = object.fields.get("alternate_screen") else {
+        return None;
+    };
+    let Some(Node::String(wrapped_rows)) = object.fields.get("wrapped_rows") else {
+        return None;
+    };
+    let clipboard_seq = meta_integer(object.fields.get("clipboard_seq")?)?;
+    Some((*alternate_screen, wrapped_rows.clone(), clipboard_seq))
 }
 
 fn meta_fields(object: &ObjectNode) -> Option<(u64, u64, u64)> {
@@ -335,7 +295,7 @@ fn meta_integer(node: &Node) -> Option<u64> {
     Some(value as u64)
 }
 
-fn number_node(value: u64) -> Node {
+pub(crate) fn number_node(value: u64) -> Node {
     Node::number(value as f64).unwrap_or(Node::Null)
 }
 
@@ -348,6 +308,10 @@ fn title_is_valid(title: &str) -> bool {
 
 fn mouse_mode_is_valid(mode: &str) -> bool {
     MOUSE_MODES.contains(&mode)
+}
+
+fn wrapped_rows_are_valid(wrapped: &str, rows: u32) -> bool {
+    wrapped.len() == rows as usize && wrapped.bytes().all(|flag| matches!(flag, b'0' | b'1'))
 }
 
 struct TerminalObjectSchema;
@@ -363,6 +327,9 @@ impl ObjectSchema for TerminalObjectSchema {
             ("title", FieldType::Required(NodeKind::String)),
             ("mouse_mode", FieldType::Required(NodeKind::String)),
             ("scrollback_meta", FieldType::Required(NodeKind::Object)),
+            ("alternate_screen", FieldType::Required(NodeKind::Bool)),
+            ("wrapped_rows", FieldType::Required(NodeKind::String)),
+            ("clipboard_seq", FieldType::Required(NodeKind::Number)),
         ]
     }
 }

@@ -23,7 +23,7 @@ impl<V: Viewer> viewer_v1_4::Guest for ViewerExportV1_4<V> {
 
     fn handle(event: Vec<u8>) -> Result<Vec<viewer_v1_4::Action>, String> {
         let record = decode_event(&event).map_err(|_| INVALID_INPUT_EVENT.to_owned())?;
-        let actions = with_state(|viewer: &mut V| viewer.handle(&record))?
+        let actions = with_state(|viewer: &mut V| viewer.handle_mut(&record))?
             .map_err(|error| error.to_string())?;
         Ok(actions
             .into_iter()
