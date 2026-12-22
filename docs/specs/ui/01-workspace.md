@@ -43,6 +43,8 @@ The manipulation set is split, close, move, and resize; each follows the interac
 - WS-17: Closing a tab asks once for all its panes.
 - WS-18: After close confirmation, the pane shows `closing` until deletion is confirmed.
 - WS-19: Destructive kill actions, including `⌘⇧W` force-kill tab, need explicit confirmation and are owned by `03-feedback`-adjacent session menus; the workspace owns only their layout result.
+- WS-59: `Force kill` is offered by `⌘⇧W` and as the last item of the tab context menu, and both open the same confirmation.
+- WS-60: Force kill uses the destructive confirmation dialog of [07-projects-actions.md](07-projects-actions.md) targeting `workspace.tab.kill`.
 - WS-20: Closing the deck never destroys pane content, which lives on the worker.
 - WS-21: Closing a project-mode or worker-mode attachment removes only its placement; the instance keeps running.
 
@@ -61,7 +63,7 @@ Reattach runs when a worker link comes up, including reconnects. The user sees t
 
 ## Tab context menu
 
-- WS-55: A tab row exposes a context menu with `Rename` and destructive `Close` last after a separator.
+- WS-55: A tab row exposes a context menu with `Rename`, then destructive `Close` and `Force kill` after a separator.
 - WS-56: Tab `Rename` opens the device-local rename prompt of [07-projects-actions.md](07-projects-actions.md) targeting `workspace.tab.rename`.
 - WS-57: Tab `Close` opens the destructive confirmation dialog of [07-projects-actions.md](07-projects-actions.md) targeting `workspace.tab.close`.
 - WS-58: Prompt and confirmation submission, cancellation, inline error retention, and close behavior follow [07-projects-actions.md](07-projects-actions.md).

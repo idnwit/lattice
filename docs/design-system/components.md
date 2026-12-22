@@ -139,7 +139,7 @@ Result rows 30px: label · group (`pane`, `worker`, `agent`) · chord. Selected 
 ## Context menu
 
 Overlay style as palette. Items 28px with optional icon and chord. Section heads use `label`. Separators `line`.
-Tab, session, and project rows expose utility actions via context menu (or inline menu button): `Rename`, and `Close` / `Delete` (or `Kill session`).
+Tab, session, and project rows expose utility actions via context menu (or inline menu button): `Rename`, and `Close` / `Delete` (or `Kill session`). A tab row adds `Force kill` with its chord as the last item.
 A destructive item (`Force kill` / `Kill session`) sits last, after a separator. It uses `danger/bg`, `danger/border`, `error` text, and the error square. On mobile the items open as a bottom sheet of 48px rows. The destructive row uses the danger button style.
 
 ## Toast

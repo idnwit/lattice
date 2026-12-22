@@ -69,6 +69,7 @@ Abstract: platform RPC methods use typed, namespaced method names. This file all
 | `workspace.tab.create` | [14-workspace-rpc.md](14-workspace-rpc.md) |
 | `workspace.tab.rename` | [14-workspace-rpc.md](14-workspace-rpc.md) |
 | `workspace.tab.close` | [14-workspace-rpc.md](14-workspace-rpc.md) |
+| `workspace.tab.kill` | [14-workspace-rpc.md](14-workspace-rpc.md) |
 | `workspace.placement.attach` | [14-workspace-rpc.md](14-workspace-rpc.md) |
 | `workspace.placement.detach` | [14-workspace-rpc.md](14-workspace-rpc.md) |
 
