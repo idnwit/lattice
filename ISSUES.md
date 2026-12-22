@@ -5,7 +5,7 @@ Normative behavior stays in `docs/specs/`, and milestones stay in [docs/ROADMAP.
 
 | Rule | Detail |
 |---|---|
-| Id | `NET-<n>` for unstable networks, `RUN-<n>` for restarts. Ids are never reused. |
+| Id | `NET-<n>` for unstable networks, `RUN-<n>` for restarts, `COPY-<n>` for selection and copy. Ids are never reused. |
 | State | `open`, `investigating`, `fixed` |
 | Close | Set `fixed` and name the commit, in the commit that fixes it or a later one. |
 
@@ -81,3 +81,17 @@ Both were seen once in the lab on 2026-12-22 and are not explained yet.
 - `latticed-proc` was killed while a terminal was open.
 - The pane kept its prompt and its green state, and typed text did not show.
 - IDR-27 of [docs/specs/app_sdk/11-instance-recovery.md](docs/specs/app_sdk/11-instance-recovery.md) requires the terminal to show as failed.
+
+## Selection and copy
+
+| Id | State | Issue |
+|---|---|---|
+| COPY-1 | open | A triple click can select one history row too many |
+
+### COPY-1: a triple click can select one history row too many
+
+- It needs a wrapped line that crosses the top of the screen, and a program that redraws the first screen row with the same text.
+- TV-64 of [docs/specs/apps/01-terminal-viewport.md](docs/specs/apps/01-terminal-viewport.md) sees no change then, so the viewer keeps the old wrap.
+- Copying then gives two lines instead of one.
+- A history page that arrives after a newer screen may have the same effect.
+- Both were read in the code and not run.
