@@ -18,12 +18,10 @@ pub(crate) const CLIPBOARD_NOTICE_TIME: Duration = Duration::from_secs(2);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[must_use]
 pub enum ClipboardWrite {
-    /// Written, read back, and confirmed by the notice.
+    /// Passed to the platform clipboard and reported by the notice.
     Written,
     /// Dropped because the deck window is in the background (EF-31).
     Background,
-    /// The clipboard did not return the written text (TO-14).
-    Unconfirmed,
 }
 
 /// Device-local state of the overlays.
@@ -34,7 +32,7 @@ pub(crate) struct OverlayState {
     notice: Option<ClipboardNotice>,
 }
 
-/// The confirmation of one clipboard write; it never holds the text (TO-9).
+/// The report of one clipboard write; it never holds the text (TO-9).
 struct ClipboardNotice {
     /// Instance ids repeat across workers (ID-36).
     worker: Option<WorkerId>,
@@ -45,7 +43,7 @@ struct ClipboardNotice {
     _expiry: Task<()>,
 }
 
-fn active_worker(frame: &ShellFrame) -> Option<&WorkerId> {
+pub(crate) fn active_worker(frame: &ShellFrame) -> Option<&WorkerId> {
     let entry = frame.workers().iter().find(|worker| worker.active());
     entry.map(WorkerRailEntry::id)
 }
@@ -78,7 +76,7 @@ impl OverlayState {
 
 impl DeckView {
     /// Writes a viewer's clipboard text for the focused pane, unless the
-    /// window is in the background (EF-31), then confirms it.
+    /// window is in the background (EF-31), then reports it.
     pub fn write_viewer_clipboard(
         &mut self,
         placement_id: &str,
@@ -89,13 +87,12 @@ impl DeckView {
         if !self.inputs.overlays.window_active {
             return ClipboardWrite::Background;
         }
-        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-        // The platform reports no outcome, so read the text back (TO-14).
-        let written = cx.read_from_clipboard().and_then(|item| item.text());
-        if written.as_deref() != Some(text.as_str()) {
-            return ClipboardWrite::Unconfirmed;
-        }
-        self.show_clipboard_notice(placement_id, instance, text.chars().count(), cx);
+        let characters = text.chars().count();
+        // The platforms report no write result, and a read-back can be stale
+        // or block on another program's data, so the notice claims only that
+        // the text was passed on (TO-5).
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.show_clipboard_notice(placement_id, instance, characters, cx);
         ClipboardWrite::Written
     }
 
