@@ -100,7 +100,7 @@ flowchart LR
 
 Keys can arrive faster than the deck draws: typing, key repeat, an input tool. A pane key costs no redraw of its own, so the screen keeps updating while keys arrive.
 
-- IN-27: Delivering a pane input applies no synced state. It returns once its intents are queued ([../app_sdk/02-input-events.md](../app_sdk/02-input-events.md)); published state is applied between inputs.
+- IN-27: Delivering a pane input only queues its intents ([../app_sdk/02-input-events.md](../app_sdk/02-input-events.md)), and published state is applied between inputs.
 - IN-28: A pane input redraws the deck only when it changed what the deck shows.
 
 ## Open questions
