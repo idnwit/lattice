@@ -80,6 +80,9 @@ Validation adds these checks for each v1 widget after generic structural checks.
 7. An unknown host-view kind or payload failing its kind schema renders a recoverable error state, never a crash, and emits no input.
 8. Host-internal state of a host view is ephemeral and dies with the element, per VT-18.
 
+- VT-62: `terminal` draws the box-drawing characters U+2500–U+257F and block elements U+2580–U+259F as cell geometry instead of font glyphs, so strokes and fills meet the cell edges and join across adjacent cells without gaps.
+- VT-63: Shade characters U+2591, U+2592, and U+2593 fill the whole cell with the run tone at 25%, 50%, and 75% opacity.
+
 ## Input targeting, focus, and resize
 
 1. Input events name a node key and target only the rendered, focus-eligible node that accepts that event kind.
