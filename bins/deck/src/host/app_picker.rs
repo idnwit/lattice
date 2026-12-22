@@ -9,7 +9,7 @@ use lattice_deck_session::{CreateError, CreateId, CreateRequest, CreateStartErro
 use lattice_reliable_contract::ReliableConn;
 use lattice_workspace::{InstanceError, WorkspaceError};
 
-use super::DeckHost;
+use super::{DeckHost, tab_names};
 
 /// Host-supplied picker entries (AP-1..AP-3).
 ///
@@ -41,10 +41,6 @@ pub(super) const INVALID_REQUEST_CODE: &str = "app.invalid_request";
 const NO_SESSION_CODE: &str = "app.no_session";
 /// Stable code when an existing-tab target tab is absent.
 const NO_TAB_CODE: &str = "app.no_tab";
-/// Interim title of a tab created from the picker.
-///
-/// TBD: what title does a picker-created tab carry in 08-app-picker.md?
-pub(super) const NEW_TAB_TITLE: &str = "Untitled";
 
 impl<C> DeckHost<C>
 where
@@ -81,7 +77,7 @@ where
             self.refuse_picker(&worker, missing_target_code(&target));
             return Delivery::Refused;
         };
-        let Some(create_target) = build_target(&target) else {
+        let Some(create_target) = build_target(&target, || self.new_tab_title(&target)) else {
             self.refuse_picker(&worker, missing_target_code(&target));
             return Delivery::Refused;
         };
@@ -110,6 +106,19 @@ where
                 Delivery::Refused
             }
         }
+    }
+
+    /// A random title unused by the tabs of the target session (AP-34, AP-35).
+    fn new_tab_title(&self, target: &AppPickerTarget) -> String {
+        let frame = self.model.shell_frame();
+        let sessions = frame.workspace().sessions().iter();
+        let taken: Vec<&str> = sessions
+            .filter(|session| Some(session.id()) == target.session())
+            .flat_map(|session| session.tabs())
+            .map(|tab| tab.title())
+            .collect();
+        // Without entropy the title is only less varied, never missing.
+        tab_names::pick(getrandom::u64().unwrap_or_default(), &taken)
     }
 
     fn refuse_picker(&mut self, worker: &WorkerId, code: &'static str) {
@@ -210,9 +219,9 @@ where
     }
 }
 
-fn build_target(target: &AppPickerTarget) -> Option<CreateTarget> {
+fn build_target(target: &AppPickerTarget, title: impl FnOnce() -> String) -> Option<CreateTarget> {
     match (target.session(), target.tab()) {
-        (Some(session), None) => CreateTarget::new_tab(session, NEW_TAB_TITLE),
+        (Some(session), None) => CreateTarget::new_tab(session, title()),
         (None, Some(tab)) => CreateTarget::existing_tab(tab),
         _ => None,
     }
