@@ -16,9 +16,10 @@ use std::sync::Arc;
 use lattice_app_host::{
     AppHost, AppHostError, AppPackage, CloseError, CloseRefusal, CreateError, CreateRefusal,
     CreationFact, CreationFactSink, DesiredPackage, FactStoreError, HostAction, InstancePhase,
-    PaneRestore, ProjectId, RunnerDriver, RunnerFactory, StopReason, pane_iid, scoped_iid,
+    PaneCloseMode, PaneRestore, ProjectId, RunnerDriver, RunnerFactory, StopReason, pane_iid,
+    scoped_iid,
 };
-use lattice_app_package::{InstanceMode, Manifest, PackageId, Runner};
+use lattice_app_package::{InstanceMode, Manifest, PackageId, Runner, SpawnTemplate};
 use lattice_sync_owner::{OwnerError, StreamSpec};
 use lattice_sync_state::{Node, Registry, StreamValidator, encode_node};
 use lattice_wasm_engine::WasmEngineError;
@@ -1157,4 +1158,88 @@ fn last_placement_retry_cancels_when_the_instance_is_attached() {
     assert_eq!(cancelled, 0, "case=cancelled without close");
     assert!(record(&host, &iid).is_some(), "case=record kept");
     assert!(sink.take_calls().is_empty(), "case=no fact write");
+}
+
+/// A pane package declaring a spawn template, so its instances use processes.
+fn process_package() -> DesiredPackage {
+    let shell = SpawnTemplate::try_new("shell".to_owned(), vec!["/bin/sh".to_owned()], Vec::new())
+        .expect("valid template");
+    let manifest = Manifest::try_new_with_capabilities(
+        PANE_APP.to_owned(),
+        "1.0.0",
+        "lattice:app@1.1.0",
+        InstanceMode::Pane,
+        Runner::Wasm,
+        Vec::new(),
+        vec![shell],
+        Vec::new(),
+        Vec::new(),
+    )
+    .expect("valid manifest");
+    let id = PackageId::of_bytes(b"process@1.0.0");
+    let factory = Arc::new(TestFactory { traps: false });
+    DesiredPackage::new(id, manifest, 1, Registry::new, factory)
+}
+
+fn process_pane(sink: &Rc<RecordingSink>) -> (AppHost, InstanceId) {
+    let mut host = AppHost::new().expect("host");
+    host.set_creation_fact_sink(Box::new(SharedSink(Rc::clone(sink))));
+    host.reconcile(&[process_package()], projects(&[P1]), &mut counter(1));
+    let iid = host
+        .create_pane_instance(PANE_APP, P1, [11; 16], NonZeroU64::MIN)
+        .expect("created");
+    assert!(host.pane_instance_uses_process(iid.as_str()));
+    (host, iid)
+}
+
+fn queued_modes(host: &mut AppHost) -> Vec<PaneCloseMode> {
+    let queued = host.take_pending_proc_closes();
+    queued.into_iter().map(|(_, mode)| mode).collect()
+}
+
+// WSPC-51, IM-12: a kill whose store write failed retries as a kill.
+#[test]
+fn wspc51_retried_last_placement_kill_stays_a_kill() {
+    let sink = RecordingSink::new();
+    let (mut host, iid) = process_pane(&sink);
+    sink.set_fail(true);
+    let failed = host.last_placement_closed_with(&iid, PaneCloseMode::Kill);
+    assert!(failed.is_err(), "case=store failure reported: {failed:?}");
+    sink.set_fail(false);
+    assert_eq!(host.retry_pending_closes(|_| false), 0);
+    assert_eq!(queued_modes(&mut host), [PaneCloseMode::Kill]);
+}
+
+// WSPC-51: a later close never downgrades a kill awaiting its retry.
+#[test]
+fn wspc51_pending_kill_is_not_downgraded_by_a_later_close() {
+    let sink = RecordingSink::new();
+    let (mut host, iid) = process_pane(&sink);
+    sink.set_fail(true);
+    assert!(
+        host.last_placement_closed_with(&iid, PaneCloseMode::Kill)
+            .is_err()
+    );
+    assert!(host.last_placement_closed(&iid).is_err());
+    sink.set_fail(false);
+    assert_eq!(host.retry_pending_closes(|_| false), 0);
+    assert_eq!(queued_modes(&mut host), [PaneCloseMode::Kill]);
+}
+
+// WSPC-51: a kill upgrades an instance already closing gracefully.
+#[test]
+fn wspc51_last_placement_kill_upgrades_a_closing_instance() {
+    let sink = RecordingSink::new();
+    let (mut host, iid) = process_pane(&sink);
+    host.begin_pane_close(iid.as_str()).expect("closing");
+    assert_eq!(queued_modes(&mut host), [PaneCloseMode::Close]);
+    host.last_placement_closed_with(&iid, PaneCloseMode::Kill)
+        .expect("upgrade");
+    assert_eq!(queued_modes(&mut host), [PaneCloseMode::Kill]);
+    host.requeue_proc_close(&iid);
+    assert_eq!(
+        queued_modes(&mut host),
+        [PaneCloseMode::Kill],
+        "case=requeue"
+    );
 }

@@ -26,12 +26,38 @@ impl AppHost {
         &mut self,
         iid: &InstanceId,
     ) -> Result<Option<HostAction>, AppHostError> {
+        self.last_placement_closed_with(iid, PaneCloseMode::Close)
+    }
+
+    /// Like [`Self::last_placement_closed`], ending the instance's processes
+    /// with `mode`; a kill also upgrades an instance already `closing`
+    /// (WSPC-51, PR-31).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Self::last_placement_closed`]; the failed close is retried
+    /// with the same `mode`.
+    pub fn last_placement_closed_with(
+        &mut self,
+        iid: &InstanceId,
+        mode: PaneCloseMode,
+    ) -> Result<Option<HostAction>, AppHostError> {
         let Some(action) = plan_last_placement_closed(&self.actual_instances(), iid) else {
+            if mode == PaneCloseMode::Kill {
+                self.upgrade_closing_to_kill(iid.as_str());
+            }
             return Ok(None);
         };
-        if let Err(error) = self.close_instance(iid) {
+        // A kill still awaiting its retry is never downgraded.
+        let pending_kill = PendingClose::LastPlacement(PaneCloseMode::Kill);
+        let mode = if self.pending_closes.get(iid.as_str()) == Some(&pending_kill) {
+            PaneCloseMode::Kill
+        } else {
+            mode
+        };
+        if let Err(error) = self.close_instance_with(iid, mode) {
             self.pending_closes
-                .insert(iid.as_str().to_owned(), PendingClose::LastPlacement);
+                .insert(iid.as_str().to_owned(), PendingClose::LastPlacement(mode));
             return Err(error);
         }
         Ok(Some(action))
@@ -50,12 +76,12 @@ impl AppHost {
         let mut remaining: usize = 0;
         for (iid, reason) in pending {
             self.pending_closes.remove(iid.as_str());
-            if reason == PendingClose::LastPlacement && is_attached(&iid) {
+            if matches!(reason, PendingClose::LastPlacement(_)) && is_attached(&iid) {
                 continue;
             }
             let failed = match reason {
                 PendingClose::Finish => self.finish_close(&iid).err(),
-                PendingClose::LastPlacement => self.close_instance(&iid).err(),
+                PendingClose::LastPlacement(mode) => self.close_instance_with(&iid, mode).err(),
             };
             if let Some(error) = failed {
                 self.host_error = Some(error);
@@ -99,17 +125,8 @@ impl AppHost {
             return Err(CloseError::Refused(CloseRefusal::NotPaneMode));
         }
         if slot.phase == InstancePhase::Closing {
-            let process_using = slot.process_using;
-            let upgrade =
-                mode == PaneCloseMode::Kill && slot.closing_mode != Some(PaneCloseMode::Kill);
-            if upgrade {
-                if let Some(slot) = self.instances.get_mut(key) {
-                    slot.closing_mode = Some(PaneCloseMode::Kill);
-                }
-                if process_using {
-                    self.pending_proc_closes
-                        .push_back((key.to_owned(), PaneCloseMode::Kill));
-                }
+            if mode == PaneCloseMode::Kill {
+                self.upgrade_closing_to_kill(key);
             }
             return Ok(iid);
         }
@@ -122,6 +139,22 @@ impl AppHost {
         }
         self.queue_process_close(key, mode);
         Ok(iid)
+    }
+
+    /// Upgrades an instance already `closing` to a kill, queueing daemon
+    /// kill/wait/drop when it uses processes.
+    fn upgrade_closing_to_kill(&mut self, key: &str) {
+        let Some(slot) = self.instances.get_mut(key) else {
+            return;
+        };
+        if slot.phase != InstancePhase::Closing || slot.closing_mode == Some(PaneCloseMode::Kill) {
+            return;
+        }
+        slot.closing_mode = Some(PaneCloseMode::Kill);
+        if slot.process_using {
+            self.pending_proc_closes
+                .push_back((key.to_owned(), PaneCloseMode::Kill));
+        }
     }
 
     /// Completes a close once daemon close/wait/drop is done: commits the
@@ -160,11 +193,20 @@ impl AppHost {
     /// commit succeeded, the fact deletion is rolled back and the commit
     /// error returned, keeping the slot and stream unchanged (IDR-13).
     pub(super) fn close_instance(&mut self, iid: &InstanceId) -> Result<(), AppHostError> {
+        self.close_instance_with(iid, PaneCloseMode::Close)
+    }
+
+    /// [`Self::close_instance`], ending processes with `mode`.
+    fn close_instance_with(
+        &mut self,
+        iid: &InstanceId,
+        mode: PaneCloseMode,
+    ) -> Result<(), AppHostError> {
         let Some(slot) = self.instances.get(iid.as_str()) else {
             return Ok(());
         };
         if slot.process_using {
-            return self.close_process_instance(iid);
+            return self.close_process_instance(iid, mode);
         }
         let was_closing = slot.phase == InstancePhase::Closing;
         let pane = slot.shape.mode == InstanceMode::Pane;
@@ -190,13 +232,19 @@ impl AppHost {
         Ok(())
     }
 
-    fn close_process_instance(&mut self, iid: &InstanceId) -> Result<(), AppHostError> {
+    fn close_process_instance(
+        &mut self,
+        iid: &InstanceId,
+        mode: PaneCloseMode,
+    ) -> Result<(), AppHostError> {
         let Some(slot) = self.instances.get(iid.as_str()) else {
             return Ok(());
         };
         if slot.phase == InstancePhase::Closing {
-            if slot.closing_mode.is_none() {
-                self.queue_process_close(iid.as_str(), PaneCloseMode::Close);
+            if mode == PaneCloseMode::Kill {
+                self.upgrade_closing_to_kill(iid.as_str());
+            } else if slot.closing_mode.is_none() {
+                self.queue_process_close(iid.as_str(), mode);
             }
             return Ok(());
         }
@@ -205,7 +253,7 @@ impl AppHost {
             self.rollback_persisted_facts()?;
             return Err(AppHostError::Owner(error));
         }
-        self.queue_process_close(iid.as_str(), PaneCloseMode::Close);
+        self.queue_process_close(iid.as_str(), mode);
         Ok(())
     }
 

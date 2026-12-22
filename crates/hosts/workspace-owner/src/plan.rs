@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use lattice_sync_state::{Batch, DeltaOp, Node, Op, Path, Segment};
 use lattice_workspace::{
     PlacementAttachRequest, PlacementDetachRequest, SessionCreateRequest, SessionKillRequest,
-    SessionRenameRequest, TabCloseRequest, TabCreateRequest, TabRenameRequest, WorkspaceError,
+    SessionRenameRequest, TabCreateRequest, TabRenameRequest, WorkspaceError,
 };
 
 use crate::call::WorkspaceCall;
@@ -26,7 +26,9 @@ impl WorkspaceOwner {
             WorkspaceCall::SessionKill(request) => self.plan_session_kill(request),
             WorkspaceCall::TabCreate(request) => self.plan_tab(request),
             WorkspaceCall::TabRename(request) => self.plan_tab_rename(request),
-            WorkspaceCall::TabClose(request) => self.plan_tab_close(request),
+            WorkspaceCall::TabClose(request) => self.plan_tab_close(&request.tab),
+            // WSPC-51: the tree change of a kill is that of a close.
+            WorkspaceCall::TabKill(request) => self.plan_tab_close(&request.tab),
             WorkspaceCall::PlacementAttach(request) => self.plan_attach(request, observed),
             WorkspaceCall::PlacementDetach(request) => self.plan_detach(request),
         }
@@ -138,11 +140,8 @@ impl WorkspaceOwner {
         self.checked(next, path, op, None)
     }
 
-    fn plan_tab_close(&self, request: &TabCloseRequest) -> Result<Change, WorkspaceError> {
-        let (s, t) = self
-            .model()
-            .tab(&request.tab)
-            .ok_or(WorkspaceError::UnknownTab)?;
+    fn plan_tab_close(&self, tab: &str) -> Result<Change, WorkspaceError> {
+        let (s, t) = self.model().tab(tab).ok_or(WorkspaceError::UnknownTab)?;
         let mut next = self.model().clone();
         let tabs = &mut next
             .sessions

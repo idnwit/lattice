@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::num::NonZeroU64;
 
 use bytes::Bytes;
-use lattice_app_host::{AppHost, AppHostError, ProjectId};
+use lattice_app_host::{AppHost, AppHostError, PaneCloseMode, ProjectId};
 use lattice_reliable_contract::ReliableSendStream;
 use lattice_rpc::{MethodRouter, RpcError};
 use lattice_sync_state::Node;
@@ -225,9 +225,14 @@ impl Workspace {
                     .map_err(std::io::Error::other)
             })
             .ok()?;
+        // WSPC-51: only tab.kill ends the unattached instances with a kill.
+        let mode = match call {
+            WorkspaceCall::TabKill(_) => PaneCloseMode::Kill,
+            _ => PaneCloseMode::Close,
+        };
         let mut close_failed = false;
         for iid in handled.detached_instances() {
-            if host.last_placement_closed(iid).is_err() {
+            if host.last_placement_closed_with(iid, mode).is_err() {
                 close_failed = true;
             }
         }

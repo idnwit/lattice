@@ -34,6 +34,9 @@ pub const METHOD_TAB_RENAME: &str = "workspace.tab.rename";
 /// Method name of tab close: request [`TabCloseRequest`], response
 /// [`TabCloseResponse`].
 pub const METHOD_TAB_CLOSE: &str = "workspace.tab.close";
+/// Method name of tab kill: request [`TabKillRequest`], response
+/// [`TabKillResponse`].
+pub const METHOD_TAB_KILL: &str = "workspace.tab.kill";
 
 /// Method name of placement attach: request [`PlacementAttachRequest`],
 /// response [`PlacementAttachResponse`].
@@ -91,6 +94,13 @@ pub struct TabRenameRequest {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TabCloseRequest {
     /// Id of the tab to close.
+    pub tab: String,
+}
+
+/// Request of `workspace.tab.kill` (WSR-2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TabKillRequest {
+    /// Id of the tab to force kill.
     pub tab: String,
 }
 
@@ -170,6 +180,17 @@ pub enum TabRenameResponse {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TabCloseResponse {
     /// Tab closed.
+    Ok,
+    /// Application-level rejection.
+    Error(WorkspaceError),
+}
+
+/// Response of `workspace.tab.kill`; variant order is normative and
+/// append-only (WSR-3, WSR-4). The `ok` payload is unit with no bytes
+/// after the variant tag (WSR-2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TabKillResponse {
+    /// Tab removed and its unattached instances killed (WSPC-51).
     Ok,
     /// Application-level rejection.
     Error(WorkspaceError),

@@ -30,12 +30,13 @@ pub use project::{
 };
 pub use rpc::{
     METHOD_PLACEMENT_ATTACH, METHOD_PLACEMENT_DETACH, METHOD_SESSION_CREATE, METHOD_SESSION_KILL,
-    METHOD_SESSION_RENAME, METHOD_TAB_CLOSE, METHOD_TAB_CREATE, METHOD_TAB_RENAME,
+    METHOD_SESSION_RENAME, METHOD_TAB_CLOSE, METHOD_TAB_CREATE, METHOD_TAB_KILL, METHOD_TAB_RENAME,
     PlacementAttachRequest, PlacementAttachResponse, PlacementDetachRequest,
     PlacementDetachResponse, RpcCodecError, SessionCreateRequest, SessionCreateResponse,
     SessionKillRequest, SessionKillResponse, SessionRenameRequest, SessionRenameResponse,
-    TabCloseRequest, TabCloseResponse, TabCreateRequest, TabCreateResponse, TabRenameRequest,
-    TabRenameResponse, WorkspaceError, decode_canonical, encode_canonical,
+    TabCloseRequest, TabCloseResponse, TabCreateRequest, TabCreateResponse, TabKillRequest,
+    TabKillResponse, TabRenameRequest, TabRenameResponse, WorkspaceError, decode_canonical,
+    encode_canonical,
 };
 pub use schema::{
     InstanceSchema, PlacementSchema, SessionSchema, TabSchema, WorkspaceSchema,
