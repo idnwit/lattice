@@ -43,7 +43,7 @@ flowchart LR
 | `process.resize` | `{ proc: ProcRef, size: Size }` | unit |
 | `process.signal` | `{ proc: ProcRef, signal: Signal }` | unit |
 | `process.finish` | `{}` | unit |
-- PR-45. `write` carries at most `MAX_INTENT_BYTES` bytes and the host alone holds pending input per process up to `PROC_INPUT_QUEUE_MAX_BYTES`; excess replies `write_too_large` or `input_full` without enqueue, and after commit the host sends one `Input` frame per process at a time awaiting daemon `InputAck`.
+- PR-45. `write` carries at most `MAX_INTENT_BYTES` bytes and the host alone holds pending input per process up to `PROC_INPUT_QUEUE_MAX_BYTES`, or `PROC_INPUT_RESERVE_BYTES` (16 KiB) less for a `process-event` write so program replies leave room for typed input; excess replies `write_too_large` or `input_full` without enqueue, and after commit the host sends one `Input` frame per process at a time awaiting daemon `InputAck`.
 - PR-46. Pending input drains to the PTY in FIFO order with each daemon `InputAck` releasing host capacity, a daemon `Error` for `Input` drops that process's remaining queue and surfaces through its exit or process-gone path, and `resize` changes PTY size and journals one resize record.
 - PR-47. For one instance, host calls, intents, and process events execute FIFO in one runner transaction at a time; no two transactions overlap.
 - PR-48. Host calls made inside a transaction become effects executed in call order only after successful state commit; a failed transaction discards them.

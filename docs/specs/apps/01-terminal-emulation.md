@@ -37,7 +37,7 @@ sequenceDiagram
 - TE-6: An OSC 10, 11, or 12 request that sets a color is ignored.
 - TE-7: A query replayed from the process journal produces no PTY write.
 - TE-25: The replies to one output chunk total at most `MAX_REPLY_BYTES`, and a reply that does not fit whole is dropped.
-- TE-28: A reply that the full process input queue cannot take is dropped without failing the output event.
+- TE-28: A reply the process input queue refuses under PR-45 of [../app_sdk/03-process.md](../app_sdk/03-process.md) is dropped without failing the output event.
 
 ## Keyboard protocol flags
 

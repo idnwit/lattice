@@ -50,6 +50,8 @@ pub struct DaemonProcessHost {
     pub(crate) records: Vec<ProcessSnapshot>,
     pub(crate) journal_opened: bool,
     pub(crate) mode: Option<ProcessTransactionMode>,
+    /// The active transaction is a `process-event` (PR-45).
+    pub(crate) reserves_input: bool,
     pub(crate) pending: Vec<Effect>,
     pub(crate) queued_input: BTreeMap<u64, usize>,
     pub(crate) tx_input: BTreeMap<u64, usize>,
@@ -86,6 +88,7 @@ impl DaemonProcessHost {
             records,
             journal_opened,
             mode: None,
+            reserves_input: false,
             pending: Vec::new(),
             queued_input: BTreeMap::new(),
             tx_input: BTreeMap::new(),
@@ -135,6 +138,10 @@ fn open_initial_journal(
 impl ProcessHost for DaemonProcessHost {
     fn begin_transaction(&mut self, mode: ProcessTransactionMode) {
         self.begin_tx(mode);
+    }
+
+    fn reserve_input(&mut self) {
+        self.reserves_input = true;
     }
 
     fn spawn(&mut self, template: &str, size: WasmSize) -> Result<WasmProcRef, ProcessError> {

@@ -33,6 +33,9 @@ pub enum ProcessTransactionMode {
 pub trait ProcessHost: Send {
     /// Begins one transaction in `mode`.
     fn begin_transaction(&mut self, _mode: ProcessTransactionMode) {}
+    /// Marks the active transaction as a `process-event`, whose writes leave
+    /// room for typed input (PR-45).
+    fn reserve_input(&mut self) {}
     /// Adds a `process.spawn` call to the active transaction and reserves its
     /// `ProcRef`.
     fn spawn(&mut self, template: &str, size: Size) -> Result<ProcRef, ProcessError>;
@@ -64,6 +67,10 @@ pub trait ProcessHost: Send {
 impl<T: ProcessHost + ?Sized> ProcessHost for Box<T> {
     fn begin_transaction(&mut self, mode: ProcessTransactionMode) {
         (**self).begin_transaction(mode);
+    }
+
+    fn reserve_input(&mut self) {
+        (**self).reserve_input();
     }
 
     fn spawn(&mut self, template: &str, size: Size) -> Result<ProcRef, ProcessError> {

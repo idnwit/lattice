@@ -249,6 +249,7 @@ impl AsyncRunnerInstance {
                 ProcessTransactionMode::Live
             };
             self.begin_process_transaction(mode);
+            self.reserve_process_input();
         }
         let event = event.clone();
         let result = self

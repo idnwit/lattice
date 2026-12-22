@@ -112,6 +112,12 @@ impl AsyncRunnerInstance {
         }
     }
 
+    pub(super) fn reserve_process_input(&mut self) {
+        if let Some(store) = self.store.as_mut() {
+            store.data_mut().reserve_process_input();
+        }
+    }
+
     pub(super) fn process_transaction_active(&self) -> bool {
         self.store
             .as_ref()

@@ -60,6 +60,13 @@ pub(crate) struct HostState {
 
 impl HostState {
     /// Starts one host process transaction for the guest export about to run.
+    /// PR-45: a `process-event` write stops short of the full input queue.
+    pub(crate) fn reserve_process_input(&mut self) {
+        if let Some(host) = self.process_host.as_mut() {
+            host.reserve_input();
+        }
+    }
+
     pub(crate) fn begin_process_transaction(&mut self, mode: ProcessTransactionMode) {
         if let Some(host) = self.process_host.as_mut() {
             host.begin_transaction(mode);
