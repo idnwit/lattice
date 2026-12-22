@@ -23,7 +23,7 @@ const MAX_RESUBSCRIBES: u32 = 3;
 /// Viewer attachment of one live instance with a deck-local viewer.
 ///
 /// Dropping the slot drops the bridge, the `/instances/<iid>/state` link, and
-/// every waiting intent (WS-47, WH-50).
+/// every unwritten intent (WS-47, WH-50).
 pub(crate) struct InstanceSlot {
     pub(crate) bridge: DeckBridge,
     pub(crate) link: LinkSlot,
@@ -272,7 +272,7 @@ impl InstanceSlot {
         self.unavailable_shown
     }
 
-    /// Ready when the link can pump or the in-flight call finished.
+    /// Ready when the link can pump or a call or intent finished.
     pub(crate) fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         let link = self.link.poll_ready(cx);
         let call = self.queue.poll_ready(cx);

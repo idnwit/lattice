@@ -17,8 +17,8 @@ where
     /// Rebuilds this binding on a new connection to the same worker, as an
     /// RL-15 re-dial delivers it (`docs/specs/ui/06-reconnect.md`).
     ///
-    /// Unstarted tasks, viewer fetches, and waiting intents of the old
-    /// connection are dropped; a dropped intent is reported as
+    /// Unstarted tasks, viewer fetches, and intent channels of the old
+    /// connection are dropped; every unanswered intent is reported as
     /// `intent.reset` and never re-sent (RC-10, FB-24). The embedded
     /// packages are offered again (PP-12). `/instances`, `/workspace`,
     /// `/projects`, and every attached state subscription reopen. Retained
@@ -52,7 +52,7 @@ where
             self.tasks.push(task);
         }
         for (iid, slot) in &mut self.instances {
-            for label in slot.queue.drop_waiting() {
+            for label in slot.queue.abandon() {
                 // The instance is in the directory, so recording succeeds.
                 drop(model.record_refusal(&self.worker, iid, INTENT_RESET, &label));
             }

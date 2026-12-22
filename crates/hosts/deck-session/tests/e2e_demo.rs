@@ -43,7 +43,7 @@ use lattice_demo_package::{
 };
 use lattice_reliable_contract::CloseReason;
 use lattice_reliable_memory::{MemoryConn, MemoryRecvStream, MemorySendStream};
-use lattice_rpc::{Incoming, MethodRouter, RpcConn, RpcError};
+use lattice_rpc::{INTENT_CHANNEL_ID, Incoming, MethodRouter, RpcConn, RpcError};
 use lattice_wasm_engine::{EngineLimits, WasmEngine};
 use lattice_wasm_runtime::{IntentResult, decode_intent_result};
 use lattice_workspace::instance_state_stream_name;
@@ -146,6 +146,12 @@ impl Worker {
                     let methods = Rc::clone(&self.methods);
                     self.tasks.push(Box::pin(async move {
                         drop(methods.dispatch(call).await);
+                    }));
+                }
+                Incoming::Channel(channel) if channel.channel_id() == INTENT_CHANNEL_ID => {
+                    let served = self.service.accept_intents(channel);
+                    self.tasks.push(Box::pin(async move {
+                        drop(served.await);
                     }));
                 }
                 Incoming::Channel(channel) => {
@@ -351,8 +357,8 @@ fn demo_round_trips_from_deck_press_to_worker_commit_and_back() {
     world.until("count-1", |world| {
         shown_count(&world.deck).as_deref() == Some("Count: 1")
     });
-    let increment = format!("app.dev.lattice.demo.{IID}.increment");
-    assert_eq!(world.worker.seen, [increment], "case=rpc-method");
+    // WH-103: viewer intents travel on the intent channel, not as calls.
+    assert!(world.worker.seen.is_empty(), "case=no-one-shot-intent");
     assert_eq!(world.worker.tip(), Some(1), "case=one-commit");
 
     world
@@ -362,11 +368,6 @@ fn demo_round_trips_from_deck_press_to_worker_commit_and_back() {
     world.until("note", |world| {
         shown_note(&world.deck).as_deref() == Some("Note: hello")
     });
-    assert_eq!(
-        world.worker.seen.last().map(String::as_str),
-        Some(format!("app.dev.lattice.demo.{IID}.set_note").as_str()),
-        "case=set-note-method"
-    );
     assert_eq!(world.worker.tip(), Some(2), "case=two-commits");
 
     let result = world.raw_call("increment", &[1]);

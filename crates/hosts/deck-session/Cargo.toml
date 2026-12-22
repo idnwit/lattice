@@ -25,7 +25,7 @@ lattice-wasm-runtime.workspace = true
 lattice-workspace.workspace = true
 serde.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["macros"] }
 
 [dev-dependencies]
 lattice-app-host.workspace = true
