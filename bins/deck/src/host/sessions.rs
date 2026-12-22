@@ -17,6 +17,7 @@ use lattice_workspace::{
 
 use super::DeckHost;
 use super::pending::{PendingCall, poll_map, take_ready, take_worker_keys};
+use super::workspace_action::WorkspaceActionKey;
 
 /// Stable conservative code of PS-45/PS-46 and PSA-17 for an unknown
 /// transport-class session outcome.
@@ -33,114 +34,6 @@ pub(super) const TAB_OFFLINE_CODE: &str = "tab.offline";
 
 /// Interim title of a session created from the project tree (PS-40).
 pub(super) const SESSION_TITLE: &str = "Untitled";
-
-/// Key of one in-flight session or tab rename, kill, or close call.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum WorkspaceActionKey {
-    SessionRename(String),
-    SessionKill(String),
-    TabRename(String),
-    TabClose(String),
-    TabKill(String),
-}
-
-impl WorkspaceActionKey {
-    const fn offline_code(&self) -> &'static str {
-        match self {
-            Self::SessionRename(_) | Self::SessionKill(_) => OFFLINE_CODE,
-            Self::TabRename(_) | Self::TabClose(_) | Self::TabKill(_) => TAB_OFFLINE_CODE,
-        }
-    }
-
-    const fn unknown_code(&self) -> &'static str {
-        match self {
-            Self::SessionRename(_) | Self::SessionKill(_) => OUTCOME_UNKNOWN_CODE,
-            Self::TabRename(_) | Self::TabClose(_) | Self::TabKill(_) => TAB_OUTCOME_UNKNOWN_CODE,
-        }
-    }
-
-    fn error_code(&self, error: WorkspaceError) -> &'static str {
-        match self {
-            Self::SessionRename(_) | Self::SessionKill(_) => session_action_error_code(error),
-            Self::TabRename(_) | Self::TabClose(_) | Self::TabKill(_) => {
-                tab_action_error_code(error)
-            }
-        }
-    }
-
-    fn report_error<C: ReliableConn>(
-        &self,
-        host: &mut DeckHost<C>,
-        worker: &WorkerId,
-        code: &'static str,
-    ) {
-        match self {
-            Self::SessionRename(id) => {
-                host.model.report_rename_error(
-                    worker,
-                    &RenameTarget::Session { id: id.clone() },
-                    code,
-                );
-            }
-            Self::TabRename(id) => {
-                host.model
-                    .report_rename_error(worker, &RenameTarget::Tab { id: id.clone() }, code);
-            }
-            Self::SessionKill(id) => {
-                host.model.report_destructive_error(
-                    worker,
-                    &DestructiveTarget::Session { id: id.clone() },
-                    code,
-                );
-            }
-            Self::TabClose(id) => {
-                host.model.report_destructive_error(
-                    worker,
-                    &DestructiveTarget::Tab { id: id.clone() },
-                    code,
-                );
-            }
-            Self::TabKill(id) => {
-                host.model.report_destructive_error(
-                    worker,
-                    &DestructiveTarget::TabKill { id: id.clone() },
-                    code,
-                );
-            }
-        }
-    }
-
-    fn report_ok<C: ReliableConn>(&self, host: &mut DeckHost<C>, worker: &WorkerId) {
-        match self {
-            Self::SessionRename(id) => {
-                host.model
-                    .report_rename_succeeded(worker, &RenameTarget::Session { id: id.clone() });
-            }
-            Self::TabRename(id) => {
-                host.model
-                    .report_rename_succeeded(worker, &RenameTarget::Tab { id: id.clone() });
-            }
-            Self::SessionKill(id) => {
-                host.model.report_destructive_succeeded(
-                    worker,
-                    &DestructiveTarget::Session { id: id.clone() },
-                );
-            }
-            Self::TabClose(id) => {
-                host.model.report_destructive_succeeded(
-                    worker,
-                    &DestructiveTarget::Tab { id: id.clone() },
-                );
-            }
-            Self::TabKill(id) => {
-                host.model.report_destructive_succeeded(
-                    worker,
-                    &DestructiveTarget::TabKill { id: id.clone() },
-                );
-            }
-        }
-    }
-}
 
 impl<C> DeckHost<C>
 where
@@ -378,7 +271,7 @@ fn session_error_code(error: WorkspaceError) -> &'static str {
 }
 
 /// Stable error code of `workspace.session.{rename,kill}` per PSA-17.
-fn session_action_error_code(error: WorkspaceError) -> &'static str {
+pub(super) fn session_action_error_code(error: WorkspaceError) -> &'static str {
     match error {
         WorkspaceError::BoundsExceeded => "session.bounds_exceeded",
         WorkspaceError::UnknownSession => "session.unknown_session",
@@ -387,7 +280,7 @@ fn session_action_error_code(error: WorkspaceError) -> &'static str {
 }
 
 /// Stable error code of `workspace.tab.{rename,close}` per PSA-17.
-fn tab_action_error_code(error: WorkspaceError) -> &'static str {
+pub(super) fn tab_action_error_code(error: WorkspaceError) -> &'static str {
     match error {
         WorkspaceError::BoundsExceeded => "tab.bounds_exceeded",
         WorkspaceError::UnknownTab => "tab.unknown_tab",
