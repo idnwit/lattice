@@ -11,6 +11,7 @@ use crate::describe::rename::{RenameDesc, describe_rename, dialog_status};
 use crate::render::Ui;
 use crate::render::button::{ButtonVariant, styled_button};
 use crate::render::dialog::{OverlaySpec, close_chip, modal_card, modal_overlay, status_row};
+use crate::render::ime;
 use crate::render::style::{element_id, hrow, label, meta, typed};
 use crate::tokens::{color, layout, opacity, radius, row, space, typo};
 
@@ -110,12 +111,22 @@ fn field(desc: &RenameDesc, has_error: bool, pending: bool, ui: &mut Ui) -> Stat
     let handle = ui.inputs.tab_stop_handle(FIELD_SCOPE, ui.cx);
     let focused = handle.is_focused(ui.window);
     let border = paste_field_border(has_error, focused);
-    let is_empty = draft.is_empty();
+    let is_empty = draft.is_empty() && ui.composing(FIELD_SCOPE).is_none();
     let (text, hue) = if is_empty {
         (desc.placeholder.to_owned(), color::FG_DIM)
     } else {
         (draft, color::FG)
     };
+    let takes_text = focused && !pending;
+    let (head, tail) = ime::caret_slots(
+        is_empty,
+        takes_text,
+        FIELD_SCOPE,
+        &handle,
+        typo::MONO_UI,
+        ui,
+        caret,
+    );
     div()
         .id(element_id(FIELD_SELECTOR))
         .debug_selector(|| FIELD_SELECTOR.to_string())
@@ -141,13 +152,9 @@ fn field(desc: &RenameDesc, has_error: bool, pending: bool, ui: &mut Ui) -> Stat
         .on_key_down(ui.cx.listener(|view, event: &KeyDownEvent, _, cx| {
             view.key_down_rename_field(event, cx);
         }))
-        .when(focused && !pending && is_empty, |field| {
-            field.child(caret())
-        })
+        .children(head)
         .child(typed(text, typo::MONO_UI, hue).min_w(px(0.0)).truncate())
-        .when(focused && !pending && !is_empty, |field| {
-            field.child(caret())
-        })
+        .children(tail)
 }
 
 fn caret() -> Div {

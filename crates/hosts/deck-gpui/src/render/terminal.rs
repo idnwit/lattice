@@ -18,6 +18,7 @@ use crate::describe::terminal::{Attrs, CellDesc, CursorDesc, LinesDesc, Terminal
 use crate::describe::tree::NodeDesc;
 use crate::render::Ui;
 use crate::render::cell_paint::{Ink, PaintCell, cell_canvas};
+use crate::render::ime;
 use crate::render::style::element_id;
 use crate::render::tree::{SurfaceTarget, surface_name};
 use crate::tokens::{color, font, layout::HAIRLINE, typo};
@@ -86,6 +87,7 @@ pub(crate) fn terminal(
         cells: &terminal.cells,
         cursor: Some(&terminal.cursor),
     });
+    let text_input = ime::terminal_layer(&input, terminal, &focus, ui);
     let root = div()
         .id(element_id(scope))
         .debug_selector(|| selector)
@@ -103,7 +105,8 @@ pub(crate) fn terminal(
         .overflow_hidden()
         .bg(color::BG_0)
         .child(measurement)
-        .child(grid);
+        .child(grid)
+        .child(text_input);
     with_terminal_listeners(root, input, ui)
 }
 

@@ -19,6 +19,7 @@ use crate::describe::project_create::{
 };
 use crate::render::Ui;
 use crate::render::button::{ButtonVariant, styled_button};
+use crate::render::ime;
 use crate::render::style::{
     body, element_id, focus_ring, glyph, hrow, label, meta, overlay_scrim, overlay_shadow, typed,
 };
@@ -233,7 +234,7 @@ fn field(spec: FieldSpec, ui: &mut Ui) -> Stateful<Div> {
     let handle = ui.inputs.tab_stop_handle(scope, ui.cx);
     let focused = handle.is_focused(ui.window);
     let border = paste_field_border(has_error, focused);
-    let is_empty = draft.is_empty();
+    let is_empty = draft.is_empty() && ui.composing(scope).is_none();
     let (text, hue) = if is_empty {
         (placeholder.to_owned(), color::FG_DIM)
     } else {
@@ -244,6 +245,8 @@ fn field(spec: FieldSpec, ui: &mut Ui) -> Stateful<Div> {
     } else {
         typed(text, typo::BODY, hue)
     };
+    let style = if mono { typo::MONO_UI } else { typo::BODY };
+    let (head, tail) = ime::caret_slots(is_empty, focused, scope, &handle, style, ui, caret);
     div()
         .id(element_id(selector))
         .debug_selector(|| selector.to_string())
@@ -268,9 +271,9 @@ fn field(spec: FieldSpec, ui: &mut Ui) -> Stateful<Div> {
         .on_key_down(ui.cx.listener(move |view, event: &KeyDownEvent, _, cx| {
             view.key_down_project_create_field(scope, event, cx);
         }))
-        .when(focused && is_empty, |field| field.child(caret()))
+        .children(head)
         .child(text.min_w(px(0.0)).truncate())
-        .when(focused && !is_empty, |field| field.child(caret()))
+        .children(tail)
 }
 
 /// Text cursor in `accent`, drawn after the draft text.

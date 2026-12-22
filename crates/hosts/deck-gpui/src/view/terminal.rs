@@ -32,6 +32,9 @@ impl DeckView {
         event: &KeyDownEvent,
         cx: &mut Context<Self>,
     ) {
+        if self.defer_text_key(&event.keystroke, cx) {
+            return;
+        }
         let macos = cx.platform_info().is_mac();
         let held = self.held_keys(cx);
         match map_terminal_keystroke(&event.keystroke, macos, self.shortcuts(), held) {
@@ -164,7 +167,7 @@ impl DeckView {
     }
 
     /// Delivers one terminal event after focusing its placement and flushing resize.
-    fn deliver_terminal(
+    pub(super) fn deliver_terminal(
         &mut self,
         target: &TerminalInputTarget,
         input: InputEvent,

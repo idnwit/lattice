@@ -5,8 +5,8 @@
 //! `Window::focus_next`/`focus_prev` for the shell and its own scope cycle for
 //! the modal. Fields use the same interim draft editor as the add-worker
 //! paste field: typed characters and backspace edit the draft, and the
-//! platform paste chord appends clipboard text because the interim field does
-//! not implement GPUI's `InputHandler`.
+//! platform paste chord appends clipboard text, and input-method commits
+//! arrive through the input handler (`13-input-methods.md`).
 
 use gpui::{Context, KeyDownEvent, Window};
 use lattice_deck_model::{ChromeInput, ProjectCreateFields, ProjectCreateFrame, ShellInput};
@@ -163,7 +163,8 @@ impl DeckView {
         if event.keystroke.key == "enter" && event.keystroke.modifiers.alt {
             return;
         }
-        let bound = self.is_bound(&event.keystroke, cx);
+        let bound =
+            self.is_bound(&event.keystroke, cx) || self.defer_text_key(&event.keystroke, cx);
         let edit = {
             let draft = self.inputs.drafts.entry(scope.to_owned()).or_default();
             edit_draft(draft, &event.keystroke, bound)

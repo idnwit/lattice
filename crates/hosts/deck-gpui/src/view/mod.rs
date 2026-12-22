@@ -2,11 +2,16 @@
 
 mod add_worker;
 mod app_picker;
+pub(crate) mod composition;
 mod destructive_confirm;
 mod draft;
+pub(crate) mod ime;
+pub(crate) mod ime_handler;
+mod ime_keys;
 mod project_create;
 pub(crate) mod recorder;
 mod rename;
+mod stale;
 mod terminal;
 pub(crate) mod terminal_input;
 pub(crate) mod terminal_state;
@@ -98,6 +103,7 @@ pub struct DeckView {
     settings_mode: Option<SettingsScope>,
     settings_section: SettingsSection,
     keys: KeyboardState,
+    pub(crate) ime: ime::ImeState,
     /// Physical Shift state at the latest key-down.
     shift_held: bool,
     context_menu: Option<ContextMenu>,
@@ -135,6 +141,7 @@ impl DeckView {
             settings_mode: None,
             settings_section: SettingsSection::default(),
             keys: KeyboardState::default(),
+            ime: ime::ImeState::default(),
             shift_held: false,
             context_menu: None,
             context_menu_focus_pending: false,
@@ -170,7 +177,8 @@ impl DeckView {
         event: &KeyDownEvent,
         cx: &mut Context<Self>,
     ) {
-        let bound = self.is_bound(&event.keystroke, cx);
+        let bound =
+            self.is_bound(&event.keystroke, cx) || self.defer_text_key(&event.keystroke, cx);
         let draft = self.inputs.drafts.entry(target.scope.clone()).or_default();
         match edit_draft(draft, &event.keystroke, bound) {
             DraftEdit::Submit => {
@@ -485,6 +493,7 @@ impl Render for DeckView {
                 handle.focus(window, cx);
             }
         }
+        self.drop_unfocused_composition(window);
         let macos = cx.platform_info().is_mac();
         let element = render::shell(
             &self.frame,
@@ -497,6 +506,7 @@ impl Render for DeckView {
                 settings_mode: self.settings_mode,
                 settings_section: &self.settings_section,
                 macos,
+                ime: &self.ime,
                 keys: &self.keys,
                 context_menu: self.context_menu.as_ref(),
                 window,
