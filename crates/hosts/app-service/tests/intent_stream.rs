@@ -9,11 +9,12 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::task::{Context, Poll, Waker};
 use std::thread;
 use std::time::Duration;
 
-use lattice_app_host::{AppHost, AppPackage};
+use lattice_app_host::{AppHost, AppPackage, RunnerDriver, RunnerFactory};
 use lattice_app_service::AppService;
 use lattice_demo_common::decode_demo_state;
 use lattice_demo_package::{
@@ -23,8 +24,10 @@ use lattice_link_contract::NodeId;
 use lattice_reliable_memory::{MemoryConn, MemoryRecvStream, MemorySendStream, conn_pair};
 use lattice_rpc::{ChannelReader, ChannelWriter, INTENT_CHANNEL_ID, Incoming, RpcConn};
 use lattice_sync_state::encode_node;
-use lattice_wasm_engine::{EngineLimits, WasmEngine};
-use lattice_wasm_runtime::{IntentFrame, IntentReply, IntentResult, encode_intent_result};
+use lattice_wasm_engine::{CompiledRunner, EngineLimits, WasmEngine, WasmEngineError};
+use lattice_wasm_runtime::{
+    IntentFrame, IntentReply, IntentResult, PROC_HOST_QUEUE_LEN, ProcessEvent, encode_intent_result,
+};
 use lattice_workspace::{InstanceId, instance_state_stream_name};
 use tokio::sync::{mpsc, oneshot};
 
@@ -32,6 +35,81 @@ const IID: &str = "0123456789abcdef0123456789abcdef";
 const OTHER_IID: &str = "fedcba9876543210fedcba9876543210";
 
 type Task = Pin<Box<dyn Future<Output = ()>>>;
+
+/// The real demo runner plus a process-event export that changes nothing,
+/// so process events occupy the instance FIFO. Every export that takes a
+/// FIFO place is logged in order.
+struct Logging {
+    inner: Box<dyn RunnerDriver>,
+    state: Vec<u8>,
+    after_event: bool,
+    log: SyncSender<char>,
+}
+
+impl RunnerDriver for Logging {
+    fn init(&mut self, params: &[u8]) -> Result<(), WasmEngineError> {
+        self.inner.init(params)
+    }
+
+    fn load(&mut self, state: &[u8]) -> Result<(), WasmEngineError> {
+        self.inner.load(state)
+    }
+
+    fn intent(&mut self, method: &str, payload: &[u8]) -> Result<(), WasmEngineError> {
+        self.after_event = false;
+        self.log.try_send('i').expect("log room");
+        self.inner.intent(method, payload)
+    }
+
+    fn process_event(&mut self, _event: &ProcessEvent) -> Result<(), WasmEngineError> {
+        self.after_event = true;
+        self.log.try_send('e').expect("log room");
+        Ok(())
+    }
+
+    fn state(&mut self) -> Result<Vec<u8>, WasmEngineError> {
+        if !self.after_event {
+            self.state = self.inner.state()?;
+        }
+        Ok(self.state.clone())
+    }
+
+    fn start_transaction_succeeded(&mut self) -> Result<(), WasmEngineError> {
+        self.inner.start_transaction_succeeded()
+    }
+
+    fn start_transaction_failed(&mut self) -> Result<(), WasmEngineError> {
+        self.inner.start_transaction_failed()
+    }
+
+    fn finish_intent_transaction(&mut self) -> Result<(), WasmEngineError> {
+        self.inner.finish_intent_transaction()
+    }
+
+    fn finish_process_event_transaction(&mut self) -> Result<(), WasmEngineError> {
+        Ok(())
+    }
+
+    fn is_dead(&self) -> bool {
+        self.inner.is_dead()
+    }
+}
+
+struct LoggingFactory {
+    inner: CompiledRunner,
+    log: SyncSender<char>,
+}
+
+impl RunnerFactory for LoggingFactory {
+    fn instantiate_runner(&self) -> Result<Box<dyn RunnerDriver>, WasmEngineError> {
+        Ok(Box::new(Logging {
+            inner: self.inner.instantiate_runner()?,
+            state: Vec::new(),
+            after_event: false,
+            log: self.log.clone(),
+        }))
+    }
+}
 
 fn iid() -> InstanceId {
     InstanceId::new(IID).expect("valid iid")
@@ -42,6 +120,7 @@ struct World {
     incoming: mpsc::Receiver<Incoming<MemorySendStream, MemoryRecvStream>>,
     client: Arc<RpcConn<MemoryConn>>,
     tasks: Vec<Task>,
+    log: Receiver<char>,
 }
 
 /// The deck end of one intent channel, its write and read halves as tasks.
@@ -78,6 +157,11 @@ impl World {
         let engine = WasmEngine::new(EngineLimits::default()).expect("engine");
         let runner = engine.compile_runner(RUNNER_COMPONENT).expect("runner");
         let mut host = AppHost::new().expect("host");
+        let (log_sink, log) = sync_channel(4_096);
+        let runner = LoggingFactory {
+            inner: runner,
+            log: log_sink,
+        };
         host.register_package(AppPackage {
             app_id: APP_ID.to_owned(),
             package_id: CANONICAL_PACKAGE_ID.to_owned(),
@@ -103,6 +187,7 @@ impl World {
             incoming,
             client: Arc::new(RpcConn::new(client)),
             tasks: vec![accept],
+            log,
         }
     }
 
@@ -122,6 +207,12 @@ impl World {
     }
 
     fn step(&mut self) {
+        self.deliver();
+        self.service.pump().expect("pump");
+    }
+
+    /// Moves traffic up to the service without running any of it.
+    fn deliver(&mut self) {
         let mut cx = Context::from_waker(Waker::noop());
         self.tasks
             .retain_mut(|task| task.as_mut().poll(&mut cx) == Poll::Pending);
@@ -131,7 +222,6 @@ impl World {
                 drop(served.await);
             }));
         }
-        self.service.pump().expect("pump");
     }
 
     fn wait<T>(&mut self, case: &str, mut ready: impl FnMut(&Self) -> Option<T>) -> T {
@@ -206,11 +296,25 @@ fn many_channels_wait_for_fifo_places_and_lose_nothing_wh_115_wh_116() {
                 .expect("queue");
         }
     }
+    // Each window reaches the service's queue but is not yet collected.
+    for _ in 0..200 {
+        world.deliver();
+    }
+    // Process events take every place, so the stream intents must wait.
+    for _ in 0..PROC_HOST_QUEUE_LEN {
+        world
+            .service
+            .enqueue_process_event(IID.to_owned(), ProcessEvent::Gap);
+    }
+    assert!(!world.service.can_accept_process_event(IID), "case=full");
     for deck in &mut decks {
         let replies = world.replies(deck, 100);
         let ok = served(&IntentResult::Ok);
         assert!(replies.iter().all(|reply| *reply == ok), "case=all-served");
     }
+    let log: String = world.log.try_iter().collect();
+    let want = "e".repeat(PROC_HOST_QUEUE_LEN) + &"i".repeat(800);
+    assert_eq!(log, want, "case=events-keep-their-places");
     assert_eq!(world.count(), 800.0, "case=applied");
 }
 
