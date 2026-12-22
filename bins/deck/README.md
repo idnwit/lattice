@@ -71,4 +71,4 @@ The binary needs X11 or Wayland and a `config.toml`; a zero-pin config starts at
 
 The capture script runs the ignored `headless_capture` test. It renders the deck over the in-process demo worker offscreen through the `wgpu` headless renderer and needs a Vulkan driver, not a display. Mesa lavapipe works. The test writes the proof screenshots named in [docs/screenshots/README.md](../../docs/screenshots/README.md).
 
-Changed shortcuts live in `<data_dir>/shortcuts.toml` (`docs/specs/ui/11-shortcuts.md`). The deck reads it once at start and replaces it atomically on each change.
+Changed shortcuts live in `<data_dir>/shortcuts.toml` (`docs/specs/ui/11-shortcuts.md`). The deck reads it once at start and replaces it atomically on each change. A file that did not load whole is first copied to `shortcuts.toml.bak`.
