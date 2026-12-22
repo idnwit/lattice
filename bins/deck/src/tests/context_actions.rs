@@ -18,10 +18,11 @@ use lattice_rpc::{Incoming, MethodRouter, RpcConn, RpcError};
 use lattice_sync_state::{Node, ObjectNode};
 use lattice_workspace::{
     METHOD_PROJECT_REMOVE, METHOD_PROJECT_RENAME, METHOD_SESSION_KILL, METHOD_SESSION_RENAME,
-    METHOD_TAB_CLOSE, METHOD_TAB_RENAME, ProjectError, ProjectRemoveRequest, ProjectRemoveResponse,
-    ProjectRenameRequest, ProjectRenameResponse, SessionKillRequest, SessionKillResponse,
-    SessionRenameRequest, SessionRenameResponse, TabCloseRequest, TabCloseResponse,
-    TabRenameRequest, TabRenameResponse, WorkspaceError, encode_canonical,
+    METHOD_TAB_CLOSE, METHOD_TAB_KILL, METHOD_TAB_RENAME, ProjectError, ProjectRemoveRequest,
+    ProjectRemoveResponse, ProjectRenameRequest, ProjectRenameResponse, SessionKillRequest,
+    SessionKillResponse, SessionRenameRequest, SessionRenameResponse, TabCloseRequest,
+    TabCloseResponse, TabKillRequest, TabKillResponse, TabRenameRequest, TabRenameResponse,
+    WorkspaceError, encode_canonical,
 };
 use tokio::sync::watch;
 
@@ -406,6 +407,46 @@ fn tab_close_reset_maps_outcome_unknown() {
     );
     assert_eq!(confirm_error(&frame), Some("tab.outcome_unknown"));
     let _ = wait_log(&log);
+}
+
+// PSA-13: confirming a force kill sends exactly one `workspace.tab.kill`.
+#[test]
+fn tab_kill_sends_one_call_and_reports_the_rejection() {
+    let (rpc, log) = spawn_scripted_with(|methods, log_tx| {
+        methods.register_unary_typed::<TabKillRequest, TabKillResponse, _, _>(
+            METHOD_TAB_KILL,
+            move |request| {
+                let log_tx = log_tx.clone();
+                async move {
+                    log_tx
+                        .try_send((METHOD_TAB_KILL.to_owned(), encode_canonical(&request)))
+                        .expect("log");
+                    Ok(TabKillResponse::Error(WorkspaceError::UnknownTab))
+                }
+            },
+        );
+    });
+    let (host, mut cx, _worker) = host_with_seeded_state(peer(86), rpc);
+    submit_confirm(
+        &host,
+        &mut cx,
+        DestructiveTarget::TabKill {
+            id: "t1".to_owned(),
+        },
+    );
+    let frame = wait(
+        "t-kill",
+        || shown(&host, &mut cx),
+        |f| confirm_error(f).is_some(),
+    );
+    assert_eq!(confirm_error(&frame), Some("tab.unknown_tab"));
+    let (method, payload) = wait_log(&log);
+    assert_eq!(method, METHOD_TAB_KILL);
+    let want = encode_canonical(&TabKillRequest {
+        tab: "t1".to_owned(),
+    });
+    assert_eq!(payload, want);
+    assert!(log.try_recv().is_err(), "case=exactly-one-call");
 }
 
 #[test]

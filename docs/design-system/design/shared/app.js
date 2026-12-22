@@ -31,6 +31,10 @@
     document.querySelectorAll("[data-context-target]").forEach(function (el) {
       el.addEventListener("contextmenu", function (e) {
         e.preventDefault();
+        var isTab = el.getAttribute("data-context-target") === "tab";
+        menu.querySelectorAll("[data-tab-only]").forEach(function (item) {
+          item.style.display = isTab ? "" : "none";
+        });
         menu.style.display = "flex";
         menu.style.left = Math.min(e.clientX, window.innerWidth - 220) + "px";
         menu.style.top = Math.min(e.clientY, window.innerHeight - 160) + "px";
@@ -38,6 +42,31 @@
     });
     document.addEventListener("click", function () {
       menu.style.display = "none";
+    });
+  }
+
+  function initDialogs() {
+    function show(id, visible) {
+      var dialog = document.getElementById(id);
+      if (!dialog) return;
+      dialog.style.display = visible ? "flex" : "none";
+      var first = dialog.querySelector("[data-autofocus]");
+      if (visible && first) first.focus();
+    }
+    document.querySelectorAll("[data-open]").forEach(function (btn) {
+      btn.addEventListener("click", function () { show(btn.getAttribute("data-open"), true); });
+    });
+    document.querySelectorAll("[data-close]").forEach(function (btn) {
+      btn.addEventListener("click", function () { show(btn.getAttribute("data-close"), false); });
+    });
+    document.addEventListener("keydown", function (e) {
+      var chord = e.shiftKey && (e.metaKey || (e.ctrlKey && e.altKey));
+      if (chord && e.key.toLowerCase() === "w") {
+        e.preventDefault();
+        show("force-kill-dialog", true);
+      } else if (e.key === "Escape") {
+        show("force-kill-dialog", false);
+      }
     });
   }
 
@@ -74,6 +103,7 @@
     initNav();
     initTabs();
     initContextMenus();
+    initDialogs();
     initPanelToggle();
   });
 })();

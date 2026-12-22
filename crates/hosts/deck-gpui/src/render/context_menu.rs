@@ -1,14 +1,17 @@
 //! Right-click context menu for tabs, sessions, and projects (`components.md › Context menu`).
 
+use gpui::prelude::FluentBuilder;
 use gpui::{
-    ClickEvent, Div, InteractiveElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
-    Pixels, Point, Role, Size, Stateful, StatefulInteractiveElement, Styled, div, point, px,
+    AnyElement, ClickEvent, Div, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, ParentElement, Pixels, Point, Role, Size, Stateful, StatefulInteractiveElement,
+    Styled, div, point, px,
 };
 use lattice_deck_model::{ChromeInput, DestructiveTarget, RenameTarget, ShellInput};
 
 use crate::describe::glyph::failed_glyph;
 use crate::render::Ui;
-use crate::render::style::{body, body_weight, element_id, glyph, hrow, overlay_shadow};
+use crate::render::style::{body, body_weight, element_id, glyph, hrow, meta, overlay_shadow};
+use crate::shortcuts::{Action, Platform};
 use crate::tokens::{color, layout, radius, row, space, state, tint};
 
 /// Debug selector of the context-menu backdrop.
@@ -20,10 +23,13 @@ pub(crate) const CONTEXT_MENU_RENAME_SELECTOR: &str = "chrome:context-menu-renam
 /// Debug selector of the destructive `Close` / `Kill session` / `Delete` menu item.
 pub(crate) const CONTEXT_MENU_DESTRUCTIVE_SELECTOR: &str = "chrome:context-menu-destructive";
 
+/// Debug selector of the tab menu's destructive `Force kill` item (WS-59).
+pub(crate) const CONTEXT_MENU_FORCE_KILL_SELECTOR: &str = "chrome:context-menu-force-kill";
+
 /// Target object of an open utility context menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ContextMenuTarget {
-    /// Tab row utility menu (`Rename`, `Close`).
+    /// Tab row utility menu (`Rename`, `Close`, `Force kill`).
     Tab { id: String, title: String },
     /// Session row utility menu (`Rename`, `Kill session`).
     Session { id: String, title: String },
@@ -112,7 +118,8 @@ pub(crate) fn overlay(ui: &mut Ui) -> Option<Stateful<Div>> {
 }
 
 fn menu_surface(menu: &ContextMenu, viewport: Size<Pixels>, ui: &mut Ui) -> Stateful<Div> {
-    let position = clamp_menu_position(menu.position, viewport);
+    let force_kill = matches!(menu.target, ContextMenuTarget::Tab { .. });
+    let position = clamp_menu_position(menu.position, viewport, force_kill);
     let heading = menu.target.title().to_owned();
     div()
         .id(element_id(CONTEXT_MENU_SELECTOR))
@@ -139,14 +146,67 @@ fn menu_surface(menu: &ContextMenu, viewport: Size<Pixels>, ui: &mut Ui) -> Stat
                 .py(px(space::SP_1))
                 .child(body_weight(heading, color::FG_MUTED, 600)),
         )
-        .child(rename_menu_item(&menu.target, ui))
-        .child(div().flex_none().h(px(layout::HAIRLINE)).bg(color::LINE))
-        .child(destructive_menu_item(&menu.target, ui))
+        .children(menu_items(&menu.target, ui))
 }
 
-fn clamp_menu_position(position: Point<Pixels>, viewport: Size<Pixels>) -> Point<Pixels> {
+/// The items below the heading; the destructive item is always last, after a
+/// separator (`components.md › Context menu`, WS-59).
+fn menu_items(target: &ContextMenuTarget, ui: &mut Ui) -> Vec<AnyElement> {
+    let rename = ShellInput::Chrome(ChromeInput::OpenRename(target.rename_target()));
+    let rename = MenuItem::plain(CONTEXT_MENU_RENAME_SELECTOR, "Rename", rename);
+    let confirm = |target| ShellInput::Chrome(ChromeInput::OpenDestructiveConfirm(target));
+    let removal = MenuItem::plain(
+        CONTEXT_MENU_DESTRUCTIVE_SELECTOR,
+        target.destructive_label(),
+        confirm(target.destructive_target()),
+    );
+    let mut items = vec![menu_item(rename, ui).into_any_element()];
+    let last = if let ContextMenuTarget::Tab { id, .. } = target {
+        items.push(separator().into_any_element());
+        items.push(menu_item(removal, ui).into_any_element());
+        let kill = DestructiveTarget::TabKill { id: id.clone() };
+        let platform = Platform::from_mac(ui.macos);
+        let chord = (ui.keys.shortcuts)
+            .chord(Action::ForceKillTab, platform)
+            .label(platform);
+        MenuItem {
+            chord: Some(chord),
+            ..MenuItem::plain(
+                CONTEXT_MENU_FORCE_KILL_SELECTOR,
+                "Force kill",
+                confirm(kill),
+            )
+        }
+    } else {
+        removal
+    };
+    items.push(separator().into_any_element());
+    items.push(
+        menu_item(
+            MenuItem {
+                danger: true,
+                ..last
+            },
+            ui,
+        )
+        .into_any_element(),
+    );
+    items
+}
+
+fn separator() -> Div {
+    div().flex_none().h(px(layout::HAIRLINE)).bg(color::LINE)
+}
+
+fn clamp_menu_position(
+    position: Point<Pixels>,
+    viewport: Size<Pixels>,
+    force_kill: bool,
+) -> Point<Pixels> {
     let w = layout::PANEL_WORKER.max(260.0);
-    let h = 112.0;
+    // The tab menu carries one more row and separator than the other menus.
+    let extra = row::ROW_SM + layout::HAIRLINE + space::SP_1 * 2.0;
+    let h = 112.0 + if force_kill { extra } else { 0.0 };
     let pad = space::SP_2;
     let max_x = (viewport.width.as_f32() - w - pad).max(pad);
     let max_y = (viewport.height.as_f32() - h - pad).max(pad);
@@ -156,45 +216,54 @@ fn clamp_menu_position(position: Point<Pixels>, viewport: Size<Pixels>) -> Point
     )
 }
 
-fn rename_menu_item(target: &ContextMenuTarget, ui: &mut Ui) -> Stateful<Div> {
-    let open = ShellInput::Chrome(ChromeInput::OpenRename(target.rename_target()));
-    hrow(space::SP_2)
-        .id(element_id(CONTEXT_MENU_RENAME_SELECTOR))
-        .debug_selector(|| CONTEXT_MENU_RENAME_SELECTOR.to_string())
-        .role(Role::MenuItem)
-        .aria_label("Rename")
-        .flex_none()
-        .h(px(row::ROW_SM))
-        .px(px(space::SP_2))
-        .rounded(px(radius::R_3))
-        .cursor_pointer()
-        .hover(|style| style.bg(color::BG_2))
-        .active(|style| style.bg(color::BG_4))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(ui.cx.listener(move |view, _: &ClickEvent, _, cx| {
-            view.close_context_menu(cx);
-            let _delivery = view.emit(open.clone(), cx);
-        }))
-        .child(body("Rename", color::FG))
+/// One menu row: its label, the input a click sends, and its styling.
+struct MenuItem {
+    selector: &'static str,
+    label: &'static str,
+    open: ShellInput,
+    danger: bool,
+    chord: Option<String>,
 }
 
-fn destructive_menu_item(target: &ContextMenuTarget, ui: &mut Ui) -> Stateful<Div> {
-    let title = target.destructive_label();
-    let open = ShellInput::Chrome(ChromeInput::OpenDestructiveConfirm(
-        target.destructive_target(),
-    ));
+impl MenuItem {
+    fn plain(selector: &'static str, label: &'static str, open: ShellInput) -> Self {
+        Self {
+            selector,
+            label,
+            open,
+            danger: false,
+            chord: None,
+        }
+    }
+}
+
+fn menu_item(item: MenuItem, ui: &mut Ui) -> Stateful<Div> {
+    let MenuItem {
+        selector,
+        label,
+        open,
+        danger,
+        chord,
+    } = item;
+    let aria = match &chord {
+        Some(chord) => format!("{label} {chord}"),
+        None => label.to_owned(),
+    };
     hrow(space::SP_2)
-        .id(element_id(CONTEXT_MENU_DESTRUCTIVE_SELECTOR))
-        .debug_selector(|| CONTEXT_MENU_DESTRUCTIVE_SELECTOR.to_string())
+        .id(element_id(selector))
+        .debug_selector(|| selector.to_string())
         .role(Role::MenuItem)
-        .aria_label(title)
+        .aria_label(aria)
         .flex_none()
         .h(px(row::ROW_SM))
         .px(px(space::SP_2))
         .rounded(px(radius::R_3))
-        .bg(tint::DANGER_BG)
-        .border(px(layout::HAIRLINE))
-        .border_color(tint::DANGER_BORDER)
+        .when(danger, |row| {
+            row.bg(tint::DANGER_BG)
+                .border(px(layout::HAIRLINE))
+                .border_color(tint::DANGER_BORDER)
+                .child(glyph(failed_glyph()))
+        })
         .cursor_pointer()
         .hover(|style| style.bg(color::BG_2))
         .active(|style| style.bg(color::BG_4))
@@ -203,6 +272,8 @@ fn destructive_menu_item(target: &ContextMenuTarget, ui: &mut Ui) -> Stateful<Di
             view.close_context_menu(cx);
             let _delivery = view.emit(open.clone(), cx);
         }))
-        .child(glyph(failed_glyph()))
-        .child(body(title, state::ERROR))
+        .child(body(label, if danger { state::ERROR } else { color::FG }))
+        .when_some(chord, |row, chord| {
+            row.child(div().flex_1()).child(meta(chord))
+        })
 }

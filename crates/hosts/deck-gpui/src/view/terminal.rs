@@ -329,7 +329,6 @@ impl DeckView {
             || self.app_picker_surface != AppPickerView::Closed
             || self.rename_surface != RenameView::Closed
             || self.destructive_confirm_surface != DestructiveConfirmView::Closed
-            || self.kill_tab_confirm.is_some()
             || self.context_menu.is_some()
     }
 }

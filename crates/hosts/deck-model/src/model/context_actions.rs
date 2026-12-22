@@ -43,7 +43,7 @@ fn destructive_target_label(model: &WorkerModel, target: &DestructiveTarget) -> 
     match target {
         DestructiveTarget::Project { id } => project_label(model, id),
         DestructiveTarget::Session { id } => session_label(model, id),
-        DestructiveTarget::Tab { id } => tab_label(model, id),
+        DestructiveTarget::Tab { id } | DestructiveTarget::TabKill { id } => tab_label(model, id),
     }
 }
 

@@ -8,10 +8,10 @@ use gpui::{Modifiers, MouseButton, OperatingSystem, PlatformInfo, PlatformTarget
 use super::{Harness, ready};
 use crate::fixtures::{FIXTURE_PROJECT, IIDS, session_of, tab_of, workspace_of};
 use crate::render::chrome::{RAIL_WORKERS_TOGGLE_SCOPE, SETTINGS_OPEN_SCOPE};
+use crate::render::destructive_confirm::OVERLAY_SELECTOR as KILL_OVERLAY_SELECTOR;
 use crate::render::keyboard_settings::{
     MESSAGE_SELECTOR, NOT_SAVED_SELECTOR, OPTION_CHANGE_SCOPE, OPTION_RESET_SCOPE, RESET_ALL_SCOPE,
 };
-use crate::render::kill_confirm::OVERLAY_SELECTOR as KILL_OVERLAY_SELECTOR;
 use crate::render::settings::SETTINGS_VIEW_SELECTOR;
 use crate::shortcuts::{Action, OptionKey, Platform};
 use crate::view::recorder::{CANCEL_SCOPE, RECORDER_SCOPE, USE_SCOPE};

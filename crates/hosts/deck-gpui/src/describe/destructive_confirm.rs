@@ -47,6 +47,13 @@ pub(crate) fn describe_destructive_confirm(
             format!("Close tab \"{label}\"?"),
             "Panes in this tab will be terminated. This cannot be undone.",
         ),
+        // PSA-19.
+        DestructiveTarget::TabKill { .. } => (
+            "Force kill tab",
+            "Force kill",
+            format!("Force kill tab \"{label}\"?"),
+            "Programs in this tab stop immediately and cannot save. This cannot be undone.",
+        ),
     };
     DestructiveConfirmDesc {
         title,
@@ -65,6 +72,7 @@ pub(crate) fn dialog_status(dialog: &DestructiveConfirmDialogFrame) -> Option<Di
             DestructiveTarget::Project { .. } => "deleting project…",
             DestructiveTarget::Session { .. } => "killing session…",
             DestructiveTarget::Tab { .. } => "closing tab…",
+            DestructiveTarget::TabKill { .. } => "killing tab…",
         };
         return Some(DialogStatus {
             glyph: waiting_glyph(),
@@ -151,6 +159,22 @@ mod tests {
         assert_eq!(tab.title, "Close tab");
         assert_eq!(tab.confirm_label, "Close");
         assert!(tab.prompt.contains("Demo"));
+
+        // PSA-19: the force-kill copy is exact.
+        let kill = describe_destructive_confirm(&dialog_for(
+            DestructiveTarget::TabKill {
+                id: "tab-1".to_owned(),
+            },
+            false,
+            None,
+        ));
+        assert_eq!(kill.title, "Force kill tab");
+        assert_eq!(kill.prompt, "Force kill tab \"Demo\"?");
+        assert_eq!(
+            kill.detail,
+            "Programs in this tab stop immediately and cannot save. This cannot be undone."
+        );
+        assert_eq!(kill.confirm_label, "Force kill");
 
         let err = dialog_status(&dialog_for(
             DestructiveTarget::Project {

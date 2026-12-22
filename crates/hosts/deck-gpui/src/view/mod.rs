@@ -4,7 +4,6 @@ mod add_worker;
 mod app_picker;
 mod destructive_confirm;
 mod draft;
-pub(crate) mod kill_confirm;
 mod project_create;
 pub(crate) mod recorder;
 mod rename;
@@ -33,7 +32,6 @@ use add_worker::AddWorkerView;
 use app_picker::AppPickerView;
 use destructive_confirm::DestructiveConfirmView;
 use draft::{DraftEdit, edit_draft};
-use kill_confirm::KillTabConfirm;
 use project_create::ProjectCreateView;
 use recorder::KeyboardState;
 use rename::RenameView;
@@ -102,12 +100,6 @@ pub struct DeckView {
     keys: KeyboardState,
     /// Physical Shift state at the latest key-down.
     shift_held: bool,
-    kill_tab_confirm: Option<KillTabConfirm>,
-    kill_tab_surface: Option<String>,
-    kill_tab_return_focus: Option<String>,
-    kill_tab_restore_focus: bool,
-    #[cfg(test)]
-    pub(crate) confirmed_force_kills: Vec<String>,
     context_menu: Option<ContextMenu>,
     context_menu_focus_pending: bool,
     context_menu_return_focus: Option<String>,
@@ -144,12 +136,6 @@ impl DeckView {
             settings_section: SettingsSection::default(),
             keys: KeyboardState::default(),
             shift_held: false,
-            kill_tab_confirm: None,
-            kill_tab_surface: None,
-            kill_tab_return_focus: None,
-            kill_tab_restore_focus: false,
-            #[cfg(test)]
-            confirmed_force_kills: Vec::new(),
             context_menu: None,
             context_menu_focus_pending: false,
             context_menu_return_focus: None,
@@ -254,7 +240,7 @@ impl DeckView {
         match action {
             Action::ToggleSidebar => self.toggle_sidebar(cx),
             Action::Settings => self.toggle_deck_settings(cx),
-            Action::ForceKillTab => self.open_kill_tab_confirm(cx),
+            Action::ForceKillTab => self.open_force_kill_confirm(cx),
             Action::NewTab => self.open_new_tab(cx),
             // `select_worker` resolves to a slot, and the rest need a terminal.
             _ => return false,
@@ -454,7 +440,6 @@ impl DeckView {
         self.advance_app_picker_view(window, cx);
         self.advance_rename_view(window, cx);
         self.advance_destructive_confirm_view(window, cx);
-        self.advance_kill_tab_view(window, cx);
         if self.context_menu.is_none() {
             self.context_menu_return_focus = None;
         }
@@ -484,7 +469,6 @@ impl DeckView {
         self.apply_app_picker_focus_restore(window, cx);
         self.apply_rename_focus_restore(window, cx);
         self.apply_destructive_confirm_focus_restore(window, cx);
-        self.apply_kill_tab_focus_restore(window, cx);
     }
 }
 
@@ -514,7 +498,6 @@ impl Render for DeckView {
                 settings_section: &self.settings_section,
                 macos,
                 keys: &self.keys,
-                kill_tab_confirm: self.kill_tab_confirm.as_ref(),
                 context_menu: self.context_menu.as_ref(),
                 window,
                 cx,

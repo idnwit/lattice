@@ -23,8 +23,8 @@ use lattice_workspace::{
     ProjectRemoveRequest, ProjectRemoveResponse, ProjectRenameRequest, ProjectRenameResponse,
     SessionCreateRequest, SessionCreateResponse, SessionKillRequest, SessionKillResponse,
     SessionRenameRequest, SessionRenameResponse, TabCloseRequest, TabCloseResponse,
-    TabCreateRequest, TabCreateResponse, TabRenameRequest, TabRenameResponse, WorkspaceError,
-    encode_canonical,
+    TabCreateRequest, TabCreateResponse, TabKillRequest, TabKillResponse, TabRenameRequest,
+    TabRenameResponse, WorkspaceError, encode_canonical,
 };
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
@@ -704,4 +704,30 @@ fn workspace_kill_and_close_use_exact_names_and_types() {
     ];
     wants.sort();
     assert_eq!(logged, wants, "case=workspace-destructive-exact-bytes");
+}
+
+#[test]
+fn workspace_tab_kill_uses_the_exact_name_and_types() {
+    let (deck, worker_rpc) = memory_pair();
+    let ok = Plan::Respond(encode_canonical(&TabKillResponse::Ok).into());
+    let mut worker = Worker::new(worker_rpc, &[("workspace.tab.kill", ok)]);
+    let platform = PlatformRpc::new(deck);
+    let tab_kill = TabKillRequest {
+        tab: TID.to_owned(),
+    };
+
+    case!(
+        &mut worker,
+        platform,
+        tab_kill,
+        tab_kill.clone(),
+        PlatformOutcome::Ok(()),
+        "tab-kill-ok"
+    );
+
+    let want = vec![(
+        "workspace.tab.kill".to_owned(),
+        Bytes::from(encode_canonical(&tab_kill)),
+    )];
+    assert_eq!(worker.logged(), want, "case=workspace-tab-kill-exact-bytes");
 }

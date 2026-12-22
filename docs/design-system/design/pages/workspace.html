@@ -197,7 +197,26 @@ Allow: git push origin feat/relay-fallback [y] yes [a] always [n] no</div>
   <div id="demo-context-menu" class="cmenu" style="display:none; position:fixed; z-index:40;">
     <button class="cmenu-item" type="button"><span>Rename</span></button>
     <div class="cmenu-sep"></div>
-    <button class="cmenu-item danger" type="button"><span>Close</span></button>
+    <button class="cmenu-item" type="button"><span>Close</span></button>
+    <div class="cmenu-sep" data-tab-only></div>
+    <button class="cmenu-item danger" type="button" data-tab-only data-open="force-kill-dialog">
+      <span class="cmenu-label"><span class="g g-err"></span>Force kill</span><span class="meta">⌘⇧W</span>
+    </button>
+  </div>
+
+  <div id="force-kill-dialog" class="overlay" style="display:none;">
+    <div class="dlg" role="dialog" aria-label="Force kill tab">
+      <div class="dlg-head">
+        <span class="cmenu-label"><span class="g g-err"></span>Force kill tab</span>
+        <button class="kbd" type="button" data-close="force-kill-dialog">Esc</button>
+      </div>
+      <div>Force kill tab "server"?</div>
+      <div class="meta">Programs in this tab stop immediately and cannot save. This cannot be undone.</div>
+      <div class="dlg-actions">
+        <button class="btn ghost" type="button" data-close="force-kill-dialog" data-autofocus>Cancel</button>
+        <button class="btn danger" type="button"><span class="g g-err"></span>Force kill</button>
+      </div>
+    </div>
   </div>
 
   <script src="../shared/app.js"></script>

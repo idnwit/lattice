@@ -242,6 +242,8 @@ textarea.input { height: auto; min-height: 84px; padding: 8px 10px; resize: vert
 }
 .cmenu-item:hover { background: var(--bg2); }
 .cmenu-item.danger { background: var(--dangerBg); border: 1px solid var(--dangerBorder); color: var(--err); }
+.cmenu-label { display: inline-flex; align-items: center; gap: 8px; }
+.dlg-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .cmenu-sep { height: 1px; background: var(--line); margin: 3px 4px; }
 
 /* Keyboard shortcuts page (components.md › Shortcut row) */
