@@ -10,18 +10,45 @@ use std::process::Command;
 /// makes `slave` its controlling terminal before exec.
 pub(crate) fn set_ctty(cmd: &mut Command, slave: OwnedFd) {
     // SAFETY: `pre_exec` runs this closure in the forked child before exec.
-    // It only calls async-signal-safe syscalls: setsid(2), ioctl(TIOCSCTTY),
-    // and sigprocmask(2) to restore an empty signal mask because the daemon
-    // blocks its stop signals. It allocates nothing and takes no locks.
+    // It only calls async-signal-safe functions: setsid(2), ioctl(TIOCSCTTY),
+    // signal(2) to drop inherited ignored signals, and sigprocmask(2) to
+    // restore an empty signal mask because the daemon blocks its stop
+    // signals. It allocates nothing and takes no locks.
     // `slave` stays open until exec (FD_CLOEXEC), after the hook uses it.
     unsafe {
         cmd.pre_exec(move || {
             rustix::process::setsid()?;
             rustix::process::ioctl_tiocsctty(&slave)?;
+            reset_ignored_signals()?;
             reset_signal_mask()?;
             Ok(())
         });
     }
+}
+
+/// Restores the default action of the signals a parent commonly ignores
+/// (LP-30). A script that starts the daemon in the background ignores
+/// `SIGINT` and `SIGQUIT`, and exec would pass that on to every program.
+fn reset_ignored_signals() -> io::Result<()> {
+    const SIGNALS: [libc::c_int; 9] = [
+        libc::SIGHUP,
+        libc::SIGINT,
+        libc::SIGQUIT,
+        libc::SIGTERM,
+        libc::SIGPIPE,
+        libc::SIGCHLD,
+        libc::SIGTSTP,
+        libc::SIGTTIN,
+        libc::SIGTTOU,
+    ];
+    for signo in SIGNALS {
+        // SAFETY: signal(2) with SIG_DFL installs no handler, is
+        // async-signal-safe, and changes only this forked child.
+        if unsafe { libc::signal(signo, libc::SIG_DFL) } == libc::SIG_ERR {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
 }
 
 /// Clears the child's inherited signal mask after fork, before exec.

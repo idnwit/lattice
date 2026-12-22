@@ -13,6 +13,7 @@ use lattice_proc_sys::{
     read_master, reap_any_nonblocking, resize, signal_process, signal_process_group, spawn,
     write_master,
 };
+use std::io::Write as _;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -177,4 +178,45 @@ fn pty_spawn_io_resize_env_reap_and_signals() {
     signal_process_group(quiet_pid, 9).expect("signal group");
     assert_eq!(wait_for_reap(quiet_pid), ChildStatus::Signaled(9));
     assert!(signal_process_group(0, 9).is_err());
+}
+
+/// Runs only through `child_starts_with_default_signals`, which starts it
+/// with the stop signals ignored.
+#[test]
+#[ignore = "helper process of child_starts_with_default_signals"]
+fn ignored_signals_helper() {
+    let request = request(
+        &["/bin/sh", "-c", "grep SigIgn /proc/self/status; echo done"],
+        &[],
+        None,
+        80,
+        24,
+    );
+    let child = spawn(&request).expect("child spawns");
+    let out = read_until(child.master(), b"done", Instant::now() + TIMEOUT);
+    std::io::stdout().write_all(&out).expect("stdout works");
+}
+
+/// LP-30: a daemon started in the background by a script ignores `SIGINT`;
+/// its programs must still stop on Ctrl+C.
+#[test]
+fn child_starts_with_default_signals() {
+    let helper = std::env::current_exe().expect("test binary path");
+    let output = std::process::Command::new("/bin/sh")
+        .args(["-c", "trap '' INT QUIT HUP TERM; exec \"$0\" \"$@\""])
+        .arg(helper)
+        .args([
+            "ignored_signals_helper",
+            "--exact",
+            "--ignored",
+            "--nocapture",
+        ])
+        .output()
+        .expect("helper runs");
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mask = text
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("SigIgn:"))
+        .unwrap_or_else(|| panic!("no SigIgn line in {text}"));
+    assert_eq!(mask.trim(), "0000000000000000", "{text}");
 }
