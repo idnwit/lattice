@@ -206,14 +206,14 @@ impl DeckView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if is_tab(&event.keystroke) {
+        // A bound chord wins over focus keys; plain Tab, Shift+Tab, and Escape
+        // cannot be bound.
+        if !self.any_shell_modal_open() && self.dispatch_chrome_chord(&event.keystroke, cx) {
+            cx.stop_propagation();
+        } else if is_tab(&event.keystroke) {
             self.key_down_shell_tab(event.keystroke.modifiers.shift, window, cx);
             cx.stop_propagation();
-        } else if event.keystroke.key == "escape" {
-            if self.key_down_shell_escape(cx) {
-                cx.stop_propagation();
-            }
-        } else if !self.any_shell_modal_open() && self.dispatch_chrome_chord(&event.keystroke, cx) {
+        } else if event.keystroke.key == "escape" && self.key_down_shell_escape(cx) {
             cx.stop_propagation();
         }
     }

@@ -55,6 +55,7 @@ The first matching row decides.
 |---|---|
 | Letter, digit, or symbol without a modifier or with `Shift` only | Refused |
 | `Enter`, `Tab`, `Escape`, `Backspace`, or an arrow key without a modifier | Refused |
+| `Shift+Tab` | Refused |
 | `Ctrl+C`, `Ctrl+D`, or `Ctrl+Z` | Refused |
 | Chord held by another action | Refused, naming that action |
 | Any other chord that a terminal would send to a program | Warning |
@@ -62,13 +63,14 @@ The first matching row decides.
 
 | Refusal | Text |
 |---|---|
-| Without `Ctrl`, `Alt`, or `Command` | `<chord> belongs to programs in the terminal. Add Ctrl or Alt.` |
+| Without `Ctrl`, `Alt`, or `Command` | `<chord> belongs to programs in the terminal. Add Ctrl or Alt.`, and on macOS `Add Ctrl or Command.` |
 | `Ctrl+C`, `Ctrl+D`, `Ctrl+Z` | `<chord> belongs to programs in the terminal. Add Shift or Alt.` |
 | Held by another action | `<chord> is used by <action name>.` |
 | `select_worker` without a digit | `Press the modifiers with a digit from 1 to 9.` |
 
 - SC-23: Pane focus chords of [02-input.md](02-input.md) are not editable, and binding one is refused as held by `Move pane focus`.
-- SC-10: A chord is sent to programs when it holds no Super or Command, and is not a default of this file.
+- SC-10: A chord is sent to programs when it holds no Super or Command, is not a default of this file, and is not reserved by SC-25.
+- SC-25: On Linux and Windows the deck keeps `Ctrl+Shift+K/D/W` and `Ctrl+Alt+Shift+D/T/Enter` while no action holds them, per IN-9 and IN-3.
 - SC-11: The warning reads `Programs in the terminal stop receiving <chord>.`
 - SC-12: For `Ctrl+B` the warning adds `tmux uses it as its main key.`
 
@@ -94,6 +96,8 @@ The first matching row decides.
 - SC-19: Changes are stored in `<data_dir>/shortcuts.toml`, which holds only bindings that differ from the default.
 - SC-20: A write replaces the file atomically, and a failed write keeps the new binding for this run and shows an error.
 - SC-21: An unreadable file, unknown action, or invalid chord falls back to the default for that entry and is logged.
+- SC-26: Before the first write after such a fallback, the deck copies the file to `shortcuts.toml.bak`.
+- SC-27: If that copy cannot be made, the deck does not replace the file and shows the SC-24 error.
 - SC-22: The file is read once at start.
 - SC-24: The write error reads `Not saved. The change lasts until the deck closes.`
 

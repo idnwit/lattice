@@ -490,6 +490,7 @@ impl DeckView {
 
 impl Render for DeckView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.watch_window_focus(window, cx);
         self.advance_recorder(window);
         self.inputs.seen.clear();
         self.advance_modal_views(window, cx);

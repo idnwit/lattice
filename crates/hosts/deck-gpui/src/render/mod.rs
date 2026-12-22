@@ -23,8 +23,8 @@ pub(crate) mod worker_stats;
 
 use gpui::{
     ClickEvent, Context, Div, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, ParentElement, Role, Stateful, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder as _, px,
+    MouseDownEvent, MouseUpEvent, ParentElement, Role, Stateful, StatefulInteractiveElement,
+    Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use lattice_deck_model::{
     AppPickerTarget, ChromeInput, LinkMark, PlacementContent, SessionFrame, ShellFrame, ShellInput,
@@ -133,24 +133,15 @@ pub(crate) fn shell(frame: &ShellFrame, ui: &mut Ui) -> Stateful<Div> {
             ))
         });
     let shell_focus = ui.inputs.focus_handle(SHELL_SCOPE, ui.cx);
-    div()
+    let shell = div()
         .id(element_id(SHELL_SCOPE))
         .track_focus(&shell_focus)
         .flex()
         .flex_col()
         .size_full()
         .relative()
-        .bg(color::BG_0)
-        // Capture runs before every focused handler that matches chords.
-        .capture_key_down(ui.cx.listener(|view, event: &KeyDownEvent, window, cx| {
-            view.record_held_shift(window.modifiers().shift);
-            if view.record_key(&event.keystroke, window, cx) {
-                cx.stop_propagation();
-            }
-        }))
-        .on_key_down(ui.cx.listener(|view, event: &KeyDownEvent, window, cx| {
-            view.key_down_shell(event, window, cx);
-        }))
+        .bg(color::BG_0);
+    with_shell_input(shell, ui)
         .child(title_bar(frame.title_bar(), ui))
         .child(middle)
         .child(status_bar(frame.title_bar(), frame.status_bar(), ui))
@@ -164,6 +155,28 @@ pub(crate) fn shell(frame: &ShellFrame, ui: &mut Ui) -> Stateful<Div> {
             ui,
         ))
         .children(context_menu::overlay(ui))
+}
+
+/// Attaches the shell's key and pointer handlers.
+fn with_shell_input(shell: Stateful<Div>, ui: &mut Ui) -> Stateful<Div> {
+    shell
+        // Capture runs before every focused handler that matches chords.
+        .capture_key_down(ui.cx.listener(|view, event: &KeyDownEvent, window, cx| {
+            view.record_held_shift(window.modifiers().shift);
+            if view.record_key(&event.keystroke, window, cx) {
+                cx.stop_propagation();
+            }
+        }))
+        .on_key_down(ui.cx.listener(|view, event: &KeyDownEvent, window, cx| {
+            view.key_down_shell(event, window, cx);
+        }))
+        // Runs after the clicked button's own listener.
+        .on_mouse_up(
+            MouseButton::Left,
+            ui.cx.listener(|view, _: &MouseUpEvent, window, cx| {
+                view.end_abandoned_recording(window, cx);
+            }),
+        )
 }
 
 fn shell_center(frame: &ShellFrame, ui: &mut Ui) -> gpui::AnyElement {

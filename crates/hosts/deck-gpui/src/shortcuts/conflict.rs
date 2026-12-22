@@ -1,7 +1,7 @@
 //! The conflict table of `11-shortcuts.md`: the first matching row decides.
 
 use super::action::{Action, Platform};
-use super::bindings::{PANE_FOCUS, Shortcuts};
+use super::bindings::{PANE_FOCUS, Shortcuts, is_reserved};
 use super::chord::{Chord, Key, Mods, NamedKey};
 
 /// Why a chord cannot be bound.
@@ -37,7 +37,7 @@ impl Shortcuts {
         if let Some(holder) = self.holder(action, chord, platform) {
             return Verdict::Refused(Refusal::Held(holder));
         }
-        if !chord.mods.cmd && !is_default(chord) {
+        if !chord.mods.cmd && !is_default(chord) && !is_reserved(chord, platform) {
             return Verdict::Warning;
         }
         Verdict::Saved
@@ -87,7 +87,12 @@ pub(super) fn unbindable(action: Action, chord: Chord) -> Option<Refusal> {
                 | NamedKey::Right
         )
     );
-    if (typing && !(mods.ctrl || mods.alt || mods.cmd)) || (editing && mods == Mods::NONE) {
+    // `Shift+Tab` moves focus back, as `Tab` moves it on.
+    let back_tab = mods == Mods::SHIFT && chord.key == Key::Named(NamedKey::Tab);
+    if (typing && !(mods.ctrl || mods.alt || mods.cmd))
+        || (editing && mods == Mods::NONE)
+        || back_tab
+    {
         return Some(Refusal::Typing);
     }
     if mods == Mods::CTRL && matches!(chord.key, Key::Char('c' | 'd' | 'z')) {

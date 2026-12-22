@@ -187,7 +187,7 @@ fn terminal_chrome_chords_never_reach_the_viewer() {
     let _ = harness.drain();
     set_platform(&mut harness, false);
     harness.cx.simulate_keystrokes(
-        "cmd-k cmd-d cmd-shift-d cmd-w cmd-shift-w cmd-shift-enter ctrl-shift-b alt-left alt-right",
+        "cmd-k cmd-d cmd-shift-d cmd-w cmd-shift-w cmd-shift-enter ctrl-shift-d ctrl-shift-w ctrl-alt-shift-d ctrl-alt-shift-t ctrl-alt-shift-enter alt-left alt-right",
     );
     assert!(
         harness.drain().is_empty(),
