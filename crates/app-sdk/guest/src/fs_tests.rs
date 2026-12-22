@@ -222,6 +222,18 @@ impl RawFile for StaleReadFile {
     }
 }
 
+#[cfg(feature = "v1_4")]
+#[test]
+fn v1_4_fs_statvfs_and_usage_record_are_exposed() {
+    let usage = FsUsage {
+        total: 4096,
+        used: 1024,
+    };
+    assert_eq!(usage.total, 4096);
+    assert_eq!(usage.used, 1024);
+    let _ = statvfs;
+}
+
 #[test]
 fn async_file_discards_stale_pending_read_before_write_and_close() {
     let state = Rc::new(TestMutex::new(StaleState {

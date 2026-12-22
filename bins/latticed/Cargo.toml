@@ -28,6 +28,8 @@ tracing.workspace = true
 
 [dev-dependencies]
 lattice-app-package.workspace = true
+lattice-metrics.workspace = true
+lattice-stats-common.workspace = true
 lattice-deck-session.workspace = true
 lattice-sample-package.workspace = true
 lattice-sync-channel.workspace = true

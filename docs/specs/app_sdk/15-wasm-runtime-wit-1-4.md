@@ -1,18 +1,22 @@
 # WASM runtime WIT 1.4.0 additions
 
 Status: draft
-Owns: the additive `lattice:app@1.4.0` WIT world declarations, `timer-host` interface, and runner `tick` export.
+Owns: the additive `lattice:app@1.4.0` WIT world declarations, `fs-usage` record, `statvfs` filesystem call, `timer-host` interface, and runner `tick` export.
 
-Abstract: this child of [15-wasm-runtime-wit.md](15-wasm-runtime-wit.md) defines the additive 1.4.0 WIT declarations over [15-wasm-runtime-wit-1-3.md](15-wasm-runtime-wit-1-3.md). The 1.0.0 through 1.3.0 WIT snapshots stay byte-for-byte unchanged. [04-timer.md](04-timer.md) owns `timer-host` behavior and [15-wasm-runtime-async.md](15-wasm-runtime-async.md) owns `tick` execution rules.
+Abstract: this child of [15-wasm-runtime-wit.md](15-wasm-runtime-wit.md) defines the additive 1.4.0 WIT declarations over [15-wasm-runtime-wit-1-3.md](15-wasm-runtime-wit-1-3.md). The 1.0.0 through 1.3.0 WIT snapshots stay byte-for-byte unchanged. [04-fs-async.md](04-fs-async.md) owns `statvfs` behavior, [04-timer.md](04-timer.md) owns `timer-host` behavior, and [15-wasm-runtime-async.md](15-wasm-runtime-async.md) owns `tick` execution rules.
 
 ## WIT additions 1.4.0
 
-- WA-47: The `lattice:app@1.4.0` package is the 1.3.0 WIT text with the package version changed to `1.4.0`, `timer-error` added inside `interface types`, `interface timer-host` added, and world `runner` extended as shown.
+- WA-47: The `lattice:app@1.4.0` package is the 1.3.0 WIT text with the package version changed to `1.4.0`, `fs-usage` and `timer-error` added inside `interface types`, `statvfs` added inside `interface fs-async-host`, `interface timer-host` added, and world `runner` extended as shown.
 - WA-48: The 1.0.0 through 1.3.0 WIT snapshots stay byte-for-byte unchanged so existing package identifiers never change.
 
 ```wit
 // inside the existing interface types, add:
+record fs-usage { total: u64, used: u64 }
 enum timer-error { denied, invalid-duration, limit-reached }
+
+// inside the existing interface fs-async-host, extend its types use list and add:
+statvfs: async func(path: string) -> result<fs-usage, fs-error>;
 
 interface timer-host {
     use types.{timer-error};
@@ -46,6 +50,8 @@ world runner {
 - WA-54: A 1.4.0 component importing WASI, an unknown interface, or a capability interface its manifest does not grant fails instantiation fail-closed.
 - WA-55: A 1.4.0 runner without a `timer` manifest grant still fails instantiation if it imports `timer-host`.
 - WA-56: A 1.4.0 viewer compiles through the 1.4.0 package-version path on the async-capable engine and routes independently from 1.3.0 viewers.
+- WA-57: WIT order of `fs-usage` is `total`, `used`, and `statvfs` is the final `fs-async-host` function in the 1.4.0 package.
+- WA-58: The 1.4.0 `statvfs` import requires the manifest `fs` `statvfs` grant of PERM-17 of [15-wasm-runtime-capabilities.md](15-wasm-runtime-capabilities.md).
 
 ## Open questions
 - TBD: should a later 1.x version pass a structured tick context (sequence number and monotonic timestamp) to `tick`?

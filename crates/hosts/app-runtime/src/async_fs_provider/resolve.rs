@@ -11,7 +11,9 @@ use rustix::io::Errno;
 
 use super::meta::{file_type, is_dir, is_symlink, push_unique};
 pub(super) use super::meta::{is_denied, map_errno, map_io};
-use super::resolve_paths::{normalize_link_target, path_components, root_components};
+use super::resolve_paths::{
+    normalize_link_target, path_components, resolve_proc_self, root_components,
+};
 
 const MAX_SYMLINK_EXPANSIONS: usize = 40;
 
@@ -115,7 +117,7 @@ impl FsResolver {
     }
 
     pub(super) fn context(&self, scope: &FsScopePath) -> Result<CallContext, FsError> {
-        let root = scope.root().to_path_buf();
+        let root = resolve_proc_self(scope.root())?;
         if !root.is_absolute() {
             return Err(FsError::Denied);
         }
@@ -124,9 +126,6 @@ impl FsResolver {
             return Err(FsError::Denied);
         }
         let root_components = root_components(&root)?;
-        if root_components.is_empty() {
-            return Err(FsError::Denied);
-        }
         let root_fd = open_root_components(&root_components)?;
         let root_stat = fstat(&root_fd).map_err(map_errno)?;
         let kind = file_type(&root_stat);
@@ -347,7 +346,7 @@ fn open_anchored_dir(components: &[String]) -> Result<OwnedFd, FsError> {
 
 fn open_root_components(components: &[String]) -> Result<OwnedFd, FsError> {
     let Some((name, parents)) = components.split_last() else {
-        return Err(FsError::Denied);
+        return open_anchored_dir(&[]);
     };
     let parent = open_anchored_dir(parents)?;
     let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;

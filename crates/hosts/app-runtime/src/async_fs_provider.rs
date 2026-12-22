@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use lattice_wasm_engine::{AsyncFsFile, BoxFuture, FsScopePath, RawFsProvider};
-use lattice_wasm_runtime::{DirListing, FsEntry, FsError, OpenMode, RemoveMode};
+use lattice_wasm_runtime::{DirListing, FsEntry, FsError, FsUsage, OpenMode, RemoveMode};
 
 mod handle;
 mod meta;
@@ -99,5 +99,9 @@ impl RawFsProvider for TokioFsProvider {
 
     fn read_text(&self, scope: FsScopePath) -> BoxFuture<'_, Result<String, FsError>> {
         Box::pin(self.run(move |resolver| ops::read_text(resolver, &scope)))
+    }
+
+    fn statvfs(&self, scope: FsScopePath) -> BoxFuture<'_, Result<FsUsage, FsError>> {
+        Box::pin(self.run(move |resolver| ops::statvfs(resolver, &scope)))
     }
 }

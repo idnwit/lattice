@@ -1,4 +1,4 @@
-//! 1.3.0 async filesystem capability exposed through standard
+//! 1.3.0 and 1.4.0 async filesystem capability exposed through standard
 //! `futures::io` traits (`docs/specs/app_sdk/04-fs-async.md`).
 
 use std::future::Future;
@@ -10,9 +10,17 @@ use std::task::{Context, Poll};
 use futures::io::{AsyncRead, AsyncSeek, AsyncWrite};
 
 use crate::MAX_TRANSFER_CHUNK_BYTES;
+#[cfg(not(feature = "v1_4"))]
 use crate::abi::v1_3::runner_v1_3::lattice::app::fs_async_host as wit_fs;
+#[cfg(not(feature = "v1_4"))]
 pub use crate::abi::v1_3::runner_v1_3::lattice::app::types::{
     DirListing, Entry, EntryKind, FsError, OpenMode, RemoveMode, SeekWhence,
+};
+#[cfg(feature = "v1_4")]
+use crate::abi::v1_4::runner_v1_4::lattice::app::fs_async_host as wit_fs;
+#[cfg(feature = "v1_4")]
+pub use crate::abi::v1_4::runner_v1_4::lattice::app::types::{
+    DirListing, Entry, EntryKind, FsError, FsUsage, OpenMode, RemoveMode, SeekWhence,
 };
 
 type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
@@ -346,6 +354,16 @@ pub async fn write_file(
 /// The typed [`FsError`] returned by the host.
 pub async fn read_text(path: &str) -> Result<String, FsError> {
     wit_fs::read_text(path.to_owned()).await
+}
+
+/// Returns aggregate usage of the filesystem containing `path` (FS-69).
+///
+/// # Errors
+///
+/// The typed [`FsError`] returned by the host.
+#[cfg(feature = "v1_4")]
+pub async fn statvfs(path: &str) -> Result<FsUsage, FsError> {
+    wit_fs::statvfs(path.to_owned()).await
 }
 
 #[cfg(test)]

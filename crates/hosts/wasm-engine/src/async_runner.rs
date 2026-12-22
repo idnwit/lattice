@@ -143,7 +143,7 @@ impl AsyncRunnerGrants {
         self.timer
     }
 
-    /// Derives runner grants from manifest facts under WR-68 and PERM-26.
+    /// Derives runner grants from manifest facts under WR-68 and PERM-27.
     pub const fn from_manifest(
         api_major: u64,
         api_minor: u64,

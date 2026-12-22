@@ -8,8 +8,8 @@ use lattice_wasm_engine::{
     RawNetProvider,
 };
 use lattice_wasm_runtime::{
-    AccessMode, CapabilityResource, DirListing, FsEntry, FsError, NetError, NetRequired, NetTarget,
-    OpenMode, RemoveMode, SeekWhence, authorize_fs, authorize_net,
+    AccessMode, CapabilityResource, DirListing, FsEntry, FsError, FsUsage, NetError, NetRequired,
+    NetTarget, OpenMode, RemoveMode, SeekWhence, authorize_fs, authorize_net,
 };
 
 /// Permission-checking filesystem host wrapping a raw confined provider.
@@ -154,6 +154,14 @@ impl<P: RawFsProvider> AsyncFsHost for PolicyFsHost<P> {
         Box::pin(async move {
             let scope = scope?;
             self.inner.read_text(scope).await
+        })
+    }
+
+    fn statvfs(&self, path: String) -> BoxFuture<'_, Result<FsUsage, FsError>> {
+        let scope = self.scope(&path, AccessMode::Statvfs);
+        Box::pin(async move {
+            let scope = scope?;
+            self.inner.statvfs(scope).await
         })
     }
 }

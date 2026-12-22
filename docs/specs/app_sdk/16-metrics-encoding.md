@@ -88,6 +88,7 @@ The snapshot must fit `MAX_SNAPSHOT_BYTES` (1,048,512 bytes) of [../core/04-sync
 - MXE-11: The bound constants are code consts chosen to satisfy MXE-10.
 - MXE-12: `MX_MAX_CPUS` and `MX_MAX_MOUNTS` are below 16384, so each sequence length fits a 2-byte varint.
 - MXE-13: One patch is at most one sample plus `new_mounts`, which fits `MAX_FRAME_LEN` of [../core/03-rpc.md](../core/03-rpc.md).
+- MXE-15: A new mount appearing after `mounts` reached `MX_MAX_MOUNTS` sets `disks_truncated` on the sample and is skipped; the incarnation does not reset.
 
 Illustration only, not normative: 256 CPUs, 16 mounts, and 256-byte paths give 852,480 sample bytes plus 4,130 table bytes.
 
@@ -99,4 +100,4 @@ Illustration only, not normative: 256 CPUs, 16 mounts, and 256-byte paths give 8
 
 ## Open questions
 
-- TBD: what happens when a new mount appears after `mounts` reached `MX_MAX_MOUNTS`: set `disks_truncated`, or start a fresh incarnation?
+None.

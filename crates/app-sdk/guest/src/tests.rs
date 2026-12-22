@@ -719,4 +719,9 @@ fn async_capability_surface_is_exported() {
     let _ = crate::fs::OpenMode::Read;
     let _ = crate::fs::RemoveMode::Permanent;
     let _ = crate::fs::SeekWhence::Start;
+    #[cfg(feature = "v1_4")]
+    {
+        let _ = crate::fs::statvfs;
+        let _: Option<crate::fs::FsUsage> = None;
+    }
 }

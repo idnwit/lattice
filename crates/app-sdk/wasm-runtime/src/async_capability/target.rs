@@ -11,12 +11,13 @@ use crate::fs::validate_rel_path;
 use super::ResourceLevel;
 
 pub(super) fn is_canonical_absolute_path(path: &str) -> bool {
-    if !path.starts_with('/')
-        || path == "/"
-        || path.ends_with('/')
-        || path.len() > CAPABILITY_TARGET_MAX_BYTES
-        || path.contains('\0')
-    {
+    if !path.starts_with('/') || path.len() > CAPABILITY_TARGET_MAX_BYTES || path.contains('\0') {
+        return false;
+    }
+    if path == "/" {
+        return true;
+    }
+    if path.ends_with('/') {
         return false;
     }
     !path[1..]
@@ -58,6 +59,9 @@ fn canonicalize_project_fs_target(target: &str) -> Result<String, WasmRuntimeErr
 fn canonicalize_global_fs_target(target: &str) -> Result<String, WasmRuntimeError> {
     if !target.starts_with('/') {
         return Err(WasmRuntimeError::InvalidCapabilityResource);
+    }
+    if target == "/" {
+        return Ok("/".to_owned());
     }
     let trimmed = target.strip_suffix('/').unwrap_or(target);
     if trimmed.is_empty() || trimmed == "/" {

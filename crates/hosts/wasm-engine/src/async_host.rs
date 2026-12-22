@@ -8,8 +8,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use lattice_wasm_runtime::{
-    DirListing, FsEntry, FsError, NetError, NetTarget, OpenMode, RelPath, RemoveMode, SeekWhence,
-    TimerError, TimerGrant, TimerPort,
+    DirListing, FsEntry, FsError, FsUsage, NetError, NetTarget, OpenMode, RelPath, RemoveMode,
+    SeekWhence, TimerError, TimerGrant, TimerPort,
 };
 
 use crate::host::ProcessHost;
@@ -119,6 +119,8 @@ pub trait AsyncFsHost: Send + Sync {
     ) -> BoxFuture<'_, Result<String, FsError>>;
     /// Reads one file as UTF-8 text.
     fn read_text(&self, path: String) -> BoxFuture<'_, Result<String, FsError>>;
+    /// Returns aggregate filesystem usage for the path (FS-69).
+    fn statvfs(&self, path: String) -> BoxFuture<'_, Result<FsUsage, FsError>>;
 }
 
 /// Raw filesystem provider over already authorized, confined scope paths.
@@ -162,6 +164,8 @@ pub trait RawFsProvider: Send + Sync {
     ) -> BoxFuture<'_, Result<String, FsError>>;
     /// Reads one confined file as UTF-8 text.
     fn read_text(&self, scope: FsScopePath) -> BoxFuture<'_, Result<String, FsError>>;
+    /// Returns aggregate filesystem usage for one confined path (FS-69).
+    fn statvfs(&self, scope: FsScopePath) -> BoxFuture<'_, Result<FsUsage, FsError>>;
 }
 
 /// One open asynchronous outbound TCP stream.
@@ -281,6 +285,10 @@ impl AsyncFsHost for UnavailableAsyncFsHost {
     }
 
     fn read_text(&self, _path: String) -> BoxFuture<'_, Result<String, FsError>> {
+        Box::pin(async { Err(FsError::Denied) })
+    }
+
+    fn statvfs(&self, _path: String) -> BoxFuture<'_, Result<FsUsage, FsError>> {
         Box::pin(async { Err(FsError::Denied) })
     }
 }

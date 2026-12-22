@@ -1,9 +1,9 @@
 # Asynchronous filesystem capability
 
 Status: draft
-Owns: the 1.3.0 async `fs` capability surface: file handles, open modes, streaming reads and writes, seeking, metadata operations, atomic writes, etags, errors, and confinement.
+Owns: the 1.3.0 and 1.4.0 async `fs` capability surface: file handles, open modes, streaming reads and writes, seeking, metadata operations, filesystem usage, atomic writes, etags, errors, and confinement.
 
-Abstract: the `fs` capability exposes project-relative and manifest-declared global filesystem operations through typed async WIT calls and resource handles. The permission wrapper of [15-wasm-runtime-capabilities.md](15-wasm-runtime-capabilities.md) checks every operation. Confinement and denied objects follow [04-fs.md](04-fs.md) and [04-fs-roots.md](04-fs-roots.md).
+Abstract: the `fs` capability exposes project-relative and manifest-declared global filesystem operations through typed async WIT calls and resource handles. The permission wrapper of [15-wasm-runtime-capabilities.md](15-wasm-runtime-capabilities.md) checks every operation. Confinement and denied objects follow [04-fs.md](04-fs.md) and [04-fs-roots.md](04-fs-roots.md). Version 1.4.0 adds `statvfs` to the 1.3.0 surface.
 
 ## Surface
 | Method | Access | Behavior |
@@ -11,6 +11,7 @@ Abstract: the `fs` capability exposes project-relative and manifest-declared glo
 | `open(path, mode)` | mode | Returns a `file` handle for read, write, or read-write |
 | `read-dir(path)` | read | Returns sorted entries plus `truncated` |
 | `stat(path)` | read | Returns one metadata entry without following a terminal symlink |
+| `statvfs(path)` | statvfs | Returns the `fs-usage` record of the filesystem containing `path` |
 | `read-text(path)` | read | Returns UTF-8 text up to `TEXT_READ_MAX_BYTES` |
 | `mkdir(path, parents)` | write | Creates one directory or its missing parents |
 | `rename(from, to, overwrite)` | write | Renames one path |
@@ -20,6 +21,13 @@ Abstract: the `fs` capability exposes project-relative and manifest-declared glo
 | `file.write(bytes)` | write | Writes all bytes and returns the count |
 | `file.seek(offset, whence)` | mode | Seeks and returns the absolute offset |
 | `file.stat()` | read | Returns handle metadata |
+
+## Usage record
+
+| Field | Type | Meaning |
+|---|---|---|
+| `total` | `u64` | Filesystem size in bytes |
+| `used` | `u64` | Used bytes of the filesystem |
 
 - FS-39: A request path starting with `/` is global, and every other request path is project-relative per PERM-9.
 - FS-40: Open mode `read` requires an existing regular file, `write` creates or truncates, and `read-write` creates or opens without truncating; opening an existing FIFO, socket, device, or other non-regular path fails with `denied` without blocking, a directory fails with `io`, and `read-text` applies the same regular-file check.
@@ -51,6 +59,11 @@ Abstract: the `fs` capability exposes project-relative and manifest-declared glo
 - FS-66: Raw providers resolve paths with anchored directory-relative syscalls, and request and denied paths are checked component-wise so sibling string prefixes are not denied or authorized.
 - FS-67: A zero-length handle read validates access and the single in-flight handle slot before returning empty.
 - FS-68: A write-only handle seek during `query` fails with `denied` because write access is unavailable in that stage.
+- FS-69: `statvfs(path)` returns one `fs-usage` record for the filesystem containing the resolved path: `total` is `f_blocks × f_frsize` and `used` is `(f_blocks − f_bfree) × f_frsize`, computed by the host in bytes with checked arithmetic; overflow fails with `io`.
+- FS-70: `statvfs` requires a resource grant with access `statvfs` matching the path scope and prefix per [15-wasm-runtime-capabilities.md](15-wasm-runtime-capabilities.md); `read`, `write`, and `read-write` grants do not permit it.
+- FS-71: `statvfs` applies no regular-file check: any existing path, file, directory, or mount point, reports its containing filesystem; a missing path fails with `not-found` and an ungranted path with `denied`.
+- FS-72: `statvfs` returns only the aggregate usage record; no file content and no other metadata cross the boundary.
+- FS-73: A global scope root starting with `/proc/self` resolves to `/proc/<pid>` of the worker process on every call; authorization matches the requested `/proc/self` path, and FS-61 and FS-63 apply to the resolved root.
 
 | Error | Meaning |
 |---|---|

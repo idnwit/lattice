@@ -73,7 +73,7 @@ app crate
 - Version `lattice:app@1.1.0` additively exposes process host calls to granted built-in runners and settings/effects host calls to granted built-in viewers per WR-61 and WR-68 of [15-wasm-runtime.md](15-wasm-runtime.md); ungranted imports still fail instantiation.
 - Version `lattice:app@1.2.0` additively adds the runner-only read-only `fs-host` import under manifest-declared `fs-read` resources per WR-72 of [15-wasm-runtime.md](15-wasm-runtime.md).
 - Version `lattice:app@1.3.0` adds async-lifted runner exports and typed async `fs-async-host` and `net-host` imports under structured manifest resources per [15-wasm-runtime-wit-1-3.md](15-wasm-runtime-wit-1-3.md) and [15-wasm-runtime-capabilities.md](15-wasm-runtime-capabilities.md).
-- Version `lattice:app@1.4.0` additively adds `timer-host` and the periodic runner `tick` export per [15-wasm-runtime-wit-1-4.md](15-wasm-runtime-wit-1-4.md) and [04-timer.md](04-timer.md).
+- Version `lattice:app@1.4.0` additively adds `timer-host`, the periodic runner `tick` export, and `fs-async-host.statvfs` per [15-wasm-runtime-wit-1-4.md](15-wasm-runtime-wit-1-4.md), [04-timer.md](04-timer.md), and [04-fs-async.md](04-fs-async.md).
 - Ports, 1.4.0 `effects-host` declarations, and `app-state` fs scopes remain future contracts until an exact transport and version exists for them.
 
 ## Dependency rules

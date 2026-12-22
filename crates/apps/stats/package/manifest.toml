@@ -8,13 +8,15 @@ tick_interval_ms = 5000
 
 [[capabilities]]
 name = "timer"
-min_interval_ms = 1000
+min_interval_ms = 100
 max_active = 4
 
 [[capabilities]]
 name = "fs"
 resources = [
-  { level = "global", target = "/proc/stat", access = "read" },
-  { level = "global", target = "/proc/meminfo", access = "read" },
+  { level = "global", target = "/", access = "statvfs" },
   { level = "global", target = "/proc/loadavg", access = "read" },
+  { level = "global", target = "/proc/meminfo", access = "read" },
+  { level = "global", target = "/proc/self/mountinfo", access = "read" },
+  { level = "global", target = "/proc/stat", access = "read" },
 ]

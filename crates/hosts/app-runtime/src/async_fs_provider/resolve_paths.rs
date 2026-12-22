@@ -1,7 +1,7 @@
 //! Relative component splitting and symlink target normalization for confined
 //! filesystem resolution.
 
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use lattice_wasm_runtime::{FsError, RelPath};
 
@@ -69,4 +69,29 @@ pub(super) fn root_components(root: &Path) -> Result<Vec<String>, FsError> {
         }
     }
     Ok(parts)
+}
+
+/// Replaces a leading `/proc/self` of a scope root with this process's own
+/// `/proc/<pid>` directory (FS-73).
+///
+/// `/proc/self` is a kernel symlink naming only the calling process, so no
+/// filesystem user can redirect it. Every other symlink in a scope root stays
+/// refused per PERM-23.
+pub(super) fn resolve_proc_self(root: &Path) -> Result<PathBuf, FsError> {
+    let Ok(rest) = root.strip_prefix("/proc/self") else {
+        return Ok(root.to_path_buf());
+    };
+    let pid = std::fs::read_link("/proc/self").map_err(|_| FsError::Denied)?;
+    let numeric = pid
+        .to_str()
+        .is_some_and(|text| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()));
+    if !numeric {
+        return Err(FsError::Denied);
+    }
+    let own = Path::new("/proc").join(pid);
+    Ok(if rest.as_os_str().is_empty() {
+        own
+    } else {
+        own.join(rest)
+    })
 }

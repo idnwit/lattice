@@ -46,6 +46,10 @@ interface types {
     enum seek-whence { start, current, end }
     enum remove-mode { trash, permanent }
     enum net-error { denied, invalid-target, dns, connect-failed, closed, too-large, io }
+    record fs-usage {
+        total: u64,
+        used: u64,
+    }
     enum timer-error { denied, invalid-duration, limit-reached }
 }
 interface process-host {
@@ -70,7 +74,7 @@ interface fs-host {
     read-text: func(path: string) -> result<string, fs-error>;
 }
 interface fs-async-host {
-    use types.{entry, dir-listing, fs-error, open-mode, seek-whence, remove-mode};
+    use types.{entry, dir-listing, fs-usage, fs-error, open-mode, seek-whence, remove-mode};
     resource file {
         read: async func(max-bytes: u64) -> result<list<u8>, fs-error>;
         write: async func(bytes: list<u8>) -> result<u64, fs-error>;
@@ -85,6 +89,7 @@ interface fs-async-host {
     remove: async func(path: string, mode: remove-mode, if-match: option<string>) -> result<_, fs-error>;
     write-file: async func(path: string, bytes: list<u8>, if-match: option<string>) -> result<string, fs-error>;
     read-text: async func(path: string) -> result<string, fs-error>;
+    statvfs: async func(path: string) -> result<fs-usage, fs-error>;
 }
 interface net-host {
     use types.{net-error};

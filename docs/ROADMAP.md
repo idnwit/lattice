@@ -306,17 +306,17 @@ The v1 metric set is CPU per logical CPU, memory and swap, disk usage per mount,
 | R7.2 | Worker instance model | Worker-level activation and cardinality follow the app SDK contract |
 | R7.3 | Metrics capability | The worker exposes the specified metrics through a typed interface |
 | R7.4 | Metrics synchronization | Metrics replicate as typed sync state or versioned domain nodes |
-| R7.5 | Worker stats viewer | The deck renders current and historical worker metrics |
-| R7.6 | Degraded states | Missing, stale, and partial metrics are visible without silent failure |
+| R7.5 | Worker stats viewer | The deck renders current worker metrics; every disk mount is listed in an expandable disk section |
+| R7.6 | Degraded states | Missing, partial, and truncated metrics are visible without silent failure |
 
 Exit criteria:
 
 1. The user opens worker stats for a connected worker.
 2. Metrics update live without blocking other apps.
-3. Gaps and stale data are visible after a reconnect.
-4. Exact metric coverage matches the app spec.
+3. Missing and truncated readings are visible after a reconnect.
+4. Exact metric coverage matches the app spec, including every disk mount.
 
-Open spec questions that gate R7.3 and R7.5 live in the contract stack, including the ABI path from `/metrics` to the viewer.
+Open spec question that gates R7.3: the ABI path from `/metrics` to the viewer. The `statvfs` grant scope is settled in MX-49 and PERM-17 of [specs/app_sdk/15-wasm-runtime-capabilities.md](specs/app_sdk/15-wasm-runtime-capabilities.md).
 
 ## R8 — File manager app and remaining project operations
 

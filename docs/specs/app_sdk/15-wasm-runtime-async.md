@@ -20,6 +20,8 @@ Abstract: a 1.3.0 runner exposes the same export names as 1.2.0 with async-lifte
 | `state`, `state-delta` | denied | denied | denied | denied | denied | denied |
 | `idle` | denied | denied | denied | denied | denied | denied |
 
+- WR-99: Once no export is running, closing an instance waits at most `RUNNER_CLOSE_TIMEOUT` (1000 ms) for provider syscalls still in progress and then abandons them, so a syscall whose guest timeout already elapsed never blocks instance close or worker shutdown.
+- TBD: which deadline ends an export that awaits a stalled provider call without a guest timeout? Until then such an export blocks close and shutdown.
 - WR-97: Version 1.4.0 selects the async runner world of [15-wasm-runtime-wit-1-4.md](15-wasm-runtime-wit-1-4.md) and links `timer-host` per [04-timer.md](04-timer.md).
 - WR-98: A `tick` export runs serialized with all other exports under WR-75 and commits state changes under the same transaction rules as `intent`.
 

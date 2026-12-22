@@ -219,6 +219,30 @@ impl DirListing {
     }
 }
 
+/// Aggregate filesystem usage returned by `statvfs` (FS-69, WA-57).
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub struct FsUsage {
+    total: u64,
+    used: u64,
+}
+
+impl FsUsage {
+    /// Creates one usage record with total and used bytes.
+    pub const fn new(total: u64, used: u64) -> Self {
+        Self { total, used }
+    }
+
+    /// The filesystem size in bytes.
+    pub const fn total(self) -> u64 {
+        self.total
+    }
+
+    /// The used bytes of the filesystem.
+    pub const fn used(self) -> u64 {
+        self.used
+    }
+}
+
 /// Typed `fs-error` result of `fs-host` (WA-28, FS-16).
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FsError {
@@ -366,6 +390,13 @@ mod tests {
             DirListing::try_new(too_many, false),
             Err(WasmRuntimeError::InvalidFsEntry { what: "entries" })
         ));
+    }
+
+    #[test]
+    fn fs_69_fs_usage_exposes_total_and_used() {
+        let usage = FsUsage::new(4096, 1024);
+        assert_eq!(usage.total(), 4096);
+        assert_eq!(usage.used(), 1024);
     }
 
     #[test]

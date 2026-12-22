@@ -8,6 +8,7 @@
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use lattice_wasm_engine::{AsyncRunnerInstance, CompiledAsyncRunner, ProcessHost, WasmEngineError};
 use lattice_wasm_runtime::{ProcessEvent, TimerGrant, TimerPort};
@@ -15,6 +16,10 @@ use lattice_wasm_runtime::{ProcessEvent, TimerGrant, TimerPort};
 use crate::async_fs_provider::TokioFsProvider;
 use crate::async_net_provider::TokioNetProvider;
 use crate::async_policy::{PolicyFsHost, PolicyNetHost};
+
+/// `RUNNER_CLOSE_TIMEOUT`: longest wait for provider syscalls already in
+/// progress when an instance closes (WR-99).
+const RUNNER_CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 
 type Reply<T> = SyncSender<Result<T, WasmEngineError>>;
 
@@ -238,7 +243,14 @@ fn run(
     while let Ok(command) = commands.recv() {
         dispatch(&runtime, &mut instance, command);
     }
-    // Locals drop in reverse declaration order: instance first, runtime last.
+    // The instance must drop before the runtime that owns its store.
+    drop(instance);
+    close_runtime(runtime);
+}
+
+/// Dropping a runtime waits forever for a blocking syscall that never returns.
+fn close_runtime(runtime: tokio::runtime::Runtime) {
+    runtime.shutdown_timeout(RUNNER_CLOSE_TIMEOUT);
 }
 
 fn dispatch(
@@ -295,5 +307,34 @@ fn dispatch(
         Command::IsDead(reply) => {
             send_reply(reply, Ok(instance.is_dead()));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+
+    #[test]
+    fn close_abandons_a_stalled_provider_syscall_wr_99() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let (release, stalled) = sync_channel::<()>(0);
+        let (started_tx, started) = sync_channel(1);
+        drop(runtime.spawn_blocking(move || {
+            started_tx.send(()).expect("test waits for the start");
+            stalled.recv()
+        }));
+        started.recv().expect("blocking task started");
+        let closing = Instant::now();
+        close_runtime(runtime);
+        assert!(
+            closing.elapsed() < RUNNER_CLOSE_TIMEOUT * 10,
+            "case=close-is-bounded"
+        );
+        drop(release);
     }
 }

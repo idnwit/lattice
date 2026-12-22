@@ -199,16 +199,30 @@ fn validate_v1_4_capability(capability: &CapabilityDecl) -> Result<(), PackageEr
     if capability.timer_policy.is_some() {
         return Err(PackageError::InvalidCapability);
     }
-    validate_v1_3_capability(capability)
+    validate_resource_capability(capability, true)
 }
 
 fn validate_v1_3_capability(capability: &CapabilityDecl) -> Result<(), PackageError> {
+    validate_resource_capability(capability, false)
+}
+
+fn validate_resource_capability(
+    capability: &CapabilityDecl,
+    allow_statvfs: bool,
+) -> Result<(), PackageError> {
     let name = capability.name();
     if capability.timer_policy.is_some()
         || resources_empty_or_over(capability.resources())
         || !matches!(name, CAPABILITY_FS | CAPABILITY_NET)
     {
         return Err(PackageError::InvalidCapability);
+    }
+    let statvfs_granted = capability
+        .resources()
+        .iter()
+        .any(|resource| resource.access() == AccessMode::Statvfs);
+    if statvfs_granted && (!allow_statvfs || name != CAPABILITY_FS) {
+        return Err(PackageError::InvalidResource);
     }
     validate_capability_resources(name, capability.resources())
 }
@@ -246,9 +260,10 @@ fn validate_legacy_fs_read_resources(
 pub fn validate_capability_rules(capabilities: &[CapabilityDecl]) -> Result<(), PackageError> {
     for capability in capabilities {
         match capability.name() {
-            CAPABILITY_TIMER => validate_v1_4_capability(capability)?,
+            CAPABILITY_TIMER | CAPABILITY_FS | CAPABILITY_NET => {
+                validate_v1_4_capability(capability)?;
+            }
             CAPABILITY_FS_READ => validate_v1_2_capability(capability)?,
-            CAPABILITY_FS | CAPABILITY_NET => validate_v1_3_capability(capability)?,
             _ => return Err(PackageError::InvalidCapability),
         }
     }

@@ -44,6 +44,25 @@ fn authored_manifest_is_the_stats_spec_package() {
     assert_eq!(manifest.tick_interval_ms(), Some(5000));
     assert!(manifest.capabilities().iter().any(|c| c.name() == "timer"));
     assert!(manifest.capabilities().iter().any(|c| c.name() == "fs"));
+    let fs_capability = manifest
+        .capabilities()
+        .iter()
+        .find(|c| c.name() == "fs")
+        .expect("fs capability present");
+    assert!(
+        fs_capability.resources().iter().any(|r| {
+            r.level().as_str() == "global"
+                && r.target() == "/proc/self/mountinfo"
+                && r.access().as_str() == "read"
+        }),
+        "case=mountinfo-read"
+    );
+    assert!(
+        fs_capability.resources().iter().any(|r| {
+            r.level().as_str() == "global" && r.target() == "/" && r.access().as_str() == "statvfs"
+        }),
+        "case=root-statvfs"
+    );
 }
 
 #[test]
