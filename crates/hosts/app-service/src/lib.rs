@@ -2,6 +2,7 @@
 
 mod instance;
 mod intent;
+mod intent_stream;
 mod service;
 
 pub use instance::Entropy;

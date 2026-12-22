@@ -32,7 +32,7 @@ use lattice_package_cache::{MemoryStore, PackageCache};
 use lattice_reliable_contract::{CloseReason, ReliableConn};
 use lattice_reliable_memory::{MemoryConn, conn_pair};
 use lattice_reliable_quic::QuicConn;
-use lattice_rpc::{Incoming, MethodRouter, RpcConn};
+use lattice_rpc::{INTENT_CHANNEL_ID, Incoming, MethodRouter, RpcConn};
 use lattice_sync_state::encode_node;
 use lattice_wasm_engine::{EngineLimits, WasmEngine};
 use tokio::sync::mpsc;
@@ -368,6 +368,15 @@ where
                     self.tasks.push(Box::pin(async move {
                         // A failed dispatch resets that call only.
                         drop(methods.dispatch(call).await);
+                    }));
+                }
+                Poll::Ready(Some(Incoming::Channel(channel)))
+                    if channel.channel_id() == INTENT_CHANNEL_ID =>
+                {
+                    let served = self.runtime.accept_intents(channel);
+                    self.tasks.push(Box::pin(async move {
+                        // The deck observes the channel end.
+                        drop(served.await);
                     }));
                 }
                 Poll::Ready(Some(Incoming::Channel(channel))) => {

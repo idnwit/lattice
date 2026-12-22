@@ -9,7 +9,7 @@ use crate::start::Runtime;
 use lattice_link_contract::NodeId;
 use lattice_node::{Incoming, NodeConn, NodeConnIncoming, NodeHandle, NodeIncoming};
 use lattice_reliable_quic::{QuicConn, QuicRecvStream, QuicSendStream};
-use lattice_rpc::{Channel, MethodRouter, RpcConn};
+use lattice_rpc::{Channel, INTENT_CHANNEL_ID, MethodRouter, RpcConn};
 use std::rc::Rc;
 use std::time::Instant;
 use tokio::sync::mpsc;
@@ -127,8 +127,17 @@ impl Owner {
         });
     }
 
-    /// One sync channel: the runtime refuses any other channel id.
+    /// One intent or sync channel: the runtime refuses any other id.
     fn on_channel(&mut self, channel: SyncChannel) {
+        if channel.channel_id() == INTENT_CHANNEL_ID {
+            let served = self.runtime.accept_intents(channel);
+            tokio::task::spawn_local(async move {
+                if let Err(error) = served.await {
+                    tracing::debug!(code = error.code(), "intent channel ended");
+                }
+            });
+            return;
+        }
         match self.runtime.accept_sync(channel) {
             Ok(driver) => {
                 tokio::task::spawn_local(async move {

@@ -21,6 +21,9 @@ pub(crate) struct IntentRequest {
     pub(crate) payload: Bytes,
     /// Canonical response bytes, or `None` to reset the call.
     pub(crate) reply: oneshot::Sender<Option<Bytes>>,
+    /// From an intent channel: a full instance FIFO holds it instead of
+    /// resetting it (WH-116).
+    pub(crate) streamed: bool,
 }
 
 /// Registers the `app` unary prefix handler on `router`.
@@ -42,6 +45,7 @@ where
                 method: method.clone(),
                 payload,
                 reply,
+                streamed: false,
             };
             if sender.send(request).await.is_err() {
                 return Err(RpcError::UnknownMethod(method));

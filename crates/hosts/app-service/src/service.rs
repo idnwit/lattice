@@ -1,10 +1,11 @@
 //! The single-owner worker app service.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::future::Future;
 
 use lattice_app_host::AppHost;
 use lattice_reliable_contract::{ReliableRecvStream, ReliableSendStream};
-use lattice_rpc::{Channel, MethodRouter};
+use lattice_rpc::{Channel, MethodRouter, RpcError};
 use lattice_sync_channel::{OwnerChannel, OwnerPump, OwnerRouter, SyncChannelError};
 use lattice_wasm_runtime::{PROC_HOST_QUEUE_LEN, ProcessEvent, parse_app_intent_method};
 use tokio::sync::mpsc;
@@ -13,6 +14,7 @@ use crate::instance::{
     Entropy, INSTANCE_RPC_QUEUE_LEN, InstanceRequest, os_entropy, register_handlers, settle,
 };
 use crate::intent::{APP_INTENT_QUEUE_LEN, IntentRequest, register_handler};
+use crate::intent_stream;
 
 /// Work performed by one [`AppService::pump`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -46,8 +48,9 @@ enum WorkItem {
 /// sync channels.
 ///
 /// Intents and journal process events share one bounded per-instance FIFO
-/// (`PROC_HOST_QUEUE_LEN`). A full queue resets a new intent as unserved and
-/// pauses process journal reads (WH-54).
+/// (`PROC_HOST_QUEUE_LEN`). A full queue resets a new one-shot intent as
+/// unserved and pauses process journal reads (WH-54). Intent channel frames
+/// wait for a place instead (WH-115, WH-116).
 pub struct AppService {
     host: AppHost,
     router: OwnerRouter,
@@ -59,6 +62,9 @@ pub struct AppService {
     pending_instance: Option<InstanceRequest>,
     work: BTreeMap<String, VecDeque<WorkItem>>,
     work_ready: VecDeque<String>,
+    /// Channel intents waiting for a FIFO place, at most one channel window
+    /// each (WH-114, WH-116).
+    held: BTreeMap<String, VecDeque<IntentRequest>>,
     entropy: Entropy,
 }
 
@@ -87,6 +93,7 @@ impl AppService {
             pending_instance: None,
             work: BTreeMap::new(),
             work_ready: VecDeque::new(),
+            held: BTreeMap::new(),
             entropy,
         }
     }
@@ -131,6 +138,23 @@ impl AppService {
         self.router.accept_channel(self.host.owner_mut(), channel)
     }
 
+    /// Serves one inbound intent channel until the deck finishes it; run
+    /// the future on the caller's executor and keep pumping.
+    ///
+    /// # Errors
+    ///
+    /// The channel is not the intent channel, or it failed.
+    pub fn accept_intents<S, R>(
+        &self,
+        channel: Channel<S, R>,
+    ) -> impl Future<Output = Result<(), RpcError>> + use<S, R>
+    where
+        S: ReliableSendStream,
+        R: ReliableRecvStream,
+    {
+        intent_stream::serve(channel, self.sender.clone())
+    }
+
     /// Whether the per-instance queue for `iid` can accept one process event.
     pub fn can_accept_process_event(&self, iid: &str) -> bool {
         self.work
@@ -155,6 +179,10 @@ impl AppService {
         }
         self.work.retain(|_, queue| !queue.is_empty());
         self.work_ready.retain(|iid| self.work.contains_key(iid));
+        let held: Vec<String> = self.held.keys().cloned().collect();
+        for iid in held {
+            self.admit_held(&iid);
+        }
     }
 
     /// Routes owner outputs to sync channel queues without running new work.
@@ -203,6 +231,7 @@ impl AppService {
                 .ok()
                 .map(|parsed| parsed.iid.as_str().to_owned());
             match iid {
+                Some(iid) if request.streamed => self.admit_streamed(iid, request),
                 Some(iid) if self.can_accept_process_event(&iid) => {
                     self.push_work(iid, WorkItem::Intent(request));
                 }
@@ -211,6 +240,30 @@ impl AppService {
                     pump.intents = pump.intents.saturating_add(1);
                 }
             }
+        }
+    }
+
+    /// Queues a channel intent behind the ones already held for `iid`.
+    fn admit_streamed(&mut self, iid: String, request: IntentRequest) {
+        self.held.entry(iid.clone()).or_default().push_back(request);
+        self.admit_held(&iid);
+    }
+
+    /// Moves held channel intents into the FIFO while it holds under half of
+    /// its bound, leaving room for process events (WH-115).
+    fn admit_held(&mut self, iid: &str) {
+        while self
+            .work
+            .get(iid)
+            .is_none_or(|queue| queue.len() < PROC_HOST_QUEUE_LEN / 2)
+        {
+            let Some(request) = self.held.get_mut(iid).and_then(VecDeque::pop_front) else {
+                break;
+            };
+            self.push_work(iid.to_owned(), WorkItem::Intent(request));
+        }
+        if self.held.get(iid).is_some_and(VecDeque::is_empty) {
+            self.held.remove(iid);
         }
     }
 
@@ -247,6 +300,7 @@ impl AppService {
             } else {
                 self.work.remove(&iid);
             }
+            self.admit_held(&iid);
             if let Some(item) = item {
                 return Some((iid, item));
             }
