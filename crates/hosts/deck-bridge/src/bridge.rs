@@ -23,9 +23,9 @@ mod v1_1;
 /// this type deliberately does not open or drive RPC channels.
 pub struct DeckBridge {
     app_id: String,
-    iid: InstanceId,
+    pub(crate) iid: InstanceId,
     replica: Replica,
-    viewer_factory: Arc<dyn ViewerFactory>,
+    pub(crate) viewer_factory: Arc<dyn ViewerFactory>,
     viewer: Option<Box<dyn ViewerDriver>>,
     baseline: Option<ViewTree>,
     loaded_position: Option<ResumePoint>,

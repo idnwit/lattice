@@ -38,6 +38,9 @@ is needed, and sends returned app intents over RPC.
   values dispatched through the injected [`EffectDispatcher`] in call order
   (EF-25, EF-28). `UnavailableEffects` fails closed rather than reporting an
   unwired effect as `ok`; the deck binary supplies the local dispatcher.
+- [`EffectOrigin`] names the worker and instance behind an effect
+  (`DeckBridge::set_effect_origin`), so the dispatcher can drop a clipboard
+  write from an unfocused placement (EF-30).
 - `refresh_state` loads committed state when `(incarnation, watermark)`
   changes. It does not reload an unchanged position and does not retry a
   failed load of the identical position in a loop (WR-50).

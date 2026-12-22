@@ -8,7 +8,9 @@ mod viewer;
 
 pub use bridge::DeckBridge;
 pub use error::{DeckBridgeError, InputError, QueryResultError};
-pub use host::{DeckViewerHost, EffectDispatcher, HostedViewerFactory, UnavailableEffects};
+pub use host::{
+    DeckViewerHost, EffectDispatcher, EffectOrigin, HostedViewerFactory, UnavailableEffects,
+};
 pub use outcome::{AppIntent, AppQuery, RenderOutcome, StateRefresh, ViewerUnavailable};
 pub use viewer::{ViewerDriver, ViewerFactory};
 

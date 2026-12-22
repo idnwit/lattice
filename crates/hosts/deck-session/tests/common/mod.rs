@@ -15,7 +15,7 @@ use std::thread;
 use std::time::Duration;
 
 use lattice_app_package::{Manifest, Package, PackageId, SettingsSnapshot};
-use lattice_deck_bridge::{HostedViewerFactory, UnavailableEffects};
+use lattice_deck_bridge::{EffectDispatcher, HostedViewerFactory, UnavailableEffects};
 use lattice_deck_model::{
     DeckModel, LinkPath, LinkState, PlacementContent, ShellFrame, ShellInput, ShellSurface,
     ViewerInput, WorkerConfig, WorkerId,
@@ -99,6 +99,11 @@ pub(crate) fn no_deadline() -> FetchTimer {
 
 /// A compiler over the real engine.
 pub(crate) fn engine_compile() -> CompileViewer {
+    engine_compile_with(Arc::new(UnavailableEffects))
+}
+
+/// [`engine_compile`] with viewers whose effects go to `effects`.
+pub(crate) fn engine_compile_with(effects: Arc<dyn EffectDispatcher>) -> CompileViewer {
     let engine = WasmEngine::new(EngineLimits::default()).expect("engine");
     Arc::new(
         move |module: &[u8], manifest: &Manifest, built_in_trusted: bool| {
@@ -116,8 +121,7 @@ pub(crate) fn engine_compile() -> CompileViewer {
                 );
                 let viewer = engine.compile_viewer_v1_2(module, grants).ok()?;
                 let factory =
-                    HostedViewerFactory::new_v1_2(viewer, snapshot, Arc::new(UnavailableEffects))
-                        .ok()?;
+                    HostedViewerFactory::new_v1_2(viewer, snapshot, Arc::clone(&effects)).ok()?;
                 return Some(Arc::new(factory) as SendViewerFactory);
             }
             if manifest.uses_v1_1_layout() {
@@ -133,8 +137,7 @@ pub(crate) fn engine_compile() -> CompileViewer {
                 );
                 let viewer = engine.compile_viewer_v1_1(module, grants).ok()?;
                 let factory =
-                    HostedViewerFactory::new(viewer, snapshot, Arc::new(UnavailableEffects))
-                        .ok()?;
+                    HostedViewerFactory::new(viewer, snapshot, Arc::clone(&effects)).ok()?;
                 return Some(Arc::new(factory) as SendViewerFactory);
             }
             let viewer = engine.compile_viewer(module).ok()?;
