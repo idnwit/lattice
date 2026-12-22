@@ -11,7 +11,10 @@ use lattice_workspace::InstanceId;
 use super::DeckSession;
 use crate::error::{InputOutcome, SessionInputError};
 use crate::intent_channel::open_intent_channel;
-use crate::queue::{INTENT_QUEUE_FULL, intent_label};
+use crate::queue::{DECK_CHANNEL_STREAMS_MAX, INTENT_QUEUE_FULL, intent_label};
+
+/// The `/instances`, `/workspace`, and `/projects` subscriptions.
+const PLATFORM_STREAMS: usize = 3;
 
 impl<C> DeckSession<C>
 where
@@ -26,6 +29,7 @@ where
         let record = decode_event(bytes)
             .map_err(|error| self.refuse(model, iid, "", InputError::InvalidEvent(error), None))?;
         let class_token = record.event.class_token();
+        let room = self.has_stream_room();
         let Some(slot) = self.instances.get_mut(iid) else {
             let detached = InputError::ViewerUnavailable(
                 lattice_deck_bridge::ViewerUnavailable::ViewerNotReady,
@@ -40,7 +44,7 @@ where
         };
         let (mut queued, mut refused) = (0, 0);
         for intent in intents {
-            let open = || open_intent_channel(RpcConn::new(self.rpc.conn().clone()));
+            let open = || room.then(|| open_intent_channel(RpcConn::new(self.rpc.conn().clone())));
             match slot.queue.push(intent, open) {
                 Ok(task) => {
                     queued += 1;
@@ -59,6 +63,14 @@ where
             }
         }
         Ok(InputOutcome::Viewer { queued, refused })
+    }
+
+    /// Whether one more channel stays within the stream budget (WH-121):
+    /// opening one past the transport's limit would wait without a word.
+    fn has_stream_room(&self) -> bool {
+        let intents = self.instances.values();
+        let intents = intents.filter(|slot| slot.queue.has_channel()).count();
+        PLATFORM_STREAMS + self.instances.len() + intents < DECK_CHANNEL_STREAMS_MAX
     }
 
     fn refuse(

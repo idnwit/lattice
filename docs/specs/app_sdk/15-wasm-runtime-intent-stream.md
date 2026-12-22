@@ -35,9 +35,11 @@ sequenceDiagram
 |---|---|---|
 | `DECK_INTENT_PENDING_LEN` | max unanswered intents of one attachment, unsent ones included | code const |
 | `DECK_INTENT_PENDING_BYTES` | max method plus payload bytes of those intents, at least one maximum intent | code const |
+| `DECK_CHANNEL_STREAMS_MAX` | channel streams of one connection, subscriptions included, at which no intent channel opens | 112 |
 
 - WH-47: Unanswered intents of one attachment never exceed either bound.
 - WH-48: An intent that would exceed a bound is refused and never sent, and the UI layer reports the refusal.
+- WH-121: At `DECK_CHANNEL_STREAMS_MAX` the deck refuses the intent under WH-48, because an open past `MAX_STREAMS` of [../core/02-reliable.md](../core/02-reliable.md) waits without an error.
 - WH-49: The deck never retries a refused, reset, or failed intent.
 - WH-50: Dropping a viewer attachment discards its unwritten intents and finishes the send direction.
 - WH-111: A channel that ends or loses its connection discards unwritten intents unsent.

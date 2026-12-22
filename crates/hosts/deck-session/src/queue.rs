@@ -19,6 +19,10 @@ pub const DECK_INTENT_PENDING_BYTES: usize = 1 << 20;
 // One largest intent, with its method, always fits an empty attachment.
 const _: () = assert!(DECK_INTENT_PENDING_BYTES >= 2 * lattice_wasm_runtime::MAX_INTENT_BYTES);
 
+/// Channel streams one connection may hold before a new intent channel is
+/// refused (WH-121): 112 of the transport's 128, leaving room for calls.
+pub const DECK_CHANNEL_STREAMS_MAX: usize = 112;
+
 /// Notice code of an intent answered with `IntentResult::error` (FB-24).
 pub const INTENT_APP_ERROR: &str = "intent.app_error";
 
@@ -75,13 +79,19 @@ pub(crate) struct IntentQueue {
 }
 
 impl IntentQueue {
+    /// Whether a live channel holds a stream of the connection.
+    pub(crate) fn has_channel(&self) -> bool {
+        self.link.as_ref().is_some_and(|link| !link.is_closed())
+    }
+
     /// Hands one intent to the channel without waiting for earlier answers,
     /// or gives it back at a bound (WH-48). `open` supplies the channel when
-    /// none is live; the returned task drives a new one.
+    /// none is live, or `None` when no stream is left for one (WH-121); the
+    /// returned task drives a new one.
     pub(crate) fn push(
         &mut self,
         intent: AppIntent,
-        open: impl FnOnce() -> (IntentLink, DeckTask),
+        open: impl FnOnce() -> Option<(IntentLink, DeckTask)>,
     ) -> Result<Option<DeckTask>, AppIntent> {
         self.collect(&mut Context::from_waker(Waker::noop()));
         let bytes = intent.method().len() + intent.payload().len();
@@ -94,11 +104,16 @@ impl IntentQueue {
             self.lose_link();
         }
         let mut task = None;
-        let link = self.link.get_or_insert_with(|| {
-            let (link, driver) = open();
+        if self.link.is_none() {
+            let Some((link, driver)) = open() else {
+                return Err(intent);
+            };
+            self.link = Some(link);
             task = Some(driver);
-            link
-        });
+        }
+        let Some(link) = self.link.as_ref() else {
+            return Err(intent);
+        };
         link.send(IntentFrame::new(
             intent.method().to_owned(),
             intent.payload().to_vec(),

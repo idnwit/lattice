@@ -21,8 +21,8 @@ use lattice_deck_model::{
     LinkState, NoticeKind, PlacementContent, ProjectTree, ProjectTreeRow, WorkerConfig, WorkerId,
 };
 use lattice_deck_session::{
-    DECK_INTENT_PENDING_BYTES, DECK_INTENT_PENDING_LEN, INTENT_APP_ERROR, INTENT_QUEUE_FULL,
-    INTENT_RESET, InputOutcome,
+    DECK_CHANNEL_STREAMS_MAX, DECK_INTENT_PENDING_BYTES, DECK_INTENT_PENDING_LEN, INTENT_APP_ERROR,
+    INTENT_QUEUE_FULL, INTENT_RESET, InputOutcome,
 };
 use lattice_demo_common::{KEY_INCREMENT, KEY_NOTE_INPUT};
 use lattice_demo_package::{APP_ID, demo_registry};
@@ -622,6 +622,49 @@ fn the_pending_bound_is_refused_with_a_notice_wh_47_wh_48() {
         .input(press("demo.no-such-key"))
         .expect_err("absent key");
     assert_eq!(absent.code(), "deck.input_absent_target", "case=route-code");
+}
+
+/// The fixture instance beside `others` live instances that each hold a
+/// viewer, and so a state channel, without a placement (ID-14).
+fn crowded(others: usize) -> Node {
+    let mut extension = record(APP_ID, "running");
+    if let Node::Object(object) = &mut extension {
+        let points = Node::List(vec![Node::string("slot")]);
+        object.fields.insert("extension_points".to_owned(), points);
+    }
+    let ids: Vec<String> = (1..=others).map(|n| format!("{n:032x}")).collect();
+    let mut records = vec![(IID, record(APP_ID, "running"))];
+    records.extend(ids.iter().map(|id| (id.as_str(), extension.clone())));
+    directory(&records)
+}
+
+#[test]
+fn a_full_stream_budget_refuses_intents_instead_of_queueing_wh_121() {
+    // Three platform streams and one state stream per instance fill it.
+    let others = DECK_CHANNEL_STREAMS_MAX - 4;
+    let mut world = World::new(crowded(others));
+    world.shown("Count: 0");
+    world.settle();
+    let got = world.deck.input(press(KEY_INCREMENT)).expect("handled");
+    let refused = InputOutcome::Viewer {
+        queued: 0,
+        refused: 1,
+    };
+    assert_eq!(got, refused, "case=no-stream-left");
+    let notice = notice_of(&world.deck).expect("refusal notice");
+    let want = NoticeKind::Refused {
+        code: INTENT_QUEUE_FULL,
+    };
+    assert_eq!(notice.kind(), want, "case=code");
+    // One instance fewer leaves a stream for the channel.
+    world.worker.set_directory(crowded(others - 1));
+    world.settle();
+    let got = world.deck.input(press(KEY_INCREMENT)).expect("handled");
+    let sent = InputOutcome::Viewer {
+        queued: 1,
+        refused: 0,
+    };
+    assert_eq!(got, sent, "case=room-again");
 }
 
 #[test]
