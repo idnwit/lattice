@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 gpui = { version = "=0.3.0", default-features = false }
+icu_normalizer.workspace = true
 lattice-deck-model.workspace = true
 lattice-input-events.workspace = true
 lattice-view-tree.workspace = true

@@ -69,21 +69,25 @@ fn only_plain_printable_keystrokes_carry_text() {
 }
 
 #[test]
-fn a_keysym_name_gives_its_key_only_when_it_tells_it() {
+fn a_composed_character_gives_its_key_only_when_it_tells_it() {
     let cases = [
-        ("cacute", Some("c")),
-        ("Cacute", Some("c")),
-        ("ccedilla", Some("c")),
-        ("ohorn", Some("o")),
-        ("c", Some("c")),
-        ("space", Some("space")),
-        ("apostrophe", None),
-        ("acute", None),
-        ("grave", None),
-        ("Greek_alpha", None),
-        ("sterling", None),
+        ("U0107", "\u{107}", Some("c")),
+        ("U0106", "\u{106}", Some("c")),
+        ("cacute", "\u{107}", Some("c")),
+        ("ccedilla", "\u{e7}", Some("c")),
+        ("U1EA5", "\u{1ea5}", Some("a")),
+        ("c", "\u{e7}", Some("c")),
+        ("space", " ", Some("space")),
+        ("apostrophe", "'", Some("space")),
+        ("quotedbl", "\"", Some("space")),
+        ("grave", "`", None),
+        ("acute", "\u{b4}", None),
+        ("Greek_alpha", "\u{3b1}", None),
+        ("dstroke", "\u{111}", None),
+        ("sterling", "\u{a3}", None),
     ];
-    for (name, want) in cases {
-        assert_eq!(composed_base(name).as_deref(), want, "case={name}");
+    for (name, composed, want) in cases {
+        let base = composed_base(name, composed);
+        assert_eq!(base.as_deref(), want, "case={name}");
     }
 }

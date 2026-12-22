@@ -472,17 +472,65 @@ fn the_release_of_an_earlier_key_sends_no_chord() {
     assert_eq!(harness.drain(), [chord("c", false, true)]);
 }
 
-/// Only the composed keysym is named, so a chord that does not name its key
-/// is dropped rather than guessed.
+/// Recorded on X11 (`us` `intl`): the compose table names many letters by
+/// code point, so only the composed character tells the key.
+#[test]
+fn a_composed_chord_named_by_code_point_acts_as_its_letter() {
+    let cases = [
+        (
+            "U0107",
+            "\u{107}",
+            Modifiers::control(),
+            chord("c", true, false),
+        ),
+        (
+            "U017A",
+            "\u{17a}",
+            Modifiers::control(),
+            chord("z", true, false),
+        ),
+        (
+            "U017A",
+            "\u{17a}",
+            Modifiers::alt(),
+            chord("z", false, true),
+        ),
+    ];
+    for (name, text, modifiers, want) in cases {
+        let mut harness = terminal();
+        compose_dead_acute(&mut harness);
+        up(&mut harness, stroke(Modifiers::none(), "'", None));
+        down(&mut harness, composed(modifiers, name, text), false);
+        up(&mut harness, stroke(Modifiers::none(), "c", Some("c")));
+        assert_eq!(harness.drain(), [want], "case={name}");
+    }
+}
+
+/// Only `Space` composes an apostrophe or a quotation mark.
+#[test]
+fn a_space_chord_that_composed_with_a_dead_key_is_sent() {
+    for (name, text) in [("apostrophe", "'"), ("quotedbl", "\"")] {
+        let mut harness = terminal();
+        compose_dead_acute(&mut harness);
+        down(
+            &mut harness,
+            composed(Modifiers::control(), name, text),
+            false,
+        );
+        assert_eq!(harness.drain(), [chord(" ", true, false)], "case={name}");
+    }
+}
+
+/// A grave accent is composed by `Space` and by the dead key typed twice, so
+/// the chord is dropped rather than guessed.
 #[test]
 fn a_composed_chord_that_names_no_key_is_dropped() {
     let mut harness = terminal();
     compose_dead_acute(&mut harness);
-    let press = composed(Modifiers::control(), "apostrophe", "'");
-    down(&mut harness, press, false);
-    up(
+    down(
         &mut harness,
-        stroke(Modifiers::control(), "space", Some(" ")),
+        composed(Modifiers::control(), "grave", "`"),
+        false,
     );
     assert_eq!(marked(&mut harness), None);
     assert_eq!(harness.drain(), []);

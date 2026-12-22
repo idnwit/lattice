@@ -62,10 +62,10 @@ impl DeckView {
         self.ime.composing = None;
         cx.notify();
         // Text on a chord can be what xkb composed, and `key` then names that.
-        if keystroke.key_char.is_none() {
+        let Some(composed) = &keystroke.key_char else {
             return false;
-        }
-        match composed_base(&keystroke.key) {
+        };
+        match composed_base(&keystroke.key, composed) {
             Some(base) if base == keystroke.key => false,
             Some(base) => {
                 press_as(modifiers, base, window, cx);

@@ -105,6 +105,7 @@ postcard = "1"
 wit-bindgen = "=0.63.0"
 futures = { version = "0.3", default-features = false, features = ["std"] }
 proptest = "1"
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 vte = { version = "=0.15.0", default-features = false }
 toml = "0.8"
 clap = { version = "4", features = ["derive"] }

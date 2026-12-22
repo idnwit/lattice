@@ -1,6 +1,7 @@
 //! Pure input-method text handling of `docs/specs/ui/13-input-methods.md`:
 //! the composing text and how committed text becomes keys or draft text.
 
+use icu_normalizer::DecomposingNormalizerBorrowed;
 use std::ops::Range;
 
 use gpui::Keystroke;
@@ -145,40 +146,29 @@ pub(crate) fn text_key(keystroke: &Keystroke) -> Option<&str> {
         .filter(|text| !text.is_empty() && !text.chars().any(char::is_control))
 }
 
-/// Accents an xkb keysym name can carry after its letter, as in `cacute`.
-const KEYSYM_ACCENTS: &[&str] = &[
-    "abovedot",
-    "acute",
-    "bar",
-    "belowdot",
-    "breve",
-    "caron",
-    "cedilla",
-    "circumflex",
-    "diaeresis",
-    "doubleacute",
-    "grave",
-    "hook",
-    "horn",
-    "macron",
-    "ogonek",
-    "ring",
-    "slash",
-    "stroke",
-    "tilde",
-];
-
-/// The key behind a chord whose `name` may be the keysym a dead key composed,
-/// or `None` when the name does not tell which key was pressed (IME-24).
-pub(crate) fn composed_base(name: &str) -> Option<String> {
+/// The key behind a chord that may have composed with a dead key into
+/// `composed`, which the platform names `name`; `None` when neither tells which
+/// key was pressed (IME-24).
+///
+/// xkb names many composed letters by code point only (`U0107`), so the letter
+/// comes from the canonical decomposition of the composed character.
+pub(crate) fn composed_base(name: &str, composed: &str) -> Option<String> {
     if name == "space" || name.chars().count() == 1 {
         return Some(name.to_owned());
     }
-    let mut chars = name.chars();
-    let letter = chars.next().filter(char::is_ascii_alphabetic)?;
-    KEYSYM_ACCENTS
-        .contains(&chars.as_str())
-        .then(|| letter.to_ascii_lowercase().to_string())
+    // In the compose table only `Space` composes these from a dead key.
+    if matches!(composed, "'" | "\"") {
+        return Some("space".to_owned());
+    }
+    if composed.chars().count() != 1 {
+        return None;
+    }
+    let decomposed = DecomposingNormalizerBorrowed::new_nfd().normalize(composed);
+    let letter = decomposed
+        .chars()
+        .next()
+        .filter(char::is_ascii_alphabetic)?;
+    Some(letter.to_ascii_lowercase().to_string())
 }
 
 #[cfg(test)]
