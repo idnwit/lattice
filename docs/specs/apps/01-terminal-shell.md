@@ -23,7 +23,7 @@ flowchart LR
 | Spawn | one template `name = "shell"`, `argv = ["$SHELL", "-l"]`, `env = []` per [../app_sdk/03-process.md](../app_sdk/03-process.md) and PR-41 |
 | Params | `cwd`, `cols`, `rows`; v1 uses empty params and 80 × 24 |
 | Visual state | `screen`, a [01-terminal-gridscreen.md](01-terminal-gridscreen.md) domain node |
-| Metadata state | `title`, `mouse_mode`, `scrollback_meta` |
+| Metadata state | `title`, `mouse_mode`, `alternate_screen`, `wrapped_rows`, `clipboard_seq`, `scrollback_meta` |
 | Errors | `no_shell`, `bad_size`, `bad_epoch`, `bad_request` |
 
 1. The shell starts in the project root per PR-10 of [../app_sdk/03-process.md](../app_sdk/03-process.md).
@@ -38,8 +38,8 @@ flowchart LR
 ## State tree
 The instance state stream is `/instances/<iid>/state` with `hello.schema_version` 1 per [../app_sdk/11-instance-directory.md](../app_sdk/11-instance-directory.md) and [../core/04-sync-state.md](../core/04-sync-state.md).
 
-1. The root is a primitive object node with type name exactly `terminal_state` and exactly four required fields.
-2. All four fields are required, no optional fields exist in schema version 1, and clearing a field is corruption.
+1. The root is a primitive object node with type name exactly `terminal_state` and exactly seven required fields.
+2. No optional fields exist in schema version 1, and clearing a field is corruption.
 3. The schema-version-1 registry registers object schemas `terminal_state` and `terminal_scrollback_meta` plus one whole-tree validator.
 
 | Field | Type | Meaning |
@@ -47,9 +47,12 @@ The instance state stream is `/instances/<iid>/state` with `hello.schema_version
 | `screen` | domain `dev.lattice.terminal.grid_screen` version `2` | Visible screen per [01-terminal-gridscreen.md](01-terminal-gridscreen.md) |
 | `title` | string | Window title set by the shell or a program |
 | `mouse_mode` | string | One of `none`, `press`, `press_release`, `button_motion`, `any_motion` |
+| `alternate_screen` | bool | Whether the alternate screen is shown |
+| `wrapped_rows` | string | One `0` or `1` per screen row; `1` marks a row that auto-wrapped into the next |
+| `clipboard_seq` | number | Count of accepted clipboard writes per [01-terminal-viewport.md](01-terminal-viewport.md) |
 | `scrollback_meta` | object `terminal_scrollback_meta` | Required integer fields `epoch`, `oldest_seq`, `next_seq` |
 
-4. Each `scrollback_meta` field is a finite integer-valued number in `0..=9,007,199,254,740,991`, with `oldest_seq <= next_seq`.
+4. `clipboard_seq` and each `scrollback_meta` field are finite integer-valued numbers in `0..=9,007,199,254,740,991`, with `oldest_seq <= next_seq`.
 5. The validator rejects wrong types or names, missing or unknown fields, invalid domain versions, out-of-vocabulary values, and invalid title or metadata ranges.
 6. The runner strips U+0000–U+001F, U+007F, and U+0080–U+009F from `title` before publish.
 7. The runner truncates `title` to the longest UTF-8 prefix of at most `MAX_TITLE_BYTES` without splitting a scalar.
@@ -85,17 +88,16 @@ Input intents are semantic, and the runner encodes them into PTY bytes using cur
 | `paste` | `TermPasteRequest` | `IntentResult` | Sanitizes text and wraps in bracketed-paste markers when that mode is active |
 | `mouse` | `TermMouseRequest` | `IntentResult` | Encodes using the active mouse mode and encoding |
 | `resize` | `TermResizeRequest` | `IntentResult` | Resizes emulator and PTY, and the next changed screen patch is `replace` |
-| `scrollback_before` | `ScrollbackBeforeRequest` | `ScrollbackPage` query result | One older scrollback page; see [01-terminal-shell-rpc.md](01-terminal-shell-rpc.md) |
+| `scrollback_before` | `ScrollbackBeforeRequest` | `ScrollbackPage` query result | One older scrollback page |
+| `clipboard_text` | `ClipboardTextRequest` | `ClipboardTextResult` query result | Text of the latest accepted clipboard write |
 
 1. Echo and other output return as screen patches, and the viewer never predicts them.
-2. The viewer uses `mouse_mode` to choose local selection or terminal mouse input, and mouse reporting is active only when the mode is not `none`.
-3. Mouse input received while `mouse_mode` is `none` is ignored.
+2. The viewer routes pointer input, scrolls, selects, and copies per [01-terminal-viewport.md](01-terminal-viewport.md).
+3. The runner ignores a `mouse` action while `mouse_mode` is `none`.
 4. `key`, `paste`, `mouse`, and `resize` are WH-17 intents returning `IntentResult`; effective resize size is observable in committed `screen.size`.
-5. `scrollback_before` is a read-only app query whose result is not `IntentResult`; [01-terminal-shell-rpc.md](01-terminal-shell-rpc.md) owns its response schema and dependency.
-6. Actions after shell exit fail with `no_shell` and change no state.
-7. A resize of zero or above the grid bound fails with `bad_size` and changes nothing.
-8. Paste is initiated by the deck paste chord reading the deck clipboard; copy selection is deferred beyond R9.
-9. An unknown or malformed action payload returns `bad_request` with no state change.
+5. Actions after shell exit fail with `no_shell` and change no state.
+6. A resize of zero or above the grid bound fails with `bad_size` and changes nothing.
+7. An unknown or malformed action payload returns `bad_request` with no state change.
 
 ## Finish and recovery
 
@@ -112,9 +114,7 @@ Input intents are semantic, and the runner encodes them into PTY bytes using cur
 ## Settings
 
 1. One key: `dev.lattice.terminal.font_size`, int, 8–32, default 13, per [../app_sdk/07-settings.md](../app_sdk/07-settings.md).
-2. R9 adds no settings screen and no deck-local override writer, so the viewer resolves font size to schema default 13; any future override replaces the default instead of adding to it.
-3. R9 writes no deck-local override, so the viewer supplies schema default 13 as the `font_size` property of the terminal view widget of [../app_sdk/01-view-tree-v1.md](../app_sdk/01-view-tree-v1.md).
+2. No override writer exists yet, so the viewer supplies schema default 13 as the `font_size` property of its view widget of [../app_sdk/01-view-tree-terminal-view.md](../app_sdk/01-view-tree-terminal-view.md).
 
 ## Open questions
-
-- TBD: what copy-selection interaction and clipboard limits apply when copy selection lands after R9?
+- None in version 1.

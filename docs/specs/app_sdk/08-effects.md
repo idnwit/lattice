@@ -27,15 +27,15 @@ flowchart LR
 - EF-25: A granted 1.1.0 viewer imports `effects-host.effect(method: string, payload: list<u8>) -> result<_, string>`, accepts only the methods and payloads above, returns `ok` for an accepted invocation, and returns an error string without effect for an unknown method or malformed payload.
 - EF-26: Effect payload bytes encode as canonical postcard per RPC-35 of [../core/03-rpc.md](../core/03-rpc.md) and are at most `MAX_EFFECT_PAYLOAD_BYTES`; an over-bound payload returns an error with no effect.
 - EF-27: The deck grants the effects interface only to built-in trusted packages at `api` `1.1.0` through `1.3.0`, and requires explicit `1.4.0` manifest capability declarations starting in `1.4.0` per WR-68 of [15-wasm-runtime.md](15-wasm-runtime.md); ungranted or `1.0.0` imports fail instantiation per WR-19 and WA-22.
-- EF-28: The host dispatches accepted effect calls in call order without returning OS outcomes, and a viewer calls effects only from `handle`; `render` invokes no effect per WR-62.
-- EF-29: In R9 the deck paste chord reads the deck clipboard and sends a terminal paste intent, and terminal copy selection is deferred until after R9.
+- EF-28: The host dispatches accepted effect calls in call order without returning OS outcomes, and a viewer calls effects only from `handle` and `query-result`; `render` invokes no effect per WR-62.
+- EF-29: The deck paste chord reads the deck clipboard and sends a terminal paste intent.
 
 ## Clipboard
 - EF-8: Clipboard contents never go to the worker as platform behavior.
 - EF-9: No clipboard read effect exists in R9; deck paste reads the clipboard through the product chord, not an app effect.
 - EF-10: Continuous read access would expose every copied item, so any future read is one-shot and explicit.
 - EF-11: Apps must not copy machine credentials or service tokens to the clipboard beyond explicit user intent.
-- EF-30: R9 exposes `write_clipboard` once the 1.1.0 host-call ABI exists, while terminal copy selection remains deferred.
+- EF-30: The deck host drops a `write_clipboard` call from an instance whose placement is not focused.
 
 ## Notifications
 - EF-12: Notifications are device-local effects, not synchronized state.
@@ -75,5 +75,4 @@ flowchart LR
 - TBD: which URI schemes may `open` accept, and how are dangerous schemes refused?
 - TBD: how does a project-relative path resolve when the project root is not mounted on the viewing deck?
 - TBD: how does a runner event reach decks that do not view the instance?
-- TBD: when does terminal copy selection invoke `write_clipboard`, and what selection boundaries apply?
 - TBD: what exact `1.4.0` capability resource syntax declares `effects-host` methods (`write_clipboard`, `notify`, `open`)?
