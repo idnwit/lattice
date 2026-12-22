@@ -205,11 +205,20 @@ impl TerminalState {
 
     /// Converts departing rows and appends them to the main-screen scrollback.
     pub(crate) fn append_scrollback(&mut self, rows: Vec<Line>) -> Result<(), EmulatorError> {
+        self.settle_history();
         for line in rows {
             let row = row_from_cells(&line).map_err(EmulatorError::from)?;
-            self.scrollback.push(row, line.wrapped);
+            self.scrollback.push(row, line.wrap_width);
         }
         Ok(())
+    }
+
+    /// Ends the wrap of the newest history row when the main screen's first
+    /// row lost its start (TV-49).
+    pub(crate) fn settle_history(&mut self) {
+        if std::mem::take(&mut self.main.history_unwrapped) {
+            self.scrollback.unwrap_newest();
+        }
     }
 
     /// Appends reply bytes owed to the program (CPR, DA, and other queries).

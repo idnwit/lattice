@@ -62,7 +62,9 @@ impl Emulator {
     ///
     /// Any internal canonical row or snapshot validation failure.
     pub fn feed(&mut self, bytes: &[u8], now: Duration) -> Result<(), EmulatorError> {
-        feed(&mut self.parser, &mut self.state, bytes, now)
+        let fed = feed(&mut self.parser, &mut self.state, bytes, now);
+        self.state.settle_history();
+        fed
     }
 
     /// Resizes the grid to `cols` by `rows` cells.
@@ -169,10 +171,11 @@ impl Emulator {
         self.state.scrollback.before(epoch, before_seq, limit)
     }
 
-    /// One flag per visible row: set when the row auto-wrapped into the next.
-    pub fn wrapped_rows(&self) -> Vec<bool> {
+    /// Per visible row, the column count at which it auto-wrapped into the
+    /// next, or `0`.
+    pub fn wrap_widths(&self) -> Vec<u32> {
         let rows = self.state.active_grid().cells.iter();
-        rows.map(|line| line.wrapped).collect()
+        rows.map(|line| line.wrap_width).collect()
     }
 
     /// True while the alternate screen is shown.

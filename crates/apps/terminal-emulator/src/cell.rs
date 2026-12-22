@@ -71,6 +71,11 @@ impl Cell {
         matches!(&self.kind, CellKind::Cluster { width, .. } if *width == 2)
     }
 
+    /// True when the cell holds more than a space.
+    pub(crate) fn is_printed(&self) -> bool {
+        !matches!(&self.kind, CellKind::Cluster { text, .. } if text == " ")
+    }
+
     /// True for the continuation half of a wide glyph.
     pub(crate) fn is_continuation(&self) -> bool {
         matches!(self.kind, CellKind::Continuation)

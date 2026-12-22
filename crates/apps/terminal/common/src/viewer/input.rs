@@ -22,6 +22,7 @@ impl ViewerLogic {
             self.dispatch(&record.event, &mut out);
         }
         self.watch_selection();
+        self.report_lost_copy(&mut out);
         out.query = self.next_query();
         out
     }
@@ -44,6 +45,8 @@ impl ViewerLogic {
                 self.key(name, mods, out);
             }
             InputEvent::Paste { text } => {
+                // TV-55: the user moved on.
+                self.lose_copy();
                 self.position = Position::Live;
                 let payload = TermPasteRequest::new(text.clone()).encode();
                 out.actions.push(ViewerAction {
@@ -69,6 +72,7 @@ impl ViewerLogic {
             KeyRoute::Copy => self.start_copy(out),
             KeyRoute::Scroll(scroll) => self.scroll(scroll),
             KeyRoute::Deliver => {
+                self.lose_copy();
                 self.position = Position::Live;
                 self.clear_selection();
                 out.actions.push(key_action(name.clone(), mods));
@@ -102,8 +106,11 @@ impl ViewerLogic {
             alternate: self.frame().alternate,
         };
         let route = route_mouse(action, button, shift, modes, self.drag.is_some());
-        if action == MouseAction::Press && !matches!(route, MouseRoute::Select(_)) {
-            self.clear_selection();
+        if action == MouseAction::Press {
+            self.lose_copy();
+            if !matches!(route, MouseRoute::Select(_)) {
+                self.clear_selection();
+            }
         }
         match route {
             MouseRoute::Intent => {
@@ -211,8 +218,10 @@ impl ViewerLogic {
             return;
         };
         let (start, end) = selection.ordered();
-        let mut job = CopyJob::new(selection, self.size().0);
-        for id in start.row..=end.row {
+        self.copies += 1;
+        let mut job = CopyJob::new(self.copies, selection);
+        // TV-31: only screen rows are current; history is read again.
+        for id in start.row.max(self.frame().first_live())..=end.row {
             if let Some(row) = self.gathered(id) {
                 job.add(id, row);
             }

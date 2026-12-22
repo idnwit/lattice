@@ -14,7 +14,11 @@ const CLIPBOARD: &str = "clipboard_text";
 /// The query the host holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Pending {
-    Page { epoch: u64, for_copy: bool },
+    /// A page, with the id of the copy it was asked for.
+    Page {
+        epoch: u64,
+        copy: Option<u64>,
+    },
     Clipboard,
 }
 
@@ -49,10 +53,8 @@ impl ViewerLogic {
             _ => None,
         };
         let before = copied.or_else(|| self.shown_page())?;
-        self.pending = Some(Pending::Page {
-            epoch,
-            for_copy: copied.is_some(),
-        });
+        let copy = copied.and(self.copy.as_ref().map(|job| job.id));
+        self.pending = Some(Pending::Page { epoch, copy });
         let request = ScrollbackBeforeRequest::new(epoch, before, cache::PAGE_ROWS);
         Some(ViewerQuery {
             method: SCROLLBACK,
@@ -87,12 +89,11 @@ impl ViewerLogic {
                 }
                 true
             }
-            Pending::Page { epoch, for_copy } => {
-                self.take_result(epoch, for_copy, response, &mut out)
-            }
+            Pending::Page { epoch, copy } => self.take_result(epoch, copy, response, &mut out),
         };
+        self.report_lost_copy(&mut out);
         // A result that brought nothing is not asked again until new input.
-        if ask_again {
+        if ask_again || self.copy.is_some() {
             out.query = self.next_query();
         }
         out
@@ -102,15 +103,22 @@ impl ViewerLogic {
     pub fn query_refused(&mut self) {
         match self.pending.take() {
             Some(Pending::Clipboard) => self.clipboard_wanted = true,
-            Some(Pending::Page { for_copy: true, .. }) => self.copy = None,
+            Some(Pending::Page { copy: Some(id), .. }) => self.lose_copy_of(id),
             Some(Pending::Page { .. }) | None => {}
+        }
+    }
+
+    /// Ends the copy `id`; a replaced one is already gone (TV-53).
+    fn lose_copy_of(&mut self, id: u64) {
+        if self.copy.as_ref().is_some_and(|job| job.id == id) {
+            self.lose_copy();
         }
     }
 
     fn take_result(
         &mut self,
         epoch: u64,
-        for_copy: bool,
+        copy: Option<u64>,
         response: Option<&[u8]>,
         out: &mut Outputs,
     ) -> bool {
@@ -122,27 +130,27 @@ impl ViewerLogic {
             return true;
         }
         match response.map(ScrollbackResult::decode) {
-            Some(Ok(ScrollbackResult::Ok(page))) => self.take_page(page, for_copy, out),
+            Some(Ok(ScrollbackResult::Ok(page))) => self.take_page(page, copy, out),
             Some(Ok(ScrollbackResult::Error(WireTermError::BadEpoch))) => {
                 self.reset_history();
                 false
             }
             _ => {
-                if for_copy {
-                    self.copy = None;
+                if let Some(id) = copy {
+                    self.lose_copy_of(id);
                 }
                 false
             }
         }
     }
 
-    fn take_page(&mut self, page: ScrollbackPage, for_copy: bool, out: &mut Outputs) -> bool {
+    fn take_page(&mut self, page: ScrollbackPage, copy: Option<u64>, out: &mut Outputs) -> bool {
         let copied = self
             .copy
             .as_mut()
             .is_some_and(|job| job.add_page(&page.rows));
-        if for_copy && !copied {
-            self.copy = None;
+        if let Some(id) = copy.filter(|_| !copied) {
+            self.lose_copy_of(id);
         }
         self.advance_copy(out);
         let top = self.position.top(self.frame());

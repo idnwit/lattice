@@ -23,6 +23,12 @@ pub(crate) struct Grid {
     pub(crate) pending_wrap: bool,
     pub(crate) scroll_top: usize,
     pub(crate) scroll_bottom: usize,
+    /// Set while the cursor stays on a row it reached by absolute addressing
+    /// (TV-50, TV-51).
+    pub(crate) addressed: bool,
+    /// Set when row `0` lost its start: the newest history row no longer
+    /// wraps into it.
+    pub(crate) history_unwrapped: bool,
     saved_cursor: Option<SavedCursor>,
 }
 
@@ -40,6 +46,8 @@ impl Grid {
             pending_wrap: false,
             scroll_top: 0,
             scroll_bottom: rows.saturating_sub(1),
+            addressed: false,
+            history_unwrapped: false,
             saved_cursor: None,
         }
     }
@@ -71,8 +79,9 @@ impl Grid {
 
     /// Clears every cell to a blank cell carrying `style`.
     pub(crate) fn clear_all(&mut self, style: Style) {
+        self.lose_row_start(0);
         for row in &mut self.cells {
-            row.wrapped = false;
+            row.wrap_width = 0;
             for cell in row.iter_mut() {
                 *cell = Cell::blank_with(style);
             }
@@ -106,6 +115,7 @@ impl Grid {
             row.min(self.rows.saturating_sub(1))
         };
         self.set_cursor(target_row, col);
+        self.addressed = true;
     }
 
     /// Moves the cursor to an absolute row relative to origin mode.
@@ -116,10 +126,12 @@ impl Grid {
             row.min(self.rows.saturating_sub(1))
         };
         self.set_row(target);
+        self.addressed = true;
     }
 
     /// Moves the cursor up `count` rows.
     pub(crate) fn move_up(&mut self, count: usize, origin_mode: bool) {
+        self.addressed = false;
         let inside = self.in_scroll_region();
         let row = self.cursor_row.saturating_sub(count);
         self.cursor_row = if origin_mode || inside {
@@ -132,6 +144,7 @@ impl Grid {
 
     /// Moves the cursor down `count` rows.
     pub(crate) fn move_down(&mut self, count: usize, origin_mode: bool) {
+        self.addressed = false;
         let inside = self.in_scroll_region();
         let row = self.cursor_row.saturating_add(count);
         self.cursor_row = if origin_mode || inside {
@@ -189,6 +202,7 @@ impl Grid {
 
     /// Restores the saved cursor position and returns its saved style.
     pub(crate) fn restore_cursor(&mut self) -> Option<Style> {
+        self.addressed = false;
         let saved = self.saved_cursor?;
         self.cursor_row = saved.row.min(self.rows.saturating_sub(1));
         self.cursor_col = saved.col.min(self.cols.saturating_sub(1));
@@ -198,10 +212,15 @@ impl Grid {
 
     /// Line feed (also vertical tab and form feed): keeps the column.
     pub(crate) fn linefeed(&mut self, style: Style) -> Vec<Line> {
+        self.addressed = false;
         self.pending_wrap = false;
         let row = self.cursor_row;
         let inside = self.in_scroll_region();
         if inside && row == self.scroll_bottom {
+            // The former bottom row is now followed by a blank one.
+            if let Some(line) = self.cells.get_mut(row) {
+                line.wrap_width = 0;
+            }
             return self.scroll_up(self.scroll_top, self.scroll_bottom, 1, style);
         }
         if row.saturating_add(1) < self.rows {
@@ -212,6 +231,7 @@ impl Grid {
 
     /// Reverse index: moves up, or scrolls the region down at its top.
     pub(crate) fn reverse_index(&mut self, style: Style) {
+        self.addressed = false;
         self.pending_wrap = false;
         let row = self.cursor_row;
         if self.in_scroll_region() && row == self.scroll_top {
@@ -263,7 +283,7 @@ impl Grid {
         if top > bottom || bottom >= self.rows || n == 0 {
             return;
         }
-        self.end_wrap_above(top);
+        self.lose_row_start(top);
         let height = bottom.saturating_sub(top).saturating_add(1);
         let cols = self.cols;
         let Some(region) = self.cells.get_mut(top..=bottom) else {
@@ -282,19 +302,31 @@ impl Grid {
             }
         }
         if let Some(last) = region.last_mut() {
-            last.wrapped = false;
+            last.wrap_width = 0;
         }
     }
 
     /// The row above `row` no longer continues once the rows below it move.
+    /// A scroll up keeps row `0` next to the history it grows.
     pub(crate) fn end_wrap_above(&mut self, row: usize) {
         if let Some(above) = row.checked_sub(1).and_then(|i| self.cells.get_mut(i)) {
-            above.wrapped = false;
+            above.wrap_width = 0;
+        }
+    }
+
+    /// Row `row` no longer holds what wrapped into it, even from history
+    /// (TV-49, TV-52).
+    pub(crate) fn lose_row_start(&mut self, row: usize) {
+        if row == 0 {
+            self.history_unwrapped = true;
+        } else {
+            self.end_wrap_above(row);
         }
     }
 
     /// Wraps to column zero of the next row, scrolling at the region bottom.
     pub(crate) fn wrap_next_line(&mut self, style: Style) -> Vec<Line> {
+        self.addressed = false;
         self.cursor_col = 0;
         self.pending_wrap = false;
         let row = self.cursor_row;
@@ -302,7 +334,7 @@ impl Grid {
         if (scrolls || row.saturating_add(1) < self.rows)
             && let Some(line) = self.cells.get_mut(row)
         {
-            line.wrapped = true;
+            line.wrap_width = u32::try_from(self.cols).unwrap_or(0);
         }
         if scrolls {
             return self.scroll_up(self.scroll_top, self.scroll_bottom, 1, style);
@@ -315,12 +347,14 @@ impl Grid {
 
     /// Resizes the grid, returning rows pushed off the top of the screen.
     pub(crate) fn resize(&mut self, new_cols: usize, new_rows: usize, style: Style) -> Vec<Line> {
+        self.addressed = false;
         let new_cols = new_cols.max(1);
         let new_rows = new_rows.max(1);
         let mut cursor_row = self.cursor_row.min(self.rows.saturating_sub(1));
         let mut departing = Vec::new();
         while self.cells.len() > new_rows && cursor_row.saturating_add(1) < self.cells.len() {
             self.cells.pop();
+            self.end_wrap_above(self.cells.len());
         }
         if self.cells.len() > new_rows {
             let remove = self.cells.len().saturating_sub(new_rows);
@@ -328,6 +362,7 @@ impl Grid {
             cursor_row = cursor_row.saturating_sub(remove);
         }
         while self.cells.len() < new_rows {
+            self.end_wrap_above(self.cells.len());
             self.cells.push(Line::blank(new_cols, style));
         }
         if new_cols != self.cols {
@@ -349,10 +384,14 @@ impl Grid {
     }
 }
 
-fn resize_row(row: &mut Vec<Cell>, new_cols: usize) {
+fn resize_row(row: &mut Line, new_cols: usize) {
     if row.len() < new_cols {
         row.resize(new_cols, Cell::blank());
     } else if row.len() > new_cols {
+        // TV-48: a row whose text is cut no longer reaches the next one.
+        if row.iter().skip(new_cols).any(Cell::is_printed) {
+            row.wrap_width = 0;
+        }
         row.truncate(new_cols);
         if row.last().is_some_and(Cell::is_wide_lead)
             && let Some(last) = row.last_mut()

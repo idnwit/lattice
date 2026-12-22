@@ -103,7 +103,6 @@ pub(super) fn row_text(
     id: u64,
     cached: &CachedRow,
     next: Option<&CachedRow>,
-    cols: u32,
 ) -> String {
     let (start, end) = selection.ordered();
     let cells = grid(&cached.row);
@@ -118,9 +117,9 @@ pub(super) fn row_text(
     } else {
         u32::MAX
     };
-    let joined = cached.wrapped && !last;
+    let joined = cached.wrap_width > 0 && !last;
     let width = if joined {
-        wrapped_width(cells.len(), next, cols)
+        wrapped_width(cells.len(), next, cached.wrap_width)
     } else {
         cells.len()
     };
@@ -139,23 +138,19 @@ pub(super) fn row_text(
 }
 
 /// Canonical rows lose trailing blanks, so a wrapped row is padded back to the
-/// grid width. Before a wide cluster the last column is taken to be the gap
-/// left by its early wrap, not text.
-fn wrapped_width(len: usize, next: Option<&CachedRow>, cols: u32) -> usize {
+/// width it wrapped at. Before a wide cluster the last column is taken to be
+/// the gap left by its early wrap, not text.
+fn wrapped_width(len: usize, next: Option<&CachedRow>, width: u32) -> usize {
     let wide_next = next.is_some_and(|next| is_continuation(&grid(&next.row), 1));
-    len.max((cols as usize).saturating_sub(usize::from(wide_next)))
+    len.max((width as usize).saturating_sub(usize::from(wide_next)))
 }
 
 /// Each cell of a row by its first column, padded to the grid when the row
 /// wraps into `next`.
-pub(super) fn clusters(
-    cached: &CachedRow,
-    next: Option<&CachedRow>,
-    cols: u32,
-) -> Vec<(u32, String)> {
+pub(super) fn clusters(cached: &CachedRow, next: Option<&CachedRow>) -> Vec<(u32, String)> {
     let cells = grid(&cached.row);
-    let width = if cached.wrapped {
-        wrapped_width(cells.len(), next, cols)
+    let width = if cached.wrap_width > 0 {
+        wrapped_width(cells.len(), next, cached.wrap_width)
     } else {
         cells.len()
     };
@@ -168,15 +163,15 @@ pub(super) fn clusters(
 }
 
 /// The copied text of `selection` from all of its rows (TV-23, TV-30).
-pub(super) fn text(selection: Selection, rows: &BTreeMap<u64, CachedRow>, cols: u32) -> String {
+pub(super) fn text(selection: Selection, rows: &BTreeMap<u64, CachedRow>) -> String {
     let (start, end) = selection.ordered();
     let mut out = String::new();
     for id in start.row..=end.row {
         let Some(cached) = rows.get(&id) else {
             continue;
         };
-        out.push_str(&row_text(selection, id, cached, rows.get(&(id + 1)), cols));
-        if id != end.row && !cached.wrapped {
+        out.push_str(&row_text(selection, id, cached, rows.get(&(id + 1))));
+        if id != end.row && cached.wrap_width == 0 {
             out.push('\n');
         }
     }

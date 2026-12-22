@@ -23,9 +23,9 @@ fn feed(emulator: &mut Emulator, bytes: &str) {
 
 fn flags(emulator: &Emulator) -> String {
     emulator
-        .wrapped_rows()
+        .wrap_widths()
         .into_iter()
-        .map(|wrapped| if wrapped { '1' } else { '0' })
+        .map(|width| if width > 0 { '1' } else { '0' })
         .collect()
 }
 
@@ -36,7 +36,7 @@ fn history(emulator: &Emulator) -> Vec<bool> {
         .expect("page")
         .rows()
         .iter()
-        .map(|row| row.wrapped())
+        .map(|row| row.wrap_width() > 0)
         .collect()
 }
 
@@ -101,4 +101,39 @@ fn alternate_screen_has_its_own_flags() {
     feed(&mut emulator, "\x1b[?1049l");
     assert!(!emulator.alternate_screen());
     assert_eq!(flags(&emulator), "10");
+}
+
+#[test]
+fn tv_47_a_wrapped_row_keeps_the_width_it_wrapped_at() {
+    let mut emulator = emu(4, 3, "abcdefgh\r\nx");
+    emulator.resize(6, 3).expect("wider");
+    assert_eq!(emulator.wrap_widths(), [4, 0, 0]);
+}
+
+#[test]
+fn tv_48_a_resize_that_cuts_text_or_the_next_row_ends_the_wrap() {
+    let cases = [
+        ("cuts-text", "abcdefgh", (2, 3), "000"),
+        ("cuts-blanks", "ab   fgh", (4, 3), "100"),
+    ];
+    for (case, input, (cols, rows), want) in cases {
+        let mut emulator = emu(5, 3, input);
+        emulator.resize(cols, rows).expect("resize");
+        assert_eq!(flags(&emulator), want, "case={case}");
+    }
+    let mut emulator = emu(4, 3, "abcde\x1b[1;1H");
+    emulator.resize(4, 1).expect("shorter");
+    assert_eq!(flags(&emulator), "0");
+}
+
+#[test]
+fn tv_52_a_moved_row_that_lost_its_next_row_is_not_wrapped() {
+    let cases = [
+        ("delete-line", "xx\r\nabcde\x1b[1;2r\x1b[1;1H\x1b[M", "000"),
+        ("region-feed", "xx\r\nabcde\x1b[1;2r\x1b[2;1H\n", "000"),
+    ];
+    for (case, input, want) in cases {
+        let got = flags(&emu(4, 4, input));
+        assert_eq!(got.get(..3), Some(want), "case={case}");
+    }
 }

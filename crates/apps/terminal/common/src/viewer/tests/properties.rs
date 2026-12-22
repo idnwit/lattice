@@ -83,7 +83,7 @@ proptest! {
         for (start, len) in pages {
             shown_seen.extend((start..start + len).filter(|seq| shown.contains(seq)));
             let page = (start..start + len)
-                .map(|seq| PageRow { seq, row: Row::blank(), wrapped: false })
+                .map(|seq| PageRow { seq, row: Row::blank(), wrap_width: 0 })
                 .collect();
             cache.insert(page, shown.clone());
             prop_assert!(cache.len() <= MAX_CACHED_ROWS);

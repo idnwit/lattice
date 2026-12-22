@@ -99,6 +99,10 @@ pub struct ViewerLogic {
     drag: Option<Drag>,
     pending: Option<Pending>,
     copy: Option<CopyJob>,
+    /// Copies started, the source of their ids.
+    copies: u64,
+    /// A copy ended and its notice is not sent yet (TV-56).
+    copy_lost: bool,
     clipboard_seen: u64,
     clipboard_wanted: bool,
 }
@@ -116,6 +120,8 @@ impl ViewerLogic {
             drag: None,
             pending: None,
             copy: None,
+            copies: 0,
+            copy_lost: false,
             clipboard_seen: 0,
             clipboard_wanted: false,
         }
@@ -157,6 +163,8 @@ impl ViewerLogic {
         let switched = previous.alternate_screen() != state.alternate_screen();
         let resized = previous.snapshot().size().cols() != state.snapshot().size().cols();
         if clipboard_seq != self.clipboard_seen {
+            // TV-55: a newer write wins over a copy still gathering.
+            self.lose_copy();
             self.clipboard_wanted = clipboard_seq > self.clipboard_seen;
             self.clipboard_seen = clipboard_seq;
         }
@@ -179,8 +187,19 @@ impl ViewerLogic {
     fn reset_history(&mut self) {
         self.cache.clear();
         self.position = Position::Live;
-        self.copy = None;
+        self.lose_copy();
         self.clear_selection();
+    }
+
+    /// Ends a copy still gathering; the next effect call reports it.
+    fn lose_copy(&mut self) {
+        self.copy_lost |= self.copy.take().is_some();
+    }
+
+    fn report_lost_copy(&mut self, out: &mut Outputs) {
+        if std::mem::take(&mut self.copy_lost) {
+            out.notice = Some(copy::LOST_NOTICE);
+        }
     }
 
     fn clear_selection(&mut self) {
@@ -262,14 +281,25 @@ impl ViewerLogic {
         }
     }
 
-    /// The row with identity `id` and its wrapped flag.
+    /// The row with identity `id` and its wrap width.
     fn gathered(&self, id: u64) -> Option<CachedRow> {
+        Some(CachedRow {
+            row: self.row(id)?.clone(),
+            wrap_width: self.wrap_width(id),
+        })
+    }
+
+    /// The wrap width of row `id`, `0` when it did not wrap or is unknown.
+    fn wrap_width(&self, id: u64) -> u32 {
         match id.checked_sub(self.frame().first_live()) {
-            Some(index) => Some(CachedRow {
-                row: self.row(id)?.clone(),
-                wrapped: self.state.as_ref()?.wrapped(usize::try_from(index).ok()?),
-            }),
-            None => self.cache.get(id).cloned(),
+            Some(index) => {
+                let state = self.state.as_ref();
+                let row = usize::try_from(index).ok();
+                state
+                    .zip(row)
+                    .map_or(0, |(state, row)| state.wrap_width(row))
+            }
+            None => self.cache.get(id).map_or(0, |cached| cached.wrap_width),
         }
     }
 

@@ -211,12 +211,15 @@ impl Grid {
     fn overwrite_cells(&mut self, text: &str, width: usize, style: Style) {
         let row = self.cursor_row;
         let col = self.cursor_col;
+        if col == 0 && self.addressed {
+            self.lose_row_start(row);
+        }
         let Some(cells) = self.cells.get_mut(row) else {
             return;
         };
         let end = col.saturating_add(width).min(cells.len());
         if end == cells.len() {
-            cells.wrapped = false;
+            cells.wrap_width = 0;
         }
         split_wide_for_range(cells, col, end);
         if let Some(cell) = cells.get_mut(col) {

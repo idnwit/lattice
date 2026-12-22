@@ -48,8 +48,9 @@ fn clear_orphan_wide_last(row: &mut [Cell]) {
 
 impl Grid {
     fn clear_row_index(&mut self, row: usize, style: Style) {
+        self.lose_row_start(row);
         if let Some(cells) = self.cells.get_mut(row) {
-            cells.wrapped = false;
+            cells.wrap_width = 0;
             for cell in cells.iter_mut() {
                 *cell = Cell::blank_with(style);
             }
@@ -57,9 +58,12 @@ impl Grid {
     }
 
     fn erase_row_range(&mut self, row: usize, start: usize, end: usize, style: Style) {
+        if start == 0 && start < end && self.addressed {
+            self.lose_row_start(row);
+        }
         if let Some(cells) = self.cells.get_mut(row) {
             if start < end && end >= cells.len() {
-                cells.wrapped = false;
+                cells.wrap_width = 0;
             }
             erase_range(cells, start, end, style);
         }
@@ -92,7 +96,10 @@ impl Grid {
         match mode {
             0 => self.erase_row_range(row, col, self.cols, style),
             1 => self.erase_row_range(row, 0, col.saturating_add(1), style),
-            2 => self.erase_row_range(row, 0, self.cols, style),
+            2 => {
+                self.lose_row_start(row);
+                self.erase_row_range(row, 0, self.cols, style);
+            }
             _ => {}
         }
     }
@@ -108,6 +115,9 @@ impl Grid {
     pub(crate) fn insert_cells(&mut self, count: usize, style: Style) {
         self.pending_wrap = false;
         let (row, col) = self.cursor();
+        if col == 0 && count > 0 && self.addressed {
+            self.lose_row_start(row);
+        }
         let cols = self.cols;
         let Some(cells) = self.cells.get_mut(row) else {
             return;
@@ -116,7 +126,7 @@ impl Grid {
             return;
         }
         let count = count.min(cols.saturating_sub(col));
-        cells.wrapped = false;
+        cells.wrap_width = 0;
         if cells.get(col).is_some_and(Cell::is_continuation)
             && let Some(lead) = col.checked_sub(1).and_then(|index| cells.get_mut(index))
         {
@@ -141,6 +151,9 @@ impl Grid {
         if col >= cols || count == 0 {
             return;
         }
+        if col == 0 && self.addressed {
+            self.lose_row_start(row);
+        }
         let Some(cells) = self.cells.get_mut(row) else {
             return;
         };
@@ -149,7 +162,7 @@ impl Grid {
         if removed == 0 {
             return;
         }
-        cells.wrapped = false;
+        cells.wrap_width = 0;
         split_wide_for_range(cells, col, end);
         if let Some(tail) = cells.get_mut(col..) {
             tail.rotate_left(removed);
@@ -172,7 +185,7 @@ impl Grid {
         let (row, _) = self.cursor();
         let bottom = self.scroll_bottom;
         let cols = self.cols;
-        self.end_wrap_above(row);
+        self.lose_row_start(row);
         let Some(region) = self.cells.get_mut(row..=bottom) else {
             return;
         };
@@ -190,7 +203,7 @@ impl Grid {
             }
         }
         if let Some(last) = region.last_mut() {
-            last.wrapped = false;
+            last.wrap_width = 0;
         }
     }
 
@@ -203,7 +216,7 @@ impl Grid {
         let (row, _) = self.cursor();
         let bottom = self.scroll_bottom;
         let cols = self.cols;
-        self.end_wrap_above(row);
+        self.lose_row_start(row);
         let Some(region) = self.cells.get_mut(row..=bottom) else {
             return;
         };
@@ -216,6 +229,10 @@ impl Grid {
         }
         region.rotate_left(count);
         let start = height.saturating_sub(count);
+        // The former bottom row is now followed by blanks.
+        if let Some(moved) = start.checked_sub(1).and_then(|last| region.get_mut(last)) {
+            moved.wrap_width = 0;
+        }
         if let Some(tail) = region.get_mut(start..) {
             for slot in tail.iter_mut() {
                 *slot = Line::blank(cols, style);

@@ -1,9 +1,9 @@
 # Terminal viewport, selection, and copy
 
 Status: draft
-Owns: the terminal viewer's scroll position, history paging, local selection, copied text, wheel routing, and clipboard writes requested by programs.
+Owns: the terminal viewer's scroll position, history paging, local selection, and wheel routing.
 
-Abstract: this child of [01-terminal-shell.md](01-terminal-shell.md) defines what the viewer does locally with rows it already has or can query. Scroll position and selection belong to one viewer and are never synchronized. The widget that carries them to the host is [../app_sdk/01-view-tree-terminal-view.md](../app_sdk/01-view-tree-terminal-view.md).
+Abstract: this child of [01-terminal-shell.md](01-terminal-shell.md) defines what the viewer does locally with rows it already has or can query. Scroll position and selection belong to one viewer and are never synchronized. Copied text and program clipboard writes are [01-terminal-copy.md](01-terminal-copy.md). The widget that carries them to the host is [../app_sdk/01-view-tree-terminal-view.md](../app_sdk/01-view-tree-terminal-view.md).
 
 ## Row identity
 
@@ -62,8 +62,9 @@ The first matching row decides, except that a wheel during a local drag follows 
 - TV-20: A selection is anchored to row identities, so scrolling and new output do not move it.
 - TV-21: A selection boundary never splits a width-2 cell.
 - TV-22: A word is a maximal run, in one logical line, of cells neither whitespace nor in `WORD_BREAKS`.
-- TV-23: A logical line joins rows whose `wrapped` flag is set with the row that follows each of them.
+- TV-23: A logical line joins each row of nonzero wrap width (TV-47) with the row that follows it.
 - TV-42: A word or line ends where the next row is not cached.
+- TV-58: A word search looks at most `MAX_WORD_ROWS` rows before and after the clicked row.
 - TV-24: A `wheel` event during a local drag scrolls the main screen and extends the selection to its cell.
 - TV-43: A wheel event during a local drag never reaches the program.
 - TV-25: A new press, a delivered key, or a change to a selected row's content clears the selection.
@@ -73,47 +74,13 @@ The first matching row decides, except that a wheel during a local drag follows 
 - TV-40: The viewer applies `multi_press` only during a local drag, so a program that owns the mouse gets no selection.
 - TV-41: Dragging after a `multi_press` extends the selection by whole words or logical lines.
 
-## Copy
-
-- TV-27: The viewer's copy chord is the `Key` event `meta+c`, which the host sends for the user's copy binding of [../ui/11-shortcuts.md](../ui/11-shortcuts.md).
-- TV-28: The copy chord with a selection calls `write_clipboard` with the selected text and keeps the selection.
-- TV-45: A copied text of only spaces and LF is not written.
-- TV-29: The copy chord without a selection does nothing and is not delivered to the program.
-- TV-30: Copied rows drop trailing blanks and join with LF, except that a `wrapped` row joins the next row with nothing.
-- TV-46: A real space in the last column of a `wrapped` row before a width-2 cell is not kept.
-- TV-31: A selection whose rows are not all cached is fetched before the text is written.
-- TV-32: A copy over `MAX_CLIPBOARD_TEXT_BYTES` writes nothing and sends `notify`, titled `Selection not copied`, with body `The selected text is over 64 KB.`
-
-## Clipboard writes from programs
-
-```mermaid
-sequenceDiagram
-    participant P as Program
-    participant R as Runner
-    participant V as Viewer
-    participant H as Deck host
-    P->>R: OSC 52 write
-    R->>V: state with clipboard_seq + 1
-    V->>R: clipboard_text query
-    R-->>V: text
-    V->>H: write_clipboard effect
-    H->>H: check focus, write, confirm
-```
-
-- TV-33: `OSC 52 ; <targets> ; <base64>` with target `c` or empty stores the decoded text in runner memory and increments `clipboard_seq`.
-- TV-34: A read request `?`, invalid base64, invalid UTF-8, empty text, or text over `MAX_CLIPBOARD_TEXT_BYTES` is ignored without a reply.
-- TV-35: The clipboard text never enters synchronized state.
-- TV-36: The first state a viewer loads sets its baseline, and only a later increase of `clipboard_seq` starts a query.
-- TV-38: The host confirms every clipboard write with the notice of [../ui/12-terminal-overlays.md](../ui/12-terminal-overlays.md).
-- TV-37: The deck host drops a `write_clipboard` effect from an instance whose placement is not focused.
-
 ## Constants
 
 | Constant | Meaning | Value |
 |---|---|---|
 | `WHEEL_ROWS` | rows or arrow keys per wheel event | 3 |
 | `MAX_CACHED_ROWS` | history rows kept by one viewer | 2,048 |
-| `MAX_CLIPBOARD_TEXT_BYTES` | longest clipboard text: `MAX_EFFECT_PAYLOAD_BYTES` less its 3-byte length prefix | 65,533 |
+| `MAX_WORD_ROWS` | rows a word search looks at on each side of the click | 64 |
 | `WORD_BREAKS` | characters that end a word | `"`, `'`, `` ` ``, `(`, `)`, `[`, `]`, `{`, `}`, `<`, `>`, `,`, `;`, `\|` |
 
 ## Open questions

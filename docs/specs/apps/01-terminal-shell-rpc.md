@@ -26,7 +26,7 @@ MouseButton            = 0 = none | 1 = left | 2 = middle | 3 = right
                        | 4 = wheel_up | 5 = wheel_down | 6 = wheel_left | 7 = wheel_right
 TermResizeRequest     { cols: u32, rows: u32 }
 ScrollbackBeforeRequest { epoch: u64, before_seq: u64, limit: u32 }
-ScrollbackRow         { seq: u64, row: Row, wrapped: bool }
+ScrollbackRow         { seq: u64, row: Row, wrap_width: u32 }
 ScrollbackPage        { rows: seq<ScrollbackRow>, has_more: bool }
 ScrollbackResult      = 0 = ok(ScrollbackPage) | 1 = error(TermError)
 ClipboardTextRequest  { seq: u64 }

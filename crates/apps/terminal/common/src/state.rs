@@ -5,7 +5,8 @@ use lattice_sync_state::{
     decode_node, encode_node,
 };
 use lattice_terminal_grid::{
-    GRID_SCREEN_V2_VERSION, Snapshot, decode_snapshot, encode_snapshot, grid_screen_domain_v2,
+    GRID_SCREEN_V2_VERSION, MAX_GRID_COLS, Snapshot, decode_snapshot, encode_snapshot,
+    grid_screen_domain_v2,
 };
 
 use crate::error::TermError;
@@ -42,7 +43,7 @@ pub struct TerminalState {
     oldest_seq: u64,
     next_seq: u64,
     alternate_screen: bool,
-    wrapped_rows: String,
+    wrap_widths: Vec<u32>,
     clipboard_seq: u64,
 }
 
@@ -60,10 +61,10 @@ impl TerminalState {
         oldest_seq: u64,
         next_seq: u64,
     ) -> Result<Self, TermError> {
-        let wrapped_rows = "0".repeat(snapshot.size().rows() as usize);
+        let wrap_widths = vec![0; snapshot.size().rows() as usize];
         let state = Self {
             alternate_screen: false,
-            wrapped_rows,
+            wrap_widths,
             clipboard_seq: 0,
             snapshot,
             title,
@@ -88,11 +89,11 @@ impl TerminalState {
     pub(crate) fn with_screen_flags(
         mut self,
         alternate_screen: bool,
-        wrapped_rows: String,
+        wrap_widths: Vec<u32>,
         clipboard_seq: u64,
     ) -> Result<Self, TermError> {
         self.alternate_screen = alternate_screen;
-        self.wrapped_rows = wrapped_rows;
+        self.wrap_widths = wrap_widths;
         self.clipboard_seq = clipboard_seq;
         if self.is_valid() {
             Ok(self)
@@ -104,7 +105,7 @@ impl TerminalState {
     fn is_valid(&self) -> bool {
         title_is_valid(&self.title)
             && mouse_mode_is_valid(&self.mouse_mode)
-            && wrapped_rows_are_valid(&self.wrapped_rows, self.snapshot.size().rows())
+            && wrap_widths_are_valid(&self.wrap_widths, self.snapshot.size().rows())
             && self.clipboard_seq <= MAX_META_INTEGER
             && self.meta_valid()
     }
@@ -136,14 +137,14 @@ impl TerminalState {
         self.alternate_screen
     }
 
-    /// One `0` or `1` per screen row; `1` marks an auto-wrapped row.
-    pub fn wrapped_rows(&self) -> &str {
-        &self.wrapped_rows
+    /// Per screen row, the column count at which it auto-wrapped, or `0`.
+    pub fn wrap_widths(&self) -> &[u32] {
+        &self.wrap_widths
     }
 
-    /// Whether screen row `row` auto-wrapped into the next.
-    pub fn wrapped(&self, row: usize) -> bool {
-        self.wrapped_rows.as_bytes().get(row) == Some(&b'1')
+    /// The wrap width of screen row `row`, `0` when it did not wrap.
+    pub fn wrap_width(&self, row: usize) -> u32 {
+        self.wrap_widths.get(row).copied().unwrap_or(0)
     }
 
     /// Count of accepted clipboard writes.
@@ -191,7 +192,7 @@ impl TerminalState {
             "alternate_screen".to_owned(),
             Node::Bool(self.alternate_screen),
         );
-        fields.insert("wrapped_rows".to_owned(), Node::string(&self.wrapped_rows));
+        fields.insert("wrap_widths".to_owned(), widths_node(&self.wrap_widths));
         fields.insert("clipboard_seq".to_owned(), number_node(self.clipboard_seq));
         fields.insert("title".to_owned(), Node::string(&self.title));
         Node::Object(ObjectNode {
@@ -262,16 +263,16 @@ pub(crate) fn state_from_node(node: &Node) -> Option<TerminalState> {
 fn with_screen_fields(state: TerminalState, object: &ObjectNode) -> Option<TerminalState> {
     let fields = &object.fields;
     let alternate = fields.get("alternate_screen");
-    let wrapped = fields.get("wrapped_rows");
+    let wraps = fields.get("wrap_widths");
     let clipboard = fields.get("clipboard_seq");
-    match (alternate, wrapped, clipboard) {
+    match (alternate, wraps, clipboard) {
         (None, None, None) if fields.len() == 4 => Some(state),
-        (Some(Node::Bool(alternate)), Some(Node::String(wrapped)), Some(clipboard))
+        (Some(Node::Bool(alternate)), Some(Node::List(wraps)), Some(clipboard))
             if fields.len() == 7 =>
         {
             let seq = meta_integer(clipboard)?;
             state
-                .with_screen_flags(*alternate, wrapped.clone(), seq)
+                .with_screen_flags(*alternate, widths_from(wraps)?, seq)
                 .ok()
         }
         _ => None,
@@ -318,8 +319,18 @@ fn mouse_mode_is_valid(mode: &str) -> bool {
     MOUSE_MODES.contains(&mode)
 }
 
-fn wrapped_rows_are_valid(wrapped: &str, rows: u32) -> bool {
-    wrapped.len() == rows as usize && wrapped.bytes().all(|flag| matches!(flag, b'0' | b'1'))
+fn wrap_widths_are_valid(widths: &[u32], rows: u32) -> bool {
+    widths.len() == rows as usize && widths.iter().all(|width| *width <= MAX_GRID_COLS)
+}
+
+pub(crate) fn widths_node(widths: &[u32]) -> Node {
+    let numbers = widths.iter().map(|width| number_node(u64::from(*width)));
+    Node::List(numbers.collect())
+}
+
+fn widths_from(nodes: &[Node]) -> Option<Vec<u32>> {
+    let width = |node| u32::try_from(meta_integer(node)?).ok();
+    nodes.iter().map(width).collect()
 }
 
 struct TerminalObjectSchema;
@@ -336,7 +347,7 @@ impl ObjectSchema for TerminalObjectSchema {
             ("mouse_mode", FieldType::Required(NodeKind::String)),
             ("scrollback_meta", FieldType::Required(NodeKind::Object)),
             ("alternate_screen", FieldType::Optional(NodeKind::Bool)),
-            ("wrapped_rows", FieldType::Optional(NodeKind::String)),
+            ("wrap_widths", FieldType::Optional(NodeKind::List)),
             ("clipboard_seq", FieldType::Optional(NodeKind::Number)),
         ]
     }

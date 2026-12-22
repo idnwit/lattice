@@ -87,8 +87,8 @@ pub struct PageRow {
     pub seq: u64,
     /// Canonical row.
     pub row: Row,
-    /// Whether the row auto-wrapped into the next.
-    pub wrapped: bool,
+    /// Column count at which the row auto-wrapped into the next, or `0`.
+    pub wrap_width: u32,
 }
 
 /// Canonical `ScrollbackPage` payload.
@@ -176,7 +176,7 @@ pub fn encode_scrollback_ok(rows: &[ScrollbackRow], has_more: bool) -> Vec<u8> {
             .map(|row| PageRow {
                 seq: row.seq(),
                 row: row.row().clone(),
-                wrapped: row.wrapped(),
+                wrap_width: row.wrap_width(),
             })
             .collect(),
         has_more,
