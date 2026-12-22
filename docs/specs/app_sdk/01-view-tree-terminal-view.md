@@ -40,6 +40,7 @@ CellRange { start_row: u32, start_col: u32, end_row: u32, end_col: u32 }
 - VT-72: While a button pressed inside the grid stays down, a pointer outside the grid reports the nearest edge cell.
 - VT-73: While a drag holds the pointer above or below the grid, the host repeats a wheel event at that cell every `DRAG_SCROLL_INTERVAL`.
 - VT-74: It repeats only while `selection` is present, with `wheel_up` above the grid and `wheel_down` below it.
+- VT-75: A deck older than `TerminalView` cannot show terminals created by a terminal package that renders `TerminalView`.
 
 | Constant | Meaning | Value |
 |---|---|---|
