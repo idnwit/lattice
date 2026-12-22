@@ -64,6 +64,15 @@ pub enum InputEvent {
         /// Whether meta or command was active.
         meta: bool,
     },
+    /// A double or triple left press on a terminal view (v1).
+    MultiPress {
+        /// Click count, `2` or `3`.
+        count: u32,
+        /// Zero-based cell column.
+        col: u32,
+        /// Zero-based cell row.
+        row: u32,
+    },
 }
 
 /// Mouse action; variant order is normative.
@@ -177,6 +186,7 @@ impl InputEvent {
             Self::Resize { .. } => Some("resize".to_owned()),
             Self::Paste { .. } => Some("paste".to_owned()),
             Self::Mouse { .. } => Some("mouse".to_owned()),
+            Self::MultiPress { .. } => Some("multi_press".to_owned()),
         }
     }
 
@@ -189,6 +199,7 @@ impl InputEvent {
             Self::Resize { .. } => "resize",
             Self::Paste { .. } => "paste",
             Self::Mouse { .. } => "mouse",
+            Self::MultiPress { .. } => "multi_press",
         }
     }
 }

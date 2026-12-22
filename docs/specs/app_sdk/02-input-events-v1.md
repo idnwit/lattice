@@ -9,7 +9,7 @@ Abstract: this child of [02-input-events.md](02-input-events.md) appends `Paste`
 
 - IE-45: The input vocabulary follows the `vocabulary_version` of the last accepted tree for that viewer, with no independent event handshake.
 - IE-46: For an accepted version-0 tree, the host sends only `InputEvent` tags `0..3` and `KeyName` tags `0..13`.
-- IE-47: For an accepted version-1 tree, the host may send `InputEvent` tags `0..5` and `KeyName` tags `0..25`.
+- IE-47: For an accepted version-1 tree, the host may send `InputEvent` tags `0..6` and `KeyName` tags `0..25`.
 - IE-48: With no accepted tree, or after a malformed or incompatible tree, the host sends no input events until a tree is accepted.
 - IE-49: A v1 host still accepts v0 trees and frozen v0 packages, and emits only v0 vocabulary to their viewers.
 
@@ -20,6 +20,7 @@ InputEvent v1 appends:
 4 = paste { text: string }
 5 = mouse { action: MouseAction, button: MouseButton, col: u32, row: u32,
             shift: bool, ctrl: bool, alt: bool, meta: bool }
+6 = multi_press { count: u32, col: u32, row: u32 }
 MouseAction = 0 = press | 1 = release | 2 = motion | 3 = wheel
 MouseButton = 0 = none | 1 = left | 2 = middle | 3 = right
             | 4 = wheel_up | 5 = wheel_down | 6 = wheel_left | 7 = wheel_right
@@ -37,6 +38,9 @@ KeyName v1 appends:
 - IE-56: `key` events use v0 shape unchanged, and `KeyName` tags `14..=25` name `f1..=f12` append-only.
 - IE-57: `resize` keeps v0 tag `3` and v0 shape, and the host clamps measured cells to `MAX_TERMINAL_COLS` and `MAX_TERMINAL_ROWS` of [01-view-tree-v1.md](01-view-tree-v1.md).
 - IE-58: The viewer routes terminal mouse input between the program and local scrolling and selection per [../apps/01-terminal-viewport.md](../apps/01-terminal-viewport.md).
+- IE-64: A `multi_press` carries a click count of `2` or `3` and the zero-based cell of a left press.
+- IE-65: The host sends the `mouse` press first, then `multi_press` when the click count is `2` or `3`.
+- IE-66: The host sends `multi_press` only to a focused `terminal_view` node, so an older viewer never receives tag `6`.
 
 ## Cell measurement and resize ordering
 
@@ -51,10 +55,10 @@ KeyName v1 appends:
 ## Delivery, rate, and loss labels
 
 - IE-59: An event exceeding `IE_MAX_PENDING_EVENTS` pending per viewer or `IE_MAX_EVENTS_PER_SECOND` in a rolling second is refused and reported through IE-26, never retried.
-- IE-60: A refused or dropped input carries its class token from `press`, `submit`, `key`, `paste`, `mouse`, or `resize` in host error detail.
+- IE-60: A refused or dropped input carries its class token from `press`, `submit`, `key`, `paste`, `mouse`, `resize`, or `multi_press` in host error detail.
 - IE-61: A key label joins modifiers in order `ctrl`, `alt`, `shift`, `meta` with `+`, then a key token, with no spaces.
 - IE-62: A named key token is its lowercase `KeyName` variant name, and a character token is its scalar with ASCII letters lowercased.
-- IE-63: Labels of `paste`, `mouse`, and `resize` events are exactly `paste`, `mouse`, and `resize`.
+- IE-63: Labels of `paste`, `mouse`, `resize`, and `multi_press` events are exactly those four names.
 
 ## Constants
 

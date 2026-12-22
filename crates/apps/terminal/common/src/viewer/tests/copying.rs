@@ -3,7 +3,7 @@
 use lattice_input_events::{KeyName, MouseButton};
 
 use super::lab::{Lab, SHIFT};
-use crate::viewer::copy::MAX_COPY_BYTES;
+use lattice_terminal_emulator::MAX_CLIPBOARD_TEXT_BYTES;
 
 #[test]
 fn tv_23_tv_30_rows_join_with_lf_except_after_a_wrapped_row() {
@@ -63,7 +63,7 @@ fn tv_31_uncached_rows_are_fetched_before_the_write() {
 #[test]
 fn tv_32_a_selection_over_the_limit_writes_nothing() {
     let line = "x".repeat(99);
-    let rows = u32::try_from(MAX_COPY_BYTES / 100 + 8).expect("small");
+    let rows = u32::try_from(MAX_CLIPBOARD_TEXT_BYTES / 100 + 8).expect("small");
     let mut lab = Lab::new(100, 4);
     lab.out(&vec![line; rows as usize].join("\r\n"));
     lab.drag((0, 0), (98, 3));
@@ -74,11 +74,26 @@ fn tv_32_a_selection_over_the_limit_writes_nothing() {
     lab.copy();
     lab.answer();
     assert!(lab.writes.is_empty());
+    let want = ("Selection not copied", "The selected text is over 64 KB.");
+    assert_eq!(lab.notices, [want]);
+}
+
+#[test]
+fn tv_45_a_selection_of_only_blanks_writes_nothing() {
+    let mut lab = Lab::new(8, 3);
+    lab.out("a\r\n\r\nb");
+    for (case, from, to) in [("one-row", (2, 0), (5, 0)), ("rows", (2, 0), (5, 1))] {
+        lab.drag(from, to);
+        assert!(lab.view().selection.is_some(), "case={case}");
+        lab.copy();
+        assert!(lab.writes.is_empty(), "case={case}");
+        assert!(lab.notices.is_empty(), "case={case}");
+    }
 }
 
 #[test]
 fn the_copy_limit_leaves_room_for_the_length_prefix() {
-    let text = "a".repeat(MAX_COPY_BYTES);
+    let text = "a".repeat(MAX_CLIPBOARD_TEXT_BYTES);
     let payload = postcard::to_allocvec(&text).expect("encodes");
     assert_eq!(payload.len(), 65_536);
 }
@@ -94,6 +109,7 @@ fn tv_36_only_a_later_clipboard_write_is_copied() {
         viewer: crate::ViewerLogic::new(),
         query: None,
         writes: Vec::new(),
+        notices: Vec::new(),
     };
     late.load();
     assert!(late.query.is_none(), "the first state is the baseline");

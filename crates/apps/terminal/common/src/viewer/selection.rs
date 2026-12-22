@@ -146,6 +146,27 @@ fn wrapped_width(len: usize, next: Option<&CachedRow>, cols: u32) -> usize {
     len.max((cols as usize).saturating_sub(usize::from(wide_next)))
 }
 
+/// Each cell of a row by its first column, padded to the grid when the row
+/// wraps into `next`.
+pub(super) fn clusters(
+    cached: &CachedRow,
+    next: Option<&CachedRow>,
+    cols: u32,
+) -> Vec<(u32, String)> {
+    let cells = grid(&cached.row);
+    let width = if cached.wrapped {
+        wrapped_width(cells.len(), next, cols)
+    } else {
+        cells.len()
+    };
+    (0..width)
+        .filter_map(|col| match cells.get(col) {
+            Some(cell) => Some((col as u32, cell.clone()?)),
+            None => Some((col as u32, " ".to_owned())),
+        })
+        .collect()
+}
+
 /// The copied text of `selection` from all of its rows (TV-23, TV-30).
 pub(super) fn text(selection: Selection, rows: &BTreeMap<u64, CachedRow>, cols: u32) -> String {
     let (start, end) = selection.ordered();

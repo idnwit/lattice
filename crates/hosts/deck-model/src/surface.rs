@@ -209,7 +209,7 @@ pub(crate) fn validate_widget_event(
             }
         }
         // VT-70: `Press` is the activated scroll indicator.
-        (Widget::TerminalView { .. }, InputEvent::Press)
+        (Widget::TerminalView { .. }, InputEvent::Press | InputEvent::MultiPress { .. })
         | (
             Widget::Terminal { .. } | Widget::TerminalView { .. },
             InputEvent::Key { .. }
@@ -222,7 +222,8 @@ pub(crate) fn validate_widget_event(
             InputEvent::Key { .. }
             | InputEvent::Resize { .. }
             | InputEvent::Paste { .. }
-            | InputEvent::Mouse { .. },
+            | InputEvent::Mouse { .. }
+            | InputEvent::MultiPress { .. },
         ) => Err(DeckInputError::UnsupportedEvent),
         (
             _,
@@ -231,7 +232,8 @@ pub(crate) fn validate_widget_event(
             | InputEvent::Key { .. }
             | InputEvent::Resize { .. }
             | InputEvent::Paste { .. }
-            | InputEvent::Mouse { .. },
+            | InputEvent::Mouse { .. }
+            | InputEvent::MultiPress { .. },
         ) => Err(DeckInputError::UnsupportedEvent),
     }
 }

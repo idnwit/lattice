@@ -1,6 +1,6 @@
 //! Properties of anchors, copied text, and the cache bound.
 
-use lattice_input_events::MouseButton;
+use lattice_input_events::{MouseAction, MouseButton};
 use lattice_terminal_grid::Row;
 use proptest::prelude::*;
 
@@ -90,6 +90,33 @@ proptest! {
         }
         for seq in shown_seen {
             prop_assert!(cache.get(seq).is_some());
+        }
+    }
+}
+
+proptest! {
+    /// TV-39, TV-41, TV-24: clicks, drags, and drag wheels anywhere keep a
+    /// valid tree and a copy within the limit.
+    #[test]
+    fn multi_press_and_drag_wheel_stay_valid(
+        line in text(),
+        steps in proptest::collection::vec((0_u8..4, 0_u32..14, 0_u32..5), 1..24),
+    ) {
+        let mut lab = Lab::new(12, 4);
+        lab.out(&vec![line; 8].join("\r\n"));
+        let left = MouseButton::Left;
+        for (step, col, row) in steps {
+            let at = (col, row);
+            match step {
+                0 => lab.multi(2 + col % 2, at),
+                1 => drop(lab.mouse(MouseAction::Motion, left, at, false)),
+                2 => drop(lab.mouse(MouseAction::Wheel, MouseButton::WheelUp, at, false)),
+                _ => lab.release(at),
+            }
+            lab.answer();
+            lab.copy();
+            lab.answer();
+            lab.view();
         }
     }
 }

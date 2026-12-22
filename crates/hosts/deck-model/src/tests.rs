@@ -1765,6 +1765,35 @@ fn terminal_view_targets_terminal_inputs_and_the_indicator_press() {
         new_rows: 0,
         selection: None,
     };
+    // IE-66: `multi_press` reaches a `terminal_view` node only.
+    let multi = InputEvent::MultiPress {
+        count: 2,
+        col: 0,
+        row: 0,
+    };
+    assert_eq!(
+        crate::surface::validate_widget_event(&widget, &multi),
+        Ok(())
+    );
+    assert!(
+        crate::surface::validate_widget_event(
+            &Widget::Terminal {
+                cols: 1,
+                rows: 1,
+                lines: vec![lattice_view_tree::Line { runs: Vec::new() }],
+                cursor: lattice_view_tree::TerminalCursor {
+                    row: 0,
+                    col: 0,
+                    visible: false,
+                    shape: lattice_view_tree::CursorShape::Block,
+                    blink: false,
+                },
+                font_size: 12,
+            },
+            &multi
+        )
+        .is_err()
+    );
     for event in v1_terminal_inputs().into_iter().chain([InputEvent::Press]) {
         assert_eq!(
             crate::surface::validate_widget_event(&widget, &event),

@@ -3,13 +3,15 @@
 
 use std::collections::BTreeMap;
 
+use lattice_terminal_emulator::MAX_CLIPBOARD_TEXT_BYTES;
+
 use super::cache::CachedRow;
 use super::selection::{self, Selection};
 use crate::query_wire::PageRow;
 
-/// The largest text whose canonical effect payload, with its three byte length
-/// prefix, fits `MAX_EFFECT_PAYLOAD_BYTES`.
-pub(super) const MAX_COPY_BYTES: usize = 65_536 - 3;
+/// Title and body of the notice for a copy over the limit (TV-32).
+pub(super) const TOO_LARGE_NOTICE: (&str, &str) =
+    ("Selection not copied", "The selected text is over 64 KB.");
 
 /// One copy in progress.
 #[derive(Debug)]
@@ -67,7 +69,7 @@ impl CopyJob {
     }
 
     pub(super) fn step(&self) -> CopyStep {
-        if self.bytes > MAX_COPY_BYTES {
+        if self.bytes > MAX_CLIPBOARD_TEXT_BYTES {
             return CopyStep::TooLarge;
         }
         let (start, end) = self.selection.ordered();
@@ -78,7 +80,7 @@ impl CopyJob {
             return CopyStep::Fetch(missing + 1);
         }
         let text = selection::text(self.selection, &self.rows, self.cols);
-        if text.len() > MAX_COPY_BYTES {
+        if text.len() > MAX_CLIPBOARD_TEXT_BYTES {
             CopyStep::TooLarge
         } else {
             CopyStep::Write(text)

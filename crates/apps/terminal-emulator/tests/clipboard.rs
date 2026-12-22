@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use lattice_terminal_emulator::{Emulator, MAX_CLIPBOARD_BYTES};
+use lattice_terminal_emulator::{Emulator, MAX_CLIPBOARD_TEXT_BYTES};
 
 fn emu() -> Emulator {
     Emulator::new(20, 3).expect("valid size")
@@ -76,7 +76,7 @@ fn invalid_writes_are_ignored_without_a_reply() {
 
 #[test]
 fn the_size_bound_is_exact_and_truncation_never_stores() {
-    let max = MAX_CLIPBOARD_BYTES;
+    let max = MAX_CLIPBOARD_TEXT_BYTES;
     for (case, len, accepted) in [
         ("max", max, true),
         ("over", max + 1, false),
@@ -115,5 +115,6 @@ fn the_sequence_is_the_same_however_the_journal_is_chunked() {
 fn the_bound_matches_the_effect_payload_bound() {
     let source = include_str!("../../../app-sdk/wasm-runtime/src/bounds.rs");
     assert!(source.contains("pub const MAX_EFFECT_PAYLOAD_BYTES: usize = 65_536;"));
-    assert_eq!(MAX_CLIPBOARD_BYTES, 65_536);
+    // A postcard string carries a 3-byte length at this size.
+    assert_eq!(MAX_CLIPBOARD_TEXT_BYTES, 65_536 - 3);
 }
