@@ -14,7 +14,8 @@ on:
 
 concurrency:
   group: platform-builds-${{ github.ref }}
-  cancel-in-progress: true
+  # Keep a running main build; only the newest waiting one follows it.
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 permissions:
   contents: read
@@ -61,6 +62,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
+          # Release targets would evict the ci.yml caches from the 10 GB limit.
+          cache-targets: false
       - name: Build
         run: |
           export RUSTFLAGS="--remap-path-prefix=${HOME}=~ --remap-path-prefix=${PWD}=."
@@ -106,6 +109,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: deck-${{ env.TARGET }}
+          # Release targets would evict the ci.yml caches from the 10 GB limit.
+          cache-targets: false
       - name: Build
         run: |
           export RUSTFLAGS="--remap-path-prefix=${HOME}=~ --remap-path-prefix=${PWD}=."
@@ -145,6 +150,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: deck-${{ env.TARGET }}
+          # Release targets would evict the ci.yml caches from the 10 GB limit.
+          cache-targets: false
       - name: Build
         run: |
           export RUSTFLAGS="--remap-path-prefix=${HOME}=~ --remap-path-prefix=${PWD}=."
@@ -156,6 +163,7 @@ jobs:
           mkdir -p "$app/Contents/MacOS" dist
           cp "target/${TARGET}/release/lattice-deck" "$app/Contents/MacOS/"
           version=$("$app/Contents/MacOS/lattice-deck" --version | awk '{print $2}')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]
           sed "s/@VERSION@/${version}/g" bins/deck/macos/Info.plist > "$app/Contents/Info.plist"
           plutil -lint "$app/Contents/Info.plist"
           codesign --force --sign - "$app"

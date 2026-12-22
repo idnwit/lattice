@@ -99,7 +99,7 @@ R9 registers no user services, writes no `latticed-proc.prev`, and has no in-pla
 - TBD: Should user services start before login where the OS supports it?
 - TBD: Should `install.sh all` offer the installed relay as the worker relay?
 - TBD: How are build assets and `versions.txt` published to `stable` and `dev`?
-- TBD: Should the build version carry the commit, so two `dev` builds differ?
+- TBD: Should the build version carry the commit, and `Lattice.app` a CI run number, as the historical decision D62 proposed?
 - TBD: Which Developer ID signs and notarizes `Lattice.app`, and which icon does it use?
 - TBD: Does the Linux deck need a desktop entry and a declared runtime library list?
 - TBD: Are x86_64 macOS or aarch64 Linux deck assets needed?
