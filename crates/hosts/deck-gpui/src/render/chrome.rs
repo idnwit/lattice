@@ -5,8 +5,8 @@ use gpui::{
     Styled, div, prelude::FluentBuilder as _, px,
 };
 use lattice_deck_model::{
-    ChromeInput, ExtensionFragment, LinkMark, ShellFrame, ShellInput, ShellSurface, TitleBarFrame,
-    WorkerId, WorkerRailEntry,
+    ChromeInput, ExtensionFragment, ShellFrame, ShellInput, ShellSurface, TitleBarFrame, WorkerId,
+    WorkerRailEntry,
 };
 
 use crate::describe::glyph::{Glyph, GlyphShape, link_glyph};
@@ -21,6 +21,7 @@ use crate::render::pane::notice;
 use crate::render::settings::SettingsScope;
 use crate::render::style::{body, element_id, focus_ring, glyph, hrow, label, meta, typed};
 use crate::render::tree::{SurfaceTarget, pane_surface, surface};
+use crate::render::worker_stats::rail_metrics_tile;
 use crate::tokens::{
     color, focus,
     layout::{self, HAIRLINE},
@@ -41,8 +42,6 @@ pub(crate) const SETTINGS_OPEN_SCOPE: &str = "chrome:settings-open";
 pub(crate) const SIDEBAR_TOGGLE_SCOPE: &str = "chrome:sidebar-toggle";
 /// Focus scope and debug selector of the collapsed rail `W` section toggle.
 pub(crate) const RAIL_WORKERS_TOGGLE_SCOPE: &str = "chrome:rail-workers-toggle";
-/// Debug selector of the collapsed rail numeric metrics tile.
-pub(crate) const RAIL_METRICS_SELECTOR: &str = "chrome:rail-metrics";
 /// Focus scope and debug selector of the collapsed rail `S` section toggle.
 pub(crate) const RAIL_SESSIONS_TOGGLE_SCOPE: &str = "chrome:rail-sessions-toggle";
 /// Height of the `8×15px` vertical brand mark in the title bar (`components.css`).
@@ -286,33 +285,6 @@ fn rail_section_toggle(
         .on_click(on_click)
         .child(typed(title, typo::MONO_META, color::FG_DIM))
         .child(typed(caret, typo::MONO_META, color::FG_DIM))
-}
-
-fn rail_metrics_tile(workers: &[WorkerRailEntry]) -> Stateful<Div> {
-    let active = workers.iter().find(|entry| entry.active());
-    let status = active
-        .map(|entry| link_glyph(entry.link().mark()))
-        .unwrap_or_else(|| link_glyph(LinkMark::DimRing));
-    let aria = active
-        .map(|entry| format!("{} · CPU — · RAM —", entry.title()))
-        .unwrap_or_else(|| "Worker metrics unavailable".to_owned());
-    div()
-        .id(element_id(RAIL_METRICS_SELECTOR))
-        .debug_selector(|| RAIL_METRICS_SELECTOR.to_owned())
-        .aria_label(aria)
-        .flex()
-        .flex_col()
-        .flex_none()
-        .w(px(row::ROW_KEY))
-        .p(px(space::SP_1))
-        .gap(px(space::SP_1 / 2.0))
-        .items_center()
-        .rounded(px(radius::R_6))
-        .bg(color::BG_0)
-        .border(px(HAIRLINE))
-        .border_color(color::LINE)
-        .child(hrow(space::SP_1).child(glyph(status)).child(meta("—")))
-        .child(hrow(space::SP_1).child(glyph(status)).child(meta("—")))
 }
 
 fn rail_sessions_list(frame: &ShellFrame, ui: &mut Ui) -> Stateful<Div> {

@@ -70,7 +70,7 @@ impl DeckModel {
             && (!record.extension_points().is_empty() || is_stats)
     }
 
-    /// Updates the latest host CPU/RAM telemetry for one worker (WSTAT-20).
+    /// Updates the latest host telemetry for one worker (WSTAT-20).
     ///
     /// Returns `true` when the stored telemetry changed.
     pub fn set_worker_telemetry(

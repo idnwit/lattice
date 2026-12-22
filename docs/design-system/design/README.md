@@ -17,9 +17,9 @@ Per [`.rules/design-change.md`](../../../.rules/design-change.md), UI/UX changes
 
 | Page | Covers |
 |---|---|
-| [workspace.html](pages/workspace.html) | Desktop shell, cyan brand mark, worker card (`cpu`/`mem`), projects/sessions, bottom `Worker settings`, 1-col rail collapse (`⌘B`), tabs + `+` + `▦n`, focused pane, tools panel, status bar |
+| [workspace.html](pages/workspace.html) | Desktop shell, cyan brand mark, worker card (stats widget), projects/sessions, bottom `Worker settings`, 1-col rail collapse (`⌘B`), tabs + `+` + `▦n`, focused pane, tools panel, status bar |
 | [add-worker.html](pages/add-worker.html) | Empty state + Add worker paste dialog (`bg/1`, top-aligned `Add` button, `scrim` backdrop) |
 | [app-picker.html](pages/app-picker.html) | Open app picker (`↑↓` / `Enter` / `Esc`) and Tab / Session utility context menus |
 | [settings.html](pages/settings.html) | Deck Settings tab (`⌘,` / rail `⚙`), deck-only tree (`Appearance`, `Keyboard`, `Apps ▾`), `no-content` empty state |
 | [worker-settings.html](pages/worker-settings.html) | Per-worker Settings view (opened from bottom of Worker panel), read-only worker card + `no-content` empty state |
-| [worker-stats.html](pages/worker-stats.html) | `dev.lattice.stats` worker metrics view (CPU, Memory, Swap, Disk, Load, gap semantics) |
+| [worker-stats.html](pages/worker-stats.html) | Worker stats widget states: collapsed, near full, no reading, expanded disk list, collapsed-rail tile |

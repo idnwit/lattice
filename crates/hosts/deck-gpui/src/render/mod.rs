@@ -18,6 +18,7 @@ mod style;
 mod terminal;
 mod tree;
 mod tree_row;
+pub(crate) mod worker_stats;
 
 use gpui::{
     ClickEvent, Context, Div, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
@@ -87,6 +88,8 @@ pub(crate) struct Ui<'a, 'c> {
     pub(crate) rail_workers_compact: bool,
     /// Whether the collapsed rail shows only the active session (`S ▸`).
     pub(crate) rail_sessions_compact: bool,
+    /// Whether the worker stats widget lists every disk (WSTAT-27).
+    pub(crate) stats_expanded: bool,
     /// Active in-deck Settings surface (`10-settings.md`), if any.
     pub(crate) settings_mode: Option<SettingsScope>,
     /// Active section inside Deck Settings.

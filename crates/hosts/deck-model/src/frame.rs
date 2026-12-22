@@ -35,11 +35,37 @@ impl TitleBarFrame {
     }
 }
 
-/// Latest host CPU and memory utilization reported by `dev.lattice.stats`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Latest usage of one mount reported by `dev.lattice.stats`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiskTelemetry {
+    mount: String,
+    used_bp: Option<u16>,
+}
+
+impl DiskTelemetry {
+    /// One mount with its used share in basis points, `None` when missing.
+    pub const fn new(mount: String, used_bp: Option<u16>) -> Self {
+        Self { mount, used_bp }
+    }
+
+    /// Mount path.
+    pub fn mount(&self) -> &str {
+        &self.mount
+    }
+
+    /// Used share (`used / total`) in hundredths of a percent (`0..=10000`).
+    pub const fn used_bp(&self) -> Option<u16> {
+        self.used_bp
+    }
+}
+
+/// Latest host CPU, memory, and disk utilization reported by `dev.lattice.stats`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WorkerTelemetry {
     cpu_bp: Option<u16>,
     mem_bp: Option<u16>,
+    disks: Vec<DiskTelemetry>,
+    disks_truncated: bool,
 }
 
 impl WorkerTelemetry {
@@ -48,22 +74,57 @@ impl WorkerTelemetry {
         Self {
             cpu_bp: None,
             mem_bp: None,
+            disks: Vec::new(),
+            disks_truncated: false,
         }
     }
 
     /// Constructs telemetry with basis-point values (`0..=10000`).
     pub const fn new(cpu_bp: Option<u16>, mem_bp: Option<u16>) -> Self {
-        Self { cpu_bp, mem_bp }
+        Self {
+            cpu_bp,
+            mem_bp,
+            disks: Vec::new(),
+            disks_truncated: false,
+        }
+    }
+
+    /// Adds the mounts of the sample, in `mounts` order (WSTAT-26).
+    #[must_use]
+    pub fn with_disks(self, disks: Vec<DiskTelemetry>, disks_truncated: bool) -> Self {
+        Self {
+            disks,
+            disks_truncated,
+            ..self
+        }
     }
 
     /// Mean CPU busy share in hundredths of a percent (`0..=10000`).
-    pub const fn cpu_bp(self) -> Option<u16> {
+    pub const fn cpu_bp(&self) -> Option<u16> {
         self.cpu_bp
     }
 
     /// Memory used share (`used / total`) in hundredths of a percent (`0..=10000`).
-    pub const fn mem_bp(self) -> Option<u16> {
+    pub const fn mem_bp(&self) -> Option<u16> {
         self.mem_bp
+    }
+
+    /// Used share of the `/` mount, `None` when it is missing or not reported.
+    pub fn root_disk_bp(&self) -> Option<u16> {
+        self.disks
+            .iter()
+            .find(|disk| disk.mount == "/")
+            .and_then(DiskTelemetry::used_bp)
+    }
+
+    /// Every reported mount, in `mounts` order.
+    pub fn disks(&self) -> &[DiskTelemetry] {
+        &self.disks
+    }
+
+    /// Whether the worker skipped mounts past its cap.
+    pub const fn disks_truncated(&self) -> bool {
+        self.disks_truncated
     }
 }
 
@@ -114,9 +175,9 @@ impl WorkerRailEntry {
         self.active
     }
 
-    /// Latest CPU and memory telemetry from `dev.lattice.stats`.
-    pub fn telemetry(&self) -> WorkerTelemetry {
-        self.telemetry
+    /// Latest telemetry from `dev.lattice.stats`.
+    pub fn telemetry(&self) -> &WorkerTelemetry {
+        &self.telemetry
     }
 }
 

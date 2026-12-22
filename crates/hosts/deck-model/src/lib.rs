@@ -42,8 +42,8 @@ pub use context_actions::{
 };
 pub use error::{DeckInputError, DeckModelError};
 pub use frame::{
-    ExtensionFragment, PlacementContent, PlacementFrame, SessionFrame, TabFrame, TitleBarFrame,
-    WorkerRailEntry, WorkerTelemetry, WorkspaceFrame,
+    DiskTelemetry, ExtensionFragment, PlacementContent, PlacementFrame, SessionFrame, TabFrame,
+    TitleBarFrame, WorkerRailEntry, WorkerTelemetry, WorkspaceFrame,
 };
 pub use input::{ChromeInput, InputRoute, ShellInput, ViewerInput};
 pub use link::{LinkMark, LinkPath, LinkState, PaneStaleness};

@@ -12,6 +12,7 @@ mod session;
 mod slot;
 mod stream;
 mod task;
+mod telemetry;
 mod viewers;
 
 pub use error::{InputOutcome, SessionInputError};
