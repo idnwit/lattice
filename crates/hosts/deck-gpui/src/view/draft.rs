@@ -1,8 +1,8 @@
 //! Device-local line draft of one `Input` node.
 //!
-//! TBD: IME composition and cursor movement need a GPUI input handler; this
-//! interim editor appends typed characters, deletes with backspace, and
-//! submits with enter.
+//! TBD: cursor movement; this interim editor appends typed characters,
+//! deletes with backspace, and submits with enter. Composed text is appended
+//! by the input handler (`13-input-methods.md`).
 
 use gpui::Keystroke;
 

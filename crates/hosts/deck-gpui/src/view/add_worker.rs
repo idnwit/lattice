@@ -164,7 +164,8 @@ impl DeckView {
         if event.keystroke.key == "enter" && event.keystroke.modifiers.alt {
             return;
         }
-        let bound = self.is_bound(&event.keystroke, cx);
+        let bound =
+            self.is_bound(&event.keystroke, cx) || self.defer_text_key(&event.keystroke, cx);
         let edit = {
             let draft = self.inputs.drafts.entry(scope.to_owned()).or_default();
             edit_draft(draft, &event.keystroke, bound)
@@ -321,10 +322,9 @@ pub(super) fn is_tab(keystroke: &Keystroke) -> bool {
         && !keystroke.modifiers.function
 }
 
-/// Whether `keystroke` is the platform paste chord. GPUI 0.3 delivers real
-/// paste through `InputHandler`, which this interim field does not implement;
-/// reading the clipboard on the chord keeps paste functional until that
-/// handler lands.
+/// Whether `keystroke` is the platform paste chord. No desktop platform
+/// delivers a paste through GPUI's `InputHandler`, so the field reads the
+/// clipboard on the chord.
 pub(super) fn is_paste_chord(keystroke: &Keystroke) -> bool {
     keystroke.key == "v"
         && (keystroke.modifiers.control || keystroke.modifiers.platform)

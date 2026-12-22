@@ -22,6 +22,7 @@ use crate::{DeckView, Delivery, SinkReply};
 
 mod app_picker;
 mod cell_shapes;
+mod ime;
 mod projects;
 mod shortcuts;
 mod terminal;

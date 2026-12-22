@@ -8,6 +8,7 @@ pub(crate) mod chrome;
 pub(crate) mod context_menu;
 pub(crate) mod destructive_confirm;
 mod dialog;
+pub(crate) mod ime;
 pub(crate) mod keyboard_settings;
 mod pane;
 pub(crate) mod project_create;
@@ -95,6 +96,8 @@ pub(crate) struct Ui<'a, 'c> {
     pub(crate) settings_section: &'a SettingsSection,
     /// Whether chord labels use macOS glyphs (`IN-24`).
     pub(crate) macos: bool,
+    /// Composing text of the focused target.
+    pub(crate) ime: &'a crate::view::ime::ImeState,
     /// Live shortcuts and the recorder of the Keyboard page.
     pub(crate) keys: &'a KeyboardState,
     /// Active right-click context menu, if any.
@@ -103,6 +106,15 @@ pub(crate) struct Ui<'a, 'c> {
     pub(crate) window: &'a Window,
     /// View context, for listeners and focus handles.
     pub(crate) cx: &'a Context<'c, DeckView>,
+}
+
+impl Ui<'_, '_> {
+    /// The text composing in the field or terminal at `scope`.
+    pub(crate) fn composing(&self, scope: &str) -> Option<&str> {
+        self.ime
+            .composing(scope)
+            .map(|composition| composition.text())
+    }
 }
 
 /// The whole desktop frame of `docs/specs/ui/00-frame.md`.
@@ -158,7 +170,9 @@ fn with_shell_input(shell: Stateful<Div>, ui: &mut Ui) -> Stateful<Div> {
         // Capture runs before every focused handler that matches chords.
         .capture_key_down(ui.cx.listener(|view, event: &KeyDownEvent, window, cx| {
             view.record_held_shift(window.modifiers().shift);
-            if view.record_key(&event.keystroke, window, cx) {
+            if view.record_key(&event.keystroke, window, cx)
+                || view.take_composing_key(&event.keystroke, window, cx)
+            {
                 cx.stop_propagation();
             }
         }))

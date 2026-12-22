@@ -12,6 +12,7 @@ use crate::describe::add_worker::{paste_field_border, paste_field_hover_border};
 use crate::describe::tree::{Axis, NodeDesc, NodeKind};
 use crate::render::Ui;
 use crate::render::button::{ButtonVariant, styled_button_scoped};
+use crate::render::ime;
 use crate::render::style::{body, element_id, label, typed};
 use crate::render::tree_row::{compact_refresh_button, panel_row_button, tree_row};
 use crate::tokens::{color, layout::HAIRLINE, opacity, radius, row, space, typo};
@@ -289,7 +290,7 @@ fn input(
     let (handle, draft) = ui.inputs.field(&scope, ui.cx);
     let focused = enabled && handle.is_focused(ui.window);
     let field = input_shell(desc, placeholder, target.surface, &scope, focused);
-    let is_empty = draft.is_empty();
+    let is_empty = draft.is_empty() && ui.composing(&scope).is_none();
     let text = if is_empty {
         body(placeholder.to_owned(), color::FG_DIM)
     } else {
@@ -309,6 +310,15 @@ fn input(
         surface: target.surface,
         key: desc.key.clone(),
     };
+    let (head, tail) = ime::caret_slots(
+        is_empty,
+        focused,
+        &target.scope,
+        &handle,
+        typo::BODY,
+        ui,
+        caret,
+    );
     field
         .track_focus(&handle)
         .cursor_text()
@@ -319,9 +329,9 @@ fn input(
         .on_key_down(ui.cx.listener(move |view, event: &KeyDownEvent, _, cx| {
             view.key_down(&target, event, cx);
         }))
-        .when(focused && is_empty, |field| field.child(caret()))
+        .children(head)
         .child(text.min_w(px(0.0)).truncate())
-        .when(focused && !is_empty, |field| field.child(caret()))
+        .children(tail)
 }
 
 fn input_shell(

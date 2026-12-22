@@ -18,6 +18,7 @@ use crate::describe::add_worker::{
 };
 use crate::render::Ui;
 use crate::render::button::{ButtonVariant, styled_button};
+use crate::render::ime;
 use crate::render::style::{
     body, element_id, focus_ring, glyph, hrow, label, meta, overlay_scrim, overlay_shadow, typed,
 };
@@ -220,7 +221,17 @@ fn paste_field(has_error: bool, ui: &mut Ui) -> Stateful<Div> {
     let handle = ui.inputs.tab_stop_handle(PASTE_SCOPE, ui.cx);
     let focused = handle.is_focused(ui.window);
     let border = paste_field_border(has_error, focused);
-    let content = paste_field_content(draft, focused);
+    let is_empty = draft.is_empty() && ui.composing(PASTE_SCOPE).is_none();
+    let (head, tail) = ime::caret_slots(
+        is_empty,
+        focused,
+        PASTE_SCOPE,
+        &handle,
+        typo::MONO_UI,
+        ui,
+        caret,
+    );
+    let content = paste_field_content(draft, is_empty, head, tail);
     div()
         .id(element_id(PASTE_SCOPE))
         .debug_selector(|| "chrome:add-worker-field".to_string())
@@ -246,8 +257,7 @@ fn paste_field(has_error: bool, ui: &mut Ui) -> Stateful<Div> {
         .child(content)
 }
 
-fn paste_field_content(draft: String, focused: bool) -> Div {
-    let is_empty = draft.is_empty();
+fn paste_field_content(draft: String, is_empty: bool, head: Option<Div>, tail: Option<Div>) -> Div {
     let text = if is_empty {
         // TBD: exact placeholder copy (09-add-worker.md).
         typed("paste payload", typo::MONO_UI, color::FG_DIM)
@@ -264,12 +274,12 @@ fn paste_field_content(draft: String, focused: bool) -> Div {
         .py(px(space::SP_2));
     if is_empty {
         row.items_center()
-            .when(focused, |row| row.child(caret()))
+            .children(head)
             .child(text.flex_1().min_w(px(0.0)).whitespace_normal())
     } else {
         row.items_end()
             .child(text.flex_1().min_w(px(0.0)).whitespace_normal())
-            .when(focused, |row| row.child(caret()))
+            .children(tail)
     }
 }
 
