@@ -48,10 +48,12 @@ sequenceDiagram
 | Constant | Meaning | Value |
 |---|---|---|
 | `INTENT_STREAM_WINDOW` | max frames of one channel read and not yet answered | code const |
+| `INTENT_STREAM_METHOD_MAX_BYTES` | longest wire method of a frame the worker holds | code const |
 
 - WH-114: The worker reads no frame past `INTENT_STREAM_WINDOW`, so stream flow control slows the deck.
 - WH-115: Stream intents take a place in the WH-54 FIFO only while it holds under half of `PROC_HOST_QUEUE_LEN` entries.
 - WH-116: A stream intent without a place waits in order and is never refused for that reason.
+- WH-120: A frame over `INTENT_STREAM_METHOD_MAX_BYTES` or `MAX_INTENT_BYTES` is `unserved` and its bytes are dropped unsubmitted.
 - WH-117: A worker runs every frame it reads from a finished channel, even when it cannot write the reply.
 
 ## Lifecycle
