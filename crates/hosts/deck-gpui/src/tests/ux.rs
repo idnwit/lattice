@@ -484,6 +484,35 @@ fn sc17_rebound_force_kill_labels_the_menu_and_opens_the_dialog() {
     assert_eq!(harness.drain(), open_force_kill());
 }
 
+// PSA-20: with a tab's menu open, the chord targets that tab.
+#[test]
+fn psa20_chord_with_an_open_tab_menu_targets_that_tab() {
+    let mut fixture = ready();
+    fixture.ingest_workspace(&workspace_of(vec![session_of(
+        "session-1",
+        FIXTURE_PROJECT,
+        "First",
+        vec![
+            tab_of("tab-1", "One", &[("placement-0", IIDS[0])]),
+            tab_of("tab-2", "Two", &[("placement-1", IIDS[1])]),
+        ],
+    )]));
+    let mut harness = Harness::new(fixture);
+    set_linux_platform(&mut harness);
+    harness.drain();
+
+    right_click(&mut harness, "tab:tab-2");
+    press_force_kill(&mut harness);
+    assert!(!harness.rendered(CONTEXT_MENU_SELECTOR), "case=menu closed");
+    let target = DestructiveTarget::TabKill {
+        id: "tab-2".to_owned(),
+    };
+    assert_eq!(
+        harness.drain(),
+        [chrome(ChromeInput::OpenDestructiveConfirm(target))]
+    );
+}
+
 #[test]
 fn ws59_only_the_tab_menu_offers_force_kill() {
     let mut harness = project_ready_harness();
