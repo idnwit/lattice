@@ -3,6 +3,8 @@
 //! All edges are whole device pixels from `cell_geometry`, so backgrounds and
 //! strokes of neighbour cells meet without seams.
 
+use crate::describe::selection::SelectionSpan;
+use crate::tokens::color;
 use gpui::{
     BorderStyle, Bounds, ContentMask, IntoElement, PathBuilder, Pixels, Point, Rgba, Styled,
     Window, canvas, fill, point, px, quad, size, transparent_black,
@@ -45,6 +47,17 @@ impl Ink {
 }
 
 impl PaintCell {
+    /// The selection fill of one row, under the text (VT-67, VT-68).
+    pub(crate) fn selection(span: &SelectionSpan) -> Self {
+        Self {
+            row: span.row,
+            col: span.col,
+            width: span.width,
+            bg: Some(color::ACCENT_BORDER),
+            ink: None,
+        }
+    }
+
     /// The background and shape of `cell`; `None` when it has neither.
     pub(crate) fn of(cell: &CellDesc, color: Rgba) -> Option<Self> {
         let ink = Ink::of(cell, color);

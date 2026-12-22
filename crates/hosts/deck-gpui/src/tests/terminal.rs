@@ -350,15 +350,20 @@ fn terminal_mouse_events_map_cells_buttons_actions_and_modifiers() {
     harness
         .cx
         .simulate_mouse_down(position, GpuiMouseButton::Left, Modifiers::shift());
+    let next = position + point(gpui::px(cell_metrics(13).cell_w), gpui::px(0.0));
     harness
         .cx
-        .simulate_mouse_move(position, Some(GpuiMouseButton::Left), Modifiers::alt());
+        .simulate_mouse_move(next, Some(GpuiMouseButton::Left), Modifiers::alt());
     harness
         .cx
         .simulate_mouse_up(position, GpuiMouseButton::Left, Modifiers::none());
+    let mut moved = mouse_event(MouseAction::Motion, MouseButton::Left, Modifiers::alt());
+    if let InputEvent::Mouse { col, .. } = &mut moved {
+        *col = 2;
+    }
     let want = [
         mouse_event(MouseAction::Press, MouseButton::Left, Modifiers::shift()),
-        mouse_event(MouseAction::Motion, MouseButton::Left, Modifiers::alt()),
+        moved,
         mouse_event(MouseAction::Release, MouseButton::Left, Modifiers::none()),
     ]
     .map(|event| viewer(ShellSurface::Main, "terminal", event));

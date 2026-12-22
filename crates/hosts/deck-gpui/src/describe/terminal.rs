@@ -14,7 +14,13 @@ use lattice_view_tree::{
     MIN_TERMINAL_FONT_SIZE, TerminalCursor, Tone, cells,
 };
 
+use crate::describe::selection::ViewportDesc;
 use crate::tokens::{ANSI, color, typo};
+
+// TBD: tokens.json has no terminal dim-attribute opacity; this is SGR dim data,
+// not a UI disabled state.
+/// Text alpha multiplier of the `dim` run attribute.
+pub(crate) const TERMINAL_DIM_ALPHA: f32 = 0.6;
 
 /// Default terminal font size in points (ST-35).
 pub(crate) const DEFAULT_TERMINAL_FONT_SIZE: u32 = 13;
@@ -124,6 +130,8 @@ pub(crate) struct TerminalDesc {
     pub(crate) cells: Vec<CellDesc>,
     /// Cursor state.
     pub(crate) cursor: CursorDesc,
+    /// Scroll and selection of a `TerminalView`; absent for `Terminal`.
+    pub(crate) viewport: Option<ViewportDesc>,
 }
 
 /// Described `Lines` widget.
@@ -235,6 +243,7 @@ pub(crate) fn describe_terminal(
         cell_h: metrics.cell_h,
         cells: cells_desc,
         cursor,
+        viewport: None,
     }
 }
 

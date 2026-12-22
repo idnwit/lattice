@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use gpui::Rgba;
 use lattice_view_tree::{Tone, TreeRowKind, ViewNode, Widget};
 
+use crate::describe::selection::with_viewport;
 use crate::describe::terminal::{
     LinesDesc, TerminalDesc, describe_lines, describe_terminal, tone_color,
 };
@@ -185,22 +186,7 @@ fn describe_widget(
             enabled: *enabled,
         },
         Widget::Lines { lines } => NodeKind::Lines(describe_lines(lines)),
-        Widget::Terminal {
-            cols,
-            rows,
-            lines,
-            cursor,
-            font_size,
-        }
-        // TBD: a later task draws selection and the indicator (VT-67 to VT-69).
-        | Widget::TerminalView {
-            cols,
-            rows,
-            lines,
-            cursor,
-            font_size,
-            ..
-        } => NodeKind::Terminal(describe_terminal(*cols, *rows, lines, cursor, *font_size)),
+        Widget::Terminal { .. } | Widget::TerminalView { .. } => describe_screen(&node.widget),
         // TBD: host-view rendering has no registered handler in R9.
         Widget::HostView { .. } => NodeKind::Unsupported,
         Widget::TreeRow {
@@ -218,6 +204,34 @@ fn describe_widget(
             dirty: *dirty,
             enabled: *enabled,
         }),
+    }
+}
+
+/// A `Terminal` or `TerminalView` screen; other widgets are unsupported.
+fn describe_screen(widget: &Widget) -> NodeKind {
+    match widget {
+        Widget::Terminal {
+            cols,
+            rows,
+            lines,
+            cursor,
+            font_size,
+        } => NodeKind::Terminal(describe_terminal(*cols, *rows, lines, cursor, *font_size)),
+        Widget::TerminalView {
+            cols,
+            rows,
+            lines,
+            cursor,
+            font_size,
+            new_rows,
+            selection,
+            ..
+        } => NodeKind::Terminal(with_viewport(
+            describe_terminal(*cols, *rows, lines, cursor, *font_size),
+            *new_rows,
+            *selection,
+        )),
+        _ => NodeKind::Unsupported,
     }
 }
 

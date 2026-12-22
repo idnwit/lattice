@@ -5,17 +5,12 @@
 //! targeting rules 4–6). Inputs flow through `DeckModel::route_input` via the
 //! existing `InputSink`; nothing here predicts terminal output or state.
 
-use gpui::{
-    Context, KeyDownEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    ScrollDelta, ScrollEvent, Window,
-};
+use gpui::{Context, KeyDownEvent, Pixels, Point, ScrollDelta, ScrollEvent, Window};
 
 use lattice_deck_model::{ChromeInput, ShellInput};
-use lattice_input_events::{InputEvent, MouseAction, MouseButton as LatticeMouseButton};
+use lattice_input_events::{InputEvent, MouseAction};
 
-use super::terminal_input::{
-    TerminalKeyAction, map_mouse_button, map_terminal_keystroke, mouse_event, wheel_button,
-};
+use super::terminal_input::{TerminalKeyAction, map_terminal_keystroke, mouse_event, wheel_button};
 use super::terminal_state::{TerminalInputTarget, TerminalMeasurement};
 use super::{AddWorkerView, AppPickerView, DestructiveConfirmView, ProjectCreateView, RenameView};
 use crate::render::SHELL_SCOPE;
@@ -55,71 +50,6 @@ impl DeckView {
             }
             TerminalKeyAction::Ignored => {}
         }
-    }
-
-    /// Handles pointer press on the terminal surface.
-    pub(crate) fn terminal_mouse_down(
-        &mut self,
-        target: &TerminalInputTarget,
-        event: &MouseDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.focus_terminal_handle(&target.scope, window, cx);
-        self.ensure_terminal_focus(target, cx);
-        let Some(button) = map_mouse_button(event.button) else {
-            return;
-        };
-        let Some((col, row)) = self.terminal_cell(&target.scope, event.position) else {
-            return;
-        };
-        let input = mouse_event(MouseAction::Press, button, col, row, &event.modifiers);
-        self.deliver_terminal(target, input, cx);
-        cx.stop_propagation();
-    }
-
-    /// Handles pointer release on the focused terminal surface.
-    pub(crate) fn terminal_mouse_up(
-        &mut self,
-        target: &TerminalInputTarget,
-        event: &MouseUpEvent,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.inputs.terminals.is_focused(&target.scope) {
-            return;
-        }
-        let Some(button) = map_mouse_button(event.button) else {
-            return;
-        };
-        let Some((col, row)) = self.terminal_cell(&target.scope, event.position) else {
-            return;
-        };
-        self.flush_terminal_resize(target, cx);
-        let input = mouse_event(MouseAction::Release, button, col, row, &event.modifiers);
-        let _delivery = self.emit(target.viewer(input), cx);
-        cx.stop_propagation();
-    }
-
-    /// Handles pointer motion over the focused terminal surface.
-    pub(crate) fn terminal_mouse_move(
-        &mut self,
-        target: &TerminalInputTarget,
-        event: &MouseMoveEvent,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.inputs.terminals.is_focused(&target.scope) {
-            return;
-        }
-        let Some((col, row)) = self.terminal_cell(&target.scope, event.position) else {
-            return;
-        };
-        self.flush_terminal_resize(target, cx);
-        let button = event
-            .pressed_button
-            .and_then(map_mouse_button)
-            .unwrap_or(LatticeMouseButton::None);
-        let input = mouse_event(MouseAction::Motion, button, col, row, &event.modifiers);
-        let _delivery = self.emit(target.viewer(input), cx);
     }
 
     /// Handles wheel scrolling over the focused terminal surface.
@@ -178,7 +108,11 @@ impl DeckView {
         let _delivery = self.emit(target.viewer(input), cx);
     }
 
-    fn ensure_terminal_focus(&mut self, target: &TerminalInputTarget, cx: &mut Context<Self>) {
+    pub(super) fn ensure_terminal_focus(
+        &mut self,
+        target: &TerminalInputTarget,
+        cx: &mut Context<Self>,
+    ) {
         if self.inputs.terminals.is_focused(&target.scope) {
             return;
         }
@@ -192,7 +126,11 @@ impl DeckView {
         self.flush_terminal_resize(target, cx);
     }
 
-    fn flush_terminal_resize(&mut self, target: &TerminalInputTarget, cx: &mut Context<Self>) {
+    pub(super) fn flush_terminal_resize(
+        &mut self,
+        target: &TerminalInputTarget,
+        cx: &mut Context<Self>,
+    ) {
         let Some(cells) = self.inputs.terminals.take_pending_resize(&target.scope) else {
             return;
         };
@@ -203,7 +141,7 @@ impl DeckView {
         let _delivery = self.emit(target.viewer(input), cx);
     }
 
-    fn terminal_cell(&self, scope: &str, position: Point<Pixels>) -> Option<(u32, u32)> {
+    pub(super) fn terminal_cell(&self, scope: &str, position: Point<Pixels>) -> Option<(u32, u32)> {
         let geometry = self.inputs.terminals.geometry(scope)?;
         geometry.cell_at(position.x.as_f32(), position.y.as_f32())
     }
@@ -266,7 +204,12 @@ impl DeckView {
         }
     }
 
-    fn focus_terminal_handle(&mut self, scope: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn focus_terminal_handle(
+        &mut self,
+        scope: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(handle) = self.inputs.focus.get(scope).cloned()
             && !handle.is_focused(window)
         {

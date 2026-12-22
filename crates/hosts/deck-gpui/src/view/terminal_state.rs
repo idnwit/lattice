@@ -99,6 +99,11 @@ impl TerminalGeometry {
         }
     }
 
+    /// The measured cell box.
+    pub(crate) const fn grid(&self) -> &CellGrid {
+        &self.grid
+    }
+
     /// Maps a window point into a zero-based cell inside the grid.
     pub(crate) fn cell_at(&self, x: f32, y: f32) -> Option<(u32, u32)> {
         cell_at(x, y, &self.grid)
@@ -113,6 +118,8 @@ struct TerminalRuntime {
     focus_gain: bool,
     commit_resize: bool,
     geometry: Option<TerminalGeometry>,
+    /// `TerminalView` only: whether its last tree had a selection.
+    selection: Option<bool>,
     pending_resize: Option<CellCount>,
     last_sent: Option<CellCount>,
 }
@@ -228,6 +235,28 @@ impl TerminalStates {
         }
         runtime.last_sent = Some(pending);
         Some(pending)
+    }
+
+    /// Records whether the node is a `TerminalView`, and then whether it has
+    /// a selection.
+    pub(crate) fn set_viewport(&mut self, scope: &str, selection: Option<bool>) {
+        if let Some(runtime) = self.entries.get_mut(scope) {
+            runtime.selection = selection;
+        }
+    }
+
+    /// Whether the node is a `TerminalView` (IE-66).
+    pub(crate) fn is_viewport(&self, scope: &str) -> bool {
+        self.entries
+            .get(scope)
+            .is_some_and(|runtime| runtime.selection.is_some())
+    }
+
+    /// Whether the node has a selection (VT-74).
+    pub(crate) fn has_selection(&self, scope: &str) -> bool {
+        self.entries
+            .get(scope)
+            .is_some_and(|runtime| runtime.selection == Some(true))
     }
 
     /// Geometry of one rendered terminal.

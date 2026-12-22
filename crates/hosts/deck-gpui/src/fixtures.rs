@@ -316,7 +316,7 @@ fn object(type_name: &str, fields: Vec<(&str, Node)>) -> Node {
     })
 }
 
-fn directory(instances: &[(usize, Option<&str>)]) -> Node {
+pub(crate) fn directory(instances: &[(usize, Option<&str>)]) -> Node {
     let records = instances.iter().filter_map(|(slot, phase)| {
         let phase = (*phase)?;
         let points = ["statusbar", "tools", "workerpanel"].map(Node::string);
@@ -401,7 +401,7 @@ fn empty_workspace() -> Node {
     object("workspace", vec![("sessions", Node::List(Vec::new()))])
 }
 
-fn workspace(instances: &[(usize, Option<&str>)]) -> Node {
+pub(crate) fn workspace(instances: &[(usize, Option<&str>)]) -> Node {
     let placements = instances
         .iter()
         .map(|(slot, _)| {
