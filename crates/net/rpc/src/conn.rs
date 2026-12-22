@@ -57,6 +57,44 @@ impl<T: ReliableTransport> RpcPeer<T> {
     }
 }
 
+/// An accepted stream whose header is still unread.
+pub struct PendingStream<S, R> {
+    send: S,
+    recv: R,
+}
+
+impl<S, R> PendingStream<S, R>
+where
+    S: ReliableSendStream,
+    R: ReliableRecvStream,
+{
+    /// Reads the stream header. A bad header resets the stream.
+    pub async fn read_header(self) -> Result<Incoming<S, R>, RpcError> {
+        let Self { mut send, mut recv } = self;
+        let header = match read_frame(&mut recv).await {
+            Ok(Some(frame)) => decode_header(frame.as_ref()),
+            Ok(None) => Err(RpcError::MalformedHeader),
+            Err(error) => Err(error),
+        };
+        match header {
+            Ok(StreamHeader::Call { method }) => {
+                Ok(Incoming::Call(IncomingCall { method, send, recv }))
+            }
+            Ok(StreamHeader::Channel { channel_id }) if channel_available(channel_id) => {
+                Ok(Incoming::Channel(Channel::new(channel_id, send, recv)))
+            }
+            Ok(StreamHeader::Channel { channel_id }) => {
+                reset_best_effort(&mut send);
+                Err(RpcError::UnknownChannel(channel_id))
+            }
+            Err(error) => {
+                reset_best_effort(&mut send);
+                Err(error)
+            }
+        }
+    }
+}
+
 /// Thin RPC adapter over one reliable peer connection.
 pub struct RpcConn<C> {
     conn: C,
@@ -181,39 +219,19 @@ impl<C: ReliableConn> RpcConn<C> {
     /// Accepts the next inbound stream and reads its stream header.
     ///
     /// Malformed headers and unknown or unavailable channel ids reset the
-    /// stream before this method returns an error.
+    /// stream before this method returns an error. A serving loop that must
+    /// outlive a bad stream uses [`Self::accept_stream`] instead.
     pub async fn accept(&self) -> Result<Incoming<C::Send, C::Recv>, RpcError> {
-        let (mut send, mut recv) = self.conn.accept_bi().await?;
-        let frame = match read_frame(&mut recv).await {
-            Ok(Some(frame)) => frame,
-            Ok(None) => {
-                reset_best_effort(&mut send);
-                return Err(RpcError::MalformedHeader);
-            }
-            Err(error) => {
-                reset_best_effort(&mut send);
-                return Err(error);
-            }
-        };
-        let header = match decode_header(frame.as_ref()) {
-            Ok(header) => header,
-            Err(error) => {
-                reset_best_effort(&mut send);
-                return Err(error);
-            }
-        };
-        match header {
-            StreamHeader::Call { method } => {
-                Ok(Incoming::Call(IncomingCall { method, send, recv }))
-            }
-            StreamHeader::Channel { channel_id } if channel_available(channel_id) => {
-                Ok(Incoming::Channel(Channel::new(channel_id, send, recv)))
-            }
-            StreamHeader::Channel { channel_id } => {
-                reset_best_effort(&mut send);
-                Err(RpcError::UnknownChannel(channel_id))
-            }
-        }
+        self.accept_stream().await?.read_header().await
+    }
+
+    /// Accepts the next inbound stream without reading it.
+    ///
+    /// An error here is a failure of the connection; an error of
+    /// [`PendingStream::read_header`] concerns that stream only (RPC-38).
+    pub async fn accept_stream(&self) -> Result<PendingStream<C::Send, C::Recv>, RpcError> {
+        let (send, recv) = self.conn.accept_bi().await?;
+        Ok(PendingStream { send, recv })
     }
 
     /// Closes the underlying reliable connection.

@@ -16,6 +16,10 @@ use tokio::sync::watch;
 
 type Pending<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
+/// Bad streams in a row, with no good one between, after which the
+/// connection is closed (RPC-39).
+pub const MAX_CONSECUTIVE_BAD_STREAMS: u32 = 32;
+
 /// One in-flight future kept across cancellation of the call awaiting it.
 ///
 /// RPC stream accept reads the header after the transport accept, so a fresh
@@ -108,23 +112,42 @@ impl NodeConnIncoming {
 
     /// Next inbound call or channel.
     ///
-    /// A call's method name is readable before its request (RPC-26). `None`
-    /// ends the stream after any accept failure, which is never retried.
+    /// A call's method name is readable before its request (RPC-26). A bad
+    /// stream is skipped (RPC-38). `None` ends the stream after a connection
+    /// failure, which is never retried, or after
+    /// [`MAX_CONSECUTIVE_BAD_STREAMS`] bad streams in a row (RPC-39).
     /// Cancel-safe.
     pub async fn next(&mut self) -> Option<NodeIncoming> {
         if self.ended {
             return None;
         }
         let rpc = RpcConn::new(self.conn.clone());
-        let accepted = self
-            .pending
-            .run(|| Box::pin(async move { rpc.accept().await }))
-            .await;
+        let accepted = self.pending.run(|| Box::pin(accept_good_stream(rpc))).await;
         match accepted {
             Ok(incoming) => Some(incoming),
             Err(_) => {
                 self.ended = true;
                 None
+            }
+        }
+    }
+}
+
+/// The next stream with a valid header; an error ends the connection's
+/// accepting.
+async fn accept_good_stream(rpc: RpcConn<QuicConn>) -> Result<NodeIncoming, RpcError> {
+    let mut bad = 0;
+    loop {
+        // Failing here is the connection; failing below is one stream.
+        let stream = rpc.accept_stream().await?;
+        match stream.read_header().await {
+            Ok(incoming) => return Ok(incoming),
+            Err(error) => {
+                bad += 1;
+                if bad >= MAX_CONSECUTIVE_BAD_STREAMS {
+                    rpc.close(CloseReason::Refused);
+                    return Err(error);
+                }
             }
         }
     }

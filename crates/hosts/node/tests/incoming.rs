@@ -5,10 +5,13 @@
 )]
 
 use lattice_link_contract::{Chain, NodeId, PeerAddr};
-use lattice_node::{NodeHandle, NodeIncoming, NodeOpError, NodeOptions, NodeRuntime};
+use lattice_node::{
+    MAX_CONSECUTIVE_BAD_STREAMS, NodeHandle, NodeIncoming, NodeOpError, NodeOptions, NodeRuntime,
+};
 use lattice_pairing::{Config, PeerPin, Role, load_or_create_identity, save_config};
-use lattice_reliable_quic::QuicSendStream;
-use lattice_rpc::{MethodRouter, RpcError};
+use lattice_reliable_contract::{ReliableConn, ReliableSendStream};
+use lattice_reliable_quic::{QuicConn, QuicSendStream};
+use lattice_rpc::{MethodRouter, RpcConn, RpcError};
 use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::path::Path;
@@ -326,4 +329,76 @@ fn the_async_dialer_returns_the_redialed_connection_after_a_close() {
     assert_eq!(peer, pair.dialer_id, "case=redialed_by_dialer");
     pair.dialer.shutdown().expect("dialer shutdown");
     pair.acceptor.shutdown().expect("acceptor shutdown");
+}
+
+/// Opens a raw stream on `dialed`, writes `bytes`, and ends it by `reset`
+/// or finish.
+fn send_raw_stream(dialed: &RpcConn<QuicConn>, bytes: &[u8], reset: bool) {
+    let (mut send, _recv) = wait(dialed.conn().open_bi(), OP_DEADLINE)
+        .expect("open in time")
+        .expect("open");
+    wait(send.write_all(bytes), OP_DEADLINE)
+        .expect("write in time")
+        .expect("write");
+    if reset {
+        send.reset().expect("reset");
+    } else {
+        send.finish().expect("finish");
+    }
+}
+
+/// An unknown channel id, a malformed header, an oversize frame, a truncated
+/// frame, and a stream reset before its header.
+const BAD_STREAMS: [(&[u8], bool); 5] = [
+    (&[0, 0, 0, 2, 1, 99], false),
+    (&[0, 0, 0, 1, 0xff], false),
+    (&[0xff, 0xff, 0xff, 0xff], false),
+    (&[0, 0, 0, 9, 1], false),
+    (&[0, 0], true),
+];
+
+fn dial(pair: &mut Pair) -> (RpcConn<QuicConn>, lattice_node::NodeConnIncoming) {
+    let mut incoming = pair.acceptor.incoming().expect("take incoming");
+    let conn = pair
+        .dialer
+        .connect_with_timeout(pair.acceptor_id, OP_DEADLINE)
+        .expect("dial paired acceptor");
+    let (_, mut accepted) = wait(incoming.next(), OP_DEADLINE)
+        .expect("accept in time")
+        .expect("paired peer accepted");
+    let streams = accepted.incoming().expect("streams");
+    // The acceptor's handle must outlive the streams under test.
+    std::mem::forget(accepted);
+    (conn.into_rpc(), streams)
+}
+
+#[test]
+fn a_bad_stream_fails_alone_and_accepting_goes_on_rpc_38() {
+    let mut pair = pair(true);
+    let (dialed, mut streams) = dial(&mut pair);
+    for (bytes, reset) in BAD_STREAMS {
+        send_raw_stream(&dialed, bytes, reset);
+    }
+    let _call = wait(dialed.open_call("node.ping"), OP_DEADLINE)
+        .expect("open in time")
+        .expect("open call");
+    let next = wait(streams.next(), OP_DEADLINE).expect("accept in time");
+    assert!(
+        matches!(next, Some(NodeIncoming::Call(ref call)) if call.method() == "node.ping"),
+        "case=call-after-bad-streams got_some={}",
+        next.is_some()
+    );
+}
+
+#[test]
+fn bad_streams_in_a_row_close_the_connection_rpc_39() {
+    let mut pair = pair(true);
+    let (dialed, mut streams) = dial(&mut pair);
+    for _ in 0..MAX_CONSECUTIVE_BAD_STREAMS {
+        send_raw_stream(&dialed, &[0, 0, 0, 1, 0xff], false);
+    }
+    let next = wait(streams.next(), OP_DEADLINE).expect("ended in time");
+    assert!(next.is_none(), "case=flood-ends-accepting");
+    let closed = wait(dialed.conn().accept_bi(), OP_DEADLINE).expect("closed in time");
+    assert!(closed.is_err(), "case=peer-sees-close");
 }

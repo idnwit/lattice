@@ -19,6 +19,6 @@ pub use codec::{
     FRAME_LEN_BYTES, INTENT_CHANNEL_ID, MAX_FRAME_LEN, SYNC_CHANNEL_ID, StreamHeader,
     TEST_CHANNEL_ID, decode_header, decode_postcard, encode_frame, encode_header, encode_postcard,
 };
-pub use conn::{RpcConn, RpcPeer};
+pub use conn::{PendingStream, RpcConn, RpcPeer};
 pub use error::RpcError;
 pub use router::{MethodRouter, RpcBoxFuture};
