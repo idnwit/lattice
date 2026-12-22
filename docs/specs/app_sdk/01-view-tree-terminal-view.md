@@ -1,0 +1,44 @@
+# View tree `TerminalView` widget
+
+Status: draft
+Owns: the additive `TerminalView` widget schema, its scroll and selection properties, validation bounds, rendering, and input semantics.
+
+Abstract: this child of [01-view-tree.md](01-view-tree.md) appends `TerminalView` at variant index `9` of `Widget` in vocabulary version `1`. It is `Terminal` plus a scroll position and a selection that the viewer owns and the host draws. Existing variants and packages remain unchanged.
+
+## Wire schema
+
+- VT-64: `Widget` appends `9 = terminal_view` after `8 = tree_row` without changing any earlier variant index.
+- VT-65: `TerminalView` is accepted only in vocabulary version `1` or later.
+
+```text
+Widget v1 appends:
+9 = terminal_view { cols: u32, rows: u32, lines: seq<Line>, cursor: TerminalCursor, font_size: u32,
+                    scrolled_rows: u32, new_rows: u32, selection: option<CellRange> }
+CellRange { start_row: u32, start_col: u32, end_row: u32, end_col: u32 }
+```
+
+## Validation and bounds
+
+| Field | Rule |
+|---|---|
+| `cols` to `font_size` | Same checks as `terminal` in [01-view-tree-v1.md](01-view-tree-v1.md) |
+| `scrolled_rows` | Rows between the first shown row and the first live row, `0` when live |
+| `new_rows` | Must be `0` when `scrolled_rows` is `0` |
+| `selection` | Visible part only; rows below `rows`, columns at most `cols`, start before end in reading order, `end_col` exclusive |
+
+## Rendering
+
+- VT-66: `TerminalView` renders and resizes exactly as `Terminal` does, including VT-62 and VT-63.
+- VT-67: Selected cells are filled with the `accent/border` token and keep their run tones.
+- VT-68: A row fully inside a multi-row selection fills to the grid edge.
+- VT-69: The host shows a scroll indicator while `scrolled_rows` is not `0`, naming `new_rows` when it is not `0`.
+
+## Input
+
+- VT-70: `TerminalView` accepts every event kind of `Terminal`, plus `Press` when the scroll indicator is activated.
+- VT-71: The host sends pointer motion only when the pointed cell changes.
+- VT-72: While a button pressed inside the grid stays down, a pointer outside the grid reports the nearest edge cell.
+
+## Open questions
+
+- TBD: which form does the scroll indicator take, per the open question of [../apps/01-terminal-viewport.md](../apps/01-terminal-viewport.md)?

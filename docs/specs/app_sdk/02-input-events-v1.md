@@ -36,7 +36,7 @@ KeyName v1 appends:
 - IE-55: The host delivers key-down and key auto-repeat as `key` events, never delivering a release event in v1, and the viewer maps each to terminal key action `press`.
 - IE-56: `key` events use v0 shape unchanged, and `KeyName` tags `14..=25` name `f1..=f12` append-only.
 - IE-57: `resize` keeps v0 tag `3` and v0 shape, and the host clamps measured cells to `MAX_TERMINAL_COLS` and `MAX_TERMINAL_ROWS` of [01-view-tree-v1.md](01-view-tree-v1.md).
-- IE-58: The viewer uses committed `mouse_mode` to ignore terminal mouse input while reporting is inactive, leaving local selection available.
+- IE-58: The viewer routes terminal mouse input between the program and local scrolling and selection per [../apps/01-terminal-viewport.md](../apps/01-terminal-viewport.md).
 
 ## Cell measurement and resize ordering
 

@@ -26,9 +26,11 @@ MouseButton            = 0 = none | 1 = left | 2 = middle | 3 = right
                        | 4 = wheel_up | 5 = wheel_down | 6 = wheel_left | 7 = wheel_right
 TermResizeRequest     { cols: u32, rows: u32 }
 ScrollbackBeforeRequest { epoch: u64, before_seq: u64, limit: u32 }
-ScrollbackRow         { seq: u64, row: Row }
+ScrollbackRow         { seq: u64, row: Row, wrapped: bool }
 ScrollbackPage        { rows: seq<ScrollbackRow>, has_more: bool }
 ScrollbackResult      = 0 = ok(ScrollbackPage) | 1 = error(TermError)
+ClipboardTextRequest  { seq: u64 }
+ClipboardTextResult   = 0 = ok(string) | 1 = error(TermError)
 TermError             = 0 = no_shell | 1 = bad_size | 2 = bad_epoch | 3 = bad_request
 ```
 
@@ -85,9 +87,14 @@ TermError             = 0 = no_shell | 1 = bad_size | 2 = bad_epoch | 3 = bad_re
 5. A page of `MAX_SCROLLBACK_PAGE` worst-case rows stays within `MAX_FRAME_LEN` and fits one query response frame.
 6. Rows use the canonical row encoding of [01-terminal-gridscreen-encoding.md](01-terminal-gridscreen-encoding.md).
 
+## Clipboard query
+
+- TR-19: `clipboard_text` is a read-only query returning the runner's stored text when `seq` equals `clipboard_seq`.
+- TR-20: Any other `seq` returns `bad_request`.
+
 ## Query dependency
 
 - TR-17: This spec defines only the app-owned request and response bytes of the scrollback query; it does not redefine `IntentResult` or intent dispatch.
-- TR-18: Serving the query uses the additive `lattice:app@1.1.0` query dispatch of [../app_sdk/15-wasm-runtime-host.md](../app_sdk/15-wasm-runtime-host.md) (WH-63 to WH-69) and the manifest `queries = ["scrollback_before"]` entry of [../app_sdk/12-package-manifest.md](../app_sdk/12-package-manifest.md).
+- TR-18: Serving the query uses the additive `lattice:app@1.1.0` query dispatch of [../app_sdk/15-wasm-runtime-host.md](../app_sdk/15-wasm-runtime-host.md) (WH-63 to WH-69) and the manifest `queries = ["scrollback_before", "clipboard_text"]` entry of [../app_sdk/12-package-manifest.md](../app_sdk/12-package-manifest.md).
 
 ## Open questions

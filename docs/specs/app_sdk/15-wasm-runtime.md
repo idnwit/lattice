@@ -22,7 +22,7 @@ flowchart LR
 
 ## World exports
 - WR-7: Viewer exports are pure; they perform no I/O and no host mutation, except declared local effects invoked from `handle`.
-- WR-62: In 1.1.0 viewer `render` invokes no host call; `settings-changed` fetches the settings snapshot, `handle` may invoke effects or queue queries, and `query-result` processes query responses.
+- WR-62: In 1.1.0 viewer `render` invokes no host call; `settings-changed` fetches the settings snapshot, `load` may queue queries, `handle` may invoke effects or queue queries, and `query-result` processes query responses and may invoke effects or queue queries.
 - WR-8: `handle` returns viewer actions carrying an action segment and bounded payload bytes.
 - WR-44: The action segment is only the final `<action>` of PM-7 of [13-platform-methods.md](13-platform-methods.md), never the full wire method.
 - WR-45: The deck host adds the viewer instance's application id and `iid` when forming the wire method.
