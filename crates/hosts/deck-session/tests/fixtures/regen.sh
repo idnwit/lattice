@@ -9,7 +9,7 @@ ROOT="$(cd ../../../../.. && pwd)"
 WORK="$ROOT/.generated/deck-session-fixtures"
 
 # Reuse the wasm-engine fixture encoder: wit-component =0.262.0, own lockfile.
-cargo build --release --locked \
+cargo gc build --release --locked \
     --manifest-path "$ROOT/crates/hosts/wasm-engine/fixtures/componentize/Cargo.toml" \
     --target-dir "$WORK/componentize"
 ENCODER="$WORK/componentize/release/fixture-componentize"
@@ -20,7 +20,7 @@ for guest in render-trap-viewer load-trap-viewer; do
         cd "guests/$guest"
         CARGO_TARGET_DIR="$WORK/guests" \
         RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=${RUSTUP_HOME:-$HOME/.rustup}=/rustup --remap-path-prefix=$ROOT=/lattice" \
-            cargo build --release --locked --target wasm32-unknown-unknown
+            cargo gc build --release --locked --target wasm32-unknown-unknown
     )
     artifact="$(echo "$guest" | tr - _)"
     "$ENCODER" \
