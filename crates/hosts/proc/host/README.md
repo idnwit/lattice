@@ -42,6 +42,8 @@ let host = DaemonProcessHost::new(config)?;
   call order for live transactions, verifies mapped records for replay
   transactions, and never executes effects in discard/abort mode (WH-56,
   WH-57, WH-65, PR-65).
+- A `process-event` transaction, marked by `reserve_input`, leaves
+  `PROC_INPUT_RESERVE_BYTES` of each input queue free (PR-45).
 - Committed `Write`, `Resize`, and `Signal` effects run in call order on one
   off-owner writer thread. It keeps one ordered daemon connection per
   process, sends at most one `Input` frame per process awaiting `InputAck`

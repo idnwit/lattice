@@ -26,6 +26,7 @@ use common::{PROJECT, World};
 use lattice_app_host::InstancePhase;
 use lattice_app_package::Package;
 use lattice_app_runtime::{InstanceStore, StateSchema, WorkerRuntime, WorkspaceStore};
+use lattice_input_events::KeyName;
 use lattice_package_cache::{FsStore, PackageCache};
 use lattice_proc_client::ProcClient;
 use lattice_proc_host::{
@@ -35,8 +36,8 @@ use lattice_proc_host::{
 use lattice_proc_ipc::CloseMode;
 use lattice_sync_state::encode_node;
 use lattice_terminal_common::{
-    ScrollbackBeforeRequest, TermPasteRequest, TermResizeRequest, TerminalState,
-    decode_terminal_state,
+    KeyAction, ScrollbackBeforeRequest, TermKeyRequest, TermPasteRequest, TermResizeRequest,
+    TerminalState, decode_terminal_state,
 };
 use lattice_terminal_package::{APP_ID, PACKAGE_BYTES, SCHEMA_VERSION, terminal_registry};
 use lattice_wasm_engine::{EngineLimits, ProcessHost, ProcessTransactionMode, WasmEngine};
@@ -1773,4 +1774,20 @@ fn a_full_input_queue_drops_query_replies_and_keeps_the_terminal() {
         );
         terminal_text(world, &iid).is_some_and(|text| text.contains("FLOOD_DONE"))
     });
+    // PR-input-reserve: replies leave room for what the user types.
+    for (name, ctrl) in [("a", false), ("c", true), ("b", false)] {
+        let name = KeyName::Character(name.to_owned());
+        let key = TermKeyRequest::new(name, KeyAction::Press, false, ctrl, false, false);
+        assert_eq!(
+            probe(&mut world, &iid, "key", key.encode()),
+            Some(IntentResult::Ok),
+            "case=ctrl-{ctrl}"
+        );
+    }
+    let typed = "typed ".repeat(1_000);
+    assert_eq!(
+        paste(&mut world, &iid, &typed),
+        Some(IntentResult::Ok),
+        "case=paste-after-flood"
+    );
 }

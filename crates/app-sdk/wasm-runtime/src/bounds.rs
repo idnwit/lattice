@@ -90,6 +90,9 @@ pub const MAX_PROCESS_EVENT_BYTES: usize = 32_768;
 /// Largest pending input bytes per process (PR-45).
 pub const PROC_INPUT_QUEUE_MAX_BYTES: usize = 65_536;
 
+/// Queue room a `process-event` write leaves for typed input (PR-45).
+pub const PROC_INPUT_RESERVE_BYTES: usize = 16_384;
+
 /// Largest per-instance intent and process-event host queue (WH-54).
 pub const PROC_HOST_QUEUE_LEN: usize = 64;
 

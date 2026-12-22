@@ -4,8 +4,8 @@
 use lattice_proc_ipc::{Epoch, ProcId, ProcRef as IpcProcRef, Size as IpcSize};
 use lattice_wasm_engine::ProcessTransactionMode;
 use lattice_wasm_runtime::{
-    MAX_INTENT_BYTES, PROC_INPUT_QUEUE_MAX_BYTES, PROC_SLOTS, ProcRef as WasmProcRef, ProcessError,
-    Signal as WasmSignal, Size as WasmSize,
+    MAX_INTENT_BYTES, PROC_INPUT_QUEUE_MAX_BYTES, PROC_INPUT_RESERVE_BYTES, PROC_SLOTS,
+    ProcRef as WasmProcRef, ProcessError, Signal as WasmSignal, Size as WasmSize,
 };
 
 use crate::daemon::{DaemonProcessHost, Effect};
@@ -25,6 +25,7 @@ impl DaemonProcessHost {
         self.pending.clear();
         self.tx_input.clear();
         self.mode = None;
+        self.reserves_input = false;
         self.replay_index = 0;
         self.replay_failed = false;
     }
@@ -133,7 +134,12 @@ impl DaemonProcessHost {
             .checked_add(pending)
             .and_then(|total| total.checked_add(bytes.len()))
             .ok_or(ProcessError::InputFull)?;
-        if next > PROC_INPUT_QUEUE_MAX_BYTES {
+        let reserve = if self.reserves_input {
+            PROC_INPUT_RESERVE_BYTES
+        } else {
+            0
+        };
+        if next > PROC_INPUT_QUEUE_MAX_BYTES - reserve {
             return Err(ProcessError::InputFull);
         }
         let transaction = pending

@@ -294,6 +294,7 @@ impl RunnerInstanceV1_2 {
                 ProcessTransactionMode::Live
             };
             self.store.data_mut().begin_process_transaction(mode);
+            self.store.data_mut().reserve_process_input();
         }
         let result = with_call_kind(
             &mut self.store,
