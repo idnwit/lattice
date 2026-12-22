@@ -5,7 +5,7 @@ Normative behavior stays in `docs/specs/`, and milestones stay in [docs/ROADMAP.
 
 | Rule | Detail |
 |---|---|
-| Id | `NET-<n>` for unstable networks. Ids are never reused. |
+| Id | `NET-<n>` for unstable networks, `RUN-<n>` for restarts. Ids are never reused. |
 | State | `open`, `investigating`, `fixed` |
 | Close | Set `fixed` and name the commit, in the commit that fixes it or a later one. |
 
@@ -59,3 +59,25 @@ After that fix, 900 characters typed at 118 per second, in a debug build:
 - A program that copies text while the deck is disconnected replaces the clipboard after the reconnect.
 - It happens only when that terminal is focused in the active deck window, and the clipboard notice shows.
 - TBD: Which host signal tells a viewer of a resubscribe? Recreating the viewer would lose its scroll position and selection.
+
+## Restarts
+
+Both were seen once in the lab on 2026-12-22 and are not explained yet.
+
+| Id | State | Issue |
+|---|---|---|
+| RUN-1 | open | The deck can show `connected` with old content while the worker is not connected |
+| RUN-2 | open | A terminal looks healthy after `latticed-proc` dies |
+
+### RUN-1: old content shown as connected after a worker restart
+
+- The worker container was restarted, and the deck showed `offline`, then `connected`, with the old screen.
+- The worker logged the deck's connection only 26 s after its start.
+- Text typed in between did not show on the screen.
+- TBD: Is that input lost, or sent to the new shell?
+
+### RUN-2: a terminal looks healthy after `latticed-proc` dies
+
+- `latticed-proc` was killed while a terminal was open.
+- The pane kept its prompt and its green state, and typed text did not show.
+- IDR-27 of [docs/specs/app_sdk/11-instance-recovery.md](docs/specs/app_sdk/11-instance-recovery.md) requires the terminal to show as failed.

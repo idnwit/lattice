@@ -21,6 +21,7 @@ Workflow: PR-only to `main`, rebase merge, Conventional Commits on every commit,
 | `docs/PRINCIPLES.md` | Project-wide product and system principles |
 | `docs/ROADMAP.md` | Milestones R1–R9, scope, exit criteria |
 | `ISSUES.md` | Known issues that are tracked and not fixed yet |
+| `IMPROVEMENT.md` | Wanted improvements that are not scheduled yet |
 | `docs/architecture/` | Historical pre-greenfield design reference plus active greenfield notes; transport restart decisions are not yet promoted here |
 | `docs/specs/` | Normative contracts: `core/`, `app_sdk/`, `apps/`, `ui/`, and `operations/` |
 | `docs/specs/ui/` | User-facing screens, flows, interactions, states, copy, and chords |
