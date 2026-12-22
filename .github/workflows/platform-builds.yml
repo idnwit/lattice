@@ -1,0 +1,175 @@
+# Builds and packages the product binaries for every supported platform and uploads
+# them as workflow artifacts. It publishes nothing: no release, no tag, no secrets.
+#
+# Contract (targets, asset names, checksums, Lattice.app):
+# docs/specs/operations/01-install-update.md, "Platform builds".
+#
+# Not run on pull requests: ci.yml checks those, and this matrix is slow.
+name: Platform builds
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: platform-builds-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  binaries:
+    name: binaries ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            bins: latticed latticed-proc lattice lattice-relay
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+            bins: latticed latticed-proc lattice lattice-relay
+          # No worker on macOS: its process adapter is deferred (LP-2).
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            bins: lattice lattice-relay
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      TARGET: ${{ matrix.target }}
+      BINS: ${{ matrix.bins }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      # rust-toolchain.toml pins the toolchain, so the target is added to that one.
+      - name: Add the target
+        run: rustup target add "$TARGET"
+      - name: Install the musl C toolchain
+        if: contains(matrix.target, 'musl')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+          echo "CC_${TARGET//-/_}=musl-gcc" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: Build
+        run: |
+          export RUSTFLAGS="--remap-path-prefix=${HOME}=~ --remap-path-prefix=${PWD}=."
+          packages=()
+          for bin in $BINS; do packages+=(-p "$bin"); done
+          cargo build --release --locked --target "$TARGET" "${packages[@]}"
+      - name: Package
+        run: |
+          mkdir dist
+          for bin in $BINS; do
+            tar -C "target/${TARGET}/release" -czf "dist/${bin}-${TARGET}.tar.gz" "$bin"
+          done
+          scripts/sha256-files.sh dist/*.tar.gz
+      - name: Smoke test the packaged binaries
+        run: |
+          smoke=$(mktemp -d)
+          for bin in $BINS; do
+            tar -C "$smoke" -xzf "dist/${bin}-${TARGET}.tar.gz"
+            file "$smoke/$bin"
+            "$smoke/$bin" --version
+          done
+          ls -l dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: binaries-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  deck-linux:
+    name: deck x86_64-unknown-linux-gnu
+    # The oldest hosted image, for the lowest glibc requirement (IU-31).
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      TARGET: x86_64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install GPUI system libraries (deck)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: deck-${{ env.TARGET }}
+      - name: Build
+        run: |
+          export RUSTFLAGS="--remap-path-prefix=${HOME}=~ --remap-path-prefix=${PWD}=."
+          cargo build --release --locked --target "$TARGET" -p lattice-deck
+      - name: Package
+        run: |
+          mkdir dist
+          tar -C "target/${TARGET}/release" -czf "dist/lattice-deck-${TARGET}.tar.gz" lattice-deck
+          scripts/sha256-files.sh dist/*.tar.gz
+      - name: Smoke test the packaged deck
+        run: |
+          smoke=$(mktemp -d)
+          tar -C "$smoke" -xzf "dist/lattice-deck-${TARGET}.tar.gz"
+          file "$smoke/lattice-deck"
+          ldd "$smoke/lattice-deck"
+          "$smoke/lattice-deck" --version
+          ls -l dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: deck-${{ env.TARGET }}
+          path: dist/*
+          if-no-files-found: error
+
+  deck-macos:
+    name: deck aarch64-apple-darwin
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      TARGET: aarch64-apple-darwin
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Add the target
+        run: rustup target add "$TARGET"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: deck-${{ env.TARGET }}
+      - name: Build
+        run: |
+          export RUSTFLAGS="--remap-path-prefix=${HOME}=~ --remap-path-prefix=${PWD}=."
+          cargo build --release --locked --target "$TARGET" -p lattice-deck
+      # Ad-hoc signature only: it needs no identity or secret and is not notarization.
+      - name: Package Lattice.app
+        run: |
+          app=dist-app/Lattice.app
+          mkdir -p "$app/Contents/MacOS" dist
+          cp "target/${TARGET}/release/lattice-deck" "$app/Contents/MacOS/"
+          version=$("$app/Contents/MacOS/lattice-deck" --version | awk '{print $2}')
+          sed "s/@VERSION@/${version}/g" bins/deck/macos/Info.plist > "$app/Contents/Info.plist"
+          plutil -lint "$app/Contents/Info.plist"
+          codesign --force --sign - "$app"
+          ditto -c -k --keepParent "$app" "dist/lattice-deck-${TARGET}.zip"
+          scripts/sha256-files.sh dist/*.zip
+      - name: Smoke test the packaged app
+        run: |
+          smoke=$(mktemp -d)
+          ditto -x -k "dist/lattice-deck-${TARGET}.zip" "$smoke"
+          codesign --verify --strict "$smoke/Lattice.app"
+          "$smoke/Lattice.app/Contents/MacOS/lattice-deck" --version
+          ls -l dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: deck-${{ env.TARGET }}
+          path: dist/*
+          if-no-files-found: error
