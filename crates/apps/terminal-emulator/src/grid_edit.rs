@@ -1,5 +1,5 @@
 use crate::cell::Cell;
-use crate::grid::Grid;
+use crate::grid::{Grid, Placement};
 use crate::line::Line;
 use crate::style::Style;
 
@@ -58,7 +58,7 @@ impl Grid {
     }
 
     fn erase_row_range(&mut self, row: usize, start: usize, end: usize, style: Style) {
-        if start == 0 && start < end && self.addressed {
+        if start == 0 && start < end && self.placement != Placement::Relative {
             self.lose_row_start(row);
         }
         if let Some(cells) = self.cells.get_mut(row) {
@@ -115,7 +115,7 @@ impl Grid {
     pub(crate) fn insert_cells(&mut self, count: usize, style: Style) {
         self.pending_wrap = false;
         let (row, col) = self.cursor();
-        if col == 0 && count > 0 && self.addressed {
+        if col == 0 && count > 0 && self.placement == Placement::NewRow {
             self.lose_row_start(row);
         }
         let cols = self.cols;
@@ -151,7 +151,7 @@ impl Grid {
         if col >= cols || count == 0 {
             return;
         }
-        if col == 0 && self.addressed {
+        if col == 0 && self.placement == Placement::NewRow {
             self.lose_row_start(row);
         }
         let Some(cells) = self.cells.get_mut(row) else {

@@ -12,6 +12,18 @@ pub(crate) struct SavedCursor {
     pub(crate) style: Style,
 }
 
+/// How the cursor reached the row it is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Placement {
+    /// By anything but absolute addressing.
+    Relative,
+    /// Absolute addressing that stayed on the row, as `vim` repaints a line it
+    /// has just wrapped.
+    SameRow,
+    /// Absolute addressing from another row.
+    NewRow,
+}
+
 /// One rectangular screen grid with its own cursor, scroll region, and save slot.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Grid {
@@ -23,9 +35,8 @@ pub(crate) struct Grid {
     pub(crate) pending_wrap: bool,
     pub(crate) scroll_top: usize,
     pub(crate) scroll_bottom: usize,
-    /// Set while the cursor stays on a row it reached by absolute addressing
-    /// (TV-50, TV-51).
-    pub(crate) addressed: bool,
+    /// How the cursor reached the row it is on (TV-50, TV-51, TV-63).
+    pub(crate) placement: Placement,
     /// Set when row `0` lost its start: the newest history row no longer
     /// wraps into it.
     pub(crate) history_unwrapped: bool,
@@ -46,7 +57,7 @@ impl Grid {
             pending_wrap: false,
             scroll_top: 0,
             scroll_bottom: rows.saturating_sub(1),
-            addressed: false,
+            placement: Placement::Relative,
             history_unwrapped: false,
             saved_cursor: None,
         }
@@ -114,8 +125,8 @@ impl Grid {
         } else {
             row.min(self.rows.saturating_sub(1))
         };
+        self.address_row(target_row);
         self.set_cursor(target_row, col);
-        self.addressed = true;
     }
 
     /// Moves the cursor to an absolute row relative to origin mode.
@@ -125,13 +136,22 @@ impl Grid {
         } else {
             row.min(self.rows.saturating_sub(1))
         };
+        self.address_row(target);
         self.set_row(target);
-        self.addressed = true;
+    }
+
+    /// Records an absolute move to `target`, before the cursor gets there.
+    fn address_row(&mut self, target: usize) {
+        if target != self.cursor_row {
+            self.placement = Placement::NewRow;
+        } else if self.placement == Placement::Relative {
+            self.placement = Placement::SameRow;
+        }
     }
 
     /// Moves the cursor up `count` rows.
     pub(crate) fn move_up(&mut self, count: usize, origin_mode: bool) {
-        self.addressed = false;
+        self.placement = Placement::Relative;
         let inside = self.in_scroll_region();
         let row = self.cursor_row.saturating_sub(count);
         self.cursor_row = if origin_mode || inside {
@@ -144,7 +164,7 @@ impl Grid {
 
     /// Moves the cursor down `count` rows.
     pub(crate) fn move_down(&mut self, count: usize, origin_mode: bool) {
-        self.addressed = false;
+        self.placement = Placement::Relative;
         let inside = self.in_scroll_region();
         let row = self.cursor_row.saturating_add(count);
         self.cursor_row = if origin_mode || inside {
@@ -202,7 +222,7 @@ impl Grid {
 
     /// Restores the saved cursor position and returns its saved style.
     pub(crate) fn restore_cursor(&mut self) -> Option<Style> {
-        self.addressed = false;
+        self.placement = Placement::Relative;
         let saved = self.saved_cursor?;
         self.cursor_row = saved.row.min(self.rows.saturating_sub(1));
         self.cursor_col = saved.col.min(self.cols.saturating_sub(1));
@@ -212,7 +232,7 @@ impl Grid {
 
     /// Line feed (also vertical tab and form feed): keeps the column.
     pub(crate) fn linefeed(&mut self, style: Style) -> Vec<Line> {
-        self.addressed = false;
+        self.placement = Placement::Relative;
         self.pending_wrap = false;
         let row = self.cursor_row;
         let inside = self.in_scroll_region();
@@ -231,7 +251,7 @@ impl Grid {
 
     /// Reverse index: moves up, or scrolls the region down at its top.
     pub(crate) fn reverse_index(&mut self, style: Style) {
-        self.addressed = false;
+        self.placement = Placement::Relative;
         self.pending_wrap = false;
         let row = self.cursor_row;
         if self.in_scroll_region() && row == self.scroll_top {
@@ -326,7 +346,7 @@ impl Grid {
 
     /// Wraps to column zero of the next row, scrolling at the region bottom.
     pub(crate) fn wrap_next_line(&mut self, style: Style) -> Vec<Line> {
-        self.addressed = false;
+        self.placement = Placement::Relative;
         self.cursor_col = 0;
         self.pending_wrap = false;
         let row = self.cursor_row;
@@ -347,7 +367,7 @@ impl Grid {
 
     /// Resizes the grid, returning rows pushed off the top of the screen.
     pub(crate) fn resize(&mut self, new_cols: usize, new_rows: usize, style: Style) -> Vec<Line> {
-        self.addressed = false;
+        self.placement = Placement::Relative;
         let new_cols = new_cols.max(1);
         let new_rows = new_rows.max(1);
         let mut cursor_row = self.cursor_row.min(self.rows.saturating_sub(1));

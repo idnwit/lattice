@@ -137,3 +137,9 @@ fn tv_52_a_moved_row_that_lost_its_next_row_is_not_wrapped() {
         assert_eq!(got.get(..3), Some(want), "case={case}");
     }
 }
+
+#[test]
+fn tv_52_a_region_scroll_up_unwraps_the_last_moved_row() {
+    let emulator = emu(4, 5, "\x1b[3;1Habcdef\x1b[1;3r\x1b[S");
+    assert_eq!(flags(&emulator), "00000");
+}

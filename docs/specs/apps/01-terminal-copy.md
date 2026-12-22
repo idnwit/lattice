@@ -10,8 +10,9 @@ Abstract: this child of [01-terminal-shell.md](01-terminal-shell.md) defines wha
 - TV-47: A row that auto-wrapped carries the column count at which it wrapped, and `0` marks a row that did not.
 - TV-48: A resize that cuts text off a row, or removes the row below it, sets its wrap width to `0`.
 - TV-49: Erasing a whole row sets the wrap width of the row above it to `0`, including a row already in scrollback.
-- TV-50: After `CUP`, `HVP`, or `VPA` puts the cursor on a row, erasing from or printing at column `0` does the same.
-- TV-51: Any other row move ends TV-50, so a shell redrawing a wrapped line with relative moves keeps it one line.
+- TV-50: After `CUP`, `HVP`, or `VPA` moves the cursor to another row, printing at column `0` does the same.
+- TV-63: After `CUP`, `HVP`, or `VPA`, even to the same row, erasing from column `0` does the same.
+- TV-51: Any other row move ends TV-50 and TV-63, so a shell redrawing a wrapped line with relative moves keeps it one line.
 - TV-52: Inserting, deleting, or scrolling rows sets the wrap width of a row that loses its next row to `0`.
 
 ## Copy
@@ -30,9 +31,9 @@ Abstract: this child of [01-terminal-shell.md](01-terminal-shell.md) defines wha
 A copy waiting for rows ends with `notify`, titled `Selection not copied`, body `Some of the selected text is no longer available.`
 
 - TV-53: A result for a replaced copy only asks again for the current one.
-- TV-54: A failed or refused query, an epoch change, or a missing row ends the copy with that notice.
+- TV-54: A failed or refused query, an epoch change, or a missing row ends the copy with that notice, sent by the same call.
 - TV-55: A press, delivered key, paste, or program clipboard write ends a waiting copy the same way.
-- TV-56: A copy that ends during `load` sends its notice from the next `handle` or `query-result` call.
+- TV-56: A copy that ends during `load` sends it from the next `handle` or `query-result` call without a notice of its own.
 
 ## Clipboard writes from programs
 

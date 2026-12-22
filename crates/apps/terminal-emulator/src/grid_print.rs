@@ -1,5 +1,5 @@
 use crate::cell::{Cell, CellKind, attach_candidate, is_zero_width_scalar, single_cluster};
-use crate::grid::Grid;
+use crate::grid::{Grid, Placement};
 use crate::grid_edit::split_wide_for_range;
 use crate::line::Line;
 use crate::style::Style;
@@ -211,7 +211,7 @@ impl Grid {
     fn overwrite_cells(&mut self, text: &str, width: usize, style: Style) {
         let row = self.cursor_row;
         let col = self.cursor_col;
-        if col == 0 && self.addressed {
+        if col == 0 && self.placement == Placement::NewRow {
             self.lose_row_start(row);
         }
         let Some(cells) = self.cells.get_mut(row) else {

@@ -163,6 +163,8 @@ impl ViewerLogic {
             self.clipboard_seen = clipboard_seq;
             return;
         };
+        let moved = previous.next_seq() != state.next_seq()
+            || previous.snapshot().rows().first() != state.snapshot().rows().first();
         let restarted = previous.epoch() != state.epoch() || state.next_seq() < previous.next_seq();
         let switched = previous.alternate_screen() != state.alternate_screen();
         let resized = previous.snapshot().size().cols() != state.snapshot().size().cols();
@@ -180,6 +182,10 @@ impl ViewerLogic {
         }
         if switched || resized {
             self.position = Position::Live;
+        }
+        if moved {
+            // TV-64: the runner may have ended that row's wrap; fetch it again.
+            self.cache.drop_wrapped(previous.next_seq().checked_sub(1));
         }
         let frame = self.frame();
         self.position = self.position.clamped(frame);
@@ -200,8 +206,9 @@ impl ViewerLogic {
         self.copy_lost |= self.copy.take().is_some();
     }
 
+    /// Never replaces the notice of this call; that one waits for the next.
     fn report_lost_copy(&mut self, out: &mut Outputs) {
-        if std::mem::take(&mut self.copy_lost) {
+        if out.notice.is_none() && std::mem::take(&mut self.copy_lost) {
             out.notice = Some(copy::LOST_NOTICE);
         }
     }

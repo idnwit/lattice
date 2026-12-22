@@ -43,9 +43,10 @@ fn tv_49_tv_50_a_rewritten_continuation_ends_the_line() {
     let cases = [
         ("erase-line", "\x1b[2;1H\x1b[2Kfoo"),
         ("erase-below", "\x1b[2;1H\x1b[Jfoo"),
-        ("print-then-erase", "\x1b[2;1Hfoo\x1b[K"),
+        ("print-then-erase", "\x1b[1;1H\x1b[2;1Hfoo\x1b[K"),
         ("erase-chars", "\x1b[2;1H\x1b[9Xfoo"),
-        ("print", "\x1b[2;1Hfoo"),
+        ("print", "\x1b[1;1H\x1b[2;1Hfoo"),
+        ("print-after-vpa", "\x1b[1d\x1b[2d\rfoo"),
         ("relative-erase-line", "\r\x1b[2Kfoo"),
         ("insert-line", "\x1b[2;1H\x1b[Lfoo"),
         ("delete-line", "\x1b[2;1H\x1b[Mfoo"),
@@ -117,5 +118,26 @@ fn tv_51_a_shell_redrawing_a_wrapped_prompt_line_keeps_it_one_line() {
         let got = copied(&mut lab, 0, 1);
         let want = Some("$ #echo abcdefghijklmnopqrXYstuvwxyz0123");
         assert_eq!(got.as_deref(), want, "case={case}");
+    }
+}
+
+/// Recorded from `vim -u NONE -n` on a 46-character line at 20 columns: it
+/// wraps by printing, then addresses the row it is already on and repaints.
+#[test]
+fn tv_50_vim_repainting_a_wrapped_line_keeps_it_one_line() {
+    let line = "abcdefghij0123456789KLMNOPQRSTuvwxyz9876543210";
+    let draw = "\x1b[?25l\x1b[1;1Habcdefghij01234567899\x1b[2;1HKLMNOPQRSTuvwxyz98766\x1b[3;1H543210\r\nsecond";
+    let ctrl_l = format!("\x1b[m\x1b[H\x1b[2J{draw}\x1b[1;1H");
+    let inserted = "\x1b[1;1H\x1b[?25lZabcdefghij0123456788\x1b[2;1H9KLMNOPQRSTuvwxyz9877\x1b[3;1H6543210\x1b[1;2H";
+    for (case, redraw, want) in [
+        ("draw", "", line.to_owned()),
+        ("ctrl-l", ctrl_l.as_str(), line.to_owned()),
+        ("insert", inserted, format!("Z{line}")),
+    ] {
+        let mut lab = Lab::new(20, 8);
+        lab.out("\x1b[?1049h\x1b[8;1H\x1b[1;1H\x1b[3L");
+        lab.out(draw);
+        lab.out(redraw);
+        assert_eq!(copied(&mut lab, 0, 2), Some(want), "case={case}");
     }
 }
