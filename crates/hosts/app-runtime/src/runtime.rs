@@ -21,7 +21,7 @@ use lattice_package_cache::{PackageCache, PackageStore};
 use lattice_package_service::{Fetch, PackageService, PkgPump, WorkerPackages};
 use lattice_proc_host::{ProcService, RecoverySnapshot};
 use lattice_reliable_contract::{ReliableConn, ReliableRecvStream, ReliableSendStream};
-use lattice_rpc::{Channel, MethodRouter, RpcConn};
+use lattice_rpc::{Channel, MethodRouter, RpcConn, RpcError};
 use lattice_sync_channel::{OwnerChannel, SyncChannelError};
 
 use crate::error::RuntimeError;
@@ -190,6 +190,19 @@ impl<S: PackageStore> WorkerRuntime<S> {
         R: ReliableRecvStream,
     {
         self.apps.accept_sync(channel)
+    }
+
+    /// The driver future of one inbound intent channel; see
+    /// [`AppService::accept_intents`].
+    pub fn accept_intents<T, R>(
+        &self,
+        channel: Channel<T, R>,
+    ) -> impl Future<Output = Result<(), RpcError>> + use<S, T, R>
+    where
+        T: ReliableSendStream,
+        R: ReliableRecvStream,
+    {
+        self.apps.accept_intents(channel)
     }
 
     /// Answers `pkg` calls and applies fetch results, reconciles when the

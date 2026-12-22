@@ -25,6 +25,9 @@ sync channel driver, and calls `pump()` from the one owner loop.
   canonical `IntentResult` bytes; a host `None` resets the call (PM-9,
   WH-14). It also installs `instance.create` and `instance.close`.
 - `accept_sync(channel)` returns the explicit `OwnerChannel` driver.
+- `accept_intents(channel)` returns the driver future of one intent channel
+  (`docs/specs/app_sdk/15-wasm-runtime-intent-stream.md`). Route accepted
+  channels by `channel_id()`.
 - `pump()` is synchronous and nonblocking: it routes sync events, drains
   up to `APP_INTENT_QUEUE_LEN` queued intents into their per-instance FIFOs,
   then runs work round-robin per instance within `APP_INTENT_QUEUE_LEN +
@@ -91,5 +94,8 @@ The private `APP_INTENT_QUEUE_LEN` (64) bounds intents and
 the owner; one pump answers at most that many of each. A full
 queue backpressures handlers with `send().await`; nothing is dropped. The
 per-instance work FIFO is bounded by `PROC_HOST_QUEUE_LEN` for intents and
-process events together; a full queue resets a new intent without dispatch
-(WH-54). Sync queue bounds belong to `lattice-sync-channel`.
+process events together; a full queue resets a new one-shot intent without
+dispatch (WH-54). One intent channel has at most `INTENT_STREAM_WINDOW` (16)
+frames unanswered (WH-114). Channel intents enter a FIFO only below half its
+bound and otherwise wait (WH-115, WH-116). Sync queue bounds belong to
+`lattice-sync-channel`.
