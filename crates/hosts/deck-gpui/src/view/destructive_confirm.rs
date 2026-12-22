@@ -8,6 +8,7 @@ use lattice_deck_model::{
 
 use super::DeckView;
 use super::add_worker::is_tab;
+use crate::render::context_menu::ContextMenuTarget;
 use crate::render::destructive_confirm::{
     BACKDROP_SCOPE, CANCEL_SCOPE, CLOSE_SCOPE, CONFIRM_SCOPE, OVERLAY_SCOPE,
 };
@@ -110,21 +111,26 @@ impl DeckView {
         self.restore_modal_focus(stored, window, cx);
     }
 
-    /// Opens the force-kill confirmation of the active tab (WS-19, WS-60);
-    /// does nothing in settings or without an active tab.
+    /// Opens the force-kill confirmation (WS-19, WS-60) of the tab whose menu
+    /// is open, else of the active tab (PSA-20); does nothing in settings.
     pub(crate) fn open_force_kill_confirm(&mut self, cx: &mut Context<Self>) {
         if self.settings_mode.is_some() {
             return;
         }
-        let Some(tab) = self.frame.workspace().active_tab() else {
+        let Some(id) = self.force_kill_tab() else {
             return;
         };
-        let target = DestructiveTarget::TabKill {
-            id: tab.id().to_owned(),
-        };
+        let target = DestructiveTarget::TabKill { id };
         self.context_menu = None;
         let open = ShellInput::Chrome(ChromeInput::OpenDestructiveConfirm(target));
         let _delivery = self.emit(open, cx);
+    }
+
+    fn force_kill_tab(&self) -> Option<String> {
+        match self.context_menu.as_ref().map(|menu| &menu.target) {
+            Some(ContextMenuTarget::Tab { id, .. }) => Some(id.clone()),
+            _ => (self.frame.workspace().active_tab()).map(|tab| tab.id().to_owned()),
+        }
     }
 
     /// Confirms the destructive action unless already in flight (PSA-13).
