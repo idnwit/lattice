@@ -29,7 +29,7 @@ Abstract: Specs have four layers. This directory is the `apps/` layer.
 | [05-port-forwarding.md](05-port-forwarding.md) | Port forwarding | TBD | TBD | `project` |
 | [06-worker-stats.md](06-worker-stats.md) | Worker stats | `dev.lattice.stats` | `stats` | `worker` |
 
-Child specs: [01-terminal-gridscreen.md](01-terminal-gridscreen.md) owns the terminal `GridScreen` domain type; [01-terminal-gridscreen-encoding.md](01-terminal-gridscreen-encoding.md) owns its wire encoding; [01-terminal-shell-rpc.md](01-terminal-shell-rpc.md) owns terminal shell action wire schemas. None is an app.
+Child specs: [01-terminal-emulation.md](01-terminal-emulation.md) owns terminal query replies and the keyboard protocol; [01-terminal-gridscreen.md](01-terminal-gridscreen.md) owns the terminal `GridScreen` domain type; [01-terminal-gridscreen-encoding.md](01-terminal-gridscreen-encoding.md) owns its wire encoding; [01-terminal-shell-rpc.md](01-terminal-shell-rpc.md) owns terminal shell action wire schemas. None is an app.
 
 TBD: what are the app ids for the built-ins beyond `dev.lattice.terminal` and `dev.lattice.stats`? Candidates: `dev.lattice.files`, `dev.lattice.ports`, `dev.lattice.coding-agent`.
 

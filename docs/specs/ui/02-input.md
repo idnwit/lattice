@@ -46,6 +46,7 @@ Pane manipulation:
 
 - IN-2: Chords are written with macOS glyphs.
 - IN-3: On Linux and Windows, chrome chords default to Super with collision-free fallback defaults (`Ctrl+Shift` for unmodified chords, `Ctrl+Alt+Shift` for `⌘⇧*` chords) when Super is unavailable, and fallback bindings are user-configurable on the deck.
+- IN-24: Visible chord labels name the binding that works on the running platform: macOS glyphs on macOS, and the configured fallback written as `Ctrl+Shift+K` elsewhere.
 - IN-20: Bare Ctrl+C, Ctrl+D, Ctrl+Z, and other Ctrl combinations always pass to the focused terminal and never match a chrome chord.
 - IN-4: The mobile extra-key row contains `esc tab ctrl alt ← ↑ ↓ →`.
 - IN-5: The mobile `ctrl` key latches for one keystroke.
@@ -59,6 +60,8 @@ The ownership boundary:
 - IN-8: v1 defines no app-declared chord mechanism.
 - IN-9: A chord press matching a system chord never reaches the pane as input.
 - IN-10: Every non-chord key follows the focus chain unchanged.
+
+- IN-25: A visible control whose action is not implemented renders disabled, says so in its accessible label, and shows no chord label.
 
 ## Input-loss labels
 

@@ -77,7 +77,7 @@ The instance state stream is `/instances/<iid>/state` with `hello.schema_version
 | `MAX_TITLE_BYTES` | largest synced terminal title | 1,024 |
 
 ## Actions
-Input intents are semantic, and the runner encodes them into PTY bytes using current emulator modes.
+Input intents are semantic, and the runner encodes them into PTY bytes using current emulator modes per [01-terminal-emulation.md](01-terminal-emulation.md).
 
 | Action | Request | Result | Behavior |
 |---|---|---|---|
