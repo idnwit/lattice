@@ -83,16 +83,7 @@ pub(crate) fn terminal(
         viewport.map(|viewport| !viewport.selection.is_empty()),
     );
     let measurement = measurement_canvas(terminal, &input, ui);
-    let grid = grid(GridSpec {
-        cols: terminal.cols,
-        rows: terminal.rows,
-        font_size: terminal.font_size,
-        cell_w: terminal.cell_w,
-        cell_h: terminal.cell_h,
-        cells: &terminal.cells,
-        cursor: Some(&terminal.cursor),
-        selection: viewport.map_or(&[], |viewport| &viewport.selection),
-    });
+    let grid = terminal_grid(terminal);
     let text_input = ime::terminal_layer(&input, terminal, &focus, ui);
     let root = div()
         .id(element_id(scope))
@@ -114,6 +105,21 @@ pub(crate) fn terminal(
         .child(grid)
         .child(text_input);
     with_terminal_listeners(root, input, ui)
+}
+
+/// The painted grid of a terminal, with its cursor and selection.
+fn terminal_grid(terminal: &TerminalDesc) -> impl IntoElement + use<> {
+    let viewport = terminal.viewport.as_ref();
+    grid(GridSpec {
+        cols: terminal.cols,
+        rows: terminal.rows,
+        font_size: terminal.font_size,
+        cell_w: terminal.cell_w,
+        cell_h: terminal.cell_h,
+        cells: &terminal.cells,
+        cursor: Some(&terminal.cursor),
+        selection: viewport.map_or(&[], |viewport| &viewport.selection),
+    })
 }
 
 fn with_terminal_listeners(
