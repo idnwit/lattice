@@ -135,17 +135,23 @@ where
         self.model.shell_frame()
     }
 
-    /// Routes one input, pumps every session, and returns the next frame.
+    /// Routes one input and returns the next frame.
+    ///
+    /// A chrome input pumps every session; a pane input leaves synced state to
+    /// the pump loop (IN-27), so a burst of keys never waits for it.
     pub(crate) fn input(
         &mut self,
         input: ShellInput,
         cx: &mut Context<Self>,
     ) -> (Delivery, ShellFrame) {
         let delivery = match input {
-            ShellInput::Chrome(chrome) => self.chrome_input(chrome, cx),
+            ShellInput::Chrome(chrome) => {
+                let delivery = self.chrome_input(chrome, cx);
+                let _changed = self.pump_sessions();
+                delivery
+            }
             ShellInput::Viewer(input) => self.viewer_input(ShellInput::Viewer(input)),
         };
-        let _changed = self.pump_sessions();
         let _changed = self.finish_app_picker_create();
         self.apply_effects(cx);
         self.spawn_tasks(cx);

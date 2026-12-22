@@ -163,14 +163,23 @@ impl DeckView {
         cx.notify();
     }
 
-    /// Sends one input to the host, shows the frame it returns, and redraws.
+    /// Sends one input to the host and shows the frame it returns.
+    ///
+    /// A pane input redraws only when that frame differs (IN-28): a redraw
+    /// scheduled by every key makes GPUI draw before each next key, and the
+    /// screen then stops while keys keep arriving.
     pub(crate) fn emit(&mut self, input: ShellInput, cx: &mut Context<Self>) -> Delivery {
         let sink = Rc::clone(&self.on_input);
+        let pane_input = matches!(input, ShellInput::Viewer(_));
         let reply = sink(input, cx);
+        let mut changed = false;
         if let Some(frame) = reply.frame {
+            changed = frame != self.frame;
             self.frame = frame;
         }
-        cx.notify();
+        if changed || !pane_input {
+            cx.notify();
+        }
         reply.delivery
     }
 
@@ -195,6 +204,7 @@ impl DeckView {
                 ));
                 if self.emit(input, cx) == Delivery::Accepted {
                     self.inputs.drafts.remove(&target.scope);
+                    cx.notify();
                 }
                 cx.stop_propagation();
             }
