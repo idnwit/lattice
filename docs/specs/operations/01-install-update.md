@@ -59,6 +59,24 @@ Asset names are `<package>-<target>.tar.gz`, except `lattice-deck-aarch64-apple-
 | `lattice-relay` | `lattice-relay` |
 | `Lattice.app` | `lattice-deck` |
 
+## Platform builds
+
+Continuous integration builds and packages the assets. It publishes nothing.
+
+| Target | Assets |
+|---|---|
+| `x86_64-unknown-linux-musl` | `latticed`, `latticed-proc`, `lattice`, `lattice-relay` |
+| `aarch64-unknown-linux-musl` | `latticed`, `latticed-proc`, `lattice`, `lattice-relay` |
+| `x86_64-unknown-linux-gnu` | `lattice-deck` |
+| `aarch64-apple-darwin` | `lattice`, `lattice-relay`, `Lattice.app` |
+
+- IU-29. macOS ships no worker assets while LP-2 of [07-latticed-proc.md](07-latticed-proc.md) defers its process adapter.
+- IU-30. A `.tar.gz` asset holds one executable, named as its package, at the archive root.
+- IU-31. The Linux deck is built against glibc 2.35 and uses the host's GPUI system libraries.
+- IU-32. `Lattice.app` has bundle identifier `dev.lattice.deck` and its build version as bundle version.
+- IU-33. `Lattice.app` carries an ad-hoc signature only and is not notarized.
+- IU-34. Each `<asset>.sha256` holds one `sha256sum` line naming the asset file.
+
 ## User services (post-R9)
 
 R9 registers no user services, writes no `latticed-proc.prev`, and has no in-place daemon upgrade; these rules activate only after R9, and `latticed-proc` upgrade remains gated on D60.
@@ -80,3 +98,8 @@ R9 registers no user services, writes no `latticed-proc.prev`, and has no in-pla
 - TBD: What are the final unit names, file locations, and log locations?
 - TBD: Should user services start before login where the OS supports it?
 - TBD: Should `install.sh all` offer the installed relay as the worker relay?
+- TBD: How are build assets and `versions.txt` published to `stable` and `dev`?
+- TBD: Should the build version carry the commit, so two `dev` builds differ?
+- TBD: Which Developer ID signs and notarizes `Lattice.app`, and which icon does it use?
+- TBD: Does the Linux deck need a desktop entry and a declared runtime library list?
+- TBD: Are x86_64 macOS or aarch64 Linux deck assets needed?
