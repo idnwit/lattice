@@ -130,6 +130,8 @@ pub struct ViewerInput {
     surface: ShellSurface,
     key: String,
     event: InputEvent,
+    /// `None` addresses the active worker.
+    worker: Option<WorkerId>,
 }
 
 impl ViewerInput {
@@ -145,7 +147,22 @@ impl ViewerInput {
             surface,
             key: key.into(),
             event,
+            worker: None,
         }
+    }
+
+    /// Addresses `worker` instead of the active one, because instance ids
+    /// repeat across workers (ID-36).
+    #[must_use]
+    pub fn on_worker(mut self, worker: WorkerId) -> Self {
+        self.worker = Some(worker);
+        self
+    }
+
+    /// The worker the input names, if any.
+    #[must_use]
+    pub fn worker(&self) -> Option<&WorkerId> {
+        self.worker.as_ref()
     }
 
     /// Target instance.

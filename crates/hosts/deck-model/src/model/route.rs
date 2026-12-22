@@ -17,15 +17,16 @@ impl DeckModel {
     ///
     /// A refused viewer input is recorded as a not-delivered notice of its
     /// instance (FB-13) before the error is returned, so no refusal is silent.
-    /// Viewer input is scoped to the active worker; [`Self::route_input_for`]
-    /// routes it against an explicit worker instead.
+    /// Viewer input is scoped to the worker it names, else the active one;
+    /// [`Self::route_input_for`] routes it against an explicit worker instead.
     pub fn route_input(&mut self, input: ShellInput) -> Result<InputRoute, DeckInputError> {
         match input {
             ShellInput::Chrome(chrome) => self.route_chrome(chrome),
             ShellInput::Viewer(viewer) => {
-                let worker = self
-                    .active_worker
-                    .clone()
+                let worker = viewer
+                    .worker()
+                    .or(self.active_worker.as_ref())
+                    .cloned()
                     .ok_or(DeckInputError::AbsentTarget)?;
                 self.route_viewer_for(&worker, viewer)
             }

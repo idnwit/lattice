@@ -963,6 +963,15 @@ fn viewer_input_routes_against_the_named_worker_not_the_active_one() {
         .expect("directory fixture is valid");
     model.select_worker(&second).expect("known worker selects");
 
+    // An input naming its worker routes there through `route_input` too.
+    let named = ViewerInput::new(instance(), ShellSurface::Main, "press", InputEvent::Press)
+        .on_worker(worker_id());
+    let routed = model.route_input(ShellInput::Viewer(named));
+    assert!(
+        matches!(routed, Ok(crate::InputRoute::Viewer { .. })),
+        "case=named-route {routed:?}"
+    );
+
     // Active worker-b has no accepted tree, but worker-a's viewer routes
     // against worker-a's state while worker-b stays active.
     let routed = model

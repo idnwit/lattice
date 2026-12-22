@@ -129,7 +129,11 @@ where
 
     pub(super) fn viewer_input(&mut self, input: ShellInput) -> Delivery {
         let Self { model, workers, .. } = self;
-        let Some(worker) = model.active_worker().cloned() else {
+        let named = match &input {
+            ShellInput::Viewer(viewer) => viewer.worker(),
+            ShellInput::Chrome(_) => None,
+        };
+        let Some(worker) = named.or_else(|| model.active_worker()).cloned() else {
             return Delivery::Refused;
         };
         let Some(binding) = workers.get_mut(&worker) else {
