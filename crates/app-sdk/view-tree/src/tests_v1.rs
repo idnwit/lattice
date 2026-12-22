@@ -1,5 +1,5 @@
 use crate::{
-    CELL_MODEL_UNICODE_VERSION, CursorShape, DiffOp, HostView, Line, MAX_CELL_BYTES,
+    CELL_MODEL_UNICODE_VERSION, CellRange, CursorShape, DiffOp, HostView, Line, MAX_CELL_BYTES,
     MAX_HOST_VIEW_KIND_BYTES, MAX_HOST_VIEW_PAYLOAD_BYTES, MAX_LINES, MAX_RUN_TEXT_BYTES,
     MAX_TERMINAL_COLS, MAX_TERMINAL_FONT_SIZE, MAX_TERMINAL_ROWS, MAX_TREE_BYTES,
     MIN_TERMINAL_FONT_SIZE, Run, Surface, TerminalCursor, Tone, TreeDecode, ViewNode, ViewTree,
@@ -1132,6 +1132,124 @@ fn tree_row_updates_in_place_on_diff() {
         plan.ops,
         vec![DiffOp::UpdateNode {
             key: "row".to_owned(),
+            widget: after_widget,
+        }]
+    );
+}
+
+fn selection(start_row: u32, start_col: u32, end_row: u32, end_col: u32) -> CellRange {
+    CellRange {
+        start_row,
+        start_col,
+        end_row,
+        end_col,
+    }
+}
+
+fn terminal_view(scrolled_rows: u32, new_rows: u32, selection: Option<CellRange>) -> Widget {
+    Widget::TerminalView {
+        cols: 4,
+        rows: 2,
+        lines: vec![line(vec![run("ab", Tone::Term)]), line(Vec::new())],
+        cursor: cursor(),
+        font_size: 12,
+        scrolled_rows,
+        new_rows,
+        selection,
+    }
+}
+
+#[test]
+fn terminal_view_round_trips_and_uses_variant_index_9() {
+    let tree = root_v1(terminal_view(3, 2, Some(selection(0, 1, 1, 4))));
+    assert_eq!(decode_tree(&encode_tree(&tree)), TreeDecode::Accepted(tree));
+    assert_eq!(
+        postcard::to_allocvec(&terminal_view(0, 0, None)).expect("serialize")[0],
+        9
+    );
+}
+
+#[test]
+fn terminal_view_is_rejected_in_vocabulary_v0() {
+    let tree = ViewTree {
+        vocabulary_version: 0,
+        nodes: vec![node("r", None, terminal_view(0, 0, None))],
+    };
+    assert_eq!(validate_tree(&tree), Err(ViewTreeError::Decode));
+}
+
+#[test]
+fn terminal_view_keeps_terminal_bounds() {
+    let mut widget = terminal_view(0, 0, None);
+    if let Widget::TerminalView { rows, .. } = &mut widget {
+        *rows = 3;
+    }
+    assert_eq!(
+        validate_tree(&root_v1(widget)),
+        Err(ViewTreeError::InvalidTerminal { what: "line-rows" })
+    );
+}
+
+#[test]
+fn terminal_view_validates_scroll_and_selection() {
+    let cases = [
+        ("live-new-rows", terminal_view(0, 1, None), "new-rows"),
+        (
+            "row",
+            terminal_view(0, 0, Some(selection(0, 0, 2, 1))),
+            "selection",
+        ),
+        (
+            "start-row",
+            terminal_view(0, 0, Some(selection(2, 0, 2, 1))),
+            "selection",
+        ),
+        (
+            "col",
+            terminal_view(0, 0, Some(selection(0, 0, 0, 5))),
+            "selection",
+        ),
+        (
+            "start-col",
+            terminal_view(0, 0, Some(selection(0, 5, 1, 1))),
+            "selection",
+        ),
+        (
+            "empty",
+            terminal_view(0, 0, Some(selection(1, 2, 1, 2))),
+            "selection",
+        ),
+        (
+            "reversed",
+            terminal_view(0, 0, Some(selection(1, 0, 0, 2))),
+            "selection",
+        ),
+    ];
+    for (case, widget, what) in cases {
+        assert_eq!(
+            validate_tree(&root_v1(widget)),
+            Err(ViewTreeError::InvalidTerminal { what }),
+            "case={case}"
+        );
+    }
+    for widget in [
+        terminal_view(5, 0, Some(selection(0, 4, 1, 1))),
+        terminal_view(5, 5, None),
+    ] {
+        assert_eq!(validate_tree(&root_v1(widget)), Ok(()));
+    }
+}
+
+#[test]
+fn terminal_view_updates_in_place_on_diff() {
+    let before = root_v1(terminal_view(0, 0, None));
+    let after_widget = terminal_view(1, 0, Some(selection(0, 0, 0, 1)));
+    let after = root_v1(after_widget.clone());
+    let plan = diff_trees(Some(&before), &after).expect("diff succeeds");
+    assert_eq!(
+        plan.ops,
+        vec![DiffOp::UpdateNode {
+            key: "r".to_owned(),
             widget: after_widget,
         }]
     );

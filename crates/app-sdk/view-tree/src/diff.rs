@@ -137,6 +137,7 @@ fn variant_index(widget: &Widget) -> u8 {
         Widget::Terminal { .. } => 6,
         Widget::HostView { .. } => 7,
         Widget::TreeRow { .. } => 8,
+        Widget::TerminalView { .. } => 9,
     }
 }
 

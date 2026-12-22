@@ -97,6 +97,38 @@ pub enum Widget {
         /// Whether activation is enabled.
         enabled: bool,
     },
+    /// Terminal grid with a viewer-owned scroll position and selection (v1).
+    TerminalView {
+        /// Column count.
+        cols: u32,
+        /// Row count.
+        rows: u32,
+        /// Exactly `rows` styled lines of the shown rows.
+        lines: Vec<Line>,
+        /// Cursor state.
+        cursor: TerminalCursor,
+        /// Monospace font size in points.
+        font_size: u32,
+        /// Rows between the first shown row and the first live row.
+        scrolled_rows: u32,
+        /// Rows appended since the viewer left the live screen.
+        new_rows: u32,
+        /// Visible part of the local selection.
+        selection: Option<CellRange>,
+    },
+}
+
+/// A selected cell range of a [`Widget::TerminalView`] in reading order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CellRange {
+    /// First selected row.
+    pub start_row: u32,
+    /// First selected column.
+    pub start_col: u32,
+    /// Last selected row.
+    pub end_row: u32,
+    /// Column after the last selected cell.
+    pub end_col: u32,
 }
 
 /// Kind of a [`Widget::TreeRow`] node; variant order is normative and

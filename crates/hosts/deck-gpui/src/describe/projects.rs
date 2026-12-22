@@ -163,9 +163,12 @@ fn session_app_info(session: &SessionFrame) -> (bool, Option<String>) {
             active_app = Some(app.to_owned());
         }
         if app.contains("terminal")
-            || nodes
-                .iter()
-                .any(|node| matches!(node.widget, Widget::Terminal { .. }))
+            || nodes.iter().any(|node| {
+                matches!(
+                    node.widget,
+                    Widget::Terminal { .. } | Widget::TerminalView { .. }
+                )
+            })
         {
             is_terminal = true;
         }

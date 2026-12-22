@@ -21,7 +21,9 @@ Construction is unchecked. [`validate_tree`] enforces exactly one root,
 non-empty bounded unique keys, parent references to earlier nodes,
 column-or-row parents, depth, node count, string bounds, the serialized tree
 byte bound, and the v1 widget rules. v1 records are [`Line`], [`Run`],
-[`TerminalCursor`], [`CursorShape`], and [`HostView`]. A version-0 tree carrying
+[`TerminalCursor`], [`CursorShape`], [`HostView`], and [`CellRange`] of the
+`TerminalView` widget, which is `Terminal` plus a scroll position and a
+selection. A version-0 tree carrying
 a v1 widget or tone tag is rejected as [`ViewTreeError::Decode`]. A tree is
 accepted or rejected as a whole; no partial tree is ever interpreted.
 
