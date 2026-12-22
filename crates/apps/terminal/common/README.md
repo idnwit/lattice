@@ -28,7 +28,8 @@ synchronized update keeps the published screen with its row facts.
 `ViewerLogic` implements `docs/specs/apps/01-terminal-viewport.md` without a
 host. It shows the `TerminalView` widget and keeps one viewer's scroll
 position, selection, and history cache. Each call returns [`Outputs`]: intents,
-at most one query, and clipboard text for the adapter to hand to the host.
+at most one query, clipboard text, and a notice for the adapter to hand to the
+host.
 
 | Module of `viewer` | Holds |
 |---|---|
@@ -37,7 +38,8 @@ at most one query, and clipboard text for the adapter to hand to the host.
 | `cache` | Bounded history rows and the next page wanted |
 | `selection` | Anchors, wide-cell snapping, and copied text |
 | `copy` | Rows gathered for one copy, within the effect bound |
+| `units` | Words and logical lines of double and triple clicks |
 | `input`, `query`, `render` | Event handling, query results, and view-tree mapping |
 
-A copy over the effect bound writes nothing. The viewer does not yet report
-it, and it does not yet select by double or triple click.
+A copy over the effect bound writes nothing and asks for a notice. A copy of
+only blanks writes nothing.

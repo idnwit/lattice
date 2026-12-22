@@ -1,6 +1,6 @@
 //! `OSC 52` clipboard writes held in runner memory (TV-33 to TV-35).
 
-use crate::bounds::MAX_CLIPBOARD_BYTES;
+use crate::bounds::MAX_CLIPBOARD_TEXT_BYTES;
 
 /// The latest accepted clipboard write and the count of accepted writes.
 #[derive(Clone, Debug, Default)]
@@ -36,7 +36,7 @@ impl Clipboard {
 
 fn decode_text(data: &[u8]) -> Option<String> {
     let bytes = decode_base64(data)?;
-    if bytes.is_empty() || bytes.len() > MAX_CLIPBOARD_BYTES {
+    if bytes.is_empty() || bytes.len() > MAX_CLIPBOARD_TEXT_BYTES {
         return None;
     }
     String::from_utf8(bytes).ok()
@@ -44,7 +44,7 @@ fn decode_text(data: &[u8]) -> Option<String> {
 
 /// Strict padded base64 of RFC 4648 section 4.
 fn decode_base64(data: &[u8]) -> Option<Vec<u8>> {
-    if !data.len().is_multiple_of(4) || data.len() / 4 > MAX_CLIPBOARD_BYTES / 3 + 1 {
+    if !data.len().is_multiple_of(4) || data.len() / 4 > MAX_CLIPBOARD_TEXT_BYTES / 3 + 1 {
         return None;
     }
     let padding = data.iter().rev().take_while(|byte| **byte == b'=').count();

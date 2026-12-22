@@ -25,6 +25,7 @@ pub(super) struct Lab {
     pub(super) viewer: ViewerLogic,
     pub(super) query: Option<ViewerQuery>,
     pub(super) writes: Vec<String>,
+    pub(super) notices: Vec<(&'static str, &'static str)>,
 }
 
 impl Lab {
@@ -39,6 +40,7 @@ impl Lab {
             viewer: ViewerLogic::new(),
             query: None,
             writes: Vec::new(),
+            notices: Vec::new(),
         };
         lab.load();
         lab
@@ -58,6 +60,7 @@ impl Lab {
             self.query = Some(query);
         }
         self.writes.extend(outputs.clipboard);
+        self.notices.extend(outputs.notice);
         outputs.actions
     }
 
@@ -130,6 +133,16 @@ impl Lab {
 
     pub(super) fn wheel(&mut self, button: MouseButton) -> Vec<ViewerAction> {
         self.mouse(MouseAction::Wheel, button, (0, 0), false)
+    }
+
+    /// The host's events of a double or triple click, button still down.
+    pub(super) fn multi(&mut self, count: u32, (col, row): (u32, u32)) {
+        self.mouse(MouseAction::Press, MouseButton::Left, (col, row), false);
+        self.send(InputEvent::MultiPress { count, col, row });
+    }
+
+    pub(super) fn release(&mut self, at: (u32, u32)) {
+        self.mouse(MouseAction::Release, MouseButton::Left, at, false);
     }
 
     pub(super) fn drag(&mut self, from: (u32, u32), to: (u32, u32)) {

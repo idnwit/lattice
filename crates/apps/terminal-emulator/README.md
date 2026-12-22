@@ -9,7 +9,7 @@ disambiguate flag of the kitty keyboard protocol, per
 
 Each row carries a wrapped flag that follows it into scrollback. The emulator
 exposes it with the alternate-screen state, and holds the latest `OSC 52` write
-(at most `MAX_CLIPBOARD_BYTES`) with a count of accepted writes, per
+(at most `MAX_CLIPBOARD_TEXT_BYTES`) with a count of accepted writes, per
 `docs/specs/apps/01-terminal-viewport.md`.
 It owns no process, PTY, I/O, clock, thread, randomness, or synchronized state.
 

@@ -54,6 +54,9 @@ fn validate_payload(event: &InputEvent) -> Result<(), InputEventError> {
         InputEvent::Mouse { action, button, .. } if !valid_mouse_pair(*action, *button) => {
             Err(InputEventError::InvalidMousePair)
         }
+        InputEvent::MultiPress { count, .. } if !(2..=3).contains(count) => {
+            Err(InputEventError::InvalidClickCount)
+        }
         _ => Ok(()),
     }
 }

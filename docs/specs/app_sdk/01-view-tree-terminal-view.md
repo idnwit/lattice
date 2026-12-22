@@ -35,9 +35,15 @@ CellRange { start_row: u32, start_col: u32, end_row: u32, end_col: u32 }
 
 ## Input
 
-- VT-70: `TerminalView` accepts every event kind of `Terminal`, plus `Press` when the scroll indicator is activated.
+- VT-70: `TerminalView` accepts every event kind of `Terminal`, `multi_press`, and `Press` when the scroll indicator is activated.
 - VT-71: The host sends pointer motion only when the pointed cell changes.
 - VT-72: While a button pressed inside the grid stays down, a pointer outside the grid reports the nearest edge cell.
+- VT-73: While a drag holds the pointer above or below the grid, the host repeats a wheel event at that cell every `DRAG_SCROLL_INTERVAL`.
+- VT-74: It repeats only while `selection` is present, with `wheel_up` above the grid and `wheel_down` below it.
+
+| Constant | Meaning | Value |
+|---|---|---|
+| `DRAG_SCROLL_INTERVAL` | time between repeated wheel events of a drag | 50 ms |
 
 ## Open questions
 

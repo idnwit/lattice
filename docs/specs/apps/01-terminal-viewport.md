@@ -13,7 +13,7 @@ Abstract: this child of [01-terminal-shell.md](01-terminal-shell.md) defines wha
 
 ## Pointer and wheel routing
 
-The first matching row decides. The viewer reads `mouse_mode` and `alternate_screen` from committed state.
+The first matching row decides, except that a wheel during a local drag follows TV-24. The viewer reads `mouse_mode` and `alternate_screen` from committed state.
 
 | Condition | Left drag | Wheel |
 |---|---|---|
@@ -61,20 +61,28 @@ The first matching row decides. The viewer reads `mouse_mode` and `alternate_scr
 
 - TV-20: A selection is anchored to row identities, so scrolling and new output do not move it.
 - TV-21: A selection boundary never splits a width-2 cell.
-- TV-22: A word is a maximal run of cells that are neither whitespace nor in `WORD_BREAKS`.
+- TV-22: A word is a maximal run, in one logical line, of cells neither whitespace nor in `WORD_BREAKS`.
 - TV-23: A logical line joins rows whose `wrapped` flag is set with the row that follows each of them.
-- TV-24: Dragging above the first row or below the last row scrolls one row per motion event.
+- TV-42: A word or line ends where the next row is not cached.
+- TV-24: A `wheel` event during a local drag scrolls the main screen and extends the selection to its cell.
+- TV-43: A wheel event during a local drag never reaches the program.
 - TV-25: A new press, a delivered key, or a change to a selected row's content clears the selection.
 - TV-26: Selecting never writes the clipboard.
+- TV-39: A `multi_press` of count `2` selects the word at its cell, and `3` selects the logical line.
+- TV-44: A count of `2` on whitespace or a `WORD_BREAKS` cell selects nothing.
+- TV-40: The viewer applies `multi_press` only during a local drag, so a program that owns the mouse gets no selection.
+- TV-41: Dragging after a `multi_press` extends the selection by whole words or logical lines.
 
 ## Copy
 
 - TV-27: The viewer's copy chord is the `Key` event `meta+c`, which the host sends for the user's copy binding of [../ui/11-shortcuts.md](../ui/11-shortcuts.md).
 - TV-28: The copy chord with a selection calls `write_clipboard` with the selected text and keeps the selection.
+- TV-45: A copied text of only spaces and LF is not written.
 - TV-29: The copy chord without a selection does nothing and is not delivered to the program.
 - TV-30: Copied rows drop trailing blanks and join with LF, except that a `wrapped` row joins the next row with nothing.
+- TV-46: A real space in the last column of a `wrapped` row before a width-2 cell is not kept.
 - TV-31: A selection whose rows are not all cached is fetched before the text is written.
-- TV-32: A selection over `MAX_EFFECT_PAYLOAD_BYTES` writes nothing and reports the limit.
+- TV-32: A copy over `MAX_CLIPBOARD_TEXT_BYTES` writes nothing and sends `notify`, titled `Selection not copied`, with body `The selected text is over 64 KB.`
 
 ## Clipboard writes from programs
 
@@ -93,7 +101,7 @@ sequenceDiagram
 ```
 
 - TV-33: `OSC 52 ; <targets> ; <base64>` with target `c` or empty stores the decoded text in runner memory and increments `clipboard_seq`.
-- TV-34: A read request `?`, invalid base64, invalid UTF-8, empty text, or text over `MAX_EFFECT_PAYLOAD_BYTES` is ignored without a reply.
+- TV-34: A read request `?`, invalid base64, invalid UTF-8, empty text, or text over `MAX_CLIPBOARD_TEXT_BYTES` is ignored without a reply.
 - TV-35: The clipboard text never enters synchronized state.
 - TV-36: The first state a viewer loads sets its baseline, and only a later increase of `clipboard_seq` starts a query.
 - TV-38: The host confirms every clipboard write with the notice of [../ui/12-terminal-overlays.md](../ui/12-terminal-overlays.md).
@@ -105,8 +113,8 @@ sequenceDiagram
 |---|---|---|
 | `WHEEL_ROWS` | rows or arrow keys per wheel event | 3 |
 | `MAX_CACHED_ROWS` | history rows kept by one viewer | 2,048 |
+| `MAX_CLIPBOARD_TEXT_BYTES` | longest clipboard text: `MAX_EFFECT_PAYLOAD_BYTES` less its 3-byte length prefix | 65,533 |
 | `WORD_BREAKS` | characters that end a word | `"`, `'`, `` ` ``, `(`, `)`, `[`, `]`, `{`, `}`, `<`, `>`, `,`, `;`, `\|` |
 
 ## Open questions
-
 - None in version 1.

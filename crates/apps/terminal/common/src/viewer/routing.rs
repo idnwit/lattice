@@ -49,6 +49,8 @@ pub(super) enum MouseRoute {
     Arrows(Arrow),
     /// A step of the local selection.
     Select(Gesture),
+    /// A scroll that also moves the head of the drag.
+    DragScroll(Scroll),
     /// Ignored.
     Nothing,
 }
@@ -124,7 +126,10 @@ pub(super) fn route_mouse(
     dragging: bool,
 ) -> MouseRoute {
     if action == MouseAction::Wheel {
-        return route_wheel(button, shift, modes);
+        return match dragging {
+            true => route_drag_wheel(button, shift, modes.alternate),
+            false => route_wheel(button, shift, modes),
+        };
     }
     let local = button == MouseButton::Left && (shift || !modes.mouse);
     match action {
@@ -133,6 +138,18 @@ pub(super) fn route_mouse(
         MouseAction::Motion if dragging => MouseRoute::Select(Gesture::Motion),
         MouseAction::Release if dragging => MouseRoute::Select(Gesture::Release),
         _ if modes.mouse && !shift => MouseRoute::Intent,
+        _ => MouseRoute::Nothing,
+    }
+}
+
+/// TV-24, TV-43: a wheel during a drag stays in the viewer.
+fn route_drag_wheel(button: MouseButton, shift: bool, alternate: bool) -> MouseRoute {
+    let modes = Modes {
+        mouse: false,
+        alternate: false,
+    };
+    match route_wheel(button, shift, modes) {
+        MouseRoute::Scroll(scroll) if !alternate => MouseRoute::DragScroll(scroll),
         _ => MouseRoute::Nothing,
     }
 }

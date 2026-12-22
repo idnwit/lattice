@@ -8,6 +8,7 @@ mod query;
 mod render;
 mod routing;
 mod selection;
+mod units;
 mod viewport;
 
 #[cfg(test)]
@@ -21,7 +22,8 @@ use lattice_view_tree::{CellRange, Line, TerminalCursor, ViewNode, ViewTree, Wid
 use self::cache::{Cache, CachedRow};
 use self::copy::CopyJob;
 use self::query::Pending;
-use self::selection::{Point, Selection};
+use self::selection::Selection;
+use self::units::Drag;
 use self::viewport::{Frame, Position};
 use crate::error::TermError;
 use crate::state::{TerminalState, decode_terminal_state};
@@ -78,6 +80,8 @@ pub struct Outputs {
     pub query: Option<ViewerQuery>,
     /// Text for the `write_clipboard` effect; never produced by `load`.
     pub clipboard: Option<String>,
+    /// Title and body for the `notify` effect; never produced by `load`.
+    pub notice: Option<(&'static str, &'static str)>,
 }
 
 /// Pure viewer-side terminal logic. Its scroll position and selection are
@@ -91,8 +95,8 @@ pub struct ViewerLogic {
     selection: Option<Selection>,
     /// Selected rows that were on the live screen, to detect a change (TV-25).
     watched: BTreeMap<u64, Row>,
-    /// Anchor of the drag in progress.
-    drag: Option<Point>,
+    /// The local selection drag in progress.
+    drag: Option<Drag>,
     pending: Option<Pending>,
     copy: Option<CopyJob>,
     clipboard_seen: u64,

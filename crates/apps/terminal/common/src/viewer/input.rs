@@ -2,11 +2,12 @@
 
 use lattice_input_events::{InputEvent, InputEventRecord, KeyName, MouseAction};
 
-use super::copy::{CopyJob, CopyStep};
+use super::copy::{CopyJob, CopyStep, TOO_LARGE_NOTICE};
 use super::routing::{
     Gesture, KeyRoute, Modes, Mods, MouseRoute, Scroll, WHEEL_ROWS, route_key, route_mouse,
 };
 use super::selection::{self, Point, Selection};
+use super::units::{Drag, Unit};
 use super::viewport::Position;
 use super::{KEY_TERMINAL, Outputs, ViewerAction, ViewerLogic};
 use crate::rpc::{
@@ -57,6 +58,7 @@ impl ViewerLogic {
             }),
             // TV-10: activating the scroll indicator.
             InputEvent::Press => self.position = Position::Live,
+            InputEvent::MultiPress { count, col, row } => self.multi_press(*count, *col, *row),
             InputEvent::Submit { .. } => {}
         }
     }
@@ -119,23 +121,32 @@ impl ViewerLogic {
                     .extend(std::iter::repeat_n(action, WHEEL_ROWS as usize));
             }
             MouseRoute::Select(gesture) => self.select(gesture, col, row),
+            MouseRoute::DragScroll(scroll) => self.drag_scroll(scroll, col, row),
             MouseRoute::Nothing => {}
         }
     }
 
-    fn select(&mut self, gesture: Gesture, col: u32, row: u32) {
+    /// The shown cell at `(col, row)`, clamped into the grid.
+    fn point(&self, col: u32, row: u32) -> Option<Point> {
         let (cols, rows) = self.size();
-        if cols == 0 || rows == 0 {
-            return;
-        }
-        let point = Point {
+        (cols > 0 && rows > 0).then(|| Point {
             row: self.position.top(self.frame()) + u64::from(row.min(rows - 1)),
             col: col.min(cols - 1),
+        })
+    }
+
+    fn select(&mut self, gesture: Gesture, col: u32, row: u32) {
+        let Some(point) = self.point(col, row) else {
+            return;
+        };
+        let cell = |anchor| Drag {
+            anchor,
+            unit: Unit::Cell,
         };
         match gesture {
             Gesture::Press { extend } => match self.selection {
                 Some(current) if extend => {
-                    self.drag = Some(current.anchor);
+                    self.drag = Some(cell(current.anchor));
                     self.selection = Some(Selection {
                         anchor: current.anchor,
                         head: point,
@@ -143,7 +154,7 @@ impl ViewerLogic {
                 }
                 _ => {
                     self.clear_selection();
-                    self.drag = Some(point);
+                    self.drag = Some(cell(point));
                 }
             },
             Gesture::Motion => self.drag_to(point),
@@ -154,18 +165,44 @@ impl ViewerLogic {
         }
     }
 
-    /// A selection exists once the pointer reaches another cell.
+    /// A selection of cells exists once the pointer reaches another cell.
     fn drag_to(&mut self, head: Point) {
-        let Some(anchor) = self.drag else {
+        let Some(drag) = self.drag else {
             return;
         };
         let cell = |point: Point| {
             let start = selection::cell_start(self.row(point.row), point.col);
             (point.row, start)
         };
-        if self.selection.is_some() || cell(anchor) != cell(head) {
-            self.selection = Some(Selection { anchor, head });
+        if drag.unit != Unit::Cell || self.selection.is_some() || cell(drag.anchor) != cell(head) {
+            self.selection = Some(self.span(drag, head));
         }
+    }
+
+    /// TV-24: the wheel of a drag scrolls, then moves the head to its cell.
+    fn drag_scroll(&mut self, scroll: Scroll, col: u32, row: u32) {
+        self.scroll(scroll);
+        if let Some(point) = self.point(col, row) {
+            self.drag_to(point);
+        }
+    }
+
+    /// TV-39, TV-40, TV-44: a double or triple click during a local drag.
+    fn multi_press(&mut self, count: u32, col: u32, row: u32) {
+        let (Some(_), Some(point)) = (self.drag, self.point(col, row)) else {
+            return;
+        };
+        let unit = match count {
+            2 if self.word_at(point).is_some() => Unit::Word,
+            3 => Unit::Line,
+            _ => return,
+        };
+        let drag = Drag {
+            anchor: point,
+            unit,
+        };
+        self.drag = Some(drag);
+        self.selection = Some(self.span(drag, point));
     }
 
     /// TV-28, TV-29, TV-31: gathers the selected rows, then writes them.
@@ -188,11 +225,16 @@ impl ViewerLogic {
     pub(super) fn advance_copy(&mut self, out: &mut Outputs) {
         match self.copy.as_ref().map(CopyJob::step) {
             Some(CopyStep::Write(text)) => {
-                out.clipboard = Some(text);
+                // TV-45: blanks alone would only destroy the clipboard.
+                let blank = text.chars().all(|cell| cell == ' ' || cell == '\n');
+                out.clipboard = (!blank).then_some(text);
                 self.copy = None;
             }
             // TV-32: over the limit nothing is written.
-            Some(CopyStep::TooLarge) => self.copy = None,
+            Some(CopyStep::TooLarge) => {
+                out.notice = Some(TOO_LARGE_NOTICE);
+                self.copy = None;
+            }
             Some(CopyStep::Fetch(_)) | None => {}
         }
     }

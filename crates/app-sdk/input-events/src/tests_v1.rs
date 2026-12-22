@@ -457,3 +457,27 @@ fn class_tokens_match_ie_60() {
         assert_eq!(event.class_token(), want, "want={want}");
     }
 }
+
+#[test]
+fn ie_64_multi_press_has_golden_bytes_and_counts_two_or_three() {
+    let event = record(InputEvent::MultiPress {
+        count: 2,
+        col: 10,
+        row: 20,
+    });
+    assert_eq!(encode_event(&event), [1, 97, 6, 2, 10, 20]);
+    assert_eq!(event.event.label().as_deref(), Some("multi_press"));
+    assert_eq!(event.event.class_token(), "multi_press");
+    for count in [0_u32, 1, 2, 3, 4] {
+        let event = record(InputEvent::MultiPress {
+            count,
+            col: 0,
+            row: 0,
+        });
+        assert_eq!(
+            decode_event(&encode_event(&event)).is_ok(),
+            (2..=3).contains(&count),
+            "count={count}"
+        );
+    }
+}

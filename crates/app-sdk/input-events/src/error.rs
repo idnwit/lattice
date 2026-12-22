@@ -24,6 +24,9 @@ pub enum InputEventError {
     /// A mouse action and button pair is invalid.
     #[error("mouse action and button pair is invalid")]
     InvalidMousePair,
+    /// A multi press counts neither two nor three clicks.
+    #[error("multi press count is neither 2 nor 3")]
+    InvalidClickCount,
 }
 
 impl InputEventError {
@@ -36,6 +39,7 @@ impl InputEventError {
             Self::InvalidCharacter => "input_event.invalid_character",
             Self::ZeroResizeDimension => "input_event.zero_resize_dimension",
             Self::InvalidMousePair => "input_event.invalid_mouse_pair",
+            Self::InvalidClickCount => "input_event.invalid_click_count",
         }
     }
 }
