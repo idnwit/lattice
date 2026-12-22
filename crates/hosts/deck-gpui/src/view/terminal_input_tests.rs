@@ -223,8 +223,27 @@ fn deck_chords_never_reach_the_terminal_in_9() {
         let got = map_key(&pressed(text), false);
         assert_eq!(got, TerminalKeyAction::ChromeConsumed, "case={text}");
     }
-    // Unbuilt actions have no Linux fallback (SC-1, SC-5).
-    for text in ["ctrl+shift+d", "ctrl+shift+w", "ctrl+b"] {
+    // The Linux forms of unbuilt chords stay with the deck (SC-25).
+    for text in [
+        "ctrl+shift+k",
+        "ctrl+shift+d",
+        "ctrl+shift+w",
+        "ctrl+alt+shift+d",
+        "ctrl+alt+shift+t",
+        "ctrl+alt+shift+enter",
+    ] {
+        let got = map_key(&pressed(text), false);
+        assert_eq!(got, TerminalKeyAction::ChromeConsumed, "case={text}");
+        let got = map_key(&pressed(text), true);
+        assert!(matches!(got, TerminalKeyAction::Key(_)), "case={text} mac");
+    }
+    let taken = bound(&[("copy", "ctrl+shift+d")]);
+    let got = map_with(&pressed("ctrl+shift+d"), false, &taken);
+    assert!(matches!(
+        got,
+        TerminalKeyAction::Key(InputEvent::Key { meta: true, .. })
+    ));
+    for text in ["ctrl+b", "ctrl+shift+enter"] {
         let got = map_key(&pressed(text), false);
         assert!(matches!(got, TerminalKeyAction::Key(_)), "case={text}");
     }

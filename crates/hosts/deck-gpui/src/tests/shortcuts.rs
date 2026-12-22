@@ -3,13 +3,13 @@
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
-use gpui::{OperatingSystem, PlatformInfo, PlatformTarget};
+use gpui::{Modifiers, MouseButton, OperatingSystem, PlatformInfo, PlatformTarget};
 
 use super::{Harness, ready};
 use crate::fixtures::{FIXTURE_PROJECT, IIDS, session_of, tab_of, workspace_of};
-use crate::render::chrome::SETTINGS_OPEN_SCOPE;
+use crate::render::chrome::{RAIL_WORKERS_TOGGLE_SCOPE, SETTINGS_OPEN_SCOPE};
 use crate::render::keyboard_settings::{
-    MESSAGE_SELECTOR, NOT_SAVED_SELECTOR, OPTION_CHANGE_SCOPE, RESET_ALL_SCOPE,
+    MESSAGE_SELECTOR, NOT_SAVED_SELECTOR, OPTION_CHANGE_SCOPE, OPTION_RESET_SCOPE, RESET_ALL_SCOPE,
 };
 use crate::render::kill_confirm::OVERLAY_SELECTOR as KILL_OVERLAY_SELECTOR;
 use crate::render::settings::SETTINGS_VIEW_SELECTOR;
@@ -224,4 +224,133 @@ fn page_labels_follow_the_live_bindings_sc_17() {
     let json = harness.a11y_json();
     assert!(json.contains("\"New tab: Super+Y\""), "aria={json}");
     assert!(json.contains("\"Reset New tab shortcut\""), "aria={json}");
+}
+
+const CHANGE_WORKER: &str = "chrome:shortcut-change:select_worker";
+
+fn use_anyway(harness: &mut Harness) {
+    harness.click(USE_SCOPE);
+}
+
+#[test]
+fn worker_slots_rebind_by_pressing_a_digit_sc_4() {
+    let (mut harness, _writes) = keyboard_page();
+    record(&mut harness, CHANGE_WORKER, "ctrl-alt-2");
+    use_anyway(&mut harness);
+    assert_eq!(
+        stored(&harness),
+        [entry(Action::SelectWorker, "ctrl+alt+1-9")]
+    );
+    // Linux clears Shift from a digit typed with it held: the default.
+    harness.click(CHANGE_WORKER);
+    let held = Modifiers {
+        control: true,
+        shift: true,
+        ..Modifiers::default()
+    };
+    harness.cx.simulate_modifiers_change(held);
+    harness.press("ctrl-2");
+    harness.cx.run_until_parked();
+    assert!(stored(&harness).is_empty(), "{:?}", stored(&harness));
+}
+
+/// A press and release with a frame between, as a real pointer gives.
+fn slow_click(harness: &mut Harness, selector: &'static str) {
+    let at = harness
+        .cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is rendered"))
+        .center();
+    let button = MouseButton::Left;
+    harness
+        .cx
+        .simulate_mouse_down(at, button, Modifiers::none());
+    harness.cx.run_until_parked();
+    harness.cx.simulate_mouse_up(at, button, Modifiers::none());
+    harness.cx.run_until_parked();
+}
+
+#[test]
+fn the_first_click_on_another_row_works_while_a_line_is_open() {
+    let (mut harness, _writes) = keyboard_page();
+    record(&mut harness, CHANGE_NEW_TAB, "ctrl-b");
+    slow_click(&mut harness, CHANGE_SIDEBAR);
+    let json = harness.a11y_json();
+    assert!(
+        json.contains("Show or hide sidebar: Press keys"),
+        "case=change"
+    );
+    harness.press("super-u");
+    harness.cx.run_until_parked();
+    record(&mut harness, CHANGE_NEW_TAB, "ctrl-c");
+    slow_click(&mut harness, RESET_SIDEBAR);
+    assert!(stored(&harness).is_empty(), "case=reset");
+}
+
+#[test]
+fn a_press_released_elsewhere_ends_the_edit() {
+    let (mut harness, _writes) = keyboard_page();
+    record(&mut harness, CHANGE_NEW_TAB, "ctrl-b");
+    let at = harness
+        .cx
+        .debug_bounds(CHANGE_SIDEBAR)
+        .expect("button")
+        .center();
+    let away = gpui::point(gpui::px(2.0), gpui::px(2.0));
+    let button = MouseButton::Left;
+    harness
+        .cx
+        .simulate_mouse_down(at, button, Modifiers::none());
+    harness.cx.run_until_parked();
+    harness
+        .cx
+        .simulate_mouse_up(away, button, Modifiers::none());
+    harness.cx.run_until_parked();
+    assert!(!harness.rendered(MESSAGE_SELECTOR));
+}
+
+#[test]
+fn modified_tab_and_escape_chords_run_outside_a_terminal() {
+    for chord in ["ctrl-escape", "ctrl-tab", "shift-escape"] {
+        let (mut harness, _writes) = keyboard_page();
+        record(&mut harness, CHANGE_SIDEBAR, chord);
+        use_anyway(&mut harness);
+        harness.press("cmd-,");
+        harness.cx.run_until_parked();
+        assert!(!harness.rendered(RAIL_WORKERS_TOGGLE_SCOPE), "case={chord}");
+        harness.press(chord);
+        harness.cx.run_until_parked();
+        assert!(harness.rendered(RAIL_WORKERS_TOGGLE_SCOPE), "case={chord}");
+    }
+}
+
+#[test]
+fn reset_all_and_the_option_reset_keep_keyboard_focus() {
+    let (mut harness, _writes) = keyboard_page();
+    record(&mut harness, CHANGE_SIDEBAR, "super-u");
+    harness.click(RESET_ALL_SCOPE);
+    assert_eq!(harness.focused_scope().as_deref(), Some(CHANGE_NEW_TAB));
+    harness.cx.set_platform_info(PlatformInfo {
+        os: OperatingSystem::Mac,
+        target: PlatformTarget::Native,
+    });
+    harness.view.update(&mut harness.cx, |_, cx| cx.notify());
+    harness.cx.run_until_parked();
+    harness.click(OPTION_CHANGE_SCOPE);
+    harness.click(OPTION_RESET_SCOPE);
+    assert_eq!(
+        harness.focused_scope().as_deref(),
+        Some(OPTION_CHANGE_SCOPE)
+    );
+}
+
+#[test]
+fn recording_ends_when_the_window_loses_focus() {
+    let (mut harness, _writes) = keyboard_page();
+    harness.cx.update(|window, _| window.activate_window());
+    harness.cx.run_until_parked();
+    harness.click(CHANGE_SIDEBAR);
+    harness.cx.deactivate_window();
+    harness.cx.run_until_parked();
+    assert!(!harness.rendered(RECORDER_SCOPE));
 }

@@ -34,6 +34,23 @@ const UNBUILT: [(Mods, Key); 6] = [
     (Mods::CMD_SHIFT, Key::Named(NamedKey::Enter)),
 ];
 
+/// Linux and Windows forms of the unbuilt chords (SC-25).
+const UNBUILT_OTHER: [(Mods, Key); 6] = [
+    (Mods::CTRL_SHIFT, Key::Char('k')),
+    (Mods::CTRL_SHIFT, Key::Char('d')),
+    (Mods::CTRL_SHIFT, Key::Char('w')),
+    (Mods::CTRL_ALT_SHIFT, Key::Char('t')),
+    (Mods::CTRL_ALT_SHIFT, Key::Char('d')),
+    (Mods::CTRL_ALT_SHIFT, Key::Named(NamedKey::Enter)),
+];
+
+/// Whether the deck keeps `chord` though no action holds it, so programs
+/// never receive it.
+pub(super) fn is_reserved(chord: Chord, platform: Platform) -> bool {
+    let chord = (chord.mods, chord.key);
+    UNBUILT.contains(&chord) || (platform == Platform::Other && UNBUILT_OTHER.contains(&chord))
+}
+
 const OPTION_ENTRY: &str = "option_key";
 
 /// What the macOS Option key does (SC-18).
@@ -164,8 +181,7 @@ impl Shortcuts {
             action.group() == Group::Terminal
                 && default_forms(*action, platform).any(|chord| chord == pressed)
         });
-        let unbuilt = UNBUILT.contains(&(pressed.mods, pressed.key));
-        if silenced || unbuilt {
+        if silenced || is_reserved(pressed, platform) {
             return Some(Resolved::Swallow);
         }
         PANE_FOCUS
