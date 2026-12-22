@@ -106,7 +106,8 @@ impl Emulator {
         u32::try_from(self.state.main.rows()).unwrap_or(lattice_view_tree::MAX_TERMINAL_ROWS)
     }
 
-    /// Drains reply bytes owed to the program, such as CPR and DA answers.
+    /// Drains reply bytes owed to the program, such as CPR, DA, and mode
+    /// or color reports.
     pub fn take_replies(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.state.replies)
     }
@@ -167,7 +168,8 @@ impl Emulator {
         self.state.scrollback.before(epoch, before_seq, limit)
     }
 
-    /// Encodes one semantic key request using current emulator modes.
+    /// Encodes one semantic key request using current emulator modes and the
+    /// keyboard protocol flags of the active screen.
     ///
     /// Release actions return zero bytes; a malformed `Character` payload
     /// returns [`EmulatorError::BadRequest`].
@@ -177,7 +179,7 @@ impl Emulator {
     /// [`EmulatorError::BadRequest`] for a `Character` payload that is not
     /// exactly one Unicode scalar value.
     pub fn encode_key(&self, request: &KeyRequest) -> Result<Vec<u8>, EmulatorError> {
-        encode_key(&self.state.modes, request)
+        encode_key(&self.state.modes, self.state.keyboard().flags(), request)
     }
 
     /// Sanitizes and optionally brackets one paste payload.

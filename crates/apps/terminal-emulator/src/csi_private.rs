@@ -53,12 +53,41 @@ pub(crate) fn apply_private_mode(term: &mut TerminalState, mode: u16, enable: bo
         1005 => term.modes.set_mouse_encoding(MouseEncoding::Utf8, enable),
         1006 => term.modes.set_mouse_encoding(MouseEncoding::Sgr, enable),
         1047 => switch_alternate(term, enable, AlternateStyle::ClearOnExit),
-        1048 => save_restore_cursor(term, enable),
+        1048 => {
+            term.modes.cursor_save_mode = enable;
+            save_restore_cursor(term, enable);
+        }
         1049 => switch_alternate(term, enable, AlternateStyle::SaveRestore),
         2004 => term.modes.bracketed_paste = enable,
         2026 => set_sync_update(term, enable, now),
         _ => {}
     }
+}
+
+/// Whether private `mode` is set, or `None` when the emulator does not implement
+/// it. Lists the modes of [`apply_private_mode`] that change behavior: keypad
+/// mode 66 is stored but no key encoding reads it, so it is absent (TE-3).
+pub(crate) fn private_mode_state(term: &TerminalState, mode: u16) -> Option<bool> {
+    let modes = &term.modes;
+    Some(match mode {
+        1 => modes.application_cursor,
+        6 => modes.origin_mode,
+        7 => modes.auto_wrap,
+        9 => modes.mouse_mode == MouseMode::Press,
+        12 => modes.cursor_blink,
+        25 => modes.cursor_visible,
+        47 | 1047 | 1049 => term.alternate_active,
+        67 => modes.backspace_sends_bs,
+        1000 => modes.mouse_mode == MouseMode::PressRelease,
+        1002 => modes.mouse_mode == MouseMode::ButtonMotion,
+        1003 => modes.mouse_mode == MouseMode::AnyMotion,
+        1005 => modes.mouse_encoding == MouseEncoding::Utf8,
+        1006 => modes.mouse_encoding == MouseEncoding::Sgr,
+        1048 => modes.cursor_save_mode,
+        2004 => modes.bracketed_paste,
+        2026 => term.sync_update_open,
+        _ => return None,
+    })
 }
 
 fn set_origin_mode(term: &mut TerminalState, enable: bool) {
@@ -128,6 +157,8 @@ fn enter_1049(term: &mut TerminalState) {
     let style = term.style;
     term.main.save_cursor(style);
     term.alt = Grid::new(cols, rows);
+    // A program that crashed here must not leave its flags behind (TE-26).
+    term.alt_keyboard = Default::default();
     term.alternate_active = true;
 }
 

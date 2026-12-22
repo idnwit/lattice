@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use crate::csi_private::{apply_private_mode, dispatch_private_edit};
 use crate::error::EmulatorError;
+use crate::query;
 use crate::state::TerminalState;
 use crate::style::apply_sgr;
 
@@ -24,13 +25,20 @@ pub(crate) fn dispatch(
                 dispatch_modes(term, params, false, now);
                 Ok(())
             }
+            'u' => {
+                query::report_keyboard_flags(term);
+                Ok(())
+            }
             _ => dispatch_private_edit(term, params, action),
         },
         [b' '] if action == 'q' => {
             term.modes.set_cursor_style(first_param(params, 0));
             Ok(())
         }
-        _ => Ok(()),
+        _ => {
+            query::dispatch(term, params, intermediates, action);
+            Ok(())
+        }
     }
 }
 
@@ -57,6 +65,10 @@ fn dispatch_plain(
         'r' => handle_scroll_region(term, params),
         'n' | 'c' => handle_report(term, params, action),
         'b' => handle_repeat(term, params),
+        't' => {
+            query::report_size(term, params);
+            Ok(())
+        }
         _ => Ok(()),
     }
 }

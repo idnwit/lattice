@@ -66,6 +66,8 @@ pub(crate) struct Modes {
     pub(crate) cursor_blink: bool,
     pub(crate) mouse_mode: MouseMode,
     pub(crate) mouse_encoding: MouseEncoding,
+    /// Last `DECSET`/`DECRST` 1048 request, kept only for mode reports.
+    pub(crate) cursor_save_mode: bool,
 }
 
 impl Default for Modes {
@@ -82,6 +84,7 @@ impl Default for Modes {
             cursor_blink: false,
             mouse_mode: MouseMode::None,
             mouse_encoding: MouseEncoding::Legacy,
+            cursor_save_mode: false,
         }
     }
 }

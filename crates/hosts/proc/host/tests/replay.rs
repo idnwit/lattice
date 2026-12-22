@@ -9,6 +9,7 @@
 use std::io::Read as _;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread;
 use std::time::Duration;
 
@@ -21,20 +22,24 @@ use lattice_wasm_engine::{ProcessHost, ProcessTransactionMode};
 use lattice_wasm_runtime::{ProcRef, ProcessError, Signal, Size};
 
 const IID: &str = "00000000000000000000000000000021";
+/// Process effects the fake daemon holds for the test to read.
+const EFFECT_QUEUE_LEN: usize = 16;
 
-/// Binds a fake daemon that answers `Hello` and then waits for EOF.
-fn hello_server(dir: &Path) -> PathBuf {
+/// Binds a fake daemon that answers `Hello`, reports each process effect to
+/// `effects`, and then waits for EOF.
+fn hello_server(dir: &Path, effects: SyncSender<Request>) -> PathBuf {
     let path = dir.join("proc.sock");
     let listener = UnixListener::bind(&path).expect("bind");
     thread::spawn(move || {
         while let Ok((stream, _)) = listener.accept() {
-            thread::spawn(move || serve_hello(stream));
+            let effects = effects.clone();
+            thread::spawn(move || serve_hello(stream, &effects));
         }
     });
     path
 }
 
-fn serve_hello(mut stream: UnixStream) {
+fn serve_hello(mut stream: UnixStream, effects: &SyncSender<Request>) {
     stream
         .set_read_timeout(Some(Duration::from_secs(2)))
         .expect("timeout");
@@ -72,6 +77,11 @@ fn serve_hello(mut stream: UnixStream) {
                     next_seq: Seq::new(0),
                 },
                 Request::List => Reply::Journals(Vec::new()),
+                Request::Input { .. } | Request::Resize { .. } | Request::Signal { .. } => {
+                    // A test that ignores effects has dropped the receiver.
+                    let _unobserved = effects.try_send(request);
+                    continue;
+                }
                 _ => continue,
             };
             let mut wire = Vec::new();
@@ -94,7 +104,16 @@ fn template() -> SpawnTemplate {
 }
 
 fn host_with(dir: &Path, recovery: Option<ReplayTable>) -> DaemonProcessHost {
-    let socket = hello_server(dir);
+    observed_host(dir, recovery).0
+}
+
+/// A host whose daemon-bound process effects arrive on the receiver.
+fn observed_host(
+    dir: &Path,
+    recovery: Option<ReplayTable>,
+) -> (DaemonProcessHost, Receiver<Request>) {
+    let (effects, received) = sync_channel(EFFECT_QUEUE_LEN);
+    let socket = hello_server(dir, effects);
     let config = ProcHostConfig::try_new(
         socket,
         IID.to_owned(),
@@ -104,7 +123,8 @@ fn host_with(dir: &Path, recovery: Option<ReplayTable>) -> DaemonProcessHost {
         recovery,
     )
     .expect("config");
-    DaemonProcessHost::new(config).expect("host connects")
+    let host = DaemonProcessHost::new(config).expect("host connects");
+    (host, received)
 }
 
 fn record(proc: u64, epoch: u64, template: &str) -> ProcessSnapshot {
@@ -140,6 +160,31 @@ fn replay_maps_spawns_and_defers_finish_without_daemon_effects() {
     host.commit_transaction().expect("replay commit");
     assert!(host.take_finish_committed(), "case=finish-after-commit");
     assert!(!host.take_finish_committed(), "case=finish-consumed");
+}
+
+/// TE-7: the first input the daemon sees is the live one, so the replayed
+/// write before it never left the host.
+#[test]
+fn replayed_writes_never_reach_the_daemon() {
+    let dir = tempfile::tempdir().expect("dir");
+    let table = ReplayTable::new(vec![record(1, 1, "shell")], 0, 10, 0, 1, false).expect("table");
+    let (mut host, effects) = observed_host(dir.path(), Some(table));
+    host.begin_transaction(ProcessTransactionMode::Replay);
+    let proc = host.spawn("shell", size()).expect("mapped spawn");
+    host.write(proc, b"replayed reply").expect("dropped write");
+    host.commit_transaction().expect("replay commit");
+
+    host.begin_transaction(ProcessTransactionMode::Live);
+    host.write(proc, b"live").expect("live write");
+    host.commit_transaction().expect("live commit");
+
+    let first = effects
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the live write arrives");
+    assert!(
+        matches!(&first, Request::Input { bytes, .. } if bytes == b"live"),
+        "first effect: {first:?}"
+    );
 }
 
 #[test]
