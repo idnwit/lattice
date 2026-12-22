@@ -27,6 +27,7 @@ Abstract: this layer specifies the deck UI generically — chrome regions, works
 | [10-settings.md](10-settings.md) | Settings tab (`⌘,`), worker settings page, and `no-content` empty state |
 | [11-shortcuts.md](11-shortcuts.md) | User-editable shortcuts: defaults, editing, conflicts, storage, and the macOS Option key |
 | [12-terminal-overlays.md](12-terminal-overlays.md) | New-rows button and clipboard notice over a terminal pane |
+| [13-input-methods.md](13-input-methods.md) | Input methods and dead keys: committed text, composing text, keys while composing |
 
 ## Dependency rules
 
