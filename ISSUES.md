@@ -5,7 +5,7 @@ Normative behavior stays in `docs/specs/`, and milestones stay in [docs/ROADMAP.
 
 | Rule | Detail |
 |---|---|
-| Id | `NET-<n>` for unstable networks, `RUN-<n>` for restarts, `COPY-<n>` for selection and copy. Ids are never reused. |
+| Id | `NET-<n>` for unstable networks, `RUN-<n>` for restarts, `COPY-<n>` for selection and copy, `TERM-<n>` for terminal input and drawing. Ids are never reused. |
 | State | `open`, `investigating`, `fixed` |
 | Close | Set `fixed` and name the commit, in the commit that fixes it or a later one. |
 
@@ -95,3 +95,34 @@ Both were seen once in the lab on 2026-12-22 and are not explained yet.
 - Copying then gives two lines instead of one.
 - A history page that arrives after a newer screen may have the same effect.
 - Both were read in the code and not run.
+
+## Terminal input and drawing
+
+All were seen in the lab on 2026-12-23, in a debug build.
+
+| Id | State | Issue |
+|---|---|---|
+| TERM-1 | open | Text typed into the first terminal of a fresh worker can be lost without a notice |
+| TERM-2 | open | Shift+Enter submits in a coding agent that runs inside tmux |
+| TERM-3 | open | Line drawing shows as letters such as `qqqq` in a program without UTF-8 |
+| TERM-4 | open | The force kill chord did nothing once, just after leaving Settings |
+
+### TERM-1: early text is lost in the first terminal
+
+- The command was typed about 8 s after the tab was created, and never reached the shell.
+- A second tab took text at once, so only the first start is slow.
+- TBD: Is the text dropped by the deck or by the worker, and how long is the gap in a release build?
+
+### TERM-2: Shift+Enter submits inside tmux
+
+- Seen in Claude Code 2.1.355 under tmux 3.4 with default key settings; outside tmux it adds a line.
+- TBD: Does tmux with `extended-keys on` pass the chord through Lattice?
+
+### TERM-3: line drawing shows as letters
+
+- Seen in tmux 3.4 on a worker with an empty `LANG`.
+- The likely cause is a missing DEC line-drawing character set in the emulator; this was not confirmed in the code.
+
+### TERM-4: the force kill chord did nothing once
+
+- The same steps worked on the next try, and typing after Settings worked three times out of three.
