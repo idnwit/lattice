@@ -142,6 +142,18 @@ Overlay style as palette. Items 28px with optional icon and chord. Section heads
 Tab, session, and project rows expose utility actions via context menu (or inline menu button): `Rename`, and `Close` / `Delete` (or `Kill session`). A tab row adds `Force kill` with its chord as the last item.
 A destructive item (`Force kill` / `Kill session`) sits last, after a separator. It uses `danger/bg`, `danger/border`, `error` text, and the error square. On mobile the items open as a bottom sheet of 48px rows. The destructive row uses the danger button style.
 
+## Terminal overlays
+
+Rules: [specs/ui/12-terminal-overlays.md](../specs/ui/12-terminal-overlays.md) and [specs/app_sdk/01-view-tree-terminal-view.md](../specs/app_sdk/01-view-tree-terminal-view.md). No shadow and no motion.
+
+| Part | Shape |
+|---|---|
+| Selection | `accent/border` fill under the text. A tone under 4.5:1 on the fill draws in `fg` |
+| Overlay stack | Bottom right of the pane, inset `sp/4`, gap `sp/2`. The notice sits above the button |
+| Box | Height `row/md`, padding `0 sp/3`, `bg/2`, 1px `line/strong`, `r/3`, `body`, `fg` |
+| New-lines button | Box. `↓ 24 new lines`. Hover `bg/3`, pressed `bg/4`. Never a focus stop |
+| Clipboard notice | Box. `status/live` dot, gap `sp/2`, `Copied from build-01 · 78 characters`. Ignores the pointer. 2 s |
+
 ## Toast
 
 `bg/2`, `line/strong`, `r/6`, padding 10×12. Glyph · message (bold object name) · one secondary action (`Review`).

@@ -31,6 +31,8 @@ CellRange { start_row: u32, start_col: u32, end_row: u32, end_col: u32 }
 - VT-66: `TerminalView` renders and resizes exactly as `Terminal` does, including VT-62 and VT-63.
 - VT-67: Selected cells are filled with the `accent/border` token and keep their run tones.
 - VT-68: A row fully inside a multi-row selection fills to the grid edge.
+- VT-75: A selected cell whose tone has less than 4.5:1 contrast on the fill draws in the `fg` token.
+- VT-76: The `dim` alpha counts toward that contrast, and a replaced cell is not dimmed.
 - VT-69: The host shows the scroll indicator of [../ui/12-terminal-overlays.md](../ui/12-terminal-overlays.md) while `new_rows` is not `0`.
 
 ## Input
@@ -40,7 +42,10 @@ CellRange { start_row: u32, start_col: u32, end_row: u32, end_col: u32 }
 - VT-72: While a button pressed inside the grid stays down, a pointer outside the grid reports the nearest edge cell.
 - VT-73: While a drag holds the pointer above or below the grid, the host repeats a wheel event at that cell every `DRAG_SCROLL_INTERVAL`.
 - VT-74: It repeats only while `selection` is present, with `wheel_up` above the grid and `wheel_down` below it.
-- VT-75: A deck older than `TerminalView` cannot show terminals created by a terminal package that renders `TerminalView`.
+- VT-82: A deck older than `TerminalView` cannot show terminals created by a terminal package that renders `TerminalView`.
+- VT-77: A release outside the deck window ends the drag like any release.
+- VT-78: When a drag loses node focus, window activation, or its release, the host sends one `release` at the last reported cell.
+- VT-79: A drag whose node is no longer shown ends without any event.
 
 | Constant | Meaning | Value |
 |---|---|---|

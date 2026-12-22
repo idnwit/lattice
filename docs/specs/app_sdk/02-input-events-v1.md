@@ -33,7 +33,7 @@ KeyName v1 appends:
 - IE-51: A `paste` event carries UTF-8 text of at most `IE_MAX_PASTE_BYTES`, and the complete encoded event respects `IE_MAX_EVENT_BYTES`.
 - IE-52: The deck paste chord reads the deck clipboard and produces one `paste` event for the focused text-taking node, with no clipboard read effect.
 - IE-53: A `mouse` event requires a valid action and button pair: press/release take left, middle, or right; wheel takes a wheel button; motion takes none or left, middle, or right.
-- IE-54: Mouse coordinates are zero-based cell offsets, and the host delivers `mouse` only to a focused v1 `Terminal` node.
+- IE-54: Mouse coordinates are zero-based cell offsets, and the host delivers `mouse` only to a focused v1 `terminal` or `terminal_view` node, except the `release` of VT-78 in [01-view-tree-terminal-view.md](01-view-tree-terminal-view.md).
 - IE-55: The host delivers key-down and key auto-repeat as `key` events, never delivering a release event in v1, and the viewer maps each to terminal key action `press`.
 - IE-56: `key` events use v0 shape unchanged, and `KeyName` tags `14..=25` name `f1..=f12` append-only.
 - IE-57: `resize` keeps v0 tag `3` and v0 shape, and the host clamps measured cells to `MAX_TERMINAL_COLS` and `MAX_TERMINAL_ROWS` of [01-view-tree-v1.md](01-view-tree-v1.md).
