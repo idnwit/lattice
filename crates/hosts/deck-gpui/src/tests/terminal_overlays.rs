@@ -4,10 +4,13 @@ use gpui::{
     Modifiers, MouseButton as GpuiMouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     Pixels, Point, point, px,
 };
-use lattice_deck_model::{ChromeInput, ShellInput, ShellSurface, WorkerConfig, WorkerId};
+use lattice_deck_model::{
+    ChromeInput, ShellInput, ShellSurface, ViewerInput, WorkerConfig, WorkerId,
+};
 use lattice_input_events::{InputEvent, MouseAction, MouseButton};
 use lattice_view_tree::{
-    CellRange, CursorShape, Line, Run, TerminalCursor, Tone, ViewNode, Widget,
+    CellRange, CursorShape, Line, Run, TerminalCursor, Tone, ViewNode, ViewTree, Widget,
+    encode_tree,
 };
 
 use super::{Harness, viewer};
@@ -85,6 +88,42 @@ fn retree(harness: &mut Harness, nodes: Vec<ViewNode>) {
         .model
         .update(&mut harness.cx, |model, _| apply_v1_tree(model, 0, nodes));
     harness.sync();
+}
+
+/// Selects a second worker whose pane repeats every id of the first (ID-36).
+fn switch_to_twin_worker(harness: &mut Harness) {
+    let other = WorkerId::new("other").expect("worker id");
+    harness.model.update(&mut harness.cx, |model, _| {
+        let config = WorkerConfig::new(other.clone(), "other", direct());
+        model.upsert_worker(config);
+        let slot = [(0, Some("running"))];
+        model
+            .ingest_workspace(&other, &crate::fixtures::workspace(&slot))
+            .expect("workspace");
+        model
+            .ingest_directory(&other, &crate::fixtures::directory(&slot))
+            .expect("directory");
+        let tree = ViewTree {
+            vocabulary_version: 1,
+            nodes: view_nodes(0, selected()),
+        };
+        model
+            .apply_view_tree(&other, &iid(0), &encode_tree(&tree))
+            .expect("tree");
+        model
+            .route_input(ShellInput::Chrome(ChromeInput::SelectWorker(other.clone())))
+            .expect("worker selects");
+    });
+    harness.sync();
+    harness.cx.run_until_parked();
+}
+
+/// Drains the inputs without the size reports of a newly measured terminal.
+fn pointer_events(harness: &mut Harness) -> Vec<ShellInput> {
+    let resize = |input: &ShellInput| format!("{input:?}").contains("Resize");
+    let mut inputs = harness.drain();
+    inputs.retain(|input| !resize(input));
+    inputs
 }
 
 /// The window point at fractional cell coordinates.
@@ -332,19 +371,76 @@ fn vt_78_a_missed_release_ends_the_drag_on_the_next_motion() {
 }
 
 #[test]
-fn vt_79_a_removed_node_ends_the_drag_without_an_event() {
+fn vt_79_a_hidden_node_gets_one_release_and_the_new_node_nothing() {
     let mut harness = focused(0, selected());
     let start = at(&mut harness, 1.5, 1.5);
     down(&mut harness, start, 1);
     let above = at(&mut harness, 1.5, -1.0);
+    // The renamed node sits where the first did.
+    let next = at(&mut harness, 3.5, 1.5);
     drag_to(&mut harness, above);
+    let _ = harness.drain();
     let mut renamed = view_nodes(0, selected());
     renamed[0].key = "other".to_owned();
     retree(&mut harness, renamed);
-    let _ = harness.drain();
+    let release = mouse(MouseAction::Release, MouseButton::Left, 1, 0);
+    assert_eq!(pointer_events(&mut harness), [release], "case=old-node");
     advance(&mut harness, 3);
-    up(&mut harness, above);
-    assert_eq!(harness.drain(), []);
+    drag_to(&mut harness, next);
+    up(&mut harness, next);
+    assert_eq!(pointer_events(&mut harness), [], "case=new-node");
+}
+
+#[test]
+fn vt_79_a_drag_stays_with_its_worker_across_a_worker_switch() {
+    let mut harness = focused(0, selected());
+    let start = at(&mut harness, 1.5, 1.5);
+    down(&mut harness, start, 1);
+    let _ = harness.drain();
+    switch_to_twin_worker(&mut harness);
+    let release = ShellInput::Viewer(
+        ViewerInput::new(
+            iid(0),
+            ShellSurface::Main,
+            "terminal",
+            InputEvent::Mouse {
+                action: MouseAction::Release,
+                button: MouseButton::Left,
+                col: 1,
+                row: 1,
+                shift: false,
+                ctrl: false,
+                alt: false,
+                meta: false,
+            },
+        )
+        .on_worker(crate::fixtures::worker()),
+    );
+    assert_eq!(pointer_events(&mut harness), [release], "case=old-worker");
+    let next = at(&mut harness, 3.5, 1.5);
+    drag_to(&mut harness, next);
+    up(&mut harness, next);
+    assert_eq!(pointer_events(&mut harness), [], "case=new-worker");
+}
+
+#[test]
+fn vt_71_leaving_the_grid_from_an_edge_cell_counts_as_motion() {
+    let cases = [
+        ("above", (1.5, 0.5), (1.5, -1.0), (1, 0)),
+        ("below", (1.5, 2.5), (1.5, 9.0), (1, ROWS - 1)),
+        ("left", (0.5, 1.5), (-1.0, 1.5), (0, 1)),
+    ];
+    for (case, from, to, (col, row)) in cases {
+        let mut harness = focused(0, None);
+        let start = at(&mut harness, from.0, from.1);
+        down(&mut harness, start, 1);
+        let _ = harness.drain();
+        let outside = at(&mut harness, to.0, to.1);
+        drag_to(&mut harness, outside);
+        drag_to(&mut harness, outside);
+        let motion = mouse(MouseAction::Motion, MouseButton::Left, col, row);
+        assert_eq!(harness.drain(), [motion], "case={case}");
+    }
 }
 
 #[test]
@@ -502,23 +598,7 @@ fn ef_31_an_inactive_window_drops_the_write_and_shows_nothing() {
 fn to_15_the_notice_stays_with_its_worker() {
     let mut harness = focused(0, None);
     write(&mut harness, "one");
-    let other = WorkerId::new("other").expect("worker id");
-    harness.model.update(&mut harness.cx, |model, _| {
-        let config = WorkerConfig::new(other.clone(), "other", direct());
-        model.upsert_worker(config);
-        let slot = [(0, Some("running"))];
-        model
-            .ingest_workspace(&other, &crate::fixtures::workspace(&slot))
-            .expect("workspace");
-        model
-            .ingest_directory(&other, &crate::fixtures::directory(&slot))
-            .expect("directory");
-        model
-            .route_input(ShellInput::Chrome(ChromeInput::SelectWorker(other.clone())))
-            .expect("worker selects");
-    });
-    harness.sync();
-    harness.cx.run_until_parked();
+    switch_to_twin_worker(&mut harness);
     assert!(
         !harness.rendered("clipboard-notice:placement-0"),
         "case=other-worker"
