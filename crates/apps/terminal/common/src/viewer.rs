@@ -27,6 +27,7 @@ use self::units::Drag;
 use self::viewport::{Frame, Position};
 use crate::error::TermError;
 use crate::state::{TerminalState, decode_terminal_state};
+use lattice_input_events::MouseButton;
 
 /// Root terminal view-node key.
 pub const KEY_TERMINAL: &str = "terminal";
@@ -97,6 +98,8 @@ pub struct ViewerLogic {
     watched: BTreeMap<u64, Row>,
     /// The local selection drag in progress.
     drag: Option<Drag>,
+    /// Buttons whose press the program got and whose release it is owed.
+    held: Vec<MouseButton>,
     pending: Option<Pending>,
     copy: Option<CopyJob>,
     /// Copies started, the source of their ids.
@@ -118,6 +121,7 @@ impl ViewerLogic {
             selection: None,
             watched: BTreeMap::new(),
             drag: None,
+            held: Vec::new(),
             pending: None,
             copy: None,
             copies: 0,

@@ -1,9 +1,10 @@
 //! The pointer and wheel routing table.
 
 use lattice_input_events::{KeyName, MouseAction, MouseButton};
+use lattice_view_tree::CellRange;
 
 use super::lab::Lab;
-use crate::TermKeyRequest;
+use crate::{TermKeyRequest, TermMouseRequest};
 
 const MOUSE: &str = "\x1b[?1000h";
 const ALTERNATE: &str = "\x1b[?1049h";
@@ -70,8 +71,8 @@ fn other_buttons_and_hover_reach_only_a_program_that_asked() {
     for (case, setup, intents) in [("off", "", 0), ("on", "\x1b[?1003h", 1)] {
         let mut lab = Lab::new(20, 4);
         lab.out(setup);
-        let right = lab.mouse(MouseAction::Press, MouseButton::Right, (1, 1), false);
         let hover = lab.mouse(MouseAction::Motion, MouseButton::None, (2, 1), false);
+        let right = lab.mouse(MouseAction::Press, MouseButton::Right, (1, 1), false);
         assert_eq!(
             (right.len(), hover.len()),
             (intents, intents),
@@ -95,4 +96,75 @@ fn tv_27_only_meta_c_is_the_copy_request() {
         let mut lab = Lab::new(20, 4);
         assert_eq!(lab.key(c(), mods).len(), delivered, "case={case}");
     }
+}
+
+fn sent(actions: &[crate::ViewerAction]) -> Vec<(MouseAction, MouseButton, u32)> {
+    actions
+        .iter()
+        .map(|action| {
+            let request = TermMouseRequest::decode(action.payload()).expect("mouse");
+            (request.action(), request.button(), request.col())
+        })
+        .collect()
+}
+
+#[test]
+fn tv_59_a_motion_with_no_button_ends_the_drag_and_keeps_the_selection() {
+    let mut lab = Lab::numbered(20, 4, 20);
+    let left = MouseButton::Left;
+    lab.mouse(MouseAction::Press, left, (1, 0), false);
+    lab.mouse(MouseAction::Motion, left, (4, 0), false);
+    let kept = lab.view().selection;
+    assert!(kept.is_some());
+    lab.mouse(MouseAction::Motion, MouseButton::None, (11, 2), false);
+    assert_eq!(lab.view().selection, kept, "case=hover");
+    lab.mouse(MouseAction::Motion, MouseButton::None, (12, 3), false);
+    assert_eq!(lab.view().selection, kept, "case=second-hover");
+    lab.wheel(MouseButton::WheelUp);
+    // The wheel only scrolls: the same cells are shown three rows lower.
+    let lower = kept.map(|range| CellRange {
+        start_row: range.start_row + 3,
+        end_row: range.end_row + 3,
+        ..range
+    });
+    assert_eq!(lab.view().selection, lower, "case=plain-wheel");
+    let late = lab.mouse(MouseAction::Release, left, (12, 3), false);
+    assert!(late.is_empty(), "case=late-release");
+    assert_eq!(lab.view().selection, lower, "case=late-release");
+}
+
+#[test]
+fn tv_60_tv_62_a_lost_release_is_sent_once() {
+    for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
+        let mut lab = Lab::new(20, 4);
+        lab.out("\x1b[?1003h");
+        lab.mouse(MouseAction::Press, button, (1, 1), false);
+        let hover = lab.mouse(MouseAction::Motion, MouseButton::None, (5, 1), false);
+        assert_eq!(
+            sent(&hover),
+            [
+                (MouseAction::Release, button, 5),
+                (MouseAction::Motion, MouseButton::None, 5)
+            ],
+        );
+        let late = lab.mouse(MouseAction::Release, button, (5, 1), false);
+        assert_eq!(sent(&late), [], "case=late");
+        let again = lab.mouse(MouseAction::Motion, MouseButton::None, (6, 1), false);
+        assert_eq!(sent(&again).len(), 1, "case=again");
+    }
+}
+
+#[test]
+fn tv_61_tv_62_releases_pair_with_the_presses_the_program_got() {
+    let left = MouseButton::Left;
+    let mut lab = Lab::new(20, 4);
+    lab.out(MOUSE);
+    lab.mouse(MouseAction::Press, left, (1, 1), false);
+    let shifted = lab.mouse(MouseAction::Release, left, (2, 1), true);
+    assert_eq!(sent(&shifted), [(MouseAction::Release, left, 2)]);
+    let second = lab.mouse(MouseAction::Release, left, (2, 1), false);
+    assert_eq!(sent(&second), [], "case=second");
+    lab.mouse(MouseAction::Press, left, (1, 1), true);
+    let local = lab.mouse(MouseAction::Release, left, (4, 1), false);
+    assert_eq!(sent(&local), [], "case=local-drag");
 }

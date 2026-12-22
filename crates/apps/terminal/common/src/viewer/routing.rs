@@ -124,6 +124,7 @@ pub(super) fn route_mouse(
     shift: bool,
     modes: Modes,
     dragging: bool,
+    held: bool,
 ) -> MouseRoute {
     if action == MouseAction::Wheel {
         return match dragging {
@@ -134,9 +135,12 @@ pub(super) fn route_mouse(
     let local = button == MouseButton::Left && (shift || !modes.mouse);
     match action {
         MouseAction::Press if local => MouseRoute::Select(Gesture::Press { extend: shift }),
+        // TV-61, TV-62: a release pairs with a press the program got.
+        MouseAction::Release if held && modes.mouse => MouseRoute::Intent,
         // A drag stays local until its release, whatever changed meanwhile.
         MouseAction::Motion if dragging => MouseRoute::Select(Gesture::Motion),
         MouseAction::Release if dragging => MouseRoute::Select(Gesture::Release),
+        MouseAction::Release => MouseRoute::Nothing,
         _ if modes.mouse && !shift => MouseRoute::Intent,
         _ => MouseRoute::Nothing,
     }

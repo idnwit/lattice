@@ -1,6 +1,6 @@
 //! Applies one decoded input event: local state and intents.
 
-use lattice_input_events::{InputEvent, InputEventRecord, KeyName, MouseAction};
+use lattice_input_events::{InputEvent, InputEventRecord, KeyName, MouseAction, MouseButton};
 
 use super::copy::{CopyJob, CopyStep, TOO_LARGE_NOTICE};
 use super::routing::{
@@ -105,7 +105,14 @@ impl ViewerLogic {
                 .is_some_and(|state| state.mouse_mode() != "none"),
             alternate: self.frame().alternate,
         };
-        let route = route_mouse(action, button, shift, modes, self.drag.is_some());
+        if action == MouseAction::Motion && button == MouseButton::None {
+            self.release_lost(event, modes, out);
+        }
+        let held = self.held.contains(&button);
+        let route = route_mouse(action, button, shift, modes, self.drag.is_some(), held);
+        if action == MouseAction::Release {
+            self.held.retain(|other| *other != button);
+        }
         if action == MouseAction::Press {
             self.lose_copy();
             if !matches!(route, MouseRoute::Select(_)) {
@@ -116,10 +123,10 @@ impl ViewerLogic {
             MouseRoute::Intent => {
                 let request =
                     TermMouseRequest::new(action, button, col, row, shift, ctrl, alt, meta);
-                out.actions.push(ViewerAction {
-                    method: "mouse",
-                    payload: request.encode(),
-                });
+                if action == MouseAction::Press && !held {
+                    self.held.push(button);
+                }
+                out.actions.push(mouse_action(&request));
             }
             MouseRoute::Scroll(scroll) => self.scroll(scroll),
             MouseRoute::Arrows(arrow) => {
@@ -130,6 +137,29 @@ impl ViewerLogic {
             MouseRoute::Select(gesture) => self.select(gesture, col, row),
             MouseRoute::DragScroll(scroll) => self.drag_scroll(scroll, col, row),
             MouseRoute::Nothing => {}
+        }
+    }
+
+    /// TV-59, TV-60: a motion with no button down means a release was lost.
+    fn release_lost(&mut self, motion: &InputEvent, modes: Modes, out: &mut Outputs) {
+        let InputEvent::Mouse {
+            col,
+            row,
+            shift,
+            ctrl,
+            alt,
+            meta,
+            ..
+        } = *motion
+        else {
+            return;
+        };
+        self.drag = None;
+        let owed = std::mem::take(&mut self.held);
+        for held in owed.into_iter().filter(|_| modes.mouse) {
+            let release = MouseAction::Release;
+            let request = TermMouseRequest::new(release, held, col, row, shift, ctrl, alt, meta);
+            out.actions.push(mouse_action(&request));
         }
     }
 
@@ -246,6 +276,13 @@ impl ViewerLogic {
             }
             Some(CopyStep::Fetch(_)) | None => {}
         }
+    }
+}
+
+fn mouse_action(request: &TermMouseRequest) -> ViewerAction {
+    ViewerAction {
+        method: "mouse",
+        payload: request.encode(),
     }
 }
 
