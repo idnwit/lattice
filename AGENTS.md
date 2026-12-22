@@ -94,4 +94,5 @@ Test model (`.rules/verification.md`): automated tests are Rust component/in-pro
 - Never invent product facts. Unknown → write `TBD:` with the question.
 - Never hard-code a color, size, or timing that exists in `tokens.json`.
 - State is shape + hue, never hue alone.
+- Always build, run, test, check and lint locally through `cargo gc`, never plain `cargo`, so build output does not fill the disk. This binds subagents and private `CARGO_TARGET_DIR`s too; put it in every subagent brief (`.rules/engineering.md`, Rust).
 - Do not commit, push, or open PRs unless asked.
