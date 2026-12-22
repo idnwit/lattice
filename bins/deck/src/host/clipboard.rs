@@ -47,12 +47,6 @@ where
                         "clipboard write dropped"
                     );
                 }
-                Ok(ClipboardWrite::Unconfirmed) => {
-                    tracing::warn!(
-                        code = "effect.clipboard_failed",
-                        "clipboard write not confirmed"
-                    );
-                }
                 // The view is gone with its window.
                 Err(_) => {}
             }
