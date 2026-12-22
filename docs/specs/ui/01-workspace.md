@@ -63,7 +63,7 @@ Reattach runs when a worker link comes up, including reconnects. The user sees t
 
 ## Tab context menu
 
-- WS-55: A tab row exposes a context menu with `Rename`, then destructive `Close` and `Force kill` after a separator.
+- WS-55: A tab row exposes a context menu with `Rename`, `Close`, and destructive `Force kill` last after a separator.
 - WS-56: Tab `Rename` opens the device-local rename prompt of [07-projects-actions.md](07-projects-actions.md) targeting `workspace.tab.rename`.
 - WS-57: Tab `Close` opens the destructive confirmation dialog of [07-projects-actions.md](07-projects-actions.md) targeting `workspace.tab.close`.
 - WS-58: Prompt and confirmation submission, cancellation, inline error retention, and close behavior follow [07-projects-actions.md](07-projects-actions.md).
