@@ -110,6 +110,7 @@ Behavior: [specs/ui/10-settings.md](../specs/ui/10-settings.md). Deck Settings (
 - Connectivity rows: Upgrade to direct path (`User`), Advertise IP and Listen port (`This deck`, placeholder `auto`).
 - Mobile: list of grouped sections (Deck, Workers, Apps; `r/12` cards, rows at least `row/touch`) → drill-down page per section. No TOML view.
 - TOML view: read-only in v1. No `Save`.
+- `Keyboard`: one card of Shortcut rows per group (components.md), then `Reset all` when anything changed. Recording, warning, and refusal stay inside the row; no dialog.
 
 ## Add worker (desktop, D66) — the canvas artboard "Desktop — Add worker · invite flow · no worker · link states" still shows the old flow (TBD: redraw)
 

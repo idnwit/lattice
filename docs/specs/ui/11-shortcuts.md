@@ -41,6 +41,12 @@ Abstract: every deck shortcut is one binding from an action to a chord, and the 
 - SC-8: `Reset` restores the default of one action, and `Reset all` restores every action.
 - SC-9: Resetting to a default held by another action is refused and names that action.
 
+| Case | Behavior |
+|---|---|
+| Recording `select_worker` | The user presses the modifiers with one digit, and only the modifiers are kept |
+| `Refused` | `Tab` moves between the chord and `Cancel` |
+| Refused `Reset` | The row shows `Refused` with the default chord |
+
 ## Conflicts
 
 The first matching row decides.
@@ -54,6 +60,14 @@ The first matching row decides.
 | Any other chord that a terminal would send to a program | Warning |
 | Everything else | Saved |
 
+| Refusal | Text |
+|---|---|
+| Without `Ctrl`, `Alt`, or `Command` | `<chord> belongs to programs in the terminal. Add Ctrl or Alt.` |
+| `Ctrl+C`, `Ctrl+D`, `Ctrl+Z` | `<chord> belongs to programs in the terminal. Add Shift or Alt.` |
+| Held by another action | `<chord> is used by <action name>.` |
+| `select_worker` without a digit | `Press the modifiers with a digit from 1 to 9.` |
+
+- SC-23: Pane focus chords of [02-input.md](02-input.md) are not editable, and binding one is refused as held by `Move pane focus`.
 - SC-10: A chord is sent to programs when it holds no Super or Command, and is not a default of this file.
 - SC-11: The warning reads `Programs in the terminal stop receiving <chord>.`
 - SC-12: For `Ctrl+B` the warning adds `tmux uses it as its main key.`
@@ -81,6 +95,7 @@ The first matching row decides.
 - SC-20: A write replaces the file atomically, and a failed write keeps the new binding for this run and shows an error.
 - SC-21: An unreadable file, unknown action, or invalid chord falls back to the default for that entry and is logged.
 - SC-22: The file is read once at start.
+- SC-24: The write error reads `Not saved. The change lasts until the deck closes.`
 
 ## Open questions
 

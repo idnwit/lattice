@@ -54,19 +54,44 @@
           </div>
         </div>
         <div data-panel-group="st" data-panel-id="keyboard" style="display:none; max-width:720px;">
-          <div style="display:flex; flex-direction:column; gap:12px; padding:16px; background:var(--bg1); border:1px solid var(--line2); border-radius:var(--r-6);">
-            <span class="label">Fallback modifiers (Linux &amp; Windows)</span>
-            <span class="meta">Used when Super is unavailable (IN-3). Super/Command stays active everywhere.</span>
-          <div style="display:flex; justify-content:space-between; gap:8px;">
-            <span>Unmodified chords</span><span class="meta">Ctrl+Shift+1–9 · Ctrl+Shift+B · Ctrl+Shift+, · Ctrl+Shift+T</span>
+          <div class="kb-page">
+          <div class="kb-head"><span class="kb-title">Deck · Keyboard</span><span class="meta">Local to this deck</span></div>
+          <div class="kb-card">
+            <span class="label">Deck</span>
+            <div class="kb-row"><span>New tab</span><span class="kb-chord"><kbd class="kb-chip">Ctrl+Shift+T</kbd></span><span class="kb-actions"><button class="btn sec" aria-label="Change New tab shortcut">Change</button></span></div>
+            <div class="kb-row"><span>Force kill tab</span><span class="kb-chord"><kbd class="kb-chip">Ctrl+Alt+Shift+W</kbd></span><span class="kb-actions"><button class="btn sec" aria-label="Change Force kill tab shortcut">Change</button></span></div>
+            <div class="kb-row"><span>Show or hide sidebar</span><span class="kb-chord"><kbd class="kb-chip">F9</kbd><span class="meta">changed</span></span><span class="kb-actions"><button class="btn ghost" aria-label="Reset Show or hide sidebar shortcut">Reset</button><button class="btn sec" aria-label="Change Show or hide sidebar shortcut">Change</button></span></div>
+            <div class="kb-row"><span>Settings</span><span class="kb-chord"><kbd class="kb-chip">Ctrl+Shift+,</kbd></span><span class="kb-actions"><button class="btn sec" aria-label="Change Settings shortcut">Change</button></span></div>
+            <div class="kb-row"><span>Worker 1 to 9</span><span class="kb-chord"><kbd class="kb-chip">Ctrl+Shift+1–9</kbd></span><span class="kb-actions"><button class="btn sec" aria-label="Change Worker 1 to 9 shortcut">Change</button></span></div>
           </div>
-            <div style="display:flex; gap:8px;"><button class="btn sec">Ctrl+Shift</button><button class="btn sec">Ctrl+Alt</button><button class="btn sec">Alt+Shift</button><button class="btn sec" disabled>Ctrl+Alt+Shift · Used by shifted chords</button></div>
-          <div style="display:flex; justify-content:space-between; gap:8px;">
-            <span>Shifted chords</span><span class="meta">Ctrl+Alt+Shift+W</span>
+          <div class="kb-card">
+            <span class="label">Terminal</span>
+            <div class="kb-row"><span>Copy</span><span class="kb-chord"><kbd class="kb-chip">Ctrl+Shift+C</kbd></span><span class="kb-actions"><button class="btn sec" aria-label="Change Copy shortcut">Change</button></span></div>
+            <div class="kb-row"><span>Paste</span><span class="kb-chord"><kbd class="kb-chip">Ctrl+Shift+V</kbd></span><span class="kb-actions"><button class="btn sec" aria-label="Change Paste shortcut">Change</button></span></div>
+            <div class="kb-row"><span>Scroll page up</span><span class="kb-chord"><kbd class="kb-chip">Shift+PageUp</kbd></span><span class="kb-actions"><button class="btn sec" aria-label="Change Scroll page up shortcut">Change</button></span></div>
+            <div class="kb-row"><span>Scroll page down</span><span class="kb-chord"><kbd class="kb-chip">Shift+PageDown</kbd></span><span class="kb-actions"><button class="btn sec" aria-label="Change Scroll page down shortcut">Change</button></span></div>
+            <div class="kb-row"><span>Scroll to top</span><span class="kb-chord"><kbd class="kb-chip">Shift+Home</kbd></span><span class="kb-actions"><button class="btn sec" aria-label="Change Scroll to top shortcut">Change</button></span></div>
+            <div class="kb-row"><span>Scroll to bottom</span><span class="kb-chord"><kbd class="kb-chip">Shift+End</kbd></span><span class="kb-actions"><button class="btn sec" aria-label="Change Scroll to bottom shortcut">Change</button></span></div>
+            <div class="kb-row"><span>Option key on macOS</span><span class="kb-chord"><kbd class="kb-chip">Works as Alt</kbd><span class="meta">⌥B jumps back a word</span></span><span class="kb-actions"><button class="btn sec" aria-label="Change Option key on macOS shortcut">Change</button></span></div>
           </div>
-            <div style="display:flex; gap:8px;"><button class="btn sec" disabled>Ctrl+Shift · Used by unmodified chords</button><button class="btn sec">Ctrl+Alt</button><button class="btn sec">Alt+Shift</button><button class="btn sec">Ctrl+Alt+Shift</button></div>
-            <span class="meta">Force kill tab: Ctrl+Alt+Shift+W · New tab: Ctrl+Shift+T</span>
-            <span class="meta">On macOS the same lines read ⌘1–9 · ⌘B · ⌘, · ⌘T, ⌘⇧W, and Force kill tab: ⌘⇧W · New tab: ⌘T.</span>
+          <div><button class="btn sec">Reset all</button></div>
+          <span class="meta">On macOS the chords read ⌘T, ⌘⇧W, ⌘B, ⌘,, ⌘1–9, ⌘C, and ⌘V. The Option row shows on macOS only. Reset all shows only after a change.</span>
+          <span class="label">State · recording</span>
+          <div class="kb-card">
+            <div class="kb-row"><span>Show or hide sidebar</span><span class="kb-chord"><kbd class="kb-chip rec">Press keys</kbd></span><span class="kb-actions"></span></div>
+          </div>
+          <span class="label">State · warning</span>
+          <div class="kb-card">
+            <div class="kb-row"><span>Show or hide sidebar</span><span class="kb-chord"><kbd class="kb-chip rec">Ctrl+B</kbd></span><span class="kb-actions"></span></div>
+            <div class="kb-msg warn" role="alert"><span class="g g-wait"></span><span>Programs in the terminal stop receiving Ctrl+B. tmux uses it as its main key.</span><button class="btn ghost">Cancel</button><button class="btn sec">Use anyway</button></div>
+          </div>
+          <span class="label">State · refused</span>
+          <div class="kb-card">
+            <div class="kb-row"><span>Show or hide sidebar</span><span class="kb-chord"><kbd class="kb-chip rec">Ctrl+C</kbd></span><span class="kb-actions"></span></div>
+            <div class="kb-msg err" role="alert"><span class="g g-err"></span><span>Ctrl+C belongs to programs in the terminal. Add Shift or Alt.</span><button class="btn ghost">Cancel</button></div>
+          </div>
+          <span class="label">State · not saved</span>
+          <div class="kb-msg err" role="alert"><span class="g g-err"></span><span>Not saved. The change lasts until the deck closes.</span></div>
           </div>
         </div>
         <div data-panel-group="st" data-panel-id="apps" style="display:none; max-width:720px;">
