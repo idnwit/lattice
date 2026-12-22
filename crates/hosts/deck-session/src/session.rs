@@ -174,7 +174,8 @@ where
             if slot.bridge.app_id() == "dev.lattice.stats"
                 && let Some(node) = slot.bridge.replica().state()
             {
-                changed |= model.set_worker_telemetry(&self.worker, extract_stats_telemetry(node));
+                changed |=
+                    model.set_worker_telemetry(&self.worker, crate::telemetry::from_state(node));
             }
             changed |= finish_call(slot, model, &self.worker, iid);
             if let Some(intent) = slot.queue.next_to_send() {
@@ -385,39 +386,6 @@ fn render_env(model: &DeckModel, worker: &WorkerId, iid: &InstanceId) -> RenderE
         focused_instance: spell(scope.focused_instance()),
         focused_project: spell(scope.focused_project()),
     }
-}
-
-/// Extracts compact CPU/RAM basis-point telemetry from a confirmed
-/// `dev.lattice.stats` `metrics_history` v1 root node.
-fn extract_stats_telemetry(node: &lattice_sync_state::Node) -> lattice_deck_model::WorkerTelemetry {
-    let Ok(history) = lattice_metrics::History::from_node(node) else {
-        return lattice_deck_model::WorkerTelemetry::empty();
-    };
-    let Some(sample) = history.samples().last() else {
-        return lattice_deck_model::WorkerTelemetry::empty();
-    };
-    let cpu_bp = sample.cpu().and_then(|cpus| {
-        let mut sum: u128 = 0;
-        let mut count: u128 = 0;
-        for value in cpus.iter().flatten() {
-            sum += u128::from(*value);
-            count += 1;
-        }
-        if count == 0 {
-            return None;
-        }
-        let avg = ((sum + count / 2) / count).min(10_000);
-        u16::try_from(avg).ok()
-    });
-    let mem_bp = sample.mem().and_then(|mem| {
-        let total = u128::from(mem.total());
-        if total == 0 {
-            return None;
-        }
-        let scaled = (u128::from(mem.used()) * 10_000 + total / 2) / total;
-        u16::try_from(scaled.min(10_000)).ok()
-    });
-    lattice_deck_model::WorkerTelemetry::new(cpu_bp, mem_bp)
 }
 
 /// Reports a finished call: failures become notices, `ok` changes nothing

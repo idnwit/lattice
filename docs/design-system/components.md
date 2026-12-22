@@ -81,8 +81,22 @@ Mono 10px, text `accent`, 1px `accent/border`, `r/2`, padding 0 4px. Content `�
 
 Padding 12, `bg/1`, `line`, `r/4`.
 Row 1: state glyph, name (mono 600), OS/arch (`mono/meta`), link + latency right (`direct · 18ms`).
-Row 2: cpu and mem meters (3px bar on `line`; fill `fg/muted`, `waiting` color at ≥ 85%).
+Row 2: Worker stats widget (below).
 Row 3: agent chips — running: `agent/bg` fill, `agent/fg` text, diamond; idle: `bg/2`, `fg/muted`.
+
+### Worker stats widget
+
+Row, height `row/sm`: CPU, RAM, and disk `/`, each a 12px icon plus a whole percent (`mono/meta`), then a caret (`▸` collapsed, `▾` expanded). The whole row is one button. Rules: [specs/apps/06-worker-stats.md](../specs/apps/06-worker-stats.md) › Widget.
+
+| Level | Shown percent | Icon and text | Mark after the text |
+|---|---|---|---|
+| normal | < 85 | `fg/muted` | none |
+| high | 85–94 | `waiting` | bar |
+| critical | ≥ 95 | `error` | error square |
+| missing | none, shows `—` | `fg/muted` | none |
+
+Expanded: a 1px `line` divider, then one `row/xs` row per mount: path (`fg/term`, truncated with `…`), mark, percent. The path never takes the level color. More than 8 rows scroll inside the card.
+Collapsed rail: a `row/key` wide tile stacks the same three values, icon and mark above the percent; no expansion.
 
 ## Title bar
 

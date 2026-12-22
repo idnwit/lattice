@@ -104,7 +104,8 @@ textarea.input { height: auto; min-height: 84px; padding: 8px 10px; resize: vert
   font-family: var(--mono); font-size: 9px; line-height: 11px; color: var(--soft);
   cursor: default;
 }
-.rail-metric-line { display: flex; align-items: center; gap: 3px; }
+.rail-metric { display: flex; flex-direction: column; align-items: center; }
+.rail-metric-head { display: flex; align-items: center; gap: 3px; }
 .rail-sessions {
   display: flex; flex-direction: column; align-items: center; gap: 6px;
   width: 100%; overflow-y: auto; padding: 2px 0;
@@ -128,10 +129,18 @@ textarea.input { height: auto; min-height: 84px; padding: 8px 10px; resize: vert
 .wcard-top { display: flex; align-items: center; gap: 6px; }
 .wcard-name { font-family: var(--mono); font-weight: 600; font-size: 12px; }
 .wcard-link { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--dim); }
-.meter-row { display: grid; grid-template-columns: 28px 1fr 32px; align-items: center; gap: 6px; font-family: var(--mono); font-size: 10px; color: var(--dim); }
-.meter-track { height: 3px; background: var(--line); border-radius: 2px; overflow: hidden; }
-.meter-fill { height: 100%; background: var(--mut); }
-.meter-fill.warn { background: var(--warn); }
+/* Worker stats widget: icon + percent. Level = hue + mark (bar >= 85%, square >= 95%). */
+.mi { width: 12px; height: 12px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.wstats { display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0; background: none; border: 0; border-radius: var(--r-3); font-family: var(--mono); font-size: 11px; color: var(--mut); cursor: pointer; }
+.wstats:hover { background: var(--bg2); }
+.wstat { display: inline-flex; align-items: center; gap: 2px; }
+.wstat > .mi { margin-right: 2px; }
+.wstats-caret { margin-left: auto; color: var(--dim); }
+.warn > .mi, .warn > span:not(.g) { color: var(--warn); }
+.crit > .mi, .crit > span:not(.g) { color: var(--err); }
+.wdisks { border-top: 1px solid var(--line); padding-top: 4px; max-height: 176px; overflow-y: auto; }
+.wdisk { display: flex; align-items: center; gap: 8px; height: 22px; font-family: var(--mono); font-size: 11px; color: var(--mut); }
+.wdisk > .wdisk-name.wdisk-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); }
 
 .sec-head {
   display: flex; align-items: center; justify-content: space-between;

@@ -14,3 +14,4 @@ pub(crate) mod projects;
 pub(crate) mod rename;
 pub(crate) mod terminal;
 pub(crate) mod tree;
+pub(crate) mod worker_stats;

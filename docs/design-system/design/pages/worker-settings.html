@@ -15,7 +15,7 @@
     <a href="app-picker.html">App Picker &amp; Menus</a>
     <a href="settings.html">Deck Settings</a>
     <a href="worker-settings.html">Worker Settings</a>
-    <a href="worker-stats.html">Worker Metrics</a>
+    <a href="worker-stats.html">Worker Stats</a>
   </nav>
 
   <div class="sim-stage">
@@ -45,16 +45,12 @@
             <span class="wcard-link">direct · 18ms</span>
           </div>
           <div class="meta wcard-os">linux · x86_64 · 16 cores</div>
-          <div class="meter-row">
-            <span>cpu</span>
-            <div class="meter-track"><div class="meter-fill" style="width: 42%"></div></div>
-            <span class="meter-val">42%</span>
-          </div>
-          <div class="meter-row">
-            <span>mem</span>
-            <div class="meter-track"><div class="meter-fill" style="width: 34%"></div></div>
-            <span class="meter-val">11/32G</span>
-          </div>
+          <button class="wstats" type="button" aria-expanded="false" aria-label="CPU 42%, RAM 34%, disk / 36%">
+            <span class="wstat "><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4h8v8H4zM6 1v3M10 1v3M6 12v3M10 12v3M1 6h3M1 10h3M12 6h3M12 10h3"/></svg><span>42%</span></span>
+            <span class="wstat "><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 4h14v7H1zM4 11v3M8 11v3M12 11v3"/></svg><span>34%</span></span>
+            <span class="wstat "><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4c0-3 12-3 12 0s-12 3-12 0v8c0 3 12 3 12 0V4"/></svg><span>36%</span></span>
+            <span class="wstats-caret">▸</span>
+          </button>
         </div>
 
         <div class="sec-head"><span class="label">Projects</span></div>

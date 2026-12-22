@@ -95,6 +95,7 @@ pub struct DeckView {
     sidebar_collapsed: bool,
     rail_workers_compact: bool,
     rail_sessions_compact: bool,
+    stats_expanded: bool,
     settings_mode: Option<SettingsScope>,
     settings_section: SettingsSection,
     chord_fallback: ChordFallbackConfig,
@@ -135,6 +136,7 @@ impl DeckView {
             sidebar_collapsed: false,
             rail_workers_compact: false,
             rail_sessions_compact: false,
+            stats_expanded: false,
             settings_mode: None,
             settings_section: SettingsSection::default(),
             chord_fallback: ChordFallbackConfig::default(),
@@ -292,6 +294,11 @@ impl DeckView {
 
     pub(crate) fn toggle_rail_sessions_compact(&mut self, cx: &mut Context<Self>) {
         self.rail_sessions_compact = !self.rail_sessions_compact;
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_stats_expanded(&mut self, cx: &mut Context<Self>) {
+        self.stats_expanded = !self.stats_expanded;
         cx.notify();
     }
 
@@ -474,6 +481,7 @@ impl Render for DeckView {
                 sidebar_collapsed: self.sidebar_collapsed,
                 rail_workers_compact: self.rail_workers_compact,
                 rail_sessions_compact: self.rail_sessions_compact,
+                stats_expanded: self.stats_expanded,
                 settings_mode: self.settings_mode,
                 settings_section: &self.settings_section,
                 chord_fallback: &self.chord_fallback,

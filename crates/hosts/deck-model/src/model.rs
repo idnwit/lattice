@@ -69,7 +69,7 @@ struct WorkerModel {
     active_tabs: BTreeMap<String, String>,
     /// Device-local session-create state per project id (PS-41..PS-49).
     session_creates: BTreeMap<String, SessionCreateFrame>,
-    /// Latest host CPU/RAM telemetry from `dev.lattice.stats` (WSTAT-20).
+    /// Latest host telemetry from `dev.lattice.stats` (WSTAT-20).
     telemetry: WorkerTelemetry,
 }
 
@@ -293,7 +293,7 @@ impl DeckModel {
                     worker.config.title().to_owned(),
                     worker.config.link().clone(),
                     self.active_worker.as_ref() == Some(worker.config.id()),
-                    worker.telemetry,
+                    worker.telemetry.clone(),
                 )
             })
             .collect();

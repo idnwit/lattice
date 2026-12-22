@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Lattice Design — Worker Metrics (dev.lattice.stats)</title>
+  <title>Lattice Design — Worker Stats Widget</title>
   <link rel="stylesheet" href="../shared/tokens.css">
   <link rel="stylesheet" href="../shared/base.css">
   <link rel="stylesheet" href="../shared/components.css">
@@ -14,36 +14,85 @@
     <a href="add-worker.html">Add Worker</a>
     <a href="app-picker.html">App Picker &amp; Menus</a>
     <a href="settings.html">Settings</a>
-    <a href="worker-stats.html">Worker Metrics</a>
+    <a href="worker-stats.html">Worker Stats</a>
   </nav>
 
   <div class="sim-stage" style="padding:24px; gap:16px; overflow:auto;">
     <div style="display:flex; align-items:center; gap:10px;">
-      <span class="g g-ok"></span>
-      <span style="font-size:16px; font-weight:600;">Worker Metrics · build-01</span>
-      <span class="meta">dev.lattice.stats · 1h history</span>
+      <span style="font-size:16px; font-weight:600;">Worker stats widget</span>
+      <span class="meta">latest reading only · amber bar ≥ 85% · red square ≥ 95% · missing is —, never 0%</span>
     </div>
-
-    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:12px;">
-      <div class="wcard" style="margin:0;">
-        <div class="label">CPU</div>
-        <div style="font-size:20px; font-weight:600;" class="mono">42.4%</div>
-        <div class="meter-track"><div class="meter-fill" style="width:42%"></div></div>
-        <div class="meta">16 logical CPUs · load 1.84, 1.62, 1.41</div>
+    <div style="display:flex; flex-wrap:wrap; align-items:flex-start; gap:24px;">
+      <div>
+        <div class="label" style="margin-bottom:8px;">Collapsed</div>
+        <div class="wcard" style="margin:0; width:236px; box-sizing:border-box;">
+          <div class="wcard-top"><span class="g g-ok"></span><span class="wcard-name">build-01</span><span class="wcard-link">direct · 18ms</span></div>
+          <button class="wstats" type="button" aria-expanded="false" aria-label="CPU 42%, RAM 60%, disk / 48%">
+            <span class="wstat "><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4h8v8H4zM6 1v3M10 1v3M6 12v3M10 12v3M1 6h3M1 10h3M12 6h3M12 10h3"/></svg><span>42%</span></span>
+            <span class="wstat "><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 4h14v7H1zM4 11v3M8 11v3M12 11v3"/></svg><span>60%</span></span>
+            <span class="wstat "><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4c0-3 12-3 12 0s-12 3-12 0v8c0 3 12 3 12 0V4"/></svg><span>48%</span></span>
+            <span class="wstats-caret">▸</span>
+          </button>
+        </div>
       </div>
-
-      <div class="wcard" style="margin:0;">
-        <div class="label">Memory</div>
-        <div style="font-size:20px; font-weight:600;" class="mono">11.2 / 32.0 GiB</div>
-        <div class="meter-track"><div class="meter-fill" style="width:35%"></div></div>
-        <div class="meta">20.8 GiB available · swap 0.0 / 8.0 GiB</div>
+      <div>
+        <div class="label" style="margin-bottom:8px;">Near full</div>
+        <div class="wcard" style="margin:0; width:236px; box-sizing:border-box;">
+          <div class="wcard-top"><span class="g g-ok"></span><span class="wcard-name">build-01</span><span class="wcard-link">direct · 18ms</span></div>
+          <button class="wstats" type="button" aria-expanded="false" aria-label="CPU 42%, RAM 88%, disk / 95%">
+            <span class="wstat "><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4h8v8H4zM6 1v3M10 1v3M6 12v3M10 12v3M1 6h3M1 10h3M12 6h3M12 10h3"/></svg><span>42%</span></span>
+            <span class="wstat warn"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 4h14v7H1zM4 11v3M8 11v3M12 11v3"/></svg><span>88%</span><span class="g g-wait"></span></span>
+            <span class="wstat crit"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4c0-3 12-3 12 0s-12 3-12 0v8c0 3 12 3 12 0V4"/></svg><span>95%</span><span class="g g-err"></span></span>
+            <span class="wstats-caret">▸</span>
+          </button>
+        </div>
       </div>
-
-      <div class="wcard" style="margin:0;">
-        <div class="label">Disk (/)</div>
-        <div style="font-size:20px; font-weight:600;" class="mono">184 / 512 GiB</div>
-        <div class="meter-track"><div class="meter-fill warn" style="width:86%"></div></div>
-        <div class="meta">gap rule: missing samples never render as 0</div>
+      <div>
+        <div class="label" style="margin-bottom:8px;">No reading</div>
+        <div class="wcard" style="margin:0; width:236px; box-sizing:border-box;">
+          <div class="wcard-top"><span class="g g-wait"></span><span class="wcard-name">build-01</span><span class="wcard-link">connecting</span></div>
+          <button class="wstats" type="button" aria-expanded="false" aria-label="CPU —, RAM —, disk / —">
+            <span class="wstat "><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4h8v8H4zM6 1v3M10 1v3M6 12v3M10 12v3M1 6h3M1 10h3M12 6h3M12 10h3"/></svg><span>—</span></span>
+            <span class="wstat "><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 4h14v7H1zM4 11v3M8 11v3M12 11v3"/></svg><span>—</span></span>
+            <span class="wstat "><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4c0-3 12-3 12 0s-12 3-12 0v8c0 3 12 3 12 0V4"/></svg><span>—</span></span>
+            <span class="wstats-caret">▸</span>
+          </button>
+        </div>
+      </div>
+      <div>
+        <div class="label" style="margin-bottom:8px;">Expanded</div>
+        <div class="wcard" style="margin:0; width:236px; box-sizing:border-box;">
+          <div class="wcard-top"><span class="g g-ok"></span><span class="wcard-name">build-01</span><span class="wcard-link">direct · 18ms</span></div>
+          <button class="wstats" type="button" aria-expanded="true" aria-label="CPU 42%, RAM 60%, disk / 95%">
+            <span class="wstat "><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4h8v8H4zM6 1v3M10 1v3M6 12v3M10 12v3M1 6h3M1 10h3M12 6h3M12 10h3"/></svg><span>42%</span></span>
+            <span class="wstat "><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 4h14v7H1zM4 11v3M8 11v3M12 11v3"/></svg><span>60%</span></span>
+            <span class="wstat crit"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4c0-3 12-3 12 0s-12 3-12 0v8c0 3 12 3 12 0V4"/></svg><span>95%</span><span class="g g-err"></span></span>
+            <span class="wstats-caret">▾</span>
+          </button>
+          <div class="wdisks">
+            <div class="wdisk crit" title="/"><span class="wdisk-name">/</span><span class="g g-err"></span><span>95%</span></div>
+            <div class="wdisk " title="/boot"><span class="wdisk-name">/boot</span><span>12%</span></div>
+            <div class="wdisk warn" title="/mnt/data"><span class="wdisk-name">/mnt/data</span><span class="g g-wait"></span><span>88%</span></div>
+            <div class="wdisk " title="/var/lib/containers/storage/volumes"><span class="wdisk-name">/var/lib/containers/storage/volumes</span><span>41%</span></div>
+            <div class="wdisk " title="/mnt/archive"><span class="wdisk-name">/mnt/archive</span><span>—</span></div>
+            <div class="meta">Disk list truncated</div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <div class="label" style="margin-bottom:8px;">Collapsed rail</div>
+        <div style="display:flex; gap:12px;">
+        <div class="rail-metric-tile" style="width:40px; box-sizing:border-box;">
+          <div class="rail-metric "><span class="rail-metric-head"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4h8v8H4zM6 1v3M10 1v3M6 12v3M10 12v3M1 6h3M1 10h3M12 6h3M12 10h3"/></svg></span><span>42%</span></div>
+          <div class="rail-metric "><span class="rail-metric-head"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 4h14v7H1zM4 11v3M8 11v3M12 11v3"/></svg></span><span>60%</span></div>
+          <div class="rail-metric "><span class="rail-metric-head"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4c0-3 12-3 12 0s-12 3-12 0v8c0 3 12 3 12 0V4"/></svg></span><span>48%</span></div>
+        </div>
+        <div class="rail-metric-tile" style="width:40px; box-sizing:border-box;">
+          <div class="rail-metric "><span class="rail-metric-head"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4h8v8H4zM6 1v3M10 1v3M6 12v3M10 12v3M1 6h3M1 10h3M12 6h3M12 10h3"/></svg></span><span>42%</span></div>
+          <div class="rail-metric warn"><span class="rail-metric-head"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 4h14v7H1zM4 11v3M8 11v3M12 11v3"/></svg><span class="g g-wait"></span></span><span>88%</span></div>
+          <div class="rail-metric crit"><span class="rail-metric-head"><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4c0-3 12-3 12 0s-12 3-12 0v8c0 3 12 3 12 0V4"/></svg><span class="g g-err"></span></span><span>100%</span></div>
+        </div>
+        </div>
       </div>
     </div>
   </div>

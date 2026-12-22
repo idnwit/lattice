@@ -23,12 +23,11 @@ use crate::render::settings::SettingsScope;
 use crate::render::style::{
     body, element_id, focus_ring, focus_row, glyph, hrow, label, link_latency_label, meta, typed,
 };
+use crate::render::worker_stats::worker_stats;
 use crate::tokens::{TypeStyle, color, focus, layout::HAIRLINE, opacity, radius, row, space, typo};
 
 /// Debug selector of the compact worker card at the top of the worker panel.
 pub(crate) const WORKER_CARD_SELECTOR: &str = "chrome:worker-card";
-/// Height of the `cpu` and `mem` progress meter tracks in points (`components.md › Progress meter`).
-const METER_HEIGHT: f32 = 3.0;
 
 /// Focus scope and debug selector of the header `+ Project` action.
 pub(crate) const PROJECT_OPEN_SCOPE: &str = "chrome:projects-open";
@@ -69,7 +68,7 @@ pub(crate) fn worker_panel(frame: &ShellFrame, width: f32, ui: &mut Ui) -> Div {
     }
     panel_column(width)
         .border_r(px(HAIRLINE))
-        .children(active_entry.map(worker_card))
+        .children(active_entry.map(|entry| worker_card(entry, ui)))
         .child(section)
         .children(
             frame
@@ -128,7 +127,7 @@ fn worker_settings_footer(ui: &mut Ui) -> Div {
 }
 
 /// Compact Worker card (`components.md › Worker card`) above `PROJECTS`.
-fn worker_card(entry: &WorkerRailEntry) -> Stateful<Div> {
+fn worker_card(entry: &WorkerRailEntry, ui: &mut Ui) -> Stateful<Div> {
     let header_row = hrow(space::SP_2)
         .flex_none()
         .child(glyph(link_glyph(entry.link().mark())))
@@ -159,38 +158,7 @@ fn worker_card(entry: &WorkerRailEntry) -> Stateful<Div> {
         .border_color(color::LINE)
         .rounded(px(radius::R_3))
         .child(header_row)
-        .child(telemetry_meter("cpu", entry.telemetry().cpu_bp()))
-        .child(telemetry_meter("mem", entry.telemetry().mem_bp()))
-}
-
-fn telemetry_meter(name: &'static str, value_bp: Option<u16>) -> Div {
-    let clamped = value_bp.map(|bp| bp.min(10_000));
-    let track = div()
-        .flex_1()
-        .h(px(METER_HEIGHT))
-        .bg(color::LINE)
-        .when_some(clamped, |track, bp| {
-            let fraction = f32::from(bp) / 10_000.0;
-            let fill_selector = format!("chrome:worker-card-{name}-fill");
-            track.child(
-                div()
-                    .debug_selector(move || fill_selector.clone())
-                    .h_full()
-                    .w(gpui::relative(fraction))
-                    .bg(color::FG_MUTED),
-            )
-        });
-    let label = clamped.map_or_else(|| "—".to_owned(), format_telemetry_percent);
-    hrow(space::SP_2)
-        .flex_none()
-        .child(meta(name))
-        .child(track)
-        .child(meta(label))
-}
-
-fn format_telemetry_percent(bp: u16) -> String {
-    let pct = (u32::from(bp) + 50) / 100;
-    format!("{pct}%")
+        .child(worker_stats(entry, ui))
 }
 
 /// Confirmed project rows with their sessions, inline create status, and

@@ -4,7 +4,8 @@
 use gpui::{Modifiers, MouseButton, OperatingSystem, PlatformInfo, PlatformTarget};
 
 use lattice_deck_model::{
-    ChromeInput, DestructiveTarget, RenameTarget, ShellInput, ShellSurface, ViewerInput,
+    ChromeInput, DestructiveTarget, DiskTelemetry, RenameTarget, ShellInput, ShellSurface,
+    ViewerInput, WorkerTelemetry,
 };
 use lattice_input_events::InputEvent;
 use lattice_view_tree::{Tone, TreeRowKind, Widget};
@@ -16,7 +17,7 @@ use crate::fixtures::{
 };
 use crate::render::TAB_ADD_SCOPE;
 use crate::render::chrome::{
-    ADD_WORKER_OPEN_SCOPE, ALL_WORKERS_SCOPE, RAIL_METRICS_SELECTOR, RAIL_SESSIONS_TOGGLE_SCOPE,
+    ADD_WORKER_OPEN_SCOPE, ALL_WORKERS_SCOPE, RAIL_SESSIONS_TOGGLE_SCOPE,
     RAIL_WORKERS_TOGGLE_SCOPE, SETTINGS_OPEN_SCOPE, SIDEBAR_TOGGLE_SCOPE,
 };
 use crate::render::context_menu::{
@@ -47,6 +48,11 @@ use crate::render::settings::{
     SETTINGS_NO_CONTENT_SELECTOR, SETTINGS_VIEW_SELECTOR, SETTINGS_WORKER_NOTICE_SELECTOR,
     WORKER_SETTINGS_VIEW_SELECTOR,
 };
+use crate::render::worker_stats::{
+    RAIL_METRICS_SELECTOR, STATS_CARET_SELECTOR, STATS_DISKS_SELECTOR, STATS_TOGGLE_SCOPE,
+    STATS_TRUNCATED_SELECTOR,
+};
+use crate::tokens::{row, space};
 use crate::{ChordFallbackConfig, FallbackModifiers};
 
 #[test]
@@ -88,33 +94,90 @@ fn tab_add_sits_immediately_after_last_tab_and_worker_card_renders() {
         add_bounds,
         bar_bounds
     );
+}
+
+fn stats_harness(telemetry: WorkerTelemetry) -> Harness {
+    let mut fixture = ready();
+    let worker = fixture.model.shell_frame().workers()[0].id().clone();
+    fixture.model.set_worker_telemetry(&worker, telemetry);
+    Harness::new(fixture)
+}
+
+fn disk(mount: &str, used_bp: Option<u16>) -> DiskTelemetry {
+    DiskTelemetry::new(mount.to_owned(), used_bp)
+}
+
+#[test]
+fn worker_stats_marks_levels_by_shape_wstat_24() {
+    let telemetry = WorkerTelemetry::new(Some(4_250), Some(8_800))
+        .with_disks(vec![disk("/", Some(9_500))], false);
+    let mut harness = stats_harness(telemetry);
+    assert!(harness.rendered("chrome:worker-stats-mem-high"));
+    assert!(harness.rendered("chrome:worker-stats-disk-critical"));
     assert!(
-        !harness.rendered("chrome:worker-card-cpu-fill"),
-        "case=missing-cpu-has-no-fill"
+        !harness.rendered("chrome:worker-stats-cpu-high")
+            && !harness.rendered("chrome:worker-stats-cpu-critical"),
+        "case=normal-has-no-mark"
     );
+    harness.click(SIDEBAR_TOGGLE_SCOPE);
+    assert!(harness.rendered("chrome:rail-metrics-mem-high"));
+    assert!(harness.rendered("chrome:rail-metrics-disk-critical"));
+}
+
+#[test]
+fn worker_stats_expands_to_one_row_per_mount_wstat_26_27() {
+    let disks = vec![
+        disk("/", Some(4_800)),
+        disk("/data", Some(9_900)),
+        disk("/gone", None),
+    ];
+    let mut harness = stats_harness(WorkerTelemetry::empty().with_disks(disks, true));
     assert!(
-        !harness.rendered("chrome:worker-card-mem-fill"),
-        "case=missing-mem-has-no-fill"
+        !harness.rendered(STATS_DISKS_SELECTOR),
+        "case=starts-collapsed"
+    );
+
+    harness.click(STATS_TOGGLE_SCOPE);
+    for row in 0..3 {
+        let selector = format!("chrome:worker-stats-disk-{row}");
+        assert!(
+            harness.rendered(Box::leak(selector.into_boxed_str())),
+            "case={row}"
+        );
+    }
+    assert!(harness.rendered("chrome:worker-stats-disk-1-critical"));
+    assert!(harness.rendered(STATS_TRUNCATED_SELECTOR));
+
+    harness.press("enter");
+    assert!(
+        !harness.rendered(STATS_DISKS_SELECTOR),
+        "case=keyboard-collapses"
     );
 }
 
 #[test]
-fn worker_card_renders_telemetry_fills_when_present() {
-    let mut fixture = ready();
-    let worker = fixture.model.shell_frame().workers()[0].id().clone();
-    fixture.model.set_worker_telemetry(
-        &worker,
-        lattice_deck_model::WorkerTelemetry::new(Some(4250), Some(7300)),
-    );
-    let mut harness = Harness::new(fixture);
-    assert!(harness.rendered(WORKER_CARD_SELECTOR));
+fn worker_stats_stays_inside_the_card_at_full_load() {
+    let long = "/very/long/mount/path".repeat(8);
+    let disks = std::iter::once(disk("/", Some(10_000)))
+        .chain((0..40).map(|_| disk(&long, Some(10_000))))
+        .collect();
+    let telemetry = WorkerTelemetry::new(Some(10_000), Some(10_000)).with_disks(disks, false);
+    let mut harness = stats_harness(telemetry);
+    harness.click(STATS_TOGGLE_SCOPE);
+    let mut bounds = |selector| harness.cx.debug_bounds(selector).expect("rendered");
+    let card = bounds(WORKER_CARD_SELECTOR);
+    let inner_right = card.right() - gpui::px(space::SP_3);
+    for selector in [STATS_CARET_SELECTOR, "chrome:worker-stats-disk-1"] {
+        let right = bounds(selector).right();
+        assert!(
+            right <= inner_right,
+            "case={selector}: {right:?} > {inner_right:?}"
+        );
+    }
+    let list = bounds(STATS_DISKS_SELECTOR);
     assert!(
-        harness.rendered("chrome:worker-card-cpu-fill"),
-        "case=cpu-fill-rendered"
-    );
-    assert!(
-        harness.rendered("chrome:worker-card-mem-fill"),
-        "case=mem-fill-rendered"
+        list.size.height <= gpui::px(row::ROW_XS * 8.0),
+        "case=long-list-scrolls: {list:?}"
     );
 }
 
