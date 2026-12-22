@@ -3,6 +3,7 @@
 pub(crate) mod add_worker;
 pub(crate) mod app_picker;
 mod button;
+mod cell_paint;
 pub(crate) mod chrome;
 pub(crate) mod context_menu;
 pub(crate) mod destructive_confirm;
