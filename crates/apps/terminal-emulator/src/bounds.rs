@@ -9,8 +9,13 @@ pub const MAX_REPLY_BYTES: usize = 16_384;
 /// Saved keyboard flag entries per screen (`MAX_KEYBOARD_STACK`).
 pub const MAX_KEYBOARD_STACK: usize = 16;
 
+/// Largest decoded `OSC 52` text, equal to `MAX_EFFECT_PAYLOAD_BYTES` (TV-34).
+pub const MAX_CLIPBOARD_BYTES: usize = 65_536;
+
 /// Fixed parser buffer for one OSC string; bounds untrusted output memory.
-pub(crate) const OSC_RAW_BUF_SIZE: usize = 8192;
+/// It holds `52`, the target, and the base64 of `MAX_CLIPBOARD_BYTES` with room
+/// to spare, so a string the parser truncates decodes over the bound.
+pub(crate) const OSC_RAW_BUF_SIZE: usize = 3 + MAX_CLIPBOARD_BYTES.div_ceil(3) * 4 + 4;
 
 const _: () = {
     assert!(MAX_SCROLLBACK_ROWS == 10_000);

@@ -1,6 +1,7 @@
 use lattice_terminal_grid::{GridError, Row};
 
 use crate::cell::{Cell, row_from_cells};
+use crate::line::Line;
 use crate::style::Style;
 
 /// Saved cursor position and style for DECSC / DECRC and mode 1049.
@@ -16,18 +17,13 @@ pub(crate) struct SavedCursor {
 pub(crate) struct Grid {
     pub(crate) cols: usize,
     pub(crate) rows: usize,
-    pub(crate) cells: Vec<Vec<Cell>>,
+    pub(crate) cells: Vec<Line>,
     pub(crate) cursor_row: usize,
     pub(crate) cursor_col: usize,
     pub(crate) pending_wrap: bool,
     pub(crate) scroll_top: usize,
     pub(crate) scroll_bottom: usize,
     saved_cursor: Option<SavedCursor>,
-}
-
-/// A blank row of `cols` cells carrying `style`.
-pub(crate) fn blank_row(cols: usize, style: Style) -> Vec<Cell> {
-    vec![Cell::blank_with(style); cols]
 }
 
 impl Grid {
@@ -38,7 +34,7 @@ impl Grid {
         Self {
             cols,
             rows,
-            cells: vec![blank_row(cols, Style::default()); rows],
+            cells: vec![Line::blank(cols, Style::default()); rows],
             cursor_row: 0,
             cursor_col: 0,
             pending_wrap: false,
@@ -76,6 +72,7 @@ impl Grid {
     /// Clears every cell to a blank cell carrying `style`.
     pub(crate) fn clear_all(&mut self, style: Style) {
         for row in &mut self.cells {
+            row.wrapped = false;
             for cell in row.iter_mut() {
                 *cell = Cell::blank_with(style);
             }
@@ -200,7 +197,7 @@ impl Grid {
     }
 
     /// Line feed (also vertical tab and form feed): keeps the column.
-    pub(crate) fn linefeed(&mut self, style: Style) -> Vec<Vec<Cell>> {
+    pub(crate) fn linefeed(&mut self, style: Style) -> Vec<Line> {
         self.pending_wrap = false;
         let row = self.cursor_row;
         let inside = self.in_scroll_region();
@@ -231,10 +228,11 @@ impl Grid {
         bottom: usize,
         n: usize,
         style: Style,
-    ) -> Vec<Vec<Cell>> {
+    ) -> Vec<Line> {
         if top > bottom || bottom >= self.rows || n == 0 {
             return Vec::new();
         }
+        self.end_wrap_above(top);
         let height = bottom.saturating_sub(top).saturating_add(1);
         let cols = self.cols;
         let Some(region) = self.cells.get_mut(top..=bottom) else {
@@ -243,7 +241,7 @@ impl Grid {
         if n >= height {
             let mut departing = Vec::with_capacity(height);
             for slot in region.iter_mut() {
-                let blank = blank_row(cols, style);
+                let blank = Line::blank(cols, style);
                 departing.push(std::mem::replace(slot, blank));
             }
             return departing;
@@ -253,7 +251,7 @@ impl Grid {
         let mut departing = Vec::with_capacity(n);
         if let Some(tail) = region.get_mut(start..) {
             for slot in tail.iter_mut() {
-                let blank = blank_row(cols, style);
+                let blank = Line::blank(cols, style);
                 departing.push(std::mem::replace(slot, blank));
             }
         }
@@ -265,6 +263,7 @@ impl Grid {
         if top > bottom || bottom >= self.rows || n == 0 {
             return;
         }
+        self.end_wrap_above(top);
         let height = bottom.saturating_sub(top).saturating_add(1);
         let cols = self.cols;
         let Some(region) = self.cells.get_mut(top..=bottom) else {
@@ -272,24 +271,40 @@ impl Grid {
         };
         if n >= height {
             for slot in region.iter_mut() {
-                *slot = blank_row(cols, style);
+                *slot = Line::blank(cols, style);
             }
             return;
         }
         region.rotate_right(n);
         if let Some(head) = region.get_mut(..n) {
             for slot in head.iter_mut() {
-                *slot = blank_row(cols, style);
+                *slot = Line::blank(cols, style);
             }
+        }
+        if let Some(last) = region.last_mut() {
+            last.wrapped = false;
+        }
+    }
+
+    /// The row above `row` no longer continues once the rows below it move.
+    pub(crate) fn end_wrap_above(&mut self, row: usize) {
+        if let Some(above) = row.checked_sub(1).and_then(|i| self.cells.get_mut(i)) {
+            above.wrapped = false;
         }
     }
 
     /// Wraps to column zero of the next row, scrolling at the region bottom.
-    pub(crate) fn wrap_next_line(&mut self, style: Style) -> Vec<Vec<Cell>> {
+    pub(crate) fn wrap_next_line(&mut self, style: Style) -> Vec<Line> {
         self.cursor_col = 0;
         self.pending_wrap = false;
         let row = self.cursor_row;
-        if self.in_scroll_region() && row == self.scroll_bottom {
+        let scrolls = self.in_scroll_region() && row == self.scroll_bottom;
+        if (scrolls || row.saturating_add(1) < self.rows)
+            && let Some(line) = self.cells.get_mut(row)
+        {
+            line.wrapped = true;
+        }
+        if scrolls {
             return self.scroll_up(self.scroll_top, self.scroll_bottom, 1, style);
         }
         if row.saturating_add(1) < self.rows {
@@ -299,12 +314,7 @@ impl Grid {
     }
 
     /// Resizes the grid, returning rows pushed off the top of the screen.
-    pub(crate) fn resize(
-        &mut self,
-        new_cols: usize,
-        new_rows: usize,
-        style: Style,
-    ) -> Vec<Vec<Cell>> {
+    pub(crate) fn resize(&mut self, new_cols: usize, new_rows: usize, style: Style) -> Vec<Line> {
         let new_cols = new_cols.max(1);
         let new_rows = new_rows.max(1);
         let mut cursor_row = self.cursor_row.min(self.rows.saturating_sub(1));
@@ -318,7 +328,7 @@ impl Grid {
             cursor_row = cursor_row.saturating_sub(remove);
         }
         while self.cells.len() < new_rows {
-            self.cells.push(blank_row(new_cols, style));
+            self.cells.push(Line::blank(new_cols, style));
         }
         if new_cols != self.cols {
             for row in &mut self.cells {

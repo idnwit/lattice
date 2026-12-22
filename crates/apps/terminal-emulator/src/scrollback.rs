@@ -35,12 +35,18 @@ impl ScrollbackMeta {
 pub struct ScrollbackRow {
     seq: u64,
     row: Row,
+    wrapped: bool,
 }
 
 impl ScrollbackRow {
     /// Constructs a scrollback row record.
-    pub(crate) const fn new(seq: u64, row: Row) -> Self {
-        Self { seq, row }
+    pub(crate) const fn new(seq: u64, row: Row, wrapped: bool) -> Self {
+        Self { seq, row, wrapped }
+    }
+
+    /// True when this row auto-wrapped into the next row.
+    pub const fn wrapped(&self) -> bool {
+        self.wrapped
     }
 
     /// Stable sequence number of this row.
@@ -84,10 +90,10 @@ pub(crate) struct ScrollbackRing {
 
 impl ScrollbackRing {
     /// Appends one row, assigning `next_seq` and dropping the oldest on overflow.
-    pub(crate) fn push(&mut self, row: Row) {
+    pub(crate) fn push(&mut self, row: Row, wrapped: bool) {
         let seq = self.next_seq;
         self.next_seq = self.next_seq.saturating_add(1);
-        self.rows.push_back(ScrollbackRow::new(seq, row));
+        self.rows.push_back(ScrollbackRow::new(seq, row, wrapped));
         while self.rows.len() > MAX_SCROLLBACK_ROWS {
             self.rows.pop_front();
             self.oldest_seq = self.oldest_seq.saturating_add(1);

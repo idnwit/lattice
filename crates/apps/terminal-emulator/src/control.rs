@@ -70,6 +70,9 @@ pub(crate) fn osc(term: &mut TerminalState, params: &[&[u8]], bell_terminated: b
     if let [number, b"?"] = params {
         query::report_color(term, number, bell_terminated);
     }
+    if let [b"52", targets, data] = params {
+        term.clipboard.write(targets, data);
+    }
     if *first != b"0" && *first != b"2" {
         return;
     }

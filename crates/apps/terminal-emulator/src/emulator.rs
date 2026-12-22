@@ -22,7 +22,8 @@ use crate::style::Style;
 /// It performs no I/O, reads no clock, spawns no process, and never enters
 /// synchronized or network state.
 pub struct Emulator {
-    parser: VteParser,
+    /// Boxed: its fixed OSC buffer holds a whole clipboard write.
+    parser: Box<VteParser>,
     pub(crate) state: TerminalState,
 }
 
@@ -47,7 +48,7 @@ impl Emulator {
     pub fn new(cols: u32, rows: u32) -> Result<Self, EmulatorError> {
         let state = TerminalState::new(cols, rows)?;
         Ok(Self {
-            parser: VteParser::new_with_size(),
+            parser: Box::new(VteParser::new_with_size()),
             state,
         })
     }
@@ -166,6 +167,27 @@ impl Emulator {
         limit: u32,
     ) -> Result<ScrollbackPage, EmulatorError> {
         self.state.scrollback.before(epoch, before_seq, limit)
+    }
+
+    /// One flag per visible row: set when the row auto-wrapped into the next.
+    pub fn wrapped_rows(&self) -> Vec<bool> {
+        let rows = self.state.active_grid().cells.iter();
+        rows.map(|line| line.wrapped).collect()
+    }
+
+    /// True while the alternate screen is shown.
+    pub fn alternate_screen(&self) -> bool {
+        self.state.alternate_active
+    }
+
+    /// Count of accepted clipboard writes (TV-33).
+    pub fn clipboard_seq(&self) -> u64 {
+        self.state.clipboard.seq()
+    }
+
+    /// Text of the latest accepted clipboard write, when `seq` names it.
+    pub fn clipboard_text(&self, seq: u64) -> Option<&str> {
+        self.state.clipboard.text(seq)
     }
 
     /// Encodes one semantic key request using current emulator modes and the
