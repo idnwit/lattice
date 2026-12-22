@@ -16,6 +16,7 @@ Normative behavior stays in `docs/specs/`, and milestones stay in [docs/ROADMAP.
 | NET-1 | investigating | The deck stops updating during fast typing on a lossy link |
 | NET-2 | open | A deck with the intent stream cannot type into an older worker |
 | NET-3 | open | Input delivery is untested on a real lossy or relayed network |
+| NET-4 | open | A program's copy made while disconnected is applied after the reconnect |
 
 ### NET-1: the deck stops updating during fast typing on a lossy link
 
@@ -62,3 +63,10 @@ Found on 2026-12-22 in the Docker UI lab, with a debug build of the ordered inte
 - The automated slow-link test uses an in-memory transport with delay and no loss.
 - The lab adds delay and loss to a direct link between two containers.
 - TBD: How does typing behave through the relay, and on Wi-Fi or mobile links?
+
+### NET-4: a program's copy made while disconnected is applied after the reconnect
+
+- TV-57 of [docs/specs/apps/01-terminal-copy.md](docs/specs/apps/01-terminal-copy.md) is not met, because a viewer cannot see that its state was resubscribed.
+- A program that copies text while the deck is disconnected replaces the clipboard after the reconnect.
+- It happens only when that terminal is focused in the active deck window, and the clipboard notice shows.
+- TBD: Which host signal tells a viewer of a resubscribe? Recreating the viewer would lose its scroll position and selection.
