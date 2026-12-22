@@ -33,7 +33,12 @@ impl DeckView {
         cx: &mut Context<Self>,
     ) {
         let macos = cx.platform_info().is_mac();
-        match map_terminal_keystroke(&event.keystroke, macos, &self.chord_fallback) {
+        match map_terminal_keystroke(
+            &event.keystroke,
+            macos,
+            &self.chord_fallback,
+            self.held_keys(cx),
+        ) {
             TerminalKeyAction::Key(input) => {
                 self.deliver_terminal(target, input, cx);
                 cx.stop_propagation();

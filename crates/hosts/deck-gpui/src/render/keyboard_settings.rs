@@ -10,17 +10,24 @@ use crate::render::button::{ButtonVariant, styled_button};
 use crate::render::style::{body, element_id, focus_ring, hrow, label, meta};
 use crate::tokens::{color, layout, opacity, radius, row, space};
 use crate::view::chord_config::{ChordFallbackConfig, FallbackModifiers};
+use crate::view::chord_label::chord_label;
+use crate::view::terminal_input::ChromeChord;
 
 /// Debug selector of the Keyboard settings Reset action.
 pub(crate) const SETTINGS_KEYBOARD_RESET_SCOPE: &str = "chrome:settings-keyboard-reset";
 /// Debug selector of the Keyboard settings binding summary line.
 pub(crate) const SETTINGS_KEYBOARD_SUMMARY_SELECTOR: &str = "chrome:settings-keyboard-summary";
+/// Debug selector of the unmodified tier's chord list.
+const UNMODIFIED_HINT_SELECTOR: &str = "chrome:settings-keyboard-hint-unmodified";
+/// Debug selector of the shifted tier's chord list.
+const SHIFTED_HINT_SELECTOR: &str = "chrome:settings-keyboard-hint-shifted";
 
 /// Non-Super fallback chord configuration pane for `Deck · Keyboard`.
 pub(crate) fn keyboard_settings_pane(ui: &mut Ui) -> Div {
     let config = *ui.chord_fallback;
     let unmod = config.unmodified();
     let shifted = config.shifted();
+    let macos = ui.macos;
     let mut pane = div()
         .flex()
         .flex_col()
@@ -31,20 +38,12 @@ pub(crate) fn keyboard_settings_pane(ui: &mut Ui) -> Div {
         .border(px(layout::HAIRLINE))
         .border_color(color::LINE_STRONG)
         .rounded(px(radius::R_6))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(space::SP_1))
-                .child(label("Fallback modifiers (Linux & Windows)"))
-                .child(meta(
-                    "Used when Super is unavailable (IN-3). Super/Command stays active everywhere.",
-                )),
-        )
+        .child(keyboard_header())
         .child(fallback_tier_row(
             TierRowSpec {
                 title: "Unmodified chords",
-                chords_hint: "⌘K, ⌘1–9, ⌘B, ⌘,, ⌘T, ⌘D, ⌘W",
+                chords_hint: unmodified_hint(macos, &config),
+                hint_selector: UNMODIFIED_HINT_SELECTOR,
                 tier_slug: "unmodified",
                 current: unmod,
                 other_tier: shifted,
@@ -62,7 +61,8 @@ pub(crate) fn keyboard_settings_pane(ui: &mut Ui) -> Div {
         .child(fallback_tier_row(
             TierRowSpec {
                 title: "Shifted chords",
-                chords_hint: "⌘⇧T, ⌘⇧D, ⌘⇧W, ⌘⇧↵",
+                chords_hint: chord_label(ChromeChord::ForceKillTab, macos, &config),
+                hint_selector: SHIFTED_HINT_SELECTOR,
                 tier_slug: "shifted",
                 current: shifted,
                 other_tier: unmod,
@@ -71,23 +71,54 @@ pub(crate) fn keyboard_settings_pane(ui: &mut Ui) -> Div {
             },
             ui,
         ))
-        .child(keyboard_summary_row(config));
+        .child(keyboard_summary_row(macos, config));
     if let Some(reset_row) = keyboard_reset_row(config, ui) {
         pane = pane.child(reset_row);
     }
     pane
 }
 
-fn keyboard_summary_row(config: ChordFallbackConfig) -> Stateful<Div> {
-    let unmod = config.unmodified().label();
-    let shifted = config.shifted().label();
-    let summary = format!(
-        "Close pane: {unmod}+W · Force kill tab: {shifted}+W · New tab: {unmod}+T · New session: {shifted}+T",
-    );
+fn keyboard_header() -> Div {
     div()
-        .id(element_id(SETTINGS_KEYBOARD_SUMMARY_SELECTOR))
-        .debug_selector(|| SETTINGS_KEYBOARD_SUMMARY_SELECTOR.to_string())
-        .child(meta(summary))
+        .flex()
+        .flex_col()
+        .gap(px(space::SP_1))
+        .child(label("Fallback modifiers (Linux & Windows)"))
+        .child(meta(
+            "Used when Super is unavailable (IN-3). Super/Command stays active everywhere.",
+        ))
+}
+
+/// Unmodified chords that do something, in the running platform's form
+/// (IN-24, IN-25). Unbuilt actions are left out.
+fn unmodified_hint(macos: bool, config: &ChordFallbackConfig) -> String {
+    let label = |chord| chord_label(chord, macos, config);
+    format!(
+        "{}–9 · {} · {} · {}",
+        label(ChromeChord::SelectWorkerSlot(0)),
+        label(ChromeChord::ToggleSidebar),
+        label(ChromeChord::Settings),
+        label(ChromeChord::NewTab),
+    )
+}
+
+fn keyboard_summary_row(macos: bool, config: ChordFallbackConfig) -> Stateful<Div> {
+    let summary = format!(
+        "Force kill tab: {} · New tab: {}",
+        chord_label(ChromeChord::ForceKillTab, macos, &config),
+        chord_label(ChromeChord::NewTab, macos, &config),
+    );
+    readable_meta(SETTINGS_KEYBOARD_SUMMARY_SELECTOR, summary)
+}
+
+/// Meta text that also reaches the accessibility tree.
+fn readable_meta(selector: &'static str, text: String) -> Stateful<Div> {
+    div()
+        .id(element_id(selector))
+        .debug_selector(move || selector.to_string())
+        .role(Role::Label)
+        .aria_label(text.clone())
+        .child(meta(text))
 }
 
 fn keyboard_reset_row(config: ChordFallbackConfig, ui: &mut Ui) -> Option<Div> {
@@ -120,7 +151,8 @@ fn keyboard_reset_row(config: ChordFallbackConfig, ui: &mut Ui) -> Option<Div> {
 
 struct TierRowSpec {
     title: &'static str,
-    chords_hint: &'static str,
+    chords_hint: String,
+    hint_selector: &'static str,
     tier_slug: &'static str,
     current: FallbackModifiers,
     other_tier: FallbackModifiers,
@@ -149,7 +181,7 @@ fn fallback_tier_row(spec: TierRowSpec, ui: &mut Ui) -> Div {
             hrow(space::SP_2)
                 .justify_between()
                 .child(body(spec.title, color::FG))
-                .child(meta(spec.chords_hint)),
+                .child(readable_meta(spec.hint_selector, spec.chords_hint)),
         )
         .child(presets)
 }

@@ -155,13 +155,14 @@ impl DeckView {
         if event.keystroke.key == "enter" && event.keystroke.modifiers.alt {
             return;
         }
+        let chord = self.chrome_chord_of(&event.keystroke, cx);
         let edit = {
             let draft = self
                 .inputs
                 .drafts
                 .entry(FIELD_SCOPE.to_owned())
                 .or_default();
-            edit_draft(draft, &event.keystroke)
+            edit_draft(draft, &event.keystroke, chord)
         };
         match edit {
             DraftEdit::Submit => {

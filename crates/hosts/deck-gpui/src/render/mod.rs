@@ -94,6 +94,8 @@ pub(crate) struct Ui<'a, 'c> {
     pub(crate) settings_mode: Option<SettingsScope>,
     /// Active section inside Deck Settings.
     pub(crate) settings_section: &'a SettingsSection,
+    /// Whether chord labels use macOS glyphs (`IN-24`).
+    pub(crate) macos: bool,
     /// Non-Super fallback chord configuration (`IN-3`).
     pub(crate) chord_fallback: &'a ChordFallbackConfig,
     /// Pending explicit confirmation for `⌘⇧W` force-kill tab (`WS-19`).
@@ -138,6 +140,10 @@ pub(crate) fn shell(frame: &ShellFrame, ui: &mut Ui) -> Stateful<Div> {
         .size_full()
         .relative()
         .bg(color::BG_0)
+        // Capture runs before every focused handler that matches chords.
+        .capture_key_down(ui.cx.listener(|view, _: &KeyDownEvent, window, _| {
+            view.record_held_shift(window.modifiers().shift);
+        }))
         .on_key_down(ui.cx.listener(|view, event: &KeyDownEvent, window, cx| {
             view.key_down_shell(event, window, cx);
         }))

@@ -22,7 +22,7 @@
     <header class="d-title">
       <div class="d-brand"><span class="d-brand-mark"></span>lattice</div>
       <span class="meta">/ personal</span>
-      <button class="d-pal-btn" type="button"><span>Run command, jump to session or worker...</span><kbd>⌘K</kbd></button>
+      <button class="d-pal-btn" type="button" disabled aria-label="Search commands (not yet available)"><span>Run command, jump to session or worker...</span></button>
       <span class="g g-ok"></span><span class="meta">synced</span>
       <a class="btn sec" href="add-worker.html">Add worker</a>
     </header>
@@ -54,8 +54,19 @@
           </div>
         </div>
         <div data-panel-group="st" data-panel-id="keyboard" style="display:none; max-width:720px;">
-          <div style="padding:32px; border:1px dashed var(--line2); border-radius:var(--r-6); text-align:center;">
-            <div style="font-weight:600;">No settings available</div>
+          <div style="display:flex; flex-direction:column; gap:12px; padding:16px; background:var(--bg1); border:1px solid var(--line2); border-radius:var(--r-6);">
+            <span class="label">Fallback modifiers (Linux &amp; Windows)</span>
+            <span class="meta">Used when Super is unavailable (IN-3). Super/Command stays active everywhere.</span>
+          <div style="display:flex; justify-content:space-between; gap:8px;">
+            <span>Unmodified chords</span><span class="meta">Ctrl+Shift+1–9 · Ctrl+Shift+B · Ctrl+Shift+, · Ctrl+Shift+T</span>
+          </div>
+            <div style="display:flex; gap:8px;"><button class="btn sec">Ctrl+Shift</button><button class="btn sec">Ctrl+Alt</button><button class="btn sec">Alt+Shift</button><button class="btn sec" disabled>Ctrl+Alt+Shift · Used by shifted chords</button></div>
+          <div style="display:flex; justify-content:space-between; gap:8px;">
+            <span>Shifted chords</span><span class="meta">Ctrl+Alt+Shift+W</span>
+          </div>
+            <div style="display:flex; gap:8px;"><button class="btn sec" disabled>Ctrl+Shift · Used by unmodified chords</button><button class="btn sec">Ctrl+Alt</button><button class="btn sec">Alt+Shift</button><button class="btn sec">Ctrl+Alt+Shift</button></div>
+            <span class="meta">Force kill tab: Ctrl+Alt+Shift+W · New tab: Ctrl+Shift+T</span>
+            <span class="meta">On macOS the same lines read ⌘1–9 · ⌘B · ⌘, · ⌘T, ⌘⇧W, and Force kill tab: ⌘⇧W · New tab: ⌘T.</span>
           </div>
         </div>
         <div data-panel-group="st" data-panel-id="apps" style="display:none; max-width:720px;">

@@ -3,13 +3,14 @@
 mod add_worker;
 mod app_picker;
 pub(crate) mod chord_config;
+pub(crate) mod chord_label;
 mod destructive_confirm;
 mod draft;
 pub(crate) mod kill_confirm;
 mod project_create;
 mod rename;
 mod terminal;
-mod terminal_input;
+pub(crate) mod terminal_input;
 pub(crate) mod terminal_state;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,7 +37,7 @@ use draft::{DraftEdit, edit_draft};
 use kill_confirm::KillTabConfirm;
 use project_create::ProjectCreateView;
 use rename::RenameView;
-use terminal_input::{ChromeChord, chrome_chord};
+use terminal_input::{ChromeChord, HeldKeys, chrome_chord, has_us_symbols};
 use terminal_state::TerminalStates;
 
 /// Host verdict on one emitted input.
@@ -99,6 +100,8 @@ pub struct DeckView {
     settings_mode: Option<SettingsScope>,
     settings_section: SettingsSection,
     chord_fallback: ChordFallbackConfig,
+    /// Physical Shift state at the latest key-down.
+    shift_held: bool,
     kill_tab_confirm: Option<KillTabConfirm>,
     kill_tab_surface: Option<String>,
     kill_tab_return_focus: Option<String>,
@@ -140,6 +143,7 @@ impl DeckView {
             settings_mode: None,
             settings_section: SettingsSection::default(),
             chord_fallback: ChordFallbackConfig::default(),
+            shift_held: false,
             kill_tab_confirm: None,
             kill_tab_surface: None,
             kill_tab_return_focus: None,
@@ -180,8 +184,9 @@ impl DeckView {
         event: &KeyDownEvent,
         cx: &mut Context<Self>,
     ) {
+        let chord = self.chrome_chord_of(&event.keystroke, cx);
         let draft = self.inputs.drafts.entry(target.scope.clone()).or_default();
-        match edit_draft(draft, &event.keystroke) {
+        match edit_draft(draft, &event.keystroke, chord) {
             DraftEdit::Submit => {
                 let text = draft.clone();
                 let input = ShellInput::Viewer(ViewerInput::new(
@@ -203,14 +208,31 @@ impl DeckView {
         }
     }
 
+    /// Records the Shift state that keystrokes do not carry.
+    pub(crate) fn record_held_shift(&mut self, held: bool) {
+        self.shift_held = held;
+    }
+
+    pub(crate) fn held_keys(&self, cx: &App) -> HeldKeys {
+        HeldKeys {
+            shift: self.shift_held,
+            us_symbols: has_us_symbols(cx.keyboard_layout().name()),
+        }
+    }
+
+    /// The IN-1 chrome chord that `keystroke` is, if any.
+    pub(crate) fn chrome_chord_of(&self, keystroke: &Keystroke, cx: &App) -> Option<ChromeChord> {
+        let macos = cx.platform_info().is_mac();
+        chrome_chord(keystroke, macos, &self.chord_fallback, self.held_keys(cx))
+    }
+
     /// Dispatches one IN-1 chrome chord; returns `true` when matched.
     pub(crate) fn dispatch_chrome_chord(
         &mut self,
         keystroke: &Keystroke,
         cx: &mut Context<Self>,
     ) -> bool {
-        let macos = cx.platform_info().is_mac();
-        let Some(chord) = chrome_chord(keystroke, macos, &self.chord_fallback) else {
+        let Some(chord) = self.chrome_chord_of(keystroke, cx) else {
             return false;
         };
         match chord {
@@ -474,6 +496,7 @@ impl Render for DeckView {
                 handle.focus(window, cx);
             }
         }
+        let macos = cx.platform_info().is_mac();
         let element = render::shell(
             &self.frame,
             &mut render::Ui {
@@ -484,6 +507,7 @@ impl Render for DeckView {
                 stats_expanded: self.stats_expanded,
                 settings_mode: self.settings_mode,
                 settings_section: &self.settings_section,
+                macos,
                 chord_fallback: &self.chord_fallback,
                 kill_tab_confirm: self.kill_tab_confirm.as_ref(),
                 context_menu: self.context_menu.as_ref(),

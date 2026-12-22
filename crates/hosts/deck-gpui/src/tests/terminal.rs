@@ -690,3 +690,64 @@ fn terminal_focus_restores_on_tab_bar_and_active_tab_clicks() {
         [viewer(ShellSurface::Main, "terminal", expected)]
     );
 }
+
+/// One keystroke as Linux reports it, with the Shift key state that GPUI
+/// tracks apart from the keystroke.
+fn linux_ctrl(harness: &mut Harness, key: &str, shift_held: bool) {
+    let held = Modifiers {
+        control: true,
+        shift: shift_held,
+        ..Modifiers::default()
+    };
+    harness.cx.simulate_modifiers_change(held);
+    harness.cx.simulate_event(KeyDownEvent {
+        keystroke: Keystroke {
+            modifiers: Modifiers {
+                shift: false,
+                ..held
+            },
+            key: key.to_owned(),
+            key_char: None,
+        },
+        is_held: false,
+        prefer_character_input: false,
+    });
+    harness.cx.run_until_parked();
+}
+
+#[test]
+fn bare_ctrl_on_unshifted_symbols_and_digits_reaches_the_terminal_in_20() {
+    let mut harness = focused_terminal();
+    let _ = harness.drain();
+    set_platform(&mut harness, false);
+    for name in ["&", "(", "<", "#", "!", "1"] {
+        linux_ctrl(&mut harness, name, false);
+        let want = key(
+            KeyName::Character(name.to_owned()),
+            false,
+            true,
+            false,
+            false,
+        );
+        assert_eq!(
+            harness.drain(),
+            [viewer(ShellSurface::Main, "terminal", want)],
+            "case={name}"
+        );
+    }
+}
+
+#[test]
+fn a_digit_typed_with_shift_is_a_fallback_chord_in_3() {
+    let mut harness = focused_terminal();
+    let _ = harness.drain();
+    set_platform(&mut harness, false);
+    linux_ctrl(&mut harness, "1", true);
+    assert!(
+        matches!(
+            harness.drain().as_slice(),
+            [ShellInput::Chrome(ChromeInput::SelectWorker(_))]
+        ),
+        "AZERTY digits need Shift, which GPUI clears from the keystroke"
+    );
+}

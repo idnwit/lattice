@@ -22,10 +22,7 @@
     <header class="d-title">
       <div class="d-brand"><span class="d-brand-mark"></span>lattice</div>
       <span class="meta">/ personal</span>
-      <button class="d-pal-btn" type="button">
-        <span>Run command, jump to session or worker...</span>
-        <kbd>⌘K</kbd>
-      </button>
+      <button class="d-pal-btn" type="button" disabled aria-label="Search commands (not yet available)"><span>Run command, jump to session or worker...</span></button>
       <span class="g g-ok"></span><span class="meta">synced</span>
       <a class="btn sec" href="add-worker.html">Add worker</a>
     </header>
@@ -36,7 +33,7 @@
           <span>W</span><span data-caret>▾</span>
         </button>
         <div id="rail-workers" class="rail-group">
-          <button class="rb" title="All workers (∗)"><span>∗</span></button>
+          <button class="rb" disabled aria-label="All workers (not yet available)"><span>∗</span></button>
           <button class="rb on" title="build-01 · direct 18ms · linux x86_64"><span>B1</span><span class="g g-ok"></span></button>
           <button class="rb" title="gpu-02 · relay 42ms · linux x86_64"><span>G2</span><span class="g g-relay"></span></button>
           <a class="rb" href="add-worker.html" title="Add worker"><span>+</span></a>
@@ -88,7 +85,7 @@
             <span class="wstats-caret">▸</span>
           </button>
           <div class="wcard-actions" style="display:flex; gap:6px; margin-top:4px;">
-            <button class="btn sec" style="flex:1">+ Session <kbd>⌘⇧T</kbd></button>
+            <button class="btn sec" style="flex:1">+ Session</button>
           </div>
         </div>
 
@@ -135,8 +132,8 @@
           </div>
           <a class="tab-add" href="app-picker.html" title="Open app (⌘T)">+</a>
           <div class="tab-tools">
-            <button class="btn ghost" title="Split right (⌘D)">◫</button>
-            <button class="btn ghost" title="Split down (⌘⇧D)">⬓</button>
+            <button class="btn ghost" title="Split right">◫</button>
+            <button class="btn ghost" title="Split down">⬓</button>
           </div>
         </div>
 
@@ -182,7 +179,7 @@ Allow: git push origin feat/relay-fallback [y] yes [a] always [n] no</div>
         <div style="padding:12px; display:flex; flex-direction:column; gap:10px;">
           <div class="meta">feat/relay-fallback</div>
           <input class="input" value="peer: survive NAT rebinding on relay">
-          <button class="btn pri md">Commit 2 files <kbd>⌘↵</kbd></button>
+          <button class="btn pri md">Commit 2 files</button>
         </div>
       </aside>
     </div>
@@ -200,7 +197,7 @@ Allow: git push origin feat/relay-fallback [y] yes [a] always [n] no</div>
   <div id="demo-context-menu" class="cmenu" style="display:none; position:fixed; z-index:40;">
     <button class="cmenu-item" type="button"><span>Rename</span></button>
     <div class="cmenu-sep"></div>
-    <button class="cmenu-item danger" type="button"><span>Close</span><span class="meta">⌘W</span></button>
+    <button class="cmenu-item danger" type="button"><span>Close</span></button>
   </div>
 
   <script src="../shared/app.js"></script>
