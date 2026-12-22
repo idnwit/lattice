@@ -26,6 +26,7 @@ mod ime;
 mod projects;
 mod shortcuts;
 mod terminal;
+mod terminal_overlays;
 mod ux;
 
 /// Inputs a test can buffer before draining.

@@ -11,6 +11,7 @@ use crate::describe::notice::NoticeDesc;
 use crate::describe::pane::{HeaderDesc, PaneBody, PaneBorder, PaneDesc};
 use crate::render::Ui;
 use crate::render::button::{ButtonVariant, styled_button};
+use crate::render::overlays::pane_overlays;
 use crate::render::style::{body, element_id, glyph, hrow, meta};
 use crate::render::tree::{SurfaceTarget, pane_surface, surface_name};
 use crate::tokens::{color, focus, layout::HAIRLINE, opacity, radius, row, space};
@@ -47,7 +48,8 @@ pub(crate) fn pane(desc: &PaneDesc, worker_title: &str, ui: &mut Ui) -> Stateful
                 .as_ref()
                 .map(|desc| notice(desc, ShellSurface::Main, ui)),
         )
-        .child(pane_body(desc, &target, ui));
+        .child(pane_body(desc, &target, ui))
+        .children(pane_overlays(desc, worker_title, &target, ui));
     div()
         .id(element_id(selector.clone()))
         .debug_selector(|| selector)

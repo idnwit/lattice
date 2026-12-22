@@ -33,6 +33,7 @@ fn cursor_cell_requires_the_leading_cell() {
         cell_h: desc.cell_h,
         cells: &desc.cells,
         cursor: Some(&desc.cursor),
+        selection: &[],
     };
     assert!(cursor_cell(&desc.cursor, &spec).is_none());
     let lead = terminal_with_cursor(0);
@@ -44,6 +45,7 @@ fn cursor_cell_requires_the_leading_cell() {
         cell_h: lead.cell_h,
         cells: &lead.cells,
         cursor: Some(&lead.cursor),
+        selection: &[],
     };
     let cell = cursor_cell(&lead.cursor, &spec).expect("lead cell exists");
     assert_eq!((cell.col, cell.width, cell.text.as_str()), (0, 2, "界"));

@@ -6,15 +6,17 @@
 //! not UI design tokens; everything else uses `crate::tokens`.
 
 use gpui::{
-    AnyElement, Div, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
-    MouseButton as GpuiMouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
-    Role, ScrollEvent, SharedString, Stateful, StatefulInteractiveElement, Styled, canvas, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, Div, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseDownEvent,
+    MouseMoveEvent, ParentElement, Role, ScrollEvent, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, canvas, div, prelude::FluentBuilder as _, px,
 };
 use lattice_view_tree::CursorShape;
 
 use crate::describe::cell_shape::cell_shape;
-use crate::describe::terminal::{Attrs, CellDesc, CursorDesc, LinesDesc, TerminalDesc};
+use crate::describe::selection::SelectionSpan;
+use crate::describe::terminal::{
+    Attrs, CellDesc, CursorDesc, LinesDesc, TERMINAL_DIM_ALPHA, TerminalDesc,
+};
 use crate::describe::tree::NodeDesc;
 use crate::render::Ui;
 use crate::render::cell_paint::{Ink, PaintCell, cell_canvas};
@@ -22,15 +24,12 @@ use crate::render::ime;
 use crate::render::style::element_id;
 use crate::render::tree::{SurfaceTarget, surface_name};
 use crate::tokens::{color, font, layout::HAIRLINE, typo};
+use crate::view::terminal_drag::listen_for_drag;
 use crate::view::terminal_state::{CellCount, TerminalInputTarget, TerminalMeasurement};
 
 // TBD: tokens.json has no terminal bold weight; standard CSS bold is 700.
 /// Font weight of the `bold` run attribute.
 const TERMINAL_BOLD_WEIGHT: u16 = 700;
-// TBD: tokens.json has no terminal dim-attribute opacity; this is SGR dim data,
-// not a UI disabled state.
-/// Text alpha multiplier of the `dim` run attribute.
-const TERMINAL_DIM_ALPHA: f32 = 0.6;
 
 struct GridSpec<'a> {
     cols: u32,
@@ -40,6 +39,7 @@ struct GridSpec<'a> {
     cell_h: f32,
     cells: &'a [CellDesc],
     cursor: Option<&'a CursorDesc>,
+    selection: &'a [SelectionSpan],
 }
 
 impl GridSpec<'_> {
@@ -77,6 +77,11 @@ pub(crate) fn terminal(
             rows: terminal.rows,
         },
     );
+    let viewport = terminal.viewport.as_ref();
+    ui.inputs.terminals.set_viewport(
+        &input.scope,
+        viewport.map(|viewport| !viewport.selection.is_empty()),
+    );
     let measurement = measurement_canvas(terminal, &input, ui);
     let grid = grid(GridSpec {
         cols: terminal.cols,
@@ -86,6 +91,7 @@ pub(crate) fn terminal(
         cell_h: terminal.cell_h,
         cells: &terminal.cells,
         cursor: Some(&terminal.cursor),
+        selection: viewport.map_or(&[], |viewport| &viewport.selection),
     });
     let text_input = ime::terminal_layer(&input, terminal, &focus, ui);
     let root = div()
@@ -119,37 +125,21 @@ fn with_terminal_listeners(
     let down_target = input.clone();
     let move_target = input.clone();
     let scroll_target = input.clone();
-    let root = root
-        .on_key_down(ui.cx.listener(move |view, event: &KeyDownEvent, _, cx| {
-            view.terminal_key_down(&key_target, event, cx);
-        }))
-        .on_any_mouse_down(
-            ui.cx
-                .listener(move |view, event: &MouseDownEvent, window, cx| {
-                    view.terminal_mouse_down(&down_target, event, window, cx);
-                }),
-        )
-        .on_mouse_move(ui.cx.listener(move |view, event: &MouseMoveEvent, _, cx| {
-            view.terminal_mouse_move(&move_target, event, cx);
-        }))
-        .on_scroll(ui.cx.listener(move |view, event: &ScrollEvent, _, cx| {
-            view.terminal_mouse_scroll(&scroll_target, event, cx);
-        }));
-    let mut root = root;
-    for button in [
-        GpuiMouseButton::Left,
-        GpuiMouseButton::Right,
-        GpuiMouseButton::Middle,
-    ] {
-        let up_target = input.clone();
-        root = root.on_mouse_up(
-            button,
-            ui.cx.listener(move |view, event: &MouseUpEvent, _, cx| {
-                view.terminal_mouse_up(&up_target, event, cx);
+    root.on_key_down(ui.cx.listener(move |view, event: &KeyDownEvent, _, cx| {
+        view.terminal_key_down(&key_target, event, cx);
+    }))
+    .on_any_mouse_down(
+        ui.cx
+            .listener(move |view, event: &MouseDownEvent, window, cx| {
+                view.terminal_mouse_down(&down_target, event, window, cx);
             }),
-        );
-    }
-    root
+    )
+    .on_mouse_move(ui.cx.listener(move |view, event: &MouseMoveEvent, _, cx| {
+        view.terminal_mouse_move(&move_target, event, cx);
+    }))
+    .on_scroll(ui.cx.listener(move |view, event: &ScrollEvent, _, cx| {
+        view.terminal_mouse_scroll(&scroll_target, event, cx);
+    }))
 }
 /// Renders one non-interactive `Lines` node.
 pub(crate) fn lines(
@@ -168,6 +158,7 @@ pub(crate) fn lines(
         cell_h: lines.cell_h,
         cells: &lines.cells,
         cursor: None,
+        selection: &[],
     });
     div()
         .id(element_id(scope))
@@ -189,6 +180,8 @@ fn measurement_canvas(
     ui: &mut Ui,
 ) -> AnyElement {
     let entity = ui.cx.entity();
+    let view = entity.clone();
+    let scope = target.scope.clone();
     let target = target.clone();
     let font_size = terminal.font_size;
     let cell_w = terminal.cell_w;
@@ -215,7 +208,7 @@ fn measurement_canvas(
                 });
             });
         },
-        |_, _, _, _| {},
+        move |_, (), window, _| listen_for_drag(&view, &scope, window),
     )
     .absolute()
     .inset_0()
@@ -230,6 +223,7 @@ fn grid(spec: GridSpec<'_>) -> Div {
         .cells
         .iter()
         .filter_map(|cell| PaintCell::of(cell, dimmed(cell.fg, cell.attrs)))
+        .chain(spec.selection.iter().map(PaintCell::selection))
         .collect();
     grid = grid.child(cell_canvas(painted, spec.cell_w, spec.cell_h));
     for cell in spec.cells {

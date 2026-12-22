@@ -513,3 +513,26 @@ fn us_symbol_layouts_are_recognized_by_xkb_name() {
         assert_eq!(has_us_symbols(name), want, "case={name}");
     }
 }
+
+#[test]
+fn sc_14_to_sc_16_rebound_terminal_chords_reach_the_viewer() {
+    let entries = [("copy", "ctrl+alt+c"), ("scroll_bottom", "ctrl+alt+b")]
+        .map(|(name, chord)| (name.to_owned(), chord.to_owned()));
+    let (shortcuts, rejected) = Shortcuts::load(&entries, Platform::Other);
+    assert!(rejected.is_empty(), "case=load {rejected:?}");
+    let typed = |source: &'static str| {
+        let keystroke = gpui::Keystroke::parse(source).expect("keystroke");
+        map_terminal_keystroke(&keystroke, false, &shortcuts, HeldKeys::default())
+    };
+    let copy = key_event(character("c"), false, false, false, true);
+    assert_eq!(typed("ctrl-alt-c"), copy, "case=rebound-copy");
+    let bottom = key_event(KeyName::End, true, false, false, false);
+    assert_eq!(typed("ctrl-alt-b"), bottom, "case=rebound-scroll");
+    for (case, old) in [("copy", "ctrl-shift-c"), ("scroll", "shift-end")] {
+        assert_eq!(
+            typed(old),
+            TerminalKeyAction::ChromeConsumed,
+            "case=old-{case}"
+        );
+    }
+}

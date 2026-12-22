@@ -10,6 +10,7 @@ pub(crate) mod destructive_confirm;
 mod dialog;
 pub(crate) mod ime;
 pub(crate) mod keyboard_settings;
+mod overlays;
 mod pane;
 pub(crate) mod project_create;
 pub(crate) mod projects;

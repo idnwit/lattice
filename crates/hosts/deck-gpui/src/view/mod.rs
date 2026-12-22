@@ -8,11 +8,13 @@ mod draft;
 pub(crate) mod ime;
 pub(crate) mod ime_handler;
 mod ime_keys;
+pub(crate) mod overlays;
 mod project_create;
 pub(crate) mod recorder;
 mod rename;
 mod stale;
 mod terminal;
+pub(crate) mod terminal_drag;
 pub(crate) mod terminal_input;
 pub(crate) mod terminal_state;
 
@@ -37,9 +39,11 @@ use add_worker::AddWorkerView;
 use app_picker::AppPickerView;
 use destructive_confirm::DestructiveConfirmView;
 use draft::{DraftEdit, edit_draft};
+use overlays::OverlayState;
 use project_create::ProjectCreateView;
 use recorder::KeyboardState;
 use rename::RenameView;
+use terminal_drag::PointerState;
 use terminal_input::{HeldKeys, chord_of, has_us_symbols};
 use terminal_state::TerminalStates;
 
@@ -483,6 +487,8 @@ impl DeckView {
 impl Render for DeckView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.watch_window_focus(window, cx);
+        self.watch_window_activation(window, cx);
+        self.inputs.overlays.retain_shown(&self.frame);
         self.advance_recorder(window);
         self.inputs.seen.clear();
         self.advance_modal_views(window, cx);
@@ -516,6 +522,7 @@ impl Render for DeckView {
         self.focus_pending_context_menu(window, cx);
         self.apply_terminal_focus(window, cx);
         self.inputs.retain_seen();
+        self.reconcile_drag(cx);
         self.apply_modal_focus_restores(window, cx);
         self.apply_recorder_focus(window, cx);
         if self.inputs.focused_scope(window).is_none() {
@@ -546,6 +553,8 @@ pub(crate) struct Inputs {
     focus: BTreeMap<String, FocusHandle>,
     seen: BTreeSet<String>,
     pub(crate) terminals: TerminalStates,
+    pub(crate) pointer: PointerState,
+    pub(crate) overlays: OverlayState,
 }
 
 impl Inputs {
