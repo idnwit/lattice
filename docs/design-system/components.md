@@ -21,6 +21,8 @@ Token names refer to [tokens.md](tokens.md).
 
 OpenMono Nerd 11px, `bg/2`, 1px `line/strong` border with 2px bottom, `r/3`, padding 1×6px.
 
+A chord label names the binding that works on the running platform ([specs/ui/02-input.md](../specs/ui/02-input.md), IN-24): macOS glyphs (`⌘T`) on macOS, the configured fallback (`Ctrl+Shift+T`) elsewhere. A list of several chords separates them with ` · `. Chords written elsewhere in this file use the macOS form.
+
 ## Input
 
 - Height `row/md`, `bg/1`, 1px `line/strong`, `r/3`. Mono font for machine values (worker name, paths). Placeholder text uses `fg/dim`.
@@ -100,7 +102,7 @@ Collapsed rail: a `row/key` wide tile stacks the same three values, icon and mar
 
 ## Title bar
 
-Height `36`, `bg/1`, 1px `line` bottom border. Left: `8×15px` `accent` vertical brand mark + `lattice` (`heading`) + `/ <account>`. Center: `⌘K` command-palette trigger (`bg/2`, `line/strong`). Right: sync status (`status/live` + `synced`) + secondary `Add worker` button. Never displays worker-scoped content.
+Height `36`, `bg/1`, 1px `line` bottom border. Left: `8×15px` `accent` vertical brand mark + `lattice` (`heading`) + `/ <account>`. Center: command-palette trigger (`bg/2`, `line/strong`). Until the palette exists it is disabled as an unbuilt control (below): no `⌘K` chip. Right: sync status (`status/live` + `synced`) + secondary `Add worker` button. Never displays worker-scoped content.
 
 ## Worker rail
 
@@ -239,6 +241,8 @@ Applies to every clickable or focusable element: button, segment, rail entry, ta
 | pressed | fill `bg/4` (`#262C31`, one step lighter than `bg/3`). Selected stays `bg/3`. Pressed never uses `accent` |
 | selected | fill `bg/3` + the component's selected mark (text `fg`, bar, or ring) | `bg/3` |
 | disabled | opacity `DISABLED_OPACITY` (tokens.json › opacity, 0.4) on the control. Plus a reason as text next to the control, always visible (see patterns.md › Inline disabled reason). Not focusable unless it explains itself | none |
+
+Unbuilt control: a visible control whose action is not implemented (IN-25). It takes `DISABLED_OPACITY`, has no hover, focus, pressed state, or pointer cursor, is not focusable, shows no chord label, and ends its accessible label with `(not yet available)`. It has no visible reason text. Today: the title bar search entry and the rail `∗` entry.
 
 Rules:
 

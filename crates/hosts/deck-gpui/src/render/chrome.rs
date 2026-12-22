@@ -32,7 +32,7 @@ use crate::tokens::{
 pub(crate) const ADD_WORKER_OPEN_SCOPE: &str = "chrome:add-worker-open";
 /// Focus scope and debug selector of the title-bar `Add worker` action.
 pub(crate) const TITLE_ADD_WORKER_SCOPE: &str = "chrome:title-add-worker";
-/// Focus scope and debug selector of the title-bar `⌘K` search entry.
+/// Debug selector of the title-bar search entry (unbuilt command palette).
 pub(crate) const COMMAND_PALETTE_OPEN_SCOPE: &str = "chrome:command-palette-open";
 /// Focus scope and debug selector of the rail all-workers `∗` entry.
 pub(crate) const ALL_WORKERS_SCOPE: &str = "worker:all";
@@ -46,16 +46,10 @@ pub(crate) const RAIL_WORKERS_TOGGLE_SCOPE: &str = "chrome:rail-workers-toggle";
 pub(crate) const RAIL_SESSIONS_TOGGLE_SCOPE: &str = "chrome:rail-sessions-toggle";
 /// Height of the `8×15px` vertical brand mark in the title bar (`components.css`).
 const BRAND_MARK_HEIGHT: f32 = 15.0;
-/// Width of the centered `⌘K` command-palette entry (`components.css`).
+/// Width of the centered command-palette entry (`components.css`).
 const PALETTE_ENTRY_WIDTH: f32 = 320.0;
-// TBD: components.md › Key / chord specifies 1×6px padding and a 2px bottom
-// border; neither has a tokens.json width token.
-/// Horizontal kbd chip padding in points.
-const KBD_PAD_X: f32 = 6.0;
-/// Bottom kbd chip border width in points.
-const KBD_BOTTOM_BORDER: f32 = 2.0;
 
-/// Title bar: global identity, centered `⌘K` search, sync/link state, and global `Add worker`.
+/// Title bar: global identity, centered search, sync/link state, and global `Add worker`.
 pub(crate) fn title_bar(title: &TitleBarFrame, ui: &mut Ui) -> Div {
     let open_add_worker = ShellInput::Chrome(ChromeInput::OpenAddWorker);
     let add_worker_btn = styled_button(
@@ -111,19 +105,10 @@ pub(crate) fn title_bar(title: &TitleBarFrame, ui: &mut Ui) -> Div {
         .child(right)
 }
 
-/// Centered `⌘K` command-palette entry in the global title bar (`components.css`).
+/// Centered command-palette entry in the global title bar (`components.css`).
+/// The palette is unbuilt, so it renders disabled with no chord (IN-25).
 /// TBD: wire `ChromeInput::OpenCommandPalette` once `lattice-deck-model` supports it.
 fn command_palette_entry(_ui: &mut Ui) -> Stateful<Div> {
-    let chip = div()
-        .flex_none()
-        .px(px(KBD_PAD_X))
-        .py(px(layout::HAIRLINE))
-        .rounded(px(radius::R_3))
-        .bg(color::BG_2)
-        .border(px(layout::HAIRLINE))
-        .border_b(px(KBD_BOTTOM_BORDER))
-        .border_color(color::LINE_STRONG)
-        .child(typed("⌘K", typo::MONO_META, color::FG_MUTED));
     hrow(space::SP_2)
         .id(element_id(COMMAND_PALETTE_OPEN_SCOPE))
         .debug_selector(|| COMMAND_PALETTE_OPEN_SCOPE.to_string())
@@ -137,13 +122,13 @@ fn command_palette_entry(_ui: &mut Ui) -> Stateful<Div> {
         .bg(color::BG_2)
         .border(px(layout::HAIRLINE))
         .border_color(color::LINE_STRONG)
+        .opacity(opacity::DISABLED_OPACITY)
         .child(
             body("Run command, jump to session or worker...", color::FG_DIM)
                 .flex_1()
                 .min_w(px(0.0))
                 .truncate(),
         )
-        .child(chip)
 }
 
 /// Status bar: always visible (FR-20); link glyph, FB status copy, fragments.

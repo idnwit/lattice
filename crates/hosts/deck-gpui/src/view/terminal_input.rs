@@ -29,6 +29,28 @@ pub(crate) enum ChromeChord {
     ZoomPane,
 }
 
+/// Keyboard state the keystroke itself does not carry.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct HeldKeys {
+    /// Shift is physically held; GPUI clears it from caseless keystrokes.
+    pub(crate) shift: bool,
+    /// The active layout's digit row and comma match a US keyboard.
+    pub(crate) us_symbols: bool,
+}
+
+/// Whether the XKB layout `name` puts the US symbols on Shift+digit and
+/// Shift+comma.
+pub(crate) fn has_us_symbols(name: &str) -> bool {
+    [
+        "English (US",
+        "English (Dvorak",
+        "English (Colemak",
+        "Vietnamese (US)",
+    ]
+    .iter()
+    .any(|prefix| name.starts_with(prefix))
+}
+
 /// Outcome of one terminal keystroke before clipboard access.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum TerminalKeyAction {
@@ -47,11 +69,12 @@ pub(crate) fn map_terminal_keystroke(
     keystroke: &Keystroke,
     macos: bool,
     fallback: &ChordFallbackConfig,
+    held: HeldKeys,
 ) -> TerminalKeyAction {
     if is_terminal_paste_chord(keystroke, macos) {
         return TerminalKeyAction::Paste;
     }
-    if is_deck_chord(keystroke, macos, fallback) {
+    if chrome_chord(keystroke, macos, fallback, held).is_some() {
         return TerminalKeyAction::ChromeConsumed;
     }
     let Some(name) = key_name(keystroke) else {
@@ -75,6 +98,7 @@ pub(crate) fn chrome_chord(
     keystroke: &Keystroke,
     macos: bool,
     fallback: &ChordFallbackConfig,
+    held: HeldKeys,
 ) -> Option<ChromeChord> {
     let key = keystroke.key.to_ascii_lowercase();
     let modifiers = &keystroke.modifiers;
@@ -87,13 +111,8 @@ pub(crate) fn chrome_chord(
             unmodified_chord(&key)
         };
     }
-    if !macos {
-        if fallback.unmodified().matches(modifiers) {
-            return unmodified_chord(&key);
-        }
-        if fallback.shifted().matches(modifiers) {
-            return shifted_chord(&key);
-        }
+    if !macos && let Some(chord) = fallback_chord(&key, modifiers, fallback, held) {
+        return Some(chord);
     }
     if modifiers.alt
         && !modifiers.platform
@@ -108,6 +127,49 @@ pub(crate) fn chrome_chord(
         };
     }
     None
+}
+
+fn fallback_chord(
+    key: &str,
+    modifiers: &Modifiers,
+    fallback: &ChordFallbackConfig,
+    held: HeldKeys,
+) -> Option<ChromeChord> {
+    let mut modifiers = *modifiers;
+    let mut key = key;
+    if held.shift && !modifiers.shift {
+        let base = unshifted_symbol(key).filter(|_| held.us_symbols);
+        // A layout such as AZERTY types digits with Shift.
+        if base.is_some() || key == "," || digit_slot(key).is_some() {
+            key = base.unwrap_or(key);
+            modifiers.shift = true;
+        }
+    }
+    if fallback.unmodified().matches(&modifiers) {
+        return unmodified_chord(key);
+    }
+    if fallback.shifted().matches(&modifiers) {
+        return shifted_chord(key);
+    }
+    None
+}
+
+/// The chord key behind a shifted symbol. Linux reports `Shift+,` and
+/// `Shift+1` as `<` and `!` with the Shift modifier cleared (US layout).
+fn unshifted_symbol(key: &str) -> Option<&'static str> {
+    match key {
+        "<" => Some(","),
+        "!" => Some("1"),
+        "@" => Some("2"),
+        "#" => Some("3"),
+        "$" => Some("4"),
+        "%" => Some("5"),
+        "^" => Some("6"),
+        "&" => Some("7"),
+        "*" => Some("8"),
+        "(" => Some("9"),
+        _ => None,
+    }
 }
 
 fn unmodified_chord(key: &str) -> Option<ChromeChord> {
@@ -145,11 +207,6 @@ fn digit_slot(key: &str) -> Option<usize> {
         "9" => Some(8),
         _ => None,
     }
-}
-
-/// Whether a keystroke is one of the finite chrome chords of IN-1.
-fn is_deck_chord(keystroke: &Keystroke, macos: bool, fallback: &ChordFallbackConfig) -> bool {
-    chrome_chord(keystroke, macos, fallback).is_some()
 }
 
 /// Platform paste chord: Cmd+V on macOS, Super+V or Ctrl+Shift+V elsewhere.

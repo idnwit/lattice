@@ -1,7 +1,10 @@
 //! Window-level tests for the design-system-aligned UX improvements:
 //! tab `+` placement, worker card, Settings view, and right-click context menu.
 
-use gpui::{Modifiers, MouseButton, OperatingSystem, PlatformInfo, PlatformTarget};
+use gpui::{
+    Bounds, KeyDownEvent, Keystroke, Modifiers, MouseButton, OperatingSystem, PlatformInfo,
+    PlatformTarget, ScaledPixels,
+};
 
 use lattice_deck_model::{
     ChromeInput, DestructiveTarget, DiskTelemetry, RenameTarget, ShellInput, ShellSurface,
@@ -10,15 +13,16 @@ use lattice_deck_model::{
 use lattice_input_events::InputEvent;
 use lattice_view_tree::{Tone, TreeRowKind, Widget};
 
-use super::{Harness, chrome, ready};
+use super::{Harness, chrome, ready, submit};
 use crate::fixtures::{
     FIXTURE_PROJECT, Fixture, IIDS, iid, node, projects_node, session_of, tab_of, terminal_nodes,
     worker, workspace_of,
 };
 use crate::render::TAB_ADD_SCOPE;
 use crate::render::chrome::{
-    ADD_WORKER_OPEN_SCOPE, ALL_WORKERS_SCOPE, RAIL_SESSIONS_TOGGLE_SCOPE,
-    RAIL_WORKERS_TOGGLE_SCOPE, SETTINGS_OPEN_SCOPE, SIDEBAR_TOGGLE_SCOPE,
+    ADD_WORKER_OPEN_SCOPE, ALL_WORKERS_SCOPE, COMMAND_PALETTE_OPEN_SCOPE,
+    RAIL_SESSIONS_TOGGLE_SCOPE, RAIL_WORKERS_TOGGLE_SCOPE, SETTINGS_OPEN_SCOPE,
+    SIDEBAR_TOGGLE_SCOPE,
 };
 use crate::render::context_menu::{
     CONTEXT_MENU_BACKDROP_SELECTOR, CONTEXT_MENU_DESTRUCTIVE_SELECTOR,
@@ -52,7 +56,7 @@ use crate::render::worker_stats::{
     RAIL_METRICS_SELECTOR, STATS_CARET_SELECTOR, STATS_DISKS_SELECTOR, STATS_TOGGLE_SCOPE,
     STATS_TRUNCATED_SELECTOR,
 };
-use crate::tokens::{row, space};
+use crate::tokens::{color, opacity, row, space};
 use crate::{ChordFallbackConfig, FallbackModifiers};
 
 #[test]
@@ -1089,4 +1093,160 @@ fn rename_and_destructive_dialogs_contain_focus_from_focused_terminal() {
         "closing destructive confirm restores terminal focus: {:?}",
         harness.focused_scope()
     );
+}
+
+fn open_keyboard_settings(harness: &mut Harness) {
+    harness.click(SETTINGS_OPEN_SCOPE);
+    harness.click("chrome:settings-nav-keyboard");
+}
+
+fn set_mac_platform(harness: &mut Harness) {
+    harness.cx.set_platform_info(PlatformInfo {
+        os: OperatingSystem::Mac,
+        target: PlatformTarget::Native,
+    });
+    harness.sync();
+}
+
+/// The title-bar search entry's scaled bounds and the quads painted within it.
+fn search_entry_quads(harness: &mut Harness) -> (Bounds<ScaledPixels>, Vec<gpui::Quad>) {
+    let entry = harness
+        .cx
+        .debug_bounds(COMMAND_PALETTE_OPEN_SCOPE)
+        .expect("search entry is rendered");
+    harness.cx.update(|window, _| {
+        let entry = entry.scale(window.scale_factor());
+        let inside = |quad: &gpui::Quad| {
+            let (inner, end) = (quad.bounds, quad.bounds.bottom_right());
+            inner.origin.x >= entry.origin.x
+                && inner.origin.y >= entry.origin.y
+                && end.x <= entry.bottom_right().x
+                && end.y <= entry.bottom_right().y
+        };
+        let quads = window.painted_quads().into_iter().filter(inside).collect();
+        (entry, quads)
+    })
+}
+
+#[test]
+fn unbuilt_search_entry_is_disabled_and_shows_no_chord_in_25() {
+    for mac in [true, false] {
+        let mut harness = single_tab_linux_harness();
+        if mac {
+            set_mac_platform(&mut harness);
+        }
+        let json = harness.a11y_json();
+        assert!(
+            json.contains("Search commands (not yet available)"),
+            "case=mac:{mac} aria={json}"
+        );
+        let (entry, quads) = search_entry_quads(&mut harness);
+        assert!(
+            quads.iter().all(|quad| quad.bounds == entry),
+            "case=mac:{mac} no chord chip"
+        );
+        let fill = gpui::Background::from(color::BG_2).opacity(opacity::DISABLED_OPACITY);
+        assert!(
+            quads.iter().any(|quad| quad.background == fill),
+            "case=mac:{mac} dimmed"
+        );
+        harness.click(COMMAND_PALETTE_OPEN_SCOPE);
+        assert!(harness.drain().is_empty(), "case=mac:{mac} click-is-inert");
+    }
+}
+
+#[test]
+fn chord_in_a_text_field_runs_the_chord_and_types_nothing_in_9() {
+    let mut harness = single_tab_linux_harness();
+    let config =
+        ChordFallbackConfig::try_new(FallbackModifiers::ALT_SHIFT, FallbackModifiers::CTRL_ALT)
+            .expect("distinct tiers");
+    harness.view.update(&mut harness.cx, |view, cx| {
+        view.set_chord_fallback(config, cx);
+    });
+    harness.click("main:field");
+    harness.drain();
+    harness.cx.simulate_event(KeyDownEvent {
+        keystroke: Keystroke {
+            modifiers: Modifiers {
+                alt: true,
+                shift: true,
+                ..Modifiers::default()
+            },
+            key: "b".to_owned(),
+            key_char: Some("B".to_owned()),
+        },
+        is_held: false,
+        prefer_character_input: false,
+    });
+    harness.cx.run_until_parked();
+    assert!(
+        harness.rendered(RAIL_WORKERS_TOGGLE_SCOPE),
+        "case=chord-ran"
+    );
+    harness.click("main:field");
+    harness.drain();
+    harness.press("enter");
+    assert_eq!(harness.drain(), [submit("")], "case=nothing-typed");
+}
+
+#[test]
+fn keyboard_settings_hints_list_only_working_chords_in_24() {
+    let custom =
+        ChordFallbackConfig::try_new(FallbackModifiers::CTRL_ALT, FallbackModifiers::ALT_SHIFT)
+            .expect("distinct tiers");
+    let cases = [
+        (
+            "mac",
+            true,
+            None,
+            [
+                "⌘1–9 · ⌘B · ⌘, · ⌘T",
+                "⌘⇧W",
+                "Force kill tab: ⌘⇧W · New tab: ⌘T",
+            ],
+        ),
+        (
+            "linux-default",
+            false,
+            None,
+            [
+                "Ctrl+Shift+1–9 · Ctrl+Shift+B · Ctrl+Shift+, · Ctrl+Shift+T",
+                "Ctrl+Alt+Shift+W",
+                "Force kill tab: Ctrl+Alt+Shift+W · New tab: Ctrl+Shift+T",
+            ],
+        ),
+        (
+            "linux-custom",
+            false,
+            Some(custom),
+            [
+                "Ctrl+Alt+1–9 · Ctrl+Alt+B · Ctrl+Alt+, · Ctrl+Alt+T",
+                "Alt+Shift+W",
+                "Force kill tab: Alt+Shift+W · New tab: Ctrl+Alt+T",
+            ],
+        ),
+    ];
+    for (case, mac, config, expected) in cases {
+        let mut harness = single_tab_linux_harness();
+        if mac {
+            set_mac_platform(&mut harness);
+        }
+        if let Some(config) = config {
+            harness.view.update(&mut harness.cx, |view, cx| {
+                view.set_chord_fallback(config, cx);
+            });
+        }
+        open_keyboard_settings(&mut harness);
+        let json = harness.a11y_json();
+        for text in expected {
+            assert!(
+                json.contains(&format!("\"{text}\"")),
+                "case={case} missing {text} aria={json}"
+            );
+        }
+        for unbuilt in ["Close pane", "New session", "⌘K", "+K", "⌘D", "+D"] {
+            assert!(!json.contains(unbuilt), "case={case} {unbuilt} aria={json}");
+        }
+    }
 }

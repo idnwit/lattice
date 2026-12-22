@@ -1,15 +1,16 @@
 # Patterns
 
 Screen-level layouts. Each section names its canvas artboard. Behavior lives in `docs/specs/ui/`.
+A chord appears here only for an action the deck builds ([specs/ui/02-input.md](../specs/ui/02-input.md), IN-25).
 
 ## Desktop workspace — artboard "Desktop / Web — Advanced workspace"
 
 ```
-┌ title bar 36: lattice / account · ⌘K search · sync · Add worker ─────────────┐
+┌ title bar 36: lattice / account · search · sync · Add worker ─────────────┐
 │ rail │ worker panel │ tabs 32                                   │ tools tabs │
 │ B1   │ worker card  │ ┌ pane 1.1 ────────┬ pane 1.2 ──────────┐ │ Files Git  │
-│ G2   │ + Session ⌘⇧T│ │ shell            │ agent (TTY/Visual) │ │ Ports      │
-│ MM   │ + Agent ⌘⇧A  │ │                  ├ pane 1.3 ──────────┤ │ Agents     │
+│ G2   │ + Session    │ │ shell            │ agent (TTY/Visual) │ │ Ports      │
+│ MM   │ + Agent      │ │                  ├ pane 1.3 ──────────┤ │ Agents     │
 │ ∗    │ SESSIONS     │ │                  │ logs               │ │            │
 │      │ rows+agents  │ └──────────────────┴────────────────────┘ │            │
 └ status bar 24: worker · link · path › tab › pane · ⇄ ports · ▍ waiting · utf-8 · cols×rows · shell ┘
@@ -17,7 +18,7 @@ Screen-level layouts. Each section names its canvas artboard. Behavior lives in 
 
 - Left: worker rail + worker-scoped panel (`⌘B` hides). Sleeping worker shows "Asleep. Sessions restore when it wakes." + `Wake`.
 - Center: tabs; each tab holds a split tree of panes on one worker. Layouts never span workers.
-- Right: tools (`Files ⌘⇧E`, `Git ⌘⇧G`, `Ports ⌘⇧P`, `Agents`). Fluid: wraps below the center on narrow widths.
+- Right: tools (`Files`, `Git`, `Ports`, `Agents`). Fluid: wraps below the center on narrow widths.
 - Status bar always shows the focused pane's worker, link type, latency, and pending approvals.
 - Failed instance pane ([specs/ui/01-workspace.md](../specs/ui/01-workspace.md)): header error glyph + `instance.failed` meta, body `<App> failed` centered over `bg/0`. The same note layout as a failed create.
   TBD: canvas artboard for a failed instance pane. Does it keep the last screen of the instance, or show only the note?
@@ -29,8 +30,8 @@ One agent, one PTY, several views. Views share one event cursor. The PTY never s
 | View | Trigger | Shape |
 |---|---|---|
 | TTY | default | Raw terminal of the agent CLI |
-| Visual in place | `⌘.` toggles | Pane renders hook events as cards |
-| Zoom | `⌘⇧↵` | Pane fills the center; other panes become live chips in a breadcrumb; `esc` restores |
+| Visual in place | toggle | Pane renders hook events as cards |
+| Zoom | zoom action | Pane fills the center; other panes become live chips in a breadcrumb; `esc` restores |
 | Mirrored to side | dock button | Pane stays TTY; right panel `Agent` tab follows focus (or pinned) in Visual |
 
 - Visual display options: Thinking, Tool output, Inline diffs, Timestamps; density comfortable / compact.
@@ -45,13 +46,13 @@ Right-panel `Agents` tab. Scope segmented: Session / Worker / All. Sections: AGE
 
 - File tree: double-click → tab; drag → split (drop zones show `Split right` / `Below` / `tab`); right-click → context menu.
 - Context menu: Open, Open to the Right, Open Below · OPEN WITH (extensions) · Open in IDE ▸ (VS Code, Cursor, Zed, JetBrains Gateway) · Copy path · Reveal in Files.
-- `+` menu: Terminal `⌥T`, Browser, Agent · <name>, Open file….
+- `+` menu: Terminal, Browser, Agent · <name>, Open file….
 - Terminal link hover: Open in browser tab `↵`, Open browser to the Right, Open browser Below, Copy link. Opening forwards the port if needed.
 - Terminal command `lo <file>` opens a file in a new tab.
 
 ## Extensions — artboard "Extensions"
 
-Viewer header (28px): name · `worker:path` · `Save ⌘S` (editors only) · `<Extension> ▾` switcher.
+Viewer header (28px): name · `worker:path` · `Save` (editors only) · `<Extension> ▾` switcher.
 Built-in: Code editor, Markdown viewer, Image viewer, Audio player (waveform + mel spectrogram), Video player (filmstrip, frame step), Browser. Manager lists INSTALLED (toggle) and AVAILABLE (`Install`).
 
 ## Media input — artboards "Image hover · paste · voice", "Mobile — Attach image · hold to talk"
@@ -59,7 +60,7 @@ Built-in: Code editor, Markdown viewer, Image viewer, Audio player (waveform + m
 - Image file hover: preview card with name, dimensions, size; click opens; Space = fullscreen.
 - Paste into agent TTY: chip `[Image #n] name · size` with P2P upload progress; CLI receives `[Image #n]`.
 - Paste into Visual: attachment thumbnail in composer with remove `×`.
-- Voice: mic in composer, shown only when the agent supports voice input. Desktop `⌥Space`; mobile hold to talk, slide up to lock.
+- Voice: mic in composer, shown only when the agent supports voice input. Desktop mic button; mobile hold to talk, slide up to lock.
 
 ## IDE access — artboard "Open in IDE · SSH access through the tunnel"
 
@@ -91,7 +92,7 @@ Behavior: [specs/ui/10-settings.md](../specs/ui/10-settings.md). Deck Settings (
 
 ```
 ┌ tabs: api-server · Settings ─────────────────────────────────────────────────┐
-│ [search ⌘F] [User | This deck] scope note                    {} TOML ⌘⇧,     │
+│ [search] [User | This deck] scope note                              {} TOML   │
 ├ tree 232 ────────┬ content (max 820) ────────────────────────────────────────┤
 │ Appearance       │ Connectivity   lattice.connectivity · n settings          │
 │ Keyboard         │ Connectivity     │ PATH   rows…                                              │
@@ -102,7 +103,7 @@ Behavior: [specs/ui/10-settings.md](../specs/ui/10-settings.md). Deck Settings (
 └──────────────────┴───────────────────────────────────────────────────────────┘
 ```
 
-- Header bar `bg/1`: search Input (with `⌘F` kbd), scope Segmented control, scope note (`Not synced yet` / `Overrides User on this deck only`), `{}` secondary button.
+- Header bar `bg/1`: search Input, scope Segmented control, scope note (`Not synced yet` / `Overrides User on this deck only`), `{}` secondary button.
 - Tree `bg/1`, rows `row/sm`. Selected node: `bg/3` + 2px `fg/muted` left; the bar turns `accent` only while the tree has keyboard focus. Worker nodes carry their link glyph; app nodes carry an `error` count when a value fails.
 - Content: section `label` heads over Settings rows. Worker pages start with the Read-only notice.
 - No Status block on the deck since D66 (no home relay). The canvas artboards "Settings · Connectivity" and "· states" still draw it (TBD: redraw).
@@ -166,6 +167,7 @@ A disabled control shows why it is disabled as text next to it. The reason is al
 - The reason names the fix when there is one: `Worker asleep. Wake to add a session.`
 - Reason text is the first thing a screen reader reads after the control name (`aria-describedby`).
 - A disabled control with no reason is a bug.
+- Exception: an unbuilt control (IN-25) gives its reason in its accessible label only (components.md › Interaction states).
 
 Examples:
 
