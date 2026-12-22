@@ -159,7 +159,7 @@ pub(crate) fn shell(frame: &ShellFrame, ui: &mut Ui) -> Stateful<Div> {
 
 /// Attaches the shell's key and pointer handlers.
 fn with_shell_input(shell: Stateful<Div>, ui: &mut Ui) -> Stateful<Div> {
-    shell
+    let mut shell = shell
         // Capture runs before every focused handler that matches chords.
         .capture_key_down(ui.cx.listener(|view, event: &KeyDownEvent, window, cx| {
             view.record_held_shift(window.modifiers().shift);
@@ -169,14 +169,24 @@ fn with_shell_input(shell: Stateful<Div>, ui: &mut Ui) -> Stateful<Div> {
         }))
         .on_key_down(ui.cx.listener(|view, event: &KeyDownEvent, window, cx| {
             view.key_down_shell(event, window, cx);
-        }))
-        // Runs after the clicked button's own listener.
-        .on_mouse_up(
-            MouseButton::Left,
-            ui.cx.listener(|view, _: &MouseUpEvent, window, cx| {
-                view.end_abandoned_recording(window, cx);
-            }),
-        )
+        }));
+    // Each runs after the clicked button's own listener. A release that
+    // clicks nothing, inside or outside the window, ends an abandoned edit.
+    for button in [MouseButton::Left, MouseButton::Right, MouseButton::Middle] {
+        shell = shell
+            .on_mouse_up(button, ui.cx.listener(end_abandoned_edit))
+            .on_mouse_up_out(button, ui.cx.listener(end_abandoned_edit));
+    }
+    shell
+}
+
+fn end_abandoned_edit(
+    view: &mut DeckView,
+    _: &MouseUpEvent,
+    window: &mut Window,
+    cx: &mut Context<DeckView>,
+) {
+    view.end_abandoned_recording(window, cx);
 }
 
 fn shell_center(frame: &ShellFrame, ui: &mut Ui) -> gpui::AnyElement {

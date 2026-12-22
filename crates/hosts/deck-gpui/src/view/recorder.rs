@@ -125,26 +125,12 @@ impl DeckView {
             self.cancel_recording(cx);
             return true;
         }
-        if !self.on_recorder(window) {
-            // Focus rests on another button of the page: the edit is over.
-            self.keys.recorder = None;
-            cx.notify();
-            return false;
-        }
-        if recorder.phase != Phase::Recording {
-            let tabbing =
-                key == "tab" && !(modifiers.control || modifiers.alt || modifiers.platform);
-            if tabbing {
-                self.tab_recorder(recorder.phase, modifiers.shift, window, cx);
-                return true;
-            }
-            let on_button = self
-                .inputs
-                .focused_scope(window)
-                .is_some_and(|scope| scope == CANCEL_SCOPE || scope == USE_SCOPE);
-            if plain && on_button && (key == "enter" || key == "space") {
-                return false;
-            }
+        // While `Press keys` shows, every key is recorded, wherever focus is
+        // (SC-6). Under a warning or a refusal line, some keys pass on.
+        if recorder.phase != Phase::Recording
+            && let Some(taken) = self.drive_row_line(recorder.phase, keystroke, window, cx)
+        {
+            return taken;
         }
         if !matches!(recorder.phase, Phase::Warning(_))
             && let Some(chord) = chord_of(keystroke, self.held_keys(cx))
@@ -153,6 +139,35 @@ impl DeckView {
             self.judge_chord(recorder.action, chord, cx);
         }
         true
+    }
+
+    /// Handles a key that drives the buttons under a warning or refusal
+    /// line, and says whether it was taken. `None` leaves it to be recorded.
+    fn drive_row_line(
+        &mut self,
+        phase: Phase,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<bool> {
+        // A key pressed with focus gone from the row ends the edit.
+        if !self.on_recorder(window) {
+            self.keys.recorder = None;
+            cx.notify();
+            return Some(false);
+        }
+        let modifiers = &keystroke.modifiers;
+        let key = keystroke.key.as_str();
+        if key == "tab" && !(modifiers.control || modifiers.alt || modifiers.platform) {
+            self.tab_recorder(phase, modifiers.shift, window, cx);
+            return Some(true);
+        }
+        let on_button = self
+            .inputs
+            .focused_scope(window)
+            .is_some_and(|scope| scope == CANCEL_SCOPE || scope == USE_SCOPE);
+        let presses = !modifiers.modified() && (key == "enter" || key == "space");
+        (presses && on_button).then_some(false)
     }
 
     fn tab_recorder(
