@@ -41,6 +41,10 @@ lattice-workspace.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
 tracing.workspace = true
 
+# Without `font-kit` the macOS backend uses a no-op text system and renders no text.
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit"] }
+
 [dev-dependencies]
 gpui = { version = "=0.3.0", default-features = false, features = ["test-support"] }
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["test-support"] }
