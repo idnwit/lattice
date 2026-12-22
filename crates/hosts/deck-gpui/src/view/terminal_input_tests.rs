@@ -2,7 +2,7 @@ use gpui::MouseButton as GpuiMouseButton;
 use lattice_input_events::{KeyName, MouseAction, MouseButton};
 
 use super::*;
-use crate::view::chord_config::{ChordFallbackConfig, ChordFallbackError, FallbackModifiers};
+use crate::shortcuts::{Action, Chord, OptionKey, Platform, Resolved, Shortcuts};
 
 fn modifiers(shift: bool, control: bool, alt: bool, platform: bool) -> Modifiers {
     Modifiers {
@@ -22,29 +22,19 @@ fn stroke(key: &str, key_char: Option<&str>, modifiers: Modifiers) -> Keystroke 
     }
 }
 
-/// [`chrome_chord`] with no extra keyboard state.
-fn chord(
-    keystroke: &Keystroke,
-    macos: bool,
-    fallback: &ChordFallbackConfig,
-) -> Option<ChromeChord> {
-    chrome_chord(keystroke, macos, fallback, HeldKeys::default())
+/// [`map_terminal_keystroke`] with default bindings and no held keys.
+fn map_key(keystroke: &Keystroke, macos: bool) -> TerminalKeyAction {
+    map_with(keystroke, macos, &Shortcuts::default())
 }
 
-/// [`map_terminal_keystroke`] with no extra keyboard state.
-fn map_key(
-    keystroke: &Keystroke,
-    macos: bool,
-    fallback: &ChordFallbackConfig,
-) -> TerminalKeyAction {
-    map_terminal_keystroke(keystroke, macos, fallback, HeldKeys::default())
+fn map_with(keystroke: &Keystroke, macos: bool, shortcuts: &Shortcuts) -> TerminalKeyAction {
+    map_terminal_keystroke(keystroke, macos, shortcuts, HeldKeys::default())
 }
 
 fn mapped(key: &str, key_char: Option<&str>) -> Option<InputEvent> {
     match map_key(
         &stroke(key, key_char, modifiers(false, false, false, false)),
         false,
-        &ChordFallbackConfig::default(),
     ) {
         TerminalKeyAction::Key(event) => Some(event),
         _ => None,
@@ -138,11 +128,7 @@ fn map_default(
     mods: Modifiers,
     macos: bool,
 ) -> TerminalKeyAction {
-    map_key(
-        &stroke(key, key_char, mods),
-        macos,
-        &ChordFallbackConfig::default(),
-    )
+    map_key(&stroke(key, key_char, mods), macos)
 }
 
 #[test]
@@ -189,268 +175,167 @@ fn modifiers_map_independently_and_super_stays_off_ordinary_keys() {
     );
 }
 
+fn key_event(name: KeyName, shift: bool, ctrl: bool, alt: bool, meta: bool) -> TerminalKeyAction {
+    TerminalKeyAction::Key(InputEvent::Key {
+        name,
+        shift,
+        ctrl,
+        alt,
+        meta,
+    })
+}
+
+fn character(text: &str) -> KeyName {
+    KeyName::Character(text.to_owned())
+}
+
+/// `ctrl+shift+t` as a keystroke.
+fn pressed(text: &str) -> Keystroke {
+    let mut parts: Vec<&str> = text.split('+').collect();
+    let key = parts.pop().expect("a key");
+    let has = |name| parts.contains(&name);
+    let mods = modifiers(has("shift"), has("ctrl"), has("alt"), has("super"));
+    stroke(key, None, mods)
+}
+
+/// Default bindings with stored changes, on Linux.
+fn bound(entries: &[(&str, &str)]) -> Shortcuts {
+    let entries: Vec<(String, String)> = entries
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+        .collect();
+    let (shortcuts, rejected) = Shortcuts::load(&entries, Platform::Other);
+    assert!(rejected.is_empty(), "{rejected:?}");
+    shortcuts
+}
+
 #[test]
-fn finite_chrome_chord_map_is_consumed_per_platform() {
-    let fallback = ChordFallbackConfig::default();
-    let mut cases = vec![
-        ("k", false, true),
-        ("1", false, true),
-        ("b", false, true),
-        (",", false, true),
-        ("t", false, true),
-        ("t", true, true),
-        ("d", false, true),
-        ("d", true, true),
-        ("w", false, true),
-        ("w", true, true),
-        ("enter", true, true),
-        ("enter", false, false),
-        ("a", false, false),
-        ("k", true, false),
-    ];
-    cases.push(("left", false, false));
-    for (key, shift, consumed) in cases {
-        let stroke = stroke(key, None, modifiers(shift, false, false, true));
-        let got = map_key(&stroke, true, &fallback) == TerminalKeyAction::ChromeConsumed;
-        assert_eq!(got, consumed, "case=cmd-{key} shift={shift}");
+fn deck_chords_never_reach_the_terminal_in_9() {
+    for text in [
+        "super+k",
+        "super+w",
+        "super+shift+t",
+        "ctrl+shift+t",
+        "ctrl+shift+b",
+        "ctrl+alt+shift+w",
+        "alt+left",
+    ] {
+        let got = map_key(&pressed(text), false);
+        assert_eq!(got, TerminalKeyAction::ChromeConsumed, "case={text}");
     }
-    let alt_left = stroke("left", None, modifiers(false, false, true, false));
+    // Unbuilt actions have no Linux fallback (SC-1, SC-5).
+    for text in ["ctrl+shift+d", "ctrl+shift+w", "ctrl+b"] {
+        let got = map_key(&pressed(text), false);
+        assert!(matches!(got, TerminalKeyAction::Key(_)), "case={text}");
+    }
+}
+
+#[test]
+fn the_copy_chord_becomes_meta_c_sc_14() {
+    let want = key_event(character("c"), false, false, false, true);
+    assert_eq!(map_key(&pressed("ctrl+shift+c"), false), want, "case=linux");
+    assert_eq!(map_key(&pressed("super+c"), false), want, "case=super");
+    assert_eq!(map_key(&pressed("super+c"), true), want, "case=mac");
+    let rebound = bound(&[("copy", "f5")]);
     assert_eq!(
-        map_key(&alt_left, false, &fallback),
-        TerminalKeyAction::ChromeConsumed
+        map_with(&pressed("f5"), false, &rebound),
+        want,
+        "case=rebound"
     );
-    let ctrl_shift_d = stroke("d", None, modifiers(true, true, false, false));
+}
+
+#[test]
+fn scroll_chords_become_the_default_scroll_keys_sc_15() {
+    let shortcuts = bound(&[
+        ("scroll_page_up", "f5"),
+        ("scroll_page_down", "f6"),
+        ("scroll_top", "f7"),
+        ("scroll_bottom", "f8"),
+    ]);
+    let cases = [
+        ("f5", KeyName::PageUp),
+        ("f6", KeyName::PageDown),
+        ("f7", KeyName::Home),
+        ("f8", KeyName::End),
+    ];
+    for (text, name) in cases {
+        let want = key_event(name, true, false, false, false);
+        assert_eq!(
+            map_with(&pressed(text), false, &shortcuts),
+            want,
+            "case={text}"
+        );
+    }
+    let got = map_key(&pressed("shift+pageup"), false);
+    assert_eq!(got, key_event(KeyName::PageUp, true, false, false, false));
+}
+
+#[test]
+fn the_default_of_a_rebound_terminal_action_does_nothing_sc_16() {
+    let shortcuts = bound(&[("copy", "f5"), ("paste", "f6"), ("scroll_top", "f7")]);
+    for text in [
+        "ctrl+shift+c",
+        "super+c",
+        "ctrl+shift+v",
+        "super+v",
+        "shift+home",
+    ] {
+        let got = map_with(&pressed(text), false, &shortcuts);
+        assert_eq!(got, TerminalKeyAction::ChromeConsumed, "case={text}");
+    }
     assert_eq!(
-        map_key(&ctrl_shift_d, false, &fallback),
-        TerminalKeyAction::ChromeConsumed
+        map_with(&pressed("f6"), false, &shortcuts),
+        TerminalKeyAction::Paste
     );
-    assert!(matches!(
-        map_key(&ctrl_shift_d, true, &fallback),
-        TerminalKeyAction::Key(InputEvent::Key {
-            name: KeyName::Character(_),
-            ctrl: true,
-            shift: true,
-            ..
-        })
-    ));
 }
 
 #[test]
 fn paste_chord_is_platform_specific_and_bare_ctrl_v_passes() {
-    let fallback = ChordFallbackConfig::default();
-    let cmd_v = stroke("v", None, modifiers(false, false, false, true));
-    assert_eq!(map_key(&cmd_v, true, &fallback), TerminalKeyAction::Paste);
-    assert_eq!(map_key(&cmd_v, false, &fallback), TerminalKeyAction::Paste);
-    let ctrl_v = stroke("v", None, modifiers(false, true, false, false));
-    assert!(matches!(
-        map_key(&ctrl_v, false, &fallback),
-        TerminalKeyAction::Key(InputEvent::Key {
-            name: KeyName::Character(_),
-            ctrl: true,
-            ..
-        })
-    ));
-    let ctrl_shift_v = stroke("v", None, modifiers(true, true, false, false));
+    assert_eq!(map_key(&pressed("super+v"), true), TerminalKeyAction::Paste);
     assert_eq!(
-        map_key(&ctrl_shift_v, false, &fallback),
+        map_key(&pressed("super+v"), false),
         TerminalKeyAction::Paste
     );
-    assert!(matches!(
-        map_key(&ctrl_shift_v, true, &fallback),
-        TerminalKeyAction::Key(InputEvent::Key {
-            name: KeyName::Character(_),
-            ctrl: true,
-            shift: true,
-            ..
-        })
-    ));
-    let ctrl_alt_shift_v = stroke("v", None, modifiers(true, true, true, false));
-    assert!(matches!(
-        map_key(&ctrl_alt_shift_v, false, &fallback),
-        TerminalKeyAction::Key(InputEvent::Key {
-            name: KeyName::Character(_),
-            ctrl: true,
-            alt: true,
-            shift: true,
-            ..
-        })
-    ));
+    assert_eq!(
+        map_key(&pressed("ctrl+shift+v"), false),
+        TerminalKeyAction::Paste
+    );
+    for (text, macos) in [
+        ("ctrl+v", false),
+        ("ctrl+shift+v", true),
+        ("ctrl+alt+shift+v", false),
+    ] {
+        let got = map_key(&pressed(text), macos);
+        assert!(matches!(got, TerminalKeyAction::Key(_)), "case={text}");
+    }
+}
+
+/// Option+B as macOS reports it.
+fn option_b(shift: bool) -> Keystroke {
+    let composed = if shift { "ı" } else { "∫" };
+    stroke("b", Some(composed), modifiers(shift, false, true, false))
 }
 
 #[test]
-fn fallback_config_validates_against_bare_ctrl_single_modifiers_and_tier_collisions() {
-    assert_eq!(
-        FallbackModifiers::try_new(false, false, false),
-        Err(ChordFallbackError::EmptyModifiers)
-    );
-    assert_eq!(
-        FallbackModifiers::try_new(true, false, false),
-        Err(ChordFallbackError::BareControlForbidden)
-    );
-    assert_eq!(
-        FallbackModifiers::try_new(false, true, false),
-        Err(ChordFallbackError::SingleModifierForbidden)
-    );
-    assert_eq!(
-        FallbackModifiers::try_new(false, false, true),
-        Err(ChordFallbackError::SingleModifierForbidden)
-    );
-    assert_eq!(
-        ChordFallbackConfig::try_new(FallbackModifiers::CTRL_SHIFT, FallbackModifiers::CTRL_SHIFT),
-        Err(ChordFallbackError::CollidingTiers)
-    );
-    assert_eq!(
-        ChordFallbackConfig::default().with_shifted(FallbackModifiers::CTRL_SHIFT),
-        Err(ChordFallbackError::CollidingTiers)
-    );
-    assert_eq!(
-        ChordFallbackConfig::default().with_unmodified(FallbackModifiers::CTRL_ALT_SHIFT),
-        Err(ChordFallbackError::CollidingTiers)
-    );
-    assert_eq!(
-        ChordFallbackError::EmptyModifiers.code(),
-        "chord_fallback.empty_modifiers"
-    );
-    assert_eq!(
-        ChordFallbackError::BareControlForbidden.code(),
-        "chord_fallback.bare_control_forbidden"
-    );
-    assert_eq!(
-        ChordFallbackError::SingleModifierForbidden.code(),
-        "chord_fallback.single_modifier_forbidden"
-    );
-    assert_eq!(
-        ChordFallbackError::CollidingTiers.code(),
-        "chord_fallback.colliding_tiers"
-    );
-    let defaults = ChordFallbackConfig::default();
-    assert_eq!(defaults.unmodified().label(), "Ctrl+Shift");
-    assert_eq!(defaults.shifted().label(), "Ctrl+Alt+Shift");
-    assert!(defaults.unmodified().ctrl());
-    assert!(!defaults.unmodified().alt());
-    assert!(defaults.unmodified().shift());
-    assert!(defaults.shifted().alt());
+fn option_works_as_alt_by_default_on_macos_sc_18() {
+    let got = map_key(&option_b(false), true);
+    assert_eq!(got, key_event(character("b"), false, false, true, false));
+    let got = map_key(&option_b(true), true);
+    assert_eq!(got, key_event(character("B"), true, false, true, false));
+    let enter = stroke("enter", None, modifiers(false, false, true, false));
+    let got = map_key(&enter, true);
+    assert_eq!(got, key_event(KeyName::Enter, false, false, true, false));
 }
 
 #[test]
-fn default_fallback_chords_are_collision_free_for_unmodified_and_shifted_keys() {
-    let fallback = ChordFallbackConfig::default();
-    let ctrl_shift = modifiers(true, true, false, false);
-    let ctrl_alt_shift = modifiers(true, true, true, false);
-
-    let unmodified_cases = [
-        ("k", Some(ChromeChord::CommandPalette)),
-        ("1", Some(ChromeChord::SelectWorkerSlot(0))),
-        ("9", Some(ChromeChord::SelectWorkerSlot(8))),
-        ("b", Some(ChromeChord::ToggleSidebar)),
-        (",", Some(ChromeChord::Settings)),
-        ("t", Some(ChromeChord::NewTab)),
-        ("d", Some(ChromeChord::SplitRight)),
-        ("w", Some(ChromeChord::ClosePane)),
-        ("enter", None),
-    ];
-    for (key, want) in unmodified_cases {
-        assert_eq!(
-            chord(&stroke(key, None, ctrl_shift), false, &fallback),
-            want,
-            "case=ctrl-shift-{key}"
-        );
-    }
-
-    let shifted_cases = [
-        ("t", Some(ChromeChord::NewSession)),
-        ("d", Some(ChromeChord::SplitDown)),
-        ("w", Some(ChromeChord::ForceKillTab)),
-        ("enter", Some(ChromeChord::ZoomPane)),
-        ("k", None),
-        ("b", None),
-        ("1", None),
-    ];
-    for (key, want) in shifted_cases {
-        assert_eq!(
-            chord(&stroke(key, None, ctrl_alt_shift), false, &fallback),
-            want,
-            "case=ctrl-alt-shift-{key}"
-        );
-    }
-
-    for key in ["c", "d", "t", "w", "z", "v"] {
-        assert_eq!(
-            chord(
-                &stroke(key, None, modifiers(false, true, false, false)),
-                false,
-                &fallback
-            ),
-            None,
-            "case=bare-ctrl-{key}-passes-in20"
-        );
-    }
-    assert_eq!(
-        chord(&stroke("w", None, ctrl_shift), true, &fallback),
-        None,
-        "case=macos-ignores-ctrl-shift-fallback"
-    );
-    assert_eq!(
-        chord(&stroke("w", None, ctrl_alt_shift), true, &fallback),
-        None,
-        "case=macos-ignores-ctrl-alt-shift-fallback"
-    );
-}
-
-#[test]
-fn custom_fallback_config_overrides_default_chords() {
-    let custom =
-        ChordFallbackConfig::try_new(FallbackModifiers::CTRL_ALT, FallbackModifiers::ALT_SHIFT)
-            .expect("distinct two-modifier tiers");
-    let ctrl_alt = modifiers(false, true, true, false);
-    let alt_shift = modifiers(true, false, true, false);
-    let default_unmod = modifiers(true, true, false, false);
-    let default_shifted = modifiers(true, true, true, false);
-
-    assert_eq!(
-        chord(&stroke("w", None, ctrl_alt), false, &custom),
-        Some(ChromeChord::ClosePane)
-    );
-    assert_eq!(
-        chord(&stroke("t", None, ctrl_alt), false, &custom),
-        Some(ChromeChord::NewTab)
-    );
-    assert_eq!(
-        chord(&stroke("d", None, ctrl_alt), false, &custom),
-        Some(ChromeChord::SplitRight)
-    );
-    assert_eq!(
-        chord(&stroke("w", None, alt_shift), false, &custom),
-        Some(ChromeChord::ForceKillTab)
-    );
-    assert_eq!(
-        chord(&stroke("t", None, alt_shift), false, &custom),
-        Some(ChromeChord::NewSession)
-    );
-    assert_eq!(
-        chord(&stroke("d", None, alt_shift), false, &custom),
-        Some(ChromeChord::SplitDown)
-    );
-    assert_eq!(
-        chord(&stroke("enter", None, alt_shift), false, &custom),
-        Some(ChromeChord::ZoomPane)
-    );
-    assert_eq!(
-        chord(&stroke("w", None, default_unmod), false, &custom),
-        None
-    );
-    assert_eq!(
-        chord(&stroke("w", None, default_shifted), false, &custom),
-        None
-    );
-    assert_eq!(
-        chord(
-            &stroke("left", None, modifiers(false, false, true, false)),
-            false,
-            &custom
-        ),
-        Some(ChromeChord::FocusPrevPane)
-    );
+fn option_as_text_sends_the_composed_character_sc_18() {
+    let mut shortcuts = Shortcuts::default();
+    shortcuts.set_option_key(OptionKey::Text);
+    let got = map_with(&option_b(false), true, &shortcuts);
+    assert_eq!(got, key_event(character("∫"), false, false, false, false));
+    // Elsewhere Alt stays Alt.
+    let got = map_with(&option_b(false), false, &shortcuts);
+    assert_eq!(got, key_event(character("∫"), false, false, true, false));
 }
 
 #[test]
@@ -537,27 +422,44 @@ const SHIFT_US: HeldKeys = HeldKeys {
     us_symbols: true,
 };
 
+fn resolve(keystroke: &Keystroke, macos: bool, held: HeldKeys) -> Option<Resolved> {
+    let platform = Platform::from_mac(macos);
+    chord_of(keystroke, held).and_then(|chord| Shortcuts::default().resolve(chord, platform))
+}
+
 #[test]
-fn shifted_symbol_keys_match_their_fallback_chords_in_3() {
+fn shifted_symbol_keys_match_their_chords_in_3() {
     // Linux reports Shift+`,` and Shift+digit as the shifted symbol with the
     // Shift modifier cleared.
-    let fallback = ChordFallbackConfig::default();
     let ctrl = modifiers(false, true, false, false);
     for (key, want) in [
-        ("<", ChromeChord::Settings),
-        ("!", ChromeChord::SelectWorkerSlot(0)),
-        ("@", ChromeChord::SelectWorkerSlot(1)),
-        ("^", ChromeChord::SelectWorkerSlot(5)),
-        ("(", ChromeChord::SelectWorkerSlot(8)),
+        ("<", Resolved::Action(Action::Settings)),
+        ("!", Resolved::Worker(0)),
+        ("@", Resolved::Worker(1)),
+        ("^", Resolved::Worker(5)),
+        ("(", Resolved::Worker(8)),
     ] {
         let symbol = stroke(key, None, ctrl);
-        let got = chrome_chord(&symbol, false, &fallback, SHIFT_US);
-        assert_eq!(got, Some(want), "case={key}");
-        let got = chrome_chord(&symbol, true, &fallback, SHIFT_US);
-        assert_eq!(got, None, "case={key} mac");
-        let got = chrome_chord(&symbol, false, &fallback, HeldKeys::default());
+        assert_eq!(resolve(&symbol, false, SHIFT_US), Some(want), "case={key}");
+        assert_eq!(resolve(&symbol, true, SHIFT_US), None, "case={key} mac");
+        let got = resolve(&symbol, false, HeldKeys::default());
         assert_eq!(got, None, "case={key} no Shift held (IN-20)");
     }
+}
+
+#[test]
+fn a_recorded_symbol_is_the_key_under_shift() {
+    let ctrl = modifiers(false, true, false, false);
+    for (key, want) in [
+        (">", "ctrl+shift+."),
+        ("?", "ctrl+shift+/"),
+        ("_", "ctrl+shift+-"),
+    ] {
+        let got = chord_of(&stroke(key, None, ctrl), SHIFT_US);
+        assert_eq!(got, Chord::parse(want).ok(), "case={key}");
+    }
+    let bare = stroke("shift", None, modifiers(true, false, false, false));
+    assert_eq!(chord_of(&bare, SHIFT_US), None, "case=modifier only");
 }
 
 #[test]
@@ -567,12 +469,11 @@ fn symbols_of_a_non_us_layout_select_no_slot() {
         shift: true,
         us_symbols: false,
     };
-    let fallback = ChordFallbackConfig::default();
     let ctrl = modifiers(false, true, false, false);
-    let got = chrome_chord(&stroke("(", None, ctrl), false, &fallback, held);
+    let got = resolve(&stroke("(", None, ctrl), false, held);
     assert_eq!(got, None, "case=symbol");
-    let got = chrome_chord(&stroke("8", None, ctrl), false, &fallback, held);
-    assert_eq!(got, Some(ChromeChord::SelectWorkerSlot(7)), "case=digit");
+    let got = resolve(&stroke("8", None, ctrl), false, held);
+    assert_eq!(got, Some(Resolved::Worker(7)), "case=digit");
 }
 
 #[test]

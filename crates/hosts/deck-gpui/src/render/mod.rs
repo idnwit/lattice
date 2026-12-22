@@ -34,8 +34,8 @@ use lattice_deck_model::{
 use crate::describe::glyph::{Glyph, GlyphShape, failed_glyph, link_glyph};
 use crate::describe::pane::describe_pane;
 use crate::tokens::{color, focus, layout, radius, row, space, state, typo};
-use crate::view::chord_config::ChordFallbackConfig;
 use crate::view::kill_confirm::KillTabConfirm;
+use crate::view::recorder::KeyboardState;
 use crate::view::{DeckView, Inputs};
 use button::{ButtonVariant, styled_button};
 use chrome::{panel, rail, status_bar, title_bar};
@@ -97,8 +97,8 @@ pub(crate) struct Ui<'a, 'c> {
     pub(crate) settings_section: &'a SettingsSection,
     /// Whether chord labels use macOS glyphs (`IN-24`).
     pub(crate) macos: bool,
-    /// Non-Super fallback chord configuration (`IN-3`).
-    pub(crate) chord_fallback: &'a ChordFallbackConfig,
+    /// Live shortcuts and the recorder of the Keyboard page.
+    pub(crate) keys: &'a KeyboardState,
     /// Pending explicit confirmation for `⌘⇧W` force-kill tab (`WS-19`).
     pub(crate) kill_tab_confirm: Option<&'a KillTabConfirm>,
     /// Active right-click context menu, if any.
@@ -142,8 +142,11 @@ pub(crate) fn shell(frame: &ShellFrame, ui: &mut Ui) -> Stateful<Div> {
         .relative()
         .bg(color::BG_0)
         // Capture runs before every focused handler that matches chords.
-        .capture_key_down(ui.cx.listener(|view, _: &KeyDownEvent, window, _| {
+        .capture_key_down(ui.cx.listener(|view, event: &KeyDownEvent, window, cx| {
             view.record_held_shift(window.modifiers().shift);
+            if view.record_key(&event.keystroke, window, cx) {
+                cx.stop_propagation();
+            }
         }))
         .on_key_down(ui.cx.listener(|view, event: &KeyDownEvent, window, cx| {
             view.key_down_shell(event, window, cx);

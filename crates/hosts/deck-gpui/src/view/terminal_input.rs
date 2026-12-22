@@ -1,33 +1,17 @@
 //! Pure terminal input translation: GPUI keys, pointer positions, and wheel
 //! deltas to canonical `lattice-input-events` v1 payloads.
 //!
-//! Chrome precedence follows `docs/specs/ui/02-input.md`: the terminal paste
-//! chord is read first, then only the finite chrome chord map of IN-1 stays
-//! with the deck; non-chord keys keep their modifiers and bare Ctrl
-//! combinations pass to the terminal (IN-3, IN-9, IN-10, IN-20, IE-52).
+//! Chord precedence follows `docs/specs/ui/02-input.md` and `11-shortcuts.md`:
+//! a bound chord runs its action and never reaches the pane; other keys keep
+//! their modifiers and bare Ctrl combinations pass to the terminal (IN-9,
+//! IN-10, IN-20, IE-52, SC-13 to SC-16).
 
 use gpui::{Keystroke, Modifiers, MouseButton as GpuiMouseButton};
 use lattice_input_events::{InputEvent, KeyName, MouseAction, MouseButton};
 
-use super::chord_config::ChordFallbackConfig;
-
-/// Canonical IN-1 chrome chords.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ChromeChord {
-    CommandPalette,
-    SelectWorkerSlot(usize),
-    ToggleSidebar,
-    Settings,
-    NewTab,
-    NewSession,
-    SplitRight,
-    SplitDown,
-    FocusPrevPane,
-    FocusNextPane,
-    ClosePane,
-    ForceKillTab,
-    ZoomPane,
-}
+use crate::shortcuts::{
+    Action, Chord, Key, Mods, NamedKey, OptionKey, Platform, Resolved, Shortcuts,
+};
 
 /// Keyboard state the keystroke itself does not carry.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -58,7 +42,7 @@ pub(crate) enum TerminalKeyAction {
     Key(InputEvent),
     /// Deck paste chord: read the clipboard and emit `Paste` (IE-52).
     Paste,
-    /// Reserved deck-level chord; never reaches the terminal (IN-9, IN-20).
+    /// A deck chord; never reaches the terminal (IN-9, SC-13).
     ChromeConsumed,
     /// Not a terminal key, such as a bare modifier press.
     Ignored,
@@ -68,161 +52,145 @@ pub(crate) enum TerminalKeyAction {
 pub(crate) fn map_terminal_keystroke(
     keystroke: &Keystroke,
     macos: bool,
-    fallback: &ChordFallbackConfig,
+    shortcuts: &Shortcuts,
     held: HeldKeys,
 ) -> TerminalKeyAction {
-    if is_terminal_paste_chord(keystroke, macos) {
-        return TerminalKeyAction::Paste;
+    let platform = Platform::from_mac(macos);
+    if let Some(resolved) =
+        chord_of(keystroke, held).and_then(|chord| shortcuts.resolve(chord, platform))
+    {
+        return match resolved {
+            Resolved::Action(action) => terminal_action(action),
+            _ => TerminalKeyAction::ChromeConsumed,
+        };
     }
-    if chrome_chord(keystroke, macos, fallback, held).is_some() {
-        return TerminalKeyAction::ChromeConsumed;
-    }
-    let Some(name) = key_name(keystroke) else {
+    let modifiers = &keystroke.modifiers;
+    let Some((name, alt)) = typed_key(keystroke, macos, shortcuts.option_key()) else {
         return TerminalKeyAction::Ignored;
     };
-    let modifiers = &keystroke.modifiers;
     TerminalKeyAction::Key(InputEvent::Key {
         name,
         shift: modifiers.shift,
         ctrl: modifiers.control,
-        alt: modifiers.alt,
+        alt,
         meta: modifiers.platform,
     })
 }
 
-/// Resolves a keystroke to an IN-1 chrome chord, if it matches one.
-///
-/// Platform mapping follows IN-3: Super/Command chords on every platform and
-/// the collision-free configurable fallback modifiers elsewhere (never on macOS).
-pub(crate) fn chrome_chord(
-    keystroke: &Keystroke,
-    macos: bool,
-    fallback: &ChordFallbackConfig,
-    held: HeldKeys,
-) -> Option<ChromeChord> {
-    let key = keystroke.key.to_ascii_lowercase();
-    let modifiers = &keystroke.modifiers;
-    let is_super =
-        modifiers.platform && !modifiers.control && !modifiers.alt && !modifiers.function;
-    if is_super {
-        return if modifiers.shift {
-            shifted_chord(&key)
-        } else {
-            unmodified_chord(&key)
-        };
+/// What a bound action does in a focused terminal (SC-14, SC-15).
+fn terminal_action(action: Action) -> TerminalKeyAction {
+    let scroll = |name| key_event(name, true, false);
+    match action {
+        Action::Paste => TerminalKeyAction::Paste,
+        Action::Copy => key_event(KeyName::Character("c".to_owned()), false, true),
+        Action::ScrollPageUp => scroll(KeyName::PageUp),
+        Action::ScrollPageDown => scroll(KeyName::PageDown),
+        Action::ScrollTop => scroll(KeyName::Home),
+        Action::ScrollBottom => scroll(KeyName::End),
+        _ => TerminalKeyAction::ChromeConsumed,
     }
-    if !macos && let Some(chord) = fallback_chord(&key, modifiers, fallback, held) {
-        return Some(chord);
-    }
-    if modifiers.alt
-        && !modifiers.platform
-        && !modifiers.control
-        && !modifiers.shift
-        && !modifiers.function
-    {
-        return match key.as_str() {
-            "left" | "arrowleft" | "arrow_left" => Some(ChromeChord::FocusPrevPane),
-            "right" | "arrowright" | "arrow_right" => Some(ChromeChord::FocusNextPane),
-            _ => None,
-        };
-    }
-    None
 }
 
-fn fallback_chord(
-    key: &str,
-    modifiers: &Modifiers,
-    fallback: &ChordFallbackConfig,
-    held: HeldKeys,
-) -> Option<ChromeChord> {
-    let mut modifiers = *modifiers;
-    let mut key = key;
-    if held.shift && !modifiers.shift {
-        let base = unshifted_symbol(key).filter(|_| held.us_symbols);
-        // A layout such as AZERTY types digits with Shift.
-        if base.is_some() || key == "," || digit_slot(key).is_some() {
-            key = base.unwrap_or(key);
-            modifiers.shift = true;
+fn key_event(name: KeyName, shift: bool, meta: bool) -> TerminalKeyAction {
+    TerminalKeyAction::Key(InputEvent::Key {
+        name,
+        shift,
+        ctrl: false,
+        alt: false,
+        meta,
+    })
+}
+
+/// The key name `keystroke` types and whether Alt goes with it.
+///
+/// On macOS, Option is Alt or composes text as the user chose (SC-18).
+fn typed_key(keystroke: &Keystroke, macos: bool, option: OptionKey) -> Option<(KeyName, bool)> {
+    let alt = keystroke.modifiers.alt;
+    let name = key_name(keystroke)?;
+    if !macos || !alt {
+        return Some((name, alt));
+    }
+    // Only a printable key composes; named keys keep Option as Alt.
+    let Some(plain) = single_printable(&keystroke.key) else {
+        return Some((name, alt));
+    };
+    match option {
+        OptionKey::Alt => {
+            let plain = if keystroke.modifiers.shift {
+                plain.to_ascii_uppercase()
+            } else {
+                plain
+            };
+            Some((KeyName::Character(plain.to_string()), true))
+        }
+        OptionKey::Text => {
+            let composed = name != KeyName::Character(plain.to_string());
+            Some((name, !composed))
         }
     }
-    if fallback.unmodified().matches(&modifiers) {
-        return unmodified_chord(key);
-    }
-    if fallback.shifted().matches(&modifiers) {
-        return shifted_chord(key);
-    }
-    None
 }
 
-/// The chord key behind a shifted symbol. Linux reports `Shift+,` and
-/// `Shift+1` as `<` and `!` with the Shift modifier cleared (US layout).
-fn unshifted_symbol(key: &str) -> Option<&'static str> {
-    match key {
-        "<" => Some(","),
-        "!" => Some("1"),
-        "@" => Some("2"),
-        "#" => Some("3"),
-        "$" => Some("4"),
-        "%" => Some("5"),
-        "^" => Some("6"),
-        "&" => Some("7"),
-        "*" => Some("8"),
-        "(" => Some("9"),
-        _ => None,
-    }
-}
-
-fn unmodified_chord(key: &str) -> Option<ChromeChord> {
-    match key {
-        "k" => Some(ChromeChord::CommandPalette),
-        "b" => Some(ChromeChord::ToggleSidebar),
-        "t" => Some(ChromeChord::NewTab),
-        "," | "comma" => Some(ChromeChord::Settings),
-        "d" => Some(ChromeChord::SplitRight),
-        "w" => Some(ChromeChord::ClosePane),
-        digit => digit_slot(digit).map(ChromeChord::SelectWorkerSlot),
-    }
-}
-
-fn shifted_chord(key: &str) -> Option<ChromeChord> {
-    match key {
-        "t" => Some(ChromeChord::NewSession),
-        "d" => Some(ChromeChord::SplitDown),
-        "w" => Some(ChromeChord::ForceKillTab),
-        "enter" | "return" => Some(ChromeChord::ZoomPane),
-        _ => None,
-    }
-}
-
-fn digit_slot(key: &str) -> Option<usize> {
-    match key {
-        "1" => Some(0),
-        "2" => Some(1),
-        "3" => Some(2),
-        "4" => Some(3),
-        "5" => Some(4),
-        "6" => Some(5),
-        "7" => Some(6),
-        "8" => Some(7),
-        "9" => Some(8),
-        _ => None,
-    }
-}
-
-/// Platform paste chord: Cmd+V on macOS, Super+V or Ctrl+Shift+V elsewhere.
-///
-/// Bare Ctrl+V on Linux and Windows stays a terminal key per IN-20.
-pub(crate) fn is_terminal_paste_chord(keystroke: &Keystroke, macos: bool) -> bool {
+/// The chord `keystroke` is, with Shift restored for the symbols GPUI on
+/// Linux reports with the modifier cleared.
+pub(crate) fn chord_of(keystroke: &Keystroke, held: HeldKeys) -> Option<Chord> {
     let modifiers = &keystroke.modifiers;
-    if !keystroke.key.eq_ignore_ascii_case("v") || modifiers.alt || modifiers.function {
-        return false;
+    let mut key = chord_key(&keystroke.key)?;
+    if modifiers.function && matches!(key, Key::Char(_)) {
+        return None;
     }
-    if macos {
-        modifiers.platform && !modifiers.control && !modifiers.shift
-    } else {
-        (modifiers.platform && !modifiers.control && !modifiers.shift)
-            || (modifiers.control && modifiers.shift && !modifiers.platform)
+    let mut shift = modifiers.shift;
+    if held.shift
+        && !shift
+        && let Key::Char(symbol) = key
+        && !symbol.is_alphabetic()
+    {
+        shift = true;
+        // Another layout keeps the reported symbol, so no US slot matches.
+        if held.us_symbols {
+            key = Key::Char(unshifted_symbol(symbol).unwrap_or(symbol));
+        }
     }
+    let mods = Mods {
+        ctrl: modifiers.control,
+        alt: modifiers.alt,
+        shift,
+        cmd: modifiers.platform,
+    };
+    Some(Chord { mods, key })
+}
+
+/// The chord key of a GPUI key name; bare modifiers name none.
+fn chord_key(name: &str) -> Option<Key> {
+    let lower: String = name.chars().flat_map(char::to_lowercase).collect();
+    let named = match lower.as_str() {
+        "return" => Some(NamedKey::Enter),
+        "esc" => Some(NamedKey::Escape),
+        "forwarddelete" | "forward_delete" => Some(NamedKey::Delete),
+        "arrowup" | "arrow_up" => Some(NamedKey::Up),
+        "arrowdown" | "arrow_down" => Some(NamedKey::Down),
+        "arrowleft" | "arrow_left" => Some(NamedKey::Left),
+        "arrowright" | "arrow_right" => Some(NamedKey::Right),
+        "page_up" => Some(NamedKey::PageUp),
+        "page_down" => Some(NamedKey::PageDown),
+        _ => None,
+    };
+    if let Some(named) = named {
+        return Some(Key::Named(named));
+    }
+    match lower.as_str() {
+        "comma" => Some(Key::Char(',')),
+        // Stored spellings, never names GPUI reports.
+        "plus" | "1-9" => None,
+        other => Key::from_name(other),
+    }
+}
+
+/// The key a US keyboard types `symbol` with while Shift is held.
+fn unshifted_symbol(symbol: char) -> Option<char> {
+    const SHIFTED: &str = "~!@#$%^&*()_+{}|:\"<>?";
+    const PLAIN: &str = "`1234567890-=[]\\;',./";
+    let index = SHIFTED.chars().position(|shifted| shifted == symbol)?;
+    PLAIN.chars().nth(index)
 }
 
 fn key_name(keystroke: &Keystroke) -> Option<KeyName> {
