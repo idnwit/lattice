@@ -2,9 +2,11 @@ use std::time::Duration;
 
 use lattice_terminal_grid::{Cursor, GridError, Row, Size, Snapshot};
 
+use crate::bounds::MAX_REPLY_BYTES;
 use crate::cell::{Cell, row_from_cells};
 use crate::error::EmulatorError;
 use crate::grid::Grid;
+use crate::keyboard::Keyboard;
 use crate::modes::Modes;
 use crate::scrollback::ScrollbackRing;
 use crate::style::Style;
@@ -18,6 +20,8 @@ pub(crate) struct TerminalState {
     pub(crate) alternate_active: bool,
     pub(crate) style: Style,
     pub(crate) modes: Modes,
+    pub(crate) main_keyboard: Keyboard,
+    pub(crate) alt_keyboard: Keyboard,
     pub(crate) title: String,
     pub(crate) scrollback: ScrollbackRing,
     pub(crate) replies: Vec<u8>,
@@ -52,6 +56,8 @@ impl TerminalState {
             alternate_active: false,
             style: Style::default(),
             modes: Modes::default(),
+            main_keyboard: Keyboard::default(),
+            alt_keyboard: Keyboard::default(),
             title: String::new(),
             scrollback: ScrollbackRing::default(),
             replies: Vec::new(),
@@ -78,6 +84,24 @@ impl TerminalState {
             &mut self.alt
         } else {
             &mut self.main
+        }
+    }
+
+    /// Keyboard protocol state of the active screen.
+    pub(crate) fn keyboard(&self) -> &Keyboard {
+        if self.alternate_active {
+            &self.alt_keyboard
+        } else {
+            &self.main_keyboard
+        }
+    }
+
+    /// Mutable keyboard protocol state of the active screen.
+    pub(crate) fn keyboard_mut(&mut self) -> &mut Keyboard {
+        if self.alternate_active {
+            &mut self.alt_keyboard
+        } else {
+            &mut self.main_keyboard
         }
     }
 
@@ -184,9 +208,12 @@ impl TerminalState {
         Ok(())
     }
 
-    /// Appends reply bytes owed to the program (CPR, DA).
+    /// Appends reply bytes owed to the program (CPR, DA, and other queries).
+    /// A reply that would pass `MAX_REPLY_BYTES` is dropped whole (TE-25).
     pub(crate) fn reply(&mut self, bytes: &[u8]) {
-        self.replies.extend_from_slice(bytes);
+        if self.replies.len().saturating_add(bytes.len()) <= MAX_REPLY_BYTES {
+            self.replies.extend_from_slice(bytes);
+        }
     }
 
     /// Sets the sanitized title from raw OSC bytes.

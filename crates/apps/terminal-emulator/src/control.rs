@@ -1,6 +1,7 @@
 use crate::error::EmulatorError;
 use crate::grid::Grid;
 use crate::modes::Modes;
+use crate::query;
 use crate::state::TerminalState;
 
 /// Executes one C0 or C1 control byte.
@@ -61,11 +62,14 @@ pub(crate) fn escape(
     Ok(())
 }
 
-/// Handles an OSC dispatch, setting the title for OSC 0 and OSC 2.
-pub(crate) fn osc(term: &mut TerminalState, params: &[&[u8]]) {
+/// Handles an OSC dispatch: titles for OSC 0 and 2, color queries for 10 to 12.
+pub(crate) fn osc(term: &mut TerminalState, params: &[&[u8]], bell_terminated: bool) {
     let Some(first) = params.first() else {
         return;
     };
+    if let [number, b"?"] = params {
+        query::report_color(term, number, bell_terminated);
+    }
     if *first != b"0" && *first != b"2" {
         return;
     }
@@ -87,6 +91,8 @@ fn full_reset(term: &mut TerminalState) {
     term.alternate_active = false;
     term.style = Default::default();
     term.modes = Modes::default();
+    term.main_keyboard = Default::default();
+    term.alt_keyboard = Default::default();
     term.last_printed = None;
     term.sync_update_open = false;
     term.sync_hold_deadline = None;

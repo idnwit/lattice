@@ -69,6 +69,14 @@ impl Modifiers {
         extra
     }
 
+    /// Keyboard protocol modifier bits: meta is the protocol's `super` bit.
+    pub(crate) fn kitty_extra(self) -> u8 {
+        u8::from(self.shift)
+            | u8::from(self.alt) << 1
+            | u8::from(self.ctrl) << 2
+            | u8::from(self.meta) << 3
+    }
+
     pub(crate) fn mouse_bits(self) -> u32 {
         let mut bits = 0_u32;
         if self.shift {

@@ -71,9 +71,9 @@ impl vte::Perform for Performer<'_> {
         }
     }
 
-    fn osc_dispatch(&mut self, params: &[&[u8]], _bell_terminated: bool) {
+    fn osc_dispatch(&mut self, params: &[&[u8]], bell_terminated: bool) {
         if self.error.is_none() {
-            control::osc(self.term, params);
+            control::osc(self.term, params, bell_terminated);
         }
     }
 

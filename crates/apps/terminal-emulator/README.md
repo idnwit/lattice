@@ -3,6 +3,9 @@
 Pure, deterministic terminal emulator for the built-in terminal app. It turns
 PTY output bytes into canonical `GridScreen` snapshots and patches, keeps a
 bounded scrollback ring, and encodes semantic key, paste, and mouse intents.
+It answers terminal queries (modes, identity, size, colors) and supports the
+disambiguate flag of the kitty keyboard protocol, per
+`docs/specs/apps/01-terminal-emulation.md`.
 It owns no process, PTY, I/O, clock, thread, randomness, or synchronized state.
 
 ## Quick start

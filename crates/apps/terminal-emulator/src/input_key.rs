@@ -2,18 +2,67 @@ use lattice_input_events::KeyName;
 
 use crate::error::EmulatorError;
 use crate::input::{KeyAction, KeyRequest, Modifiers};
+use crate::keyboard::KeyFlags;
 use crate::modes::Modes;
 
-pub(crate) fn encode_key(modes: &Modes, request: &KeyRequest) -> Result<Vec<u8>, EmulatorError> {
+pub(crate) fn encode_key(
+    modes: &Modes,
+    flags: KeyFlags,
+    request: &KeyRequest,
+) -> Result<Vec<u8>, EmulatorError> {
     if let KeyName::Character(text) = request.name() {
         single_scalar(text)?;
     }
     match request.action() {
         KeyAction::Release => Ok(Vec::new()),
         KeyAction::Press | KeyAction::Repeat => {
-            encode_press(modes, request.name(), request.modifiers())
+            match escape_code_key(flags, request.name(), request.modifiers())? {
+                Some(bytes) => Ok(bytes),
+                None => encode_press(modes, request.name(), request.modifiers()),
+            }
         }
     }
+}
+
+/// `CSI code ; mods` form of a key under the keyboard protocol, or `None` when
+/// the key keeps its legacy bytes (TE-15 to TE-22, TE-27).
+fn escape_code_key(
+    flags: KeyFlags,
+    name: &KeyName,
+    modifiers: Modifiers,
+) -> Result<Option<Vec<u8>>, EmulatorError> {
+    if flags.is_empty() {
+        return Ok(None);
+    }
+    let chorded = modifiers.ctrl() || modifiers.alt_or_meta();
+    let modified = chorded || modifiers.shift();
+    let (code, last) = match name {
+        KeyName::Character(text) if chorded => {
+            let scalar = single_scalar(text)?;
+            let code = u32::from(scalar.to_lowercase().next().unwrap_or(scalar));
+            (code, b'u')
+        }
+        KeyName::Escape => (27, b'u'),
+        KeyName::Enter if modified => (13, b'u'),
+        KeyName::Tab if modified => (9, b'u'),
+        KeyName::Backspace if modified => (127, b'u'),
+        // `CSI 1 ; mods R` would read as a cursor position report.
+        KeyName::F3 if modified => (13, b'~'),
+        _ => return Ok(None),
+    };
+    Ok(Some(protocol_sequence(code, modifiers, last)))
+}
+
+fn protocol_sequence(code: u32, modifiers: Modifiers, last: u8) -> Vec<u8> {
+    let extra = modifiers.kitty_extra();
+    let mut out = b"\x1b[".to_vec();
+    push_decimal(&mut out, code);
+    if extra != 0 {
+        out.push(b';');
+        push_decimal(&mut out, u32::from(extra).saturating_add(1));
+    }
+    out.push(last);
+    out
 }
 
 fn encode_press(
@@ -82,8 +131,11 @@ fn control_byte(scalar: char) -> Option<u8> {
     match byte {
         b'@'..=b'_' => Some(byte & 0x1f),
         b'a'..=b'z' => Some(byte.saturating_sub(b'a').saturating_add(1)),
-        b' ' => Some(0),
-        b'?' => Some(0x7f),
+        b' ' | b'2' => Some(0),
+        // Ctrl+3 to Ctrl+7 are ESC to US (TE-24).
+        b'3'..=b'7' => Some(byte.saturating_sub(b'3').saturating_add(0x1b)),
+        b'/' => Some(0x1f),
+        b'?' | b'8' => Some(0x7f),
         _ => None,
     }
 }

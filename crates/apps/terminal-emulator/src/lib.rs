@@ -14,15 +14,19 @@ mod input;
 mod input_key;
 mod input_mouse;
 mod input_paste;
+mod keyboard;
 mod modes;
 mod perform;
 mod publication;
+mod query;
 mod scrollback;
 mod state;
 mod style;
 mod title;
 
-pub use bounds::{MAX_SCROLLBACK_PAGE, MAX_SCROLLBACK_ROWS, MAX_TITLE_BYTES};
+pub use bounds::{
+    MAX_KEYBOARD_STACK, MAX_REPLY_BYTES, MAX_SCROLLBACK_PAGE, MAX_SCROLLBACK_ROWS, MAX_TITLE_BYTES,
+};
 pub use emulator::Emulator;
 pub use error::EmulatorError;
 pub use input::{KeyAction, KeyRequest, Modifiers, MouseRequest};
