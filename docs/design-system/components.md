@@ -21,7 +21,7 @@ Token names refer to [tokens.md](tokens.md).
 
 OpenMono Nerd 11px, `bg/2`, 1px `line/strong` border with 2px bottom, `r/3`, padding 1×6px.
 
-A chord label names the binding that works on the running platform ([specs/ui/02-input.md](../specs/ui/02-input.md), IN-24): macOS glyphs (`⌘T`) on macOS, the configured fallback (`Ctrl+Shift+T`) elsewhere. A list of several chords separates them with ` · `. Chords written elsewhere in this file use the macOS form.
+A chord label names the live binding on the running platform ([specs/ui/02-input.md](../specs/ui/02-input.md), IN-24): macOS glyphs (`⌘T`) on macOS, words (`Ctrl+Shift+T`) elsewhere. A list of several chords separates them with ` · `. Chords written elsewhere in this file use the macOS form.
 
 ## Input
 
@@ -212,6 +212,20 @@ States:
 | modified | 2px left bar in `fg/muted` + `mono/meta` text `modified · default <value>` in `fg/muted`. No dot, no state hue: the text carries the meaning. Reset `↺` (icon button, `aria-label="Reset"`) beside the control |
 | error | Control border `error`. Under it: `error` square glyph + code (`mono/meta`, `error`) + message (`fg`). The stored value stays in effect |
 | read-only | Value in a box with a 1px dashed `line/strong` border on `bg/0`, `lock` icon, mono `fg/term`. No focus ring, `aria-readonly="true"` |
+
+## Shortcut row
+
+One row of the Keyboard page ([specs/ui/11-shortcuts.md](../specs/ui/11-shortcuts.md)): action name, chord chip, buttons. Min height `row/key`, bottom `line/subtle`. Rows sit in a `bg/1` card with 1px `line/strong`, `r/6`, one card per group under its `label`.
+
+| Part | Shape |
+|---|---|
+| Action name | `body`, `fg` |
+| Chord chip | Key / chord with `fg` text. While recording, warning, or refused: `accent` text and border |
+| Hint | `mono/meta`, `fg/dim`: `changed`, or what the Option key does |
+| Buttons | `Reset` (ghost, only when not default), `Change` (secondary) |
+| Warning line | `waiting` bar + text in `state/waiting`, then `Cancel` (ghost) and `Use anyway` (secondary) |
+| Refused line | `error` square + text in `state/error`, then `Cancel` (ghost) |
+| Not saved line | `error` square + text in `state/error`, above the cards |
 
 ## Read-only notice
 
