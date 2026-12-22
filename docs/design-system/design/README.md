@@ -17,7 +17,7 @@ Per [`.rules/design-change.md`](../../../.rules/design-change.md), UI/UX changes
 
 | Page | Covers |
 |---|---|
-| [workspace.html](pages/workspace.html) | Desktop shell, cyan brand mark, disabled search entry and `∗` (unbuilt, IN-25), worker card (stats widget), projects/sessions, bottom `Worker settings`, 1-col rail collapse (`⌘B`), tabs + `+` + `▦n`, focused pane, tools panel, status bar, tab context menu (`Rename`, `Close`, `Force kill`) and the `Force kill tab` dialog (`⌘⇧W`) |
+| [workspace.html](pages/workspace.html) | Desktop shell, cyan brand mark, disabled search entry and `∗` (unbuilt, IN-25), worker card (stats widget), projects/sessions, bottom `Worker settings`, 1-col rail collapse (`⌘B`), tabs + `+` + `▦n`, focused pane, terminal selection fill, new-lines button and clipboard notice (`specs/ui/12-terminal-overlays.md`), tools panel, status bar, tab context menu (`Rename`, `Close`, `Force kill`) and the `Force kill tab` dialog (`⌘⇧W`) |
 | [add-worker.html](pages/add-worker.html) | Empty state + Add worker paste dialog (`bg/1`, top-aligned `Add` button, `scrim` backdrop) |
 | [app-picker.html](pages/app-picker.html) | Open app picker (`↑↓` / `Enter` / `Esc`) and Tab / Session utility context menus |
 | [settings.html](pages/settings.html) | Deck Settings tab (`⌘,` / rail `⚙`), deck-only tree (`Appearance`, `Keyboard`, `Apps ▾`), editable Keyboard page (idle, changed, recording, warning, refused, not saved; IN-24), `no-content` empty state |

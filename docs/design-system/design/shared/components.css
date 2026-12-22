@@ -195,6 +195,22 @@ textarea.input { height: auto; min-height: 84px; padding: 8px 10px; resize: vert
   overflow: auto; white-space: pre-wrap;
 }
 
+/* Terminal selection fill and overlays (specs/ui/12-terminal-overlays.md) */
+.term-sel { background: var(--accBorder); }
+.term-overlays {
+  position: absolute; right: 16px; bottom: 16px;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+}
+.term-box {
+  height: 32px; padding: 0 12px; display: flex; align-items: center; gap: 8px;
+  background: var(--bg2); border: 1px solid var(--line2); border-radius: var(--r-3);
+  font-family: var(--sans); font-size: 13px; color: var(--fg);
+}
+button.term-box { cursor: pointer; }
+button.term-box:hover { background: var(--bg3); }
+button.term-box:active { background: var(--bg4); }
+.term-notice { pointer-events: none; }
+
 /* Right tools panel (300px) */
 .d-right {
   width: var(--right-w); flex: none; display: flex; flex-direction: column;

@@ -36,6 +36,11 @@ flowchart LR
 - EF-10: Continuous read access would expose every copied item, so any future read is one-shot and explicit.
 - EF-11: Apps must not copy machine credentials or service tokens to the clipboard beyond explicit user intent.
 - EF-30: The deck host drops a `write_clipboard` call from an instance whose placement is not focused.
+- EF-31: A placement is focused only while it is the focused pane of the active tab, its worker is active, and the deck window is active.
+- EF-32: A viewer with no placement, such as a tool panel, cannot write the clipboard.
+- EF-33: A dropped write changes nothing and is not retried when focus returns.
+
+The window condition keeps a program from replacing the clipboard while the user works in another application.
 
 ## Notifications
 - EF-12: Notifications are device-local effects, not synchronized state.

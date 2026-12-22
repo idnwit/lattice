@@ -139,6 +139,7 @@ Rules:
 - Done text stays for 2 seconds, then the label reverts to the default (`Copy`, `Push`). Failed text does not auto-clear: it stays until the next action on that control.
 - Screen readers: the result text sits in a live region (`aria-live="polite"` for done, `assertive` for failed).
 - Never a toast for an action's own result. A toast is only for an event the user did not start.
+- One exception: the terminal clipboard notice (components.md › Terminal overlays). A terminal has no control line, and programs copy too.
 
 Examples (proposed copy; codes come from specs):
 

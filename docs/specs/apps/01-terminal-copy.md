@@ -56,7 +56,7 @@ sequenceDiagram
 - TV-36: The first state a viewer loads sets its baseline, and only a later increase of `clipboard_seq` starts a query.
 - TV-57: The first state after a resubscribe sets a new baseline, so a write made during a disconnect is not applied.
 - TV-38: The host confirms every clipboard write with the notice of [../ui/12-terminal-overlays.md](../ui/12-terminal-overlays.md).
-- TV-37: The deck host drops a `write_clipboard` effect from an instance whose placement is not focused.
+- TV-37: A user or program write from an unfocused terminal is dropped per EF-30 and EF-31 of [../app_sdk/08-effects.md](../app_sdk/08-effects.md).
 
 ## Constants
 
