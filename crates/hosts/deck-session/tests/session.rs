@@ -15,23 +15,24 @@ use bytes::Bytes;
 use common::{
     Deck, FIXTURE_PROJECT, IID, Task, demo_session, directory, empty_projects, empty_workspace,
     iid, memory_pair, notice_of, object, placement_content, poll_tasks, press, projects, record,
-    replicated_demo_session, run_until, shown_count, workspace,
+    replicated_demo_session, run_until, shown_count, submit, workspace,
 };
 use lattice_deck_model::{
     LinkState, NoticeKind, PlacementContent, ProjectTree, ProjectTreeRow, WorkerConfig, WorkerId,
 };
 use lattice_deck_session::{
-    DECK_INTENT_QUEUE_LEN, INTENT_APP_ERROR, INTENT_QUEUE_FULL, INTENT_RESET, InputOutcome,
+    DECK_INTENT_PENDING_BYTES, DECK_INTENT_PENDING_LEN, INTENT_APP_ERROR, INTENT_QUEUE_FULL,
+    INTENT_RESET, InputOutcome,
 };
-use lattice_demo_common::KEY_INCREMENT;
+use lattice_demo_common::{KEY_INCREMENT, KEY_NOTE_INPUT};
 use lattice_demo_package::{APP_ID, demo_registry};
 use lattice_reliable_contract::CloseReason;
 use lattice_reliable_memory::{MemoryConn, MemoryRecvStream, MemorySendStream};
-use lattice_rpc::{Incoming, MethodRouter, RpcConn, RpcError};
+use lattice_rpc::{Channel, INTENT_CHANNEL_ID, Incoming, MethodRouter, RpcConn, RpcError};
 use lattice_sync_channel::OwnerRouter;
 use lattice_sync_owner::{Owner, StreamSpec};
 use lattice_sync_state::{Batch, DeltaOp, Node, Op, Path};
-use lattice_wasm_runtime::{IntentResult, encode_intent_result};
+use lattice_wasm_runtime::{IntentFrame, IntentReply, IntentResult, encode_intent_result};
 use lattice_workspace::{
     INSTANCES_STREAM, PROJECTS_STREAM, WORKSPACE_STREAM, instance_state_stream_name,
     instances_registry_v1, projects_registry_v1, workspace_registry_v1,
@@ -108,6 +109,8 @@ struct Worker {
     incoming_tx: mpsc::Sender<Incoming<MemorySendStream, MemoryRecvStream>>,
     incoming: mpsc::Receiver<Incoming<MemorySendStream, MemoryRecvStream>>,
     calls: mpsc::Receiver<(String, Reply)>,
+    /// Where intent channel frames join the one-shot calls.
+    calls_tx: mpsc::Sender<(String, Reply)>,
     routed_outputs: usize,
     tasks: Vec<Task>,
 }
@@ -126,8 +129,9 @@ impl Worker {
         let owner = platform_owner(initial_directory, initial_workspace, initial_projects);
         let (calls_tx, calls) = mpsc::channel(64);
         let mut methods = MethodRouter::new();
+        let one_shot = calls_tx.clone();
         methods.register_unary_prefix("app", move |method: String, _payload: Bytes| {
-            let calls_tx = calls_tx.clone();
+            let calls_tx = one_shot.clone();
             async move {
                 let (reply, answer) = oneshot::channel();
                 calls_tx.send((method.clone(), reply)).await.expect("calls");
@@ -145,6 +149,7 @@ impl Worker {
             incoming_tx,
             incoming,
             calls,
+            calls_tx,
             routed_outputs: 0,
             tasks: Vec::new(),
         };
@@ -173,6 +178,10 @@ impl Worker {
                     self.tasks.push(Box::pin(async move {
                         drop(methods.dispatch(call).await);
                     }));
+                }
+                Incoming::Channel(channel) if channel.channel_id() == INTENT_CHANNEL_ID => {
+                    self.tasks
+                        .push(Box::pin(serve_intents(channel, self.calls_tx.clone())));
                 }
                 Incoming::Channel(channel) => {
                     let driver = self
@@ -241,6 +250,36 @@ impl Worker {
             )
             .expect("state commit");
     }
+}
+
+/// Serves an intent channel like the calls: each frame joins `calls`, and
+/// replies leave in frame order.
+async fn serve_intents(
+    channel: Channel<MemorySendStream, MemoryRecvStream>,
+    calls: mpsc::Sender<(String, Reply)>,
+) {
+    let (mut writer, mut reader) = channel.split();
+    let (answers, mut pending) = mpsc::channel(64);
+    let read = async move {
+        while let Ok(Some(frame)) = reader.read_postcard::<IntentFrame>().await {
+            let (reply, answer) = oneshot::channel();
+            answers.send(answer).await.expect("answers");
+            let call = (frame.method().to_owned(), reply);
+            calls.send(call).await.expect("calls");
+        }
+    };
+    let write = async move {
+        while let Some(answer) = pending.recv().await {
+            let reply = match answer.await {
+                Ok(Some(result)) => IntentReply::Served(encode_intent_result(&result)),
+                _ => IntentReply::Unserved,
+            };
+            if writer.write_postcard(&reply).await.is_err() {
+                return;
+            }
+        }
+    };
+    tokio::join!(read, write);
 }
 
 struct World {
@@ -547,28 +586,18 @@ fn unknown_app_shows_the_unavailable_placeholder() {
 }
 
 #[test]
-fn queue_overflow_is_refused_with_a_notice() {
+fn the_pending_bound_is_refused_with_a_notice_wh_47_wh_48() {
     let mut world = World::running();
     world.shown("Count: 0");
-    let first = world.deck.input(press(KEY_INCREMENT)).expect("first");
-    assert_eq!(
-        first,
-        InputOutcome::Viewer {
-            queued: 1,
-            refused: 0
-        },
-        "case=first"
-    );
-    let _in_flight = world.next_call();
-    for n in 0..DECK_INTENT_QUEUE_LEN {
-        let got = world.deck.input(press(KEY_INCREMENT)).expect("queued");
+    for n in 0..DECK_INTENT_PENDING_LEN {
+        let got = world.deck.input(press(KEY_INCREMENT)).expect("sent");
         assert_eq!(
             got,
             InputOutcome::Viewer {
                 queued: 1,
                 refused: 0
             },
-            "case=queued-{n}"
+            "case=sent-{n}"
         );
     }
     let over = world.deck.input(press(KEY_INCREMENT)).expect("handled");
@@ -588,13 +617,36 @@ fn queue_overflow_is_refused_with_a_notice() {
         }
     );
     assert_eq!(notice.labels(), ["increment"], "case=label");
-    world.settle();
-    assert!(world.worker.calls.try_recv().is_err(), "case=one-in-flight");
     let absent = world
         .deck
         .input(press("demo.no-such-key"))
         .expect_err("absent key");
     assert_eq!(absent.code(), "deck.input_absent_target", "case=route-code");
+}
+
+#[test]
+fn large_intents_meet_the_byte_bound_before_the_count_bound_wh_47() {
+    let mut world = World::running();
+    world.shown("Count: 0");
+    let text = "x".repeat(1_000);
+    let mut sent = 0;
+    while world
+        .deck
+        .input(submit(KEY_NOTE_INPUT, &text))
+        .expect("handled")
+        == (InputOutcome::Viewer {
+            queued: 1,
+            refused: 0,
+        })
+    {
+        sent += 1;
+        assert!(sent < DECK_INTENT_PENDING_LEN, "case=count-bound-first");
+    }
+    assert!(sent * text.len() <= DECK_INTENT_PENDING_BYTES, "case=under");
+    assert!(
+        (sent + 1) * (text.len() + 100) > DECK_INTENT_PENDING_BYTES,
+        "case=not-early sent={sent}"
+    );
 }
 
 #[test]
@@ -686,17 +738,21 @@ fn closed_state_link_of_a_live_instance_resubscribes() {
 }
 
 #[test]
-fn detached_waiting_intents_are_never_sent() {
+fn intents_leave_without_waiting_and_unanswered_ones_are_reset_on_rebind_wh_46() {
     let mut world = World::running();
     world.shown("Count: 0");
     for _ in 0..3 {
         world.deck.input(press(KEY_INCREMENT)).expect("press");
     }
-    let (_, in_flight) = world.next_call();
-    world.worker.set_directory(directory(&[]));
-    world.until("detached", |world| !world.deck.is_attached(&iid()));
-    drop(in_flight.send(Some(IntentResult::Ok)));
+    // Every intent arrives while none is answered.
+    let held: Vec<_> = (0..3).map(|_| world.next_call()).collect();
+    assert!(notice_of(&world.deck).is_none(), "case=no-notice");
+    world.rebind();
+    // RC-10, WH-112: each unanswered intent is reported, none is sent again.
+    let notice = notice_of(&world.deck).expect("notice");
+    assert_eq!(notice.kind(), NoticeKind::Refused { code: INTENT_RESET });
+    assert_eq!(notice.count(), 3, "case=all-reported");
+    drop(held);
     world.settle();
-    // WH-50: the two waiting intents died with the attachment.
-    assert!(world.worker.calls.try_recv().is_err(), "case=never-sent");
+    assert!(world.worker.calls.try_recv().is_err(), "case=never-resent");
 }

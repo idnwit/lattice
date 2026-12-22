@@ -35,9 +35,9 @@ pub enum InputOutcome {
     Chrome,
     /// The viewer handled the input.
     Viewer {
-        /// Intents queued for sending in viewer action order.
+        /// Intents sent on the instance's channel in viewer action order.
         queued: usize,
-        /// Intents refused at a full queue (WH-48); each has a notice.
+        /// Intents refused at a pending bound (WH-48); each has a notice.
         refused: usize,
     },
 }

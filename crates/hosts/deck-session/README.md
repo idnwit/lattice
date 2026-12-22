@@ -4,7 +4,7 @@ Deck binding of one worker connection. A `DeckSession` owns the
 `/instances`, `/workspace`, and `/projects` replicas, one
 `lattice-deck-bridge::DeckBridge` per attached instance with its
 `/instances/<iid>/state` replica link, the viewer package fetches and
-compiles of this connection, and one intent queue per instance. The host
+compiles of this connection, and the pending intents of each instance. The host
 owns the deck-wide `lattice-deck-model::DeckModel` and `ViewerPackages`;
 the session borrows both through every `input`, `pump`, and `rebind` call,
 so they survive connections and serve simultaneous workers. The
@@ -12,7 +12,7 @@ crate is the whole deck role of the `pkg` methods;
 `lattice-package-service` is the worker role.
 
 The session is a synchronous single owner for the UI thread. It performs no
-I/O itself: every sync channel driver and every intent call is a `DeckTask`
+I/O itself: every sync and intent channel driver and every call is a `DeckTask`
 future the caller runs on the executor of its choice. Bounded queues and
 one-shot replies are the only way back.
 
@@ -49,7 +49,7 @@ one-shot replies are the only way back.
   fetches no cached package again (PP-65).
 - `rebind(rpc, &mut model)` rebuilds the binding on the next connection to
   the same worker (`docs/specs/ui/06-reconnect.md`): it drops the old
-  connection's unstarted tasks, fetches, and waiting intents (RC-10,
+  connection's unstarted tasks, fetches, and intent channels (RC-10, unanswered intents
   reported as `intent.reset`), offers the embedded packages again, and
   reopens `/instances`, `/workspace`, `/projects`, and every state
   subscription with the retained replicas, so each resumes from its
@@ -62,14 +62,14 @@ one-shot replies are the only way back.
   (`DeckModel::shell_frame`). Workspace placements and directory records
   decide which instances get a viewer (`DeckModel::needs_viewer`).
 - `input(&mut model, ShellInput)` routes through the model. Viewer input
-  reaches the bridge, and its intents enter the instance queue. Refusals are
+  reaches the bridge, and its intents are written to the instance's intent channel. Refusals are
   recorded as the instance's not-delivered notice.
 - `pump(&mut model, &mut viewers) -> bool` is synchronous and nonblocking:
   it applies directory, workspace, and projects changes, feeds state frames
   to bridges, delivers finished 1.1.0 query results before rendering, renders
   moved committed state into the model, reports finished calls and package
   jobs, retries terminally failed platform replicas within a bounded budget
-  (SP-115), and starts the next queued call, pending viewer query, fetch,
+  (SP-115), reports finished intents, and starts the pending viewer query, fetch,
   and compile. One pending viewer query at a time is sent as
   `app.<app-id>.<iid>.<method>`; its response bytes, or `None` on reset or
   failure, return through the viewer's `query-result` (WH-67, WH-68).
@@ -81,8 +81,7 @@ one-shot replies are the only way back.
   `session_rename`, `session_kill`, `tab_create`, `tab_rename`, `tab_close`,
   `placement_attach`, `placement_detach`, `instance_create`, and
   `instance_close` start their canonically encoded call (WSR-1, PJR-1, IR-1)
-  and hand back a `CallReceiver` plus a `DeckTask`, exactly like the intent
-  plumbing. Package inventory and transfer keep their specialized call plumbing.
+  and hand back a `CallReceiver` plus a `DeckTask`. Package inventory and transfer keep their specialized call plumbing.
   `DeckSession::start_project_create`, `start_project_rename`,
   `start_project_remove`, `start_session_create`, `start_session_rename`,
   `start_session_kill`, `start_tab_rename`, and `start_tab_close` start the
@@ -220,13 +219,14 @@ where
 | Same, package missing | Show no content; fetch it through `pkg.get`, one at a time and once per connection, then attach | PP-49, PP-62, PP-66, PP-67 |
 | Fetched package of another app, cache full, or `DECK_MAX_CACHED_PACKAGES` missing packages already tracked | Unavailable placeholder; nothing is cached or fetched | PP-70, PP-72, PP-77 |
 | Fetch fails, times out at `PKG_FETCH_DEADLINE`, or the bytes fail PKR-12 | Unavailable placeholder until the next connection; nothing is cached | PP-48, PP-64, PP-68, PP-69 |
-| Extension-only instance stops being live or loses its points | Drop bridge, link, and waiting intents | ID-17 |
+| Extension-only instance stops being live or loses its points | Drop bridge, link, and unwritten intents | ID-17 |
 | State moved or `RenderEnv` changed | Render with the deck-local `RenderEnv` | WR-59, FC-9, FC-10 |
 | Package id malformed, manifest app differs, app schema unknown, or viewer does not compile | Mark the placement unavailable | PP-48, PP-59..61 |
 | Committed state but no ready viewer: `load` or `render` failed, or the trap budget is spent | Show the unavailable placeholder until an accepted or incompatible tree | WR-49, WR-51, WR-58 |
-| Instance leaves `/instances` | Drop bridge, link, and waiting intents | WS-47, WH-50 |
-| Viewer emits intents | Queue FIFO, one call in flight | WR-47, WH-46 |
-| Queue already holds `DECK_INTENT_QUEUE_LEN` | Refuse with `intent.queue_full` | WH-47, WH-48 |
+| Instance leaves `/instances` | Drop bridge, link, and unwritten intents | WS-47, WH-50 |
+| Viewer emits intents | Write each at once on the instance's intent channel, opened at the first one | WR-47, WH-46, WH-104 |
+| Unanswered intents would pass `DECK_INTENT_PENDING_LEN` or `DECK_INTENT_PENDING_BYTES` | Refuse with `intent.queue_full` | WH-47, WH-48 |
+| Intent channel ends | Report every unanswered intent as `intent.reset`; the next opens a new channel | WH-111..113 |
 | `IntentResult::ok` | Nothing shown changes; the delta renders when it arrives | WH-44, WH-45 |
 | `IntentResult::error` | Notice `intent.app_error` | FB-24 |
 | Reset, transport failure, or malformed answer | Notice `intent.reset` | FB-24 |

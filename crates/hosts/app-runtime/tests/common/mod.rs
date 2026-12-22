@@ -33,7 +33,7 @@ use lattice_input_events::InputEvent;
 use lattice_link_contract::NodeId;
 use lattice_package_cache::{PackageCache, PackageStore};
 use lattice_reliable_memory::{MemoryConn, MemoryRecvStream, MemorySendStream, conn_pair};
-use lattice_rpc::{Incoming, MethodRouter, RpcConn};
+use lattice_rpc::{INTENT_CHANNEL_ID, Incoming, MethodRouter, RpcConn};
 use lattice_sync_state::{Node, ObjectNode, Registry};
 use lattice_view_tree::Widget;
 use lattice_wasm_engine::{EngineLimits, WasmEngine};
@@ -226,6 +226,12 @@ impl<S: PackageStore + 'static> Worker<S> {
                     self.tasks.push(Box::pin(async move {
                         // A failed dispatch resets that call only.
                         drop(methods.dispatch(call).await);
+                    }));
+                }
+                Incoming::Channel(channel) if channel.channel_id() == INTENT_CHANNEL_ID => {
+                    let served = self.runtime.accept_intents(channel);
+                    self.drivers.push(Box::pin(async move {
+                        drop(served.await);
                     }));
                 }
                 Incoming::Channel(channel) => {

@@ -1,31 +1,39 @@
-//! Per-instance intent queue: one call in flight, FIFO behind it.
+//! Per-instance pending intents: written to one channel at once, bounded by
+//! count and bytes until answered (WH-46 to WH-50).
 
 use std::collections::VecDeque;
-use std::pin::Pin;
 use std::task::{Context, Poll, Waker};
 
 use lattice_deck_bridge::AppIntent;
-use lattice_wasm_runtime::IntentResult;
-use tokio::sync::oneshot;
+use lattice_wasm_runtime::{IntentFrame, IntentReply, IntentResult, decode_intent_result};
 
-/// Max intents of one instance waiting behind its in-flight call (WH-47).
-pub const DECK_INTENT_QUEUE_LEN: usize = 16;
+use crate::intent_channel::IntentLink;
+use crate::task::DeckTask;
+
+/// Max unanswered intents of one attachment, unsent ones included (WH-47).
+pub const DECK_INTENT_PENDING_LEN: usize = 4_096;
+
+/// Max method plus payload bytes of those intents (WH-47).
+pub const DECK_INTENT_PENDING_BYTES: usize = 1 << 20;
+
+// One largest intent, with its method, always fits an empty attachment.
+const _: () = assert!(DECK_INTENT_PENDING_BYTES >= 2 * lattice_wasm_runtime::MAX_INTENT_BYTES);
 
 /// Notice code of an intent answered with `IntentResult::error` (FB-24).
 pub const INTENT_APP_ERROR: &str = "intent.app_error";
 
-/// Notice code of an intent call reset without `IntentResult` (FB-24).
+/// Notice code of an intent reset without `IntentResult` (FB-24).
 pub const INTENT_RESET: &str = "intent.reset";
 
-/// Notice code of an intent refused at a full queue (FB-24, WH-48).
+/// Notice code of an intent refused at a pending bound (FB-24, WH-48).
 pub const INTENT_QUEUE_FULL: &str = "intent.queue_full";
 
-/// Final outcome of one intent call as seen by the deck.
+/// Final outcome of one intent as seen by the deck.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum CallOutcome {
     /// The worker answered with a canonical `IntentResult`.
     Answered(IntentResult),
-    /// The call reset, failed in transport, or answered non-canonically.
+    /// Unserved, lost with its channel, or answered non-canonically.
     Reset,
 }
 
@@ -38,90 +46,124 @@ impl CallOutcome {
             Self::Reset => Some(INTENT_RESET),
         }
     }
-}
 
-struct InFlight {
-    label: String,
-    reply: oneshot::Receiver<CallOutcome>,
-    /// The outcome once received, kept until taken.
-    done: Option<CallOutcome>,
-}
-
-impl InFlight {
-    /// Receives the outcome without blocking; a dropped call task is a reset.
-    fn poll_done(&mut self, cx: &mut Context<'_>) -> Poll<()> {
-        if self.done.is_none() {
-            match Pin::new(&mut self.reply).poll(cx) {
-                Poll::Ready(outcome) => {
-                    self.done = Some(outcome.unwrap_or(CallOutcome::Reset));
-                }
-                Poll::Pending => return Poll::Pending,
+    fn of(reply: IntentReply) -> Self {
+        match reply {
+            IntentReply::Served(bytes) => {
+                decode_intent_result(&bytes).map_or(Self::Reset, Self::Answered)
             }
+            IntentReply::Unserved => Self::Reset,
         }
-        Poll::Ready(())
     }
 }
 
-/// FIFO of intents for one instance with at most one call in flight (WR-47).
+/// One unanswered intent.
+struct Pending {
+    label: String,
+    bytes: usize,
+}
+
+/// The intents of one viewer attachment that have no outcome yet, in order,
+/// and the channel carrying them. Dropping it discards unwritten intents and
+/// finishes the channel (WH-50).
 #[derive(Default)]
 pub(crate) struct IntentQueue {
-    waiting: VecDeque<AppIntent>,
-    in_flight: Option<InFlight>,
+    pending: VecDeque<Pending>,
+    bytes: usize,
+    link: Option<IntentLink>,
+    finished: VecDeque<(String, CallOutcome)>,
 }
 
 impl IntentQueue {
-    /// Queues one intent, or hands it back when the queue is full (WH-48).
-    pub(crate) fn push(&mut self, intent: AppIntent) -> Result<(), AppIntent> {
-        if self.waiting.len() >= DECK_INTENT_QUEUE_LEN {
+    /// Hands one intent to the channel without waiting for earlier answers,
+    /// or gives it back at a bound (WH-48). `open` supplies the channel when
+    /// none is live; the returned task drives a new one.
+    pub(crate) fn push(
+        &mut self,
+        intent: AppIntent,
+        open: impl FnOnce() -> (IntentLink, DeckTask),
+    ) -> Result<Option<DeckTask>, AppIntent> {
+        self.collect(&mut Context::from_waker(Waker::noop()));
+        let bytes = intent.method().len() + intent.payload().len();
+        if self.pending.len() >= DECK_INTENT_PENDING_LEN
+            || self.bytes + bytes > DECK_INTENT_PENDING_BYTES
+        {
             return Err(intent);
         }
-        self.waiting.push_back(intent);
-        Ok(())
-    }
-
-    /// Takes the finished in-flight outcome with its notice label.
-    ///
-    /// A dropped call task counts as a reset; nothing is retried (WH-49).
-    pub(crate) fn take_finished(&mut self) -> Option<(String, CallOutcome)> {
-        let in_flight = self.in_flight.as_mut()?;
-        if in_flight.poll_done(&mut Context::from_waker(Waker::noop())) == Poll::Pending {
-            return None;
+        if self.link.as_ref().is_some_and(IntentLink::is_closed) {
+            self.lose_link();
         }
-        let done = self.in_flight.take()?;
-        Some((done.label, done.done?))
+        let mut task = None;
+        let link = self.link.get_or_insert_with(|| {
+            let (link, driver) = open();
+            task = Some(driver);
+            link
+        });
+        link.send(IntentFrame::new(
+            intent.method().to_owned(),
+            intent.payload().to_vec(),
+        ));
+        self.bytes += bytes;
+        self.pending.push_back(Pending {
+            label: intent_label(&intent),
+            bytes,
+        });
+        Ok(task)
     }
 
-    /// Drops every waiting intent and returns their notice labels; the
-    /// in-flight call ends with its connection (RC-10).
-    pub(crate) fn drop_waiting(&mut self) -> Vec<String> {
-        self.waiting
+    /// Takes the next finished intent with its notice label.
+    pub(crate) fn take_finished(&mut self) -> Option<(String, CallOutcome)> {
+        self.collect(&mut Context::from_waker(Waker::noop()));
+        self.finished.pop_front()
+    }
+
+    /// Gives up the channel of a replaced connection and returns the labels
+    /// of every unanswered intent; none is sent again (RC-10, WH-112).
+    pub(crate) fn abandon(&mut self) -> Vec<String> {
+        self.collect(&mut Context::from_waker(Waker::noop()));
+        self.link = None;
+        self.bytes = 0;
+        self.pending
             .drain(..)
-            .map(|intent| intent_label(&intent))
+            .map(|pending| pending.label)
             .collect()
     }
 
-    /// Next intent to send, only while no call is in flight (WH-46).
-    pub(crate) fn next_to_send(&mut self) -> Option<AppIntent> {
-        if self.in_flight.is_some() {
-            return None;
-        }
-        self.waiting.pop_front()
-    }
-
-    /// Marks one sent intent as the in-flight call.
-    pub(crate) fn start(&mut self, label: String, reply: oneshot::Receiver<CallOutcome>) {
-        self.in_flight = Some(InFlight {
-            label,
-            reply,
-            done: None,
-        });
-    }
-
-    /// Ready when the in-flight call has finished.
+    /// Ready when an intent has finished.
     pub(crate) fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<()> {
-        match self.in_flight.as_mut() {
-            Some(in_flight) => in_flight.poll_done(cx),
-            None => Poll::Pending,
+        self.collect(cx);
+        if self.finished.is_empty() {
+            Poll::Pending
+        } else {
+            Poll::Ready(())
+        }
+    }
+
+    /// Pairs every arrived reply with the oldest pending intent (WH-106).
+    fn collect(&mut self, cx: &mut Context<'_>) {
+        while let Some(link) = self.link.as_mut() {
+            match link.poll_reply(cx) {
+                Poll::Ready(Some(reply)) => self.finish(CallOutcome::of(reply)),
+                Poll::Ready(None) => self.lose_link(),
+                Poll::Pending => return,
+            }
+        }
+    }
+
+    fn finish(&mut self, outcome: CallOutcome) {
+        let Some(pending) = self.pending.pop_front() else {
+            return;
+        };
+        self.bytes -= pending.bytes;
+        self.finished.push_back((pending.label, outcome));
+    }
+
+    /// The channel ended: every unanswered intent is reset (WH-112), and the
+    /// next one opens a new channel (WH-113).
+    fn lose_link(&mut self) {
+        self.link = None;
+        while !self.pending.is_empty() {
+            self.finish(CallOutcome::Reset);
         }
     }
 }

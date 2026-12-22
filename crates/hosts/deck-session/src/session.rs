@@ -3,6 +3,7 @@
 
 mod attach;
 mod create;
+mod input;
 mod new;
 mod platform;
 mod rebind;
@@ -11,9 +12,7 @@ use std::collections::BTreeMap;
 use std::task::{Context, Poll};
 
 use lattice_app_package::PackageId;
-use lattice_deck_bridge::InputError;
 use lattice_deck_model::{DeckModel, DeckModelError, InputRoute, ShellInput, WorkerId};
-use lattice_input_events::decode_event;
 use lattice_reliable_contract::ReliableConn;
 use lattice_rpc::RpcConn;
 use lattice_sync_state::Node;
@@ -24,10 +23,9 @@ use self::create::Creates;
 use crate::directory::Entry;
 use crate::error::{InputOutcome, SessionInputError};
 use crate::jobs::Jobs;
-use crate::queue::{INTENT_QUEUE_FULL, intent_label};
 use crate::slot::InstanceSlot;
 use crate::stream::StreamSlot;
-use crate::task::{DeckTask, call_intent, call_query, open_link};
+use crate::task::{DeckTask, call_query, open_link};
 use crate::viewers::{SendViewerFactory, ViewerPackages};
 
 use lattice_app_package::Package;
@@ -177,12 +175,7 @@ where
                 changed |=
                     model.set_worker_telemetry(&self.worker, crate::telemetry::from_state(node));
             }
-            changed |= finish_call(slot, model, &self.worker, iid);
-            if let Some(intent) = slot.queue.next_to_send() {
-                let (reply, task) = call_intent(RpcConn::new(self.rpc.conn().clone()), &intent);
-                slot.queue.start(intent_label(&intent), reply);
-                self.tasks.push(task);
-            }
+            changed |= finish_intents(slot, model, &self.worker, iid);
             if !slot.has_query_in_flight()
                 && let Some(query) = slot.bridge.take_pending_query()
             {
@@ -227,64 +220,6 @@ where
         } else {
             Poll::Pending
         }
-    }
-
-    fn deliver(
-        &mut self,
-        model: &mut DeckModel,
-        iid: &InstanceId,
-        bytes: &[u8],
-    ) -> Result<InputOutcome, SessionInputError> {
-        let record = decode_event(bytes)
-            .map_err(|error| self.refuse(model, iid, "", InputError::InvalidEvent(error), None))?;
-        let class_token = record.event.class_token();
-        let Some(slot) = self.instances.get_mut(iid) else {
-            let detached = InputError::ViewerUnavailable(
-                lattice_deck_bridge::ViewerUnavailable::ViewerNotReady,
-            );
-            return Err(self.refuse(model, iid, &record.key, detached, Some(class_token)));
-        };
-        let intents = match slot.bridge.handle_input(&record) {
-            Ok(intents) => intents,
-            Err(error) => {
-                return Err(self.refuse(model, iid, &record.key, error, Some(class_token)));
-            }
-        };
-        let (mut queued, mut refused) = (0, 0);
-        for intent in intents {
-            match slot.queue.push(intent) {
-                Ok(()) => queued += 1,
-                Err(intent) => {
-                    refused += 1;
-                    // The instance is in the directory, so recording succeeds.
-                    drop(model.record_refusal(
-                        &self.worker,
-                        iid,
-                        INTENT_QUEUE_FULL,
-                        &intent_label(&intent),
-                    ));
-                }
-            }
-        }
-        Ok(InputOutcome::Viewer { queued, refused })
-    }
-
-    fn refuse(
-        &mut self,
-        model: &mut DeckModel,
-        iid: &InstanceId,
-        label: &str,
-        error: InputError,
-        class_token: Option<&'static str>,
-    ) -> SessionInputError {
-        // A refusal of an instance absent from the directory has no notice.
-        drop(match class_token {
-            Some(class_token) => {
-                model.record_input_refusal(&self.worker, iid, error.code(), label, class_token)
-            }
-            None => model.record_refusal(&self.worker, iid, error.code(), label),
-        });
-        SessionInputError::Viewer(error)
     }
 
     /// Attaches or detaches viewers so exactly the instances the model needs
@@ -388,19 +323,19 @@ fn render_env(model: &DeckModel, worker: &WorkerId, iid: &InstanceId) -> RenderE
     }
 }
 
-/// Reports a finished call: failures become notices, `ok` changes nothing
+/// Reports finished intents: failures become notices, `ok` changes nothing
 /// shown because state arrives only through the replica (WH-45, FB-26).
-fn finish_call(
+fn finish_intents(
     slot: &mut InstanceSlot,
     model: &mut DeckModel,
     worker: &WorkerId,
     iid: &InstanceId,
 ) -> bool {
-    let Some((label, outcome)) = slot.queue.take_finished() else {
-        return false;
-    };
-    let Some(code) = outcome.failure_code() else {
-        return false;
-    };
-    model.record_refusal(worker, iid, code, &label).is_ok()
+    let mut changed = false;
+    while let Some((label, outcome)) = slot.queue.take_finished() {
+        if let Some(code) = outcome.failure_code() {
+            changed |= model.record_refusal(worker, iid, code, &label).is_ok();
+        }
+    }
+    changed
 }
