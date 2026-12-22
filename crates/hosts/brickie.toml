@@ -228,6 +228,13 @@ kinds = ["implements"]
 scope = "all"
 reason = "app-runtime implements the wasm-engine async capability host traits with raw providers and permission wrappers"
 
+[[rule]]
+from = "app-service"
+to = "app-host"
+kinds = ["implements"]
+scope = "test"
+reason = "intent stream tests give the demo runner a process-event export"
+
 [[link]]
 from = "deck-bridge"
 to = "wasm-engine"
@@ -385,3 +392,10 @@ to = "wasm-engine"
 kinds = ["implements"]
 scope = "all"
 reason = "permission wrappers and tokio providers implement AsyncFsHost, AsyncNetHost, AsyncFsFile, AsyncTcpStream, and RawFsProvider"
+
+[[link]]
+from = "app-service"
+to = "app-host"
+kinds = ["implements"]
+scope = "test"
+reason = "intent stream tests give the demo runner a process-event export"
