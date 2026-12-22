@@ -60,11 +60,16 @@ The deck cannot reset an input method, so after it drops a composition it reads 
 
 - IME-19: `Ctrl` and `Alt` chords, keyboard protocol flags, `Shift+Enter`, key repeat, and AltGr characters behave as they do without this file.
 - IME-20: A dead key composes as above, and a dead key followed by a key it cannot combine with sends the accent and then that key.
-- IME-23: A dead key followed by `Escape`, `Backspace`, `Enter`, or a key with `ctrl`, `alt`, or `meta` drops the accent, and that key acts as usual.
+- IME-23: A dead key followed by `Escape`, `Backspace`, `Enter`, or a key with `ctrl`, `alt`, or `meta` drops the accent, and that key acts as usual, except as IME-29 states.
 - IME-24: A chord that the keyboard composed with a dead key acts at once, with the modifiers of its press, as the letter that the composed character carries.
 - IME-28: The platform reports only the composed character, so a chord is dropped, never guessed, where that character neither decomposes to one ASCII letter nor is one that only `Space` composes (`'` and `"`).
 - IME-21: On macOS a printable key without `ctrl`, `alt`, or `meta` reaches its target through the platform text system, so the input source can compose it, except while Option is held as `alt` per SC-18 of [11-shortcuts.md](11-shortcuts.md).
 - IME-22: On macOS holding a letter repeats it and opens no accent popup.
+
+## A limit of input methods
+
+- IME-29: An input method that composes the dead key itself, as Fcitx5 over XIM does while its plain keyboard engine is active, can keep the accent across a `ctrl` or `alt` chord, so that the next letter arrives accented, `Escape` or `Enter` inserts the accent, or an `alt` chord arrives as a composed letter.
+- IME-30: The deck cannot reset that state and passes such text on unchanged, and `Backspace` or a pointer press after the chord discards the pending accent.
 
 ## Open questions
 
