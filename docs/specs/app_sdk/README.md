@@ -64,6 +64,7 @@ app crate
 | [15-wasm-runtime-async.md](15-wasm-runtime-async.md) | 1.3.0 async runner invocation, stages, limits, cancellation |
 | [15-wasm-runtime-host-async.md](15-wasm-runtime-host-async.md) | 1.3.0 async runner transactions, state, query discard, failures |
 | [15-wasm-runtime-host.md](15-wasm-runtime-host.md) | Host mediation of runner state into sync commits and uniform intent RPC responses |
+| [15-wasm-runtime-intent-stream.md](15-wasm-runtime-intent-stream.md) | Ordered intent channel, deck and worker bounds, connection loss |
 | [16-metrics.md](16-metrics.md) | Worker metric set, sampling, retention, gaps, staleness, `/metrics` stream |
 | [16-metrics-encoding.md](16-metrics-encoding.md) | `metrics_history` domain encoding, patch, validation, byte budget |
 

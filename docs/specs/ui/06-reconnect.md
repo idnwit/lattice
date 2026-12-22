@@ -3,7 +3,7 @@
 Status: draft
 Owns: how a deck rebuilds its per-connection worker binding when a worker connection comes up again.
 
-Abstract: a deck holds one worker binding per worker connection: its replicas, viewer attachments, and intent queues. When the connection drops, the binding dies with it, because channels never outlive their connection. Re-dialing is owned by the reliable layer; this spec owns only the rebuild order on the next connection and its state mapping. Presentation during and after the outage is owned by [03-feedback.md](03-feedback.md) and [01-workspace.md](01-workspace.md#reattach-after-reconnect).
+Abstract: a deck holds one worker binding per worker connection: its replicas, viewer attachments, and pending intents. When the connection drops, the binding dies with it, because channels never outlive their connection. Re-dialing is owned by the reliable layer; this spec owns only the rebuild order on the next connection and its state mapping. Presentation during and after the outage is owned by [03-feedback.md](03-feedback.md) and [01-workspace.md](01-workspace.md#reattach-after-reconnect).
 
 ```mermaid
 stateDiagram-v2
@@ -45,7 +45,7 @@ Every channel and call of the old connection is gone per RPC-31 of [../core/03-r
 
 - RC-8: Each fresh replica sends `hello` with its retained incarnation and watermark, so the worker answers with journal replay or a snapshot per SP-10 of [../core/04-sync-resume.md](../core/04-sync-resume.md).
 - RC-9: A worker restart surfaces as a fresh incarnation, so the deck accepts the snapshot and never treats it as corruption (SP-99).
-- RC-10: Intents queued on the old connection are never re-sent on the new one, matching the input-loss report of [03-feedback.md](03-feedback.md).
+- RC-10: Intents unanswered on the old connection are never re-sent on the new one, matching the input-loss report of [03-feedback.md](03-feedback.md).
 - RC-11: Viewers keep their last confirmed state on screen until the rebuilt replica confirms new state (WS-22).
 - RC-12: A rebuild step that fails on a live connection resets that connection, so recovery runs through RL-15.
 - RC-22: Any re-subscription of a closed state channel, during the outage or after it, reuses the retained replica unless SP-115 failed it, so viewer input never waits on a fresh snapshot.
