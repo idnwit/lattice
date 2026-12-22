@@ -29,7 +29,8 @@ fn a_press_without_motion_selects_nothing_and_shift_extends() {
     let mut lab = Lab::new(20, 4);
     lab.out("hello world");
     let left = MouseButton::Left;
-    lab.drag((2, 0), (2, 0));
+    lab.mouse(MouseAction::Press, left, (2, 0), false);
+    lab.release((2, 0));
     assert_eq!(lab.view().selection, None);
     lab.drag((0, 0), (2, 0));
     lab.mouse(MouseAction::Press, left, (7, 0), true);
@@ -222,4 +223,18 @@ fn tv_43_a_wheel_during_a_drag_never_reaches_the_program() {
         let actions = lab.mouse(MouseAction::Wheel, MouseButton::WheelUp, (0, 0), false);
         assert!(actions.is_empty(), "case={case}");
     }
+}
+
+// The host repeats a cell only when a drag leaves the grid (VT-71), so that
+// motion selects the press cell; a plain click still selects nothing.
+#[test]
+fn a_motion_at_the_press_cell_selects_that_cell() {
+    let mut lab = Lab::new(20, 4);
+    lab.out("hello");
+    lab.drag((1, 0), (1, 0));
+    lab.copy();
+    assert_eq!(lab.writes, ["e"], "case=left-the-grid");
+    lab.mouse(MouseAction::Press, MouseButton::Left, (2, 0), false);
+    lab.release((2, 0));
+    assert_eq!(lab.view().selection, None, "case=click");
 }

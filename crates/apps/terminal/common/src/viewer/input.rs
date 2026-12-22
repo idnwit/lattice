@@ -194,7 +194,14 @@ impl ViewerLogic {
                     self.drag = Some(cell(point));
                 }
             },
-            Gesture::Motion => self.drag_to(point),
+            // The host repeats the press cell only when the drag left the
+            // grid (VT-71), so that motion selects it.
+            Gesture::Motion => match self.drag {
+                Some(drag) if drag.anchor == point => {
+                    self.selection = Some(self.span(drag, point));
+                }
+                _ => self.drag_to(point),
+            },
             Gesture::Release => {
                 self.drag_to(point);
                 self.drag = None;
@@ -202,7 +209,7 @@ impl ViewerLogic {
         }
     }
 
-    /// A selection of cells exists once the pointer reaches another cell.
+    /// Without a motion, a selection of cells needs another cell.
     fn drag_to(&mut self, head: Point) {
         let Some(drag) = self.drag else {
             return;
