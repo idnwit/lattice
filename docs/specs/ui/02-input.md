@@ -45,9 +45,9 @@ Pane manipulation:
 ## Platform mapping
 
 - IN-2: Chords are written with macOS glyphs.
-- IN-3: On Linux and Windows, chrome chords default to Super with collision-free fallback defaults (`Ctrl+Shift` for unmodified chords, `Ctrl+Alt+Shift` for `⌘⇧*` chords) when Super is unavailable, and fallback bindings are user-configurable on the deck.
+- IN-3: On Linux and Windows, chrome chords default to Super with the fallback defaults of [11-shortcuts.md](11-shortcuts.md), which the user can change per action on the deck.
 - IN-24: Visible chord labels name the binding that works on the running platform: macOS glyphs on macOS, and the configured fallback written as `Ctrl+Shift+K` elsewhere.
-- IN-20: Bare Ctrl+C, Ctrl+D, Ctrl+Z, and other Ctrl combinations always pass to the focused terminal and never match a chrome chord.
+- IN-20: Bare Ctrl combinations pass to the focused terminal, unless the user bound one per [11-shortcuts.md](11-shortcuts.md).
 - IN-26: The default fallback takes `Ctrl+Shift+2` and `Ctrl+Shift+6` as workspace slot chords, so a focused terminal receives NUL from `Ctrl+2` and 0x1E from `Ctrl+6`.
 - IN-4: The mobile extra-key row contains `esc tab ctrl alt ← ↑ ↓ →`.
 - IN-5: The mobile `ctrl` key latches for one keystroke.
@@ -101,6 +101,5 @@ flowchart LR
 - TBD: `⌘T` is shown as both new session and new tab — which one is it?
 - TBD: should `⌘1–9` slot selection follow rail-press rules?
 - TBD: what is the right-panel toggle chord?
-- TBD: how do fallback chords with a digit or comma match on non-US layouts?
 - The add-worker dialog chord question is tracked in [09-add-worker.md](09-add-worker.md).
 - The create-project dialog chord question is tracked in [07-projects.md](07-projects.md).

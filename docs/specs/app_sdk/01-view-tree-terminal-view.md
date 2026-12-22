@@ -31,7 +31,7 @@ CellRange { start_row: u32, start_col: u32, end_row: u32, end_col: u32 }
 - VT-66: `TerminalView` renders and resizes exactly as `Terminal` does, including VT-62 and VT-63.
 - VT-67: Selected cells are filled with the `accent/border` token and keep their run tones.
 - VT-68: A row fully inside a multi-row selection fills to the grid edge.
-- VT-69: The host shows a scroll indicator while `scrolled_rows` is not `0`, naming `new_rows` when it is not `0`.
+- VT-69: The host shows the scroll indicator of [../ui/12-terminal-overlays.md](../ui/12-terminal-overlays.md) while `new_rows` is not `0`.
 
 ## Input
 
@@ -41,4 +41,4 @@ CellRange { start_row: u32, start_col: u32, end_row: u32, end_col: u32 }
 
 ## Open questions
 
-- TBD: which form does the scroll indicator take, per the open question of [../apps/01-terminal-viewport.md](../apps/01-terminal-viewport.md)?
+- None in version 1.

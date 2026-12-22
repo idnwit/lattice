@@ -69,7 +69,7 @@ The first matching row decides. The viewer reads `mouse_mode` and `alternate_scr
 
 ## Copy
 
-- TV-27: The copy chord is `⌘C` on macOS and `Ctrl+Shift+C` elsewhere, and bare `Ctrl+C` always reaches the program.
+- TV-27: The viewer's copy chord is the `Key` event `meta+c`, which the host sends for the user's copy binding of [../ui/11-shortcuts.md](../ui/11-shortcuts.md).
 - TV-28: The copy chord with a selection calls `write_clipboard` with the selected text and keeps the selection.
 - TV-29: The copy chord without a selection does nothing and is not delivered to the program.
 - TV-30: Copied rows drop trailing blanks and join with LF, except that a `wrapped` row joins the next row with nothing.
@@ -96,6 +96,7 @@ sequenceDiagram
 - TV-34: A read request `?`, invalid base64, invalid UTF-8, empty text, or text over `MAX_EFFECT_PAYLOAD_BYTES` is ignored without a reply.
 - TV-35: The clipboard text never enters synchronized state.
 - TV-36: The first state a viewer loads sets its baseline, and only a later increase of `clipboard_seq` starts a query.
+- TV-38: The host confirms every clipboard write with the notice of [../ui/12-terminal-overlays.md](../ui/12-terminal-overlays.md).
 - TV-37: The deck host drops a `write_clipboard` effect from an instance whose placement is not focused.
 
 ## Constants
@@ -108,5 +109,4 @@ sequenceDiagram
 
 ## Open questions
 
-- TBD: how does the deck show new rows while scrolled: a floating button or a bottom bar?
-- TBD: how does the deck confirm a clipboard write from a program: a floating notice, the status bar, or a question first?
+- None in version 1.
