@@ -187,20 +187,21 @@ impl Harness {
     }
 }
 
+/// `instance.create` tries before an app still unknown fails the test.
+const CREATE_ATTEMPTS: usize = 500;
+
 fn create_app(world: &mut World<FsStore>, app_id: &str) -> InstanceId {
-    let started = Instant::now();
-    loop {
+    // Counted, not timed: the pump that installs a package compiles it in one
+    // blocking step, which takes over 10 s in a debug build on a loaded host.
+    for _ in 0..CREATE_ATTEMPTS {
         match world.create_in(app_id, PROJECT) {
             InstanceCreateResponse::Ok(iid) => return InstanceId::new(&iid).expect("iid"),
             InstanceCreateResponse::Error(lattice_workspace::InstanceError::UnknownApp) => {}
             InstanceCreateResponse::Error(error) => panic!("create refused: {error:?}"),
         }
-        assert!(
-            started.elapsed() < Duration::from_secs(20),
-            "case=terminal-provisioned"
-        );
         thread::sleep(Duration::from_millis(10));
     }
+    panic!("case=terminal-provisioned");
 }
 
 fn create_terminal(world: &mut World<FsStore>) -> InstanceId {
