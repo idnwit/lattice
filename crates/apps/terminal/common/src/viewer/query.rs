@@ -99,13 +99,17 @@ impl ViewerLogic {
         out
     }
 
-    /// The host refused to queue the query just returned.
-    pub fn query_refused(&mut self) {
+    /// The host refused to queue the query just returned. The outputs carry
+    /// the notice of a copy this ends (TV-54).
+    pub fn query_refused(&mut self) -> Outputs {
         match self.pending.take() {
             Some(Pending::Clipboard) => self.clipboard_wanted = true,
             Some(Pending::Page { copy: Some(id), .. }) => self.lose_copy_of(id),
             Some(Pending::Page { .. }) | None => {}
         }
+        let mut out = Outputs::default();
+        self.report_lost_copy(&mut out);
+        out
     }
 
     /// Ends the copy `id`; a replaced one is already gone (TV-53).

@@ -45,6 +45,15 @@ impl Cache {
         self.rows = self.rows.split_off(&oldest_seq);
     }
 
+    /// Forgets row `seq` if it says it wrapped, so that it is asked again.
+    pub(super) fn drop_wrapped(&mut self, seq: Option<u64>) {
+        if let Some(seq) = seq
+            && self.rows.get(&seq).is_some_and(|row| row.wrap_width > 0)
+        {
+            self.rows.remove(&seq);
+        }
+    }
+
     /// Stores a page, then evicts the rows farthest from `shown`. True when
     /// the page held a row that was not cached.
     pub(super) fn insert(&mut self, page: Vec<PageRow>, shown: Range<u64>) -> bool {

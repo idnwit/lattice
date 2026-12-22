@@ -174,6 +174,9 @@ impl TerminalState {
         count: usize,
     ) -> Result<(), EmulatorError> {
         let style = self.style;
+        // TV-52: the last moved row is now followed by a blank one.
+        self.active_grid_mut()
+            .end_wrap_above(bottom.saturating_add(1));
         let departing = if self.alternate_active {
             self.alt.scroll_up(top, bottom, count, style)
         } else {

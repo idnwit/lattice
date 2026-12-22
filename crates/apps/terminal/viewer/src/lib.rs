@@ -57,15 +57,19 @@ impl TerminalViewer {
             // A refused write changes nothing here; the deck owns its notice.
             let _refused = viewer_host::write_clipboard(&text);
         }
-        if let Some((title, body)) = outputs.notice {
-            // A refused notice changes nothing here; the copy stays refused.
-            let _refused = viewer_host::notify(title, body);
-        }
+        notify(outputs.notice);
         if let Some(query) = outputs.query
             && viewer_host::query(query.method(), query.payload()).is_err()
         {
-            self.0.query_refused();
+            notify(self.0.query_refused().notice);
         }
+    }
+}
+
+fn notify(notice: Option<(&str, &str)>) {
+    if let Some((title, body)) = notice {
+        // A refused notice changes nothing here; the copy stays refused.
+        let _refused = viewer_host::notify(title, body);
     }
 }
 

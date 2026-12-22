@@ -58,6 +58,7 @@ A program holds a button from the `press` sent to it until the `release` sent to
 - TV-17: A row not yet cached renders blank until its page arrives.
 - TV-18: The cache holds at most `MAX_CACHED_ROWS` rows and evicts the rows farthest from the shown rows.
 - TV-19: A `bad_epoch` response clears the cache and returns to `live`.
+- TV-64: A change of live row `0` or `next_seq` drops a cached wrapped row just above the screen.
 
 ## Selection
 

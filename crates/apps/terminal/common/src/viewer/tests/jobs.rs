@@ -3,6 +3,7 @@
 use lattice_input_events::{InputEvent, KeyName, MouseAction, MouseButton};
 
 use super::lab::{Lab, NONE, SHIFT};
+use crate::viewer::copy::TOO_LARGE_NOTICE;
 
 const LOST: (&str, &str) = (
     "Selection not copied",
@@ -119,7 +120,48 @@ fn tv_55_a_newer_program_write_wins() {
 fn tv_54_a_refused_query_reports_the_copy() {
     let mut lab = copying();
     lab.query = None;
-    lab.viewer.query_refused();
+    let refused = lab.viewer.query_refused();
+    assert_eq!(refused.notice, Some(LOST), "TV-54: sent at once");
+    lab.absorb(refused);
     lab.wheel(MouseButton::WheelDown);
     assert_eq!(lab.notices, [LOST]);
+}
+
+#[test]
+fn tv_32_tv_56_a_delayed_notice_does_not_replace_another() {
+    let mut lab = Lab::new(200, 60);
+    let cell = "a\u{301}\u{302}\u{303}";
+    lab.out(&cell.repeat(200 * 60));
+    lab.drag((0, 0), (199, 59));
+    // As left by a copy that ended during `load`.
+    lab.viewer.copy_lost = true;
+    lab.copy();
+    lab.wheel(MouseButton::WheelDown);
+    assert_eq!(lab.notices, [TOO_LARGE_NOTICE, LOST]);
+}
+
+#[test]
+fn tv_64_a_rewritten_first_row_leaves_the_history_line_alone() {
+    let cases = [
+        ("rewritten", "\x1b[1;1H\x1b[2Kfoo"),
+        ("rewritten-and-scrolled", "\x1b[1;1H\x1b[2Kfoo\x1b[2;1H\n"),
+    ];
+    for (case, rewrite) in cases {
+        let mut lab = Lab::new(10, 2);
+        lab.out("abcdefghijKLM\r\nx");
+        lab.key(KeyName::Home, SHIFT);
+        lab.answer();
+        lab.key(KeyName::End, SHIFT);
+        lab.out(rewrite);
+        lab.answer();
+        if case == "rewritten-and-scrolled" {
+            lab.key(KeyName::PageUp, SHIFT);
+            lab.answer();
+        }
+        lab.multi(3, (0, 0));
+        lab.release((0, 0));
+        lab.copy();
+        lab.answer();
+        assert_eq!(lab.writes.pop().as_deref(), Some("foo"), "case={case}");
+    }
 }
