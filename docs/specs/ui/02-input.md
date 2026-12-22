@@ -96,6 +96,13 @@ flowchart LR
 - IN-18: While settings is active, unconsumed input goes to settings controls and never to a pane.
 - IN-19: On mobile the workspace is input-active only while its region is selected; on desktop it is input-active whenever visible.
 
+## Key bursts
+
+Keys can arrive faster than the deck draws: typing, key repeat, an input tool. A pane key costs no redraw of its own, so the screen keeps updating while keys arrive.
+
+- IN-27: Delivering a pane input applies no synced state. It returns once its intents are queued ([../app_sdk/02-input-events.md](../app_sdk/02-input-events.md)); published state is applied between inputs.
+- IN-28: A pane input redraws the deck only when it changed what the deck shows.
+
 ## Open questions
 
 - TBD: `⌘T` is shown as both new session and new tab — which one is it?
