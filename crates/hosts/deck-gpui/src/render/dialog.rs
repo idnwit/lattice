@@ -15,8 +15,8 @@ use crate::tokens::{color, layout, radius, space, state, typo};
 const HAIRLINE: f32 = layout::HAIRLINE;
 // TBD: components.md › Key / chord specifies 1×6px padding and a 2px bottom
 // border; neither has a tokens.json width token.
-const KBD_PAD_X: f32 = 6.0;
-const KBD_BOTTOM_BORDER: f32 = 2.0;
+pub(crate) const KBD_PAD_X: f32 = 6.0;
+pub(crate) const KBD_BOTTOM_BORDER: f32 = 2.0;
 
 /// Spec for [`modal_overlay`].
 pub(crate) struct OverlaySpec {

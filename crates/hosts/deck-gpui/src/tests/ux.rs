@@ -34,9 +34,6 @@ use crate::render::destructive_confirm::{
     OVERLAY_SELECTOR as DESTRUCTIVE_OVERLAY_SELECTOR,
     STATUS_SELECTOR as DESTRUCTIVE_STATUS_SELECTOR,
 };
-use crate::render::keyboard_settings::{
-    SETTINGS_KEYBOARD_RESET_SCOPE, SETTINGS_KEYBOARD_SUMMARY_SELECTOR,
-};
 use crate::render::kill_confirm::{
     CANCEL_SCOPE as KILL_CANCEL_SCOPE, CONFIRM_SCOPE as KILL_CONFIRM_SCOPE,
     OVERLAY_SELECTOR as KILL_OVERLAY_SELECTOR,
@@ -57,7 +54,6 @@ use crate::render::worker_stats::{
     STATS_TRUNCATED_SELECTOR,
 };
 use crate::tokens::{color, opacity, row, space};
-use crate::{ChordFallbackConfig, FallbackModifiers};
 
 #[test]
 fn tab_add_sits_immediately_after_last_tab_and_worker_card_renders() {
@@ -413,70 +409,6 @@ fn force_kill_tab_chord_requires_explicit_confirmation_and_guards_execution() {
     harness.click(KILL_CONFIRM_SCOPE);
     assert!(!harness.rendered(KILL_OVERLAY_SELECTOR));
     assert_eq!(confirmed_kills(&harness), vec!["tab-1".to_owned()]);
-}
-
-#[test]
-fn keyboard_settings_configures_collision_free_fallbacks_and_resets() {
-    let mut fixture = ready();
-    fixture.ingest_workspace(&workspace_of(vec![session_of(
-        "session-1",
-        FIXTURE_PROJECT,
-        "First",
-        vec![tab_of("tab-1", "One", &[("placement-0", IIDS[0])])],
-    )]));
-    let mut harness = Harness::new(fixture);
-    set_linux_platform(&mut harness);
-
-    harness.click(SETTINGS_OPEN_SCOPE);
-    harness.click("chrome:settings-nav-keyboard");
-    assert!(harness.rendered(SETTINGS_KEYBOARD_SUMMARY_SELECTOR));
-    assert!(!harness.rendered(SETTINGS_KEYBOARD_RESET_SCOPE));
-
-    // Clicking the colliding preset (Ctrl+Alt+Shift for unmodified) is disabled and ignored.
-    harness.click("chrome:settings-keyboard-unmodified:ctrl-alt-shift");
-    assert_eq!(
-        harness
-            .view
-            .read_with(&harness.cx, |view, _| view.chord_fallback()),
-        ChordFallbackConfig::default()
-    );
-
-    // Choose Ctrl+Alt for unmodified and Alt+Shift for shifted chords.
-    harness.click("chrome:settings-keyboard-unmodified:ctrl-alt");
-    harness.click("chrome:settings-keyboard-shifted:alt-shift");
-    let expected =
-        ChordFallbackConfig::try_new(FallbackModifiers::CTRL_ALT, FallbackModifiers::ALT_SHIFT)
-            .expect("distinct tiers");
-    assert_eq!(
-        harness
-            .view
-            .read_with(&harness.cx, |view, _| view.chord_fallback()),
-        expected
-    );
-    assert!(harness.rendered(SETTINGS_KEYBOARD_RESET_SCOPE));
-
-    // Close settings and verify the new Alt+Shift+W shifted fallback triggers confirmation.
-    harness.press("cmd-,");
-    harness.cx.run_until_parked();
-    assert!(!harness.rendered(SETTINGS_VIEW_SELECTOR));
-    harness.press("alt-shift-w");
-    harness.cx.run_until_parked();
-    assert!(harness.rendered(KILL_OVERLAY_SELECTOR));
-    harness.press("escape");
-    harness.cx.run_until_parked();
-    assert!(!harness.rendered(KILL_OVERLAY_SELECTOR));
-
-    // Reset returns to collision-free defaults.
-    harness.click(SETTINGS_OPEN_SCOPE);
-    harness.click("chrome:settings-nav-keyboard");
-    harness.click(SETTINGS_KEYBOARD_RESET_SCOPE);
-    assert_eq!(
-        harness
-            .view
-            .read_with(&harness.cx, |view, _| view.chord_fallback()),
-        ChordFallbackConfig::default()
-    );
-    assert!(!harness.rendered(SETTINGS_KEYBOARD_RESET_SCOPE));
 }
 
 #[test]
@@ -1095,11 +1027,6 @@ fn rename_and_destructive_dialogs_contain_focus_from_focused_terminal() {
     );
 }
 
-fn open_keyboard_settings(harness: &mut Harness) {
-    harness.click(SETTINGS_OPEN_SCOPE);
-    harness.click("chrome:settings-nav-keyboard");
-}
-
 fn set_mac_platform(harness: &mut Harness) {
     harness.cx.set_platform_info(PlatformInfo {
         os: OperatingSystem::Mac,
@@ -1158,18 +1085,12 @@ fn unbuilt_search_entry_is_disabled_and_shows_no_chord_in_25() {
 #[test]
 fn chord_in_a_text_field_runs_the_chord_and_types_nothing_in_9() {
     let mut harness = single_tab_linux_harness();
-    let config =
-        ChordFallbackConfig::try_new(FallbackModifiers::ALT_SHIFT, FallbackModifiers::CTRL_ALT)
-            .expect("distinct tiers");
-    harness.view.update(&mut harness.cx, |view, cx| {
-        view.set_chord_fallback(config, cx);
-    });
     harness.click("main:field");
     harness.drain();
     harness.cx.simulate_event(KeyDownEvent {
         keystroke: Keystroke {
             modifiers: Modifiers {
-                alt: true,
+                control: true,
                 shift: true,
                 ..Modifiers::default()
             },
@@ -1188,65 +1109,4 @@ fn chord_in_a_text_field_runs_the_chord_and_types_nothing_in_9() {
     harness.drain();
     harness.press("enter");
     assert_eq!(harness.drain(), [submit("")], "case=nothing-typed");
-}
-
-#[test]
-fn keyboard_settings_hints_list_only_working_chords_in_24() {
-    let custom =
-        ChordFallbackConfig::try_new(FallbackModifiers::CTRL_ALT, FallbackModifiers::ALT_SHIFT)
-            .expect("distinct tiers");
-    let cases = [
-        (
-            "mac",
-            true,
-            None,
-            [
-                "⌘1–9 · ⌘B · ⌘, · ⌘T",
-                "⌘⇧W",
-                "Force kill tab: ⌘⇧W · New tab: ⌘T",
-            ],
-        ),
-        (
-            "linux-default",
-            false,
-            None,
-            [
-                "Ctrl+Shift+1–9 · Ctrl+Shift+B · Ctrl+Shift+, · Ctrl+Shift+T",
-                "Ctrl+Alt+Shift+W",
-                "Force kill tab: Ctrl+Alt+Shift+W · New tab: Ctrl+Shift+T",
-            ],
-        ),
-        (
-            "linux-custom",
-            false,
-            Some(custom),
-            [
-                "Ctrl+Alt+1–9 · Ctrl+Alt+B · Ctrl+Alt+, · Ctrl+Alt+T",
-                "Alt+Shift+W",
-                "Force kill tab: Alt+Shift+W · New tab: Ctrl+Alt+T",
-            ],
-        ),
-    ];
-    for (case, mac, config, expected) in cases {
-        let mut harness = single_tab_linux_harness();
-        if mac {
-            set_mac_platform(&mut harness);
-        }
-        if let Some(config) = config {
-            harness.view.update(&mut harness.cx, |view, cx| {
-                view.set_chord_fallback(config, cx);
-            });
-        }
-        open_keyboard_settings(&mut harness);
-        let json = harness.a11y_json();
-        for text in expected {
-            assert!(
-                json.contains(&format!("\"{text}\"")),
-                "case={case} missing {text} aria={json}"
-            );
-        }
-        for unbuilt in ["Close pane", "New session", "⌘K", "+K", "⌘D", "+D"] {
-            assert!(!json.contains(unbuilt), "case={case} {unbuilt} aria={json}");
-        }
-    }
 }

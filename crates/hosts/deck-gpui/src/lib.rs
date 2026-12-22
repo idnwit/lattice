@@ -5,11 +5,12 @@ mod describe;
 mod fixtures;
 pub mod fonts;
 mod render;
+pub mod shortcuts;
 pub mod tokens;
 mod view;
 
 #[cfg(test)]
 mod tests;
 
-pub use view::chord_config::{ChordFallbackConfig, ChordFallbackError, FallbackModifiers};
+pub use view::recorder::ShortcutStore;
 pub use view::{DeckView, Delivery, InputSink, SinkReply};

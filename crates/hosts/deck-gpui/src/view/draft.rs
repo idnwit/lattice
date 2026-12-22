@@ -6,8 +6,6 @@
 
 use gpui::Keystroke;
 
-use super::terminal_input::ChromeChord;
-
 /// Effect of one keystroke on a draft.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DraftEdit {
@@ -19,15 +17,11 @@ pub(crate) enum DraftEdit {
     Ignored,
 }
 
-/// Applies `keystroke` to `draft`. A keystroke that is the chrome chord
-/// `chord` is never draft input (IN-9).
-pub(crate) fn edit_draft(
-    draft: &mut String,
-    keystroke: &Keystroke,
-    chord: Option<ChromeChord>,
-) -> DraftEdit {
+/// Applies `keystroke` to `draft`. A `bound` chord is never draft input
+/// (IN-9).
+pub(crate) fn edit_draft(draft: &mut String, keystroke: &Keystroke, bound: bool) -> DraftEdit {
     let modifiers = &keystroke.modifiers;
-    if chord.is_some() || modifiers.control || modifiers.platform || modifiers.function {
+    if bound || modifiers.control || modifiers.platform || modifiers.function {
         return DraftEdit::Ignored;
     }
     match keystroke.key.as_str() {
@@ -71,19 +65,19 @@ mod tests {
         let mut draft = String::new();
         for source in ["h", "i", "space", "shift-a"] {
             assert_eq!(
-                edit_draft(&mut draft, &key(source), None),
+                edit_draft(&mut draft, &key(source), false),
                 DraftEdit::Changed,
                 "case={source}"
             );
         }
         assert_eq!(draft, "hi A");
         assert_eq!(
-            edit_draft(&mut draft, &key("backspace"), None),
+            edit_draft(&mut draft, &key("backspace"), false),
             DraftEdit::Changed
         );
         assert_eq!(draft, "hi ");
         assert_eq!(
-            edit_draft(&mut draft, &key("enter"), None),
+            edit_draft(&mut draft, &key("enter"), false),
             DraftEdit::Submit
         );
         assert_eq!(
@@ -96,7 +90,7 @@ mod tests {
     fn alt_enter_still_submits_generic_drafts() {
         let mut draft = "hi".to_owned();
         assert_eq!(
-            edit_draft(&mut draft, &key("alt-enter"), None),
+            edit_draft(&mut draft, &key("alt-enter"), false),
             DraftEdit::Submit
         );
         assert_eq!(draft, "hi");
@@ -107,7 +101,7 @@ mod tests {
         let mut draft = String::new();
         for source in ["ctrl-a", "cmd-v", "backspace", "escape", "left"] {
             assert_eq!(
-                edit_draft(&mut draft, &key(source), None),
+                edit_draft(&mut draft, &key(source), false),
                 DraftEdit::Ignored,
                 "case={source}"
             );

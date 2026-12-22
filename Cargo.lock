@@ -3671,6 +3671,7 @@ dependencies = [
  "lattice-sync-state",
  "lattice-view-tree",
  "lattice-workspace",
+ "proptest",
  "serde_json",
 ]
 

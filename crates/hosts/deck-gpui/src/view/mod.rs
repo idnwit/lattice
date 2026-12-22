@@ -2,12 +2,11 @@
 
 mod add_worker;
 mod app_picker;
-pub(crate) mod chord_config;
-pub(crate) mod chord_label;
 mod destructive_confirm;
 mod draft;
 pub(crate) mod kill_confirm;
 mod project_create;
+pub(crate) mod recorder;
 mod rename;
 mod terminal;
 pub(crate) mod terminal_input;
@@ -29,15 +28,16 @@ use crate::render;
 use crate::render::SHELL_SCOPE;
 use crate::render::context_menu::{CONTEXT_MENU_BACKDROP_SELECTOR, ContextMenu, ContextMenuTarget};
 use crate::render::settings::{SettingsScope, SettingsSection};
+use crate::shortcuts::{Action, Platform, Resolved};
 use add_worker::AddWorkerView;
 use app_picker::AppPickerView;
-use chord_config::ChordFallbackConfig;
 use destructive_confirm::DestructiveConfirmView;
 use draft::{DraftEdit, edit_draft};
 use kill_confirm::KillTabConfirm;
 use project_create::ProjectCreateView;
+use recorder::KeyboardState;
 use rename::RenameView;
-use terminal_input::{ChromeChord, HeldKeys, chrome_chord, has_us_symbols};
+use terminal_input::{HeldKeys, chord_of, has_us_symbols};
 use terminal_state::TerminalStates;
 
 /// Host verdict on one emitted input.
@@ -99,7 +99,7 @@ pub struct DeckView {
     stats_expanded: bool,
     settings_mode: Option<SettingsScope>,
     settings_section: SettingsSection,
-    chord_fallback: ChordFallbackConfig,
+    keys: KeyboardState,
     /// Physical Shift state at the latest key-down.
     shift_held: bool,
     kill_tab_confirm: Option<KillTabConfirm>,
@@ -142,7 +142,7 @@ impl DeckView {
             stats_expanded: false,
             settings_mode: None,
             settings_section: SettingsSection::default(),
-            chord_fallback: ChordFallbackConfig::default(),
+            keys: KeyboardState::default(),
             shift_held: false,
             kill_tab_confirm: None,
             kill_tab_surface: None,
@@ -184,9 +184,9 @@ impl DeckView {
         event: &KeyDownEvent,
         cx: &mut Context<Self>,
     ) {
-        let chord = self.chrome_chord_of(&event.keystroke, cx);
+        let bound = self.is_bound(&event.keystroke, cx);
         let draft = self.inputs.drafts.entry(target.scope.clone()).or_default();
-        match edit_draft(draft, &event.keystroke, chord) {
+        match edit_draft(draft, &event.keystroke, bound) {
             DraftEdit::Submit => {
                 let text = draft.clone();
                 let input = ShellInput::Viewer(ViewerInput::new(
@@ -220,60 +220,63 @@ impl DeckView {
         }
     }
 
-    /// The IN-1 chrome chord that `keystroke` is, if any.
-    pub(crate) fn chrome_chord_of(&self, keystroke: &Keystroke, cx: &App) -> Option<ChromeChord> {
-        let macos = cx.platform_info().is_mac();
-        chrome_chord(keystroke, macos, &self.chord_fallback, self.held_keys(cx))
+    /// What the deck does with `keystroke`, if it takes it.
+    fn resolved_chord(&self, keystroke: &Keystroke, cx: &App) -> Option<Resolved> {
+        let chord = chord_of(keystroke, self.held_keys(cx))?;
+        let platform = Platform::from_mac(cx.platform_info().is_mac());
+        self.shortcuts().resolve(chord, platform)
     }
 
-    /// Dispatches one IN-1 chrome chord; returns `true` when matched.
+    /// Whether `keystroke` is a deck chord rather than text.
+    pub(crate) fn is_bound(&self, keystroke: &Keystroke, cx: &App) -> bool {
+        self.resolved_chord(keystroke, cx).is_some()
+    }
+
+    /// Runs one deck chord; returns `true` when the deck took it.
+    ///
+    /// Terminal actions act only in a terminal, so they are not taken here.
     pub(crate) fn dispatch_chrome_chord(
         &mut self,
         keystroke: &Keystroke,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(chord) = self.chrome_chord_of(keystroke, cx) else {
-            return false;
-        };
-        match chord {
-            ChromeChord::ToggleSidebar => {
-                self.toggle_sidebar(cx);
-            }
-            ChromeChord::SelectWorkerSlot(index) => {
-                if let Some(entry) = self.frame.workers().get(index) {
-                    let worker_id = entry.id().clone();
-                    self.close_settings(cx);
-                    let _delivery =
-                        self.emit(ShellInput::Chrome(ChromeInput::SelectWorker(worker_id)), cx);
-                }
-            }
-            ChromeChord::NewTab => {
-                if let Some(session) = self.frame.workspace().selected_session() {
-                    let _delivery = self.emit(
-                        ShellInput::Chrome(ChromeInput::OpenAppPicker(AppPickerTarget::new_tab(
-                            session.id().to_owned(),
-                        ))),
-                        cx,
-                    );
-                }
-            }
-            ChromeChord::FocusPrevPane | ChromeChord::FocusNextPane => {
-                self.cycle_pane_focus(chord == ChromeChord::FocusNextPane, cx);
-            }
-            ChromeChord::Settings => {
-                self.toggle_deck_settings(cx);
-            }
-            ChromeChord::ForceKillTab => {
-                self.open_kill_tab_confirm(cx);
-            }
-            ChromeChord::CommandPalette
-            | ChromeChord::NewSession
-            | ChromeChord::SplitRight
-            | ChromeChord::SplitDown
-            | ChromeChord::ClosePane
-            | ChromeChord::ZoomPane => {}
+        match self.resolved_chord(keystroke, cx) {
+            None => return false,
+            Some(Resolved::Action(action)) => return self.run_deck_action(action, cx),
+            Some(Resolved::Worker(index)) => self.select_worker_slot(index, cx),
+            Some(Resolved::PaneFocus { forward }) => self.cycle_pane_focus(forward, cx),
+            Some(Resolved::Swallow) => {}
         }
         true
+    }
+
+    fn run_deck_action(&mut self, action: Action, cx: &mut Context<Self>) -> bool {
+        match action {
+            Action::ToggleSidebar => self.toggle_sidebar(cx),
+            Action::Settings => self.toggle_deck_settings(cx),
+            Action::ForceKillTab => self.open_kill_tab_confirm(cx),
+            Action::NewTab => self.open_new_tab(cx),
+            // `select_worker` resolves to a slot, and the rest need a terminal.
+            _ => return false,
+        }
+        true
+    }
+
+    fn select_worker_slot(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(entry) = self.frame.workers().get(index) else {
+            return;
+        };
+        let worker_id = entry.id().clone();
+        self.close_settings(cx);
+        let _delivery = self.emit(ShellInput::Chrome(ChromeInput::SelectWorker(worker_id)), cx);
+    }
+
+    fn open_new_tab(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.frame.workspace().selected_session() else {
+            return;
+        };
+        let target = AppPickerTarget::new_tab(session.id().to_owned());
+        let _delivery = self.emit(ShellInput::Chrome(ChromeInput::OpenAppPicker(target)), cx);
     }
 
     fn cycle_pane_focus(&mut self, forward: bool, cx: &mut Context<Self>) {
@@ -487,6 +490,7 @@ impl DeckView {
 
 impl Render for DeckView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.advance_recorder(window);
         self.inputs.seen.clear();
         self.advance_modal_views(window, cx);
         if !self.initial_focus_done {
@@ -508,7 +512,7 @@ impl Render for DeckView {
                 settings_mode: self.settings_mode,
                 settings_section: &self.settings_section,
                 macos,
-                chord_fallback: &self.chord_fallback,
+                keys: &self.keys,
                 kill_tab_confirm: self.kill_tab_confirm.as_ref(),
                 context_menu: self.context_menu.as_ref(),
                 window,
@@ -519,6 +523,7 @@ impl Render for DeckView {
         self.apply_terminal_focus(window, cx);
         self.inputs.retain_seen();
         self.apply_modal_focus_restores(window, cx);
+        self.apply_recorder_focus(window, cx);
         if self.inputs.focused_scope(window).is_none() {
             let handle = self.inputs.focus_handle(SHELL_SCOPE, cx);
             handle.focus(window, cx);
