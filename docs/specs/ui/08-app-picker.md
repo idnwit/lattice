@@ -49,6 +49,8 @@ Abstract: the app picker is the surface through which the user opens app content
 - AP-30: Terminal creation records are forgotten after observation so the retained creation table stays bounded.
 - AP-31: The picker exposes exactly the stable codes of the table below.
 - AP-33: A confirmed picker creation makes the created tab the active tab of its session as device-local selection when that tab exists in confirmed `/workspace`.
+- AP-34: A picker-created tab gets a random title of an adjective and an animal, such as `Brave Otter`.
+- AP-35: The title differs from every tab title of the same session while an unused pair is left.
 
 | Failure | Stable code |
 |---|---|
@@ -75,7 +77,6 @@ Abstract: the app picker is the surface through which the user opens app content
 ## Open questions
 
 - TBD: what is the exact presentation and copy of platform-action failure in the picker? Interim: inline `failed · <code>`.
-- TBD: what title does a picker-created tab carry? Interim: `Untitled`.
 - TBD: what are the empty-state, pending, and hint copy strings? Interim: `No apps available`, `This deck has no pane apps to open`, `opening app…`, `Enter opens · Esc closes`.
 - TBD: how does the post-R6 picker distinguish creating a new instance from attaching to an existing one?
 - TBD: how does the deck correlate a creation call whose response is lost per WSR-19 to WSR-21 of [../app_sdk/14-workspace-rpc.md](../app_sdk/14-workspace-rpc.md)?

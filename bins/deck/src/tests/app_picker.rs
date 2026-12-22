@@ -665,7 +665,8 @@ fn new_tab_picker_create_walks_confirmed_replicas_in_order() {
         panic!("expected workspace.tab.create, got {call:?}");
     };
     assert_eq!(request.session, SESSION, "case=tab-session");
-    assert_eq!(request.title, "Untitled", "case=interim-tab-title");
+    let words: Vec<&str> = request.title.split(' ').collect();
+    assert_eq!(words.len(), 2, "case=two-word-title {}", request.title);
     assert!(
         matches!(picker_frame(&shown(&host, &mut cx)), AppPickerFrame::Open(dialog) if dialog.pending()),
         "case=still-pending-after-tab-answer"

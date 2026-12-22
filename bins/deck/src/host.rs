@@ -18,6 +18,7 @@ mod pending;
 mod projects;
 mod sessions;
 mod start;
+mod tab_names;
 #[cfg(test)]
 mod test_support;
 mod viewer_sources;
