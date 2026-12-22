@@ -9,7 +9,7 @@ ROOT="$(cd ../../../.. && pwd)"
 WORK="$ROOT/.generated/demo-package"
 
 # Reuse the wasm-engine fixture encoder: wit-component =0.262.0, own lockfile.
-cargo build --release --locked \
+cargo gc build --release --locked \
     --manifest-path "$ROOT/crates/hosts/wasm-engine/fixtures/componentize/Cargo.toml" \
     --target-dir "$WORK/componentize"
 ENCODER="$WORK/componentize/release/fixture-componentize"
@@ -18,7 +18,7 @@ ENCODER="$WORK/componentize/release/fixture-componentize"
 cd "$ROOT"
 CARGO_TARGET_DIR="$WORK/guests" \
 RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$ROOT=/lattice" \
-    cargo build --release --locked --target wasm32-unknown-unknown \
+    cargo gc build --release --locked --target wasm32-unknown-unknown \
     -p lattice-demo-runner -p lattice-demo-viewer
 
 for world in runner viewer; do
@@ -29,9 +29,9 @@ done
 
 # Record the source hash the drift test (tests/source_hash.rs) checks.
 LATTICE_DEMO_WRITE_SOURCE_HASH=1 \
-    cargo test --locked -p lattice-demo-package --test source_hash
+    cargo gc test --locked -p lattice-demo-package --test source_hash
 
 # Convert manifest.toml plus the components into the canonical package and
 # its identifier, which the drift test (tests/package_artifact.rs) checks.
 LATTICE_DEMO_WRITE_PACKAGE=1 \
-    cargo test --locked -p lattice-demo-package --test package_artifact
+    cargo gc test --locked -p lattice-demo-package --test package_artifact
