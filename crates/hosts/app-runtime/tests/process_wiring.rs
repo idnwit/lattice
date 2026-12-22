@@ -300,8 +300,14 @@ fn open_tab_with(world: &mut World<FsStore>, iid: &InstanceId) -> (String, Strin
     let TabCreateResponse::Ok(tab) = decode_canonical(&bytes).expect("tab decode") else {
         panic!("tab refused");
     };
+    let placement = attach_to_tab(world, &tab, iid);
+    (tab, placement)
+}
+
+/// Places `iid` in `tab` and waits for the workspace to list it.
+fn attach_to_tab(world: &mut World<FsStore>, tab: &str, iid: &InstanceId) -> String {
     let attach_request = PlacementAttachRequest {
-        tab: tab.clone(),
+        tab: tab.to_owned(),
         instance: iid.as_str().to_owned(),
     };
     let bytes = world
@@ -318,7 +324,7 @@ fn open_tab_with(world: &mut World<FsStore>, iid: &InstanceId) -> (String, Strin
         };
         format!("{node:?}").contains(iid.as_str())
     });
-    (tab, placement)
+    placement
 }
 
 fn detach_placement(world: &mut World<FsStore>, placement: &str) {
@@ -1116,10 +1122,11 @@ fn kill_upgrade_reuses_active_close_worker() {
     let iid = create_terminal(&mut world);
     wait_running(&mut world, &iid);
     assert_eq!(
-        paste(&mut world, &iid, "trap '' HUP; echo HUP_IGNORED\n"),
+        paste(&mut world, &iid, "trap '' HUP; echo HUP_IGNORED; true\n"),
         Some(IntentResult::Ok)
     );
-    wait_marker(&mut world, &iid, "HUP_IGNORED");
+    // The echo of the typed line must not match: only the output ends here.
+    wait_journal_marker(&mut world, &harness, &iid, "HUP_IGNORED\r\n");
     let _placement = attach_placement(&mut world, &iid);
     assert_eq!(
         world.close(&iid),
@@ -1618,9 +1625,16 @@ fn transient_proc_disconnect_reconnects_with_backoff_and_recovers_surviving_jour
 /// Starts a shell that ignores `SIGHUP`, in a tab of its own, and returns
 /// the instance, the tab id, and the shell's OS pid.
 fn hup_ignoring_tab(world: &mut World<FsStore>, harness: &Harness) -> (InstanceId, String, u32) {
+    let (iid, pid) = hup_ignoring_shell(world, harness);
+    let (tab, _placement) = open_tab_with(world, &iid);
+    (iid, tab, pid)
+}
+
+/// Starts a shell that ignores `SIGHUP` and returns the instance and the
+/// shell's OS pid.
+fn hup_ignoring_shell(world: &mut World<FsStore>, harness: &Harness) -> (InstanceId, u32) {
     let iid = create_terminal(world);
     wait_running(world, &iid);
-    let (tab, _placement) = open_tab_with(world, &iid);
     assert_eq!(
         paste(world, &iid, "trap '' HUP; echo IGNORES_HUP; sleep 600\n"),
         Some(IntentResult::Ok)
@@ -1632,7 +1646,7 @@ fn hup_ignoring_tab(world: &mut World<FsStore>, harness: &Harness) -> (InstanceI
         .expect("journal");
     let pid = snapshot.processes().first().expect("process record").pid();
     assert!(os_process_alive(pid), "case=shell-started");
-    (iid, tab, pid)
+    (iid, pid)
 }
 
 fn os_process_alive(pid: u32) -> bool {
@@ -1694,6 +1708,26 @@ fn wspc51_tab_kill_ends_a_sighup_ignoring_process() {
     wait_gone(&mut world, &iid, pid);
     assert!(!workspace_has_iid(&world, &iid), "case=placement-pruned");
     assert!(!journal_exists(&harness, &iid), "case=journal-dropped");
+}
+
+// WSPC-51: tab.kill ends every instance placed in the tab.
+#[test]
+#[cfg(target_os = "linux")]
+fn wspc51_tab_kill_ends_every_instance_in_the_tab() {
+    let _serial = serial_daemon();
+    let harness = Harness::new();
+    let mut world = harness.world();
+    let (first, tab, first_pid) = hup_ignoring_tab(&mut world, &harness);
+    let (second, second_pid) = hup_ignoring_shell(&mut world, &harness);
+    let _placement = attach_to_tab(&mut world, &tab, &second);
+    let (third, third_pid) = hup_ignoring_shell(&mut world, &harness);
+    let _placement = attach_to_tab(&mut world, &tab, &third);
+    assert_eq!(call_tab_kill(&mut world, tab), TabKillResponse::Ok);
+    for (iid, pid) in [(first, first_pid), (second, second_pid), (third, third_pid)] {
+        wait_gone(&mut world, &iid, pid);
+        assert!(!workspace_has_iid(&world, &iid), "case=placement-pruned");
+        assert!(!journal_exists(&harness, &iid), "case=journal-dropped");
+    }
 }
 
 // WSPC-51: tab.kill upgrades an instance already closing with SIGHUP.
