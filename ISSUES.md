@@ -19,7 +19,7 @@ Normative behavior stays in `docs/specs/`, and milestones stay in [docs/ROADMAP.
 
 ### NET-1: the deck stops updating during fast typing on a lossy link
 
-Found on 2026-12-22 in the Docker UI lab, with a debug build of the ordered intent stream (not merged).
+Found on 2026-12-22 in the Docker UI lab, with a debug build of the ordered intent stream.
 
 **Reproduce**
 
@@ -49,12 +49,13 @@ Found on 2026-12-22 in the Docker UI lab, with a debug build of the ordered inte
 
 ### NET-2: a deck with the intent stream cannot type into an older worker
 
-Applies once the ordered intent stream merges.
-
-- An older worker stops accepting streams on a connection after it sees an unknown channel (`crates/hosts/node/src/incoming.rs`).
-- The deck reports `intent.reset` for the input.
+- A worker built before RPC-38 stops accepting streams on a connection after it sees an unknown channel.
+- Input then waits without a notice, and the panes of that worker stop updating.
+- Workers from RPC-38 on skip a bad stream, so later channels do not cause this again.
+- An installed older worker cannot be repaired from the deck.
 - Workaround: upgrade the deck and the worker together.
-- TBD: Should the worker skip unknown channels instead? This was read in the code and not run.
+- This was read in the code and not run with an old worker.
+- TBD: Should the deck detect an older worker and say that it needs an upgrade?
 
 ### NET-3: input delivery is untested on a real lossy or relayed network
 
