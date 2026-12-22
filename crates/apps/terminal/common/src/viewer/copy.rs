@@ -9,6 +9,13 @@ use super::cache::CachedRow;
 use super::selection::{self, Selection};
 use crate::query_wire::PageRow;
 
+/// Title and body of the notice for a copy that lost its rows or came too late
+/// (TV-54, TV-55).
+pub(super) const LOST_NOTICE: (&str, &str) = (
+    "Selection not copied",
+    "Some of the selected text is no longer available.",
+);
+
 /// Title and body of the notice for a copy over the limit (TV-32).
 pub(super) const TOO_LARGE_NOTICE: (&str, &str) =
     ("Selection not copied", "The selected text is over 64 KB.");
@@ -16,8 +23,9 @@ pub(super) const TOO_LARGE_NOTICE: (&str, &str) =
 /// One copy in progress.
 #[derive(Debug)]
 pub(super) struct CopyJob {
+    /// Tells a page of this copy from one of a replaced copy (TV-53).
+    pub(super) id: u64,
     selection: Selection,
-    cols: u32,
     rows: BTreeMap<u64, CachedRow>,
     bytes: usize,
 }
@@ -34,10 +42,10 @@ pub(super) enum CopyStep {
 }
 
 impl CopyJob {
-    pub(super) fn new(selection: Selection, cols: u32) -> Self {
+    pub(super) fn new(id: u64, selection: Selection) -> Self {
         Self {
+            id,
             selection,
-            cols,
             rows: BTreeMap::new(),
             bytes: 0,
         }
@@ -50,7 +58,7 @@ impl CopyJob {
             return;
         }
         // Trimmed, a row alone is never longer than its part of the text.
-        let text = selection::row_text(self.selection, id, &row, None, self.cols);
+        let text = selection::row_text(self.selection, id, &row, None);
         self.bytes += text.trim_end_matches(' ').len();
         self.rows.insert(id, row);
     }
@@ -58,10 +66,15 @@ impl CopyJob {
     /// Takes a page; true when it brought a missing row.
     pub(super) fn add_page(&mut self, page: &[PageRow]) -> bool {
         let before = self.rows.len();
-        for PageRow { seq, row, wrapped } in page {
+        for PageRow {
+            seq,
+            row,
+            wrap_width,
+        } in page
+        {
             let row = CachedRow {
                 row: row.clone(),
-                wrapped: *wrapped,
+                wrap_width: *wrap_width,
             };
             self.add(*seq, row);
         }
@@ -79,7 +92,7 @@ impl CopyJob {
         {
             return CopyStep::Fetch(missing + 1);
         }
-        let text = selection::text(self.selection, &self.rows, self.cols);
+        let text = selection::text(self.selection, &self.rows);
         if text.len() > MAX_CLIPBOARD_TEXT_BYTES {
             CopyStep::TooLarge
         } else {

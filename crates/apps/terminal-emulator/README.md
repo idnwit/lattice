@@ -7,10 +7,11 @@ It answers terminal queries (modes, identity, size, colors) and supports the
 disambiguate flag of the kitty keyboard protocol, per
 `docs/specs/apps/01-terminal-emulation.md`.
 
-Each row carries a wrapped flag that follows it into scrollback. The emulator
+Each row carries the column count at which it auto-wrapped, which follows it
+into scrollback. The emulator
 exposes it with the alternate-screen state, and holds the latest `OSC 52` write
 (at most `MAX_CLIPBOARD_TEXT_BYTES`) with a count of accepted writes, per
-`docs/specs/apps/01-terminal-viewport.md`.
+`docs/specs/apps/01-terminal-copy.md`.
 It owns no process, PTY, I/O, clock, thread, randomness, or synchronized state.
 
 ## Quick start

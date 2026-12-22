@@ -35,18 +35,22 @@ impl ScrollbackMeta {
 pub struct ScrollbackRow {
     seq: u64,
     row: Row,
-    wrapped: bool,
+    wrap_width: u32,
 }
 
 impl ScrollbackRow {
     /// Constructs a scrollback row record.
-    pub(crate) const fn new(seq: u64, row: Row, wrapped: bool) -> Self {
-        Self { seq, row, wrapped }
+    pub(crate) const fn new(seq: u64, row: Row, wrap_width: u32) -> Self {
+        Self {
+            seq,
+            row,
+            wrap_width,
+        }
     }
 
-    /// True when this row auto-wrapped into the next row.
-    pub const fn wrapped(&self) -> bool {
-        self.wrapped
+    /// Column count at which this row auto-wrapped into the next, or `0`.
+    pub const fn wrap_width(&self) -> u32 {
+        self.wrap_width
     }
 
     /// Stable sequence number of this row.
@@ -90,13 +94,21 @@ pub(crate) struct ScrollbackRing {
 
 impl ScrollbackRing {
     /// Appends one row, assigning `next_seq` and dropping the oldest on overflow.
-    pub(crate) fn push(&mut self, row: Row, wrapped: bool) {
+    pub(crate) fn push(&mut self, row: Row, wrap_width: u32) {
         let seq = self.next_seq;
         self.next_seq = self.next_seq.saturating_add(1);
-        self.rows.push_back(ScrollbackRow::new(seq, row, wrapped));
+        self.rows
+            .push_back(ScrollbackRow::new(seq, row, wrap_width));
         while self.rows.len() > MAX_SCROLLBACK_ROWS {
             self.rows.pop_front();
             self.oldest_seq = self.oldest_seq.saturating_add(1);
+        }
+    }
+
+    /// The newest row no longer continues into the screen.
+    pub(crate) fn unwrap_newest(&mut self) {
+        if let Some(row) = self.rows.back_mut() {
+            row.wrap_width = 0;
         }
     }
 

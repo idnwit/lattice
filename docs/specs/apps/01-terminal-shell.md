@@ -23,7 +23,7 @@ flowchart LR
 | Spawn | one template `name = "shell"`, `argv = ["$SHELL", "-l"]`, `env = []` per [../app_sdk/03-process.md](../app_sdk/03-process.md) and PR-41 |
 | Params | `cwd`, `cols`, `rows`; v1 uses empty params and 80 × 24 |
 | Visual state | `screen`, a [01-terminal-gridscreen.md](01-terminal-gridscreen.md) domain node |
-| Metadata state | `title`, `mouse_mode`, `alternate_screen`, `wrapped_rows`, `clipboard_seq`, `scrollback_meta` |
+| Metadata state | `title`, `mouse_mode`, `alternate_screen`, `wrap_widths`, `clipboard_seq`, `scrollback_meta` |
 | Errors | `no_shell`, `bad_size`, `bad_epoch`, `bad_request` |
 
 1. The shell starts in the project root per PR-10 of [../app_sdk/03-process.md](../app_sdk/03-process.md).
@@ -39,7 +39,7 @@ flowchart LR
 The instance state stream is `/instances/<iid>/state` with `hello.schema_version` 1 per [../app_sdk/11-instance-directory.md](../app_sdk/11-instance-directory.md) and [../core/04-sync-state.md](../core/04-sync-state.md).
 
 1. The root is a primitive object node with type name exactly `terminal_state`.
-2. It holds four fields plus all of `alternate_screen`, `wrapped_rows`, and `clipboard_seq` or none, per IDR-32.
+2. It holds four fields plus all of `alternate_screen`, `wrap_widths`, and `clipboard_seq` or none, per IDR-32.
 3. The schema-version-1 registry registers object schemas `terminal_state` and `terminal_scrollback_meta` plus one whole-tree validator.
 
 | Field | Type | Meaning |
@@ -48,8 +48,8 @@ The instance state stream is `/instances/<iid>/state` with `hello.schema_version
 | `title` | string | Window title set by the shell or a program |
 | `mouse_mode` | string | One of `none`, `press`, `press_release`, `button_motion`, `any_motion` |
 | `alternate_screen` | bool | Whether the alternate screen is shown |
-| `wrapped_rows` | string | One `0` or `1` per screen row; `1` marks a row that auto-wrapped into the next |
-| `clipboard_seq` | number | Count of accepted clipboard writes per [01-terminal-viewport.md](01-terminal-viewport.md) |
+| `wrap_widths` | list of numbers | One per screen row: the wrap width of TV-47 in [01-terminal-copy.md](01-terminal-copy.md) |
+| `clipboard_seq` | number | Count of accepted clipboard writes per [01-terminal-copy.md](01-terminal-copy.md) |
 | `scrollback_meta` | object `terminal_scrollback_meta` | Required integer fields `epoch`, `oldest_seq`, `next_seq` |
 
 4. `clipboard_seq` and each `scrollback_meta` field are finite integer-valued numbers in `0..=9,007,199,254,740,991`, with `oldest_seq <= next_seq`.

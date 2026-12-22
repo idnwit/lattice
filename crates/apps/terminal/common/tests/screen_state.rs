@@ -29,13 +29,13 @@ fn state(runner: &RunnerLogic) -> TerminalState {
 fn state_publishes_wrapped_rows_alternate_screen_and_clipboard_seq() {
     let mut runner = runner();
     let start = state(&runner);
-    assert_eq!(start.wrapped_rows(), "0".repeat(24));
+    assert_eq!(start.wrap_widths(), [0; 24]);
     assert_eq!(
         (start.alternate_screen(), start.clipboard_seq()),
         (false, 0)
     );
     output(&mut runner, "x".repeat(81).as_bytes());
-    assert!(state(&runner).wrapped(0), "case=wrapped");
+    assert!(state(&runner).wrap_width(0) > 0, "case=wrapped");
     output(&mut runner, b"\x1b]52;c;aGk=\x07");
     assert_eq!(state(&runner).clipboard_seq(), 1, "case=seq-only-change");
     assert!(!runner.state_delta().is_empty(), "case=seq-delta");
@@ -48,7 +48,7 @@ fn held_publication_keeps_the_flags_of_the_published_screen() {
     let mut runner = runner();
     let held = format!("\x1b[?2026h{}", "x".repeat(81));
     output(&mut runner, held.as_bytes());
-    assert_eq!(state(&runner).wrapped_rows(), "0".repeat(24));
+    assert_eq!(state(&runner).wrap_widths(), [0; 24]);
 }
 
 #[test]
@@ -83,7 +83,12 @@ fn scrollback_pages_carry_the_wrapped_flag() {
     let ScrollbackResult::Ok(page) = ScrollbackResult::decode(&bytes).expect("canonical") else {
         panic!("page expected");
     };
-    let flags: Vec<bool> = page.rows.iter().take(2).map(|row| row.wrapped).collect();
+    let flags: Vec<bool> = page
+        .rows
+        .iter()
+        .take(2)
+        .map(|row| row.wrap_width > 0)
+        .collect();
     assert_eq!(flags, vec![true, false]);
 }
 
@@ -125,7 +130,7 @@ fn ts_2_a_four_field_state_loads_with_defaults() {
     assert_eq!(lattice_sync_state::encode_node(&node), bytes);
     let state = decode_terminal_state(&bytes).expect("decodes");
     assert_eq!((state.title(), state.next_seq()), ("old", 1));
-    assert_eq!(state.wrapped_rows(), "00");
+    assert_eq!(state.wrap_widths(), [0, 0]);
     assert_eq!(
         (state.alternate_screen(), state.clipboard_seq()),
         (false, 0)
@@ -145,7 +150,7 @@ fn ts_1_a_partial_set_of_screen_fields_is_rejected() {
     let lattice_sync_state::Node::Object(full) = runner.state() else {
         panic!("object expected");
     };
-    for dropped in ["alternate_screen", "wrapped_rows", "clipboard_seq"] {
+    for dropped in ["alternate_screen", "wrap_widths", "clipboard_seq"] {
         let mut partial = full.clone();
         partial.fields.remove(dropped);
         let bytes = lattice_sync_state::encode_node(&lattice_sync_state::Node::Object(partial));

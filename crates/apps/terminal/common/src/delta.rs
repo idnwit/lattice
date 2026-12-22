@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use lattice_sync_state::{Batch, DeltaOp, Node, ObjectNode, Op, Path, Segment, encode_batch};
 use lattice_terminal_grid::{GridPatch, diff_snapshots, encode_patch_v2, encode_snapshot};
 
-use crate::state::{SCROLLBACK_META_TYPE_NAME, TerminalState, encode_terminal_state, number_node};
+use crate::state::{
+    SCROLLBACK_META_TYPE_NAME, TerminalState, encode_terminal_state, number_node, widths_node,
+};
 
 /// Encodes a minimal [`Batch`] transforming `prev` into `curr`, or empty bytes
 /// when no change occurred or a wholesale root set is smaller.
@@ -72,8 +74,8 @@ fn append_screen_flag_ops(prev: &TerminalState, curr: &TerminalState, ops: &mut 
     if prev.alternate_screen() != curr.alternate_screen() {
         set("alternate_screen", Node::Bool(curr.alternate_screen()));
     }
-    if prev.wrapped_rows() != curr.wrapped_rows() {
-        set("wrapped_rows", Node::string(curr.wrapped_rows()));
+    if prev.wrap_widths() != curr.wrap_widths() {
+        set("wrap_widths", widths_node(curr.wrap_widths()));
     }
     if prev.clipboard_seq() != curr.clipboard_seq() {
         set("clipboard_seq", number_node(curr.clipboard_seq()));

@@ -17,7 +17,7 @@ pub(super) const PAGE_ROWS: u32 = 64;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct CachedRow {
     pub(super) row: Row,
-    pub(super) wrapped: bool,
+    pub(super) wrap_width: u32,
 }
 
 /// History rows by sequence number.
@@ -49,8 +49,14 @@ impl Cache {
     /// the page held a row that was not cached.
     pub(super) fn insert(&mut self, page: Vec<PageRow>, shown: Range<u64>) -> bool {
         let mut added = false;
-        for PageRow { seq, row, wrapped } in page {
-            added |= self.rows.insert(seq, CachedRow { row, wrapped }).is_none();
+        for PageRow {
+            seq,
+            row,
+            wrap_width,
+        } in page
+        {
+            let cached = CachedRow { row, wrap_width };
+            added |= self.rows.insert(seq, cached).is_none();
         }
         while self.rows.len() > MAX_CACHED_ROWS {
             self.evict_farthest(&shown);

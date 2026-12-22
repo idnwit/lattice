@@ -8,7 +8,7 @@ runner and viewer guests.
 `TerminalState` is the validated `terminal_state` object of seven fields: the
 GridScreen domain node `dev.lattice.terminal.grid_screen` v2, sanitized title,
 mouse mode token, `terminal_scrollback_meta` object, `alternate_screen`,
-`wrapped_rows`, and `clipboard_seq`. [`terminal_registry`] registers both
+`wrap_widths`, and `clipboard_seq`. [`terminal_registry`] registers both
 objects and the stream validator.
 
 ## RPC and actions
@@ -41,5 +41,6 @@ host.
 | `units` | Words and logical lines of double and triple clicks |
 | `input`, `query`, `render` | Event handling, query results, and view-tree mapping |
 
-A copy over the effect bound writes nothing and asks for a notice. A copy of
-only blanks writes nothing.
+Copy follows `docs/specs/apps/01-terminal-copy.md`. A copy that is over the
+effect bound, loses rows, or is overtaken by later input writes nothing and
+asks for a notice. A copy of only blanks writes nothing.

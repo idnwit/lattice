@@ -2,11 +2,13 @@
 //! by (TV-22, TV-23, TV-39, TV-41, TV-42, TV-44).
 
 use super::ViewerLogic;
-use super::cache::CachedRow;
 use super::selection::{self, Point, Selection};
 
 /// Cells that end a word, besides whitespace (`WORD_BREAKS`).
 const WORD_BREAKS: &str = "\"'`()[]{}<>,;|";
+
+/// Rows a word search looks at before and after the clicked one.
+const MAX_WORD_ROWS: usize = 64;
 
 /// What a drag extends the selection by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,45 +65,38 @@ impl ViewerLogic {
 
     /// First and last row of the cached logical line holding `id`.
     fn logical_line(&self, id: u64) -> (u64, u64) {
-        let frame = self.frame();
-        // Alternate screen rows never continue main screen history.
-        let lowest = if frame.alternate {
-            frame.first_live()
-        } else {
-            frame.oldest_seq
-        };
-        let wraps = |id: u64| self.gathered(id).is_some_and(|row| row.wrapped);
+        let lowest = self.lowest_row();
         let mut first = id;
-        while first > lowest && wraps(first - 1) {
+        while first > lowest && self.wraps(first - 1) {
             first -= 1;
         }
         let mut last = id;
-        while wraps(last) && self.row(last + 1).is_some() {
+        while self.wraps(last) && self.row(last + 1).is_some() {
             last += 1;
         }
         (first, last)
     }
 
-    /// The word covering `point`, or `None` on a break cell.
+    /// Alternate screen rows never continue main screen history.
+    fn lowest_row(&self) -> u64 {
+        let frame = self.frame();
+        if frame.alternate {
+            frame.first_live()
+        } else {
+            frame.oldest_seq
+        }
+    }
+
+    fn wraps(&self, id: u64) -> bool {
+        self.wrap_width(id) > 0
+    }
+
+    /// The word covering `point`, or `None` on a break cell. It looks at most
+    /// `MAX_WORD_ROWS` rows to each side, so one click stays cheap (TV-58).
     pub(super) fn word_at(&self, point: Point) -> Option<Span> {
-        let (first, last) = self.logical_line(point.row);
-        let rows: Vec<Option<CachedRow>> = (first..=last).map(|id| self.gathered(id)).collect();
-        let cells: Vec<(Point, bool)> = (first..=last)
-            .zip(&rows)
-            .enumerate()
-            .flat_map(|(index, (id, row))| {
-                let next = rows.get(index + 1).and_then(Option::as_ref);
-                self.word_cells(id, row.as_ref(), next)
-            })
-            .collect();
-        let start = selection::cell_start(self.row(point.row), point.col);
-        let at = cells.iter().position(|(cell, _)| {
-            *cell
-                == Point {
-                    row: point.row,
-                    col: start,
-                }
-        })?;
+        let cells = self.word_cells(point.row)?;
+        let col = selection::cell_start(self.row(point.row), point.col);
+        let at = cells.iter().position(|(cell, _)| *cell == col)?;
         if !cells.get(at)?.1 {
             return None;
         }
@@ -113,26 +108,80 @@ impl ViewerLogic {
             .iter()
             .position(|(_, word)| !word)
             .map_or(cells.len(), |count| at + count);
-        Some((cells.get(from)?.0, cells.get(to.checked_sub(1)?)?.0))
+        let cell = |index: usize| {
+            let (col, _) = *cells.get(index)?;
+            Some(Point {
+                row: point.row,
+                col,
+            })
+        };
+        let (mut start, mut end) = (cell(from)?, cell(to.checked_sub(1)?)?);
+        if from == 0 {
+            start = self.word_start(start);
+        }
+        if to == cells.len() {
+            end = self.word_end(end);
+        }
+        Some((start, end))
     }
 
-    /// The cells of one row, each with whether it belongs to a word.
-    fn word_cells(
-        &self,
-        id: u64,
-        row: Option<&CachedRow>,
-        next: Option<&CachedRow>,
-    ) -> Vec<(Point, bool)> {
-        let Some(cached) = row else {
-            return Vec::new();
-        };
-        selection::clusters(cached, next, self.size().0)
-            .into_iter()
-            .map(|(col, text)| {
-                let word = !text.trim().is_empty()
-                    && !text.starts_with(|first: char| WORD_BREAKS.contains(first));
-                (Point { row: id, col }, word)
-            })
-            .collect()
+    /// Follows a word that reaches `start`, the first cell of its row, back.
+    fn word_start(&self, mut start: Point) -> Point {
+        let lowest = self.lowest_row();
+        for id in (lowest..start.row).rev().take(MAX_WORD_ROWS) {
+            if !self.wraps(id) {
+                break;
+            }
+            let Some(cells) = self.word_cells(id) else {
+                break;
+            };
+            let count = cells.iter().rev().take_while(|(_, word)| *word).count();
+            let Some((col, _)) = cells.iter().rev().take(count).next_back() else {
+                break;
+            };
+            start = Point { row: id, col: *col };
+            if count < cells.len() {
+                break;
+            }
+        }
+        start
+    }
+
+    /// Follows a word that reaches `end`, the last cell of its row, forward.
+    fn word_end(&self, mut end: Point) -> Point {
+        for id in (end.row + 1..).take(MAX_WORD_ROWS) {
+            if !self.wraps(id - 1) {
+                break;
+            }
+            let Some(cells) = self.word_cells(id) else {
+                break;
+            };
+            let count = cells.iter().take_while(|(_, word)| *word).count();
+            let Some((col, _)) = cells.iter().take(count).next_back() else {
+                break;
+            };
+            end = Point { row: id, col: *col };
+            if count < cells.len() {
+                break;
+            }
+        }
+        end
+    }
+
+    /// The columns of row `id`, each with whether it belongs to a word.
+    fn word_cells(&self, id: u64) -> Option<Vec<(u32, bool)>> {
+        let cached = self.gathered(id)?;
+        let next = self.gathered(id + 1);
+        let cells = selection::clusters(&cached, next.as_ref());
+        Some(
+            cells
+                .into_iter()
+                .map(|(col, text)| {
+                    let word = !text.trim().is_empty()
+                        && !text.starts_with(|first: char| WORD_BREAKS.contains(first));
+                    (col, word)
+                })
+                .collect(),
+        )
     }
 }
