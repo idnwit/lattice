@@ -63,7 +63,7 @@ A program holds a button from the `press` sent to it until the `release` sent to
 
 | Gesture | Selects |
 |---|---|
-| Drag | Cells from press to pointer |
+| Drag | Cells from press to pointer; a motion at the press cell selects that cell |
 | Double click | One word |
 | Triple click | One logical line |
 | `Shift` + click | Extends the current selection |
