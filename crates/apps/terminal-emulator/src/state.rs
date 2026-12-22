@@ -3,10 +3,12 @@ use std::time::Duration;
 use lattice_terminal_grid::{Cursor, GridError, Row, Size, Snapshot};
 
 use crate::bounds::MAX_REPLY_BYTES;
-use crate::cell::{Cell, row_from_cells};
+use crate::cell::row_from_cells;
+use crate::clipboard::Clipboard;
 use crate::error::EmulatorError;
 use crate::grid::Grid;
 use crate::keyboard::Keyboard;
+use crate::line::Line;
 use crate::modes::Modes;
 use crate::scrollback::ScrollbackRing;
 use crate::style::Style;
@@ -24,6 +26,7 @@ pub(crate) struct TerminalState {
     pub(crate) alt_keyboard: Keyboard,
     pub(crate) title: String,
     pub(crate) scrollback: ScrollbackRing,
+    pub(crate) clipboard: Clipboard,
     pub(crate) replies: Vec<u8>,
     pub(crate) last_printed: Option<char>,
     pub(crate) sync_update_open: bool,
@@ -60,6 +63,7 @@ impl TerminalState {
             alt_keyboard: Keyboard::default(),
             title: String::new(),
             scrollback: ScrollbackRing::default(),
+            clipboard: Clipboard::default(),
             replies: Vec::new(),
             last_printed: None,
             sync_update_open: false,
@@ -188,7 +192,7 @@ impl TerminalState {
         }
     }
 
-    fn absorb_active_departing(&mut self, rows: Vec<Vec<Cell>>) -> Result<(), EmulatorError> {
+    fn absorb_active_departing(&mut self, rows: Vec<Line>) -> Result<(), EmulatorError> {
         if rows.is_empty() {
             return Ok(());
         }
@@ -200,10 +204,10 @@ impl TerminalState {
     }
 
     /// Converts departing rows and appends them to the main-screen scrollback.
-    pub(crate) fn append_scrollback(&mut self, rows: Vec<Vec<Cell>>) -> Result<(), EmulatorError> {
-        for cells in rows {
-            let row = row_from_cells(&cells).map_err(EmulatorError::from)?;
-            self.scrollback.push(row);
+    pub(crate) fn append_scrollback(&mut self, rows: Vec<Line>) -> Result<(), EmulatorError> {
+        for line in rows {
+            let row = row_from_cells(&line).map_err(EmulatorError::from)?;
+            self.scrollback.push(row, line.wrapped);
         }
         Ok(())
     }

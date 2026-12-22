@@ -2,6 +2,7 @@
 
 mod bounds;
 mod cell;
+mod clipboard;
 mod control;
 mod csi;
 mod csi_private;
@@ -15,6 +16,7 @@ mod input_key;
 mod input_mouse;
 mod input_paste;
 mod keyboard;
+mod line;
 mod modes;
 mod perform;
 mod publication;
@@ -25,7 +27,8 @@ mod style;
 mod title;
 
 pub use bounds::{
-    MAX_KEYBOARD_STACK, MAX_REPLY_BYTES, MAX_SCROLLBACK_PAGE, MAX_SCROLLBACK_ROWS, MAX_TITLE_BYTES,
+    MAX_CLIPBOARD_BYTES, MAX_KEYBOARD_STACK, MAX_REPLY_BYTES, MAX_SCROLLBACK_PAGE,
+    MAX_SCROLLBACK_ROWS, MAX_TITLE_BYTES,
 };
 pub use emulator::Emulator;
 pub use error::EmulatorError;

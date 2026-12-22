@@ -1,6 +1,7 @@
 use crate::cell::{Cell, CellKind, attach_candidate, is_zero_width_scalar, single_cluster};
 use crate::grid::Grid;
 use crate::grid_edit::split_wide_for_range;
+use crate::line::Line;
 use crate::style::Style;
 
 impl Grid {
@@ -11,7 +12,7 @@ impl Grid {
         scalar: char,
         style: Style,
         auto_wrap: bool,
-    ) -> Vec<Vec<Cell>> {
+    ) -> Vec<Line> {
         let previous = self.previous_cluster();
         if scalar.is_ascii_graphic() {
             return self.print_ascii(scalar, style, auto_wrap, previous);
@@ -25,7 +26,7 @@ impl Grid {
         style: Style,
         auto_wrap: bool,
         previous: Option<(usize, usize)>,
-    ) -> Vec<Vec<Cell>> {
+    ) -> Vec<Line> {
         if let Some((row, col)) = previous
             && let Some(previous_text) = self.cluster_text(row, col)
             && !previous_text.is_ascii()
@@ -42,7 +43,7 @@ impl Grid {
         style: Style,
         auto_wrap: bool,
         previous: Option<(usize, usize)>,
-    ) -> Vec<Vec<Cell>> {
+    ) -> Vec<Line> {
         if let Some((row, col)) = previous {
             if let Some(previous_text) = self.cluster_text(row, col)
                 && let Some((text, width)) = attach_candidate(previous_text, scalar)
@@ -95,7 +96,7 @@ impl Grid {
         width: u8,
         style: Style,
         auto_wrap: bool,
-    ) -> Vec<Vec<Cell>> {
+    ) -> Vec<Line> {
         let old_width = self
             .cells
             .get(row)
@@ -183,7 +184,7 @@ impl Grid {
         width: u8,
         style: Style,
         auto_wrap: bool,
-    ) -> Vec<Vec<Cell>> {
+    ) -> Vec<Line> {
         let width = usize::from(width);
         if width == 0 || width > self.cols {
             return Vec::new();
@@ -214,6 +215,9 @@ impl Grid {
             return;
         };
         let end = col.saturating_add(width).min(cells.len());
+        if end == cells.len() {
+            cells.wrapped = false;
+        }
         split_wide_for_range(cells, col, end);
         if let Some(cell) = cells.get_mut(col) {
             *cell = Cell::cluster(text.to_owned(), u8::try_from(width).unwrap_or(1), style);

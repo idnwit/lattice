@@ -1,5 +1,6 @@
 use crate::cell::Cell;
-use crate::grid::{Grid, blank_row};
+use crate::grid::Grid;
+use crate::line::Line;
 use crate::style::Style;
 
 /// Blanks the untouched halves of wide glyphs split by `[start, end)`.
@@ -48,6 +49,7 @@ fn clear_orphan_wide_last(row: &mut [Cell]) {
 impl Grid {
     fn clear_row_index(&mut self, row: usize, style: Style) {
         if let Some(cells) = self.cells.get_mut(row) {
+            cells.wrapped = false;
             for cell in cells.iter_mut() {
                 *cell = Cell::blank_with(style);
             }
@@ -56,6 +58,9 @@ impl Grid {
 
     fn erase_row_range(&mut self, row: usize, start: usize, end: usize, style: Style) {
         if let Some(cells) = self.cells.get_mut(row) {
+            if start < end && end >= cells.len() {
+                cells.wrapped = false;
+            }
             erase_range(cells, start, end, style);
         }
     }
@@ -111,6 +116,7 @@ impl Grid {
             return;
         }
         let count = count.min(cols.saturating_sub(col));
+        cells.wrapped = false;
         if cells.get(col).is_some_and(Cell::is_continuation)
             && let Some(lead) = col.checked_sub(1).and_then(|index| cells.get_mut(index))
         {
@@ -143,6 +149,7 @@ impl Grid {
         if removed == 0 {
             return;
         }
+        cells.wrapped = false;
         split_wide_for_range(cells, col, end);
         if let Some(tail) = cells.get_mut(col..) {
             tail.rotate_left(removed);
@@ -165,21 +172,25 @@ impl Grid {
         let (row, _) = self.cursor();
         let bottom = self.scroll_bottom;
         let cols = self.cols;
+        self.end_wrap_above(row);
         let Some(region) = self.cells.get_mut(row..=bottom) else {
             return;
         };
         let height = region.len();
         if count >= height {
             for slot in region.iter_mut() {
-                *slot = blank_row(cols, style);
+                *slot = Line::blank(cols, style);
             }
             return;
         }
         region.rotate_right(count);
         if let Some(head) = region.get_mut(..count) {
             for slot in head.iter_mut() {
-                *slot = blank_row(cols, style);
+                *slot = Line::blank(cols, style);
             }
+        }
+        if let Some(last) = region.last_mut() {
+            last.wrapped = false;
         }
     }
 
@@ -192,13 +203,14 @@ impl Grid {
         let (row, _) = self.cursor();
         let bottom = self.scroll_bottom;
         let cols = self.cols;
+        self.end_wrap_above(row);
         let Some(region) = self.cells.get_mut(row..=bottom) else {
             return;
         };
         let height = region.len();
         if count >= height {
             for slot in region.iter_mut() {
-                *slot = blank_row(cols, style);
+                *slot = Line::blank(cols, style);
             }
             return;
         }
@@ -206,7 +218,7 @@ impl Grid {
         let start = height.saturating_sub(count);
         if let Some(tail) = region.get_mut(start..) {
             for slot in tail.iter_mut() {
-                *slot = blank_row(cols, style);
+                *slot = Line::blank(cols, style);
             }
         }
     }
