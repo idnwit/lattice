@@ -26,6 +26,15 @@ The first matching row decides, except that a wheel during a local drag follows 
 - TV-5: `Shift+Home` scrolls to the oldest retained row, and `Shift+End` returns to the live screen.
 - TV-6: On the alternate screen those four keys pass to the program.
 
+## A lost release
+
+A program holds a button from the `press` sent to it until the `release` sent to it.
+
+- TV-59: A `motion` with button `none` ends a local drag and keeps the selection unchanged.
+- TV-60: While `mouse_mode` is not `none`, such a motion first sends a `release` for each held button.
+- TV-61: A `release` of a held button reaches the program whatever `shift` says.
+- TV-62: A `release` of a button the program does not hold is never sent.
+
 ## Scroll position
 
 | State | Shown rows | New output |
