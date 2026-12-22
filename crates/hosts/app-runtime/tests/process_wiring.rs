@@ -262,6 +262,22 @@ fn paste(world: &mut World<FsStore>, iid: &InstanceId, text: &str) -> Option<Int
     Some(decode_intent_result(&bytes).expect("intent result"))
 }
 
+/// Runs `line` the way a user does: its text, then Enter. A pasted newline
+/// does not run it once the shell has turned bracketed paste on (TR-13).
+fn run_line(world: &mut World<FsStore>, iid: &InstanceId, line: &str) {
+    assert_eq!(
+        paste(world, iid, line),
+        Some(IntentResult::Ok),
+        "case=paste-ok line={line}"
+    );
+    let enter = TermKeyRequest::new(KeyName::Enter, KeyAction::Press, false, false, false, false);
+    assert_eq!(
+        probe(world, iid, "key", enter.encode()),
+        Some(IntentResult::Ok),
+        "case=enter-ok line={line}"
+    );
+}
+
 fn probe(
     world: &mut World<FsStore>,
     iid: &InstanceId,
@@ -388,7 +404,7 @@ fn quiet_end_off(
 }
 
 fn wait_marker(world: &mut World<FsStore>, iid: &InstanceId, marker: &str) {
-    world.until("terminal-output", |world| {
+    wait_until(world, "terminal-output", |world| {
         terminal_text(world, iid).is_some_and(|text| text.contains(marker))
     });
 }
@@ -461,12 +477,10 @@ fn terminal_runs_through_daemon_events_input_resize_and_exit_prunes_placement() 
     wait_running(&mut world, &iid);
     attach_placement(&mut world, &iid);
 
-    assert_eq!(
-        paste(&mut world, &iid, "printf LATTICE_READY_MARKER; echo\n"),
-        Some(IntentResult::Ok),
-        "case=paste-ok"
-    );
-    wait_marker(&mut world, &iid, "LATTICE_READY_MARKER");
+    // The quotes keep the echoed line from matching: the prompt shows only
+    // once the shell has run it and is reading the next line.
+    run_line(&mut world, &iid, "PROMPT_COMMAND= PS1='LATTICE_''PROMPT> '");
+    wait_marker(&mut world, &iid, "LATTICE_PROMPT>");
 
     assert_eq!(
         probe(
@@ -491,11 +505,7 @@ fn terminal_runs_through_daemon_events_input_resize_and_exit_prunes_placement() 
         "case=query-raw-response"
     );
 
-    assert_eq!(
-        paste(&mut world, &iid, "exit\n"),
-        Some(IntentResult::Ok),
-        "case=exit-paste-ok"
-    );
+    run_line(&mut world, &iid, "exit");
     wait_until(&mut world, "instance-removed", |world| {
         !world.worker.has_record(&iid)
     });
@@ -572,10 +582,7 @@ fn journal_replay_restores_exact_terminal_state_after_worker_restart() {
         let mut world = harness.world();
         let iid = create_terminal(&mut world);
         wait_running(&mut world, &iid);
-        assert_eq!(
-            paste(&mut world, &iid, "printf REPLAY_EXACT_MARKER; echo\n"),
-            Some(IntentResult::Ok)
-        );
+        run_line(&mut world, &iid, "printf REPLAY_EXACT_''MARKER; echo");
         wait_marker(&mut world, &iid, "REPLAY_EXACT_MARKER");
         iid
     };
@@ -595,10 +602,7 @@ fn trimmed_journal_replay_enters_degraded_after_running() {
         let mut world = harness.world();
         let iid = create_terminal(&mut world);
         wait_running(&mut world, &iid);
-        assert_eq!(
-            paste(&mut world, &iid, "printf TRIM_MARKER; echo\n"),
-            Some(IntentResult::Ok)
-        );
+        run_line(&mut world, &iid, "printf TRIM_''MARKER; echo");
         wait_marker(&mut world, &iid, "TRIM_MARKER");
         iid
     };
@@ -772,10 +776,7 @@ fn explicit_kill_sends_sigkill_and_closes_process_instance() {
     let iid = create_terminal(&mut world);
     wait_running(&mut world, &iid);
     let _placement = attach_placement(&mut world, &iid);
-    assert_eq!(
-        paste(&mut world, &iid, "trap '' HUP; echo IGNORES_HUP\n"),
-        Some(IntentResult::Ok)
-    );
+    run_line(&mut world, &iid, "trap '' HUP; echo IGNORES_''HUP");
     wait_marker(&mut world, &iid, "IGNORES_HUP");
     world
         .worker
@@ -1093,10 +1094,7 @@ fn daemon_loss_during_close_finishes_closing_instance() {
     let mut world = harness.world();
     let iid = create_terminal(&mut world);
     wait_running(&mut world, &iid);
-    assert_eq!(
-        paste(&mut world, &iid, "trap '' HUP; echo HUP_IGNORED\n"),
-        Some(IntentResult::Ok)
-    );
+    run_line(&mut world, &iid, "trap '' HUP; echo HUP_''IGNORED");
     wait_marker(&mut world, &iid, "HUP_IGNORED");
     let _placement = attach_placement(&mut world, &iid);
     assert_eq!(
@@ -1122,10 +1120,7 @@ fn kill_upgrade_reuses_active_close_worker() {
     let mut world = harness.world();
     let iid = create_terminal(&mut world);
     wait_running(&mut world, &iid);
-    assert_eq!(
-        paste(&mut world, &iid, "trap '' HUP; echo HUP_IGNORED; true\n"),
-        Some(IntentResult::Ok)
-    );
+    run_line(&mut world, &iid, "trap '' HUP; echo HUP_IGNORED; true");
     // The echo of the typed line must not match: only the output ends here.
     wait_journal_marker(&mut world, &harness, &iid, "HUP_IGNORED\r\n");
     let _placement = attach_placement(&mut world, &iid);
@@ -1547,11 +1542,7 @@ fn wait_reconnected_and_verify_shell(
         incarnation_before,
         "case=stream-incarnation-kept"
     );
-    assert_eq!(
-        paste(world, iid, "printf AFTER_RECONNECT; echo\n"),
-        Some(IntentResult::Ok),
-        "case=after-reconnect-paste"
-    );
+    run_line(world, iid, "printf AFTER_''RECONNECT; echo");
     wait_marker(world, iid, "AFTER_RECONNECT");
     assert_same_shell_process(harness, iid);
     let pid_after = read_recovery_snapshot(&harness.daemon.socket, journal)
@@ -1579,11 +1570,7 @@ fn transient_proc_disconnect_reconnects_with_backoff_and_recovers_surviving_jour
     let iid = create_terminal(&mut world);
     wait_running(&mut world, &iid);
 
-    assert_eq!(
-        paste(&mut world, &iid, "printf BEFORE_DISCONNECT; echo\n"),
-        Some(IntentResult::Ok),
-        "case=before-disconnect-paste"
-    );
+    run_line(&mut world, &iid, "printf BEFORE_''DISCONNECT; echo");
     wait_marker(&mut world, &iid, "BEFORE_DISCONNECT");
 
     let journal = journal_from_iid(iid.as_str()).expect("journal");
@@ -1600,14 +1587,10 @@ fn transient_proc_disconnect_reconnects_with_backoff_and_recovers_surviving_jour
         .expect("status")
         .incarnation;
 
-    assert_eq!(
-        paste(
-            &mut world,
-            &iid,
-            "printf 'ARMED_%s\n' OK; (sleep 0.25; printf 'OUTAGE_%s\n' OK) &\n"
-        ),
-        Some(IntentResult::Ok),
-        "case=schedule-during-disconnect-output"
+    run_line(
+        &mut world,
+        &iid,
+        "printf 'ARMED_%s\n' OK; (sleep 0.25; printf 'OUTAGE_%s\n' OK) &",
     );
     wait_marker(&mut world, &iid, "ARMED_OK");
     proxy.disconnect();
@@ -1636,10 +1619,7 @@ fn hup_ignoring_tab(world: &mut World<FsStore>, harness: &Harness) -> (InstanceI
 fn hup_ignoring_shell(world: &mut World<FsStore>, harness: &Harness) -> (InstanceId, u32) {
     let iid = create_terminal(world);
     wait_running(world, &iid);
-    assert_eq!(
-        paste(world, &iid, "trap '' HUP; echo IGNORES_HUP; sleep 600\n"),
-        Some(IntentResult::Ok)
-    );
+    run_line(world, &iid, "trap '' HUP; echo IGNORES_HUP; sleep 600");
     wait_journal_marker(world, harness, &iid, "IGNORES_HUP\r\n");
     let journal = journal_from_iid(iid.as_str()).expect("journal");
     let snapshot = read_recovery_snapshot(&harness.daemon.socket, journal)
@@ -1760,12 +1740,8 @@ fn a_full_input_queue_drops_query_replies_and_keeps_the_terminal() {
     let flood = "stty raw -echo; q=$(printf '\\033]10;?\\007'); b=; i=0; \
                  while [ $i -lt 700 ]; do b=$b$q; i=$((i+1)); done; n=0; \
                  while [ $n -lt 30 ]; do printf %s. \"$b\"; sleep 0.05; n=$((n+1)); done; \
-                 printf 'FLOOD_%s' DONE; sleep 100\n";
-    assert_eq!(
-        paste(&mut world, &iid, flood),
-        Some(IntentResult::Ok),
-        "case=paste-ok"
-    );
+                 printf 'FLOOD_%s' DONE; sleep 100";
+    run_line(&mut world, &iid, flood);
     wait_until(&mut world, "flood-finished", |world| {
         assert_ne!(
             world.worker.phase(&iid),
