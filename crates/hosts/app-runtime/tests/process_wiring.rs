@@ -1744,3 +1744,33 @@ fn wspc51_tab_kill_upgrades_an_instance_already_closing() {
     assert_eq!(call_tab_kill(&mut world, tab), TabKillResponse::Ok);
     wait_gone(&mut world, &iid, pid);
 }
+
+/// TE-28: a program that floods queries and never reads its input fills the
+/// PTY input queue; the dropped replies must not fail the instance.
+#[test]
+fn a_full_input_queue_drops_query_replies_and_keeps_the_terminal() {
+    let _serial = serial_daemon();
+    let harness = Harness::new();
+    let mut world = harness.world();
+    let iid = create_terminal(&mut world);
+    wait_running(&mut world, &iid);
+    attach_placement(&mut world, &iid);
+    // 30 batches of 700 `OSC 10` queries owe far more than 64 KiB of replies.
+    let flood = "stty raw -echo; q=$(printf '\\033]10;?\\007'); b=; i=0; \
+                 while [ $i -lt 700 ]; do b=$b$q; i=$((i+1)); done; n=0; \
+                 while [ $n -lt 30 ]; do printf %s. \"$b\"; sleep 0.05; n=$((n+1)); done; \
+                 printf 'FLOOD_%s' DONE; sleep 100\n";
+    assert_eq!(
+        paste(&mut world, &iid, flood),
+        Some(IntentResult::Ok),
+        "case=paste-ok"
+    );
+    wait_until(&mut world, "flood-finished", |world| {
+        assert_ne!(
+            world.worker.phase(&iid),
+            Some(InstancePhase::Failed),
+            "case=instance-survives"
+        );
+        terminal_text(world, &iid).is_some_and(|text| text.contains("FLOOD_DONE"))
+    });
+}

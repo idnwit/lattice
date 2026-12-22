@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use lattice_app_guest::sync_state::Node;
-use lattice_app_guest::{ProcEvent, ProcRef, Runner, Size, export_runner_v1_1, process};
+use lattice_app_guest::{ProcError, ProcEvent, ProcRef, Runner, Size, export_runner_v1_1, process};
 use lattice_terminal_common::{RunnerEffect, RunnerLogic, SHELL_TEMPLATE, TermError};
 
 /// The terminal runner: SDK adapter over the pure runner logic.
@@ -25,6 +25,14 @@ impl TerminalRunner {
                 RunnerEffect::Write(bytes) => {
                     let shell = self.shell.ok_or(TermError::NoShell)?;
                     process::write(shell, &bytes).map_err(|_| TermError::NoShell)?;
+                }
+                RunnerEffect::Reply(bytes) => {
+                    let shell = self.shell.ok_or(TermError::NoShell)?;
+                    match process::write(shell, &bytes) {
+                        // TE-28: a program that never reads loses replies only.
+                        Ok(()) | Err(ProcError::InputFull) => {}
+                        Err(_) => return Err(TermError::NoShell),
+                    }
                 }
                 RunnerEffect::Resize { cols, rows } => {
                     let shell = self.shell.ok_or(TermError::NoShell)?;

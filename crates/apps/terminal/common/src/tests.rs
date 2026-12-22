@@ -206,7 +206,7 @@ fn runner_output_actions_and_query() {
     assert!(
         effects
             .iter()
-            .any(|effect| matches!(effect, RunnerEffect::Write(_)))
+            .any(|effect| matches!(effect, RunnerEffect::Reply(_)))
     );
 
     let query = ScrollbackBeforeRequest::new(0, 0, 1).encode();

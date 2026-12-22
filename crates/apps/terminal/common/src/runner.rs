@@ -35,6 +35,9 @@ pub enum RunnerEffect {
     },
     /// Write bytes to the child PTY.
     Write(Vec<u8>),
+    /// Write terminal query replies, dropped when the input queue is full
+    /// (TE-28).
+    Reply(Vec<u8>),
     /// Resize the child PTY.
     Resize {
         /// Column count.
@@ -192,7 +195,7 @@ impl RunnerLogic {
         if replies.is_empty() {
             Ok(Vec::new())
         } else {
-            Ok(vec![RunnerEffect::Write(replies)])
+            Ok(vec![RunnerEffect::Reply(replies)])
         }
     }
 
