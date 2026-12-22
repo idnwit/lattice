@@ -13,40 +13,29 @@ Normative behavior stays in `docs/specs/`, and milestones stay in [docs/ROADMAP.
 
 | Id | State | Issue |
 |---|---|---|
-| NET-1 | investigating | The deck stops updating during fast typing on a lossy link |
+| NET-1 | open | The last characters of a long burst can show late on a lossy link |
 | NET-2 | open | A deck with the intent stream cannot type into an older worker |
 | NET-3 | open | Input delivery is untested on a real lossy or relayed network |
 | NET-4 | open | A program's copy made while disconnected is applied after the reconnect |
 
-### NET-1: the deck stops updating during fast typing on a lossy link
+### NET-1: the last characters of a long burst can show late on a lossy link
 
-Found on 2026-12-22 in the Docker UI lab, with a debug build of the ordered intent stream.
+First reported as a frozen screen during fast typing at 100 ms delay and 5% loss.
+The freeze was not a network defect: each key made the deck redraw, so a debug build could not keep up with the keys on any link.
+IN-27 and IN-28 of [docs/specs/ui/02-input.md](docs/specs/ui/02-input.md) fix it.
 
-**Reproduce**
+After that fix, 900 characters typed at 118 per second, in a debug build:
 
-1. On the worker's outgoing traffic only, set `tc qdisc add dev eth0 root netem delay 100ms loss 5%`.
-2. Run `cat` in a terminal.
-3. Type 900 characters with 16 ms between keys.
+| Link | All characters shown after the last key |
+|---|---|
+| No delay, no loss | 2 s |
+| 100 ms delay, 5% loss, one run | 2 s |
+| 100 ms delay, 5% loss, another run on a busy host | 11 s |
 
-**Result**
-
-- The first 7 to 40 characters appear, then the screen stops for more than 24 s, long after typing ends.
-- Worker CPU, worker memory, and the measured link delay stop updating too.
-- No input is lost: all of it appears in order after the loss is removed.
-- The connection stays up and nothing is logged.
-- Both directions keep carrying 50 to 130 small packets per second during the stop.
-
-| Link | Load | Result |
-|---|---|---|
-| 150 ms delay, no loss | 60 characters, 33 ms apart | All shown |
-| 300 ms delay, no loss | 300 characters, 16 ms apart | All shown |
-| 100 ms delay, 5% loss | Program output only, one line per 50 ms | Keeps updating |
-| 20 ms delay, 1% loss | 10 characters | All shown |
-| 20 ms delay, 1% loss | 180 characters | Nothing new after 4 s, one run |
-| 100 ms delay, 5% loss | 900 characters, 16 ms apart | Stops, two of two runs |
-
-- TBD: What is the cause?
-- TBD: Does the defect predate the intent stream? The older code dropped most of such a burst, so it was not compared.
+- No input was lost in any run.
+- The QUIC congestion window of the worker fell from 84,000 to 2,400 bytes under loss.
+- TBD: Does the small congestion window cause the late characters, or the busy host?
+- TBD: How does a release build behave?
 
 ### NET-2: a deck with the intent stream cannot type into an older worker
 
