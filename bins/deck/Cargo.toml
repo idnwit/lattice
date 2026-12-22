@@ -39,6 +39,7 @@ lattice-wasm-engine.workspace = true
 lattice-wasm-runtime.workspace = true
 lattice-workspace.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
+toml.workspace = true
 tracing.workspace = true
 
 # Without `font-kit` the macOS backend uses a no-op text system and renders no text.

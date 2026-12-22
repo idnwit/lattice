@@ -68,7 +68,12 @@ pub fn upsert_and_save_config(
     Ok(replaced)
 }
 
-fn write_atomic(
+/// Atomically replaces `file_name` in `directory`, creating the directory.
+///
+/// # Errors
+///
+/// The failing path and its I/O error; the old file is then left untouched.
+pub fn write_atomic(
     directory: &Path,
     file_name: &str,
     bytes: &[u8],

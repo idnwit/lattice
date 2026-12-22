@@ -10,6 +10,7 @@ mod host;
 mod io;
 mod link;
 mod logging;
+mod shortcuts_file;
 mod startup;
 #[cfg(test)]
 mod tests;
@@ -69,6 +70,7 @@ fn run(mut args: Args) -> Result<(), DeckError> {
 }
 
 fn start_deck(args: Args, data_dir: PathBuf) -> Result<(), DeckError> {
+    let (shortcuts, store) = shortcuts_file::open(&data_dir);
     let started = startup::start(data_dir, args.bind, args.relay, args.worker)?;
     // Without a relay no path is relayed, so the host name is never shown.
     let relay_host = started
@@ -104,7 +106,7 @@ fn start_deck(args: Args, data_dir: PathBuf) -> Result<(), DeckError> {
             ..WindowOptions::default()
         };
         let opened = cx.open_window(options, move |_, cx| {
-            cx.new(|cx| host::deck_view(&host, cx))
+            cx.new(|cx| host::deck_view(&host, cx).with_shortcuts(shortcuts, store))
         });
         cx.spawn(async move |cx| {
             if let Err(error) = opened.await {
