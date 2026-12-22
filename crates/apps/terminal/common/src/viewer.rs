@@ -1,14 +1,29 @@
-use lattice_input_events::{InputEvent, InputEventRecord};
-use lattice_terminal_grid::{Color, CursorShape as GridCursorShape, Run as GridRun, Snapshot};
-use lattice_view_tree::{
-    CursorShape as TreeCursorShape, Line, Run as TreeRun, TerminalCursor, Tone, ViewNode, ViewTree,
-    Widget,
-};
+//! The pure terminal viewer: what it shows and what it does locally, per
+//! `docs/specs/apps/01-terminal-viewport.md`.
 
+mod cache;
+mod copy;
+mod input;
+mod query;
+mod render;
+mod routing;
+mod selection;
+mod viewport;
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeMap;
+
+use lattice_terminal_grid::Row;
+use lattice_view_tree::{CellRange, Line, TerminalCursor, ViewNode, ViewTree, Widget};
+
+use self::cache::{Cache, CachedRow};
+use self::copy::CopyJob;
+use self::query::Pending;
+use self::selection::{Point, Selection};
+use self::viewport::{Frame, Position};
 use crate::error::TermError;
-use crate::rpc::{
-    KeyAction, TermKeyRequest, TermMouseRequest, TermPasteRequest, TermResizeRequest,
-};
 use crate::state::{TerminalState, decode_terminal_state};
 
 /// Root terminal view-node key.
@@ -35,18 +50,70 @@ impl ViewerAction {
     }
 }
 
-/// Pure viewer-side terminal rendering and input translation.
+/// One read-only query to queue with the host.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ViewerQuery {
+    method: &'static str,
+    payload: Vec<u8>,
+}
+
+impl ViewerQuery {
+    /// The final action segment.
+    pub const fn method(&self) -> &'static str {
+        self.method
+    }
+
+    /// Canonical postcard payload bytes.
+    pub fn payload(&self) -> &[u8] {
+        &self.payload
+    }
+}
+
+/// What the adapter must do after one viewer call.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Outputs {
+    /// Intents for the runner; only `handle` produces them.
+    pub actions: Vec<ViewerAction>,
+    /// At most one query to queue.
+    pub query: Option<ViewerQuery>,
+    /// Text for the `write_clipboard` effect; never produced by `load`.
+    pub clipboard: Option<String>,
+}
+
+/// Pure viewer-side terminal logic. Its scroll position and selection are
+/// never synchronized.
+#[derive(Debug)]
 pub struct ViewerLogic {
     state: Option<TerminalState>,
     font_size: u32,
+    position: Position,
+    cache: Cache,
+    selection: Option<Selection>,
+    /// Selected rows that were on the live screen, to detect a change (TV-25).
+    watched: BTreeMap<u64, Row>,
+    /// Anchor of the drag in progress.
+    drag: Option<Point>,
+    pending: Option<Pending>,
+    copy: Option<CopyJob>,
+    clipboard_seen: u64,
+    clipboard_wanted: bool,
 }
 
 impl ViewerLogic {
     /// Creates an empty viewer before the first state load.
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             state: None,
             font_size: DEFAULT_FONT_SIZE,
+            position: Position::Live,
+            cache: Cache::default(),
+            selection: None,
+            watched: BTreeMap::new(),
+            drag: None,
+            pending: None,
+            copy: None,
+            clipboard_seen: 0,
+            clipboard_wanted: false,
         }
     }
 
@@ -56,10 +123,14 @@ impl ViewerLogic {
     ///
     /// [`TermError::InvalidState`] for malformed or invalid bytes; the
     /// previous state is kept.
-    pub fn load(&mut self, bytes: &[u8]) -> Result<(), TermError> {
+    pub fn load(&mut self, bytes: &[u8]) -> Result<Outputs, TermError> {
         let state = decode_terminal_state(bytes)?;
-        self.state = Some(state);
-        Ok(())
+        let previous = self.state.replace(state);
+        self.follow(previous.as_ref());
+        Ok(Outputs {
+            query: self.next_query(),
+            ..Outputs::default()
+        })
     }
 
     /// Applies the R9 settings default; no override writer exists yet.
@@ -67,86 +138,185 @@ impl ViewerLogic {
         self.font_size = DEFAULT_FONT_SIZE;
     }
 
-    /// Current view tree in vocabulary version 1.
-    pub fn tree(&self) -> ViewTree {
+    /// Carries the local view over to a newly loaded state.
+    fn follow(&mut self, previous: Option<&TerminalState>) {
         let Some(state) = &self.state else {
-            return ViewTree {
-                vocabulary_version: 1,
-                nodes: Vec::new(),
-            };
+            return;
         };
-        let snapshot = state.snapshot();
-        let size = snapshot.size();
-        let lines: Vec<Line> = snapshot.rows().iter().map(line_from_row).collect();
-        let cursor = cursor_node(snapshot);
-        let widget = Widget::Terminal {
-            cols: size.cols(),
-            rows: size.rows(),
-            lines,
-            cursor,
-            font_size: self.font_size,
+        let clipboard_seq = state.clipboard_seq();
+        let Some(previous) = previous else {
+            // TV-36: the first state only sets the baseline.
+            self.clipboard_seen = clipboard_seq;
+            return;
         };
-        ViewTree {
-            vocabulary_version: 1,
-            nodes: vec![ViewNode {
-                key: KEY_TERMINAL.to_owned(),
-                parent: None,
-                widget,
-            }],
+        let restarted = previous.epoch() != state.epoch() || state.next_seq() < previous.next_seq();
+        let switched = previous.alternate_screen() != state.alternate_screen();
+        let resized = previous.snapshot().size().cols() != state.snapshot().size().cols();
+        if clipboard_seq != self.clipboard_seen {
+            self.clipboard_wanted = clipboard_seq > self.clipboard_seen;
+            self.clipboard_seen = clipboard_seq;
+        }
+        if restarted {
+            self.reset_history();
+        }
+        if switched {
+            self.clear_selection();
+        }
+        if switched || resized {
+            self.position = Position::Live;
+        }
+        let frame = self.frame();
+        self.position = self.position.clamped(frame);
+        self.cache.drop_below(frame.oldest_seq);
+        self.check_selection();
+    }
+
+    /// TV-19: forgets everything tied to history identities.
+    fn reset_history(&mut self) {
+        self.cache.clear();
+        self.position = Position::Live;
+        self.copy = None;
+        self.clear_selection();
+    }
+
+    fn clear_selection(&mut self) {
+        self.selection = None;
+        self.watched.clear();
+        self.drag = None;
+    }
+
+    /// Clears a selection whose rows were trimmed, left the screen, or changed.
+    fn check_selection(&mut self) {
+        let Some(selection) = self.selection else {
+            return;
+        };
+        let frame = self.frame();
+        let (start, end) = selection.ordered();
+        let gone = if frame.alternate {
+            end.row >= u64::from(self.size().1)
+        } else {
+            start.row < frame.oldest_seq
+        };
+        let changed = self
+            .watched
+            .iter()
+            .any(|(id, row)| self.row(*id).is_some_and(|now| now != row));
+        if gone || changed {
+            self.clear_selection();
+        } else {
+            self.watch_selection();
         }
     }
 
-    /// Translates one decoded input event into zero or more terminal actions.
-    pub fn handle(&self, record: &InputEventRecord) -> Vec<ViewerAction> {
-        if record.key != KEY_TERMINAL {
-            return Vec::new();
-        }
-        let action = match &record.event {
-            InputEvent::Key {
-                name,
-                shift,
-                ctrl,
-                alt,
-                meta,
-            } => Some(ViewerAction {
-                method: "key",
-                payload: TermKeyRequest::new(
-                    name.clone(),
-                    KeyAction::Press,
-                    *shift,
-                    *ctrl,
-                    *alt,
-                    *meta,
-                )
-                .encode(),
-            }),
-            InputEvent::Paste { text } => Some(ViewerAction {
-                method: "paste",
-                payload: TermPasteRequest::new(text.clone()).encode(),
-            }),
-            InputEvent::Mouse {
-                action,
-                button,
-                col,
-                row,
-                shift,
-                ctrl,
-                alt,
-                meta,
-            } => Some(ViewerAction {
-                method: "mouse",
-                payload: TermMouseRequest::new(
-                    *action, *button, *col, *row, *shift, *ctrl, *alt, *meta,
-                )
-                .encode(),
-            }),
-            InputEvent::Resize { cols, rows } => Some(ViewerAction {
-                method: "resize",
-                payload: TermResizeRequest::new(*cols, *rows).encode(),
-            }),
-            InputEvent::Press | InputEvent::Submit { .. } => None,
+    /// Remembers the selected rows that are still on the live screen.
+    fn watch_selection(&mut self) {
+        let Some(selection) = self.selection else {
+            self.watched.clear();
+            return;
         };
-        action.into_iter().collect()
+        let (start, end) = selection.ordered();
+        self.watched
+            .retain(|id, _| (start.row..=end.row).contains(id));
+        let first = self.frame().first_live();
+        let last = first + u64::from(self.size().1.saturating_sub(1));
+        for id in start.row.max(first)..=end.row.min(last) {
+            if let Some(row) = self.row(id).cloned() {
+                self.watched.entry(id).or_insert(row);
+            }
+        }
+    }
+
+    fn frame(&self) -> Frame {
+        let empty = Frame {
+            oldest_seq: 0,
+            next_seq: 0,
+            alternate: false,
+        };
+        self.state.as_ref().map_or(empty, |state| Frame {
+            oldest_seq: state.oldest_seq(),
+            next_seq: state.next_seq(),
+            alternate: state.alternate_screen(),
+        })
+    }
+
+    /// Screen size as `(cols, rows)`.
+    fn size(&self) -> (u32, u32) {
+        self.state.as_ref().map_or((0, 0), |state| {
+            let size = state.snapshot().size();
+            (size.cols(), size.rows())
+        })
+    }
+
+    /// The row with identity `id`: live, or cached history.
+    fn row(&self, id: u64) -> Option<&Row> {
+        match id.checked_sub(self.frame().first_live()) {
+            Some(index) => {
+                let rows = self.state.as_ref()?.snapshot().rows();
+                rows.get(usize::try_from(index).ok()?)
+            }
+            None => self.cache.get(id).map(|cached| &cached.row),
+        }
+    }
+
+    /// The row with identity `id` and its wrapped flag.
+    fn gathered(&self, id: u64) -> Option<CachedRow> {
+        match id.checked_sub(self.frame().first_live()) {
+            Some(index) => Some(CachedRow {
+                row: self.row(id)?.clone(),
+                wrapped: self.state.as_ref()?.wrapped(usize::try_from(index).ok()?),
+            }),
+            None => self.cache.get(id).cloned(),
+        }
+    }
+
+    /// Current view tree in vocabulary version 1.
+    pub fn tree(&self) -> ViewTree {
+        let nodes = self.state.as_ref().map(|state| ViewNode {
+            key: KEY_TERMINAL.to_owned(),
+            parent: None,
+            widget: self.widget(state),
+        });
+        ViewTree {
+            vocabulary_version: 1,
+            nodes: nodes.into_iter().collect(),
+        }
+    }
+
+    fn widget(&self, state: &TerminalState) -> Widget {
+        let (cols, rows) = self.size();
+        let frame = self.frame();
+        let top = self.position.top(frame);
+        let lines = (top..top + u64::from(rows))
+            .map(|id| match self.row(id) {
+                Some(row) => render::line_from_row(row, cols),
+                // TV-17: blank until its page arrives.
+                None => Line { runs: Vec::new() },
+            })
+            .collect();
+        let scrolled_rows = self.position.scrolled_rows(frame);
+        let cursor = render::cursor_node(state.snapshot());
+        let new_rows = if scrolled_rows == 0 {
+            0
+        } else {
+            self.position.new_rows(frame)
+        };
+        Widget::TerminalView {
+            cols,
+            rows,
+            lines,
+            cursor: TerminalCursor {
+                visible: cursor.visible && scrolled_rows == 0,
+                ..cursor
+            },
+            font_size: self.font_size,
+            scrolled_rows,
+            new_rows,
+            selection: self.visible_selection(top),
+        }
+    }
+
+    fn visible_selection(&self, top: u64) -> Option<CellRange> {
+        selection::visible(self.selection?, top, self.size(), |id| self.row(id))
     }
 }
 
@@ -154,84 +324,4 @@ impl Default for ViewerLogic {
     fn default() -> Self {
         Self::new()
     }
-}
-
-fn cursor_node(snapshot: &Snapshot) -> TerminalCursor {
-    let cursor = snapshot.cursor();
-    let shape = match cursor.shape() {
-        GridCursorShape::Default => TreeCursorShape::Default,
-        GridCursorShape::Block => TreeCursorShape::Block,
-        GridCursorShape::Underline => TreeCursorShape::Underline,
-        GridCursorShape::Bar => TreeCursorShape::Bar,
-    };
-    TerminalCursor {
-        row: cursor.row(),
-        col: cursor.col(),
-        visible: cursor.visible(),
-        shape,
-        blink: cursor.blink(),
-    }
-}
-
-fn line_from_row(row: &lattice_terminal_grid::Row) -> Line {
-    let mut runs: Vec<TreeRun> = Vec::new();
-    for run in row.runs() {
-        let mapped = map_run(run);
-        if let Some(last) = runs.last_mut()
-            && last.tone == mapped.tone
-            && last.bg == mapped.bg
-            && last.attrs == mapped.attrs
-        {
-            last.text.push_str(&mapped.text);
-        } else {
-            runs.push(mapped);
-        }
-    }
-    Line { runs }
-}
-
-fn map_run(run: &GridRun) -> TreeRun {
-    let attrs = run.attrs();
-    let inverse = attrs & 0x10 != 0;
-    let clean_attrs = attrs & 0x0F;
-    let fg_tone = color_tone(run.fg()).unwrap_or(Tone::Term);
-    let bg_tone = color_tone(run.bg());
-    let (tone, bg) = if inverse {
-        let swapped_fg = bg_tone.unwrap_or(Tone::Base);
-        let swapped_bg = Some(fg_tone);
-        (swapped_fg, swapped_bg)
-    } else {
-        (fg_tone, bg_tone)
-    };
-    TreeRun {
-        text: run.text().to_owned(),
-        tone,
-        bg,
-        attrs: clean_attrs,
-    }
-}
-
-fn color_tone(color: Color) -> Option<Tone> {
-    match color {
-        Color::Default => None,
-        Color::Palette(index) if index <= 15 => Some(Tone::Ansi(index)),
-        Color::Palette(index) => {
-            let (r, g, b) = xterm_palette(index);
-            Some(Tone::Rgb { r, g, b })
-        }
-        Color::Rgb { r, g, b } => Some(Tone::Rgb { r, g, b }),
-    }
-}
-
-fn xterm_palette(index: u8) -> (u8, u8, u8) {
-    if index >= 232 {
-        let value = 8 + (index - 232) * 10;
-        return (value, value, value);
-    }
-    let cube = index - 16;
-    let levels = [0_u8, 95, 135, 175, 215, 255];
-    let red = levels[usize::from(cube / 36) % 6];
-    let green = levels[usize::from((cube / 6) % 6) % 6];
-    let blue = levels[usize::from(cube % 6) % 6];
-    (red, green, blue)
 }

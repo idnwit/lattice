@@ -177,18 +177,23 @@ fn terminal_package_compiles_delivers_settings_and_renders_v1_terminal() {
         .iter()
         .find(|node| node.key == "terminal")
         .expect("terminal root node");
-    let Widget::Terminal {
+    let Widget::TerminalView {
         cols,
         rows,
         lines,
         cursor,
         font_size,
+        scrolled_rows,
+        new_rows,
+        selection,
     } = &terminal.widget
     else {
         panic!("case=terminal-widget got {:?}", terminal.widget);
     };
     assert_eq!((*cols, *rows), (80, 24), "case=grid-size");
     assert_eq!(*font_size, 13, "case=settings-default-font-size");
+    assert_eq!((*scrolled_rows, *new_rows), (0, 0), "case=live");
+    assert_eq!(*selection, None, "case=no-selection");
     assert_eq!(lines.len(), 24, "case=line-count");
     assert!(cursor.row < 24 && cursor.col < 80, "case=cursor-bounds");
 }
@@ -217,7 +222,7 @@ fn terminal_viewer_compile_denies_undeclared_settings_and_allows_declared() {
         compile(package.viewer(), package.manifest(), false).is_none(),
         "case=untrusted-denied"
     );
-    let declared_only_settings = Manifest::try_new_with_capabilities(
+    let declared_without_spawn = Manifest::try_new_with_capabilities(
         APP_ID.to_owned(),
         "0.1.0",
         "lattice:app@1.1.0",
@@ -241,11 +246,11 @@ fn terminal_viewer_compile_denies_undeclared_settings_and_allows_declared() {
             )
             .expect("valid setting"),
         ],
-        Vec::new(),
+        package.manifest().queries().to_vec(),
     )
-    .expect("1.1 manifest with settings only");
+    .expect("1.1 manifest with settings and queries");
     assert!(
-        compile(package.viewer(), &declared_only_settings, true).is_some(),
-        "case=declared-settings-allowed"
+        compile(package.viewer(), &declared_without_spawn, true).is_some(),
+        "case=declared-settings-and-queries-allowed"
     );
 }

@@ -103,10 +103,10 @@ impl DeckBridge {
         &self.app_id
     }
 
-    /// Whether a successful state load happened since the last render.
+    /// Whether the viewer may render something new since the last render.
     ///
-    /// Set by any load, including loads triggered by [`Self::handle_input`];
-    /// cleared by [`Self::render`]. Hosts must render when this is true.
+    /// Set by any load, `handle`, `query-result`, or settings change; cleared
+    /// by [`Self::render`]. Hosts must render when this is true.
     pub const fn render_pending(&self) -> bool {
         self.render_pending
     }
@@ -239,6 +239,8 @@ impl DeckBridge {
                 return Err(InputError::Viewer(error));
             }
         };
+        // `handle` may change viewer-local state, such as a scroll position.
+        self.render_pending = true;
         Ok(actions
             .into_iter()
             .map(|action| {

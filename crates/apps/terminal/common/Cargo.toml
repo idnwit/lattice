@@ -19,6 +19,7 @@ serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+proptest.workspace = true
 lattice-app-package.workspace = true
 lattice-app-package-build.workspace = true
 

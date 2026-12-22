@@ -6,7 +6,7 @@ them, and the state registry hosts use to validate terminal state.
 
 The manifest is `lattice:app@1.1.0` in pane mode with the `shell` spawn
 template `argv = ["$SHELL", "-l"]`, the `font_size` setting (8–32, default
-13, scope `user`), and the `scrollback_before` query.
+13, scope `user`), and the `scrollback_before` and `clipboard_text` queries.
 
 ## Regeneration
 

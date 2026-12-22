@@ -58,6 +58,9 @@ impl Guest for Component {
     fn load(state: Vec<u8>) -> Result<(), String> {
         behavior(&state);
         set_mode(&state);
+        if state == b"load-query" {
+            lattice::app::query_host::query("search", b"from-load")?;
+        }
         if state.starts_with(b"fail-load") {
             return Err("load failed".to_string());
         }
@@ -126,6 +129,10 @@ impl Guest for Component {
         let mode = unsafe { MODE };
         if mode == 3 {
             return Err("query result failed".to_string());
+        }
+        if response.as_deref() == Some(b"chain".as_slice()) {
+            lattice::app::effects_host::effect("notify", &notify_payload("title", "body"))?;
+            lattice::app::query_host::query("search", b"next")?;
         }
         if method == "fail" {
             return Err("query result rejected".to_string());

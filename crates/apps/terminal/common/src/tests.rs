@@ -7,9 +7,8 @@ use lattice_input_events::{InputEvent, InputEventRecord, KeyName, MouseAction, M
 use lattice_terminal_grid::{Color, Run, Size, Snapshot};
 use lattice_view_tree::Widget;
 
-use crate::rpc::{
-    ScrollbackBeforeRequest, TermKeyRequest, TermMouseRequest, TermPasteRequest, TermResizeRequest,
-};
+use crate::query_wire::ScrollbackBeforeRequest;
+use crate::rpc::{TermKeyRequest, TermMouseRequest, TermPasteRequest, TermResizeRequest};
 use crate::runner::{RunnerEffect, RunnerLogic};
 use crate::viewer::{KEY_TERMINAL, ViewerLogic};
 
@@ -230,7 +229,7 @@ fn viewer_renders_terminal_v1_and_maps_input() {
     let mut runner = RunnerLogic::default();
     runner.init(b"").expect("init");
     runner.set_shell(1, 1);
-    runner.output(1, 1, b"hi").expect("output");
+    runner.output(1, 1, b"\x1b[?1000hhi").expect("output");
     let bytes = runner.state_bytes();
 
     let mut viewer = ViewerLogic::default();
@@ -240,7 +239,7 @@ fn viewer_renders_terminal_v1_and_maps_input() {
     assert_eq!(tree.nodes.len(), 1);
     assert_eq!(tree.nodes[0].key, KEY_TERMINAL);
     match &tree.nodes[0].widget {
-        Widget::Terminal {
+        Widget::TerminalView {
             cols,
             rows,
             lines,
@@ -267,7 +266,7 @@ fn viewer_renders_terminal_v1_and_maps_input() {
             meta: false,
         },
     };
-    let actions = viewer.handle(&key);
+    let actions = viewer.handle(&key).actions;
     assert_eq!(actions.len(), 1);
     assert_eq!(actions[0].method(), "key");
     assert_eq!(
@@ -283,7 +282,7 @@ fn viewer_renders_terminal_v1_and_maps_input() {
             text: "x".to_owned(),
         },
     };
-    assert_eq!(viewer.handle(&paste)[0].method(), "paste");
+    assert_eq!(viewer.handle(&paste).actions[0].method(), "paste");
     let mouse = InputEventRecord {
         key: KEY_TERMINAL.to_owned(),
         event: InputEvent::Mouse {
@@ -297,7 +296,7 @@ fn viewer_renders_terminal_v1_and_maps_input() {
             meta: false,
         },
     };
-    assert_eq!(viewer.handle(&mouse)[0].method(), "mouse");
+    assert_eq!(viewer.handle(&mouse).actions[0].method(), "mouse");
     let resize = InputEventRecord {
         key: KEY_TERMINAL.to_owned(),
         event: InputEvent::Resize {
@@ -305,12 +304,12 @@ fn viewer_renders_terminal_v1_and_maps_input() {
             rows: 30,
         },
     };
-    assert_eq!(viewer.handle(&resize)[0].method(), "resize");
+    assert_eq!(viewer.handle(&resize).actions[0].method(), "resize");
     let ignored = InputEventRecord {
         key: "other".to_owned(),
         event: InputEvent::Press,
     };
-    assert!(viewer.handle(&ignored).is_empty());
+    assert!(viewer.handle(&ignored).actions.is_empty());
     viewer.settings_changed();
 }
 

@@ -46,7 +46,7 @@ fn authored_manifest_is_the_terminal_spec_package() {
     assert_eq!(manifest.spawn()[0].argv(), ["$SHELL", "-l"]);
     assert_eq!(manifest.settings().len(), 1);
     assert_eq!(manifest.settings()[0].name(), "font_size");
-    assert_eq!(manifest.queries(), ["scrollback_before"]);
+    assert_eq!(manifest.queries(), ["clipboard_text", "scrollback_before"]);
 }
 
 #[test]

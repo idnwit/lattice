@@ -1,0 +1,98 @@
+//! The pointer and wheel routing table.
+
+use lattice_input_events::{KeyName, MouseAction, MouseButton};
+
+use super::lab::Lab;
+use crate::TermKeyRequest;
+
+const MOUSE: &str = "\x1b[?1000h";
+const ALTERNATE: &str = "\x1b[?1049h";
+
+fn methods(actions: &[crate::ViewerAction]) -> Vec<&'static str> {
+    actions.iter().map(|action| action.method()).collect()
+}
+
+#[test]
+fn the_wheel_follows_the_first_matching_row() {
+    use MouseButton::{WheelLeft, WheelUp};
+    let both = format!("{ALTERNATE}{MOUSE}");
+    let cases = [
+        ("main", "", false, WheelUp, 0, 3),
+        ("main-shift", "", true, WheelLeft, 0, 3),
+        ("alternate", ALTERNATE, false, WheelUp, 3, 0),
+        ("alternate-shift", ALTERNATE, true, WheelLeft, 0, 0),
+        ("mouse-mode", MOUSE, false, WheelUp, 1, 0),
+        ("mouse-mode-shift", MOUSE, true, WheelLeft, 0, 3),
+        ("alternate-mouse", both.as_str(), false, WheelUp, 1, 0),
+    ];
+    for (case, setup, shift, button, intents, scrolled) in cases {
+        let mut lab = Lab::numbered(20, 4, 20);
+        lab.out(setup);
+        let actions = lab.mouse(MouseAction::Wheel, button, (0, 0), shift);
+        assert_eq!(actions.len(), intents, "case={case}");
+        assert_eq!(lab.view().scrolled_rows, scrolled, "case={case}");
+    }
+}
+
+#[test]
+fn the_alternate_screen_wheel_sends_three_arrow_keys() {
+    let mut lab = Lab::numbered(20, 4, 20);
+    lab.out(ALTERNATE);
+    let actions = lab.wheel(MouseButton::WheelDown);
+    assert_eq!(methods(&actions), ["key", "key", "key"]);
+    let request = TermKeyRequest::decode(actions[0].payload()).expect("key");
+    assert_eq!(request.name(), &KeyName::ArrowDown);
+}
+
+#[test]
+fn drags_select_locally_unless_the_program_owns_the_mouse() {
+    let cases = [
+        ("main", "", false, 0, true),
+        ("alternate", ALTERNATE, false, 0, true),
+        ("mouse-mode", MOUSE, false, 3, false),
+        ("mouse-mode-shift", MOUSE, true, 0, true),
+    ];
+    for (case, setup, shift, intents, selected) in cases {
+        let mut lab = Lab::new(20, 4);
+        lab.out(setup);
+        lab.out("hello world");
+        let left = MouseButton::Left;
+        let mut sent = lab.mouse(MouseAction::Press, left, (0, 0), shift);
+        sent.extend(lab.mouse(MouseAction::Motion, left, (4, 0), shift));
+        sent.extend(lab.mouse(MouseAction::Release, left, (4, 0), shift));
+        assert_eq!(sent.len(), intents, "case={case}");
+        assert_eq!(lab.view().selection.is_some(), selected, "case={case}");
+    }
+}
+
+#[test]
+fn other_buttons_and_hover_reach_only_a_program_that_asked() {
+    for (case, setup, intents) in [("off", "", 0), ("on", "\x1b[?1003h", 1)] {
+        let mut lab = Lab::new(20, 4);
+        lab.out(setup);
+        let right = lab.mouse(MouseAction::Press, MouseButton::Right, (1, 1), false);
+        let hover = lab.mouse(MouseAction::Motion, MouseButton::None, (2, 1), false);
+        assert_eq!(
+            (right.len(), hover.len()),
+            (intents, intents),
+            "case={case}"
+        );
+        let shifted = lab.mouse(MouseAction::Press, MouseButton::Right, (1, 1), true);
+        assert!(shifted.is_empty(), "case={case}");
+    }
+}
+
+#[test]
+fn tv_27_only_meta_c_is_the_copy_request() {
+    let c = || KeyName::Character("c".to_owned());
+    for (case, mods, delivered) in [
+        ("meta", [false, false, false, true], 0),
+        ("ctrl", [false, true, false, false], 1),
+        ("ctrl-shift", [true, true, false, false], 1),
+        ("meta-shift", [true, false, false, true], 1),
+        ("plain", [false; 4], 1),
+    ] {
+        let mut lab = Lab::new(20, 4);
+        assert_eq!(lab.key(c(), mods).len(), delivered, "case={case}");
+    }
+}

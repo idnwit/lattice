@@ -332,12 +332,13 @@ impl ViewerInstanceV1_2 {
             return Err(error);
         }
         self.store.data_mut().snapshot_failed = false;
+        // The delivered query is done, so `query-result` may queue the next.
+        self.store.data_mut().pending_query = None;
         let result = with_call_kind(
             &mut self.store,
             CallKind::Viewer(ViewerExport::QueryResult),
             |store| self.bindings.call_query_result(store, method, response),
         );
-        self.store.data_mut().pending_query = None;
         let snapshot_failed = self.store.data_mut().take_snapshot_failed();
         self.complete_unit_snapshot(ViewerExport::QueryResult, result, snapshot_failed)
     }

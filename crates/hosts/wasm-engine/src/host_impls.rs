@@ -202,8 +202,12 @@ impl HostState {
     }
 
     pub(crate) fn host_effect(&mut self, method: &str, payload: &[u8]) -> Result<(), String> {
-        if self.call_kind != CallKind::Viewer(runtime::ViewerExport::Handle) {
-            return Err("effects are only allowed from handle".to_owned());
+        // WR-62, EF-28: `render`, `load`, and `settings-changed` have no effects.
+        if !matches!(
+            self.call_kind,
+            CallKind::Viewer(runtime::ViewerExport::Handle | runtime::ViewerExport::QueryResult)
+        ) {
+            return Err("effects are only allowed from handle and query-result".to_owned());
         }
         runtime::validate_effect_call(method, payload).map_err(str::to_owned)?;
         let Some(host) = self.viewer_host.as_mut() else {
@@ -214,8 +218,16 @@ impl HostState {
     }
 
     pub(crate) fn host_query(&mut self, method: &str, payload: &[u8]) -> Result<(), String> {
-        if self.call_kind != CallKind::Viewer(runtime::ViewerExport::Handle) {
-            return Err("queries are only allowed from handle".to_owned());
+        // WR-62: `load`, `handle`, and `query-result` may queue a query.
+        if !matches!(
+            self.call_kind,
+            CallKind::Viewer(
+                runtime::ViewerExport::Load
+                    | runtime::ViewerExport::Handle
+                    | runtime::ViewerExport::QueryResult
+            )
+        ) {
+            return Err("queries are only allowed from load, handle, and query-result".to_owned());
         }
         if runtime::validate_query_call(method, payload).is_err() {
             return Err("invalid query request".to_owned());
