@@ -6,6 +6,7 @@ mod args;
 mod bounds;
 mod error;
 mod serve;
+mod status;
 
 use args::Invocation;
 use error::RelayError;

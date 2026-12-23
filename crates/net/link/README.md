@@ -6,6 +6,7 @@ Datagram and peer-link contracts: the boundary that lets reliable transports com
 
 - Raw endpoint-keyed datagram I/O contract: `DatagramIo` with `Transmit`, `DatagramEvent`, `SendOutcome` and `LinkIoError`.
 - Authenticated peer-keyed link contract: `PeerLink` with `LinkInput`, `LinkOutput` and `LinkError`.
+- Pairing values: `PairingSecret`, `PeerName`, `PairingProof`.
 - Shared identity, addressing and state types: `NodeId`, `Chain`, `PeerAddr`, `PeerState`, `PathKind`, `MAX_DATAGRAM`.
 
 ## Not responsible for
@@ -25,6 +26,8 @@ Initiation is implicit — there is no open call and no dial completion output. 
 
 Data flow: the owner feeds `LinkInput` (`IoReady`, `Timer`, `NetworkChanged`, `LocalAddrs`) into the engine; the engine emits `LinkOutput` — authenticated peer datagrams, `PeerState` transitions, and out-of-band errors. Upper layers observe peers only through `state` and `path`, both of which return no value for a peer with no installed runtime state (CX-48).
 
+Pairing (`docs/specs/core/07-pairing-invite.md`) goes through the same plane. `LinkInput::Invite` opens or ends the one invite: an unpinned peer whose handshake proves it is pinned and reported as `LinkOutput::Paired`, and ending the invite unpins it again unless `pin` was called since. `LinkInput::PairWith` sets the secret and name sent in every handshake to one peer; the first answer is `LinkOutput::Proved`. `PairingSecret` and `PeerName` are the validated values, and the secret never appears in `Debug` output.
+
 `send` is fire-and-forget UDP semantics and has no error return (CX-26): datagrams to an unknown, unpinned or chainless peer drop silently, and a payload larger than `MAX_DATAGRAM` drops silently (CX-49). `LinkError` therefore exists only for the operations that can fail — `pin` and `add_chains` — with `InvalidPeer` reporting a CX-44-invalid identity (non-canonical, small-order, or wrong-subgroup ed25519 key).
 
 Invariants:
@@ -32,13 +35,13 @@ Invariants:
 - `DatagramIo` implementations are nonblocking and owned by exactly one driver.
 - `PeerLink: Send`; all time passes in as monotonic `Duration` arguments, so tests control the clock.
 - `NodeId` wraps exactly 32 identity bytes and exposes canonical `AsRef<[u8]>`/`TryFrom<&[u8]>` conversions.
-- No upper-layer observable ever contains an IP, port, or relay conn_id (I-1).
+- No upper-layer observable ever contains an IP, port, or relay route (I-1).
 - Every error variant exposes a stable machine-readable `code()` string; the strings are API.
 
 Addressing follows the connectivity spec (CX-1, CX-2, CX-11, CX-29):
 
 - `NodeId` canonical text form is exactly 64 lowercase hexadecimal characters — a one-to-one encoding of the 32 public-key bytes. `NodeId::from_hex` (and `FromStr`) reject wrong lengths, uppercase hex, and non-hex characters with distinct error codes. No cryptographic curve validation happens here; that belongs to the crypto implementation (CX-46).
-- `Chain` is one chain of endpoint elements: a UDP endpoint plus an optional terminal relay marker. v1 knows exactly four forms — `/ip4/<ip>/udp/<port>` and `/ip6/<ip>/udp/<port>` (direct), each optionally terminated by `/relay` (relayed). No dns, no tcp, no other transports. A relayed chain is not a different kind of address; the endpoint element is the relay's own UDP endpoint and conn_ids never appear (CX-1).
+- `Chain` is one chain of endpoint elements: a UDP endpoint plus an optional terminal relay marker. v1 knows exactly four forms — `/ip4/<ip>/udp/<port>` and `/ip6/<ip>/udp/<port>` (direct), each optionally terminated by `/relay` (relayed). No dns, no tcp, no other transports. A relayed chain is not a different kind of address; the endpoint element is the relay's own UDP endpoint and relay routing data never appears (CX-1).
 - `PeerAddr` is the unified `peer_id@<chain>` form, one peer identity plus one chain. Formatting is canonical: lowercase hex, compressed lowercase IPv6, relay marker terminal.
 - `dedupe_chains` implements CX-29 install-time deduplication by endpoint elements: first occurrence wins, order preserved, so chain priority is the caller's.
 - `PeerAddrParseError::code()` flattens to the leaf element codes (`node_id.*`, `chain.*`), so one machine-readable code space covers all parse failures.
@@ -211,6 +214,8 @@ impl PeerLink for MockPeerLink {
         match input {
             LinkInput::IoReady | LinkInput::Timer | LinkInput::NetworkChanged => {}
             LinkInput::LocalAddrs(_) => {}
+            // Pairing; a mock ignores it.
+            LinkInput::Invite(_) | LinkInput::PairWith { .. } => {}
         }
     }
 

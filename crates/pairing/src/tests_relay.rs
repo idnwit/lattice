@@ -100,3 +100,12 @@ fn set_relay_replaces_removes_and_refuses_malformed_text() {
     config.set_relay(None).expect("PAIR-58");
     assert_eq!(config.relay(), None, "case=none");
 }
+
+#[test]
+fn a_deck_ignores_the_relay_table_an_earlier_version_wrote() {
+    for addr in ["udp://192.0.2.7:7000", "not a relay"] {
+        let text = format!("[node]\nrole = \"deck\"\nchains = []\n\n[relay]\naddr = \"{addr}\"\n");
+        let config = Config::parse(&text).expect("PAIR-77: the deck still starts");
+        assert_eq!(config.relay(), None, "case={addr}");
+    }
+}

@@ -28,7 +28,11 @@ pub(crate) enum Command {
         chains: Vec<Chain>,
         name: Option<String>,
     },
-    Pair,
+    /// Opens an invite on the running worker (PAIR-60); `no_invite` only
+    /// prints the payload (PAIR-29).
+    Pair {
+        no_invite: bool,
+    },
     PairAdd {
         json: String,
     },
@@ -85,8 +89,11 @@ enum CliCommand {
         #[arg(long, value_name = "name")]
         name: Option<String>,
     },
-    /// Print the local pairing payload JSON.
+    /// Pair a deck with the running worker: print its payload and wait.
     Pair {
+        /// Only print the local payload, without a secret, and exit.
+        #[arg(long)]
+        no_invite: bool,
         #[command(subcommand)]
         command: Option<PairCommand>,
     },
@@ -202,7 +209,14 @@ pub(crate) fn parse(args: &[String]) -> Result<Invocation, CliError> {
     {
         return Err(usage("--data-dir path must be nonempty"));
     }
-    let command = match cli.command {
+    Ok(Invocation::Command(Args {
+        data_dir: cli.data_dir,
+        command: command_of(cli.command)?,
+    }))
+}
+
+fn command_of(command: CliCommand) -> Result<Command, CliError> {
+    let command = match command {
         CliCommand::Init { role, chains, name } => Command::Init {
             role: parse_role(&role)?,
             chains: chains
@@ -211,8 +225,11 @@ pub(crate) fn parse(args: &[String]) -> Result<Invocation, CliError> {
                 .collect::<Result<Vec<_>, _>>()?,
             name,
         },
-        CliCommand::Pair { command } => match command {
-            None => Command::Pair,
+        CliCommand::Pair { no_invite, command } => match command {
+            None => Command::Pair { no_invite },
+            Some(PairCommand::Add { .. }) if no_invite => {
+                return Err(usage("--no-invite goes with `pair` alone"));
+            }
             Some(PairCommand::Add { json }) => Command::PairAdd { json },
         },
         CliCommand::Config {
@@ -235,10 +252,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Invocation, CliError> {
         }
         CliCommand::Node { command } => parse_node(command)?,
     };
-    Ok(Invocation::Command(Args {
-        data_dir: cli.data_dir,
-        command,
-    }))
+    Ok(command)
 }
 
 fn parse_node(command: NodeCommand) -> Result<Command, CliError> {

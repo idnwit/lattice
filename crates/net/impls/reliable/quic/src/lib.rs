@@ -21,6 +21,26 @@ pub use transport::{ReliableQuic, ReliableQuicHandle};
 
 use crate::command::CommandSender;
 use crate::command::ConnTicket;
+use lattice_link_contract::{NodeId, PeerName};
+
+/// What the owner learns about pairing, taken with
+/// [`ReliableQuic::poll_pairing`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PairingEvent {
+    /// A peer proved the open invite; the link pinned it.
+    Accepted {
+        /// Peer identity.
+        peer: NodeId,
+        /// The name the peer sent.
+        name: PeerName,
+    },
+    /// After a peer answered this node's proof, a new connection to it is
+    /// established.
+    Connected {
+        /// Peer identity.
+        peer: NodeId,
+    },
+}
 
 pub(crate) const fn handle_connection(tx: CommandSender, ticket: ConnTicket) -> QuicConn {
     QuicConn::new(tx, ticket)

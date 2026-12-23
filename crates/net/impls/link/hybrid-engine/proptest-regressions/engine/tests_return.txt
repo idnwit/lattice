@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 5d1143c1a1870c5b1a1d74699f2116812d204e3e08f498a1c266bdf3a196c1e5 # shrinks to events = [(Move(Worker, 0), 11250), (Restart, 14250), (Restart, 0), (Resume(Client), 250), (Silence(Worker, false), 1750)], seed = 9745694286263593662, loss = 355

@@ -91,6 +91,7 @@ semver = "1"
 quinn-proto = { version = "=0.11.19", features = ["rustls"] }
 rand = "0.10"
 getrandom = "0.4"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 tokio = { version = "1", default-features = false, features = ["sync"] }
 blake2 = "0.10"
 chacha20poly1305 = "0.10"

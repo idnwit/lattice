@@ -33,7 +33,7 @@ pub(crate) fn probe(
     let config = load_config(&data_dir).map_err(config_error)?;
     require_pin(&config, peer)?;
     let bind = ephemeral_loopback(relay);
-    let options = NodeOptions::new(data_dir, bind, relay);
+    let options = NodeOptions::through(data_dir, bind, relay);
     let node = NodeRuntime::start(&options).map_err(crate::error::node_start_error)?;
     if matches!(verb, ProbeVerb::Status) {
         // Pinning at startup has already initiated connectivity. Status is a

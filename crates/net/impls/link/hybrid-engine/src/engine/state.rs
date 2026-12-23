@@ -1,10 +1,11 @@
+use super::invite::{OpenInvite, Outbound};
 use crate::HybridOutput;
 use crate::measure::ChainMeas;
 use bytes::Bytes;
 use lattice_identity::NodeKey;
 use lattice_link_contract::{Chain, NodeId, PeerState, dedupe_chains};
 use lattice_link_crypto::{ControlSession, Entropy, Hello, InitiatorHandshake, NoiseControl};
-use lattice_relay_proto::{BoxedRelaySigner, RelayClientEngine};
+use lattice_relay_proto::{BoxedRelaySigner, RelayRegistration, WorkerTag};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use std::net::SocketAddr;
@@ -15,11 +16,8 @@ pub(crate) const MAX_OUTPUTS: usize = 256;
 
 pub(crate) const HANDSHAKE_RETRY: Duration = Duration::from_millis(250);
 pub(crate) const MAX_HANDSHAKE_ATTEMPTS: usize = 5;
-/// Maximum time one relayed initiation chain may wait for discovery before
-/// chain failover. This is longer than the relay client's full bounded
-/// retransmission burst, so ordinary discovery loss does not consume the
-/// Noise handshake budget, while a dead relay still fails over.
-pub(crate) const RELAY_DISCOVERY_WAIT: Duration = Duration::from_secs(5);
+/// Pause between initiation stints to a peer with supplied chains (CX-81).
+pub(crate) const REDIAL_INTERVAL: Duration = Duration::from_secs(5);
 pub(crate) const MAX_HALF_OPEN: usize = 256;
 pub(crate) const UNKNOWN_INDEX_EVERY: u64 = 8;
 pub(crate) const MAX_UNKNOWN_ROUTES: usize = 256;
@@ -43,14 +41,33 @@ pub(crate) const UNKNOWN_INDEX_TTL: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Route {
+    /// A UDP endpoint of the peer itself.
     Direct(SocketAddr),
-    Relay(u32),
+    /// Through one relay (CX-72).
+    Relay(RelayRoute),
+}
+
+/// How one relay names the far side of a relayed datagram.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct RelayRoute {
+    pub(crate) relay: SocketAddr,
+    pub(crate) end: RelayEnd,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum RelayEnd {
+    /// We are the client of the worker with this tag.
+    Worker(WorkerTag),
+    /// We are the registered worker and the peer is the client here.
+    Client(SocketAddr),
 }
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct InitRate {
     pub(crate) window_start: Duration,
     pub(crate) count: usize,
+    /// The source belongs to a pinned peer, so floods never evict it (CX-79).
+    pub(crate) known: bool,
 }
 
 /// One confirmed Noise control session and the route it was established on.
@@ -80,6 +97,8 @@ impl fmt::Debug for SessionState {
 }
 
 pub(crate) struct Initiating {
+    /// Whether the frame carries the pairing proof.
+    pub(crate) pairing: bool,
     pub(crate) handshake: InitiatorHandshake,
     pub(crate) frame: Bytes,
     pub(crate) chain: Chain,
@@ -89,10 +108,6 @@ pub(crate) struct Initiating {
     pub(crate) queue: Vec<Chain>,
     pub(crate) attempts: usize,
     pub(crate) next_retry: Duration,
-    /// Monotonic time the current chain began its bounded initiation stint.
-    /// Relayed chains use it as their discovery-wait budget; direct chains
-    /// retry on the normal handshake cadence.
-    pub(crate) chain_started: Duration,
 }
 
 impl fmt::Debug for Initiating {
@@ -101,7 +116,6 @@ impl fmt::Debug for Initiating {
             .field("chain", &self.chain)
             .field("attempts", &self.attempts)
             .field("next_retry", &self.next_retry)
-            .field("chain_started", &self.chain_started)
             .finish_non_exhaustive()
     }
 }
@@ -123,6 +137,7 @@ pub(crate) struct PeerEntry {
     pub(crate) initiating: Option<Initiating>,
     pub(crate) previous_index: u32,
     pub(crate) newest_hello: Option<Hello>,
+    pub(crate) pairing: Option<Outbound>,
     pub(crate) replay_init: Option<(Bytes, Bytes, Bytes)>,
     /// Per-chain ping/RTT/liveness measurement, keyed by installed chain.
     pub(crate) meas: BTreeMap<Chain, ChainMeas>,
@@ -149,6 +164,12 @@ pub(crate) struct PeerEntry {
     /// Monotonic time a fresh initiation may start after a RESP failure, if
     /// one is scheduled.
     pub(crate) retry_init_at: Option<Duration>,
+    /// Relay and client address the peer last reached us from (CX-78).
+    pub(crate) client_route: Option<(SocketAddr, SocketAddr)>,
+    /// Counter of the newest record that arrived through a relay.
+    pub(crate) relay_counter: u64,
+    /// Earliest time of the next periodic initiation stint (CX-81).
+    pub(crate) next_initiation: Duration,
 }
 
 impl PeerEntry {
@@ -161,6 +182,7 @@ impl PeerEntry {
             initiating: None,
             previous_index: 0,
             newest_hello: None,
+            pairing: None,
             replay_init: None,
             meas: BTreeMap::new(),
             selected: None,
@@ -172,6 +194,9 @@ impl PeerEntry {
             next_addr_send: Duration::ZERO,
             resp_failures: 0,
             retry_init_at: None,
+            client_route: None,
+            relay_counter: 0,
+            next_initiation: Duration::ZERO,
         }
     }
 
@@ -184,7 +209,7 @@ impl PeerEntry {
     /// `LOST_TIMEOUT`; the stale session keeps serving pings until the new
     /// handshake replaces it.
     pub(crate) fn session_blocks_initiation(&self, now: Duration) -> bool {
-        if self.session.is_none() || self.state == PeerState::Lost {
+        if self.session.is_none() || self.state == PeerState::Lost || self.proof_unanswered() {
             return false;
         }
         let reference = self.last_confirmed.unwrap_or(self.connecting_since);
@@ -207,19 +232,40 @@ impl PeerEntry {
         Some(at)
     }
 
-    /// The effective chain set: externally supplied chains layered with
-    /// runtime-learned chains (addr-exchange and authenticated INIT arrival
-    /// evidence), deduplicated by endpoint elements including the relay
-    /// marker (CX-29, CX-47). Learned chains
-    /// never replace or erase external ones; duplicates resolve to the
-    /// external entry first.
-    pub(crate) fn effective_chains(&self) -> Vec<Chain> {
+    /// The chains this node may start a session over (CX-25).
+    pub(crate) fn dial_chains(&self) -> Vec<Chain> {
         dedupe_chains(
             self.chains
                 .iter()
                 .copied()
                 .chain(self.learned.iter().copied()),
         )
+    }
+
+    /// The effective chain set traffic may use: the dial chains, externally
+    /// supplied first, plus the relay and the direct candidate of a client that
+    /// reached us through a relay (CX-30). Deduplicated by endpoint elements
+    /// including the relay marker (CX-29, CX-47).
+    pub(crate) fn effective_chains(&self) -> Vec<Chain> {
+        let client = self
+            .client_route
+            .into_iter()
+            .flat_map(|(relay, client)| [Chain::relayed(relay), Chain::direct(client)]);
+        dedupe_chains(self.dial_chains().into_iter().chain(client))
+    }
+
+    /// When the next periodic initiation stint is due (CX-69, CX-81). Only
+    /// supplied chains count: a peer we merely learned about is not redialed.
+    pub(crate) fn redial_deadline(&self) -> Option<Duration> {
+        if self.chains.is_empty() || self.initiating.is_some() {
+            return None;
+        }
+        let at = self.next_initiation;
+        if self.session.is_none() || self.state == PeerState::Lost || self.proof_unanswered() {
+            return Some(at);
+        }
+        let reference = self.last_confirmed.unwrap_or(self.connecting_since);
+        Some(at.max(reference.saturating_add(crate::config::SESSION_STALE)))
     }
 
     /// Drops all measurement and selection state derived from a session.
@@ -236,6 +282,8 @@ impl PeerEntry {
     pub(crate) fn clear_security(&mut self, now: Duration) -> Option<(u32, Route)> {
         self.initiating = None;
         self.retry_init_at = None;
+        self.client_route = None;
+        self.relay_counter = 0;
         // The replay cache and hello freshness memory belong to the torn-down
         // security state: answering a replayed INIT with the dead session's
         // cached RESP/CONFIRM would authenticate nothing, and a retransmitted
@@ -306,21 +354,15 @@ pub(crate) type EntropySource = Box<dyn FnMut() -> HybridEntropy + Send>;
 pub struct HybridEngine {
     pub(crate) local: NodeId,
     pub(crate) key: Arc<NodeKey>,
-    pub(crate) relay_client: RelayClientEngine<NodeId, BoxedRelaySigner>,
-    /// Whether a relay endpoint is configured; `false` keeps the relay
-    /// client idle for the engine's life (PAIR-39).
-    pub(crate) relay_enabled: bool,
-    pub(crate) relay_started: bool,
-    /// Monotonic time a rejected or otherwise disconnected relay registration
-    /// may be restarted on the relay client's connect-retry budget (CX-62).
-    pub(crate) relay_retry_at: Option<Duration>,
-    /// Local interface addresses supplied through `HybridInput::LocalAddrs`;
-    /// own direct-chain candidates for addr-exchange. The engine never
-    /// enumerates OS interfaces itself.
+    /// Present only with a configured relay: the worker registration (CX-62).
+    pub(crate) registration: Option<RelayRegistration<NodeId, BoxedRelaySigner>>,
     pub(crate) local_addrs: Vec<SocketAddr>,
     pub(crate) noise: NoiseControl,
     pub(crate) entropy: EntropySource,
     pub(crate) pins: BTreeSet<NodeId>,
+    pub(crate) invite: Option<OpenInvite>,
+    /// Start and count of the window of [`MAX_UNKNOWN_READS_PER_WINDOW`].
+    pub(crate) unknown_reads: (Duration, usize),
     pub(crate) peers: BTreeMap<NodeId, PeerEntry>,
     /// Routing evidence keyed by the `(session index, bootstrap route)` pair.
     /// Indexes are unique only per peer (CX-53), so two pinned peers may
@@ -343,9 +385,7 @@ impl fmt::Debug for HybridEngine {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("HybridEngine")
             .field("local", &self.local)
-            .field("relay_client", &self.relay_client)
-            .field("relay_enabled", &self.relay_enabled)
-            .field("relay_started", &self.relay_started)
+            .field("registration", &self.registration)
             .field("noise", &self.noise)
             .field("pins", &self.pins)
             .field("peers", &self.peers)

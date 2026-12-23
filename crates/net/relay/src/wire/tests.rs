@@ -1,148 +1,120 @@
 use super::*;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 
-fn peer(byte: u8) -> [u8; 32] {
-    [byte; 32]
+type Frame = RelayFrame<[u8; 32]>;
+
+fn v4() -> SocketAddr {
+    SocketAddr::from((Ipv4Addr::new(192, 0, 2, 1), 7_000))
 }
 
-fn endpoint() -> SocketAddr {
-    "192.0.2.10:7400".parse().unwrap()
+fn v6() -> SocketAddr {
+    SocketAddr::from((Ipv6Addr::LOCALHOST, 65_535))
 }
 
-fn cases() -> Vec<RelayFrame<[u8; 32]>> {
+fn frames() -> Vec<(&'static str, Frame, usize)> {
+    let payload = Bytes::from_static(b"abc");
     vec![
-        RelayFrame::ConnectHello { peer: peer(1) },
-        RelayFrame::ConnectChallenge { nonce: [5; 32] },
-        RelayFrame::ConnectProof {
-            peer: peer(1),
-            nonce: [5; 32],
-            signature: [6; 64],
-        },
-        RelayFrame::ConnectAccept {
-            conn_id: 7,
-            observed: endpoint(),
-        },
-        RelayFrame::ConnectReject {
-            reason: ConnectRejectReason::InvalidProof,
-        },
-        RelayFrame::Discover { target: peer(2) },
-        RelayFrame::Discovery {
-            target: peer(2),
-            result: DiscoveryResult::Found { conn_id: 8 },
-        },
-        RelayFrame::Discovery {
-            target: peer(3),
-            result: DiscoveryResult::NotFound,
-        },
-        RelayFrame::Forward {
-            dest_conn_id: 8,
-            payload: Bytes::from_static(b"\0\xffopaque"),
-        },
-        RelayFrame::Deliver {
-            source_conn_id: 7,
-            payload: Bytes::from_static(b"\0\xffopaque"),
-        },
-        RelayFrame::Refresh { conn_id: 7 },
+        (
+            "register",
+            Frame::Register {
+                peer: [1; 32],
+                nonce: [2; 32],
+                signature: [3; 64],
+            },
+            129,
+        ),
+        (
+            "challenge_v4",
+            Frame::Challenge {
+                nonce: [4; 32],
+                observed: v4(),
+            },
+            40,
+        ),
+        (
+            "challenge_v6",
+            Frame::Challenge {
+                nonce: [4; 32],
+                observed: v6(),
+            },
+            52,
+        ),
+        (
+            "by_worker",
+            Frame::ByWorker {
+                tag: [5; 16],
+                payload: payload.clone(),
+            },
+            17 + 3,
+        ),
+        (
+            "by_client_v4",
+            Frame::ByClient {
+                client: v4(),
+                payload: payload.clone(),
+            },
+            8 + 3,
+        ),
+        (
+            "by_client_v6",
+            Frame::ByClient {
+                client: v6(),
+                payload,
+            },
+            20 + 3,
+        ),
     ]
 }
 
 #[test]
-fn every_frame_roundtrips() {
-    for frame in cases() {
+fn every_message_round_trips_at_its_exact_size() {
+    for (case, frame, size) in frames() {
+        let bytes = frame.encode();
+        assert_eq!(bytes.len(), size, "case={case}");
+        assert_eq!(Frame::decode(&bytes), Ok(frame), "case={case}");
+        assert!(is_relay_datagram(bytes[0]), "case={case}");
+    }
+}
+
+#[test]
+fn exact_length_messages_reject_cuts_and_trailing_bytes() {
+    for (case, frame, _) in frames().into_iter().take(3) {
+        let bytes = frame.encode();
         assert_eq!(
-            RelayFrame::decode(&frame.encode()).unwrap(),
-            frame,
-            "case=roundtrip"
+            Frame::decode(&bytes[..bytes.len() - 1]),
+            Err(RelayWireError::Truncated),
+            "case={case}"
+        );
+        let mut longer = bytes.to_vec();
+        longer.push(0);
+        assert_eq!(
+            Frame::decode(&longer),
+            Err(RelayWireError::TrailingBytes),
+            "case={case}"
         );
     }
 }
 
 #[test]
-fn malformed_truncated_and_unknown_inputs_are_rejected() {
+fn bad_type_family_and_empty_are_refused() {
+    assert_eq!(Frame::decode(&[]), Err(RelayWireError::Empty), "case=empty");
     assert_eq!(
-        RelayFrame::<[u8; 32]>::decode(&[]).unwrap_err(),
-        RelayWireError::Malformed,
-        "case=empty"
+        Frame::decode(&[0x02, 0]),
+        Err(RelayWireError::UnknownType),
+        "case=control_tag"
     );
     assert_eq!(
-        RelayFrame::<[u8; 32]>::decode(&[0xff]).unwrap_err(),
-        RelayWireError::UnknownType,
-        "case=unknown"
+        Frame::decode(&[TYPE_BY_CLIENT, 9, 0, 0, 0, 0, 0, 0]),
+        Err(RelayWireError::BadAddress),
+        "case=family"
     );
-    for frame in cases() {
-        let encoded = frame.encode();
-        for len in [1, encoded.len().saturating_sub(1)] {
-            assert!(
-                RelayFrame::<[u8; 32]>::decode(&encoded[..len]).is_err(),
-                "case=truncated len={len}"
-            );
+}
+
+#[test]
+fn type_bytes_never_collide_with_peer_datagrams() {
+    for byte in 0..=u8::MAX {
+        if is_relay_datagram(byte) {
+            assert!(byte > 0x03 && byte & 0x40 == 0, "case={byte:#x}");
         }
-        let mut trailing = encoded.to_vec();
-        trailing.push(0);
-        assert!(
-            RelayFrame::<[u8; 32]>::decode(&trailing).is_err(),
-            "case=trailing"
-        );
     }
-}
-
-#[test]
-fn challenge_and_proof_lengths_are_exact() {
-    // A nonce one byte short or long never decodes: exact 32/64-byte
-    // shapes are wire-enforced, not engine policy.
-    let mut short = vec![CONNECT_CHALLENGE];
-    short.extend_from_slice(&[0; 31]);
-    assert!(
-        RelayFrame::<[u8; 32]>::decode(&short).is_err(),
-        "case=short_nonce"
-    );
-    let mut long = vec![CONNECT_CHALLENGE];
-    long.extend_from_slice(&[0; 33]);
-    assert!(
-        RelayFrame::<[u8; 32]>::decode(&long).is_err(),
-        "case=long_nonce"
-    );
-    let mut proof = RelayFrame::ConnectProof {
-        peer: peer(1),
-        nonce: [5; 32],
-        signature: [6; 64],
-    }
-    .encode()
-    .to_vec();
-    proof.truncate(proof.len() - 1);
-    assert!(
-        RelayFrame::<[u8; 32]>::decode(&proof).is_err(),
-        "case=short_signature"
-    );
-}
-
-#[test]
-fn invalid_peer_and_enum_values_are_rejected() {
-    let mut encoded = RelayFrame::Discover { target: peer(4) }.encode().to_vec();
-    encoded[4] = 31;
-    encoded.truncate(1 + 4 + 31);
-    assert_eq!(
-        RelayFrame::<[u8; 32]>::decode(&encoded).unwrap_err(),
-        RelayWireError::InvalidPeer,
-        "case=invalid_peer"
-    );
-    assert_eq!(
-        RelayFrame::<[u8; 32]>::decode(&[CONNECT_REJECT, 99]).unwrap_err(),
-        RelayWireError::Malformed,
-        "case=bad_reject"
-    );
-    assert_eq!(
-        RelayWireError::InvalidPeer.code(),
-        "relay_wire.invalid_peer",
-        "case=code"
-    );
-}
-
-#[test]
-fn ipv6_endpoints_roundtrip_with_scope_metadata() {
-    let observed: SocketAddr = "[2001:db8::1]:9999".parse().unwrap();
-    let frame: RelayFrame<[u8; 32]> = RelayFrame::ConnectAccept {
-        conn_id: 1,
-        observed,
-    };
-    assert_eq!(RelayFrame::decode(&frame.encode()).unwrap(), frame);
 }

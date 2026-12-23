@@ -2,6 +2,7 @@
 
 mod args;
 mod error;
+mod invite_cmd;
 mod node_cmd;
 mod output;
 mod pairing_cmd;
@@ -48,7 +49,8 @@ fn run(argv: &[String]) -> Result<Output, CliError> {
         Command::Init { role, chains, name } => {
             pairing_cmd::init(parsed.data_dir, role, chains, name)
         }
-        Command::Pair => pairing_cmd::pair(parsed.data_dir),
+        Command::Pair { no_invite: false } => invite_cmd::run(parsed.data_dir),
+        Command::Pair { no_invite: true } => pairing_cmd::pair(parsed.data_dir),
         Command::PairAdd { json } => pairing_cmd::pair_add(parsed.data_dir, &json),
         Command::SetRelay { addr } => pairing_cmd::set_relay(parsed.data_dir, addr.as_deref()),
         Command::RelayRun { listen } => relay_cmd::run(listen),

@@ -30,6 +30,7 @@ services:
       lattice-relay
       --listen ${LATTICE_RELAY_IP:?run through docker/dev.sh}:${LATTICE_RELAY_PORT:?run through docker/dev.sh}
       --log-dir /var/lib/lattice/logs
+      --status ${LATTICE_RELAY_IP}:7001
     volumes:
       - ${LATTICE_TARGET_DIR:?run through docker/dev.sh}:/target:ro
       - relay-data:/var/lib/lattice
@@ -63,8 +64,8 @@ services:
       target: deck
       args:
         BASE_IMAGE: ${LATTICE_BASE_IMAGE}
-    # DC-15: the GPUI deck under Xvfb, dialing its pinned worker with the
-    # relay of [relay] addr (DC-13). LATTICE_DECK_ARGS adds extra deck flags.
+    # DC-15: the GPUI deck under Xvfb, dialing its pinned worker at the
+    # addresses of its pin. LATTICE_DECK_ARGS adds extra deck flags.
     command: >-
       lattice-node-entry --xvfb --web
       lattice-deck --data-dir /var/lib/lattice ${LATTICE_DECK_ARGS:-}

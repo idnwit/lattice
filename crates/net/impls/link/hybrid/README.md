@@ -78,6 +78,8 @@ Data flow per pump cycle:
 2. Drain raw datagram events into the engine as `HybridInput` (`IoReady` also supplies its monotonic `now` as a timer observation, so time-windowed state advances).
 3. Drain engine outputs: `Transmit` goes to the wire, everything else goes upward as `LinkOutput` (bounded at 256, excess dropped).
 
+`LinkInput::{Invite, PairWith}` and `LinkOutput::{Paired, Proved}` pass through to and from the engine.
+
 The operations that can fail — `pin` and `add_chains` — surface their own `LinkError`; underlying I/O failure inside a pump is reported out-of-band as `LinkOutput::Error` rather than failing the calling operation.
 
 Invariants: the engine never touches I/O directly; every byte in or out passes this pump. I/O errors surface once as `LinkOutput::Error`, they never panic. Any successful receive resets the error streak.

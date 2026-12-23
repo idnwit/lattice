@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use lattice_node::NodeError;
+use lattice_node::{ControlError, NodeError};
 use lattice_pairing::PairingError;
 
 /// One fatal deck failure: a stable `code` and operator-facing text.
@@ -49,6 +49,15 @@ impl DeckError {
         Self::new(error.code(), error.to_string())
     }
 
+    /// The data dir lock or control socket failed: a data dir in use stays
+    /// `node.in_use` (DK-9) and the rest is `deck.io`.
+    pub(crate) fn control(error: &ControlError) -> Self {
+        match error {
+            ControlError::InUse => Self::new("node.in_use", error.to_string()),
+            other => Self::io(other.to_string()),
+        }
+    }
+
     /// A node start failure: PAIR classes pass through, a socket that cannot
     /// be bound is `deck.bind`, and the rest is `deck.io`.
     pub(crate) fn node(error: NodeError) -> Self {
@@ -92,6 +101,8 @@ mod tests {
             (DeckError::io("i"), "deck.io"),
             (DeckError::window("w"), "deck.window"),
             (DeckError::node(NodeError::OwnerJoin), "deck.io"),
+            (DeckError::control(&ControlError::InUse), "node.in_use"),
+            (DeckError::control(&ControlError::PathTooLong), "deck.io"),
             (
                 DeckError::node(NodeError::Udp(LinkIoError::Closed)),
                 "deck.bind",

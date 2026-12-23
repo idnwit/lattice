@@ -4,12 +4,10 @@ use crate::args::ServeArgs;
 use crate::bounds;
 use crate::error::RelayError;
 use lattice_link_contract::NodeId;
-use lattice_link_crypto::relay_proof_decision;
+use lattice_link_crypto::{relay_nonce_mac, relay_proof_decision};
 use lattice_log::{LogGuard, Stderr};
-use lattice_relay_proto::{RELAY_NONCE_BYTES, RelayServerEngine};
+use lattice_relay_proto::RelayServerEngine;
 use lattice_relay_udp::UdpRelayLoop;
-use std::io::Write as _;
-use std::rc::Rc;
 
 /// Log file component name: the binary's name (LG-1).
 const LOG_COMPONENT: &str = "lattice-relay";
@@ -18,8 +16,8 @@ const LOG_COMPONENT: &str = "lattice-relay";
 /// this returns, so accepted lines are flushed before the exit line (RB-15); a stuck output is
 /// waited for at most `lattice-log`'s stop bound.
 pub(crate) fn run(args: &ServeArgs) -> Result<(), RelayError> {
-    let guard = Rc::new(init_log(args)?);
-    let result = serve(args, &guard);
+    let guard = init_log(args)?;
+    let result = serve(args);
     match &result {
         Ok(()) => tracing::info!("relay stopped"),
         Err(error) => tracing::error!(
@@ -42,32 +40,37 @@ fn init_log(args: &ServeArgs) -> Result<LogGuard, RelayError> {
     guard.map_err(|error| RelayError::io(format!("{}: {error}", error.code())))
 }
 
-fn serve(args: &ServeArgs, log: &Rc<LogGuard>) -> Result<(), RelayError> {
+fn serve(args: &ServeArgs) -> Result<(), RelayError> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_io()
         .enable_time()
         .build()
         .map_err(|error| RelayError::io(format!("runtime: {error}")))?;
-    runtime.block_on(serve_async(args, Rc::clone(log)))
+    runtime.block_on(serve_async(args))
 }
 
-async fn serve_async(args: &ServeArgs, log: Rc<LogGuard>) -> Result<(), RelayError> {
+async fn serve_async(args: &ServeArgs) -> Result<(), RelayError> {
     let stop = StopSignals::install()?;
-    let engine = RelayServerEngine::<NodeId, _, _>::with_verifier(
+    let engine = RelayServerEngine::<NodeId, _, _>::new(
         bounds::config(),
         relay_proof_decision,
-        move |out: &mut [u8; RELAY_NONCE_BYTES]| os_nonce_fill(out, &log),
+        relay_nonce_mac(boot_secret()?),
     );
     let mut relay = UdpRelayLoop::bind(args.listen, engine)
         .await
         .map_err(|error| RelayError::bind(format!("{}: {error}", args.listen)))?;
+    if let Some(address) = args.status {
+        crate::status::start(address, relay.snapshot_requests())?;
+        tracing::info!(status = %address, "status page started");
+    }
     tracing::info!(
         listen = %relay.local_addr(),
         max_registrations = bounds::RELAY_MAX_REGISTRATIONS,
-        max_pending_challenges = bounds::RELAY_MAX_PENDING_CHALLENGES,
+        max_registrations_per_ip = bounds::RELAY_MAX_REGISTRATIONS_PER_IP,
+        max_clients = bounds::RELAY_MAX_CLIENTS,
         max_payload_bytes = bounds::RELAY_MAX_PAYLOAD_BYTES,
-        max_discovery_targets = bounds::RELAY_MAX_DISCOVERY_TARGETS,
         registration_ttl_secs = bounds::RELAY_REGISTRATION_TTL.as_secs(),
+        flow_ttl_secs = bounds::RELAY_FLOW_TTL.as_secs(),
         challenge_ttl_secs = bounds::RELAY_CHALLENGE_TTL.as_secs(),
         "relay started"
     );
@@ -120,19 +123,10 @@ impl StopSignals {
     }
 }
 
-/// Challenge nonces from operating-system entropy (CX-12). The engine's fill is infallible, so
-/// an entropy failure stops the log, so the fatal line is flushed (RB-17), and ends the process
-/// at once with a `relay.io` exit line (RB-14).
-fn os_nonce_fill(out: &mut [u8; RELAY_NONCE_BYTES], log: &LogGuard) {
-    if let Err(error) = getrandom::fill(out) {
-        tracing::error!(code = "relay.io", "operating-system entropy unavailable");
-        log.stop();
-        let mut stderr = std::io::stderr().lock();
-        // Err: stderr is gone; the nonzero exit status still reports the failure.
-        let _ignored = writeln!(
-            stderr,
-            "relay.io: operating-system entropy unavailable: {error}"
-        );
-        std::process::exit(1);
-    }
+/// The nonce MAC secret from operating-system entropy, fresh each boot (CX-50).
+fn boot_secret() -> Result<[u8; 32], RelayError> {
+    let mut secret = [0; 32];
+    getrandom::fill(&mut secret)
+        .map_err(|error| RelayError::io(format!("operating-system entropy: {error}")))?;
+    Ok(secret)
 }

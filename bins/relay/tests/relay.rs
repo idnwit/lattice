@@ -10,9 +10,9 @@
 
 use lattice_identity::NodeKey;
 use lattice_link_crypto::sign_relay_proof;
-use lattice_relay_proto::{DiscoveryResult, RelayFrame};
-use std::io::{BufRead as _, BufReader, Read as _};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use lattice_relay_proto::{RelayFrame, worker_tag};
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, ExitStatus, Output, Stdio};
 use std::sync::mpsc::{Receiver, sync_channel};
@@ -62,10 +62,14 @@ struct Relay {
 
 impl Relay {
     fn spawn(log_dir: Option<&Path>) -> Self {
+        Self::spawn_with(log_dir, &[])
+    }
+
+    fn spawn_with(log_dir: Option<&Path>, extra: &[&str]) -> Self {
         let addr = loopback(free_port());
         let listen = addr.to_string();
         let mut command = Command::new(BIN);
-        command.args(["--listen", &listen]);
+        command.args(["--listen", &listen]).args(extra);
         if let Some(dir) = log_dir {
             command.arg("--log-dir").arg(dir);
         }
@@ -299,24 +303,29 @@ fn recv(socket: &UdpSocket) -> RelayFrame<Peer> {
     RelayFrame::decode(&buf[..len]).unwrap()
 }
 
-/// Registers `key` with a real ed25519 connect proof (CX-12); returns the conn_id.
-fn register(socket: &UdpSocket, relay: SocketAddr, key: &NodeKey) -> u32 {
+/// Registers `key` with a real ed25519 proof (CX-12).
+fn register(socket: &UdpSocket, relay: SocketAddr, key: &NodeKey) {
     let peer = key.node_id();
-    let RelayFrame::ConnectChallenge { nonce } =
-        exchange(socket, relay, &RelayFrame::ConnectHello { peer })
-    else {
+    let blank = RelayFrame::Register {
+        peer,
+        nonce: [0; 32],
+        signature: [0; 64],
+    };
+    let RelayFrame::Challenge { nonce, .. } = exchange(socket, relay, &blank) else {
         panic!("expected a challenge");
     };
-    let signature = sign_relay_proof(key, &nonce);
-    let proof = RelayFrame::ConnectProof {
+    let signed = RelayFrame::Register {
         peer,
         nonce,
-        signature,
+        signature: sign_relay_proof(key, &nonce),
     };
-    let RelayFrame::ConnectAccept { conn_id, .. } = exchange(socket, relay, &proof) else {
-        panic!("expected an accept");
-    };
-    conn_id
+    assert!(
+        matches!(
+            exchange(socket, relay, &signed),
+            RelayFrame::Challenge { .. }
+        ),
+        "case=cx_5_answered"
+    );
 }
 
 fn node_socket() -> UdpSocket {
@@ -326,39 +335,39 @@ fn node_socket() -> UdpSocket {
 }
 
 #[test]
-fn the_relay_forwards_between_two_authenticated_nodes_end_to_end() {
+fn the_relay_forwards_between_a_client_and_an_authenticated_worker() {
     let mut relay = Relay::spawn(None);
     let lines = stdout_lines(relay.child.stdout.take().unwrap());
     wait_for_line(&lines, "relay started");
-    let (a_key, b_key) = (NodeKey::from_seed([1; 32]), NodeKey::from_seed([2; 32]));
-    let (a, b) = (node_socket(), node_socket());
-    let a_id = register(&a, relay.addr, &a_key);
-    let b_id = register(&b, relay.addr, &b_key);
-
-    let discover = RelayFrame::Discover {
-        target: b_key.node_id(),
-    };
-    let found = exchange(&a, relay.addr, &discover);
-    let want = RelayFrame::Discovery {
-        target: b_key.node_id(),
-        result: DiscoveryResult::Found { conn_id: b_id },
-    };
-    assert_eq!(found, want, "case=discovery");
+    let key = NodeKey::from_seed([2; 32]);
+    let (client, worker) = (node_socket(), node_socket());
+    register(&worker, relay.addr, &key);
 
     let payload = bytes::Bytes::from_static(PAYLOAD_MARKER);
-    let forward = RelayFrame::<Peer>::Forward {
-        dest_conn_id: b_id,
+    let tag = worker_tag(key.node_id().as_ref());
+    let up = RelayFrame::<Peer>::ByWorker {
+        tag,
         payload: payload.clone(),
     };
-    a.send_to(&forward.encode(), relay.addr).unwrap();
-    let delivered = recv(&b);
+    client.send_to(&up.encode(), relay.addr).unwrap();
+    let client_addr = client.local_addr().unwrap();
     assert_eq!(
-        delivered,
-        RelayFrame::Deliver {
-            source_conn_id: a_id,
-            payload
+        recv(&worker),
+        RelayFrame::ByClient {
+            client: client_addr,
+            payload: payload.clone()
         },
-        "case=deliver"
+        "case=by_client"
+    );
+    let down = RelayFrame::<Peer>::ByClient {
+        client: client_addr,
+        payload: payload.clone(),
+    };
+    worker.send_to(&down.encode(), relay.addr).unwrap();
+    assert_eq!(
+        recv(&client),
+        RelayFrame::ByWorker { tag, payload },
+        "case=by_worker"
     );
 
     relay.signal("TERM");
@@ -394,4 +403,90 @@ fn a_log_write_failure_after_start_never_stops_the_relay() {
         !stderr.contains("relay."),
         "case=no_exit_line stderr={stderr:?}"
     );
+}
+
+fn free_tcp() -> SocketAddr {
+    TcpListener::bind(loopback(0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+}
+
+fn http(status: SocketAddr, request: &str) -> String {
+    let mut stream = TcpStream::connect(status).expect("connect to the status page");
+    stream.set_read_timeout(Some(WAIT)).unwrap();
+    let head = format!("{request} HTTP/1.1\r\nHost: relay\r\nConnection: close\r\n\r\n");
+    stream.write_all(head.as_bytes()).unwrap();
+    let mut text = String::new();
+    // `Connection: close` ends the read without waiting for a keep-alive timeout.
+    stream.read_to_string(&mut text).expect("whole answer");
+    text
+}
+
+#[test]
+fn the_status_page_lists_workers_and_their_clients() {
+    let status = free_tcp();
+    let mut relay = Relay::spawn_with(None, &["--status", &status.to_string()]);
+    let lines = stdout_lines(relay.child.stdout.take().unwrap());
+    wait_for_line(&lines, "relay started");
+    let key = NodeKey::from_seed([2; 32]);
+    let (client, worker) = (node_socket(), node_socket());
+    register(&worker, relay.addr, &key);
+    let up = RelayFrame::<Peer>::ByWorker {
+        tag: worker_tag(key.node_id().as_ref()),
+        payload: bytes::Bytes::from_static(PAYLOAD_MARKER),
+    };
+    client.send_to(&up.encode(), relay.addr).unwrap();
+    recv(&worker);
+
+    let page = http(status, "GET /");
+    assert!(page.starts_with("HTTP/1.1 200"), "case=ok page={page}");
+    let peer = key.node_id().to_hex();
+    let row = |id: &str, address: &UdpSocket, sent: u32, received: u32| {
+        format!(
+            "{id}</td><td class=\"id\">{}</td><td>udp</td><td class=\"n\">{sent}</td><td class=\"n\">{received}</td>",
+            address.local_addr().unwrap()
+        )
+    };
+    assert!(
+        page.contains(&row(&peer, &worker, 0, 1)),
+        "case=worker {page}"
+    );
+    assert!(
+        page.contains(&row("client", &client, 1, 0)),
+        "case=client {page}"
+    );
+    assert!(!page.contains("<script"), "case=rb_27_no_script");
+    assert!(!page.contains(&*String::from_utf8_lossy(PAYLOAD_MARKER)));
+
+    assert!(http(status, "GET /other").starts_with("HTTP/1.1 404"));
+    assert!(http(status, "POST /").starts_with("HTTP/1.1 405"));
+    relay.signal("TERM");
+    assert!(relay.wait().success(), "case=stops_with_a_page");
+}
+
+#[test]
+fn silent_http_clients_are_bounded_and_never_delay_forwarding() {
+    let status = free_tcp();
+    let mut relay = Relay::spawn_with(None, &["--status", &status.to_string()]);
+    let lines = stdout_lines(relay.child.stdout.take().unwrap());
+    wait_for_line(&lines, "relay started");
+    let held: Vec<TcpStream> = (0..32)
+        .map(|_| TcpStream::connect(status).expect("held connection"))
+        .collect();
+    let mut extra = TcpStream::connect(status).unwrap();
+    extra.set_read_timeout(Some(WAIT)).unwrap();
+    // RB-31: a further connection is closed, not queued.
+    assert_eq!(extra.read(&mut [0; 1]).unwrap_or(0), 0, "case=closed");
+    register(&node_socket(), relay.addr, &NodeKey::from_seed([3; 32]));
+    drop(held);
+}
+
+#[test]
+fn a_taken_status_port_is_relay_bind_and_no_flag_opens_no_port() {
+    let holder = TcpListener::bind(loopback(0)).unwrap();
+    let listen = loopback(free_port()).to_string();
+    let status = holder.local_addr().unwrap().to_string();
+    let output = run(&["--listen", &listen, "--status", &status]);
+    assert_failure(&output, "relay.bind", "status_conflict");
 }

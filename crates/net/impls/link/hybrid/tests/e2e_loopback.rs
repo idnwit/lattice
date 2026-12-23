@@ -24,7 +24,7 @@ use std::time::Duration;
 
 mod common;
 
-use common::accept_all_proofs;
+use common::{accept_all_proofs, fixed_mac};
 
 fn endpoint(port: u16) -> SocketAddr {
     const {
@@ -306,7 +306,7 @@ fn relayed_pair_learns_direct_candidates_and_migrates_to_direct() {
         lattice_link_loopback::LoopbackIo,
         NodeId,
         fn(&NodeId, &[u8; 32], &[u8; 64]) -> lattice_relay_proto::VerifyDecision,
-        Box<dyn FnMut(&mut [u8; 32])>,
+        fn(&[u8]) -> [u8; 32],
     >;
     let relay_addr = endpoint(10_400);
     let a_addr = endpoint(10_401);
@@ -315,19 +315,13 @@ fn relayed_pair_learns_direct_candidates_and_migrates_to_direct() {
     let b_node = node(2);
 
     let mut network = LoopbackNetwork::new(128);
-    let mut fill = 0u64;
-    let nonce_fill = move |out: &mut [u8; 32]| {
-        fill = fill.wrapping_add(1);
-        out.fill(0);
-        out[..8].copy_from_slice(&fill.to_be_bytes());
-    };
     let mut server: Server = RelayServer::new(
         network.bind(relay_addr, 16),
-        RelayServerEngine::with_verifier(
+        RelayServerEngine::new(
             RelayServerConfig::default(),
             accept_all_proofs
                 as fn(&NodeId, &[u8; 32], &[u8; 64]) -> lattice_relay_proto::VerifyDecision,
-            Box::new(nonce_fill),
+            fixed_mac as fn(&[u8]) -> [u8; 32],
         ),
     );
     let mut a = link(&mut network, a_addr, 1, relay_addr);
@@ -408,9 +402,9 @@ fn relayed_pair_learns_direct_candidates_and_migrates_to_direct() {
     );
 
     // The relay dies and the network changes: re-registration never
-    // completes, so the relayed chain is never usable again. Initiation
-    // fails over to the runtime-learned direct chain, and the re-established
-    // session migrates the selected path to direct (CX-23, CX-47).
+    // completes, so the relayed chain goes silent. The session survives on the
+    // runtime-learned direct chain and the selected path migrates to it
+    // (CX-23, CX-47).
     server_up = false;
     let now = Duration::from_millis(step * 100);
     a.handle(now, LinkInput::NetworkChanged);

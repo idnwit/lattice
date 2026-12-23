@@ -77,6 +77,31 @@ fn a_configured_relay_receives_registration_and_an_absent_one_none() {
     }
 }
 
+// PAIR-77: a `[relay]` table left in a deck's config is ignored.
+#[test]
+fn a_deck_never_registers_at_a_relay_in_its_config() {
+    let dir = tempfile::tempdir().expect("dir");
+    load_or_create_identity(dir.path()).expect("identity");
+    let relay = UdpSocket::bind(loopback(0)).expect("fake relay");
+    let port = free_port();
+    write_config(
+        dir.path(),
+        port,
+        Some(relay.local_addr().expect("relay addr")),
+    );
+    let path = dir.path().join(CONFIG_FILE);
+    let text = std::fs::read_to_string(&path).expect("read config");
+    std::fs::write(&path, text.replace("\"worker\"", "\"deck\"")).expect("rewrite config");
+    let mut node = NodeRuntime::start(&NodeOptions::configured(
+        dir.path().to_path_buf(),
+        loopback(port),
+    ))
+    .expect("start");
+    let heard = hears(&relay, Duration::from_millis(1_500));
+    node.shutdown().expect("shutdown");
+    assert!(!heard, "case=pair_77");
+}
+
 // LD-5: a caller that already holds the startup snapshot hands it over;
 // the node never reads config.toml again.
 #[test]

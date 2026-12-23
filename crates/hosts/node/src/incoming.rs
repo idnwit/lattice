@@ -5,6 +5,7 @@
 //! is no queue here: backpressure is the transport's own bounds (item 7).
 
 use crate::conn::NodeConn;
+use crate::pairing::ConnectedNotice;
 use lattice_link_contract::NodeId;
 use lattice_reliable_contract::CloseReason;
 use lattice_reliable_quic::{QuicConn, QuicRecvStream, QuicSendStream, ReliableQuicHandle};
@@ -52,18 +53,21 @@ pub struct Incoming {
     pins: watch::Receiver<BTreeSet<NodeId>>,
     pending: Retained<Result<(NodeId, RpcConn<QuicConn>), RpcError>>,
     ended: bool,
+    notice: ConnectedNotice,
 }
 
 impl Incoming {
     pub(crate) const fn new(
         transport: ReliableQuicHandle,
         pins: watch::Receiver<BTreeSet<NodeId>>,
+        notice: ConnectedNotice,
     ) -> Self {
         Self {
             transport,
             pins,
             pending: Retained::new(),
             ended: false,
+            notice,
         }
     }
 
@@ -84,6 +88,7 @@ impl Incoming {
                 .await;
             match accepted {
                 Ok((peer, conn)) if self.pins.borrow().contains(&peer) => {
+                    self.notice.connected(peer);
                     return Some((peer, NodeConn::new(conn)));
                 }
                 Ok((_peer, conn)) => conn.close(CloseReason::Refused),

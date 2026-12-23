@@ -2,31 +2,43 @@ use bytes::Bytes;
 use std::net::SocketAddr;
 use std::time::Duration;
 
-/// Relay registration refresh cadence (CX-17).
-pub const RELAY_KEEPALIVE: Duration = Duration::from_secs(25);
-/// Connect retransmission cadence while a connect reply is lost.
-pub const RELAY_CONNECT_RETRY: Duration = Duration::from_secs(1);
-/// Server registration expiry without refresh: three keepalive intervals.
-pub const RELAY_REGISTRATION_TTL: Duration = Duration::from_secs(75);
-/// Server pending-challenge lifetime (CX-50). One connect retry budget times
-/// ten: long enough for lossy links, short enough to bound attacker state.
-pub const RELAY_CHALLENGE_TTL: Duration = Duration::from_secs(10);
+/// Registration cadence of a worker (CX-17).
+pub const RELAY_KEEPALIVE: Duration = Duration::from_secs(10);
+/// Repeat of an unanswered registration (CX-17).
+pub const RELAY_REGISTER_RETRY: Duration = Duration::from_secs(1);
+/// Registration lifetime without a valid register: three keepalives (RB-10).
+pub const RELAY_REGISTRATION_TTL: Duration = Duration::from_secs(30);
+/// How long a nonce stays valid at most (CX-50): the current and the previous epoch.
+pub const RELAY_CHALLENGE_TTL: Duration = Duration::from_secs(60);
+/// How long after its last datagram a client still receives from a worker (CX-73).
+pub const RELAY_FLOW_TTL: Duration = Duration::from_secs(30);
 /// Exact relay challenge nonce length in bytes (`RELAY_NONCE_BYTES`, CX-12).
 pub const RELAY_NONCE_BYTES: usize = 32;
-/// Exact ed25519 connect-proof signature length (`RELAY_SIGNATURE_BYTES`).
+/// Exact ed25519 registration signature length (`RELAY_SIGNATURE_BYTES`).
 pub const RELAY_SIGNATURE_BYTES: usize = 64;
-/// Default payload budget of the relay engines.
+/// Exact worker tag length: the first bytes of the `peer_id` (CX-70).
+pub const RELAY_TAG_BYTES: usize = 16;
+/// Default payload budget of one forward.
 pub const DEFAULT_MAX_PAYLOAD_BYTES: usize = 64 * 1024;
-/// Default maximum number of live server registrations.
+/// Default maximum number of live registrations (CX-77).
 pub const DEFAULT_MAX_REGISTRATIONS: usize = 1_024;
-/// Default maximum number of pending connect challenges (CX-50).
-pub const DEFAULT_MAX_PENDING_CHALLENGES: usize = 1_024;
-/// Default maximum number of peer discovery targets tracked by one client.
-pub const DEFAULT_MAX_DISCOVERY_TARGETS: usize = 256;
-/// Default retransmission cadence of one in-flight discovery request.
-pub const RELAY_DISCOVERY_RETRY: Duration = Duration::from_secs(1);
-/// Default maximum number of discovery retransmissions per request burst.
-pub const DEFAULT_MAX_DISCOVERY_ATTEMPTS: usize = 4;
+/// Default maximum number of live registrations per source IP (CX-77).
+pub const DEFAULT_MAX_REGISTRATIONS_PER_IP: usize = 32;
+/// Default maximum number of remembered clients per worker (CX-76).
+pub const DEFAULT_MAX_CLIENTS: usize = 64;
+
+/// The first [`RELAY_TAG_BYTES`] bytes of a worker's `peer_id` (CX-70).
+pub type WorkerTag = [u8; RELAY_TAG_BYTES];
+
+/// The worker tag of one peer identity encoding; a short encoding is zero padded.
+#[must_use]
+pub fn worker_tag(peer: &[u8]) -> WorkerTag {
+    let mut tag = [0; RELAY_TAG_BYTES];
+    for (slot, byte) in tag.iter_mut().zip(peer) {
+        *slot = *byte;
+    }
+    tag
+}
 
 /// Peer identity capability required by the relay protocol.
 ///
@@ -85,57 +97,26 @@ where
     }
 }
 
-/// Zero-trust verifier used by [`crate::RelayServerEngine::new`].
+/// Keyed MAC the server derives challenge nonces from (CX-50).
 ///
-/// It rejects every proof. Production composition must install a real verifier
-/// with [`crate::RelayServerEngine::with_verifier`]; tests may install a mock.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct RejectAllVerifier;
-
-impl<P> RelayVerifier<P> for RejectAllVerifier {
-    fn verify_connect(
-        &mut self,
-        _peer: &P,
-        _nonce: &[u8; RELAY_NONCE_BYTES],
-        _signature: &[u8; RELAY_SIGNATURE_BYTES],
-    ) -> VerifyDecision {
-        VerifyDecision::Reject
-    }
+/// The sans-IO engine owns neither cryptography nor randomness: the composition
+/// injects a MAC keyed with a fresh boot secret. It must be unforgeable without
+/// that secret and deterministic for one secret.
+pub trait NonceMac {
+    /// The MAC of `data` under the injected secret.
+    fn mac(&mut self, data: &[u8]) -> [u8; RELAY_NONCE_BYTES];
 }
 
-/// Entropy boundary the server engine uses to mint challenge nonces.
-///
-/// The sans-IO engine never touches the OS: the caller injects randomness.
-/// Production composition must fill from a CSPRNG; tests use deterministic
-/// streams. Every fill must produce a fresh unpredictable nonce — the
-/// challenge's single-use freshness (CX-12) depends on it.
-pub trait NonceFill {
-    /// Fills `out` with fresh random bytes.
-    fn fill_nonce(&mut self, out: &mut [u8; RELAY_NONCE_BYTES]);
-}
-
-impl<F> NonceFill for F
+impl<F> NonceMac for F
 where
-    F: FnMut(&mut [u8; RELAY_NONCE_BYTES]),
+    F: FnMut(&[u8]) -> [u8; RELAY_NONCE_BYTES],
 {
-    fn fill_nonce(&mut self, out: &mut [u8; RELAY_NONCE_BYTES]) {
-        self(out)
+    fn mac(&mut self, data: &[u8]) -> [u8; RELAY_NONCE_BYTES] {
+        self(data)
     }
 }
 
-/// All-zero nonce fill paired with [`RejectAllVerifier`] in the zero-trust
-/// default engine. Predictable nonces are irrelevant there because every
-/// proof is rejected; never compose this fill with a real verifier.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct ZeroNonceFill;
-
-impl NonceFill for ZeroNonceFill {
-    fn fill_nonce(&mut self, out: &mut [u8; RELAY_NONCE_BYTES]) {
-        out.fill(0);
-    }
-}
-
-/// Signing boundary the client engine uses to answer connect challenges.
+/// Signing boundary the worker uses to answer registration challenges.
 ///
 /// The engine owns neither secret keys nor cryptographic knowledge: the caller
 /// injects one signer at construction, and the engine invokes it with the
@@ -190,54 +171,22 @@ impl RelaySigner for BoxedRelaySigner {
     }
 }
 
-/// Client protocol budgets and timing inputs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RelayClientConfig {
-    /// Relay endpoint all client transmits are addressed to.
-    pub relay: SocketAddr,
-    /// Cadence of lightweight registration refreshes.
-    pub keepalive: Duration,
-    /// Cadence of connect retransmission while unacknowledged.
-    pub connect_retry: Duration,
-    /// Maximum number of discovery targets retained across reconnects.
-    pub max_discovery_targets: usize,
-    /// Maximum payload bytes this client will wrap in one forward request.
-    pub max_payload_bytes: usize,
-    /// Retransmission cadence of one in-flight discovery request.
-    pub discovery_retry: Duration,
-    /// Maximum number of discovery retransmissions per request burst before
-    /// the target falls back to rediscovery-pending.
-    pub max_discovery_attempts: usize,
-}
-
-impl RelayClientConfig {
-    /// Creates configuration for `relay` using the protocol defaults.
-    #[must_use]
-    pub const fn new(relay: SocketAddr) -> Self {
-        Self {
-            relay,
-            keepalive: RELAY_KEEPALIVE,
-            connect_retry: RELAY_CONNECT_RETRY,
-            max_discovery_targets: DEFAULT_MAX_DISCOVERY_TARGETS,
-            max_payload_bytes: DEFAULT_MAX_PAYLOAD_BYTES,
-            discovery_retry: RELAY_DISCOVERY_RETRY,
-            max_discovery_attempts: DEFAULT_MAX_DISCOVERY_ATTEMPTS,
-        }
-    }
-}
-
 /// Server protocol budgets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RelayServerConfig {
     /// Maximum number of live registrations.
     pub max_registrations: usize,
-    /// Maximum number of pending connect challenges (CX-50).
-    pub max_pending_challenges: usize,
-    /// Maximum payload bytes copied through one forward request.
+    /// Maximum number of live registrations per source IP.
+    pub max_registrations_per_ip: usize,
+    /// Maximum number of remembered clients per worker.
+    pub max_clients: usize,
+    /// Maximum payload bytes copied through one forward.
     pub max_payload_bytes: usize,
-    /// Registration lifetime extended by each valid refresh.
+    /// Registration lifetime, renewed by each valid register.
     pub registration_ttl: Duration,
-    /// Pending-challenge lifetime (CX-50).
+    /// How long after its last datagram a client still receives from a worker.
+    pub flow_ttl: Duration,
+    /// Longest validity of one challenge nonce.
     pub challenge_ttl: Duration,
 }
 
@@ -245,9 +194,11 @@ impl Default for RelayServerConfig {
     fn default() -> Self {
         Self {
             max_registrations: DEFAULT_MAX_REGISTRATIONS,
-            max_pending_challenges: DEFAULT_MAX_PENDING_CHALLENGES,
+            max_registrations_per_ip: DEFAULT_MAX_REGISTRATIONS_PER_IP,
+            max_clients: DEFAULT_MAX_CLIENTS,
             max_payload_bytes: DEFAULT_MAX_PAYLOAD_BYTES,
             registration_ttl: RELAY_REGISTRATION_TTL,
+            flow_ttl: RELAY_FLOW_TTL,
             challenge_ttl: RELAY_CHALLENGE_TTL,
         }
     }
@@ -299,49 +250,19 @@ mod tests {
     }
 
     #[test]
-    fn reject_all_is_the_zero_trust_default_policy() {
-        let mut verifier = RejectAllVerifier;
-        assert_eq!(
-            verifier.verify_connect(&[1; 32], &[0; 32], &[0; 64]),
-            VerifyDecision::Reject,
-            "case=reject"
-        );
+    fn the_worker_tag_is_the_first_sixteen_bytes() {
+        let mut peer = [0u8; 32];
+        for (index, byte) in peer.iter_mut().enumerate() {
+            *byte = index as u8;
+        }
+        assert_eq!(worker_tag(&peer), peer[..16], "case=cx_70");
     }
 
     #[test]
-    fn default_configs_are_composed_of_the_protocol_constants() {
-        let server = RelayServerConfig::default();
-        assert_eq!(
-            server.max_registrations, DEFAULT_MAX_REGISTRATIONS,
-            "case=max_registrations"
-        );
-        assert_eq!(
-            server.max_pending_challenges, DEFAULT_MAX_PENDING_CHALLENGES,
-            "case=max_pending"
-        );
-        assert_eq!(
-            server.max_payload_bytes, DEFAULT_MAX_PAYLOAD_BYTES,
-            "case=max_payload"
-        );
-        assert_eq!(server.registration_ttl, RELAY_REGISTRATION_TTL, "case=ttl");
-        assert_eq!(
-            server.challenge_ttl, RELAY_CHALLENGE_TTL,
-            "case=challenge_ttl"
-        );
-        let client = RelayClientConfig::new("127.0.0.1:7400".parse().unwrap());
-        assert_eq!(
-            client.max_discovery_targets, DEFAULT_MAX_DISCOVERY_TARGETS,
-            "case=max_targets"
-        );
-        assert_eq!(client.keepalive, RELAY_KEEPALIVE, "case=keepalive");
-        assert_eq!(client.connect_retry, RELAY_CONNECT_RETRY, "case=retry");
-    }
-
-    #[test]
-    fn zero_nonce_fill_is_explicitly_deterministic() {
-        let mut fill = ZeroNonceFill;
-        let mut out = [9u8; 32];
-        fill.fill_nonce(&mut out);
-        assert_eq!(out, [0; 32], "case=zero");
+    fn registration_outlives_two_lost_registers() {
+        assert!(RELAY_REGISTRATION_TTL >= RELAY_KEEPALIVE * 3, "case=rb_10");
+        assert_eq!(RELAY_KEEPALIVE, Duration::from_secs(10), "case=keepalive");
+        assert_eq!(RELAY_REGISTER_RETRY, Duration::from_secs(1), "case=retry");
+        assert_eq!(RELAY_FLOW_TTL, Duration::from_secs(30), "case=flow_ttl");
     }
 }

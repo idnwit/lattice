@@ -2,7 +2,7 @@ use crate::command::{Command, CommandActivity, CommandSender, ConnTicket, WakeFn
 use crate::core::QuicCore;
 use crate::identity::{COMMAND_CAPACITY, QuicIdentity};
 use crate::signal::NetworkChanged;
-use crate::{QuicConn, handle_connection};
+use crate::{PairingEvent, QuicConn, handle_connection};
 use lattice_link_contract::{LinkInput, NodeId, PeerLink};
 use lattice_reliable_contract::{CloseReason, ReliableError, ReliableTransport};
 use std::sync::mpsc::Receiver;
@@ -120,6 +120,11 @@ impl<L: PeerLink> ReliableQuic<L> {
     /// Drives commands, QUIC timers/events, the peer link and outbound datagrams once.
     pub fn drive(&mut self, now: Duration) {
         self.core.drive(now);
+    }
+
+    /// The next pairing event the peer link reported.
+    pub fn poll_pairing(&mut self) -> Option<PairingEvent> {
+        self.core.poll_pairing()
     }
 
     /// Count of peer-link error outputs observed by the owner core.

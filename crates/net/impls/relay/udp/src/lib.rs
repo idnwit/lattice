@@ -1,34 +1,36 @@
 #![doc = include_str!("../README.md")]
 
+mod snapshot;
 mod tokio_udp;
 mod udp_loop;
 
+pub use snapshot::SnapshotRequests;
 pub use udp_loop::UdpRelayLoop;
 
 use lattice_link_contract::{DatagramEvent, DatagramIo, LinkIoError, SendOutcome, Transmit};
 use std::time::Duration;
 
 use lattice_relay_proto::{
-    RejectAllVerifier, RelayFrame, RelayPeerId, RelayServerEngine, RelayVerifier,
+    NonceMac, RelayFrame, RelayPeerId, RelayServerEngine, RelayServerOutput, RelayVerifier,
 };
 
 /// Generic relay-server wiring over raw datagram I/O.
 #[derive(Debug)]
-pub struct RelayServer<D, P, V = RejectAllVerifier, N = lattice_relay_proto::ZeroNonceFill> {
+pub struct RelayServer<D, P, V, M> {
     io: D,
-    engine: RelayServerEngine<P, V, N>,
+    engine: RelayServerEngine<P, V, M>,
 }
 
-impl<D, P, V, N> RelayServer<D, P, V, N>
+impl<D, P, V, M> RelayServer<D, P, V, M>
 where
     D: DatagramIo,
     P: RelayPeerId,
     V: RelayVerifier<P>,
-    N: lattice_relay_proto::NonceFill,
+    M: NonceMac,
 {
     /// Creates relay wiring from a raw datagram link.
     #[must_use]
-    pub const fn new(io: D, engine: RelayServerEngine<P, V, N>) -> Self {
+    pub const fn new(io: D, engine: RelayServerEngine<P, V, M>) -> Self {
         Self { io, engine }
     }
 
@@ -40,20 +42,20 @@ where
 
     /// Relay server engine.
     #[must_use]
-    pub const fn engine(&self) -> &RelayServerEngine<P, V, N> {
+    pub const fn engine(&self) -> &RelayServerEngine<P, V, M> {
         &self.engine
     }
 
-    /// Mutable relay server engine, for explicit disconnect/ejection policy.
+    /// Mutable relay server engine, for expiry.
     #[must_use]
-    pub const fn engine_mut(&mut self) -> &mut RelayServerEngine<P, V, N> {
+    pub(crate) const fn engine_mut(&mut self) -> &mut RelayServerEngine<P, V, M> {
         &mut self.engine
     }
 
     /// Moves all currently available datagrams through the relay engine at `now`.
     ///
     /// The caller owns the monotonic clock; the same input drives registration
-    /// and challenge expiry. Unbounded: `UdpRelayLoop` pumps in bounded batches instead.
+    /// and client expiry. Unbounded: `UdpRelayLoop` pumps in bounded batches instead.
     pub fn pump(&mut self, now: Duration) -> Result<usize, LinkIoError> {
         self.pump_batch(now, usize::MAX).map(|batch| batch.sent())
     }
@@ -84,20 +86,34 @@ where
                     continue;
                 }
             };
-            for action in self.engine.handle_at(from, frame, now) {
-                let transmit = Transmit::new(action.to(), action.bytes().clone());
-                match self.io.try_send(&transmit)? {
-                    SendOutcome::Sent => sent = sent.saturating_add(1),
-                    // A full nonblocking socket is ordinary UDP loss for the
-                    // relay engine; only real send-side I/O errors propagate.
-                    SendOutcome::WouldBlock => {}
-                }
-            }
+            let out = self.engine.handle_at(from, frame, now);
+            sent = sent.saturating_add(self.perform(from, &out)?);
         }
         Ok(PumpBatch {
             sent,
             drained: false,
         })
+    }
+
+    /// Sends the engine's datagram, if any, and logs a refusal (RB-8, RB-18).
+    fn perform(
+        &mut self,
+        from: std::net::SocketAddr,
+        out: &RelayServerOutput,
+    ) -> Result<usize, LinkIoError> {
+        if let Some(refused) = out.refused() {
+            tracing::debug!(%from, code = refused.code(), "relay registration refused");
+        }
+        let Some(action) = out.transmit() else {
+            return Ok(0);
+        };
+        let transmit = Transmit::new(action.to(), action.bytes().clone());
+        match self.io.try_send(&transmit)? {
+            SendOutcome::Sent => Ok(1),
+            // A full nonblocking socket is ordinary UDP loss for the relay
+            // engine; only real send-side I/O errors propagate.
+            SendOutcome::WouldBlock => Ok(0),
+        }
     }
 }
 
@@ -125,6 +141,7 @@ impl PumpBatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lattice_relay_proto::{RelayServerConfig, VerifyDecision};
     use std::collections::VecDeque;
     use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
@@ -138,8 +155,13 @@ mod tests {
     }
 
     impl FakeIo {
-        fn one_hello(send: Result<SendOutcome, LinkIoError>) -> Self {
-            let frame = RelayFrame::<[u8; 32]>::ConnectHello { peer: [1; 32] }.encode();
+        fn one_register(send: Result<SendOutcome, LinkIoError>) -> Self {
+            let frame = RelayFrame::<[u8; 32]>::Register {
+                peer: [1; 32],
+                nonce: [0; 32],
+                signature: [0; 64],
+            }
+            .encode();
             Self {
                 inbound: VecDeque::from([DatagramEvent::Datagram {
                     from: addr(9_001),
@@ -164,49 +186,52 @@ mod tests {
         }
     }
 
-    fn server_with(send: Result<SendOutcome, LinkIoError>) -> RelayServer<FakeIo, [u8; 32]> {
-        RelayServer::new(
-            FakeIo::one_hello(send),
-            RelayServerEngine::<[u8; 32]>::new(),
-        )
+    type Verifier = fn(&[u8; 32], &[u8; 32], &[u8; 64]) -> VerifyDecision;
+    type Mac = fn(&[u8]) -> [u8; 32];
+
+    /// Wiring mock, not authentication.
+    fn accept_all(_: &[u8; 32], _: &[u8; 32], _: &[u8; 64]) -> VerifyDecision {
+        VerifyDecision::Accept
+    }
+
+    fn mac(_: &[u8]) -> [u8; 32] {
+        [1; 32]
+    }
+
+    fn server(io: FakeIo) -> RelayServer<FakeIo, [u8; 32], Verifier, Mac> {
+        let engine = RelayServerEngine::new(
+            RelayServerConfig::default(),
+            accept_all as Verifier,
+            mac as Mac,
+        );
+        RelayServer::new(io, engine)
     }
 
     #[test]
-    fn local_mock_closure_composes_through_the_blanket_impl() {
-        // Wiring mock, not authentication: a local accept-all closure that
-        // performs no signature check. Production composition installs
-        // `lattice-link-crypto`'s `relay_proof_decision`.
-        let accept_all =
-            |_: &[u8; 32], _: &[u8; 32], _: &[u8; 64]| lattice_relay_proto::VerifyDecision::Accept;
-        let io = FakeIo::one_hello(Ok(SendOutcome::Sent));
-        let engine = lattice_relay_proto::RelayServerEngine::with_verifier(
-            lattice_relay_proto::RelayServerConfig::default(),
-            accept_all,
-            lattice_relay_proto::ZeroNonceFill,
-        );
-        let mut server = RelayServer::new(io, engine);
+    fn a_register_is_answered_with_a_challenge() {
+        let mut server = server(FakeIo::one_register(Ok(SendOutcome::Sent)));
         assert_eq!(server.pump(Duration::ZERO), Ok(1), "case=challenge_sent");
     }
 
     #[test]
     fn send_error_is_propagated_but_wouldblock_is_udp_loss() {
-        let mut failing = server_with(Err(LinkIoError::Closed));
+        let mut failing = server(FakeIo::one_register(Err(LinkIoError::Closed)));
         assert_eq!(
             failing.pump(Duration::ZERO),
             Err(LinkIoError::Closed),
             "case=send_error_propagates"
         );
 
-        let mut full = server_with(Ok(SendOutcome::WouldBlock));
+        let mut full = server(FakeIo::one_register(Ok(SendOutcome::WouldBlock)));
         assert_eq!(full.pump(Duration::ZERO), Ok(0), "case=wouldblock_is_loss");
     }
 
     #[test]
     fn a_batch_stops_at_its_bound_and_leaves_the_rest_queued() {
-        let mut io = FakeIo::one_hello(Ok(SendOutcome::Sent));
-        let hello = io.inbound[0].clone();
-        io.inbound = std::iter::repeat_n(hello, 5).collect();
-        let mut server = RelayServer::new(io, RelayServerEngine::<[u8; 32]>::new());
+        let mut io = FakeIo::one_register(Ok(SendOutcome::Sent));
+        let register = io.inbound[0].clone();
+        io.inbound = std::iter::repeat_n(register, 5).collect();
+        let mut server = server(io);
         let batch = server.pump_batch(Duration::ZERO, 2).unwrap();
         assert!(!batch.drained(), "case=bounded");
         assert_eq!(server.io().inbound.len(), 3, "case=rest_queued");

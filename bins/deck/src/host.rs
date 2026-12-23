@@ -63,7 +63,8 @@ pub(crate) struct DeckHost<C: ReliableConn> {
     viewers: ViewerPackages,
     io: Box<dyn DeckIo<C>>,
     workers: BTreeMap<WorkerId, WorkerBinding<C>>,
-    relay_host: String,
+    /// The add-worker attempt in flight.
+    adding: Option<add_worker::PendingAdd<C>>,
     /// Methods the worker calls on the deck: `pkg.get` (PP-74).
     pub(crate) methods: Rc<MethodRouter<C::Send>>,
     view: Option<WeakEntity<DeckView>>,
@@ -92,9 +93,8 @@ where
     /// An unbound deck over `io` with every pinned worker in the rail and
     /// `selected` active as a peer id, when given.
     ///
-    /// `relay_host` names a relay path (FB-4). The host embeds the demo
-    /// package (PP-22) and starts with an empty model; workers fill it from
-    /// their confirmed replicas.
+    /// The host embeds the demo package (PP-22) and starts with an empty
+    /// model; workers fill it from their confirmed replicas.
     ///
     /// # Errors
     ///
@@ -104,9 +104,7 @@ where
         io: Box<dyn DeckIo<C>>,
         workers: Vec<PinnedWorker>,
         selected: Option<NodeId>,
-        relay_host: impl Into<String>,
     ) -> Result<Self, Box<dyn Error>> {
-        let relay_host = relay_host.into();
         let (effect_dispatcher, effect_inbox) = effects::channel();
         let (viewers, methods) = viewer_sources::build::<C>(Box::new(sleep), effect_dispatcher)?;
         let mut model = DeckModel::default();
@@ -119,7 +117,7 @@ where
             viewers,
             io,
             workers: bindings,
-            relay_host,
+            adding: None,
             methods,
             view: None,
             kick: None,
@@ -200,6 +198,9 @@ where
         let Some(worker) = worker_id(peer) else {
             return;
         };
+        if !self.workers.contains_key(&worker) {
+            return self.hold_connection(peer, rpc);
+        }
         // An in-flight call on the old connection never resumes; its outcome
         // is unknown (conservative), and the dialog stops waiting.
         self.fail_in_flight_for(&worker);
@@ -237,7 +238,7 @@ where
             return;
         };
         let Some(binding) = self.workers.get_mut(&worker) else {
-            return;
+            return self.hold_connection_change(peer, connection);
         };
         binding.connection = connection;
         if self.link_of(&worker).is_some_and(|link| !link.usable()) {
@@ -257,7 +258,7 @@ where
             return;
         };
         let Some(binding) = self.workers.get_mut(&worker) else {
-            return;
+            return self.hold_status(peer, status);
         };
         binding.status = status;
         if self.link_of(&worker).is_some_and(|link| !link.usable()) {
@@ -279,7 +280,7 @@ where
         Some(present(
             binding.connection,
             binding.status,
-            &self.relay_host,
+            &binding.relay_host,
         ))
     }
 
@@ -300,6 +301,14 @@ where
             for task in session.take_tasks() {
                 cx.background_executor().spawn(task).detach();
             }
+        }
+    }
+
+    /// Ties the followers of `peer` to its binding.
+    fn keep_followers(&mut self, peer: NodeId, followers: [gpui::Task<()>; 2]) {
+        let binding = worker_id(peer).and_then(|worker| self.workers.get_mut(&worker));
+        if let Some(binding) = binding {
+            binding.followers = followers.into();
         }
     }
 

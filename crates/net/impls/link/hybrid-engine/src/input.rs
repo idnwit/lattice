@@ -1,5 +1,5 @@
 use bytes::Bytes;
-use lattice_link_contract::FailKind;
+use lattice_link_contract::{FailKind, NodeId, PairingProof, PairingSecret};
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -32,4 +32,20 @@ pub enum HybridInput {
     },
     /// Local interface addresses changed.
     LocalAddrs(Vec<SocketAddr>),
+    /// Opens, replaces or ends the invite (`LinkInput::Invite`).
+    Invite {
+        /// Current monotonic time.
+        now: Duration,
+        /// The secret of the open invite, `None` to end it.
+        secret: Option<PairingSecret>,
+    },
+    /// Sets or clears the proof sent to `peer` (`LinkInput::PairWith`).
+    PairWith {
+        /// Current monotonic time.
+        now: Duration,
+        /// The peer to prove to.
+        peer: NodeId,
+        /// What to send, `None` to stop.
+        proof: Option<PairingProof>,
+    },
 }

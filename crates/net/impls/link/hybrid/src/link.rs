@@ -77,6 +77,12 @@ impl<D: DatagramIo> LinkHybrid<D> {
                 HybridOutput::Status { peer, state } => {
                     self.push_output(LinkOutput::Status { peer, state });
                 }
+                HybridOutput::Paired { peer, name } => {
+                    self.push_output(LinkOutput::Paired { peer, name });
+                }
+                HybridOutput::Proved { peer } => {
+                    self.push_output(LinkOutput::Proved { peer });
+                }
             }
         }
         Ok(())

@@ -11,8 +11,7 @@ use bytes::Bytes;
 use lattice_link_contract::{DatagramEvent, DatagramIo, Transmit};
 use lattice_link_loopback::{LoopbackIo, LoopbackNetwork};
 use lattice_relay_proto::{
-    RelayClientEngine, RelayClientOutput, RelayFrame, RelayServerConfig, RelayServerEngine,
-    VerifyDecision,
+    RelayFrame, RelayRegistration, RelayServerConfig, RelayServerEngine, VerifyDecision, worker_tag,
 };
 use lattice_relay_udp::RelayServer;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -20,32 +19,22 @@ use std::time::Duration;
 
 mod common;
 
-use common::accept_all_proofs;
+use common::{accept_all_proofs, fixed_mac};
 
 fn endpoint(port: u16) -> SocketAddr {
     SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port)
 }
 
 type TestVerifier = fn(&[u8; 32], &[u8; 32], &[u8; 64]) -> VerifyDecision;
-type TestServer = RelayServer<LoopbackIo, [u8; 32], TestVerifier, Box<dyn FnMut(&mut [u8; 32])>>;
-
-/// Deterministic test entropy: distinct nonces per fill, no OS access.
-fn counter_fill() -> impl FnMut(&mut [u8; 32]) + use<> {
-    let mut next = 0u64;
-    move |out: &mut [u8; 32]| {
-        next = next.wrapping_add(1);
-        out.fill(0);
-        out[..8].copy_from_slice(&next.to_be_bytes());
-    }
-}
+type TestServer = RelayServer<LoopbackIo, [u8; 32], TestVerifier, fn(&[u8]) -> [u8; 32]>;
 
 fn wiring_server(network: &mut LoopbackNetwork, relay_addr: SocketAddr) -> TestServer {
     RelayServer::new(
         network.bind(relay_addr, 8),
-        RelayServerEngine::with_verifier(
+        RelayServerEngine::new(
             RelayServerConfig::default(),
             accept_all_proofs as TestVerifier,
-            Box::new(counter_fill()),
+            fixed_mac as fn(&[u8]) -> [u8; 32],
         ),
     )
 }
@@ -65,70 +54,18 @@ fn malformed_datagrams_never_reach_engine_or_send() {
     assert_eq!(server.engine().registration_count(), 0, "case=no_state");
 }
 
-#[test]
-fn engine_mut_applies_owner_disconnect_policy() {
-    let relay_addr = endpoint(20_200);
-    let client_addr = endpoint(20_201);
-    let mut network = LoopbackNetwork::new(8);
-    let mut server = wiring_server(&mut network, relay_addr);
-    server.engine_mut().handle_at(
-        client_addr,
-        RelayFrame::ConnectHello { peer: [1; 32] },
-        Duration::ZERO,
-    );
-    // The mock verifier accepts anything; the first counter-fill nonce is 1
-    // in big-endian, so this proof answers the pending challenge.
-    let mut nonce = [0u8; 32];
-    nonce[..8].copy_from_slice(&1u64.to_be_bytes());
-    server.engine_mut().handle_at(
-        client_addr,
-        RelayFrame::ConnectProof {
-            peer: [1; 32],
-            nonce,
-            signature: [0; 64],
-        },
-        Duration::ZERO,
-    );
-    assert_eq!(server.engine().registration_count(), 1, "case=registered");
-    assert!(
-        server.engine_mut().disconnect_endpoint(client_addr),
-        "case=disconnect"
-    );
-    assert_eq!(server.engine().registration_count(), 0, "case=gone");
-}
-
-/// Sends every transmit output into the client link.
-fn send_outputs(
-    client_io: &mut LoopbackIo,
-    relay_addr: SocketAddr,
-    outputs: Vec<RelayClientOutput<[u8; 32]>>,
-) {
-    for output in outputs {
-        let RelayClientOutput::Transmit(action) = output else {
-            continue;
-        };
-        #[expect(
-            clippy::unwrap_used,
-            reason = "integration-test helper: loopback sends cannot fail with these queue sizes"
-        )]
-        client_io
-            .try_send(&Transmit::new(relay_addr, action.bytes().clone()))
-            .unwrap();
-    }
-}
-
 #[expect(
     clippy::unwrap_used,
     reason = "integration-test helper: loopback receives cannot fail"
 )]
-fn recv_event(client_io: &mut LoopbackIo) -> Option<DatagramEvent> {
-    client_io.try_recv().unwrap()
+fn recv_event(io: &mut LoopbackIo) -> Option<DatagramEvent> {
+    io.try_recv().unwrap()
 }
 
-/// Drains every decodable relay frame waiting in the client mailbox.
-fn recv_frames(client_io: &mut LoopbackIo) -> Vec<RelayFrame<[u8; 32]>> {
+/// Drains every decodable relay frame waiting in a mailbox.
+fn recv_frames(io: &mut LoopbackIo) -> Vec<RelayFrame<[u8; 32]>> {
     let mut frames = Vec::new();
-    while let Some(event) = recv_event(client_io) {
+    while let Some(event) = recv_event(io) {
         let DatagramEvent::Datagram { bytes, .. } = event else {
             continue;
         };
@@ -140,47 +77,49 @@ fn recv_frames(client_io: &mut LoopbackIo) -> Vec<RelayFrame<[u8; 32]>> {
 }
 
 #[test]
-fn pump_drives_the_full_challenge_response_handshake() {
+fn pump_registers_a_worker_and_forwards_a_client_datagram() {
     let relay_addr = endpoint(20_100);
-    let client_addr = endpoint(20_101);
+    let worker_addr = endpoint(20_101);
+    let client_addr = endpoint(20_102);
     let mut network = LoopbackNetwork::new(16);
     let mut server = wiring_server(&mut network, relay_addr);
+    let mut worker_io = network.bind(worker_addr, 8);
     let mut client_io = network.bind(client_addr, 8);
     // Wiring-mock signer: any signature passes the mock verifier.
-    let mut client = RelayClientEngine::new([7; 32], relay_addr, |_nonce: &[u8; 32]| [9u8; 64]);
+    let mut worker = RelayRegistration::new([7; 32], relay_addr, |_nonce: &[u8; 32]| [9u8; 64]);
 
-    // Hello travels through the wiring; the relay answers a challenge.
-    send_outputs(&mut client_io, relay_addr, client.connect(Duration::ZERO));
-    network.pump();
-    server.pump(Duration::ZERO).unwrap();
-    network.pump();
-    let frames = recv_frames(&mut client_io);
-    assert!(
-        frames
-            .iter()
-            .any(|f| matches!(f, RelayFrame::ConnectChallenge { .. })),
-        "case=challenge"
-    );
-
-    // The client signs the challenge; the proof registers server-side.
-    for frame in frames {
-        send_outputs(
-            &mut client_io,
-            relay_addr,
-            client.handle_frame(relay_addr, frame, Duration::ZERO),
-        );
-    }
-    network.pump();
-    server.pump(Duration::ZERO).unwrap();
-    network.pump();
-    assert_eq!(server.engine().registration_count(), 1, "case=registered");
-
-    // The accept reaches the client and completes its registration.
-    let mut registered = false;
-    for frame in recv_frames(&mut client_io) {
-        for output in client.handle_frame(relay_addr, frame, Duration::ZERO) {
-            registered |= matches!(output, RelayClientOutput::Registered { .. });
+    let mut next = worker.tick(Duration::ZERO);
+    while let Some(register) = next.take() {
+        worker_io
+            .try_send(&Transmit::new(relay_addr, register.bytes().clone()))
+            .unwrap();
+        network.pump();
+        server.pump(Duration::ZERO).unwrap();
+        network.pump();
+        for frame in recv_frames(&mut worker_io) {
+            next = worker.handle(relay_addr, &frame, Duration::ZERO).or(next);
         }
     }
-    assert!(registered, "case=accept_reached_client");
+    assert!(worker.is_registered(), "case=registered");
+    assert_eq!(server.engine().registration_count(), 1);
+
+    let payload = Bytes::from_static(b"opaque");
+    let up = RelayFrame::<[u8; 32]>::ByWorker {
+        tag: worker_tag(&[7; 32]),
+        payload: payload.clone(),
+    };
+    client_io
+        .try_send(&Transmit::new(relay_addr, up.encode()))
+        .unwrap();
+    network.pump();
+    server.pump(Duration::ZERO).unwrap();
+    network.pump();
+    assert_eq!(
+        recv_frames(&mut worker_io),
+        vec![RelayFrame::ByClient {
+            client: client_addr,
+            payload
+        }],
+        "case=forwarded"
+    );
 }

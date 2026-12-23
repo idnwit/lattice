@@ -1,6 +1,6 @@
 use crate::NoiseError;
 use crate::entropy::{Draw, Entropy};
-use crate::hello::{HELLO_LEN, Hello};
+use crate::hello::{Hello, MAX_HELLO_LEN, is_hello_len};
 use crate::resolver::Resolver;
 use crate::session::ControlSession;
 use lattice_identity::{NodeKey, x25519_public};
@@ -12,8 +12,16 @@ use subtle::ConstantTimeEq as _;
 const PARAMS: &str = "Noise_IK_25519_ChaChaPoly_BLAKE2s";
 /// The Noise prologue: the simple greenfield control profile, not the legacy wire.
 const PROLOGUE: &[u8] = b"lattice/1 control";
-/// Noise message 1: ephemeral 32, sealed static 48, sealed hello payload 64.
-pub(crate) const INIT_LEN: usize = 144;
+/// Noise message 1 without the sealed hello: ephemeral 32, sealed static 48,
+/// payload tag 16.
+const INIT_OVERHEAD: usize = 96;
+
+/// Whether `len` is the length of a Noise message 1: a hello without or with
+/// the pairing block (CX-53).
+#[must_use]
+pub const fn is_init_len(len: usize) -> bool {
+    len >= INIT_OVERHEAD && is_hello_len(len - INIT_OVERHEAD)
+}
 /// Noise message 2: ephemeral 32, sealed empty payload 16.
 pub(crate) const RESP_LEN: usize = 48;
 
@@ -87,9 +95,10 @@ impl NoiseControl {
             .map_err(|_| NoiseError::HandshakeFailed)?
             .build_initiator()
             .map_err(|_| NoiseError::HandshakeFailed)?;
-        let mut frame = vec![0; INIT_LEN];
+        let payload = hello.encode();
+        let mut frame = vec![0; INIT_OVERHEAD + payload.len()];
         let n = state
-            .write_message(&hello.encode(), &mut frame)
+            .write_message(&payload, &mut frame)
             .map_err(|_| NoiseError::HandshakeFailed)?;
         frame.truncate(n);
         let handshake = InitiatorHandshake {
@@ -119,13 +128,13 @@ impl NoiseControl {
         frame: &[u8],
         entropy: Entropy,
     ) -> Result<(ResponderHandshake, Hello), NoiseError> {
-        if frame.len() != INIT_LEN {
+        if !is_init_len(frame.len()) {
             return Err(NoiseError::Malformed);
         }
         let mut state = builder(entropy, key.x25519_secret().as_bytes())?
             .build_responder()
             .map_err(|_| NoiseError::HandshakeFailed)?;
-        let mut payload = [0; HELLO_LEN];
+        let mut payload = [0; MAX_HELLO_LEN];
         let n = state
             .read_message(frame, &mut payload)
             .map_err(|_| NoiseError::HandshakeFailed)?;
@@ -201,6 +210,7 @@ impl NoiseControl {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hello::HELLO_LEN;
     use crate::hello::allocate_session_index;
     use crate::testkit;
     use blake2::digest::Digest as _;
@@ -214,7 +224,7 @@ mod tests {
         let (ihs, init_frame) = noise
             .start_initiator(&init, hello, &resp.node_id(), Entropy::Seeded([1; 32]))
             .unwrap();
-        assert_eq!(init_frame.len(), INIT_LEN, "case=init len");
+        assert_eq!(init_frame.len(), INIT_OVERHEAD + HELLO_LEN, "case=init len");
         let (rhs, got) = noise
             .read_init(&resp, &init_frame, Entropy::Seeded([2; 32]))
             .unwrap();
@@ -370,6 +380,30 @@ mod tests {
             Err(NoiseError::InvalidIdentity),
             "case=small order identity"
         );
+    }
+
+    #[test]
+    fn a_pairing_init_has_a_valid_length_and_hides_its_block() {
+        let (init, resp) = (testkit::key(1), testkit::key(2));
+        let mut noise = NoiseControl;
+        let proof = lattice_link_contract::PairingProof {
+            secret: lattice_link_contract::PairingSecret::from_bytes([0x5a; 16]),
+            name: lattice_link_contract::PeerName::new("work-laptop").unwrap(),
+        };
+        let hello = Hello::new(init.node_id(), 7, 1, 9).with_pairing(Some(proof));
+        let (_ihs, frame) = noise
+            .start_initiator(&init, hello, &resp.node_id(), Entropy::Seeded([1; 32]))
+            .unwrap();
+        assert!(is_init_len(frame.len()), "case=len {}", frame.len());
+        assert!(!frame.windows(16).any(|w| w == [0x5a; 16]), "case=secret");
+        assert!(!frame.windows(11).any(|w| w == b"work-laptop"), "case=name");
+        let (_rhs, got) = noise
+            .read_init(&resp, &frame, Entropy::Seeded([2; 32]))
+            .unwrap();
+        assert_eq!(got.pairing(), Some(proof), "case=carried");
+        for len in [0, 95, 143, 145, 160, frame.len() + 100] {
+            assert!(!is_init_len(len), "case={len}");
+        }
     }
 
     /// Deterministic vector: seeded entropy fixes the whole transcript. Guards against

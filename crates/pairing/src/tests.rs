@@ -182,7 +182,13 @@ fn payload_size_boundary_is_exact() {
 #[test]
 fn own_payload_is_canonical_fixed_order_and_newline() {
     let own = key(7);
-    let text = render_own_payload(&own, Role::Worker, &[chain(9000)], Some("work laptop"));
+    let text = render_own_payload(
+        &own,
+        Role::Worker,
+        &[chain(9000)],
+        Some("work laptop"),
+        None,
+    );
     let expected = concat!(
         "{\"version\":1,",
         "\"peer_id\":\"ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c\",",
@@ -194,7 +200,7 @@ fn own_payload_is_canonical_fixed_order_and_newline() {
     assert!(text.ends_with('\n'));
     assert!(!text.ends_with("\n\n"));
 
-    let deck = render_own_payload(&own, Role::Deck, &[chain(9000)], None);
+    let deck = render_own_payload(&own, Role::Deck, &[chain(9000)], None, None);
     assert!(deck.contains("\"addresses\":[]"));
     assert!(!deck.contains("\"name\""));
 }

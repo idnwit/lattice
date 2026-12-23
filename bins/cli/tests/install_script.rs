@@ -113,16 +113,6 @@ impl Machine {
         assert!(output.status.success(), "case={args:?} stderr={stderr}");
         String::from_utf8(output.stdout).expect("UTF-8 output")
     }
-
-    fn pairing_text(&self, home: &str, data: &str) -> String {
-        let output = Command::new(env!("CARGO_BIN_EXE_lattice"))
-            .arg("--data-dir")
-            .arg(self.data(home, data))
-            .arg("pair")
-            .output()
-            .expect("lattice pair");
-        String::from_utf8(output.stdout).expect("UTF-8 payload")
-    }
 }
 
 fn peers(config: &str) -> usize {
@@ -156,21 +146,19 @@ fn deck_and_worker_on_one_machine_are_paired_and_a_second_run_changes_nothing() 
 
 #[cfg(target_arch = "x86_64")]
 #[test]
-fn a_relayed_worker_and_a_deck_on_two_machines_pair_by_text() {
+fn a_relayed_worker_and_a_deck_on_two_machines_are_told_how_to_pair() {
     let machine = Machine::new();
-    machine.installed("server", &["worker", "--relay", RELAY]);
-    assert!(
-        machine.config("server", "lattice-worker").contains(RELAY),
-        "case=worker_relay"
-    );
-    let text = machine.pairing_text("server", "lattice-worker");
-    assert!(text.contains("\"name\":\""), "case=IU-52 {text}");
-    let shown = machine.installed("laptop", &["deck", "--pair", text.trim()]);
+    let shown = machine.installed("server", &["worker", "--relay", RELAY]);
+    let worker = machine.config("server", "lattice-worker");
+    assert!(worker.contains(RELAY), "case=worker_relay");
+    assert!(worker.contains("name = "), "case=IU-52 {worker}");
+    assert!(shown.contains("bin/lattice pair"), "case=shows_the_command");
+
+    let shown = machine.installed("laptop", &["deck"]);
     let deck = machine.config("laptop", "lattice");
-    assert_eq!(peers(&deck), 1, "case=deck_pins_worker");
-    assert!(deck.contains(RELAY), "case=deck_learns_relay");
-    let back = machine.pairing_text("laptop", "lattice");
-    assert!(shown.contains(back.trim()), "case=shows_the_way_back");
+    assert_eq!(peers(&deck), 0, "case=pairs_in_the_dialog");
+    assert!(!deck.contains("[relay]"), "case=PAIR-76");
+    assert!(shown.contains("Add worker"), "case=points_to_the_dialog");
 }
 
 #[test]

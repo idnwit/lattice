@@ -19,6 +19,8 @@ pub const MAX_CONTROL_DATAGRAM: usize = MAX_DATAGRAM;
 
 // Exact crypto wire body lengths. They are duplicated as wire constants here
 // because the crypto crate owns the bodies, while this engine owns outer framing.
+/// An `INIT` body without the pairing block; the tests build junk of it.
+#[cfg(test)]
 pub(crate) const INIT_BODY_LEN: usize = 144;
 pub(crate) const RESP_BODY_LEN: usize = 48;
 pub(crate) const INDEX_LEN: usize = 4;

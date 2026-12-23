@@ -3,23 +3,29 @@ use crate::conn::NodeConn;
 use crate::error::{LivePinError, NodeError, NodeOpError};
 use crate::incoming::Incoming;
 use crate::live_pin::{LivePinReceiver, LivePinSubmitter, drain_live_pins, live_pin_channel};
+use crate::pairing::{ConnectedNotice, Message, PairingService};
 use crate::status::{PeerStatus, StatusMap};
 use lattice_hybrid_engine::{HybridConfig, HybridEngine, HybridEntropy, HybridInput};
 use lattice_link_contract::{Chain, DatagramIo, LinkInput, NodeId, PeerLink};
 use lattice_link_hybrid::LinkHybrid;
 use lattice_link_udp::{UdpIo, UdpWake};
-use lattice_pairing::{Config, load_config, load_or_create_identity};
+use lattice_pairing::{Config, Role, load_config, load_or_create_identity};
 use lattice_reliable_contract::ReliableTransport;
-use lattice_reliable_quic::{QuicIdentity, ReliableQuic, ReliableQuicHandle, SignFn, WakeFn};
+use lattice_reliable_quic::{
+    PairingEvent, QuicIdentity, ReliableQuic, ReliableQuicHandle, SignFn, WakeFn,
+};
 use lattice_rpc::RpcPeer;
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::mpsc::Receiver;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
 use crate::config::{NodeOptions, Relay};
+
+mod pairing_start;
 
 /// Minimum sleep even for an already-expired timer, preventing a busy loop.
 pub(crate) const MIN_OWNER_WAIT: Duration = Duration::from_millis(1);
@@ -53,6 +59,10 @@ pub struct NodeHandle {
     incoming_taken: bool,
     /// Testkit serving threads; each ends once the transport closes.
     workers: Vec<JoinHandle<()>>,
+    notice: ConnectedNotice,
+    /// Taken by the pairing service, which only product nodes start.
+    pairing_inbox: Option<Receiver<Message>>,
+    pairing: Option<PairingService>,
 }
 
 /// Clonable async dialer of one running node.
@@ -62,6 +72,7 @@ pub struct NodeHandle {
 #[derive(Clone)]
 pub struct NodeDialer {
     transport: ReliableQuicHandle,
+    notice: ConnectedNotice,
 }
 
 impl NodeDialer {
@@ -70,10 +81,9 @@ impl NodeDialer {
     /// While the transport re-dials `peer`, the call waits for that re-dial
     /// and fails only with `Auth` or `Closed` (RL-26, RL-27).
     pub async fn connect(&self, peer: NodeId) -> Result<NodeConn, lattice_rpc::RpcError> {
-        RpcPeer::new(self.transport.clone())
-            .connect(peer)
-            .await
-            .map(NodeConn::new)
+        let conn = RpcPeer::new(self.transport.clone()).connect(peer).await?;
+        self.notice.connected(peer);
+        Ok(NodeConn::new(conn))
     }
 }
 
@@ -99,7 +109,8 @@ impl NodeRuntime {
         let key = load_or_create_identity(options.data_dir())?;
         let relay = match options.relay() {
             Relay::Explicit(relay) => Some(relay),
-            Relay::Configured => config.relay(),
+            Relay::Configured => config.relay().filter(|_| config.role() == Role::Worker),
+            Relay::Through(_) => None,
         };
         let mut engine = match relay {
             Some(relay) => {
@@ -107,7 +118,11 @@ impl NodeRuntime {
             }
             None => HybridEngine::without_relay(key.clone(), entropy_source()?),
         };
-        install_startup(&mut engine, &config)?;
+        let through = match options.relay() {
+            Relay::Through(relay) => Some(Chain::relayed(relay)),
+            Relay::Explicit(_) | Relay::Configured => None,
+        };
+        install_startup(&mut engine, &config, through)?;
         let io = UdpIo::bind(options.bind())?;
         install_local_candidate(&mut engine, options.bind(), io.local_addr());
         let epoch = Instant::now();
@@ -126,7 +141,9 @@ impl NodeHandle {
 
     /// Connects to `peer` and returns a synchronous RPC facade.
     pub fn connect(&self, peer: NodeId) -> Result<NodeConn, lattice_rpc::RpcError> {
-        block_on(self.rpc.connect(peer)).map(NodeConn::new)
+        let conn = block_on(self.rpc.connect(peer))?;
+        self.notice.connected(peer);
+        Ok(NodeConn::new(conn))
     }
 
     /// Connects to `peer` with a caller-local deadline.
@@ -140,10 +157,11 @@ impl NodeHandle {
         peer: NodeId,
         timeout: Duration,
     ) -> Result<NodeConn, NodeOpError> {
-        block_on_deadline(self.rpc.connect(peer), timeout)
+        let conn = block_on_deadline(self.rpc.connect(peer), timeout)
             .ok_or(NodeOpError::Deadline)?
-            .map(NodeConn::new)
-            .map_err(NodeOpError::Rpc)
+            .map_err(NodeOpError::Rpc)?;
+        self.notice.connected(peer);
+        Ok(NodeConn::new(conn))
     }
 
     /// A clonable async dialer over this node's transport.
@@ -153,6 +171,7 @@ impl NodeHandle {
     pub fn dialer(&self) -> NodeDialer {
         NodeDialer {
             transport: self.rpc.transport().clone(),
+            notice: self.notice.clone(),
         }
     }
 
@@ -180,7 +199,7 @@ impl NodeHandle {
     /// [`crate::LIVE_PIN_COMMAND_CAPACITY`] commands are already waiting, and
     /// [`LivePinError::Closed`] after owner shutdown.
     pub fn live_pin(&self, peer: NodeId, chains: Vec<Chain>) -> Result<(), LivePinError> {
-        self.live_pins.submit(peer, chains)
+        self.live_pins.submit(peer, chains, None)
     }
 
     /// A receiver of every status snapshot the owner publishes.
@@ -203,6 +222,7 @@ impl NodeHandle {
         Ok(Incoming::new(
             self.rpc.transport().clone(),
             self.pins.clone(),
+            self.notice.clone(),
         ))
     }
 
@@ -253,7 +273,8 @@ impl NodeHandle {
     /// Calling it more than once is harmless. Individual stream failures do
     /// not affect this owner lifecycle operation.
     pub fn shutdown(&mut self) -> Result<(), NodeError> {
-        let mut clean = true;
+        // Before the transport, which its removals go to.
+        let mut clean = self.pairing.take().is_none_or(|mut pairing| pairing.stop());
         if let Some(owner) = self.owner.take() {
             // RL-25: pending accepts fail with `Closed`, ending every stream.
             block_on(self.rpc.shutdown());
@@ -324,13 +345,18 @@ fn os_fill(out: &mut [u8]) -> bool {
     getrandom::fill(out).is_ok()
 }
 
-fn install_startup(engine: &mut HybridEngine, config: &Config) -> Result<(), NodeError> {
+fn install_startup(
+    engine: &mut HybridEngine,
+    config: &Config,
+    through: Option<Chain>,
+) -> Result<(), NodeError> {
     let pins = config.startup_pins();
     for pin in &pins {
         engine.pin(Duration::ZERO, pin.peer_id)?;
     }
     for pin in &pins {
-        engine.add_chains(Duration::ZERO, pin.peer_id, &pin.chains)?;
+        let chains: Vec<Chain> = pin.chains.iter().copied().chain(through).collect();
+        engine.add_chains(Duration::ZERO, pin.peer_id, &chains)?;
     }
     Ok(())
 }
@@ -379,7 +405,9 @@ fn spawn_runtime(
     let (link_error_tx, link_error_rx) = watch::channel(transport.link_error_count());
     let (wakeup_tx, wakeup_rx) = watch::channel(0);
     let (stop_tx, stop_rx) = watch::channel(false);
+    let (notice, pairing_inbox) = ConnectedNotice::channel();
     let publish = Publish {
+        notice: notice.clone(),
         status: status_tx,
         pins: pinset_tx,
         link_errors: link_error_tx,
@@ -411,6 +439,9 @@ fn spawn_runtime(
         owner: Some(owner),
         incoming_taken: false,
         workers: Vec::new(),
+        notice,
+        pairing_inbox: Some(pairing_inbox),
+        pairing: None,
     })
 }
 
@@ -438,6 +469,7 @@ fn snapshot_of(transport: &Transport, peers: &BTreeSet<NodeId>) -> StatusMap {
 
 /// The owner's read-only publications to the handle.
 struct Publish {
+    notice: ConnectedNotice,
     status: watch::Sender<StatusMap>,
     pins: watch::Sender<BTreeSet<NodeId>>,
     link_errors: watch::Sender<u64>,
@@ -471,6 +503,9 @@ fn owner_loop(
             break;
         }
         transport.drive(now);
+        if !drain_pairing(transport, &mut peers, publish) {
+            break;
+        }
         if !publish_status(transport, &peers, publish, &mut published) {
             break;
         }
@@ -484,6 +519,28 @@ fn owner_loop(
             break;
         }
     }
+}
+
+/// Hands what the link learned about pairing to the pairing thread. An
+/// accepted peer joins the pin set first, so its connection is admitted.
+/// `false` stops the owner, like a lost publication.
+fn drain_pairing(
+    transport: &mut Transport,
+    peers: &mut BTreeSet<NodeId>,
+    publish: &Publish,
+) -> bool {
+    while let Some(event) = transport.poll_pairing() {
+        match event {
+            PairingEvent::Accepted { peer, name } => {
+                if peers.insert(peer) && publish.pins.send(peers.clone()).is_err() {
+                    return false;
+                }
+                publish.notice.accepted(peer, name);
+            }
+            PairingEvent::Connected { peer } => publish.notice.reconnected(peer),
+        }
+    }
+    true
 }
 
 /// Publishes a changed peer-status snapshot. `false` means every receiver
@@ -592,7 +649,7 @@ mod tests {
             HybridConfig { relay: addr(9_000) },
             entropy_source().expect("test entropy"),
         );
-        install_startup(&mut engine, &config).expect("startup pins");
+        install_startup(&mut engine, &config, None).expect("startup pins");
         assert_eq!(
             engine.state(a),
             Some(lattice_link_contract::PeerState::Connecting)

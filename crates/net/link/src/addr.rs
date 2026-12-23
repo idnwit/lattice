@@ -167,8 +167,8 @@ impl ChainParseError {
 
 /// A unified peer address: `peer_id@<chain>` (CX-1).
 ///
-/// Direct and relayed share this one form; relay-internal conn_ids never
-/// appear in it.
+/// Direct and relayed share this one form; relay routing data never appears
+/// in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PeerAddr {
     peer: NodeId,

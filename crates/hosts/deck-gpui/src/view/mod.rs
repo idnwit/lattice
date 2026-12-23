@@ -1,6 +1,7 @@
 //! The GPUI deck view: owns the latest shell frame and device-local input drafts.
 
 mod add_worker;
+mod add_worker_local;
 mod app_picker;
 pub(crate) mod composition;
 mod destructive_confirm;
@@ -458,6 +459,7 @@ impl DeckView {
     }
     fn advance_modal_views(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.advance_add_worker_view(window, cx);
+        self.sync_countdown(cx);
         self.advance_project_create_view(window, cx);
         self.advance_app_picker_view(window, cx);
         self.advance_rename_view(window, cx);
@@ -565,6 +567,7 @@ pub(crate) struct Inputs {
     pub(crate) terminals: TerminalStates,
     pub(crate) pointer: PointerState,
     pub(crate) overlays: OverlayState,
+    pub(crate) add_worker: add_worker_local::AddWorkerLocal,
 }
 
 impl Inputs {

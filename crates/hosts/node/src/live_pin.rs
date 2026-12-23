@@ -6,7 +6,7 @@
 
 use crate::error::LivePinError;
 use lattice_identity::x25519_public;
-use lattice_link_contract::{Chain, NodeId, PeerLink};
+use lattice_link_contract::{Chain, LinkInput, NodeId, PairingProof, PairingSecret, PeerLink};
 use lattice_link_udp::UdpWake;
 use std::collections::BTreeSet;
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
@@ -21,9 +21,21 @@ use tokio::sync::watch;
 /// replacement chain set.
 pub const LIVE_PIN_COMMAND_CAPACITY: usize = 8;
 
-pub(crate) struct LivePinCommand {
-    peer: NodeId,
-    chains: Vec<Chain>,
+pub(crate) enum LivePinCommand {
+    Install {
+        peer: NodeId,
+        chains: Vec<Chain>,
+        proof: Option<PairingProof>,
+    },
+    Remove {
+        peer: NodeId,
+    },
+    /// Keeps the pin an accepted invite made (PAIR-67).
+    Keep {
+        peer: NodeId,
+    },
+    /// Opens or ends the invite of the link.
+    Invite(Option<PairingSecret>),
 }
 
 /// Owner half of the bounded live-pin command channel.
@@ -38,7 +50,8 @@ pub(crate) fn live_pin_channel(
     (LivePinSubmitter::new(tx, wake, local), rx)
 }
 
-/// Nonblocking bounded submission half of the live-pin command channel.
+/// Bounded submission half of the live-pin command channel.
+#[derive(Clone)]
 pub(crate) struct LivePinSubmitter {
     local: NodeId,
     tx: SyncSender<LivePinCommand>,
@@ -50,7 +63,12 @@ impl LivePinSubmitter {
         Self { local, tx, wake }
     }
 
-    pub(crate) fn submit(&self, peer: NodeId, chains: Vec<Chain>) -> Result<(), LivePinError> {
+    pub(crate) fn submit(
+        &self,
+        peer: NodeId,
+        chains: Vec<Chain>,
+        proof: Option<PairingProof>,
+    ) -> Result<(), LivePinError> {
         // Pairing owns payload, role, self-pairing, and persisted-shape
         // validation. The self and CX-44 checks here are defensive boundary
         // validation, so neither can enter the owner thread.
@@ -60,7 +78,11 @@ impl LivePinSubmitter {
         if x25519_public(&peer).is_err() {
             return Err(LivePinError::InvalidPeer);
         }
-        let command = LivePinCommand { peer, chains };
+        let command = LivePinCommand::Install {
+            peer,
+            chains,
+            proof,
+        };
         match self.tx.try_send(command) {
             Ok(()) => {
                 self.wake.wake();
@@ -70,13 +92,37 @@ impl LivePinSubmitter {
             Err(TrySendError::Disconnected(_command)) => Err(LivePinError::Closed),
         }
     }
+
+    /// Ends one peer's access. Waits for room, because a removal must not be
+    /// shed (PAIR-67); the owner drains the queue on every turn.
+    pub(crate) fn remove(&self, peer: NodeId) {
+        self.send(LivePinCommand::Remove { peer });
+    }
+
+    /// Makes an invite's pin permanent. Waits for room, like a removal.
+    pub(crate) fn keep(&self, peer: NodeId) {
+        self.send(LivePinCommand::Keep { peer });
+    }
+
+    /// Opens or ends the invite. Waits for room, like a removal.
+    pub(crate) fn invite(&self, secret: Option<PairingSecret>) {
+        self.send(LivePinCommand::Invite(secret));
+    }
+
+    fn send(&self, command: LivePinCommand) {
+        // Err: the owner stopped, and with it every access.
+        if self.tx.send(command).is_ok() {
+            self.wake.wake();
+        }
+    }
 }
 
 /// Applies one queued live pin entirely inside the owner thread.
 fn apply_live_pin(
     link: &mut impl PeerLink,
     now: Duration,
-    command: LivePinCommand,
+    peer: NodeId,
+    (chains, proof): (&[Chain], Option<PairingProof>),
     already_applied: bool,
 ) -> bool {
     // Chains change before admission. For a new peer, the unpinned
@@ -84,15 +130,18 @@ fn apply_live_pin(
     // initiates only with the replacement set. For an existing peer,
     // `add_chains` is already the complete replacement trigger, so a
     // redundant `pin` must not initiate once on the stale set first.
-    if link.add_chains(now, command.peer, &command.chains).is_err() {
+    // The proof goes first, so the first handshake already carries it.
+    link.handle(now, LinkInput::PairWith { peer, proof });
+    if link.add_chains(now, peer, chains).is_err() {
         return false;
     }
-    already_applied || link.pin(now, command.peer).is_ok()
+    already_applied || link.pin(now, peer).is_ok()
 }
 
 /// Drains the bounded synchronous pin queue before QUIC work. The queue cap
 /// bounds the work; failed commands are dropped rather than retried because
-/// replacement pairing input must persist and submit again.
+/// replacement pairing input must persist and submit again. An unpinned peer's
+/// connections close in the same turn (RL-7).
 pub(crate) fn drain_live_pins(
     link: &mut impl PeerLink,
     peers: &mut BTreeSet<NodeId>,
@@ -101,12 +150,28 @@ pub(crate) fn drain_live_pins(
     pins: &watch::Sender<BTreeSet<NodeId>>,
 ) -> bool {
     while let Ok(command) = commands.try_recv() {
-        let peer = command.peer;
-        let already_applied = peers.contains(&peer);
-        if apply_live_pin(link, now, command, already_applied)
-            && peers.insert(peer)
-            && pins.send(peers.clone()).is_err()
-        {
+        let changed = match command {
+            LivePinCommand::Install {
+                peer,
+                chains,
+                proof,
+            } => {
+                let already_applied = peers.contains(&peer);
+                apply_live_pin(link, now, peer, (&chains, proof), already_applied)
+                    && peers.insert(peer)
+            }
+            LivePinCommand::Keep { peer } => link.pin(now, peer).is_ok() && peers.insert(peer),
+            LivePinCommand::Invite(secret) => {
+                link.handle(now, LinkInput::Invite(secret));
+                false
+            }
+            LivePinCommand::Remove { peer } => {
+                link.unpin(now, peer);
+                link.remove_peer(now, peer);
+                peers.remove(&peer)
+            }
+        };
+        if changed && pins.send(peers.clone()).is_err() {
             return false;
         }
     }
@@ -133,11 +198,11 @@ mod tests {
         let peer = NodeKey::from_seed([41; 32]).node_id();
         for index in 0..LIVE_PIN_COMMAND_CAPACITY {
             submitter
-                .submit(peer, vec![Chain::direct(addr(40_000 + index as u16))])
+                .submit(peer, vec![Chain::direct(addr(40_000 + index as u16))], None)
                 .expect("capacity command accepted");
         }
         assert_eq!(
-            submitter.submit(peer, vec![Chain::direct(addr(40_100))]),
+            submitter.submit(peer, vec![Chain::direct(addr(40_100))], None),
             Err(LivePinError::Full),
             "case=full"
         );

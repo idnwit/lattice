@@ -34,7 +34,7 @@ mod tests_projects;
 #[cfg(test)]
 mod tests_sessions;
 
-pub use add_worker::{AddWorkerDialogFrame, AddWorkerFrame, AddWorkerResultFrame};
+pub use add_worker::{AddWorkerDialogFrame, AddWorkerFrame, AddWorkerPhase};
 pub use app_picker::{AppPickerDialogFrame, AppPickerEntry, AppPickerFrame, AppPickerTarget};
 pub use context_actions::{
     DestructiveConfirmDialogFrame, DestructiveConfirmFrame, DestructiveTarget, RenameDialogFrame,

@@ -23,6 +23,7 @@ When `--data-dir` is omitted, it defaults to `$LATTICE_DATA_DIR`, then the platf
 | 3 | load `projects.toml`, `workspace.bin`, and `instances.toml`, resolve the worker project roots, open the package cache at `packages/` | `latticed.store`, `latticed.roots` |
 | 4 | connect to the `latticed-proc` socket and send `Hello` (LD-28) | `latticed.proc` |
 | 5 | load or create the identity, bind, start the node | PAIR class, `latticed.bind`, `latticed.io` |
+| 6 | serve the control socket `node.sock` | `latticed.io` |
 | 6 | serve until `SIGINT` or `SIGTERM` | exit zero after the log flush |
 
 The relay comes only from the optional `[relay] addr` (LD-4, PAIR-39):
@@ -30,6 +31,10 @@ The relay comes only from the optional `[relay] addr` (LD-4, PAIR-39):
 is one `<code>: <message>` line on stderr and a nonzero exit (LD-16);
 nothing reaches stdout while serving (LD-19). The demo app state schema
 (DEMO-20) and the terminal app state schema are registered.
+
+## One process per data dir
+
+Between steps 2 and 3 `latticed` takes the lock `node.lock` of the data dir, so a second process fails as `node.in_use` (PAIR-75). After the node starts it serves the owner-only socket `node.sock`, which answers `invite`: `lattice pair` on this machine gets a one-time payload and waits, and the deck that proves its secret is pinned without a restart (`docs/specs/core/07-pairing-invite.md`). A data dir too long for a socket address is reached through `/proc/self/fd` on Linux and is `latticed.io` elsewhere.
 
 ## Serving
 
@@ -85,3 +90,8 @@ creates a session and a pane instance in a stored project, follows
 `/projects` and `/instances`, restarts the daemon, sees both streams reset
 and the pane instance restart with its unchanged `iid`; an unpinned peer is
 refused.
+
+`tests/invite.rs` runs `lattice pair` against a real `latticed`, over loopback
+and through a real `lattice-relay`, with a deck-role node that pastes the
+payload. It uses the `lattice` and `lattice-relay` programs beside `latticed`,
+so build or test the whole workspace.

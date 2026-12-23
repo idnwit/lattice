@@ -3,7 +3,7 @@
 use lattice_input_events::{InputEventRecord, encode_event, validate_event};
 
 use super::DeckModel;
-use crate::add_worker::AddWorkerState;
+use crate::add_worker::{AddWorkerFrame, AddWorkerPhase};
 use crate::error::DeckInputError;
 use crate::input::{ChromeInput, InputRoute, ShellInput, ViewerInput};
 use crate::notice::{input_label, notice_kind};
@@ -104,37 +104,32 @@ impl DeckModel {
         }
         match chrome {
             // Opening and closing are device-local (FR-9) and mutate at once.
-            // Opening clears the last error but preserves an in-flight
-            // submission, so both entries open the identical dialog (AW-3)
-            // and a reopen while waiting keeps the waiting state (AW-21).
+            // Opening clears the last error but keeps an attempt that is still
+            // in flight, so both entries open the identical dialog (AW-3).
             ChromeInput::OpenAddWorker => {
-                self.add_worker = AddWorkerState::Dialog { error: None };
-            }
-            ChromeInput::CloseAddWorker => {
-                self.add_worker = AddWorkerState::Closed;
-            }
-            // Submission and copy only route through to the host while their
-            // surface is actually presented: the model never parses payloads,
-            // never validates, and never mutates optimistically (AW-8 pins
-            // nothing until the host reports). The first routed submission
-            // marks the in-flight state and clears any prior error; a second
-            // submit while in flight is refused even after close and reopen.
-            ChromeInput::SubmitAddWorkerPayload { .. } => {
-                if !matches!(self.add_worker, AddWorkerState::Dialog { .. }) {
-                    return Err(DeckInputError::UnknownChromeTarget);
+                if !matches!(&self.add_worker, AddWorkerFrame::Dialog(dialog) if dialog.connecting())
+                {
+                    self.add_worker = AddWorkerFrame::dialog(AddWorkerPhase::Idle);
                 }
-                if self.add_worker_pending {
+            }
+            // Closing forgets the attempt; the host cancels it (AW-12).
+            ChromeInput::CloseAddWorker => {
+                self.add_worker = AddWorkerFrame::Closed;
+            }
+            // Submission routes through only while the dialog is presented:
+            // the model never parses the pair info, and a second submit while
+            // connecting is refused (AW-19).
+            ChromeInput::SubmitAddWorkerPayload { .. } => {
+                let AddWorkerFrame::Dialog(dialog) = &self.add_worker else {
+                    return Err(DeckInputError::UnknownChromeTarget);
+                };
+                if dialog.connecting() {
                     return Err(DeckInputError::Busy);
                 }
-                if let AddWorkerState::Dialog { error } = &mut self.add_worker {
-                    *error = None;
-                }
-                self.add_worker_pending = true;
-            }
-            ChromeInput::CopyAddWorkerDeckPayload => {
-                if !matches!(self.add_worker, AddWorkerState::Result { .. }) {
-                    return Err(DeckInputError::UnknownChromeTarget);
-                }
+                self.add_worker = AddWorkerFrame::dialog(AddWorkerPhase::Connecting {
+                    worker_title: String::new(),
+                    deadline: None,
+                });
             }
             // Project-create dialog routing and submit gating (PS-22..PS-27).
             ChromeInput::OpenProjectCreate => self.open_project_create()?,

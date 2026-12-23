@@ -71,19 +71,9 @@ fn run(mut args: Args) -> Result<(), DeckError> {
 
 fn start_deck(args: Args, data_dir: PathBuf) -> Result<(), DeckError> {
     let (shortcuts, store) = shortcuts_file::open(&data_dir);
-    let started = startup::start(data_dir, args.bind, args.relay, args.worker)?;
-    // Without a relay no path is relayed, so the host name is never shown.
-    let relay_host = started
-        .relay
-        .map(|relay| relay.ip().to_string())
-        .unwrap_or_default();
-    let deck = host::DeckHost::new(
-        Box::new(started.io),
-        started.workers,
-        started.selected,
-        relay_host,
-    )
-    .map_err(|error| DeckError::io(format!("deck host: {error}")))?;
+    let started = startup::start(data_dir, args.bind, args.worker)?;
+    let deck = host::DeckHost::new(Box::new(started.io), started.workers, started.selected)
+        .map_err(|error| DeckError::io(format!("deck host: {error}")))?;
     let window_size = size(px(args.width), px(args.height));
     tracing::info!(
         bind = %args.bind,

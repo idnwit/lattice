@@ -6,7 +6,7 @@ QUIC implementation of the reliable transport contract over any authenticated `P
 
 - TLS 1.3 mutual authentication with RFC 7250 raw ed25519 public keys and ALPN `lattice/1`.
 - Client-side pinning of the dialed `NodeId`, mandatory client keys on the server side, and a post-handshake check that the TLS key equals the peer attributed by `PeerLink`.
-- One QUIC connection per peer, simultaneous-dial resolution, handshake timeout, redial of dropped or `Unreachable` dialer connections (RL-15, RL-26) with connects waiting for the redial (RL-27), orderly streams, finish/reset, connection close and shutdown.
+- One QUIC connection per peer, simultaneous-dial resolution, replacement of an old connection by a newer one from the same dialer (RL-28), handshake timeout, redial of dropped or `Unreachable` dialer connections (RL-15, RL-26) with connects waiting for the redial (RL-27), orderly streams, finish/reset, connection close and shutdown.
 - Fixed-size virtual UDP mapping: each `NodeId` receives one internal virtual `SocketAddr`; QUIC migration and path MTU discovery are disabled.
 - Stateless-reset and connection-ID validation keys are stable per node key, while connection-ID nonces are fresh per process.
 - Owner-driven sans-IO pumping of commands, link outputs, QUIC events, retransmission timers, redial timers and bounded datagrams.
@@ -101,6 +101,8 @@ transport.drive(Duration::ZERO);
 ```
 
 In production composition the signer closure is normally `Arc::new(move |msg| node_key.sign(msg))`, using `lattice-link-crypto::NodeKey::sign`; this crate intentionally does not depend on the Noise crypto implementation brick.
+
+`ReliableQuic::poll_pairing` reports `PairingEvent::Accepted` (the link admitted an invite's deck) and `Connected`. When the link reports `Proved`, the transport closes its older connections to that peer, dials once more, and reports `Connected` for that new connection.
 
 ## Current limitations
 

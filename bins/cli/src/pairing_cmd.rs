@@ -47,8 +47,9 @@ fn create_config(
     Ok(Output::none())
 }
 
+/// `pair --no-invite`: the payload without a secret (PAIR-29).
 pub(crate) fn pair(data_dir: Option<PathBuf>) -> Result<Output, CliError> {
-    let data_dir = resolve_data_dir(data_dir)?;
+    let data_dir = pair_data_dir(data_dir)?;
     let (config, key) = load_config_and_identity(&data_dir)?;
     Ok(Output::with_stdout(render_config_payload(&config, &key)))
 }
@@ -63,6 +64,30 @@ pub(crate) fn pair_add(data_dir: Option<PathBuf>, json: &str) -> Result<Output, 
     Ok(Output::with_stderr(
         "warning: restart required for pairing changes to take effect\n",
     ))
+}
+
+/// The data dir of `lattice pair` (PAIR-78): an explicit one, else the
+/// default one of PAIR-15, or `lattice-worker` beside it when only that one
+/// holds a worker.
+pub(crate) fn pair_data_dir(explicit: Option<PathBuf>) -> Result<PathBuf, CliError> {
+    let environment = std::env::var_os("LATTICE_DATA_DIR").is_some_and(|path| !path.is_empty());
+    let given = explicit.is_some() || environment;
+    let data_dir = resolve_data_dir(explicit)?;
+    if given {
+        return Ok(data_dir);
+    }
+    Ok(worker_beside(data_dir))
+}
+
+fn worker_beside(default: PathBuf) -> PathBuf {
+    let holds_worker =
+        |dir: &std::path::Path| load_config(dir).is_ok_and(|config| config.role() == Role::Worker);
+    let beside = default.with_file_name("lattice-worker");
+    if !holds_worker(&default) && holds_worker(&beside) {
+        beside
+    } else {
+        default
+    }
 }
 
 /// Sets or removes `[relay] addr` of an existing config (PAIR-57, PAIR-58).
@@ -103,6 +128,24 @@ mod tests {
         .expect_err("worker requires a chain");
         assert_eq!(error.code(), "config.parse", "case=code");
         assert!(!dir.path().join(CONFIG_FILE).exists(), "case=no_config");
+    }
+
+    #[test]
+    fn the_worker_dir_beside_the_default_wins_only_when_it_alone_holds_a_worker() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let (default, beside) = (
+            root.path().join("lattice"),
+            root.path().join("lattice-worker"),
+        );
+        let chain = Chain::parse("/ip4/127.0.0.1/udp/9001").expect("chain");
+        assert_eq!(worker_beside(default.clone()), default, "case=neither");
+        init(Some(beside.clone()), Role::Worker, vec![chain], None).expect("worker");
+        assert_eq!(worker_beside(default.clone()), beside, "case=only_beside");
+        init(Some(default.clone()), Role::Deck, Vec::new(), None).expect("deck");
+        assert_eq!(worker_beside(default.clone()), beside, "case=deck_default");
+        fs::remove_file(default.join(CONFIG_FILE)).expect("remove");
+        init(Some(default.clone()), Role::Worker, vec![chain], None).expect("worker");
+        assert_eq!(worker_beside(default.clone()), default, "case=both");
     }
 
     #[test]

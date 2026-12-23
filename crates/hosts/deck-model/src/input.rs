@@ -30,26 +30,23 @@ pub enum ChromeInput {
         /// Instance whose notice is dismissed.
         instance: InstanceId,
     },
-    /// Open the add-worker paste dialog (AW-1, AW-2, FR-30).
+    /// Open the add-worker dialog (AW-1, AW-2, FR-30).
     ///
     /// Both entries — the first-run empty-state recovery action and the rail
     /// `+` — produce this one command, because both open the identical
     /// dialog (AW-3). Opening is device-local (FR-9).
     OpenAddWorker,
-    /// Close the add-worker surface, dialog or result. Device-local (FR-9).
+    /// Close the add-worker dialog. Device-local (FR-9); the host cancels an
+    /// attempt that is in flight (AW-12).
     CloseAddWorker,
     /// Submit the pasted payload text of the add-worker dialog.
     ///
-    /// The command only routes through to the host, which owns validation,
-    /// the atomic pin write, and live application; the model never parses
-    /// the payload and never mutates on submission.
+    /// The command routes through to the host, which owns validation, the
+    /// pin, and the connection; the model never parses the payload.
     SubmitAddWorkerPayload {
         /// Pasted payload text, uninterpreted.
         payload: String,
     },
-    /// Copy the deck payload presented on the add-worker result surface
-    /// (AW-14). Routes through to the host, which owns the clipboard.
-    CopyAddWorkerDeckPayload,
     /// Open the create-project dialog for the active worker (PS-8, PS-9).
     ///
     /// Both `+ Project` entries — the header action and the PS-7 empty-state

@@ -1,3 +1,4 @@
+use crate::pairing::{PairingProof, PairingSecret, PeerName};
 use crate::types::{NodeId, PeerState};
 use crate::{Chain, PathKind};
 use bytes::Bytes;
@@ -22,6 +23,22 @@ pub enum LinkInput {
     NetworkChanged,
     /// Current local interface addresses.
     LocalAddrs(Vec<SocketAddr>),
+    /// Opens, replaces (`Some`) or ends (`None`) the one invite (PAIR-62).
+    ///
+    /// While it is open, an unpinned peer whose handshake carries the secret
+    /// is pinned and reported as [`LinkOutput::Paired`] (PAIR-65, PAIR-66).
+    /// Ending it unpins that peer unless [`PeerLink::pin`] was called for it
+    /// since.
+    Invite(Option<PairingSecret>),
+    /// Sets or clears what every handshake to `peer` proves with. While it
+    /// is set and unanswered, a live session does not stop a new handshake,
+    /// and the first answer is reported as [`LinkOutput::Proved`].
+    PairWith {
+        /// The peer to prove to.
+        peer: NodeId,
+        /// The secret and the local name; `None` clears them.
+        proof: Option<PairingProof>,
+    },
 }
 
 /// Outputs produced by the peer-link engine.
@@ -40,6 +57,18 @@ pub enum LinkOutput {
         peer: NodeId,
         /// New connection state.
         state: PeerState,
+    },
+    /// An unpinned or pinned peer proved the open invite and holds it.
+    Paired {
+        /// Peer identity.
+        peer: NodeId,
+        /// The name the peer sent.
+        name: PeerName,
+    },
+    /// A peer answered a handshake that carried a secret.
+    Proved {
+        /// Peer identity.
+        peer: NodeId,
     },
     /// Local link processing failed outside one operation call.
     Error {
@@ -79,7 +108,7 @@ impl LinkError {
 ///
 /// Initiation is implicit: installing a pin or a chain for a peer starts
 /// control-session initiation; there is no open call. All operations key
-/// peers by `NodeId` only — never by IP, port, or relay conn_id (I-1).
+/// peers by `NodeId` only — never by IP, port, or relay route (I-1).
 pub trait PeerLink: Send {
     /// Local node identity.
     fn local_id(&self) -> NodeId;

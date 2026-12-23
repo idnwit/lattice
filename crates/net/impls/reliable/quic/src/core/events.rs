@@ -1,4 +1,5 @@
 use super::{CLOSE_DONE, CLOSE_IDENTITY, CLOSE_REFUSED, QuicCore, map_connection_error};
+use crate::PairingEvent;
 use crate::command::{ConnKey, ConnTicket};
 use crate::identity::{HANDSHAKE_TIMEOUT, REDIAL_INTERVAL};
 use crate::tls::node_id_from_spki;
@@ -271,6 +272,9 @@ impl<L: PeerLink> QuicCore<L> {
         if !still_live {
             return;
         }
+        if self.awaiting.remove(&peer) {
+            self.push_pairing(PairingEvent::Connected { peer });
+        }
         if let Some(state) = self.conns.get_mut(&key) {
             state.ready = true;
             let ticket = ConnTicket { key, peer };
@@ -311,6 +315,10 @@ impl<L: PeerLink> QuicCore<L> {
         peer: NodeId,
     ) -> Option<(ConnKey, ConnKey)> {
         let current_dialed = self.conns.get(&key)?.dialed;
+        if current_dialed == self.conns.get(&other)?.dialed {
+            // RL-28: the same side dialed both, so it no longer holds the older one.
+            return Some((key.max(other), key.min(other)));
+        }
         let local = self.link.local_id();
         let current_wins = if local < peer {
             current_dialed

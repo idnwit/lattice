@@ -4,7 +4,7 @@
 #   docker/dev.sh up                 build images and start relay, worker, and deck
 #   docker/dev.sh lab                init unpinned deck/worker configs and start
 #   docker/dev.sh focus              focus the deck window (Xvfb has no WM)
-#   docker/dev.sh pair               init configs and pin worker and deck (DC-11 to DC-14, DC-20 to DC-23)
+#   docker/dev.sh pair               init configs and pin worker and deck (DC-11 to DC-14, DC-22, DC-23)
 #   docker/dev.sh screenshot [name]  capture the deck Xvfb root to /capture/<name>.png
 #   docker/dev.sh click <x> <y>      left-click deck screen at pixel x y
 #   docker/dev.sh key <keys...>      send xdotool key sequence to the deck
@@ -89,50 +89,25 @@ cmd_lab() {
     LATTICE_ALLOW_UNPINNED=1 compose up --build --detach
     wait_exec deck
     wait_exec worker
-    local config="$DATA_DIR/config.toml" relayed
-    relayed="/ip4/$LATTICE_RELAY_IP/udp/$LATTICE_RELAY_PORT/relay"
-    if ! compose exec -T deck sh -c '[ -f "$1" ] && grep -q "^\[relay\]" "$1"' sh "$config"; then
-        if ! compose exec -T deck sh -c '[ -f "$1" ]' sh "$config"; then
-            lattice_in deck init --role deck
-        fi
-        set_relay deck
-    fi
-    if ! compose exec -T worker sh -c '[ -f "$1" ] && grep -q "^\[relay\]" "$1"' sh "$config"; then
-        if ! compose exec -T worker sh -c '[ -f "$1" ]' sh "$config"; then
-            lattice_in worker init --role worker \
-                --chain "/ip4/$LATTICE_WORKER_IP/udp/$LATTICE_WORKER_PORT" \
-                --chain "$relayed"
-        fi
-        set_relay worker
-    fi
+    # `init` keeps an existing config; the worker entry waits for its [relay].
+    lattice_in deck init --role deck
+    init_worker
 }
 
-# DC-20, DC-21: append `[relay] addr` once, replacing config.toml by rename.
-set_relay() {
-    compose exec -T "$1" sh -eu -c '
-        config="$1/config.toml"
-        if grep -q "^\[relay\]" "$config"; then
-            exit 0
-        fi
-        umask 077
-        { cat "$config"; printf "\n[relay]\naddr = \"udp://%s\"\n" "$2"; } > "$config.tmp"
-        mv "$config.tmp" "$config"
-    ' sh "$DATA_DIR" "$LATTICE_RELAY_IP:$LATTICE_RELAY_PORT"
+# DC-13, DC-14: the worker advertises both chains and registers at the relay.
+init_worker() {
+    lattice_in worker init --role worker \
+        --chain "/ip4/$LATTICE_WORKER_IP/udp/$LATTICE_WORKER_PORT" \
+        --chain "/ip4/$LATTICE_RELAY_IP/udp/$LATTICE_RELAY_PORT/relay"
+    lattice_in worker config set relay.addr "udp://$LATTICE_RELAY_IP:$LATTICE_RELAY_PORT"
 }
 
 cmd_pair() {
-    local direct="/ip4/$LATTICE_WORKER_IP/udp/$LATTICE_WORKER_PORT"
-    local relayed="/ip4/$LATTICE_RELAY_IP/udp/$LATTICE_RELAY_PORT/relay"
-    local worker_payload deck_payload
-    lattice_in worker init --role worker --chain "$direct" --chain "$relayed"
+    init_worker
     lattice_in deck init --role deck
-    set_relay worker
-    set_relay deck
-    worker_payload="$(lattice_in worker pair)"
-    lattice_in deck pair add "$worker_payload"
-    deck_payload="$(lattice_in deck pair)"
-    lattice_in worker pair add "$deck_payload"
-    # DC-12: pins apply only at the next node start (PAIR-30).
+    lattice_in deck pair add "$(lattice_in worker pair --no-invite)"
+    lattice_in worker pair add "$(lattice_in deck pair --no-invite)"
+    # DC-12: `pair add` applies at the next node start (PAIR-30).
     compose restart worker deck
 }
 

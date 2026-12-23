@@ -9,8 +9,8 @@ use std::path::PathBuf;
 
 use lattice_deck_model::WorkerId;
 use lattice_link_contract::NodeId;
-use lattice_node::{NodeOptions, NodeRuntime};
-use lattice_pairing::{Config, Role, load_config};
+use lattice_node::{DataDirLock, NodeOptions, NodeRuntime};
+use lattice_pairing::{Config, PeerPin, Role, load_config};
 
 use crate::error::DeckError;
 use crate::io::NodeIo;
@@ -25,6 +25,8 @@ pub(crate) struct PinnedWorker {
     pub(crate) peer: NodeId,
     /// Chrome title: the pinned name, else a short peer id.
     pub(crate) title: String,
+    /// The relay it is reached through, empty without a relayed address.
+    pub(crate) relay_host: String,
 }
 
 /// The host version of a worker peer id: the canonical hex peer id.
@@ -75,15 +77,21 @@ pub(crate) fn pinned_workers(
         .map(|pin| PinnedWorker {
             peer: pin.peer_id(),
             title: worker_title(pin.peer_id(), pin.name()),
+            relay_host: relay_host(pin),
         })
         .collect();
     Ok((workers, selected))
 }
 
-/// The relay endpoint: an explicit `--relay` overrides the config's
-/// `[relay] addr` (PAIR-36); neither means no relay (PAIR-39).
-pub(crate) fn relay(explicit: Option<SocketAddr>, config: &Config) -> Option<SocketAddr> {
-    explicit.or(config.relay())
+/// The host a relayed path of `pin` names (FB-4): the relay of its first
+/// relayed address, because the deck has no relay setting (PAIR-76). Without
+/// one no path is relayed, so the empty name is never shown.
+pub(crate) fn relay_host(pin: &PeerPin) -> String {
+    pin.chains()
+        .iter()
+        .find(|chain| chain.is_relayed())
+        .map(|chain| chain.endpoint().ip().to_string())
+        .unwrap_or_default()
 }
 
 /// Everything a started deck needs before the GPUI application runs.
@@ -94,53 +102,44 @@ pub(crate) struct Started {
     pub(crate) workers: Vec<PinnedWorker>,
     /// The explicit `--worker` selection, when given.
     pub(crate) selected: Option<NodeId>,
-    /// The relay endpoint the node registers with, if any.
-    pub(crate) relay: Option<SocketAddr>,
 }
 
-/// Loads the deck config, starts the node, and lists every pinned worker.
+/// Takes the data dir, loads the deck config, starts the node and its pairing
+/// service, and lists every pinned worker.
 ///
-/// The node starts from the same config snapshot (LD-5); `--relay` remains a
-/// local transport override and does not rewrite `config.toml`.
+/// The node starts from the same config snapshot (LD-5).
 pub(crate) fn start(
     data_dir: PathBuf,
     bind: SocketAddr,
-    explicit_relay: Option<SocketAddr>,
     wanted: Option<NodeId>,
 ) -> Result<Started, DeckError> {
+    // A missing or bad config writes nothing, not even the lock file.
     let config = load_config(&data_dir).map_err(|error| DeckError::pairing(&error))?;
-    let relay = relay(explicit_relay, &config);
-    tracing::info!(
-        peers = config.peers().len(),
-        relay = ?relay,
-        "deck config loaded"
-    );
+    let lock = DataDirLock::acquire(&data_dir).map_err(|error| DeckError::control(&error))?;
+    tracing::info!(peers = config.peers().len(), "deck config loaded");
     let (workers, selected) = pinned_workers(&config, wanted)?;
-    let options = match explicit_relay {
-        Some(endpoint) => NodeOptions::new(data_dir.clone(), bind, endpoint),
-        None => NodeOptions::configured(data_dir.clone(), bind),
-    };
-    let node = NodeRuntime::start_with_config(&options, config.clone()).map_err(DeckError::node)?;
+    let options = NodeOptions::configured(data_dir.clone(), bind);
+    let mut node = NodeRuntime::start_with_config(&options, config).map_err(DeckError::node)?;
+    let pairing = node
+        .start_pairing(&data_dir, lock)
+        .map_err(|error| DeckError::control(&error))?;
     tracing::info!(
         peer = %node.local_id(),
         bind = %bind,
-        relay = ?relay,
         workers = workers.len(),
         "deck node started"
     );
-    let io = NodeIo::new(data_dir, config, node);
+    let io = NodeIo::new(node, pairing);
     Ok(Started {
         io,
         workers,
         selected,
-        relay,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use lattice_link_contract::{Chain, PeerAddr};
-    use lattice_pairing::PeerPin;
 
     use super::*;
 
@@ -164,26 +163,19 @@ mod tests {
     }
 
     #[test]
-    fn an_explicit_relay_overrides_the_configured_one() {
-        let plain = deck_with(&[]);
-        let toml = plain.to_toml().expect("toml");
-        let configured = Config::parse(&format!(
-            "{toml}\n[relay]\naddr = \"udp://198.51.100.7:9000\"\n"
-        ))
-        .expect("relay config");
-        let explicit: SocketAddr = "203.0.113.5:9000".parse().expect("endpoint");
-        let from_config: SocketAddr = "198.51.100.7:9000".parse().expect("endpoint");
-        assert_eq!(relay(None, &plain), None, "case=none");
-        assert_eq!(
-            relay(None, &configured),
-            Some(from_config),
-            "case=configured"
-        );
-        assert_eq!(
-            relay(Some(explicit), &configured),
-            Some(explicit),
-            "case=explicit"
-        );
+    fn each_worker_names_the_relay_of_its_own_address() {
+        let mut config = deck_with(&[(peer(7), None)]);
+        let id = peer(8);
+        let chain = Chain::relayed("198.51.100.7:9000".parse().expect("endpoint"));
+        let pin = PeerPin::new(id, None, vec![PeerAddr::new(id, chain)]).expect("pin");
+        config.upsert_peer(pin).expect("upsert");
+        let (workers, _) = pinned_workers(&config, None).expect("two pins");
+        let host = |id| {
+            let worker = workers.iter().find(|worker| worker.peer == id);
+            worker.map(|worker| worker.relay_host.as_str())
+        };
+        assert_eq!(host(peer(7)), Some(""), "case=direct");
+        assert_eq!(host(peer(8)), Some("198.51.100.7"), "case=relayed");
     }
 
     #[test]
