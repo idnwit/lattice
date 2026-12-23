@@ -3,7 +3,7 @@
 Status: draft
 Owns: `install.sh`, releases, program updates, install-time pairing, and platform builds.
 
-Abstract: One command installs Lattice. The script asks what to install, downloads verified programs, writes the configuration, pairs the nodes, and starts the services of [08-user-services.md](08-user-services.md). It never changes existing configuration except to pin a peer or add a missing relay.
+Abstract: One command installs Lattice. The script asks what to install, downloads verified programs, writes the configuration, pairs the nodes, and starts the services of [08-user-services.md](08-user-services.md). It never changes existing configuration except to pin a peer or add a missing relay to a worker.
 
 ```mermaid
 flowchart LR
@@ -48,10 +48,10 @@ flowchart LR
 - IU-38. The deck uses the default data directory of PAIR-15, so it starts without arguments.
 - IU-39. The worker uses `lattice-worker` beside it, because one directory holds one role and one identity.
 - IU-52. A new configuration carries the host name of the machine, which the other node shows.
-- IU-40. A deck and a worker installed together are pinned to each other by the script.
-- IU-41. A worker installed alone prints its pairing text, and a deck installed alone asks for that text or takes `--pair`.
-- IU-42. After that, the deck side prints the one command that pins the deck on the worker.
-- IU-43. A deck without a relay takes the relay named in the worker's pairing text.
+- IU-40. A deck and a worker installed together are pinned to each other by the script with `lattice pair add`, before they start.
+- IU-41. A worker installed alone ends by offering to run `lattice pair`, which prints the pair info and waits for the deck.
+- IU-42. A deck installed alone ends with the one step that is left: open it and choose `Add worker`.
+- IU-43. The script asks for no relay when it installs only a deck (PAIR-76).
 
 ## Versions and updates
 
@@ -100,4 +100,3 @@ Continuous integration builds and packages the assets, and publishes them for `m
 - TBD: Should `Lattice.app` carry a CI run number as its build version?
 - TBD: Which Developer ID signs and notarizes `Lattice.app`, and which icon do the decks use?
 - TBD: Are x86_64 macOS or aarch64 Linux deck assets needed?
-- TBD: Can the deck pin itself on the worker, so that IU-42 needs no command?

@@ -119,9 +119,12 @@ The `+` at the end of the worker rail opens a dialog over the workspace: `bg/1` 
 | Part | Shape |
 |---|---|
 | Header | `Add worker` · close (`Escape`) |
-| Lead | "Paste the connect info from `lattice pair` on the worker:" |
-| Field | Multi-line text field, mono; `Add` (primary) beside it |
-| Status | State glyph + mono meta: nothing (idle), `pairing with worker…` (waiting), `paired · build-01` (online), error code (error) |
+| Step 1 | "1 · Run this on the worker. It prints the pair info and waits." · read-only field `lattice pair` · `Copy` |
+| Step 2 | "2 · Paste the pair info here." · multi-line text field, mono |
+| Status and action | One line: status at the left, `Connect` (primary) at the right |
+| Connecting | Wait bar + name + `connecting · 52 s left`; the field and `Connect` are disabled |
+| Failed | Error square + `failed · <code>`; after a timeout also "Check that lattice pair still waits on the worker." |
+| Success | The dialog closes; notice `paired · build-server` |
 
 ## Inline action result
 

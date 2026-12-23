@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Lattice Design — Add Worker States</title>
+  <link rel="stylesheet" href="../shared/tokens.css">
+  <link rel="stylesheet" href="../shared/base.css">
+  <link rel="stylesheet" href="../shared/components.css">
+</head>
+<body>
+  <nav class="sim-nav">
+    <span class="brand">Lattice Design</span>
+    <a href="workspace.html">Workspace</a>
+    <a href="add-worker.html">Add Worker</a>
+    <a href="add-worker-states.html">Add Worker States</a>
+    <a href="app-picker.html">App Picker &amp; Menus</a>
+    <a href="settings.html">Settings</a>
+    <a href="worker-stats.html">Worker Stats</a>
+  </nav>
+
+  <main style="display:flex; flex-wrap:wrap; justify-content:center; align-items:flex-start; gap:24px; padding:24px;">
+    <section><div class="meta" style="margin-bottom:8px;">Opened (AW-5, AW-6)</div>
+      <div class="dlg" role="dialog" aria-label="Add worker">
+        <div class="dlg-head"><span>Add worker</span><a class="kbd" href="workspace.html">Esc</a></div>
+        <div style="color:var(--mut);">1 · Run this on the worker. It prints the pair info and waits.</div>
+        <div style="display:flex; gap:8px;">
+          <input class="input" readonly aria-label="Command for the worker" value="lattice pair">
+          <button class="btn sec md" type="button" style="flex:none;">Copy</button>
+        </div>
+        <div style="color:var(--mut);">2 · Paste the pair info here.</div>
+        <textarea class="input" aria-label="Pair info" placeholder="paste pair info"></textarea>
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+          <div style="display:flex; align-items:center; gap:8px;"><span class="meta">Enter connects · Esc closes</span></div>
+          <button class="btn pri md" type="button" style="flex:none; opacity:.4;" disabled>Connect</button>
+        </div>
+      </div>
+    </section>
+    <section><div class="meta" style="margin-bottom:8px;">Connecting (AW-10); success closes the dialog (AW-13)</div>
+      <div class="dlg" role="dialog" aria-label="Add worker">
+        <div class="dlg-head"><span>Add worker</span><a class="kbd" href="workspace.html">Esc</a></div>
+        <div style="color:var(--mut);">1 · Run this on the worker. It prints the pair info and waits.</div>
+        <div style="display:flex; gap:8px;">
+          <input class="input" readonly aria-label="Command for the worker" value="lattice pair">
+          <button class="btn sec md" type="button" style="flex:none;">Copy</button>
+        </div>
+        <div style="color:var(--mut);">2 · Paste the pair info here.</div>
+        <textarea class="input" aria-label="Pair info" placeholder="paste pair info" disabled style="opacity:.55;">{&quot;version&quot;:1,&quot;peer_id&quot;:&quot;612ac5630df751e436d88c2c4b6ca97dfcdafedcb620856d6af01f07890e905&quot;,&quot;name&quot;:&quot;build-server&quot;,&quot;addresses&quot;:[&quot;612ac5630df7…@/ip4/198.51.100.20/udp/7000/relay&quot;],&quot;secret&quot;:&quot;9f2c41d07be8a3561c0d77e4b1f0a96e&quot;}</textarea>
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+          <div style="display:flex; align-items:center; gap:8px;"><span class="g-wait"></span><strong>build-server</strong><span class="meta">connecting · 52 s left</span></div>
+          <button class="btn pri md" type="button" style="flex:none; opacity:.4;" disabled>Connect</button>
+        </div>
+      </div>
+    </section>
+    <section><div class="meta" style="margin-bottom:8px;">Failed (AW-16, AW-17)</div>
+      <div class="dlg" role="dialog" aria-label="Add worker">
+        <div class="dlg-head"><span>Add worker</span><a class="kbd" href="workspace.html">Esc</a></div>
+        <div style="color:var(--mut);">1 · Run this on the worker. It prints the pair info and waits.</div>
+        <div style="display:flex; gap:8px;">
+          <input class="input" readonly aria-label="Command for the worker" value="lattice pair">
+          <button class="btn sec md" type="button" style="flex:none;">Copy</button>
+        </div>
+        <div style="color:var(--mut);">2 · Paste the pair info here.</div>
+        <textarea class="input err" aria-label="Pair info" placeholder="paste pair info">{&quot;version&quot;:1,&quot;peer_id&quot;:&quot;612ac5630df751e436d88c2c4b6ca97dfcdafedcb620856d6af01f07890e905&quot;,&quot;name&quot;:&quot;build-server&quot;,&quot;addresses&quot;:[&quot;612ac5630df7…@/ip4/198.51.100.20/udp/7000/relay&quot;],&quot;secret&quot;:&quot;9f2c41d07be8a3561c0d77e4b1f0a96e&quot;}</textarea>
+        <div style="display:flex; align-items:center; gap:8px;"><span class="g-err"></span><span class="meta">failed · pair.timeout</span></div>
+        <div style="color:var(--mut);">Check that lattice pair still waits on the worker.</div>
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+          <div style="display:flex; align-items:center; gap:8px;"><span class="meta">Enter connects · Esc closes</span></div>
+          <button class="btn pri md" type="button" style="flex:none;">Connect</button>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

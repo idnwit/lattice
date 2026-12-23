@@ -18,12 +18,12 @@ Every command accepts the global `--data-dir <path>` before the subcommand; prec
 
 - DCLI-1: `<socket-addr>` is an IP-literal UDP socket address, never a DNS name; `--listen` and `--bind` must use a nonzero port, while probe sockets bind an ephemeral loopback port.
 - DCLI-2: `--peer` is a bare canonical `peer_id` text encoding, not `peer_id@chain`, and is checked as a connectivity identity before use.
-- DCLI-3: `--relay` configures only the local relay client endpoint; it never mutates configured `[node] chains` or `[[peers]] addresses`, and the node eagerly establishes and maintains relay registration before serving peer traffic.
+- DCLI-3: `--relay` never changes configured `[node] chains` or `[[peers]] addresses`: `node run` registers at that relay, and `node probe` only sends through it.
 - DCLI-4: A nonzero-IP `--bind` address is supplied as the node's direct local candidate; wildcard bind addresses supply no direct candidate beyond connectivity's relay-observed endpoint.
 - DCLI-5: `node run` requires an existing valid config, snapshots it at startup, installs every startup pin before peer payload flows, and never reloads pairing changes.
 - DCLI-6: `node probe` requires an existing valid config, uses its identity and pinned set, and the named `--peer` must already be pinned; it installs that peer before connecting.
 - DCLI-7: Identity creation follows PAIR-24 on first use; corrupt config or identity is fatal startup failure.
-- DCLI-8: Sharing one data dir between live harness processes is caller error; the proof-of-concept harness has no lock or control socket.
+- DCLI-8: Sharing one data dir between live harness processes is caller error; the harness has no lock, no control socket, and no invites.
 - DCLI-9: The development `lattice` binary is explicit test-only mode under RT-1 and serves only the RT fixtures plus channel echo; production node binaries must not reuse it.
 
 ## Serving behavior

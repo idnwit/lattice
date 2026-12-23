@@ -12,6 +12,7 @@
     <span class="brand">Lattice Design</span>
     <a href="workspace.html">Workspace</a>
     <a href="add-worker.html">Add Worker</a>
+    <a href="add-worker-states.html">Add Worker States</a>
     <a href="app-picker.html">App Picker &amp; Menus</a>
     <a href="settings.html">Settings</a>
     <a href="worker-stats.html">Worker Stats</a>
@@ -34,16 +35,18 @@
 
     <div class="overlay">
       <div class="dlg" role="dialog" aria-label="Add worker">
-        <div class="dlg-head">
-          <span>Add worker</span>
-          <a class="kbd" href="workspace.html">Esc</a>
+        <div class="dlg-head"><span>Add worker</span><a class="kbd" href="workspace.html">Esc</a></div>
+        <div style="color:var(--mut);">1 · Run this on the worker. It prints the pair info and waits.</div>
+        <div style="display:flex; gap:8px;">
+          <input class="input" readonly aria-label="Command for the worker" value="lattice pair">
+          <button class="btn sec md" type="button" style="flex:none;">Copy</button>
         </div>
-        <div style="color:var(--mut);">Paste the connect info from <code class="mono">lattice pair</code> on the worker:</div>
-        <div style="display:flex; gap:8px; align-items:flex-start;">
-          <textarea class="input" placeholder="paste payload">{"version":1,"peer_id":"612ac5630df751e436d88c2c4b6ca97dfcdafedcb620856d6af01f07890e905","addresses":["612ac5630df7@/ip4/10.86.0.20/udp/7100"]}</textarea>
-          <button class="btn pri md" type="button" style="flex:none;">Add</button>
+        <div style="color:var(--mut);">2 · Paste the pair info here.</div>
+        <textarea class="input" aria-label="Pair info" placeholder="paste pair info"></textarea>
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+          <div style="display:flex; align-items:center; gap:8px;"><span class="meta">Enter connects · Esc closes</span></div>
+          <button class="btn pri md" type="button" style="flex:none; opacity:.4;" disabled>Connect</button>
         </div>
-        <div class="meta">Enter adds · Esc closes</div>
       </div>
     </div>
   </div>

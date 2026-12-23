@@ -48,8 +48,8 @@ The concrete payload, validation, persistence, and CLI contract behind this sect
 
 - SM-7. Pairing is exactly two manual copies: a command deck→worker, then connect info worker→deck.
 - SM-8. Public keys are not secrets; copying them between machines the user controls is the authentication.
-- SM-9. Each side pins the other's identity key permanently before any packet flows.
-- SM-10. The pinned set is the node's full trust database; a node connects only to pinned peers.
+- SM-9. Pairing makes each side save the other's identity key at their first authenticated connection, per [07-pairing-invite.md](07-pairing-invite.md).
+- SM-10. The pinned set is the node's full trust database; a node connects only to pinned peers and to the one peer of a pairing in progress.
 - SM-11. Connections authenticate purely by pinned keys; the handshake check is owned by [02-reliable.md](02-reliable.md).
 - SM-12. Setup needs no open ports, copied SSH keys, or manual forwarding.
 - SM-25. The deck is always the dialer: workers never initiate connections to decks, and the worker needs no deck chains; an empty worker-side deck pin is inbound-only, not a dial candidate set.
@@ -58,7 +58,7 @@ The concrete payload, validation, persistence, and CLI contract behind this sect
 - SM-28. The pairing CLI contract is owned by [07-pairing.md](07-pairing.md).
 - SM-29. The pinned-peer set persists in the node's `config.toml` per [07-pairing-config.md](07-pairing-config.md).
 - SM-30. Runtime-learned chain updates are connectivity state and never rewrite the pinned pairing entry.
-- SM-31. Node role, advertised chains, and the pinned-peer set come from `config.toml` per [07-pairing-config.md](07-pairing-config.md), and pairing changes apply at node start except a live-applied pin under [07-pairing.md](07-pairing.md).
+- SM-31. Node role, advertised chains, and the pinned-peer set come from `config.toml` per [07-pairing-config.md](07-pairing-config.md), and a running node takes only the live changes of PAIR-52.
 
 ## A session's lifecycle
 

@@ -29,6 +29,7 @@ flowchart TB
 - RL-9: This layer owns stream lifecycle only: open, write, read, close, reset.
 - RL-10: When both peers dial each other simultaneously, both connections complete the handshake before resolution.
 - RL-11: The peer with the lexically smaller `peer_id` keeps its outbound connection; the larger `peer_id` closes its outbound duplicate and uses the inbound one.
+- RL-28: When a second connection from the same dialer completes its handshake, the newer one replaces the older one.
 
 Pinning of identity keys is established by the pairing exchange; see the pairing section of [06-system-model.md](06-system-model.md).
 
@@ -65,8 +66,7 @@ sequenceDiagram
 | first connect/accept to a peer | create the single connection |
 | connection exists | reuse it for all streams |
 | handshake auth failure | error `Auth`; no retry with same credentials |
-| peer unreachable | error `Unreachable`; dialer re-dials every `REDIAL_INTERVAL` |
-| connection drop | dialer re-dials every `REDIAL_INTERVAL` |
+| peer unreachable or connection drop | error `Unreachable`; dialer re-dials every `REDIAL_INTERVAL` |
 
 - RL-14: Connections are long-lived; QUIC keep-alive is enabled so idle connections survive.
 - RL-15: When a dialed connection drops or a dial fails `Unreachable`, the dialer side re-dials; no other retry logic exists.
