@@ -20,7 +20,6 @@ Components (asked when none is given):
 Options:
   --reach local|lan|relay   how decks reach the worker
   --relay udp://IP:PORT     the relay to use
-  --pair TEXT               pairing text of the other machine
   --port PORT               UDP port of the worker (default 7100)
   --version dev|vX.Y.Z      what to install (default: the newest version)
   --bin-dir DIR             where programs go (default ~/.local/bin)
@@ -41,7 +40,7 @@ has() { case " $components " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 need_value() { [ "$1" -ge 2 ] || die "$2 needs a value"; }
 
 parse_args() {
-  components="" reach="" relay="${LATTICE_RELAY:-}" pair_text="" port=7100
+  components="" reach="" relay="${LATTICE_RELAY:-}" port=7100
   channel="${LATTICE_VERSION:-}" bin_dir="${LATTICE_BIN_DIR:-$HOME/.local/bin}"
   service=1 yes=0 dry_run=0
   while [ $# -gt 0 ]; do
@@ -49,7 +48,6 @@ parse_args() {
       deck|worker|relay|uninstall) components="$components $1" ;;
       --reach) need_value $# "$1"; reach="$2"; shift ;;
       --relay) need_value $# "$1"; relay="$2"; shift ;;
-      --pair) need_value $# "$1"; pair_text="$2"; shift ;;
       --port) need_value $# "$1"; port="$2"; shift ;;
       --version) need_value $# "$1"; channel="$2"; shift ;;
       --bin-dir) need_value $# "$1"; bin_dir="$2"; shift ;;
@@ -359,33 +357,10 @@ pin() { # $1 = data dir, $2 = pairing text
   cli "$1" pair add "$2" 2>"$tmp/pair" || die "pairing failed: $(cat "$tmp/pair")"
 }
 
-# A relayed worker needs the same relay on the deck; an existing one is kept.
-share_relay() {
-  hop=$(printf '%s' "$pair_text" | sed -n 's|.*@/ip4/\([0-9.]*\)/udp/\([0-9]*\)/relay".*|udp://\1:\2|p')
-  want_relay="${relay:-$hop}"
-  [ -n "$want_relay" ] || return 0
-  if ! grep -q '^\[relay\]' "$deck_dir/config.toml"; then
-    cli "$deck_dir" config set relay.addr "$want_relay" 2>/dev/null || die "the relay $want_relay was refused"
-  elif ! grep -qF "\"$want_relay\"" "$deck_dir/config.toml"; then
-    warn "this deck keeps another relay; the new worker needs $want_relay"
-  fi
-}
-
+# Both sides are on this computer, so they are pinned to each other before they start.
 pair_nodes() {
-  if has deck && has worker; then
-    pin "$deck_dir" "$(cli "$worker_dir" pair)"
-    pin "$worker_dir" "$(cli "$deck_dir" pair)"
-    return 0
-  fi
-  if has deck && [ -z "$pair_text" ] && can_ask; then
-    say "Paste the pairing text that the worker's installer printed."
-    ask "Pairing text (Enter to do this later): "
-    pair_text="$answer"
-  fi
-  [ -n "$pair_text" ] || return 0
-  if has worker; then pin "$worker_dir" "$pair_text"; return 0; fi
-  pin "$deck_dir" "$pair_text"
-  share_relay
+  pin "$deck_dir" "$(cli "$worker_dir" pair --no-invite)"
+  pin "$worker_dir" "$(cli "$deck_dir" pair --no-invite)"
 }
 
 # --- Services and the app menu ---
@@ -505,17 +480,17 @@ check_deck_libraries() {
 
 # --- The end ---
 
-finish_deck() {
-  if [ -z "$pair_text" ]; then
-    say "Install a worker on the machine that runs your terminals, then run this script here again"
-    say "with the pairing text it prints."
-    return 0
+# The pair command waits for the deck, so it needs the worker service to run.
+finish_worker() {
+  say "Next, connect a deck. Install it on the computer you work from, open Lattice,"
+  say "choose Add worker, and paste what this command prints here on the worker:"
+  say ""
+  say "  $bin_dir/lattice pair"
+  say ""
+  if [ "$service" = 0 ] || ! have_systemd || ! can_ask; then return 0; fi
+  if confirm "Run it now and wait for the deck?" yes; then
+    cli "$worker_dir" pair || say "Not paired yet. Run the command above to try again."
   fi
-  say "One step is left. Run this on the worker, so that it trusts this deck:"
-  say ""
-  say "  \"\$HOME/.local/bin/lattice\" --data-dir \"\$HOME/.local/share/lattice-worker\" pair add '$(cli "$deck_dir" pair)' && systemctl --user restart latticed"
-  say ""
-  say "Then open Lattice."
 }
 
 finish() {
@@ -523,19 +498,15 @@ finish() {
   if has deck && has worker; then
     say "Open Lattice from your app menu, or run: $bin_dir/lattice-deck"
     say "This computer is already paired. If Lattice is open, close it and open it again."
-  elif has deck; then finish_deck
-  elif has worker && [ -z "$pair_text" ]; then
-    say "Next, run this installer on the computer you want to work from, choose the deck,"
-    say "and paste this pairing text when it asks:"
-    say ""
-    cli "$worker_dir" pair
-    say ""
+  elif has deck; then
+    say "Open Lattice, choose Add worker, and follow the two steps it shows."
   fi
   if has relay; then
     say "Relay address for your other machines: udp://$(lan_ip):7000"
     say "Behind a router, use the public address and forward UDP port 7000."
   fi
   case ":$PATH:" in *":$bin_dir:"*) ;; *) say "To use the commands by name, add $bin_dir to your PATH." ;; esac
+  if has worker && ! has deck; then finish_worker; fi
 }
 
 uninstall() {
@@ -577,7 +548,7 @@ main() {
   install_programs
   if has worker; then configure_worker; fi
   if has deck; then configure_deck; check_deck_libraries; install_menu_entry; fi
-  if has worker || has deck; then pair_nodes; fi
+  if has worker && has deck; then pair_nodes; fi
   start_services
   finish
 }

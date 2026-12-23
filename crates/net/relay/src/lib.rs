@@ -1,18 +1,17 @@
 #![doc = include_str!("../README.md")]
 
-mod client;
+mod registration;
 mod server;
 mod types;
 mod wire;
 
-pub use client::{RelayClientEngine, RelayClientOutput};
-pub use server::RelayServerEngine;
+pub use registration::RelayRegistration;
+pub use server::{ClientStatus, RelayRefusal, RelayServerEngine, RelayServerOutput, WorkerStatus};
 pub use types::{
-    BoxedRelaySigner, DEFAULT_MAX_DISCOVERY_ATTEMPTS, DEFAULT_MAX_DISCOVERY_TARGETS,
-    DEFAULT_MAX_PAYLOAD_BYTES, DEFAULT_MAX_PENDING_CHALLENGES, DEFAULT_MAX_REGISTRATIONS,
-    NonceFill, RELAY_CHALLENGE_TTL, RELAY_CONNECT_RETRY, RELAY_DISCOVERY_RETRY, RELAY_KEEPALIVE,
-    RELAY_NONCE_BYTES, RELAY_REGISTRATION_TTL, RELAY_SIGNATURE_BYTES, RejectAllVerifier,
-    RelayClientConfig, RelayPeerId, RelayServerConfig, RelaySigner, RelayTransmit, RelayVerifier,
-    VerifyDecision, ZeroNonceFill,
+    BoxedRelaySigner, DEFAULT_MAX_CLIENTS, DEFAULT_MAX_PAYLOAD_BYTES, DEFAULT_MAX_REGISTRATIONS,
+    DEFAULT_MAX_REGISTRATIONS_PER_IP, NonceMac, RELAY_CHALLENGE_TTL, RELAY_FLOW_TTL,
+    RELAY_KEEPALIVE, RELAY_NONCE_BYTES, RELAY_REGISTER_RETRY, RELAY_REGISTRATION_TTL,
+    RELAY_SIGNATURE_BYTES, RELAY_TAG_BYTES, RelayPeerId, RelayServerConfig, RelaySigner,
+    RelayTransmit, RelayVerifier, VerifyDecision, WorkerTag, worker_tag,
 };
-pub use wire::{ConnectRejectReason, DiscoveryResult, RelayFrame, RelayWireError};
+pub use wire::{RelayFrame, RelayWireError, is_relay_datagram};

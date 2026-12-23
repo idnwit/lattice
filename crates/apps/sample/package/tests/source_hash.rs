@@ -428,6 +428,11 @@ fn closure_line(package: &Value, nodes: &[Value]) -> String {
     if name == "wit-bindgen" {
         features.retain(|feature| *feature != "async-spawn");
     }
+    // The relay's web server turns on `default`, which only names `std`; that
+    // one is on for the guests anyway and stays hashed.
+    if name == "serde_core" {
+        features.retain(|feature| *feature != "default");
+    }
     features.sort_unstable();
     format!(
         "{name}@{version} {source} features=[{}]",

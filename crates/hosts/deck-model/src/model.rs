@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use lattice_view_tree::{DiffPlan, TreeDecode, ViewTree, decode_tree};
 use lattice_workspace::InstanceId;
 
-use crate::add_worker::AddWorkerState;
+use crate::add_worker::AddWorkerFrame;
 use crate::app_picker::{AppPickerEntry, AppPickerState};
 use crate::context_actions::{
     DestructiveConfirmState, DestructiveTarget, RenameState, RenameTarget,
@@ -114,9 +114,7 @@ impl WorkerModel {
 pub struct DeckModel {
     workers: BTreeMap<WorkerId, WorkerModel>,
     active_worker: Option<WorkerId>,
-    add_worker: AddWorkerState,
-    /// In-flight add-worker submission; survives close and reopen (AW-19..21).
-    add_worker_pending: bool,
+    add_worker: AddWorkerFrame,
     project_create: ProjectCreateState,
     /// In-flight project creates by target worker; each survives close and reopen.
     project_create_pending: BTreeSet<WorkerId>,
@@ -321,7 +319,7 @@ impl DeckModel {
             workspace,
             tools_panel: tools,
             status_bar: status,
-            add_worker: self.add_worker.frame(self.add_worker_pending),
+            add_worker: self.add_worker.clone(),
             projects,
             projects_confirmed,
             project_create: self.project_create.frame(&self.project_create_pending),

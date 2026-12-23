@@ -14,5 +14,10 @@ lattice-identity.workspace = true
 lattice-link-contract.workspace = true
 lattice-relay-proto.workspace = true
 lattice-link-crypto.workspace = true
+subtle.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
 [lints]
 workspace = true

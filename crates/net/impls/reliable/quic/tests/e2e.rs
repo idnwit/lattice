@@ -504,6 +504,53 @@ fn simultaneous_dial_resolves_to_one_usable_connection() {
     assert_eq!(&buf[..n], b"winner", "case=winner_stream");
 }
 
+// RL-28: a dialer that forgot its connection (restart, long silence) dials
+// again while the acceptor still holds the old one. The new one must win for
+// either `peer_id` order; keeping the old one would refuse every re-dial until
+// the acceptor's idle timeout.
+#[test]
+fn a_new_connection_from_the_same_dialer_replaces_the_old_one() {
+    let mut orders = BTreeSet::new();
+    for (dialer, acceptor) in [(1, 2), (2, 1)] {
+        let (mut a, mut b, a_id, b_id) = pair(dialer, acceptor);
+        orders.insert(a_id < b_id);
+        let mut now = Duration::ZERO;
+        let first = a.handle();
+        let _forgotten =
+            run_pair(first.connect(b_id), &mut a, &mut b, &mut now).expect("first connect");
+        let accept = b.handle();
+        let (_, old) = run_pair(accept.accept(), &mut a, &mut b, &mut now).expect("first accept");
+
+        let (mut a, _) = node(dialer, Instant::now());
+        a.link_mut().pin(Duration::ZERO, b_id).unwrap();
+        let again = a.handle();
+        let conn = run_pair(again.connect(b_id), &mut a, &mut b, &mut now).expect("second connect");
+        let (_, accepted) =
+            run_pair(accept.accept(), &mut a, &mut b, &mut now).expect("second accept");
+        assert!(
+            run_pair(old.open_bi(), &mut a, &mut b, &mut now).is_err(),
+            "case=old_closed a_first={}",
+            a_id < b_id
+        );
+        let (mut send, _recv) =
+            run_pair(conn.open_bi(), &mut a, &mut b, &mut now).expect("open on the new one");
+        run_pair(send.write_all(b"back"), &mut a, &mut b, &mut now).expect("write");
+        let (_send, mut recv) =
+            run_pair(accepted.accept_bi(), &mut a, &mut b, &mut now).expect("accept stream");
+        let mut buf = [0; 8];
+        let n = run_pair(recv.read(&mut buf), &mut a, &mut b, &mut now)
+            .expect("read")
+            .expect("bytes");
+        assert_eq!(
+            &buf[..n],
+            b"back",
+            "case=new_carries a_first={}",
+            a_id < b_id
+        );
+    }
+    assert_eq!(orders.len(), 2, "both peer_id orders are covered");
+}
+
 // RL-27: a second connect during an in-flight dial resolves with the
 // connection the duplicate resolution keeps, on both sides.
 #[test]

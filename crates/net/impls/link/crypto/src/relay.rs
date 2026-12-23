@@ -6,6 +6,8 @@
 //! signer and the verifier here use it, and the sans-IO relay crate stays
 //! free of any cryptographic or domain-formatting knowledge.
 
+use blake2::Blake2sMac256;
+use blake2::digest::{FixedOutput as _, KeyInit, Update};
 use lattice_identity::{NodeKey, verify_signature};
 use lattice_link_contract::NodeId;
 
@@ -66,12 +68,22 @@ pub fn verify_relay_proof(
     verify_signature(peer, &relay_proof_preimage(nonce), signature)
 }
 
+/// The relay's nonce MAC: keyed BLAKE2s-256 under a random boot `secret`
+/// (CX-50).
+pub fn relay_nonce_mac(secret: [u8; 32]) -> impl FnMut(&[u8]) -> [u8; RELAY_NONCE_BYTES] + Send {
+    move |data| {
+        let mut mac = <Blake2sMac256 as KeyInit>::new(&secret.into());
+        Update::update(&mut mac, data);
+        mac.finalize_fixed().into()
+    }
+}
+
 /// Production relay verifier as a plain function: ed25519 connect proofs
 /// over the exact CX-12 preimage, strict verification, nothing else accepted.
 ///
 /// This is the real authentication composition for `lattice-relay-proto`'s
 /// verification boundary, the inverse of [`sign_relay_proof`]. Pass it
-/// by name to `RelayServerEngine::with_verifier` — the relay crate's blanket
+/// by name to `RelayServerEngine::new` — the relay crate's blanket
 /// impl makes any such function a `RelayVerifier`. It is stateless and
 /// deterministic and performs no I/O.
 #[must_use]
@@ -240,76 +252,46 @@ mod tests {
         );
     }
 
-    /// Full sans-IO engine composition with real ed25519 keys: client signer
-    /// and server verifier both come from this crate, the relay engines drive
-    /// the CX-12 challenge-response in between.
+    /// Full sans-IO composition with real ed25519 keys and the keyed MAC.
     #[test]
     fn ed25519_composition_registers_through_real_engines() {
         use lattice_relay_proto::{
-            RelayClientEngine, RelayClientOutput, RelayFrame, RelayServerConfig, RelayServerEngine,
+            RelayFrame, RelayRegistration, RelayServerConfig, RelayServerEngine,
         };
         use std::net::SocketAddr;
         use std::time::Duration;
 
         let relay_addr: SocketAddr = "127.0.0.1:7400".parse().unwrap();
-        let client_addr: SocketAddr = "127.0.0.1:7401".parse().unwrap();
-        let alice = NodeKey::from_seed(SEED);
-        let mut client = {
-            let key = NodeKey::from_seed(SEED);
-            RelayClientEngine::new(alice.node_id(), relay_addr, move |nonce: &[u8; 32]| {
-                sign_relay_proof(&key, nonce)
-            })
-        };
-        let mut next = 0u64;
-        let fill = move |out: &mut [u8; 32]| {
-            next = next.wrapping_add(1);
-            out.fill(0);
-            out[..8].copy_from_slice(&next.to_be_bytes());
-        };
-        let mut server = RelayServerEngine::with_verifier(
+        let worker_addr: SocketAddr = "127.0.0.1:7401".parse().unwrap();
+        let alice = NodeKey::from_seed(SEED).node_id();
+        let mut server = RelayServerEngine::new(
             RelayServerConfig::default(),
             relay_proof_decision,
-            fill,
+            relay_nonce_mac([4; 32]),
         );
+        for (seed, registered) in [([8; 32], 0), (SEED, 1)] {
+            let key = NodeKey::from_seed(seed);
+            let mut worker = RelayRegistration::new(alice, relay_addr, move |nonce: &[u8; 32]| {
+                sign_relay_proof(&key, nonce)
+            });
+            let mut next = worker.tick(Duration::ZERO);
+            while let Some(register) = next {
+                let frame = RelayFrame::<NodeId>::decode(register.bytes()).unwrap();
+                let out = server.handle_at(worker_addr, frame, Duration::ZERO);
+                let reply = out.transmit().unwrap().bytes();
+                let challenge = RelayFrame::<NodeId>::decode(reply).unwrap();
+                next = worker.handle(relay_addr, &challenge, Duration::ZERO);
+            }
+            assert_eq!(server.registration_count(), registered, "case={seed:?}");
+        }
+    }
 
-        // Hello -> challenge -> proof -> accept, all through the real verifier.
-        let out = client.connect(Duration::ZERO);
-        let Some(RelayClientOutput::Transmit(hello)) = out.first() else {
-            panic!("case=hello");
-        };
-        let frame = RelayFrame::<NodeId>::decode(hello.bytes()).unwrap();
-        let replies = server.handle_at(client_addr, frame, Duration::ZERO);
-        let challenge = RelayFrame::<NodeId>::decode(replies[0].bytes()).unwrap();
-        let out = client.handle_frame(relay_addr, challenge, Duration::ZERO);
-        let Some(RelayClientOutput::Transmit(proof)) = out.first() else {
-            panic!("case=proof");
-        };
-        let frame = RelayFrame::<NodeId>::decode(proof.bytes()).unwrap();
-        let replies = server.handle_at(client_addr, frame, Duration::ZERO);
-        assert_eq!(server.registration_count(), 1, "case=registered");
-        let accept = RelayFrame::<NodeId>::decode(replies[0].bytes()).unwrap();
-        let out = client.handle_frame(relay_addr, accept, Duration::ZERO);
-        assert!(
-            matches!(out.first(), Some(RelayClientOutput::Registered { .. })),
-            "case=accept"
-        );
-
-        // A wrong-key proof never registers.
-        let mallory = NodeKey::from_seed([8; 32]);
-        let proof = RelayFrame::ConnectProof {
-            peer: alice.node_id(),
-            nonce: [1; 32],
-            signature: sign_relay_proof(&mallory, &[1; 32]),
-        };
-        server.handle_at(
-            client_addr,
-            RelayFrame::ConnectHello {
-                peer: alice.node_id(),
-            },
-            Duration::ZERO,
-        );
-        server.handle_at(client_addr, proof, Duration::ZERO);
-        assert_eq!(server.registration_count(), 1, "case=forgery_rejected");
+    #[test]
+    fn the_nonce_mac_depends_on_secret_and_data() {
+        let base = relay_nonce_mac([1; 32])(b"a");
+        assert_eq!(relay_nonce_mac([1; 32])(b"a"), base, "case=deterministic");
+        assert_ne!(relay_nonce_mac([2; 32])(b"a"), base, "case=secret");
+        assert_ne!(relay_nonce_mac([1; 32])(b"b"), base, "case=data");
     }
 
     #[test]

@@ -8,7 +8,7 @@ use lattice_link_contract::{
     Chain, LinkError, MAX_DATAGRAM, NodeId, PathKind, PeerState, dedupe_chains,
 };
 use lattice_link_crypto::{NoiseControl, sign_relay_proof};
-use lattice_relay_proto::{BoxedRelaySigner, RelayClientEngine, RelayFrame};
+use lattice_relay_proto::{BoxedRelaySigner, RelayRegistration};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -26,49 +26,46 @@ impl HybridEngine {
     where
         E: FnMut() -> HybridEntropy + Send + 'static,
     {
-        let mut engine = Self::build(key, config.relay, true, entropy);
+        let mut engine = Self::build(key, Some(config.relay), entropy);
         // CX-62: a configured relay is node connectivity infrastructure, not a
         // peer-initiated side effect. Queue registration eagerly even before
         // pins, chains, or outbound session attempts exist.
-        engine.start(Duration::ZERO);
+        engine.drive_registration(Duration::ZERO);
         engine
     }
 
-    /// Creates an engine with no relay endpoint (PAIR-39): it never
-    /// registers, discovers, or forwards through a relay, so peers connect
-    /// over direct chains only. `entropy` is as for [`Self::from_key`].
+    /// Creates an engine with no relay of its own: it never registers, but
+    /// it still reaches a worker through any relayed chain it is given
+    /// (CX-72, PAIR-39). `entropy` is as for [`Self::from_key`].
     #[must_use]
     pub fn without_relay<E>(key: NodeKey, entropy: E) -> Self
     where
         E: FnMut() -> HybridEntropy + Send + 'static,
     {
-        // The unspecified address is never a datagram source, so relay
-        // routing never matches it; `relay_enabled` keeps the client idle.
-        Self::build(key, SocketAddr::from(([0, 0, 0, 0], 0)), false, entropy)
+        Self::build(key, None, entropy)
     }
 
-    fn build<E>(key: NodeKey, relay: SocketAddr, relay_enabled: bool, entropy: E) -> Self
+    fn build<E>(key: NodeKey, relay: Option<SocketAddr>, entropy: E) -> Self
     where
         E: FnMut() -> HybridEntropy + Send + 'static,
     {
         let key = Arc::new(key);
         let local = key.node_id();
-        let signer_key = Arc::clone(&key);
+        let registration = relay.map(|relay| {
+            let signer_key = Arc::clone(&key);
+            let signer = BoxedRelaySigner::new(move |nonce| sign_relay_proof(&signer_key, nonce));
+            RelayRegistration::new(local, relay, signer)
+        });
         Self {
             local,
             key,
-            relay_client: RelayClientEngine::new(
-                local,
-                relay,
-                BoxedRelaySigner::new(move |nonce| sign_relay_proof(&signer_key, nonce)),
-            ),
-            relay_enabled,
-            relay_started: false,
-            relay_retry_at: None,
+            registration,
             local_addrs: Vec::new(),
             noise: NoiseControl,
             entropy: Box::new(entropy),
             pins: BTreeSet::new(),
+            invite: None,
+            unknown_reads: (Duration::ZERO, 0),
             peers: BTreeMap::new(),
             session_indices: BTreeMap::new(),
             unknown_index_counts: BTreeMap::new(),
@@ -95,6 +92,7 @@ impl HybridEngine {
         self.now = now;
         validate_identity(peer)?;
         self.pins.insert(peer);
+        self.keep_invite_holder(peer);
         let created = !self.peers.contains_key(&peer);
         self.peers
             .entry(peer)
@@ -140,6 +138,7 @@ impl HybridEngine {
     pub fn unpin(&mut self, now: Duration, peer: NodeId) {
         self.now = now;
         self.pins.remove(&peer);
+        self.forget_invite_holder(peer);
         if let Some(entry) = self.peers.get_mut(&peer)
             && let Some(index) = entry.clear_security(now)
         {
@@ -233,7 +232,7 @@ impl HybridEngine {
         let Some(chain) = entry.selected else {
             return;
         };
-        self.send_on_chain(peer, chain, Bytes::copy_from_slice(bytes), now);
+        self.send_on_chain(peer, chain, Bytes::copy_from_slice(bytes));
     }
 
     /// Whether the peer's selected chain traverses a relay.
@@ -269,27 +268,17 @@ impl HybridEngine {
     /// Handles one sans-IO input.
     pub fn handle(&mut self, input: HybridInput) {
         match input {
-            HybridInput::Datagram { from, bytes } => {
-                if from == self.relay_client.relay() {
-                    if let Ok(frame) = RelayFrame::<NodeId>::decode(&bytes) {
-                        let now = self.now;
-                        let outputs = self.relay_client.handle_frame(from, frame, now);
-                        self.push_relay_outputs(outputs);
-                    }
-                } else {
-                    self.handle_connectivity(Route::Direct(from), bytes, None);
-                }
-            }
+            HybridInput::Datagram { from, bytes } => self.handle_datagram(from, bytes),
             HybridInput::Timer { now } => {
                 self.now = now;
-                self.drive_relay_retry(now);
-                let outputs = self.relay_client.tick(now);
-                self.push_relay_outputs(outputs);
+                self.drive_registration(now);
                 self.drive_handshake_timers(now);
                 self.drive_peer_timers(now);
             }
             HybridInput::LocalAddrs(addrs) => self.handle_local_addrs(addrs),
             HybridInput::NetworkChanged { now } => self.handle_network_changed(now),
+            HybridInput::Invite { now, secret } => self.set_invite(now, secret),
+            HybridInput::PairWith { now, peer, proof } => self.pair_with(now, peer, proof),
             _ => {}
         }
     }
@@ -309,14 +298,14 @@ impl HybridEngine {
         self.dirty_addr_exchange();
     }
 
-    /// Consumes a network-change observation: the relay reconnects,
+    /// Consumes a network-change observation: the node registers again at once,
     /// addr-exchange is re-dirtied, and unconfirmed peers whose bounded
     /// initiation budget is exhausted start one fresh connecting stint
     /// because the trusted signal says reachability may have returned.
     pub(crate) fn handle_network_changed(&mut self, now: Duration) {
         self.now = now;
         self.dirty_addr_exchange();
-        self.relay_reconnect(now);
+        self.reset_registration(now);
         let retrying: Vec<NodeId> = self
             .peers
             .iter()
@@ -363,13 +352,12 @@ impl HybridEngine {
     /// cause a state change are reported, so a fired deadline never busy-loops.
     #[must_use]
     pub fn deadline(&self) -> Option<Duration> {
-        let mut next = self.relay_client.deadline();
+        let mut next = self.registration.as_ref().map(|reg| reg.deadline());
         let mut consider = |at: Option<Duration>| {
             if let Some(at) = at {
                 next = Some(next.map_or(at, |cur: Duration| cur.min(at)));
             }
         };
-        consider(self.relay_retry_at);
         for (peer, entry) in &self.peers {
             for at in self.peer_deadlines(*peer, entry) {
                 consider(Some(at));

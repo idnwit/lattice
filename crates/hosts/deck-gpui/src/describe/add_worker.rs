@@ -1,18 +1,25 @@
 //! Add-worker surface descriptions of `docs/specs/ui/09-add-worker.md`.
 //!
-//! Every copy and token choice here follows patterns.md, components.md, and
-//! the FB-6 connection-state mapping of 03-feedback.md.
+//! Every copy and token choice here follows the approved design page
+//! `add-worker-states.html`, patterns.md, and components.md.
+
+use std::time::Duration;
 
 use gpui::Rgba;
-use lattice_deck_model::{AddWorkerDialogFrame, AddWorkerResultFrame, LinkState, WorkerRailEntry};
 
-use crate::describe::glyph::{Glyph, failed_glyph, link_glyph, waiting_glyph};
+use crate::describe::glyph::Glyph;
 use crate::tokens::{color, state};
 
-/// Waiting status copy of the add-worker dialog (patterns.md › Add worker).
-pub(crate) const PAIRING_COPY: &str = "pairing with worker…";
+/// The command step 1 shows and copies (AW-5).
+pub(crate) const PAIR_COMMAND: &str = "lattice pair";
+/// Step 1 lead copy (patterns.md › Add worker).
+pub(crate) const STEP_RUN: &str = "1 · Run this on the worker. It prints the pair info and waits.";
+/// Step 2 lead copy (patterns.md › Add worker).
+pub(crate) const STEP_PASTE: &str = "2 · Paste the pair info here.";
+/// Idle chord hint.
+pub(crate) const HINT: &str = "Enter connects · Esc closes";
 
-/// One status line of the paste dialog: waiting or validation/config error.
+/// One status line of a dialog: waiting or validation/config error.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DialogStatus {
     /// State glyph: waiting bar or error square.
@@ -23,71 +30,31 @@ pub(crate) struct DialogStatus {
     pub(crate) failed: bool,
 }
 
-/// Status line of the paste dialog, or none while idle (patterns.md).
-///
-/// TBD: exact validation-error presentation and copy are open in
-/// 09-add-worker.md; `failed · <code>` is the patterns.md inline-failure form
-/// and the error code stays the opaque host-supplied class.
-pub(crate) fn dialog_status(dialog: &AddWorkerDialogFrame) -> Option<DialogStatus> {
-    if dialog.pending() {
-        return Some(DialogStatus {
-            glyph: waiting_glyph(),
-            copy: PAIRING_COPY.to_owned(),
-            failed: false,
-        });
-    }
-    dialog.error().map(|code| DialogStatus {
-        glyph: failed_glyph(),
-        copy: format!("failed · {code}"),
-        failed: true,
-    })
+/// Whole seconds left of an attempt, rounded up (AW-10).
+pub(crate) fn seconds_left(left: Duration) -> u64 {
+    left.as_secs() + u64::from(left.subsec_nanos() > 0)
 }
 
-/// Connection presentation of the result surface (AW-10, AW-11, FB-6).
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ResultStatus {
-    /// FB-6 shape and hue for the live link state.
-    pub(crate) glyph: Glyph,
-    /// `paired · <title>` followed by the FB status copy.
-    pub(crate) copy: String,
-    /// FB connection label, exposed for the rendered status selector.
-    pub(crate) label: &'static str,
-}
-
-/// Renderable result surface data (AW-10, AW-12).
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ResultDesc {
-    /// Deck payload presentation text (AW-12, AW-14).
-    pub(crate) payload: String,
-    /// Live status line carrying the pinned worker title.
-    pub(crate) status: ResultStatus,
-}
-
-/// Describes the result surface against the current worker-rail links.
-///
-/// TBD: exact result copy is open in 09-add-worker.md. `paired · <name>` is
-/// the patterns.md interim copy, and the rest is the FB status-bar copy of
-/// 03-feedback.md. When the pinned worker is not yet in the rail, AW-10's
-/// connecting presentation applies until the host rail frame carries it.
-pub(crate) fn describe_result(
-    result: &AddWorkerResultFrame,
-    workers: &[WorkerRailEntry],
-) -> ResultDesc {
-    let fallback = LinkState::Connecting;
-    let link = workers
-        .iter()
-        .find(|entry| entry.id() == result.worker())
-        .map(WorkerRailEntry::link)
-        .unwrap_or(&fallback);
-    ResultDesc {
-        payload: result.deck_payload().to_owned(),
-        status: ResultStatus {
-            glyph: link_glyph(link.mark()),
-            copy: format!("paired · {}", link.status_copy(result.worker_title())),
-            label: link.label(),
-        },
+/// Connecting copy; the seconds appear once the deadline is known (AW-10).
+pub(crate) fn connecting_copy(left: Option<Duration>) -> String {
+    match left {
+        Some(left) => format!("connecting · {} s left", seconds_left(left)),
+        None => "connecting".to_owned(),
     }
 }
+
+/// Failure copy: `failed · <code>` (AW-16).
+pub(crate) fn failed_copy(code: &str) -> String {
+    format!("failed · {code}")
+}
+
+/// Advice under a failure, for the classes that have one (AW-17).
+pub(crate) fn failed_advice(code: &str) -> Option<&'static str> {
+    (code == "pair.timeout").then_some("Check that lattice pair still waits on the worker.")
+}
+
+/// Success notice copy before the worker's name (AW-13).
+pub(crate) const PAIRED_PREFIX: &str = "paired · ";
 
 /// Border color of the paste field (components.md › Input).
 ///

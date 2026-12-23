@@ -75,6 +75,12 @@ impl CliError {
         Self::new("cli.io", message)
     }
 
+    /// A failure of the running node, under its stable class.
+    #[must_use]
+    pub(crate) fn node(code: &'static str, message: impl Into<String>) -> Self {
+        Self::new(code, message)
+    }
+
     /// Preserves one stable pairing error class and its diagnostic text.
     #[must_use]
     pub(crate) fn pairing(error: &PairingError) -> Self {

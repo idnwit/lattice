@@ -8,7 +8,7 @@ use lattice_app_runtime::{
     InstanceStore, ProjectStore, RuntimeError, StateSchema, WorkerRuntime, WorkspaceStore,
 };
 use lattice_log::{LOG_DIR_NAME, LogGuard, Stderr};
-use lattice_node::{NodeOptions, NodeRuntime};
+use lattice_node::{DataDirLock, NodeOptions, NodeRuntime};
 use lattice_package_cache::{FsStore, PackageCache};
 use lattice_pairing::{Config, Role, load_config};
 use lattice_wasm_engine::{EngineLimits, WasmEngine};
@@ -33,7 +33,7 @@ pub(crate) fn run(args: &RunArgs) -> Result<(), DaemonError> {
         return Err(DaemonError::role());
     }
     let guard = init_log(&data_dir)?;
-    let result = start_and_serve(&data_dir, config, args.bind);
+    let result = lock_and_serve(&data_dir, config, args.bind);
     match &result {
         Ok(()) => tracing::info!("latticed stopped"),
         Err(error) => tracing::error!(
@@ -61,9 +61,21 @@ fn init_log(data_dir: &Path) -> Result<LogGuard, DaemonError> {
         .map_err(|error| DaemonError::io(format!("{}: {error}", error.code())))
 }
 
+/// PAIR-75: the data dir is this process's alone before anything in it is
+/// opened.
+fn lock_and_serve(data_dir: &Path, config: Config, bind: SocketAddr) -> Result<(), DaemonError> {
+    let lock = DataDirLock::acquire(data_dir).map_err(|error| DaemonError::control(&error))?;
+    start_and_serve(data_dir, config, bind, lock)
+}
+
 /// Steps 3 to 5, then shutdown: connections close before the node stops.
 /// The node starts from step 1's `config` snapshot (LD-5).
-fn start_and_serve(data_dir: &Path, config: Config, bind: SocketAddr) -> Result<(), DaemonError> {
+fn start_and_serve(
+    data_dir: &Path,
+    config: Config,
+    bind: SocketAddr,
+    lock: DataDirLock,
+) -> Result<(), DaemonError> {
     let relay = config.relay().is_some();
     let mut runtime = open_runtime(data_dir, &config)?;
     runtime
@@ -83,6 +95,9 @@ fn start_and_serve(data_dir: &Path, config: Config, bind: SocketAddr) -> Result<
     };
     let options = NodeOptions::configured(data_dir.to_path_buf(), bind);
     let mut node = NodeRuntime::start_with_config(&options, config).map_err(DaemonError::node)?;
+    // PAIR-69: the control socket.
+    node.start_pairing(data_dir, lock)
+        .map_err(|error| DaemonError::control(&error))?;
     tracing::info!(
         peer = %node.local_id(),
         bind = %bind,

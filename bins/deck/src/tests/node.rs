@@ -9,18 +9,18 @@ use std::time::{Duration, Instant};
 
 use gpui::{Entity, Modifiers, VisualTestContext};
 use lattice_deck_gpui::Delivery;
-use lattice_deck_model::{AddWorkerFrame, ChromeInput, LinkPath, LinkState, ShellFrame};
+use lattice_deck_model::{AddWorkerFrame, LinkPath, LinkState, ShellFrame};
 use lattice_link_contract::{Chain, NodeId, PeerAddr};
-use lattice_node::{LivePinError, NodeOptions, NodeRuntime, PeerStatus, StatusMap};
-use lattice_pairing::{
-    Config, PeerPin, Role, load_config, load_or_create_identity, render_config_payload, save_config,
+use lattice_node::{
+    DataDirLock, LivePinError, NodeOptions, NodeRuntime, OpenInvite, PeerStatus, StatusMap,
 };
+use lattice_pairing::{Config, PeerPin, Role, load_config, load_or_create_identity, save_config};
 use lattice_reliable_quic::QuicConn;
 use tokio::sync::watch;
 
 use super::{
-    INCREMENT, chrome, counts, dialog_error, first_placement, open, open_dialog, send, shown,
-    shown_count, submit_payload, worker_of, worker_payload,
+    INCREMENT, counts, dialog_error, first_placement, open, open_dialog, shown, shown_count,
+    submit_payload, worker_of, worker_payload,
 };
 use crate::demo_worker::{NodeWorker, serve_node};
 use crate::host::DeckHost;
@@ -128,13 +128,8 @@ fn pair() -> Pair {
         deck_id,
     )
     .expect("worker");
-    let started = startup::start(
-        dirs[0].path().to_path_buf(),
-        loopback(deck_port),
-        Some(loopback(relay)),
-        None,
-    )
-    .expect("start deck node");
+    let started = startup::start(dirs[0].path().to_path_buf(), loopback(deck_port), None)
+        .expect("start deck node");
     let status = started.io.status_watch();
     Pair {
         _dirs: dirs,
@@ -150,13 +145,8 @@ fn pair() -> Pair {
 /// An open deck window bound through `pair.io` to the demo worker.
 fn deck(pair: &mut Pair) -> (Entity<DeckHost<QuicConn>>, VisualTestContext) {
     let io = pair.io.take().expect("deck io");
-    let host = DeckHost::new(
-        Box::new(io),
-        pair.workers.clone(),
-        pair.selected,
-        RELAY_HOST,
-    )
-    .expect("deck host builds");
+    let host =
+        DeckHost::new(Box::new(io), pair.workers.clone(), pair.selected).expect("deck host builds");
     open(host)
 }
 
@@ -254,11 +244,12 @@ struct AddPair {
     host: Entity<DeckHost<QuicConn>>,
     cx: VisualTestContext,
     worker_peer: NodeId,
-    payload: String,
+    invite: OpenInvite,
     _worker: NodeWorker,
 }
 
-/// A zero-pin deck node and a pinned demo worker node ready for live add.
+/// A zero-pin deck node and a demo worker node that pins nobody and has an
+/// open invite.
 fn add_pair() -> AddPair {
     let dirs = [
         tempfile::tempdir().expect("deck dir"),
@@ -272,47 +263,30 @@ fn add_pair() -> AddPair {
     let (deck_id, worker_id) = (identity(&dirs[0]), identity(&dirs[1]));
     let [deck_port, worker_port, relay] = free_ports();
     write_zero_pin_deck_config(dirs[0].path());
-    write_config(
-        dirs[1].path(),
-        Role::Worker,
-        worker_port,
-        deck_id,
-        deck_port,
-    );
-    let worker_config = load_config(dirs[1].path()).expect("worker config");
-    let worker_key = load_or_create_identity(dirs[1].path()).expect("worker identity");
-    let payload = render_config_payload(&worker_config, &worker_key);
-    let worker = serve_node(
-        NodeRuntime::start(&NodeOptions::new(
-            dirs[1].path().to_path_buf(),
-            loopback(worker_port),
-            loopback(relay),
-        ))
-        .expect("start worker node"),
-        deck_id,
-    )
-    .expect("worker");
-    let started = startup::start(
-        dirs[0].path().to_path_buf(),
-        loopback(deck_port),
-        Some(loopback(relay)),
-        None,
-    )
-    .expect("start deck node");
-    let host = DeckHost::new(
-        Box::new(started.io),
-        started.workers,
-        started.selected,
-        RELAY_HOST,
-    )
-    .expect("deck host builds");
+    let chains = vec![Chain::direct(loopback(worker_port))];
+    let config = Config::new(Role::Worker, chains, None).expect("worker config");
+    save_config(dirs[1].path(), &config).expect("write config");
+    let mut node = NodeRuntime::start(&NodeOptions::new(
+        dirs[1].path().to_path_buf(),
+        loopback(worker_port),
+        loopback(relay),
+    ))
+    .expect("start worker node");
+    let lock = DataDirLock::acquire(dirs[1].path()).expect("worker lock");
+    let pairing = node.start_pairing(dirs[1].path(), lock).expect("pairing");
+    let invite = pairing.open_invite().expect("invite");
+    let worker = serve_node(node, deck_id).expect("worker");
+    let started = startup::start(dirs[0].path().to_path_buf(), loopback(deck_port), None)
+        .expect("start deck node");
+    let host = DeckHost::new(Box::new(started.io), started.workers, started.selected)
+        .expect("deck host builds");
     let (host, cx) = open(host);
     AddPair {
         _dirs: dirs,
         host,
         cx,
         worker_peer: worker_id,
-        payload,
+        invite,
         _worker: worker,
     }
 }
@@ -324,27 +298,38 @@ fn adding_a_worker_live_over_real_nodes_persists_applies_and_renders() {
         host,
         mut cx,
         worker_peer,
-        payload,
+        invite,
         _worker,
     } = add_pair();
     let frame = shown(&host, &mut cx);
     assert!(frame.workers().is_empty(), "case=zero-pin-start");
     open_dialog(&host, &mut cx);
-    let (delivery, frame) = submit_payload(&host, &mut cx, &payload);
+    // The rail before success is a mock-node test: here the deck dials at once.
+    let (delivery, _) = submit_payload(&host, &mut cx, invite.payload());
     assert_eq!(delivery, Delivery::Accepted, "case=accepted");
-    let AddWorkerFrame::Result(result) = frame.add_worker().clone() else {
-        panic!("expected result surface");
-    };
-    assert_eq!(result.worker(), &worker_of(worker_peer), "case=worker-id");
+    let frame = wait("paired", &host, &mut cx, |frame| {
+        frame.add_worker() == &AddWorkerFrame::Closed
+    });
     let short: String = worker_peer.to_hex().chars().take(12).collect();
-    assert_eq!(result.worker_title(), short, "case=title");
-    let saved = load_config(_dirs[0].path()).expect("saved config");
+    assert_eq!(frame.workers().len(), 1, "case=rail");
+    assert_eq!(frame.workers()[0].id(), &worker_of(worker_peer), "case=id");
+    assert_eq!(frame.workers()[0].title(), short, "case=title");
+    wait("count-0", &host, &mut cx, counts("Count: 0"));
+    // That first connection wrote the pin.
+    let started = std::time::Instant::now();
+    let saved = loop {
+        let saved = load_config(_dirs[0].path()).expect("saved config");
+        if !saved.peers().is_empty() {
+            break saved;
+        }
+        assert!(
+            started.elapsed() < super::WAIT_TIMEOUT,
+            "case=paired timed out"
+        );
+        std::thread::sleep(super::ROUND_SLEEP);
+    };
     assert_eq!(saved.peers().len(), 1, "case=one-pin");
     assert_eq!(saved.peers()[0].peer_id(), worker_peer, "case=pin-peer");
-    // The result surface overlays the workspace until the user dismisses it.
-    let (delivery, _) = send(&host, &mut cx, chrome(ChromeInput::CloseAddWorker));
-    assert_eq!(delivery, Delivery::Accepted, "case=close-result");
-    wait("count-0", &host, &mut cx, counts("Count: 0"));
     let bounds = cx.debug_bounds(INCREMENT).expect("increment is rendered");
     cx.simulate_click(bounds.center(), Modifiers::none());
     wait("count-1", &host, &mut cx, counts("Count: 1"));
@@ -354,17 +339,18 @@ fn adding_a_worker_live_over_real_nodes_persists_applies_and_renders() {
 fn a_real_node_live_pin_failure_restores_the_deck_config() {
     let dir = tempfile::tempdir().expect("deck dir");
     write_zero_pin_deck_config(dir.path());
-    let config = load_config(dir.path()).expect("deck config");
     let [port] = free_ports();
     let mut node = NodeRuntime::start(&NodeOptions::configured(
         dir.path().to_path_buf(),
         loopback(port),
     ))
     .expect("start deck node");
+    let lock = DataDirLock::acquire(dir.path()).expect("lock");
+    let pairing = node.start_pairing(dir.path(), lock).expect("pairing");
     node.shutdown().expect("shutdown deck node");
     let before = std::fs::read(dir.path().join(lattice_pairing::CONFIG_FILE)).expect("config");
-    let io = NodeIo::new(dir.path().to_path_buf(), config, node);
-    let host = DeckHost::new(Box::new(io), Vec::new(), None, RELAY_HOST).expect("deck host builds");
+    let io = NodeIo::new(node, pairing);
+    let host = DeckHost::new(Box::new(io), Vec::new(), None).expect("deck host builds");
     let (host, mut cx) = open(host);
     open_dialog(&host, &mut cx);
     let (_worker_peer, payload, _) = worker_payload(51, "dead-node", 9060);
@@ -389,13 +375,8 @@ fn quitting_the_app_shuts_the_deck_node_down() {
     let mut pair = pair();
     let status = pair.status_watch();
     let io = pair.io.take().expect("deck io");
-    let host = DeckHost::new(
-        Box::new(io),
-        pair.workers.clone(),
-        pair.selected,
-        RELAY_HOST,
-    )
-    .expect("deck host builds");
+    let host =
+        DeckHost::new(Box::new(io), pair.workers.clone(), pair.selected).expect("deck host builds");
     let app = gpui::TestAppContext::single();
     let host = app.update(|cx| crate::host::start(host, cx));
     assert!(status.has_changed().is_ok(), "case=running");

@@ -282,7 +282,7 @@ fn check_startup_events(log: &LogCapture) {
     let bind: SocketAddr = "127.0.0.1:0".parse().expect("bind");
     let (started, events, bytes) = log.capture(|| {
         let mut started =
-            startup::start(dir.path().to_path_buf(), bind, None, None).expect("deck starts");
+            startup::start(dir.path().to_path_buf(), bind, None).expect("deck starts");
         started.io.shut_down();
         started
     });
@@ -314,12 +314,14 @@ fn check_add_worker_events(log: &LogCapture) {
         let (_, frame) = submit_light(&app, &host, invalid);
         assert_eq!(dialog_error(&frame), Some("pair.json"), "case=invalid");
         let (_, frame) = submit_light(&app, &host, &payload);
-        assert!(matches!(frame.add_worker(), AddWorkerFrame::Result(_)));
+        let connecting =
+            matches!(frame.add_worker(), AddWorkerFrame::Dialog(dialog) if dialog.connecting());
+        assert!(connecting, "case=connecting");
     });
     let rejected = find(&events, "add-worker payload rejected");
     assert_eq!(rejected["level"], "WARN", "case=reject-level");
     assert_eq!(rejected["fields"]["code"], "pair.json", "case=reject-code");
-    let pinned = find(&events, "add-worker pinned");
+    let pinned = find(&events, "add-worker pending");
     assert_eq!(pinned["level"], "INFO", "case=pin-level");
     assert_eq!(
         pinned["fields"]["peer"],
@@ -353,14 +355,9 @@ fn check_live_pin_rejection_events(log: &LogCapture) {
         let (_, frame) = submit_light(&app, &host, &payload);
         assert_eq!(dialog_error(&frame), Some("node.closed"), "case=closed");
     });
-    let rejected = find(&events, "add-worker live pin rejected");
+    let rejected = find(&events, "add-worker pin refused");
     assert_eq!(rejected["level"], "WARN", "case=level");
     assert_eq!(rejected["fields"]["code"], "node.closed", "case=code");
-    assert_eq!(
-        rejected["fields"]["rejection"], "node.closed",
-        "case=rejection"
-    );
-    assert_eq!(rejected["fields"]["restored"], true, "case=restored");
     assert_secret_absent(&bytes, "REJECTED_PAYLOAD_SECRET");
     assert_secret_absent(&bytes, &payload);
 }

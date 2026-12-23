@@ -1,5 +1,5 @@
-//! The command line of RB-1 to RB-5: `--listen <socket-addr> [--log-dir <path>]`,
-//! `--help`, or `--version`.
+//! The command line of RB-1 to RB-5: `--listen <socket-addr> [--log-dir <path>]
+//! [--status <socket-addr>]`, `--help`, or `--version`.
 
 use crate::error::RelayError;
 use clap::{Parser, error::ErrorKind};
@@ -23,6 +23,8 @@ pub(crate) struct ServeArgs {
     pub(crate) listen: SocketAddr,
     /// Explicit log directory (RB-3); `None` writes JSON lines to stdout (RB-4).
     pub(crate) log_dir: Option<PathBuf>,
+    /// TCP address of the status page; `None` opens no HTTP port (RB-24).
+    pub(crate) status: Option<SocketAddr>,
 }
 
 /// The raw grammar. No config file, no data dir, and no environment variable (RB-5).
@@ -39,6 +41,9 @@ struct Cli {
     /// Log directory (RB-3); writes JSON lines to stdout when omitted (RB-4).
     #[arg(long, value_name = "path")]
     log_dir: Option<PathBuf>,
+    /// IP-literal TCP address of the public status page (RB-24); no page when omitted.
+    #[arg(long, value_name = "socket-addr")]
+    status: Option<SocketAddr>,
 }
 
 /// Parses the process arguments, program name first. Every grammar or value error is
@@ -59,6 +64,9 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocati
     if cli.listen.port() == 0 {
         return Err(RelayError::usage("--listen must use a nonzero port"));
     }
+    if cli.status.is_some_and(|status| status.port() == 0) {
+        return Err(RelayError::usage("--status must use a nonzero port"));
+    }
     if cli
         .log_dir
         .as_ref()
@@ -69,6 +77,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocati
     Ok(Invocation::Serve(ServeArgs {
         listen: cli.listen,
         log_dir: cli.log_dir,
+        status: cli.status,
     }))
 }
 
@@ -97,12 +106,14 @@ mod tests {
         let want = Invocation::Serve(ServeArgs {
             listen: "127.0.0.1:7000".parse().unwrap(),
             log_dir: Some(PathBuf::from("/tmp/x")),
+            status: None,
         });
         assert_eq!(got, Ok(want), "case=listen_and_log_dir");
-        let got = parse_strs(&["--listen", "[::1]:7000"]);
+        let got = parse_strs(&["--listen", "[::1]:7000", "--status", "0.0.0.0:7001"]);
         let want = Invocation::Serve(ServeArgs {
             listen: "[::1]:7000".parse().unwrap(),
             log_dir: None,
+            status: Some("0.0.0.0:7001".parse().unwrap()),
         });
         assert_eq!(got, Ok(want), "case=ipv6_without_log_dir");
     }
@@ -128,6 +139,10 @@ mod tests {
             ("rb_1_dns_name", &["--listen", "localhost:7000"]),
             ("rb_1_no_port", &["--listen", "127.0.0.1"]),
             ("rb_1_zero_port", &["--listen", "127.0.0.1:0"]),
+            (
+                "status_zero_port",
+                &["--listen", "127.0.0.1:7000", "--status", "127.0.0.1:0"],
+            ),
             (
                 "empty_log_dir",
                 &["--listen", "127.0.0.1:7000", "--log-dir", ""],

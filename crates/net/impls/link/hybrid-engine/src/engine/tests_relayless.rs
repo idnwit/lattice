@@ -1,11 +1,13 @@
-//! An engine built without a relay endpoint: PAIR-39 of
-//! `docs/specs/core/07-pairing-config.md`, so CX-62 registration never runs.
+//! An engine built without a relay of its own: PAIR-39 of
+//! `docs/specs/core/07-pairing-config.md`, so CX-62 registration never runs,
+//! while relayed chains still work (CX-72).
 
 use super::state::*;
 use crate::{HybridInput, HybridOutput};
 use lattice_identity::NodeKey;
-use lattice_link_contract::{Chain, PeerState};
+use lattice_link_contract::{Chain, NodeId, PeerState};
 use lattice_link_crypto::Entropy;
+use lattice_relay_proto::{RelayFrame, worker_tag};
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -55,23 +57,33 @@ fn pump(
 }
 
 #[test]
-fn an_engine_without_relay_never_registers() {
+fn an_engine_without_relay_dials_through_a_relay_and_never_registers() {
     let mut engine = relayless(1);
-    let relay_peer = NodeKey::from_seed([2; 32]).node_id();
-    engine.pin(Duration::ZERO, relay_peer).expect("pin");
+    let peer = NodeKey::from_seed([2; 32]).node_id();
+    engine.pin(Duration::ZERO, peer).expect("pin");
     engine
-        .add_chains(Duration::ZERO, relay_peer, &[Chain::relayed(addr(7_500))])
+        .add_chains(Duration::ZERO, peer, &[Chain::relayed(addr(7_500))])
         .expect("relayed chain");
+    let mut sent = 0;
     for step in 0..40_u64 {
         engine.handle(HybridInput::Timer {
             now: Duration::from_millis(step * 250),
         });
         while let Some(output) = engine.poll_output() {
             if let HybridOutput::Transmit(transmit) = output {
-                panic!("case=no_transmit step={step} to={}", transmit.to());
+                assert_eq!(transmit.to(), addr(7_500), "case=step={step}");
+                assert!(
+                    matches!(
+                        RelayFrame::<NodeId>::decode(transmit.bytes()),
+                        Ok(RelayFrame::ByWorker { tag, .. }) if tag == worker_tag(peer.as_ref())
+                    ),
+                    "case=only_by_worker step={step}"
+                );
+                sent += 1;
             }
         }
     }
+    assert!(sent > 5, "case=cx_81_keeps_trying sent={sent}");
 }
 
 #[test]

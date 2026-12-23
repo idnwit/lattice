@@ -29,13 +29,13 @@ use std::time::{Duration, Instant};
 
 mod common;
 
-use common::accept_all_proofs;
+use common::{accept_all_proofs, fixed_mac};
 
 type Link = LinkHybrid<LoopbackIo>;
 type Quic = ReliableQuic<Link>;
 type Verifier = fn(&NodeId, &[u8; 32], &[u8; 64]) -> VerifyDecision;
-type NonceFill = Box<dyn FnMut(&mut [u8; 32])>;
-type TestServer = RelayServer<LoopbackIo, NodeId, Verifier, NonceFill>;
+type Mac = fn(&[u8]) -> [u8; 32];
+type TestServer = RelayServer<LoopbackIo, NodeId, Verifier, Mac>;
 
 const STEP: Duration = Duration::from_millis(100);
 
@@ -90,18 +90,12 @@ fn quic(
 }
 
 fn relay_server(network: &mut LoopbackNetwork, relay: SocketAddr) -> TestServer {
-    let mut fill = 0u64;
-    let nonce_fill = move |out: &mut [u8; 32]| {
-        fill = fill.wrapping_add(1);
-        out.fill(0);
-        out[..8].copy_from_slice(&fill.to_be_bytes());
-    };
     RelayServer::new(
         network.bind(relay, 64),
-        RelayServerEngine::with_verifier(
+        RelayServerEngine::new(
             RelayServerConfig::default(),
             accept_all_proofs as Verifier,
-            Box::new(nonce_fill),
+            fixed_mac as Mac,
         ),
     )
 }

@@ -1,325 +1,200 @@
-mod coding;
+//! The four relay datagrams: exact shapes, one type byte, payload to the end.
+
+mod address;
 #[cfg(test)]
 mod tests;
 
-use crate::types::{RELAY_NONCE_BYTES, RELAY_SIGNATURE_BYTES, RelayPeerId};
-use bytes::Bytes;
-use coding::{
-    decode_endpoint, decode_exact, decode_final_bytes, decode_len_bytes, decode_peer, decode_u32,
-    exact, push_endpoint, push_len_bytes,
+use crate::types::{
+    RELAY_NONCE_BYTES, RELAY_SIGNATURE_BYTES, RELAY_TAG_BYTES, RelayPeerId, WorkerTag,
 };
+use bytes::Bytes;
 use std::net::SocketAddr;
 
-const CONNECT_HELLO: u8 = 0x01;
-const CONNECT_CHALLENGE: u8 = 0x02;
-const CONNECT_PROOF: u8 = 0x03;
-const CONNECT_ACCEPT: u8 = 0x04;
-const CONNECT_REJECT: u8 = 0x05;
-const DISCOVER: u8 = 0x06;
-const DISCOVERY: u8 = 0x07;
-const FORWARD: u8 = 0x08;
-const DELIVER: u8 = 0x09;
-const REFRESH: u8 = 0x0A;
-const FOUND: u8 = 1;
-const NOT_FOUND: u8 = 0;
-const IPV4: u8 = 4;
-const IPV6: u8 = 6;
+// The type bytes avoid both connectivity control tags (0x00 to 0x03) and the
+// payload bit 0x40, so one socket can tell relay datagrams from peer datagrams.
+const TYPE_REGISTER: u8 = 0x30;
+const TYPE_CHALLENGE: u8 = 0x31;
+const TYPE_BY_WORKER: u8 = 0x32;
+const TYPE_BY_CLIENT: u8 = 0x33;
+/// Canonical `peer_id` length on the wire (CX-11).
+const PEER_BYTES: usize = 32;
 
-/// Why a relay rejected a connect proof.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConnectRejectReason {
-    /// The challenge is unknown, expired, already consumed, or the signature
-    /// failed verification (CX-50). One class on purpose: distinct answers
-    /// would leak which challenges are live.
-    InvalidProof,
-    /// The bounded registration table has no room for a new registration.
-    NoCapacity,
+/// Whether `first` is the type byte of a relay datagram.
+#[must_use]
+pub const fn is_relay_datagram(first: u8) -> bool {
+    matches!(first, TYPE_REGISTER..=TYPE_BY_CLIENT)
 }
 
-/// Discovery outcome for a target peer on one relay connection.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DiscoveryResult {
-    /// The target is live and reachable through this connection-scoped id.
-    Found {
-        /// Connection-scoped destination id.
-        conn_id: u32,
-    },
-    /// The target has no live registration known to the relay.
-    NotFound,
-}
-
-/// Relay wire decode errors.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum RelayWireError {
-    /// The frame is too short, truncated, or has trailing bytes.
-    #[error("malformed relay frame")]
-    Malformed,
-    /// The frame type is unknown.
-    #[error("unknown relay frame type")]
-    UnknownType,
-    /// The peer identity bytes are invalid for the selected peer type.
-    #[error("invalid relay peer identity")]
-    InvalidPeer,
-}
-
-impl RelayWireError {
-    /// Stable machine-readable error code.
-    #[must_use]
-    pub const fn code(&self) -> &'static str {
-        match self {
-            Self::Malformed => "relay_wire.malformed",
-            Self::UnknownType => "relay_wire.unknown_type",
-            Self::InvalidPeer => "relay_wire.invalid_peer",
-        }
-    }
-}
-
-/// One relay-protocol datagram.
-///
-/// `ConnectHello`/`ConnectChallenge`/`ConnectProof` are the only
-/// identity-authenticating exchange. `Forward` and `Deliver` payload bytes are
-/// opaque and copied verbatim.
+/// One relay datagram.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RelayFrame<P> {
-    /// Connect-hello: a peer asks the relay for a connect challenge (CX-12).
-    ConnectHello {
-        /// Claimed peer identity. Nothing is authenticated yet.
+    /// Worker to relay: the signed registration.
+    Register {
+        /// Claimed worker identity.
         peer: P,
-    },
-    /// The relay's fresh random single-use challenge nonce.
-    ConnectChallenge {
-        /// Exactly 32 bytes (`RELAY_NONCE_BYTES`).
+        /// Nonce the signature covers.
         nonce: [u8; RELAY_NONCE_BYTES],
-    },
-    /// Connect proof: the challenge nonce plus its ed25519 signature (CX-12).
-    ConnectProof {
-        /// Claimed peer identity.
-        peer: P,
-        /// The exact challenge nonce bytes echoed back.
-        nonce: [u8; RELAY_NONCE_BYTES],
-        /// Exactly 64 bytes (`RELAY_SIGNATURE_BYTES`) over the CX-12 preimage.
+        /// Signature over the domain string and the nonce.
         signature: [u8; RELAY_SIGNATURE_BYTES],
     },
-    /// Connect accepted; the id and observed endpoint are scoped to this relay connection.
-    ConnectAccept {
-        /// Relay-assigned live registration id.
-        conn_id: u32,
-        /// Sender endpoint observed by the relay.
+    /// Relay to worker: the current nonce and the observed address.
+    Challenge {
+        /// Nonce valid for the observed address.
+        nonce: [u8; RELAY_NONCE_BYTES],
+        /// Source address of the answered register.
         observed: SocketAddr,
     },
-    /// Connect rejected before any registration was installed.
-    ConnectReject {
-        /// Rejection class.
-        reason: ConnectRejectReason,
-    },
-    /// Ask whether `target` has a live registration.
-    Discover {
-        /// Target peer identity.
-        target: P,
-    },
-    /// Discovery reply, echoing the target to correlate datagrams.
-    Discovery {
-        /// Target peer identity from the request.
-        target: P,
-        /// Connection-scoped discovery result.
-        result: DiscoveryResult,
-    },
-    /// Forward request by destination connection id.
-    Forward {
-        /// Destination connection-scoped id.
-        dest_conn_id: u32,
-        /// Opaque payload bytes.
+    /// Between a client and the relay: the worker is named by its tag.
+    ByWorker {
+        /// Worker tag.
+        tag: WorkerTag,
+        /// Opaque payload.
         payload: Bytes,
     },
-    /// Delivery toward a receiver, annotated with the source connection id.
-    Deliver {
-        /// Source connection-scoped id.
-        source_conn_id: u32,
-        /// Opaque payload bytes copied verbatim.
+    /// Between the relay and a worker: the client is named by its address.
+    ByClient {
+        /// Client address.
+        client: SocketAddr,
+        /// Opaque payload.
         payload: Bytes,
-    },
-    /// Lightweight registration refresh that keeps `conn_id` stable.
-    Refresh {
-        /// Registration id being refreshed.
-        conn_id: u32,
     },
 }
 
 impl<P: RelayPeerId> RelayFrame<P> {
-    /// Encodes the frame.
+    /// Encodes the datagram.
     #[must_use]
     pub fn encode(&self) -> Bytes {
         let mut out = Vec::new();
         match self {
-            Self::ConnectHello { peer } => {
-                out.push(CONNECT_HELLO);
-                push_len_bytes(&mut out, peer.as_ref());
-            }
-            Self::ConnectChallenge { nonce } => {
-                out.push(CONNECT_CHALLENGE);
-                out.extend_from_slice(nonce);
-            }
-            Self::ConnectProof {
+            Self::Register {
                 peer,
                 nonce,
                 signature,
             } => {
-                out.push(CONNECT_PROOF);
-                push_len_bytes(&mut out, peer.as_ref());
+                out.push(TYPE_REGISTER);
+                out.extend_from_slice(peer.as_ref());
                 out.extend_from_slice(nonce);
                 out.extend_from_slice(signature);
             }
-            Self::ConnectAccept { conn_id, observed } => {
-                out.push(CONNECT_ACCEPT);
-                out.extend_from_slice(&conn_id.to_be_bytes());
-                push_endpoint(&mut out, *observed);
+            Self::Challenge { nonce, observed } => {
+                out.push(TYPE_CHALLENGE);
+                out.extend_from_slice(nonce);
+                address::put(&mut out, *observed);
             }
-            Self::ConnectReject { reason } => {
-                out.push(CONNECT_REJECT);
-                out.push(match reason {
-                    ConnectRejectReason::InvalidProof => 1,
-                    ConnectRejectReason::NoCapacity => 2,
-                });
+            Self::ByWorker { tag, payload } => {
+                out.push(TYPE_BY_WORKER);
+                out.extend_from_slice(tag);
+                out.extend_from_slice(payload);
             }
-            Self::Discover { target } => {
-                out.push(DISCOVER);
-                push_len_bytes(&mut out, target.as_ref());
-            }
-            Self::Discovery { target, result } => encode_discovery(&mut out, target, *result),
-            Self::Forward {
-                dest_conn_id,
-                payload,
-            } => encode_conn_payload(&mut out, FORWARD, *dest_conn_id, payload),
-            Self::Deliver {
-                source_conn_id,
-                payload,
-            } => encode_conn_payload(&mut out, DELIVER, *source_conn_id, payload),
-            Self::Refresh { conn_id } => {
-                out.push(REFRESH);
-                out.extend_from_slice(&conn_id.to_be_bytes());
+            Self::ByClient { client, payload } => {
+                out.push(TYPE_BY_CLIENT);
+                address::put(&mut out, *client);
+                out.extend_from_slice(payload);
             }
         }
         Bytes::from(out)
     }
 
-    /// Decodes one frame. Unknown trailing bytes are rejected.
+    /// Decodes one datagram.
+    ///
+    /// # Errors
+    ///
+    /// [`RelayWireError`] for an unknown type, a wrong length, or a bad field.
     pub fn decode(bytes: &[u8]) -> Result<Self, RelayWireError> {
-        let Some((kind, rest)) = bytes.split_first() else {
-            return Err(RelayWireError::Malformed);
-        };
-        match *kind {
-            CONNECT_HELLO => {
-                let (peer, rest) = decode_peer(rest)?;
-                exact(rest)?;
-                Ok(Self::ConnectHello { peer })
-            }
-            CONNECT_CHALLENGE => {
-                let (nonce, rest) = decode_exact::<RELAY_NONCE_BYTES>(rest)?;
-                exact(rest)?;
-                Ok(Self::ConnectChallenge { nonce })
-            }
-            CONNECT_PROOF => decode_connect_proof(rest),
-            CONNECT_ACCEPT => decode_connect_accept(rest),
-            CONNECT_REJECT => decode_connect_reject(rest),
-            DISCOVER => {
-                let (target, rest) = decode_peer(rest)?;
-                exact(rest)?;
-                Ok(Self::Discover { target })
-            }
-            DISCOVERY => decode_discovery(rest),
-            FORWARD => {
-                let (dest_conn_id, rest) = decode_u32(rest)?;
-                let payload = decode_final_bytes(rest)?;
-                Ok(Self::Forward {
-                    dest_conn_id,
-                    payload,
+        let (&kind, rest) = bytes.split_first().ok_or(RelayWireError::Empty)?;
+        match kind {
+            TYPE_REGISTER => Self::decode_register(rest),
+            TYPE_CHALLENGE => Self::decode_challenge(rest),
+            TYPE_BY_WORKER => {
+                let (tag, payload) = take::<RELAY_TAG_BYTES>(rest)?;
+                Ok(Self::ByWorker {
+                    tag: *tag,
+                    payload: Bytes::copy_from_slice(payload),
                 })
             }
-            DELIVER => {
-                let (source_conn_id, rest) = decode_u32(rest)?;
-                let payload = decode_final_bytes(rest)?;
-                Ok(Self::Deliver {
-                    source_conn_id,
-                    payload,
+            TYPE_BY_CLIENT => {
+                let (client, payload) = address::take(rest)?;
+                Ok(Self::ByClient {
+                    client,
+                    payload: Bytes::copy_from_slice(payload),
                 })
-            }
-            REFRESH => {
-                let (conn_id, rest) = decode_u32(rest)?;
-                exact(rest)?;
-                Ok(Self::Refresh { conn_id })
             }
             _ => Err(RelayWireError::UnknownType),
         }
     }
-}
 
-fn encode_discovery<P: RelayPeerId>(out: &mut Vec<u8>, target: &P, result: DiscoveryResult) {
-    out.push(DISCOVERY);
-    push_len_bytes(out, target.as_ref());
-    match result {
-        DiscoveryResult::Found { conn_id } => {
-            out.push(FOUND);
-            out.extend_from_slice(&conn_id.to_be_bytes());
-        }
-        DiscoveryResult::NotFound => out.push(NOT_FOUND),
+    fn decode_register(rest: &[u8]) -> Result<Self, RelayWireError> {
+        let (peer, rest) = take::<PEER_BYTES>(rest)?;
+        let (nonce, rest) = take::<RELAY_NONCE_BYTES>(rest)?;
+        let (signature, rest) = take::<RELAY_SIGNATURE_BYTES>(rest)?;
+        end(rest)?;
+        let peer = P::try_from(peer.as_slice()).map_err(|_| RelayWireError::BadPeer)?;
+        Ok(Self::Register {
+            peer,
+            nonce: *nonce,
+            signature: *signature,
+        })
+    }
+
+    fn decode_challenge(rest: &[u8]) -> Result<Self, RelayWireError> {
+        let (nonce, rest) = take::<RELAY_NONCE_BYTES>(rest)?;
+        let (observed, rest) = address::take(rest)?;
+        end(rest)?;
+        Ok(Self::Challenge {
+            nonce: *nonce,
+            observed,
+        })
     }
 }
 
-fn encode_conn_payload(out: &mut Vec<u8>, kind: u8, conn_id: u32, payload: &[u8]) {
-    out.push(kind);
-    out.extend_from_slice(&conn_id.to_be_bytes());
-    push_len_bytes(out, payload);
+fn take<const N: usize>(bytes: &[u8]) -> Result<(&[u8; N], &[u8]), RelayWireError> {
+    bytes
+        .split_first_chunk::<N>()
+        .ok_or(RelayWireError::Truncated)
 }
 
-fn decode_connect_proof<P: RelayPeerId>(bytes: &[u8]) -> Result<RelayFrame<P>, RelayWireError> {
-    let (peer_bytes, rest) = decode_len_bytes(bytes)?;
-    let peer = P::try_from(peer_bytes).map_err(|_| RelayWireError::InvalidPeer)?;
-    let (nonce, rest) = decode_exact::<RELAY_NONCE_BYTES>(rest)?;
-    let (signature, rest) = decode_exact::<RELAY_SIGNATURE_BYTES>(rest)?;
-    exact(rest)?;
-    Ok(RelayFrame::ConnectProof {
-        peer,
-        nonce,
-        signature,
-    })
+const fn end(rest: &[u8]) -> Result<(), RelayWireError> {
+    if rest.is_empty() {
+        Ok(())
+    } else {
+        Err(RelayWireError::TrailingBytes)
+    }
 }
 
-fn decode_connect_accept<P>(bytes: &[u8]) -> Result<RelayFrame<P>, RelayWireError> {
-    let (conn_id, rest) = decode_u32(bytes)?;
-    let (observed, rest) = decode_endpoint(rest)?;
-    exact(rest)?;
-    Ok(RelayFrame::ConnectAccept { conn_id, observed })
+/// Why a datagram is not a relay frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum RelayWireError {
+    /// No bytes.
+    #[error("empty relay datagram")]
+    Empty,
+    /// Unknown type byte.
+    #[error("unknown relay message type")]
+    UnknownType,
+    /// A field is cut off.
+    #[error("truncated relay datagram")]
+    Truncated,
+    /// Bytes follow an exact-length message.
+    #[error("trailing bytes after a relay message")]
+    TrailingBytes,
+    /// Unknown address family byte.
+    #[error("unknown address family")]
+    BadAddress,
+    /// The peer bytes are not a peer identity.
+    #[error("invalid peer identity")]
+    BadPeer,
 }
 
-fn decode_connect_reject<P>(bytes: &[u8]) -> Result<RelayFrame<P>, RelayWireError> {
-    let Some((reason, rest)) = bytes.split_first() else {
-        return Err(RelayWireError::Malformed);
-    };
-    exact(rest)?;
-    let reason = match *reason {
-        1 => ConnectRejectReason::InvalidProof,
-        2 => ConnectRejectReason::NoCapacity,
-        _ => return Err(RelayWireError::Malformed),
-    };
-    Ok(RelayFrame::ConnectReject { reason })
-}
-
-fn decode_discovery<P: RelayPeerId>(bytes: &[u8]) -> Result<RelayFrame<P>, RelayWireError> {
-    let (target, rest) = decode_peer(bytes)?;
-    let Some((tag, rest)) = rest.split_first() else {
-        return Err(RelayWireError::Malformed);
-    };
-    let result = match *tag {
-        FOUND => {
-            let (conn_id, rest) = decode_u32(rest)?;
-            exact(rest)?;
-            DiscoveryResult::Found { conn_id }
+impl RelayWireError {
+    /// Stable machine-readable class.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::Empty => "relay.wire.empty",
+            Self::UnknownType => "relay.wire.unknown_type",
+            Self::Truncated => "relay.wire.truncated",
+            Self::TrailingBytes => "relay.wire.trailing_bytes",
+            Self::BadAddress => "relay.wire.bad_address",
+            Self::BadPeer => "relay.wire.bad_peer",
         }
-        NOT_FOUND => {
-            exact(rest)?;
-            DiscoveryResult::NotFound
-        }
-        _ => return Err(RelayWireError::Malformed),
-    };
-    Ok(RelayFrame::Discovery { target, result })
+    }
 }

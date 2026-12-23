@@ -30,7 +30,14 @@ fn global_data_dir_must_precede_subcommand() {
         Some(PathBuf::from("/tmp/x")),
         "case=exact_dir"
     );
-    assert_eq!(parsed.command, Command::Pair, "case=pair");
+    assert_eq!(
+        parsed.command,
+        Command::Pair { no_invite: false },
+        "case=pair"
+    );
+    let parsed = parse_cmd(&["pair", "--no-invite"]);
+    assert_eq!(parsed.command, Command::Pair { no_invite: true });
+    parse(&strings(&["pair", "--no-invite", "add", "{}"])).expect_err("case=both");
     let error = parse(&strings(&["pair", "--data-dir", "/tmp/x"])).expect_err("late global");
     assert_eq!(error.code(), "cli.usage", "case=late_global");
 }

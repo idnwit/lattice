@@ -16,3 +16,8 @@ pub(crate) fn accept_all_proofs<P>(
 ) -> VerifyDecision {
     VerifyDecision::Accept
 }
+
+/// Test-only nonce MAC: one constant nonce, no secrecy.
+pub(crate) fn fixed_mac(_data: &[u8]) -> [u8; RELAY_NONCE_BYTES] {
+    [9; RELAY_NONCE_BYTES]
+}

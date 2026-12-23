@@ -72,8 +72,11 @@ where
     .detach();
     let uplinks = host.update(cx, |host, _| host.initial_uplinks());
     for uplink in uplinks {
-        uplink::follow(&host, uplink, cx);
+        let peer = uplink.peer;
+        let followers = uplink::follow(&host, uplink, cx);
+        host.update(cx, |host, _| host.keep_followers(peer, followers));
     }
+    follow_pins(&host, cx);
     let quitting = host.clone();
     cx.on_app_quit(move |cx| {
         tracing::info!("deck stopping");
@@ -82,6 +85,28 @@ where
     })
     .detach();
     host
+}
+
+/// Applies every change of the pending pins until the node stops.
+fn follow_pins<C>(host: &Entity<DeckHost<C>>, cx: &mut App)
+where
+    C: ReliableConn + Clone + Sync + 'static,
+    C::Send: 'static,
+{
+    let Some(mut states) = host.update(cx, |host, _| host.io.pin_states()) else {
+        return;
+    };
+    let host = host.clone();
+    cx.spawn(async move |cx| {
+        loop {
+            let current = states.borrow_and_update().clone();
+            host.update(cx, |host, cx| host.set_pin_states(&current, cx));
+            if states.changed().await.is_err() {
+                return;
+            }
+        }
+    })
+    .detach();
 }
 
 /// Builds the `DeckView` over `host` and registers it as the frame target.

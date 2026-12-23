@@ -20,7 +20,7 @@ It asks what you want, shows a plan, and does the rest: download, services, app 
 | You want to | Choose | Then |
 |---|---|---|
 | Try it on one Linux computer | Everything | Open Lattice from your app menu |
-| Work on a server from your laptop | Worker on the server, deck on the laptop | Copy the pairing text between them, as the script says |
+| Work on a server from your laptop | Worker on the server, deck on the laptop | Run `lattice pair` on the server and paste what it prints into Add worker |
 | Reach a machine behind a router | Also a relay, on a machine with a public address | Give its address when the script asks |
 
 Run the same command again to update. Running terminals are kept, unless you agree to end them.
@@ -36,10 +36,10 @@ Run the same command again to update. Running terminals are kept, unless you agr
 On a machine with a public address, with UDP port 7000 open:
 
 ```sh
-docker run -d --name lattice-relay --restart unless-stopped -p 7000:7000/udp ghcr.io/idnwit/lattice-relay:dev
+docker run -d --name lattice-relay --restart unless-stopped -p 7000:7000/udp -p 7001:7001 ghcr.io/idnwit/lattice-relay:dev
 ```
 
-When the install script asks for the relay on your other machines, answer `udp://<public address>:7000`. The relay keeps nothing on disk and cannot read your sessions. To update, run `docker pull` on the image, then `docker rm -f lattice-relay` and the command above.
+When the install script asks for the relay on your other machines, answer `udp://<public address>:7000`. Open `http://<public address>:7001` to see the connected workers. Everyone who can reach that port sees their ids and addresses, so leave out `-p 7001:7001` to keep the page closed. The relay keeps nothing on disk and cannot read your sessions. To update, run `docker pull` on the image, then `docker rm -f lattice-relay` and the command above.
 
 <details>
 <summary>Without questions, more options, and uninstall</summary>

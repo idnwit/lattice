@@ -11,7 +11,7 @@ use lattice_deck_model::{AddWorkerFrame, ChromeInput, ShellInput};
 
 use super::DeckView;
 use crate::render::add_worker::{
-    CLOSE_SCOPE, COPY_SCOPE, DONE_SCOPE, OVERLAY_SCOPE, PASTE_SCOPE, SUBMIT_SCOPE,
+    CLOSE_SCOPE, COPY_SCOPE, OVERLAY_SCOPE, PASTE_SCOPE, SUBMIT_SCOPE,
 };
 use crate::render::chrome::ADD_WORKER_OPEN_SCOPE;
 use crate::view::draft::{DraftEdit, edit_draft};
@@ -21,10 +21,8 @@ use crate::view::draft::{DraftEdit, edit_draft};
 pub(super) enum AddWorkerView {
     /// No add-worker surface is shown.
     Closed,
-    /// The paste dialog is shown, with its in-flight submission flag.
-    Dialog { pending: bool },
-    /// The result surface is shown.
-    Result,
+    /// The dialog is shown, with its in-flight attempt flag.
+    Dialog { connecting: bool },
 }
 
 impl AddWorkerView {
@@ -33,9 +31,8 @@ impl AddWorkerView {
         match frame {
             AddWorkerFrame::Closed => Self::Closed,
             AddWorkerFrame::Dialog(dialog) => Self::Dialog {
-                pending: dialog.pending(),
+                connecting: dialog.connecting(),
             },
-            AddWorkerFrame::Result(_) => Self::Result,
         }
     }
 }
@@ -66,20 +63,14 @@ impl DeckView {
                 self.capture_return_focus(window);
                 self.focus_scope(PASTE_SCOPE, window, cx);
             }
-            (AddWorkerView::Closed, AddWorkerView::Result) => {
-                self.capture_return_focus(window);
-                self.focus_scope(COPY_SCOPE, window, cx);
-            }
-            (AddWorkerView::Dialog { pending: false }, AddWorkerView::Dialog { pending: true }) => {
+            // `Connect` and `Copy` are not where the user waits.
+            (
+                AddWorkerView::Dialog { connecting: false },
+                AddWorkerView::Dialog { connecting: true },
+            ) => {
                 if self.inputs.focused_scope(window).as_deref() == Some(SUBMIT_SCOPE) {
                     self.focus_scope(PASTE_SCOPE, window, cx);
                 }
-            }
-            (AddWorkerView::Dialog { .. }, AddWorkerView::Result) => {
-                self.focus_scope(COPY_SCOPE, window, cx);
-            }
-            (AddWorkerView::Result, AddWorkerView::Dialog { .. }) => {
-                self.focus_scope(PASTE_SCOPE, window, cx);
             }
             (_, AddWorkerView::Closed) => self.restore_return_focus(window, cx),
             _ => {}
@@ -112,13 +103,13 @@ impl DeckView {
     }
 
     /// Submits the current add-worker paste draft to the host, exactly like
-    /// an enter in the field; the `Add` button uses it.
+    /// an enter in the field; the `Connect` button uses it.
     ///
     /// Routing acceptance is not validation success: host-reported errors keep
     /// the dialog open, so the draft stays until the rendered surface changes
     /// and `Inputs::retain_seen` drops it.
     pub(crate) fn submit_add_worker(&mut self, scope: &str, cx: &mut Context<Self>) {
-        if self.add_worker_pending() {
+        if self.add_worker_connecting() || !self.inputs.has_pair_info() {
             return;
         }
         let submit = ShellInput::Chrome(ChromeInput::SubmitAddWorkerPayload {
@@ -127,10 +118,10 @@ impl DeckView {
         let _delivery = self.emit(submit, cx);
     }
 
-    fn add_worker_pending(&self) -> bool {
+    fn add_worker_connecting(&self) -> bool {
         matches!(
             self.frame.add_worker(),
-            AddWorkerFrame::Dialog(dialog) if dialog.pending()
+            AddWorkerFrame::Dialog(dialog) if dialog.connecting()
         )
     }
 
@@ -150,10 +141,15 @@ impl DeckView {
             cx.stop_propagation();
             return;
         }
+        // The field is disabled while connecting (AW-19).
+        if self.add_worker_connecting() {
+            return;
+        }
         if is_paste_chord(&event.keystroke) {
             if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                let draft = self.inputs.drafts.entry(scope.to_owned()).or_default();
-                draft.push_str(&text);
+                // Pair info is one whole and works once, so a paste after a
+                // failure replaces the old one (AW-28).
+                self.inputs.drafts.insert(scope.to_owned(), text);
                 cx.notify();
             }
             cx.stop_propagation();
@@ -290,18 +286,15 @@ impl DeckView {
     }
 
     fn add_worker_tab_scopes(&self) -> Vec<&'static str> {
-        match self.frame.add_worker() {
-            AddWorkerFrame::Closed => Vec::new(),
-            AddWorkerFrame::Dialog(dialog) => {
-                let mut scopes = vec![PASTE_SCOPE];
-                if !dialog.pending() {
-                    scopes.push(SUBMIT_SCOPE);
-                }
-                scopes.push(CLOSE_SCOPE);
-                scopes
-            }
-            AddWorkerFrame::Result(_) => vec![COPY_SCOPE, DONE_SCOPE, CLOSE_SCOPE],
+        let AddWorkerFrame::Dialog(dialog) = self.frame.add_worker() else {
+            return Vec::new();
+        };
+        // The order the dialog shows them in.
+        let mut scopes = vec![CLOSE_SCOPE, COPY_SCOPE, PASTE_SCOPE];
+        if !dialog.connecting() && self.inputs.has_pair_info() {
+            scopes.push(SUBMIT_SCOPE);
         }
+        scopes
     }
 }
 
@@ -309,7 +302,7 @@ impl DeckView {
 fn is_modal_scope(scope: &str) -> bool {
     matches!(
         scope,
-        PASTE_SCOPE | OVERLAY_SCOPE | SUBMIT_SCOPE | CLOSE_SCOPE | COPY_SCOPE | DONE_SCOPE
+        PASTE_SCOPE | OVERLAY_SCOPE | SUBMIT_SCOPE | CLOSE_SCOPE | COPY_SCOPE
     )
 }
 

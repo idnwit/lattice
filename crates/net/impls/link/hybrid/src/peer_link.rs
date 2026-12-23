@@ -75,6 +75,13 @@ where
             LinkInput::LocalAddrs(addrs) => {
                 self.engine_mut().handle(HybridInput::LocalAddrs(addrs))
             }
+            LinkInput::Invite(secret) => self
+                .engine_mut()
+                .handle(HybridInput::Invite { now, secret }),
+            LinkInput::PairWith { peer, proof } => {
+                self.engine_mut()
+                    .handle(HybridInput::PairWith { now, peer, proof });
+            }
         }
         self.pump_reporting();
     }

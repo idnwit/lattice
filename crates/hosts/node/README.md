@@ -22,7 +22,7 @@ node.shutdown()?;
 # }
 ```
 
-Startup requires an existing valid `config.toml` in the data directory. The identity key follows pairing first-use creation rules. Startup pins and configured peer chains are installed before the transport owner thread starts. The runtime never reloads the file. PAIR-52 is the single live configuration exception. After pairing validates and atomically persists a pin, `NodeHandle::live_pin` installs exactly that pin and chain set. No restart is needed.
+Startup requires an existing valid `config.toml` in the data directory. The identity key follows pairing first-use creation rules. Startup pins and configured peer chains are installed before the transport owner thread starts. The runtime never reloads the file. PAIR-52 is the single live configuration exception: an added, replaced, or dropped pin. `NodeHandle::live_pin` installs exactly one pin and chain set; a product node goes through the pairing service below, which also persists it. No restart is needed.
 
 ## Interface
 
@@ -41,6 +41,51 @@ Startup requires an existing valid `config.toml` in the data directory. The iden
 - `NodeHandle::link_error_count` returns the monotonic count of link error reports observed by the owner.
 - `NodeHandle::owner_wakeups` returns the monotonic count of owner-loop wakeups (LD-13).
 - `NodeHandle::shutdown` gracefully closes QUIC, stops the owner loop, and joins its thread.
+
+## Restart-free pairing
+
+`latticed` and the deck call `NodeHandle::start_pairing` once, right after start. The development `lattice node run` does not.
+
+```rust,no_run
+use lattice_node::{DataDirLock, NodeOptions, NodeRuntime};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::Path;
+
+# fn example(data_dir: &Path, peer: lattice_pairing::PeerPin) -> Result<(), Box<dyn std::error::Error>> {
+let bind = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 9001);
+let lock = DataDirLock::acquire(data_dir)?;
+let mut node = NodeRuntime::start(&NodeOptions::configured(data_dir.into(), bind))?;
+let pairing = node.start_pairing(data_dir, lock)?;
+let mut states = pairing.states();
+pairing.add(peer)?;
+let _pending = states.borrow_and_update().clone();
+node.shutdown()?;
+# Ok(())
+# }
+```
+
+| Part | Owns |
+|---|---|
+| `pending` | the deadlines of pending pins, a pure state machine: time in, expired peers out (`PAIR_CONNECT_TTL`, 60 s) |
+| `PinBook` | the pins added to a running node and the worker's invite (`PAIR_INVITE_TTL`, 300 s): install, save, and take back over a `PinInstaller` |
+| `PairingHandle` | clonable access to the one thread that owns the book: `add`, `cancel`, `open_invite`, `states` |
+| `ControlServer`, `ControlClient`, `DataDirLock` | the control socket `NODE_SOCKET` and the data dir lock (PAIR-75) |
+
+- A deck adds the pin parsed from an invite payload. Without a `secret` it is `pair.json` (PAIR-49). The deck sends the secret with its `[node] name`, else the host name (PAIR-80), in every handshake until the worker is saved.
+- A worker opens an invite with `open_invite`. The returned `OpenInvite` gives the payload and then one `InviteOutcome`: `Paired`, `Timeout`, `Replaced`, or `Failed`. Dropping it closes the invite.
+- A new pin lives in memory and in connectivity only. It is written to `config.toml`, atomically and without the secret, at the first authenticated QUIC connection with that peer. A node restart forgets it.
+- A deck attempt with a secret is saved only at the connection made after the worker answered that secret. So pairing again over a live connection closes it and connects once more.
+- An attempt expires, is cancelled, or fails with `config.io` when the write fails. A new peer is then unpinned and removed from connectivity, so its connections close (RL-7). A peer that was saved before keeps its old pin, and its old addresses are installed again.
+- `PairingHandle::states` watches `PinState::{Pending, Paired, Expired, Failed}` for a UI. `cancel` returns after the attempt ended: a state that still reads `Paired` was saved first; a cancelled one reads `Expired`.
+- The config is read again before the write, so a table another command wrote is kept.
+
+The socket is owner-only: it is bound inside a `0700` directory, set to `0600`, then renamed to `node.sock`. The lock file `node.lock` keeps a second process out as `node.in_use` and lets a crashed node's socket file be replaced. A data dir too long for `sockaddr_un` (107 bytes on Linux, 103 elsewhere) is addressed through `/proc/self/fd/<n>` on Linux; elsewhere it is `node.socket_path`. A request is a line `<verb> <length>` and then that many payload bytes, at most the pairing bound, within 5 seconds, with at most 8 clients at once. The client keeps its write side open, so its end of stream means "the client went away".
+
+| Request | Answer |
+|---|---|
+| `invite 0` on a worker | `ok <payload>`, then `paired <peer_id> <name>`, `replaced`, or `error <code>` |
+| `invite 0` on a deck | `error node.not_running` |
+| any other verb | `error node.unsupported` |
 
 ## Inbound accept
 
@@ -83,7 +128,7 @@ UDP, peer, stream, and fixture failures are contained to their operation or serv
 
 ## Pairing and addressing limits
 
-`NodeOptions::new` takes an explicit relay endpoint, as the development `--relay` does (DCLI-3). `NodeOptions::configured` reads the startup config's optional `[relay] addr` instead (PAIR-36, LD-4); without one the node runs `HybridEngine::without_relay`, registers nowhere (PAIR-39), and reaches peers over direct chains only. The endpoint's reachability is not validated at construction; direct paths can still be used when connectivity proves them.
+`NodeOptions::new` takes an explicit relay endpoint to register at, as the development `node run --relay` does (DCLI-3). `NodeOptions::through` never registers and dials every pinned peer through the given relay, as `node probe` does. `NodeOptions::configured` reads the startup config's optional `[relay] addr` instead (PAIR-36, LD-4); without one, and on a deck (PAIR-77), the node runs `HybridEngine::without_relay` and registers nowhere (PAIR-39). Relayed chains of pinned peers work either way (CX-72). The endpoint's reachability is not validated at construction; direct paths can still be used when connectivity proves them.
 
 Local `[node] chains` remain pairing advertisement payload data in this PoC. The runtime does not install them as local connectivity input, rewrite them, or validate them against `--bind`; callers must keep advertised chains operationally consistent with the socket or external address they intend peers to dial. Configured chains on pinned peers are installed as remote dialing evidence.
 
@@ -121,7 +166,7 @@ while let Some((_peer, mut conn)) = incoming.next().await {
 
 `Incoming` and `NodeConnIncoming` each keep their in-flight accept future inside the stream, so dropping a `next()` call loses no connection or stream. This matters most for `NodeConnIncoming`, whose accept reads the stream header after the transport accept. Single-consumer misuse fails with `NodeOpError::Taken`. `NodeIncoming` is `lattice_rpc::Incoming` over the QUIC streams.
 
-`Incoming` re-checks the owner's current pin set. That set contains startup pins and successfully applied live pins. Any other peer is closed as `Refused`. Connectivity already drops unpinned peers (CX-42), so this check is a second gate. Live pin replacement never removes a peer, so the set is additive at runtime.
+`Incoming` re-checks the owner's current pin set. That set contains startup pins and successfully applied live pins. Any other peer is closed as `Refused`. Connectivity already drops unpinned peers (CX-42), so this check is a second gate. Only a dropped pending pin removes a peer from the set. A deck that proves an invite's secret joins it before its connection is accepted.
 
 Dropping a stream refuses nothing. Connections and streams that are not taken stay inside the transport's bounds until shutdown or until the peer closes them; QUIC keepalives (RL-14) keep an idle connection open, so an idle peer does not end them.
 

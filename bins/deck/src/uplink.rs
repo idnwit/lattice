@@ -6,7 +6,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
 
-use gpui::{App, AsyncApp, Entity};
+use gpui::{App, AsyncApp, Entity, Task};
 use lattice_link_contract::NodeId;
 use lattice_node::StatusMap;
 use lattice_reliable_contract::ReliableConn;
@@ -39,19 +39,23 @@ pub(crate) struct Uplink<C> {
     pub(crate) status: watch::Receiver<StatusMap>,
 }
 
-/// Starts the connection and status followers of `host`.
-pub(crate) fn follow<C>(host: &Entity<DeckHost<C>>, uplink: Uplink<C>, cx: &mut App)
+/// Starts the connection and status followers of `host`; dropping the tasks
+/// stops them.
+pub(crate) fn follow<C>(
+    host: &Entity<DeckHost<C>>,
+    uplink: Uplink<C>,
+    cx: &mut App,
+) -> [Task<()>; 2]
 where
     C: ReliableConn + Clone + Sync + 'static,
     C::Send: 'static,
 {
     let Uplink { peer, dial, status } = uplink;
     let connected = host.clone();
-    cx.spawn(async move |cx| follow_connection(connected, peer, dial, cx).await)
-        .detach();
+    let connection = cx.spawn(async move |cx| follow_connection(connected, peer, dial, cx).await);
     let watched = host.clone();
-    cx.spawn(async move |cx| follow_status(watched, peer, status, cx).await)
-        .detach();
+    let status = cx.spawn(async move |cx| follow_status(watched, peer, status, cx).await);
+    [connection, status]
 }
 
 /// Dials, binds, and serves each worker connection until it closes, then

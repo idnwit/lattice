@@ -77,7 +77,7 @@ fn init(dir: &Path, role: &str, chains: &[String]) {
 
 fn pair_payload(dir: &Path) -> String {
     let mut args = data_args(dir);
-    args.push("pair".to_owned());
+    args.extend(strings(&["pair", "--no-invite"]));
     let output = ok(&args);
     assert!(output.stderr.is_empty(), "case=pair_stderr");
     String::from_utf8(output.stdout).expect("payload utf8")

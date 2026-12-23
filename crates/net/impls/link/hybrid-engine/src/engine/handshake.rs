@@ -1,20 +1,12 @@
 use super::state::*;
 use super::wire::*;
-use crate::HybridOutput;
 use crate::addrs::encode_chains;
 use crate::config::PING_INTERVAL;
 use crate::measure::DirectState;
-use lattice_link_contract::Transmit;
 use lattice_link_contract::{Chain, NodeId, PeerState};
 use lattice_link_crypto::{ControlRecord, Hello, allocate_session_index};
 use std::collections::BTreeSet;
 use std::time::Duration;
-
-enum RelayInitDrive {
-    Sent,
-    WaitingDiscovery,
-    FailedOver,
-}
 
 impl HybridEngine {
     pub(crate) fn prepare_initiation(
@@ -45,16 +37,10 @@ impl HybridEngine {
         {
             return None;
         }
-        let relay = self.relay_client.relay();
-        // Deterministic failover ordering: every initiation-viable chain of
-        // the effective set, external first then learned, deduplicated. An
-        // unproven direct chain is initiation-viable (CX-58); a relayed chain
-        // is viable only at the one configured relay endpoint.
-        let queue: Vec<Chain> = entry
-            .effective_chains()
-            .into_iter()
-            .filter(|chain| !chain.is_relayed() || chain.endpoint() == relay)
-            .collect();
+        // Deterministic failover ordering: the dial chains, external first
+        // then learned. An unproven direct chain is initiation-viable (CX-58),
+        // and so is a relayed chain at any relay (CX-72).
+        let queue = entry.dial_chains();
         let chain = queue.first().copied()?;
         let previous = entry.previous_index;
         self.next_hello_counter = self.next_hello_counter.wrapping_add(1);
@@ -64,15 +50,19 @@ impl HybridEngine {
             self.boot = draw.boot.max(1);
         }
         let index = allocate_session_index(draw.session_candidate, previous);
-        Some((
-            queue,
-            chain,
-            Hello::new(self.local, self.boot, counter, index),
-            draw,
-        ))
+        let hello = Hello::new(self.local, self.boot, counter, index);
+        let proof = self.peers.get(&peer).and_then(|entry| entry.pairing);
+        let hello = hello.with_pairing(proof.map(|outbound| outbound.proof));
+        Some((queue, chain, hello, draw))
     }
 
     pub(crate) fn ensure_initiation(&mut self, peer: NodeId, now: Duration) {
+        self.initiate(peer, now, false);
+    }
+
+    /// Starts one stint. A periodic `redial` leaves a `lost` peer `lost`
+    /// until it answers (CX-57), so presentation does not flap.
+    fn initiate(&mut self, peer: NodeId, now: Duration, redial: bool) {
         let Some((queue, chain, hello, draw)) = self.prepare_initiation(peer, now) else {
             return;
         };
@@ -85,14 +75,15 @@ impl HybridEngine {
         let frame = tagged(TAG_INIT, &body);
         if let Some(entry) = self.peers.get_mut(&peer) {
             entry.initiating = Some(Initiating {
+                pairing: hello.pairing().is_some(),
                 handshake,
                 frame,
                 chain,
                 queue,
                 attempts: 0,
                 next_retry: now,
-                chain_started: now,
             });
+            entry.next_initiation = now.saturating_add(REDIAL_INTERVAL);
             // CX-57: a fresh initiation is what lifts a timeout-driven `lost`
             // peer back into `connecting` — the unconfirmed connecting clock
             // restarts here, and stale confirmed-traffic evidence is dropped
@@ -103,7 +94,7 @@ impl HybridEngine {
             // evidence is kept, so presentation still follows CX-61 and
             // `LOST_TIMEOUT` while the replacement handshake runs.
             entry.retry_init_at = None;
-            if entry.state == PeerState::Lost {
+            if entry.state == PeerState::Lost && !redial {
                 entry.connecting_since = now;
                 entry.last_confirmed = None;
             }
@@ -179,6 +170,7 @@ impl HybridEngine {
         let Some(next) = next else {
             if let Some(entry) = self.peers.get_mut(&peer) {
                 entry.initiating = None;
+                entry.next_initiation = now.saturating_add(REDIAL_INTERVAL);
             }
             self.refresh(peer);
             return false;
@@ -189,7 +181,6 @@ impl HybridEngine {
             init.chain = next;
             init.attempts = 0;
             init.next_retry = now;
-            init.chain_started = now;
         }
         true
     }
@@ -219,62 +210,13 @@ impl HybridEngine {
             }
             return;
         }
-        let sent = if chain.is_relayed() {
-            match self.drive_relayed_initiation(peer, frame, now) {
-                RelayInitDrive::Sent => true,
-                RelayInitDrive::WaitingDiscovery => false,
-                RelayInitDrive::FailedOver => return,
-            }
-        } else {
-            self.push(HybridOutput::Transmit(Transmit::new(
-                chain.endpoint(),
-                frame,
-            )));
-            true
-        };
-        // Only a transmitted INIT consumes the bounded attempt budget:
-        // while relay discovery is unresolved nothing was sent, so ordinary
-        // discovery latency or loss must not exhaust the budget before the
-        // first handshake byte exists. The chain nevertheless has its own
-        // RELAY_DISCOVERY_WAIT failover budget, and the next initiation
-        // check is scheduled either way so discovery repair is re-driven.
+        self.send_control_route(Self::dial_route(peer, chain), frame);
         if let Some(entry) = self.peers.get_mut(&peer)
             && let Some(init) = entry.initiating.as_mut()
         {
-            if sent {
-                init.attempts = init.attempts.saturating_add(1);
-            }
+            init.attempts = init.attempts.saturating_add(1);
             init.next_retry = now.saturating_add(HANDSHAKE_RETRY);
         }
-    }
-
-    fn drive_relayed_initiation(
-        &mut self,
-        peer: NodeId,
-        frame: bytes::Bytes,
-        now: Duration,
-    ) -> RelayInitDrive {
-        self.start(now);
-        if self.relay_client.is_registered()
-            && let Some(conn_id) = self.relay_client.discovered_conn_id(&peer)
-        {
-            self.send_control_route(Route::Relay(conn_id), frame, now);
-            return RelayInitDrive::Sent;
-        }
-        let discovery_expired = self
-            .peers
-            .get(&peer)
-            .and_then(|entry| entry.initiating.as_ref())
-            .is_some_and(|init| now.saturating_sub(init.chain_started) >= RELAY_DISCOVERY_WAIT);
-        if discovery_expired {
-            if self.failover_initiation(peer, now) {
-                self.drive_initiation(peer, now);
-            }
-            return RelayInitDrive::FailedOver;
-        }
-        let outputs = self.relay_client.discover(peer);
-        self.push_relay_outputs(outputs);
-        RelayInitDrive::WaitingDiscovery
     }
 
     /// Timer-driven per-peer maintenance: expired pings count as missed, due
@@ -306,8 +248,28 @@ impl HybridEngine {
             self.drive_pings(peer, now);
             self.drive_confirm(peer, now);
             self.drive_addr_exchange(peer, now);
+            self.drive_redial(peer, now);
             self.refresh(peer);
         }
+    }
+
+    /// Keeps trying a peer with supplied chains for as long as the engine
+    /// runs (CX-81): no wake, address change, or restart needs detecting.
+    fn drive_redial(&mut self, peer: NodeId, now: Duration) {
+        let due = self.pins.contains(&peer)
+            && self
+                .peers
+                .get(&peer)
+                .is_some_and(|entry| entry.redial_deadline().is_some_and(|at| now >= at));
+        if !due {
+            return;
+        }
+        if let Some(entry) = self.peers.get_mut(&peer) {
+            // Advance even when admission refuses, so the deadline moves.
+            entry.next_initiation = now.saturating_add(REDIAL_INTERVAL);
+            entry.resp_failures = 0;
+        }
+        self.initiate(peer, now, true);
     }
 
     /// Retransmits the session CONFIRM on the ping cadence until the peer's
@@ -339,13 +301,13 @@ impl HybridEngine {
         let target = self.peers.get(&peer).and_then(|entry| {
             entry.selected.or_else(|| {
                 let route = entry.session.as_ref()?.route;
-                Self::route_chain(entry, route, self.relay_client.relay())
+                Self::chain_for_route(entry, route)
             })
         });
         let Some(chain) = target else {
             return;
         };
-        self.send_record_on_chain(peer, chain, &ControlRecord::Confirm, now);
+        self.send_record_on_chain(peer, chain, &ControlRecord::Confirm);
     }
 
     /// Sends one authenticated addr-exchange on the ping cadence while the
@@ -377,7 +339,7 @@ impl HybridEngine {
         let target = self.peers.get(&peer).and_then(|entry| {
             entry.selected.or_else(|| {
                 let route = entry.session.as_ref()?.route;
-                Self::route_chain(entry, route, self.relay_client.relay())
+                Self::chain_for_route(entry, route)
             })
         });
         let Some(chain) = target else {
@@ -391,7 +353,6 @@ impl HybridEngine {
             peer,
             chain,
             &ControlRecord::AddrExchange(encode_chains(&chains)),
-            now,
         );
     }
 }

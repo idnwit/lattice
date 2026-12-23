@@ -9,7 +9,7 @@
 # `latticed-proc serve` first and waits for its socket (LP-43). The command
 # then starts only once config.toml in $LATTICE_DATA_DIR pins a peer (DC-22),
 # so `docker compose exec` pairing reaches a running container (DC-11).
-# LATTICE_ALLOW_UNPINNED=1 starts once config.toml has a [relay] table, for
+# LATTICE_ALLOW_UNPINNED=1 starts once config.toml exists, for a worker with [relay], for
 # the manual UI lab's first-run Add worker screen (DC-25).
 set -eu
 
@@ -67,9 +67,9 @@ fi
 config="${LATTICE_DATA_DIR:?LATTICE_DATA_DIR is required}/config.toml"
 announced=""
 if [ "${LATTICE_ALLOW_UNPINNED:-0}" = 1 ]; then
-    until [ -f "$config" ] && grep -q '^\[relay\]' "$config"; do
+    until [ -f "$config" ] && grep -Eq '^role = "deck"|^\[relay\]' "$config"; do
         if [ -z "$announced" ]; then
-            echo "lattice-node-entry: waiting for $config with [relay] (unpinned lab mode)" >&2
+            echo "lattice-node-entry: waiting for $config (unpinned lab mode)" >&2
             announced=1
         fi
         sleep 1

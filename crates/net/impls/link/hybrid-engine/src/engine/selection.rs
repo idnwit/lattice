@@ -3,7 +3,6 @@ use crate::HybridOutput;
 use crate::config::{FRESH_WINDOW, LOST_TIMEOUT, RTT_MARGIN, STALL_THRESHOLD, SWITCH_HOLDDOWN};
 use crate::measure::DirectState;
 use lattice_link_contract::{Chain, NodeId, PeerState};
-use std::net::SocketAddr;
 use std::time::Duration;
 
 impl HybridEngine {
@@ -19,6 +18,9 @@ impl HybridEngine {
         // Same admission gate as the restart driver in
         // drive_handshake_timers (CX-57, CX-69).
         out.extend(entry.restart_deadline(now));
+        if self.pins.contains(&peer) {
+            out.extend(entry.redial_deadline());
+        }
         if let Some(state) = entry.session.as_ref()
             && !state.peer_confirmed
             && state.confirm_resends < MAX_CONFIRM_RESENDS
@@ -75,60 +77,6 @@ impl HybridEngine {
         Self::improvement(entry, sel, best)
     }
 
-    pub(crate) fn start(&mut self, now: Duration) {
-        if self.relay_started || !self.relay_enabled {
-            return;
-        }
-        self.relay_started = true;
-        self.relay_retry_at = None;
-        let outputs = self.relay_client.connect(now);
-        self.push_relay_outputs(outputs);
-    }
-
-    /// Restarts a disconnected relay registration on the connect-retry
-    /// cadence. Loss during an ongoing connect is already retransmitted by the
-    /// relay client; this owner clock covers outcomes that return the client
-    /// to its disconnected state, such as a rejected proof after a lost accept.
-    pub(crate) fn drive_relay_retry(&mut self, now: Duration) {
-        if !self.relay_retry_at.is_some_and(|at| now >= at) {
-            return;
-        }
-        self.relay_started = false;
-        self.start(now);
-    }
-
-    pub(crate) fn relay_reconnect(&mut self, now: Duration) {
-        if !self.relay_started {
-            return;
-        }
-        let outputs = self.relay_client.disconnect();
-        self.push_relay_outputs(outputs);
-        self.relay_started = false;
-        let relay_peers: Vec<NodeId> = self
-            .peers
-            .iter()
-            .filter_map(|(peer, entry)| {
-                matches!(
-                    entry.session.as_ref().map(|s| s.route),
-                    Some(Route::Relay(_))
-                )
-                .then_some(*peer)
-            })
-            .collect();
-        for peer in relay_peers.iter().copied() {
-            if let Some(entry) = self.peers.get_mut(&peer)
-                && let Some(index) = entry.clear_security(now)
-            {
-                Self::remove_session_index(&mut self.session_indices, index, peer);
-            }
-            self.refresh(peer);
-        }
-        self.start(now);
-        for peer in relay_peers {
-            self.ensure_initiation(peer, now);
-        }
-    }
-
     pub(crate) fn publish_initial(&mut self, peer: NodeId) {
         let Some(entry) = self.peers.get(&peer) else {
             return;
@@ -141,37 +89,8 @@ impl HybridEngine {
         }
     }
 
-    /// The installed chain a receive route belongs to, if any. Relay conn_id
-    /// evidence maps onto the peer's relayed chain at the one configured relay
-    /// endpoint; it selects the chain being measured but never authenticates
-    /// the record (CX-19).
-    pub(crate) fn chain_for_route(&self, entry: &PeerEntry, route: Route) -> Option<Chain> {
-        Self::route_chain(entry, route, self.relay_client.relay())
-    }
-
-    /// Borrow-free form of [`HybridEngine::chain_for_route`] for use while a
-    /// peer entry is mutably borrowed.
-    pub(crate) fn route_chain(entry: &PeerEntry, route: Route, relay: SocketAddr) -> Option<Chain> {
-        match route {
-            Route::Direct(endpoint) => entry
-                .effective_chains()
-                .into_iter()
-                .find(|chain| !chain.is_relayed() && chain.endpoint() == endpoint),
-            Route::Relay(_) => entry
-                .effective_chains()
-                .into_iter()
-                .find(|chain| chain.is_relayed() && chain.endpoint() == relay),
-        }
-    }
-
-    /// CX-28 relay-chain usability: the relay connection is live and discovery
-    /// yields a conn_id for the peer.
-    pub(crate) fn relay_usable(&self, peer: NodeId) -> bool {
-        self.relay_client.is_registered() && self.relay_client.discovered_conn_id(&peer).is_some()
-    }
-
-    /// Whether a chain is a selection candidate: a direct chain when up, a
-    /// relay chain when usable (CX-28).
+    /// Whether a chain is a selection candidate: authenticated records
+    /// arrived on it recently and it still has a route (CX-28).
     pub(crate) fn chain_candidate(
         &self,
         entry: &PeerEntry,
@@ -179,14 +98,11 @@ impl HybridEngine {
         chain: Chain,
         now: Duration,
     ) -> bool {
-        if chain.is_relayed() {
-            chain.endpoint() == self.relay_client.relay() && self.relay_usable(peer)
-        } else {
-            entry
+        self.route_for_chain(peer, entry, chain).is_some()
+            && entry
                 .meas
                 .get(&chain)
                 .is_some_and(|meas| meas.direct_state(now) == DirectState::Up)
-        }
     }
 
     /// Deterministic candidate rank: chains with RTT samples always rank ahead
@@ -281,17 +197,13 @@ impl HybridEngine {
     pub(crate) fn eval_state(&self, peer: NodeId) -> PeerState {
         let now = self.now;
         let pinned = self.pins.contains(&peer);
-        let relay = self.relay_client.relay();
         let Some(entry) = self.peers.get(&peer) else {
             return PeerState::Lost;
         };
         // Viability is the bootstrap property: an installed chain exists that
         // initiation, ping and punch traffic can flow on. Strict CX-28
         // usability gates selection, not the peer-state attempt.
-        let viable = entry
-            .effective_chains()
-            .iter()
-            .any(|chain| !chain.is_relayed() || chain.endpoint() == relay);
+        let viable = !entry.effective_chains().is_empty();
         if !pinned || !viable {
             return PeerState::Lost;
         }
@@ -306,11 +218,7 @@ impl HybridEngine {
             let Some(meas) = entry.meas.get(&sel) else {
                 return false;
             };
-            let chain_alive = if sel.is_relayed() {
-                self.relay_usable(peer)
-            } else {
-                meas.direct_state(now) == DirectState::Up
-            };
+            let chain_alive = meas.direct_state(now) == DirectState::Up;
             meas.missed > STALL_THRESHOLD && chain_alive && now.saturating_sub(last) < FRESH_WINDOW
         });
         if stalled {

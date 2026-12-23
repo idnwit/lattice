@@ -37,10 +37,6 @@ pub(crate) struct Args {
     /// UDP endpoint the deck node binds.
     #[arg(long, default_value_t = ANY_BIND)]
     pub(crate) bind: SocketAddr,
-    /// Relay endpoint overriding `[relay] addr` of `config.toml` (PAIR-36);
-    /// with neither, the node reaches the worker over direct chains only.
-    #[arg(long)]
-    pub(crate) relay: Option<SocketAddr>,
     /// Initially active pinned worker peer id; every pinned worker is bound
     /// regardless, and the first pinned worker is active by default.
     #[arg(long)]
@@ -114,8 +110,6 @@ mod tests {
             "/d",
             "--bind",
             "127.0.0.1:9000",
-            "--relay",
-            "127.0.0.1:7000",
             "--worker",
             &NodeId::from_bytes([2; 32]).to_hex(),
             "--width",
@@ -162,7 +156,8 @@ mod tests {
             ("bad_width", &["--width", "wide"]),
             ("bad_height", &["--height", "tall"]),
             ("malformed_worker", &["--worker", "not-hex"]),
-            ("malformed_relay", &["--relay", "udp://127.0.0.1:7000"]),
+            // DK-3: the deck has no relay option.
+            ("relay_flag", &["--relay", "127.0.0.1:7000"]),
             ("empty_data_dir", &["--data-dir", ""]),
         ];
         for (name, args) in cases {

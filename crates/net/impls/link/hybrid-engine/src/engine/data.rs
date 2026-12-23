@@ -2,45 +2,27 @@ use super::state::*;
 use super::wire::*;
 use crate::HybridOutput;
 use crate::addrs::{MAX_ADDR_CHAINS, decode_chains};
-use crate::measure::{ChainMeas, DirectState};
+use crate::measure::DirectState;
 use lattice_link_contract::{Chain, NodeId, dedupe_chains};
 use lattice_link_crypto::ControlRecord;
-use lattice_relay_proto::{DiscoveryResult, RELAY_CONNECT_RETRY, RelayClientOutput};
-use std::net::SocketAddr;
 use std::time::Duration;
 
 impl HybridEngine {
     /// Every peer whose session could plausibly own an inbound record, best
-    /// evidence first: the relay routing hint (conn_id attribution of the
-    /// client's own discovery), then the exact `(index, route)` bootstrap
-    /// key, then the cross-route scan of the per-peer-unique index (CX-53).
+    /// evidence first: the exact `(index, route)` bootstrap key, then the cross-route scan of the per-peer-unique index (CX-53).
     /// Because indexes are unique only per peer, two peers may collide on
     /// one index while the receive route matches installed chains of both —
     /// a deterministic first-match scan would then misdeliver. Trying every
     /// plausible session in AEAD-open order is safe: a failed open marks
     /// nothing in the replay window, and only the true owner's keys can ever
     /// open the frame.
-    pub(crate) fn candidates_for_index(
-        &self,
-        index: u32,
-        route: Route,
-        hint: Option<NodeId>,
-    ) -> Vec<NodeId> {
+    pub(crate) fn candidates_for_index(&self, index: u32, route: Route) -> Vec<NodeId> {
         let mut out: Vec<NodeId> = Vec::new();
         let push = |out: &mut Vec<NodeId>, peer: NodeId| {
             if !out.contains(&peer) {
                 out.push(peer);
             }
         };
-        if let Some(peer) = hint
-            && self
-                .peers
-                .get(&peer)
-                .and_then(|entry| entry.session.as_ref())
-                .is_some_and(|state| state.session.session_index() == index)
-        {
-            push(&mut out, peer);
-        }
         if let Some(set) = self.session_indices.get(&(index, route)) {
             for peer in set {
                 push(&mut out, *peer);
@@ -51,12 +33,7 @@ impl HybridEngine {
                 continue;
             }
             for peer in set {
-                if self.pins.contains(peer)
-                    && self
-                        .peers
-                        .get(peer)
-                        .is_some_and(|entry| self.chain_for_route(entry, route).is_some())
-                {
+                if self.pins.contains(peer) && self.route_matches(*peer, route) {
                     push(&mut out, *peer);
                 }
             }
@@ -64,12 +41,12 @@ impl HybridEngine {
         out
     }
 
-    pub(crate) fn handle_data(&mut self, route: Route, body: &[u8], routing_peer: Option<NodeId>) {
+    pub(crate) fn handle_data(&mut self, route: Route, body: &[u8]) {
         let Some((index_bytes, frame)) = body.split_first_chunk::<4>() else {
             return;
         };
         let index = u32::from_be_bytes(*index_bytes);
-        let candidates = self.candidates_for_index(index, route, routing_peer);
+        let candidates = self.candidates_for_index(index, route);
         if candidates.is_empty() {
             self.unknown_index(route, index);
             return;
@@ -97,29 +74,16 @@ impl HybridEngine {
         if !self.pins.contains(&peer) || !self.route_matches(peer, route) {
             return false;
         }
-        let opened = {
-            let Some(entry) = self.peers.get_mut(&peer) else {
-                return false;
-            };
-            let Some(state) = entry.session.as_mut() else {
-                return false;
-            };
-            if state.session.session_index() != index {
-                return false;
-            }
-            let Ok(record) = state.session.open(frame) else {
-                return false;
-            };
-            let newly_confirmed = matches!(record, ControlRecord::Confirm) && !state.peer_confirmed;
-            if newly_confirmed {
-                state.peer_confirmed = true;
-            }
-            (record, newly_confirmed)
+        let Some((record, newly_confirmed)) = self.open_record(peer, index, frame) else {
+            return false;
         };
-        let (record, newly_confirmed) = opened;
         // Authentication and the replay window have passed: only now may the
         // record affect state (CX-19). Any record confirms peer traffic (CX-9)
         // and receive-direction liveness on its chain.
+        let counter = frame
+            .first_chunk::<8>()
+            .map_or(0, |bytes| u64::from_be_bytes(*bytes));
+        self.follow_route(peer, route, counter);
         self.record_authenticated(peer, route);
         match record {
             ControlRecord::Confirm => {}
@@ -145,6 +109,26 @@ impl HybridEngine {
         true
     }
 
+    /// Opens `frame` with `peer`'s session; also reports whether this record
+    /// is the one that confirms the session.
+    fn open_record(
+        &mut self,
+        peer: NodeId,
+        index: u32,
+        frame: &[u8],
+    ) -> Option<(ControlRecord, bool)> {
+        let state = self.peers.get_mut(&peer)?.session.as_mut()?;
+        if state.session.session_index() != index {
+            return None;
+        }
+        let record = state.session.open(frame).ok()?;
+        // Any authenticated record proves the peer installed this session, so
+        // a lost CONFIRM never leaves payload gated for its lifetime.
+        let newly_confirmed = !state.peer_confirmed;
+        state.peer_confirmed = true;
+        Some((record, newly_confirmed))
+    }
+
     /// Applies one authenticated addr-exchange record (CX-19, CX-24, CX-47).
     ///
     /// The learned set replaces wholesale with each record because the sender
@@ -168,8 +152,7 @@ impl HybridEngine {
     /// Extends a freshly advertised learned set with previously learned
     /// direct endpoints that proven evidence says still work: fresh
     /// authenticated traffic or the live session route. Relayed
-    /// session-arrival evidence is handled separately because conn_ids are
-    /// route hints rather than peer endpoints.
+    /// session-arrival evidence is handled separately.
     pub(crate) fn retain_proven_learned(
         entry: &PeerEntry,
         learned: &mut Vec<Chain>,
@@ -198,15 +181,15 @@ impl HybridEngine {
     /// fills the learned-chain bound. This is what keeps authenticated INIT
     /// arrival evidence effective for the session it bootstrapped; external
     /// chains need no duplicate runtime entry.
-    pub(crate) fn retain_session_arrival(
-        entry: &PeerEntry,
-        learned: &mut Vec<Chain>,
-        relay: SocketAddr,
-    ) {
+    pub(crate) fn retain_session_arrival(entry: &PeerEntry, learned: &mut Vec<Chain>) {
         let Some(state) = entry.session.as_ref() else {
             return;
         };
-        let chain = Self::arrival_chain(state.route, relay);
+        // A client route is already an effective chain while it is current.
+        if matches!(state.route, Route::Relay(r) if matches!(r.end, RelayEnd::Client(_))) {
+            return;
+        }
+        let chain = Self::arrival_chain(state.route);
         if entry.chains.contains(&chain) || learned.contains(&chain) {
             return;
         }
@@ -221,18 +204,12 @@ impl HybridEngine {
             return;
         };
         let now = self.now;
-        let relay = self.relay_client.relay();
         let learned = dedupe_chains(decoded);
         let learned = learned[..learned.len().min(MAX_ADDR_CHAINS)].to_vec();
         let Some(entry) = self.peers.get_mut(&peer) else {
             return;
         };
-        let before: std::collections::BTreeSet<SocketAddr> = entry
-            .effective_chains()
-            .iter()
-            .filter(|chain| !chain.is_relayed())
-            .map(|chain| chain.endpoint())
-            .collect();
+        let before = Self::direct_endpoints(entry);
         // A record replaces the learned set wholesale because the sender
         // advertises its full chains — with one safety exception: a direct
         // endpoint with fresh authenticated traffic or a chain carrying the
@@ -245,25 +222,9 @@ impl HybridEngine {
         // always retained, displacing one fresh entry if the bound is full.
         let mut learned = learned;
         Self::retain_proven_learned(entry, &mut learned, now);
-        Self::retain_session_arrival(entry, &mut learned, relay);
+        Self::retain_session_arrival(entry, &mut learned);
         entry.learned = learned;
-        let effective = entry.effective_chains();
-        // Prune measurement of chains that left the effective set.
-        entry.meas.retain(|chain, _| effective.contains(chain));
-        for chain in effective {
-            if entry.meas.contains_key(&chain) {
-                continue;
-            }
-            let new_direct = !chain.is_relayed() && !before.contains(&chain.endpoint());
-            entry.meas.insert(
-                chain,
-                ChainMeas {
-                    next_ping: now,
-                    punching_since: new_direct.then_some(now),
-                    ..ChainMeas::default()
-                },
-            );
-        }
+        Self::sync_meas(entry, &before, now);
     }
 
     pub(crate) fn unknown_index(&mut self, route: Route, index: u32) {
@@ -290,64 +251,7 @@ impl HybridEngine {
         if *count % UNKNOWN_INDEX_EVERY != 1 {
             return;
         }
-        self.send_control_route(route, tagged_index(TAG_UNKNOWN_INDEX, index, &[]), now);
-    }
-
-    pub(crate) fn push_relay_outputs(&mut self, outputs: Vec<RelayClientOutput<NodeId>>) {
-        for output in outputs {
-            match output {
-                RelayClientOutput::Transmit(action) => {
-                    self.push(HybridOutput::Transmit(transmit_of(action)));
-                }
-                RelayClientOutput::Datagram {
-                    source_conn_id,
-                    routing_peer,
-                    payload,
-                } => {
-                    self.handle_connectivity(Route::Relay(source_conn_id), payload, routing_peer);
-                }
-                RelayClientOutput::Registered { .. } => {
-                    // The observed external endpoint joins the own-chains set
-                    // (CX-30): addr-exchange is dirty for every live session.
-                    self.dirty_addr_exchange();
-                }
-                RelayClientOutput::RegistrationRejected { .. } => {
-                    // A rejection returns the relay client to `Disconnected`,
-                    // whose own deadline table is intentionally empty. CX-62
-                    // ownership therefore schedules one fresh connect on the
-                    // same bounded connect-retry cadence instead of leaving
-                    // the node undiscoverable.
-                    self.relay_retry_at = Some(self.now.saturating_add(RELAY_CONNECT_RETRY));
-                }
-                RelayClientOutput::Discovery {
-                    target,
-                    result: DiscoveryResult::Found { .. },
-                } => {
-                    let now = self.now;
-                    let waiting = self.peers.get(&target).is_some_and(|entry| {
-                        entry
-                            .initiating
-                            .as_ref()
-                            .is_some_and(|init| init.chain.is_relayed())
-                    });
-                    if waiting {
-                        // Discovered conn_ids are relay-routing evidence used at
-                        // transmission time; they are never proof of control authenticity.
-                        if let Some(entry) = self.peers.get_mut(&target)
-                            && let Some(init) = entry.initiating.as_mut()
-                        {
-                            init.next_retry = now;
-                        }
-                        self.drive_initiation(target, now);
-                    }
-                    // A resolved conn_id makes the relay chain usable (CX-28),
-                    // so selection and state are re-evaluated even when no
-                    // initiation was waiting on it.
-                    self.refresh(target);
-                }
-                _ => {}
-            }
-        }
+        self.send_control_route(route, tagged_index(TAG_UNKNOWN_INDEX, index, &[]));
     }
 
     pub(crate) fn push(&mut self, output: HybridOutput) {

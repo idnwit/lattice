@@ -1,60 +1,52 @@
 //! Outcomes reported by the deck host: failed intents and unavailable viewers.
 
+use std::time::Instant;
+
 use lattice_workspace::InstanceId;
 
 use super::DeckModel;
-use crate::add_worker::AddWorkerState;
+use crate::add_worker::{AddWorkerFrame, AddWorkerPhase};
 use crate::error::DeckModelError;
 use crate::notice::NoticeKind;
 use crate::project_create::ProjectCreateState;
 use crate::types::WorkerId;
 
 impl DeckModel {
-    /// Reports the stable error code of one rejected add-worker submission
-    /// (AW-8, AW-16, AW-17, AW-18).
+    /// Reports the stable error code of the attempt in flight (AW-8, AW-16).
     ///
-    /// The code is opaque: it may be a validation error class, a live-pin
-    /// rejection, or the config error class of a failed pin persistence, and
-    /// the model never distinguishes or interprets it. The report clears the
-    /// in-flight state; a visible dialog stays open and carries the code,
-    /// while a closed or result surface is left unchanged and drops the error
-    /// because dismissal is device-local and final.
-    ///
-    /// Host contract: at most one add-worker submission is in flight.
+    /// The code is opaque: the model never distinguishes or interprets it. A
+    /// closed dialog is left closed because dismissal is final.
     pub fn report_add_worker_error(&mut self, code: &'static str) {
-        self.add_worker_pending = false;
-        if let AddWorkerState::Dialog { error } = &mut self.add_worker {
-            *error = Some(code);
+        if let Some(phase) = self.add_worker.phase_mut() {
+            *phase = AddWorkerPhase::Failed { code };
         }
     }
 
-    /// Reports one validated and pinned add-worker submission (AW-7) and
-    /// opens the result surface.
+    /// Names the worker of the attempt in flight (AW-10).
+    pub fn report_add_worker_connecting(&mut self, title: impl Into<String>) {
+        if let Some(AddWorkerPhase::Connecting { worker_title, .. }) = self.add_worker.phase_mut() {
+            *worker_title = title.into();
+        }
+    }
+
+    /// Reports when the attempt in flight is given up (AW-10). The host owns
+    /// the clock.
+    pub fn report_add_worker_deadline(&mut self, until: Instant) {
+        if let Some(AddWorkerPhase::Connecting { deadline, .. }) = self.add_worker.phase_mut() {
+            *deadline = Some(until);
+        }
+    }
+
+    /// Closes the dialog and selects `worker`, which the host has just put in
+    /// the rail (AW-13, AW-14).
     ///
-    /// `worker_title` and `deck_payload` are presentation data only
-    /// (AW-10, AW-12): the host owns validation, the pin write, live
-    /// application, and the deck payload rendering; the model stores and
-    /// projects them verbatim. The pin itself is host state — this setter
-    /// never upserts a worker. AW-7 opens the result surface even when the
-    /// user closed the dialog while the submission was in flight.
+    /// # Errors
     ///
-    /// Host contract: at most one add-worker submission is in flight because
-    /// the model refuses any submit while one is in flight, including after
-    /// close and reopen. The model carries no submission correlation token, so
-    /// a host that permits concurrent submissions must serialize their reports
-    /// itself.
-    pub fn report_add_worker_pinned(
-        &mut self,
-        worker: WorkerId,
-        worker_title: impl Into<String>,
-        deck_payload: impl Into<String>,
-    ) {
-        self.add_worker_pending = false;
-        self.add_worker = AddWorkerState::Result {
-            worker,
-            worker_title: worker_title.into(),
-            deck_payload: deck_payload.into(),
-        };
+    /// An unknown worker; the dialog stays as it was.
+    pub fn report_add_worker_paired(&mut self, worker: &WorkerId) -> Result<(), DeckModelError> {
+        self.select_worker(worker)?;
+        self.add_worker = AddWorkerFrame::Closed;
+        Ok(())
     }
 
     /// Reports the stable error code of one failed project-create submission

@@ -7,13 +7,13 @@ use bytes::Bytes;
 use lattice_identity::NodeKey;
 use lattice_link_contract::{Chain, LinkError, MAX_DATAGRAM, NodeId, PathKind, PeerState};
 use lattice_link_crypto::{ControlRecord, Entropy, Hello, NoiseControl};
-use lattice_relay_proto::{RELAY_CONNECT_RETRY, RelayFrame};
+use lattice_relay_proto::{RelayFrame, RelayTransmit, worker_tag};
 use std::net::SocketAddr;
 use std::time::Duration;
 
 use lattice_link_crypto::relay_proof_decision;
 use lattice_relay_proto::{
-    ConnectRejectReason, RELAY_KEEPALIVE, RelayServerConfig, RelayServerEngine,
+    RELAY_KEEPALIVE, RELAY_REGISTER_RETRY, RelayServerConfig, RelayServerEngine,
 };
 
 fn key(seed: u8) -> NodeKey {
@@ -48,30 +48,41 @@ fn make_engine(seed: u8, relay: SocketAddr) -> HybridEngine {
 
 /// Completes the eager relay registration locally and drains its wire
 /// noise for tests that exercise direct peer control rather than relay
-/// forwarding. The accepted conn_id is arbitrary because no relay server
-/// is involved in those tests.
-fn complete_relay_registration(engine: &mut HybridEngine, conn_id: u32) {
-    if engine.relay_client.is_registered() {
+/// forwarding. The nonce is arbitrary because no relay server is involved
+/// in those tests.
+fn complete_relay_registration(engine: &mut HybridEngine, nonce: u32) {
+    if is_registered(engine) {
         return;
     }
-    let relay = engine.relay_client.relay();
-    engine.handle(HybridInput::Datagram {
-        from: relay,
-        bytes: RelayFrame::<NodeId>::ConnectChallenge {
-            nonce: [conn_id as u8; 32],
-        }
-        .encode(),
-    });
-    engine.handle(HybridInput::Datagram {
-        from: relay,
-        bytes: RelayFrame::<NodeId>::ConnectAccept {
-            conn_id,
-            observed: relay,
-        }
-        .encode(),
-    });
+    let relay = relay_of(engine);
+    // The first challenge is signed at once; the second answers that register.
+    for _ in 0..2 {
+        engine.handle(HybridInput::Datagram {
+            from: relay,
+            bytes: RelayFrame::<NodeId>::Challenge {
+                nonce: [nonce as u8; 32],
+                observed: relay,
+            }
+            .encode(),
+        });
+    }
     while engine.poll_output().is_some() {}
-    assert!(engine.relay_client.is_registered(), "case=registered");
+    assert!(is_registered(engine), "case=registered");
+}
+
+fn relay_of(engine: &HybridEngine) -> SocketAddr {
+    engine
+        .registration
+        .as_ref()
+        .expect("case=configured_relay")
+        .relay()
+}
+
+fn is_registered(engine: &HybridEngine) -> bool {
+    engine
+        .registration
+        .as_ref()
+        .is_some_and(|registration| registration.is_registered())
 }
 
 fn next_transmit(engine: &mut HybridEngine) -> Bytes {
@@ -80,7 +91,7 @@ fn next_transmit(engine: &mut HybridEngine) -> Bytes {
             Some(HybridOutput::Transmit(transmit)) => {
                 // CX-62 relay registration is node background traffic, not
                 // peer connectivity; direct-control tests skip it here.
-                if transmit.to() != engine.relay_client.relay() {
+                if transmit.to() != relay_of(engine) {
                     return transmit.bytes().clone();
                 }
             }
@@ -109,7 +120,7 @@ fn payload(byte: u8) -> Vec<u8> {
 /// Drains queued outputs, counting only datagrams not addressed to the
 /// relay itself. Registration/refresh traffic is node background (CX-62).
 fn drain_nonrelay_transmit_count(engine: &mut HybridEngine) -> usize {
-    let relay = engine.relay_client.relay();
+    let relay = relay_of(engine);
     let mut count = 0;
     while let Some(output) = engine.poll_output() {
         if let HybridOutput::Transmit(transmit) = output {
@@ -126,13 +137,14 @@ fn has_peer_init_output(engine: &HybridEngine) -> bool {
         let HybridOutput::Transmit(transmit) = output else {
             return false;
         };
-        if transmit.to() == engine.relay_client.relay() {
+        if transmit.to() == relay_of(engine) {
             let Ok(frame) = RelayFrame::<NodeId>::decode(transmit.bytes()) else {
                 return false;
             };
             return matches!(
                 frame,
-                RelayFrame::Forward { payload, .. } if payload.first() == Some(&TAG_INIT)
+                RelayFrame::ByWorker { payload, .. } | RelayFrame::ByClient { payload, .. }
+                    if payload.first() == Some(&TAG_INIT)
             );
         }
         transmit.bytes().first() == Some(&TAG_INIT)
@@ -883,78 +895,82 @@ fn invalid_identity_is_rejected_without_runtime_state() {
 }
 
 #[test]
-fn relayed_chain_starts_registration_but_wrong_relay_is_unusable() {
+fn a_relayed_chain_at_any_relay_is_dialled() {
     let relay = addr(7_490);
-    let wrong_relay = addr(7_491);
+    let other_relay = addr(7_491);
     let mut engine = make_engine(1, relay);
     let peer = node(2);
     engine.pin(Duration::ZERO, peer).expect("pin");
+    while engine.poll_output().is_some() {}
     engine
-        .add_chains(Duration::ZERO, peer, &[Chain::relayed(relay)])
+        .add_chains(Duration::ZERO, peer, &[Chain::relayed(other_relay)])
         .expect("relay chain");
+    let sent = std::iter::from_fn(|| engine.poll_output()).find_map(|output| match output {
+        HybridOutput::Transmit(transmit) => Some(transmit),
+        _ => None,
+    });
+    let sent = sent.expect("case=init_sent");
+    assert_eq!(sent.to(), other_relay, "case=cx_72");
     assert!(
-        engine.outputs.iter().any(|output| {
-            matches!(output, HybridOutput::Transmit(transmit) if transmit.to() == relay)
-        }),
-        "case=registration_started"
+        matches!(
+            RelayFrame::<NodeId>::decode(sent.bytes()),
+            Ok(RelayFrame::ByWorker { tag, .. }) if tag == worker_tag(peer.as_ref())
+        ),
+        "case=by_tag"
     );
-    assert_eq!(
-        engine.state(peer),
-        Some(PeerState::Connecting),
-        "case=relay_usable"
-    );
-
-    engine
-        .add_chains(Duration::ZERO, peer, &[Chain::relayed(wrong_relay)])
-        .expect("wrong relay chain");
-    assert_eq!(
-        engine.state(peer),
-        Some(PeerState::Lost),
-        "case=wrong_relay_lost"
-    );
-    assert_eq!(engine.path(peer), None, "case=no_usable_path");
+    assert_eq!(engine.state(peer), Some(PeerState::Connecting));
 }
 
-fn nonce_fill() -> impl FnMut(&mut [u8; 32]) {
-    let mut next = 0u64;
-    move |out| {
-        next = next.wrapping_add(1);
-        out.fill(0);
-        out[..8].copy_from_slice(&next.to_be_bytes());
+fn test_mac(data: &[u8]) -> [u8; 32] {
+    let mut out = [7_u8; 32];
+    for (index, byte) in data.iter().enumerate() {
+        out[index % 32] = out[index % 32].wrapping_mul(31).wrapping_add(*byte);
     }
+    out
 }
 
 type TestRelay = RelayServerEngine<
     NodeId,
     fn(&NodeId, &[u8; 32], &[u8; 64]) -> lattice_relay_proto::VerifyDecision,
-    Box<dyn FnMut(&mut [u8; 32])>,
+    fn(&[u8]) -> [u8; 32],
 >;
 
 fn relay_server() -> TestRelay {
-    RelayServerEngine::with_verifier(
+    RelayServerEngine::new(
         RelayServerConfig::default(),
         relay_proof_decision
             as fn(&NodeId, &[u8; 32], &[u8; 64]) -> lattice_relay_proto::VerifyDecision,
-        Box::new(nonce_fill()),
+        test_mac as fn(&[u8]) -> [u8; 32],
     )
 }
 
-fn has_relay_connect_hello(engine: &HybridEngine) -> bool {
-    let relay = engine.relay_client.relay();
+/// One datagram through the test relay, and what it sends on.
+fn relay_step(server: &mut TestRelay, from: SocketAddr, bytes: &[u8]) -> Option<RelayTransmit> {
+    let frame = RelayFrame::<NodeId>::decode(bytes).ok()?;
+    server
+        .handle_at(from, frame, Duration::ZERO)
+        .transmit()
+        .cloned()
+}
+
+fn is_register(engine: &HybridEngine, frame: &RelayFrame<NodeId>) -> bool {
+    matches!(frame, RelayFrame::Register { peer, .. } if *peer == engine.local_id())
+}
+
+fn has_register(engine: &HybridEngine) -> bool {
+    let relay = relay_of(engine);
     engine.outputs.iter().any(|output| {
         let HybridOutput::Transmit(transmit) = output else {
             return false;
         };
         transmit.to() == relay
-            && matches!(
-                RelayFrame::<NodeId>::decode(transmit.bytes()),
-                Ok(RelayFrame::ConnectHello { peer }) if peer == engine.local_id()
-            )
+            && RelayFrame::<NodeId>::decode(transmit.bytes())
+                .is_ok_and(|frame| is_register(engine, &frame))
     })
 }
 
 fn next_relay_frame(engine: &mut HybridEngine) -> RelayFrame<NodeId> {
-    let relay = engine.relay_client.relay();
+    let relay = relay_of(engine);
     loop {
         match engine.poll_output() {
             Some(HybridOutput::Transmit(transmit)) if transmit.to() == relay => {
@@ -983,16 +999,13 @@ fn relay_pump_one(
             continue;
         }
         progressed = true;
-        let Ok(frame) = RelayFrame::<NodeId>::decode(transmit.bytes()) else {
-            continue;
-        };
-        for reply in server.handle_at(endpoint, frame, Duration::ZERO) {
-            if reply.to() == endpoint {
-                engine.handle(HybridInput::Datagram {
-                    from: relay,
-                    bytes: reply.bytes().clone(),
-                });
-            }
+        if let Some(reply) = relay_step(server, endpoint, transmit.bytes())
+            && reply.to() == endpoint
+        {
+            engine.handle(HybridInput::Datagram {
+                from: relay,
+                bytes: reply.bytes().clone(),
+            });
         }
     }
     progressed
@@ -1015,19 +1028,17 @@ fn relay_pump_side(
             continue;
         }
         progressed = true;
-        let Ok(frame) = RelayFrame::<NodeId>::decode(transmit.bytes()) else {
+        let Some(reply) = relay_step(server, endpoint, transmit.bytes()) else {
             continue;
         };
-        for reply in server.handle_at(endpoint, frame, Duration::ZERO) {
-            let input = HybridInput::Datagram {
-                from: relay,
-                bytes: reply.bytes().clone(),
-            };
-            if reply.to() == endpoint {
-                engine.handle(input);
-            } else if reply.to() == other_endpoint {
-                other.handle(input);
-            }
+        let input = HybridInput::Datagram {
+            from: relay,
+            bytes: reply.bytes().clone(),
+        };
+        if reply.to() == endpoint {
+            engine.handle(input);
+        } else if reply.to() == other_endpoint {
+            other.handle(input);
         }
     }
     progressed
@@ -1057,114 +1068,57 @@ fn eager_relay_registration_needs_no_peers_is_retried_and_maintained() {
     let mut engine = make_engine(1, relay);
     let mut server = relay_server();
     assert!(engine.peers.is_empty(), "case=no_peers");
-    assert!(has_relay_connect_hello(&engine), "case=eager_hello");
+    assert!(has_register(&engine), "case=eager_register");
     assert!(!has_peer_init_output(&engine), "case=no_peer_init");
 
-    // The initial hello is independent of peer state. If it is lost, the
-    // relay client's own connect-retry budget retransmits it.
+    // The first register is independent of peer state. If it is lost, it
+    // repeats on the retry cadence (CX-17).
     let first = next_relay_frame(&mut engine);
-    assert!(
-        matches!(first, RelayFrame::ConnectHello { peer } if peer == engine.local_id()),
-        "case=initial_hello_shape"
-    );
+    assert!(is_register(&engine, &first), "case=initial_register_shape");
     assert_eq!(
         engine.deadline(),
-        Some(RELAY_CONNECT_RETRY),
-        "case=connect_retry_deadline"
+        Some(RELAY_REGISTER_RETRY),
+        "case=retry_deadline"
     );
-    engine.handle(HybridInput::Timer {
-        now: RELAY_CONNECT_RETRY,
-    });
-    let retry = next_relay_frame(&mut engine);
-    assert!(
-        matches!(retry, RelayFrame::ConnectHello { peer } if peer == engine.local_id()),
-        "case=retried_hello_shape"
-    );
+    timer_at(&mut engine, RELAY_REGISTER_RETRY);
+    assert!(has_register(&engine), "case=retried");
 
-    // Complete challenge/proof/accept without installing any peer or chain.
-    for reply in server.handle_at(endpoint, retry, Duration::ZERO) {
-        if reply.to() == endpoint {
-            engine.handle(HybridInput::Datagram {
-                from: relay,
-                bytes: reply.bytes().clone(),
-            });
-        }
+    // Challenge, signed register, answer: without any peer or chain.
+    for _ in 0..3 {
+        relay_pump_one(&mut engine, endpoint, &mut server, relay);
     }
-    relay_pump_one(&mut engine, endpoint, &mut server, relay);
-    assert!(engine.relay_client.is_registered(), "case=registered");
+    assert!(is_registered(&engine), "case=registered");
+    assert_eq!(server.registration_count(), 1);
     assert!(engine.peers.is_empty(), "case=still_no_peers");
 
-    // Registration maintenance is a node-level timer: the refresh is due
-    // one keepalive after acceptance even with no peer runtime state.
-    let refresh_at = RELAY_CONNECT_RETRY.saturating_add(RELAY_KEEPALIVE);
-    assert_eq!(engine.deadline(), Some(refresh_at), "case=refresh_deadline");
-    engine.handle(HybridInput::Timer { now: refresh_at });
-    let own = engine.relay_client.own_conn_id().expect("conn id");
-    let refresh = next_relay_frame(&mut engine);
-    assert!(
-        matches!(refresh, RelayFrame::Refresh { conn_id } if conn_id == own),
-        "case=refresh_shape"
-    );
+    // Registration maintenance is a node-level timer: the next register is
+    // due one keepalive after the answered one.
+    let keepalive_at = engine.deadline().expect("case=keepalive_deadline");
+    assert_eq!(keepalive_at, RELAY_REGISTER_RETRY + RELAY_KEEPALIVE);
+    timer_at(&mut engine, keepalive_at);
+    assert!(has_register(&engine), "case=keepalive");
 }
 
 #[test]
-fn rejected_relay_registration_retries_on_connect_budget() {
-    let relay = addr(7_910);
-    let mut engine = make_engine(1, relay);
-    let first = next_relay_frame(&mut engine);
-    assert!(
-        matches!(first, RelayFrame::ConnectHello { .. }),
-        "case=initial_hello"
-    );
-    engine.handle(HybridInput::Datagram {
-        from: relay,
-        bytes: RelayFrame::<NodeId>::ConnectReject {
-            reason: ConnectRejectReason::InvalidProof,
-        }
-        .encode(),
-    });
-    assert_eq!(
-        engine.relay_retry_at,
-        Some(RELAY_CONNECT_RETRY),
-        "case=restart_scheduled"
-    );
-    assert_eq!(
-        engine.deadline(),
-        Some(RELAY_CONNECT_RETRY),
-        "case=restart_deadline"
-    );
-    engine.handle(HybridInput::Timer {
-        now: RELAY_CONNECT_RETRY,
-    });
-    let retry = next_relay_frame(&mut engine);
-    assert!(
-        matches!(retry, RelayFrame::ConnectHello { peer } if peer == engine.local_id()),
-        "case=fresh_connect_after_reject"
-    );
-    assert!(engine.peers.is_empty(), "case=no_peer_state");
-}
-
-#[test]
-fn network_change_reconnects_registration_without_peer_initiation() {
+fn network_change_registers_again_without_peer_initiation() {
     let relay = addr(7_920);
     let endpoint = addr(7_921);
     let mut engine = make_engine(1, relay);
     let mut server = relay_server();
-    relay_pump_one(&mut engine, endpoint, &mut server, relay);
-    relay_pump_one(&mut engine, endpoint, &mut server, relay);
-    assert!(
-        engine.relay_client.is_registered(),
-        "case=initially_registered"
-    );
+    for _ in 0..3 {
+        relay_pump_one(&mut engine, endpoint, &mut server, relay);
+    }
+    assert!(is_registered(&engine), "case=initially_registered");
 
     engine.handle(HybridInput::NetworkChanged {
         now: Duration::from_secs(2),
     });
-    assert!(has_relay_connect_hello(&engine), "case=reconnect_hello");
+    assert!(has_register(&engine), "case=register_at_once");
     assert!(!has_peer_init_output(&engine), "case=no_peer_init");
-    relay_pump_one(&mut engine, endpoint, &mut server, relay);
-    relay_pump_one(&mut engine, endpoint, &mut server, relay);
-    assert!(engine.relay_client.is_registered(), "case=reregistered");
+    for _ in 0..3 {
+        relay_pump_one(&mut engine, endpoint, &mut server, relay);
+    }
+    assert!(is_registered(&engine), "case=registered_again");
 
     // Registration infrastructure must not make an inbound-only pin
     // dialable: no half-open state and no peer INIT output appears.
@@ -1197,13 +1151,14 @@ fn relay_pair() -> (
     let (mut a, mut b) = (make_engine(1, relay), make_engine(2, relay));
     let (a_id, b_id) = (a.local_id(), b.local_id());
     let chain = Chain::relayed(relay);
+    let mut server = relay_server();
+    drive_relay(&mut a, a_addr, &mut b, b_addr, &mut server, relay);
     a.pin(Duration::ZERO, b_id).expect("pin a");
     a.add_chains(Duration::ZERO, b_id, &[chain])
         .expect("chains a");
     b.pin(Duration::ZERO, a_id).expect("pin b");
     b.add_chains(Duration::ZERO, a_id, &[chain])
         .expect("chains b");
-    let mut server = relay_server();
     drive_relay(&mut a, a_addr, &mut b, b_addr, &mut server, relay);
     (a, a_addr, b, b_addr, server, relay)
 }
@@ -1223,8 +1178,8 @@ fn relayed_init_from_empty_chain_pin_establishes_and_learns_arrival_route() {
     assert!(b.peers[&a_id].initiating.is_none(), "case=no_half_open");
     let mut server = relay_server();
     drive_relay(&mut a, a_addr, &mut b, b_addr, &mut server, relay);
-    assert!(a.relay_client.is_registered(), "case=a_registered");
-    assert!(b.relay_client.is_registered(), "case=b_registered");
+    assert!(is_registered(&a), "case=a_registered");
+    assert!(is_registered(&b), "case=b_registered");
 
     a.pin(Duration::ZERO, b_id).expect("pin a");
     a.add_chains(Duration::ZERO, b_id, &[Chain::relayed(relay)])
@@ -1236,22 +1191,26 @@ fn relayed_init_from_empty_chain_pin_establishes_and_learns_arrival_route() {
     let entry = &b.peers[&a_id];
     assert!(entry.chains.is_empty(), "case=external_still_empty");
     assert_eq!(
-        entry.learned,
-        vec![Chain::relayed(relay)],
-        "case=relay_arrival_route_learned"
+        entry.effective_chains(),
+        vec![Chain::relayed(relay), Chain::direct(a_addr)],
+        "case=cx_30_client_route_and_candidate"
     );
     assert_eq!(
         entry.session.as_ref().map(|state| state.route),
-        server.conn_id_for_peer(&a_id).map(Route::Relay),
+        Some(client_route(relay, a_addr)),
         "case=session_arrival_route"
     );
     assert!(entry.initiating.is_none(), "case=never_initiated_back");
 
     b.apply_addr_exchange(a_id, &encode_chains(&[]));
     assert_eq!(
-        b.peers[&a_id].learned,
-        vec![Chain::relayed(relay)],
-        "case=relay_arrival_evidence_retained"
+        b.peers[&a_id].effective_chains(),
+        vec![Chain::relayed(relay), Chain::direct(a_addr)],
+        "case=client_route_survives_an_empty_exchange"
+    );
+    assert!(
+        b.peers[&a_id].dial_chains().is_empty(),
+        "case=cx_25_never_dialled"
     );
 
     b.send_payload(Duration::ZERO, a_id, &payload(4));
@@ -1267,17 +1226,23 @@ fn relayed_init_from_empty_chain_pin_establishes_and_learns_arrival_route() {
     );
 }
 
-fn assert_confirmed(engine: &HybridEngine, peer: NodeId, server: &TestRelay) {
+fn client_route(relay: SocketAddr, client: SocketAddr) -> Route {
+    Route::Relay(RelayRoute {
+        relay,
+        end: RelayEnd::Client(client),
+    })
+}
+
+fn assert_confirmed(engine: &HybridEngine, peer: NodeId, relay: SocketAddr) {
     let state = engine.peers[&peer].session.as_ref().expect("session");
     assert!(state.peer_confirmed, "case=peer_confirmed");
-    assert_eq!(
-        Some(state.route),
-        server.conn_id_for_peer(&peer).map(Route::Relay),
+    assert!(
+        matches!(state.route, Route::Relay(route) if route.relay == relay),
         "case=route"
     );
 }
 
-fn assert_forward(engine: &HybridEngine, server: &TestRelay, peer: NodeId, byte: u8) {
+fn assert_forward(engine: &HybridEngine, peer: NodeId, peer_addr: SocketAddr, byte: u8) {
     let transmit = engine
         .outputs
         .iter()
@@ -1286,19 +1251,17 @@ fn assert_forward(engine: &HybridEngine, server: &TestRelay, peer: NodeId, byte:
             _ => None,
         })
         .expect("queued");
-    let frame = RelayFrame::<NodeId>::decode(transmit.bytes()).expect("forward frame");
-    let RelayFrame::Forward {
-        dest_conn_id,
-        payload: wire_payload,
-    } = frame
-    else {
-        panic!("case=forward_shape");
+    let wire_payload = match RelayFrame::<NodeId>::decode(transmit.bytes()).expect("relay frame") {
+        RelayFrame::ByWorker { tag, payload } => {
+            assert_eq!(tag, worker_tag(peer.as_ref()), "case=dest_tag");
+            payload
+        }
+        RelayFrame::ByClient { client, payload } => {
+            assert_eq!(client, peer_addr, "case=dest_client");
+            payload
+        }
+        frame => panic!("case=forward_shape {frame:?}"),
     };
-    assert_eq!(
-        Some(dest_conn_id),
-        server.conn_id_for_peer(&peer),
-        "case=dest_conn"
-    );
     assert_eq!(wire_payload.as_ref(), payload(byte), "case=opaque_payload");
 }
 
@@ -1309,11 +1272,11 @@ fn relay_mediated_noise_handshake_delivers_authenticated_payload() {
     assert_eq!(server.registration_count(), 2, "case=registrations");
     assert_eq!(a.state(b_id), Some(PeerState::Up), "case=a_up");
     assert_eq!(b.state(a_id), Some(PeerState::Up), "case=b_up");
-    assert_confirmed(&a, b_id, &server);
-    assert_confirmed(&b, a_id, &server);
+    assert_confirmed(&a, b_id, relay);
+    assert_confirmed(&b, a_id, relay);
 
     a.send_payload(Duration::ZERO, b_id, &payload(8));
-    assert_forward(&a, &server, b_id, 8);
+    assert_forward(&a, b_id, b_addr, 8);
     relay_pump_side(&mut a, a_addr, &mut b, b_addr, &mut server, relay);
     let datagram = std::iter::from_fn(|| b.poll_output()).find_map(|output| match output {
         HybridOutput::Datagram { peer, bytes } => Some((peer, bytes)),
@@ -1331,32 +1294,29 @@ fn relay_mediated_noise_handshake_delivers_authenticated_payload() {
         entry.chains = vec![Chain::direct(addr(7_499)), Chain::relayed(relay)];
     }
     b.send_payload(Duration::ZERO, a_id, &payload(9));
-    assert_forward(&b, &server, a_id, 9);
+    assert_forward(&b, a_id, a_addr, 9);
 }
 #[test]
-fn relay_network_change_reconnects_rediscovers_and_rehandshakes() {
+fn a_relayed_session_survives_a_network_change() {
     let (mut a, a_addr, mut b, b_addr, mut server, relay) = relay_pair();
     let (a_id, b_id) = (a.local_id(), b.local_id());
-    a.handle(HybridInput::NetworkChanged {
-        now: Duration::from_millis(1),
-    });
-    b.handle(HybridInput::NetworkChanged {
-        now: Duration::from_millis(1),
-    });
-    assert_eq!(
-        a.state(b_id),
-        Some(PeerState::Connecting),
-        "case=a_reconnecting"
-    );
-    assert_eq!(
-        b.state(a_id),
-        Some(PeerState::Connecting),
-        "case=b_reconnecting"
-    );
+    let index = |engine: &HybridEngine, peer: NodeId| {
+        engine.peers[&peer]
+            .session
+            .as_ref()
+            .map(|state| state.session.session_index())
+    };
+    let before = index(&a, b_id);
+    for engine in [&mut a, &mut b] {
+        engine.handle(HybridInput::NetworkChanged {
+            now: Duration::from_millis(1),
+        });
+    }
     drive_relay(&mut a, a_addr, &mut b, b_addr, &mut server, relay);
-    assert_eq!(server.registration_count(), 2, "case=reregistered");
-    assert_eq!(a.state(b_id), Some(PeerState::Up), "case=a_up_again");
-    assert_eq!(b.state(a_id), Some(PeerState::Up), "case=b_up_again");
+    assert_eq!(server.registration_count(), 2, "case=still_registered");
+    assert_eq!(index(&a, b_id), before, "case=same_session");
+    assert_eq!(a.state(b_id), Some(PeerState::Up), "case=a_up");
+    assert_eq!(b.state(a_id), Some(PeerState::Up), "case=b_up");
 }
 #[test]
 fn equal_per_peer_session_indices_do_not_collide_across_routes() {
@@ -1627,7 +1587,7 @@ fn colliding_index_on_one_shared_route_keeps_every_peers_evidence() {
     let set = b.session_indices.values().next().expect("one key").clone();
     assert!(set.contains(&a_id), "case=a_evidence");
     assert!(set.contains(&c_id), "case=c_evidence");
-    let candidates = b.candidates_for_index(indexes[0], Route::Direct(shared_ep), None);
+    let candidates = b.candidates_for_index(indexes[0], Route::Direct(shared_ep));
     assert!(candidates.contains(&a_id), "case=a_candidate");
     assert!(candidates.contains(&c_id), "case=c_candidate");
 
@@ -2345,6 +2305,10 @@ fn os_entropy_constructor_exposes_the_injected_fill_boundary() {
     assert_eq!(draw.session_candidate, 11, "case=candidate");
 }
 
+fn timer_at(engine: &mut HybridEngine, now: Duration) {
+    engine.handle(HybridInput::Timer { now });
+}
+
 fn timer(engine: &mut HybridEngine, millis: u64) {
     engine.handle(HybridInput::Timer {
         now: Duration::from_millis(millis),
@@ -2578,7 +2542,11 @@ fn direct_chain_goes_down_without_pongs_and_peer_is_lost() {
 #[test]
 fn stall_while_traffic_flows_and_recovery_on_pongs() {
     let (mut a, a_addr, mut b, b_addr) = direct_pair();
-    let b_id = b.local_id();
+    let (a_id, b_id) = (a.local_id(), b.local_id());
+    // b only learned a: it must not redial and replace the session under test
+    // while a's side of the wire is dead (CX-69, CX-81).
+    let entry = b.peers.get_mut(&a_id).expect("entry");
+    entry.learned = std::mem::take(&mut entry.chains);
     timer(&mut a, 100);
     timer(&mut b, 100);
     pump_direct_drop(&mut a, a_addr, &mut b, b_addr, true, true);
@@ -2998,10 +2966,7 @@ fn pump_hybrid_net(
                 }
             }
             for bytes in relay_frames {
-                let Ok(frame) = RelayFrame::<NodeId>::decode(&bytes) else {
-                    continue;
-                };
-                for reply in server.handle_at(from_addr, frame, Duration::ZERO) {
+                if let Some(reply) = relay_step(server, from_addr, &bytes) {
                     let input = HybridInput::Datagram {
                         from: relay,
                         bytes: reply.bytes().clone(),
@@ -3057,8 +3022,6 @@ fn relay_chain_is_measured_and_direct_death_falls_back_to_relay() {
     let relay_chain = Chain::relayed(relay);
 
     // Drive ping rounds over both chains; the relay chain is measured too.
-    // The first relay-chain cadence at t=100 only starts registration, so
-    // discovery resolves one interval later and relay pings flow after.
     for t in [100u64, 1_100, 2_100, 2_200] {
         timer(&mut a, t);
         timer(&mut b, t);
@@ -3067,10 +3030,6 @@ fn relay_chain_is_measured_and_direct_death_falls_back_to_relay() {
     assert!(
         meas_of(&a, b_id, relay_chain).last_auth.is_some(),
         "case=relay_chain_liveness"
-    );
-    assert!(
-        a.relay_client.discovered_conn_id(&b_id).is_some(),
-        "case=relay_conn_discovered"
     );
 
     // The direct chain dies on the wire: after PONG_TIMEOUT without
@@ -3108,35 +3067,6 @@ fn relay_chain_is_measured_and_direct_death_falls_back_to_relay() {
 }
 
 #[test]
-fn relay_disconnect_makes_chain_unusable_until_rediscovery() {
-    let (mut a, a_addr, mut b, b_addr, mut server, relay) = relay_pair();
-    let b_id = b.local_id();
-    assert_eq!(a.path(b_id), Some(PathKind::Relayed), "case=relay_selected");
-
-    // Own relay reconnect invalidates every conn_id (CX-16): the relay
-    // chain is unusable until rediscovery completes.
-    a.handle(HybridInput::NetworkChanged {
-        now: Duration::from_millis(1),
-    });
-    assert!(
-        a.relay_client.discovered_conn_id(&b_id).is_none(),
-        "case=conn_invalidated"
-    );
-    assert_ne!(
-        a.peers[&b_id].selected,
-        Some(Chain::relayed(relay)),
-        "case=relay_deselected"
-    );
-
-    drive_relay(&mut a, a_addr, &mut b, b_addr, &mut server, relay);
-    assert!(
-        a.relay_client.discovered_conn_id(&b_id).is_some(),
-        "case=rediscovered"
-    );
-    assert_eq!(a.path(b_id), Some(PathKind::Relayed), "case=usable_again");
-}
-
-#[test]
 #[expect(
     clippy::too_many_lines,
     reason = "test arranges replacement and malformed-record phases"
@@ -3145,7 +3075,7 @@ fn addr_exchange_apply_punches_only_new_direct_endpoints() {
     let (mut a, _a_addr, b, b_addr, _server, _relay) = relay_pair();
     let b_id = b.local_id();
     a.now = Duration::from_millis(1_000);
-    let learned_chain = Chain::direct(b_addr);
+    let learned_chain = Chain::direct(addr(7_468));
     let record = encode_chains(&[learned_chain, learned_chain, Chain::relayed(b_addr)]);
     a.apply_addr_exchange(b_id, &record);
     let entry = &a.peers[&b_id];
@@ -3406,65 +3336,6 @@ fn initiation_budget_stays_bounded_when_every_chain_is_dead() {
 }
 
 #[test]
-fn relayed_initiation_outlasts_discovery_delay_beyond_retry_budget() {
-    let relay = addr(7_830);
-    let (a_addr, b_addr) = (addr(7_831), addr(7_832));
-    let (mut a, mut b) = (make_engine(1, relay), make_engine(2, relay));
-    let (a_id, b_id) = (a.local_id(), b.local_id());
-    b.pin(Duration::ZERO, a_id).expect("pin b");
-    a.pin(Duration::ZERO, b_id).expect("pin a");
-    a.add_chains(Duration::ZERO, b_id, &[Chain::relayed(relay)])
-        .expect("chains a");
-    let mut server = relay_server();
-
-    // a's discovery requests never reach the server for longer than the
-    // whole per-chain handshake budget. Not one INIT byte can be
-    // transmitted while discovery is unresolved, so not one attempt of
-    // the bounded budget may be consumed by the discovery latency.
-    let beyond_budget = MAX_HANDSHAKE_ATTEMPTS as u64 * 250 + 1_000;
-    for step in 1..=(beyond_budget / 250) {
-        timer(&mut a, step * 250);
-        timer(&mut b, step * 250);
-        relay_pump_side_filtered(&mut a, a_addr, &mut b, b_addr, &mut server, relay, true);
-        relay_pump_side_filtered(&mut b, b_addr, &mut a, a_addr, &mut server, relay, false);
-    }
-    assert!(
-        a.relay_client.is_registered(),
-        "case=registration_unaffected"
-    );
-    assert!(
-        a.relay_client.discovered_conn_id(&b_id).is_none(),
-        "case=discovery_still_unresolved"
-    );
-    assert!(
-        b.peers[&a_id].session.is_none(),
-        "case=no_init_byte_transmitted"
-    );
-    let init = a.peers[&b_id]
-        .initiating
-        .as_ref()
-        .expect("case=half_open_survives_discovery_latency");
-    assert_eq!(init.attempts, 0, "case=no_attempt_without_transmit");
-
-    // Discovery heals: the same half-open initiation transmits its first
-    // INIT byte and the relayed handshake completes.
-    let start = beyond_budget / 250 * 250;
-    let mut up = false;
-    for step in 1..40u64 {
-        let t = start + step * 250;
-        timer(&mut a, t);
-        timer(&mut b, t);
-        relay_pump_side(&mut a, a_addr, &mut b, b_addr, &mut server, relay);
-        relay_pump_side(&mut b, b_addr, &mut a, a_addr, &mut server, relay);
-        if a.state(b_id) == Some(PeerState::Up) && b.state(a_id) == Some(PeerState::Up) {
-            up = true;
-            break;
-        }
-    }
-    assert!(up, "case=initiation_completes_once_discovery_resolves");
-}
-
-#[test]
 fn local_addrs_and_network_change_dirty_addr_exchange() {
     let (mut a, a_addr, mut b, b_addr) = direct_pair();
     let b_id = b.local_id();
@@ -3585,10 +3456,9 @@ fn relay_death_fails_over_and_migrates_to_learned_direct_chain() {
         "case=direct_up_before_death"
     );
 
-    // The relay dies and the network changes. Initiation fails over from
-    // the unusable relayed chain to the learned direct chain, and the
-    // re-established session migrates selection to direct — while the
-    // peer's post-death addr-exchange is empty, the proven endpoint must
+    // The relay dies and the network changes. The session survives on the
+    // learned direct chain and selection migrates to it — while the peer's
+    // post-death addr-exchange no longer names it, the proven endpoint must
     // survive replacement instead of amputating the working path.
     a.handle(HybridInput::NetworkChanged {
         now: Duration::from_millis(3_100),
@@ -3596,11 +3466,6 @@ fn relay_death_fails_over_and_migrates_to_learned_direct_chain() {
     b.handle(HybridInput::NetworkChanged {
         now: Duration::from_millis(3_100),
     });
-    assert_eq!(
-        a.peers[&b_id].initiating.as_ref().map(|init| init.chain),
-        Some(Chain::relayed(relay)),
-        "case=relay_tried_first"
-    );
     for step in 31..90u64 {
         let t = 100 + step * 100;
         timer(&mut a, t);
@@ -3647,10 +3512,7 @@ fn pump_relay_mesh(
         }
         for bytes in frames {
             progressed = true;
-            let Ok(frame) = RelayFrame::<NodeId>::decode(&bytes) else {
-                continue;
-            };
-            for reply in server.handle_at(endpoint, frame, Duration::ZERO) {
+            if let Some(reply) = relay_step(server, endpoint, &bytes) {
                 for (engine, other_endpoint) in nodes.iter_mut() {
                     if *other_endpoint == reply.to() {
                         engine.handle(HybridInput::Datagram {
@@ -3678,90 +3540,17 @@ fn drive_relay_mesh(
     }
 }
 
-/// `relay_pump_side` variant that can swallow the pumped engine's Discover
-/// requests before they reach the server, keeping that engine's discovery
-/// for its peer permanently in flight.
-fn relay_pump_side_filtered(
-    engine: &mut HybridEngine,
-    endpoint: SocketAddr,
-    other: &mut HybridEngine,
-    other_endpoint: SocketAddr,
-    server: &mut TestRelay,
-    relay: SocketAddr,
-    drop_discover: bool,
-) -> bool {
-    let mut progressed = false;
-    while let Some(output) = engine.poll_output() {
-        let HybridOutput::Transmit(transmit) = output else {
-            continue;
-        };
-        if transmit.to() != relay {
-            continue;
-        }
-        progressed = true;
-        let Ok(frame) = RelayFrame::<NodeId>::decode(transmit.bytes()) else {
-            continue;
-        };
-        if drop_discover && matches!(frame, RelayFrame::Discover { .. }) {
-            continue;
-        }
-        for reply in server.handle_at(endpoint, frame, Duration::ZERO) {
-            let input = HybridInput::Datagram {
-                from: relay,
-                bytes: reply.bytes().clone(),
-            };
-            if reply.to() == endpoint {
-                engine.handle(input);
-            } else if reply.to() == other_endpoint {
-                other.handle(input);
-            }
-        }
-    }
-    progressed
-}
-
-/// Drives the relay pair while the `b` side's discovery requests never reach
-/// the server: the responder's conn_id evidence then stays exactly the
-/// session bootstrap route, with no resolved discovery and no routing hint.
-fn drive_relay_no_b_discovery(
-    a: &mut HybridEngine,
-    a_addr: SocketAddr,
-    b: &mut HybridEngine,
-    b_addr: SocketAddr,
-    server: &mut TestRelay,
-    relay: SocketAddr,
-) {
-    for _ in 0..40 {
-        let ab = relay_pump_side_filtered(a, a_addr, b, b_addr, server, relay, false);
-        let ba = relay_pump_side_filtered(b, b_addr, a, a_addr, server, relay, true);
-        if !ab && !ba {
-            break;
-        }
-    }
-}
-
 /// A hub pinned to two relayed peers plus one unpinned relay-registered
 /// node, index 0/1/2/3 respectively. All three pinned sessions are up.
 fn relay_trio() -> (Vec<(HybridEngine, SocketAddr)>, TestRelay, SocketAddr) {
     let relay = addr(7_600);
     let addrs = [addr(7_601), addr(7_602), addr(7_603), addr(7_604)];
-    let mut hub = make_engine(1, relay);
-    let mut p2 = make_engine(2, relay);
-    let mut p3 = make_engine(3, relay);
+    let hub = make_engine(1, relay);
+    let p2 = make_engine(2, relay);
+    let p3 = make_engine(3, relay);
     let other = make_engine(4, relay);
     let (hub_id, p2_id, p3_id) = (hub.local_id(), p2.local_id(), p3.local_id());
     let chain = Chain::relayed(relay);
-    for peer in [p2_id, p3_id] {
-        hub.pin(Duration::ZERO, peer).expect("pin hub");
-        hub.add_chains(Duration::ZERO, peer, &[chain])
-            .expect("chains hub");
-    }
-    for engine in [&mut p2, &mut p3] {
-        engine.pin(Duration::ZERO, hub_id).expect("pin peer");
-        engine
-            .add_chains(Duration::ZERO, hub_id, &[chain])
-            .expect("chains peer");
-    }
     let mut nodes = vec![
         (hub, addrs[0]),
         (p2, addrs[1]),
@@ -3770,6 +3559,29 @@ fn relay_trio() -> (Vec<(HybridEngine, SocketAddr)>, TestRelay, SocketAddr) {
     ];
     let mut server = relay_server();
     let mut sink = Vec::new();
+    // Workers register before anyone dials: an INIT before that is loss.
+    for (engine, endpoint) in &mut nodes {
+        for _ in 0..3 {
+            relay_pump_one(engine, *endpoint, &mut server, relay);
+        }
+    }
+    for peer in [p2_id, p3_id] {
+        nodes[0].0.pin(Duration::ZERO, peer).expect("pin hub");
+        nodes[0]
+            .0
+            .add_chains(Duration::ZERO, peer, &[chain])
+            .expect("chains hub");
+    }
+    for index in [1, 2] {
+        nodes[index]
+            .0
+            .pin(Duration::ZERO, hub_id)
+            .expect("pin peer");
+        nodes[index]
+            .0
+            .add_chains(Duration::ZERO, hub_id, &[chain])
+            .expect("chains peer");
+    }
     drive_relay_mesh(&mut nodes, &mut server, relay, &mut sink);
     assert_eq!(
         nodes[0].0.state(p2_id),
@@ -3791,7 +3603,7 @@ fn relayed_payload_attributes_to_actual_sender_not_btreemap_first_peer() {
     let (p2_id, p3_id) = (nodes[1].0.local_id(), nodes[2].0.local_id());
     // Both pinned peers have confirmed sessions on the same relay chain, so a
     // BTreeMap-order scan always attributes to the first peer regardless of
-    // the arriving conn_id. Each peer's payload must attribute to itself.
+    // the arriving route. Each peer's payload must attribute to itself.
     for (index, byte) in [(1usize, 31u8), (2usize, 32u8)] {
         nodes[index]
             .0
@@ -3813,141 +3625,49 @@ fn relayed_payload_attributes_to_actual_sender_not_btreemap_first_peer() {
 }
 
 #[test]
-fn unknown_relay_registered_source_cannot_spoof_pinned_peer_payload() {
-    let (mut nodes, server, relay) = relay_trio();
-    let other_id = nodes[3].0.local_id();
-    // The attacker is registered at the same relay but pinned nowhere. Its
-    // conn_id binds to no pinned peer's discovery or session-route evidence.
-    let attacker_conn = server
-        .conn_id_for_peer(&other_id)
-        .expect("case=attacker_registered");
-    nodes[0].0.handle(HybridInput::Datagram {
-        from: relay,
-        bytes: RelayFrame::<NodeId>::Deliver {
-            source_conn_id: attacker_conn,
+fn unknown_relay_source_cannot_spoof_pinned_peer_payload() {
+    let (mut nodes, _server, relay) = relay_trio();
+    let (other_id, other_addr) = (nodes[3].0.local_id(), nodes[3].1);
+    // The attacker uses the same relay but is pinned nowhere: neither its
+    // address nor its tag binds to a pinned peer's session.
+    let frames = [
+        RelayFrame::<NodeId>::ByClient {
+            client: other_addr,
             payload: Bytes::from(payload(33)),
-        }
-        .encode(),
-    });
-    let mut sink = Vec::new();
-    while let Some(output) = nodes[0].0.poll_output() {
-        if let HybridOutput::Datagram { peer, bytes } = output {
-            sink.push((0usize, peer, bytes.to_vec()));
-        }
+        },
+        RelayFrame::ByWorker {
+            tag: worker_tag(other_id.as_ref()),
+            payload: Bytes::from(payload(33)),
+        },
+    ];
+    for frame in frames {
+        nodes[0].0.handle(HybridInput::Datagram {
+            from: relay,
+            bytes: frame.encode(),
+        });
     }
-    assert!(sink.is_empty(), "case=unattributed_payload_dropped");
-}
-
-#[test]
-fn responder_relayed_payload_attributes_through_session_route_without_discovery() {
-    let relay = addr(7_710);
-    let (a_addr, b_addr) = (addr(7_711), addr(7_712));
-    let (mut a, mut b) = (make_engine(1, relay), make_engine(2, relay));
-    let (a_id, b_id) = (a.local_id(), b.local_id());
-    b.pin(Duration::ZERO, a_id).expect("pin b");
-    let mut server = relay_server();
-    drive_relay_no_b_discovery(&mut a, a_addr, &mut b, b_addr, &mut server, relay);
-    a.pin(Duration::ZERO, b_id).expect("pin a");
-    a.add_chains(Duration::ZERO, b_id, &[Chain::relayed(relay)])
-        .expect("chains a");
-    drive_relay_no_b_discovery(&mut a, a_addr, &mut b, b_addr, &mut server, relay);
-    assert_eq!(b.state(a_id), Some(PeerState::Up), "case=b_up");
-    // The responder never initiated, so it never ran discovery: the only
-    // evidence binding the sender to its conn_id is the session bootstrap
-    // route. relay_usable is false here and must not gate delivery.
+    let mut outputs = std::iter::from_fn(|| nodes[0].0.poll_output());
     assert!(
-        b.relay_client.discovered_conn_id(&a_id).is_none(),
-        "case=no_discovery_evidence"
-    );
-    assert!(
-        matches!(
-            b.peers[&a_id].session.as_ref().map(|state| state.route),
-            Some(Route::Relay(_))
-        ),
-        "case=session_on_relay_route"
-    );
-    a.send_payload(Duration::ZERO, b_id, &payload(34));
-    relay_pump_side(&mut a, a_addr, &mut b, b_addr, &mut server, relay);
-    let datagram = std::iter::from_fn(|| b.poll_output()).find_map(|output| match output {
-        HybridOutput::Datagram { peer, bytes } => Some((peer, bytes.to_vec())),
-        _ => None,
-    });
-    assert_eq!(
-        datagram,
-        Some((a_id, payload(34))),
-        "case=responder_payload_attributed"
+        !outputs.any(|output| matches!(output, HybridOutput::Datagram { .. })),
+        "case=unattributed_payload_dropped"
     );
 }
 
 #[test]
-fn relay_rehandshake_new_conn_id_works_and_old_conn_id_drops() {
-    let (mut a, a_addr, mut b, b_addr, mut server, relay) = relay_pair();
-    let (a_id, b_id) = (a.local_id(), b.local_id());
-    let old_conn = server.conn_id_for_peer(&a_id).expect("case=old_conn");
-    a.handle(HybridInput::NetworkChanged {
-        now: Duration::from_millis(1),
-    });
-    b.handle(HybridInput::NetworkChanged {
-        now: Duration::from_millis(1),
-    });
-    drive_relay(&mut a, a_addr, &mut b, b_addr, &mut server, relay);
-    assert_eq!(a.state(b_id), Some(PeerState::Up), "case=a_up_again");
-    assert_eq!(b.state(a_id), Some(PeerState::Up), "case=b_up_again");
-    let new_conn = server.conn_id_for_peer(&a_id).expect("case=new_conn");
-    assert_ne!(old_conn, new_conn, "case=conn_id_rotated");
-
-    // Payload through the re-established session and rotated conn_id is
-    // delivered and attributed to its sender.
-    a.send_payload(Duration::ZERO, b_id, &payload(35));
-    relay_pump_side(&mut a, a_addr, &mut b, b_addr, &mut server, relay);
-    let datagram = std::iter::from_fn(|| b.poll_output()).find_map(|output| match output {
-        HybridOutput::Datagram { peer, bytes } => Some((peer, bytes.to_vec())),
-        _ => None,
-    });
-    assert_eq!(
-        datagram,
-        Some((a_id, payload(35))),
-        "case=new_conn_payload_delivered"
-    );
-
-    // The pre-rotation conn_id is dead evidence: a datagram arriving with it
-    // is ordinary UDP loss, never attribution to the rehandshaken peer.
-    b.handle(HybridInput::Datagram {
-        from: relay,
-        bytes: RelayFrame::<NodeId>::Deliver {
-            source_conn_id: old_conn,
-            payload: Bytes::from(payload(36)),
-        }
-        .encode(),
-    });
-    let leaked = std::iter::from_fn(|| b.poll_output()).find_map(|output| match output {
-        HybridOutput::Datagram { peer, bytes } => Some((peer, bytes.to_vec())),
-        _ => None,
-    });
-    assert_eq!(leaked, None, "case=old_conn_dropped");
-}
-
-#[test]
-fn ambiguous_relay_conn_id_evidence_drops_payload() {
-    let (mut nodes, server, relay) = relay_trio();
+fn ambiguous_relay_route_evidence_drops_payload() {
+    let (mut nodes, _server, relay) = relay_trio();
     let (p2_id, p3_id) = (nodes[1].0.local_id(), nodes[2].0.local_id());
-    let p3_conn = server.conn_id_for_peer(&p3_id).expect("case=p3_conn");
-    // Two survivors for one conn_id: p3 through its discovery and session
-    // route, p2 through forced stale session-route evidence of the same
-    // conn_id (for example a conn_id the relay reissued after re-registration).
-    nodes[0]
-        .0
-        .peers
-        .get_mut(&p2_id)
-        .expect("case=p2_entry")
-        .session
-        .as_mut()
-        .expect("case=p2_session")
-        .route = Route::Relay(p3_conn);
+    let shared = addr(7_609);
+    // Two survivors for one route: both pinned confirmed peers were last seen
+    // at the same client address (for example a NAT port that was reused).
+    for peer in [p2_id, p3_id] {
+        let entry = nodes[0].0.peers.get_mut(&peer).expect("case=entry");
+        entry.client_route = Some((relay, shared));
+    }
     nodes[0].0.handle(HybridInput::Datagram {
         from: relay,
-        bytes: RelayFrame::<NodeId>::Deliver {
-            source_conn_id: p3_conn,
+        bytes: RelayFrame::<NodeId>::ByClient {
+            client: shared,
             payload: Bytes::from(payload(37)),
         }
         .encode(),
@@ -3956,7 +3676,7 @@ fn ambiguous_relay_conn_id_evidence_drops_payload() {
         HybridOutput::Datagram { peer, bytes } => Some((peer, bytes.to_vec())),
         _ => None,
     });
-    assert_eq!(leaked, None, "case=ambiguous_evidence_dropped");
+    assert_eq!(leaked, None, "case=cx_67");
 }
 
 // CX-42: unpinning a peer with an active Noise control session closes it
@@ -4018,7 +3738,7 @@ fn unpin_closes_active_control_session_and_drops_frames() {
 }
 
 // CX-42: unpinning a relayed peer clears selection (`path == None`) even while
-// relay registration and discovery remain cached.
+// relay registration stays live.
 #[test]
 fn unpin_relayed_peer_clears_selected_path_and_session() {
     let (mut a, a_addr, mut b, b_addr, mut server, relay) = relay_pair();

@@ -1,5 +1,5 @@
 use bytes::Bytes;
-use lattice_link_contract::{NodeId, PeerState, Transmit};
+use lattice_link_contract::{NodeId, PeerName, PeerState, Transmit};
 
 /// Outputs from the sans-IO hybrid engine.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,6 +14,18 @@ pub enum HybridOutput {
         peer: NodeId,
         /// Payload bytes.
         bytes: Bytes,
+    },
+    /// A peer proved the open invite and holds it (PAIR-66).
+    Paired {
+        /// Peer identity.
+        peer: NodeId,
+        /// The name the peer sent.
+        name: PeerName,
+    },
+    /// A peer answered a handshake that carried the pairing proof.
+    Proved {
+        /// Peer identity.
+        peer: NodeId,
     },
     /// Publish peer connection state.
     Status {

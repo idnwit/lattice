@@ -51,8 +51,14 @@ where
             }
         };
         match chrome {
-            ChromeInput::SubmitAddWorkerPayload { payload } => self.submit_add_worker(&payload, cx),
-            ChromeInput::CopyAddWorkerDeckPayload => self.copy_deck_payload(cx),
+            ChromeInput::SubmitAddWorkerPayload { payload } => {
+                self.submit_add_worker(&payload, cx);
+                Delivery::Accepted
+            }
+            ChromeInput::CloseAddWorker => {
+                self.cancel_add(cx);
+                Delivery::Accepted
+            }
             ChromeInput::SubmitProjectCreate(fields) => self.submit_project_create(fields, cx),
             ChromeInput::SubmitSessionCreate { worker, project } => {
                 self.submit_session_create(worker, project, cx)

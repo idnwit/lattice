@@ -1,6 +1,6 @@
 //! The exit classes of LD-16, LD-17, and LD-20.
 
-use lattice_node::NodeError;
+use lattice_node::{ControlError, NodeError};
 use lattice_pairing::PairingError;
 
 /// One fatal `latticed` failure: a stable `code` and operator-facing text.
@@ -68,6 +68,15 @@ impl DaemonError {
         Self::new(error.code(), error.to_string())
     }
 
+    /// The data dir lock or control socket failed: a data dir in use is
+    /// `node.in_use` (LD-17) and the rest is `latticed.io`.
+    pub(crate) fn control(error: &ControlError) -> Self {
+        match error {
+            ControlError::InUse => Self::new("node.in_use", error.to_string()),
+            other => Self::io(other.to_string()),
+        }
+    }
+
     /// A node start failure: PAIR classes pass through, a socket that cannot
     /// be bound is `latticed.bind`, and the rest is `latticed.io`.
     pub(crate) fn node(error: NodeError) -> Self {
@@ -93,6 +102,11 @@ mod tests {
             (DaemonError::io("i"), "latticed.io"),
             (DaemonError::proc("p"), "latticed.proc"),
             (DaemonError::node(NodeError::OwnerJoin), "latticed.io"),
+            (DaemonError::control(&ControlError::InUse), "node.in_use"),
+            (
+                DaemonError::control(&ControlError::PathTooLong),
+                "latticed.io",
+            ),
             (
                 DaemonError::node(NodeError::Pairing(PairingError::IdentityCorrupt)),
                 "identity.corrupt",

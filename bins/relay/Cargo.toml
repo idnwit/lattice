@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+axum.workspace = true
 clap.workspace = true
 getrandom.workspace = true
 lattice-link-contract.workspace = true
@@ -16,7 +17,7 @@ lattice-link-crypto.workspace = true
 lattice-log.workspace = true
 lattice-relay-proto.workspace = true
 lattice-relay-udp.workspace = true
-tokio = { workspace = true, features = ["rt", "signal"] }
+tokio = { workspace = true, features = ["io-util", "net", "rt", "signal", "sync", "time"] }
 tracing.workspace = true
 
 [dev-dependencies]

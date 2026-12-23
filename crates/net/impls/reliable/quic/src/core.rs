@@ -1,3 +1,4 @@
+use crate::PairingEvent;
 use crate::command::{Command, ConnKey, ConnTicket, Reply};
 use crate::conn_state::ConnState;
 use crate::identity::{
@@ -18,6 +19,7 @@ use tokio::sync::oneshot;
 
 mod commands;
 mod events;
+mod pairing;
 
 const CLOSE_DONE: VarInt = VarInt::from_u32(0);
 const CLOSE_REFUSED: VarInt = VarInt::from_u32(1);
@@ -47,6 +49,9 @@ pub(crate) struct QuicCore<L: PeerLink> {
     /// stops re-dialing (RL-7, RL-26) while never-pinned dials still time out
     /// per RL-21.
     pinned_seen: BTreeSet<NodeId>,
+    pairing: VecDeque<PairingEvent>,
+    /// Peers that answered a pairing proof and have no new connection yet.
+    awaiting: BTreeSet<NodeId>,
     shutdown: bool,
     shutdown_started: Option<Duration>,
     shutdown_waiters: Vec<oneshot::Sender<()>>,
@@ -98,6 +103,8 @@ impl<L: PeerLink> QuicCore<L> {
             redial: BTreeMap::new(),
             redial_waiters: BTreeMap::new(),
             pinned_seen: BTreeSet::new(),
+            pairing: VecDeque::new(),
+            awaiting: BTreeSet::new(),
             shutdown: false,
             shutdown_started: None,
             shutdown_waiters: Vec::new(),
@@ -221,6 +228,10 @@ impl<L: PeerLink> QuicCore<L> {
         while let Some(output) = self.link.poll_output() {
             match output {
                 LinkOutput::Datagram { peer, bytes } => self.datagram(now, peer, bytes),
+                LinkOutput::Paired { peer, name } => {
+                    self.push_pairing(PairingEvent::Accepted { peer, name });
+                }
+                LinkOutput::Proved { peer } => self.reconnect_proved(now, peer),
                 LinkOutput::Status { .. } => {}
                 LinkOutput::Error { .. } => {
                     self.link_errors = self.link_errors.saturating_add(1);

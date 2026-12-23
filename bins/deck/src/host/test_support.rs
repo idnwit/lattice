@@ -38,6 +38,10 @@ where
     }
 
     /// Whether `worker` has a session bound to a connection.
+    pub(crate) fn has_worker(&self, worker: &WorkerId) -> bool {
+        self.workers.contains_key(worker)
+    }
+
     pub(crate) fn is_worker_bound(&self, worker: &WorkerId) -> bool {
         self.workers
             .get(worker)

@@ -1,10 +1,13 @@
 use crate::error::{PairingError, Result};
 use crate::payload::valid_name;
 use lattice_identity::x25519_public;
-use lattice_link_contract::{Chain, NodeId, PeerAddr};
+use lattice_link_contract::{Chain, NodeId, PairingSecret, PeerAddr};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
+
+mod raw;
+use raw::{RawConfig, RawNode, RawPeer, RawRelay, RawWorker};
 
 /// The role of the local node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +30,8 @@ pub struct PeerPin {
     peer_id: NodeId,
     name: Option<String>,
     addresses: Vec<PeerAddr>,
+    /// The invite secret of a payload; never saved.
+    secret: Option<PairingSecret>,
 }
 
 impl PeerPin {
@@ -50,7 +55,22 @@ impl PeerPin {
             peer_id,
             name,
             addresses,
+            secret: None,
         })
+    }
+
+    /// The same pin with the invite secret of its payload. A [`Config`] never
+    /// holds or writes it (PAIR-61).
+    #[must_use]
+    pub const fn with_secret(mut self, secret: Option<PairingSecret>) -> Self {
+        self.secret = secret;
+        self
+    }
+
+    /// The invite secret, if the pin came from a payload with one.
+    #[must_use]
+    pub const fn secret(&self) -> Option<PairingSecret> {
+        self.secret
     }
 
     /// The pinned peer identity.
@@ -217,7 +237,7 @@ impl Config {
             existing.addresses = pin.addresses;
             Ok(true)
         } else {
-            self.peers.push(pin);
+            self.peers.push(pin.with_secret(None));
             Ok(false)
         }
     }
@@ -328,10 +348,13 @@ impl Config {
             }
             peers.push(PeerPin::new(peer_id, raw_peer.name, addresses)?);
         }
-        let relay = raw
-            .relay
-            .map(|relay| parse_relay(&relay.addr))
-            .transpose()?;
+        let relay = raw.relay.map(|relay| parse_relay(&relay.addr));
+        let relay = match raw.node.role {
+            Role::Worker => relay.transpose()?,
+            // PAIR-76, PAIR-77: a deck has no relay setting, and a table an
+            // earlier version wrote does not fail a start.
+            Role::Deck => None,
+        };
         let config = Self {
             role: raw.node.role,
             name: raw.node.name,
@@ -359,47 +382,4 @@ fn parse_relay(text: &str) -> Result<SocketAddr> {
         return Err(PairingError::ConfigParse);
     }
     Ok(addr)
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawConfig {
-    node: RawNode,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    relay: Option<RawRelay>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    worker: Option<RawWorker>,
-    #[serde(default)]
-    peers: Vec<RawPeer>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawNode {
-    role: Role,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    name: Option<String>,
-    chains: Vec<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawRelay {
-    addr: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawWorker {
-    #[serde(default)]
-    project_roots: Vec<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawPeer {
-    peer_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    name: Option<String>,
-    addresses: Vec<String>,
 }

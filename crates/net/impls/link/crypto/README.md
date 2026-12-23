@@ -73,6 +73,10 @@ authenticated through the transport keys and is not secret (CX-35). A zero sessi
 index never decodes: it is malformed wire data and the responder rejects the `INIT`
 as `NoiseError::Malformed` before any identity validation.
 
+A pairing hello appends `secret` (16 bytes), a name length byte, and up to 64 UTF-8
+bytes of name, so its `INIT` is 161 to 225 bytes; `is_init_len` names the valid lengths.
+The block is inside the encrypted Noise payload.
+
 Data flow: the hybrid engine feeds handshake and frame bytes in and carries frame bytes
 out opaquely; this crate is the only place that interprets them.
 
