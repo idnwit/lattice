@@ -68,7 +68,7 @@ sequenceDiagram
 - LD-28: R9 `latticed` connects at startup to the default `latticed-proc` socket of [07-latticed-proc.md](07-latticed-proc.md), sends `Hello`, and fails startup as `latticed.proc` when the socket or handshake is unavailable.
 - LD-29: If the process-daemon connection ends while running, `latticed` keeps serving decks and non-process apps, retries reconnecting with bounded backoff, rebuilds runners from surviving journals on reconnect per LD-30, and marks process-using instances `failed` per IDR-27 only when loss is unrecoverable.
 - LD-30: An existing daemon survives a `latticed` restart; the restarted daemon lists journals, subscribes from retained offsets, and rebuilds process-using runners per the app SDK process rule PR-59 and instance recovery rule IDR-25.
-- LD-31: R9 has no in-place `latticed-proc` upgrade and no process-daemon service supervision; deployments start `latticed-proc serve` before `latticed run`.
+- LD-31: R9 has no in-place `latticed-proc` upgrade; the services of [08-user-services.md](08-user-services.md) and every other deployment start `latticed-proc serve` before `latticed run`.
 - LD-32: A stop signal shuts down `latticed` serving without signalling `latticed-proc`, so worker processes continue per SM-5.
 - TBD: does `latticed` lock its data dir against a second live instance?
 
@@ -107,4 +107,4 @@ sequenceDiagram
 
 ## Open questions
 
-- TBD: should `latticed run` default `--bind` so post-R9 user services (IU-20) need no flag?
+- TBD: should `latticed run` default `--bind` so user services (IU-20) need no flag?

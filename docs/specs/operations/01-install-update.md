@@ -1,67 +1,84 @@
 # Install and update
 
 Status: draft
-Owns: installer behavior, release channels, per-binary updates, worker relay bootstrap, and user services.
-Composes `../core/06-system-model.md`, `../core/01-connectivity.md`, and `../core/04-sync-protocol.md`; it must not redefine their semantics.
+Owns: `install.sh`, releases, program updates, install-time pairing, and platform builds.
 
-Abstract: The installer delivers verified Lattice binaries and keeps them current per channel. Worker install is the single owner of relay bootstrap: it captures the relay answer once and writes it to `config.toml`.
+Abstract: One command installs Lattice. The script asks what to install, downloads verified programs, writes the configuration, pairs the nodes, and starts the services of [08-user-services.md](08-user-services.md). It never changes existing configuration except to pin a peer or add a missing relay.
 
-The installer downloads verified binaries, preserves existing configuration, and updates only changed components.
+```mermaid
+flowchart LR
+    ask["ask: components, reach"] --> plan["show plan, confirm"]
+    plan --> fetch["download and verify all"]
+    fetch --> replace["replace changed programs"]
+    replace --> config["config and pairing"]
+    config --> services["services, app menu"]
+```
 
-- `stable` is the default channel; `dev` is the rolling development channel selected explicitly.
-- Every asset has a matching `.sha256` file.
-- A failed download or checksum changes nothing already installed.
-- Worker install asks for a relay only when needed.
-- Existing `config.toml` is never changed.
-- R9 deployments start `latticed-proc serve` before `latticed`, with no user-service registration or supervision.
-- In-place `latticed-proc` upgrade is post-R9; R9 installs replace binaries only after stopping any running daemon, ending its sessions.
+## Components
 
-## Relay bootstrap
+| Component | Programs | Platforms |
+|---|---|---|
+| `deck` | `lattice-deck` or `Lattice.app`, `lattice` | Linux x86_64, macOS on Apple silicon |
+| `worker` | `latticed`, `latticed-proc`, `lattice` | Linux |
+| `relay` | `lattice-relay`, `lattice` | Linux |
 
-This section is the single owner of install-time relay prompting and `--relay`/`LATTICE_RELAY` behavior.
-The relay protocol itself — connect, discovery, forward with `conn_id` — is owned by `../core/01-connectivity.md` and not restated here.
+- IU-1. Without a component argument the script asks which components to install, and offers only those of the platform.
+- IU-2. On macOS the script asks nothing about components and installs the deck.
+- IU-3. The script asks through `/dev/tty`, because its standard input is the download pipe.
+- IU-4. Without a terminal, or with `--yes`, it asks nothing and needs a component argument on Linux.
+- IU-5. It shows the plan before it changes anything, and `--dry-run` stops there without network use or writes.
+- IU-6. An unknown argument or an invalid value stops the script before any change.
+- IU-7. `uninstall` removes the services and every program the script installed, and keeps data directories.
 
-- IU-1. `install.sh worker` and `install.sh all` ask for a relay through `/dev/tty` when no flag or environment answer exists.
-- IU-2. The choices are `none` and a self-hosted `udp://host:port` URL.
-  - `none` is the default.
-- IU-3. `--relay` or `LATTICE_RELAY` supplies the answer without asking.
-- IU-4. An invalid relay asks again on a terminal and fails with `config.invalid_value` otherwise.
-- IU-5. The installer creates the data directory using the same resolution as `latticed`.
-- IU-6. A missing `config.toml` receives `relay.addr` through `lattice config set`.
-- IU-7. An existing `config.toml` is left unchanged.
-  - The installer prints the current value and warns about an ignored request.
-- IU-8. `--dry-run` prints the relay it would write and asks nothing.
+## Reach and relay
 
-## Channels and binary updates
+| `--reach` | Worker address | Default when |
+|---|---|---|
+| `local` | `127.0.0.1` | the deck is installed on the same machine |
+| `lan` | the address of the default route | only the worker is installed |
+| `relay` | through the relay of `--relay` or `LATTICE_RELAY` | a relay is given |
 
-- IU-9. `--version stable|dev` or `LATTICE_VERSION` selects the channel.
-  - `latest` means `stable`.
-- IU-10. A 404 or fetch error for `<channel>/versions.txt` stops the install; callers select `dev` explicitly via `--version dev` or `LATTICE_VERSION=dev`.
-- IU-11. `versions.txt` holds one `<package> <build version>` line per binary.
-- IU-12. A required package missing from `versions.txt` fails the install.
+- IU-8. The worker listens on UDP port `7100` unless `--port` names another, and the relay on `7000`.
+- IU-35. A worker reached by `local` binds the loopback address only.
+- IU-36. The relay form follows PAIR-37 of [../core/07-pairing-config.md](../core/07-pairing-config.md), and an invalid one asks again on a terminal and fails otherwise.
+- IU-37. An existing `config.toml` keeps its addresses, and one of the other role stops the script.
+
+## Data directories and pairing
+
+- IU-38. The deck uses the default data directory of PAIR-15, so it starts without arguments.
+- IU-39. The worker uses `lattice-worker` beside it, because one directory holds one role and one identity.
+- IU-52. A new configuration carries the host name of the machine, which the other node shows.
+- IU-40. A deck and a worker installed together are pinned to each other by the script.
+- IU-41. A worker installed alone prints its pairing text, and a deck installed alone asks for that text or takes `--pair`.
+- IU-42. After that, the deck side prints the one command that pins the deck on the worker.
+- IU-43. A deck without a relay takes the relay named in the worker's pairing text.
+
+## Versions and updates
+
+Running the script again updates the programs. Assets are `<release>/<asset>` under the GitHub release downloads.
+
+| Release | Made by | Assets |
+|---|---|---|
+| `dev` | every push to `main` | replaced each time |
+| `vX.Y.Z` | every merged release PR, or a tag pushed by hand | never replaced |
+
+- IU-9. `--version dev|vX.Y.Z` or `LATTICE_VERSION` selects the release, and otherwise the script offers `dev` and the 10 newest versions.
+- IU-44. The default is the newest version, or `dev` while no version exists or when the last run installed `dev`.
+- IU-54. Without a terminal, an unreadable version list stops the script instead of choosing `dev`.
 - IU-13. Each installed binary reports its build version as the second field of `<binary> --version`.
-- IU-14. An equal installed version is kept.
-  - Any other outcome downloads and replaces that binary.
-- IU-15. A missing, failing, slow, or unparsable `--version` result counts as a different version.
-- IU-16. The installer downloads every required asset before replacing any binary.
+- IU-14. A program is kept when its receipt equals the published asset checksum and the checksum of the installed file.
+- IU-45. A receipt is written after each replacement, because the crate version does not change with every `dev` build.
+- IU-16. The script downloads and verifies every needed asset before it replaces any program.
 - IU-17. Every downloaded asset must match its `.sha256` before use.
-- IU-18. `install.sh deck` reads `lattice-deck --version` inside `Lattice.app` per IU-13.
-  - When missing or unparsable, `install.sh deck` replaces `Lattice.app` per IU-15.
-- IU-19. `--dry-run` uses no network and prints installed versions plus conditional actions.
+- IU-18. A failed download or a wrong checksum changes nothing.
+- IU-46. A release receives its assets only after every platform build passed.
+- IU-53. `vX.Y.Z` names the set of programs built together, and a merged release PR raises its last number by one.
 
 Asset names are `<package>-<target>.tar.gz`, except `lattice-deck-aarch64-apple-darwin.zip`.
 
-| Binary | Package |
-|---|---|
-| `latticed` | `latticed` |
-| `latticed-proc` | `latticed-proc` |
-| `lattice` | `lattice` |
-| `lattice-relay` | `lattice-relay` |
-| `Lattice.app` | `lattice-deck` |
-
 ## Platform builds
 
-Continuous integration builds and packages the assets. It publishes nothing.
+Continuous integration builds and packages the assets, and publishes them for `main` and for version tags.
 
 | Target | Assets |
 |---|---|
@@ -77,29 +94,10 @@ Continuous integration builds and packages the assets. It publishes nothing.
 - IU-33. `Lattice.app` carries an ad-hoc signature only and is not notarized.
 - IU-34. Each `<asset>.sha256` holds one `sha256sum` line naming the asset file.
 
-## User services (post-R9)
-
-R9 registers no user services, writes no `latticed-proc.prev`, and has no in-place daemon upgrade; these rules activate only after R9, and `latticed-proc` upgrade remains gated on D60.
-
-- IU-20. After R9, worker install registers `latticed-proc` and `latticed` as user services.
-- IU-21. Linux uses `systemctl --user`; macOS uses LaunchAgents.
-- IU-22. `latticed-proc` starts before `latticed`.
-- IU-23. `--no-service` skips service installation and prints manual start instructions.
-- IU-24. After R9, a replaced `latticed-proc` remains available as `latticed-proc.prev`.
-- IU-25. After D60 lands, a running `latticed-proc` may upgrade in place when supported.
-  - Its pid, children, and PTYs survive.
-- IU-26. A daemon too old for in-place upgrade requires a restart and ends sessions.
-- IU-27. `latticed` restarts when it or `latticed-proc` changed, or when `latticed-proc` upgraded.
-- IU-28. A missing service manager warns and continues like `--no-service`.
-
 ## Open questions
 
-- TBD: Should one binary be pinnable to an explicit version?
-- TBD: What are the final unit names, file locations, and log locations?
-- TBD: Should user services start before login where the OS supports it?
-- TBD: Should `install.sh all` offer the installed relay as the worker relay?
-- TBD: How are build assets and `versions.txt` published to `stable` and `dev`?
-- TBD: Should the build version carry the commit, and `Lattice.app` a CI run number, as the historical decision D62 proposed?
-- TBD: Which Developer ID signs and notarizes `Lattice.app`, and which icon does it use?
-- TBD: Does the Linux deck need a desktop entry and a declared runtime library list?
+- TBD: What rule raises the first two numbers of `vX.Y.Z`, other than a tag pushed by hand?
+- TBD: Should `Lattice.app` carry a CI run number as its build version?
+- TBD: Which Developer ID signs and notarizes `Lattice.app`, and which icon do the decks use?
 - TBD: Are x86_64 macOS or aarch64 Linux deck assets needed?
+- TBD: Can the deck pin itself on the worker, so that IU-42 needs no command?

@@ -9,6 +9,44 @@ A peer-to-peer terminal for engineers who live in the shell.
 
 > Early stage: specs lead, code follows.
 
+## Install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/idnwit/lattice/main/install.sh | sh
+```
+
+It asks what you want, shows a plan, and does the rest: download, services, app menu, and pairing. Nothing needs root.
+
+| You want to | Choose | Then |
+|---|---|---|
+| Try it on one Linux computer | Everything | Open Lattice from your app menu |
+| Work on a server from your laptop | Worker on the server, deck on the laptop | Copy the pairing text between them, as the script says |
+| Reach a machine behind a router | Also a relay, on a machine with a public address | Give its address when the script asks |
+
+Run the same command again to update. Running terminals are kept, unless you agree to end them.
+
+| | Deck | Worker | Relay |
+|---|---|---|---|
+| Linux x86_64 | yes | yes | yes |
+| Linux arm64 | not yet | yes | yes |
+| macOS, Apple silicon | yes | not yet | not yet |
+
+<details>
+<summary>Without questions, more options, and uninstall</summary>
+
+```sh
+url=https://raw.githubusercontent.com/idnwit/lattice/main/install.sh
+curl -fsSL $url | sh -s -- deck worker --yes                          # everything, no questions
+curl -fsSL $url | sh -s -- worker --relay udp://203.0.113.7:7000      # a worker behind a relay
+curl -fsSL $url | sh -s -- worker --version dev                       # the newest build of main
+curl -fsSL $url | sh -s -- --help                                     # every option
+curl -fsSL $url | sh -s -- uninstall                                  # keeps your configuration
+```
+
+The script offers `dev`, which follows every change on `main`, and the 10 newest versions. Every download is checked against its published checksum.
+
+</details>
+
 ## Current workspace
 
 The active workspace contains the greenfield implementation across:
@@ -37,6 +75,6 @@ PRs only, rebase merge, Conventional Commits on every commit. See [.rules/engine
 ```sh
 git config core.hooksPath .githooks
 cargo fmt --all --check
-cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-cargo test --workspace --all-features --locked
+cargo gc clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo gc test --workspace --all-features --locked
 ```

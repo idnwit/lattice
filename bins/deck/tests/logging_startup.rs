@@ -178,7 +178,7 @@ fn a_non_directory_log_path_is_a_deck_io_startup_failure() -> TestResult {
 
 #[test]
 fn help_and_version_exit_zero_with_stdout() -> TestResult {
-    // DK-21 / IU-13 / IU-18: `--version` exits 0 with a single line on stdout
+    // DK-21 / IU-13: `--version` exits 0 with a single line on stdout
     // containing two whitespace-separated fields: `lattice-deck <build version>`.
     let version = Command::new(BIN).arg("--version").output()?;
     assert_eq!(version.status.code(), Some(0), "case=version_exit");

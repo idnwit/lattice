@@ -17,7 +17,7 @@ sequenceDiagram
 - LP-1: `latticed-proc` owns child processes, PTY masters, and journals; it never opens network sockets, parses VT output, or handles apps, and it runs separately from `latticed`.
 - LP-2: R9 is Linux-first; the macOS adapter is deferred until after R9.
 - LP-3: The unsafe system-call boundary is isolated in one independent library crate (`lattice-proc-sys`), while `latticed-proc` itself forbids unsafe code and consumes only its safe API.
-- LP-4: R9 scope is the daemon, PTY sessions, in-memory journals, and basic IPC only; D60 shared-memory/`execve` in-place upgrade and daemon service supervision are deferred until after R9.
+- LP-4: R9 scope is the daemon, PTY sessions, in-memory journals, and basic IPC only; D60 shared-memory/`execve` in-place upgrade is deferred until after R9.
 - LP-5: Journals and process tables live in daemon memory, so worker reboot loses them; an unrecoverable daemon loss makes every process-using instance fail per the app SDK instance recovery rule IDR-27.
 - LP-6: `latticed` restart never signals `latticed-proc`; processes, journals, process refs, and epochs survive and the new `latticed` reconnects.
 ## Command line
@@ -108,8 +108,8 @@ sequenceDiagram
 - LP-39: Logs never contain process output bytes, input bytes, argv, environment values, or IPC payload bytes.
 - LP-40: A client disconnect drops only its subscriptions; processes keep running and a later client may subscribe or list again from any offset.
 - LP-41: Closing a client does not affect other clients; one malformed frame closes only that client.
-- LP-42: When the daemon stops or dies, PTY masters close and its processes are lost; R9 has no daemon supervision or automatic restart.
-- LP-43: Deployments and the compose dev stack start `latticed-proc serve` before `latticed`; R9 adds no user-service supervision for it.
+- LP-42: When the daemon stops or dies, PTY masters close and its processes are lost, also when the service of [08-user-services.md](08-user-services.md) starts it again.
+- LP-43: Deployments and the compose dev stack start `latticed-proc serve` before `latticed`.
 | Constant | Meaning | Value |
 |---|---|---|
 | `PROC_JOURNAL_BUDGET_MAX` | largest accepted `Open` budget | 256 MiB (268435456) |
