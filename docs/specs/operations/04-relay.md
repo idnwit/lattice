@@ -1,7 +1,7 @@
 # Relay binary
 
 Status: draft
-Owns: the `lattice-relay` binary: its command line, bounds, event loop, exit behavior, and logs.
+Owns: the `lattice-relay` binary: its command line, bounds, event loop, exit behavior, logs, and container image.
 Composes [../core/01-connectivity-relay.md](../core/01-connectivity-relay.md) and [../core/06-system-model.md](../core/06-system-model.md); it does not redefine the relay protocol.
 
 Abstract: `lattice-relay` is the product relay binary named in the install table of [01-install-update.md](01-install-update.md). It serves the relay protocol of [../core/01-connectivity-relay.md](../core/01-connectivity-relay.md) on one UDP socket with memory-only, bounded state. It has no config file, no data dir, and no identity. It replaces the development-only `lattice relay run` of [03-dev-cli.md](03-dev-cli.md) for product and compose use.
@@ -62,6 +62,20 @@ Abstract: `lattice-relay` is the product relay binary named in the install table
 
 - RB-17: The relay logs start, stop, and each fatal failure at `INFO` or above.
 - RB-18: Per-datagram and per-refusal events are `DEBUG` or lower, so `INFO` volume stays independent of traffic.
+
+## Container image
+
+`ghcr.io/idnwit/lattice-relay` serves `linux/amd64` and `linux/arm64`.
+
+| Tag | Moves |
+|---|---|
+| `dev` | with the `dev` release |
+| `X.Y.Z` | never |
+| `latest` | with each new version |
+
+- RB-21: The image holds only the published static binary, under IU-46 and IU-53 of [01-install-update.md](01-install-update.md).
+- RB-22: Without arguments, the image listens on UDP port 7000 on every IPv4 address of its container.
+- RB-23: The image runs as an unprivileged user and needs no volume (RB-6).
 
 ## Open questions
 
