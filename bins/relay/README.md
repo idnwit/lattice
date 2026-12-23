@@ -16,6 +16,10 @@ lattice-relay --help
 - `SIGINT` or `SIGTERM` logs `relay stopping` and `relay stopped`, flushes the log, and exits zero (RB-15).
 - Failures write one `<code>: <message>` line to stderr and exit nonzero (RB-14): `relay.usage` for argument errors, `relay.bind` when the socket cannot be bound, and `relay.io` for an unusable log directory or file at start (RB-19), a runtime, signal, or socket failure, or missing entropy. A log write failure after start is reported once on stderr by `lattice-log` and never stops the relay (RB-20, LG-13).
 
+## Container image
+
+`Dockerfile` packs the released static binary into `ghcr.io/idnwit/lattice-relay` (RB-21 to RB-23). `platform-builds.yml` builds and publishes it.
+
 ## Bounds
 
 `src/bounds.rs` names the Constants table of 04-relay.md as code constants: `RELAY_MAX_REGISTRATIONS` and `RELAY_MAX_PENDING_CHALLENGES` (1024 each, refused at the bound, RB-8), `RELAY_MAX_PAYLOAD_BYTES` (64 KiB, at least `MAX_DATAGRAM`, RB-9), `RELAY_MAX_DISCOVERY_TARGETS` (1: one `Discover` frame names one target), `RELAY_REGISTRATION_TTL` (75 s, above `RELAY_KEEPALIVE`, RB-10), and `RELAY_CHALLENGE_TTL` (10 s). RB-9 and RB-10 are compile-time checks. The start line logs every bound.

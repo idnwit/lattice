@@ -1,8 +1,10 @@
 # Builds and packages the product binaries for every supported platform and uploads
-# them as workflow artifacts. install.sh downloads what the last two jobs publish:
-#   push to main     replaces the assets of the rolling `dev` pre-release
-#   tag vX.Y.Z       creates that version (release-plz.yml makes the tag and starts this)
-# Other runs publish nothing.
+# them as workflow artifacts. The last three jobs publish them, for install.sh and as
+# the relay image ghcr.io/idnwit/lattice-relay:
+#   push to main     replaces the assets of the rolling `dev` pre-release, and image `dev`
+#   tag vX.Y.Z       creates that version (release-plz.yml makes the tag and starts this),
+#                    and images `X.Y.Z` and `latest`
+# Other runs publish nothing; they still build and test the image.
 #
 # Contract (targets, asset names, checksums, Lattice.app):
 # docs/specs/operations/01-install-update.md, "Platform builds".
@@ -244,3 +246,55 @@ jobs:
       # gh uploads to a draft and publishes it last, so nobody sees half a version.
       - name: Create the version
         run: gh release create "$TAG" dist/* --verify-tag --latest --title "$TAG" --generate-notes
+
+  relay-image:
+    name: relay image
+    needs: [binaries, deck-linux, deck-macos]
+    if: ${{ github.repository_owner == 'idnwit' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/idnwit/lattice-relay
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          pattern: binaries-*-linux-musl
+          merge-multiple: true
+      - name: Unpack the released binaries
+        run: |
+          (cd dist && sha256sum --check --strict lattice-relay-*.sha256)
+          mkdir -p context/amd64 context/arm64
+          tar -C context/amd64 -xzf dist/lattice-relay-x86_64-unknown-linux-musl.tar.gz
+          tar -C context/arm64 -xzf dist/lattice-relay-aarch64-unknown-linux-musl.tar.gz
+      - name: Test the image
+        run: |
+          docker build -f bins/relay/Dockerfile -t relay-test context
+          docker run --rm relay-test --version
+          docker run -d --name relay-test relay-test
+          sleep 2
+          docker stop relay-test
+          docker logs relay-test
+          [ "$(docker inspect -f '{{.State.ExitCode}}' relay-test)" = 0 ]
+      - name: Publish the image
+        if: ${{ github.ref_type == 'tag' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          case "$GITHUB_REF" in
+            refs/tags/v*) tags=(-t "$IMAGE:${GITHUB_REF_NAME#v}" -t "$IMAGE:latest") ;;
+            refs/heads/main) tags=(-t "$IMAGE:dev") ;;
+            *) exit 1 ;;
+          esac
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
+          docker buildx create --use
+          docker buildx build -f bins/relay/Dockerfile --platform linux/amd64,linux/arm64 --push "${tags[@]}" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" context
+          docker buildx imagetools inspect "$IMAGE:${tags[1]##*:}"

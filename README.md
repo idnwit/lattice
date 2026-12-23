@@ -31,6 +31,16 @@ Run the same command again to update. Running terminals are kept, unless you agr
 | Linux arm64 | not yet | yes | yes |
 | macOS, Apple silicon | yes | not yet | not yet |
 
+### Relay with Docker
+
+On a machine with a public address, with UDP port 7000 open:
+
+```sh
+docker run -d --name lattice-relay --restart unless-stopped -p 7000:7000/udp ghcr.io/idnwit/lattice-relay:dev
+```
+
+When the install script asks for the relay on your other machines, answer `udp://<public address>:7000`. The relay keeps nothing on disk and cannot read your sessions. To update, run `docker pull` on the image, then `docker rm -f lattice-relay` and the command above.
+
 <details>
 <summary>Without questions, more options, and uninstall</summary>
 
