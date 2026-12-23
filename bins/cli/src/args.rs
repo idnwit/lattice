@@ -26,10 +26,15 @@ pub(crate) enum Command {
     Init {
         role: Role,
         chains: Vec<Chain>,
+        name: Option<String>,
     },
     Pair,
     PairAdd {
         json: String,
+    },
+    /// `config set relay.addr`; `None` removes the relay (PAIR-58).
+    SetRelay {
+        addr: Option<String>,
     },
     RelayRun {
         listen: SocketAddr,
@@ -76,11 +81,19 @@ enum CliCommand {
         role: String,
         #[arg(long = "chain", value_name = "chain")]
         chains: Vec<String>,
+        /// Name that paired nodes show (PAIR-34).
+        #[arg(long, value_name = "name")]
+        name: Option<String>,
     },
     /// Print the local pairing payload JSON.
     Pair {
         #[command(subcommand)]
         command: Option<PairCommand>,
+    },
+    /// Change one setting of an existing `config.toml`.
+    Config {
+        #[command(subcommand)]
+        command: ConfigCommand,
     },
     /// Run a development relay.
     Relay {
@@ -100,6 +113,17 @@ enum PairCommand {
     Add {
         #[arg(value_name = "json", allow_hyphen_values = true)]
         json: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ConfigCommand {
+    /// Set `<key>`; the only key is `relay.addr`.
+    Set {
+        #[arg(value_name = "relay.addr")]
+        key: String,
+        #[arg(value_name = "udp://ip:port|none")]
+        value: String,
     },
 }
 
@@ -179,17 +203,28 @@ pub(crate) fn parse(args: &[String]) -> Result<Invocation, CliError> {
         return Err(usage("--data-dir path must be nonempty"));
     }
     let command = match cli.command {
-        CliCommand::Init { role, chains } => Command::Init {
+        CliCommand::Init { role, chains, name } => Command::Init {
             role: parse_role(&role)?,
             chains: chains
                 .iter()
                 .map(|chain| Chain::parse(chain).map_err(|_| usage("invalid --chain")))
                 .collect::<Result<Vec<_>, _>>()?,
+            name,
         },
         CliCommand::Pair { command } => match command {
             None => Command::Pair,
             Some(PairCommand::Add { json }) => Command::PairAdd { json },
         },
+        CliCommand::Config {
+            command: ConfigCommand::Set { key, value },
+        } => {
+            if key != "relay.addr" {
+                return Err(usage("config set supports only relay.addr"));
+            }
+            Command::SetRelay {
+                addr: (value != "none").then_some(value),
+            }
+        }
         CliCommand::Relay {
             command: RelayCommand::Run { listen },
         } => {

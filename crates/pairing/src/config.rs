@@ -170,6 +170,17 @@ impl Config {
         self.relay
     }
 
+    /// Replaces `[relay] addr` with the `udp://host:port` text, or removes the
+    /// table with `None` (PAIR-57, PAIR-58).
+    ///
+    /// # Errors
+    /// `config.parse` when the text violates PAIR-37; the relay is then
+    /// unchanged.
+    pub fn set_relay(&mut self, addr: Option<&str>) -> Result<()> {
+        self.relay = addr.map(parse_relay).transpose()?;
+        Ok(())
+    }
+
     /// The additional project roots of `[worker] project_roots`
     /// (PAIR-43); empty when no `[worker]` table is present. They only add
     /// to the home root (PAIR-45).

@@ -76,7 +76,3 @@ addresses = ["peer_id@chain", "…"]
 |---|---|---|
 | `MAX_CONFIG_CHAINS` | largest advertised chain count in one configuration, keeping the rendered payload within `MAX_PAIR_PAYLOAD_BYTES` | code const |
 | `IDENTITY_KEY_FILE` | filename of the owner-only identity key file | code const |
-
-## Open questions
-
-- TBD: which command writes `[relay] addr`? The installer names `lattice config set`, but no pairing CLI rule defines it.

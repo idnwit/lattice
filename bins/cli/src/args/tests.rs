@@ -39,13 +39,14 @@ fn global_data_dir_must_precede_subcommand() {
 fn init_grammar_repeated_chains_and_bad_values() {
     let chain = "/ip4/127.0.0.1/udp/9001";
     let parsed = parse_cmd(&[
-        "init", "--role", "worker", "--chain", chain, "--chain", chain,
+        "init", "--role", "worker", "--chain", chain, "--chain", chain, "--name", "box",
     ]);
-    let Command::Init { role, chains } = parsed.command else {
+    let Command::Init { role, chains, name } = parsed.command else {
         panic!("case=init_variant");
     };
     assert_eq!(role, Role::Worker, "case=role");
     assert_eq!(chains.len(), 2, "case=chains");
+    assert_eq!(name.as_deref(), Some("box"), "case=name");
     for argv in [
         vec!["init", "--role", "bad"],
         vec!["init", "--role", "worker", "--chain", "bad"],
@@ -212,4 +213,21 @@ fn hyphen_prefixed_probe_text_and_add_payload_are_positional_values() {
         matches!(parsed.command, Command::NodeProbe { verb: ProbeVerb::Echo(ref text), .. } if text == "--hello"),
         "case=echo_hyphen"
     );
+}
+
+#[test]
+fn config_set_accepts_only_relay_addr() {
+    let parsed = parse_cmd(&["config", "set", "relay.addr", "udp://192.0.2.7:7000"]);
+    let want = Command::SetRelay {
+        addr: Some("udp://192.0.2.7:7000".to_owned()),
+    };
+    assert_eq!(parsed.command, want, "case=set");
+    let parsed = parse_cmd(&["config", "set", "relay.addr", "none"]);
+    assert_eq!(
+        parsed.command,
+        Command::SetRelay { addr: None },
+        "case=none"
+    );
+    let error = parse(&strings(&["config", "set", "node.name", "x"])).expect_err("other key");
+    assert_eq!(error.code(), "cli.usage", "case=other_key");
 }

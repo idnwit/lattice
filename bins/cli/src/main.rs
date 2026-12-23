@@ -45,9 +45,12 @@ fn run(argv: &[String]) -> Result<Output, CliError> {
         Invocation::Command(args) => args,
     };
     match parsed.command {
-        Command::Init { role, chains } => pairing_cmd::init(parsed.data_dir, role, chains),
+        Command::Init { role, chains, name } => {
+            pairing_cmd::init(parsed.data_dir, role, chains, name)
+        }
         Command::Pair => pairing_cmd::pair(parsed.data_dir),
         Command::PairAdd { json } => pairing_cmd::pair_add(parsed.data_dir, &json),
+        Command::SetRelay { addr } => pairing_cmd::set_relay(parsed.data_dir, addr.as_deref()),
         Command::RelayRun { listen } => relay_cmd::run(listen),
         Command::NodeRun { bind, relay } => node_cmd::run(parsed.data_dir, bind, relay),
         Command::NodeProbe { relay, peer, verb } => {
