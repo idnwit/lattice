@@ -5,18 +5,20 @@ Normative behavior stays in `docs/specs/`, and milestones stay in [docs/ROADMAP.
 
 | Rule | Detail |
 |---|---|
-| Id | `NET-<n>` for unstable networks, `RUN-<n>` for restarts, `COPY-<n>` for selection and copy, `TERM-<n>` for terminal input and drawing. Ids are never reused. |
+| Id | `NET-<n>` for unstable networks, `RUN-<n>` for restarts, `COPY-<n>` for selection and copy, `TERM-<n>` for terminal input and drawing, `TEST-<n>` for tests. Ids are never reused. |
 | State | `open`, `investigating`, `fixed` |
-| Close | Set `fixed` and name the commit, in the commit that fixes it or a later one. |
+| Detail | Each id links to its GitHub issue, which holds the evidence, the options, and the next steps. |
+| Close | Close the issue, set `fixed` and name the commit, in the commit that fixes it or a later one. |
 
 ## Unstable networks
 
 | Id | State | Issue |
 |---|---|---|
-| NET-1 | open | The last characters of a long burst can show late on a lossy link |
-| NET-2 | open | A deck with the intent stream cannot type into an older worker |
-| NET-3 | open | Input delivery is untested on a real lossy or relayed network |
-| NET-4 | open | A program's copy made while disconnected is applied after the reconnect |
+| [NET-1](https://github.com/idnwit/lattice/issues/162) | open | The last characters of a long burst can show late on a lossy link |
+| [NET-2](https://github.com/idnwit/lattice/issues/163) | open | A deck with the intent stream cannot type into an older worker |
+| [NET-3](https://github.com/idnwit/lattice/issues/164) | open | Input delivery is untested on a real lossy or relayed network |
+| [NET-4](https://github.com/idnwit/lattice/issues/165) | open | A program's copy made while disconnected is applied after the reconnect |
+| [NET-5](https://github.com/idnwit/lattice/issues/166) | open | One bad stream ends the deck's connection loop to a worker |
 
 ### NET-1: the last characters of a long burst can show late on a lossy link
 
@@ -66,8 +68,8 @@ Both were seen once in the lab on 2026-12-22 and are not explained yet.
 
 | Id | State | Issue |
 |---|---|---|
-| RUN-1 | open | The deck can show `connected` with old content while the worker is not connected |
-| RUN-2 | open | A terminal looks healthy after `latticed-proc` dies |
+| [RUN-1](https://github.com/idnwit/lattice/issues/167) | open | The deck can show `connected` with old content while the worker is not connected |
+| [RUN-2](https://github.com/idnwit/lattice/issues/168) | open | A terminal looks healthy after `latticed-proc` dies |
 
 ### RUN-1: old content shown as connected after a worker restart
 
@@ -86,7 +88,7 @@ Both were seen once in the lab on 2026-12-22 and are not explained yet.
 
 | Id | State | Issue |
 |---|---|---|
-| COPY-1 | open | A triple click can select one history row too many |
+| [COPY-1](https://github.com/idnwit/lattice/issues/169) | open | A triple click can select one history row too many |
 
 ### COPY-1: a triple click can select one history row too many
 
@@ -98,14 +100,17 @@ Both were seen once in the lab on 2026-12-22 and are not explained yet.
 
 ## Terminal input and drawing
 
-All were seen in the lab on 2026-12-23, in a debug build.
+TERM-1 to TERM-4 were seen in the lab on 2026-12-23, in a debug build.
+TERM-5 and TERM-6 follow from the specs and were not seen.
 
 | Id | State | Issue |
 |---|---|---|
-| TERM-1 | open | Text typed into the first terminal of a fresh worker can be lost without a notice |
-| TERM-2 | open | Shift+Enter submits in a coding agent that runs inside tmux |
-| TERM-3 | open | Line drawing shows as letters such as `qqqq` in a program without UTF-8 |
-| TERM-4 | open | The force kill chord did nothing once, just after leaving Settings |
+| [TERM-1](https://github.com/idnwit/lattice/issues/170) | open | Text typed into the first terminal of a fresh worker can be lost without a notice |
+| [TERM-2](https://github.com/idnwit/lattice/issues/171) | open | Shift+Enter submits in a coding agent that runs inside tmux |
+| [TERM-3](https://github.com/idnwit/lattice/issues/172) | open | Line drawing shows as letters such as `qqqq` in a program without UTF-8 |
+| [TERM-4](https://github.com/idnwit/lattice/issues/173) | open | The force kill chord did nothing once, just after leaving Settings |
+| [TERM-5](https://github.com/idnwit/lattice/issues/174) | open | A truncated paste could still run part of a command |
+| [TERM-6](https://github.com/idnwit/lattice/issues/175) | open | `Close` waits without end when a program ignores it |
 
 ### TERM-1: early text is lost in the first terminal
 
@@ -121,8 +126,15 @@ All were seen in the lab on 2026-12-23, in a debug build.
 ### TERM-3: line drawing shows as letters
 
 - Seen in tmux 3.4 on a worker with an empty `LANG`.
-- The likely cause is a missing DEC line-drawing character set in the emulator; this was not confirmed in the code.
+- The emulator ignores `ESC ( 0`, `SO`, and `SI`, which select the DEC line-drawing character set.
 
 ### TERM-4: the force kill chord did nothing once
 
 - The same steps worked on the next try, and typing after Settings worked three times out of three.
+
+## Tests
+
+| Id | State | Issue |
+|---|---|---|
+| [TEST-1](https://github.com/idnwit/lattice/issues/176) | open | The installed stats package test can time out on a busy machine |
+| [TEST-2](https://github.com/idnwit/lattice/issues/177) | open | The terminal is unchecked on IBus, Wayland, macOS, and a release build |
