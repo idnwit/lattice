@@ -256,6 +256,8 @@ Consequences.
 - A release of several binaries starts one artifact run per binary. Their `stable` updates are serialized; each rereads every binary's newest release and repairs missing assets, so a cancelled pending update loses nothing. A release that lacks an asset keeps the older version in `stable` and fails the update.
 - `install.sh --version vX.Y.Z` is gone: no tag names the whole product. Pinning one binary is open (specs/features/settings.md › Install).
 
+Amended 2026-12-23. Rules 4 to 8 and the last consequence no longer apply. A product tag `vX.Y.Z` names the set of programs built together, and `dev` follows `main` ([specs/operations/01-install-update.md](../specs/operations/01-install-update.md)). Crates keep their own versions and tags.
+
 Why. Each binary ships when it changes, and the installer replaces only what changed. Versions come from commits; nobody bumps them by hand.
 
 ## D63 — Hole punching with end-to-end candidates
