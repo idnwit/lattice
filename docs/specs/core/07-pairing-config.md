@@ -9,7 +9,7 @@ Abstract: this child of [07-pairing.md](07-pairing.md) owns the node configurati
 flowchart LR
     datadir["data dir (PAIR-15)"] --> config["config.toml: [node], [relay], [worker], [[peers]]"]
     datadir --> key["identity key file (PAIR-23)"]
-    config --> start["node start: snapshot, never reload"]
+    config --> start["node start: snapshot, changed only by pairing"]
 ```
 
 ## Node configuration
@@ -20,12 +20,14 @@ Minimal proof-of-concept `config.toml` surface; not a general configuration spec
 - PAIR-14: `[node] chains` is a list of at most `MAX_CONFIG_CHAINS` bare chains the node advertises, nonempty for a worker, and optional `[node] name` follows the `name` rules of PAIR-10.
 - PAIR-15: The data dir is the global `--data-dir` when present, otherwise `$LATTICE_DATA_DIR`, otherwise `$XDG_DATA_HOME/lattice` or `~/.local/share/lattice` on Linux and `~/Library/Application Support/lattice` on macOS; the chosen path is the exact data directory.
 - PAIR-16: A `config.toml` that fails to parse or violates this schema, including peer entries unusable for the local role, is a `config.parse` error and the node refuses to start.
-- PAIR-36: The optional `[relay] addr` names the one relay endpoint of [01-connectivity-relay.md](01-connectivity-relay.md) that the node registers with.
+- PAIR-36: The optional `[relay] addr` names the one relay endpoint of [01-connectivity-relay.md](01-connectivity-relay.md) where a worker registers to be reachable.
+- PAIR-76: A deck has no relay setting, because the addresses of each worker name their relays (CX-72).
+- PAIR-77: A deck ignores a `[relay]` table that an earlier version wrote.
 - PAIR-37: `[relay] addr` is a string in the `udp://host:port` form, with a nonzero port.
 - PAIR-38: A malformed `[relay] addr` is a `config.parse` error.
 - PAIR-39: An absent `[relay]` table configures no relay endpoint, so CX-62 registration does not run.
-- PAIR-40: `[relay] addr` is local transport configuration and never enters the peer payload or `[[peers]]` entries.
-- PAIR-41: A node reads `[relay] addr` once at start, like every other config value (PAIR-30).
+- PAIR-40: `[relay] addr` is local transport configuration and never enters `[[peers]]` entries.
+- PAIR-41: A node reads `[relay] addr` once at start, like every other config value.
 
 TBD: may `host` in `[relay] addr` be a DNS name, and if so, does the node resolve it once at start or on every registration retry?
 
@@ -35,13 +37,13 @@ TBD: may `host` in `[relay] addr` be a DNS name, and if so, does the node resolv
 - PAIR-44: Every `project_roots` entry is a string holding an absolute path, and any other entry shape is a `config.parse` error.
 - PAIR-45: The worker user's home directory is always a project root, and `project_roots` entries only add to it.
 - PAIR-46: An entry equal to the home directory or to another entry adds no further root.
-- PAIR-47: The `[worker]` table never enters the peer payload or `[[peers]]` entries, and a node reads it once at start like every other config value (PAIR-30).
+- PAIR-47: The `[worker]` table never enters the peer payload or `[[peers]]` entries, and a node reads it once at start.
 - PAIR-48: A `[worker]` table in a deck-role config is a `config.parse` error.
 
 ## Pinning and persistence
 
-- PAIR-17: A node pins the peer in `config.toml` before any packet flows to or from that peer.
-- PAIR-18: Persisting the pin is atomic: the new `config.toml` is written to a temporary file in the same directory and renamed over the old one, fully written before the pin takes effect.
+- PAIR-17: A node saves a peer in `config.toml` when pairing succeeds or through `lattice pair add`, and never before.
+- PAIR-18: Saving a peer is atomic: the new `config.toml` is written to a temporary file in the same directory and renamed over the old one.
 - PAIR-19: The pinned set lives in `config.toml` as `[[peers]]` entries, each carrying `peer_id`, optional `name`, and `addresses`.
 - PAIR-20: A duplicate `peer_id` across entries is rejected when the config loads as `config.duplicate`.
 - PAIR-21: Re-pairing an already pinned peer updates its `name` and `addresses` while preserving the pin.

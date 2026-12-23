@@ -30,7 +30,7 @@ sequenceDiagram
 - LD-2: `--bind` is required and follows DCLI-1 and DCLI-4 of [03-dev-cli.md](03-dev-cli.md).
 - LD-3: `latticed run` requires an existing valid config whose `[node] role` is `"worker"`.
 - LD-4: The relay endpoint comes only from `[relay] addr`, and `latticed` has no `--relay` flag.
-- LD-5: `latticed` snapshots its config at start and never reloads it, so pairing changes apply at the next start (PAIR-30).
+- LD-5: `latticed` snapshots its config at start, and only the live changes of PAIR-52 apply while it runs.
 - LD-6: Identity creation and corruption follow PAIR-24 and PAIR-25.
 
 ## Inbound serving
@@ -50,6 +50,7 @@ sequenceDiagram
 |---|---|---|
 | `config.toml` | PAIR-13 to PAIR-21, PAIR-36 to PAIR-48 | durable, atomic per PAIR-18 |
 | identity key file | PAIR-23 | durable |
+| control socket | PAIR-69 | while running |
 | `logs/` | [02-logs.md](02-logs.md) | durable, bounded |
 | project store | app SDK project records spec | durable, atomic per PAIR-18 |
 | workspace store | app SDK workspace store spec | durable, atomic per PAIR-18 |
@@ -70,7 +71,6 @@ sequenceDiagram
 - LD-30: An existing daemon survives a `latticed` restart; the restarted daemon lists journals, subscribes from retained offsets, and rebuilds process-using runners per the app SDK process rule PR-59 and instance recovery rule IDR-25.
 - LD-31: R9 has no in-place `latticed-proc` upgrade; the services of [08-user-services.md](08-user-services.md) and every other deployment start `latticed-proc serve` before `latticed run`.
 - LD-32: A stop signal shuts down `latticed` serving without signalling `latticed-proc`, so worker processes continue per SM-5.
-- TBD: does `latticed` lock its data dir against a second live instance?
 
 ## Startup
 
@@ -89,7 +89,7 @@ sequenceDiagram
 ## Exit behavior
 
 - LD-16: Failures write `<code>: <message>` followed by LF to stderr and exit nonzero, per DCLI-19 of [03-dev-cli.md](03-dev-cli.md).
-- LD-17: Startup config and identity failures use the PAIR error classes of [../core/07-pairing.md](../core/07-pairing.md).
+- LD-17: Startup config and identity failures use the PAIR error classes of [../core/07-pairing.md](../core/07-pairing.md), and a data dir in use is `node.in_use` (PAIR-75).
 - LD-18: `SIGINT` or `SIGTERM` closes every connection gracefully, flushes the log, and exits zero.
 - LD-19: `latticed` prints nothing to stdout while it runs.
 - LD-20: A log directory or log file that cannot be created or opened at start is a `latticed.io` startup failure.

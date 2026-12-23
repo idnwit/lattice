@@ -42,11 +42,11 @@ Abstract: the compose stack is a manual agent UI lab: relay, worker, and a Linux
 
 | Service | Command | Log directory |
 |---|---|---|
-| `relay` | `lattice-relay --listen <relay ip>:<port> --log-dir /var/lib/lattice/logs` | explicit `--log-dir` (RB-3) |
+| `relay` | `lattice-relay --listen <relay ip>:<port> --log-dir /var/lib/lattice/logs --status <relay ip>:7001` | explicit `--log-dir` (RB-3) |
 | `worker` | `latticed-proc --data-dir /var/lib/lattice serve` then `latticed --data-dir /var/lib/lattice run --bind <worker ip>:<port>` | `<data_dir>/logs/` (LG table) |
 | `deck` | `lattice-deck --data-dir /var/lib/lattice` under Xvfb | `<data_dir>/logs/` (LG table) |
 
-The deck reads its relay from `[relay] addr` (DC-13) and dials every pinned worker, so it needs no other flag.
+The deck dials every pinned worker at the addresses of its pin, so it needs no other flag.
 
 Rule ids RB, LD, and LG refer to [../specs/operations/04-relay.md](../specs/operations/04-relay.md), [../specs/operations/05-latticed.md](../specs/operations/05-latticed.md), and [../specs/operations/02-logs.md](../specs/operations/02-logs.md).
 
@@ -59,12 +59,11 @@ sequenceDiagram
     participant D as deck container
     O->>W: lattice init --role worker --chain <direct> --chain <relayed>
     O->>D: lattice init --role deck
-    O->>W: append [relay] addr
-    O->>D: append [relay] addr
-    O->>W: lattice pair
+    O->>W: lattice config set relay.addr <relay>
+    O->>W: lattice pair --no-invite
     W-->>O: worker payload
     O->>D: lattice pair add <worker payload>
-    O->>D: lattice pair
+    O->>D: lattice pair --no-invite
     D-->>O: deck payload
     O->>W: lattice pair add <deck payload>
     O->>W: restart service
@@ -72,23 +71,20 @@ sequenceDiagram
 ```
 
 - DC-11: Pairing runs the `lattice` CLI inside each container through `docker compose exec`, against that container's data dir.
-- DC-12: Both node services restart after CLI pairing, because CLI-added pins apply only at the next node start (PAIR-30). A deck-product add-worker applies its deck-side pin live without a deck restart per [PAIR-51](../specs/core/07-pairing.md) and [AW-9](../specs/ui/09-add-worker.md).
-- DC-13: `[relay] addr` of worker and deck names the `relay` service address (PAIR-36).
+- DC-12: Both node services restart after `docker/dev.sh pair`, because `lattice pair add` applies only at the next node start (PAIR-30), while pairing through Add worker needs no restart (PAIR-71).
+- DC-13: `[relay] addr` of the worker names the `relay` service address (PAIR-36), and the deck has no relay setting (PAIR-76).
 - DC-14: The worker advertises its direct chain `/ip4/<worker ip>/udp/<port>` and its relayed chain `/ip4/<relay ip>/udp/<port>/relay`.
-- DC-20: Until a CLI command writes `[relay] addr`, pairing appends the `[relay]` table right after `lattice init`.
-- DC-21: That append replaces `config.toml` atomically by rename, like PAIR-18.
-- DC-26: Later pairing commands keep the appended `[relay]` table (PAIR-42).
+- DC-26: Later pairing commands keep the `[relay]` table (PAIR-42).
 - DC-22: A node service starts its node only once its `config.toml` pins a peer, so pairing reaches a running container.
 - DC-23: A pairing rerun keeps each node's identity and existing config (PAIR-33).
 - DC-27: A pairing rerun re-pins each peer (PAIR-21).
-- TBD: which CLI command replaces the DC-20 append? It waits on the `lattice config set` question of [../specs/core/07-pairing-config.md](../specs/core/07-pairing-config.md).
 
 ## Manual agent UI lab
 
 Compose is a manual e2e lab for an agent, not a scripted test runner. Assertions, lifecycle checks, pairing/config logic, and fault scenarios stay in Rust tests (`verification.md`); shell commands below only start the stack and operate the UI.
 
 1. Build host binaries per the iteration loop (DC-29), set `LATTICE_CAPTURE_DIR="$PWD/.generated/lab/<scenario>/ui"` before starting the stack (`up` or `lab`).
-2. Pair once with `docker/dev.sh pair` (DC-11 to DC-14, DC-20 to DC-23); nodes restart with the pins applied. This shell helper is temporary until `lattice config set relay.addr` lands.
+2. Pair once with `docker/dev.sh pair` (DC-11 to DC-14, DC-22, DC-23); nodes restart with the pins applied.
 3. Interact and capture from the host through `docker/dev.sh`:
    - `focus` focuses the deck window; `key`/`type` focus it first because Xvfb has no window manager.
    - `screenshot [name]` writes `/capture/<name>.png` from the Xvfb root with `scrot` (`LATTICE_CAPTURE_DIR` is host-mounted; the mount is fixed when the stack starts); the agent reads the PNG directly.
@@ -97,7 +93,7 @@ Compose is a manual e2e lab for an agent, not a scripted test runner. Assertions
    - `web` prints the browser remote-control URL (`http://127.0.0.1:6080/vnc.html?autoconnect=true&resize=scale` by default) for viewing and driving the deck in a host browser through the `--web` noVNC proxy (DC-31, DC-32).
 4. Collect evidence under `.generated/lab/<scenario>/` (`ui/*.png`, `logs/*.jsonl` via `docker/dev.sh logs <service>`, and a short `result.txt` with scenario, commands, observed result). Clean scratch evidence when done per AGENTS.md.
 5. Small scenarios only:
-   - First-run/add-worker: `docker/dev.sh down -v` then `docker/dev.sh lab`. The lab initializes unpinned deck and worker configs (`init` + `[relay] addr`), starts the deck with zero peers, and shows the Add worker UI. For interactive pairing, read the worker payload with `docker/dev.sh compose exec -T worker lattice --data-dir /var/lib/lattice pair`, paste it into Add worker, then add the deck payload (`docker/dev.sh compose exec -T deck lattice --data-dir /var/lib/lattice pair`) to the worker via `pair add` and restart worker.
+   - First-run/add-worker: `docker/dev.sh down -v` then `docker/dev.sh lab`. The lab initializes unpinned deck and worker configs, starts the deck with zero peers, and shows the Add worker UI. To pair, run `docker/dev.sh compose exec -T worker lattice --data-dir /var/lib/lattice pair`, paste what it prints into Add worker, and press `Connect`; both sides finish without a restart.
    - Demo/sample picker (`test-apps` build, DC-29), terminal pane input/output/resize/close, and one worker/relay restart reconnect view.
 
 - DC-24: The compose lab is optional manual UI evidence when Docker is available and not a required CI lane; automated lifecycle, protocol, process, sync, and UI behavior tests are Rust tests per `verification.md`.

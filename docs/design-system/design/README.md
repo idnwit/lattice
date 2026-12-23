@@ -18,7 +18,8 @@ Per [`.rules/design-change.md`](../../../.rules/design-change.md), UI/UX changes
 | Page | Covers |
 |---|---|
 | [workspace.html](pages/workspace.html) | Desktop shell, cyan brand mark, disabled search entry and `∗` (unbuilt, IN-25), worker card (stats widget), projects/sessions, bottom `Worker settings`, 1-col rail collapse (`⌘B`), tabs + `+` + `▦n`, focused pane, terminal selection fill, new-lines button and clipboard notice (`specs/ui/12-terminal-overlays.md`), tools panel, status bar, tab context menu (`Rename`, `Close`, `Force kill`) and the `Force kill tab` dialog (`⌘⇧W`) |
-| [add-worker.html](pages/add-worker.html) | Empty state + Add worker paste dialog (`bg/1`, top-aligned `Add` button, `scrim` backdrop) |
+| [add-worker.html](pages/add-worker.html) | Empty state + Add worker dialog: the command for the worker, then the pair info field with `Connect` (`bg/1`, `scrim` backdrop) |
+| [add-worker-states.html](pages/add-worker-states.html) | Add worker dialog states: opened with the command and the pair info field, connecting with the seconds left, failed (`specs/ui/09-add-worker.md`) |
 | [app-picker.html](pages/app-picker.html) | Open app picker (`↑↓` / `Enter` / `Esc`) and Tab / Session utility context menus |
 | [settings.html](pages/settings.html) | Deck Settings tab (`⌘,` / rail `⚙`), deck-only tree (`Appearance`, `Keyboard`, `Apps ▾`), editable Keyboard page (idle, changed, recording, warning, refused, not saved; IN-24), `no-content` empty state |
 | [worker-settings.html](pages/worker-settings.html) | Per-worker Settings view (opened from bottom of Worker panel), read-only worker card + `no-content` empty state |

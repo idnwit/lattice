@@ -10,7 +10,7 @@ Abstract: `lattice-deck` is the deck binary of [../core/06-system-model.md](../c
 
 - DK-1: The data dir follows PAIR-15 of [../core/07-pairing-config.md](../core/07-pairing-config.md), with `--data-dir` taking precedence and defaulting to `$LATTICE_DATA_DIR` then the platform path.
 - DK-2: `--worker` selects the initially active pinned worker and must name one; otherwise startup fails with `deck.usage`.
-- DK-3: `--relay` overrides `[relay] addr` of PAIR-36; with neither the node uses direct chains only.
+- DK-3: The deck has no relay option, because worker addresses name their relays (PAIR-76).
 - DK-4: `--bind` selects the node UDP bind endpoint; the deck only dials (SM-25).
 - DK-5: `--width` and `--height` set the initial window size in points.
 - DK-21: Argument grammar or value errors, including unknown flags, are `deck.usage`; `--help` and `--version` print usage or two-field version output (`<package> <build version>`, matching IU-13) and exit zero.
@@ -26,9 +26,9 @@ Abstract: `lattice-deck` is the deck binary of [../core/06-system-model.md](../c
 | 5 | build the host and open the window | `deck.io`, `deck.window` |
 
 - DK-6: Startup runs the steps in table order and stops at the first failure.
-- DK-7: The deck reads its config once at step 3 and never reloads it, except the live pin addition of PAIR-50 and PAIR-51 and its restoration per PAIR-54 to PAIR-56.
+- DK-7: The deck reads its config once at step 3 and never reloads it, except for the workers that pairing adds or updates (PAIR-52).
 - DK-8: A log directory or any owned log file unusable, symlinked, or not owner-only at step 2 is `deck.io` (LG-3, LG-17, LG-18).
-- DK-9: A node start failure keeps PAIR classes, maps a bind failure to `deck.bind`, and maps other failures to `deck.io`.
+- DK-9: A node start failure keeps PAIR classes, keeps `node.in_use` (PAIR-75), maps a bind failure to `deck.bind`, and maps other failures to `deck.io`.
 
 ## Exit behavior
 

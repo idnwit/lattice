@@ -3,18 +3,18 @@
 Status: draft
 Owns: the peer payload format, its validation, the development pairing CLI contract, the live-application contract of a deck-side add, and the pairing error classes.
 
-Abstract: pairing is how two nodes come to trust each other, composed from the identity of [01-connectivity.md](01-connectivity.md) and the pinning rules of [06-system-model.md](06-system-model.md). This spec owns the concrete artifacts: one versioned JSON peer payload, its validation, the minimal CLI shape for the proof-of-concept, and the live-application behavior of a pin added through deck product UX. The `config.toml` schema, data dir, and pin persistence live in [07-pairing-config.md](07-pairing-config.md). Product UX itself is not owned here.
+Abstract: pairing is how two nodes come to trust each other, composed from the identity of [01-connectivity.md](01-connectivity.md) and the pinning rules of [06-system-model.md](06-system-model.md). This spec owns the concrete artifacts: one versioned JSON peer payload, its validation, the minimal CLI shape for the proof-of-concept, and the live-application behavior of a pin added through deck product UX. The `config.toml` schema, data dir, and pin persistence live in [07-pairing-config.md](07-pairing-config.md), and the one-time invite with its live saving in [07-pairing-invite.md](07-pairing-invite.md). Product UX itself is not owned here.
 
 ```mermaid
 flowchart LR
-    payload["peer payload: version / peer_id / name / addresses"] --> validate["validate + dedupe"]
-    validate --> pin["pin in config.toml before any packet flows"]
-    pin --> dial["deck dials worker per 01/02"]
+    payload["worker payload: version / peer_id / name / addresses / secret"] --> validate["deck validates + dedupes"]
+    validate --> dial["deck dials the worker, proves the secret"]
+    dial --> pin["both sides save each other"]
 ```
 
 ## Peer payload
 
-One JSON object, carried as text through both manual copies of pairing.
+One JSON object, carried as text from the worker to the deck.
 
 | Field | Type | Required | Rule |
 |---|---|---|---|
@@ -22,6 +22,7 @@ One JSON object, carried as text through both manual copies of pairing.
 | `peer_id` | string | yes | text encoding of the connectivity `peer_id` per [01-connectivity.md](01-connectivity.md) |
 | `name` | string | no | printable, at most 64 characters |
 | `addresses` | list of strings | yes | each entry in `peer_id@chain` form per [01-connectivity.md](01-connectivity.md) |
+| `secret` | string | no | invite secret of [07-pairing-invite.md](07-pairing-invite.md), 32 lowercase hexadecimal characters |
 
 - PAIR-1: The payload is a single JSON object whose serialized size is bounded by `MAX_PAIR_PAYLOAD_BYTES`.
 - PAIR-2: `version` is exactly the JSON integer `1`; any other version is a `pair.version` error.
@@ -43,15 +44,14 @@ Minimal proof-of-concept shape; not the final product UX. The development CLI bi
 | Command | Effect |
 |---|---|
 | `lattice init --role worker\|deck [--chain chain]... [--name name]` | creates a minimal config when absent |
-| `lattice pair` | prints the node's own payload as JSON text |
-| `lattice pair add <json>` | validates the payload, pins the peer, persists per PAIR-18 of [07-pairing-config.md](07-pairing-config.md) |
+| `lattice pair` | opens an invite on the running worker, prints its payload, and waits per [07-pairing-invite.md](07-pairing-invite.md) |
+| `lattice pair add <json>` | pins the peer directly, for two nodes set up on one computer and for development |
 | `lattice config set relay.addr <url\|none>` | sets or removes `[relay] addr` of an existing config |
 
-- PAIR-27: `lattice pair` emits compact JSON in the fixed field order `version`, `peer_id`, optional `name`, `addresses`, followed by exactly one newline.
+- PAIR-27: `lattice pair` prints compact JSON in the fixed field order `version`, `peer_id`, optional `name`, `addresses`, `secret`, followed by exactly one newline.
 - PAIR-28: `lattice pair` embeds the local peer id into the configured bare chains to form the `peer_id@chain` address entries.
-- PAIR-29: `lattice pair` on a worker emits at least one configured chain; on a deck it emits an empty `addresses` list.
-- PAIR-30: `lattice pair add` writes the config atomically before any runtime effect, and a CLI-added pin applies at the next node start.
-- PAIR-31: When the node may already be running, `lattice pair add` output warns that a restart is required; no live reload or control socket exists in the proof-of-concept CLI.
+- PAIR-29: `lattice pair --no-invite` prints the payload of a worker or a deck without a secret and exits, and a deck payload has an empty `addresses` list.
+- PAIR-30: `lattice pair add` writes the config atomically and applies at the next node start.
 - PAIR-32: `lattice pair add` reports failures through stable error-code classes, one per failure.
 - PAIR-33: `lattice init` creates the minimal config when absent, leaves an existing valid config unchanged, fails with `config.parse` for an existing invalid config, and worker init without at least one `--chain` fails with `config.parse` while writing nothing.
 - PAIR-34: `lattice pair` uses optional `[node] name` as its payload name.
@@ -77,16 +77,12 @@ Minimal proof-of-concept shape; not the final product UX. The development CLI bi
 
 ## Live application on the deck
 
-A pin added or replaced through deck product UX applies without a deck restart. The CLI restart behavior of PAIR-30 and PAIR-31 is unchanged and still governs every CLI add, including worker-side pinning of the deck.
+A worker added in the deck applies without a restart, per the saving rules of [07-pairing-invite.md](07-pairing-invite.md).
 
-- PAIR-49: A deck-side add validates the payload under the same rules as a CLI add.
-- PAIR-50: A deck-side add writes the pin atomically per PAIR-18 of [07-pairing-config.md](07-pairing-config.md) before any runtime effect.
-- PAIR-51: After the write succeeds, the deck installs the new or replacement pin and its addresses into its running node without a restart.
-- PAIR-52: Live application covers only an added or replaced pin, and no other live configuration change exists.
-- PAIR-53: A failed atomic write applies nothing and leaves the running node unchanged.
-- PAIR-54: When PAIR-51 live installation rejects the pin, the deck atomically restores the configuration persisted before the PAIR-50 write and keeps its in-memory configuration aligned with it.
-- PAIR-55: After a successful restoration, the deck reports the rejection code from the live-pin table and leaves its worker bindings and rail unchanged.
-- PAIR-56: When the restoring write fails, the deck reports `config.io` and leaves the persisted pin for the next node start.
+- PAIR-49: The deck validates a pasted payload under the same rules as a CLI add, and a payload without `secret` is `pair.json`.
+- PAIR-51: The deck installs the peer and its addresses into its running node in memory, and then connects.
+- PAIR-52: A running node changes its pins only through pairing.
+- PAIR-55: When the running node rejects the peer, the deck reports the rejection code and leaves its worker bindings and rail unchanged.
 
 | Live-pin rejection code | Meaning |
 |---|---|

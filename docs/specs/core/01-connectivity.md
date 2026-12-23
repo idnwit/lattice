@@ -18,18 +18,18 @@ Every peer address has one unified form `peer_id@<chain>`, direct and relayed al
 | `peer_id@/ip4/<ip>/udp/<port>` (`ip6` likewise) | direct: the machine's own UDP endpoint |
 | `peer_id@/ip4/<ip>/udp/<port>/relay` | relayed: a relay forwarding to the peer; `relay` is the terminal marker |
 
-- CX-1: Relayed is not a different kind of address but a chain that happens to traverse a relay; conn_id is relay-internal machinery and never appears in an external address.
+- CX-1: Relayed is not a different kind of address but a chain that happens to traverse a relay, and relay routing data never appears in an address.
 - CX-2: A peer may carry multiple chains — LAN, public, relay — and every chain is a path candidate.
 - CX-3: The layer learns a peer's chains from pair-time contact info, addr-exchange during hole punching, and configuration.
 - CX-4: A relay is optional — a peer with a usable direct chain is reachable without one — and a peer is unreachable only when no usable chain exists.
-- CX-28: A direct chain is usable when `up`; a relay chain is usable when the relay connection is live and discovery yields a conn_id for the peer.
+- CX-28: A chain is usable while authenticated control records arrive on it, direct and relayed alike.
 - CX-29: Chains are deduplicated by endpoint elements at install; the terminal relay marker is part of those elements, so direct and relayed chains sharing one socket remain distinct.
 
 ## Interface upward
 
 | Item | Contract |
 |---|---|
-| Address | `peer_id` only; never IP, port, or conn_id |
+| Address | `peer_id` only; never IP, port, or relay routing data |
 | `pin(peer_id)` / `unpin(peer_id)` | installs or removes the peer trust pin and closes any active control session on `unpin` |
 | `add_chains(peer_id, chains)` | installs or replaces the peer's externally supplied chain set |
 | remove peer | drops the peer's chains and runtime state without removing its pin |
@@ -54,7 +54,7 @@ Connectivity owns connection quality, so it exposes state upward; presentation i
 - CX-9: Confirmed traffic is a valid authenticated control record received from the peer on any chain; upper-layer payload alone never confirms a chain because connectivity cannot validate upper-layer authentication.
 - CX-10: State is read-only and informational; it never gates `send`, which accepts datagrams in every state.
 - CX-57: Timeout-driven `lost` is sticky within an unchanged chain set and exits only on a fresh initiation trigger such as a chain becoming newly usable, chain installation, network change, outbound send, or inbound authenticated control.
-- CX-58: An unproven direct chain is initiation-viable but not selection-usable until it is `up`; a configured relay chain remains initiation-viable even while discovery or reachability is unproven, because initiation attempts are how liveness is established.
+- CX-58: An unproven direct chain is initiation-viable but not selection-usable until it is `up`; a relay chain from the installed set is always initiation-viable, because initiation attempts are how liveness is established.
 - CX-69: An installed session whose last authenticated control record is at least `SESSION_STALE` old no longer blocks a fresh initiation.
   - With no confirmed record yet, the connecting clock is the staleness reference.
   - Initiation admission only: peer-state presentation still follows CX-61 and `LOST_TIMEOUT`.
@@ -71,7 +71,7 @@ Connectivity owns connection quality, so it exposes state upward; presentation i
 
 ## Relay contract
 
-Relay authentication, registration, discovery, forwarding, conn_id scoping, and observed-address behavior are owned by the child spec [01-connectivity-relay.md](01-connectivity-relay.md); the relay rule numbers CX-5, CX-11, CX-12, CX-13, CX-15, CX-16, CX-17, CX-27, CX-30, CX-50, and CX-62 live there.
+The relay protocol is owned by the child spec [01-connectivity-relay.md](01-connectivity-relay.md).
 
 ## Control plane
 
@@ -80,7 +80,7 @@ Peer control metadata is end-to-end encrypted and authenticated between the two 
 ## Ping, punching, and selection
 
 - CX-21: Smoothed RTT is the minimum of the last `RTT_SAMPLES` samples; a switch requires both an `RTT_MARGIN` improvement and `SWITCH_HOLDDOWN` elapsed.
-- CX-22: Hole-punching applies only when both peers share a relay chain for signaling; otherwise the layer sends to the direct endpoint — working on LAN and open internet — and failure is silent per UDP semantics, with nothing more attempted.
+- CX-22: Hole-punching applies once the two peers have a control session over a relay; otherwise the layer sends to the direct endpoint — working on LAN and open internet — and failure is silent per UDP semantics, with nothing more attempted.
 - CX-23: A direct chain goes down after `PONG_TIMEOUT` without authenticated pongs, and traffic falls back to a relay chain when one exists.
 - CX-24: Addr-exchange is retransmitted on the ping cadence until a direct chain first comes up, re-sent when the sender's chains change or a previously-up direct chain dies, and applied on receipt with re-punch only if an endpoint actually changed.
 
@@ -96,17 +96,19 @@ Peer control metadata is end-to-end encrypted and authenticated between the two 
 |---|---|---|
 | `MAX_DATAGRAM` | max connectivity payload bytes; must fit upper-layer handshake datagrams | code const |
 | `RELAY_NONCE_BYTES` | exact relay challenge nonce length | 32 |
-| `RELAY_SIGNATURE_BYTES` | exact ed25519 connect-proof signature length | 64 |
-| `PING_INTERVAL`, `PONG_TIMEOUT`, `RELAY_KEEPALIVE` | ping cadence, direct-down timeout, relay refresh | code consts |
+| `RELAY_SIGNATURE_BYTES` | exact ed25519 registration signature length | 64 |
+| `RELAY_REGISTER_RETRY` | repeat of an unanswered registration | 1 s, code const |
+| `RETURN_BOUND` | longest time to reconnect without packet loss (CX-82) | 30 s |
+| `RELAY_FLOW_TTL` | how long after its last datagram a client still receives from a worker | 30 s, code const |
+| `PING_INTERVAL`, `PONG_TIMEOUT` | ping cadence, chain-down timeout | code consts |
+| `RELAY_KEEPALIVE` | registration cadence, shorter than `LOST_TIMEOUT` | 10 s, code const |
 | `RTT_SAMPLES`, `RTT_MARGIN`, `SWITCH_HOLDDOWN`, `FRESH_WINDOW`, `STALL_THRESHOLD`, `LOST_TIMEOUT` | selection and peer-state tuning | code consts |
 | `SESSION_STALE` | authenticated-record silence after which an installed session stops blocking initiation | code const |
 
 ## Invariants and open questions
 
-- I-1: No upper-layer observable ever contains an IP, port, or conn_id; check: API surface type audit.
+- I-1: No upper-layer observable ever contains an IP, port, or relay routing data; check: API surface type audit.
 - I-2: No unauthenticated control byte changes peer, candidate, path, or connection state; check: spoofed-control harness test.
 - I-3: A relay cannot read or forge ping, pong, addr-exchange, or metadata plaintext; check: malicious-relay harness test.
-- TBD: unauthenticated discovery/forward still allows relay-level routing abuse and injection of opaque ciphertext — what is the mitigation path?
-- TBD: what is the relay rate-limit policy? (out of scope for v1)
-- TBD: how are forwards to dead conn_ids detected after a peer reconnect?
+- TBD: does the relay need a per-source rate limit beyond the bounds CX-76 and CX-77? (out of scope for v1)
 - TBD: how does a relay-less peer learn or refresh chains beyond pairing, addr-exchange, and configuration?

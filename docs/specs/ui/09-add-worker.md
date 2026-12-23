@@ -1,21 +1,16 @@
 # 09 — Add worker
 
 Status: draft
-Owns: the add-worker surface — its entry points, the paste dialog, the result surface, and the presentation of live application.
+Owns: the add-worker surface — its entry points, its dialog, and the presentation of a pairing in progress.
 
-Abstract: adding a worker pins its peer payload on the deck, and the deck applies the pin to its running node without a restart. The payload format, validation, error classes, and application semantics live in [../core/07-pairing.md](../core/07-pairing.md) and are never restated here. This spec owns only what the user sees and does. Exact copy is undecided except where noted.
+Abstract: the user runs one command on the worker, pastes what it prints into the deck, and presses `Connect`. Both sides then wait for each other, and on success the dialog and the command close by themselves. The payload, its validation, and the pairing rules live in [../core/07-pairing.md](../core/07-pairing.md) and [../core/07-pairing-invite.md](../core/07-pairing-invite.md) and are never restated here.
 
 ```mermaid
-sequenceDiagram
-    participant user
-    participant deck
-    participant worker
-    user->>worker: run lattice pair
-    worker-->>user: payload text
-    user->>deck: paste payload, submit
-    deck->>deck: validate, write pin atomically, apply live
-    deck->>worker: dial per connectivity
-    user->>worker: pin the deck through the CLI
+flowchart LR
+    paste["paste"] -->|Connect| connecting
+    connecting -->|connected| closed["dialog closes, worker selected"]
+    connecting -->|failed or timed out| failed["error, Connect again"]
+    failed -->|Connect| connecting
 ```
 
 ## Entry points
@@ -26,34 +21,28 @@ sequenceDiagram
 - AW-4: Once one worker is pinned, the first-run empty state never returns and the rail `+` remains the only entry.
 - TBD: what is the first-run empty-state copy?
 
-## Paste dialog
+## Dialog
 
-- AW-5: The dialog accepts the pasted payload text of [../core/07-pairing.md](../core/07-pairing.md).
-- AW-6: Validation uses the error classes of [../core/07-pairing.md](../core/07-pairing.md) and nothing else.
-- AW-7: Submitting a valid payload pins the worker and opens the result surface.
-- AW-8: Submitting an invalid payload pins nothing and keeps the dialog open.
-- TBD: how are validation errors presented — one at a time or several, and with what copy?
-- TBD: what is the exact dialog copy, including title, hint, and submit label?
+The dialog shows its steps from top to bottom: run the command on the worker, then paste its output here.
 
-## Result surface
+- AW-5: Step 1 shows the command `lattice pair` with a copy action, as the installer places it on a worker.
+- AW-6: Step 2 is the field for the pair info of [../core/07-pairing.md](../core/07-pairing.md), and its action is `Connect`.
+- AW-7: `Connect` validates the pair info and connects to the worker (PAIR-51).
+- AW-8: Invalid pair info connects nothing and keeps the dialog open with the error class.
+- AW-9: The deck never shows its own pair info, because the worker learns the deck from the connection.
+- AW-28: Pasting replaces the whole content of the field.
+- TBD: what readable copy goes with each error class?
 
-- AW-9: The deck never restarts after adding a worker, because the pin applies to the live node per [../core/07-pairing.md](../core/07-pairing.md).
-- AW-10: The result surface shows the worker as pinned and the deck as connecting.
-- AW-11: Connection presentation after the add follows [03-feedback.md](03-feedback.md).
-- AW-12: The result surface presents the deck's own payload for pinning on the worker, because the worker must pin the deck per the pinning rules of [../core/06-system-model.md](../core/06-system-model.md).
-- AW-13: The result surface states that worker-side pinning uses the CLI and may require a worker restart per [../core/07-pairing.md](../core/07-pairing.md).
-- AW-14: The deck payload presentation offers a copy action.
-- AW-15: A valid payload for an already pinned peer updates that pin and applies the replacement live.
-- AW-16: A failed atomic pin write changes nothing, and the surface presents the stable config error class.
-- AW-17: When PAIR-51 rejects a valid payload after its atomic write, the dialog stays open with the live-pin rejection code and no worker is added to the rail.
-- AW-18: When the restoring write of PAIR-54 fails, the dialog stays open with `config.io`.
-- TBD: what is the exact result-surface copy?
+## Connecting
 
-## Waiting state
-
-- AW-19: A submission in flight puts the dialog in the waiting state.
-- AW-20: The waiting state disables the submit action and refuses further submissions.
-- AW-21: Reopening resets any error but keeps the waiting state while a submission is in flight, including one started before closing.
+- AW-10: While connecting, the dialog shows the worker's name and the seconds that are left.
+- AW-19: The connecting state disables the field and `Connect`, and refuses further submissions.
+- AW-12: Closing the dialog while connecting stops the attempt, and the worker is forgotten.
+- AW-13: On success the dialog closes by itself, the new worker is selected, and a notice says that it is paired, per [03-feedback.md](03-feedback.md).
+- AW-14: A worker enters the rail only on success.
+- AW-15: Pair info of an already paired worker updates it on success and changes nothing on failure.
+- AW-16: On a failure or timeout the dialog stays open with the error and the pasted text, and `Connect` tries again.
+- AW-17: The timeout copy tells the user to check that `lattice pair` still waits on the worker.
 
 ## Keyboard and focus
 
@@ -64,7 +53,5 @@ sequenceDiagram
 
 ## Open questions
 
-- TBD: what does the surface show when dialing the new worker fails, and what is its copy?
 - TBD: what does the add-worker surface show when the deck config is missing or unreadable?
 - TBD: is there a chrome chord for opening the add-worker dialog?
-- TBD: how does the result surface present copy pending, done, and failure?
