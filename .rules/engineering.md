@@ -86,7 +86,7 @@ Base set, every crate:
 - Merge method: **rebase only**. Every PR commit lands on `main` as-is, so each must be a clean, conventional, self-contained commit. No merge commits; rebase onto `main` instead.
 - Local check: `git config core.hooksPath .githooks` once per clone (commit-msg hook runs `scripts/check-conventional.sh`).
 - Required checks: `ci-ok` (fmt, clippy, tests), `conventional-title`, `conventional-commits`.
-- Releases: every crate has its own version (D62). release-plz opens a release PR from commits on `main`; a changed library also bumps every crate that uses it. Merging it tags each released crate `<package>-vX.Y.Z` and creates a GitHub release for each released binary (`latticed`, `latticed-proc`, `lattice`, `lattice-deck`, `lattice-relay`). Never bump versions by hand, `latticed-proc`'s included (`docs/architecture/14-proc-state.md` rules 20–22).
+- Releases: every crate has its own version (D62). release-plz opens a release PR from commits on `main`; a changed library also bumps every crate that uses it. Merging it tags each released crate `<package>-vX.Y.Z` and starts one GitHub release `vX.Y.Z` with every program (`docs/specs/operations/01-install-update.md`). Never bump versions by hand, `latticed-proc`'s included (`docs/architecture/14-proc-state.md` rules 20–22).
 - Commit, push, or open PRs only when asked.
 
 ## Security

@@ -31,6 +31,19 @@ jobs:
           command: release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # The crates have their own versions, so one tag names the set that was built
+      # together (IU-53). To choose the number, push a vX.Y.Z tag by hand instead.
+      - name: Tag the next version and build it
+        if: ${{ steps.release-plz.outputs.releases_created == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          last=$(git tag --list 'v[0-9]*' --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
+          if [ -z "$last" ]; then next=v0.2.0; else next="${last%.*}.$((${last##*.} + 1))"; fi
+          gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$next" -f sha="$GITHUB_SHA"
+          # A tag made with GITHUB_TOKEN starts no workflow; a dispatch does.
+          gh workflow run platform-builds.yml --ref "$next"
   release-plz-pr:
     name: Release-plz PR
     if: ${{ github.repository_owner == 'idnwit' }}

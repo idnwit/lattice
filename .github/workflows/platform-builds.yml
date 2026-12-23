@@ -1,5 +1,8 @@
 # Builds and packages the product binaries for every supported platform and uploads
-# them as workflow artifacts. It publishes nothing: no release, no tag, no secrets.
+# them as workflow artifacts. install.sh downloads what the last two jobs publish:
+#   push to main     replaces the assets of the rolling `dev` pre-release
+#   tag vX.Y.Z       creates that version (release-plz.yml makes the tag and starts this)
+# Other runs publish nothing.
 #
 # Contract (targets, asset names, checksums, Lattice.app):
 # docs/specs/operations/01-install-update.md, "Platform builds".
@@ -10,6 +13,7 @@ name: Platform builds
 on:
   push:
     branches: [main]
+    tags: ["v[0-9]*"]
   workflow_dispatch:
 
 concurrency:
@@ -181,3 +185,62 @@ jobs:
           name: deck-${{ env.TARGET }}
           path: dist/*
           if-no-files-found: error
+
+  publish-dev:
+    name: publish dev
+    needs: [binaries, deck-linux, deck-macos]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository_owner == 'idnwit' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Check the assets
+        working-directory: dist
+        run: |
+          sha256sum --check --strict ./*.sha256
+          ls -l
+      # The assets go first and the tag last: a failed upload leaves the old tag.
+      - name: Replace the assets of the dev pre-release
+        run: |
+          gh release view dev >/dev/null 2>&1 ||
+            gh release create dev --prerelease --title "dev (rolling)" --target "$GITHUB_SHA" --notes ""
+          gh release upload dev dist/* --clobber
+          gh release view dev --json assets --jq '.assets[].name' | while IFS= read -r asset; do
+            [ -e "dist/$asset" ] || gh release delete-asset dev "$asset" --yes
+          done
+          gh api --method PATCH "repos/$GH_REPO/git/refs/tags/dev" -f sha="$GITHUB_SHA" -F force=true
+          gh release edit dev --prerelease --title "dev (rolling)" --notes "Built from $GITHUB_SHA. Replaced by every push to main."
+
+  publish-version:
+    name: publish version
+    needs: [binaries, deck-linux, deck-macos]
+    if: ${{ github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && github.repository_owner == 'idnwit' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Check the assets
+        working-directory: dist
+        run: |
+          sha256sum --check --strict ./*.sha256
+          ls -l
+      # gh uploads to a draft and publishes it last, so nobody sees half a version.
+      - name: Create the version
+        run: gh release create "$TAG" dist/* --verify-tag --latest --title "$TAG" --generate-notes
