@@ -14,6 +14,7 @@ pub(crate) fn init(
     data_dir: Option<PathBuf>,
     role: Role,
     chains: Vec<Chain>,
+    name: Option<String>,
 ) -> Result<Output, CliError> {
     if role == Role::Worker && chains.is_empty() {
         return Err(CliError::pairing(&PairingError::ConfigParse));
@@ -25,7 +26,9 @@ pub(crate) fn init(
             Config::parse(&text).map_err(|error| CliError::pairing(&error))?;
             Ok(Output::none())
         }
-        Err(error) if error.kind() == ErrorKind::NotFound => create_config(&data_dir, role, chains),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            create_config(&data_dir, role, chains, name)
+        }
         Err(error) => Err(CliError::pairing(&PairingError::ConfigIo {
             path,
             source: error,
@@ -37,8 +40,9 @@ fn create_config(
     data_dir: &std::path::Path,
     role: Role,
     chains: Vec<Chain>,
+    name: Option<String>,
 ) -> Result<Output, CliError> {
-    let config = Config::new(role, chains, None).map_err(|error| CliError::pairing(&error))?;
+    let config = Config::new(role, chains, name).map_err(|error| CliError::pairing(&error))?;
     save_config(data_dir, &config).map_err(|error| CliError::pairing(&error))?;
     Ok(Output::none())
 }
@@ -61,6 +65,19 @@ pub(crate) fn pair_add(data_dir: Option<PathBuf>, json: &str) -> Result<Output, 
     ))
 }
 
+/// Sets or removes `[relay] addr` of an existing config (PAIR-57, PAIR-58).
+pub(crate) fn set_relay(data_dir: Option<PathBuf>, addr: Option<&str>) -> Result<Output, CliError> {
+    let data_dir = resolve_data_dir(data_dir)?;
+    let mut config = load_config(&data_dir).map_err(|error| CliError::pairing(&error))?;
+    config
+        .set_relay(addr)
+        .and_then(|()| save_config(&data_dir, &config))
+        .map_err(|error| CliError::pairing(&error))?;
+    Ok(Output::with_stderr(
+        "warning: restart required for relay changes to take effect\n",
+    ))
+}
+
 fn load_config_and_identity(
     data_dir: &std::path::Path,
 ) -> Result<(Config, lattice_identity::NodeKey), CliError> {
@@ -77,8 +94,13 @@ mod tests {
     #[test]
     fn init_worker_without_chain_fails_before_writing() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let error = init(Some(dir.path().to_path_buf()), Role::Worker, Vec::new())
-            .expect_err("worker requires a chain");
+        let error = init(
+            Some(dir.path().to_path_buf()),
+            Role::Worker,
+            Vec::new(),
+            None,
+        )
+        .expect_err("worker requires a chain");
         assert_eq!(error.code(), "config.parse", "case=code");
         assert!(!dir.path().join(CONFIG_FILE).exists(), "case=no_config");
     }
@@ -86,9 +108,9 @@ mod tests {
     #[test]
     fn init_deck_creates_minimal_config_and_second_init_preserves_it() {
         let dir = tempfile::tempdir().expect("tempdir");
-        init(Some(dir.path().to_path_buf()), Role::Deck, Vec::new()).expect("init deck");
+        init(Some(dir.path().to_path_buf()), Role::Deck, Vec::new(), None).expect("init deck");
         let before = fs::read_to_string(dir.path().join(CONFIG_FILE)).expect("config");
-        init(Some(dir.path().to_path_buf()), Role::Deck, Vec::new()).expect("idempotent");
+        init(Some(dir.path().to_path_buf()), Role::Deck, Vec::new(), None).expect("idempotent");
         let after = fs::read_to_string(dir.path().join(CONFIG_FILE)).expect("config after");
         assert_eq!(after, before, "case=unchanged");
     }
@@ -97,7 +119,13 @@ mod tests {
     fn pair_creates_identity_and_emits_canonical_shape() {
         let dir = tempfile::tempdir().expect("tempdir");
         let chain = Chain::parse("/ip4/127.0.0.1/udp/9001").expect("chain");
-        init(Some(dir.path().to_path_buf()), Role::Worker, vec![chain]).expect("init");
+        init(
+            Some(dir.path().to_path_buf()),
+            Role::Worker,
+            vec![chain],
+            None,
+        )
+        .expect("init");
         let output = pair(Some(dir.path().to_path_buf())).expect("pair");
         assert!(dir.path().join(IDENTITY_KEY_FILE).exists(), "case=identity");
         let text = output.stdout();
@@ -113,7 +141,13 @@ mod tests {
     fn pair_add_rejects_self_and_null_name_with_stable_classes() {
         let dir = tempfile::tempdir().expect("tempdir");
         let chain = Chain::parse("/ip4/127.0.0.1/udp/9001").expect("chain");
-        init(Some(dir.path().to_path_buf()), Role::Worker, vec![chain]).expect("init");
+        init(
+            Some(dir.path().to_path_buf()),
+            Role::Worker,
+            vec![chain],
+            None,
+        )
+        .expect("init");
         let own = pair(Some(dir.path().to_path_buf())).expect("pair");
         let error = pair_add(Some(dir.path().to_path_buf()), own.stdout())
             .expect_err("self pairing rejected");
@@ -124,5 +158,37 @@ mod tests {
         let error =
             pair_add(Some(dir.path().to_path_buf()), &null_name).expect_err("null name rejected");
         assert_eq!(error.code(), "pair.json", "case=null_name");
+    }
+
+    #[test]
+    fn set_relay_writes_removes_and_leaves_the_file_on_error() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let data_dir = || Some(dir.path().to_path_buf());
+        let error = set_relay(data_dir(), None).expect_err("PAIR-57: needs a config");
+        assert_eq!(error.code(), "config.io", "case=missing_config");
+        init(data_dir(), Role::Deck, Vec::new(), None).expect("init");
+        set_relay(data_dir(), Some("udp://192.0.2.7:7000")).expect("set");
+        let read = || fs::read_to_string(dir.path().join(CONFIG_FILE)).expect("config");
+        let written = read();
+        assert!(written.contains("udp://192.0.2.7:7000"), "case=written");
+        let error = set_relay(data_dir(), Some("192.0.2.7")).expect_err("PAIR-38");
+        assert_eq!(error.code(), "config.parse", "case=malformed");
+        assert_eq!(read(), written, "case=unchanged");
+        set_relay(data_dir(), None).expect("remove");
+        assert!(!read().contains("[relay]"), "case=removed");
+    }
+
+    #[test]
+    fn init_name_reaches_the_pairing_payload_and_a_bad_one_writes_nothing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let data_dir = || Some(dir.path().to_path_buf());
+        let bad = Some(" padded".to_owned());
+        let error = init(data_dir(), Role::Deck, Vec::new(), bad).expect_err("PAIR-10");
+        assert_eq!(error.code(), "config.parse", "case=bad_name");
+        assert!(!dir.path().join(CONFIG_FILE).exists(), "case=no_config");
+        let name = Some("build server".to_owned());
+        init(data_dir(), Role::Deck, Vec::new(), name).expect("init");
+        let output = pair(data_dir()).expect("pair");
+        assert!(output.stdout().contains("\"name\":\"build server\""));
     }
 }

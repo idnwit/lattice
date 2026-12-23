@@ -83,3 +83,20 @@ fn relay_addr_never_enters_the_peer_payload() {
         "case=PAIR-40 {payload}"
     );
 }
+
+#[test]
+fn set_relay_replaces_removes_and_refuses_malformed_text() {
+    let mut config = Config::parse(&worker()).expect("config");
+    config
+        .set_relay(Some("udp://192.0.2.7:7000"))
+        .expect("PAIR-57");
+    let want: SocketAddr = "192.0.2.7:7000".parse().expect("socket addr");
+    assert_eq!(config.relay(), Some(want), "case=set");
+    let error = config
+        .set_relay(Some("relay.example:7000"))
+        .expect_err("PAIR-38");
+    assert_eq!(error.code(), "config.parse", "case=malformed");
+    assert_eq!(config.relay(), Some(want), "case=unchanged");
+    config.set_relay(None).expect("PAIR-58");
+    assert_eq!(config.relay(), None, "case=none");
+}

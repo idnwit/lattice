@@ -42,9 +42,10 @@ Minimal proof-of-concept shape; not the final product UX. The development CLI bi
 
 | Command | Effect |
 |---|---|
-| `lattice init --role worker\|deck [--chain chain]...` | creates a minimal config when absent |
+| `lattice init --role worker\|deck [--chain chain]... [--name name]` | creates a minimal config when absent |
 | `lattice pair` | prints the node's own payload as JSON text |
 | `lattice pair add <json>` | validates the payload, pins the peer, persists per PAIR-18 of [07-pairing-config.md](07-pairing-config.md) |
+| `lattice config set relay.addr <url\|none>` | sets or removes `[relay] addr` of an existing config |
 
 - PAIR-27: `lattice pair` emits compact JSON in the fixed field order `version`, `peer_id`, optional `name`, `addresses`, followed by exactly one newline.
 - PAIR-28: `lattice pair` embeds the local peer id into the configured bare chains to form the `peer_id@chain` address entries.
@@ -55,6 +56,9 @@ Minimal proof-of-concept shape; not the final product UX. The development CLI bi
 - PAIR-33: `lattice init` creates the minimal config when absent, leaves an existing valid config unchanged, fails with `config.parse` for an existing invalid config, and worker init without at least one `--chain` fails with `config.parse` while writing nothing.
 - PAIR-34: `lattice pair` uses optional `[node] name` as its payload name.
 - PAIR-35: `lattice pair` and `lattice pair add` require an existing valid config, and a missing or unreadable config is `config.io`.
+- PAIR-57: `lattice config set relay.addr` writes a PAIR-37 address atomically, needs an existing valid config, and applies at the next node start.
+- PAIR-58: The value `none` removes the `[relay]` table.
+- PAIR-59: `lattice init --name` sets `[node] name`, and an invalid name is `config.parse` and writes nothing.
 
 | Error class | Meaning |
 |---|---|
