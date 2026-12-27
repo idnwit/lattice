@@ -103,6 +103,7 @@ mod tests {
     use std::future::Future;
     use std::pin::Pin;
     use std::task::{Context, Poll, Waker};
+    use std::time::{Duration, Instant};
 
     use lattice_link_contract::NodeId;
     use lattice_reliable_memory::conn_pair;
@@ -123,6 +124,19 @@ mod tests {
         None
     }
 
+    /// Drives `future` to its output. Accepting a stream waits for the broker
+    /// thread of the memory connection, which a busy machine runs late.
+    fn complete<F: Future>(mut future: Pin<&mut F>) -> F::Output {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(output) = drive(future.as_mut()) {
+                return output;
+            }
+            assert!(Instant::now() < deadline, "case=timed-out");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     #[test]
     fn a_dropped_link_discards_unwritten_frames_and_finishes_wh_50() {
         let node = |byte| NodeId::from_bytes([byte; 32]);
@@ -133,12 +147,12 @@ mod tests {
         drop(link);
         drive(task.as_mut());
         let mut accept = std::pin::pin!(worker.accept());
-        let Some(Ok(Incoming::Channel(channel))) = drive(accept.as_mut()) else {
+        let Ok(Incoming::Channel(channel)) = complete(accept.as_mut()) else {
             panic!("case=channel");
         };
         let (_writer, mut reader) = channel.split();
         let mut read = std::pin::pin!(reader.read_postcard::<IntentFrame>());
-        let got = drive(read.as_mut()).expect("ended");
+        let got = complete(read.as_mut());
         assert_eq!(got.expect("finished cleanly"), None, "case=no-frame");
     }
 }

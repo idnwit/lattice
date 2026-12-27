@@ -114,8 +114,9 @@ async fn write_replies<S: ReliableSendStream>(
 #[cfg(test)]
 mod tests {
     use std::future::Future;
-    use std::pin::pin;
+    use std::pin::{Pin, pin};
     use std::task::{Context, Poll, Waker};
+    use std::time::{Duration, Instant};
 
     use bytes::Bytes;
     use lattice_link_contract::NodeId;
@@ -127,7 +128,7 @@ mod tests {
     use super::{INTENT_STREAM_METHOD_MAX_BYTES, INTENT_STREAM_WINDOW, serve};
 
     /// Polls `future` until it completes or makes no progress for a while.
-    fn drive<F: Future>(future: std::pin::Pin<&mut F>) -> Option<F::Output> {
+    fn drive<F: Future>(future: Pin<&mut F>) -> Option<F::Output> {
         let mut future = future;
         let mut cx = Context::from_waker(Waker::noop());
         for _ in 0..1_000 {
@@ -137,6 +138,19 @@ mod tests {
             std::thread::yield_now();
         }
         None
+    }
+
+    /// Drives `future` to its output. Accepting a stream waits for the broker
+    /// thread of the memory connection, which a busy machine runs late.
+    fn complete<F: Future>(mut future: Pin<&mut F>) -> F::Output {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(output) = drive(future.as_mut()) {
+                return output;
+            }
+            assert!(Instant::now() < deadline, "case=timed-out");
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     #[test]
@@ -153,9 +167,9 @@ mod tests {
             }
             (writer, reader)
         });
-        let _halves = drive(open.as_mut()).expect("frames written");
+        let _halves = complete(open.as_mut());
         let mut accept = pin!(worker.accept());
-        let Some(Ok(Incoming::Channel(channel))) = drive(accept.as_mut()) else {
+        let Ok(Incoming::Channel(channel)) = complete(accept.as_mut()) else {
             panic!("case=channel");
         };
         let (requests, mut submitted) = mpsc::channel(64);
@@ -211,7 +225,7 @@ mod tests {
                 (replies, ()) = async { tokio::join!(deck_side, owner) } => replies,
             }
         });
-        let replies = drive(run.as_mut()).expect("three replies");
+        let replies = complete(run.as_mut());
         let unserved = Some(IntentReply::Unserved);
         let ok = Some(IntentReply::Served(b"ok".to_vec()));
         assert_eq!(replies, [unserved.clone(), unserved, ok], "case=order");
