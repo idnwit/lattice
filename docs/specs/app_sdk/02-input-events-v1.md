@@ -51,6 +51,7 @@ KeyName v1 appends:
 5. The host emits `resize` on first layout, focus gain, placement layout change, and font size change, and suppresses unchanged cell counts.
 6. Pending resize events for one node coalesce to the latest measured cells, and the emitted resize precedes later key, paste, or mouse events at that geometry.
 7. The viewer compares the resize with committed state before sending resize intent per IE-18.
+8. When several hosts or windows show one terminal, the resize sent last wins, and a host never answers a committed size it did not send with its own size.
 
 ## Delivery, rate, and loss labels
 

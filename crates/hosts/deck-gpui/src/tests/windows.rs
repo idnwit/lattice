@@ -8,14 +8,12 @@ use lattice_deck_model::{
     AppPickerEntry, AppPickerTarget, ChromeInput, DestructiveTarget, RenameTarget, ShellInput,
     WindowKey,
 };
-use lattice_view_tree::Widget;
 
 use super::ux::{right_click, set_linux_platform};
 use super::{Harness, chrome};
 use crate::describe::terminal::cell_metrics;
 use crate::fixtures::{
-    FIXTURE_PROJECT, Fixture, IIDS, apply_v1_tree, session_of, tab_of, terminal_nodes, worker,
-    workspace_of,
+    FIXTURE_PROJECT, Fixture, IIDS, session_of, tab_of, terminal_nodes, worker, workspace_of,
 };
 use crate::render::chrome::{ADD_WORKER_OPEN_SCOPE, STATUS_BAR_SELECTOR};
 use crate::render::context_menu::CONTEXT_MENU_WINDOW_SELECTOR;
@@ -243,97 +241,6 @@ fn wn_24_a_dialog_opens_inside_the_detached_window() {
     });
     harness.sync();
     assert!(harness.rendered(RENAME_OVERLAY_SELECTOR));
-}
-
-/// The resizes since the last drain.
-fn resizes(harness: &Harness) -> usize {
-    let inputs = harness.drain();
-    let is_resize = |input: &&ShellInput| match input {
-        ShellInput::Viewer(input) => format!("{input:?}").contains("Resize"),
-        ShellInput::Chrome(_) => false,
-    };
-    inputs.iter().filter(is_resize).count()
-}
-
-#[test]
-fn wn_29_an_activated_window_sends_a_size_the_terminal_does_not_have() {
-    let mut harness = harness(tab_window("tab-1"));
-    harness.click(PANE);
-    let _first = resizes(&harness);
-    for active in 0..2 {
-        harness.cx.deactivate_window();
-        harness.cx.run_until_parked();
-        assert_eq!(resizes(&harness), 0, "case=background {active}");
-        harness.cx.update(|window, _| window.activate_window());
-        harness.cx.run_until_parked();
-        assert_eq!(resizes(&harness), 1, "case=active again {active}");
-    }
-}
-
-/// The platform may activate a window before it draws it.
-#[test]
-fn the_host_hears_every_activation_and_a_window_active_at_its_first_render() {
-    for active in [false, true] {
-        let mut model = fixture().model;
-        let frame = model.window_frame(&WindowKey::Main).expect("main");
-        let mut app = gpui::TestAppContext::single();
-        let window = app.add_window(|_, _| gpui::Empty);
-        let mut cx = gpui::VisualTestContext::from_window(window.into(), &app);
-        if active {
-            cx.update(|window, _| window.activate_window());
-            cx.run_until_parked();
-        }
-        let (sender, heard) = sync_channel(4);
-        let sink = Rc::new(|_: ShellInput, _: &mut gpui::App| crate::SinkReply {
-            delivery: crate::Delivery::Accepted,
-            frame: None,
-        });
-        cx.update(|window, cx| {
-            window.replace_root(cx, |_, _| {
-                crate::DeckView::new(frame, sink)
-                    .with_activation(Rc::new(move |_| sender.try_send(()).expect("room")))
-            });
-        });
-        cx.run_until_parked();
-        assert_eq!(heard.try_iter().count(), usize::from(active), "case=first");
-        cx.deactivate_window();
-        cx.run_until_parked();
-        assert_eq!(heard.try_iter().count(), 0, "case=background");
-        cx.update(|window, _| window.activate_window());
-        cx.run_until_parked();
-        assert_eq!(heard.try_iter().count(), 1, "case=active");
-    }
-}
-
-/// `tab-1` and `tab-2` show one terminal in two windows (WSPC-35); this is
-/// the window of `tab-1`.
-#[test]
-fn wn_30_only_the_latest_active_window_answers_a_size_change() {
-    let mut fixture = Fixture::new(&[(0, Some("running"))]);
-    let tab = |id: &str, placement: &str| tab_of(id, id, &[(placement, IIDS[0])]);
-    let tabs = vec![tab("tab-1", "placement-0"), tab("tab-2", "placement-1")];
-    let session = session_of("session-1", FIXTURE_PROJECT, "First", tabs);
-    fixture.ingest_workspace(&workspace_of(vec![session]));
-    fixture.v1_tree(0, terminal_nodes());
-    let (own, other) = (tab_window("tab-1"), tab_window("tab-2"));
-    let opened = fixture.model.route_input(open(other.clone()));
-    opened.expect("the fixture has the tab");
-    let mut harness = Harness::in_window(fixture, own.clone());
-    harness.click(PANE);
-    let _first = resizes(&harness);
-    for (cols, active, answers) in [(9, &other, 0), (10, &own, 1)] {
-        let mut nodes = terminal_nodes();
-        let Widget::Terminal { cols: shown, .. } = &mut nodes[0].widget else {
-            panic!("the fixture is a terminal");
-        };
-        *shown = cols;
-        harness.model.update(&mut harness.cx, |model, _| {
-            model.activate_window(active);
-            apply_v1_tree(model, 0, nodes);
-        });
-        harness.sync();
-        assert_eq!(resizes(&harness), answers, "case={active:?}");
-    }
 }
 
 /// A second window of the app of `main` that shows `tab-1` and follows it.

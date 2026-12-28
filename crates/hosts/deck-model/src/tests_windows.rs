@@ -1,13 +1,12 @@
 //! Detached windows (`docs/specs/ui/14-windows.md`).
 
-use lattice_input_events::InputEvent;
 use lattice_sync_state::{Node, ObjectNode};
 use lattice_workspace::InstanceId;
 
 use crate::{
     AppPickerEntry, AppPickerFrame, AppPickerTarget, ChromeInput, DeckInputError, DeckModel,
     DestructiveConfirmFrame, DestructiveTarget, LinkPath, LinkState, RenameFrame, RenameTarget,
-    ShellFrame, ShellSurface, ViewerInput, WindowKey, WorkerConfig, WorkerId,
+    ShellFrame, WindowKey, WorkerConfig, WorkerId,
 };
 
 const PROJECT: &str = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
@@ -434,43 +433,6 @@ fn wn_13_bringing_back_changes_no_selection() {
     let shown = frame(&mut model, &main);
     assert_eq!(active_tab(&shown), Some("t1"), "case=session");
     assert_eq!(focused(&shown), Some("p1b"), "case=pane");
-}
-
-#[test]
-fn wn_28_only_the_latest_active_window_sends_a_shared_terminal_size() {
-    let mut model = model();
-    let first = tab_window("a", "t2");
-    let second = tab_window("a", "t3");
-    detach(&mut model, &WindowKey::Main, &first);
-    detach(&mut model, &WindowKey::Main, &second);
-    model.activate_window(&first);
-    let input = |event| ViewerInput::new(instance(SHARED_IID), ShellSurface::Main, "term", event);
-    let resize = input(InputEvent::Resize { cols: 80, rows: 24 });
-    let withheld = |model: &DeckModel, on: &str| {
-        [&first, &second].map(|window| model.withholds_resize(window, &worker(on), &resize))
-    };
-    assert_eq!(withheld(&model, "a"), [false, true], "case=never active");
-    model.activate_window(&second);
-    assert_eq!(withheld(&model, "a"), [true, false], "case=newest");
-    model.activate_window(&first);
-    assert_eq!(withheld(&model, "a"), [false, true], "case=activated");
-    model.activate_window(&WindowKey::Main);
-    assert_eq!(
-        withheld(&model, "a"),
-        [false, true],
-        "case=main shows neither"
-    );
-    assert_eq!(withheld(&model, "b"), [false, false], "case=other worker");
-    model.bring_back(&first);
-    assert!(!withheld(&model, "a")[1], "case=one left");
-    let text = input(InputEvent::Paste {
-        text: "x".to_owned(),
-    });
-    model.activate_window(&second);
-    assert!(
-        !model.withholds_resize(&first, &worker("a"), &text),
-        "case=input"
-    );
 }
 
 #[test]

@@ -19,5 +19,4 @@ pub use view::app_settings::{AppSettingRow, AppSettings, AppSettingsSink, Settin
 pub use view::overlays::ClipboardWrite;
 pub use view::recorder::ShortcutStore;
 pub use view::terminal_scroll::ScrollSpeed;
-pub use view::windows::ActivationSink;
 pub use view::{DeckView, Delivery, InputSink, SinkReply};

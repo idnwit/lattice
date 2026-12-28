@@ -3,7 +3,6 @@
 
 use std::mem;
 
-use lattice_input_events::InputEvent;
 use lattice_workspace::InstanceId;
 
 use super::selection::Selection;
@@ -12,7 +11,7 @@ use crate::app_picker::AppPickerState;
 use crate::context_actions::{DestructiveConfirmState, RenameState};
 use crate::error::DeckInputError;
 use crate::extract::{SessionData, TabData};
-use crate::input::{ChromeInput, ViewerInput};
+use crate::input::ChromeInput;
 use crate::shell_frame::ShellFrame;
 use crate::types::{FocusContext, WorkerId};
 use crate::window::{WindowKey, answers_dialog};
@@ -163,32 +162,6 @@ impl DeckModel {
         (shown && pane.instance == *instance).then_some(pane.id.as_str())
     }
 
-    /// Notes that `window` became the active OS window.
-    pub fn activate_window(&mut self, window: &WindowKey) {
-        self.recent_windows.retain(|recent| recent != window);
-        self.recent_windows.push(window.clone());
-    }
-
-    /// Whether `window` must keep this resize to itself: another window has
-    /// the same instance focused and was active later (WN-28).
-    pub fn withholds_resize(
-        &self,
-        window: &WindowKey,
-        worker: &WorkerId,
-        input: &ViewerInput,
-    ) -> bool {
-        if !matches!(input.event(), InputEvent::Resize { .. }) {
-            return false;
-        }
-        let mut latest_first = self.recent_windows.iter().rev();
-        latest_first
-            .find(|recent| {
-                self.focused_placement(recent, worker, input.instance())
-                    .is_some()
-            })
-            .is_some_and(|sender| sender != window)
-    }
-
     /// Titles of the tabs in `session` of `worker`.
     pub fn tab_titles(&self, worker: &WorkerId, session: &str) -> Vec<&str> {
         let model = self.workers.get(worker).into_iter();
@@ -243,7 +216,6 @@ impl DeckModel {
         if self.windows.remove(window).is_none() {
             return;
         }
-        self.recent_windows.retain(|recent| recent != window);
         if self.dialog_window == *window {
             drop(self.take_dialogs());
             self.dialog_window = WindowKey::Main;

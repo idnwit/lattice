@@ -24,7 +24,7 @@ use crate::render::style::element_id;
 use crate::render::tree::{SurfaceTarget, surface_name};
 use crate::tokens::{color, layout::HAIRLINE};
 use crate::view::terminal_drag::listen_for_drag;
-use crate::view::terminal_state::{CellCount, TerminalInputTarget, TerminalMeasurement};
+use crate::view::terminal_state::{TerminalInputTarget, TerminalMeasurement};
 
 struct GridSpec<'a> {
     cols: u32,
@@ -74,14 +74,7 @@ pub(crate) fn terminal(
         key: desc.key.clone(),
         placement: target.placement.clone(),
     };
-    ui.inputs.terminals.sync(
-        &input,
-        target.focused,
-        CellCount {
-            cols: terminal.cols,
-            rows: terminal.rows,
-        },
-    );
+    ui.inputs.terminals.sync(&input, target.focused);
     let viewport = terminal.viewport.as_ref();
     ui.inputs.terminals.set_viewport(
         &input.scope,

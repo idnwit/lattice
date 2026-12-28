@@ -135,8 +135,6 @@ pub struct DeckModel {
     destructive_pending: BTreeSet<(WorkerId, DestructiveTarget)>,
     /// Selection of each detached window (WN-18).
     windows: BTreeMap<WindowKey, Selection>,
-    /// Windows by last activation, the latest last (WN-28).
-    recent_windows: Vec<WindowKey>,
     /// The window whose selection is in place.
     current_window: WindowKey,
     /// The window that opened the picker, rename, or confirmation dialog.

@@ -145,9 +145,6 @@ where
         let Some(worker) = shown.or_else(|| model.active_worker()).cloned() else {
             return Delivery::Refused;
         };
-        if model.withholds_resize(window, &worker, &input) {
-            return Delivery::Refused;
-        }
         let Some(binding) = workers.get_mut(&worker) else {
             return Delivery::Refused;
         };

@@ -115,14 +115,10 @@ impl TerminalGeometry {
 #[derive(Default)]
 struct TerminalRuntime {
     placement: Option<String>,
-    committed: Option<CellCount>,
     focused: bool,
-    focus_gain: bool,
-    commit_resize: bool,
     geometry: Option<TerminalGeometry>,
     /// `TerminalView` only: whether its last tree had a selection.
     selection: Option<bool>,
-    pending_resize: Option<CellCount>,
     last_sent: Option<CellCount>,
     scroll: ScrollRest,
 }
@@ -138,54 +134,25 @@ pub(crate) struct TerminalStates {
 }
 
 impl TerminalStates {
-    /// Observes the placement focus and committed widget size of one rendered
-    /// terminal.
+    /// Observes the placement focus of one rendered terminal.
     ///
-    /// Losing focus clears pending work; gaining focus schedules a resize of
-    /// the measured cells (host input targeting rule 5). A fresh committed
-    /// widget size that differs from the last emitted resize schedules another
-    /// measured resize, while a commit matching the last emitted resize stays
-    /// suppressed.
-    pub(crate) fn sync(
-        &mut self,
-        target: &TerminalInputTarget,
-        focused: bool,
-        committed: CellCount,
-    ) {
+    /// Losing focus forgets the size sent last, so gaining it sends the
+    /// measured cells again (host input targeting rule 5).
+    pub(crate) fn sync(&mut self, target: &TerminalInputTarget, focused: bool) {
         let runtime = self.entries.entry(target.scope.clone()).or_default();
         runtime.placement = target.placement.clone();
-        if runtime.committed != Some(committed) {
-            runtime.committed = Some(committed);
-            if runtime.last_sent == Some(committed) {
-                runtime.commit_resize = false;
-            } else {
-                runtime.last_sent = None;
-                runtime.commit_resize = runtime.focused || focused;
-            }
-        }
-        if runtime.focused == focused {
-            return;
-        }
-        runtime.focused = focused;
-        if focused {
-            runtime.focus_gain = true;
-        } else {
-            runtime.pending_resize = None;
-            runtime.focus_gain = false;
-            runtime.commit_resize = false;
+        if runtime.focused && !focused {
             runtime.last_sent = None;
             runtime.scroll = ScrollRest::default();
         }
+        runtime.focused = focused;
     }
 
     /// Marks the terminal focused after a host-side placement focus change.
     pub(crate) fn mark_focused(&mut self, target: &TerminalInputTarget) {
         let runtime = self.entries.entry(target.scope.clone()).or_default();
         runtime.placement = target.placement.clone();
-        if !runtime.focused {
-            runtime.focused = true;
-            runtime.focus_gain = true;
-        }
+        runtime.focused = true;
     }
 
     /// Whether the terminal's placement currently holds host focus.
@@ -195,7 +162,7 @@ impl TerminalStates {
             .is_some_and(|runtime| runtime.focused)
     }
 
-    /// Records one layout measurement and queues a coalesced resize when needed.
+    /// Records one layout measurement.
     ///
     /// Measurements for unrendered scopes are ignored so a stale deferred
     /// prepaint callback never resurrects a dropped runtime.
@@ -209,58 +176,21 @@ impl TerminalStates {
         };
         let measured = measurement.measured();
         runtime.geometry = Some(TerminalGeometry::new(measurement, measured));
-        if !runtime.focused {
-            runtime.pending_resize = None;
-            runtime.focus_gain = false;
-            runtime.commit_resize = false;
-            return;
-        }
-        if runtime.focus_gain || runtime.commit_resize {
-            runtime.pending_resize = Some(measured);
-            runtime.focus_gain = false;
-            runtime.commit_resize = false;
-        } else if runtime.last_sent != Some(measured) {
-            runtime.pending_resize = Some(measured);
-        }
     }
 
-    /// Takes the latest pending resize, updating the last-emitted cells.
+    /// Takes the measured cells of a focused terminal when they differ from
+    /// the size sent last.
+    ///
+    /// The size the terminal has is not compared: another deck or window may
+    /// have set it, and answering would make the two resize it in turns.
     pub(crate) fn take_pending_resize(&mut self, scope: &str) -> Option<CellCount> {
         let runtime = self.entries.get_mut(scope)?;
-        if !runtime.focused {
+        let measured = runtime.geometry?.measured;
+        if !runtime.focused || runtime.last_sent == Some(measured) {
             return None;
         }
-        if (runtime.focus_gain || runtime.commit_resize)
-            && let Some(geometry) = runtime.geometry
-        {
-            runtime.pending_resize = Some(geometry.measured);
-            runtime.focus_gain = false;
-            runtime.commit_resize = false;
-        }
-        let pending = runtime.pending_resize.take()?;
-        if runtime.last_sent == Some(pending) {
-            return None;
-        }
-        runtime.last_sent = Some(pending);
-        Some(pending)
-    }
-
-    /// Has the focused terminal send its measured size again when its content
-    /// has another one, and says whether it will (WN-29).
-    ///
-    /// The last size sent proves nothing here: the host withholds the size of
-    /// a window that was not the latest active one.
-    pub(crate) fn resend_other_size(&mut self) -> bool {
-        let mut resends = false;
-        for runtime in self.entries.values_mut().filter(|runtime| runtime.focused) {
-            let measured = runtime.geometry.map(|geometry| geometry.measured);
-            if measured.is_some() && measured != runtime.committed {
-                runtime.last_sent = None;
-                runtime.commit_resize = true;
-                resends = true;
-            }
-        }
-        resends
+        runtime.last_sent = Some(measured);
+        Some(measured)
     }
 
     /// Records whether the node is a `TerminalView`, and then whether it has

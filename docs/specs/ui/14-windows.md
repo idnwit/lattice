@@ -91,9 +91,7 @@ stateDiagram-v2
 
 One instance may be placed in several tabs, so two windows can show one terminal with different sizes.
 
-- WN-28: While several windows have one terminal focused, only the one of them that was active last sends its size.
-- WN-29: A window that becomes active sends the size of its focused terminal when the terminal has another size.
-- WN-30: No other window answers a size change with its own size.
+- WN-28: The terminal takes the size sent last, whichever window or deck sent it, per [../app_sdk/02-input-events-v1.md](../app_sdk/02-input-events-v1.md).
 
 ## Open questions
 

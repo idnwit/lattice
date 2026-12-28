@@ -149,7 +149,7 @@ fn open_window<C>(
 }
 
 /// A view that starts at `frame`, registers as the frame target of `window`,
-/// and sends its input and activation to `host`.
+/// and sends its input to `host`.
 pub(super) fn window_view<C>(
     host: &Entity<DeckHost<C>>,
     window: WindowKey,
@@ -169,10 +169,7 @@ where
         let (delivery, frame) = routed.update(cx, |host, cx| host.input(&source, input, cx));
         SinkReply { delivery, frame }
     });
-    let activated = host.clone();
-    DeckView::new(frame, sink).with_activation(Rc::new(move |cx| {
-        activated.update(cx, |host, _| host.model.activate_window(&window));
-    }))
+    DeckView::new(frame, sink)
 }
 
 /// Runs `quit` when `main` closes, and for no other window (DK-26).

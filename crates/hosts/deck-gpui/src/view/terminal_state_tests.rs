@@ -16,10 +16,6 @@ fn target() -> TerminalInputTarget {
     }
 }
 
-fn committed(cols: u32, rows: u32) -> CellCount {
-    CellCount { cols, rows }
-}
-
 fn measurement(width: f32, height: f32) -> TerminalMeasurement {
     let metrics = crate::describe::terminal::cell_metrics(13);
     TerminalMeasurement {
@@ -39,10 +35,10 @@ fn measurement(width: f32, height: f32) -> TerminalMeasurement {
 fn focus_gain_emits_measured_cells_and_loss_clears_pending() {
     let target = target();
     let mut states = TerminalStates::default();
-    states.sync(&target, false, committed(80, 24));
+    states.sync(&target, false);
     states.record_measurement(&target, measurement(780.0, 480.0));
     assert_eq!(states.take_pending_resize(&target.scope), None);
-    states.sync(&target, true, committed(80, 24));
+    states.sync(&target, true);
     assert_eq!(
         states.take_pending_resize(&target.scope),
         Some(CellCount {
@@ -52,9 +48,9 @@ fn focus_gain_emits_measured_cells_and_loss_clears_pending() {
     );
     assert_eq!(states.take_pending_resize(&target.scope), None);
     states.record_measurement(&target, measurement(390.0, 480.0));
-    states.sync(&target, false, committed(80, 24));
+    states.sync(&target, false);
     assert_eq!(states.take_pending_resize(&target.scope), None);
-    states.sync(&target, true, committed(80, 24));
+    states.sync(&target, true);
     states.record_measurement(&target, measurement(390.0, 480.0));
     assert_eq!(
         states.take_pending_resize(&target.scope),
@@ -66,7 +62,7 @@ fn focus_gain_emits_measured_cells_and_loss_clears_pending() {
 fn measurements_coalesce_and_unchanged_cells_are_suppressed() {
     let target = target();
     let mut states = TerminalStates::default();
-    states.sync(&target, true, committed(80, 24));
+    states.sync(&target, true);
     states.record_measurement(&target, measurement(780.0, 480.0));
     states.record_measurement(&target, measurement(390.0, 480.0));
     assert_eq!(
@@ -81,7 +77,7 @@ fn measurements_coalesce_and_unchanged_cells_are_suppressed() {
 fn pointer_cells_and_placement_scope_come_from_measured_geometry() {
     let target = target();
     let mut states = TerminalStates::default();
-    states.sync(&target, true, committed(80, 24));
+    states.sync(&target, true);
     states.record_measurement(&target, measurement(780.0, 480.0));
     let mut seen = BTreeSet::from([target.scope.clone()]);
     assert_eq!(
@@ -98,34 +94,9 @@ fn pointer_cells_and_placement_scope_come_from_measured_geometry() {
     states.retain_seen(&seen);
     assert!(!states.contains(&target.scope));
     seen.insert(target.scope.clone());
-    states.sync(&target, true, committed(80, 24));
+    states.sync(&target, true);
     states.retain_seen(&seen);
     assert!(states.contains(&target.scope));
-}
-
-#[test]
-fn new_committed_size_requeues_measured_resize_unless_it_matches_last_sent() {
-    let target = target();
-    let mut states = TerminalStates::default();
-    states.sync(&target, true, committed(100, 24));
-    states.record_measurement(&target, measurement(780.0, 480.0));
-    assert_eq!(
-        states.take_pending_resize(&target.scope),
-        Some(committed(100, 24))
-    );
-    states.sync(&target, true, committed(80, 24));
-    assert_eq!(
-        states.take_pending_resize(&target.scope),
-        Some(committed(100, 24)),
-        "a fresh 80-column commit re-emits the measured 100 columns"
-    );
-    states.sync(&target, true, committed(100, 24));
-    states.record_measurement(&target, measurement(780.0, 480.0));
-    assert_eq!(
-        states.take_pending_resize(&target.scope),
-        None,
-        "a commit matching the last emitted size stays suppressed"
-    );
 }
 
 #[test]
@@ -151,7 +122,7 @@ fn vt_83_each_terminal_adds_up_its_own_distance() {
     };
     let mut states = TerminalStates::default();
     for target in [&first, &second] {
-        states.sync(target, true, committed(80, 24));
+        states.sync(target, true);
         states.record_measurement(target, measurement(780.0, 480.0));
     }
     let cell_h = crate::describe::terminal::cell_metrics(13).cell_h;
@@ -177,7 +148,7 @@ fn vt_98_one_speed_scrolls_every_terminal() {
     };
     let mut states = TerminalStates::default();
     for target in [&first, &second] {
-        states.sync(target, true, committed(80, 24));
+        states.sync(target, true);
         states.record_measurement(target, measurement(780.0, 480.0));
     }
     states.set_scroll_speed(ScrollSpeed::try_new(200).expect("speed"));

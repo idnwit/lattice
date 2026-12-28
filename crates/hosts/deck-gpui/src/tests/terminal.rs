@@ -519,11 +519,11 @@ fn recreated_terminal_scope_in_focused_placement_takes_keyboard_focus() {
     );
 }
 
+/// Another deck resized the terminal: the latest resize wins.
 #[test]
-fn committed_widget_size_change_reemits_measured_resize() {
+fn a_size_set_elsewhere_is_not_answered() {
     let mut harness = focused_terminal();
     let _ = harness.drain();
-    let bounds = terminal_bounds(&mut harness);
     let mut nodes = terminal_nodes();
     if let Some(node) = nodes.first_mut()
         && let lattice_view_tree::Widget::Terminal { cols, .. } = &mut node.widget
@@ -534,7 +534,13 @@ fn committed_widget_size_change_reemits_measured_resize() {
         apply_v1_tree(model, 0, nodes);
     });
     harness.sync();
-    assert_eq!(harness.drain(), [expected_resize(bounds)]);
+    assert_eq!(harness.drain(), [], "case=other deck");
+    harness
+        .cx
+        .simulate_resize(gpui::size(gpui::px(640.0), gpui::px(420.0)));
+    harness.cx.run_until_parked();
+    let resized = terminal_bounds(&mut harness);
+    assert_eq!(harness.drain(), [expected_resize(resized)], "case=own");
 }
 
 fn terminal_with_tools_nodes() -> Vec<lattice_view_tree::ViewNode> {

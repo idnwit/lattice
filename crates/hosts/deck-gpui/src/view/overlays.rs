@@ -132,17 +132,11 @@ impl DeckView {
         self.inputs.overlays.window_active = window.is_window_active();
         let activation = cx.observe_window_activation(window, |view, window, cx| {
             view.inputs.overlays.window_active = window.is_window_active();
-            if view.inputs.overlays.window_active {
-                view.window_activated(cx);
-            } else {
+            if !view.inputs.overlays.window_active {
                 view.cancel_drag(cx);
             }
         });
         self.inputs.overlays.activation = Some(activation);
-        // No callback comes for a window that the platform activated already.
-        if self.inputs.overlays.window_active {
-            self.window_activated(cx);
-        }
     }
 
     /// Activates the new-rows button: its pane and terminal take focus, then

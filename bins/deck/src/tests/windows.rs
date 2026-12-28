@@ -198,29 +198,6 @@ fn wn_11_a_tab_of_a_session_window_gets_its_own_window() {
     assert!(main.debug_bounds(PANE).is_none(), "case=session stays out");
 }
 
-/// The platform opens a window behind the others: the main one stays the one
-/// that sends sizes.
-#[test]
-fn wn_28_a_window_opened_in_the_background_withholds_nothing() {
-    let (host, mut main) = offline_deck();
-    main.update(|window, _| window.activate_window());
-    main.run_until_parked();
-    let (one, two) = (tab("one"), tab("two"));
-    let focus = ChromeInput::FocusPlacement {
-        placement_id: "pane-one".to_owned(),
-    };
-    act(&host, &mut main, &WindowKey::Main, focus);
-    let _own = detach(&host, &mut main, &two);
-    let event = InputEvent::Resize { cols: 80, rows: 24 };
-    let resize = ViewerInput::new(demo_iid(), ShellSurface::Main, KEY_INCREMENT, event);
-    let withheld = host.update(&mut main, |host, _| {
-        let model = host.model();
-        [&WindowKey::Main, &one, &two]
-            .map(|window| model.withholds_resize(window, &offline_worker(), &resize))
-    });
-    assert_eq!(withheld, [false, true, true]);
-}
-
 #[test]
 fn wn_16_the_shortcut_brings_a_tab_back_from_its_own_window() {
     let (host, mut main) = offline_deck();
@@ -294,53 +271,6 @@ fn ef_34_only_the_active_window_lets_its_focused_pane_copy() {
     assert_eq!(copy(&mut main, "own").as_deref(), Some("own"));
     own.deactivate_window();
     assert_eq!(copy(&mut main, "none").as_deref(), Some("own"));
-}
-
-/// The demo has no terminal, so a resize that is not withheld is refused with
-/// a notice, and a withheld one leaves no trace.
-#[test]
-fn wn_28_the_host_withholds_the_size_of_a_window_that_was_active_earlier() {
-    let (deck, _probe) = connect();
-    let (host, mut main) = open(deck);
-    wait("ready", || shown(&host, &mut main), counts("Count: 0"));
-    let worker = worker_of(NodeId::from_bytes(WORKER_NODE));
-    host.update(&mut main, |host, cx| {
-        host.test_sync_workspace(&worker, &workspace_with(&["one", "two"]), cx);
-    });
-    let (one, two) = (tab_of(&worker, "one"), tab_of(&worker, "two"));
-    let mut first = detach(&host, &mut main, &one);
-    let mut second = detach(&host, &mut main, &two);
-    let mut resize = |from: &WindowKey| {
-        let input = ViewerInput::new(
-            demo_iid(),
-            ShellSurface::Main,
-            KEY_INCREMENT,
-            InputEvent::Resize { cols: 80, rows: 24 },
-        );
-        host.update(&mut main, |host, cx| {
-            let (_, frame) = host.input(from, ShellInput::Viewer(input), cx);
-            let frame = frame.expect("window is open");
-            let tab = frame.workspace().active_tab().expect("active tab");
-            let noticed = tab.placements()[0].notice().is_some();
-            let dismiss = ChromeInput::DismissNotice {
-                instance: demo_iid(),
-            };
-            host.input(from, ShellInput::Chrome(dismiss), cx);
-            noticed
-        })
-    };
-    for (active, passes) in [(&mut second, &two), (&mut first, &one)] {
-        active.deactivate_window();
-        active.update(|window, _| window.activate_window());
-        active.run_until_parked();
-        for from in [&one, &two] {
-            assert_eq!(
-                resize(from),
-                from == passes,
-                "case={passes:?} from {from:?}"
-            );
-        }
-    }
 }
 
 /// The platform opens only the main window. The log test runs this too.

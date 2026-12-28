@@ -1,9 +1,7 @@
 //! What a deck view does for the window it is in
 //! (`docs/specs/ui/14-windows.md`).
 
-use std::rc::Rc;
-
-use gpui::{App, Context, Entity, Window};
+use gpui::{Context, Entity, Window};
 use lattice_deck_model::{
     ChromeInput, SessionFrame, ShellFrame, ShellInput, TabFrame, WindowKey, WorkerId,
 };
@@ -11,28 +9,14 @@ use lattice_deck_model::{
 use super::DeckView;
 use super::overlays::active_worker;
 
-/// Host callback told that the window of this view became active.
-///
-/// It runs while the `DeckView` is being updated, so it never touches the
-/// view.
-pub type ActivationSink = Rc<dyn Fn(&mut App)>;
-
 /// Window state of one deck view.
 #[derive(Default)]
 pub(crate) struct WindowState {
-    on_active: Option<ActivationSink>,
     /// The OS title last set.
     title: Option<String>,
 }
 
 impl DeckView {
-    /// Tells `sink` every time the window of this view becomes active.
-    #[must_use]
-    pub fn with_activation(mut self, sink: ActivationSink) -> Self {
-        self.window_state.on_active = Some(sink);
-        self
-    }
-
     /// Uses the shortcuts and app settings of `main`, now and after every
     /// change (WN-23).
     #[must_use]
@@ -49,17 +33,6 @@ impl DeckView {
         self.keys.shortcuts.clone_from(&main.keys.shortcuts);
         let speed = main.app_settings.page.scroll_speed();
         self.inputs.terminals.set_scroll_speed(speed);
-    }
-
-    /// Notes that the window became active: its focused terminal sends its
-    /// size again when the terminal has another one (WN-29).
-    pub(super) fn window_activated(&mut self, cx: &mut Context<Self>) {
-        if let Some(sink) = self.window_state.on_active.clone() {
-            sink(cx);
-        }
-        if self.inputs.terminals.resend_other_size() {
-            cx.notify();
-        }
     }
 
     /// Keeps the OS title on the content of a detached window (WN-6).

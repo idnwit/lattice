@@ -64,17 +64,6 @@ impl Harness {
         let (sender, inputs) = sync_channel(SINK_CAPACITY);
         let (route, routed_key) = (model.clone(), key.clone());
         let sink = Rc::new(move |input: ShellInput, cx: &mut gpui::App| {
-            // As the host does, before the input goes anywhere (WN-28).
-            if let ShellInput::Viewer(input) = &input
-                && route
-                    .read(cx)
-                    .withholds_resize(&routed_key, &worker(), input)
-            {
-                return SinkReply {
-                    delivery: Delivery::Refused,
-                    frame: None,
-                };
-            }
             sender.try_send(input.clone()).expect("test sink has room");
             route.update(cx, |model, _| {
                 let routed = match input {

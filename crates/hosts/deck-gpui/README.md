@@ -34,7 +34,7 @@ let view = cx.new(|cx| {
 
 `DetachedWindows<K>` is an entity that shows any view in an OS window of its own: `open(key, title, view)` and `close(&key)`. It emits `WindowGone::Closed` when the user closes a window and `WindowGone::Failed` when the platform cannot open one, so the host can put the content back. It knows nothing about the content; another region needs only a key, a view, and a placeholder.
 
-A detached window holds another `DeckView`, given a frame from `DeckModel::window_frame`. The view then draws only the content and the status bar, or the placeholder where content is shown elsewhere (`docs/specs/ui/14-windows.md`). `DeckView::following` copies shortcuts and scroll speed from the main view and keeps them in step; `DeckView::with_activation` tells the host which window became active.
+A detached window holds another `DeckView`, given a frame from `DeckModel::window_frame`. The view then draws only the content and the status bar, or the placeholder where content is shown elsewhere (`docs/specs/ui/14-windows.md`). `DeckView::following` copies shortcuts and scroll speed from the main view and keeps them in step.
 
 The `fonts` module embeds the OpenMono Nerd TTF files at `assets/fonts/openmono-nerd/`; call `fonts::register_fonts(cx.text_system())` before opening a window so the `mono` token family resolves. Tests and headless captures that create a real text system register the same bytes.
 
