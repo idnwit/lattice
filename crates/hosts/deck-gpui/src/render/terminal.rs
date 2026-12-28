@@ -6,30 +6,25 @@
 //! not UI design tokens; everything else uses `crate::tokens`.
 
 use gpui::{
-    AnyElement, Div, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseDownEvent,
-    MouseMoveEvent, ParentElement, Role, ScrollEvent, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, canvas, div, prelude::FluentBuilder as _, px,
+    AnyElement, Div, InteractiveElement, IntoElement, KeyDownEvent, MouseDownEvent, MouseMoveEvent,
+    ParentElement, Role, ScrollEvent, Stateful, StatefulInteractiveElement, Styled, canvas, div,
+    px,
 };
 use lattice_view_tree::CursorShape;
 
-use crate::describe::cell_shape::cell_shape;
 use crate::describe::selection::SelectionSpan;
-use crate::describe::terminal::{
-    Attrs, CellDesc, CursorDesc, LinesDesc, TERMINAL_DIM_ALPHA, TerminalDesc,
-};
+use crate::describe::terminal::{Attrs, CellDesc, CursorDesc, LinesDesc, TerminalDesc};
+use crate::describe::text_batch::{dimmed, text_batches};
 use crate::describe::tree::NodeDesc;
 use crate::render::Ui;
 use crate::render::cell_paint::{Ink, PaintCell, cell_canvas};
+use crate::render::cell_text::{TextMetrics, text_canvas};
 use crate::render::ime;
 use crate::render::style::element_id;
 use crate::render::tree::{SurfaceTarget, surface_name};
-use crate::tokens::{color, font, layout::HAIRLINE, typo};
+use crate::tokens::{color, layout::HAIRLINE};
 use crate::view::terminal_drag::listen_for_drag;
 use crate::view::terminal_state::{CellCount, TerminalInputTarget, TerminalMeasurement};
-
-// TBD: tokens.json has no terminal bold weight; standard CSS bold is 700.
-/// Font weight of the `bold` run attribute.
-const TERMINAL_BOLD_WEIGHT: u16 = 700;
 
 struct GridSpec<'a> {
     cols: u32,
@@ -49,6 +44,16 @@ impl GridSpec<'_> {
 
     fn cell_y(&self, row: u32) -> f32 {
         row as f32 * self.cell_h
+    }
+
+    /// The text of `cells`, at their place in the grid.
+    fn text(&self, cells: &[CellDesc]) -> impl IntoElement + use<> {
+        let metrics = TextMetrics {
+            font_size: self.font_size as f32,
+            cell_w: self.cell_w,
+            cell_h: self.cell_h,
+        };
+        text_canvas(text_batches(cells), metrics)
     }
 }
 
@@ -231,72 +236,15 @@ fn grid(spec: GridSpec<'_>) -> Div {
         .filter_map(|cell| PaintCell::of(cell, dimmed(cell.fg, cell.attrs)))
         .chain(spec.selection.iter().map(PaintCell::selection))
         .collect();
-    grid = grid.child(cell_canvas(painted, spec.cell_w, spec.cell_h));
-    for cell in spec.cells {
-        grid = grid.children(cell_element(cell, &spec));
-    }
+    grid = grid
+        .child(cell_canvas(painted, spec.cell_w, spec.cell_h))
+        .child(spec.text(spec.cells));
     if let Some(cursor) = spec.cursor
         && let Some(element) = cursor_element(cursor, &spec)
     {
         grid = grid.child(element);
     }
     grid
-}
-
-/// The text of one cell; `None` when the canvas draws all of it.
-fn cell_element(cell: &CellDesc, spec: &GridSpec<'_>) -> Option<Div> {
-    let drawn = cell.width == 1 && cell_shape(&cell.text).is_some();
-    if (drawn || cell.text == " ") && !cell.attrs.underline {
-        return None;
-    }
-    // An underlined shape keeps the font underline below its geometry.
-    let text = if drawn { " " } else { &cell.text };
-    let selector = (cell.row, cell.col);
-    let element = div()
-        .absolute()
-        .debug_selector(move || format!("cell-text:{}:{}", selector.0, selector.1))
-        .left(px(spec.cell_x(cell.col)))
-        .top(px(spec.cell_y(cell.row)))
-        .w(px(cell.width as f32 * spec.cell_w))
-        .h(px(spec.cell_h))
-        .overflow_hidden();
-    Some(element.child(cell_text(text, cell.fg, cell.attrs, spec)))
-}
-
-fn dimmed(fg: gpui::Rgba, attrs: Attrs) -> gpui::Rgba {
-    if attrs.dim {
-        gpui::Rgba {
-            a: fg.a * TERMINAL_DIM_ALPHA,
-            ..fg
-        }
-    } else {
-        fg
-    }
-}
-
-fn cell_text(text: &str, fg: gpui::Rgba, attrs: Attrs, spec: &GridSpec<'_>) -> Div {
-    let color = dimmed(fg, attrs);
-    let weight = if attrs.bold {
-        TERMINAL_BOLD_WEIGHT
-    } else {
-        typo::MONO_TERM.weight
-    };
-    div()
-        .flex()
-        .items_center()
-        .justify_start()
-        .w_full()
-        .h_full()
-        .overflow_hidden()
-        .font_family(font::MONO)
-        .text_size(px(spec.font_size as f32))
-        .line_height(px(spec.cell_h))
-        .font_weight(FontWeight(f32::from(weight)))
-        .text_color(color)
-        .whitespace_nowrap()
-        .when(attrs.italic, |element| element.italic())
-        .when(attrs.underline, |element| element.underline())
-        .child(SharedString::from(text.to_owned()))
 }
 
 fn cursor_element(cursor: &CursorDesc, spec: &GridSpec<'_>) -> Option<Div> {
@@ -338,57 +286,50 @@ fn cursor_element(cursor: &CursorDesc, spec: &GridSpec<'_>) -> Option<Div> {
 }
 
 fn block_cursor(cursor: &CursorDesc, spec: &GridSpec<'_>) -> Div {
-    if let Some(shape) = cursor_shape_cell(cursor, spec) {
+    let cell = cursor_cell(cursor, spec).map(inverted);
+    if let Some(shape) = cell.as_ref().and_then(|cell| cursor_shape_cell(cell, spec)) {
         return shape;
     }
     let width = cursor.width.max(1) as f32 * spec.cell_w;
-    let mut block = div()
+    let block = div()
         .absolute()
         .left(px(spec.cell_x(cursor.col)))
         .top(px(spec.cell_y(cursor.row)))
         .w(px(width))
         .h(px(spec.cell_h))
-        .overflow_hidden()
         .bg(color::ACCENT);
-    if let Some(cell) = cursor_cell(cursor, spec)
-        && cell.text != " "
-    {
-        block = block.child(cell_text(
-            &cell.text,
-            color::ACCENT_INK,
-            Attrs {
-                dim: false,
-                ..cell.attrs
-            },
-            spec,
-        ));
-    }
-    block
+    let text = cell
+        .filter(|cell| cell.text != " ")
+        .map(|cell| spec.text(&[cell]));
+    div().absolute().inset_0().child(block).children(text)
 }
 
-/// The block cursor over a box or block character: the grid canvas geometry
-/// again, in the inverted colors, so it lines up with the neighbour cells.
-fn cursor_shape_cell(cursor: &CursorDesc, spec: &GridSpec<'_>) -> Option<Div> {
-    let cell = cursor_cell(cursor, spec)?;
-    let inverted = PaintCell {
-        row: cell.row,
-        col: cell.col,
-        width: cell.width,
-        bg: Some(color::ACCENT),
-        ink: Some(Ink::of(cell, color::ACCENT_INK)?),
-    };
-    let canvas = cell_canvas(vec![inverted], spec.cell_w, spec.cell_h);
-    // The underline comes from the same text element as outside the cursor.
-    let text = CellDesc {
+/// `cell` in the colors under a block cursor.
+fn inverted(cell: &CellDesc) -> CellDesc {
+    CellDesc {
         fg: color::ACCENT_INK,
         attrs: Attrs {
             dim: false,
             ..cell.attrs
         },
         ..cell.clone()
+    }
+}
+
+/// The block cursor over a box or block character: the grid canvas geometry
+/// again, in the inverted colors, so it lines up with the neighbour cells.
+fn cursor_shape_cell(cell: &CellDesc, spec: &GridSpec<'_>) -> Option<Div> {
+    let painted = PaintCell {
+        row: cell.row,
+        col: cell.col,
+        width: cell.width,
+        bg: Some(color::ACCENT),
+        ink: Some(Ink::of(cell, cell.fg)?),
     };
-    let cursor = div().absolute().inset_0().child(canvas);
-    Some(cursor.children(cell_element(&text, spec)))
+    let canvas = cell_canvas(vec![painted], spec.cell_w, spec.cell_h);
+    // The underline comes from the same text canvas as outside the cursor.
+    let text = spec.text(std::slice::from_ref(cell));
+    Some(div().absolute().inset_0().child(canvas).child(text))
 }
 
 fn cursor_cell<'a>(cursor: &CursorDesc, spec: &'a GridSpec<'a>) -> Option<&'a CellDesc> {

@@ -5,7 +5,8 @@ use lattice_view_tree::{CursorShape, Line, Run, TerminalCursor, Tone, ViewNode, 
 
 use super::Harness;
 use crate::describe::cell_geometry::{CellGrid, DeviceRect};
-use crate::describe::terminal::{cell_metrics, tone_color};
+use crate::describe::terminal::{cell_metrics, describe_lines, tone_color};
+use crate::describe::text_batch::text_batches;
 use crate::fixtures::{Fixture, terminal_nodes};
 use crate::tokens::color;
 
@@ -27,16 +28,26 @@ fn run(text: &str, bg: Option<Tone>, attrs: u8) -> Line {
 }
 
 fn nodes(lines: Vec<Line>, cursor_col: u32, font_size: u32) -> Vec<ViewNode> {
+    sized_nodes(8, lines, cursor_col, true, font_size)
+}
+
+fn sized_nodes(
+    cols: u32,
+    lines: Vec<Line>,
+    cursor_col: u32,
+    visible: bool,
+    font_size: u32,
+) -> Vec<ViewNode> {
     let mut nodes = terminal_nodes();
     for node in &mut nodes {
         node.widget = Widget::Terminal {
-            cols: 8,
+            cols,
             rows: 2,
             lines: lines.clone(),
             cursor: TerminalCursor {
                 row: 0,
                 col: cursor_col,
-                visible: true,
+                visible,
                 shape: CursorShape::Block,
                 blink: false,
             },
@@ -47,8 +58,12 @@ fn nodes(lines: Vec<Line>, cursor_col: u32, font_size: u32) -> Vec<ViewNode> {
 }
 
 fn harness(lines: Vec<Line>, cursor_col: u32, font_size: u32, scale: f32) -> Harness {
+    harness_of(nodes(lines, cursor_col, font_size), scale)
+}
+
+fn harness_of(nodes: Vec<ViewNode>, scale: f32) -> Harness {
     let mut fixture = Fixture::new(&[(0, Some("running"))]);
-    fixture.v1_tree(0, nodes(lines, cursor_col, font_size));
+    fixture.v1_tree(0, nodes);
     let harness = Harness::new(fixture);
     harness.cx.simulate_scale_factor_change(scale);
     harness.cx.run_until_parked();
@@ -98,7 +113,7 @@ fn device(quad: &Quad) -> DeviceRect {
 fn vt62_box_cells_are_painted_as_quads_and_not_as_text() {
     for scale in [1.0, 2.0] {
         let lines = vec![run("a█a", None, PLAIN), run(" █", None, PLAIN)];
-        let mut harness = harness(lines, 7, 13, scale);
+        let mut harness = harness(lines.clone(), 7, 13, scale);
         let want = [
             cell(&mut harness, 1, 0, 13, scale),
             cell(&mut harness, 1, 1, 13, scale),
@@ -109,9 +124,46 @@ fn vt62_box_cells_are_painted_as_quads_and_not_as_text() {
             .collect();
         assert_eq!(got, want, "case=scale {scale}");
         assert_eq!(want[0].y1, want[1].y0, "stacked blocks share an edge");
-        assert!(harness.rendered("cell-text:0:0"), "letters stay text");
-        assert!(!harness.rendered("cell-text:0:1"), "a block is not text");
-        assert!(!harness.rendered("cell-text:1:1"), "a block is not text");
+        let text: Vec<_> = text_batches(&describe_lines(&lines).cells)
+            .into_iter()
+            .map(|batch| (batch.row, batch.col, batch.text))
+            .collect();
+        // The blocks at 0:1 and 1:1 are blank text; the letters stay text.
+        assert_eq!(text, [(0, 0, "a a".to_owned())]);
+    }
+}
+
+#[test]
+fn vt101_underlined_cells_share_their_edges() {
+    // The clusters after "a->" are batches of their own; the wide one spans two cells.
+    let text = "a->é界b─ ";
+    let tone = Tone::Ansi(2);
+    let mut line = run(text, None, UNDERLINE);
+    line.runs[0].tone = tone;
+    let ink = gpui::Hsla::from(tone_color(tone));
+    for scale in [1.0, 1.5, 2.0] {
+        for font_size in 8..=32 {
+            let lines = vec![line.clone(), run(" ", None, PLAIN)];
+            let mut harness = harness_of(sized_nodes(9, lines, 8, false, font_size), scale);
+            let first = cell(&mut harness, 0, 0, font_size, scale);
+            let last = cell(&mut harness, 8, 0, font_size, scale);
+            let mut spans: Vec<_> = harness
+                .cx
+                .update(|window, _| window.painted_underlines())
+                .iter()
+                .filter(|line| line.color == ink)
+                .map(|line| {
+                    let drawn = line.bounds.intersect(&line.content_mask.bounds);
+                    let (x0, x1) = (drawn.left().0, drawn.right().0);
+                    (x0.round() as i32, x1.round() as i32)
+                })
+                .collect();
+            spans.sort_unstable();
+            let case = format!("case=size {font_size} scale {scale} {spans:?}");
+            assert_eq!(spans.first().map(|span| span.0), Some(first.x0), "{case}");
+            assert_eq!(spans.last().map(|span| span.1), Some(last.x1), "{case}");
+            assert!(spans.windows(2).all(|two| two[0].1 == two[1].0), "{case}");
+        }
     }
 }
 
