@@ -5,7 +5,7 @@ use gpui::Context;
 use lattice_deck_gpui::Delivery;
 use lattice_deck_model::{
     AppPickerFrame, ChromeInput, DeckInputError, DestructiveConfirmFrame, DestructiveTarget,
-    InputRoute, RenameFrame, RenameTarget, ShellInput,
+    RenameFrame, RenameTarget, ShellInput, ViewerInput, WindowKey,
 };
 use lattice_reliable_contract::ReliableConn;
 
@@ -17,7 +17,12 @@ where
     C: ReliableConn + Clone + Sync + 'static,
     C::Send: 'static,
 {
-    pub(super) fn chrome_input(&mut self, chrome: ChromeInput, cx: &mut Context<Self>) -> Delivery {
+    pub(super) fn chrome_input(
+        &mut self,
+        window: &WindowKey,
+        chrome: ChromeInput,
+        cx: &mut Context<Self>,
+    ) -> Delivery {
         let session_worker = match &chrome {
             ChromeInput::SubmitSessionCreate { worker, .. } => Some(worker.clone()),
             _ => None,
@@ -25,9 +30,8 @@ where
         let picker_submit = matches!(&chrome, ChromeInput::SubmitAppPickerEntry { .. });
         let rename_submit = matches!(&chrome, ChromeInput::SubmitRename { .. });
         let destructive_submit = matches!(&chrome, ChromeInput::SubmitDestructiveConfirm);
-        let chrome = match self.model.route_input(ShellInput::Chrome(chrome)) {
-            Ok(InputRoute::Chrome(chrome)) => chrome,
-            Ok(InputRoute::Viewer { .. }) => return Delivery::Refused,
+        let chrome = match self.model.route_chrome_in(window, chrome) {
+            Ok(chrome) => chrome,
             Err(error) => {
                 if matches!(error, DeckInputError::LinkUnusable)
                     && let Some(worker) = session_worker
@@ -133,22 +137,24 @@ where
         }
     }
 
-    pub(super) fn viewer_input(&mut self, input: ShellInput) -> Delivery {
+    /// Sends one pane input to the worker of `window` (WN-20); the main window
+    /// shows the active one.
+    pub(super) fn viewer_input(&mut self, window: &WindowKey, input: ViewerInput) -> Delivery {
         let Self { model, workers, .. } = self;
-        let named = match &input {
-            ShellInput::Viewer(viewer) => viewer.worker(),
-            ShellInput::Chrome(_) => None,
-        };
-        let Some(worker) = named.or_else(|| model.active_worker()).cloned() else {
+        let shown = window.worker().or(input.worker());
+        let Some(worker) = shown.or_else(|| model.active_worker()).cloned() else {
             return Delivery::Refused;
         };
+        if model.withholds_resize(window, &worker, &input) {
+            return Delivery::Refused;
+        }
         let Some(binding) = workers.get_mut(&worker) else {
             return Delivery::Refused;
         };
         let Some(session) = binding.session.as_mut() else {
             return Delivery::Refused;
         };
-        match session.input(model, input) {
+        match session.input(model, ShellInput::Viewer(input)) {
             Ok(_) => Delivery::Accepted,
             Err(_) => Delivery::Refused,
         }

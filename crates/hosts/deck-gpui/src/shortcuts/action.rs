@@ -34,6 +34,8 @@ pub(crate) enum Action {
     NewTab,
     /// Ask to force kill the focused tab.
     ForceKillTab,
+    /// Move the active tab into its own window, or back (WN-15).
+    OpenInNewWindow,
     /// Show or hide the sidebar.
     ToggleSidebar,
     /// Open or close Deck Settings.
@@ -56,9 +58,10 @@ pub(crate) enum Action {
 
 impl Action {
     /// Every action in page order.
-    pub(crate) const ALL: [Self; 11] = [
+    pub(crate) const ALL: [Self; 12] = [
         Self::NewTab,
         Self::ForceKillTab,
+        Self::OpenInNewWindow,
         Self::ToggleSidebar,
         Self::Settings,
         Self::SelectWorker,
@@ -75,6 +78,7 @@ impl Action {
         match self {
             Self::NewTab => "new_tab",
             Self::ForceKillTab => "force_kill_tab",
+            Self::OpenInNewWindow => "open_in_new_window",
             Self::ToggleSidebar => "toggle_sidebar",
             Self::Settings => "settings",
             Self::SelectWorker => "select_worker",
@@ -97,6 +101,7 @@ impl Action {
         match self {
             Self::NewTab => "New tab",
             Self::ForceKillTab => "Force kill tab",
+            Self::OpenInNewWindow => "Open tab in new window",
             Self::ToggleSidebar => "Show or hide sidebar",
             Self::Settings => "Settings",
             Self::SelectWorker => "Worker 1 to 9",
@@ -114,6 +119,7 @@ impl Action {
         match self {
             Self::NewTab
             | Self::ForceKillTab
+            | Self::OpenInNewWindow
             | Self::ToggleSidebar
             | Self::Settings
             | Self::SelectWorker => Group::Deck,
@@ -129,6 +135,8 @@ impl Action {
             Self::NewTab => (primary, Key::Char('t')),
             Self::ForceKillTab if mac => (Mods::CMD_SHIFT, Key::Char('w')),
             Self::ForceKillTab => (Mods::CTRL_ALT_SHIFT, Key::Char('w')),
+            Self::OpenInNewWindow if mac => (Mods::CMD_SHIFT, Key::Char('o')),
+            Self::OpenInNewWindow => (primary, Key::Char('o')),
             Self::ToggleSidebar => (primary, Key::Char('b')),
             Self::Settings => (primary, Key::Char(',')),
             Self::SelectWorker => (primary, Key::Digits),

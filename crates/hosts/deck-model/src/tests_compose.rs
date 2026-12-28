@@ -8,7 +8,8 @@ use lattice_view_tree::{Tone, ViewNode, ViewTree, Widget, encode_tree};
 use lattice_workspace::InstanceId;
 
 use crate::{
-    ChromeInput, DeckModel, LinkPath, LinkState, ShellInput, ViewTreeApply, WorkerConfig, WorkerId,
+    ChromeInput, DeckModel, LinkPath, LinkState, ShellInput, ViewTreeApply, WindowKey,
+    WorkerConfig, WorkerId,
 };
 
 const PLACED: &str = "11111111111111111111111111111111";
@@ -224,6 +225,31 @@ fn render_scope_names_the_own_binding_and_the_focus_context() {
         "case=project"
     );
     assert_eq!(scope(&model, LOW), None, "case=unknown-instance");
+}
+
+/// WN-22, FU-16: a detached window has a pane focus but gives no context.
+#[test]
+fn only_the_main_window_produces_focus_context() {
+    let placed = record("a.app", "project", Some(PROJECT_X), "running", &[]);
+    let mut model = model(vec![(PLACED, placed)]);
+    let own = WindowKey::Tab {
+        worker: worker(),
+        id: "t1".to_owned(),
+    };
+    let open = ChromeInput::OpenInNewWindow(own.clone());
+    model
+        .route_input(ShellInput::Chrome(open))
+        .expect("detaches");
+    let focus = ChromeInput::FocusPlacement {
+        placement_id: "p-placed".to_owned(),
+    };
+    model.route_chrome_in(&own, focus).expect("focuses");
+    let focused = model.focused_placement(&own, &worker(), &iid(PLACED));
+    assert_eq!(focused, Some("p-placed"), "case=own focus");
+    let scope = model.render_scope(&worker(), &iid(PLACED));
+    let scope = scope.expect("known instance");
+    assert_eq!(scope.focused_instance(), None);
+    assert_eq!(scope.focused_project(), None);
 }
 
 #[test]

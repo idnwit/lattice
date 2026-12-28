@@ -9,10 +9,12 @@ use crate::frame::{ExtensionFragment, TitleBarFrame, WorkerRailEntry, WorkspaceF
 use crate::project_create::ProjectCreateFrame;
 use crate::projects::ProjectTree;
 use crate::session_create::SessionCreateFrame;
+use crate::window::WindowKey;
 
 /// Complete minimal desktop shell frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShellFrame {
+    window: WindowKey,
     title_bar: TitleBarFrame,
     workers: Vec<WorkerRailEntry>,
     worker_panel: Vec<ExtensionFragment>,
@@ -31,6 +33,7 @@ pub struct ShellFrame {
 
 /// Construction input of one [`ShellFrame`].
 pub(crate) struct ShellFrameParts {
+    pub(crate) window: WindowKey,
     pub(crate) title_bar: TitleBarFrame,
     pub(crate) workers: Vec<WorkerRailEntry>,
     pub(crate) worker_panel: Vec<ExtensionFragment>,
@@ -50,6 +53,7 @@ pub(crate) struct ShellFrameParts {
 impl ShellFrame {
     pub(crate) fn new(parts: ShellFrameParts) -> Self {
         Self {
+            window: parts.window,
             title_bar: parts.title_bar,
             workers: parts.workers,
             worker_panel: parts.worker_panel,
@@ -65,6 +69,36 @@ impl ShellFrame {
             rename: parts.rename,
             destructive_confirm: parts.destructive_confirm,
         }
+    }
+
+    /// Takes the dialogs off a frame whose window did not open them (WN-24);
+    /// the dialogs of the main window never show in a detached one (WN-4).
+    pub(crate) fn hide_dialogs(&mut self, owns_dialogs: bool) {
+        if !owns_dialogs {
+            self.app_picker = AppPickerFrame::Closed;
+            self.rename = RenameFrame::Closed;
+            self.destructive_confirm = DestructiveConfirmFrame::Closed;
+        }
+        if self.window != WindowKey::Main {
+            self.add_worker = AddWorkerFrame::Closed;
+            self.project_create = ProjectCreateFrame::Closed;
+        }
+    }
+
+    /// The window this frame is for.
+    pub fn window(&self) -> &WindowKey {
+        &self.window
+    }
+
+    /// OS title of a detached window (WN-6); the main window has none here.
+    pub fn window_title(&self) -> Option<String> {
+        let session = self.workspace.selected_session()?;
+        let content = match &self.window {
+            WindowKey::Main => return None,
+            WindowKey::Session { .. } => session.title(),
+            WindowKey::Tab { .. } => self.workspace.active_tab()?.title(),
+        };
+        Some(format!("{content} — {}", self.title_bar.worker_title()))
     }
 
     /// Title-bar projection.

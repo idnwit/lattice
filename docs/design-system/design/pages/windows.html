@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Lattice Design — Detached Windows</title>
+  <link rel="stylesheet" href="../shared/tokens.css">
+  <link rel="stylesheet" href="../shared/base.css">
+  <link rel="stylesheet" href="../shared/components.css">
+</head>
+<body>
+  <nav class="sim-nav">
+    <span class="brand">Lattice Design</span>
+    <a href="workspace.html">Workspace</a>
+    <a href="windows.html">Windows</a>
+    <a href="add-worker.html">Add Worker</a>
+    <a href="app-picker.html">App Picker &amp; Menus</a>
+    <a href="settings.html">Deck Settings</a>
+    <a href="worker-settings.html">Worker Settings</a>
+    <a href="worker-stats.html">Worker Stats</a>
+  </nav>
+
+  <div class="sim-stage" style="padding:24px; gap:24px; overflow:auto;">
+    <div class="win-set">
+      <section class="win-case">
+        <div class="label">Session window</div>
+        <div class="os-win">
+          <div class="os-title">api-server — build-01</div>
+          <div class="d-center">
+            <div class="d-tabs">
+              <div class="tab on"><span class="g g-ok"></span><span>cargo</span><span class="meta">▦1</span></div>
+              <div class="tab"><span class="g g-ok"></span><span>db-shell</span><span class="meta">▦1</span></div>
+              <button class="tab-add" type="button" aria-label="New tab">+</button>
+            </div>
+            <div class="panes one">
+              <section class="pane focused">
+                <div class="ph"><span class="g g-ok"></span><span>build-01 · Terminal</span><span class="ph-id">1.1</span></div>
+                <div class="term-body">giang@build-01 ~/src/api> cargo test peer::
+test result: ok. 5 passed; 0 failed</div>
+              </section>
+            </div>
+          </div>
+          <footer class="d-status"><span class="g g-ok"></span><span>build-01 · direct · 18ms</span></footer>
+        </div>
+      </section>
+
+      <section class="win-case">
+        <div class="label">Tab window</div>
+        <div class="os-win">
+          <div class="os-title">db-shell — build-01</div>
+          <div class="d-center">
+            <div class="panes one">
+              <section class="pane focused">
+                <div class="ph"><span class="g g-ok"></span><span>build-01 · Terminal</span><span class="ph-id">2.1</span></div>
+                <div class="term-body">api=# select count(*) from peers;
+ count
+-------
+    12</div>
+              </section>
+            </div>
+          </div>
+          <footer class="d-status"><span class="g g-ok"></span><span>build-01 · direct · 18ms</span></footer>
+        </div>
+      </section>
+
+      <section class="win-case">
+        <div class="label">Main window, session shown elsewhere</div>
+        <div class="os-win">
+          <div class="d-center">
+            <div class="moved">
+              <span>Shown in another window</span>
+              <button class="btn pri" type="button">Bring back</button>
+            </div>
+          </div>
+          <footer class="d-status"><span class="g g-ok"></span><span>build-01 · direct · 18ms</span></footer>
+        </div>
+      </section>
+
+      <section class="win-case">
+        <div class="label">Main or session window, tab shown elsewhere</div>
+        <div class="os-win">
+          <div class="d-center">
+            <div class="d-tabs">
+              <div class="tab"><span class="g g-ok"></span><span>cargo</span><span class="meta">▦1</span></div>
+              <div class="tab on"><span class="g g-ok"></span><span>db-shell</span><span class="meta">▦1</span></div>
+              <button class="tab-add" type="button" aria-label="New tab">+</button>
+            </div>
+            <div class="moved">
+              <span>Shown in another window</span>
+              <button class="btn pri" type="button">Bring back</button>
+            </div>
+          </div>
+          <footer class="d-status"><span class="g g-ok"></span><span>build-01 · direct · 18ms</span></footer>
+        </div>
+      </section>
+
+      <section class="win-case">
+        <div class="label">Tab window, link lost</div>
+        <div class="os-win">
+          <div class="os-title">db-shell — build-01</div>
+          <div class="d-center">
+            <div class="panes one">
+              <section class="pane focused">
+                <div class="ph"><span class="g g-off"></span><span>build-01 · Terminal</span><span class="ph-id">2.1</span><span class="g g-off"></span><span>offline</span></div>
+                <div class="term-body" style="opacity:0.4;">api=# select count(*) from peers;
+ count
+-------
+    12</div>
+              </section>
+            </div>
+          </div>
+          <footer class="d-status"><span class="g g-off"></span><span>build-01 · reconnecting · reliable.unreachable</span></footer>
+        </div>
+      </section>
+
+      <section class="win-case">
+        <div class="label">Tab menu, then the menu of a tab shown elsewhere</div>
+        <div style="display:flex; align-items:flex-start; gap:16px;">
+          <div class="cmenu" aria-label="Tab context menu">
+            <button class="cmenu-item" type="button"><span>Rename</span></button>
+            <button class="cmenu-item" type="button"><span>Open in new window</span></button>
+            <div class="cmenu-sep"></div>
+            <button class="cmenu-item" type="button"><span>Close</span></button>
+            <div class="cmenu-sep"></div>
+            <button class="cmenu-item danger" type="button"><span class="cmenu-label"><span class="g g-err"></span>Force kill</span><span class="meta">⌘⇧W</span></button>
+          </div>
+          <div class="cmenu" aria-label="Context menu of a tab shown elsewhere">
+            <button class="cmenu-item" type="button"><span>Rename</span></button>
+            <button class="cmenu-item" type="button"><span>Bring back</span></button>
+            <div class="cmenu-sep"></div>
+            <button class="cmenu-item" type="button"><span>Close</span></button>
+            <div class="cmenu-sep"></div>
+            <button class="cmenu-item danger" type="button"><span class="cmenu-label"><span class="g g-err"></span>Force kill</span><span class="meta">⌘⇧W</span></button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script src="../shared/app.js"></script>
+</body>
+</html>

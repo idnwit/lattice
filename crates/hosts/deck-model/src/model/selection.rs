@@ -2,36 +2,29 @@
 //! (07-projects.md PS-16..PS-18, PS-50..PS-58; 01-workspace.md WS-26,
 //! WS-30).
 
+use std::collections::BTreeMap;
+
 use super::{DeckModel, WorkerModel};
 use crate::error::DeckInputError;
-use crate::extract::{SessionData, TabData};
+use crate::extract::{SessionData, TabData, WorkspaceData};
 use crate::surface::find_placement;
 use crate::types::{FocusContext, WorkerId};
 
-impl WorkerModel {
-    /// Drops stale selection facts after a confirmed `/workspace` update and
-    /// applies the R6 interim defaults (PS-53..PS-55).
-    ///
-    /// The remembered selected session survives when it still exists;
-    /// otherwise the first confirmed session becomes selected, or `None`
-    /// when the workspace is empty. Remembered active tabs survive only
-    /// while their session and tab still exist.
-    pub(super) fn normalize_selection(&mut self) {
-        let selected_valid = self.selected_session.as_deref().is_some_and(|id| {
-            self.workspace
-                .sessions
-                .iter()
-                .any(|session| session.id == id)
-        });
-        if !selected_valid {
-            self.selected_session = self
-                .workspace
-                .sessions
-                .first()
-                .map(|session| session.id.clone());
-        }
-        let workspace = &self.workspace;
-        self.active_tabs.retain(|session_id, tab_id| {
+/// What one window selected on one worker, all device-local.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Selection {
+    /// Selected session id (PS-16, PS-50).
+    pub(super) session: Option<String>,
+    /// Active tab id per session id (PS-50, PS-52).
+    pub(super) tabs: BTreeMap<String, String>,
+    /// Pane focus (WS-27).
+    pub(super) focus: FocusContext,
+}
+
+impl Selection {
+    /// Drops tabs and pane focus that confirmed state no longer has.
+    pub(super) fn keep_existing(&mut self, workspace: &WorkspaceData) {
+        self.tabs.retain(|session_id, tab_id| {
             workspace
                 .sessions
                 .iter()
@@ -39,7 +32,7 @@ impl WorkerModel {
                 .is_some_and(|session| session.tabs.iter().any(|tab| &tab.id == tab_id))
         });
         if let Some(placement_id) = self.focus.placement() {
-            match find_placement(&self.workspace, placement_id) {
+            match find_placement(workspace, placement_id) {
                 Some(instance) => {
                     self.focus = FocusContext::new(Some(placement_id.to_owned()), Some(instance));
                 }
@@ -50,10 +43,10 @@ impl WorkerModel {
         }
     }
 
-    /// The currently selected confirmed session of this worker, if any.
-    pub(super) fn selected(&self) -> Option<&SessionData> {
-        let selected = self.selected_session.as_deref()?;
-        self.workspace
+    /// The selected session, while confirmed state has it.
+    pub(super) fn session_in<'a>(&self, workspace: &'a WorkspaceData) -> Option<&'a SessionData> {
+        let selected = self.session.as_deref()?;
+        workspace
             .sessions
             .iter()
             .find(|session| session.id == selected)
@@ -62,10 +55,35 @@ impl WorkerModel {
     /// The active tab of `session`: its remembered tab when still present,
     /// otherwise its first tab (PS-52, PS-53).
     pub(super) fn active_tab<'a>(&self, session: &'a SessionData) -> Option<&'a TabData> {
-        self.active_tabs
+        self.tabs
             .get(&session.id)
             .and_then(|tab_id| session.tabs.iter().find(|tab| &tab.id == tab_id))
             .or_else(|| session.tabs.first())
+    }
+}
+
+impl WorkerModel {
+    /// Drops stale selection facts after a confirmed `/workspace` update and
+    /// applies the R6 interim defaults (PS-53..PS-55).
+    ///
+    /// The remembered selected session survives when it still exists;
+    /// otherwise the first confirmed session becomes selected, or `None`
+    /// when the workspace is empty. Remembered active tabs survive only
+    /// while their session and tab still exist.
+    pub(super) fn normalize_selection(&mut self) {
+        if self.selected().is_none() {
+            self.selection.session = self
+                .workspace
+                .sessions
+                .first()
+                .map(|session| session.id.clone());
+        }
+        self.selection.keep_existing(&self.workspace);
+    }
+
+    /// The currently selected confirmed session of this worker, if any.
+    pub(super) fn selected(&self) -> Option<&SessionData> {
+        self.selection.session_in(&self.workspace)
     }
 }
 
@@ -89,7 +107,7 @@ impl DeckModel {
         {
             return Err(DeckInputError::UnknownChromeTarget);
         }
-        model.selected_session = Some(session_id.to_owned());
+        model.selection.session = Some(session_id.to_owned());
         Ok(())
     }
 
@@ -111,7 +129,7 @@ impl DeckModel {
             return Err(DeckInputError::UnknownChromeTarget);
         }
         let session_id = session.id.clone();
-        model.active_tabs.insert(session_id, tab_id.to_owned());
+        model.selection.tabs.insert(session_id, tab_id.to_owned());
         Ok(())
     }
 }

@@ -19,13 +19,15 @@ Abstract: shell extension regions follow the focused workspace context without m
 | Settings is active | None |
 | No tab or pane exists | None |
 | Tools, worker panel, status bar, tray, or palette is used | Current workspace context is preserved |
-| Active worker changes | The newly active worker's preserved context applies |
+| Active worker of the main window changes | The newly active worker's preserved context applies |
+| A pane in a detached window of [14-windows.md](14-windows.md) takes focus | Current workspace context is preserved |
 
 - FU-1: Focus context derives from workspace focus, never from hover or scroll position.
 - FU-2: Activating ordinary shell chrome does not clear workspace focus context.
 - FU-3: Activating settings suppresses focus context for every worker while settings remains active.
 - FU-4: Leaving settings restores each worker's previous focus context when its pane still exists.
 - FU-5: An empty pane produces no project context even when a project was previously focused.
+- FU-16: Only the main window produces focus context, because only it shows extension regions.
 - FU-6: Focus context is device-local and follows [../app_sdk/10-focus-composition.md](../app_sdk/10-focus-composition.md).
 
 ## Region behavior

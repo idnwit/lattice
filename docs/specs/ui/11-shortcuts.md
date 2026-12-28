@@ -3,7 +3,7 @@
 Status: draft
 Owns: the deck shortcut set, its defaults, editing rules, conflict handling, storage, and the macOS Option key setting.
 
-Abstract: every deck shortcut is one binding from an action to a chord, and the user can change it on that deck. The actions and their meaning come from [02-input.md](02-input.md) and [../apps/01-terminal-viewport.md](../apps/01-terminal-viewport.md). Bindings are local to one deck and never reach a worker.
+Abstract: every deck shortcut is one binding from an action to a chord, and the user can change it on that deck. The actions and their meaning come from [02-input.md](02-input.md) and [../apps/01-terminal-viewport.md](../apps/01-terminal-viewport.md). Bindings are local to one deck, apply to all its windows, and never reach a worker.
 
 ## Actions and defaults
 
@@ -11,6 +11,7 @@ Abstract: every deck shortcut is one binding from an action to a chord, and the 
 |---|---|---|---|
 | Deck | `new_tab` | `⌘T` | `Ctrl+Shift+T` |
 | Deck | `force_kill_tab` | `⌘⇧W` | `Ctrl+Alt+Shift+W` |
+| Deck | `open_in_new_window` | `⌘⇧O` | `Ctrl+Shift+O` |
 | Deck | `toggle_sidebar` | `⌘B` | `Ctrl+Shift+B` |
 | Deck | `settings` | `⌘,` | `Ctrl+Shift+,` |
 | Deck | `select_worker` | `⌘1–9` | `Ctrl+Shift+1–9` |

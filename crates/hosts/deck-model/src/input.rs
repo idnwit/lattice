@@ -5,6 +5,7 @@ use crate::app_picker::AppPickerTarget;
 use crate::context_actions::{DestructiveTarget, RenameTarget};
 use crate::project_create::ProjectCreateFields;
 use crate::types::{ShellSurface, WorkerId};
+use crate::window::WindowKey;
 
 /// One user input before shell routing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,6 +89,10 @@ pub enum ChromeInput {
         /// Tab id within the selected session.
         tab_id: String,
     },
+    /// Move a session or a tab into its own window (WN-1).
+    OpenInNewWindow(WindowKey),
+    /// Bring the content of a detached window back (WN-8).
+    BringBack(WindowKey),
     /// Open the app picker for `target` against the active worker
     /// (AP-14, AP-15, AP-18; WS-6, WS-9).
     OpenAppPicker(AppPickerTarget),

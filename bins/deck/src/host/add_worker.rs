@@ -6,7 +6,7 @@
 //! wait here; the session starts over that same connection.
 
 use gpui::{Context, Task};
-use lattice_deck_model::{LinkState, WorkerConfig, WorkerId};
+use lattice_deck_model::{LinkState, WindowKey, WorkerConfig, WorkerId};
 use lattice_link_contract::NodeId;
 use lattice_node::{PeerStatus, PinState, PinStates};
 use lattice_pairing::{PeerPin, Role, parse_payload};
@@ -154,7 +154,7 @@ where
             tracing::error!(peer = %peer, %error, "paired worker not listed");
         }
         self.show(cx);
-        if let Some(view) = self.view.as_ref().and_then(gpui::WeakEntity::upgrade) {
+        if let Some(view) = self.view(&WindowKey::Main) {
             view.update(cx, |view, cx| view.show_paired_notice(title, cx));
         }
     }

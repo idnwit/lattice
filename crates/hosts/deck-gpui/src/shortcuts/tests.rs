@@ -15,6 +15,7 @@ fn defaults_follow_the_platform_table() {
     let cases = [
         (Action::NewTab, "⌘T", "Ctrl+Shift+T"),
         (Action::ForceKillTab, "⌘⇧W", "Ctrl+Alt+Shift+W"),
+        (Action::OpenInNewWindow, "⌘⇧O", "Ctrl+Shift+O"),
         (Action::ToggleSidebar, "⌘B", "Ctrl+Shift+B"),
         (Action::Settings, "⌘,", "Ctrl+Shift+,"),
         (Action::SelectWorker, "⌘1–9", "Ctrl+Shift+1–9"),

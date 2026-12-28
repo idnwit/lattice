@@ -12,6 +12,7 @@ pub(crate) mod destructive_confirm;
 mod dialog;
 pub(crate) mod ime;
 pub(crate) mod keyboard_settings;
+pub(crate) mod moved;
 mod overlays;
 mod pane;
 pub(crate) mod project_create;
@@ -31,14 +32,16 @@ use gpui::{
 };
 use lattice_deck_model::{
     AppPickerTarget, ChromeInput, LinkMark, PlacementContent, SessionFrame, ShellFrame, ShellInput,
-    ShellSurface, TabFrame, WorkerId, WorkspaceFrame,
+    ShellSurface, TabFrame, WindowKey, WorkerId,
 };
 
 use crate::describe::glyph::{Glyph, GlyphShape, failed_glyph, link_glyph};
 use crate::describe::pane::describe_pane;
 use crate::tokens::{color, focus, layout, radius, row, space, state, typo};
 use crate::view::app_settings::AppSettingsState;
+use crate::view::overlays::active_worker;
 use crate::view::recorder::KeyboardState;
+use crate::view::windows::{session_move, tab_move};
 use crate::view::{DeckView, Inputs};
 use button::{ButtonVariant, styled_button};
 use chrome::{panel, rail, status_bar, title_bar};
@@ -125,14 +128,21 @@ impl Ui<'_, '_> {
 
 /// The whole desktop frame of `docs/specs/ui/00-frame.md`.
 pub(crate) fn shell(frame: &ShellFrame, ui: &mut Ui) -> Stateful<Div> {
-    let tools = frame.tools_panel();
-    let show_worker_panel = !ui.sidebar_collapsed && ui.settings_mode != Some(SettingsScope::Deck);
+    // A detached window has none of the shell regions (WN-3, WN-4).
+    let main = *frame.window() == WindowKey::Main;
+    let (tools, status) = if main {
+        (frame.tools_panel(), frame.status_bar())
+    } else {
+        Default::default()
+    };
+    let show_worker_panel =
+        main && !ui.sidebar_collapsed && ui.settings_mode != Some(SettingsScope::Deck);
     let middle = div()
         .flex()
         .flex_row()
         .flex_1()
         .min_h(px(0.0))
-        .child(rail(frame, ui))
+        .children(main.then(|| rail(frame, ui)))
         .when(show_worker_panel, |middle| {
             middle.child(projects::worker_panel(frame, layout::PANEL_WORKER, ui))
         })
@@ -156,9 +166,9 @@ pub(crate) fn shell(frame: &ShellFrame, ui: &mut Ui) -> Stateful<Div> {
         .relative()
         .bg(color::BG_0);
     with_shell_input(shell, ui)
-        .child(title_bar(frame.title_bar(), ui))
+        .children(main.then(|| title_bar(frame.title_bar(), ui)))
         .child(middle)
-        .child(status_bar(frame.title_bar(), frame.status_bar(), ui))
+        .child(status_bar(frame.title_bar(), status, ui))
         .children(add_worker::overlay(frame.add_worker(), ui))
         .children(add_worker::paired_notice(ui))
         .children(project_create::overlay(frame.project_create(), ui))
@@ -168,7 +178,7 @@ pub(crate) fn shell(frame: &ShellFrame, ui: &mut Ui) -> Stateful<Div> {
             frame.destructive_confirm(),
             ui,
         ))
-        .children(context_menu::overlay(ui))
+        .children(context_menu::overlay(frame, ui))
 }
 
 /// Attaches the shell's key and pointer handlers.
@@ -213,19 +223,7 @@ fn shell_center(frame: &ShellFrame, ui: &mut Ui) -> gpui::AnyElement {
         }
         None => {}
     }
-    let active_worker = frame
-        .workers()
-        .iter()
-        .find(|entry| entry.active())
-        .map(|entry| entry.id().clone());
-    workspace(
-        frame.workspace(),
-        active_worker.as_ref(),
-        frame.title_bar().worker_title(),
-        frame.workers().is_empty(),
-        ui,
-    )
-    .into_any_element()
+    workspace(frame, ui).into_any_element()
 }
 
 /// First-run empty state (AW-1): one recovery action opens the paste dialog.
@@ -252,26 +250,20 @@ fn first_run(ui: &mut Ui) -> Div {
 
 /// The selected session's tab bar and active-tab panes.
 ///
-/// `first_run` is `frame.workers().is_empty()`: with no pinned worker the
-/// workspace shows the AW-1 first-run empty state instead of the no-workspace
-/// state. Once one worker is pinned it never returns (AW-4).
-fn workspace(
-    workspace: &WorkspaceFrame,
-    active_worker: Option<&WorkerId>,
-    worker_title: &str,
-    first_run_state: bool,
-    ui: &mut Ui,
-) -> Div {
+/// With no pinned worker the workspace shows the AW-1 first-run empty state
+/// instead of the no-workspace state. Once one worker is pinned it never
+/// returns (AW-4).
+fn workspace(frame: &ShellFrame, ui: &mut Ui) -> Div {
     let region = div()
         .flex()
         .flex_col()
         .flex_1()
         .min_w(px(0.0))
         .min_h(px(0.0));
-    if first_run_state {
+    if frame.workers().is_empty() {
         return region.child(first_run(ui));
     }
-    let Some(session) = workspace.selected_session() else {
+    let Some(session) = frame.workspace().selected_session() else {
         // TBD: what is the FB-20 empty-state copy of the workspace? `No
         // workspace` and its detail are interim copy from `lattice-deck-ui`.
         return region.child(empty_state(
@@ -279,18 +271,24 @@ fn workspace(
             "Placements appear here when the worker publishes them",
         ));
     };
-    let Some(worker) = active_worker else {
+    let Some(worker) = active_worker(frame) else {
         return region.child(empty_state(
             "No workspace",
             "Placements appear here when the worker publishes them",
         ));
     };
+    let has_tab_bar = !matches!(frame.window(), WindowKey::Tab { .. });
+    if has_tab_bar && session.elsewhere() {
+        return region.child(moved::placeholder(session_move(worker, session), ui));
+    }
     let Some(tab) = session.tabs().iter().find(|tab| tab.active()) else {
         return region.child(empty_session(session, ui));
     };
-    region
-        .child(tab_bar(session, worker, ui))
-        .child(active_tab_panes(tab, worker_title, ui))
+    let region = region.children(has_tab_bar.then(|| tab_bar(session, worker, ui)));
+    if tab.elsewhere() {
+        return region.child(moved::placeholder(tab_move(worker, tab), ui));
+    }
+    region.child(active_tab_panes(tab, frame.title_bar().worker_title(), ui))
 }
 
 /// WS-52 empty-session state with the WS-53 `Open app` action (AP-32).

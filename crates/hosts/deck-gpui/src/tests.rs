@@ -8,7 +8,9 @@ use gpui::{
     AppContext as _, ClipboardItem, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
     TestAppContext, VisualTestContext,
 };
-use lattice_deck_model::{ChromeInput, DeckModel, ShellInput, ShellSurface, ViewerInput};
+use lattice_deck_model::{
+    ChromeInput, DeckModel, ShellFrame, ShellInput, ShellSurface, ViewerInput, WindowKey,
+};
 use lattice_input_events::InputEvent;
 
 use crate::fixtures::{Fixture, apply_tree, demo_nodes, demo_with_field, iid, worker};
@@ -21,12 +23,14 @@ mod add_worker;
 mod app_picker;
 mod app_settings;
 mod cell_shapes;
+mod detached;
 mod ime;
 mod projects;
 mod shortcuts;
 mod terminal;
 mod terminal_overlays;
 mod ux;
+mod windows;
 
 /// Inputs a test can buffer before draining.
 const SINK_CAPACITY: usize = 64;
@@ -38,25 +42,53 @@ struct Harness {
     view: Entity<DeckView>,
     model: Entity<DeckModel>,
     inputs: Receiver<ShellInput>,
+    window: WindowKey,
 }
 
 impl Harness {
     fn new(fixture: Fixture) -> Self {
+        Self::in_window(fixture, WindowKey::Main)
+    }
+
+    /// The view of `key`, detached from the main window first.
+    fn in_window(mut fixture: Fixture, key: WindowKey) -> Self {
         let mut app = TestAppContext::single();
-        let frame = fixture.frame();
+        if key != WindowKey::Main {
+            let open = ChromeInput::OpenInNewWindow(key.clone());
+            let routed = fixture.model.route_input(ShellInput::Chrome(open));
+            routed.expect("the fixture has the content");
+        }
+        let frame = shown_in(&mut fixture.model, &key);
         let model = app.new(|_| fixture.model);
         let (sender, inputs) = sync_channel(SINK_CAPACITY);
-        let route = model.clone();
+        let (route, routed_key) = (model.clone(), key.clone());
         let sink = Rc::new(move |input: ShellInput, cx: &mut gpui::App| {
+            // As the host does, before the input goes anywhere (WN-28).
+            if let ShellInput::Viewer(input) = &input
+                && route
+                    .read(cx)
+                    .withholds_resize(&routed_key, &worker(), input)
+            {
+                return SinkReply {
+                    delivery: Delivery::Refused,
+                    frame: None,
+                };
+            }
             sender.try_send(input.clone()).expect("test sink has room");
             route.update(cx, |model, _| {
-                let delivery = match model.route_input(input) {
-                    Ok(_) => Delivery::Accepted,
+                let routed = match input {
+                    ShellInput::Chrome(chrome) => {
+                        model.route_chrome_in(&routed_key, chrome).map(drop)
+                    }
+                    input @ ShellInput::Viewer(_) => model.route_input(input).map(drop),
+                };
+                let delivery = match routed {
+                    Ok(()) => Delivery::Accepted,
                     Err(_) => Delivery::Refused,
                 };
                 SinkReply {
                     delivery,
-                    frame: Some(model.shell_frame()),
+                    frame: Some(shown_in(model, &routed_key)),
                 }
             })
         });
@@ -69,17 +101,19 @@ impl Harness {
             view,
             model,
             inputs,
+            window: key,
         }
     }
 
     /// Pushes the model's current frame into the view, as a host does for a
     /// frame that arrives outside input handling.
     fn sync(&mut self) {
-        let model = self.model.clone();
-        self.view.update(&mut self.cx, |view, cx| {
-            let frame = model.read(cx).shell_frame();
-            view.set_frame(frame, cx);
-        });
+        let window = self.window.clone();
+        let frame = self
+            .model
+            .update(&mut self.cx, |model, _| shown_in(model, &window));
+        self.view
+            .update(&mut self.cx, |view, cx| view.set_frame(frame, cx));
         self.cx.run_until_parked();
     }
 
@@ -144,6 +178,12 @@ impl Harness {
             .update(|window, _| window.debug_a11y_tree_json())
             .unwrap_or_default()
     }
+}
+
+/// The frame of `key`, or of the main window once `key` is closed.
+fn shown_in(model: &mut DeckModel, key: &WindowKey) -> ShellFrame {
+    let frame = model.window_frame(key);
+    frame.unwrap_or_else(|| model.shell_frame())
 }
 
 fn ready() -> Fixture {

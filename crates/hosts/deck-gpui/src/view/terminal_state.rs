@@ -245,6 +245,24 @@ impl TerminalStates {
         Some(pending)
     }
 
+    /// Has the focused terminal send its measured size again when its content
+    /// has another one, and says whether it will (WN-29).
+    ///
+    /// The last size sent proves nothing here: the host withholds the size of
+    /// a window that was not the latest active one.
+    pub(crate) fn resend_other_size(&mut self) -> bool {
+        let mut resends = false;
+        for runtime in self.entries.values_mut().filter(|runtime| runtime.focused) {
+            let measured = runtime.geometry.map(|geometry| geometry.measured);
+            if measured.is_some() && measured != runtime.committed {
+                runtime.last_sent = None;
+                runtime.commit_resize = true;
+                resends = true;
+            }
+        }
+        resends
+    }
+
     /// Records whether the node is a `TerminalView`, and then whether it has
     /// a selection.
     pub(crate) fn set_viewport(&mut self, scope: &str, selection: Option<bool>) {

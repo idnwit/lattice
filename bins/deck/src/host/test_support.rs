@@ -3,7 +3,8 @@
 use std::task::Waker;
 
 use gpui::Context;
-use lattice_deck_model::{AppPickerEntry, ShellFrame, WorkerId};
+use lattice_deck_gpui::Delivery;
+use lattice_deck_model::{AppPickerEntry, DeckModel, ShellFrame, ShellInput, WindowKey, WorkerId};
 use lattice_deck_session::{CreateId, CreateState};
 use lattice_reliable_contract::ReliableConn;
 
@@ -24,9 +25,57 @@ where
         self.step(cx);
     }
 
-    /// The frame last handed to the view.
-    pub(crate) fn shown(&self) -> &ShellFrame {
-        &self.shown
+    /// The frame of the main window.
+    pub(crate) fn shown(&self) -> ShellFrame {
+        self.model.shell_frame()
+    }
+
+    /// Routes one input of the main window.
+    pub(crate) fn main_input(
+        &mut self,
+        input: ShellInput,
+        cx: &mut Context<Self>,
+    ) -> (Delivery, ShellFrame)
+    where
+        C::Send: 'static,
+    {
+        let (delivery, frame) = self.input(&WindowKey::Main, input, cx);
+        (delivery, frame.expect("the main window is always open"))
+    }
+
+    /// The model, for the state of detached windows.
+    pub(crate) fn model(&mut self) -> &mut DeckModel {
+        &mut self.model
+    }
+
+    /// Routes one input of `window` and shows its reply, as its view does.
+    pub(crate) fn window_input(
+        &mut self,
+        window: &WindowKey,
+        input: ShellInput,
+        cx: &mut Context<Self>,
+    ) -> Delivery
+    where
+        C::Send: 'static,
+    {
+        let (delivery, frame) = self.input(window, input, cx);
+        if let (Some(view), Some(frame)) = (self.view(window), frame) {
+            view.update(cx, |view, cx| view.set_frame(frame, cx));
+        }
+        delivery
+    }
+
+    /// Ingests a confirmed `/workspace` snapshot and shows it, as a pump does.
+    pub(crate) fn test_sync_workspace(
+        &mut self,
+        worker: &WorkerId,
+        root: &lattice_sync_state::Node,
+        cx: &mut Context<Self>,
+    ) where
+        C::Send: 'static,
+    {
+        self.test_ingest_workspace(worker, root);
+        self.show(cx);
     }
 
     /// Whether the active worker has a session bound to a connection.
@@ -81,13 +130,12 @@ where
     /// Replaces the model's picker entries in tests.
     pub(crate) fn test_set_picker_entries(&mut self, entries: Vec<AppPickerEntry>) {
         self.model.set_picker_entries(entries);
-        self.shown = self.frame();
     }
 
     /// Runs one pump/step pass on the host and returns the shown frame.
     pub(crate) fn test_pump(&mut self, cx: &mut gpui::Context<Self>) -> ShellFrame {
         self.step(cx);
-        self.shown.clone()
+        self.shown()
     }
 
     /// Whether `worker` has an in-flight picker creation sequence.
@@ -121,7 +169,6 @@ where
         self.model
             .ingest_projects(worker, root)
             .expect("fixture projects snapshot is valid");
-        self.shown = self.frame();
     }
 
     /// Ingests a confirmed `/workspace` snapshot into the model.
@@ -133,7 +180,6 @@ where
         self.model
             .ingest_workspace(worker, root)
             .expect("fixture workspace snapshot is valid");
-        self.shown = self.frame();
     }
 
     /// Ingests a confirmed `/instances` snapshot into the model.
@@ -145,6 +191,5 @@ where
         self.model
             .ingest_directory(worker, root)
             .expect("fixture directory snapshot is valid");
-        self.shown = self.frame();
     }
 }

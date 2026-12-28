@@ -32,6 +32,10 @@ let view = cx.new(|cx| {
 
 `DeckView::write_viewer_clipboard` writes the text of the focused pane's viewer and shows the confirmation on it; the caller checks which pane is focused, and the view drops the write while its window is in the background (EF-31). Selection, the new-rows button, the notice, and pointer drags of a terminal are drawn and handled here (`docs/specs/ui/12-terminal-overlays.md`).
 
+`DetachedWindows<K>` is an entity that shows any view in an OS window of its own: `open(key, title, view)` and `close(&key)`. It emits `WindowGone::Closed` when the user closes a window and `WindowGone::Failed` when the platform cannot open one, so the host can put the content back. It knows nothing about the content; another region needs only a key, a view, and a placeholder.
+
+A detached window holds another `DeckView`, given a frame from `DeckModel::window_frame`. The view then draws only the content and the status bar, or the placeholder where content is shown elsewhere (`docs/specs/ui/14-windows.md`). `DeckView::following` copies shortcuts and scroll speed from the main view and keeps them in step; `DeckView::with_activation` tells the host which window became active.
+
 The `fonts` module embeds the OpenMono Nerd TTF files at `assets/fonts/openmono-nerd/`; call `fonts::register_fonts(cx.text_system())` before opening a window so the `mono` token family resolves. Tests and headless captures that create a real text system register the same bytes.
 
 The sink runs while the view is being updated, so it never touches the view. Frames that arrive outside input handling, such as sync updates, go through `set_frame` from a spawned task or a `cx.defer` callback:

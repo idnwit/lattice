@@ -139,8 +139,13 @@ Result rows 30px: label · group (`pane`, `worker`, `agent`) · chord. Selected 
 ## Context menu
 
 Overlay style as palette. Items 28px with optional icon and chord. Section heads use `label`. Separators `line`.
-Tab, session, and project rows expose utility actions via context menu (or inline menu button): `Rename`, and `Close` / `Delete` (or `Kill session`). A tab row adds `Force kill` with its chord as the last item.
+Tab, session, and project rows expose utility actions via context menu (or inline menu button): `Rename`, and `Close` / `Delete` (or `Kill session`). A tab row adds `Force kill` with its chord as the last item. Tab and session rows also offer `Open in new window` after `Rename`, which reads `Bring back` while the row's content is in another window.
 A destructive item (`Force kill` / `Kill session`) sits last, after a separator. It uses `danger/bg`, `danger/border`, `error` text, and the error square. On mobile the items open as a bottom sheet of 48px rows. The destructive row uses the danger button style.
+
+## Moved placeholder
+
+Rules: [specs/ui/14-windows.md](../specs/ui/14-windows.md). It fills the place whose content is in another window: `Shown in another window` in `fg/muted`, then one primary `Bring back` button of height `row/sm`, centered, gap `sp/2`.
+A detached window has no title bar of its own below the OS one. It shows its content and the status bar.
 
 ## Terminal overlays
 

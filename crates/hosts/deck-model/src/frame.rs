@@ -339,6 +339,7 @@ pub struct TabFrame {
     title: String,
     placements: Vec<PlacementFrame>,
     active: bool,
+    elsewhere: bool,
 }
 
 impl TabFrame {
@@ -347,12 +348,14 @@ impl TabFrame {
         title: String,
         placements: Vec<PlacementFrame>,
         active: bool,
+        elsewhere: bool,
     ) -> Self {
         Self {
             id,
             title,
             placements,
             active,
+            elsewhere,
         }
     }
 
@@ -376,6 +379,12 @@ impl TabFrame {
     pub fn active(&self) -> bool {
         self.active
     }
+
+    /// Whether another window shows this tab, so this one shows its
+    /// placeholder (WN-8).
+    pub fn elsewhere(&self) -> bool {
+        self.elsewhere
+    }
 }
 
 /// One workspace session.
@@ -385,15 +394,23 @@ pub struct SessionFrame {
     title: String,
     tabs: Vec<TabFrame>,
     selected: bool,
+    elsewhere: bool,
 }
 
 impl SessionFrame {
-    pub(crate) fn new(id: String, title: String, tabs: Vec<TabFrame>, selected: bool) -> Self {
+    pub(crate) fn new(
+        id: String,
+        title: String,
+        tabs: Vec<TabFrame>,
+        selected: bool,
+        elsewhere: bool,
+    ) -> Self {
         Self {
             id,
             title,
             tabs,
             selected,
+            elsewhere,
         }
     }
 
@@ -416,6 +433,12 @@ impl SessionFrame {
     /// worker (PS-16, PS-50).
     pub fn selected(&self) -> bool {
         self.selected
+    }
+
+    /// Whether another window shows this session, so this one shows its
+    /// placeholder (WN-8).
+    pub fn elsewhere(&self) -> bool {
+        self.elsewhere
     }
 }
 
