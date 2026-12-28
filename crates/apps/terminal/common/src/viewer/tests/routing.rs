@@ -18,28 +18,35 @@ fn the_wheel_follows_the_first_matching_row() {
     use MouseButton::{WheelLeft, WheelUp};
     let both = format!("{ALTERNATE}{MOUSE}");
     let cases = [
-        ("main", "", false, WheelUp, 0, 3),
-        ("main-shift", "", true, WheelLeft, 0, 3),
-        ("alternate", ALTERNATE, false, WheelUp, 3, 0),
-        ("alternate-shift", ALTERNATE, true, WheelLeft, 0, 0),
-        ("mouse-mode", MOUSE, false, WheelUp, 1, 0),
-        ("mouse-mode-shift", MOUSE, true, WheelLeft, 0, 3),
-        ("alternate-mouse", both.as_str(), false, WheelUp, 1, 0),
+        ("main", "", false, WheelUp, None, 1),
+        ("main-shift", "", true, WheelLeft, None, 1),
+        ("alternate", ALTERNATE, false, WheelUp, Some("key"), 0),
+        ("alternate-shift", ALTERNATE, true, WheelLeft, None, 0),
+        ("mouse-mode", MOUSE, false, WheelUp, Some("mouse"), 0),
+        ("mouse-mode-shift", MOUSE, true, WheelLeft, None, 1),
+        (
+            "alternate-mouse",
+            both.as_str(),
+            false,
+            WheelUp,
+            Some("mouse"),
+            0,
+        ),
     ];
-    for (case, setup, shift, button, intents, scrolled) in cases {
+    for (case, setup, shift, button, intent, scrolled) in cases {
         let mut lab = Lab::numbered(20, 4, 20);
         lab.out(setup);
         let actions = lab.mouse(MouseAction::Wheel, button, (0, 0), shift);
-        assert_eq!(actions.len(), intents, "case={case}");
+        assert_eq!(methods(&actions), Vec::from_iter(intent), "case={case}");
         assert_eq!(lab.view().scrolled_rows, scrolled, "case={case}");
     }
 }
 
 #[test]
-fn the_alternate_screen_wheel_sends_three_arrow_keys() {
+fn the_alternate_screen_wheel_sends_one_arrow_key_per_event() {
     let mut lab = Lab::numbered(20, 4, 20);
     lab.out(ALTERNATE);
-    let actions = lab.wheel(MouseButton::WheelDown);
+    let actions = lab.wheel_3(MouseButton::WheelDown);
     assert_eq!(methods(&actions), ["key", "key", "key"]);
     let request = TermKeyRequest::decode(actions[0].payload()).expect("key");
     assert_eq!(request.name(), &KeyName::ArrowDown);
@@ -120,7 +127,7 @@ fn tv_59_a_motion_with_no_button_ends_the_drag_and_keeps_the_selection() {
     assert_eq!(lab.view().selection, kept, "case=hover");
     lab.mouse(MouseAction::Motion, MouseButton::None, (12, 3), false);
     assert_eq!(lab.view().selection, kept, "case=second-hover");
-    lab.wheel(MouseButton::WheelUp);
+    lab.wheel_3(MouseButton::WheelUp);
     // The wheel only scrolls: the same cells are shown three rows lower.
     let lower = kept.map(|range| CellRange {
         start_row: range.start_row + 3,

@@ -32,7 +32,7 @@ fn tv_23_tv_30_rows_join_with_lf_except_after_a_wrapped_row() {
 #[test]
 fn tv_29_copy_without_a_selection_does_nothing() {
     let mut lab = Lab::numbered(20, 4, 20);
-    lab.wheel(MouseButton::WheelUp);
+    lab.wheel_3(MouseButton::WheelUp);
     assert!(lab.copy().is_empty());
     assert!(lab.writes.is_empty());
     assert_eq!(lab.view().scrolled_rows, 3, "TV-9");

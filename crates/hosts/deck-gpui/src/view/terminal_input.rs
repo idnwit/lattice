@@ -1,5 +1,5 @@
-//! Pure terminal input translation: GPUI keys, pointer positions, and wheel
-//! deltas to canonical `lattice-input-events` v1 payloads.
+//! Pure terminal input translation: GPUI keys and pointer positions to
+//! canonical `lattice-input-events` v1 payloads.
 //!
 //! Chord precedence follows `docs/specs/ui/02-input.md` and `11-shortcuts.md`:
 //! a bound chord runs its action and never reaches the pane; other keys keep
@@ -307,24 +307,6 @@ pub(crate) fn mouse_event(
         ctrl: modifiers.control,
         alt: modifiers.alt,
         meta: modifiers.platform,
-    }
-}
-
-/// Maps GPUI scroll deltas to a wheel button; positive y scrolls up.
-pub(crate) fn wheel_button(dx: f32, dy: f32) -> Option<MouseButton> {
-    if !dx.is_finite() || !dy.is_finite() || (dx == 0.0 && dy == 0.0) {
-        return None;
-    }
-    if dy.abs() >= dx.abs() {
-        Some(if dy > 0.0 {
-            MouseButton::WheelUp
-        } else {
-            MouseButton::WheelDown
-        })
-    } else if dx > 0.0 {
-        Some(MouseButton::WheelLeft)
-    } else {
-        Some(MouseButton::WheelRight)
     }
 }
 

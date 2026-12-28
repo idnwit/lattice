@@ -5,12 +5,12 @@
 //! targeting rules 4–6). Inputs flow through `DeckModel::route_input` via the
 //! existing `InputSink`; nothing here predicts terminal output or state.
 
-use gpui::{Context, KeyDownEvent, Pixels, Point, ScrollDelta, ScrollEvent, Window};
+use gpui::{Context, KeyDownEvent, Pixels, Point, ScrollEvent, Window};
 
 use lattice_deck_model::{ChromeInput, ShellInput};
 use lattice_input_events::{InputEvent, MouseAction};
 
-use super::terminal_input::{TerminalKeyAction, map_terminal_keystroke, mouse_event, wheel_button};
+use super::terminal_input::{TerminalKeyAction, map_terminal_keystroke, mouse_event};
 use super::terminal_state::{TerminalInputTarget, TerminalMeasurement};
 use super::{AddWorkerView, AppPickerView, DestructiveConfirmView, ProjectCreateView, RenameView};
 use crate::render::SHELL_SCOPE;
@@ -52,7 +52,8 @@ impl DeckView {
         }
     }
 
-    /// Handles wheel scrolling over the focused terminal surface.
+    /// Handles wheel scrolling over the focused terminal surface: one wheel
+    /// event per whole row or column scrolled (VT-83 to VT-93).
     pub(crate) fn terminal_mouse_scroll(
         &mut self,
         target: &TerminalInputTarget,
@@ -62,17 +63,20 @@ impl DeckView {
         if !self.inputs.terminals.is_focused(&target.scope) {
             return;
         }
-        let (dx, dy) = scroll_delta(&event.delta);
-        let Some(button) = wheel_button(dx, dy) else {
-            return;
-        };
         let Some((col, row)) = self.terminal_cell(&target.scope, event.position) else {
             return;
         };
-        self.flush_terminal_resize(target, cx);
-        let input = mouse_event(MouseAction::Wheel, button, col, row, &event.modifiers);
-        let _delivery = self.emit(target.viewer(input), cx);
         cx.stop_propagation();
+        let macos = cx.platform_info().is_mac();
+        let Some((button, count)) = self.inputs.terminals.scrolled(&target.scope, event, macos)
+        else {
+            return;
+        };
+        self.flush_terminal_resize(target, cx);
+        for _ in 0..count {
+            let input = mouse_event(MouseAction::Wheel, button, col, row, &event.modifiers);
+            let _delivery = self.emit(target.viewer(input), cx);
+        }
     }
 
     /// Stores one layout measurement and emits any coalesced resize.
@@ -276,12 +280,5 @@ impl DeckView {
             || self.rename_surface != RenameView::Closed
             || self.destructive_confirm_surface != DestructiveConfirmView::Closed
             || self.context_menu.is_some()
-    }
-}
-
-fn scroll_delta(delta: &ScrollDelta) -> (f32, f32) {
-    match delta {
-        ScrollDelta::Pixels(point) => (point.x.as_f32(), point.y.as_f32()),
-        ScrollDelta::Lines(point) => (point.x, point.y),
     }
 }

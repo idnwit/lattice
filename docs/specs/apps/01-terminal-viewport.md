@@ -26,6 +26,19 @@ The first matching row decides, except that a wheel during a local drag follows 
 - TV-5: `Shift+Home` scrolls to the oldest retained row, and `Shift+End` returns to the live screen.
 - TV-6: On the alternate screen those four keys pass to the program.
 
+## Mixed versions
+
+A terminal keeps the package that created it, and `WHEEL_ROWS` was 3 in packages for decks without VT-83 of [../app_sdk/01-view-tree-terminal-view.md](../app_sdk/01-view-tree-terminal-view.md).
+
+| Deck | `WHEEL_ROWS` of the package | History and alternate-screen scrolling |
+|---|---|---|
+| With VT-83 | 1 | The distance of VT-83 |
+| With VT-83 | 3 | Three times that distance |
+| Without VT-83 | 1 | One row or arrow key per native scroll event |
+
+- TV-65: The threefold distance lasts until that terminal is closed.
+- TV-66: Neither the deck nor the viewer corrects a mixed pair.
+
 ## A lost release
 
 A program holds a button from the `press` sent to it until the `release` sent to it.
@@ -88,7 +101,7 @@ A program holds a button from the `press` sent to it until the `release` sent to
 
 | Constant | Meaning | Value |
 |---|---|---|
-| `WHEEL_ROWS` | rows or arrow keys per wheel event | 3 |
+| `WHEEL_ROWS` | rows or arrow keys per wheel event | 1 |
 | `MAX_CACHED_ROWS` | history rows kept by one viewer | 2,048 |
 | `MAX_WORD_ROWS` | rows a word search looks at on each side of the click | 64 |
 | `WORD_BREAKS` | characters that end a word | `"`, `'`, `` ` ``, `(`, `)`, `[`, `]`, `{`, `}`, `<`, `>`, `,`, `;`, `\|` |

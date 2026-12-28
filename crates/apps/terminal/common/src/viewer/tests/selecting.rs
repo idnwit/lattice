@@ -54,7 +54,7 @@ fn tv_20_scrolling_and_new_output_keep_the_selected_rows() {
     lab.drag((0, 1), (2, 1));
     lab.out("\r\nnew");
     assert_eq!(lab.view().selection, range(0, 0, 0, 3));
-    lab.wheel(MouseButton::WheelUp);
+    lab.wheel_3(MouseButton::WheelUp);
     lab.answer();
     assert_eq!(lab.view().selection, range(3, 0, 3, 3));
     lab.copy();
@@ -85,7 +85,7 @@ fn tv_25_a_press_a_delivered_key_or_changed_content_clears_it() {
             "changed-history-row",
             |lab| {
                 lab.out("\x1b[1;1Hzz\x1b[4;1H\r\n\r\n");
-                lab.wheel(MouseButton::WheelUp);
+                lab.wheel_3(MouseButton::WheelUp);
                 lab.answer();
             },
             false,
@@ -103,7 +103,7 @@ fn tv_25_a_press_a_delivered_key_or_changed_content_clears_it() {
         let mut lab = Lab::numbered(20, 4, 4);
         lab.drag((0, 0), (1, 0));
         clear(&mut lab);
-        lab.wheel(MouseButton::WheelUp);
+        lab.wheel_3(MouseButton::WheelUp);
         lab.answer();
         assert_eq!(lab.view().selection.is_some(), kept, "case={case}");
     }
@@ -200,12 +200,14 @@ fn tv_24_a_wheel_during_a_drag_scrolls_and_extends() {
     let mut lab = Lab::numbered(20, 4, 20);
     let left = MouseButton::Left;
     lab.mouse(MouseAction::Press, left, (1, 2), false);
-    let up = lab.mouse(MouseAction::Wheel, MouseButton::WheelUp, (0, 0), false);
+    let up = lab.wheel_3(MouseButton::WheelUp);
     assert!(up.is_empty());
     assert_eq!(lab.view().scrolled_rows, 3);
     assert_eq!(lab.view().selection, range(0, 0, 3, 20), "head follows");
     lab.answer();
-    lab.mouse(MouseAction::Wheel, MouseButton::WheelDown, (1, 3), false);
+    for _ in 0..3 {
+        lab.mouse(MouseAction::Wheel, MouseButton::WheelDown, (1, 3), false);
+    }
     assert_eq!(lab.view().scrolled_rows, 0);
     assert_eq!(lab.view().selection, range(2, 1, 3, 2));
 }

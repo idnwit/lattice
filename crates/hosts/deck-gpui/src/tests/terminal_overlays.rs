@@ -2,7 +2,7 @@
 
 use gpui::{
     Modifiers, MouseButton as GpuiMouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, point, px,
+    Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, TouchPhase, point, px,
 };
 use lattice_deck_model::{
     ChromeInput, ShellInput, ShellSurface, ViewerInput, WorkerConfig, WorkerId,
@@ -17,7 +17,7 @@ use super::{Harness, viewer};
 use crate::describe::terminal::cell_metrics;
 use crate::fixtures::{Fixture, apply_v1_tree, direct, iid, node};
 use crate::view::overlays::CLIPBOARD_NOTICE_TIME;
-use crate::view::terminal_drag::DRAG_SCROLL_INTERVAL;
+use crate::view::terminal_drag::{DRAG_SCROLL_INTERVAL, DRAG_SCROLL_WHEELS};
 
 const COLS: u32 = 8;
 const ROWS: u32 = 4;
@@ -278,7 +278,7 @@ fn vt_73_a_drag_above_or_below_repeats_wheel_events_until_release() {
         let tick = mouse(MouseAction::Wheel, wheel, 1, cell_row);
         assert_eq!(
             harness.drain(),
-            [tick.clone(), tick.clone(), tick],
+            vec![tick; 3 * DRAG_SCROLL_WHEELS],
             "case={case}"
         );
         up(&mut harness, outside);
@@ -603,4 +603,120 @@ fn to_15_the_notice_stays_with_its_worker() {
         !harness.rendered("clipboard-notice:placement-0"),
         "case=other-worker"
     );
+}
+
+/// Scrolls at `position` and returns whether the event went on past the
+/// terminal.
+fn scroll(harness: &mut Harness, position: Point<Pixels>, delta: ScrollDelta) -> bool {
+    let event = PlatformInput::Scroll(ScrollEvent {
+        position,
+        delta,
+        touch_phase: TouchPhase::Moved,
+        ..ScrollEvent::default()
+    });
+    let result = harness
+        .cx
+        .update(|window, cx| window.dispatch_event(event, cx));
+    harness.cx.run_until_parked();
+    result.propagate
+}
+
+/// A vertical pixel delta of `rows` rows.
+fn row_pixels(rows: f32) -> ScrollDelta {
+    ScrollDelta::Pixels(point(px(0.0), px(cell_metrics(13).cell_h * rows)))
+}
+
+#[test]
+fn vt_85_vt_91_a_part_of_a_row_is_consumed_and_a_whole_row_sends_one_wheel() {
+    let mut harness = focused(0, None);
+    let position = at(&mut harness, 2.5, 1.5);
+    for step in 0..3 {
+        let passed = scroll(&mut harness, position, row_pixels(0.25));
+        assert!(!passed, "case=consumed-{step}");
+        assert_eq!(harness.drain(), [], "case=part-{step}");
+    }
+    assert!(!scroll(&mut harness, position, row_pixels(0.25)));
+    let up = mouse(MouseAction::Wheel, MouseButton::WheelUp, 2, 1);
+    assert_eq!(harness.drain(), [up], "case=whole");
+}
+
+#[test]
+fn vt_92_one_scroll_event_sends_at_most_the_visible_rows() {
+    let mut harness = focused(0, None);
+    let position = at(&mut harness, 2.5, 1.5);
+    scroll(&mut harness, position, row_pixels(-50.0));
+    let down = mouse(MouseAction::Wheel, MouseButton::WheelDown, 2, 1);
+    assert_eq!(harness.drain(), vec![down; ROWS as usize], "case=bound");
+    harness.cx.simulate_input("x");
+    assert_eq!(harness.drain().len(), 1, "case=key-after");
+}
+
+#[test]
+fn vt_83_an_unfocused_terminal_leaves_the_scroll_to_others() {
+    let mut fixture = Fixture::new(&[(0, Some("running"))]);
+    fixture.v1_tree(0, view_nodes(0, None));
+    let mut harness = Harness::new(fixture);
+    let _ = harness.drain();
+    let position = at(&mut harness, 2.5, 1.5);
+    assert!(scroll(&mut harness, position, row_pixels(2.0)));
+    assert_eq!(harness.drain(), []);
+}
+
+/// The wheels of 0.75 row, `between`, then 0.5 row at the same terminal.
+fn wheels_after(case: &str, between: impl FnOnce(&mut Harness)) -> Vec<ShellInput> {
+    let mut fixture = Fixture::new(&[(0, Some("running")), (1, Some("running"))]);
+    fixture.v1_tree(0, view_nodes(0, None));
+    let mut harness = Harness::new(fixture);
+    harness.click("header:placement-0");
+    let position = at(&mut harness, 2.5, 1.5);
+    assert!(
+        !scroll(&mut harness, position, row_pixels(0.75)),
+        "case={case}"
+    );
+    between(&mut harness);
+    let _ = harness.drain();
+    let position = at(&mut harness, 2.5, 1.5);
+    assert!(
+        !scroll(&mut harness, position, row_pixels(0.5)),
+        "case={case}"
+    );
+    harness.drain()
+}
+
+#[test]
+fn vt_89_losing_focus_or_the_node_clears_the_fraction() {
+    let hide_and_show = |harness: &mut Harness| {
+        let mut renamed = view_nodes(0, None);
+        renamed[0].key = "other".to_owned();
+        retree(harness, renamed);
+        retree(harness, view_nodes(0, None));
+    };
+    let refocus = |harness: &mut Harness| {
+        harness.click("header:placement-1");
+        harness.click("header:placement-0");
+    };
+    assert_eq!(wheels_after("kept", |_| {}).len(), 1, "case=kept");
+    assert_eq!(wheels_after("focus", refocus), [], "case=focus");
+    assert_eq!(wheels_after("hidden", hide_and_show), [], "case=hidden");
+}
+
+// VT-89, ID-36: both panes are focused and share every id.
+#[test]
+fn vt_89_another_worker_clears_the_fraction() {
+    let mut harness = focused(0, None);
+    switch_to_twin_worker(&mut harness);
+    harness.click("header:placement-0");
+    let position = at(&mut harness, 2.5, 1.5);
+    assert!(!scroll(&mut harness, position, row_pixels(0.75)));
+    harness.model.update(&mut harness.cx, |model, _| {
+        let first = ChromeInput::SelectWorker(crate::fixtures::worker());
+        model
+            .route_input(ShellInput::Chrome(first))
+            .expect("worker selects");
+    });
+    harness.sync();
+    let _ = harness.drain();
+    let position = at(&mut harness, 2.5, 1.5);
+    assert!(!scroll(&mut harness, position, row_pixels(0.5)));
+    assert_eq!(harness.drain(), []);
 }

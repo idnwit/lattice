@@ -17,6 +17,7 @@ mod stale;
 mod terminal;
 pub(crate) mod terminal_drag;
 pub(crate) mod terminal_input;
+pub(crate) mod terminal_scroll;
 pub(crate) mod terminal_state;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -534,6 +535,8 @@ impl Render for DeckView {
         self.focus_pending_context_menu(window, cx);
         self.apply_terminal_focus(window, cx);
         self.inputs.retain_seen();
+        let worker = overlays::active_worker(&self.frame);
+        self.inputs.terminals.show_worker(worker);
         self.reconcile_drag(cx);
         self.apply_modal_focus_restores(window, cx);
         self.apply_recorder_focus(window, cx);

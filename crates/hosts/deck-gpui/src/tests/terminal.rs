@@ -377,12 +377,6 @@ fn terminal_scroll_maps_wheel_actions_with_modifiers() {
     let mut harness = focused_terminal();
     let _ = harness.drain();
     let position = cell_position(&mut harness);
-    harness.cx.simulate_event(ScrollEvent {
-        position,
-        delta: ScrollDelta::Lines(point(0.0, -1.0)),
-        modifiers: Modifiers::control(),
-        ..Default::default()
-    });
     let want = viewer(
         ShellSurface::Main,
         "terminal",
@@ -392,7 +386,17 @@ fn terminal_scroll_maps_wheel_actions_with_modifiers() {
             Modifiers::control(),
         ),
     );
-    assert_eq!(harness.drain(), [want]);
+    // A macOS line is three rows, and VT-92 bounds them to the two shown.
+    for (macos, rows) in [(false, 1), (true, 2)] {
+        set_platform(&mut harness, macos);
+        harness.cx.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Lines(point(0.0, -1.0)),
+            modifiers: Modifiers::control(),
+            ..Default::default()
+        });
+        assert_eq!(harness.drain(), vec![want.clone(); rows], "macos={macos}");
+    }
 }
 
 #[test]

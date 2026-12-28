@@ -3,7 +3,7 @@
 use lattice_input_events::{KeyName, MouseAction, MouseButton};
 
 /// Rows or arrow keys per wheel event.
-pub(super) const WHEEL_ROWS: u32 = 3;
+pub(super) const WHEEL_ROWS: u32 = 1;
 
 /// A viewer-local scroll request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

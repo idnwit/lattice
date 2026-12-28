@@ -425,16 +425,6 @@ fn mouse_buttons_and_modifiers_map_to_v1_fields() {
     );
 }
 
-#[test]
-fn wheel_deltas_pick_the_dominant_axis_and_sign() {
-    assert_eq!(wheel_button(0.0, 1.0), Some(MouseButton::WheelUp));
-    assert_eq!(wheel_button(0.0, -1.0), Some(MouseButton::WheelDown));
-    assert_eq!(wheel_button(1.0, 0.0), Some(MouseButton::WheelLeft));
-    assert_eq!(wheel_button(-1.0, 0.0), Some(MouseButton::WheelRight));
-    assert_eq!(wheel_button(0.0, 0.0), None);
-    assert_eq!(wheel_button(f32::NAN, 1.0), None);
-}
-
 /// Shift held on a layout with US symbols.
 const SHIFT_US: HeldKeys = HeldKeys {
     shift: true,
