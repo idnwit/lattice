@@ -18,6 +18,7 @@ pub(super) struct View {
     pub(super) new_rows: u32,
     pub(super) selection: Option<CellRange>,
     pub(super) cursor_visible: bool,
+    pub(super) font_size: u32,
 }
 
 pub(super) struct Lab {
@@ -166,6 +167,7 @@ impl Lab {
             scrolled_rows,
             new_rows,
             selection,
+            font_size,
             ..
         } = &node.widget
         else {
@@ -181,6 +183,7 @@ impl Lab {
             new_rows: *new_rows,
             selection: *selection,
             cursor_visible: cursor.visible,
+            font_size: *font_size,
         }
     }
 }

@@ -98,6 +98,15 @@ impl<C> DeckSession<C> {
         Ok(())
     }
 
+    /// Hands every attached viewer the overrides now in `viewers`, without
+    /// recreating it (ST-48). The next [`Self::pump`] renders the change.
+    pub fn settings_changed(&mut self, viewers: &ViewerPackages) {
+        for slot in self.instances.values_mut() {
+            slot.apply_settings(viewers);
+        }
+        self.env_stale = true;
+    }
+
     /// Whether an instance currently has a viewer attachment.
     pub fn is_attached(&self, iid: &InstanceId) -> bool {
         self.instances.contains_key(iid)

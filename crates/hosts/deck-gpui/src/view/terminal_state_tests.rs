@@ -166,3 +166,28 @@ fn vt_83_each_terminal_adds_up_its_own_distance() {
     assert_eq!(scroll(&first), up, "case=first-again");
     assert_eq!(scroll(&second), up, "case=second-again");
 }
+
+#[test]
+fn vt_98_one_speed_scrolls_every_terminal() {
+    let first = target();
+    let second = TerminalInputTarget {
+        scope: "main/iid/11:placement-0/6:5:other".to_owned(),
+        key: "other".to_owned(),
+        ..target()
+    };
+    let mut states = TerminalStates::default();
+    for target in [&first, &second] {
+        states.sync(target, true, committed(80, 24));
+        states.record_measurement(target, measurement(780.0, 480.0));
+    }
+    states.set_scroll_speed(ScrollSpeed::try_new(200).expect("speed"));
+    let cell_h = crate::describe::terminal::cell_metrics(13).cell_h;
+    let event = ScrollEvent {
+        delta: ScrollDelta::Pixels(point(px(0.0), px(cell_h))),
+        ..ScrollEvent::default()
+    };
+    for target in [&first, &second] {
+        let got = states.scrolled(&target.scope, &event, false);
+        assert_eq!(got, Some((MouseButton::WheelUp, 2)));
+    }
+}

@@ -3,6 +3,7 @@
 mod add_worker;
 mod add_worker_local;
 mod app_picker;
+pub(crate) mod app_settings;
 pub(crate) mod composition;
 mod destructive_confirm;
 mod draft;
@@ -39,6 +40,7 @@ use crate::render::settings::{SettingsScope, SettingsSection};
 use crate::shortcuts::{Action, Platform, Resolved};
 use add_worker::AddWorkerView;
 use app_picker::AppPickerView;
+use app_settings::AppSettingsState;
 use destructive_confirm::DestructiveConfirmView;
 use draft::{DraftEdit, edit_draft};
 use overlays::OverlayState;
@@ -109,6 +111,7 @@ pub struct DeckView {
     settings_mode: Option<SettingsScope>,
     settings_section: SettingsSection,
     keys: KeyboardState,
+    app_settings: AppSettingsState,
     pub(crate) ime: ime::ImeState,
     /// Physical Shift state at the latest key-down.
     shift_held: bool,
@@ -147,6 +150,7 @@ impl DeckView {
             settings_mode: None,
             settings_section: SettingsSection::default(),
             keys: KeyboardState::default(),
+            app_settings: AppSettingsState::default(),
             ime: ime::ImeState::default(),
             shift_held: false,
             context_menu: None,
@@ -527,6 +531,7 @@ impl Render for DeckView {
                 macos,
                 ime: &self.ime,
                 keys: &self.keys,
+                app_settings: &self.app_settings,
                 context_menu: self.context_menu.as_ref(),
                 window,
                 cx,
@@ -540,6 +545,7 @@ impl Render for DeckView {
         self.reconcile_drag(cx);
         self.apply_modal_focus_restores(window, cx);
         self.apply_recorder_focus(window, cx);
+        self.apply_app_settings_focus(window, cx);
         if self.inputs.focused_scope(window).is_none() {
             let handle = self.inputs.focus_handle(SHELL_SCOPE, cx);
             handle.focus(window, cx);

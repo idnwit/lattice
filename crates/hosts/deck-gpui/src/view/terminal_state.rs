@@ -10,7 +10,7 @@ use lattice_workspace::InstanceId;
 
 use crate::describe::terminal::measure_terminal_cells;
 use crate::view::terminal_input::{CellGrid, cell_at};
-use crate::view::terminal_scroll::ScrollRest;
+use crate::view::terminal_scroll::{ScrollRest, ScrollSpeed};
 
 /// One rendered terminal node as an input target.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -133,6 +133,8 @@ pub(crate) struct TerminalStates {
     entries: BTreeMap<String, TerminalRuntime>,
     /// Worker whose terminals the last frame rendered.
     worker: Option<WorkerId>,
+    /// Scroll speed of every terminal (VT-98).
+    scroll_speed: ScrollSpeed,
 }
 
 impl TerminalStates {
@@ -275,7 +277,14 @@ impl TerminalStates {
     ) -> Option<(MouseButton, u32)> {
         let runtime = self.entries.get_mut(scope)?;
         let grid = runtime.geometry.as_ref()?.grid();
-        runtime.scroll.advance(event, grid, macos)
+        runtime
+            .scroll
+            .advance(event, grid, macos, self.scroll_speed)
+    }
+
+    /// Scrolls every terminal at `speed` from its next delta on (VT-99).
+    pub(crate) fn set_scroll_speed(&mut self, speed: ScrollSpeed) {
+        self.scroll_speed = speed;
     }
 
     /// Notes the shown worker; another one clears every scroll rest, because

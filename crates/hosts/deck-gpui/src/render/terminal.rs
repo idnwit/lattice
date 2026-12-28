@@ -1,7 +1,7 @@
 //! GPUI rendering of the v1 `Lines` and `Terminal` widgets.
 //!
 //! Terminal colors come from the design tokens or data-derived `Tone::Rgb`
-//! values, and cell dimensions derive from the protocol `font_size` (ST-35).
+//! values, and cell dimensions derive from the protocol `font_size` (TSET-1).
 //! Attribute weight/alpha and the cursor bar width are terminal attribute data,
 //! not UI design tokens; everything else uses `crate::tokens`.
 

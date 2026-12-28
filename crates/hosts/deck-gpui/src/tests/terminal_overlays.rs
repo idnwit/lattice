@@ -71,7 +71,7 @@ fn selected() -> Option<CellRange> {
 }
 
 /// A focused `TerminalView` with drained startup inputs.
-fn focused(new_rows: u32, selection: Option<CellRange>) -> Harness {
+pub(super) fn focused(new_rows: u32, selection: Option<CellRange>) -> Harness {
     let mut fixture = Fixture::new(&[(0, Some("running"))]);
     fixture.v1_tree(0, view_nodes(new_rows, selection));
     let mut harness = Harness::new(fixture);
@@ -621,6 +621,17 @@ fn scroll(harness: &mut Harness, position: Point<Pixels>, delta: ScrollDelta) ->
     result.propagate
 }
 
+/// Wheel events the focused terminal gets for one row of pixels.
+pub(super) fn wheels_of_one_row(harness: &mut Harness) -> usize {
+    harness.click("header:placement-0");
+    let position = at(harness, 2.5, 1.5);
+    let _ = pointer_events(harness);
+    scroll(harness, position, row_pixels(1.0));
+    let wheel = mouse(MouseAction::Wheel, MouseButton::WheelUp, 2, 1);
+    let events = pointer_events(harness);
+    events.iter().filter(|event| **event == wheel).count()
+}
+
 /// A vertical pixel delta of `rows` rows.
 fn row_pixels(rows: f32) -> ScrollDelta {
     ScrollDelta::Pixels(point(px(0.0), px(cell_metrics(13).cell_h * rows)))
@@ -719,4 +730,32 @@ fn vt_89_another_worker_clears_the_fraction() {
     let position = at(&mut harness, 2.5, 1.5);
     assert!(!scroll(&mut harness, position, row_pixels(0.5)));
     assert_eq!(harness.drain(), []);
+}
+
+/// IE-57: a font size change alone reports the new cells once.
+#[test]
+fn a_changed_font_size_measures_the_grid_again() {
+    let mut harness = focused(0, None);
+    let sized = |size: u32| {
+        let mut nodes = view_nodes(0, None);
+        if let Widget::TerminalView { font_size, .. } = &mut nodes[0].widget {
+            *font_size = size;
+        }
+        nodes
+    };
+    let resizes = |harness: &mut Harness| {
+        harness.cx.run_until_parked();
+        let mut inputs = harness.drain();
+        inputs.retain(|input| format!("{input:?}").contains("Resize"));
+        inputs
+    };
+    retree(&mut harness, sized(26));
+    let large = resizes(&mut harness);
+    assert_eq!(large.len(), 1, "case=larger");
+    retree(&mut harness, sized(13));
+    let normal = resizes(&mut harness);
+    assert_eq!(normal.len(), 1, "case=back");
+    assert_ne!(large, normal);
+    retree(&mut harness, sized(13));
+    assert_eq!(resizes(&mut harness), [], "case=equal");
 }

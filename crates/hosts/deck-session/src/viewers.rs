@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use lattice_app_package::{MAX_PACKAGE_BYTES, Manifest, Package, PackageId};
+use lattice_app_package::{
+    MAX_PACKAGE_BYTES, Manifest, Package, PackageId, SettingValue, SettingsSnapshot,
+};
 use lattice_deck_bridge::ViewerFactory;
 use lattice_sync_state::Registry;
 use tokio::sync::oneshot;
@@ -115,6 +117,8 @@ pub struct ViewerPackages {
     compiled: BTreeMap<PackageId, Compiled>,
     /// Packages whose viewer module failed to compile (PP-61).
     broken: BTreeSet<PackageId>,
+    /// Deck-local setting overrides by application and setting name (ST-35).
+    overrides: BTreeMap<String, BTreeMap<String, SettingValue>>,
 }
 
 impl ViewerPackages {
@@ -130,6 +134,7 @@ impl ViewerPackages {
             cache_bytes: 0,
             compiled: BTreeMap::new(),
             broken: BTreeSet::new(),
+            overrides: BTreeMap::new(),
         }
     }
 
@@ -137,6 +142,29 @@ impl ViewerPackages {
     /// without one renders the unavailable placeholder (PP-60).
     pub fn register_schema(&mut self, app_id: impl Into<String>, schema: AppSchema) {
         self.schemas.insert(app_id.into(), schema);
+    }
+
+    /// Replaces the deck-local setting overrides of `app_id` (ST-35).
+    ///
+    /// Viewers attached later start with them;
+    /// [`DeckSession::settings_changed`](crate::DeckSession::settings_changed)
+    /// tells the attached ones.
+    pub fn set_overrides(
+        &mut self,
+        app_id: impl Into<String>,
+        overrides: BTreeMap<String, SettingValue>,
+    ) {
+        self.overrides.insert(app_id.into(), overrides);
+    }
+
+    /// The settings of a viewer of `package`, resolved against what that
+    /// package declares (ST-47); `None` when the deck set no override of its
+    /// application or holds no bytes of it.
+    pub(crate) fn settings_snapshot(&self, package: &PackageId) -> Option<Vec<u8>> {
+        let manifest = self.package(package)?.manifest();
+        let overrides = self.overrides.get(manifest.id())?;
+        let snapshot = SettingsSnapshot::resolve(manifest.settings(), overrides).ok()?;
+        Some(snapshot.encode())
     }
 
     /// Adds a ready viewer for `package` of application `app_id`.

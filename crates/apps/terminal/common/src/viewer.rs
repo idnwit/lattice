@@ -16,8 +16,12 @@ mod tests;
 
 use std::collections::BTreeMap;
 
+use lattice_app_package::{SettingValue, SettingsSnapshot};
 use lattice_terminal_grid::Row;
-use lattice_view_tree::{CellRange, Line, TerminalCursor, ViewNode, ViewTree, Widget};
+use lattice_view_tree::{
+    CellRange, Line, MAX_TERMINAL_FONT_SIZE, MIN_TERMINAL_FONT_SIZE, TerminalCursor, ViewNode,
+    ViewTree, Widget,
+};
 
 use self::cache::{Cache, CachedRow};
 use self::copy::CopyJob;
@@ -31,7 +35,9 @@ use lattice_input_events::MouseButton;
 
 /// Root terminal view-node key.
 pub const KEY_TERMINAL: &str = "terminal";
-/// Default terminal font size in points (ST-35).
+/// Name of the font size setting.
+const FONT_SIZE: &str = "font_size";
+/// Terminal font size in points without a readable setting (TSET-2).
 pub const DEFAULT_FONT_SIZE: u32 = 13;
 
 /// One viewer-emitted terminal action.
@@ -147,9 +153,10 @@ impl ViewerLogic {
         })
     }
 
-    /// Applies the R9 settings default; no override writer exists yet.
-    pub fn settings_changed(&mut self) {
-        self.font_size = DEFAULT_FONT_SIZE;
+    /// Applies the canonical `SettingsSnapshot` bytes of the host; the scroll
+    /// position and the selection stay (TSET-1 to TSET-3).
+    pub fn settings_changed(&mut self, snapshot: &[u8]) {
+        self.font_size = font_size_of(snapshot).unwrap_or(DEFAULT_FONT_SIZE);
     }
 
     /// Carries the local view over to a newly loaded state.
@@ -363,6 +370,18 @@ impl ViewerLogic {
     fn visible_selection(&self, top: u64) -> Option<CellRange> {
         selection::visible(self.selection?, top, self.size(), |id| self.row(id))
     }
+}
+
+/// The font size in `snapshot`, when it is one the view tree allows.
+fn font_size_of(snapshot: &[u8]) -> Option<u32> {
+    let snapshot = SettingsSnapshot::decode(snapshot).ok()?;
+    let SettingValue::Int(size) = snapshot.value(FONT_SIZE)? else {
+        return None;
+    };
+    let size = u32::try_from(*size).ok()?;
+    (MIN_TERMINAL_FONT_SIZE..=MAX_TERMINAL_FONT_SIZE)
+        .contains(&size)
+        .then_some(size)
 }
 
 impl Default for ViewerLogic {

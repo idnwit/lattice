@@ -12,6 +12,8 @@ mod view;
 #[cfg(test)]
 mod tests;
 
+pub use view::app_settings::{AppSettingRow, AppSettings, AppSettingsSink, SettingEdit};
 pub use view::overlays::ClipboardWrite;
 pub use view::recorder::ShortcutStore;
+pub use view::terminal_scroll::ScrollSpeed;
 pub use view::{DeckView, Delivery, InputSink, SinkReply};

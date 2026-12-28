@@ -310,7 +310,7 @@ fn viewer_renders_terminal_v1_and_maps_input() {
         event: InputEvent::Press,
     };
     assert!(viewer.handle(&ignored).actions.is_empty());
-    viewer.settings_changed();
+    viewer.settings_changed(&[]);
 }
 
 #[test]

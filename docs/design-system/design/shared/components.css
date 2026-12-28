@@ -283,3 +283,24 @@ kbd.kb-chip.rec { color: var(--acc); border-color: var(--acc); }
 .kb-msg > span:nth-child(2) { flex: 1; min-width: 0; }
 .kb-msg.warn { color: var(--warn); }
 .kb-msg.err { color: var(--err); }
+
+/* App settings page (components.md › Settings row) */
+.st-card {
+  display: flex; flex-direction: column;
+  background: var(--bg1); border: 1px solid var(--line2); border-radius: var(--r-6);
+}
+.st-row {
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 320px;
+  align-items: center; gap: 24px; padding: 12px 12px 12px 16px;
+}
+.st-row + .st-row { border-top: 1px solid var(--line3); }
+.st-row.mod::before { content: ""; position: absolute; left: 0; top: var(--r-6); bottom: var(--r-6); width: 2px; background: var(--mut); }
+.st-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.st-title { font-weight: 600; }
+.st-crumb { color: var(--dim); font-weight: 400; }
+.st-key { align-self: flex-start; border-radius: var(--r-3); user-select: all; cursor: text; }
+.st-key:focus { outline: none; background: var(--accBorder); color: var(--fg); }
+.st-desc { color: var(--mut); }
+.st-ctl, .st-step { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.st-val { min-width: 48px; text-align: center; font-family: var(--mono); font-size: 12px; }
+.st-icon { width: 32px; padding: 0; }

@@ -29,7 +29,8 @@ synchronized update keeps the published screen with its row facts.
 host. It shows the `TerminalView` widget and keeps one viewer's scroll
 position, selection, and history cache. Each call returns [`Outputs`]: intents,
 at most one query, clipboard text, and a notice for the adapter to hand to the
-host.
+host. `settings_changed` takes the host's `SettingsSnapshot` bytes and applies
+the font size (`docs/specs/apps/01-terminal-settings.md`).
 
 | Module of `viewer` | Holds |
 |---|---|

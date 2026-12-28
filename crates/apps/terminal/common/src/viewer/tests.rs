@@ -8,3 +8,4 @@ mod reflow;
 mod routing;
 mod scrolling;
 mod selecting;
+mod settings;

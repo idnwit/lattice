@@ -17,6 +17,7 @@ mod input;
 mod pending;
 mod projects;
 mod sessions;
+mod settings;
 mod start;
 mod tab_names;
 #[cfg(test)]
@@ -61,6 +62,7 @@ const KICK_QUEUE_LEN: usize = 1;
 pub(crate) struct DeckHost<C: ReliableConn> {
     model: DeckModel,
     viewers: ViewerPackages,
+    settings: settings::TerminalSettings,
     io: Box<dyn DeckIo<C>>,
     workers: BTreeMap<WorkerId, WorkerBinding<C>>,
     /// The add-worker attempt in flight.
@@ -115,6 +117,7 @@ where
             shown,
             model,
             viewers,
+            settings: settings::TerminalSettings::embedded()?,
             io,
             workers: bindings,
             adding: None,

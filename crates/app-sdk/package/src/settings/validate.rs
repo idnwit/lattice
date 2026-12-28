@@ -134,14 +134,17 @@ fn validate_bounds(setting: &SettingDecl) -> Result<(), PackageError> {
 }
 
 fn validate_setting_default(setting: &SettingDecl) -> Result<(), PackageError> {
-    if setting.default == SettingValue::Unset {
-        return if setting.optional {
-            Ok(())
-        } else {
-            Err(PackageError::InvalidSettingDefault)
-        };
+    if accepts(setting, &setting.default) {
+        Ok(())
+    } else {
+        Err(PackageError::InvalidSettingDefault)
     }
-    let valid = match (&setting.default, setting.ty) {
+}
+
+/// Whether `value` is valid for `setting` (ST-11, ST-34).
+pub(super) fn accepts(setting: &SettingDecl, value: &SettingValue) -> bool {
+    match (value, setting.ty) {
+        (SettingValue::Unset, _) => setting.optional,
         (SettingValue::Bool(_), SettingType::Bool) => true,
         (SettingValue::Int(value), SettingType::Int) => int_in_bounds(*value, setting),
         (SettingValue::Text(value), SettingType::Enum) => setting.values.iter().any(|v| v == value),
@@ -153,11 +156,6 @@ fn validate_setting_default(setting: &SettingDecl) -> Result<(), PackageError> {
         (SettingValue::List(_), SettingType::ListString) => true,
         (SettingValue::Map(_), SettingType::MapStringString) => true,
         _ => false,
-    };
-    if valid {
-        Ok(())
-    } else {
-        Err(PackageError::InvalidSettingDefault)
     }
 }
 

@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 mod args;
+mod data_file;
 #[cfg(test)]
 mod demo_worker;
 mod error;
@@ -10,6 +11,7 @@ mod host;
 mod io;
 mod link;
 mod logging;
+mod settings_file;
 mod shortcuts_file;
 mod startup;
 #[cfg(test)]
@@ -71,9 +73,11 @@ fn run(mut args: Args) -> Result<(), DeckError> {
 
 fn start_deck(args: Args, data_dir: PathBuf) -> Result<(), DeckError> {
     let (shortcuts, store) = shortcuts_file::open(&data_dir);
+    let settings_dir = data_dir.clone();
     let started = startup::start(data_dir, args.bind, args.worker)?;
     let deck = host::DeckHost::new(Box::new(started.io), started.workers, started.selected)
-        .map_err(|error| DeckError::io(format!("deck host: {error}")))?;
+        .map_err(|error| DeckError::io(format!("deck host: {error}")))?
+        .with_settings_file(&settings_dir);
     let window_size = size(px(args.width), px(args.height));
     tracing::info!(
         bind = %args.bind,

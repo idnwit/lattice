@@ -22,11 +22,16 @@ fn lines(x: f32, y: f32) -> ScrollDelta {
     ScrollDelta::Lines(Point { x, y })
 }
 
+fn speed(percent: u32) -> ScrollSpeed {
+    ScrollSpeed::try_new(percent).expect("nonzero speed")
+}
+
 /// A scroll in progress on one terminal.
 #[derive(Default)]
 struct Scroll {
     rest: ScrollRest,
     macos: bool,
+    speed: ScrollSpeed,
 }
 
 impl Scroll {
@@ -37,13 +42,21 @@ impl Scroll {
         }
     }
 
+    fn at(percent: u32, macos: bool) -> Self {
+        Self {
+            macos,
+            speed: speed(percent),
+            ..Self::default()
+        }
+    }
+
     fn phase(&mut self, delta: ScrollDelta, touch_phase: TouchPhase) -> Option<(MouseButton, u32)> {
         let event = ScrollEvent {
             delta,
             touch_phase,
             ..ScrollEvent::default()
         };
-        self.rest.advance(&event, &GRID, self.macos)
+        self.rest.advance(&event, &GRID, self.macos, self.speed)
     }
 
     fn by(&mut self, delta: ScrollDelta) -> Option<(MouseButton, u32)> {
@@ -222,19 +235,74 @@ fn vt_90_zero_and_non_finite_deltas_change_nothing() {
     assert_eq!(scroll.by(pixels(0.0, 1.0)), Some((WheelUp, 1)));
 }
 
+#[test]
+fn vt_97_the_speed_scales_pixels_linux_lines_and_macos_lines() {
+    // Rows after eight equal events, by speed.
+    for (case, delta, macos, want) in [
+        ("pixels", pixels(0.0, 20.0), true, [2, 8, 16, 32]),
+        ("small-pixels", pixels(0.0, -5.0), false, [0, 2, 4, 8]),
+        ("columns", pixels(8.0, 0.0), false, [2, 8, 16, 32]),
+        ("linux-notch", lines(0.0, 3.0), false, [6, 24, 48, 96]),
+        ("macos-slow", lines(0.0, 0.1), true, [6, 24, 48, 96]),
+        ("macos-one", lines(0.0, -1.0), true, [6, 24, 48, 96]),
+        ("macos-two", lines(0.0, 2.0), true, [12, 48, 96, 192]),
+    ] {
+        for (percent, want) in [25, 100, 200, 400].into_iter().zip(want) {
+            let got = Scroll::at(percent, macos).total(delta, 8);
+            assert_eq!(got, want, "case={case}-{percent}");
+        }
+    }
+}
+
+#[test]
+fn vt_97_the_macos_least_line_comes_before_the_speed() {
+    // A tenth of a line counts as one line, so three rows, then a quarter.
+    let mut scroll = Scroll::at(25, true);
+    assert_eq!(scroll.by(lines(0.0, 0.1)), None);
+    assert_eq!(scroll.by(lines(0.0, 0.1)), Some((WheelUp, 1)));
+    assert_eq!(scroll.by(lines(0.0, 0.1)), Some((WheelUp, 1)));
+    assert_eq!(scroll.by(lines(0.0, 0.1)), Some((WheelUp, 1)));
+    assert_eq!(scroll.by(lines(0.0, 0.1)), None);
+}
+
+#[test]
+fn vt_93_the_bound_holds_at_every_speed() {
+    let mut scroll = Scroll::at(400, false);
+    assert_eq!(scroll.by(lines(0.0, 7.0)), Some((WheelUp, GRID.rows)));
+    assert_eq!(scroll.by(pixels(0.0, 4.0)), None);
+}
+
+#[test]
+fn vt_99_a_changed_speed_keeps_the_fraction() {
+    let mut scroll = Scroll::default();
+    assert_eq!(scroll.by(pixels(0.0, 10.0)), None);
+    scroll.speed = speed(200);
+    assert_eq!(scroll.by(pixels(0.0, 5.0)), Some((WheelUp, 1)));
+    scroll.speed = speed(25);
+    assert_eq!(scroll.by(pixels(0.0, 79.0)), None);
+    assert_eq!(scroll.by(pixels(0.0, 1.0)), Some((WheelUp, 1)));
+}
+
+#[test]
+fn a_speed_is_never_zero() {
+    assert_eq!(ScrollSpeed::try_new(0), None);
+    assert_eq!(ScrollSpeed::try_new(100), Some(ScrollSpeed::default()));
+}
+
 proptest! {
     /// Conservation: below the bound, rows sent plus the fraction kept are
     /// the distance put in.
     #[test]
     fn one_direction_loses_no_distance(
-        deltas in proptest::collection::vec(0.01_f32..400.0, 1..200),
+        deltas in proptest::collection::vec(0.01_f32..100.0, 1..200),
+        percent in 25_u32..=400,
         down in any::<bool>(),
         horizontal in any::<bool>(),
     ) {
-        let mut scroll = Scroll::default();
+        let mut scroll = Scroll::at(percent, false);
         let (mut sent, mut input) = (0_u32, 0.0_f64);
         for delta in deltas {
-            input += f64::from(delta);
+            input += f64::from(delta) * f64::from(percent) / 100.0;
             let delta = if down { -delta } else { delta };
             let delta = if horizontal { pixels(delta, 0.0) } else { pixels(0.0, delta) };
             if let Some((button, count)) = scroll.by(delta) {

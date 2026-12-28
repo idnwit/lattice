@@ -47,11 +47,12 @@ CellRange { start_row: u32, start_col: u32, end_row: u32, end_col: u32 }
 - VT-78: When a drag ends without a release, the host sends one `release` at the last reported cell to the drag's own node and worker.
 - VT-79: A drag ends that way on losing node focus, window activation, its release, or its shown node.
 - VT-81: A pointer with a button down that no drag owns sends no motion.
-- VT-80: VT-71, VT-72, VT-77 to VT-79, VT-81, and VT-83 to VT-94 apply to `terminal` nodes too.
+- VT-80: VT-71, VT-72, VT-77 to VT-79, VT-81, VT-83 to VT-94, and VT-97 to VT-100 apply to `terminal` nodes too.
 
 ## Scroll distance
 
 The host turns native scroll events into wheel events by distance, so the speed follows the device and not its event rate.
+The scroll speed is a percentage that the deck supplies.
 
 | Native delta | Distance |
 |---|---|
@@ -76,6 +77,10 @@ The host turns native scroll events into wheel events by distance, so the speed 
 - VT-92: One scroll event sends at most the number of wheel events in the axis table.
 - VT-93: Whole rows or columns over that bound are dropped and never sent later.
 - VT-94: That bound never exceeds `IE_MAX_PENDING_EVENTS` of [02-input-events-v1.md](02-input-events-v1.md).
+- VT-97: The host multiplies each distance of the delta table by the scroll speed before adding it.
+- VT-98: One scroll speed, `100` percent by default, applies to every node, whatever package renders it.
+- VT-99: A changed scroll speed applies from the next delta and keeps both fractions.
+- VT-100: The scroll speed does not change the repeated wheel events of VT-73.
 
 ## Constants
 

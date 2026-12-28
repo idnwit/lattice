@@ -20,3 +20,12 @@ default = 13
 scope = "user"
 title = "Font size"
 description = "Terminal font size in points."
+
+[settings.scroll_speed]
+type = "int"
+min = 25
+max = 400
+default = 100
+scope = "user"
+title = "Scroll speed"
+description = "Scroll distance in percent. 100 is the normal speed."

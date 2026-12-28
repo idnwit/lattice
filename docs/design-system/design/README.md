@@ -21,6 +21,6 @@ Per [`.rules/design-change.md`](../../../.rules/design-change.md), UI/UX changes
 | [add-worker.html](pages/add-worker.html) | Empty state + Add worker dialog: the command for the worker, then the pair info field with `Connect` (`bg/1`, `scrim` backdrop) |
 | [add-worker-states.html](pages/add-worker-states.html) | Add worker dialog states: opened with the command and the pair info field, connecting with the seconds left, failed (`specs/ui/09-add-worker.md`) |
 | [app-picker.html](pages/app-picker.html) | Open app picker (`↑↓` / `Enter` / `Esc`) and Tab / Session utility context menus |
-| [settings.html](pages/settings.html) | Deck Settings tab (`⌘,` / rail `⚙`), deck-only tree (`Appearance`, `Keyboard`, `Apps ▾`), editable Keyboard page (idle, changed, recording, warning, refused, not saved; IN-24), `no-content` empty state |
+| [settings.html](pages/settings.html) | Deck Settings tab (`⌘,` / rail `⚙`), deck-only tree (`Appearance`, `Keyboard`, `Apps ▾`), editable Keyboard page (idle, changed, recording, warning, refused, not saved; IN-24), editable Terminal page (default, modified, at a bound, not saved), `no-content` empty state |
 | [worker-settings.html](pages/worker-settings.html) | Per-worker Settings view (opened from bottom of Worker panel), read-only worker card + `no-content` empty state |
 | [worker-stats.html](pages/worker-stats.html) | Worker stats widget states: collapsed, near full, no reading, expanded disk list, collapsed-rail tile |

@@ -33,7 +33,7 @@ flowchart LR
 5. Schema/ABI v1 passes zero init param bytes per WA-17 of [../app_sdk/15-wasm-runtime-wit.md](../app_sdk/15-wasm-runtime-wit.md), so v1 starts at project root and 80 × 24.
 6. Explicit `cwd` parameter syntax and empty-value semantics follow [../app_sdk/03-process.md](../app_sdk/03-process.md).
 7. The terminal emulator is runner-private memory and never enters synchronized state.
-8. The app declares its required `[[spawn]]`, `[settings.font_size]`, and `queries` sections in the package manifest.
+8. The app declares its required `[[spawn]]`, `[settings.*]`, and `queries` sections in the package manifest.
 
 ## State tree
 The instance state stream is `/instances/<iid>/state` with `hello.schema_version` 1 per [../app_sdk/11-instance-directory.md](../app_sdk/11-instance-directory.md) and [../core/04-sync-state.md](../core/04-sync-state.md).
@@ -113,8 +113,7 @@ Input intents are semantic, and the runner encodes them into PTY bytes using cur
 
 ## Settings
 
-1. One key: `dev.lattice.terminal.font_size`, int, 8–32, default 13, per [../app_sdk/07-settings.md](../app_sdk/07-settings.md).
-2. No override writer exists yet, so the viewer supplies schema default 13 as the `font_size` property of its view widget of [../app_sdk/01-view-tree-terminal-view.md](../app_sdk/01-view-tree-terminal-view.md).
+The settings and what applies them: [01-terminal-settings.md](01-terminal-settings.md).
 
 ## Open questions
 - None in version 1.

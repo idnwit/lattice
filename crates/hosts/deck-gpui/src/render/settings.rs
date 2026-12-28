@@ -8,6 +8,7 @@ use lattice_deck_model::WorkerRailEntry;
 
 use crate::describe::glyph::link_glyph;
 use crate::render::Ui;
+use crate::render::app_settings::app_settings_pane;
 use crate::render::keyboard_settings::keyboard_settings_pane;
 use crate::render::pane::empty_state;
 use crate::render::style::{
@@ -192,10 +193,11 @@ fn deck_content_pane(ui: &mut Ui) -> Div {
                 .into_any_element()
         }
         SettingsSection::Keyboard => keyboard_settings_pane(ui).into_any_element(),
-        SettingsSection::AppsTerminal => {
+        SettingsSection::AppsTerminal if ui.app_settings.page.rows().is_empty() => {
             no_content_state("Terminal settings are not yet configurable on the deck.")
                 .into_any_element()
         }
+        SettingsSection::AppsTerminal => app_settings_pane("Terminal", ui).into_any_element(),
     };
     div()
         .flex()

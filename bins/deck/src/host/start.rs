@@ -9,7 +9,7 @@ use std::thread;
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, Context, Entity};
-use lattice_deck_gpui::{DeckView, InputSink, SinkReply};
+use lattice_deck_gpui::{AppSettingsSink, DeckView, InputSink, SinkReply};
 use lattice_deck_session::DeckTask;
 use lattice_reliable_contract::ReliableConn;
 use tokio::sync::{mpsc, oneshot};
@@ -129,5 +129,9 @@ where
             frame: Some(frame),
         }
     });
-    DeckView::new(frame, sink)
+    let settings = host.read(cx).settings_page();
+    let edited = host.clone();
+    let settings_sink: AppSettingsSink =
+        Rc::new(move |key, edit, cx| edited.update(cx, |host, _| host.edit_setting(key, edit)));
+    DeckView::new(frame, sink).with_app_settings(settings, settings_sink)
 }

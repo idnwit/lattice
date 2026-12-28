@@ -1,5 +1,7 @@
 //! Scroll distance of one terminal: native scroll deltas to whole rows and
-//! columns (VT-83 to VT-94).
+//! columns (VT-83 to VT-94, VT-97 to VT-100).
+
+use std::num::NonZeroU32;
 
 use gpui::{ScrollDelta, ScrollEvent, TouchPhase};
 use lattice_input_events::{IE_MAX_PENDING_EVENTS, MouseButton};
@@ -18,6 +20,30 @@ const _: () = assert!(
     MAX_TERMINAL_ROWS as usize <= IE_MAX_PENDING_EVENTS
         && MAX_TERMINAL_COLS as usize <= IE_MAX_PENDING_EVENTS
 );
+
+/// How far a scroll moves, in percent of the device's own distance (VT-97).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScrollSpeed(NonZeroU32);
+
+impl ScrollSpeed {
+    /// The normal speed.
+    pub const NORMAL: Self = Self(NonZeroU32::MIN.saturating_add(99));
+
+    /// A speed of `percent`; none for zero, which would never scroll.
+    pub fn try_new(percent: u32) -> Option<Self> {
+        NonZeroU32::new(percent).map(Self)
+    }
+
+    fn factor(self) -> f64 {
+        f64::from(self.0.get()) / 100.0
+    }
+}
+
+impl Default for ScrollSpeed {
+    fn default() -> Self {
+        Self::NORMAL
+    }
+}
 
 /// Signed fractions of a row and of a column not yet sent.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -40,6 +66,7 @@ impl ScrollRest {
         event: &ScrollEvent,
         grid: &CellGrid,
         macos: bool,
+        speed: ScrollSpeed,
     ) -> Option<(MouseButton, u32)> {
         if event.touch_phase == TouchPhase::Started {
             *self = Self::default();
@@ -60,6 +87,7 @@ impl ScrollRest {
                 MouseButton::WheelRight,
             ),
         };
+        let distance = distance * speed.factor();
         // VT-88: a reversal starts over.
         let kept = if *rest * distance < 0.0 { 0.0 } else { *rest };
         let total = (kept + distance).abs();

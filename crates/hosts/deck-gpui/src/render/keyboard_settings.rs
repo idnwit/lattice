@@ -29,7 +29,8 @@ pub(crate) const MESSAGE_SELECTOR: &str = "chrome:shortcut-message";
 /// Selector of the failed-write line.
 pub(crate) const NOT_SAVED_SELECTOR: &str = "chrome:shortcut-not-saved";
 
-const NOT_SAVED: &str = "Not saved. The change lasts until the deck closes.";
+/// Line above the rows of a settings page after a failed write (SC-24).
+pub(crate) const NOT_SAVED: &str = "Not saved. The change lasts until the deck closes.";
 
 /// Selector of the scrolling page.
 const PAGE_SELECTOR: &str = "chrome:shortcut-page";
@@ -219,7 +220,7 @@ fn cancel_button(ui: &mut Ui) -> Stateful<Div> {
 }
 
 /// A state line: glyph shape and text in the glyph's hue, then its buttons.
-fn message(selector: &'static str, mark: Glyph, text: String) -> Div {
+pub(crate) fn message(selector: &'static str, mark: Glyph, text: String) -> Div {
     let hue = mark.hue;
     debug_assert!(hue == state::ERROR || hue == state::WAITING);
     let line = div()
@@ -257,7 +258,7 @@ fn chip(text: &str, active: bool) -> Div {
 }
 
 /// Visible content that also reaches the accessibility tree as `aria`.
-fn readable(selector: String, aria: String, content: Div) -> Stateful<Div> {
+pub(crate) fn readable(selector: String, aria: String, content: Div) -> Stateful<Div> {
     div()
         .id(element_id(selector.clone()))
         .debug_selector(move || selector.clone())

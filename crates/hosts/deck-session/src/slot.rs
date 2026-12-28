@@ -3,6 +3,7 @@
 use std::pin::Pin;
 use std::task::{Context, Poll, Waker};
 
+use lattice_app_package::PackageId;
 use lattice_deck_bridge::{DeckBridge, RenderOutcome, StateRefresh};
 use lattice_deck_model::{DeckModel, WorkerId};
 use lattice_view_tree::{ViewTree, encode_tree};
@@ -14,7 +15,7 @@ use tokio::sync::oneshot;
 
 use crate::link::LinkSlot;
 use crate::queue::IntentQueue;
-use crate::viewers::AppSchema;
+use crate::viewers::{AppSchema, ViewerPackages};
 
 /// Consecutive fresh state subscriptions without reaching `Live` (WH-31:
 /// resubscription timing is deck policy).
@@ -25,6 +26,8 @@ const MAX_RESUBSCRIBES: u32 = 3;
 /// Dropping the slot drops the bridge, the `/instances/<iid>/state` link, and
 /// every unwritten intent (WS-47, WH-50).
 pub(crate) struct InstanceSlot {
+    /// Package of the attached viewer, whose settings it gets (ST-47).
+    package: PackageId,
     pub(crate) bridge: DeckBridge,
     pub(crate) link: LinkSlot,
     pub(crate) queue: IntentQueue,
@@ -92,8 +95,14 @@ impl QueryInFlight {
 }
 
 impl InstanceSlot {
-    pub(crate) fn new(schema: AppSchema, bridge: DeckBridge, link: LinkSlot) -> Self {
+    pub(crate) fn new(
+        package: PackageId,
+        schema: AppSchema,
+        bridge: DeckBridge,
+        link: LinkSlot,
+    ) -> Self {
         Self {
+            package,
             bridge,
             link,
             queue: IntentQueue::default(),
@@ -103,6 +112,16 @@ impl InstanceSlot {
             unavailable_shown: false,
             env: None,
             query: None,
+        }
+    }
+
+    /// Hands the viewer its resolved settings; equal ones change nothing
+    /// (ST-39, ST-41).
+    pub(crate) fn apply_settings(&mut self, viewers: &ViewerPackages) {
+        if let Some(snapshot) = viewers.settings_snapshot(&self.package) {
+            // A viewer that fails on its settings is retired by the bridge,
+            // and the next render shows the placeholder (WR-49).
+            drop(self.bridge.replace_settings_snapshot(snapshot));
         }
     }
 
