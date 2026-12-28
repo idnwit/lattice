@@ -70,6 +70,7 @@ The first matching row decides.
 | `select_worker` without a digit | `Press the modifiers with a digit from 1 to 9.` |
 
 - SC-23: Pane focus chords of [02-input.md](02-input.md) are not editable, and binding one is refused as held by `Move pane focus`.
+- SC-29: On macOS a chord of the menu bar (`⌘Q`, `⌘M`, and `⌃⌘F`) is refused as held by `the menu bar`.
 - SC-10: A chord is sent to programs when it holds no Super or Command, is not a default of this file, and is not reserved by SC-25.
 - SC-25: On Linux and Windows the deck keeps `Ctrl+Shift+K/D/W` and `Ctrl+Alt+Shift+D/T/Enter` while no action holds them, per IN-9 and IN-3.
 - SC-11: The warning reads `Programs in the terminal stop receiving <chord>.`

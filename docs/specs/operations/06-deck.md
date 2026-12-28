@@ -36,6 +36,7 @@ Abstract: `lattice-deck` is the deck binary of [../core/06-system-model.md](../c
 - DK-11: A failure to open the main window after startup is `deck.window` and exits nonzero.
 - DK-25: A failure to open any other window logs `deck.window` and never stops the deck.
 - DK-26: Closing the main window quits the deck with every other window, and closing another window never does.
+- DK-27: On macOS the deck has a menu bar with `Quit Lattice` (`⌘Q`), `Minimize` (`⌘M`), and `Toggle Full Screen` (`⌃⌘F`), which gives a way out of full screen.
 - DK-12: Quitting the deck shuts the node down, logs `deck stopping` and `deck stopped`, and flushes the log before exiting zero.
 - DK-13: A node shutdown failure logs and writes `deck.io: <message>` to stderr without changing the quit exit status.
 - DK-14: A log write failure after start follows LG-13 and never stops the deck.

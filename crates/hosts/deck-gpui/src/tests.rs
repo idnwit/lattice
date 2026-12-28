@@ -25,6 +25,7 @@ mod app_settings;
 mod cell_shapes;
 mod detached;
 mod ime;
+mod menus;
 mod projects;
 mod shortcuts;
 mod terminal;

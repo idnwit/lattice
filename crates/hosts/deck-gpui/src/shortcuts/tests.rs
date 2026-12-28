@@ -129,6 +129,17 @@ fn conflict_table_first_match_decides() {
 }
 
 #[test]
+fn menu_bar_chords_are_held_on_macos_only_sc_29() {
+    let defaults = Shortcuts::default();
+    for text in ["super+q", "super+m", "ctrl+super+f"] {
+        let on = |platform| defaults.check(Action::NewTab, chord(text), platform);
+        let held = Verdict::Refused(Refusal::Held("the menu bar"));
+        assert_eq!(on(MAC), held, "{text}");
+        assert_eq!(on(LINUX), Verdict::Saved, "{text}");
+    }
+}
+
+#[test]
 fn a_default_of_another_action_is_saved_without_warning_sc_10() {
     let mut shortcuts = Shortcuts::default();
     shortcuts.set(Action::ScrollPageUp, chord("ctrl+alt+u"), LINUX);

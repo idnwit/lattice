@@ -90,6 +90,7 @@ fn start_deck(args: Args, data_dir: PathBuf) -> Result<(), DeckError> {
         if let Err(error) = lattice_deck_gpui::fonts::register_fonts(cx.text_system()) {
             tracing::error!(error = %error, "bundled OpenMono Nerd fonts failed to load");
         }
+        lattice_deck_gpui::menus::install(cx);
         let host = host::start(deck, cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(

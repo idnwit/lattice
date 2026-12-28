@@ -5,6 +5,7 @@ mod detached;
 #[cfg(test)]
 mod fixtures;
 pub mod fonts;
+pub mod menus;
 mod render;
 pub mod shortcuts;
 pub mod tokens;
