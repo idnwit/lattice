@@ -157,8 +157,8 @@ impl InstanceRecord {
 /// Device-local focus context of one worker.
 ///
 /// It stores only the focused placement and instance; the focused project is
-/// derived from the current directory record (FC-4), so a rebinding is never
-/// stale.
+/// the selected session's project (FU-20), derived at query time so a session
+/// switch is never stale.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FocusContext {
     placement: Option<String>,

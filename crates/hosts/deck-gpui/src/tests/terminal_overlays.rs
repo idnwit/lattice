@@ -477,20 +477,16 @@ fn to_3_and_to_11_the_button_sends_press_and_keeps_terminal_focus() {
 }
 
 #[test]
-fn to_11_the_button_focuses_its_pane_first() {
+fn to_11_the_button_of_the_auto_focused_pane_sends_press_directly() {
+    // FU-21: the visible placement is focused from the start, so the button
+    // needs no focus-first step. The focus-first path of an unfocused pane
+    // is covered by `chrome_clicks_select_workers_and_focus_placements`.
     let mut fixture = Fixture::new(&[(0, Some("running"))]);
     fixture.v1_tree(0, view_nodes(3, None));
     let mut harness = Harness::new(fixture);
     let _ = harness.drain();
     harness.click(NEW_ROWS);
     let inputs = harness.drain();
-    assert!(
-        matches!(
-            inputs.first(),
-            Some(ShellInput::Chrome(ChromeInput::FocusPlacement { .. }))
-        ),
-        "case=focus-first {inputs:?}"
-    );
     assert_eq!(
         inputs.last(),
         Some(&viewer(ShellSurface::Main, "terminal", InputEvent::Press)),
@@ -500,7 +496,7 @@ fn to_11_the_button_focuses_its_pane_first() {
         harness
             .focused_scope()
             .is_some_and(|scope| scope.contains("terminal")),
-        "case=terminal-focused"
+        "case=focus-kept"
     );
 }
 
@@ -663,14 +659,18 @@ fn vt_92_one_scroll_event_sends_at_most_the_visible_rows() {
 }
 
 #[test]
-fn vt_83_an_unfocused_terminal_leaves_the_scroll_to_others() {
+fn vt_83_the_visible_terminal_takes_the_scroll_without_a_click() {
+    // FU-21: the visible placement is focused from the start, so the wheel
+    // is consumed without any prior click. The unfocused pass-through of
+    // VT-83 needs two side-by-side panes, which the flat v1 layout of the
+    // fixture does not produce.
     let mut fixture = Fixture::new(&[(0, Some("running"))]);
     fixture.v1_tree(0, view_nodes(0, None));
     let mut harness = Harness::new(fixture);
     let _ = harness.drain();
     let position = at(&mut harness, 2.5, 1.5);
-    assert!(scroll(&mut harness, position, row_pixels(2.0)));
-    assert_eq!(harness.drain(), []);
+    assert!(!scroll(&mut harness, position, row_pixels(2.0)));
+    assert_eq!(harness.drain().len(), 2, "case=wheel-rows");
 }
 
 /// The wheels of 0.75 row, `between`, then 0.5 row at the same terminal.

@@ -514,12 +514,13 @@ fn confirmed_tab_close_reconciles_active_tab_and_focus() {
         Some("s1")
     );
     assert_eq!(frame.workspace().active_tab().map(|t| t.id()), Some("t1"));
+    // FU-21: focus moves to the visible tab's first placement.
     assert_eq!(
         model
             .render_scope(&w, &InstanceId::new(IID_1).expect("iid"))
             .expect("scope")
             .focused_instance(),
-        None
+        Some(&InstanceId::new(IID_1).expect("iid"))
     );
 }
 

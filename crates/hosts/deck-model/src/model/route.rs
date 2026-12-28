@@ -147,6 +147,10 @@ impl DeckModel {
             ChromeInput::OpenProjectCreate => self.open_project_create()?,
             ChromeInput::CloseProjectCreate => self.close_project_create(),
             ChromeInput::SubmitProjectCreate(_) => self.gate_project_create_submit()?,
+            // Settings activity is device-local chrome (FR-9) and mutates at
+            // once; the focus context itself is untouched, so leaving
+            // settings restores it (FU-4).
+            ChromeInput::SetSettingsActive { active } => self.settings_active = *active,
             ChromeInput::OpenAppPicker(target) => self.open_app_picker(target.clone())?,
             ChromeInput::CloseAppPicker => self.close_app_picker(),
             ChromeInput::OpenInNewWindow(window) => self.detach(window)?,
@@ -227,7 +231,9 @@ impl DeckModel {
         // that are focus-ineligible, undeclared, or shape-invalid render as
         // absent, so their nodes are absent input targets.
         if input.surface() != ShellSurface::Main {
-            if !worker.eligible(input.instance(), record) || !declares(record, input.surface()) {
+            if !worker.eligible(input.instance(), record, self.settings_active)
+                || !declares(record, input.surface())
+            {
                 return Err(DeckInputError::AbsentTarget);
             }
             if valid_fragment(nodes.clone(), input.surface()).is_none() {

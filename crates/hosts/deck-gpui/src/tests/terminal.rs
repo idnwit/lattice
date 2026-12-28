@@ -58,29 +58,15 @@ fn key(name: KeyName, shift: bool, ctrl: bool, alt: bool, meta: bool) -> InputEv
 fn terminal_widget_renders_focuses_and_emits_resize_before_later_input() {
     let mut harness = Harness::new(terminal_fixture());
     let bounds = terminal_bounds(&mut harness);
-    assert!(
-        harness
-            .focused_scope()
-            .is_none_or(|scope| !scope.contains("terminal"))
-    );
-    harness.click("header:placement-0");
-    harness.cx.run_until_parked();
-    assert_eq!(
-        harness.drain(),
-        [
-            ShellInput::Chrome(ChromeInput::FocusPlacement {
-                placement_id: "placement-0".to_owned()
-            }),
-            expected_resize(bounds),
-        ],
-        "focus change emits resize for the measured cells before later input"
-    );
+    // FU-21: the visible placement is focused from the start, keyboard focus
+    // is already inside the terminal, and the resize precedes any key input.
     assert!(
         harness
             .focused_scope()
             .is_some_and(|scope| scope.contains("terminal")),
-        "focused placement moves keyboard focus to its terminal"
+        "visible placement moves keyboard focus to its terminal"
     );
+    assert_eq!(harness.drain(), [expected_resize(bounds)]);
     harness.cx.simulate_input("a");
     assert_eq!(
         harness.drain(),
@@ -99,26 +85,24 @@ fn terminal_widget_renders_focuses_and_emits_resize_before_later_input() {
 }
 
 #[test]
-fn terminal_click_focuses_placement_and_resizes_before_mouse_press() {
+fn terminal_click_reaches_the_auto_focused_placement() {
     let mut harness = Harness::new(terminal_fixture());
-    let _ = harness.drain();
+    let bounds = terminal_bounds(&mut harness);
+    // FU-21: the visible placement is focused from the start, so its resize
+    // is already delivered before any click.
+    assert_eq!(harness.drain(), [expected_resize(bounds)]);
     let position = cell_position(&mut harness);
     harness
         .cx
         .simulate_mouse_down(position, GpuiMouseButton::Left, Modifiers::none());
-    let bounds = terminal_bounds(&mut harness);
-    let want = [
-        ShellInput::Chrome(ChromeInput::FocusPlacement {
-            placement_id: "placement-0".to_owned(),
-        }),
-        expected_resize(bounds),
-        viewer(
+    assert_eq!(
+        harness.drain(),
+        [viewer(
             ShellSurface::Main,
             "terminal",
             mouse_event(MouseAction::Press, MouseButton::Left, Modifiers::none()),
-        ),
-    ];
-    assert_eq!(harness.drain(), want);
+        )]
+    );
     harness
         .cx
         .simulate_mouse_up(position, GpuiMouseButton::Left, Modifiers::none());

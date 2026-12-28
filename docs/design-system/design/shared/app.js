@@ -77,18 +77,27 @@
   function initPanelToggle() {
     var body = document.querySelector(".d-body");
     if (!body) return;
-    if (new URLSearchParams(location.search).get("collapsed") === "1") {
+    var params = new URLSearchParams(location.search);
+    if (params.get("collapsed") === "1") {
       body.classList.add("collapsed");
+    }
+    if (params.get("tools-collapsed") === "1") {
+      body.classList.add("tools-collapsed");
     }
     document.querySelectorAll("[data-toggle-panel]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         body.classList.toggle("collapsed");
       });
     });
+    document.querySelectorAll("[data-toggle-tools]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        body.classList.toggle("tools-collapsed");
+      });
+    });
     document.addEventListener("keydown", function (e) {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
+      if ((e.metaKey || e.ctrlKey) && e.code === "KeyB") {
         e.preventDefault();
-        body.classList.toggle("collapsed");
+        body.classList.toggle(e.altKey ? "tools-collapsed" : "collapsed");
       }
     });
     document.querySelectorAll("[data-collapse-group]").forEach(function (btn) {

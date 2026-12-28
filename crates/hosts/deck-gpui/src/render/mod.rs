@@ -31,13 +31,13 @@ use gpui::{
     Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use lattice_deck_model::{
-    AppPickerTarget, ChromeInput, LinkMark, PlacementContent, SessionFrame, ShellFrame, ShellInput,
-    ShellSurface, TabFrame, WindowKey, WorkerId,
+    AppPickerTarget, ChromeInput, DestructiveTarget, LinkMark, PlacementContent, SessionFrame,
+    ShellFrame, ShellInput, ShellSurface, TabFrame, WindowKey, WorkerId,
 };
 
 use crate::describe::glyph::{Glyph, GlyphShape, failed_glyph, link_glyph};
 use crate::describe::pane::describe_pane;
-use crate::tokens::{color, focus, layout, radius, row, space, state, typo};
+use crate::tokens::{color, focus, layout, opacity, radius, row, space, state, typo};
 use crate::view::app_settings::AppSettingsState;
 use crate::view::overlays::active_worker;
 use crate::view::recorder::KeyboardState;
@@ -91,6 +91,8 @@ pub(crate) struct Ui<'a, 'c> {
     pub(crate) inputs: &'a mut Inputs,
     /// Whether the worker-scoped sidebar is collapsed (`⌘B`).
     pub(crate) sidebar_collapsed: bool,
+    /// Whether the user hid the tools panel (`⌘⌥B`, FR-38).
+    pub(crate) tools_panel_hidden: bool,
     /// Whether the collapsed rail shows only the active worker (`W ▸`).
     pub(crate) rail_workers_compact: bool,
     /// Whether the collapsed rail shows only the active session (`S ▸`).
@@ -147,7 +149,7 @@ pub(crate) fn shell(frame: &ShellFrame, ui: &mut Ui) -> Stateful<Div> {
             middle.child(projects::worker_panel(frame, layout::PANEL_WORKER, ui))
         })
         .child(shell_center(frame, ui))
-        .when(!tools.is_empty(), |middle| {
+        .when(!tools.is_empty() && !ui.tools_panel_hidden, |middle| {
             middle.child(panel(
                 "Tools",
                 layout::PANEL_TOOLS,
@@ -166,7 +168,7 @@ pub(crate) fn shell(frame: &ShellFrame, ui: &mut Ui) -> Stateful<Div> {
         .relative()
         .bg(color::BG_0);
     with_shell_input(shell, ui)
-        .children(main.then(|| title_bar(frame.title_bar(), ui)))
+        .children(main.then(|| title_bar(!tools.is_empty(), ui)))
         .child(middle)
         .child(status_bar(frame.title_bar(), status, ui))
         .children(add_worker::overlay(frame.add_worker(), ui))
@@ -343,7 +345,40 @@ fn tab_bar(session: &SessionFrame, worker: &WorkerId, ui: &mut Ui) -> Stateful<D
     for tab in session.tabs() {
         bar = bar.child(tab_row(tab, worker, ui));
     }
-    bar.child(tab_add(session, ui))
+    bar = bar.child(tab_add(session, ui));
+    bar.child(div().flex_1())
+        .child(tab_tool_split(
+            "chrome:split-right",
+            "◫",
+            "Split right (not yet available)",
+        ))
+        .child(tab_tool_split(
+            "chrome:split-down",
+            "⬓",
+            "Split down (not yet available)",
+        ))
+}
+
+/// Split actions of the tab strip: later-slice (WS-11), so they render
+/// disabled with an honest accessible label and no chord (IN-25).
+fn tab_tool_split(
+    scope: &'static str,
+    glyph_text: &'static str,
+    aria: &'static str,
+) -> Stateful<Div> {
+    div()
+        .id(element_id(scope))
+        .debug_selector(move || scope.to_owned())
+        .role(Role::Button)
+        .aria_label(aria)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(row::ROW_MD))
+        .rounded(px(radius::R_3))
+        .opacity(opacity::DISABLED_OPACITY)
+        .child(body(glyph_text, color::FG_MUTED))
 }
 
 /// Trailing `+` action: opens the picker for a new tab in `session` (WS-6).
@@ -374,6 +409,36 @@ fn tab_add(session: &SessionFrame, ui: &mut Ui) -> Stateful<Div> {
             let _delivery = view.emit(open.clone(), cx);
         }))
         .child(body("+", color::FG_MUTED))
+}
+
+/// Tab `×` close: the same WS-57 destructive confirmation as the context
+/// menu `Close`, never a direct kill.
+fn tab_close(tab: &TabFrame, ui: &mut Ui) -> Stateful<Div> {
+    let selector = format!("chrome:tab-close:{}", tab.id());
+    let close = ShellInput::Chrome(ChromeInput::OpenDestructiveConfirm(
+        DestructiveTarget::Tab {
+            id: tab.id().to_owned(),
+        },
+    ));
+    div()
+        .id(element_id(selector.clone()))
+        .debug_selector(move || selector)
+        .role(Role::Button)
+        .aria_label(format!("Close tab {}", tab.title()))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(space::SP_4))
+        .rounded(px(radius::R_3))
+        .cursor_pointer()
+        .hover(|style| style.bg(color::BG_4).text_color(color::FG))
+        .on_click(ui.cx.listener(move |view, _: &ClickEvent, _, cx| {
+            // Closing must not select the tab first.
+            cx.stop_propagation();
+            let _delivery = view.emit(close.clone(), cx);
+        }))
+        .child(meta("×"))
 }
 
 /// One tab row: click or keyboard activation selects it (WS-51).
@@ -415,6 +480,7 @@ fn tab_row(tab: &TabFrame, worker: &WorkerId, ui: &mut Ui) -> Stateful<Div> {
             if active { color::FG } else { color::FG_MUTED },
         ))
         .child(meta(format!("▦{pane_count}")))
+        .child(tab_close(tab, ui))
         .when(active, |row| row.child(tab_active_mark(tab.id())))
 }
 

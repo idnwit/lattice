@@ -37,7 +37,7 @@ Core owns the semantics of `connecting`, `up`, `stalled`, and `lost`; this secti
 
 ## Sync indicator
 
-- FB-7: The chrome sync indicator shows exactly one of `sync · up to date`, `sync · syncing`, or `sync · offline`.
+- FB-7: The chrome sync indicator is a status-bar segment of [00-frame.md](00-frame.md) and shows exactly one of `sync · up to date`, `sync · syncing`, or `sync · offline`.
 - FB-8: TBD: which core sync states map to each indicator copy?
 
 ## Input-loss notices

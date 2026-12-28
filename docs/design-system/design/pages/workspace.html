@@ -24,8 +24,7 @@
       <div class="d-brand"><span class="d-brand-mark"></span>lattice</div>
       <span class="meta">/ personal</span>
       <button class="d-pal-btn" type="button" disabled aria-label="Search commands (not yet available)"><span>Run command, jump to session or worker...</span></button>
-      <span class="g g-ok"></span><span class="meta">synced</span>
-      <a class="btn sec" href="add-worker.html">Add worker</a>
+      <button class="btn ghost" type="button" data-toggle-tools title="Toggle tools panel (⌘⌥B)">◨</button>
     </header>
 
     <div class="d-body">
@@ -85,9 +84,6 @@
             <span class="wstat "><svg class="mi" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4c0-3 12-3 12 0s-12 3-12 0v8c0 3 12 3 12 0V4"/></svg><span>36%</span></span>
             <span class="wstats-caret">▸</span>
           </button>
-          <div class="wcard-actions" style="display:flex; gap:6px; margin-top:4px;">
-            <button class="btn sec" style="flex:1">+ Session</button>
-          </div>
         </div>
 
         <div class="sec-head">
@@ -95,18 +91,22 @@
           <button class="btn ghost" style="height:22px; padding:0 6px;">+ Project</button>
         </div>
         <div class="row-item" data-context-target="project">
+          <span class="tree-caret">▾</span>
           <span>demo</span>
           <span class="meta proj-path" style="margin-left:auto;">/src/api</span>
         </div>
-        <div class="row-item on" data-context-target="session">
+        <div class="row-item tree-child on" data-context-target="session">
           <span class="g g-ok"></span>
           <span>api-server</span>
           <span class="row-count">3</span>
         </div>
-        <div class="row-item" data-context-target="session">
+        <div class="row-item tree-child" data-context-target="session">
           <span class="g g-wait"></span>
           <span>refactor-auth</span>
           <span class="row-count">1</span>
+        </div>
+        <div class="row-item tree-child row-add" data-context-target="session">
+          <span>+ Session</span>
         </div>
 
         <div class="panel-footer">
@@ -133,8 +133,8 @@
           </div>
           <a class="tab-add" href="app-picker.html" title="Open app (⌘T)">+</a>
           <div class="tab-tools">
-            <button class="btn ghost" title="Split right">◫</button>
-            <button class="btn ghost" title="Split down">⬓</button>
+            <button class="btn ghost" disabled aria-label="Split right (not yet available)">◫</button>
+            <button class="btn ghost" disabled aria-label="Split down (not yet available)">⬓</button>
           </div>
         </div>
 
@@ -194,6 +194,7 @@ Allow: git push origin feat/relay-fallback [y] yes [a] always [n] no</div>
     <footer class="d-status">
       <span class="g g-ok"></span>
       <span>build-01 · direct · 18ms</span>
+      <span class="meta">sync · up to date</span>
       <span>api-server &gt; tab 1 &gt; pane 1.1</span>
       <div class="right">
         <span>utf-8 · 132×41 · zsh</span>

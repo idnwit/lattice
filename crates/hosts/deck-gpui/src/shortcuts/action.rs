@@ -38,6 +38,8 @@ pub(crate) enum Action {
     OpenInNewWindow,
     /// Show or hide the sidebar.
     ToggleSidebar,
+    /// Show or hide the tools panel.
+    ToggleToolsPanel,
     /// Open or close Deck Settings.
     Settings,
     /// Select worker slot 1 to 9; binds modifiers only (SC-4).
@@ -58,11 +60,12 @@ pub(crate) enum Action {
 
 impl Action {
     /// Every action in page order.
-    pub(crate) const ALL: [Self; 12] = [
+    pub(crate) const ALL: [Self; 13] = [
         Self::NewTab,
         Self::ForceKillTab,
         Self::OpenInNewWindow,
         Self::ToggleSidebar,
+        Self::ToggleToolsPanel,
         Self::Settings,
         Self::SelectWorker,
         Self::Copy,
@@ -80,6 +83,7 @@ impl Action {
             Self::ForceKillTab => "force_kill_tab",
             Self::OpenInNewWindow => "open_in_new_window",
             Self::ToggleSidebar => "toggle_sidebar",
+            Self::ToggleToolsPanel => "toggle_tools_panel",
             Self::Settings => "settings",
             Self::SelectWorker => "select_worker",
             Self::Copy => "copy",
@@ -103,6 +107,7 @@ impl Action {
             Self::ForceKillTab => "Force kill tab",
             Self::OpenInNewWindow => "Open tab in new window",
             Self::ToggleSidebar => "Show or hide sidebar",
+            Self::ToggleToolsPanel => "Show or hide tools panel",
             Self::Settings => "Settings",
             Self::SelectWorker => "Worker 1 to 9",
             Self::Copy => "Copy",
@@ -121,6 +126,7 @@ impl Action {
             | Self::ForceKillTab
             | Self::OpenInNewWindow
             | Self::ToggleSidebar
+            | Self::ToggleToolsPanel
             | Self::Settings
             | Self::SelectWorker => Group::Deck,
             _ => Group::Terminal,
@@ -138,6 +144,8 @@ impl Action {
             Self::OpenInNewWindow if mac => (Mods::CMD_SHIFT, Key::Char('o')),
             Self::OpenInNewWindow => (primary, Key::Char('o')),
             Self::ToggleSidebar => (primary, Key::Char('b')),
+            Self::ToggleToolsPanel if mac => (Mods::CMD_ALT, Key::Char('b')),
+            Self::ToggleToolsPanel => (Mods::CTRL_ALT_SHIFT, Key::Char('b')),
             Self::Settings => (primary, Key::Char(',')),
             Self::SelectWorker => (primary, Key::Digits),
             Self::Copy => (primary, Key::Char('c')),

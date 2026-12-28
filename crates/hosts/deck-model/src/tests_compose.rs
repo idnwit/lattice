@@ -188,49 +188,101 @@ fn extension_items_order_by_app_id_then_instance_id() {
 }
 
 #[test]
-fn focused_project_follows_the_focused_instance_binding() {
-    let placed = |project| record("a.app", "project", Some(project), "running", &[]);
-    let peer = record("b.app", "project", Some(PROJECT_Y), "running", &["tools"]);
-    let mut model = model(vec![(PLACED, placed(PROJECT_X)), (OTHER, peer.clone())]);
-    apply_tools(&mut model, OTHER);
+fn settings_suppresses_and_restores_the_focus_context() {
+    let tools = &["tools"];
+    let mut model = model(vec![
+        (
+            PLACED,
+            record("p.app", "pane", Some(FIXTURE_PROJECT), "running", tools),
+        ),
+        (
+            HIGH,
+            record("g.app", "project", Some(FIXTURE_PROJECT), "running", tools),
+        ),
+        (OTHER, record("w.app", "worker", None, "running", tools)),
+    ]);
+    for instance in [PLACED, HIGH, OTHER] {
+        apply_tools(&mut model, instance);
+    }
     focus_placed(&mut model);
-    assert!(tools_order(&model).is_empty(), "case=other-project");
-    // FC-4: rebinding the focused instance moves the focused project too.
-    ingest(&mut model, vec![(PLACED, placed(PROJECT_Y)), (OTHER, peer)]);
+    let full = [
+        format!("g.app/{HIGH}"),
+        format!("p.app/{PLACED}"),
+        format!("w.app/{OTHER}"),
+    ];
+    assert_eq!(tools_order(&model), full, "case=focused");
+
+    // FU-3: settings suppresses the focus context; worker fragments remain.
+    model
+        .route_input(ShellInput::Chrome(ChromeInput::SetSettingsActive {
+            active: true,
+        }))
+        .expect("settings routing is valid");
     assert_eq!(
         tools_order(&model),
-        [format!("b.app/{OTHER}")],
-        "case=same-project"
+        [format!("w.app/{OTHER}")],
+        "case=settings-active"
     );
+    // The suppressed context is absent from the render environment too.
+    let scope = model
+        .render_scope(&worker(), &iid(OTHER))
+        .expect("known instance");
+    assert_eq!(scope.focused_instance(), None, "case=env-instance");
+    assert_eq!(scope.focused_project(), None, "case=env-project");
+
+    // FU-4: leaving settings restores the previous composition.
+    model
+        .route_input(ShellInput::Chrome(ChromeInput::SetSettingsActive {
+            active: false,
+        }))
+        .expect("settings routing is valid");
+    assert_eq!(tools_order(&model), full, "case=settings-closed");
+}
+
+#[test]
+fn project_focus_is_the_selected_session_project() {
+    let peer_x = record(
+        "x.app",
+        "project",
+        Some(FIXTURE_PROJECT),
+        "running",
+        &["tools"],
+    );
+    let peer_y = record("y.app", "project", Some(PROJECT_Y), "running", &["tools"]);
+    let mut model = model(vec![(OTHER, peer_x), (HIGH, peer_y)]);
+    apply_tools(&mut model, OTHER);
+    apply_tools(&mut model, HIGH);
+    // FU-20: the selected session supplies project focus all by itself, so
+    // the matching project fragment shows with no instance ever focused,
+    // and a fragment of another project never does.
+    assert_eq!(tools_order(&model), [format!("x.app/{OTHER}")]);
 }
 
 #[test]
 fn render_scope_names_the_own_binding_and_the_focus_context() {
-    let placed = record("a.app", "project", Some(PROJECT_X), "running", &[]);
+    let placed = record("a.app", "project", Some(FIXTURE_PROJECT), "running", &[]);
     let peer = record("b.app", "worker", None, "running", &["tools"]);
-    let mut model = model(vec![(PLACED, placed), (OTHER, peer)]);
+    let model = model(vec![(PLACED, placed), (OTHER, peer)]);
     let scope = |model: &DeckModel, at| model.render_scope(&worker(), &iid(at));
-    let unfocused = scope(&model, PLACED).expect("known instance");
-    assert_eq!(unfocused.project(), Some(&iid(PROJECT_X)), "case=own");
-    assert_eq!(unfocused.focused_instance(), None, "case=no-focus");
-    assert_eq!(unfocused.focused_project(), None, "case=no-focus-project");
-    focus_placed(&mut model);
-    // FC-2: one focus context per worker, the same for every instance.
+    // FU-20/FC-2: one focus context per worker, the same for every instance;
+    // the visible tab supplies it before any click (FU-21).
     let other = scope(&model, OTHER).expect("known instance");
     assert_eq!(other.project(), None, "case=unbound");
     assert_eq!(other.focused_instance(), Some(&iid(PLACED)), "case=focus");
     assert_eq!(
         other.focused_project(),
-        Some(&iid(PROJECT_X)),
+        Some(&iid(FIXTURE_PROJECT)),
         "case=project"
     );
+    let own = scope(&model, PLACED).expect("known instance");
+    assert_eq!(own.project(), Some(&iid(FIXTURE_PROJECT)), "case=own");
     assert_eq!(scope(&model, LOW), None, "case=unknown-instance");
 }
 
 /// WN-22, FU-16: a detached window has a pane focus but gives no context.
 #[test]
 fn only_the_main_window_produces_focus_context() {
-    let placed = record("a.app", "project", Some(PROJECT_X), "running", &[]);
+    let placed = record("a.app", "project", Some(FIXTURE_PROJECT), "running", &[]);
     let mut model = model(vec![(PLACED, placed)]);
     let own = WindowKey::Tab {
         worker: worker(),
@@ -240,16 +292,16 @@ fn only_the_main_window_produces_focus_context() {
     model
         .route_input(ShellInput::Chrome(open))
         .expect("detaches");
+    let before = model.render_scope(&worker(), &iid(PLACED));
     let focus = ChromeInput::FocusPlacement {
         placement_id: "p-placed".to_owned(),
     };
     model.route_chrome_in(&own, focus).expect("focuses");
     let focused = model.focused_placement(&own, &worker(), &iid(PLACED));
     assert_eq!(focused, Some("p-placed"), "case=own focus");
-    let scope = model.render_scope(&worker(), &iid(PLACED));
-    let scope = scope.expect("known instance");
-    assert_eq!(scope.focused_instance(), None);
-    assert_eq!(scope.focused_project(), None);
+    // The detached window's focus never enters the composition context: the
+    // render scope is exactly what the main window produced before.
+    assert_eq!(model.render_scope(&worker(), &iid(PLACED)), before);
 }
 
 #[test]

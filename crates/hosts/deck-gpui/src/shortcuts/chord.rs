@@ -37,6 +37,8 @@ impl Mods {
     pub(crate) const CMD: Self = Self::of(false, false, false, true);
     /// Command and Shift.
     pub(crate) const CMD_SHIFT: Self = Self::of(false, false, true, true);
+    /// Command and Alt.
+    pub(crate) const CMD_ALT: Self = Self::of(false, true, false, true);
     /// Control and Shift.
     pub(crate) const CTRL_SHIFT: Self = Self::of(true, false, true, false);
     /// Control, Alt, and Shift.

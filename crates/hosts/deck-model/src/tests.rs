@@ -700,29 +700,44 @@ fn non_live_or_missing_instance_records_refuse_viewer_input() {
 
 #[test]
 fn focus_ineligible_extension_input_is_absent() {
-    let directory = Node::Map(BTreeMap::from([(
-        IID.to_owned(),
-        record("running", "pane", &["tools"]),
-    )]));
+    let directory = Node::Map(
+        [
+            (IID.to_owned(), record("running", "pane", &["tools"])),
+            (IID_FAILED.to_owned(), record("running", "pane", &["tools"])),
+        ]
+        .into_iter()
+        .collect::<BTreeMap<_, _>>(),
+    );
     let mut model = model_with_directory(directory);
     apply_tree(&mut model, IID, &ext_tree());
+    apply_tree(&mut model, IID_FAILED, &ext_tree());
 
-    // A pane-mode instance without focus is ineligible: nothing renders.
-    assert_eq!(
-        model.route_input(press(IID, ShellSurface::Tools, "tool-btn")),
-        Err(DeckInputError::AbsentTarget)
-    );
-    assert!(model.shell_frame().tools_panel().is_empty());
-
-    // Focusing the instance placement makes the same input routable.
-    let routed = model.route_input(ShellInput::Chrome(ChromeInput::FocusPlacement {
-        placement_id: "p-live".to_owned(),
-    }));
-    assert!(routed.is_ok());
+    // FU-21: the visible tab's first placement holds instance focus from the
+    // start, so its fragment input routes without any click.
     assert!(matches!(
         model.route_input(press(IID, ShellSurface::Tools, "tool-btn")),
         Ok(crate::InputRoute::Viewer { .. })
     ));
+    // A pane-mode instance whose placement is not focused is ineligible.
+    assert_eq!(
+        model.route_input(press(IID_FAILED, ShellSurface::Tools, "tool-btn")),
+        Err(DeckInputError::AbsentTarget)
+    );
+
+    // Focusing its placement makes the same input routable, and the
+    // previously focused fragment leaves the input surface.
+    let routed = model.route_input(ShellInput::Chrome(ChromeInput::FocusPlacement {
+        placement_id: "p-failed".to_owned(),
+    }));
+    assert!(routed.is_ok());
+    assert!(matches!(
+        model.route_input(press(IID_FAILED, ShellSurface::Tools, "tool-btn")),
+        Ok(crate::InputRoute::Viewer { .. })
+    ));
+    assert_eq!(
+        model.route_input(press(IID, ShellSurface::Tools, "tool-btn")),
+        Err(DeckInputError::AbsentTarget)
+    );
 }
 
 #[test]
@@ -1100,7 +1115,13 @@ fn incompatible_tree_replaces_ready_content_with_the_placeholder() {
 #[test]
 fn exactly_the_focused_placement_carries_the_focus_flag() {
     let mut model = model();
-    assert!(placements(&model).iter().all(|p| !p.focused()));
+    // FU-21: the visible tab's first placement carries the flag from the start.
+    let focused: Vec<_> = placements(&model)
+        .iter()
+        .filter(|p| p.focused())
+        .map(|p| p.id().to_owned())
+        .collect();
+    assert_eq!(focused, ["p-live"]);
     focus(&mut model, "p-failed");
     let focused: Vec<_> = placements(&model)
         .iter()

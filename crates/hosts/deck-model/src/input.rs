@@ -26,6 +26,12 @@ pub enum ChromeInput {
         /// Worker-allocated placement id.
         placement_id: String,
     },
+    /// Suppress or restore the focus context of every worker while settings
+    /// is active (FU-3, FU-4). Device-local chrome (FR-9).
+    SetSettingsActive {
+        /// Whether settings is active.
+        active: bool,
+    },
     /// Dismiss the not-delivered notice of one instance (FB-13).
     DismissNotice {
         /// Instance whose notice is dismissed.
