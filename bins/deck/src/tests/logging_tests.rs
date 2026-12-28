@@ -198,7 +198,7 @@ where
 {
     app.update(|cx| {
         let (delivery, _) = host.update(cx, |host, cx| {
-            host.input(ShellInput::Chrome(ChromeInput::OpenAddWorker), cx)
+            host.main_input(ShellInput::Chrome(ChromeInput::OpenAddWorker), cx)
         });
         assert_eq!(delivery, Delivery::Accepted, "case=open-dialog");
     });
@@ -215,7 +215,7 @@ where
 {
     app.update(|cx| {
         host.update(cx, |host, cx| {
-            host.input(
+            host.main_input(
                 ShellInput::Chrome(ChromeInput::SubmitAddWorkerPayload {
                     payload: payload.to_owned(),
                 }),
@@ -231,7 +231,7 @@ where
     C::Send: 'static,
 {
     app.run_until_parked();
-    app.update(|cx| host.read_with(cx, |host, _| host.shown().clone()))
+    app.update(|cx| host.read_with(cx, |host, _| host.shown()))
 }
 
 fn wait_host<C>(
@@ -456,6 +456,16 @@ fn check_quit_events(log: &LogCapture) {
     assert_eq!(stopping["level"], "INFO", "case=stopping-level");
 }
 
+fn check_window_failure_events(log: &LogCapture) {
+    let ((), events, _) =
+        log.capture(super::windows::content_comes_back_when_its_window_cannot_open);
+    let failed = find(&events, "detached window did not open");
+    assert_eq!(failed["level"], "ERROR", "case=window-level");
+    assert_eq!(failed["fields"]["code"], "deck.window", "case=window-code");
+    let detail = failed["fields"]["detail"].as_str().expect("detail");
+    assert!(detail.contains("no display"), "case=window-detail {detail}");
+}
+
 /// Secret project id/name/folder markers used to prove DK-24 redaction.
 const SECRET_PROJECT: &str = "deadbeefdeadbeefdeadbeefdeadbeef";
 
@@ -500,7 +510,7 @@ fn check_session_create_case(log: &LogCapture, case: &str, plan: Plan, message: 
     let (_, events, bytes) = log.capture(|| {
         let (delivery, _) = app.update(|cx| {
             host.update(cx, |host, cx| {
-                host.input(
+                host.main_input(
                     ShellInput::Chrome(ChromeInput::SubmitSessionCreate {
                         worker: worker.clone(),
                         project: SECRET_PROJECT.to_owned(),
@@ -613,7 +623,7 @@ fn check_app_picker_events(log: &LogCapture) {
     let (_, events, bytes) = log.capture(|| {
         let (delivery, _) = app.update(|cx| {
             host.update(cx, |host, cx| {
-                host.input(
+                host.main_input(
                     ShellInput::Chrome(ChromeInput::OpenAppPicker(AppPickerTarget::existing_tab(
                         SECRET_TAB,
                     ))),
@@ -624,7 +634,7 @@ fn check_app_picker_events(log: &LogCapture) {
         assert_eq!(delivery, Delivery::Accepted, "case=picker-open");
         let (delivery, _) = app.update(|cx| {
             host.update(cx, |host, cx| {
-                host.input(
+                host.main_input(
                     ShellInput::Chrome(ChromeInput::SubmitAppPickerEntry {
                         app: SECRET_APP.to_owned(),
                     }),
@@ -693,6 +703,7 @@ fn deck_logging_events_codes_and_redaction() {
         check_worker_connection_events(&log);
         check_dial_failure_events(&log);
         check_quit_events(&log);
+        check_window_failure_events(&log);
         check_session_create_events(&log);
         check_app_picker_events(&log);
         check_no_payload_or_state_values(&log);

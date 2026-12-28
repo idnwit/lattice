@@ -24,7 +24,7 @@ The project and session tree that sessions are created from lives in `07-project
 - WS-8: Choosing an entry sends the create or attach intent of its instance mode, and the tab or pane appears only when confirmed.
 - WS-9: A pane with no content shows the empty state and an `Open in this pane` action that opens the app picker for that tab.
 - WS-10: Closing an empty pane needs no confirmation.
-- WS-50: The workspace renders the selected session of [07-projects.md](07-projects.md) and only its active tab.
+- WS-50: The workspace renders the selected session of [07-projects.md](07-projects.md) and only its active tab, except content shown in a window of [14-windows.md](14-windows.md).
 - WS-51: Activating a tab row selects that tab as device-local chrome.
 - WS-52: A selected session with no active tab shows a workspace empty state without a tab bar.
 - WS-53: A selected session with no active tab shows an `Open app` action that opens the app picker for a new tab in that session.
@@ -63,17 +63,17 @@ Reattach runs when a worker link comes up, including reconnects. The user sees t
 
 ## Tab context menu
 
-- WS-55: A tab row exposes a context menu with `Rename`, `Close`, and destructive `Force kill` last after a separator.
+- WS-55: A tab row exposes a context menu with `Rename`, `Open in new window`, `Close`, and destructive `Force kill` last after a separator.
 - WS-56: Tab `Rename` opens the device-local rename prompt of [07-projects-actions.md](07-projects-actions.md) targeting `workspace.tab.rename`.
 - WS-57: Tab `Close` opens the destructive confirmation dialog of [07-projects-actions.md](07-projects-actions.md) targeting `workspace.tab.close`.
 - WS-58: Prompt and confirmation submission, cancellation, inline error retention, and close behavior follow [07-projects-actions.md](07-projects-actions.md).
 
 ## Focus model
 
-- WS-27: Exactly one pane per workspace holds focus and receives input.
+- WS-27: At most one pane per window holds focus, and the focused pane of the active window receives input.
 - WS-28: Focus moves between panes of the active tab and never crosses tabs implicitly.
 - WS-29: The focused pane carries a visible focus treatment distinct from selection.
-- WS-30: Focus, scroll position, and active tab are device-local and survive reattach.
+- WS-30: Focus, scroll position, and active tab are device-local, kept per window, and survive reattach.
 - WS-31: Focus switches to the newly created pane only when the user created it deliberately.
 
 ## Disconnected and stale content

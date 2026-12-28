@@ -9,8 +9,8 @@ Abstract: this child of [07-projects.md](07-projects.md) defines the context-men
 
 - PSA-1: A known project row exposes a context menu with `Rename` and destructive `Delete` last after a separator.
 - PSA-2: Synthetic rows of absent project records expose no context-menu actions.
-- PSA-3: A session row exposes a context menu with `Rename` and destructive `Kill session` last after a separator.
-- PSA-18: A tab row exposes a context menu with `Rename`, `Close`, and destructive `Force kill` last after a separator.
+- PSA-3: A session row exposes a context menu with `Rename`, `Open in new window` of [14-windows.md](14-windows.md), and destructive `Kill session` last after a separator.
+- PSA-18: A tab row exposes a context menu with `Rename`, `Open in new window`, `Close`, and destructive `Force kill` last after a separator.
 - PSA-20: While a tab context menu is open, the `force_kill_tab` chord targets that tab, not the active tab.
 - PSA-4: On mobile, row context-menu items open in a bottom sheet with destructive actions styled as danger rows last.
 

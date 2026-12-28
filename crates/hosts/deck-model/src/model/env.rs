@@ -10,7 +10,7 @@ use crate::types::{InstanceMode, InstanceRecord, RenderScope, WorkerId};
 impl WorkerModel {
     /// Project binding of the focused instance, from its current record (FC-4).
     fn focused_project(&self) -> Option<&InstanceId> {
-        let instance = self.focus.instance()?;
+        let instance = self.selection.focus.instance()?;
         self.directory.get(instance)?.project()
     }
 
@@ -19,7 +19,7 @@ impl WorkerModel {
         eligible(
             instance,
             record,
-            self.focus.instance(),
+            self.selection.focus.instance(),
             self.focused_project(),
         )
     }
@@ -43,7 +43,7 @@ impl DeckModel {
         let record = worker.directory.get(instance)?;
         Some(RenderScope::new(
             record.project().cloned(),
-            worker.focus.instance().cloned(),
+            worker.selection.focus.instance().cloned(),
             worker.focused_project().cloned(),
         ))
     }

@@ -35,6 +35,10 @@
         menu.querySelectorAll("[data-tab-only]").forEach(function (item) {
           item.style.display = isTab ? "" : "none";
         });
+        var isProject = el.getAttribute("data-context-target") === "project";
+        menu.querySelectorAll("[data-window-only]").forEach(function (item) {
+          item.style.display = isProject ? "none" : "";
+        });
         menu.style.display = "flex";
         menu.style.left = Math.min(e.clientX, window.innerWidth - 220) + "px";
         menu.style.top = Math.min(e.clientY, window.innerHeight - 160) + "px";

@@ -77,7 +77,8 @@ where
             self.refuse_picker(&worker, missing_target_code(&target));
             return Delivery::Refused;
         };
-        let Some(create_target) = build_target(&target, || self.new_tab_title(&target)) else {
+        let Some(create_target) = build_target(&target, || self.new_tab_title(&worker, &target))
+        else {
             self.refuse_picker(&worker, missing_target_code(&target));
             return Delivery::Refused;
         };
@@ -109,14 +110,9 @@ where
     }
 
     /// A random title unused by the tabs of the target session (AP-34, AP-35).
-    fn new_tab_title(&self, target: &AppPickerTarget) -> String {
-        let frame = self.model.shell_frame();
-        let sessions = frame.workspace().sessions().iter();
-        let taken: Vec<&str> = sessions
-            .filter(|session| Some(session.id()) == target.session())
-            .flat_map(|session| session.tabs())
-            .map(|tab| tab.title())
-            .collect();
+    fn new_tab_title(&self, worker: &WorkerId, target: &AppPickerTarget) -> String {
+        let session = target.session().unwrap_or_default();
+        let taken = self.model.tab_titles(worker, session);
         // Without entropy the title is only less varied, never missing.
         tab_names::pick(getrandom::u64().unwrap_or_default(), &taken)
     }

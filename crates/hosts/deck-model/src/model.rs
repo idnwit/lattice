@@ -18,7 +18,8 @@ use crate::projects::{ProjectTree, project_tree};
 use crate::session_create::SessionCreateFrame;
 use crate::shell_frame::{ShellFrame, ShellFrameParts};
 use crate::surface::{declares, project_surface, valid_fragment};
-use crate::types::{FocusContext, InstanceRecord, ShellSurface, WorkerConfig, WorkerId};
+use crate::types::{InstanceRecord, ShellSurface, WorkerConfig, WorkerId};
+use crate::window::WindowKey;
 
 mod app_picker;
 mod context_actions;
@@ -31,8 +32,10 @@ mod route;
 mod selection;
 mod session_create;
 mod viewer;
+mod windows;
 mod workspace;
 
+use selection::Selection;
 use viewer::ViewerModel;
 
 /// Result of applying encoded viewer tree bytes.
@@ -62,11 +65,9 @@ struct WorkerModel {
     directory: BTreeMap<InstanceId, InstanceRecord>,
     viewers: BTreeMap<InstanceId, ViewerModel>,
     notices: BTreeMap<InstanceId, InputNotice>,
-    focus: FocusContext,
-    /// Device-local selected session id (PS-16, PS-50).
-    selected_session: Option<String>,
-    /// Device-local active tab id per session id (PS-50, PS-52).
-    active_tabs: BTreeMap<String, String>,
+    /// Selection of the main window, or of the window [`DeckModel::in_window`]
+    /// put in place.
+    selection: Selection,
     /// Device-local session-create state per project id (PS-41..PS-49).
     session_creates: BTreeMap<String, SessionCreateFrame>,
     /// Latest host telemetry from `dev.lattice.stats` (WSTAT-20).
@@ -83,9 +84,7 @@ impl WorkerModel {
             directory: BTreeMap::new(),
             viewers: BTreeMap::new(),
             notices: BTreeMap::new(),
-            focus: FocusContext::default(),
-            selected_session: None,
-            active_tabs: BTreeMap::new(),
+            selection: Selection::default(),
             session_creates: BTreeMap::new(),
             telemetry: WorkerTelemetry::empty(),
         }
@@ -122,9 +121,9 @@ pub struct DeckModel {
     picker_entries: Vec<AppPickerEntry>,
     /// Device-local app-picker dialog state.
     app_picker: AppPickerState,
-    /// In-flight picker creations by worker; survives close and reopen
-    /// (AP-19..AP-22).
-    app_picker_pending: BTreeSet<WorkerId>,
+    /// In-flight picker creations by worker, with the window that started
+    /// each (WN-27); survives close and reopen (AP-19..AP-22).
+    app_picker_pending: BTreeMap<WorkerId, WindowKey>,
     /// Device-local rename prompt state.
     rename: RenameState,
     /// In-flight renames by worker and target (PSA-8).
@@ -134,6 +133,12 @@ pub struct DeckModel {
     /// In-flight or awaiting-removal destructive actions by worker and target
     /// (PSA-13..PSA-15).
     destructive_pending: BTreeSet<(WorkerId, DestructiveTarget)>,
+    /// Selection of each detached window (WN-18).
+    windows: BTreeMap<WindowKey, Selection>,
+    /// The window whose selection is in place.
+    current_window: WindowKey,
+    /// The window that opened the picker, rename, or confirmation dialog.
+    dialog_window: WindowKey,
 }
 
 impl DeckModel {
@@ -313,6 +318,7 @@ impl DeckModel {
             None => (ProjectTree::default(), false, BTreeMap::new()),
         };
         ShellFrame::new(ShellFrameParts {
+            window: self.current_window.clone(),
             title_bar: TitleBarFrame::new(title, link),
             workers,
             worker_panel,

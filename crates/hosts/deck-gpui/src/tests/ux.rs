@@ -334,7 +334,7 @@ fn right_click_on_tab_session_and_project_opens_context_menu() {
     }
 }
 
-fn set_linux_platform(harness: &mut Harness) {
+pub(super) fn set_linux_platform(harness: &mut Harness) {
     harness.cx.set_platform_info(PlatformInfo {
         os: OperatingSystem::Linux,
         target: PlatformTarget::Native,
@@ -754,7 +754,7 @@ fn tools_panel_pins_header_bounds_scrolling_list_and_uses_compact_rows() {
     );
 }
 
-fn right_click(harness: &mut Harness, selector: &'static str) {
+pub(super) fn right_click(harness: &mut Harness, selector: &'static str) {
     let bounds = harness
         .cx
         .debug_bounds(selector)

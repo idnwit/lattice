@@ -3,7 +3,7 @@
 Status: draft
 Owns: the deck shortcut set, its defaults, editing rules, conflict handling, storage, and the macOS Option key setting.
 
-Abstract: every deck shortcut is one binding from an action to a chord, and the user can change it on that deck. The actions and their meaning come from [02-input.md](02-input.md) and [../apps/01-terminal-viewport.md](../apps/01-terminal-viewport.md). Bindings are local to one deck and never reach a worker.
+Abstract: every deck shortcut is one binding from an action to a chord, and the user can change it on that deck. The actions and their meaning come from [02-input.md](02-input.md) and [../apps/01-terminal-viewport.md](../apps/01-terminal-viewport.md). Bindings are local to one deck, apply to all its windows, and never reach a worker.
 
 ## Actions and defaults
 
@@ -11,6 +11,7 @@ Abstract: every deck shortcut is one binding from an action to a chord, and the 
 |---|---|---|---|
 | Deck | `new_tab` | `⌘T` | `Ctrl+Shift+T` |
 | Deck | `force_kill_tab` | `⌘⇧W` | `Ctrl+Alt+Shift+W` |
+| Deck | `open_in_new_window` | `⌘⇧O` | `Ctrl+Shift+O` |
 | Deck | `toggle_sidebar` | `⌘B` | `Ctrl+Shift+B` |
 | Deck | `settings` | `⌘,` | `Ctrl+Shift+,` |
 | Deck | `select_worker` | `⌘1–9` | `Ctrl+Shift+1–9` |
@@ -69,6 +70,7 @@ The first matching row decides.
 | `select_worker` without a digit | `Press the modifiers with a digit from 1 to 9.` |
 
 - SC-23: Pane focus chords of [02-input.md](02-input.md) are not editable, and binding one is refused as held by `Move pane focus`.
+- SC-29: On macOS a chord of the menu bar (`⌘Q`, `⌘M`, and `⌃⌘F`) is refused as held by `the menu bar`.
 - SC-10: A chord is sent to programs when it holds no Super or Command, is not a default of this file, and is not reserved by SC-25.
 - SC-25: On Linux and Windows the deck keeps `Ctrl+Shift+K/D/W` and `Ctrl+Alt+Shift+D/T/Enter` while no action holds them, per IN-9 and IN-3.
 - SC-11: The warning reads `Programs in the terminal stop receiving <chord>.`

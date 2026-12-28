@@ -48,7 +48,7 @@ Abstract: the app picker is the surface through which the user opens app content
 - AP-29: A connection rebuild, closed connection, or unusable core link fails an active picker creation as `app.outcome_unknown` and clears pending, except that a compensating typed attachment failure keeps its typed code per AP-11.
 - AP-30: Terminal creation records are forgotten after observation so the retained creation table stays bounded.
 - AP-31: The picker exposes exactly the stable codes of the table below.
-- AP-33: A confirmed picker creation makes the created tab the active tab of its session as device-local selection when that tab exists in confirmed `/workspace`.
+- AP-33: A confirmed picker creation makes the created tab the active tab of its session, in the window that opened the picker, as device-local selection when that tab exists in confirmed `/workspace`.
 - AP-34: A picker-created tab gets a random title of an adjective and an animal, such as `Brave Otter`.
 - AP-35: The title differs from every tab title of the same session while an unused pair is left.
 

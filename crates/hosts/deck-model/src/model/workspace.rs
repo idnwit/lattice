@@ -18,10 +18,11 @@ impl DeckModel {
         let Some(worker) = self.active() else {
             return WorkspaceFrame::default();
         };
+        let id = worker.config.id();
         let selected = worker.selected().map(|session| session.id.clone());
         let active_tab = worker
             .selected()
-            .and_then(|session| worker.active_tab(session))
+            .and_then(|session| worker.selection.active_tab(session))
             .map(|tab| tab.id.clone());
         let sessions = worker
             .workspace
@@ -29,12 +30,15 @@ impl DeckModel {
             .iter()
             .map(|session| {
                 let session_selected = selected.as_deref() == Some(session.id.as_str());
+                let session_elsewhere = self.shown_in(id, session, None) != self.current_window;
                 let tabs = session
                     .tabs
                     .iter()
                     .map(|tab| {
                         let active =
                             session_selected && active_tab.as_deref() == Some(tab.id.as_str());
+                        let elsewhere =
+                            self.shown_in(id, session, Some(tab)) != self.current_window;
                         TabFrame::new(
                             tab.id.clone(),
                             tab.title.clone(),
@@ -46,12 +50,15 @@ impl DeckModel {
                                         placement.instance.clone(),
                                         placement_content(worker, &placement.instance),
                                         worker.notices.get(&placement.instance).cloned(),
-                                        worker.focus.placement() == Some(placement.id.as_str()),
+                                        !elsewhere
+                                            && worker.selection.focus.placement()
+                                                == Some(placement.id.as_str()),
                                         worker.config.link().clone(),
                                     )
                                 })
                                 .collect(),
                             active,
+                            elsewhere,
                         )
                     })
                     .collect();
@@ -60,6 +67,7 @@ impl DeckModel {
                     session.title.clone(),
                     tabs,
                     session_selected,
+                    session_elsewhere,
                 )
             })
             .collect();

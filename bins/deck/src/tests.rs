@@ -10,6 +10,7 @@ mod projects;
 mod sessions;
 mod settings;
 mod terminal;
+mod windows;
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -350,7 +351,7 @@ where
     C::Send: 'static,
 {
     cx.run_until_parked();
-    host.read_with(cx, |host, _| host.shown().clone())
+    host.read_with(cx, |host, _| host.shown())
 }
 
 fn send<C>(
@@ -362,7 +363,7 @@ where
     C: ReliableConn + Clone + Sync + 'static,
     C::Send: 'static,
 {
-    host.update(cx, |host, cx| host.input(input, cx))
+    host.update(cx, |host, cx| host.main_input(input, cx))
 }
 
 fn chrome(input: ChromeInput) -> ShellInput {
@@ -501,7 +502,7 @@ fn a_viewer_input_applies_no_synced_state_in_27() {
     let apply = |cx: &mut VisualTestContext| {
         cx.run_until_parked();
         host.update(cx, DeckHost::pump_once);
-        host.read_with(cx, |host, _| host.shown().clone())
+        host.read_with(cx, |host, _| host.shown())
     };
     wait("count-0", || apply(&mut cx), counts("Count: 0"));
     let press = ShellInput::Viewer(ViewerInput::new(
@@ -949,7 +950,7 @@ fn headless_capture() {
         .expect("headless window opens");
     let frame = |cx: &mut HeadlessAppContext| {
         cx.run_until_parked();
-        cx.update(|cx| host.read(cx).shown().clone())
+        cx.update(|cx| host.read(cx).shown())
     };
     wait("count-0", || frame(&mut cx), counts("Count: 0"));
 
@@ -959,7 +960,7 @@ fn headless_capture() {
         KEY_INCREMENT,
         InputEvent::Press,
     ));
-    let (delivery, _) = cx.update(|cx| host.update(cx, |host, cx| host.input(press, cx)));
+    let (delivery, _) = cx.update(|cx| host.update(cx, |host, cx| host.main_input(press, cx)));
     assert_eq!(delivery, Delivery::Accepted);
     wait("count-1", || frame(&mut cx), counts("Count: 1"));
     let image = cx

@@ -15,6 +15,7 @@ fn defaults_follow_the_platform_table() {
     let cases = [
         (Action::NewTab, "⌘T", "Ctrl+Shift+T"),
         (Action::ForceKillTab, "⌘⇧W", "Ctrl+Alt+Shift+W"),
+        (Action::OpenInNewWindow, "⌘⇧O", "Ctrl+Shift+O"),
         (Action::ToggleSidebar, "⌘B", "Ctrl+Shift+B"),
         (Action::Settings, "⌘,", "Ctrl+Shift+,"),
         (Action::SelectWorker, "⌘1–9", "Ctrl+Shift+1–9"),
@@ -124,6 +125,17 @@ fn conflict_table_first_match_decides() {
     for (action, text, want) in cases {
         let got = Shortcuts::default().check(action, chord(text), LINUX);
         assert_eq!(got, want, "case={action:?} {text}");
+    }
+}
+
+#[test]
+fn menu_bar_chords_are_held_on_macos_only_sc_29() {
+    let defaults = Shortcuts::default();
+    for text in ["super+q", "super+m", "ctrl+super+f"] {
+        let on = |platform| defaults.check(Action::NewTab, chord(text), platform);
+        let held = Verdict::Refused(Refusal::Held("the menu bar"));
+        assert_eq!(on(MAC), held, "{text}");
+        assert_eq!(on(LINUX), Verdict::Saved, "{text}");
     }
 }
 

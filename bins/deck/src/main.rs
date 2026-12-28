@@ -90,6 +90,7 @@ fn start_deck(args: Args, data_dir: PathBuf) -> Result<(), DeckError> {
         if let Err(error) = lattice_deck_gpui::fonts::register_fonts(cx.text_system()) {
             tracing::error!(error = %error, "bundled OpenMono Nerd fonts failed to load");
         }
+        lattice_deck_gpui::menus::install(cx);
         let host = host::start(deck, cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -103,16 +104,17 @@ fn start_deck(args: Args, data_dir: PathBuf) -> Result<(), DeckError> {
             cx.new(|cx| host::deck_view(&host, cx).with_shortcuts(shortcuts, store))
         });
         cx.spawn(async move |cx| {
-            if let Err(error) = opened.await {
-                if window_failure.try_send(error.to_string()).is_err() {
-                    // The app already quit; no caller is left for the diagnostic.
+            match opened.await {
+                Ok(window) => cx.update(|cx| host::when_closed(window.into(), |cx| cx.quit(), cx)),
+                Err(error) => {
+                    if window_failure.try_send(error.to_string()).is_err() {
+                        // The app already quit; no caller is left for the diagnostic.
+                    }
+                    cx.update(|cx| cx.quit());
                 }
-                cx.update(|cx| cx.quit());
             }
         })
         .detach();
-        // One window: closing it ends the deck.
-        cx.on_window_closed(|cx, _| cx.quit()).detach();
     });
     window_result(&failed_window)
 }

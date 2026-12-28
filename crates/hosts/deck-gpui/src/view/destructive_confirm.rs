@@ -129,7 +129,10 @@ impl DeckView {
     fn force_kill_tab(&self) -> Option<String> {
         match self.context_menu.as_ref().map(|menu| &menu.target) {
             Some(ContextMenuTarget::Tab { id, .. }) => Some(id.clone()),
-            _ => (self.frame.workspace().active_tab()).map(|tab| tab.id().to_owned()),
+            // Its panes are in another window (WN-5).
+            _ => (self.frame.workspace().active_tab())
+                .filter(|tab| !tab.elsewhere())
+                .map(|tab| tab.id().to_owned()),
         }
     }
 

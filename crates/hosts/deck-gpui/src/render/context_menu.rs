@@ -6,13 +6,17 @@ use gpui::{
     MouseDownEvent, ParentElement, Pixels, Point, Role, Size, Stateful, StatefulInteractiveElement,
     Styled, div, point, px,
 };
-use lattice_deck_model::{ChromeInput, DestructiveTarget, RenameTarget, ShellInput};
+use lattice_deck_model::{
+    ChromeInput, DestructiveTarget, RenameTarget, SessionFrame, ShellFrame, ShellInput,
+};
 
 use crate::describe::glyph::failed_glyph;
 use crate::render::Ui;
 use crate::render::style::{body, body_weight, element_id, glyph, hrow, meta, overlay_shadow};
 use crate::shortcuts::{Action, Platform};
 use crate::tokens::{color, layout, radius, row, space, state, tint};
+use crate::view::overlays::active_worker;
+use crate::view::windows::{session_move, tab_move};
 
 /// Debug selector of the context-menu backdrop.
 pub(crate) const CONTEXT_MENU_BACKDROP_SELECTOR: &str = "chrome:context-menu-backdrop";
@@ -20,6 +24,8 @@ pub(crate) const CONTEXT_MENU_BACKDROP_SELECTOR: &str = "chrome:context-menu-bac
 pub(crate) const CONTEXT_MENU_SELECTOR: &str = "chrome:context-menu";
 /// Debug selector of the `Rename` menu item.
 pub(crate) const CONTEXT_MENU_RENAME_SELECTOR: &str = "chrome:context-menu-rename";
+/// Debug selector of the `Open in new window` / `Bring back` menu item.
+pub(crate) const CONTEXT_MENU_WINDOW_SELECTOR: &str = "chrome:context-menu-window";
 /// Debug selector of the destructive `Close` / `Kill session` / `Delete` menu item.
 pub(crate) const CONTEXT_MENU_DESTRUCTIVE_SELECTOR: &str = "chrome:context-menu-destructive";
 
@@ -29,9 +35,9 @@ pub(crate) const CONTEXT_MENU_FORCE_KILL_SELECTOR: &str = "chrome:context-menu-f
 /// Target object of an open utility context menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ContextMenuTarget {
-    /// Tab row utility menu (`Rename`, `Close`, `Force kill`).
+    /// Tab row utility menu (`Rename`, window item, `Close`, `Force kill`).
     Tab { id: String, title: String },
-    /// Session row utility menu (`Rename`, `Kill session`).
+    /// Session row utility menu (`Rename`, window item, `Kill session`).
     Session { id: String, title: String },
     /// Project row utility menu (`Rename`, `Delete`).
     Project { id: String, title: String },
@@ -81,7 +87,7 @@ pub(crate) struct ContextMenu {
 }
 
 /// Context-menu overlay, or nothing when closed.
-pub(crate) fn overlay(ui: &mut Ui) -> Option<Stateful<Div>> {
+pub(crate) fn overlay(frame: &ShellFrame, ui: &mut Ui) -> Option<Stateful<Div>> {
     let menu = ui.context_menu?;
     let focus = ui
         .inputs
@@ -113,13 +119,17 @@ pub(crate) fn overlay(ui: &mut Ui) -> Option<Stateful<Div>> {
                     cx.stop_propagation();
                 }
             }))
-            .child(menu_surface(menu, viewport, ui)),
+            .child(menu_surface(menu, frame, viewport, ui)),
     )
 }
 
-fn menu_surface(menu: &ContextMenu, viewport: Size<Pixels>, ui: &mut Ui) -> Stateful<Div> {
-    let force_kill = matches!(menu.target, ContextMenuTarget::Tab { .. });
-    let position = clamp_menu_position(menu.position, viewport, force_kill);
+fn menu_surface(
+    menu: &ContextMenu,
+    frame: &ShellFrame,
+    viewport: Size<Pixels>,
+    ui: &mut Ui,
+) -> Stateful<Div> {
+    let position = clamp_menu_position(menu.position, viewport, &menu.target);
     let heading = menu.target.title().to_owned();
     div()
         .id(element_id(CONTEXT_MENU_SELECTOR))
@@ -146,12 +156,12 @@ fn menu_surface(menu: &ContextMenu, viewport: Size<Pixels>, ui: &mut Ui) -> Stat
                 .py(px(space::SP_1))
                 .child(body_weight(heading, color::FG_MUTED, 600)),
         )
-        .children(menu_items(&menu.target, ui))
+        .children(menu_items(&menu.target, frame, ui))
 }
 
 /// The items below the heading; the destructive item is always last, after a
 /// separator (`components.md › Context menu`, WS-59).
-fn menu_items(target: &ContextMenuTarget, ui: &mut Ui) -> Vec<AnyElement> {
+fn menu_items(target: &ContextMenuTarget, frame: &ShellFrame, ui: &mut Ui) -> Vec<AnyElement> {
     let rename = ShellInput::Chrome(ChromeInput::OpenRename(target.rename_target()));
     let rename = MenuItem::plain(CONTEXT_MENU_RENAME_SELECTOR, "Rename", rename);
     let confirm = |target| ShellInput::Chrome(ChromeInput::OpenDestructiveConfirm(target));
@@ -161,6 +171,7 @@ fn menu_items(target: &ContextMenuTarget, ui: &mut Ui) -> Vec<AnyElement> {
         confirm(target.destructive_target()),
     );
     let mut items = vec![menu_item(rename, ui).into_any_element()];
+    items.extend(window_item(target, frame).map(|item| menu_item(item, ui).into_any_element()));
     let last = if let ContextMenuTarget::Tab { id, .. } = target {
         items.push(separator().into_any_element());
         items.push(menu_item(removal, ui).into_any_element());
@@ -194,6 +205,29 @@ fn menu_items(target: &ContextMenuTarget, ui: &mut Ui) -> Vec<AnyElement> {
     items
 }
 
+/// `Open in new window`, or `Bring back` while another window shows the
+/// target (WN-15). A project has no window.
+fn window_item(target: &ContextMenuTarget, frame: &ShellFrame) -> Option<MenuItem> {
+    let worker = active_worker(frame)?;
+    let mut sessions = frame.workspace().sessions().iter();
+    let input = match target {
+        ContextMenuTarget::Tab { id, .. } => {
+            let mut tabs = sessions.flat_map(SessionFrame::tabs);
+            tab_move(worker, tabs.find(|tab| tab.id() == id)?)
+        }
+        ContextMenuTarget::Session { id, .. } => {
+            session_move(worker, sessions.find(|session| session.id() == id)?)
+        }
+        ContextMenuTarget::Project { .. } => return None,
+    };
+    let label = match input {
+        ChromeInput::BringBack(_) => "Bring back",
+        _ => "Open in new window",
+    };
+    let input = ShellInput::Chrome(input);
+    Some(MenuItem::plain(CONTEXT_MENU_WINDOW_SELECTOR, label, input))
+}
+
 fn separator() -> Div {
     div().flex_none().h(px(layout::HAIRLINE)).bg(color::LINE)
 }
@@ -201,12 +235,18 @@ fn separator() -> Div {
 fn clamp_menu_position(
     position: Point<Pixels>,
     viewport: Size<Pixels>,
-    force_kill: bool,
+    target: &ContextMenuTarget,
 ) -> Point<Pixels> {
     let w = layout::PANEL_WORKER.max(260.0);
-    // The tab menu carries one more row and separator than the other menus.
-    let extra = row::ROW_SM + layout::HAIRLINE + space::SP_1 * 2.0;
-    let h = 112.0 + if force_kill { extra } else { 0.0 };
+    // On top of the project menu, the session menu has the window item, and
+    // the tab menu also has one more row with its separator.
+    let window_item = row::ROW_SM + space::SP_1;
+    let extra = match target {
+        ContextMenuTarget::Project { .. } => 0.0,
+        ContextMenuTarget::Session { .. } => window_item,
+        ContextMenuTarget::Tab { .. } => window_item * 2.0 + layout::HAIRLINE + space::SP_1,
+    };
+    let h = 112.0 + extra;
     let pad = space::SP_2;
     let max_x = (viewport.width.as_f32() - w - pad).max(pad);
     let max_y = (viewport.height.as_f32() - h - pad).max(pad);

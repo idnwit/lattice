@@ -5,9 +5,9 @@
 //! connection state, status, and session. Sessions live in a GPUI entity.
 //! Their driver tasks run on GPUI's background executor; one foreground task
 //! waits on every session's cancel-safe `ready`, pumps all sessions, and
-//! pushes each changed frame into the `DeckView`. A per-worker follower task
-//! tracks its connection (RC of `docs/specs/ui/06-reconnect.md`) and core
-//! status.
+//! pushes each changed frame into the `DeckView` of every window. A per-worker
+//! follower task tracks its connection (RC of `docs/specs/ui/06-reconnect.md`)
+//! and core status.
 
 mod add_worker;
 mod app_picker;
@@ -23,12 +23,15 @@ mod tab_names;
 #[cfg(test)]
 mod test_support;
 mod viewer_sources;
+mod windows;
 mod workers;
 mod workspace_action;
 
 use pending::PendingCall;
 use projects::ProjectActionKey;
 pub(crate) use start::{deck_view, start};
+use windows::HostViews;
+pub(crate) use windows::when_closed;
 use workers::WorkerBinding;
 use workspace_action::WorkspaceActionKey;
 
@@ -38,9 +41,9 @@ use std::pin::pin;
 use std::rc::Rc;
 use std::task::Poll;
 
-use gpui::{Context, WeakEntity};
-use lattice_deck_gpui::{DeckView, Delivery};
-use lattice_deck_model::{DeckModel, LinkState, ShellFrame, ShellInput, WorkerId};
+use gpui::Context;
+use lattice_deck_gpui::Delivery;
+use lattice_deck_model::{DeckModel, LinkState, ShellFrame, ShellInput, WindowKey, WorkerId};
 use lattice_deck_session::{CreateId, DeckSession, ViewerPackages};
 use lattice_link_contract::NodeId;
 use lattice_node::PeerStatus;
@@ -69,9 +72,7 @@ pub(crate) struct DeckHost<C: ReliableConn> {
     adding: Option<add_worker::PendingAdd<C>>,
     /// Methods the worker calls on the deck: `pkg.get` (PP-74).
     pub(crate) methods: Rc<MethodRouter<C::Send>>,
-    view: Option<WeakEntity<DeckView>>,
-    /// The frame last handed to the view.
-    shown: ShellFrame,
+    views: HostViews,
     kick: Option<mpsc::Sender<()>>,
     /// In-flight `project.create` calls, one per target worker.
     project_create: BTreeMap<WorkerId, PendingCall<String, ProjectError>>,
@@ -112,9 +113,8 @@ where
         let mut model = DeckModel::default();
         model.set_picker_entries(app_picker::picker_entries());
         let bindings = workers::initial_bindings(&mut model, workers, selected)?;
-        let shown = model.shell_frame();
         Ok(Self {
-            shown,
+            views: HostViews::new(),
             model,
             viewers,
             settings: settings::TerminalSettings::embedded()?,
@@ -122,7 +122,6 @@ where
             workers: bindings,
             adding: None,
             methods,
-            view: None,
             kick: None,
             project_create: BTreeMap::new(),
             project_actions: BTreeMap::new(),
@@ -133,34 +132,36 @@ where
         })
     }
 
-    fn frame(&self) -> ShellFrame {
-        self.model.shell_frame()
-    }
-
-    /// Routes one input and returns the next frame.
+    /// Routes one input made in `window` and returns its next frame, or none
+    /// when the input closed that window.
     ///
     /// A chrome input pumps every session; a pane input leaves synced state to
     /// the pump loop (IN-27), so a burst of keys never waits for it.
     pub(crate) fn input(
         &mut self,
+        window: &WindowKey,
         input: ShellInput,
         cx: &mut Context<Self>,
-    ) -> (Delivery, ShellFrame) {
+    ) -> (Delivery, Option<ShellFrame>) {
+        let pane_input = matches!(input, ShellInput::Viewer(_));
         let delivery = match input {
             ShellInput::Chrome(chrome) => {
-                let delivery = self.chrome_input(chrome, cx);
+                let delivery = self.chrome_input(window, chrome, cx);
                 let _changed = self.pump_sessions();
                 delivery
             }
-            ShellInput::Viewer(input) => self.viewer_input(ShellInput::Viewer(input)),
+            ShellInput::Viewer(input) => self.viewer_input(window, input),
         };
-        let _changed = self.finish_app_picker_create();
+        let created = self.finish_app_picker_create();
         self.apply_effects(cx);
         self.spawn_tasks(cx);
         self.kick();
+        // An accepted pane input changes no other window by itself.
+        if !pane_input || created || delivery == Delivery::Refused {
+            self.show_except(Some(window), cx);
+        }
         // The view shows this frame from the sink reply.
-        self.shown = self.frame();
-        (delivery, self.shown.clone())
+        (delivery, self.model.window_frame(window))
     }
 
     /// Applies available sync frames and call outcomes of every session;
@@ -328,18 +329,6 @@ where
             // `Full`: a kick is already pending, which covers this one.
             // `Closed`: the loop is gone with the app.
             kick.try_send(()).ok();
-        }
-    }
-
-    /// Hands the current frame to the view when it differs from the shown one.
-    fn show(&mut self, cx: &mut Context<Self>) {
-        let frame = self.frame();
-        if frame == self.shown {
-            return;
-        }
-        self.shown = frame.clone();
-        if let Some(view) = self.view.as_ref().and_then(WeakEntity::upgrade) {
-            view.update(cx, |view, cx| view.set_frame(frame, cx));
         }
     }
 

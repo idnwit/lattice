@@ -9,11 +9,13 @@ use std::thread;
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, Context, Entity};
-use lattice_deck_gpui::{AppSettingsSink, DeckView, InputSink, SinkReply};
+use lattice_deck_gpui::{AppSettingsSink, DeckView};
+use lattice_deck_model::WindowKey;
 use lattice_deck_session::DeckTask;
 use lattice_reliable_contract::ReliableConn;
 use tokio::sync::{mpsc, oneshot};
 
+use super::windows::{follow_windows, window_view};
 use super::{DeckHost, KICK_QUEUE_LEN};
 use crate::uplink;
 
@@ -76,6 +78,7 @@ where
         let followers = uplink::follow(&host, uplink, cx);
         host.update(cx, |host, _| host.keep_followers(peer, followers));
     }
+    follow_windows(&host, cx);
     follow_pins(&host, cx);
     let quitting = host.clone();
     cx.on_app_quit(move |cx| {
@@ -109,29 +112,16 @@ where
     .detach();
 }
 
-/// Builds the `DeckView` over `host` and registers it as the frame target.
+/// Builds the view of the main window over `host`.
 pub(crate) fn deck_view<C>(host: &Entity<DeckHost<C>>, cx: &mut Context<DeckView>) -> DeckView
 where
     C: ReliableConn + Clone + Sync + 'static,
     C::Send: 'static,
 {
-    let weak = cx.weak_entity();
-    let frame = host.update(cx, |host, _| {
-        host.view = Some(weak);
-        host.shown = host.frame();
-        host.shown.clone()
-    });
-    let routed = host.clone();
-    let sink: InputSink = Rc::new(move |input, cx| {
-        let (delivery, frame) = routed.update(cx, |host, cx| host.input(input, cx));
-        SinkReply {
-            delivery,
-            frame: Some(frame),
-        }
-    });
+    let frame = host.read(cx).model.shell_frame();
     let settings = host.read(cx).settings_page();
     let edited = host.clone();
     let settings_sink: AppSettingsSink =
         Rc::new(move |key, edit, cx| edited.update(cx, |host, _| host.edit_setting(key, edit)));
-    DeckView::new(frame, sink).with_app_settings(settings, settings_sink)
+    window_view(host, WindowKey::Main, frame, cx).with_app_settings(settings, settings_sink)
 }

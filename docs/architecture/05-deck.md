@@ -27,7 +27,7 @@ R4 deck binary (greenfield, D67), running the demo on the R5 worker runtime:
 
 ```mermaid
 flowchart TD
-    bin["lattice-deck (bin): GPUI window, wiring"] --> gpui["lattice-deck-gpui: DeckView"]
+    bin["lattice-deck (bin): GPUI windows, wiring"] --> gpui["lattice-deck-gpui: DeckView, DetachedWindows"]
     bin --> session["lattice-deck-session: DeckSession"]
     bin --> worker["demo_worker (temporary): connect()"]
     session --> model["lattice-deck-model"]
@@ -37,13 +37,16 @@ flowchart TD
 
 1. The GPUI main thread owns `DeckSession`; `DeckView` input goes through it.
 2. Session driver tasks run on GPUI's background executor.
-3. A foreground task waits on `DeckSession::ready`, pumps, and pushes each changed frame into `DeckView`.
+3. A foreground task waits on `DeckSession::ready`, pumps, and pushes each changed frame into the `DeckView` of every window.
 4. The deck sees the worker only through `connect() -> RpcConn<MemoryConn>`.
 5. Behind `connect()`, `demo_worker` serves a `WorkerRuntime` on its own thread over a `lattice-reliable-memory` pair.
 6. The deck offers its embedded demo package; the worker pulls it, caches it in memory, and reconciles the demo as its worker singleton at the ID-36 `iid`.
 7. R6 replaces `connect()` with a real node connection and a durable worker cache.
 8. The deck ingests a fixture `/workspace` that places the demo instance; `/instances` and instance state are synced for real.
 9. A closed connection sets the worker link to `offline`.
+10. Every window ([../specs/ui/14-windows.md](../specs/ui/14-windows.md)) has its own `DeckView` over the one host and model.
+11. `DeckModel` keeps one selection per window and puts it in place only while it routes that window's input or projects its frame.
+12. `DetachedWindows` opens and closes the OS windows by key and knows nothing about their content.
 
 Historical NSH structure:
 

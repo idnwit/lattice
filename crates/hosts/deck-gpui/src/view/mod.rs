@@ -20,6 +20,7 @@ pub(crate) mod terminal_drag;
 pub(crate) mod terminal_input;
 pub(crate) mod terminal_scroll;
 pub(crate) mod terminal_state;
+pub(crate) mod windows;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -28,7 +29,7 @@ use gpui::{
     App, Context, FocusHandle, IntoElement, KeyDownEvent, Keystroke, Pixels, Point, Render, Window,
 };
 use lattice_deck_model::{
-    AppPickerTarget, ChromeInput, ShellFrame, ShellInput, ShellSurface, ViewerInput,
+    AppPickerTarget, ChromeInput, ShellFrame, ShellInput, ShellSurface, ViewerInput, WindowKey,
 };
 use lattice_input_events::InputEvent;
 use lattice_workspace::InstanceId;
@@ -50,6 +51,7 @@ use rename::RenameView;
 use terminal_drag::PointerState;
 use terminal_input::{HeldKeys, chord_of, has_us_symbols};
 use terminal_state::TerminalStates;
+use windows::WindowState;
 
 /// Host verdict on one emitted input.
 ///
@@ -118,6 +120,7 @@ pub struct DeckView {
     context_menu: Option<ContextMenu>,
     context_menu_focus_pending: bool,
     context_menu_return_focus: Option<String>,
+    window_state: WindowState,
 }
 
 impl DeckView {
@@ -156,17 +159,20 @@ impl DeckView {
             context_menu: None,
             context_menu_focus_pending: false,
             context_menu_return_focus: None,
+            window_state: WindowState::default(),
         }
     }
 
-    /// Replaces the shown frame and schedules a redraw.
+    /// Replaces the shown frame and schedules a redraw when it differs.
     ///
     /// For frames that arrive outside input handling, such as sync updates:
     /// call it from a spawned task or a `cx.defer` callback, never from
     /// inside the `InputSink`.
     pub fn set_frame(&mut self, frame: ShellFrame, cx: &mut Context<Self>) {
-        self.frame = frame;
-        cx.notify();
+        if frame != self.frame {
+            self.frame = frame;
+            cx.notify();
+        }
     }
 
     /// Sends one input to the host and shows the frame it returns.
@@ -266,10 +272,14 @@ impl DeckView {
 
     fn run_deck_action(&mut self, action: Action, cx: &mut Context<Self>) -> bool {
         match action {
+            // Only the main window has them (WN-5).
+            Action::ToggleSidebar | Action::Settings if *self.frame.window() != WindowKey::Main => {
+            }
             Action::ToggleSidebar => self.toggle_sidebar(cx),
             Action::Settings => self.toggle_deck_settings(cx),
             Action::ForceKillTab => self.open_force_kill_confirm(cx),
             Action::NewTab => self.open_new_tab(cx),
+            Action::OpenInNewWindow => self.move_to_window(cx),
             // `select_worker` resolves to a slot, and the rest need a terminal.
             _ => return false,
         }
@@ -289,6 +299,10 @@ impl DeckView {
         let Some(session) = self.frame.workspace().selected_session() else {
             return;
         };
+        // Its tab bar is in another window, or this window has none (WN-5).
+        if session.elsewhere() {
+            return;
+        }
         let target = AppPickerTarget::new_tab(session.id().to_owned());
         let _delivery = self.emit(ShellInput::Chrome(ChromeInput::OpenAppPicker(target)), cx);
     }
@@ -300,6 +314,9 @@ impl DeckView {
         let Some(tab) = session.tabs().iter().find(|tab| tab.active()) else {
             return;
         };
+        if tab.elsewhere() {
+            return;
+        }
         let placements = tab.placements();
         if placements.len() <= 1 {
             return;
@@ -505,6 +522,7 @@ impl Render for DeckView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.watch_window_focus(window, cx);
         self.watch_window_activation(window, cx);
+        self.sync_window_title(window);
         self.inputs.overlays.retain_shown(&self.frame);
         self.advance_recorder(window);
         self.inputs.seen.clear();

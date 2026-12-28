@@ -26,6 +26,7 @@ Workspace navigation and region switching:
 | `⌘B` | Toggle sidebar region |
 | `⌘,` | Settings |
 | `⌘T` | New tab |
+| `⌘⇧O` | Open the active tab in a new window, or bring it back, per [14-windows.md](14-windows.md) |
 | `⌘⇧T` | New session |
 
 Pane manipulation:
@@ -89,7 +90,7 @@ flowchart LR
     pane --> node["focused view-tree node"]
 ```
 
-- IN-14: Chrome receives every key event first and consumes system chords.
+- IN-14: Chrome of the active window receives every key event first and consumes system chords.
 - IN-15: Outside settings, unconsumed input passes to the focused pane only while the workspace is input-active.
 - IN-16: Inside the pane, input reaches the focused view-tree node and becomes a typed event per [../app_sdk/02-input-events.md](../app_sdk/02-input-events.md).
 - IN-17: Pane focus moves only through explicit user action: click, tap, or focus chord.

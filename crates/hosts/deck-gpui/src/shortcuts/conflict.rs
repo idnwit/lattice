@@ -53,6 +53,9 @@ impl Shortcuts {
         if PANE_FOCUS.iter().any(|(held, _)| chord.overlaps(*held)) {
             return Some("Move pane focus");
         }
+        if platform == Platform::Mac && is_menu_chord(chord) {
+            return Some("the menu bar");
+        }
         Action::ALL
             .into_iter()
             .filter(|other| *other != action)
@@ -61,6 +64,21 @@ impl Shortcuts {
                     .any(|held| chord.overlaps(held))
             })
             .map(Action::name)
+    }
+}
+
+/// Whether the macOS menu bar holds `chord` (SC-29).
+fn is_menu_chord(chord: Chord) -> bool {
+    match chord.key {
+        Key::Char('q' | 'm') => chord.mods == Mods::CMD,
+        Key::Char('f') => {
+            chord.mods
+                == Mods {
+                    ctrl: true,
+                    ..Mods::CMD
+                }
+        }
+        _ => false,
     }
 }
 

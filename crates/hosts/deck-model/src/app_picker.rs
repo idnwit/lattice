@@ -5,9 +5,10 @@
 //! host-supplied error code, and per-worker pending state. Choosing an entry
 //! never mutates shared workspace state optimistically and never emits copy.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use crate::types::WorkerId;
+use crate::window::WindowKey;
 
 /// Stable code of AP-26 for a picker submission on an unusable link.
 pub(crate) const APP_OFFLINE_CODE: &str = "app.offline";
@@ -181,7 +182,7 @@ impl AppPickerState {
     /// Projects the state with the per-worker pending set and entries.
     pub(crate) fn frame(
         &self,
-        pending: &BTreeSet<WorkerId>,
+        pending: &BTreeMap<WorkerId, WindowKey>,
         entries: &[AppPickerEntry],
     ) -> AppPickerFrame {
         match self {
@@ -194,7 +195,7 @@ impl AppPickerState {
                 worker.clone(),
                 target.clone(),
                 entries.to_vec(),
-                pending.contains(worker),
+                pending.contains_key(worker),
                 *error,
             )),
         }

@@ -11,9 +11,13 @@ use crate::surface::{
     declares, find_placement, project_surface, valid_fragment, validate_widget_event,
 };
 use crate::types::{FocusContext, ShellSurface, WorkerId};
+use crate::window::WindowKey;
 
 impl DeckModel {
     /// Routes input either to chrome behavior or canonical viewer-event bytes.
+    ///
+    /// Chrome is input of the main window; [`Self::route_chrome_in`] routes it
+    /// for another one.
     ///
     /// A refused viewer input is recorded as a not-delivered notice of its
     /// instance (FB-13) before the error is returned, so no refusal is silent.
@@ -21,7 +25,9 @@ impl DeckModel {
     /// [`Self::route_input_for`] routes it against an explicit worker instead.
     pub fn route_input(&mut self, input: ShellInput) -> Result<InputRoute, DeckInputError> {
         match input {
-            ShellInput::Chrome(chrome) => self.route_chrome(chrome),
+            ShellInput::Chrome(chrome) => self
+                .route_chrome_in(&WindowKey::Main, chrome)
+                .map(InputRoute::Chrome),
             ShellInput::Viewer(viewer) => {
                 let worker = viewer
                     .worker()
@@ -47,7 +53,9 @@ impl DeckModel {
         input: ShellInput,
     ) -> Result<InputRoute, DeckInputError> {
         match input {
-            ShellInput::Chrome(chrome) => self.route_chrome(chrome),
+            ShellInput::Chrome(chrome) => self
+                .route_chrome_in(&WindowKey::Main, chrome)
+                .map(InputRoute::Chrome),
             ShellInput::Viewer(viewer) => self.route_viewer_for(worker, viewer),
         }
     }
@@ -70,7 +78,10 @@ impl DeckModel {
         routed
     }
 
-    fn route_chrome(&mut self, chrome: ChromeInput) -> Result<InputRoute, DeckInputError> {
+    pub(super) fn route_chrome(
+        &mut self,
+        chrome: ChromeInput,
+    ) -> Result<ChromeInput, DeckInputError> {
         match &chrome {
             ChromeInput::SelectWorker(id) => {
                 self.select_worker(id)
@@ -87,11 +98,12 @@ impl DeckModel {
                     .ok_or(DeckInputError::UnknownChromeTarget)?;
                 let instance = find_placement(&worker.workspace, placement_id)
                     .ok_or(DeckInputError::UnknownChromeTarget)?;
-                worker.focus = FocusContext::new(Some(placement_id.clone()), Some(instance));
+                worker.selection.focus =
+                    FocusContext::new(Some(placement_id.clone()), Some(instance));
             }
             other => self.route_local_chrome(other)?,
         }
-        Ok(InputRoute::Chrome(chrome))
+        Ok(chrome)
     }
 
     /// Routes the device-local dialogs, submissions, and session commands.
@@ -137,6 +149,8 @@ impl DeckModel {
             ChromeInput::SubmitProjectCreate(_) => self.gate_project_create_submit()?,
             ChromeInput::OpenAppPicker(target) => self.open_app_picker(target.clone())?,
             ChromeInput::CloseAppPicker => self.close_app_picker(),
+            ChromeInput::OpenInNewWindow(window) => self.detach(window)?,
+            ChromeInput::BringBack(window) => self.bring_back(window),
             ChromeInput::SubmitAppPickerEntry { app } => self.gate_app_picker_submit(app)?,
             _ => {}
         }

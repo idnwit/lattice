@@ -40,6 +40,8 @@ pub(crate) const ALL_WORKERS_SCOPE: &str = "worker:all";
 pub(crate) const SETTINGS_OPEN_SCOPE: &str = "chrome:settings-open";
 /// Focus scope and debug selector of the rail `◧` sidebar toggle button.
 pub(crate) const SIDEBAR_TOGGLE_SCOPE: &str = "chrome:sidebar-toggle";
+/// Debug selector of the status bar.
+pub(crate) const STATUS_BAR_SELECTOR: &str = "chrome:status-bar";
 /// Focus scope and debug selector of the collapsed rail `W` section toggle.
 pub(crate) const RAIL_WORKERS_TOGGLE_SCOPE: &str = "chrome:rail-workers-toggle";
 /// Focus scope and debug selector of the collapsed rail `S` section toggle.
@@ -138,6 +140,7 @@ pub(crate) fn status_bar(
     ui: &mut Ui,
 ) -> Div {
     hrow(space::SP_3)
+        .debug_selector(|| STATUS_BAR_SELECTOR.to_owned())
         .flex_none()
         .h(px(layout::STATUS_HEIGHT))
         .px(px(space::SP_3))

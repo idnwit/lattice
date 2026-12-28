@@ -11,7 +11,7 @@ Abstract: the deck shell is stable chrome around app-hosted panes, and the platf
 |---|---|
 | Stable shell | Apps alter chrome only through defined extension surfaces; the frame never changes per app |
 | Worker boundary | Switching workers preserves per-worker context |
-| One instance | One deck process per data directory |
+| One instance | One deck process per data directory, with one main window and the detached windows of [14-windows.md](14-windows.md) |
 | Device-local chrome | Focus, scroll, size, and active worker stay local |
 | Mobile mapping | Regions become one-at-a-time views and sheets |
 
@@ -30,7 +30,7 @@ The shell layout abstraction — regions, containment hierarchy, and interaction
 └────────────────────────────────────────────────────────────┘
 ```
 
-On desktop all regions render at once.
+On desktop all regions render at once in the main window.
 
 | Region | What it is | Constraints |
 |---|---|---|
@@ -77,8 +77,8 @@ Examples of tool contributions: file status, version-control summaries, port row
 ## Single instance
 
 - FR-10: Only one deck GUI runs per data directory.
-- FR-11: A second instance focuses the first one and exits.
-- FR-12: The user never sees a duplicate shell.
+- FR-11: A second instance focuses the main window of the first one and exits.
+- FR-12: Only the main window shows the shell frame, and a detached window never repeats it.
 
 ## Mobile mapping
 

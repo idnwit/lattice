@@ -47,7 +47,7 @@ impl DeckModel {
 
     /// Whether `worker` has an in-flight picker creation (AP-25).
     pub fn app_picker_pending(&self, worker: &WorkerId) -> bool {
-        self.app_picker_pending.contains(worker)
+        self.app_picker_pending.contains_key(worker)
     }
 
     /// Project id of `target` resolved from `worker`'s confirmed `/workspace`.
@@ -110,7 +110,7 @@ impl DeckModel {
         if !self.picker_entries.iter().any(|entry| entry.app() == app) {
             return Err(DeckInputError::UnknownChromeTarget);
         }
-        if self.app_picker_pending.contains(&worker) {
+        if self.app_picker_pending.contains_key(&worker) {
             return Err(DeckInputError::Busy);
         }
         if model.target_project(&target).is_none() {
@@ -123,7 +123,8 @@ impl DeckModel {
             return Err(DeckInputError::LinkUnusable);
         }
         self.set_app_picker_error(&worker, None);
-        self.app_picker_pending.insert(worker);
+        self.app_picker_pending
+            .insert(worker, self.current_window.clone());
         Ok(())
     }
 
@@ -142,7 +143,7 @@ impl DeckModel {
     /// Reports that `worker`'s picker submission was accepted and remains
     /// pending (AP-25).
     pub fn report_app_picker_succeeded(&mut self, worker: &WorkerId) {
-        if !self.app_picker_pending.contains(worker) {
+        if !self.app_picker_pending.contains_key(worker) {
             return;
         }
         self.set_app_picker_error(worker, None);
@@ -154,7 +155,7 @@ impl DeckModel {
     /// Only an in-flight picker creation settles; a late code is dropped. A
     /// visible picker bound to `worker` stays open and carries the code.
     pub fn report_app_picker_error(&mut self, worker: &WorkerId, code: &'static str) {
-        if !self.app_picker_pending.remove(worker) {
+        if self.app_picker_pending.remove(worker).is_none() {
             return;
         }
         self.set_app_picker_error(worker, Some(code));
@@ -163,12 +164,13 @@ impl DeckModel {
     /// Reports a confirmed `Created` outcome of `worker`'s picker creation
     /// (AP-8, AP-20, AP-28, AP-33): pending clears, that worker's visible picker
     /// closes, and `tab` becomes the active tab of its session when confirmed
-    /// `/workspace` contains it. No placement is added; shared rows come only
-    /// from the confirmed replica.
+    /// `/workspace` contains it, in the window that started the creation
+    /// (WN-27). No placement is added; shared rows come only from the
+    /// confirmed replica.
     pub fn report_app_picker_created(&mut self, worker: &WorkerId, tab: Option<&str>) {
-        if !self.app_picker_pending.remove(worker) {
+        let Some(window) = self.app_picker_pending.remove(worker) else {
             return;
-        }
+        };
         if let AppPickerState::Open {
             worker: open_worker,
             ..
@@ -180,6 +182,11 @@ impl DeckModel {
         let Some(tab) = tab else {
             return;
         };
+        // `None`: that window closed, so no window selects the tab (WN-27).
+        let _selected = self.in_window(&window, |model| model.activate_tab(worker, tab));
+    }
+
+    fn activate_tab(&mut self, worker: &WorkerId, tab: &str) {
         let Some(model) = self.workers.get_mut(worker) else {
             return;
         };
@@ -190,8 +197,8 @@ impl DeckModel {
             .find(|session| session.tabs.iter().any(|entry| entry.id == tab))
             .map(|session| session.id.clone());
         if let Some(session_id) = session {
-            model.selected_session = Some(session_id.clone());
-            model.active_tabs.insert(session_id, tab.to_owned());
+            model.selection.session = Some(session_id.clone());
+            model.selection.tabs.insert(session_id, tab.to_owned());
         }
     }
 }

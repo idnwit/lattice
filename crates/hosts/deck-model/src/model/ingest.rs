@@ -22,6 +22,7 @@ impl DeckModel {
         let model = self.worker_mut(worker)?;
         model.workspace = extracted;
         model.normalize_selection();
+        self.reconcile_windows(worker);
         self.reconcile_workspace_confirmations(worker);
         Ok(())
     }
