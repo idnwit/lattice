@@ -82,6 +82,9 @@ Validation adds these checks for each v1 widget after generic structural checks.
 
 - VT-62: `terminal` draws the box-drawing characters U+2500–U+257F and block elements U+2580–U+259F as cell geometry instead of font glyphs, so strokes and fills meet the cell edges and join across adjacent cells without gaps.
 - VT-63: Shade characters U+2591, U+2592, and U+2593 fill the whole cell with the run tone at 25%, 50%, and 75% opacity.
+- VT-95: `lines` and `terminal` draw each cluster from the leading edge of its cell and clip it to its cells.
+- VT-96: Glyphs of different cells never join into a ligature.
+- VT-101: An underline spans its cells from edge to edge, so the underlines of neighbour cells meet.
 
 ## Input targeting, focus, and resize
 

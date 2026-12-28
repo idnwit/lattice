@@ -35,11 +35,7 @@ impl Viewer for TerminalViewer {
     }
 
     fn settings_changed(&mut self) -> Result<(), TermError> {
-        let snapshot = viewer_host::settings_snapshot();
-        if snapshot.is_empty() {
-            return Err(TermError::BadRequest);
-        }
-        self.0.settings_changed();
+        self.0.settings_changed(&viewer_host::settings_snapshot());
         Ok(())
     }
 

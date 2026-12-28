@@ -5,10 +5,10 @@ use lattice_input_events::{InputEvent, KeyName, MouseButton};
 use super::lab::{Lab, NONE, SHIFT};
 
 #[test]
-fn tv_7_tv_8_wheel_scrolls_three_rows_and_returns_to_live() {
+fn tv_7_tv_8_each_wheel_scrolls_one_row_and_returns_to_live() {
     let mut lab = Lab::numbered(20, 4, 20);
     assert_eq!(lab.view().scrolled_rows, 0);
-    assert!(lab.wheel(MouseButton::WheelUp).is_empty(), "no intent");
+    assert!(lab.wheel_3(MouseButton::WheelUp).is_empty(), "no intent");
     lab.answer();
     let view = lab.view();
     assert_eq!(view.lines, ["l13", "l14", "l15", "l16"]);
@@ -17,7 +17,7 @@ fn tv_7_tv_8_wheel_scrolls_three_rows_and_returns_to_live() {
         (3, false),
         "TV-14"
     );
-    lab.wheel(MouseButton::WheelDown);
+    lab.wheel_3(MouseButton::WheelDown);
     assert_eq!(lab.view().scrolled_rows, 0);
     assert!(lab.view().cursor_visible);
 }
@@ -82,7 +82,7 @@ fn tv_9_tv_10_keys_paste_and_press_return_to_live() {
 #[test]
 fn tv_13_new_output_moves_nothing_while_scrolled() {
     let mut lab = Lab::numbered(20, 4, 20);
-    lab.wheel(MouseButton::WheelUp);
+    lab.wheel_3(MouseButton::WheelUp);
     lab.answer();
     let before = lab.view().lines;
     lab.out("\r\nl20\r\nl21");
@@ -128,13 +128,13 @@ fn tv_12_a_trimmed_position_moves_to_the_oldest_row() {
 fn tv_15_tv_16_tv_17_rows_are_blank_until_their_page_arrives() {
     let mut lab = Lab::numbered(20, 4, 300);
     assert!(lab.query.is_none(), "live output queries nothing");
-    lab.wheel(MouseButton::WheelUp);
+    lab.wheel_3(MouseButton::WheelUp);
     assert_eq!(lab.view().lines, ["", "", "", "l296"]);
-    lab.wheel(MouseButton::WheelUp);
+    lab.wheel_3(MouseButton::WheelUp);
     assert_eq!(lab.answer(), 1, "one page covers a viewport above");
     assert_eq!(lab.view().lines, ["l290", "l291", "l292", "l293"]);
     for _ in 0..19 {
-        lab.wheel(MouseButton::WheelUp);
+        lab.wheel_3(MouseButton::WheelUp);
         lab.answer();
     }
     assert_eq!(lab.view().lines[0], "l233", "the next older page was asked");

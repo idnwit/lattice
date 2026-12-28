@@ -1,8 +1,6 @@
 //! Device-local shortcut editing: the live bindings and the recorder of the
 //! Keyboard page (`11-shortcuts.md` › Editing).
 
-use std::rc::Rc;
-
 use gpui::{Context, Keystroke, Subscription, Window};
 
 use super::DeckView;
@@ -22,7 +20,7 @@ pub(crate) const USE_SCOPE: &str = "chrome:shortcut-use";
 const PAGE_BUTTON_PREFIX: &str = "chrome:shortcut-";
 
 /// Persists changed bindings; `false` when the write failed (SC-20).
-pub type ShortcutStore = Rc<dyn Fn(&Shortcuts) -> bool>;
+pub type ShortcutStore = Box<dyn FnMut(&Shortcuts) -> bool>;
 
 /// Selector of one row's `Change` button.
 pub(crate) fn change_scope(action: Action) -> String {
@@ -268,7 +266,7 @@ impl DeckView {
         let stored = self
             .keys
             .store
-            .as_ref()
+            .as_mut()
             .is_none_or(|store| store(&self.keys.shortcuts));
         self.keys.not_saved = !stored;
         cx.notify();

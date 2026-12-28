@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+lattice-app-package.workspace = true
 lattice-input-events.workspace = true
 lattice-sync-state.workspace = true
 lattice-terminal-emulator.workspace = true
@@ -20,7 +21,6 @@ thiserror.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
-lattice-app-package.workspace = true
 lattice-app-package-build.workspace = true
 
 [lints]

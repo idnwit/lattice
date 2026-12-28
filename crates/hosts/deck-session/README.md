@@ -34,6 +34,10 @@ one-shot replies are the only way back.
   `pump` (PP-76). The host chooses the 1.0.0 compile path or the 1.1.0 path
   with manifest-derived `ViewerGrants` from that trust and a cached
   `SettingsSnapshot`. The injected `FetchTimer` bounds one fetch (PP-68).
+  `set_overrides(app_id, values)` holds the deck-local setting overrides;
+  each viewer gets them resolved against its own package's declarations
+  (ST-47), and `DeckSession::settings_changed(&viewers)` hands a change to the
+  attached viewers without recreating them (ST-48).
 - `DeckSession::new(rpc, id, &viewers)` creates the session, the
   `/instances`, `/workspace`, and `/projects` subscription tasks, and the
   `pkg.inventory` offer of the embedded packages only (PP-12, PP-58). The

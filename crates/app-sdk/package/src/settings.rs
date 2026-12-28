@@ -217,6 +217,11 @@ impl SettingDecl {
         self.optional
     }
 
+    /// Whether `value` is valid for this setting (ST-34).
+    pub fn accepts(&self, value: &SettingValue) -> bool {
+        validate::accepts(self, value)
+    }
+
     #[cfg(test)]
     #[expect(
         clippy::too_many_arguments,

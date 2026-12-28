@@ -206,14 +206,16 @@ One line in a pane, above its input. `bg/1`, 1px `line/strong`, `r/3` (mobile `r
 
 ## Settings row
 
-Grid `minmax(0, 1fr) 320px`, gap `sp/6`, padding `sp/3` (`sp/4` left), bottom `line/subtle`. Mobile: one column, min height `row/touch`.
+Grid `minmax(0, 1fr)` and `settings/control`, gap `sp/6`, padding `sp/3` (`sp/4` left), bottom `line/subtle`. Rows sit in a `bg/1` card with 1px `line/strong`, `r/6`. Mobile: one column, min height `row/touch`.
 
 | Part | Shape |
 |---|---|
 | Title | `body`, `fg`, 600, after a dim breadcrumb (`Terminal › `) |
-| Key id | `mono/meta` (`dev.lattice.terminal.font_size`). Selectable |
+| Key id | `mono/meta` (`dev.lattice.terminal.font_size`). Selectable as a whole: while selected, `accent/border` fill and `fg` text |
 | Description | `body`, `fg/muted` |
-| Control | Per type ([specs/ui/05-settings.md](../specs/ui/05-settings.md)): Toggle, stepper, dropdown, Input, chips. Height `row/md` |
+| Control | Per type ([specs/ui/10-settings.md](../specs/ui/10-settings.md)): Toggle, stepper, dropdown, Input, chips. Height `row/md` |
+| Stepper | `−`, value in `mono/ui`, `+`, gap `sp/2`. The buttons are secondary, `row/md` square, and disabled at their bound |
+| Not saved line | `error` square + text in `state/error`, above the card |
 | Scope tag | Optional `label`-style chip (`User`, `This deck`) on rows that allow a device override |
 
 States:
@@ -221,7 +223,7 @@ States:
 | State | Shape |
 |---|---|
 | default | as above |
-| modified | 2px left bar in `fg/muted` + `mono/meta` text `modified · default <value>` in `fg/muted`. No dot, no state hue: the text carries the meaning. Reset `↺` (icon button, `aria-label="Reset"`) beside the control |
+| modified | 2px left bar in `fg/muted`, inset `r/6` at both ends, + `mono/meta` text `modified · default <value>` in `fg/muted`. No dot, no state hue: the text carries the meaning. Reset `↺` (ghost icon button, `aria-label="Reset <title>"`) before the control |
 | error | Control border `error`. Under it: `error` square glyph + code (`mono/meta`, `error`) + message (`fg`). The stored value stays in effect |
 | read-only | Value in a box with a 1px dashed `line/strong` border on `bg/0`, `lock` icon, mono `fg/term`. No focus ring, `aria-readonly="true"` |
 

@@ -3,6 +3,8 @@
 
 /// Application identifier of the built-in terminal app.
 pub const APP_ID: &str = "dev.lattice.terminal";
+/// Name of the setting the deck applies to scrolling (TSET-6).
+pub const SCROLL_SPEED_SETTING: &str = "scroll_speed";
 /// Terminal state schema version.
 pub const SCHEMA_VERSION: u32 = 1;
 /// Committed runner component bytes.

@@ -7,11 +7,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use lattice_app_package::{InstanceMode, Package, PackageId, Runner};
+use lattice_app_package::{InstanceMode, Package, PackageId, Runner, SettingValue};
 use lattice_app_package_build::{build_package, manifest_from_toml};
 use lattice_terminal_package::{
     APP_ID, CANONICAL_PACKAGE_ID, GRID_SCREEN_TYPE_NAME, GRID_SCREEN_VERSION, PACKAGE_BYTES,
-    RUNNER_COMPONENT, SCHEMA_VERSION, TERMINAL_TYPE_NAME, VIEWER_COMPONENT, terminal_registry,
+    RUNNER_COMPONENT, SCHEMA_VERSION, SCROLL_SPEED_SETTING, TERMINAL_TYPE_NAME, VIEWER_COMPONENT,
+    terminal_registry,
 };
 use lattice_wasm_engine::{EngineLimits, RunnerGrants, ViewerGrants, WasmEngine};
 
@@ -44,8 +45,22 @@ fn authored_manifest_is_the_terminal_spec_package() {
     assert_eq!(manifest.spawn().len(), 1);
     assert_eq!(manifest.spawn()[0].name(), "shell");
     assert_eq!(manifest.spawn()[0].argv(), ["$SHELL", "-l"]);
-    assert_eq!(manifest.settings().len(), 1);
-    assert_eq!(manifest.settings()[0].name(), "font_size");
+    let int = SettingValue::Int;
+    let settings: Vec<_> = manifest
+        .settings()
+        .iter()
+        .map(|setting| {
+            let bounds = (setting.min(), setting.max());
+            (setting.name(), bounds, setting.default_value().clone())
+        })
+        .collect();
+    assert_eq!(
+        settings,
+        [
+            ("font_size", (Some(8), Some(32)), int(13)),
+            (SCROLL_SPEED_SETTING, (Some(25), Some(400)), int(100)),
+        ]
+    );
     assert_eq!(manifest.queries(), ["clipboard_text", "scrollback_before"]);
 }
 

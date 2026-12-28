@@ -2,8 +2,10 @@
 
 pub(crate) mod add_worker;
 pub(crate) mod app_picker;
+pub(crate) mod app_settings;
 mod button;
 mod cell_paint;
+mod cell_text;
 pub(crate) mod chrome;
 pub(crate) mod context_menu;
 pub(crate) mod destructive_confirm;
@@ -35,6 +37,7 @@ use lattice_deck_model::{
 use crate::describe::glyph::{Glyph, GlyphShape, failed_glyph, link_glyph};
 use crate::describe::pane::describe_pane;
 use crate::tokens::{color, focus, layout, radius, row, space, state, typo};
+use crate::view::app_settings::AppSettingsState;
 use crate::view::recorder::KeyboardState;
 use crate::view::{DeckView, Inputs};
 use button::{ButtonVariant, styled_button};
@@ -101,6 +104,8 @@ pub(crate) struct Ui<'a, 'c> {
     pub(crate) ime: &'a crate::view::ime::ImeState,
     /// Live shortcuts and the recorder of the Keyboard page.
     pub(crate) keys: &'a KeyboardState,
+    /// Rows of the app settings page.
+    pub(crate) app_settings: &'a AppSettingsState,
     /// Active right-click context menu, if any.
     pub(crate) context_menu: Option<&'a ContextMenu>,
     /// Window, for focus queries.

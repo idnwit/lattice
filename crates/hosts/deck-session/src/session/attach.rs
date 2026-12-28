@@ -74,7 +74,7 @@ where
         viewers: &mut ViewerPackages,
         iid: &InstanceId,
         entry: &Entry,
-    ) -> Option<DeckViewer> {
+    ) -> Option<(PackageId, DeckViewer)> {
         let Ok(id) = PackageId::parse(&entry.package) else {
             return self.unavailable(model, iid);
         };
@@ -82,7 +82,7 @@ where
             return self.unavailable(model, iid);
         }
         let pending = match viewers.lookup(&entry.app, &id) {
-            Lookup::Ready(viewer) => return Some(viewer),
+            Lookup::Ready(viewer) => return Some((id, viewer)),
             Lookup::Missing => self.fetches.request(id, &entry.app),
             Lookup::Compile => self.compiles.request(id, &entry.app),
             Lookup::Unavailable => false,
@@ -95,7 +95,7 @@ where
     }
 
     /// PP-48: renders the unavailable placeholder.
-    fn unavailable(&mut self, model: &mut DeckModel, iid: &InstanceId) -> Option<DeckViewer> {
+    fn unavailable<T>(&mut self, model: &mut DeckModel, iid: &InstanceId) -> Option<T> {
         drop(model.set_viewer_unavailable(&self.worker, iid, true));
         None
     }
@@ -107,7 +107,7 @@ where
         iid: InstanceId,
         entry: &Entry,
     ) {
-        let Some(viewer) = self.viewer_for(model, viewers, &iid, entry) else {
+        let Some((package, viewer)) = self.viewer_for(model, viewers, &iid, entry) else {
             return;
         };
         let bridge = state_replica(&iid, viewer.schema()).and_then(|replica| {
@@ -126,7 +126,8 @@ where
         };
         let (link, task) = open_link(RpcConn::new(self.rpc.conn().clone()));
         self.tasks.push(task);
-        self.instances
-            .insert(iid, InstanceSlot::new(viewer.schema(), bridge, link));
+        let mut slot = InstanceSlot::new(package, viewer.schema(), bridge, link);
+        slot.apply_settings(viewers);
+        self.instances.insert(iid, slot);
     }
 }

@@ -24,7 +24,7 @@ Abstract: this layer specifies the deck UI generically — chrome regions, works
 | [07-projects-actions.md](07-projects-actions.md) | Project, session, and tab context menus, rename prompts, destructive confirmations, and error codes |
 | [08-app-picker.md](08-app-picker.md) | R6 app picker content and creation behavior: host-supplied entries, local test sample, always create, create-then-attach |
 | [09-add-worker.md](09-add-worker.md) | Add-worker surface: first-run and rail entries, paste dialog, result, live application |
-| [10-settings.md](10-settings.md) | Settings tab (`⌘,`), worker settings page, and `no-content` empty state |
+| [10-settings.md](10-settings.md) | Settings tab (`⌘,`), app settings rows and their storage, worker settings page, and `no-content` empty state |
 | [11-shortcuts.md](11-shortcuts.md) | User-editable shortcuts: defaults, editing, conflicts, storage, and the macOS Option key |
 | [12-terminal-overlays.md](12-terminal-overlays.md) | New-rows button and clipboard notice over a terminal pane |
 | [13-input-methods.md](13-input-methods.md) | Input methods and dead keys: committed text, composing text, keys while composing |

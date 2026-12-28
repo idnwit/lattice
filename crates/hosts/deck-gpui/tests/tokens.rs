@@ -88,6 +88,10 @@ fn numbers_match_their_json_values() -> TestResult {
         layout::PANEL_TOOLS,
         number(&json, &["layout", "panel/tools"])?
     );
+    assert_eq!(
+        layout::SETTINGS_CONTROL,
+        number(&json, &["layout", "settings/control"])?
+    );
     assert_eq!(color::SCRIM.r, 0.0);
     assert_eq!(color::SCRIM.g, 0.0);
     assert_eq!(color::SCRIM.b, 0.0);

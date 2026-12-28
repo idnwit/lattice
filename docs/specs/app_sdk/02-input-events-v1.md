@@ -48,7 +48,7 @@ KeyName v1 appends:
 2. The host derives `cell_w` and `cell_h` from the resolved Terminal `font_size` and the bundled monospace font.
 3. Measured `cols` is `max(1, floor(available_width / cell_w))`, measured `rows` is `max(1, floor(available_height / cell_h))`, and remainders are discarded.
 4. Measured cells clamp to `MAX_TERMINAL_COLS` and `MAX_TERMINAL_ROWS`.
-5. The host emits `resize` on first layout, focus gain, and placement layout change, and suppresses unchanged cell counts.
+5. The host emits `resize` on first layout, focus gain, placement layout change, and font size change, and suppresses unchanged cell counts.
 6. Pending resize events for one node coalesce to the latest measured cells, and the emitted resize precedes later key, paste, or mouse events at that geometry.
 7. The viewer compares the resize with committed state before sending resize intent per IE-18.
 

@@ -1,5 +1,7 @@
-//! Canonical `SettingsSnapshot` records of ST-37 and their R9 default
-//! resolution (ST-35, ST-36).
+//! Canonical `SettingsSnapshot` records of ST-37 and their
+//! resolution (ST-4, ST-47).
+
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
@@ -37,9 +39,20 @@ pub struct SettingsSnapshot {
 impl SettingsSnapshot {
     /// Resolves the declared settings to their schema defaults.
     ///
-    /// R9 has no deck-local override writer or durable override store
-    /// (ST-35, ST-36), so every setting resolves to its validated schema
-    /// default. Entries keep the manifest's byte-wise name order.
+    /// Entries keep the manifest's byte-wise name order.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Self::resolve`].
+    pub fn from_defaults(settings: &[SettingDecl]) -> Result<Self, PackageError> {
+        Self::resolve(settings, &BTreeMap::new())
+    }
+
+    /// Resolves each declared setting to its override by name, or to its
+    /// schema default when the override is absent or invalid (ST-4, ST-17).
+    ///
+    /// Overrides of names that `settings` does not declare are ignored, so
+    /// one override set serves every version of a package (ST-47).
     ///
     /// # Errors
     ///
@@ -47,13 +60,20 @@ impl SettingsSnapshot {
     /// when the declarations are not sorted and unique, or
     /// [`PackageError::SettingsSnapshotTooLarge`] when the canonical encoding
     /// exceeds `MAX_SETTINGS_SNAPSHOT_BYTES`.
-    pub fn from_defaults(settings: &[SettingDecl]) -> Result<Self, PackageError> {
+    pub fn resolve(
+        settings: &[SettingDecl],
+        overrides: &BTreeMap<String, SettingValue>,
+    ) -> Result<Self, PackageError> {
         validate_setting_order(settings)?;
         let entries = settings
             .iter()
             .map(|setting| SettingEntry {
                 name: setting.name().to_owned(),
-                value: setting.default_value().clone(),
+                value: overrides
+                    .get(setting.name())
+                    .filter(|value| setting.accepts(value))
+                    .unwrap_or(setting.default_value())
+                    .clone(),
             })
             .collect();
         let snapshot = Self { entries };
@@ -127,8 +147,6 @@ impl SettingsSnapshot {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
     use super::*;
     use crate::settings::{SettingScope, SettingType};
     use crate::{PackageError, SettingDecl};
@@ -190,6 +208,30 @@ mod tests {
             snapshot,
             "case=roundtrip"
         );
+    }
+
+    #[test]
+    fn st_17_an_override_wins_and_a_bad_one_falls_through_to_the_default() {
+        let decls = [
+            terminal_font_size(),
+            setting("theme", SettingType::String, SettingValue::Text("a".into())),
+        ];
+        let int = SettingValue::Int;
+        for (case, name, value, want) in [
+            ("valid", "font_size", int(20), int(20)),
+            ("lowest", "font_size", int(8), int(8)),
+            ("highest", "font_size", int(32), int(32)),
+            ("below", "font_size", int(7), int(13)),
+            ("above", "font_size", int(33), int(13)),
+            ("wrong-type", "font_size", SettingValue::Bool(true), int(13)),
+            ("unset", "font_size", SettingValue::Unset, int(13)),
+            ("undeclared", "scroll_speed", int(200), int(13)),
+        ] {
+            let overrides = BTreeMap::from([(name.to_owned(), value)]);
+            let snapshot = SettingsSnapshot::resolve(&decls, &overrides).expect("resolves");
+            assert_eq!(snapshot.value("font_size"), Some(&want), "case={case}");
+            assert_eq!(snapshot.entries().len(), 2, "case={case}");
+        }
     }
 
     #[test]

@@ -8,6 +8,7 @@ mod node;
 mod pairing;
 mod projects;
 mod sessions;
+mod settings;
 mod terminal;
 
 use std::collections::BTreeMap;

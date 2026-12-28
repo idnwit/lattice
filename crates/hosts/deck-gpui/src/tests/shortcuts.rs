@@ -1,6 +1,5 @@
 //! Window-level tests of the Keyboard page (`11-shortcuts.md` › Editing).
 
-use std::rc::Rc;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 use gpui::{Modifiers, MouseButton, OperatingSystem, PlatformInfo, PlatformTarget};
@@ -55,7 +54,7 @@ fn keyboard_page() -> (Harness, Writes) {
     let (verdicts, verdict) = sync_channel(WRITE_CAPACITY);
     let writes = Writes { seen, verdicts };
     harness.view.update(&mut harness.cx, |view, cx| {
-        view.set_shortcut_store(Rc::new(move |_| {
+        view.set_shortcut_store(Box::new(move |_| {
             wrote.try_send(()).expect("write log has room");
             verdict.try_recv().unwrap_or(true)
         }));

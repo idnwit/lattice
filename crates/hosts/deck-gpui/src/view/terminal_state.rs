@@ -3,12 +3,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use lattice_deck_model::{ShellInput, ShellSurface, ViewerInput};
-use lattice_input_events::InputEvent;
+use gpui::ScrollEvent;
+use lattice_deck_model::{ShellInput, ShellSurface, ViewerInput, WorkerId};
+use lattice_input_events::{InputEvent, MouseButton};
 use lattice_workspace::InstanceId;
 
 use crate::describe::terminal::measure_terminal_cells;
 use crate::view::terminal_input::{CellGrid, cell_at};
+use crate::view::terminal_scroll::{ScrollRest, ScrollSpeed};
 
 /// One rendered terminal node as an input target.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,12 +124,17 @@ struct TerminalRuntime {
     selection: Option<bool>,
     pending_resize: Option<CellCount>,
     last_sent: Option<CellCount>,
+    scroll: ScrollRest,
 }
 
 /// Terminal states of every rendered terminal surface.
 #[derive(Default)]
 pub(crate) struct TerminalStates {
     entries: BTreeMap<String, TerminalRuntime>,
+    /// Worker whose terminals the last frame rendered.
+    worker: Option<WorkerId>,
+    /// Scroll speed of every terminal (VT-98).
+    scroll_speed: ScrollSpeed,
 }
 
 impl TerminalStates {
@@ -167,6 +174,7 @@ impl TerminalStates {
             runtime.focus_gain = false;
             runtime.commit_resize = false;
             runtime.last_sent = None;
+            runtime.scroll = ScrollRest::default();
         }
     }
 
@@ -257,6 +265,38 @@ impl TerminalStates {
         self.entries
             .get(scope)
             .is_some_and(|runtime| runtime.selection == Some(true))
+    }
+
+    /// Adds one scroll event to the terminal's distance and takes its whole
+    /// rows or columns as a wheel button and a count.
+    pub(crate) fn scrolled(
+        &mut self,
+        scope: &str,
+        event: &ScrollEvent,
+        macos: bool,
+    ) -> Option<(MouseButton, u32)> {
+        let runtime = self.entries.get_mut(scope)?;
+        let grid = runtime.geometry.as_ref()?.grid();
+        runtime
+            .scroll
+            .advance(event, grid, macos, self.scroll_speed)
+    }
+
+    /// Scrolls every terminal at `speed` from its next delta on (VT-99).
+    pub(crate) fn set_scroll_speed(&mut self, speed: ScrollSpeed) {
+        self.scroll_speed = speed;
+    }
+
+    /// Notes the shown worker; another one clears every scroll rest, because
+    /// scopes repeat across workers (VT-89, ID-36).
+    pub(crate) fn show_worker(&mut self, worker: Option<&WorkerId>) {
+        if self.worker.as_ref() == worker {
+            return;
+        }
+        self.worker = worker.cloned();
+        for runtime in self.entries.values_mut() {
+            runtime.scroll = ScrollRest::default();
+        }
     }
 
     /// Geometry of one rendered terminal.

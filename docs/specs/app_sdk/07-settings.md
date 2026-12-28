@@ -68,9 +68,13 @@ description = "Terminal font size in points."
 - ST-14. User overrides default.
 - ST-15. A value equal to the next lower scope removes the override.
 - ST-16. Invalid stored values are retained but not applied.
+- ST-45. A retained value leaves the store only when the user changes or resets that setting.
 - ST-17. Resolution falls through to the next valid lower scope.
-- ST-35. R9 provides no deck-local settings override writer or durable override store, so terminal `font_size` (declared scope `user`) resolves to its schema default 13 when no valid deck-local override exists and is never sent to the worker; any later writer must store deck-local overrides in the deck data dir at device precedence, replacing rather than adding to the default.
-- ST-36. R9 ships no settings screen, no shared user-settings document, and no override writer; a future shared setting enters the app's typed-delta state tree per ST-21.
+- ST-35. The deck stores overrides in its own data dir at device precedence, also for settings of scope `user`.
+- ST-36. No shared user-settings document exists, so a future shared setting enters the app's typed-delta state tree per ST-21.
+- ST-46. A stored override is never sent to a worker.
+- ST-47. The deck resolves a viewer's snapshot against the settings declared by the package of that viewer.
+- ST-48. The deck delivers a changed snapshot to a live viewer without recreating it.
 
 ## Read delivery
 | Question | Contract |

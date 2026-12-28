@@ -19,6 +19,7 @@ use crate::{DeckView, Delivery, SinkReply};
 
 mod add_worker;
 mod app_picker;
+mod app_settings;
 mod cell_shapes;
 mod ime;
 mod projects;

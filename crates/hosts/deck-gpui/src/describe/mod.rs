@@ -17,5 +17,6 @@ pub(crate) mod projects;
 pub(crate) mod rename;
 pub(crate) mod selection;
 pub(crate) mod terminal;
+pub(crate) mod text_batch;
 pub(crate) mod tree;
 pub(crate) mod worker_stats;

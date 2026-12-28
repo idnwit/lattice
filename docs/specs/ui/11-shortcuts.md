@@ -96,7 +96,8 @@ The first matching row decides.
 - SC-19: Changes are stored in `<data_dir>/shortcuts.toml`, which holds only bindings that differ from the default.
 - SC-20: A write replaces the file atomically, and a failed write keeps the new binding for this run and shows an error.
 - SC-21: An unreadable file, unknown action, or invalid chord falls back to the default for that entry and is logged.
-- SC-26: Before the first write after such a fallback, the deck copies the file to `shortcuts.toml.bak`.
+- SC-26: Before the first write after such a fallback, the deck copies the file on disk at that time to `shortcuts.toml.bak`.
+- SC-28: A file that no longer exists then needs no copy.
 - SC-27: If that copy cannot be made, the deck does not replace the file and shows the SC-24 error.
 - SC-22: The file is read once at start.
 - SC-24: The write error reads `Not saved. The change lasts until the deck closes.`

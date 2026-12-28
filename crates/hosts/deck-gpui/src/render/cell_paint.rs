@@ -115,10 +115,11 @@ fn paint_cells(cells: &[PaintCell], grid: &CellGrid, window: &mut Window) {
 
 /// Converts device pixels back to logical pixels at this scale factor.
 #[derive(Clone, Copy)]
-struct Device(f32);
+pub(crate) struct Device(pub(crate) f32);
 
 impl Device {
-    fn length(self, value: i32) -> Pixels {
+    /// A distance in logical pixels.
+    pub(crate) fn length(self, value: i32) -> Pixels {
         px(value as f32 / self.0)
     }
 
@@ -126,7 +127,8 @@ impl Device {
         point(self.length(x), self.length(y))
     }
 
-    fn bounds(self, rect: DeviceRect) -> Bounds<Pixels> {
+    /// A rectangle in logical pixels.
+    pub(crate) fn bounds(self, rect: DeviceRect) -> Bounds<Pixels> {
         Bounds::new(
             self.point((rect.x0, rect.y0)),
             size(

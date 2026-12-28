@@ -1,27 +1,14 @@
 //! `<data_dir>/shortcuts.toml`: the deck's changed bindings (SC-19 to SC-22).
 
-use std::io::ErrorKind;
 use std::path::Path;
-use std::rc::Rc;
 
 use lattice_deck_gpui::ShortcutStore;
 use lattice_deck_gpui::shortcuts::{Platform, Shortcuts};
-use lattice_pairing::write_atomic;
+
+use crate::data_file::DataFile;
 
 /// The shortcuts filename.
 const SHORTCUTS_FILE: &str = "shortcuts.toml";
-/// Where a file that did not load whole is kept (SC-21).
-const BACKUP_FILE: &str = "shortcuts.toml.bak";
-
-/// The file as it was read, when not all of it could be used.
-enum Damage {
-    /// Nothing is lost by writing.
-    None,
-    /// These bytes go to the backup before the first write.
-    Keep(Vec<u8>),
-    /// The content is unknown, so the file is never replaced.
-    Unreadable,
-}
 
 /// Reads the bindings once, at start (SC-22), and returns the store that
 /// writes later changes.
@@ -31,111 +18,51 @@ pub(crate) fn open(data_dir: &Path) -> (Shortcuts, ShortcutStore) {
     } else {
         Platform::Other
     };
-    let (shortcuts, damage) = load(data_dir, platform);
-    let dir = data_dir.to_path_buf();
-    let store: ShortcutStore =
-        Rc::new(move |shortcuts| back_up(&dir, &damage) && save(&dir, shortcuts));
+    let (shortcuts, mut file) = load(data_dir, platform);
+    let store: ShortcutStore = Box::new(move |shortcuts| save(&mut file, shortcuts));
     (shortcuts, store)
 }
 
 /// Reads the bindings; anything unusable falls back to its default (SC-21).
-fn load(data_dir: &Path, platform: Platform) -> (Shortcuts, Damage) {
-    let bytes = match std::fs::read(data_dir.join(SHORTCUTS_FILE)) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == ErrorKind::NotFound => {
-            return (Shortcuts::default(), Damage::None);
-        }
-        Err(error) => {
-            tracing::warn!(detail = %error, "shortcuts file unreadable, using the defaults");
-            return (Shortcuts::default(), Damage::Unreadable);
-        }
-    };
-    let entries = match std::str::from_utf8(&bytes)
-        .map_err(|_| "not UTF-8")
-        .and_then(entries)
-    {
-        Ok(entries) => entries,
-        Err(detail) => {
-            tracing::warn!(detail, "shortcuts file unusable, using the defaults");
-            return (Shortcuts::default(), Damage::Keep(bytes));
-        }
-    };
-    let (shortcuts, rejected) = Shortcuts::load(&entries, platform);
+fn load(data_dir: &Path, platform: Platform) -> (Shortcuts, DataFile) {
+    let (mut file, table) = DataFile::open(data_dir, SHORTCUTS_FILE);
+    let (shortcuts, rejected) = Shortcuts::load(&entries(table), platform);
     for entry in &rejected {
+        file.mark_damaged();
         tracing::warn!(
             entry = entry.name,
             reason = entry.reason,
             "shortcut fell back to its default"
         );
     }
-    let damage = if rejected.is_empty() {
-        Damage::None
-    } else {
-        Damage::Keep(bytes)
-    };
-    (shortcuts, damage)
+    (shortcuts, file)
 }
 
-/// Copies a damaged file aside while it is still in place; `false` means the
-/// file must not be replaced.
-fn back_up(data_dir: &Path, damage: &Damage) -> bool {
-    let original = match damage {
-        Damage::None => return true,
-        Damage::Keep(original) => original,
-        Damage::Unreadable => {
-            tracing::error!("shortcuts file was unreadable and is not replaced");
-            return false;
-        }
-    };
-    // After the first write the file differs, and the backup stays.
-    let in_place =
-        std::fs::read(data_dir.join(SHORTCUTS_FILE)).is_ok_and(|current| current == *original);
-    if !in_place {
-        return true;
-    }
-    match write_atomic(data_dir, BACKUP_FILE, original) {
-        Ok(()) => true,
-        Err((_, error)) => {
-            tracing::error!(detail = %error, "shortcuts backup failed");
-            false
-        }
-    }
-}
-
-/// The file as name and value pairs; a non-text value is an invalid one.
-fn entries(text: &str) -> Result<Vec<(String, String)>, &'static str> {
-    let table: toml::Table = toml::from_str(text).map_err(|_| "not TOML")?;
+/// The table as name and value pairs; a non-text value is an invalid one.
+fn entries(table: toml::Table) -> Vec<(String, String)> {
     let pair = |(name, value): (String, toml::Value)| match value {
         toml::Value::String(value) => (name, value),
         _ => (name, String::new()),
     };
-    Ok(table.into_iter().map(pair).collect())
+    table.into_iter().map(pair).collect()
 }
 
 /// Replaces the file with the changed bindings; `false` when that failed.
-fn save(data_dir: &Path, shortcuts: &Shortcuts) -> bool {
-    match write(data_dir, shortcuts) {
-        Ok(()) => true,
-        Err(detail) => {
-            tracing::error!(detail, "shortcuts file write failed");
-            false
-        }
-    }
-}
-
-fn write(data_dir: &Path, shortcuts: &Shortcuts) -> Result<(), String> {
+fn save(file: &mut DataFile, shortcuts: &Shortcuts) -> bool {
     let table: toml::Table = shortcuts
         .entries()
         .into_iter()
         .map(|(name, value)| (name.to_owned(), toml::Value::String(value)))
         .collect();
-    let text = toml::to_string(&table).map_err(|error| error.to_string())?;
-    write_atomic(data_dir, SHORTCUTS_FILE, text.as_bytes()).map_err(|(_, error)| error.to_string())
+    file.write(&table)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Where a file that did not load whole is kept (SC-21).
+    const BACKUP_FILE: &str = "shortcuts.toml.bak";
 
     fn written(dir: &Path, text: &str) -> Shortcuts {
         std::fs::write(dir.join(SHORTCUTS_FILE), text).expect("write");
@@ -144,6 +71,10 @@ mod tests {
 
     fn reread(dir: &Path) -> Shortcuts {
         load(dir, Platform::Other).0
+    }
+
+    fn stored(dir: &Path, shortcuts: &Shortcuts) -> bool {
+        save(&mut load(dir, Platform::Other).1, shortcuts)
     }
 
     #[test]
@@ -158,11 +89,11 @@ mod tests {
         let loaded = written(dir.path(), "new_tab = \"f9\"\noption_key = \"text\"\n");
         assert_eq!(loaded.entries().len(), 2, "case=loaded");
         std::fs::remove_file(dir.path().join(SHORTCUTS_FILE)).expect("remove");
-        assert!(save(dir.path(), &loaded), "case=saved");
+        assert!(stored(dir.path(), &loaded), "case=saved");
         assert_eq!(reread(dir.path()), loaded, "case=reread");
         let text = std::fs::read_to_string(dir.path().join(SHORTCUTS_FILE)).expect("text");
         assert_eq!(text, "new_tab = \"f9\"\noption_key = \"text\"\n");
-        assert!(save(dir.path(), &Shortcuts::default()), "case=defaults");
+        assert!(stored(dir.path(), &Shortcuts::default()), "case=defaults");
         let text = std::fs::read_to_string(dir.path().join(SHORTCUTS_FILE)).expect("text");
         assert_eq!(text, "", "case=only changes are stored");
     }
@@ -178,7 +109,10 @@ mod tests {
         std::fs::create_dir(unreadable.path().join(SHORTCUTS_FILE)).expect("directory");
         let loaded = reread(unreadable.path());
         assert_eq!(loaded, Shortcuts::default());
-        assert!(!save(unreadable.path(), &loaded), "case=write fails sc_20");
+        assert!(
+            !stored(unreadable.path(), &loaded),
+            "case=write fails sc_20"
+        );
     }
 
     #[test]
@@ -191,7 +125,7 @@ mod tests {
         for (case, original) in cases {
             let dir = tempfile::tempdir().expect("temp dir");
             std::fs::write(dir.path().join(SHORTCUTS_FILE), original).expect("write");
-            let (shortcuts, store) = open(dir.path());
+            let (shortcuts, mut store) = open(dir.path());
             assert!(store(&shortcuts), "case={case}");
             assert!(store(&shortcuts), "case={case} second write");
             let backup = std::fs::read(dir.path().join(BACKUP_FILE)).expect("backup");
@@ -203,7 +137,7 @@ mod tests {
     fn a_clean_file_gets_no_backup() {
         let dir = tempfile::tempdir().expect("temp dir");
         std::fs::write(dir.path().join(SHORTCUTS_FILE), "new_tab = \"f9\"\n").expect("write");
-        let (shortcuts, store) = open(dir.path());
+        let (shortcuts, mut store) = open(dir.path());
         assert!(store(&shortcuts));
         assert!(!dir.path().join(BACKUP_FILE).exists());
     }
@@ -214,9 +148,39 @@ mod tests {
         let original = "new_tab = ";
         std::fs::write(dir.path().join(SHORTCUTS_FILE), original).expect("write");
         std::fs::create_dir(dir.path().join(BACKUP_FILE)).expect("directory");
-        let (shortcuts, store) = open(dir.path());
+        let (shortcuts, mut store) = open(dir.path());
         assert!(!store(&shortcuts));
         let kept = std::fs::read_to_string(dir.path().join(SHORTCUTS_FILE)).expect("text");
         assert_eq!(kept, original);
+    }
+
+    #[test]
+    fn the_backup_holds_what_the_first_write_replaces_sc_26() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join(SHORTCUTS_FILE);
+        std::fs::write(&path, "new_tab = ").expect("write");
+        std::fs::create_dir(dir.path().join(BACKUP_FILE)).expect("directory");
+        let (shortcuts, mut store) = open(dir.path());
+        assert!(!store(&shortcuts), "case=no backup");
+        std::fs::remove_dir(dir.path().join(BACKUP_FILE)).expect("remove");
+        let repaired = "new_tab = \"f9\"\n";
+        std::fs::write(&path, repaired).expect("repair by hand");
+        assert!(store(&shortcuts), "case=first write");
+        assert!(store(&shortcuts), "case=second write");
+        let backup = std::fs::read_to_string(dir.path().join(BACKUP_FILE)).expect("backup");
+        assert_eq!(backup, repaired);
+    }
+
+    #[test]
+    fn a_damaged_file_that_became_unreadable_is_not_replaced_sc_27() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join(SHORTCUTS_FILE);
+        std::fs::write(&path, "new_tab = ").expect("write");
+        let (shortcuts, mut store) = open(dir.path());
+        std::fs::remove_file(&path).expect("remove");
+        std::os::unix::fs::symlink(&path, &path).expect("a link to itself");
+        assert!(!store(&shortcuts));
+        let kind = std::fs::symlink_metadata(&path).expect("still there");
+        assert!(kind.is_symlink());
     }
 }

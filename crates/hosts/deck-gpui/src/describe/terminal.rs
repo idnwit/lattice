@@ -4,7 +4,7 @@
 //! `docs/specs/app_sdk/01-view-tree-v1.md` (VT-44..51). Tones map onto design
 //! tokens (`docs/design-system/tokens.json`), except `Tone::Rgb`, which is
 //! data-derived terminal color (VT-38, VT-39), and `font_size`, which is the
-//! protocol settings value (ST-35). Cell box metrics derive from that font size
+//! protocol settings value (TSET-1). Cell box metrics derive from that font size
 //! and the token monospace line metrics; they are terminal measurement data,
 //! not design tokens.
 
@@ -22,7 +22,7 @@ use crate::tokens::{ANSI, color, typo};
 /// Text alpha multiplier of the `dim` run attribute.
 pub(crate) const TERMINAL_DIM_ALPHA: f32 = 0.6;
 
-/// Default terminal font size in points (ST-35).
+/// Default terminal font size in points (TSET-2).
 pub(crate) const DEFAULT_TERMINAL_FONT_SIZE: u32 = 13;
 
 // tokens.json has no monospace advance-width token. OpenMono Nerd normal
@@ -151,7 +151,7 @@ pub(crate) struct LinesDesc {
     pub(crate) cells: Vec<CellDesc>,
 }
 
-/// Resolves a protocol font size, falling back to the settings default (ST-35).
+/// Resolves a protocol font size, falling back to the settings default (TSET-2).
 pub(crate) fn resolve_font_size(font_size: u32) -> u32 {
     if (MIN_TERMINAL_FONT_SIZE..=MAX_TERMINAL_FONT_SIZE).contains(&font_size) {
         font_size

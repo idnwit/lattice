@@ -99,7 +99,7 @@ fn compile_module(
 /// Docker test setup build (`test-apps`) also embeds and registers the
 /// sample package. Manifest versions select the 1.0.0 through 1.3.0 viewer
 /// compile path, with 1.1.0+ grants derived from the manifest (WR-68) and the
-/// cached canonical `SettingsSnapshot` defaults (ST-35, ST-37).
+/// cached canonical `SettingsSnapshot` defaults (ST-47, ST-37).
 pub(super) fn build<C>(
     timer: FetchTimer,
     effects: Arc<dyn EffectDispatcher>,

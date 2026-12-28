@@ -19,6 +19,9 @@ use super::terminal_state::TerminalInputTarget;
 /// Time between repeated wheel events of a drag (VT-73).
 pub(crate) const DRAG_SCROLL_INTERVAL: Duration = Duration::from_millis(50);
 
+/// Wheel events of a drag per interval (VT-73).
+pub(crate) const DRAG_SCROLL_WHEELS: usize = 3;
+
 /// Device-local pointer state of the terminals.
 #[derive(Default)]
 pub(crate) struct PointerState {
@@ -369,7 +372,8 @@ impl DeckView {
         });
     }
 
-    /// One repeated wheel event, only while the node has a selection (VT-74).
+    /// The wheel events of one interval, only while the node has a selection
+    /// (VT-73, VT-74).
     fn drag_tick(&mut self, cx: &mut Context<Self>) {
         let Some(drag) = &self.inputs.pointer.drag else {
             return;
@@ -383,6 +387,8 @@ impl DeckView {
         let (col, row) = drag.cell;
         let input = mouse_event(MouseAction::Wheel, wheel, col, row, &drag.modifiers);
         let input = self.drag_input(&drag.target, drag.worker.as_ref(), input);
-        let _delivery = self.emit(input, cx);
+        for _ in 0..DRAG_SCROLL_WHEELS {
+            let _delivery = self.emit(input.clone(), cx);
+        }
     }
 }

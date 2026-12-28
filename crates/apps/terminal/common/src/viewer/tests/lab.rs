@@ -18,6 +18,7 @@ pub(super) struct View {
     pub(super) new_rows: u32,
     pub(super) selection: Option<CellRange>,
     pub(super) cursor_visible: bool,
+    pub(super) font_size: u32,
 }
 
 pub(super) struct Lab {
@@ -135,6 +136,11 @@ impl Lab {
         self.mouse(MouseAction::Wheel, button, (0, 0), false)
     }
 
+    /// Three wheel events: three rows, or three arrow keys.
+    pub(super) fn wheel_3(&mut self, button: MouseButton) -> Vec<ViewerAction> {
+        (0..3).flat_map(|_| self.wheel(button)).collect()
+    }
+
     /// The host's events of a double or triple click, button still down.
     pub(super) fn multi(&mut self, count: u32, (col, row): (u32, u32)) {
         self.mouse(MouseAction::Press, MouseButton::Left, (col, row), false);
@@ -161,6 +167,7 @@ impl Lab {
             scrolled_rows,
             new_rows,
             selection,
+            font_size,
             ..
         } = &node.widget
         else {
@@ -176,6 +183,7 @@ impl Lab {
             new_rows: *new_rows,
             selection: *selection,
             cursor_visible: cursor.visible,
+            font_size: *font_size,
         }
     }
 }

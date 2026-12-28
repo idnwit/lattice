@@ -95,8 +95,43 @@
           </div>
         </div>
         <div data-panel-group="st" data-panel-id="apps" style="display:none; max-width:720px;">
-          <div style="padding:32px; border:1px dashed var(--line2); border-radius:var(--r-6); text-align:center;">
-            <div style="font-weight:600;">No settings available</div>
+          <div class="kb-page">
+          <div class="kb-head"><span class="kb-title">Deck · Terminal</span><span class="meta">Local to this deck</span></div>
+          <div class="st-card">
+            <div class="st-row">
+              <div class="st-text"><span class="st-title"><span class="st-crumb">Terminal › </span>Font size</span><span class="meta st-key" tabindex="0">dev.lattice.terminal.font_size</span><span class="st-desc">Terminal font size in points.</span></div>
+              <div class="st-ctl"><div class="st-step" role="group" aria-label="Font size"><button class="btn sec md st-icon" aria-label="Decrease Font size">−</button><span class="st-val" aria-label="Font size: 13">13</span><button class="btn sec md st-icon" aria-label="Increase Font size">+</button></div></div>
+            </div>
+            <div class="st-row">
+              <div class="st-text"><span class="st-title"><span class="st-crumb">Terminal › </span>Scroll speed</span><span class="meta st-key" tabindex="0">dev.lattice.terminal.scroll_speed</span><span class="st-desc">Scroll distance in percent. 100 is the normal speed.</span></div>
+              <div class="st-ctl"><div class="st-step" role="group" aria-label="Scroll speed"><button class="btn sec md st-icon" aria-label="Decrease Scroll speed">−</button><span class="st-val" aria-label="Scroll speed: 100">100</span><button class="btn sec md st-icon" aria-label="Increase Scroll speed">+</button></div></div>
+            </div>
+          </div>
+          <span class="meta">Decrease, increase, and Reset are focus stops. The key id is one too: a click or Tab selects it whole, and the copy chord copies it.</span>
+          <span class="label">State · modified</span>
+          <div class="st-card">
+            <div class="st-row mod">
+              <div class="st-text"><span class="st-title"><span class="st-crumb">Terminal › </span>Font size</span><span class="meta st-key" tabindex="0">dev.lattice.terminal.font_size</span><span class="st-desc">Terminal font size in points.</span><span class="meta">modified · default 13</span></div>
+              <div class="st-ctl"><button class="btn ghost md st-icon" aria-label="Reset Font size">↺</button><div class="st-step" role="group" aria-label="Font size"><button class="btn sec md st-icon" aria-label="Decrease Font size">−</button><span class="st-val" aria-label="Font size: 16">16</span><button class="btn sec md st-icon" aria-label="Increase Font size">+</button></div></div>
+            </div>
+            <div class="st-row mod">
+              <div class="st-text"><span class="st-title"><span class="st-crumb">Terminal › </span>Scroll speed</span><span class="meta st-key" tabindex="0">dev.lattice.terminal.scroll_speed</span><span class="st-desc">Scroll distance in percent. 100 is the normal speed.</span><span class="meta">modified · default 100</span></div>
+              <div class="st-ctl"><button class="btn ghost md st-icon" aria-label="Reset Scroll speed">↺</button><div class="st-step" role="group" aria-label="Scroll speed"><button class="btn sec md st-icon" aria-label="Decrease Scroll speed">−</button><span class="st-val" aria-label="Scroll speed: 150">150</span><button class="btn sec md st-icon" aria-label="Increase Scroll speed">+</button></div></div>
+            </div>
+          </div>
+          <span class="label">State · at a bound</span>
+          <div class="st-card">
+            <div class="st-row mod">
+              <div class="st-text"><span class="st-title"><span class="st-crumb">Terminal › </span>Font size</span><span class="meta st-key" tabindex="0">dev.lattice.terminal.font_size</span><span class="st-desc">Terminal font size in points.</span><span class="meta">modified · default 13</span></div>
+              <div class="st-ctl"><button class="btn ghost md st-icon" aria-label="Reset Font size">↺</button><div class="st-step" role="group" aria-label="Font size"><button class="btn sec md st-icon" aria-label="Decrease Font size" disabled>−</button><span class="st-val" aria-label="Font size: 8">8</span><button class="btn sec md st-icon" aria-label="Increase Font size">+</button></div></div>
+            </div>
+            <div class="st-row mod">
+              <div class="st-text"><span class="st-title"><span class="st-crumb">Terminal › </span>Scroll speed</span><span class="meta st-key" tabindex="0">dev.lattice.terminal.scroll_speed</span><span class="st-desc">Scroll distance in percent. 100 is the normal speed.</span><span class="meta">modified · default 100</span></div>
+              <div class="st-ctl"><button class="btn ghost md st-icon" aria-label="Reset Scroll speed">↺</button><div class="st-step" role="group" aria-label="Scroll speed"><button class="btn sec md st-icon" aria-label="Decrease Scroll speed">−</button><span class="st-val" aria-label="Scroll speed: 400">400</span><button class="btn sec md st-icon" aria-label="Increase Scroll speed" disabled>+</button></div></div>
+            </div>
+          </div>
+          <span class="label">State · not saved, above the rows</span>
+          <div class="kb-msg err" role="alert"><span class="g g-err"></span><span>Not saved. The change lasts until the deck closes.</span></div>
           </div>
         </div>
       </main>

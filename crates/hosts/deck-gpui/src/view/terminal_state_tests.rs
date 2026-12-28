@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use gpui::{ScrollDelta, point, px};
 use lattice_deck_model::ShellSurface;
 use lattice_workspace::InstanceId;
 
@@ -138,4 +139,55 @@ fn measurements_for_unrendered_scopes_do_not_resurrect_runtime() {
         None
     );
     assert_eq!(states.take_pending_resize(&target.scope), None);
+}
+
+#[test]
+fn vt_83_each_terminal_adds_up_its_own_distance() {
+    let first = target();
+    let second = TerminalInputTarget {
+        scope: "main/iid/11:placement-0/6:5:other".to_owned(),
+        key: "other".to_owned(),
+        ..target()
+    };
+    let mut states = TerminalStates::default();
+    for target in [&first, &second] {
+        states.sync(target, true, committed(80, 24));
+        states.record_measurement(target, measurement(780.0, 480.0));
+    }
+    let cell_h = crate::describe::terminal::cell_metrics(13).cell_h;
+    let event = ScrollEvent {
+        delta: ScrollDelta::Pixels(point(px(0.0), px(cell_h * 0.75))),
+        ..ScrollEvent::default()
+    };
+    let mut scroll = |target: &TerminalInputTarget| states.scrolled(&target.scope, &event, false);
+    let up = Some((MouseButton::WheelUp, 1));
+    assert_eq!(scroll(&first), None, "case=first");
+    assert_eq!(scroll(&second), None, "case=second");
+    assert_eq!(scroll(&first), up, "case=first-again");
+    assert_eq!(scroll(&second), up, "case=second-again");
+}
+
+#[test]
+fn vt_98_one_speed_scrolls_every_terminal() {
+    let first = target();
+    let second = TerminalInputTarget {
+        scope: "main/iid/11:placement-0/6:5:other".to_owned(),
+        key: "other".to_owned(),
+        ..target()
+    };
+    let mut states = TerminalStates::default();
+    for target in [&first, &second] {
+        states.sync(target, true, committed(80, 24));
+        states.record_measurement(target, measurement(780.0, 480.0));
+    }
+    states.set_scroll_speed(ScrollSpeed::try_new(200).expect("speed"));
+    let cell_h = crate::describe::terminal::cell_metrics(13).cell_h;
+    let event = ScrollEvent {
+        delta: ScrollDelta::Pixels(point(px(0.0), px(cell_h))),
+        ..ScrollEvent::default()
+    };
+    for target in [&first, &second] {
+        let got = states.scrolled(&target.scope, &event, false);
+        assert_eq!(got, Some((MouseButton::WheelUp, 2)));
+    }
 }
