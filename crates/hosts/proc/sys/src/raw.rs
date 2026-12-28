@@ -98,13 +98,59 @@ pub(crate) fn stop_signal_fd() -> io::Result<OwnedFd> {
     }
 }
 
-/// Linux stop signals are currently the only signal adapter.
+/// Off Linux, blocks `SIGINT` and `SIGTERM` and serves them through a
+/// nonblocking pipe fed by one `sigwait` thread, matching the signalfd shape.
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn stop_signal_fd() -> io::Result<OwnedFd> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "stop signals need Linux signalfd",
-    ))
+    // SAFETY: sigemptyset/sigaddset initialize a local sigset_t containing
+    // only SIGINT and SIGTERM. sigprocmask blocks those signals process-wide
+    // when called before any other thread exists, so they never run a
+    // handler and sigwait can consume them synchronously. pipe(2) returns
+    // two owned fds or -1. fcntl(F_SETFD/F_SETFL) only toggles flags on fds
+    // this process owns. The sigwait thread writes at most one byte per
+    // consumed signal and never closes its write end.
+    unsafe {
+        let mut set: libc::sigset_t = std::mem::zeroed();
+        if libc::sigemptyset(&mut set) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if libc::sigaddset(&mut set, libc::SIGINT) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if libc::sigaddset(&mut set, libc::SIGTERM) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if libc::sigprocmask(libc::SIG_BLOCK, &set, std::ptr::null_mut()) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut pair = [0_i32; 2];
+        if libc::pipe(pair.as_mut_ptr()) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let (read, write) = (pair[0], pair[1]);
+        for fd in [read, write] {
+            if libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) != 0
+                || libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK) != 0
+            {
+                let error = io::Error::last_os_error();
+                libc::close(read);
+                libc::close(write);
+                return Err(error);
+            }
+        }
+        std::thread::spawn(move || {
+            loop {
+                let mut signo = 0_i32;
+                if libc::sigwait(&set, &mut signo) == 0 {
+                    let byte = [1_u8; 1];
+                    // EAGAIN means the pipe is full, and one pending byte already
+                    // reports the stop; the write end stays open either way.
+                    let _written = libc::write(write, byte.as_ptr().cast(), 1);
+                }
+            }
+        });
+        Ok(OwnedFd::from_raw_fd(read))
+    }
 }
 
 /// Sends `signo` to `pid`, which the caller validates as nonzero.
