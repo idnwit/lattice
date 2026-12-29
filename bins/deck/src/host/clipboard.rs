@@ -89,7 +89,7 @@ fn focused_panes(model: &DeckModel, origin: &EffectOrigin) -> Vec<(WindowKey, St
 
 #[cfg(test)]
 mod tests {
-    use lattice_deck_model::{ChromeInput, LinkState, ShellInput, WorkerConfig};
+    use lattice_deck_model::{LinkState, WorkerConfig};
 
     use super::*;
     use crate::fixtures::{demo_iid, workspace};
@@ -113,13 +113,9 @@ mod tests {
 
     #[test]
     fn ef_31_only_the_focused_pane_of_the_active_worker_may_write() {
-        let mut model = model(&["a", "b"]);
-        assert_eq!(focused_panes(&model, &origin("a")), [], "case=unfocused");
-        model
-            .route_input(ShellInput::Chrome(ChromeInput::FocusPlacement {
-                placement_id: "placement-1".to_owned(),
-            }))
-            .expect("placement focuses");
+        let model = model(&["a", "b"]);
+        // FU-21: the visible pane of the selected session is focused as soon
+        // as the workspace lands; a click is not what focuses it.
         assert_eq!(
             focused_panes(&model, &origin("a")),
             [(WindowKey::Main, "placement-1".to_owned())],
@@ -129,6 +125,19 @@ mod tests {
             focused_panes(&model, &origin("b")),
             [],
             "case=same-iid-other-worker"
+        );
+        let unfocused = EffectOrigin::new(
+            "a",
+            lattice_app_host::scoped_iid(
+                lattice_app_package::InstanceMode::Worker,
+                "lattice.terminal",
+                None,
+            ),
+        );
+        assert_eq!(
+            focused_panes(&model, &unfocused),
+            [],
+            "case=unfocused-instance"
         );
     }
 }

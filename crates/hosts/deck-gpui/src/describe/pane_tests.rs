@@ -110,15 +110,8 @@ fn offline_connecting_and_asleep_panes_dim_with_their_link_glyph() {
 #[test]
 fn focus_and_notice_follow_the_model() {
     let mut fixture = ready();
-    assert!(!describe_pane(&fixture.placement(0)).focused);
-    fixture
-        .model
-        .route_input(lattice_deck_model::ShellInput::Chrome(
-            lattice_deck_model::ChromeInput::FocusPlacement {
-                placement_id: "placement-0".to_owned(),
-            },
-        ))
-        .expect("placement exists");
+    // FU-21: the visible placement is focused from the start.
+    assert!(describe_pane(&fixture.placement(0)).focused);
     fixture.link(LinkState::Offline { code: "x" });
     let refused = fixture
         .model

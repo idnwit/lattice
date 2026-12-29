@@ -63,6 +63,31 @@ impl Selection {
 }
 
 impl WorkerModel {
+    /// Aligns instance focus with the visible tab (FU-21): focus stays while
+    /// it names a placement of the active tab, otherwise the tab's first
+    /// placement takes it, or none when the tab or session has none.
+    pub(super) fn realign_focus(&mut self) {
+        let target = {
+            let session = self.selection.session_in(&self.workspace);
+            session.and_then(|session| {
+                let placements = self
+                    .selection
+                    .active_tab(session)
+                    .map_or(&[][..], |tab| tab.placements.as_slice());
+                let kept = self
+                    .selection
+                    .focus
+                    .placement()
+                    .and_then(|id| placements.iter().find(|placement| placement.id == id));
+                kept.or_else(|| placements.first())
+                    .map(|placement| (placement.id.clone(), placement.instance.clone()))
+            })
+        };
+        self.selection.focus = target.map_or_else(FocusContext::default, |(id, instance)| {
+            FocusContext::new(Some(id), Some(instance))
+        });
+    }
+
     /// Drops stale selection facts after a confirmed `/workspace` update and
     /// applies the R6 interim defaults (PS-53..PS-55).
     ///
@@ -79,6 +104,7 @@ impl WorkerModel {
                 .map(|session| session.id.clone());
         }
         self.selection.keep_existing(&self.workspace);
+        self.realign_focus();
     }
 
     /// The currently selected confirmed session of this worker, if any.
@@ -108,6 +134,7 @@ impl DeckModel {
             return Err(DeckInputError::UnknownChromeTarget);
         }
         model.selection.session = Some(session_id.to_owned());
+        model.realign_focus();
         Ok(())
     }
 
@@ -130,6 +157,7 @@ impl DeckModel {
         }
         let session_id = session.id.clone();
         model.selection.tabs.insert(session_id, tab_id.to_owned());
+        model.realign_focus();
         Ok(())
     }
 }

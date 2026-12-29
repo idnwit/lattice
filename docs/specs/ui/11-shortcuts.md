@@ -13,6 +13,7 @@ Abstract: every deck shortcut is one binding from an action to a chord, and the 
 | Deck | `force_kill_tab` | `⌘⇧W` | `Ctrl+Alt+Shift+W` |
 | Deck | `open_in_new_window` | `⌘⇧O` | `Ctrl+Shift+O` |
 | Deck | `toggle_sidebar` | `⌘B` | `Ctrl+Shift+B` |
+| Deck | `toggle_tools_panel` | `⌘⌥B` | `Ctrl+Alt+Shift+B` |
 | Deck | `settings` | `⌘,` | `Ctrl+Shift+,` |
 | Deck | `select_worker` | `⌘1–9` | `Ctrl+Shift+1–9` |
 | Terminal | `copy` | `⌘C` | `Ctrl+Shift+C` |

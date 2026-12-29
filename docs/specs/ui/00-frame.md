@@ -34,12 +34,12 @@ On desktop all regions render at once in the main window.
 
 | Region | What it is | Constraints |
 |---|---|---|
-| Title bar | Global strip: identity, global command entry, sync state, global actions | Never worker-scoped content |
+| Title bar | Global strip: identity, global command entry, tools-panel toggle, global actions | Never worker-scoped content |
 | Worker rail | Vertical selector of paired workers plus `∗` (all workers), `+` add-worker entry, and `⚙` deck settings entry | One active worker at a time; in 1-column collapsed mode (`52px`, `⌘B`) separates Workers, numeric CPU/RAM/disk status tiles, and Projects/Sessions with dividers, collapsible active-only section toggles, and full-detail tooltips |
 | Worker panel | Worker-scoped objects: compact worker card (CPU/RAM/disk widget of [../apps/06-worker-stats.md](../apps/06-worker-stats.md) + status) at top, project/session tree of [07-projects.md](07-projects.md), `@ext/workerpanel` fragments, and bottom `Worker settings` entry | Replaced wholesale on worker switch; hidden when collapsed to the 1-column `52px` rail |
 | Workspace | Tabs and split panes of the active worker | Hosts app content only; the frame owns tabs and splits |
-| Tools panel | Contextual compact fragments following focus context | Hidden or collapsed when empty; content is app-contributed |
-| Status bar | Persistent bottom strip with platform context and compact fragments | Always visible |
+| Tools panel | Contextual compact fragments following focus context | Hidden when empty or manually hidden; content is app-contributed |
+| Status bar | Persistent bottom strip with platform context, the sync indicator of [03-feedback.md](03-feedback.md), and compact fragments | Always visible |
 
 Examples of tool contributions: file status, version-control summaries, port rows, and agent attention. The list is illustrative, never normative; apps contribute tool fragments through the platform.
 
@@ -68,6 +68,15 @@ Examples of tool contributions: file status, version-control summaries, port row
 - FR-34: `--worker <peer-id>` takes a bare canonical connectivity peer id and selects the initially active pinned worker.
 - FR-35: `--worker` naming an unpinned peer fails deck startup.
 - FR-36: `--worker` selects only the initial active worker; every pinned worker remains bound.
+
+## Tools-panel visibility
+
+- FR-37: The title-bar tools-panel toggle shows or hides the tools panel and pairs with its chord of [02-input.md](02-input.md).
+- FR-38: A manually hidden tools panel stays hidden when new fragments appear.
+- FR-39: The toggle never force-shows a tools panel with no visible fragments, because of FR-18.
+- FR-41: The toggle and its chord are inert while the tools panel has no visible fragments, and the toggle renders disabled per IN-25 of [02-input.md](02-input.md).
+- FR-40: Tools-panel visibility is device-local chrome per FR-8.
+- FR-42: The tools panel is visible exactly when at least one fragment is visible per [05-focus-composition.md](05-focus-composition.md) and no manual hide of FR-38 is active.
 
 ## Device-local chrome
 
@@ -102,17 +111,7 @@ Mobile renders one region at a time; region switching replaces content instead o
 
 Connection-state meanings and offline presentation live in `03-feedback.md`.
 
-## Command palette
-
-The command palette is system chrome: one overlay surface opened by its chord, which lives in `02-input.md`.
-
-- FR-22: Results may group navigation entries and actions in sections.
-- FR-23: The selected row uses the standard selected treatment; no other row does.
-- FR-24: The palette contains platform entries only in v1.
-
 ## Open questions
-
-- TBD: which sources feed the command palette, how are results ranked, and which sections exist?
 
 - TBD: do worker-selection chords follow the same rules as a press?
 - TBD: what is the mobile entry point for settings?

@@ -36,8 +36,16 @@ pub(super) fn require_regular_file(stat: &Stat) -> Result<(), FsError> {
     }
 }
 
+#[cfg(target_os = "linux")]
 pub(super) fn file_id(stat: &Stat) -> FileId {
     FileId::new(stat.st_dev, stat.st_ino)
+}
+
+/// st_dev is a signed 32-bit type on macOS; the bit pattern identifies the
+/// file, never the sign.
+#[cfg(not(target_os = "linux"))]
+pub(super) fn file_id(stat: &Stat) -> FileId {
+    FileId::new(stat.st_dev as u64, stat.st_ino)
 }
 
 pub(super) fn size(stat: &Stat) -> u64 {
@@ -59,7 +67,9 @@ pub(super) fn entry_from_stat(name: &str, stat: &Stat) -> Result<FsEntry, FsErro
 }
 
 pub(super) fn mtime_millis(stat: &Stat) -> i64 {
-    let nsec = i64::try_from(stat.st_mtime_nsec).unwrap_or(0) / 1_000_000;
+    // st_mtime_nsec matches i64 on some platforms; widening through i128
+    // keeps the conversion real everywhere.
+    let nsec = i64::try_from(stat.st_mtime_nsec as i128).unwrap_or(0) / 1_000_000;
     stat.st_mtime.saturating_mul(1000).saturating_add(nsec)
 }
 

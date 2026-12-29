@@ -3,13 +3,15 @@
 
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
 use std::time::Duration;
 
 use lattice_wasm_engine::{AsyncFsHost, FsScopePath, RawFsProvider};
 use lattice_wasm_runtime::{
     AccessMode, CapabilityResource, FsError, OpenMode, RelPath, ResourceLevel, SeekWhence,
 };
-use rustix::fs::{Mode, OFlags, mkfifoat, open, openat};
+#[cfg(target_os = "linux")]
+use rustix::fs::{Mode, OFlags, open, openat};
 use tempfile::TempDir;
 
 use super::TokioFsProvider;
@@ -27,6 +29,7 @@ fn scope(root: &Path, path: &str) -> FsScopePath {
     FsScopePath::try_new_named(root.to_path_buf(), rel, name).expect("valid scope")
 }
 
+#[cfg(target_os = "linux")]
 fn make_fifo(root: &Path, name: &str) {
     let dir = open(
         root,
@@ -34,9 +37,10 @@ fn make_fifo(root: &Path, name: &str) {
         Mode::empty(),
     )
     .expect("open root dir");
-    mkfifoat(&dir, name, Mode::RUSR | Mode::WUSR).expect("create fifo");
+    rustix::fs::mkfifoat(&dir, name, Mode::RUSR | Mode::WUSR).expect("create fifo");
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn async_fs_open_and_read_text_refuse_fifo_without_blocking() {
     let (_dir, root) = fixture_root();
@@ -127,8 +131,10 @@ async fn async_fs_rename_refuses_scope_roots() {
 }
 
 /// Readings tried before a filesystem total counts as unsettled.
+#[cfg(target_os = "linux")]
 const ORACLE_ATTEMPTS: usize = 100;
 
+#[cfg(target_os = "linux")]
 fn root_scope(root: &Path) -> FsScopePath {
     FsScopePath::try_new_named(root.to_path_buf(), RelPath::root(), String::new())
         .expect("valid root scope")
@@ -138,6 +144,7 @@ fn root_scope(root: &Path) -> FsScopePath {
 ///
 /// Pooled filesystems such as ZFS resize `f_blocks` while other processes
 /// write, so a reading counts only when the total is equal before and after it.
+#[cfg(target_os = "linux")]
 async fn assert_usage_matches_oracle(
     provider: &TokioFsProvider,
     root: &Path,
@@ -164,6 +171,7 @@ async fn assert_usage_matches_oracle(
     panic!("case={name} filesystem total never settled");
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn fs_69_71_statvfs_reports_file_dir_root_and_fifo_without_blocking() {
     let (_dir, root) = fixture_root();

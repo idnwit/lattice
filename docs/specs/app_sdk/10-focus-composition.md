@@ -18,14 +18,14 @@ flowchart LR
 | Field | Meaning |
 |---|---|
 | `focused_instance` | Instance whose main surface is composition-focused, or none |
-| `focused_project` | Project binding of `focused_instance`, or none |
+| `focused_project` | Project of the composition-focused context, or none |
 
 - FC-1: Focus context is device-local workspace focus, not input focus.
 - FC-2: Each worker has an independent focus context.
 - FC-3: A focus context names at most one focused instance.
-- FC-4: `focused_project` is the focused instance's project binding, or absent when either is absent.
+- FC-4: `focused_instance` and `focused_project` are independent; either may be present while the other is absent.
 - FC-5: Product UI owns the concrete rules that produce or clear focus context.
-- FC-6: Focus composition never uses project stickiness or inference when no focused instance exists.
+- FC-6: Focus composition never infers a project beyond what the focus context names.
 
 ## Render environment
 

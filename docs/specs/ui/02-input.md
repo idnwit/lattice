@@ -24,6 +24,7 @@ Workspace navigation and region switching:
 | `⌘K` | Command palette |
 | `⌘1–9` | Select workspace slot |
 | `⌘B` | Toggle sidebar region |
+| `⌘⌥B` | Toggle tools panel |
 | `⌘,` | Settings |
 | `⌘T` | New tab |
 | `⌘⇧O` | Open the active tab in a new window, or bring it back, per [14-windows.md](14-windows.md) |
@@ -108,6 +109,5 @@ Keys can arrive faster than the deck draws: typing, key repeat, an input tool. A
 
 - TBD: `⌘T` is shown as both new session and new tab — which one is it?
 - TBD: should `⌘1–9` slot selection follow rail-press rules?
-- TBD: what is the right-panel toggle chord?
 - The add-worker dialog chord question is tracked in [09-add-worker.md](09-add-worker.md).
 - The create-project dialog chord question is tracked in [07-projects.md](07-projects.md).

@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use gpui::{Modifiers, VisualTestContext};
+use gpui::VisualTestContext;
 
 use super::*;
 
@@ -18,7 +18,8 @@ struct Lab {
     cx: VisualTestContext,
 }
 
-/// The demo deck in an active window with its pane not yet focused.
+/// The demo deck in an active window. Its visible pane is focused already
+/// (FU-21): selecting the session, not clicking the pane, is what focuses it.
 fn lab() -> Lab {
     let (deck, _probe) = connect();
     let (host, cx) = open(deck);
@@ -36,16 +37,15 @@ fn lab() -> Lab {
 }
 
 impl Lab {
-    fn focus_pane(&mut self) {
-        let header = self.cx.debug_bounds("header:placement-1").expect("pane");
-        self.cx.simulate_click(header.center(), Modifiers::none());
-        self.cx.run_until_parked();
-    }
-
     /// The clipboard after the demo viewer writes `text`.
     fn copy(&mut self, text: &str) -> Option<String> {
+        self.copy_as(demo_iid(), text)
+    }
+
+    /// The clipboard after the viewer of `instance` writes `text`.
+    fn copy_as(&mut self, instance: lattice_workspace::InstanceId, text: &str) -> Option<String> {
         self.host.update(&mut self.cx, |host, cx| {
-            host.viewer_copies(demo_iid(), text, cx);
+            host.viewer_copies(instance, text, cx);
         });
         self.cx.run_until_parked();
         self.cx.read_from_clipboard().and_then(|item| item.text())
@@ -61,9 +61,17 @@ impl Lab {
 #[test]
 fn a_viewer_writes_the_clipboard_only_while_its_pane_and_window_are_focused() {
     let mut lab = lab();
-    assert_eq!(lab.copy("early"), None, "case=unfocused-pane");
+    let unfocused = lattice_app_host::scoped_iid(
+        lattice_app_package::InstanceMode::Worker,
+        "lattice.terminal",
+        None,
+    );
+    assert_eq!(
+        lab.copy_as(unfocused, "early"),
+        None,
+        "case=unfocused-instance"
+    );
     assert!(!lab.notice(), "case=unfocused-notice");
-    lab.focus_pane();
     assert_eq!(lab.copy("hello").as_deref(), Some("hello"), "case=focused");
     assert!(lab.notice(), "case=notice");
     lab.cx.executor().advance_clock(NOTICE_GONE);

@@ -139,6 +139,8 @@ pub struct DeckModel {
     current_window: WindowKey,
     /// The window that opened the picker, rename, or confirmation dialog.
     dialog_window: WindowKey,
+    /// Settings is active, suppressing every worker's focus context (FU-3).
+    settings_active: bool,
 }
 
 impl DeckModel {
@@ -372,7 +374,7 @@ impl DeckModel {
         let mut fragments: Vec<ExtensionFragment> = worker
             .directory
             .iter()
-            .filter(|(instance, record)| worker.eligible(instance, record))
+            .filter(|(instance, record)| worker.eligible(instance, record, self.settings_active))
             .filter(|(_, record)| declares(record, surface))
             .filter_map(|(instance, record)| {
                 let nodes = self.surface_nodes(instance, surface)?;

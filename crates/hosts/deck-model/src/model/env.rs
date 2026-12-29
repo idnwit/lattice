@@ -8,19 +8,31 @@ use crate::surface::eligible;
 use crate::types::{InstanceMode, InstanceRecord, RenderScope, WorkerId};
 
 impl WorkerModel {
-    /// Project binding of the focused instance, from its current record (FC-4).
-    fn focused_project(&self) -> Option<&InstanceId> {
-        let instance = self.selection.focus.instance()?;
-        self.directory.get(instance)?.project()
+    /// Project of the selected session: a session binds exactly one project
+    /// and everything inside it inherits that binding (FU-20), so project
+    /// focus exists even when no instance does.
+    fn focused_project(&self) -> Option<InstanceId> {
+        InstanceId::new(&self.selected()?.project)
     }
 
     /// Whether this worker's focus context makes `instance` eligible (FC-15).
-    pub(super) fn eligible(&self, instance: &InstanceId, record: &InstanceRecord) -> bool {
+    ///
+    /// While settings is active the focus context is suppressed (FU-3): only
+    /// `worker`-mode instances stay eligible, as if nothing were focused.
+    pub(super) fn eligible(
+        &self,
+        instance: &InstanceId,
+        record: &InstanceRecord,
+        settings_active: bool,
+    ) -> bool {
+        if settings_active {
+            return eligible(instance, record, None, None);
+        }
         eligible(
             instance,
             record,
             self.selection.focus.instance(),
-            self.focused_project(),
+            self.focused_project().as_ref(),
         )
     }
 
@@ -41,10 +53,19 @@ impl DeckModel {
     pub fn render_scope(&self, worker: &WorkerId, instance: &InstanceId) -> Option<RenderScope> {
         let worker = self.workers.get(worker)?;
         let record = worker.directory.get(instance)?;
+        let (focused_instance, focused_project) = if self.settings_active {
+            // FU-3: the focus context is absent while settings is active.
+            (None, None)
+        } else {
+            (
+                worker.selection.focus.instance().cloned(),
+                worker.focused_project(),
+            )
+        };
         Some(RenderScope::new(
             record.project().cloned(),
-            worker.selection.focus.instance().cloned(),
-            worker.focused_project().cloned(),
+            focused_instance,
+            focused_project,
         ))
     }
 

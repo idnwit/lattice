@@ -164,6 +164,13 @@ fn wn_15_16_the_shortcut_moves_the_active_tab_out_and_back() {
     let mut main = harness(WindowKey::Main);
     main.press("ctrl-shift-,");
     main.cx.run_until_parked();
+    assert_eq!(
+        drain_chrome(&main),
+        [ShellInput::Chrome(ChromeInput::SetSettingsActive {
+            active: true
+        })],
+        "case=open-settings"
+    );
     main.press("ctrl-shift-o");
     assert_eq!(drain_chrome(&main), [], "case=settings");
 }

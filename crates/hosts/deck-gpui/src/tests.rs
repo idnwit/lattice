@@ -308,15 +308,20 @@ fn dismiss_clears_the_notice_through_the_model() {
 
 #[test]
 fn chrome_clicks_select_workers_and_focus_placements() {
-    let mut harness = Harness::new(ready());
+    // Two panes: the first is auto-focused (FU-21), so the click that moves
+    // focus must target the second one.
+    let mut fixture = Fixture::new(&[(0, Some("running")), (1, Some("running"))]);
+    fixture.tree(0, demo_nodes());
+    fixture.tree(1, demo_nodes());
+    let mut harness = Harness::new(fixture);
     harness.click("worker:b1");
-    harness.click("header:placement-0");
+    harness.click("header:placement-1");
     assert_eq!(
         harness.drain(),
         [
             ShellInput::Chrome(ChromeInput::SelectWorker(worker())),
             ShellInput::Chrome(ChromeInput::FocusPlacement {
-                placement_id: "placement-0".to_owned()
+                placement_id: "placement-1".to_owned()
             }),
         ]
     );
@@ -717,23 +722,78 @@ fn the_tools_panel_is_hidden_when_no_fragment_is_eligible() {
 }
 
 #[test]
+fn the_tools_panel_toggle_is_inert_without_visible_fragments() {
+    let mut fixture = Fixture::new(&[(0, Some("running"))]);
+    let nodes = demo_nodes()
+        .into_iter()
+        .filter(|node| node.key != "@ext/tools" && node.key != "tool-press")
+        .collect();
+    fixture.tree(0, nodes);
+    let mut harness = Harness::new(fixture);
+    assert!(harness.rendered(crate::render::chrome::TOOLS_PANEL_TOGGLE_SCOPE));
+    harness.click(crate::render::chrome::TOOLS_PANEL_TOGGLE_SCOPE);
+    let toggle_tools = if cfg!(target_os = "macos") {
+        "cmd-alt-b"
+    } else {
+        "ctrl-alt-shift-b"
+    };
+    harness.press(toggle_tools);
+    harness.cx.run_until_parked();
+    assert!(harness.drain().is_empty());
+}
+
+#[test]
+fn the_tab_close_button_opens_the_tab_close_confirmation() {
+    let mut harness = Harness::new(ready());
+    harness.click("chrome:tab-close:tab-1");
+    assert_eq!(
+        harness.drain(),
+        [chrome(ChromeInput::OpenDestructiveConfirm(
+            lattice_deck_model::DestructiveTarget::Tab {
+                id: "tab-1".to_owned()
+            }
+        ))]
+    );
+}
+
+#[test]
+fn the_tools_panel_toggle_hides_and_shows_visible_fragments() {
+    let mut harness = Harness::new(ready());
+    assert!(harness.rendered("tools:tool-press"));
+    harness.click(crate::render::chrome::TOOLS_PANEL_TOGGLE_SCOPE);
+    harness.cx.run_until_parked();
+    assert!(!harness.rendered("tools:tool-press"));
+    harness.click(crate::render::chrome::TOOLS_PANEL_TOGGLE_SCOPE);
+    harness.cx.run_until_parked();
+    assert!(harness.rendered("tools:tool-press"));
+
+    let toggle_tools = if cfg!(target_os = "macos") {
+        "cmd-alt-b"
+    } else {
+        "ctrl-alt-shift-b"
+    };
+    harness.press(toggle_tools);
+    harness.cx.run_until_parked();
+    assert!(!harness.rendered("tools:tool-press"));
+    harness.press(toggle_tools);
+    harness.cx.run_until_parked();
+    assert!(harness.rendered("tools:tool-press"));
+}
+
+#[test]
 fn title_bar_and_rail_render_global_controls_and_pane_body_focuses() {
     let mut harness = Harness::new(ready());
     assert!(harness.rendered(crate::render::chrome::COMMAND_PALETTE_OPEN_SCOPE));
-    assert!(harness.rendered(crate::render::chrome::TITLE_ADD_WORKER_SCOPE));
+    assert!(harness.rendered(crate::render::chrome::TOOLS_PANEL_TOGGLE_SCOPE));
     assert!(harness.rendered(crate::render::chrome::ALL_WORKERS_SCOPE));
     assert!(harness.rendered(crate::render::chrome::SETTINGS_OPEN_SCOPE));
     harness.drain();
 
+    // The visible placement is auto-focused (FU-21): clicking it is a no-op.
     harness.click("pane-body:placement-0");
-    assert_eq!(
-        harness.drain(),
-        [chrome(ChromeInput::FocusPlacement {
-            placement_id: "placement-0".to_owned()
-        })]
-    );
+    assert_eq!(harness.drain(), []);
 
-    harness.click(crate::render::chrome::TITLE_ADD_WORKER_SCOPE);
+    harness.click(crate::render::chrome::ADD_WORKER_OPEN_SCOPE);
     assert_eq!(harness.drain(), [chrome(ChromeInput::OpenAddWorker)]);
 }
 

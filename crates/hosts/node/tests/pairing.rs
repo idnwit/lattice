@@ -6,8 +6,8 @@
 
 use lattice_link_contract::{Chain, NodeId};
 use lattice_node::{
-    ControlClient, ControlError, DataDirLock, NODE_SOCKET, NodeHandle, NodeOptions, NodeRuntime,
-    PairingHandle, PinState,
+    ControlClient, DataDirLock, NODE_SOCKET, NodeHandle, NodeOptions, NodeRuntime, PairingHandle,
+    PinState,
 };
 use lattice_pairing::{
     Config, PeerPin, Role, load_config, load_or_create_identity, parse_payload,
@@ -17,7 +17,7 @@ use std::io::{Read as _, Write as _};
 use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, UdpSocket};
 use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// Hang backstop for one step, not a latency bound.
@@ -221,7 +221,7 @@ fn malformed_oversized_and_silent_clients_are_refused() {
 #[test]
 fn a_data_dir_longer_than_a_socket_path_still_serves() {
     let root = tempfile::tempdir().expect("root");
-    let long: PathBuf = root.path().join("d".repeat(100)).join("e".repeat(100));
+    let long: std::path::PathBuf = root.path().join("d".repeat(100)).join("e".repeat(100));
     std::fs::create_dir_all(&long).expect("long dir");
     let port = free_port();
     write_config(&long, Role::Worker, port);
@@ -236,7 +236,7 @@ fn a_data_dir_longer_than_a_socket_path_still_serves() {
     client.send("status", "").expect("send");
     let answer = client.line(DEADLINE).expect("answer");
     assert_eq!(answer, "error node.unsupported", "case=served");
-    let refused: ControlError = DataDirLock::acquire(&long).expect_err("held");
+    let refused: lattice_node::ControlError = DataDirLock::acquire(&long).expect_err("held");
     assert_eq!(refused.code(), "node.in_use", "case=locked");
 }
 

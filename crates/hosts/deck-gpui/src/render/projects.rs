@@ -265,6 +265,7 @@ fn project_row(project: &ProjectRowDesc, ui: &mut Ui) -> Stateful<Div> {
                 }),
             )
         })
+        .child(typed("▾", typo::MONO_META, color::FG_DIM))
         .child(typed(project.name.clone(), typo::MONO_UI, hue))
         .child(div().flex_1())
         .children(

@@ -6,7 +6,7 @@ use gpui::{Modifiers, MouseButton, OperatingSystem, PlatformInfo, PlatformTarget
 
 use super::{Harness, ready};
 use crate::fixtures::{FIXTURE_PROJECT, IIDS, session_of, tab_of, workspace_of};
-use crate::render::chrome::{RAIL_WORKERS_TOGGLE_SCOPE, SETTINGS_OPEN_SCOPE};
+use crate::render::chrome::SETTINGS_OPEN_SCOPE;
 use crate::render::destructive_confirm::OVERLAY_SELECTOR as KILL_OVERLAY_SELECTOR;
 use crate::render::keyboard_settings::{
     MESSAGE_SELECTOR, NOT_SAVED_SELECTOR, OPTION_CHANGE_SCOPE, OPTION_RESET_SCOPE, RESET_ALL_SCOPE,
@@ -316,10 +316,10 @@ fn modified_tab_and_escape_chords_run_outside_a_terminal() {
         use_anyway(&mut harness);
         harness.press("cmd-,");
         harness.cx.run_until_parked();
-        assert!(!harness.rendered(RAIL_WORKERS_TOGGLE_SCOPE), "case={chord}");
+        assert!(harness.rendered("chrome:projects-open"), "case={chord}");
         harness.press(chord);
         harness.cx.run_until_parked();
-        assert!(harness.rendered(RAIL_WORKERS_TOGGLE_SCOPE), "case={chord}");
+        assert!(!harness.rendered("chrome:projects-open"), "case={chord}");
     }
 }
 

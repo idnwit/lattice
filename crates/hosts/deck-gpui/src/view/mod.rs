@@ -107,6 +107,7 @@ pub struct DeckView {
     last_focused_terminal: Option<String>,
     initial_focus_done: bool,
     sidebar_collapsed: bool,
+    tools_panel_hidden: bool,
     rail_workers_compact: bool,
     rail_sessions_compact: bool,
     stats_expanded: bool,
@@ -147,6 +148,7 @@ impl DeckView {
             last_focused_terminal: None,
             initial_focus_done: false,
             sidebar_collapsed: false,
+            tools_panel_hidden: false,
             rail_workers_compact: false,
             rail_sessions_compact: false,
             stats_expanded: false,
@@ -273,9 +275,10 @@ impl DeckView {
     fn run_deck_action(&mut self, action: Action, cx: &mut Context<Self>) -> bool {
         match action {
             // Only the main window has them (WN-5).
-            Action::ToggleSidebar | Action::Settings if *self.frame.window() != WindowKey::Main => {
-            }
+            Action::ToggleSidebar | Action::ToggleToolsPanel | Action::Settings
+                if *self.frame.window() != WindowKey::Main => {}
             Action::ToggleSidebar => self.toggle_sidebar(cx),
+            Action::ToggleToolsPanel => self.toggle_tools_panel(cx),
             Action::Settings => self.toggle_deck_settings(cx),
             Action::ForceKillTab => self.open_force_kill_confirm(cx),
             Action::NewTab => self.open_new_tab(cx),
@@ -343,6 +346,16 @@ impl DeckView {
         cx.notify();
     }
 
+    /// Shows or hides the tools panel; a manual hide sticks (FR-38).
+    pub(crate) fn toggle_tools_panel(&mut self, cx: &mut Context<Self>) {
+        // FR-41: inert while the panel has no visible fragments.
+        if self.frame.tools_panel().is_empty() {
+            return;
+        }
+        self.tools_panel_hidden = !self.tools_panel_hidden;
+        cx.notify();
+    }
+
     pub(crate) fn toggle_rail_workers_compact(&mut self, cx: &mut Context<Self>) {
         self.rail_workers_compact = !self.rail_workers_compact;
         cx.notify();
@@ -364,20 +377,29 @@ impl DeckView {
             _ => Some(SettingsScope::Deck),
         };
         let _ = self.clear_context_menu();
-        cx.notify();
+        self.emit_settings_active(cx);
     }
 
     pub(crate) fn open_worker_settings(&mut self, cx: &mut Context<Self>) {
         self.settings_mode = Some(SettingsScope::Worker);
         let _ = self.clear_context_menu();
-        cx.notify();
+        self.emit_settings_active(cx);
     }
 
     pub(crate) fn close_settings(&mut self, cx: &mut Context<Self>) {
         if self.settings_mode.take().is_some() {
             let _ = self.clear_context_menu();
-            cx.notify();
+            self.emit_settings_active(cx);
         }
+    }
+
+    /// Tells the model whether settings suppresses the focus context (FU-3).
+    fn emit_settings_active(&mut self, cx: &mut Context<Self>) {
+        let active = self.settings_mode.is_some();
+        let _delivery = self.emit(
+            ShellInput::Chrome(ChromeInput::SetSettingsActive { active }),
+            cx,
+        );
     }
 
     pub(crate) fn select_settings_section(
@@ -541,6 +563,7 @@ impl Render for DeckView {
             &mut render::Ui {
                 inputs: &mut self.inputs,
                 sidebar_collapsed: self.sidebar_collapsed,
+                tools_panel_hidden: self.tools_panel_hidden,
                 rail_workers_compact: self.rail_workers_compact,
                 rail_sessions_compact: self.rail_sessions_compact,
                 stats_expanded: self.stats_expanded,

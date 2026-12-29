@@ -16,7 +16,6 @@ use crate::describe::projects::{
 };
 use crate::describe::tree::describe_tree;
 use crate::render::Ui;
-use crate::render::button::{ButtonVariant, styled_button};
 use crate::render::pane::notice;
 use crate::render::settings::SettingsScope;
 use crate::render::style::{body, element_id, focus_ring, glyph, hrow, label, meta, typed};
@@ -30,8 +29,8 @@ use crate::tokens::{
 
 /// Focus scope and debug selector of the rail `+` entry.
 pub(crate) const ADD_WORKER_OPEN_SCOPE: &str = "chrome:add-worker-open";
-/// Focus scope and debug selector of the title-bar `Add worker` action.
-pub(crate) const TITLE_ADD_WORKER_SCOPE: &str = "chrome:title-add-worker";
+/// Focus scope and debug selector of the title-bar `◨` tools-panel toggle.
+pub(crate) const TOOLS_PANEL_TOGGLE_SCOPE: &str = "chrome:tools-panel-toggle";
 /// Debug selector of the title-bar search entry (unbuilt command palette).
 pub(crate) const COMMAND_PALETTE_OPEN_SCOPE: &str = "chrome:command-palette-open";
 /// Focus scope and debug selector of the rail all-workers `∗` entry.
@@ -52,19 +51,7 @@ const BRAND_MARK_HEIGHT: f32 = 15.0;
 const PALETTE_ENTRY_WIDTH: f32 = 320.0;
 
 /// Title bar: global identity, centered search, sync/link state, and global `Add worker`.
-pub(crate) fn title_bar(title: &TitleBarFrame, ui: &mut Ui) -> Div {
-    let open_add_worker = ShellInput::Chrome(ChromeInput::OpenAddWorker);
-    let add_worker_btn = styled_button(
-        TITLE_ADD_WORKER_SCOPE,
-        "Add worker",
-        ButtonVariant::Secondary,
-        row::ROW_SM,
-        true,
-        ui,
-    )
-    .on_click(ui.cx.listener(move |view, _: &ClickEvent, _, cx| {
-        let _delivery = view.emit(open_add_worker.clone(), cx);
-    }));
+pub(crate) fn title_bar(tools_available: bool, ui: &mut Ui) -> Div {
     let left = div()
         .flex()
         .flex_row()
@@ -89,12 +76,7 @@ pub(crate) fn title_bar(title: &TitleBarFrame, ui: &mut Ui) -> Div {
         .justify_end()
         .gap(px(space::SP_3))
         .min_w(px(0.0))
-        .children(title.link().map(|link| {
-            hrow(space::SP_2)
-                .child(glyph(link_glyph(link.mark())))
-                .child(meta(link.label()).text_color(color::FG_MUTED))
-        }))
-        .child(add_worker_btn);
+        .child(tools_panel_toggle(tools_available, ui));
     hrow(space::SP_3)
         .flex_none()
         .h(px(layout::TITLE_HEIGHT))
@@ -179,10 +161,18 @@ pub(crate) fn rail(frame: &ShellFrame, ui: &mut Ui) -> Div {
 }
 
 fn expanded_rail(base: Div, workers: &[WorkerRailEntry], ui: &mut Ui) -> Div {
-    base.child(all_workers_entry(ui))
-        .children(workers.iter().map(|entry| rail_entry(entry, ui)))
-        .child(add_worker_entry(ui))
-        .child(div().flex_1())
+    let mut rail = base.child(rail_workers_section_toggle(ui));
+    if ui.rail_workers_compact {
+        if let Some(active) = workers.iter().find(|entry| entry.active()) {
+            rail = rail.child(rail_entry(active, ui));
+        }
+    } else {
+        rail = rail
+            .child(all_workers_entry(ui))
+            .children(workers.iter().map(|entry| rail_entry(entry, ui)))
+            .child(add_worker_entry(ui));
+    }
+    rail.child(div().flex_1())
         .child(rail_bottom_divider())
         .child(sidebar_toggle_entry(ui))
         .child(settings_entry(ui))
@@ -190,16 +180,7 @@ fn expanded_rail(base: Div, workers: &[WorkerRailEntry], ui: &mut Ui) -> Div {
 
 fn collapsed_rail(base: Div, frame: &ShellFrame, ui: &mut Ui) -> Div {
     let workers = frame.workers();
-    let mut rail = base.child(rail_section_toggle(
-        RAIL_WORKERS_TOGGLE_SCOPE,
-        "W",
-        ui.rail_workers_compact,
-        "Toggle workers section",
-        ui.cx.listener(|view, _: &ClickEvent, _, cx| {
-            view.toggle_rail_workers_compact(cx);
-        }),
-        ui,
-    ));
+    let mut rail = base.child(rail_workers_section_toggle(ui));
     if ui.rail_workers_compact {
         if let Some(active) = workers.iter().find(|entry| entry.active()) {
             rail = rail.child(rail_entry(active, ui));
@@ -243,6 +224,21 @@ fn rail_sep() -> Div {
         .w(px(space::SP_8))
         .h(px(layout::HAIRLINE))
         .bg(color::LINE_STRONG)
+}
+
+/// Workers section head of the rail, identical in both modes so the worker
+/// entries never shift when the sidebar toggles (`00-frame.md`).
+fn rail_workers_section_toggle(ui: &mut Ui) -> Stateful<Div> {
+    rail_section_toggle(
+        RAIL_WORKERS_TOGGLE_SCOPE,
+        "W",
+        ui.rail_workers_compact,
+        "Toggle workers section",
+        ui.cx.listener(|view, _: &ClickEvent, _, cx| {
+            view.toggle_rail_workers_compact(cx);
+        }),
+        ui,
+    )
 }
 
 fn rail_section_toggle(
@@ -398,6 +394,45 @@ fn rail_selected_bar() -> Div {
         .bottom(px(space::SP_2))
         .w(px(focus::ROW_WIDTH))
         .bg(color::FG_MUTED)
+}
+
+/// Title-bar `◨` tools-panel toggle (FR-37); a manual hide sticks (FR-38).
+fn tools_panel_toggle(tools_available: bool, ui: &mut Ui) -> Stateful<Div> {
+    let focus = ui.inputs.tab_stop_handle(TOOLS_PANEL_TOGGLE_SCOPE, ui.cx);
+    let aria = if !tools_available {
+        "Toggle tools panel (no tools available)"
+    } else if ui.tools_panel_hidden {
+        "Show tools panel"
+    } else {
+        "Hide tools panel"
+    };
+    let toggle = hrow(space::SP_1)
+        .id(element_id(TOOLS_PANEL_TOGGLE_SCOPE))
+        .debug_selector(|| TOOLS_PANEL_TOGGLE_SCOPE.to_string())
+        .role(Role::Button)
+        .aria_label(aria)
+        .track_focus(&focus)
+        .focus(focus_ring)
+        .flex_none()
+        .h(px(row::ROW_SM))
+        .px(px(space::SP_2))
+        .items_center()
+        .rounded(px(radius::R_3));
+    // FR-41: inert while the panel has no visible fragments (IN-25).
+    if !tools_available {
+        return toggle
+            .opacity(opacity::DISABLED_OPACITY)
+            .child(body("◨", color::FG_MUTED));
+    }
+    toggle
+        .cursor_pointer()
+        .hover(|style| style.bg(color::BG_2))
+        .active(|style| style.bg(color::BG_4))
+        .on_click(ui.cx.listener(|view, _: &ClickEvent, _, cx| {
+            // Tools-panel visibility is device-local chrome (FR-40).
+            view.toggle_tools_panel(cx);
+        }))
+        .child(body("◨", color::FG_MUTED))
 }
 
 /// Rail `◧` sidebar toggle button pinned above Settings (`00-frame.md`).
