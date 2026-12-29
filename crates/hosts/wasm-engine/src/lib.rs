@@ -7,6 +7,7 @@ mod async_host_impls_v1_4;
 mod async_runner;
 mod async_store;
 mod bindings;
+mod cache;
 mod convert;
 mod engine;
 mod error;

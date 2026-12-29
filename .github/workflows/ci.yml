@@ -49,6 +49,10 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          # The wasmtime compilation cache: components compiled once stay
+          # compiled across runs, which is most of the suite's CPU cost.
+          cache-directories: ~/.cache/lattice
       - name: Install GPUI system libraries (deck)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev
       # Fetch every target's dependencies: the demo guest dependency test runs

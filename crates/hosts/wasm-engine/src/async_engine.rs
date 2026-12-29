@@ -40,6 +40,7 @@ impl AsyncWasmEngine {
         config.wasm_multi_memory(false);
         config.concurrency_support(true);
         config.wasm_component_model_async(true);
+        config.cache(crate::cache::cache());
         let engine = Engine::new(&config).map_err(|_| WasmEngineError::Engine)?;
         Ok(Self {
             shared: SharedEngine::new(engine),
