@@ -343,28 +343,17 @@ fn env_directory(b_project: &str, w_phase: &str) -> Node {
 #[test]
 fn render_env_carries_the_instance_project_and_focus_context() {
     let mut world = World::new(env_directory(PROJECT_2, "running"), &[IID_A, IID_B, IID_W]);
-    // FC-9: no focus context yet, so only the own project binding is set.
-    world.wait_env(
-        "a-unfocused",
-        World::main_env,
-        IID_A,
-        &format!("p={PROJECT_1};fi=-;fp=-"),
-    );
-    world.wait_env("w-unfocused", World::tools_env, IID_W, "p=-;fi=-;fp=-");
-    world.focus("p-a");
-    // FC-10: a focus change re-renders without a worker round trip.
-    let focused_a = format!("fi={IID_A};fp={PROJECT_1}");
+    // FU-20/FU-21: selecting the session is what focuses — its first
+    // placement is focused as soon as the workspace lands, and project focus
+    // is the session's project, never an instance binding (FC-4). The
+    // fixture binds its instances to other projects on purpose, to pin that
+    // `fp` does not follow them.
+    let focused_a = format!("fi={IID_A};fp={FIXTURE_PROJECT}");
     world.wait_env(
         "a-focused",
         World::main_env,
         IID_A,
         &format!("p={PROJECT_1};{focused_a}"),
-    );
-    world.wait_env(
-        "b-sees-a",
-        World::main_env,
-        IID_B,
-        &format!("p={PROJECT_2};{focused_a}"),
     );
     world.wait_env(
         "w-sees-a",
@@ -373,12 +362,19 @@ fn render_env_carries_the_instance_project_and_focus_context() {
         &format!("p=-;{focused_a}"),
     );
     world.focus("p-b");
-    let focused_b = format!("fi={IID_B};fp={PROJECT_2}");
+    // FC-10: a focus change re-renders without a worker round trip.
+    let focused_b = format!("fi={IID_B};fp={FIXTURE_PROJECT}");
     world.wait_env(
         "b-focused",
         World::main_env,
         IID_B,
         &format!("p={PROJECT_2};{focused_b}"),
+    );
+    world.wait_env(
+        "a-sees-b",
+        World::main_env,
+        IID_A,
+        &format!("p={PROJECT_1};{focused_b}"),
     );
     world.wait_env(
         "w-sees-b",
@@ -396,19 +392,21 @@ fn a_project_binding_change_reaches_the_render_env() {
         "before",
         World::main_env,
         IID_B,
-        &format!("p={PROJECT_2};fi={IID_B};fp={PROJECT_2}"),
+        &format!("p={PROJECT_2};fi={IID_B};fp={FIXTURE_PROJECT}"),
     );
     world
         .worker
         .set_directory(env_directory(PROJECT_3, "running"));
-    // FC-4: the focused project follows the focused instance's binding.
-    let want = format!("p={PROJECT_3};fi={IID_B};fp={PROJECT_3}");
+    // The instance's own binding reaches its render env, but project focus
+    // stays the selected session's project (FU-20): an instance rebind can
+    // never move it, because instances inherit their session's project.
+    let want = format!("p={PROJECT_3};fi={IID_B};fp={FIXTURE_PROJECT}");
     world.wait_env("b-moved", World::main_env, IID_B, &want);
     world.wait_env(
         "w-follows",
         World::tools_env,
         IID_W,
-        &format!("p=-;fi={IID_B};fp={PROJECT_3}"),
+        &format!("p=-;fi={IID_B};fp={FIXTURE_PROJECT}"),
     );
 }
 
@@ -424,7 +422,12 @@ fn extension_only_viewers_follow_the_directory_attachment_table() {
         (plain, record(BETA, "worker", None, "running", &[])),
     ]);
     let mut world = World::new(initial, &[IID_W, pane, plain]);
-    world.wait_env("w-shown", World::tools_env, IID_W, "p=-;fi=-;fp=-");
+    world.wait_env(
+        "w-shown",
+        World::tools_env,
+        IID_W,
+        &format!("p=-;fi={IID_A};fp={FIXTURE_PROJECT}"),
+    );
     world.settle();
     assert!(world.deck.is_attached(&iid(IID_W)), "case=worker-attached");
     assert!(
@@ -503,7 +506,7 @@ fn a_detached_pane_viewer_leaves_no_fragment() {
     let initial = directory(&[(IID_A, record(ALPHA, "pane", None, "running", &["tools"]))]);
     let mut world = World::new(initial, &[IID_A]);
     world.focus("p-a");
-    let focused = format!("p=-;fi={IID_A};fp=-");
+    let focused = format!("p=-;fi={IID_A};fp={FIXTURE_PROJECT}");
     world.wait_env("pane-fragment", World::tools_env, IID_A, &focused);
     // ID-38: without its placement the pane instance loses its viewer, and
     // nothing that viewer rendered may stay on screen.
@@ -526,7 +529,7 @@ fn a_focus_change_wakes_the_session() {
         "shown",
         World::main_env,
         IID_A,
-        &format!("p={PROJECT_1};fi=-;fp=-"),
+        &format!("p={PROJECT_1};fi={IID_A};fp={FIXTURE_PROJECT}"),
     );
     world.settle();
     let mut cx = Context::from_waker(Waker::noop());
@@ -534,7 +537,7 @@ fn a_focus_change_wakes_the_session() {
         pin!(world.deck.ready()).poll(&mut cx).is_pending(),
         "case=idle"
     );
-    world.focus("p-a");
+    world.focus("p-b");
     // FC-10: the re-render waits on the next pump, so the owner must wake.
     assert!(
         pin!(world.deck.ready()).poll(&mut cx).is_ready(),
