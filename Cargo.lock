@@ -3579,7 +3579,7 @@ dependencies = [
 
 [[package]]
 name = "lattice"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "getrandom 0.4.4",
@@ -3598,7 +3598,7 @@ dependencies = [
 
 [[package]]
 name = "lattice-app-guest"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "futures",
  "lattice-input-events",
@@ -3721,7 +3721,7 @@ dependencies = [
 
 [[package]]
 name = "lattice-deck"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "getrandom 0.4.4",
@@ -4142,7 +4142,7 @@ dependencies = [
 
 [[package]]
 name = "lattice-proc-ipc"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "lattice-proc-wire",
  "postcard",
@@ -4152,7 +4152,7 @@ dependencies = [
 
 [[package]]
 name = "lattice-proc-state"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "lattice-proc-ipc",
  "postcard",
@@ -4172,7 +4172,7 @@ dependencies = [
 
 [[package]]
 name = "lattice-proc-wire"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "lattice-relay"
@@ -4497,7 +4497,7 @@ dependencies = [
 
 [[package]]
 name = "latticed"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "lattice-app-package",
@@ -4533,7 +4533,7 @@ dependencies = [
 
 [[package]]
 name = "latticed-proc"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "lattice-log",

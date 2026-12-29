@@ -2,7 +2,7 @@
 name = "lattice-proc-wire"
 description = "Process daemon IPC TLV frame codec with incremental decoding and strict bounds"
 readme = "README.md"
-version = "0.1.0"
+version = "0.2.0"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
