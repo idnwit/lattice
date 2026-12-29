@@ -48,6 +48,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@nextest
       - uses: Swatinem/rust-cache@v2
       - name: Install GPUI system libraries (deck)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev
@@ -55,7 +56,13 @@ jobs:
       # `cargo metadata --offline` over the wasm32 closure, which a host-only
       # build never downloads.
       - run: cargo fetch --locked
-      - run: cargo test --workspace --all-features --locked
+      # nextest runs every binary's tests in one parallel pool instead of
+      # cargo test's binary-at-a-time serialization; most of the suite is
+      # sleep/poll-bound, so the overlap is close to free. It also never
+      # fail-fasts, so one run reports every failure.
+      - run: cargo nextest run --workspace --all-features --locked
+      # nextest does not run documentation tests.
+      - run: cargo test --doc --workspace --all-features --locked
 
   deny:
     name: deny (bans)
