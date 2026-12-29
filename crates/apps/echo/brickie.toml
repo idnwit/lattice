@@ -1,0 +1,56 @@
+exports = ["common", "package"]
+[[brick]]
+name = "common"
+members = ["path:common/"]
+desc = "Pure echo app state codec shared by runner and viewer guests"
+
+[[brick]]
+name = "runner"
+members = ["path:runner/"]
+desc = "WASM runner world guest of the test-only echo latency app"
+
+[[brick]]
+name = "viewer"
+members = ["path:viewer/"]
+desc = "WASM viewer world guest of the test-only echo latency app"
+
+[[brick]]
+name = "package"
+members = ["path:package/"]
+desc = "Committed echo components, manifest, and canonical package"
+
+[[rule]]
+from = "runner"
+to = "common"
+kinds = ["uses"]
+reason = "runner guest shares the echo state codec with the viewer"
+
+[[rule]]
+from = "viewer"
+to = "common"
+kinds = ["uses"]
+reason = "viewer guest shares the echo state codec with the runner"
+
+[[rule]]
+from = "package"
+to = "common"
+kinds = ["uses"]
+reason = "package exposes the echo state registry for deck schemas"
+
+[[link]]
+from = "runner"
+to = "common"
+kinds = ["uses"]
+reason = "runner guest calls lattice-echo-common"
+
+[[link]]
+from = "viewer"
+to = "common"
+kinds = ["uses"]
+reason = "viewer guest calls lattice-echo-common"
+
+[[link]]
+from = "package"
+to = "common"
+kinds = ["uses"]
+reason = "package re-exports the echo registry for tests"

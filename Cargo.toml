@@ -30,6 +30,10 @@ members = [
     "crates/apps/sample/runner",
     "crates/apps/sample/viewer",
     "crates/apps/sample/package",
+    "crates/apps/echo/common",
+    "crates/apps/echo/runner",
+    "crates/apps/echo/viewer",
+    "crates/apps/echo/package",
     "crates/net/link",
     "crates/net/reliable",
     "crates/net/relay",
@@ -167,6 +171,10 @@ lattice-package-service = { path = "crates/hosts/package-service" }
 lattice-app-runtime = { path = "crates/hosts/app-runtime" }
 lattice-workspace-owner = { path = "crates/hosts/workspace-owner" }
 lattice-sample-package = { path = "crates/apps/sample/package" }
+lattice-echo-common = { path = "crates/apps/echo/common" }
+lattice-echo-runner = { path = "crates/apps/echo/runner" }
+lattice-echo-viewer = { path = "crates/apps/echo/viewer" }
+lattice-echo-package = { path = "crates/apps/echo/package" }
 lattice-proc-wire = { path = "crates/hosts/proc/wire" }
 lattice-proc-ipc = { path = "crates/hosts/proc/ipc" }
 lattice-proc-state = { path = "crates/hosts/proc/state" }
