@@ -60,7 +60,10 @@ jobs:
       # cargo test's binary-at-a-time serialization; most of the suite is
       # sleep/poll-bound, so the overlap is close to free. It also never
       # fail-fasts, so one run reports every failure.
-      - run: cargo nextest run --workspace --all-features --locked
+      # Sixteen lanes on four cores: the suite is dominated by real-time
+      # sleeps that hold a lane without consuming CPU, so oversubscribing
+      # overlaps the waits instead of serializing them.
+      - run: cargo nextest run --workspace --all-features --locked --test-threads=16
       # nextest does not run documentation tests.
       - run: cargo test --doc --workspace --all-features --locked
 
