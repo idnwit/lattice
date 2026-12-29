@@ -91,6 +91,13 @@ pub(crate) fn viewers(embedded: &[Package]) -> ViewerPackages {
             registry: Registry::new,
         },
     );
+    viewers.register_schema(
+        lattice_echo_package::APP_ID,
+        AppSchema {
+            schema_version: lattice_echo_package::SCHEMA_VERSION,
+            registry: lattice_echo_package::echo_registry,
+        },
+    );
     viewers
 }
 

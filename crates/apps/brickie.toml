@@ -1,4 +1,4 @@
-exports = ["demo", "sample", "terminal-grid", "terminal-emulator", "terminal", "files", "stats"]
+exports = ["demo", "sample", "echo", "terminal-grid", "terminal-emulator", "terminal", "files", "stats"]
 [[brick]]
 name = "demo"
 path = "demo"
@@ -8,6 +8,11 @@ desc = "Built-in dev.lattice.demo app guest packages"
 name = "sample"
 path = "sample"
 desc = "Test-only dev.lattice.sample pane app: SDK-only guests and committed package (ROADMAP R5.8)"
+
+[[brick]]
+name = "echo"
+path = "echo"
+desc = "Test-only dev.lattice.echo latency app: cat-PTY guests and committed package"
 
 [[brick]]
 name = "terminal-grid"
