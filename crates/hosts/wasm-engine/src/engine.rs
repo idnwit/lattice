@@ -104,6 +104,7 @@ impl WasmEngine {
         // cap below from being multiplied by memories declared in one core
         // instance.
         config.wasm_multi_memory(false);
+        config.cache(crate::cache::cache());
         let engine = wasmtime::Engine::new(&config).map_err(|_| WasmEngineError::Engine)?;
         Ok(Self {
             shared: SharedEngine::new(engine),
