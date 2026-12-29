@@ -242,10 +242,41 @@ fn wait_viewer_ready(world: &mut World<FsStore>, iid: &InstanceId) {
     });
 }
 
+/// One latency sample split at the worker-commit boundary.
+#[derive(Clone, Copy)]
+struct Sample {
+    /// Input queued → marker on screen.
+    total: Duration,
+    /// Input queued → marker in worker committed state.
+    to_commit: Duration,
+    /// Worker commit → marker rendered on deck.
+    commit_to_render: Duration,
+    /// `World::step` rounds until the marker rendered.
+    steps: usize,
+    /// Sum of `World::step` wall time: pump CPU of both owners.
+    pump_cpu: Duration,
+}
+
+/// Worker committed `text` of the echo instance, when present.
+fn worker_text(world: &World<FsStore>, iid: &InstanceId) -> Option<String> {
+    let node = world
+        .worker
+        .runtime
+        .host()
+        .owner()
+        .state(&lattice_workspace::instance_state_stream_name(iid))?;
+    let lattice_sync_state::Node::Map(fields) = node else {
+        return None;
+    };
+    match fields.get("text") {
+        Some(lattice_sync_state::Node::String(text)) => Some(text.clone()),
+        _ => None,
+    }
+}
+
 /// Sends one `Submit` through the deck viewer path and steps until the
-/// echoed marker reaches the rendered view tree. Returns wall time and the
-/// number of `World::step` rounds the marker needed.
-fn measure_echo(world: &mut World<FsStore>, iid: &InstanceId, marker: &str) -> (Duration, usize) {
+/// echoed marker reaches the rendered view tree.
+fn measure_echo(world: &mut World<FsStore>, iid: &InstanceId, marker: &str) -> Sample {
     let input = ShellInput::Viewer(ViewerInput::new(
         iid.clone(),
         ShellSurface::Main,
@@ -261,29 +292,38 @@ fn measure_echo(world: &mut World<FsStore>, iid: &InstanceId, marker: &str) -> (
     );
     let start = Instant::now();
     let mut steps = 0_usize;
+    let mut pump_cpu = Duration::ZERO;
+    let mut to_commit = None;
     // The viewer renders only a bounded tail, so detect on the marker's end.
     let probe = &marker[marker.len().saturating_sub(1500)..];
     loop {
+        let step_start = Instant::now();
         world.step();
+        pump_cpu += step_start.elapsed();
         steps += 1;
+        let now = start.elapsed();
+        if to_commit.is_none()
+            && worker_text(world, iid).is_some_and(|text| text.contains(probe))
+        {
+            to_commit = Some(now);
+        }
         if world
             .text(0, "echo.text")
             .is_some_and(|text| text.contains(probe))
         {
-            return (start.elapsed(), steps);
+            let to_commit = to_commit.unwrap_or(now);
+            return Sample {
+                total: now,
+                to_commit,
+                commit_to_render: now - to_commit,
+                steps,
+                pump_cpu,
+            };
         }
-        if start.elapsed() >= Duration::from_secs(30) {
+        if now >= Duration::from_secs(30) {
             let phase = world.worker.phase(iid);
-            let state = world
-                .worker
-                .runtime
-                .host()
-                .owner()
-                .state(&lattice_workspace::instance_state_stream_name(iid));
             let shown = world.text(0, "echo.text");
-            panic!(
-                "case=echo-timeout marker={marker} phase={phase:?} state={state:?} shown={shown:?}"
-            );
+            panic!("case=echo-timeout marker={marker} phase={phase:?} shown={shown:?}");
         }
     }
 }
@@ -293,19 +333,21 @@ fn percentile(sorted: &[Duration], p: f64) -> Duration {
     sorted[index.min(sorted.len() - 1)]
 }
 
-fn report(name: &str, samples: &[(Duration, usize)]) {
-    let mut times: Vec<Duration> = samples.iter().map(|(t, _)| *t).collect();
-    times.sort();
-    let total: Duration = times.iter().sum();
-    let steps: usize = samples.iter().map(|(_, s)| *s).sum();
+fn report(name: &str, samples: &[Sample]) {
+    let pick = |f: fn(&Sample) -> Duration| {
+        let mut v: Vec<Duration> = samples.iter().map(f).collect();
+        v.sort();
+        (v[0], percentile(&v, 0.50), percentile(&v, 0.95), v[v.len() - 1])
+    };
+    let (tmin, t50, t95, tmax) = pick(|s| s.total);
+    let (cmin, c50, c95, cmax) = pick(|s| s.to_commit);
+    let (rmin, r50, r95, rmax) = pick(|s| s.commit_to_render);
+    let cpu: Duration = samples.iter().map(|s| s.pump_cpu).sum();
+    let steps: usize = samples.iter().map(|s| s.steps).sum();
     eprintln!(
-        "{name}: n={} min={:?} p50={:?} p95={:?} max={:?} mean={:?} total_steps={steps}",
-        times.len(),
-        times[0],
-        percentile(&times, 0.50),
-        percentile(&times, 0.95),
-        times[times.len() - 1],
-        total / times.len() as u32,
+        "{name}: n={} total min={tmin:?} p50={t50:?} p95={t95:?} max={tmax:?} | to_commit p50={c50:?} p95={c95:?} (min={cmin:?} max={cmax:?}) | commit→render p50={r50:?} p95={r95:?} (min={rmin:?} max={rmax:?}) | pump_cpu mean={:?} steps={steps}",
+        samples.len(),
+        cpu / samples.len() as u32,
     );
 }
 
@@ -320,8 +362,8 @@ fn echo_round_trip_latency() {
     wait_viewer_ready(&mut world, &iid);
 
     // Warmup: first echo pays package/instance/JIT one-time costs.
-    let (warm, _) = measure_echo(&mut world, &iid, "warmup-marker");
-    eprintln!("warmup: {warm:?}");
+    let warm = measure_echo(&mut world, &iid, "warmup-marker");
+    eprintln!("warmup: {:?}", warm.total);
 
     // Single-marker round trips: the keystroke-level latency sample.
     let mut singles = Vec::new();
